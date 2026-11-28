@@ -119,10 +119,8 @@ const NAME = () => [notKw, Name] as const;
 // unary prefix on its left (`-x ** y` is `-(x ** y)`) and takes a unary on its right (`2 ** -1`);
 // `await` takes a primary only. ──
 const Expression = rule(($) => [
-  // A primary reads no `in` operator outside its brackets, and every one inside them (`for a[b in
-  // c] in d:`): it is read with `in` allowed (the context parameter ForTargets clears).
-  ctx({ in: true }, Primary),
-  ['await', ctx({ in: true }, Primary)],
+  Primary,
+  ['await', Primary],
   [$, 'not', 'in', $],
   [$, 'in', $],
   [$, 'is', 'not', $],
@@ -144,13 +142,16 @@ const StarNamedExpression = rule(() => [arm('starred', '*', BitwiseOr()), NamedE
 const StarNamedExpressions = rule(() => [arm('starNamedList', StarNamedExpression, many(',', StarNamedExpression), opt(','))]);
 const YieldExpr = rule(() => [['yield', 'from', Expression], ['yield', opt(StarExpressions)]]);
 
+// What brackets hold reads a comparison `in` again (`for a[b in c] in d:`): the context parameter
+// `in`, which a for head's targets clear (ForTargets), is set inside every bracket pair.
+const inBrackets = (...items: Element[]) => ctx({ in: true }, ...items);
 // primary: atom and its trailers.
 const Primary = rule(($) => [
   Atom,
   arm('attr', $, '.', ...NAME()),
-  [$, Genexp],
-  [$, '(', opt(Arguments), ')'],
-  arm('subscript', $, '[', Slices, ']'),
+  [$, inBrackets(Genexp)],
+  [$, '(', inBrackets(opt(Arguments)), ')'],
+  arm('subscript', $, '[', inBrackets(Slices), ']'),
 ]);
 const Slice = rule(() => [
   [opt(Expression), ':', opt(Expression), opt(':', opt(Expression))],
@@ -164,9 +165,9 @@ const Atom = rule(() => [
   'True', 'False', 'None', '...',
   Strings,
   Imaginary, Float, Integer,
-  Tuple, Group, Genexp,
-  List, Listcomp,
-  Dict, Set, Dictcomp, Setcomp,
+  inBrackets(Tuple), inBrackets(Group), inBrackets(Genexp),
+  inBrackets(List), inBrackets(Listcomp),
+  inBrackets(Dict), inBrackets(Set), inBrackets(Dictcomp), inBrackets(Setcomp),
 ]);
 const Group = rule(() => [arm('parenExpr', '(', alt(YieldExpr, NamedExpression), ')')]);
 const Tuple = rule(() => [arm('parenTuple', '(', opt(StarNamedExpression, ',', opt(StarNamedExpressions)), ')')]);

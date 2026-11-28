@@ -411,7 +411,6 @@ language/statements/for-of/head-const-init.js
 language/statements/for-of/head-let-init.js
 language/statements/for-of/head-using-init.js
 language/statements/for-of/head-var-init.js
-annexB/language/statements/for-in/bare-initializer.js
 annexB/language/statements/for-in/const-initializer.js
 annexB/language/statements/for-in/let-initializer.js
 annexB/language/statements/for-in/strict-initializer.js
@@ -426,10 +425,6 @@ language/expressions/coalesce/cannot-chain-head-with-logical-and.js
 language/expressions/coalesce/cannot-chain-head-with-logical-or.js
 language/expressions/coalesce/cannot-chain-tail-with-logical-and.js
 language/expressions/coalesce/cannot-chain-tail-with-logical-or.js
-## accept/in-operator-in-for-init
-language/expressions/conditional/in-branch-2.js
-language/expressions/yield/in-iteration-stmt.js
-language/expressions/yield/star-in-iteration-stmt.js
 ## accept/switch-statement-outside-clause
 language/statements/switch/S12.11_A3_T5.js
 ## accept/numeric-literal-lexical
