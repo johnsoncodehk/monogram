@@ -37,8 +37,8 @@
 //                                            # ledger region (CI's artifact drift step checks it)
 // ─────────────────────────────────────────────────────────────────────────────
 import {
-  token, rule, defineGrammar, sep, opt, many, many1, alt, exclude, not, reservableNot,
-  treeSitterRelax, capExpr, awaitCtx, yieldCtx, asyncGenCtx, resetCtx, op, prefix, postfix,
+  token, rule, defineGrammar, sep, opt, many, many1, alt, not,
+  treeSitterRelax, capExpr, ctx, when, op, prefix, postfix,
   sameLine, noCommentBefore, noMultilineFlowBefore, notLeftLeaf,
   oneOf, noneOf, seq, altPattern, optPattern, star, plus, repeat,
   followedBy, notFollowedBy, precededBy, notPrecededBy, start, end, never, anyChar, range, none, left,
@@ -106,12 +106,12 @@ function checkRuleExprClosure(): void {
   const Alt = rule(() => [alt(['p'], ['q', 'r'])]);                    // alt + seq
   const Sep = rule(() => [[sep(A, ','), ';']]);                       // sep
   const Group = rule(() => [[                                    // group (4 flavours)
-    exclude('in', A),                                                  //   group.suppress
-    awaitCtx(A), yieldCtx(A), asyncGenCtx(A), resetCtx(A),             //   group.ctxMode
+    ctx({ p: true }, A),                                               //   group.ctx
+    when('+p', A),                                                     //   group.when
     treeSitterRelax(A, B),                                                     //   group.treeSitterRelaxed
     capExpr('||', A),                                                  //   group.capBelow
   ]]);
-  const Nots = rule(() => [[not(A), reservableNot(['kw']), B]]);    // not (+ reservable)
+  const Nots = rule(() => [[not(A), not(alt('kw', when('+p', 'kw2'))), B]]);   // not (+ a context word)
   const Markers = rule(() => [[                                  // zero-width markers
     sameLine, noCommentBefore, noMultilineFlowBefore, notLeftLeaf('void', 'null'), A,
   ]]);
@@ -121,7 +121,7 @@ function checkRuleExprClosure(): void {
   let threw = false; let g: Grammar;
   try {
     g = defineGrammar({
-      name: 'closure', tokens: { A, B },
+      name: 'closure', tokens: { A, B }, params: { p: false },
       rules: { Leaf, Refs, Quant, Alt, Sep, Group, Nots, Markers, Pratt, Entry }, entry: Entry,
     });
   } catch (e) { threw = true; g = null as any; }
@@ -442,8 +442,8 @@ function checkCollectLiteralsClosure(): void {
     ['alt', { type: 'alt', items: [ref, lit] }, true],
     ['quantifier(*)', { type: 'quantifier', body: lit, kind: '*' }, true],
     ['group', { type: 'group', body: lit }, true],
-    ['group(suppress)', { type: 'group', body: lit, suppress: ['in'] }, true],
-    ['group(ctxMode)', { type: 'group', body: lit, ctxMode: 'await' }, true],
+    ['group(ctx)', { type: 'group', body: lit, ctx: { p: true } }, true],
+    ['group(when)', { type: 'group', body: lit, when: '+p' }, true],
     ['sep.element', { type: 'sep', element: lit, delimiter: ',' }, true],
     ['sep.delimiter', { type: 'sep', element: ref, delimiter: S }, true],
     ['not (non-consuming → omit)', { type: 'not', body: lit }, false],

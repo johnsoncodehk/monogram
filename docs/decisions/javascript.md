@@ -93,7 +93,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `(`: one token: led_paren (takes a builder checkpoint: led_paren: it can fail after `sep(Expr, ',')`)
   - `.`: one token: led_dot
   - `?.`: one token: led_optChain
-  - `[`: one token: led_bracket (takes a builder checkpoint: led_bracket: it can fail after `Expr`)
+  - `[`: one token: led_bracket (takes a builder checkpoint: led_bracket: it can fail after `Expr many((',' Expr))`)
   - `?`: one token: led_question (takes a builder checkpoint: led_question: it can fail after `Expr`)
   - `instanceof`: one token: led_instanceof (takes a builder checkpoint: led_instanceof: a call of Expr can fail after its operand (an operator that requires an assignment target))
   - `in`: one token: led_in (takes a builder checkpoint: led_in: a call of Expr can fail after its operand (an operator that requires an assignment target))
@@ -112,7 +112,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - Expr NUD / array: `opt(Expr)`: by attempt; takes a mark: a call of Expr can fail after its operand (an operator that requires an assignment target)
 - Expr NUD / array: `opt(Expr)`: by attempt; takes a mark: a call of Expr can fail after its operand (an operator that requires an assignment target)
 - Expr NUD / paren: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
-- Expr NUD / import_: `alt('(' !{'...'} Expr opt(',' opt(!{'...'} Expr opt(…))…`: one token; takes a mark: branch 0: it can fail after `'('`; branch 1: it can fail after `'.'`
+- Expr NUD / import_: `alt('(' !{'...'} Expr opt(',' opt(… … …)) ')' \| '.' alt…`: one token; takes a mark: branch 0: it can fail after `'('`; branch 1: it can fail after `'.'`
 - Expr NUD / import_: `opt(!{'...'} Expr opt(','))`: by attempt; takes a mark: it can fail after `Expr`
 - Expr NUD / import_: `alt('meta' \| ('defer'\|'source') '(' !{'...'} Expr opt('…`: one token; takes a mark: branch 1: it can fail after `('defer'\|'source')`
 - Expr NUD / import_: `opt(!{'...'} Expr opt(','))`: by attempt; takes a mark: it can fail after `Expr`
@@ -189,9 +189,9 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - longest match: a candidate frame (a mark per new best) at `async`, `function`, `new`, every token of a kind no case names, over ident (#4), newDotTarget (#14), new_ (#16), template (#17), function_ (#20), generator (#21) and 2 more
 - NewTarget LED (2 connectors, 0 binary operators):
   - `.`: one token: led_dot
-  - `[`: one token: led_bracket (takes a builder checkpoint: led_bracket: it can fail after `Expr`)
+  - `[`: one token: led_bracket (takes a builder checkpoint: led_bracket: it can fail after `Expr many((',' Expr))`)
 - one token, no mark: 1 inline choice, 1 star, 1 sep
-- NewTarget NUD / superMember: `alt('.' Ident \| '[' Expr many((',' Expr)) ']')`: one token; takes a mark: branch 0: it can fail after `'.'`; branch 1: it can fail after `'['`
+- NewTarget NUD / superMember: `alt('.' Ident \| '[' Expr many((… …)) ']')`: one token; takes a mark: branch 0: it can fail after `'.'`; branch 1: it can fail after `'['`
 - NewTarget NUD / superMember: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - NewTarget NUD / new_: `opt('(' sep(Expr, ',') ')')`: one token; takes a mark: it can fail after `'('`
 - NewTarget NUD / new_: `sep(Expr, ',')`: by attempt
@@ -218,7 +218,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - ClassHeritage LED (4 connectors, 0 binary operators):
   - `.`: one token: led_dot
   - `?.`: one token: led_optChain
-  - `[`: one token: led_bracket (takes a builder checkpoint: led_bracket: it can fail after `Expr`)
+  - `[`: one token: led_bracket (takes a builder checkpoint: led_bracket: it can fail after `Expr many((',' Expr))`)
   - `(`: one token: led_paren (takes a builder checkpoint: led_paren: it can fail after `sep(Expr, ',')`)
 - one token, no mark: 1 inline choice, 1 star
 - ClassHeritage NUD / class_: `opt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident)`: by attempt

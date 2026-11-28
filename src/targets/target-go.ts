@@ -11,11 +11,11 @@
 // warmed parser allocates ~nothing per parse.
 import { type ParserIR, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { prattTail, hasRebind, nudLowForm, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, type DemandIR, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, CTX_WORD_BITS, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, TT_SKIP_PUNCT, tplHoleRules, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { prattTail, hasRebind, nudLowForm, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, type DemandIR, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, TT_SKIP_PUNCT, tplHoleRules, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
-import { ST_CAPPED, ST_FORM, ST_TAIL, ST_SUP_NEXT, ST_SUP_CUR, RM_DIAGS, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
+import { ST_CAPPED, ST_FORM, ST_TAIL, RM_DIAGS, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { ATOM, COMPARISON, findAnyName, stopBytes, isNum, isOpt, isRec, isRecList, recName, type BinOp, type Lowering, unitMask, type MetaInt, type MkMeta, type R, type TokInt, type Ty } from '../ir/algo-ir.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
 import { type TextUnits, firstUnit, unitLen } from '../grammar/text-units.ts';
@@ -36,7 +36,7 @@ const guardCond = (g: Guard, t: string, keyed: boolean): string[] => {
   const parts = keyed || g.first === null ? [] : [`${goLib('inTokenSet')}(${g.first.id}, ${t})`];
   if (g.second !== null) parts.push(`p.${goLib('secondIn')}(${g.second.id})`);
   for (const l of g.lead) {   // the guard's lead tests (parser-ir.ts LeadTest) on t
-    const inS = l.ctx ? `(${goLib('inTokenSet')}(${l.set}, ${t}) || (p.ctx&${CTX_WORD_BITS} != 0 && ${goLib('inCtxWords')}(p.ctx, ${t})))` : `${goLib('inTokenSet')}(${l.set}, ${t})`;
+    const inS = l.ctx ? `(${goLib('inTokenSet')}(${l.set}, ${t}) || (p.ctx&${l.ctx} != 0 && ${goLib('inCtxWords')}(p.ctx, ${t})))` : `${goLib('inTokenSet')}(${l.set}, ${t})`;
     parts.push(l.is ? inS : `!${inS}`);
   }
   // Guard.pairs. Spelled in place, not as a pairIn helper as the other targets do: such a helper is
@@ -256,8 +256,7 @@ function goSteps(ids: LexIdPlan, f: GoForm, recv: string, e: GoEngine, ar?: Aren
     inPlace: (_kind, stmts) => `func() bool { ${stmts} }()`,
     ret: (cond) => `return ${cond}`,
     // A `ctx` step's body is a boolean expression: no return path leaves between the two assignments.
-    suppress: (set, cond) => `p.suppressNext = ${set}; _r := (${cond}); p.suppressNext = 0; return _r`,
-    ctx: (ctx, cond) => `_c := p.ctx; p.ctx = ${ctx}; _r := (${cond}); p.ctx = _c; return _r`,
+    ctx: (keep, set, cond) => `_c := p.ctx; p.ctx = ${ctxWord(keep, set, '_c')}; _r := (${cond}); p.ctx = _c; return _r`,
     // A branch that fails clean (Step.clean) has nothing to undo: no frame.
     branch: (cond, clean) => (clean ? `{ if ${cond} { return true } }` : f === 'R' ? branchGoR(cond) : f === 'W' ? branchGoW(cond, recv) : branchGo(cond)),
     guarded: (first, branch) => `if _ft != nil && ${firstCond(first, '_ft', ids)} ${branch}`,
@@ -1174,7 +1173,7 @@ function goRowOpRead(r: PrattRule, ids: LexIdPlan, withEnd: boolean, dem: boolea
 // returns, and lookEnd() folds in the stretch since. Every move of the position to an earlier
 // token goes through back().
 // The token cursor: what every recognizer reads and moves (the position, the tokens, the look
-// extent, the suppress set and the context in force). Both engine types embed it, so the cursor's
+// extent and the context word in force). Both engine types embed it, so the cursor's
 // helpers and every recognizer that runs no building form (Forms.cursorOnly) are printed once, as
 // its methods, and called through either engine (Go promotes the embedded methods).
 function cursorGo(ir: ParserIR, ids: LexIdPlan): string {
@@ -1184,8 +1183,7 @@ function cursorGo(ir: ParserIR, ids: LexIdPlan): string {
 \ttoks []Tok
 \tpos, maxLook int
 \tpeekEnd int // one past the token of the latest peek (see back)
-\tsuppressNext, suppressCur uint16 // indices into the grammar's suppress sets (ParserIR.suppressSets; 0 = none)
-\tctx uint8 // the [Await]/[Yield] context word in force (bit 1 await, bit 2 yield; see ParserIR's Ctx)
+\tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)
 }
 
 func (p *cursor) peek() *Tok {
@@ -1202,7 +1200,7 @@ func (p *cursor) lookEnd() int { if p.peekEnd > p.maxLook { return p.peekEnd }; 
 func (p *cursor) lookReset() { p.maxLook = 0; p.peekEnd = 0 }
 ${goLibFn('ahead', `func (p *cursor) ahead(k int, is bool) bool { t := p.peek(); return (t != nil && inTokenSet(k, t)) == is }
 `)}${goLibFn('ctxWord', `// ctxWord: whether the next token is a word the context in force reserves; outside every context it reads nothing.
-func (p *cursor) ctxWord() bool { if p.ctx&${CTX_WORD_BITS} == 0 { return false }; t := p.peek(); return t != nil && inCtxWords(p.ctx, t) }
+func (p *cursor) ctxWord() bool { if p.ctx&${ctxWordBits(ir)} == 0 { return false }; t := p.peek(); return t != nil && inCtxWords(p.ctx, t) }
 `)}${goLibFn('secondIn', `// secondIn: whether the token after the current one is in tokenSets[k] (a candidate's SECOND guard).
 func (p *cursor) secondIn(k int) bool { i := p.pos + 1; if i >= p.maxLook { p.maxLook = i + 1 }; return i < len(p.toks) && inTokenSet(k, &p.toks[i]) }
 `)}func (p *cursor) offAt(i int) int { if i < len(p.toks) { return int(p.toks[i].Off) }; return 0 }
@@ -1452,7 +1450,7 @@ const goPrattBase = (r: PrattRule, ids: LexIdPlan, leftLeaf: (words: string) => 
       lbpAbove: (lbp: number) => `${lbp} > minBp`,
       sameLine: '!t.Nl',
       notLeftLeaf: (words: string[]) => leftLeaf(`[]string{${words.map(J).join(', ')}}`),
-      notSuppressed: (set: number) => `p.suppressCur != ${set}`,
+      when: (mask: number, val: number) => `p.ctx&${mask} == ${val}`,
       ifAll: (parts: string[]) => (parts.length ? `if ${parts.join(' && ')} ` : ''),
     },
     // on the row's dense led index (cases 1..k): a jump table whatever the lids
@@ -1583,12 +1581,7 @@ ${kids.map((k) => `\t\tcase ${k}:
 \t}`,
     entry: (bp) => `${goPrattOpTables(r, ids, ir.assignTargets?.demand)}
 func (p *engine) parse${r.name}() int32 {
-\tprev := p.suppressCur
-\tp.suppressCur = p.suppressNext
-\tp.suppressNext = 0
-\tr := p.bp_${r.name}(${bp ? '0' : ''})
-\tp.suppressCur = prev
-\treturn r
+\treturn p.bp_${r.name}(${bp ? '0' : ''})
 }`,
     bpOpen: (label, nudBp, bp, tail) => `func (p *engine) bp_${r.name}(${bp ? 'minBp int' : ''}) int32 {${T.p0}
 \tleft := p.nud_${r.name}(${nudBp ? 'minBp' : ''})
@@ -2276,12 +2269,7 @@ ${kids.map((k) => `\t\tcase ${k}:
 \t\tform = ${T.bin}${prattTail(r) === 'none' ? '' : '; tailClosed = true'}
 \t}`,
     entry: (bp) => `func (p *${recv}) parse${r.name}W() (spanned, bool) {
-\tprev := p.suppressCur
-\tp.suppressCur = p.suppressNext
-\tp.suppressNext = 0
-\tr, ok := p.bpW_${r.name}(${bp ? '0' : ''})
-\tp.suppressCur = prev
-\treturn r, ok
+\treturn p.bpW_${r.name}(${bp ? '0' : ''})
 }`,
     bpOpen: (label, nudBp, bp, tail) => `func (p *${recv}) bpW_${r.name}(${bp ? 'minBp int' : ''}) (spanned, bool) {${T.p0}
 \tleft, ok := p.nudW_${r.name}(${nudBp ? 'minBp' : ''})
@@ -2328,7 +2316,9 @@ function emitParserMethodsW(recv: string, ir: ParserIR, ids: LexIdPlan, ar: Aren
 \tsave := p.pos; sb := len(p.scratch); ${arenaCkpt()}
 \tp.${goLib('pushLeafW')}(${ttIdOf(ar, '$templateHead')}, uint32(p.pos), t.Off, t.End); p.pos++
 \tfor {
+${ir.tpl?.holeCtx ? `\t\t_hc := p.ctx; p.ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir.tpl.holeCtx.set, '_hc')}
 \t\texpr, ok := p.parse${hole}W()
+\t\tp.ctx = _hc` : `\t\texpr, ok := p.parse${hole}W()`}
 \t\tif !ok { p.back(save); p.scratch = p.scratch[:sb]; ${arenaRestore()}; return spanned{}, false }
 \t\tif expr.present { p.scratch = append(p.scratch, expr.h) }
 \t\tnext := p.peek()
@@ -3451,6 +3441,7 @@ func (rv *recov) enTok(k int) bool { return rv.p.${goLib('tokW')}(uint16(k)) && 
 func (rv *recov) enAhead(set int, is bool) bool { return rv.p.${goLib('ahead')}(set, is) }
 func (rv *recov) enCtxWord() bool { return rv.p.${goLib('ctxWord')}() }
 func (rv *recov) enWhen(mask, val int) bool { return int(rv.p.ctx)&mask == val }
+func (rv *recov) enCtxSet(keep, set int) { rv.p.ctx = uint8(int(rv.p.ctx)&keep | set) }
 func (rv *recov) enSecondIn(set int) bool { return rv.p.${goLib('secondIn')}(set) }
 func (rv *recov) enLook(id int) bool {
 	${disp('id', 'ntLook', 'func(*parserW) bool', nc.look, (i) => `look${i}`, (c) => c(''))}
@@ -3524,10 +3515,6 @@ func (rv *recov) enSt(k int) int {
 	case ${ST_TAIL}:
 		if p.tail { return 1 }
 		return 0
-	case ${ST_SUP_NEXT}:
-		return int(p.suppressNext)
-	case ${ST_SUP_CUR}:
-		return int(p.suppressCur)
 	}
 	return int(p.ctx)
 }
@@ -3540,10 +3527,6 @@ func (rv *recov) enSetSt(k, v int) {
 		p.form = uint8(v)
 	case ${ST_TAIL}:
 		p.tail = v != 0
-	case ${ST_SUP_NEXT}:
-		p.suppressNext = uint16(v)
-	case ${ST_SUP_CUR}:
-		p.suppressCur = uint16(v)
 	default:
 		p.ctx = uint8(v)
 	}
@@ -3567,7 +3550,7 @@ func ParseInterpreted(src string, b Builder, depth int) (h int32, ok bool, steps
 	p.pos = 0
 	p.scratch = p.scratch[:0]
 	p.lookReset()
-	p.capped, p.form, p.tail, p.suppressNext, p.suppressCur, p.ctx = false, 0, false, 0, 0, 0
+	p.capped, p.form, p.tail, p.ctx = false, 0, false, 0
 	rv := newRecov(p)
 	ok = rv.riRule(${ruleIdOf(ar, ir.entry)}, depth) && p.pos == len(p.toks)
 	var fr int32
@@ -3650,7 +3633,7 @@ func ParseTotalWork(src string, b Builder) (h int32, ok bool, errs []Diagnostic,
 	p.pos = 0
 	p.scratch = p.scratch[:0]
 	p.lookReset()
-	p.capped, p.form, p.tail, p.suppressNext, p.suppressCur, p.ctx = false, 0, false, 0, 0, 0
+	p.capped, p.form, p.tail, p.ctx = false, 0, false, 0
 	rv := newRecov(p)
 	rv.riTotal()
 	if len(p.scratch) != 1 { panic(errNoRoot) }
@@ -3689,7 +3672,9 @@ export const goTarget = defineParserTarget({
 \tsb := len(p.scratch); nb := len(p.nodes); kb := len(p.kids); save := p.pos
 \tp.${goLib('pushLeaf')}(${ttIdOf(ar, '$templateHead')}, uint32(p.pos)); p.pos++
 \tfor {
+${ir.tpl?.holeCtx ? `\t\t_hc := p.ctx; p.ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir.tpl.holeCtx.set, '_hc')}
 \t\texpr := p.parse${hole}()
+\t\tp.ctx = _hc` : `\t\texpr := p.parse${hole}()`}
 \t\tif expr < 0 { p.back(save); p.scratch = p.scratch[:sb]; p.nodes = p.nodes[:nb]; p.kids = p.kids[:kb]; return -1 }
 \t\tp.scratch = append(p.scratch, expr)
 \t\tnext := p.peek()

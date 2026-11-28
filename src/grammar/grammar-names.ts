@@ -199,13 +199,15 @@ export function nameRule(rule: RuleDecl): RuleNames {
   }
   return out;
 
-  function walk(it: RuleExpr, scope: Scope, children: NamedSlot[], where: string, arm: number): void {
+  function walk(it: RuleExpr, scope: Scope, children: NamedSlot[], where: string, arm: number, groupField?: string): void {
     switch (it.type) {
       case 'ref':
-        children.push(put(out.childOf, it, scope.take(lowerFirst(it.name), it.field)));
+        children.push(put(out.childOf, it, scope.take(lowerFirst(it.name), it.field ?? groupField)));
         return;
       case 'group':
-        walk(it.body, scope, children, where, arm);
+        // A group builds no node: a name written on it (`field('left', atLevel('++', Expr))`)
+        // names the one reference it holds.
+        walk(it.body, scope, children, where, arm, it.body.type === 'ref' ? it.field : undefined);
         return;
       case 'seq':
         for (const s of it.items) walk(s, scope, children, where, arm);

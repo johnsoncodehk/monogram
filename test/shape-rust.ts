@@ -535,7 +535,7 @@ async function main(): Promise<void> {
   check('toy CST≡AST accept equivalence', toyAcceptDiv === 0, `${toyCorpus.length} cases, ${toyAcceptDiv} divergences`);
   check('toy TS↔Rust event types iso (corpus)', toyIsoBad === 0, `${toyIsoN} compared, ${toyIsoBad} divergences`);
 
-  // SH3-1b: suppress is LED-only — prec-binary under exclude('*') must accept + iso
+  // SH3-1b: the context gates only the `?` led — prec-binary under ctx({ tern: false }) must accept + iso
   const sh31bNoplus = [
     'noplus 1 * 2;', 'noplus 1 * 2 * 3;', 'noplus (1*2);', 'noplus 1*2;',
     'noplus 1/2;', 'noplus 1*2+3;', 'noplus (1*2)*3;', 'noplus 1*(2*3);',

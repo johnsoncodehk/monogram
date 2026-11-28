@@ -60,7 +60,7 @@ for (const path of paths) {
     for (let ctx = 0; ctx < 4; ctx++) for (let lid = 0; lid < ids.lids.length; lid++) for (let kid = 0; kid < ids.kids.length; kid++) {
       checks++;
       const want = taken.every((s) => stepOk(s, lid, kid, ctx));
-      const got = g.lead.every((l) => ((inSet(l.set, lid, kid) || (l.ctx && ctxWord(ctx, lid))) === l.is));
+      const got = g.lead.every((l) => ((inSet(l.set, lid, kid) || (l.ctx !== 0 && ctxWord(ctx, lid))) === l.is));
       // A lead test may refuse MORE than the steps it took over (a refusal by the complement of the
       // candidate's FIRST: test/guard-refutation.ts proves those); it must never admit what they refuse.
       if (got && !want) { fail(`${where}: token (lid ${JSON.stringify(ids.lids[lid])}, kind ${JSON.stringify(ids.kids[kid])}) in context ${ctx}: steps ${want}, lead ${got}`); return; }

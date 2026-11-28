@@ -14,11 +14,11 @@
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type RuleIR, type NudRef, type Step, type Alt, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, CTX_WORD_BITS, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, TT_SKIP_PUNCT, isFirstGuardable, groupByPreserveOrder, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, TT_SKIP_PUNCT, isFirstGuardable, groupByPreserveOrder, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
-import { ST_CAPPED, ST_FORM, ST_TAIL, ST_SUP_NEXT, ST_SUP_CUR, RM_DIAGS, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
+import { ST_CAPPED, ST_FORM, ST_TAIL, RM_DIAGS, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { beginRsShape, RS_SLOT, rsIsPlanFn, rsPlanFns, rsShapeCall, rsShapeLowering, rsShapeRuntime, setRsShape, type RsShape } from './rust-shape.ts';
 import { ATOM, COMPARISON, findAnyName, stopBytes, unitMask, isList, isNum, isOpt, isRec, isRecList, isValList, isValTy, recName, type BinOp, type ListTy, type Lowering, type MetaInt, type MkMeta, type R, type TokInt } from '../ir/algo-ir.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
@@ -52,7 +52,7 @@ const guardCond = (g: Guard, t: string, keyed: boolean, recv = 'self'): string[]
     ...(g.pairs ?? []).map((x) => `${recv}.${rsLib('pair_in')}(${x.when.id}, &${t}, ${x.second.id})`)];
 // A guard's lead test (parser-ir.ts LeadTest) on the buffered token t.
 const leadRs = (l: LeadTest, t: string, recv: string): string => {
-  const inS = l.ctx ? `(in_token_set(${l.set}, &${t}) || (${recv}.${rsLib('ctx')} & ${CTX_WORD_BITS} != 0 && in_ctx_words(${recv}.ctx, &${t})))` : `in_token_set(${l.set}, &${t})`;
+  const inS = l.ctx ? `(in_token_set(${l.set}, &${t}) || (${recv}.${rsLib('ctx')} & ${l.ctx} != 0 && in_ctx_words(${recv}.ctx, &${t})))` : `in_token_set(${l.set}, &${t})`;
   return l.is ? inS : `!${inS}`;
 };
 // `if <conds> <body>` as one statement (just the body when there is no condition).
@@ -148,9 +148,9 @@ const rsNeed = (name: string): boolean => rsLibUses.has(name);
 // (head_leaf_text alone reads it). Without `src` nothing borrows the input, so the struct, its impls
 // and the guard that holds it take no lifetime: rsLt is the lifetime argument, `'a, ` or nothing.
 // Spanned's `off` / `tok_start` likewise (read by a Pratt rule's finish and the recovery engine).
-// The Pratt frame's state (capped, form, tail, the suppress sets): read by Pratt rules, target
+// The Pratt frame's state (capped, form, tail): read by Pratt rules, target
 // contexts and the recovery engine; a grammar with none of them has no such fields.
-const rsPrattInit = (ir: ParserIR): string => (rsNeed('pratt_state') ? ` capped: false, form: 0,${targetInitRs(ir)} tail: false, suppress_next: 0, suppress_cur: 0,` : '');
+const rsPrattInit = (ir: ParserIR): string => (rsNeed('pratt_state') ? ` capped: false, form: 0,${targetInitRs(ir)} tail: false,` : '');
 // A finish's (handle, offset, present) as Spanned: bound by name where a Pratt rule reads the span
 // (the offset then always is), else by position, so that a module's recovery form (which reads
 // the offset) only adds tokens to it (test/portable-lists.ts, the default prefix).
@@ -1233,7 +1233,7 @@ const finRs = (id: number | string, rest: string, p = 'self'): string => (SHAPE_
 // that took `let p = self`; `r`: in recognize form (ParserIR.forms), advancing and building
 // nothing. Rust: a body is a non-capturing closure `|p| …` (a `fn(&mut Parser<B>) -> bool`, so no
 // environment is allocated), whose receiver is its own `p` (inner); a choice's statements are a
-// closure called in place; a suppress / ctx body is a block expression.
+// closure called in place; a ctx body is a block expression.
 function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true): StepLowering {
   const R = r ? '_r' : '';
   const L: StepLowering = {
@@ -1292,9 +1292,8 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true):
     when: (mask, val) => `(${recv}.${rsLib('ctx')} & ${mask} == ${val})`,
     inPlace: (kind, stmts) => (kind === 'alt' ? `(|p: &mut Self| -> bool { ${stmts} })(${recv})` : stmts),
     ret: (cond) => cond,
-    suppress: (set, cond) => `{ ${recv}.suppress_next = ${set}; let _r = (${cond}); ${recv}.suppress_next = 0; _r }`,
     // The body is a boolean expression (no `?`, no return), so the context is put back on either outcome.
-    ctx: (ctx, cond) => `{ let _c = ${recv}.${rsLib('ctx')}; ${recv}.ctx = ${ctx}; let _r = (${cond}); ${recv}.ctx = _c; _r }`,
+    ctx: (keep, set, cond) => `{ let _c = ${recv}.${rsLib('ctx')}; ${recv}.ctx = ${ctxWord(keep, set, '_c')}; let _r = (${cond}); ${recv}.ctx = _c; _r }`,
     branch: (cond, clean) => branchRs(cond, r, clean),
     guarded: (first, branch) => `if let Some(t) = _ft { if ${firstCond(first, 't', ids)} ${branch} }`,
     choice: (peek, tries, total) => `${peek ? `let _ft = ${recv}.peek(); ` : ''}${tries.join(' ')}${total ? '' : ' false'}`,
@@ -1697,7 +1696,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
       lbpAbove: (lbp) => `${lbp} > min_bp`,
       sameLine: '!t.nl',
       notLeftLeaf: (words) => `!self.${rsLib('nll_blocked')}(&[${words.map(J).join(', ')}], &left)`,
-      notSuppressed: (set) => `self.suppress_cur != ${set}`,
+      when: (mask, val) => `self.ctx & ${mask} == ${val}`,
       ifAll: (parts) => (parts.length ? `if ${parts.join(' && ')} ` : ''),
     },
     ledArm: (i, cond, form, closes, exit, clean, rebind, capsFromTail) => { const fin = finK(`led${i}`); return `{
@@ -1742,12 +1741,7 @@ ${kids.map((k) => `                ${k} => { if !tail_closed { let sb = self.scr
             form = ${binF};${prattTail(r) === 'none' ? '' : ' tail_closed = true;'}
         }`; },
     entry: (bp) => `    fn parse_${r.name}(&mut self) -> Option<Spanned<B::H>> {
-        let prev = self.suppress_cur;
-        self.suppress_cur = self.suppress_next;
-        self.suppress_next = 0;
-        let r = self.${r.name}_bp(${bp ? '0' : ''});
-        self.suppress_cur = prev;
-        r
+        self.${r.name}_bp(${bp ? '0' : ''})
     }
     /// The operator row per lid (parser-ir prattOpRow: binary lbp / rbp / flags, postfix lbp / target, composite lead, led index).
     const ${r.name}_ROW: [u32; ${row.size}] = [${row.rows.join(', ')}];
@@ -2237,7 +2231,7 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
         let save = self.pos; let sb = self.scratch.len(); let ck = self.b.checkpoint();
         self.push_leaf(${ttIdOf(ar, '$templateHead')}, self.pos as u32, t.off, t.end); self.pos += 1;
         loop {
-            let expr = match interp(self) { Some(e) => e, None => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return None; } };
+            let expr = match ${ir.tpl?.holeCtx ? `{ let _hc = self.ctx; self.ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir.tpl.holeCtx.set, '_hc')}; let _hr = interp(self); self.ctx = _hc; _hr }` : 'interp(self)'} { Some(e) => e, None => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return None; } };
             if expr.present { self.scratch.push(expr.h); }
             let next = match self.peek() { Some(x) => x, None => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return None; } };
             if next.kid == ${kidOf(ids, "$templateMiddle")} { self.push_leaf(${ttIdOf(ar, '$templateMiddle')}, self.pos as u32, next.off, next.end); self.pos += 1; continue; }
@@ -2649,12 +2643,8 @@ struct Parser<${rsLt()}B: Builder = CstBuilder> {
     /// Assignment-target form of the node the last nud/bp call returned.
     form: u8,${targetFieldsRs(ir)}
     /// Whether the node the last nud call returned closes the access tail.
-    tail: bool,
-    /// Indices into the grammar's suppress sets (ParserIR.suppressSets; 0 = none): the set a
-    /// \`suppress\` step stages for the next Pratt call, and the set in force in the current one.
-    suppress_next: u16,
-    suppress_cur: u16,` : ''}${rsNeed('ctx') ? `
-    /// The [Await]/[Yield] context word in force (bit 1 await, bit 2 yield; see ParserIR's Ctx).
+    tail: bool,` : ''}${rsNeed('ctx') ? `
+    /// The context word in force (a bit per context parameter; see parser-ir.ts's context word).
     /// A \`ctx\` step sets it for its body and puts back what it found, so outside every such body it is 0.
     ctx: u8,` : ''}${rsNeed('head_leaf_text') ? `
     src: &'a str,` : ''}
@@ -2695,7 +2685,7 @@ ${rsNeed('ahead') ? `    #[inline(always)]
     fn ahead(&mut self, k: usize, is: bool) -> bool { match self.peek() { Some(t) => in_token_set(k, &t) == is, None => !is } }
 ` : ''}${rsNeed('ctx_word') ? `    #[inline(always)]
     /// Whether the next token is a word the context in force reserves; outside every context it reads nothing.
-    fn ctx_word(&mut self) -> bool { ${ctxWordLids(ir, ids).length ? `self.ctx & ${CTX_WORD_BITS} != 0 && match self.peek() { Some(t) => in_ctx_words(self.ctx, &t), None => false }` : 'false'} }
+    fn ctx_word(&mut self) -> bool { ${ctxWordLids(ir, ids).length ? `self.ctx & ${ctxWordBits(ir)} != 0 && match self.peek() { Some(t) => in_ctx_words(self.ctx, &t), None => false }` : 'false'} }
 ` : ''}${rsNeed('second_in') ? `    /// Whether the token after the current one is in token set k (a longest-match candidate's SECOND guard).
     #[inline(always)]
     fn second_in(&mut self, k: usize) -> bool {
@@ -3071,7 +3061,6 @@ function rustShapeFirstOfSteps(steps: Step[]): FirstSig {
         return 'done';
       }
       case 'seq':
-      case 'suppress':
       case 'ctx': return walkSeq(s.steps);
       case 'look':
       case 'ahead':
@@ -3344,7 +3333,6 @@ function emitRustAstRdAltSteps(
       case 'star': return visible(s.step);
       case 'opt':
       case 'seq':
-      case 'suppress':
       case 'ctx': return s.steps.some(visible);
       case 'sep': return visible(s.elem);
       case 'altlit': return s.opts.some((o) => !rustLeafDropped(o.ttype, leaves));
@@ -3361,7 +3349,7 @@ function emitRustAstRdAltSteps(
    *  pos/vals (so a surrounding txn can use the 2-field light snapshot).
    *  lit/tok/altlit touch pos + vals only; sameLine is read-only; look is
    *  self-restoring (full ck/restore inside) and externally transparent;
-   *  suppress self-restores suppress_next, ctx the context. Visible star/opt/sep/alt write
+   *  ctx self-restores the context. Visible star/opt/sep/alt write
    *  the arena via shape_pack_range/shape_list_from on success paths —
    *  impure. rule/ruleBp call parse_ast_* which may write the arena
    *  (customs/pack) — always impure. */
@@ -3376,7 +3364,6 @@ function emitRustAstRdAltSteps(
       case 'ahead': return true;
       case 'aheadCtx': return true;
       case 'look': return true;
-      case 'suppress': return s.steps.every(pure);
       case 'ctx': return s.steps.every(pure);
       case 'seq': return s.steps.every(pure);
       case 'star': return !visible(s.step) && pure(s.step);
@@ -3390,8 +3377,8 @@ function emitRustAstRdAltSteps(
   /** M18: txn snapshot pair — pure guarded steps get a light snapshot of the
    *  three mutable channels a pure txn can touch (pos, vals, ap_stack — the
    *  alt-branch shell pushes ap_stack inside the guarded region, so the light
-   *  restore must rewind it too); anything that can touch the arena, suppress
-   *  state or capped keeps the full ShapeCk. */
+   *  restore must rewind it too); anything that can touch the arena or capped
+   *  keeps the full ShapeCk. */
   const txnCk = (v: string, light: boolean): string =>
     light ? `let ${v} = (self.pos, self.vals.len(), self.ap_stack.len());` : `let ${v} = self.shape_ck();`;
   const txnRestore = (v: string, light: boolean): string =>
@@ -3439,7 +3426,7 @@ function emitRustAstRdAltSteps(
       case 'ahead':
         return `if ${okVar} && self.toks.get(self.pos).map_or(false, |t| in_token_set(${s.set}, t)) != ${s.is} { ${okVar} = false; }`;
       case 'aheadCtx':
-        return `if ${okVar} && self.toks.get(self.pos).map_or(false, |t| in_token_set(${s.set}, t) || (self.ctx & ${CTX_WORD_BITS} != 0 && in_ctx_words(self.ctx, t))) != ${s.is} { ${okVar} = false; }`;
+        return `if ${okVar} && self.toks.get(self.pos).map_or(false, |t| in_token_set(${s.set}, t) || in_ctx_words(self.ctx, t)) != ${s.is} { ${okVar} = false; }`;
       case 'look': {
         // Gate on okVar to match TS `&&` short-circuit — otherwise probe still
         // runs after a failed predecessor and can re-enter recursive rules.
@@ -3456,23 +3443,12 @@ function emitRustAstRdAltSteps(
             if _probe_hit != ${s.is} { ${okVar} = false; }
         }`;
       }
-      case 'suppress': {
-        const sok = local('sup_ok');
-        return `if ${okVar} {
-            let _sn_save = self.suppress_next;
-            self.set_suppress_next(${s.set});
-            let mut ${sok} = true;
-            ${emitSteps(s.steps, sok)}
-            self.set_suppress_next(_sn_save);
-            if !${sok} { ${okVar} = false; }
-        }`;
-      }
       case 'ctx': {
         // The steps hold no return and no \`?\`, so the context is put back on either outcome.
         const cok = local('ctx_ok');
         return `if ${okVar} {
             let _ctx_save = self.ctx;
-            self.ctx = ${s.ctx};
+            self.ctx = ${ctxWord(s.keep, s.set, '_ctx_save')};
             let mut ${cok} = true;
             ${emitSteps(s.steps, cok)}
             self.ctx = _ctx_save;
@@ -4030,7 +4006,7 @@ function emitRustPrattMethod(
         let mut kids: Vec<SVal<'a>> = vec![SVal::Str(t.off, t.end - t.off)];
         self.pos += 1;
         loop {
-            let accept_hole = match self.parse_ast_${holeRule}() {
+            let accept_hole = match ${ir.tpl?.holeCtx ? `{ let _hc = self.ctx; self.ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir.tpl.holeCtx.set, '_hc')}; let _hr = self.parse_ast_${holeRule}(); self.ctx = _hc; _hr }` : `self.parse_ast_${holeRule}()`} {
                 Some(v) => v,
                 None => { self.shape_tpl_restore(&save_snap); return None; }
             };
@@ -4578,7 +4554,7 @@ function emitRustPrattMethod(
     const stepsCloseWithGt = (steps: Step[]): boolean => {
       for (const s of steps) {
         if (s.t === 'lit' && s.value === '>') return true;
-        if (s.t === 'seq' || s.t === 'suppress' || s.t === 'ctx') { if (stepsCloseWithGt(s.steps)) return true; }
+        if (s.t === 'seq' || s.t === 'ctx') { if (stepsCloseWithGt(s.steps)) return true; }
       }
       return false;
     };
@@ -4604,7 +4580,8 @@ function emitRustPrattMethod(
           const set = rule.ledNotLeftLeaf[i]!;
           parts.push(`{ let _ht = self.shape_head_text(left); !matches!(Self::shape_sval_str(&self.arena, _ht), ${set.map((x) => J(x)).join(' | ')}) }`);
         }
-        for (const set of rule.ledSuppressedIn[i]!) parts.push(`self.suppress_cur != ${set}`);
+        const gate = rule.ledWhen[i];
+        if (gate) parts.push(`self.ctx & ${gate.mask} == ${gate.val}`);
         const st = emptySteps(b.steps);
         let finish: string;
         if (ledSlot.kind === 'custom') {
@@ -4677,16 +4654,7 @@ function emitRustPrattMethod(
   const hasLoop = !!(ledCode || postfixCode || postfixTokCode || binaryBody);
 
   return `${tplHelperCode}    fn parse_ast_${rule.name}(&mut self) -> Option<${ret}> {
-        // Fast path: no pending suppress swap — skip the log traffic.
-        if self.suppress_next == 0 && self.suppress_cur == 0 {
-            return self.parse_ast_${rule.name}_bp(0);
-        }
-        let prev = self.suppress_cur;
-        let _sn = self.take_suppress_next();
-        self.set_suppress_cur(_sn);
-        let r = self.parse_ast_${rule.name}_bp(0);
-        self.set_suppress_cur(prev);
-        r
+        self.parse_ast_${rule.name}_bp(0)
     }
     fn parse_ast_${rule.name}_bp(&mut self, min_bp: i64) -> Option<${ret}> {
         let _off = self.current_off();
@@ -4723,7 +4691,7 @@ function rustShapeUnsupported(ir: ParserIR, shapeIR: ShapeIR): Array<{ rule: str
       if (!supportedLeaf(step.name) || shapeIR.leaves[step.name]?.action === 'drop') note(rule, `step:tok-policy:${step.name}`);
     } else if (step.t === 'alt') {
       for (const branch of step.branches) for (const s of branch) walkStep(rule, s);
-    } else if (step.t === 'opt' || step.t === 'seq' || step.t === 'suppress' || step.t === 'ctx') {
+    } else if (step.t === 'opt' || step.t === 'seq' || step.t === 'ctx') {
       for (const s of step.steps) walkStep(rule, s);
     } else if (step.t === 'look') {
       for (const s of ir.lookaheads[step.id]!) walkStep(rule, s);
@@ -5030,9 +4998,6 @@ pub trait ShapeCustoms<'a> {
 pub struct DefaultShapeCustoms;
 impl ShapeCustoms<'_> for DefaultShapeCustoms {}
 
-// suppress_next / suppress_cur are indices into the grammar's suppress sets
-// (ParserIR.suppressSets; 0 = none): no allocation, and the undo log just
-// records old values (SH3-6 M3).
 #[derive(Clone, Copy)]
 struct ShapeCk {
     pos: usize,
@@ -5049,7 +5014,6 @@ struct ShapeCk {
     // reclaimed), not a dangling-ref bug. strings is near-unused in this grammar
     // (head_text is rare), so the leak is negligible.
     ap_len: usize,
-    suppress_log_len: usize,
     capped: bool,
     // events_len is only meaningful when emit_events (parse_ast_with_buf /
     // parse_stream_buf). With emit_events=false events never grows, so shape_ck
@@ -5060,8 +5024,6 @@ struct ShapeCk {
 #[derive(Clone, Copy)]
 struct ShapeTplSnap {
     pos: usize,
-    suppress_next: u16,
-    suppress_cur: u16,
     capped: bool,
     events_len: usize,
 }
@@ -5078,10 +5040,7 @@ struct ShapeParser<'a, 'c, C: ShapeCustoms<'a>> {
     vals: Vec<SVal<'a>>,
     /// Global alt_path stack: rule alt index + nested alt-step branch picks.
     ap_stack: Vec<usize>,
-    suppress_next: u16,
-    suppress_cur: u16,
-    suppress_log: Vec<(u8, u16)>,
-    /// The [Await]/[Yield] context word in force (see Parser::ctx); a \`ctx\` step restores it itself.
+    /// The context word in force (see Parser::ctx); a \`ctx\` step restores it itself.
     ctx: u8,
     capped: bool,
     /// Assignment-target form of the node the last nud/bp call returned.
@@ -5128,35 +5087,15 @@ impl<'a, 'c, C: ShapeCustoms<'a>> ShapeParser<'a, 'c, C> {
         self.pos += 1;
         Some(span)
     }
-    #[inline(always)]
-    fn set_suppress_next(&mut self, v: u16) {
-        let old = std::mem::replace(&mut self.suppress_next, v);
-        self.suppress_log.push((0, old));
-    }
-    #[inline(always)]
-    fn set_suppress_cur(&mut self, v: u16) {
-        let old = std::mem::replace(&mut self.suppress_cur, v);
-        self.suppress_log.push((1, old));
-    }
-    #[inline(always)]
-    fn take_suppress_next(&mut self) -> u16 {
-        let old = std::mem::take(&mut self.suppress_next);
-        self.suppress_log.push((0, old));
-        old
-    }
     fn shape_tpl_snap(&self) -> ShapeTplSnap {
         ShapeTplSnap {
             pos: self.pos,
-            suppress_next: self.suppress_next,
-            suppress_cur: self.suppress_cur,
             capped: self.capped,
             events_len: self.events.len(),
         }
     }
     fn shape_tpl_restore(&mut self, snap: &ShapeTplSnap) {
         self.pos = snap.pos;
-        self.suppress_next = snap.suppress_next;
-        self.suppress_cur = snap.suppress_cur;
         self.capped = snap.capped;
         self.events.truncate(snap.events_len);
     }
@@ -5167,7 +5106,6 @@ impl<'a, 'c, C: ShapeCustoms<'a>> ShapeParser<'a, 'c, C> {
             vals_len: self.vals.len(),
             lists_len: self.arena.lists.len(),
             ap_len: self.ap_stack.len(),
-            suppress_log_len: self.suppress_log.len(),
             capped: self.capped,
             // events_len is structurally 0 when emit_events=false (events never
             // grows); gating the load here keeps the parse_ast snapshot cheaper
@@ -5181,13 +5119,6 @@ impl<'a, 'c, C: ShapeCustoms<'a>> ShapeParser<'a, 'c, C> {
         self.vals.truncate(ck.vals_len);
         self.arena.lists.truncate(ck.lists_len);
         self.ap_stack.truncate(ck.ap_len);
-        while self.suppress_log.len() > ck.suppress_log_len {
-            match self.suppress_log.pop() {
-                Some((0, old)) => self.suppress_next = old,
-                Some((_, old)) => self.suppress_cur = old,
-                None => break,
-            }
-        }
         self.capped = ck.capped;
         // Only the emit_events walk (parse_ast_with_buf / parse_stream_buf)
         // populates self.events, so only that path needs the rollback truncate.
@@ -5495,7 +5426,7 @@ fn parse_ast_impl<'a, 'c, C: ShapeCustoms<'a>>(src: &'a str, customs: &'c C, emi
         },
         vals: Vec::with_capacity(1024),
         ap_stack: Vec::with_capacity(256),
-        suppress_next: 0, suppress_cur: 0, ctx: 0, suppress_log: Vec::with_capacity(64), capped: false, form: 0,${targetInitRs(ir)} tail: false,
+        ctx: 0, capped: false, form: 0,${targetInitRs(ir)} tail: false,
         emit_events,
         events: events_init,
     };
@@ -5927,6 +5858,7 @@ ${decls.join('')}${shared.recoveryFamily(ir, true).split('\n').map((l) => (l ? `
     fn en_ahead(&mut self, set: isize, is: bool) -> bool { self.p.ahead(set as usize, is) }
     fn en_ctx_word(&mut self) -> bool { self.p.ctx_word() }
     fn en_when(&mut self, mask: isize, val: isize) -> bool { (self.p.ctx as isize) & mask == val }
+    fn en_ctx_set(&mut self, keep: isize, set: isize) { self.p.ctx = (((self.p.ctx as isize) & keep) | set) as u8; }
     fn en_second_in(&mut self, set: isize) -> bool { self.p.second_in(set as usize) }
     fn en_look(&mut self, id: isize) -> bool { ${dLook} }
     fn en_rule(&mut self, r: isize) -> bool { ${dRule} }
@@ -5983,11 +5915,11 @@ ${decls.join('')}${shared.recoveryFamily(ir, true).split('\n').map((l) => (l ? `
     }
     fn en_st(&mut self, k: isize) -> isize {
         let p = &*self.p;
-        match k { ${ST_CAPPED} => p.capped as isize, ${ST_FORM} => p.form as isize, ${ST_TAIL} => p.tail as isize, ${ST_SUP_NEXT} => p.suppress_next as isize, ${ST_SUP_CUR} => p.suppress_cur as isize, _ => p.ctx as isize }
+        match k { ${ST_CAPPED} => p.capped as isize, ${ST_FORM} => p.form as isize, ${ST_TAIL} => p.tail as isize, _ => p.ctx as isize }
     }
     fn en_set_st(&mut self, k: isize, v: isize) {
         let p = &mut *self.p;
-        match k { ${ST_CAPPED} => p.capped = v != 0, ${ST_FORM} => p.form = v as u8, ${ST_TAIL} => p.tail = v != 0, ${ST_SUP_NEXT} => p.suppress_next = v as u16, ${ST_SUP_CUR} => p.suppress_cur = v as u16, _ => p.ctx = v as u8 }
+        match k { ${ST_CAPPED} => p.capped = v != 0, ${ST_FORM} => p.form = v as u8, ${ST_TAIL} => p.tail = v != 0, _ => p.ctx = v as u8 }
     }
     fn en_tick(&mut self) { self.steps += 1; }
 ${hasRebind(ir) ? `    // The re-bind (rebind-family.ts): the parser's marks and token read; the capped operand interpreted.
@@ -6075,7 +6007,7 @@ pub fn parse_total_work<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (O
     p.scratch.clear();
     p.pos = 0;
     p.look_reset();
-    p.capped = false; p.form = 0; p.tail = false; p.suppress_next = 0; p.suppress_cur = 0; p.ctx = 0;
+    p.capped = false; p.form = 0; p.tail = false; p.ctx = 0;
     let tab_rt: &'static [isize] = TAB_RT.get_or_init(|| unpack_ints(TABS_RT));
     let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0 };
     rv.ri_total();

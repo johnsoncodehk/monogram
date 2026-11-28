@@ -57,7 +57,6 @@ function slotsOfStep(s: Step, leaves: Record<string, TokenLeafPolicy>): Slot[] {
       return [{ k: 'alt', branches: s.branches.map((b) => b.flatMap((x) => slotsOfStep(x, leaves))) }];
     case 'seq':
       return s.steps.flatMap((x) => slotsOfStep(x, leaves));
-    case 'suppress':
     case 'ctx':
       return s.steps.flatMap((x) => slotsOfStep(x, leaves));
     case 'look':

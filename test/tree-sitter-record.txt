@@ -64,7 +64,6 @@ javascript | test262 | rejects | import-attributes-not-rendered | test/language/
 javascript | test262 | rejects | marker-wins-over-marker-free-reading | test/language/statements/await-using/syntax/await-using-declaring-let-split-across-two-lines.js
 javascript | test262 | rejects | marker-wins-over-marker-free-reading | test/language/statements/generators/yield-as-generator-declaration-binding-identifier.js
 javascript | test262 | rejects | non-ascii-whitespace-not-skipped | test/language/module-code/source-phase-import/import-source-newlines_FIXTURE.js
-javascript | test262 | rejects | unclassified | test/annexB/language/statements/for-in/bare-initializer.js
 javascript | test262 | rejects | unclassified | test/annexB/language/statements/for-in/const-initializer.js
 javascript | test262 | rejects | unclassified | test/annexB/language/statements/for-in/let-initializer.js
 javascript | test262 | rejects | unclassified | test/annexB/language/statements/for-in/nonstrict-initializer.js
@@ -192,7 +191,7 @@ javascript | test262 | rejects | unclassified | test/language/white-space/after-
 javascript | test262 | rejects | unclassified | test/language/white-space/after-regular-expression-literal-zwnbsp.js
 javascript | test262 | rejects | unclassified | test/language/white-space/between-nbsp.js
 javascript | test262 | spans | other | files 30
-javascript | test262 | spans | totals | span-equal 23199 of 23229, interpreter spans missing 14, extra tree-sitter spans 29
+javascript | test262 | spans | totals | span-equal 23196 of 23226, interpreter spans missing 14, extra tree-sitter spans 29
 javascriptreact | line breaks | rejects | unclassified | "function f() { return\n/a/ }"
 javascriptreact | lookaheads | accepts | unclassified | "try {}"
 javascriptreact | lookaheads | accepts | unclassified | "x = () => {}.x;"

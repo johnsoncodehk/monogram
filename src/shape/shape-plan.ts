@@ -736,7 +736,7 @@ function shapeSteps(r: RuleIR, tags: Map<string, Numbering>, marked: Map<RuleExp
       switch (o.t) {
         case 'star': o.step = c(o.step, inner); break;
         case 'sep': o.elem = c(o.elem, inner); break;
-        case 'opt': case 'seq': case 'suppress': case 'ctx': o.steps = o.steps.map((x) => c(x, inner)); break;
+        case 'opt': case 'seq': case 'ctx': o.steps = o.steps.map((x) => c(x, inner)); break;
         case 'alt': o.branches = o.branches.map((b) => b.map((x) => c(x, inner))); break;
       }
       return o;

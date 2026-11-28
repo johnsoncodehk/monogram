@@ -41,7 +41,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
   const setLid = ir.tokenSets.map((s) => { const a = new Uint8Array(ids.lids.length); for (const l of s.lits) { const i = ids.lids.indexOf(l); if (i <= 0) throw new Error('lit ' + l); a[i] = 1; } return a; });
   const setKid = ir.tokenSets.map((s) => { const a = new Uint8Array(ids.kids.length); for (const k of s.toks) { const i = ids.kids.indexOf(k); if (i <= 0) throw new Error('kid ' + k); a[i] = 1; } return a; });
   const inSet = (k: number, t: Tok) => setLid[k]![t.lid] === 1 || setKid[k]![t.kid] === 1;
-  const ctxWordLids = ir.ctxWords.map((w, i) => ({ bit: 1 << i, lid: lidOf(w) }));
+  const ctxWordLids = ir.ctxWords.flatMap((w, i) => (w === undefined ? [] : [{ bit: 1 << i, lid: lidOf(w) }]));
   const firstCond = (f: NonNullable<FirstSig>, t: Tok) => f.lits.some((l) => t.lid === lidOf(l)) || f.toks.some((k) => t.kid === kidOf(k));
   const ruleByName = new Map(ir.rules.map((r) => [r.name, r]));
   const ruleId = (name: string) => ar.ruleNames.indexOf(name);
@@ -49,7 +49,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
 
   // ── parser state ──
   let toks: Tok[] = [];
-  let pos = 0, capped = false, form = 0, tail = false, suppressNext = 0, suppressCur = 0, ctx = 0;
+  let pos = 0, capped = false, form = 0, tail = false, ctx = 0;
   // children under construction (a node handle >= 0, a leaf < 0) and the built nodes
   const scratch: number[] = [];
   type NodeRec = { rule: number; kids: number[] };
@@ -124,15 +124,15 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
   const ahead = (k: number, is: boolean): boolean => { const t = peek(); return t !== null ? inSet(k, t) === is : !is; };
   // A prefix operator at lid; a gated one (`await`: its `when`) only where the context word passes.
   const preAt = (r: PrattRule, lid: number) => { const p = pre.get(r)!.get(lid); return p !== undefined && p.when !== undefined && (ctx & p.when.mask) !== p.when.val ? undefined : p; };
-  const ctxWordT = (t: Tok) => (ctx & 3) !== 0 && ctxWordLids.some((w) => (ctx & w.bit) !== 0 && t.lid === w.lid);
+  const ctxWordT = (t: Tok) => ctxWordLids.some((w) => (ctx & w.bit) !== 0 && t.lid === w.lid);
   const ctxWord = () => { const t = peek(); return t !== null && ctxWordT(t); };
   const callRule = (x: Sp | null): boolean => { if (x === null) return false; scratch.push(x.h); return true; };
 
   const guardSteps = (g: Guard, steps: Step[]): Step[] => steps.slice(g?.skip ?? 0);
   // ── checks ──
   // The state a refused attempt starts from and must leave untouched.
-  const saveState = () => ({ pos, sb: scratch.length, ck: checkpoint(), ctx, capped, form, tail, suppressNext, suppressCur });
-  const putState = (s: ReturnType<typeof saveState>) => { pos = s.pos; scratch.length = s.sb; restore(s.ck); ctx = s.ctx; capped = s.capped; form = s.form; tail = s.tail; suppressNext = s.suppressNext; suppressCur = s.suppressCur; };
+  const saveState = () => ({ pos, sb: scratch.length, ck: checkpoint(), ctx, capped, form, tail });
+  const putState = (s: ReturnType<typeof saveState>) => { pos = s.pos; scratch.length = s.sb; restore(s.ck); ctx = s.ctx; capped = s.capped; form = s.form; tail = s.tail; };
   // Attempt `body` from here as if unrefused; the position it ends at, or -1 when it fails. The
   // parser's state is put back after.
   function attempt(body: () => boolean): number {
@@ -145,10 +145,10 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
   const bad = (msg: string) => { if (unsound.length < 20) unsound.push(msg); else unsound.length = 20; };
   // ── elided marks ──
   // The state a body that fails clean must leave as it found it: what a mark puts back (position,
-  // scratch list, nodes) and the context and suppress sets (their steps put them back on either
+  // scratch list, nodes) and the context word (its steps put them back on either
   // outcome). capped / form / tail are not in it: they describe the last Pratt call's node, are
   // read only right after a call that matched, and no mark puts them back.
-  const stateKey = () => `${pos},${scratch.length},${nodes.length},${ctx},${suppressNext},${suppressCur}`;
+  const stateKey = () => `${pos},${scratch.length},${nodes.length},${ctx}`;
   // The step after each step of every step list (what follows a repetition, which may doom its body).
   const nextOf = new Map<Step, Array<Step | undefined>>();
   {
@@ -160,7 +160,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
     const walk = (l: Step[]): void => l.forEach((s, k) => {
       const a = nextOf.get(s); if (a) a.push(l[k + 1]); else nextOf.set(s, [l[k + 1]]);
       if (s.t === 'star') walk([s.step]); else if (s.t === 'sep') walk([s.elem]);
-      else if (s.t === 'opt' || s.t === 'seq' || s.t === 'suppress' || s.t === 'ctx') walk(s.steps);
+      else if (s.t === 'opt' || s.t === 'seq' || s.t === 'ctx') walk(s.steps);
       else if (s.t === 'alt') s.branches.forEach(walk);
     });
     lists.forEach(walk);
@@ -204,8 +204,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
       case 'seq': return all(s.steps, r);
       case 'sameLine': { const t = peek(); return t !== null && !t.nl; }
       case 'when': return (ctx & s.mask) === s.val;
-      case 'suppress': { suppressNext = s.set; const ok = all(s.steps, r); suppressNext = 0; return ok; }
-      case 'ctx': { const c0 = ctx; ctx = s.ctx; const ok = all(s.steps, r); ctx = c0; return ok; }
+      case 'ctx': { const c0 = ctx; ctx = (ctx & s.keep) | s.set; const ok = all(s.steps, r); ctx = c0; return ok; }
       // Not modelled (no grammar this engine runs declares a target context): say so, not a silent reject.
       case 'assignTarget': throw new Error(`ir-engine: the declared assignment-target check (${s.ctx}) is not modelled`);
     }
@@ -221,10 +220,10 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
   };
   // `f` runs under a mark that saves the position and the scratch list only (MarkForm 'leaves'):
   // failing, it must have left everything else as it found it, the builder's nodes above all
-  // (what the full mark's checkpoint would have dropped), and the context and suppress sets.
+  // (what the full mark's checkpoint would have dropped), and the context word.
   function leavesOnly(st: Step, f: () => boolean): boolean {
     if (checking) return f();
-    const key = () => `${nodes.length},${ctx},${suppressNext},${suppressCur}`;
+    const key = () => `${nodes.length},${ctx}`;
     const k0 = key(), n0 = nodes.length, p0 = pos, s0 = stateKey();
     const ok = f();
     if (ok) return true;
@@ -340,7 +339,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
     if (mut?.guard === g && t !== null && t.lid === mut.lid && pos === mut.pos) return false;
     if (!keyed && g.first) { if (t === null || !inSet(g.first.id, t)) return false; }
     if (g.second !== null) { const i = pos + 1; if (!(i < toks.length && inSet(g.second.id, toks[i]!))) return false; }
-    for (const l of g.lead) { if (t === null) return false; const x = inSet(l.set, t) || (l.ctx && ctxWordT(t)); if (x !== l.is) return false; }
+    for (const l of g.lead) { if (t === null) return false; const x = inSet(l.set, t) || (l.ctx !== 0 && ctxWordT(t)); if (x !== l.is) return false; }
     for (const x of g.pairs ?? []) if (!pairOk(x, t, g)) return false;
     return true;
   };
@@ -388,7 +387,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
     if (x.all) return guardOk(g, t, false);
     if (x.first && !inSet(g.first!.id, t)) return false;
     if (g.second !== null) { const i = pos + 1; if (!(i < toks.length && inSet(g.second.id, toks[i]!))) return false; }
-    for (const k of x.lead) { const l = g.lead[k]!; const v = inSet(l.set, t) || (l.ctx && ctxWordT(t)); if (v !== l.is) return false; }
+    for (const k of x.lead) { const l = g.lead[k]!; const v = inSet(l.set, t) || (l.ctx !== 0 && ctxWordT(t)); if (v !== l.is) return false; }
     for (const k of x.pairs ?? []) if (!pairOk(g.pairs![k]!, t, g)) return false;
     return true;
   };
@@ -508,10 +507,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
     postfixKids.set(r, new Set(r.postfixToks.map(kidOf)));
   }
   function parsePratt(r: PrattRule): Sp | null {
-    const prev = suppressCur; suppressCur = suppressNext; suppressNext = 0;
-    const x = prattBp(r, 0);
-    suppressCur = prev;
-    return x;
+    return prattBp(r, 0);
   }
   function matchTemplate(hole: string): Sp | null {
     const t = peek();
@@ -577,7 +573,8 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
           if (r.ledSameLine[i] && t.nl) continue;
           const nl = r.ledNotLeftLeaf[i];
           if (nl && nl.includes(headLeafText(src, left.h))) continue;
-          if (r.ledSuppressedIn[i]!.includes(suppressCur)) continue;
+          const gate = r.ledWhen[i];
+          if (gate && (ctx & gate.mask) !== gate.val) continue;
           const ledSave = pos, sb = scratch.length, ck = checkpoint();
           scratch.push(left.h);
           // A clean led arm (PrattRule.ledClean) takes no builder checkpoint: failing, it must have built no node.
@@ -792,7 +789,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
   // `entry`: the rule the run parses the whole input as (the grammar's entry by default).
   return function run(tokens: Tok[], text: string, entry: string = ir.entry): Outcome {
     toks = tokens; src = text;
-    pos = 0; capped = false; form = 0; tail = false; suppressNext = 0; suppressCur = 0; ctx = 0;
+    pos = 0; capped = false; form = 0; tail = false; ctx = 0;
     scratch.length = 0; nodes.length = 0; opEnd.clear(); checking = base; checked = 0; cleanChecked = 0; leavesChecked = 0; unsound = []; found = {};
     const root = parseRule(entry);
     const accept = root !== null && pos === toks.length;
