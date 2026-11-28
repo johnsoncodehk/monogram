@@ -2,9 +2,9 @@ import type { Grammar, RuleExpr, RuleDecl, TokenPattern } from '../grammar/types
 import { collectLiterals, isKeywordLiteral, ZERO_WIDTH_MARKERS, isZeroWidthMarker } from '../grammar/grammar-utils.ts';
 import { buildLr, END, type LeafGraph, type LrAnalysis } from './lr-automaton.ts';
 import { info as tokenPatternInfo, continuesAt, type CSet } from '../grammar/lex-match-plan.ts';
-import { analyzeGrammar, findEntryRule } from '../grammar/grammar-analysis.ts';
+import { analyzeGrammar, findEntryRule, hasMarker } from '../grammar/grammar-analysis.ts';
 import { identifierClassesOf, uniClassRanges, uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
-import { scopeToCapture, tokenCapture } from './highlight-roles.ts';
+import { positionRules, scopeToCapture, tokenCapture, declarationNames, type PositionRule } from './highlight-roles.ts';
 import { tokenPatternFirstCharSet, type TokenPatternFirstSet, tokenPatternIsNever, tokenPatternLiteralPrefix, tokenPatternLiteralPrefixes, tokenPatternSource, tokenPatternStringDelimiters, tokenPatternTrailingCharClass } from '../grammar/token-pattern.ts';
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -283,14 +283,6 @@ interface GrammarJsContext {
   namesRules: Map<string, string>;
   /** The keywords given both readings (buildGrammarJs fills it). */
   bothReadings: string[];
-}
-
-function hasMarker(expr: RuleExpr): boolean {
-  if (expr.type === 'op' || expr.type === 'prefix' || expr.type === 'postfix') return true;
-  if (expr.type === 'seq' || expr.type === 'alt') return expr.items.some(hasMarker);
-  if (expr.type === 'quantifier' || expr.type === 'group') return hasMarker(expr.body);
-  if (expr.type === 'sep') return hasMarker(expr.element);
-  return false;
 }
 
 /** Pre-scan every rule body for named treeSitterRelax groups (`treeSitterRuleName`), collecting name → relaxed
@@ -3259,7 +3251,7 @@ function buildTokenTreeSitter(source: Grammar, grammarName: string): Omit<TreeSi
   // Find the identifier nodes that follow a declaration keyword, so we can wrap
   // them in `field('name', …)` in grammar.js AND emit standard `name:` highlight
   // queries for them. Same shape rule gen-textmate.ts uses (inferIdentScope).
-  const nameFields = collectNameFields(source);
+  const nameFieldNodes = collectNameFields(source);
 
   // ε-elimination set (see makeNonEmpty): the start rule is the entry rule, emitted FIRST below.
   const entryName = findEntryRule(grammar);
@@ -3310,13 +3302,13 @@ function buildTokenTreeSitter(source: Grammar, grammarName: string): Omit<TreeSi
     precedenceOrders: [],
     templatePlan,
     interpolationPlans,
-    nameFieldNodes: nameFields.nodes,
+    nameFieldNodes,
     treeSitterSharedRules: collectTreeSitterSharedRules(grammar),
     firstFilters,
   };
 
   const grammarJs = buildGrammarJs(ctx, grammarName);
-  const highlightsScm = buildHighlightsScm(source, ctx, nameFields.byRule);
+  const highlightsScm = buildHighlightsScm(source, ctx);
   const { scannerC, externalTokens } = buildScannerC(grammar, ctx, grammarName);
 
   return { grammarJs, highlightsScm, scannerC, externalTokens, assertions: assertions.records, ...(ctx.reserved.word ? { contextualKeywords: ctx.bothReadings } : {}), startMarkers: startMarkers.report };
@@ -3593,11 +3585,7 @@ interface ScmRule {
  * so specific patterns (literal keyword lists) are emitted AFTER the broad
  * identifier fallback.
  */
-function buildHighlightsScm(
-  grammar: Grammar,
-  ctx: GrammarJsContext,
-  nameFieldsByRule: { rule: string; capture: string; keyword: string }[],
-): string {
+function buildHighlightsScm(grammar: Grammar, ctx: GrammarJsContext): string {
   const { scopeOverrides } = grammar;
   const out: string[] = [];
 
@@ -3727,104 +3715,50 @@ function buildHighlightsScm(
     out.push('');
   }
 
-  // ── Definition names via the `name` field emitted in grammar.js ──
-  // The identifier after a declaration keyword was wrapped in field('name', …),
-  // so we query it with the STANDARD tree-sitter form (no custom predicate).
-  // Capture chosen by the same inferIdentScope rule gen-textmate uses
-  // (storage.type.function* → @function; storage.type.X → @type).
-  if (identSnake && nameFieldsByRule.length > 0) {
-    out.push(';; Declaration names (via the `name` field) → @function / @type.');
-    // De-dup by (rule, capture) and group: one query per rule.
-    const seen = new Set<string>();
-    for (const nf of nameFieldsByRule) {
-      const key = `${nf.rule}${nf.capture}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push(`(${nf.rule} name: (${identSnake}) ${nf.capture})`);
-    }
-    out.push('');
-  }
-
-  // ── Type-reference positions → @type (structural, no hardcoded vocabulary) ──
-  // An identifier sitting inside a `type`-flagged rule's node IS a type reference
-  // (primitive, user type, or a qualified-name part — the nesting carries each one).
-  // This is the tree-sitter analogue of gen-textmate's entity.name.type inference, and the
-  // reason builtins/primitives need no @type predicate: position decides type-ness.
-  // Keyword-anchored declaration names: the generic capture above is ambiguous when
-  // one decl rule is shared across kinds (a `class` name vs a `function` name look
-  // identical). Anchoring on the keyword token gives each kind its own capture, and
-  // reaches names with no `name` field (a bare type-alias name). Emitted later, wins.
-  if (identSnake && nameFieldsByRule.length > 0) {
-    const seenKw = new Set<string>();
-    const kwLines: string[] = [];
-    for (const nf of nameFieldsByRule) {
-      const key = `${nf.rule} ${nf.keyword} ${nf.capture}`;
-      if (seenKw.has(key)) continue;
-      seenKw.add(key);
-      kwLines.push(`(${nf.rule} ${jsString(nf.keyword)} (${identSnake}) ${nf.capture})`);
-    }
-    if (kwLines.length > 0) {
-      out.push(';; Declaration names, keyword-anchored (disambiguates shared decl rules).');
-      out.push(...kwLines);
-      out.push('');
-    }
-  }
-
+  // ── Position rules (src/editor/highlight-roles.ts `positionRules`): each a query on the
+  //    tree, in the table's priority order (later wins, as in tree-sitter) ──
   if (identSnake) {
-    const typeFlagged = new Set(grammar.rules.filter(r => r.flags.includes('type')).map(r => r.name));
-    const typeRuleSnakes = [...new Set([...typeFlagged].map(n => ctx.ruleSnake.get(n)!))].filter(Boolean);
-    if (typeRuleSnakes.length > 0) {
-      out.push(';; Type-reference identifiers (inside a type node) -> @type.');
-      for (const ts of typeRuleSnakes) out.push(`(${ts} (${identSnake}) @type)`);
-      out.push('');
-    }
-
-    // ── Structural member / type-param / property-access captures (derived from
-    //    rule SHAPE; the tree-sitter analogue of gen-textmate's per-position inference) ──
-    const tokenNames = new Set(grammar.tokens.map(t => t.name));
-    const identName = identTok ? identTok.name : '';
+    const rules = positionRules(grammar);
     const snake = (n: string) => ctx.ruleSnake.get(n);
-    const struct: string[] = [];
-    // type parameters: identifiers inside `< … >` whose rule is not already a type rule
-    for (const n of angleTypeRules(grammar)) {
-      if (typeFlagged.has(n)) continue; // type arguments already covered above
-      const s = snake(n); if (s) struct.push(`(${s} (${identSnake}) @type)`);
-    }
-    // member-key (property-name) rules → @property
-    const propRules = propertyNameRules(grammar, identName, tokenNames);
-    for (const n of propRules) { const s = snake(n); if (s) struct.push(`(${s} (${identSnake}) @property)`); }
-    // type-object member keys → @property. Only where the identifier is a direct child of the
-    // member's node: a pattern naming a child the node cannot have is a query error, and a key
-    // held by a member-name rule is already captured through that rule above.
-    for (const n of typeMemberRules(grammar)) {
-      const s = snake(n);
-      if (s && refsDirectly(grammar.rules.find(r => r.name === n)!.body, identName)) struct.push(`(${s} (${identSnake}) @property)`);
-    }
-    // property-access tail: obj.prop → @property (only when the grammar has `.` access)
-    const exprRuleName = [...ctx.prattRules][0];
-    const exprSnake = exprRuleName ? snake(exprRuleName) : null;
-    if (exprSnake && hasPropertyAccess(grammar, identName)) struct.push(`(${exprSnake} (${exprSnake}) (${identSnake}) @property)`);
-    // destructuring rename key `{ key: binding }` — the key, anchored on the trailing element
-    for (const [n, el] of bindingKeyRules(grammar, identName)) {
-      const s = snake(n), es = snake(el);
-      if (s && es) struct.push(`(${s} (${identSnake}) @property (${es}))`);
-    }
-    if (struct.length > 0) {
-      out.push(';; Structural member / type-param / property-access captures.');
-      out.push(...struct);
-      out.push('');
-    }
-
-    // Enum-like value members override the member-key → @property capture (later, wins).
-    const valueMems = valueMemberRules(grammar, propRules);
-    if (valueMems.size > 0) {
-      out.push(';; Enum-like value members (override member-key, which would say @property).');
-      for (const [ruleName, nameRule] of valueMems) {
-        const rs = snake(ruleName), ns = snake(nameRule);
-        if (rs && ns) out.push(`(${rs} (${ns} (${identSnake}) @variable))`);
+    // One rule as a query; null when a rule it names is no node of the tree-sitter tree.
+    const query = (r: PositionRule): string | null => {
+      const p = snake(r.parent);
+      if (!p) return null;
+      const cap = scopeToCapture(r.role)!;
+      let after = '';
+      if (r.after) {
+        if ('literal' in r.after) after = `${jsString(r.after.literal)} `;
+        else { const s = snake(r.after.rule); if (!s) return null; after = `(${s}) `; }
       }
-      out.push('');
-    }
+      let before = '';
+      if (r.before) { const s = snake(r.before.rule); if (!s) return null; before = ` (${s})`; }
+      const q = `(${p} ${after}(${identSnake}) ${cap}${before})`;
+      if (!r.grandparent) return q;
+      const g = snake(r.grandparent);
+      return g ? `(${g} ${q})` : null;
+    };
+    const section = (comment: string, lines: (string | null)[]) => {
+      const kept = [...new Set(lines.filter((l): l is string => l !== null))];
+      if (kept.length === 0) return;
+      out.push(comment, ...kept, '');
+    };
+    const of = (...kinds: PositionRule['kind'][]) => rules.filter(r => kinds.includes(r.kind));
+    const decls = of('declaration-name');
+    // A declaration name is ALSO queried by the `name` field grammar.js wraps it in, before (so
+    // below in priority) the keyword-anchored form: the field form reaches a name whatever keyword
+    // precedes it; the keyword form tells apart kinds that share one decl rule (a `class` name vs
+    // a `function` name) and wins.
+    section(';; Declaration names (via the `name` field) → @function / @type.',
+      decls.map(r => { const p = snake(r.parent); return p ? `(${p} name: (${identSnake}) ${scopeToCapture(r.role)})` : null; }));
+    section(';; Declaration names, keyword-anchored (disambiguates shared decl rules).', decls.map(query));
+    section(';; Type-reference identifiers (inside a type node) -> @type.', of('type-reference').map(query));
+    // A type-object member key only where the identifier is a direct child of the member's node in
+    // the tree-sitter tree: a pattern naming a child the node cannot have is a query error (a named
+    // treeSitterRelaxed group is its own node there).
+    section(';; Structural member / type-param / property-access captures.',
+      of('type-parameter', 'member-key', 'type-member-key', 'property-access', 'binding-key')
+        .map(r => r.kind === 'type-member-key' && !refsDirectly(grammar.rules.find(x => x.name === r.parent)!.body, identTok!.name) ? null : query(r)));
+    section(';; Enum-like value members (override member-key, which would say @property).', of('value-member').map(query));
   }
 
   // ── Token-node captures (strings/numbers/comments/regex/decorator) ──
@@ -3936,160 +3870,12 @@ function chunk<T>(arr: T[], size: number): T[][] {
   return out;
 }
 
-interface NameFieldPlan {
-  /** the exact identifier ref nodes to wrap in field('name', …) */
-  nodes: Set<RuleExpr>;
-  /** per-rule capture for the standard `(rule name: (ident) @cap)` query, with the
-   *  triggering keyword so highlights.scm can disambiguate shared decl rules. */
-  byRule: { rule: string; capture: string; keyword: string }[];
+/** The identifier ref nodes to wrap in field('name', …): the name of every declaration
+ *  (`declarationNames`, the same sites the highlight queries read). */
+function collectNameFields(grammar: Grammar): Set<RuleExpr> {
+  return new Set(declarationNames(grammar).map(d => d.ident));
 }
 
-/**
- * Find every `<definition-keyword> … <Ident>` adjacency and plan a `name` field
- * for that identifier. Capture is classified the same way gen-textmate.ts's
- * inferIdentScope does:
- *   storage.type.function* → the name is a @function
- *   storage.type.X (other) → the name is a @type
- *
- * Returns BOTH the set of ref nodes to wrap (by identity) AND the (rule,capture)
- * pairs so highlights.scm can emit a standard `name:` query per rule. The Ident
- * may be separated from the keyword by non-keyword literals (e.g. `function *`),
- * mirroring detectDeclarations' nameIdx scan.
- */
-function collectNameFields(grammar: Grammar): NameFieldPlan {
-  const tokenNames = new Set(grammar.tokens.map(t => t.name));
-  const identName = grammar.tokens.find(t => t.identifier)?.name;
-  const ruleSnake = new Map(grammar.rules.map(r => [r.name, toSnake(r.name)]));
-  const nodes = new Set<RuleExpr>();
-  const byRule: { rule: string; capture: string; keyword: string }[] = [];
-
-  function inferCapture(keyword: string): string | null {
-    const scope = grammar.scopeOverrides.get(keyword)?.[0];
-    if (!scope) return null;
-    if (scope.startsWith('storage.type.function')) return '@function';
-    if (scope.startsWith('storage.type.') && scope !== 'storage.type') return '@type';
-    return null;
-  }
-
-  // Does an item carry the identifier token name (possibly the body of an
-  // optional like `opt(Ident)`, or like `opt(notReserved, Ident)`: a zero-width lookahead
-  // before the identifier, as between the keyword and the name)? Used to locate
-  // anonymous-decl name slots.
-  function isIdentRef(item: RuleExpr): RuleExpr | null {
-    if (item.type === 'ref' && item.name === identName && tokenNames.has(item.name)) return item;
-    if (item.type === 'quantifier' || item.type === 'group') return isIdentRef(item.body);
-    if (item.type === 'seq') {
-      const rest = item.items.filter(i => i.type !== 'not');
-      return rest.length === 1 ? isIdentRef(rest[0]) : null;
-    }
-    return null;
-  }
-  // Is this item a "skippable" decoration between the keyword and the name —
-  // a non-keyword literal (`*`) or an optional/group wrapping one (`opt('*')`)?
-  function isSkippableModifier(item: RuleExpr): boolean {
-    if (item.type === 'not') return true; // zero-width lookahead between keyword and name (e.g. type-alias)
-    if (item.type === 'literal') return !isKeywordLiteral(item.value);
-    if (item.type === 'quantifier' || item.type === 'group') {
-      const b = item.body;
-      return b.type === 'literal' && !isKeywordLiteral(b.value);
-    }
-    return false;
-  }
-
-  function walkSeq(items: RuleExpr[], ruleName: string) {
-    for (let i = 0; i < items.length - 1; i++) {
-      const a = items[i];
-      if (a.type !== 'literal' || !isKeywordLiteral(a.value)) continue;
-      const cap = inferCapture(a.value);
-      if (!cap) continue;
-      // Find the next IDENT ref, skipping intervening modifiers like `*` / `opt('*')`
-      // (mirrors detectDeclarations' nameIdx scan). Stop at the first non-skippable.
-      for (let j = i + 1; j < items.length; j++) {
-        const b = items[j];
-        const ident = isIdentRef(b);
-        if (ident) {
-          nodes.add(ident);
-          byRule.push({ rule: ruleSnake.get(ruleName)!, capture: cap, keyword: a.value });
-          break;
-        }
-        if (isSkippableModifier(b)) continue; // e.g. '*' or opt('*')
-        break; // anything else → not a `keyword … name` declaration shape
-      }
-    }
-  }
-  function walk(node: RuleExpr, ruleName: string) {
-    if (node.type === 'seq') walkSeq(node.items, ruleName);
-    if (node.type === 'seq' || node.type === 'alt') node.items.forEach(i => walk(i, ruleName));
-    if (node.type === 'quantifier' || node.type === 'group') walk(node.body, ruleName);
-    if (node.type === 'sep') walk(node.element, ruleName);
-  }
-  for (const rule of grammar.rules) walk(rule.body, rule.name);
-  return { nodes, byRule };
-}
-
-// ── Structural-role detectors (tree-sitter analogues of gen-textmate's per-position
-//    scope inference). Each derives a rule's role from its grammar SHAPE — never a
-//    hardcoded rule name — so highlights.scm can capture that node's identifiers. ──
-
-/** Top-level alternative branches of a rule body, each as a flat item list. */
-function ruleBranches(body: RuleExpr): RuleExpr[][] {
-  const seqItems = (e: RuleExpr): RuleExpr[] => (e.type === 'seq' ? e.items : [e]);
-  if (body.type === 'alt') return body.items.map(seqItems);
-  return [seqItems(body)];
-}
-
-/** Rules whose elements are separated/placed inside `< … >` — type params and args. */
-function angleTypeRules(grammar: Grammar): Set<string> {
-  const out = new Set<string>();
-  const walk = (e: RuleExpr): void => {
-    if (e.type === 'seq') {
-      for (let i = 0; i < e.items.length; i++) {
-        if (e.items[i].type === 'literal' && (e.items[i] as { value: string }).value === '<') {
-          for (let j = i + 1; j < e.items.length; j++) {
-            const s = e.items[j];
-            if (s.type === 'literal' && (s as { value: string }).value === '>') break;
-            if (s.type === 'sep' && s.element.type === 'ref') out.add(s.element.name);
-            else if (s.type === 'ref') out.add(s.name);
-          }
-        }
-      }
-      e.items.forEach(walk);
-    } else if (e.type === 'alt') e.items.forEach(walk);
-    else if (e.type === 'quantifier' || e.type === 'group') walk(e.body);
-    else if (e.type === 'sep') walk(e.element);
-  };
-  for (const r of grammar.rules) walk(r.body);
-  return out;
-}
-
-/** A single "name form": a token ref or a computed `[ Expr ]`. */
-function isNameForm(item: RuleExpr, tokenNames: Set<string>): boolean {
-  if (item.type === 'ref' && tokenNames.has(item.name)) return true;
-  // a computed name: whatever the brackets hold (`[ Expr ]`, `[ Expr , … ]`)
-  if (item.type === 'seq' && item.items.length >= 3) {
-    const a = item.items[0], c = item.items[item.items.length - 1];
-    return a.type === 'literal' && a.value === '[' && c.type === 'literal' && c.value === ']';
-  }
-  return false;
-}
-
-/** Rules that are a pure alternation of name forms — the PropertyName / member-key rule. */
-function propertyNameRules(grammar: Grammar, identName: string, tokenNames: Set<string>): Set<string> {
-  const out = new Set<string>();
-  for (const r of grammar.rules) {
-    if (r.body.type !== 'alt') continue; // a property-name rule is an ALTERNATION of name forms
-    const items = r.body.items;          // each alternative is one name form (a computed `[Expr]` is a seq → isNameForm handles it)
-    if (items.length < 2) continue;
-    const allName = items.every(it => isNameForm(it, tokenNames));
-    const hasIdent = items.some(it => it.type === 'ref' && it.name === identName);
-    if (allName && hasIdent) out.add(r.name);
-  }
-  return out;
-}
-
-/** Rule(s) that are the member-list element inside a `{ … }` within a `type`-flagged
- *  rule → type-object member keys. Members may be placed by `sep`, a `*`/`+` repetition,
- *  or a bare ref, so collect the list element(s) directly between the braces. */
 // Does this rule body reference `name` itself (not through another rule), in its tree-sitter
 // rendering (a treeSitterRelaxed group renders its relaxed form)?
 function refsDirectly(e: RuleExpr, name: string): boolean {
@@ -4101,101 +3887,6 @@ function refsDirectly(e: RuleExpr, name: string): boolean {
     case 'sep': return refsDirectly(e.element, name);
     default: return false;
   }
-}
-
-function typeMemberRules(grammar: Grammar): Set<string> {
-  const ruleNames = new Set(grammar.rules.map(r => r.name));
-  const typeFlagged = new Set(grammar.rules.filter(r => r.flags.includes('type')).map(r => r.name));
-  const out = new Set<string>();
-  // a member-list element: a rule ref directly inside `{ … }`, or one repeated via sep/quantifier.
-  const addMember = (e: RuleExpr): void => {
-    if (e.type === 'ref') out.add(e.name);
-    else if (e.type === 'sep') addMember(e.element);
-    else if (e.type === 'quantifier' || e.type === 'group') addMember(e.body);
-    else if (e.type === 'seq') e.items.forEach(addMember);
-  };
-  const walk = (e: RuleExpr): void => {
-    if (e.type === 'seq') {
-      for (let i = 0; i < e.items.length; i++) {
-        if (e.items[i].type === 'literal' && (e.items[i] as { value: string }).value === '{') {
-          for (let j = i + 1; j < e.items.length; j++) {
-            const it = e.items[j];
-            if (it.type === 'literal' && (it as { value: string }).value === '}') break;
-            addMember(it);
-          }
-        }
-      }
-      e.items.forEach(walk);
-    } else if (e.type === 'alt') e.items.forEach(walk);
-    else if (e.type === 'quantifier' || e.type === 'group') walk(e.body);
-    else if (e.type === 'sep') walk(e.element);
-  };
-  for (const r of grammar.rules) if (typeFlagged.has(r.name)) walk(r.body);
-  // keep only RULE members that aren't themselves type rules (a type ref isn't a member key).
-  return new Set([...out].filter(n => ruleNames.has(n) && !typeFlagged.has(n)));
-}
-
-/** Rules whose EVERY branch is `[ nameRule, opt(…) ]` → exclusively value members
- *  (an enum body), as opposed to a class body that merely has such a branch among
- *  methods/accessors. Maps rule → its nameRule. */
-function valueMemberRules(grammar: Grammar, propNameRules: Set<string>): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const r of grammar.rules) {
-    const branches = ruleBranches(r.body);
-    if (branches.length === 0) continue;
-    let nameRule: string | null = null;
-    const allValue = branches.every(b => {
-      if (b.length >= 1 && b[0].type === 'ref' && propNameRules.has(b[0].name)
-          && b.slice(1).every(x => x.type === 'quantifier' || x.type === 'group')) {
-        nameRule = b[0].name;
-        return true;
-      }
-      return false;
-    });
-    if (allValue && nameRule) out.set(r.name, nameRule);
-  }
-  return out;
-}
-
-/** Does the grammar have a `.`/`?.` property access (literal followed by the identifier token)? */
-function hasPropertyAccess(grammar: Grammar, identName: string): boolean {
-  let found = false;
-  const walk = (e: RuleExpr): void => {
-    if (e.type === 'seq') {
-      for (let i = 0; i < e.items.length - 1; i++) {
-        const a = e.items[i], b = e.items[i + 1];
-        if (a.type === 'literal' && (a.value === '.' || a.value === '?.') && b.type === 'ref' && b.name === identName) found = true;
-      }
-      e.items.forEach(walk);
-    } else if (e.type === 'alt') e.items.forEach(walk);
-    else if (e.type === 'quantifier' || e.type === 'group') walk(e.body);
-    else if (e.type === 'sep') walk(e.element);
-  };
-  for (const r of grammar.rules) walk(r.body);
-  return found;
-}
-
-/** Rules with a `[ identifier, ':', ruleRef ]` branch — a `key: binding` property whose
- *  KEY is a property name. The trailing rule ref distinguishes it from a shorthand
- *  binding (`{ a }`, where the identifier IS the binding), so the capture is anchored
- *  on that element. Returns rule → the element-rule that must follow the key. */
-function bindingKeyRules(grammar: Grammar, identName: string): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const r of grammar.rules) {
-    for (const b of ruleBranches(r.body)) {
-      for (let i = 0; i + 2 < b.length; i++) {
-        if (b[i].type === 'ref' && (b[i] as { name: string }).name === identName
-            && b[i + 1].type === 'literal' && (b[i + 1] as { value: string }).value === ':'
-            && b[i + 2].type === 'ref') {
-          const element = (b[i + 2] as { name: string }).name;
-          // skip a self-referential value (`Stmt: Ident ':' Stmt` is a labeled statement,
-          // a jump target — not a destructuring key whose value is a sub-element rule).
-          if (element !== r.name) out.set(r.name, element);
-        }
-      }
-    }
-  }
-  return out;
 }
 
 // ════════════════════════════════════════════════════════════════════════════
