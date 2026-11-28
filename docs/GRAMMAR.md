@@ -171,43 +171,56 @@ every operand position (Python's, [`python.ts`](../python.ts); fixture
 
   The body must be a reference to a Pratt rule; anything else is refused by name.
 
-## Contexts: `when`
+## Contexts: `params`, `ctx`, `when`
 
 A grammar's productions can depend on where they stand: ECMAScript's `[Yield]` and `[Await]`
 parameters make `yield` and `await` operators inside a generator / async body and identifiers
-elsewhere. The context is one word the parser holds; the markers `awaitCtx` / `yieldCtx` /
-`asyncGenCtx` / `resetCtx` set it for a body (a function's, an arrow's, a method's: an arrow's
-body does not inherit the context unless the arrow is async), and `when(cond, ...items)` makes
-the items exist only where the condition holds:
+elsewhere, and `[In]` says whether a relational `in` is read (not in a `for` head's first
+expression). A grammar declares its parameters with their values at the top level, `ctx(eqs,
+...items)` sets (`true`) or clears (`false`) some of them for the items (the others are copied
+from the reference's context), and `when(cond, ...items)` makes the items exist only where the
+condition holds:
 
 ```ts
+defineGrammar({ params: { await: false, yield: false, syncFn: false, in: true }, ... })
+arm('generator', 'function', '*', ...nameParts, '(', sep(ctx({ await: false, yield: true, syncFn: true, in: true }, Param), ','), ')', ...),
 arm('yield_', capExpr('?', when('+yield', 'yield', alt(arm('star', sameLine, '*', $), arm('expr', opt(sameLine, $)))))),
 right(prefix('!', '~', '+', '-', 'typeof', 'void', 'delete', when('~syncFn', 'await'))),   // a gated operator
+ledPrec: [{ connector: 'in', sameAs: '<', chainRhs: true, when: '+in' }],              // a gated led
+arm('classic', ..., opt(ctx({ in: false }, field('initializer', Expr))), ...),          // Expression[~In]
+['(', ctx({ in: true }, field('first', $), many(',', field('rest', $))), ')'],          // ( Expression[+In] )
+const notReservedExpr = not(alt(...reservedWords, when('+await', 'await'), when('+yield', 'yield')));
+template: { open: '`', interpOpen: '${', interpClose: '}', holeCtx: { in: true } },     // ${ Expression[+In] }
 // function* g() { yield a; }: a YieldExpression.   iter = yield();: a call of the identifier yield.
+// for (x = (a in b);;): a parenthesised `in`.   for (x => x in y;;): no parse (ConciseBody[?In]).
 ```
 
-A condition is a conjunction of `+p` / `~p` over the parameters of
-[`src/grammar/grammar-utils.ts`](../src/grammar/grammar-utils.ts) `CTX_PARAMS` (`await`, `yield`, `syncFn`); with
-no items, `when(cond)` is a zero-width test. tree-sitter, TextMate and Monarch erase the
-condition: they render the items everywhere.
+A condition is a conjunction of `+p` / `~p` over the grammar's `params`; with no items,
+`when(cond)` is a zero-width test. Where `when` stands: an item or an arm, an operator of a
+`prefix(...)` level, a led (`LedPrec.when`; an entry with `when` and no `sameAs` / `below`
+only gates), and a word of a `not`'s alternation (the reserved-word guard refuses the word only
+where the condition holds). A template token's `holeCtx` holds the equations its holes are read
+under. Copy is the default: the spec's `[+In]` at a bracket is written where it stands (an
+expression in parentheses, brackets, braces, arguments, a template, a conditional's middle operand,
+a block, a function's parameters and body). tree-sitter, TextMate and Monarch erase the
+conditions: they render the items everywhere (tree-sitter reads `contextFreeView`: no `ctx`
+group, no guard word that only a context refuses).
 
-Every engine holds the context as ONE word (step 2): the interpreter, the jsTarget parser and the
-portable parsers set it at a context marker for the marker's body and put it back after, and read
-it at a `when`, a gated operator and the reserved-word guard (`reservableNot`, whose context words
-are `CTX_WORDS`). A rule's parse is a function of its position and of the word masked by the bits
-the rule can read (`ctxObserves`, computed once from the grammar: a `when`, a gated operator or the
-guard reachable from the rule without a marker in between); that pair is the key of the
-interpreter's and jsTarget's packrat memo, and jsTarget's incremental rows carry the masked word
-(`rowCtx`) beside the rule, compared by every reuse check. Rules are the grammar's own (no copies
-per context).
+Every engine holds the context as ONE word, a bit per parameter set where it differs from its
+entry value (so the entry word is 0): the interpreter, the jsTarget parser and the portable parsers
+set it at a `ctx` group for the group's body and put it back after, and read it at a `when`, a
+gated operator or led and the reserved-word guard. A rule's parse is a function of its position
+and of the word masked by the bits the rule can read (`ctxObserves`, computed once from the
+grammar: a `when`, a gated operator or led or a guard word reachable from the rule, minus the bits
+a `ctx` group on the way fixes); that pair is the key of the interpreter's and jsTarget's packrat
+memo, and jsTarget's incremental rows carry the masked word (`rowCtx`) beside the rule, compared
+by every reuse check. Rules are the grammar's own (no copies per context).
 
-**Transition** (declared contexts; step 2 of the design landed): the end state is named boolean
-parameters declared by the grammar, set / cleared at a reference (`ctx({p: true}, ...)`), read by
-`when`, held as the one word in every engine. Reached: the one word in every engine (the rule fork
-is deleted). Owed, each with its step: `in` as a parameter, which needs the set / clear equations
-(`ctx(...)` replacing the four markers, which today set the whole word) and deletes `exclude` and
-the suppress machinery (step 3); the guard's context words written as `when` items inside it,
-deleting `reservableNot` and `CTX_WORDS` (step 3, with `ctx(...)`); TypeScript's contexts (step 4);
+**Transition** (declared contexts; steps 1-3 of the design landed): the end state is named boolean
+parameters declared by the grammar, set / cleared at a reference, read by `when`, held as the one
+word in every engine. Reached: the one word in every engine; `[In]` a parameter (`exclude` and its
+suppress machinery deleted); `ctx(...)` in place of the four markers; the guard's context words as
+`when` items (`reservableNot` deleted). Owed, each with its step: TypeScript's contexts (step 4);
 the script / module goals: `syncFn` stands in for them (set in a non-async function body, so the
 top level reads `await` both ways and `await(x)` at the top level is still the operator); the goals
 step sets `await` in the Module goal's entry word, the gate becomes `when('+await')` and `syncFn` is

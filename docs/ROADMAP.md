@@ -148,7 +148,7 @@ or duplicated arms.
   alternatives that can never win (the keyword types shadowed by the identifier arm) and four
   ambiguities resolved only by arm order.
 - **Parameterised productions, completed**, as the notation of the specification rather than
-  per-case engine features: `[In]` (today `exclude('in', …)` at each `for` head site); the
+  per-case engine features: `[In]` (a declared parameter since contexts step 3: `ctx({ in: false }, …)`); the
   `[Yield]` / `[Await]` line-break and assignment cases (`function* g() { yield⏎* x; }` parses
   today); module-level `await`; and "left context" as a parameter (`Decl[±Prefixed]` for the
   decorator and modifier placement cases owed in `typescript.ts`).
