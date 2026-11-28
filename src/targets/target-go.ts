@@ -1183,7 +1183,7 @@ function cursorGo(ir: ParserIR, ids: LexIdPlan): string {
 \ttoks []Tok
 \tpos, maxLook int
 \tpeekEnd int // one past the token of the latest peek (see back)
-\tctx uint8 // the context word in force (a bit per context parameter; see ParserIR's Ctx)
+\tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)
 }
 
 func (p *cursor) peek() *Tok {

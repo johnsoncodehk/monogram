@@ -172,7 +172,6 @@ export function stepKey(s: Step | readonly Step[]): string {
 // computation, and nothing keyed on rule and position is kept that the context would have to join
 // (the portable parsers keep no memo; a Doc reuses only the entry rule's top-level entries, which
 // are parsed in the entry word, 0).
-export type Ctx = number;
 // One token, tested without consuming it: a member is a literal text (the token's lid) or a token
 // kind (its kid). A lookahead whose body reads exactly one token — `not(alt('(', '=', …))`, or
 // `not(not(alt(Ident, String, '[')))` — is this test, so buildIR lowers it to an `ahead` step over

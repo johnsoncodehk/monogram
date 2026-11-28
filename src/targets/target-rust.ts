@@ -2644,7 +2644,7 @@ struct Parser<${rsLt()}B: Builder = CstBuilder> {
     form: u8,${targetFieldsRs(ir)}
     /// Whether the node the last nud call returned closes the access tail.
     tail: bool,` : ''}${rsNeed('ctx') ? `
-    /// The context word in force (a bit per context parameter; see ParserIR's Ctx).
+    /// The context word in force (a bit per context parameter; see parser-ir.ts's context word).
     /// A \`ctx\` step sets it for its body and puts back what it found, so outside every such body it is 0.
     ctx: u8,` : ''}${rsNeed('head_leaf_text') ? `
     src: &'a str,` : ''}

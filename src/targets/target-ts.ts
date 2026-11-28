@@ -3538,7 +3538,7 @@ let _form = 0;   // assignment-target form of the node the last _nud/_bp call re
 ${ir.assignTargets ? targetRuntimeTs(ir.assignTargets) : ''}let _tail = false;   // whether the node the last _nud call returned closes the access tail
 // A NUD that matched nothing, from its commit switch: the state its frame leaves then.
 function nudNone(): boolean { _capped = false; _form = 0; _tail = false; return false; }
-// The context word in force (ParserIR's Ctx: a bit per context parameter, set where it differs from
+// The context word in force (parser-ir.ts's context word: a bit per context parameter, set where it differs from
 // its entry value). A \`ctx\` step sets it for its body and puts back what it found, so outside
 // every such body it is 0.
 let _ctx = 0;
