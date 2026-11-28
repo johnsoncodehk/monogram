@@ -122,6 +122,41 @@ for (const p of await prepareAll()) {
       for (const smp of docBad.slice(0, 8)) console.log(`      ${smp}`);
       gate.failures += docBad.length;
     }
+
+    // Trivia (EmitOptions.trivia): every gap between the oracle lexer's tokens is its skip tokens
+    // (the spans the trivia walk gives, inside the gap) and whitespace, nothing else; every target
+    // gives the same spans. A span list is a function of the text and its tokens, so a Doc whose
+    // tokens equal a fresh lex (the edits gates) has these spans too.
+    {
+      const per = runners.map((r) => ({ label: r.label, rows: r.trivia(inputs.map((i) => i.src)) }));
+      const bad: string[] = [];
+      let spans = 0;
+      inputs.forEach((input, i) => {
+        const src = input.src;
+        let toks;
+        try { toks = tokenize(src); } catch { return; }
+        const ref = per[0]!.rows[i];
+        if (!ref) return;   // a lexer verdict: the token stream check's
+        spans += ref.length;
+        const at = JSON.stringify(src.length > 80 ? src.slice(0, 80) + '…' : src);
+        let k = 0, prev = 0;
+        for (const t of [...toks, { offset: src.length, text: '' }]) {
+          let p = prev;
+          for (; k < ref.length && ref[k]![1] < t.offset; k++) {
+            const [kind, a, b] = ref[k]!;
+            if (a < p || b > t.offset) { bad.push(`${kind} [${a}, ${b}) is not inside the gap [${prev}, ${t.offset}) — ${at}`); continue; }
+            if (/\S/.test(src.slice(p, a))) bad.push(`${JSON.stringify(src.slice(p, a))} before ${kind} is neither whitespace nor trivia — ${at}`);
+            p = b;
+          }
+          if (/\S/.test(src.slice(p, t.offset))) bad.push(`${JSON.stringify(src.slice(p, t.offset))} is neither whitespace nor trivia — ${at}`);
+          prev = Math.max(prev, t.offset + t.text.length);
+        }
+        for (const o of per.slice(1)) if (o.rows[i] && JSON.stringify(o.rows[i]) !== JSON.stringify(ref)) bad.push(`${o.label}'s spans differ from ${per[0]!.label}'s — ${at}`);
+      });
+      console.log(`  ${c.grammar}: trivia ${bad.length ? `${bad.length} MISMATCH` : `≡ the gaps between tokens`} (${spans} spans; ${per.map((o) => o.label).join(', ')})`);
+      for (const smp of bad.slice(0, 8)) console.log(`      ${smp}`);
+      gate.failures += bad.length;
+    }
     corpusMs += Date.now() - t0;
     corpusInputs += inputs.length;
   }

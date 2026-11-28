@@ -1101,3 +1101,47 @@ export function emitScanInline(ir: ParserIR, lowering: Lowering, token: string, 
   if (!f) throw new Error(`lex-family: no scanner for ${token}`);
   return printStmts(lowering, fns, sets, [{ name: at.s, ty: 'str' }, { name: at.p, ty: 'int' }], inlineFn(f, [at.s, at.p], at.out, UNSET));
 }
+
+// ---- trivia: where the skip tokens (comments) of a gap between tokens are ----
+// The lexer keeps no skip token: between two consecutive tokens it read only whitespace and skip
+// tokens. The trivia walk derives them from the token stream instead of the lexer recording them:
+// over a gap [a, b) it tries the skip scanners in the lexer's order at each unit and steps one
+// unit where none matches (whitespace). That is the lexer's own answer, since at a gap position
+// every candidate the lexer tried before the skip token that matched there failed, and a skip
+// token never starts with a whitespace unit (checked below). So the spans of a document follow
+// its tokens: an incremental edit that keeps its tokens right keeps them right, with nothing
+// stored. The emitted module prints it only when asked (EmitOptions.trivia); the default lexer
+// pays nothing.
+export const TRIVIA_FN = 'lexTrivia';
+// The skip tokens a trivia span can be, in the lexer's order: a span's kind is an index here.
+export const triviaKinds = (ir: ParserIR): string[] => scannedTokens(ir).filter((t) => t.skip).map((t) => t.name);
+// ASCII units the lexers skip as whitespace (JS_WS's and the line terminators).
+const WS_UNITS = new Set([9, 10, 11, 12, 13, 32]);
+
+export function emitLexTrivia(ir: ParserIR, lowering: Lowering): string {
+  const { sets, fns } = lexScanFamily(ir);
+  const skips = scannedTokens(ir).filter((t) => t.skip);
+  const p = 'tv_p', out = 'tv_out', moved = 'tv_moved';
+  const tries: Stmt[] = skips.map((t, i) => {
+    const fb = lexTokFirstBytes(t);
+    if (!fb || fb.nonAscii || fb.bytes.some((u) => WS_UNITS.has(u))) throw new Error(`lex-family: trivia: skip token '${t.name}' may begin with a unit that is not ASCII or is whitespace (the gap walk would start it inside whitespace)`);
+    const f = fns.find((g) => g.name === scannerName(t.name));
+    if (!f) throw new Error(`lex-family: no scanner for ${t.name}`);
+    const m = `tv_m${i}`;
+    return if_(and(eq(moved, I(0)), any(fb.bytes.map((u) => eq(code(p), I(u))))), [
+      ...inlineFn(f, ['s', p], m, UNSET),
+      if_(gt(m, p), [{ k: 'push', list: out, e: x(p) }, { k: 'push', list: out, e: x(m) }, { k: 'push', list: out, e: I(i) }, set(p, m), set(moved, I(1))]),
+    ]);
+  });
+  const body: Stmt[] = [
+    { k: 'let', name: out, ty: 'ints', init: { k: 'newList', ty: 'ints' } },
+    let_(p, 'a'),
+    while_(lt(p, 'b'), [let_(moved, I(0)), ...tries, if_(eq(moved, I(0)), [set(p, add(p, I(1)))])]),
+    ret(out),
+  ];
+  const fn: Fn = {
+    name: TRIVIA_FN, doc: 'The skip tokens of the gap [a, b) between two tokens of s: (start, end, kind) triples, kind an index into the trivia kinds.',
+    params: [{ name: 's', ty: 'str' }, { name: 'a', ty: 'int' }, { name: 'b', ty: 'int' }], ret: ['ints'], body,
+  };
+  return printFns(lowering, [...fns, fn], sets, [], [], (f) => f === fn, false);
+}
