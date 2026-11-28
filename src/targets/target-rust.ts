@@ -5701,10 +5701,23 @@ export const rustTarget = defineParserTarget({
         return dropUnreferencedRs(emitRustLibrary(plan.ir, ids, shared, false) + rsShapeRuntime(st, fns, escKids));
       } finally { setRsShape(null); SHAPE_RS = null; }
     }
-    return dropUnreferencedRs(emitRustLibrary(ir, buildLexIdPlan(ir), shared, !!opts.recovery) + (opts.recovery ? recoveryRegionRust(ir, shared) : ''));
+    return dropUnreferencedRs(emitRustLibrary(ir, buildLexIdPlan(ir), shared, !!opts.recovery) + (opts.recovery ? recoveryRegionRust(ir, shared) : '') + (opts.trivia ? triviaRegionRust(ir, shared) : ''));
   },
   emitRunner: (opts) => emitRunner(opts),
 });
+
+// The trivia region (EmitOptions.trivia): the skip tokens of a gap between two tokens, from the
+// shared trivia walk (lex-family.ts TRIVIA_FN).
+function triviaRegionRust(ir: ParserIR, shared: SharedAlgorithms): string {
+  return `
+/// The skip tokens (comments) the lexer reads between tokens; a trivia span's kind is an index here.
+pub const TRIVIA_KINDS: &[&str] = &[${shared.triviaKinds(ir).map((k) => JSON.stringify(k)).join(', ')}];
+${shared.lexTrivia(ir)}
+/// The skip tokens of the gap [a, b) between two consecutive tokens of src (or before the first,
+/// or after the last), as flat (start, end, kind) triples; offsets are UTF-8 bytes.
+pub fn trivia(src: &str, a: usize, b: usize) -> Vec<isize> { lex_trivia(src, a as isize, b as isize) }
+`;
+}
 
 function emitRustLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery: boolean): string {
     const ar = buildArenaIdPlan(ir, ids);
@@ -6045,6 +6058,29 @@ const RS_BATCH_INTERP = `    if args.get(1).map(|a| a.as_str()) == Some("batch-i
         return;
     }
 `;
+// batch-trivia (EmitOptions.trivia): NUL-separated inputs in, one line per input out — the trivia
+// spans of every gap between tokens as one flat JSON array of (start, end, kind) byte triples, or
+// "!" for a lexer error.
+const RS_BATCH_TRIVIA = `    if args.get(1).map(|a| a.as_str()) == Some("batch-trivia") {
+        let mut out = String::new();
+        for s in src.split('\\0') {
+            match tokenize(s) {
+                Ok(toks) => {
+                    let mut v: Vec<isize> = Vec::new();
+                    let mut prev = 0usize;
+                    for t in &toks { v.extend(trivia(s, prev, t.off)); prev = t.end; }
+                    v.extend(trivia(s, prev, s.len()));
+                    out.push('[');
+                    out.push_str(&v.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(","));
+                    out.push_str("]\\n");
+                }
+                Err(_) => out.push_str("!\\n"),
+            }
+        }
+        print!("{}", out);
+        return;
+    }
+`;
 const RS_BATCH_TOTAL = `    if args.get(1).map(|a| a.as_str()) == Some("batch-total") {
         fn js(s: &str, out: &mut String) {
             out.push('"');
@@ -6250,7 +6286,7 @@ fn main() {
         println!("{:.4}", t.elapsed().as_secs_f64() * 1000.0 / iters as f64);
         return;
     }
-${opts.recovery ? RS_BATCH_TOTAL + RS_BATCH_INTERP : ''}    // batch: NUL-separated inputs in, one line per input out — the CST JSON, "-" for an input
+${opts.recovery ? RS_BATCH_TOTAL + RS_BATCH_INTERP : ''}${opts.trivia ? RS_BATCH_TRIVIA : ''}    // batch: NUL-separated inputs in, one line per input out — the CST JSON, "-" for an input
     // the parser rejects, or "!" and the message for one that panicked (a lexer error panics).
     // One process start for a whole corpus.
     if args.get(1).map(|a| a.as_str()) == Some("batch") {

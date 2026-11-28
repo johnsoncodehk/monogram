@@ -3421,6 +3421,19 @@ const tsTake = (names: string[], fn: string, args: string): string =>
 // on every iteration (measured: TS blocks +0.19% to +0.53% on the real inputs with them).
 export const FACTS: PortableFacts = { calleeFirstGuards: false };
 
+// The trivia region (EmitOptions.trivia): the skip tokens of a gap between two tokens, from the
+// shared trivia walk (lex-family.ts TRIVIA_FN).
+function triviaRegionTs(ir: ParserIR, shared: SharedAlgorithms): string {
+  return `
+// The skip tokens (comments) the lexer read between tokens: trivia(src, a, b) over the gap [a, b)
+// between two consecutive tokens (or before the first, or after the last) is a flat list of
+// (start, end, kind) triples, kind an index into TRIVIA_KINDS (the skip tokens' names).
+export const TRIVIA_KINDS: readonly string[] = ${JSON.stringify(shared.triviaKinds(ir))};
+${shared.lexTrivia(ir)}
+export function trivia(src: string, a: number, b: number): number[] { return lexTrivia(src, a, b); }
+`;
+}
+
 export const tsTarget = defineParserTarget({
   name: 'typescript',
   ext: 'ts',
@@ -3432,9 +3445,9 @@ export const tsTarget = defineParserTarget({
       if (opts.shape.source !== grammar) throw new Error('tsTarget: the shape was defined on another grammar object than the one emitted');
       const plan = shared.shapePlan(opts.shape, ir);
       SHAPE = plan;
-      try { return dropUnreferenced(emitTsLibrary(plan.ir, buildLexIdPlan(plan.ir), shared) + '\n' + shared.shapeFamily(plan)); } finally { SHAPE = null; }
+      try { return dropUnreferenced(emitTsLibrary(plan.ir, buildLexIdPlan(plan.ir), shared) + '\n' + shared.shapeFamily(plan) + (opts.trivia ? triviaRegionTs(plan.ir, shared) : '')); } finally { SHAPE = null; }
     }
-    return dropUnreferenced(emitTsLibrary(ir, buildLexIdPlan(ir), shared) + (opts.recovery ? recoveryRegionTs(ir, shared) : ''));
+    return dropUnreferenced(emitTsLibrary(ir, buildLexIdPlan(ir), shared) + (opts.recovery ? recoveryRegionTs(ir, shared) : '') + (opts.trivia ? triviaRegionTs(ir, shared) : ''));
   },
   emitRunner,
 });
