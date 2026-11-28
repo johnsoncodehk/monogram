@@ -2766,9 +2766,11 @@ export const hasUnaryNud = (ir: Pick<ParserIR, 'rules'>): boolean => ir.rules.so
 export const hasRebind = (ir: Pick<ParserIR, 'rules'>): boolean => ir.rules.some((r) => r.kind === 'pratt' && r.ledRebind.some((x) => x !== null));
 /** The re-bind's brackets (the interpreter's matchMixfixLed counts `( [ {` against `) ] }`): the
  *  literal ids of those that are the grammar's literals (a text no literal has is no token's). */
+// The bracket pairs the engine knows (a re-bind's depth, total parsing's closers): opener, closer.
+export const BRACKET_PAIRS: readonly (readonly [string, string])[] = [['(', ')'], ['[', ']'], ['{', '}']];
 export function rebindBrackets(ids: LexIdPlan): { opens: number[]; closes: number[] } {
   const of = (texts: string[]) => texts.map((x) => lidOf(ids, x)).filter((x) => x !== 0);
-  return { opens: of(['(', '[', '{']), closes: of([')', ']', '}']) };
+  return { opens: of(BRACKET_PAIRS.map((p) => p[0])), closes: of(BRACKET_PAIRS.map((p) => p[1])) };
 }
 /** A Pratt rule's operator tables keyed by literal id: the one description of the binding-power
  *  lookups (binary LED, prefix NUD, postfix LED) that every printer renders as its lookup (a
@@ -3302,7 +3304,10 @@ export function formatFirstBytes(fb: LexFirstBytes | null): string {
 export const REC_RD = 0, REC_PRATT = 1;
 export const REC_S_LIT = 0, REC_S_COMP = 1, REC_S_TOK = 2, REC_S_TPLTOK = 3, REC_S_RULE = 4, REC_S_RULEBP = 5, REC_S_STAR = 6, REC_S_OPT = 7,
   REC_S_SEP = 8, REC_S_ALTLIT = 9, REC_S_ALT = 10, REC_S_LOOK = 11, REC_S_AHEAD = 12, REC_S_AHEADCTX = 13, REC_S_SEQ = 14, REC_S_SAMELINE = 15,
-  REC_S_SUPPRESS = 16, REC_S_CTX = 17, REC_S_SHARED = 18, REC_S_WHEN = 19;
+  REC_S_SUPPRESS = 16, REC_S_CTX = 17, REC_S_SHARED = 18, REC_S_WHEN = 19, REC_S_CLOSE = 20;
+// REC_S_CLOSE [lid]: a closing bracket (rebindBrackets' `)` `]` `}`) whose opener an earlier step of
+// the same list matched: matched as REC_S_LIT, and the one literal a closer bar repairs
+// (recovery-family.ts riClose).
 // A Pratt rule's NUD arms (PrattRule.nudOrder), by tag.
 export const REC_N_TOK = 0, REC_N_BRACKET = 1, REC_N_SEQ = 2, REC_N_CAPPED = 3, REC_N_PREFIX = 4;
 export type RecoveryTables = { data: number[]; ruleAt: number[] };
@@ -3349,7 +3354,16 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
       (gg.pairs ?? []).length, ...(gg.pairs ?? []).flatMap((p) => [p.when.id, p.second.id]), ref(fs)]);
   };
   const shared = new Map<number, number>();
-  const list = (steps: Step[]): number => { const offs = steps.map(step); return emit([offs.length, ...offs.map(ref)]); };
+  // A step that consumes whenever its list matches (a rule may be nullable: taken as consuming).
+  const required = (x: Step): boolean => x.t === 'lit' || x.t === 'tok' || x.t === 'altlit' || x.t === 'rule' || x.t === 'ruleBp' || ((x.t === 'seq' || x.t === 'ctx' || x.t === 'suppress') && x.steps.some(required));
+  const opened = (steps: Step[], i: number, close: string): boolean => {
+    const o = BRACKET_PAIRS.find(([, c]) => c === close)?.[0];
+    return o !== undefined && steps.slice(0, i).some((x) => x.t === 'lit' && !('share' in x && x.share !== undefined) && x.value === o);
+  };
+  const list = (steps: Step[]): number => {
+    const offs = steps.map((x, i) => (x.t === 'lit' && !('share' in x && x.share !== undefined) && !gtCompLit(ids, x) && opened(steps, i, x.value) && steps.slice(i + 1).some(required) ? emit([REC_S_CLOSE, lid(x.value)]) : step(x)));
+    return emit([offs.length, ...offs.map(ref)]);
+  };
   function step(s: Step): number {
     const sh = 'share' in s ? s.share : undefined;
     if (sh !== undefined) {

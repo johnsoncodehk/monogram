@@ -18,7 +18,7 @@
 import { type Expr, type Fn, type Lowering, type RecordDecl, type Stmt, printFns } from './algo-ir.ts';
 import { RI_RB_SCAN, RB_EXTERNS_INTERP, REBIND_EXTERNS, rbBracketFn } from './rebind-family.ts';
 import { type ArenaIdPlan, type LexIdPlan, type ParserIR, prattTakesBp, ruleIdOf, tplHoleRules } from './parser-ir.ts';
-import { REC_RD, REC_N_TOK, REC_N_BRACKET, REC_N_SEQ, REC_N_CAPPED, REC_N_PREFIX, REC_S_LIT, REC_S_COMP, REC_S_TOK, REC_S_TPLTOK, REC_S_RULE, REC_S_RULEBP, REC_S_STAR, REC_S_OPT, REC_S_SEP, REC_S_ALTLIT, REC_S_ALT, REC_S_LOOK, REC_S_AHEAD, REC_S_AHEADCTX, REC_S_SEQ, REC_S_SAMELINE, REC_S_SUPPRESS, REC_S_CTX, REC_S_SHARED, REC_S_WHEN } from './parser-ir.ts';
+import { REC_RD, REC_N_TOK, REC_N_BRACKET, REC_N_SEQ, REC_N_CAPPED, REC_N_PREFIX, REC_S_LIT, REC_S_COMP, REC_S_TOK, REC_S_TPLTOK, REC_S_RULE, REC_S_RULEBP, REC_S_STAR, REC_S_OPT, REC_S_SEP, REC_S_ALTLIT, REC_S_ALT, REC_S_LOOK, REC_S_AHEAD, REC_S_AHEADCTX, REC_S_SEQ, REC_S_SAMELINE, REC_S_SUPPRESS, REC_S_CTX, REC_S_SHARED, REC_S_WHEN, REC_S_CLOSE } from './parser-ir.ts';
 
 export const DIAG: RecordDecl = {
   name: 'Diag',
@@ -199,9 +199,10 @@ export const TEXT_EXTERNS: Fn[] = [textExt('litText'), textExt('kindText'), text
 // required literal / token / NUD failed at in this attempt (-1: none); where the innermost probe
 // began (an optional, a repetition's element, an ordered branch: no repair before it consumed;
 // -1: none); the position and depth of the interpreted frames entered there with nothing consumed
-// (termination T2); the attempts made, and the most one scope took; the bars (strictly increasing, at most RM_MAX_BARS); then the
-// repairs, three ints each (kind, token index, arg).
-export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_BARS = 8, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
+// (termination T2); the attempts made, and the most one scope took; the bars (strictly increasing, at most RM_MAX_BARS); the
+// farthest token a closer (REC_S_CLOSE) failed at in this attempt (-1: none); then the repairs, three
+// ints each (kind, token index, arg). A bar cell holds its token t as 2t + c: c = 1 a closer bar.
+export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_CFAIL = 8, RM_BARS = 9, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
 export const ST_CAPPED = 0, ST_FORM = 1, ST_TAIL = 2, ST_SUP_NEXT = 3, ST_SUP_CUR = 4, ST_CTX = 5;
 const ST_ALL = [ST_CAPPED, ST_FORM, ST_TAIL, ST_SUP_NEXT, ST_SUP_CUR, ST_CTX];
 
@@ -427,6 +428,7 @@ const riStep = method('riStep', [['s', 'int'], ['d', 'int']], ['bool'], [
   let_('op', T(v('s'))),
   // (REC_S_LIT, REC_S_COMP, REC_S_TOK: riMatch)
   if_(bin('le', v('op'), n(REC_S_TOK)), [ret(or(call('riMatch', v('op'), S1), call('riMiss', v('op'), S1)))]),
+  op(REC_S_CLOSE, [ret(or(call('enLit', S1), call('riClose', S1)))]),
   op(REC_S_TPLTOK, [ret(or(call('enTok', S1), call('enTpl', S2)))]),
   op(REC_S_RULE, [ret(call('riRule', S1, v('d')))]),
   op(REC_S_RULEBP, [ret(call('riOperand', S1, T(add(n(2), S1)), S2, v('d')))]),
@@ -810,15 +812,37 @@ const riRmDrop = method('riRmDrop', [['a', 'int'], ['b', 'int']], [], [
   while_(lt(v('i'), v('ln')), [run('enRmSet', sub(add(v('a'), v('i')), v('b')), call('enRm', v('i'))), inc('i')]),
   run('enRmCut', sub(v('ln'), sub(v('b'), v('a')))),
 ]);
-// Whether a bar lies in [lo, hi].
-const riBarIn = method('riBarIn', [['lo', 'int'], ['hi', 'int']], ['bool'], [
+// Whether a bar lies in [lo, hi] (`all`: a closer bar too).
+const riBarIn = method('riBarIn', [['lo', 'int'], ['hi', 'int'], ['all', 'bool']], ['bool'], [
   let_('nb', rm(RM_NB)),
   let_('i', n(0)),
   while_(lt(v('i'), v('nb')), [
-    let_('b', call('enRm', add(n(RM_BARS), v('i')))),
-    if_(and(ge(v('b'), v('lo')), bin('le', v('b'), v('hi'))), [ret(tru)]),
+    let_('c', call('enRm', add(n(RM_BARS), v('i')))),
+    let_('b', bin('shr', v('c'), n(1))),
+    if_(and(ge(v('b'), v('lo')), bin('le', v('b'), v('hi')), or(v('all'), eq(v('c'), bin('shl', v('b'), n(1))))), [ret(tru)]),
     inc('i'),
   ]),
+  ret(fls),
+]);
+// A closer bar: the farthest failure of the attempt before was a closer (REC_S_CLOSE) at its token,
+// whose opener was matched. There only the closer is repaired (supplied: riClose); no other repair
+// fires at it (riNear), so a frame inside the brackets cannot take the token by a repair of its own
+// (`if (a b` + newline + `c`: no '=>' after `a`). A closer bar's attempt that fails without passing it
+// widens it to a plain bar (riAttempts).
+const riClose = method('riClose', [['x', 'int']], ['bool'], [
+  let_('p', call('enPos')),
+  if_(call('riNear', v('p')), [ret(call('riMiss', n(REC_S_LIT), v('x')))]),
+  let_('pr', rm(RM_PROBE)),
+  if_(and(or(lt(v('pr'), n(0)), gt(v('p'), v('pr'))), call('riCloseBar', v('p'))), [run('riRepNode', T(TR(1)), n(DK_MISS_LIT), v('x')), ret(tru)]),
+  run('riFail', v('p')),
+  if_(gt(v('p'), rm(RM_CFAIL)), [run('enRmSet', n(RM_CFAIL), v('p'))]),
+  ret(fls),
+]);
+// Whether a closer bar is at token p.
+const riCloseBar = method('riCloseBar', [['p', 'int']], ['bool'], [
+  let_('c', add(bin('shl', v('p'), n(1)), n(1))),
+  let_('i', n(0)),
+  while_(lt(v('i'), rm(RM_NB)), [if_(eq(call('enRm', add(n(RM_BARS), v('i'))), v('c')), [ret(tru)]), inc('i')]),
   ret(fls),
 ]);
 // A required match failed at token p: the attempt's farthest failure.
@@ -839,7 +863,7 @@ const riRep = method('riRep', [['p', 'int']], ['bool'], [
 // Whether a repair can fire at token p (riRep, nothing recorded).
 const riNear = method('riNear', [['p', 'int']], ['bool'], [
   let_('pr', rm(RM_PROBE)),
-  ret(and(or(lt(v('pr'), n(0)), gt(v('p'), v('pr'))), call('riBarIn', v('p'), add(v('p'), n(2))))),
+  ret(and(or(lt(v('pr'), n(0)), gt(v('p'), v('pr'))), call('riBarIn', v('p'), add(v('p'), n(2)), fls))),
 ]);
 // The token at the position, extra: an `$error` node over its leaf (the tokens from p), and its repair.
 const riErrTok = method('riErrTok', [['p', 'int']], [], [
@@ -892,7 +916,7 @@ const riNat = method('riNat', [['r', 'int'], ['bp', 'int']], ['bool'], [
   if_(lt(v('bp'), n(0)), [set('ok', call('enRule', v('r')))], [set('ok', call('enBp', v('r'), v('bp')))]),
   let_('x', call('enLookEnd')),
   if_(gt(v('lk'), v('x')), [run('enLookSet', v('lk'))], [run('enLookSet', v('x'))]),
-  if_(and(v('ok'), not(call('riBarIn', v('start'), add(v('x'), n(2))))), [run('enUnmark', v('k')), ret(tru)]),
+  if_(and(v('ok'), not(call('riBarIn', v('start'), add(v('x'), n(2)), tru))), [run('enUnmark', v('k')), ret(tru)]),
   undo('k'),
   ...ST_ALL.map((st) => run('enSetSt', n(st), v(`st${st}`))),
   ret(fls),
@@ -938,7 +962,7 @@ const riAttempts = method('riAttempts', [['el', 'int'], ['upto', 'int']], ['bool
   run('enRmSet', n(RM_NB), n(0)),
   let_('a0', rm(RM_ATT)),
   while_(tru, [
-    run('enRmSet', n(RM_FAIL), n(-1)), run('enRmSet', n(RM_PROBE), n(-1)), run('enRmSet', n(RM_SP), n(-1)), run('enRmSet', n(RM_SD), n(0)),
+    run('enRmSet', n(RM_FAIL), n(-1)), run('enRmSet', n(RM_CFAIL), n(-1)), run('enRmSet', n(RM_PROBE), n(-1)), run('enRmSet', n(RM_SP), n(-1)), run('enRmSet', n(RM_SD), n(0)),
     run('enRmSet', n(RM_ATT), add(rm(RM_ATT), n(1))),
     if_(gt(sub(rm(RM_ATT), v('a0')), rm(RM_AMAX)), [run('enRmSet', n(RM_AMAX), sub(rm(RM_ATT), v('a0')))]),
     let_('k', call('enMark')),
@@ -946,10 +970,23 @@ const riAttempts = method('riAttempts', [['el', 'int'], ['upto', 'int']], ['bool
     undo('k'),
     let_('f', rm(RM_FAIL)),
     let_('nb', rm(RM_NB)),
-    if_(or(lt(v('f'), n(0)), ge(v('nb'), n(RM_MAX_BARS))), [brk]),
-    if_(and(gt(v('nb'), n(0)), bin('le', v('f'), call('enRm', add(n(RM_BARS - 1), v('nb'))))), [brk]),
-    run('enRmSet', add(n(RM_BARS), v('nb')), v('f')),
-    run('enRmSet', n(RM_NB), add(v('nb'), n(1))),
+    // (at most RM_MAX_BARS + 1 attempts: a widened closer bar takes one of them)
+    if_(or(lt(v('f'), n(0)), ge(sub(rm(RM_ATT), v('a0')), n(RM_MAX_BARS + 1))), [brk]),
+    if_(gt(v('nb'), n(0)), [
+      let_('lc', call('enRm', add(n(RM_BARS - 1), v('nb')))),
+      let_('lb', bin('shr', v('lc'), n(1))),
+      if_(bin('le', v('f'), v('lb')), [
+        // (a closer bar not passed: widened to a plain bar, once)
+        if_(eq(v('lc'), bin('shl', v('lb'), n(1))), [brk]),
+        run('enRmSet', add(n(RM_BARS - 1), v('nb')), bin('shl', v('lb'), n(1))),
+      ]),
+    ]),
+    if_(or(eq(v('nb'), n(0)), gt(v('f'), bin('shr', call('enRm', add(n(RM_BARS - 1), v('nb'))), n(1)))), [
+      let_('cb', n(0)),
+      if_(eq(rm(RM_CFAIL), v('f')), [set('cb', n(1))]),
+      run('enRmSet', add(n(RM_BARS), v('nb')), add(bin('shl', v('f'), n(1)), v('cb'))),
+      run('enRmSet', n(RM_NB), add(v('nb'), n(1))),
+    ]),
   ]),
   ret(fls),
 ]);
@@ -1049,7 +1086,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // marks, printed with the native forms).
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: [number, string][] = [], unaryNud = false): Fn[] {
   return [rejectDiag, repairDiag, diagMessageOf(labels), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riUndo, riBestSet, riTry, riCand, riFrame, riFrameIn, riRdIn, riList, riStep, riOperand, riOp, riNudOf(cappedSeq, unaryNud), riBpOf(rebind),
-    riRmDrop, riBarIn, riFail, riMatch, riRep, riNear, riErrNode, riRepNode, riMiss, riNat, riUnit, riAttempts, riSkip, riTotal, riErrTok, ...ENGINE_EXTERNS, ...TEXT_EXTERNS,
+    riRmDrop, riBarIn, riClose, riCloseBar, riFail, riMatch, riRep, riNear, riErrNode, riRepNode, riMiss, riNat, riUnit, riAttempts, riSkip, riTotal, riErrTok, ...ENGINE_EXTERNS, ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 
