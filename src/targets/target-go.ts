@@ -3365,6 +3365,25 @@ const GO_BATCH_INTERP = `	if len(os.Args) > 2 && os.Args[1] == "batch-interp" {
 		return
 	}
 `;
+// batch-trivia (EmitOptions.trivia): NUL-separated inputs in, one line per input out — the trivia
+// spans of every gap between tokens as one flat JSON array of (start, end, kind) byte triples, or
+// "!" for a lexer error.
+const GO_BATCH_TRIVIA = `	if len(os.Args) > 1 && os.Args[1] == "batch-trivia" {
+		var b strings.Builder
+		for _, s := range strings.Split(src, "\\x00") {
+			toks, err := Tokenize(s)
+			if err != nil { b.WriteString("!\\n"); continue }
+			out := []int{}
+			prev := 0
+			for _, t := range toks { out = append(out, Trivia(s, prev, t.Off)...); prev = t.End }
+			out = append(out, Trivia(s, prev, len(s))...)
+			j, _ := json.Marshal(out)
+			b.Write(j); b.WriteByte('\\n')
+		}
+		os.Stdout.WriteString(b.String())
+		return
+	}
+`;
 const GO_BATCH_TOTAL = `	if len(os.Args) > 1 && os.Args[1] == "batch-total" {
 		var b strings.Builder
 		for _, s := range strings.Split(src, "\\x00") {
@@ -3643,6 +3662,21 @@ func ParseTotalWork(src string, b Builder) (h int32, ok bool, errs []Diagnostic,
 	p.cursor.toks, p.src, p.b = nil, "", nil
 	return h, true, errs, strict, w
 }
+`;
+}
+
+// The trivia region (EmitOptions.trivia): the skip tokens of a gap between two tokens, from the
+// shared trivia walk (lex-family.ts TRIVIA_FN).
+function triviaRegionGo(ir: ParserIR, shared: SharedAlgorithms): string {
+  return `
+// TriviaKinds names the skip tokens (comments) the lexer reads between tokens; a trivia span's
+// kind is an index into it.
+var TriviaKinds = []string{${shared.triviaKinds(ir).map((k) => JSON.stringify(k)).join(', ')}}
+
+${shared.lexTrivia(ir)}
+// Trivia is the skip tokens of the gap [a, b) between two consecutive tokens of src (or before
+// the first, or after the last), as flat (start, end, kind) triples; offsets are UTF-8 bytes.
+func Trivia(src string, a, b int) []int { return lexTrivia(src, a, b) }
 `;
 }
 
@@ -3984,7 +4018,7 @@ func (p *engine) parse(src string, t []Tok) int32 {
 
 ${docEdit}
 ${builderAddon}
-${recovery}`;
+${recovery}${opts.trivia ? triviaRegionGo(ir, shared) : ''}`;
   },
   emitRunner(opts: EmitOptions = {}): string {
     return `// CLI runner (harness only): stdin -> CST JSON + a self-bench mode. A SEPARATE file; the
@@ -4074,7 +4108,7 @@ func main() {
 \t\tos.Stdout.WriteString(b.String())
 \t\treturn
 \t}
-${opts.recovery ? GO_BATCH_TOTAL + GO_BATCH_INTERP : ''}\t// batch: NUL-separated inputs in, one line per input out — the CST JSON, "-" for an input
+${opts.recovery ? GO_BATCH_TOTAL + GO_BATCH_INTERP : ''}${opts.trivia ? GO_BATCH_TRIVIA : ''}\t// batch: NUL-separated inputs in, one line per input out — the CST JSON, "-" for an input
 \t// the parser rejects, or "!" and the message for a lexer error. One process start for a
 \t// whole corpus.
 \tif len(os.Args) > 1 && os.Args[1] == "batch" {

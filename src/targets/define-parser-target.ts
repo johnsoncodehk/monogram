@@ -8,7 +8,7 @@ import type { Lowering } from '../ir/algo-ir.ts';
 import type { EmitOptions, Target } from './target.ts';
 import { type LexTok, type ParserIR, buildArenaIdPlan, buildLexIdPlan, hasCappedSeq, hasRebind, hasUnaryNud, recoveryTables } from '../ir/parser-ir.ts';
 import type { Grammar, TokenPattern } from '../grammar/types.ts';
-import { lexScanFamily, EL_FRAME_FN, EL_OPENS_FN, EL_RAW_FN, EL_REACH_FN, EL_TAG_START_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, scannedTokens, scannerName, templateLiterals, tokenLiterals } from '../ir/lex-family.ts';
+import { lexScanFamily, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_OPENS_FN, EL_RAW_FN, EL_REACH_FN, EL_TAG_START_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, scannedTokens, scannerName, templateLiterals, tokenLiterals } from '../ir/lex-family.ts';
 import { RELEX_EDITS, emitRelexFamily, relexEditsArgs } from '../ir/relex-family.ts';
 import { emitReuseFamily } from '../ir/reuse-family.ts';
 import { emitRecoveryFamily } from '../ir/recovery-family.ts';
@@ -45,6 +45,11 @@ export interface SharedAlgorithms {
   scannedTokens(ir: ParserIR): LexTok[];
   scanner(token: string): string;
   scanInline(ir: ParserIR, token: string, at: { s: string; p: string; out: string }): string[];
+  // The trivia walk (lex-family.ts TRIVIA_FN, `(s, a, b) -> ints`: the skip tokens of the gap
+  // [a, b) between two tokens as (start, end, kind) triples) and the kinds' token names, in kind
+  // order. Printed only with EmitOptions.trivia.
+  lexTrivia(ir: ParserIR): string;
+  triviaKinds(ir: ParserIR): string[];
   // The literals (of `lits`) a token's text may equal: none proves its literal id is 0.
   tokenLiterals(ir: ParserIR, token: LexTok, lits: readonly string[]): string[];
   templateLiterals(ir: ParserIR, lits: readonly string[]): { whole: string[]; head: string[]; middle: string[]; tail: string[] };
@@ -117,6 +122,8 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
       return lowering().ident(scannerName(token));
     },
     scanInline: (ir, token, at) => emitScanInline(ir, lowering(), token, at),
+    lexTrivia: (ir) => emitLexTrivia(ir, lowering()),
+    triviaKinds,
     tokenLiterals,
     templateLiterals,
     tplSpan: (tpl) => {

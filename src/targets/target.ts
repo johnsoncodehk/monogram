@@ -9,9 +9,11 @@ import type { Shape } from '../shape/shape2-eval.ts';
 // What a portable target emits beyond the default module. `recovery`: total parsing's entry
 // `parseTotal` (docs/TARGETS.md "Errors and tokens"); without it the module has no such symbol and
 // is byte-identical to the default emission.
+// `trivia`: the skip tokens (comments) between tokens, `trivia(src, a, b)` over a gap [a, b) and
+// the kind names (src/ir/lex-family.ts TRIVIA_FN); without it the module has no such symbol.
 // `shape`: a parser that builds the shape's values instead of the CST (src/shape/shape-plan.ts; S1: the
 // TypeScript target only, its synthesized-only terms); the shape must be defined on `grammar`.
-export interface EmitOptions { recovery?: boolean; shape?: Shape }
+export interface EmitOptions { recovery?: boolean; trivia?: boolean; shape?: Shape }
 
 export interface Target {
   name: string;
