@@ -18,7 +18,7 @@
 
 import {
   token, rule, defineGrammar,
-  left, right, op, prefix, cappedPrefix, atLevel, capExpr, arm, assignTarget, exclude,
+  left, right, op, prefix, cappedPrefix, atLevel, capExpr, arm, assignTarget, ctx,
   opt, many, many1, alt, not,
   altPattern, optPattern, seq, oneOf, noneOf, range, anyChar, star, plus, never, notFollowedBy,
   type Element,
@@ -119,8 +119,10 @@ const NAME = () => [notKw, Name] as const;
 // unary prefix on its left (`-x ** y` is `-(x ** y)`) and takes a unary on its right (`2 ** -1`);
 // `await` takes a primary only. ──
 const Expression = rule(($) => [
-  Primary,
-  ['await', Primary],
+  // A primary reads no `in` operator outside its brackets, and every one inside them (`for a[b in
+  // c] in d:`): it is read with `in` allowed (the context parameter ForTargets clears).
+  ctx({ in: true }, Primary),
+  ['await', ctx({ in: true }, Primary)],
   [$, 'not', 'in', $],
   [$, 'in', $],
   [$, 'is', 'not', $],
@@ -174,8 +176,8 @@ const Kvpair = rule(() => [[Expression, ':', Expression]]);
 const DoubleStarredKvpair = rule(() => [['**', BitwiseOr()], Kvpair]);
 const Dict = rule(() => [['{', opt(DoubleStarredKvpair, many(',', DoubleStarredKvpair), opt(',')), '}']]);
 // A for head's targets: star expressions none of which reads a top-level `in` (it is the
-// head's), each read under `exclude('in')` (an exclusion holds for the one Pratt frame it enters).
-const ForTargets = rule(() => [arm('exprList', exclude('in', StarExpression), many(',', exclude('in', StarExpression)), opt(','))]);
+// head's), each read with the context parameter `in` cleared (a primary sets it again).
+const ForTargets = rule(() => [arm('exprList', ctx({ in: false }, StarExpression), many(',', ctx({ in: false }, StarExpression)), opt(','))]);
 const ForIfClause = rule(() => [[opt('async'), 'for', ForTargets, assignTarget('star'), 'in', Disjunction(), many('if', Disjunction())]]);
 const ForIfClauses = rule(() => [[many1(ForIfClause)]]);
 const Listcomp = rule(() => [['[', NamedExpression, ForIfClauses, ']']]);
@@ -390,10 +392,12 @@ export default defineGrammar({
     KeyValuePattern, MappingPattern, KeywordPattern, ClassPattern, Patterns, CaseBlock, SubjectExpr, MatchStmt,
     CompoundStmt, Statement, Statements, File,
   },
+  // The context parameters (docs/GRAMMAR.md "Contexts"): `in`, whether the comparison `in` is read.
+  params: { in: true },
   ledPrec: [
     { connector: 'if', below: 'or' },
     { connector: 'not', sameAs: '<', chainRhs: true },
-    { connector: 'in', sameAs: '<', chainRhs: true },
+    { connector: 'in', sameAs: '<', chainRhs: true, when: '+in' },   // not in a for target (ForTargets)
     { connector: 'is', sameAs: '<', chainRhs: true },
   ],
   entry: File,

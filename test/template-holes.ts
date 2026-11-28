@@ -25,7 +25,7 @@ import { goTarget } from '../src/targets/target-go.ts';
 import { generateTreeSitter } from '../src/editor/gen-tree-sitter.ts';
 import {
   token, rule, defineGrammar, left, op, seq, oneOf, range, star, plus, many,
-  altPattern, noneOf, notFollowedBy, withHoles, awaitCtx, reservableNot, alt,
+  altPattern, noneOf, notFollowedBy, withHoles, ctx, when, not, alt,
 } from '../src/api.ts';
 import type { Grammar, RuleExpr } from '../src/grammar/types.ts';
 import { asGoMain } from './go-main.ts';
@@ -53,16 +53,16 @@ function fixture() {
   const Ty = rule(($) => [Ident, [$, '[', ']'], [$, '|', $], withHoles(Template, $)]);
   const Callee = rule(($) => [Ident, Template, [$, '.', Ident], [$, Template]]);
   const Ex = rule(($) => [
-    // the keywords are not identifiers; inside an await context neither is `await` (the fork
-    // extends this guard), so `await` with no operand has no parse there
-    [reservableNot(alt('new', 'async', 'type')), Ident],
+    // the keywords are not identifiers; inside an await context neither is `await` (the guard's
+    // context word), so `await` with no operand has no parse there
+    [not(alt('new', 'async', 'type', when('+await', 'await'))), Ident],
     Num, Template, [$, op, $], [$, 'as', Ty], [$, Template],
-    ['new', Callee], ['async', '(', awaitCtx($), ')'], ['await', $],
+    ['new', Callee], ['async', '(', ctx({ await: true }, $), ')'], ['await', $],
   ]);
   const Stmt = rule(() => [['type', Ident, '=', Ty, ';'], [Ex, ';']]);
   const Program = rule(() => [[many(Stmt)]]);
   return defineGrammar({
-    name: 'tplholes', tokens: { WS, Ident, Num, Template },
+    name: 'tplholes', tokens: { WS, Ident, Num, Template }, params: { await: false },
     prec: [left('+')],
     rules: { Ty, Callee, Ex, Stmt, Program }, entry: Program, expression: Ex,
   });

@@ -18,7 +18,7 @@
 import { type Expr, type Fn, type Lowering, type RecordDecl, type Stmt, printFns } from './algo-ir.ts';
 import { RI_RB_SCAN, RB_EXTERNS_INTERP, REBIND_EXTERNS, rbBracketFn } from './rebind-family.ts';
 import { type ArenaIdPlan, type LexIdPlan, type ParserIR, prattTakesBp, ruleIdOf, tplHoleRules } from './parser-ir.ts';
-import { REC_RD, REC_N_TOK, REC_N_BRACKET, REC_N_SEQ, REC_N_CAPPED, REC_N_PREFIX, REC_S_LIT, REC_S_COMP, REC_S_TOK, REC_S_TPLTOK, REC_S_RULE, REC_S_RULEBP, REC_S_STAR, REC_S_OPT, REC_S_SEP, REC_S_ALTLIT, REC_S_ALT, REC_S_LOOK, REC_S_AHEAD, REC_S_AHEADCTX, REC_S_SEQ, REC_S_SAMELINE, REC_S_SUPPRESS, REC_S_CTX, REC_S_SHARED, REC_S_WHEN } from './parser-ir.ts';
+import { REC_RD, REC_N_TOK, REC_N_BRACKET, REC_N_SEQ, REC_N_CAPPED, REC_N_PREFIX, REC_S_LIT, REC_S_COMP, REC_S_TOK, REC_S_TPLTOK, REC_S_RULE, REC_S_RULEBP, REC_S_STAR, REC_S_OPT, REC_S_SEP, REC_S_ALTLIT, REC_S_ALT, REC_S_LOOK, REC_S_AHEAD, REC_S_AHEADCTX, REC_S_SEQ, REC_S_SAMELINE, REC_S_CTX, REC_S_SHARED, REC_S_WHEN } from './parser-ir.ts';
 
 export const DIAG: RecordDecl = {
   name: 'Diag',
@@ -133,7 +133,7 @@ export const ENGINE_EXTERNS: Fn[] = [
   ext('enPeekKid', [], ['int']), ext('enPeekLid', [], ['int']), ext('enPeekNl', [], ['bool']),
   // The building matchers: a literal, a composed '>' literal, a token kind.
   ext('enLit', [['l', 'int']], ['bool']), ext('enComp', [['l', 'int']], ['bool']), ext('enTok', [['k', 'int']], ['bool']),
-  ext('enAhead', [['set', 'int'], ['is', 'bool']], ['bool']), ext('enCtxWord', [], ['bool']), ext('enWhen', [['mask', 'int'], ['val', 'int']], ['bool']), ext('enSecondIn', [['set', 'int']], ['bool']),
+  ext('enAhead', [['set', 'int'], ['is', 'bool']], ['bool']), ext('enCtxWord', [], ['bool']), ext('enWhen', [['mask', 'int'], ['val', 'int']], ['bool']), ext('enCtxSet', [['keep', 'int'], ['set', 'int']]), ext('enSecondIn', [['set', 'int']], ['bool']),
   // The native functions: a lookahead body, a rule (its node appended), a Pratt rule at a binding
   // power (its node appended), a shared step, an interpolated template whose holes rule `hole` parses.
   ext('enLook', [['id', 'int']], ['bool']), ext('enRule', [['r', 'int']], ['bool']), ext('enBp', [['r', 'int'], ['bp', 'int']], ['bool']),
@@ -202,8 +202,8 @@ export const TEXT_EXTERNS: Fn[] = [textExt('litText'), textExt('kindText'), text
 // (termination T2); the attempts made, and the most one scope took; the bars (strictly increasing, at most RM_MAX_BARS); then the
 // repairs, three ints each (kind, token index, arg).
 export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_BARS = 8, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
-export const ST_CAPPED = 0, ST_FORM = 1, ST_TAIL = 2, ST_SUP_NEXT = 3, ST_SUP_CUR = 4, ST_CTX = 5;
-const ST_ALL = [ST_CAPPED, ST_FORM, ST_TAIL, ST_SUP_NEXT, ST_SUP_CUR, ST_CTX];
+export const ST_CAPPED = 0, ST_FORM = 1, ST_TAIL = 2, ST_CTX = 3;
+const ST_ALL = [ST_CAPPED, ST_FORM, ST_TAIL, ST_CTX];
 
 const T = (i: Expr): Expr => ({ k: 'tab', t: 'rt', i });
 // The trailer of the plan's table ([2 + N] holds its index): the rule ids of `$error`, `$missing`
@@ -300,14 +300,7 @@ const riRule = method('riRule', [['r', 'int'], ['d', 'int']], ['bool'], [
   if_(call('riNat', v('r'), n(-1)), [ret(tru)]),
   let_('rec', T(add(n(2), v('r')))),
   if_(eq(T(v('rec')), n(REC_RD)), [ret(call('riFrame', v('r'), v('rec'), n(0), sub(v('d'), n(1))))]),
-  // A Pratt rule called fresh: the suppress set staged for it becomes the one in force.
-  let_('prev', call('enSt', n(ST_SUP_CUR))),
-  let_('next', call('enSt', n(ST_SUP_NEXT))),
-  run('enSetSt', n(ST_SUP_CUR), v('next')),
-  run('enSetSt', n(ST_SUP_NEXT), n(0)),
-  let_('ok', call('riFrame', v('r'), v('rec'), n(0), sub(v('d'), n(1))), 'bool'),
-  run('enSetSt', n(ST_SUP_CUR), v('prev')),
-  ret(v('ok')),
+  ret(call('riFrame', v('r'), v('rec'), n(0), sub(v('d'), n(1)))),
 ]);
 // Mark k undone (the position, the list, the builder and the repair memory as they were) and dropped.
 const riUndo = method('riUndo', [['k', 'int']], [], [run('enReset', v('k')), run('enUnmark', v('k'))]);
@@ -517,16 +510,11 @@ const riStep = method('riStep', [['s', 'int'], ['d', 'int']], ['bool'], [
   op(REC_S_SAMELINE, [ret(and(ge(call('enPeekKid'), n(0)), not(call('enPeekNl'))))]),
   // A `when` test: the context word in force passes (word & mask) === val (the target's enWhen).
   op(REC_S_WHEN, [ret(call('enWhen', S1, S2))]),
-  op(REC_S_SUPPRESS, [
-    run('enSetSt', n(ST_SUP_NEXT), S1),
-    let_('ok', call('riList', S2R, v('d')), 'bool'),
-    run('enSetSt', n(ST_SUP_NEXT), n(0)),
-    ret(v('ok')),
-  ]),
+  // A `ctx` body: in the word (word & keep) | set (the target's enCtxSet), the one in force put back after.
   op(REC_S_CTX, [
     let_('c0', call('enSt', n(ST_CTX))),
-    run('enSetSt', n(ST_CTX), S1),
-    let_('ok', call('riList', S2R, v('d')), 'bool'),
+    run('enCtxSet', S1, S2),
+    let_('ok', call('riList', S3R, v('d')), 'bool'),
     run('enSetSt', n(ST_CTX), v('c0')),
     ret(v('ok')),
   ]),
@@ -691,7 +679,7 @@ const ledOk = (x: Expr): Expr => and(
   or(lt(at(x, 2), n(0)), gt(at(x, 2), v('minBp'))),
   not(and(isT(x, 3), v('nl'))),
   or(lt(at(x, 8), n(0)), not(call('riIn', atR(x, 8), v('head')))),
-  not(call('riIn', add(x, n(10)), v('sup'))),
+  call('enWhen', at(x, 10), at(x, 11)),   // a gated led (PrattRule.ledWhen; mask 0: none)
 );
 // `progRead`: a later test of this iteration reads `prog` (the binary arm is the last: it does not set it).
 const finLed = (form: Expr, progRead = true): Stmt[] => [
@@ -719,9 +707,8 @@ const riBpOf = (rebind: boolean): Fn => method('riBpIn', [['r', 'int'], ['rec', 
     let_('lid', call('enPeekLid')),
     let_('nl', call('enPeekNl'), 'bool'),
     let_('prog', fls, 'bool'),
-    // What the led tests read of the engine: the left operand's first leaf, the suppress set in force.
+    // What the led tests read of the engine: the left operand's first leaf.
     let_('head', call('enHeadLid', v('sb'))),
-    let_('sup', call('enSt', n(ST_SUP_CUR))),
     let_('j', n(0)),
     let_('x', add(sec(P_LED), n(1))),
     while_(and(lt(v('j'), T(sec(P_LED))), not(v('prog'))), [
@@ -734,7 +721,7 @@ const riBpOf = (rebind: boolean): Fn => method('riBpIn', [['r', 'int'], ['rec', 
         ]),
         if_(v('won'), ledWon),
       ]),
-      inc('x', add(n(11), at(v('x'), 10))),
+      inc('x', n(12)),
       inc('j'),
     ]),
     if_(and(not(v('prog')), eq(v('tc'), n(0)), call('riIn', sec(P_POST_TOK), v('kid'))), [run('enLeafKid'), ...finLed(n(0))]),
@@ -869,8 +856,7 @@ const riNat = method('riNat', [['r', 'int'], ['bp', 'int']], ['bool'], [
   let_('lk', call('enLookEnd')),
   run('enLookSet', n(0)),
   let_('k', call('enMark')),
-  // The engine's flags as the native call found them (it stages the suppress set it reads), put
-  // back when it is undone, so the interpreted frame starts where the native one did.
+  // The engine's flags as the native call found them, put back when it is undone, so the interpreted frame starts where the native one did.
   ...ST_ALL.map((st) => let_(`st${st}`, call('enSt', n(st)))),
   let_('ok', fls, 'bool'),
   if_(lt(v('bp'), n(0)), [set('ok', call('enRule', v('r')))], [set('ok', call('enBp', v('r'), v('bp')))]),

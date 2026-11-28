@@ -6,7 +6,7 @@
  */
 import {
   token, rule, defineGrammar, left, right, prefix, postfix, op,
-  seq, oneOf, range, star, many, opt, sep, not, alt, sameLine, exclude,
+  seq, oneOf, range, star, many, opt, sep, not, alt, sameLine, ctx,
   capExpr, notLeftLeaf,
 } from '../../src/api.ts';
 import type { ShapeSpec } from '../../src/shape/v1/shape-schema.ts';
@@ -67,9 +67,9 @@ const LinePair = rule(() => [
   ['line', Ident, sameLine, Ident],
 ]);
 
-/** suppress: parse Expr with '*' disabled at its top-level LED loop. */
+/** ctx: parse Expr with the context parameter `tern` cleared, so its gated `?` led is not read. */
 const Suppressed = rule(() => [
-  ['noplus', exclude('*', Expr)],
+  ['noplus', ctx({ tern: false }, Expr)],
 ]);
 
 const Repeated = rule(() => [
@@ -115,7 +115,8 @@ export const toyGrammar = defineGrammar({
     left(prefix('-')),
     left(postfix('++')),
   ],
-  ledPrec: [{ connector: '?', below: '=' }],
+  params: { tern: true },
+  ledPrec: [{ connector: '?', below: '=', when: '+tern' }],
   rules: {
     Atom, Bang, Expr, Tagged, Guarded, Transaction, LinePair, Suppressed,
     Repeated, OptionalRepeated, Separated, NotAny, Item, Program,
@@ -628,8 +629,8 @@ export function buildToyCorpus(seed = 0x5a2_2026): { src: string; source: string
     }
     if (r < .50) return `txn ${pick(ids)}${rng() < .6 ? `:${pick(ids)}` : ''}${pick(['!', '.', '?'])}`;
     if (r < .58) return `line ${pick(ids)} ${pick(ids)}`;
-    // SH3-1b: suppress only disables literal LEDs — binary `*`/`/` must still parse
-    // under exclude('*', Expr). Mix ops + grouping so the arm is not `+`-only.
+    // SH3-1b: the context gates only the `?` led — binary `*`/`/` must still parse
+    // under ctx({ tern: false }, Expr). Mix ops + grouping so the arm is not `+`-only.
     if (r < .66) {
       const op = pick(['+', '-', '*', '/', '+', '*']);
       const form = rng();
@@ -698,11 +699,11 @@ export function buildToyCorpus(seed = 0x5a2_2026): { src: string; source: string
     'tag x:;', 'tag x=;', 'guard bad;', 'guard good;', 'guard good:a;',
     'args();', 'args(1,);', 'args(1,2);', 'f();', 'f(1,);', 'f(1)(2);',
     '1+2*3;', '-x(1);', 'tag t:f(1,2); bang !!7;',
-    // SH2-1: nested alt/altlit, sameLine, suppress, star(alt), opt(star), sep(alt), not(alt)
+    // SH2-1: nested alt/altlit, sameLine, ctx, star(alt), opt(star), sep(alt), not(alt)
     'txn a:b?;', 'txn a:b!;', 'txn a.;', 'line a b;', 'line a\nb;',
     'noplus 1+2;', 'repeat a 1 b 2;', 'maybe;', 'maybe a 1;',
     'pairs();', 'pairs(a:1,2,b:3,);', 'notany good;', 'notany bad;',
-    // SH3-1b: suppress must not block prec-binary `*` (LED-only exclude)
+    // SH3-1b: the context gates only the `?` led, not a prec-binary operator
     'noplus 1 * 2;', 'noplus 1 * 2 * 3;', 'noplus (1*2);', 'noplus 1*2;',
     'noplus 1/2;', 'noplus 1*2+3;', 'noplus (1*2)*3;', 'noplus 1*(2*3);',
     // SH3-1b: well-formed sep+alt

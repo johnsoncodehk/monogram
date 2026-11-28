@@ -428,7 +428,7 @@ async function main(): Promise<void> {
 
   const requiredRdKinds = [
     'lit', 'tok', 'rule', 'star', 'opt', 'sep', 'altlit', 'alt',
-    'look', 'seq', 'sameLine', 'suppress',
+    'look', 'seq', 'sameLine', 'ctx',
   ];
   check(
     requiredRdKinds.every((k) => toyMod.shapeCoverage.step[k] > 0)
@@ -1167,7 +1167,7 @@ async function main(): Promise<void> {
 
   }
 
-  // ── SH3-1b: suppress is LED-only; prec-binary survives exclude('*', Expr) ─
+  // ── SH3-1b: the context gates only the `?` led; prec-binary survives ctx({ tern: false }, Expr) ─
   const sh31bNoplus = [
     'noplus 1 * 2;', 'noplus 1 * 2 * 3;', 'noplus (1*2);', 'noplus 1*2;',
     'noplus 1/2;', 'noplus 1*2+3;', 'noplus (1*2)*3;', 'noplus 1*(2*3);',
@@ -1175,7 +1175,7 @@ async function main(): Promise<void> {
   for (const src of sh31bNoplus) {
     check(
       accepts(toyMod, src, false) && accepts(toyMod, src, true),
-      `SH3-1b suppress/binary accept ${JSON.stringify(src)}`,
+      `SH3-1b ctx/binary accept ${JSON.stringify(src)}`,
     );
   }
 

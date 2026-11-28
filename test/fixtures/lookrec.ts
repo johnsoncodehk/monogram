@@ -10,13 +10,13 @@
 //   • a lookahead that reaches a Pratt rule (`go`: `not([Expr, '='])`), directly or through an rd
 //     rule (`at`: `Wrap` calls `Expr`), runs the Pratt rule's building form and drops the node,
 //     undoing what it built along with the position.
-//   • a `suppress` step inside a lookahead (`in`: `exclude('in', Expr)`) disables its connector (the
-//     led `[$, 'in', $]`) there as it does anywhere: `in a in b;` is refused because the lookahead's `Expr` stops
+//   • a `ctx` step inside a lookahead (`in`: `ctx({ in: false }, Expr)`) clears the parameter its
+//     led `[$, 'in', $]` is gated on there as it does anywhere: `in a in b;` is refused because the lookahead's `Expr` stops
 //     before the second `in`.
 //   • a left-recursive rule whose continuations end in a POSITIVE lookahead (`Target`, Python's
 //     t_primary: `&t_lookahead`) asserts that a trailer follows, so the tail stays open: `set a.b.c[1] = x;`
 //     (only a trailing negative lookahead closes it: interpreter.ts negativeLook).
-import { token, rule, defineGrammar, left, op, seq, oneOf, range, star, many, opt, not, exclude, alt } from '../../src/api.ts';
+import { token, rule, defineGrammar, left, op, seq, oneOf, range, star, many, opt, not, ctx, alt } from '../../src/api.ts';
 
 const idStart = oneOf(range('a', 'z'), range('A', 'Z'), '_');
 const idCont = oneOf(range('a', 'z'), range('A', 'Z'), range('0', '9'), '_');
@@ -26,7 +26,7 @@ const Number_ = token(seq(range('0', '9'), star(range('0', '9'))), { scope: 'con
 const Expr = rule(($) => [
   Ident,
   Number_,
-  ['(', $, ')'],
+  ['(', ctx({ in: true }, $), ')'],
   [$, op, $],
   [$, 'in', $],
 ]);
@@ -54,7 +54,7 @@ const Stmt = rule(() => [
   ['go', not([Expr, '=']), Expr, ';'],
   ['go', Expr, '=', Expr, ';'],
   ['at', not(not([Wrap, '!'])), Wrap, '!', ';'],
-  ['in', not(not([exclude('in', Expr), ';'])), Expr, ';'],
+  ['in', not(not([ctx({ in: false }, Expr), ';'])), Expr, ';'],
   ['set', Target, alt(['.', Ident], ['[', Number_, ']']), not(trailer), '=', Expr, ';'],
 ]);
 const Program = rule(() => [many(Stmt)]);
@@ -64,5 +64,7 @@ export default defineGrammar({
   scopeName: 'source.lookrec',
   tokens: { Ident, Number: Number_ },
   prec: [left('+', '-')],
+  params: { in: true },
+  ledPrec: [{ connector: 'in', when: '+in' }],
   rules: { Expr, Head, Only, Wrap, Target, Stmt, Program },
 });

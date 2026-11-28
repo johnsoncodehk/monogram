@@ -326,7 +326,7 @@ export function createParser(grammar: Grammar) {
   // token is an ident-kind whose text equals it — exactly `kwSet.has(tok.text)`. Pure-keyword
   // bodies only (a punctuation literal would need matchLiteral's split-`>` semantics) → else
   // the recursive path stands. `null` cached = no fast form for this node.
-  const notKwCache = new Map<RuleExpr, Set<string> | null>();
+  const notKwCache = new Map<RuleExpr, NotKw | null>();
   // The keywords a guard refuses, and those it refuses only where a condition holds (its `when`
   // items: grammar-utils.ts notCtxWords); null when its body is not keywords alone.
   type NotKw = { kw: Set<string>; ctxw: Array<{ text: string; mask: number; val: number }> };

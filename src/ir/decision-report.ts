@@ -60,20 +60,20 @@ function show(ir: ParserIR, s: Step, d = 0): string {
     case 'sameLine': return 'sameLine';
     case 'when': return `when(${s.mask}:${s.val})`;
     case 'assignTarget': return `assignTarget(${s.ctx})`;
-    case 'suppress': case 'ctx': return sub(s.steps);
+    case 'ctx': return sub(s.steps);
   }
 }
 
 // ── the plan's facts, read per step ──
 const zeroWidth = (s: Step) => s.t === 'ahead' || s.t === 'aheadCtx' || s.t === 'sameLine' || s.t === 'when' || s.t === 'assignTarget' || s.t === 'look';
-const neverFails = (s: Step): boolean => s.t === 'star' || s.t === 'opt' || s.t === 'sep' || ((s.t === 'seq' || s.t === 'suppress' || s.t === 'ctx') && s.steps.every(neverFails));
+const neverFails = (s: Step): boolean => s.t === 'star' || s.t === 'opt' || s.t === 'sep' || ((s.t === 'seq' || s.t === 'ctx') && s.steps.every(neverFails));
 // Why a body that is not clean can fail after it consumed: where it consumes first.
 function dirtyAfter(ir: ParserIR, steps: Step[]): string {
   const j = steps.findIndex((x) => !zeroWidth(x));
   if (j < 0) return 'it can fail';
   const x = steps[j]!;
   if (steps.length === j + 1 && (x.t === 'rule' || x.t === 'ruleBp')) return `a call of ${x.name} can fail after its operand (an operator that requires an assignment target)`;
-  if (steps.length === j + 1 && (x.t === 'seq' || x.t === 'suppress' || x.t === 'ctx')) return dirtyAfter(ir, x.steps);
+  if (steps.length === j + 1 && (x.t === 'seq' || x.t === 'ctx')) return dirtyAfter(ir, x.steps);
   return `it can fail after ${code(clip(show(ir, x), 40))}`;
 }
 
@@ -298,7 +298,7 @@ function stepSites(ir: ParserIR, r: ParserIR['rules'][number], rf: ParserIR['rul
       out.push({ kind: s.t, where: at, text: show(ir, s), mode: guarded ? 'one' : 'attempt', mark: !s.clean, why: (s.clean ? '' : dirtyAfter(ir, body)) + (rustOnly ? ' [guard: Rust only]' : '') });
       const bf = sf.t === 'star' ? [sf.step] : sf.t === 'sep' ? [sf.elem] : (sf as { steps: Step[] }).steps;
       body.forEach((x, k) => visit(x, bf[k] ?? x, at));
-    } else if (s.t === 'seq' || s.t === 'suppress' || s.t === 'ctx') {
+    } else if (s.t === 'seq' || s.t === 'ctx') {
       const ff = (sf as { steps?: Step[] }).steps ?? s.steps;
       s.steps.forEach((x, k) => visit(x, ff[k] ?? x, at));
     }

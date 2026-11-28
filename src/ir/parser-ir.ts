@@ -26,7 +26,7 @@ import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
 import { KIND, analyzeGrammar, concreteFirst, directivesOf, findEntryRule, tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
 import { nameRule, syntaxKey, type RuleNames } from '../grammar/grammar-names.ts';
-import { CTX_WORDS, CTX_WORD_BITS, collectLiterals, ctxWordOfMode, gtComposites, isKeywordLiteral, readsSyncFn, whenTest, type CtxMode } from '../grammar/grammar-utils.ts';
+import { collectLiterals, ctxEquation, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenPatternCharLoop } from '../grammar/token-pattern.ts';
 import { type TextUnits, firstUnit, oneUnit, unitLen } from '../grammar/text-units.ts';
 import { scannedTokens, templateLiterals, tokenLiterals } from './lex-family.ts';
@@ -142,43 +142,37 @@ type StepOp =
   | { t: 'seq'; steps: Step[]; share?: number }                 // a grouped sub-sequence (e.g. a star body `(',' Expr)`)
   | { t: 'sameLine' }                                           // zero-width: the next token is on the same line (no preceding newline)
   | { t: 'assignTarget'; ctx: string; mask?: number }                // zero-width: the node just returned passes target context ctx (its pass bit: mask; assign-targets.ts)
-  | { t: 'suppress'; set: number; steps: Step[]; share?: number }  // parse the body with the LED connectors of ParserIR.suppressSets[set] disabled (no-`in` context)
-  | { t: 'ctx'; ctx: Ctx; steps: Step[]; share?: number }      // parse the body in [Await]/[Yield] context `ctx`, then put back the one in force
+  | { t: 'ctx'; keep: number; set: number; steps: Step[]; share?: number }   // parse the body in the word `(word & keep) | set` (ctxWord), then put back the one in force
   | { t: 'when'; mask: number; val: number };                  // zero-width: the context word in force passes `(word & mask) === val` (api.ts `when`)
 export type Alt = Step[];
 /** A `when` group (api.ts `when`) as steps: the word test, then the items (none: the test alone). */
-const whenOf = (cond: string, steps: Step[]): Step => { const w: Step = { t: 'when', ...whenTest(cond) }; return steps.length === 0 ? w : { t: 'seq', steps: [w, ...steps] }; };
+const whenOf = (test: { mask: number; val: number }, steps: Step[]): Step => { const w: Step = { t: 'when', ...test }; return steps.length === 0 ? w : { t: 'seq', steps: [w, ...steps] }; };
+/** The word a `ctx` step's body runs in, as an expression over the word `cur` in force: a
+ *  constant where the equations fix every parameter (a function body's), else the kept bits of
+ *  `cur` with the set ones. One spelling for every printer (`&`, `|` and parentheses read alike
+ *  in TS, Go and Rust). */
+export const ctxWord = (keep: number, set: number, cur: string): string => (keep === 0 ? String(set) : set === 0 ? `(${cur} & ${keep})` : `((${cur} & ${keep}) | ${set})`);
 /** A step's (or step list's) structure as a string, without its names: the key under which two
  *  equal structures are one computation (a lookahead body, a shared step). */
 export function stepKey(s: Step | readonly Step[]): string {
   return JSON.stringify(s, (k, v) => (k === 'field' || k === 'branchNames' || k === 'src' ? undefined : v));
 }
-// The ECMAScript [Await] / [Yield] grammar parameters: the context a body is parsed in, as one word
-// a parser holds (bit CTX_AWAIT: `await` is the operator, bit CTX_YIELD: `yield` is). The grammar
-// marks each body that sets it (awaitCtx / yieldCtx / asyncGenCtx, resetCtx for the bodies that set
-// none: a plain function, an accessor, a field initializer); a `ctx` step is such a body. What the
-// context decides is whether those words are reserved: an identifier's reserved-word guard
-// (`reservableNot`) also refuses the context's operator words, so it is an `aheadCtx` test: its
-// words' set, or a word of ParserIR.ctxWords whose bit the context has. Every other step reads the parser's state as it always did, so a parse is
-// the same function of (position, state) with the context one more part of the state: a step or a
-// lookahead that two contexts share is one computation, and nothing keyed on rule and position is
-// kept that the context would have to join (the portable parsers keep no memo; a Doc reuses only
-// the entry rule's top-level entries, which are parsed in the entry's context, CTX_NONE).
-// A `ctx` step restores the context it found on success and on failure alike, so the context in
-// force is always that of the innermost enclosing body.
-// A `when` step (api.ts `when`) tests the word: an item or an arm exists only where its condition
-// holds (`yield`'s operator arm: +yield), and a gated prefix operator (`await`: PrattRule.prefix's
-// `when`) is an operator only there. The word's bits are grammar-utils.ts CTX_PARAMS: bit 4
-// (`syncFn`, transitional, see there) is set by a reset body only in a grammar that reads it.
-export const CTX_NONE = 0, CTX_AWAIT = 1, CTX_YIELD = 2;
+// The grammar's context parameters (Grammar.params; ECMAScript's [Await], [Yield], [In]): the
+// context a body is parsed in, as one word a parser holds (bit k set: parameter k differs from its
+// entry value, so the entry word is 0). A `ctx` step (api.ts `ctx`) parses its body in the word
+// its equations make (ctxWord) and restores the word it found on success and on failure alike, so
+// the word in force is always that of the innermost enclosing body. A `when` step tests the word:
+// an item or an arm exists only where its condition holds (`yield`'s operator arm: +yield), a
+// gated prefix operator (`await`: PrattRule.prefix's `when`) and a gated led (`in`:
+// PrattRule.ledWhen) only there. An identifier's reserved-word guard refuses some words only in a
+// context (its `when` items: grammar-utils.ts notCtxWords), so it is an `aheadCtx` test: its
+// words' set, or a word of ParserIR.ctxWords whose bit the word has. Every other step reads the
+// parser's state as it always did, so a parse is the same function of (position, state) with the
+// context one more part of the state: a step or a lookahead that two contexts share is one
+// computation, and nothing keyed on rule and position is kept that the context would have to join
+// (the portable parsers keep no memo; a Doc reuses only the entry rule's top-level entries, which
+// are parsed in the entry word, 0).
 export type Ctx = number;
-/** The bits of the word an `aheadCtx` test reads (grammar-utils.ts CTX_WORDS, shared with the interpreter and jsTarget). */
-export { CTX_WORD_BITS };
-// The LED connectors a `suppress` step disables (`exclude('in', Expr)`: no `in` in a for-head) are
-// a constant of the grammar at each site, so a parser never builds one at run time. The grammar
-// analysis keeps each distinct set once (ParserIR.suppressSets, sorted; set 0 is the empty set, the
-// state outside every suppress step) and decides which sets disable a led (PrattRule.ledSuppressedIn),
-// so a parser holds the index of the set in force and a target tests an index, never a set.
 // One token, tested without consuming it: a member is a literal text (the token's lid) or a token
 // kind (its kid). A lookahead whose body reads exactly one token — `not(alt('(', '=', …))`, or
 // `not(not(alt(Ident, String, '[')))` — is this test, so buildIR lowers it to an `ahead` step over
@@ -330,7 +324,7 @@ export type Guard = { first: GuardSet | null; second: GuardSet | null; lead: Lea
 export type Pair = { when: GuardSet; second: GuardSet };
 /** One test of the buffered token: whether it is in ParserIR.tokenSets[set] — or, with `ctx`, a
  *  word the context in force reserves (ParserIR.ctxWords) — compared with `is`. */
-export type LeadTest = { set: number; is: boolean; ctx: boolean };
+export type LeadTest = { set: number; is: boolean; ctx: number };   // ctx: an `aheadCtx` test, the word bits its context words read (ctxWordBits; 0: an `ahead` test)
 /** The steps a candidate runs inside its frame: those after the tests its guard took over. */
 export const guardedSteps = (g: Guard, steps: Step[]): Step[] => (g === null || g.skip === 0 ? steps : steps.slice(g.skip));
 /** A member of ParserIR.tokenSets, by its index and its members. */
@@ -521,7 +515,7 @@ export type PrattRule = {
   ledLbp: Array<number | null>;                       // parallel to leds: precedence gate (ternary/in/instanceof) — bind only when lbp > minBp; null = bind maximally tight
   ledSameLine: boolean[];                             // parallel to leds: a leading `sameLine` guard (TS type tails) — the connector must be on the operand's line
   ledNotLeftLeaf: Array<string[] | null>;             // parallel to leds: skip this led when the left node's head-leaf text is in this set (`void.x` etc.)
-  ledSuppressedIn: number[][];                        // parallel to leds: the ParserIR.suppressSets that hold its connector — the led is tried only while the set in force is none of them
+  ledWhen: Array<{ mask: number; val: number } | null>;   // parallel to leds: a gated led (LedPrec.when: `in` under [~In]) is tried only where the word passes (word & mask) === val
   ledForm: number[];                                  // parallel to leds: the built node's form (a binary-connector led, `a < T >`/`a as T`, is not a target; with target contexts, plus its leaf bits)
   // Present iff the grammar declares target contexts (assign-targets.ts): each NUD arm's form
   // (parallel to nudOrder), a postfix token arm's, the binary node's (its leaf bits; accLeft: the
@@ -686,7 +680,6 @@ export type ParserIR = {
   /** The display names of rules that declare one (RuleDecl.label), by rule name: what a missing
    *  rule's `expected …` diagnostic names (total parsing); a rule without one is named by its name. */
   ruleLabels: Record<string, string>;
-  suppressSets: string[][];    // the connector sets `suppress` steps disable, indexed by Step.set; [0] is the empty set
   regexCtx: RegexCtx | null;   // null unless the grammar has a regex token with context
   tpl: TplCfg | null;          // null unless the grammar has a template token
   elements: ElementPlan | null;  // null unless the grammar declares an element region
@@ -963,22 +956,39 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     if (id === undefined) { id = lookaheads.length; lookaheads.push(steps); lookaheadIds.set(key, id); }
     return id;
   };
-  // The suppress sets and which of them disable a led are the grammar analysis's (one definition,
-  // shared with the jsTarget parser of target-js.ts).
-  const { suppressSets } = a;
-  const suppressOf = (connectors: string[], steps: Step[]): Step => ({ t: 'suppress', set: a.suppressSetOf(connectors), steps });
-  const splitSync = readsSyncFn(grammar);
-  const ctxOf = (mode: CtxMode, steps: Step[]): Step => ({ t: 'ctx', ctx: ctxWordOfMode(mode, splitSync), steps });
+  const ctxOf = (eqs: Readonly<Record<string, boolean>>, steps: Step[]): Step => ({ t: 'ctx', ...ctxEquation(eqs, grammar.params), steps });
+  const whenTestOf = (cond: string) => whenTest(cond, grammar.params);
+  // A gated led's test, by its connector (LedPrec.when).
+  const ledGate = new Map((grammar.ledPrecs ?? []).flatMap((lp) => (lp.when !== undefined ? [[lp.connector, whenTestOf(lp.when)] as const] : [])));
   // An identifier's reserved-word guard: the one-token test of its words and, in each context, the
-  // context's operator words. Its body is one token by construction (`reservableNot(alt(...))`).
-  // The words' set is a constant of the site, as every `ahead` set is; only the context's words
-  // are read at run time: a printer tests the set, then (outside every context, at the cost of one
-  // load) whether the token is a word the context reserves.
-  let ctxWords: string[] = [];
-  const reservableOf = (steps: Step[]): Step => {
-    const m = steps.length === 1 ? oneTokenOf(steps[0]) : null;
-    if (m === null) throw new Error('portable: a reservable guard must test one token');
-    ctxWords = [...CTX_WORDS];
+  // words it refuses only there (its `when` items, notCtxWords: `when('+yield', 'yield')`). The
+  // words' set is a constant of the site, as every `ahead` set is; only the context's words are
+  // read at run time: a printer tests the set, then (outside every context, at the cost of one
+  // load) whether the token is a word the context reserves. Each such word is refused where ONE
+  // bit is set (ParserIR.ctxWords[k] for bit 1 << k, one word per bit across the grammar); any
+  // other condition is refused by name.
+  const ctxWords: string[] = [];
+  const guardWords = (body: RuleExpr) => notCtxWords(body, grammar.params);
+  const collectCtxWords = (e: RuleExpr): void => {
+    if (!e || typeof e !== 'object') return;
+    if (e.type === 'not') {
+      for (const w of guardWords(e.body)) {
+        const k = Math.log2(w.mask);
+        if (!Number.isInteger(k) || w.val !== w.mask) throw new Error(`portable: a guard's context word '${w.text}' must be refused where one parameter differs from its entry value`);
+        if (ctxWords[k] !== undefined && ctxWords[k] !== w.text) throw new Error(`portable: context bit ${k} reserves both '${ctxWords[k]}' and '${w.text}'`);
+        ctxWords[k] = w.text;
+      }
+    }
+    if ('body' in e && e.body) collectCtxWords(e.body as RuleExpr);
+    if ('items' in e) (e.items as RuleExpr[]).forEach(collectCtxWords);
+    if (e.type === 'sep') collectCtxWords(e.element);
+  };
+  grammar.rules.forEach((r) => collectCtxWords(r.body));
+  const ctxBits = ctxWordBits({ ctxWords });
+  const reservableOf = (body: RuleExpr): Step | null => {
+    if (guardWords(body).length === 0) return null;
+    const m = oneTokenOf(stepOf(notStaticBody(body)));
+    if (m === null) throw new Error('portable: a guard with context words must test one token');
     return { t: 'aheadCtx', set: tokenSetOf(m), is: false };
   };
   // A negative lookahead. Over a one-token body it is the `ahead` test of that token's set, over
@@ -1019,12 +1029,11 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
         const lvl = a.atLevelBp(e);
         if (lvl !== null) return { t: 'ruleBp', name: (e.body as { name: string }).name, bp: lvl };
         const ss = altSteps(e.body);
-        if (e.when !== undefined) return whenOf(e.when, ss);                       // a context condition (api.ts when)
-        if (e.ctxMode) return ctxOf(e.ctxMode, ss);                                 // [Await]/[Yield] context
-        if (e.suppress && e.suppress.length) return suppressOf(e.suppress, ss);   // no-`in` context
+        if (e.when !== undefined) return whenOf(whenTestOf(e.when), ss);           // a context condition (api.ts when)
+        if (e.ctx !== undefined) return ctxOf(e.ctx, ss);                          // context equations (api.ts ctx)
         return ss.length === 1 ? ss[0] : { t: 'seq', steps: ss };
       }
-      case 'not': return e.reservable ? reservableOf(altSteps(e.body)) : notOf(altSteps(e.body));   // zero-width negative lookahead
+      case 'not': return reservableOf(e.body) ?? notOf(altSteps(e.body));   // zero-width negative lookahead
       case 'sameLine': return { t: 'sameLine' };                  // zero-width no-newline assertion
       case 'assignTarget': return { t: 'assignTarget', ctx: e.ctx };          // zero-width declared target check (assign-targets.ts)
       case 'seq': return { t: 'seq', steps: e.items.map(stepOf) };  // grouped sub-sequence (star/sep body)
@@ -1092,7 +1101,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   // taken over (Guard.lead). Moving a test out of the candidate's frame onto the buffered token
   // changes nothing the candidate decides, because each such test (1) is zero-width and builds
   // nothing, (2) stands before every step that consumes, fails or changes the parser's state (the
-  // context, the suppress set: a `ctx` / `suppress` step is not a lead test, and none is looked
+  // context: a `ctx` step is not a lead test, and none is looked
   // through), so it reads the token at the candidate's start in the state the frame starts in,
   // and (3) reads only that token — its kind and literal, and for `aheadCtx` the context in force —
   // the token every target has already buffered there (a peek that reads no further than it, so
@@ -1103,12 +1112,12 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     const lead: LeadTest[] = [];
     for (const s of steps) {
       if ((s.t !== 'ahead' && s.t !== 'aheadCtx') || ('share' in s && s.share !== undefined)) break;
-      const t: LeadTest = { set: s.set, is: s.is, ctx: s.t === 'aheadCtx' };
+      const t: LeadTest = { set: s.set, is: s.is, ctx: s.t === 'aheadCtx' ? ctxBits : 0 };
       const prev = lead[lead.length - 1];
       if (prev !== undefined && !prev.is && !t.is) {
         // not in A, and not in B (or a context word): not in A ∪ B (or a context word)
         const x = tokenSets[prev.set]!, y = tokenSets[t.set]!;
-        lead[lead.length - 1] = { set: tokenSetOf({ lits: [...x.lits, ...y.lits], toks: [...x.toks, ...y.toks] }), is: false, ctx: prev.ctx || t.ctx };
+        lead[lead.length - 1] = { set: tokenSetOf({ lits: [...x.lits, ...y.lits], toks: [...x.toks, ...y.toks] }), is: false, ctx: prev.ctx | t.ctx };
       } else lead.push(t);
       skip++;
     }
@@ -1191,7 +1200,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     // left-recursive rules through it avoids the infinite left-recursion a plain rd rule would hit.
     names = nameRule(r);
     if (a.prattRules.has(r.name) || a.leftRecSet.has(r.name)) {
-      const p = buildPratt(r.name, r.body, a, names, stepOf, named, notOf, reservableOf, suppressOf, ctxOf, litTtype, altGuard, templateTokens);
+      const p = buildPratt(r.name, r.body, a, names, stepOf, named, notOf, reservableOf, ctxOf, whenTestOf, litTtype, altGuard, templateTokens);
       p.nudSeqGuard = p.nudSeqGuard.map((g, i) => leadOf(g, p.nudSeqs[i]!));
       p.nudCappedGuard = p.nudCappedGuard.map((g, i) => leadOf(g, p.nudCapped[i]!.steps));
       return p;
@@ -1283,7 +1292,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
         return { lits: [...lits], toks: [...toks] };
       }
       case 'seq': return seqFirst(s.steps);
-      case 'suppress': case 'ctx': return seqFirst(s.steps);
+      case 'ctx': return seqFirst(s.steps);
       case 'look': case 'ahead': case 'aheadCtx': case 'sameLine': case 'when': case 'assignTarget': case 'star': case 'opt': case 'sep': return null;   // zero-width / nullable leading → unpredictable
     }
   };
@@ -1325,7 +1334,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   // It is emitted only where it can refuse a token the list is actually tried at: one that begins
   // another candidate of the same list. A refusal no such token reaches would be a test with
   // nothing to refute.
-  const concrete = concreteFirst(grammar, a, { kindsOf: (l) => [...kindsOf(l)], gtComps, maybeWords: CTX_WORDS });
+  const concrete = concreteFirst(grammar, a, { kindsOf: (l) => [...kindsOf(l)], gtComps });
   {
     const kinds = [...tokens.map((t) => t.name), ...(tpl ? ['$templateHead', '$templateMiddle', '$templateTail'] : [])];
     const grammarLits = concrete.literals.filter((l) => !gtComps.includes(l));
@@ -1348,7 +1357,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
           return { ...g!, lead: [{ set: tokenSetOf({ lits: [...s.lits, ...lits], toks: [...s.toks, ...toks] }), is: false, ctx: head.ctx }, ...g!.lead.slice(1)] };
         }
         const set = tokenSetOf({ lits, toks });
-        return g === null ? { first: null, second: null, lead: [{ set, is: false, ctx: false }], skip: 0 } : { ...g, lead: [{ set, is: false, ctx: false }, ...g.lead] };
+        return g === null ? { first: null, second: null, lead: [{ set, is: false, ctx: 0 }], skip: 0 } : { ...g, lead: [{ set, is: false, ctx: 0 }, ...g.lead] };
       });
     }
   }
@@ -1410,14 +1419,14 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     switch (s.t) {
       case 'lit': case 'tok': case 'altlit': case 'alt': case 'star': case 'opt': case 'sep': return true;
       case 'rule': case 'ruleBp': return cleanRules.has(s.name);
-      case 'seq': case 'suppress': case 'ctx': return listFailsClean(s.steps);
+      case 'seq': case 'ctx': return listFailsClean(s.steps);
       default: return zeroWidth(s);
     }
   };
   // A list fails only where its first consuming step does when everything after that step cannot
   // fail (a star / opt / sep, or a group of them): before it only zero-width tests, which consume
   // nothing; so it fails clean when that step does (`[Target, opt(':' Type), opt('=' Expr)]`).
-  const neverFails = (s: Step): boolean => s.t === 'star' || s.t === 'opt' || s.t === 'sep' || ((s.t === 'seq' || s.t === 'suppress' || s.t === 'ctx') && s.steps.every(neverFails));
+  const neverFails = (s: Step): boolean => s.t === 'star' || s.t === 'opt' || s.t === 'sep' || ((s.t === 'seq' || s.t === 'ctx') && s.steps.every(neverFails));
   const listFailsClean = (steps: Step[]): boolean => {
     const j = steps.findIndex((x) => !zeroWidth(x));
     return steps.length > 0 && (j < 0 || (failsClean(steps[j]!) && steps.slice(j + 1).every(neverFails)));
@@ -1477,7 +1486,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       const next = steps[k + 1];
       if (s.t === 'star') { annotateSteps([s.step]); const g = bodyGuard([s.step]); if (g !== undefined) s.guard = g; if (failsClean(s.step) || doomed([s.step], next)) s.clean = true; else if (listFailsLeaves([s.step])) s.leaves = true; }
       else if (s.t === 'opt') { annotateSteps(s.steps); const g = bodyGuard(s.steps); if (g !== undefined) s.guard = g; if (listFailsClean(s.steps) || doomed(s.steps, next)) s.clean = true; else if (listFailsLeaves(s.steps)) s.leaves = true; }
-      else if (s.t === 'seq' || s.t === 'suppress' || s.t === 'ctx') annotateSteps(s.steps);
+      else if (s.t === 'seq' || s.t === 'ctx') annotateSteps(s.steps);
       else if (s.t === 'sep') { annotateSteps([s.elem]); const g = bodyGuard([s.elem]); if (g !== undefined) s.guard = g; if (failsClean(s.elem) || doomed([s.elem], next)) s.clean = true; else if (listFailsLeaves([s.elem])) s.leaves = true; }
       else if (s.t === 'alt') {
         s.firsts = s.branches.map((b) => seqFirst(b));
@@ -1501,7 +1510,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       r.nudBrackets.forEach((b) => annotateSteps(b.steps));
       r.leds.forEach((b) => annotateSteps(b.steps));
       r.ledClean = r.leds.map((b) => restFailsClean(b.steps.slice(1)));
-      r.ledSuppressedIn = r.leds.map((b) => a.suppressedIn(b.first));
+      r.ledWhen = r.leds.map((b) => (b.first !== null ? ledGate.get(b.first) ?? null : null));
     }
   }
   lookaheads.forEach(annotateSteps);
@@ -1514,7 +1523,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
         case 'lit': case 'tok': case 'altlit': return false;
         case 'rule': case 'ruleBp': return a.nullableRules.has(s.name);
         case 'alt': return s.branches.some(nullableList);
-        case 'seq': case 'suppress': case 'ctx': return nullableList(s.steps);
+        case 'seq': case 'ctx': return nullableList(s.steps);
         default: return true;   // star / opt / sep, and every zero-width test
       }
     };
@@ -1563,7 +1572,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     const f = new Set(reuse.rules.flatMap((r) => [...concrete.first1({ type: 'ref', name: r })]));
     entrySync = { lits: [...f].filter((x) => !x.startsWith(KIND)), toks: [...f].filter((x) => x.startsWith(KIND)).map((x) => x.slice(KIND.length)) };
   }
-  return { grammarName: grammar.name, entry, tokens, puncts, gtComps, rules, tokenSets, ctxWords, lookaheads, shared, forms, reuse, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), suppressSets, regexCtx, tpl, elements, newlineCfg, identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}) };
+  return { grammarName: grammar.name, entry, tokens, puncts, gtComps, rules, tokenSets, ctxWords, lookaheads, shared, forms, reuse, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), regexCtx, tpl, elements, newlineCfg, identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}) };
 }
 
 // The step lists a rule runs: an rd rule's alternatives, a Pratt rule's NUD and LED arms.
@@ -1586,7 +1595,7 @@ const stepKids = (s: Step): Step[] => {
   switch (s.t) {
     case 'star': return [s.step];
     case 'sep': return [s.elem];
-    case 'opt': case 'seq': case 'suppress': case 'ctx': return s.steps;
+    case 'opt': case 'seq': case 'ctx': return s.steps;
     case 'alt': return s.branches.flat();
     default: return [];
   }
@@ -1599,7 +1608,7 @@ const stepKids = (s: Step): Step[] => {
 // matched, and builds nothing — no leaf, no children list, no node, no builder call. It examines
 // exactly the tokens the building form examines (the same peeks, the same moves back, in the same
 // order), so an entry's extent (EntryMeta.ext) is unchanged, and it reads and restores the parser's
-// state (the suppress set, the [Await]/[Yield] context) exactly as the building form does.
+// state (the context word) exactly as the building form does.
 // A rule a recognize-form step calls is recognized too: an rd rule has a recognize form (its
 // longest match compares end positions only, since the node a tie would choose is never seen); a
 // Pratt rule does not, because what it accepts reads the nodes it built (the head leaf a led tests,
@@ -1616,7 +1625,7 @@ export type Forms = {
   recognizeShared: boolean[];  // parallel to ParserIR.shared: printed in recognize form
   lookBuilds: boolean[];       // parallel to ParserIR.lookaheads: its body runs a Pratt rule's building form
   /** The recognize-form functions that run no building form, directly or through anything they
-   *  call: they read and move the token cursor alone (position, tokens, look extent, suppress set,
+   *  call: they read and move the token cursor alone (position, tokens, look extent, context word,
    *  context), so a target with several engine types may print them once, on the cursor. */
   cursorOnly: { rules: string[]; shared: boolean[]; looks: boolean[] };
 };
@@ -1624,7 +1633,7 @@ export type Forms = {
 // What a step runs, and under which frame, is decided here once: a star / opt / sep body (a step
 // inside a body), an ordered choice (each branch in a BRANCH frame, tried under its FIRST set when
 // that is small enough to test: isFirstGuardable), a predictive choice (only the branch its FIRST
-// set selects), a suppress or ctx body (the state set around the body's conjunction), a shared
+// set selects), a ctx body (the word set around the body's conjunction), a shared
 // step (ParserIR.shared: its function's call), and every leaf test. A StepLowering spells each
 // piece in one target's language, for one engine form (building or recognizing, ParserIR.forms)
 // over one receiver; it holds only that spelling.
@@ -1659,10 +1668,9 @@ export type StepLowering = {
   aheadCtx(set: number, is: boolean): string;
   sameLine(): string;
   when(mask: number, val: number): string;       // the context word in force passes (word & mask) === val
-  inPlace(kind: 'alt' | 'suppress' | 'ctx', stmts: string): string;  // the step's statements (stepStmts) run where the step is
+  inPlace(kind: 'alt' | 'ctx', stmts: string): string;  // the step's statements (stepStmts) run where the step is
   ret(cond: string): string;                     // statements returning cond
-  suppress(set: number, cond: string): string;   // statements: cond with ParserIR.suppressSets[set] staged for the next Pratt call
-  ctx(ctx: Ctx, cond: string): string;           // statements: cond in context ctx, the one in force put back after
+  ctx(keep: number, set: number, cond: string): string;   // statements: cond in the word (word & keep) | set (ctxWord), the one in force put back after
   branch(cond: string, clean: boolean): string;  // a BRANCH frame: returns true when cond matched, else undoes it (clean: the branch fails clean, so there is nothing to undo and no mark)
   guarded(first: NonNullable<FirstSig>, branch: string): string;   // the branch, tried only when the next token is in first
   choice(peek: boolean, tries: string[], total: boolean): string;  // the tries in order, then false (total: the last try returns, nothing follows it); peek: a guard reads the next token
@@ -1718,12 +1726,11 @@ export function stepBody(s: Step, L: StepLowering): string {
     case 'sameLine': return L.sameLine();
     case 'when': return L.when(s.mask, s.val);
     case 'assignTarget': return need(L.assignTarget, 'assignTarget')(s.mask!);
-    case 'suppress': return L.inPlace('suppress', L.suppress(s.set, conjOf(s.steps, L)));
-    case 'ctx': return L.inPlace('ctx', L.ctx(s.ctx, conjOf(s.steps, L)));
+    case 'ctx': return L.inPlace('ctx', L.ctx(s.keep, s.set, conjOf(s.steps, L)));
   }
 }
 /** The step as the statements of a function returning whether it matched (a shared step's body;
- *  an `alt`, `suppress` or `ctx` step run in place). */
+ *  an `alt` or `ctx` step run in place). */
 export function stepStmts(s: Step, L: StepLowering): string {
   switch (s.t) {
     case 'alt': {
@@ -1742,8 +1749,7 @@ export function stepStmts(s: Step, L: StepLowering): string {
       });
       return L.choice(tried.some((_, i) => isFirstGuardable(firsts[i] ?? null, n)), always < 0 ? tries : [...tries, L.ret('true')], always >= 0);
     }
-    case 'suppress': return L.suppress(s.set, conjOf(s.steps, L));
-    case 'ctx': return L.ctx(s.ctx, conjOf(s.steps, L));
+    case 'ctx': return L.ctx(s.keep, s.set, conjOf(s.steps, L));
     default: return L.ret(stepBody(s, L));
   }
 }
@@ -1944,7 +1950,7 @@ export function entryShell(plan: ReusePlan, ids: LexIdPlan, L: EntryLowering): s
 }
 
 // ── The Pratt shell: how a Pratt rule's functions run, decided once ──
-// Three functions: the entry (the suppress set staged for this call put in force), `bp` (a NUD,
+// Three functions: the entry, `bp` (a NUD,
 // then the LED loop at a minimum binding power) and `nud` (every NUD arm the rule's Dispatch
 // admits, each a longest-match candidate). The LED loop tries, in order: the led groups (the leds
 // by their connector's lid, each arm under its guard; a group whose arms all failed ends the loop
@@ -1959,7 +1965,7 @@ export type LedGuardLowering = {
   lbpAbove(lbp: number): string;                 // the led's precedence gate: lbp > minBp
   sameLine: string;                              // the connector is on the operand's line
   notLeftLeaf(words: string[]): string;          // the left node's head-leaf text is none of words
-  notSuppressed(set: number): string;            // the suppress set in force is not ParserIR.suppressSets[set]
+  when(mask: number, val: number): string;       // a gated led: the context word in force passes (word & mask) === val
   ifAll(parts: string[]): string;                // the `if` before the led's block ('' when nothing gates it)
 };
 // How a NUD arm's node is capped: never; always (a capExpr arm: an assignment-level arrow); or
@@ -2083,7 +2089,8 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
     if (r.ledSameLine[i]) parts.push(G.sameLine);
     const nll = r.ledNotLeftLeaf[i]!;
     if (nll) parts.push(G.notLeftLeaf(nll));
-    for (const set of r.ledSuppressedIn[i]!) parts.push(G.notSuppressed(set));
+    const gate = r.ledWhen[i];
+    if (gate) parts.push(G.when(gate.mask, gate.val));
     return G.ifAll(parts);
   };
   const exits = prattLedExits(r, ir, ids);
@@ -2221,18 +2228,18 @@ function formsOf(rules: RuleIR[], lookaheads: Alt[], nShared: number, entry: str
 
 // ── Shared steps: a repeated step sequence is one function ──
 // A step is a computation over the parser's state alone: the position, the token stream and the
-// lexer's state behind it, the suppress set and the [Await]/[Yield] context in force, the look
+// lexer's state behind it, the context word in force, the look
 // extent, and the children list it appends to (TS: the `kids`/`spans` arrays in scope, passed as
 // arguments; Go/Rust: the parser's scratch list and builder). It reads nothing of the site it
 // stands at — not the enclosing rule's longest-match bookkeeping, not its node — and on a failure
 // it leaves what it advanced and appended for the construct around it to undo, as every step does
-// (a `suppress` or `ctx` step puts back the set or context it changed itself, on either outcome, so
+// (a `ctx` step puts back the word it changed itself, on either outcome, so
 // no failure leaves one changed). So two
 // structurally identical steps are one computation wherever they stand, and a function that runs
 // the step, called at each site, does exactly what the inlined copies did, failure included.
 // Steps are shared, not arms: a rule alternative or Pratt arm builds its node and keeps its best
 // candidate around its steps; only the steps inside it are candidates here.
-// What is shared: every compound step (star / opt / sep / alt / seq / suppress / ctx) that the printed
+// What is shared: every compound step (star / opt / sep / alt / seq / ctx) that the printed
 // program would hold at two or more places. Places are counted as printed: a step inside a shared
 // step is printed once, in that step's function, however many sites call it; inside an unshared
 // step, once per place that step is printed. So a step that only ever stands inside one shared
@@ -2242,7 +2249,7 @@ function formsOf(rules: RuleIR[], lookaheads: Alt[], nShared: number, entry: str
 // that function), so a reader that does not know the field still reads the step it marks.
 function shareSteps(roots: Step[][]): Step[] {
   type Compound = Extract<Step, { share?: number }>;
-  const isCompound = (s: Step): s is Compound => s.t === 'star' || s.t === 'opt' || s.t === 'sep' || s.t === 'alt' || s.t === 'seq' || s.t === 'suppress' || s.t === 'ctx';
+  const isCompound = (s: Step): s is Compound => s.t === 'star' || s.t === 'opt' || s.t === 'sep' || s.t === 'alt' || s.t === 'seq' || s.t === 'ctx';
   const kids = stepKids;
   // Each distinct compound step by its structure: its size (in steps, itself included), how often
   // each distinct compound child occurs in it, how often it stands directly in a root list, and
@@ -2393,8 +2400,8 @@ function codesToRanges(codes: number[]): CharRange[] {
 // Binding powers come from the analysis (opTable/prefixOps), single-sourced with the interpreter.
 function buildPratt(
   name: string, body: RuleExpr, a: ReturnType<typeof analyzeGrammar>, names: RuleNames,
-  stepOf: (e: RuleExpr) => Step, named: (e: RuleExpr, s: Step) => Step, notOf: (steps: Step[]) => Step, reservableOf: (steps: Step[]) => Step,
-  suppressOf: (connectors: string[], steps: Step[]) => Step, ctxOf: (mode: 'await' | 'yield' | 'asyncgen' | 'reset', steps: Step[]) => Step,
+  stepOf: (e: RuleExpr) => Step, named: (e: RuleExpr, s: Step) => Step, notOf: (steps: Step[]) => Step, reservableOf: (body: RuleExpr) => Step | null,
+  ctxOf: (eqs: Readonly<Record<string, boolean>>, steps: Step[]) => Step, whenTestOf: (cond: string) => { mask: number; val: number },
   litTtype: (v: string) => '$keyword' | '$punct',
   altGuard: (e: RuleExpr, earlier: readonly RuleExpr[]) => Guard, templateTokens: ReadonlySet<string>,
 ): PrattRule {
@@ -2473,9 +2480,9 @@ function buildPratt(
         continue;
       }
       if (items[0].type === 'literal') { nudOrder.push({ kind: 'bracket', index: nudBrackets.length }); nudNames.push(armName(alt)); nudBrackets.push({ first: items[0].value, steps: items.map((it) => stepOfPratt(it)) }); nudWritten.push(alt); continue; }
-      // A single transparent group (no suppress, no context) unwraps to its body (an explicit grouping).
+      // A single transparent group (no context) unwraps to its body (an explicit grouping).
       let nudItems = items;
-      if (items.length === 1 && items[0].type === 'group' && !items[0].suppress && !items[0].ctxMode && items[0].when === undefined && items[0].atLevel === undefined) {
+      if (items.length === 1 && items[0].type === 'group' && items[0].ctx === undefined && items[0].when === undefined && items[0].atLevel === undefined) {
         nudItems = items[0].body.type === 'seq' ? items[0].body.items : [items[0].body];
       }
       nudOrder.push({ kind: 'seq', index: nudSeqs.length }); nudNames.push(armName(alt));
@@ -2525,10 +2532,9 @@ function buildPratt(
     if (e.type === 'group' && e.atLevel !== undefined) return stepOf(e);   // a ruleBp step (atLevel)
     if (e.type === 'seq') return { t: 'seq', steps: e.items.map(stepOfPratt) };
     if (e.type === 'sameLine') return { t: 'sameLine' };
-    if (e.type === 'not') return (e.reservable ? reservableOf : notOf)((e.body.type === 'seq' ? e.body.items : [e.body]).map(stepOfPratt));
-    if (e.type === 'group' && e.when !== undefined && !e.capBelow) return whenOf(e.when, (e.body.type === 'seq' ? e.body.items : [e.body]).map(stepOfPratt));
-    if (e.type === 'group' && e.ctxMode && !e.capBelow) return ctxOf(e.ctxMode, (e.body.type === 'seq' ? e.body.items : [e.body]).map(stepOfPratt));
-    if (e.type === 'group' && e.suppress && e.suppress.length) return suppressOf(e.suppress, (e.body.type === 'seq' ? e.body.items : [e.body]).map(stepOfPratt));
+    if (e.type === 'not') return reservableOf(e.body) ?? notOf((e.body.type === 'seq' ? e.body.items : [e.body]).map(stepOfPratt));
+    if (e.type === 'group' && e.when !== undefined && !e.capBelow) return whenOf(whenTestOf(e.when), (e.body.type === 'seq' ? e.body.items : [e.body]).map(stepOfPratt));
+    if (e.type === 'group' && e.ctx !== undefined && !e.capBelow) return ctxOf(e.ctx, (e.body.type === 'seq' ? e.body.items : [e.body]).map(stepOfPratt));
     if (e.type === 'group' && !e.capBelow) {
       return e.body.type === 'seq' ? { t: 'seq', steps: e.body.items.map(stepOfPratt) } : stepOfPratt(e.body);
     }
@@ -2574,7 +2580,7 @@ function buildPratt(
       case 'prefix': return null;
     }
   }));
-  return { kind: 'pratt', name, nudToks, nudBrackets, nudSeqs, nudSeqGuard, nudSeqPredictive: false, nudBracketClosesTail, nudSeqClosesTail, nudBracketForm, nudSeqForm, nudBracketCapsFromTail, nudSeqCapsFromTail, nudCapped, nudCappedGuard, nudOrder, nudNames, nudDispatch, prefix, binary, leds, ledNames, ledLeftNames, ledAccessTail, ledLbp, ledSameLine, ledNotLeftLeaf, ledSuppressedIn: [], ledForm, ledClosesTail, ledCapsFromTail, ledRebind, ledClean: [], postfixToks, postfixTokNames, postfix, postfixSameLine, opNames: names.ops ?? null, ...(nudTplHole !== undefined ? { nudTplHole } : {}), ...(postfixTplHole !== undefined ? { postfixTplHole } : {}) };
+  return { kind: 'pratt', name, nudToks, nudBrackets, nudSeqs, nudSeqGuard, nudSeqPredictive: false, nudBracketClosesTail, nudSeqClosesTail, nudBracketForm, nudSeqForm, nudBracketCapsFromTail, nudSeqCapsFromTail, nudCapped, nudCappedGuard, nudOrder, nudNames, nudDispatch, prefix, binary, leds, ledNames, ledLeftNames, ledAccessTail, ledLbp, ledSameLine, ledNotLeftLeaf, ledWhen: [], ledForm, ledClosesTail, ledCapsFromTail, ledRebind, ledClean: [], postfixToks, postfixTokNames, postfix, postfixSameLine, opNames: names.ops ?? null, ...(nudTplHole !== undefined ? { nudTplHole } : {}), ...(postfixTplHole !== undefined ? { postfixTplHole } : {}) };
 }
 
 // ── Lex integer ids (kid = kind index, lid = text/literal index) ──
@@ -2619,14 +2625,14 @@ export function literalKinds(ir: Pick<ParserIR, 'tokens' | 'tpl' | 'elements' | 
   };
 }
 
-/** Collect every literal text that appears in the Step IR (match_lit / altlit / sep / suppress / FIRST / Pratt). */
+/** Collect every literal text that appears in the Step IR (match_lit / altlit / sep / FIRST / Pratt). */
 function collectStepLitTexts(steps: Step[], out: Set<string>): void {
   for (const s of steps) {
     switch (s.t) {
       case 'lit': out.add(s.value); break;
       case 'altlit': for (const o of s.opts) out.add(o.value); break;
       case 'sep': out.add(s.delim); collectStepLitTexts([s.elem], out); break;
-      case 'suppress': case 'ctx': collectStepLitTexts(s.steps, out); break;
+      case 'ctx': collectStepLitTexts(s.steps, out); break;
       case 'star': collectStepLitTexts([s.step], out); break;
       case 'opt': case 'seq': collectStepLitTexts(s.steps, out); break;
       case 'alt': for (const b of s.branches) collectStepLitTexts(b, out); break;
@@ -2672,8 +2678,7 @@ export function buildLexIdPlan(ir: ParserIR): LexIdPlan {
   }
   for (const body of ir.lookaheads) collectStepLitTexts(body, litTexts);
   for (const s of ir.tokenSets) for (const x of s.lits) litTexts.add(x);
-  for (const x of ir.ctxWords) litTexts.add(x);
-  for (const s of ir.suppressSets) for (const x of s) litTexts.add(x);
+  for (const x of ir.ctxWords) if (x !== undefined) litTexts.add(x);
   if (ir.regexCtx) {
     for (const x of ir.regexCtx.divisionTexts) litTexts.add(x);
     for (const x of ir.regexCtx.regexTexts) litTexts.add(x);
@@ -2740,12 +2745,15 @@ export function tokenSetBits(plan: LexIdPlan, sets: readonly TokenSet[]): TokenS
 /** The context bit and the literal id of each word of ParserIR.ctxWords (an `aheadCtx` test
  *  refuses the token when the context has the bit and the token's lid is the word's). */
 export function ctxWordLids(ir: ParserIR, plan: LexIdPlan): Array<{ bit: number; lid: number }> {
-  return ir.ctxWords.map((w, i) => {
+  return ir.ctxWords.flatMap((w, i) => {
+    if (w === undefined) return [];
     const lid = plan.lids.indexOf(w);
     if (lid <= 0) throw new Error(`portable: context word ${JSON.stringify(w)} has no literal id`);
-    return { bit: 1 << i, lid };
+    return [{ bit: 1 << i, lid }];
   });
 }
+/** The bits of the word an `aheadCtx` test reads (those ParserIR.ctxWords names a word for). */
+export const ctxWordBits = (ir: Pick<ParserIR, 'ctxWords'>): number => ir.ctxWords.reduce((m, w, i) => (w === undefined ? m : m | (1 << i)), 0);
 export function lidOf(plan: LexIdPlan, text: string): number {
   const i = plan.lids.indexOf(text);
   return i >= 0 ? i : 0;
@@ -3029,7 +3037,7 @@ function collectStepTtypes(steps: Step[], out: Set<string>): void {
       case 'tok': out.add(s.name); break;
       case 'altlit': for (const o of s.opts) if (o.ttype !== '$punct') out.add(o.ttype); break;
       case 'sep': collectStepTtypes([s.elem], out); break;
-      case 'suppress': case 'ctx': collectStepTtypes(s.steps, out); break;
+      case 'ctx': collectStepTtypes(s.steps, out); break;
       case 'star': collectStepTtypes([s.step], out); break;
       case 'opt': case 'seq': collectStepTtypes(s.steps, out); break;
       case 'alt': for (const b of s.branches) collectStepTtypes(b, out); break;
@@ -3302,7 +3310,7 @@ export function formatFirstBytes(fb: LexFirstBytes | null): string {
 export const REC_RD = 0, REC_PRATT = 1;
 export const REC_S_LIT = 0, REC_S_COMP = 1, REC_S_TOK = 2, REC_S_TPLTOK = 3, REC_S_RULE = 4, REC_S_RULEBP = 5, REC_S_STAR = 6, REC_S_OPT = 7,
   REC_S_SEP = 8, REC_S_ALTLIT = 9, REC_S_ALT = 10, REC_S_LOOK = 11, REC_S_AHEAD = 12, REC_S_AHEADCTX = 13, REC_S_SEQ = 14, REC_S_SAMELINE = 15,
-  REC_S_SUPPRESS = 16, REC_S_CTX = 17, REC_S_SHARED = 18, REC_S_WHEN = 19;
+  REC_S_CTX = 16, REC_S_SHARED = 17, REC_S_WHEN = 18;
 // A Pratt rule's NUD arms (PrattRule.nudOrder), by tag.
 export const REC_N_TOK = 0, REC_N_BRACKET = 1, REC_N_SEQ = 2, REC_N_CAPPED = 3, REC_N_PREFIX = 4;
 export type RecoveryTables = { data: number[]; ruleAt: number[] };
@@ -3381,8 +3389,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
       case 'sameLine': return emit([REC_S_SAMELINE]);
       case 'when': return emit([REC_S_WHEN, s.mask, s.val]);
       case 'assignTarget': throw new Error('portable recovery: unreachable (recoveryTables refuses target contexts)');
-      case 'suppress': { const b = list(s.steps); return emit([REC_S_SUPPRESS, s.set, ref(b)]); }
-      case 'ctx': { const b = list(s.steps); return emit([REC_S_CTX, s.ctx, ref(b)]); }
+      case 'ctx': { const b = list(s.steps); return emit([REC_S_CTX, s.keep, s.set, ref(b)]); }
     }
   }
   const skip = (g: Guard, steps: Step[]) => guardedSteps(g, steps);
@@ -3417,7 +3424,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
     const leds = r.leds.map((b, i): Cell[] => {
       const nll = r.ledNotLeftLeaf[i];
       return [lid(b.first), ref(list(b.steps)), r.ledLbp[i] ?? -1, r.ledSameLine[i] ? 1 : 0, r.ledAccessTail[i] ? 1 : 0, r.ledClosesTail[i] ? 1 : 0, r.ledCapsFromTail[i] ? 1 : 0, r.ledForm[i]!,
-        ref(nll ? emit([nll.length, ...nll.map(lid)]) : -1), r.ledRebind[i] ? lid(r.ledRebind[i]!) : -1, r.ledSuppressedIn[i]!.length, ...r.ledSuppressedIn[i]!];
+        ref(nll ? emit([nll.length, ...nll.map(lid)]) : -1), r.ledRebind[i] ? lid(r.ledRebind[i]!) : -1, r.ledWhen[i]?.mask ?? 0, r.ledWhen[i]?.val ?? 0];
     });
     const sections: Cell[][] = [
       [arms.length, ...arms.flat()],

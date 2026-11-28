@@ -36,7 +36,7 @@ export function assignTargetWalker(grammar: Grammar, rules: Iterable<RuleDecl>, 
   // One rule reference and nothing else (zero-width items aside).
   const unitOf = (e: RuleExpr): boolean => {
     if (isRule(e)) return true;
-    if (e.type === 'group' && e.suppress === undefined && e.ctxMode === undefined) return unitOf(e.body);
+    if (e.type === 'group' && e.ctx === undefined) return unitOf(e.body);
     if (e.type !== 'seq') return false;
     const own = e.items.filter((x) => !isZeroWidthMarker(x.type));
     return own.length === 1 && unitOf(own[0]!);

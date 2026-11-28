@@ -55,7 +55,7 @@ function* walk(steps: Step[]): Generator<Step> {
     switch (s.t) {
       case 'star': yield* walk([s.step]); break;
       case 'sep': yield* walk([s.elem]); break;
-      case 'opt': case 'seq': case 'suppress': case 'ctx': yield* walk(s.steps); break;
+      case 'opt': case 'seq': case 'ctx': yield* walk(s.steps); break;
       case 'alt': for (const b of s.branches) yield* walk(b); break;
       default: break;
     }
@@ -230,7 +230,7 @@ export function planAssignTargets(grammar: Grammar, rules: RuleIR[]): AssignTarg
           break;
         case 'rule': case 'ruleBp': prev = s.name; break;
         case 'lit': case 'altlit': case 'ahead': case 'aheadCtx': case 'sameLine': break;
-        case 'seq': case 'suppress': case 'ctx': prev = before(s.steps, prev); break;
+        case 'seq': case 'ctx': prev = before(s.steps, prev); break;
         case 'opt': before(s.steps, prev); prev = null; break;
         case 'alt': { const inherit = disjointLeads(s.branches) ? prev : null; s.branches.forEach((b) => before(b, inherit)); prev = null; break; }
         case 'star': before([s.step], null); prev = null; break;

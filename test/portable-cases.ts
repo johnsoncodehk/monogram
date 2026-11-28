@@ -17,10 +17,10 @@ import { CTX_CASES } from './context-cases.ts';
 // `parts`: the module's `textDialect(parts)` builds the grammar (a stage of the text dialect)
 // instead of its default export.
 export type Case = { grammar: string; path: string; parts?: Record<string, boolean>; accept: string[]; reject: string[]; tsOnly?: boolean };
-// A for-head's no-`in` region (`exclude('in', Expr)`, a `suppress` step): it holds for the Pratt call
-// it wraps, a nested call (parentheses, arguments, an object, array or template, a function or arrow
-// block body) has `in` again, and every alternative of the head that fails inside or after it backs
-// out of it. Each verdict is tsc's parser's too.
+// A for-head's no-`in` region (`ctx({ in: false }, Expr)`, the [~In] parameter): it holds for what
+// the expression reaches but brackets (parentheses, arguments, an object, array or template, a
+// function or arrow block body), which set `in` again, and every alternative of the head that fails
+// inside or after it backs out of it. Each verdict is tsc's parser's too.
 // Cap propagation (the interpreter's, interpreter.ts): an ArrowFunction is an AssignmentExpression,
 // so it admits no operator after it, and an operator whose right operand is an arrow admits none
 // either (`x = () => {} || a` is no derivation); a parenthesized or nested arrow (an argument, an

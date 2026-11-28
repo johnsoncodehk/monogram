@@ -5,9 +5,9 @@
 // is checked byte-for-byte against the interpreter (createParser), so a divergence in the
 // portable logic surfaces here before Go/Rust are compiled.
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type NudRef, type Step, type Alt, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ReusePlan, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, CTX_WORD_BITS, kidOf, lidFlagTable, kidFlagTable, groupByPreserveOrder, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, binLeftOps, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, groupByPreserveOrder, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, binLeftOps, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { ST_CAPPED, ST_FORM, ST_TAIL, ST_SUP_NEXT, ST_SUP_CUR, RM_DIAGS, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
+import { ST_CAPPED, ST_FORM, ST_TAIL, RM_DIAGS, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
 import type { Grammar } from '../grammar/types.ts';
 import type {
@@ -703,7 +703,7 @@ function lexAll(src: string): [Tok[], LexErr | null] {
 }`;
 }
 
-// Lifted steps. A step printed as a function — the body of a star / opt / sep, an `alt`, `suppress`,
+// Lifted steps. A step printed as a function — the body of a star / opt / sep, an `alt`,
 // `ctx` or `sameLine` step — reads no local of the function around its site (its state is the
 // cursor and the child stack), so it is one module-level function, printed once per distinct body,
 // instead of a closure allocated at every evaluation of its site. Per emit (keyed by its id plan):
@@ -807,8 +807,7 @@ function tsSteps(ids: LexIdPlan, m: Mode): StepLowering {
     when: (mask, val) => `((_ctx & ${mask}) === ${val})`,
     inPlace: (_kind, stmts) => `${lift(ids, stmts)}()`,
     ret: (cond) => `return ${cond};`,
-    suppress: (set, cond) => `_suppressNext = ${set}; const _r = (${cond}); _suppressNext = 0; return _r;`,
-    ctx: (ctx, cond) => `const _c = _ctx; _ctx = ${ctx}; const _r = (${cond}); _ctx = _c; return _r;`,
+    ctx: (keep, set, cond) => `const _c = _ctx; _ctx = ${ctxWord(keep, set, '_c')}; const _r = (${cond}); _ctx = _c; return _r;`,
     // A branch that fails clean (Step.clean) has nothing to undo: no frame.
     branch: (cond, clean) => (clean ? `{ if (${cond}) return true; }` : branchTs(cond, m)),
     guarded: (first, branch) => `if (_ft !== null && ${firstCond(first, '_ft', ids)}) ${branch}`,
@@ -1092,7 +1091,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
       lbpAbove: (lbp) => `${lbp} > minBp`,
       sameLine: '!t.nl',
       notLeftLeaf: (words) => `!${liftConst(ids, J(words))}.includes(headLeafTextW(b))`,
-      notSuppressed: (set) => `_suppressCur !== ${set}`,
+      when: (mask, val) => `(_ctx & ${mask}) === ${val}`,
       ifAll: (parts) => (parts.length ? `if (${parts.join(' && ')}) ` : ''),
     },
     ledArm: (i, cond, form, closes, exit, _clean, rebind, capsFromTail) => {
@@ -1140,10 +1139,7 @@ ${kids.map((k) => `      case ${k}:
   }`,
     entry: (bp) => `${tsPrattOpTables(r, ids)}
 function parse${r.name}W(): boolean {
-  const prev = _suppressCur; _suppressCur = _suppressNext; _suppressNext = 0;
-  const r = ${r.name}_bpW(${bp ? '0' : ''});
-  _suppressCur = prev;
-  return r;
+  return ${r.name}_bpW(${bp ? '0' : ''});
 }`,
     bpOpen: (label, nudBp, bp, tail) => `function ${r.name}_bpW(${bp ? 'minBp: number' : ''}): boolean {
   const b = _n;${rsOf(r.name) ? ' const p0 = pos; let nr = 0;' : dem.length ? ' const p0 = pos;' : ''}
@@ -1768,7 +1764,7 @@ ${reuseFns}`;
 
 type ShapeStepKind =
   | 'lit' | 'tok' | 'rule' | 'ruleBp' | 'star' | 'opt' | 'sep'
-  | 'altlit' | 'alt' | 'look' | 'ahead' | 'aheadCtx' | 'seq' | 'sameLine' | 'when' | 'suppress' | 'ctx';
+  | 'altlit' | 'alt' | 'look' | 'ahead' | 'aheadCtx' | 'seq' | 'sameLine' | 'when' | 'ctx';
 type ShapePrattKind =
   | 'atom' | 'group' | 'prefix' | 'binary' | 'postfix' | 'postfixTok'
   | 'led' | 'nudSeq' | 'nudCapped' | 'template';
@@ -1776,7 +1772,7 @@ type ShapeUnsupported = { rule: string; construct: string };
 
 const SHAPE_STEP_KINDS: readonly ShapeStepKind[] = [
   'lit', 'tok', 'rule', 'ruleBp', 'star', 'opt', 'sep',
-  'altlit', 'alt', 'look', 'ahead', 'aheadCtx', 'seq', 'sameLine', 'when', 'suppress', 'ctx',
+  'altlit', 'alt', 'look', 'ahead', 'aheadCtx', 'seq', 'sameLine', 'when', 'ctx',
 ];
 const SHAPE_PRATT_KINDS: readonly ShapePrattKind[] = [
   'atom', 'group', 'prefix', 'binary', 'postfix', 'postfixTok',
@@ -1971,7 +1967,6 @@ function emitAstRdAltSteps(
       case 'star': return visible(s.step);
       case 'opt':
       case 'seq':
-      case 'suppress':
       case 'ctx': return s.steps.some(visible);
       case 'sep': return visible(s.elem);
       case 'altlit': return s.opts.some((o) => !leafDropped(o.ttype, leaves));
@@ -2026,10 +2021,8 @@ function emitAstRdAltSteps(
         const nv = local('Not');
         return `(() => { const ${nv}: unknown[] = []; return ${s.is ? '' : '!'}_shapeProbe(${nv}, _ap, () => ${emitSteps(ctx.look[s.id]!, nv)}); })()`;
       }
-      case 'suppress':
-        return `(() => { _suppressNext = ${s.set}; const _r = (${emitSteps(s.steps, sink)}); _suppressNext = 0; return _r; })()`;
       case 'ctx':
-        return `(() => { const _c = _ctx; _ctx = ${s.ctx}; const _r = (${emitSteps(s.steps, sink)}); _ctx = _c; return _r; })()`;
+        return `(() => { const _c = _ctx; _ctx = ${ctxWord(s.keep, s.set, '_c')}; const _r = (${emitSteps(s.steps, sink)}); _ctx = _c; return _r; })()`;
       case 'altlit': {
         const arms = s.opts.map((o) =>
           `if (t.lid === ${lidOf(ids, o.value)}) { pos++; ${visible(s) ? `${sink}.push(${leafDropped(o.ttype, leaves) ? 'null' : J(o.value)});` : ''} return true; }`,
@@ -2719,7 +2712,8 @@ ${code}
     if (r.ledLbp[i] !== null && r.ledLbp[i] !== undefined) parts.push(`${r.ledLbp[i]} > minBp`);
     if (r.ledSameLine[i]) parts.push('!t.nl');
     if (r.ledNotLeftLeaf[i]) parts.push(`!${J(r.ledNotLeftLeaf[i])}.includes(_shapeHeadText(left))`);
-    for (const set of r.ledSuppressedIn[i]!) parts.push(`_suppressCur !== ${set}`);
+    const gate = r.ledWhen[i];
+    if (gate) parts.push(`(_ctx & ${gate.mask}) === ${gate.val}`);
     return parts.length ? `if (${parts.join(' && ')}) ` : '';   // the `if` before the led's block; none when nothing gates it
   };
   // A lid that ALSO has a binary entry (`<` is both a type-arg LED and the
@@ -2897,8 +2891,6 @@ ${hasBin ? '' : (j === g.members.length - 1 ? '        break ledLoop;' : '')}
     }
   }
 
-  // Binary `$ op $` path must NOT consult `_suppressCur` — exclude/suppress only
-  // disables literal-headed LEDs (e.g. `[$, 'in', $]`), matching CST / interpreter.
   let binaryCode = '    break;';
   if (binarySlot) {
     if (binarySlot.kind === 'node') {
@@ -2942,12 +2934,7 @@ ${hasBin ? '' : (j === g.members.length - 1 ? '        break ledLoop;' : '')}
   // Capped NUD returns early with _capped=true BEFORE the IIFE (CST oracle).
   // Non-capped path forces _capped=false after the IIFE — only the capped arms above produce a capped node.
   return finalize(`function parseAst${r.name}(): ${retType} | null {
-  const prev = _suppressCur;
-  _suppressCur = _suppressNext;
-  _suppressNext = 0;
-  const r = parseAst${r.name}_bp(0);
-  _suppressCur = prev;
-  return r;
+  return parseAst${r.name}_bp(0);
 }
 function parseAst${r.name}_bp(minBp: number): ${retType} | null {
   let left = parseAst${r.name}_nud(minBp);
@@ -2994,11 +2981,11 @@ function emitShapeParseHelpers(ir: ParserIR, ids: LexIdPlan): string {
   // Shape template kids helper. CST matchTemplate is untouched (byte-identical).
   // interp: the rule that parses each hole and yields its AST — the one the matching
   // reference declares (≡ CST matchTemplate).
-  const tplHelper = tpl ? `function _shapeTplSnap(): { pos: number; capped: boolean; sn: number; sc: number } {
-  return { pos, capped: _capped, sn: _suppressNext, sc: _suppressCur };
+  const tplHelper = tpl ? `function _shapeTplSnap(): { pos: number; capped: boolean } {
+  return { pos, capped: _capped };
 }
-function _shapeTplRestore(s: { pos: number; capped: boolean; sn: number; sc: number }): void {
-  pos = s.pos; _capped = s.capped; _suppressNext = s.sn; _suppressCur = s.sc;
+function _shapeTplRestore(s: { pos: number; capped: boolean }): void {
+  pos = s.pos; _capped = s.capped;
 }
 function matchTemplateAstKids(interp: () => unknown | null): { kids: unknown[]; save: number } | null {
   const t = peek();
@@ -3092,13 +3079,11 @@ function _shapeTxn(kids: unknown[], altPath: number[], body: () => boolean): boo
   const sp = pos;
   const kk = kids.length;
   const ak = altPath.length;
-  const sn = _suppressNext;
   const cap = _capped;
   if (body()) return true;
   pos = sp;
   kids.length = kk;
   altPath.length = ak;
-  _suppressNext = sn;
   _capped = cap;
   return false;
 }
@@ -3107,13 +3092,11 @@ function _shapeProbe(kids: unknown[], altPath: number[], body: () => boolean): b
   const sp = pos;
   const kk = kids.length;
   const ak = altPath.length;
-  const sn = _suppressNext;
   const cap = _capped;
   const ok = body();
   pos = sp;
   kids.length = kk;
   altPath.length = ak;
-  _suppressNext = sn;
   _capped = cap;
   return ok;
 }
@@ -3509,13 +3492,13 @@ function ahead(k: number, is: boolean): boolean {
 // Whether the next token is a word the context in force reserves (ParserIR.ctxWords): with the
 // \`ahead\` test of the guard's own set, an \`aheadCtx\` test. Outside every context it reads nothing.
 function ctxWord(): boolean {
-  if ((_ctx & ${CTX_WORD_BITS}) === 0) return false;
+  if ((_ctx & ${ctxWordBits(ir)}) === 0) return false;
   const t = peek();
   return t !== null && inCtxWords(t);
 }
 // Whether t is a word the context in force reserves (a guard's lead test reads the buffered token).
 function inCtxWords(t: Tok): boolean {
-  return (_ctx & ${CTX_WORD_BITS}) !== 0 && (false${ctxWordLids(ir, ids).map((w) => ` || ((_ctx & ${w.bit}) !== 0 && t.lid === ${w.lid})`).join('')});
+  return (_ctx & ${ctxWordBits(ir)}) !== 0 && (false${ctxWordLids(ir, ids).map((w) => ` || ((_ctx & ${w.bit}) !== 0 && t.lid === ${w.lid})`).join('')});
 }
 // Whether the token after the current one is in set k (a longest-match candidate's SECOND guard).
 function secondIn(k: number): boolean {
@@ -3554,12 +3537,9 @@ let _form = 0;   // assignment-target form of the node the last _nud/_bp call re
 ${ir.assignTargets ? targetRuntimeTs(ir.assignTargets) : ''}let _tail = false;   // whether the node the last _nud call returned closes the access tail
 // A NUD that matched nothing, from its commit switch: the state its frame leaves then.
 function nudNone(): boolean { _capped = false; _form = 0; _tail = false; return false; }
-// Indices into the grammar's suppress sets (ParserIR.suppressSets; 0 = none): the set a \`suppress\`
-// step stages for the next Pratt call, and the set in force in the current one.
-let _suppressNext = 0;
-let _suppressCur = 0;
-// The [Await]/[Yield] context word in force (ParserIR's Ctx: bit 1 await, bit 2 yield). A \`ctx\` step
-// sets it for its body and puts back what it found, so outside every such body it is 0.
+// The context word in force (ParserIR's Ctx: a bit per context parameter, set where it differs from
+// its entry value). A \`ctx\` step sets it for its body and puts back what it found, so outside
+// every such body it is 0.
 let _ctx = 0;
 let _src = '';
 function peek(): Tok | null { peekEnd = pos + 1; return pos < toks.length ? toks[pos] : null; }
@@ -3641,6 +3621,7 @@ function enTok(k: number): boolean { return matchTokW(k); }
 function enAhead(set: number, is: boolean): boolean { return ahead(set, is); }
 function enCtxWord(): boolean { return ctxWord(); }
 function enWhen(mask: number, val: number): boolean { return (_ctx & mask) === val; }
+function enCtxSet(keep: number, set: number): void { _ctx = (_ctx & keep) | set; }
 function enSecondIn(set: number): boolean { return secondIn(set); }
 function enLook(id: number): boolean {
   ${disp('id', nc.look, (i) => `look${i}`, (f) => `${f}()`)}
@@ -3683,8 +3664,8 @@ function enLeafOpN(): void { opLeafW(peek()!, _ropLid); pos += _opN; }
 function enLeafOp(): void { leafSlotW('$operator', peek()!); pos++; }
 function enLeafKid(): void { const t = peek()!; leafSlotW(tok_kind(t), t); pos++; }
 function enHeadLid(sb: number): number { return sb < _n ? lid_of(headLeafTextW(sb)) : 0; }
-function enSt(k: number): number { return k === ${ST_CAPPED} ? (_capped ? 1 : 0) : k === ${ST_FORM} ? _form : k === ${ST_TAIL} ? (_tail ? 1 : 0) : k === ${ST_SUP_NEXT} ? _suppressNext : k === ${ST_SUP_CUR} ? _suppressCur : _ctx; }
-function enSetSt(k: number, v: number): void { if (k === ${ST_CAPPED}) _capped = v !== 0; else if (k === ${ST_FORM}) _form = v; else if (k === ${ST_TAIL}) _tail = v !== 0; else if (k === ${ST_SUP_NEXT}) _suppressNext = v; else if (k === ${ST_SUP_CUR}) _suppressCur = v; else _ctx = v; }
+function enSt(k: number): number { return k === ${ST_CAPPED} ? (_capped ? 1 : 0) : k === ${ST_FORM} ? _form : k === ${ST_TAIL} ? (_tail ? 1 : 0) : _ctx; }
+function enSetSt(k: number, v: number): void { if (k === ${ST_CAPPED}) _capped = v !== 0; else if (k === ${ST_FORM}) _form = v; else if (k === ${ST_TAIL}) _tail = v !== 0; else _ctx = v; }
 function enTick(): void { _rsteps++; }
 ${hasRebind(ir) ? '// The re-bind\'s capped operand, interpreted (rebind-family.ts; the marks are the native forms\'): the cap is `toks` sliced for the call.\nfunction riRbCapped(led: number, i: number, d: number): boolean { const full = toks; toks = full.slice(0, i); const ok = riRbStep(led, 1, d); toks = full; return ok; }\n' : ''}/**
  * parseInterpreted: the strict interpreter of the parse plan (the recovery family) from the entry
@@ -3770,7 +3751,7 @@ export function parseTotal<H>(src: string, builder: Builder<H>): { root: H | nul
   lookReset();
   _builder = builder;
   _n = 0;
-  _capped = false; _form = 0; _tail = false; _suppressNext = 0; _suppressCur = 0; _ctx = 0;
+  _capped = false; _form = 0; _tail = false; _ctx = 0;
   _rmarks = [];
   _rmFresh();
   _rsteps = 0;

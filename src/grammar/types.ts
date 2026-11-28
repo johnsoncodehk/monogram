@@ -573,6 +573,7 @@ export interface PrecLevel {
  *  lbp (left-chaining, like a ladder op's rhs) instead of as a full expression. */
 export interface LedPrec {
   connector: string;     // the led's first literal after the self-operand ('?', 'in', 'as', …)
+  // One of sameAs / below, unless the entry only gates the led (`when` alone: no binding power).
   sameAs?: string;       // lbp = lbp(thisLadderOp)
   below?: string;        // lbp = lbp(thisLadderOp) - 1
   chainRhs?: boolean;    // trailing self-operand at this lbp (default: full expression)

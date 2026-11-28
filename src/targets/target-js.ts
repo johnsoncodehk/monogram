@@ -12,7 +12,7 @@
 // loop, the longest-match non-recursive loop, the mixfix operand re-bind, the
 // packrat memo, save/restore backtracking) stay as a generic runtime that the
 // emitted code CALLS — copied VERBATIM from interpreter.ts so their longest-match /
-// tail-closing / suppress / mixfix semantics are byte-identical to the oracle.
+// tail-closing / context / mixfix semantics are byte-identical to the oracle.
 // What those loops used to dispatch per arm (matchExpr(alt) / matchSeq(items)) is
 // now a GENERATED specialized matcher per NUD/LED/alt arm, so the interpretive
 // dispatch — the ~third of parse time the CPU profile attributes to matchExpr +
@@ -24,7 +24,7 @@
 // parser must reproduce its CST byte-for-byte.
 
 import type { Grammar, RuleExpr, RuleDecl } from '../grammar/types.ts';
-import { CTX_WORDS, collectLiterals, ctxWordOfMode, gtComposites, isKeywordLiteral, readsSyncFn, whenTest } from '../grammar/grammar-utils.ts';
+import { collectLiterals, ctxEquation, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenPatternSource } from '../grammar/token-pattern.ts';
 import { analyzeGrammar, findEntryRule, markupContainerOf, type MarkupContainer, type Sec } from '../grammar/grammar-analysis.ts';
 import { emitLexer, emitTokenColumns, lexSpecOf } from '../interpreter/lexer.ts';
@@ -47,17 +47,17 @@ type FirstTok = { lit: string } | { tok: string } | null;
 type MixfixInfo = { openLit: string; sepLit: string };
 
 /** Build the full static analysis the emitter needs, returned as plain data. */
-// A group that only groups: no suppress set, context marker or `when` condition (those change what
-// the body is parsed in, so the body is not the group).
+// A group that only groups: no context equations or `when` condition (those change what the body
+// is parsed in, so the body is not the group).
 const plainGroup = (e: RuleExpr): e is Extract<RuleExpr, { type: 'group' }> =>
-  e.type === 'group' && !(e.suppress && e.suppress.length) && !e.ctxMode && e.when === undefined;
+  e.type === 'group' && e.ctx === undefined && e.when === undefined;
 function analyze(grammar: Grammar) {
   const {
     tokenNames, opTable, prefixOps, noUnaryLhsOps, postfixOpValues, requireAssignTargetOps,
     ledPrecByConnector, binaryConnectors, connectorLbp, atLevelBp,
     prattRules, prattClassified, leftRecClassified, leftRecSet, ruleByName,
     nullableRules, exprNullable, maxBp, templateTokenName, templateTokenNames,
-    exprSecond, suppressSetOf, suppressedIn, ctxObserve,
+    exprSecond, ctxObserve,
   } = analyzeGrammar(grammar);
   // The jsTarget parser is being retired (docs/ROADMAP.md): the engine's later Pratt mechanisms
   // are refused by name rather than ignored (it would parse a capped prefix or a level-read
@@ -404,7 +404,8 @@ function analyze(grammar: Grammar) {
     prattRules, leftRecSet, ruleByName, prattClassified, leftRecClassified,
     maxBp, templateTokenName, templateTokenNames, firstTokenOf, altDeepFirst, altNullable,
     altSecond, ledMeta, contMeta, nudCap, nullableRules, firstSets, symtab, qualKeys,
-    exprFirst, exprNullable, suppressSetOf, suppressedIn, atLevelBp, selfAtLevelEnd, ctxObserve, splitSync: readsSyncFn(grammar),
+    exprFirst, exprNullable, atLevelBp, selfAtLevelEnd, ctxObserve,
+    ledWhen: new Map((grammar.ledPrecs ?? []).flatMap((lp) => (lp.when !== undefined ? [[lp.connector, whenTest(lp.when, grammar.params)] as const] : []))),
     unaryRows: [...prattClassified.entries()].some(([name, { nuds }]) => nuds.some((nud) => selfAtLevelEnd(nud, name))),
     markupContainer: markupContainerOf(grammar),
   };
@@ -608,7 +609,7 @@ class Emitter {
   // ref, or a single rule ref — possibly wrapped in a transparent group / one-item seq),
   // return a body that just delegates to the (already pushing) matcher call — skipping
   // the save/restore (a failing single matcher consumes nothing and pushes nothing).
-  // Else null. Excludes template-token refs (two-branch) and suppress-groups.
+  // Else null. Excludes template-token refs (two-branch) and context groups.
   private singleLeafBody(expr: RuleExpr): string | null {
     const a = this.a;
     // Unwrap transparent wrappers that don't themselves emit/consume.
@@ -713,31 +714,27 @@ class Emitter {
           const name = (expr.body as { name: string }).name;
           return `if (!parseRuleEntry(${this.memoIndex(name)}, ${this.a.grammar.rules.findIndex((r) => r.name === name)}, ${this.ruleFn(name)}_pratt, ${lvl})) { ${onFail} }`;
         }
-        // A suppress-carrying group stages the LED-connector exclusion for the next
-        // parseRule (the index of its connector set, grammar-analysis suppressSets), then
-        // matches its body (same as matchExpr 'group').
-        // The staging ends with the group, matched or not (interpreter.ts matchExpr 'group').
         // A `when` group exists only where its condition holds over the word in force (interpreter.ts).
         if (expr.when !== undefined) {
-          const w = whenTest(expr.when);
+          const w = whenTest(expr.when, this.a.grammar.params);
           return [`if ((ctx & ${w.mask}) !== ${w.val}) { ${onFail} }`, this.matchInto(expr.body, onFail)].join('\n');
         }
-        // A context marker parses its body in its word, then puts back the one in force.
-        if (expr.ctxMode) {
-          const c = this.id();
-          return [`const ${c} = ctx; ctx = ${ctxWordOfMode(expr.ctxMode, this.a.splitSync)};`, this.matchInto(expr.body, `{ ctx = ${c}; ${onFail} }`), `ctx = ${c};`].join('\n');
+        // A `ctx` group parses its body in the word its equations make, then puts back the one in force.
+        if (expr.ctx !== undefined) {
+          const c = this.id(), q = ctxEquation(expr.ctx, this.a.grammar.params);
+          return [`const ${c} = ctx; ctx = ${q.keep === 0 ? q.set : `(ctx & ${q.keep}) | ${q.set}`};`, this.matchInto(expr.body, `{ ctx = ${c}; ${onFail} }`), `ctx = ${c};`].join('\n');
         }
-        if (!expr.suppress || !expr.suppress.length) return this.matchInto(expr.body, onFail);
-        return [`suppressNext = ${this.a.suppressSetOf(expr.suppress)};`, this.matchInto(expr.body, `{ suppressNext = 0; ${onFail} }`), `suppressNext = 0;`].join('\n');
+        return this.matchInto(expr.body, onFail);
       }
       case 'not': {
         // Zero-width negative lookahead: succeed (no children) iff body does NOT match.
-        const kinds = this.notKwKinds(expr.body);
-        if (expr.reservable && !kinds) throw new Error('jsTarget: a reservable guard must test keywords');
+        const words = notCtxWords(expr.body, this.a.grammar.params);
+        const kinds = this.notKwKinds(notStaticBody(expr.body));
+        if (words.length && !kinds) throw new Error('jsTarget: a guard with context words must test keywords');
         if (kinds) {
           // Fast: one keyword-kind membership test (no body matcher, nothing pushed). A reserved-word
-          // guard also refuses each word the context in force reserves (grammar-utils.ts CTX_WORDS).
-          const ctxWords = expr.reservable ? CTX_WORDS.flatMap((w, i) => { const k = this.a.symtab.kwLitKind.get(w); return k === undefined ? [] : [`((ctx & ${1 << i}) !== 0 && _tt === ${k})`]; }) : [];
+          // guard also refuses each word it refuses only in a context (its `when` items: notCtxWords).
+          const ctxWords = words.flatMap((w) => { const k = this.a.symtab.kwLitKind.get(w.text); return k === undefined ? [] : [`((ctx & ${w.mask}) === ${w.val} && _tt === ${k})`]; });
           const cond = [...kinds.map(k => `_tt === ${k}`), ...ctxWords].join(' || ');
           return `if (pos < cap && tkK[pos] >= K_NAMED_MIN) { const _tt = tkT[pos]; if (${cond}) { ${onFail} } }`;
         }
@@ -1587,7 +1584,7 @@ let rowCount = new Int32Array(8192);
 // validity across edits compares q + rowExt + slack against the damage start.
 let rowExt = new Int32Array(8192);
 // adoption eligibility: set ONLY where the old parse MEMOIZED the node — a row built
-// under a suppress (no-'in') or parseLimit-capped context is a context-dependent
+// under a parseLimit-capped context is a context-dependent
 // parse and must never be adopted into a normal entry (the memo carry never stored
 // those; adoption must not widen the contract).
 let rowOK = new Uint8Array(8192);
@@ -1826,11 +1823,7 @@ let parseLimit = -1;
 // cap = the exclusive lookahead bound: min(parseLimit-or-∞, tokN), maintained at the
 // parseLimit set/restore sites.
 let cap = 0;
-// Indices into the grammar's suppress sets (grammar-analysis suppressSets; 0 = none): the set a
-// suppress group stages for the next pratt/left-rec parseRule, and the set in force in the current one.
-let suppressNext = 0;
-let suppressCur = 0;
-// The context word in force (grammar-utils.ts CTX_PARAMS): set by a context marker for its body,
+// The context word in force (Grammar.params, grammar-utils.ts whenTest): set by a ctx group for its body,
 // read by a \`when\`, a gated prefix operator and a reserved-word guard.
 let ctx = 0;
 
@@ -1961,7 +1954,7 @@ function emitRuleFns(e: Emitter, a: ReturnType<typeof analyze>) {
         case 'group':
           // a context marker or a `when` between the container and its rep: the elements would not
           // be parsed in the container's word
-          if ((x.suppress && x.suppress.length) || x.ctxMode || x.when !== undefined) { bad = true; return; }
+          if (x.ctx !== undefined || x.when !== undefined) { bad = true; return; }
           walk(x.body); return;
         case 'literal': case 'ref': case 'op': case 'prefix': case 'postfix': return;
         case 'quantifier':
@@ -2074,7 +2067,7 @@ function emitLeftRecRule(e: Emitter, a: ReturnType<typeof analyze>, rule: RuleDe
   const sn = sanitize(rule.name);
   const { atoms, continuations, contNotLeftLeaf } = a.leftRecClassified.get(rule.name)!;
   const contMix = a.contMeta.get(rule.name)!;
-  // A left-rec rule, like a Pratt rule, goes through parseRule's memo + suppress wrapper
+  // A left-rec rule, like a Pratt rule, goes through parseRule's memo + context wrapper
   // in the interpreter.
   const rid = a.grammar.rules.indexOf(rule);
   e.emit(`function ${ruleFn}() { return parseRuleEntry(${e.memoIndex(rule.name)}, ${rid}, ${ruleFn}_lr); }`);
@@ -2257,9 +2250,10 @@ function emitPrattRule(e: Emitter, a: ReturnType<typeof analyze>, rule: RuleDecl
         const ftc = e.ftCond(meta.first[i], 'pos');   // pos < cap here (the loop breaks above)
         if (ftc) conds.push(ftc);
       }
-      // suppress: skip a LED while the set in force holds its first literal connector (tested
-      // once the next token is that connector); no gate for a led no set holds.
-      for (const set of a.suppressedIn(led.items[0]?.type === 'literal' ? led.items[0].value : null)) conds.push(`suppressCur !== ${set}`);
+      // a gated led (LedPrec.when): tried only where the word passes its test (once the next
+      // token is its connector).
+      const gate = led.items[0]?.type === 'literal' ? a.ledWhen.get(led.items[0].value) : undefined;
+      if (gate) conds.push(`(ctx & ${gate.mask}) === ${gate.val}`);
       e.emit(`    // led ${i}`);
       e.emit(`    if (${['!matched', ...conds].join(' && ')}) {`);
       e.emit(`      pos = ledSaved; scn = ledMark;`);
@@ -2490,7 +2484,7 @@ function emitMixfixLed(e: Emitter, a: ReturnType<typeof analyze>, fnName: string
 // parseRule's pratt/left-rec branch) and the parse() driver.
 function emitDriver(e: Emitter) {
   e.emit(String.raw`
-// parseRule for a pratt/left-rec rule: memo + context + suppress, then the core.
+// parseRule for a pratt/left-rec rule: memo + context, then the core.
 // The memo is per-rule arrays indexed by start pos (lazily sized to the token count,
 // undefined-holed): a lookup is two array loads, a store allocates nothing — no Map
 // hashing and no {node, end} wrapper per store. The core returns a node ID (or -1);
@@ -2505,12 +2499,10 @@ function emitDriver(e: Emitter) {
 // current frontier, so the value is tight on the dominant flow and only OVER-
 // invalidates (soundly) near big-backtrack clusters.
 // bp > 0: the rule read at an operator's level (atLevel): no memo (it is keyed by position only),
-// the enclosing frame's no-in context kept, the recovery cycle refusal as for any entry.
+// the recovery cycle refusal as for any entry.
 function parseRuleEntry(idx: number, rid: number, core: (minBp: number) => number, bp = 0) {
   const cx = ctx & RULE_OBS[rid];
   idx += cx;
-  const mySup = suppressNext;
-  suppressNext = 0;
   const capped = parseLimit >= 0 || bp !== 0;
   const start = pos;
   let me = memoEnd[idx];
@@ -2522,7 +2514,7 @@ function parseRuleEntry(idx: number, rid: number, core: (minBp: number) => numbe
   // only, and whoever reuses it inherits the taint), or — across recovery attempts
   // of one sequence — any earlier attempt's entry whose probe window is bar-free
   // (strict, context-free behavior; see memoRecFloor) and untainted.
-  if (mySup === 0 && !capped && me !== undefined && (mgs === memoGenCur
+  if (!capped && me !== undefined && (mgs === memoGenCur
     || (recovering && (mgs === -memoGenCur
       || (mgs >= memoRecFloor && mgs < memoGenCur && !recoverFree && barFreeWin(start, mx[start])))))) {
     const e = me[start];
@@ -2556,7 +2548,7 @@ function parseRuleEntry(idx: number, rid: number, core: (minBp: number) => numbe
       return false;
     }
   }
-  if (mySup === 0 && !capped && adoptRoot >= 0) {
+  if (!capped && adoptRoot >= 0) {
     // map the new position into OLD token coordinates; inside the damage = no mapping
     const q = start < adoptDmgStart ? start
       : start >= adoptDmgOldEnd + adoptDelta ? start - adoptDelta : -1;
@@ -2617,8 +2609,6 @@ function parseRuleEntry(idx: number, rid: number, core: (minBp: number) => numbe
     mySerial = ++recSerial;
     recRunning.set(recKey, mySerial);
   }
-  const prevSup = suppressCur;
-  if (bp === 0) suppressCur = mySup;
   const fm0 = frameMax;
   frameMax = start;
   const cm0 = cycleMinSerial;
@@ -2627,7 +2617,6 @@ function parseRuleEntry(idx: number, rid: number, core: (minBp: number) => numbe
   try {
     result = core(bp);
   } finally {
-    suppressCur = prevSup;
     if (recKey >= 0) recRunning.delete(recKey);
   }
   let tainted = false;
@@ -2639,7 +2628,7 @@ function parseRuleEntry(idx: number, rid: number, core: (minBp: number) => numbe
     if (cm0 < cycleMinSerial) cycleMinSerial = cm0;
   }
   if (result < 0 && recovering) { result = missRule(rid); _prattCapped = false; }   // a synthesized $missing is no capped node
-  if (mySup === 0 && !capped) {
+  if (!capped) {
     if (me === undefined || me.length < tokN + 1) {
       me = new Array(tokN + 1);
       mn = new Array(tokN + 1);
@@ -2715,8 +2704,6 @@ function runParse(entryRule?: string) {
   cycleMinSerial = 0x7fffffff;
   parseLimit = -1;
   cap = tokN;
-  suppressNext = 0;
-  suppressCur = 0;
   ctx = 0;
   scn = 0;
   const entry = entryRule ?? ENTRY;
@@ -3301,7 +3288,6 @@ function trySurgery(dmgA: number, dmgB: number, tokD: number, chrD: number) {
     : dmgA;
   const s0 = pos;
   maxPos = pos; frameMax = pos; scn = 0; parseLimit = -1; cap = tokN;
-  suppressNext = 0; suppressCur = 0;
   // the elements are parsed in D's word (no context marker lies between D and its rep: SURG_ELEM)
   ctx = rowCtx[D];
   const genAt = memoGenCur;

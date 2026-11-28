@@ -89,7 +89,7 @@ const stepFields = (steps: readonly Step[]): string[] => steps.flatMap((s): stri
   switch (s.t) {
     case 'star': return [...own, ...stepFields([s.step])];
     case 'sep': return [...own, ...stepFields([s.elem])];
-    case 'opt': case 'seq': case 'suppress': case 'ctx': return [...own, ...stepFields(s.steps)];
+    case 'opt': case 'seq': case 'ctx': return [...own, ...stepFields(s.steps)];
     case 'alt': return [...own, ...s.branches.flatMap(stepFields)];
     default: return own;
   }

@@ -56,7 +56,7 @@ for (const path of paths) {
   const walkLits = (steps: Step[]): void => { for (const s of steps) {
     if (s.t === 'lit') lits.add(s.value); else if (s.t === 'altlit') s.opts.forEach((o) => lits.add(o.value));
     else if (s.t === 'sep') { lits.add(s.delim); walkLits([s.elem]); } else if (s.t === 'star') walkLits([s.step]);
-    else if (s.t === 'opt' || s.t === 'seq' || s.t === 'ctx' || s.t === 'suppress') walkLits(s.steps); else if (s.t === 'alt') s.branches.forEach(walkLits);
+    else if (s.t === 'opt' || s.t === 'seq' || s.t === 'ctx') walkLits(s.steps); else if (s.t === 'alt') s.branches.forEach(walkLits);
   } };
   for (const r of ir.rules) {
     if (r.kind === 'rd') r.alts.forEach(walkLits);
@@ -106,7 +106,7 @@ for (const path of paths) {
       case 'opt': return { syms: seqF(s.steps).syms, empty: true };
       case 'sep': return { syms: stepF(s.elem).syms, empty: true };
       case 'alt': return union(s.branches.map(seqF));
-      case 'seq': case 'ctx': case 'suppress': return seqF(s.steps);
+      case 'seq': case 'ctx': return seqF(s.steps);
       case 'look': case 'ahead': case 'aheadCtx': case 'sameLine': case 'when': case 'assignTarget': return { syms: new Set(), empty: true };
     }
   };
@@ -157,7 +157,7 @@ for (const path of paths) {
     if (s.t === 'star') checkBody(at, [s.step], s.guard); else if (s.t === 'sep') checkBody(at, [s.elem], s.guard); else if (s.t === 'opt') checkBody(at, s.steps, s.guard);
     if (s.t === 'alt') { if (s.predictive) check(`${at} (alt)`, s.branches, s.firsts ?? []); s.branches.forEach((b, j) => walk(`${at}|${j}`, b)); }
     else if (s.t === 'star') walk(at, [s.step]); else if (s.t === 'sep') walk(at, [s.elem]);
-    else if (s.t === 'opt' || s.t === 'seq' || s.t === 'ctx' || s.t === 'suppress') walk(at, s.steps);
+    else if (s.t === 'opt' || s.t === 'seq' || s.t === 'ctx') walk(at, s.steps);
   });
   for (const r of ir.rules) {
     if (r.kind === 'rd') {

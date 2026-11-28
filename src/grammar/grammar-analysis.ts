@@ -183,6 +183,7 @@ export function analyzeGrammar(grammar: Grammar) {
   const ledPrecByConnector = new Map<string, { lbp: number; rhsBp: number | null }>();
   for (const lp of grammar.ledPrecs ?? []) {
     const anchorOp = lp.sameAs ?? lp.below;
+    if (!anchorOp && lp.when !== undefined && !lp.chainRhs) continue;   // an entry that only gates its led (LedPrec.when)
     if (!anchorOp) throw new Error(`ledPrec ${lp.connector}: needs sameAs or below`);
     const op = opTable.get(anchorOp);
     if (!op) throw new Error(`ledPrec ${lp.connector}: anchor ${JSON.stringify(anchorOp)} is not a ladder operator`);
