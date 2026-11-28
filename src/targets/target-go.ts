@@ -1207,9 +1207,11 @@ func (p *cursor) secondIn(k int) bool { i := p.pos + 1; if i >= p.maxLook { p.ma
 ${goLibFn('matchComp', `func (p *cursor) matchComp(lid uint16) bool {
 \tif p.peek() == nil { return false }
 \tc, n, _ := gtOp(p.toks, p.pos)
-\tif c != lid { return false }
-\tif e := p.pos + n + 1; e > p.maxLook { p.maxLook = e }
-\tp.pos += n; return true
+${compLeadLids(ids).length > 0 ? `\t// (the composite read examined the token after it, matched or not: TS's _opLid)
+\tif ${goLeadIs(ids, 'p.toks[p.pos].Lid')} { if e := p.pos + n + 1; e > p.maxLook { p.maxLook = e } }
+` : ''}\tif c != lid { return false }
+${compLeadLids(ids).length > 0 ? '' : `\tif e := p.pos + n + 1; e > p.maxLook { p.maxLook = e }
+`}\tp.pos += n; return true
 }
 `)}${recognizeHelpersGo('cursor')}${own}`;
 }

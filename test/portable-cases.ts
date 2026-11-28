@@ -1008,6 +1008,9 @@ export const CASES: Case[] = [
       'a = [++ ++y];', '[++-x];', '[++x++];', 'a = [1, ++-x];', 'f(++ ++y);', 'f(a, ++ ++y);', 'new A(++ ++y);', 'f<T>(++ ++y);',
       '[x++ ++];', 'f(a, x++ --);', '[-x = 1];', 'f(a + b = 1);', '[-x ** 2];', 'f(a, typeof x ** 2);', 'x = { a: ++ ++y };', 'class C { p = ++ ++y }',
       'f(class extends a + b {});', 'f(class extends void a {});', 'f(class extends class {});', 'f(class extends if {});',
+      // A supply inside the tokens a passed lookahead read (P10): `default` is a member modifier only
+      // where `class` follows (defaultAhead read the real `class`); a '*' supplied before it is refused.
+      'class C { default class) {} }',
       'a > > b;', 'a >> = b;', 'a >\n= b;', 'a >>>>= b;',
       'a < < b;', 'a < = b;', 'a <\n= b;', 'a <<<= b;', 'let x: X< <T>(a: T) => T;',
       // Once a word is the member's name, nothing but the member's own tail may follow it.
