@@ -103,9 +103,11 @@ const FARTHEST_HINT = / \[farthest: offset (\d+) near [\s\S]*\]$/;
 // 'for (of of as y);' (`of => of => as => y in x`); typescript no longer draws 'for (global of of x);'
 // and draws 'for (x = (y = (a in b)) constructor c);' (`… => constructor => c in x`) and
 // 'for (get of of x);' (`get => of => of => x in x`): the same class, an arrow body taking the `in`.
+// land/recovery-guard-1 (an rd rule no candidate matched may follow an extra token): typescript's
+// 'for (x = () => { for (accessor a in b); } in c);' holds now (the extra `accessor` is skipped).
 const P10_GREEDY_CAPTURE: Record<string, string[]> = {
   javascript: ['for (async of x);', 'for (async of => 1 of x);', 'for (of of as y);'],
-  typescript: ['for (of  y);', 'for ( of x);', 'for (async of x);', 'for (async of => 1 of x);', 'for (x = () => { for (accessor a in b); } in c);', 'for (x = (y = (a in b)) constructor c);', 'for (get of of x);'],
+  typescript: ['for (of  y);', 'for ( of x);', 'for (async of x);', 'for (async of => 1 of x);', 'for (x = (y = (a in b)) constructor c);', 'for (get of of x);'],
 };
 // LOOKAHEAD BYPASS: a lookahead passed on the real tokens, and a repair then supplied a token among
 // the tokens it read, so the substituted text is not the one it judged. `class C { default class)

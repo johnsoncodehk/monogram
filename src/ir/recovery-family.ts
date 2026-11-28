@@ -354,6 +354,12 @@ const riCand = method('riCand', [['r', 'int'], ['sb', 'int'], ['save', 'int'], [
   run('enBack', v('save')),
 ]);
 riCand.params.push({ name: 'best', ty: 'rec_BestCand', ref: true });
+// Steps run as a probe (an optional, a repetition's element, an ordered branch, an element after a
+// separator): no repair fires in them before they consumed a token (RM_PROBE: where the innermost
+// began). `pr` names the local that keeps the outer probe.
+const probe = (pr: string, body: Stmt[]): Stmt[] => [
+  let_(pr, call('enRm', n(RM_PROBE))), run('enRmSet', n(RM_PROBE), call('enPos')), ...body, run('enRmSet', n(RM_PROBE), v(pr)),
+];
 // An rd rule (record rec). The single and the predictive forms take their one admitted
 // alternative's match (an empty one too); a longest-match list keeps a candidate only when it
 // ends past the best so far (an earlier-declared one wins a tie).
@@ -377,7 +383,19 @@ const riRdIn = method('riRdIn', [['r', 'int'], ['rec', 'int'], ['d', 'int']], ['
     ]),
     inc('i'),
   ]),
-  if_(eq(fld(v('best'), 'won'), n(0)), [run('riFail', v('save'))]),
+  // Recovering, a rule no candidate matched where a repair fires (riRep) may follow an extra token:
+  // the token becomes an `$error` node and the rule is tried after it, as a probe (no repair at its
+  // first token), as a missing literal's is (riMiss) and a missing operand's (the NUD repairs).
+  if_(eq(fld(v('best'), 'won'), n(0)), [
+    if_(and(call('riRep', v('save')), ge(call('enPeekKid'), n(0))), [
+      let_('k', call('enMark')),
+      run('riErrTok', v('save')),
+      ...probe('pr', [let_('ok', call('riRdIn', v('r'), v('rec'), v('d')), 'bool')]),
+      if_(v('ok'), [run('enUnmark', v('k')), ret(tru)]),
+      undo('k'),
+    ]),
+    run('riFail', v('save')),
+  ]),
   ...wonPos,
   ret(gt(fld(v('best'), 'won'), n(0))),
 ]);
@@ -387,12 +405,6 @@ const riList = method('riList', [['l', 'int'], ['d', 'int']], ['bool'], [
   while_(lt(v('i'), v('nn')), [if_(not(call('riStep', R(add(add(v('l'), n(1)), v('i'))), v('d'))), [ret(fls)]), inc('i')]),
   ret(tru),
 ]);
-// Steps run as a probe (an optional, a repetition's element, an ordered branch, an element after a
-// separator): no repair fires in them before they consumed a token (RM_PROBE: where the innermost
-// began). `pr` names the local that keeps the outer probe.
-const probe = (pr: string, body: Stmt[]): Stmt[] => [
-  let_(pr, call('enRm', n(RM_PROBE))), run('enRmSet', n(RM_PROBE), call('enPos')), ...body, run('enRmSet', n(RM_PROBE), v(pr)),
-];
 // An attempt undone when it fails (a repetition body, an optional, an ordered branch, an element
 // after a separator): step x (lst: step list x) with d levels, run as a probe when pb.
 const riTry = method('riTry', [['x', 'int'], ['d', 'int'], ['lst', 'bool'], ['pb', 'bool']], ['bool'], [
