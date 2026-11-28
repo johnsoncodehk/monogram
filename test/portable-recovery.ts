@@ -44,7 +44,9 @@ import { FACTS as RS_FACTS } from '../src/targets/target-rust.ts';
 const RECOVERY_MUTANTS = 3, RECOVERY_SEED = 20261123;
 // 3 -> 4 (the NUD, list and choice repairs): measured max 3.07 (typescript, `export @aa  true`: a
 // short input, where the attempts' fixed work dominates); javascript 1.11.
-const TOTAL_K = 4;
+// 4 -> 7 (no repair inside a passed lookahead's window): measured max 6.57 (typescript, `export @@a
+// default true`: the repairs the windows refuse leave the attempts searching further); javascript 0.99.
+const TOTAL_K = 7;
 // The farthest-hint agreement is a floor per grammar (the count of rejects whose related location
 // is the interpreter's farthest token): it may rise, never drop below what is recorded here.
 // The mutants are drawn from the accept lists (seeded), so a list entry added or removed draws

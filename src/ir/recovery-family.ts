@@ -200,7 +200,9 @@ export const TEXT_EXTERNS: Fn[] = [textExt('litText'), textExt('kindText'), text
 // began (an optional, a repetition's element, an ordered branch: no repair before it consumed;
 // -1: none); the position and depth of the interpreted frames entered there with nothing consumed
 // (termination T2); the attempts made, and the most one scope took; the bars (strictly increasing, at most RM_MAX_BARS); then the
-// repairs, three ints each (kind, token index, arg).
+// repairs, three ints each (kind, token index, arg), among them the windows of the passed lookaheads
+// (RK_WIN, lo, hi: riWin), dropped before the repairs are read (riWinDrop).
+export const RK_WIN = 7;
 export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_BARS = 8, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
 export const ST_CAPPED = 0, ST_FORM = 1, ST_TAIL = 2, ST_CTX = 3;
 const ST_ALL = [ST_CAPPED, ST_FORM, ST_TAIL, ST_CTX];
@@ -334,7 +336,7 @@ const riCand = method('riCand', [['r', 'int'], ['sb', 'int'], ['save', 'int'], [
   let_('win', fls, 'bool'),
   if_(v('ok'), [
     let_('e', call('enPos')),
-    set('win', or(gt(v('e'), fld(v('best'), 'pos')), and(eq(v('e'), fld(v('best'), 'pos')), gt(fld(v('best'), 'won'), n(0)), lt(sub(call('enRmLen'), v('x')), sub(v('x'), fld(v('best'), 'h0')))))),
+    set('win', or(gt(v('e'), fld(v('best'), 'pos')), and(eq(v('e'), fld(v('best'), 'pos')), gt(fld(v('best'), 'won'), n(0)), lt(call('riRepN', v('x'), call('enRmLen')), call('riRepN', fld(v('best'), 'h0'), v('x')))))),
   ]),
   if_(v('win'), [
     run('enUnmark', v('k')),
@@ -516,11 +518,28 @@ const riStep = method('riStep', [['s', 'int'], ['d', 'int']], ['bool'], [
     run('riFail', v('pa')),
     ret(fls),
   ]),
-  op(REC_S_LOOK, [ret(eq(call('enLook', S1), eq(S2, n(1))))]),
-  op(REC_S_AHEAD, [ret(call('enAhead', S1, eq(S2, n(1))))]),
+  // A lookahead that passed leaves the window of the tokens it read (riWin): its body's examined
+  // extent (as riNat measures a native frame's), a token set's one token.
+  op(REC_S_LOOK, [
+    let_('lo', call('enPos')),
+    let_('lk', call('enLookEnd')),
+    run('enLookSet', n(0)),
+    let_('ok', eq(call('enLook', S1), eq(S2, n(1))), 'bool'),
+    let_('x', call('enLookEnd')),
+    if_(gt(v('lk'), v('x')), [run('enLookSet', v('lk'))], [run('enLookSet', v('x'))]),
+    if_(v('ok'), [run('riWin', v('lo'), v('x'))]),
+    ret(v('ok')),
+  ]),
+  op(REC_S_AHEAD, [
+    let_('ok', call('enAhead', S1, eq(S2, n(1))), 'bool'),
+    if_(v('ok'), [run('riWin', call('enPos'), add(call('enPos'), n(1)))]),
+    ret(v('ok')),
+  ]),
   op(REC_S_AHEADCTX, [
-    if_(eq(S2, n(1)), [ret(or(call('enAhead', S1, tru), call('enCtxWord')))]),
-    ret(and(call('enAhead', S1, fls), not(call('enCtxWord')))),
+    let_('ok', fls, 'bool'),
+    if_(eq(S2, n(1)), [set('ok', or(call('enAhead', S1, tru), call('enCtxWord')))], [set('ok', and(call('enAhead', S1, fls), not(call('enCtxWord'))))]),
+    if_(v('ok'), [run('riWin', call('enPos'), add(call('enPos'), n(1)))]),
+    ret(v('ok')),
   ]),
   op(REC_S_SEQ, [ret(call('riList', S1R, v('d')))]),
   op(REC_S_SAMELINE, [ret(and(ge(call('enPeekKid'), n(0)), not(call('enPeekNl'))))]),
@@ -659,7 +678,7 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean): Fn => method('riNud', [
     ]),
     inc('i'),
   ]),
-  if_(and(eq(fld(v('best'), 'won'), n(0)), or(call('riNear', sub(v('save'), n(1))), call('riRep', v('save')))), [
+  if_(and(eq(fld(v('best'), 'won'), n(0)), or(and(call('riNear', sub(v('save'), n(1))), not(call('riInWin', v('save')))), call('riRep', v('save')))), [
     if_(ge(v('kid'), n(0)), [
       let_('ke', call('enMark')),
       run('riErrTok', v('save')),
@@ -818,10 +837,47 @@ const riMatch = method('riMatch', [['op', 'int'], ['x', 'int']], ['bool'], [
 ]);
 // Whether a repair fires at token p (where a required item failed): a bar is near (in [p, p + 2])
 // and no probe is still unconsumed there; else the failure is recorded.
+// A repair inside a passed lookahead's window would change the tokens it judged (the repaired text
+// would not be the one it passed on), so none fires there (riInWin).
 const riRep = method('riRep', [['p', 'int']], ['bool'], [
-  if_(call('riNear', v('p')), [ret(tru)]),
+  if_(and(call('riNear', v('p')), not(call('riInWin', v('p')))), [ret(tru)]),
   run('riFail', v('p')),
   ret(fls),
+]);
+// A passed lookahead read the tokens [lo, hi): its window, kept in the repair memory, so it lives as
+// long as the derivation that passed it and is undone with it. Only one a repair could reach is kept
+// (a repair at p needs a bar in [p, p + 2]).
+const riWin = method('riWin', [['lo', 'int'], ['hi', 'int']], [], [
+  if_(call('riBarIn', v('lo'), add(v('hi'), n(1))), [run('enRmPush', n(RK_WIN)), run('enRmPush', v('lo')), run('enRmPush', v('hi'))]),
+]);
+// Whether token p lies in a live window.
+const riInWin = method('riInWin', [['p', 'int']], ['bool'], [
+  let_('i', n(RM_DIAGS)),
+  while_(lt(add(v('i'), n(2)), call('enRmLen')), [
+    if_(and(eq(call('enRm', v('i')), n(RK_WIN)), bin('le', call('enRm', add(v('i'), n(1))), v('p')), lt(v('p'), call('enRm', add(v('i'), n(2))))), [ret(tru)]),
+    inc('i', n(3)),
+  ]),
+  ret(fls),
+]);
+// The repairs in cells [a, b) (the windows not counted).
+const riRepN = method('riRepN', [['a', 'int'], ['b', 'int']], ['int'], [
+  let_('c', n(0)),
+  let_('i', v('a')),
+  while_(lt(v('i'), v('b')), [if_(ne(call('enRm', v('i')), n(RK_WIN)), [inc('c')]), inc('i', n(3))]),
+  ret(v('c')),
+]);
+// The windows dropped from the repair memory (the repairs keep their order).
+const riWinDrop = method('riWinDrop', [], [], [
+  let_('j', n(RM_DIAGS)),
+  let_('i', n(RM_DIAGS)),
+  while_(lt(v('i'), call('enRmLen')), [
+    if_(ne(call('enRm', v('i')), n(RK_WIN)), [
+      run('enRmSet', v('j'), call('enRm', v('i'))), run('enRmSet', add(v('j'), n(1)), call('enRm', add(v('i'), n(1)))), run('enRmSet', add(v('j'), n(2)), call('enRm', add(v('i'), n(2)))),
+      inc('j', n(3)),
+    ]),
+    inc('i', n(3)),
+  ]),
+  run('enRmCut', v('j')),
 ]);
 // Whether a repair can fire at token p (riRep, nothing recorded).
 const riNear = method('riNear', [['p', 'int']], ['bool'], [
@@ -1002,6 +1058,7 @@ const riTotal = method('riTotal', [], [], [
     if_(ge(v('pp'), n(0)), [run('enUnmark', n(0))]),
     run('enWin', v('entry'), v('sb'), n(0), v('sb')),
   ]),
+  run('riWinDrop'),
   run('enRmSet', n(RM_REC), n(0)),
 ]);
 // A repair's diagnostic (kind, t, arg as riErrNode / riRepNode recorded them): a skip spans its
@@ -1035,7 +1092,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // marks, printed with the native forms).
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: [number, string][] = [], unaryNud = false): Fn[] {
   return [rejectDiag, repairDiag, diagMessageOf(labels), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riUndo, riBestSet, riTry, riCand, riFrame, riFrameIn, riRdIn, riList, riStep, riOperand, riOp, riNudOf(cappedSeq, unaryNud), riBpOf(rebind),
-    riRmDrop, riBarIn, riFail, riMatch, riRep, riNear, riErrNode, riRepNode, riMiss, riNat, riUnit, riAttempts, riSkip, riTotal, riErrTok, ...ENGINE_EXTERNS, ...TEXT_EXTERNS,
+    riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riInWin, riRepN, riWinDrop, riNear, riErrNode, riRepNode, riMiss, riNat, riUnit, riAttempts, riSkip, riTotal, riErrTok, ...ENGINE_EXTERNS, ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 

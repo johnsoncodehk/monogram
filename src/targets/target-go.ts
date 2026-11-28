@@ -1205,10 +1205,12 @@ func (p *cursor) ctxWord() bool { if p.ctx&${ctxWordBits(ir)} == 0 { return fals
 func (p *cursor) secondIn(k int) bool { i := p.pos + 1; if i >= p.maxLook { p.maxLook = i + 1 }; return i < len(p.toks) && inTokenSet(k, &p.toks[i]) }
 `)}func (p *cursor) offAt(i int) int { if i < len(p.toks) { return int(p.toks[i].Off) }; return 0 }
 ${goLibFn('matchComp', `func (p *cursor) matchComp(lid uint16) bool {
-\tif p.peek() == nil { return false }
+\tt := p.peek()
+\tif t == nil { return false }
 \tc, n, _ := gtOp(p.toks, p.pos)
+\t// (the composite read examined the token after it, matched or not: TS's _opLid)
+\tif ${goLeadIs(ids, 't.Lid')} { if e := p.pos + n + 1; e > p.maxLook { p.maxLook = e } }
 \tif c != lid { return false }
-\tif e := p.pos + n + 1; e > p.maxLook { p.maxLook = e }
 \tp.pos += n; return true
 }
 `)}${recognizeHelpersGo('cursor')}${own}`;
