@@ -2738,12 +2738,13 @@ ${rsNeed('head_leaf_text') ? `    #[inline(always)]
 ` : ''}${rsNeed('match_comp') ? `    /// Match a composite '>'-led literal (a lookahead operand; never a tree leaf).
     #[inline(always)]
     fn match_comp(&mut self, lid: u16) -> bool {
-        let t = match self.peek() { Some(t) => t, None => return false };
+        if self.peek().is_none() { return false; }
         let (c, n, _) = gt_op(&self.toks, self.pos);
-        // (the composite read examined the token after it, matched or not: TS's _opLid)
-        if ${rsLeadEq(ids, 't.lid')} && self.pos + n + 1 > self.max_look { self.max_look = self.pos + n + 1; }
-        if c != lid { return false; }
-        self.pos += n;
+${compLeadLids(ids).length > 0 ? `        // (the composite read examined the token after it, matched or not: TS's _opLid)
+        if ${rsLeadEq(ids, 'self.toks[self.pos].lid')} && self.pos + n + 1 > self.max_look { self.max_look = self.pos + n + 1; }
+` : ''}        if c != lid { return false; }
+${compLeadLids(ids).length > 0 ? '' : `        if self.pos + n + 1 > self.max_look { self.max_look = self.pos + n + 1; }
+`}        self.pos += n;
         true
     }
 ` : ''}${rsNeed('op_read') ? `    /// The binary operator read at pos (t = toks[pos]): its lid, token count and end offset. A '>'
