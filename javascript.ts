@@ -724,7 +724,7 @@ const Param = rule(() => {
   ];
 });
 
-const forLeft = () => field('left', atLevel('++', Expr));   // LeftHandSideExpression (see forHeadArms)
+const forLeft = () => noInCtx(field('left', atLevel('++', Expr)));   // LeftHandSideExpression (see forHeadArms); [~In] so no operand inside it reads the head's `in` (`for (...a in b)`)
 const ForHead = rule(() => forHeadArms(Expr, ForBinding, forLeft()));
 const ForAwaitHead = rule(() => forAwaitHeadArms(Expr, ForBinding, forLeft()));
 

@@ -124,7 +124,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
   const ahead = (k: number, is: boolean): boolean => { const t = peek(); return t !== null ? inSet(k, t) === is : !is; };
   // A prefix operator at lid; a gated one (`await`: its `when`) only where the context word passes.
   const preAt = (r: PrattRule, lid: number) => { const p = pre.get(r)!.get(lid); return p !== undefined && p.when !== undefined && (ctx & p.when.mask) !== p.when.val ? undefined : p; };
-  const ctxWordT = (t: Tok) => (ctx & 3) !== 0 && ctxWordLids.some((w) => (ctx & w.bit) !== 0 && t.lid === w.lid);
+  const ctxWordT = (t: Tok) => ctxWordLids.some((w) => (ctx & w.bit) !== 0 && t.lid === w.lid);
   const ctxWord = () => { const t = peek(); return t !== null && ctxWordT(t); };
   const callRule = (x: Sp | null): boolean => { if (x === null) return false; scratch.push(x.h); return true; };
 
@@ -339,7 +339,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
     if (mut?.guard === g && t !== null && t.lid === mut.lid && pos === mut.pos) return false;
     if (!keyed && g.first) { if (t === null || !inSet(g.first.id, t)) return false; }
     if (g.second !== null) { const i = pos + 1; if (!(i < toks.length && inSet(g.second.id, toks[i]!))) return false; }
-    for (const l of g.lead) { if (t === null) return false; const x = inSet(l.set, t) || (l.ctx && ctxWordT(t)); if (x !== l.is) return false; }
+    for (const l of g.lead) { if (t === null) return false; const x = inSet(l.set, t) || (l.ctx !== 0 && ctxWordT(t)); if (x !== l.is) return false; }
     for (const x of g.pairs ?? []) if (!pairOk(x, t, g)) return false;
     return true;
   };
@@ -387,7 +387,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
     if (x.all) return guardOk(g, t, false);
     if (x.first && !inSet(g.first!.id, t)) return false;
     if (g.second !== null) { const i = pos + 1; if (!(i < toks.length && inSet(g.second.id, toks[i]!))) return false; }
-    for (const k of x.lead) { const l = g.lead[k]!; const v = inSet(l.set, t) || (l.ctx && ctxWordT(t)); if (v !== l.is) return false; }
+    for (const k of x.lead) { const l = g.lead[k]!; const v = inSet(l.set, t) || (l.ctx !== 0 && ctxWordT(t)); if (v !== l.is) return false; }
     for (const k of x.pairs ?? []) if (!pairOk(g.pairs![k]!, t, g)) return false;
     return true;
   };

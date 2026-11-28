@@ -105,9 +105,11 @@ const FARTHEST_HINT = / \[farthest: offset (\d+) near [\s\S]*\]$/;
 // 'for (get of of x);' (`get => of => of => x in x`): the same class, an arrow body taking the `in`.
 // land/recovery-guard-1 (an rd rule no candidate matched may follow an extra token): typescript's
 // 'for (x = () => { for (accessor a in b); } in c);' holds now (the extra `accessor` is skipped).
+// land/contexts-3 ([In] a context parameter): an arrow body keeps the head's [~In]
+// (ConciseBody[?In]), so it no longer takes the `in`: every entry of both grammars holds.
 const P10_GREEDY_CAPTURE: Record<string, string[]> = {
-  javascript: ['for (async of x);', 'for (async of => 1 of x);', 'for (of of as y);'],
-  typescript: ['for (of  y);', 'for ( of x);', 'for (async of x);', 'for (async of => 1 of x);', 'for (x = (y = (a in b)) constructor c);', 'for (get of of x);'],
+  javascript: [],
+  typescript: [],
 };
 // LOOKAHEAD BYPASS: a lookahead passed on the real tokens, and a repair then supplied a token among
 // the tokens it read, so the substituted text is not the one it judged. `class C { default class)

@@ -1146,7 +1146,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     const ks = [...kindsOf(l)];
     const inS = (s: TokenSet, k: string) => s.lits.includes(l) || s.toks.includes(k);
     return ks.some((k) => (g.first === null || inS(g.first, k))
-      && g.lead.every((x) => inS(tokenSets[x.set]!, k) === x.is || (x.ctx && ctxWords.includes(l))));
+      && g.lead.every((x) => inS(tokenSets[x.set]!, k) === x.is || (x.ctx !== 0 && ctxWords.includes(l))));
   };
   const pairsOf = (items: RuleExpr[], gs: Guard[]): Guard[] => {
     const by = items.map((e, i) => (gs[i]?.first && gs[i]!.first!.toks.every((k) => !templateTokens.has(k)) && !a.exprNullable(e) ? a.exprSecondBy(e) : null));
