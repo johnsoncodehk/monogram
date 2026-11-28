@@ -3889,7 +3889,6 @@ function refsDirectly(e: RuleExpr, name: string): boolean {
   }
 }
 
-
 // ════════════════════════════════════════════════════════════════════════════
 // 3. src/scanner.c — external scanner
 //
