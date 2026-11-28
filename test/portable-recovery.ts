@@ -103,9 +103,11 @@ const FARTHEST_HINT = / \[farthest: offset (\d+) near [\s\S]*\]$/;
 // 'for (of of as y);' (`of => of => as => y in x`); typescript no longer draws 'for (global of of x);'
 // and draws 'for (x = (y = (a in b)) constructor c);' (`… => constructor => c in x`) and
 // 'for (get of of x);' (`get => of => of => x in x`): the same class, an arrow body taking the `in`.
+// land/recovery-guard-1 (an rd rule no candidate matched may follow an extra token): typescript's
+// 'for (x = () => { for (accessor a in b); } in c);' holds now (the extra `accessor` is skipped).
 const P10_GREEDY_CAPTURE: Record<string, string[]> = {
   javascript: ['for (async of x);', 'for (async of => 1 of x);', 'for (of of as y);'],
-  typescript: ['for (of  y);', 'for ( of x);', 'for (async of x);', 'for (async of => 1 of x);', 'for (x = () => { for (accessor a in b); } in c);', 'for (x = (y = (a in b)) constructor c);', 'for (get of of x);'],
+  typescript: ['for (of  y);', 'for ( of x);', 'for (async of x);', 'for (async of => 1 of x);', 'for (x = (y = (a in b)) constructor c);', 'for (get of of x);'],
 };
 // LOOKAHEAD BYPASS: a lookahead passed on the real tokens, and a repair then supplied a token among
 // the tokens it read, so the substituted text is not the one it judged. `class C { default class)
@@ -123,18 +125,15 @@ const P10_GREEDY_CAPTURE: Record<string, string[]> = {
 // member-start lookaheads read past what they match, so the extent seals the member. The seal must
 // be the span the lookahead MATCHED, which the native lookahead functions do not report.
 // land/grammar-decorators-2's draw holds none of them (`f(class extends a?.b{ () {});` is not drawn).
+// The same class (land/recovery-guard-1, traced, not drawn): `class C { static export case type\nx = 1 }`
+// is repaired to `static export * case ( type , x = 1 ) }`: the modifier run's lookahead admitted
+// `export` before the real name `case`, then the member's form supplied '*' between them, and
+// `static export *case(...)` has no parse.
 const P10_LOOKAHEAD_BYPASS: Record<string, string[]> = {};
-// NOT YET CLASSIFIED: drawn for the first time by the mutant set of land/sound-lt-compose-row (none
-// holds a `<`, so that change does not touch their tokens or their parse: only the draw moved; the
-// `default class)` lookahead bypass above left the draw with it). `class C { static export case
-// type\nx = 1 }` is repaired to `static export * case ( type\n ,\nx = 1 ) }` and
-// `export await using from x = y;` to `export await : using : from : x = y;`; the repaired texts
-// are rejected. Owed to the recovery lane: name each one's class (or fix it) and move it.
-// land/grammar-decorators-2's draw holds none of the three. The `export await using …` kind was the
-// grammar's `export` lookahead admitting a Stmt: since land/grammar-statement-declaration `export`
-// reads the declaring productions themselves, so that repair is no derivation any more.
-const P10_UNCLASSIFIED: Record<string, string[]> = {};
-const P10_EXPECTED: [string, Record<string, string[]>][] = [['greedy captures', P10_GREEDY_CAPTURE], ['lookahead bypasses', P10_LOOKAHEAD_BYPASS], ['unclassified redrawn mutants', P10_UNCLASSIFIED]];
+// (Classified, land/recovery-guard-1: `export await using from x = y;` and `export await using meta
+// x = y;`, once expected-fail with no reason, hold on both grammars: typescript repairs them to
+// `… from ; x = y;`, javascript to `export * from "s"; await: using: from: x = y;`, each accepted.)
+const P10_EXPECTED: [string, Record<string, string[]>][] = [['greedy captures', P10_GREEDY_CAPTURE], ['lookahead bypasses', P10_LOOKAHEAD_BYPASS]];
 // EXPECTED-FAIL, still run and counted: mutants on which the portable parsers' verdict (parse and
 // parseTotal alike) is not the oracle's. Not total parsing's property (parseTotal's verdict is its
 // own parse()'s, checked below); found by the mutation corpus, each owed as its own fix. When one

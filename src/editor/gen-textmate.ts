@@ -18,7 +18,7 @@ import {
   tokenPatternStringDelimiters,
   tokenPatternToRegex,
 } from '../grammar/token-pattern.ts';
-import { classifyToken, quoteScope } from './highlight-roles.ts';
+import { tokenRole, quoteScope } from './highlight-roles.ts';
 import { type ContextualPattern, getScope, detectTypeParamConstraintKeywords, type AngleBracketAmbiguity, type RegexLiteralInfo, highlightFacts } from './highlight-facts.ts';
 
 interface TmPattern {
@@ -645,7 +645,7 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   for (const { token, after } of region.textTokens ?? []) {
     const tok = grammar.tokens.find(t => t.name === token);
     if (!tok) continue;
-    const scope = tok.scope ?? classifyToken(tok).scope;
+    const scope = tokenRole(tok).scope;
     let behind = '';
     if (after !== undefined) {
       const ends = [region.tagClose, region.hole.close];
@@ -2867,8 +2867,8 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
     // inside the region, scoped by the element patterns, never a flat token match.
     if (regionOwnedTokens.has(tok.name)) continue;
 
-    const classified = classifyToken(tok);
-    const scope = tok.scope ?? classified.scope;  // @scope override wins
+    const classified = tokenRole(tok);
+    const scope = classified.scope;  // the @scope override wins inside tokenRole
     const isBlock = classified.isBlock;
     const key = tok.name.toLowerCase();
 

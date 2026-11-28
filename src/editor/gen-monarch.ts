@@ -2,7 +2,7 @@ import type { Grammar, RuleExpr, TokenDecl, TokenPattern } from '../grammar/type
 import { regionView, type RegionView, type NameShape } from './region-view.ts';
 import { directivesOf } from '../grammar/grammar-analysis.ts';
 import { armGraph, findWindows, hasWindow, inArmOrder } from './arm-graph.ts';
-import { classifyTokenScope, scopeToMonarch } from './highlight-roles.ts';
+import { scopeToMonarch, tokenRole } from './highlight-roles.ts';
 import { highlightFacts, type TypeContext } from './highlight-facts.ts';
 import type { HighlighterRefusal } from './define-highlighter.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
@@ -394,7 +394,7 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
   // state that spans lines; a token with a literal prefix runs to the end of the line. Shared by
   // the code (`commentRules`) and an element region's text tokens.
   const skipTokenRule = (t: TokenDecl): { rule: MonarchRule; start: string } | null => {
-    const scope = classifyTokenScope(t);
+    const scope = tokenRole(t).scope;
     const tok = scopeToMonarch(scope);
     const block = tokenPatternBlockDelimiters(t);
     if (block) {
@@ -450,9 +450,8 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
     // A token is a string if it carries the `string` lexer hint (the same signal
     // gen-vscode-config uses) OR its shape classifies as a string. The hint lets
     // a non-quote delimiter (e.g. `~…~`) be a string without hardcoding quotes.
-    const classified = classifyTokenScope(t);
-    if (!t.string && !classified.startsWith('string')) continue;
-    const scope = t.scope ?? (classified.startsWith('string') ? classified : 'string.quoted');
+    const scope = tokenRole(t).scope;
+    if (!t.string && !scope.startsWith('string')) continue;
     const tok = scopeToMonarch(scope);
     for (const delim of tokenPatternStringDelimiters(t)) {
       const suffix = delimStateSuffix(delim);
@@ -585,7 +584,7 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
   const numberRules: MonarchRule[] = [];
   for (const t of grammar.tokens) {
     const pattern = tokenPatternSource(t);
-    const scope = classifyTokenScope(t);
+    const scope = tokenRole(t).scope;
     if (!scope.startsWith('constant.numeric')) continue;
     numberRules.push([anchoredSource(pattern), toValue(scopeToMonarch(scope))]);
   }
@@ -600,7 +599,7 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
     const pattern = t.identifierPrefix && uniIdent
       ? `(?:${anchoredSource(tokenPatternSource(t))}|${escapeRegex(t.identifierPrefix)}${uniIdent.start})${uniIdent.continue}*`
       : tokenPatternSource(t);
-    const scope = classifyTokenScope(t);
+    const scope = tokenRole(t).scope;
     if (scope.startsWith('string') || scope.startsWith('constant.numeric')) continue;
     otherTokenRules.push([anchoredSource(pattern), toValue(scopeToMonarch(scope))]);
   }
@@ -1086,7 +1085,7 @@ function elementLayer(view: RegionView, grammar: Grammar, cx: ElementCtx): Eleme
   // ── tag tokens: each quoted form a pushed span (no escapes: the lexer's tag token has none) ──
   const tagTokenRules: MonarchRule[] = [];
   for (const t of view.tagTokens) {
-    const tok = elementToken(t.scope ?? classifyTokenScope(t));
+    const tok = elementToken(tokenRole(t).scope);
     for (const q of tokenPatternStringDelimiters(t)) {
       const st = S(`str_${delimStateSuffix(q)}`);
       states[st] = [[`[^${escapeForCharClass(q)}]+`, tok], [escapeRegex(q), { token: tok, next: '@pop' }]];
@@ -1184,7 +1183,7 @@ function elementLayer(view: RegionView, grammar: Grammar, cx: ElementCtx): Eleme
       const t = grammar.tokens.find(x => x.name === tt.token);
       if (!t) throw new Error(`element region: the text token \`${tt.token}\` is not a token`);
       const re = tokenPatternToRegex(t.pattern);
-      const { rule, start } = cx.skipTokenRule(t) ?? { rule: [re, scopeToMonarch(classifyTokenScope(t))] as MonarchRule, start: re };
+      const { rule, start } = cx.skipTokenRule(t) ?? { rule: [re, scopeToMonarch(tokenRole(t).scope)] as MonarchRule, start: re };
       textRules.push(rule);
       if (tt.after === undefined) marks.push(start);
       else {
@@ -1220,7 +1219,7 @@ function elementLayer(view: RegionView, grammar: Grammar, cx: ElementCtx): Eleme
       nameKey: decl.ignoreCase ? caseFoldLiteralSource(tag) : /^\w+$/.test(tag) ? tag : escapeRegex(tag),
       closeRe: `${escapeRegex(r.tagOpen + r.closeMarker)}${decl.ignoreCase ? caseFoldLiteralSource(tag) : escapeRegex(tag)}`,
       language: scope !== undefined ? monacoLanguageOfScope(scope) : null,
-      token: tok ? scopeToMonarch(tok.scope ?? classifyTokenScope(tok)) : '',
+      token: tok ? scopeToMonarch(tokenRole(tok).scope) : '',
     };
   }));
   const rawStart = (p: TokenPattern): MonarchRule[] => {

@@ -1,12 +1,11 @@
-// The highlighters' ROLE tables in one place: what a token or a TextMate scope is, in each
-// highlighter's vocabulary. TextMate's scope inference (`classifyToken`, the comment / quote scope
-// conventions), Monarch's token names (`scopeToMonarch`, `classifyTokenScope`) and tree-sitter's
-// highlight captures (`scopeToCapture`, `tokenCapture`). Moved here unchanged from
-// src/editor/highlight-facts.ts, src/editor/gen-monarch.ts and src/editor/gen-tree-sitter.ts; where the three disagree
-// (numbers: TextMate `constant.numeric.decimal`, Monarch float / integer; a regex token) the
-// disagreement is theirs, kept as it was, and now visible side by side.
-import type { Grammar, TokenDecl } from '../grammar/types.ts';
-import { tokenPatternBlockDelimiters, tokenPatternContainsLiteral, tokenPatternLiteralPrefix, tokenPatternStartsWithDecimal, tokenPatternStringDelimiters } from '../grammar/token-pattern.ts';
+// The highlighters' ROLES, defined once: what a token is (`tokenRole`), named in TextMate's scope
+// convention, and each engine's name for a role: TextMate uses the role as is, Monarch maps it with
+// `scopeToMonarch`, tree-sitter with `scopeToCapture` / `tokenCapture`. Every highlighter reads the
+// role from here; an engine difference lives only in its mapping function.
+import type { Grammar, RuleExpr, TokenDecl } from '../grammar/types.ts';
+import { isKeywordLiteral } from '../grammar/grammar-utils.ts';
+import { hasMarker } from '../grammar/grammar-analysis.ts';
+import { tokenPatternBlockDelimiters, tokenPatternLiteralPrefix, tokenPatternStartsWithDecimal, tokenPatternStringDelimiters } from '../grammar/token-pattern.ts';
 
 // ── TextMate ──
 
@@ -36,34 +35,41 @@ export function quoteScope(delim: string): string | null {
   return delim === '"' ? 'string.quoted.double' : delim === "'" ? 'string.quoted.single' : null;
 }
 
-export function classifyToken(token: TokenDecl, opts?: { explicitScope?: boolean }): { scope: string; isBlock?: boolean } {
+/**
+ * THE role of a declared token: one definition read by every highlighter (TextMate as is, Monarch
+ * through `scopeToMonarch`, tree-sitter through `tokenCapture`) and, planned, by the direct path.
+ * A role is named in TextMate's scope convention (without the language suffix); each engine maps
+ * it to its own vocabulary in its one mapping function. In order: the token's `@scope`; a skip
+ * token is a comment (block when its pattern has open / close delimiters, else a line comment
+ * named by its prefix); a `regex` token is `string.regexp`; a `[0-9]`/`\d`-leading token is
+ * `constant.numeric.decimal`; a quoted token is the string of its first quote (`"`, `'`, then
+ * the template backtick); a token with the `string` hint and no such quote is `string.quoted`;
+ * anything else is `variable.other` (the unclassified role).
+ * Numbers: the TextMate `.decimal`/`.hex`/`.octal`/`.binary` axis names the BASE, not int-vs-float:
+ * one base-10 token matching `1`, `1.5` and `1e3` alike is `constant.numeric.decimal` (named bases
+ * get theirs from `@scope`), and Monarch's name for it is plain `number`, not `number.float`.
+ * `explicitScope: false` asks what the pattern alone says (the `@scope` ignored).
+ */
+export function tokenRole(token: TokenDecl, opts?: { explicitScope?: boolean }): { scope: string; isBlock?: boolean } {
   const useExplicitScope = opts?.explicitScope ?? true;
   const commentLike = token.flags.includes('skip') || token.scope?.startsWith('comment.');
   const isBlock = commentLike && !!tokenPatternBlockDelimiters(token);
   if (useExplicitScope && token.scope) return { scope: token.scope, isBlock: isBlock || undefined };
   if (token.flags.includes('skip')) {
-    if (isBlock) {
-      return { scope: 'comment.block', isBlock: true };
-    }
-    const suffix = lineCommentScopeSuffix(tokenPatternLiteralPrefix(token));
-    return { scope: `comment.line${suffix}` };
+    if (isBlock) return { scope: 'comment.block', isBlock: true };
+    return { scope: `comment.line${lineCommentScopeSuffix(tokenPatternLiteralPrefix(token))}` };
   }
-
-  if (tokenPatternStartsWithDecimal(token)) {
-    // A `[0-9]`/`\d`-leading token is a base-10 (decimal) numeric. The TextMate
-    // `.decimal`/`.hex`/`.octal`/`.binary` axis names the BASE, not int-vs-float —
-    // an optional fraction/exponent does not change the base — so a single
-    // base-10 token (matching `1`, `1.5`, `1e3` alike) is `constant.numeric.decimal`.
-    // (Named bases get their scope from explicit token annotations.)
-    return { scope: 'constant.numeric.decimal' };
-  }
-
+  if (token.flags.includes('regex')) return { scope: 'string.regexp' };
+  if (tokenPatternStartsWithDecimal(token)) return { scope: 'constant.numeric.decimal' };
   const delimiters = tokenPatternStringDelimiters(token);
   for (const q of ['"', "'"]) if (delimiters.includes(q)) return { scope: quoteScope(q)! };
   if (delimiters.includes('`')) return { scope: 'string.quoted.other.template' };
-
-  return { scope: 'variable.other' };
+  if (token.string) return { scope: 'string.quoted' };
+  return { scope: UNCLASSIFIED_ROLE };
 }
+
+/** The role of a token no rule of `tokenRole` classifies (an identifier, a layout token). */
+export const UNCLASSIFIED_ROLE = 'variable.other';
 
 // ── Monarch ──
 
@@ -115,27 +121,6 @@ export function scopeToMonarch(scope: string): string {
   if (scope.startsWith('punctuation')) return 'delimiter';
   if (scope.startsWith('variable')) return 'variable';
   return 'identifier';
-}
-
-// ── Token classification (parallels gen-textmate.classifyToken) ──
-//
-// Resolve the highlight role of a *declared token* from its pattern + flags +
-// any `@scope` override. Same inference gen-textmate performs → consistent roles.
-export function classifyTokenScope(token: TokenDecl): string {
-  if (token.scope) return token.scope;
-  if (token.flags.includes('skip')) {
-    if (tokenPatternBlockDelimiters(token)) return 'comment.block';
-    return 'comment.line';
-  }
-  if (tokenPatternStartsWithDecimal(token)) {
-    if (tokenPatternContainsLiteral(token, '.')) return 'constant.numeric.float';
-    return 'constant.numeric.integer';
-  }
-  const delimiters = tokenPatternStringDelimiters(token);
-  if (delimiters.includes('"')) return 'string.quoted.double';
-  if (delimiters.includes("'")) return 'string.quoted.single';
-  if (delimiters.includes('`')) return 'string.quoted.other.template';
-  return 'variable.other';
 }
 
 // ── tree-sitter ──
@@ -208,21 +193,295 @@ export function scopeToCapture(scope: string): string | null {
 }
 
 /**
- * Infer the capture for a token (by its classification), independent of the
- * `scopes` section — for numbers/strings/comments that don't appear there.
- * Mirrors gen-textmate.ts's classifyToken families but emits captures.
+ * A token's tree-sitter capture: its role (`tokenRole`) in tree-sitter's vocabulary. An
+ * unclassified token gets none (tree-sitter captures identifiers by position, not by kind).
  */
-export function tokenCapture(token: Grammar['tokens'][number]): string | null {
-  if (token.scope) {
-    const cap = scopeToCapture(token.scope);
-    if (cap) return cap;
+export function tokenCapture(token: TokenDecl): string | null {
+  const { scope } = tokenRole(token);
+  if (scope === UNCLASSIFIED_ROLE && !token.scope) return null;
+  return scopeToCapture(scope);
+}
+
+// ── Position roles ──
+
+/**
+ * A role decided by an identifier leaf's PLACE in the tree, as plain data: a tree walker evaluates
+ * it directly, tree-sitter renders it as a query (gen-tree-sitter's highlights.scm). Every rule
+ * selects a leaf of the grammar's identifier token whose parent node is of rule `parent`, narrowed
+ * by: `grandparent` (the parent's parent is of that rule), `after` (an EARLIER sibling is that
+ * literal, or a node of that rule; not necessarily adjacent), `before` (a LATER sibling is a node
+ * of that rule). The list is in priority order: a later matching rule wins. `kind` names the shape
+ * fact that produced it.
+ */
+export interface PositionRule {
+  kind: 'declaration-name' | 'type-reference' | 'type-parameter' | 'member-key' | 'type-member-key' | 'property-access' | 'binding-key' | 'value-member';
+  parent: string;
+  grandparent?: string;
+  after?: { literal: string } | { rule: string };
+  before?: { rule: string };
+  role: string;
+}
+
+/** The grammar's position rules, derived from rule SHAPES (never a rule name); none without an
+ *  identifier token. */
+export function positionRules(grammar: Grammar): PositionRule[] {
+  const identTok = grammar.tokens.find(t => t.identifier);
+  if (!identTok) return [];
+  const identName = identTok.name;
+  const tokenNames = new Set(grammar.tokens.map(t => t.name));
+  const typeFlagged = new Set(grammar.rules.filter(r => r.flags.includes('type')).map(r => r.name));
+  const out: PositionRule[] = [];
+  // the name after a declaration keyword: a function or a type name
+  for (const d of declarationNames(grammar)) out.push({ kind: 'declaration-name', parent: d.rule, after: { literal: d.keyword }, role: d.role });
+  // an identifier inside a `type`-flagged rule's node is a type reference (primitive, user type
+  // or a qualified-name part: position decides type-ness, no vocabulary)
+  for (const n of typeFlagged) out.push({ kind: 'type-reference', parent: n, role: 'entity.name.type' });
+  // type parameters: identifiers inside `< … >` whose rule is not already a type rule
+  for (const n of angleTypeRules(grammar)) if (!typeFlagged.has(n)) out.push({ kind: 'type-parameter', parent: n, role: 'entity.name.type' });
+  // member-key (property-name) rules
+  const propRules = propertyNameRules(grammar, identName, tokenNames);
+  for (const n of propRules) out.push({ kind: 'member-key', parent: n, role: 'variable.other.property' });
+  // type-object member keys
+  for (const n of typeMemberRules(grammar)) out.push({ kind: 'type-member-key', parent: n, role: 'variable.other.property' });
+  // property-access tail `obj.prop`: an identifier after an expression inside the expression
+  // (the first Pratt rule), when the grammar has `.` access
+  const exprRule = grammar.rules.find(r => hasMarker(r.body))?.name;
+  if (exprRule && hasPropertyAccess(grammar, identName)) out.push({ kind: 'property-access', parent: exprRule, after: { rule: exprRule }, role: 'variable.other.property' });
+  // destructuring rename key `{ key: binding }`: the key, anchored on the element after it
+  for (const [n, el] of bindingKeyRules(grammar, identName)) out.push({ kind: 'binding-key', parent: n, before: { rule: el }, role: 'variable.other.property' });
+  // enum-like value members: override the member-key role (later, wins)
+  for (const [n, nameRule] of valueMemberRules(grammar, propRules)) out.push({ kind: 'value-member', parent: nameRule, grandparent: n, role: UNCLASSIFIED_ROLE });
+  return out;
+}
+
+/**
+ * Every `<definition-keyword> … <Ident>` adjacency: a keyword literal whose `scopes` entry makes
+ * the name after it a function (`storage.type.function*` → `entity.name.function`) or a type
+ * (`storage.type.X` → `entity.name.type`), then the identifier ref, possibly after non-keyword
+ * literals (`function *`) or a zero-width lookahead (mirrors detectDeclarations' nameIdx scan).
+ * `ident` is the ref node itself (tree-sitter wraps it in a `name` field).
+ */
+export function declarationNames(grammar: Grammar): { rule: string; keyword: string; role: string; ident: RuleExpr }[] {
+  const tokenNames = new Set(grammar.tokens.map(t => t.name));
+  const identName = grammar.tokens.find(t => t.identifier)?.name;
+  const out: { rule: string; keyword: string; role: string; ident: RuleExpr }[] = [];
+
+  function nameRole(keyword: string): string | null {
+    const scope = grammar.scopeOverrides.get(keyword)?.[0];
+    if (!scope) return null;
+    if (scope.startsWith('storage.type.function')) return 'entity.name.function';
+    if (scope.startsWith('storage.type.') && scope !== 'storage.type') return 'entity.name.type';
+    return null;
   }
-  if (token.flags.includes('skip')) {
-    return '@comment';
+  // Does an item carry the identifier token name (possibly the body of an
+  // optional like `opt(Ident)`, or like `opt(notReserved, Ident)`: a zero-width lookahead
+  // before the identifier, as between the keyword and the name)? Used to locate
+  // anonymous-decl name slots.
+  function isIdentRef(item: RuleExpr): RuleExpr | null {
+    if (item.type === 'ref' && item.name === identName && tokenNames.has(item.name)) return item;
+    if (item.type === 'quantifier' || item.type === 'group') return isIdentRef(item.body);
+    if (item.type === 'seq') {
+      const rest = item.items.filter(i => i.type !== 'not');
+      return rest.length === 1 ? isIdentRef(rest[0]) : null;
+    }
+    return null;
   }
-  if (token.flags.includes('regex')) return '@string.regexp';
-  if (tokenPatternStartsWithDecimal(token)) return '@number';
-  const delimiters = tokenPatternStringDelimiters(token);
-  if (token.string || delimiters.includes('"') || delimiters.includes("'") || delimiters.includes('`')) return '@string';
-  return null;
+  // Is this item a "skippable" decoration between the keyword and the name —
+  // a non-keyword literal (`*`) or an optional/group wrapping one (`opt('*')`)?
+  function isSkippableModifier(item: RuleExpr): boolean {
+    if (item.type === 'not') return true; // zero-width lookahead between keyword and name (e.g. type-alias)
+    if (item.type === 'literal') return !isKeywordLiteral(item.value);
+    if (item.type === 'quantifier' || item.type === 'group') {
+      const b = item.body;
+      return b.type === 'literal' && !isKeywordLiteral(b.value);
+    }
+    return false;
+  }
+
+  function walkSeq(items: RuleExpr[], ruleName: string) {
+    for (let i = 0; i < items.length - 1; i++) {
+      const a = items[i];
+      if (a.type !== 'literal' || !isKeywordLiteral(a.value)) continue;
+      const role = nameRole(a.value);
+      if (!role) continue;
+      // Find the next IDENT ref, skipping intervening modifiers like `*` / `opt('*')`
+      // (mirrors detectDeclarations' nameIdx scan). Stop at the first non-skippable.
+      for (let j = i + 1; j < items.length; j++) {
+        const b = items[j];
+        const ident = isIdentRef(b);
+        if (ident) {
+          out.push({ rule: ruleName, keyword: a.value, role, ident });
+          break;
+        }
+        if (isSkippableModifier(b)) continue; // e.g. '*' or opt('*')
+        break; // anything else → not a `keyword … name` declaration shape
+      }
+    }
+  }
+  function walk(node: RuleExpr, ruleName: string) {
+    if (node.type === 'seq') walkSeq(node.items, ruleName);
+    if (node.type === 'seq' || node.type === 'alt') node.items.forEach(i => walk(i, ruleName));
+    if (node.type === 'quantifier' || node.type === 'group') walk(node.body, ruleName);
+    if (node.type === 'sep') walk(node.element, ruleName);
+  }
+  for (const rule of grammar.rules) walk(rule.body, rule.name);
+  return out;
+}
+
+// ── Structural-role detectors (tree-sitter analogues of gen-textmate's per-position
+//    scope inference). Each derives a rule's role from its grammar SHAPE — never a
+//    hardcoded rule name — so highlights.scm can capture that node's identifiers. ──
+
+/** Top-level alternative branches of a rule body, each as a flat item list. */
+function ruleBranches(body: RuleExpr): RuleExpr[][] {
+  const seqItems = (e: RuleExpr): RuleExpr[] => (e.type === 'seq' ? e.items : [e]);
+  if (body.type === 'alt') return body.items.map(seqItems);
+  return [seqItems(body)];
+}
+
+/** Rules whose elements are separated/placed inside `< … >` — type params and args. */
+function angleTypeRules(grammar: Grammar): Set<string> {
+  const out = new Set<string>();
+  const walk = (e: RuleExpr): void => {
+    if (e.type === 'seq') {
+      for (let i = 0; i < e.items.length; i++) {
+        if (e.items[i].type === 'literal' && (e.items[i] as { value: string }).value === '<') {
+          for (let j = i + 1; j < e.items.length; j++) {
+            const s = e.items[j];
+            if (s.type === 'literal' && (s as { value: string }).value === '>') break;
+            if (s.type === 'sep' && s.element.type === 'ref') out.add(s.element.name);
+            else if (s.type === 'ref') out.add(s.name);
+          }
+        }
+      }
+      e.items.forEach(walk);
+    } else if (e.type === 'alt') e.items.forEach(walk);
+    else if (e.type === 'quantifier' || e.type === 'group') walk(e.body);
+    else if (e.type === 'sep') walk(e.element);
+  };
+  for (const r of grammar.rules) walk(r.body);
+  return out;
+}
+
+/** A single "name form": a token ref or a computed `[ Expr ]`. */
+function isNameForm(item: RuleExpr, tokenNames: Set<string>): boolean {
+  if (item.type === 'ref' && tokenNames.has(item.name)) return true;
+  // a computed name: whatever the brackets hold (`[ Expr ]`, `[ Expr , … ]`)
+  if (item.type === 'seq' && item.items.length >= 3) {
+    const a = item.items[0], c = item.items[item.items.length - 1];
+    return a.type === 'literal' && a.value === '[' && c.type === 'literal' && c.value === ']';
+  }
+  return false;
+}
+
+/** Rules that are a pure alternation of name forms — the PropertyName / member-key rule. */
+function propertyNameRules(grammar: Grammar, identName: string, tokenNames: Set<string>): Set<string> {
+  const out = new Set<string>();
+  for (const r of grammar.rules) {
+    if (r.body.type !== 'alt') continue; // a property-name rule is an ALTERNATION of name forms
+    const items = r.body.items;          // each alternative is one name form (a computed `[Expr]` is a seq → isNameForm handles it)
+    if (items.length < 2) continue;
+    const allName = items.every(it => isNameForm(it, tokenNames));
+    const hasIdent = items.some(it => it.type === 'ref' && it.name === identName);
+    if (allName && hasIdent) out.add(r.name);
+  }
+  return out;
+}
+
+/** Rule(s) that are the member-list element inside a `{ … }` within a `type`-flagged
+ *  rule → type-object member keys. Members may be placed by `sep`, a `*`/`+` repetition,
+ *  or a bare ref, so collect the list element(s) directly between the braces. */
+function typeMemberRules(grammar: Grammar): Set<string> {
+  const ruleNames = new Set(grammar.rules.map(r => r.name));
+  const typeFlagged = new Set(grammar.rules.filter(r => r.flags.includes('type')).map(r => r.name));
+  const out = new Set<string>();
+  // a member-list element: a rule ref directly inside `{ … }`, or one repeated via sep/quantifier.
+  const addMember = (e: RuleExpr): void => {
+    if (e.type === 'ref') out.add(e.name);
+    else if (e.type === 'sep') addMember(e.element);
+    else if (e.type === 'quantifier' || e.type === 'group') addMember(e.body);
+    else if (e.type === 'seq') e.items.forEach(addMember);
+  };
+  const walk = (e: RuleExpr): void => {
+    if (e.type === 'seq') {
+      for (let i = 0; i < e.items.length; i++) {
+        if (e.items[i].type === 'literal' && (e.items[i] as { value: string }).value === '{') {
+          for (let j = i + 1; j < e.items.length; j++) {
+            const it = e.items[j];
+            if (it.type === 'literal' && (it as { value: string }).value === '}') break;
+            addMember(it);
+          }
+        }
+      }
+      e.items.forEach(walk);
+    } else if (e.type === 'alt') e.items.forEach(walk);
+    else if (e.type === 'quantifier' || e.type === 'group') walk(e.body);
+    else if (e.type === 'sep') walk(e.element);
+  };
+  for (const r of grammar.rules) if (typeFlagged.has(r.name)) walk(r.body);
+  // keep only RULE members that aren't themselves type rules (a type ref isn't a member key).
+  return new Set([...out].filter(n => ruleNames.has(n) && !typeFlagged.has(n)));
+}
+
+/** Rules whose EVERY branch is `[ nameRule, opt(…) ]` → exclusively value members
+ *  (an enum body), as opposed to a class body that merely has such a branch among
+ *  methods/accessors. Maps rule → its nameRule. */
+function valueMemberRules(grammar: Grammar, propNameRules: Set<string>): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const r of grammar.rules) {
+    const branches = ruleBranches(r.body);
+    if (branches.length === 0) continue;
+    let nameRule: string | null = null;
+    const allValue = branches.every(b => {
+      if (b.length >= 1 && b[0].type === 'ref' && propNameRules.has(b[0].name)
+          && b.slice(1).every(x => x.type === 'quantifier' || x.type === 'group')) {
+        nameRule = b[0].name;
+        return true;
+      }
+      return false;
+    });
+    if (allValue && nameRule) out.set(r.name, nameRule);
+  }
+  return out;
+}
+
+/** Does the grammar have a `.`/`?.` property access (literal followed by the identifier token)? */
+function hasPropertyAccess(grammar: Grammar, identName: string): boolean {
+  let found = false;
+  const walk = (e: RuleExpr): void => {
+    if (e.type === 'seq') {
+      for (let i = 0; i < e.items.length - 1; i++) {
+        const a = e.items[i], b = e.items[i + 1];
+        if (a.type === 'literal' && (a.value === '.' || a.value === '?.') && b.type === 'ref' && b.name === identName) found = true;
+      }
+      e.items.forEach(walk);
+    } else if (e.type === 'alt') e.items.forEach(walk);
+    else if (e.type === 'quantifier' || e.type === 'group') walk(e.body);
+    else if (e.type === 'sep') walk(e.element);
+  };
+  for (const r of grammar.rules) walk(r.body);
+  return found;
+}
+
+/** Rules with a `[ identifier, ':', ruleRef ]` branch — a `key: binding` property whose
+ *  KEY is a property name. The trailing rule ref distinguishes it from a shorthand
+ *  binding (`{ a }`, where the identifier IS the binding), so the capture is anchored
+ *  on that element. Returns rule → the element-rule that must follow the key. */
+function bindingKeyRules(grammar: Grammar, identName: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const r of grammar.rules) {
+    for (const b of ruleBranches(r.body)) {
+      for (let i = 0; i + 2 < b.length; i++) {
+        if (b[i].type === 'ref' && (b[i] as { name: string }).name === identName
+            && b[i + 1].type === 'literal' && (b[i + 1] as { value: string }).value === ':'
+            && b[i + 2].type === 'ref') {
+          const element = (b[i + 2] as { name: string }).name;
+          // skip a self-referential value (`Stmt: Ident ':' Stmt` is a labeled statement,
+          // a jump target — not a destructuring key whose value is a sub-element rule).
+          if (element !== r.name) out.set(r.name, element);
+        }
+      }
+    }
+  }
+  return out;
 }

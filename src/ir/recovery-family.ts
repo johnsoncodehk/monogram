@@ -257,41 +257,45 @@ const riIn = method('riIn', [['l', 'int'], ['x', 'int']], ['bool'], [
   while_(lt(v('i'), T(v('l'))), [if_(eq(T(add(add(v('l'), n(1)), v('i'))), v('x')), [ret(tru)]), inc('i')]),
   ret(fls),
 ]);
-// Whether Guard g admits the token at the position (-1: no guard). A guard that tests anything
-// refuses at the end of input, as the native candidate frame does. Recovering, its tests of the
-// token after (second, pairs: FIRST facts, which only skip a candidate that cannot match) are
-// waived where a repair can fire at that token (riNear): `if =>a)` tries the if statement, whose
-// '(' is missing there.
-const riGuardIn = method('riGuardIn', [['g', 'int']], ['bool'], [
-  if_(lt(v('g'), n(0)), [ret(tru)]),
-  if_(lt(call('enPeekKid'), n(0)), [ret(fls)]),
-  if_(and(ge(at(v('g'), 0), n(0)), not(call('enAhead', at(v('g'), 0), tru))), [ret(fls)]),
-  let_('w', call('riNear', add(call('enPos'), n(1))), 'bool'),
-  if_(and(ge(at(v('g'), 1), n(0)), not(v('w')), not(call('enSecondIn', at(v('g'), 1)))), [ret(fls)]),
+// Where Guard g refuses (-1: no guard): 0 it admits the token at the position, 1 it refuses the
+// token at the position, 2 the token after (a test of the second token, the first passing: the
+// body's attempt would have matched the first token and failed at the second, so the failure is
+// there). A guard that tests anything refuses at the end of input, as the native candidate frame
+// does. Recovering, its tests of the token after (second, pairs: FIRST facts, which only skip a
+// candidate that cannot match) are waived where a repair can fire at that token (riNear): `if =>a)`
+// tries the if statement, whose '(' is missing there. The first token's tests come first, so a
+// guard refusing both refuses the token at the position.
+const riGuardIn = method('riGuardIn', [['g', 'int']], ['int'], [
+  if_(lt(v('g'), n(0)), [ret(n(0))]),
+  if_(lt(call('enPeekKid'), n(0)), [ret(n(1))]),
+  if_(and(ge(at(v('g'), 0), n(0)), not(call('enAhead', at(v('g'), 0), tru))), [ret(n(1))]),
   let_('nl', at(v('g'), 2)),
   let_('i', n(0)),
   while_(lt(v('i'), v('nl')), [
     let_('x', add(add(v('g'), n(3)), add(add(v('i'), v('i')), v('i')))),
     let_('hit', or(call('enAhead', at(v('x'), 0), tru), and(isT(v('x'), 2), call('enCtxWord'))), 'bool'),
-    if_(ne(v('hit'), isT(v('x'), 1)), [ret(fls)]),
+    if_(ne(v('hit'), isT(v('x'), 1)), [ret(n(1))]),
     inc('i'),
   ]),
   let_('pb', add(add(v('g'), n(3)), add(add(v('nl'), v('nl')), v('nl')))),
   let_('np', T(v('pb'))),
+  let_('fs', R(add(add(v('pb'), n(1)), add(v('np'), v('np'))))),
+  if_(and(ge(v('fs'), n(0)), not(call('riSig', v('fs')))), [ret(n(1))]),
+  let_('w', call('riNear', add(call('enPos'), n(1))), 'bool'),
+  if_(and(ge(at(v('g'), 1), n(0)), not(v('w')), not(call('enSecondIn', at(v('g'), 1)))), [ret(n(2))]),
   set('i', n(0)),
   while_(lt(v('i'), v('np')), [
     let_('x', add(add(v('pb'), n(1)), add(v('i'), v('i')))),
-    if_(and(not(v('w')), call('enAhead', at(v('x'), 0), tru), not(call('enSecondIn', at(v('x'), 1)))), [ret(fls)]),
+    if_(and(not(v('w')), call('enAhead', at(v('x'), 0), tru), not(call('enSecondIn', at(v('x'), 1)))), [ret(n(2))]),
     inc('i'),
   ]),
-  let_('fs', R(add(add(v('pb'), n(1)), add(v('np'), v('np'))))),
-  if_(and(ge(v('fs'), n(0)), not(call('riSig', v('fs')))), [ret(fls)]),
-  ret(tru),
+  ret(n(0)),
 ]);
-// Guard g refuses: a failure at the position (see guarded).
+// Guard g refuses: a failure where it refused (see guarded).
 const riGuard = method('riGuard', [['g', 'int']], ['bool'], [
-  if_(call('riGuardIn', v('g')), [ret(tru)]),
-  run('riFail', call('enPos')),
+  let_('r', call('riGuardIn', v('g'))),
+  if_(eq(v('r'), n(0)), [ret(tru)]),
+  run('riFail', sub(add(call('enPos'), v('r')), n(1))),
   ret(fls),
 ]);
 // A rule (by id), interpreted with d levels left, or native at d = 0.
@@ -343,6 +347,12 @@ const riCand = method('riCand', [['r', 'int'], ['sb', 'int'], ['save', 'int'], [
   run('enBack', v('save')),
 ]);
 riCand.params.push({ name: 'best', ty: 'rec_BestCand', ref: true });
+// Steps run as a probe (an optional, a repetition's element, an ordered branch, an element after a
+// separator): no repair fires in them before they consumed a token (RM_PROBE: where the innermost
+// began). `pr` names the local that keeps the outer probe.
+const probe = (pr: string, body: Stmt[]): Stmt[] => [
+  let_(pr, call('enRm', n(RM_PROBE))), run('enRmSet', n(RM_PROBE), call('enPos')), ...body, run('enRmSet', n(RM_PROBE), v(pr)),
+];
 // An rd rule (record rec). The single and the predictive forms take their one admitted
 // alternative's match (an empty one too); a longest-match list keeps a candidate only when it
 // ends past the best so far (an earlier-declared one wins a tie).
@@ -366,7 +376,19 @@ const riRdIn = method('riRdIn', [['r', 'int'], ['rec', 'int'], ['d', 'int']], ['
     ]),
     inc('i'),
   ]),
-  if_(eq(fld(v('best'), 'won'), n(0)), [run('riFail', v('save'))]),
+  // Recovering, a rule no candidate matched where a repair fires (riRep) may follow an extra token:
+  // the token becomes an `$error` node and the rule is tried after it, as a probe (no repair at its
+  // first token), as a missing literal's is (riMiss) and a missing operand's (the NUD repairs).
+  if_(eq(fld(v('best'), 'won'), n(0)), [
+    if_(and(call('riRep', v('save')), ge(call('enPeekKid'), n(0))), [
+      let_('k', call('enMark')),
+      run('riErrTok', v('save')),
+      ...probe('pr', [let_('ok', call('riRdIn', v('r'), v('rec'), v('d')), 'bool')]),
+      if_(v('ok'), [run('enUnmark', v('k')), ret(tru)]),
+      undo('k'),
+    ]),
+    run('riFail', v('save')),
+  ]),
   ...wonPos,
   ret(gt(fld(v('best'), 'won'), n(0))),
 ]);
@@ -376,12 +398,6 @@ const riList = method('riList', [['l', 'int'], ['d', 'int']], ['bool'], [
   while_(lt(v('i'), v('nn')), [if_(not(call('riStep', R(add(add(v('l'), n(1)), v('i'))), v('d'))), [ret(fls)]), inc('i')]),
   ret(tru),
 ]);
-// Steps run as a probe (an optional, a repetition's element, an ordered branch, an element after a
-// separator): no repair fires in them before they consumed a token (RM_PROBE: where the innermost
-// began). `pr` names the local that keeps the outer probe.
-const probe = (pr: string, body: Stmt[]): Stmt[] => [
-  let_(pr, call('enRm', n(RM_PROBE))), run('enRmSet', n(RM_PROBE), call('enPos')), ...body, run('enRmSet', n(RM_PROBE), v(pr)),
-];
 // An attempt undone when it fails (a repetition body, an optional, an ordered branch, an element
 // after a separator): step x (lst: step list x) with d levels, run as a probe when pb.
 const riTry = method('riTry', [['x', 'int'], ['d', 'int'], ['lst', 'bool'], ['pb', 'bool']], ['bool'], [
