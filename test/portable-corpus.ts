@@ -127,8 +127,8 @@ for (const p of await prepareAll()) {
     // (the spans the trivia walk gives, inside the gap) and whitespace, nothing else; every target
     // gives the same spans. A span list is a function of the text and its tokens, so a Doc whose
     // tokens equal a fresh lex (the edits gates) has these spans too.
-    {
-      const per = runners.map((r) => ({ label: r.label, rows: r.trivia(inputs.map((i) => i.src)) }));
+    if (runners[0]!.trivia) {
+      const per = runners.map((r) => ({ label: r.label, rows: r.trivia!(inputs.map((i) => i.src)) }));
       const bad: string[] = [];
       let spans = 0;
       inputs.forEach((input, i) => {

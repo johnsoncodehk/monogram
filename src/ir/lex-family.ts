@@ -1121,14 +1121,21 @@ const WS_UNITS = new Set([9, 10, 11, 12, 13, 32]);
 export function emitLexTrivia(ir: ParserIR, lowering: Lowering): string {
   const { sets, fns } = lexScanFamily(ir);
   const skips = scannedTokens(ir).filter((t) => t.skip);
+  if (!skips.length) throw new Error('lex-family: trivia: the grammar declares no skip token (nothing lies between its tokens but whitespace)');
   const p = 'tv_p', out = 'tv_out', moved = 'tv_moved';
   const tries: Stmt[] = skips.map((t, i) => {
     const fb = lexTokFirstBytes(t);
-    if (!fb || fb.nonAscii || fb.bytes.some((u) => WS_UNITS.has(u))) throw new Error(`lex-family: trivia: skip token '${t.name}' may begin with a unit that is not ASCII or is whitespace (the gap walk would start it inside whitespace)`);
+    // A token that may begin beyond ASCII is tried at every non-ASCII unit: only one that begins
+    // with a literal (a line or block comment), not whitespace, whose first unit in any encoding is
+    // where its character begins, so it never matches inside a character or inside whitespace.
+    const lead = t.kind === 'line' ? t.prefix : t.kind === 'block' ? t.open : null;
+    const wide = !!fb?.nonAscii;
+    if (!fb || fb.bytes.some((u) => WS_UNITS.has(u)) || (wide && (lead === null || /^\s/u.test(lead))))
+      throw new Error(`lex-family: trivia: skip token '${t.name}' may begin with whitespace, or beyond ASCII without a literal (the gap walk could start it inside whitespace or a character)`);
     const f = fns.find((g) => g.name === scannerName(t.name));
     if (!f) throw new Error(`lex-family: no scanner for ${t.name}`);
     const m = `tv_m${i}`;
-    return if_(and(eq(moved, I(0)), any(fb.bytes.map((u) => eq(code(p), I(u))))), [
+    return if_(and(eq(moved, I(0)), any([...fb.bytes.map((u) => eq(code(p), I(u))), ...(wide ? [ge(code(p), I(128))] : [])])), [
       ...inlineFn(f, ['s', p], m, UNSET),
       if_(gt(m, p), [{ k: 'push', list: out, e: x(p) }, { k: 'push', list: out, e: x(m) }, { k: 'push', list: out, e: I(i) }, set(p, m), set(moved, I(1))]),
     ]);

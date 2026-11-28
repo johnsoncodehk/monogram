@@ -315,7 +315,7 @@ export type Runner = {
   /** parseTotal over a whole corpus (the emit option `recovery`): its verdict and diagnostics, offsets in the target's units. */
   total: (srcs: string[]) => Total[];
   /** The trivia (comments) of each text, every gap between its tokens walked (EmitOptions.trivia). */
-  trivia: (srcs: string[]) => (TriviaRow[] | null)[];
+  trivia?: (srcs: string[]) => (TriviaRow[] | null)[];
   /** The strict interpreter (recovery-family.ts) over a whole corpus, `depth` rule levels interpreted. */
   interp: (srcs: string[], depth: number) => Interp[];
   /** (TS target) the target's tokens of src (kind '' for punctuation; lid 0: no literal), or null on a lexer error. */
@@ -373,10 +373,10 @@ export function tsTotal(lib: TsLib, src: string): Total {
   const row = (e: TsTotal['errors'][number]): DiagRow => [e.offset, e.end, e.message, e.related?.offset ?? -1, e.related?.end ?? -1, e.related?.message ?? ''];
   return { ok: t.root !== null && t.errors.length === 0, root: t.root !== null, cst: t.root === null ? undefined : canon(t.root), errors: t.errors.map(row), steps: w.steps, attempts: w.attempts, maxAttempts: w.maxAttempts, strict: t.strict ? row(t.strict) : null };
 }
-// Every parser of this gate is emitted with total parsing (the emit option `recovery`) and the
-// trivia walk (`trivia`), whose regions are appended to the default module and change none of it:
+// Every parser of this gate is emitted with total parsing (the emit option `recovery`) and, where
+// the grammar has comments, the trivia walk (`trivia`), whose regions are appended to the default module and change none of it:
 // each module begins with the default emission, byte for byte.
-export const RECOVERY = { recovery: true, trivia: true };
+export const RECOVERY = { recovery: true };
 // The trivia of a text, every gap between its tokens walked (EmitOptions.trivia): [kind index, start,
 // end] per span, offsets in UTF-16 units whatever the target's; null on a lexer error.
 export type TriviaRow = [number, number, number];
@@ -575,7 +575,9 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
     const gfile = relative(ROOT_DIR, fileURLToPath(new URL(c.path, import.meta.url)));
     const emit = (t: Target, opts: EmitOptions = {}) => cachedEmit(gfile, t.name, opts, () => emitParser(grammar, t, opts), c.parts ?? null);
     // A grammar that declares target contexts has no total parsing yet (recoveryTables refuses it).
-    const rec = grammar.assignTargets ? { trivia: true } : RECOVERY;
+    // ... and the trivia walk where the grammar declares a skip token (emitParser refuses it elsewhere).
+    const trivia = grammar.tokens.some((t) => t.flags.includes('skip'));
+    const rec = { ...(grammar.assignTargets ? {} : RECOVERY), trivia };
     const tsLibSrc = emit(tsTarget, rec);
     const emitted: Prepared['emitted'] = [{ label: 'typescript', def: () => emit(tsTarget), rec: tsLibSrc }];
     const tsFile = `${dir}/p.ts`;
@@ -586,7 +588,7 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
       label: 'typescript', run: (src) => tsRun(tsLib, src), demandRestarts: () => (tsLib as { demandRestarts?: () => { restarts: number; overBound: number } }).demandRestarts?.(), batch: (srcs) => srcs.map((src) => tsRun(tsLib, src)), tokens: (srcs) => srcs.map((src) => tsTokens(tsLib, src)),
       doc: (srcs) => srcs.map((src) => tsDoc(tsLib, src, false) as Outcome), docBuilder: (srcs) => srcs.map((src) => tsDoc(tsLib, src, true).ok), lidOf: (texts) => texts.map((t) => tsLib.__lid_of(t)),
       edit: (json, fast) => tsEditSession(tsLib, json, fast), editBatch: (jsons, fast) => jsons.map((json) => tsEditSession(tsLib, json, fast)),
-      spans: { cmd: 'node', args: [tsFile, 'tok-spans'], run: (src) => tsLib.__tok_spans(src) }, utf8Edits: false, total: (srcs) => srcs.map((src) => tsTotal(tsLib, src)), trivia: (srcs) => srcs.map((src) => tsTrivia(tsLib, src)),
+      spans: { cmd: 'node', args: [tsFile, 'tok-spans'], run: (src) => tsLib.__tok_spans(src) }, utf8Edits: false, total: (srcs) => srcs.map((src) => tsTotal(tsLib, src)), ...(trivia ? { trivia: (srcs: string[]) => srcs.map((src) => tsTrivia(tsLib, src)) } : {}),
     interp: (srcs, depth) => srcs.map((src) => tsInterp(tsLib, src, depth)),
     lexToks: (src) => { try { return tsLib.tokenize(src).map((t) => ({ off: t.off, end: t.end, kind: t.kind, text: t.text, lid: t.lid })); } catch { return null; } },
     }];
@@ -632,12 +634,12 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
         label: 'go', run: (src) => runProc(bin, [], src), batch: (srcs) => runBatch(bin, srcs), tokens: (srcs) => tokBatch(bin, srcs),
         doc: (srcs) => docOutcomes(docBatch(bin, 'batch-doc', srcs)), docBuilder: (srcs) => verdicts(docBatch(bin, 'batch-doc-builder', srcs)), lidOf: (texts) => lidBatch(bin, texts),
         edit: (json, fast) => runEditSession(bin, [fast ? 'edit-session-fast' : 'edit-session'], json), editBatch: (jsons, fast) => editSessionBatch(bin, jsons, fast),
-        spans: { cmd: bin, args: ['tok-spans'] }, utf8Edits: true, total: (srcs) => totalBatch(bin, srcs), trivia: (srcs) => triviaBatch(bin, srcs), interp: (srcs, depth) => interpBatch(bin, srcs, depth),
+        spans: { cmd: bin, args: ['tok-spans'] }, utf8Edits: true, total: (srcs) => totalBatch(bin, srcs), ...(p.runners[0]!.trivia ? { trivia: (srcs: string[]) => triviaBatch(bin, srcs) } : {}), interp: (srcs, depth) => interpBatch(bin, srcs, depth),
       } : {
         label: 'rust', run: (src) => runProc(bin, [], src), batch: (srcs) => runBatch(bin, srcs), tokens: (srcs) => tokBatch(bin, srcs),
         doc: (srcs) => docOutcomes(docBatch(bin, 'batch-doc', srcs)), lidOf: (texts) => lidBatch(bin, texts),
         edit: (json, fast) => runEditSession(bin, [fast ? 'edit-session-fast' : 'edit-session'], json), editBatch: (jsons, fast) => editSessionBatch(bin, jsons, fast),
-        spans: { cmd: bin, args: ['tok-spans'] }, utf8Edits: true, total: (srcs) => totalBatch(bin, srcs), trivia: (srcs) => triviaBatch(bin, srcs), interp: (srcs, depth) => interpBatch(bin, srcs, depth),
+        spans: { cmd: bin, args: ['tok-spans'] }, utf8Edits: true, total: (srcs) => totalBatch(bin, srcs), ...(p.runners[0]!.trivia ? { trivia: (srcs: string[]) => triviaBatch(bin, srcs) } : {}), interp: (srcs, depth) => interpBatch(bin, srcs, depth),
       });
     }
   }
