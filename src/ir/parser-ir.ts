@@ -1497,7 +1497,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       else if (s.t === 'alt') {
         s.firsts = s.branches.map((b) => seqFirst(b));
         s.predictive = allDisjoint(s.firsts);
-        s.branches.forEach(annotateSteps);
+        s.branches.forEach((x) => annotateSteps(x));
         s.clean = s.branches.map(restFailsClean);
       }
     }
@@ -1507,11 +1507,11 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       r.altFirst = r.alts.map((alt) => seqFirst(alt));
       r.predictive = allDisjoint(r.altFirst);
       if (!r.predictive && r.alts.length > 1) r.altDispatch = dispatchOf(r.altGuard.map((g) => g?.first ?? null));
-      r.alts.forEach(annotateSteps);
+      r.alts.forEach((x) => annotateSteps(x));
       r.clean = r.alts.every(listFailsClean);
     } else {
       r.nudSeqPredictive = allDisjoint(r.nudSeqs.map((seq) => seqFirst(seq)));
-      r.nudSeqs.forEach(annotateSteps);
+      r.nudSeqs.forEach((x) => annotateSteps(x));
       r.nudCapped.forEach((c) => annotateSteps(c.steps));
       r.nudBrackets.forEach((b) => annotateSteps(b.steps));
       r.leds.forEach((b) => annotateSteps(b.steps));
@@ -1519,7 +1519,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       r.ledWhen = r.leds.map((b) => (b.first !== null ? ledGate.get(b.first) ?? null : null));
     }
   }
-  lookaheads.forEach(annotateSteps);
+  lookaheads.forEach((x) => annotateSteps(x));
   // ── Committed choices (Commit): the candidates each token can admit, per dispatch key ──
   {
     // The kinds a parser can buffer: a skipped token (trivia) never reaches it.
