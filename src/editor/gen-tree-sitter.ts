@@ -1,5 +1,5 @@
 import type { Grammar, RuleExpr, RuleDecl, TokenPattern } from '../grammar/types.ts';
-import { collectLiterals, isKeywordLiteral, ZERO_WIDTH_MARKERS, isZeroWidthMarker } from '../grammar/grammar-utils.ts';
+import { collectLiterals, contextFreeView, isKeywordLiteral, ZERO_WIDTH_MARKERS, isZeroWidthMarker } from '../grammar/grammar-utils.ts';
 import { buildLr, END, type LeafGraph, type LrAnalysis } from './lr-automaton.ts';
 import { info as tokenPatternInfo, continuesAt, type CSet } from '../grammar/lex-match-plan.ts';
 import { analyzeGrammar, findEntryRule } from '../grammar/grammar-analysis.ts';
@@ -3214,7 +3214,10 @@ bool tree_sitter_${grammarName}_external_scanner_scan(void *payload, TSLexer *le
   return { grammarJs, highlightsScm, scannerC, externalTokens: ['raw_text'], assertions: [] };
 }
 
-export function generateTreeSitter(grammar: Grammar, langName?: string): TreeSitterOutput {
+export function generateTreeSitter(input: Grammar, langName?: string): TreeSitterOutput {
+  // tree-sitter has no contexts: it reads the context-free view (every `ctx` group its body, no
+  // guard word that only a context refuses): it over-accepts where the parsers' contexts refuse.
+  const grammar = contextFreeView(input);
   const name = (langName ?? grammar.name);
   const grammarName = toSnake(name);
   // Markup languages (HTML/Vue) get the purpose-built markup grammar, not the token-stream one.

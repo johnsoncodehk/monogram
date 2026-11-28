@@ -65,6 +65,33 @@ export function notCtxWords(body: RuleExpr, params: CtxParams | undefined): Arra
   const items = body.type === 'alt' ? body.items : [body];
   return items.flatMap((it) => (it.type === 'group' && it.when !== undefined && it.body.type === 'literal' ? [{ text: it.body.value, ...whenTest(it.when, params) }] : []));
 }
+/** The grammar as a context-free consumer reads it (tree-sitter): every `ctx` group is its body (a
+ *  sequence one spliced into the sequence around it), and every `not` body loses its `when` items
+ *  (notStaticBody); a `when` group elsewhere stays, a transparent group (its items exist). Rules
+ *  keep their names and order. */
+const cfViews = new WeakMap<object, unknown>();
+export function contextFreeView<G extends Pick<Grammar, 'rules'>>(g: G): G {
+  const hit = cfViews.get(g) as G | undefined;
+  if (hit !== undefined) return hit;
+  const plainCtx = (e: RuleExpr): boolean =>
+    e.type === 'group' && e.ctx !== undefined && e.when === undefined && e.capBelow === undefined && e.atLevel === undefined && e.treeSitterRelaxed === undefined;
+  const map = (e: RuleExpr): RuleExpr => {
+    if (!e || typeof e !== 'object') return e;
+    if (plainCtx(e)) { const b = map((e as Extract<RuleExpr, { type: 'group' }>).body); return e.field !== undefined || e.arm !== undefined ? { ...b, ...(e.field !== undefined ? { field: e.field } : {}), ...(e.arm !== undefined ? { arm: e.arm } : {}) } : b; }
+    switch (e.type) {
+      case 'not': return { ...e, body: map(notStaticBody(e.body)) };
+      case 'seq': return { ...e, items: e.items.flatMap((x) => { const m = map(x); return plainCtx(x) && m.type === 'seq' && m.field === undefined && m.arm === undefined ? m.items : [m]; }) };
+      case 'alt': return { ...e, items: e.items.map(map) };
+      case 'group': return { ...e, body: map(e.body), ...(e.treeSitterRelaxed !== undefined ? { treeSitterRelaxed: map(e.treeSitterRelaxed) } : {}) };
+      case 'quantifier': return { ...e, body: map(e.body) };
+      case 'sep': return { ...e, element: map(e.element) };
+      default: return e;
+    }
+  };
+  const view = { ...g, rules: g.rules.map((r) => ({ ...r, body: map(r.body) })) };
+  cfViews.set(g, view);
+  return view;
+}
 /** A `not` body without its `when` items (the context-free reading of a guard: notCtxWords). */
 export function notStaticBody(body: RuleExpr): RuleExpr {
   if (body.type !== 'alt') return body;

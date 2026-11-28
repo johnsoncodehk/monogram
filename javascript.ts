@@ -28,7 +28,7 @@ import {
   token, rule, defineGrammar,
   left, right, none, noUnaryLhs, lhsAssignTarget, prefixAssignTarget, postfixAssignTarget,
   op, prefix, postfix, sameLine,
-  sep, opt, many, many1, alt, not, capExpr, treeSitterRelax, arm, field,
+  sep, opt, many, many1, alt, not, capExpr, atLevel, treeSitterRelax, arm, field,
   ctx, when,
   altPattern, optPattern, seq, oneOf, noneOf, range, anyChar, star, plus, repeat, notFollowedBy, start,
   type Element, type Alternative,
@@ -346,27 +346,31 @@ const forDeclaration = (ForBinding: Element, tails: Alternative[], usingTails: A
 // - `for ( [lookahead ≠ let [] Expression[~In]opt ; Expression opt ; Expression opt )` and the
 //   declared C-style head: a first expression or initializer reads no `in` operator, so `for (a =
 //   b in c;;)` has no parse (each comma operand is its own [~In] Pratt call);
-// - `for ( [lookahead ≠ let [] LeftHandSideExpression in Expression )`: the left side reads no `in`
-//   either, so the `in` is the head's (`for (key in obj)`); the object is a full Expression;
+// - `for ( [lookahead ≠ let [] LeftHandSideExpression in Expression )`: the left side (`left`) is a
+//   LeftHandSideExpression, so the `in` is the head's (`for (key in obj)`) and `for (a + b in c)`,
+//   `for (a ? b : c in d)` have no parse; the object is a full Expression;
 // - `for ( [lookahead ∉ { let, async of }] LeftHandSideExpression of AssignmentExpression )`: no
 //   comma after `of`; `for (async of => {};;)` is a C-style head;
 // - a declaration before `in` / `of` has one binding.
-export const forHeadArms = (Expr: Element, ForBinding: Element) => {
+// `left`: the left side of a for-in / for-of head: JavaScript's reads a LeftHandSideExpression
+// (`atLevel` at the postfix operators' level: no binary or conditional operator, assignment or arrow
+// continues it); TypeScript's, as tsc's parser, an expression with no `in` operator (noInCtx).
+export const forHeadArms = (Expr: Element, ForBinding: Element, left: Element) => {
   const cTail = [';', opt(field('condition', Expr), many(field('conditionComma', ','), field('conditionRest', Expr))), ';', opt(field('increment', Expr), many(field('incrementComma', ','), field('incrementRest', Expr)))];   // `; cond ; update`
   const cStyle = arm('classic', many(field('bindingComma', ','), field('bindingRest', ForBinding)), ...cTail);
   const forIn = arm('in_', 'in', field('right', Expr), many(field('rightComma', ','), field('rightRest', Expr))), forOf = arm('of', 'of', field('right', Expr));
   return [
     arm('declaration', forDeclaration(ForBinding, [cStyle, forIn, forOf], [cStyle, forOf])),
     arm('classic', not(['let', '[']), opt(noInCtx(field('initializer', Expr)), many(field('initializerComma', ','), noInCtx(field('initializerRest', Expr)))), ...cTail),
-    arm('in_', not(['let', '[']), noInCtx(field('left', Expr)), 'in', field('right', Expr), many(field('rightComma', ','), field('rightRest', Expr))),
-    arm('of', not(alt('let', ['async', 'of'])), noInCtx(field('left', Expr)), 'of', field('right', Expr)),
+    arm('in_', not(['let', '[']), left, 'in', field('right', Expr), many(field('rightComma', ','), field('rightRest', Expr))),
+    arm('of', not(alt('let', ['async', 'of'])), left, 'of', field('right', Expr)),
   ];
 };
 // The head inside `for await ( … )`: only the `of` forms, and its left side's lookahead is
 // `[lookahead ≠ let]` alone, so `for await (async of x)` is a loop over `x`.
-export const forAwaitHeadArms = (Expr: Element, ForBinding: Element) => [
+export const forAwaitHeadArms = (Expr: Element, ForBinding: Element, left: Element) => [
   arm('declaration', forDeclaration(ForBinding, [arm('of', 'of', field('right', Expr))], [arm('of', 'of', field('right', Expr))])),
-  arm('of', not('let'), noInCtx(field('left', Expr)), 'of', field('right', Expr)),
+  arm('of', not('let'), left, 'of', field('right', Expr)),
 ];
 export const forStatement = ($: Element, ForHead: Element, ForAwaitHead: Element) =>
   ['for', alt(['(', field('head', ForHead), ')'], [field('awaitKeyword', 'await'), '(', field('head', ForAwaitHead), ')']), field('body', $)];
@@ -611,8 +615,8 @@ const Expr = rule($ => [
   // (tsc + V8 + babel all reject). `not('?.')` guards the no-call exit; `new a()?.b` chains via
   // the outer `?.` LED unchanged.
   arm('construct', 'new', not('<'), inCtx(NewTarget), alt(['(', inCtx(sep($, ',')), ')'], not('?.'))),
-  arm('newNamedClass', 'new', field('classKeyword', 'class'), ...bindingName, opt('extends', field('superClass', inCtx(ClassHeritage))), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}'), field('newArguments', alt(arm('paren', '(', inCtx(sep(field('argument', $), ',')), ')'), arm('none', not('?.'))))),
-  arm('newAnonymousClass', 'new', field('classKeyword', 'class'), opt('extends', field('superClass', inCtx(ClassHeritage))), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}'), field('newArguments', alt(arm('paren', '(', inCtx(sep(field('argument', $), ',')), ')'), arm('none', not('?.'))))),
+  arm('newNamedClass', 'new', field('classKeyword', 'class'), ...bindingName, opt('extends', inCtx(field('superClass', ClassHeritage))), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}'), field('newArguments', alt(arm('paren', '(', inCtx(sep(field('argument', $), ',')), ')'), arm('none', not('?.'))))),
+  arm('newAnonymousClass', 'new', field('classKeyword', 'class'), opt('extends', inCtx(field('superClass', ClassHeritage))), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}'), field('newArguments', alt(arm('paren', '(', inCtx(sep(field('argument', $), ',')), ')'), arm('none', not('?.'))))),
   // array literal `[a, , ...b,]`: an element or a hole, then `,` and an element or a hole, the
   // ArrayBindingPattern's form. Each element is parsed once: `many(opt($), ','), opt($)` parsed
   // the last one in the repetition, found no `,`, and parsed it again (twice per nesting level).
@@ -659,8 +663,8 @@ const Expr = rule($ => [
   // named vs anonymous kept separate (greedy opt(Ident) would eat a leading
   // `extends`). A ClassExpression takes a DecoratorList, as a ClassDeclaration does: any number
   // of decorators (`x = @a @b class {}`).
-  arm('namedClass', many(field('decorator', DecoratorExpr)), 'class', ...bindingName, opt('extends', field('superClass', inCtx(ClassHeritage))), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}')),
-  arm('anonymousClass', many(field('decorator', DecoratorExpr)), 'class', opt('extends', field('superClass', inCtx(ClassHeritage))), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}')),
+  arm('namedClass', many(field('decorator', DecoratorExpr)), 'class', ...bindingName, opt('extends', inCtx(field('superClass', ClassHeritage))), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}')),
+  arm('anonymousClass', many(field('decorator', DecoratorExpr)), 'class', opt('extends', inCtx(field('superClass', ClassHeritage))), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}')),
 ]);
 
 // ── Statements ──
@@ -720,8 +724,9 @@ const Param = rule(() => {
   ];
 });
 
-const ForHead = rule(() => forHeadArms(Expr, ForBinding));
-const ForAwaitHead = rule(() => forAwaitHeadArms(Expr, ForBinding));
+const forLeft = () => field('left', atLevel('++', Expr));   // LeftHandSideExpression (see forHeadArms)
+const ForHead = rule(() => forHeadArms(Expr, ForBinding, forLeft()));
+const ForAwaitHead = rule(() => forAwaitHeadArms(Expr, ForBinding, forLeft()));
 
 const SwitchCase = rule(() => [
   ['case', Expr, many(',', Expr), ':'],

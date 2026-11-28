@@ -41,7 +41,7 @@ import {
   notReserved, notReservedExpr, bindingIdentifier, bindingName, asi, expressionStatement, conciseBody, classHeritageArms, newTargetArms, ecmaPrec, jsLedPrecs, jsScopes, jsBaseCanonical,
   forBindingArms, forHeadArms, forAwaitHeadArms, forStatement,
   memberStart, memberAhead, memberWordRules, memberWord, exportDeclaration, variableDeclaration, moduleSpecifier, bracketIndex,
-  jsParams, fnCtx, arrowBodyCtx, inCtx,
+  jsParams, fnCtx, arrowBodyCtx, inCtx, noInCtx,
 } from './javascript.ts';
 
 // ── Type query reference (typeof's argument: just dotted identifiers) ──
@@ -459,7 +459,7 @@ const ClassHeritage = rule($ => classHeritageArms($, Expr, NewTarget,
 const heritageFollowers = alt(',', '{', 'extends', 'implements');
 // Named: each clause `heritage` (`extends_` / `implements`); its elements `element` (the first, in
 // the branch that starts with one) and `elementRest`; an element's expression `base`.
-const heritageElement = alt([not(alt('extends', 'implements')), not(['{', '}', not(heritageFollowers)]), field('base', inCtx(ClassHeritage))]);
+const heritageElement = alt([not(alt('extends', 'implements')), not(['{', '}', not(heritageFollowers)]), inCtx(field('base', ClassHeritage))]);
 const heritageList = [treeSitterRelax(field('elements', alt(
   arm('list', not(alt(['{', not('}')], ['{', '}', heritageFollowers])), sep(field('elementRest', heritageElement), ',')),
   arm('first', field('element', heritageElement), opt(',', sep(field('elementRest', heritageElement), ','))),
@@ -697,8 +697,8 @@ const Param = rule(() => {
   ];
 });
 
-const ForHead = rule(() => forHeadArms(Expr, ForBinding));
-const ForAwaitHead = rule(() => forAwaitHeadArms(Expr, ForBinding));
+const ForHead = rule(() => forHeadArms(Expr, ForBinding, noInCtx(field('left', Expr))));   // tsc's parser: any expression without `in` (the checker requires a reference)
+const ForAwaitHead = rule(() => forAwaitHeadArms(Expr, ForBinding, noInCtx(field('left', Expr))));
 
 const SwitchCase = rule(() => [
   ['case', Expr, many(',', Expr), ':'],

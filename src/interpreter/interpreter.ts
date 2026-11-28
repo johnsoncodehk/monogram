@@ -174,16 +174,25 @@ export function createParser(grammar: Grammar) {
   function selfAtLevel(e: RuleExpr | undefined, ruleName: string): boolean {
     return !!e && e.type === 'group' && e.atLevel !== undefined && selfRefName(e.body, ruleName);
   }
-  type MixfixInfo = { openLit: string; sepLit: string };
+  // eq: the operand is read under a `ctx` group (the ternary's middle, [+In]): its equations, which
+  // the re-bind's re-parse runs in too.
+  type MixfixInfo = { openLit: string; sepLit: string; eq: { keep: number; set: number } | null };
+  // The self operand, bare or inside a `ctx` group (its equations), or undefined.
+  function selfOperand(e: RuleExpr | undefined, ruleName: string): { keep: number; set: number } | null | undefined {
+    if (selfRefName(e, ruleName)) return null;
+    if (e?.type === 'group' && e.ctx !== undefined && e.when === undefined && selfRefName(e.body, ruleName)) return ctxEquation(e.ctx, grammar.params);
+    return undefined;
+  }
   // A continuation `<lit L1> $self <lit L2> …` whose inner `$self` operand can
   // over-consume the `L2` the operator needs (e.g. ternary `? $ : $`, conditional
   // type `extends $ ? $ : $`). The re-bind retries that operand capped.
   function mixfixOf(items: RuleExpr[], ruleName: string): MixfixInfo | null {
+    const eq = selfOperand(items[1], ruleName);
     if (items.length >= 4
       && items[0]?.type === 'literal'
-      && selfRefName(items[1], ruleName)
+      && eq !== undefined
       && items[2]?.type === 'literal') {
-      return { openLit: items[0].value, sepLit: items[2].value };
+      return { openLit: items[0].value, sepLit: items[2].value, eq };
     }
     return null;
   }
@@ -1179,7 +1188,12 @@ export function createParser(grammar: Grammar) {
     // token at the *same* bracket depth as `openLit`, freeing that token for the
     // operator's own separator, then match `sepLit` and the rest uncapped.
     // `pos` is at `openLit` on entry. Returns the LED children or null (restored).
-    function matchMixfixLed(led: { items: RuleExpr[] }, ruleName: string, info: { openLit: string; sepLit: string }): CstChild[] | null {
+    function matchMixfixLed(led: { items: RuleExpr[] }, ruleName: string, info: MixfixInfo): CstChild[] | null {
+      const parseOperand = (): CstNode | null => {
+        if (info.eq === null) return parseRule(ruleName);
+        const outer = ctxWord; ctxWord = (ctxWord & info.eq.keep) | info.eq.set;
+        try { return parseRule(ruleName); } finally { ctxWord = outer; }
+      };
       const saved = pos;
       const openLeaf = matchLiteral(info.openLit);
       if (!openLeaf) { pos = saved; return null; }
@@ -1188,7 +1202,7 @@ export function createParser(grammar: Grammar) {
       // Greedy parse of the operand, to (a) confirm the separator is missing right
       // after it (otherwise the failure is elsewhere → don't apply) and (b) bound
       // the scan window.
-      const operand = parseRule(ruleName);
+      const operand = parseOperand();
       if (!operand) { pos = saved; return null; }
       const greedyEnd = pos;
       // If the separator DOES match here, the LED's failure was later in `rest`,
@@ -1215,7 +1229,7 @@ export function createParser(grammar: Grammar) {
         pos = afterOpen;
         const prevLimit = parseLimit;
         parseLimit = sepIdx;
-        const reOperand = parseRule(ruleName);
+        const reOperand = parseOperand();
         parseLimit = prevLimit;
         if (!reOperand || pos !== sepIdx) continue;
 

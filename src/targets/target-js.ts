@@ -44,7 +44,7 @@ const SAVE_FAIL = 'pos = _save; scn = _sn; return false;';
 // vocabulary.
 
 type FirstTok = { lit: string } | { tok: string } | null;
-type MixfixInfo = { openLit: string; sepLit: string };
+type MixfixInfo = { openLit: string; sepLit: string; eq: { keep: number; set: number } | null };
 
 /** Build the full static analysis the emitter needs, returned as plain data. */
 // A group that only groups: no context equations or `when` condition (those change what the body
@@ -95,9 +95,17 @@ function analyze(grammar: Grammar) {
   function selfRefName(e: RuleExpr | undefined, ruleName: string): boolean {
     return !!e && e.type === 'ref' && e.name === ruleName;
   }
+  // The self operand, bare or inside a `ctx` group (the ternary's middle, [+In]: its equations,
+  // which the re-bind's re-parse runs in too), or undefined.
+  function selfOperand(e: RuleExpr | undefined, ruleName: string): { keep: number; set: number } | null | undefined {
+    if (selfRefName(e, ruleName)) return null;
+    if (e?.type === 'group' && e.ctx !== undefined && e.when === undefined && selfRefName(e.body, ruleName)) return ctxEquation(e.ctx, grammar.params);
+    return undefined;
+  }
   function mixfixOf(items: RuleExpr[], ruleName: string): MixfixInfo | null {
-    if (items.length >= 4 && items[0]?.type === 'literal' && selfRefName(items[1], ruleName) && items[2]?.type === 'literal') {
-      return { openLit: items[0].value, sepLit: items[2].value };
+    const eq = selfOperand(items[1], ruleName);
+    if (items.length >= 4 && items[0]?.type === 'literal' && eq !== undefined && items[2]?.type === 'literal') {
+      return { openLit: items[0].value, sepLit: items[2].value, eq };
     }
     return null;
   }
@@ -861,14 +869,21 @@ class Emitter {
     const item = items[k];
     if (item.type !== 'literal') return 0;
     const comp = new Set<string>();
-    for (let j = k - 1; j >= 0; j--) {
-      const pj = items[j];
-      if (pj.type === 'op' || pj.type === 'prefix' || pj.type === 'postfix') continue;
-      if (pj.type === 'quantifier' && pj.kind !== '?') { this.nullPrefixLits(pj.body, comp); continue; }
-      if (pj.type === 'quantifier' || pj.type === 'sep' || pj.type === 'not' || pj.type === 'sameLine' || pj.type === 'noCommentBefore') continue;
-      if (pj.type === 'group' && this.nullPrefixLits(pj.body, new Set())) continue;
-      break;
-    }
+    // true: every item of `list` up to `from` was crossed. A `ctx` group builds nothing of its own:
+    // its items are walked as the sequence's (`[ ctx(E, many(',', E)) ]` still offers `,`).
+    const back = (list: readonly RuleExpr[], from: number): boolean => {
+      for (let j = from; j >= 0; j--) {
+        const pj = list[j]!;
+        if (pj.type === 'op' || pj.type === 'prefix' || pj.type === 'postfix') continue;
+        if (pj.type === 'quantifier' && pj.kind !== '?') { this.nullPrefixLits(pj.body, comp); continue; }
+        if (pj.type === 'quantifier' || pj.type === 'sep' || pj.type === 'not' || pj.type === 'sameLine' || pj.type === 'noCommentBefore') continue;
+        if (pj.type === 'group' && pj.ctx !== undefined) { const body = pj.body.type === 'seq' ? pj.body.items : [pj.body]; if (back(body, body.length - 1)) continue; return false; }
+        if (pj.type === 'group' && this.nullPrefixLits(pj.body, new Set())) continue;
+        return false;
+      }
+      return true;
+    };
+    back(items, k - 1);
     comp.delete(item.value);
     if (comp.size === 0) return 0;
     const msg = [...comp, item.value].map(v => "'" + v + "'").join(' or ');
@@ -2448,7 +2463,9 @@ function emitMixfixLed(e: Emitter, a: ReturnType<typeof analyze>, fnName: string
   e.emit(`  const saved = pos; const _sn = scn;`);
   e.emit(`  if (!${e.matchLiteralCall(info.openLit)}) { pos = saved; scn = _sn; return false; }`);
   e.emit(`  const afterOpen = pos; const aoMark = scn;`);
-  e.emit(`  if (!${ruleFn}()) { pos = saved; scn = _sn; return false; }`);
+  // The operand under its `ctx` group's equations (MixfixInfo.eq), the word put back after.
+  const operandCall = info.eq === null ? `${ruleFn}()` : `((_c) => { ctx = ${info.eq.keep === 0 ? info.eq.set : `(ctx & ${info.eq.keep}) | ${info.eq.set}`}; const _r = ${ruleFn}(); ctx = _c; return _r; })(ctx)`;
+  e.emit(`  if (!${operandCall}) { pos = saved; scn = _sn; return false; }`);
   e.emit(`  const greedyEnd = pos;`);
   e.emit(`  if (${e.matchLiteralCall(info.sepLit)}) { pos = saved; scn = _sn; return false; }`);
   const pu = (lit: string) => a.symtab.puLitKind.get(lit) ?? -1;
@@ -2467,7 +2484,7 @@ function emitMixfixLed(e: Emitter, a: ReturnType<typeof analyze>, fnName: string
   e.emit(`  for (const sepIdx of candidates) {`);
   e.emit(`    pos = afterOpen; scn = aoMark;`);
   e.emit(`    const prevLimit = parseLimit; parseLimit = sepIdx; cap = sepIdx;`);
-  e.emit(`    const reOperand = ${ruleFn}();`);
+  e.emit(`    const reOperand = ${operandCall};`);
   e.emit(`    parseLimit = prevLimit; cap = prevLimit >= 0 ? prevLimit : tokN;`);
   e.emit(`    if (!reOperand || pos !== sepIdx) continue;`);
   e.emit(`    if (!${e.matchLiteralCall(info.sepLit)}) continue;`);

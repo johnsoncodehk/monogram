@@ -1451,7 +1451,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   // or at that step, after leaves only. A led arm's block relies on the same fact for its
   // connector (ledClean).
   const isLeaf = (s: Step): boolean => s.t === 'lit' || s.t === 'altlit' || (s.t === 'tok' && s.hole === undefined);
-  const flatSeq = (steps: Step[]): Step[] => steps.flatMap((x) => (x.t === 'seq' ? flatSeq(x.steps) : [x]));
+  const flatSeq = (steps: Step[]): Step[] => steps.flatMap((x) => (x.t === 'seq' || x.t === 'ctx' ? flatSeq(x.steps) : [x]));
   const listFailsLeaves = (steps0: Step[]): boolean => {
     const steps = flatSeq(steps0);
     const j = steps.findIndex((x) => !zeroWidth(x) && !isLeaf(x));
@@ -1485,12 +1485,14 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     const d = x !== undefined && (x.t === 'rule' || x.t === 'ruleBp') ? dirtyAt.get(x.name) : undefined;
     return d !== undefined && refusesAll(next, d);
   };
-  const annotateSteps = (steps: Step[]): void => {
+  // `after`: the step that follows the list where it is a `seq` or `ctx` body (both are run in
+  // place, so their last step is followed by the step after them).
+  const annotateSteps = (steps: Step[], after?: Step): void => {
     for (const [k, s] of steps.entries()) {
-      const next = steps[k + 1];
+      const next = k + 1 < steps.length ? steps[k + 1] : after;
       if (s.t === 'star') { annotateSteps([s.step]); const g = bodyGuard([s.step]); if (g !== undefined) s.guard = g; if (failsClean(s.step) || doomed([s.step], next)) s.clean = true; else if (listFailsLeaves([s.step])) s.leaves = true; }
       else if (s.t === 'opt') { annotateSteps(s.steps); const g = bodyGuard(s.steps); if (g !== undefined) s.guard = g; if (listFailsClean(s.steps) || doomed(s.steps, next)) s.clean = true; else if (listFailsLeaves(s.steps)) s.leaves = true; }
-      else if (s.t === 'seq' || s.t === 'ctx') annotateSteps(s.steps);
+      else if (s.t === 'seq' || s.t === 'ctx') annotateSteps(s.steps, next);
       else if (s.t === 'sep') { annotateSteps([s.elem]); const g = bodyGuard([s.elem]); if (g !== undefined) s.guard = g; if (failsClean(s.elem) || doomed([s.elem], next)) s.clean = true; else if (listFailsLeaves([s.elem])) s.leaves = true; }
       else if (s.t === 'alt') {
         s.firsts = s.branches.map((b) => seqFirst(b));
@@ -2513,8 +2515,11 @@ function buildPratt(
       leds.push({ first: conn, steps });
       // The interpreter's mixfixOf reads the items after the self `$` as written (a leading
       // `sameLine` is one of them, so such a led has no re-bind).
+      // The operand may stand in a `ctx` group (the ternary's middle, [+In]): the re-bind re-runs
+      // the operand step (rebind-family.ts rbStep 1), so it re-parses in the group's word too.
       const r1 = restAll[1], r2 = restAll[2];
-      ledRebind.push(restAll.length >= 4 && restAll[0]!.type === 'literal' && r1?.type === 'ref' && r1.name === name && r2?.type === 'literal' && litTtype(r2.value) === '$punct' ? r2.value : null);
+      const selfOp = (e: RuleExpr | undefined): boolean => e?.type === 'ref' ? e.name === name : e?.type === 'group' && e.ctx !== undefined && e.when === undefined && e.body.type === 'ref' && e.body.name === name;
+      ledRebind.push(restAll.length >= 4 && restAll[0]!.type === 'literal' && selfOp(r1) && r2?.type === 'literal' && litTtype(r2.value) === '$punct' ? r2.value : null);
       ledNames.push(armName(alt)); ledLeftNames.push(names.childOf.get(items[0])!.name);
       ledAccessTail.push(!lastIsOperand && !wordConnector);
       ledLbp.push(prec ? prec.lbp : null);
