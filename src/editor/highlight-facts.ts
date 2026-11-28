@@ -16,7 +16,7 @@ import { analyzeGrammar } from '../grammar/grammar-analysis.ts';
 import { expandArms } from './region-view.ts';   // small bodies only: getTypeParamElementKeywords, prefixPairKeywords
 import { armGraph, armOrderKey, compareArmOrder, findWindows, foldArmsFrom, hasWindow, inArmOrder, reachable, reachesThrough, sortInArmOrder, type ArmGraph } from './arm-graph.ts';
 import { compileTokenizer, lexSpecOf } from '../interpreter/lexer.ts';
-import { classifyToken } from './highlight-roles.ts';
+import { tokenRole, UNCLASSIFIED_ROLE } from './highlight-roles.ts';
 import { info as patternInfo, type CSet } from '../grammar/lex-match-plan.ts';
 import { tokenPatternBlockDelimiterSources, tokenPatternBlockDelimiters, tokenPatternEqualsPattern, tokenPatternIsNever, tokenPatternLeadingSource, tokenPatternLiteralPrefix, tokenPatternNodeContainsLiteral, tokenPatternPrefixBeforeTrailingLookahead, tokenPatternQuoteDelimAndEscape, tokenPatternSource, tokenPatternStringDelimiters, tokenPatternTrailingCharClass } from '../grammar/token-pattern.ts';
 
@@ -303,7 +303,7 @@ export function deriveComputedMemberCloseBrackets(grammar: Grammar, typeRuleName
 // continuation-bracket call variant), which must agree on what a callee looks like.
 export function findCalleeToken(grammar: Grammar): TokenDecl | undefined {
   return grammar.tokens.find((t) => {
-    const sc = t.scope ?? classifyToken(t).scope;
+    const sc = tokenRole(t).scope;
     return (sc.startsWith('variable.function') || sc.startsWith('entity.name.function')) && tokenPatternSource(t).includes('\\(');
   });
 }
@@ -322,7 +322,7 @@ export function commentRepoKeys(grammar: Grammar): string[] {
   const keys: string[] = [];
   for (const tok of grammar.tokens) {
     if (tok.flags.includes('regex')) continue;   // @regex tokens aren't comments
-    const scope = classifyToken(tok).scope;
+    const scope = tokenRole(tok).scope;
     if (scope.startsWith('comment.')) keys.push(tok.name.toLowerCase());
   }
   return keys;
@@ -333,7 +333,7 @@ export function commentRepoKeys(grammar: Grammar): string[] {
  * token whose pattern has a delimited body — `/* … *​/`, `(* … *)`, whatever the
  * grammar declared). Derived, never hardcoded: a token is a block comment iff its
  * classified scope is `comment.block…` AND the token-pattern IR reports a
- * begin/body/end shape — the same `isBlock` test `classifyToken` uses. The
+ * begin/body/end shape — the same `isBlock` test `tokenRole` uses. The
  * token's own `pattern` IS its full match, so it can be embedded directly into a
  * lookahead to "see through" a block comment (a LINE comment can't precede
  * same-line code — it eats to EOL — so only block comments are collected here).
@@ -342,7 +342,7 @@ export function blockCommentMatchers(grammar: Grammar): string[] {
   const pats: string[] = [];
   for (const tok of grammar.tokens) {
     if (tok.flags.includes('regex')) continue;
-    const c = classifyToken(tok);
+    const c = tokenRole(tok);
     const scope = c.scope;
     if (scope.startsWith('comment.') && c.isBlock) pats.push(tokenPatternSource(tok));
   }
@@ -2370,13 +2370,12 @@ const FACTS = {
   tokenNames: (g: Grammar) => new Set(g.tokens.map(t => t.name)),
   /** The `@type` rules. */
   typeRuleNames: (g: Grammar) => new Set(g.rules.filter(r => r.flags.includes('type')).map(r => r.name)),
-  /** THE identifier token as the TextMate grammar reads it: the one flagged `identifier: true`
+  /** THE identifier token as the highlighters read it: the one flagged `identifier: true`
    *  (the lexer's Unicode-identifier fallback), else the first token whose pattern AND resolved
-   *  scope both classify as `variable.other` (a bare identifier with no explicit scope). The
-   *  fallback is TextMate's alone: Monarch's differs (pattern classification only). */
+   *  scope both have the unclassified role (a bare identifier with no explicit scope). */
   identToken: (g: Grammar): TokenDecl | undefined => g.tokens.find(t => t.identifier)
-    ?? g.tokens.find(t => classifyToken(t, { explicitScope: false }).scope === 'variable.other'
-      && classifyToken(t).scope === 'variable.other'),
+    ?? g.tokens.find(t => tokenRole(t, { explicitScope: false }).scope === UNCLASSIFIED_ROLE
+      && tokenRole(t).scope === UNCLASSIFIED_ROLE),
   /** The member-access texts (`.`, `?.`: the lexer's `regexContext.memberAccessTexts`): a word
    *  right after one is a property name, never a keyword (the lexer's LX_MEMBER rule). */
   memberAccessTexts: (g: Grammar): string[] => g.tokens.find(t => t.regexContext)?.regexContext?.memberAccessTexts ?? [],

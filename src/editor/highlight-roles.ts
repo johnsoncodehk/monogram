@@ -1,12 +1,9 @@
-// The highlighters' ROLE tables in one place: what a token or a TextMate scope is, in each
-// highlighter's vocabulary. TextMate's scope inference (`classifyToken`, the comment / quote scope
-// conventions), Monarch's token names (`scopeToMonarch`, `classifyTokenScope`) and tree-sitter's
-// highlight captures (`scopeToCapture`, `tokenCapture`). Moved here unchanged from
-// src/editor/highlight-facts.ts, src/editor/gen-monarch.ts and src/editor/gen-tree-sitter.ts; where the three disagree
-// (numbers: TextMate `constant.numeric.decimal`, Monarch float / integer; a regex token) the
-// disagreement is theirs, kept as it was, and now visible side by side.
-import type { Grammar, TokenDecl } from '../grammar/types.ts';
-import { tokenPatternBlockDelimiters, tokenPatternContainsLiteral, tokenPatternLiteralPrefix, tokenPatternStartsWithDecimal, tokenPatternStringDelimiters } from '../grammar/token-pattern.ts';
+// The highlighters' ROLES, defined once: what a token is (`tokenRole`), named in TextMate's scope
+// convention, and each engine's name for a role: TextMate uses the role as is, Monarch maps it with
+// `scopeToMonarch`, tree-sitter with `scopeToCapture` / `tokenCapture`. Every highlighter reads the
+// role from here; an engine difference lives only in its mapping function.
+import type { TokenDecl } from '../grammar/types.ts';
+import { tokenPatternBlockDelimiters, tokenPatternLiteralPrefix, tokenPatternStartsWithDecimal, tokenPatternStringDelimiters } from '../grammar/token-pattern.ts';
 
 // ── TextMate ──
 
@@ -36,34 +33,41 @@ export function quoteScope(delim: string): string | null {
   return delim === '"' ? 'string.quoted.double' : delim === "'" ? 'string.quoted.single' : null;
 }
 
-export function classifyToken(token: TokenDecl, opts?: { explicitScope?: boolean }): { scope: string; isBlock?: boolean } {
+/**
+ * THE role of a declared token: one definition read by every highlighter (TextMate as is, Monarch
+ * through `scopeToMonarch`, tree-sitter through `tokenCapture`) and, planned, by the direct path.
+ * A role is named in TextMate's scope convention (without the language suffix); each engine maps
+ * it to its own vocabulary in its one mapping function. In order: the token's `@scope`; a skip
+ * token is a comment (block when its pattern has open / close delimiters, else a line comment
+ * named by its prefix); a `regex` token is `string.regexp`; a `[0-9]`/`\d`-leading token is
+ * `constant.numeric.decimal`; a quoted token is the string of its first quote (`"`, `'`, then
+ * the template backtick); a token with the `string` hint and no such quote is `string.quoted`;
+ * anything else is `variable.other` (the unclassified role).
+ * Numbers: the TextMate `.decimal`/`.hex`/`.octal`/`.binary` axis names the BASE, not int-vs-float:
+ * one base-10 token matching `1`, `1.5` and `1e3` alike is `constant.numeric.decimal` (named bases
+ * get theirs from `@scope`), and Monarch's name for it is plain `number`, not `number.float`.
+ * `explicitScope: false` asks what the pattern alone says (the `@scope` ignored).
+ */
+export function tokenRole(token: TokenDecl, opts?: { explicitScope?: boolean }): { scope: string; isBlock?: boolean } {
   const useExplicitScope = opts?.explicitScope ?? true;
   const commentLike = token.flags.includes('skip') || token.scope?.startsWith('comment.');
   const isBlock = commentLike && !!tokenPatternBlockDelimiters(token);
   if (useExplicitScope && token.scope) return { scope: token.scope, isBlock: isBlock || undefined };
   if (token.flags.includes('skip')) {
-    if (isBlock) {
-      return { scope: 'comment.block', isBlock: true };
-    }
-    const suffix = lineCommentScopeSuffix(tokenPatternLiteralPrefix(token));
-    return { scope: `comment.line${suffix}` };
+    if (isBlock) return { scope: 'comment.block', isBlock: true };
+    return { scope: `comment.line${lineCommentScopeSuffix(tokenPatternLiteralPrefix(token))}` };
   }
-
-  if (tokenPatternStartsWithDecimal(token)) {
-    // A `[0-9]`/`\d`-leading token is a base-10 (decimal) numeric. The TextMate
-    // `.decimal`/`.hex`/`.octal`/`.binary` axis names the BASE, not int-vs-float —
-    // an optional fraction/exponent does not change the base — so a single
-    // base-10 token (matching `1`, `1.5`, `1e3` alike) is `constant.numeric.decimal`.
-    // (Named bases get their scope from explicit token annotations.)
-    return { scope: 'constant.numeric.decimal' };
-  }
-
+  if (token.flags.includes('regex')) return { scope: 'string.regexp' };
+  if (tokenPatternStartsWithDecimal(token)) return { scope: 'constant.numeric.decimal' };
   const delimiters = tokenPatternStringDelimiters(token);
   for (const q of ['"', "'"]) if (delimiters.includes(q)) return { scope: quoteScope(q)! };
   if (delimiters.includes('`')) return { scope: 'string.quoted.other.template' };
-
-  return { scope: 'variable.other' };
+  if (token.string) return { scope: 'string.quoted' };
+  return { scope: UNCLASSIFIED_ROLE };
 }
+
+/** The role of a token no rule of `tokenRole` classifies (an identifier, a layout token). */
+export const UNCLASSIFIED_ROLE = 'variable.other';
 
 // ── Monarch ──
 
@@ -115,27 +119,6 @@ export function scopeToMonarch(scope: string): string {
   if (scope.startsWith('punctuation')) return 'delimiter';
   if (scope.startsWith('variable')) return 'variable';
   return 'identifier';
-}
-
-// ── Token classification (parallels gen-textmate.classifyToken) ──
-//
-// Resolve the highlight role of a *declared token* from its pattern + flags +
-// any `@scope` override. Same inference gen-textmate performs → consistent roles.
-export function classifyTokenScope(token: TokenDecl): string {
-  if (token.scope) return token.scope;
-  if (token.flags.includes('skip')) {
-    if (tokenPatternBlockDelimiters(token)) return 'comment.block';
-    return 'comment.line';
-  }
-  if (tokenPatternStartsWithDecimal(token)) {
-    if (tokenPatternContainsLiteral(token, '.')) return 'constant.numeric.float';
-    return 'constant.numeric.integer';
-  }
-  const delimiters = tokenPatternStringDelimiters(token);
-  if (delimiters.includes('"')) return 'string.quoted.double';
-  if (delimiters.includes("'")) return 'string.quoted.single';
-  if (delimiters.includes('`')) return 'string.quoted.other.template';
-  return 'variable.other';
 }
 
 // ── tree-sitter ──
@@ -208,21 +191,11 @@ export function scopeToCapture(scope: string): string | null {
 }
 
 /**
- * Infer the capture for a token (by its classification), independent of the
- * `scopes` section — for numbers/strings/comments that don't appear there.
- * Mirrors gen-textmate.ts's classifyToken families but emits captures.
+ * A token's tree-sitter capture: its role (`tokenRole`) in tree-sitter's vocabulary. An
+ * unclassified token gets none (tree-sitter captures identifiers by position, not by kind).
  */
-export function tokenCapture(token: Grammar['tokens'][number]): string | null {
-  if (token.scope) {
-    const cap = scopeToCapture(token.scope);
-    if (cap) return cap;
-  }
-  if (token.flags.includes('skip')) {
-    return '@comment';
-  }
-  if (token.flags.includes('regex')) return '@string.regexp';
-  if (tokenPatternStartsWithDecimal(token)) return '@number';
-  const delimiters = tokenPatternStringDelimiters(token);
-  if (token.string || delimiters.includes('"') || delimiters.includes("'") || delimiters.includes('`')) return '@string';
-  return null;
+export function tokenCapture(token: TokenDecl): string | null {
+  const { scope } = tokenRole(token);
+  if (scope === UNCLASSIFIED_ROLE && !token.scope) return null;
+  return scopeToCapture(scope);
 }
