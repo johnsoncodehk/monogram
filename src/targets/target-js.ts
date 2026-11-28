@@ -405,6 +405,7 @@ function analyze(grammar: Grammar) {
     maxBp, templateTokenName, templateTokenNames, firstTokenOf, altDeepFirst, altNullable,
     altSecond, ledMeta, contMeta, nudCap, nullableRules, firstSets, symtab, qualKeys,
     exprFirst, exprNullable, atLevelBp, selfAtLevelEnd, ctxObserve,
+    holeEq: ((h) => (h !== undefined ? ctxEquation(h, grammar.params) : null))(grammar.tokens.find((t) => t.template?.holeCtx !== undefined)?.template?.holeCtx),
     ledWhen: new Map((grammar.ledPrecs ?? []).flatMap((lp) => (lp.when !== undefined ? [[lp.connector, whenTest(lp.when, grammar.params)] as const] : []))),
     unaryRows: [...prattClassified.entries()].some(([name, { nuds }]) => nuds.some((nud) => selfAtLevelEnd(nud, name))),
     markupContainer: markupContainerOf(grammar),
@@ -1895,7 +1896,8 @@ function parseTemplateExpr(hole: () => boolean) {
     // expression and every span must continue (middle) or close (tail) — an
     // unterminated template is a parse failure, not a shorter match
     while (true) {
-      if (!hole() || pos >= cap) { pos = save; scn = mark; return false; }
+      ${e.a.holeEq ? `const _hc = ctx; ctx = ${e.a.holeEq.keep === 0 ? e.a.holeEq.set : `(ctx & ${e.a.holeEq.keep}) | ${e.a.holeEq.set}`}; const _hok = hole(); ctx = _hc;
+      if (!_hok || pos >= cap) { pos = save; scn = mark; return false; }` : 'if (!hole() || pos >= cap) { pos = save; scn = mark; return false; }'}
       const nk = tkK[pos];
       if (nk === K_TEMPLATE_MIDDLE) {
         scPush(~(pos << 2));

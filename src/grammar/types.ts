@@ -98,6 +98,9 @@ export interface TemplateDelimiters {
   open: string;        // starts AND ends a template literal (e.g. '`')
   interpOpen: string;  // starts an interpolation hole (e.g. '${')
   interpClose: string; // ends an interpolation hole, also the brace used for nesting depth (e.g. '}')
+  // The context equations a hole is parsed under (Grammar.params; ECMAScript's `${ Expression[+In] }`:
+  // `{ in: true }`): the parameters it names are set or cleared there, the others copied.
+  holeCtx?: Readonly<Record<string, boolean>>;
 }
 
 /** When the regex token's `/` is a division operator instead of a regex literal. */

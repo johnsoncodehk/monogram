@@ -14,7 +14,7 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | inline choice | 93 | 44 | 0 | 49 | 0 | 49 |
 | star | 67 | 64 | 0 | 3 | 0 | 40 |
 | opt | 90 | 57 | 0 | 33 | 0 | 55 |
-| sep | 48 | 7 | 0 | 41 | 0 | 0 |
+| sep | 48 | 7 | 0 | 41 | 0 | 7 |
 
 | finding | count |
 |:--|--:|
@@ -54,7 +54,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - DecoratorExpr / decorator: `alt(Decorator \| '@' !{'break'\|'case'\|'catch'\|'class'\|…3…`: one token; takes a mark: branch 1: it can fail after `'@'`
 - DecoratorExpr / decorator: `many(('.' alt(Ident \| PrivateField)))`: one token; takes a mark: it can fail after `'.'`
 - DecoratorExpr / decorator: `opt('(' sep(Expr, ',') ')')`: one token; takes a mark: it can fail after `'('`
-- DecoratorExpr / decorator: `sep(Expr, ',')`: by attempt
+- DecoratorExpr / decorator: `sep(Expr, ',')`: by attempt; takes a mark: a call of Expr can fail after its operand (an operator that requires an assignment target)
 
 ### Expr
 
@@ -94,26 +94,26 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `(`: one token: led_paren (takes a builder checkpoint: led_paren: it can fail after `sep(Expr, ',')`)
   - `.`: one token: led_dot
   - `?.`: one token: led_optChain
-  - `[`: one token: led_bracket (takes a builder checkpoint: led_bracket: it can fail after `Expr`)
+  - `[`: one token: led_bracket (takes a builder checkpoint: led_bracket: it can fail after `Expr many((',' Expr))`)
   - `?`: one token: led_question (takes a builder checkpoint: led_question: it can fail after `Expr`)
   - `instanceof`: one token: led_instanceof (takes a builder checkpoint: led_instanceof: a call of Expr can fail after its operand (an operator that requires an assignment target))
   - `in`: one token: led_in (takes a builder checkpoint: led_in: a call of Expr can fail after its operand (an operator that requires an assignment target))
 - one token, no mark: 2 inline choices, 7 star, 4 opt, 2 sep
 - Expr NUD / super_: `alt('(' sep(Expr, ',') ')' \| '.' alt(Ident \| PrivateFie…`: one token; takes a mark: branch 0: it can fail after `'('`; branch 1: it can fail after `'.'`; branch 2: it can fail after `'['`
-- Expr NUD / super_: `sep(Expr, ',')`: by attempt
+- Expr NUD / super_: `sep(Expr, ',')`: by attempt; takes a mark: a call of Expr can fail after its operand (an operator that requires an assignment target)
 - Expr NUD / super_: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - Expr NUD / construct: `alt('(' sep(Expr, ',') ')' \| !{'?.'})`: by attempt; takes a mark: branch 0: it can fail after `'('`
-- Expr NUD / construct: `sep(Expr, ',')`: by attempt
+- Expr NUD / construct: `sep(Expr, ',')`: by attempt; takes a mark: a call of Expr can fail after its operand (an operator that requires an assignment target)
 - Expr NUD / newNamedClass: `opt('extends' ClassHeritage)`: one token; takes a mark: it can fail after `'extends'`
 - Expr NUD / newNamedClass: `alt('(' sep(Expr, ',') ')' \| !{'?.'})`: by attempt; takes a mark: branch 0: it can fail after `'('`
-- Expr NUD / newNamedClass: `sep(Expr, ',')`: by attempt
+- Expr NUD / newNamedClass: `sep(Expr, ',')`: by attempt; takes a mark: a call of Expr can fail after its operand (an operator that requires an assignment target)
 - Expr NUD / newAnonymousClass: `opt('extends' ClassHeritage)`: one token; takes a mark: it can fail after `'extends'`
 - Expr NUD / newAnonymousClass: `alt('(' sep(Expr, ',') ')' \| !{'?.'})`: by attempt; takes a mark: branch 0: it can fail after `'('`
-- Expr NUD / newAnonymousClass: `sep(Expr, ',')`: by attempt
+- Expr NUD / newAnonymousClass: `sep(Expr, ',')`: by attempt; takes a mark: a call of Expr can fail after its operand (an operator that requires an assignment target)
 - Expr NUD / array: `opt(Expr)`: by attempt; takes a mark: a call of Expr can fail after its operand (an operator that requires an assignment target)
 - Expr NUD / array: `opt(Expr)`: by attempt; takes a mark: a call of Expr can fail after its operand (an operator that requires an assignment target)
 - Expr NUD / paren: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
-- Expr NUD / import_: `alt('(' !{'...'} Expr opt(',' opt(!{'...'} Expr opt(…))…`: one token; takes a mark: branch 0: it can fail after `'('`; branch 1: it can fail after `'.'`
+- Expr NUD / import_: `alt('(' !{'...'} Expr opt(',' opt(… … …)) ')' \| '.' alt…`: one token; takes a mark: branch 0: it can fail after `'('`; branch 1: it can fail after `'.'`
 - Expr NUD / import_: `opt(!{'...'} Expr opt(','))`: by attempt; takes a mark: it can fail after `Expr`
 - Expr NUD / import_: `alt('meta' \| ('defer'\|'source') '(' !{'...'} Expr opt('…`: one token; takes a mark: branch 1: it can fail after `('defer'\|'source')`
 - Expr NUD / import_: `opt(!{'...'} Expr opt(','))`: by attempt; takes a mark: it can fail after `Expr`
@@ -134,9 +134,9 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - Expr NUD / arrowIdentifier: `alt(Block \| !{'{'} Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
 - Expr NUD / yield_: `alt(sameLine '*' Expr \| opt(sameLine Expr))`: by attempt; takes a mark: branch 0: it can fail after `'*'`
 - Expr NUD / yield_: `opt(sameLine Expr)`: by attempt; takes a mark: a call of Expr can fail after its operand (an operator that requires an assignment target)
-- Expr LED / led_paren: `sep(Expr, ',')`: by attempt
+- Expr LED / led_paren: `sep(Expr, ',')`: by attempt; takes a mark: a call of Expr can fail after its operand (an operator that requires an assignment target)
 - Expr LED / led_optChain: `alt(Ident \| PrivateField \| '(' sep(Expr, ',') ')' \| '['…`: one token; takes a mark: branch 2: it can fail after `'('`; branch 3: it can fail after `'['`
-- Expr LED / led_optChain: `sep(Expr, ',')`: by attempt
+- Expr LED / led_optChain: `sep(Expr, ',')`: by attempt; takes a mark: a call of Expr can fail after its operand (an operator that requires an assignment target)
 - Expr LED / led_bracket: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 
 ### Prop
@@ -190,9 +190,9 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - longest match: a candidate frame (a mark per new best) at `async`, `function`, `new`, every token of a kind no case names, over ident (#4), newDotTarget (#14), new_ (#16), template (#17), function_ (#20), generator (#21) and 2 more
 - NewTarget LED (2 connectors, 0 binary operators):
   - `.`: one token: led_dot
-  - `[`: one token: led_bracket (takes a builder checkpoint: led_bracket: it can fail after `Expr`)
+  - `[`: one token: led_bracket (takes a builder checkpoint: led_bracket: it can fail after `Expr many((',' Expr))`)
 - one token, no mark: 1 inline choice, 1 star, 1 sep
-- NewTarget NUD / superMember: `alt('.' Ident \| '[' Expr many((',' Expr)) ']')`: one token; takes a mark: branch 0: it can fail after `'.'`; branch 1: it can fail after `'['`
+- NewTarget NUD / superMember: `alt('.' Ident \| '[' Expr many((… …)) ']')`: one token; takes a mark: branch 0: it can fail after `'.'`; branch 1: it can fail after `'['`
 - NewTarget NUD / superMember: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - NewTarget NUD / new_: `opt('(' sep(Expr, ',') ')')`: one token; takes a mark: it can fail after `'('`
 - NewTarget NUD / new_: `sep(Expr, ',')`: by attempt
@@ -219,7 +219,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - ClassHeritage LED (4 connectors, 0 binary operators):
   - `.`: one token: led_dot
   - `?.`: one token: led_optChain
-  - `[`: one token: led_bracket (takes a builder checkpoint: led_bracket: it can fail after `Expr`)
+  - `[`: one token: led_bracket (takes a builder checkpoint: led_bracket: it can fail after `Expr many((',' Expr))`)
   - `(`: one token: led_paren (takes a builder checkpoint: led_paren: it can fail after `sep(Expr, ',')`)
 - one token, no mark: 1 inline choice, 1 star
 - ClassHeritage NUD / class_: `opt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident)`: by attempt

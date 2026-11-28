@@ -2316,7 +2316,9 @@ function emitParserMethodsW(recv: string, ir: ParserIR, ids: LexIdPlan, ar: Aren
 \tsave := p.pos; sb := len(p.scratch); ${arenaCkpt()}
 \tp.${goLib('pushLeafW')}(${ttIdOf(ar, '$templateHead')}, uint32(p.pos), t.Off, t.End); p.pos++
 \tfor {
+${ir.tpl?.holeCtx ? `\t\t_hc := p.ctx; p.ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir.tpl.holeCtx.set, '_hc')}
 \t\texpr, ok := p.parse${hole}W()
+\t\tp.ctx = _hc` : `\t\texpr, ok := p.parse${hole}W()`}
 \t\tif !ok { p.back(save); p.scratch = p.scratch[:sb]; ${arenaRestore()}; return spanned{}, false }
 \t\tif expr.present { p.scratch = append(p.scratch, expr.h) }
 \t\tnext := p.peek()
@@ -3670,7 +3672,9 @@ export const goTarget = defineParserTarget({
 \tsb := len(p.scratch); nb := len(p.nodes); kb := len(p.kids); save := p.pos
 \tp.${goLib('pushLeaf')}(${ttIdOf(ar, '$templateHead')}, uint32(p.pos)); p.pos++
 \tfor {
+${ir.tpl?.holeCtx ? `\t\t_hc := p.ctx; p.ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir.tpl.holeCtx.set, '_hc')}
 \t\texpr := p.parse${hole}()
+\t\tp.ctx = _hc` : `\t\texpr := p.parse${hole}()`}
 \t\tif expr < 0 { p.back(save); p.scratch = p.scratch[:sb]; p.nodes = p.nodes[:nb]; p.kids = p.kids[:kb]; return -1 }
 \t\tp.scratch = append(p.scratch, expr)
 \t\tnext := p.peek()

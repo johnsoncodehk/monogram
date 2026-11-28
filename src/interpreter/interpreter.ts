@@ -42,6 +42,8 @@ export function createParser(grammar: Grammar) {
   const tokenize = lex;
   // A memo key joins a position with the context word: pos * CTX_SPAN + word.
   const CTX_SPAN = ctxSpan(grammar.params);
+  const holeCtx = grammar.tokens.find((t) => t.template?.holeCtx !== undefined)?.template?.holeCtx;
+  const holeEq = holeCtx !== undefined ? ctxEquation(holeCtx, grammar.params) : null;
   const whenTests = new Map<string, { mask: number; val: number }>(), ctxEqs = new Map<object, { keep: number; set: number }>();
   const whenOf = (cond: string) => whenTests.get(cond) ?? whenTests.set(cond, whenTest(cond, grammar.params)).get(cond)!;
   const eqOf = (eqs: Readonly<Record<string, boolean>>) => ctxEqs.get(eqs) ?? ctxEqs.set(eqs, ctxEquation(eqs, grammar.params)).get(eqs)!;
@@ -468,7 +470,11 @@ export function createParser(grammar: Grammar) {
         // expression and every span must continue (middle) or close (tail) — an
         // unterminated template is a parse failure, not a shorter match
         while (true) {
-          const exprNode = parseRule(hole);
+          // A hole is parsed in the word its template's equations make (TemplateDelimiters.holeCtx).
+          const outer = ctxWord;
+          if (holeEq !== null) ctxWord = (ctxWord & holeEq.keep) | holeEq.set;
+          let exprNode: CstNode | null;
+          try { exprNode = parseRule(hole); } finally { ctxWord = outer; }
           if (!exprNode) { pos = save; return null; }
           children.push(exprNode);
           const next = peek();

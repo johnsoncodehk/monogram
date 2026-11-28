@@ -514,7 +514,7 @@ const Expr = rule($ => [
   [notReservedExpr, Ident],
   Number_,
   String_,
-  inCtx(Template),
+  Template,
   Regex_,
   [$, op, $],
   [prefix, $],
@@ -525,7 +525,7 @@ const Expr = rule($ => [
   ['...', $],
   // typed call / tagged template: f<T>(…) | f<T>`…` — a call/tag may itself be
   // continued by member access (`f<T>().x`), so this is an ordinary access tail.
-  [$, ...typeArgsInExpr(), alt(['(', inCtx(sep($, ',')), ')'], inCtx(Template))],
+  [$, ...typeArgsInExpr(), alt(['(', inCtx(sep($, ',')), ')'], Template)],
   // bare instantiation `f<T>` (no call/tag): allowed only where tsc's
   // canFollowTypeArgumentsInExpression allows it (`instantiationEnd`) — otherwise `<`/`>`
   // were comparisons (`f < a, b > 7`). Ending in a negative lookahead, this LED closes the
@@ -541,14 +541,14 @@ const Expr = rule($ => [
   // a tsc-only restriction. Any "no private in optional chain" rule, were it real, would be a
   // Static-Semantics check in a CST consumer, never a parse-level exclusion here.
   // Owed: `a?.[0, 1]` (tsc accepts): one expression here, as in JavaScript's Expr (the v1 shape).
-  [$, field('questionDot', '?.'), alt(Ident, PrivateField, ['(', inCtx(sep($, ',')), ')'], ['[', inCtx($), ']'], inCtx(Template), [...typeArgsInExpr(), '(', inCtx(sep($, ',')), ')'])],   // optional typed call `a?.<T>(args)`
+  [$, field('questionDot', '?.'), alt(Ident, PrivateField, ['(', inCtx(sep($, ',')), ')'], ['[', inCtx($), ']'], Template, [...typeArgsInExpr(), '(', inCtx(sep($, ',')), ')'])],   // optional typed call `a?.<T>(args)`
   [$, ...bracketIndex($)],
   [$, sameLine, '!'],   // TS non-null assertion — RESTRICTED (no line break before `!`, like postfix ++/--); a LHS-chain tail (access can follow: `x!.y`, `x!()`)
   [$, field('question', '?'), inCtx(field('then', $)), field('colon', ':'), field('otherwise', $)],
   [$, 'as', Type],
   [$, field('instanceofKeyword', 'instanceof'), $],
   [$, field('inKeyword', 'in'), $],
-  [$, inCtx(Template)],
+  [$, Template],
   // `new.target` meta-property — the ONLY form where `new` is not followed by a target.
   // Listed before the `new T` arm and matched by the dedicated `new` arms (NOT the bare
   // identifier nud, which excludes `new`), so `new <T>Foo()` — where the `new T` arm fails

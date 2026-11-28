@@ -57,7 +57,7 @@ interface TokenOptions {
   // that parses a hole belongs to each REFERENCE of the token, not to the token (TypeScript's
   // template-literal type and its template-literal expression share one token): a bare reference
   // takes the grammar's `expression` rule, `withHoles(token, rule)` names another.
-  template?: { open: string; interpOpen: string; interpClose: string };
+  template?: { open: string; interpOpen: string; interpClose: string; holeCtx?: Readonly<Record<string, boolean>> };
   regexContext?: {
     divisionAfterTypes?: string[];
     divisionAfterTexts?: string[];
@@ -784,6 +784,7 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
   rules.forEach((r) => checkCtx(r.body));
   for (const l of precs) for (const o of l.operators) if (o.when !== undefined) whenTest(o.when, config.params);
   for (const lp of config.ledPrec ?? []) if (lp.when !== undefined) whenTest(lp.when, config.params);
+  for (const t of tokens) if (t.template?.holeCtx !== undefined) ctxEquation(t.template.holeCtx, config.params);
   const grammar = { name: config.name, scopeName: config.scopeName, tokens, precs, ledPrecs: config.ledPrec, ...(config.params ? { params: config.params } : {}), ...(config.composeGt ? { composeGt: true as const } : {}), ...(config.composeLt ? { composeLt: true as const } : {}), ...(config.assignTargets ? { assignTargets: config.assignTargets } : {}), rules, entryRule, scopeOverrides, contextualScopes, markup: config.markup, elements: config.elements, indent: config.indent, newline: config.newline, expressionRule: config.expression ? names.get(config.expression) : undefined, aliasScopes: config.aliasScopes, canonicalRepoNames: config.canonicalRepoNames, manifest: config.manifest, treeSitterConflicts: config.treeSitterConflicts, treeSitterContextualNames: config.treeSitterContextualNames };
 
   // Nullable NON-ENTRY rules are a definition error: the engine never returns an empty match for a

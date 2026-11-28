@@ -186,7 +186,7 @@ const Template     = token(seq('`', star(altPattern(noneOf('`', '\\', '$'), seq(
   // Same well-formed-escape rule as strings; the lexer rejects a malformed `\u`/`\x`
   // in an *untagged* template (`\u{110000}`, `\u{r}`), but allows it when tagged.
   escapeValid: escape,
-  template: { open: '`', interpOpen: '${', interpClose: '}' },
+  template: { open: '`', interpOpen: '${', interpClose: '}', holeCtx: { in: true } },   // SubstitutionTemplate: TemplateHead Expression[+In] …
 });
 const regexEscape = seq('\\', noneOf(lineTerminator));
 const regexClassBody = star(altPattern(noneOf(']', '\\', lineTerminator), regexEscape));
@@ -578,7 +578,7 @@ const Expr = rule($ => [
   [notReservedJsExpr, Ident],
   Number_,
   String_,
-  inCtx(Template),
+  Template,
   Regex_,
   [$, op, $],
   [prefix, $],
@@ -596,12 +596,12 @@ const Expr = rule($ => [
   // Owed: `a?.[0, 1]` (OptionalChain `?. [ Expression ]`): TypeScript's v1 ESTree shape
   // (test/fixtures/shape-typescript.ts estreeOptionalChain and its Rust stream type) tells this branch
   // from a call by its kids, so both grammars keep one expression here until that shape names it.
-  [$, '?.', alt(Ident, PrivateField, ['(', inCtx(sep($, ',')), ')'], ['[', inCtx($), ']'], inCtx(Template))],
+  [$, '?.', alt(Ident, PrivateField, ['(', inCtx(sep($, ',')), ')'], ['[', inCtx($), ']'], Template)],
   [$, ...bracketIndex($)],
   [$, '?', inCtx(field('then', $)), ':', field('otherwise', $)],
   [$, 'instanceof', $],
   [$, 'in', $],
-  [$, inCtx(Template)],
+  [$, Template],
   // `new.target` meta-property — the only `new` form not followed by a target; matched by a
   // dedicated arm (NOT the bare identifier nud, which excludes `new`) so a failed `new T` arm
   // can't slide `new` in as an Ident (`new <T>Foo()` → the comparison `(new < T) > Foo()`).

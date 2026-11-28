@@ -593,6 +593,9 @@ export type TplCfg = {
   // One well-formed escape (the token's `escapeValid`): an untagged template's opening span
   // rejects a `\` that does not begin one. Null when the token declares none.
   escapeValid: TokenPattern | null;
+  // The word each hole is parsed in, `(word & keep) | set` (ctxWord; TemplateDelimiters.holeCtx);
+  // null: the word in force. Every template matcher sets it around each hole and puts it back.
+  holeCtx: { keep: number; set: number } | null;
 };
 
 /** Every rule that parses template holes in `ir` (a Pratt rule's template arms, a template `tok`
@@ -1250,6 +1253,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       interpClose: tplTok.template.interpClose,
       braceOpen: tplTok.template.interpOpen.slice(-1),
       escapeValid: tplTok.escapeValidPattern ?? null,
+      holeCtx: tplTok.template.holeCtx !== undefined ? ctxEquation(tplTok.template.holeCtx, grammar.params) : null,
     };
   }
 

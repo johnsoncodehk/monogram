@@ -1271,7 +1271,8 @@ function matchTemplateW(interp: () => boolean): boolean {
   const save = pos, c = _n;
   leafSlotW('$templateHead', t); pos++;
   for (;;) {
-    if (!interp()) { back(save); _n = c; return false; }
+    ${ir.tpl?.holeCtx ? `const _hc = _ctx; _ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir.tpl.holeCtx.set, '_hc')}; const _ok = interp(); _ctx = _hc;
+    if (!_ok) { back(save); _n = c; return false; }` : 'if (!interp()) { back(save); _n = c; return false; }'}
     const next = peek();
     if (next === null) { back(save); _n = c; return false; }
     if (next.kid === ${kidOf(ids, '$templateMiddle')}) { leafSlotW('$templateMiddle', next); pos++; continue; }
@@ -2996,7 +2997,7 @@ function matchTemplateAstKids(interp: () => unknown | null): { kids: unknown[]; 
   kids.push(_shapeLeafString(t));
   pos++;
   for (;;) {
-    const holeAst = interp();
+    ${ir.tpl?.holeCtx ? `const _hc = _ctx; _ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir.tpl.holeCtx.set, '_hc')}; const holeAst = interp(); _ctx = _hc;` : 'const holeAst = interp();'}
     if (holeAst === null) { _shapeTplRestore(saveSnap); return null; }
     kids.push(holeAst);
     const next = peek();
