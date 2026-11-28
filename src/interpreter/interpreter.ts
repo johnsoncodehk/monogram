@@ -1,5 +1,5 @@
 import type { Grammar, RuleExpr, RuleDecl } from '../grammar/types.ts';
-import { CTX_SPAN, ctxReserves, ctxWordOfMode, gtComposites, isKeywordLiteral, readsSyncFn, whenTest } from '../grammar/grammar-utils.ts';
+import { ctxEquation, ctxSpan, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
 import { analyzeGrammar, findEntryRule, markupContainerOf } from '../grammar/grammar-analysis.ts';
 import { compileTokenizer, lexSpecOf, type Token } from './lexer.ts';
 import { assignTargetWalker } from './assign-targets-cst.ts';
@@ -40,8 +40,11 @@ export function createParser(grammar: Grammar) {
     tokenizers.set(grammar, lex);
   }
   const tokenize = lex;
-  // The context word's value under each context marker (grammar-utils.ts ctxWordOfMode).
-  const splitSync = readsSyncFn(grammar);
+  // A memo key joins a position with the context word: pos * CTX_SPAN + word.
+  const CTX_SPAN = ctxSpan(grammar.params);
+  const whenTests = new Map<string, { mask: number; val: number }>(), ctxEqs = new Map<object, { keep: number; set: number }>();
+  const whenOf = (cond: string) => whenTests.get(cond) ?? whenTests.set(cond, whenTest(cond, grammar.params)).get(cond)!;
+  const eqOf = (eqs: Readonly<Record<string, boolean>>) => ctxEqs.get(eqs) ?? ctxEqs.set(eqs, ctxEquation(eqs, grammar.params)).get(eqs)!;
   const tokenNames = new Set(grammar.tokens.map(t => t.name));
 
 
@@ -82,10 +85,15 @@ export function createParser(grammar: Grammar) {
   // connector literal has a declared LedPrec is precedence-gated; chainRhs leds must
   // end in a self-operand (the trailing ref the chain re-parses at the level's bp).
   const ledPrecOf = new Map<object, { lbp: number; rhsBp: number | null }>();
+  // A gated led (LedPrec.when): it exists only where the word passes the test.
+  const ledWhenOf = new Map<object, { mask: number; val: number }>();
+  const ledWhen = new Map((grammar.ledPrecs ?? []).flatMap((lp) => (lp.when !== undefined ? [[lp.connector, whenTest(lp.when, grammar.params)] as const] : [])));
   for (const [ruleName, { leds }] of prattClassified.entries()) {
     for (const led of leds) {
       const first = led.items[0];
       if (first?.type !== 'literal') continue;
+      const gate = ledWhen.get(first.value);
+      if (gate !== undefined) ledWhenOf.set(led, gate);
       const lp = ledPrecByConnector.get(first.value);
       if (!lp) continue;
       if (lp.rhsBp !== null) {
@@ -319,7 +327,10 @@ export function createParser(grammar: Grammar) {
   // bodies only (a punctuation literal would need matchLiteral's split-`>` semantics) → else
   // the recursive path stands. `null` cached = no fast form for this node.
   const notKwCache = new Map<RuleExpr, Set<string> | null>();
-  function notKwSet(notNode: RuleExpr): Set<string> | null {
+  // The keywords a guard refuses, and those it refuses only where a condition holds (its `when`
+  // items: grammar-utils.ts notCtxWords); null when its body is not keywords alone.
+  type NotKw = { kw: Set<string>; ctxw: Array<{ text: string; mask: number; val: number }> };
+  function notKwSet(notNode: RuleExpr): NotKw | null {
     const cached = notKwCache.get(notNode);
     if (cached !== undefined) return cached;
     const set = new Set<string>();
@@ -328,7 +339,8 @@ export function createParser(grammar: Grammar) {
         : e.type === 'alt' ? e.items.every(collect)
         : false;
     const body = (notNode as Extract<RuleExpr, { type: 'not' }>).body;
-    const result = collect(body) && set.size > 0 ? set : null;
+    const ctxw = notCtxWords(body, grammar.params);
+    const result = collect(notStaticBody(body)) && set.size > 0 && ctxw.every((w) => isKeywordLiteral(w.text)) ? { kw: set, ctxw } : null;
     notKwCache.set(notNode, result);
     return result;
   }
@@ -348,7 +360,7 @@ export function createParser(grammar: Grammar) {
     // Packrat memo for pratt/left-recursive rules (Expr, Type, …): cache the
     // parse result + end position by start position, so backtracking doesn't
     // re-parse the same rule at the same spot. Sound because a rule's result is
-    // a function of its start position alone (the suppressed and capped parses
+    // a function of its start position and context word (the capped parses
     // that are not bypass the memo — see parseRule). The result includes the node's
     // cap (`_prattCapped`): a hit restores it, so a construct that reads it after a
     // trailing self operand (cap propagation) sees the same flag as a fresh parse.
@@ -433,16 +445,9 @@ export function createParser(grammar: Grammar) {
       return null;
     }
 
-    // LED-connector exclusion (no-`in`-style contexts). `suppressNext` is set by a
-    // `group` node carrying `suppress`, then consumed by the NEXT pratt/left-rec
-    // rule it wraps; `suppressCur` is that rule's active exclusion. Recursive
-    // parsePratt (operator RHS) inherit it; a nested parseRule (bracketed group,
-    // operand of a non-op LED) resets it — matching the spec's [~In] propagation.
-    let suppressNext: Set<string> | null = null;
     // The node before the item the current sequence is matching, for a target check that opens an
     // opt / alternation branch (matchSeqAssignTargets); undefined at a rule's start.
     let assignTargetPrev: CstChild | undefined;
-    let suppressCur: Set<string> | null = null;
 
     // A reference to the template token, matched at the current position: the token itself (a
     // template with no holes), or a head·hole·(middle·hole)*·tail chain whose holes are parsed
@@ -499,34 +504,25 @@ export function createParser(grammar: Grammar) {
       // Non-recursive rules don't reset context and aren't memoized.
       if (!isPratt && !isLeftRec) return parseNonRec(rule);
 
-      // Consume any pending LED exclusion: it applies to THIS rule only, so clear
-      // the pending slot first (nested parseRule calls reset to allow-in).
-      const mySup = suppressNext;
-      suppressNext = null;
-
-      // Memoizable (pratt / left-recursive): look up by start position. A
-      // suppressed parse (no-`in` context) or a capped parse (parseLimit active,
-      // from the mixfix re-bind retry) is context/position+cap dependent, so it
-      // bypasses the position-keyed packrat memo entirely.
+      // Memoizable (pratt / left-recursive): look up by start position and the context word it
+      // reads. A capped parse (parseLimit active, from the mixfix re-bind retry) is
+      // position+cap dependent, so it bypasses the memo entirely.
       const capped = parseLimit >= 0;
       const start = pos;
       let m = memo.get(name);
       const key = start * CTX_SPAN + (ctxWord & ctxObserve.get(name)!);
-      const hit = !mySup && !capped ? m && m.get(key) : undefined;
+      const hit = !capped ? m && m.get(key) : undefined;
       // A hit met inside a verifying re-parse is returned: verifying it too would re-parse every
       // nesting level again (exponential in depth); each entry is still verified where it is hit
       // outside one.
       const verify = hit !== undefined && MEMO_VERIFY && !memoVerifying;
       if (hit !== undefined && !verify) { pos = hit.end; _prattCapped = hit.capped; return hit.node; }
 
-      const prevSup = suppressCur;
-      suppressCur = mySup;
       let result: CstNode | null;
       if (verify) memoVerifying = true;
       try {
         result = isPratt ? parsePratt(rule, 0) : parseLeftRec(rule);
       } finally {
-        suppressCur = prevSup;
         if (verify) memoVerifying = false;
       }
       if (verify) {   // MEMO_VERIFY: the entry must be what the parse it stands for returns
@@ -536,7 +532,7 @@ export function createParser(grammar: Grammar) {
         }
         return result;
       }
-      if (!mySup && !capped) {
+      if (!capped) {
         if (!m) { m = new Map(); memo.set(name, m); }
         m.set(key, { node: result, end: pos, capped: isPratt && result !== null && _prattCapped });
       }
@@ -809,9 +805,9 @@ export function createParser(grammar: Grammar) {
         for (const led of leds) {
           if (led.items[0]?.type === 'op' || led.items[0]?.type === 'postfix') continue;
           if (tailClosed && accessTailLeds.has(led.items)) continue;   // no access tail after a postfix
-          // Skip a LED whose connector is excluded in this context (e.g. `in` under
-          // a no-`in` for-head) — it rebinds to the enclosing rule instead.
-          if (suppressCur && led.items[0]?.type === 'literal' && suppressCur.has(led.items[0].value)) continue;
+          // A gated led (`in` under [~In]) exists only where the word passes its test.
+          const gate = ledWhenOf.get(led);
+          if (gate !== undefined && (ctxWord & gate.mask) !== gate.val) continue;
           // Precedence gate for alternative-form LEDs: without it they bind maximally
           // tight (`a == b ? c : d` mis-grouped as `a == (b ? c : d)`).
           const lp = ledPrecOf.get(led);
@@ -996,23 +992,15 @@ export function createParser(grammar: Grammar) {
             assignTargetPrev = outerPrev;
             return node ? [node] : null;
           }
-          // A `suppress`-carrying group disables the listed LED connectors for the
-          // rule it wraps: stage them for the next parseRule to pick up. The staging ends with
-          // the group: a body that never enters that rule (its FIRST set refuses the token, so
-          // `exclude('in', Expr)` before a `;` matches nothing) leaves nothing staged for the
-          // NEXT rule after the group (`for (; a in b;)` reads its `in`).
           // A `when` group exists only where its condition holds over the word in force.
-          if (expr.when !== undefined) { const w = whenTest(expr.when); if ((ctxWord & w.mask) !== w.val) return null; }
-          // A context marker parses its body in its word, then puts back the one in force.
-          if (expr.ctxMode) {
-            const outer = ctxWord; ctxWord = ctxWordOfMode(expr.ctxMode, splitSync);
+          if (expr.when !== undefined) { const w = whenOf(expr.when); if ((ctxWord & w.mask) !== w.val) return null; }
+          // A `ctx` group parses its body in the word its equations make, then puts back the one in force.
+          if (expr.ctx !== undefined) {
+            const e = eqOf(expr.ctx);
+            const outer = ctxWord; ctxWord = (ctxWord & e.keep) | e.set;
             try { return matchExpr(expr.body); } finally { ctxWord = outer; }
           }
-          if (!expr.suppress || !expr.suppress.length) return matchExpr(expr.body);
-          suppressNext = new Set(expr.suppress);
-          const r = matchExpr(expr.body);
-          suppressNext = null;
-          return r;
+          return matchExpr(expr.body);
         }
         case 'not': {
           // Zero-width negative lookahead: succeed (no children) iff the body
@@ -1020,10 +1008,9 @@ export function createParser(grammar: Grammar) {
           const kw = notKwSet(expr);
           if (kw) {                                              // fast path: one membership test
             const tok = peek();
-            const hit = !!tok && tok.type !== '' && tokenNames.has(tok.type) && (kw.has(tok.text) || (!!expr.reservable && ctxReserves(ctxWord, tok.text)));
+            const hit = !!tok && tok.type !== '' && tokenNames.has(tok.type) && (kw.kw.has(tok.text) || kw.ctxw.some((w) => (ctxWord & w.mask) === w.val && w.text === tok.text));
             return hit ? null : [];
           }
-          if (expr.reservable) throw new Error('interpreter: a reservable guard must test keywords');
           const saved = pos;
           const m = matchExpr(expr.body);
           pos = saved;

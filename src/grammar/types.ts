@@ -576,6 +576,9 @@ export interface LedPrec {
   sameAs?: string;       // lbp = lbp(thisLadderOp)
   below?: string;        // lbp = lbp(thisLadderOp) - 1
   chainRhs?: boolean;    // trailing self-operand at this lbp (default: full expression)
+  // The led exists only where this condition over the context parameters holds (a `when`
+  // condition: ECMAScript's `[+In] RelationalExpression in ShiftExpression` is `when: '+in'`).
+  when?: string;
 }
 
 // Every node may carry an author-written NAME (src/api.ts `arm` / `field`; read through
@@ -594,11 +597,10 @@ type RuleExprNode =
   // every consumer reads it from the reference and none infers it from the parse context.
   | { type: 'ref'; name: string; hole?: string }
   | { type: 'quantifier'; body: RuleExpr; kind: '*' | '+' | '?' }
-  // `ctxMode` marks a subtree as [Await]/[Yield] context (the spec's grammar parameter):
-  // every parser (the interpreter, the jsTarget parser, the portable IR's `ctx` step) parses the
-  // body with the context word set to the marker's (grammar-utils.ts ctxWordOfMode).
-  // Every OTHER consumer treats this exactly like a plain transparent group (recurse
-  // into `body`), so the marker is invisible outside the parsers.
+  // `ctx`: the equations of the grammar's context parameters for the body (api.ts `ctx`; the
+  // spec's `[+Yield]` / `[~In]` at a reference): every parser parses the body with the named
+  // parameters set or cleared and the others copied (grammar-utils.ts ctxEquation). Every OTHER
+  // consumer treats it as a plain transparent group (recurse into `body`).
   // `treeSitterRelaxed`: a TREE-SITTER-ONLY alternate rendering. The parser (and every other
   // generator) uses `body` — the strict form; gen-tree-sitter renders `treeSitterRelaxed` instead.
   // Lets a PARSER-only constraint that is correct but tree-sitter-GLR-hostile (e.g.
@@ -618,11 +620,12 @@ type RuleExprNode =
   // as a shared rule of this name and renders each reference as `$.<name>` — sharing its
   // states instead of inlining (and duplicating) them at every use site (issue #46).
   // Visibility follows tree-sitter's `_`-prefix convention.
-  // `when`: a condition over the context word (grammar-utils.ts CTX_PARAMS, whenTest): the body
-  // exists only where it holds (`when('+yield', ...)`; an empty body is a zero-width test). The
-  // parsers read it (the fork evaluates it per family, the portable IR tests the word); every
-  // other consumer (tree-sitter, TextMate, Monarch, shapes) sees a transparent group: erased.
-  | { type: 'group'; body: RuleExpr; suppress?: string[]; ctxMode?: 'await' | 'yield' | 'asyncgen' | 'reset'; when?: string; treeSitterRelaxed?: RuleExpr; treeSitterRuleName?: string; capBelow?: string; atLevel?: string }   // suppress: LED connectors disabled while parsing body (e.g. no-`in`)
+  // `when`: a condition over the grammar's context parameters (Grammar.params; grammar-utils.ts
+  // whenTest): the body exists only where it holds (`when('+yield', ...)`; an empty body is a
+  // zero-width test; `[$, when('+in', 'in'), $]` gates a led). The parsers read it; every other
+  // consumer (tree-sitter, TextMate, Monarch, shapes) sees a transparent group: erased (inside a
+  // `not`, dropped: grammar-utils.ts notStaticBody).
+  | { type: 'group'; body: RuleExpr; ctx?: Readonly<Record<string, boolean>>; when?: string; treeSitterRelaxed?: RuleExpr; treeSitterRuleName?: string; capBelow?: string; atLevel?: string }
   // Zero-width negative lookahead: matches (consuming nothing) iff `body` does
   // NOT match at the current position. Used to express disambiguations the
   // longest-match parser can't reach by structure alone (e.g. a `<…>` type-arg
@@ -634,11 +637,10 @@ type RuleExprNode =
   // identifier token are reserved (gen-textmate collectReservedWords), the `>`-led
   // punctuators it tests (grammar-utils gtComposites), a `not(L)` before an
   // optional `L…` (gen-tree-sitter's lowering).
-  // `reservable`: this is the bare-identifier reserved-word guard (notReservedExpr).
-  // Every parser also refuses the words the context word in force reserves (grammar-utils.ts
-  // CTX_WORDS) — so `await`/`yield` lose their identifier reading inside an async/generator
-  // body; the portable IR as an `aheadCtx` step. Invisible elsewhere.
-  | { type: 'not'; body: RuleExpr; reservable?: boolean }
+  // A `when(cond, 'word')` item of its alternation is refused only where cond holds (the
+  // reserved-word guard's `[~Yield] yield`: grammar-utils.ts notCtxWords; the portable IR's
+  // `aheadCtx` step); every consumer but the parsers drops it (notStaticBody).
+  | { type: 'not'; body: RuleExpr }
   // Zero-width "no LineTerminator here" assertion: matches (consuming nothing)
   // iff the NEXT token is on the same line (no preceding newline). Encodes
   // ECMAScript/TS restricted productions like an array/indexed-access type's `[`,
@@ -698,6 +700,9 @@ export interface Grammar<R extends string = string> {
   tokens: TokenDecl[];
   precs: PrecLevel[];
   ledPrecs?: LedPrec[];
+  // The context parameters (docs/GRAMMAR.md "Contexts"): name -> value at entry, in bit order
+  // (grammar-utils.ts whenTest / ctxEquation). Absent: none (a `when` or `ctx` is refused).
+  params?: Readonly<Record<string, boolean>>;
   // The `>` re-scan, DECLARED: `>` closes a bracket (TypeScript's type arguments, a JSX tag) where
   // a `>`-led operator could also begin, so the lexer scans every `>` alone and the parser composes
   // `>>`, `>=`, `>>>=` … from adjacent single `>` tokens where it reads an operator (tsc's

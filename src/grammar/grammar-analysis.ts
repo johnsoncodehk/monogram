@@ -13,7 +13,7 @@
 // reserved-aware "qualKeys" variant) and every parse CONTROL loop. The interpreter keeps its
 // loops independent so it remains a genuine oracle for the emitter's loops — an oracle sharing
 // the suspect machinery could not catch bugs in it.
-import { ZERO_WIDTH_MARKERS, ctxObserves, isZeroWidthMarker, whenTest } from './grammar-utils.ts';
+import { ZERO_WIDTH_MARKERS, ctxObserves, isZeroWidthMarker, notStaticBody, whenTest } from './grammar-utils.ts';
 import type { Grammar, RuleExpr, RuleDecl, ElementRegion } from './types.ts';
 import { tokenPatternFirstCharSet } from './token-pattern.ts';
 
@@ -161,7 +161,7 @@ export function analyzeGrammar(grammar: Grammar) {
     const bp = (i + 1) * 2;
     for (const op of level.operators) {
       if (op.position === 'prefix') {
-        prefixOps.set(op.value, { lbp: 0, rbp: level.assoc === 'right' ? bp - 1 : bp, assoc: level.assoc, position: 'prefix', requireAssignTarget: op.requireAssignTarget, ...(op.capped ? { capBp: bp } : {}), ...(op.when !== undefined ? { when: whenTest(op.when) } : {}) });
+        prefixOps.set(op.value, { lbp: 0, rbp: level.assoc === 'right' ? bp - 1 : bp, assoc: level.assoc, position: 'prefix', requireAssignTarget: op.requireAssignTarget, ...(op.capped ? { capBp: bp } : {}), ...(op.when !== undefined ? { when: whenTest(op.when, grammar.params) } : {}) });
         if (op.requireAssignTarget) requireAssignTargetOps.add(op.value);
       } else if (op.position === 'postfix') {
         postfixOpValues.add(op.value);
@@ -670,37 +670,6 @@ export function analyzeGrammar(grammar: Grammar) {
     }
   }
 
-  // ── Suppress sets ──
-  // The LED connectors a `suppress` group disables (`exclude('in', Expr)`: no `in` in a for-head)
-  // are a constant of the grammar at each site, so a compiled parser never builds one at run time:
-  // each distinct set is kept once here, sorted, in first-occurrence order over the rules; set 0 is
-  // the empty set, the state outside every suppress group. A compiled parser holds the index of the
-  // set in force, and which sets disable a led is decided here too (suppressedIn), so it tests an
-  // index, never a set.
-  const suppressSets: string[][] = [[]];
-  const suppressSetIds = new Map<string, number>([['[]', 0]]);
-  const suppressKey = (connectors: readonly string[]) => JSON.stringify([...new Set(connectors)].sort());
-  const collectSuppress = (e: RuleExpr): void => {
-    if (e.type === 'group' && e.suppress && e.suppress.length) {
-      const key = suppressKey(e.suppress);
-      if (!suppressSetIds.has(key)) { suppressSetIds.set(key, suppressSets.length); suppressSets.push(JSON.parse(key)); }
-    }
-    if (e.type === 'seq' || e.type === 'alt') e.items.forEach(collectSuppress);
-    else if (e.type === 'quantifier' || e.type === 'group' || e.type === 'not') collectSuppress(e.body);
-    else if (e.type === 'sep') collectSuppress(e.element);
-  };
-  for (const rule of grammar.rules) collectSuppress(rule.body);
-  // The index of a suppress group's connector set.
-  const suppressSetOf = (connectors: readonly string[]): number => {
-    const id = suppressSetIds.get(suppressKey(connectors));
-    if (id === undefined) throw new Error(`suppress set ${suppressKey(connectors)} is not a group of this grammar`);
-    return id;
-  };
-  // The sets that disable a led whose first literal is `connector` (none for a led without one):
-  // the led is tried only while the set in force is none of them.
-  const suppressedIn = (connector: string | null): number[] =>
-    connector === null ? [] : suppressSets.flatMap((set, i) => (set.includes(connector) ? [i] : []));
-
   return {
     tokenNames,
     opTable, prefixOps, noUnaryLhsOps, postfixOpValues, requireAssignTargetOps,
@@ -711,7 +680,6 @@ export function analyzeGrammar(grammar: Grammar) {
     maxBp, ruleByName, leftRecSet, prattClassified, leftRecClassified,
     templateTokenName, templateTokenNames,
     firstSets, exprFirst, ruleSecond, exprSecond, exprSecondBy,
-    suppressSets, suppressSetOf, suppressedIn,
     // The context-word bits each rule's parse reads (grammar-utils.ts ctxObserves): with the rule,
     // the key of a memo entry and of a reusable row.
     ctxObserve: ctxObserves(grammar, prattRules),
@@ -730,14 +698,14 @@ export function analyzeGrammar(grammar: Grammar) {
 //     kind also begins with its head);
 //   - a prefix-operator item (`prefix $`) is each prefix operator of the precedence table;
 //   - a `not` over a body that reads exactly one token removes that body's symbols from what the
-//     items after it begin with; a reserved-word guard removes them except the context's words
-//     (`maybeWords`: whether those are reserved is the context's, known only at run time);
+//     items after it begin with, except the words it refuses only in some contexts (its `when`
+//     items: whether those are refused is the context's, known only at run time);
 //     `not(not(X))` keeps only X's FIRST; every other zero-width test keeps everything.
 // Which kinds may carry a literal is the lexer plan's (`kindsOf`, a superset; none: no token does),
 // handed in as data: this analysis knows the grammar, not the lexer. A symbol is a literal's text,
 // or KIND + a token kind's name.
 export const KIND = '\u0000';
-export type ConcreteLex = { kindsOf: (lit: string) => readonly string[]; gtComps: readonly string[]; maybeWords: readonly string[] };
+export type ConcreteLex = { kindsOf: (lit: string) => readonly string[]; gtComps: readonly string[] };
 export function concreteFirst(grammar: Grammar, a: ReturnType<typeof analyzeGrammar>, lex: ConcreteLex) {
   const literals = new Set<string>();
   const collect = (e: RuleExpr): void => {
@@ -757,7 +725,7 @@ export function concreteFirst(grammar: Grammar, a: ReturnType<typeof analyzeGram
     switch (e.type) {
       case 'literal': return lex.gtComps.includes(e.value) ? null : [e.value];
       case 'ref': return a.tokenNames.has(e.name) ? kindSyms(e.name) : null;
-      case 'group': return e.suppress || e.ctxMode ? null : oneToken(e.body);
+      case 'group': return e.ctx !== undefined || e.when !== undefined ? null : oneToken(e.body);
       case 'seq': return e.items.length === 1 ? oneToken(e.items[0]!) : null;
       case 'alt': { const out: string[] = []; for (const it of e.items) { const m = oneToken(it); if (m === null) return null; out.push(...m); } return out; }
       default: return null;
@@ -770,10 +738,10 @@ export function concreteFirst(grammar: Grammar, a: ReturnType<typeof analyzeGram
   const keepOf = (e: RuleExpr): Keep | null => {
     if (e.type !== 'not') return null;
     if (e.body.type === 'not') { const f = first(e.body.body); return f.empty ? null : (s) => f.syms.has(s); }
-    const m = oneToken(e.body);
+    const m = oneToken(notStaticBody(e.body));   // a word it refuses only in some contexts may begin the item
     if (m === null) return null;
     const out = new Set(m);
-    return e.reservable ? (s) => !out.has(s) || lex.maybeWords.includes(s) : (s) => !out.has(s);
+    return (s) => !out.has(s);
   };
   const ZERO = new Set<RuleExpr['type']>([...ZERO_WIDTH_MARKERS, 'op', 'postfix']);
   function seqF(items: readonly RuleExpr[]): F {

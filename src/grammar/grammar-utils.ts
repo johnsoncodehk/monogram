@@ -14,89 +14,93 @@ import type { Grammar, RuleExpr } from './types.ts';
 export const ZERO_WIDTH_MARKERS: ReadonlySet<RuleExpr['type']> = new Set<RuleExpr['type']>(['not', 'sameLine', 'noCommentBefore', 'noMultilineFlowBefore', 'notLeftLeaf', 'assignTarget']);
 export const isZeroWidthMarker = (t: RuleExpr['type']): boolean => ZERO_WIDTH_MARKERS.has(t);
 
-/** The grammar's context parameters (docs/GRAMMAR.md "Contexts: `when`"), one bit each of the
- *  context WORD (bit 1 << index): `await` and `yield` are ECMAScript's [Await] / [Yield].
- *  `syncFn` is TRANSITIONAL (kind: transition; end state: the declared parameters with goals,
- *  where the Module goal's entry word sets `await`; exit: the goals step deletes it and the
- *  `await` operator's gate becomes `when('+await')`): it is set in a body where `await` is the
- *  operator in no goal (a non-async function, method, arrow, accessor, class element) and clear
- *  at the top level, which the one entry reads as both goals (Module: the operator, Script: the
- *  identifier), and in an async body. */
-export const CTX_PARAMS = ['await', 'yield', 'syncFn'] as const;
-export type CtxMode = 'await' | 'yield' | 'asyncgen' | 'reset';
-/** A `when` condition (`'+yield'`, `'~syncFn'`, `'+a ~b'`: a conjunction) as the test
+/** The grammar's context parameters (docs/GRAMMAR.md "Contexts"), declared by the grammar
+ *  (`Grammar.params`: name -> its value at entry), one bit each of the context WORD in declaration
+ *  order: bit 1 << k is set where parameter k DIFFERS from its entry value, so the entry word is 0.
+ *  ECMAScript's are [Await], [Yield] and [In]; JavaScript's `syncFn` is TRANSITIONAL (kind:
+ *  transition; end state: goals, where the Module goal's entry word sets `await`; exit: the goals
+ *  step deletes it and the `await` operator's gate becomes `when('+await')`): it is set in a body
+ *  where `await` is the operator in no goal (a non-async function, method, arrow, accessor, class
+ *  element) and clear at the top level, which the one entry reads as both goals (Module: the
+ *  operator, Script: the identifier), and in an async body. */
+export type CtxParams = Readonly<Record<string, boolean>>;
+const paramBit = (params: CtxParams | undefined, name: string, where: string): { bit: number; entry: boolean } => {
+  const names = Object.keys(params ?? {});
+  const i = names.indexOf(name);
+  if (i < 0) throw new Error(`${where}: '${name}' is not a context parameter of this grammar (declared: ${names.length ? names.join(', ') : 'none'}; Grammar.params)`);
+  return { bit: 1 << i, entry: params![name]! };
+};
+/** A `when` condition (`'+yield'`, `'~in'`, `'+a ~b'`: a conjunction) as the test
  *  `(word & mask) === val`. An unknown parameter is an error, not a condition that never holds. */
-export function whenTest(cond: string): { mask: number; val: number } {
+export function whenTest(cond: string, params: CtxParams | undefined): { mask: number; val: number } {
   let mask = 0, val = 0;
   for (const part of cond.trim().split(/\s+/)) {
-    const i = CTX_PARAMS.indexOf(part.slice(1) as typeof CTX_PARAMS[number]);
-    if ((part[0] !== '+' && part[0] !== '~') || i < 0) throw new Error(`when(${JSON.stringify(cond)}): '${part}' is not +p / ~p over the context parameters ${CTX_PARAMS.join(', ')}`);
-    mask |= 1 << i; if (part[0] === '+') val |= 1 << i;
+    if (part[0] !== '+' && part[0] !== '~') throw new Error(`when(${JSON.stringify(cond)}): '${part}' is not +p / ~p`);
+    const { bit, entry } = paramBit(params, part.slice(1), `when(${JSON.stringify(cond)})`);
+    mask |= bit; if ((part[0] === '+') !== entry) val |= bit;
   }
   return { mask, val };
 }
-/** Whether some `when` of the grammar (an item or an operator) reads `syncFn`: only then does a
- *  reset body differ from the top level (the bit is set there), so a grammar that never reads it
- *  keeps one context for both. */
-export function readsSyncFn(g: Pick<Grammar, 'rules' | 'precs'>): boolean {
-  const bit = 1 << CTX_PARAMS.indexOf('syncFn');
-  const reads = (c: string | undefined): boolean => c !== undefined && (whenTest(c).mask & bit) !== 0;
-  if (g.precs.some((l) => l.operators.some((o) => reads(o.when)))) return true;
-  const walk = (e: RuleExpr): boolean => {
-    if (!e || typeof e !== 'object') return false;
-    switch (e.type) {
-      case 'group': return reads(e.when) || walk(e.body);
-      case 'seq': case 'alt': return e.items.some(walk);
-      case 'quantifier': case 'not': return walk(e.body);
-      case 'sep': return walk(e.element);
-      default: return false;
-    }
-  };
-  return g.rules.some((r) => walk(r.body));
-}
-/** The word a context marker sets (awaitCtx / yieldCtx / asyncGenCtx / resetCtx). */
-export function ctxWordOfMode(mode: CtxMode, splitSync: boolean): number {
-  const sync = splitSync ? 4 : 0;
-  return mode === 'await' ? 1 : mode === 'yield' ? 2 | sync : mode === 'asyncgen' ? 3 : sync;
+/** Every bit of the grammar's context word. */
+export const ctxAll = (params: CtxParams | undefined): number => (1 << Object.keys(params ?? {}).length) - 1;
+/** A `ctx` group's equations (`{ yield: true, in: true }`; a parameter it does not name is copied)
+ *  as the word its body runs in: `(word & keep) | set`. */
+export function ctxEquation(eqs: Readonly<Record<string, boolean>>, params: CtxParams | undefined): { keep: number; set: number } {
+  let fixed = 0, set = 0;
+  for (const [name, v] of Object.entries(eqs)) {
+    const { bit, entry } = paramBit(params, name, `ctx(${JSON.stringify(eqs)})`);
+    fixed |= bit; if (v !== entry) set |= bit;
+  }
+  return { keep: ctxAll(params) & ~fixed, set };
 }
 /** The number of distinct values of the context word: a key that joins a position with a word
- *  (the packrat memo's) is `pos * CTX_SPAN + word`. */
-export const CTX_SPAN = 1 << CTX_PARAMS.length;
-/** The operator word each context bit reserves in an identifier's reserved-word guard
- *  (`reservableNot`): CTX_WORDS[i] is refused where bit 1 << i is set. */
-export const CTX_WORDS: readonly string[] = ['await', 'yield'];
-/** The bits of the word a reserved-word guard reads (those of CTX_WORDS). */
-export const CTX_WORD_BITS = 3;
-/** Whether a reserved-word guard refuses `text` in context `word` (beyond its own words). */
-export function ctxReserves(word: number, text: string): boolean {
-  if ((word & CTX_WORD_BITS) === 0) return false;
-  const i = CTX_WORDS.indexOf(text);
-  return i >= 0 && (word & (1 << i)) !== 0;
+ *  (the packrat memo's) is `pos * ctxSpan + word`. */
+export const ctxSpan = (params: CtxParams | undefined): number => 1 << Object.keys(params ?? {}).length;
+/** The words a negative lookahead refuses only in some contexts: the `when(cond, 'word')` items
+ *  of its alternation (the reserved-word guard `not(alt(...reservedWords, when('+yield',
+ *  'yield')))`: ECMAScript's IdentifierReference `[~Yield] yield`). Every other consumer than a
+ *  parser drops them (a guard that refuses a word in some context refuses it in none of a
+ *  context-free reading). */
+export function notCtxWords(body: RuleExpr, params: CtxParams | undefined): Array<{ text: string; mask: number; val: number }> {
+  const items = body.type === 'alt' ? body.items : [body];
+  return items.flatMap((it) => (it.type === 'group' && it.when !== undefined && it.body.type === 'literal' ? [{ text: it.body.value, ...whenTest(it.when, params) }] : []));
 }
-/** The bits of the context word each rule's parse can read: a `when` (an item, or a gated
- *  operator of a Pratt rule), a reserved-word guard, or a rule it reaches, without a context
- *  marker in between (a marker sets the whole word, so what lies under it reads the marker's word,
- *  not the caller's). A rule's parse is a function of (position, word & observes): the key a memo
- *  entry or a reused row needs beside the rule. */
-export function ctxObserves(g: Pick<Grammar, 'rules' | 'precs'>, prattRules: ReadonlySet<string>): Map<string, number> {
-  const gatedOps = g.precs.reduce((m, l) => l.operators.reduce((n, o) => (o.when !== undefined ? n | whenTest(o.when).mask : n), m), 0);
-  const direct = new Map<string, number>(), reaches = new Map<string, Set<string>>();
+/** A `not` body without its `when` items (the context-free reading of a guard: notCtxWords). */
+export function notStaticBody(body: RuleExpr): RuleExpr {
+  if (body.type !== 'alt') return body;
+  const items = body.items.filter((it) => !(it.type === 'group' && it.when !== undefined));
+  return items.length === body.items.length ? body : items.length === 1 ? items[0]! : { ...body, items };
+}
+/** The bits of the context word each rule's parse can read: a `when` (an item, a gated led or a
+ *  gated operator of a Pratt rule), or a rule it reaches, minus the bits a `ctx` group on the way
+ *  fixes (what lies under it reads the group's value, not the caller's). A rule's parse is a
+ *  function of (position, word & observes): the key a memo entry or a reused row needs beside the
+ *  rule. */
+export function ctxObserves(g: Pick<Grammar, 'rules' | 'precs' | 'params' | 'ledPrecs'>, prattRules: ReadonlySet<string>): Map<string, number> {
+  const gatedOps = g.precs.reduce((m, l) => l.operators.reduce((n, o) => (o.when !== undefined ? n | whenTest(o.when, g.params).mask : n), m), 0);
+  const gatedLeds = new Map((g.ledPrecs ?? []).flatMap((lp) => (lp.when !== undefined ? [[lp.connector, whenTest(lp.when, g.params).mask] as const] : [])));
+  const all = ctxAll(g.params);
+  const direct = new Map<string, number>(), reaches = new Map<string, Array<[string, number]>>();
   for (const r of g.rules) {
-    let bits = prattRules.has(r.name) ? gatedOps : 0;
-    const refs = new Set<string>();
-    const walk = (e: RuleExpr): void => {
+    const pratt = prattRules.has(r.name);
+    let bits = pratt ? gatedOps : 0;
+    const refs: Array<[string, number]> = [];
+    const walk = (e: RuleExpr, keep: number): void => {
       if (!e || typeof e !== 'object') return;
       switch (e.type) {
-        case 'ref': refs.add(e.name); if (e.hole !== undefined) refs.add(e.hole); return;
-        case 'group': if (e.ctxMode) return; if (e.when !== undefined) bits |= whenTest(e.when).mask; walk(e.body); return;
-        case 'not': if (e.reservable) bits |= CTX_WORD_BITS; walk(e.body); return;
-        case 'seq': case 'alt': e.items.forEach(walk); return;
-        case 'quantifier': walk(e.body); return;
-        case 'sep': walk(e.element); return;
+        case 'literal': if (pratt) bits |= (gatedLeds.get(e.value) ?? 0) & keep; return;   // a gated led's connector (over-approximate: any use of the word)
+        case 'ref': refs.push([e.name, keep]); if (e.hole !== undefined) refs.push([e.hole, keep]); return;
+        case 'group':
+          if (e.when !== undefined) bits |= whenTest(e.when, g.params).mask & keep;
+          walk(e.body, e.ctx !== undefined ? keep & ctxEquation(e.ctx, g.params).keep : keep);
+          return;
+        case 'seq': case 'alt': e.items.forEach((x) => walk(x, keep)); return;
+        case 'quantifier': case 'not': walk(e.body, keep); return;
+        case 'sep': walk(e.element, keep); return;
         default: return;
       }
     };
-    walk(r.body);
+    walk(r.body, all);
     direct.set(r.name, bits); reaches.set(r.name, refs);
   }
   const obs = new Map(direct);
@@ -104,7 +108,7 @@ export function ctxObserves(g: Pick<Grammar, 'rules' | 'precs'>, prattRules: Rea
     changed = false;
     for (const [name, refs] of reaches) {
       let b = obs.get(name)!;
-      for (const s of refs) b |= obs.get(s) ?? 0;
+      for (const [s, keep] of refs) b |= (obs.get(s) ?? 0) & keep;
       if (b !== obs.get(name)) { obs.set(name, b); changed = true; }
     }
   }

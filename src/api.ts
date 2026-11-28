@@ -1,6 +1,6 @@
 import type { LedPrec, Grammar, TokenDecl, PrecLevel, PrecOperator, RuleDecl, RuleExpr, MarkupConfig, ElementRegion, IndentConfig, NewlineConfig, StringInterpolation, TokenPattern, AssignTargetContext } from './grammar/types.ts';
 import { computeNullableRules, findEntryRule } from './grammar/grammar-analysis.ts';
-import { whenTest } from './grammar/grammar-utils.ts';
+import { ctxEquation, whenTest } from './grammar/grammar-utils.ts';
 import {
   altPattern, anyChar, followedBy, never, noneOf, notFollowedBy,
   notPrecededBy, oneOf, optPattern, plus, precededBy, range, repeat,
@@ -263,39 +263,23 @@ class AltNode {
   readonly items: Alternative[];
   constructor(items: Alternative[]) { this.items = items; }
 }
-class ExcludeNode {
-  // Parse the wrapped rule, but with the given infix/LED connectors disabled at
-  // the top level (they rebind to the enclosing context). Models grammars with a
-  // "no-`in`" production: a for-head's `var x = E` parses E so a following `in`
-  // is the for-in keyword, not the `in` operator. The excluded tokens are grammar
-  // DATA, so the engine stays language-agnostic.
-  readonly __kind = 'exclude' as const;
-  readonly connectors: string[];
-  readonly items: Element[];
-  constructor(connectors: string[], items: Element[]) { this.connectors = connectors; this.items = items; }
-}
 class CtxNode {
-  // Mark the wrapped items as [Await]/[Yield] context (the ECMAScript grammar
-  // parameter): inside an async function/arrow/method body await is the AwaitExpression
-  // operator (no bare-identifier reading), and inside a generator body yield is the
-  // YieldExpression operator. Every parser parses the body with the context word set
-  // (grammar-utils.ts ctxWordOfMode); every other consumer treats it as a transparent group. Wrap ONLY the async/generator arm's body+params; a nested
-  // non-async function/arrow/class body is simply left UNwrapped (context resets).
+  // The items with the grammar's context parameters set or cleared (Grammar.params; the spec's
+  // `[+Yield]`, `[~In]` at a reference); a parameter the equations do not name is copied.
+  // Every parser parses the body in that word (grammar-utils.ts ctxEquation); every other
+  // consumer treats it as a transparent group.
   readonly __kind = 'ctx' as const;
-  readonly mode: 'await' | 'yield' | 'asyncgen' | 'reset';
+  readonly eqs: Readonly<Record<string, boolean>>;
   readonly items: Element[];
-  constructor(mode: 'await' | 'yield' | 'asyncgen' | 'reset', items: Element[]) { this.mode = mode; this.items = items; }
+  constructor(eqs: Readonly<Record<string, boolean>>, items: Element[]) { this.eqs = eqs; this.items = items; }
 }
 class NotNode {
   readonly __kind = 'not' as const;
   // Zero-width negative lookahead over an element, or an array (a seq, like
   // everywhere else in the rule DSL). Matches nothing; succeeds only when
-  // `item` can't match. `reservable` flags the bare-identifier reserved-word guard
-  // (notReservedExpr) so a parser extends it with the operator words the context word in force
-  // reserves (grammar-utils.ts CTX_WORDS).
+  // `item` can't match.
   readonly item: Element | Sequence;
-  readonly reservable: boolean;
-  constructor(item: Element | Sequence, reservable = false) { this.item = item; this.reservable = reservable; }
+  constructor(item: Element | Sequence) { this.item = item; }
 }
 
 class RelaxNode {
@@ -414,13 +398,6 @@ export function withHoles(token: TokenRef, rule: RuleRef): HolesNode {
   return new HolesNode(token, rule);
 }
 
-// Parse `items` with the given LED connector(s) disabled at the top level (a
-// no-`in`-style context). `exclude('in', Expr)` parses an Expr that stops before
-// a top-level `in`, leaving it for the enclosing rule.
-export function exclude(connectors: string | string[], ...items: Element[]): ExcludeNode {
-  return new ExcludeNode(typeof connectors === 'string' ? [connectors] : connectors, items);
-}
-
 // Parse `strict` (in the parser and all generators) but render `relaxed` for tree-sitter.
 // For a parser-correct constraint that explodes / inflates the tree-sitter GLR table while
 // the highlighter doesn't need it. Each side is a single element or an array (a seq).
@@ -443,29 +420,26 @@ export function atLevel(operator: string, rule: RuleRef): AtLevelNode {
   return new AtLevelNode(operator, rule);
 }
 
-// Mark items as await / yield / async-generator context (see CtxNode). Wrap an
-// async arm's body and params in awaitCtx(...), a generator arm's in yieldCtx(...),
-// an async-generator's in asyncGenCtx(...).
-export function awaitCtx(...items: Element[]): CtxNode { return new CtxNode('await', items); }
-export function yieldCtx(...items: Element[]): CtxNode { return new CtxNode('yield', items); }
-export function asyncGenCtx(...items: Element[]): CtxNode { return new CtxNode('asyncgen', items); }
-// Reset to NO await/yield context (a nested non-async/non-generator function/arrow/
-// method body, a class body, a computed property key, a field initializer). Wrapping a
-// body in resetCtx() inside an already-forked family routes its refs back to the plain
-// family — the boundary the fork transform stops at (the portable targets clear the
-// context word there).
-export function resetCtx(...items: Element[]): CtxNode { return new CtxNode('reset', items); }
+// The items parsed with the named context parameters set (true) or cleared (false); the others
+// are copied from the reference's context: `ctx({ yield: true, await: false }, body)` is the
+// spec's `FunctionBody[+Yield, ~Await]`, `ctx({ in: false }, Expr)` its `Expression[~In]`.
+export function ctx(eqs: Readonly<Record<string, boolean>>, ...items: Element[]): CtxNode { return new CtxNode(eqs, items); }
 
 // The items exist only where the context condition holds: `when('+yield', 'yield', ...)` is
-// ECMAScript's `[+Yield]` (the condition: `+p` / `~p` over grammar-utils.ts CTX_PARAMS, a
+// ECMAScript's `[+Yield]` (the condition: `+p` / `~p` over the grammar's declared params, a
 // conjunction: `'+yield ~await'`). With no items it is a zero-width test. Among a `prefix(...)`'s
-// operators, `when(cond, 'op')` gates that operator. The parsers read it; every other consumer
-// (tree-sitter, TextMate, Monarch) renders the items unconditionally.
+// operators, `when(cond, 'op')` gates that operator; `[$, when('+in', 'in'), $]` gates a led; an
+// item `when(cond, 'word')` of a `not`'s alternation is refused only where cond holds. The
+// parsers read it; every other consumer (tree-sitter, TextMate, Monarch) renders the items
+// unconditionally, and drops them inside a `not`.
 class WhenNode {
   readonly __kind = 'when' as const;
   readonly cond: string;
   readonly items: Element[];
-  constructor(cond: string, items: Element[]) { whenTest(cond); this.cond = cond; this.items = items; }
+  constructor(cond: string, items: Element[]) {
+    if (!/^\s*[+~][A-Za-z_$][\w$]*(\s+[+~][A-Za-z_$][\w$]*)*\s*$/.test(cond)) throw new Error(`when(${JSON.stringify(cond)}): a condition is +p / ~p words`);
+    this.cond = cond; this.items = items;
+  }
 }
 export function when(cond: string, ...items: Element[]): WhenNode { return new WhenNode(cond, items); }
 
@@ -473,11 +447,6 @@ export function when(cond: string, ...items: Element[]): WhenNode { return new W
 // `x` would NOT match here.
 export function not(item: Element | Sequence): NotNode {
   return new NotNode(item);
-}
-// The bare-identifier reserved-word guard (notReservedExpr / notReserved): a `not`
-// a parser extends with await/yield inside those contexts (see NotNode).
-export function reservableNot(item: Element | Sequence): NotNode {
-  return new NotNode(item, true);
 }
 
 // ── Precedence ──
@@ -590,21 +559,13 @@ function toRuleExpr(el: Element, names: Lowering): RuleExpr {
       : { type: 'seq' as const, items: el.items.map(i => toRuleExpr(i, names)) };
     return { type: 'quantifier', body, kind: '+' };
   }
-  if (el instanceof ExcludeNode) {
-    // Reuse the transparent `group` node (every walker recurses into `body`);
-    // `suppress` is read only by the parser's expression engine.
-    const body = el.items.length === 1
-      ? toRuleExpr(el.items[0], names)
-      : { type: 'seq' as const, items: el.items.map(i => toRuleExpr(i, names)) };
-    return { type: 'group', body, suppress: el.connectors };
-  }
   if (el instanceof CtxNode) {
-    // Transparent group carrying the ctxMode marker; only the parsers read ctxMode (see
-    // CtxNode), everyone else recurses into body as a plain group.
+    // Transparent group carrying the equations; only the parsers read them (see CtxNode),
+    // everyone else recurses into body as a plain group.
     const body = el.items.length === 1
       ? toRuleExpr(el.items[0], names)
       : { type: 'seq' as const, items: el.items.map(i => toRuleExpr(i, names)) };
-    return { type: 'group', body, ctxMode: el.mode };
+    return { type: 'group', body, ctx: el.eqs };
   }
   if (el instanceof WhenNode) {
     const body: RuleExpr = el.items.length === 1
@@ -640,7 +601,7 @@ function toRuleExpr(el: Element, names: Lowering): RuleExpr {
     const body = isSequence(el.item)
       ? { type: 'seq' as const, items: el.item.map(i => toRuleExpr(i, names)) }
       : toRuleExpr(el.item, names);
-    return el.reservable ? { type: 'not', body, reservable: true } : { type: 'not', body };
+    return { type: 'not', body };
   }
   const marker = el as Marker;
   if (marker.__kind === 'op') return { type: 'op' };
@@ -679,6 +640,7 @@ interface GrammarConfig<R extends Record<string, RuleRef> = Record<string, RuleR
   tokens: Record<string, TokenRef>;
   prec?: PrecLevelDef[];
   ledPrec?: LedPrec[];
+  params?: Readonly<Record<string, boolean>>;   // context parameters: name -> value at entry (Grammar.params; read by `ctx` / `when`)
   assignTargets?: Record<string, AssignTargetContext>;   // declared assignment-target contexts (Grammar.assignTargets)
   composeGt?: true;       // the lexer scans `>` alone and the parser composes `>`-led operators (Grammar.composeGt)
   composeLt?: true;       // likewise for `<` and the `<`-led operators (Grammar.composeLt)
@@ -811,7 +773,18 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
   });
   const entryRule = config.entry ? names.get(config.entry) : undefined;   // `entry` may be omitted: findEntryRule then takes the last rule
   if (config.entry && !entryRule) throw new Error('`entry` references an undeclared rule');
-  const grammar = { name: config.name, scopeName: config.scopeName, tokens, precs, ledPrecs: config.ledPrec, ...(config.composeGt ? { composeGt: true as const } : {}), ...(config.composeLt ? { composeLt: true as const } : {}), ...(config.assignTargets ? { assignTargets: config.assignTargets } : {}), rules, entryRule, scopeOverrides, contextualScopes, markup: config.markup, elements: config.elements, indent: config.indent, newline: config.newline, expressionRule: config.expression ? names.get(config.expression) : undefined, aliasScopes: config.aliasScopes, canonicalRepoNames: config.canonicalRepoNames, manifest: config.manifest, treeSitterConflicts: config.treeSitterConflicts, treeSitterContextualNames: config.treeSitterContextualNames };
+  // Every `when` condition and `ctx` equation names a declared parameter (each throws by name).
+  const checkCtx = (e: RuleExpr): void => {
+    if (!e || typeof e !== 'object') return;
+    if (e.type === 'group') { if (e.when !== undefined) whenTest(e.when, config.params); if (e.ctx !== undefined) ctxEquation(e.ctx, config.params); }
+    if ('body' in e && e.body) checkCtx(e.body as RuleExpr);
+    if ('items' in e) (e.items as RuleExpr[]).forEach(checkCtx);
+    if (e.type === 'sep') checkCtx(e.element);
+  };
+  rules.forEach((r) => checkCtx(r.body));
+  for (const l of precs) for (const o of l.operators) if (o.when !== undefined) whenTest(o.when, config.params);
+  for (const lp of config.ledPrec ?? []) if (lp.when !== undefined) whenTest(lp.when, config.params);
+  const grammar = { name: config.name, scopeName: config.scopeName, tokens, precs, ledPrecs: config.ledPrec, ...(config.params ? { params: config.params } : {}), ...(config.composeGt ? { composeGt: true as const } : {}), ...(config.composeLt ? { composeLt: true as const } : {}), ...(config.assignTargets ? { assignTargets: config.assignTargets } : {}), rules, entryRule, scopeOverrides, contextualScopes, markup: config.markup, elements: config.elements, indent: config.indent, newline: config.newline, expressionRule: config.expression ? names.get(config.expression) : undefined, aliasScopes: config.aliasScopes, canonicalRepoNames: config.canonicalRepoNames, manifest: config.manifest, treeSitterConflicts: config.treeSitterConflicts, treeSitterContextualNames: config.treeSitterContextualNames };
 
   // Nullable NON-ENTRY rules are a definition error: the engine never returns an empty match for a
   // rule, so such a rule's empty case is unreachable and references to it fail silently where the
