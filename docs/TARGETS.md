@@ -162,6 +162,17 @@ listed in [ROADMAP.md](ROADMAP.md#1-one-portable-engine-one-shared-runtime-descr
   make repair: TS `parseInterpreted(src, builder, depth)`, Go `ParseInterpreted`, Rust
   `parse_interpreted` parse as `parseWith` does (the same verdict and tree) with `depth` rule
   levels interpreted and the native functions below, and report the steps they interpreted.
+- Comments are an emit option: `emitParser(grammar, target, { trivia: true })` appends the trivia
+  walk, and the default emission is unchanged. It is refused for a grammar that declares no skip
+  token. The lexers keep no skip token. Between two consecutive tokens they read only whitespace and
+  skip tokens, so the walk derives the skip tokens of one gap from the text: TS `trivia(src, a, b)`,
+  Go `Trivia(src, a, b)` and Rust `trivia(src, a, b)` return flat `(start, end, kind)` triples for
+  the gap `[a, b)` (before the first token, between two, or after the last), with `kind` an index
+  into TS `TRIVIA_KINDS`, Go `TriviaKinds` or Rust `TRIVIA_KINDS` (the skip tokens' names). Go and
+  Rust offsets are bytes. A gap's bounds come from `tokenize` or from the `Builder.leaf` offsets.
+  The spans are a function of the text and its tokens, so they stay right after a `Doc` edit
+  whenever the Doc's tokens do. The walk is one function in `src/ir/lex-family.ts` (TRIVIA_FN),
+  and `test/portable-corpus.ts` checks it on every grammar that has comments.
 - The `tsTarget` CST carries spans only: a leaf is located by its `offset`/`end`.
 - Lexers scan every `>` alone (so `>>` closing two type-argument lists is two tokens). At an
   operator site the parser composes `>>`, `>>>`, `>=`, `>>=`, `>>>=` from adjacent `>`, `>`
