@@ -63,21 +63,25 @@ function analyze(grammar: Grammar) {
   // are refused by name rather than ignored (it would parse a capped prefix or a level-read
   // operand as an ordinary one).
   for (const [op, info] of prefixOps) if (info.capBp !== undefined) throw new Error(`jsTarget: the capped prefix operator '${op}' (cappedPrefix) is not supported; use the portable targets`);
-  const atLevelIn = (e: RuleExpr): boolean => (e.type === 'group' && e.atLevel !== undefined)
-    || ((e.type === 'seq' || e.type === 'alt') && e.items.some(atLevelIn))
-    || ((e.type === 'quantifier' || e.type === 'group' || e.type === 'not') && atLevelIn(e.body))
-    || (e.type === 'sep' && atLevelIn(e.element));
+  // An atLevel read of a Pratt rule from another rule (JavaScript's for-in left, a
+  // LeftHandSideExpression) is a parseRuleEntry call at the level's bp (matchInto 'group'), as the
+  // interpreter's parsePratt at that level; any other atLevel is refused.
+  const foreignAtLevel = (e: RuleExpr, ruleName: string): boolean => e.type === 'group' && e.atLevel !== undefined && e.body.type === 'ref' && e.body.name !== ruleName && prattRules.has(e.body.name);
+  const atLevelIn = (e: RuleExpr, ruleName = ''): boolean => (e.type === 'group' && e.atLevel !== undefined && !foreignAtLevel(e, ruleName))
+    || ((e.type === 'seq' || e.type === 'alt') && e.items.some((x) => atLevelIn(x, ruleName)))
+    || ((e.type === 'quantifier' || e.type === 'group' || e.type === 'not') && atLevelIn(e.body, ruleName))
+    || (e.type === 'sep' && atLevelIn(e.element, ruleName));
   // One use is supported: a Pratt rule's NUD ending in its own operand read at an operator's level
   // (`['<', Type, '>', atLevel('!', $)]`, the type assertion), a PREFIX-SHAPED NUD (selfAtLevelEnd).
   const selfAtLevelEnd = (alt: RuleExpr, ruleName: string): boolean => {
     const items = alt.type === 'seq' ? alt.items : [alt];
     const last = items[items.length - 1];
     return last !== undefined && last.type === 'group' && last.atLevel !== undefined && last.body.type === 'ref' && last.body.name === ruleName
-      && !items.slice(0, -1).some(atLevelIn);
+      && !items.slice(0, -1).some((x) => atLevelIn(x));
   };
   for (const r of grammar.rules) {
     const alts = r.body.type === 'alt' ? r.body.items : [r.body];
-    if (alts.some((alt) => atLevelIn(alt) && !(prattRules.has(r.name) && selfAtLevelEnd(alt, r.name)))) throw new Error(`jsTarget: rule ${r.name} reads a rule atLevel(…); not supported, use the portable targets`);
+    if (alts.some((alt) => atLevelIn(alt, r.name) && !(prattRules.has(r.name) && selfAtLevelEnd(alt, r.name)))) throw new Error(`jsTarget: rule ${r.name} reads a rule atLevel(…); not supported, use the portable targets`);
   }
   if (grammar.assignTargets && Object.keys(grammar.assignTargets).length) throw new Error(`jsTarget: declared target contexts (Grammar.assignTargets: ${Object.keys(grammar.assignTargets).join(', ')}) are not supported; use the portable targets`);
 

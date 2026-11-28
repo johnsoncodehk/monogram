@@ -64,12 +64,22 @@ const REBIND = {
 };
 const NO_IN_HEADS = {
   accept: [
-    'for (var a = (b in c) in d);', 'for (a = (b in c) in d);', 'for (x = (y = (a in b)) in c);',
-    'for (x = () => { a in b; } in c);', 'for (x = function () { return a in b; } in c);',
-    'for (var a = f(b in c) in d);', 'for (x = () => { for (a in b); } in c);',
+    'for (var a = (b in c) in d);',
+    'for (var a = f(b in c) in d);',
     'for (var a = () => { for (b in c) d in e; } in f);', 'for (var a = (b, c in d) in e);',
     'for (let [a = b in c] of d);', 'for (var a = { b: c in d } in e);', 'for (var a = `${b in c}` in d);',
-    'for (x = (() => a in b);;);', 'for (x = (a in b) in c in d);',
+    'for (x = (() => a in b);;);', 'for (x[() => { a in b; }] in c);', 'for (x[function () { return a in b; }] in c);',
+    'for (x[(a in b)].y in c);', 'for (x[`${a in b}`] of c);',
+  ],
+  // A for-in left side that is no LeftHandSideExpression (14.7.5: `for ( LeftHandSideExpression in
+  // Expression )`): no derivation in JavaScript; tsc's parser reads any expression there (its checker
+  // reports it), so TypeScript's grammar, whose oracle that parser is, accepts them.
+  nonLhsLeft: [
+    'for (a = (b in c) in d);', 'for (x = (y = (a in b)) in c);',
+    'for (x = () => { a in b; } in c);', 'for (x = function () { return a in b; } in c);',
+    'for (x = () => { for (a in b); } in c);', 'for (x = (a in b) in c in d);',
+    'for (a = x in b) c;', 'for (a = x + y in b) c;', 'for (a + b in x);',
+    'for (a = b ? x in c : y in d) e;', 'for (a ? b : c in d);', 'for (x => x in y);',
   ],
   reject: ['for (var a = b in c;;);', 'for (var a = b in c in d;;);', 'for (var a = b, c = d in e;;);'],
 };
@@ -659,16 +669,14 @@ export const CASES: Case[] = [
       'function f() { return /re/.test(x); }', 'x = typeof /re/;', 'switch (a) { case /re/: break; }',
       'x.y.z++;', '(a++).b;', 'a++ instanceof B;', 'a++\n(x);',
       'for (a in b) c;',
-      'for (a = x in b) c;',
       'for (a in b) { d = c in e; }',
       'new a.b();', '((((x))));',
-      'for (a = x + y in b) c;',
       ...CAP_PROPAGATION.accept, ...NO_IN_HEADS.accept, ...FOR_HEADS.accept, ...RESERVED_EXPRS.accept, ...CALL_ARGS.accept, ...EXPORT_DECLS.accept,
       ...CTX_CASES.javascript.accept, ...JS_DECORATORS.accept, ...TEMPLATE_STEPS.js.accept, ...JS_MODULES.accept, ...TRY_STATEMENTS.accept,
       // An assignment / update operand needs only a LeftHandSideExpression's shape; target validity is a consumer's.
       '-x++;', '(a) = 1;', 'a = b = c;', '1 = 2;', '1++;', '++1;', 'f() = 1;', 'f()++;', '++f();', 'this = 1;',
       '(a + b) = c;', '(a, b) = 1;', 'a?.b = 1;', 'a?.b++;', '[a + b] = c;', '({a: 1} = c);', 'new.target = 1;',
-      'for (1 of x);', 'for (a + b in x);', 'for (f() in x);',
+      'for (1 of x);', 'for (f() in x);',
       // Postfix `++`/`--` is a restricted production (`LeftHandSideExpression [no LineTerminator
       // here] ++`): after a line break the operator is the prefix of the NEXT statement.
       'x\n++\ny;', 'x\n--\ny;', 'x ++\n++\ny;', 'x\n++y\n--\nz;', 'a = b\n++c;', 'f()\n++\ny.z;',
@@ -750,8 +758,7 @@ export const CASES: Case[] = [
       'function f() { return x\n++\n++\ny; }', 'f()\n++\n++\ny;', 'a[0]\n--\n--y;', '{ x\n++\n++\ny }',
       'x\n++;', 'x\n--', '(x\n++);', 'a = [x\n++];', 'x\n++\n-y;', 'x\n++\ny++;', 'x\n++ ++y;', 'class C { p = x\n++ }', 'class C { p = x\n++\ny }',
       'for (a = (x in b)) c;',
-      'for (a = b ? x in c : y in d) e;',
-      'new a?.b;', ...CAP_PROPAGATION.reject, ...NO_IN_HEADS.reject, ...FOR_HEADS.reject, ...RESERVED_EXPRS.reject, ...CALL_ARGS.reject, ...EXPORT_DECLS.reject,
+      'new a?.b;', ...CAP_PROPAGATION.reject, ...NO_IN_HEADS.reject, ...NO_IN_HEADS.nonLhsLeft, ...FOR_HEADS.reject, ...RESERVED_EXPRS.reject, ...CALL_ARGS.reject, ...EXPORT_DECLS.reject,
       ...CTX_CASES.javascript.reject, ...TEMPLATE_STEPS.js.reject,
       // An assignment / update operand (prefix ++/-- included) without a LeftHandSideExpression's shape has no parse.
       'a + b = c;', 'a++ = 1;', '-a = 1;', '++ -x;', '++x++;', '++ ++x;',
@@ -777,7 +784,7 @@ export const CASES: Case[] = [
     // agnostic emitter (types, generics, interfaces, enums, assertions, variance). ASCII.
     grammar: 'typescript', path: '../typescript.ts',
     accept: [
-      'let x = f<A<B>>(c);', 'let x = f<T>;', ...CAP_PROPAGATION.accept, ...NO_IN_HEADS.accept, ...FOR_HEADS.accept, ...RESERVED_EXPRS.accept, ...CALL_ARGS.accept, ...EXPORT_DECLS.accept, 'for (let a: T of b); for (var a: T in b); for (var a: T = 1;;);', ...REBIND.ts.accept,
+      'let x = f<A<B>>(c);', 'let x = f<T>;', ...CAP_PROPAGATION.accept, ...NO_IN_HEADS.accept, ...NO_IN_HEADS.nonLhsLeft, ...FOR_HEADS.accept, ...RESERVED_EXPRS.accept, ...CALL_ARGS.accept, ...EXPORT_DECLS.accept, 'for (let a: T of b); for (var a: T in b); for (var a: T = 1;;);', ...REBIND.ts.accept,
       'export default /re/.test(x);', 'export default /=/;', 'switch (a) { default: /re/.test(x); }',
       // ... but as a member name a keyword is a value and a `/` after it divides, as after a private name
       // after a template's tail a `/` divides, as after a template with no substitution
