@@ -235,7 +235,6 @@ type spanB struct {
 }
 
 func (b *spanB) Leaf(scratch *[]int32, ttId uint16, tokIdx, off, end uint32) bool {
-	if ttId == uint16(TT_SKIP_PUNCT) { return false }
 	b.L = append(b.L, lf{ttId, off, end})
 	*scratch = append(*scratch, ^int32(len(b.L)-1))
 	return true

@@ -2602,7 +2602,7 @@ export type LexIdPlan = {
   lids: string[];   // lids[0]='' = "not any literal"; then puncts (longest-first), then the other non-word texts, then the words (each lexicographically)
   gtComps: string[];   // ir.gtComps: lids composed from single-character tokens, never lexed
   /** The first word lid: a literal matched in the tree is a `$keyword` leaf exactly when its text
-   *  is a word (isKeywordLiteral; `$punct`, never a leaf, otherwise), and the words are the lids
+   *  is a word (isKeywordLiteral; a `$punct` leaf otherwise), and the words are the lids
    *  from here on, so a target tells the two apart by its lid and no site passes the type. */
   kwLid: number;
 };
@@ -2965,7 +2965,7 @@ export function lidWordByte(b: number): boolean {
 
 /** Resolve kid for a known kind; 0 if not in the plan. */
 /** The lid of a `sep` step's delimiter. A target matches it as a literal like any other, so it
- *  is a `$punct` (never a leaf) because it is not a word; a word delimiter is refused here rather
+ *  is a `$punct` leaf because it is not a word; a word delimiter is refused here rather
  *  than given a type of its own. */
 export function sepDelimLid(plan: LexIdPlan, delim: string): number {
   const lid = lidOf(plan, delim);
@@ -3034,16 +3034,13 @@ export type ArenaIdPlan = {
   ruleNames: string[]; // RULE_NAMES — CST rule labels
 };
 
-/** Sentinel tt_id for $punct (trivia — never stored as a leaf). Not an index into ttNames. */
-export const TT_SKIP_PUNCT = 255;
-
-/** Collect every ttype text that push_leaf / match_lit|match_tok may emit (excluding $punct). */
+/** Collect every ttype text that push_leaf / match_lit|match_tok may emit. */
 function collectStepTtypes(steps: Step[], out: Set<string>): void {
   for (const s of steps) {
     switch (s.t) {
-      case 'lit': if (s.ttype !== '$punct') out.add(s.ttype); break;
+      case 'lit': out.add(s.ttype); break;
       case 'tok': out.add(s.name); break;
-      case 'altlit': for (const o of s.opts) if (o.ttype !== '$punct') out.add(o.ttype); break;
+      case 'altlit': for (const o of s.opts) out.add(o.ttype); break;
       case 'sep': collectStepTtypes([s.elem], out); break;
       case 'ctx': collectStepTtypes(s.steps, out); break;
       case 'star': collectStepTtypes([s.step], out); break;
@@ -3056,7 +3053,7 @@ function collectStepTtypes(steps: Step[], out: Set<string>): void {
 
 /**
  * Build TT_NAMES + RULE_NAMES for arena slim encoding.
- * TT_NAMES = kids 全体 ∪ {$keyword,$operator,$templateHead,$templateMiddle,$templateTail}
+ * TT_NAMES = kids 全体 ∪ {$keyword,$operator,$templateHead,$templateMiddle,$templateTail,$punct}
  *            ∪ other push_leaf ttypes collected from the IR (exhaustive).
  * RULE_NAMES = every rule cstName ∪ {$template} when templates are enabled.
  */
@@ -3096,7 +3093,7 @@ export function buildArenaIdPlan(ir: ParserIR, lexIds: LexIdPlan): ArenaIdPlan {
   return { ttNames, ruleNames };
 }
 
-/** Resolve tt_id for a leaf tokenType; throws if missing (codegen bug). $punct → TT_SKIP_PUNCT. */
+/** Resolve tt_id for a leaf tokenType; throws if missing (codegen bug). */
 export function ttIdOf(plan: ArenaIdPlan, ttype: string): number {
   const i = plan.ttNames.indexOf(ttype);
   if (i < 0) throw new Error(`ttIdOf: unknown ttype ${JSON.stringify(ttype)}`);
