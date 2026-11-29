@@ -207,33 +207,39 @@ export type TsLib = {
 export type TsTotalDoc = {
   edit(edits: { start: number; end: number; text: string }[]): void; text(): string;
   tokens(): { off: number; end: number; kid: number; lid: number; nl: boolean }[]; lexDiagnostics(): { offset: number; end: number; message: string }[];
-  lexError(): { off: number } | null; align(): { relexed: number; streamEq?: boolean } | null;
+  lexError(): { off: number } | null; align(): { relexed: number; reused: number; streamEq?: boolean } | null;
+  root(): unknown; errors(): TsTotal['errors']; strict(): TsTotal['errors'][number] | undefined;
 };
 // A total document's state (the emit option `recovery`: createTotalDoc / NewTotalDoc / TotalDoc),
 // after its creation and after each edit batch: tokens relexed (-1 at creation), the offset of the
 // error the total lex stops at (-1: none), its tokens as flat (off, end, kid, lid, nl 0/1) runs, its
-// lexer diagnostics as [off, end, message], and its own validation (tokens ≡ a fresh total lex's).
-export type TotalState = { r: number; e: number; t: number[]; d: [number, number, string][]; s: boolean };
-function tsTotalState(d: TsTotalDoc, r: number, s: boolean): TotalState {
-  return { r, e: d.lexError()?.off ?? -1, t: d.tokens().flatMap((k) => [k.off, k.end, k.kid, k.lid, k.nl ? 1 : 0]), d: d.lexDiagnostics().map((g) => [g.offset, g.end, g.message]), s };
+// lexer diagnostics as [off, end, message], its own validation (tokens ≡ a fresh total lex's); its
+// tree (canonical CST JSON, offsets in the target's units; null: none), its diagnostics and strict
+// error as parseTotal's rows (Total), and the top-level entries the edit reused (-1 at creation).
+export type TotalState = { r: number; e: number; t: number[]; d: [number, number, string][]; s: boolean; x: string | null; g: DiagRow[]; p: DiagRow | null; u: number };
+const diagRow = (e: TsTotal['errors'][number]): DiagRow => [e.offset, e.end, e.message, e.related?.offset ?? -1, e.related?.end ?? -1, e.related?.message ?? ''];
+function tsTotalState(d: TsTotalDoc, r: number, s: boolean, u: number): TotalState {
+  const st = d.strict();
+  return { r, e: d.lexError()?.off ?? -1, t: d.tokens().flatMap((k) => [k.off, k.end, k.kid, k.lid, k.nl ? 1 : 0]), d: d.lexDiagnostics().map((g) => [g.offset, g.end, g.message]), s, x: d.root() === null ? null : canon(d.root()), g: d.errors().map(diagRow), p: st ? diagRow(st) : null, u };
 }
 export function tsTotalEdit(lib: TsLib, json: string): TotalState[] {
   const { init, batches } = JSON.parse(json) as { init: string; batches: [number, number, string][][] };
   const d = lib.createTotalDoc(init, { validate: true });
-  const out = [tsTotalState(d, -1, true)];
+  const out = [tsTotalState(d, -1, true, -1)];
   for (const b of batches) {
     d.edit(b.map(([start, end, text]) => ({ start, end, text })));
     const a = d.align()!;
-    out.push(tsTotalState(d, a.relexed, a.streamEq === true));
+    out.push(tsTotalState(d, a.relexed, a.streamEq === true, a.reused));
   }
   return out;
 }
-// A native runner's batch-total-edit mode: the payloads NUL-separated in, one line per session out.
+// A native runner's batch-total-edit mode: the payloads NUL-separated in, one line per session out
+// (its tree as the runner's CST JSON, canonicalised here).
 export function totalEditBatch(cmd: string, jsons: string[]): TotalState[][] {
   const r = spawnSync(cmd, ['batch-total-edit'], { input: jsons.join('\0'), encoding: 'utf8', maxBuffer: 1 << 30 });
   const lines = (r.stdout ?? '').split('\n');
   if (r.status !== 0 || lines.length !== jsons.length + 1) throw new Error(`${cmd} batch-total-edit: exit ${r.status}, ${lines.length - 1} lines for ${jsons.length} sessions\n${(r.stderr ?? '').slice(0, 2000)}`);
-  return lines.slice(0, -1).map((l) => JSON.parse(l) as TotalState[]);
+  return lines.slice(0, -1).map((l) => (JSON.parse(l) as TotalState[]).map((st) => ({ ...st, x: st.x === null || st.x === '' ? null : canon(JSON.parse(st.x)), p: st.p ?? null })));
 }
 // The gate's one addition to the imported ts library: its lid_of, which the runners' lid-of mode
 // exposes for go / rust.

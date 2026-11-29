@@ -3828,14 +3828,22 @@ export function parseTotal<H>(src: string, builder: Builder<H>): { root: H | nul
   const [ts, err] = lexAll(src, true);
   // A lexer error a total lex does not continue past: no root, and parse()'s error (the strict lex's).
   if (err !== null && err.kind === 3) { const e = lexAll(src)[1] ?? err; return { root: null, errors: [{ offset: e.off, end: Math.max(e.off, e.end), message: lexError(src, e).message }] }; }
-  const strictLex = err === null ? null : strictOf(src, builder);
+  if (err === null) return parseTotalToks(src, ts, false, [], builder);
+  // A lexer error the total lex continued past: parse()'s error is the strict lex's (or the strict parse's).
+  const strict = strictOf(src, builder);
+  return { ...parseTotalToks(src, ts, true, lexDiagnostics(src, ts), builder), strict };
+}
+// parseTotal from a total lex's tokens: soft, whether the lex found an error it continued past
+// (lexd, its diagnostics: an unterminated token, an invalid escape in an identifier; a character
+// no token begins with is a token the repairs skip). The strict error of a soft text (strictOf) is
+// the caller's: it needs a strict lex.
+function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnostic[], builder: Builder<H>): { root: H | null; errors: Diagnostic[]; strict?: Diagnostic } {
+  _src = src;
+  _rwork = [0, 0, 0];
   toks = ts;
-  // The lexer's diagnostics (an unterminated token; a character no token begins with is a token
-  // the repairs skip): none for a text that lexes.
-  const lexd: Diagnostic[] = err === null ? [] : lexDiagnostics(src, ts);
   const root = runW(builder);
-  if (root !== null) return strictLex === null ? { root, errors: [] } : { root, errors: lexd, strict: strictLex };
-  const strict = strictLex ?? diagnosticOf(src, rejectRun(builder));
+  if (root !== null) return { root, errors: lexd };
+  const strict = soft ? undefined : diagnosticOf(src, rejectRun(builder));
   if (_tab_rt.length === 0) _tab_rt = unpackInts(_TABS_rt);
   pos = 0;
   lookReset();
@@ -3853,7 +3861,8 @@ export function parseTotal<H>(src: string, builder: Builder<H>): { root: H | nul
   const errors: Diagnostic[] = [];
   for (let i = ${RM_DIAGS}; i + 2 < _rm.length; i += 3) errors.push(diagnosticOf(src, repairDiag(toks, _rm[i]!, _rm[i + 1]!, _rm[i + 2]!)));
   _rwork = [_rsteps, _rm[${RM_ATT}]!, _rm[${RM_AMAX}]!];
-  return { root: rec, errors: lexd.length === 0 ? errors : [...lexd, ...errors].sort((a, b) => a.offset - b.offset), strict };
+  const all = lexd.length === 0 ? errors : [...lexd, ...errors].sort((a, b) => a.offset - b.offset);
+  return strict === undefined ? { root: rec, errors: all } : { root: rec, errors: all, strict };
 }
 /** The lexer diagnostics of src lexed totally as toks: its unterminated tokens and identifiers with an invalid escape (lexDiags). */
 function lexDiagnostics(src: string, toks: Tok[]): Diagnostic[] {
@@ -3861,28 +3870,74 @@ function lexDiagnostics(src: string, toks: Tok[]): Diagnostic[] {
   for (let i = 0; i + 3 < u.length; i += 4) out.push(diagnosticOf(src, { kind: u[i + 3]!, off: u[i]!, end: u[i + 1]!, relOff: -1, relEnd: -1, arg: u[i + 2]! }));
   return out;
 }
-/** A total document's alignment after an edit: tokens before and after, tokens relexed, and with validate whether the tokens equal a fresh total lex's. */
-export type TotalAlign = { oldN: number; newN: number; relexed: number; streamEq?: boolean };
+/** A total document's alignment after an edit: tokens before and after, tokens relexed, top-level entries reused, and with validate whether the tokens equal a fresh total lex's. */
+export type TotalAlign = { oldN: number; newN: number; relexed: number; reused: number; streamEq?: boolean };
+// A token of no kind and no literal: a character no token begins with (a total lex's own token).
+function hasUnknownTok(ts: Tok[]): boolean { for (const t of ts) if (t.kid === 0 && t.lid === 0) return true; return false; }
 /**
- * createTotalDoc: an incremental document of any text, lexed totally (tokenizeTotal). Created from
- * or edited into any text, its tokens and its lexer diagnostics (an unterminated token, an
- * identifier with an invalid escape: parseTotal's) are a fresh total lex's; an edit relexes a
- * window (relex-family.ts, its total relex). A character no token begins with is a token of no
- * kind. A total lex stops only at an invalid escape in a template: the document then holds no
- * tokens and that error (lexError), and the next edit relexes the whole text. validate: align()
- * also reports whether the tokens equal a fresh total lex's.
+ * createTotalDoc: an incremental document of any text, lexed totally (tokenizeTotal) and parsed
+ * totally (parseTotal, with cstBuilder). Created from or edited into any text, its tokens and
+ * lexer diagnostics are a fresh total lex's, and its tree (root), diagnostics (errors) and strict
+ * error (strict) are parseTotal's of its text. An edit relexes a window (relex-family.ts, its total
+ * relex) and parses the document's own tokens: where the text before and after the edit parses
+ * strictly, it reuses the top-level entries the edit cannot affect as createDoc does; otherwise it
+ * parses them totally. A total lex stops only at an invalid escape in a template: the document then
+ * holds no tokens and no tree, that error (lexError), and the next edit relexes the whole text.
+ * validate: align() also reports whether the tokens equal a fresh total lex's.
  */
-export function createTotalDoc(src: string, opts?: { validate?: boolean }): { text(): string; tokens(): Token[]; lexDiagnostics(): Diagnostic[]; lexError(): { off: number; message: string } | null; align(): TotalAlign | null; edit(edits: Edit[]): void } {
+export function createTotalDoc(src: string, opts?: { validate?: boolean }): { text(): string; tokens(): Token[]; lexDiagnostics(): Diagnostic[]; lexError(): { off: number; message: string } | null; root(): Cst | null; errors(): Diagnostic[]; strict(): Diagnostic | undefined; align(): TotalAlign | null; edit(edits: Edit[]): void } {
   const validate = opts?.validate === true;
   let text = src;
   let [meta, err] = scanMetaTotal(src);
   if (err !== null) meta = [];
   let align: TotalAlign | null = null;
+  // The tree and its diagnostics; soft: the text's total lex found an error it continued past;
+  // strictTree: the tree is the strict parse's (no diagnostic), so the next edit may reuse it.
+  let tree: { root: Cst | null; errors: Diagnostic[]; strict?: Diagnostic } = { root: null, errors: [] };
+  let soft = false, strictTree = false;
+  let strictOfSoft: { d: Diagnostic } | null = null;${ir.reuse ? `
+  let entries: EntryMeta[] = [];
+  let entryHs: Cst[] = [];` : ''}
+  // Parse the document's tokens after the text oldText (oldToks) changed into text: the entries reused.
+  const reparse = (oldText: string | null, oldToks: AlignMeta[]): number => {
+    const reusable = strictTree;
+    strictTree = false;
+    strictOfSoft = null;
+    soft = false;
+    if (err !== null) {
+      // parseTotal's: no root, and parse()'s error (the strict lex's)
+      const e = lexAll(text)[1] ?? err;
+      tree = { root: null, errors: [{ offset: e.off, end: Math.max(e.off, e.end), message: lexError(text, e).message }] };
+      return 0;
+    }
+    const ts = toksFromMeta(text, meta);
+    const lexd = lexDiagnostics(text, ts);
+    soft = lexd.length > 0 || hasUnknownTok(ts);${ir.reuse ? `
+    if (reusable && !soft && oldText !== null${ir.reuse.kind === 'B' ? ' && entries.length > 0' : ''}) {
+      ${tsTake(['oldN', 'newN', 'prefix', 'suffix'], 'computeAlignCore', 'oldText, oldToks, text, meta')}
+      const got = tryReuseW(cstBuilder, cstBuilder.shift!, entryHs, entries, text, meta, text.length - oldText.length, oldN, newN, prefix, suffix);
+      if (got) { tree = { root: got.root, errors: [] }; entries = got.entries; entryHs = got.entryHs; strictTree = true; return got.reused; }
+    }` : ''}
+    tree = parseTotalToks(text, ts, soft, lexd, cstBuilder);
+    strictTree = !soft && tree.strict === undefined;${ir.reuse ? `
+    entries = strictTree ? _entries.slice() : [];
+    entryHs = strictTree ? _entryHs.slice() as Cst[] : [];` : ''}
+    return 0;
+  };
+  reparse(null, []);
   return {
     text(): string { return text; },
     tokens(): Token[] { return toksFromMeta(text, meta).map((t) => ({ kind: tok_kind(t), text: tok_text(text, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid })); },
     lexDiagnostics(): Diagnostic[] { return lexDiagnostics(text, toksFromMeta(text, meta)); },
     lexError(): { off: number; message: string } | null { return err === null ? null : { off: err.off, message: lexError(text, err).message }; },
+    root(): Cst | null { return tree.root; },
+    errors(): Diagnostic[] { return tree.errors; },
+    // a soft text's strict error needs a strict lex: computed when asked
+    strict(): Diagnostic | undefined {
+      if (!soft) return tree.strict;
+      if (strictOfSoft === null) { _src = text; strictOfSoft = { d: strictOf(text, cstBuilder) }; }
+      return strictOfSoft.d;
+    },
     align(): TotalAlign | null { return align; },
     edit(edits: Edit[]): void {
       const oldText = text, oldToks = meta;
@@ -3890,7 +3945,8 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
       [text, meta, relexed, err] = ${shared.relexEditsTotal(ir, 'oldText', 'oldToks', 'edits')};
       // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
       if (err !== null) { text = applyEdits(oldText, edits); meta = []; relexed = 0; }
-      align = { oldN: oldToks.length, newN: meta.length, relexed };
+      const reused = reparse(oldText, oldToks);
+      align = { oldN: oldToks.length, newN: meta.length, relexed, reused };
       if (validate) align.streamEq = err !== null ? scanMetaTotal(text)[1] !== null : checkStreamEqTotal(text, meta);
     },
   };

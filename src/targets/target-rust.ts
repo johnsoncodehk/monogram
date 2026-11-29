@@ -6136,23 +6136,35 @@ fn lex_diagnostics(src: &str, toks: &[Tok]) -> Vec<Diagnostic> {
     while i + 3 < u.len() { out.push(diagnostic_of(src, Diag { kind: u[i + 3], off: u[i], end: u[i + 1], rel_off: -1, rel_end: -1, arg: u[i + 2] })); i += 4; }
     out
 }
-/// A total document's alignment after an edit: tokens before and after, tokens relexed, and (with
-/// set_validate) whether the tokens equal a fresh total lex's.
+/// A total document's alignment after an edit: tokens before and after, tokens relexed, top-level
+/// entries reused, and (with set_validate) whether the tokens equal a fresh total lex's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TotalAlign { pub old_n: usize, pub new_n: usize, pub relexed: usize, pub stream_eq: Option<bool> }
-/// An incremental document of any text, lexed totally (total parsing's lex). Created from or edited
-/// into any text, its tokens and lexer diagnostics (an unterminated token, an identifier with an
-/// invalid escape: parse_total's) are a fresh total lex's; an edit relexes a window
-/// (relex-family.ts, its total relex). A character no token begins with is a token of no kind. A
-/// total lex stops only at an invalid escape in a template: the document then holds no tokens and
-/// that error (lex_error), and the next edit relexes the whole text.
-pub struct TotalDoc { text: String, toks: Vec<AlignMeta>, lex_err: Option<LexError>, align: Option<TotalAlign>, validate: bool }
+pub struct TotalAlign { pub old_n: usize, pub new_n: usize, pub relexed: usize, pub reused: usize, pub stream_eq: Option<bool> }
+/// An incremental document of any text, lexed totally (total parsing's lex) and parsed totally
+/// (parse_total). Created from or edited into any text, its tokens and lexer diagnostics are a fresh
+/// total lex's, and its tree (tree, cst_json), diagnostics (errors) and strict error (strict) are
+/// parse_total's of its text. An edit relexes a window (relex-family.ts, its total relex) and parses
+/// the document's own tokens: where the text before and after the edit parses strictly, as Doc does
+/// (its reuse of the top-level entries the edit cannot affect); otherwise totally. A total lex stops
+/// only at an invalid escape in a template: the document then holds no tokens and no tree, that
+/// error (lex_error), and the next edit relexes the whole text.
+pub struct TotalDoc {
+    text: String, toks: Vec<AlignMeta>, lex_err: Option<LexError>, hard: Option<LexErr>, align: Option<TotalAlign>, validate: bool,
+    // the tree in b: the strict parse's (root; no diagnostic, so the next edit may reuse it, as
+    // Doc's), or else the total parse's (rtree)
+    b: CstBuilder, scratch: Vec<i32>,${ir.reuse ? ' entries: Vec<EntryMeta>,' : ''} root: Option<i32>, baseline: usize, rtree: Option<i32>,
+    errs: Vec<Diagnostic>, strict: Option<Diagnostic>,
+    // soft: the total lex found an error it continued past; its strict error (strict_of) is computed when asked
+    soft: bool, soft_strict: Option<Diagnostic>,
+}
 impl TotalDoc {
     pub fn new(text: String) -> TotalDoc {
         let (toks, err) = scan_meta_total(&text);
         let lex_err = err.map(|e| lex_error(&text, e));
         let toks = if lex_err.is_some() { Vec::new() } else { toks };
-        TotalDoc { text, toks, lex_err, align: None, validate: false }
+        let mut d = TotalDoc { text, toks, lex_err, hard: err, align: None, validate: false, b: CstBuilder::default(), scratch: Vec::new(),${ir.reuse ? ' entries: Vec::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, soft: false, soft_strict: None };
+        d.reparse(None);
+        d
     }
     pub fn set_validate(&mut self, v: bool) { self.validate = v; }
     pub fn text(&self) -> &str { &self.text }
@@ -6164,20 +6176,91 @@ impl TotalDoc {
         toks_from_meta(&self.text, &self.toks).into_iter().map(|t| Token { kind: tok_kind(&t), text: tok_text(&self.text, &t), off: t.off as usize, end: t.end as usize, nl: t.nl, kid: t.kid, lid: t.lid }).collect()
     }
     pub fn lex_diagnostics(&self) -> Vec<Diagnostic> { lex_diagnostics(&self.text, &toks_from_meta(&self.text, &self.toks)) }
+    /// The document's tree: the builder that holds it and its root (None: no tree).
+    pub fn tree(&self) -> Option<(&CstBuilder, i32)> { self.root.or(self.rtree).map(|h| (&self.b, h)) }
+    /// The document's tree as CST JSON (None: no tree).
+    pub fn cst_json(&self) -> Option<String> { self.tree().map(|(b, h)| cst_json_with(b, h)) }
+    /// parse_total's diagnostics of the text: the lexer's and the repairs', in offset order.
+    pub fn errors(&self) -> &[Diagnostic] { &self.errs }
+    /// parse_total's strict error of the text (None for a text that parses strictly).
+    pub fn strict(&mut self) -> Option<&Diagnostic> {
+        if !self.soft { return self.strict.as_ref(); }
+        if self.soft_strict.is_none() {
+            let text = self.text.clone();
+            let mut cb = CstBuilder::default();
+            let mut g = parse_begin(${rsLt() ? '&text, ' : ''}&mut cb);
+            let d = strict_in(&mut g.p, &mut g.lex, &text);
+            self.soft_strict = Some(d);
+        }
+        self.soft_strict.as_ref()
+    }
     pub fn edit(&mut self, edits: &[Edit]) {
         let old_n = self.toks.len();
-        let relexed = match ${shared.relexEditsTotal(ir, '&self.text', '&self.toks', 'edits')} {
-            (text, toks, n, None) => { self.text = text; self.toks = toks; self.lex_err = None; n as usize }
+        let old_text = self.text.clone();
+        let old_toks = std::mem::take(&mut self.toks);
+        let relexed = match ${shared.relexEditsTotal(ir, '&old_text', '&old_toks', 'edits')} {
+            (text, toks, n, None) => { self.text = text; self.toks = toks; self.lex_err = None; self.hard = None; n as usize }
             // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
             (_, _, _, Some(e)) => {
-                self.text = apply_edits(&self.text, edits);
+                self.text = apply_edits(&old_text, edits);
                 self.lex_err = Some(lex_error(&self.text, e));
+                self.hard = Some(e);
                 self.toks = Vec::new();
                 0
             }
         };
+        let reused = self.reparse(Some((&old_text, &old_toks)));
         let stream_eq = if !self.validate { None } else if self.lex_err.is_some() { Some(scan_meta_total(&self.text).1.is_some()) } else { Some(check_stream_eq_total(&self.text, &self.toks)) };
-        self.align = Some(TotalAlign { old_n, new_n: self.toks.len(), relexed, stream_eq });
+        self.align = Some(TotalAlign { old_n, new_n: self.toks.len(), relexed, reused, stream_eq });
+    }
+    fn keep(&mut self, b: CstBuilder, toks: Vec<Tok>) { self.b = b; if let Some(s) = self.b.toks_mut() { *s = toks; } }
+    /// Parses the document's tokens after the text old (its tokens) changed into its text: the
+    /// top-level entries it reused.
+    fn reparse(&mut self, old: Option<(&str, &[AlignMeta])>) -> usize {
+        let old_root = self.root.take();
+        self.rtree = None; self.errs = Vec::new(); self.strict = None; self.soft = false; self.soft_strict = None;
+        if let Some(e) = self.hard {
+            // parse_total's: no root, and parse()'s error (the strict lex's)
+            let e = lex_all(&self.text).1.unwrap_or(e);
+            let end = if e.end > e.off { e.end as usize } else { e.off as usize };
+            let le = lex_error(&self.text, e);
+            self.errs = vec![Diagnostic { off: le.off, end, message: le.msg, related: None }];
+            return 0;
+        }
+        let text = self.text.clone();
+        let toks = toks_from_meta(&text, &self.toks);
+        let lexd = lex_diagnostics(&text, &toks);
+        self.soft = !lexd.is_empty() || toks.iter().any(|t| t.kid == 0 && t.lid == 0);
+        if !self.soft {
+            // the strict parse as Doc::edit runs it: the old tree's entries reused, or a fresh parse${ir.reuse ? `
+            if let (Some(r), Some((old_text, old_toks))) = (old_root, old) {
+                if !self.b.should_reclaim(r, self.baseline) {
+                    let (old_n, _, prefix, suffix) = compute_align_core(old_text, old_toks, &text, &self.toks);
+                    let byte_delta = text.len() as isize - old_text.len() as isize;
+                    let b = std::mem::take(&mut self.b);
+                    let scratch = std::mem::take(&mut self.scratch);
+                    let old_entries = std::mem::take(&mut self.entries);
+                    let mut p = Parser { toks: Vec::new(), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b, scratch, entries: Vec::new() };
+                    if let Some((root, n)) = p.try_reuse(r, &old_entries, toks.clone(), byte_delta, old_n, prefix, suffix, self.validate) {
+                        self.root = Some(root); self.scratch = p.scratch; self.entries = p.entries;
+                        self.keep(p.b, p.toks);
+                        return n;
+                    }
+                }
+            }` : ''}
+            let mut p = Parser { toks: toks.clone(), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: CstBuilder::default(), scratch: Vec::new()${ir.reuse ? ', entries: Vec::new()' : ''} };
+            if let Some(fr) = p.parse_${ir.entry}() { if p.pos == p.toks.len() {
+                self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.scratch = p.scratch;${ir.reuse ? ' self.entries = p.entries;' : ''}
+                self.keep(p.b, p.toks);
+                return 0;
+            } }
+        }
+        // the total parse of the document's tokens
+        let mut p = Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: CstBuilder::default(), scratch: Vec::new()${ir.reuse ? ', entries: Vec::new()' : ''} };
+        let (h, errs, strict, _) = total_toks(&mut p, &text, self.soft, lexd);
+        self.rtree = h; self.errs = errs; self.strict = strict; self.scratch = p.scratch;
+        self.keep(p.b, p.toks);
+        0
     }
 }
 
@@ -6193,6 +6276,28 @@ pub fn parse_total<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (Option
     let (h, errs, strict, _) = parse_total_work(src, b);
     (h, errs, strict)
 }
+/// parse()'s error of a text a total lex found an error in: the strict lex's, or the strict parse's
+/// over its tokens (a strict parse that accepts would be a total lex that changed a valid text's
+/// tokens: loud), run in p (its tokens are the strict lex's after it; the parse state is reset).
+fn strict_in<'a, B: Builder>(p: &mut Parser<'a, B>, lex: &mut LexStacks, src: &str) -> Diagnostic {
+    if let Some(e) = lex_into(src, &mut p.toks, lex) {
+        let end = if e.end > e.off { e.end as usize } else { e.off as usize };
+        let le = lex_error(src, e);
+        return Diagnostic { off: le.off, end, message: le.msg, related: None };
+    }
+    p.scratch.clear();
+    let ck = p.b.checkpoint();
+    let fr = p.parse_${ir.entry}();
+    if fr.is_some() && p.pos == p.toks.len() { panic!("parseTotal: a total lex found an error in a text the strict parse accepts"); }
+    let mut look = p.look_end();${ir.reuse ? '\n    for m in &p.entries { if m.ext as usize > look { look = m.ext as usize; } }' : ''}
+    let d = diagnostic_of(src, reject_diag(&p.toks, p.pos, fr.is_some(), look));
+    p.b.restore(ck);
+    p.scratch.clear();
+    p.pos = 0;
+    p.look_reset();
+    p.capped = false; p.form = 0; p.tail = false; p.ctx = 0;${ir.reuse ? '\n    p.entries.clear();' : ''}
+    d
+}
 /// parse_total and the work its recovery took: the steps it interpreted, the attempts it made, the
 /// most attempts one scope took.
 pub fn parse_total_work<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (Option<B::H>, Vec<Diagnostic>, Option<Diagnostic>, (usize, usize, usize)) {
@@ -6207,39 +6312,28 @@ pub fn parse_total_work<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (O
         return (None, vec![Diagnostic { off: le.off, end, message: le.msg, related: None }], None, (0, 0, 0));
     } }
     // The lexer's diagnostics (an unterminated token; a character no token begins with is a token
-    // the repairs skip), and parse()'s error: the strict lex's, or the strict parse's over its tokens
-    // (a strict parse that accepts would be a total lex that changed a valid text's tokens: loud);
-    // then the total tokens again.
+    // the repairs skip), and parse()'s error (strict_in); then the total tokens again.
     let mut lexd: Vec<Diagnostic> = Vec::new();
     let mut strict_lex: Option<Diagnostic> = None;
     if lex_err.is_some() {
         lexd = lex_diagnostics(src, &p.toks);
-        if let Some(e) = lex_into(src, &mut p.toks, &mut g.lex) {
-            let end = if e.end > e.off { e.end as usize } else { e.off as usize };
-            let le = lex_error(src, e);
-            strict_lex = Some(Diagnostic { off: le.off, end, message: le.msg, related: None });
-        } else {
-            p.scratch.clear();
-            let ck = p.b.checkpoint();
-            let fr = p.parse_${ir.entry}();
-            if fr.is_some() && p.pos == p.toks.len() { panic!("parseTotal: a total lex found an error in a text the strict parse accepts"); }
-            let mut look = p.look_end();${ir.reuse ? '\n            for m in &p.entries { if m.ext as usize > look { look = m.ext as usize; } }' : ''}
-            strict_lex = Some(diagnostic_of(src, reject_diag(&p.toks, p.pos, fr.is_some(), look)));
-            p.b.restore(ck);
-            p.scratch.clear();
-            p.pos = 0;
-            p.look_reset();
-            p.capped = false; p.form = 0; p.tail = false; p.ctx = 0;${ir.reuse ? '\n            p.entries.clear();' : ''}
-        }
+        strict_lex = Some(strict_in(p, &mut g.lex, src));
         lex_into_t(src, &mut p.toks, &mut g.lex);
     }
+    let (h, errs, strict, w) = total_toks(p, src, lex_err.is_some(), lexd);
+    (h, errs, strict_lex.or(strict), w)
+}
+/// parse_total over a total lex's tokens in p: soft, whether the lex found an error it continued
+/// past (lexd, its diagnostics). The strict error of a soft text (strict_of) is the caller's: it
+/// needs a strict lex.
+fn total_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, soft: bool, lexd: Vec<Diagnostic>) -> (Option<B::H>, Vec<Diagnostic>, Option<Diagnostic>, (usize, usize, usize)) {
     p.scratch.clear();
     let ck = p.b.checkpoint();
     let fr = p.parse_${ir.entry}();
-    if let Some(fr) = &fr { if p.pos == p.toks.len() { return (Some(fr.root()), lexd, strict_lex, (0, 0, 0)); } }
+    if let Some(fr) = &fr { if p.pos == p.toks.len() { return (Some(fr.root()), lexd, None, (0, 0, 0)); } }
     // The examined extent: the furthest of every top-level entry's (look_end holds the last one's).
     let mut look = p.look_end();${ir.reuse ? '\n    for m in &p.entries { if m.ext as usize > look { look = m.ext as usize; } }' : ''}
-    let strict = match strict_lex { Some(d) => d, None => diagnostic_of(src, reject_diag(&p.toks, p.pos, fr.is_some(), look)) };
+    let strict = if soft { None } else { Some(diagnostic_of(src, reject_diag(&p.toks, p.pos, fr.is_some(), look))) };
     p.b.restore(ck);
     p.scratch.clear();
     p.pos = 0;
@@ -6255,7 +6349,7 @@ pub fn parse_total_work<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (O
     while i + 2 < rv.rm.len() { errs.push(diagnostic_of(src, repair_diag(&rv.p.toks, rv.rm[i], rv.rm[i + 1] as usize, rv.rm[i + 2] as usize))); i += 3; }
     // in offset order, the lexer's first where both begin at one offset
     for d in lexd { let k = errs.iter().position(|x| x.off >= d.off).unwrap_or(errs.len()); errs.insert(k, d); }
-    (Some(root), errs, Some(strict), (rv.steps, rv.rm[${RM_ATT}] as usize, rv.rm[${RM_AMAX}] as usize))
+    (Some(root), errs, strict, (rv.steps, rv.rm[${RM_ATT}] as usize, rv.rm[${RM_AMAX}] as usize))
 }
 `;
 }
@@ -6315,13 +6409,24 @@ const RS_BATCH_TOTAL_EDIT = `    if args.get(1).map(|a| a.as_str()) == Some("bat
             for c in s.chars() { match c { '"' => out.push_str("\\\\\\""), '\\\\' => out.push_str("\\\\\\\\"), c if (c as u32) < 0x20 => out.push_str(&format!("\\\\u{:04x}", c as u32)), c => out.push(c) } }
             out.push('"');
         }
-        fn state(d: &TotalDoc, r: isize, s: bool, out: &mut String) {
+        fn row(g: &Diagnostic, out: &mut String) {
+            out.push_str(&format!("[{},{},", g.off, g.end)); js(&g.message, out);
+            match &g.related { Some(r) => { out.push_str(&format!(",{},{},", r.off, r.end)); js(&r.message, out); } None => out.push_str(",-1,-1,\\"\\"") }
+            out.push(']');
+        }
+        fn state(d: &mut TotalDoc, r: isize, s: bool, u: isize, out: &mut String) {
             let e = d.lex_error().map_or(-1, |e| e.off as isize);
             out.push_str(&format!("{{\\"r\\":{},\\"e\\":{},\\"s\\":{},\\"t\\":[", r, e, s));
             for (i, k) in d.tokens().iter().enumerate() { if i > 0 { out.push(','); } out.push_str(&format!("{},{},{},{},{}", k.off, k.end, k.kid, k.lid, k.nl as u8)); }
             out.push_str("],\\"d\\":[");
             for (i, g) in d.lex_diagnostics().iter().enumerate() { if i > 0 { out.push(','); } out.push_str(&format!("[{},{},", g.off, g.end)); js(&g.message, out); out.push(']'); }
-            out.push_str("]}");
+            out.push_str("],\\"x\\":");
+            match d.cst_json() { Some(j) => js(&j, out), None => out.push_str("null") }
+            out.push_str(",\\"g\\":[");
+            for (i, g) in d.errors().iter().enumerate() { if i > 0 { out.push(','); } row(g, out); }
+            out.push_str("],\\"p\\":");
+            match d.strict() { Some(g) => { let g = g.clone(); row(&g, out) } None => out.push_str("null") }
+            out.push_str(&format!(",\\"u\\":{}}}", u));
         }
         let mut out = String::new();
         for s in src.split('\\0') {
@@ -6329,13 +6434,13 @@ const RS_BATCH_TOTAL_EDIT = `    if args.get(1).map(|a| a.as_str()) == Some("bat
             let mut d = TotalDoc::new(init);
             d.set_validate(true);
             out.push('[');
-            state(&d, -1, true, &mut out);
+            state(&mut d, -1, true, -1, &mut out);
             for batch in &batches {
                 let edits: Vec<Edit> = batch.iter().map(|&(s, e, ref t)| Edit { start: s, end: e, text: t.clone() }).collect();
                 d.edit(&edits);
                 let a = *d.alignment().unwrap();
                 out.push(',');
-                state(&d, a.relexed as isize, a.stream_eq.unwrap(), &mut out);
+                state(&mut d, a.relexed as isize, a.stream_eq.unwrap(), a.reused as isize, &mut out);
             }
             out.push_str("]\\n");
         }
