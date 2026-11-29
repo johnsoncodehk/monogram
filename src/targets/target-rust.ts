@@ -6228,7 +6228,7 @@ const RS_BATCH_TRIVIA = `    if args.get(1).map(|a| a.as_str()) == Some("batch-t
 // batch-total-edit: NUL-separated edit-session payloads ({init, batches}) in, one line per session
 // out: the TotalDoc's state after creation and after each batch, a JSON array of {r: tokens relexed
 // (-1 at creation), e: the offset of the error the total lex stops at (-1: none), t: the tokens as
-// flat (off, end, kid, nl 0/1) quads, d: the lexer diagnostics as [off, end, message], s: validation}.
+// flat (off, end, kid, lid, nl 0/1) runs, d: the lexer diagnostics as [off, end, message], s: validation}.
 const RS_BATCH_TOTAL_EDIT = `    if args.get(1).map(|a| a.as_str()) == Some("batch-total-edit") {
         fn js(s: &str, out: &mut String) {
             out.push('"');
@@ -6238,7 +6238,7 @@ const RS_BATCH_TOTAL_EDIT = `    if args.get(1).map(|a| a.as_str()) == Some("bat
         fn state(d: &TotalDoc, r: isize, s: bool, out: &mut String) {
             let e = d.lex_error().map_or(-1, |e| e.off as isize);
             out.push_str(&format!("{{\\"r\\":{},\\"e\\":{},\\"s\\":{},\\"t\\":[", r, e, s));
-            for (i, k) in d.tokens().iter().enumerate() { if i > 0 { out.push(','); } out.push_str(&format!("{},{},{},{}", k.off, k.end, k.kid, k.nl as u8)); }
+            for (i, k) in d.tokens().iter().enumerate() { if i > 0 { out.push(','); } out.push_str(&format!("{},{},{},{},{}", k.off, k.end, k.kid, k.lid, k.nl as u8)); }
             out.push_str("],\\"d\\":[");
             for (i, g) in d.lex_diagnostics().iter().enumerate() { if i > 0 { out.push(','); } out.push_str(&format!("[{},{},", g.off, g.end)); js(&g.message, out); out.push(']'); }
             out.push_str("]}");

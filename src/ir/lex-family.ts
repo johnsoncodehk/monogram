@@ -1273,7 +1273,8 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
     if_(gt(len('toks'), I(0)), [set(p, tok(sub(len('toks'), I(1)), 'end'))]),
     while_(lt(p, len('s')), [
       let_(moved, I(0)),
-      ...gapTries(ir, fns, true, p, moved, 'ld_g', (i, m, opened) => (opened ? [...push(p, m, I(kidOf(ids, skipKinds[i]!)), dk.unterm), ret(out)] : [])),
+      // (an unterminated one runs to the end of input: the walk ends there)
+      ...gapTries(ir, fns, true, p, moved, 'ld_g', (i, m, opened) => (opened ? push(p, m, I(kidOf(ids, skipKinds[i]!)), dk.unterm) : [])),
       if_(eq(moved, I(0)), [set(p, add(p, I(1)))]),
     ]),
   ];

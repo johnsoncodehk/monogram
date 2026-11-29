@@ -3427,7 +3427,7 @@ const GO_BATCH_TRIVIA = `	if len(os.Args) > 1 && os.Args[1] == "batch-trivia" {
 // batch-total-edit: NUL-separated edit-session payloads ({init, batches}) in, one line per session
 // out: the TotalDoc's state after creation and after each batch, a JSON array of {r: tokens relexed
 // (-1 at creation), e: the offset of the error the total lex stops at (-1: none), t: the tokens as
-// flat (off, end, kid, nl 0/1) quads, d: the lexer diagnostics as [off, end, message], s: validation}.
+// flat (off, end, kid, lid, nl 0/1) runs, d: the lexer diagnostics as [off, end, message], s: validation}.
 const GO_BATCH_TOTAL_EDIT = `	if len(os.Args) > 1 && os.Args[1] == "batch-total-edit" {
 		state := func(d *TotalDoc, r int, s bool) map[string]interface{} {
 			e := -1
@@ -3436,14 +3436,14 @@ const GO_BATCH_TOTAL_EDIT = `	if len(os.Args) > 1 && os.Args[1] == "batch-total-
 			for _, k := range d.Tokens() {
 				nl := 0
 				if k.Nl { nl = 1 }
-				t = append(t, k.Off, k.End, int(k.Kid), nl)
+				t = append(t, k.Off, k.End, int(k.Kid), int(k.Lid), nl)
 			}
 			ds := [][]interface{}{}
 			for _, g := range d.LexDiagnostics() { ds = append(ds, []interface{}{g.Off, g.End, g.Message}) }
 			return map[string]interface{}{"r": r, "e": e, "t": t, "d": ds, "s": s}
 		}
 		var b strings.Builder
-		for _, s := range strings.Split(src, "\x00") {
+		for _, s := range strings.Split(src, "\\x00") {
 			var sess struct {
 				Init    string              \`json:"init"\`
 				Batches [][][3]interface{}   \`json:"batches"\`
@@ -3459,7 +3459,7 @@ const GO_BATCH_TOTAL_EDIT = `	if len(os.Args) > 1 && os.Args[1] == "batch-total-
 				states = append(states, state(d, d.Align().Relexed, *d.Align().StreamEq))
 			}
 			line, _ := json.Marshal(states)
-			b.Write(line); b.WriteByte('\n')
+			b.Write(line); b.WriteByte('\\n')
 		}
 		os.Stdout.WriteString(b.String())
 		return
