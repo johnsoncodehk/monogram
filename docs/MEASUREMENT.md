@@ -330,6 +330,62 @@ that order (direct per-arm construct calls at the accept sites, shared with the 
 a smaller slot; identifiers uncooked when the lexer saw no escape; constructors without checks a
 field's rule cannot need), each re-measured here.
 
+### Rust: the typed build against CST build + a converter (a bound, 2026-11-29, master 118bee29)
+
+The `shape` row compares the typed build with the CST build. A user who wants typed nodes does not
+have the CST build alone, though. They have the CST build plus a converter that walks the CST and
+builds the same typed tree. That converter was not built, so this section gives a BOUND and an
+ESTIMATE for it, not a measured row. The Rust CST records each node's rule but not its arm. It also
+does not record the grammar tags, iteration markers or record positions that the typed constructs
+read, and on master it drops punctuation leaves. So any converter has to find each node's arm again
+by matching its children against the rule's arms, the way the reference evaluator does
+(src/shape/shape2-eval.ts).
+
+The parts below come from the profile artifact of the merge that became 118bee29 (measure-profile run
+46288269222, Callgrind per source line, checker.cov.ts). A one-off script over the artifact's Callgrind files split them; the script is not
+in the repository. The parts are:
+
+- P: shared work. Lexer and engine lines whose text is the same in both sources, plus each parser
+  function's inlined-std, line-0 and allocator cost up to what the other build spends there.
+- C: work only the CST build does (CstBuilder, kids, nodes, EntryMeta, its own engine lines).
+- T1: typed-only work that ANY route to the same typed tree must do. This is the `mk<k>` struct
+  initialisation, arena push and arena growth; list slab copies; text spans, escape scan and numeric
+  cooking.
+- T2: typed-only work that exists only because the build goes through slots. This is W encode,
+  FromW decode, construct plans reading slots, Slot scratch traffic beyond the CST build's handles,
+  need! / commit! / tag sites, and the missing checks in `mk<k>`. The checks are modelled as
+  84,733 executed checks × 3 instructions and moved from T1 to T2.
+
+| mode | P | C | T1 | T2 |
+| --- | ---: | ---: | ---: | ---: |
+| fresh | 14.72M | 1.77M | 3.76M | 5.08M |
+| reuse | 14.14M | 1.71M | 2.75M | 5.35M |
+
+| mode | CST build (measured) | typed build (measured) | CST + convert, lower bound | CST + convert, estimate |
+| --- | ---: | ---: | ---: | ---: |
+| fresh | 16,466,918 | 23,575,738 | 20,226,891 | 22.6M-25.2M |
+| reuse | 15,865,035 | 22,219,465 | 18,612,975 | 21.0M-23.6M |
+| typed build against it | +43.2% / +40.1% | | +16.6% / +19.4% | +4.3% to -6.3% / +5.9% to -5.7% |
+
+What each row answers:
+
+- **CST build.** What a parse costs a user who reads the CST.
+- **Typed build.** What a parse costs a user who wants the typed tree and gets it from the parser.
+- **Lower bound.** CST build + T1: a converter whose walk and arm matching cost nothing. No converter
+  can cost less than this.
+- **Estimate.** The lower bound plus a walk and an arm rediscovery:
+  - The walk is 37,939 nodes + 64,768 kid slots, at 15 to 40 instructions each. 40 is the measured
+    per-token cost of `tokenize`'s mapping pass over checker.ts; 15 is inferred.
+  - The arm rediscovery is about 10 instructions per node plus 5 per child, with the first child
+    choosing the arm, plus a re-read of the 26.7k punctuation tokens the CST drops. This is inferred.
+
+So the typed build against the estimate answers "should a user who wants typed nodes use the typed
+build?". Today that comparison is about even. The typed build is 16.6% above the lower bound, and
+that excess is T2 - C, the slot overhead beyond the CST builder it replaces. The planned steps
+(L3a: check only the fields that can be missing; L3c: typed fields decoded where read; L3d:
+constructs at accept sites) all remove T2. No step can remove T1. The typed build's floor is
+P + T1 = 18.5M fresh, below the lower bound.
+
 ## Recorded result: element dialects (TSX and JSX)
 
 `measure-profile` run 45129600578 (AMD EPYC 7763), M = master `d326d65`. Per token: Rust and Go
