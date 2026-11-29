@@ -55,6 +55,8 @@ export type Expr =
   | { k: 'none'; rec: string }
   | { k: 'some'; e: Expr }
   | { k: 'isSome'; e: Expr }
+  // The record an optional holds; it must hold one (a read guarded by isSome).
+  | { k: 'unwrap'; e: Expr }
   | { k: 'substr'; s: Expr; a: Expr; b: Expr }
   | { k: 'lidOf'; s: Expr }
   | ({ k: 'mkMeta' } & MkMeta)
@@ -137,8 +139,9 @@ export type Stmt =
   | { k: 'setCall'; names: string[]; call: Expr & { k: 'call' } }
   // One lexer step: `lexFrom(text, pos, ...state, out, 1)` reassigning pos and every state var,
   // and `err` (an `opt_LexErr` local): the lexer's error, or none. The lexer itself is emitted per
-  // target outside this IR; `state` follows its parameter order.
-  | { k: 'lexStep'; text: Expr; pos: string; out: string; state: string[]; err: string }
+  // target outside this IR; `state` follows its parameter order. `total`: a total lex's step (the
+  // recovery module's lexer, total parsing's: an unterminated token is a token, a soft error).
+  | { k: 'lexStep'; text: Expr; pos: string; out: string; state: string[]; err: string; total?: boolean }
   // The whole text lexed: new locals `out` (the tokens) and `err` (`opt_LexErr`: the lexer's error,
   // or none; with an error the tokens are unspecified).
   | { k: 'lexAll'; text: Expr; out: string; err: string }
@@ -414,6 +417,8 @@ export interface RecordLowering {
   none(cx: Cx, rec: string): R;
   some(cx: Cx, rec: string, r: R): R;
   isSome(cx: Cx, r: R): Printed;
+  // The record the optional r holds (it holds one).
+  unwrap(cx: Cx, rec: string, r: R): R;
 }
 
 export interface RelexLowering {
@@ -444,7 +449,7 @@ export interface RelexLowering {
     forEach(v: string, list: string, body: Lines): Lines;
     // `callee`: the called function's printed name and return types.
     destructure(cx: Cx, s: { declare: boolean; names: string[]; ids: string[]; call: string; callee: { name: string; ret: Ty[] }; mutable: (n: string) => boolean; reassigned: (n: string) => boolean }): Lines;
-    lexStep(cx: Cx, s: { text: R; posName: string; pos: string; out: string; state: string[]; err: string }): Lines;
+    lexStep(cx: Cx, s: { text: R; posName: string; pos: string; out: string; state: string[]; err: string; total: boolean }): Lines;
     lexAll(cx: Cx, s: { text: R; out: string; err: string; mutable: boolean }): Lines;
   };
 }
@@ -582,6 +587,11 @@ class Printer implements Cx {
         const r = this.expr(e.e);
         if (!isOpt(r.ty)) throw new Error('algo-ir: isSome() of a non-optional');
         return { ...this.recL().isSome(this, r), ty: 'bool', nat: 'bool' };
+      }
+      case 'unwrap': {
+        const r = this.expr(e.e);
+        if (!isOpt(r.ty)) throw new Error('algo-ir: unwrap() of a non-optional');
+        return this.recL().unwrap(this, recName(r.ty), r);
       }
       case 'field': {
         const r = this.expr(e.e);
@@ -871,7 +881,7 @@ class Printer implements Cx {
       }
       case 'lexStep': {
         if (this.env.get(s.err)?.ty !== 'opt_LexErr') throw new Error(`algo-ir: lexStep err ${s.err} is no opt_LexErr local`);
-        return this.rx().stmt.lexStep(this, { text: this.expr(s.text), posName: s.pos, pos: this.id(s.pos), out: this.id(s.out), state: s.state.map((n) => this.id(n)), err: this.id(s.err) });
+        return this.rx().stmt.lexStep(this, { text: this.expr(s.text), posName: s.pos, pos: this.id(s.pos), out: this.id(s.out), state: s.state.map((n) => this.id(n)), err: this.id(s.err), total: s.total === true });
       }
       case 'lexAll': {
         this.checkTy('opt_LexErr');
