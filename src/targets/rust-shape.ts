@@ -488,7 +488,7 @@ impl<'s> Ast<'s> {
         }
     }
 ${rec ? `    /// The record of a slot arm \`arm\` made: its index, 0 where the arm keeps none.
-    #[inline(always)] fn rec_of(&mut self, arm: usize) -> u32 { if !SH_REC[arm] { return 0; } self.nx.push(NodeRec { ${[armRead ? 'arm: arm as i32' : '', synRead ? 'sy: self.ys' : ''].filter(Boolean).join(', ')} }); (self.nx.len() - 1) as u32 }
+    #[inline(always)] fn rec_of(&mut self, arm: usize) -> u32 { if arm >= SH_REC.len() || !SH_REC[arm] { return 0; } self.nx.push(NodeRec { ${[armRead ? 'arm: arm as i32' : '', synRead ? 'sy: self.ys' : ''].filter(Boolean).join(', ')} }); (self.nx.len() - 1) as u32 }
 ` : ''}    fn w_own(&mut self, s: String) -> W { self.owned.push(s); T_STRI | (SH_NCONST + self.owned.len() - 1) as u64 }
     /// The word of a string of the source (a span when it fits, else a copy).
     fn w_text<S: AsRef<str>>(&mut self, s: S) -> W {
