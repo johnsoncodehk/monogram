@@ -78,12 +78,18 @@ const _hlName = new Map<string, number>(${J(names)});
 const _hlCtx = new Map<string, readonly (readonly [string, number])[]>(${J([...ctx])} as [string, [string, number][]][]);
 const _hlTrivia: readonly number[] = TRIVIA_KINDS.map((k) => _hlTok.get(k)!);
 let _hlSrc = '';
-let _hlOut: number[] = [];
+// the spans written so far: _hlN uint32s of _hlOut (kept across calls, doubled when full)
+let _hlOut = new Uint32Array(3072);
+let _hlN = 0;
 let _hlEnd = 0;
-function _hlSpan(a: number, b: number, role: number): void { if (b > a) _hlOut.push(a, b, role); }
+function _hlPush(a: number, b: number, role: number): void {
+  if (_hlN + 3 > _hlOut.length) { const o = new Uint32Array(_hlOut.length * 2); o.set(_hlOut); _hlOut = o; }
+  _hlOut[_hlN] = a; _hlOut[_hlN + 1] = b; _hlOut[_hlN + 2] = role; _hlN += 3;
+}
+function _hlSpan(a: number, b: number, role: number): void { if (b > a) _hlPush(a, b, role); }
 // the comments of the gap before offset b (from the end of the last token)
 function _hlGap(b: number): void {
-  if (b > _hlEnd) { const t = trivia(_hlSrc, _hlEnd, b); for (let i = 0; i + 2 < t.length; i += 3) _hlOut.push(t[i]!, t[i + 1]!, _hlTrivia[t[i + 2]!]!); }
+  if (b > _hlEnd) { const t = trivia(_hlSrc, _hlEnd, b); for (let i = 0; i + 2 < t.length; i += 3) _hlPush(t[i]!, t[i + 1]!, _hlTrivia[t[i + 2]!]!); }
 }
 function _hlIsLit(t: string): boolean { return t === '$keyword' || t === '$punct' || t === '$operator'; }
 function _hlLitRole(text: string): number {
@@ -158,7 +164,7 @@ function _hlNode(n: Node, g: string): void {
  * escape in a template), the roles are the tokens' own up to that error and nothing after it.
  */
 export function highlight(src: string): { spans: Uint32Array; tree: boolean } {
-  _hlSrc = src; _hlOut = []; _hlEnd = 0;
+  _hlSrc = src; _hlN = 0; _hlEnd = 0;
   const { root } = parseTotal(src, cstBuilder);
   if (root !== null && 'rule' in root) {
     _hlNode(root, '');
@@ -173,8 +179,8 @@ export function highlight(src: string): { spans: Uint32Array; tree: boolean } {
       _hlEnd = t.end;
     }
   }
-  const spans = Uint32Array.from(_hlOut);
-  _hlSrc = ''; _hlOut = [];
+  const spans = _hlOut.slice(0, _hlN);
+  _hlSrc = '';
   return { spans, tree: root !== null };
 }
 `;
