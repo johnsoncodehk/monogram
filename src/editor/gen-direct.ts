@@ -13,7 +13,8 @@
 // `literalRole` (a keyword, operator or punctuator), `positionRules` (an identifier or a literal by
 // its place in the tree), `identifierNameHints` and the `.name` property overrides (by text),
 // `grammar.contextualScopes` (a token within a rule), `TEMPLATE_HOLE_ROLE` and `INVALID_ROLE`. It
-// is printed here as tables; the walker below holds no grammar-specific decision.
+// is printed here as tables; the walker below holds no grammar-specific decision. The output layer
+// (HTML_LAYER, `highlightToHtml`) turns the spans into HTML and is the same for every grammar.
 //
 // The position rules are evaluated on monogram's own tree, where every rule call is a node of
 // that rule's name (cstBuilder never inlines nor renames one): a rule's `parent` / `grandparent`
@@ -207,5 +208,34 @@ export function highlight(src: string): { spans: Uint32Array; tree: boolean } {
   _hlSrc = '';
   return { spans, tree: root !== null };
 }
-`;
+`.concat(HTML_LAYER);
 }
+
+// The output layer: the same for every grammar (it reads only HIGHLIGHT_ROLES and highlight).
+// One `<span>` per run of touching spans of one role; the class is the role's name, so it is
+// stable across grammars and releases of the role table; text no span covers is not wrapped.
+const HTML_LAYER = `
+// ─── The output layer: spans to HTML (language-independent) ───
+/** The class of each role: \`hl-\` and the role name with its dots as dashes (\`hl-keyword-control-loop\`). */
+export const HIGHLIGHT_CLASSES: readonly string[] = HIGHLIGHT_ROLES.map((r) => 'hl-' + r.replace(/[.]/g, '-'));
+function _hlEsc(s: string): string {
+  return /[&<>]/.test(s) ? s.replace(/[&<>]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;')) : s;
+}
+/**
+ * highlightToHtml: src as HTML, one \`<span class="…">\` per run of touching spans of one role (the
+ * class from HIGHLIGHT_CLASSES), the text between runs as it is; every text escaped (\`&\`, \`<\`, \`>\`).
+ */
+export function highlightToHtml(src: string): string {
+  const { spans } = highlight(src);
+  let out = '', pos = 0;
+  for (let i = 0; i < spans.length;) {
+    const a = spans[i]!, role = spans[i + 2]!;
+    let b = spans[i + 1]!;
+    for (i += 3; i < spans.length && spans[i + 2] === role && spans[i] === b; i += 3) b = spans[i + 1]!;
+    if (a > pos) out += _hlEsc(src.slice(pos, a));
+    out += '<span class="' + HIGHLIGHT_CLASSES[role] + '">' + _hlEsc(src.slice(a, b)) + '</span>';
+    pos = b;
+  }
+  return pos < src.length ? out + _hlEsc(src.slice(pos)) : out;
+}
+`;
