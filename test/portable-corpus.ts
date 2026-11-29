@@ -18,17 +18,6 @@ import { CASES } from './portable-cases.ts';
 // and the targets it holds for (all when absent).
 type ExpectedFail = { grammars: string[]; reason: string; inputs?: string[]; oracleLexError?: RegExp; targets?: string[] };
 const CORPUS_EXPECTED_FAIL: ExpectedFail[] = [
-  {
-    // Owed: the interpreter's Unicode identifier fallback (LX_UNI_IDENT, and the TS target's copy)
-    // starts with [$_\p{ID_Start}], so an ASCII `$` the grammar's identifier pattern excludes is
-    // an identifier there; Go and Rust enter the fallback only at a non-ASCII byte. Go / Rust
-    // follow the identifier pattern; aligning the interpreter changes its lexing of every grammar
-    // whose identifier pattern lacks `$` or `_` (envspec, html), which is the maintainer's call.
-    grammars: ['envspec', 'envtpl'],
-    reason: 'an ASCII `$` outside the identifier pattern is an identifier to the interpreter\'s Unicode fallback only',
-    inputs: ['#\n$ x #\n$ x'],
-    targets: ['go', 'rust'],
-  },
 ];
 let corpusMs = 0, corpusInputs = 0;
 
