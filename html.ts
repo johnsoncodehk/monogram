@@ -13,19 +13,25 @@ import { token, rule, defineGrammar, many, opt, alt, altPattern, seq, oneOf, non
 import type { MarkupConfig } from './src/grammar/types.ts';
 
 // ── Tokens ──
-// ASCII word chars [A-Za-z0-9_] — NOT `\w` (Oniguruma treats `\w` as Unicode-aware); tag/attr
+// ASCII word chars [A-Za-z0-9_] — NOT `\w` (Oniguruma treats `\w` as Unicode-aware); tag
 // names and the `on*` embed selector are intentionally ASCII, so the IR enumerates the set.
 const word = oneOf(range('A', 'Z'), range('a', 'z'), range('0', '9'), '_');
 const whitespace = oneOf('\t', '\n', '\f', '\r', ' ');
 
-// Tag and attribute names: a letter, then name chars (incl. `-` for custom
-// elements / data-*, `:` for namespaced names like `xlink:href`).
+// Tag names: a letter, then name chars (incl. `-` for custom elements, `:` for namespaced
+// names like `svg:rect`).
 const Name = token(seq(oneOf(range('a', 'z'), range('A', 'Z')), star(oneOf(word, ':', '.', '-'))), { identifier: true });
 // An OPEN void-element name (`br`, `img`, `meta`, …). The lexer retags these from
 // Name (driven by `markup.voidTags`); the pattern is a placeholder, never matched
 // fresh. A distinct token lets the parser's void branch match void elements without
 // the generic engine knowing any tag names.
 const VoidName = token(seq(oneOf(range('a', 'z'), range('A', 'Z')), star(oneOf(word, ':', '.', '-'))), { scope: 'entity.name.tag' });
+// Attribute names (WHATWG §13.2.5.32–33, the before-attribute-name / attribute-name states): any
+// run of characters other than ASCII whitespace, `/`, `>` and `=` (which end the name) and `"`, `'`,
+// `<`, NUL (parse errors) — so `@click`, `:x`, `[p]`, `(e)`, `#r`, `_ngcontent-c0`, `$x` are names,
+// and `=` cannot start one. Wider than a tag name; the lexer matches it only after the tag name
+// (markup.attributeNameToken), so the two never race.
+const AttrName = token(plus(noneOf(whitespace, '/', '>', '=', '"', "'", '<', '\0')), { scope: 'entity.other.attribute-name' });
 // Quoted attribute value (double or single).
 const AttrValue = token(altPattern(seq('"', star(noneOf('"')), '"'), seq("'", star(noneOf("'")), "'")), { string: true });
 // Unquoted attribute value (`colspan=2`, `value=5px`, `href=https://x/`, `href=/a/b.css`):
@@ -45,7 +51,7 @@ const Comment = token(seq('<!--', star(seq(notFollowedBy('-->'), anyChar()), { g
 // ── Rules ──
 // An attribute: a name, optionally `= value` (quoted, or an unquoted name/number).
 const Attr = rule(() => [
-  [Name, opt('=', alt(AttrValue, Name, UnquotedValue))],
+  [AttrName, opt('=', alt(AttrValue, Name, UnquotedValue))],
 ]);
 
 // A child node inside an element. RawText only ever appears as the sole child of a
@@ -90,7 +96,7 @@ const Document = rule(() => [
 // the SAME tokens/rules/scopes via its OWN `defineGrammar` call — rather than spreading
 // html.ts's already-built grammar (which bypasses the API). Calling `defineGrammar` twice
 // with these shared refs is safe: it only reads them (no mutation).
-export const tokens = { Name, VoidName, AttrValue, UnquotedValue, Text, RawText, Comment };
+export const tokens = { Name, VoidName, AttrName, AttrValue, UnquotedValue, Text, RawText, Comment };
 export const rules = { Element, Attr, Node, Document };
 export const scopes: Record<string, string[]> = {
   'entity.name.tag': [],            // tag names — refined by the highlighter from rule shape
@@ -109,6 +115,7 @@ export const markup: MarkupConfig = {
   tagOpenAfter: 'a-zA-Z/!?',
   attributeAssign: '=',          // `name = value`
   attributeQuotes: ['"', "'"],   // quoted attribute values
+  attributeNameToken: 'AttrName', // an attribute name is its own token, matched after the tag name
   unquotedValueToken: 'UnquotedValue', // scan a whole unquoted value after `=` (so `/` in a URL/path stays in the value, not a self-close)
   // `on*` event-handler attributes carry JS, and `style` carries CSS — embed the platform's
   // source.js / source.css, capture-bounded to the quoted value. The JS embed also beats the

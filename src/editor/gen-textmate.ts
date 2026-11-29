@@ -1964,9 +1964,12 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   const { scopeOverrides } = grammar;
   const tokScope = (name?: string) => grammar.tokens.find(t => t.name === name)?.scope;
 
-  // Tag / attribute name pattern = the grammar's identifier token (widened for Unicode).
+  // Tag name pattern = the grammar's identifier token (widened for Unicode).
   const identTok = grammar.tokens.find(t => t.identifier);
   const namePat = identTok ? unicodeWidenIdentPattern(tokenPatternSource(identTok), grammar) : '[a-zA-Z][\\w:.-]*';
+  // Attribute name pattern = the declared attribute-name token's (markup.attributeNameToken), else the tag name's.
+  const attrTok = m.attributeNameToken ? grammar.tokens.find(t => t.name === m.attributeNameToken) : undefined;
+  const attrNamePat = attrTok ? tokenPatternSource(attrTok) : namePat;
 
   // Punctuation scope for the tag delimiters is declared in the grammar (`<`,`>`,`/` →
   // punctuation.definition.tag); begin/end leaves follow the TextMate convention.
@@ -2287,9 +2290,10 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // shape — an outer region keyed on the attribute NAME, then the SHARED capture-embed value
   // (embedValuePatterns) bounds the embed to the quoted span. Placed FIRST so it wins the
   // name/value tie on a real `on*`; leftmost-match still prefers the generic name rule for
-  // `data-on…` (it matches at the earlier, true attribute start). `(?![\w:.-])` completes the name.
+  // `data-on…` (it matches at the earlier, true attribute start). The lookahead completes the name:
+  // it ends where an attribute name ends (whitespace, the assign char, the tag close or the close marker).
   const attrEmbed: TmPattern[] = (m.attributeEmbed ?? []).map(spec => ({
-    begin: `(${tokenPatternToRegex(spec.namePattern)})(?![\\w:.-])`,
+    begin: `(${tokenPatternToRegex(spec.namePattern)})(?=[\\s${assignCc}${escapeForCharClass(m.tagClose)}${escapeForCharClass(m.closeMarker ?? '/')}]|$)`,
     beginCaptures: { '1': { name: sAttr } },
     end: `(?=[\\s${escapeForCharClass(m.tagClose)}${escapeForCharClass(m.closeMarker ?? '/')}])`,
     patterns: embedValuePatterns(spec.embed, spec.include ?? spec.embed, sEq, assign, attrQuotes, quoteCc, { begin: sStrPunctB, end: sStrPunctE }, spec.valuePatterns),
@@ -2297,7 +2301,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   repository['attribute'] = {
     patterns: [
       ...attrEmbed,                                                     // `on*`=…→embedded source (before the generic name)
-      { match: `(${namePat})(?=\\s*${assign})`, name: sAttr },         // attribute name (followed by the assign char)
+      { match: `(${attrNamePat})(?=\\s*${assign})`, name: sAttr },     // attribute name (followed by the assign char)
       {                                                                 // `= value`
         // Release the value context at whitespace / `>` (normal), OR at a close-marker `/` that is
         // GLUED right after a CLOSING QUOTE (`A=""/>`, `A="x"/>`): there the value ended at the quote,
@@ -2310,7 +2314,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
         end: `(?=[\\s${escapeForCharClass(m.tagClose)}])${quoteCc ? `|(?<=[${quoteCc}])(?=${slash})` : ''}`,
         patterns: [...strs, unquoted],
       },
-      { match: `(${namePat})`, name: sAttr },                          // boolean attribute (no `=`)
+      { match: `(${attrNamePat})`, name: sAttr },                      // boolean attribute (no `=`)
     ],
   };
 

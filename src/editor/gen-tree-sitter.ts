@@ -3073,6 +3073,8 @@ function buildMarkupTreeSitter(grammar: Grammar, grammarName: string): Omit<Tree
   const m = grammar.markup!;
   const idTok = grammar.tokens.find(t => t.identifier);
   const namePat = idTok ? tokenPatternSource(idTok) : '[a-zA-Z][\\w:.-]*';
+  const attrTok = m.attributeNameToken ? grammar.tokens.find(t => t.name === m.attributeNameToken) : undefined;
+  const attrNamePat = attrTok ? tokenPatternSource(attrTok) : namePat;
   const o = m.tagOpen, c = m.tagClose, sl = m.closeMarker ?? '/';
   const voidAlt = (m.voidTags ?? []).join('|');
   const cOpen = m.comment?.open ?? '<!--', cClose = m.comment?.close ?? '-->';
@@ -3110,7 +3112,7 @@ ${rawRule}    start_tag: $ => seq('${o}', $.tag_name, repeat($.attribute), '${c}
     self_closing_tag: $ => seq('${o}', $.tag_name, repeat($.attribute), '${sl}${c}'),
     void_element: $ => seq('${o}', alias($._void_name, $.tag_name), repeat($.attribute), optional('${sl}'), '${c}'),
     attribute: $ => seq($.attribute_name, optional(seq('=', choice($.quoted_attribute_value, $.attribute_value)))),
-    attribute_name: $ => /${namePat}/,
+    attribute_name: $ => /${attrNamePat}/,
     attribute_value: $ => /[^\\s"'<>=\`]+/,
     quoted_attribute_value: $ => choice(seq('"', optional(/[^"]+/), '"'), seq("'", optional(/[^']+/), "'")),
     tag_name: $ => /${namePat}/,
