@@ -522,7 +522,13 @@ const goUnexpected = (recovery: boolean, pushFn: string): string => (recovery
 function goTotalParam(text: string): string {
   const from = /(func lexFrom\([^)]*limit int)\) (\([^)]*\)) \{\n/;
   const into = /(func lexInto\(src string, buf \[\]Tok, stk \*lexStacks)\) (\(\[\]Tok, \*lexErr\) \{\n[\s\S]*?= lexFrom\([\s\S]*?, 0)\)/;
-  if (!from.test(text) || !into.test(text)) throw new Error('go: no lexFrom / lexInto to give `total`');
+  // (a lexer whose loop is lexInto's own: lexInto takes the flag)
+  const loopInto = /(func lexInto\(src string, buf \[\]Tok, stk \*lexStacks)\) (\(\[\]Tok, \*lexErr\)) \{\n/;
+  if (!from.test(text)) {
+    if (!loopInto.test(text)) throw new Error('go: no lexFrom / lexInto to give `total`');
+    return text.replace(loopInto, '$1, totalOpt ...bool) $2 {\n\ttotal := len(totalOpt) > 0 && totalOpt[0]\n');
+  }
+  if (!into.test(text)) throw new Error('go: no lexInto to give `total`');
   return text.replace(from, '$1, totalOpt ...bool) $2 {\n\ttotal := len(totalOpt) > 0 && totalOpt[0]\n').replace(into, '$1, total ...bool) $2, total...)');
 }
 

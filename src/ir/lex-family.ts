@@ -1257,7 +1257,8 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering): string {
       let_('ld_a', tok('i', 'off')), let_('ld_b', tok('i', 'end')), let_('ld_kid', tok('i', 'kid')),
       ...checks,
     ] } as Stmt] : []),
-    ...(skipForms.length ? [if_(and(ge('eo', I(0)), or(eq(len('toks'), I(0)), le(tok(sub(len('toks'), I(1)), 'end'), 'eo'))), skipForms)] : []),
+    // (printed whatever the forms are: every parameter is read, which a Rust build requires)
+    if_(and(and(ge('eo', I(0)), lt('eo', len('s'))), or(eq(len('toks'), I(0)), le(tok(sub(len('toks'), I(1)), 'end'), 'eo'))), skipForms),
     ret(out),
   ];
   const fn: Fn = {

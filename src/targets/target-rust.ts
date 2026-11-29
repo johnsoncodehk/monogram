@@ -429,13 +429,19 @@ let RS_TOTAL = false;
 function rsTotalParam(text: string): string {
   const from = /(fn lex_from<'a>\([^)]*limit: usize)\) -> /;
   const into = /(fn lex_into<'a>\(src: &'a str, toks: &mut Vec<Tok>, [a-z_]+: &mut LexStacks\) -> Option<LexErr> \{\n[\s\S]*?lex_from\([\s\S]*?, toks, 0)\)/;
-  if (!from.test(text) || !into.test(text)) throw new Error('rust: no lex_from / lex_into to give `total`');
+  // (a lexer whose loop is lex_into's own: it reads `total` as false, lex_into_t as true)
+  const loopInto = /(fn lex_into<'a>\(src: &'a str, [a-z_]+: &mut Vec<Tok>, [a-z_]+: &mut LexStacks\) -> Option<LexErr> \{\n)/;
+  if (!from.test(text)) {
+    if (!loopInto.test(text)) throw new Error('rust: no lex_from / lex_into to give `total`');
+    return text.replace(loopInto, '$1    let total = false;\n');
+  }
+  if (!into.test(text)) throw new Error('rust: no lex_into to give `total`');
   return text.replace(from, '$1, total: bool) -> ').replace(into, '$1, false)');
 }
 function rsLexIntoTotal(text: string): string {
-  const m = /fn lex_into<'a>\(src: &'a str, toks: &mut Vec<Tok>, ([a-z_]+): &mut LexStacks\) -> Option<LexErr> \{\n([\s\S]*?)\n\}/.exec(text);
+  const m = /fn lex_into<'a>\(src: &'a str, ([a-z_]+): &mut Vec<Tok>, ([a-z_]+): &mut LexStacks\) -> Option<LexErr> \{\n([\s\S]*?)\n\}/.exec(text);
   if (!m) throw new Error('rust: no lex_into to copy');
-  return `/// lex_into of a total lex (total parsing's).\nfn lex_into_t<'a>(src: &'a str, toks: &mut Vec<Tok>, ${m[1]}: &mut LexStacks) -> Option<LexErr> {\n${m[2]!.replace(', toks, 0, false)', ', toks, 0, true)')}\n}\n`;
+  return `/// lex_into of a total lex (total parsing's).\nfn lex_into_t<'a>(src: &'a str, ${m[1]}: &mut Vec<Tok>, ${m[2]}: &mut LexStacks) -> Option<LexErr> {\n${m[3]!.replace(', toks, 0, false)', ', toks, 0, true)').replace('let total = false;', 'let total = true;')}\n}\n`;
 }
 
 function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, rxTok: string | undefined, identLike: Set<string>, errAt: string): string {
@@ -847,7 +853,7 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery:
   const identTok0 = ir.tokens.find((t) => t.name === ir.identToken);
   const identLid0 = identTok0 ? lidCall(shared.tokenLiterals(ir, identTok0, ids.lids.slice(1)), '&b[pos..e]') : 'lid_of(&b[pos..e])';
   const nonAsciiColdCall = `        let (e, k) = _lex_non_ascii(src, pos);
-        if k == 2 { ${stateful ? `st.emit(pos, e, ${identKid0}, ${identLid0});` : `toks.push(mk_tok(pos, e, pending_nl, ${identKid0}, ${identLid0})); pending_nl = false;`} } else if k == 1 { ${nlVar} = true; } else if k == 3 { ${rsFail(errAt, '0', 'pos as isize', 'pos as isize')} }
+        if k == 2 { ${stateful ? `st.emit(pos, e, ${identKid0}, ${identLid0});` : `toks.push(mk_tok(pos, e, pending_nl, ${identKid0}, ${identLid0})); pending_nl = false;`} } else if k == 1 { ${nlVar} = true; } else if k == 3 { ${recovery ? `if total { let e = pos + src[pos..].chars().next().map_or(1, |ch| ch.len_utf8()); ${errAt} = Some(LexErr { kind: 0, off: pos as isize, end: pos as isize }); ${stateful ? 'st.emit(pos, e, 0, 0);' : 'toks.push(mk_tok(pos, e, pending_nl, 0, 0)); pending_nl = false;'} pos = e; continue; } ` : ''}${rsFail(errAt, '0', 'pos as isize', 'pos as isize')} }
         pos = e; continue;
 `;
   const nonAsciiWsCheck = nlRs ? '' : `        if c >= 0xC2 { if let Some((ch, w)) = _char_at(src, pos) { if _is_js_ws(ch) { if ch == '\\u{2028}' || ch == '\\u{2029}' { ${nlVar} = true; } pos += w; continue; } } }
