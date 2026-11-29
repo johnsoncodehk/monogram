@@ -11,7 +11,7 @@ import { compileTokenizer, lexSpecOf } from '../src/interpreter/lexer.ts';
 import { HOLE_EDIT_DOCS, LOOK_EDIT_DOCS } from './relex-edit-docs.ts';
 import { CTX_DOCS, ctxEdits } from './context-cases.ts';
 import { readFileSync } from 'node:fs';
-import { applyEdits, finish, gate, prepareAll, selectedCases, type Align, type EditBatch, type Runner, type TotalState } from './portable-harness.ts';
+import { applyEdits, finish, gate, prepareAll, selectedCases, type Align, type EditBatch, type Runner, type Total, type TotalState } from './portable-harness.ts';
 import { QUICK } from './check-targets.ts';
 const QUICK_EDIT_STRIDE = 3;
 
@@ -228,30 +228,51 @@ function typingTrace(): { init: string; at: number; batches: EditBatch[] } {
   if (TRACE_STMT.length !== 60 || init.indexOf(line) < 0) throw new Error('typing trace: the statement or its line moved');
   return { init, at, batches: [...TRACE_STMT].map((ch, i): EditBatch => [[at + i, at + i, ch]]) };
 }
-// A session's states against a fresh total document of each state's text, in the same runner: the
-// tokens, lexer diagnostics and the error a total lex stops at equal, and the document's own
-// validation holds. The texts are the session's own, replayed.
-const sameState = (a: TotalState, b: TotalState): boolean => a.e === b.e && JSON.stringify(a.t) === JSON.stringify(b.t) && JSON.stringify(a.d) === JSON.stringify(b.d);
+// A session's states, in the same runner: the document's own validation holds (its tokens ≡ a fresh
+// total lex's: every field, so its lexer diagnostics, a function of the text and the tokens, are a
+// fresh lex's too), its tree, diagnostics and strict error ≡ parseTotal's of the text, and where the
+// total lex stops, the state ≡ a fresh total document's (the error's offset). The texts are the
+// session's own, replayed.
+const sameState = (a: TotalState, b: TotalState): boolean => a.e === b.e && JSON.stringify([a.t, a.d, a.x, a.g, a.p]) === JSON.stringify([b.t, b.d, b.x, b.g, b.p]);
+// The tree and diagnostics of a state against parseTotal of its text (the runner's own).
+const sameTotal = (a: TotalState, t: Total): boolean => JSON.stringify([a.x, a.g, a.p]) === JSON.stringify([t.cst ?? null, t.errors, t.strict]);
+// A state with no tree: only the documented case, a total lex stopped (an invalid escape in a template).
+let treeless = 0;
 function totalCheck(r: Runner, sessions: { init: string; batches: EditBatch[] }[], bad: string[], label: (i: number, k: number) => string): TotalState[][] {
   const got = r.totalEdit(sessions.map((s) => JSON.stringify({ init: s.init, batches: s.batches })));
   const texts = sessions.flatMap((s) => s.batches.reduce((acc, b) => [...acc, applyEdits(acc[acc.length - 1]!, [b])], [s.init]).slice(1));
-  const fresh = r.totalEdit(texts.map((t) => JSON.stringify({ init: t, batches: [] }))).map((f) => f[0]!);
+  const total = r.total(texts);
+  const stopped = sessions.flatMap((s, i) => got[i]!.slice(1, s.batches.length + 1).map((a) => a.e >= 0));
+  const stoppedTexts = texts.filter((_, j) => stopped[j]);
+  const freshOf = stoppedTexts.length === 0 ? [] : r.totalEdit(stoppedTexts.map((t) => JSON.stringify({ init: t, batches: [] }))).map((f) => f[0]!);
+  const fresh: (TotalState | undefined)[] = [];
+  for (let j = 0, q = 0; j < texts.length; j++) fresh.push(stopped[j] ? freshOf[q++] : undefined);
   let j = 0;
   sessions.forEach((s, i) => {
     if (got[i]!.length !== s.batches.length + 1) { bad.push(`${label(i, 0)}: ${got[i]!.length} states for ${s.batches.length} batches`); j += s.batches.length; return; }
     for (let k = 1; k <= s.batches.length; k++, j++) {
-      const a = got[i]![k]!, f = fresh[j]!;
+      const a = got[i]![k]!, f = fresh[j];
+      if (a.x === null) { if (a.e < 0) bad.push(`${label(i, k)}: no tree, and the total lex did not stop`); else treeless++; }
       if (!a.s) bad.push(`${label(i, k)}: its validation (tokens ≡ a fresh total lex) fails`);
-      else if (!sameState(a, f)) bad.push(`${label(i, k)}: edited ≢ fresh total lex: ${JSON.stringify(a).slice(0, 300)} vs ${JSON.stringify(f).slice(0, 300)}`);
+      else if (!sameTotal(a, total[j]!)) bad.push(`${label(i, k)}: edited tree / diagnostics ≢ parseTotal: ${JSON.stringify([a.x, a.g, a.p]).slice(0, 300)} vs ${JSON.stringify([total[j]!.cst ?? null, total[j]!.errors, total[j]!.strict]).slice(0, 300)}`);
+      else if (f && !sameState(a, f)) bad.push(`${label(i, k)}: edited ≢ fresh total document: ${JSON.stringify(a).slice(0, 300)} vs ${JSON.stringify(f).slice(0, 300)}`);
     }
   });
   return got;
 }
-// The same sessions in two targets: equal states (every text here is ASCII: equal offsets).
+// Parsed strictly: a tree and no diagnostic at all.
+const strictTree = (q: TotalState): boolean => q.x !== null && q.g.length === 0 && q.p === null;
+// The same sessions in two targets: equal states (every text here is ASCII: equal offsets). Not the
+// entries reused: each target's equal its own strict Doc's (checked per runner), and the Go and Rust
+// Docs re-parse afresh when their arena holds too much garbage (shouldReclaim), the TS one never.
 function crossCheck(a: TotalState[][], b: TotalState[][], who: string, name: (i: number) => string, bad: string[]): void {
   a.forEach((s, i) => {
     const diff = s.findIndex((x, k) => { const y = b[i]?.[k]; return !y || !sameState(x, y) || x.r !== y.r; });
-    if (diff >= 0) bad.push(`${who}: ${name(i)}, state ${diff} differs: ${JSON.stringify(s[diff]).slice(0, 200)} vs ${JSON.stringify(b[i]?.[diff] ?? null).slice(0, 200)}`);
+    if (diff >= 0) {
+      const x = s[diff]! as Record<string, unknown>, y = (b[i]?.[diff] ?? {}) as Record<string, unknown>;
+      const fields = Object.keys(x).filter((f) => JSON.stringify(x[f]) !== JSON.stringify(y[f]));
+      bad.push(`${who}: ${name(i)}, state ${diff} differs in ${fields.join(', ')}: ${fields.map((f) => `${f} ${JSON.stringify(x[f]).slice(0, 120)} vs ${JSON.stringify(y[f]).slice(0, 120)}`).join('; ')}`);
+    }
   });
 }
 // a token of no kind and no literal: a character no token begins with
@@ -428,7 +449,7 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
         const tb: string[] = [];
         const got = totalCheck(r, sessions.map((x) => ({ init: x.init, batches: [[x.e]] })), tb, (i) => `${JSON.stringify(sessions[i]!.init)} edit ${JSON.stringify(sessions[i]!.e)}`);
         totalStates.push({ label: r.label, kind: 'one-character edits', states: got, name: (i) => `${JSON.stringify(sessions[i]!.init)} edit ${JSON.stringify(sessions[i]!.e)}` });
-        let valid = 0, invalid = 0;
+        let valid = 0, invalid = 0, vv = 0;
         sessions.forEach((x, i) => {
           const a = edited[i]!.align, st = got[i]![1];
           if (!st) return;
@@ -439,8 +460,13 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
             valid++;
             if (a.relexed !== st.r) tb.push(`${JSON.stringify(x.init)} edit ${JSON.stringify(x.e)}: total relex window ${st.r} ≠ the strict Doc's ${a.relexed}`);
           }
+          // parsed strictly before and after: the strict Doc's reuse
+          if (a && strictTree(st0) && strictTree(st)) {
+            vv++;
+            if (a.reused !== st.u) tb.push(`${JSON.stringify(x.init)} edit ${JSON.stringify(x.e)}: the total document reused ${st.u} entries, the strict Doc ${a.reused}`);
+          }
         });
-        console.log(`  ${c.grammar}/${r.label}: total document: ${sessions.length - tb.length}/${sessions.length} of the same edits ≡ a fresh total lex (tokens, lexer diagnostics); ${valid} that lex strictly relex the strict Doc's window, ${invalid} leave an unterminated token or an unknown character`);
+        console.log(`  ${c.grammar}/${r.label}: total document: ${sessions.length - tb.length}/${sessions.length} of the same edits ≡ a fresh total lex (tokens, lexer diagnostics) and parseTotal (tree, diagnostics); ${valid} that lex strictly relex the strict Doc's window, ${vv} that parse strictly before and after reuse the strict Doc's entries, ${invalid} leave an unterminated token or an unknown character`);
         for (const smp of tb.slice(0, 6)) console.log(`      ${smp}`);
         gate.failures += tb.length;
       }
@@ -460,11 +486,21 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
       const ts = totalCheck(r, [trace], tb, (_, k) => `typing trace, character ${k}`);
       totalStates.push({ label: r.label, kind: 'the kinds and the typing trace', states: [...ks, ...ts], name: (i) => TOTAL_KIND_EDITS[i]?.kind ?? 'typing trace' });
       const states = ts[0]!.slice(1);
+      // the strict Doc over each prefix of the trace: where the text parses strictly before and after
+      // the last edit, the total document reused what the strict Doc reused
+      const strictRuns = r.editBatch(trace.batches.map((_, k) => JSON.stringify({ init: trace.init, batches: trace.batches.slice(0, k + 1) })), true);
+      const vvu: number[] = [];
+      states.forEach((st, k) => {
+        const prev = ts[0]![k]!, a = strictRuns[k]!.align;
+        if (!strictTree(prev) || !strictTree(st)) return;
+        vvu.push(st.u);
+        if (a?.reused !== st.u) tb.push(`typing trace, character ${k + 1}: the total document reused ${st.u} entries, the strict Doc ${a?.reused}`);
+      });
       // the edit relexed to the end of input when its window holds every token from the edit on
       const toEnd = states.filter((st, k) => st.r >= st.t.filter((_, j) => j % 5 === 0).filter((off) => off >= trace.at + k).length).length;
       const rs = states.map((st) => st.r), n = states.map((st) => st.t.length / 5);
       const invalid = states.filter((st) => st.d.length > 0 || unknownChar(st)).length;
-      console.log(`  ${c.grammar}/${r.label}: total document: ${kinds.length} edits (introduce / remove / inside each unterminated kind and an unknown character) and a ${states.length}-edit typing trace ≡ a fresh total lex${tb.length ? ` (${tb.length} MISMATCH)` : ''}; trace: tokens relexed per edit median ${median(rs)}, max ${Math.max(...rs)}, a fresh total lex ${median(n)} (median); ${toEnd}/${states.length} edits relex to the end of input; ${invalid} texts hold an unterminated token`);
+      console.log(`  ${c.grammar}/${r.label}: total document: ${kinds.length} edits (introduce / remove / inside each unterminated kind and an unknown character) and a ${states.length}-edit typing trace ≡ a fresh total lex${tb.length ? ` (${tb.length} MISMATCH)` : ''}; trace: tokens relexed per edit median ${median(rs)}, max ${Math.max(...rs)}, a fresh total lex ${median(n)} (median); ${toEnd}/${states.length} edits relex to the end of input; ${invalid} texts hold an unterminated token; tree and diagnostics ≡ parseTotal, ${vvu.length} edits that parse strictly before and after reuse the strict Doc's entries (median reused ${vvu.length ? median(vvu) : 0})`);
       for (const smp of tb.slice(0, 6)) console.log(`      ${smp}`);
       gate.failures += tb.length;
     }
@@ -567,4 +603,5 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
   }
 }
 
+console.log(`  total document: ${treeless} edited states hold no tree, each where the total lex stops (an invalid escape in a template)`);
 finish('edited ≡ fresh (one-character edits, edit sessions)');

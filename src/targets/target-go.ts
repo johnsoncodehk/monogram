@@ -3433,7 +3433,13 @@ const GO_BATCH_TRIVIA = `	if len(os.Args) > 1 && os.Args[1] == "batch-trivia" {
 // (-1 at creation), e: the offset of the error the total lex stops at (-1: none), t: the tokens as
 // flat (off, end, kid, lid, nl 0/1) runs, d: the lexer diagnostics as [off, end, message], s: validation}.
 const GO_BATCH_TOTAL_EDIT = `	if len(os.Args) > 1 && os.Args[1] == "batch-total-edit" {
-		state := func(d *TotalDoc, r int, s bool) map[string]interface{} {
+		row := func(e *Diagnostic) []interface{} {
+			if e == nil { return nil }
+			r := []interface{}{e.Off, e.End, e.Message, -1, -1, ""}
+			if e.Related != nil { r[3], r[4], r[5] = e.Related.Off, e.Related.End, e.Related.Message }
+			return r
+		}
+		state := func(d *TotalDoc, r int, s bool, u int) map[string]interface{} {
 			e := -1
 			if d.LexError() != nil { e = d.LexError().Off }
 			t := []int{}
@@ -3444,7 +3450,11 @@ const GO_BATCH_TOTAL_EDIT = `	if len(os.Args) > 1 && os.Args[1] == "batch-total-
 			}
 			ds := [][]interface{}{}
 			for _, g := range d.LexDiagnostics() { ds = append(ds, []interface{}{g.Off, g.End, g.Message}) }
-			return map[string]interface{}{"r": r, "e": e, "t": t, "d": ds, "s": s}
+			g := [][]interface{}{}
+			for i := range d.Errors() { g = append(g, row(&d.Errors()[i])) }
+			var x interface{}
+			if j := d.CstJSON(); j != "" { x = j }
+			return map[string]interface{}{"r": r, "e": e, "t": t, "d": ds, "s": s, "x": x, "g": g, "p": row(d.Strict()), "u": u}
 		}
 		var b strings.Builder
 		for _, s := range strings.Split(src, "\\x00") {
@@ -3455,12 +3465,12 @@ const GO_BATCH_TOTAL_EDIT = `	if len(os.Args) > 1 && os.Args[1] == "batch-total-
 			if json.Unmarshal([]byte(s), &sess) != nil { os.Exit(1) }
 			d := NewTotalDoc(sess.Init)
 			d.SetValidate(true)
-			states := []interface{}{state(d, -1, true)}
+			states := []interface{}{state(d, -1, true, -1)}
 			for _, batch := range sess.Batches {
 				edits := make([]Edit, len(batch))
 				for i, t := range batch { edits[i] = Edit{Start: int(t[0].(float64)), End: int(t[1].(float64)), Text: t[2].(string)} }
 				d.Edit(edits)
-				states = append(states, state(d, d.Align().Relexed, *d.Align().StreamEq))
+				states = append(states, state(d, d.Align().Relexed, *d.Align().StreamEq, d.Align().Reused))
 			}
 			line, _ := json.Marshal(states)
 			b.Write(line); b.WriteByte('\\n')
@@ -3712,25 +3722,51 @@ func lexDiagnostics(src string, toks []Tok) []Diagnostic {
 }
 
 // TotalAlign is a total document's alignment after an edit: tokens before and after, tokens
-// relexed, and (SetValidate) whether the tokens equal a fresh total lex's.
+// relexed, top-level entries reused, and (SetValidate) whether the tokens equal a fresh total lex's.
 type TotalAlign struct {
 	OldN     int   \`json:"oldN"\`
 	NewN     int   \`json:"newN"\`
 	Relexed  int   \`json:"relexed"\`
+	Reused   int   \`json:"reused"\`
 	StreamEq *bool \`json:"streamEq,omitempty"\`
 }
-// TotalDoc is an incremental document of any text, lexed totally (total parsing's lex). Created from
-// or edited into any text, its tokens and lexer diagnostics (an unterminated token, an identifier
-// with an invalid escape: ParseTotal's) are a fresh total lex's; an edit relexes a window
-// (relex-family.ts, its total relex). A character no token begins with is a token of no kind. A
-// total lex stops only at an invalid escape in a template: the document then holds no tokens and
-// that error (LexError), and the next edit relexes the whole text.
-type TotalDoc struct { text string; toks []alignMeta; lexErr *LexError; align *TotalAlign; validate bool }
+// runToks: the entry rule over toks with b, in the workspace p: runW's parse after its lex (the
+// recovery region follows the default module unchanged, so runW cannot call it).
+func (p *parserW) runToks(src string, toks []Tok, b Builder) (spanned, bool) {
+	*p = parserW{cursor: cursor{toks: toks}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]${ir.reuse ? ', entries: p.entries[:0], entryHs: p.entryHs[:0]' : ''}}
+	fr, ok := p.parse${ir.entry}W()
+	recordToks(b, p.toks)
+	return fr, ok
+}
+// hasUnknownTok: a token of no kind and no literal, a character no token begins with (a total lex's own token).
+func hasUnknownTok(toks []Tok) bool {
+	for i := range toks { if toks[i].Kid == 0 && toks[i].Lid == 0 { return true } }
+	return false
+}
+// TotalDoc is an incremental document of any text, lexed totally (total parsing's lex) and parsed
+// totally (ParseTotal). Created from or edited into any text, its tokens and lexer diagnostics are
+// a fresh total lex's, and its tree (Tree, CstJSON), diagnostics (Errors) and strict error (Strict)
+// are ParseTotal's of its text. An edit relexes a window (relex-family.ts, its total relex) and
+// parses the document's own tokens: where the text before and after the edit parses strictly, as
+// Doc does (its engine, its reuse of the top-level entries the edit cannot affect); otherwise
+// totally. A total lex stops only at an invalid escape in a template: the document then holds no
+// tokens and no tree, that error (LexError), and the next edit relexes the whole text.
+type TotalDoc struct {
+	text string; toks []alignMeta; lexErr *LexError; hard *lexErr; align *TotalAlign; validate bool
+	// the tree: the strict parse's in e (root >= 0; no diagnostic, so the next edit may reuse it, as
+	// Doc's), or else the total parse's in rb (rroot, when rtree)
+	e engine; root int32${ir.reuse ? '; entries []EntryMeta' : ''}
+	rb CstBuilder; rroot int32; rtree bool
+	errs []Diagnostic; strict *Diagnostic
+	// soft: the total lex found an error it continued past; its strict error (strictOfW) is computed when asked
+	soft bool; softStrict *Diagnostic
+}
 func NewTotalDoc(src string) *TotalDoc {
-	d := &TotalDoc{text: src}
+	d := &TotalDoc{text: src, root: -1}
 	var err *lexErr
 	d.toks, err = scanMetaTotal(src)
-	if err != nil { d.toks = nil; d.lexErr = lexError(src, err) }
+	if err != nil { d.toks = nil; d.hard = err; d.lexErr = lexError(src, err) }
+	d.reparse("", nil, false)
 	return d
 }
 func (d *TotalDoc) SetValidate(v bool) { d.validate = v }
@@ -3749,19 +3785,78 @@ func (d *TotalDoc) Tokens() []Token {
 	return out
 }
 func (d *TotalDoc) LexDiagnostics() []Diagnostic { return lexDiagnostics(d.text, toksFromMeta(d.text, d.toks)) }
+// Tree is the document's tree: a CstBuilder view of the arena that holds it, and its root (ok=false: none).
+func (d *TotalDoc) Tree() (*CstBuilder, int32, bool) {
+	if d.root >= 0 { return &CstBuilder{Nodes: d.e.nodes, Kids: d.e.kids, Toks: d.e.toks}, d.root, true }
+	return &d.rb, d.rroot, d.rtree
+}
+// CstJSON renders the document's tree ("" when it has none).
+func (d *TotalDoc) CstJSON() string {
+	b, h, ok := d.Tree()
+	if !ok { return "" }
+	return CstJSONWith(b, h)
+}
+// Errors is ParseTotal's diagnostics of the text: the lexer's and the repairs', in offset order.
+func (d *TotalDoc) Errors() []Diagnostic { return d.errs }
+// Strict is ParseTotal's strict error of the text (nil for a text that parses strictly).
+func (d *TotalDoc) Strict() *Diagnostic {
+	if !d.soft { return d.strict }
+	if d.softStrict == nil { d.softStrict = strictOfW(d.text, &CstBuilder{}) }
+	return d.softStrict
+}
 func (d *TotalDoc) Edit(edits []Edit) {
 	oldText, oldToks := d.text, d.toks
 	text, toks, relexed, err := ${shared.relexEditsTotal(ir, 'oldText', 'oldToks', 'edits')}
-	d.text, d.toks, d.lexErr = text, toks, nil
+	d.text, d.toks, d.lexErr, d.hard = text, toks, nil, nil
 	// the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
-	if err != nil { d.text = applyEdits(oldText, edits); d.toks = nil; relexed = 0; d.lexErr = lexError(d.text, err) }
-	a := &TotalAlign{OldN: len(oldToks), NewN: len(d.toks), Relexed: relexed}
+	if err != nil { d.text = applyEdits(oldText, edits); d.toks = nil; relexed = 0; d.hard = err; d.lexErr = lexError(d.text, err) }
+	reused := d.reparse(oldText, oldToks, true)
+	a := &TotalAlign{OldN: len(oldToks), NewN: len(d.toks), Relexed: relexed, Reused: reused}
 	if d.validate {
 		var v bool
 		if err != nil { _, e := scanMetaTotal(d.text); v = e != nil } else { v = checkStreamEqTotal(d.text, d.toks) }
 		a.StreamEq = &v
 	}
 	d.align = a
+}
+// reparse parses the document's tokens after the text oldText (oldToks) changed into its text
+// (hasOld: an edit): the top-level entries it reused.
+func (d *TotalDoc) reparse(oldText string, oldToks []alignMeta, hasOld bool) int {
+${ir.reuse ? '\toldRoot := d.root\n' : ''}	d.root, d.rtree, d.errs, d.strict, d.soft, d.softStrict = -1, false, nil, nil, false, nil
+	if d.hard != nil {
+		// ParseTotal's: no root, and parse()'s error (the strict lex's)
+		e := d.hard
+		if _, se := lexAll(d.text); se != nil { e = se }
+		end := e.End
+		if end < e.Off { end = e.Off }
+		d.errs = []Diagnostic{{Off: e.Off, End: end, Message: lexError(d.text, e).Msg}}
+		return 0
+	}
+	toks := toksFromMeta(d.text, d.toks)
+	lexd := lexDiagnostics(d.text, toks)
+	d.soft = len(lexd) > 0 || hasUnknownTok(toks)
+	if !d.soft {
+		// the strict parse as Doc.Edit runs it: the old tree's entries reused, or a fresh parse
+		p := &d.e${ir.reuse ? `
+		if oldRoot >= 0 && hasOld && !p.shouldReclaim(oldRoot) {
+			oldN, _, prefix, suffix := computeAlignCore(oldText, oldToks, d.text, d.toks)
+			if got, n := p.tryReuse(oldRoot, append([]EntryMeta(nil), d.entries...), d.text, d.toks, len(d.text)-len(oldText), oldN, prefix, suffix, d.validate); got >= 0 {
+				d.root = got
+				d.entries = append([]EntryMeta(nil), p.entries...)
+				return n
+			}
+		}` : ''}
+		d.root = p.parse(d.text, toks)${ir.reuse ? '\n\t\td.entries = append([]EntryMeta(nil), p.entries...)' : ''}
+		if d.root >= 0 { return 0 }
+	}
+	// the total parse of the document's tokens, in rb
+	b := &d.rb
+	b.Restore(0, 0)
+	pw := &b.ws.w
+	fr, ok := pw.runToks(d.text, toks, b)
+	d.rroot, d.errs, d.strict, _ = pw.totalFrom(d.text, b, fr, ok, d.soft, lexd)
+	d.rtree = true
+	return 0
 }
 
 // TotalWork is the work of a parse ParseTotalWork recovered: the steps it interpreted, the attempts
@@ -3787,6 +3882,20 @@ func (p *parserW) examined() int {
 	look := p.lookEnd()${ir.reuse ? '\n\tfor _, m := range p.entries { if m.Ext > look { look = m.Ext } }' : ''}
 	return look
 }
+// strictOfW is parse()'s error of a text a total lex found an error in: the strict lex's, or the
+// strict parse's over its tokens (a strict parse that accepts would be a total lex that changed a
+// valid text's tokens: loud), run in b's workspace.
+func strictOfW(src string, b Builder) *Diagnostic {
+	ps, _, okS, se := runW(src, b, false)
+	if se != nil {
+		end := se.End
+		if end < se.Off { end = se.Off }
+		return &Diagnostic{Off: se.Off, End: end, Message: lexError(src, se).Msg}
+	}
+	if okS && ps.pos == len(ps.toks) { panic("parseTotal: a total lex found an error in a text the strict parse accepts") }
+	sd := diagnosticOf(src, rejectDiag(ps.toks, ps.pos, okS, ps.examined()))
+	return &sd
+}
 // ParseTotalWork is ParseTotal and the work its recovery took (zero for an accepted text).
 func ParseTotalWork(src string, b Builder) (h int32, ok bool, errs []Diagnostic, strict *Diagnostic, w TotalWork) {
 	p, fr, entryOk, err := runW(src, b, true)
@@ -3801,28 +3910,25 @@ func ParseTotalWork(src string, b Builder) (h int32, ok bool, errs []Diagnostic,
 	// the repairs skip): none for a text that lexes.
 	var lexd []Diagnostic
 	if err != nil {
-		// parse()'s error: the strict lex's, or the strict parse's over its tokens (a strict parse that
-		// accepts would be a total lex that changed a valid text's tokens: loud); then the total parse
-		// again, in the workspace the strict run took.
-		ps, _, okS, se := runW(src, b, false)
-		if se != nil {
-			end := se.End
-			if end < se.Off { end = se.Off }
-			strict = &Diagnostic{Off: se.Off, End: end, Message: lexError(src, se).Msg}
-		} else {
-			if okS && ps.pos == len(ps.toks) { panic("parseTotal: a total lex found an error in a text the strict parse accepts") }
-			sd := diagnosticOf(src, rejectDiag(ps.toks, ps.pos, okS, ps.examined()))
-			strict = &sd
-		}
+		// parse()'s error, then the total parse again, in the workspace the strict run took
+		strict = strictOfW(src, b)
 		p, fr, entryOk, _ = runW(src, b, true)
 		lexd = lexDiagnostics(src, p.toks)
 	}
+	h, errs, s, w := p.totalFrom(src, b, fr, entryOk, err != nil, lexd)
+	if strict == nil { strict = s }
+	return h, true, errs, strict, w
+}
+// totalFrom is ParseTotal after the strict parse (fr, entryOk) of a total lex's tokens in p: soft,
+// whether the lex found an error it continued past (lexd, its diagnostics). The strict error of a
+// soft text (strictOfW) is the caller's: it needs a strict lex.
+func (p *parserW) totalFrom(src string, b Builder, fr spanned, entryOk, soft bool, lexd []Diagnostic) (h int32, errs []Diagnostic, strict *Diagnostic, w TotalWork) {
 	if entryOk && p.pos == len(p.toks) {
 		p.cursor.toks, p.src, p.b = nil, "", nil // the workspace keeps buffers, not the input or the builder
 		if !fr.present { panic(errNoRoot) }
-		return fr.h, true, lexd, strict, w
+		return fr.h, lexd, nil, w
 	}
-	if strict == nil {
+	if !soft {
 		sd := diagnosticOf(src, rejectDiag(p.toks, p.pos, entryOk, p.examined()))
 		strict = &sd
 	}
@@ -3846,7 +3952,7 @@ func ParseTotalWork(src string, b Builder) (h int32, ok bool, errs []Diagnostic,
 	}
 	w = TotalWork{Steps: rv.steps, Attempts: rv.rm[${RM_ATT}], MaxAttempts: rv.rm[${RM_AMAX}]}
 	p.cursor.toks, p.src, p.b = nil, "", nil
-	return h, true, errs, strict, w
+	return h, errs, strict, w
 }
 `;
 }
