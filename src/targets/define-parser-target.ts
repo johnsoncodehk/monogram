@@ -8,7 +8,7 @@ import type { Lowering } from '../ir/algo-ir.ts';
 import type { EmitOptions, Target } from './target.ts';
 import { type LexTok, type ParserIR, buildArenaIdPlan, buildLexIdPlan, hasCappedSeq, hasRebind, hasUnaryNud, recoveryTables } from '../ir/parser-ir.ts';
 import type { Grammar, TokenPattern } from '../grammar/types.ts';
-import { lexScanFamily, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_OPENS_FN, EL_RAW_FN, EL_REACH_FN, EL_TAG_START_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, scannedTokens, scannerName, templateLiterals, tokenLiterals } from '../ir/lex-family.ts';
+import { lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_OPENS_FN, EL_RAW_FN, EL_REACH_FN, EL_TAG_START_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, openTokens, scannedTokens, scannerName, templateLiterals, tokenLiterals } from '../ir/lex-family.ts';
 import { RELEX_EDITS, emitRelexFamily, relexEditsArgs } from '../ir/relex-family.ts';
 import { emitReuseFamily } from '../ir/reuse-family.ts';
 import { emitRecoveryFamily } from '../ir/recovery-family.ts';
@@ -41,14 +41,22 @@ export interface SharedAlgorithms {
   // The token scanners, the tokens they cover, and the printed name of the scanner a dispatch
   // site calls for a token. A lowering with `spliceInline` gets the scanner's statements for its
   // dispatch site instead (`out` declared and holding the scanner's result).
-  lexScan(ir: ParserIR): string;
+  // With `open` (the emit option `recovery`), the unterminated forms' scanners too (lex-family.ts
+  // openForm): `openTokens` are the tokens that have one, `openScanner` the name a dispatch site
+  // calls (never spliced: the forms are cold).
+  lexScan(ir: ParserIR, open?: boolean): string;
   scannedTokens(ir: ParserIR): LexTok[];
   scanner(token: string): string;
+  openTokens(ir: ParserIR): LexTok[];
+  openScanner(token: string): string;
   scanInline(ir: ParserIR, token: string, at: { s: string; p: string; out: string }): string[];
   // The trivia walk (lex-family.ts TRIVIA_FN, `(s, a, b) -> ints`: the skip tokens of the gap
   // [a, b) between two tokens as (start, end, kind) triples) and the kinds' token names, in kind
   // order. Printed only with EmitOptions.trivia.
-  lexTrivia(ir: ParserIR): string;
+  lexTrivia(ir: ParserIR, open?: boolean): string;
+  // The recovery lexer's unterminated tokens (lex-family.ts LEX_DIAGS_FN, `(s, toks) -> ints`:
+  // (start, end, kid) triples), printed with the emit option `recovery`.
+  lexDiags(ir: ParserIR): string;
   triviaKinds(ir: ParserIR): string[];
   // The literals (of `lits`) a token's text may equal: none proves its literal id is 0.
   tokenLiterals(ir: ParserIR, token: LexTok, lits: readonly string[]): string[];
@@ -115,14 +123,17 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
       const labels = Object.entries(ir.ruleLabels).flatMap(([name, label]): [number, string][] => { const r = ar.ruleNames.indexOf(name); return r < 0 ? [] : [[r, label]]; });
       return emitRecoveryFamily(lowering(), recoveryTables(ir, ids, ar).data, methods, hasRebind(ir), ids, hasCappedSeq(ir), labels, hasUnaryNud(ir));
     },
-    lexScan: (ir) => emitLexScan(ir, lowering()),
+    lexScan: (ir, open) => emitLexScan(ir, lowering(), open),
     scannedTokens,
     scanner: (token) => {
       if (lowering().spliceInline) throw new Error(`defineParserTarget: target ${def.name} splices scanners; use scanInline`);
       return lowering().ident(scannerName(token));
     },
+    openTokens,
+    openScanner: (token) => lowering().ident(openScannerName(token)),
     scanInline: (ir, token, at) => emitScanInline(ir, lowering(), token, at),
-    lexTrivia: (ir) => emitLexTrivia(ir, lowering()),
+    lexTrivia: (ir, open) => emitLexTrivia(ir, lowering(), open),
+    lexDiags: (ir) => emitLexDiags(ir, lowering()),
     triviaKinds,
     tokenLiterals,
     templateLiterals,
