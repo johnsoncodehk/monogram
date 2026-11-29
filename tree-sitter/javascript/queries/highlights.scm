@@ -9,6 +9,15 @@
 ;; Bare identifier (lowest priority; specific patterns below win).
 (ident) @variable
 
+;; Callees (a reference: a name hint below refines it).
+(expr (expr (ident) @function .) . "(")
+
+;; Builtin / global / constant identifier names (a position rule below wins).
+((ident) @constant.builtin
+  (#any-of? @constant.builtin "undefined"))
+((ident) @variable.builtin
+  (#any-of? @variable.builtin "console" "window" "document" "process" "module" "require" "exports" "global" "globalThis"))
+
 ;; Declaration names (via the `name` field) → @function / @type.
 (expr name: (ident) @type)
 (expr name: (ident) @function)
@@ -31,6 +40,9 @@
 (member_name (ident) @property)
 (expr (expr) (ident) @property)
 (binding_property (ident) @property (binding_element))
+
+;; Method callees (after a property access: override it).
+(expr (expr (expr) (ident) @function .) . "(")
 
 ;; Literal token nodes.
 (shebang) @comment
@@ -56,12 +68,6 @@
 ;; Well-known property names.
 ((ident) @property.builtin
   (#any-of? @property.builtin "length" "prototype" "constructor"))
-
-;; Builtin / global / constant identifier names.
-((ident) @constant.builtin
-  (#any-of? @constant.builtin "undefined"))
-((ident) @variable.builtin
-  (#any-of? @variable.builtin "console" "window" "document" "process" "module" "require" "exports" "global" "globalThis"))
 
 ;; Keyword, operator, and punctuation literals.
 [
@@ -98,15 +104,19 @@
 ] @variable.builtin
 [
   ">>>=" "**=" "<<=" ">>=" "??=" "||=" "&&=" "==="
-  "!==" ">>>" "+=" "-=" "*=" "/=" "%=" "&="
-  "|=" "^=" "==" "!=" "<=" ">=" "||" "&&"
-  "??" "**" "++" "--" "<<" ">>" "=" "<"
-  ">" "+" "-" "*" "/" "%" "!" "~"
-  "|" "&" "^"
+  "!==" ">>>" "..." "+=" "-=" "*=" "/=" "%="
+  "&=" "|=" "^=" "==" "!=" "<=" ">=" "||"
+  "&&" "??" "**" "++" "--" "<<" ">>" "="
+  "<" ">" "+" "-" "*" "/" "%" "!"
+  "~" "|" "&" "^"
 ] @operator
 [
   "(" ")" "{" "}" "[" "]"
 ] @punctuation.bracket
 [
-  "..." "?." ";" "," "@" "?" ":"
+  "?." "." ";" "," "@" "?" ":"
 ] @punctuation.delimiter
+
+;; Literals by position (type arguments, conditional, optional).
+(expr "?" @keyword.conditional.ternary . (expr) ":")
+(expr "?" ":" @keyword.conditional.ternary . (expr))

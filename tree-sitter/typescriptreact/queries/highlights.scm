@@ -9,6 +9,15 @@
 ;; Bare identifier (lowest priority; specific patterns below win).
 (ident) @variable
 
+;; Callees (a reference: a name hint below refines it).
+(expr (expr (ident) @function .) . "(")
+
+;; Builtin / global / constant identifier names (a position rule below wins).
+((ident) @variable.builtin
+  (#any-of? @variable.builtin "module" "console" "window" "document" "process" "require" "exports" "global" "globalThis"))
+((ident) @constant.builtin
+  (#any-of? @constant.builtin "undefined"))
+
 ;; Declaration names (via the `name` field) → @function / @type.
 (expr name: (ident) @type)
 (expr name: (ident) @function)
@@ -42,6 +51,9 @@
 ;; Enum-like value members (override member-key, which would say @property).
 (enum_member (member_name (ident) @variable))
 
+;; Method callees (after a property access: override it).
+(expr (expr (expr) (ident) @function .) . "(")
+
 ;; Literal token nodes.
 (shebang) @comment
 (jsdoc) @comment.documentation
@@ -66,12 +78,6 @@
 ;; Well-known property names.
 ((ident) @property.builtin
   (#any-of? @property.builtin "length" "prototype" "constructor"))
-
-;; Builtin / global / constant identifier names.
-((ident) @variable.builtin
-  (#any-of? @variable.builtin "module" "console" "window" "document" "process" "require" "exports" "global" "globalThis"))
-((ident) @constant.builtin
-  (#any-of? @constant.builtin "undefined"))
 
 ;; Keyword, operator, and punctuation literals.
 [
@@ -111,15 +117,39 @@
 ] @variable.builtin
 [
   ">>>=" "**=" "<<=" ">>=" "??=" "||=" "&&=" "==="
-  "!==" ">>>" "+=" "-=" "*=" "/=" "%=" "&="
-  "|=" "^=" "==" "!=" "<=" ">=" "||" "&&"
-  "??" "**" "++" "--" "<<" ">>" "=" "<"
-  ">" "+" "-" "*" "/" "%" "!" "~"
-  "|" "&" "^"
+  "!==" ">>>" "..." "+=" "-=" "*=" "/=" "%="
+  "&=" "|=" "^=" "==" "!=" "<=" ">=" "||"
+  "&&" "??" "**" "++" "--" "<<" ">>" "="
+  "<" ">" "+" "-" "*" "/" "%" "!"
+  "~" "|" "&" "^"
 ] @operator
 [
   "(" ")" "{" "}" "[" "]"
 ] @punctuation.bracket
 [
-  "..." "?." ";" "," "?" ":" "@"
+  "?." "." ";" "," "?" ":" "@"
 ] @punctuation.delimiter
+
+;; Literals by position (type arguments, conditional, optional).
+(type "<" @punctuation.bracket . (type))
+(type "<" ">" @punctuation.bracket)
+(decorator_expr "<" @punctuation.bracket . (type))
+(decorator_expr "<" ">" @punctuation.bracket)
+(expr "<" @punctuation.bracket . (type))
+(expr "<" ">" @punctuation.bracket)
+(new_target "<" @punctuation.bracket . (type))
+(new_target "<" ">" @punctuation.bracket)
+(class_heritage "<" @punctuation.bracket . (type))
+(class_heritage "<" ">" @punctuation.bracket)
+(type_params "<" @punctuation.bracket . (type_param))
+(type_params "<" ">" @punctuation.bracket)
+(jsxelement "<" @punctuation.bracket . (type))
+(jsxelement "<" ">" @punctuation.bracket)
+(jsxelement "<" @punctuation.bracket . (jsxtag_name))
+(type "?" @keyword.conditional.ternary . (type) ":")
+(type "?" ":" @keyword.conditional.ternary . (type))
+(expr "?" @keyword.conditional.ternary . (expr) ":")
+(expr "?" ":" @keyword.conditional.ternary . (expr))
+(type_member "?" @operator)
+(param "?" @operator)
+(class_member "?" @operator)

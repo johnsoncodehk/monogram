@@ -847,9 +847,17 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
       const tok = symbolToken.get(lit)!;
       (groups.get(tok) ?? groups.set(tok, []).get(tok)!).push(lit);
     }
-    for (const [tok, lits] of groups) {
+    // One rule per token, each longest first. Monarch takes the first rule that matches, so a
+    // literal that begins a longer literal of a LATER group stops before it (`.` before `...`).
+    const order = [...groups.values()];
+    for (const [g, [tok, lits]] of [...groups].entries()) {
+      const later = order.slice(g + 1).flat();
       const sorted = [...lits].sort((a, b) => b.length - a.length);
-      rules.push([sorted.map(escapeRegex).join('|'), modeFlip ? toExpr(tok) : tok]);
+      const alt = sorted.map((l) => {
+        const rest = later.filter((m) => m.length > l.length && m.startsWith(l)).map((m) => escapeRegex(m.slice(l.length)));
+        return escapeRegex(l) + (rest.length ? `(?!${rest.join('|')})` : '');
+      });
+      rules.push([alt.join('|'), modeFlip ? toExpr(tok) : tok]);
     }
     return rules;
   }

@@ -10,18 +10,20 @@
 // no tree exists yet). What it adds is `highlight(src)` and `HIGHLIGHT_ROLES`.
 //
 // Every role comes from the shared role data (highlight-roles.ts): `tokenRole` (a token kind),
-// `literalRole` (a keyword, operator or punctuator), `positionRules` (an identifier by its place in
-// the tree), `identifierNameHints` and the `.name` property overrides (by text),
+// `literalRole` (a keyword, operator or punctuator), `positionRules` (an identifier or a literal by
+// its place in the tree), `identifierNameHints` and the `.name` property overrides (by text),
 // `grammar.contextualScopes` (a token within a rule), `TEMPLATE_HOLE_ROLE` and `INVALID_ROLE`. It
 // is printed here as tables; the walker below holds no grammar-specific decision.
 //
 // The position rules are evaluated on monogram's own tree, where every rule call is a node of
 // that rule's name (cstBuilder never inlines nor renames one): a rule's `parent` / `grandparent`
 // are the leaf's parent and grandparent nodes' rules; `after` is any EARLIER sibling, `before` any
-// LATER one (as in a tree-sitter query without anchors); a later rule wins.
+// LATER one (as in a tree-sitter query without anchors), `prev` / `next` the adjacent ones (the
+// query's `.` anchor); a later rule wins, and a name hint applies only where no rule but a
+// `reference` one places the identifier.
 import type { Grammar } from '../grammar/types.ts';
 import { collectLiterals } from '../grammar/grammar-utils.ts';
-import { INVALID_ROLE, TEMPLATE_HOLE_ROLE, identifierNameHints, literalRole, positionRules, tokenRole } from './highlight-roles.ts';
+import { INVALID_ROLE, TEMPLATE_HOLE_ROLE, identifierNameHints, literalRole, positionRules, propertyOverrideName, tokenRole } from './highlight-roles.ts';
 
 const J = JSON.stringify;
 
@@ -40,23 +42,29 @@ export function emitDirectHighlighter(grammar: Grammar): string {
   for (const lvl of grammar.precs) for (const op of lvl.operators) literals.add(op.value);
   const lits = [...literals].map((l) => [l, role(literalRole(grammar, l))] as const);
 
-  // the position rules by parent rule, each list in priority order (the later rule of the table
-  // first), duplicates kept once at their last place: [grandparent, after literal, after rule,
-  // before rule, role, 1 when it is a property access (where `.name` overrides apply)]
+  // the position rules by parent rule, then by leaf (a literal's text; '' for the identifier),
+  // each list in priority order (the later rule of the table first), duplicates kept once at their
+  // last place: [grandparent, after literal, after rule, before literal, before rule, prev literal, prev rule,
+  // next literal, next rule, 1 when last, parent's next literal, role, flags (1: a property access,
+  // where `.name` overrides apply; 2: a reference, where name hints apply)]
   const rules = positionRules(grammar);
-  const byParent = new Map<string, Map<string, (string | number)[]>>();
+  const lit = (s: { literal: string } | { rule: string } | undefined) => s && 'literal' in s ? s.literal : '';
+  const rul = (s: { literal: string } | { rule: string } | undefined) => s && 'rule' in s ? s.rule : '';
+  const byParent = new Map<string, Map<string, Map<string, (string | number)[]>>>();
   for (let i = rules.length - 1; i >= 0; i--) {
     const r = rules[i]!;
-    const row = [r.grandparent ?? '', r.after && 'literal' in r.after ? r.after.literal : '', r.after && 'rule' in r.after ? r.after.rule : '',
-      r.before?.rule ?? '', role(r.role), r.kind === 'property-access' ? 1 : 0];
-    const m = byParent.get(r.parent) ?? new Map<string, (string | number)[]>();
+    const row = [r.grandparent ?? '', lit(r.after), rul(r.after), lit(r.before), rul(r.before), lit(r.prev), rul(r.prev), lit(r.next), rul(r.next),
+      r.last ? 1 : 0, r.parentNext?.literal ?? '', role(r.role), (r.kind === 'property-access' ? 1 : 0) | (r.reference ? 2 : 0)];
+    const byLeaf = byParent.get(r.parent) ?? new Map<string, Map<string, (string | number)[]>>();
+    const m = byLeaf.get(r.leaf ?? '') ?? new Map<string, (string | number)[]>();
     if (!m.has(J(row))) m.set(J(row), row);
-    byParent.set(r.parent, m);
+    byLeaf.set(r.leaf ?? '', m);
+    byParent.set(r.parent, byLeaf);
   }
-  const pos = [...byParent].map(([p, m]) => [p, [...m.values()]] as const);
+  const pos = [...byParent].map(([p, byLeaf]) => [p, [...byLeaf].map(([l, m]) => [l, [...m.values()]])] as const);
 
   // identifier names by text: property names after a member access (`.length`), then names
-  const props = [...grammar.scopeOverrides].filter(([l, s]) => l.startsWith('.') && l.length > 1 && s.length > 0).map(([l, s]) => [l.slice(1), role(s[0]!)] as const);
+  const props = [...grammar.scopeOverrides].filter(([l, s]) => propertyOverrideName(l) !== null && s.length > 0).map(([l, s]) => [propertyOverrideName(l)!, role(s[0]!)] as const);
   const names = identifierNameHints(grammar, new Set()).map((h) => [h.lit, role(h.role)] as const);
   // a token within a rule: [rule, role] per token, the later entry first
   const ctx = new Map<string, [string, number][]>();
@@ -71,8 +79,9 @@ export function emitDirectHighlighter(grammar: Grammar): string {
 export const HIGHLIGHT_ROLES: readonly string[] = ${J(roles)};
 const _hlTok = new Map<string, number>(${J(tokens)});
 const _hlLit = new Map<string, number>(${J(lits)});
-type HlRule = readonly [grandparent: string, afterLiteral: string, afterRule: string, beforeRule: string, role: number, access: number];
-const _hlPos = new Map<string, readonly HlRule[]>(${J(pos)} as [string, HlRule[]][]);
+type HlRule = readonly [grandparent: string, afterLiteral: string, afterRule: string, beforeLiteral: string, beforeRule: string, prevLiteral: string, prevRule: string,
+  nextLiteral: string, nextRule: string, last: number, parentNext: string, role: number, flags: number];
+const _hlPos = new Map<string, Map<string, readonly HlRule[]>>((${J(pos)} as [string, [string, HlRule[]][]][]).map(([p, l]) => [p, new Map(l)]));
 const _hlProp = new Map<string, number>(${J(props)});
 const _hlName = new Map<string, number>(${J(names)});
 const _hlCtx = new Map<string, readonly (readonly [string, number])[]>(${J([...ctx])} as [string, [string, number][]][]);
@@ -97,28 +106,41 @@ function _hlLitRole(text: string): number {
   if (r === undefined) throw new Error('highlight: a literal the role table does not have: ' + JSON.stringify(text));
   return r;
 }
+// is k that literal, or a node of that rule
+function _hlIs(k: Cst | undefined, lit: string, rule: string): boolean {
+  if (k === undefined) return false;
+  return 'rule' in k ? k.rule === rule : lit !== '' && _hlIsLit(k.tokenType) && _hlSrc.slice(k.offset, k.end) === lit;
+}
 function _hlHas(kids: Cst[], from: number, to: number, lit: string, rule: string): boolean {
-  for (let j = from; j < to; j++) {
-    const k = kids[j]!;
-    if ('rule' in k ? k.rule === rule : lit !== '' && _hlIsLit(k.tokenType) && _hlSrc.slice(k.offset, k.end) === lit) return true;
-  }
+  for (let j = from; j < to; j++) if (_hlIs(kids[j], lit, rule)) return true;
   return false;
 }
-// an identifier leaf, child i of n (whose parent is of rule g): the position rules, then the names
-function _hlIdent(n: Node, g: string, i: number, text: string, base: number): number {
-  let role = base, access = 0;
-  const rules = _hlPos.get(n.rule);
-  if (rules !== undefined) for (const r of rules) {
-    if (r[0] !== '' && r[0] !== g) continue;
-    if ((r[1] !== '' || r[2] !== '') && !_hlHas(n.children, 0, i, r[1], r[2])) continue;
-    if (r[3] !== '' && !_hlHas(n.children, i + 1, n.children.length, '', r[3])) continue;
-    role = r[4]; access = r[5];
-    break;
+// the first position rule for leaf (a literal's text, '' for an identifier), child i of n, n child
+// ni of gp: the rule's row, or undefined
+function _hlRule(leaf: string, n: Node, gp: Node | null, ni: number, i: number): HlRule | undefined {
+  const rules = _hlPos.get(n.rule)?.get(leaf);
+  if (rules === undefined) return undefined;
+  const kids = n.children;
+  for (const r of rules) {
+    if (r[0] !== '' && (gp === null || r[0] !== gp.rule)) continue;
+    if ((r[1] !== '' || r[2] !== '') && !_hlHas(kids, 0, i, r[1], r[2])) continue;
+    if ((r[3] !== '' || r[4] !== '') && !_hlHas(kids, i + 1, kids.length, r[3], r[4])) continue;
+    if ((r[5] !== '' || r[6] !== '') && !_hlIs(kids[i - 1], r[5], r[6])) continue;
+    if ((r[7] !== '' || r[8] !== '') && !_hlIs(kids[i + 1], r[7], r[8])) continue;
+    if (r[9] === 1 && i !== kids.length - 1) continue;
+    if (r[10] !== '' && (gp === null || !_hlIs(gp.children[ni + 1], r[10], ''))) continue;
+    return r;
   }
-  const p = access === 1 ? _hlProp.get(text) : undefined;
-  if (p !== undefined) role = p;
+  return undefined;
+}
+// an identifier leaf: the position rules, the \`.name\` overrides after a property access, and the
+// name hints where no rule but a reference one places it
+function _hlIdent(n: Node, gp: Node | null, ni: number, i: number, text: string, base: number): number {
+  const r = _hlRule('', n, gp, ni, i);
+  if (r !== undefined && (r[12] & 1) !== 0) { const p = _hlProp.get(text); if (p !== undefined) return p; }
+  if (r !== undefined && (r[12] & 2) === 0) return r[11];
   const h = _hlName.get(text);
-  return h === undefined ? role : h;
+  return h !== undefined ? h : r !== undefined ? r[11] : base;
 }
 // a token's role by its kind alone: a literal's, a declared token's, else (a character no token
 // begins with) invalid; a template piece is written by its parts (and gives -1)
@@ -128,12 +150,13 @@ function _hlBase(kind: string, a: number, b: number): number {
   const r = _hlTok.get(kind);
   return r === undefined ? ${invalid} : r;
 }
-function _hlLeaf(k: Leaf, n: Node, g: string, i: number): void {
+function _hlLeaf(k: Leaf, n: Node, gp: Node | null, ni: number, i: number): void {
   _hlGap(k.offset);
   const t = k.tokenType;
   if (k.end > k.offset) {
     let role = _hlBase(t, k.offset, k.end);
-${ident ? `    if (t === ${J(ident)}) role = _hlIdent(n, g, i, _hlSrc.slice(k.offset, k.end), role);
+    if (_hlIsLit(t)) { const r = _hlRule(_hlSrc.slice(k.offset, k.end), n, gp, ni, i); if (r !== undefined) role = r[11]; }
+${ident ? `    else if (t === ${J(ident)}) role = _hlIdent(n, gp, ni, i, _hlSrc.slice(k.offset, k.end), role);
 ` : ''}    const c = _hlCtx.get(t);
     if (c !== undefined) for (const [rule, r] of c) if (rule === n.rule) { role = r; break; }
     if (role >= 0) _hlSpan(k.offset, k.end, role);
@@ -148,12 +171,13 @@ function _hlTemplate(a: number, b: number, t: string): void {
   _hlSpan(a + open, b - close, ${tplRoles![0]});
   _hlSpan(b - close, b, ${tplRoles![1]});
 }` : ''}
-function _hlNode(n: Node, g: string): void {
+// node n, child ni of gp
+function _hlNode(n: Node, gp: Node | null, ni: number): void {
   const kids = n.children;
   for (let i = 0; i < kids.length; i++) {
     const k = kids[i]!;
-    if ('rule' in k) _hlNode(k, n.rule);
-    else _hlLeaf(k, n, g, i);
+    if ('rule' in k) _hlNode(k, n, i);
+    else _hlLeaf(k, n, gp, ni, i);
   }
 }
 /**
@@ -167,7 +191,7 @@ export function highlight(src: string): { spans: Uint32Array; tree: boolean } {
   _hlSrc = src; _hlN = 0; _hlEnd = 0;
   const { root } = parseTotal(src, cstBuilder);
   if (root !== null && 'rule' in root) {
-    _hlNode(root, '');
+    _hlNode(root, null, 0);
     _hlGap(src.length);
   } else {
     // no tree: a literal's text (a word the identifier token read, too) has the literal's role
