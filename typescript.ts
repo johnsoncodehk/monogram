@@ -1319,6 +1319,7 @@ export default defineGrammar({
     'keyword.operator.logical.prefix': jsScopes['keyword.operator.logical.prefix'],
     'keyword.operator.bitwise': jsScopes['keyword.operator.bitwise'],
     'keyword.operator.bitwise.shift': jsScopes['keyword.operator.bitwise.shift'],
+    'keyword.operator.spread': jsScopes['keyword.operator.spread'],
     'storage.type.function.arrow': jsScopes['storage.type.function.arrow'],
     'punctuation.bracket.round': jsScopes['punctuation.bracket.round'],
     'punctuation.bracket.curly': jsScopes['punctuation.bracket.curly'],

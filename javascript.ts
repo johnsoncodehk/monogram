@@ -1004,6 +1004,8 @@ export const jsScopes = {
   'keyword.operator.logical.prefix': ['!', '~'],
   'keyword.operator.bitwise': ['|', '&', '^'],
   'keyword.operator.bitwise.shift': ['<<', '>>', '>>>'],
+  // spread / rest: an operator on the element it spreads (TextMate's keyword.operator.spread)
+  'keyword.operator.spread': ['...'],
   'storage.type.function.arrow': ['=>'],
   'punctuation.bracket.round': ['(', ')'],
   'punctuation.bracket.curly': ['{', '}'],
