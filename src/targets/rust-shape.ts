@@ -207,8 +207,13 @@ export const rsShapeLowering: ShapeLowering = {
     const given = new Map(fields.map(([n, r]) => [n, r.c]));
     return cx.atom(`self.mk${i}(${cur().types.kinds[i]!.fields.map((f) => given.get(f.name) ?? 'W_ABSENT').join(', ')})`, 'val_any', 'val_any');
   },
-  vList: (cx, l) => cx.atom(`self.w_list(&${l.c})`, 'val_any', 'val_any'),
-  vItems: (cx, e) => cx.atom(`self.w_items(${e.c})`, 'vals_any', 'vals_any', { owned: false }),
+  // A list under construction is its start on the builder's list stack `ls` (the plan's lists nest
+  // last-in first-out: shape-plan.ts val); vList moves its items into the slab and cuts ls back.
+  vNewList: (cx) => cx.atom('self.ls.len()', 'vals_any', 'vals_any', { owned: true }),
+  vPush: (_cx, _l, r) => [/^\w+$/.test(r.c) ? `self.ls.push(${r.c});` : `{ let w: W = ${r.c}; self.ls.push(w); }`],
+  vList: (cx, l) => cx.atom(`self.w_list(${l.c})`, 'val_any', 'val_any'),
+  // Borrows the slab only: a spread pushes onto ls while it reads.
+  vItems: (cx, e) => cx.atom(`w_items(&self.slab, ${e.c})`, 'vals_any', 'vals_any', { owned: false }),
   vIs: (_cx, e, v) => (v === null ? { c: `${e.c} == W_NULL`, prec: 3 } : typeof v === 'string' ? { c: `self.w_is_str(${e.c}, ${J(v)})`, prec: 100 } : typeof v === 'number' ? { c: `${e.c} == w_num(${f64Lit(v)})`, prec: 3 } : { c: `${e.c} == ${v ? 'W_TRUE' : 'W_FALSE'}`, prec: 3 }),
   vPresent: (_cx, e) => ({ c: `${e.c} != W_ABSENT`, prec: 3 }),
   vNeed: (cx, e) => cx.atom(`need!(${e.c})`, 'val_any', 'val_any'),
@@ -431,6 +436,8 @@ fn find_backslash(b: &[u8], mut i: usize) -> Option<usize> {
 }
 #[cfg(not(target_arch = "x86_64"))]
 fn find_backslash(b: &[u8], i: usize) -> Option<usize> { b[i..].iter().position(|&c| c == b'\\\\').map(|j| i + j) }
+/// The items of the list word w in the slab.
+fn w_items(slab: &[W], w: W) -> std::iter::Copied<std::slice::Iter<'_, W>> { let s = (w >> 24) as usize & 0xFF_FFFF; slab[s..s + (w as usize & 0xFF_FFFF)].iter().copied() }
 fn named_end(s: &[Slot], lo: usize, hi: usize) -> isize { for i in (lo..hi).rev() { let t = s[i].tag; if t >= 0 && t & 1 == 0 { return s[i].end as isize; } } -1 }
 
 /// The shape's AST (and, while parsing, its builder): one arena per kind, the list slab, the cooked
@@ -440,6 +447,8 @@ pub struct Ast<'s> {
     pub src: &'s str,
     root: W,
     slab: Vec<W>,
+    /// The list stack: the items of the lists being built (each a start index; vList empties its own).
+    ls: Vec<W>,
     owned: Vec<String>,
     ys: [W; ${nsyn}],
     /// The records of the arm being finished (Builder::rec; the plans' slot_rec).
@@ -475,13 +484,15 @@ impl<'s> Ast<'s> {
     }
     fn w_is_str(&self, w: W, s: &str) -> bool { (w & TAGM == T_SPAN || w & TAGM == T_STRI) && self.w_str(w) == s }
     fn w_case(&self, w: W, cases: &[&str]) -> usize { let s = self.w_str(w); cases.iter().position(|c| *c == s).unwrap_or(usize::MAX) }
-    fn w_list(&mut self, l: &[W]) -> W {
+    /// The list of the items on ls from start: moved into the slab, ls cut back to start.
+    fn w_list(&mut self, start: usize) -> W {
         let s = self.slab.len();
-        assert!(s + l.len() < 0x100_0000 && l.len() < 0x100_0000, "shape: the list slab exceeds 2^24 words");
-        self.slab.extend_from_slice(l);
-        T_LIST | (s as u64) << 24 | l.len() as u64
+        let n = self.ls.len() - start;
+        assert!(s + n < 0x100_0000 && n < 0x100_0000, "shape: the list slab exceeds 2^24 words");
+        self.slab.extend_from_slice(&self.ls[start..]);
+        self.ls.truncate(start);
+        T_LIST | (s as u64) << 24 | n as u64
     }
-    fn w_items(&self, w: W) -> std::iter::Copied<std::slice::Iter<'_, W>> { let s = (w >> 24) as usize & 0xFF_FFFF; self.slab[s..s + (w as usize & 0xFF_FFFF)].iter().copied() }
     // The plans' engine methods (src/shape/shape-plan.ts EXTERNS) other than the slot reads (RS_SLOT).
     #[inline(always)] fn src_text(&self, a: u32, b: u32) -> SrcStr<'s> { SrcStr(&self.src[a as usize..b as usize]) }
     /// The word of the source text s[a, b): its span (w_text without the string in between).
@@ -511,12 +522,12 @@ ${escKids.length ? `    /// cook_identifier_name of one token s[a, b) of SH_ESC_
     }
     fn val_start(&self, x: W, dflt: u32) -> isize {
         if let Some((s, _)) = self.w_span(x) { return s as isize; }
-        if x & TAGM == T_LIST { let mut it = self.w_items(x); if let (Some(f), Some(l)) = (it.next(), self.w_items(x).last()) { if let (Some((s, _)), Some(_)) = (self.w_span(f), self.w_span(l)) { return s as isize; } } }
+        if x & TAGM == T_LIST { let mut it = w_items(&self.slab, x); if let (Some(f), Some(l)) = (it.next(), w_items(&self.slab, x).last()) { if let (Some((s, _)), Some(_)) = (self.w_span(f), self.w_span(l)) { return s as isize; } } }
         dflt as isize
     }
     fn val_end(&self, x: W, dflt: u32) -> isize {
         if let Some((_, e)) = self.w_span(x) { return e as isize; }
-        if x & TAGM == T_LIST { let mut it = self.w_items(x); if let (Some(f), Some(l)) = (it.next(), self.w_items(x).last()) { if let (Some(_), Some((_, e))) = (self.w_span(f), self.w_span(l)) { return e as isize; } } }
+        if x & TAGM == T_LIST { let mut it = w_items(&self.slab, x); if let (Some(f), Some(l)) = (it.next(), w_items(&self.slab, x).last()) { if let (Some(_), Some((_, e))) = (self.w_span(f), self.w_span(l)) { return e as isize; } } }
         dflt as isize
     }
     fn self_syn(&self, k: isize) -> W { self.ys[k as usize] }
@@ -598,7 +609,7 @@ pub fn parse_shape(src: &str) -> Result<Ast<'_>, String> {
 pub fn parse_shape_into<'s>(src: &'s str, a: &mut Ast<'s>) -> Result<(), String> {
     a.src = src;
     a.ys = SH_SYN0;
-    a.slab.clear(); a.owned.clear();${T.kinds.map((_, i) => ` a.a${i}.clear();`).join('')}
+    a.slab.clear(); a.ls.clear(); a.owned.clear();${T.kinds.map((_, i) => ` a.a${i}.clear();`).join('')}
     match parse_with(src, a) {
         Some(h) => {
             if h.w & TAGM == T_MISS { return Err(format!("shape: {}", SH_CONST[h.w as u32 as usize])); }
