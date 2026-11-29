@@ -287,7 +287,9 @@ function typedDecls(st: RsShape): string {
     const name = rsTy(k.name);
     const ps = k.fields.map((_f, j) => `f${j}: W`);
     const conv = k.fields.map((f, j) => `${rsField(f.name)}: <${rsField_(f.type)}>::from_w(self, f${j})`);
-    impls.push(`    #[inline(never)]\n    fn mk${i}(&mut self${k.record ? '' : ', start: u32, end: u32'}${ps.map((p) => `, ${p}`).join('')}) -> W {${k.fields.map((_, j) => ` if f${j} & TAGM == T_MISS { return f${j}; }`).join('')} let n = ${name} {${k.record ? '' : ' start, end,'} ${conv.join(', ')} }; self.a${i}.push(n); w_node(${i}, self.a${i}.len() - 1) }`);
+    // A node built with a missing field is missing: checked only where some site may pass one (ShapePlan.mayMiss).
+    const miss = st.plan.mayMiss.get(k.record ? k.key : k.name);
+    impls.push(`    #[inline(never)]\n    fn mk${i}(&mut self${k.record ? '' : ', start: u32, end: u32'}${ps.map((p) => `, ${p}`).join('')}) -> W {${k.fields.map((f, j) => (miss?.has(f.name) ? ` if f${j} & TAGM == T_MISS { return f${j}; }` : '')).join('')} let n = ${name} {${k.record ? '' : ' start, end,'} ${conv.join(', ')} }; self.a${i}.push(n); w_node(${i}, self.a${i}.len() - 1) }`);
     const body: string[] = [];
     if (k.record) body.push(`out.push_str(${rsStr('{"record":{')}); let mut first = true;`);
     else body.push(`out.push_str(${rsStr(`{${J(K.kind)}:${J(k.name)},${J(K.start)}:`)}); json_u32(n.start, out); out.push_str(${rsStr(`,${J(K.end)}:`)}); json_u32(n.end, out); let first = false;`);
