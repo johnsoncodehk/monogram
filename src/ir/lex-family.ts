@@ -26,7 +26,7 @@ import { tokenPatternLiteralRuns } from '../grammar/token-pattern.ts';
 import type { TokenCharClassItem, TokenPattern } from '../grammar/types.ts';
 import { relexMode } from './relex-family.ts';
 import { type CharSet, type CodeRange, type Expr, type Fn, type Lowering, type Stmt, inlineFn, printFns, printStmts } from './algo-ir.ts';
-import { ACCEPT, ALL, type CSet, committed, complement, contOf, examinedUnits, exitsWhereBodyStops, failRead, info, intersect, mayMatchText, oneChar, oneEnd, overRead, overTrigger, union } from '../grammar/lex-match-plan.ts';
+import { ACCEPT, ALL, type CSet, committed, complement, contOf, examinedUnits, exitsWhereBodyStops, failRead, info, intersect, mayMatchText, minUnits, oneChar, oneEnd, overRead, overTrigger, union } from '../grammar/lex-match-plan.ts';
 import { oneUnit } from '../grammar/text-units.ts';
 
 type Ex = Expr | string;
@@ -1058,10 +1058,58 @@ function uniPrefixAlone(ir: ParserIR, tok: string, prefix: string): void {
   if (clash.length) throw new Error(`lex-family: ${tok}'s Unicode fallback (${JSON.stringify(prefix)} then an IdentifierName beyond ASCII) is taken in its scanner, but ${clash.join(', ')} may also match there; the interpreter would try it first`);
 }
 
+// ── An unterminated token (the emit option `recovery`) ──
+// A delimited token whose closer is missing still ends, at a point its own declaration gives: its
+// pattern with the closer taken away, every repeat greedy. A block comment (`block`) or a `string`
+// (delim..delim) runs from its opener to the end of input; a `pattern` token of the form
+// seq(opener, body..., closer, nullable tail) (a literal opener and closer) ends where its body
+// stops: JavaScript's string before a line terminator (its body excludes them), a regex before a
+// line terminator. An alternation has the forms of its branches. A `line` or `run` token always
+// terminates. The recovery lexer tries these forms where no token matched, before punctuation,
+// and delivers the match as a token of its kind with one diagnostic (recovery-family.ts DK_UNTERM).
+export const openScannerName = (tok: string): string => scannerName(`${tok}_open`);
+const greedy = (p: TokenPattern): TokenPattern => (typeof p === 'string' ? p : p.type === 'repeat' ? { ...p, greedy: true, body: greedy(p.body) } : p.type === 'seq' || p.type === 'alt' ? { ...p, items: p.items.map(greedy) } : p);
+function openPattern(p: TokenPattern): TokenPattern | null {
+  if (typeof p === 'string') return null;
+  if (p.type === 'alt') {
+    const fs = p.items.map(openPattern).filter((f): f is TokenPattern => f !== null);
+    return fs.length === 0 ? null : fs.length === 1 ? fs[0]! : { type: 'alt', items: fs };
+  }
+  if (p.type !== 'seq' || typeof p.items[0] !== 'string' || p.items[0] === '') return null;
+  let c = p.items.length - 1;
+  while (c > 0 && typeof p.items[c] !== 'string' && minUnits(p.items[c]!) === 0) c--;
+  if (c === 0 || typeof p.items[c] !== 'string' || p.items[c] === '') return null;
+  return { type: 'seq', items: p.items.slice(0, c).map(greedy) };
+}
+// A skip token (a comment) has a form only where it runs to the end of input (a block comment):
+// an unterminated comment swallows the rest of the text, and so it is the lex's last error.
+export function openForm(t: LexTok): TokenPattern | null {
+  if (t.skip && t.kind !== 'block' && t.kind !== 'string') return null;
+  const toEnd = (open: string, guard: TokenPattern | null): TokenPattern => ({ type: 'seq', items: [open, ...(guard ? [guard] : []), { type: 'repeat', body: { type: 'anyChar' }, min: 0, greedy: true }] });
+  switch (t.kind) {
+    case 'block': return toEnd(t.open, t.guard);
+    case 'string': return toEnd(t.delim, null);
+    case 'pattern': return openPattern(t.pattern);
+    default: return null;
+  }
+}
+// The scanned tokens that have an unterminated form, in the lexer's order. A regex with a context
+// (RegexCtx) has none: where the lexer's guess says a regex may begin and none closes, its strict
+// lex reads the slash as division, and a valid text relies on that (`/x//a`, a regex divided by
+// `a`: the guess calls the position after a regex one where a regex may begin). Which one it is,
+// only the parse knows (tsc rescans the slash from its parser); so an unclosed regex stays the
+// division and the parse's repairs.
+export const openTokens = (ir: Pick<ParserIR, 'tokens' | 'tpl' | 'regexCtx'> & { elements?: ElementPlan | null }): LexTok[] =>
+  scannedTokens(ir).filter((t) => openForm(t) !== null && t.name !== ir.regexCtx?.regexToken);
+
 type Family = { sets: CharSet[]; fns: Fn[]; runs: boolean; finds: boolean; stopSets: number[][] };
 const families = new WeakMap<ParserIR, Family>();
-export function lexScanFamily(ir: ParserIR): Family {
-  let f = families.get(ir);
+const openFamilies = new WeakMap<ParserIR, Family>();
+// The scanners of ir's tokens; with `open` (the recovery lexer), the unterminated forms' too,
+// after them (so every scanner of the default family is the same function under the same name).
+export function lexScanFamily(ir: ParserIR, open = false): Family {
+  const cache = open ? openFamilies : families;
+  let f = cache.get(ir);
   if (!f) {
     const b = new LexScan();
     for (const t of scannedTokens(ir)) b.fns.push({ ...b.scanner(t, ir.identLike.includes(t.name) ? ir.identPrefix[t.name] ?? '' : null), inline: true });
@@ -1079,14 +1127,24 @@ export function lexScanFamily(ir: ParserIR): Family {
     const noted = new Set(lexLookPlan(ir).arms.flatMap((a) => a.cands.filter((c) => c.readEnd).map((c) => c.tok!)));
     // (a text token's read-end routine may be the frame step's already)
     for (const t of scannedTokens(ir)) if (noted.has(t.name) && !b.fns.some((f) => f.name === readEndName(t.name))) b.fns.push(b.readEnd(t));
+    if (open) for (const t of openTokens(ir)) {
+      const doc = `${t.name} without its closer (an unterminated ${t.name}): where it ends.`;
+      // A form that runs to the end of input needs only its opener (and guard) matched.
+      const toEnd = (lead: Stmt[]): Fn => ({ ...sig(openScannerName(t.name), doc, [if_(lt('p', I(0)), [NONE]), ...lead, ret(len('s'))]), cold: true });
+      if (t.kind === 'block') {
+        const guard = t.guard === null ? [] : [if_(lt(call(b.exact(t.guard), add('p', litLen(t.open))), I(0)), [NONE])];
+        b.fns.push(toEnd([if_(not(hasAt('p', t.open)), [NONE]), ...guard]));
+      } else if (t.kind === 'string') b.fns.push(toEnd([if_(not(hasAt('p', t.delim)), [NONE])]));
+      else b.fns.push({ ...b.scanner({ kind: 'pattern', name: `${t.name}_open`, pattern: openForm(t)!, skip: t.skip }, null), cold: true, doc });
+    }
     f = { sets: b.sets, fns: b.fns, runs: b.runs, finds: b.finds, stopSets: [...b.stopSets.values()] };
-    families.set(ir, f);
+    cache.set(ir, f);
   }
   return f;
 }
 
-export function emitLexScan(ir: ParserIR, lowering: Lowering): string {
-  const { sets, fns, runs, finds, stopSets } = lexScanFamily(ir);
+export function emitLexScan(ir: ParserIR, lowering: Lowering, open = false): string {
+  const { sets, fns, runs, finds, stopSets } = lexScanFamily(ir, open);
   return [...(runs ? [lowering.runEndFn] : []), ...(finds ? [lowering.findFn] : []), ...stopSets.map((st) => lowering.findAnyFn(st)), printFns(lowering, lowering.spliceInline ? fns.filter((f) => !f.inline) : fns, sets)].join('\n');
 }
 
@@ -1118,12 +1176,16 @@ export const triviaKinds = (ir: ParserIR): string[] => scannedTokens(ir).filter(
 // ASCII units the lexers skip as whitespace (JS_WS's and the line terminators).
 const WS_UNITS = new Set([9, 10, 11, 12, 13, 32]);
 
-export function emitLexTrivia(ir: ParserIR, lowering: Lowering): string {
-  const { sets, fns } = lexScanFamily(ir);
+// The tries of a gap walk at unit p (once `moved` is set, the rest are skipped): the skip tokens in
+// the lexer's order, then, with `open` (the recovery lexer), the unterminated forms of the skip
+// tokens, as the lexer tries them where no token matched. `found(i, m, opened)` is what a match of
+// skip token i (its index in the trivia kinds) ending at m does, before p moves to m.
+type GapFound = (i: number, m: string, opened: boolean) => Stmt[];
+function gapTries(ir: ParserIR, fns: Fn[], open: boolean, p: string, moved: string, tag: string, found: GapFound): Stmt[] {
   const skips = scannedTokens(ir).filter((t) => t.skip);
   if (!skips.length) throw new Error('lex-family: trivia: the grammar declares no skip token (nothing lies between its tokens but whitespace)');
-  const p = 'tv_p', out = 'tv_out', moved = 'tv_moved';
-  const tries: Stmt[] = skips.map((t, i) => {
+  const tried = [...skips.map((t, i) => ({ t, i, fn: scannerName(t.name), opened: false })), ...(open ? openTokens(ir).filter((t) => t.skip).map((t) => ({ t, i: skips.indexOf(t), fn: openScannerName(t.name), opened: true })) : [])];
+  return tried.map(({ t, i, fn: fname, opened }, j) => {
     const fb = lexTokFirstBytes(t);
     // A token that may begin beyond ASCII is tried at every non-ASCII unit: only one that begins
     // with a literal (a line or block comment), not whitespace, whose first unit in any encoding is
@@ -1132,14 +1194,23 @@ export function emitLexTrivia(ir: ParserIR, lowering: Lowering): string {
     const wide = !!fb?.nonAscii;
     if (!fb || fb.bytes.some((u) => WS_UNITS.has(u)) || (wide && (lead === null || /^\s/u.test(lead))))
       throw new Error(`lex-family: trivia: skip token '${t.name}' may begin with whitespace, or beyond ASCII without a literal (the gap walk could start it inside whitespace or a character)`);
-    const f = fns.find((g) => g.name === scannerName(t.name));
+    const f = fns.find((g) => g.name === fname);
     if (!f) throw new Error(`lex-family: no scanner for ${t.name}`);
-    const m = `tv_m${i}`;
+    const m = `${tag}${j}`;
     return if_(and(eq(moved, I(0)), any([...fb.bytes.map((u) => eq(code(p), I(u))), ...(wide ? [ge(code(p), I(128))] : [])])), [
       ...inlineFn(f, ['s', p], m, UNSET),
-      if_(gt(m, p), [{ k: 'push', list: out, e: x(p) }, { k: 'push', list: out, e: x(m) }, { k: 'push', list: out, e: I(i) }, set(p, m), set(moved, I(1))]),
+      if_(gt(m, p), [...found(i, m, opened), set(p, m), set(moved, I(1))]),
     ]);
   });
+}
+const pushTriple = (out: string, a: Ex, b: Ex, c: Ex): Stmt[] => [{ k: 'push', list: out, e: x(a) }, { k: 'push', list: out, e: x(b) }, { k: 'push', list: out, e: x(c) }];
+
+// With `open` (the recovery lexer), a gap may end in an unterminated skip token: its span has the
+// token's kind.
+export function emitLexTrivia(ir: ParserIR, lowering: Lowering, open = false): string {
+  const { sets, fns } = lexScanFamily(ir, open);
+  const p = 'tv_p', out = 'tv_out', moved = 'tv_moved';
+  const tries = gapTries(ir, fns, open, p, moved, 'tv_m', (i, m) => pushTriple(out, p, m, I(i)));
   const body: Stmt[] = [
     { k: 'let', name: out, ty: 'ints', init: { k: 'newList', ty: 'ints' } },
     let_(p, 'a'),
@@ -1151,4 +1222,48 @@ export function emitLexTrivia(ir: ParserIR, lowering: Lowering): string {
     params: [{ name: 's', ty: 'str' }, { name: 'a', ty: 'int' }, { name: 'b', ty: 'int' }], ret: ['ints'], body,
   };
   return printFns(lowering, [...fns, fn], sets, [], [], (f) => f === fn, false);
+}
+
+// ---- a total lex's diagnostics: its unterminated tokens ----
+// A total lex keeps one error, its last (total parsing needs only whether there was one); the
+// tokens say the rest. A token of a kind with an unterminated form is unterminated exactly when its
+// own scanner does not end it where it ends (the lexer took the form because that scanner failed).
+// An unterminated skip token runs to the end of input (openForm), so it is the lex's last error:
+// at `eo` (its offset, -1 when the last error is no unterminated token) after every token, it is
+// the skip form that matches there first, as the lexer tried them. So the diagnostics follow the
+// tokens and that one offset, with nothing stored beside them.
+export const LEX_DIAGS_FN = 'lexDiags';
+export function emitLexDiags(ir: ParserIR, lowering: Lowering): string {
+  const { sets, fns } = lexScanFamily(ir, true);
+  const ids = buildLexIdPlan(ir);
+  const out = 'ld_out';
+  const fnOf = (name: string): Fn => {
+    const f = fns.find((g) => g.name === name);
+    if (!f) throw new Error(`lex-family: no scanner ${name}`);
+    return f;
+  };
+  const tok = (i: Ex, f: 'off' | 'end' | 'kid'): Expr => ({ k: 'tokInt', t: { k: 'at', list: x('toks'), i: x(i) }, f });
+  const checks: Stmt[] = openTokens(ir).filter((t) => !t.skip).map((t, j) => if_(eq('ld_kid', I(kidOf(ids, t.name))), [
+    ...inlineFn(fnOf(scannerName(t.name)), ['s', 'ld_a'], `ld_m${j}`, UNSET),
+    if_(ne(`ld_m${j}`, 'ld_b'), pushTriple(out, 'ld_a', 'ld_b', 'ld_kid')),
+  ]));
+  const skipForms: Stmt[] = openTokens(ir).filter((t) => t.skip).flatMap((t, j) => [
+    ...inlineFn(fnOf(openScannerName(t.name)), ['s', 'eo'], `ld_s${j}`, UNSET),
+    if_(gt(`ld_s${j}`, 'eo'), [...pushTriple(out, 'eo', `ld_s${j}`, I(kidOf(ids, t.name))), ret(out)]),
+  ]);
+  const body: Stmt[] = [
+    { k: 'let', name: out, ty: 'ints', init: { k: 'newList', ty: 'ints' } },
+    ...(checks.length ? [{ k: 'for', v: 'i', from: I(0), to: len('toks'), body: [
+      let_('ld_a', tok('i', 'off')), let_('ld_b', tok('i', 'end')), let_('ld_kid', tok('i', 'kid')),
+      ...checks,
+    ] } as Stmt] : []),
+    // (printed whatever the forms are: every parameter is read, which a Rust build requires)
+    if_(and(and(ge('eo', I(0)), lt('eo', len('s'))), or(eq(len('toks'), I(0)), le(tok(sub(len('toks'), I(1)), 'end'), 'eo'))), skipForms),
+    ret(out),
+  ];
+  const fn: Fn = {
+    name: LEX_DIAGS_FN, doc: 'The unterminated tokens of s, lexed totally as toks with its last error an unterminated token at eo (else -1): (start, end, kid) triples, in order.',
+    params: [{ name: 's', ty: 'str' }, { name: 'toks', ty: 'toks' }, { name: 'eo', ty: 'int' }], ret: ['ints'], body,
+  };
+  return printFns(lowering, [...fns, fn], sets, [], [], (g) => g === fn, false);
 }

@@ -1149,6 +1149,11 @@ class ArmCompiler {
     out.push({ k: 'while', c: bin('ge', v(m), int(0)), body: loop });
   }
 
+  /** Term t's value. A list term opens its list (vNewList), pushes each item only once the item's
+   * own value is bound, and returns the vList that closes it, which every caller reads (binds,
+   * returns, tests) before a list opened earlier gets another push or is closed: so a plan's lists
+   * nest last-in first-out (a list opened later is closed first), and a
+   * printer may keep them all on one stack (the Rust builder's list stack). */
   val(t: Term, s: CScope, out: Stmt[]): Expr {
     // Variants: a term that does not read the fixed attribute, at the arm's top level, is
     // computed once for both (its value is visible to everything compiled after it).
@@ -1204,7 +1209,7 @@ class ArmCompiler {
           const [t0] = this.range(r.slot);
           this.reads.list++;
           const l = this.tmp(), i = this.tmp();
-          out.push({ k: 'let', name: l, ty: VALS as never, init: { k: 'newList', ty: VALS as never } });
+          out.push({ k: 'let', name: l, ty: VALS as never, init: { k: 'vNewList' } });
           const lw = this.bounds(r.scope, r.slot.node);
           const lh = lw.hi.k === 'var' ? lw.hi : v(this.bindInt(lw.hi, out, 'idx'));
           const stride = this.stride(r);
@@ -1213,8 +1218,8 @@ class ArmCompiler {
           const item = this.childVal(v(i), r.slot, out);
           out.push({ k: 'while', c: bin('lt', v(i), lh), body: [
             ...(stride === null
-              ? [{ k: 'if', c: bin('eq', call('slotTag', v(i)), int(t0)), then: [{ k: 'push', list: l, e: this.need(item, r.slot) }] } as Stmt]
-              : [{ k: 'push', list: l, e: this.need(item, r.slot) } as Stmt]),
+              ? [{ k: 'if', c: bin('eq', call('slotTag', v(i)), int(t0)), then: [{ k: 'vPush', list: l, e: this.need(item, r.slot) }] } as Stmt]
+              : [{ k: 'vPush', list: l, e: this.need(item, r.slot) } as Stmt]),
             { k: 'set', name: i, e: bin('add', v(i), int(stride?.step ?? 1)) },
           ] });
           return { k: 'vList', e: v(l) };
@@ -1259,15 +1264,15 @@ class ArmCompiler {
       case 'record': return { k: 'mkRecord', fields: Object.entries(t.fields).map(([name, x]) => ({ name, e: v(this.bindVal(this.val(x, s, out), out)) })) };
       case 'list': {
         const l = this.tmp();
-        out.push({ k: 'let', name: l, ty: VALS as never, init: { k: 'newList', ty: VALS as never } });
+        out.push({ k: 'let', name: l, ty: VALS as never, init: { k: 'vNewList' } });
         for (const x of t.items) {
           if ('spread' in x) {
             const sv = this.bindVal(this.val(x.spread, s, out), out), e = this.tmp();
-            out.push({ k: 'forEach', v: e, list: { k: 'vItems', e: v(sv) }, body: [{ k: 'push', list: l, e: v(e) }] });
+            out.push({ k: 'forEach', v: e, list: { k: 'vItems', e: v(sv) }, body: [{ k: 'vPush', list: l, e: v(e) }] });
           } else {
             const e = this.bindVal(this.val(x, s, out), out);
             out.push({ k: 'if', c: { k: 'not', e: { k: 'vPresent', e: v(e) } }, then: [{ k: 'set', name: e, e: { k: 'vConst', v: null } }] });
-            out.push({ k: 'push', list: l, e: v(e) });
+            out.push({ k: 'vPush', list: l, e: v(e) });
           }
         }
         return { k: 'vList', e: v(l) };
@@ -1306,11 +1311,11 @@ class ArmCompiler {
       case 'map': case 'fold': {
         if (t.t === 'map') {
           const l = this.tmp();
-          out.push({ k: 'let', name: l, ty: VALS as never, init: { k: 'newList', ty: VALS as never } });
+          out.push({ k: 'let', name: l, ty: VALS as never, init: { k: 'vNewList' } });
           this.iterations(s, t.over, out, (it, body) => {
             const e = this.bindVal(this.val(t.body, it, body), body);
             body.push({ k: 'if', c: { k: 'not', e: { k: 'vPresent', e: v(e) } }, then: [{ k: 'set', name: e, e: { k: 'vConst', v: null } }] });
-            body.push({ k: 'push', list: l, e: v(e) });
+            body.push({ k: 'vPush', list: l, e: v(e) });
           });
           return { k: 'vList', e: v(l) };
         }
@@ -1353,14 +1358,14 @@ class ArmCompiler {
    * element's value, or null. */
   private holes(s: CScope, name: string, out: Stmt[]): Expr {
     const l = this.tmp();
-    out.push({ k: 'let', name: l, ty: VALS as never, init: { k: 'newList', ty: VALS as never } });
+    out.push({ k: 'let', name: l, ty: VALS as never, init: { k: 'vNewList' } });
     this.iterations(s, name, out, (it, body) => {
       const r = this.resolve(it, name);
       if (r.rest.some(isListQ)) no(`a repeated child with holes inside a nested repetition (${name})`);
       const o = this.find(r, body);
       const item = this.childVal(v(o.idx), r.slot, body);
       const e = this.ifThere(o, () => (this.need(item, r.slot)), () => ({ k: 'vConst', v: null }), body);
-      body.push({ k: 'push', list: l, e });
+      body.push({ k: 'vPush', list: l, e });
     });
     return { k: 'vList', e: v(l) };
   }

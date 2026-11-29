@@ -18,7 +18,7 @@ import { prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHI
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
-import { ST_CAPPED, ST_FORM, ST_TAIL, RM_DIAGS, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
+import { DK_UNTERM, ST_CAPPED, ST_FORM, ST_TAIL, RM_DIAGS, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { beginRsShape, RS_SLOT, rsIsPlanFn, rsPlanFns, rsShapeCall, rsShapeLowering, rsShapeRuntime, setRsShape, type RsShape } from './rust-shape.ts';
 import { ATOM, COMPARISON, findAnyName, stopBytes, unitMask, isList, isNum, isOpt, isRec, isRecList, isValList, isValTy, recName, type BinOp, type ListTy, type Lowering, type MetaInt, type MkMeta, type R, type TokInt } from '../ir/algo-ir.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
@@ -398,7 +398,51 @@ const RS_LEX_FN = `fn lex_all<'a>(src: &'a str) -> (Vec<Tok>, Option<LexErr>) {
     (toks, err)
 }
 `;
-const rsUnexpected = (at: string): string => `        ${rsFail(at, '0', 'pos as isize', 'pos as isize')}`;
+// No token begins here: the lex stops. A total lex (the recovery module's, total parsing's) records
+// it as its last error and delivers the character as a token of no kind and no literal, which no rule
+// accepts, so total parsing skips it with its diagnostic. `stateful`: the push is the scan state's.
+const rsUnexpected = (at: string, recovery = false, stateful = false): string => (recovery
+  ? `        if total {
+            ${at} = Some(LexErr { kind: 0, off: pos as isize, end: pos as isize });
+            let w = src[pos..].chars().next().map_or(1, |ch| ch.len_utf8());
+            ${stateful ? 'st.emit(pos, pos + w, 0, 0);' : 'toks.push(mk_tok(pos, pos + w, pending_nl, 0, 0)); pending_nl = false;'} pos += w; continue;
+        }
+` : '') + `        ${rsFail(at, '0', 'pos as isize', 'pos as isize')}`;
+// An unterminated token (a total lex; lex-family.ts openForm): where no token matched, its form,
+// before punctuation; delivered as its kind, recorded as the lex's last error.
+function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, errAt: string): string {
+  const nlVar = stateful ? 'st.pending_nl' : 'pending_nl';
+  const kid = kidOf(ids, t.name);
+  const lid = lidCall(shared.tokenLiterals(ir, t, ids.lids.slice(1)), '&b[pos..e]');
+  const push = t.skip
+    ? `if _lx_has_line_term(&b[pos..e]) { ${nlVar} = true; } `
+    : stateful
+      ? `st.emit(pos, e, ${kid}, ${lid}); `
+      : `toks.push(mk_tok(pos, e, pending_nl, ${kid}, ${lid})); pending_nl = false; `;
+  const scan = `if total { let e = ${shared.openScanner(t.name)}(src, pos as isize); if e >= 0 { let e = e as usize; ${errAt} = Some(LexErr { kind: 4, off: pos as isize, end: e as isize }); ${push}pos = e; continue; } }`;
+  return `        ${scan}`;
+}
+// The recovery module's lex_from takes `total`; every call passes it (lex_into and the relex step:
+// false, as the default module lexes; RS_TOTAL). Total parsing's lex_into_t, lex_into passing true,
+// is printed in the recovery region (rsLexIntoTotal), after the default module's text.
+let RS_TOTAL = false;
+function rsTotalParam(text: string): string {
+  const from = /(fn lex_from<'a>\([^)]*limit: usize)\) -> /;
+  const into = /(fn lex_into<'a>\(src: &'a str, toks: &mut Vec<Tok>, [a-z_]+: &mut LexStacks\) -> Option<LexErr> \{\n[\s\S]*?lex_from\([\s\S]*?, toks, 0)\)/;
+  // (a lexer whose loop is lex_into's own: it reads `total` as false, lex_into_t as true)
+  const loopInto = /(fn lex_into<'a>\(src: &'a str, [a-z_]+: &mut Vec<Tok>, [a-z_]+: &mut LexStacks\) -> Option<LexErr> \{\n)/;
+  if (!from.test(text)) {
+    if (!loopInto.test(text)) throw new Error('rust: no lex_from / lex_into to give `total`');
+    return text.replace(loopInto, '$1    let total = false;\n');
+  }
+  if (!into.test(text)) throw new Error('rust: no lex_into to give `total`');
+  return text.replace(from, '$1, total: bool) -> ').replace(into, '$1, false)');
+}
+function rsLexIntoTotal(text: string): string {
+  const m = /fn lex_into<'a>\(src: &'a str, ([a-z_]+): &mut Vec<Tok>, ([a-z_]+): &mut LexStacks\) -> Option<LexErr> \{\n([\s\S]*?)\n\}/.exec(text);
+  if (!m) throw new Error('rust: no lex_into to copy');
+  return `/// lex_into of a total lex (total parsing's).\nfn lex_into_t<'a>(src: &'a str, ${m[1]}: &mut Vec<Tok>, ${m[2]}: &mut LexStacks) -> Option<LexErr> {\n${m[3]!.replace(', toks, 0, false)', ', toks, 0, true)').replace('let total = false;', 'let total = true;')}\n}\n`;
+}
 
 function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, rxTok: string | undefined, identLike: Set<string>, errAt: string): string {
   const name = t.name;
@@ -453,13 +497,17 @@ function rustMatchLabels(bytes: number[]): string {
 
 function buildLexCandidates(
   ir: ParserIR, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, rxTok: string | undefined,
-  punctLine: (p: string) => string, errAt: string,
+  punctLine: (p: string) => string, errAt: string, recovery: boolean,
 ): { codes: string[]; firsts: (LexFirstBytes | null)[] } {
   const identLike = new Set(ir.identLike);
   const codes: string[] = [];
   const firsts: (LexFirstBytes | null)[] = [];
   for (const t of shared.scannedTokens(ir)) {
     codes.push(scanTok(ir, t, shared, stateful, ids, rxTok, identLike, errAt));
+    firsts.push(lexTokFirstBytes(t));
+  }
+  if (recovery) for (const t of shared.openTokens(ir)) {
+    codes.push(openTok(ir, t, shared, stateful, ids, errAt));
     firsts.push(lexTokFirstBytes(t));
   }
   for (const p of ir.puncts) {
@@ -782,8 +830,8 @@ function rsLidAny(ids: LexIdPlan, texts: readonly string[], idExpr: string): str
   return ls.map((l) => `${idExpr} == ${l}`).join(' || ');
 }
 
-function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms): string {
-  const scanFns = shared.lexScan(ir);
+function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery: boolean): string {
+  const scanFns = shared.lexScan(ir, recovery);
   const scans = scanFns ? scanFns + '\n' : '';
   const rx = ir.regexCtx;
   const tpl = ir.tpl;
@@ -805,7 +853,7 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms): string {
   const identTok0 = ir.tokens.find((t) => t.name === ir.identToken);
   const identLid0 = identTok0 ? lidCall(shared.tokenLiterals(ir, identTok0, ids.lids.slice(1)), '&b[pos..e]') : 'lid_of(&b[pos..e])';
   const nonAsciiColdCall = `        let (e, k) = _lex_non_ascii(src, pos);
-        if k == 2 { ${stateful ? `st.emit(pos, e, ${identKid0}, ${identLid0});` : `toks.push(mk_tok(pos, e, pending_nl, ${identKid0}, ${identLid0})); pending_nl = false;`} } else if k == 1 { ${nlVar} = true; } else if k == 3 { ${rsFail(errAt, '0', 'pos as isize', 'pos as isize')} }
+        if k == 2 { ${stateful ? `st.emit(pos, e, ${identKid0}, ${identLid0});` : `toks.push(mk_tok(pos, e, pending_nl, ${identKid0}, ${identLid0})); pending_nl = false;`} } else if k == 1 { ${nlVar} = true; } else if k == 3 { ${recovery ? `if total { let e = pos + src[pos..].chars().next().map_or(1, |ch| ch.len_utf8()); ${errAt} = Some(LexErr { kind: 0, off: pos as isize, end: pos as isize }); ${stateful ? 'st.emit(pos, e, 0, 0);' : 'toks.push(mk_tok(pos, e, pending_nl, 0, 0)); pending_nl = false;'} pos = e; continue; } ` : ''}${rsFail(errAt, '0', 'pos as isize', 'pos as isize')} }
         pos = e; continue;
 `;
   const nonAsciiWsCheck = nlRs ? '' : `        if c >= 0xC2 { if let Some((ch, w)) = _char_at(src, pos) { if _is_js_ws(ch) { if ch == '\\u{2028}' || ch == '\\u{2029}' { ${nlVar} = true; } pos += w; continue; } } }
@@ -855,7 +903,7 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms): string {
   };
   const punctLine = (p: string) =>
     `        if ${startByteEq('pos', p)} { ${braceStep(p)}${stateful ? `st.emit(pos, pos + ${tlen(p)}, 0, ${lidOf(ids, p)});` : `toks.push(mk_tok(pos, pos + ${tlen(p)}, pending_nl, 0, ${lidOf(ids, p)})); pending_nl = false;`} pos += ${tlen(p)}; continue; }`;
-  const { codes: lexCodes, firsts: lexFirsts } = buildLexCandidates(ir, shared, stateful, ids, rx?.regexToken, punctLine, errAt);
+  const { codes: lexCodes, firsts: lexFirsts } = buildLexCandidates(ir, shared, stateful, ids, rx?.regexToken, punctLine, errAt, recovery);
   // Where no candidate can begin at a non-ASCII byte, the byte is whitespace, an identifier or an
   // error: one cold call decides, so the dispatch loop holds no Unicode code (register layout).
   const nonAsciiCold = !nlRs && !!ir.identToken && buildLexDispatchPlan(lexFirsts).fallbackIndices.length === 0;
@@ -887,8 +935,8 @@ const _LID_INTERP_CLOSE: u16 = ${lidOf(ids, tpl.interpClose)};
     : `toks.push(mk_tok(pos, e, pending_nl, ${identKid}, ${identLid})); pending_nl = false;`;
   const uniIdentOrPanic = identName && !nonAsciiCold
     ? `        if c >= 0x80 { if let Some(e) = _scan_uni_ident(b, pos) { ${uniIdentEmit} pos = e; continue; } }
-${rsUnexpected(errAt)}`
-    : rsUnexpected(errAt);
+${rsUnexpected(errAt, recovery, stateful)}`
+    : rsUnexpected(errAt, recovery, stateful);
   // The source is a &str, so the character at a position is std's own decode of it: one boundary
   // check and the character's bytes, none past it. None where pos is no character boundary.
   const lexUtf8Helpers = `${shared.scannedTokens(ir).some((t) => t.skip) ? RS_HAS_LINE_TERM : ''}#[inline(always)] fn _char_at(s: &str, pos: usize) -> Option<(char, usize)> {
@@ -1171,7 +1219,7 @@ ${loopBody}
       .replace(/pending_nl/g, 'st.pending_nl');
     const nlUniIdentOrPanic = identName
       ? rustNlScan(uniIdentOrPanic)
-      : rsUnexpected('err');
+      : rustNlScan(rsUnexpected('err', recovery, stateful));
     const nlLoopBody = `        let c = b[pos] as u32;
 ${nlRs!.wsFrom}${rustNlScan(cascade)}
 ${nlUniIdentOrPanic}`;
@@ -5468,7 +5516,8 @@ const rustLowering: Lowering = {
   num: { int: 'isize', lid: 'u16', depth: 'i64', pos: 'u32', idx: 'usize' },
   type: (t, role, owned) => {
     if (isValTy(t)) return 'W';
-    if (isValList(t)) return role === 'param' ? '&[W]' : 'Vec<W>';
+    // a value list under construction: its start on the builder's list stack (rust-shape.ts vNewList)
+    if (isValList(t)) return 'usize';
     if (isList(t)) {
       const el = isRecList(t) ? recName(t) : RS_ELEM[t];
       return role === 'param' ? `&[${el}]` : `Vec<${el}>`;
@@ -5656,7 +5705,7 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
         return [`let (${s.names.map((n, i) => (n !== '_' && s.mutable(n) ? `mut ${s.ids[i]}` : s.ids[i])).join(', ')}) = ${s.call};`];
       },
       lexStep: (cx, s) => [
-        `let lexed = lex_from(${cx.str(s.text)}, ${s.pos} as usize, ${[...s.state, `&mut ${s.out}`].join(', ')}, 1);`,
+        `let lexed = lex_from(${cx.str(s.text)}, ${s.pos} as usize, ${[...s.state, `&mut ${s.out}`].join(', ')}, 1${RS_TOTAL ? ', false' : ''});`,
         `${s.pos} = lexed.0 as isize;`,
         ...s.state.map((n, i) => `${n} = lexed.${i + 1};`),
         `${s.err} = lexed.${s.state.length + 1};`,
@@ -5701,18 +5750,22 @@ export const rustTarget = defineParserTarget({
         return dropUnreferencedRs(emitRustLibrary(plan.ir, ids, shared, false) + rsShapeRuntime(st, fns, escKids));
       } finally { setRsShape(null); SHAPE_RS = null; }
     }
-    return dropUnreferencedRs(emitRustLibrary(ir, buildLexIdPlan(ir), shared, !!opts.recovery) + (opts.recovery ? recoveryRegionRust(ir, shared) : '') + (opts.trivia ? triviaRegionRust(ir, shared) : ''));
+    RS_TOTAL = !!opts.recovery;
+    try {
+      const lib = emitRustLibrary(ir, buildLexIdPlan(ir), shared, !!opts.recovery);
+      return dropUnreferencedRs(lib + (opts.recovery ? rsLexIntoTotal(lib) + recoveryRegionRust(ir, shared) : '') + (opts.trivia ? triviaRegionRust(ir, shared, !!opts.recovery) : ''));
+    } finally { RS_TOTAL = false; }
   },
   emitRunner: (opts) => emitRunner(opts),
 });
 
 // The trivia region (EmitOptions.trivia): the skip tokens of a gap between two tokens, from the
 // shared trivia walk (lex-family.ts TRIVIA_FN).
-function triviaRegionRust(ir: ParserIR, shared: SharedAlgorithms): string {
+function triviaRegionRust(ir: ParserIR, shared: SharedAlgorithms, recovery = false): string {
   return `
 /// The skip tokens (comments) the lexer reads between tokens; a trivia span's kind is an index here.
 pub const TRIVIA_KINDS: &[&str] = &[${shared.triviaKinds(ir).map((k) => JSON.stringify(k)).join(', ')}];
-${shared.lexTrivia(ir)}
+${shared.lexTrivia(ir, recovery)}
 /// The skip tokens of the gap [a, b) between two consecutive tokens of src (or before the first,
 /// or after the last), as flat (start, end, kind) triples; offsets are UTF-8 bytes.
 pub fn trivia(src: &str, a: usize, b: usize) -> Vec<isize> { lex_trivia(src, a as isize, b as isize) }
@@ -5745,7 +5798,7 @@ const _: () = assert!(std::mem::size_of::<Tok>() == 16);
 struct Node { rule_id: u16, kid_start: u32, kid_count: u32, offset: u32, end: u32, tok_start: u32, tok_end: u32, ext: u32 }
 const _: () = assert!(std::mem::size_of::<Node>() == 32);
 ${entryMetaStruct}
-${lexer(ir, ids, shared)}
+${recovery ? rsTotalParam(lexer(ir, ids, shared, true)) : lexer(ir, ids, shared, false)}
 
 ${arenaIdTables}
 const ARENA_COMPACT_K: usize = 4;
@@ -5977,6 +6030,7 @@ fn lit_text(x: isize) -> &'static str { _LIDS[x as usize] }
 fn kind_text(x: isize) -> &'static str { KIND_STR[x as usize] }
 fn rule_text(x: isize) -> &'static str { RULE_NAMES[x as usize] }
 ${shared.recoveryFamily(ir, false)}
+${shared.lexDiags(ir)}
 ${recoveryEngineRust(ir, shared)}
 /// A diagnostic: a span of the source (byte offsets), its message, and a related location.
 #[derive(Debug, Clone, PartialEq)]
@@ -6007,18 +6061,51 @@ pub fn parse_total<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (Option
 pub fn parse_total_work<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (Option<B::H>, Vec<Diagnostic>, Option<Diagnostic>, (usize, usize, usize)) {
     let mut g = parse_begin(${rsLt() ? 'src, ' : ''}b);
     let p = &mut g.p;
-    if let Some(e) = lex_into(src, &mut p.toks, &mut g.lex) {
+    let lex_err = lex_into_t(src, &mut p.toks, &mut g.lex);
+    if let Some(e) = lex_err { if e.kind != 0 && e.kind != 4 {
+        // A lexer error a total lex does not continue past: no root, and parse()'s error (the strict lex's).
+        let e = lex_all(src).1.unwrap_or(e);
         let end = if e.end > e.off { e.end as usize } else { e.off as usize };
         let le = lex_error(src, e);
         return (None, vec![Diagnostic { off: le.off, end, message: le.msg, related: None }], None, (0, 0, 0));
+    } }
+    // The lexer's diagnostics (an unterminated token; a character no token begins with is a token
+    // the repairs skip), and parse()'s error: the strict lex's, or the strict parse's over its tokens
+    // (a strict parse that accepts would be a total lex that changed a valid text's tokens: loud);
+    // then the total tokens again.
+    let mut lexd: Vec<Diagnostic> = Vec::new();
+    let mut strict_lex: Option<Diagnostic> = None;
+    if lex_err.is_some() {
+        let eo = match lex_err { Some(e) if e.kind == 4 => e.off, _ => -1 };
+        let u = lex_diags(src, &p.toks, eo);
+        let mut i = 0;
+        while i + 2 < u.len() { lexd.push(diagnostic_of(src, Diag { kind: ${DK_UNTERM}, off: u[i], end: u[i + 1], rel_off: -1, rel_end: -1, arg: u[i + 2] })); i += 3; }
+        if let Some(e) = lex_into(src, &mut p.toks, &mut g.lex) {
+            let end = if e.end > e.off { e.end as usize } else { e.off as usize };
+            let le = lex_error(src, e);
+            strict_lex = Some(Diagnostic { off: le.off, end, message: le.msg, related: None });
+        } else {
+            p.scratch.clear();
+            let ck = p.b.checkpoint();
+            let fr = p.parse_${ir.entry}();
+            if fr.is_some() && p.pos == p.toks.len() { panic!("parseTotal: a total lex found an error in a text the strict parse accepts"); }
+            let mut look = p.look_end();${ir.reuse ? '\n            for m in &p.entries { if m.ext as usize > look { look = m.ext as usize; } }' : ''}
+            strict_lex = Some(diagnostic_of(src, reject_diag(&p.toks, p.pos, fr.is_some(), look)));
+            p.b.restore(ck);
+            p.scratch.clear();
+            p.pos = 0;
+            p.look_reset();
+            p.capped = false; p.form = 0; p.tail = false; p.ctx = 0;${ir.reuse ? '\n            p.entries.clear();' : ''}
+        }
+        lex_into_t(src, &mut p.toks, &mut g.lex);
     }
     p.scratch.clear();
     let ck = p.b.checkpoint();
     let fr = p.parse_${ir.entry}();
-    if let Some(fr) = &fr { if p.pos == p.toks.len() { return (Some(fr.root()), Vec::new(), None, (0, 0, 0)); } }
+    if let Some(fr) = &fr { if p.pos == p.toks.len() { return (Some(fr.root()), lexd, strict_lex, (0, 0, 0)); } }
     // The examined extent: the furthest of every top-level entry's (look_end holds the last one's).
     let mut look = p.look_end();${ir.reuse ? '\n    for m in &p.entries { if m.ext as usize > look { look = m.ext as usize; } }' : ''}
-    let strict = diagnostic_of(src, reject_diag(&p.toks, p.pos, fr.is_some(), look));
+    let strict = match strict_lex { Some(d) => d, None => diagnostic_of(src, reject_diag(&p.toks, p.pos, fr.is_some(), look)) };
     p.b.restore(ck);
     p.scratch.clear();
     p.pos = 0;
@@ -6032,6 +6119,8 @@ pub fn parse_total_work<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (O
     let mut errs = Vec::new();
     let mut i = ${RM_DIAGS};
     while i + 2 < rv.rm.len() { errs.push(diagnostic_of(src, repair_diag(&rv.p.toks, rv.rm[i], rv.rm[i + 1] as usize, rv.rm[i + 2] as usize))); i += 3; }
+    // in offset order, the lexer's first where both begin at one offset
+    for d in lexd { let k = errs.iter().position(|x| x.off >= d.off).unwrap_or(errs.len()); errs.insert(k, d); }
     (Some(root), errs, Some(strict), (rv.steps, rv.rm[${RM_ATT}] as usize, rv.rm[${RM_AMAX}] as usize))
 }
 `;
