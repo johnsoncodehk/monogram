@@ -240,33 +240,152 @@ export function tokenCapture(token: TokenDecl): string | null {
 
 // ── Position roles ──
 
+/** A sibling a position rule names: a literal leaf of that text, or a node of that rule. */
+export type SiblingSelector = { literal: string } | { rule: string };
+
 /**
- * A role decided by an identifier leaf's PLACE in the tree, as plain data: a tree walker evaluates
- * it directly, tree-sitter renders it as a query (gen-tree-sitter's highlights.scm). Every rule
- * selects a leaf of the grammar's identifier token whose parent node is of rule `parent`, narrowed
- * by: `grandparent` (the parent's parent is of that rule), `after` (an EARLIER sibling is that
- * literal, or a node of that rule; not necessarily adjacent), `before` (a LATER sibling is a node
- * of that rule). The list is in priority order: a later matching rule wins. `kind` names the shape
- * fact that produced it.
+ * A role decided by a leaf's PLACE in the tree, as plain data: a tree walker evaluates it directly,
+ * tree-sitter renders it as a query (gen-tree-sitter's highlights.scm). A rule selects a leaf whose
+ * parent node is of rule `parent`: a literal leaf of text `leaf`, or (no `leaf`) a leaf of the
+ * grammar's identifier token. It is narrowed by: `grandparent` (the parent's parent is of that
+ * rule), `after` (an EARLIER sibling is that literal or node; not necessarily adjacent), `before` (a
+ * LATER sibling is a node of that rule), `prev` / `next` (the sibling RIGHT before / after the leaf
+ * is that literal or node), `last` (the leaf is its parent's last child), `parentNext` (the sibling
+ * right after the PARENT node, in the grandparent, is that literal).
+ * The list is in priority order: a later matching rule wins. `kind` names the shape fact that
+ * produced it.
+ * Name hints (`identifierNameHints`: a builtin or global by its text) name a free VALUE reference:
+ * they apply to an identifier no rule places, or whose winning rule is a `reference` one (the
+ * identifier is still a reference there: a callee). Any other rule says the identifier is not such
+ * a reference (a declared name, a key, a property, a type), so it wins over a hint. In the list the
+ * `reference` rules come first, and tree-sitter renders the hints between them and the rest.
  */
 export interface PositionRule {
-  kind: 'declaration-name' | 'type-reference' | 'type-parameter' | 'member-key' | 'type-member-key' | 'property-access' | 'binding-key' | 'value-member';
+  kind: 'declaration-name' | 'type-reference' | 'type-parameter' | 'member-key' | 'type-member-key' | 'property-access' | 'binding-key' | 'value-member'
+    | 'callee' | 'type-annotation' | 'type-array' | 'type-arguments' | 'conditional' | 'optional-marker';
+  leaf?: string;
   parent: string;
   grandparent?: string;
-  after?: { literal: string } | { rule: string };
+  after?: SiblingSelector;
   before?: { rule: string };
+  prev?: SiblingSelector;
+  next?: SiblingSelector;
+  last?: true;
+  parentNext?: { literal: string };
+  reference?: true;
   role: string;
 }
 
-/** The grammar's position rules, derived from rule SHAPES (never a rule name); none without an
- *  identifier token. */
+/** The grammar's position rules, derived from rule SHAPES (never a rule name). The identifier
+ *  rules need an identifier token; the literal rules do not. */
 export function positionRules(grammar: Grammar): PositionRule[] {
   const identTok = grammar.tokens.find(t => t.identifier);
-  if (!identTok) return [];
-  const identName = identTok.name;
-  const tokenNames = new Set(grammar.tokens.map(t => t.name));
   const typeFlagged = new Set(grammar.rules.filter(r => r.flags.includes('type')).map(r => r.name));
+  const exprRule = grammar.rules.find(r => hasMarker(r.body))?.name;
   const out: PositionRule[] = [];
+  // a call's callee `f(…)`: the identifier that ends the node a call's `(` follows (the Pratt
+  // rule's arm `[$, '(', …]`: a grouping `(` has no operand before it). It is still a reference,
+  // so a name hint refines it (`parseInt(…)`); after a property access it is a method (below).
+  const call = exprRule !== undefined && identTok !== undefined && hasCallArm(grammar, exprRule);
+  if (call) out.push({ kind: 'callee', parent: exprRule, grandparent: exprRule, last: true, parentNext: { literal: '(' }, reference: true, role: 'entity.name.function' });
+  if (identTok) identifierRules(grammar, identTok.name, typeFlagged, exprRule, out);
+  if (call && hasPropertyAccess(grammar, identTok!.name)) out.push({ kind: 'callee', parent: exprRule!, grandparent: exprRule!, after: { rule: exprRule! }, last: true, parentNext: { literal: '(' }, role: 'entity.name.function' });
+  literalRules(grammar, typeFlagged, out);
+  return out;
+}
+
+/** Does the Pratt rule `expr` have a call arm: its self operand, then `(`? */
+function hasCallArm(grammar: Grammar, expr: string): boolean {
+  const body = grammar.rules.find(r => r.name === expr)!.body;
+  return ruleBranches(body).some(b => {
+    const items = b.filter(i => !ZERO_WIDTH.has(i.type));
+    return items.length >= 2 && items[0].type === 'ref' && items[0].name === expr && items[1].type === 'literal' && items[1].value === '(';
+  });
+}
+
+/** Items that read no token (a lookahead, a line or comment test). */
+const ZERO_WIDTH = new Set<RuleExpr['type']>(['not', 'sameLine', 'noCommentBefore', 'noMultilineFlowBefore', 'notLeftLeaf', 'assignTarget']);
+
+/** Every seq's items, zero-width ones dropped, of every rule (not descending into rule refs). */
+function eachSeq(body: RuleExpr, f: (items: RuleExpr[]) => void): void {
+  const walk = (e: RuleExpr): void => {
+    if (e.type === 'seq') { f(e.items.filter(i => !ZERO_WIDTH.has(i.type))); e.items.forEach(walk); }
+    else if (e.type === 'alt') e.items.forEach(walk);
+    else if (e.type === 'quantifier' || e.type === 'group') walk(e.body);
+    else if (e.type === 'sep') walk(e.element);
+  };
+  walk(body);
+}
+
+/** The rule refs that can be the FIRST node an item gives (through groups, alternatives and a
+ *  seq's first item), and whether the item can begin with a literal instead. */
+function firstRefs(e: RuleExpr): string[] {
+  if (e.type === 'ref') return [e.name];
+  if (e.type === 'group') return firstRefs(e.body);
+  if (e.type === 'alt') return e.items.flatMap(firstRefs);
+  if (e.type === 'seq') { const items = e.items.filter(i => !ZERO_WIDTH.has(i.type)); return items.length ? firstRefs(items[0]) : []; }
+  return [];
+}
+
+/**
+ * The roles of LITERAL leaves by place: TypeScript's conventions, each stated as a grammar shape.
+ * - type-annotation: a separator literal (no role of its own: `literalRole` is the default
+ *   `punctuation`) right before a type rule's node, in a rule that is no type rule (`x: T`, `): T`).
+ * - type-array: two adjacent bracket literals (a `punctuation.*` role) in a type rule, an empty
+ *   pair (`T[]`).
+ * - type-arguments: the `<` … `>` around type parameters or arguments (the windows
+ *   `angleTypeWindows` finds), told from a relational `<` by the node beside it.
+ * - conditional: the two literals of a `A L1 B L2 C` window of three operands, both punctuation
+ *   (`a ? b : c`, and `T extends U ? X : Y`, whose `extends` is a word), both separators.
+ * - optional-marker: a separator literal that is optional on its own right before what may begin
+ *   with a type annotation (`x?: T`, `m?(): T`). An operator there (`x!: T`) keeps its own role.
+ */
+function literalRules(grammar: Grammar, typeFlagged: Set<string>, out: PositionRule[]): void {
+  // a separator: a literal with no role of its own (`literalRole` is the default `punctuation`; a
+  // bracket has its `scopes` role, an operator or a keyword its own)
+  const punct = (e: RuleExpr | undefined): string | null => e?.type === 'literal' && literalRole(grammar, e.value) === 'punctuation' ? e.value : null;
+  const bracket = (e: RuleExpr | undefined): string | null => e?.type === 'literal' && literalRole(grammar, e.value).startsWith('punctuation.') ? e.value : null;
+  const typeRef = (e: RuleExpr | undefined): string | null => e ? firstRefs(e).find(n => typeFlagged.has(n)) ?? null : null;
+  const operand = (e: RuleExpr | undefined): string | null => { const r = e && firstRefs(e); return r && r.length === 1 && (e!.type === 'ref' || e!.type === 'group') ? r[0] : null; };
+  // what may begin with an annotation window (`':' Type`), through optionals and alternatives
+  const annotationStart = (e: RuleExpr): boolean => {
+    if (e.type === 'quantifier' || e.type === 'group') return annotationStart(e.body);
+    if (e.type === 'alt') return e.items.some(annotationStart);
+    if (e.type === 'seq') { const items = e.items.filter(i => !ZERO_WIDTH.has(i.type)); return items.length >= 2 && punct(items[0]) !== null && typeRef(items[1]) !== null || (items.length > 0 && items[0].type !== 'literal' && annotationStart(items[0])); }
+    return false;
+  };
+  const annotations: PositionRule[] = [], arrays: PositionRule[] = [], conditionals: PositionRule[] = [], optionals: PositionRule[] = [];
+  for (const r of grammar.rules) {
+    const isType = typeFlagged.has(r.name);
+    eachSeq(r.body, (items) => {
+      for (let i = 0; i < items.length; i++) {
+        const a = items[i], b = items[i + 1];
+        const t = typeRef(b), l = punct(a);
+        if (!isType && l !== null && t !== null) annotations.push({ kind: 'type-annotation', leaf: l, parent: r.name, next: { rule: t }, role: 'keyword.operator.type.annotation' });
+        const [o, c] = [bracket(a), bracket(b)];
+        if (isType && o !== null && c !== null) arrays.push({ kind: 'type-array', leaf: o, parent: r.name, next: { literal: c }, role: 'keyword.operator.type.array' }, { kind: 'type-array', leaf: c, parent: r.name, prev: { literal: o }, role: 'keyword.operator.type.array' });
+        if (i + 4 < items.length) {
+          const [x, y, z] = [operand(items[i]), operand(items[i + 2]), operand(items[i + 4])];
+          const [c1, c2] = [punct(items[i + 1]), punct(items[i + 3])];
+          if (x && y && z && c1 && c2) conditionals.push({ kind: 'conditional', leaf: c1, parent: r.name, prev: { rule: x }, next: { rule: y }, role: 'keyword.operator.ternary' }, { kind: 'conditional', leaf: c2, parent: r.name, prev: { rule: y }, next: { rule: z }, role: 'keyword.operator.ternary' });
+        }
+        const m = a.type === 'quantifier' && a.kind === '?' ? punct(a.body) : null;
+        if (m !== null && b !== undefined && annotationStart(b)) optionals.push({ kind: 'optional-marker', leaf: m, parent: r.name, role: 'keyword.operator.optional' });
+      }
+    });
+  }
+  const angles: PositionRule[] = [];
+  for (const w of angleTypeWindows(grammar)) {
+    if (!w.close) continue;
+    angles.push({ kind: 'type-arguments', leaf: w.open, parent: w.rule, next: { rule: w.element }, role: 'punctuation.definition.typeparameters.begin' });
+    angles.push({ kind: 'type-arguments', leaf: w.close, parent: w.rule, prev: { rule: w.element }, role: 'punctuation.definition.typeparameters.end' });
+  }
+  out.push(...annotations, ...arrays, ...angles, ...conditionals, ...optionals);
+}
+
+/** The identifier rules, in priority order. */
+function identifierRules(grammar: Grammar, identName: string, typeFlagged: Set<string>, exprRule: string | undefined, out: PositionRule[]): void {
+  const tokenNames = new Set(grammar.tokens.map(t => t.name));
   // the name after a declaration keyword: a function or a type name
   for (const d of declarationNames(grammar)) out.push({ kind: 'declaration-name', parent: d.rule, after: { literal: d.keyword }, role: d.role });
   // an identifier inside a `type`-flagged rule's node is a type reference (primitive, user type
@@ -281,13 +400,11 @@ export function positionRules(grammar: Grammar): PositionRule[] {
   for (const n of typeMemberRules(grammar)) out.push({ kind: 'type-member-key', parent: n, role: 'variable.other.property' });
   // property-access tail `obj.prop`: an identifier after an expression inside the expression
   // (the first Pratt rule), when the grammar has `.` access
-  const exprRule = grammar.rules.find(r => hasMarker(r.body))?.name;
   if (exprRule && hasPropertyAccess(grammar, identName)) out.push({ kind: 'property-access', parent: exprRule, after: { rule: exprRule }, role: 'variable.other.property' });
   // destructuring rename key `{ key: binding }`: the key, anchored on the element after it
   for (const [n, el] of bindingKeyRules(grammar, identName)) out.push({ kind: 'binding-key', parent: n, before: { rule: el }, role: 'variable.other.property' });
   // enum-like value members: override the member-key role (later, wins)
   for (const [n, nameRule] of valueMemberRules(grammar, propRules)) out.push({ kind: 'value-member', parent: nameRule, grandparent: n, role: UNCLASSIFIED_ROLE });
-  return out;
 }
 
 /**
@@ -377,25 +494,34 @@ function ruleBranches(body: RuleExpr): RuleExpr[][] {
 
 /** Rules whose elements are separated/placed inside `< … >` — type params and args. */
 function angleTypeRules(grammar: Grammar): Set<string> {
-  const out = new Set<string>();
-  const walk = (e: RuleExpr): void => {
-    if (e.type === 'seq') {
-      for (let i = 0; i < e.items.length; i++) {
-        if (e.items[i].type === 'literal' && (e.items[i] as { value: string }).value === '<') {
-          for (let j = i + 1; j < e.items.length; j++) {
-            const s = e.items[j];
-            if (s.type === 'literal' && (s as { value: string }).value === '>') break;
-            if (s.type === 'sep' && s.element.type === 'ref') out.add(s.element.name);
-            else if (s.type === 'ref') out.add(s.name);
-          }
-        }
+  return new Set(angleTypeWindows(grammar).map(w => w.element));
+}
+
+/** Every `< E… >` window: in rule `rule`, the `<`, then E or `sep(E)` up to the `>`, which ends
+ *  it. `open` / `close` are the two literals (an element run that never meets `>` gives none). */
+function angleTypeWindows(grammar: Grammar): { rule: string; element: string; open: string; close: string }[] {
+  const out: { rule: string; element: string; open: string; close: string }[] = [];
+  const seen = new Set<string>();
+  for (const r of grammar.rules) eachSeq(r.body, (items) => {
+    for (let i = 0; i < items.length; i++) {
+      const a = items[i];
+      if (a.type !== 'literal' || a.value !== '<') continue;
+      const els: string[] = [];
+      let closed = false;
+      for (let j = i + 1; j < items.length; j++) {
+        const s = items[j];
+        if (s.type === 'literal' && s.value === '>') { closed = true; break; }
+        if (s.type === 'sep' && s.element.type === 'ref') els.push(s.element.name);
+        else if (s.type === 'ref') els.push(s.name);
       }
-      e.items.forEach(walk);
-    } else if (e.type === 'alt') e.items.forEach(walk);
-    else if (e.type === 'quantifier' || e.type === 'group') walk(e.body);
-    else if (e.type === 'sep') walk(e.element);
-  };
-  for (const r of grammar.rules) walk(r.body);
+      for (const e of els) {
+        const key = `${r.name} ${e} ${closed}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ rule: r.name, element: e, open: '<', close: closed ? '>' : '' });
+      }
+    }
+  });
   return out;
 }
 
