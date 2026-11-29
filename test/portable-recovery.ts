@@ -3,7 +3,7 @@ import type { Grammar } from '../src/grammar/types.ts';
 import { mutationEdits, type Mutant } from './mutation-corpus.ts';
 import { CURATED_TS } from './emit-corpus.ts';
 import { ECMASCRIPT, canon, finish, gate, parityCorpus, prepareAll, selectedCases, primaryLexMsg, type Case, type DiagRow, type Outcome, type Runner, type Total } from './portable-harness.ts';
-import { checkContract, damage, summarize, withOperandSamples, type ContractRow } from './recovery-contract.ts';
+import { checkContract, damage, sameTreeWithPunct, summarize, withOperandSamples, type ContractRow } from './recovery-contract.ts';
 import { RM_MAX_BARS } from '../src/ir/recovery-family.ts';
 import type { Tok } from './parity-corpus.ts';
 import { portableIR, type PortableFacts } from '../src/ir/parser-ir.ts';
@@ -275,10 +275,19 @@ function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracleOut: 
           (s) => oracleOut(s).ok, bad, (k) => lexed && k === 'missing-only' && !greedy.includes(srcs[i]!));
         if (greedy.includes(srcs[i]!)) { if (row && row.p10 === 'missing-only' && !row.p10ok) p10Failing.add(srcs[i]!), p10Lists.forEach(([, l], j) => { if (l.includes(srcs[i]!)) p10Hits[j]!++; }); }
         const m = editOf.get(srcs[i]!), o = m && got[index.get(m.orig) ?? -1];
-        if (row && m && o?.ok && o.cst !== undefined) Object.assign(row, damage(JSON.parse(g.cst), JSON.parse(o.cst), toks, m.at, m.ins, srcs[i]!.length - m.orig.length));
+        if (row && m && o?.ok && o.cst !== undefined) {
+          const full = r.totalLeaves!(srcs[i]!), ofull = r.totalLeaves!(m.orig);
+          if (full === undefined || ofull === undefined || !sameTreeWithPunct(JSON.parse(g.cst), JSON.parse(full)) || !sameTreeWithPunct(JSON.parse(o.cst), JSON.parse(ofull))) bad.push(`damage: the every-token tree is not the CST with its punctuation — ${at(i)}`);
+          else Object.assign(row, damage(JSON.parse(full), JSON.parse(ofull), toks, m.at, m.del, srcs[i]!.length - m.orig.length));
+        }
         if (mutantSet.has(srcs[i]!)) rows.push(row);
       }
     });
+    if (r.totalLeaves) for (const [orig, src, at0, del, want] of DAMAGE_CASES[c.grammar] ?? []) {
+      const full = r.totalLeaves(src), ofull = r.totalLeaves(orig), toks = r.lexToks!(src);
+      const got = full !== undefined && ofull !== undefined && toks !== null ? damage(JSON.parse(full), JSON.parse(ofull), toks, at0, del, src.length - orig.length).stable : undefined;
+      if (got !== want) bad.push(`damage: ${JSON.stringify(src)} (from ${JSON.stringify(orig)}) is ${got === undefined ? 'unmeasured' : got ? 'stable' : 'unstable'}, its repair ${want ? 'keeps' : 'changes'} the tree outside the damaged region`);
+    }
     if (r.lexToks) {
       const again = r.total(srcs);
       got.forEach((g, i) => { if (JSON.stringify(g) !== JSON.stringify(again[i])) bad.push(`a second parseTotal differs — ${at(i)}`); });
@@ -342,6 +351,33 @@ function interpCheck(c: Case, grammar: Grammar, r: Runner, srcs: string[], own: 
     console.log(`  ${c.grammar}/${r.label}: interpreter ${depth === INTERP_ALL ? 'forced (every level)' : `${depth} levels`} ≡ native: ${ok} accepted, ${rej} rejected${r.label === 'typescript' ? `, leaves equal on ${leafEq}` : (ref ? ', steps ≡ the target of the same plan' : ', the first of its plan')}; steps ≤ ${maxK.toFixed(3)} × (tokens + 1) × rules`);
   }
 }
+
+// The STABILITY measure itself (recovery-contract.ts damage), pinned on mutants whose verdict is
+// read by hand: [original, mutant, edit offset, the original's length edited (Mutant.del), stable].
+const DAMAGE_CASES: Record<string, [string, string, number, number, boolean][]> = {
+  javascript: [
+    // Stable: the repair is the original statement, then the edit skipped. A `$missing` at the region's
+    // edge is the region's (`;` before `else`), as is the original's edited `;`.
+    ['new `abc`;', 'new `abc`else', 9, 1, true],
+    ['x = a ? b : c => d || e;', 'x = a ? b : c => d || e:', 23, 1, true],
+    // Stable: `stmt; $error(case) stmt`: the first statement's `;` and the second's `(` are their own.
+    ['(function () {})(); (() => {})();', '(function () {})(); case (() => {})();', 20, 0, true],
+    // Stable: the literal glued to `b` makes one token `bdebugger`, the edit's: `a ?? bdebugger $missing(;)`.
+    ['a ?? b; a?.b?.c;', 'a ?? bdebugger a?.b?.c;', 6, 1, true],
+    // Unstable: the arguments leave `new` (`new T ; asyncy(1);`, `new T ; get();`); a repair keeping
+    // them (`new T $error(get) ()`) exists.
+    ['new `x${1 + 1}`.y(1);', 'new `x${1 + 1}`asyncy(1);', 15, 1, false],
+    ['new tag`x${1 + 1}`();', 'new tag`x${1 + 1}`get ();', 18, 0, false],
+    // Unstable: `?.` skipped, the template is no tag's any more (the node that held `a?.` is gone).
+    ['a?.`x`;', '?.`x`;', 0, 1, false],
+    // Unstable: `x` becomes `super`'s member name (`super $missing(.) x`): a `$missing` next to the
+    // mutant's own edited text is not the original's (the edit `super` needs no `.`).
+    ['import a from "m"\nx', 'import a from super\nx', 14, 3, false],
+    // Unstable: the edit's `}` closes the switch and the switch's own `}` lands in `$error`; a repair
+    // as cheap keeps it (`test(x) $error(}) }`): an unedited token changed owner.
+    ['switch (a) { default: /re/.test(x); }', 'switch (a) { default: /re/.test(x)} }', 34, 1, false],
+  ],
+};
 
 // ── A total lex, where each kind ends (lex-family.ts openForm) ──
 // Each input alone and inside a larger valid text, for every runner: a tree; exactly one

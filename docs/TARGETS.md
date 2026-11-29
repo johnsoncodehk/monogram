@@ -160,15 +160,38 @@ listed in [ROADMAP.md](ROADMAP.md#1-one-portable-engine-one-shared-runtime-descr
   Rust spans are byte offsets. How good the recovered trees are is measured (not gated) on the
   seeded mutation corpus (`test/portable-recovery.ts`: each accepted list input with one token
   deleted, inserted or replaced; the rejected mutants, TS target). DAMAGE: the share whose
-  `$error` nodes (all of them) hold more than N tokens. STABILITY: the share whose tree outside the
-  damaged region (the edit's span widened over every `$missing` and `$error`) is the original
-  text's: the top-level entries wholly before and wholly after it, in order, node kinds and
-  leaves alike. The FALLBACK share: an `$error` child of the root (an entry skipped whole).
+  `$error` nodes (all of them) hold more than N tokens. The FALLBACK share: an `$error` child of
+  the root (an entry skipped whole). STABILITY: the share whose tree outside the damaged region is
+  the original text's (`test/recovery-contract.ts` `damage`). Both trees are parseTotal's with
+  every token a leaf, punctuation included (`FULL_BUILDER`, `test/portable-harness.ts`; the gate
+  checks on every mutant that this tree is the default CST plus its punctuation leaves). By hand,
+  for `while (a) b;` with `: ` inserted at offset 6, repaired `while $error(:) (a) b;`:
+  1. The edit's span is `[6, 8)` in the mutant (the inserted text; a deleted text is the empty
+     span at its offset), widened over any mutant token it touches; the REGION is that span widened
+     over every `$missing` and `$error` node: `[6, 8]`. In the original it is the same, its end
+     moved back by the edit's growth: `[6, 6]`.
+  2. From each tree, cut every leaf and node lying inside its region (one of width zero at the
+     region's edge too); a node keeps its kind and what is left of its children. The mutant loses
+     `$error(:)`; the original loses nothing.
+  3. Compare the root's entries left wholly before the region and those left wholly after it, the
+     mutant's offsets after the edit moved back by its growth: the same number, and in each the same
+     node kinds, the same leaves (kind, offset, width), and between two kept children the same cut
+     content: the same unedited tokens, in order, and a `$missing` only where the original has
+     edited text. Here the one statement `while ( a ) b ;` (its `(` at 6 in both) survives in both
+     and is the same: stable. For `f();` with `f` deleted, repaired `( $missing ) ;`, the original
+     holds the call `f ( )` and the mutant a parenthesis: the `$missing` stands between `(` and `)`
+     where the original has no edited text: unstable.
 
   | grammar (rejected mutants) | damage N = 1 | N = 3 | N = 5 | stable | fallback |
   |---|---|---|---|---|---|
-  | javascript (768) | 21.5% | 10.9% | 6.4% | 79.8% | 27.6% |
-  | typescript (1825) | 26.7% | 13.4% | 8.7% | 78.8% | 27.7% |
+  | javascript (776) | 21.9% | 10.8% | 6.3% | 61.2% | 28.0% |
+  | typescript (1836) | 27.0% | 13.5% | 8.8% | 58.4% | 27.9% |
+
+  Earlier versions of this table gave 76 to 80% stable. That measure often compared nothing: it
+  skipped every entry that crossed the region (each entry reached to the next one's first leaf, the
+  last one to the end of the text), so a text of one statement (as above) was stable whatever the
+  repair did; and for an insertion it ended the original's region one character before the edit. Those figures are not comparable with
+  these; on the same mutants it gives 79.5% (javascript) and 78.8% (typescript).
 
   The option also carries the parse plan as one int table (`parser-ir.ts` recoveryTables) and
   ONE interpreter of it (`src/ir/recovery-family.ts`, printed for each target), which later stages

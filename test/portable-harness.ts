@@ -323,6 +323,14 @@ export type Runner = {
   lexToks?: (src: string) => { off: number; end: number; kind: string; text: string; lid: number }[] | null;
   /** (TS target) the tokens total parsing reads (tokenizeTotal: a total lex), or null where none is emitted or it stops. */
   lexTotal?: (src: string) => { off: number; end: number; kind: string; text: string; lid: number }[] | null;
+  /** (TS target) parseTotal's tree built by FULL_BUILDER (every token a leaf), canonical JSON; undefined: no tree. */
+  totalLeaves?: (src: string) => string | undefined;
+};
+/** A builder that keeps every token as a leaf, punctuation included (cstBuilder drops `$punct`):
+ *  each node then spans the tokens the parse attributed to it (recovery-contract.ts damage). */
+export const FULL_BUILDER = {
+  leaf: (tokenType: string, _kid: number, _lid: number, offset: number, end: number) => ({ tokenType, offset, end }),
+  node: (rule: string, children: unknown[], offset: number, end: number) => ({ rule, children, offset, end }),
 };
 // One parseTotal outcome: accepted (a tree and no diagnostic), whether it gave a tree, each
 // diagnostic as [off, end, message, relOff, relEnd, relMessage] (relOff -1: no related location),
@@ -596,6 +604,7 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
     interp: (srcs, depth) => srcs.map((src) => tsInterp(tsLib, src, depth)),
     lexToks: (src) => { try { return tsLib.tokenize(src).map((t) => ({ off: t.off, end: t.end, kind: t.kind, text: t.text, lid: t.lid })); } catch { return null; } },
     lexTotal: (src) => { try { return (tsLib.tokenizeTotal ?? tsLib.tokenize)(src).map((t) => ({ off: t.off, end: t.end, kind: t.kind, text: t.text, lid: t.lid })); } catch { return null; } },
+    totalLeaves: (src) => { const t = tsLib.parseTotal(src, FULL_BUILDER); return t.root === null ? undefined : canon(t.root); },
     }];
     const native: Pending['native'] = [];
     if (HAS_GO && nativeFor(c, 'go') && (!TARGETS_ONLY || TARGETS_ONLY.includes('go'))) {

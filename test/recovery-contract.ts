@@ -96,15 +96,34 @@ export function checkContract(src: string, toks: Tok[], root: Node | null, error
   };
 }
 
-/** A mutant's DAMAGE and STABILITY (test/mutation-corpus.ts Mutant: the edit at [at, at + ins) of
- *  the mutant, whose original text parsed to `orig`): `errTokens`, the tokens inside `$error`
- *  nodes (every one, not only the root's); `stable`, whether the tree outside the damaged region
- *  is the original's. The damaged region is the edit's span widened to cover every `$missing` and
- *  `$error` node; the top-level entries (the root's children) wholly before it, and those wholly
- *  after it (offsets shifted by the edit), are the original's, in order, node kinds and leaves
- *  alike. */
-export function damage(root: Node, orig: Node, toks: Tok[], at: number, ins: number, delta: number): { errTokens: number; stable: boolean } {
-  let lo = at, hi = at + ins;
+/** A mutant's DAMAGE and STABILITY (test/mutation-corpus.ts Mutant: the original's [at, at + del)
+ *  edited, the text growing by `delta`; the original text parsed to `orig`): `errTokens`, the tokens
+ *  inside `$error` nodes (every one, not only the root's); `stable`, whether the tree outside the
+ *  damaged region is the original's. The damaged region is the edit's span (widened over a token
+ *  it touches) widened over every `$missing` and `$error` node; the original's is the same, its
+ *  end shifted by the edit. In each tree what lies inside the region is cut out (a leaf or node
+ *  within it, a zero-width one at its edge too), each node keeping its kind and the children
+ *  left. The top-level entries (the root's children) left wholly before the region, and those
+ *  left wholly after it (offsets shifted by the edit), must be the original's, in order: the same
+ *  kinds, the same leaves, and between two children (or before the first, after the last) the
+ *  same region content, up to the edit: the same unedited tokens, in order, and a `$missing` only
+ *  where the original has edited text (the repair stands in for the edit); the edit's own text may
+ *  go (the original's edited tokens) or come (the mutant's inserted ones, an `$error` of them).
+ *  The CST names a node by its rule, not its alternative, so that content is what tells a call
+ *  `g()` from a parenthesis `( $missing )`, a tag's template (`a?.` skipped) from a template, a
+ *  name from a member name (`$missing '.'` before `x`).
+ *  Both trees must hold EVERY token as a leaf, punctuation included (FULL_BUILDER in
+ *  test/portable-harness.ts): an entry's extent is then its own tokens, as the parse attributed
+ *  them; the default CST keeps no punctuation leaf, so a statement's ';' or a leading '(' would
+ *  belong to no entry and an entry's extent would be a guess. */
+export function damage(root: Node, orig: Node, toks: Tok[], at: number, del: number, delta: number): { errTokens: number; stable: boolean } {
+  // The edit: the original's [at, at + del) is the mutant's [at, at + del + delta) (an insertion's
+  // trailing space included), widened over a mutant token it touches (a deletion that joins two
+  // tokens, a literal glued to its neighbour: `b;` -> `bdebugger`).
+  let eLo = at, eHi = at + del + delta;
+  const end = eHi;
+  for (const t of toks) if (t.off < end && t.end > at) eLo = Math.min(eLo, t.off), eHi = Math.max(eHi, t.end);
+  let lo = eLo, hi = eHi;
   const errs: Node[] = [];
   const walk = (x: Node): void => {
     if (x.rule === '$missing' || x.rule === '$error') { lo = Math.min(lo, x.offset); hi = Math.max(hi, x.end); if (x.rule === '$error') errs.push(x); }
@@ -112,18 +131,64 @@ export function damage(root: Node, orig: Node, toks: Tok[], at: number, ins: num
   };
   walk(root);
   const errTokens = toks.filter((t) => errs.some((e) => e.offset <= t.off && t.end <= e.end)).length;
-  const shape = (x: Node, d: number): string => `${x.rule ?? x.tokenType}@${x.offset - d}-${x.end - d}${x.children ? `(${x.children.map((y) => shape(y, d)).join(',')})` : ''}`;
-  // An entry extends to the next one (the last: to the end), so the punctuation a CST keeps no leaf
-  // of (a statement's ';', a class body's braces) is its own; a zero-width node at the region's
-  // edge is inside it.
-  const side = (n: Node, d: number, keep: (x: Node, ext: number) => boolean) => {
-    const ks = n.children ?? [];
-    return ks.filter((x, i) => keep(x, ks[i + 1]?.offset ?? Infinity)).map((x) => shape(x, d)).join(';');
+  // One tree with what lies inside its region [l, h] cut out (null: nothing is left of it), offsets
+  // in the original's coordinates. `gaps[i]` is the region content before kept child i (the last:
+  // after them all), flattened: `E` a token of the edit (the original's edited, the mutant's
+  // inserted: inside [el, eh]), `M` a `$missing`, else the token itself (`U`: unedited). A node's
+  // span is its children's (P4), so it is recomputed from what is left; a childless one keeps its own.
+  type Cut = { s: string; ks: Cut[]; gaps: string[][]; off: number; end: number };
+  const inside = (x: Node, l: number, h: number) => l <= x.offset && x.end <= h;
+  const tree = (l: number, h: number, el: number, eh: number, pos: (p: number) => number) => {
+    const key = (x: Node) => `${x.rule ?? x.tokenType}@${pos(x.offset)}+${x.end - x.offset}`;
+    const flat = (x: Node, out: string[]): void => {
+      if (x.rule === '$missing') out.push('M');
+      else if (x.children === undefined) out.push(inside(x, el, eh) ? 'E' : `U${key(x)}`);
+      else x.children.forEach((y) => flat(y, out));
+    };
+    const cut = (x: Node): Cut | null => {
+      if (inside(x, l, h)) return null;
+      if (!x.children?.length) return { s: key(x), ks: [], gaps: [[]], off: x.offset, end: x.end };
+      const ks: Cut[] = [], gaps: string[][] = [[]];
+      for (const y of x.children) {
+        const c = cut(y);
+        if (c) ks.push(c), gaps.push([]);
+        else flat(y, gaps[gaps.length - 1]!);
+      }
+      return ks.length ? { s: x.rule!, ks, gaps, off: ks[0]!.off, end: ks[ks.length - 1]!.end } : null;
+    };
+    return cut;
   };
-  const before = (l: number) => (x: Node, ext: number) => ext < l || (ext === l && x.offset < l);
-  const after = (h: number) => (x: Node) => x.offset > h || (x.offset === h && x.end > h);
-  const stable = side(root, 0, before(lo)) === side(orig, 0, before(lo)) && side(root, delta, after(hi)) === side(orig, 0, after(hi - delta));
+  // A gap of the mutant against the original's: the same unedited tokens in order, and between
+  // two of them a `$missing` only where the original has edited text (the repair stands in for
+  // the edit); the edit's own text may go (the original's) or come (the mutant's).
+  const gapOk = (m: string[], o: string[]): boolean => {
+    const us = (g: string[]) => g.filter((x) => x[0] === 'U');
+    if (us(m).join() !== us(o).join()) return false;
+    const slots = (g: string[]) => { const ss: string[][] = [[]]; for (const x of g) if (x[0] === 'U') ss.push([]); else ss[ss.length - 1]!.push(x); return ss; };
+    const so = slots(o);
+    return slots(m).every((s, i) => !s.includes('M') || so[i]!.includes('E'));
+  };
+  const same = (m: Cut, o: Cut): boolean => m.s === o.s && m.ks.length === o.ks.length && m.ks.every((k, i) => same(k, o.ks[i]!))
+    && m.gaps.every((g, i) => gapOk(g, o.gaps[i]!));
+  const ohi = hi - delta, oeHi = eHi - delta, eEnd = at + del + delta;
+  const mCut = tree(lo, hi, eLo, eHi, (p) => (p >= eEnd ? p - delta : p)), oCut = tree(lo, ohi, eLo, oeHi, (p) => p);
+  const side = (n: Node, cut: (x: Node) => Cut | null, keep: (y: Cut) => boolean): Cut[] =>
+    (n.children ?? []).map(cut).filter((y): y is Cut => y !== null && keep(y));
+  const eq = (m: Cut[], o: Cut[]) => m.length === o.length && m.every((x, i) => same(x, o[i]!));
+  const stable = eq(side(root, mCut, (y) => y.end <= lo), side(orig, oCut, (y) => y.end <= lo))
+    && eq(side(root, mCut, (y) => y.off >= hi), side(orig, oCut, (y) => y.off >= ohi));
   return { errTokens, stable };
+}
+/** damage's precondition: the every-token tree is the default CST's (the same nodes, the same
+ *  leaves) with the punctuation leaves added. The default keeps a `$punct` leaf only inside an
+ *  `$error`, and a node's span there is its first and last leaf's, so node spans are not compared. */
+export function sameTreeWithPunct(def: Node, full: Node): boolean {
+  const bare = (x: Node, inErr: boolean): string => {
+    if (x.children === undefined) return `${x.tokenType}@${x.offset}-${x.end}`;
+    const err = inErr || x.rule === '$error';
+    return `${x.rule}(${x.children.filter((y) => err || y.tokenType !== '$punct').map((y) => bare(y, err)).join(',')})`;
+  };
+  return bare(def, false) === bare(full, false);
 }
 
 const q = (xs: number[], p: number): number => { if (!xs.length) return 0; const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]!; };
