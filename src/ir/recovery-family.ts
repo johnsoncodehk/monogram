@@ -33,7 +33,7 @@ export const DIAG: RecordDecl = {
 // The lexer's (a total lex): a token of a kind its closer never ended, delivered as that kind up to
 // where its unterminated form ends (lex-family.ts openForm; arg: its kid); a character no token
 // begins with, skipped (DK_UNEXPECTED over it).
-export const DK_MISS_LIT = 0, DK_MISS_TOK = 1, DK_SKIP = 2, DK_UNEXPECTED = 3, DK_EOF = 4, DK_LEFTOVER = 5, DK_MISS_RULE = 6, DK_UNTERM = 7;
+export const DK_MISS_LIT = 0, DK_MISS_TOK = 1, DK_SKIP = 2, DK_UNEXPECTED = 3, DK_EOF = 4, DK_LEFTOVER = 5, DK_MISS_RULE = 6, DK_UNTERM = 7, DK_BADESC = 8;
 // The best candidate of a longest match so far (riCand): where it ended, its node's offset, whether
 // one won, the node's form, tail and capped flag, and where the repair memory stood when the
 // match began (h0) and where the best's repairs end (hb).
@@ -62,6 +62,7 @@ const diagMessageOf = (labels: [number, string][]): Fn => ({
     { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_MISS_LIT)), then: [ret({ k: 'cat', parts: [s("expected '"), { k: 'call', fn: 'litText', args: [fld(v('d'), 'arg')] }, s("'")] })] },
     { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_MISS_TOK)), then: [ret({ k: 'cat', parts: [s('expected '), { k: 'call', fn: 'kindText', args: [fld(v('d'), 'arg')] }] })] },
     { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_UNTERM)), then: [ret({ k: 'cat', parts: [s('unterminated '), { k: 'call', fn: 'kindText', args: [fld(v('d'), 'arg')] }] })] },
+    { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_BADESC)), then: [ret({ k: 'cat', parts: [s('invalid escape in '), { k: 'call', fn: 'kindText', args: [fld(v('d'), 'arg')] }] })] },
     { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_MISS_RULE)), then: [
       ...labels.map(([rid, label]): Stmt => ({ k: 'if', c: bin('eq', fld(v('d'), 'arg'), n(rid)), then: [ret(s(`expected ${label}`))] })),
       ret({ k: 'cat', parts: [s('expected '), { k: 'call', fn: 'ruleText', args: [fld(v('d'), 'arg')] }] }),

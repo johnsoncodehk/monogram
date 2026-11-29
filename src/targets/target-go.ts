@@ -15,7 +15,7 @@ import { prattTail, hasRebind, nudLowForm, hasUnaryNud, demandTwinCond, demandLi
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
-import { DK_UNTERM, ST_CAPPED, ST_FORM, ST_TAIL, RM_DIAGS, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
+import { ST_CAPPED, ST_FORM, ST_TAIL, RM_DIAGS, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { ATOM, COMPARISON, findAnyName, stopBytes, isNum, isOpt, isRec, isRecList, recName, type BinOp, type Lowering, unitMask, type MetaInt, type MkMeta, type R, type TokInt, type Ty } from '../ir/algo-ir.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
 import { type TextUnits, firstUnit, unitLen } from '../grammar/text-units.ts';
@@ -481,7 +481,7 @@ const goFail = (kind: string, off: string, end: string): string => `err = &lexEr
 
 // One token at a dispatch site: the shared scanner, spliced in, says where it ends; the lexer
 // records it.
-function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, rxTok: string | undefined, identLike: Set<string>): string {
+function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, rxTok: string | undefined, identLike: Set<string>, recovery: boolean): string {
   const name = t.name;
   const kid = kidOf(ids, name);
   const push = t.skip
@@ -491,8 +491,10 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
   // (caf|é → café), mirroring the interpreter's uniIdentContReY extension (lexer.ts).
   const ext = identLike.has(name) ? 'e = lxExt(src, e); ' : '';
   const body = shared.scanInline(ir, name, { s: 'src', p: 'pos', out: 'e' });
-  // An identifier whose escapes spell no IdentifierName is the lexer error -2 - e (lex-family.ts).
-  const escErr = identLike.has(name) ? [`if e < -1 { ${goFail('1', 'pos', '-2 - e')} }`] : [];
+  // An identifier whose escapes spell no IdentifierName is the lexer error -2 - e (lex-family.ts);
+  // a total lex records it and delivers the identifier (its diagnostic: lexDiags).
+  const escTotal = recovery ? `if total { e = -2 - e; err = &lexErr{Kind: 1, Off: pos, End: e}; ${ext}${push}pos = e; continue }; ` : '';
+  const escErr = identLike.has(name) ? [`if e < -1 { ${escTotal}${goFail('1', 'pos', '-2 - e')} }`] : [];
   const scan = ['{', ...goBlock([...body, `if e >= 0 { ${ext}${push}pos = e; continue }`, ...escErr]), '}'];
   const lines = rxTok !== undefined && name === rxTok ? ['if !prevIsValue() {', ...goBlock(scan), '}'] : scan;
   return lines.map((l) => `\t\t${l}`).join('\n');
@@ -540,7 +542,7 @@ function buildLexCandidates(
   const codes: string[] = [];
   const firsts: (LexFirstBytes | null)[] = [];
   for (const t of shared.scannedTokens(ir)) {
-    codes.push(scanTok(ir, t, shared, stateful, ids, rxTok, identLike));
+    codes.push(scanTok(ir, t, shared, stateful, ids, rxTok, identLike, recovery));
     firsts.push(lexTokFirstBytes(t));
   }
   if (recovery) for (const t of shared.openTokens(ir)) {
@@ -563,7 +565,7 @@ function buildLexCandidates(
 // speculation (lexed as code to its verdict, then rewound: docs/REGIONS.md).
 function elementLexerGo(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, p: {
   head: string; scans: string; rxStateFrom: string; nlWs: string; lexCodes: string[]; lexFirsts: (LexFirstBytes | null)[];
-  tplCloseTest: string; tplOpenTest: string; uniIdentFallbackGo: string; loopPanicGo: string; goBoolArr: (name: string, flags: boolean[]) => string;
+  tplCloseTest: string; tplOpenTest: string; uniIdentFallbackGo: string; loopPanicGo: string; goBoolArr: (name: string, flags: boolean[]) => string; tplEof: string;
 }): string {
   const el = ir.elements!, rx = ir.regexCtx, tpl = ir.tpl, sig = el.signature, raw = el.rawText.length > 0, dirs = !!el.directives;
   const operand = el.entry === 'operand';
@@ -750,7 +752,7 @@ ${p.uniIdentFallbackGo}${p.loopPanicGo}
 \tn := len(src)
 \tvar err *lexErr
 ${hotState}${prevIsValue}${operandStarts}${sig ? '' : refreshFn}${specState}${emitFn}\tbase := len(*acc)
-${loop}lexFail:
+${loop}${p.tplEof}lexFail:
 ${sig ? '\tif specTok >= 0 { specStep(); pos = specRewind(err != nil); err = nil; goto lexLoop }\n' : ''}\treturn pos, pendingNl, ${rxNames}templateStack, len(*acc) == elEndAt, tagAngle, laEnd, specUntil${raw ? ', tagAt' : ''}, err
 }
 func lexAll(src string) ([]Tok, *lexErr) { return lexInto(src, nil, &lexStacks{}) }
@@ -940,22 +942,27 @@ ${emitHooks}
   const elRefresh = ir.elements ? 'refresh(); ' : '';
   // a closer can bring an element frame back on top: the round ends the plain rounds (bound)
   const elRefreshClose = ir.elements ? 'refresh(); if hot { bound = 0 }; ' : '';
-  const tplSpanGo = (from: string, strict: string): string => `\t\t\tq := ${shared.tplSpan(tpl!).call('src', from, strict)}
-\t\t\tif q < 0 { err = ${goLib('lexTplErr')}(q, n); goto lexFail }
+  // A total lex delivers a piece the input ends inside (the whole template, or the tail after a
+  // hole) as its kind, to the end of input (its diagnostic: lexDiags).
+  const tplSpanGo = (from: string, strict: string, piece: string): string => `\t\t\tq := ${shared.tplSpan(tpl!).call('src', from, strict)}
+${recovery ? `\t\t\tif q == -1 && total { emit(pos, n, ${kidOf(ids, piece)}, ${lidCallGo(piece === '$templateTail' ? tplLits.tail : tplLits.whole, 'src[pos:n]')}); err = &lexErr{Kind: 4, Off: pos, End: n}; ${elRefresh}pos = n; continue }\n` : ''}\t\t\tif q < 0 { err = ${goLib('lexTplErr')}(q, n); goto lexFail }
 \t\t\tinterp, e := strings.HasPrefix(src[q:], ${J(tpl!.interpOpen)}), q + ${tlen(tpl!.open)}
 \t\t\tif interp { e = q + ${tlen(tpl!.interpOpen)} }
 `;
   const tplCloseTest = tpl ? `\t\tif len(templateStack) > 0 && strings.HasPrefix(src[pos:], ${J(tpl.interpClose)}) && templateStack[len(templateStack)-1] == 0 {
 \t\t\ttemplateStack = templateStack[:len(templateStack)-1]
-${tplSpanGo('pos + ' + tlen(tpl.interpClose), 'false')}\t\t\tif interp { emit(pos, e, ${kidOf(ids, '$templateMiddle')}, ${lidCallGo(tplLits.middle, 'src[pos:e]')}); templateStack = append(templateStack, 0) } else { emit(pos, e, ${kidOf(ids, '$templateTail')}, ${lidCallGo(tplLits.tail, 'src[pos:e]')}) }
+${tplSpanGo('pos + ' + tlen(tpl.interpClose), 'false', '$templateTail')}\t\t\tif interp { emit(pos, e, ${kidOf(ids, '$templateMiddle')}, ${lidCallGo(tplLits.middle, 'src[pos:e]')}); templateStack = append(templateStack, 0) } else { emit(pos, e, ${kidOf(ids, '$templateTail')}, ${lidCallGo(tplLits.tail, 'src[pos:e]')}) }
 \t\t\t${elRefreshClose}pos = e; continue
 \t\t}
 ` : '';
   const tplOpenTest = tpl ? `\t\tif strings.HasPrefix(src[pos:], ${J(tpl.open)}) {
-${tplSpanGo('pos + ' + tlen(tpl.open), rx ? '!prevIsValue()' : 'true')}\t\t\tif interp { emit(pos, e, ${kidOf(ids, '$templateHead')}, ${lidCallGo(tplLits.head, 'src[pos:e]')}); templateStack = append(templateStack, 0) } else { emit(pos, e, ${kidOf(ids, tpl.token)}, ${lidCallGo(tplLits.whole, 'src[pos:e]')}) }
+${tplSpanGo('pos + ' + tlen(tpl.open), rx ? '!prevIsValue()' : 'true', tpl.token)}\t\t\tif interp { emit(pos, e, ${kidOf(ids, '$templateHead')}, ${lidCallGo(tplLits.head, 'src[pos:e]')}); templateStack = append(templateStack, 0) } else { emit(pos, e, ${kidOf(ids, tpl.token)}, ${lidCallGo(tplLits.whole, 'src[pos:e]')}) }
 \t\t\t${elRefresh}pos = e; continue
 \t\t}
 ` : '';
+  // A total lex closes each template hole still open at the end of input with a zero-width tail
+  // there (its diagnostic: lexDiags), innermost first; an element frame stops it.
+  const tplEof = (el: boolean): string => (recovery && tpl ? `\tif total && pos >= n { for len(templateStack) > 0${el ? ' && templateStack[len(templateStack)-1]&3 == 0' : ''} { templateStack = templateStack[:len(templateStack)-1]; emit(n, n, ${kidOf(ids, '$templateTail')}, ${lidCallGo(tplLits.tail, '""')}); err = &lexErr{Kind: 4, Off: n, End: n} } }\n` : '');
   let tplDispatch = '';
   if (tpl) for (const [t, code] of [[tpl.interpClose, tplCloseTest], [tpl.open, tplOpenTest]] as const) {
     const hb = headByte(t);
@@ -1061,7 +1068,7 @@ ${uniIdentFallbackGo}${loopPanicGo}`;
   const lexStacks = `// lexStacks are the lexer's transient stacks, kept across lexes by a reused builder.
 type lexStacks struct {${stkFields ? `\n${stkFields}` : ''}}
 ${goLexErr()}`;
-  if (el) return elementLexerGo(ir, ids, shared, { head: `${idTables}${lexStacks}${lexGoHelpers}${rxModuleConsts}`, scans, rxStateFrom, nlWs, lexCodes, lexFirsts, tplCloseTest, tplOpenTest, uniIdentFallbackGo, loopPanicGo, goBoolArr });
+  if (el) return elementLexerGo(ir, ids, shared, { head: `${idTables}${lexStacks}${lexGoHelpers}${rxModuleConsts}`, scans, rxStateFrom, nlWs, lexCodes, lexFirsts, tplCloseTest, tplOpenTest, uniIdentFallbackGo, loopPanicGo, goBoolArr, tplEof: tplEof(true) });
   if (rxOnly) {
     return `${idTables}${lexStacks}${lexGoHelpers}${rxModuleConsts}${scans}func lexFrom(src string, pos int, pendingNl bool, prevLid, prevKid, bpLid uint16, hasPrev, hasPrev2 bool, parenHead []bool, lastClose, lastBang bool, acc *[]Tok, limit int) (int, bool, uint16, uint16, uint16, bool, bool, []bool, bool, bool, *lexErr) {
 \tn := len(src)
@@ -1091,7 +1098,7 @@ ${emitTplOnly}\tbase := len(*acc)
 \tfor pos < n && (limit <= 0 || len(*acc)-base < limit) {
 ${loopBody}
 \t}
-lexFail:
+${tplEof(false)}lexFail:
 \treturn pos, pendingNl, templateStack, err
 }
 func lexAll(src string) ([]Tok, *lexErr) { return lexInto(src, nil, &lexStacks{}) }
@@ -1112,7 +1119,7 @@ ${rxStateFrom}${emitRxTpl}\tbase := len(*acc)
 \tfor pos < n && (limit <= 0 || len(*acc)-base < limit) {
 ${loopBody}
 \t}
-lexFail:
+${tplEof(false)}lexFail:
 \treturn pos, pendingNl, prevLid, prevKid, bpLid, hasPrev, hasPrev2, parenHead, lastClose, lastBang, templateStack, err
 }
 func lexAll(src string) ([]Tok, *lexErr) { return lexInto(src, nil, &lexStacks{}) }
@@ -1139,7 +1146,7 @@ func lexInto(src string, buf []Tok, stk *lexStacks) ([]Tok, *lexErr) {
 ${rxState}${tplState}${nlState}${emitFn}${pushTokFn}\tfor pos < n {
 ${loopBody}
 \t}
-lexFail:
+${tplEof(false)}lexFail:
 ${rx ? '\tstk.parenHead = parenHead\n' : ''}${tpl ? '\tstk.templateStack = templateStack\n' : ''}\treturn toks, err
 }`;
   }
@@ -3113,7 +3120,7 @@ func runW(src string, b Builder${recovery ? ', total bool' : ''}) (*parserW, spa
 \tb.Restore(0, 0)
 \tp := &w.w
 \ttoks, err := lexInto(src, toksOf(b), &w.lex${recovery ? ', total' : ''})
-\tif err != nil${recovery ? ' && (!total || (err.Kind != 0 && err.Kind != 4))' : ''} { return p, spanned{}, false, err }
+\tif err != nil${recovery ? ' && (!total || err.Kind == 3)' : ''} { return p, spanned{}, false, err }
 \t*p = parserW{cursor: cursor{toks: toks}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]${reuse ? ', entries: p.entries[:0], entryHs: p.entryHs[:0]' : ''}}
 \tfr, ok := p.parse${ir.entry}W()
 \trecordToks(b, p.toks)
@@ -3682,7 +3689,7 @@ func (p *parserW) examined() int {
 // ParseTotalWork is ParseTotal and the work its recovery took (zero for an accepted text).
 func ParseTotalWork(src string, b Builder) (h int32, ok bool, errs []Diagnostic, strict *Diagnostic, w TotalWork) {
 	p, fr, entryOk, err := runW(src, b, true)
-	if err != nil && err.Kind != 0 && err.Kind != 4 {
+	if err != nil && err.Kind == 3 {
 		// A lexer error a total lex does not continue past: no root, and parse()'s error (the strict lex's).
 		if _, se := lexAll(src); se != nil { err = se }
 		end := err.End
@@ -3710,7 +3717,7 @@ func ParseTotalWork(src string, b Builder) (h int32, ok bool, errs []Diagnostic,
 		eo := -1
 		if err.Kind == 4 { eo = err.Off }
 		u := lexDiags(src, p.toks, eo)
-		for i := 0; i+2 < len(u); i += 3 { lexd = append(lexd, diagnosticOf(src, diag{Kind: ${DK_UNTERM}, Off: u[i], End: u[i+1], RelOff: -1, RelEnd: -1, Arg: u[i+2]})) }
+		for i := 0; i+3 < len(u); i += 4 { lexd = append(lexd, diagnosticOf(src, diag{Kind: u[i+3], Off: u[i], End: u[i+1], RelOff: -1, RelEnd: -1, Arg: u[i+2]})) }
 	}
 	if entryOk && p.pos == len(p.toks) {
 		p.cursor.toks, p.src, p.b = nil, "", nil // the workspace keeps buffers, not the input or the builder
