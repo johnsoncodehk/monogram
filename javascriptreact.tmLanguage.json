@@ -205,9 +205,6 @@
       "include": "#operator-overrides"
     },
     {
-      "include": "#operators"
-    },
-    {
       "include": "#punctuation-accessor"
     },
     {
@@ -2462,13 +2459,13 @@
       "name": "storage.type.function.arrow.js.jsx"
     },
     "operator-overrides": {
-      "match": "(>>>=)|(\\*\\*=)|(<<=)|(>>=)|(\\?\\?=)|(\\|\\|=)|(&&=)|(===)|(!==)|(>>>)|(\\+=)|(-=)|(\\*=)|(/=)|(%=)|(&=)|(\\|=)|(\\^=)|(\\?\\?)|(\\|\\|)|(&&)|(==)|(!=)|(<=)|(>=)|(<<)|(>>)|(\\*\\*)|(\\+\\+)|(--)|(\\*)|(=)|(-)|(<)|(>)|(\\|)|(\\^)|(&)|(\\+)|(/)|(%)|(!)|(~)",
+      "match": "(>>>=)|(\\.\\.\\.)|(\\*\\*=)|(<<=)|(>>=)|(\\?\\?=)|(\\|\\|=)|(&&=)|(===)|(!==)|(>>>)|(\\+=)|(-=)|(\\*=)|(/=)|(%=)|(&=)|(\\|=)|(\\^=)|(\\?\\?)|(\\|\\|)|(&&)|(==)|(!=)|(<=)|(>=)|(<<)|(>>)|(\\*\\*)|(\\+\\+)|(--)|(\\*)|(=)|(-)|(<)|(>)|(\\|)|(\\^)|(&)|(\\+)|(/)|(%)|(!)|(~)",
       "captures": {
         "1": {
           "name": "keyword.operator.assignment.js.jsx"
         },
         "2": {
-          "name": "keyword.operator.assignment.js.jsx"
+          "name": "keyword.operator.spread.js.jsx"
         },
         "3": {
           "name": "keyword.operator.assignment.js.jsx"
@@ -2486,16 +2483,16 @@
           "name": "keyword.operator.assignment.js.jsx"
         },
         "8": {
-          "name": "keyword.operator.comparison.js.jsx"
+          "name": "keyword.operator.assignment.js.jsx"
         },
         "9": {
           "name": "keyword.operator.comparison.js.jsx"
         },
         "10": {
-          "name": "keyword.operator.bitwise.shift.js.jsx"
+          "name": "keyword.operator.comparison.js.jsx"
         },
         "11": {
-          "name": "keyword.operator.assignment.js.jsx"
+          "name": "keyword.operator.bitwise.shift.js.jsx"
         },
         "12": {
           "name": "keyword.operator.assignment.js.jsx"
@@ -2519,7 +2516,7 @@
           "name": "keyword.operator.assignment.js.jsx"
         },
         "19": {
-          "name": "keyword.operator.logical.js.jsx"
+          "name": "keyword.operator.assignment.js.jsx"
         },
         "20": {
           "name": "keyword.operator.logical.js.jsx"
@@ -2528,49 +2525,49 @@
           "name": "keyword.operator.logical.js.jsx"
         },
         "22": {
-          "name": "keyword.operator.comparison.js.jsx"
+          "name": "keyword.operator.logical.js.jsx"
         },
         "23": {
           "name": "keyword.operator.comparison.js.jsx"
         },
         "24": {
-          "name": "keyword.operator.relational.js.jsx"
+          "name": "keyword.operator.comparison.js.jsx"
         },
         "25": {
           "name": "keyword.operator.relational.js.jsx"
         },
         "26": {
-          "name": "keyword.operator.bitwise.shift.js.jsx"
+          "name": "keyword.operator.relational.js.jsx"
         },
         "27": {
           "name": "keyword.operator.bitwise.shift.js.jsx"
         },
         "28": {
-          "name": "keyword.operator.arithmetic.js.jsx"
+          "name": "keyword.operator.bitwise.shift.js.jsx"
         },
         "29": {
-          "name": "keyword.operator.increment-decrement.js.jsx"
+          "name": "keyword.operator.arithmetic.js.jsx"
         },
         "30": {
           "name": "keyword.operator.increment-decrement.js.jsx"
         },
         "31": {
-          "name": "keyword.operator.arithmetic.js.jsx"
+          "name": "keyword.operator.increment-decrement.js.jsx"
         },
         "32": {
-          "name": "keyword.operator.assignment.js.jsx"
-        },
-        "33": {
           "name": "keyword.operator.arithmetic.js.jsx"
         },
+        "33": {
+          "name": "keyword.operator.assignment.js.jsx"
+        },
         "34": {
-          "name": "keyword.operator.relational.js.jsx"
+          "name": "keyword.operator.arithmetic.js.jsx"
         },
         "35": {
           "name": "keyword.operator.relational.js.jsx"
         },
         "36": {
-          "name": "keyword.operator.bitwise.js.jsx"
+          "name": "keyword.operator.relational.js.jsx"
         },
         "37": {
           "name": "keyword.operator.bitwise.js.jsx"
@@ -2579,7 +2576,7 @@
           "name": "keyword.operator.bitwise.js.jsx"
         },
         "39": {
-          "name": "keyword.operator.arithmetic.js.jsx"
+          "name": "keyword.operator.bitwise.js.jsx"
         },
         "40": {
           "name": "keyword.operator.arithmetic.js.jsx"
@@ -2588,16 +2585,15 @@
           "name": "keyword.operator.arithmetic.js.jsx"
         },
         "42": {
-          "name": "keyword.operator.logical.prefix.js.jsx"
+          "name": "keyword.operator.arithmetic.js.jsx"
         },
         "43": {
           "name": "keyword.operator.logical.prefix.js.jsx"
+        },
+        "44": {
+          "name": "keyword.operator.logical.prefix.js.jsx"
         }
       }
-    },
-    "operators": {
-      "match": "\\.\\.\\.",
-      "name": "keyword.operator.js.jsx"
     },
     "scope-punctuation-bracket-round": {
       "match": "\\(|\\)",
@@ -2794,9 +2790,6 @@
         },
         {
           "include": "#operator-overrides"
-        },
-        {
-          "include": "#operators"
         },
         {
           "include": "#punctuation-accessor"

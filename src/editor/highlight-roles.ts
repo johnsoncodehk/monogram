@@ -99,12 +99,19 @@ export function literalRole(grammar: Grammar, lit: string): string {
 export function identifierNameHints(grammar: Grammar, reserved: ReadonlySet<string>): { lit: string; role: string }[] {
   const out: { lit: string; role: string }[] = [];
   for (const [lit, scopes] of grammar.scopeOverrides) {
-    if (lit.startsWith('.')) continue; // a property name (`.length`): read after a member access
+    if (propertyOverrideName(lit) !== null) continue; // a property name (`.length`): read after a member access
     const role = scopes.find(s => s === 'support' || s.startsWith('support.') || ((s === 'constant.language' || s.startsWith('constant.language.')) && !reserved.has(lit)));
     const cap = role && scopeToCapture(role);
     if (role && cap && cap !== '@type' && cap !== '@type.builtin') out.push({ lit, role });
   }
   return out;
+}
+
+/** The property name that a `scopes` key `.name` gives its role after a member access (`.length`
+ *  → `length`), or null: a key that is no `.` before a word is a literal (`.`, `...`). The one
+ *  place this convention is read. */
+export function propertyOverrideName(key: string): string | null {
+  return key.length > 1 && key[0] === '.' && isKeywordLiteral(key.slice(1)) ? key.slice(1) : null;
 }
 
 // ── Monarch ──
@@ -212,6 +219,12 @@ export function scopeToCapture(scope: string): string | null {
     ['keyword.control.flow', '@keyword.return'],
     ['keyword.control.trycatch', '@keyword.exception'],
     ['keyword.control', '@keyword'],
+    // the literal position roles (positionRules): a type annotation's `:` and a `T[]` keep the
+    // separator / bracket captures; type-argument angles are brackets; the conditional's `?` `:`
+    ['keyword.operator.type.annotation', '@punctuation.delimiter'],
+    ['keyword.operator.type.array', '@punctuation.bracket'],
+    ['keyword.operator.ternary', '@keyword.conditional.ternary'],
+    ['punctuation.definition.typeparameters', '@punctuation.bracket'],
     ['keyword.operator.expression', '@keyword.operator'],
     ['keyword.operator', '@operator'],
     ['keyword.other', '@keyword'],
@@ -249,7 +262,7 @@ export type SiblingSelector = { literal: string } | { rule: string };
  * parent node is of rule `parent`: a literal leaf of text `leaf`, or (no `leaf`) a leaf of the
  * grammar's identifier token. It is narrowed by: `grandparent` (the parent's parent is of that
  * rule), `after` (an EARLIER sibling is that literal or node; not necessarily adjacent), `before` (a
- * LATER sibling is a node of that rule), `prev` / `next` (the sibling RIGHT before / after the leaf
+ * LATER sibling is that literal or node), `prev` / `next` (the sibling RIGHT before / after the leaf
  * is that literal or node), `last` (the leaf is its parent's last child), `parentNext` (the sibling
  * right after the PARENT node, in the grandparent, is that literal).
  * The list is in priority order: a later matching rule wins. `kind` names the shape fact that
@@ -259,6 +272,13 @@ export type SiblingSelector = { literal: string } | { rule: string };
  * identifier is still a reference there: a callee). Any other rule says the identifier is not such
  * a reference (a declared name, a key, a property, a type), so it wins over a hint. In the list the
  * `reference` rules come first, and tree-sitter renders the hints between them and the rest.
+ * What tree-sitter cannot render: a rule that names a rule which is no node of ITS tree (a rule
+ * gen-tree-sitter inlines or hides) is left out there, since that place does not exist in that
+ * tree; its `.` anchor (`prev` / `next` / `last` / `parentNext`) skips anonymous siblings, so there
+ * an adjacency holds across a literal between (here it does not), and a `prev` anchored on a
+ * sibling kind that occurs earlier in the node too does not match there (measured with
+ * web-tree-sitter: `(expr (expr) . ":")` misses the `:` of `a ? b : c`), so the rules above
+ * state such a place with `after` instead.
  */
 export interface PositionRule {
   kind: 'declaration-name' | 'type-reference' | 'type-parameter' | 'member-key' | 'type-member-key' | 'property-access' | 'binding-key' | 'value-member'
@@ -267,7 +287,7 @@ export interface PositionRule {
   parent: string;
   grandparent?: string;
   after?: SiblingSelector;
-  before?: { rule: string };
+  before?: SiblingSelector;
   prev?: SiblingSelector;
   next?: SiblingSelector;
   last?: true;
@@ -334,8 +354,10 @@ function firstRefs(e: RuleExpr): string[] {
  * - type-array: two adjacent bracket literals (a `punctuation.*` role) in a type rule, an empty
  *   pair (`T[]`).
  * - type-arguments: the `<` … `>` around type parameters or arguments (the windows
- *   `angleTypeWindows` finds), told from a relational `<` by the node beside it.
- * - conditional: the two literals of a `A L1 B L2 C` window of three operands, both punctuation
+ *   `angleTypeWindows` finds): the `<` by the element node right after it (a relational `<` has
+ *   an operand there), the `>` by the `<` before it in the same node.
+ * - conditional: the two literals of a `A L1 B L2 C` window of three operands (L1 before B and
+ *   L2, L2 after L1 and before C), both punctuation
  *   (`a ? b : c`, and `T extends U ? X : Y`, whose `extends` is a word), both separators.
  * - optional-marker: a separator literal that is optional on its own right before what may begin
  *   with a type annotation (`x?: T`, `m?(): T`). An operator there (`x!: T`) keeps its own role.
@@ -365,9 +387,9 @@ function literalRules(grammar: Grammar, typeFlagged: Set<string>, out: PositionR
         const [o, c] = [bracket(a), bracket(b)];
         if (isType && o !== null && c !== null) arrays.push({ kind: 'type-array', leaf: o, parent: r.name, next: { literal: c }, role: 'keyword.operator.type.array' }, { kind: 'type-array', leaf: c, parent: r.name, prev: { literal: o }, role: 'keyword.operator.type.array' });
         if (i + 4 < items.length) {
-          const [x, y, z] = [operand(items[i]), operand(items[i + 2]), operand(items[i + 4])];
+          const [x, y, z] = [operand(items[i]), operand(items[i + 2]), operand(items[i + 4])];   // A, B, C
           const [c1, c2] = [punct(items[i + 1]), punct(items[i + 3])];
-          if (x && y && z && c1 && c2) conditionals.push({ kind: 'conditional', leaf: c1, parent: r.name, prev: { rule: x }, next: { rule: y }, role: 'keyword.operator.ternary' }, { kind: 'conditional', leaf: c2, parent: r.name, prev: { rule: y }, next: { rule: z }, role: 'keyword.operator.ternary' });
+          if (x && y && z && c1 && c2) conditionals.push({ kind: 'conditional', leaf: c1, parent: r.name, next: { rule: y }, before: { literal: c2 }, role: 'keyword.operator.ternary' }, { kind: 'conditional', leaf: c2, parent: r.name, after: { literal: c1 }, next: { rule: z }, role: 'keyword.operator.ternary' });
         }
         const m = a.type === 'quantifier' && a.kind === '?' ? punct(a.body) : null;
         if (m !== null && b !== undefined && annotationStart(b)) optionals.push({ kind: 'optional-marker', leaf: m, parent: r.name, role: 'keyword.operator.optional' });
@@ -378,7 +400,7 @@ function literalRules(grammar: Grammar, typeFlagged: Set<string>, out: PositionR
   for (const w of angleTypeWindows(grammar)) {
     if (!w.close) continue;
     angles.push({ kind: 'type-arguments', leaf: w.open, parent: w.rule, next: { rule: w.element }, role: 'punctuation.definition.typeparameters.begin' });
-    angles.push({ kind: 'type-arguments', leaf: w.close, parent: w.rule, prev: { rule: w.element }, role: 'punctuation.definition.typeparameters.end' });
+    angles.push({ kind: 'type-arguments', leaf: w.close, parent: w.rule, after: { literal: w.open }, role: 'punctuation.definition.typeparameters.end' });
   }
   out.push(...annotations, ...arrays, ...angles, ...conditionals, ...optionals);
 }

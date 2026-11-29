@@ -18,7 +18,7 @@ import {
   tokenPatternStringDelimiters,
   tokenPatternToRegex,
 } from '../grammar/token-pattern.ts';
-import { tokenRole, quoteScope } from './highlight-roles.ts';
+import { tokenRole, quoteScope, propertyOverrideName } from './highlight-roles.ts';
 import { type ContextualPattern, getScope, detectTypeParamConstraintKeywords, type AngleBracketAmbiguity, type RegexLiteralInfo, highlightFacts } from './highlight-facts.ts';
 
 interface TmPattern {
@@ -5525,10 +5525,8 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
       // (e.g., `.length` → support.variable.property) before the generic fallback.
       const knownProps = new Map<string, string[]>();
       for (const [key, scopes] of scopeOverrides) {
-        if (key.startsWith('.') && key.length > 1) {
-          const propName = key.slice(1);
-          knownProps.set(propName, scopes);
-        }
+        const propName = propertyOverrideName(key);
+        if (propName !== null) knownProps.set(propName, scopes);
       }
       if (knownProps.size > 0) {
         const propGroups = new Map<string, string[]>();

@@ -4,7 +4,7 @@ import { buildLr, END, type LeafGraph, type LrAnalysis } from './lr-automaton.ts
 import { info as tokenPatternInfo, continuesAt, type CSet } from '../grammar/lex-match-plan.ts';
 import { analyzeGrammar, findEntryRule, hasMarker } from '../grammar/grammar-analysis.ts';
 import { identifierClassesOf, uniClassRanges, uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
-import { positionRules, scopeToCapture, tokenCapture, declarationNames, literalRole, identifierNameHints, type PositionRule } from './highlight-roles.ts';
+import { positionRules, propertyOverrideName, scopeToCapture, tokenCapture, declarationNames, literalRole, identifierNameHints, type PositionRule, type SiblingSelector } from './highlight-roles.ts';
 import { tokenPatternFirstCharSet, type TokenPatternFirstSet, tokenPatternIsNever, tokenPatternLiteralPrefix, tokenPatternLiteralPrefixes, tokenPatternSource, tokenPatternStringDelimiters, tokenPatternTrailingCharClass } from '../grammar/token-pattern.ts';
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -3639,7 +3639,7 @@ function buildHighlightsScm(grammar: Grammar, ctx: GrammarJsContext): string {
   // Every literal's capture is its role (highlight-roles.ts literalRole): the scoped ones first,
   // then those with no scope override: words, the precedence table's operators, punctuation.
   const litCapture = (lit: string) => { const cap = scopeToCapture(literalRole(grammar, lit)); if (cap) add(cap, lit); };
-  for (const [lit] of scopeOverrides) if (!lit.startsWith('.') && allLiterals.has(lit)) litCapture(lit);
+  for (const [lit] of scopeOverrides) if (propertyOverrideName(lit) === null && allLiterals.has(lit)) litCapture(lit);
   const unscoped = (lit: string) => !scopeOverrides.has(lit);
   for (const lit of allLiterals) if (unscoped(lit) && isKeywordLiteral(lit)) litCapture(lit);
   for (const lvl of grammar.precs) for (const op of lvl.operators) if (unscoped(op.value) && !isKeywordLiteral(op.value)) litCapture(op.value);
@@ -3699,32 +3699,55 @@ function buildHighlightsScm(grammar: Grammar, ctx: GrammarJsContext): string {
 
   // ── Position rules (src/editor/highlight-roles.ts `positionRules`): each a query on the
   //    tree, in the table's priority order (later wins, as in tree-sitter) ──
+  const rules = positionRules(grammar);
+  const snake = (n: string) => ctx.ruleSnake.get(n);
+  // One rule as a query; null when a rule it names is no node of the tree-sitter tree (see
+  // PositionRule). `prev` / `next` / `last` are the `.` anchor, which tree-sitter reads over NAMED
+  // siblings (an anonymous one between does not break it).
+  const query = (r: PositionRule): string | null => {
+    const p = snake(r.parent);
+    if (!p) return null;
+    const cap = scopeToCapture(r.role)!;
+    const sib = (x: SiblingSelector): string | null => {
+      if ('literal' in x) return jsString(x.literal);
+      const s = snake(x.rule);
+      return s ? `(${s})` : null;
+    };
+    const parts: (string | null)[] = [];
+    if (r.after) parts.push(sib(r.after));
+    if (r.prev) parts.push(sib(r.prev), '.');
+    parts.push(`${r.leaf !== undefined ? jsString(r.leaf) : `(${identSnake})`} ${cap}`);
+    if (r.last) parts.push('.');
+    if (r.next) parts.push('.', sib(r.next));
+    if (r.before) parts.push(sib(r.before));
+    if (parts.includes(null)) return null;
+    const q = `(${p} ${parts.join(' ')})`;
+    if (!r.grandparent) return r.parentNext ? null : q;
+    const g = snake(r.grandparent);
+    return g ? `(${g} ${q}${r.parentNext ? ` . ${jsString(r.parentNext.literal)}` : ''})` : null;
+  };
+  const section = (comment: string, lines: (string | null)[]) => {
+    const kept = [...new Set(lines.filter((l): l is string => l !== null))];
+    if (kept.length === 0) return;
+    out.push(comment, ...kept, '');
+  };
+  const of = (...kinds: PositionRule['kind'][]) => rules.filter(r => kinds.includes(r.kind));
+  // A name hint applies under the `reference` rules and loses to every other rule (PositionRule).
+  if (identSnake) section(';; Callees (a reference: a name hint below refines it).', rules.filter(r => r.reference).map(query));
+  if (identSnake && identNameHints.length > 0) {
+    out.push(';; Builtin / global / constant identifier names (a position rule below wins).');
+    const byCap = new Map<string, string[]>();
+    for (const { lit, cap } of identNameHints) {
+      if (!byCap.has(cap)) byCap.set(cap, []);
+      byCap.get(cap)!.push(lit);
+    }
+    for (const [cap, lits] of byCap) {
+      out.push(`((${identSnake}) ${cap}`);
+      out.push(`  (#any-of? ${cap} ${lits.map(jsString).join(' ')}))`);
+    }
+    out.push('');
+  }
   if (identSnake) {
-    const rules = positionRules(grammar);
-    const snake = (n: string) => ctx.ruleSnake.get(n);
-    // One rule as a query; null when a rule it names is no node of the tree-sitter tree.
-    const query = (r: PositionRule): string | null => {
-      const p = snake(r.parent);
-      if (!p) return null;
-      const cap = scopeToCapture(r.role)!;
-      let after = '';
-      if (r.after) {
-        if ('literal' in r.after) after = `${jsString(r.after.literal)} `;
-        else { const s = snake(r.after.rule); if (!s) return null; after = `(${s}) `; }
-      }
-      let before = '';
-      if (r.before) { const s = snake(r.before.rule); if (!s) return null; before = ` (${s})`; }
-      const q = `(${p} ${after}(${identSnake}) ${cap}${before})`;
-      if (!r.grandparent) return q;
-      const g = snake(r.grandparent);
-      return g ? `(${g} ${q})` : null;
-    };
-    const section = (comment: string, lines: (string | null)[]) => {
-      const kept = [...new Set(lines.filter((l): l is string => l !== null))];
-      if (kept.length === 0) return;
-      out.push(comment, ...kept, '');
-    };
-    const of = (...kinds: PositionRule['kind'][]) => rules.filter(r => kinds.includes(r.kind));
     const decls = of('declaration-name');
     // A declaration name is ALSO queried by the `name` field grammar.js wraps it in, before (so
     // below in priority) the keyword-anchored form: the field form reaches a name whatever keyword
@@ -3741,6 +3764,7 @@ function buildHighlightsScm(grammar: Grammar, ctx: GrammarJsContext): string {
       of('type-parameter', 'member-key', 'type-member-key', 'property-access', 'binding-key')
         .map(r => r.kind === 'type-member-key' && !refsDirectly(grammar.rules.find(x => x.name === r.parent)!.body, identTok!.name) ? null : query(r)));
     section(';; Enum-like value members (override member-key, which would say @property).', of('value-member').map(query));
+    section(';; Method callees (after a property access: override it).', of('callee').filter(r => !r.reference).map(query));
   }
 
   // ── Token-node captures (strings/numbers/comments/regex/decorator) ──
@@ -3755,9 +3779,10 @@ function buildHighlightsScm(grammar: Grammar, ctx: GrammarJsContext): string {
   // ── Known property names from `.name` overrides → @property.builtin etc. ──
   const knownProps = new Map<string, string>();
   for (const [lit, scopes] of scopeOverrides) {
-    if (lit.startsWith('.') && lit.length > 1) {
+    const prop = propertyOverrideName(lit);
+    if (prop !== null) {
       const cap = scopeToCapture(scopes[0]);
-      if (cap) knownProps.set(lit.slice(1), cap);
+      if (cap) knownProps.set(prop, cap);
     }
   }
   if (identSnake && knownProps.size > 0) {
@@ -3771,23 +3796,6 @@ function buildHighlightsScm(grammar: Grammar, ctx: GrammarJsContext): string {
       const list = props.map(jsString).join(' ');
       out.push(`((${identSnake}) ${cap}`);
       out.push(`  (#any-of? ${cap} ${list}))`);
-    }
-    out.push('');
-  }
-
-  // ── Builtin / global / constant identifier names (by text, via #any-of?) ──
-  // These are in `scopes` but are NOT grammar tokens, so they match the identifier
-  // text — the standard tree-sitter idiom — never an (invalid) anonymous token.
-  if (identSnake && identNameHints.length > 0) {
-    out.push(';; Builtin / global / constant identifier names.');
-    const byCap = new Map<string, string[]>();
-    for (const { lit, cap } of identNameHints) {
-      if (!byCap.has(cap)) byCap.set(cap, []);
-      byCap.get(cap)!.push(lit);
-    }
-    for (const [cap, lits] of byCap) {
-      out.push(`((${identSnake}) ${cap}`);
-      out.push(`  (#any-of? ${cap} ${lits.map(jsString).join(' ')}))`);
     }
     out.push('');
   }
@@ -3819,6 +3827,11 @@ function buildHighlightsScm(grammar: Grammar, ctx: GrammarJsContext): string {
     }
   }
   out.push('');
+
+  // ── Literal position rules: after the literal lists, which they override in their place ──
+  // A rule whose capture is the literal's own changes nothing here and is left out.
+  section(';; Literals by position (type arguments, conditional, optional).',
+    rules.filter(r => r.leaf !== undefined && scopeToCapture(r.role) !== scopeToCapture(literalRole(grammar, r.leaf))).map(query));
 
   // ── Contextual token scopes (grammar.contextualScopes, highlight-only) ──
   // Token T carries scope S within rule R (T's immediate enclosing rule) — expressed
