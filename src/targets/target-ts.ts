@@ -1288,7 +1288,11 @@ function _dfix(p: number, ok: boolean): boolean {
 }
 ${ir.rules.filter((r): r is PrattRule => r.kind === 'pratt' && demandLids(r, ids, D).length > 0).map((r) => `function ${r.name}_demand(op: number, form: number, p0: number, stop: number): boolean {
   if (${demandLids(r, ids, D).map((l) => `op !== ${l}`).join(' && ')}) return true;
-  return (_twinForm(${twinOf('form')}, p0, stop) & ${D.pass}) !== 0;
+  // The re-parse reads operators of its own: the operator read here (_opN, _opEnd) is kept for its leaf.
+  const n = _opN, e = _opEnd;
+  const ok = (_twinForm(${twinOf('form')}, p0, stop) & ${D.pass}) !== 0;
+  _opN = n; _opEnd = e;
+  return ok;
 }`).join('\n')}`;
 }
 function engineRuntime(ir: ParserIR, ids: LexIdPlan): string {
