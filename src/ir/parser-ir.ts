@@ -3469,7 +3469,22 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
     if (data[rec] === REC_RD && data[rec + 2] === 1 && data[lst] === 1 && data[star] === REC_S_STAR) el = deref(star + 2);
   }
   const sync = ir.entrySync === null ? -1 : firstSig({ lits: ir.entrySync.lits.filter((l) => lidOf(ids, l) > 0), toks: ir.entrySync.toks });
+  // What a token-set test (`ahead` / `aheadCtx`) would read at a supplied literal: per lid, the
+  // tokens [lid kid]* its text can lex as (a '>'-composed literal as its single-character first
+  // token, which is what the native test reads), and the context words as [bit lid]* with the
+  // number of context bits (recovery-family.ts riSetPass).
+  const kindsOf = literalKinds(ir);
+  const firstToks = ids.lids.map((text, l) => {
+    if (l === 0) return -1;
+    const head = ids.gtComps.includes(text) ? text[0]! : text;
+    const ks = [...kindsOf(head)].map((k) => kidOf(ids, k));
+    const pairs = (ks.length ? ks : [0]).flatMap((k) => [lid(head), k]);
+    return emit([pairs.length / 2, ...pairs]);
+  });
+  const litFirst = emit([firstToks.length, ...firstToks.map(ref)]);
+  const words = ctxWordLids(ir, ids);
+  const ctxWords = emit([words.length, ...words.flatMap((w) => [Math.log2(w.bit), w.lid])]);
   const [errId, missId] = reservedRuleIds(ar);
-  data[2 + n] = emit([errId, missId, rid(ir.entry), ref(el), ref(sync)]);
+  data[2 + n] = emit([errId, missId, rid(ir.entry), ref(el), ref(sync), ref(litFirst), ref(ctxWords), ir.ctxWords.length]);
   return { data, ruleAt };
 }
