@@ -3875,7 +3875,7 @@ if (_editFast || process.argv.includes('edit-session')) {
     node: (rule, children) => ({ name: rule, s: children.length > 0 ? children[0]!.s : pos, e: pos, kids: children }),
   });
   if (_root === null) { process.stderr.write('parse error\\n'); process.exit(1); }
-  for (const k of _root.kids) if (k.name !== '$punct') process.stdout.write(k.name + '\\t' + k.s + '\\t' + k.e + '\\n');
+  for (const k of _root.kids) process.stdout.write(k.name + '\\t' + k.s + '\\t' + k.e + '\\n');
   process.stdout.write('total\\t0\\t' + pos + '\\n');
 } else {
   const _root = parse(_raw);

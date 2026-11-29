@@ -3,7 +3,7 @@
 // of test262 through every runner, against the interpreter.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createParser } from '../src/interpreter/interpreter.ts';
-import { canon, ECMASCRIPT, errText, finish, gate, prepareAll, selectedCases, skelObj, skeleton, type Case, type Runner } from './portable-harness.ts';
+import { canon, cstInOracleForm, ECMASCRIPT, errText, finish, gate, prepareAll, selectedCases, type Case, type Runner } from './portable-harness.ts';
 // Every rule level interpreted (test/portable-recovery.ts INTERP_ALL).
 const INTERP_ALL = 1 << 30;
 
@@ -11,8 +11,7 @@ const INTERP_ALL = 1 << 30;
 // The parity corpus holds what the grammar derives and what someone wrote down; the interpreter is
 // also checked on two external corpora (conformance/js-corpus and conformance/test262), and the
 // portable parsers must give every file of them the interpreter's verdict and, when both accept,
-// its rule skeleton (the tree of rule nodes; the leaves are the lexer's, whose token streams the
-// parity corpus compares). Each file is one input, its text whole:
+// its CST byte for byte. Each file is one input, its text whole:
 //   - the tsc conformance corpus (/tmp/ts-repo/tests/cases/conformance, every .ts file), for the
 //     TypeScript grammar and, read as JavaScript like conformance/js-corpus does, the JavaScript one;
 //   - test262 (/tmp/test262 at test/test262.sha, every test under test/language and
@@ -72,8 +71,8 @@ function wideClass(c: Case, runners: Runner[], oracle: { parse: (src: string) =>
       const chunk = files.slice(i, i + WIDE_CHUNK);
       const srcs = chunk.map((f) => readFileSync(f, 'utf8'));
       const o0 = Date.now();
-      const want = srcs.map((src): { ok: boolean; skel?: string; stack?: boolean } => {
-        try { return { ok: true, skel: canon(skelObj(JSON.parse(canon(oracle.parse(src))))) }; } catch (e) { return { ok: false, stack: errText(e).includes('Maximum call stack') }; }
+      const want = srcs.map((src): { ok: boolean; cst?: string; stack?: boolean } => {
+        try { return { ok: true, cst: canon(oracle.parse(src)) }; } catch (e) { return { ok: false, stack: errText(e).includes('Maximum call stack') }; }
       });
       oracleMs += Date.now() - o0;
       accepted += want.filter((w) => w.ok).length;
@@ -87,7 +86,7 @@ function wideClass(c: Case, runners: Runner[], oracle: { parse: (src: string) =>
         chunk.forEach((_f, j) => {
           const w = want[j]!, g = got[j]!;
           if (w.stack) return;   // the interpreter's own stack, not a verdict
-          if (w.ok !== g.ok || (w.ok && g.ok && w.skel !== canon(skeleton(g.cst)))) { disagree[j]!.push(r.label); off.set(r.label, off.get(r.label)! + 1); }
+          if (w.ok !== g.ok || (w.ok && g.ok && w.cst !== cstInOracleForm(g.cst!, srcs[j]!, r.utf8Edits))) { disagree[j]!.push(r.label); off.set(r.label, off.get(r.label)! + 1); }
         });
       }
       if (tsr) {
@@ -106,7 +105,7 @@ function wideClass(c: Case, runners: Runner[], oracle: { parse: (src: string) =>
       });
     }
     console.log(`  ${c.grammar}: wide corpus ${name}: ${files.length} files (${accepted} accepted by the interpreter, ${(oracleMs / 1000).toFixed(1)}s)`);
-    for (const r of runners) console.log(`  ${c.grammar}/${r.label}: wide corpus ${name}: ${files.length - off.get(r.label)!}/${files.length} ≡ interpreter (verdict + rule skeleton), ${(ms.get(r.label)! / 1000).toFixed(1)}s`);
+    for (const r of runners) console.log(`  ${c.grammar}/${r.label}: wide corpus ${name}: ${files.length - off.get(r.label)!}/${files.length} ≡ interpreter (verdict + CST), ${(ms.get(r.label)! / 1000).toFixed(1)}s`);
     if (tsr) {
       console.log(`  ${c.grammar}/typescript: wide corpus ${name}: the recovery interpreter (forced) ≡ the native parse (verdict + tree) on ${files.length - interpOff}/${files.length}, ${(interpMs / 1000).toFixed(1)}s`);
       gate.failures += interpOff;
@@ -152,4 +151,4 @@ function wideRecordCheck(): void {
 
 for (const p of await prepareAll(selectedCases().filter((c) => ECMASCRIPT.has(c.grammar)))) wideClass(p.c, p.runners, createParser(p.grammar));
 wideRecordCheck();
-finish('the wide corpora (every file of the tsc conformance corpus and test262: verdict, rule skeleton)');
+finish('the wide corpora (every file of the tsc conformance corpus and test262: verdict, CST)');
