@@ -310,6 +310,8 @@ export function rsShapeRuntime(st: RsShape, fns: string, escKids: number[]): str
   const tplMiss = intern(st, 'unsupported node (an interpolated template)');
   const synDefault = plan.syn.map((a) => (a.dflt === undefined || a.dflt === null ? 'W_NULL' : typeof a.dflt === 'string' ? `(T_STRI | ${intern(st, a.dflt)})` : typeof a.dflt === 'number' ? `w_num(${f64Lit(a.dflt)})` : a.dflt ? 'W_TRUE' : 'W_FALSE'));
   const synArms = plan.arms.filter((x) => plan.syn.some((a) => a.fns[x.id] !== null));
+  // A slot an arm made keeps a record (Ast.nx) only for what the plans read of it: arm names, synthesized attributes.
+  const armRead = plan.readsArmName, synRead = plan.syn.some((a) => a.slotRead), rec = armRead || synRead;
   const root = T.rules.get(st.entry);
   if (!root) throw new Error(`rust shape: the entry rule ${st.entry} is not mapped`);
   const rootTy = rsField_(root);
@@ -407,16 +409,19 @@ fn json_str(value: &str, out: &mut String) {
 }
 ${decls}
 
-/// One child-stack slot: its value word, span, grammar tag (-1: none) and the index x of its record
-/// in Ast.nx (0: a leaf, whose head is its own span). Its head starts at off.
+/// One child-stack slot: its value word, span (its head span starts at off too), head span end,
+/// grammar tag (-1: none)${rec ? ' and the index x of its record in Ast.nx (0: none)' : ''}.
 #[derive(Clone, Copy)]
-pub struct Slot { w: W, off: u32, end: u32, tag: i32, x: u32 }
-impl Default for Slot { fn default() -> Self { Slot { w: W_ABSENT, off: 0, end: 0, tag: -1, x: 0 } } }
-/// The record of a slot an arm (or a marker) made: its head span's end, engine arm (-1: a marker)
-/// and synthesized attributes. Record 0 is a leaf's.
+pub struct Slot { w: W, off: u32, end: u32, he: u32, tag: i32${rec ? ', x: u32' : ''} }
+impl Default for Slot { fn default() -> Self { Slot { w: W_ABSENT, off: 0, end: 0, he: 0, tag: -1${rec ? ', x: 0' : ''} } } }
+${rec ? `/// What a slot an arm made carries beyond its span: ${armRead ? 'its engine arm (-1: none) and ' : ''}its synthesized
+/// attributes. Record 0 is every other slot's; an arm gets its own only where SH_REC says.
 #[derive(Clone, Copy)]
-struct NodeRec { he: u32, arm: i32${nsyn ? `, sy: [W; ${nsyn}]` : ''} }
-const NX0: NodeRec = NodeRec { he: 0, arm: -1${nsyn ? ', sy: SH_SYN0' : ''} };
+struct NodeRec { ${[armRead ? 'arm: i32' : '', synRead ? `sy: [W; ${nsyn}]` : ''].filter(Boolean).join(', ')} }
+const NX0: NodeRec = NodeRec { ${[armRead ? 'arm: -1' : '', synRead ? 'sy: SH_SYN0' : ''].filter(Boolean).join(', ')} };
+/// Per engine arm: whether its slots get a record (${armRead ? 'every arm: the plans read arm names' : 'it computes a synthesized attribute'}).
+const SH_REC: [bool; ${plan.arms.length}] = [${plan.arms.map((a) => String(armRead || (synRead && synArms.includes(a)))).join(', ')}];
+` : ''}
 // The plans' slot searches over the arm's slots s (RS_SLOT prints the other reads in place).
 fn slot_find(s: &[Slot], lo: usize, hi: usize, t0: isize, t1: isize) -> isize { for i in lo..hi { let t = s[i].tag as isize; if t >= t0 && t <= t1 { return i as isize; } } -1 }
 fn slot_find_last(s: &[Slot], lo: usize, hi: usize, t0: isize, t1: isize) -> isize { for i in (lo..hi).rev() { let t = s[i].tag as isize; if t >= t0 && t <= t1 { return i as isize; } } -1 }
@@ -454,9 +459,9 @@ pub struct Ast<'s> {
     slab: Vec<W>,
     /// The list stack: the items of the lists being built (each a start index; vList empties its own).
     ls: Vec<W>,
-    /// The slots' records (Slot.x), NX0 first: one per node or marker made in this parse.
+${rec ? `    /// The slots' records (Slot.x), NX0 first.
     nx: Vec<NodeRec>,
-    owned: Vec<String>,
+` : ''}    owned: Vec<String>,
     ys: [W; ${nsyn}],
     /// The records of the arm being finished (Builder::rec; the plans' slot_rec).
     q: [usize; ${Math.max(0, ...plan.recs.flat()) + 1}],
@@ -482,11 +487,9 @@ impl<'s> Ast<'s> {
             _ => "\\u{0}",
         }
     }
-    /// The end of slot h's head span.
-    #[inline(always)] fn head_end(&self, h: Slot) -> u32 { if h.x == 0 { h.end } else { self.nx[h.x as usize].he } }
-    /// A record for a new slot: its index.
-    #[inline(always)] fn new_rec(&mut self, he: u32, arm: i32) -> u32 { self.nx.push(NodeRec { he, arm${nsyn ? ', sy: self.ys' : ''} }); (self.nx.len() - 1) as u32 }
-    fn w_own(&mut self, s: String) -> W { self.owned.push(s); T_STRI | (SH_NCONST + self.owned.len() - 1) as u64 }
+${rec ? `    /// The record of a slot arm \`arm\` made: its index, 0 where the arm keeps none.
+    #[inline(always)] fn rec_of(&mut self, arm: usize) -> u32 { if !SH_REC[arm] { return 0; } self.nx.push(NodeRec { ${[armRead ? 'arm: arm as i32' : '', synRead ? 'sy: self.ys' : ''].filter(Boolean).join(', ')} }); (self.nx.len() - 1) as u32 }
+` : ''}    fn w_own(&mut self, s: String) -> W { self.owned.push(s); T_STRI | (SH_NCONST + self.owned.len() - 1) as u64 }
     /// The word of a string of the source (a span when it fits, else a copy).
     fn w_text<S: AsRef<str>>(&mut self, s: S) -> W {
         let s = s.as_ref();
@@ -572,32 +575,30 @@ impl<'s> Builder for Ast<'s> {
     fn lexed(&mut self, src: &str, toks: &[Tok]) { let mut esc = std::mem::take(&mut self.esc); Self::esc_scan(src, toks, &mut esc); self.esc = esc; }
     #[inline(always)]
     fn leaf(&mut self, scratch: &mut Vec<Slot>, _tt_id: u16, _tok_idx: u32, off: u32, end: u32) -> bool {
-        scratch.push(Slot { w: W_ABSENT, off, end, tag: -1, x: 0 });
+        scratch.push(Slot { w: W_ABSENT, off, end, he: end, tag: -1${rec ? ', x: 0' : ''} });
         true
     }
     fn node(&mut self, scratch: &mut Vec<Slot>, sb: usize, rule_id: u16, off: u32, end: u32, _tok_start: u32, _tok_end: u32) {
-        let he = if scratch.len() > sb { self.head_end(scratch[sb]) } else { off };
+        let he = if scratch.len() > sb { scratch[sb].he } else { off };
         let id = rule_id as usize;
-        if SH_DEBUG { eprintln!("node arm {} {:?} slots {:?}", id, SH_ARM_NAME.get(id).map(|&i| SH_CONST[i as usize]), scratch[sb..].iter().map(|x| (x.tag, self.nx[x.x as usize].arm, x.off, x.end)).collect::<Vec<_>>()); }
+        if SH_DEBUG { eprintln!("node arm {} {:?} slots {:?}", id, SH_ARM_NAME.get(id).map(|&i| SH_CONST[i as usize]), scratch[sb..].iter().map(|x| (x.tag, x.off, x.end)).collect::<Vec<_>>()); }
         let w = self.construct(id, &scratch[..], sb, off, end);
         scratch.truncate(sb);
-        let x = self.new_rec(he, id as i32);
-        scratch.push(Slot { w, off, end, tag: -1, x });
+        scratch.push(Slot { w, off, end, he, tag: -1${rec ? ', x: self.rec_of(id)' : ''} });
     }
     /// The finish of the arm A an accept site names: its construct plan reads the child stack in
     /// place, and its slot is returned (not pushed: the caller pushes what it keeps).
     #[inline(always)]
     fn finish_arm<const A: u16>(&mut self, scratch: &mut Vec<Slot>, sb: usize, fallback_off: u32, _tok_start: u32, _tok_end: u32, _toks: &[Tok]) -> (Slot, u32, bool) {
         let n = scratch.len();
-        let (off, end, he) = if n > sb { (scratch[sb].off, scratch[n - 1].end, self.head_end(scratch[sb])) } else { (fallback_off, fallback_off, fallback_off) };
-        if SH_DEBUG { eprintln!("node arm {} {:?} slots {:?}", A, SH_ARM_NAME.get(A as usize).map(|&i| SH_CONST[i as usize]), scratch[sb..].iter().map(|x| (x.tag, self.nx[x.x as usize].arm, x.off, x.end)).collect::<Vec<_>>()); }
+        let (off, end, he) = if n > sb { (scratch[sb].off, scratch[n - 1].end, scratch[sb].he) } else { (fallback_off, fallback_off, fallback_off) };
+        if SH_DEBUG { eprintln!("node arm {} {:?} slots {:?}", A, SH_ARM_NAME.get(A as usize).map(|&i| SH_CONST[i as usize]), scratch[sb..].iter().map(|x| (x.tag, x.off, x.end)).collect::<Vec<_>>()); }
         let w = self.construct_arm::<{ A }>(&scratch[..], sb, off, end);
         scratch.truncate(sb);
-        let x = self.new_rec(he, A as i32);
-        (Slot { w, off, end, tag: -1, x }, off, true)
+        (Slot { w, off, end, he, tag: -1${rec ? ', x: self.rec_of(A as usize)' : ''} }, off, true)
     }
     #[inline(always)] fn span_of(&self, h: Slot, _toks: &[Tok]) -> (u32, u32) { (h.off, h.end) }
-    #[inline(always)] fn head_span(&self, h: Slot, _toks: &[Tok]) -> (u32, u32) { (h.off, self.head_end(h)) }
+    #[inline(always)] fn head_span(&self, h: Slot, _toks: &[Tok]) -> (u32, u32) { (h.off, h.he) }
     #[inline(always)] fn checkpoint(&self) -> (usize, usize) { (self.slab.len(), self.owned.len()) }
     #[inline(always)] fn restore(&mut self, ck: (usize, usize)) { self.slab.truncate(ck.0); self.owned.truncate(ck.1); }
     fn dummy_h() -> Slot { Slot::default() }
@@ -607,9 +608,7 @@ impl<'s> Builder for Ast<'s> {
     #[inline(always)] fn rec(&mut self, k: usize, v: usize) { self.q[k] = v; }
     fn mark(&mut self, scratch: &mut Vec<Slot>, c: usize, mt: i32) {
         let mut m = if scratch.len() > c { scratch[c] } else { Slot::default() };
-        // A marker has no span but keeps the head of the slot after it: a record unless that head is empty.
-        if m.x != 0 || m.end != m.off { self.nx.push(NodeRec { he: self.head_end(m), ..NX0 }); m.x = (self.nx.len() - 1) as u32; }
-        m.w = W_ABSENT; m.tag = mt; m.end = m.off;
+        m.w = W_ABSENT; m.tag = mt; m.end = m.off;${rec ? ' m.x = 0;' : ''}
         scratch.insert(c, m);
     }
 }
@@ -624,7 +623,7 @@ pub fn parse_shape(src: &str) -> Result<Ast<'_>, String> {
 pub fn parse_shape_into<'s>(src: &'s str, a: &mut Ast<'s>) -> Result<(), String> {
     a.src = src;
     a.ys = SH_SYN0;
-    a.slab.clear(); a.ls.clear(); a.nx.clear(); a.nx.push(NX0); a.owned.clear();${T.kinds.map((_, i) => ` a.a${i}.clear();`).join('')}
+    a.slab.clear(); a.ls.clear();${rec ? ' a.nx.clear(); a.nx.push(NX0);' : ''} a.owned.clear();${T.kinds.map((_, i) => ` a.a${i}.clear();`).join('')}
     match parse_with(src, a) {
         Some(h) => {
             if h.w & TAGM == T_MISS { return Err(format!("shape: {}", SH_CONST[h.w as u32 as usize])); }

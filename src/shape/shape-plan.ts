@@ -77,6 +77,8 @@ export type ShapePlan = {
   recs: number[][];
   /** Arms compiled to a missing value, with the reason. */
   unsupported: Map<number, string>;
+  /** Whether a plan reads a child's engine arm name (slotArmName): a printer keeps each slot's arm only then. */
+  readsArmName: boolean;
   /** The synthesized attributes (index k): per engine arm the function computing it at the
    * arm's accept site (`syn<k>_<id>`), null where the arm takes the default. */
   syn: { name: string; dflt: Scalar | undefined; fns: (string | null)[]; slotRead: boolean }[];
@@ -425,7 +427,7 @@ export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
   const ctxOf = (rule: string): string[] => (kinds.get(rule) === 'rd' ? reads.get(rule) ?? [] : spineAttr.has(rule) ? [spineAttr.get(rule)!] : []);
   const restarts: Restart[] = [];
   const tops: (string | null)[] = [], topDefault: boolean[] = [];
-  const cx: AttrCx = { inhK, synK, scalarInh, nodesAttrs, variants, topAttr, ctxOf, synDflt: syn.map((a) => a.dflt), synSlotRead: new Set(), needRule: new Map(), identCook: new Set() };
+  const cx: AttrCx = { inhK, synK, scalarInh, nodesAttrs, variants, topAttr, ctxOf, synDflt: syn.map((a) => a.dflt), synSlotRead: new Set(), armNameRead: { value: false }, needRule: new Map(), identCook: new Set() };
   const readStats: ReadStats = { fixed: 0, checked: 0, scan: 0, list: 0 };
   const recs: number[][] = [];
   for (const r of ir.rules) {
@@ -558,7 +560,7 @@ export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
   fns.push(...EXTERNS, ...SPAN_FNS, ...ATTR_FNS, ...[...cooks].map(cookFn));
   return {
     arms, fns, cooks: [...cooks], identCookTokens: [...cx.identCook], unsupported, syn, inh: scalarInh, variantBit, variantDefault, tops, topDefault, restarts, tagStats, reads: readStats, needs, nodeKeys: nodeKeysOf(spec),
-    recs: arms.map((a) => recs[a.id] ?? []),
+    recs: arms.map((a) => recs[a.id] ?? []), readsArmName: cx.armNameRead.value,
     armId: (rule, key) => { const id = ids.get(`${rule}|${key}`); if (id === undefined) throw new Error(`planShape: no engine arm ${rule} ${key}`); return id; },
     ir: { ...ir, rules: newRules, reuse: null },
   };
@@ -609,6 +611,8 @@ type AttrCx = {
   synDflt: (Scalar | undefined)[];
   /** The synthesized attributes some arm reads off a child's slot (kept per slot: the rest are not). */
   synSlotRead: Set<number>;
+  /** Set when a plan reads a child's engine arm name (slotArmName). */
+  armNameRead: { value: boolean };
   /** The tokens of the leaves cooked by cookIdentSpan (ShapePlan.identCookTokens). */
   identCook: Set<string>;
   /** Each child read's vNeed and the child's rule (see ArmCompiler.need). */
@@ -1249,6 +1253,7 @@ class ArmCompiler {
       case 'armOf': {
         const o = this.one(s, t.name, out);
         if (o.slot.kind === 'branch') return this.branchCase(o.slot, o.scope, out, (_bn, name) => ({ k: 'vConst', v: name }), () => ({ k: 'vAbsent' }));
+        this.cx.armNameRead.value = true;
         return this.ifThere(o, () => call('slotArmName', v(o.idx)), () => ({ k: 'vAbsent' }), out);
       }
       case 'node': {
