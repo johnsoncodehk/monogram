@@ -3807,10 +3807,12 @@ export function tokenizeTotal(src: string): Token[] {
  * with the farthest token it examined as its related location). A repair is placed where the fix
  * goes, which can lie before the place the strict parse noticed the error. The text is lexed
  * totally (tokenizeTotal): an unterminated token is delivered as its kind with one diagnostic
- * ("unterminated <Kind>", its span the token), a character no token begins with is a token the
+ * ("unterminated <Kind>", its span the token; a template hole open at the end of input is closed
+ * by a zero-width tail there), an identifier with an invalid escape as the identifier with one
+ * ("invalid escape in <Kind>"), a character no token begins with is a token the
  * repairs skip; the diagnostics are in offset order, and \`strict\` is then parse()'s error (the
- * lexer's, or the strict parse's). A lexer error a total lex does not yet continue past (a
- * template's) gives no root and that error.
+ * lexer's, or the strict parse's). A lexer error a total lex does not yet continue past (an
+ * invalid escape in a template) gives no root and that error.
  */
 export function parseTotal<H>(src: string, builder: Builder<H>): { root: H | null; errors: Diagnostic[]; strict?: Diagnostic } {
   _src = src;

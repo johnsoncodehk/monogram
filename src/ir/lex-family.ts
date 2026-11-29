@@ -21,7 +21,7 @@
 //
 // Offsets are in the target's native string units; the family only does arithmetic on them.
 
-import { type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes } from './parser-ir.ts';
+import { type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
 import { tokenPatternLiteralRuns } from '../grammar/token-pattern.ts';
 import type { TokenCharClassItem, TokenPattern } from '../grammar/types.ts';
 import { relexMode } from './relex-family.ts';
@@ -1251,10 +1251,14 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
   ]));
   // A template piece that ends the input without its closer (the whole template, or the tail after
   // a hole; a zero-width tail closes a hole still open at the end of input): its span has no end.
+  // The diagnostic names the template ("unterminated Template"), whichever piece it is.
   const tpl = ir.tpl;
-  if (tpl) for (const [name, lead] of [[tpl.token, tpl.open], ['$templateTail', tpl.interpClose]] as const) {
-    const span: Expr = call4(TPL_SPAN, 's', add('ld_a', litLen(lead)), ...(tplSpanStrict(tpl) ? [F] : []));
-    checks.push(if_(eq('ld_kid', I(kidOf(ids, name))), [if_(lt(span, I(0)), push('ld_a', 'ld_b', 'ld_kid', dk.unterm))]));
+  if (tpl) {
+    const [whole, tail] = tplEndKids(ir, ids);
+    for (const [kid, lead] of [[whole!, tpl.open], [tail!, tpl.interpClose]] as const) {
+      const span: Expr = call4(TPL_SPAN, 's', add('ld_a', litLen(lead)), ...(tplSpanStrict(tpl) ? [F] : []));
+      checks.push(if_(eq('ld_kid', I(kid)), [if_(lt(span, I(0)), push('ld_a', 'ld_b', I(whole!), dk.unterm))]));
+    }
   }
   // An identifier whose escapes spell no IdentifierName (its scanner's lexer error).
   scannedTokens(ir).filter((t) => ir.identLike.includes(t.name)).forEach((t, j) => checks.push(if_(eq('ld_kid', I(kidOf(ids, t.name))), [

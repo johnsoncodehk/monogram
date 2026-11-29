@@ -22,7 +22,7 @@ import { FACTS as RS_FACTS } from '../src/targets/target-rust.ts';
 //     begins with a token the repairs skip; such a text gives a tree, and its strict error is
 //     parse()'s: the oracle lexer's message where the oracle's lexer refuses it (a message, whose
 //     text holds a byte offset, is compared on ASCII inputs only in Go and Rust). A lexer error a
-//     total lex does not continue past (a template's) gives no tree and that one diagnostic;
+//     total lex does not continue past (a template's invalid escape) gives no tree and that one diagnostic;
 //   - a parser reject gives a tree (P1) that keeps the contract (test/recovery-contract.ts: P4
 //     lossless, P5 one diagnostic per repair node, P10 repair validity where it is checkable: GATED
 //     for repairs that are only `$missing`, COUNTED for repairs with an `$error`: blanking a skipped
@@ -224,7 +224,7 @@ function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracleOut: 
       const repairs = g.errors.filter((e) => !LEX_DIAG.test(e[2]));
       const lexed = werr.startsWith('Parse error') && repairs.length === g.errors.length;
       if (!werr.startsWith('Parse error') && !g.root) {
-        // A lexer error a total lex does not continue past (a template's, where it stops): no tree, and
+        // A lexer error a total lex does not continue past (a template's invalid escape): no tree, and
         // parse()'s error, the oracle lexer's message.
         if (g.errors.length !== 1) { bad.push(`a lexer error gave no tree and ${g.errors.length} diagnostics — ${at(i)}`); return; }
         if (!r.utf8Edits || ascii[i]) {

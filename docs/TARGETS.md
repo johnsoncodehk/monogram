@@ -142,9 +142,13 @@ listed in [ROADMAP.md](ROADMAP.md#1-one-portable-engine-one-shared-runtime-descr
   token is delivered as its kind up to where its declaration ends it (a single-line string before
   the line terminator; a block comment, or a multi-line string, at the end of input) with one
   diagnostic `unterminated <Kind>` over it, and lexing goes on after it; a character no token
-  begins with is a token no rule accepts, which the repairs skip. An unclosed regex stays the strict
-  lex's division (`/x//a` is valid and needs it). A lexer error a total lex does not continue past
-  yet (a template's, an identifier escape's) gives no tree and parse()'s error. The error of the
+  begins with is a token no rule accepts, which the repairs skip. A template piece the input ends
+  inside (the whole template, or the tail after a hole) runs to the end of input, and a hole still
+  open at the end of input is closed by a zero-width tail there, after the hole's expression: one
+  diagnostic `unterminated Template` each. An identifier whose escape spells no IdentifierName is
+  delivered as the identifier with one diagnostic `invalid escape in <Kind>`. An unclosed regex
+  stays the strict lex's division (`/x//a` is valid and needs it). A lexer error a total lex does
+  not continue past yet (an invalid escape in a template) gives no tree and parse()'s error. The error of the
   strict parse comes with them (TS `strict`; for a text a total lex found an error in, parse()'s
   error: the strict lexer's, or the strict parse's). It is
   the interpreter's primary error: the token where the entry rule stopped
