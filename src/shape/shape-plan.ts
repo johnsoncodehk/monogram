@@ -52,7 +52,7 @@ import type { Expr, Fn, Stmt } from '../ir/algo-ir.ts';
 import type { ParserIR, PrattRule, RdRule, RuleIR, ShapeInhVal, Step } from '../ir/parser-ir.ts';
 import type { RuleExpr } from '../grammar/types.ts';
 import { cardOf, type ArmInfo, type ScopeInfo, type Shape, type Slot } from './shape2-eval.ts';
-import { kindsOf } from './shape-types.ts';
+import { kindsOf, recordKey } from './shape-types.ts';
 import { nodeKeysOf, type CookFn, type InhEq, type Scalar, type Term, type ThreadEq } from './shape2-schema.ts';
 
 /** One engine arm: the rule, the engine's key for it, the grammar arm (null: none maps it). */
@@ -102,6 +102,11 @@ export type ShapePlan = {
   reads: ReadStats;
   /** Child reads checked for a missing value (kept) and those whose rule builds none (dropped). */
   needs: { kept: number; dropped: number };
+  /** Per node kind (a record: its recordKey), the fields some construct site may give a MISSING
+   * value (a node built with one is missing itself); every other field's value is never missing:
+   * a child read through vNeed, a need dropped because its rule builds no missing value, a
+   * constant, a text, a list, or a node built of such values. */
+  mayMiss: Map<string, Set<string>>;
   /** The keys a node holds its kind and span under, before its fields (ShapeSpec.node): one flat
    * object per node. */
   nodeKeys: { kind: string; start: string; end: string };
@@ -554,10 +559,12 @@ export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
     newRules.push(shapeSteps(r, tagsByKey, marked, sitesByKey, cx, tagStats));
   }
   for (const k of cx.synSlotRead) syn[k]!.slotRead = true;
-  const needs = dropNeeds(fns, arms, unsupported, cx.needRule);
+  const dn = dropNeeds(fns, arms, unsupported, cx.needRule);
+  const needs = { kept: dn.kept, dropped: dn.dropped.size };
+  const mayMiss = fieldsMayMiss(fns, dn.dropped);
   fns.push(...EXTERNS, ...SPAN_FNS, ...ATTR_FNS, ...[...cooks].map(cookFn));
   return {
-    arms, fns, cooks: [...cooks], identCookTokens: [...cx.identCook], unsupported, syn, inh: scalarInh, variantBit, variantDefault, tops, topDefault, restarts, tagStats, reads: readStats, needs, nodeKeys: nodeKeysOf(spec),
+    arms, fns, cooks: [...cooks], identCookTokens: [...cx.identCook], unsupported, syn, inh: scalarInh, variantBit, variantDefault, tops, topDefault, restarts, tagStats, reads: readStats, needs, mayMiss, nodeKeys: nodeKeysOf(spec),
     recs: arms.map((a) => recs[a.id] ?? []),
     armId: (rule, key) => { const id = ids.get(`${rule}|${key}`); if (id === undefined) throw new Error(`planShape: no engine arm ${rule} ${key}`); return id; },
     ir: { ...ir, rules: newRules, reuse: null },
@@ -567,7 +574,7 @@ export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
 /** A rule whose arms can all be built (none unmapped or unsupported, none reading a child that may
  * be missing, no `match` without a case) builds no missing value: a read of its node needs no check
  * (fixpoint over the rules; a TOTAL shape drops every check). Rewrites those vNeed in place. */
-function dropNeeds(fns: Fn[], arms: EngineArm[], unsupported: Map<number, string>, needRule: Map<Expr, string | undefined>): { kept: number; dropped: number } {
+function dropNeeds(fns: Fn[], arms: EngineArm[], unsupported: Map<number, string>, needRule: Map<Expr, string | undefined>): { kept: number; dropped: Set<Expr> } {
   const byName = new Map(fns.map((f) => [f.name, f]));
   const mayMiss = new Set<string>();
   const walk = (x: unknown, f: (e: Expr) => void): void => {
@@ -588,15 +595,71 @@ function dropNeeds(fns: Fn[], arms: EngineArm[], unsupported: Map<number, string
       if (miss) { mayMiss.add(a.rule); changed = true; }
     }
   }
-  let kept = 0, dropped = 0;
+  let kept = 0;
+  const dropped = new Set<Expr>();
   for (const [e, r] of needRule) {
     if (r === undefined || mayMiss.has(r)) { kept++; continue; }
     const inner = (e as { e: Expr }).e;
     for (const k of Object.keys(e)) delete (e as Record<string, unknown>)[k];
     Object.assign(e, inner);
-    dropped++;
+    dropped.add(e);
   }
   return { kept, dropped };
+}
+
+/** The calls whose value is never missing (a text or a cooked text). */
+const NEVER_MISSING_CALLS = /^(textSpan|cookIdentSpan|cook_\w+)$/;
+/** ShapePlan.mayMiss: per plan function, which values may be missing (a fixpoint over its locals,
+ * flow-insensitive: a local may be missing when any assignment to it may be; a local bound any
+ * other way may be), then every mkNode / mkRecord site's fields. Anything not known to be present
+ * may be missing. */
+function fieldsMayMiss(fns: Fn[], dropped: Set<Expr>): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  const note = (kind: string, field: string): void => { let s = out.get(kind); if (!s) out.set(kind, s = new Set()); s.add(field); };
+  for (const f of fns) {
+    if (f.extern) continue;
+    const assigns = new Map<string, Expr[]>(), opaque = new Set<string>(), sites: Expr[] = [];
+    const bind = (n: string, e: Expr): void => { let a = assigns.get(n); if (!a) assigns.set(n, a = []); a.push(e); };
+    const walkE = (e: unknown): void => {
+      if (e === null || typeof e !== 'object') return;
+      if (Array.isArray(e)) { e.forEach(walkE); return; }
+      const x = e as Expr;
+      if (x.k === 'mkNode' || x.k === 'mkRecord') sites.push(x);
+      for (const y of Object.values(x)) walkE(y);
+    };
+    const walkS = (ss: Stmt[]): void => {
+      for (const st of ss) {
+        if (st.k === 'let') bind(st.name, st.init);
+        else if (st.k === 'set') bind(st.name, st.e);
+        else if (st.k === 'letCall' || st.k === 'setCall') st.names.forEach((n) => opaque.add(n));
+        else if (st.k === 'for' || st.k === 'forEach') opaque.add(st.v);
+        walkE(st);
+        for (const b of [(st as { then?: Stmt[] }).then, (st as { else?: Stmt[] }).else, (st as { body?: Stmt[] }).body]) if (Array.isArray(b)) walkS(b);
+        if (st.k === 'switch') st.cases.forEach((c) => walkS(c.body));
+      }
+    };
+    walkS(f.body);
+    const missVar = new Set(opaque);
+    const miss = (e: Expr): boolean => {
+      if (dropped.has(e)) return false;
+      switch (e.k) {
+        case 'vNeed': case 'vConst': case 'vAbsent': case 'vText': case 'vList': return false;
+        case 'mkNode': case 'mkRecord': return e.fields.some((x) => miss(x.e));
+        case 'var': return missVar.has(e.name);
+        case 'call': return !NEVER_MISSING_CALLS.test(e.fn);
+        default: return true;
+      }
+    };
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const [n, es] of assigns) if (!missVar.has(n) && es.some(miss)) { missVar.add(n); changed = true; }
+    }
+    for (const x of sites) {
+      if (x.k === 'mkNode') { for (const fl of x.fields) if (miss(fl.e)) for (const k of x.kinds) note(k, fl.name); }
+      else if (x.k === 'mkRecord') { const key = recordKey(x.fields.map((fl) => fl.name)); for (const fl of x.fields) if (miss(fl.e)) note(key, fl.name); }
+    }
+  }
+  return out;
 }
 
 type AttrCx = {
