@@ -181,6 +181,7 @@ export function editSessionBatch(cmd: string, jsons: string[], fast: boolean): E
 export type TsDoc = { edit(edits: { start: number; end: number; text: string }[]): unknown; align(): unknown; root(): unknown };
 export type TsLib = {
   parse(src: string): unknown; tokenize(src: string): { kind: string; text: string; nl: boolean; lid: number; off: number; end: number }[];
+  tokenizeTotal?(src: string): { kind: string; text: string; nl: boolean; lid: number; off: number; end: number }[];
   trivia(src: string, a: number, b: number): number[]; TRIVIA_KINDS: readonly string[];
   createDoc(src: string, opts?: { validate?: boolean; builder?: unknown }): TsDoc;
   /** The library's lid_of, exported by the gate (TS_LID_OF) — the id a Doc gives a rebuilt token. */
@@ -320,6 +321,8 @@ export type Runner = {
   interp: (srcs: string[], depth: number) => Interp[];
   /** (TS target) the target's tokens of src (kind '' for punctuation; lid 0: no literal), or null on a lexer error. */
   lexToks?: (src: string) => { off: number; end: number; kind: string; text: string; lid: number }[] | null;
+  /** (TS target) the tokens total parsing reads (tokenizeTotal: a total lex), or null where none is emitted or it stops. */
+  lexTotal?: (src: string) => { off: number; end: number; kind: string; text: string; lid: number }[] | null;
 };
 // One parseTotal outcome: accepted (a tree and no diagnostic), whether it gave a tree, each
 // diagnostic as [off, end, message, relOff, relEnd, relMessage] (relOff -1: no related location),
@@ -374,8 +377,9 @@ export function tsTotal(lib: TsLib, src: string): Total {
   return { ok: t.root !== null && t.errors.length === 0, root: t.root !== null, cst: t.root === null ? undefined : canon(t.root), errors: t.errors.map(row), steps: w.steps, attempts: w.attempts, maxAttempts: w.maxAttempts, strict: t.strict ? row(t.strict) : null };
 }
 // Every parser of this gate is emitted with total parsing (the emit option `recovery`) and, where
-// the grammar has comments, the trivia walk (`trivia`), whose regions are appended to the default module and change none of it:
-// each module begins with the default emission, byte for byte.
+// the grammar has comments, the trivia walk (`trivia`), whose regions are appended to the default
+// module; the recovery module's lexer also takes `total` (total parsing's lex: lex-family.ts
+// openForm), and its strict entries lex as the default module does.
 export const RECOVERY = { recovery: true };
 // The trivia of a text, every gap between its tokens walked (EmitOptions.trivia): [kind index, start,
 // end] per span, offsets in UTF-16 units whatever the target's; null on a lexer error.
@@ -591,6 +595,7 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
       spans: { cmd: 'node', args: [tsFile, 'tok-spans'], run: (src) => tsLib.__tok_spans(src) }, utf8Edits: false, total: (srcs) => srcs.map((src) => tsTotal(tsLib, src)), ...(trivia ? { trivia: (srcs: string[]) => srcs.map((src) => tsTrivia(tsLib, src)) } : {}),
     interp: (srcs, depth) => srcs.map((src) => tsInterp(tsLib, src, depth)),
     lexToks: (src) => { try { return tsLib.tokenize(src).map((t) => ({ off: t.off, end: t.end, kind: t.kind, text: t.text, lid: t.lid })); } catch { return null; } },
+    lexTotal: (src) => { try { return (tsLib.tokenizeTotal ?? tsLib.tokenize)(src).map((t) => ({ off: t.off, end: t.end, kind: t.kind, text: t.text, lid: t.lid })); } catch { return null; } },
     }];
     const native: Pending['native'] = [];
     if (HAS_GO && nativeFor(c, 'go') && (!TARGETS_ONLY || TARGETS_ONLY.includes('go'))) {
