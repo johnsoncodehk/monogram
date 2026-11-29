@@ -68,6 +68,26 @@ const HTML_GOLDEN: { grammar: 'typescript' | 'javascript'; src: string; html: st
   { grammar: 'javascript', src: "x = `t${y}` + `\\u{`;", html: "<span class=\"hl-variable-other\">x</span> <span class=\"hl-keyword-operator-assignment\">=</span> <span class=\"hl-string-quoted-other-template\">`t</span><span class=\"hl-punctuation-definition-template-expression\">${</span><span class=\"hl-variable-other\">y</span><span class=\"hl-punctuation-definition-template-expression\">}</span><span class=\"hl-string-quoted-other-template\">`</span> <span class=\"hl-keyword-operator-arithmetic\">+</span> `\\u{`;" },
 ];
 
+// An example theme, as a caller passes one to highlightToHtml / highlightRuns: what common editor
+// themes distinguish, with plain identifiers (`variable.other`), punctuation and operators left in
+// the default colour. The longest prefix wins, so `keyword.operator` (null) excludes operators from
+// `keyword`, and a role no prefix names (punctuation) is unstyled too.
+const EXAMPLE_THEME: { [prefix: string]: string | null } = {
+  comment: 'comment', keyword: 'keyword', 'keyword.control': 'control', 'keyword.operator': null, 'keyword.operator.expression': 'keyword',
+  storage: 'storage', string: 'string', 'string.regexp': 'regexp', constant: 'constant', 'constant.numeric': 'number',
+  'entity.name.function': 'function', 'entity.name.type': 'type', variable: 'variable', 'variable.other': null,
+  'variable.other.property': 'property', 'variable.language': 'keyword', 'support.variable': 'support', 'support.variable.property': 'property',
+  'punctuation.definition.template-expression': 'keyword', invalid: 'invalid',
+};
+// The HTML of HTML_GOLDEN's inputs under EXAMPLE_THEME: unstyled roles (identifiers, punctuation,
+// operators) unwrapped, a template's string and hole apart (two keys), the text after the lexer
+// error unwrapped as without a theme.
+const THEMED_GOLDEN: string[] = [
+  "<span class=\"control\">if</span> (a &lt; b &amp;&amp; c) <span class=\"function\">g</span>(<span class=\"function\">f</span>(x)); <span class=\"comment\">// &lt;b&gt;&amp;</span>",
+  "<span class=\"storage\">let</span> s = <span class=\"string\">'a&amp;b</span>",
+  "x = <span class=\"string\">`t</span><span class=\"keyword\">${</span>y<span class=\"keyword\">}</span><span class=\"string\">`</span> + `\\u{`;",
+];
+
 const RUNNER = (samples: string[]) => `import { parse, visit, tree, tokenize } from './parser.ts';
 import { objectify } from './obj.ts';
 declare const process: { stdout: { write(s: string): void } };
@@ -201,10 +221,42 @@ for (const c of CASES) {
     const show = (xs: [number, number, string][]) => xs.map(([a, b, r]) => `${JSON.stringify(c.src.slice(a, b))} ${r}`).join(', ');
     check(`highlight (${c.grammar}) ${JSON.stringify(c.src)}`, tree === c.tree && JSON.stringify(got) === JSON.stringify(c.spans), `tree ${tree}; got ${show(got)}\n    want ${show(c.spans)}`);
   }
-  for (const c of HTML_GOLDEN) {
-    const m = await import(pathToFileURL(join(dir, `${c.grammar}-highlight.ts`)).href) as { highlightToHtml(src: string): string };
+  type Theme = { [prefix: string]: string | null };
+  type HlModule = {
+    highlight(src: string): { spans: Uint32Array }; HIGHLIGHT_ROLES: readonly string[]; HIGHLIGHT_CLASSES: readonly string[];
+    highlightToHtml(src: string, theme?: Theme): string; highlightRuns(src: string, theme?: Theme): { runs: Uint32Array; styles: readonly string[] };
+  };
+  const load = async (g: string) => await import(pathToFileURL(join(dir, `${g}-highlight.ts`)).href) as HlModule;
+  for (const [i, c] of HTML_GOLDEN.entries()) {
+    const m = await load(c.grammar);
     const got = m.highlightToHtml(c.src);
     check(`highlightToHtml (${c.grammar}) ${JSON.stringify(c.src)}`, got === c.html, `got ${JSON.stringify(got)}\n    want ${JSON.stringify(c.html)}`);
+    const themed = m.highlightToHtml(c.src, EXAMPLE_THEME);
+    check(`highlightToHtml (${c.grammar}, example theme) ${JSON.stringify(c.src)}`, themed === THEMED_GOLDEN[i], `got ${JSON.stringify(themed)}\n    want ${JSON.stringify(THEMED_GOLDEN[i])}`);
+  }
+
+  // Merging shows nothing different: every character's style from the runs equals its style from
+  // the unmerged spans mapped through the theme by this independent resolver (and, without a theme,
+  // its role's class). It catches a run that swallows unstyled or differently styled text, or a
+  // prefix matched off a dot boundary, on every golden input and on one real file.
+  const styleOf = (theme: Theme, role: string): string | null => {
+    let best = '', key: string | null = null;
+    for (const [p, k] of Object.entries(theme)) if ((role === p || role.startsWith(p + '.')) && p.length > best.length) { best = p; key = k; }
+    return key;
+  };
+  const inputs: { grammar: string; src: string }[] = [...HIGHLIGHT_GOLDEN, ...HTML_GOLDEN, { grammar: 'typescript', src: readFileSync(join(ROOT, 'src/editor/region-view.ts'), 'utf8') }];
+  for (const c of inputs) {
+    const m = await load(c.grammar);
+    const { spans } = m.highlight(c.src);
+    for (const theme of [EXAMPLE_THEME, undefined]) {
+      const want: (string | null)[] = new Array(c.src.length).fill(null), got: (string | null)[] = new Array(c.src.length).fill(null);
+      for (let i = 0; i < spans.length; i += 3) want.fill(theme ? styleOf(theme, m.HIGHLIGHT_ROLES[spans[i + 2]!]!) : m.HIGHLIGHT_CLASSES[spans[i + 2]!]!, spans[i]!, spans[i + 1]!);
+      const { runs, styles } = m.highlightRuns(c.src, theme);
+      for (let i = 0; i < runs.length; i += 3) got.fill(styles[runs[i + 2]!]!, runs[i]!, runs[i + 1]!);
+      const at = want.findIndex((s, i) => s !== got[i]);
+      check(`highlightRuns (${c.grammar}, ${theme ? 'example theme' : 'no theme'}) ${JSON.stringify(c.src.slice(0, 28))}: each character's style ≡ its span's`, at < 0,
+        `offset ${at}: runs ${got[at]}, spans ${want[at]}`);
+    }
   }
 }
 
