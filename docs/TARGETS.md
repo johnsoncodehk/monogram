@@ -72,7 +72,7 @@ interpreter's extension is the one to narrow.
 
 Parity (`test/portable-targets.ts`, every CI run; the same counts for TypeScript, Go and Rust):
 
-| grammar | accept / reject ≡ interpreter | one-character edits ≡ fresh parse | parity corpus ≡ interpreter (verdict, rule skeleton, token stream) |
+| grammar | accept / reject ≡ interpreter | one-character edits ≡ fresh parse | parity corpus ≡ interpreter (verdict, CST, token stream) |
 |---|---|---|---|
 | typescriptreact | 35 / 13 | 5,731 | 11,346 (generated, plus tsc's JSX conformance cases) |
 | javascriptreact | 19 / 9 | 2,182 | 11,427 |
@@ -162,9 +162,8 @@ listed in [ROADMAP.md](ROADMAP.md#1-one-portable-engine-one-shared-runtime-descr
   deleted, inserted or replaced; the rejected mutants, TS target). DAMAGE: the share whose
   `$error` nodes (all of them) hold more than N tokens. The FALLBACK share: an `$error` child of
   the root (an entry skipped whole). STABILITY: the share whose tree outside the damaged region is
-  the original text's (`test/recovery-contract.ts` `damage`). Both trees are parseTotal's with
-  every token a leaf, punctuation included (`FULL_BUILDER`, `test/portable-harness.ts`; the gate
-  checks on every mutant that this tree is the default CST plus its punctuation leaves). By hand,
+  the original text's (`test/recovery-contract.ts` `damage`). Both trees are parseTotal's default
+  CST, which holds every token as a leaf, punctuation included. By hand,
   for `while (a) b;` with `: ` inserted at offset 6, repaired `while $error(:) (a) b;`:
   1. The edit's span is `[6, 8)` in the mutant (the inserted text; a deleted text is the empty
      span at its offset), widened over any mutant token it touches; the REGION is that span widened
@@ -184,8 +183,8 @@ listed in [ROADMAP.md](ROADMAP.md#1-one-portable-engine-one-shared-runtime-descr
 
   | grammar (rejected mutants) | damage N = 1 | N = 3 | N = 5 | stable | fallback |
   |---|---|---|---|---|---|
-  | javascript (776) | 21.9% | 10.8% | 6.3% | 61.2% | 28.0% |
-  | typescript (1836) | 27.0% | 13.5% | 8.8% | 58.4% | 27.9% |
+  | javascript (781) | 22.0% | 10.8% | 6.3% | 60.8% | 28.4% |
+  | typescript (1838) | 27.2% | 13.5% | 8.9% | 58.4% | 28.0% |
 
   Earlier versions of this table gave 76 to 80% stable. That measure often compared nothing: it
   skipped every entry that crossed the region (each entry reached to the next one's first leaf, the
@@ -210,6 +209,15 @@ listed in [ROADMAP.md](ROADMAP.md#1-one-portable-engine-one-shared-runtime-descr
   whenever the Doc's tokens do. The walk is one function in `src/ir/lex-family.ts` (TRIVIA_FN),
   and `test/portable-corpus.ts` checks it on every grammar that has comments.
 - The `tsTarget` CST carries spans only: a leaf is located by its `offset`/`end`.
+- The default CST of every target (TS `parse` / `cstBuilder`, Go and Rust `CstBuilder`) holds
+  every token as a leaf, punctuation included (`$punct`, beside `$keyword`, `$operator` and the
+  token kinds), and is the interpreter's tree byte for byte (Go and Rust offsets in bytes). From
+  #56 until `land/lossless-cst` the TS, Go and Rust default CST dropped the punctuation leaves;
+  code that read a node's children by index then counts them again (`f(1)`'s call node now has
+  `(` and `)` among its children). `SlimBuilder` (Go, Rust) is a deliberately smaller tree: it
+  keeps rule nodes and token-kind leaves only (no `$punct`, `$keyword` or `$operator` leaf) and
+  splices a node of one child into its parent. It is the builder the profile job's `Go builder`
+  row parses into, to measure the builder engine.
 - Lexers scan every `>` alone (so `>>` closing two type-argument lists is two tokens). At an
   operator site the parser composes `>>`, `>>>`, `>=`, `>>=`, `>>>=` from adjacent `>`, `>`
   and `=` tokens, so an operator leaf at a `>` spans that run of `tokenize(src)` tokens and
@@ -276,9 +284,11 @@ emit to TypeScript, Go and Rust. That includes the `[Await]/[Yield]` context (ru
 the interpreter, one context word in these parsers), left recursion, the regex/division and
 template state machines, arrow functions, and the TS type grammar.
 
-[`test/portable-targets.ts`](../test/portable-targets.ts) compiles and runs all three on every
-CI run, for the two real grammars plus focused fixtures. Every emitted parser must agree with
-the reference interpreter on accept/reject and, where both accept, on the tree of rule nodes.
+The portable-targets gates ([`test/portable-harness.ts`](../test/portable-harness.ts) and its
+classes) compile and run all three on every CI run, for the two real grammars plus focused
+fixtures. Every emitted parser must agree with the reference interpreter on accept/reject and,
+where both accept, on the default CST byte for byte (every token a leaf, Go and Rust byte offsets
+read as UTF-16 units).
 The inputs are hand-written accept/reject lists and a corpus derived from each grammar:
 
 - generated inputs, and one-token mutants of them;

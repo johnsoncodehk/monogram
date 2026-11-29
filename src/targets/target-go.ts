@@ -11,7 +11,7 @@
 // warmed parser allocates ~nothing per parse.
 import { type ParserIR, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { prattTail, hasRebind, nudLowForm, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, type DemandIR, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, TT_SKIP_PUNCT, tplHoleRules, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { prattTail, hasRebind, nudLowForm, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, type DemandIR, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -210,7 +210,7 @@ const goLibAs = (key: string, name: string): string => (goLib(key), name);
 const goLibFn = (name: string, text: string): string => (goNeed(name) ? text : '');
 function goSteps(ids: LexIdPlan, f: GoForm, recv: string, e: GoEngine, ar?: ArenaIdPlan): StepLowering {
   // A literal's leaf type (litTt, decided here): a word is a $keyword leaf, anything else $punct.
-  const litTt = (lid: number) => (lid >= ids.kwLid ? ttIdOf(ar!, '$keyword') : TT_SKIP_PUNCT);
+  const litTt = (lid: number) => (lid >= ids.kwLid ? ttIdOf(ar!, '$keyword') : ttIdOf(ar!, '$punct'));
   const fn = (cond: string) => `func() bool { return ${cond} }`;
   const L: StepLowering = {
     inner: () => L,
@@ -427,11 +427,10 @@ func mkTok(off, end int, nl bool, kid, lid uint16) Tok { return Tok{Off: uint32(
 function renderArenaTablesGo(ar: ArenaIdPlan, ids: LexIdPlan): string {
   return `var TT_NAMES = []string{${ar.ttNames.map(J).join(', ')}}
 var RULE_NAMES = []string{${ar.ruleNames.map(J).join(', ')}}
-const TT_SKIP_PUNCT = ${TT_SKIP_PUNCT}
 // lidKw: the first word lid (LexIdPlan.kwLid). A literal from here on is a $keyword leaf, one
-// before it a $punct (no leaf); litTt is its leaf type id.
+// before it a $punct leaf; litTt is its leaf type id.
 const lidKw = ${ids.kwLid}
-${goLibFn('litTt', `func litTt(lid uint16) uint16 { if lid >= lidKw { return ${ttIdOf(ar, '$keyword')} }; return TT_SKIP_PUNCT }
+${goLibFn('litTt', `func litTt(lid uint16) uint16 { if lid >= lidKw { return ${ttIdOf(ar, '$keyword')} }; return ${ttIdOf(ar, '$punct')} }
 `)}`;
 }
 
@@ -2849,14 +2848,8 @@ ${goLibFn('inCtxWords', `func inCtxWords(ctx uint8, t *Tok) bool { return false$
 
 function emitBuilderAddonGo(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shared: SharedAlgorithms, recovery = false): string {
   const reuse = ir.reuse;
-  const dropTtIds = ['$punct', '$keyword', '$operator']
-    .map((n) => {
-      try { return ttIdOf(ar, n); } catch { return null; }
-    })
-    .filter((x): x is number => x !== null);
-  const punctId = TT_SKIP_PUNCT;
   // The leaf types SlimBuilder never keeps: its Leaf's switch and its drop table (dropsLeaves).
-  const slimDropIdList = [...new Set([...dropTtIds, punctId])];
+  const slimDropIdList = ['$punct', '$keyword', '$operator'].map((n) => ttIdOf(ar, n));
   const slimDropIds = slimDropIdList.join(', ');
   // Selection: *CstBuilder parses with the direct engine (parseWithCst); other Builders use the
   // builder engine parserW. Why two engines: measured 2026-11-22 on 7fe75f9 (measure-profile,
@@ -2944,7 +2937,6 @@ func (b *CstBuilder) Checkpoint() (nb, kb int) { return len(b.Nodes), len(b.Kids
 func (b *CstBuilder) Restore(nb, kb int) { b.Nodes = b.Nodes[:nb]; b.Kids = b.Kids[:kb] }
 func (b *CstBuilder) Leaf(scratch *[]int32, ttId uint16, tokIdx, off, end uint32) bool {
 \t_ = off; _ = end
-\tif ttId == ${punctId} { return false }
 \t*scratch = append(*scratch, encodeLeaf(tokIdx, uint8(ttId)))
 \treturn true
 }
@@ -3934,7 +3926,6 @@ func decodeLeaf(v int32) (tokIdx uint32, ttId uint8) {
 }
 ${gtRuntimeGo(ids, ar)}
 ${goLibFn('pushLeaf', `func (p *engine) pushLeaf(ttId uint8, tokIdx uint32) {
-\tif ttId == TT_SKIP_PUNCT { return }
 \tp.scratch = append(p.scratch, encodeLeaf(tokIdx, ttId))
 }
 `)}
@@ -3972,7 +3963,7 @@ ${goLibFn('matchLit', `func (p *engine) matchLit(lid uint16) bool {
 \ti := p.pos
 \tp.peekEnd = i + 1 // the probe is a peek (TS/Rust matchLit go through peek())
 \tif i >= len(p.toks) || p.toks[i].Lid != lid { return false }
-\tif lid >= lidKw { p.scratch = append(p.scratch, encodeLeaf(uint32(i), ${ttIdOf(ar, '$keyword')})) }
+\tif lid >= lidKw { p.scratch = append(p.scratch, encodeLeaf(uint32(i), ${ttIdOf(ar, '$keyword')})) } else { p.scratch = append(p.scratch, encodeLeaf(uint32(i), ${ttIdOf(ar, '$punct')})) }
 \tp.pos = i + 1
 \treturn true
 }

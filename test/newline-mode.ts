@@ -220,13 +220,8 @@ const gT = defineGrammar({
   const file = join(dirE, 'envspec-lines.ts');
   writeFileSync(file, emitParser(gT, tsTarget));
   const p = await import(file + '?v=' + Date.now());
-  // The whole CST, punctuation leaves included (the module's cstBuilder leaves them out).
-  const full = {
-    leaf: (tokenType: string, _k: number, _l: number, offset: number, end: number) => ({ tokenType, offset, end }),
-    node: (rule: string, children: unknown[], offset: number, end: number) => ({ rule, children, offset, end }),
-  };
   for (const src of ['A=1\n\nB=2\n', '\n\nA=1', 'A=fn(1,\n2)\nB=3', 'A=1\n# note\nB=2', 'A=1\r\n\r\nB=2']) {
-    const cst = p.parseWith(src, full);
+    const cst = p.parse(src);
     check(`lines: emitted engine ≡ interpreter for ${JSON.stringify(src)}`, cst !== null && JSON.stringify(cst) === JSON.stringify(parseT(src)));
   }
 }

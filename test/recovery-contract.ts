@@ -1,8 +1,7 @@
 // The recovered-tree contract (recovery-1/DESIGN.md section 1), checked on one parseTotal outcome of
 // a rejected input, and its measurements. Used by the recovery class (test/portable-recovery.ts).
 //   P1 a root; P4 lossless: leaves in order, non-overlapping, each a token (or the tokens of a composed
-//   operator), every non-punctuation
-//   token a leaf (the CST keeps no punctuation leaf outside an `$error`); a `$missing` is zero-width
+//   operator), every token a leaf; a `$missing` is zero-width
 //   with no children; a node's span is its children's; P5 one diagnostic per repair node, in tree
 //   order, at its span (`expected …` for a `$missing`, `unexpected …` for an `$error`);
 //   P10 repair validity: each `$missing` replaced by its literal (or a sample token of its kind)
@@ -54,7 +53,7 @@ export function checkContract(src: string, toks: Tok[], root: Node | null, error
     last = l.end;
   }
   const covered = (t: Tok) => leaves.some((l) => l.offset <= t.off && t.end <= l.end);
-  const lost = toks.filter((t) => t.kind !== '' && !covered(t));
+  const lost = toks.filter((t) => !covered(t));
   if (lost.length) bad.push(`P4: token ${JSON.stringify(lost[0]!.text)} at ${lost[0]!.off} is no leaf — ${at(src)}`);
   // P5
   if (reps.length !== errors.length) bad.push(`P5: ${reps.length} repair nodes, ${errors.length} diagnostics — ${at(src)}`);
@@ -112,10 +111,9 @@ export function checkContract(src: string, toks: Tok[], root: Node | null, error
  *  The CST names a node by its rule, not its alternative, so that content is what tells a call
  *  `g()` from a parenthesis `( $missing )`, a tag's template (`a?.` skipped) from a template, a
  *  name from a member name (`$missing '.'` before `x`).
- *  Both trees must hold EVERY token as a leaf, punctuation included (FULL_BUILDER in
- *  test/portable-harness.ts): an entry's extent is then its own tokens, as the parse attributed
- *  them; the default CST keeps no punctuation leaf, so a statement's ';' or a leading '(' would
- *  belong to no entry and an entry's extent would be a guess. */
+ *  Both trees hold every token as a leaf, punctuation included (the default CST): an entry's
+ *  extent is then its own tokens, as the parse attributed them, a statement's ';' or a leading
+ *  '(' included. */
 export function damage(root: Node, orig: Node, toks: Tok[], at: number, del: number, delta: number): { errTokens: number; stable: boolean } {
   // The edit: the original's [at, at + del) is the mutant's [at, at + del + delta) (an insertion's
   // trailing space included), widened over a mutant token it touches (a deletion that joins two
@@ -179,18 +177,6 @@ export function damage(root: Node, orig: Node, toks: Tok[], at: number, del: num
     && eq(side(root, mCut, (y) => y.off >= hi), side(orig, oCut, (y) => y.off >= ohi));
   return { errTokens, stable };
 }
-/** damage's precondition: the every-token tree is the default CST's (the same nodes, the same
- *  leaves) with the punctuation leaves added. The default keeps a `$punct` leaf only inside an
- *  `$error`, and a node's span there is its first and last leaf's, so node spans are not compared. */
-export function sameTreeWithPunct(def: Node, full: Node): boolean {
-  const bare = (x: Node, inErr: boolean): string => {
-    if (x.children === undefined) return `${x.tokenType}@${x.offset}-${x.end}`;
-    const err = inErr || x.rule === '$error';
-    return `${x.rule}(${x.children.filter((y) => err || y.tokenType !== '$punct').map((y) => bare(y, err)).join(',')})`;
-  };
-  return bare(def, false) === bare(full, false);
-}
-
 const q = (xs: number[], p: number): number => { if (!xs.length) return 0; const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]!; };
 const mpm = (xs: number[], f = (x: number) => String(x)) => `median ${f(q(xs, 0.5))}, p90 ${f(q(xs, 0.9))}, max ${f(q(xs, 1))}`;
 /** The measurements over the rejected inputs (the coordinator's (a)-(c)). */

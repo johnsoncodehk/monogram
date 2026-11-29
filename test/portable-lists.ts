@@ -1,7 +1,6 @@
 // Gate class of the portable targets (test/portable-harness.ts): the HAND-WRITTEN LISTS. On each
 // grammar's accept / reject lists (test/portable-cases.ts) every target gives the oracle's verdict
-// and, when it accepts, the oracle's rule skeleton; the jsTarget parser (target-js.ts) gives the
-// oracle's CST byte for byte. Also: tok-spans (the token ranges each top-level kid consumed, the
+// and, when it accepts, the oracle's CST byte for byte, as the jsTarget parser (target-js.ts) does. Also: tok-spans (the token ranges each top-level kid consumed, the
 // same in every target and a partition of the stream), the Unicode corpus of the javascript
 // grammar, the recovery emission's default prefix, and the refusal of an entry rule that must
 // choose its empty alternative.
@@ -18,7 +17,7 @@ import { cachedEmit } from './emit-cache.ts';
 import { ROOT } from './gate-deps.ts';
 import { relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyEdits, canon, errText, gate, finish, prepareAll, primaryLexMsg, runTokSpans, UNICODE_ACCEPT, skeleton, type EditBatch, type Outcome, type Runner } from './portable-harness.ts';
+import { applyEdits, canon, errText, gate, finish, prepareAll, primaryLexMsg, runTokSpans, UNICODE_ACCEPT, cstInOracleForm, type EditBatch, type Outcome, type Runner } from './portable-harness.ts';
 
 /** Reject cases. `lexMsg` set ⇒ expect that primary lexer message (≡ oracle). */
 const UNICODE_REJECT: { src: string; lexMsg: string | null }[] = [
@@ -86,13 +85,13 @@ function unicodeParity(r: Runner, oracleOut: (src: string) => Outcome): void {
       continue;
     }
     acc++;
-    if (canon(skeleton(want.cst)) !== canon(skeleton(got.cst))) {
+    if (want.cst !== cstInOracleForm(got.cst!, src, r.utf8Edits)) {
       snap++;
       gate.failures++;
-      console.log(`  javascript/unicode/${r.label}: SHAPE drift on ${JSON.stringify(src)}`);
+      console.log(`  javascript/unicode/${r.label}: CST differs on ${JSON.stringify(src)}`);
     }
   }
-  console.log(`  javascript/unicode/${r.label}: ${acc}/${UNICODE_ACCEPT.length} accept ≡ oracle${snap ? ` · ${snap} shape drift` : ''}`);
+  console.log(`  javascript/unicode/${r.label}: ${acc}/${UNICODE_ACCEPT.length} accept ≡ oracle CST${snap ? ` · ${snap} CST differs` : ''}`);
 
   let rej = 0;
   for (const { src, lexMsg } of UNICODE_REJECT) {
@@ -348,17 +347,15 @@ for (const { c, grammar, runners, oracleOut, dir, emitted } of await prepareAll(
       const want = oracleOut(src), got = accOut[i]!;
       if (want.ok && got.ok) {
         acc++;
-        // Shape snapshot on every accepted input: the rule-node skeleton (rule labels tree,
-        // trivia/punct leaves stripped) must match the oracle's. Robust to leaf-level CST
-        // compression (Phase 5) but catches semantic restructure (a node becoming a different
-        // rule / merging / disappearing) — e.g. the rust prefix arm once dropped its operand
-        // subtree, visible only on inputs beyond the first two.
-        if (src && canon(skeleton(want.cst)) !== canon(skeleton(got.cst))) {
+        // The CST of every accepted input is the oracle's, byte for byte (every token a leaf).
+        const mine = cstInOracleForm(got.cst, src, r.utf8Edits);
+        if (want.cst !== mine) {
           snap++;
           gate.failures++;
-          console.log(`  ${c.grammar}/${r.label}: SHAPE drift on ${JSON.stringify(src)}`);
-          console.log(`      want ${canon(skeleton(want.cst)).slice(0, 160)}`);
-          console.log(`      got  ${canon(skeleton(got.cst)).slice(0, 160)}`);
+          const at = [...want.cst].findIndex((ch, k) => ch !== mine[k]);
+          console.log(`  ${c.grammar}/${r.label}: CST differs on ${JSON.stringify(src)}`);
+          console.log(`      want …${want.cst.slice(Math.max(0, at - 60), at + 100)}`);
+          console.log(`      got  …${mine.slice(Math.max(0, at - 60), at + 100)}`);
         }
         continue;
       }
@@ -371,7 +368,7 @@ for (const { c, grammar, runners, oracleOut, dir, emitted } of await prepareAll(
       gate.failures++;
       console.log(`  ${c.grammar}/${r.label}: REJECT mismatch on ${JSON.stringify(src)} (oracle ok=${want.ok}, ${r.label} ok=${got.ok})`);
     }
-    console.log(`  ${c.grammar}/${r.label}: ${acc}/${c.accept.length} accept ≡ oracle · ${rej}/${c.reject.length} reject ≡ oracle${snap ? ` · ${snap} shape drift` : ''}`);
+    console.log(`  ${c.grammar}/${r.label}: ${acc}/${c.accept.length} accept ≡ oracle CST · ${rej}/${c.reject.length} reject ≡ oracle${snap ? ` · ${snap} CST differs` : ''}`);
     // A demand context's re-parses (src/ir/reparse-family.ts): each nested one starts inside the one
     // around it, so the work per demand operator is bounded by the nesting depth (the counter of
     // those that do not; the fixture's nested rows exercise it).

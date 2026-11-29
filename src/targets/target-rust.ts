@@ -14,7 +14,7 @@
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type RuleIR, type NudRef, type Step, type Alt, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, TT_SKIP_PUNCT, isFirstGuardable, groupByPreserveOrder, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, isFirstGuardable, groupByPreserveOrder, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -218,7 +218,7 @@ function gtRuntimeRust(ids: LexIdPlan): string {
   }).join('');
   const leads = compLeadLids(ids);
   return `const GT_LID: u16 = ${leads.length > 0 ? leads[0] : 'u16::MAX'};${leads.length > 1 ? `\nconst GT_LID2: u16 = ${leads[1]};` : ''}
-/// The first word lid (LexIdPlan.kwLid): a literal from here on is a \`$keyword\` leaf, one before it a \`$punct\` (no leaf).
+/// The first word lid (LexIdPlan.kwLid): a literal from here on is a \`$keyword\` leaf, one before it a \`$punct\` leaf.
 const LID_KW: u16 = ${ids.kwLid};
 #[inline(always)] fn gt_step(a: u16, b: u16) -> u16 { match (a, b) { ${arms}_ => 0 } }
 #[inline]
@@ -2299,15 +2299,9 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
     }
 ` : '';
 
-  const dropTtIds = ['$punct', '$keyword', '$operator']
-    .map((n) => {
-      try { return ttIdOf(ar, n); } catch { return null; }
-    })
-    .filter((x): x is number => x !== null);
-  const punctId = TT_SKIP_PUNCT;
-  const slimDropMatch = dropTtIds.length
-    ? dropTtIds.map((id) => `${id}`).join(' | ')
-    : 'u16::MAX';
+  const punctId = ttIdOf(ar, '$punct');
+  // The leaf types SlimBuilder never keeps (its leaf's match).
+  const slimDropMatch = ['$punct', '$keyword', '$operator'].map((n) => ttIdOf(ar, n)).join(' | ');
 
   return `// ─── Builder API ─────────────────────────────────────────────────────────────
 // Builder is pure / bottom-up. Backtracking truncates scratch (+ optional arena
@@ -2524,7 +2518,6 @@ ${reuse ? `    #[inline(always)]
     fn restore(&mut self, ck: (usize, usize)) { self.nodes.truncate(ck.0); self.kids.truncate(ck.1); }
     #[inline(always)]
     fn leaf(&mut self, scratch: &mut Vec<i32>, tt_id: u16, tok_idx: u32, _off: u32, _end: u32) -> bool {
-        if tt_id == ${punctId} { return false; }
         scratch.push(encode_leaf(tok_idx, tt_id as u8));
         true
     }
@@ -2647,7 +2640,6 @@ impl Builder for SlimBuilder {
     #[inline(always)]
     fn leaf(&mut self, scratch: &mut Vec<i32>, tt_id: u16, tok_idx: u32, _off: u32, _end: u32) -> bool {
         match tt_id { ${slimDropMatch} => return false, _ => {} }
-        if tt_id == ${punctId} { return false; }
         scratch.push(encode_leaf(tok_idx, tt_id as u8));
         true
     }

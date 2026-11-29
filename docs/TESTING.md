@@ -230,7 +230,7 @@ CACHE: an entry per sha-256 of the emitted sources, the build command and the to
 for 24 h or above 3 GB); `test/portable-cases.ts` the grammars and their hand-written lists; one file
 per class: `portable-lists.ts` (lists, jsTarget on them, tok-spans, Unicode, default prefix, empty
 entry), `portable-edits.ts` (one-character edits, edit sessions), `portable-corpus.ts` (the parity
-corpus: verdict, skeleton, tokens, literal ids, Doc; sharded by grammar in `check.ts`),
+corpus: verdict, CST byte for byte, tokens, literal ids, Doc; sharded by grammar in `check.ts`),
 `portable-recovery.ts` (total parsing). `--grammars=a,b` (or `PORTABLE_GRAMMARS`) and
 `PORTABLE_TARGETS=go,rust` narrow a run.
 

@@ -1288,7 +1288,11 @@ function _dfix(p: number, ok: boolean): boolean {
 }
 ${ir.rules.filter((r): r is PrattRule => r.kind === 'pratt' && demandLids(r, ids, D).length > 0).map((r) => `function ${r.name}_demand(op: number, form: number, p0: number, stop: number): boolean {
   if (${demandLids(r, ids, D).map((l) => `op !== ${l}`).join(' && ')}) return true;
-  return (_twinForm(${twinOf('form')}, p0, stop) & ${D.pass}) !== 0;
+  // The re-parse reads operators of its own: the operator read here (_opN, _opEnd) is kept for its leaf.
+  const n = _opN, e = _opEnd;
+  const ok = (_twinForm(${twinOf('form')}, p0, stop) & ${D.pass}) !== 0;
+  _opN = n; _opEnd = e;
+  return ok;
 }`).join('\n')}`;
 }
 function engineRuntime(ir: ParserIR, ids: LexIdPlan): string {
@@ -1503,7 +1507,6 @@ ${matchTemplateW}${lookFns(ir, ids)}${sharedFns(ir, ids, 'w')}${sharedFns(ir, id
 /** The default builder: the CST (plain Node / Leaf objects); parse() is parseWith(src, cstBuilder). */
 export const cstBuilder: Builder<Cst> = {
   leaf(tokenType, _kid, _lid, off, end) {
-    if (tokenType === '$punct') return null;
     return { tokenType, offset: off, end };
   },
   node(rule, children, off, end) {
@@ -3876,7 +3879,7 @@ if (_editFast || process.argv.includes('edit-session')) {
     node: (rule, children) => ({ name: rule, s: children.length > 0 ? children[0]!.s : pos, e: pos, kids: children }),
   });
   if (_root === null) { process.stderr.write('parse error\\n'); process.exit(1); }
-  for (const k of _root.kids) if (k.name !== '$punct') process.stdout.write(k.name + '\\t' + k.s + '\\t' + k.e + '\\n');
+  for (const k of _root.kids) process.stdout.write(k.name + '\\t' + k.s + '\\t' + k.e + '\\n');
   process.stdout.write('total\\t0\\t' + pos + '\\n');
 } else {
   const _root = parse(_raw);

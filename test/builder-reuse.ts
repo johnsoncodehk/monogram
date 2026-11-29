@@ -963,9 +963,6 @@ func (b *MirrorBuilder) Restore(nb, kb int)       { b.Nodes = b.Nodes[:nb]; b.Ki
 func (b *MirrorBuilder) Leaf(scratch *[]int32, ttId uint16, tokIdx, off, end uint32) bool {
 	_ = off
 	_ = end
-	if ttId == TT_SKIP_PUNCT {
-		return false
-	}
 	*scratch = append(*scratch, encodeLeaf(tokIdx, uint8(ttId)))
 	return true
 }

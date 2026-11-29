@@ -2,11 +2,11 @@
 // (test/parity-corpus.ts — the generated inputs, their one-token mutants, the refused-operand
 // matrix and the token edges; non-ASCII and line-terminator texts for the ECMAScript grammars;
 // tsc's JSX conformance cases for the JSX ones). Every engine gives each input the oracle's verdict
-// and, when it accepts, the oracle's rule skeleton; every lexer gives the oracle lexer's token
+// and, when it accepts, the oracle's CST byte for byte; every lexer gives the oracle lexer's token
 // stream (kind, text, newline-before; text rather than offsets, whose units differ by target), or
 // fails on it as the oracle lexer does; literal ids are the table's; the Doc path ≡ a fresh parse.
 import { buildLexIdPlan, elementTokens, portableIR } from '../src/ir/parser-ir.ts';
-import { canon, errText, finish, gate, parityCorpus, prepareAll, skeleton, unLid, type TokStream } from './portable-harness.ts';
+import { cstInOracleForm, errText, finish, gate, parityCorpus, prepareAll, unLid, type TokStream } from './portable-harness.ts';
 import { CASES } from './portable-cases.ts';
 
 
@@ -34,7 +34,7 @@ let corpusMs = 0, corpusInputs = 0;
 
 for (const p of await prepareAll()) {
   const { c, grammar, runners, oracleOut, tokenize } = p;
-  // ── Parity corpus: every runner ≡ the oracle on verdict, and on the rule skeleton when both accept ──
+  // ── Parity corpus: every runner ≡ the oracle on verdict, and on the CST, byte for byte, when both accept ──
   {
     const t0 = Date.now();
     const inputs = parityCorpus(p);
@@ -60,7 +60,7 @@ for (const p of await prepareAll()) {
         const w = want[i], g = got[i];
         let what = '';
         if (w.ok !== g.ok) what = `oracle ${w.ok ? 'accepts' : 'rejects'}, ${r.label} ${g.ok ? 'accepts' : 'rejects'}`;
-        else if (w.ok && g.ok && canon(skeleton(w.cst)) !== canon(skeleton(g.cst))) what = 'both accept, rule skeletons differ';
+        else if (w.ok && g.ok && w.cst !== cstInOracleForm(g.cst, input.src, r.utf8Edits)) what = 'both accept, the CSTs differ';
         // A target that died in its lexer agrees with the oracle only when the oracle's
         // rejection is a lexer error too (its parser's own rejections all begin `Parse error`).
         else if (!w.ok && !g.ok && g.err !== undefined && g.err !== '' && r.label !== 'typescript' && (w.err ?? '').startsWith('Parse error')) what = `oracle rejects in its parser, ${r.label} failed before parsing (${g.err})`;
@@ -73,7 +73,7 @@ for (const p of await prepareAll()) {
         by.set(key, (by.get(key) ?? 0) + 1);
         if (samples.length < 12) samples.push(`${key} — ${JSON.stringify(input.src.length > 100 ? input.src.slice(0, 100) + '…' : input.src)}`);
       });
-      console.log(`  ${c.grammar}/${r.label}: corpus ${inputs.length - bad}/${inputs.length} ≡ oracle (verdict + rule skeleton + token stream)`);
+      console.log(`  ${c.grammar}/${r.label}: corpus ${inputs.length - bad}/${inputs.length} ≡ oracle (verdict + CST + token stream)`);
       known.forEach((e, k) => {
         if (!mine[k]) return;
         console.log(`      expected-fail: ${knownHits[k]} inputs disagree${e.inputs ? ` (of ${e.inputs.length} listed)` : ''} — ${e.reason}`);
@@ -163,4 +163,4 @@ for (const p of await prepareAll()) {
 }
 console.log(`  parity corpus: ${corpusInputs} inputs over ${CASES.length} grammars, ${(corpusMs / 1000).toFixed(1)}s`);
 
-finish('the parity corpus (verdict, rule skeleton, token stream, literal ids, Doc)');
+finish('the parity corpus (verdict, CST, token stream, literal ids, Doc)');
