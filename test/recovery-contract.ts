@@ -96,14 +96,22 @@ export function checkContract(src: string, toks: Tok[], root: Node | null, error
   };
 }
 
-/** A mutant's DAMAGE and STABILITY (test/mutation-corpus.ts Mutant: the edit at [at, at + ins) of
- *  the mutant, whose original text parsed to `orig`): `errTokens`, the tokens inside `$error`
- *  nodes (every one, not only the root's); `stable`, whether the tree outside the damaged region
- *  is the original's. The damaged region is the edit's span widened to cover every `$missing` and
- *  `$error` node; in each tree (the original's region: the same, its end shifted by the edit) what
- *  lies inside it is cut out (a leaf or node within it; a zero-width one at its edge too), and the
- *  top-level entries (the root's children) left wholly before it, and those wholly after it
- *  (offsets shifted by the edit), are the original's, in order, node kinds and leaves alike.
+/** A mutant's DAMAGE and STABILITY (test/mutation-corpus.ts Mutant: the original's [at, at + del)
+ *  edited, the text growing by `delta`; the original text parsed to `orig`): `errTokens`, the tokens
+ *  inside `$error` nodes (every one, not only the root's); `stable`, whether the tree outside the
+ *  damaged region is the original's. The damaged region is the edit's span (widened over a token
+ *  it touches) widened over every `$missing` and `$error` node; the original's is the same, its
+ *  end shifted by the edit. In each tree what lies inside the region is cut out (a leaf or node
+ *  within it, a zero-width one at its edge too), each node keeping its kind and the children
+ *  left. The top-level entries (the root's children) left wholly before the region, and those
+ *  left wholly after it (offsets shifted by the edit), must be the original's, in order: the same
+ *  kinds, the same leaves, and between two children (or before the first, after the last) the
+ *  same region content, up to the edit: the same unedited tokens, in order, and a `$missing` only
+ *  where the original has edited text (the repair stands in for the edit); the edit's own text may
+ *  go (the original's edited tokens) or come (the mutant's inserted ones, an `$error` of them).
+ *  The CST names a node by its rule, not its alternative, so that content is what tells a call
+ *  `g()` from a parenthesis `( $missing )`, a tag's template (`a?.` skipped) from a template, a
+ *  name from a member name (`$missing '.'` before `x`).
  *  Both trees must hold EVERY token as a leaf, punctuation included (FULL_BUILDER in
  *  test/portable-harness.ts): an entry's extent is then its own tokens, as the parse attributed
  *  them; the default CST keeps no punctuation leaf, so a statement's ';' or a leading '(' would
@@ -112,9 +120,10 @@ export function damage(root: Node, orig: Node, toks: Tok[], at: number, del: num
   // The edit: the original's [at, at + del) is the mutant's [at, at + del + delta) (an insertion's
   // trailing space included), widened over a mutant token it touches (a deletion that joins two
   // tokens, a literal glued to its neighbour: `b;` -> `bdebugger`).
-  let lo = at, hi = at + del + delta;
-  const end = hi;
-  for (const t of toks) if (t.off < end && t.end > at) lo = Math.min(lo, t.off), hi = Math.max(hi, t.end);
+  let eLo = at, eHi = at + del + delta;
+  const end = eHi;
+  for (const t of toks) if (t.off < end && t.end > at) eLo = Math.min(eLo, t.off), eHi = Math.max(eHi, t.end);
+  let lo = eLo, hi = eHi;
   const errs: Node[] = [];
   const walk = (x: Node): void => {
     if (x.rule === '$missing' || x.rule === '$error') { lo = Math.min(lo, x.offset); hi = Math.max(hi, x.end); if (x.rule === '$error') errs.push(x); }
@@ -122,32 +131,52 @@ export function damage(root: Node, orig: Node, toks: Tok[], at: number, del: num
   };
   walk(root);
   const errTokens = toks.filter((t) => errs.some((e) => e.offset <= t.off && t.end <= e.end)).length;
-  // A tree with what lies inside [l, h] cut out (null: nothing is left of it), each run of cut
-  // children marked `·` where `mark`: so a node that held region content (a tag's `a?.`, a
-  // `try … finally` head) is not taken for one that did not. A node's span is its children's (P4),
-  // so it is recomputed from what is left; a childless one keeps its own.
-  type Cut = { s: string; off: number; end: number };
+  // One tree with what lies inside its region [l, h] cut out (null: nothing is left of it), offsets
+  // in the original's coordinates. `gaps[i]` is the region content before kept child i (the last:
+  // after them all), flattened: `E` a token of the edit (the original's edited, the mutant's
+  // inserted: inside [el, eh]), `M` a `$missing`, else the token itself (`U`: unedited). A node's
+  // span is its children's (P4), so it is recomputed from what is left; a childless one keeps its own.
+  type Cut = { s: string; ks: Cut[]; gaps: string[][]; off: number; end: number };
   const inside = (x: Node, l: number, h: number) => l <= x.offset && x.end <= h;
-  const cut = (x: Node, l: number, h: number, d: number, mark: boolean): Cut | null => {
-    if (inside(x, l, h)) return null;
-    if (!x.children?.length) return { s: `${x.rule ?? x.tokenType}@${x.offset - d}-${x.end - d}`, off: x.offset, end: x.end };
-    const ss: string[] = [], ks: Cut[] = [];
-    for (const y of x.children) {
-      const c = cut(y, l, h, d, mark);
-      if (c) ks.push(c), ss.push(c.s);
-      else if (mark && ss[ss.length - 1] !== '·') ss.push('·');
-    }
-    return ks.length ? { s: `${x.rule}(${ss.join(',')})`, off: ks[0]!.off, end: ks[ks.length - 1]!.end } : null;
+  const tree = (l: number, h: number, el: number, eh: number, pos: (p: number) => number) => {
+    const key = (x: Node) => `${x.rule ?? x.tokenType}@${pos(x.offset)}+${x.end - x.offset}`;
+    const flat = (x: Node, out: string[]): void => {
+      if (x.rule === '$missing') out.push('M');
+      else if (x.children === undefined) out.push(inside(x, el, eh) ? 'E' : `U${key(x)}`);
+      else x.children.forEach((y) => flat(y, out));
+    };
+    const cut = (x: Node): Cut | null => {
+      if (inside(x, l, h)) return null;
+      if (!x.children?.length) return { s: key(x), ks: [], gaps: [[]], off: x.offset, end: x.end };
+      const ks: Cut[] = [], gaps: string[][] = [[]];
+      for (const y of x.children) {
+        const c = cut(y);
+        if (c) ks.push(c), gaps.push([]);
+        else flat(y, gaps[gaps.length - 1]!);
+      }
+      return ks.length ? { s: x.rule!, ks, gaps, off: ks[0]!.off, end: ks[ks.length - 1]!.end } : null;
+    };
+    return cut;
   };
-  // The marks are compared where the original's region holds something (a token or a zero-width
-  // node): the repair's content must stand where the original's did. Where it holds nothing (an
-  // insertion), the original has no position to compare the repair's content with.
-  const holds = (x: Node, l: number, h: number): boolean => inside(x, l, h) || (x.children ?? []).some((y) => holds(y, l, h));
-  const mark = (orig.children ?? []).some((x) => holds(x, lo, hi - delta));
-  const side = (n: Node, l: number, h: number, d: number, keep: (y: Cut) => boolean): string =>
-    (n.children ?? []).map((x) => cut(x, l, h, d, mark)).filter((y): y is Cut => y !== null && keep(y)).map((y) => y.s).join(';');
-  const stable = side(root, lo, hi, 0, (y) => y.end <= lo) === side(orig, lo, hi - delta, 0, (y) => y.end <= lo)
-    && side(root, lo, hi, delta, (y) => y.off >= hi) === side(orig, lo, hi - delta, 0, (y) => y.off >= hi - delta);
+  // A gap of the mutant against the original's: the same unedited tokens in order, and between
+  // two of them a `$missing` only where the original has edited text (the repair stands in for
+  // the edit); the edit's own text may go (the original's) or come (the mutant's).
+  const gapOk = (m: string[], o: string[]): boolean => {
+    const us = (g: string[]) => g.filter((x) => x[0] === 'U');
+    if (us(m).join() !== us(o).join()) return false;
+    const slots = (g: string[]) => { const ss: string[][] = [[]]; for (const x of g) if (x[0] === 'U') ss.push([]); else ss[ss.length - 1]!.push(x); return ss; };
+    const so = slots(o);
+    return slots(m).every((s, i) => !s.includes('M') || so[i]!.includes('E'));
+  };
+  const same = (m: Cut, o: Cut): boolean => m.s === o.s && m.ks.length === o.ks.length && m.ks.every((k, i) => same(k, o.ks[i]!))
+    && m.gaps.every((g, i) => gapOk(g, o.gaps[i]!));
+  const ohi = hi - delta, oeHi = eHi - delta, eEnd = at + del + delta;
+  const mCut = tree(lo, hi, eLo, eHi, (p) => (p >= eEnd ? p - delta : p)), oCut = tree(lo, ohi, eLo, oeHi, (p) => p);
+  const side = (n: Node, cut: (x: Node) => Cut | null, keep: (y: Cut) => boolean): Cut[] =>
+    (n.children ?? []).map(cut).filter((y): y is Cut => y !== null && keep(y));
+  const eq = (m: Cut[], o: Cut[]) => m.length === o.length && m.every((x, i) => same(x, o[i]!));
+  const stable = eq(side(root, mCut, (y) => y.end <= lo), side(orig, oCut, (y) => y.end <= lo))
+    && eq(side(root, mCut, (y) => y.off >= hi), side(orig, oCut, (y) => y.off >= ohi));
   return { errTokens, stable };
 }
 /** damage's precondition: the every-token tree is the default CST's (the same nodes, the same
