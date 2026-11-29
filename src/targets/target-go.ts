@@ -3116,19 +3116,11 @@ func runW(src string, b Builder${recovery ? ', total bool' : ''}) (*parserW, spa
 \tp := &w.w
 \ttoks, err := lexInto(src, toksOf(b), &w.lex${recovery ? ', total' : ''})
 \tif err != nil${recovery ? ' && (!total || err.Kind == 3)' : ''} { return p, spanned{}, false, err }
-${recovery ? '\tfr, ok := p.runToks(src, toks, b)\n\tif err != nil { return p, fr, ok, err }\n' : `\t*p = parserW{cursor: cursor{toks: toks}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]${reuse ? ', entries: p.entries[:0], entryHs: p.entryHs[:0]' : ''}}
-\tfr, ok := p.parse${ir.entry}W()
-\trecordToks(b, p.toks)
-`}\treturn p, fr, ok, nil
-}${recovery ? `
-// runToks: the entry rule over toks with b, in the workspace p (runW after its lex; the total
-// document's parse of its own tokens).
-func (p *parserW) runToks(src string, toks []Tok, b Builder) (spanned, bool) {
 \t*p = parserW{cursor: cursor{toks: toks}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]${reuse ? ', entries: p.entries[:0], entryHs: p.entryHs[:0]' : ''}}
 \tfr, ok := p.parse${ir.entry}W()
 \trecordToks(b, p.toks)
-\treturn fr, ok
-}` : ''}
+${recovery ? '\tif err != nil { return p, fr, ok, err }\n' : ''}\treturn p, fr, ok, nil
+}
 
 // errNoRoot: an accepted parse whose builder kept no node for the root (the entry rule). Accepting
 // or rejecting is the parser's verdict, never the builder's, so this is no reject: it is a builder
@@ -3737,6 +3729,14 @@ type TotalAlign struct {
 	Relexed  int   \`json:"relexed"\`
 	Reused   int   \`json:"reused"\`
 	StreamEq *bool \`json:"streamEq,omitempty"\`
+}
+// runToks: the entry rule over toks with b, in the workspace p: runW's parse after its lex (the
+// recovery region follows the default module unchanged, so runW cannot call it).
+func (p *parserW) runToks(src string, toks []Tok, b Builder) (spanned, bool) {
+	*p = parserW{cursor: cursor{toks: toks}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]${ir.reuse ? ', entries: p.entries[:0], entryHs: p.entryHs[:0]' : ''}}
+	fr, ok := p.parse${ir.entry}W()
+	recordToks(b, p.toks)
+	return fr, ok
 }
 // hasUnknownTok: a token of no kind and no literal, a character no token begins with (a total lex's own token).
 func hasUnknownTok(toks []Tok) bool {
