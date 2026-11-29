@@ -27,6 +27,9 @@ export type RsShape = {
   kindIdx: Map<string, number>;
   /** The construct plans' printed names (rsPlanFns). */
   planFns: Set<string>;
+  /** PROBE (defshape-17, a labelled transition: END-STATE.md step 1): the Pratt rules whose `bp` frame carries
+   * the small value V (`XV`) instead of a Slot (V_PROBE_RULES), and their printed V functions. */
+  vRules: Set<string>; vfns: string[];
 };
 const J = JSON.stringify;
 /** A Rust string literal. */
@@ -170,7 +173,7 @@ export function beginRsShape(plan: ShapePlan, shape: Shape, entry: string): RsSh
   const types = shapeTypes(shape, missing);
   const kindIdx = new Map<string, number>();
   types.kinds.forEach((k, i) => kindIdx.set(k.record ? k.key : k.name, i));
-  const st: RsShape = { plan, types, entry, consts: [], constIdx: new Map(), kindIdx, planFns: new Set() };
+  const st: RsShape = { plan, types, entry, consts: [], constIdx: new Map(), kindIdx, planFns: new Set(), vRules: new Set(plan.ir.rules.filter((r) => r.kind === 'pratt' && V_PROBE_RULES.has(r.name)).map((r) => r.name)), vfns: [] };
   for (const a of plan.arms) intern(st, a.arm);
   for (const e of types.enums) for (const v of e.values) intern(st, v);
   return st;
@@ -239,6 +242,84 @@ export const RS_SLOT: Record<string, (a: string[]) => string> = {
 /** Whether a function the Rust lowering prints is a construct plan (it takes the slots `s`). */
 export const rsIsPlanFn = (name: string): boolean => CUR !== null && CUR.planFns.has(name);
 
+// ── PROBE (defshape-17): a Pratt frame that carries the small value V ──
+// A LABELLED TRANSITION toward END-STATE.md (scratch/defshape-16): rule functions return their typed
+// value. This probe measures one term only: the value carried through the Pratt frame. The rules in
+// V_PROBE_RULES get `<rule>_bp_v` (Parser<Ast> only): its `left` is XV {w, off, end} (16 bytes,
+// returned in registers: XV::NONE is the failure, not an Option), the left's synthesized attributes
+// a frame local (`ly`); EVERY arm still runs in the slot form, so left is bridged to a Slot where an
+// arm pushes it and read back from the Slot its finish returns. The generic `<rule>_bp` reaches it
+// through Builder::v_<rule>_bp (default: the slot form `<rule>_bp_s`, as for the CST builders).
+// Exit: deleted when every rule function returns its value (END-STATE.md step 3).
+const V_PROBE_RULES = new Set(['Expr']);
+/** Whether Pratt rule `name`'s frame carries V (the probe). */
+export const rsVRule = (name: string): boolean => CUR !== null && CUR.vRules.has(name);
+/** The Builder trait's hooks of the probe's rules: the slot form unless the builder has a value form. */
+export const rsVHooks = (lt: string): string => [...cur().vRules].map((n) => `
+    /// PROBE (rust-shape.ts V_PROBE_RULES): Pratt rule ${n} at a binding power; the slot form unless the builder has a value form.
+    #[inline(always)] fn v_${n}_bp${lt ? "<'a>" : ''}(p: &mut Parser<${lt}Self>, min_bp: i64) -> Option<Spanned<Self::H>> where Self: Sized { p.${n}_bp_s(min_bp) }`).join('');
+/** Pratt rule `n`'s functions (prattShell's text) split for the probe: the generic text keeps the slot
+ * form as `<n>_bp_s` behind a `<n>_bp` that calls the hook; the V form is kept for rsShapeRuntime. */
+export function rsVSplit(n: string, text: string): string {
+  const head = `    fn ${n}_bp(&mut self, min_bp: i64) -> Option<Spanned<B::H>> {`;
+  const a = text.indexOf(head), z = text.indexOf(`    fn ${n}_nud(`);
+  if (a < 0 || z < a) throw new Error(`rust shape probe: rule ${n}'s bp function not found`);
+  const bp = text.slice(a, z);
+  const rep = (s: string, from: RegExp | string, to: string, min = 1): string => {
+    const n0 = typeof from === 'string' ? s.split(from).length - 1 : (s.match(from) ?? []).length;
+    if (n0 < min) throw new Error(`rust shape probe: ${String(from)} not found in ${n}_bp`);
+    return typeof from === 'string' ? s.split(from).join(to) : s.replace(from, to);
+  };
+  let v = rep(bp, head, `    fn ${n}_bp_v(&mut self, min_bp: i64) -> XV {`);
+  v = rep(v, new RegExp(`let mut left = self\\.${n}_nud\\((min_bp)?\\)\\?;`), `let (mut left, mut ly) = match self.${n}_nud($1) { Some(n) => (XV::of(n.h), n.h.sy), None => return XV::NONE };`);
+  v = rep(v, /if left\.present \{ self\.scratch\.push\(left\.h\); \}/g, 'self.scratch.push(left.slot(ly));', 0);
+  v = rep(v, /self\.scratch\.push\(left\.h\);/g, 'self.scratch.push(left.slot(ly));');
+  v = rep(v, /left = self\.fin::<\{ (\d+) \}>\(sb, left\.off as usize, left\.tok_start as usize\);/g, '(left, ly) = self.fin_v::<{ $1 }>(sb, left.off as usize);');
+  v = rep(v, /let rhs = match self\.(\w+)_bp\(rbp\) \{ Some\(r\) => r, None => \{ ([^}]*) \} \};\n(\s*)if rhs\.present \{ self\.scratch\.push\(rhs\.h\); \}/g,
+    // A right operand's synthesized attributes are read by no plan of the probe's rule (its syn reads are a led's left): the default.
+    'let rhs = self.$1_bp_v(rbp); if rhs.is_none() { $2 }\n$3self.scratch.push(rhs.slot(SH_SYN0));', 0);
+  v = rep(v, /return Some\(left\);/g, 'return left;', 0);
+  v = rep(v, /return None;/g, 'return XV::NONE;', 0);
+  v = rep(v, /\n        Some\(left\)\n    \}/, '\n        left\n    }');
+  const left = /left\.h\b|left\.tok_start|left\.present|Some\(left\)|&left\b|self\.\w+_bp\(/.exec(v);
+  if (left) throw new Error(`rust shape probe: ${n}_bp_v still reads the slot frame (${left[0]})`);
+  cur().vfns.push(v);
+  return text.slice(0, a) + `    #[inline(always)]\n    fn ${n}_bp(&mut self, min_bp: i64) -> Option<Spanned<B::H>> { B::v_${n}_bp(self, min_bp) }\n` + bp.replace(head, `    fn ${n}_bp_s(&mut self, min_bp: i64) -> Option<Spanned<B::H>> {`) + text.slice(z);
+}
+/** The probe's Ast side: the value type, the V functions, and Ast's hooks (the BRIDGE to a slot-form caller). */
+function vRuntime(st: RsShape, lt: string): { types: string; hooks: string } {
+  if (st.vRules.size === 0) return { types: '', hooks: '' };
+  const pl = lt ? "'a, " : '';
+  return {
+    types: `
+/// PROBE (rust-shape.ts V_PROBE_RULES; exit: END-STATE.md step 3): the value a Pratt frame carries:
+/// the value word and the span (the head span is the start; a plan reads it only through a rule's
+/// own left leaf, nll_blocked, which no probe rule has). XV::NONE: no match (w = W_NONE, a missing
+/// word whose reason index no plan interns).
+#[derive(Clone, Copy)]
+struct XV { w: W, off: u32, end: u32 }
+const W_NONE: W = u64::MAX;
+impl XV {
+    const NONE: XV = XV { w: W_NONE, off: 0, end: 0 };
+    #[inline(always)] fn of(h: Slot) -> XV { XV { w: h.w, off: h.off, end: h.end } }
+    #[inline(always)] fn is_none(self) -> bool { self.w == W_NONE }
+    /// The BRIDGE to the slot form: a Slot for an arm (or a caller) that pushes the value.
+    #[inline(always)] fn slot(self, sy: [W; ${st.plan.syn.length}]) -> Slot { Slot { w: self.w, tag: -1, arm: -1, off: self.off, end: self.end, ho: self.off, he: self.end, sy } }
+}
+impl<${pl}'s> Parser<${pl}Ast<'s>> {
+    /// The finish of arm A read back as the frame's value and its attributes.
+    #[inline(always)]
+    fn fin_v<const A: u16>(&mut self, sb: usize, fallback_off: usize) -> (XV, [W; ${st.plan.syn.length}]) {
+        let (h, _, _) = self.b.finish_arm::<{ A }>(&mut self.scratch, sb, fallback_off as u32, 0, self.pos as u32, &self.toks);
+        (XV::of(h), h.sy)
+    }
+${st.vfns.join('')}}`,
+    hooks: [...st.vRules].map((n) => `
+    /// PROBE: the BRIDGE from rule ${n}'s value form to a slot-form caller (exit: END-STATE.md step 3).
+    #[inline(always)] fn v_${n}_bp${lt ? "<'a>" : ''}(p: &mut Parser<${lt}Self>, min_bp: i64) -> Option<Spanned<Slot>> { let v = p.${n}_bp_v(min_bp); if v.is_none() { None } else { Some(Spanned { h: v.slot(SH_SYN0), off: v.off, tok_start: 0, present: true }) } }`).join(''),
+  };
+}
+
 // ── The typed declarations ──
 function rsType(t: TypeRef): string {
   switch (t.k) {
@@ -304,8 +385,9 @@ function typedDecls(st: RsShape): string {
 
 /** The runtime: value words, the typed support, the builder and the plans' engine methods.
  * `fns`: the construct plans printed by algo-ir (methods of Ast). */
-export function rsShapeRuntime(st: RsShape, fns: string, escKids: number[]): string {
+export function rsShapeRuntime(st: RsShape, fns: string, escKids: number[], lt = ''): string {
   const plan = st.plan, T = st.types;
+  const V = vRuntime(st, lt);
   const nsyn = plan.syn.length;
   const tplMiss = intern(st, 'unsupported node (an interpolated template)');
   const synDefault = plan.syn.map((a) => (a.dflt === undefined || a.dflt === null ? 'W_NULL' : typeof a.dflt === 'string' ? `(T_STRI | ${intern(st, a.dflt)})` : typeof a.dflt === 'number' ? `w_num(${f64Lit(a.dflt)})` : a.dflt ? 'W_TRUE' : 'W_FALSE'));
@@ -599,8 +681,8 @@ impl<'s> Builder for Ast<'s> {
         let mut m = if scratch.len() > c { scratch[c] } else { Slot { ho: 0, he: 0, ..Slot::default() } };
         m.w = W_ABSENT; m.tag = mt; m.arm = -1; m.end = m.off; m.sy = SH_SYN0;
         scratch.insert(c, m);
-    }
-}
+    }${V.hooks}
+}${V.types}
 /// The shape's AST of \`src\`: Err on a syntax error, or when the root's value is missing (an arm
 /// the shape leaves out, or one this parser builds no value for, was read).
 pub fn parse_shape(src: &str) -> Result<Ast<'_>, String> {
