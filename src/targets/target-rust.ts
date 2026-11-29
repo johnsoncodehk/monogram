@@ -5706,12 +5706,15 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
         return [`let (${s.names.map((n, i) => (n !== '_' && s.mutable(n) ? `mut ${s.ids[i]}` : s.ids[i])).join(', ')}) = ${s.call};`];
       },
       lexStep: (cx, s) => [
-        `let lexed = lex_from(${cx.str(s.text)}, ${s.pos} as usize, ${[...s.state, `&mut ${s.out}`].join(', ')}, 1${RS_TOTAL ? ', false' : ''});`,
+        `let lexed = lex_from(${cx.str(s.text)}, ${s.pos} as usize, ${[...s.state, `&mut ${s.out}`].join(', ')}, 1${s.total ? ', true' : RS_TOTAL ? ', false' : ''});`,
         `${s.pos} = lexed.0 as isize;`,
         ...s.state.map((n, i) => `${n} = lexed.${i + 1};`),
         `${s.err} = lexed.${s.state.length + 1};`,
       ],
-      lexAll: (cx, s) => [`let (${s.mutable ? 'mut ' : ''}${s.out}, ${s.err}) = lex_all(${cx.str(s.text)});`],
+      // (a total lex: the recovery region's lex_into_t)
+      lexAll: (cx, s) => (s.total
+        ? [`let mut ${s.out}: Vec<Tok> = Vec::new();`, `let mut ${s.err} = lex_into_t(${cx.str(s.text)}, &mut ${s.out}, &mut LexStacks::default());`]
+        : [`let (${s.mutable ? 'mut ' : ''}${s.out}, ${s.err}) = lex_all(${cx.str(s.text)});`]),
     },
   },
   shape: rsShapeLowering,
@@ -5725,6 +5728,7 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
     none: (cx, rec) => cx.atom('None', `opt_${rec}`, `opt_${rec}`),
     some: (cx, rec, r) => cx.atom(`Some(${r.c})`, `opt_${rec}`, `opt_${rec}`),
     isSome: (_cx, r) => ({ c: `${rsWrap(r, ATOM)}.is_some()`, prec: ATOM }),
+    unwrap: (cx, rec, r) => cx.atom(`${rsWrap(r, ATOM)}.unwrap()`, `rec_${rec}`, `rec_${rec}`),
   },
 };
 
@@ -6032,6 +6036,8 @@ fn kind_text(x: isize) -> &'static str { KIND_STR[x as usize] }
 fn rule_text(x: isize) -> &'static str { RULE_NAMES[x as usize] }
 ${shared.recoveryFamily(ir, false)}
 ${shared.lexDiags(ir)}
+// ---- the total relex (the total document's): generated from src/ir/relex-family.ts ----
+${shared.relexTotal(ir)}
 ${recoveryEngineRust(ir, shared)}
 /// A diagnostic: a span of the source (byte offsets), its message, and a related location.
 #[derive(Debug, Clone, PartialEq)]
@@ -6043,6 +6049,59 @@ pub struct Related { pub off: usize, pub end: usize, pub message: String }
 fn diagnostic_of(src: &str, d: Diag) -> Diagnostic {
     let related = if d.rel_off >= 0 { Some(Related { off: d.rel_off as usize, end: d.rel_end as usize, message: diag_related() }) } else { None };
     Diagnostic { off: d.off as usize, end: d.end as usize, message: diag_message(src, d), related }
+}
+/// The lexer diagnostics of src lexed totally as toks: its unterminated tokens and identifiers with
+/// an invalid escape (lex_diags).
+fn lex_diagnostics(src: &str, toks: &[Tok]) -> Vec<Diagnostic> {
+    let u = lex_diags(src, toks);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 3 < u.len() { out.push(diagnostic_of(src, Diag { kind: u[i + 3], off: u[i], end: u[i + 1], rel_off: -1, rel_end: -1, arg: u[i + 2] })); i += 4; }
+    out
+}
+/// A total document's alignment after an edit: tokens before and after, tokens relexed, and (with
+/// set_validate) whether the tokens equal a fresh total lex's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TotalAlign { pub old_n: usize, pub new_n: usize, pub relexed: usize, pub stream_eq: Option<bool> }
+/// An incremental document of any text, lexed totally (total parsing's lex). Created from or edited
+/// into any text, its tokens and lexer diagnostics (an unterminated token, an identifier with an
+/// invalid escape: parse_total's) are a fresh total lex's; an edit relexes a window
+/// (relex-family.ts, its total relex). A character no token begins with is a token of no kind. A
+/// total lex stops only at an invalid escape in a template: the document then holds no tokens and
+/// that error (lex_error), and the next edit relexes the whole text.
+pub struct TotalDoc { text: String, toks: Vec<AlignMeta>, lex_err: Option<LexError>, align: Option<TotalAlign>, validate: bool }
+impl TotalDoc {
+    pub fn new(text: String) -> TotalDoc {
+        let (toks, err) = scan_meta_total(&text);
+        let lex_err = err.map(|e| lex_error(&text, e));
+        let toks = if lex_err.is_some() { Vec::new() } else { toks };
+        TotalDoc { text, toks, lex_err, align: None, validate: false }
+    }
+    pub fn set_validate(&mut self, v: bool) { self.validate = v; }
+    pub fn text(&self) -> &str { &self.text }
+    pub fn alignment(&self) -> Option<&TotalAlign> { self.align.as_ref() }
+    /// The error the total lex of the current text stops at (None when there is none).
+    pub fn lex_error(&self) -> Option<&LexError> { self.lex_err.as_ref() }
+    /// The document's tokens: a fresh Vec the caller owns.
+    pub fn tokens(&self) -> Vec<Token<'_>> {
+        toks_from_meta(&self.text, &self.toks).into_iter().map(|t| Token { kind: tok_kind(&t), text: tok_text(&self.text, &t), off: t.off as usize, end: t.end as usize, nl: t.nl, kid: t.kid, lid: t.lid }).collect()
+    }
+    pub fn lex_diagnostics(&self) -> Vec<Diagnostic> { lex_diagnostics(&self.text, &toks_from_meta(&self.text, &self.toks)) }
+    pub fn edit(&mut self, edits: &[Edit]) {
+        let old_n = self.toks.len();
+        let relexed = match ${shared.relexEditsTotal(ir, '&self.text', '&self.toks', 'edits')} {
+            (text, toks, n, None) => { self.text = text; self.toks = toks; self.lex_err = None; n as usize }
+            // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
+            (_, _, _, Some(e)) => {
+                self.text = apply_edits(&self.text, edits);
+                self.lex_err = Some(lex_error(&self.text, e));
+                self.toks = Vec::new();
+                0
+            }
+        };
+        let stream_eq = if !self.validate { None } else if self.lex_err.is_some() { Some(scan_meta_total(&self.text).1.is_some()) } else { Some(check_stream_eq_total(&self.text, &self.toks)) };
+        self.align = Some(TotalAlign { old_n, new_n: self.toks.len(), relexed, stream_eq });
+    }
 }
 
 /// parse_with that also parses a rejected text: an accepted text gives parse_with's root and no
@@ -6077,10 +6136,7 @@ pub fn parse_total_work<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (O
     let mut lexd: Vec<Diagnostic> = Vec::new();
     let mut strict_lex: Option<Diagnostic> = None;
     if lex_err.is_some() {
-        let eo = match lex_err { Some(e) if e.kind == 4 => e.off, _ => -1 };
-        let u = lex_diags(src, &p.toks, eo);
-        let mut i = 0;
-        while i + 3 < u.len() { lexd.push(diagnostic_of(src, Diag { kind: u[i + 3], off: u[i], end: u[i + 1], rel_off: -1, rel_end: -1, arg: u[i + 2] })); i += 4; }
+        lexd = lex_diagnostics(src, &p.toks);
         if let Some(e) = lex_into(src, &mut p.toks, &mut g.lex) {
             let end = if e.end > e.off { e.end as usize } else { e.off as usize };
             let le = lex_error(src, e);
@@ -6167,6 +6223,44 @@ const RS_BATCH_TRIVIA = `    if args.get(1).map(|a| a.as_str()) == Some("batch-t
                 }
                 Err(_) => out.push_str("!\\n"),
             }
+        }
+        print!("{}", out);
+        return;
+    }
+`;
+// batch-total-edit: NUL-separated edit-session payloads ({init, batches}) in, one line per session
+// out: the TotalDoc's state after creation and after each batch, a JSON array of {r: tokens relexed
+// (-1 at creation), e: the offset of the error the total lex stops at (-1: none), t: the tokens as
+// flat (off, end, kid, lid, nl 0/1) runs, d: the lexer diagnostics as [off, end, message], s: validation}.
+const RS_BATCH_TOTAL_EDIT = `    if args.get(1).map(|a| a.as_str()) == Some("batch-total-edit") {
+        fn js(s: &str, out: &mut String) {
+            out.push('"');
+            for c in s.chars() { match c { '"' => out.push_str("\\\\\\""), '\\\\' => out.push_str("\\\\\\\\"), c if (c as u32) < 0x20 => out.push_str(&format!("\\\\u{:04x}", c as u32)), c => out.push(c) } }
+            out.push('"');
+        }
+        fn state(d: &TotalDoc, r: isize, s: bool, out: &mut String) {
+            let e = d.lex_error().map_or(-1, |e| e.off as isize);
+            out.push_str(&format!("{{\\"r\\":{},\\"e\\":{},\\"s\\":{},\\"t\\":[", r, e, s));
+            for (i, k) in d.tokens().iter().enumerate() { if i > 0 { out.push(','); } out.push_str(&format!("{},{},{},{},{}", k.off, k.end, k.kid, k.lid, k.nl as u8)); }
+            out.push_str("],\\"d\\":[");
+            for (i, g) in d.lex_diagnostics().iter().enumerate() { if i > 0 { out.push(','); } out.push_str(&format!("[{},{},", g.off, g.end)); js(&g.message, out); out.push(']'); }
+            out.push_str("]}");
+        }
+        let mut out = String::new();
+        for s in src.split('\\0') {
+            let (init, batches) = parse_edit_session(s).unwrap();
+            let mut d = TotalDoc::new(init);
+            d.set_validate(true);
+            out.push('[');
+            state(&d, -1, true, &mut out);
+            for batch in &batches {
+                let edits: Vec<Edit> = batch.iter().map(|&(s, e, ref t)| Edit { start: s, end: e, text: t.clone() }).collect();
+                d.edit(&edits);
+                let a = *d.alignment().unwrap();
+                out.push(',');
+                state(&d, a.relexed as isize, a.stream_eq.unwrap(), &mut out);
+            }
+            out.push_str("]\\n");
         }
         print!("{}", out);
         return;
@@ -6377,7 +6471,7 @@ fn main() {
         println!("{:.4}", t.elapsed().as_secs_f64() * 1000.0 / iters as f64);
         return;
     }
-${opts.recovery ? RS_BATCH_TOTAL + RS_BATCH_INTERP : ''}${opts.trivia ? RS_BATCH_TRIVIA : ''}    // batch: NUL-separated inputs in, one line per input out — the CST JSON, "-" for an input
+${opts.recovery ? RS_BATCH_TOTAL + RS_BATCH_TOTAL_EDIT + RS_BATCH_INTERP : ''}${opts.trivia ? RS_BATCH_TRIVIA : ''}    // batch: NUL-separated inputs in, one line per input out — the CST JSON, "-" for an input
     // the parser rejects, or "!" and the message for one that panicked (a lexer error panics).
     // One process start for a whole corpus.
     if args.get(1).map(|a| a.as_str()) == Some("batch") {

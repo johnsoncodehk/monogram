@@ -226,8 +226,8 @@ const sexpr: Lowering = {
       for: (_cx, v, from, to, body) => [`(for (${v} ${from.c} ${to.c})`, ...nest(body), ')'],
       forEach: (v, l, body) => [`(for-each (${v} ${l})`, ...nest(body), ')'],
       destructure: (_cx, s) => [form(s.declare ? 'define-values' : 'set-values!', form(...s.ids), s.call)],
-      lexStep: (_cx, s) => [form('lex-step!', s.text.c, s.pos, ...s.state, s.out, s.err)],
-      lexAll: (_cx, s) => [form('lex-all!', s.text.c, s.out, s.err)],
+      lexStep: (_cx, s) => [form(s.total ? 'lex-step-total!' : 'lex-step!', s.text.c, s.pos, ...s.state, s.out, s.err)],
+      lexAll: (_cx, s) => [form(s.total ? 'lex-all-total!' : 'lex-all!', s.text.c, s.out, s.err)],
     },
   },
   record: {
@@ -240,6 +240,7 @@ const sexpr: Lowering = {
     none: (cx, rec) => cx.atom(form('none', kebab(rec)), `opt_${rec}`, `opt_${rec}`),
     some: (cx, rec, r) => cx.atom(form('some', r.c), `opt_${rec}`, `opt_${rec}`),
     isSome: (_cx, r) => at(form('some?', r.c)),
+    unwrap: (cx, rec, r) => cx.atom(form('unwrap', r.c), `rec_${rec}`, `rec_${rec}`),
   },
   shape: {
     vConst: (cx, val) => cx.atom(form('val', val === null ? 'null' : typeof val === 'boolean' ? (val ? '#t' : '#f') : JSON.stringify(val)), 'val_any', 'val_any'),
