@@ -80,11 +80,6 @@ export type ShapePlan = {
   /** The synthesized attributes (index k): per engine arm the function computing it at the
    * arm's accept site (`syn<k>_<id>`), null where the arm takes the default. */
   syn: { name: string; dflt: Scalar | undefined; fns: (string | null)[]; slotRead: boolean }[];
-  /** The rules whose value a plan reads more of off a child slot than its value word and span (by
-   * rule name; '*': a child of no one rule): `syn`, a synthesized attribute, except where the child is
-   * the reading Pratt arm's own left operand (the rule itself at the arm's first slot); `arm`, the
-   * arm name. (target-rust.ts prints a Pratt frame that carries the word and span only for a rule in neither.) */
-  childReads: { syn: Set<string>; arm: Set<string> };
   /** The inherited scalar attributes an rd rule reads (index k: the context the engine sets at
    * each call of such a rule, Step.inh), with their defaults. */
   inh: { name: string; dflt: Scalar }[];
@@ -435,7 +430,7 @@ export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
   const ctxOf = (rule: string): string[] => (kinds.get(rule) === 'rd' ? reads.get(rule) ?? [] : spineAttr.has(rule) ? [spineAttr.get(rule)!] : []);
   const restarts: Restart[] = [];
   const tops: (string | null)[] = [], topDefault: boolean[] = [];
-  const cx: AttrCx = { inhK, synK, scalarInh, nodesAttrs, variants, topAttr, ctxOf, synDflt: syn.map((a) => a.dflt), synSlotRead: new Set(), childReads: { syn: new Set(), arm: new Set() }, needRule: new Map(), identCook: new Set() };
+  const cx: AttrCx = { inhK, synK, scalarInh, nodesAttrs, variants, topAttr, ctxOf, synDflt: syn.map((a) => a.dflt), synSlotRead: new Set(), needRule: new Map(), identCook: new Set() };
   const readStats: ReadStats = { fixed: 0, checked: 0, scan: 0, list: 0 };
   const recs: number[][] = [];
   for (const r of ir.rules) {
@@ -569,7 +564,7 @@ export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
   const mayMiss = fieldsMayMiss(fns, dn.dropped);
   fns.push(...EXTERNS, ...SPAN_FNS, ...ATTR_FNS, ...[...cooks].map(cookFn));
   return {
-    arms, fns, cooks: [...cooks], identCookTokens: [...cx.identCook], unsupported, syn, childReads: cx.childReads, inh: scalarInh, variantBit, variantDefault, tops, topDefault, restarts, tagStats, reads: readStats, needs, mayMiss, nodeKeys: nodeKeysOf(spec),
+    arms, fns, cooks: [...cooks], identCookTokens: [...cx.identCook], unsupported, syn, inh: scalarInh, variantBit, variantDefault, tops, topDefault, restarts, tagStats, reads: readStats, needs, mayMiss, nodeKeys: nodeKeysOf(spec),
     recs: arms.map((a) => recs[a.id] ?? []),
     armId: (rule, key) => { const id = ids.get(`${rule}|${key}`); if (id === undefined) throw new Error(`planShape: no engine arm ${rule} ${key}`); return id; },
     ir: { ...ir, rules: newRules, reuse: null },
@@ -677,8 +672,6 @@ type AttrCx = {
   synDflt: (Scalar | undefined)[];
   /** The synthesized attributes some arm reads off a child's slot (kept per slot: the rest are not). */
   synSlotRead: Set<number>;
-  /** ShapePlan.childReads. */
-  childReads: { syn: Set<string>; arm: Set<string> };
   /** The tokens of the leaves cooked by cookIdentSpan (ShapePlan.identCookTokens). */
   identCook: Set<string>;
   /** Each child read's vNeed and the child's rule (see ArmCompiler.need). */
@@ -1256,7 +1249,6 @@ class ArmCompiler {
         if (t.name === undefined) return this.ownSyn.has(k) ? call('selfSyn', int(k)) : { k: 'vConst', v: (this.cx.synDflt[k] ?? null) as Scalar };
         const o = this.one(s, t.name, out);
         this.cx.synSlotRead.add(k);
-        if (!(o.slot.rule === this.info.rule && this.pos.get(o.slot.node) === 0)) this.cx.childReads.syn.add(o.slot.rule ?? '*');
         return this.ifThere(o, () => call('slotSyn', int(k), v(o.idx)), () => ({ k: 'vAbsent' }), out);
       }
       case 'get': {
@@ -1320,7 +1312,6 @@ class ArmCompiler {
       case 'armOf': {
         const o = this.one(s, t.name, out);
         if (o.slot.kind === 'branch') return this.branchCase(o.slot, o.scope, out, (_bn, name) => ({ k: 'vConst', v: name }), () => ({ k: 'vAbsent' }));
-        this.cx.childReads.arm.add(o.slot.rule ?? '*');
         return this.ifThere(o, () => call('slotArmName', v(o.idx)), () => ({ k: 'vAbsent' }), out);
       }
       case 'node': {
