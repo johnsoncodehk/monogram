@@ -166,12 +166,11 @@ const tsTotalParam = (text: string): string => text
 
 // An unterminated token (a total lex; lex-family.ts openForm): where no token matched, its form,
 // before punctuation; delivered as its kind, recorded as the lex's last error.
-function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, rxTok: string | undefined): string {
+function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan): string {
   const push = t.skip
     ? `if (lexHasLineTerm(src, pos, e)) pendingNl = true; `
     : `${stateful ? 'emit' : 'push'}(pos, e, ${kidOf(ids, t.name)}, ${lidCallTs(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src.slice(pos, e)')}); `;
-  const scan = `if (total) { const e = ${shared.openScanner(t.name)}(src, pos); if (e >= 0) { err = { kind: 4, off: pos, end: e }; ${push}pos = e; continue; } }`;
-  return rxTok !== undefined && t.name === rxTok ? `    if (!prevIsValue()) ${scan}` : `    ${scan}`;
+  return `    if (total) { const e = ${shared.openScanner(t.name)}(src, pos); if (e >= 0) { err = { kind: 4, off: pos, end: e }; ${push}pos = e; continue; } }`;
 }
 
 // One token at a dispatch site: the shared scanner says where it ends; the lexer records it.
@@ -204,7 +203,7 @@ function buildLexCandidates(
     firsts.push(lexTokFirstBytes(t));
   }
   if (recovery) for (const t of shared.openTokens(ir)) {
-    codes.push(openTok(ir, t, shared, stateful, ids, rxTok));
+    codes.push(openTok(ir, t, shared, stateful, ids));
     firsts.push(lexTokFirstBytes(t));
   }
   for (const p of ir.puncts) {

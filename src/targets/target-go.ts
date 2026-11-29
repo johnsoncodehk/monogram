@@ -500,12 +500,12 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
 
 // An unterminated token (a total lex; lex-family.ts openForm): where no token matched, its form,
 // before punctuation; delivered as its kind, recorded as the lex's last error.
-function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, rxTok: string | undefined): string {
+function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan): string {
   const push = t.skip
     ? `if lexHasLineTerm(src[pos:e]) { pendingNl = true }; `
     : `${stateful ? 'emit' : 'pushTok'}(pos, e, ${kidOf(ids, t.name)}, ${lidCallGo(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src[pos:e]')}); `;
   const scan = `if total { if e := ${shared.openScanner(t.name)}(src, pos); e >= 0 { err = &lexErr{Kind: 4, Off: pos, End: e}; ${push}pos = e; continue } }`;
-  return rxTok !== undefined && t.name === rxTok ? `\t\tif !prevIsValue() ${scan}` : `\t\t${scan}`;
+  return `\t\t${scan}`;
 }
 // No token begins here: the lex stops. A total lex (the recovery module's, total parsing's) records
 // it as its last error and delivers the character as a token of no kind and no literal, which no rule
@@ -544,7 +544,7 @@ function buildLexCandidates(
     firsts.push(lexTokFirstBytes(t));
   }
   if (recovery) for (const t of shared.openTokens(ir)) {
-    codes.push(openTok(ir, t, shared, stateful, ids, rxTok));
+    codes.push(openTok(ir, t, shared, stateful, ids));
     firsts.push(lexTokFirstBytes(t));
   }
   for (const p of ir.puncts) {

@@ -1093,8 +1093,14 @@ export function openForm(t: LexTok): TokenPattern | null {
     default: return null;
   }
 }
-// The scanned tokens that have an unterminated form, in the lexer's order.
-export const openTokens = (ir: Pick<ParserIR, 'tokens' | 'tpl'> & { elements?: ElementPlan | null }): LexTok[] => scannedTokens(ir).filter((t) => openForm(t) !== null);
+// The scanned tokens that have an unterminated form, in the lexer's order. A regex with a context
+// (RegexCtx) has none: where the lexer's guess says a regex may begin and none closes, its strict
+// lex reads the slash as division, and a valid text relies on that (`/x//a`, a regex divided by
+// `a`: the guess calls the position after a regex one where a regex may begin). Which one it is,
+// only the parse knows (tsc rescans the slash from its parser); so an unclosed regex stays the
+// division and the parse's repairs.
+export const openTokens = (ir: Pick<ParserIR, 'tokens' | 'tpl' | 'regexCtx'> & { elements?: ElementPlan | null }): LexTok[] =>
+  scannedTokens(ir).filter((t) => openForm(t) !== null && t.name !== ir.regexCtx?.regexToken);
 
 type Family = { sets: CharSet[]; fns: Fn[]; runs: boolean; finds: boolean; stopSets: number[][] };
 const families = new WeakMap<ParserIR, Family>();

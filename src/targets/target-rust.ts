@@ -410,7 +410,7 @@ const rsUnexpected = (at: string, recovery = false, stateful = false): string =>
 ` : '') + `        ${rsFail(at, '0', 'pos as isize', 'pos as isize')}`;
 // An unterminated token (a total lex; lex-family.ts openForm): where no token matched, its form,
 // before punctuation; delivered as its kind, recorded as the lex's last error.
-function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, rxTok: string | undefined, errAt: string): string {
+function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, errAt: string): string {
   const nlVar = stateful ? 'st.pending_nl' : 'pending_nl';
   const kid = kidOf(ids, t.name);
   const lid = lidCall(shared.tokenLiterals(ir, t, ids.lids.slice(1)), '&b[pos..e]');
@@ -420,7 +420,7 @@ function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
       ? `st.emit(pos, e, ${kid}, ${lid}); `
       : `toks.push(mk_tok(pos, e, pending_nl, ${kid}, ${lid})); pending_nl = false; `;
   const scan = `if total { let e = ${shared.openScanner(t.name)}(src, pos as isize); if e >= 0 { let e = e as usize; ${errAt} = Some(LexErr { kind: 4, off: pos as isize, end: e as isize }); ${push}pos = e; continue; } }`;
-  return rxTok !== undefined && t.name === rxTok ? `        if !st.prev_is_value() { ${scan} }` : `        ${scan}`;
+  return `        ${scan}`;
 }
 // The recovery module's lexer takes `total`: lex_from_t / lex_into_t; lex_from and lex_into are
 // their strict forms (every other caller's, as the default module's).
@@ -501,7 +501,7 @@ function buildLexCandidates(
     firsts.push(lexTokFirstBytes(t));
   }
   if (recovery) for (const t of shared.openTokens(ir)) {
-    codes.push(openTok(ir, t, shared, stateful, ids, rxTok, errAt));
+    codes.push(openTok(ir, t, shared, stateful, ids, errAt));
     firsts.push(lexTokFirstBytes(t));
   }
   for (const p of ir.puncts) {

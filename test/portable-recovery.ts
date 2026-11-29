@@ -17,8 +17,12 @@ import { FACTS as RS_FACTS } from '../src/targets/target-rust.ts';
 // each accepted list input with one token deleted, inserted or replaced), for every runner:
 //   - the verdict (a tree and no diagnostic) is the oracle's and parse()'s, and an accepted text's
 //     root is parse()'s CST byte for byte (P2, P3);
-//   - a lexer error gives no tree and one diagnostic, the oracle lexer's message (a message, whose
-//     text holds a byte offset, is compared on ASCII inputs only in Go and Rust);
+//   - a text is lexed totally (lex-family.ts openForm): an unterminated token is a token of its kind
+//     with one diagnostic ("unterminated <Kind>", the lexer's, no repair), a character no token
+//     begins with a token the repairs skip; such a text gives a tree, and its strict error is
+//     parse()'s: the oracle lexer's message where the oracle's lexer refuses it (a message, whose
+//     text holds a byte offset, is compared on ASCII inputs only in Go and Rust). A lexer error a
+//     total lex does not continue past (a template's) gives no tree and that one diagnostic;
 //   - a parser reject gives a tree (P1) that keeps the contract (test/recovery-contract.ts: P4
 //     lossless, P5 one diagnostic per repair node, P10 repair validity where it is checkable: GATED
 //     for repairs that are only `$missing`, COUNTED for repairs with an `$error`: blanking a skipped
@@ -169,6 +173,8 @@ function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracleOut: 
   const ascii = srcs.map((s) => /^[\x00-\x7f]*$/.test(s));
   const nRules = portableIR(grammar).rules.length;
   const lex = runners.find((r) => r.lexToks)!.lexToks!;
+  // The tokens total parsing reads (the TS target's total lex), for every runner's bound.
+  const lexTotal = runners.find((r) => r.lexTotal)?.lexTotal;
   // A sample token of each kind that is no literal, for P10's `expected <Kind>` repairs, and a
   // minimal operand of each Pratt rule, for its `expected <Rule>` (withOperandSamples).
   const kindSamples = new Map<string, string>();
@@ -192,7 +198,7 @@ function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracleOut: 
     const p10Hits = p10Lists.map(() => 0);
     const p10Failing = new Set<string>();
     const bad: string[] = [];
-    let acc = 0, rec = 0, lexEq = 0, maxK = 0, maxAtt = 0, maxScope = 0;
+    let acc = 0, rec = 0, lexEq = 0, lexTot = 0, maxK = 0, maxAtt = 0, maxScope = 0;
     const rows: (ContractRow | null)[] = [];
     const at = (i: number) => JSON.stringify(srcs[i]!.length > 90 ? srcs[i]!.slice(0, 90) + '…' : srcs[i]);
     got.forEach((g, i) => {
@@ -212,8 +218,12 @@ function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracleOut: 
         return;
       }
       const werr = w.err ?? '';
-      if (!werr.startsWith('Parse error')) {
-        if (g.root || g.errors.length !== 1) { bad.push(`a lexer error gave ${g.root ? 'a tree and ' : ''}${g.errors.length} diagnostics — ${at(i)}`); return; }
+      // The lexer's diagnostics of a total lex (an unterminated token) are no repairs.
+      const repairs = g.errors.filter((e) => !e[2].startsWith('unterminated '));
+      const lexed = werr.startsWith('Parse error') && repairs.length === g.errors.length;
+      if (!werr.startsWith('Parse error') && !g.root) {
+        // A lexer error a total lex does not continue past (a template's): no tree, the oracle's message.
+        if (g.errors.length !== 1 || g.errors[0]![2].startsWith('Unexpected character')) { bad.push(`a lexer error gave no tree and ${g.errors.length} diagnostics — ${at(i)}`); return; }
         if (!r.utf8Edits || ascii[i]) {
           if (primaryLexMsg(werr) !== primaryLexMsg(g.errors[0]![2])) bad.push(`lexer error ${JSON.stringify(g.errors[0]![2])}, the oracle's ${JSON.stringify(werr)} — ${at(i)}`);
           else lexEq++;
@@ -223,31 +233,43 @@ function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracleOut: 
       rec++;
       if (!g.root || g.cst === undefined) { bad.push(`P1: a reject gave no tree — ${at(i)}`); return; }
       if (g.strict === null) { bad.push(`a reject gave no strict error — ${at(i)}`); return; }
-      const [off, , msg, relOff] = g.strict;
-      const mine = `Parse error at offset ${off}: ${msg}`;
-      if (mine !== werr.replace(FARTHEST_HINT, '')) bad.push(`P7: strict error ${JSON.stringify(mine)}, the interpreter's ${JSON.stringify(werr)} — ${at(i)}`);
-      else primary++;
-      const far = FARTHEST_HINT.exec(werr);
-      farN++;
-      if ((far ? Number(far[1]) : -1) === relOff) farEq++;
-      const first = g.errors[0]?.[0] ?? -1;
-      if (first === off) firstEq++; else if (first < off) firstBefore++; else firstAfter++;
-      // The strict parse stops at the failing entry's start; where it got farthest is its related location.
-      const fo = relOff >= 0 ? relOff : off;
-      if (first === fo) farFirstEq++; else if (first < fo) farFirstBefore++; else farFirstAfter++;
+      if (!werr.startsWith('Parse error')) {
+        // A total lex of a text the oracle's lexer refuses: parse()'s error is the oracle lexer's.
+        lexTot++;
+        if (!r.utf8Edits || ascii[i]) {
+          if (primaryLexMsg(werr) !== primaryLexMsg(g.strict[2])) bad.push(`lexer error ${JSON.stringify(g.strict[2])}, the oracle's ${JSON.stringify(werr)} — ${at(i)}`);
+          else lexEq++;
+        } else lexEq++;
+      } else {
+        if (!lexed) lexTot++;
+        const [off, , msg, relOff] = g.strict;
+        const mine = `Parse error at offset ${off}: ${msg}`;
+        if (mine !== werr.replace(FARTHEST_HINT, '')) bad.push(`P7: strict error ${JSON.stringify(mine)}, the interpreter's ${JSON.stringify(werr)} — ${at(i)}`);
+        else primary++;
+        const far = FARTHEST_HINT.exec(werr);
+        farN++;
+        if ((far ? Number(far[1]) : -1) === relOff) farEq++;
+        const first = repairs[0]?.[0] ?? -1;
+        if (first === off) firstEq++; else if (first < off) firstBefore++; else firstAfter++;
+        // The strict parse stops at the failing entry's start; where it got farthest is its related location.
+        const fo = relOff >= 0 ? relOff : off;
+        if (first === fo) farFirstEq++; else if (first < fo) farFirstBefore++; else farFirstAfter++;
+      }
       if (g.maxAttempts > RM_MAX_BARS + 1) bad.push(`recovery: a scope took ${g.maxAttempts} attempts, over ${RM_MAX_BARS + 1} — ${at(i)}`);
-      let nTok = 0;
-      try { nTok = tokenize(srcs[i]!).length; } catch { /* counted as no token */ }
+      let nTok = lexTotal?.(srcs[i]!)?.length ?? 0;
+      if (!lexTotal) try { nTok = tokenize(srcs[i]!).length; } catch { /* counted as no token */ }
       const bound = g.attempts * (nTok + 1) * nRules;
       maxK = Math.max(maxK, g.steps / Math.max(1, bound));
       if (g.steps > TOTAL_K * bound) bad.push(`recovery: ${g.steps} steps, over the bound ${TOTAL_K} × ${g.attempts} attempts × (tokens + 1) × ${nRules} rules — ${at(i)}`);
       maxAtt = Math.max(maxAtt, g.attempts);
       maxScope = Math.max(maxScope, g.maxAttempts);
       if (r.lexToks) {
-        const toks = r.lexToks(srcs[i]!)!;
+        // The tokens the tree is made of (a total lex's); P5 over the repairs' diagnostics. P10 is not
+        // checkable on a text a total lex found an error in: a repaired text is still no lexer's.
+        const toks = (r.lexTotal ?? r.lexToks)(srcs[i]!)!;
         const strict = r.interp([srcs[i]!], 1 << 30)[0]!.steps;
-        const row = checkContract(srcs[i]!, toks, JSON.parse(g.cst), g.errors.map((e) => [e[0], e[1], e[2]]), g.steps, g.attempts, strict, samples,
-          (s) => oracleOut(s).ok, bad, (k) => k === 'missing-only' && !greedy.includes(srcs[i]!));
+        const row = checkContract(srcs[i]!, toks, JSON.parse(g.cst), repairs.map((e) => [e[0], e[1], e[2]]), g.steps, g.attempts, strict, samples,
+          (s) => oracleOut(s).ok, bad, (k) => lexed && k === 'missing-only' && !greedy.includes(srcs[i]!));
         if (greedy.includes(srcs[i]!)) { if (row && row.p10 === 'missing-only' && !row.p10ok) p10Failing.add(srcs[i]!), p10Lists.forEach(([, l], j) => { if (l.includes(srcs[i]!)) p10Hits[j]!++; }); }
         const m = editOf.get(srcs[i]!), o = m && got[index.get(m.orig) ?? -1];
         if (row && m && o?.ok && o.cst !== undefined) Object.assign(row, damage(JSON.parse(g.cst), JSON.parse(o.cst), toks, m.at, m.ins, srcs[i]!.length - m.orig.length));
@@ -270,7 +292,7 @@ function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracleOut: 
     if (knownHits !== known.length) bad.push(`expected-fail: ${knownHits} of ${known.length} listed verdict divergences remain: remove the ones that agree now`);
     if (r.lexToks) p10Lists.forEach(([name, l], j) => { if (p10Hits[j] !== l.length) bad.push(`P10 expected-fail: ${p10Hits[j]} of ${l.length} listed ${name} remain: remove the ones that hold now (${JSON.stringify(l.filter((x) => !p10Failing.has(x)))})`); });
     if (farEq < (RECOVERY_FARTHEST_FLOOR[c.grammar] ?? 0)) bad.push(`farthest agreement ${farEq} dropped below its recorded floor ${RECOVERY_FARTHEST_FLOOR[c.grammar]}`);
-    console.log(`  ${c.grammar}/${r.label}: recovery ${bad.length ? `${bad.length} MISMATCH` : 'ok'} over ${srcs.length} inputs (${mutants.length} mutants): ${acc} accepted with no errors, ${rec} rejected and recovered (lexer ≡ oracle ${lexEq}; strict error ≡ interpreter ${primary}, farthest ≡ its hint on ${farEq}/${farN} (counted); the first repair at the strict error ${firstEq}, before it ${firstBefore}, after it ${firstAfter}; at its farthest token ${farFirstEq}, before ${farFirstBefore}, after ${farFirstAfter}); steps ≤ ${maxK.toFixed(3)} × attempts × (tokens + 1) × rules; attempts per input ≤ ${maxAtt}, per scope ≤ ${maxScope}`);
+    console.log(`  ${c.grammar}/${r.label}: recovery ${bad.length ? `${bad.length} MISMATCH` : 'ok'} over ${srcs.length} inputs (${mutants.length} mutants): ${acc} accepted with no errors, ${rec} rejected and recovered (lexer ≡ oracle ${lexEq}; with a total lex's error ${lexTot};strict error ≡ interpreter ${primary}, farthest ≡ its hint on ${farEq}/${farN} (counted); the first repair at the strict error ${firstEq}, before it ${firstBefore}, after it ${firstAfter}; at its farthest token ${farFirstEq}, before ${farFirstBefore}, after ${farFirstAfter}); steps ≤ ${maxK.toFixed(3)} × attempts × (tokens + 1) × rules; attempts per input ≤ ${maxAtt}, per scope ≤ ${maxScope}`);
     if (r.lexToks) console.log(summarize(`  ${c.grammar}/${r.label} on the mutants`, rows).split('\n').map((l, j) => (j ? `    ${l}` : l)).join('\n'));
     for (const smp of bad.slice(0, 10)) console.log(`      ${smp}`);
     gate.failures += bad.length;
@@ -318,6 +340,60 @@ function interpCheck(c: Case, grammar: Grammar, r: Runner, srcs: string[], own: 
   }
 }
 
+// ── A total lex, where each kind ends (lex-family.ts openForm) ──
+// Each input alone and inside a larger valid text, for every runner: a tree; exactly one
+// "unterminated <Kind>" diagnostic per unterminated token, its span the token's, which ends where
+// its declaration says (a string before the line terminator, a block comment at the end of input;
+// an unclosed regex stays the strict lex's division, lex-family.ts openTokens); the leaves after it are the tokens a fresh lex of the rest gives; every unit that is
+// no whitespace lies in a leaf or in an unterminated token. A character no token begins with is a
+// leaf the repairs skip, with its diagnostic. (ASCII inputs: byte offsets are UTF-16 units.)
+type LexCase = { src: string; unterm: [number, number][]; skip: [number, number][] };
+const eol = (s: string, a: number): number => { const m = /[\n\r\u2028\u2029]/.exec(s.slice(a)); return m ? a + m.index : s.length; };
+const lexCase = (src: string, opens: [string, 'eol' | 'end'][], skip: [number, number][] = []): LexCase =>
+  ({ src, unterm: opens.map(([o, to]) => { const a = src.indexOf(o); return [a, to === 'eol' ? eol(src, a) : src.length]; }), skip });
+const LEX_TOTAL: LexCase[] = [
+  lexCase('"abc', [['"abc', 'eol']]),
+  lexCase("'abc\n x", [["'abc", 'eol']]),
+  lexCase('/* x', [['/* x', 'end']]),
+  lexCase('x = /abc', []),
+  lexCase('let y = 1;\nlet a = "abc\nlet b = 2;', [['"abc', 'eol']]),
+  lexCase('let y = 1;\n/* x\nlet b = 2;', [['/* x', 'end']]),
+  lexCase('let y = 1;\nx = /abc\nlet b = 2;', []),
+  lexCase("let a = 'x' + 'abc\nlet c = /re/g; /* a */ /** b", [["'abc", 'eol'], ['/** b', 'end']]),
+  lexCase('let a = 1;\n\u0001 let b = 2;', [], [[11, 12]]),
+];
+function lexTotalClass(c: Case, runners: Runner[], tokenize: (s: string) => Tok[]): void {
+  type J = { tokenType?: string; rule?: string; offset: number; end: number; children?: J[] };
+  const leavesOf = (n: J, out: [number, number][] = []): [number, number][] => { if (n.children) n.children.forEach((k) => leavesOf(k, out)); else if (n.tokenType !== undefined) out.push([n.offset, n.end]); return out; };
+  for (const r of runners) {
+    const got = r.total(LEX_TOTAL.map((l) => l.src));
+    const bad: string[] = [];
+    got.forEach((g, i) => {
+      const { src, unterm, skip } = LEX_TOTAL[i]!;
+      const at = JSON.stringify(src);
+      if (!g.root || g.cst === undefined) { bad.push(`no tree — ${at}`); return; }
+      const un = g.errors.filter((e) => e[2].startsWith('unterminated ')).map((e): [number, number] => [e[0], e[1]]);
+      if (JSON.stringify(un) !== JSON.stringify(unterm)) bad.push(`unterminated tokens ${JSON.stringify(un)}, by their declarations ${JSON.stringify(unterm)} — ${at}`);
+      for (const [a, b] of skip) if (!g.errors.some((e) => e[0] <= a && e[1] >= b && e[2].startsWith('unexpected'))) bad.push(`no diagnostic skips [${a}, ${b}) — ${at}`);
+      const leaves = leavesOf(JSON.parse(g.cst) as J);
+      const stops = [...unterm, ...skip].sort((x, y) => x[0] - y[0]);
+      stops.forEach(([, b], k) => {
+        const next = k + 1 < stops.length ? stops[k + 1]![0] : src.length;
+        const fresh = tokenize(src.slice(b, next)).map((t): [number, number] => [b + t.offset, b + t.offset + t.text.length]);
+        const mine = leaves.filter(([o]) => o >= b && o < next);
+        if (JSON.stringify(mine) !== JSON.stringify(fresh)) bad.push(`after [.., ${b}): leaves ${JSON.stringify(mine)}, a fresh lex of the rest ${JSON.stringify(fresh)} — ${at}`);
+      });
+      for (let u = 0; u < src.length; u++) {
+        if (/\s/.test(src[u]!) || leaves.some(([a, b]) => a <= u && u < b) || unterm.some(([a, b]) => a <= u && u < b)) continue;
+        bad.push(`unit ${u} lies in no leaf and no unterminated token — ${at}`); break;
+      }
+    });
+    gate.failures += bad.length;
+    for (const b of bad.slice(0, 10)) console.log(`  ${c.grammar}/${r.label}: TOTAL LEX ${b}`);
+    console.log(`  ${c.grammar}/${r.label}: total lex ${bad.length ? `${bad.length} MISMATCH` : 'ok'} on ${LEX_TOTAL.length} inputs (each kind ends where its declaration says; the rest lexes fresh)`);
+  }
+}
+
 // Beyond ECMAScript, the grammars whose plan has a recovery encoding of its own (a capped prefix's
 // cap on a REC_N_SEQ entry: recovery-family.ts riNudOf), on their lists.
 const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc']);
@@ -325,7 +401,8 @@ for (const p of await prepareAll(selectedCases().filter((c) => RECOVERY_GRAMMARS
   if (!RECOVERY_GRAMMARS.has(p.c.grammar)) continue;
   const { c, grammar, runners, oracleOut, tokenize } = p;
   // The expected-fail inputs are run whatever the seeded mutants are (a new grammar literal reshuffles them).
-  recoveryClass(c, grammar, runners, oracleOut, [...parityCorpus(p).map((i) => i.src), ...c.accept, ...c.reject, ...(c.grammar === 'typescript' ? CURATED_TS : []), ...(RECOVERY_VERDICT_EXPECTED_FAIL[c.grammar] ?? [])], tokenize);
+  recoveryClass(c, grammar, runners, oracleOut, [...parityCorpus(p).map((i) => i.src), ...c.accept, ...c.reject, ...(c.grammar === 'typescript' ? CURATED_TS : []), ...(RECOVERY_VERDICT_EXPECTED_FAIL[c.grammar] ?? []), ...LEX_TOTAL.map((l) => l.src)], tokenize);
+  if (c.grammar === 'javascript' || c.grammar === 'typescript') lexTotalClass(c, runners, tokenize);
 }
 
 finish('total parsing (parseTotal) on the corpus, the lists and the mutation corpus');
