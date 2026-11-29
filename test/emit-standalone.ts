@@ -59,6 +59,15 @@ const HIGHLIGHT_GOLDEN: { grammar: 'typescript' | 'javascript'; src: string; tre
   { grammar: 'javascript', src: "class C { get x() { return this.y; } }", tree: true, spans: [[0, 5, 'storage.type.class'], [6, 7, 'entity.name.type'], [8, 9, 'punctuation.bracket.curly'], [10, 13, 'storage.type.property'], [14, 15, 'variable.other.property'], [15, 16, 'punctuation.bracket.round'], [16, 17, 'punctuation.bracket.round'], [18, 19, 'punctuation.bracket.curly'], [20, 26, 'keyword.control.flow'], [27, 31, 'variable.language.this'], [31, 32, 'punctuation.accessor'], [32, 33, 'variable.other.property'], [33, 34, 'punctuation.terminator.statement'], [35, 36, 'punctuation.bracket.curly'], [37, 38, 'punctuation.bracket.curly']] },
 ];
 
+// The output layer's HTML (highlightToHtml) for three inputs: escaping (`<`, `&`), a merged run
+// (`))`), a comment, an unterminated string, a template hole, and a text with no tree (an invalid
+// template escape), whose text after the lexer error is left unwrapped.
+const HTML_GOLDEN: { grammar: 'typescript' | 'javascript'; src: string; html: string }[] = [
+  { grammar: 'typescript', src: "if (a < b && c) g(f(x)); // <b>&", html: "<span class=\"hl-keyword-control-conditional\">if</span> <span class=\"hl-punctuation-bracket-round\">(</span><span class=\"hl-variable-other\">a</span> <span class=\"hl-keyword-operator-relational\">&lt;</span> <span class=\"hl-variable-other\">b</span> <span class=\"hl-keyword-operator-logical\">&amp;&amp;</span> <span class=\"hl-variable-other\">c</span><span class=\"hl-punctuation-bracket-round\">)</span> <span class=\"hl-entity-name-function\">g</span><span class=\"hl-punctuation-bracket-round\">(</span><span class=\"hl-entity-name-function\">f</span><span class=\"hl-punctuation-bracket-round\">(</span><span class=\"hl-variable-other\">x</span><span class=\"hl-punctuation-bracket-round\">))</span><span class=\"hl-punctuation-terminator-statement\">;</span> <span class=\"hl-comment-line-double-slash\">// &lt;b&gt;&amp;</span>" },
+  { grammar: 'typescript', src: "let s = 'a&b", html: "<span class=\"hl-storage-type\">let</span> <span class=\"hl-variable-other\">s</span> <span class=\"hl-keyword-operator-assignment\">=</span> <span class=\"hl-string-quoted-double\">'a&amp;b</span>" },
+  { grammar: 'javascript', src: "x = `t${y}` + `\\u{`;", html: "<span class=\"hl-variable-other\">x</span> <span class=\"hl-keyword-operator-assignment\">=</span> <span class=\"hl-string-quoted-other-template\">`t</span><span class=\"hl-punctuation-definition-template-expression\">${</span><span class=\"hl-variable-other\">y</span><span class=\"hl-punctuation-definition-template-expression\">}</span><span class=\"hl-string-quoted-other-template\">`</span> <span class=\"hl-keyword-operator-arithmetic\">+</span> `\\u{`;" },
+];
+
 const RUNNER = (samples: string[]) => `import { parse, visit, tree, tokenize } from './parser.ts';
 import { objectify } from './obj.ts';
 declare const process: { stdout: { write(s: string): void } };
@@ -150,7 +159,8 @@ for (const c of CASES) {
 // the parser with total parsing and trivia, and src/editor/gen-direct.ts) of javascript and
 // typescript: each type-checks alone under `tsc --strict` with the options that reject anything
 // unused (as the project's own tsconfig.json), in one tsc run. The highlighter module then runs
-// from there on the inputs of HIGHLIGHT_GOLDEN and gives exactly their (start, end, role) spans.
+// from there on the inputs of HIGHLIGHT_GOLDEN and gives exactly their (start, end, role) spans, and
+// on the inputs of HTML_GOLDEN exactly their HTML.
 // target-js is exempt from these four options: it is retiring (replaced by this target) and its
 // emission still has 159 such diagnostics (112 unreachable statements after a matcher's
 // exhaustive return, 41 unused locals, 6 all-unused declarations); the exemption ends when
@@ -190,6 +200,11 @@ for (const c of CASES) {
     for (let i = 0; i < spans.length; i += 3) got.push([spans[i]!, spans[i + 1]!, m.HIGHLIGHT_ROLES[spans[i + 2]!]!]);
     const show = (xs: [number, number, string][]) => xs.map(([a, b, r]) => `${JSON.stringify(c.src.slice(a, b))} ${r}`).join(', ');
     check(`highlight (${c.grammar}) ${JSON.stringify(c.src)}`, tree === c.tree && JSON.stringify(got) === JSON.stringify(c.spans), `tree ${tree}; got ${show(got)}\n    want ${show(c.spans)}`);
+  }
+  for (const c of HTML_GOLDEN) {
+    const m = await import(pathToFileURL(join(dir, `${c.grammar}-highlight.ts`)).href) as { highlightToHtml(src: string): string };
+    const got = m.highlightToHtml(c.src);
+    check(`highlightToHtml (${c.grammar}) ${JSON.stringify(c.src)}`, got === c.html, `got ${JSON.stringify(got)}\n    want ${JSON.stringify(c.html)}`);
   }
 }
 
