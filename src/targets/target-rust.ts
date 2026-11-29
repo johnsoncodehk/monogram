@@ -14,12 +14,12 @@
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type RuleIR, type NudRef, type Step, type Alt, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, isFirstGuardable, groupByPreserveOrder, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, prattBp, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, isFirstGuardable, groupByPreserveOrder, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, RM_DIAGS, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
-import { beginRsShape, RS_SLOT, rsIsPlanFn, rsPlanFns, rsShapeCall, rsShapeLowering, rsShapeRuntime, rsVForm, rsVHooks, rsVPub, rsVRule, setRsShape, type RsShape } from './rust-shape.ts';
+import { beginRsShape, RS_SLOT, rsIsPlanFn, rsPlanFns, rsShapeCall, rsShapeLowering, rsShapeRuntime, setRsShape, type RsShape } from './rust-shape.ts';
 import { ATOM, COMPARISON, findAnyName, stopBytes, unitMask, isList, isNum, isOpt, isRec, isRecList, isValList, isValTy, recName, type BinOp, type ListTy, type Lowering, type MetaInt, type MkMeta, type R, type TokInt } from '../ir/algo-ir.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
 import { type TextUnits, firstUnit, unitLen } from '../grammar/text-units.ts';
@@ -165,16 +165,20 @@ const ckLetRs = (d: Dispatch) => `let ${d.sections.some((sec) => (sec.by === 're
 // cost instructions (+2 to +9%: LLVM does not treat the call as it treats the frame in place),
 // and a macro expands to the frame in place. The list's locals are passed by name (hygiene).
 // The two macros, with only the rules in `uses` (rsMacroUses); a macro none of whose rules is used is not printed.
-const macrosRs = (uses: Set<string>): string => {
+const macrosRs = (uses: Set<string>, typed: boolean): string => {
+  // node $rid finished from `sb` (the arm's const argument in the typed build: finRs), and a commit's
+  // hand-over of it after `$set` (rsAcceptRs)
+  const fin = (sb: string, save: string) => (typed ? `$p.fin::<{ $rid }>(${sb}, $p.off_at(${save}), ${save})` : `$p.finish($rid, ${sb}, $p.off_at(${save}), ${save})`);
+  const accept = (sb: string, save: string) => (typed ? `$p.fin_push::<{ $rid }>(${sb}, $p.off_at(${save}), ${save}); $($set)* return true;` : `let n = ${fin(sb, save)}; $($set)* return Some(n);`);
   const cand = (last: boolean) => `    (${last ? 'last ' : ''}$p:ident, $sb:ident, $ck:ident, $save:ident, $best:ident, $best_pos:ident, $rid:expr, $c:expr, $more:block) => {
-        if $c { $best = Some($p.finish($rid, $sb, $p.off_at($save), $save)); $best_pos = $p.pos; $more${last ? '' : ' $ck = $p.b.checkpoint();'} } else { $p.scratch.truncate($sb); $p.b.restore($ck); } $p.back($save);
+        if $c { $best = Some(${fin('$sb', '$save')}); $best_pos = $p.pos; $more${last ? '' : ' $ck = $p.b.checkpoint();'} } else { $p.scratch.truncate($sb); $p.b.restore($ck); } $p.back($save);
     };`;
   const candRules = [...(uses.has('cand_last') ? [cand(true)] : []), ...(uses.has('cand') ? [cand(false)] : [])];
   const commitRules: Record<string, string> = {
     nud: `    ($p:ident, $rid:expr, $c:expr, $m:ident, nud $t:tt $cp:tt) => { commit!($p, $rid, $c, $m, { $p.form = 0; $p.tail = $t; $p.capped = $cp; }) };`,
-    undo: `    ($p:ident, $rid:expr, $c:expr, undo, { $($set:tt)* }) => {{ let m = $p.mark(); if $c { let n = $p.finish($rid, m.sb, $p.off_at(m.pos), m.pos); $($set)* return Some(n); } $p.reset(m); }};`,
-    undo_ne: `    ($p:ident, $rid:expr, $c:expr, undo_ne, { $($set:tt)* }) => {{ let m = $p.mark(); if $c && $p.pos > m.pos { let n = $p.finish($rid, m.sb, $p.off_at(m.pos), m.pos); $($set)* return Some(n); } $p.reset(m); }};`,
-    clean: `    ($p:ident, $rid:expr, $c:expr, clean, { $($set:tt)* }) => {{ let save = $p.pos; let sb = $p.scratch.len(); if $c { let n = $p.finish($rid, sb, $p.off_at(save), save); $($set)* return Some(n); } }};`,
+    undo: `    ($p:ident, $rid:expr, $c:expr, undo, { $($set:tt)* }) => {{ let m = $p.mark(); if $c { ${accept('m.sb', 'm.pos')} } $p.reset(m); }};`,
+    undo_ne: `    ($p:ident, $rid:expr, $c:expr, undo_ne, { $($set:tt)* }) => {{ let m = $p.mark(); if $c && $p.pos > m.pos { ${accept('m.sb', 'm.pos')} } $p.reset(m); }};`,
+    clean: `    ($p:ident, $rid:expr, $c:expr, clean, { $($set:tt)* }) => {{ let save = $p.pos; let sb = $p.scratch.len(); if $c { ${accept('sb', 'save')} } }};`,
   };
   const commits = Object.keys(commitRules).filter((k) => uses.has(k)).map((k) => commitRules[k]!);
   return `${candRules.length ? `/// A longest-match candidate (target-rust.ts candRs): if \`$c\` (it matched and beats the best so far),
@@ -1288,6 +1292,24 @@ const aid = (rule: string, key: string, rid: number): number => (SHAPE_RS ? SHAP
 // a const argument: the builder's finish_arm::<id> calls that arm's construct plan directly (no
 // dispatch on the arm at run time; rust-shape.ts).
 const finRs = (id: number | string, rest: string, p = 'self'): string => (SHAPE_RS ? `${p}.fin::<{ ${id} }>(${rest})` : `${p}.finish(${id}, ${rest})`);
+// How a rule function hands over its node. The typed build (SHAPE_RS): the function pushes its own
+// finished node onto the scratch stack, where its reader's construct plan reads it, and returns only
+// whether it matched (`bool`, in a register); one that fails leaves the stack as it found it. The CST
+// build: the function returns the node (Option<Spanned>, read for its span by the recovery engine and
+// the reuse entry) and the caller pushes it (call_rule).
+const rsRuleTy = (): string => (SHAPE_RS ? 'bool' : 'Option<Spanned<B::H>>');
+const rsNo = (): string => (SHAPE_RS ? 'false' : 'None');
+const rsPeekOrFail = (p = 'self'): string => (SHAPE_RS ? `let t = match ${p}.peek() { Some(t) => t, None => return false };` : `let t = ${p}.peek()?;`);
+// An accept site: `set`, then node `id` finished and handed over (returned, or pushed).
+const rsAcceptRs = (id: number | string, rest: string, set = ''): string =>
+  (SHAPE_RS ? `${set}self.fin_push::<{ ${id} }>(${rest}); return true;` : `${set}return Some(${finRs(id, rest)});`);
+// A longest-match frame's close: its best node handed over (the typed build pushes it).
+const rsBestRs = (): string => (SHAPE_RS ? 'self.push_best(best)' : 'best');
+// A building call run only to recognize (its node dropped): the CST build drops the returned node;
+// the typed build's callee pushed it, so `built` pops it again (rec_built); `call` is over `p`.
+const rsDropRs = (recv: string, call: string, direct: string): string => (SHAPE_RS ? `${recv}.${rsLib('rec_built')}(|p| ${call})` : `${direct}.is_some()`);
+// The method a root read calls: the entry rule (its node returned), or parse_root (popped).
+const rsRootCall = (ir: ParserIR): string => (SHAPE_RS ? 'parse_root' : `parse_${ir.entry}`);
 // The step walk's Rust spelling (parser-ir.ts, StepLowering), over the receiver `recv`: `self`
 // at a rule's top level (children accumulate on `self.scratch`), `p` inside a closure or a method
 // that took `let p = self`; `r`: in recognize form (ParserIR.forms), advancing and building
@@ -1302,10 +1324,10 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true):
     lit: (s) => (gtCompLit(ids, s) ? `${recv}.${rsLib('match_comp')}(${lidOf(ids, s.value)})` : `${recv}.${rsLib(`match_lit${R}`)}(${lidOf(ids, s.value)})`),
     tok: (name) => `${recv}.${rsLib(`match_tok${R}`)}(${kidOf(ids, name)})`,
     // Recognized, an interpolated template runs its building matcher and its node is dropped.
-    template: (name, hole) => `(${recv}.${rsLib(`match_tok${R}`)}(${kidOf(ids, name)}) || ${r ? `${recv}.match_template(Parser::parse_${hole}).is_some()` : `${recv}.${rsLib('call_rule')}(|p| p.match_template(Parser::parse_${hole}))`})`,
+    template: (name, hole) => `(${recv}.${rsLib(`match_tok${R}`)}(${kidOf(ids, name)}) || ${r ? rsDropRs(recv, `p.match_template(Parser::parse_${hole})`, `${recv}.match_template(Parser::parse_${hole})`) : `${recv}.${rsLib('call_rule')}(|p| p.match_template(Parser::parse_${hole}))`})`,
     rule: (name) => (r ? `${recv}.rec_${name}()` : `${recv}.${rsLib('call_rule')}(Parser::parse_${name})`),
     // Recognized, a Pratt rule runs its building form and its node is dropped (ParserIR.forms).
-    ruleBp: (name, bp) => (r ? `${recv}.${name}_bp(${bp}).is_some()` : `${recv}.${rsLib('call_rule')}(|p| p.${name}_bp(${bp}))`),
+    ruleBp: (name, bp) => (r ? rsDropRs(recv, `p.${name}_bp(${bp})`, `${recv}.${name}_bp(${bp})`) : `${recv}.${rsLib('call_rule')}(|p| p.${name}_bp(${bp}))`),
     // Declared target contexts (assign-targets.ts): computed only in the building form (a
     // recognized rd rule computes no form). A container arm's steps run in a fresh accumulator,
     // the enclosing one kept in a local of the frame (no stack: nothing allocated per parse).
@@ -1452,7 +1474,7 @@ const rsRuleBase = (ids: LexIdPlan, recv: string) => ({
 // (a tie only chooses which node, and none is built). A Pratt rule runs its building form and
 // drops the node (the lookahead around it undoes the builder: Forms.lookBuilds).
 function ruleR(r: RuleIR, ids: LexIdPlan): string {
-  if (r.kind === 'pratt') return `    fn rec_${r.name}(&mut self) -> bool { self.parse_${r.name}().is_some() }`;
+  if (r.kind === 'pratt') return `    fn rec_${r.name}(&mut self) -> bool { ${rsDropRs('self', `p.parse_${r.name}()`, `self.parse_${r.name}()`)} }`;
   return ruleShell(r, ids, {
     ...rsRuleBase(ids, 'p'),
     steps: rsSteps(ids, 'p', true),
@@ -1482,20 +1504,20 @@ function rdFormRs(r: RdRule) {
 function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan): string {
   const rid = ruleIdOf(ar, r.twinOf ?? r.name);
   const F = rdFormRs(r);
-  const sig = `    fn parse_${r.name}(&mut self) -> Option<Spanned<B::H>> {`;
+  const sig = `    fn parse_${r.name}(&mut self) -> ${rsRuleTy()} {`;
   return ruleShell(r, ids, {
     ...rsRuleBase(ids, 'self'),
     steps: rsSteps(ids, 'self', false),
     fn: (lines) => `${sig}\n${lines.join('\n')}\n    }`,
-    accept: (i) => `{ ${F.set(i)}return Some(${finRs(aid(r.name, `alt${i}`, rid), 'sb, self.off_at(save), save')}); }`,
+    accept: (i) => `{ ${rsAcceptRs(aid(r.name, `alt${i}`, rid), 'sb, self.off_at(save), save', F.set(i))} }`,
     open: (clean) => `        let save = self.pos; let sb = self.scratch.len();${clean ? '' : ' let ck = self.b.checkpoint();'}`,
-    peekOrFail: '        let t = match self.peek() { Some(t) => t, None => return None };',
-    fail: (clean) => (clean ? '        None' : '        self.back(save); self.scratch.truncate(sb); self.b.restore(ck);\n        None'),
+    peekOrFail: `        let t = match self.peek() { Some(t) => t, None => return ${rsNo()} };`,
+    fail: (clean) => (clean ? `        ${rsNo()}` : `        self.back(save); self.scratch.truncate(sb); self.b.restore(ck);\n        ${rsNo()}`),
     openBest: (d) => `        let save = self.pos; let sb = self.scratch.len(); ${ckLetRs(d)}\n        let mut best: Option<Spanned<B::H>> = None; let mut best_pos = save;${biRs(d)}${F.best}`,
     cand: (d, i, cond) => candRs(d, i, cond, aid(r.name, `alt${i}`, rid), `${markRs(d, i)}${F.keep(i)}`),
-    closeBest: `        self.pos = best_pos;${F.close}\n        best`,
-    commit: (i, conds, cond, undo, nullable) => commitRs(conds, commitBodyRs(aid(r.name, `alt${i}`, rid), cond, undo, nullable, F.set(i) ? `{ ${F.set(i)}}` : undefined), 'return None;'),
-    commitFail: '{ return None; }',
+    closeBest: `        self.pos = best_pos;${F.close}\n        ${rsBestRs()}`,
+    commit: (i, conds, cond, undo, nullable) => commitRs(conds, commitBodyRs(aid(r.name, `alt${i}`, rid), cond, undo, nullable, F.set(i) ? `{ ${F.set(i)}}` : undefined), `return ${rsNo()};`),
+    commitFail: `{ return ${rsNo()}; }`,
   });
 }
 
@@ -1701,38 +1723,20 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
   const won = (i: number, form: string, tail: boolean, capped: boolean) =>
     `best_pos = self.pos;${markRs(d, i)} bf = ${form}; bt = ${tail}; bc = ${capped};${ckPastRs(d, i)}`;
   const lost = lostRs;
+  // How the bp frame holds its left operand. The CST build: `left`, the node returned by the NUD or the
+  // last led, pushed by each arm that takes it. The typed build (rsRuleTy): the left stays on the
+  // scratch stack at `lsb`, where the NUD pushed it, and an arm finishes from there (its children:
+  // the left, then its own); a led that fails truncates back to `lt`, the stack with the left, and the
+  // frame failing truncates to `lsb`. The left starts at token `lpos`, where every NUD arm starts, so
+  // a finish's start token and fallback offset are the frame's (the CST build reads them off `left`).
+  const T = SHAPE_RS !== null;
+  const finK = (key: string) => (T ? `self.fin_push::<{ ${aid(r.name, key, rid)} }>(lsb, self.off_at(lpos), lpos);`
+    : `left = ${finRs(aid(r.name, key, rid), `sb, left.${rsLib('span_off') && 'off'} as usize, left.${rsLib('span_tok') && 'tok_start'} as usize`)};`);
+  const fin = finK('bin');
+  // the frame's results: matched (the left handed over), and failed with the left taken
+  const ret = T ? 'true' : 'Some(left)', noneRet = T ? 'self.scratch.truncate(lsb); return false;' : 'return None;';
   const postKey = (kid: number) => `post${r.postfixToks.findIndex((tok) => kidOf(ids, tok) === kid)}`;
-  // How the bp frame holds its left operand and returns it: the SLOT form (the builder's handle in a
-  // Spanned: every build) or, in the typed build for the rules rust-shape.ts rsVRule names, the VALUE
-  // form: the value word and span (rust-shape.ts XV, 16 bytes) returned in registers, XV::NONE for no
-  // match (an Option of a value over 16 bytes is returned through memory), the left's synthesized
-  // attributes the frame local `ly`. Its arms push the left (and a right operand) as a Slot. One
-  // printer: prattBp prints the same loop under either (`pratt(lh)`).
-  const valueForm = SHAPE_RS !== null && rsVRule(r.name);
-  type LeftHold = { attr: string; fn: string; ty: string; ret: string; none: string; push: string; pushIfPresent: string; fin(key: string): string; start(nudBp: boolean): string; rhs(fail: string): string };
-  const slotHold: LeftHold = {
-    // Beside a value form, the slot form is the CST builders' copy of the same step text: the step
-    // printer's warnings (unneeded parentheses / braces, unread assignments) are reported on the
-    // value form, once.
-    attr: valueForm ? '    #[allow(unused_parens, unused_braces, unused_assignments)]\n' : '',
-    fn: `${r.name}_bp${valueForm ? '_s' : ''}`, ty: 'Option<Spanned<B::H>>', ret: 'Some(left)', none: 'None',
-    push: 'self.scratch.push(left.h);', pushIfPresent: 'if left.present { self.scratch.push(left.h); }',
-    fin: (key) => `left = ${finRs(aid(r.name, key, rid), `sb, left.${rsLib('span_off') && 'off'} as usize, left.${rsLib('span_tok') && 'tok_start'} as usize`)};`,
-    start: (nudBp) => `let mut left = self.${r.name}_nud(${nudBp ? 'min_bp' : ''})?;`,
-    rhs: (fail) => `let rhs = match self.${r.name}_bp(rbp) { Some(r) => r, None => { ${fail} } };
-            if rhs.present { self.scratch.push(rhs.h); }`,
-  };
-  // A typed Pratt value is always present (Ast's finish_arm); a right operand is pushed with the
-  // default attributes: no plan reads them (ShapePlan.childReads: only the rule's own left's).
-  const valueHold: LeftHold = {
-    attr: '', fn: `${r.name}_bp_v`, ty: 'XV', ret: 'left', none: 'XV::NONE',
-    push: 'self.scratch.push(left.slot(ly));', pushIfPresent: 'self.scratch.push(left.slot(ly));',
-    fin: (key) => `(left, ly) = self.fin_v::<{ ${aid(r.name, key, rid)} }>(sb, left.off as usize);`,
-    start: (nudBp) => `let (mut left, mut ly) = match self.${r.name}_nud(${nudBp ? 'min_bp' : ''}) { Some(n) => (XV::of(n.h), n.h.sy), None => return XV::NONE };`,
-    rhs: (fail) => `let rhs = self.${r.name}_bp_v(rbp); if rhs.is_none() { ${fail} }
-            self.scratch.push(rhs.slot(SH_SYN0));`,
-  };
-  const pratt = (lh: LeftHold): PrattLowering => ({
+  const L: PrattLowering = {
     steps: rsSteps(ids, 'self', false, false),   // no body guards in Pratt arms (see rsSteps)
     ifAll: ifRs,
     kidIs: (k) => `t.kid == ${k}`,
@@ -1743,10 +1747,10 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     leafEnd: 'save + 1',
     nudLeaf: (i) => `{ self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, t.off as usize, save')}); ${won(i, fm(i), false, false)} self.back(save); }`,
     nudTpl: (i, hole) => `        if t.kid == ${kidOf(ids, '$templateHead')} {
-            match self.match_template(Self::parse_${hole}) {
+            ${T ? `if self.match_template(Self::parse_${hole}) && ${beatsRs(d, 'self.pos', i)} { best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, fm(i), false, false)} } else { ${lost} }` : `match self.match_template(Self::parse_${hole}) {
                 Some(n) if ${beatsRs(d, 'self.pos', i)} => { if n.present { self.scratch.push(n.h); } best = Some(${finRs(aid(r.name, `nud${i}`, rid), `sb, n.${rsLib('span_off') && 'off'} as usize, n.${rsLib('span_tok') && 'tok_start'} as usize`)}); ${won(i, fm(i), false, false)} }
                 _ => { ${lost} }
-            }
+            }`}
             self.back(save);
         }`,
     nudSeq: (i, cond, tail, cap) => candRs(d, i, cond, aid(r.name, `nud${i}`, rid), `${markRs(d, i)} bf = ${fm(i)}; bt = ${tail}; bc = ${capRs(cap)};`),
@@ -1754,27 +1758,33 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     // call, whatever another arm matched.
     nudPrefix: (i) => `        if let Some((pbp, ptgt, pform)) = Self::${r.name}_pre(t.lid${preGated ? `, self.${rsLib('ctx')}` : ''}) {
             self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1;
-            match self.${r.name}_bp(pbp) {
+            ${T ? `let ok = self.${r.name}_bp(pbp);
+            if ok && ptgt && ${lf('self.form')} != 0 { self.back(save); ${lost} self.capped = false; return false; }
+            if ok && ${beatsRs(d, 'self.pos', i)} { best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, 'pform', true, false)} } else { ${lost} }` : `match self.${r.name}_bp(pbp) {
                 Some(_) if ptgt && ${lf('self.form')} != 0 => { self.back(save); ${lost} self.capped = false; return None; }
                 Some(operand) if ${beatsRs(d, 'self.pos', i)} => { if operand.present { self.scratch.push(operand.h); } best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, 'pform', true, false)} }
                 _ => { ${lost} }
-            }
+            }`}
             self.back(save);
         }`,
     dispatch: dispatchRsL('t', false),
     // A committed arm (parser-ir.ts Commit) leaves what the frame's close would: its node, form,
     // tail and capped flag; failing, no node and the frame's empty state.
-    commitLeaf: (i, conds) => commitRs(conds, `{ let save = self.pos; let sb = self.scratch.len(); self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; let n = ${finRs(aid(r.name, `nud${i}`, rid), 'sb, t.off as usize, save')}; self.form = ${fm(i)}; self.tail = false; return Some(n); }`, nudFailRs, true),
+    commitLeaf: (i, conds) => commitRs(conds, `{ let save = self.pos; let sb = self.scratch.len(); self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; ${T ? rsAcceptRs(aid(r.name, `nud${i}`, rid), 'sb, t.off as usize, save', `self.form = ${fm(i)}; self.tail = false; `) : `let n = ${finRs(aid(r.name, `nud${i}`, rid), 'sb, t.off as usize, save')}; self.form = ${fm(i)}; self.tail = false; return Some(n);`} }`, nudFailRs, true),
     // A 'tail' cap leaves the flag as the trailing operand set it.
     commitSeq: (i, conds, cond, tail, cap, undo, nullable) => commitRs(conds, commitBodyRs(aid(r.name, `nud${i}`, rid), cond, undo, nullable, cap === 'tail' ? `{ self.form = ${fm(i)}; self.tail = ${tail}; }` : fm(i) === '0' ? `nud ${tail} ${capRs(cap)}` : `{ self.form = ${fm(i)}; self.tail = ${tail}; self.capped = ${capRs(cap)}; }`), nudFailRs),
     commitPrefix: (i, conds) => commitRs(conds, `if let Some((pbp, ptgt, pform)) = Self::${r.name}_pre(t.lid${preGated ? `, self.${rsLib('ctx')}` : ''}) {
             let save = self.pos; let sb = self.scratch.len(); let ck = self.b.checkpoint();
             self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1;
-            match self.${r.name}_bp(pbp) {
+            ${T ? `if self.${r.name}_bp(pbp) {
+                if ptgt && ${lf('self.form')} != 0 { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); self.capped = false; return false; }
+                ${rsAcceptRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save', 'self.form = pform; self.tail = true; self.capped = false; ')}
+            }
+            self.back(save); self.scratch.truncate(sb); self.b.restore(ck);` : `match self.${r.name}_bp(pbp) {
                 Some(_) if ptgt && ${lf('self.form')} != 0 => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); self.capped = false; return None; }
                 Some(operand) => { if operand.present { self.scratch.push(operand.h); } let n = ${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}; self.form = pform; self.tail = true; self.capped = false; return Some(n); }
                 None => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); }
-            }
+            }`}
         }`, nudFailRs),
     get commitFail() { return nudFailRs(); },
     nudEnd: '    }',
@@ -1783,19 +1793,20 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
       tailOpen: '!tail_closed',
       lbpAbove: (lbp) => `${lbp} > min_bp`,
       sameLine: '!t.nl',
-      // XV has no head span: rsVRule names no rule whose head leaf is read (parser-ir headRules)
-      notLeftLeaf: (words) => { if (lh === valueHold) throw new Error(`rustTarget: ${r.name}'s value form reads its left's head leaf`); return `!self.${rsLib('nll_blocked')}(&[${words.map(J).join(', ')}], &left)`; },
+      notLeftLeaf: (words) => `!self.${rsLib('nll_blocked')}(&[${words.map(J).join(', ')}], ${T ? 'lsb' : '&left'})`,
       when: (mask, val) => `self.ctx & ${mask} == ${val}`,
       ifAll: (parts) => (parts.length ? `if ${parts.join(' && ')} ` : ''),
     },
-    ledArm: (i, cond, form, closes, exit, clean, rebind, capsFromTail) => { const fin = lh.fin(`led${i}`); return `{
-                let led_save = self.pos; let sb = self.scratch.len();${clean ? '' : ' let ck = self.b.checkpoint();'}
-                ${lh.push}
-                if ${cond} { ${fin}${capsFromTail ? ` if self.capped { self.form = ${form}; return ${lh.ret}; }` : ''} form = ${form};${closes ? ' tail_closed = true;' : ''} continue; }
-                self.back(led_save); self.scratch.truncate(sb);${clean ? '' : ' self.b.restore(ck);'}${rebind ? `
-                ${lh.push}
-                if ${rebind} { ${fin}${capsFromTail ? ` if self.capped { self.form = ${form}; return ${lh.ret}; }` : ''} form = ${form};${closes ? ' tail_closed = true;' : ''} continue; }
-                self.scratch.truncate(sb);` : ''}${exit ? ' break;' : ''}
+    ledArm: (i, cond, form, closes, exit, clean, rebind, capsFromTail) => {
+      const top = T ? 'lt' : 'sb', push = T ? '' : `
+                self.scratch.push(left.h);`;
+      const won = `{ ${finK(`led${i}`)}${capsFromTail ? ` if self.capped { self.form = ${form}; return ${ret}; }` : ''} form = ${form};${closes ? ' tail_closed = true;' : ''} continue; }`;
+      return `{
+                let led_save = self.pos; let ${top} = self.scratch.len();${clean ? '' : ' let ck = self.b.checkpoint();'}${push}
+                if ${cond} ${won}
+                self.back(led_save); self.scratch.truncate(${top});${clean ? '' : ' self.b.restore(ck);'}${rebind ? `${push}
+                if ${rebind} ${won}
+                self.scratch.truncate(${top});` : ''}${exit ? ' break;' : ''}
             }`; },
     rebind: (p) => `self.rb_scan(${rbSite(ids, [p.open, p.operand, p.sep, p.rest])}, ${p.sepLid}, 0)`,
     opRow: `            let row = ${rowAt('t.lid')};`,
@@ -1805,54 +1816,53 @@ ${cases.map((c) => `                ${c.idx} => {\n${c.arms.map((a) => `        
                 _ => {}
             }`,
     postfixToks: (kids) => `            match t.kid {
-${kids.map((k) => `                ${k} => { if !tail_closed { let sb = self.scratch.len(); ${lh.push} self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; ${lh.fin(postKey(k))} form = ${postTokForm(k)}; continue; } }`).join('\n')}
+${kids.map((k) => `                ${k} => { if !tail_closed { ${T ? '' : 'let sb = self.scratch.len(); self.scratch.push(left.h); '}self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; ${finK(postKey(k))} form = ${postTokForm(k)}; continue; } }`).join('\n')}
                 _ => {}
             }`,
     postfixTpl: (hole) => `
-            if !tail_closed && t.kid == ${kidOf(ids, '$templateHead')} { if let Some(n) = self.match_template(Self::parse_${hole}) { let sb = self.scratch.len(); ${lh.pushIfPresent} if n.present { self.scratch.push(n.h); } ${lh.fin(ir.tpl ? postKey(kidOf(ids, ir.tpl.token)) : 'post0')} form = ${ir.tpl ? postTokForm(kidOf(ids, ir.tpl.token)) : 0}; continue; } }`,
+            if !tail_closed && t.kid == ${kidOf(ids, '$templateHead')} { ${T ? `if self.match_template(Self::parse_${hole}) { ` : `if let Some(n) = self.match_template(Self::parse_${hole}) { let sb = self.scratch.len(); if left.present { self.scratch.push(left.h); } if n.present { self.scratch.push(n.h); } `}${finK(ir.tpl ? postKey(kidOf(ids, ir.tpl.token)) : 'post0')} form = ${ir.tpl ? postTokForm(kidOf(ids, ir.tpl.token)) : 0}; continue; } }`,
     // a postfix lbp of 0 is no postfix operator (min_bp >= 0)
-    postfixOp: `            if row & ${OP_ROW.bpMask << OP_ROW.postShift} != 0 && ((row >> ${OP_ROW.postShift}) & ${OP_ROW.bpMask}) as i64 > min_bp && !tail_closed${r.postfixSameLine ? ' && !t.nl' : ''} { if row & ${OP_ROW.postTgt} != 0 && ${lf('form')} != 0 { return ${lh.none}; } let sb = self.scratch.len(); ${lh.push} self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1; ${lh.fin('postop')} tail_closed = true; form = ${r.postForm ?? 1}; continue; }`,
+    postfixOp: `            if row & ${OP_ROW.bpMask << OP_ROW.postShift} != 0 && ((row >> ${OP_ROW.postShift}) & ${OP_ROW.bpMask}) as i64 > min_bp && !tail_closed${r.postfixSameLine ? ' && !t.nl' : ''} { if row & ${OP_ROW.postTgt} != 0 && ${lf('form')} != 0 { ${noneRet} } ${T ? '' : 'let sb = self.scratch.len(); self.scratch.push(left.h); '}self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1; ${finK('postop')} tail_closed = true; form = ${r.postForm ?? 1}; continue; }`,
     noBinary: `            break;
         }`,
     get binary() { return `            let (${binLid ? 'op_lid, ' : ''}op_n, op_end, row) = if row & ${OP_ROW.lead} != 0 { let (l, n, e) = self.${rsLib('op_read')}(t); (${binLid ? 'l, ' : ''}n, e, ${rowAt('l')}) } else { (${binLid ? 't.lid, ' : ''}1, t.end, row) };
             let lbp = (row & ${OP_ROW.bpMask}) as i64;
             if lbp <= min_bp { break; }
             let rbp = ((row >> ${OP_ROW.rbpShift}) & ${OP_ROW.bpMask}) as i64; let tgt = row & ${OP_ROW.test} != 0; let no_unary = row & ${OP_ROW.noUnary} != 0;
-            if tgt && ${tgtDem} || no_unary && ${lf('form')} == 2 { return ${lh.none}; }
+            if tgt && ${tgtDem} || no_unary && ${lf('form')} == 2 { ${noneRet} }
             let led_save = self.pos;
-            let sb = self.scratch.len(); ${lh.push}
+            ${T ? 'let lt = self.scratch.len();' : 'let sb = self.scratch.len(); self.scratch.push(left.h);'}
             self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, op_end);
             self.pos += op_n;
-            ${lh.rhs('self.back(led_save); self.scratch.truncate(sb); break;')}
-            ${lh.fin('bin')}
-            if self.capped { self.form = ${binF}; return ${lh.ret}; }
+            ${T ? `if !self.${r.name}_bp(rbp) { self.back(led_save); self.scratch.truncate(lt); break; }` : `let rhs = match self.${r.name}_bp(rbp) { Some(r) => r, None => { self.back(led_save); self.scratch.truncate(sb); break; } };
+            if rhs.present { self.scratch.push(rhs.h); }`}
+            ${fin}
+            if self.capped { self.form = ${binF}; return ${ret}; }
             form = ${binF};${prattTail(r) === 'none' ? '' : ' tail_closed = true;'}
         }`; },
-    entry: (bp) => `    fn parse_${r.name}(&mut self) -> Option<Spanned<B::H>> {
+    entry: (bp) => `    fn parse_${r.name}(&mut self) -> ${rsRuleTy()} {
         self.${r.name}_bp(${bp ? '0' : ''})
-    }${valueForm ? `
-    /// The builder's form of the rule at a binding power (Builder::v_${r.name}_bp: the slot form ${r.name}_bp_s, or the value form behind a bridge).
-    #[inline(always)]
-    fn ${r.name}_bp(&mut self${bp ? ', min_bp: i64' : ''}) -> Option<Spanned<B::H>> { B::v_${r.name}_bp(self${bp ? ', min_bp' : ''}) }` : ''}
+    }
     /// The operator row per lid (parser-ir prattOpRow: binary lbp / rbp / flags, postfix lbp / target, composite lead, led index).
     const ${r.name}_ROW: [u32; ${row.size}] = [${row.rows.join(', ')}];
 ${preArms ? `    fn ${r.name}_pre(op: u16${preGated ? ', ctx: u8' : ''}) -> Option<(i64, bool, u8)> { match op { ${preArms}, _ => None } }
 ` : '' /* no prefix operator: no prefix arm calls it */}`,
     // Rust's `loop` takes no label here: a led's `continue` / `break` are the innermost loop's.
-    bpOpen: (_label, nudBp, bp, tail) => `${lh.attr}    fn ${lh.fn}(&mut self${bp ? ', min_bp: i64' : ''}) -> ${lh.ty} {${dem.length ? '\n        let p0 = self.pos as isize;' : ''}
-        ${lh.start(nudBp)}
+    bpOpen: (_label, nudBp, bp, tail) => `    fn ${r.name}_bp(&mut self${bp ? ', min_bp: i64' : ''}) -> ${rsRuleTy()} {${dem.length ? '\n        let p0 = self.pos as isize;' : ''}
+        ${T ? `let lsb = self.scratch.len(); let lpos = self.pos;
+        if !self.${r.name}_nud(${nudBp ? 'min_bp' : ''}) { return false; }` : `let mut left = self.${r.name}_nud(${nudBp ? 'min_bp' : ''})?;`}
         let mut form = self.form;
-        if self.capped { return ${lh.ret}; }${tail === 'none' ? '' : `
+        if self.capped { return ${ret}; }${tail === 'none' ? '' : `
         let ${tail === 'reassigned' ? 'mut ' : ''}tail_closed = self.tail;`}
         loop {
             let t = match self.peek() { Some(t) => t, None => break };`,
     bpClose: `        self.capped = false;
         self.form = form;
-        ${lh.ret}
+        ${ret}
     }`,
-    nudEnter: (bp) => `    fn ${r.name}_nud(&mut self${bp ? ', min_bp: i64' : ''}) -> Option<Spanned<B::H>> {
+    nudEnter: (bp) => `    fn ${r.name}_nud(&mut self${bp ? ', min_bp: i64' : ''}) -> ${rsRuleTy()} {
         self.capped = false;
-        let t = self.peek()?;`,
+        ${rsPeekOrFail()}`,
     nudOpen: `        let save = self.pos; let sb = self.scratch.len(); ${ckLetRs(d)}
         let mut best: Option<Spanned<B::H>> = None; let mut best_pos = save;${biRs(d)}
         let (mut bf, mut bt, mut bc) = (0u8, false, false);`,
@@ -1861,12 +1871,10 @@ ${preArms ? `    fn ${r.name}_pre(op: u16${preGated ? ', ctx: u8' : ''}) -> Opti
         self.form = bf;
         self.tail = bt;
         self.pos = best_pos;
-        best
+        ${rsBestRs()}
     }`,
-  });
-  // The value form is a method of Parser<Ast> (rust-shape.ts rsShapeRuntime prints it).
-  if (valueForm) rsVForm(prattBp(r, ir, ids, pratt(valueHold)));
-  return prattShell(r, ir, ids, pratt(slotHold));
+  };
+  return prattShell(r, ir, ids, L);
 }
 
 
@@ -2092,7 +2100,7 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
             } else {
                 let ntoks = toks_from_meta(&text, &meta);
                 let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: B::default(), scratch: Vec::new(), entries: Vec::new() };
-                match p.parse_${ir.entry}() {
+                match p.${rsRootCall(ir)}() {
                     Some(fr) if p.pos == p.toks.len() => {
                         self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.last_pos = p.pos;
                         self.b = p.b; self.scratch = p.scratch; self.keep_toks(p.toks); self.entries = p.entries; reused = 0;
@@ -2106,7 +2114,7 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
         } else {
             let ntoks = toks_from_meta(&text, &meta);
             let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: B::default(), scratch: Vec::new(), entries: Vec::new() };
-            match p.parse_${ir.entry}() {
+            match p.${rsRootCall(ir)}() {
                 Some(fr) if p.pos == p.toks.len() => {
                     self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.last_pos = p.pos;
                     self.b = p.b; self.scratch = p.scratch; self.keep_toks(p.toks); self.entries = p.entries;
@@ -2133,7 +2141,7 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
         let meta = self.toks.clone();
         let ntoks = toks_from_meta(&text, &meta);
         let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: B::default(), scratch: Vec::new()${reuseInit} };
-        match p.parse_${ir.entry}() {
+        match p.${rsRootCall(ir)}() {
             Some(fr) if p.pos == p.toks.len() => {
                 self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.last_pos = p.pos;
                 self.b = p.b; self.scratch = p.scratch; self.keep_toks(p.toks);${docTakeReuse}
@@ -2209,7 +2217,7 @@ impl<B: Builder + Default> Doc<B> {
         let ntoks = toks_from_meta(&text, &meta);
         let b = std::mem::take(&mut self.b);
         let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b, scratch: Vec::new()${reuseInit} };
-        match p.parse_${ir.entry}() {
+        match p.${rsRootCall(ir)}() {
             Some(fr) if p.pos == p.toks.len() => {
                 self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.last_pos = p.pos;
                 self.b = p.b; self.scratch = p.scratch; self.keep_toks(p.toks);${docTakeReuse}
@@ -2263,7 +2271,7 @@ impl Doc<CstBuilder> {
         // Fresh independent parse (does not touch Doc arena) — used by non-edit callers.
         let toks = toks_from_meta(&self.text, &self.toks);
         let mut p = Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text')} b: CstBuilder::default(), scratch: Vec::new()${reuseInit} };
-        match p.parse_${ir.entry}() {
+        match p.${rsRootCall(ir)}() {
             Some(fr) if p.pos == p.toks.len() => Some((p, fr.root())),
             _ => None,
         }
@@ -2308,7 +2316,10 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
   if (recovery) { for (const m of RECOV_LIB_USES) rsLib(m); ir.forms.buildShared.forEach((b, id) => { if (b) rsLib(`sub_${id}`); }); }
   const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
     if (r.kind === 'pratt') return prattRule(r, ir, ids, ar);
-    if (reuse && r.name === ir.entry) return rdEntryWithReuse(r, reuse, ids, ar);
+    if (reuse && r.name === ir.entry) {
+      if (SHAPE_RS) throw new Error('rustTarget: a shape-building parser has no reuse entry (its rule functions push their nodes: rsRuleTy)');
+      return rdEntryWithReuse(r, reuse, ids, ar);
+    }
     return rdRule(r, ids, ar);
   }), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids))].join('\n\n');
   // before the library: their steps record the combinators they call (rsLib)
@@ -2318,20 +2329,21 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
   if (rsNeed('ctx_word') && ctxWordLids(ir, ids).length) rsLib('ctx');
   const matchTemplate = ir.tpl ? `    // interp: the rule that parses each \`\${…}\` hole — the one the matching reference declares
     // (the grammar's expression rule, or the rule a withHoles reference names).
-    fn match_template(&mut self, interp: fn(&mut Self) -> Option<Spanned<B::H>>) -> Option<Spanned<B::H>> {
-        let t = self.peek()?;
-        if t.kid != ${kidOf(ids, "$templateHead")} { return None; }
+    fn match_template(&mut self, interp: fn(&mut Self) -> ${rsRuleTy()}) -> ${rsRuleTy()} {
+        ${rsPeekOrFail()}
+        if t.kid != ${kidOf(ids, "$templateHead")} { return ${rsNo()}; }
         let save = self.pos; let sb = self.scratch.len(); let ck = self.b.checkpoint();
         self.push_leaf(${ttIdOf(ar, '$templateHead')}, self.pos as u32, t.off, t.end); self.pos += 1;
         loop {
-            let expr = match ${ir.tpl?.holeCtx ? `{ let _hc = self.ctx; self.ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir.tpl.holeCtx.set, '_hc')}; let _hr = interp(self); self.ctx = _hc; _hr }` : 'interp(self)'} { Some(e) => e, None => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return None; } };
-            if expr.present { self.scratch.push(expr.h); }
-            let next = match self.peek() { Some(x) => x, None => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return None; } };
+            ${((call) => (SHAPE_RS ? `if !${call} { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return false; }` : `let expr = match ${call} { Some(e) => e, None => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return None; } };
+            if expr.present { self.scratch.push(expr.h); }`))(ir.tpl?.holeCtx ? `{ let _hc = self.ctx; self.ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir.tpl.holeCtx.set, '_hc')}; let _hr = interp(self); self.ctx = _hc; _hr }` : 'interp(self)')}
+            let next = match self.peek() { Some(x) => x, None => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return ${rsNo()}; } };
             if next.kid == ${kidOf(ids, "$templateMiddle")} { self.push_leaf(${ttIdOf(ar, '$templateMiddle')}, self.pos as u32, next.off, next.end); self.pos += 1; continue; }
             if next.kid == ${kidOf(ids, "$templateTail")} { self.push_leaf(${ttIdOf(ar, '$templateTail')}, self.pos as u32, next.off, next.end); self.pos += 1; break; }
-            self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return None;
+            self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return ${rsNo()};
         }
-        Some(self.finish(${SHAPE_RS ? 0xFFFF : ruleIdOf(ar, '$template')}, sb, self.off_at(save), save))
+        ${SHAPE_RS ? `let n = self.finish(${0xFFFF}, sb, self.off_at(save), save); if n.present { self.scratch.push(n.h); }
+        true` : `Some(self.finish(${ruleIdOf(ar, '$template')}, sb, self.off_at(save), save))`}
     }
 ` : '';
 
@@ -2445,7 +2457,7 @@ pub trait Builder {
     #[inline(always)]
     fn finish_arm<const A: u16>(&mut self, scratch: &mut Vec<Self::H>, sb: usize, fallback_off: u32, tok_start: u32, tok_end: u32, toks: &[Tok]) -> (Self::H, u32, bool) {
         self.finish(scratch, sb, A, fallback_off, tok_start, tok_end, toks)
-    }${rsVHooks(rsLt())}` : ''}
+    }` : ''}
 }
 
 /// The engine's transient buffers — the scratch stack of handles, the top-level entry list and the
@@ -2463,7 +2475,7 @@ impl<H> Default for Workspace<H> {
 
 /// Parser-side span+handle frame. Span fields are independent of H (Pratt never reads H for spans).
 #[derive(Clone, Copy)]
-${rsVPub()}struct Spanned<H: Copy> { h: H,${rsNeed('span_off') ? ' off: u32,' : ''}${rsNeed('span_tok') ? ' tok_start: u32,' : ''} present: bool }
+struct Spanned<H: Copy> { h: H,${rsNeed('span_off') ? ' off: u32,' : ''}${rsNeed('span_tok') ? ' tok_start: u32,' : ''} present: bool }
 impl<H: Copy> Spanned<H> {
     /// The root of an accepted parse. Accepting or rejecting is the parser's verdict, never the
     /// builder's, so a builder that kept no node for the entry rule breaks the contract (the
@@ -2487,7 +2499,7 @@ fn copy_kids(kids: &mut Vec<i32>, s: &[i32]) {
         kids.set_len(n + s.len());
     }
 }
-${SHAPE_RS ? macrosRs(rsMacroUses).replace(/\$p\.finish\(\$rid, /g, '$p.fin::<{ $rid }>(') : macrosRs(rsMacroUses)}
+${macrosRs(rsMacroUses, SHAPE_RS !== null)}
 
 #[derive(Default)]
 pub struct CstBuilder {
@@ -2714,7 +2726,7 @@ impl Builder for SlimBuilder {
     }
 }
 
-${rsVPub()}struct Parser<${rsLt()}B: Builder = CstBuilder> {
+${SHAPE_RS ? 'pub ' : '' /* the public Doc::parse returns a Parser (rustc private_interfaces); the CST modules' text is pinned by their byte-identity gates */}struct Parser<${rsLt()}B: Builder = CstBuilder> {
     toks: Vec<Tok>,
     pos: usize,
     /// One past the furthest token the current entry's parse has examined, as far as recorded:
@@ -2760,7 +2772,7 @@ impl<${rsLt()}B: Builder> Parser<${rsLt()}B> {
     fn look_reset(&mut self) { self.max_look = 0; self.peek_end = 0; }${rsNeed('nud_none') ? `
     /// A NUD that matched nothing, from its commit switch: the state its frame leaves then (prattRule's nudClose).
     #[inline(always)]
-    fn nud_none(&mut self) -> Option<Spanned<B::H>> { self.capped = false; self.form = 0; self.tail = false; None }` : ''}${targetRuntimeRs(ir)}${rebindFns}${demandFns}${rsNeed('mark') ? `
+    fn nud_none(&mut self) -> ${rsRuleTy()} { self.capped = false; self.form = 0; self.tail = false; ${rsNo()} }` : ''}${targetRuntimeRs(ir)}${rebindFns}${demandFns}${rsNeed('mark') ? `
     #[inline(always)]
     fn mark(&self) -> Mark { Mark { pos: self.pos, sb: self.scratch.len(), ck: self.b.checkpoint() } }
     /// Undo everything since m: the position (as back), the scratch list and the builder.
@@ -2794,6 +2806,32 @@ ${rsNeed('ahead') ? `    #[inline(always)]
     fn fin<const A: u16>(&mut self, sb: usize, fallback_off: usize, tok_start: usize) -> Spanned<B::H> {
         ${rsFinBind()} = self.b.finish_arm::<{ A }>(&mut self.scratch, sb, fallback_off as u32, tok_start as u32, self.pos as u32, &self.toks);
         ${rsFinSpanned()}
+    }
+    /// finish of engine arm A, its node pushed (an accept site's hand-over: rsAcceptRs).
+    #[inline(always)]
+    fn fin_push<const A: u16>(&mut self, sb: usize, fallback_off: usize, tok_start: usize) {
+        let n = self.scratch.len();
+        let (h, _, present) = self.b.finish_arm::<{ A }>(&mut self.scratch, sb, fallback_off as u32, tok_start as u32, self.pos as u32, &self.toks);
+        if !present { return; }
+        // Where the arm had a child, the node goes in its first child's place, within the length
+        // the stack had: no capacity check. SAFETY: sb < n <= capacity, and H is Copy (the slots
+        // past the length the finish truncated to are initialized and need no drop).
+        if n > sb { unsafe { self.scratch.set_len(sb + 1); *self.scratch.get_unchecked_mut(sb) = h; } } else { self.scratch.push(h); }
+    }
+    /// A building call run only to recognize: whether it matched, the node it pushed dropped (rsDropRs).
+    #[inline(always)]
+    fn rec_built(&mut self, f: fn(&mut Self) -> bool) -> bool { let sb = self.scratch.len(); let ok = f(self); self.scratch.truncate(sb); ok }
+    /// A longest-match frame's close: its best node pushed; whether there is one (rsBestRs).
+    #[inline(always)]
+    fn push_best(&mut self, best: Option<Spanned<B::H>>) -> bool {
+        match best { Some(n) => { if n.present { self.scratch.push(n.h); } true } None => false }
+    }
+    /// The entry rule's node, popped from the stack it was pushed on, as the root reads take it.
+    fn parse_root(&mut self) -> Option<Spanned<B::H>> {
+        let sb = self.scratch.len();
+        if !self.parse_${ir.entry}() { return None; }
+        let present = self.scratch.len() > sb;
+        Some(${rsSpanned('if present { self.scratch.pop().unwrap() } else { B::dummy_h() }', '0', '0', 'present')})
     }` : ''}
     #[inline(always)]
     fn finish(&mut self, rule_id: u16, sb: usize, fallback_off: usize, tok_start: usize) -> Spanned<B::H> {
@@ -2803,14 +2841,16 @@ ${rsNeed('ahead') ? `    #[inline(always)]
         ${rsFinSpanned()}
     }
 ${rsNeed('head_leaf_text') ? `    #[inline(always)]
-    fn head_leaf_text(&self, f: &Spanned<B::H>) -> &'a str {
-        if !f.present { return ""; }
-        let (a, b) = self.b.head_span(f.h, &self.toks);
+    fn head_leaf_text(&self, ${SHAPE_RS ? 'at: usize' : 'f: &Spanned<B::H>'}) -> &'a str {
+        ${SHAPE_RS ? `// the node at stack index \`at\` (the typed build's left operand stays on the stack)
+        let h = match self.scratch.get(at) { Some(&h) => h, None => return "" };
+        let (a, b) = self.b.head_span(h, &self.toks);` : `if !f.present { return ""; }
+        let (a, b) = self.b.head_span(f.h, &self.toks);`}
         let a = a as usize; let b = b as usize;
         if a <= b && b <= self.src.len() { &self.src[a..b] } else { "" }
     }
 ` : ''}${rsNeed('nll_blocked') ? `    #[inline(always)]
-    fn nll_blocked(&self, words: &[&str], left: &Spanned<B::H>) -> bool {
+    fn nll_blocked(&self, words: &[&str], left: ${SHAPE_RS ? 'usize' : '&Spanned<B::H>'}) -> bool {
         let h = self.head_leaf_text(left); words.iter().any(|w| *w == h)
     }
 ` : ''}${rsNeed('match_lit') ? `    #[inline(always)]
@@ -2850,11 +2890,12 @@ ${compLeadLids(ids).length > 0 ? '' : `        if self.pos + n + 1 > self.max_lo
         }
     }
 ` : ''}${rsNeed('call_rule') ? `    #[inline(always)]
-    fn call_rule(&mut self, f: fn(&mut Self) -> Option<Spanned<B::H>>) -> bool {
+    fn call_rule(&mut self, f: fn(&mut Self) -> ${rsRuleTy()}) -> bool {${SHAPE_RS ? `
+        f(self)` : `
         match f(self) {
             Some(fr) => { if fr.present { self.scratch.push(fr.h); } true }
             None => false
-        }
+        }`}
     }
 ` : ''}${rsNeed('star') ? `    #[inline(always)]
     fn star(&mut self, once: fn(&mut Self) -> bool) -> bool {
@@ -3071,7 +3112,7 @@ pub fn parse_with<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> Option<B
     if let Some(e) = lex_into(src, &mut p.toks, &mut g.lex) { panic!("{}", lex_error(src, e).msg); }${SHAPE_RS ? `
     p.b.lexed(src, &p.toks);` : ''}
     p.scratch.clear();
-    let root = match p.parse_${ir.entry}() {
+    let root = match p.${rsRootCall(ir)}() {
         Some(fr) if p.pos == p.toks.len() => Some(fr.root()),
         _ => None,
     };
@@ -5788,7 +5829,7 @@ export const rustTarget = defineParserTarget({
         const fns = shared.shapeFamily({ ...plan, fns: rsPlanFns(plan.fns, snake) });
         const ids = buildLexIdPlan(plan.ir);
         const escKids = plan.identCookTokens.map((t) => { const k = ids.kids.indexOf(t); if (k < 0) throw new Error(`rustTarget: the cooked token ${t} has no kind id`); return k; });
-        return dropUnreferencedRs(emitRustLibrary(plan.ir, ids, shared, false) + rsShapeRuntime(st, fns, escKids, rsLt(), (h, off) => rsSpanned(h, off, '0', 'true')));
+        return dropUnreferencedRs(emitRustLibrary(plan.ir, ids, shared, false) + rsShapeRuntime(st, fns, escKids));
       } finally { setRsShape(null); SHAPE_RS = null; }
     }
     RS_TOTAL = !!opts.recovery;
@@ -5902,7 +5943,7 @@ pub fn tokenize<'a>(src: &'a str) -> Result<Vec<Token<'a>>, LexError> {
 // Library callers use parse_with / Doc.
 fn parse(src: &str) -> Option<(Parser, i32)> {
     let mut p = Parser { toks: lex(src), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('src')} b: CstBuilder::default(), scratch: Vec::new()${reuseInit} };
-    match p.parse_${ir.entry}() {
+    match p.${rsRootCall(ir)}() {
         Some(fr) if p.pos == p.toks.len() => Some((p, fr.root())),
         _ => None,
     }
