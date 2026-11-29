@@ -243,7 +243,8 @@ function totalCheck(r: Runner, sessions: { init: string; batches: EditBatch[] }[
   const texts = sessions.flatMap((s) => s.batches.reduce((acc, b) => [...acc, applyEdits(acc[acc.length - 1]!, [b])], [s.init]).slice(1));
   const total = r.total(texts);
   const stopped = sessions.flatMap((s, i) => got[i]!.slice(1, s.batches.length + 1).map((a) => a.e >= 0));
-  const freshOf = r.totalEdit(texts.filter((_, j) => stopped[j]).map((t) => JSON.stringify({ init: t, batches: [] }))).map((f) => f[0]!);
+  const stoppedTexts = texts.filter((_, j) => stopped[j]);
+  const freshOf = stoppedTexts.length === 0 ? [] : r.totalEdit(stoppedTexts.map((t) => JSON.stringify({ init: t, batches: [] }))).map((f) => f[0]!);
   const fresh: (TotalState | undefined)[] = [];
   for (let j = 0, q = 0; j < texts.length; j++) fresh.push(stopped[j] ? freshOf[q++] : undefined);
   let j = 0;
