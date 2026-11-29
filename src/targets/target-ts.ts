@@ -3426,8 +3426,8 @@ function ${findAnyName(stops)}(s: string, i: number): number {
         if (!s.declare) return [`${pat} = ${s.call};`];
         return [`${s.names.some((n) => s.reassigned(n)) ? 'let' : 'const'} ${pat} = ${s.call};`];
       },
-      lexStep: (_cx, s) => [`({ ${[s.posName === 'pos' ? 'pos' : `pos: ${s.posName}`, ...s.state, s.err === 'err' ? 'err' : `err: ${s.err}`].join(', ')} } = lexFrom(${s.text.c}, ${s.pos}, ${[...s.state, s.out].join(', ')}, 1));`],
-      lexAll: (_cx, s) => [`const [${s.out}, ${s.err}] = lexAll(${s.text.c});`],
+      lexStep: (_cx, s) => [`({ ${[s.posName === 'pos' ? 'pos' : `pos: ${s.posName}`, ...s.state, s.err === 'err' ? 'err' : `err: ${s.err}`].join(', ')} } = lexFrom(${s.text.c}, ${s.pos}, ${[...s.state, s.out].join(', ')}, 1${s.total ? ', true' : ''}));`],
+      lexAll: (_cx, s) => [`const [${s.out}, ${s.err}] = lexAll(${s.text.c}${s.total ? ', true' : ''});`],
     },
   },  record: {
     field: (cx, r, _rec, f, ty, nat) => cx.atom(`${tsWrap(r, ATOM)}.${f}`, ty, nat),
@@ -3439,6 +3439,7 @@ function ${findAnyName(stops)}(s: string, i: number): number {
     none: (cx, rec) => cx.atom('null', `opt_${rec}`, `opt_${rec}`),
     some: (cx, rec, r) => cx.atom(r.c, `opt_${rec}`, `opt_${rec}`, { prec: r.prec }),
     isSome: (_cx, r) => ({ c: `${tsWrap(r, 4)} !== null`, prec: 3 }),
+    unwrap: (cx, rec, r) => cx.atom(`${tsWrap(r, ATOM)}!`, `rec_${rec}`, `rec_${rec}`),
     // One push per element: a spread passes one argument per element (the engine's argument limit).
     extend: (_cx, l, from) => [`for (const el of ${from.c}) ${l}.push(el);`],
   },
@@ -3760,6 +3761,8 @@ type Diag = { kind: number; off: number; end: number; relOff: number; relEnd: nu
 type BestCand = { pos: number; off: number; won: number; form: number; tail: number; capped: number; h0: number; hb: number };
 ${shared.recoveryFamily(ir)}
 ${shared.lexDiags(ir)}
+// ---- the total relex (the total document's): generated from src/ir/relex-family.ts ----
+${shared.relexTotal(ir)}
 ${recoveryEngineTs(ir)}
 /** A diagnostic: a span of the source, its message, and a related location (relOff >= 0). */
 export type Diagnostic = { offset: number; end: number; message: string; related?: { offset: number; end: number; message: string } };
@@ -3827,8 +3830,7 @@ export function parseTotal<H>(src: string, builder: Builder<H>): { root: H | nul
   toks = ts;
   // The lexer's diagnostics (an unterminated token; a character no token begins with is a token
   // the repairs skip): none for a text that lexes.
-  const lexd: Diagnostic[] = [];
-  if (err !== null) { const u = lexDiags(src, ts, err.kind === 4 ? err.off : -1); for (let i = 0; i + 3 < u.length; i += 4) lexd.push(diagnosticOf(src, { kind: u[i + 3]!, off: u[i]!, end: u[i + 1]!, relOff: -1, relEnd: -1, arg: u[i + 2]! })); }
+  const lexd: Diagnostic[] = err === null ? [] : lexDiagnostics(src, ts);
   const root = runW(builder);
   if (root !== null) return strictLex === null ? { root, errors: [] } : { root, errors: lexd, strict: strictLex };
   const strict = strictLex ?? diagnosticOf(src, rejectRun(builder));
@@ -3850,6 +3852,46 @@ export function parseTotal<H>(src: string, builder: Builder<H>): { root: H | nul
   for (let i = ${RM_DIAGS}; i + 2 < _rm.length; i += 3) errors.push(diagnosticOf(src, repairDiag(toks, _rm[i]!, _rm[i + 1]!, _rm[i + 2]!)));
   _rwork = [_rsteps, _rm[${RM_ATT}]!, _rm[${RM_AMAX}]!];
   return { root: rec, errors: lexd.length === 0 ? errors : [...lexd, ...errors].sort((a, b) => a.offset - b.offset), strict };
+}
+/** The lexer diagnostics of src lexed totally as toks: its unterminated tokens and identifiers with an invalid escape (lexDiags). */
+function lexDiagnostics(src: string, toks: Tok[]): Diagnostic[] {
+  const u = lexDiags(src, toks), out: Diagnostic[] = [];
+  for (let i = 0; i + 3 < u.length; i += 4) out.push(diagnosticOf(src, { kind: u[i + 3]!, off: u[i]!, end: u[i + 1]!, relOff: -1, relEnd: -1, arg: u[i + 2]! }));
+  return out;
+}
+/** A total document's alignment after an edit: tokens before and after, tokens relexed, and with validate whether the tokens equal a fresh total lex's. */
+export type TotalAlign = { oldN: number; newN: number; relexed: number; streamEq?: boolean };
+/**
+ * createTotalDoc: an incremental document of any text, lexed totally (tokenizeTotal). Created from
+ * or edited into any text, its tokens and its lexer diagnostics (an unterminated token, an
+ * identifier with an invalid escape: parseTotal's) are a fresh total lex's; an edit relexes a
+ * window (relex-family.ts, its total relex). A character no token begins with is a token of no
+ * kind. A total lex stops only at an invalid escape in a template: the document then holds no
+ * tokens and that error (lexError), and the next edit relexes the whole text. validate: align()
+ * also reports whether the tokens equal a fresh total lex's.
+ */
+export function createTotalDoc(src: string, opts?: { validate?: boolean }): { text(): string; tokens(): Token[]; lexDiagnostics(): Diagnostic[]; lexError(): { off: number; message: string } | null; align(): TotalAlign | null; edit(edits: Edit[]): void } {
+  const validate = opts?.validate === true;
+  let text = src;
+  let [meta, err] = scanMetaTotal(src);
+  if (err !== null) meta = [];
+  let align: TotalAlign | null = null;
+  return {
+    text(): string { return text; },
+    tokens(): Token[] { return toksFromMeta(text, meta).map((t) => ({ kind: tok_kind(t), text: tok_text(text, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid })); },
+    lexDiagnostics(): Diagnostic[] { return lexDiagnostics(text, toksFromMeta(text, meta)); },
+    lexError(): { off: number; message: string } | null { return err === null ? null : { off: err.off, message: lexError(text, err).message }; },
+    align(): TotalAlign | null { return align; },
+    edit(edits: Edit[]): void {
+      const oldText = text, oldToks = meta;
+      let relexed = 0;
+      [text, meta, relexed, err] = ${shared.relexEditsTotal(ir, 'oldText', 'oldToks', 'edits')};
+      // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
+      if (err !== null) { text = applyEdits(oldText, edits); meta = []; relexed = 0; }
+      align = { oldN: oldToks.length, newN: meta.length, relexed };
+      if (validate) align.streamEq = err !== null ? scanMetaTotal(text)[1] !== null : checkStreamEqTotal(text, meta);
+    },
+  };
 }
 `;
 }

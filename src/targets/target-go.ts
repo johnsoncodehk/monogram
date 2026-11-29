@@ -3363,8 +3363,9 @@ ${[...ones, ...wides].join('\n')}
       for: (cx, v, from, to, body) => [`for ${v} := ${cx.coerce(from, 'int')}; ${v} < ${cx.coerce(to, 'int')}; ${v}++ {`, ...goBlock(body), '}'],
       forEach: (v, l, body) => [`for _, ${v} := range ${l} {`, ...goBlock(body), '}'],
       destructure: (_cx, s) => [`${s.ids.join(', ')} ${s.declare ? ':=' : '='} ${s.call}`],
-      lexStep: (_cx, s) => [`${[s.pos, ...s.state, s.err].join(', ')} = lexFrom(${s.text.c}, ${s.pos}, ${[...s.state, `&${s.out}`].join(', ')}, 1)`],
-      lexAll: (_cx, s) => [`${s.out}, ${s.err} := lexAll(${s.text.c})`],
+      lexStep: (_cx, s) => [`${[s.pos, ...s.state, s.err].join(', ')} = lexFrom(${s.text.c}, ${s.pos}, ${[...s.state, `&${s.out}`].join(', ')}, 1${s.total ? ', true' : ''})`],
+      // (a total lex: lexInto's trailing flag, the recovery module's)
+      lexAll: (_cx, s) => [s.total ? `${s.out}, ${s.err} := lexInto(${s.text.c}, nil, &lexStacks{}, true)` : `${s.out}, ${s.err} := lexAll(${s.text.c})`],
     },
   },
   record: {
@@ -3378,6 +3379,7 @@ ${[...ones, ...wides].join('\n')}
     none: (cx, rec) => cx.atom(`(*${goRec(rec)})(nil)`, `opt_${rec}`, `opt_${rec}`),
     some: (cx, rec, r) => cx.atom(`&${goWrap(r, ATOM)}`, `opt_${rec}`, `opt_${rec}`),
     isSome: (_cx, r) => ({ c: `${goWrap(r, 4)} != nil`, prec: 3 }),
+    unwrap: (cx, rec, r) => cx.atom(`(*${goWrap(r, ATOM)})`, `rec_${rec}`, `rec_${rec}`),
   },
 });
 const goLowering: Lowering = goLoweringFor('rv', 'recov');
@@ -3418,6 +3420,47 @@ const GO_BATCH_TRIVIA = `	if len(os.Args) > 1 && os.Args[1] == "batch-trivia" {
 			out = append(out, Trivia(s, prev, len(s))...)
 			j, _ := json.Marshal(out)
 			b.Write(j); b.WriteByte('\\n')
+		}
+		os.Stdout.WriteString(b.String())
+		return
+	}
+`;
+// batch-total-edit: NUL-separated edit-session payloads ({init, batches}) in, one line per session
+// out: the TotalDoc's state after creation and after each batch, a JSON array of {r: tokens relexed
+// (-1 at creation), e: the offset of the error the total lex stops at (-1: none), t: the tokens as
+// flat (off, end, kid, lid, nl 0/1) runs, d: the lexer diagnostics as [off, end, message], s: validation}.
+const GO_BATCH_TOTAL_EDIT = `	if len(os.Args) > 1 && os.Args[1] == "batch-total-edit" {
+		state := func(d *TotalDoc, r int, s bool) map[string]interface{} {
+			e := -1
+			if d.LexError() != nil { e = d.LexError().Off }
+			t := []int{}
+			for _, k := range d.Tokens() {
+				nl := 0
+				if k.Nl { nl = 1 }
+				t = append(t, k.Off, k.End, int(k.Kid), int(k.Lid), nl)
+			}
+			ds := [][]interface{}{}
+			for _, g := range d.LexDiagnostics() { ds = append(ds, []interface{}{g.Off, g.End, g.Message}) }
+			return map[string]interface{}{"r": r, "e": e, "t": t, "d": ds, "s": s}
+		}
+		var b strings.Builder
+		for _, s := range strings.Split(src, "\\x00") {
+			var sess struct {
+				Init    string              \`json:"init"\`
+				Batches [][][3]interface{}   \`json:"batches"\`
+			}
+			if json.Unmarshal([]byte(s), &sess) != nil { os.Exit(1) }
+			d := NewTotalDoc(sess.Init)
+			d.SetValidate(true)
+			states := []interface{}{state(d, -1, true)}
+			for _, batch := range sess.Batches {
+				edits := make([]Edit, len(batch))
+				for i, t := range batch { edits[i] = Edit{Start: int(t[0].(float64)), End: int(t[1].(float64)), Text: t[2].(string)} }
+				d.Edit(edits)
+				states = append(states, state(d, d.Align().Relexed, *d.Align().StreamEq))
+			}
+			line, _ := json.Marshal(states)
+			b.Write(line); b.WriteByte('\\n')
 		}
 		os.Stdout.WriteString(b.String())
 		return
@@ -3637,6 +3680,8 @@ func kindText(x int) string { return kindStr[x] }
 func ruleText(x int) string { return RULE_NAMES[x] }
 ${shared.recoveryFamily(ir)}
 ${shared.lexDiags(ir)}
+// ---- the total relex (the total document's): generated from src/ir/relex-family.ts ----
+${shared.relexTotal(ir)}
 ${recoveryEngineGo(ir)}
 // Diagnostic is a span of the source (byte offsets), its message, and a related location or nil.
 type Diagnostic struct {
@@ -3653,6 +3698,67 @@ func diagnosticOf(src string, d diag) Diagnostic {
 	out := Diagnostic{Off: d.Off, End: d.End, Message: diagMessage(src, d)}
 	if d.RelOff >= 0 { out.Related = &Related{Off: d.RelOff, End: d.RelEnd, Message: diagRelated()} }
 	return out
+}
+// lexDiagnostics is the lexer diagnostics of src lexed totally as toks: its unterminated tokens and
+// identifiers with an invalid escape (lexDiags).
+func lexDiagnostics(src string, toks []Tok) []Diagnostic {
+	u := lexDiags(src, toks)
+	out := []Diagnostic{}
+	for i := 0; i+3 < len(u); i += 4 { out = append(out, diagnosticOf(src, diag{Kind: u[i+3], Off: u[i], End: u[i+1], RelOff: -1, RelEnd: -1, Arg: u[i+2]})) }
+	return out
+}
+
+// TotalAlign is a total document's alignment after an edit: tokens before and after, tokens
+// relexed, and (SetValidate) whether the tokens equal a fresh total lex's.
+type TotalAlign struct {
+	OldN     int   \`json:"oldN"\`
+	NewN     int   \`json:"newN"\`
+	Relexed  int   \`json:"relexed"\`
+	StreamEq *bool \`json:"streamEq,omitempty"\`
+}
+// TotalDoc is an incremental document of any text, lexed totally (total parsing's lex). Created from
+// or edited into any text, its tokens and lexer diagnostics (an unterminated token, an identifier
+// with an invalid escape: ParseTotal's) are a fresh total lex's; an edit relexes a window
+// (relex-family.ts, its total relex). A character no token begins with is a token of no kind. A
+// total lex stops only at an invalid escape in a template: the document then holds no tokens and
+// that error (LexError), and the next edit relexes the whole text.
+type TotalDoc struct { text string; toks []alignMeta; lexErr *LexError; align *TotalAlign; validate bool }
+func NewTotalDoc(src string) *TotalDoc {
+	d := &TotalDoc{text: src}
+	var err *lexErr
+	d.toks, err = scanMetaTotal(src)
+	if err != nil { d.toks = nil; d.lexErr = lexError(src, err) }
+	return d
+}
+func (d *TotalDoc) SetValidate(v bool) { d.validate = v }
+func (d *TotalDoc) Text() string { return d.text }
+func (d *TotalDoc) Align() *TotalAlign { return d.align }
+// LexError is the error the total lex of the current text stops at (nil when there is none).
+func (d *TotalDoc) LexError() *LexError { return d.lexErr }
+// Tokens is the document's tokens: a fresh slice the caller owns.
+func (d *TotalDoc) Tokens() []Token {
+	toks := toksFromMeta(d.text, d.toks)
+	out := make([]Token, len(toks))
+	for i := range toks {
+		t := &toks[i]
+		out[i] = Token{Kind: tokKind(t), Text: tokText(d.text, t), Off: int(t.Off), End: int(t.End), Nl: t.Nl, Kid: t.Kid, Lid: t.Lid}
+	}
+	return out
+}
+func (d *TotalDoc) LexDiagnostics() []Diagnostic { return lexDiagnostics(d.text, toksFromMeta(d.text, d.toks)) }
+func (d *TotalDoc) Edit(edits []Edit) {
+	oldText, oldToks := d.text, d.toks
+	text, toks, relexed, err := ${shared.relexEditsTotal(ir, 'oldText', 'oldToks', 'edits')}
+	d.text, d.toks, d.lexErr = text, toks, nil
+	// the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
+	if err != nil { d.text = applyEdits(oldText, edits); d.toks = nil; relexed = 0; d.lexErr = lexError(d.text, err) }
+	a := &TotalAlign{OldN: len(oldToks), NewN: len(d.toks), Relexed: relexed}
+	if d.validate {
+		var v bool
+		if err != nil { _, e := scanMetaTotal(d.text); v = e != nil } else { v = checkStreamEqTotal(d.text, d.toks) }
+		a.StreamEq = &v
+	}
+	d.align = a
 }
 
 // TotalWork is the work of a parse ParseTotalWork recovered: the steps it interpreted, the attempts
@@ -3706,10 +3812,7 @@ func ParseTotalWork(src string, b Builder) (h int32, ok bool, errs []Diagnostic,
 			strict = &sd
 		}
 		p, fr, entryOk, _ = runW(src, b, true)
-		eo := -1
-		if err.Kind == 4 { eo = err.Off }
-		u := lexDiags(src, p.toks, eo)
-		for i := 0; i+3 < len(u); i += 4 { lexd = append(lexd, diagnosticOf(src, diag{Kind: u[i+3], Off: u[i], End: u[i+1], RelOff: -1, RelEnd: -1, Arg: u[i+2]})) }
+		lexd = lexDiagnostics(src, p.toks)
 	}
 	if entryOk && p.pos == len(p.toks) {
 		p.cursor.toks, p.src, p.b = nil, "", nil // the workspace keeps buffers, not the input or the builder
@@ -4187,7 +4290,7 @@ func main() {
 \t\tos.Stdout.WriteString(b.String())
 \t\treturn
 \t}
-${opts.recovery ? GO_BATCH_TOTAL + GO_BATCH_INTERP : ''}${opts.trivia ? GO_BATCH_TRIVIA : ''}\t// batch: NUL-separated inputs in, one line per input out — the CST JSON, "-" for an input
+${opts.recovery ? GO_BATCH_TOTAL + GO_BATCH_TOTAL_EDIT + GO_BATCH_INTERP : ''}${opts.trivia ? GO_BATCH_TRIVIA : ''}\t// batch: NUL-separated inputs in, one line per input out — the CST JSON, "-" for an input
 \t// the parser rejects, or "!" and the message for a lexer error. One process start for a
 \t// whole corpus.
 \tif len(os.Args) > 1 && os.Args[1] == "batch" {
