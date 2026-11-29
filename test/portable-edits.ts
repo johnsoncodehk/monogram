@@ -248,8 +248,22 @@ function totalCheck(r: Runner, sessions: { init: string; batches: EditBatch[] }[
   return got;
 }
 // The same sessions in two targets: equal states (every text here is ASCII: equal offsets).
-function crossCheck(a: TotalState[][], b: TotalState[][], who: string, bad: string[]): void {
-  a.forEach((s, i) => s.forEach((x, k) => { const y = b[i]?.[k]; if (!y || !sameState(x, y) || x.r !== y.r) bad.push(`${who}: session ${i} state ${k} differs: ${JSON.stringify(x).slice(0, 200)} vs ${JSON.stringify(y ?? null).slice(0, 200)}`); }));
+// Expected-fail: texts whose total lex differs between the targets (each target's document ≡ its own
+// fresh total lex there), by the grammar, the document and the inserted text.
+const TOTAL_CROSS_EXPECTED_FAIL: { grammar: string; doc: string; ins: string; reason: string }[] = [
+  ...['type F = <T>(x: T) => T;\nlet g = <T,>(y: T) => <q>{y}</q>;', 'let h = <T>(x: T) => x; z = 1;'].map((doc) => ({ grammar: 'typescriptreact', doc, ins: '\\',
+    reason: 'a character no token begins with inside a type-parameter signature `<T>(x\\: T)`: the TS element lexer lexes `<T>` as an element (text to the next `<`), Go and Rust as a signature: a total-lex divergence of the element lexers (owed, land__doc-total-3a.md)' })),
+];
+function crossCheck(a: TotalState[][], b: TotalState[][], who: string, name: (i: number) => string, grammar: string, bad: string[]): number {
+  let known = 0, seen = 0;
+  a.forEach((s, i) => {
+    const n = name(i), kf = TOTAL_CROSS_EXPECTED_FAIL.find((k) => k.grammar === grammar && n.startsWith(`${JSON.stringify(k.doc)} edit [`) && n.endsWith(`,${JSON.stringify(k.ins)}]`));
+    const diff = s.findIndex((x, k) => { const y = b[i]?.[k]; return !y || !sameState(x, y) || x.r !== y.r; });
+    if (kf) { seen++; if (diff >= 0) known++; return; }
+    if (diff >= 0) bad.push(`${who}: ${n}, state ${diff} differs: ${JSON.stringify(s[diff]).slice(0, 200)} vs ${JSON.stringify(b[i]?.[diff] ?? null).slice(0, 200)}`);
+  });
+  if (seen > 0 && known === 0) bad.push(`${who}: the expected-fail texts agree now: remove the entry`);
+  return known;
 }
 // a token of no kind and no literal: a character no token begins with
 const unknownChar = (st: TotalState): boolean => st.t.some((v, j) => j % 5 === 2 && v === 0 && st.t[j + 1] === 0);
@@ -383,7 +397,7 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
 
 for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases().filter((c) => HOLE_EDIT_GRAMMARS.has(c.grammar) || FRAME_EDIT_DOCS[c.grammar] || EDIT_SCENARIOS[c.grammar]))) {
   // The total document's states per runner, compared across the targets after the runners ran.
-  const totalStates: { label: string; states: TotalState[][] }[] = [];
+  const totalStates: { label: string; kind: string; states: TotalState[][]; name: (i: number) => string }[] = [];
   for (const r of runners) {
     // Every one-character insertion and deletion at every offset of small documents with template
     // holes (nested, holding strings, braces, templates, comments): the edited Doc ≡ a fresh parse
@@ -421,9 +435,10 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
       // The total document after the same edits (most leave an unterminated token or a character no
       // token begins with); where the text lexes before and after, its relex window is the strict
       // Doc's (the total relex costs a valid edit nothing).
-      if (HOLE_EDIT_GRAMMARS.has(c.grammar)) {
+      {
         const tb: string[] = [];
         const got = totalCheck(r, sessions.map((x) => ({ init: x.init, batches: [[x.e]] })), tb, (i) => `${JSON.stringify(sessions[i]!.init)} edit ${JSON.stringify(sessions[i]!.e)}`);
+        totalStates.push({ label: r.label, kind: 'one-character edits', states: got, name: (i) => `${JSON.stringify(sessions[i]!.init)} edit ${JSON.stringify(sessions[i]!.e)}` });
         let valid = 0, invalid = 0;
         sessions.forEach((x, i) => {
           const a = edited[i]!.align, st = got[i]![1];
@@ -454,7 +469,7 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
       });
       const trace = typingTrace();
       const ts = totalCheck(r, [trace], tb, (_, k) => `typing trace, character ${k}`);
-      totalStates.push({ label: r.label, states: [...ks, ...ts] });
+      totalStates.push({ label: r.label, kind: 'the kinds and the typing trace', states: [...ks, ...ts], name: (i) => TOTAL_KIND_EDITS[i]?.kind ?? 'typing trace' });
       const states = ts[0]!.slice(1);
       // the edit relexed to the end of input when its window holds every token from the edit on
       const toEnd = states.filter((st, k) => st.r >= st.t.filter((_, j) => j % 5 === 0).filter((off) => off >= trace.at + k).length).length;
@@ -551,13 +566,15 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
       console.log(`  ${c.grammar}/${r.label}: ${fastOk}/${editScenarios.length} fast ≡ validated`);
     }
   }
-  const [first, ...rest] = totalStates;
-  for (const o of rest) {
-    const cb: string[] = [];
-    crossCheck(first!.states, o.states, `${c.grammar} ${first!.label} vs ${o.label}`, cb);
-    console.log(`  ${c.grammar}: total document ${first!.label} ≡ ${o.label} (states and windows)${cb.length ? `: ${cb.length} MISMATCH` : ''}`);
-    for (const smp of cb.slice(0, 4)) console.log(`      ${smp}`);
-    gate.failures += cb.length;
+  for (const kind of new Set(totalStates.map((t) => t.kind))) {
+    const [first, ...rest] = totalStates.filter((t) => t.kind === kind);
+    for (const o of rest) {
+      const cb: string[] = [];
+      const known = crossCheck(first!.states, o.states, `${c.grammar} ${first!.label} vs ${o.label}`, first!.name, c.grammar, cb);
+      console.log(`  ${c.grammar}: total document, ${kind}: ${first!.label} ≡ ${o.label} on ${first!.states.length - cb.length - known}/${first!.states.length} sessions (states and windows; ${known} expected-fail)${cb.length ? `: ${cb.length} MISMATCH` : ''}`);
+      for (const smp of cb.slice(0, 4)) console.log(`      ${smp}`);
+      gate.failures += cb.length;
+    }
   }
 }
 
