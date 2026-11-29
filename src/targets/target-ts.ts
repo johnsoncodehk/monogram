@@ -7,7 +7,7 @@
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type NudRef, type Step, type Alt, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ReusePlan, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, groupByPreserveOrder, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, binLeftOps, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { DK_UNTERM, ST_CAPPED, ST_FORM, ST_TAIL, RM_DIAGS, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
+import { ST_CAPPED, ST_FORM, ST_TAIL, RM_DIAGS, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
 import type { Grammar } from '../grammar/types.ts';
 import type {
@@ -174,7 +174,7 @@ function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
 }
 
 // One token at a dispatch site: the shared scanner says where it ends; the lexer records it.
-function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, rxTok: string | undefined, identLike: Set<string>): string {
+function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, rxTok: string | undefined, identLike: Set<string>, recovery: boolean): string {
   const name = t.name;
   // `emit(...)` threads the lexer state in stateful mode; a plain push otherwise. A skipped
   // token (comment) still records a newline it spans, so `sameLine` sees it.
@@ -185,8 +185,10 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
   // Identifier(-prefixed) token: fold a trailing non-ASCII ID_Continue run into the match
   // (caf|é → café), mirroring the interpreter's uniIdentContReY extension (lexer.ts).
   const ext = identLike.has(name) ? 'e = lx_ext(src, e); ' : '';
-  // An identifier whose escapes spell no IdentifierName is the lexer error -2 - e (lex-family.ts).
-  const escErr = identLike.has(name) ? ` if (e < -1) { ${tsFail('1', 'pos', '-2 - e')} }` : '';
+  // An identifier whose escapes spell no IdentifierName is the lexer error -2 - e (lex-family.ts);
+  // a total lex records it and delivers the identifier (its diagnostic: lexDiags).
+  const escTotal = recovery ? `if (total) { e = -2 - e; err = { kind: 1, off: pos, end: e }; ${ext}${push}pos = e; continue; } ` : '';
+  const escErr = identLike.has(name) ? ` if (e < -1) { ${escTotal}${tsFail('1', 'pos', '-2 - e')} }` : '';
   const scan = `{ let e = ${shared.scanner(name)}(src, pos); if (e >= 0) { ${ext}${push}pos = e; continue; }${escErr} }`;
   return rxTok !== undefined && name === rxTok ? `    if (!prevIsValue()) ${scan}` : `    ${scan}`;
 }
@@ -199,7 +201,7 @@ function buildLexCandidates(
   const codes: string[] = [];
   const firsts: (LexFirstBytes | null)[] = [];
   for (const t of shared.scannedTokens(ir)) {
-    codes.push(scanTok(ir, t, shared, stateful, ids, rxTok, identLike));
+    codes.push(scanTok(ir, t, shared, stateful, ids, rxTok, identLike, recovery));
     firsts.push(lexTokFirstBytes(t));
   }
   if (recovery) for (const t of shared.openTokens(ir)) {
@@ -267,7 +269,7 @@ function newlineParts(nl: NewlineCfg, pushFn: string, ids: LexIdPlan): { state: 
 // is their placement in the dispatch loop, the token push, and the type-parameter signature's
 // speculation (lexed as code to its verdict, then rewound: docs/REGIONS.md).
 function elementLexerTS(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, p: {
-  scans: string; consts: string; rxStateFrom: string; nlWs: string; lexCodes: string[]; lexFirsts: (LexFirstBytes | null)[]; unexpected: string;
+  scans: string; consts: string; rxStateFrom: string; nlWs: string; lexCodes: string[]; lexFirsts: (LexFirstBytes | null)[]; unexpected: string; tplEof: string;
   tplCloseTest: string; tplOpenTest: string; uniIdentFallbackTs: string;
 }): string {
   const el = ir.elements!, rx = ir.regexCtx, tpl = ir.tpl, sig = el.signature, raw = el.rawText.length > 0, dirs = !!el.directives;
@@ -437,7 +439,7 @@ ${p.uniIdentFallbackTs}${p.unexpected}
   let err: LexErr | null = null;
 ${prevIsValue}${operandStarts}${hotState}${specState}${emitFn}  refresh();
 ${loop}
-  return { pos, pendingNl, ${rxNames}templateStack, elEnded: toks.length === elEndAt, tagAngle, laEnd, specUntil${raw ? ', tagAt' : ''}, err };
+${p.tplEof}  return { pos, pendingNl, ${rxNames}templateStack, elEnded: toks.length === elEndAt, tagAngle, laEnd, specUntil${raw ? ', tagAt' : ''}, err };
 }
 function lexAll(src: string): [Tok[], LexErr | null] {
   const toks: Tok[] = [];
@@ -556,23 +558,28 @@ ${emitHooks}
   const elRefresh = ir.elements ? 'refresh(); ' : '';
   // a closer can bring an element frame back on top: the round ends the plain rounds (bound)
   const elRefreshClose = ir.elements ? 'refresh(); if (hot) bound = 0; ' : '';
-  const tplSpanTs = (from: string, strict: string): string => `      const q = ${shared.tplSpan(tpl!).call('src', from, strict)};
-      if (q < 0) { err = lexTplErr(q, n); pos = n; continue; }
+  // A total lex delivers a piece the input ends inside (the whole template, or the tail after a
+  // hole) as its kind, to the end of input (its diagnostic: lexDiags).
+  const tplSpanTs = (from: string, strict: string, piece: string): string => `      const q = ${shared.tplSpan(tpl!).call('src', from, strict)};
+${recovery ? `      if (q === -1 && total) { emit(pos, n, ${kidOf(ids, piece)}, ${lidCallTs(piece === '$templateTail' ? tplLits.tail : tplLits.whole, 'src.slice(pos, n)')}); err = { kind: 4, off: pos, end: n }; ${elRefresh}pos = n; continue; }\n` : ''}      if (q < 0) { err = lexTplErr(q, n); pos = n; continue; }
       const interp = src.startsWith(${J(tpl!.interpOpen)}, q), e = interp ? q + ${tlen(tpl!.interpOpen)} : q + ${tlen(tpl!.open)};
 `;
   const tplCloseTest = tpl ? `    if (templateStack.length > 0 && src.startsWith(${J(tpl.interpClose)}, pos) && templateStack[templateStack.length - 1] === 0) {
       templateStack.pop();
-${tplSpanTs('pos + ' + tlen(tpl.interpClose), 'false')}      if (interp) { emit(pos, e, ${kidOf(ids, '$templateMiddle')}, ${lidCallTs(tplLits.middle, 'src.slice(pos, e)')}); templateStack.push(0); }
+${tplSpanTs('pos + ' + tlen(tpl.interpClose), 'false', '$templateTail')}      if (interp) { emit(pos, e, ${kidOf(ids, '$templateMiddle')}, ${lidCallTs(tplLits.middle, 'src.slice(pos, e)')}); templateStack.push(0); }
       else { emit(pos, e, ${kidOf(ids, '$templateTail')}, ${lidCallTs(tplLits.tail, 'src.slice(pos, e)')}); }
       ${elRefreshClose}pos = e; continue;
     }
 ` : '';
   const tplOpenTest = tpl ? `    if (src.startsWith(${J(tpl.open)}, pos)) {
-${tplSpanTs('pos + ' + tlen(tpl.open), rx ? '!prevIsValue()' : 'true')}      if (interp) { emit(pos, e, ${kidOf(ids, '$templateHead')}, ${lidCallTs(tplLits.head, 'src.slice(pos, e)')}); templateStack.push(0); }
+${tplSpanTs('pos + ' + tlen(tpl.open), rx ? '!prevIsValue()' : 'true', tpl.token)}      if (interp) { emit(pos, e, ${kidOf(ids, '$templateHead')}, ${lidCallTs(tplLits.head, 'src.slice(pos, e)')}); templateStack.push(0); }
       else { emit(pos, e, ${kidOf(ids, tpl.token)}, ${lidCallTs(tplLits.whole, 'src.slice(pos, e)')}); }
       ${elRefresh}pos = e; continue;
     }
 ` : '';
+  // A total lex closes each template hole still open at the end of input with a zero-width tail
+  // there (its diagnostic: lexDiags), innermost first; an element frame stops it.
+  const tplEof = (el: boolean): string => (recovery && tpl ? `  if (total && pos >= n) while (templateStack.length > 0${el ? ' && (templateStack[templateStack.length - 1] & 3) === 0' : ''}) { templateStack.pop(); emit(n, n, ${kidOf(ids, '$templateTail')}, ${lidCallTs(tplLits.tail, '""')}); err = { kind: 4, off: n, end: n }; }\n` : '');
   let tplDispatch = '';
   if (tpl) for (const [t, code] of [[tpl.interpClose, tplCloseTest], [tpl.open, tplOpenTest]] as const) {
     const hu = headUnit(t);
@@ -642,7 +649,7 @@ ${pushHooks}    toks.push(mk_tok(off, end, pendingNl, kid, lid)); pendingNl = fa
     // JS line terminators LF/CR/LS/PS set newline-before, matching the interpreter (lexer.ts).
 ${nlWs}${tplDispatch}${cascade}
 ${uniIdentFallbackTs}${tsUnexpected(recovery, pushFn)}`;
-  if (el) return elementLexerTS(ir, ids, shared, { scans, consts: `${renderIdTablesTS(ids)}${lxUniIdentConst}${rxModuleConsts}`, rxStateFrom, nlWs, lexCodes, lexFirsts, tplCloseTest, tplOpenTest, uniIdentFallbackTs, unexpected: tsUnexpected(recovery, 'emit') });
+  if (el) return elementLexerTS(ir, ids, shared, { scans, consts: `${renderIdTablesTS(ids)}${lxUniIdentConst}${rxModuleConsts}`, rxStateFrom, nlWs, lexCodes, lexFirsts, tplCloseTest, tplOpenTest, uniIdentFallbackTs, unexpected: tsUnexpected(recovery, 'emit'), tplEof: tplEof(true) });
   if (rxOnly) {
     return `${renderIdTablesTS(ids)}${lxUniIdentConst}${rxModuleConsts}${scans}function lexFrom(src: string, pos: number, pendingNl: boolean, prevLid: number, prevKid: number, bpLid: number, hasPrev: boolean, hasPrev2: boolean, parenHead: boolean[], lastClose: boolean, lastBang: boolean, toks: Tok[], limit?: number): { pos: number; pendingNl: boolean; prevLid: number; prevKid: number; hasPrev: boolean; bpLid: number; hasPrev2: boolean; parenHead: boolean[]; lastClose: boolean; lastBang: boolean; err: LexErr | null } {
   const n = src.length;
@@ -666,7 +673,7 @@ function lexAll(src: string): [Tok[], LexErr | null] {
 ${emitTplOnly}  while (pos < n && (limit === undefined || toks.length - base < limit)) {
 ${loopBody}
   }
-  return { pos, pendingNl, templateStack, err };
+${tplEof(false)}  return { pos, pendingNl, templateStack, err };
 }
 function lexAll(src: string): [Tok[], LexErr | null] {
   const toks: Tok[] = [];
@@ -681,7 +688,7 @@ function lexAll(src: string): [Tok[], LexErr | null] {
 ${rxStateFrom}${emitRxTpl}  while (pos < n && (limit === undefined || toks.length - base < limit)) {
 ${loopBody}
   }
-  return { pos, pendingNl, prevLid, prevKid, hasPrev, bpLid, hasPrev2, parenHead, lastClose, lastBang, templateStack, err };
+${tplEof(false)}  return { pos, pendingNl, prevLid, prevKid, hasPrev, bpLid, hasPrev2, parenHead, lastClose, lastBang, templateStack, err };
 }
 function lexAll(src: string): [Tok[], LexErr | null] {
   const toks: Tok[] = [];
@@ -698,7 +705,7 @@ function lexAll(src: string): [Tok[], LexErr | null] {
 ${rxState}${tplState}${nlState}${emitFn}  while (pos < n) {
 ${loopBody}
   }
-  return [toks, err];
+${tpl ? tplEof(false) : ''}  return [toks, err];
 }`;
   }
   if (newlineOnly) {
@@ -3810,13 +3817,13 @@ export function parseTotal<H>(src: string, builder: Builder<H>): { root: H | nul
   _rwork = [0, 0, 0];
   const [ts, err] = lexAll(src, true);
   // A lexer error a total lex does not continue past: no root, and parse()'s error (the strict lex's).
-  if (err !== null && err.kind !== 0 && err.kind !== 4) { const e = lexAll(src)[1] ?? err; return { root: null, errors: [{ offset: e.off, end: Math.max(e.off, e.end), message: lexError(src, e).message }] }; }
+  if (err !== null && err.kind === 3) { const e = lexAll(src)[1] ?? err; return { root: null, errors: [{ offset: e.off, end: Math.max(e.off, e.end), message: lexError(src, e).message }] }; }
   const strictLex = err === null ? null : strictOf(src, builder);
   toks = ts;
   // The lexer's diagnostics (an unterminated token; a character no token begins with is a token
   // the repairs skip): none for a text that lexes.
   const lexd: Diagnostic[] = [];
-  if (err !== null) { const u = lexDiags(src, ts, err.kind === 4 ? err.off : -1); for (let i = 0; i + 2 < u.length; i += 3) lexd.push(diagnosticOf(src, { kind: ${DK_UNTERM}, off: u[i]!, end: u[i + 1]!, relOff: -1, relEnd: -1, arg: u[i + 2]! })); }
+  if (err !== null) { const u = lexDiags(src, ts, err.kind === 4 ? err.off : -1); for (let i = 0; i + 3 < u.length; i += 4) lexd.push(diagnosticOf(src, { kind: u[i + 3]!, off: u[i]!, end: u[i + 1]!, relOff: -1, relEnd: -1, arg: u[i + 2]! })); }
   const root = runW(builder);
   if (root !== null) return strictLex === null ? { root, errors: [] } : { root, errors: lexd, strict: strictLex };
   const strict = strictLex ?? diagnosticOf(src, rejectRun(builder));
