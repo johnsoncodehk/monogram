@@ -100,6 +100,10 @@ export type Expr =
   | { k: 'mkNode'; kind: Expr; kinds: string[]; fields: { name: string; e: Expr }[]; start: Expr; end: Expr }
   | { k: 'mkRecord'; fields: { name: string; e: Expr }[] }
   | { k: 'vList'; e: Expr }
+  // A value list under construction (its items pushed by vPush, read once by vList). Lists of one
+  // plan nest last-in first-out: each is opened, filled and closed (vList) inside the one plan step
+  // that builds it, an item pushed only after its own value is complete (src/shape/shape-plan.ts).
+  | { k: 'vNewList' }
   // The elements of a list value (a value list; a spread item reads it).
   | { k: 'vItems'; e: Expr }
   // Whether a value is the scalar v (bool); whether it is a value at all (not absent).
@@ -115,6 +119,8 @@ export type Stmt =
   | { k: 'set'; name: string; e: Expr }
   | { k: 'setAt'; list: string; i: Expr; e: Expr }
   | { k: 'push'; list: string; e: Expr }
+  // A value pushed onto a value list under construction (vNewList).
+  | { k: 'vPush'; list: string; e: Expr }
   // Every element of a list (of the same type) pushed onto a local list, in order.
   | { k: 'extend'; list: string; from: Expr }
   // A field of a local record (a copy the function owns) or of a by-reference record parameter.
@@ -376,6 +382,8 @@ export interface ShapeLowering {
   mkNode(cx: Cx, kind: R, fields: [string, R][], start: R, end: R, kinds: string[]): R;
   mkRecord(cx: Cx, fields: [string, R][]): R;
   vList(cx: Cx, l: R): R;
+  vNewList(cx: Cx): R;
+  vPush(cx: Cx, l: string, r: R): Lines;
   vItems(cx: Cx, e: R): R;
   vIs(cx: Cx, e: R, v: string | number | boolean | null): Printed;
   vPresent(cx: Cx, e: R): Printed;
@@ -650,6 +658,7 @@ class Printer implements Cx {
         if (!isValList(l.ty)) throw new Error('algo-ir: vList of a non-value list');
         return this.shapeL().vList(this, l);
       }
+      case 'vNewList': return this.shapeL().vNewList(this);
       case 'vItems': return this.shapeL().vItems(this, this.valR(e.e));
       case 'vIs': return { ...this.shapeL().vIs(this, this.valR(e.e), e.v), ty: 'bool', nat: 'bool' };
       case 'vPresent': return { ...this.shapeL().vPresent(this, this.valR(e.e)), ty: 'bool', nat: 'bool' };
@@ -792,6 +801,10 @@ class Printer implements Cx {
         return this.rx().stmt.setAt(this.id(s.list), this.coerce(i, this.rx().index), val);
       }
       case 'push': return this.rx().stmt.push(this, this.id(s.list), this.expr(s.e));
+      case 'vPush': {
+        if (!isValList(this.env.get(s.list)?.ty ?? 'int')) throw new Error(`algo-ir: vPush onto ${s.list}, not a value list`);
+        return this.shapeL().vPush(this, this.id(s.list), this.valR(s.e));
+      }
       case 'extend': {
         const v = this.env.get(s.list), r = this.expr(s.from);
         if (!v || !isList(v.ty) || r.ty !== v.ty) throw new Error(`algo-ir: extend ${s.list} by ${r.ty}`);

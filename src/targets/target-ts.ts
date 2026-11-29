@@ -3288,6 +3288,9 @@ const tsLowering: Lowering = {
     mkNode: (cx, kind, fields, start, end) => { const k = SHAPE!.nodeKeys; return cx.atom(`{ ${J(k.kind)}: ${kind.c}, ${J(k.start)}: ${start.c}, ${J(k.end)}: ${end.c}${fields.map(([n, r]) => `, ${J(n)}: ${r.c}`).join('')} }`, 'val_any', 'val_any'); },
     mkRecord: (cx, fields) => cx.atom(`{ record: { ${fields.map(([n, r]) => `${J(n)}: ${r.c}`).join(', ')} } }`, 'val_any', 'val_any'),
     vList: (cx, l) => cx.atom(l.c, 'val_any', 'val_any'),
+    // The array is the value itself (the node's field): built in place.
+    vNewList: (cx) => cx.atom('[]', 'vals_any', 'vals_any', { owned: true }),
+    vPush: (_cx, l, r) => [`${l}.push(${r.c});`],
     vItems: (cx, r) => cx.atom(`(${r.c} as ShapeValue[])`, 'vals_any', 'vals_any'),
     vIs: (_cx, r, val) => ({ c: `${tsWrap(r, 4)} === ${val === null ? 'null' : JSON.stringify(val)}`, prec: 3 }),
     vPresent: (_cx, r) => ({ c: `${tsWrap(r, 4)} !== undefined`, prec: 3 }),

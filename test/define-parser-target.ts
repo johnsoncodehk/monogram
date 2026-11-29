@@ -248,6 +248,8 @@ const sexpr: Lowering = {
     mkNode: (cx, kind, fs, a, b) => cx.atom(form('make-node', kind.c, a.c, b.c, ...fs.map(([n, r]) => form('node-field', JSON.stringify(n), r.c))), 'val_any', 'val_any'),
     mkRecord: (cx, fs) => cx.atom(form('make-value-record', ...fs.map(([n, r]) => form('node-field', JSON.stringify(n), r.c))), 'val_any', 'val_any'),
     vList: (cx, l) => cx.atom(form('list-value', l.c), 'val_any', 'val_any'),
+    vNewList: (cx) => cx.atom(form('make-value-list'), 'vals_any', 'vals_any', { owned: true }),
+    vPush: (_cx, l, r) => [form('value-push!', l, r.c)],
     vItems: (cx, r) => cx.atom(form('list-items', r.c), 'vals_any', 'vals_any'),
     vIs: (_cx, r, val) => at(form('value-is?', r.c, val === null ? 'null' : typeof val === 'boolean' ? (val ? '#t' : '#f') : JSON.stringify(val))),
     vPresent: (_cx, r) => at(form('present?', r.c)),
@@ -273,7 +275,7 @@ const target = defineParserTarget({
 const HEAD: Partial<Record<Stmt['k'], string[]>> = {
   let: ['define'], set: ['set!'], setAt: ['set-nth!'], push: ['push!'], if: ['if', 'when'], while: ['while'], for: ['for'],
   forEach: ['for-each'], break: ['break'], return: ['return'], letCall: ['define-values'], setCall: ['set-values!'],
-  lexStep: ['lex-step!'], lexAll: ['lex-all!'], extend: ['extend!'], setField: ['set-field!'],
+  lexStep: ['lex-step!'], lexAll: ['lex-all!'], extend: ['extend!'], setField: ['set-field!'], vPush: ['value-push!'],
 };
 function census(fns: Fn[]): Map<string, number> {
   const sigs = new Map(fns.map((f) => [f.name, f]));
@@ -298,7 +300,7 @@ function census(fns: Fn[]): Map<string, number> {
     if (e.k === 'tab') bump('table-ref');
     if (e.k === 'call' && sigs.get(e.fn)?.method) bump('send');
     // Shape values (algo-ir's own section): each its form; a node's / record's fields one each.
-    const SHAPE_HEAD: Partial<Record<Expr['k'], string>> = { vConst: 'val', vAbsent: 'absent', vText: 'val-text', mkNode: 'make-node', mkRecord: 'make-value-record', vList: 'list-value', vItems: 'list-items', vIs: 'value-is?', vPresent: 'present?', vNeed: 'need', vMissing: 'missing' };
+    const SHAPE_HEAD: Partial<Record<Expr['k'], string>> = { vConst: 'val', vAbsent: 'absent', vText: 'val-text', mkNode: 'make-node', mkRecord: 'make-value-record', vList: 'list-value', vNewList: 'make-value-list', vItems: 'list-items', vIs: 'value-is?', vPresent: 'present?', vNeed: 'need', vMissing: 'missing' };
     if (SHAPE_HEAD[e.k]) bump(SHAPE_HEAD[e.k]!);
     if (e.k === 'mkNode' || e.k === 'mkRecord') for (const f of e.fields) { bump('node-field'); ex(f.e); }
     for (const v of Object.values(e)) {
