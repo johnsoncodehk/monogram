@@ -1459,9 +1459,11 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
     emit(`      }`);
     emit(`    }`);
   }
+  // The Unicode fallback begins only at a character beyond ASCII (uni-ident.ts): an ASCII one is the
+  // token pattern's to take or refuse (`$` is an ECMAScript IdentifierStart, not cappedcalc's).
   if (identTokenName) {
     emit(`    LX_UNI_IDENT.lastIndex = pos;`);
-    emit(`    { const im = LX_UNI_IDENT.exec(source);`);
+    emit(`    if (source.charCodeAt(pos) > 127) { const im = LX_UNI_IDENT.exec(source);`);
     emit(`      if (im !== null) {`);
     emit(`        const _e = pos + im[0].length;`);
     emit(`        tkPush(${kOf(identTokenName)}, lexKwT(source, pos, _e), pos, _e);`);

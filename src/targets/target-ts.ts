@@ -617,7 +617,7 @@ ${shared.uniClass(ir) ? `function ${shared.uniClass(ir)}(cp: number): number {
   const uniIdentPushTs = stateful ? 'emit' : 'push';
   const uniIdentFallbackTs = identNameTs
     ? `    LX_UNI_IDENT.lastIndex = pos;
-    const _um = LX_UNI_IDENT.exec(src);
+    const _um = src.charCodeAt(pos) >= 0x80 ? LX_UNI_IDENT.exec(src) : null;
     if (_um) { ${uniIdentPushTs}(pos, pos + _um[0].length, ${identKidTs}, lid_of(_um[0])); pos += _um[0].length; continue; }
 `
     : '';

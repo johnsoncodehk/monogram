@@ -191,11 +191,15 @@ check('gen-textmate no-comma constraint keyword derived from type-param rule (su
 
   // Raw-text elements by declared names: `[code]…[!code]` in any case (`ignoreCase`), `[pre]`
   // only in its own case; the body is one `Verbatim` token, the close tag lexed after it.
+  // Tag names in both cases (`[CODE]`), so this toy's identifier pattern takes upper case itself: an
+  // ASCII character the pattern refuses starts no identifier (the Unicode fallback begins beyond ASCII).
+  const VWord = token(plus(oneOf(range('a', 'z'), range('A', 'Z'))), { identifier: true });
   const Verbatim = token(plus(anyChar()));
-  const VElem = rule(() => [['[', Word, Solo], ['[', Word, ']', many(alt(VElem, RHole, Word, Verbatim)), Shut, Word, ']']]);
+  const VHole = rule(() => [['(', VWord, ')']]);
+  const VElem = rule(() => [['[', VWord, Solo], ['[', VWord, ']', many(alt(VElem, VHole, VWord, Verbatim)), Shut, VWord, ']']]);
   const VProg = rule(() => [[many(VElem)]]);
   const gv = defineGrammar({
-    name: 'bracketraw', tokens: { Word, Shut, Solo, Verbatim }, rules: { RHole, VElem, VProg }, entry: VProg,
+    name: 'bracketraw', tokens: { VWord, Shut, Solo, Verbatim }, rules: { VHole, VElem, VProg }, entry: VProg,
     elements: { tagOpen: '[', tagClose: ']', closeMarker: '!', closeTag: 'Shut', selfClose: 'Solo', hole: { open: '(', close: ')' },
       rawText: [{ tags: ['code'], token: 'Verbatim', ignoreCase: true }, { tags: ['pre'], token: 'Verbatim' }] },
   });
