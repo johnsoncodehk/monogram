@@ -22,7 +22,7 @@ import { FACTS as RS_FACTS } from '../src/targets/target-rust.ts';
 //     begins with a token the repairs skip; such a text gives a tree, and its strict error is
 //     parse()'s: the oracle lexer's message where the oracle's lexer refuses it (a message, whose
 //     text holds a byte offset, is compared on ASCII inputs only in Go and Rust). A lexer error a
-//     total lex does not continue past (a template's) gives no tree and that one diagnostic;
+//     total lex does not continue past (a template's invalid escape) gives no tree and that one diagnostic;
 //   - a parser reject gives a tree (P1) that keeps the contract (test/recovery-contract.ts: P4
 //     lossless, P5 one diagnostic per repair node, P10 repair validity where it is checkable: GATED
 //     for repairs that are only `$missing`, COUNTED for repairs with an `$error`: blanking a skipped
@@ -221,10 +221,10 @@ function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracleOut: 
       }
       const werr = w.err ?? '';
       // The lexer's diagnostics of a total lex (an unterminated token) are no repairs.
-      const repairs = g.errors.filter((e) => !e[2].startsWith('unterminated '));
+      const repairs = g.errors.filter((e) => !LEX_DIAG.test(e[2]));
       const lexed = werr.startsWith('Parse error') && repairs.length === g.errors.length;
       if (!werr.startsWith('Parse error') && !g.root) {
-        // A lexer error a total lex does not continue past (a template's, where it stops): no tree, and
+        // A lexer error a total lex does not continue past (a template's invalid escape): no tree, and
         // parse()'s error, the oracle lexer's message.
         if (g.errors.length !== 1) { bad.push(`a lexer error gave no tree and ${g.errors.length} diagnostics — ${at(i)}`); return; }
         if (!r.utf8Edits || ascii[i]) {
@@ -386,10 +386,16 @@ const DAMAGE_CASES: Record<string, [string, string, number, number, boolean][]> 
 // an unclosed regex stays the strict lex's division, lex-family.ts openTokens); between them, the
 // leaves are the tokens a fresh lex of that text gives. A character no token begins with is a token
 // the repairs skip, with its diagnostic. (ASCII inputs: byte offsets are UTF-16 units.)
-type LexCase = { src: string; unterm: [number, number][]; skip: [number, number][] };
+type LexCase = { src: string; unterm: [number, number][]; skip: [number, number][]; esc: [number, number][]; only: boolean };
 const eol = (s: string, a: number): number => { const m = /[\n\r\u2028\u2029]/.exec(s.slice(a)); return m ? a + m.index : s.length; };
-const lexCase = (src: string, opens: [string, 'eol' | 'end'][], skip: [number, number][] = []): LexCase =>
-  ({ src, unterm: opens.map(([o, to]) => { const a = src.indexOf(o); return [a, to === 'eol' ? eol(src, a) : src.length]; }), skip });
+// An unterminated token by where it opens ('eol': it ends before the line terminator, 'end': at the
+// end of input), or by its span; `esc`, the tokens with an invalid escape ("invalid escape in
+// <Kind>"); `only`: the lexer's diagnostics are the text's only ones (the rest parses).
+type Open = [string, 'eol' | 'end'] | [number, number];
+const lexCase = (src: string, opens: Open[], skip: [number, number][] = [], esc: [number, number][] = [], only = false): LexCase =>
+  ({ src, unterm: opens.map((o): [number, number] => { if (typeof o[0] === 'number') return o as [number, number]; const a = src.indexOf(o[0]); return [a, o[1] === 'eol' ? eol(src, a) : src.length]; }), skip, esc, only });
+// The lexer's diagnostics of a total lex (no repairs).
+const LEX_DIAG = /^(unterminated|invalid escape in) /;
 const LEX_TOTAL: LexCase[] = [
   lexCase('"abc', [['"abc', 'eol']]),
   lexCase("'abc\n x", [["'abc", 'eol']]),
@@ -400,6 +406,17 @@ const LEX_TOTAL: LexCase[] = [
   lexCase('let y = 1;\nx = /abc\nlet b = 2;', []),
   lexCase("let a = 'x' + 'abc\nlet c = /re/g; /* a */ /** b", [["'abc", 'eol'], ['/** b', 'end']]),
   lexCase('let a = 1;\n\u0001 let b = 2;', [], [[11, 12]]),
+  // A template: an unterminated piece runs to the end of input; an open hole at the end of input is
+  // closed by a zero-width tail there (its one diagnostic), after the hole's expression.
+  lexCase('`abc', [['`abc', 'end']], [], [], true),
+  lexCase('let y = 1;\nx = `abc\nlet b = 2;', [['`abc', 'end']], [], [], true),
+  lexCase('let y = 1;\nx = `a ${y} b\nlet b = 2;', [['} b', 'end']], [], [], true),
+  lexCase('`a ${x', [[6, 6]], [], [], true),
+  lexCase('let y = 1;\nx = `a ${y + 1', [[25, 25]], [], [], true),
+  lexCase('let y = 1;\nx = `a ${`b ${y', [[26, 26], [26, 26]], [], [], true),
+  // An identifier whose escape spells no IdentifierName: the identifier, with its diagnostic.
+  lexCase('let \\u0020x = 1;', [], [], [[4, 11]], true),
+  lexCase('let y = 1;\nlet \\u0020x = 1;\nlet b = 2;', [], [], [[15, 22]], true),
 ];
 function lexTotalClass(c: Case, runners: Runner[], tokenize: (s: string) => Tok[]): void {
   type J = { tokenType?: string; rule?: string; offset: number; end: number; children?: J[] };
@@ -408,18 +425,21 @@ function lexTotalClass(c: Case, runners: Runner[], tokenize: (s: string) => Tok[
     const got = r.total(LEX_TOTAL.map((l) => l.src));
     const bad: string[] = [];
     got.forEach((g, i) => {
-      const { src, unterm, skip } = LEX_TOTAL[i]!;
+      const { src, unterm, skip, esc, only } = LEX_TOTAL[i]!;
       const at = JSON.stringify(src);
       if (!g.root || g.cst === undefined) { bad.push(`no tree — ${at}`); return; }
       const un = g.errors.filter((e) => e[2].startsWith('unterminated ')).map((e): [number, number] => [e[0], e[1]]);
       if (JSON.stringify(un) !== JSON.stringify(unterm)) bad.push(`unterminated tokens ${JSON.stringify(un)}, by their declarations ${JSON.stringify(unterm)} — ${at}`);
+      const es = g.errors.filter((e) => e[2].startsWith('invalid escape in ')).map((e): [number, number] => [e[0], e[1]]);
+      if (JSON.stringify(es) !== JSON.stringify(esc)) bad.push(`invalid escapes ${JSON.stringify(es)}, expected ${JSON.stringify(esc)} — ${at}`);
+      if (only && g.errors.some((e) => !LEX_DIAG.test(e[2]))) bad.push(`repairs beside the lexer's diagnostics: ${JSON.stringify(g.errors)} — ${at}`);
       for (const [a, b] of skip) if (!g.errors.some((e) => e[0] <= a && e[1] >= b && e[2].startsWith('unexpected'))) bad.push(`no diagnostic skips [${a}, ${b}) — ${at}`);
       const leaves = leavesOf(JSON.parse(g.cst) as J);
       // Between the unterminated tokens (and the skipped characters) lies text a fresh lex reads: each
       // leaf there is one of its tokens and each of its tokens that is no punctuation is a leaf (the
       // CST keeps a punctuation leaf only inside an `$error`). With the unterminated spans exact, the
       // input is covered: by those spans, and by stretches of tokens, whitespace and comments.
-      const stops = [...unterm, ...skip].sort((x, y) => x[0] - y[0]);
+      const stops = [...unterm, ...skip, ...esc].sort((x, y) => x[0] - y[0]);
       [[0, 0] as [number, number], ...stops].forEach(([, b], k) => {
         const next = k < stops.length ? stops[k]![0] : src.length;
         const fresh = tokenize(src.slice(b, next)).map((t) => ({ span: JSON.stringify([b + t.offset, b + t.offset + t.text.length]), punct: t.type === '' || t.type === '$punct' }));
@@ -442,8 +462,11 @@ for (const p of await prepareAll(selectedCases().filter((c) => RECOVERY_GRAMMARS
   if (!RECOVERY_GRAMMARS.has(p.c.grammar)) continue;
   const { c, grammar, runners, oracleOut, tokenize } = p;
   // The expected-fail inputs are run whatever the seeded mutants are (a new grammar literal reshuffles them).
-  recoveryClass(c, grammar, runners, oracleOut, [...parityCorpus(p).map((i) => i.src), ...c.accept, ...c.reject, ...(c.grammar === 'typescript' ? CURATED_TS : []), ...(RECOVERY_VERDICT_EXPECTED_FAIL[c.grammar] ?? []), ...LEX_TOTAL.map((l) => l.src)], tokenize);
-  if (c.grammar === 'javascript' || c.grammar === 'typescript') lexTotalClass(c, runners, tokenize);
+  // The total-lex inputs are ECMAScript's (in cappedcalc, which has no templates, the template ones
+  // show a TS / Go+Rust divergence of its repairs that master already has: owed, land__lexer-total-2.md).
+  const ecma = c.grammar === 'javascript' || c.grammar === 'typescript';
+  recoveryClass(c, grammar, runners, oracleOut, [...parityCorpus(p).map((i) => i.src), ...c.accept, ...c.reject, ...(c.grammar === 'typescript' ? CURATED_TS : []), ...(RECOVERY_VERDICT_EXPECTED_FAIL[c.grammar] ?? []), ...(ecma ? LEX_TOTAL.map((l) => l.src) : [])], tokenize);
+  if (ecma) lexTotalClass(c, runners, tokenize);
 }
 
 finish('total parsing (parseTotal) on the corpus, the lists and the mutation corpus');

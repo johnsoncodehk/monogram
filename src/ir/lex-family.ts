@@ -21,7 +21,7 @@
 //
 // Offsets are in the target's native string units; the family only does arithmetic on them.
 
-import { type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes } from './parser-ir.ts';
+import { type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
 import { tokenPatternLiteralRuns } from '../grammar/token-pattern.ts';
 import type { TokenCharClassItem, TokenPattern } from '../grammar/types.ts';
 import { relexMode } from './relex-family.ts';
@@ -1233,7 +1233,8 @@ export function emitLexTrivia(ir: ParserIR, lowering: Lowering, open = false): s
 // the skip form that matches there first, as the lexer tried them. So the diagnostics follow the
 // tokens and that one offset, with nothing stored beside them.
 export const LEX_DIAGS_FN = 'lexDiags';
-export function emitLexDiags(ir: ParserIR, lowering: Lowering): string {
+// `dk`: the diagnostic kinds (recovery-family.ts DK_*) of an unterminated token and of an invalid escape.
+export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: number; badEscape: number }): string {
   const { sets, fns } = lexScanFamily(ir, true);
   const ids = buildLexIdPlan(ir);
   const out = 'ld_out';
@@ -1243,13 +1244,30 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering): string {
     return f;
   };
   const tok = (i: Ex, f: 'off' | 'end' | 'kid'): Expr => ({ k: 'tokInt', t: { k: 'at', list: x('toks'), i: x(i) }, f });
+  const push = (a: Ex, b: Ex, kid: Ex, kind: number): Stmt[] => [...pushTriple(out, a, b, kid), { k: 'push', list: out, e: I(kind) }];
   const checks: Stmt[] = openTokens(ir).filter((t) => !t.skip).map((t, j) => if_(eq('ld_kid', I(kidOf(ids, t.name))), [
     ...inlineFn(fnOf(scannerName(t.name)), ['s', 'ld_a'], `ld_m${j}`, UNSET),
-    if_(ne(`ld_m${j}`, 'ld_b'), pushTriple(out, 'ld_a', 'ld_b', 'ld_kid')),
+    if_(ne(`ld_m${j}`, 'ld_b'), push('ld_a', 'ld_b', 'ld_kid', dk.unterm)),
   ]));
+  // A template piece that ends the input without its closer (the whole template, or the tail after
+  // a hole; a zero-width tail closes a hole still open at the end of input): its span has no end.
+  // The diagnostic names the template ("unterminated Template"), whichever piece it is.
+  const tpl = ir.tpl;
+  if (tpl) {
+    const [whole, tail] = tplEndKids(ir, ids);
+    for (const [kid, lead] of [[whole!, tpl.open], [tail!, tpl.interpClose]] as const) {
+      const span: Expr = call4(TPL_SPAN, 's', add('ld_a', litLen(lead)), ...(tplSpanStrict(tpl) ? [F] : []));
+      checks.push(if_(eq('ld_kid', I(kid)), [if_(lt(span, I(0)), push('ld_a', 'ld_b', I(whole!), dk.unterm))]));
+    }
+  }
+  // An identifier whose escapes spell no IdentifierName (its scanner's lexer error).
+  scannedTokens(ir).filter((t) => ir.identLike.includes(t.name)).forEach((t, j) => checks.push(if_(eq('ld_kid', I(kidOf(ids, t.name))), [
+    ...inlineFn(fnOf(scannerName(t.name)), ['s', 'ld_a'], `ld_e${j}`, UNSET),
+    if_(lt(`ld_e${j}`, I(-1)), push('ld_a', 'ld_b', 'ld_kid', dk.badEscape)),
+  ])));
   const skipForms: Stmt[] = openTokens(ir).filter((t) => t.skip).flatMap((t, j) => [
     ...inlineFn(fnOf(openScannerName(t.name)), ['s', 'eo'], `ld_s${j}`, UNSET),
-    if_(gt(`ld_s${j}`, 'eo'), [...pushTriple(out, 'eo', `ld_s${j}`, I(kidOf(ids, t.name))), ret(out)]),
+    if_(gt(`ld_s${j}`, 'eo'), [...push('eo', `ld_s${j}`, I(kidOf(ids, t.name)), dk.unterm), ret(out)]),
   ]);
   const body: Stmt[] = [
     { k: 'let', name: out, ty: 'ints', init: { k: 'newList', ty: 'ints' } },
@@ -1262,7 +1280,7 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering): string {
     ret(out),
   ];
   const fn: Fn = {
-    name: LEX_DIAGS_FN, doc: 'The unterminated tokens of s, lexed totally as toks with its last error an unterminated token at eo (else -1): (start, end, kid) triples, in order.',
+    name: LEX_DIAGS_FN, doc: 'The lexer diagnostics of s, lexed totally as toks with its last error an unterminated token at eo (else -1): its unterminated tokens and its identifiers with an invalid escape, (start, end, kid, diagnostic kind) quads, in order.',
     params: [{ name: 's', ty: 'str' }, { name: 'toks', ty: 'toks' }, { name: 'eo', ty: 'int' }], ret: ['ints'], body,
   };
   return printFns(lowering, [...fns, fn], sets, [], [], (g) => g === fn, false);

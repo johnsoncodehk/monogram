@@ -11,7 +11,7 @@ import type { Grammar, TokenPattern } from '../grammar/types.ts';
 import { lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_OPENS_FN, EL_RAW_FN, EL_REACH_FN, EL_TAG_START_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, openTokens, scannedTokens, scannerName, templateLiterals, tokenLiterals } from '../ir/lex-family.ts';
 import { RELEX_EDITS, emitRelexFamily, relexEditsArgs } from '../ir/relex-family.ts';
 import { emitReuseFamily } from '../ir/reuse-family.ts';
-import { emitRecoveryFamily } from '../ir/recovery-family.ts';
+import { DK_BADESC, DK_UNTERM, emitRecoveryFamily } from '../ir/recovery-family.ts';
 import { emitRebindFamily } from '../ir/rebind-family.ts';
 import { emitReparseFamily } from '../ir/reparse-family.ts';
 import { printFns } from '../ir/algo-ir.ts';
@@ -133,7 +133,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     openScanner: (token) => lowering().ident(openScannerName(token)),
     scanInline: (ir, token, at) => emitScanInline(ir, lowering(), token, at),
     lexTrivia: (ir, open) => emitLexTrivia(ir, lowering(), open),
-    lexDiags: (ir) => emitLexDiags(ir, lowering()),
+    lexDiags: (ir) => emitLexDiags(ir, lowering(), { unterm: DK_UNTERM, badEscape: DK_BADESC }),
     triviaKinds,
     tokenLiterals,
     templateLiterals,
