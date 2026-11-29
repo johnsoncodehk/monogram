@@ -415,8 +415,8 @@ impl Default for Slot { fn default() -> Self { Slot { w: W_ABSENT, off: 0, end: 
 /// The record of a slot an arm (or a marker) made: its head span's end, engine arm (-1: a marker)
 /// and synthesized attributes. Record 0 is a leaf's.
 #[derive(Clone, Copy)]
-struct NodeRec { he: u32, arm: i32, sy: [W; ${nsyn}] }
-const NX0: NodeRec = NodeRec { he: 0, arm: -1, sy: SH_SYN0 };
+struct NodeRec { he: u32, arm: i32${nsyn ? `, sy: [W; ${nsyn}]` : ''} }
+const NX0: NodeRec = NodeRec { he: 0, arm: -1${nsyn ? ', sy: SH_SYN0' : ''} };
 // The plans' slot searches over the arm's slots s (RS_SLOT prints the other reads in place).
 fn slot_find(s: &[Slot], lo: usize, hi: usize, t0: isize, t1: isize) -> isize { for i in lo..hi { let t = s[i].tag as isize; if t >= t0 && t <= t1 { return i as isize; } } -1 }
 fn slot_find_last(s: &[Slot], lo: usize, hi: usize, t0: isize, t1: isize) -> isize { for i in (lo..hi).rev() { let t = s[i].tag as isize; if t >= t0 && t <= t1 { return i as isize; } } -1 }
@@ -485,7 +485,7 @@ impl<'s> Ast<'s> {
     /// The end of slot h's head span.
     #[inline(always)] fn head_end(&self, h: Slot) -> u32 { if h.x == 0 { h.end } else { self.nx[h.x as usize].he } }
     /// A record for a new slot: its index.
-    #[inline(always)] fn new_rec(&mut self, he: u32, arm: i32) -> u32 { self.nx.push(NodeRec { he, arm, sy: self.ys }); (self.nx.len() - 1) as u32 }
+    #[inline(always)] fn new_rec(&mut self, he: u32, arm: i32) -> u32 { self.nx.push(NodeRec { he, arm${nsyn ? ', sy: self.ys' : ''} }); (self.nx.len() - 1) as u32 }
     fn w_own(&mut self, s: String) -> W { self.owned.push(s); T_STRI | (SH_NCONST + self.owned.len() - 1) as u64 }
     /// The word of a string of the source (a span when it fits, else a copy).
     fn w_text<S: AsRef<str>>(&mut self, s: S) -> W {
