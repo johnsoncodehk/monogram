@@ -3666,6 +3666,7 @@ function enCtxWord(): boolean { return ctxWord(); }
 function enWhen(mask: number, val: number): boolean { return (_ctx & mask) === val; }
 function enCtxSet(keep: number, set: number): void { _ctx = (_ctx & keep) | set; }
 function enSecondIn(set: number): boolean { return secondIn(set); }
+function enInSet(k: number, lid: number, kid: number): boolean { const w = k >>> 5; return (((_SETS[lid * _SET_WIDTH + w]! | _SETS[(_SET_KID + kid) * _SET_WIDTH + w]!) >>> (k & 31)) & 1) === 1; }
 function enLook(id: number): boolean {
   ${disp('id', nc.look, (i) => `look${i}`, (f) => `${f}()`)}
 }

@@ -3496,6 +3496,7 @@ func (rv *recov) enCtxWord() bool { return rv.p.${goLib('ctxWord')}() }
 func (rv *recov) enWhen(mask, val int) bool { return int(rv.p.ctx)&mask == val }
 func (rv *recov) enCtxSet(keep, set int) { rv.p.ctx = uint8(int(rv.p.ctx)&keep | set) }
 func (rv *recov) enSecondIn(set int) bool { return rv.p.${goLib('secondIn')}(set) }
+func (rv *recov) enInSet(k, lid, kid int) bool { w := k >> 5; return (_tokenSets[lid][w]|_tokenSets[_tokenSetKid+kid][w])&(1<<(k&31)) != 0 }
 func (rv *recov) enLook(id int) bool {
 	${disp('id', 'ntLook', 'func(*parserW) bool', nc.look, (i) => `look${i}`, (c) => c(''))}
 }

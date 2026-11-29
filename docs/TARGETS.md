@@ -163,8 +163,8 @@ listed in [ROADMAP.md](ROADMAP.md#1-one-portable-engine-one-shared-runtime-descr
 
   | grammar (rejected mutants) | damage N = 1 | N = 3 | N = 5 | stable | fallback |
   |---|---|---|---|---|---|
-  | javascript (790) | 18.7% | 7.2% | 4.6% | 80.1% | 23.9% |
-  | typescript (1825) | 22.8% | 10.5% | 6.7% | 79.5% | 23.9% |
+  | javascript (768) | 21.5% | 10.9% | 6.4% | 79.8% | 27.6% |
+  | typescript (1825) | 26.7% | 13.4% | 8.7% | 78.8% | 27.7% |
 
   The option also carries the parse plan as one int table (`parser-ir.ts` recoveryTables) and
   ONE interpreter of it (`src/ir/recovery-family.ts`, printed for each target), which later stages
