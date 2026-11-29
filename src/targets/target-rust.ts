@@ -5875,6 +5875,7 @@ ${decls.join('')}${shared.recoveryFamily(ir, true).split('\n').map((l) => (l ? `
     fn en_when(&mut self, mask: isize, val: isize) -> bool { (self.p.ctx as isize) & mask == val }
     fn en_ctx_set(&mut self, keep: isize, set: isize) { self.p.ctx = (((self.p.ctx as isize) & keep) | set) as u8; }
     fn en_second_in(&mut self, set: isize) -> bool { self.p.second_in(set as usize) }
+    fn en_in_set(&self, k: isize, lid: isize, kid: isize) -> bool { let (k, l, c) = (k as usize, &TOKEN_SETS[lid as usize], &TOKEN_SETS[TOKEN_SET_KID + kid as usize]); (l[k >> 5] | c[k >> 5]) & (1 << (k & 31)) != 0 }
     fn en_look(&mut self, id: isize) -> bool { ${dLook} }
     fn en_rule(&mut self, r: isize) -> bool { ${dRule} }
     fn en_bp(&mut self, r: isize, bp: isize) -> bool {${nc.bp.length ? `

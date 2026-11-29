@@ -134,6 +134,8 @@ export const ENGINE_EXTERNS: Fn[] = [
   // The building matchers: a literal, a composed '>' literal, a token kind.
   ext('enLit', [['l', 'int']], ['bool']), ext('enComp', [['l', 'int']], ['bool']), ext('enTok', [['k', 'int']], ['bool']),
   ext('enAhead', [['set', 'int'], ['is', 'bool']], ['bool']), ext('enCtxWord', [], ['bool']), ext('enWhen', [['mask', 'int'], ['val', 'int']], ['bool']), ext('enCtxSet', [['keep', 'int'], ['set', 'int']]), ext('enSecondIn', [['set', 'int']], ['bool']),
+  // Whether a token of literal id lid and kind kid is in token set `set` (the native `ahead` test's membership).
+  extR('enInSet', [['set', 'int'], ['lid', 'int'], ['kid', 'int']], ['bool']),
   // The native functions: a lookahead body, a rule (its node appended), a Pratt rule at a binding
   // power (its node appended), a shared step, an interpolated template whose holes rule `hole` parses.
   ext('enLook', [['id', 'int']], ['bool']), ext('enRule', [['r', 'int']], ['bool']), ext('enBp', [['r', 'int'], ['bp', 'int']], ['bool']),
@@ -201,8 +203,10 @@ export const TEXT_EXTERNS: Fn[] = [textExt('litText'), textExt('kindText'), text
 // -1: none); the position and depth of the interpreted frames entered there with nothing consumed
 // (termination T2); the attempts made, and the most one scope took; the bars (strictly increasing, at most RM_MAX_BARS); then the
 // repairs, three ints each (kind, token index, arg), among them the windows of the passed lookaheads
-// (RK_WIN, lo, hi: riWin), dropped before the repairs are read (riWinDrop).
-export const RK_WIN = 7;
+// (kinds from RK_WIN), dropped before the repairs are read (riWinDrop): a lookahead body's tokens
+// (RK_WIN, lo, hi: riWin), a token-set test's one token (RK_SET, p, set * 2 + is; RK_SETCTX, p, that
+// shifted left by the context bits, plus the context in force: riWinSet).
+export const RK_WIN = 7, RK_SET = 8, RK_SETCTX = 9;
 export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_BARS = 8, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
 export const ST_CAPPED = 0, ST_FORM = 1, ST_TAIL = 2, ST_CTX = 3;
 const ST_ALL = [ST_CAPPED, ST_FORM, ST_TAIL, ST_CTX];
@@ -384,9 +388,10 @@ const riRdIn = method('riRdIn', [['r', 'int'], ['rec', 'int'], ['d', 'int']], ['
   if_(eq(fld(v('best'), 'won'), n(0)), [
     if_(and(call('riRep', v('save')), ge(call('enPeekKid'), n(0))), [
       let_('k', call('enMark')),
-      run('riErrTok', v('save')),
-      ...probe('pr', [let_('ok', call('riRdIn', v('r'), v('rec'), v('d')), 'bool')]),
-      if_(v('ok'), [run('enUnmark', v('k')), ret(tru)]),
+      if_(call('riErrTok', v('save')), [
+        ...probe('pr', [let_('ok', call('riRdIn', v('r'), v('rec'), v('d')), 'bool')]),
+        if_(v('ok'), [run('enUnmark', v('k')), ret(tru)]),
+      ]),
       undo('k'),
     ]),
     run('riFail', v('save')),
@@ -438,8 +443,7 @@ const riStep = method('riStep', [['s', 'int'], ['d', 'int']], ['bool'], [
       ]),
       if_(and(not(v('ok')), ge(call('enPeekKid'), n(0)), call('riRep', v('p0'))), [
         let_('ke', call('enMark')),
-        run('riErrTok', v('p0')),
-        set('ok', call('riTry', S2R, v('d'), fls, tru)),
+        if_(call('riErrTok', v('p0')), [set('ok', call('riTry', S2R, v('d'), fls, tru))]),
         if_(v('ok'), [run('enUnmark', v('ke'))], [undo('ke')]),
       ]),
       if_(or(not(v('ok')), eq(call('enPos'), v('p0'))), [brk]),
@@ -462,9 +466,11 @@ const riStep = method('riStep', [['s', 'int'], ['d', 'int']], ['bool'], [
       let_('rp', fls, 'bool'),
       if_(and(not(v('dl')), ge(call('enPeekKid'), n(0)), call('riRep', v('pd'))), [
         set('rp', tru),
-        run('riErrTok', v('pd')),
-        set('dl', call('enLit', S3)),
-        if_(not(v('dl')), [run('enReset', v('km')), run('riRepNode', T(TR(1)), n(DK_MISS_LIT), S3), set('dl', tru)]),
+        if_(call('riErrTok', v('pd')), [set('dl', call('enLit', S3))]),
+        if_(not(v('dl')), [
+          run('enReset', v('km')),
+          if_(call('riSupLit', v('pd'), S3), [run('riRepNode', T(TR(1)), n(DK_MISS_LIT), S3), set('dl', tru)]),
+        ]),
       ]),
       if_(not(v('dl')), [run('enUnmark', v('km')), brk]),
       // (a failed element is undone by riTry; a repaired delimiter with it)
@@ -519,7 +525,8 @@ const riStep = method('riStep', [['s', 'int'], ['d', 'int']], ['bool'], [
     ret(fls),
   ]),
   // A lookahead that passed leaves the window of the tokens it read (riWin): its body's examined
-  // extent (as riNat measures a native frame's), a token set's one token.
+  // extent (as riNat measures a native frame's); a token-set test the test itself (riWinSet), so a
+  // repair at its token is refused only where it would flip the verdict.
   op(REC_S_LOOK, [
     let_('lo', call('enPos')),
     let_('lk', call('enLookEnd')),
@@ -532,13 +539,13 @@ const riStep = method('riStep', [['s', 'int'], ['d', 'int']], ['bool'], [
   ]),
   op(REC_S_AHEAD, [
     let_('ok', call('enAhead', S1, eq(S2, n(1))), 'bool'),
-    if_(v('ok'), [run('riWin', call('enPos'), add(call('enPos'), n(1)))]),
+    if_(v('ok'), [run('riWinSet', call('enPos'), n(RK_SET), add(add(S1, S1), S2))]),
     ret(v('ok')),
   ]),
   op(REC_S_AHEADCTX, [
     let_('ok', fls, 'bool'),
     if_(eq(S2, n(1)), [set('ok', or(call('enAhead', S1, tru), call('enCtxWord')))], [set('ok', and(call('enAhead', S1, fls), not(call('enCtxWord'))))]),
-    if_(v('ok'), [run('riWin', call('enPos'), add(call('enPos'), n(1)))]),
+    if_(v('ok'), [let_('ca', call('riCtxArg', add(add(S1, S1), S2))), run('riWinSet', call('enPos'), n(RK_SETCTX), v('ca'))]),
     ret(v('ok')),
   ]),
   op(REC_S_SEQ, [ret(call('riList', S1R, v('d')))]),
@@ -678,14 +685,14 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean): Fn => method('riNud', [
     ]),
     inc('i'),
   ]),
-  if_(and(eq(fld(v('best'), 'won'), n(0)), or(and(call('riNear', sub(v('save'), n(1))), not(call('riInWin', v('save')))), call('riRep', v('save')))), [
+  if_(and(eq(fld(v('best'), 'won'), n(0)), or(call('riNear', sub(v('save'), n(1))), call('riRep', v('save')))), [
     if_(ge(v('kid'), n(0)), [
       let_('ke', call('enMark')),
-      run('riErrTok', v('save')),
+      let_('sk', call('riErrTok', v('save')), 'bool'),
       let_('eo', call('enFinOff')),
       // (not across a line break: a token that ends its line ends an unfinished construct, `x = ;`)
       let_('oke', fls, 'bool'),
-      if_(not(call('enPeekNl')), [
+      if_(and(v('sk'), not(call('enPeekNl'))), [
         ...probe('pr', [{ k: 'letCall', names: ['ok3', '_'], call: call('riNud', v('r'), v('rec'), v('minBp'), v('d')) }]),
         set('oke', v('ok3')),
       ]),
@@ -695,7 +702,9 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean): Fn => method('riNud', [
         run('riBestSet', call('enPos'), v('eo'), v('f1'), v('f2'), v('f0'), v('best')),
       ], [undo('ke')]),
     ]),
-    if_(eq(fld(v('best'), 'won'), n(0)), [
+    // A supplied operand's first token is not known here, so none is supplied inside a window.
+    if_(and(eq(fld(v('best'), 'won'), n(0)), call('riInWin', v('save'))), [run('riFail', v('save'))]),
+    if_(and(eq(fld(v('best'), 'won'), n(0)), not(call('riInWin', v('save')))), [
       run('riRepNode', T(TR(1)), n(DK_MISS_RULE), v('r')),
       let_('mo', call('enFinOff')),
       run('riBestSet', fld(v('best'), 'pos'), v('mo'), n(0), n(0), n(0), v('best')),
@@ -837,10 +846,10 @@ const riMatch = method('riMatch', [['op', 'int'], ['x', 'int']], ['bool'], [
 ]);
 // Whether a repair fires at token p (where a required item failed): a bar is near (in [p, p + 2])
 // and no probe is still unconsumed there; else the failure is recorded.
-// A repair inside a passed lookahead's window would change the tokens it judged (the repaired text
-// would not be the one it passed on), so none fires there (riInWin).
+// Each repair then keeps the passed lookaheads' verdicts (riErrTok, riSupLit, riWinOk): a repair
+// that changed the tokens one judged would leave a repaired text it did not pass on.
 const riRep = method('riRep', [['p', 'int']], ['bool'], [
-  if_(and(call('riNear', v('p')), not(call('riInWin', v('p')))), [ret(tru)]),
+  if_(call('riNear', v('p')), [ret(tru)]),
   run('riFail', v('p')),
   ret(fls),
 ]);
@@ -850,20 +859,90 @@ const riRep = method('riRep', [['p', 'int']], ['bool'], [
 const riWin = method('riWin', [['lo', 'int'], ['hi', 'int']], [], [
   if_(call('riBarIn', v('lo'), add(v('hi'), n(1))), [run('enRmPush', n(RK_WIN)), run('enRmPush', v('lo')), run('enRmPush', v('hi'))]),
 ]);
+// A passed token-set test at token p (kind RK_SET / RK_SETCTX, arg as the layout says): its window,
+// kept as riWin's is.
+const riWinSet = method('riWinSet', [['p', 'int'], ['kind', 'int'], ['arg', 'int']], [], [
+  if_(call('riBarIn', v('p'), add(v('p'), n(2))), [run('enRmPush', v('kind')), run('enRmPush', v('p')), run('enRmPush', v('arg'))]),
+]);
+// An `aheadCtx` window's arg: set * 2 + is (s2), shifted left by the context bits, plus the context in
+// force (its low bits: the words' bits; riSetPass reads them back).
+const riCtxArg = method('riCtxArg', [['s2', 'int']], ['int'], [
+  let_('nb', T(TR(7))),
+  let_('cx', call('enSt', n(ST_CTX))),
+  ret(add(bin('shl', v('s2'), v('nb')), sub(v('cx'), bin('shl', bin('shr', v('cx'), v('nb')), v('nb'))))),
+]);
+// Whether window cell i covers token p.
+const riCovers = method('riCovers', [['i', 'int'], ['p', 'int']], ['bool'], [
+  let_('lo', call('enRm', add(v('i'), n(1)))),
+  if_(eq(call('enRm', v('i')), n(RK_WIN)), [ret(and(bin('le', v('lo'), v('p')), lt(v('p'), call('enRm', add(v('i'), n(2))))))]),
+  ret(eq(v('lo'), v('p'))),
+]);
 // Whether token p lies in a live window.
 const riInWin = method('riInWin', [['p', 'int']], ['bool'], [
   let_('i', n(RM_DIAGS)),
   while_(lt(add(v('i'), n(2)), call('enRmLen')), [
-    if_(and(eq(call('enRm', v('i')), n(RK_WIN)), bin('le', call('enRm', add(v('i'), n(1))), v('p')), lt(v('p'), call('enRm', add(v('i'), n(2))))), [ret(tru)]),
+    if_(and(ge(call('enRm', v('i')), n(RK_WIN)), call('riCovers', v('i'), v('p'))), [ret(tru)]),
     inc('i', n(3)),
   ]),
   ret(fls),
+]);
+// Whether the token-set test of window cell i passes on a token (lid, kid; kid < 0: the end of
+// input, where only a negative test passes), as the native `ahead` / `aheadCtx` test would.
+const riSetPass = method('riSetPass', [['i', 'int'], ['lid', 'int'], ['kid', 'int']], ['bool'], [
+  let_('arg', call('enRm', add(v('i'), n(2)))),
+  let_('wc', eq(call('enRm', v('i')), n(RK_SETCTX)), 'bool'),
+  let_('nb', n(0)),
+  if_(v('wc'), [set('nb', T(TR(7)))]),
+  let_('s2', bin('shr', v('arg'), v('nb'))),
+  let_('st', bin('shr', v('s2'), n(1))),
+  let_('want', eq(sub(v('s2'), add(v('st'), v('st'))), n(1)), 'bool'),
+  if_(lt(v('kid'), n(0)), [ret(not(v('want')))]),
+  let_('mem', call('enInSet', v('st'), v('lid'), v('kid')), 'bool'),
+  if_(not(v('wc')), [ret(eq(v('mem'), v('want')))]),
+  // aheadCtx: whether the context in force at the test (the arg's low bits) reserves the word.
+  let_('cx', sub(v('arg'), bin('shl', v('s2'), v('nb')))),
+  let_('cw', fls, 'bool'),
+  let_('l', R(TR(6))),
+  let_('j', n(0)),
+  while_(lt(v('j'), T(v('l'))), [
+    let_('x', add(add(v('l'), n(1)), add(v('j'), v('j')))),
+    let_('b', T(v('x'))),
+    if_(and(eq(at(v('x'), 1), v('lid')), eq(sub(bin('shr', v('cx'), v('b')), bin('shl', bin('shr', v('cx'), add(v('b'), n(1))), n(1))), n(1))), [set('cw', tru)]),
+    inc('j'),
+  ]),
+  if_(v('want'), [ret(or(v('mem'), v('cw')))]),
+  ret(and(not(v('mem')), not(v('cw')))),
+]);
+// Whether a token (lid, kid) at p, the one a test at p would read in the repaired text, keeps every
+// live window: no lookahead body's covers p (its body is not run again), and each token-set test at
+// p passes on it.
+const riWinOk = method('riWinOk', [['p', 'int'], ['lid', 'int'], ['kid', 'int']], ['bool'], [
+  let_('i', n(RM_DIAGS)),
+  while_(lt(add(v('i'), n(2)), call('enRmLen')), [
+    let_('kd', call('enRm', v('i'))),
+    if_(and(eq(v('kd'), n(RK_WIN)), call('riCovers', v('i'), v('p'))), [ret(fls)]),
+    if_(and(gt(v('kd'), n(RK_WIN)), eq(call('enRm', add(v('i'), n(1))), v('p')), not(call('riSetPass', v('i'), v('lid'), v('kid')))), [ret(fls)]),
+    inc('i', n(3)),
+  ]),
+  ret(tru),
+]);
+// Whether literal l (lid) may be supplied at p: every token its text can lex as keeps the windows
+// (else a failure at p, as riRep records one).
+const riSupLit = method('riSupLit', [['p', 'int'], ['l', 'int']], ['bool'], [
+  let_('f', R(add(add(R(TR(5)), n(1)), v('l')))),
+  let_('j', n(0)),
+  while_(lt(v('j'), T(v('f'))), [
+    let_('x', add(add(v('f'), n(1)), add(v('j'), v('j')))),
+    if_(not(call('riWinOk', v('p'), T(v('x')), at(v('x'), 1))), [run('riFail', v('p')), ret(fls)]),
+    inc('j'),
+  ]),
+  ret(tru),
 ]);
 // The repairs in cells [a, b) (the windows not counted).
 const riRepN = method('riRepN', [['a', 'int'], ['b', 'int']], ['int'], [
   let_('c', n(0)),
   let_('i', v('a')),
-  while_(lt(v('i'), v('b')), [if_(ne(call('enRm', v('i')), n(RK_WIN)), [inc('c')]), inc('i', n(3))]),
+  while_(lt(v('i'), v('b')), [if_(lt(call('enRm', v('i')), n(RK_WIN)), [inc('c')]), inc('i', n(3))]),
   ret(v('c')),
 ]);
 // The windows dropped from the repair memory (the repairs keep their order).
@@ -871,7 +950,7 @@ const riWinDrop = method('riWinDrop', [], [], [
   let_('j', n(RM_DIAGS)),
   let_('i', n(RM_DIAGS)),
   while_(lt(v('i'), call('enRmLen')), [
-    if_(ne(call('enRm', v('i')), n(RK_WIN)), [
+    if_(lt(call('enRm', v('i')), n(RK_WIN)), [
       run('enRmSet', v('j'), call('enRm', v('i'))), run('enRmSet', add(v('j'), n(1)), call('enRm', add(v('i'), n(1)))), run('enRmSet', add(v('j'), n(2)), call('enRm', add(v('i'), n(2)))),
       inc('j', n(3)),
     ]),
@@ -884,11 +963,23 @@ const riNear = method('riNear', [['p', 'int']], ['bool'], [
   let_('pr', rm(RM_PROBE)),
   ret(and(or(lt(v('pr'), n(0)), gt(v('p'), v('pr'))), call('riBarIn', v('p'), add(v('p'), n(2))))),
 ]);
-// The token at the position, extra: an `$error` node over its leaf (the tokens from p), and its repair.
-const riErrTok = method('riErrTok', [['p', 'int']], [], [
+// The token at the position, extra: an `$error` node over its leaf (the tokens from p), and its
+// repair, when it keeps the live windows: a token-set test at p then reads the token after (riWinOk)
+// and is kept at that token (a window there). False: it does not (a failure at p; the caller undoes it).
+const riErrTok = method('riErrTok', [['p', 'int']], ['bool'], [
   let_('c', call('enSh')),
   run('enLeafKid'),
   run('riErrNode', v('c'), v('p')),
+  let_('nl', call('enPeekLid')),
+  let_('nk', call('enPeekKid')),
+  if_(not(call('riWinOk', v('p'), v('nl'), v('nk'))), [run('riFail', v('p')), ret(fls)]),
+  let_('ln', call('enRmLen')),
+  let_('i', n(RM_DIAGS)),
+  while_(lt(add(v('i'), n(2)), v('ln')), [
+    if_(and(gt(call('enRm', v('i')), n(RK_WIN)), eq(call('enRm', add(v('i'), n(1))), v('p'))), [run('riWinSet', add(v('p'), n(1)), call('enRm', v('i')), call('enRm', add(v('i'), n(2))))]),
+    inc('i', n(3)),
+  ]),
+  ret(tru),
 ]);
 // An `$error` node over the leaves from height c, the tokens from p to the position, and its repair.
 const riErrNode = method('riErrNode', [['c', 'int'], ['p', 'int']], [], [
@@ -911,12 +1002,15 @@ const riMiss = method('riMiss', [['op', 'int'], ['x', 'int']], ['bool'], [
   if_(not(call('riRep', v('p'))), [ret(fls)]),
   if_(ge(call('enPeekKid'), n(0)), [
     let_('k', call('enMark')),
-    run('riErrTok', v('p')),
-    if_(call('riMatch', v('op'), v('x')), [run('enUnmark', v('k')), ret(tru)]),
+    if_(and(call('riErrTok', v('p')), call('riMatch', v('op'), v('x'))), [run('enUnmark', v('k')), ret(tru)]),
     undo('k'),
   ]),
   let_('kind', n(DK_MISS_LIT)),
-  if_(eq(v('op'), n(REC_S_TOK)), [set('kind', n(DK_MISS_TOK))]),
+  if_(eq(v('op'), n(REC_S_TOK)), [
+    // (a supplied token of a kind is no literal: lid 0, as the sample P10 writes for it)
+    if_(not(call('riWinOk', v('p'), n(0), v('x'))), [run('riFail', v('p')), ret(fls)]),
+    set('kind', n(DK_MISS_TOK)),
+  ], [if_(not(call('riSupLit', v('p'), v('x'))), [ret(fls)])]),
   run('riRepNode', T(TR(1)), v('kind'), v('x')),
   ret(tru),
 ]);
@@ -1092,7 +1186,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // marks, printed with the native forms).
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: [number, string][] = [], unaryNud = false): Fn[] {
   return [rejectDiag, repairDiag, diagMessageOf(labels), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riUndo, riBestSet, riTry, riCand, riFrame, riFrameIn, riRdIn, riList, riStep, riOperand, riOp, riNudOf(cappedSeq, unaryNud), riBpOf(rebind),
-    riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riInWin, riRepN, riWinDrop, riNear, riErrNode, riRepNode, riMiss, riNat, riUnit, riAttempts, riSkip, riTotal, riErrTok, ...ENGINE_EXTERNS, ...TEXT_EXTERNS,
+    riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, riErrNode, riRepNode, riMiss, riNat, riUnit, riAttempts, riSkip, riTotal, riErrTok, ...ENGINE_EXTERNS, ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 
