@@ -71,6 +71,42 @@ export function tokenRole(token: TokenDecl, opts?: { explicitScope?: boolean }):
 /** The role of a token no rule of `tokenRole` classifies (an identifier, a layout token). */
 export const UNCLASSIFIED_ROLE = 'variable.other';
 
+/** The role of a template hole's delimiters (`${`, `}`): the text between them is the hole's own. */
+export const TEMPLATE_HOLE_ROLE = 'punctuation.definition.template-expression';
+
+/** The role of text no token of the grammar begins with (a total parse skips it as an error). */
+export const INVALID_ROLE = 'invalid.illegal';
+
+/**
+ * THE role of a literal the grammar's rules or operator table place (a keyword, an operator, a
+ * punctuator), context-free: its first `scopes` entry; else a word is `keyword.other`, an operator
+ * of the precedence table `keyword.operator`, anything else `punctuation`.
+ */
+export function literalRole(grammar: Grammar, lit: string): string {
+  const scope = grammar.scopeOverrides.get(lit)?.[0];
+  if (scope) return scope;
+  if (isKeywordLiteral(lit)) return 'keyword.other';
+  if (grammar.precs.some(l => l.operators.some(o => o.value === lit))) return 'keyword.operator';
+  return 'punctuation';
+}
+
+/**
+ * The identifier NAMES the grammar's `scopes` give a role by text (a builtin or global the runtime
+ * provides: a `support.*` scope; a `constant.language*` word that is no reserved word, such as
+ * JavaScript's `undefined`), in `scopes` order. Type-ness is positional (the type-reference rule),
+ * so a name whose role is a type's is none. `reserved`: the words that are never an identifier.
+ */
+export function identifierNameHints(grammar: Grammar, reserved: ReadonlySet<string>): { lit: string; role: string }[] {
+  const out: { lit: string; role: string }[] = [];
+  for (const [lit, scopes] of grammar.scopeOverrides) {
+    if (lit.startsWith('.')) continue; // a property name (`.length`): read after a member access
+    const role = scopes.find(s => s === 'support' || s.startsWith('support.') || ((s === 'constant.language' || s.startsWith('constant.language.')) && !reserved.has(lit)));
+    const cap = role && scopeToCapture(role);
+    if (role && cap && cap !== '@type' && cap !== '@type.builtin') out.push({ lit, role });
+  }
+  return out;
+}
+
 // ── Monarch ──
 
 // ── TextMate-scope → Monarch-token mapping ──
