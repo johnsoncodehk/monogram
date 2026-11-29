@@ -14,7 +14,8 @@
 // its place in the tree), `identifierNameHints` and the `.name` property overrides (by text),
 // `grammar.contextualScopes` (a token within a rule), `TEMPLATE_HOLE_ROLE` and `INVALID_ROLE`. It
 // is printed here as tables; the walker below holds no grammar-specific decision. The output layer
-// (HTML_LAYER, `highlightToHtml`) turns the spans into HTML and is the same for every grammar.
+// (HTML_LAYER: `highlightRuns`, `highlightToHtml`) turns the spans into runs of one style under an
+// optional theme, and those into HTML; it is the same for every grammar.
 //
 // The position rules are evaluated on monogram's own tree, where every rule call is a node of
 // that rule's name (cstBuilder never inlines nor renames one): a rule's `parent` / `grandparent`
