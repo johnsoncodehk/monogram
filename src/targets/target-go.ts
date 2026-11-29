@@ -608,10 +608,12 @@ ${rx ? `\t\tvalueTo = elEndAt
 \trefresh()
 `;
   const specState = sig ? `\t// A type-parameter signature being decided: the token index of its tagOpen (-1: none), the
-\t// state before it, how it was decided (a lexer error decides it: the head was an element), and
-\t// the decision kept for the tagOpen it rewinds to.
+\t// state before it, how it was decided (a lexer error recorded while it is lexed decides it: the
+\t// head was an element; svErr holds the error recorded before it, which a total lex goes on past,
+\t// restored at the rewind), and the decision kept for the tagOpen it rewinds to.
 \tspecTok, specSeen, specBase, specClosedAt, specOff, specEnd, specAt := -1, 0, 0, -1, 0, 0, -1
 \tspecDone, specThen, specKeep := false, false, false
+\tvar svErr *lexErr
 \tsvPos, svNl, svPrevLid, svPrevKid, svBpLid, svHasPrev, svHasPrev2, svLastClose, svLastBang, svElEndAt, svAngle := 0, false, uint16(0), uint16(0), uint16(0), false, false, false, false, -1, 0
 \tvar svParen []bool
 \tvar svStack []int
@@ -676,6 +678,7 @@ ${sig ? `\t\t\tif op == 2 {
 \t\t\t\tsvLastClose, svLastBang, svElEndAt, svAngle = lastClose, lastBang, elEndAt, tagAngle
 \t\t\t\tsvParen = append(svParen[:0], parenHead...)
 \t\t\t\tsvStack = append(svStack[:0], templateStack...)
+\t\t\t\tsvErr, err = err, nil
 \t\t\t\tspecTok = len(*acc); specSeen = specTok; specBase = len(parenHead); specClosedAt = -1; specDone = false; hot = true; bound = 0
 \t\t\t}
 ` : ''}\t\t}
@@ -734,11 +737,11 @@ ${raw ? `\t\tif len(templateStack) > 0 && templateStack[len(templateStack)-1] ==
   const more = `pos < n && (limit <= 0 || len(*acc)-base < limit${sig ? ' || specTok >= 0' : ''})`;
   const loop = `${sig ? 'lexLoop:\n' : ''}\tfor {
 \t\tif !(${more}) {
-${sig ? '\t\t\tif specTok >= 0 { specStep(); pos = specRewind(false); continue }\n' : ''}\t\t\tbreak
+${sig ? '\t\t\tif specTok >= 0 { specStep(); pos = specRewind(err != nil); err = svErr; continue }\n' : ''}\t\t\tbreak
 \t\t}
 \t\tbound := n
 \t\tif hot {
-${sig ? '\t\tif specTok >= 0 && specStep() { pos = specRewind(false); continue }\n' : ''}${frameStep}\t\tbound = pos + 1
+${sig ? '\t\tif specTok >= 0 && specStep() { pos = specRewind(err != nil); err = svErr; continue }\n' : ''}${frameStep}\t\tbound = pos + 1
 \t\t}
 \tfor pos < bound && (limit <= 0 || len(*acc)-base < limit${sig ? ' || specTok >= 0' : ''}) {
 \t\tc := int(src[pos])
@@ -752,7 +755,7 @@ ${p.uniIdentFallbackGo}${p.loopPanicGo}
 \tvar err *lexErr
 ${hotState}${prevIsValue}${operandStarts}${sig ? '' : refreshFn}${specState}${emitFn}\tbase := len(*acc)
 ${loop}${p.tplEof}lexFail:
-${sig ? '\tif specTok >= 0 { specStep(); pos = specRewind(err != nil); err = nil; goto lexLoop }\n' : ''}\treturn pos, pendingNl, ${rxNames}templateStack, len(*acc) == elEndAt, tagAngle, laEnd, specUntil${raw ? ', tagAt' : ''}, err
+${sig ? '\tif specTok >= 0 { specStep(); pos = specRewind(err != nil); err = svErr; goto lexLoop }\n' : ''}\treturn pos, pendingNl, ${rxNames}templateStack, len(*acc) == elEndAt, tagAngle, laEnd, specUntil${raw ? ', tagAt' : ''}, err
 }
 func lexAll(src string) ([]Tok, *lexErr) { return lexInto(src, nil, &lexStacks{}) }
 // lexInto lexes src into buf[:0], reusing its capacity (a reused builder's token buffer), and
