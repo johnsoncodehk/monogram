@@ -17,6 +17,7 @@
 // built under both values of an attribute), a reader-applied top, re-parse on demand, inherited
 // context attributes and threads; a cooking function without a Rust definition.
 import type { Cx, Fn, R, ShapeLowering } from '../ir/algo-ir.ts';
+import { headRules, prattTakesBp } from '../ir/parser-ir.ts';
 import type { ShapePlan } from '../shape/shape-plan.ts';
 import type { Shape } from '../shape/shape2-eval.ts';
 import { recordKey, shapeTypes, type FieldType, type KindDecl, type ShapeTypes, type TypeRef } from '../shape/shape-types.ts';
@@ -27,6 +28,9 @@ export type RsShape = {
   kindIdx: Map<string, number>;
   /** The construct plans' printed names (rsPlanFns). */
   planFns: Set<string>;
+  /** The Pratt rules whose `bp` frame carries the value XV, with whether `bp` takes a binding power
+   * (valueFormRules), and their value-form functions (target-rust.ts prattRule, through rsVForm). */
+  vRules: Map<string, boolean>; vfns: string[];
 };
 const J = JSON.stringify;
 /** A Rust string literal. */
@@ -170,7 +174,7 @@ export function beginRsShape(plan: ShapePlan, shape: Shape, entry: string): RsSh
   const types = shapeTypes(shape, missing);
   const kindIdx = new Map<string, number>();
   types.kinds.forEach((k, i) => kindIdx.set(k.record ? k.key : k.name, i));
-  const st: RsShape = { plan, types, entry, consts: [], constIdx: new Map(), kindIdx, planFns: new Set() };
+  const st: RsShape = { plan, types, entry, consts: [], constIdx: new Map(), kindIdx, planFns: new Set(), vRules: valueFormRules(plan), vfns: [] };
   for (const a of plan.arms) intern(st, a.arm);
   for (const e of types.enums) for (const v of e.values) intern(st, v);
   return st;
@@ -239,6 +243,76 @@ export const RS_SLOT: Record<string, (a: string[]) => string> = {
 /** Whether a function the Rust lowering prints is a construct plan (it takes the slots `s`). */
 export const rsIsPlanFn = (name: string): boolean => CUR !== null && CUR.planFns.has(name);
 
+// ── The value form of a Pratt frame ──
+// A Pratt rule's `bp` frame holds its left operand. In the slot form (target-rust.ts prattRule, every
+// build) that is a Spanned<Slot>: 48 bytes and more, and `bp` returns an Option of it, which goes
+// through memory. In the VALUE form (`<rule>_bp_v`, a method of Parser<Ast>) the frame holds XV: the
+// value word and the span, 16 bytes, returned in registers with XV::NONE for no match; the left's
+// synthesized attributes are a frame local. XV is all a reader takes of such a rule's value
+// (valueFormRules). Its arms still run in the slot form: they push the left as a Slot (XV::slot) and
+// read the finished node back from its Slot (fin_v).
+/** The Pratt rules whose value is the word and the span to every reader: no rule's head leaf may come
+ * from one of their nodes (headRules of the rules whose leds read the left's head leaf, those rules
+ * included); no plan reads its arm name or, except as a Pratt arm's own left, one of its synthesized
+ * attributes (ShapePlan.childReads). Each with whether its `bp` takes a binding power. */
+function valueFormRules(plan: ShapePlan): Map<string, boolean> {
+  const rules = plan.ir.rules;
+  const heads = headRules(rules, rules.flatMap((r) => (r.kind === 'pratt' && r.ledNotLeftLeaf.some((w) => w !== null) ? [r.name] : [])));
+  const reads = plan.childReads;
+  if (reads.syn.has('*') || reads.arm.has('*')) return new Map();
+  return new Map(rules.flatMap((r) => (r.kind === 'pratt' && !heads.has(r.name) && !reads.syn.has(r.name) && !reads.arm.has(r.name) ? [[r.name, prattTakesBp(r, plan.ir)] as const] : [])));
+}
+/** Whether Pratt rule `name` has the value form (in the typed build being printed). */
+export const rsVRule = (name: string): boolean => CUR !== null && CUR.vRules.has(name);
+/** Records a Pratt rule's value form (its `<rule>_bp_v`, printed by target-rust.ts prattRule). */
+export const rsVForm = (text: string): void => { cur().vfns.push(text); };
+/** `pub ` for Parser and Spanned in a typed build with a value form: the Builder trait's hooks
+ * (rsVHooks) name them, and a public trait's interface is public. Exit: with the hooks. */
+export const rsVPub = (): string => (CUR !== null && CUR.vRules.size > 0 ? 'pub ' : '');
+const bpParam = (bp: boolean): string => (bp ? ', min_bp: i64' : '');
+/** The Builder trait's hooks: rule R's `R_bp` reaches its builder's form through `v_R_bp`, by
+ * default the slot form `R_bp_s` (the CST builders); Ast's is the value form behind the bridge. */
+export const rsVHooks = (lt: string): string => [...cur().vRules].map(([rule, bp]) => `
+    /// Pratt rule ${rule} at a binding power in this builder's form: the slot form unless the builder has the value form (Ast).
+    #[inline(always)] fn v_${rule}_bp${lt ? "<'a>" : ''}(p: &mut Parser<${lt}Self>${bpParam(bp)}) -> Option<Spanned<Self::H>> where Self: Sized { p.${rule}_bp_s(${bp ? 'min_bp' : ''}) }`).join('');
+/** Ast's side: the value type, fin_v, the value-form functions, and Ast's hooks (the bridge). */
+function vRuntime(st: RsShape, lt: string, spanned: (h: string, off: string) => string): { types: string; hooks: string } {
+  if (st.vRules.size === 0) return { types: '', hooks: '' };
+  const nsyn = st.plan.syn.length;
+  return {
+    types: `
+/// A Pratt frame's value in the value form (rust-shape.ts valueFormRules): the value word and the
+/// span; 16 bytes, so returned in registers. XV::NONE: no match (w = W_NONE, a missing word whose
+/// reason index no plan interns).
+#[derive(Clone, Copy)]
+struct XV { w: W, off: u32, end: u32 }
+const W_NONE: W = u64::MAX;
+impl XV {
+    const NONE: XV = XV { w: W_NONE, off: 0, end: 0 };
+    #[inline(always)] fn of(h: Slot) -> XV { XV { w: h.w, off: h.off, end: h.end } }
+    #[inline(always)] fn is_none(self) -> bool { self.w == W_NONE }
+    /// TRANSITION (the bridge to the slot form: an arm, or a caller, that pushes the value): its Slot,
+    /// the head span the span (no reader reads it: valueFormRules). Removed when every typed rule
+    /// function returns its value: END-STATE.md step 3.
+    #[inline(always)] fn slot(self, sy: [W; ${nsyn}]) -> Slot { Slot { w: self.w, tag: -1, arm: -1, off: self.off, end: self.end, ho: self.off, he: self.end, sy } }
+}
+impl<${lt}'s> Parser<${lt}Ast<'s>> {
+    /// Arm A's finish read back as the frame's value and the node's synthesized attributes.
+    #[inline(always)]
+    fn fin_v<const A: u16>(&mut self, sb: usize, fallback_off: usize) -> (XV, [W; ${nsyn}]) {
+        let (h, _, _) = self.b.finish_arm::<{ A }>(&mut self.scratch, sb, fallback_off as u32, 0, self.pos as u32, &self.toks);
+        (XV::of(h), h.sy)
+    }
+${st.vfns.join('\n')}
+}`,
+    hooks: [...st.vRules].map(([rule, bp]) => `
+    /// TRANSITION (the bridge from Pratt rule ${rule}'s value form to a slot-form caller: the
+    /// default attributes, which no reader takes: valueFormRules). Removed when every typed rule
+    /// function returns its value: END-STATE.md step 3.
+    #[inline(always)] fn v_${rule}_bp${lt ? "<'a>" : ''}(p: &mut Parser<${lt}Self>${bpParam(bp)}) -> Option<Spanned<Slot>> { let v = p.${rule}_bp_v(${bp ? 'min_bp' : ''}); if v.is_none() { None } else { Some(${spanned('v.slot(SH_SYN0)', 'v.off')}) } }`).join(''),
+  };
+}
+
 // ── The typed declarations ──
 function rsType(t: TypeRef): string {
   switch (t.k) {
@@ -306,8 +380,10 @@ function typedDecls(st: RsShape): string {
 
 /** The runtime: value words, the typed support, the builder and the plans' engine methods.
  * `fns`: the construct plans printed by algo-ir (methods of Ast). */
-export function rsShapeRuntime(st: RsShape, fns: string, escKids: number[]): string {
+/** `lt`: the Parser's lifetime parameter (`'a, ` or none); `spanned`: a Spanned literal of a handle and its offset. */
+export function rsShapeRuntime(st: RsShape, fns: string, escKids: number[], lt: string, spanned: (h: string, off: string) => string): string {
   const plan = st.plan, T = st.types;
+  const V = vRuntime(st, lt, spanned);
   const nsyn = plan.syn.length;
   const tplMiss = intern(st, 'unsupported node (an interpolated template)');
   const synDefault = plan.syn.map((a) => (a.dflt === undefined || a.dflt === null ? 'W_NULL' : typeof a.dflt === 'string' ? `(T_STRI | ${intern(st, a.dflt)})` : typeof a.dflt === 'number' ? `w_num(${f64Lit(a.dflt)})` : a.dflt ? 'W_TRUE' : 'W_FALSE'));
@@ -601,8 +677,8 @@ impl<'s> Builder for Ast<'s> {
         let mut m = if scratch.len() > c { scratch[c] } else { Slot { ho: 0, he: 0, ..Slot::default() } };
         m.w = W_ABSENT; m.tag = mt; m.arm = -1; m.end = m.off; m.sy = SH_SYN0;
         scratch.insert(c, m);
-    }
-}
+    }${V.hooks}
+}${V.types}
 /// The shape's AST of \`src\`: Err on a syntax error, or when the root's value is missing (an arm
 /// the shape leaves out, or one this parser builds no value for, was read).
 pub fn parse_shape(src: &str) -> Result<Ast<'_>, String> {
