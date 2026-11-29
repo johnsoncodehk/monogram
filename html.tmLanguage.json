@@ -1040,7 +1040,7 @@
     "attribute": {
       "patterns": [
         {
-          "begin": "(on[A-Za-z0-9_]+)(?![\\w:.-])",
+          "begin": "(on[A-Za-z0-9_]+)(?=[\\s=>/]|$)",
           "beginCaptures": {
             "1": {
               "name": "entity.other.attribute-name.html"
@@ -1118,7 +1118,7 @@
           ]
         },
         {
-          "begin": "(style)(?![\\w:.-])",
+          "begin": "(style)(?=[\\s=>/]|$)",
           "beginCaptures": {
             "1": {
               "name": "entity.other.attribute-name.html"
@@ -1196,7 +1196,7 @@
           ]
         },
         {
-          "match": "([a-zA-Z][A-Za-z0-9_:.\\-$\\u200c\\u200d\\p{ID_Continue}]*)(?=\\s*=)",
+          "match": "([^\\t\\n\\f\\r />=\"'<\\x00]+)(?=\\s*=)",
           "name": "entity.other.attribute-name.html"
         },
         {
@@ -1245,7 +1245,7 @@
           ]
         },
         {
-          "match": "([a-zA-Z][A-Za-z0-9_:.\\-$\\u200c\\u200d\\p{ID_Continue}]*)",
+          "match": "([^\\t\\n\\f\\r />=\"'<\\x00]+)",
           "name": "entity.other.attribute-name.html"
         }
       ]

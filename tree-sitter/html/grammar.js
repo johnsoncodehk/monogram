@@ -21,7 +21,7 @@ module.exports = grammar({
     self_closing_tag: $ => seq('<', $.tag_name, repeat($.attribute), '/>'),
     void_element: $ => seq('<', alias($._void_name, $.tag_name), repeat($.attribute), optional('/'), '>'),
     attribute: $ => seq($.attribute_name, optional(seq('=', choice($.quoted_attribute_value, $.attribute_value)))),
-    attribute_name: $ => /[a-zA-Z][A-Za-z0-9_:.\-]*/,
+    attribute_name: $ => /[^\t\n\f\r />="'<\x00]+/,
     attribute_value: $ => /[^\s"'<>=`]+/,
     quoted_attribute_value: $ => choice(seq('"', optional(/[^"]+/), '"'), seq("'", optional(/[^']+/), "'")),
     tag_name: $ => /[a-zA-Z][A-Za-z0-9_:.\-]*/,
