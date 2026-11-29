@@ -498,22 +498,39 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
   return lines.map((l) => `\t\t${l}`).join('\n');
 }
 
-// An unterminated token (the recovery lexer; lex-family.ts openForm): where no token matched, its
-// form, before punctuation; delivered as its kind, the strict entries' error kept.
+// An unterminated token (a total lex; lex-family.ts openForm): where no token matched, its form,
+// before punctuation; delivered as its kind, the first error kept.
 function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, rxTok: string | undefined): string {
   const push = t.skip
     ? `if lexHasLineTerm(src[pos:e]) { pendingNl = true }; `
     : `${stateful ? 'emit' : 'pushTok'}(pos, e, ${kidOf(ids, t.name)}, ${lidCallGo(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src[pos:e]')}); `;
-  const scan = `{ if e := ${shared.openScanner(t.name)}(src, pos); e >= 0 { if err == nil { err = &lexErr{Kind: 4, Off: pos, End: e} }; ${push}pos = e; continue } }`;
+  const scan = `if total { if e := ${shared.openScanner(t.name)}(src, pos); e >= 0 { if err == nil { err = &lexErr{Kind: 4, Off: pos, End: e} }; ${push}pos = e; continue } }`;
   return rxTok !== undefined && t.name === rxTok ? `\t\tif !prevIsValue() ${scan}` : `\t\t${scan}`;
 }
-// No token begins here: the default lexer stops; the recovery lexer keeps its first error for the
-// strict entries and delivers the character as a token of no kind and no literal, which no rule
+// No token begins here: the lex stops. A total lex (the recovery module's, total parsing's) keeps
+// its first error and delivers the character as a token of no kind and no literal, which no rule
 // accepts, so total parsing skips it with its diagnostic.
 const goUnexpected = (recovery: boolean, pushFn: string): string => (recovery
-  ? `\t\tif err == nil { err = &lexErr{Kind: 0, Off: pos, End: pos} }
-\t\tif _, w := utf8.DecodeRuneInString(src[pos:]); true { ${pushFn}(pos, pos + w, 0, 0); pos += w; continue }`
+  ? `\t\tif total {
+\t\t\tif err == nil { err = &lexErr{Kind: 0, Off: pos, End: pos} }
+\t\t\t_, w := utf8.DecodeRuneInString(src[pos:]); ${pushFn}(pos, pos + w, 0, 0); pos += w; continue
+\t\t}
+\t\t${goFail('0', 'pos', 'pos')}`
   : `\t\t${goFail('0', 'pos', 'pos')}`);
+// The recovery module's lexer takes `total`: lexFromT / lexIntoT; lexFrom and lexInto are their
+// strict forms (every other caller's, as the default module's).
+function goTotalParam(text: string): string {
+  const from = /func lexFrom\(([^)]*)\) \(([^)]*)\) \{/;
+  const m = from.exec(text);
+  if (!m) throw new Error('go: no lexFrom to give `total`');
+  const names = m[1]!.split(',').map((a) => a.trim().split(' ')[0]!);
+  const wrapper = `// lexFrom is lexFromT's strict form.\nfunc lexFrom(${m[1]}) (${m[2]}) { return lexFromT(${names.join(', ')}, false) }\n`;
+  const into = /func lexInto\(src string, buf \[\]Tok, stk \*lexStacks\) \(\[\]Tok, \*lexErr\) \{\n([\s\S]*?)\n\}/;
+  const mi = into.exec(text);
+  if (!mi) throw new Error('go: no lexInto to give `total`');
+  const body = mi[1]!.replace(/= lexFrom\(([\s\S]*), 0\)/, '= lexFromT($1, 0, total)');
+  return text.replace(from, `func lexFromT(${m[1]}, total bool) (${m[2]}) {`).replace(into, `func lexIntoT(src string, buf []Tok, stk *lexStacks, total bool) ([]Tok, *lexErr) {\n${body}\n}\nfunc lexInto(src string, buf []Tok, stk *lexStacks) ([]Tok, *lexErr) { return lexIntoT(src, buf, stk, false) }`) + '\n' + wrapper;
+}
 
 function buildLexCandidates(
   ir: ParserIR, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, rxTok: string | undefined,
@@ -3072,7 +3089,7 @@ func parseWithCst(src string, b *CstBuilder) (int32, bool) {
 // arena is emptied, its token buffer (the built-in builders') and Workspace are emptied and reused
 // (capacity kept), so nothing of the previous parse stays reachable and nothing is allocated again.
 func parseWithW(src string, b Builder) (int32, bool) {
-\tp, fr, ok, err := runW(src, b)
+\tp, fr, ok, err := runW(src, b${recovery ? ', false' : ''})
 \tif err != nil { panic(lexError(src, err)) }
 \tok = ok && p.pos == len(p.toks)
 \tp.cursor.toks, p.src, p.b = nil, "", nil // the workspace keeps buffers, not the input or the builder
@@ -3081,7 +3098,7 @@ func parseWithW(src string, b Builder) (int32, bool) {
 \treturn fr.h, true
 }
 // runW: one parse of src with b in b's workspace; the caller drops p's input and builder.
-func runW(src string, b Builder) (*parserW, spanned, bool, *lexErr) {
+func runW(src string, b Builder${recovery ? ', total bool' : ''}) (*parserW, spanned, bool, *lexErr) {
 \t// The built-in builders by concrete type: the runtime's interface assertion may allocate (dropsOf).
 \tvar w *Workspace
 \tif s, is := b.(*SlimBuilder); is {
@@ -3095,8 +3112,8 @@ func runW(src string, b Builder) (*parserW, spanned, bool, *lexErr) {
 \t}
 \tb.Restore(0, 0)
 \tp := &w.w
-\ttoks, err := lexInto(src, toksOf(b), &w.lex)
-\tif err != nil${recovery ? ' && err.Kind != 0 && err.Kind != 4' : ''} { return p, spanned{}, false, err }
+\ttoks, err := ${recovery ? 'lexIntoT(src, toksOf(b), &w.lex, total)' : 'lexInto(src, toksOf(b), &w.lex)'}
+\tif err != nil${recovery ? ' && (!total || (err.Kind != 0 && err.Kind != 4))' : ''} { return p, spanned{}, false, err }
 \t*p = parserW{cursor: cursor{toks: toks}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]${reuse ? ', entries: p.entries[:0], entryHs: p.entryHs[:0]' : ''}}
 \tfr, ok := p.parse${ir.entry}W()
 \trecordToks(b, p.toks)
@@ -3586,7 +3603,7 @@ func (rv *recov) riRbCapped(led, i, d int) bool { full := rv.p.toks; rv.p.toks =
 // on every input. steps: the interpreted steps it took. The native parse runs first (runW: the
 // setup and the lex); the interpreter then parses again from the first token.
 func ParseInterpreted(src string, b Builder, depth int) (h int32, ok bool, steps int) {
-	p, _, _, err := runW(src, b)
+	p, _, _, err := runW(src, b, false)
 	if err != nil { return 0, false, 0 }
 	b.Restore(0, 0)
 	p.pos = 0
@@ -3655,9 +3672,15 @@ func ParseTotal(src string, b Builder) (h int32, ok bool, errs []Diagnostic, str
 	return
 }
 
+// examined is a run's examined extent: the furthest of every top-level entry's (lookEnd holds the
+// last one's).
+func (p *parserW) examined() int {
+	look := p.lookEnd()${ir.reuse ? '\n\tfor _, m := range p.entries { if m.Ext > look { look = m.Ext } }' : ''}
+	return look
+}
 // ParseTotalWork is ParseTotal and the work its recovery took (zero for an accepted text).
 func ParseTotalWork(src string, b Builder) (h int32, ok bool, errs []Diagnostic, strict *Diagnostic, w TotalWork) {
-	p, fr, entryOk, err := runW(src, b)
+	p, fr, entryOk, err := runW(src, b, true)
 	if err != nil && err.Kind != 0 && err.Kind != 4 {
 		end := err.End
 		if end < err.Off { end = err.Off }
@@ -3667,18 +3690,32 @@ func ParseTotalWork(src string, b Builder) (h int32, ok bool, errs []Diagnostic,
 	// the repairs skip): none for a text that lexes.
 	var lexd []Diagnostic
 	if err != nil {
+		// parse()'s error: the strict lex's, or the strict parse's over its tokens (a strict parse that
+		// accepts would be a total lex that changed a valid text's tokens: loud); then the total parse
+		// again, in the workspace the strict run took.
+		ps, _, okS, se := runW(src, b, false)
+		if se != nil {
+			end := se.End
+			if end < se.Off { end = se.Off }
+			strict = &Diagnostic{Off: se.Off, End: end, Message: lexError(src, se).Msg}
+		} else {
+			if okS && ps.pos == len(ps.toks) { panic("parseTotal: a total lex found an error in a text the strict parse accepts") }
+			sd := diagnosticOf(src, rejectDiag(ps.toks, ps.pos, okS, ps.examined()))
+			strict = &sd
+		}
+		p, fr, entryOk, _ = runW(src, b, true)
 		u := lexDiags(src, p.toks)
 		for i := 0; i+2 < len(u); i += 3 { lexd = append(lexd, diagnosticOf(src, diag{Kind: ${DK_UNTERM}, Off: u[i], End: u[i+1], RelOff: -1, RelEnd: -1, Arg: u[i+2]})) }
 	}
 	if entryOk && p.pos == len(p.toks) {
 		p.cursor.toks, p.src, p.b = nil, "", nil // the workspace keeps buffers, not the input or the builder
 		if !fr.present { panic(errNoRoot) }
-		return fr.h, true, lexd, nil, w
+		return fr.h, true, lexd, strict, w
 	}
-	// The examined extent: the furthest of every top-level entry's (lookEnd holds the last one's).
-	look := p.lookEnd()${ir.reuse ? '\n\tfor _, m := range p.entries { if m.Ext > look { look = m.Ext } }' : ''}
-	sd := diagnosticOf(src, rejectDiag(p.toks, p.pos, entryOk, look))
-	strict = &sd
+	if strict == nil {
+		sd := diagnosticOf(src, rejectDiag(p.toks, p.pos, entryOk, p.examined()))
+		strict = &sd
+	}
 	b.Restore(0, 0)
 	p.pos = 0
 	p.scratch = p.scratch[:0]
@@ -3729,7 +3766,7 @@ export const goTarget = defineParserTarget({
     if (opts.shape) shared.shapeFamily(shared.shapePlan(opts.shape, ir));
     const ids = buildLexIdPlan(ir);
     goLibUses = new Set();
-    const lexText = lexer(ir, ids, shared, !!opts.recovery);
+    const lexText = opts.recovery ? goTotalParam(lexer(ir, ids, shared, true)) : lexer(ir, ids, shared, false);
     const ar = buildArenaIdPlan(ir, ids);
     const reuse = ir.reuse;
     const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
@@ -3851,9 +3888,7 @@ func lexError(src string, e *lexErr) *LexError {
 \t\treturn &LexError{Off: e.Off, Msg: fmt.Sprintf("Invalid identifier escape at offset %d: '%s'", e.Off, src[e.Off:e.End])}
 \tcase 2:
 \t\treturn &LexError{Off: e.Off, Msg: fmt.Sprintf("Unterminated template literal at offset %d", e.Off)}
-${opts.recovery ? `\tcase 4:
-\t\treturn &LexError{Off: e.Off, Msg: fmt.Sprintf("Unterminated token at offset %d", e.Off)}
-` : ''}\t}
+\t}
 \treturn &LexError{Off: e.Off, Msg: fmt.Sprintf("Invalid escape sequence in template at offset %d", e.Off)}
 }
 
