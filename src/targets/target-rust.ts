@@ -422,20 +422,20 @@ function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
   const scan = `if total { let e = ${shared.openScanner(t.name)}(src, pos as isize); if e >= 0 { let e = e as usize; ${errAt} = Some(LexErr { kind: 4, off: pos as isize, end: e as isize }); ${push}pos = e; continue; } }`;
   return `        ${scan}`;
 }
-// The recovery module's lexer takes `total`: lex_from_t / lex_into_t; lex_from and lex_into are
-// their strict forms (every other caller's, as the default module's).
+// The recovery module's lex_from takes `total`; every call passes it (lex_into and the relex step:
+// false, as the default module lexes; RS_TOTAL). Total parsing's lex_into_t, lex_into passing true,
+// is printed in the recovery region (rsLexIntoTotal), after the default module's text.
+let RS_TOTAL = false;
 function rsTotalParam(text: string): string {
-  const from = /fn lex_from<'a>\(([^)]*)\) -> (\([^{]*\)) \{/;
-  const m = from.exec(text);
-  if (!m) throw new Error('rust: no lex_from to give `total`');
-  const names = m[1]!.split(/,(?![^<(]*[>)])/).map((a) => a.trim().replace(/^mut /, '').split(':')[0]!.trim());
-  const wrapper = `/// lex_from_t's strict form.\n#[inline(always)]\nfn lex_from<'a>(${m[1]!.replace(/mut pos: usize/, 'pos: usize')}) -> ${m[2]} { lex_from_t(${names.join(', ')}, false) }\n`;
-  const into = /fn lex_into<'a>\(src: &'a str, toks: &mut Vec<Tok>, ([a-z_]+): &mut LexStacks\) -> Option<LexErr> \{\n([\s\S]*?)\n\}/;
-  const mi = into.exec(text);
-  if (!mi) throw new Error('rust: no lex_into to give `total`');
-  const body = mi[2]!.replace(/lex_from\(([\s\S]*?), toks, 0\)/, 'lex_from_t($1, toks, 0, total)');
-  return text.replace(from, `fn lex_from_t<'a>(${m[1]}, total: bool) -> ${m[2]} {`)
-    .replace(into, `fn lex_into_t<'a>(src: &'a str, toks: &mut Vec<Tok>, ${mi[1]}: &mut LexStacks, total: bool) -> Option<LexErr> {\n${body}\n}\nfn lex_into<'a>(src: &'a str, toks: &mut Vec<Tok>, stk: &mut LexStacks) -> Option<LexErr> { lex_into_t(src, toks, stk, false) }`) + '\n' + wrapper;
+  const from = /(fn lex_from<'a>\([^)]*limit: usize)\) -> /;
+  const into = /(fn lex_into<'a>\(src: &'a str, toks: &mut Vec<Tok>, [a-z_]+: &mut LexStacks\) -> Option<LexErr> \{\n[\s\S]*?lex_from\([\s\S]*?, toks, 0)\)/;
+  if (!from.test(text) || !into.test(text)) throw new Error('rust: no lex_from / lex_into to give `total`');
+  return text.replace(from, '$1, total: bool) -> ').replace(into, '$1, false)');
+}
+function rsLexIntoTotal(text: string): string {
+  const m = /fn lex_into<'a>\(src: &'a str, toks: &mut Vec<Tok>, ([a-z_]+): &mut LexStacks\) -> Option<LexErr> \{\n([\s\S]*?)\n\}/.exec(text);
+  if (!m) throw new Error('rust: no lex_into to copy');
+  return `/// lex_into of a total lex (total parsing's).\nfn lex_into_t<'a>(src: &'a str, toks: &mut Vec<Tok>, ${m[1]}: &mut LexStacks) -> Option<LexErr> {\n${m[2]!.replace(', toks, 0, false)', ', toks, 0, true)')}\n}\n`;
 }
 
 function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, rxTok: string | undefined, identLike: Set<string>, errAt: string): string {
@@ -5698,7 +5698,7 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
         return [`let (${s.names.map((n, i) => (n !== '_' && s.mutable(n) ? `mut ${s.ids[i]}` : s.ids[i])).join(', ')}) = ${s.call};`];
       },
       lexStep: (cx, s) => [
-        `let lexed = lex_from(${cx.str(s.text)}, ${s.pos} as usize, ${[...s.state, `&mut ${s.out}`].join(', ')}, 1);`,
+        `let lexed = lex_from(${cx.str(s.text)}, ${s.pos} as usize, ${[...s.state, `&mut ${s.out}`].join(', ')}, 1${RS_TOTAL ? ', false' : ''});`,
         `${s.pos} = lexed.0 as isize;`,
         ...s.state.map((n, i) => `${n} = lexed.${i + 1};`),
         `${s.err} = lexed.${s.state.length + 1};`,
@@ -5743,7 +5743,11 @@ export const rustTarget = defineParserTarget({
         return dropUnreferencedRs(emitRustLibrary(plan.ir, ids, shared, false) + rsShapeRuntime(st, fns, escKids));
       } finally { setRsShape(null); SHAPE_RS = null; }
     }
-    return dropUnreferencedRs(emitRustLibrary(ir, buildLexIdPlan(ir), shared, !!opts.recovery) + (opts.recovery ? recoveryRegionRust(ir, shared) : '') + (opts.trivia ? triviaRegionRust(ir, shared, !!opts.recovery) : ''));
+    RS_TOTAL = !!opts.recovery;
+    try {
+      const lib = emitRustLibrary(ir, buildLexIdPlan(ir), shared, !!opts.recovery);
+      return dropUnreferencedRs(lib + (opts.recovery ? rsLexIntoTotal(lib) + recoveryRegionRust(ir, shared) : '') + (opts.trivia ? triviaRegionRust(ir, shared, !!opts.recovery) : ''));
+    } finally { RS_TOTAL = false; }
   },
   emitRunner: (opts) => emitRunner(opts),
 });
@@ -6049,7 +6053,7 @@ pub fn parse_total<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (Option
 pub fn parse_total_work<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (Option<B::H>, Vec<Diagnostic>, Option<Diagnostic>, (usize, usize, usize)) {
     let mut g = parse_begin(${rsLt() ? 'src, ' : ''}b);
     let p = &mut g.p;
-    let lex_err = lex_into_t(src, &mut p.toks, &mut g.lex, true);
+    let lex_err = lex_into_t(src, &mut p.toks, &mut g.lex);
     if let Some(e) = lex_err { if e.kind != 0 && e.kind != 4 {
         // A lexer error a total lex does not continue past: no root, and parse()'s error (the strict lex's).
         let e = lex_all(src).1.unwrap_or(e);
@@ -6085,7 +6089,7 @@ pub fn parse_total_work<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (O
             p.look_reset();
             p.capped = false; p.form = 0; p.tail = false; p.ctx = 0;${ir.reuse ? '\n            p.entries.clear();' : ''}
         }
-        lex_into_t(src, &mut p.toks, &mut g.lex, true);
+        lex_into_t(src, &mut p.toks, &mut g.lex);
     }
     p.scratch.clear();
     let ck = p.b.checkpoint();

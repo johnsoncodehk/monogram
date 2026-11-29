@@ -517,19 +517,13 @@ const goUnexpected = (recovery: boolean, pushFn: string): string => (recovery
 \t\t}
 \t\t${goFail('0', 'pos', 'pos')}`
   : `\t\t${goFail('0', 'pos', 'pos')}`);
-// The recovery module's lexer takes `total`: lexFromT / lexIntoT; lexFrom and lexInto are their
-// strict forms (every other caller's, as the default module's).
+// The recovery module's lexer takes `total`, a trailing variadic flag of lexFrom and lexInto (absent:
+// false), so every other call is the default module's: its strict entries lex as it does.
 function goTotalParam(text: string): string {
-  const from = /func lexFrom\(([^)]*)\) \(([^)]*)\) \{/;
-  const m = from.exec(text);
-  if (!m) throw new Error('go: no lexFrom to give `total`');
-  const names = m[1]!.split(',').map((a) => a.trim().split(' ')[0]!);
-  const wrapper = `// lexFrom is lexFromT's strict form.\nfunc lexFrom(${m[1]}) (${m[2]}) { return lexFromT(${names.join(', ')}, false) }\n`;
-  const into = /func lexInto\(src string, buf \[\]Tok, stk \*lexStacks\) \(\[\]Tok, \*lexErr\) \{\n([\s\S]*?)\n\}/;
-  const mi = into.exec(text);
-  if (!mi) throw new Error('go: no lexInto to give `total`');
-  const body = mi[1]!.replace(/= lexFrom\(([\s\S]*), 0\)/, '= lexFromT($1, 0, total)');
-  return text.replace(from, `func lexFromT(${m[1]}, total bool) (${m[2]}) {`).replace(into, `func lexIntoT(src string, buf []Tok, stk *lexStacks, total bool) ([]Tok, *lexErr) {\n${body}\n}\nfunc lexInto(src string, buf []Tok, stk *lexStacks) ([]Tok, *lexErr) { return lexIntoT(src, buf, stk, false) }`) + '\n' + wrapper;
+  const from = /(func lexFrom\([^)]*limit int)\) (\([^)]*\)) \{\n/;
+  const into = /(func lexInto\(src string, buf \[\]Tok, stk \*lexStacks)\) (\(\[\]Tok, \*lexErr\) \{\n[\s\S]*?= lexFrom\([\s\S]*?, 0)\)/;
+  if (!from.test(text) || !into.test(text)) throw new Error('go: no lexFrom / lexInto to give `total`');
+  return text.replace(from, '$1, totalOpt ...bool) $2 {\n\ttotal := len(totalOpt) > 0 && totalOpt[0]\n').replace(into, '$1, total ...bool) $2, total...)');
 }
 
 function buildLexCandidates(
@@ -3112,12 +3106,12 @@ func runW(src string, b Builder${recovery ? ', total bool' : ''}) (*parserW, spa
 \t}
 \tb.Restore(0, 0)
 \tp := &w.w
-\ttoks, err := ${recovery ? 'lexIntoT(src, toksOf(b), &w.lex, total)' : 'lexInto(src, toksOf(b), &w.lex)'}
+\ttoks, err := lexInto(src, toksOf(b), &w.lex${recovery ? ', total' : ''})
 \tif err != nil${recovery ? ' && (!total || (err.Kind != 0 && err.Kind != 4))' : ''} { return p, spanned{}, false, err }
 \t*p = parserW{cursor: cursor{toks: toks}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]${reuse ? ', entries: p.entries[:0], entryHs: p.entryHs[:0]' : ''}}
 \tfr, ok := p.parse${ir.entry}W()
 \trecordToks(b, p.toks)
-\treturn p, fr, ok, ${recovery ? 'err' : 'nil'}
+${recovery ? '\tif err != nil { return p, fr, ok, err }\n' : ''}\treturn p, fr, ok, nil
 }
 
 // errNoRoot: an accepted parse whose builder kept no node for the root (the entry rule). Accepting

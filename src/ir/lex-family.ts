@@ -1067,7 +1067,7 @@ function uniPrefixAlone(ir: ParserIR, tok: string, prefix: string): void {
 // line terminator. An alternation has the forms of its branches. A `line` or `run` token always
 // terminates. The recovery lexer tries these forms where no token matched, before punctuation,
 // and delivers the match as a token of its kind with one diagnostic (recovery-family.ts DK_UNTERM).
-export const openScannerName = (tok: string): string => scannerName(`${tok}$open`);
+export const openScannerName = (tok: string): string => scannerName(`${tok}_open`);
 const greedy = (p: TokenPattern): TokenPattern => (typeof p === 'string' ? p : p.type === 'repeat' ? { ...p, greedy: true, body: greedy(p.body) } : p.type === 'seq' || p.type === 'alt' ? { ...p, items: p.items.map(greedy) } : p);
 function openPattern(p: TokenPattern): TokenPattern | null {
   if (typeof p === 'string') return null;
@@ -1135,7 +1135,7 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
         const guard = t.guard === null ? [] : [if_(lt(call(b.exact(t.guard), add('p', litLen(t.open))), I(0)), [NONE])];
         b.fns.push(toEnd([if_(not(hasAt('p', t.open)), [NONE]), ...guard]));
       } else if (t.kind === 'string') b.fns.push(toEnd([if_(not(hasAt('p', t.delim)), [NONE])]));
-      else b.fns.push({ ...b.scanner({ kind: 'pattern', name: `${t.name}$open`, pattern: openForm(t)!, skip: t.skip }, null), cold: true, doc });
+      else b.fns.push({ ...b.scanner({ kind: 'pattern', name: `${t.name}_open`, pattern: openForm(t)!, skip: t.skip }, null), cold: true, doc });
     }
     f = { sets: b.sets, fns: b.fns, runs: b.runs, finds: b.finds, stopSets: [...b.stopSets.values()] };
     cache.set(ir, f);
