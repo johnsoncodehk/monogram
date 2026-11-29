@@ -1228,10 +1228,10 @@ export function emitLexTrivia(ir: ParserIR, lowering: Lowering, open = false): s
 // A total lex keeps one error, its last (total parsing needs only whether there was one); the
 // tokens say the rest. A token of a kind with an unterminated form is unterminated exactly when its
 // own scanner does not end it where it ends (the lexer took the form because that scanner failed).
-// An unterminated skip token runs to the end of input (openForm), so it is the lex's last error:
-// at `eo` (its offset, -1 when the last error is no unterminated token) after every token, it is
-// the skip form that matches there first, as the lexer tried them. So the diagnostics follow the
-// tokens and that one offset, with nothing stored beside them.
+// An unterminated skip token runs to the end of input (openForm): it ends the gap after the last
+// token, and the trivia walk of that gap (gapTries, with the unterminated forms) finds it as the
+// lexer did. So the diagnostics follow the tokens, with nothing stored beside them: an incremental
+// document whose tokens equal a fresh total lex's has its diagnostics too.
 export const LEX_DIAGS_FN = 'lexDiags';
 // `dk`: the diagnostic kinds (recovery-family.ts DK_*) of an unterminated token and of an invalid escape.
 export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: number; badEscape: number }): string {
@@ -1265,23 +1265,31 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
     ...inlineFn(fnOf(scannerName(t.name)), ['s', 'ld_a'], `ld_e${j}`, UNSET),
     if_(lt(`ld_e${j}`, I(-1)), push('ld_a', 'ld_b', 'ld_kid', dk.badEscape)),
   ])));
-  const skipForms: Stmt[] = openTokens(ir).filter((t) => t.skip).flatMap((t, j) => [
-    ...inlineFn(fnOf(openScannerName(t.name)), ['s', 'eo'], `ld_s${j}`, UNSET),
-    if_(gt(`ld_s${j}`, 'eo'), [...push('eo', `ld_s${j}`, I(kidOf(ids, t.name)), dk.unterm), ret(out)]),
-  ]);
+  // The gap after the last token: whitespace and skip tokens, and an unterminated one where it ends.
+  const skipKinds = triviaKinds(ir);
+  const p = 'ld_p', moved = 'ld_moved';
+  const gap: Stmt[] = !openTokens(ir).some((t) => t.skip) ? [] : [
+    let_(p, I(0)),
+    if_(gt(len('toks'), I(0)), [set(p, tok(sub(len('toks'), I(1)), 'end'))]),
+    while_(lt(p, len('s')), [
+      let_(moved, I(0)),
+      // (an unterminated one runs to the end of input: the walk ends there)
+      ...gapTries(ir, fns, true, p, moved, 'ld_g', (i, m, opened) => (opened ? push(p, m, I(kidOf(ids, skipKinds[i]!)), dk.unterm) : [])),
+      if_(eq(moved, I(0)), [set(p, add(p, I(1)))]),
+    ]),
+  ];
   const body: Stmt[] = [
     { k: 'let', name: out, ty: 'ints', init: { k: 'newList', ty: 'ints' } },
     ...(checks.length ? [{ k: 'for', v: 'i', from: I(0), to: len('toks'), body: [
       let_('ld_a', tok('i', 'off')), let_('ld_b', tok('i', 'end')), let_('ld_kid', tok('i', 'kid')),
       ...checks,
     ] } as Stmt] : []),
-    // (printed whatever the forms are: every parameter is read, which a Rust build requires)
-    if_(and(and(ge('eo', I(0)), lt('eo', len('s'))), or(eq(len('toks'), I(0)), le(tok(sub(len('toks'), I(1)), 'end'), 'eo'))), skipForms),
+    ...gap,
     ret(out),
   ];
   const fn: Fn = {
-    name: LEX_DIAGS_FN, doc: 'The lexer diagnostics of s, lexed totally as toks with its last error an unterminated token at eo (else -1): its unterminated tokens and its identifiers with an invalid escape, (start, end, kid, diagnostic kind) quads, in order.',
-    params: [{ name: 's', ty: 'str' }, { name: 'toks', ty: 'toks' }, { name: 'eo', ty: 'int' }], ret: ['ints'], body,
+    name: LEX_DIAGS_FN, doc: 'The lexer diagnostics of s, lexed totally as toks: its unterminated tokens and its identifiers with an invalid escape, (start, end, kid, diagnostic kind) quads, in order.',
+    params: [{ name: 's', ty: 'str' }, { name: 'toks', ty: 'toks' }], ret: ['ints'], body,
   };
   return printFns(lowering, [...fns, fn], sets, [], [], (g) => g === fn, false);
 }

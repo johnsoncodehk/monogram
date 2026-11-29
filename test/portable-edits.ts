@@ -2,12 +2,16 @@
 // a Doc edited by exhaustive one-character edits (template holes, regex attempts, reads past a
 // token's end, element regions) and by the edit sessions below gives a fresh parse's verdict and
 // CST, its relexed stream aligns with the old one as the oracle lexer's does, and the fast
-// (unvalidated) session reports what the validated one does.
+// (unvalidated) session reports what the validated one does. The total document (the emit option
+// `recovery`: createTotalDoc, a document of any text) after the same one-character edits, the edits
+// that introduce, remove and edit inside each kind of unterminated token, and a typing trace: its
+// tokens and lexer diagnostics ≡ a fresh total lex's, in every target alike.
 import type { Grammar } from '../src/grammar/types.ts';
 import { compileTokenizer, lexSpecOf } from '../src/interpreter/lexer.ts';
 import { HOLE_EDIT_DOCS, LOOK_EDIT_DOCS } from './relex-edit-docs.ts';
 import { CTX_DOCS, ctxEdits } from './context-cases.ts';
-import { applyEdits, finish, gate, prepareAll, selectedCases, type Align, type EditBatch } from './portable-harness.ts';
+import { readFileSync } from 'node:fs';
+import { applyEdits, finish, gate, prepareAll, selectedCases, type Align, type EditBatch, type Runner, type TotalState } from './portable-harness.ts';
 import { QUICK } from './check-targets.ts';
 const QUICK_EDIT_STRIDE = 3;
 
@@ -191,6 +195,80 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
 const HOLE_EDIT_EXPECTED_FAIL: { doc: string; edit: [number, number, string]; reason: string }[] = [];
 // Insert each of a few characters that open, close or end something at every offset, and delete
 // every character.
+// ── The total document: edited ≡ a fresh total lex ──
+// Each kind a total lex delivers as a token (an unterminated single-line string, block comment,
+// template piece, a template hole open at the end of input, a character no token begins with): an
+// edit that introduces it, one that removes it, and one inside it (for the character: one beside
+// it), each in the middle of a document so that the relex must stop or run on past it.
+const TOTAL_KIND_EDITS: { kind: string; init: string; batch: [number, number, string] }[] = [
+  { kind: 'string, introduced', init: 'let a = 1;\nf(a);\ng();', batch: [8, 8, '"'] },
+  { kind: 'string, removed', init: 'let a = "1;\nf(a);\ng();', batch: [8, 9, ''] },
+  { kind: 'string, inside', init: 'let a = "1;\nf(a);\ng();', batch: [9, 9, 'x'] },
+  { kind: 'block comment, introduced', init: 'a; b; c;\nd;', batch: [3, 3, '/*'] },
+  { kind: 'block comment, removed', init: 'a; /*b; c;\nd;', batch: [3, 5, ''] },
+  { kind: 'block comment, inside', init: 'a; /*b; c;\nd;', batch: [6, 6, ' x'] },
+  { kind: 'template, introduced', init: 'x = 1;\ny = 2;\nz;', batch: [4, 4, '`'] },
+  { kind: 'template, removed', init: 'x = `1;\ny = 2;\nz;', batch: [4, 5, ''] },
+  { kind: 'template, inside', init: 'x = `1;\ny = 2;\nz;', batch: [9, 9, 'q'] },
+  { kind: 'open hole, introduced', init: 'x = `a${b}`;\ny;', batch: [9, 11, ''] },
+  { kind: 'open hole, removed', init: 'x = `a${b;\ny;', batch: [9, 9, '}`'] },
+  { kind: 'open hole, inside', init: 'x = `a${b;\ny;', batch: [9, 9, ' + c'] },
+  { kind: 'unknown character, introduced', init: 'a + b;\nc;', batch: [2, 2, '#'] },
+  { kind: 'unknown character, removed', init: 'a # b;\nc;', batch: [2, 3, ''] },
+  { kind: 'unknown character, beside', init: 'a # b;\nc;', batch: [3, 3, '#'] },
+];
+// The typing trace: a 60-character statement (a newline, then a line with a string, a template with
+// a hole, a block comment) typed one character at a time at the end of a line in the middle of
+// src/editor/region-view.ts (its non-ASCII characters made ASCII, so every target's offsets agree).
+const TRACE_STMT = '\n        const t = "n" + n + `: ${rows[i]}` + /* c */ total;';
+function typingTrace(): { init: string; at: number; batches: EditBatch[] } {
+  const init = readFileSync(new URL('../src/editor/region-view.ts', import.meta.url), 'utf8').replace(/\u2014/g, '-').replace(/\u2026/g, '...').replace(/[^\x00-\x7f]/g, '?');
+  const line = 'return { rule: cur, joiners, prefix, member, within };';
+  const at = init.indexOf(line) + line.length;
+  if (TRACE_STMT.length !== 60 || init.indexOf(line) < 0) throw new Error('typing trace: the statement or its line moved');
+  return { init, at, batches: [...TRACE_STMT].map((ch, i): EditBatch => [[at + i, at + i, ch]]) };
+}
+// A session's states against a fresh total document of each state's text, in the same runner: the
+// tokens, lexer diagnostics and the error a total lex stops at equal, and the document's own
+// validation holds. The texts are the session's own, replayed.
+const sameState = (a: TotalState, b: TotalState): boolean => a.e === b.e && JSON.stringify(a.t) === JSON.stringify(b.t) && JSON.stringify(a.d) === JSON.stringify(b.d);
+function totalCheck(r: Runner, sessions: { init: string; batches: EditBatch[] }[], bad: string[], label: (i: number, k: number) => string): TotalState[][] {
+  const got = r.totalEdit(sessions.map((s) => JSON.stringify({ init: s.init, batches: s.batches })));
+  const texts = sessions.flatMap((s) => s.batches.reduce((acc, b) => [...acc, applyEdits(acc[acc.length - 1]!, [b])], [s.init]).slice(1));
+  const fresh = r.totalEdit(texts.map((t) => JSON.stringify({ init: t, batches: [] }))).map((f) => f[0]!);
+  let j = 0;
+  sessions.forEach((s, i) => {
+    if (got[i]!.length !== s.batches.length + 1) { bad.push(`${label(i, 0)}: ${got[i]!.length} states for ${s.batches.length} batches`); j += s.batches.length; return; }
+    for (let k = 1; k <= s.batches.length; k++, j++) {
+      const a = got[i]![k]!, f = fresh[j]!;
+      if (!a.s) bad.push(`${label(i, k)}: its validation (tokens ≡ a fresh total lex) fails`);
+      else if (!sameState(a, f)) bad.push(`${label(i, k)}: edited ≢ fresh total lex: ${JSON.stringify(a).slice(0, 300)} vs ${JSON.stringify(f).slice(0, 300)}`);
+    }
+  });
+  return got;
+}
+// The same sessions in two targets: equal states (every text here is ASCII: equal offsets).
+// Expected-fail: texts whose total lex differs between the targets (each target's document ≡ its own
+// fresh total lex there), by the grammar, the document and the inserted text.
+const TOTAL_CROSS_EXPECTED_FAIL: { grammar: string; doc: string; ins: string; reason: string }[] = [
+  ...['type F = <T>(x: T) => T;\nlet g = <T,>(y: T) => <q>{y}</q>;', 'let h = <T>(x: T) => x; z = 1;'].map((doc) => ({ grammar: 'typescriptreact', doc, ins: '\\',
+    reason: 'a character no token begins with inside a type-parameter signature `<T>(x\\: T)`: the TS element lexer lexes `<T>` as an element (text to the next `<`), Go and Rust as a signature: a total-lex divergence of the element lexers (owed, land__doc-total-3a.md)' })),
+];
+function crossCheck(a: TotalState[][], b: TotalState[][], who: string, name: (i: number) => string, grammar: string, bad: string[]): number {
+  let known = 0, seen = 0;
+  a.forEach((s, i) => {
+    const n = name(i), kf = TOTAL_CROSS_EXPECTED_FAIL.find((k) => k.grammar === grammar && n.startsWith(`${JSON.stringify(k.doc)} edit [`) && n.endsWith(`,${JSON.stringify(k.ins)}]`));
+    const diff = s.findIndex((x, k) => { const y = b[i]?.[k]; return !y || !sameState(x, y) || x.r !== y.r; });
+    if (kf) { seen++; if (diff >= 0) known++; return; }
+    if (diff >= 0) bad.push(`${who}: ${n}, state ${diff} differs: ${JSON.stringify(s[diff]).slice(0, 200)} vs ${JSON.stringify(b[i]?.[diff] ?? null).slice(0, 200)}`);
+  });
+  if (seen > 0 && known === 0) bad.push(`${who}: the expected-fail texts agree now: remove the entry`);
+  return known;
+}
+// a token of no kind and no literal: a character no token begins with
+const unknownChar = (st: TotalState): boolean => st.t.some((v, j) => j % 5 === 2 && v === 0 && st.t[j + 1] === 0);
+const median = (xs: number[]): number => { const s = [...xs].sort((p, q) => p - q); return s.length % 2 ? s[s.length >> 1]! : (s[s.length / 2 - 1]! + s[s.length / 2]!) / 2; };
+
 function oneCharEdits(doc: string, ins: string[] = ['x', ' ', '}', '{', '`', '$', '/']): [number, number, string][] {
   const out: [number, number, string][] = [];
   for (let at = 0; at <= doc.length; at++) {
@@ -318,6 +396,8 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
 };
 
 for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases().filter((c) => HOLE_EDIT_GRAMMARS.has(c.grammar) || FRAME_EDIT_DOCS[c.grammar] || EDIT_SCENARIOS[c.grammar]))) {
+  // The total document's states per runner, compared across the targets after the runners ran.
+  const totalStates: { label: string; kind: string; states: TotalState[][]; name: (i: number) => string }[] = [];
   for (const r of runners) {
     // Every one-character insertion and deletion at every offset of small documents with template
     // holes (nested, holding strings, braces, templates, comments): the edited Doc ≡ a fresh parse
@@ -351,6 +431,53 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
       console.log(`  ${c.grammar}/${r.label}: ${sessions.length - bad.length - knownHit}/${sessions.length} one-character edits in and around template holes, regex attempts and reads past a token's end ≡ fresh (${knownHit} expected-fail)`);
       for (const smp of bad.slice(0, 6)) console.log(`      ${smp}`);
       gate.failures += bad.length;
+
+      // The total document after the same edits (most leave an unterminated token or a character no
+      // token begins with); where the text lexes before and after, its relex window is the strict
+      // Doc's (the total relex costs a valid edit nothing).
+      {
+        const tb: string[] = [];
+        const got = totalCheck(r, sessions.map((x) => ({ init: x.init, batches: [[x.e]] })), tb, (i) => `${JSON.stringify(sessions[i]!.init)} edit ${JSON.stringify(sessions[i]!.e)}`);
+        totalStates.push({ label: r.label, kind: 'one-character edits', states: got, name: (i) => `${JSON.stringify(sessions[i]!.init)} edit ${JSON.stringify(sessions[i]!.e)}` });
+        let valid = 0, invalid = 0;
+        sessions.forEach((x, i) => {
+          const a = edited[i]!.align, st = got[i]![1];
+          if (!st) return;
+          if (st.d.length > 0 || unknownChar(st)) invalid++;
+          // the strict Doc lexed the old text and the edited one: equal windows
+          const st0 = got[i]![0]!, lexes = (q: TotalState): boolean => q.e < 0 && q.d.length === 0 && !unknownChar(q);
+          if (a && a.relexed !== undefined && lexes(st0) && lexes(st)) {
+            valid++;
+            if (a.relexed !== st.r) tb.push(`${JSON.stringify(x.init)} edit ${JSON.stringify(x.e)}: total relex window ${st.r} ≠ the strict Doc's ${a.relexed}`);
+          }
+        });
+        console.log(`  ${c.grammar}/${r.label}: total document: ${sessions.length - tb.length}/${sessions.length} of the same edits ≡ a fresh total lex (tokens, lexer diagnostics); ${valid} that lex strictly relex the strict Doc's window, ${invalid} leave an unterminated token or an unknown character`);
+        for (const smp of tb.slice(0, 6)) console.log(`      ${smp}`);
+        gate.failures += tb.length;
+      }
+    }
+
+    // The total document: the edits that introduce, remove and edit inside each kind, and the typing trace.
+    if (HOLE_EDIT_GRAMMARS.has(c.grammar)) {
+      const tb: string[] = [];
+      const kinds = TOTAL_KIND_EDITS.map((k) => ({ init: k.init, batches: [[k.batch]] as EditBatch[] }));
+      const ks = totalCheck(r, kinds, tb, (i) => TOTAL_KIND_EDITS[i]!.kind);
+      // each introduced kind shows: a lexer diagnostic, or a token of no kind
+      TOTAL_KIND_EDITS.forEach((k, i) => {
+        const st = ks[i]![1]!, open = st.d.length > 0 || unknownChar(st);
+        if (open !== !k.kind.endsWith('removed')) tb.push(`${k.kind}: the edited text ${open ? 'still holds' : 'holds no'} unterminated token or unknown character`);
+      });
+      const trace = typingTrace();
+      const ts = totalCheck(r, [trace], tb, (_, k) => `typing trace, character ${k}`);
+      totalStates.push({ label: r.label, kind: 'the kinds and the typing trace', states: [...ks, ...ts], name: (i) => TOTAL_KIND_EDITS[i]?.kind ?? 'typing trace' });
+      const states = ts[0]!.slice(1);
+      // the edit relexed to the end of input when its window holds every token from the edit on
+      const toEnd = states.filter((st, k) => st.r >= st.t.filter((_, j) => j % 5 === 0).filter((off) => off >= trace.at + k).length).length;
+      const rs = states.map((st) => st.r), n = states.map((st) => st.t.length / 5);
+      const invalid = states.filter((st) => st.d.length > 0 || unknownChar(st)).length;
+      console.log(`  ${c.grammar}/${r.label}: total document: ${kinds.length} edits (introduce / remove / inside each unterminated kind and an unknown character) and a ${states.length}-edit typing trace ≡ a fresh total lex${tb.length ? ` (${tb.length} MISMATCH)` : ''}; trace: tokens relexed per edit median ${median(rs)}, max ${Math.max(...rs)}, a fresh total lex ${median(n)} (median); ${toEnd}/${states.length} edits relex to the end of input; ${invalid} texts hold an unterminated token`);
+      for (const smp of tb.slice(0, 6)) console.log(`      ${smp}`);
+      gate.failures += tb.length;
     }
 
     const editScenarios = EDIT_SCENARIOS[c.grammar];
@@ -437,6 +564,16 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
       console.log(`  ${c.grammar}/${r.label}: ${editOk}/${editScenarios.length} edit-sessions ≡ fresh`);
       console.log(`  ${c.grammar}/${r.label}: ${alignOk}/${editScenarios.length} token-alignments ≡ oracle`);
       console.log(`  ${c.grammar}/${r.label}: ${fastOk}/${editScenarios.length} fast ≡ validated`);
+    }
+  }
+  for (const kind of new Set(totalStates.map((t) => t.kind))) {
+    const [first, ...rest] = totalStates.filter((t) => t.kind === kind);
+    for (const o of rest) {
+      const cb: string[] = [];
+      const known = crossCheck(first!.states, o.states, `${c.grammar} ${first!.label} vs ${o.label}`, first!.name, c.grammar, cb);
+      console.log(`  ${c.grammar}: total document, ${kind}: ${first!.label} ≡ ${o.label} on ${first!.states.length - cb.length - known}/${first!.states.length} sessions (states and windows; ${known} expected-fail)${cb.length ? `: ${cb.length} MISMATCH` : ''}`);
+      for (const smp of cb.slice(0, 4)) console.log(`      ${smp}`);
+      gate.failures += cb.length;
     }
   }
 }
