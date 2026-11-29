@@ -71,6 +71,12 @@ export function tokenRole(token: TokenDecl, opts?: { explicitScope?: boolean }):
 /** The role of a token no rule of `tokenRole` classifies (an identifier, a layout token). */
 export const UNCLASSIFIED_ROLE = 'variable.other';
 
+/** The role of a template hole's delimiters (`${`, `}`): the text between them is the hole's own. */
+export const TEMPLATE_HOLE_ROLE = 'punctuation.definition.template-expression';
+
+/** The role of text no token of the grammar begins with (a total parse skips it as an error). */
+export const INVALID_ROLE = 'invalid.illegal';
+
 /**
  * THE role of a literal the grammar's rules or operator table place (a keyword, an operator, a
  * punctuator), context-free: its first `scopes` entry; else a word is `keyword.other`, an operator

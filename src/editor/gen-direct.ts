@@ -1,0 +1,181 @@
+// The direct highlighter: a highlighter that needs no other engine. The grammar's own parser parses
+// the text and each token's place in the tree decides its role.
+//
+//   emitDirectHighlighter(grammar) → the highlighter part of a TypeScript module
+//
+// The part is plain TypeScript appended to the grammar's emitted tsTarget parser (emitted with
+// total parsing and trivia: the entry layer, src/emit.ts `emitHighlighter`, joins the two), and
+// reads only that parser's public API: `parseTotal` with `cstBuilder` (the tree, for any input),
+// `trivia` / `TRIVIA_KINDS` (the comments between tokens) and `tokenizeTotal` (the tokens where
+// no tree exists yet). What it adds is `highlight(src)` and `HIGHLIGHT_ROLES`.
+//
+// Every role comes from the shared role data (highlight-roles.ts): `tokenRole` (a token kind),
+// `literalRole` (a keyword, operator or punctuator), `positionRules` (an identifier by its place in
+// the tree), `identifierNameHints` and the `.name` property overrides (by text),
+// `grammar.contextualScopes` (a token within a rule), `TEMPLATE_HOLE_ROLE` and `INVALID_ROLE`. It
+// is printed here as tables; the walker below holds no grammar-specific decision.
+//
+// The position rules are evaluated on monogram's own tree, where every rule call is a node of
+// that rule's name (cstBuilder never inlines nor renames one): a rule's `parent` / `grandparent`
+// are the leaf's parent and grandparent nodes' rules; `after` is any EARLIER sibling, `before` any
+// LATER one (as in a tree-sitter query without anchors); a later rule wins.
+import type { Grammar } from '../grammar/types.ts';
+import { collectLiterals } from '../grammar/grammar-utils.ts';
+import { INVALID_ROLE, TEMPLATE_HOLE_ROLE, identifierNameHints, literalRole, positionRules, tokenRole } from './highlight-roles.ts';
+
+const J = JSON.stringify;
+
+export function emitDirectHighlighter(grammar: Grammar): string {
+  const roles: string[] = [];
+  const role = (r: string): number => { let i = roles.indexOf(r); if (i < 0) { i = roles.length; roles.push(r); } return i; };
+
+  // token kind → role; the identifier's is the role an identifier no rule places keeps
+  const tokens = grammar.tokens.map((t) => [t.name, role(tokenRole(t).scope)] as const);
+  const ident = grammar.tokens.find((t) => t.identifier)?.name ?? '';
+  const template = grammar.tokens.find((t) => t.template);
+
+  // literal text → role: every literal the rules and the operator table place
+  const literals = new Set<string>();
+  for (const r of grammar.rules) for (const l of collectLiterals(r.body)) literals.add(l);
+  for (const lvl of grammar.precs) for (const op of lvl.operators) literals.add(op.value);
+  const lits = [...literals].map((l) => [l, role(literalRole(grammar, l))] as const);
+
+  // the position rules by parent rule, each list in priority order (the later rule of the table
+  // first), duplicates kept once at their last place: [grandparent, after literal, after rule,
+  // before rule, role, 1 when it is a property access (where `.name` overrides apply)]
+  const rules = positionRules(grammar);
+  const byParent = new Map<string, Map<string, (string | number)[]>>();
+  for (let i = rules.length - 1; i >= 0; i--) {
+    const r = rules[i]!;
+    const row = [r.grandparent ?? '', r.after && 'literal' in r.after ? r.after.literal : '', r.after && 'rule' in r.after ? r.after.rule : '',
+      r.before?.rule ?? '', role(r.role), r.kind === 'property-access' ? 1 : 0];
+    const m = byParent.get(r.parent) ?? new Map<string, (string | number)[]>();
+    if (!m.has(J(row))) m.set(J(row), row);
+    byParent.set(r.parent, m);
+  }
+  const pos = [...byParent].map(([p, m]) => [p, [...m.values()]] as const);
+
+  // identifier names by text: property names after a member access (`.length`), then names
+  const props = [...grammar.scopeOverrides].filter(([l, s]) => l.startsWith('.') && l.length > 1 && s.length > 0).map(([l, s]) => [l.slice(1), role(s[0]!)] as const);
+  const names = identifierNameHints(grammar, new Set()).map((h) => [h.lit, role(h.role)] as const);
+  // a token within a rule: [rule, role] per token, the later entry first
+  const ctx = new Map<string, [string, number][]>();
+  for (const c of [...(grammar.contextualScopes ?? [])].reverse()) for (const w of c.within) ctx.set(c.token, [...(ctx.get(c.token) ?? []), [w, role(c.scope)]]);
+  const tpl = template?.template;
+  const tplRoles = tpl ? [role(tokenRole(template!).scope), role(TEMPLATE_HOLE_ROLE)] : null;
+  const invalid = role(INVALID_ROLE);
+
+  return `
+// ─── The direct highlighter (src/editor/gen-direct.ts): roles from the tree of parseTotal ───
+/** The role names (TextMate's scope convention, without the language suffix); a span's role is an index here. */
+export const HIGHLIGHT_ROLES: readonly string[] = ${J(roles)};
+const _hlTok = new Map<string, number>(${J(tokens)});
+const _hlLit = new Map<string, number>(${J(lits)});
+type HlRule = readonly [grandparent: string, afterLiteral: string, afterRule: string, beforeRule: string, role: number, access: number];
+const _hlPos = new Map<string, readonly HlRule[]>(${J(pos)} as [string, HlRule[]][]);
+const _hlProp = new Map<string, number>(${J(props)});
+const _hlName = new Map<string, number>(${J(names)});
+const _hlCtx = new Map<string, readonly (readonly [string, number])[]>(${J([...ctx])} as [string, [string, number][]][]);
+const _hlTrivia: readonly number[] = TRIVIA_KINDS.map((k) => _hlTok.get(k)!);
+let _hlSrc = '';
+let _hlOut: number[] = [];
+let _hlEnd = 0;
+function _hlSpan(a: number, b: number, role: number): void { if (b > a) _hlOut.push(a, b, role); }
+// the comments of the gap before offset b (from the end of the last token)
+function _hlGap(b: number): void {
+  if (b > _hlEnd) { const t = trivia(_hlSrc, _hlEnd, b); for (let i = 0; i + 2 < t.length; i += 3) _hlOut.push(t[i]!, t[i + 1]!, _hlTrivia[t[i + 2]!]!); }
+}
+function _hlIsLit(t: string): boolean { return t === '$keyword' || t === '$punct' || t === '$operator'; }
+function _hlLitRole(text: string): number {
+  const r = _hlLit.get(text);
+  if (r === undefined) throw new Error('highlight: a literal the role table does not have: ' + JSON.stringify(text));
+  return r;
+}
+function _hlHas(kids: Cst[], from: number, to: number, lit: string, rule: string): boolean {
+  for (let j = from; j < to; j++) {
+    const k = kids[j]!;
+    if ('rule' in k ? k.rule === rule : lit !== '' && _hlIsLit(k.tokenType) && _hlSrc.slice(k.offset, k.end) === lit) return true;
+  }
+  return false;
+}
+// an identifier leaf, child i of n (whose parent is of rule g): the position rules, then the names
+function _hlIdent(n: Node, g: string, i: number, text: string, base: number): number {
+  let role = base, access = 0;
+  const rules = _hlPos.get(n.rule);
+  if (rules !== undefined) for (const r of rules) {
+    if (r[0] !== '' && r[0] !== g) continue;
+    if ((r[1] !== '' || r[2] !== '') && !_hlHas(n.children, 0, i, r[1], r[2])) continue;
+    if (r[3] !== '' && !_hlHas(n.children, i + 1, n.children.length, '', r[3])) continue;
+    role = r[4]; access = r[5];
+    break;
+  }
+  const p = access === 1 ? _hlProp.get(text) : undefined;
+  if (p !== undefined) role = p;
+  const h = _hlName.get(text);
+  return h === undefined ? role : h;
+}
+// a token's role by its kind alone: a literal's, a declared token's, else (a character no token
+// begins with) invalid; a template piece is written by its parts (and gives -1)
+function _hlBase(kind: string, a: number, b: number): number {
+  if (_hlIsLit(kind)) return _hlLitRole(_hlSrc.slice(a, b));${tpl ? `
+  if (kind === '$templateHead' || kind === '$templateMiddle' || kind === '$templateTail') { _hlTemplate(a, b, kind); return -1; }` : ''}
+  const r = _hlTok.get(kind);
+  return r === undefined ? ${invalid} : r;
+}
+function _hlLeaf(k: Leaf, n: Node, g: string, i: number): void {
+  _hlGap(k.offset);
+  const t = k.tokenType;
+  if (k.end > k.offset) {
+    let role = _hlBase(t, k.offset, k.end);
+${ident ? `    if (t === ${J(ident)}) role = _hlIdent(n, g, i, _hlSrc.slice(k.offset, k.end), role);
+` : ''}    const c = _hlCtx.get(t);
+    if (c !== undefined) for (const [rule, r] of c) if (rule === n.rule) { role = r; break; }
+    if (role >= 0) _hlSpan(k.offset, k.end, role);
+  }
+  _hlEnd = k.end;
+}${tpl ? `
+// a template piece: its text is the template's, the hole delimiters at its ends the hole's
+function _hlTemplate(a: number, b: number, t: string): void {
+  const open = t === '$templateHead' ? 0 : Math.min(${tpl.interpClose.length}, b - a);
+  const close = t === '$templateTail' ? 0 : Math.min(${tpl.interpOpen.length}, b - a - open);
+  _hlSpan(a, a + open, ${tplRoles![1]});
+  _hlSpan(a + open, b - close, ${tplRoles![0]});
+  _hlSpan(b - close, b, ${tplRoles![1]});
+}` : ''}
+function _hlNode(n: Node, g: string): void {
+  const kids = n.children;
+  for (let i = 0; i < kids.length; i++) {
+    const k = kids[i]!;
+    if ('rule' in k) _hlNode(k, n.rule);
+    else _hlLeaf(k, n, g, i);
+  }
+}
+/**
+ * highlight: the role of every token and comment of src, as flat data: \`spans\` holds (start, end,
+ * role) triples in source order, role an index into HIGHLIGHT_ROLES. Any text gives an output:
+ * the tree is parseTotal's, so a rejected text is highlighted through its repairs. Where no tree
+ * exists (\`tree\` false: a lexer error total lexing does not continue past, such as an invalid
+ * escape in a template), the roles are the tokens' own up to that error and nothing after it.
+ */
+export function highlight(src: string): { spans: Uint32Array; tree: boolean } {
+  _hlSrc = src; _hlOut = []; _hlEnd = 0;
+  const { root } = parseTotal(src, cstBuilder);
+  if (root !== null && 'rule' in root) {
+    _hlNode(root, '');
+    _hlGap(src.length);
+  } else {
+    // no tree: a literal's text (a word the identifier token read, too) has the literal's role
+    for (const t of tokenizeTotal(src)) {
+      _hlGap(t.off);
+      const lit = t.kind === '' || t.kind === ${J(ident)} ? _hlLit.get(t.text) : undefined;
+      const role = lit ?? _hlBase(t.kind, t.off, t.end);
+      if (role >= 0) _hlSpan(t.off, t.end, role);
+      _hlEnd = t.end;
+    }
+  }
+  const spans = Uint32Array.from(_hlOut);
+  _hlSrc = ''; _hlOut = [];
+  return { spans, tree: root !== null };
+}
+`;
+}
