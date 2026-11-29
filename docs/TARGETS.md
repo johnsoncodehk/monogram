@@ -183,8 +183,8 @@ listed in [ROADMAP.md](ROADMAP.md#1-one-portable-engine-one-shared-runtime-descr
 
   | grammar (rejected mutants) | damage N = 1 | N = 3 | N = 5 | stable | fallback |
   |---|---|---|---|---|---|
-  | javascript (776) | 21.9% | 10.8% | 6.3% | 61.2% | 28.0% |
-  | typescript (1836) | 27.0% | 13.5% | 8.8% | 58.4% | 27.9% |
+  | javascript (781) | 22.0% | 10.8% | 6.3% | 60.8% | 28.4% |
+  | typescript (1838) | 27.2% | 13.5% | 8.9% | 58.4% | 28.0% |
 
   Earlier versions of this table gave 76 to 80% stable. That measure often compared nothing: it
   skipped every entry that crossed the region (each entry reached to the next one's first leaf, the
