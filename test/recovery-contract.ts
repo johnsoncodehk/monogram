@@ -100,11 +100,21 @@ export function checkContract(src: string, toks: Tok[], root: Node | null, error
  *  the mutant, whose original text parsed to `orig`): `errTokens`, the tokens inside `$error`
  *  nodes (every one, not only the root's); `stable`, whether the tree outside the damaged region
  *  is the original's. The damaged region is the edit's span widened to cover every `$missing` and
- *  `$error` node; the top-level entries (the root's children) wholly before it, and those wholly
- *  after it (offsets shifted by the edit), are the original's, in order, node kinds and leaves
- *  alike. */
-export function damage(root: Node, orig: Node, toks: Tok[], at: number, ins: number, delta: number): { errTokens: number; stable: boolean } {
-  let lo = at, hi = at + ins;
+ *  `$error` node; in each tree (the original's region: the same, its end shifted by the edit) what
+ *  lies inside it is cut out (a leaf or node within it; a zero-width one at its edge too), and the
+ *  top-level entries (the root's children) left wholly before it, and those wholly after it
+ *  (offsets shifted by the edit), are the original's, in order, node kinds and leaves alike.
+ *  Both trees must hold EVERY token as a leaf, punctuation included (FULL_BUILDER in
+ *  test/portable-harness.ts): an entry's extent is then its own tokens, as the parse attributed
+ *  them; the default CST keeps no punctuation leaf, so a statement's ';' or a leading '(' would
+ *  belong to no entry and an entry's extent would be a guess. */
+export function damage(root: Node, orig: Node, toks: Tok[], at: number, del: number, delta: number): { errTokens: number; stable: boolean } {
+  // The edit: the original's [at, at + del) is the mutant's [at, at + del + delta) (an insertion's
+  // trailing space included), widened over a mutant token it touches (a deletion that joins two
+  // tokens, a literal glued to its neighbour: `b;` -> `bdebugger`).
+  let lo = at, hi = at + del + delta;
+  const end = hi;
+  for (const t of toks) if (t.off < end && t.end > at) lo = Math.min(lo, t.off), hi = Math.max(hi, t.end);
   const errs: Node[] = [];
   const walk = (x: Node): void => {
     if (x.rule === '$missing' || x.rule === '$error') { lo = Math.min(lo, x.offset); hi = Math.max(hi, x.end); if (x.rule === '$error') errs.push(x); }
@@ -112,18 +122,44 @@ export function damage(root: Node, orig: Node, toks: Tok[], at: number, ins: num
   };
   walk(root);
   const errTokens = toks.filter((t) => errs.some((e) => e.offset <= t.off && t.end <= e.end)).length;
-  const shape = (x: Node, d: number): string => `${x.rule ?? x.tokenType}@${x.offset - d}-${x.end - d}${x.children ? `(${x.children.map((y) => shape(y, d)).join(',')})` : ''}`;
-  // An entry extends to the next one (the last: to the end), so the punctuation a CST keeps no leaf
-  // of (a statement's ';', a class body's braces) is its own; a zero-width node at the region's
-  // edge is inside it.
-  const side = (n: Node, d: number, keep: (x: Node, ext: number) => boolean) => {
-    const ks = n.children ?? [];
-    return ks.filter((x, i) => keep(x, ks[i + 1]?.offset ?? Infinity)).map((x) => shape(x, d)).join(';');
+  // A tree with what lies inside [l, h] cut out (null: nothing is left of it), each run of cut
+  // children marked `·` where `mark`: so a node that held region content (a tag's `a?.`, a
+  // `try … finally` head) is not taken for one that did not. A node's span is its children's (P4),
+  // so it is recomputed from what is left; a childless one keeps its own.
+  type Cut = { s: string; off: number; end: number };
+  const inside = (x: Node, l: number, h: number) => l <= x.offset && x.end <= h;
+  const cut = (x: Node, l: number, h: number, d: number, mark: boolean): Cut | null => {
+    if (inside(x, l, h)) return null;
+    if (!x.children?.length) return { s: `${x.rule ?? x.tokenType}@${x.offset - d}-${x.end - d}`, off: x.offset, end: x.end };
+    const ss: string[] = [], ks: Cut[] = [];
+    for (const y of x.children) {
+      const c = cut(y, l, h, d, mark);
+      if (c) ks.push(c), ss.push(c.s);
+      else if (mark && ss[ss.length - 1] !== '·') ss.push('·');
+    }
+    return ks.length ? { s: `${x.rule}(${ss.join(',')})`, off: ks[0]!.off, end: ks[ks.length - 1]!.end } : null;
   };
-  const before = (l: number) => (x: Node, ext: number) => ext < l || (ext === l && x.offset < l);
-  const after = (h: number) => (x: Node) => x.offset > h || (x.offset === h && x.end > h);
-  const stable = side(root, 0, before(lo)) === side(orig, 0, before(lo)) && side(root, delta, after(hi)) === side(orig, 0, after(hi - delta));
+  // The marks are compared where the original's region holds something (a token or a zero-width
+  // node): the repair's content must stand where the original's did. Where it holds nothing (an
+  // insertion), the original has no position to compare the repair's content with.
+  const holds = (x: Node, l: number, h: number): boolean => inside(x, l, h) || (x.children ?? []).some((y) => holds(y, l, h));
+  const mark = (orig.children ?? []).some((x) => holds(x, lo, hi - delta));
+  const side = (n: Node, l: number, h: number, d: number, keep: (y: Cut) => boolean): string =>
+    (n.children ?? []).map((x) => cut(x, l, h, d, mark)).filter((y): y is Cut => y !== null && keep(y)).map((y) => y.s).join(';');
+  const stable = side(root, lo, hi, 0, (y) => y.end <= lo) === side(orig, lo, hi - delta, 0, (y) => y.end <= lo)
+    && side(root, lo, hi, delta, (y) => y.off >= hi) === side(orig, lo, hi - delta, 0, (y) => y.off >= hi - delta);
   return { errTokens, stable };
+}
+/** damage's precondition: the every-token tree is the default CST's (the same nodes, the same
+ *  leaves) with the punctuation leaves added. The default keeps a `$punct` leaf only inside an
+ *  `$error`, and a node's span there is its first and last leaf's, so node spans are not compared. */
+export function sameTreeWithPunct(def: Node, full: Node): boolean {
+  const bare = (x: Node, inErr: boolean): string => {
+    if (x.children === undefined) return `${x.tokenType}@${x.offset}-${x.end}`;
+    const err = inErr || x.rule === '$error';
+    return `${x.rule}(${x.children.filter((y) => err || y.tokenType !== '$punct').map((y) => bare(y, err)).join(',')})`;
+  };
+  return bare(def, false) === bare(full, false);
 }
 
 const q = (xs: number[], p: number): number => { if (!xs.length) return 0; const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]!; };
