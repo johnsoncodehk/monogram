@@ -2295,7 +2295,7 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
       try { return ttIdOf(ar, n); } catch { return null; }
     })
     .filter((x): x is number => x !== null);
-  const punctId = TT_SKIP_PUNCT;
+  const punctId = ttIdOf(ar, '$punct');
   const slimDropMatch = dropTtIds.length
     ? dropTtIds.map((id) => `${id}`).join(' | ')
     : 'u16::MAX';
@@ -2515,7 +2515,6 @@ ${reuse ? `    #[inline(always)]
     fn restore(&mut self, ck: (usize, usize)) { self.nodes.truncate(ck.0); self.kids.truncate(ck.1); }
     #[inline(always)]
     fn leaf(&mut self, scratch: &mut Vec<i32>, tt_id: u16, tok_idx: u32, _off: u32, _end: u32) -> bool {
-        if tt_id == ${punctId} { return false; }
         scratch.push(encode_leaf(tok_idx, tt_id as u8));
         true
     }

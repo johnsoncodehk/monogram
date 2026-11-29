@@ -3064,7 +3064,7 @@ export function buildArenaIdPlan(ir: ParserIR, lexIds: LexIdPlan): ArenaIdPlan {
   const ttNames = [...lexIds.kids];
   const seenTt = new Set<string>(ttNames);
   const addTt = (s: string) => { if (!seenTt.has(s)) { seenTt.add(s); ttNames.push(s); } };
-  for (const s of ['$keyword', '$operator', '$templateHead', '$templateMiddle', '$templateTail']) addTt(s);
+  for (const s of ['$keyword', '$operator', '$templateHead', '$templateMiddle', '$templateTail', '$punct']) addTt(s);
 
   const fromSteps = new Set<string>();
   for (const r of ir.rules) {
@@ -3098,7 +3098,6 @@ export function buildArenaIdPlan(ir: ParserIR, lexIds: LexIdPlan): ArenaIdPlan {
 
 /** Resolve tt_id for a leaf tokenType; throws if missing (codegen bug). $punct → TT_SKIP_PUNCT. */
 export function ttIdOf(plan: ArenaIdPlan, ttype: string): number {
-  if (ttype === '$punct') return TT_SKIP_PUNCT;
   const i = plan.ttNames.indexOf(ttype);
   if (i < 0) throw new Error(`ttIdOf: unknown ttype ${JSON.stringify(ttype)}`);
   return i;

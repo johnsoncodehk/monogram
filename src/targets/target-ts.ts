@@ -1496,7 +1496,6 @@ ${matchTemplateW}${lookFns(ir, ids)}${sharedFns(ir, ids, 'w')}${sharedFns(ir, id
 /** The default builder: the CST (plain Node / Leaf objects); parse() is parseWith(src, cstBuilder). */
 export const cstBuilder: Builder<Cst> = {
   leaf(tokenType, _kid, _lid, off, end) {
-    if (tokenType === '$punct') return null;
     return { tokenType, offset: off, end };
   },
   node(rule, children, off, end) {

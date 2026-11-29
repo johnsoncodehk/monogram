@@ -210,7 +210,7 @@ const goLibAs = (key: string, name: string): string => (goLib(key), name);
 const goLibFn = (name: string, text: string): string => (goNeed(name) ? text : '');
 function goSteps(ids: LexIdPlan, f: GoForm, recv: string, e: GoEngine, ar?: ArenaIdPlan): StepLowering {
   // A literal's leaf type (litTt, decided here): a word is a $keyword leaf, anything else $punct.
-  const litTt = (lid: number) => (lid >= ids.kwLid ? ttIdOf(ar!, '$keyword') : TT_SKIP_PUNCT);
+  const litTt = (lid: number) => (lid >= ids.kwLid ? ttIdOf(ar!, '$keyword') : ttIdOf(ar!, '$punct'));
   const fn = (cond: string) => `func() bool { return ${cond} }`;
   const L: StepLowering = {
     inner: () => L,
@@ -431,7 +431,7 @@ const TT_SKIP_PUNCT = ${TT_SKIP_PUNCT}
 // lidKw: the first word lid (LexIdPlan.kwLid). A literal from here on is a $keyword leaf, one
 // before it a $punct (no leaf); litTt is its leaf type id.
 const lidKw = ${ids.kwLid}
-${goLibFn('litTt', `func litTt(lid uint16) uint16 { if lid >= lidKw { return ${ttIdOf(ar, '$keyword')} }; return TT_SKIP_PUNCT }
+${goLibFn('litTt', `func litTt(lid uint16) uint16 { if lid >= lidKw { return ${ttIdOf(ar, '$keyword')} }; return ${ttIdOf(ar, '$punct')} }
 `)}`;
 }
 
@@ -2847,7 +2847,7 @@ function emitBuilderAddonGo(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, share
       try { return ttIdOf(ar, n); } catch { return null; }
     })
     .filter((x): x is number => x !== null);
-  const punctId = TT_SKIP_PUNCT;
+  const punctId = ttIdOf(ar, '$punct');
   // The leaf types SlimBuilder never keeps: its Leaf's switch and its drop table (dropsLeaves).
   const slimDropIdList = [...new Set([...dropTtIds, punctId])];
   const slimDropIds = slimDropIdList.join(', ');
@@ -2937,7 +2937,6 @@ func (b *CstBuilder) Checkpoint() (nb, kb int) { return len(b.Nodes), len(b.Kids
 func (b *CstBuilder) Restore(nb, kb int) { b.Nodes = b.Nodes[:nb]; b.Kids = b.Kids[:kb] }
 func (b *CstBuilder) Leaf(scratch *[]int32, ttId uint16, tokIdx, off, end uint32) bool {
 \t_ = off; _ = end
-\tif ttId == ${punctId} { return false }
 \t*scratch = append(*scratch, encodeLeaf(tokIdx, uint8(ttId)))
 \treturn true
 }
@@ -3965,7 +3964,7 @@ ${goLibFn('matchLit', `func (p *engine) matchLit(lid uint16) bool {
 \ti := p.pos
 \tp.peekEnd = i + 1 // the probe is a peek (TS/Rust matchLit go through peek())
 \tif i >= len(p.toks) || p.toks[i].Lid != lid { return false }
-\tif lid >= lidKw { p.scratch = append(p.scratch, encodeLeaf(uint32(i), ${ttIdOf(ar, '$keyword')})) }
+\tif lid >= lidKw { p.scratch = append(p.scratch, encodeLeaf(uint32(i), ${ttIdOf(ar, '$keyword')})) } else { p.scratch = append(p.scratch, encodeLeaf(uint32(i), ${ttIdOf(ar, '$punct')})) }
 \tp.pos = i + 1
 \treturn true
 }
