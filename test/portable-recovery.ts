@@ -462,10 +462,10 @@ for (const p of await prepareAll(selectedCases().filter((c) => RECOVERY_GRAMMARS
   if (!RECOVERY_GRAMMARS.has(p.c.grammar)) continue;
   const { c, grammar, runners, oracleOut, tokenize } = p;
   // The expected-fail inputs are run whatever the seeded mutants are (a new grammar literal reshuffles them).
-  // The total-lex inputs are ECMAScript's (in cappedcalc, which has no templates, the template ones
-  // show a TS / Go+Rust divergence of its repairs that master already has: owed, land__lexer-total-2.md).
+  // The total-lex inputs are ECMAScript's; every grammar recovers on them too (in cappedcalc, which has
+  // no templates, they are odd token sequences: they found a TS / Go+Rust divergence of its repairs).
   const ecma = c.grammar === 'javascript' || c.grammar === 'typescript';
-  recoveryClass(c, grammar, runners, oracleOut, [...parityCorpus(p).map((i) => i.src), ...c.accept, ...c.reject, ...(c.grammar === 'typescript' ? CURATED_TS : []), ...(RECOVERY_VERDICT_EXPECTED_FAIL[c.grammar] ?? []), ...(ecma ? LEX_TOTAL.map((l) => l.src) : [])], tokenize);
+  recoveryClass(c, grammar, runners, oracleOut, [...parityCorpus(p).map((i) => i.src), ...c.accept, ...c.reject, ...(c.grammar === 'typescript' ? CURATED_TS : []), ...(RECOVERY_VERDICT_EXPECTED_FAIL[c.grammar] ?? []), ...LEX_TOTAL.map((l) => l.src)], tokenize);
   if (ecma) lexTotalClass(c, runners, tokenize);
 }
 
