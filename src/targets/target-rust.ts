@@ -5468,7 +5468,8 @@ const rustLowering: Lowering = {
   num: { int: 'isize', lid: 'u16', depth: 'i64', pos: 'u32', idx: 'usize' },
   type: (t, role, owned) => {
     if (isValTy(t)) return 'W';
-    if (isValList(t)) return role === 'param' ? '&[W]' : 'Vec<W>';
+    // a value list under construction: its start on the builder's list stack (rust-shape.ts vNewList)
+    if (isValList(t)) return 'usize';
     if (isList(t)) {
       const el = isRecList(t) ? recName(t) : RS_ELEM[t];
       return role === 'param' ? `&[${el}]` : `Vec<${el}>`;
