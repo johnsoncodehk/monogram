@@ -1222,8 +1222,9 @@ ${tplEof}    *out = st.toks;${rx ? '\n    stk.paren_head = st.paren_head;' : ''}
 }`;
   }
   if (newlineOnly) {
+    // (each push on its own: a total lex's identifier branch puts a second push on the line)
     const rustNlScan = (s: string) => s
-      .replace(/toks\.push\(mk_tok\(pos, ([^,]+), pending_nl, ([^,]+), (.+)\)\); ?/g, 'st.push_tok(pos, $1, $2, $3); ')
+      .replace(/toks\.push\(mk_tok\(pos, ([^,]+), pending_nl, ([^,]+), (.+?)\)\); ?/g, 'st.push_tok(pos, $1, $2, $3); ')
       .replace(/pending_nl/g, 'st.pending_nl');
     const nlUniIdentOrPanic = identName
       ? rustNlScan(uniIdentOrPanic)
