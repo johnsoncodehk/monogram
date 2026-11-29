@@ -3,7 +3,7 @@ import type { Grammar } from '../src/grammar/types.ts';
 import { mutationEdits, type Mutant } from './mutation-corpus.ts';
 import { CURATED_TS } from './emit-corpus.ts';
 import { ECMASCRIPT, canon, finish, gate, parityCorpus, prepareAll, selectedCases, primaryLexMsg, type Case, type DiagRow, type Outcome, type Runner, type Total } from './portable-harness.ts';
-import { checkContract, damage, sameTreeWithPunct, summarize, withOperandSamples, type ContractRow } from './recovery-contract.ts';
+import { checkContract, damage, summarize, withOperandSamples, type ContractRow } from './recovery-contract.ts';
 import { RM_MAX_BARS } from '../src/ir/recovery-family.ts';
 import type { Tok } from './parity-corpus.ts';
 import { portableIR, type PortableFacts } from '../src/ir/parser-ir.ts';
@@ -275,17 +275,13 @@ function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracleOut: 
           (s) => oracleOut(s).ok, bad, (k) => lexed && k === 'missing-only' && !greedy.includes(srcs[i]!));
         if (greedy.includes(srcs[i]!)) { if (row && row.p10 === 'missing-only' && !row.p10ok) p10Failing.add(srcs[i]!), p10Lists.forEach(([, l], j) => { if (l.includes(srcs[i]!)) p10Hits[j]!++; }); }
         const m = editOf.get(srcs[i]!), o = m && got[index.get(m.orig) ?? -1];
-        if (row && m && o?.ok && o.cst !== undefined) {
-          const full = r.totalLeaves!(srcs[i]!), ofull = r.totalLeaves!(m.orig);
-          if (full === undefined || ofull === undefined || !sameTreeWithPunct(JSON.parse(g.cst), JSON.parse(full)) || !sameTreeWithPunct(JSON.parse(o.cst), JSON.parse(ofull))) bad.push(`damage: the every-token tree is not the CST with its punctuation — ${at(i)}`);
-          else Object.assign(row, damage(JSON.parse(full), JSON.parse(ofull), toks, m.at, m.del, srcs[i]!.length - m.orig.length));
-        }
+        if (row && m && o?.ok && o.cst !== undefined) Object.assign(row, damage(JSON.parse(g.cst), JSON.parse(o.cst), toks, m.at, m.del, srcs[i]!.length - m.orig.length));
         if (mutantSet.has(srcs[i]!)) rows.push(row);
       }
     });
-    if (r.totalLeaves) for (const [orig, src, at0, del, want] of DAMAGE_CASES[c.grammar] ?? []) {
-      const full = r.totalLeaves(src), ofull = r.totalLeaves(orig), toks = r.lexToks!(src);
-      const got = full !== undefined && ofull !== undefined && toks !== null ? damage(JSON.parse(full), JSON.parse(ofull), toks, at0, del, src.length - orig.length).stable : undefined;
+    if (r.lexToks) for (const [orig, src, at0, del, want] of DAMAGE_CASES[c.grammar] ?? []) {
+      const [t, ot] = r.total([src, orig]), toks = r.lexToks(src);
+      const got = t!.cst !== undefined && ot!.cst !== undefined && toks !== null ? damage(JSON.parse(t!.cst), JSON.parse(ot!.cst), toks, at0, del, src.length - orig.length).stable : undefined;
       if (got !== want) bad.push(`damage: ${JSON.stringify(src)} (from ${JSON.stringify(orig)}) is ${got === undefined ? 'unmeasured' : got ? 'stable' : 'unstable'}, its repair ${want ? 'keeps' : 'changes'} the tree outside the damaged region`);
     }
     if (r.lexToks) {
@@ -436,16 +432,15 @@ function lexTotalClass(c: Case, runners: Runner[], tokenize: (s: string) => Tok[
       for (const [a, b] of skip) if (!g.errors.some((e) => e[0] <= a && e[1] >= b && e[2].startsWith('unexpected'))) bad.push(`no diagnostic skips [${a}, ${b}) — ${at}`);
       const leaves = leavesOf(JSON.parse(g.cst) as J);
       // Between the unterminated tokens (and the skipped characters) lies text a fresh lex reads: each
-      // leaf there is one of its tokens and each of its tokens that is no punctuation is a leaf (the
-      // CST keeps a punctuation leaf only inside an `$error`). With the unterminated spans exact, the
+      // leaf there is one of its tokens and each of its tokens is a leaf. With the unterminated spans exact, the
       // input is covered: by those spans, and by stretches of tokens, whitespace and comments.
       const stops = [...unterm, ...skip, ...esc].sort((x, y) => x[0] - y[0]);
       [[0, 0] as [number, number], ...stops].forEach(([, b], k) => {
         const next = k < stops.length ? stops[k]![0] : src.length;
-        const fresh = tokenize(src.slice(b, next)).map((t) => ({ span: JSON.stringify([b + t.offset, b + t.offset + t.text.length]), punct: t.type === '' || t.type === '$punct' }));
+        const fresh = tokenize(src.slice(b, next)).map((t) => JSON.stringify([b + t.offset, b + t.offset + t.text.length]));
         const mine = new Set(leaves.filter(([o]) => o >= b && o < next).map((l) => JSON.stringify(l)));
-        const all = new Set(fresh.map((f) => f.span));
-        const stray = [...mine].filter((l) => !all.has(l)), lost = fresh.filter((f) => !f.punct && !mine.has(f.span)).map((f) => f.span);
+        const all = new Set(fresh);
+        const stray = [...mine].filter((l) => !all.has(l)), lost = fresh.filter((f) => !mine.has(f));
         if (stray.length || lost.length) bad.push(`in [${b}, ${next}): leaves no fresh lex has ${stray.join(' ')}; its tokens no leaf is ${lost.join(' ')} — ${at}`);
       });
     });

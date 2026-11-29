@@ -166,6 +166,36 @@ Reuse mode is the like-for-like mode for memory: one `CstBuilder` kept across pa
 (`parse_with`) against one oxc `Allocator` `reset()` before each parse; fresh mode is a new
 builder / allocator per parse.
 
+### The default tree keeps every token (2026-11-29, `land/lossless-cst`)
+
+Since this landing the default CST of the Rust, Go and TS targets holds every token as a leaf,
+punctuation included, as the interpreter's always did. From #56 until this landing it dropped the
+punctuation leaves, so every row below this section was measured on a tree without them: a CST
+that was not lossless. Keeping them costs the Rust parse 2% to 5% more instructions on the real
+inputs (`dense-semi.ts`, which is almost all `;`, 24%), the Go direct engine about 4%; the TS target
+executes about 1% fewer blocks but makes 14% to 20% more allocations (one object per leaf; Go fresh
+parses allocate 4% to 8% more bytes, `docs/ALLOCATIONS.md`). Instructions per parse,
+`measure-profile` full scope, run 46290960497 (A = master 118bee29, M = the landing), monogram ÷ oxc:
+
+| input | reuse, A | reuse, M | fresh, A | fresh, M |
+|:--|--:|--:|--:|--:|
+| `checker.ts` | 0.896 | 0.915 | 0.900 | 0.919 |
+| `typescript.js` | 0.893 | 0.914 | 0.894 | 0.914 |
+| `parser.ts` | 0.891 | 0.914 | 0.907 | 0.938 |
+| `typescript.d.ts` | 0.997 | 1.034 | 1.014 | 1.053 |
+| 2 MB synthetic file | 0.921 | 0.957 | 0.923 | 0.960 |
+| non-ASCII-heavy file | 0.879 | 0.895 | 0.913 | 0.923 |
+| `gen-textmate.ts` | 0.924 | 0.947 | 0.942 | 0.967 |
+| `typescript.ts` | 0.725 | 0.746 | 0.788 | 0.826 |
+| dense `;` | 0.957 | 1.191 | 0.959 | 1.194 |
+| dense `a+a+…` | 0.809 | 0.787 | 0.811 | 0.788 |
+| `jsx-corpus.tsx` | 1.346 | 1.409 | 1.391 | 1.446 |
+| `jsx-corpus.jsx` | 1.224 | 1.287 | 1.348 | 1.433 |
+
+On `checker.ts` monogram now runs 106.8M instructions per parse in reuse mode (was 104.6M), oxc
+116.7M. `typescript.d.ts` crosses above oxc: 3.4% more in reuse mode (was 0.3% less). Time was not
+re-measured.
+
 ### monogram `bf18adc` (2026-11-23)
 
 Time: `measure-bench` run 45244727475 (both modes on AMD EPYC 9V74). Instructions:
@@ -385,6 +415,12 @@ that excess is T2 - C, the slot overhead beyond the CST builder it replaces. The
 (L3a: check only the fields that can be missing; L3c: typed fields decoded where read; L3d:
 constructs at accept sites) all remove T2. No step can remove T1. The typed build's floor is
 P + T1 = 18.5M fresh, below the lower bound.
+
+Since `land/lossless-cst` the CST build keeps the punctuation leaves (measure-profile run 46290960497):
+16,610,344 instructions fresh and 16,122,636 reuse on checker.cov.ts (was 16,466,918 and 15,865,035),
+the typed build unchanged at 23,575,738 and 22,219,465, so the typed build is +41.9% / +37.8% against
+it (was +43.2% / +40.1%). A converter then reads every punctuation token from the CST and needs no
+re-read of the text; the parts above were not split again.
 
 ## Recorded result: element dialects (TSX and JSX)
 

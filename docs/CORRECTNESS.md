@@ -76,7 +76,8 @@ lowering member each printer implements (`src/target-{ts,go,rust}.ts`: the TS `p
 native and builder forms, the Rust `prattRule`; the recovery interpreter `src/ir/recovery-family.ts`
 reads the same facts from its table, and `test/ir-engine.ts` mirrors them), and the list rows in
 `test/portable-cases.ts` that exercise it. **V** means the exercising rows are in those lists,
-which compare every target with the interpreter, verdict and CST (gate
+which compare every target with the interpreter, verdict and CST byte for byte (until
+`land/lossless-cst` only the tree of rule nodes; gate
 `emit-parity/portable-targets/lists`), and each row's verdict was checked against tsc (and acorn for
 JavaScript). **R** means the row was argued from the code: the mechanism has no portable
 counterpart, so there is nothing to compare. **W** means the argument has a witness that fails if

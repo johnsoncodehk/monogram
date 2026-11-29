@@ -4,10 +4,9 @@
 // grammar of test/portable-cases.ts is rendered to TypeScript, Go, and Rust; the Go/Rust sources
 // are COMPILED and RUN, and each parser's outcome is compared against the createParser oracle.
 //
-// The gates check ACCEPT/REJECT PARITY, not byte-identical CST: the portable targets are free to
-// use a different internal node shape (arena, compressed CST) as long as they agree with the
-// oracle on what parses and what fails; a rule-skeleton snapshot of each accepted input guards
-// against semantic drift.
+// The gates check ACCEPT/REJECT PARITY and, on each accepted input, the CST byte for byte: every
+// target's default CST is the oracle's (every token a leaf, punctuation included), read in the
+// oracle's form (cstInOracleForm: canonical JSON, offsets in UTF-16 units).
 //
 // The checks are split into classes, one gate (one process) each, run in parallel by
 // test/check.ts; this module is what they share:
@@ -16,8 +15,8 @@
 //                                of the recovery emission, the empty-entry refusal;
 //   - test/portable-edits.ts     edited ≡ fresh: exhaustive one-character edits and the edit
 //                                sessions (token alignment, reuse, fast ≡ validated);
-//   - test/portable-corpus.ts    the PARITY CORPUS (test/parity-corpus.ts): verdict, rule
-//                                skeleton, token stream, literal ids, the Doc path;
+//   - test/portable-corpus.ts    the PARITY CORPUS (test/parity-corpus.ts): verdict, CST,
+//                                token stream, literal ids, the Doc path;
 //   - test/portable-recovery.ts  total parsing (parseTotal) on the corpus and a mutation corpus.
 // A class may run a subset of the grammars (`--grammars=a,b`, or PORTABLE_GRAMMARS=a,b), which is
 // how check.ts shards the long ones.
@@ -77,20 +76,30 @@ export const sortKeys = (o: unknown): unknown =>
   : o;
 export const canon = (o: unknown) => JSON.stringify(sortKeys(o));
 
-// Rule-node skeleton: the tree of rule labels with all leaves (trivia/punct/semantic tokens)
-// stripped. Two CSTs that differ only in their leaves — e.g. after Phase 5's trivia compression
-// — share a skeleton; a semantic restructure (a node relabeled, merged, or dropped) does not.
-// A node is a RULE node iff it carries a non-empty `rule` label (Rust leaves use rule:""; TS
-// leaves omit the key entirely), so this is target-agnostic over the canon'd JSON.
-export const skelObj = (o: unknown): unknown => {
-  if (Array.isArray(o)) return o.map(skelObj).filter((x) => x !== null);
-  if (o && typeof o === 'object') {
-    const r = (o as { rule?: string }).rule;
-    if (r && r !== '') return { r, k: skelObj((o as { children?: unknown }).children ?? []) };
+// Each UTF-8 byte offset of src (and its end) -> its UTF-16 unit offset.
+export function utf16Offsets(src: string): number[] {
+  const u16: number[] = [];
+  for (let i = 0; i < src.length; i++) {
+    const c = src.codePointAt(i)!;
+    const n = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+    for (let k = 0; k < n; k++) u16.push(i);
+    if (c >= 0x10000) i++;
   }
-  return null;
-};
-export const skeleton = (cstStr: string) => skelObj(JSON.parse(cstStr));
+  u16.push(src.length);
+  return u16;
+}
+/** A runner's CST JSON in the oracle's form: canonical, offsets in UTF-16 units (`utf8`: the
+ *  runner's are UTF-8 bytes, Go / Rust), so it compares with the oracle's byte for byte. */
+export function cstInOracleForm(cst: string, src: string, utf8: boolean): string {
+  if (!utf8) return canon(JSON.parse(cst));
+  const u16 = utf16Offsets(src);
+  const walk = (x: unknown): unknown => {
+    if (Array.isArray(x)) return x.map(walk);
+    if (x && typeof x === 'object') return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, (k === 'offset' || k === 'end') && typeof v === 'number' ? u16[v] : walk(v)]));
+    return x;
+  };
+  return canon(walk(JSON.parse(cst)));
+}
 
 export const TMP = scratchDir('portable-targets');
 export const have = (cmd: string, args: string[]) => { try { execFileSync(cmd, args, { stdio: 'pipe' }); return true; } catch { return false; } };
@@ -212,7 +221,7 @@ export const __tok_spans = (src: string): string | null => {
   } catch { return null; }
   if (_root === null) return null;
   let out = '';
-  for (const k of _root.kids) if (k.name !== '$punct') out += k.name + '\\t' + k.s + '\\t' + k.e + '\\n';
+  for (const k of _root.kids) out += k.name + '\\t' + k.s + '\\t' + k.e + '\\n';
   return out + 'total\\t0\\t' + pos + '\\n';
 };
 `;
@@ -323,14 +332,6 @@ export type Runner = {
   lexToks?: (src: string) => { off: number; end: number; kind: string; text: string; lid: number }[] | null;
   /** (TS target) the tokens total parsing reads (tokenizeTotal: a total lex), or null where none is emitted or it stops. */
   lexTotal?: (src: string) => { off: number; end: number; kind: string; text: string; lid: number }[] | null;
-  /** (TS target) parseTotal's tree built by FULL_BUILDER (every token a leaf), canonical JSON; undefined: no tree. */
-  totalLeaves?: (src: string) => string | undefined;
-};
-/** A builder that keeps every token as a leaf, punctuation included (cstBuilder drops `$punct`):
- *  each node then spans the tokens the parse attributed to it (recovery-contract.ts damage). */
-export const FULL_BUILDER = {
-  leaf: (tokenType: string, _kid: number, _lid: number, offset: number, end: number) => ({ tokenType, offset, end }),
-  node: (rule: string, children: unknown[], offset: number, end: number) => ({ rule, children, offset, end }),
 };
 // One parseTotal outcome: accepted (a tree and no diagnostic), whether it gave a tree, each
 // diagnostic as [off, end, message, relOff, relEnd, relMessage] (relOff -1: no related location),
@@ -414,15 +415,7 @@ export function triviaBatch(cmd: string, srcs: string[]): (TriviaRow[] | null)[]
     if (src.includes('\0')) return null;
     const line = lines[li++]!;
     if (line === '!') return null;
-    // a UTF-8 byte offset -> its UTF-16 unit offset
-    const u16: number[] = [];
-    for (let i = 0; i < src.length; i++) {
-      const c = src.codePointAt(i)!;
-      const n = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
-      for (let k = 0; k < n; k++) u16.push(i);
-      if (c >= 0x10000) i++;
-    }
-    u16.push(src.length);
+    const u16 = utf16Offsets(src);
     const v = JSON.parse(line) as number[];
     const rows: TriviaRow[] = [];
     for (let i = 0; i < v.length; i += 3) rows.push([v[i + 2]!, u16[v[i]!]!, u16[v[i + 1]!]!]);
@@ -439,7 +432,7 @@ export const applyEdits = (init: string, batches: EditBatch[]): string => {
 
 // ── Unicode on the real javascript grammar ──
 // Every target accepts the oracle's non-ASCII inputs (no panic / no silent reject) with the same
-// rule skeleton, rejects what it rejects with the same primary lexer message, and an edit next
+// CST, byte for byte, rejects what it rejects with the same primary lexer message, and an edit next
 // to a multi-byte character (go/rust Doc.edit offsets are UTF-8 bytes) ≡ a fresh parse.
 export const UNICODE_ACCEPT: string[] = [
   // template head / middle / tail each carry non-ASCII
@@ -604,7 +597,6 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
     interp: (srcs, depth) => srcs.map((src) => tsInterp(tsLib, src, depth)),
     lexToks: (src) => { try { return tsLib.tokenize(src).map((t) => ({ off: t.off, end: t.end, kind: t.kind, text: t.text, lid: t.lid })); } catch { return null; } },
     lexTotal: (src) => { try { return (tsLib.tokenizeTotal ?? tsLib.tokenize)(src).map((t) => ({ off: t.off, end: t.end, kind: t.kind, text: t.text, lid: t.lid })); } catch { return null; } },
-    totalLeaves: (src) => { const t = tsLib.parseTotal(src, FULL_BUILDER); return t.root === null ? undefined : canon(t.root); },
     }];
     const native: Pending['native'] = [];
     if (HAS_GO && nativeFor(c, 'go') && (!TARGETS_ONLY || TARGETS_ONLY.includes('go'))) {

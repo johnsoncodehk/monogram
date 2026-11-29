@@ -135,7 +135,7 @@ const SESSIONS = [curated, random];
   // The curated session's first 20 edits: 18 at statement boundaries, then `>>` → `> >` → `>>`.
   const edits = curated.edits.slice(0, 20);
   const mirror: B = {
-    leaf: (tt, _k, _l, off, end) => (tt === '$punct' ? null : { tt, off, end }),
+    leaf: (tt, _k, _l, off, end) => ({ tt, off, end }),
     node: (r, c, off, end) => ({ r, c, off, end }),
     shift: (h, bd) => { const go = (x: any) => { x.off += bd; x.end += bd; if (x.c) x.c.forEach(go); }; go(h); return h; },
   };
@@ -235,7 +235,6 @@ type spanB struct {
 }
 
 func (b *spanB) Leaf(scratch *[]int32, ttId uint16, tokIdx, off, end uint32) bool {
-	if ttId == uint16(TT_SKIP_PUNCT) { return false }
 	b.L = append(b.L, lf{ttId, off, end})
 	*scratch = append(*scratch, ^int32(len(b.L)-1))
 	return true

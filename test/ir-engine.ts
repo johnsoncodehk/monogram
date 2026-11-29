@@ -34,7 +34,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
   const lidOf = (t: string) => { const i = ids.lids.indexOf(t); return i >= 0 ? i : 0; };
   const kidOf = (k: string) => { const i = ids.kids.indexOf(k); return i >= 0 ? i : 0; };
   const ttIdOf = (tt: string) => ar.ttNames.indexOf(tt);
-  const PUNCT = -1, TT_KEYWORD = ttIdOf('$keyword'), TT_OPERATOR = ttIdOf('$operator');
+  const PUNCT = ttIdOf('$punct'), TT_KEYWORD = ttIdOf('$keyword'), TT_OPERATOR = ttIdOf('$operator');
   const GT_LEADS = new Set(ir.gtComps.map((c) => lidOf(c[0]!)));   // the composites' leads ('>', '<': compositeLeads)
   const gtCompSet = new Set<string>(ir.gtComps);
   const gtStep = (a: number, b: number): number => { const c = ids.lids[a]! + ids.lids[b]!; return gtCompSet.has(c) ? lidOf(c) : 0; };
@@ -75,7 +75,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
   const reset = (m: Mark) => { pos = m.pos; scratch.length = m.sb; restore(m.ck); };
   // A binary operator composed of several `>` tokens: its leaf spans them (by its first token).
   const opEnd = new Map<number, number>();
-  const pushLeaf = (tt: number, i: number) => { if (tt !== PUNCT) scratch.push(-(i * 256 + tt) - 1); };
+  const pushLeaf = (tt: number, i: number) => { scratch.push(-(i * 256 + tt) - 1); };
   function finish(rule: number, sb: number): Sp {
     nodes.push({ rule, kids: scratch.slice(sb) });
     scratch.length = sb;
