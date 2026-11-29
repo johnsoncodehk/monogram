@@ -621,7 +621,9 @@ export const CASES: Case[] = [
       '- -a;', 'a if b else c;', 'a if b or c else d;', 'a if b else c if d else e;', 'not a if b else c;',
       '*a | b;', '*a + b;', '*(a == b);',
     ],
-    reject: ['a == not b;', '-not a;', 'a + not b;', '*a == b;', '*not a;', 'a if b if c else d else e;', 'a if b else;'],
+    // `$a;`: `$` is in the identifier classes (ECMAScript's), not in Ident's ASCII pattern; the
+    // Unicode fallback begins only beyond ASCII (uni-ident.ts), so `$` starts no token.
+    reject: ['a == not b;', '-not a;', 'a + not b;', '*a == b;', '*not a;', 'a if b if c else d else e;', 'a if b else;', '$a;'],
   },
   {
     // Declared target contexts (see the fixture): `=` takes a pattern; an initializer, a property
