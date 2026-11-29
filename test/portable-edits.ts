@@ -248,22 +248,11 @@ function totalCheck(r: Runner, sessions: { init: string; batches: EditBatch[] }[
   return got;
 }
 // The same sessions in two targets: equal states (every text here is ASCII: equal offsets).
-// Expected-fail: texts whose total lex differs between the targets (each target's document ≡ its own
-// fresh total lex there), by the grammar, the document and the inserted text.
-const TOTAL_CROSS_EXPECTED_FAIL: { grammar: string; doc: string; ins: string; reason: string }[] = [
-  ...['type F = <T>(x: T) => T;\nlet g = <T,>(y: T) => <q>{y}</q>;', 'let h = <T>(x: T) => x; z = 1;'].map((doc) => ({ grammar: 'typescriptreact', doc, ins: '\\',
-    reason: 'a character no token begins with inside a type-parameter signature `<T>(x\\: T)`: the TS element lexer lexes `<T>` as an element (text to the next `<`), Go and Rust as a signature: a total-lex divergence of the element lexers (owed, land__doc-total-3a.md)' })),
-];
-function crossCheck(a: TotalState[][], b: TotalState[][], who: string, name: (i: number) => string, grammar: string, bad: string[]): number {
-  let known = 0, seen = 0;
+function crossCheck(a: TotalState[][], b: TotalState[][], who: string, name: (i: number) => string, bad: string[]): void {
   a.forEach((s, i) => {
-    const n = name(i), kf = TOTAL_CROSS_EXPECTED_FAIL.find((k) => k.grammar === grammar && n.startsWith(`${JSON.stringify(k.doc)} edit [`) && n.endsWith(`,${JSON.stringify(k.ins)}]`));
     const diff = s.findIndex((x, k) => { const y = b[i]?.[k]; return !y || !sameState(x, y) || x.r !== y.r; });
-    if (kf) { seen++; if (diff >= 0) known++; return; }
-    if (diff >= 0) bad.push(`${who}: ${n}, state ${diff} differs: ${JSON.stringify(s[diff]).slice(0, 200)} vs ${JSON.stringify(b[i]?.[diff] ?? null).slice(0, 200)}`);
+    if (diff >= 0) bad.push(`${who}: ${name(i)}, state ${diff} differs: ${JSON.stringify(s[diff]).slice(0, 200)} vs ${JSON.stringify(b[i]?.[diff] ?? null).slice(0, 200)}`);
   });
-  if (seen > 0 && known === 0) bad.push(`${who}: the expected-fail texts agree now: remove the entry`);
-  return known;
 }
 // a token of no kind and no literal: a character no token begins with
 const unknownChar = (st: TotalState): boolean => st.t.some((v, j) => j % 5 === 2 && v === 0 && st.t[j + 1] === 0);
@@ -570,8 +559,8 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
     const [first, ...rest] = totalStates.filter((t) => t.kind === kind);
     for (const o of rest) {
       const cb: string[] = [];
-      const known = crossCheck(first!.states, o.states, `${c.grammar} ${first!.label} vs ${o.label}`, first!.name, c.grammar, cb);
-      console.log(`  ${c.grammar}: total document, ${kind}: ${first!.label} ≡ ${o.label} on ${first!.states.length - cb.length - known}/${first!.states.length} sessions (states and windows; ${known} expected-fail)${cb.length ? `: ${cb.length} MISMATCH` : ''}`);
+      crossCheck(first!.states, o.states, `${c.grammar} ${first!.label} vs ${o.label}`, first!.name, cb);
+      console.log(`  ${c.grammar}: total document, ${kind}: ${first!.label} ≡ ${o.label} on ${first!.states.length - cb.length}/${first!.states.length} sessions (states and windows)${cb.length ? `: ${cb.length} MISMATCH` : ''}`);
       for (const smp of cb.slice(0, 4)) console.log(`      ${smp}`);
       gate.failures += cb.length;
     }

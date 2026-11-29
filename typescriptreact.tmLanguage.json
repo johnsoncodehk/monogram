@@ -286,9 +286,6 @@
       "include": "#operator-overrides"
     },
     {
-      "include": "#operators"
-    },
-    {
       "include": "#punctuation-accessor"
     },
     {
@@ -3410,13 +3407,13 @@
       "name": "storage.type.function.arrow.tsx"
     },
     "operator-overrides": {
-      "match": "(>>>=)|(\\*\\*=)|(<<=)|(>>=)|(\\?\\?=)|(\\|\\|=)|(&&=)|(===)|(!==)|(>>>)|(\\+=)|(-=)|(\\*=)|(/=)|(%=)|(&=)|(\\|=)|(\\^=)|(\\?\\?)|(\\|\\|)|(&&)|(==)|(!=)|(<=)|(>=)|(<<)|(>>)|(\\*\\*)|(\\+\\+)|(--)|(\\|)|(&)|(-)|(!)|(\\*)|(\\+)|(=)|(\\^)|(/)|(%)|(~)",
+      "match": "(>>>=)|(\\.\\.\\.)|(\\*\\*=)|(<<=)|(>>=)|(\\?\\?=)|(\\|\\|=)|(&&=)|(===)|(!==)|(>>>)|(\\+=)|(-=)|(\\*=)|(/=)|(%=)|(&=)|(\\|=)|(\\^=)|(\\?\\?)|(\\|\\|)|(&&)|(==)|(!=)|(<=)|(>=)|(<<)|(>>)|(\\*\\*)|(\\+\\+)|(--)|(\\|)|(&)|(-)|(!)|(\\*)|(\\+)|(=)|(\\^)|(/)|(%)|(~)",
       "captures": {
         "1": {
           "name": "keyword.operator.assignment.tsx"
         },
         "2": {
-          "name": "keyword.operator.assignment.tsx"
+          "name": "keyword.operator.spread.tsx"
         },
         "3": {
           "name": "keyword.operator.assignment.tsx"
@@ -3434,16 +3431,16 @@
           "name": "keyword.operator.assignment.tsx"
         },
         "8": {
-          "name": "keyword.operator.comparison.tsx"
+          "name": "keyword.operator.assignment.tsx"
         },
         "9": {
           "name": "keyword.operator.comparison.tsx"
         },
         "10": {
-          "name": "keyword.operator.bitwise.shift.tsx"
+          "name": "keyword.operator.comparison.tsx"
         },
         "11": {
-          "name": "keyword.operator.assignment.tsx"
+          "name": "keyword.operator.bitwise.shift.tsx"
         },
         "12": {
           "name": "keyword.operator.assignment.tsx"
@@ -3467,7 +3464,7 @@
           "name": "keyword.operator.assignment.tsx"
         },
         "19": {
-          "name": "keyword.operator.logical.tsx"
+          "name": "keyword.operator.assignment.tsx"
         },
         "20": {
           "name": "keyword.operator.logical.tsx"
@@ -3476,70 +3473,69 @@
           "name": "keyword.operator.logical.tsx"
         },
         "22": {
-          "name": "keyword.operator.comparison.tsx"
+          "name": "keyword.operator.logical.tsx"
         },
         "23": {
           "name": "keyword.operator.comparison.tsx"
         },
         "24": {
-          "name": "keyword.operator.relational.tsx"
+          "name": "keyword.operator.comparison.tsx"
         },
         "25": {
           "name": "keyword.operator.relational.tsx"
         },
         "26": {
-          "name": "keyword.operator.bitwise.shift.tsx"
+          "name": "keyword.operator.relational.tsx"
         },
         "27": {
           "name": "keyword.operator.bitwise.shift.tsx"
         },
         "28": {
-          "name": "keyword.operator.arithmetic.tsx"
+          "name": "keyword.operator.bitwise.shift.tsx"
         },
         "29": {
-          "name": "keyword.operator.increment-decrement.tsx"
+          "name": "keyword.operator.arithmetic.tsx"
         },
         "30": {
           "name": "keyword.operator.increment-decrement.tsx"
         },
         "31": {
-          "name": "keyword.operator.bitwise.tsx"
+          "name": "keyword.operator.increment-decrement.tsx"
         },
         "32": {
           "name": "keyword.operator.bitwise.tsx"
         },
         "33": {
-          "name": "keyword.operator.arithmetic.tsx"
+          "name": "keyword.operator.bitwise.tsx"
         },
         "34": {
-          "name": "keyword.operator.logical.prefix.tsx"
+          "name": "keyword.operator.arithmetic.tsx"
         },
         "35": {
-          "name": "keyword.operator.arithmetic.tsx"
+          "name": "keyword.operator.logical.prefix.tsx"
         },
         "36": {
           "name": "keyword.operator.arithmetic.tsx"
         },
         "37": {
-          "name": "keyword.operator.assignment.tsx"
+          "name": "keyword.operator.arithmetic.tsx"
         },
         "38": {
-          "name": "keyword.operator.bitwise.tsx"
+          "name": "keyword.operator.assignment.tsx"
         },
         "39": {
-          "name": "keyword.operator.arithmetic.tsx"
+          "name": "keyword.operator.bitwise.tsx"
         },
         "40": {
           "name": "keyword.operator.arithmetic.tsx"
         },
         "41": {
+          "name": "keyword.operator.arithmetic.tsx"
+        },
+        "42": {
           "name": "keyword.operator.logical.prefix.tsx"
         }
       }
-    },
-    "operators": {
-      "match": "\\.\\.\\.",
-      "name": "keyword.operator.tsx"
     },
     "scope-punctuation-bracket-square": {
       "match": "\\[|\\]",
@@ -3807,9 +3803,6 @@
         },
         {
           "include": "#operator-overrides"
-        },
-        {
-          "include": "#operators"
         },
         {
           "include": "#punctuation-accessor"

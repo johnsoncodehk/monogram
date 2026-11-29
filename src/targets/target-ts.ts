@@ -295,10 +295,11 @@ ${sig ? `${tsFlagTable('_elThen', lidFlagTable(ids, sig.then))}\n` : ''}`;
   const rxNames = rx ? 'prevLid, prevKid, hasPrev, bpLid, hasPrev2, parenHead, lastClose, lastBang, ' : '';
   const rxInit = rx ? '0, 0, 0, false, false, [], false, false, ' : '';
   const specState = sig ? `  // A type-parameter signature being decided: the token index of its tagOpen (-1: none), the
-  // state before it, how it was decided (a lexer error decides it: the head was an element), and
-  // the decision kept for the tagOpen it rewinds to.
+  // state before it, how it was decided (a lexer error recorded while it is lexed decides it: the
+  // head was an element; svErr holds the error recorded before it, which a total lex goes on
+  // past, restored at the rewind), and the decision kept for the tagOpen it rewinds to.
   let specTok = -1, specSeen = 0, specBase = 0, specClosedAt = -1, specDone = false, specThen = false, specOff = 0, specEnd = 0;
-  let specAt = -1, specKeep = false;
+  let specAt = -1, specKeep = false, svErr: LexErr | null = null;
   let svPos = 0, svNl = false, svPrevLid = 0, svPrevKid = 0, svBpLid = 0, svHasPrev = false, svHasPrev2 = false, svLastClose = false, svLastBang = false, svElEndAt = -1, svAngle = 0;
   const svParen: boolean[] = [], svStack: number[] = [];
   // Each token the speculation lexes, read at the next loop head (a round lexes one token at most):
@@ -326,7 +327,7 @@ ${sig ? `${tsFlagTable('_elThen', lidFlagTable(ids, sig.then))}\n` : ''}`;
     lastClose = svLastClose; lastBang = svLastBang; elEndAt = svElEndAt; tagAngle = svAngle;
     parenHead.length = 0; for (const b of svParen) parenHead.push(b);
     templateStack.length = 0; for (const f of svStack) templateStack.push(f);
-    specTok = -1; specClosedAt = -1; specDone = false; err = null;
+    specTok = -1; specClosedAt = -1; specDone = false; err = svErr;
     refresh();
     return svPos;
   }
@@ -366,6 +367,7 @@ ${sig ? `      if (op === 2) {
         svLastClose = lastClose; svLastBang = lastBang; svElEndAt = elEndAt; svAngle = tagAngle;
         svParen.length = 0; for (const b of parenHead) svParen.push(b);
         svStack.length = 0; for (const f of templateStack) svStack.push(f);
+        svErr = err; err = null;
         specTok = toks.length; specSeen = specTok; specBase = parenHead.length; specClosedAt = -1; specDone = false; hot = true; bound = 0;
       }
 ` : ''}    }

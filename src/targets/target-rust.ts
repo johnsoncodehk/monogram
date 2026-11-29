@@ -612,7 +612,7 @@ ${inl}    fn refresh(&mut self) {
 ${rx ? `        self.value_to = if top & 3 == 2 && top & 12 != 0${dirs ? ' && top & 12 != 12' : ''} { isize::MAX } else { self.el_end_at };\n` : ''}    }
 ${sig ? `${inl}    fn spec_begin(&mut self, sp: &mut Spec, pos: usize) {
         sp.save((pos, self.pending_nl, self.kid1, self.lid1, self.lid2, self.el_end_at, self.tag_angle, self.last_close, self.last_bang), &self.paren_head[..], &self.template_stack[..]);
-        sp.tok = self.acc.len(); sp.seen = sp.tok; sp.base = self.paren_head.len(); self.spec_on = true; self.hot = true;
+        sp.sv_err = self.err.take(); sp.tok = self.acc.len(); sp.seen = sp.tok; sp.base = self.paren_head.len(); self.spec_on = true; self.hot = true;
     }
     // Each token the speculation lexes, read at the next loop head (a round lexes one token at
     // most): whether the signature is decided.
@@ -621,8 +621,11 @@ ${inl}    fn spec_step(&mut self, sp: &mut Spec) -> bool {
         if n > sp.seen { sp.seen = n; sp.next(self.acc[n - 1], n - 1, self.paren_head.len()); }
         sp.done
     }
-    // The rewind to the signature's tagOpen: its position.
-${inl}    fn spec_rewind(&mut self, sp: &mut Spec, src: &str, n: usize, failed: bool) -> usize {
+    // The rewind to the signature's tagOpen: its position. A lexer error recorded while it was
+    // lexed decides it (the head was an element); the error recorded before it (a total lex goes
+    // on past one) is the lex's again.
+${inl}    fn spec_rewind(&mut self, sp: &mut Spec, src: &str, n: usize) -> usize {
+        let failed = self.err.is_some(); self.err = sp.sv_err.take();
         let (la, until) = sp.verdict(src, n, failed, self.la_end, self.spec_until); self.la_end = la; self.spec_until = until;
         self.acc.truncate(sp.tok);
         let (pos, nl, kid1, lid1, lid2, ended, angle, close, bang) = sp.sv;
@@ -636,7 +639,7 @@ ${inl}    fn spec_rewind(&mut self, sp: &mut Spec, src: &str, n: usize, failed: 
 ` : ''}`;
   // The signature's saved state (the scan's before its tagOpen), its decision, and the decision
   // kept for the tagOpen it rewinds to.
-  const spec = sig ? `struct Spec { tok: usize, seen: usize, base: usize, closed: bool, closed_at: usize, done: bool, then: bool, off: usize, end: usize, at: usize, has_at: bool, keep: bool, sv: (usize, bool, u16, u16, u16, isize, isize, bool, bool), sv_paren: Vec<bool>, sv_stack: Vec<i64> }
+  const spec = sig ? `struct Spec { tok: usize, seen: usize, base: usize, closed: bool, closed_at: usize, done: bool, then: bool, off: usize, end: usize, at: usize, has_at: bool, keep: bool, sv: (usize, bool, u16, u16, u16, isize, isize, bool, bool), sv_paren: Vec<bool>, sv_stack: Vec<i64>, sv_err: Option<LexErr> }
 impl Spec {
     #[cold] #[inline(never)]
     fn save(&mut self, sv: (usize, bool, u16, u16, u16, isize, isize, bool, bool), paren: &[bool], stack: &[i64]) {
@@ -729,11 +732,11 @@ ${raw ? `        if st.template_stack.last() == Some(&3) {
   const more = `pos < n && (limit == 0 || st.acc.len() - base < limit${sig ? ' || st.spec_on' : ''})`;
   const loop = `    loop {
         if !(${more}) {
-${sig ? '            if st.spec_on { st.spec_step(&mut sp); pos = st.spec_rewind(&mut sp, src, n, st.err.is_some()); st.err = None; continue; }\n' : ''}            break;
+${sig ? '            if st.spec_on { st.spec_step(&mut sp); pos = st.spec_rewind(&mut sp, src, n); continue; }\n' : ''}            break;
         }
         let mut bound = n;
         if st.hot {
-${sig ? '        if st.spec_on && st.spec_step(&mut sp) { pos = st.spec_rewind(&mut sp, src, n, false); continue; }\n' : ''}${frameStep}        bound = pos + 1;
+${sig ? '        if st.spec_on && st.spec_step(&mut sp) { pos = st.spec_rewind(&mut sp, src, n); continue; }\n' : ''}${frameStep}        bound = pos + 1;
         }
     while pos < bound && (limit == 0 || st.acc.len() - base < limit${sig ? ' || st.spec_on' : ''}) {
         let c = b[pos] as u32;
@@ -754,7 +757,7 @@ ${p.uniIdentOrPanic}
     // el_end_at: the token count after the token that ended an element (-1: none)
     let mut st = ElScan { acc, pending_nl, err: None, ${rxInit}template_stack, hot: false, el_end_at: if el_ended { base as isize } else { -1 }, ${rx ? 'value_to: -1, ' : ''}tag_angle, la_end, spec_until, ${raw ? 'tag_at, ' : ''}${specInit}};
     st.refresh();
-${sig ? '    let mut sp = Spec { tok: 0, seen: 0, base: 0, closed: false, closed_at: 0, done: false, then: false, off: 0, end: 0, at: 0, has_at: false, keep: false, sv: (0, false, 0, 0, 0, 0, 0, false, false), sv_paren: Vec::new(), sv_stack: Vec::new() };\n' : ''}${loop}
+${sig ? '    let mut sp = Spec { tok: 0, seen: 0, base: 0, closed: false, closed_at: 0, done: false, then: false, off: 0, end: 0, at: 0, has_at: false, keep: false, sv: (0, false, 0, 0, 0, 0, 0, false, false), sv_paren: Vec::new(), sv_stack: Vec::new(), sv_err: None };\n' : ''}${loop}
 ${p.tplEof}    ${rxOut}(pos, st.pending_nl, ${rxRet}st.template_stack, st.acc.len() as isize == st.el_end_at, st.tag_angle, st.la_end, st.spec_until${raw ? ', st.tag_at' : ''}, st.err)
 }
 ${RS_LEX_FN}/// Lexes src into toks, replacing what it held and keeping its capacity (a reused builder's buffer);
