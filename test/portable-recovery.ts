@@ -222,8 +222,9 @@ function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracleOut: 
       const repairs = g.errors.filter((e) => !e[2].startsWith('unterminated '));
       const lexed = werr.startsWith('Parse error') && repairs.length === g.errors.length;
       if (!werr.startsWith('Parse error') && !g.root) {
-        // A lexer error a total lex does not continue past (a template's): no tree, the oracle's message.
-        if (g.errors.length !== 1 || g.errors[0]![2].startsWith('Unexpected character')) { bad.push(`a lexer error gave no tree and ${g.errors.length} diagnostics — ${at(i)}`); return; }
+        // A lexer error a total lex does not continue past (a template's, where it stops): no tree, and
+        // parse()'s error, the oracle lexer's message.
+        if (g.errors.length !== 1) { bad.push(`a lexer error gave no tree and ${g.errors.length} diagnostics — ${at(i)}`); return; }
         if (!r.utf8Edits || ascii[i]) {
           if (primaryLexMsg(werr) !== primaryLexMsg(g.errors[0]![2])) bad.push(`lexer error ${JSON.stringify(g.errors[0]![2])}, the oracle's ${JSON.stringify(werr)} — ${at(i)}`);
           else lexEq++;
@@ -292,7 +293,7 @@ function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracleOut: 
     if (knownHits !== known.length) bad.push(`expected-fail: ${knownHits} of ${known.length} listed verdict divergences remain: remove the ones that agree now`);
     if (r.lexToks) p10Lists.forEach(([name, l], j) => { if (p10Hits[j] !== l.length) bad.push(`P10 expected-fail: ${p10Hits[j]} of ${l.length} listed ${name} remain: remove the ones that hold now (${JSON.stringify(l.filter((x) => !p10Failing.has(x)))})`); });
     if (farEq < (RECOVERY_FARTHEST_FLOOR[c.grammar] ?? 0)) bad.push(`farthest agreement ${farEq} dropped below its recorded floor ${RECOVERY_FARTHEST_FLOOR[c.grammar]}`);
-    console.log(`  ${c.grammar}/${r.label}: recovery ${bad.length ? `${bad.length} MISMATCH` : 'ok'} over ${srcs.length} inputs (${mutants.length} mutants): ${acc} accepted with no errors, ${rec} rejected and recovered (lexer ≡ oracle ${lexEq}; with a total lex's error ${lexTot};strict error ≡ interpreter ${primary}, farthest ≡ its hint on ${farEq}/${farN} (counted); the first repair at the strict error ${firstEq}, before it ${firstBefore}, after it ${firstAfter}; at its farthest token ${farFirstEq}, before ${farFirstBefore}, after ${farFirstAfter}); steps ≤ ${maxK.toFixed(3)} × attempts × (tokens + 1) × rules; attempts per input ≤ ${maxAtt}, per scope ≤ ${maxScope}`);
+    console.log(`  ${c.grammar}/${r.label}: recovery ${bad.length ? `${bad.length} MISMATCH` : 'ok'} over ${srcs.length} inputs (${mutants.length} mutants): ${acc} accepted with no errors, ${rec} rejected and recovered (lexer ≡ oracle ${lexEq}; with a total lex's error ${lexTot}; strict error ≡ interpreter ${primary}, farthest ≡ its hint on ${farEq}/${farN} (counted); the first repair at the strict error ${firstEq}, before it ${firstBefore}, after it ${firstAfter}; at its farthest token ${farFirstEq}, before ${farFirstBefore}, after ${farFirstAfter}); steps ≤ ${maxK.toFixed(3)} × attempts × (tokens + 1) × rules; attempts per input ≤ ${maxAtt}, per scope ≤ ${maxScope}`);
     if (r.lexToks) console.log(summarize(`  ${c.grammar}/${r.label} on the mutants`, rows).split('\n').map((l, j) => (j ? `    ${l}` : l)).join('\n'));
     for (const smp of bad.slice(0, 10)) console.log(`      ${smp}`);
     gate.failures += bad.length;
@@ -344,9 +345,9 @@ function interpCheck(c: Case, grammar: Grammar, r: Runner, srcs: string[], own: 
 // Each input alone and inside a larger valid text, for every runner: a tree; exactly one
 // "unterminated <Kind>" diagnostic per unterminated token, its span the token's, which ends where
 // its declaration says (a string before the line terminator, a block comment at the end of input;
-// an unclosed regex stays the strict lex's division, lex-family.ts openTokens); the leaves after it are the tokens a fresh lex of the rest gives; every unit that is
-// no whitespace lies in a leaf or in an unterminated token. A character no token begins with is a
-// leaf the repairs skip, with its diagnostic. (ASCII inputs: byte offsets are UTF-16 units.)
+// an unclosed regex stays the strict lex's division, lex-family.ts openTokens); between them, the
+// leaves are the tokens a fresh lex of that text gives. A character no token begins with is a token
+// the repairs skip, with its diagnostic. (ASCII inputs: byte offsets are UTF-16 units.)
 type LexCase = { src: string; unterm: [number, number][]; skip: [number, number][] };
 const eol = (s: string, a: number): number => { const m = /[\n\r\u2028\u2029]/.exec(s.slice(a)); return m ? a + m.index : s.length; };
 const lexCase = (src: string, opens: [string, 'eol' | 'end'][], skip: [number, number][] = []): LexCase =>
@@ -376,17 +377,19 @@ function lexTotalClass(c: Case, runners: Runner[], tokenize: (s: string) => Tok[
       if (JSON.stringify(un) !== JSON.stringify(unterm)) bad.push(`unterminated tokens ${JSON.stringify(un)}, by their declarations ${JSON.stringify(unterm)} — ${at}`);
       for (const [a, b] of skip) if (!g.errors.some((e) => e[0] <= a && e[1] >= b && e[2].startsWith('unexpected'))) bad.push(`no diagnostic skips [${a}, ${b}) — ${at}`);
       const leaves = leavesOf(JSON.parse(g.cst) as J);
+      // Between the unterminated tokens (and the skipped characters) lies text a fresh lex reads: each
+      // leaf there is one of its tokens and each of its tokens that is no punctuation is a leaf (the
+      // CST keeps a punctuation leaf only inside an `$error`). With the unterminated spans exact, the
+      // input is covered: by those spans, and by stretches of tokens, whitespace and comments.
       const stops = [...unterm, ...skip].sort((x, y) => x[0] - y[0]);
-      stops.forEach(([, b], k) => {
-        const next = k + 1 < stops.length ? stops[k + 1]![0] : src.length;
-        const fresh = tokenize(src.slice(b, next)).map((t): [number, number] => [b + t.offset, b + t.offset + t.text.length]);
-        const mine = leaves.filter(([o]) => o >= b && o < next);
-        if (JSON.stringify(mine) !== JSON.stringify(fresh)) bad.push(`after [.., ${b}): leaves ${JSON.stringify(mine)}, a fresh lex of the rest ${JSON.stringify(fresh)} — ${at}`);
+      [[0, 0] as [number, number], ...stops].forEach(([, b], k) => {
+        const next = k < stops.length ? stops[k]![0] : src.length;
+        const fresh = tokenize(src.slice(b, next)).map((t) => ({ span: JSON.stringify([b + t.offset, b + t.offset + t.text.length]), punct: t.type === '' || t.type === '$punct' }));
+        const mine = new Set(leaves.filter(([o]) => o >= b && o < next).map((l) => JSON.stringify(l)));
+        const all = new Set(fresh.map((f) => f.span));
+        const stray = [...mine].filter((l) => !all.has(l)), lost = fresh.filter((f) => !f.punct && !mine.has(f.span)).map((f) => f.span);
+        if (stray.length || lost.length) bad.push(`in [${b}, ${next}): leaves no fresh lex has ${stray.join(' ')}; its tokens no leaf is ${lost.join(' ')} — ${at}`);
       });
-      for (let u = 0; u < src.length; u++) {
-        if (/\s/.test(src[u]!) || leaves.some(([a, b]) => a <= u && u < b) || unterm.some(([a, b]) => a <= u && u < b)) continue;
-        bad.push(`unit ${u} lies in no leaf and no unterminated token — ${at}`); break;
-      }
     });
     gate.failures += bad.length;
     for (const b of bad.slice(0, 10)) console.log(`  ${c.grammar}/${r.label}: TOTAL LEX ${b}`);

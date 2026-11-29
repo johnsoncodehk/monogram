@@ -3682,6 +3682,8 @@ func (p *parserW) examined() int {
 func ParseTotalWork(src string, b Builder) (h int32, ok bool, errs []Diagnostic, strict *Diagnostic, w TotalWork) {
 	p, fr, entryOk, err := runW(src, b, true)
 	if err != nil && err.Kind != 0 && err.Kind != 4 {
+		// A lexer error a total lex does not continue past: no root, and parse()'s error (the strict lex's).
+		if _, se := lexAll(src); se != nil { err = se }
 		end := err.End
 		if end < err.Off { end = err.Off }
 		return 0, false, []Diagnostic{{Off: err.Off, End: end, Message: lexError(src, err).Msg}}, nil, w

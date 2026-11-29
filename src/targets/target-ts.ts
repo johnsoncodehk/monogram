@@ -3805,7 +3805,8 @@ export function parseTotal<H>(src: string, builder: Builder<H>): { root: H | nul
   _src = src;
   _rwork = [0, 0, 0];
   const [ts, err] = lexAll(src, true);
-  if (err !== null && err.kind !== 0 && err.kind !== 4) return { root: null, errors: [{ offset: err.off, end: Math.max(err.off, err.end), message: lexError(src, err).message }] };
+  // A lexer error a total lex does not continue past: no root, and parse()'s error (the strict lex's).
+  if (err !== null && err.kind !== 0 && err.kind !== 4) { const e = lexAll(src)[1] ?? err; return { root: null, errors: [{ offset: e.off, end: Math.max(e.off, e.end), message: lexError(src, e).message }] }; }
   const strictLex = err === null ? null : strictOf(src, builder);
   toks = ts;
   // The lexer's diagnostics (an unterminated token; a character no token begins with is a token

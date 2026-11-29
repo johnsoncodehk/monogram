@@ -6051,6 +6051,8 @@ pub fn parse_total_work<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (O
     let p = &mut g.p;
     let lex_err = lex_into_t(src, &mut p.toks, &mut g.lex, true);
     if let Some(e) = lex_err { if e.kind != 0 && e.kind != 4 {
+        // A lexer error a total lex does not continue past: no root, and parse()'s error (the strict lex's).
+        let e = lex_all(src).1.unwrap_or(e);
         let end = if e.end > e.off { e.end as usize } else { e.off as usize };
         let le = lex_error(src, e);
         return (None, vec![Diagnostic { off: le.off, end, message: le.msg, related: None }], None, (0, 0, 0));
