@@ -15,7 +15,7 @@ import { prattTail, hasRebind, nudLowForm, hasUnaryNud, demandTwinCond, demandLi
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
-import { ST_CAPPED, ST_FORM, ST_TAIL, RM_DIAGS, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
+import { DK_UNTERM, ST_CAPPED, ST_FORM, ST_TAIL, RM_DIAGS, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { ATOM, COMPARISON, findAnyName, stopBytes, isNum, isOpt, isRec, isRecList, recName, type BinOp, type Lowering, unitMask, type MetaInt, type MkMeta, type R, type TokInt, type Ty } from '../ir/algo-ir.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
 import { type TextUnits, firstUnit, unitLen } from '../grammar/text-units.ts';
@@ -498,15 +498,36 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
   return lines.map((l) => `\t\t${l}`).join('\n');
 }
 
+// An unterminated token (the recovery lexer; lex-family.ts openForm): where no token matched, its
+// form, before punctuation; delivered as its kind, the strict entries' error kept.
+function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, rxTok: string | undefined): string {
+  const push = t.skip
+    ? `if lexHasLineTerm(src[pos:e]) { pendingNl = true }; `
+    : `${stateful ? 'emit' : 'pushTok'}(pos, e, ${kidOf(ids, t.name)}, ${lidCallGo(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src[pos:e]')}); `;
+  const scan = `{ if e := ${shared.openScanner(t.name)}(src, pos); e >= 0 { if err == nil { err = &lexErr{Kind: 4, Off: pos, End: e} }; ${push}pos = e; continue } }`;
+  return rxTok !== undefined && t.name === rxTok ? `\t\tif !prevIsValue() ${scan}` : `\t\t${scan}`;
+}
+// No token begins here: the default lexer stops; the recovery lexer keeps its first error for the
+// strict entries and delivers the character as a token of no kind and no literal, which no rule
+// accepts, so total parsing skips it with its diagnostic.
+const goUnexpected = (recovery: boolean, pushFn: string): string => (recovery
+  ? `\t\tif err == nil { err = &lexErr{Kind: 0, Off: pos, End: pos} }
+\t\tif _, w := utf8.DecodeRuneInString(src[pos:]); true { ${pushFn}(pos, pos + w, 0, 0); pos += w; continue }`
+  : `\t\t${goFail('0', 'pos', 'pos')}`);
+
 function buildLexCandidates(
   ir: ParserIR, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, rxTok: string | undefined,
-  punctLine: (p: string) => string,
+  punctLine: (p: string) => string, recovery: boolean,
 ): { codes: string[]; firsts: (LexFirstBytes | null)[] } {
   const identLike = new Set(ir.identLike);
   const codes: string[] = [];
   const firsts: (LexFirstBytes | null)[] = [];
   for (const t of shared.scannedTokens(ir)) {
     codes.push(scanTok(ir, t, shared, stateful, ids, rxTok, identLike));
+    firsts.push(lexTokFirstBytes(t));
+  }
+  if (recovery) for (const t of shared.openTokens(ir)) {
+    codes.push(openTok(ir, t, shared, stateful, ids, rxTok));
     firsts.push(lexTokFirstBytes(t));
   }
   for (const p of ir.puncts) {
@@ -776,8 +797,8 @@ function newlinePartsGo(nl: NewlineCfg, pushFn: string, ids: LexIdPlan): { state
   };
 }
 
-function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms): string {
-  const scanFns = shared.lexScan(ir);
+function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery: boolean): string {
+  const scanFns = shared.lexScan(ir, recovery);
   const scans = scanFns ? scanFns + '\n' : '';
   const rx = ir.regexCtx;
   const tpl = ir.tpl;
@@ -800,7 +821,7 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms): string {
   };
   const punctLine = (p: string) =>
     `\t\tif strings.HasPrefix(src[pos:], ${J(p)}) { ${braceStep(p)}${pushPunct(p)}; pos += ${tlen(p)}; continue }`;
-  const { codes: lexCodes, firsts: lexFirsts } = buildLexCandidates(ir, shared, stateful, ids, rx?.regexToken, punctLine);
+  const { codes: lexCodes, firsts: lexFirsts } = buildLexCandidates(ir, shared, stateful, ids, rx?.regexToken, punctLine, recovery);
   const goBoolArr = (name: string, flags: boolean[]) =>
     `var ${name} = []bool{${flags.map((b) => (b ? 'true' : 'false')).join(', ')}}`;
   const rxBitTables = rx ? `${goBoolArr('_divT', lidFlagTable(ids, rx.divisionTexts))}
@@ -1003,7 +1024,7 @@ ${pushHooks}\t\ttoks = append(toks, mkTok(off, end, pendingNl, kid, lid)); pendi
 \t\t}
 `
     : '';
-  const loopPanicGo = `\t\t${goFail('0', 'pos', 'pos')}`;
+  const loopPanicGo = goUnexpected(recovery, stateful ? 'emit' : 'pushTok');
   const pushTokAccFn = nl && !stateful
     ? `\tpushTok := func(off, end int, kid, lid uint16) {
 ${pushHooks}\t\t*acc = append(*acc, mkTok(off, end, pendingNl, kid, lid)); pendingNl = false
@@ -2802,7 +2823,7 @@ ${goLibFn('inTokenSet', `func inTokenSet(k int, t *Tok) bool {
 ${goLibFn('inCtxWords', `func inCtxWords(ctx uint8, t *Tok) bool { return false${ctxWordLids(ir, ids).map((w) => ` || (ctx&${w.bit} != 0 && t.Lid == ${w.lid})`).join('')} }`)}`;
 }
 
-function emitBuilderAddonGo(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shared: SharedAlgorithms): string {
+function emitBuilderAddonGo(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shared: SharedAlgorithms, recovery = false): string {
   const reuse = ir.reuse;
   const dropTtIds = ['$punct', '$keyword', '$operator']
     .map((n) => {
@@ -3075,11 +3096,11 @@ func runW(src string, b Builder) (*parserW, spanned, bool, *lexErr) {
 \tb.Restore(0, 0)
 \tp := &w.w
 \ttoks, err := lexInto(src, toksOf(b), &w.lex)
-\tif err != nil { return p, spanned{}, false, err }
+\tif err != nil${recovery ? ' && err.Kind != 0 && err.Kind != 4' : ''} { return p, spanned{}, false, err }
 \t*p = parserW{cursor: cursor{toks: toks}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]${reuse ? ', entries: p.entries[:0], entryHs: p.entryHs[:0]' : ''}}
 \tfr, ok := p.parse${ir.entry}W()
 \trecordToks(b, p.toks)
-\treturn p, fr, ok, nil
+\treturn p, fr, ok, ${recovery ? 'err' : 'nil'}
 }
 
 // errNoRoot: an accepted parse whose builder kept no node for the root (the entry rule). Accepting
@@ -3598,6 +3619,7 @@ func litText(x int) string { return _lids[x] }
 func kindText(x int) string { return kindStr[x] }
 func ruleText(x int) string { return RULE_NAMES[x] }
 ${shared.recoveryFamily(ir)}
+${shared.lexDiags(ir)}
 ${recoveryEngineGo(ir)}
 // Diagnostic is a span of the source (byte offsets), its message, and a related location or nil.
 type Diagnostic struct {
@@ -3636,15 +3658,22 @@ func ParseTotal(src string, b Builder) (h int32, ok bool, errs []Diagnostic, str
 // ParseTotalWork is ParseTotal and the work its recovery took (zero for an accepted text).
 func ParseTotalWork(src string, b Builder) (h int32, ok bool, errs []Diagnostic, strict *Diagnostic, w TotalWork) {
 	p, fr, entryOk, err := runW(src, b)
-	if err != nil {
+	if err != nil && err.Kind != 0 && err.Kind != 4 {
 		end := err.End
 		if end < err.Off { end = err.Off }
 		return 0, false, []Diagnostic{{Off: err.Off, End: end, Message: lexError(src, err).Msg}}, nil, w
 	}
+	// The lexer's diagnostics (an unterminated token; a character no token begins with is a token
+	// the repairs skip): none for a text that lexes.
+	var lexd []Diagnostic
+	if err != nil {
+		u := lexDiags(src, p.toks)
+		for i := 0; i+2 < len(u); i += 3 { lexd = append(lexd, diagnosticOf(src, diag{Kind: ${DK_UNTERM}, Off: u[i], End: u[i+1], RelOff: -1, RelEnd: -1, Arg: u[i+2]})) }
+	}
 	if entryOk && p.pos == len(p.toks) {
 		p.cursor.toks, p.src, p.b = nil, "", nil // the workspace keeps buffers, not the input or the builder
 		if !fr.present { panic(errNoRoot) }
-		return fr.h, true, nil, nil, w
+		return fr.h, true, lexd, nil, w
 	}
 	// The examined extent: the furthest of every top-level entry's (lookEnd holds the last one's).
 	look := p.lookEnd()${ir.reuse ? '\n\tfor _, m := range p.entries { if m.Ext > look { look = m.Ext } }' : ''}
@@ -3660,6 +3689,14 @@ func ParseTotalWork(src string, b Builder) (h int32, ok bool, errs []Diagnostic,
 	if len(p.scratch) != 1 { panic(errNoRoot) }
 	h = p.scratch[0]
 	for i := ${RM_DIAGS}; i+2 < len(rv.rm); i += 3 { errs = append(errs, diagnosticOf(src, repairDiag(p.toks, rv.rm[i], rv.rm[i+1], rv.rm[i+2]))) }
+	// in offset order, the lexer's first where both begin at one offset
+	for _, d := range lexd {
+		k := 0
+		for k < len(errs) && errs[k].Off < d.Off { k++ }
+		errs = append(errs, Diagnostic{})
+		copy(errs[k+1:], errs[k:])
+		errs[k] = d
+	}
 	w = TotalWork{Steps: rv.steps, Attempts: rv.rm[${RM_ATT}], MaxAttempts: rv.rm[${RM_AMAX}]}
 	p.cursor.toks, p.src, p.b = nil, "", nil
 	return h, true, errs, strict, w
@@ -3669,13 +3706,13 @@ func ParseTotalWork(src string, b Builder) (h int32, ok bool, errs []Diagnostic,
 
 // The trivia region (EmitOptions.trivia): the skip tokens of a gap between two tokens, from the
 // shared trivia walk (lex-family.ts TRIVIA_FN).
-function triviaRegionGo(ir: ParserIR, shared: SharedAlgorithms): string {
+function triviaRegionGo(ir: ParserIR, shared: SharedAlgorithms, recovery = false): string {
   return `
 // TriviaKinds names the skip tokens (comments) the lexer reads between tokens; a trivia span's
 // kind is an index into it.
 var TriviaKinds = []string{${shared.triviaKinds(ir).map((k) => JSON.stringify(k)).join(', ')}}
 
-${shared.lexTrivia(ir)}
+${shared.lexTrivia(ir, recovery)}
 // Trivia is the skip tokens of the gap [a, b) between two consecutive tokens of src (or before
 // the first, or after the last), as flat (start, end, kind) triples; offsets are UTF-8 bytes.
 func Trivia(src string, a, b int) []int { return lexTrivia(src, a, b) }
@@ -3692,7 +3729,7 @@ export const goTarget = defineParserTarget({
     if (opts.shape) shared.shapeFamily(shared.shapePlan(opts.shape, ir));
     const ids = buildLexIdPlan(ir);
     goLibUses = new Set();
-    const lexText = lexer(ir, ids, shared);
+    const lexText = lexer(ir, ids, shared, !!opts.recovery);
     const ar = buildArenaIdPlan(ir, ids);
     const reuse = ir.reuse;
     const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
@@ -3726,7 +3763,7 @@ ${ir.tpl?.holeCtx ? `\t\t_hc := p.ctx; p.ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir
     // recovery region and the builder engine (whose own library they call), the edit blocks, the
     // engine's rules and the runtime pieces; then the cursor (whose recognizers every engine calls).
     const recovery = opts.recovery ? recoveryRegionGo(ir, shared) : '';
-    const builderAddon = emitBuilderAddonGo(ir, ids, ar, shared);
+    const builderAddon = emitBuilderAddonGo(ir, ids, ar, shared, !!opts.recovery);
     const docEdit = docEditBlockGo(ir, shared);
     const engineRest = `${rebindRuntimeGo('engine', ir, ids, shared)}${demandFnsGo('engine', ir, ids, ar, shared)}${rebindCursorGo(ir, shared)}`;
     const engineTail = `${matchTemplate}${lookFnsR(ir, ids, ENGINE_GO, false)}`;
@@ -3814,7 +3851,9 @@ func lexError(src string, e *lexErr) *LexError {
 \t\treturn &LexError{Off: e.Off, Msg: fmt.Sprintf("Invalid identifier escape at offset %d: '%s'", e.Off, src[e.Off:e.End])}
 \tcase 2:
 \t\treturn &LexError{Off: e.Off, Msg: fmt.Sprintf("Unterminated template literal at offset %d", e.Off)}
-\t}
+${opts.recovery ? `\tcase 4:
+\t\treturn &LexError{Off: e.Off, Msg: fmt.Sprintf("Unterminated token at offset %d", e.Off)}
+` : ''}\t}
 \treturn &LexError{Off: e.Off, Msg: fmt.Sprintf("Invalid escape sequence in template at offset %d", e.Off)}
 }
 
@@ -4020,7 +4059,7 @@ func (p *engine) parse(src string, t []Tok) int32 {
 
 ${docEdit}
 ${builderAddon}
-${recovery}${opts.trivia ? triviaRegionGo(ir, shared) : ''}`;
+${recovery}${opts.trivia ? triviaRegionGo(ir, shared, !!opts.recovery) : ''}`;
   },
   emitRunner(opts: EmitOptions = {}): string {
     return `// CLI runner (harness only): stdin -> CST JSON + a self-bench mode. A SEPARATE file; the

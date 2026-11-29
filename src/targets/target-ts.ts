@@ -131,12 +131,12 @@ const TS_HAS_LINE_TERM = `function lexHasLineTerm(s: string, a: number, b: numbe
 // A lexer error (relex-family.ts LexErr): recorded, and the step ends the lex: pos is the end of
 // input, so the loop exits (with a type-parameter signature undecided, its head rewinds it).
 const tsFail = (kind: string, off: string, end: string): string => `err = { kind: ${kind}, off: ${off}, end: ${end} }; pos = n; continue;`;
-const tsLexErr = (recovery: boolean): string => `type LexErr = { kind: number; off: number; end: number };
+const TS_LEX_ERR = `type LexErr = { kind: number; off: number; end: number };
 // The message of a lexer error.
 function lexError(src: string, e: LexErr): Error {
   return new Error(e.kind === 0 ? 'Unexpected character at offset ' + e.off + ': \\'' + src[e.off] + '\\''
     : e.kind === 1 ? "Invalid identifier escape at offset " + e.off + ": '" + src.slice(e.off, e.end) + "'"
-    : e.kind === 2 ? 'Unterminated template literal at offset ' + e.off${recovery ? " : e.kind === 4 ? 'Unterminated token at offset ' + e.off" : ''} : 'Invalid escape sequence in template at offset ' + e.off);
+    : e.kind === 2 ? 'Unterminated template literal at offset ' + e.off : 'Invalid escape sequence in template at offset ' + e.off);
 }
 // The lexer error of a template span (-1 unterminated, -2 - q an invalid escape at q).
 function lexTplErr(q: number, n: number): LexErr { return q === -1 ? { kind: 2, off: n, end: 0 } : { kind: 3, off: -2 - q, end: 0 }; }
@@ -147,21 +147,30 @@ function lex(src: string): Tok[] {
   return toks;
 }
 `;
-// No token begins here: the default lexer stops; the recovery lexer (the emit option `recovery`)
-// keeps its first error for the strict entries and delivers the character as a token of no kind
-// and no literal, which no rule accepts, so total parsing skips it with its diagnostic.
+// No token begins here: the lex stops. A total lex (the emit option `recovery`: lexAll(src, true),
+// total parsing's) keeps its first error and delivers the character as a token of no kind and no
+// literal, which no rule accepts, so total parsing skips it with its diagnostic.
 const tsUnexpected = (recovery: boolean, pushFn: string): string => (recovery
-  ? `    if (err === null) err = { kind: 0, off: pos, end: pos };
-    { const w = src.charCodeAt(pos) >= 0xd800 && src.charCodeAt(pos) <= 0xdbff && pos + 1 < n ? 2 : 1; ${pushFn}(pos, pos + w, 0, 0); pos += w; continue; }`
+  ? `    if (total) {
+      if (err === null) err = { kind: 0, off: pos, end: pos };
+      const w = src.charCodeAt(pos) >= 0xd800 && src.charCodeAt(pos) <= 0xdbff && pos + 1 < n ? 2 : 1; ${pushFn}(pos, pos + w, 0, 0); pos += w; continue;
+    }
+    ${tsFail('0', 'pos', 'pos')}`
   : `    ${tsFail('0', 'pos', 'pos')}`);
+// The recovery module's lexer takes `total` (default false: the strict entries lex as the default
+// module does); its lexAll passes it on.
+const tsTotalParam = (text: string): string => text
+  .replace(/limit\?: number\): \{/g, 'limit?: number, total = false): {')
+  .replace(/function lexAll\(src: string\): /g, 'function lexAll(src: string, total = false): ')
+  .replace(/toks\)\.err\];/g, 'toks, undefined, total).err];');
 
-// An unterminated token (the recovery lexer; lex-family.ts openForm): where no token matched, its
-// form, before punctuation; delivered as its kind, the strict entries' error kept.
+// An unterminated token (a total lex; lex-family.ts openForm): where no token matched, its form,
+// before punctuation; delivered as its kind, the first error kept.
 function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, rxTok: string | undefined): string {
   const push = t.skip
     ? `if (lexHasLineTerm(src, pos, e)) pendingNl = true; `
     : `${stateful ? 'emit' : 'push'}(pos, e, ${kidOf(ids, t.name)}, ${lidCallTs(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src.slice(pos, e)')}); `;
-  const scan = `{ const e = ${shared.openScanner(t.name)}(src, pos); if (e >= 0) { if (err === null) err = { kind: 4, off: pos, end: e }; ${push}pos = e; continue; } }`;
+  const scan = `if (total) { const e = ${shared.openScanner(t.name)}(src, pos); if (e >= 0) { if (err === null) err = { kind: 4, off: pos, end: e }; ${push}pos = e; continue; } }`;
   return rxTok !== undefined && t.name === rxTok ? `    if (!prevIsValue()) ${scan}` : `    ${scan}`;
 }
 
@@ -3555,7 +3564,7 @@ export type Leaf = { tokenType: string; offset: number; end: number };
 export type Node = { rule: string; children: Cst[]; offset: number; end: number };
 export type Cst = Node | Leaf;
 
-${tsLexErr(recovery)}${lexer(ir, ids, shared, recovery)}
+${TS_LEX_ERR}${recovery ? tsTotalParam(lexer(ir, ids, shared, true)) : lexer(ir, ids, shared, false)}
 
 let toks: Tok[] = [];
 let pos = 0;
@@ -3763,6 +3772,22 @@ function rejectRun<H>(builder: Builder<H>): Diag {
 let _rwork = [0, 0, 0];
 /** The interpreted steps, the attempts and the most attempts of one scope the last parseTotal took (0 for an accepted text). */
 export function lastTotalWork(): { steps: number; attempts: number; maxAttempts: number } { return { steps: _rwork[0]!, attempts: _rwork[1]!, maxAttempts: _rwork[2]! }; }
+// The strict error of a text a total lex found errors in: where parse() stops, the lexer's error
+// or, where the strict lex succeeds, the strict parse's over its tokens (run before the total
+// parse, which then starts afresh). A strict parse that accepts it would be a total lex that
+// changed a valid text's tokens: loud.
+function strictOf<H>(src: string, builder: Builder<H>): Diagnostic {
+  const [st, se] = lexAll(src);
+  if (se !== null) return { offset: se.off, end: Math.max(se.off, se.end), message: lexError(src, se).message };
+  toks = st;
+  if (runW(builder) !== null) throw new Error('parseTotal: a total lex found an error in a text the strict parse accepts');
+  return diagnosticOf(src, rejectRun(builder));
+}
+/** The tokens of src as total parsing reads them (a total lex): a text no strict lex accepts still
+ *  has them, an unterminated token delivered as its kind (where it ends: lex-family.ts openForm). */
+export function tokenizeTotal(src: string): Token[] {
+  return lexAll(src, true)[0].map((t) => ({ kind: tok_kind(t), text: tok_text(src, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid }));
+}
 /**
  * parseTotal: parseWith that also parses a rejected text. An accepted text gives parseWith's root
  * and no errors. A rejected one gives a tree all the same, with its repairs (recovery-family.ts):
@@ -3770,22 +3795,27 @@ export function lastTotalWork(): { steps: number; attempts: number; maxAttempts:
  * absent, \`$error\` nodes over tokens it skipped, and one diagnostic per repair, in order; and
  * \`strict\`, the error of the strict parse (where it stopped: the interpreter's primary error,
  * with the farthest token it examined as its related location). A repair is placed where the fix
- * goes, which can lie before the place the strict parse noticed the error. A text the lexer refuses
- * gives no root and the lexer's error.
+ * goes, which can lie before the place the strict parse noticed the error. The text is lexed
+ * totally (tokenizeTotal): an unterminated token is delivered as its kind with one diagnostic
+ * ("unterminated <Kind>", its span the token), a character no token begins with is a token the
+ * repairs skip; the diagnostics are in offset order, and \`strict\` is then parse()'s error (the
+ * lexer's, or the strict parse's). A lexer error a total lex does not yet continue past (a
+ * template's) gives no root and that error.
  */
 export function parseTotal<H>(src: string, builder: Builder<H>): { root: H | null; errors: Diagnostic[]; strict?: Diagnostic } {
   _src = src;
   _rwork = [0, 0, 0];
-  const [ts, err] = lexAll(src);
+  const [ts, err] = lexAll(src, true);
   if (err !== null && err.kind !== 0 && err.kind !== 4) return { root: null, errors: [{ offset: err.off, end: Math.max(err.off, err.end), message: lexError(src, err).message }] };
+  const strictLex = err === null ? null : strictOf(src, builder);
   toks = ts;
   // The lexer's diagnostics (an unterminated token; a character no token begins with is a token
   // the repairs skip): none for a text that lexes.
   const lexd: Diagnostic[] = [];
   if (err !== null) { const u = lexDiags(src, ts); for (let i = 0; i + 2 < u.length; i += 3) lexd.push(diagnosticOf(src, { kind: ${DK_UNTERM}, off: u[i]!, end: u[i + 1]!, relOff: -1, relEnd: -1, arg: u[i + 2]! })); }
   const root = runW(builder);
-  if (root !== null) return { root, errors: lexd };
-  const strict = diagnosticOf(src, rejectRun(builder));
+  if (root !== null) return strictLex === null ? { root, errors: [] } : { root, errors: lexd, strict: strictLex };
+  const strict = strictLex ?? diagnosticOf(src, rejectRun(builder));
   if (_tab_rt.length === 0) _tab_rt = unpackInts(_TABS_rt);
   pos = 0;
   lookReset();
