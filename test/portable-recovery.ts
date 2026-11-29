@@ -46,7 +46,9 @@ const RECOVERY_MUTANTS = 3, RECOVERY_SEED = 20261123;
 // short input, where the attempts' fixed work dominates); javascript 1.11.
 // 4 -> 7 (no repair inside a passed lookahead's window): measured max 6.57 (typescript, `export @@a
 // default true`: the repairs the windows refuse leave the attempts searching further); javascript 0.99.
-const TOTAL_K = 7;
+// 7 -> 3 (a token-set test refuses only the repairs that flip its verdict): measured max 2.67
+// (typescript), javascript 1.20.
+const TOTAL_K = 3;
 // The farthest-hint agreement is a floor per grammar (the count of rejects whose related location
 // is the interpreter's farthest token): it may rise, never drop below what is recorded here.
 // The mutants are drawn from the accept lists (seeded), so a list entry added or removed draws
