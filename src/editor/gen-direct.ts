@@ -212,28 +212,67 @@ export function highlight(src: string): { spans: Uint32Array; tree: boolean } {
 }
 
 // The output layer: the same for every grammar (it reads only HIGHLIGHT_ROLES and highlight).
-// One `<span>` per run of touching spans of one role; the class is the role's name, so it is
-// stable across grammars and releases of the role table; text no span covers is not wrapped.
+// A theme is data: role-name prefix -> style key; the longest prefix at a dot boundary wins (as a
+// TextMate theme selects scopes); null, or no matching prefix, leaves the role unstyled. The spans
+// become runs of one style: touching spans of one style are merged. Whitespace between two runs of
+// one style is NOT merged: a style that paints a background, underline or border would then show
+// on it, and the layer cannot know the caller's CSS. Without a theme the style is the role and its
+// class is the HIGHLIGHT_CLASSES entry (the role's name, stable across grammars and role tables).
+// The element's class is the style key itself, not an inline colour: the caller owns the CSS, and
+// the same names serve as CSS Custom Highlight names for a caller that paints `highlightRuns`.
 const HTML_LAYER = `
-// ─── The output layer: spans to HTML (language-independent) ───
+// ─── The output layer: spans to styled runs and HTML (language-independent) ───
 /** The class of each role: \`hl-\` and the role name with its dots as dashes (\`hl-keyword-control-loop\`). */
 export const HIGHLIGHT_CLASSES: readonly string[] = HIGHLIGHT_ROLES.map((r) => 'hl-' + r.replace(/[.]/g, '-'));
+/**
+ * A theme: role-name prefix (\`keyword\`, \`keyword.operator\`) -> style key, or null for unstyled. A
+ * prefix matches a role equal to it or starting with it and a dot; the longest matching prefix
+ * wins; a role no prefix matches is unstyled.
+ */
+export type HighlightTheme = { readonly [prefix: string]: string | null };
+/**
+ * highlightRuns: the styled runs of src: \`runs\` holds (start, end, index into \`styles\`) triples in
+ * order, touching spans of one style merged, unstyled text in no run. With a theme the styles are
+ * its keys; without one they are HIGHLIGHT_CLASSES and a run's style index is its role.
+ */
+export function highlightRuns(src: string, theme?: HighlightTheme): { runs: Uint32Array; styles: readonly string[] } {
+  const { spans } = highlight(src);
+  let styles: readonly string[] = HIGHLIGHT_CLASSES, of: number[] | null = null;
+  if (theme) {
+    const keys: string[] = [];
+    of = HIGHLIGHT_ROLES.map((r) => {
+      let len = -1, key: string | null = null;
+      for (const p in theme) if (p.length > len && (r === p || r.startsWith(p + '.'))) { len = p.length; key = theme[p] ?? null; }
+      return key === null ? -1 : keys.includes(key) ? keys.indexOf(key) : keys.push(key) - 1;
+    });
+    styles = keys;
+  }
+  const runs = new Uint32Array(spans.length);
+  let n = 0;
+  for (let i = 0; i < spans.length; i += 3) {
+    const s = of ? of[spans[i + 2]!]! : spans[i + 2]!;
+    if (s < 0) continue;
+    if (n > 0 && runs[n - 1] === s && runs[n - 2] === spans[i]) runs[n - 2] = spans[i + 1]!;
+    else { runs[n++] = spans[i]!; runs[n++] = spans[i + 1]!; runs[n++] = s; }
+  }
+  return { runs: runs.slice(0, n), styles };
+}
 function _hlEsc(s: string): string {
   return /[&<>]/.test(s) ? s.replace(/[&<>]/g, (c) => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;')) : s;
 }
 /**
- * highlightToHtml: src as HTML, one \`<span class="…">\` per run of touching spans of one role (the
- * class from HIGHLIGHT_CLASSES), the text between runs as it is; every text escaped (\`&\`, \`<\`, \`>\`).
+ * highlightToHtml: src as HTML, one \`<span class="…">\` per run of highlightRuns(src, theme), the
+ * class its style (the theme's key, or the role's HIGHLIGHT_CLASSES entry), the text between runs as
+ * it is; every text escaped (\`&\`, \`<\`, \`>\`).
  */
-export function highlightToHtml(src: string): string {
-  const { spans } = highlight(src);
+export function highlightToHtml(src: string, theme?: HighlightTheme): string {
+  const { runs, styles } = highlightRuns(src, theme);
+  const open = styles.map((s) => '<span class="' + s.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '">');
   let out = '', pos = 0;
-  for (let i = 0; i < spans.length;) {
-    const a = spans[i]!, role = spans[i + 2]!;
-    let b = spans[i + 1]!;
-    for (i += 3; i < spans.length && spans[i + 2] === role && spans[i] === b; i += 3) b = spans[i + 1]!;
+  for (let i = 0; i < runs.length; i += 3) {
+    const a = runs[i]!, b = runs[i + 1]!;
     if (a > pos) out += _hlEsc(src.slice(pos, a));
-    out += '<span class="' + HIGHLIGHT_CLASSES[role] + '">' + _hlEsc(src.slice(a, b)) + '</span>';
+    out += open[runs[i + 2]!] + _hlEsc(src.slice(a, b)) + '</span>';
     pos = b;
   }
   return pos < src.length ? out + _hlEsc(src.slice(pos)) : out;
