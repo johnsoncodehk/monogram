@@ -228,9 +228,11 @@ function typingTrace(): { init: string; at: number; batches: EditBatch[] } {
   if (TRACE_STMT.length !== 60 || init.indexOf(line) < 0) throw new Error('typing trace: the statement or its line moved');
   return { init, at, batches: [...TRACE_STMT].map((ch, i): EditBatch => [[at + i, at + i, ch]]) };
 }
-// A session's states against a fresh total document of each state's text, in the same runner: the
-// tokens, lexer diagnostics and the error a total lex stops at equal, and the document's own
-// validation holds. The texts are the session's own, replayed.
+// A session's states, in the same runner: the document's own validation holds (its tokens ≡ a fresh
+// total lex's: every field, so its lexer diagnostics, a function of the text and the tokens, are a
+// fresh lex's too), its tree, diagnostics and strict error ≡ parseTotal's of the text, and where the
+// total lex stops, the state ≡ a fresh total document's (the error's offset). The texts are the
+// session's own, replayed.
 const sameState = (a: TotalState, b: TotalState): boolean => a.e === b.e && JSON.stringify([a.t, a.d, a.x, a.g, a.p]) === JSON.stringify([b.t, b.d, b.x, b.g, b.p]);
 // The tree and diagnostics of a state against parseTotal of its text (the runner's own).
 const sameTotal = (a: TotalState, t: Total): boolean => JSON.stringify([a.x, a.g, a.p]) === JSON.stringify([t.cst ?? null, t.errors, t.strict]);
@@ -239,17 +241,20 @@ let treeless = 0;
 function totalCheck(r: Runner, sessions: { init: string; batches: EditBatch[] }[], bad: string[], label: (i: number, k: number) => string): TotalState[][] {
   const got = r.totalEdit(sessions.map((s) => JSON.stringify({ init: s.init, batches: s.batches })));
   const texts = sessions.flatMap((s) => s.batches.reduce((acc, b) => [...acc, applyEdits(acc[acc.length - 1]!, [b])], [s.init]).slice(1));
-  const fresh = r.totalEdit(texts.map((t) => JSON.stringify({ init: t, batches: [] }))).map((f) => f[0]!);
   const total = r.total(texts);
+  const stopped = sessions.flatMap((s, i) => got[i]!.slice(1, s.batches.length + 1).map((a) => a.e >= 0));
+  const freshOf = r.totalEdit(texts.filter((_, j) => stopped[j]).map((t) => JSON.stringify({ init: t, batches: [] }))).map((f) => f[0]!);
+  const fresh: (TotalState | undefined)[] = [];
+  for (let j = 0, q = 0; j < texts.length; j++) fresh.push(stopped[j] ? freshOf[q++] : undefined);
   let j = 0;
   sessions.forEach((s, i) => {
     if (got[i]!.length !== s.batches.length + 1) { bad.push(`${label(i, 0)}: ${got[i]!.length} states for ${s.batches.length} batches`); j += s.batches.length; return; }
     for (let k = 1; k <= s.batches.length; k++, j++) {
-      const a = got[i]![k]!, f = fresh[j]!;
+      const a = got[i]![k]!, f = fresh[j];
       if (a.x === null) { if (a.e < 0) bad.push(`${label(i, k)}: no tree, and the total lex did not stop`); else treeless++; }
       if (!a.s) bad.push(`${label(i, k)}: its validation (tokens ≡ a fresh total lex) fails`);
       else if (!sameTotal(a, total[j]!)) bad.push(`${label(i, k)}: edited tree / diagnostics ≢ parseTotal: ${JSON.stringify([a.x, a.g, a.p]).slice(0, 300)} vs ${JSON.stringify([total[j]!.cst ?? null, total[j]!.errors, total[j]!.strict]).slice(0, 300)}`);
-      else if (!sameState(a, f)) bad.push(`${label(i, k)}: edited ≢ fresh total document: ${JSON.stringify(a).slice(0, 300)} vs ${JSON.stringify(f).slice(0, 300)}`);
+      else if (f && !sameState(a, f)) bad.push(`${label(i, k)}: edited ≢ fresh total document: ${JSON.stringify(a).slice(0, 300)} vs ${JSON.stringify(f).slice(0, 300)}`);
     }
   });
   return got;
