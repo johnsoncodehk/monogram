@@ -5711,7 +5711,10 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
         ...s.state.map((n, i) => `${n} = lexed.${i + 1};`),
         `${s.err} = lexed.${s.state.length + 1};`,
       ],
-      lexAll: (cx, s) => [`let (${s.mutable ? 'mut ' : ''}${s.out}, ${s.err}) = lex_all(${cx.str(s.text)});`],
+      // (a total lex: the recovery region's lex_into_t)
+      lexAll: (cx, s) => (s.total
+        ? [`let mut ${s.out}: Vec<Tok> = Vec::new();`, `let mut ${s.err} = lex_into_t(${cx.str(s.text)}, &mut ${s.out}, &mut LexStacks::default());`]
+        : [`let (${s.mutable ? 'mut ' : ''}${s.out}, ${s.err}) = lex_all(${cx.str(s.text)});`]),
     },
   },
   shape: rsShapeLowering,

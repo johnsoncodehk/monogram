@@ -3364,7 +3364,8 @@ ${[...ones, ...wides].join('\n')}
       forEach: (v, l, body) => [`for _, ${v} := range ${l} {`, ...goBlock(body), '}'],
       destructure: (_cx, s) => [`${s.ids.join(', ')} ${s.declare ? ':=' : '='} ${s.call}`],
       lexStep: (_cx, s) => [`${[s.pos, ...s.state, s.err].join(', ')} = lexFrom(${s.text.c}, ${s.pos}, ${[...s.state, `&${s.out}`].join(', ')}, 1${s.total ? ', true' : ''})`],
-      lexAll: (_cx, s) => [`${s.out}, ${s.err} := lexAll(${s.text.c})`],
+      // (a total lex: lexInto's trailing flag, the recovery module's)
+      lexAll: (_cx, s) => [s.total ? `${s.out}, ${s.err} := lexInto(${s.text.c}, nil, &lexStacks{}, true)` : `${s.out}, ${s.err} := lexAll(${s.text.c})`],
     },
   },
   record: {

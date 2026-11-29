@@ -3427,7 +3427,7 @@ function ${findAnyName(stops)}(s: string, i: number): number {
         return [`${s.names.some((n) => s.reassigned(n)) ? 'let' : 'const'} ${pat} = ${s.call};`];
       },
       lexStep: (_cx, s) => [`({ ${[s.posName === 'pos' ? 'pos' : `pos: ${s.posName}`, ...s.state, s.err === 'err' ? 'err' : `err: ${s.err}`].join(', ')} } = lexFrom(${s.text.c}, ${s.pos}, ${[...s.state, s.out].join(', ')}, 1${s.total ? ', true' : ''}));`],
-      lexAll: (_cx, s) => [`const [${s.out}, ${s.err}] = lexAll(${s.text.c});`],
+      lexAll: (_cx, s) => [`const [${s.out}, ${s.err}] = lexAll(${s.text.c}${s.total ? ', true' : ''});`],
     },
   },  record: {
     field: (cx, r, _rec, f, ty, nat) => cx.atom(`${tsWrap(r, ATOM)}.${f}`, ty, nat),

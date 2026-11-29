@@ -143,8 +143,8 @@ export type Stmt =
   // recovery module's lexer, total parsing's: an unterminated token is a token, a soft error).
   | { k: 'lexStep'; text: Expr; pos: string; out: string; state: string[]; err: string; total?: boolean }
   // The whole text lexed: new locals `out` (the tokens) and `err` (`opt_LexErr`: the lexer's error,
-  // or none; with an error the tokens are unspecified).
-  | { k: 'lexAll'; text: Expr; out: string; err: string }
+  // or none; with an error the tokens are unspecified). `total`: a total lex (as lexStep's).
+  | { k: 'lexAll'; text: Expr; out: string; err: string; total?: boolean }
   | { k: 'comment'; text: string }
   // A case on a string shape value (`vConst` strings): the first case equal to it, else `else`.
   | { k: 'switch'; on: Expr; cases: { v: string; body: Stmt[] }[]; else: Stmt[] };
@@ -450,7 +450,7 @@ export interface RelexLowering {
     // `callee`: the called function's printed name and return types.
     destructure(cx: Cx, s: { declare: boolean; names: string[]; ids: string[]; call: string; callee: { name: string; ret: Ty[] }; mutable: (n: string) => boolean; reassigned: (n: string) => boolean }): Lines;
     lexStep(cx: Cx, s: { text: R; posName: string; pos: string; out: string; state: string[]; err: string; total: boolean }): Lines;
-    lexAll(cx: Cx, s: { text: R; out: string; err: string; mutable: boolean }): Lines;
+    lexAll(cx: Cx, s: { text: R; out: string; err: string; mutable: boolean; total: boolean }): Lines;
   };
 }
 
@@ -888,7 +888,7 @@ class Printer implements Cx {
         const text = this.expr(s.text);
         this.env.set(s.out, { ty: 'toks', owned: true });
         this.env.set(s.err, { ty: 'opt_LexErr', owned: false });
-        return this.rx().stmt.lexAll(this, { text, out: this.id(s.out), err: this.id(s.err), mutable: this.mutable.has(s.out) });
+        return this.rx().stmt.lexAll(this, { text, out: this.id(s.out), err: this.id(s.err), mutable: this.mutable.has(s.out), total: s.total === true });
       }
     }
   }

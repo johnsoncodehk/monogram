@@ -280,10 +280,10 @@ function toMetaFn(): Fn {
 
 function scanMetaToksFn(m: RelexMode): Fn {
   const doc = m.total ? 'Fresh total lex of src: (meta, tokens, the error it stops at or none).' : 'Fresh lex of src: (meta, tokens).';
-  if (!perToken(m) && !m.total) {
+  if (!perToken(m)) {
     return {
-      name: 'scanMetaToks', doc, params: [{ name: 'src', ty: 'str' }], ret: ['metas', 'toks', ERR],
-      body: [{ k: 'lexAll', text: x('src'), out: 'toks', err: 'err' }, ret(call('toMeta', 'toks'), 'toks', 'err')],
+      name: nm(m, 'scanMetaToks'), doc, params: [{ name: 'src', ty: 'str' }], ret: ['metas', 'toks', ERR],
+      body: [{ k: 'lexAll', text: x('src'), out: 'toks', err: 'err', ...(m.total ? { total: true } : {}) }, ...softErr(m), ret(call('toMeta', 'toks'), 'toks', 'err')],
     };
   }
   return {

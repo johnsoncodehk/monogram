@@ -227,7 +227,7 @@ const sexpr: Lowering = {
       forEach: (v, l, body) => [`(for-each (${v} ${l})`, ...nest(body), ')'],
       destructure: (_cx, s) => [form(s.declare ? 'define-values' : 'set-values!', form(...s.ids), s.call)],
       lexStep: (_cx, s) => [form(s.total ? 'lex-step-total!' : 'lex-step!', s.text.c, s.pos, ...s.state, s.out, s.err)],
-      lexAll: (_cx, s) => [form('lex-all!', s.text.c, s.out, s.err)],
+      lexAll: (_cx, s) => [form(s.total ? 'lex-all-total!' : 'lex-all!', s.text.c, s.out, s.err)],
     },
   },
   record: {
