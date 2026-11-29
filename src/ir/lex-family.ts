@@ -1081,7 +1081,10 @@ function openPattern(p: TokenPattern): TokenPattern | null {
   if (c === 0 || typeof p.items[c] !== 'string' || p.items[c] === '') return null;
   return { type: 'seq', items: p.items.slice(0, c).map(greedy) };
 }
+// A skip token (a comment) has a form only where it runs to the end of input (a block comment):
+// an unterminated comment swallows the rest of the text, and so it is the lex's last error.
 export function openForm(t: LexTok): TokenPattern | null {
+  if (t.skip && t.kind !== 'block' && t.kind !== 'string') return null;
   const toEnd = (open: string, guard: TokenPattern | null): TokenPattern => ({ type: 'seq', items: [open, ...(guard ? [guard] : []), { type: 'repeat', body: { type: 'anyChar' }, min: 0, greedy: true }] });
   switch (t.kind) {
     case 'block': return toEnd(t.open, t.guard);
@@ -1119,8 +1122,14 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
     // (a text token's read-end routine may be the frame step's already)
     for (const t of scannedTokens(ir)) if (noted.has(t.name) && !b.fns.some((f) => f.name === readEndName(t.name))) b.fns.push(b.readEnd(t));
     if (open) for (const t of openTokens(ir)) {
-      const s = b.scanner({ kind: 'pattern', name: `${t.name}$open`, pattern: openForm(t)!, skip: t.skip }, null);
-      b.fns.push({ ...s, cold: true, doc: `${t.name} without its closer (an unterminated ${t.name}): where it ends.` });
+      const doc = `${t.name} without its closer (an unterminated ${t.name}): where it ends.`;
+      // A form that runs to the end of input needs only its opener (and guard) matched.
+      const toEnd = (lead: Stmt[]): Fn => ({ ...sig(openScannerName(t.name), doc, [if_(lt('p', I(0)), [NONE]), ...lead, ret(len('s'))]), cold: true });
+      if (t.kind === 'block') {
+        const guard = t.guard === null ? [] : [if_(lt(call(b.exact(t.guard), add('p', litLen(t.open))), I(0)), [NONE])];
+        b.fns.push(toEnd([if_(not(hasAt('p', t.open)), [NONE]), ...guard]));
+      } else if (t.kind === 'string') b.fns.push(toEnd([if_(not(hasAt('p', t.delim)), [NONE])]));
+      else b.fns.push({ ...b.scanner({ kind: 'pattern', name: `${t.name}$open`, pattern: openForm(t)!, skip: t.skip }, null), cold: true, doc });
     }
     f = { sets: b.sets, fns: b.fns, runs: b.runs, finds: b.finds, stopSets: [...b.stopSets.values()] };
     cache.set(ir, f);
@@ -1209,46 +1218,45 @@ export function emitLexTrivia(ir: ParserIR, lowering: Lowering, open = false): s
   return printFns(lowering, [...fns, fn], sets, [], [], (f) => f === fn, false);
 }
 
-// ---- the recovery lexer's diagnostics: its unterminated tokens ----
-// The recovery lexer records only its first error (the strict entries' verdict); the tokens say
-// the rest. A token of a kind with an unterminated form is unterminated exactly when its own
-// scanner does not end it where it ends (the lexer took the form because that scanner failed); an
-// unterminated skip token lies in a gap, where the walk of the gaps finds it by its form. So the
-// diagnostics follow the tokens, with nothing stored beside them.
+// ---- a total lex's diagnostics: its unterminated tokens ----
+// A total lex keeps one error, its last (total parsing needs only whether there was one); the
+// tokens say the rest. A token of a kind with an unterminated form is unterminated exactly when its
+// own scanner does not end it where it ends (the lexer took the form because that scanner failed).
+// An unterminated skip token runs to the end of input (openForm), so it is the lex's last error:
+// at `eo` (its offset, -1 when the last error is no unterminated token) after every token, it is
+// the skip form that matches there first, as the lexer tried them. So the diagnostics follow the
+// tokens and that one offset, with nothing stored beside them.
 export const LEX_DIAGS_FN = 'lexDiags';
 export function emitLexDiags(ir: ParserIR, lowering: Lowering): string {
   const { sets, fns } = lexScanFamily(ir, true);
   const ids = buildLexIdPlan(ir);
-  const skips = scannedTokens(ir).filter((t) => t.skip);
-  const p = 'ld_p', out = 'ld_out', moved = 'ld_moved';
-  const tries = openTokens(ir).some((t) => t.skip) ? gapTries(ir, fns, true, p, moved, 'ld_g', (i, m, opened) => (opened ? pushTriple(out, p, m, I(kidOf(ids, skips[i]!.name))) : [])) : [];
-  const tok = (f: 'off' | 'end' | 'kid'): Expr => ({ k: 'tokInt', t: { k: 'at', list: x('toks'), i: x('i') }, f });
-  const checks: Stmt[] = openTokens(ir).filter((t) => !t.skip).map((t, j) => {
-    const f = fns.find((g) => g.name === scannerName(t.name));
-    if (!f) throw new Error(`lex-family: no scanner for ${t.name}`);
-    return if_(eq('ld_kid', I(kidOf(ids, t.name))), [...inlineFn(f, ['s', 'ld_a'], `ld_m${j}`, UNSET), if_(ne(`ld_m${j}`, 'ld_b'), pushTriple(out, 'ld_a', 'ld_b', 'ld_kid'))]);
-  });
-  const gap: Stmt[] = tries.length ? [set(p, 'ld_a'), while_(lt(p, 'ld_b'), [set(moved, I(0)), ...tries, if_(eq(moved, I(0)), [set(p, add(p, I(1)))])])] : [];
+  const out = 'ld_out';
+  const fnOf = (name: string): Fn => {
+    const f = fns.find((g) => g.name === name);
+    if (!f) throw new Error(`lex-family: no scanner ${name}`);
+    return f;
+  };
+  const tok = (i: Ex, f: 'off' | 'end' | 'kid'): Expr => ({ k: 'tokInt', t: { k: 'at', list: x('toks'), i: x(i) }, f });
+  const checks: Stmt[] = openTokens(ir).filter((t) => !t.skip).map((t, j) => if_(eq('ld_kid', I(kidOf(ids, t.name))), [
+    ...inlineFn(fnOf(scannerName(t.name)), ['s', 'ld_a'], `ld_m${j}`, UNSET),
+    if_(ne(`ld_m${j}`, 'ld_b'), pushTriple(out, 'ld_a', 'ld_b', 'ld_kid')),
+  ]));
+  const skipForms: Stmt[] = openTokens(ir).filter((t) => t.skip).flatMap((t, j) => [
+    ...inlineFn(fnOf(openScannerName(t.name)), ['s', 'eo'], `ld_s${j}`, UNSET),
+    if_(gt(`ld_s${j}`, 'eo'), [...pushTriple(out, 'eo', `ld_s${j}`, I(kidOf(ids, t.name))), ret(out)]),
+  ]);
   const body: Stmt[] = [
     { k: 'let', name: out, ty: 'ints', init: { k: 'newList', ty: 'ints' } },
-    ...(tries.length ? [let_(p, I(0)), let_(moved, I(0))] : []),
-    let_('ld_a', I(0)),
-    { k: 'for', v: 'i', from: I(0), to: add(len('toks'), I(1)), body: [
-      let_('ld_b', len('s')),
-      if_(lt('i', len('toks')), [set('ld_b', tok('off'))]),
-      ...gap,
-      if_(lt('i', len('toks')), [
-        set('ld_a', 'ld_b'), set('ld_b', tok('end')),
-        let_('ld_kid', tok('kid')),
-        ...checks,
-        set('ld_a', 'ld_b'),
-      ]),
-    ] },
+    ...(checks.length ? [{ k: 'for', v: 'i', from: I(0), to: len('toks'), body: [
+      let_('ld_a', tok('i', 'off')), let_('ld_b', tok('i', 'end')), let_('ld_kid', tok('i', 'kid')),
+      ...checks,
+    ] } as Stmt] : []),
+    ...(skipForms.length ? [if_(and(ge('eo', I(0)), or(eq(len('toks'), I(0)), le(tok(sub(len('toks'), I(1)), 'end'), 'eo'))), skipForms)] : []),
     ret(out),
   ];
   const fn: Fn = {
-    name: LEX_DIAGS_FN, doc: 'The unterminated tokens of s lexed as toks by the recovery lexer: (start, end, kid) triples, in order.',
-    params: [{ name: 's', ty: 'str' }, { name: 'toks', ty: 'toks' }], ret: ['ints'], body,
+    name: LEX_DIAGS_FN, doc: 'The unterminated tokens of s, lexed totally as toks with its last error an unterminated token at eo (else -1): (start, end, kid) triples, in order.',
+    params: [{ name: 's', ty: 'str' }, { name: 'toks', ty: 'toks' }, { name: 'eo', ty: 'int' }], ret: ['ints'], body,
   };
   return printFns(lowering, [...fns, fn], sets, [], [], (g) => g === fn, false);
 }

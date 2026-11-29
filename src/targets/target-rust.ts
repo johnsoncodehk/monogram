@@ -398,18 +398,18 @@ const RS_LEX_FN = `fn lex_all<'a>(src: &'a str) -> (Vec<Tok>, Option<LexErr>) {
     (toks, err)
 }
 `;
-// No token begins here: the lex stops. A total lex (the recovery module's, total parsing's) keeps
-// its first error and delivers the character as a token of no kind and no literal, which no rule
+// No token begins here: the lex stops. A total lex (the recovery module's, total parsing's) records
+// it as its last error and delivers the character as a token of no kind and no literal, which no rule
 // accepts, so total parsing skips it with its diagnostic. `stateful`: the push is the scan state's.
 const rsUnexpected = (at: string, recovery = false, stateful = false): string => (recovery
   ? `        if total {
-            if ${at}.is_none() { ${at} = Some(LexErr { kind: 0, off: pos as isize, end: pos as isize }); }
+            ${at} = Some(LexErr { kind: 0, off: pos as isize, end: pos as isize });
             let w = src[pos..].chars().next().map_or(1, |ch| ch.len_utf8());
             ${stateful ? 'st.emit(pos, pos + w, 0, 0);' : 'toks.push(mk_tok(pos, pos + w, pending_nl, 0, 0)); pending_nl = false;'} pos += w; continue;
         }
 ` : '') + `        ${rsFail(at, '0', 'pos as isize', 'pos as isize')}`;
 // An unterminated token (a total lex; lex-family.ts openForm): where no token matched, its form,
-// before punctuation; delivered as its kind, the first error kept.
+// before punctuation; delivered as its kind, recorded as the lex's last error.
 function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, rxTok: string | undefined, errAt: string): string {
   const nlVar = stateful ? 'st.pending_nl' : 'pending_nl';
   const kid = kidOf(ids, t.name);
@@ -419,7 +419,7 @@ function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
     : stateful
       ? `st.emit(pos, e, ${kid}, ${lid}); `
       : `toks.push(mk_tok(pos, e, pending_nl, ${kid}, ${lid})); pending_nl = false; `;
-  const scan = `if total { let e = ${shared.openScanner(t.name)}(src, pos as isize); if e >= 0 { let e = e as usize; if ${errAt}.is_none() { ${errAt} = Some(LexErr { kind: 4, off: pos as isize, end: e as isize }); } ${push}pos = e; continue; } }`;
+  const scan = `if total { let e = ${shared.openScanner(t.name)}(src, pos as isize); if e >= 0 { let e = e as usize; ${errAt} = Some(LexErr { kind: 4, off: pos as isize, end: e as isize }); ${push}pos = e; continue; } }`;
   return rxTok !== undefined && t.name === rxTok ? `        if !st.prev_is_value() { ${scan} }` : `        ${scan}`;
 }
 // The recovery module's lexer takes `total`: lex_from_t / lex_into_t; lex_from and lex_into are
@@ -6062,7 +6062,8 @@ pub fn parse_total_work<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (O
     let mut lexd: Vec<Diagnostic> = Vec::new();
     let mut strict_lex: Option<Diagnostic> = None;
     if lex_err.is_some() {
-        let u = lex_diags(src, &p.toks);
+        let eo = match lex_err { Some(e) if e.kind == 4 => e.off, _ => -1 };
+        let u = lex_diags(src, &p.toks, eo);
         let mut i = 0;
         while i + 2 < u.len() { lexd.push(diagnostic_of(src, Diag { kind: ${DK_UNTERM}, off: u[i], end: u[i + 1], rel_off: -1, rel_end: -1, arg: u[i + 2] })); i += 3; }
         if let Some(e) = lex_into(src, &mut p.toks, &mut g.lex) {

@@ -499,20 +499,20 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
 }
 
 // An unterminated token (a total lex; lex-family.ts openForm): where no token matched, its form,
-// before punctuation; delivered as its kind, the first error kept.
+// before punctuation; delivered as its kind, recorded as the lex's last error.
 function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, rxTok: string | undefined): string {
   const push = t.skip
     ? `if lexHasLineTerm(src[pos:e]) { pendingNl = true }; `
     : `${stateful ? 'emit' : 'pushTok'}(pos, e, ${kidOf(ids, t.name)}, ${lidCallGo(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src[pos:e]')}); `;
-  const scan = `if total { if e := ${shared.openScanner(t.name)}(src, pos); e >= 0 { if err == nil { err = &lexErr{Kind: 4, Off: pos, End: e} }; ${push}pos = e; continue } }`;
+  const scan = `if total { if e := ${shared.openScanner(t.name)}(src, pos); e >= 0 { err = &lexErr{Kind: 4, Off: pos, End: e}; ${push}pos = e; continue } }`;
   return rxTok !== undefined && t.name === rxTok ? `\t\tif !prevIsValue() ${scan}` : `\t\t${scan}`;
 }
-// No token begins here: the lex stops. A total lex (the recovery module's, total parsing's) keeps
-// its first error and delivers the character as a token of no kind and no literal, which no rule
+// No token begins here: the lex stops. A total lex (the recovery module's, total parsing's) records
+// it as its last error and delivers the character as a token of no kind and no literal, which no rule
 // accepts, so total parsing skips it with its diagnostic.
 const goUnexpected = (recovery: boolean, pushFn: string): string => (recovery
   ? `\t\tif total {
-\t\t\tif err == nil { err = &lexErr{Kind: 0, Off: pos, End: pos} }
+\t\t\terr = &lexErr{Kind: 0, Off: pos, End: pos}
 \t\t\t_, w := utf8.DecodeRuneInString(src[pos:]); ${pushFn}(pos, pos + w, 0, 0); pos += w; continue
 \t\t}
 \t\t${goFail('0', 'pos', 'pos')}`
@@ -3704,7 +3704,9 @@ func ParseTotalWork(src string, b Builder) (h int32, ok bool, errs []Diagnostic,
 			strict = &sd
 		}
 		p, fr, entryOk, _ = runW(src, b, true)
-		u := lexDiags(src, p.toks)
+		eo := -1
+		if err.Kind == 4 { eo = err.Off }
+		u := lexDiags(src, p.toks, eo)
 		for i := 0; i+2 < len(u); i += 3 { lexd = append(lexd, diagnosticOf(src, diag{Kind: ${DK_UNTERM}, Off: u[i], End: u[i+1], RelOff: -1, RelEnd: -1, Arg: u[i+2]})) }
 	}
 	if entryOk && p.pos == len(p.toks) {

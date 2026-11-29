@@ -148,11 +148,11 @@ function lex(src: string): Tok[] {
 }
 `;
 // No token begins here: the lex stops. A total lex (the emit option `recovery`: lexAll(src, true),
-// total parsing's) keeps its first error and delivers the character as a token of no kind and no
+// total parsing's) records it as its last error and delivers the character as a token of no kind and no
 // literal, which no rule accepts, so total parsing skips it with its diagnostic.
 const tsUnexpected = (recovery: boolean, pushFn: string): string => (recovery
   ? `    if (total) {
-      if (err === null) err = { kind: 0, off: pos, end: pos };
+      err = { kind: 0, off: pos, end: pos };
       const w = src.charCodeAt(pos) >= 0xd800 && src.charCodeAt(pos) <= 0xdbff && pos + 1 < n ? 2 : 1; ${pushFn}(pos, pos + w, 0, 0); pos += w; continue;
     }
     ${tsFail('0', 'pos', 'pos')}`
@@ -165,12 +165,12 @@ const tsTotalParam = (text: string): string => text
   .replace(/toks\)\.err\];/g, 'toks, undefined, total).err];');
 
 // An unterminated token (a total lex; lex-family.ts openForm): where no token matched, its form,
-// before punctuation; delivered as its kind, the first error kept.
+// before punctuation; delivered as its kind, recorded as the lex's last error.
 function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, rxTok: string | undefined): string {
   const push = t.skip
     ? `if (lexHasLineTerm(src, pos, e)) pendingNl = true; `
     : `${stateful ? 'emit' : 'push'}(pos, e, ${kidOf(ids, t.name)}, ${lidCallTs(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src.slice(pos, e)')}); `;
-  const scan = `if (total) { const e = ${shared.openScanner(t.name)}(src, pos); if (e >= 0) { if (err === null) err = { kind: 4, off: pos, end: e }; ${push}pos = e; continue; } }`;
+  const scan = `if (total) { const e = ${shared.openScanner(t.name)}(src, pos); if (e >= 0) { err = { kind: 4, off: pos, end: e }; ${push}pos = e; continue; } }`;
   return rxTok !== undefined && t.name === rxTok ? `    if (!prevIsValue()) ${scan}` : `    ${scan}`;
 }
 
@@ -3812,7 +3812,7 @@ export function parseTotal<H>(src: string, builder: Builder<H>): { root: H | nul
   // The lexer's diagnostics (an unterminated token; a character no token begins with is a token
   // the repairs skip): none for a text that lexes.
   const lexd: Diagnostic[] = [];
-  if (err !== null) { const u = lexDiags(src, ts); for (let i = 0; i + 2 < u.length; i += 3) lexd.push(diagnosticOf(src, { kind: ${DK_UNTERM}, off: u[i]!, end: u[i + 1]!, relOff: -1, relEnd: -1, arg: u[i + 2]! })); }
+  if (err !== null) { const u = lexDiags(src, ts, err.kind === 4 ? err.off : -1); for (let i = 0; i + 2 < u.length; i += 3) lexd.push(diagnosticOf(src, { kind: ${DK_UNTERM}, off: u[i]!, end: u[i + 1]!, relOff: -1, relEnd: -1, arg: u[i + 2]! })); }
   const root = runW(builder);
   if (root !== null) return strictLex === null ? { root, errors: [] } : { root, errors: lexd, strict: strictLex };
   const strict = strictLex ?? diagnosticOf(src, rejectRun(builder));
