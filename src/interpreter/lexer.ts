@@ -310,7 +310,7 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
   // Engine-emitted token types: matched by the state machines, never by the regex scan.
   const markupTokenNames = new Set<string>(
     [markup?.textToken, markup?.rawText?.token, markup?.comment?.token, markup?.voidNameToken,
-     markup?.unquotedValueToken].filter(Boolean) as string[],
+     markup?.unquotedValueToken, markup?.attributeNameToken].filter(Boolean) as string[],
   );
   // Region tokens: lexed only inside their element region, never by the ordinary scan.
   const elTokenNames = new Set<string>(el ? [el.text, el.closeTag, el.selfClose, ...el.tagTokens ?? [], ...(el.rawText ?? []).map(r => r.token)].filter((x): x is string => !!x) : []);
@@ -499,6 +499,11 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
       const ccEscape = (s: string) => s.replace(/[\[\]\\^-]/g, '\\$&');
       const quotes = markup.attributeQuotes ?? ['"', "'"];
       emit(`const LX_UNQUOTED = new RegExp(${J('[^\\s' + ccEscape(quotes.join('') + markup.tagOpen + markup.tagClose + (markup.attributeAssign ?? '=') + '`') + ']+')}, 'y');`);
+    }
+    if (markup.attributeNameToken) {
+      const t = spec.tokens.find(x => x.name === markup.attributeNameToken);
+      if (!t) throw new Error(`lexer: markup.attributeNameToken names ${markup.attributeNameToken}, which is not a token`);
+      emit(`const LX_ATTR_NAME = new RegExp(${J(tokenPatternSource(t))}, 'y');`);
     }
   }
   if (el) {
@@ -1142,6 +1147,19 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
     emit(`      if (vm !== null) {`);
     emit(`        const _e = pos + vm[0].length;`);
     emit(`        tkPush(${kOf(markup.unquotedValueToken)}, lexKwT(source, pos, _e), pos, _e);`);
+    emit(`        pos = _e;`);
+    emit(`        continue;`);
+    emit(`      }`);
+    emit(`    }`);
+  }
+  if (markup?.attributeNameToken) {
+    emit(`    // markup attribute name: in a tag, after its name, by the attribute-name token's own pattern`);
+    emit(`    if (mode === 1 && !inTagName) {`);
+    emit(`      LX_ATTR_NAME.lastIndex = pos;`);
+    emit(`      const am = LX_ATTR_NAME.exec(source);`);
+    emit(`      if (am !== null) {`);
+    emit(`        const _e = pos + am[0].length;`);
+    emit(`        tkPush(${kOf(markup.attributeNameToken)}, lexKwT(source, pos, _e), pos, _e);`);
     emit(`        pos = _e;`);
     emit(`        continue;`);
     emit(`      }`);

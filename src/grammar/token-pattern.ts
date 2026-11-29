@@ -800,7 +800,7 @@ function assertSingleChar(value: string, label: string): void {
 }
 
 function escapeRegexLiteral(value: string): string {
-  return value.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&').replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t').replace(/\f/g, '\\f').replace(/\v/g, '\\v').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+  return value.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&').replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t').replace(/\f/g, '\\f').replace(/\v/g, '\\v').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029').replace(/\0/g, '\\x00');
 }
 
 function escapeCharClassLiteral(value: string): string {
@@ -817,6 +817,7 @@ function escapeCharClassLiteral(value: string): string {
     case '\v': return '\\v';
     case '\u2028': return '\\u2028';
     case '\u2029': return '\\u2029';
+    case '\0': return '\\x00';
     default: return value;
   }
 }
@@ -834,6 +835,7 @@ function escapeCharClassRangeEndpoint(value: string): string {
     case '\v': return '\\v';
     case '\u2028': return '\\u2028';
     case '\u2029': return '\\u2029';
+    case '\0': return '\\x00';
     default: return value;
   }
 }

@@ -272,6 +272,13 @@ export interface MarkupConfig {
   // declaration-order token race (the identifier token would otherwise grab `https:` and stop at the
   // first `/`). ABSENT → values are tokenized by the ordinary matchers (legacy behaviour).
   unquotedValueToken?: string;
+  // Token TYPE of an ATTRIBUTE NAME, when it differs from the tag name (HTML: an attribute name is
+  // any run of characters other than whitespace, quotes, `<`, `>`, `/`, `=` and NUL — `@click`,
+  // `:x`, `[p]`, `#r` — while a tag name starts with a letter). The lexer matches this token, by its
+  // own pattern, at every tag-mode position after the tag name (and only there, so it never races
+  // the tag name); the highlighters scope its pattern as the attribute name. ABSENT → attribute
+  // names are the identifier token, like tag names.
+  attributeNameToken?: string;
   // Attributes whose VALUE is embedded source, selected by a name pattern (HTML event handlers:
   // `on*`→source.js, like the official). The value is CAPTURE-embedded (bounded to the quoted
   // span) via the SAME helper Vue directive values use — so the embedded grammar can't run past

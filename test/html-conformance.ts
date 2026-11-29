@@ -112,6 +112,21 @@ const corpus: string[] = [
   // An optional-end element left open at the end of input.
   '<p>a',
   '<li>a<li>b',
+  // An attribute name is any run of characters other than ASCII whitespace, `"`, `'`, `<`, `>`, `/`,
+  // `=` and NUL (WHATWG §13.2.5.33 attribute name state: those end the name or are parse errors) —
+  // not the tag-name pattern. Framework attribute syntaxes are ordinary HTML attribute names.
+  '<a _b="1"></a>',
+  '<a $b="1"></a>',
+  '<a @click="x"></a>',
+  '<a :x="1"></a>',
+  '<a [p]="1"></a>',
+  '<a (e)="1"></a>',
+  '<a #r></a>',
+  '<a *ngIf="x"></a>',
+  '<a v-on:x.y="1"></a>',
+  '<a b-c_d.e:f="1"></a>',
+  '<a 1b="1" -c></a>',
+  '<img _b=1 @c>',
 ];
 
 // MALFORMED: an end tag whose name is not its element's. Not in the well-formed language —
@@ -138,6 +153,14 @@ const malformed: string[] = [
   // A stray end tag.
   '</a>',
   '<p></p></p>',
+  // An attribute name that the tokenizer reports as a parse error (§13.2.5.32 / §13.2.5.33):
+  // `=` before the name (unexpected-equals-sign-before-attribute-name), a quote or `<` in it
+  // (unexpected-character-in-attribute-name), NUL in it (unexpected-null-character).
+  '<a ="1"></a>',
+  '<a b"c="1"></a>',
+  "<a b'c=\"1\"></a>",
+  '<a b<c="1"></a>',
+  '<a b\u0000c="1"></a>',
 ];
 
 // Known B-lite gaps (documented, not gated): things parse5 handles via error-recovery
