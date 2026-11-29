@@ -454,6 +454,8 @@ pub struct Ast<'s> {
     /// The records of the arm being finished (Builder::rec; the plans' slot_rec).
     q: [usize; ${Math.max(0, ...plan.recs.flat()) + 1}],
     ws: Workspace<Slot>,
+    /// The token buffer between parses (Builder::toks_mut): a later parse lexes into its capacity.
+    toks: Vec<Tok>,
     /// The offsets of the tokens of SH_ESC_KIDS with a backslash in this source (lexed), ascending:
     /// almost always none.
     esc: Vec<u32>,
@@ -589,6 +591,7 @@ impl<'s> Builder for Ast<'s> {
     #[inline(always)] fn restore(&mut self, ck: (usize, usize)) { self.slab.truncate(ck.0); self.owned.truncate(ck.1); }
     fn dummy_h() -> Slot { Slot::default() }
     #[inline(always)] fn workspace_mut(&mut self) -> Option<&mut Workspace<Slot>> { Some(&mut self.ws) }
+    #[inline(always)] fn toks_mut(&mut self) -> Option<&mut Vec<Tok>> { Some(&mut self.toks) }
     fn tok_range(&self, _h: Slot) -> (u32, u32) { (0, 0) }
     #[inline(always)] fn tag(&mut self, scratch: &mut Vec<Slot>, t: i32) { let n = scratch.len(); scratch[n - 1].tag = t; }
     #[inline(always)] fn rec(&mut self, k: usize, v: usize) { self.q[k] = v; }
@@ -603,6 +606,8 @@ impl<'s> Builder for Ast<'s> {
 pub fn parse_shape(src: &str) -> Result<Ast<'_>, String> {
     let mut a = Ast::default();
     parse_shape_into(src, &mut a)?;
+    // One parse: the token buffer kept for a next parse is not held by the AST it returns.
+    a.toks = Vec::new();
     Ok(a)
 }
 /** parse_shape into \`a\`, emptied first: its arenas, slab and buffers keep their capacity. */
