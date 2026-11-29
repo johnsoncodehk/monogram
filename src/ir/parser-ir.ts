@@ -1605,38 +1605,6 @@ const stepKids = (s: Step): Step[] => {
     default: return [];
   }
 };
-/** The rules whose node may be the FIRST slot an arm of a rule in `roots` leaves, transitively, and
- * `roots` themselves: the rules a node's head leaf may come from (a node's head span is its first
- * child's; PrattRule.ledNotLeftLeaf reads it). Over-approximated: a rule call, an optional or
- * repeated step and an alternation with a branch that may leave nothing do not end the scan of an
- * arm; a literal or token step (its leaf) does. A Pratt rule's first slot is a NUD arm's: a led's,
- * a binary or postfix operator's is the left operand, the rule itself. */
-export function headRules(rules: readonly RuleIR[], roots: Iterable<string>): Set<string> {
-  const byName = new Map(rules.map((r) => [r.name, r]));
-  const out = new Set<string>(), todo = [...roots];
-  // Whether the step surely leaves a slot; it queues every rule it may call before one.
-  const leaves = (s: Step): boolean => {
-    switch (s.t) {
-      case 'lit': case 'tok': case 'altlit': return true;
-      case 'rule': case 'ruleBp': todo.push(s.name); return false;
-      case 'seq': case 'ctx': return seqLeaves(s.steps);
-      case 'sep': return leaves(s.elem);
-      case 'opt': seqLeaves(s.steps); return false;
-      case 'star': leaves(s.step); return false;
-      case 'alt': return s.branches.map(seqLeaves).every((b) => b);   // every branch scanned
-      default: return false;   // zero-width
-    }
-  };
-  const seqLeaves = (steps: readonly Step[]): boolean => steps.some(leaves);   // `some` stops at the first that leaves one
-  for (let n = todo.pop(); n !== undefined; n = todo.pop()) {
-    if (out.has(n)) continue;
-    out.add(n);
-    const r = byName.get(n);
-    if (r === undefined) continue;
-    for (const body of r.kind === 'rd' ? r.alts : [...r.nudBrackets.map((b) => b.steps), ...r.nudSeqs, ...r.nudCapped.map((c) => c.steps)]) seqLeaves(body);
-  }
-  return out;
-}
 
 // ── Forms: what is built, and what is only recognized ──
 // A lookahead runs its body and then undoes everything the body did (see `look`), so nothing the
@@ -2088,11 +2056,35 @@ export function prattTakesBp(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahe
   return nudTakesBp(r) || r.binary.length > 0 || r.postfix.length > 0 || r.prefix.length > 0 || r.ledLbp.some((l) => l !== null) || r.ledRebind.some((x) => x !== null && x !== undefined) || calledAtBp(ir).has(r.name);
 }
 
-type PrattIR = Pick<ParserIR, 'rules' | 'lookaheads' | 'tokens' | 'tpl' | 'elements' | 'identToken' | 'identLike' | 'puncts' | 'gtComps'>;
-/** A Pratt rule's `bp` function (its operator loop): prattShell prints it with the rule's other
- * functions; a target may print it again under another lowering (target-rust's value form). */
-export function prattBp(r: PrattRule, ir: PrattIR, ids: LexIdPlan, L: PrattLowering): string {
+export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookaheads' | 'tokens' | 'tpl' | 'elements' | 'identToken' | 'identLike' | 'puncts' | 'gtComps'>, ids: LexIdPlan, L: PrattLowering): string {
   const cond = (steps: Step[]) => armConj(steps, L.steps);
+  const armCond = (i: number, steps: Step[]) => accCond(r.nudForm?.[i], cond(steps), L.steps);
+  const tailCap = (fromTail: boolean): NodeCap => (fromTail ? 'tail' : 'none');
+  const d = r.nudDispatch;
+  const nudArm = (i: number, keyed: boolean): string => {
+    const a = r.nudOrder[i]!;
+    switch (a.kind) {
+      case 'tok': {
+        const k = r.nudToks[a.index]!;
+        const leaf = L.ifAll([...(keyed ? [] : [L.kidIs(kidOf(ids, k))]), L.beats(i, L.leafEnd)], L.nudLeaf(i));
+        return r.nudTplHole === undefined || !ir.tpl || k !== ir.tpl.token ? leaf : `${leaf}\n${L.nudTpl(i, r.nudTplHole)}`;
+      }
+      case 'bracket': {
+        const b = r.nudBrackets[a.index]!;
+        return L.ifAll(keyed ? [] : [L.lidIs(lidOf(ids, b.first))], L.nudSeq(i, armCond(i, b.steps), r.nudBracketClosesTail[a.index]!, tailCap(r.nudBracketCapsFromTail[a.index]!)));
+      }
+      case 'seq': {
+        const g = r.nudSeqGuard[a.index]!;
+        return L.ifAll([...(a.capBp !== undefined ? [L.capBelow(a.capBp)] : []), ...L.nudGuard(g, keyed)], L.nudSeq(i, armCond(i, guardedSteps(g, r.nudSeqs[a.index]!)), r.nudSeqClosesTail[a.index]!, tailCap(r.nudSeqCapsFromTail[a.index]!)));
+      }
+      case 'capped': {
+        const c = r.nudCapped[a.index]!;
+        const g = r.nudCappedGuard[a.index]!;
+        return L.ifAll([L.capBelow(c.capBp), ...L.nudGuard(g, keyed)], L.nudSeq(i, armCond(i, guardedSteps(g, c.steps)), false, 'arm'));
+      }
+      case 'prefix': return L.nudPrefix(i);
+    }
+  };
   const G = L.led;
   const ledIf = (i: number) => {
     const parts: string[] = [];
@@ -2128,40 +2120,8 @@ export function prattBp(r: PrattRule, ir: PrattIR, ids: LexIdPlan, L: PrattLower
   // A rule without postfix (binary) operators prints no postfix (binary) test: its row has no such
   // field, and a test that never passes still costs its instructions on every iteration.
   const hasBin = r.binary.length > 0, hasPost = r.postfix.length > 0;
-  return [L.bpOpen(r.leds.length > 0 || r.postfixToks.length > 0, nudTakesBp(r), prattTakesBp(r, ir), prattTail(r)), ...(r.leds.length > 0 || hasPost || hasBin ? [L.opRow] : []), leds, postToks, ...(hasPost ? [L.postfixOp] : []), hasBin ? L.binary : L.noBinary, ...(L.leftDone ? [L.leftDone] : []), L.bpClose].join('\n');
-}
-
-export function prattShell(r: PrattRule, ir: PrattIR, ids: LexIdPlan, L: PrattLowering): string {
-  const cond = (steps: Step[]) => armConj(steps, L.steps);
-  const armCond = (i: number, steps: Step[]) => accCond(r.nudForm?.[i], cond(steps), L.steps);
-  const tailCap = (fromTail: boolean): NodeCap => (fromTail ? 'tail' : 'none');
-  const d = r.nudDispatch;
-  const nudArm = (i: number, keyed: boolean): string => {
-    const a = r.nudOrder[i]!;
-    switch (a.kind) {
-      case 'tok': {
-        const k = r.nudToks[a.index]!;
-        const leaf = L.ifAll([...(keyed ? [] : [L.kidIs(kidOf(ids, k))]), L.beats(i, L.leafEnd)], L.nudLeaf(i));
-        return r.nudTplHole === undefined || !ir.tpl || k !== ir.tpl.token ? leaf : `${leaf}\n${L.nudTpl(i, r.nudTplHole)}`;
-      }
-      case 'bracket': {
-        const b = r.nudBrackets[a.index]!;
-        return L.ifAll(keyed ? [] : [L.lidIs(lidOf(ids, b.first))], L.nudSeq(i, armCond(i, b.steps), r.nudBracketClosesTail[a.index]!, tailCap(r.nudBracketCapsFromTail[a.index]!)));
-      }
-      case 'seq': {
-        const g = r.nudSeqGuard[a.index]!;
-        return L.ifAll([...(a.capBp !== undefined ? [L.capBelow(a.capBp)] : []), ...L.nudGuard(g, keyed)], L.nudSeq(i, armCond(i, guardedSteps(g, r.nudSeqs[a.index]!)), r.nudSeqClosesTail[a.index]!, tailCap(r.nudSeqCapsFromTail[a.index]!)));
-      }
-      case 'capped': {
-        const c = r.nudCapped[a.index]!;
-        const g = r.nudCappedGuard[a.index]!;
-        return L.ifAll([L.capBelow(c.capBp), ...L.nudGuard(g, keyed)], L.nudSeq(i, armCond(i, guardedSteps(g, c.steps)), false, 'arm'));
-      }
-      case 'prefix': return L.nudPrefix(i);
-    }
-  };
-  const bp = prattBp(r, ir, ids, L);
   const nudBp = nudTakesBp(r), takesBp = prattTakesBp(r, ir);
+  const bp = [L.bpOpen(r.leds.length > 0 || r.postfixToks.length > 0, nudBp, takesBp, prattTail(r)), ...(r.leds.length > 0 || hasPost || hasBin ? [L.opRow] : []), leds, postToks, ...(hasPost ? [L.postfixOp] : []), hasBin ? L.binary : L.noBinary, ...(L.leftDone ? [L.leftDone] : []), L.bpClose].join('\n');
   // The committed arm's run-time tests at a key (CommitTest): its token / literal unless the key
   // decides it, its guard's remaining tests, a capped arm's binding power.
   const tests = (t: CommitTest): string[] => {
