@@ -20,8 +20,9 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { emitParser } from '../src/targets/target.ts';
+import { emitHighlighter } from '../src/emit.ts';
 import { jsTarget } from '../src/targets/target-js.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
@@ -44,6 +45,18 @@ const CASES: { name: string; path: string; samples: string[] }[] = [
   { name: 'yaml', path: '../yaml.ts', samples: ['a: 1\nb:\n  - x\n  - y\nc: {k: v, n: [1, 2]}\n', '# comment\nkey: "quoted"\nblock: |\n  line one\n  line two\n', 'a:\n'] },
   { name: 'html', path: '../html.ts', samples: ['<div class="a">hi<br>there</div>', '<!-- c --><p>a < b</p><script>if (a < b) {}</script>', '<ul><li>one</li><li>two</li></ul>', '<p>unclosed <b>bold'] },
   { name: 'envspec', path: './fixtures/envspec.ts', samples: ['A=1\nB=2\n', 'A=fn(1,\n2)\nB=3\n', 'A=1\n# c\nB=2', 'A=1\n\n\nB=2'] },
+];
+
+// The direct highlighter's expected spans (start, end, role) per input: see its check at the end.
+const HIGHLIGHT_GOLDEN: { grammar: 'typescript' | 'javascript'; src: string; tree: boolean; spans: [number, number, string][] }[] = [
+  { grammar: 'typescript', src: "function f<T>(x: T): Map<T, number> {}", tree: true, spans: [[0, 8, 'storage.type.function'], [9, 10, 'entity.name.function'], [10, 11, 'keyword.operator.relational'], [11, 12, 'entity.name.type'], [12, 13, 'keyword.operator.relational'], [13, 14, 'punctuation.bracket.round'], [14, 15, 'variable.other'], [15, 16, 'punctuation'], [17, 18, 'entity.name.type'], [18, 19, 'punctuation.bracket.round'], [19, 20, 'punctuation'], [21, 24, 'entity.name.type'], [24, 25, 'keyword.operator.relational'], [25, 26, 'entity.name.type'], [26, 27, 'punctuation.separator.comma'], [28, 34, 'entity.name.type'], [34, 35, 'keyword.operator.relational'], [36, 37, 'punctuation.bracket.curly'], [37, 38, 'punctuation.bracket.curly']] },
+  { grammar: 'typescript', src: "let o = { k: 1 }; o.k;", tree: true, spans: [[0, 3, 'storage.type'], [4, 5, 'variable.other'], [6, 7, 'keyword.operator.assignment'], [8, 9, 'punctuation.bracket.curly'], [10, 11, 'variable.other.property'], [11, 12, 'punctuation'], [13, 14, 'constant.numeric.decimal'], [15, 16, 'punctuation.bracket.curly'], [16, 17, 'punctuation.terminator.statement'], [18, 19, 'variable.other'], [19, 20, 'punctuation.accessor'], [20, 21, 'variable.other.property'], [21, 22, 'punctuation.terminator.statement']] },
+  { grammar: 'typescript', src: "for (const of of get) async(type);", tree: true, spans: [[0, 3, 'keyword.control.loop'], [4, 5, 'punctuation.bracket.round'], [5, 10, 'storage.type'], [11, 13, 'variable.other'], [14, 16, 'keyword.control.loop'], [17, 20, 'variable.other'], [20, 21, 'punctuation.bracket.round'], [22, 27, 'variable.other'], [27, 28, 'punctuation.bracket.round'], [28, 32, 'variable.other'], [32, 33, 'punctuation.bracket.round'], [33, 34, 'punctuation.terminator.statement']] },
+  { grammar: 'typescript', src: "/** d */ type A = B; // c", tree: true, spans: [[0, 8, 'comment.block.documentation'], [9, 13, 'storage.type.type'], [14, 15, 'entity.name.type'], [16, 17, 'keyword.operator.assignment'], [18, 19, 'entity.name.type'], [19, 20, 'punctuation.terminator.statement'], [21, 25, 'comment.line.double-slash']] },
+  { grammar: 'typescript', src: "let t = `a${b}c`;", tree: true, spans: [[0, 3, 'storage.type'], [4, 5, 'variable.other'], [6, 7, 'keyword.operator.assignment'], [8, 10, 'string.quoted.other.template'], [10, 12, 'punctuation.definition.template-expression'], [12, 13, 'variable.other'], [13, 14, 'punctuation.definition.template-expression'], [14, 16, 'string.quoted.other.template'], [16, 17, 'punctuation.terminator.statement']] },
+  { grammar: 'typescript', src: "let s = \"abc", tree: true, spans: [[0, 3, 'storage.type'], [4, 5, 'variable.other'], [6, 7, 'keyword.operator.assignment'], [8, 12, 'string.quoted.double']] },
+  { grammar: 'typescript', src: "let q = `\\u{zz}`; x", tree: false, spans: [[0, 3, 'storage.type'], [4, 5, 'variable.other'], [6, 7, 'keyword.operator.assignment']] },
+  { grammar: 'javascript', src: "class C { get x() { return this.y; } }", tree: true, spans: [[0, 5, 'storage.type.class'], [6, 7, 'entity.name.type'], [8, 9, 'punctuation.bracket.curly'], [10, 13, 'storage.type.property'], [14, 15, 'variable.other.property'], [15, 16, 'punctuation.bracket.round'], [16, 17, 'punctuation.bracket.round'], [18, 19, 'punctuation.bracket.curly'], [20, 26, 'keyword.control.flow'], [27, 31, 'variable.language.this'], [31, 32, 'punctuation.accessor'], [32, 33, 'variable.other.property'], [33, 34, 'punctuation.terminator.statement'], [35, 36, 'punctuation.bracket.curly'], [37, 38, 'punctuation.bracket.curly']] },
 ];
 
 const RUNNER = (samples: string[]) => `import { parse, visit, tree, tokenize } from './parser.ts';
@@ -133,8 +146,11 @@ for (const c of CASES) {
 }
 
 // The portable TypeScript target's module (what a user of the target builds), default and with
-// total parsing, for every grammar it emits: it type-checks alone under `tsc --strict` with the
-// options that reject anything unused (as the project's own tsconfig.json), in one tsc run.
+// total parsing, for every grammar it emits, and the direct highlighter module (emitHighlighter:
+// the parser with total parsing and trivia, and src/editor/gen-direct.ts) of javascript and
+// typescript: each type-checks alone under `tsc --strict` with the options that reject anything
+// unused (as the project's own tsconfig.json), in one tsc run. The highlighter module then runs
+// from there on the inputs of HIGHLIGHT_GOLDEN and gives exactly their (start, end, role) spans.
 // target-js is exempt from these four options: it is retiring (replaced by this target) and its
 // emission still has 159 such diagnostics (112 unreachable statements after a matcher's
 // exhaustive return, 41 unused locals, 6 all-unused declarations); the exemption ends when
@@ -150,6 +166,7 @@ for (const c of CASES) {
       writeFileSync(join(dir, `${name}${suffix}.ts`), emitParser(grammar, tsTarget, opts));
       files.push(`${name}${suffix}.ts`);
     }
+    if (name === 'typescript' || name === 'javascript') { writeFileSync(join(dir, `${name}-highlight.ts`), emitHighlighter(grammar)); files.push(`${name}-highlight.ts`); }
   }
   let log = '';
   try {
@@ -159,6 +176,20 @@ for (const c of CASES) {
   for (const f of files) {
     const errs = log.split('\n').filter((l) => l.startsWith(`${f}(`));
     check(`tsTarget ${f}: type-checks alone (tsc --strict, nothing unused)`, log === '' || (attributed && errs.length === 0), errs.slice(0, 10).join('\n') || log.slice(0, 600));
+  }
+
+  // The direct highlighter's spans, written out so that a change of a role shows in review: a
+  // declaration name, a type reference and type parameter, a member key and a property access,
+  // contextual words read as names (`of`, `get`, `async`, `type`), comments, a template with a hole,
+  // an unterminated string (total parsing), a text total lexing does not continue past (an invalid
+  // escape in a template: no tree, the tokens' own roles up to the error), and javascript's.
+  for (const c of HIGHLIGHT_GOLDEN) {
+    const m = await import(pathToFileURL(join(dir, `${c.grammar}-highlight.ts`)).href) as { highlight(src: string): { spans: Uint32Array; tree: boolean }; HIGHLIGHT_ROLES: readonly string[] };
+    const { spans, tree } = m.highlight(c.src);
+    const got: [number, number, string][] = [];
+    for (let i = 0; i < spans.length; i += 3) got.push([spans[i]!, spans[i + 1]!, m.HIGHLIGHT_ROLES[spans[i + 2]!]!]);
+    const show = (xs: [number, number, string][]) => xs.map(([a, b, r]) => `${JSON.stringify(c.src.slice(a, b))} ${r}`).join(', ');
+    check(`highlight (${c.grammar}) ${JSON.stringify(c.src)}`, tree === c.tree && JSON.stringify(got) === JSON.stringify(c.spans), `tree ${tree}; got ${show(got)}\n    want ${show(c.spans)}`);
   }
 }
 

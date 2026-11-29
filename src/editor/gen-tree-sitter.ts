@@ -4,7 +4,7 @@ import { buildLr, END, type LeafGraph, type LrAnalysis } from './lr-automaton.ts
 import { info as tokenPatternInfo, continuesAt, type CSet } from '../grammar/lex-match-plan.ts';
 import { analyzeGrammar, findEntryRule, hasMarker } from '../grammar/grammar-analysis.ts';
 import { identifierClassesOf, uniClassRanges, uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
-import { positionRules, scopeToCapture, tokenCapture, declarationNames, type PositionRule } from './highlight-roles.ts';
+import { positionRules, scopeToCapture, tokenCapture, declarationNames, literalRole, identifierNameHints, type PositionRule } from './highlight-roles.ts';
 import { tokenPatternFirstCharSet, type TokenPatternFirstSet, tokenPatternIsNever, tokenPatternLiteralPrefix, tokenPatternLiteralPrefixes, tokenPatternSource, tokenPatternStringDelimiters, tokenPatternTrailingCharClass } from '../grammar/token-pattern.ts';
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -3635,38 +3635,15 @@ function buildHighlightsScm(grammar: Grammar, ctx: GrammarJsContext): string {
   // A `constant.language*` word that the identifier admits (no always-reserved word: JavaScript's
   // `undefined`, an identifier whose value the runtime provides) is such a name too.
   const alwaysReserved = new Set(ctx.reserved.plan.sets[0]?.words ?? []);
-  const identNameHints: { lit: string; cap: string }[] = [];
-  for (const [lit, scopes] of scopeOverrides) {
-    if (lit.startsWith('.')) continue; // property-name overrides handled separately
-    if (allLiterals.has(lit)) {                                  // real grammar token
-      const cap = scopeToCapture(scopes[0]);
-      if (cap) add(cap, lit);
-    }
-    const nameScope = scopes.find(s => s === 'support' || s.startsWith('support.') || ((s === 'constant.language' || s.startsWith('constant.language.')) && !alwaysReserved.has(lit)));
-    const nameCap = nameScope && scopeToCapture(nameScope);
-    if (nameCap && nameCap !== '@type' && nameCap !== '@type.builtin') identNameHints.push({ lit, cap: nameCap });
-  }
-  // Keyword literals with no scope override → @keyword.
-  for (const lit of allLiterals) {
-    if (!isKeywordLiteral(lit)) continue;
-    if (scopeOverrides.has(lit)) continue;
-    add('@keyword', lit);
-  }
-  // Symbolic operators from the prec table with no override → @operator.
-  for (const lvl of grammar.precs) {
-    for (const op of lvl.operators) {
-      if (isKeywordLiteral(op.value)) continue;
-      if (scopeOverrides.has(op.value)) continue;
-      add('@operator', op.value);
-    }
-  }
-  // Remaining symbolic literals with no override → @punctuation.delimiter.
-  for (const lit of allLiterals) {
-    if (isKeywordLiteral(lit)) continue;
-    if (scopeOverrides.has(lit)) continue;
-    if ([...grammar.precs].some(l => l.operators.some(o => o.value === lit))) continue;
-    add('@punctuation.delimiter', lit);
-  }
+  const identNameHints = identifierNameHints(grammar, alwaysReserved).map(h => ({ lit: h.lit, cap: scopeToCapture(h.role)! }));
+  // Every literal's capture is its role (highlight-roles.ts literalRole): the scoped ones first,
+  // then those with no scope override: words, the precedence table's operators, punctuation.
+  const litCapture = (lit: string) => { const cap = scopeToCapture(literalRole(grammar, lit)); if (cap) add(cap, lit); };
+  for (const [lit] of scopeOverrides) if (!lit.startsWith('.') && allLiterals.has(lit)) litCapture(lit);
+  const unscoped = (lit: string) => !scopeOverrides.has(lit);
+  for (const lit of allLiterals) if (unscoped(lit) && isKeywordLiteral(lit)) litCapture(lit);
+  for (const lvl of grammar.precs) for (const op of lvl.operators) if (unscoped(op.value) && !isKeywordLiteral(op.value)) litCapture(op.value);
+  for (const lit of allLiterals) if (unscoped(lit) && literalRole(grammar, lit) === 'punctuation') litCapture(lit);
 
   // ── C. Token-node captures (numbers, strings, comments, regex, decorators) ──
   // These reference the named token rule by its snake name.

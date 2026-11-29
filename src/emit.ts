@@ -16,3 +16,18 @@ export { jsTarget } from './targets/target-js.ts';
 export { tsTarget } from './targets/target-ts.ts';
 export { goTarget } from './targets/target-go.ts';
 export { rustTarget } from './targets/target-rust.ts';
+
+import type { Grammar } from './grammar/types.ts';
+import { emitParser } from './targets/target.ts';
+import { tsTarget } from './targets/target-ts.ts';
+import { emitDirectHighlighter } from './editor/gen-direct.ts';
+
+/**
+ * emitHighlighter(grammar) → one self-contained TypeScript module that highlights a text with the
+ * grammar's own parser: the tsTarget parser with total parsing and trivia (every input has a
+ * tree; comments are read from the gaps between tokens) and the direct highlighter over its tree
+ * (src/editor/gen-direct.ts): `highlight(src)` → (start, end, role) triples, `HIGHLIGHT_ROLES`.
+ */
+export function emitHighlighter(grammar: Grammar): string {
+  return emitParser(grammar, tsTarget, { recovery: true, trivia: true }) + emitDirectHighlighter(grammar);
+}
