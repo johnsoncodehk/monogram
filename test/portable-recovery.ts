@@ -370,6 +370,12 @@ const DAMAGE_CASES: Record<string, [string, string, number, number, boolean][]> 
     ['new tag`x${1 + 1}`();', 'new tag`x${1 + 1}`get ();', 18, 0, false],
     // Unstable: `?.` skipped, the template is no tag's any more (the node that held `a?.` is gone).
     ['a?.`x`;', '?.`x`;', 0, 1, false],
+    // Unstable: `x` becomes `super`'s member name (`super $missing(.) x`): a `$missing` next to the
+    // mutant's own edited text is not the original's (the edit `super` needs no `.`).
+    ['import a from "m"\nx', 'import a from super\nx', 14, 3, false],
+    // Unstable: the edit's `}` closes the switch and the switch's own `}` lands in `$error`; a repair
+    // as cheap keeps it (`test(x) $error(}) }`): an unedited token changed owner.
+    ['switch (a) { default: /re/.test(x); }', 'switch (a) { default: /re/.test(x)} }', 34, 1, false],
   ],
 };
 
