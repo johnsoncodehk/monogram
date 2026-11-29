@@ -123,21 +123,30 @@ listed in [ROADMAP.md](ROADMAP.md#1-one-portable-engine-one-shared-runtime-descr
   - TS: `const d = createDoc(src);` then `d.root() === null`, `d.lexError()` → `{ off, message }` (null when it lexes);
   - Go (`Doc` and `DocWith`, the `Document` interface): `d := NewDoc(src)` then `d.Root() < 0`, `d.LexError()` → `*LexError{Off, Msg}` (nil when it lexes);
   - Rust: `let d = Doc::new(src)` then `d.root_handle().is_none()`, `d.lex_error()` → `Option<&LexError>` (`off`, `msg`).
-  A recovering emission (`{ recovery: true }`) does not change this: its `parseTotal` gives no
-  root and the lexer's error as its one diagnostic for such a text, and the `Doc` parses strictly.
+  A recovering emission (`{ recovery: true }`) does not change this for the `Doc`, which parses
+  strictly; its `parseTotal` lexes totally (below).
   Inside the portable lexers an error is a returned value, never a throw or panic used for
   control flow.
 - Total parsing is an emit option: `emitParser(grammar, target, { recovery: true })` appends a
-  region to the module (the default emission is unchanged: all of it is in the module, in order;
-  the TypeScript module also has the helpers and variables only the region reads, which the
-  default one leaves out; without the option the entry below does not exist). It adds TS
+  region to the module, and its lexer takes a `total` flag (the default emission is unchanged; the
+  recovery module's strict entries lex as the default module does; the TypeScript module also has
+  the helpers and variables only the region reads, which the default one leaves out; without the
+  option the entry below does not exist). It adds TS
   `parseTotal(src, builder) -> { root, errors }`, Go `ParseTotal(src, b) (h, ok, errs)`, Rust
   `parse_total(src, &mut b) -> (Option<H>, Vec<Diagnostic>)`. It never throws or panics on input:
   an accepted text gives `parseWith`'s root and no errors; a text the parser rejects gives a tree
   all the same, with its repairs: zero-width `$missing` nodes where a literal, a token or an
   operand the parse required is absent, `$error` nodes over tokens it skipped, and one diagnostic
-  `{ offset, end, message, related? }` per repair, in order (a text the lexer refuses gives no
-  tree and the lexer's error). The error of the strict parse comes with them (TS `strict`). It is
+  `{ offset, end, message, related? }` per repair, in order. The text is lexed totally
+  (src/ir/lex-family.ts `openForm`; TS `tokenizeTotal`): where no token matches, an unterminated
+  token is delivered as its kind up to where its declaration ends it (a single-line string before
+  the line terminator; a block comment, or a multi-line string, at the end of input) with one
+  diagnostic `unterminated <Kind>` over it, and lexing goes on after it; a character no token
+  begins with is a token no rule accepts, which the repairs skip. An unclosed regex stays the strict
+  lex's division (`/x//a` is valid and needs it). A lexer error a total lex does not continue past
+  yet (a template's, an identifier escape's) gives no tree and parse()'s error. The error of the
+  strict parse comes with them (TS `strict`; for a text a total lex found an error in, parse()'s
+  error: the strict lexer's, or the strict parse's). It is
   the interpreter's primary error: the token where the entry rule stopped
   (`unexpected 'x'`, with `after successful parse` when the entry rule consumed tokens and input
   is left over). Its related location is the furthest token the parse examined, when that lies
