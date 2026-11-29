@@ -256,11 +256,17 @@ function totalCheck(r: Runner, sessions: { init: string; batches: EditBatch[] }[
 }
 // Parsed strictly: a tree and no diagnostic at all.
 const strictTree = (q: TotalState): boolean => q.x !== null && q.g.length === 0 && q.p === null;
-// The same sessions in two targets: equal states (every text here is ASCII: equal offsets).
+// The same sessions in two targets: equal states (every text here is ASCII: equal offsets). Not the
+// entries reused: each target's equal its own strict Doc's (checked per runner), and the Go and Rust
+// Docs re-parse afresh when their arena holds too much garbage (shouldReclaim), the TS one never.
 function crossCheck(a: TotalState[][], b: TotalState[][], who: string, name: (i: number) => string, bad: string[]): void {
   a.forEach((s, i) => {
-    const diff = s.findIndex((x, k) => { const y = b[i]?.[k]; return !y || !sameState(x, y) || x.r !== y.r || x.u !== y.u; });
-    if (diff >= 0) bad.push(`${who}: ${name(i)}, state ${diff} differs: ${JSON.stringify(s[diff]).slice(0, 200)} vs ${JSON.stringify(b[i]?.[diff] ?? null).slice(0, 200)}`);
+    const diff = s.findIndex((x, k) => { const y = b[i]?.[k]; return !y || !sameState(x, y) || x.r !== y.r; });
+    if (diff >= 0) {
+      const x = s[diff]! as Record<string, unknown>, y = (b[i]?.[diff] ?? {}) as Record<string, unknown>;
+      const fields = Object.keys(x).filter((f) => JSON.stringify(x[f]) !== JSON.stringify(y[f]));
+      bad.push(`${who}: ${name(i)}, state ${diff} differs in ${fields.join(', ')}: ${fields.map((f) => `${f} ${JSON.stringify(x[f]).slice(0, 120)} vs ${JSON.stringify(y[f]).slice(0, 120)}`).join('; ')}`);
+    }
   });
 }
 // a token of no kind and no literal: a character no token begins with
