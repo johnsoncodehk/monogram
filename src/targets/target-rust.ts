@@ -2807,8 +2807,13 @@ ${rsNeed('ahead') ? `    #[inline(always)]
     /// finish of engine arm A, its node pushed (an accept site's hand-over: rsAcceptRs).
     #[inline(always)]
     fn fin_push<const A: u16>(&mut self, sb: usize, fallback_off: usize, tok_start: usize) {
+        let n = self.scratch.len();
         let (h, _, present) = self.b.finish_arm::<{ A }>(&mut self.scratch, sb, fallback_off as u32, tok_start as u32, self.pos as u32, &self.toks);
-        if present { self.scratch.push(h); }
+        if !present { return; }
+        // Where the arm had a child, the node goes in its first child's place, within the length
+        // the stack had: no capacity check. SAFETY: sb < n <= capacity, and H is Copy (the slots
+        // past the length the finish truncated to are initialized and need no drop).
+        if n > sb { unsafe { self.scratch.set_len(sb + 1); *self.scratch.get_unchecked_mut(sb) = h; } } else { self.scratch.push(h); }
     }
     /// A building call run only to recognize: whether it matched, the node it pushed dropped (rsDropRs).
     #[inline(always)]
