@@ -1071,6 +1071,9 @@ const declMods = modifierRun(['abstract', 'public', 'private', 'protected', 'rea
 // interface, enum, namespace or module) needs nothing after it; every other one ends as a
 // statement does, at `asi()` (tsc's parseSemicolon). An arm that wraps another declaration or
 // statement (`export …`, `declare …`, a modifier or decorator prefix) takes the wrapped one's end.
+// A declaration keyword that tsc takes only when the next token is on its line (isDeclaration:
+// `interface`, `type`, `declare`): after a line break it is an identifier and ends its statement
+// (`interface⏎I {}` is the identifiers `interface` and `I`, then a block).
 const Decl = rule($ => [
   // Function declarations live here (not in Stmt) so that at statement level a
   // leading `function` is preferred as a declaration over an IIFE expression-
@@ -1084,17 +1087,17 @@ const Decl = rule($ => [
   // tsc parses REPEATED `extends` clauses on an interface (`interface I extends A
   // extends B`) — the parser accepts them and the checker reports the duplicate;
   // mirror with many() rather than a single opt() clause.
-  ['interface', ...bindingIdentifier, opt(TypeParams), heritageClauses, '{', many(TypeMember), '}'],   // shared heritage: repeated/order-free extends+implements, `extends Foo?.Bar`, empty `extends {`
-  ['type', ...bindingIdentifier, opt(TypeParams), '=', Type, asi()],   // type-alias name can't be a reserved word (`type void = …`); contextual type keywords (`string`/`any`/…) stay valid
+  ['interface', sameLine, ...bindingIdentifier, opt(TypeParams), heritageClauses, '{', many(TypeMember), '}'],   // shared heritage: repeated/order-free extends+implements, `extends Foo?.Bar`, empty `extends {`
+  ['type', sameLine, ...bindingIdentifier, opt(TypeParams), '=', Type, asi()],   // type-alias name can't be a reserved word (`type void = …`); contextual type keywords (`string`/`any`/…) stay valid
   ...classDecls,   // a class with no decorator or modifier; with them, the prefix arm below
   ['enum', ...bindingIdentifier, '{', sep(EnumMember, ','), '}'],
-  ['declare', 'function', opt('*'), ...bindingIdentifier, opt(TypeParams), '(', sep(Param, ','), ')', opt(":", ReturnType), asi()],
+  ['declare', sameLine, 'function', opt('*'), ...bindingIdentifier, opt(TypeParams), '(', sep(Param, ','), ')', opt(":", ReturnType), asi()],
   // ambient module shorthand `declare module "foo";` (no body — the module arm below
   // requires `{…}`) and `declare global { … }` (global-scope augmentation; `global`
   // is a contextual-keyword block, not a namespace name). tsc accepts both.
-  ['declare', 'module', String_, asi()],
-  ['declare', 'global', '{', many(Stmt), '}'],
-  arm('declared', field('declareKeyword', 'declare'), field('declaration', alt(arm('decl', field('decl', $)), arm('statement', field('stmt', Stmt))))),
+  ['declare', sameLine, 'module', String_, asi()],
+  ['declare', sameLine, 'global', '{', many(Stmt), '}'],
+  arm('declared', field('declareKeyword', 'declare'), sameLine, field('declaration', alt(arm('decl', field('decl', $)), arm('statement', field('stmt', Stmt))))),
   // A declaration's prefix: decorators, then modifier words, parsed ONCE; the declaration it
   // prefixes is chosen after it (tsc's parseDeclaration: decorators, modifiers, then the keyword).
   // A second decorator run follows `export` (the export arms read it, `@dec export @e class C
