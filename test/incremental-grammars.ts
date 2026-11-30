@@ -4,20 +4,26 @@
 // token algebras) was ungated. Grammar-agnostic by construction:
 //
 //   inputs come from the generative walker (grammar-gen), edit scripts are seeded
-//   char-level mutations, and every step checks THREE things on the handle API:
-//     1. edited tree + errors ≡ a fresh handle parse of the same text (byte-equal)
-//     2. tree SELF-CONSISTENCY: every leaf span lies inside all its ancestors'
-//        spans (the engine-internal invariant an external compare can miss when
-//        both sides share a corruption)
+//   char-level mutations, and every step checks these on an edited TOTAL document (the TS
+//   target's recovery emission: createTotalDoc, a document of any text):
+//     1. edited tree + errors + strict error ≡ a fresh total parse (parseTotal) of the text
+//     2. tree SELF-CONSISTENCY: every node and leaf span lies inside all its ancestors'
+//        spans (the invariant an external compare can miss when both sides share a corruption)
 //     3. totality: no step may throw
-//     4. when the edited text lexes cleanly, the session's token columns ≡ tokenize(text)
-//        (markup / indent / newline lexers re-lex from the file head and adopt the shared
-//        token suffix — this pins that splice)
+//     4. the session's tokens ≡ a fresh total lex (tokenizeTotal) of the text (the relexed
+//        window spliced into the kept tokens)
+//
+// TRANSITION: yaml (indent mode) and html (markup mode) are refused by the portable targets, so
+// they still run on the emitted-JS parser's handle API (EMITTED_JS below: edited tree + errors ≡ a
+// fresh handle parse, self-consistency, tokens ≡ tokenize when the text lexes). Exit: they move to
+// the TS target when land/portable-indent-* / land/portable-markup-* is on master.
 //
 //   node test/incremental-grammars.ts
 import { readFileSync, writeFileSync } from 'node:fs';
 import { emitParser } from '../src/targets/target.ts';
 import { jsTarget } from '../src/targets/target-js.ts';
+import { tsTarget } from '../src/targets/target-ts.ts';
+import { cachedEmit } from './emit-cache.ts';
 import { generateInputs } from './grammar-gen.ts';
 import { objectify } from './emitted-obj.ts';
 import { scratchDir } from './scratch.ts';
@@ -31,9 +37,97 @@ type Diag = { offset: number; end: number; message: string };
 type Cst = { root: number; errors: Diag[] };
 type Parser = { parse(s: string): Cst; edit(cst: Cst, edits: Edit[]): void; visit(cst: Cst, fns: object): void; tree: import('./emitted-obj.ts').TreeView & { lenOf(id: number): number; leafOffsetOf(e: number, tb: number): number; leafEndOf(e: number, tb: number): number } };
 type Tok = { type: string; text: string; offset: number; newlineBefore: boolean; commentBefore: boolean; multilineFlowBefore: boolean };
-type Em = { createParser(): Parser & { tokenAt(cst: Cst, i: number): Tok }; tokenize(s: string): Tok[] };
+type JsEm = { createParser(): Parser & { tokenAt(cst: Cst, i: number): Tok }; tokenize(s: string): Tok[] };
+type TsCst = { rule?: string; offset: number; end: number; children?: TsCst[] };
+type TsDiag = { offset: number; end: number; message: string };
+type TotalDoc = { root(): TsCst | null; errors(): TsDiag[]; strict(): TsDiag | undefined; tokens(): unknown[]; edit(edits: Edit[]): void };
+type TsEm = { createTotalDoc(s: string): TotalDoc; parseTotal(s: string, b: unknown): { root: TsCst | null; errors: TsDiag[]; strict?: TsDiag }; tokenizeTotal(s: string): unknown[]; cstBuilder: unknown };
+
+// One engine's documents as the gate drives them: a session document opened on a text and edited,
+// its comparison key (tree + errors), the session's token check and its self-consistency (null:
+// holds; else what is wrong); and a fresh parse's key and whether that parse has errors.
+type Session = { open(text: string): void; edit(e: Edit): void; key(): string; tokens(next: string): string | null; consistent(): string | null };
+type Engine = { session(): Session; fresh(text: string): { key: string; errors: boolean } };
+
+function tsSelfConsistent(root: TsCst | null): string | null {
+  // no tree: a text whose total lex stops (an invalid escape in a template); the key compare has
+  // checked that a fresh parse has none either
+  if (root === null) return null;
+  let bad: string | null = null;
+  (function walk(n: TsCst, lo: number, hi: number) {
+    if (bad !== null) return;
+    if (n.offset < lo || n.end > hi || n.offset > n.end) { bad = `${n.children ? 'node' : 'leaf'} span [${n.offset},${n.end}) outside parent [${lo},${hi})`; return; }
+    if (n.children) for (const c of n.children) walk(c, n.offset, n.end);
+  })(root, root.offset, root.end);
+  return bad;
+}
+function tsEngine(em: TsEm): Engine {
+  const keyOf = (root: unknown, errors: unknown, strict: unknown) => JSON.stringify(root) + JSON.stringify(errors) + JSON.stringify(strict ?? null);
+  return {
+    session() {
+      let d: TotalDoc;
+      return {
+        open(text) { d = em.createTotalDoc(text); },
+        edit(e) { d.edit([e]); },
+        key() { return keyOf(d.root(), d.errors(), d.strict()); },
+        tokens(next) {
+          const want = em.tokenizeTotal(next), got = d.tokens();
+          if (JSON.stringify(got) === JSON.stringify(want)) return null;
+          let i = 0; while (i < want.length && JSON.stringify(want[i]) === JSON.stringify(got[i])) i++;
+          return `token ${i} ≠ tokenizeTotal: ${JSON.stringify(got[i])} vs ${JSON.stringify(want[i])}`;
+        },
+        consistent() { return tsSelfConsistent(d.root()); },
+      };
+    },
+    fresh(text) { const t = em.parseTotal(text, em.cstBuilder); return { key: keyOf(t.root, t.errors, t.strict), errors: t.errors.length > 0 }; },
+  };
+}
+function jsEngine(em: JsEm): Engine {
+  const fp = em.createParser();
+  const keyOf = (p: Parser, c: Cst) => JSON.stringify(objectify(p.tree, (fns) => p.visit(c, fns))) + JSON.stringify(c.errors);
+  return {
+    session() {
+      const p = em.createParser();
+      let c: Cst;
+      return {
+        open(text) { c = p.parse(text); },
+        edit(e) { p.edit(c, [e]); },
+        key() { return keyOf(p, c); },
+        tokens(next) {
+          let want: Tok[];
+          try { want = em.tokenize(next); } catch { return null; /* recovered lex: the tree compare covers it */ }
+          const got = want.map((_, i) => p.tokenAt(c, i));
+          if (JSON.stringify(got) === JSON.stringify(want)) return null;
+          const i = want.findIndex((t, j) => JSON.stringify(t) !== JSON.stringify(got[j]));
+          return `token ${i} ≠ tokenize: ${JSON.stringify(got[i])} vs ${JSON.stringify(want[i])}`;
+        },
+        consistent() { return selfConsistent(p, c); },
+      };
+    },
+    fresh(text) { const c = fp.parse(text); return { key: keyOf(fp, c), errors: c.errors.length > 0 }; },
+  };
+}
 
 const GRAMMARS = ['typescript', 'javascript', 'typescriptreact', 'javascriptreact', 'yaml', 'html', 'test/fixtures/envspec', 'test/fixtures/elementdialect', 'test/fixtures/textdialect'];
+// TRANSITION (see the header): the grammars the TS target refuses; exit: indent / markup mode in the
+// portable targets (land/portable-indent-* / land/portable-markup-* on master), then this goes.
+const EMITTED_JS = new Set(['yaml', 'html']);
+const engines = new Map<string, Engine>();
+async function engineOf(name: string): Promise<Engine> {
+  let e = engines.get(name);
+  if (e) return e;
+  const grammar = (await import(`../${name}.ts`)).default;
+  const emPath = `${TMP}/${name.replace(/\//g, '_')}.mts`;
+  if (EMITTED_JS.has(name)) {
+    writeFileSync(emPath, emitParser(grammar, jsTarget));
+    e = jsEngine((await import(emPath + '?v=' + process.pid)) as JsEm);
+  } else {
+    writeFileSync(emPath, cachedEmit(`${name}.ts`, tsTarget.name, { recovery: true }, () => emitParser(grammar, tsTarget, { recovery: true })));
+    e = tsEngine((await import(emPath + '?v=' + process.pid)) as TsEm);
+  }
+  engines.set(name, e);
+  return e;
+}
 
 let seedState = 0x5EED1E55;
 const rand = () => ((seedState = (seedState * 48271) % 0x7fffffff) / 0x7fffffff);
@@ -94,11 +188,8 @@ let fails = 0;
 const failures: string[] = [];
 for (const name of GRAMMARS) {
   const grammar = (await import(`../${name}.ts`)).default;
-  const emPath = `${TMP}/${name.replace(/\//g, '_')}.mts`;
-  writeFileSync(emPath, emitParser(grammar, jsTarget));
-  const em = (await import(emPath + '?v=' + process.pid)) as Em;
-  const session = em.createParser();
-  const fresh = em.createParser();
+  const eng = await engineOf(name);
+  const session = eng.session();
 
   // a handful of generated documents per grammar, a short edit session on each
   const inputs = generateInputs(grammar, { depth: 4, nestDepth: 4, cap: 5, fuzzRounds: 40, maxInputs: 24, seed: 11 });
@@ -108,8 +199,7 @@ for (const name of GRAMMARS) {
     if (docs >= 8) break;
     docs++;
     let text = input.text;
-    let cst: Cst;
-    try { cst = session.parse(text); } catch (e) {
+    try { session.open(text); } catch (e) {
       fails++; failures.push(`${name}: parse THREW on generated input: ${(e as Error).message.slice(0, 60)}`);
       continue;
     }
@@ -117,30 +207,25 @@ for (const name of GRAMMARS) {
       const { next, edit } = mutate(text);
       totalSteps++;
       if (process.env.TRACE && name === process.env.TRACE) console.log(`  [${name} doc${docs} step${k}]`, JSON.stringify(edit).slice(0, 70), '→', JSON.stringify(next.slice(0, 40)));
-      let fc: Cst;
+      let fc: { key: string; errors: boolean };
       try {
-        session.edit(cst, [edit]);
-        fc = fresh.parse(next);
+        session.edit(edit);
+        fc = eng.fresh(next);
       } catch (e) {
         fails++;
         if (failures.length < 10) failures.push(`${name} doc${docs} step${k}: THREW: ${(e as Error).message.slice(0, 80)}`);
         break;
       }
-      if (fc.errors.length > 0) totalErr++;
-      const a = JSON.stringify(objectify(fresh.tree, (fns) => fresh.visit(fc, fns))) + JSON.stringify(fc.errors);
-      const b = JSON.stringify(objectify(session.tree, (fns) => session.visit(cst, fns))) + JSON.stringify(cst.errors);
+      if (fc.errors) totalErr++;
+      const a = fc.key;
+      const b = session.key();
       if (a !== b) {
         fails++;
         if (process.env.DUMP) {
           console.log('DOC:', JSON.stringify(text));
           console.log('NEXT:', JSON.stringify(next));
-          console.log('FRESH errors:', JSON.stringify(fc.errors));
-          console.log('INC errors:  ', JSON.stringify(cst.errors));
-        }
-        if (process.env.DUMP_TREES) {
-          writeFileSync(`/tmp/incr-fresh-${name}-doc${docs}-step${k}.json`, JSON.stringify(JSON.parse(JSON.stringify(objectify(fresh.tree, (fns) => fresh.visit(fc, fns)))), null, 1));
-          writeFileSync(`/tmp/incr-inc-${name}-doc${docs}-step${k}.json`, JSON.stringify(JSON.parse(JSON.stringify(objectify(session.tree, (fns) => session.visit(cst, fns)))), null, 1));
-          console.log(`DUMP_TREES wrote /tmp/incr-{fresh,inc}-${name}-doc${docs}-step${k}.json (edit ${JSON.stringify(edit)})`);
+          console.log('FRESH:', a);
+          console.log('INC:  ', b);
         }
         if (failures.length < 10) {
           let i = 0; while (i < a.length && a[i] === b[i]) i++;
@@ -148,18 +233,13 @@ for (const name of GRAMMARS) {
         }
         break;
       }
-      let want: Tok[] | null = null;
-      try { want = em.tokenize(next); } catch { /* recovered lex: the tree compare covers it */ }
-      if (want !== null) {
-        const got = want.map((_, i) => session.tokenAt(cst, i));
-        if (JSON.stringify(got) !== JSON.stringify(want)) {
-          fails++;
-          const i = want.findIndex((t, j) => JSON.stringify(t) !== JSON.stringify(got[j]));
-          if (failures.length < 10) failures.push(`${name} doc${docs} step${k}: token ${i} ≠ tokenize: ${JSON.stringify(got[i])} vs ${JSON.stringify(want[i])}`);
-          break;
-        }
+      const tk = session.tokens(next);
+      if (tk !== null) {
+        fails++;
+        if (failures.length < 10) failures.push(`${name} doc${docs} step${k}: ${tk}`);
+        break;
       }
-      const sc = selfConsistent(session, cst);
+      const sc = session.consistent();
       if (sc !== null) {
         fails++;
         if (failures.length < 10) failures.push(`${name} doc${docs} step${k}: SELF-INCONSISTENT: ${sc}`);
@@ -186,30 +266,28 @@ function replaceOnce(text: string, find: string, repl: string): { next: string; 
   return { next: text.slice(0, at) + repl + text.slice(at + find.length), edit: { start: at, end: at + find.length, text: repl } };
 }
 for (const name of ['javascript', 'typescript']) {
-  const em = (await import(`${TMP}/${name}.mts?v=` + process.pid)) as Em;
-  const session = em.createParser();
-  const fresh = em.createParser();
+  const eng = await engineOf(name);
+  const session = eng.session();
   for (const doc of CTX_DOCS) {
     let text = doc;
-    let cst: Cst;
-    try { cst = session.parse(text); } catch (e) { fails++; failures.push(`${name} fork-doc: parse THREW: ${(e as Error).message.slice(0, 60)}`); continue; }
+    try { session.open(text); } catch (e) { fails++; failures.push(`${name} fork-doc: parse THREW: ${(e as Error).message.slice(0, 60)}`); continue; }
     for (const [find, repl] of CTX_SCRIPT) {
       const m = replaceOnce(text, find, repl);
       if (!m) continue;
       totalSteps++;
-      let fc: Cst;
-      try { session.edit(cst, [m.edit]); fc = fresh.parse(m.next); }
+      let fc: { key: string; errors: boolean };
+      try { session.edit(m.edit); fc = eng.fresh(m.next); }
       catch (e) { fails++; if (failures.length < 10) failures.push(`${name} fork "${find}": THREW ${(e as Error).message.slice(0, 70)}`); break; }
-      if (fc.errors.length > 0) totalErr++;
-      const a = JSON.stringify(objectify(fresh.tree, (fns) => fresh.visit(fc, fns))) + JSON.stringify(fc.errors);
-      const b = JSON.stringify(objectify(session.tree, (fns) => session.visit(cst, fns))) + JSON.stringify(cst.errors);
+      if (fc.errors) totalErr++;
+      const a = fc.key;
+      const b = session.key();
       if (a !== b) {
         fails++;
         let i = 0; while (i < a.length && a[i] === b[i]) i++;
         if (failures.length < 10) failures.push(`${name} fork "${find}"->"${repl}": edit ≠ fresh @${i}\n      fresh: …${a.slice(Math.max(0, i - 40), i + 60)}…\n      inc:   …${b.slice(Math.max(0, i - 40), i + 60)}…`);
         break;
       }
-      const sc = selfConsistent(session, cst);
+      const sc = session.consistent();
       if (sc !== null) { fails++; if (failures.length < 10) failures.push(`${name} fork "${find}": SELF-INCONSISTENT ${sc}`); break; }
       totalEqual++;
       text = m.next;
@@ -281,9 +359,8 @@ const FRAME_DOCS: Record<string, FrameDoc[]> = {
 const FRAME_INS = ['`', '$', '{', '}', '(', ')', '<', '>', '/', ':', ',', 'x', ' ', '\n', '"', '\\'];
 let frameSteps = 0;
 for (const [name, docs] of Object.entries(FRAME_DOCS)) {
-  const em = (await import(`${TMP}/${name.replace(/\//g, '_')}.mts?v=` + process.pid)) as Em;
-  const session = em.createParser();
-  const fresh = em.createParser();
+  const eng = await engineOf(name);
+  const session = eng.session();
   for (const fd of docs) {
     const doc = typeof fd === 'string' ? fd : fd.doc;
     const edits: Edit[] = [];
@@ -294,19 +371,19 @@ for (const [name, docs] of Object.entries(FRAME_DOCS)) {
     for (const edit of edits) {
       const next = doc.slice(0, edit.start) + edit.text + doc.slice(edit.end);
       totalSteps++; frameSteps++;
-      let cst: Cst, fc: Cst;
-      try { cst = session.parse(doc); session.edit(cst, [edit]); fc = fresh.parse(next); }
+      let fc: { key: string; errors: boolean };
+      try { session.open(doc); session.edit(edit); fc = eng.fresh(next); }
       catch (e) { fails++; if (failures.length < 10) failures.push(`${name} frame ${JSON.stringify(edit)} on ${JSON.stringify(doc)}: THREW ${(e as Error).message.slice(0, 70)}`); continue; }
-      if (fc.errors.length > 0) totalErr++;
-      const a = JSON.stringify(objectify(fresh.tree, (fns) => fresh.visit(fc, fns))) + JSON.stringify(fc.errors);
-      const b = JSON.stringify(objectify(session.tree, (fns) => session.visit(cst, fns))) + JSON.stringify(cst.errors);
+      if (fc.errors) totalErr++;
+      const a = fc.key;
+      const b = session.key();
       if (a !== b) {
         fails++;
         let i = 0; while (i < a.length && a[i] === b[i]) i++;
         if (failures.length < 10) failures.push(`${name} frame ${JSON.stringify(edit)} on ${JSON.stringify(doc)}: edit ≠ fresh @${i}\n      fresh: …${a.slice(Math.max(0, i - 40), i + 60)}…\n      inc:   …${b.slice(Math.max(0, i - 40), i + 60)}…`);
         continue;
       }
-      const sc = selfConsistent(session, cst);
+      const sc = session.consistent();
       if (sc !== null) { fails++; if (failures.length < 10) failures.push(`${name} frame ${JSON.stringify(edit)}: SELF-INCONSISTENT ${sc}`); continue; }
       totalEqual++;
     }
@@ -320,8 +397,8 @@ console.log(`  lexer-frame edits: ${frameSteps} one-character edits over ${Objec
 // one that closes a template there, and two after the nest.
 let deepSteps = 0;
 {
-  const em = (await import(`${TMP}/javascript.mts?v=` + process.pid)) as Em;
-  const session = em.createParser(), fresh = em.createParser();
+  const eng = await engineOf('javascript');
+  const session = eng.session();
   for (const n of [254, 255, 256, 257, 300]) {
     const doc = 'a = ' + '`${'.repeat(n) + 'x' + '}`'.repeat(n) + ';\nb = 1;\nc = 2;';
     const x = doc.indexOf('x');
@@ -332,10 +409,10 @@ let deepSteps = 0;
     for (const edit of edits) {
       totalSteps++; deepSteps++;
       const next = doc.slice(0, edit.start) + edit.text + doc.slice(edit.end);
-      const cst = session.parse(doc); session.edit(cst, [edit]); const fc = fresh.parse(next);
-      if (fc.errors.length > 0) totalErr++;
-      const a = JSON.stringify(objectify(fresh.tree, (fns) => fresh.visit(fc, fns))) + JSON.stringify(fc.errors);
-      const b = JSON.stringify(objectify(session.tree, (fns) => session.visit(cst, fns))) + JSON.stringify(cst.errors);
+      session.open(doc); session.edit(edit); const fc = eng.fresh(next);
+      if (fc.errors) totalErr++;
+      const a = fc.key;
+      const b = session.key();
       if (a !== b) { fails++; if (failures.length < 10) failures.push(`javascript ${n} nested holes ${JSON.stringify(edit)}: edit ≠ fresh`); continue; }
       totalEqual++;
     }
@@ -343,15 +420,15 @@ let deepSteps = 0;
 }
 console.log(`  deep-hole edits: ${deepSteps} edits on documents with 254-300 nested template holes`);
 
-// ── TypeScript: adversarial boundary edits and arena reclamation (from incremental-verify) ──
+// ── TypeScript: adversarial boundary edits and a long session (from incremental-verify) ──
 // A token ending exactly at the damage start can be EXTENDED under maximal munch ('b'+'x' = 'bx',
 // '='+'=' = '==', deleting a gap glues neighbours): these pairs pin the strict-< restart anchor
 // (seeded random sessions missed that hole). The first pairs pin the recovery protocol: a
 // pre-edit RECOVERY tree must not leak its probe reaches, rows or shape into the edited re-parse.
 // Each pair: parse the base, edit it to the second text (the range from a prefix/suffix diff), ≡ fresh.
 {
-  const em = (await import(`${TMP}/typescript.mts?v=` + process.pid)) as Em;
-  const session = em.createParser(), fresh = em.createParser();
+  const eng = await engineOf('typescript');
+  const session = eng.session();
   const diffChange = (a: string, b: string): Edit => {
     const minL = Math.min(a.length, b.length);
     let s = 0;
@@ -381,27 +458,22 @@ console.log(`  deep-hole edits: ${deepSteps} edits on documents with 254-300 nes
   ];
   for (const [base, edited] of GLUE) {
     totalSteps++;
-    const cst = session.parse(base);
-    session.edit(cst, [diffChange(base, edited)]);
-    const fc = fresh.parse(edited);
-    if (fc.errors.length > 0) totalErr++;
-    const a = JSON.stringify(objectify(fresh.tree, (fns) => fresh.visit(fc, fns))) + JSON.stringify(fc.errors);
-    const b = JSON.stringify(objectify(session.tree, (fns) => session.visit(cst, fns))) + JSON.stringify(cst.errors);
+    session.open(base);
+    session.edit(diffChange(base, edited));
+    const fc = eng.fresh(edited);
+    if (fc.errors) totalErr++;
+    const a = fc.key;
+    const b = session.key();
     if (a !== b) { fails++; if (failures.length < 10) failures.push(`typescript glue ${JSON.stringify(edited.slice(0, 30))}: edit ≠ fresh`); continue; }
     totalEqual++;
   }
   console.log(`  boundary-glue edits: ${GLUE.length} TypeScript edit pairs`);
 
-  // Arena reclamation (compaction): a long edit session only APPENDS arena rows; the engine
-  // re-parses fresh when the arena outgrows the live tree, reclaiming the garbage. The budget is
-  // lowered so a handful of edits force it, on a separate module instance (the lowered budget and
-  // the counter do not leak into the sessions above); the path must fire, and every edit across
-  // the compactions ≡ fresh. Edits: inserts, deletions, replacements, statement insertions at a
-  // line boundary, appends, on an in-repo source.
-  type Stats = { compactions: number; nodeN: number; baseline: number };
-  const cMod = (await import(`${TMP}/typescript.mts?compact=` + process.pid)) as Em & { __arenaStats(): Stats; __setArenaBudget(f: number, m: number): void };
-  const cSes = cMod.createParser();
-  cMod.__setArenaBudget(1, 256);   // compact once nodeN exceeds baseline + 256
+  // A long edit session on one document: every edit ≡ fresh. Edits: inserts, deletions,
+  // replacements, statement insertions at a line boundary, appends, on an in-repo source. (On the
+  // emitted-JS parser this session also forced its arena compaction; the total document keeps no
+  // arena, so there is no such path to reach.)
+  const cSes = eng.session();
   let cSeed = 0x2F6E2B1;
   const cRand = (n: number) => Math.floor(((cSeed = (cSeed * 48271) % 0x7fffffff) / 0x7fffffff) * n);
   const C_INS = ['x', '_v', '42', ' + y', '.m', '()', ' /*c*/ ', '"s"', 'await ', '!', '?', ';', '; '];
@@ -423,23 +495,21 @@ console.log(`  deep-hole edits: ${deepSteps} edits on documents with 254-300 nes
     }
   };
   let ctext = readFileSync(new URL('../src/grammar/types.ts', import.meta.url), 'utf-8');
-  const ccst = cSes.parse(ctext);
+  cSes.open(ctext);
   let cEqual = 0;
   for (let k = 0; k < 120; k++) {
     const { next, edit } = cMutate(ctext);
     totalSteps++;
-    const fc = fresh.parse(next);
-    cSes.edit(ccst, [edit]);
-    if (fc.errors.length > 0) totalErr++;
-    const a = JSON.stringify(objectify(fresh.tree, (fns) => fresh.visit(fc, fns))) + JSON.stringify(fc.errors);
-    const b = JSON.stringify(objectify(cSes.tree, (fns) => cSes.visit(ccst, fns))) + JSON.stringify(ccst.errors);
+    const fc = eng.fresh(next);
+    cSes.edit(edit);
+    if (fc.errors) totalErr++;
+    const a = fc.key;
+    const b = cSes.key();
     if (a === b) { cEqual++; totalEqual++; }
     else { fails++; if (failures.length < 10) failures.push(`typescript compact step ${k}: edit ≠ fresh`); }
     ctext = next;
   }
-  const cs = cMod.__arenaStats();
-  console.log(`  arena reclamation: ${cEqual}/120 edits ≡ fresh · ${cs.compactions} compactions fired (budget 1×+256)`);
-  if (cs.compactions === 0) { fails++; failures.push('arena compaction never fired — the reclamation path went untested'); }
+  console.log(`  long session: ${cEqual}/120 edits ≡ fresh`);
 }
 
 console.log(`incremental-grammars: ${totalEqual}/${totalSteps} steps equal+consistent across ${GRAMMARS.length} grammars (${totalErr} recovered with errors)`);
