@@ -24,6 +24,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emitParser } from '../src/targets/target.ts';
+import { createParser } from '../src/interpreter/interpreter.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
 import { goTarget } from '../src/targets/target-go.ts';
 import { rustTarget } from '../src/targets/target-rust.ts';
@@ -121,6 +122,13 @@ const TS_CONSTRUCTS: Record<string, (d: number) => string> = {
 // EXPECTED-FAIL: constructs whose work per token grows with depth today, each with the candidates
 // that parse it more than once. Each is owed its own change (a grammar decision, or an engine
 // mechanism that shares a sub-parse between candidates).
+// OWED, `arrow default parameter`: speculation at a Pratt rule's NUD. The two candidates are NUD
+// arms of Expr and what they both parse is Expr itself, reached through the `=` led; a Pratt rule
+// has no form that recognizes without building (parser-ir.ts "Forms"), so "recognize the
+// candidates, build the winner" would parse every parenthesized expression and every arrow
+// function body twice on ordinary input. The approach to evaluate, on its own measurement: a
+// negative memo of the NUD candidates that failed at a position (what tsc keeps for a
+// parenthesized arrow function), expected to turn the exponential into a quadratic.
 const TS_KNOWN_GROWTH: Record<string, string> = {
   'arrow default parameter': "Expr: `(a = …)` is parsed by the arrow arm as a parameter list and by the parenthesized arm as `(Expr)`, so a default that holds an arrow function is parsed twice per level",
 };
@@ -403,6 +411,52 @@ for (const { name, constructs, known } of GRAMMARS) {
 
   const free = names.map((n, k) => ({ n, g: growth(refCounts, k) })).filter((x) => !(x.n in known)).sort((a, b) => b.g - a.g)[0]!;
   summary.push(`${name}: ${names.length} constructs, largest growth outside KNOWN_GROWTH ×${free.g.toFixed(2)} (${free.n}), ${Object.keys(known).length} known to grow`);
+}
+// ── The interpreter ──
+// The interpreter is the oracle: every parity gate runs it on every input, and total parsing's
+// step bound is a multiple of its work. Its work is counted in rule entries (its PROF counter),
+// per token, at depth 1 and DEEP. It keeps the result of a rule two candidates of one alternation
+// enter at one position (grammar-analysis.ts reenteredRules), so these constructs, each of which
+// doubled (or quadrupled) its rule entries per level without that, are linear.
+const INTERP_GROWTH = 1.5;
+const INTERP_CONSTRUCTS: Record<string, Record<string, (d: number) => string>> = {
+  yaml: {
+    'flow sequence': (d) => wrap(d, '[ ', ' ]', 'x') + '\n',
+    'flow mapping': (d) => wrap(d, '{ ', ' }', 'x') + '\n',
+    'flow sequence of mappings': (d) => wrap(d, '[ { ', ' } ]', 'x') + '\n',
+    'flow sequence keys': (d) => '[ '.repeat(d) + 'x' + ' ] :'.repeat(d) + '\n',
+    'flow keys with properties': (d) => '[ &a !<a> '.repeat(d) + 'x , *a' + ' ] :'.repeat(d - 1) + ' ]\n',
+    'block value flow sequence': (d) => 'a: ' + wrap(d, '[ ', ' ]', 'x') + '\n',
+  },
+  python: {
+    'match pattern, parenthesized': (d) => `match x:\n  case ${wrap(d, '(', ')', 'a')}:\n    pass\n`,
+    'match pattern, sequence': (d) => `match x:\n  case ${wrap(d, '[', ']', 'a')}:\n    pass\n`,
+    'match pattern, class': (d) => `match x:\n  case ${wrap(d, 'C(', ')', 'a')}:\n    pass\n`,
+    'match pattern, mapping': (d) => `match x:\n  case ${wrap(d, '{1: ', '}', 'a')}:\n    pass\n`,
+    'try finally': (d) => Array.from({ length: d }, (_, i) => `${'  '.repeat(i)}try:\n`).join('') + `${'  '.repeat(d)}pass\n`
+      + Array.from({ length: d }, (_, i) => `${'  '.repeat(d - 1 - i)}finally:\n${'  '.repeat(d - i)}pass\n`).join(''),
+  },
+};
+for (const [name, constructs] of Object.entries(INTERP_CONSTRUCTS)) {
+  const grammar = (await import(`../${name}.ts`)).default;
+  const prof = process.env.PROF;
+  process.env.PROF = '1';   // read when the parser is created
+  const parser = createParser(grammar);
+  if (prof === undefined) delete process.env.PROF; else process.env.PROF = prof;
+  const entries = (): number => [...parser.profCounts.values()].reduce((a, b) => a + b, 0);
+  const perToken = (src: string): number | null => {
+    const before = entries();
+    try { parser.parse(src); } catch { return null; }
+    return (entries() - before) / parser.tokenize(src).length;
+  };
+  let worst = 0;
+  for (const [n, make] of Object.entries(constructs)) {
+    const flat = perToken(make(1)), deep = perToken(make(DEEP));
+    if (flat === null || deep === null) { check(`${name} interpreter: ${n} is accepted at depth 1 and ${DEEP}`, false, flat === null ? 'depth 1 rejected' : `depth ${DEEP} rejected`); continue; }
+    worst = Math.max(worst, deep / flat);
+    check(`${name} interpreter: ${n} — rule entries per token do not grow with depth`, deep / flat <= INTERP_GROWTH, `${flat.toFixed(2)} at depth 1, ${deep.toFixed(2)} at depth ${DEEP} (×${(deep / flat).toFixed(2)})`);
+  }
+  summary.push(`${name} interpreter: ${Object.keys(constructs).length} constructs, largest growth ×${worst.toFixed(2)}`);
 }
 console.log(`portable-work: depth 1 and ${DEEP}, targets ${targets.join(' / ')}\n  ${summary.join('\n  ')}`);
 console.log(`\n${ok} ok, ${fail} failed`);
