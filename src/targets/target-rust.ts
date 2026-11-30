@@ -6296,8 +6296,8 @@ impl TotalDoc {
     fn keep(&mut self, b: CstBuilder, toks: Vec<Tok>) { self.b = b; if let Some(s) = self.b.toks_mut() { *s = toks; } }
     /// Parses the document's tokens after the text old (its tokens) changed into its text: the
     /// top-level entries it reused.
-    fn reparse(&mut self, old: Option<(&str, &[AlignMeta])>) -> usize {
-        let old_root = self.root.take();
+    fn reparse(&mut self, ${ir.reuse ? 'old' : '_old'}: Option<(&str, &[AlignMeta])>) -> usize {
+        ${ir.reuse ? 'let old_root = self.root.take();' : 'self.root = None;'}
         self.rtree = None; self.errs = Vec::new(); self.strict = None; self.soft = false; self.soft_strict = None;
         if let Some(e) = self.hard {
             // parse_total's: no root, and parse()'s error (the strict lex's)
@@ -6369,7 +6369,7 @@ fn strict_in<'a, B: Builder>(p: &mut Parser<'a, B>, lex: &mut LexStacks, src: &s
     let ck = p.b.checkpoint();
     let fr = p.parse_${ir.entry}();
     if fr.is_some() && p.pos == p.toks.len() { panic!("parseTotal: a total lex found an error in a text the strict parse accepts"); }
-    let mut look = p.look_end();${ir.reuse ? '\n    for m in &p.entries { if m.ext as usize > look { look = m.ext as usize; } }' : ''}
+    let ${ir.reuse ? 'mut ' : ''}look = p.look_end();${ir.reuse ? '\n    for m in &p.entries { if m.ext as usize > look { look = m.ext as usize; } }' : ''}
     let d = diagnostic_of(src, reject_diag(&p.toks, p.pos, fr.is_some(), look));
     p.b.restore(ck);
     p.scratch.clear();
@@ -6412,7 +6412,7 @@ fn total_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, soft: bool, lexd
     let fr = p.parse_${ir.entry}();
     if let Some(fr) = &fr { if p.pos == p.toks.len() { return (Some(fr.root()), lexd, None, (0, 0, 0)); } }
     // The examined extent: the furthest of every top-level entry's (look_end holds the last one's).
-    let mut look = p.look_end();${ir.reuse ? '\n    for m in &p.entries { if m.ext as usize > look { look = m.ext as usize; } }' : ''}
+    let ${ir.reuse ? 'mut ' : ''}look = p.look_end();${ir.reuse ? '\n    for m in &p.entries { if m.ext as usize > look { look = m.ext as usize; } }' : ''}
     let strict = if soft { None } else { Some(diagnostic_of(src, reject_diag(&p.toks, p.pos, fr.is_some(), look))) };
     p.b.restore(ck);
     p.scratch.clear();
