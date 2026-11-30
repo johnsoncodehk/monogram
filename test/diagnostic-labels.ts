@@ -1,20 +1,24 @@
 // Gate: human-readable LABELS for `$missing` diagnostics.
 //
-// The emitted engine's "expected X" messages name what a required position was missing. By
-// default X is the raw grammar name (a token `NUM` reads as `expected 'NUM'`, a rule `Value`
-// as `expected Value`), which is fine for a language whose grammar names are already words but
+// Total parsing's "expected X" messages (the portable recovery module, the emit option
+// `recovery`: one shared family, src/ir/recovery-family.ts, printed for TS, Go and Rust) name what
+// a required position was missing. By default X is the raw grammar name, unquoted (a token `NUM`
+// reads as `expected NUM`, a rule `Value` as `expected Value`; a literal is quoted, `expected
+// ')'`), which is fine for a language whose grammar names are already words but
 // leaks internal identifiers (`DEC_VALUE_TEXT`) to end users of any real editor. `token(p,
 // { label })` and `rule(fn, { label })` substitute a display string in exactly those messages
 // and NOWHERE else: leaf `tokenType`s, `ruleNameOf`, the CST, and every other artifact keep
 // the grammar name, so a grammar that adds labels parses byte-identically.
+// This gate runs the TS target; Go and Rust print the same family, and the cross-target recovery
+// gate (emit-parity/portable-targets/recovery, P6) gives their diagnostics the TS target's on the
+// `calc` fixture, whose Ident declares a label (checked here: `let = 1;`).
 //
 // Run with: node test/diagnostic-labels.ts
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emitParser } from '../src/targets/target.ts';
-import { jsTarget } from '../src/targets/target-js.ts';
+import { tsTarget } from '../src/targets/target-ts.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
-import { objectify } from './emitted-obj.ts';
 import { token, rule, defineGrammar, many, opt, plus, oneOf, range, type Grammar } from '../src/api.ts';
 import { generateTmLanguage } from '../src/editor/gen-textmate.ts';
 import { generateTreeSitter } from '../src/editor/gen-tree-sitter.ts';
@@ -24,7 +28,7 @@ import { scratchDir } from './scratch.ts';
 let ok = 0, fail = 0;
 const check = (label: string, cond: boolean) => { if (cond) ok++; else { fail++; console.log('  ✗', label); } };
 
-type Diag = { offset: number; end: number; message: string };
+type Diag = { offset: number; end: number; message: string; related?: { offset: number; end: number; message: string } };
 
 function build(labelled: boolean) {
   const WS = token(plus(oneOf(' ', '\t')), { skip: true });
@@ -48,21 +52,22 @@ check('rule label lands on RuleDecl', labelled.rules.find(r => r.name === 'Value
 check('an unlabelled token has no label', plain.tokens.find(t => t.name === 'NUM')?.label === undefined);
 check('an unlabelled rule has no label', plain.rules.find(r => r.name === 'Value')?.label === undefined);
 
-// ── 2. The emitted engine renders labels in `expected …` messages ──
+// ── 2. The recovery module renders labels in `expected …` messages ──
 const dir = scratchDir('diagnostic-labels');
-async function load(g: Grammar, tag: string) {
+type Total = { parseTotal(s: string, b: unknown): { root: unknown; errors: Diag[] }; cstBuilder: unknown };
+async function load(g: Grammar, tag: string): Promise<Total> {
   const file = join(dir, `monogram-labels-${tag}-${process.pid}.ts`);
-  writeFileSync(file, emitParser(g, jsTarget));
-  const em = await import(file + '?v=' + Date.now());
-  return em.createParser() as { parse(s: string): { root: number; errors: Diag[] }; visit(c: unknown, fns: object): void; tree: any };
+  writeFileSync(file, emitParser(g, tsTarget, { recovery: true }));
+  return await import(file + '?v=' + Date.now());
 }
 const pp = await load(plain, 'plain');
 const pl = await load(labelled, 'labelled');
-const msgs = (p: typeof pp, src: string) => p.parse(src).errors.map(e => e.message);
+const errs = (p: Total, src: string) => p.parseTotal(src, p.cstBuilder).errors;
+const msgs = (p: Total, src: string) => errs(p, src).map(e => e.message);
 
 // A required TOKEN missing: `a = 1` (no `;`) and `a = f(` (the `)` is a literal, unaffected).
-check("plain: missing named token → expected 'SEMI'", msgs(pp, 'a = 1').includes("expected 'SEMI'"));
-check("labelled: unlabelled token keeps the quoted grammar name", msgs(pl, 'a = 1').includes("expected 'SEMI'"));
+check('plain: missing named token → expected SEMI (the unquoted grammar name)', msgs(pp, 'a = 1').includes('expected SEMI'));
+check('labelled: unlabelled token keeps the unquoted grammar name', msgs(pl, 'a = 1').includes('expected SEMI'));
 
 // A required RULE missing is exercised on the TypeScript grammar below (2b): whether a tiny
 // grammar synthesizes the rule or absorbs the statement is the recovery engine's call, not
@@ -78,10 +83,17 @@ check("labelled: unlabelled token keeps the quoted grammar name", msgs(pl, 'a = 
   const g = defineGrammar({ name: 'labels2', tokens: { WS, NUM }, rules: { Pair, Top }, entry: Top });
   const p = await load(g, 'pair');
   check('labelled: missing token → expected a number (unquoted label)', msgs(p, '1,').includes('expected a number'));
-  check("labelled: the quoted raw token name is gone", !msgs(p, '1,').includes("expected 'NUM'"));
+  check('labelled: the raw token name is gone', !msgs(p, '1,').includes('expected NUM'));
 }
 
-const tree = (p: typeof pp, src: string) => { const c = p.parse(src); return JSON.stringify(objectify(p.tree, (fns: any) => p.visit(c, fns))); };
+// The labelled fixture the cross-target recovery gate runs (test/portable-recovery.ts, `calc`): P6
+// there gives Go and Rust the TS target's diagnostics, so this message is theirs too.
+{
+  const p = await load((await import('./fixtures/calc.ts')).default, 'calc');
+  check('calc fixture: missing labelled Ident → expected a name', JSON.stringify(msgs(p, 'let = 1;')) === JSON.stringify(['expected a name']));
+}
+
+const tree = (p: Total, src: string) => JSON.stringify(p.parseTotal(src, p.cstBuilder).root);
 
 const ruleTrees: string[] = [];
 // A labelled RULE missing, declared through the public `rule(fn, { label })`. Item is
@@ -103,15 +115,15 @@ for (const labelledRule of [false, true]) {
 }
 check('public rule label: tree byte-identical with and without the label', ruleTrees.length === 2 && ruleTrees[0] === ruleTrees[1]);
 
-// ── 2b. A real grammar: label TypeScript's Expr rule and read `const a = ;` ──
+// ── 2b. A real grammar: label TypeScript's Expr rule and read `x = 1 + ;` (a missing operand) ──
 {
   const ts = (await import('../typescript.ts')).default;
   const labelledTs = { ...ts, rules: ts.rules.map((r: any) => r.name === 'Expr' ? { ...r, label: 'an expression' } : r) };
   const p0 = await load(ts as any, 'ts-plain');
   const p1 = await load(labelledTs as any, 'ts-labelled');
-  check('typescript: default message is expected Expr', msgs(p0, 'const a = ;').includes('expected Expr'));
-  check('typescript: labelled message is expected an expression', msgs(p1, 'const a = ;').includes('expected an expression'));
-  check('typescript: labelled tree is byte-identical', tree(p0, 'const a = ;\nfoo(1, [2, 3]);') === tree(p1, 'const a = ;\nfoo(1, [2, 3]);'));
+  check('typescript: default message is expected Expr', msgs(p0, 'x = 1 + ;').includes('expected Expr'));
+  check('typescript: labelled message is expected an expression', msgs(p1, 'x = 1 + ;').includes('expected an expression'));
+  check('typescript: labelled tree is byte-identical', tree(p0, 'x = 1 + ;\nfoo(1, [2, 3]);') === tree(p1, 'x = 1 + ;\nfoo(1, [2, 3]);'));
 }
 
 // ── 3. Labels change messages ONLY: trees, leaf token types, and literal messages are identical ──
@@ -119,8 +131,8 @@ for (const src of ['a = 1;', 'a = f(2);', 'a = ;', 'a = f(', 'a = 1']) {
   check(`byte-identical tree for ${JSON.stringify(src)}`, tree(pp, src) === tree(pl, src));
 }
 check("literal messages unchanged: expected ')'", msgs(pl, 'a = f(').includes("expected ')'"));
-check('related info unchanged', JSON.stringify(pl.parse('a = f(').errors).includes("to match this '('"));
-check('valid input has no errors under labels', pl.parse('a = 1; b = f(2);').errors.length === 0);
+check('literal diagnostics identical with and without labels (spans, related locations)', JSON.stringify(errs(pp, 'a = f(')) === JSON.stringify(errs(pl, 'a = f(')));
+check('valid input has no errors under labels', errs(pl, 'a = 1; b = f(2);').length === 0);
 
 // ── 3b. Every derived artifact is unaffected: labels are not scopes, captures, or names ──
 check('TextMate grammar identical with and without labels', JSON.stringify(generateTmLanguage(plain)) === JSON.stringify(generateTmLanguage(labelled)));

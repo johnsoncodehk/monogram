@@ -257,6 +257,9 @@ function goSteps(ids: LexIdPlan, f: GoForm, recv: string, e: GoEngine, ar?: Aren
     ret: (cond) => `return ${cond}`,
     // A `ctx` step's body is a boolean expression: no return path leaves between the two assignments.
     ctx: (keep, set, cond) => `_c := p.ctx; p.ctx = ${ctxWord(keep, set, '_c')}; _r := (${cond}); p.ctx = _c; return _r`,
+    // A markup container (parser-ir.ts MkOp): the element-name register, saved and put back as ctx is.
+    mk: (cond) => `_m := p.mk; _r := (${cond}); p.mk = _m; return _r`,
+    mkTest: (op) => { const n = `mk${op[0]!.toUpperCase()}${op.slice(1)}`; return `p.${goLibAs(`${n}@${recv}`, n)}()`; },
     // A branch that fails clean (Step.clean) has nothing to undo: no frame.
     branch: (cond, clean) => (clean ? `{ if ${cond} { return true } }` : f === 'R' ? branchGoR(cond) : f === 'W' ? branchGoW(cond, recv) : branchGo(cond)),
     guarded: (first, branch) => `if _ft != nil && ${firstCond(first, '_ft', ids)} ${branch}`,
@@ -488,7 +491,8 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
     : `${stateful ? 'emit' : 'pushTok'}(pos, e, ${kid}, ${lidCallGo(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src[pos:e]')}); `;
   // Identifier(-prefixed) token: fold a trailing non-ASCII ID_Continue run into the match
   // (caf|é → café), mirroring the interpreter's uniIdentContReY extension (lexer.ts).
-  const ext = identLike.has(name) ? 'e = lxExt(src, e); ' : '';
+  // (Markup mode: after a tag's name every unit beyond ASCII is the attribute name's, MarkupPlan.)
+  const ext = identLike.has(name) && !ir.markup ? 'e = lxExt(src, e); ' : '';
   const body = shared.scanInline(ir, name, { s: 'src', p: 'pos', out: 'e' });
   // An identifier whose escapes spell no IdentifierName is the lexer error -2 - e (lex-family.ts);
   // a total lex records it and delivers the identifier (its diagnostic: lexDiags).
@@ -558,6 +562,45 @@ function buildLexCandidates(
 /** Shared first-byte dispatch for all lexFrom variants in this target. */
 // `heads`: per ASCII byte, code that runs first in that byte's arm (and nowhere else), for a test
 // only that byte can pass; a byte no candidate starts with gets an arm of its own.
+// The lexer of a markup-mode grammar (MarkupPlan): the machine's decisions are the shared family's
+// (lex-family.ts markupFns); what is here is their placement in the dispatch loop and the token
+// push. There is no lexFrom: the mode is not recorded per token, so an edit lexes the text again.
+function markupLexerGo(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, p: { head: string; scans: string; nlWs: string; cascade: string; tail: string }): string {
+  const m = ir.markup!;
+  const prevAssign = m.assign ? `len(toks) > 0 && toks[len(toks)-1].Kid == 0 && toks[len(toks)-1].Lid == ${lidOf(ids, m.assign)}` : 'false';
+  return `${p.head}${p.scans}func lexAll(src string) ([]Tok, *lexErr) { return lexInto(src, nil, &lexStacks{}) }
+// lexInto lexes src into buf[:0], reusing its capacity (a reused builder's token buffer).
+func lexInto(src string, buf []Tok, stk *lexStacks) ([]Tok, *lexErr) {
+\ttoks := buf[:0]
+\tn := len(src)
+\tpos := 0
+\tpendingNl := false
+\tvar err *lexErr
+\tmkSt, mkA, mkB := 0, 0, 0
+\tpushTok := func(off, end int, kid, lid uint16) {
+\t\tst, ta, tb, k := ${shared.markupFn('track')}(src, mkSt, mkA, mkB, int(kid), int(lid), off, end)
+\t\tmkSt, mkA, mkB = st, ta, tb
+\t\ttoks = append(toks, mkTok(off, end, pendingNl, uint16(k), lid)); pendingNl = false
+\t}
+\tfor pos < n {
+\t\tif mkSt < ${shared.markupTag} {
+\t\t\te, k, st := ${shared.markupFn('text')}(src, pos, mkSt, mkA, mkB)
+\t\t\tmkSt = st
+\t\t\tif k >= 0 { var lid uint16; if k == 0 { lid = ${lidOf(ids, m.tagOpen)} }; toks = append(toks, mkTok(pos, e, pendingNl, uint16(k), lid)); pendingNl = false }
+\t\t\tpos = e; continue
+\t\t}
+\t\tc := int(src[pos])
+${p.nlWs}\t\tif e, k := ${shared.markupFn('tag')}(src, pos, mkSt, mkA, mkB, ${prevAssign}); e >= 0 {
+\t\t\tif k >= 0 { toks = append(toks, mkTok(pos, e, pendingNl, uint16(k), 0)) }
+\t\t\tpendingNl = false; pos = e; continue
+\t\t}
+${p.cascade}
+${p.tail}\t}
+lexFail:
+\treturn toks, err
+}`;
+}
+
 // The lexer of a grammar with an element region (ElementPlan): the frame stack is the template
 // stack, and the frame decisions are the shared family's (lex-family.ts elementFns); what is here
 // is their placement in the dispatch loop, the token push, and the type-parameter signature's
@@ -992,13 +1035,13 @@ ${shared.uniClass(ir) ? `func ${shared.uniClass(ir)}(cp int) int { return int(un
 	if e, ok := scanUniIdent(s, p); ok { return e }
 	return -1
 }
-` : ''}// Extend an identifier token that the ASCII pattern cut short at a non-ASCII
+` : ''}${ir.markup ? '' : `// Extend an identifier token that the ASCII pattern cut short at a non-ASCII
 // ID_Continue char (caf|é → café), mirroring lexer's uniIdentContReY extension.
 func lxExt(src string, e int) int {
 	if e >= len(src) || src[e] < 0x80 { return e }
 	return lxExtRun(src, e)
 }
-func lxExtRun(src string, e int) int {
+`}func lxExtRun(src string, e int) int {
 	for e < len(src) {
 		r, w := utf8.DecodeRuneInString(src[e:])
 		if uniClass(r) == 0 { break }
@@ -1070,6 +1113,7 @@ ${uniIdentFallbackGo}${loopPanicGo}`;
   const lexStacks = `// lexStacks are the lexer's transient stacks, kept across lexes by a reused builder.
 type lexStacks struct {${stkFields ? `\n${stkFields}` : ''}}
 ${goLexErr()}`;
+  if (ir.markup) return markupLexerGo(ir, ids, shared, { head: `${idTables}${lexStacks}${lexGoHelpers}`, scans, nlWs, cascade, tail: `${uniIdentFallbackGo}${loopPanicGo}` });
   if (el) return elementLexerGo(ir, ids, shared, { head: `${idTables}${lexStacks}${lexGoHelpers}${rxModuleConsts}`, scans, rxStateFrom, nlWs, lexCodes, lexFirsts, tplCloseTest, tplOpenTest, uniIdentFallbackGo, loopPanicGo, goBoolArr, tplEof: tplEof(true) });
   if (rxOnly) {
     return `${idTables}${lexStacks}${lexGoHelpers}${rxModuleConsts}${scans}func lexFrom(src string, pos int, pendingNl bool, prevLid, prevKid, bpLid uint16, hasPrev, hasPrev2 bool, parenHead []bool, lastClose, lastBang bool, acc *[]Tok, limit int) (int, bool, uint16, uint16, uint16, bool, bool, []bool, bool, bool, *lexErr) {
@@ -1223,7 +1267,7 @@ function goRowOpRead(r: PrattRule, ids: LexIdPlan, withEnd: boolean, dem: boolea
 // extent and the context word in force). Both engine types embed it, so the cursor's
 // helpers and every recognizer that runs no building form (Forms.cursorOnly) are printed once, as
 // its methods, and called through either engine (Go promotes the embedded methods).
-function cursorGo(ir: ParserIR, ids: LexIdPlan): string {
+function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean): string {
   // The cursor-only recognizers record what they call before the recognize helpers are printed (goLib).
   const own = `${lookFnsR(ir, ids, CURSOR_GO, true)}${sharedFnsR(ir, ids, CURSOR_GO, true)}${ir.rules.filter((r) => ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r as RdRule, ids, CURSOR_GO) + '\n').join('')}`;
   return `type cursor struct {
@@ -1231,7 +1275,7 @@ function cursorGo(ir: ParserIR, ids: LexIdPlan): string {
 \tpos, maxLook int
 \tpeekEnd int // one past the token of the latest peek (see back)
 \tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)
-}
+${ir.markup ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}}
 
 func (p *cursor) peek() *Tok {
 \tp.peekEnd = p.pos + 1
@@ -1241,9 +1285,9 @@ func (p *cursor) peek() *Tok {
 // back moves the position back to sp (sp <= pos), first folding the abandoned stretch's furthest
 // peek into maxLook.
 func (p *cursor) back(sp int) { if p.peekEnd > p.maxLook { p.maxLook = p.peekEnd }; p.pos = sp }
-// lookEnd: one past the furthest token the current entry examined.
+${ir.reuse || recovery ? `// lookEnd: one past the furthest token the current entry examined.
 func (p *cursor) lookEnd() int { if p.peekEnd > p.maxLook { return p.peekEnd }; return p.maxLook }
-// lookReset starts recording an entry's extent.
+` : ''}// lookReset starts recording an entry's extent.
 func (p *cursor) lookReset() { p.maxLook = 0; p.peekEnd = 0 }
 ${goLibFn('ahead', `func (p *cursor) ahead(k int, is bool) bool { t := p.peek(); return (t != nil && inTokenSet(k, t)) == is }
 `)}${goLibFn('ctxWord', `// ctxWord: whether the next token is a word the context in force reserves; outside every context it reads nothing.
@@ -1289,6 +1333,32 @@ func (p *${recv}) nudOk(n spanned, tail, capped bool) (spanned, bool) { p.form =
 function goLeadIs(ids: LexIdPlan, x: string, inAnd = false): string {
   const t = compLeadLids(ids).map((l) => `${x} == ${l}`);
   return t.length > 1 && inAnd ? `(${t.join(' || ')})` : t.join(' || ');
+}
+// A markup container's tests (parser-ir.ts MkOp) over the cursor, as methods of each engine that
+// calls them (both hold the text): the register p.mk is the index of the element's name token; the
+// name tests are the shared family's (lex-family.ts markupFns).
+function markupRuntimeGo(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms): string {
+  const m = ir.markup!;
+  const isName = m.nameKinds.map((k) => `u.Kid == ${kidOf(ids, k)}`).join(' || ') || 'false';
+  const body = (op: string): string => ({
+    mkOpen: 'p.mk = p.pos - 1; return true',
+    mkMore: `t := p.peek()
+\tif t == nil || t.Lid != ${lidOf(ids, m.tagOpen)} { return true }
+\tif e := p.pos + 2; e > p.maxLook { p.maxLook = e }
+\tif p.pos+1 >= len(p.toks) { return true }
+\tu, o := &p.toks[p.pos+1], &p.toks[p.mk]
+\treturn !((${isName}) && ${shared.markupFn('trigger')}(p.src, int(o.Off), int(o.End), int(u.Off), int(u.End)))`,
+    mkSame: `o, t := &p.toks[p.mk], &p.toks[p.pos-1]; return ${shared.markupFn('same')}(p.src, int(o.Off), int(o.End), int(t.Off), int(t.End))`,
+    mkOptional: `o := &p.toks[p.mk]; return ${shared.markupFn('optional')}(p.src, int(o.Off), int(o.End))`,
+  })[op]!;
+  let out = '';
+  for (const recv of ['engine', 'parserW', 'cursor']) for (const op of ['mkOpen', 'mkMore', 'mkSame', 'mkOptional']) {
+    if (!goNeed(`${op}@${recv}`)) continue;
+    // A recognizer printed on the cursor alone (Forms.cursorOnly) has no text to read the names in.
+    if (recv === 'cursor') throw new Error('goTarget: a markup container in a cursor-only recognizer (the cursor holds no text)');
+    out += `func (p *${recv}) ${op}() bool {\n\t${body(op)}\n}\n`;
+  }
+  return out;
 }
 function gtRuntimeGo(ids: LexIdPlan, ar: ArenaIdPlan): string {
   if (ids.gtComps.length === 0) {
@@ -3978,7 +4048,6 @@ export const goTarget = defineParserTarget({
   lowering: goLowering,
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
     const ir = portableIR(grammar, FACTS);
-    if (ir.markup) throw new Error('goTarget: markup-mode grammars are not printed yet (the TS target prints them)');
     // A shape-building parser needs Lowering.shape, which this target does not have yet: refused.
     if (opts.shape) shared.shapeFamily(shared.shapePlan(opts.shape, ir));
     const ids = buildLexIdPlan(ir);
@@ -4025,7 +4094,8 @@ ${ir.tpl?.holeCtx ? `\t\t_hc := p.ctx; p.ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir
     const engineSubs = sharedFns(ir, ids);
     // The mark / NUD-state / target-context helpers after all that may call them.
     const engineRuntime = `${engineMarkGo('engine')}${targetRuntimeGo(ir, 'engine', 'int32')}${engineRest}`;
-    const cursor = cursorGo(ir, ids);
+    const cursor = cursorGo(ir, ids, !!opts.recovery);
+    const markupRuntime = ir.markup ? markupRuntimeGo(ir, ids, shared) : '';
     return `// GENERATED by parser-ir.ts (goTarget) — parser LIBRARY (package parser) for grammar "${ir.grammarName}".
 // Public API: Tokenize(src) []Token (the lexer alone, a fresh slice the caller owns), ParseWith /
 // NewDoc / NewDocWith (CST). The CLI runner (stdin → CST JSON) is goTarget.emitRunner(): the
@@ -4137,7 +4207,7 @@ func decodeLeaf(v int32) (tokIdx uint32, ttId uint8) {
 \tpacked := uint32(^v)
 \treturn packed & ((1 << 25) - 1), uint8(packed >> 25)
 }
-${gtRuntimeGo(ids, ar)}
+${markupRuntime}${gtRuntimeGo(ids, ar)}
 ${goLibFn('pushLeaf', `func (p *engine) pushLeaf(ttId uint8, tokIdx uint32) {
 \tp.scratch = append(p.scratch, encodeLeaf(tokIdx, ttId))
 }

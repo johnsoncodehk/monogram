@@ -10,7 +10,7 @@ const digit = range('0', '9');
 const identStart = oneOf(range('a', 'z'), range('A', 'Z'), '_');
 const identPart = oneOf(range('a', 'z'), range('A', 'Z'), range('0', '9'), '_');
 
-const Ident = token(seq(identStart, star(identPart)), { identifier: true, scope: 'variable' });
+const Ident = token(seq(identStart, star(identPart)), { identifier: true, scope: 'variable', label: 'a name' });
 const Number_ = token(seq(digit, star(digit)), { scope: 'constant.numeric' });
 
 const calcPrec = [

@@ -3534,8 +3534,6 @@ export const tsTarget = defineParserTarget({
       try { return dropUnreferenced(emitTsLibrary(plan.ir, buildLexIdPlan(plan.ir), shared) + '\n' + shared.shapeFamily(plan) + (opts.trivia ? triviaRegionTs(plan.ir, shared) : '')); } finally { SHAPE = null; }
     }
     const rec = !!opts.recovery;
-    if (ir.markup && rec) throw new Error('tsTarget: a markup-mode grammar has no total parsing yet (emit option `recovery`); parse, parseWith and createDoc are available');
-    if (ir.markup && opts.trivia) throw new Error('tsTarget: a markup-mode grammar has no trivia (no skip token)');
     return dropUnreferenced(emitTsLibrary(ir, buildLexIdPlan(ir), shared, rec) + (rec ? recoveryRegionTs(ir, shared) : '') + (opts.trivia ? triviaRegionTs(ir, shared, rec) : ''));
   },
   emitRunner,

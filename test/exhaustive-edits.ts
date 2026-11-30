@@ -1,17 +1,17 @@
 // Gate: BOUNDED-EXHAUSTIVE edit/fresh equivalence. Over a small expression
 // grammar, enumerate EVERY document up to N characters over the grammar's
 // alphabet, and for each apply EVERY single-character edit (every deletion,
-// every replacement, every insertion at every position). Each edited handle
-// must be byte-identical — tree AND errors — to a fresh parse of the edited
-// text. Unlike the generative gates this is complete within its bound: any
+// every replacement, every insertion at every position). Each edited total
+// document (the TS target's recovery emission: createTotalDoc) must be
+// byte-identical — tree, errors AND strict error — to a fresh total parse
+// (parseTotal) of the edited text; rejected texts are compared like accepted ones. Unlike the generative gates this is complete within its bound: any
 // equivalence bug reachable through small documents has a witness here.
 //
 //   node --max-old-space-size=4096 test/exhaustive-edits.ts
 import { writeFileSync } from 'node:fs';
 import { token, rule, defineGrammar, many, sep, plus, oneOf, range } from '../src/api.ts';
 import { emitParser } from '../src/targets/target.ts';
-import { jsTarget } from '../src/targets/target-js.ts';
-import { objectify } from './emitted-obj.ts';
+import { tsTarget } from '../src/targets/target-ts.ts';
 import { scratchDir } from './scratch.ts';
 
 const TMP = scratchDir('exhaustive-edits');
@@ -36,19 +36,17 @@ const g = defineGrammar({
 });
 
 const emPath = `${TMP}/emitted.mts`;
-writeFileSync(emPath, emitParser(g, jsTarget));
-type Cst = { root: number; errors: object[] };
-type Parser = { parse(s: string): Cst; edit(c: Cst, e: object[]): void; visit(c: Cst, fns: object): void; tree: import('./emitted-obj.ts').TreeView };
-const em = (await import(emPath + '?v=' + process.pid)) as { createParser(): Parser; __arenaStats(): { inPlaceShrink: number } };
+writeFileSync(emPath, emitParser(g, tsTarget, { recovery: true }));
+type TotalDoc = { root(): unknown; errors(): object[]; strict(): object | undefined; edit(e: object[]): void; align(): { reused: number } | null };
+const em = (await import(emPath + '?v=' + process.pid)) as { parseTotal(s: string, b: unknown): { root: unknown; errors: object[]; strict?: object }; createTotalDoc(s: string): TotalDoc; cstBuilder: unknown };
 
 const ALPHABET = ['a', '0', '(', ')', ',', '+', ';', ' '];
 const MAXLEN = Number(process.env.EXH_MAXLEN ?? 4);   // ~330k steps; EXH_MAXLEN=5 for the 3.2M-step deep run
 
-const fresh = em.createParser();
-const edited = em.createParser();
-const H = (p: Parser, c: Cst) => JSON.stringify(objectify(p.tree, (fns) => p.visit(c, fns))) + JSON.stringify(c.errors);
+const docKey = (d: TotalDoc) => JSON.stringify([d.root(), d.errors(), d.strict() ?? null]);
+const freshKey = (text: string) => { const t = em.parseTotal(text, em.cstBuilder); return JSON.stringify([t.root, t.errors, t.strict ?? null]); };
 
-let docs = 0, edits = 0, mismatches = 0;
+let docs = 0, edits = 0, mismatches = 0, rejected = 0, reused = 0;
 const docsAt: string[][] = [['']];
 for (let L = 1; L <= MAXLEN; L++) {
   docsAt.push(docsAt[L - 1].flatMap(d => ALPHABET.map(ch => d + ch)));
@@ -62,22 +60,24 @@ for (let L = 0; L <= MAXLEN; L++) {
     for (let i = 0; i <= base.length; i++) for (const ch of ALPHABET) variants.push({ start: i, end: i, text: ch });                          // insert
     for (const v of variants) {
       edits++;
-      const c = edited.parse(base);          // re-open the handle on the base text
-      edited.edit(c, [v]);
+      const d = em.createTotalDoc(base);     // a document of the base text
+      d.edit([v]);
       const next = base.slice(0, v.start) + v.text + base.slice(v.end);
-      const fc = fresh.parse(next);
-      if (H(edited, c) !== H(fresh, fc)) {
+      const want = freshKey(next);
+      if (d.strict() !== undefined) rejected++;
+      if ((d.align()?.reused ?? 0) > 0) reused++;
+      if (docKey(d) !== want) {
         mismatches++;
         if (mismatches <= 10) console.log(`  ✗ «${base}» + ${JSON.stringify(v)} → «${next}»`);
       }
     }
   }
 }
-// The deletions in this list-shaped grammar shrink kid counts, so the C2 in-place-shrink
-// surgery branch must actually fire here — otherwise the 0-mismatch result would only prove
-// the path is UNREACHABLE, not correct.
-const inPlaceShrink = em.__arenaStats().inPlaceShrink;
-console.log(`exhaustive-edits: ${docs} documents ≤${MAXLEN} chars × every 1-char edit = ${edits} steps · ${mismatches} mismatches · ${inPlaceShrink} in-place shrink splices`);
+// The document's reuse path (top-level entries kept across an edit) must actually fire here, and
+// rejected texts must be reached — otherwise the 0-mismatch result would only prove the path is
+// UNREACHABLE (every edit a whole re-parse), not correct.
+console.log(`exhaustive-edits: ${docs} documents ≤${MAXLEN} chars × every 1-char edit = ${edits} steps · ${mismatches} mismatches · ${rejected} rejected texts · ${reused} edits reusing entries`);
 if (mismatches > 0) { console.error('✗ edit ≢ fresh inside the exhaustive bound'); process.exit(1); }
-if (inPlaceShrink === 0) { console.error('✗ the in-place shrink surgery path (C2) never fired — coverage gap'); process.exit(1); }
-console.log('✓ edit ≡ fresh holds COMPLETELY within the bound (tree + errors, byte-identical)');
+if (reused === 0) { console.error('✗ no edit reused a top-level entry — the reuse path went untested'); process.exit(1); }
+if (rejected === 0) { console.error('✗ no edit reached a rejected text — the recovering path went untested'); process.exit(1); }
+console.log('✓ edit ≡ fresh holds COMPLETELY within the bound (tree + errors + strict error, byte-identical)');

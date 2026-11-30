@@ -21,7 +21,9 @@ const digit = range('0', '9');
 const identStart = oneOf(range('a', 'z'), range('A', 'Z'), '_');
 const identPart = oneOf(range('a', 'z'), range('A', 'Z'), range('0', '9'), '_');
 
-const Ident = token(seq(identStart, star(identPart)), { identifier: true, scope: 'variable' });
+// A display name for total parsing's `expected …` diagnostics: the cross-target recovery gate
+// (test/portable-recovery.ts) compares a labelled message across TS, Go and Rust on this grammar.
+const Ident = token(seq(identStart, star(identPart)), { identifier: true, scope: 'variable', label: 'a name' });
 const Number_ = token(seq(digit, star(digit)), { scope: 'constant.numeric' });
 
 // Precedence ladder (earlier = looser): `+` `-` loosest, then `*` `/`, then prefix
