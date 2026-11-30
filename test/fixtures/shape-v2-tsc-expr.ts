@@ -154,8 +154,9 @@ type FnArm = 'function_' | 'generator' | 'asyncFunction' | 'asyncGenerator';
 const FUNCTIONS: FnArm[] = ['function_', 'generator', 'asyncFunction', 'asyncGenerator'];
 const asyncModifier: Term = list(token('AsyncKeyword', 'asyncKeyword'));
 /** A return type: a type, or the type predicate `x is T`. */
-// `orElse(…, absent)`: the slot is optional, and a branch's type does not say so to the typed target (shape-types.ts: `branch` joins
-// its cases, not the slot's quantifier), so the absence is written.
+// WORKAROUND for a src defect (DEFECTS.md 1, $SHARED/scratch/tsc-shape): shape-types.ts types a `branch` from its cases only, not
+// from the slot's quantifier, so a branch over an optional slot (`returnType`) is typed required and typed Rust builds a bogus value
+// for an absent one. `orElse(…, absent)` writes the absence. Remove it when shape-types.ts reads the quantifier.
 const returnType: Term = orElse(branch('returnType', {
   ident: node('TypePredicate', { parameterName: idOf('ident'), type: child('type') }, { from: 'ident', to: 'type' }),
   type: child('type'),
