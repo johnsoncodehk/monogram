@@ -345,10 +345,11 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
       const got = r.total([src])[0]!.errors.map((e) => [e[0], e[1], e[2]]);
       if (JSON.stringify(got) !== JSON.stringify(diags)) bad.push(`repair: ${JSON.stringify(src)} gives ${JSON.stringify(got)}, expected ${JSON.stringify(diags)}`);
     }
-    for (const [src, want] of SINGLE_CASES[c.grammar] ?? []) {
-      const got = isSingle(r.total([src])[0]!);
+    const sc = SINGLE_CASES[c.grammar] ?? [];
+    if (sc.length) r.total(sc.map(([src]) => src)).forEach((t, j) => {
+      const [src, want] = sc[j]!, got = isSingle(t);
       if (got !== want) bad.push(`single: ${JSON.stringify(src)} is ${got ? '' : 'not '}SINGLE, pinned ${want ? '' : 'not '}SINGLE`);
-    }
+    });
     if (r.lexToks) {
       const again = r.total(srcs);
       got.forEach((g, i) => { if (JSON.stringify(g) !== JSON.stringify(again[i])) bad.push(`a second parseTotal differs — ${at(i)}`); });
