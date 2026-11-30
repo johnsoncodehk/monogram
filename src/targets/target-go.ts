@@ -1306,7 +1306,7 @@ function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean): string {
 \tpos, maxLook int
 \tpeekEnd int // one past the token of the latest peek (see back)
 \tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)
-${tplCookedUsed(ir) ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.markup ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${memoFieldsGo(ir)}}
+${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.markup ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${memoFieldsGo(ir)}}
 ${memoHelpersGo(ir)}
 func (p *cursor) peek() *Tok {
 \tp.peekEnd = p.pos + 1
@@ -4244,10 +4244,10 @@ func tplEsc(src string, at int) int {
 \treturn -1
 }
 func (p *cursor) tplCooked(src string, t *Tok, lead int) bool {
-\tq := tplEsc(src, int(t.Off) + lead)
+${opts.recovery ? `\tq := tplEsc(src, int(t.Off) + lead)
 \tif q < 0 { return true }
 \tif p.pos >= p.tfEnd { p.tfEnd = p.pos + 1; p.tq = q }
-\treturn false
+\treturn false` : '\treturn tplEsc(src, int(t.Off) + lead) < 0'}
 }
 ` : '';
     const engineTail = `${matchTemplate}${tplCooked}${lookFnsR(ir, ids, ENGINE_GO, false)}`;

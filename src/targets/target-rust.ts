@@ -160,7 +160,7 @@ const rsPrattInit = (ir: ParserIR): string => (rsNeed('pratt_state') ? ` capped:
 const rsFinBind = (): string => (rsNeed('span_tok') ? 'let (h, off, present)' : 'let r');
 const rsFinSpanned = (): string => (rsNeed('span_tok') ? rsSpanned('h', 'off', 'tok_start as u32', 'present') : rsSpanned('r.0', 'r.1', 'tok_start as u32', 'r.2'));
 const rsLt = (): string => (rsNeed('src') ? "'a, " : '');
-const rsParserInit = (src: string): string => `${rsNeed('memo') ? ' mm: Vec::new(), mm_toks: (0, 0), pk_epoch: 0, pk_depth: 0,' : ''}${rsNeed('ctx') ? ' ctx: 0,' : ''}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}${rsNeed('tpl_cooked') ? ' tf: -1, tq: 0,' : ''}`;
+const rsParserInit = (src: string): string => `${rsNeed('memo') ? ' mm: Vec::new(), mm_toks: (0, 0), pk_epoch: 0, pk_depth: 0,' : ''}${rsNeed('ctx') ? ' ctx: 0,' : ''}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}${rsNeed('tpl_far') ? ' tf: -1, tq: 0,' : ''}`;
 const rsSpanned = (h: string, off: string, tok: string, present: string): string =>
   `Spanned { h${h === 'h' ? '' : `: ${h}`},${rsNeed('span_off') ? ` off${off === 'off' ? '' : `: ${off}`},` : ''}${rsNeed('span_tok') ? ` tok_start: ${tok},` : ''} present${present === 'present' ? '' : `: ${present}`} }`;
 const ckLetRs = (d: Dispatch) => `let ${d.sections.some((sec) => (sec.by === 'rest' ? sec.arms : sec.groups.flatMap((g) => g.arms)).some((i) => !d.final.includes(i))) ? 'mut ' : ''}ck = self.b.checkpoint();`;
@@ -1088,7 +1088,13 @@ ${uniClassRs ? `#[inline(always)] fn ${uniClassRs}(cp: isize) -> isize { _uni_cl
     if s.as_bytes()[q as usize..].starts_with(${J(tpl.interpOpen)}.as_bytes()) { return (true, q + ${tlen(tpl.interpOpen)}); }
     (false, q + ${tlen(tpl.open)})
 }
-` : '';
+${tplCookedUsed(ir) ? `/// The offset of the first backslash in a template piece's text from at that begins no escape, or
+/// -1 (the span scanner, strict): a \`cooked\` reference's check, read by the parsers.
+fn _tpl_esc(s: &str, at: isize) -> isize {
+    let q = ${shared.tplSpan(tpl).call('s', 'at', 'true')};
+    if q < -1 { -2 - q } else { -1 }
+}
+` : ''}` : '';
   const fields = ['toks: Vec<Tok>', 'pending_nl: bool',
     rx ? 'base: usize, prev0: (bool, u16, u16), bp0: (bool, u16), kid1: u16, lid1: u16, lid2: u16, paren_head: Vec<bool>, last_close: bool, last_bang: bool' : '',
     tpl ? 'template_stack: Vec<i64>' : '',
@@ -2492,6 +2498,8 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
   rsLibUses = new Set();
   if (ir.memo?.length) rsLib('memo');
   if (tplCookedUsed(ir)) rsLib('tpl_cooked');
+  // the farthest refused piece is read only by the strict error of total parsing (reject_diag)
+  if (tplCookedUsed(ir) && recovery) rsLib('tpl_far');
   if (recovery || ir.assignTargets || ir.rules.some((r) => r.kind === 'pratt')) rsLib('pratt_state');
   if (recovery) { for (const m of RECOV_LIB_USES) rsLib(m); ir.forms.buildShared.forEach((b, id) => { if (b) rsLib(`sub_${id}`); }); }
   const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
@@ -2929,7 +2937,7 @@ ${SHAPE_RS ? 'pub ' : '' /* the public Doc::parse returns a Parser (rustc privat
     ctx: u8,` : ''}${rsNeed('mk_reg') ? `
     /// A markup container's element-name register: its name token's index (parser-ir.ts MkOp).
     mk: usize,` : ''}${rsNeed('src') ? `
-    src: &'a str,` : ''}${rsNeed('tpl_cooked') ? `
+    src: &'a str,` : ''}${rsNeed('tpl_far') ? `
     /// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and
     /// the backslash it refused at (reject_diag reads them).
     tf: isize,
@@ -2968,17 +2976,15 @@ ${memoMethodsRs(ir)}${reuse || recovery ? `    /// One past the furthest token t
     /// Whether the template piece at off, its lead delimiter lead bytes, has a cooked value (the
     /// span scanner, strict: lex-family.ts tplSpan); a piece without one is recorded.
     /// The offset of the first backslash in the piece's text from off + lead that begins no escape, or -1.
-    fn tpl_esc(&self, off: u32, lead: isize) -> isize {
-        let q = ${shared.tplSpan(ir.tpl!).call('self.src', 'off as isize + lead', 'true')};
-        if q < -1 { -2 - q } else { -1 }
-    }
-    #[cold]
+    fn tpl_esc(&self, off: u32, lead: isize) -> isize { _tpl_esc(self.src, off as isize + lead) }
+${rsNeed('tpl_far') ? `    #[cold]
     fn tpl_cooked_miss(&mut self, q: isize) -> bool { if self.pos as isize > self.tf { self.tf = self.pos as isize; self.tq = q; } false }
     #[inline]
     fn tpl_cooked(&mut self, off: u32, lead: isize) -> bool {
         let q = self.tpl_esc(off, lead);
         q < 0 || self.tpl_cooked_miss(q)
-    }` : ''}${rsNeed('nud_none') ? `
+    }` : `    #[inline]
+    fn tpl_cooked(&self, off: u32, lead: isize) -> bool { self.tpl_esc(off, lead) < 0 }`}` : ''}${rsNeed('nud_none') ? `
     /// A NUD that matched nothing, from its commit switch: the state its frame leaves then (prattRule's nudClose).
     #[inline(always)]
     fn nud_none(&mut self) -> ${rsRuleTy()} { self.capped = false; self.form = 0; self.tail = false; ${rsNo()} }` : ''}${targetRuntimeRs(ir)}${rebindFns}${demandFns}${rsNeed('mark') ? `
@@ -5399,7 +5405,9 @@ struct ShapeParser<'a, 'c, C: ShapeCustoms<'a>> {
     events: Vec<StreamEvent>,
 }
 impl<'a, 'c, C: ShapeCustoms<'a>> ShapeParser<'a, 'c, C> {
-    #[inline(always)] fn peek_kid(&self) -> Option<u16> { self.toks.get(self.pos).map(|t| t.kid) }
+    #[inline(always)] fn peek_kid(&self) -> Option<u16> { self.toks.get(self.pos).map(|t| t.kid) }${tplCookedUsed(ir) ? `
+    /// Whether the template piece at off, its lead delimiter lead bytes, has a cooked value (a \`cooked\` reference).
+    #[inline] fn tpl_cooked(&self, off: u32, lead: isize) -> bool { _tpl_esc(self.src, off as isize + lead) < 0 }` : ''}
     #[inline(always)] fn peek_lid(&self) -> Option<u16> { self.toks.get(self.pos).map(|t| t.lid) }
     #[inline(always)] fn current_off(&self) -> usize { self.toks.get(self.pos).map(|t| t.off as usize).unwrap_or(self.src.len()) }
     #[inline(always)] fn current_text(&self) -> &'a str { self.toks.get(self.pos).map(|t| tok_text(self.src, t)).unwrap_or("") }

@@ -3779,22 +3779,21 @@ function back(sp: number): void { if (peekEnd > maxLook) maxLook = peekEnd; pos 
 function lookEnd(): number { return peekEnd > maxLook ? peekEnd : maxLook; }
 // Start recording an entry's extent.
 function lookReset(): void { maxLook = 0; peekEnd = 0; }
-${tplCookedUsed(ir) ? `// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and the
+${tplCookedUsed(ir) ? `${recovery ? `// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and the
 // backslash it refused at (rejectDiag reads them).
 let _tf = -1, _tq = 0;
-// The offset of the first backslash in a template piece's text from at that begins no escape, or
+` : ''}// The offset of the first backslash in a template piece's text from at that begins no escape, or
 // -1 (the span scanner, strict: lex-family.ts tplSpan).
 function tplEsc(at: number): number {
   const q = ${shared.tplSpan(ir.tpl!).call('_src', 'at', 'true')};
   return q < -1 ? -2 - q : -1;
 }
-// Whether the template piece t, its lead delimiter lead units, has a cooked value; a piece without
-// one is recorded.
+// Whether the template piece t, its lead delimiter lead units, has a cooked value${recovery ? '; a piece without\n// one is recorded' : ''}.
 function tplCooked(t: Tok, lead: number): boolean {
-  const q = tplEsc(t.off + lead);
+  ${recovery ? `const q = tplEsc(t.off + lead);
   if (q < 0) return true;
   if (pos > _tf) { _tf = pos; _tq = q; }
-  return false;
+  return false;` : 'return tplEsc(t.off + lead) < 0;'}
 }
 ` : ''}${memoRuntimeTs(ir)}${tokenSetRuntime(ir, ids)}
 ${ir.markup ? markupRuntimeTs(ir, ids, shared) : ''}${gtRuntime(ir, ids)}
