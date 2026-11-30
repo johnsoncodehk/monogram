@@ -209,7 +209,7 @@ class LexScan {
       case 'anchor':
         // A line start (the regex's `^` under its `m` flag): the start of s, or right after a line
         // terminator (LF, CR, U+2028, U+2029: each compared as a literal, in the target's units).
-        if (p.kind === 'lineStart') return [if_(any([eq('p', I(0)), ...['\n', '\r', '\u2028', '\u2029'].map((ch) => and(ge('p', litLen(ch)), hasAt(sub('p', litLen(ch)), ch)))]), [ret('p')]), NONE];
+        if (p.kind === 'lineStart') return [if_(any([eq('p', I(0)), ...[10, 13, 0x2028, 0x2029].map((u) => String.fromCharCode(u)).map((ch) => and(ge('p', litLen(ch)), hasAt(sub('p', litLen(ch)), ch)))]), [ret('p')]), NONE];
         return [if_(eq('p', p.kind === 'start' ? I(0) : len('s')), [ret('p')]), NONE];
       case 'lookbehind': return this.lookbehind(p);
       default: throw new Error(`lex-family: pattern '${(p as { type: string }).type}' unsupported`);
@@ -237,7 +237,7 @@ class LexScan {
         out.push(if_(and(lt(c, I(128)), inRanges(c, narrow)), [no]), ...wide.map((ch) => if_(wideAt(ch), [no])));
       } else {
         // the width of the character taken: 1 for an ASCII member, a wide member's length, else no match
-        out.push(let_(w, I(0)), if_(and(lt(c, I(128)), inRanges(c, narrow)), [set(w, I(1))]), ...wide.map((ch) => if_(and(eq(w, I(0)), wideAt(ch)), [set(w, litLen(ch))])), if_(eq(w, I(0)), [no]), set('q', sub('q', w)));
+        out.push(let_(w, I(0)), if_(and(lt(c, I(128)), inRanges(c, narrow)), [set(w, I(1))]), ...wide.map((ch) => if_(and(eq(w, I(0)), wideAt(ch)), [set(w, litLen(ch))])), if_(eq(w, I(0)), [no]), ...(k > 0 ? [set('q', sub('q', w))] : []));
       }
     }
     return [...out, yes];
@@ -1147,6 +1147,21 @@ export function openForm(t: LexTok): TokenPattern | null {
 export const openTokens = (ir: Pick<ParserIR, 'tokens' | 'tpl' | 'regexCtx'> & { elements?: ElementPlan | null }): LexTok[] =>
   scannedTokens(ir).filter((t) => openForm(t) !== null && t.name !== ir.regexCtx?.regexToken);
 
+// How many characters before the token's start p's lookbehinds and line-start anchors can read,
+// `done` characters of the token being consumed before p for certain (counted along a sequence's
+// one-character items and literals; anything else counts none).
+function charsBefore(p: TokenPattern, done: number): number {
+  if (typeof p === 'string') return 0;
+  switch (p.type) {
+    case 'anchor': return p.kind === 'lineStart' ? Math.max(0, 1 - done) : 0;
+    case 'lookbehind': { const items = typeof p.body !== 'string' && p.body.type === 'seq' ? p.body.items : [p.body]; return Math.max(0, items.reduce<number>((n, it) => n + (typeof it === 'string' ? [...it].length : 1), 0) - done); }
+    case 'seq': { let d = done, n = 0; for (const it of p.items) { n = Math.max(n, charsBefore(it, d)); d += typeof it === 'string' ? [...it].length : it.type === 'charClass' || it.type === 'anyChar' ? 1 : 0; } return n; }
+    case 'alt': return Math.max(0, ...p.items.map((it) => charsBefore(it, done)));
+    case 'repeat': case 'lookahead': return charsBefore(p.body, done);
+    default: return 0;
+  }
+}
+
 type Family = { sets: CharSet[]; fns: Fn[]; runs: boolean; finds: boolean; stopSets: number[][] };
 const families = new WeakMap<ParserIR, Family>();
 const openFamilies = new WeakMap<ParserIR, Family>();
@@ -1170,6 +1185,14 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
     }
     if (ir.tpl) b.fns.push(b.tplSpan(ir.tpl));
     if (ir.elements) b.fns.push(...elementFns(ir, ir.elements, b));
+    // A token that reads before its start (a lookbehind, a line-start anchor), under a windowed
+    // relex: after an edit the old tokens past a resync token are adopted unread, and every one
+    // of them starts at least one character after that token's start, so a read of ONE character
+    // before a token's start stays in unchanged text; a longer one could reach the edit.
+    if (relexMode(ir).window) for (const t of scannedTokens(ir)) {
+      const n = t.kind === 'pattern' || t.kind === 'runBail' ? charsBefore(t.pattern, 0) : 0;
+      if (n > 1) throw new Error(`lex-family: token ${t.name} reads ${n} characters before its start; an incremental document of this lexer mode keeps tokens after an edit that such a read could reach (one character is the limit)`);
+    }
     if (ir.indent) b.fns.push(...indentFns(ir, ir.indent, { scanner: (name, pattern, skip) => b.scanner({ kind: 'pattern', name, pattern, skip }, null), matcher: (pattern) => b.exact(pattern), tokenLiterals: (t) => tokenLiterals(ir, t, buildLexIdPlan(ir).lids.slice(1)) }));
     const noted = new Set(lexLookPlan(ir).arms.flatMap((a) => a.cands.filter((c) => c.readEnd).map((c) => c.tok!)));
     // (a text token's read-end routine may be the frame step's already)

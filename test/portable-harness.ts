@@ -622,7 +622,8 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
     // A grammar that declares target contexts has no total parsing yet (recoveryTables refuses it).
     // ... and the trivia walk where the grammar declares a skip token (emitParser refuses it elsewhere).
     const trivia = grammar.tokens.some((t) => t.flags.includes('skip'));
-    const rec = { ...(grammar.assignTargets ? {} : RECOVERY), trivia };
+    // ... nor has an indent grammar (Case.strictOnly: until indent recovery lands).
+    const rec = { ...(grammar.assignTargets || c.strictOnly ? {} : RECOVERY), trivia };
     const tsLibSrc = emit(tsTarget, rec);
     const emitted: Prepared['emitted'] = [{ label: 'typescript', def: () => emit(tsTarget), rec: tsLibSrc }];
     const tsFile = `${dir}/p.ts`;
@@ -699,7 +700,20 @@ export function parityCorpus(p: Prepared): CorpusInput[] {
   return [...parityInputs(p.grammar, p.tokenize, { refusedOperands: ECMASCRIPT.has(c.grammar) }),
     ...(ECMASCRIPT.has(c.grammar) ? NON_ASCII_LEX.map((src) => ({ src, kind: 'non-ASCII lexing' })) : []),
     ...(ECMASCRIPT.has(c.grammar) ? LINE_TERMINATORS.map((src) => ({ src, kind: 'line terminators' })) : []),
-    ...(JSX_GRAMMARS.has(c.grammar) ? jsxCorpus().map((src) => ({ src, kind: 'tsc JSX conformance' })) : [])];
+    ...(JSX_GRAMMARS.has(c.grammar) ? jsxCorpus().map((src) => ({ src, kind: 'tsc JSX conformance' })) : []),
+    ...(c.grammar === 'yaml' ? yamlGoldenInputs().map((src) => ({ src, kind: 'yaml lexer golden' })) : [])];
+}
+// Every input of the lexer goldens that hold yaml's spec (test/golden/lexer: the yaml-test-suite
+// inputs and what the yaml gates feed the lexer, accepted and rejected alike).
+function yamlGoldenInputs(): string[] {
+  const dir = new URL('./golden/lexer/', import.meta.url);
+  const out = new Set<string>();
+  for (const f of readdirSync(dir)) {
+    if (!f.endsWith('.json')) continue;
+    const g = JSON.parse(readFileSync(new URL(f, dir), 'utf8')) as { spec: { indent?: { tagScope?: unknown } }; cases: [string, unknown][] };
+    if (g.spec.indent?.tagScope) for (const [src] of g.cases) out.add(src);
+  }
+  return [...out];
 }
 
 /** The class's last line: the check.ts summary. */

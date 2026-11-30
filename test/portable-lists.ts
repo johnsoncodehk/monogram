@@ -7,7 +7,6 @@
 import { writeFileSync } from 'node:fs';
 import { emitParser } from '../src/targets/target.ts';
 import { jsTarget } from '../src/targets/target-js.ts';
-import { tsTarget } from '../src/targets/target-ts.ts';
 import { goTarget } from '../src/targets/target-go.ts';
 import { rustTarget } from '../src/targets/target-rust.ts';
 import { RESERVED_RULES } from '../src/ir/parser-ir.ts';
@@ -382,22 +381,23 @@ for (const { c, grammar, runners, oracleOut, dir, emitted } of await prepareAll(
   }
 }
 
-// A grammar the portable rendering cannot express is refused at emit time, never mis-parsed.
-// Longest match takes no alternative that advances nothing, so an entry rule that has to CHOOSE
-// its empty alternative (to accept the empty input) has no rendering.
+// A grammar a target's rendering cannot express is refused at emit time, never mis-parsed.
+// An entry rule of several alternatives that can match the empty input (the case `emptyentry`,
+// which the TypeScript target parses as the interpreter does) and an indent grammar are refused by
+// the targets that do not print them yet (PortableFacts.indentMode: the Go and Rust printers).
 {
-  const { token, rule, defineGrammar, many, seq, range, star } = await import('../src/api.ts');
-  const Num = token(seq(range('0', '9'), star(range('0', '9'))), { scope: 'constant.numeric' });
-  const Program = rule(() => [[Num, ';'], [many(Num)]]);
-  const g = defineGrammar({ name: 'emptyentry', scopeName: 'source.emptyentry', tokens: { Number: Num }, prec: [], rules: { Program } });
-  for (const [label, target] of ([['typescript', tsTarget], ['go', goTarget], ['rust', rustTarget]] as const).filter(([l]) => l === 'typescript' || runsTarget(l))) {
-    let msg = '';
-    try { emitParser(g, target); } catch (e) { msg = errText(e); }
-    if (/entry rule Program has several alternatives and can match the empty input/.test(msg)) continue;
-    gate.failures++;
-    console.log(`  emptyentry/${label}: an entry rule with an empty alternative among several was not refused (${msg || 'emitted'})`);
+  const g = (await import('./fixtures/emptyentry.ts')).default;
+  const yaml = (await import('../yaml.ts')).default;
+  for (const [label, target] of [['go', goTarget], ['rust', rustTarget]] as const) {
+    for (const [what, grammar, want] of [['emptyentry', g, /does not print an entry rule of several alternatives that can match the empty input \(Program\) yet/], ['yaml', yaml, /does not print indent mode yet/]] as const) {
+      let msg = '';
+      try { emitParser(grammar, target); } catch (e) { msg = errText(e); }
+      if (want.test(msg)) continue;
+      gate.failures++;
+      console.log(`  ${what}/${label}: not refused (${msg || 'emitted'})`);
+    }
   }
-  console.log('  emptyentry: an entry rule that must choose its empty alternative is refused by every target');
+  console.log('  emptyentry, yaml: refused by the targets that do not print the empty entry / indent mode yet (go, rust)');
 }
 
 finish('the hand-written lists, tok-spans, Unicode, default prefix, empty entry');

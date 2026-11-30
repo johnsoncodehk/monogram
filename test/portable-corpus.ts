@@ -8,6 +8,7 @@
 import { buildLexIdPlan, elementTokens, portableIR } from '../src/ir/parser-ir.ts';
 import { cstInOracleForm, errText, finish, gate, parityCorpus, prepareAll, unLid, type TokStream } from './portable-harness.ts';
 import { CASES } from './portable-cases.ts';
+import { isKeywordLiteral } from '../src/grammar/grammar-utils.ts';
 
 
 // EXPECTED-FAIL on the parity corpus, still run and counted: inputs on which the portable
@@ -84,7 +85,10 @@ for (const p of await prepareAll()) {
         if (gotToks[i] === null || gotToks[i] === 'NUL') return;
         for (const [kind, text, , lid] of JSON.parse(gotToks[i]!) as [string, string, boolean, number][]) {
           texts.add(text);
-          const want = regionTok.has(kind) ? 0 : lidOfText(text);
+          // ... and a token of a NAMED kind is a literal only as a keyword (the interpreter's
+          // matchLiteral: a punctuation literal matches a punctuation token alone), so a named
+          // token whose text is a punctuation literal's (yaml: a plain scalar `-`) carries 0.
+          const want = regionTok.has(kind) || (kind !== '' && !isKeywordLiteral(text)) ? 0 : lidOfText(text);
           if (lid !== want) lidBad.push(`lexer gives ${kind} ${JSON.stringify(text)} lid ${lid}, its id ${want} — in ${JSON.stringify(input.src.slice(0, 80))}`);
         }
       });
@@ -95,6 +99,8 @@ for (const p of await prepareAll()) {
       gate.failures += lidBad.length;
 
       // The Doc path ≡ a fresh parse: the verdict, and the CST when both accept.
+      // (Case.strictOnly: an indent grammar's createDoc refuses to open, so there is no Doc to run.)
+      if (c.strictOnly) { console.log(`  ${c.grammar}/${r.label}: Doc NOT RUN (an indent grammar has no incremental document yet)`); continue; }
       const srcs = inputs.map((i) => i.src);
       const docs = r.doc(srcs), builders = r.docBuilder?.(srcs);
       const docBad: string[] = [];

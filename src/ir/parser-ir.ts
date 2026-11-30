@@ -745,7 +745,7 @@ export const DEFER_SHIFT = 4, DEMAND_ASSIGNED = 128, DEMAND_MAX_TWINS = 7;
 // `facts`: what a target's compiler makes a step cost, where the plan's choice depends on it (each
 // printer states its facts with the measurement behind them). Omitted: every step the analysis
 // proves, the plan the soundness gates check.
-export function portableIR(grammar: Grammar, facts: PortableFacts = { calleeFirstGuards: true }): ParserIR {
+export function portableIR(grammar: Grammar, facts: PortableFacts = { calleeFirstGuards: true, indentMode: true }): ParserIR {
   return buildIR(grammar, facts);
 }
 /**
@@ -754,7 +754,10 @@ export function portableIR(grammar: Grammar, facts: PortableFacts = { calleeFirs
  * iteration to save the one call that refuses at the loop's exit, so it pays only where a refused
  * call costs more than that test: a target whose function entry runs before the callee's dispatch.
  */
-export type PortableFacts = { calleeFirstGuards: boolean };
+// indentMode: TRANSITION. The target prints indent mode (ParserIR.indent, the flag form of the
+// `sameLine` step) and the empty entry (ParserIR.entryEmpty); buildIR refuses a grammar that needs
+// either for a target that does not. Exit: the Go and Rust printers print both; the field is deleted.
+export type PortableFacts = { calleeFirstGuards: boolean; indentMode?: boolean };
 
 // An element region (ElementRegion, docs/REGIONS.md) as the portable lexers read it: the frame
 // stack's delimiters, its region tokens (scanned only inside the region, never by the ordinary
@@ -1240,6 +1243,9 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   const entryDecl = grammar.rules.find((r) => r.name === findEntryRule(grammar));
   const entryEmpty = !!entryDecl && entryDecl.body.type === 'alt' && entryDecl.body.items.length > 1 && a.exprNullable(entryDecl.body)
     && !a.prattRules.has(entryDecl.name) && !a.leftRecSet.has(entryDecl.name);
+  if ((grammar.indent || entryEmpty) && !facts.indentMode) {
+    throw new Error(`portable: this target does not print ${grammar.indent ? 'indent mode' : `an entry rule of several alternatives that can match the empty input (${entryDecl!.name})`} yet (PortableFacts.indentMode)`);
+  }
 
   // Regex-vs-division context (only if the grammar declares a regex token + config).
   let regexCtx: RegexCtx | null = null;

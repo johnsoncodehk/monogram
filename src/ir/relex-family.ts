@@ -557,7 +557,8 @@ function windowRelexStepFn(m: RelexMode): Fn {
       while_(and(ge('w', I(0)), gt(mi(at('oldToks', 'w'), 'off'), 'z')), [
         let_('wt', 'meta', at('oldToks', 'w')),
         // relexOverEnd exists only for a mode with a token whose match can read past its end + 1
-        if_(m.look.over.length ? or(
+        // ... and relexReadsBefore only for one with a noted failed attempt (a dispatch arm of the look plan)
+        if_(m.look.arms.length === 0 ? gt(call('relexOverEnd', 'oldText', mi('wt', 'end'), mi('wt', 'kid')), 'start') : m.look.over.length ? or(
           gt(call('relexReadsBefore', 'oldText', mi('wt', 'off'), mi('wt', 'kid')), 'start'),
           gt(call('relexOverEnd', 'oldText', mi('wt', 'end'), mi('wt', 'kid')), 'start'),
         ) : gt(call('relexReadsBefore', 'oldText', mi('wt', 'off'), mi('wt', 'kid')), 'start'), [set('rb', sub('w', I(1)))]),
@@ -705,7 +706,7 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
       for (const name of new Set(m.look.arms.flatMap((a) => a.cands.flatMap((c) => (c.readEnd ? [c.readEnd] : []))))) {
         fns.push({ name, doc: '', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int'], body: [], extern: true });
       }
-      fns.push(readsBeforeFn(m), ...(m.look.over.length ? [overEndFn(m, u)] : []), inReachFn(m, u));
+      fns.push(...(m.look.arms.length ? [readsBeforeFn(m)] : []), ...(m.look.over.length ? [overEndFn(m, u)] : []), inReachFn(m, u));
     }
     fns.push(windowRelexStepFn(m));
   }
