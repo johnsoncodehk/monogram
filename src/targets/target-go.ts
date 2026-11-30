@@ -2036,7 +2036,7 @@ ${goLibFn('shiftAlign', `func shiftAlign(m alignMeta, delta int) alignMeta {
 	TreeEq   *bool \`json:"treeEq,omitempty"\`
 }
 // A position of s (relex-family.ts editRange): 0 <= p <= len(s), not inside a UTF-8 sequence.
-func editPos(s string, p int) bool { return p >= 0 && p <= len(s) && (p == len(s) || utf8.RuneStart(s[p])) }
+func editPos(s string, p int) bool { return p >= 0 && p <= len(s) && (p == len(s) || s[p]&0xC0 != 0x80) }
 func editReject(start, end, n int) {
 	panic(fmt.Sprintf("edit: start %d, end %d is not a range of the text (length %d)", start, end, n))
 }
