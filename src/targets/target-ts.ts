@@ -6,7 +6,7 @@
 // portable logic surfaces here before Go/Rust are compiled.
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type NudRef, type Step, type Alt, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ReusePlan, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { MK_OPS, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, groupByPreserveOrder, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, binLeftOps, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, hasCtxSteps, pickShell, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, groupByPreserveOrder, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, binLeftOps, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -950,9 +950,56 @@ function sharedFns(ir: ParserIR, ids: LexIdPlan, m: Mode): string {
 // rule has rdRuleW's control flow building nothing: its longest match compares end positions only
 // (a tie only chooses which node, and none is built). A Pratt rule runs its building form and
 // drops the node.
-function ruleR(r: RdRule | PrattRule, ids: LexIdPlan): string {
+function ruleR(r: RdRule | PrattRule, ids: LexIdPlan, memo: string[]): string {
   if (r.kind === 'pratt') return `function parse${r.name}R(): boolean { return _drop(_n, parse${r.name}W()); }`;
-  return ruleShell(r, ids, tsRules(r, ids, 'r'));
+  const k = memo.indexOf(r.name);
+  if (k < 0) return ruleShell(r, ids, tsRules(r, ids, 'r'));
+  // A kept rule (ParserIR.memo): its recognizer runs through _memo.
+  return `function parse${r.name}R(): boolean { return _memo(${k}, parse${r.name}Run); }\n${ruleShell(r, ids, tsRules(r, ids, 'r', `parse${r.name}Run`))}`;
+}
+// A rule's pick function (parser-ir.ts pickShell), over its recognize form: -2 no pair live, else
+// the winner of its candidates (-1: none), the live frame entered (the caller leaves it: _pkDepth).
+function pickTs(r: RdRule, ids: LexIdPlan): string {
+  return pickShell(r, ids, tsRules(r, ids, 'r'), {
+    fn: (lines) => `function pick${r.name}(): number {\n${lines.join('\n')}\n}`,
+    open: '  const save = pos;\n  let bestPos = save, pi = -1;\n  const _ft = peek();',
+    live: (alts) => `  if (_ft === null || !(${alts.map((c) => (c.length ? `(${c.join(' && ')})` : 'true')).join(' || ')})) return -2;\n  _pickIn();`,
+    cand: (i, cond) => `{ if (${cond} && (pos > bestPos || pos === bestPos && ${i} < pi)) { bestPos = pos; pi = ${i}; } back(save); }`,
+    close: '  return pi;',
+  });
+}
+// Recognize, then build (parser-ir.ts markPicks): the kept ends of the rules in ParserIR.memo, per
+// (position, rule): the epoch they belong to, the end (-1: no match), the run's folded look
+// extent and its last peek, and the context word (where the parse has one). An epoch is one
+// outermost live frame (_pickIn / _pickOut): no end outlives the call it was found in, and none
+// is read over another token list (a capped one: the run then keeps nothing).
+function memoRuntimeTs(ir: ParserIR): string {
+  const n = ir.memo?.length ?? 0;
+  if (n === 0) return '';
+  const ctx = hasCtxSteps(ir), w = ctx ? 5 : 4;
+  return `let _mm = new Int32Array(0);
+let _mmToks: Tok[] = toks;
+let _pkEpoch = 0, _pkDepth = 0;
+function _pickIn(): void { if (_pkDepth++ === 0 || _mmToks !== toks) { _mmToks = toks; if (++_pkEpoch === 0x7fffffff) { _mm.fill(0); _pkEpoch = 1; } } }
+function _memo(k: number, run: () => boolean): boolean {
+  if (_pkDepth === 0 || _mmToks !== toks) return run();
+  const at = (pos * ${n} + k) * ${w};
+  if (at >= _mm.length) { const g = new Int32Array((toks.length + 1) * ${n * w}); g.set(_mm); _mm = g; }
+  if (_mm[at] === _pkEpoch${ctx ? ` && _mm[at + 4] === _ctx` : ''}) {
+    if (_mm[at + 2]! > maxLook) maxLook = _mm[at + 2]!;
+    peekEnd = _mm[at + 3]!;
+    if (_mm[at + 1]! < 0) return false;
+    pos = _mm[at + 1]!;
+    return true;
+  }
+  const ml = maxLook;
+  maxLook = 0;
+  const ok = run();
+  _mm[at] = _pkEpoch; _mm[at + 1] = ok ? pos : -1; _mm[at + 2] = maxLook; _mm[at + 3] = peekEnd;${ctx ? ' _mm[at + 4] = _ctx;' : ''}
+  if (ml > maxLook) maxLook = ml;
+  return ok;
+}
+`;
 }
 
 /** An rd rule in building form, over the child stack. It returns whether it matched;
@@ -965,14 +1012,14 @@ function rdRuleW(r: RdRule, ids: LexIdPlan): string {
 // The TS spelling of an rd rule's shell (parser-ir.ts, ruleShell) in form m: building ('w')
 // keeps the child stack's height `b` beside the position and finishes the node (finR); a candidate
 // that wins is moved down to `b` over the best it beat (candTs).
-function tsRules(r: RdRule, ids: LexIdPlan, m: Mode): RuleLowering {
+function tsRules(r: RdRule, ids: LexIdPlan, m: Mode, fnName = `parse${r.name}${m === 'w' ? 'W' : 'R'}`): RuleLowering {
   const w = m === 'w';
   // A rule of the target closure (RdRule.altForm) returns its winning arm's form in _form.
   const tf = w ? r.altForm : undefined;
   const setForm = (i: number) => (tf && tf[i]!.k !== 'unit' ? ` _form = ${armFormTs(tf[i]!, false)};` : '');
   return {
     steps: tsSteps(ids, m),
-    fn: (lines) => `function parse${r.name}${w ? 'W' : 'R'}(): boolean {\n${lines.join('\n')}\n}`,
+    fn: (lines) => `function ${fnName}(): boolean {\n${lines.join('\n')}\n}`,
     ind: '  ',
     noTokens: 'toks.length === 0',
     ifThen: (test, then) => `if (${test}) ${then}`,
@@ -995,6 +1042,9 @@ function tsRules(r: RdRule, ids: LexIdPlan, m: Mode): RuleLowering {
       : `{ ${undo ? 'const s = pos; ' : ''}if (${cond}${nullable ? ' && pos > s' : ''}) return true;${undo ? ' back(s);' : ''} }`, 'return false;'),
     commitFail: '{ return false; }',
     commitSw: commitSwTs('_ft'),
+    pick: w ? {
+      frame: (cases, walk) => `  const pi = pick${r.name}();\n  if (pi !== -2) {\n  switch (pi) {\n${cases.map((c) => `  case ${c.i}: ${c.stmt} break;`).join('\n')}\n  }\n  _pkDepth--;\n  } else {\n${walk}\n  }`,
+    } : null,
   };
 }
 
@@ -1362,7 +1412,8 @@ function engineRuntime(ir: ParserIR, ids: LexIdPlan): string {
     if (r.kind === 'pratt') return prattRuleW(r, ir, ids);
     if (reuse && r.name === ir.entry) return rdEntryWithReuseW(r, reuse, ids);
     return rdRuleW(r, ids);
-  }), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids))].join('\n\n');
+  }), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir.memo ?? [])),
+    ...ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickTs(r, ids))].join('\n\n');
   const matchTemplateW = ir.tpl ? `// interp: the rule that parses each \`\${…}\` hole — the one the matching reference declares.
 // Matched, the template node is one slot at the height it found; else the stack is back there.
 function matchTemplateW(interp: () => boolean): boolean {
@@ -1618,9 +1669,11 @@ function runW<H>(builder: Builder<H>): H | null {
  * Builder must be pure; backtracking drops handles without notifying the builder.
  */
 export function parseWith<H>(src: string, builder: Builder<H>): H | null {
+  _enter(); try {
   _src = src;
   toks = lex(src);
   return runW(builder);
+  } finally { _busy = false; }
 }
 
 /** Parse with builder over AlignMeta-backed toks (Doc.edit path; avoids relex). */
@@ -1725,10 +1778,12 @@ ${ir.indent ? `  // TRANSITION (indent mode): no incremental document. A Doc reb
   // relexes it all), so the Doc reaches every later text an edit makes (edited ≡ fresh).
   if (lexErr !== null) prevToks = [];
   else {
+    _enter(); try {
     const got = parseWithMeta(src, prevToks, builder);
     root = got.root;${topReuse ? `
     entries = got.entries;
     entryHs = got.entryHs as H[];` : ''}
+    } finally { _busy = false; }
   }
   return {
     text(): string { return text; },
@@ -1737,6 +1792,7 @@ ${ir.indent ? `  // TRANSITION (indent mode): no incremental document. A Doc reb
     // the lexer error of the current text (null when it lexes): the Doc then has no tree
     lexError(): { off: number; message: string } | null { return lexErr === null ? null : { off: lexErr.off, message: lexError(text, lexErr).message }; },
     edit(edits: Edit[]): H | null {
+      _enter(); try {
       const oldText = text, oldToks = prevToks;
       // A lexer error (the generator's docRuntime): the text's own. A malformed edit throws
       // (editRange) before any state is assigned.
@@ -1773,6 +1829,7 @@ ${ir.indent ? `  // TRANSITION (indent mode): no incremental document. A Doc reb
       }
       root = next;
       if (validate) {
+        _busy = false;
         let streamEq = false;
         try { streamEq = checkStreamEq(text, prevToks); } catch { streamEq = false; }
         // treeEq: the tree against a fresh parse's, with cstBuilder only; any other builder's
@@ -1782,6 +1839,7 @@ ${ir.indent ? `  // TRANSITION (indent mode): no incremental document. A Doc reb
         align = { ...core, reused };
       }
       return root;
+      } finally { _busy = false; }
     },
   };
 }
@@ -3314,6 +3372,7 @@ ${emitShapeCoverageExport(cov)}
 
 // ─── Shape parseAst entry ────────────────────────────────────────────────────
 export function parseAst(src: string, opts?: { customs?: AstCustoms }): ${rootType} | null {
+  _enter(); try {
   _astCustoms = opts?.customs ?? {};
   _src = src;
   toks = lex(src);
@@ -3323,6 +3382,7 @@ export function parseAst(src: string, opts?: { customs?: AstCustoms }): ${rootTy
   _builder = cstBuilder; _n = 0;
   const root = parseAst${entry}();
   return root !== null && pos === toks.length ? (root as ${rootType}) : null;
+  } finally { _busy = false; }
 }
 `;
 }
@@ -3658,6 +3718,11 @@ function _mkOptional(): boolean { const o = toks[_mk]!; return ${shared.markupFn
 `;
 }
 
+// One parse at a time (the emitted `_busy` / `_enter`, uncommented there to keep every module
+// small): the parse state is the module's, so each public parse or document entry calls `_enter()`
+// first, which throws when a parse of the module is running (a builder callback calling back in),
+// and clears `_busy` in a `finally`. tokenize / tokenizeTotal touch no parse state: unguarded.
+// A validating Doc edit clears `_busy` once its parse is done, before checkTreeEq calls parse().
 function emitTsLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery = false): string {
     return `// GENERATED by parser-ir.ts (tsTarget) — parser LIBRARY for grammar "${ir.grammarName}" (exports \`tokenize\` + \`parse\`).
 // The CLI runner (stdin → CST JSON) is a SEPARATE piece — tsTarget.emitRunner(), appended by the harness.
@@ -3693,6 +3758,8 @@ function nudNone(): boolean { _capped = false; _form = 0; _tail = false; return 
 // every such body it is 0.
 let _ctx = 0;
 let _src = '';
+let _busy = false;
+function _enter(): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time'); _busy = true; }
 function peek(): Tok | null { peekEnd = pos + 1; return pos < toks.length ? toks[pos] : null; }
 // Move the position back to sp (sp <= pos), first folding the abandoned stretch's furthest peek into maxLook.
 function back(sp: number): void { if (peekEnd > maxLook) maxLook = peekEnd; pos = sp; }
@@ -3700,7 +3767,7 @@ function back(sp: number): void { if (peekEnd > maxLook) maxLook = peekEnd; pos 
 function lookEnd(): number { return peekEnd > maxLook ? peekEnd : maxLook; }
 // Start recording an entry's extent.
 function lookReset(): void { maxLook = 0; peekEnd = 0; }
-${tokenSetRuntime(ir, ids)}
+${memoRuntimeTs(ir)}${tokenSetRuntime(ir, ids)}
 ${ir.markup ? markupRuntimeTs(ir, ids, shared) : ''}${gtRuntime(ir, ids)}
 ${engineRuntime(ir, ids)}${rebindRuntimeTs(ir, ids, shared)}${demandFnsTs(ir, ids, shared)}
 // Library entry. tokenize(src) is the lexer alone: fresh Token objects the caller owns, and no
@@ -3712,6 +3779,7 @@ export function tokenize(src: string): Token[] {
 ${SHAPE ? `// A shape-building parser: parse(src) is the shape's value of the text (its entry rule's), or
 // null when the grammar rejects the text; reading an arm the shape leaves out throws.
 export function parse(src: string): ShapeValue | null {
+  _enter(); try {
   _src = src;
   _iv = _IV0.slice();
   toks = lex(src);
@@ -3719,10 +3787,13 @@ export function parse(src: string): ShapeValue | null {
   const root = runW(_shapeBuilder);
   if (root instanceof _Missing) throw new ShapeMissing(root.where, root.why);
   return root;
+  } finally { _busy = false; }
 }
 ${shapeRuntimeTs(SHAPE)}` : `export function parse(src: string): Cst | null {
+  _enter(); try {
   _src = src;
   return parseTokens(lex(src));
+  } finally { _busy = false; }
 }
 // The entry rule over a token list of the CURRENT _src, with the CST builder.
 function parseTokens(tokens: Tok[]): Cst | null {
@@ -3792,7 +3863,12 @@ function enShared(i: number): boolean {
 function enTpl(hole: number): boolean {
   ${disp('hole', nc.tpl, (h) => `parse${h}W`, (f) => `matchTemplateW(${f})`)}
 }
-function enSh(): number { return _n; }
+${nc.pick.length ? `function enPick(r: number): number {
+  switch (r) {${nc.pick.map(([k, r]) => ` case ${k}: return pick${r}();`).join('')} }
+  return -2;
+}
+function enPickOut(): void { _pkDepth--; }
+` : ''}function enSh(): number { return _n; }
 function enMark(): number { _rmarks.push(pos, _n, _rm.length); return _rmarks.length / 3 - 1; }
 function enReset(k: number): void { back(_rmarks[3 * k]!); _n = _rmarks[3 * k + 1]!; _rm.length = _rmarks[3 * k + 2]!; }
 function enUnmark(k: number): void { _rmarks.length = 3 * k; }
@@ -3827,6 +3903,7 @@ ${hasRebind(ir) ? '// The re-bind\'s capped operand, interpreted (rebind-family.
  * verdict on every input. \`steps\`: the interpreted steps it took.
  */
 export function parseInterpreted<H>(src: string, builder: Builder<H>, depth: number): { root: H | null; steps: number } {
+  _enter(); try {
   _src = src;
   const [ts, err] = lexAll(src);
   if (err !== null) return { root: null, steps: 0 };
@@ -3845,6 +3922,7 @@ export function parseInterpreted<H>(src: string, builder: Builder<H>, depth: num
   _hs.fill(null);
   if (ok && !sole) throw new Error('the builder kept no node for the root rule of an accepted parse (a Builder must return one for the entry rule)');
   return { root, steps: _rsteps };
+  } finally { _busy = false; }
 }`;
 }
 
@@ -3917,6 +3995,7 @@ export function tokenizeTotal(src: string): Token[] {
  * invalid escape in a template) gives no root and that error.
  */
 export function parseTotal<H>(src: string, builder: Builder<H>): { root: H | null; errors: Diagnostic[]; strict?: Diagnostic } {
+  _enter(); try {
   _src = src;
   _rwork = [0, 0, 0];
   const [ts, err] = lexAll(src, true);
@@ -3926,6 +4005,7 @@ export function parseTotal<H>(src: string, builder: Builder<H>): { root: H | nul
   // A lexer error the total lex continued past: parse()'s error is the strict lex's (or the strict parse's).
   const strict = strictOf(src, builder);
   return { ...parseTotalToks(src, ts, true, lexDiagnostics(src, ts), builder), strict };
+  } finally { _busy = false; }
 }
 // parseTotal from a total lex's tokens: soft, whether the lex found an error it continued past
 // (lexd, its diagnostics: an unterminated token, an invalid escape in an identifier; a character
@@ -3996,7 +4076,8 @@ ${ir.indent ? `  // TRANSITION (indent mode): no total document. It rebuilds its
   let entries: EntryMeta[] = [];
   let entryHs: Cst[] = [];` : ''}
   // Parse the document's tokens after the text oldText (oldToks) changed into text: the entries reused.
-  const reparse = (${ir.reuse ? 'oldText: string | null, oldToks: AlignMeta[]' : ''}): number => {${ir.reuse ? `
+  const reparse = (${ir.reuse ? 'oldText: string | null, oldToks: AlignMeta[]' : ''}): number => {
+    _enter(); try {${ir.reuse ? `
     const reusable = strictTree;
     strictTree = false;` : ''}
     strictOfSoft = null;
@@ -4020,6 +4101,7 @@ ${ir.indent ? `  // TRANSITION (indent mode): no total document. It rebuilds its
     entries = strictTree ? _entries.slice() : [];
     entryHs = strictTree ? _entryHs.slice() as Cst[] : [];` : ''}
     return 0;
+    } finally { _busy = false; }
   };
   reparse(${ir.reuse ? 'null, []' : ''});
   return {
@@ -4032,7 +4114,7 @@ ${ir.indent ? `  // TRANSITION (indent mode): no total document. It rebuilds its
     // a soft text's strict error needs a strict lex: computed when asked
     strict(): Diagnostic | undefined {
       if (!soft) return tree.strict;
-      if (strictOfSoft === null) { _src = text; strictOfSoft = { d: strictOf(text, cstBuilder) }; }
+      if (strictOfSoft === null) { _enter(); try { _src = text; strictOfSoft = { d: strictOf(text, cstBuilder) }; } finally { _busy = false; } }
       return strictOfSoft.d;
     },
     align(): TotalAlign | null { return align; },

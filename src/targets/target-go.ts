@@ -9,9 +9,9 @@
 // stack. A node is an int32 index, never a heap pointer. Backtracking truncates the three
 // slices to saved lengths; the slices keep their capacity across parses (reset to len 0), so a
 // warmed parser allocates ~nothing per parse.
-import { type ParserIR, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, prattTail, hasRebind, nudLowForm, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, type DemandIR, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, hasCtxSteps, pickShell, prattTail, hasRebind, nudLowForm, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, type DemandIR, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -288,12 +288,26 @@ function sharedFnsR(ir: ParserIR, ids: LexIdPlan, e: GoEngine, onCursor: boolean
 // A rule in recognize form: whether it matches here, advancing past it. An rd rule has rdRule's
 // control flow building nothing: its longest match compares end positions only (a tie only
 // chooses which node, and none is built). A Pratt rule runs its building form and drops the node.
-function ruleR(r: RdRule | PrattRule, ids: LexIdPlan, e: GoEngine): string {
+function ruleR(r: RdRule | PrattRule, ids: LexIdPlan, e: GoEngine, ir: ParserIR): string {
   if (r.kind === 'pratt') return `func (p *${e.recv}) rec${r.name}() bool { return ${e.parsed(r.name)} }`;
-  return ruleShell(r, ids, {
+  const k = ir.memo?.indexOf(r.name) ?? -1;
+  // A kept rule (ParserIR.memo): its recognizer reads and keeps its end through the cursor's memo.
+  const kept = k < 0 ? '' : `func (p *${e.recv}) rec${r.name}() bool {
+\tat := p.memoAt(${k})
+\tif at < 0 { return p.rec${r.name}Run() }
+\tif p.mm[at] == p.pkEpoch${hasCtxSteps(ir) ? ' && p.mm[at+4] == int32(p.ctx)' : ''} { return p.memoHit(at) }
+\tml := p.maxLook
+\tp.maxLook = 0
+\tok := p.rec${r.name}Run()
+\tp.memoPut(at, ok, ml)
+\treturn ok
+}
+`;
+  return kept + ruleShell(r, ids, {
     ...goRuleBase(ids),
     steps: goSteps(ids, 'R', e.recv, e),
-    fn: (lines) => `func (p *${e.recv}) rec${r.name}() bool {\n${lines.join('\n')}\n}`,
+    fn: (lines) => `func (p *${e.recv}) rec${r.name}${k < 0 ? '' : 'Run'}() bool {\n${lines.join('\n')}\n}`,
+    pick: null,
     accept: () => '{ return true }',
     open: () => '\tsave := p.pos',
     peekOrFail: `\tt := p.${e.peek}(); if t == nil { return false }`,
@@ -1290,14 +1304,14 @@ function goRowOpRead(r: PrattRule, ids: LexIdPlan, withEnd: boolean, dem: boolea
 // its methods, and called through either engine (Go promotes the embedded methods).
 function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean): string {
   // The cursor-only recognizers record what they call before the recognize helpers are printed (goLib).
-  const own = `${lookFnsR(ir, ids, CURSOR_GO, true)}${sharedFnsR(ir, ids, CURSOR_GO, true)}${ir.rules.filter((r) => ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r as RdRule, ids, CURSOR_GO) + '\n').join('')}`;
+  const own = `${lookFnsR(ir, ids, CURSOR_GO, true)}${sharedFnsR(ir, ids, CURSOR_GO, true)}${ir.rules.filter((r) => ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r as RdRule, ids, CURSOR_GO, ir) + '\n').join('')}${ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickFnGo(r, ids) + '\n').join('')}`;
   return `type cursor struct {
 \ttoks []Tok
 \tpos, maxLook int
 \tpeekEnd int // one past the token of the latest peek (see back)
 \tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)
-${ir.markup ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}}
-
+${ir.markup ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${memoFieldsGo(ir)}}
+${memoHelpersGo(ir)}
 func (p *cursor) peek() *Tok {
 \tp.peekEnd = p.pos + 1
 \tif p.pos < len(p.toks) { return &p.toks[p.pos] }
@@ -1326,6 +1340,68 @@ ${compLeadLids(ids).length > 0 ? '' : `\tif e := p.pos + n + 1; e > p.maxLook { 
 `}\tp.pos += n; return true
 }
 `)}${recognizeHelpersGo('cursor')}${own}`;
+}
+// Recognize, then build (parser-ir.ts markPicks): the kept ends of the rules in ParserIR.memo, per
+// (position, rule): the epoch they belong to, the end (-1: no match), the run's folded look extent
+// and its last peek, and the context word (where the parse has one). An epoch is one outermost
+// live frame (pickIn; pkDepth): no end outlives the call it was found in, and none is read over
+// another token list (a capped one: the run then keeps nothing).
+function memoFieldsGo(ir: ParserIR): string {
+  if (!ir.memo?.length) return '';
+  return '\tmm []int32 // the kept ends (see memoAt)\n\tmmToks []Tok // the token list they were found over\n\tpkEpoch, pkDepth int32\n';
+}
+function memoHelpersGo(ir: ParserIR): string {
+  const n = ir.memo?.length ?? 0;
+  if (n === 0) return '';
+  const w = hasCtxSteps(ir) ? 5 : 4;
+  return `func (p *cursor) mmSame() bool { return len(p.mmToks) == len(p.toks) && (len(p.toks) == 0 || &p.mmToks[0] == &p.toks[0]) }
+// pickIn: a live frame begins; the outermost one (or one over another token list) begins an epoch.
+func (p *cursor) pickIn() {
+\tif p.pkDepth == 0 || !p.mmSame() {
+\t\tp.mmToks = p.toks
+\t\tp.pkEpoch++
+\t\tif p.pkEpoch == 0x7fffffff { clear(p.mm); p.pkEpoch = 1 }
+\t}
+\tp.pkDepth++
+}
+// memoAt: the cell of kept rule k at the position, or -1 where nothing is kept (no live frame, another token list).
+func (p *cursor) memoAt(k int) int {
+\tif p.pkDepth == 0 || !p.mmSame() { return -1 }
+\tat := (p.pos*${n} + k) * ${w}
+\tif at >= len(p.mm) { g := make([]int32, (len(p.toks)+1)*${n * w}); copy(g, p.mm); p.mm = g }
+\treturn at
+}
+// memoHit: the kept end at cell at, as its run left the position and the look extent.
+func (p *cursor) memoHit(at int) bool {
+\tif l := int(p.mm[at+2]); l > p.maxLook { p.maxLook = l }
+\tp.peekEnd = int(p.mm[at+3])
+\tif p.mm[at+1] < 0 { return false }
+\tp.pos = int(p.mm[at+1])
+\treturn true
+}
+// memoPut: keep the run just made at cell at (ml: the extent folded before it).
+func (p *cursor) memoPut(at int, ok bool, ml int) {
+\te := int32(-1)
+\tif ok { e = int32(p.pos) }
+\tp.mm[at] = p.pkEpoch; p.mm[at+1] = e; p.mm[at+2] = int32(p.maxLook); p.mm[at+3] = int32(p.peekEnd)${w === 5 ? '; p.mm[at+4] = int32(p.ctx)' : ''}
+\tif ml > p.maxLook { p.maxLook = ml }
+}
+`;
+}
+// The frame of a building engine around a rule's pick function (parser-ir.ts PickLowering).
+const pickGo = (r: RdRule): PickLowering => ({
+  frame: (cases, walk) => `\tpi := p.pick${r.name}()\n\tif pi != -2 {\n\tswitch pi {\n${cases.map((c) => `\tcase ${c.i}: ${c.stmt}`).join('\n')}\n\t}\n\tp.pkDepth--\n\t} else {\n${walk}\n\t}`,
+});
+// A rule's pick function (parser-ir.ts pickShell), a cursor method: its candidates reach no Pratt
+// rule (markPicks), so their recognizers are the cursor's (Forms.cursorOnly).
+function pickFnGo(r: RdRule, ids: LexIdPlan): string {
+  return pickShell(r, ids, { ...goRuleBase(ids), steps: goSteps(ids, 'R', CURSOR_GO.recv, CURSOR_GO) }, {
+    fn: (lines) => `func (p *cursor) pick${r.name}() int {\n${lines.join('\n')}\n}`,
+    open: '\tsave := p.pos\n\tbestPos := save; pi := -1\n\t_ft := p.peek()',
+    live: (alts) => `\tif _ft == nil || !(${alts.map((c) => (c.length ? `(${c.join(' && ')})` : 'true')).join(' || ')}) { return -2 }\n\tp.pickIn()`,
+    cand: (i, cond) => `{ if ${cond} && (p.pos > bestPos || p.pos == bestPos && ${i} < pi) { bestPos = p.pos; pi = ${i} }; p.back(save) }`,
+    close: '\treturn pi',
+  });
 }
 function engineMarkGo(recv: string): string {
   return `// mark: where a construct that may have to undo what it tries starts; ${recv === 'engine' ? 'reset undoes everything since (the position as back does, the scratch list and the arena).' : 'undoGoW undoes everything since.'}
@@ -1460,6 +1536,7 @@ function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan): string {
     commitPeek: '\t_ft := p.peek()',
     commit: (i, conds, cond, undo, nullable) => commitGo(conds, commitBodyGo(cond, undo ? UNDO_GO : null, nullable, finGo(ruleIdOf(ar, r.twinOf ?? r.name)), (n) => `${F.set(i)}return ${n}`), 'return -1'),
     commitFail: '{ return -1 }',
+    pick: pickGo(r),
   });
 }
 
@@ -2228,6 +2305,7 @@ function rdRuleW(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, recv: string): stri
     commitPeek: '\t_ft := p.peek()',
     commit: (i, conds, cond, undo, nullable) => commitGo(conds, commitBodyGo(cond, undo ? undoGoWc(recv) : null, nullable, (sb, save) => `p.finishW(${ruleIdOf(ar, r.twinOf ?? r.name)}, ${sb}, p.offAt(${save}), ${save})`, (n) => `${F.set(i)}return ${n}, true`), 'return spanned{}, false'),
     commitFail: '{ return spanned{}, false }',
+    pick: pickGo(r),
   });
 }
 
@@ -2457,7 +2535,7 @@ function emitParserMethodsW(recv: string, ir: ParserIR, ids: LexIdPlan, ar: Aren
     if (r.kind === 'pratt') return prattRuleW(r, ir, ids, ar, recv);
     if (reuse && r.name === ir.entry) return rdEntryWithReuseW(r, reuse, ids, ar, recv);
     return rdRuleW(r, ids, ar, recv);
-  }), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name) && !ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r, ids, ENGINE_GO_W))].join('\n\n');
+  }), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name) && !ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r, ids, ENGINE_GO_W, ir))].join('\n\n');
   // One template matcher per hole rule (tplHoleRules): the hole is parsed by the rule the
   // matching reference declares, called directly.
   const matchTemplateW = tplHoleRules(ir).map((hole) => `func (p *${recv}) matchTemplateW_${hole}() (spanned, bool) {
@@ -3675,7 +3753,14 @@ func (rv *recov) enShared(i int) bool {
 func (rv *recov) enTpl(hole int) bool {
 	${disp('hole', 'ntTpl', 'func(*parserW) (spanned, bool)', nc.tpl, (h) => `matchTemplateW_${h}`, (c) => `rv.p.${goLib('callRuleW')}(${c('')})`)}
 }
-func (rv *recov) enSh() int { return len(rv.p.scratch) }
+${nc.pick.length ? `func (rv *recov) enPick(r int) int {
+	switch r {
+${nc.pick.map(([k, r]) => `\tcase ${k}: return rv.p.pick${r}()`).join('\n')}
+	}
+	return -2
+}
+func (rv *recov) enPickOut() { rv.p.pkDepth-- }
+` : ''}func (rv *recov) enSh() int { return len(rv.p.scratch) }
 func (rv *recov) enMark() int { rv.marks = append(rv.marks, rv.p.mark()); rv.rmh = append(rv.rmh, len(rv.rm)); return len(rv.marks) - 1 }
 func (rv *recov) enReset(k int) { m := rv.marks[k]; rv.p.back(m.pos); rv.p.scratch = rv.p.scratch[:m.sb]; rv.p.b.Restore(m.nb, m.kb); rv.rm = rv.rm[:rv.rmh[k]] }
 func (rv *recov) enUnmark(k int) { rv.marks = rv.marks[:k]; rv.rmh = rv.rmh[:k] }
@@ -4103,7 +4188,7 @@ export const goTarget = defineParserTarget({
       if (r.kind === 'pratt') return prattRule(r, ir, ids, ar);
       if (reuse && r.name === ir.entry) return rdEntryWithReuse(r, reuse, ids, ar);
       return rdRule(r, ids, ar);
-    }), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name) && !ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r, ids, ENGINE_GO))].join('\n\n');
+    }), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name) && !ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r, ids, ENGINE_GO, ir))].join('\n\n');
     // One template matcher per hole rule (tplHoleRules): the hole is parsed by the rule the
     // matching reference declares, called directly.
     const matchTemplate = tplHoleRules(ir).map((hole) => `func (p *engine) matchTemplate_${hole}() int32 {
