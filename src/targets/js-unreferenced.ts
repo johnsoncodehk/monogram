@@ -4,7 +4,7 @@
 // decides it is the printed module itself: a top-level declaration is kept when a kept statement
 // names it, starting from every statement that is not a declaration and every `export`. What
 // nothing reaches is not printed (tsc's noUnusedLocals would otherwise report it in the user's
-// build). Used by both JavaScript-syntax targets (target-ts.ts, target-js.ts).
+// build). Used by the TypeScript target (target-ts.ts).
 //
 // The scanner knows the syntax the printers write: comments, strings, template literals (with
 // `${}` holes), regular-expression literals (a `/` where an operand starts), brackets. A top-level
