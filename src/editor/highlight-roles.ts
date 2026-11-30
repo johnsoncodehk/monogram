@@ -3,7 +3,7 @@
 // `scopeToMonarch`, tree-sitter with `scopeToCapture` / `tokenCapture`. Every highlighter reads the
 // role from here; an engine difference lives only in its mapping function.
 import type { Grammar, RuleExpr, TokenDecl } from '../grammar/types.ts';
-import { isKeywordLiteral } from '../grammar/grammar-utils.ts';
+import { isKeywordLiteral, isZeroWidthMarker } from '../grammar/grammar-utils.ts';
 import { hasMarker } from '../grammar/grammar-analysis.ts';
 import { tokenPatternBlockDelimiters, tokenPatternLiteralPrefix, tokenPatternStartsWithDecimal, tokenPatternStringDelimiters } from '../grammar/token-pattern.ts';
 
@@ -464,7 +464,14 @@ export function declarationNames(grammar: Grammar): { rule: string; keyword: str
   // Is this item a "skippable" decoration between the keyword and the name —
   // a non-keyword literal (`*`) or an optional/group wrapping one (`opt('*')`)?
   function isSkippableModifier(item: RuleExpr): boolean {
-    if (item.type === 'not') return true; // zero-width lookahead between keyword and name (e.g. type-alias)
+    // An item with no width between the keyword and the name does not separate them: a lookahead (type
+    // alias), a line-break test (`interface` + `sameLine` + name), or a group a consumer renders as nothing
+    // (`treeSitterRelax(sameLine, [])`). Otherwise such a test would hide the declaration's name.
+    if (isZeroWidthMarker(item.type)) return true;
+    if (item.type === 'group') {
+      const r = item.treeSitterRelaxed ?? item.body;
+      if (isZeroWidthMarker(r.type) || (r.type === 'seq' && r.items.length === 0)) return true;
+    }
     if (item.type === 'literal') return !isKeywordLiteral(item.value);
     if (item.type === 'quantifier' || item.type === 'group') {
       const b = item.body;

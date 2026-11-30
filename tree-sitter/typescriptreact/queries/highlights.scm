@@ -32,11 +32,11 @@
 (new_target "function" (ident) @function)
 (class_heritage "class" (ident) @type)
 (decl "function" (ident) @function)
+(decl "interface" (ident) @type)
+(decl "type" (ident) @type)
 (decl "class" (ident) @type)
 (decl "enum" (ident) @type)
 (decl "namespace" (ident) @type)
-(decl "interface" (ident) @type)
-(decl "type" (ident) @type)
 
 ;; Type-reference identifiers (inside a type node) -> @type.
 (type (ident) @type)
