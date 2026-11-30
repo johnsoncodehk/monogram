@@ -12,9 +12,9 @@
 // combinators take non-capturing `fn(&mut Parser) -> bool` pointers. Arena lives in
 // `Parser.b` (CstBuilder by default); rule fns return `Option<Spanned<B::H>>`.
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
-import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type RuleIR, type NudRef, type Step, type Alt, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type NudRef, type Step, type Alt, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, isFirstGuardable, groupByPreserveOrder, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, hasCtxSteps, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, isFirstGuardable, groupByPreserveOrder, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -160,7 +160,7 @@ const rsPrattInit = (ir: ParserIR): string => (rsNeed('pratt_state') ? ` capped:
 const rsFinBind = (): string => (rsNeed('span_tok') ? 'let (h, off, present)' : 'let r');
 const rsFinSpanned = (): string => (rsNeed('span_tok') ? rsSpanned('h', 'off', 'tok_start as u32', 'present') : rsSpanned('r.0', 'r.1', 'tok_start as u32', 'r.2'));
 const rsLt = (): string => (rsNeed('src') ? "'a, " : '');
-const rsParserInit = (src: string): string => `${rsNeed('ctx') ? ' ctx: 0,' : ''}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}`;
+const rsParserInit = (src: string): string => `${rsNeed('memo') ? ' mm: Vec::new(), mm_toks: (0, 0), pk_epoch: 0, pk_depth: 0,' : ''}${rsNeed('ctx') ? ' ctx: 0,' : ''}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}`;
 const rsSpanned = (h: string, off: string, tok: string, present: string): string =>
   `Spanned { h${h === 'h' ? '' : `: ${h}`},${rsNeed('span_off') ? ` off${off === 'off' ? '' : `: ${off}`},` : ''}${rsNeed('span_tok') ? ` tok_start: ${tok},` : ''} present${present === 'present' ? '' : `: ${present}`} }`;
 const ckLetRs = (d: Dispatch) => `let ${d.sections.some((sec) => (sec.by === 'rest' ? sec.arms : sec.groups.flatMap((g) => g.arms)).some((i) => !d.final.includes(i))) ? 'mut ' : ''}ck = self.b.checkpoint();`;
@@ -1571,12 +1571,26 @@ const rsRuleBase = (ids: LexIdPlan, recv: string) => ({
 // rule has rdRule's control flow building nothing: its longest match compares end positions only
 // (a tie only chooses which node, and none is built). A Pratt rule runs its building form and
 // drops the node (the lookahead around it undoes the builder: Forms.lookBuilds).
-function ruleR(r: RuleIR, ids: LexIdPlan): string {
+function ruleR(r: RuleIR, ids: LexIdPlan, ir: ParserIR): string {
   if (r.kind === 'pratt') return `    fn rec_${r.name}(&mut self) -> bool { ${rsDropRs('self', `p.parse_${r.name}()`, `self.parse_${r.name}()`)} }`;
-  return ruleShell(r, ids, {
+  const k = ir.memo?.indexOf(r.name) ?? -1;
+  // A kept rule (ParserIR.memo): its recognizer reads and keeps its end through the memo (memo_at).
+  const kept = k < 0 ? '' : `    fn rec_${r.name}(&mut self) -> bool {
+        let at = self.memo_at(${k});
+        if at == usize::MAX { return self.rec_${r.name}_run(); }
+        if self.mm[at] == self.pk_epoch${hasCtxSteps(ir) ? ' && self.mm[at + 4] == self.ctx as i32' : ''} { return self.memo_hit(at); }
+        let ml = self.max_look;
+        self.max_look = 0;
+        let ok = self.rec_${r.name}_run();
+        self.memo_put(at, ok, ml);
+        ok
+    }
+`;
+  return kept + ruleShell(r, ids, {
     ...rsRuleBase(ids, 'p'),
     steps: rsSteps(ids, 'p', true),
-    fn: (lines) => `    fn rec_${r.name}(&mut self) -> bool {\n${lines.join('\n')}\n    }`,
+    pick: null,
+    fn: (lines) => `    fn rec_${r.name}${k < 0 ? '' : '_run'}(&mut self) -> bool {\n${lines.join('\n')}\n    }`,
     accept: () => '{ return true; }',
     open: () => '        let p = self; let save = p.pos;',
     peekOrFail: '        let t = match p.peek() { Some(t) => t, None => return false };',
@@ -1599,6 +1613,59 @@ function rdFormRs(r: RdRule) {
   const set = (i: number) => (tf && tf[i]!.k !== 'unit' ? `self.form = ${armFormRs(tf[i]!, false)}; ` : '');
   return { set, best: tf ? ' let mut bfm: u8 = 0;' : '', keep: (i: number) => (tf ? ` bfm = ${armFormRs(tf[i]!, false)};` : ''), close: tf ? '\n        self.form = bfm;' : '' };
 }
+// Recognize, then build (parser-ir.ts markPicks): the kept ends of the rules in ParserIR.memo, per
+// (position, rule): the epoch they belong to, the end (-1: no match), the run's folded look extent
+// and its last peek, and the context word (where the parse has one). An epoch is one outermost
+// live frame (pick_in; pk_depth): no end outlives the call it was found in, and none is read over
+// another token list (a capped one: the run then keeps nothing).
+function memoMethodsRs(ir: ParserIR): string {
+  const n = ir.memo?.length ?? 0;
+  if (n === 0) return '';
+  const w = hasCtxSteps(ir) ? 5 : 4;
+  return `    fn mm_same(&self) -> bool { self.mm_toks == (self.toks.as_ptr() as usize, self.toks.len()) }
+    /// A live frame begins; the outermost one (or one over another token list) begins an epoch.
+    fn pick_in(&mut self) {
+        if self.pk_depth == 0 || !self.mm_same() {
+            self.mm_toks = (self.toks.as_ptr() as usize, self.toks.len());
+            self.pk_epoch += 1;
+            if self.pk_epoch == i32::MAX { self.mm.fill(0); self.pk_epoch = 1; }
+        }
+        self.pk_depth += 1;
+    }
+    /// The cell of kept rule k at the position, or usize::MAX where nothing is kept.
+    fn memo_at(&mut self, k: usize) -> usize {
+        if self.pk_depth == 0 || !self.mm_same() { return usize::MAX; }
+        let at = (self.pos * ${n} + k) * ${w};
+        if at >= self.mm.len() { self.mm.resize((self.toks.len() + 1) * ${n * w}, 0); }
+        at
+    }
+    /// The kept end at cell at, as its run left the position and the look extent.
+    fn memo_hit(&mut self, at: usize) -> bool {
+        let l = self.mm[at + 2] as usize;
+        if l > self.max_look { self.max_look = l; }
+        self.peek_end = self.mm[at + 3] as usize;
+        if self.mm[at + 1] < 0 { return false; }
+        self.pos = self.mm[at + 1] as usize;
+        true
+    }
+    /// Keep the run just made at cell at (ml: the extent folded before it).
+    fn memo_put(&mut self, at: usize, ok: bool, ml: usize) {
+        self.mm[at] = self.pk_epoch;
+        self.mm[at + 1] = if ok { self.pos as i32 } else { -1 };
+        self.mm[at + 2] = self.max_look as i32;
+        self.mm[at + 3] = self.peek_end as i32;${w === 5 ? '\n        self.mm[at + 4] = self.ctx as i32;' : ''}
+        if ml > self.max_look { self.max_look = ml; }
+    }
+`;
+}
+// The pick lowering (parser-ir.ts PickLowering): the candidates recognized over `self`.
+const pickRs = (ids: LexIdPlan): PickLowering => ({
+  steps: rsSteps(ids, 'self', true),
+  live: (alts, recognize, build) => `        let live = match _ft { Some(t) => ${alts.map((c) => (c.length ? `(${c.join(' && ')})` : 'true')).join(' || ')}, None => false };\n        if live {\n        self.pick_in();\n${recognize.join('\n')}\n        self.pk_depth -= 1;\n        } else {\n${build.join('\n')}\n        }`,
+  open: '        let mut pi: i32 = -1;',
+  cand: (i, cond) => `{ if ${cond} && (self.pos > best_pos || self.pos == best_pos && ${i} < pi) { best_pos = self.pos; pi = ${i}; } self.back(save); }`,
+  build: (cases) => `        best_pos = save;\n        match pi {\n${cases.map((c) => `            ${c.i} => ${c.stmt}`).join('\n')}\n            _ => {}\n        }`,
+});
 function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan): string {
   const rid = ruleIdOf(ar, r.twinOf ?? r.name);
   const F = rdFormRs(r);
@@ -1616,6 +1683,7 @@ function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan): string {
     closeBest: `        self.pos = best_pos;${F.close}\n        ${rsBestRs()}`,
     commit: (i, conds, cond, undo, nullable) => commitRs(conds, commitBodyRs(aid(r.name, `alt${i}`, rid), cond, undo, nullable, F.set(i) ? `{ ${F.set(i)}}` : undefined), `return ${rsNo()};`),
     commitFail: `{ return ${rsNo()}; }`,
+    pick: pickRs(ids),
   });
 }
 
@@ -2410,6 +2478,7 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
   const entriesField = reuse ? '\n    entries: Vec<EntryMeta>,' : '';
   rsMacroUses = new Set();
   rsLibUses = new Set();
+  if (ir.memo?.length) rsLib('memo');
   if (recovery || ir.assignTargets || ir.rules.some((r) => r.kind === 'pratt')) rsLib('pratt_state');
   if (recovery) { for (const m of RECOV_LIB_USES) rsLib(m); ir.forms.buildShared.forEach((b, id) => { if (b) rsLib(`sub_${id}`); }); }
   const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
@@ -2419,7 +2488,7 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
       return rdEntryWithReuse(r, reuse, ids, ar);
     }
     return rdRule(r, ids, ar);
-  }), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids))].join('\n\n');
+  }), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir))].join('\n\n');
   // before the library: their steps record the combinators they call (rsLib)
   const lookSharedFns = lookFns(ir, ids, ar) + sharedFns(ir, ids, ar);
   // printed inside the library below, but their steps record what they call too: before it
@@ -2844,7 +2913,13 @@ ${SHAPE_RS ? 'pub ' : '' /* the public Doc::parse returns a Parser (rustc privat
     ctx: u8,` : ''}${rsNeed('mk_reg') ? `
     /// A markup container's element-name register: its name token's index (parser-ir.ts MkOp).
     mk: usize,` : ''}${rsNeed('src') ? `
-    src: &'a str,` : ''}
+    src: &'a str,` : ''}${rsNeed('memo') ? `
+    /// Recognize, then build (parser-ir.ts markPicks): the kept ends (memo_at), the token list
+    /// they were found over (address, length), the epoch and the live frames' depth (pick_in).
+    mm: Vec<i32>,
+    mm_toks: (usize, usize),
+    pk_epoch: i32,
+    pk_depth: i32,` : ''}
     b: B,
     scratch: Vec<B::H>,${entriesField}
 }
@@ -2863,7 +2938,7 @@ impl<${rsLt()}B: Builder> Parser<${rsLt()}B> {
         if self.peek_end > self.max_look { self.max_look = self.peek_end; }
         self.pos = sp;
     }
-${reuse || recovery ? `    /// One past the furthest token the current entry examined: max_look and the stretch since
+${memoMethodsRs(ir)}${reuse || recovery ? `    /// One past the furthest token the current entry examined: max_look and the stretch since
     /// the last move back.
     #[inline(always)]
     fn look_end(&self) -> usize { if self.peek_end > self.max_look { self.peek_end } else { self.max_look } }

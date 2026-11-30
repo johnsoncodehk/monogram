@@ -24,7 +24,7 @@
 import type { Grammar, IdentifierClasses, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
-import { KIND, type MarkupContainer, analyzeGrammar, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
+import { KIND, type MarkupContainer, analyzeGrammar, reenteredSites, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
 import { nameRule, syntaxKey, type RuleNames } from '../grammar/grammar-names.ts';
 import { collectLiterals, ctxEquation, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenPatternCharLoop } from '../grammar/token-pattern.ts';
@@ -228,6 +228,7 @@ export type RdRule = {
   altForm?: ArmForm[];      // parallel to alts: each one's form, present iff the rule is in the target closure (assign-targets.ts)
   twinOf?: string;          // a demand twin (DemandIR.rd): `name` is its function's, twinOf the rule whose node it builds
   clean: boolean;           // every alternative fails clean (Step.clean): the PREDICTIVE / SINGLE form's entry takes no builder checkpoint and its failure undoes nothing
+  pick?: PickPair[];        // the LONGEST form recognizes its candidates, then builds the winner, where one of these pairs is live (see markPicks); absent: never
 };
 // The candidates of a longest-match list, by what the first token must be, as sections a target
 // prints in order: a `lid` section switches on the token's literal and a `kid` section on its
@@ -732,6 +733,9 @@ export type ParserIR = {
   identClasses: IdentifierClasses;
   /** The declared target contexts (assign-targets.ts); absent when the grammar declares none. */
   assignTargets?: AssignTargetsIR;
+  /** The rules whose recognize form keeps its end per position within one outermost live
+   *  recognize-then-build frame (see markPicks); absent when no rule has RdRule.pick. */
+  memo?: string[];
 };
 // passes: every context's pass bit; lastCtx: the pass bits of the contexts that have `last` arms.
 export type AssignTargetsIR = { names: string[]; passes: number; lastCtx: number; demand?: DemandIR };
@@ -1694,6 +1698,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     }
   }
 
+  const memo = markPicks(grammar, rules, lookaheads, (keys) => guardSet(keySet(keys)));
   // Declared target contexts mark their steps before steps are shared (a marked step is another step).
   const assignTargets = planAssignTargets(grammar, rules);
   const shared = shareSteps([
@@ -1711,7 +1716,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     const f = new Set(reuse.rules.flatMap((r) => [...concrete.first1({ type: 'ref', name: r })]));
     entrySync = { lits: [...f].filter((x) => !x.startsWith(KIND)), toks: [...f].filter((x) => x.startsWith(KIND)).map((x) => x.slice(KIND.length)) };
   }
-  return { grammarName: grammar.name, entry, tokens, puncts, gtComps, rules, tokenSets, ctxWords, lookaheads, shared, forms, reuse, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, tpl, elements, markup, newlineCfg, ...(indent ? { indent } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}) };
+  return { grammarName: grammar.name, entry, tokens, puncts, gtComps, rules, tokenSets, ctxWords, lookaheads, shared, forms, reuse, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, tpl, elements, markup, newlineCfg, ...(indent ? { indent } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}) };
 }
 
 // The step lists a rule runs: an rd rule's alternatives, a Pratt rule's NUD and LED arms.
@@ -1954,6 +1959,16 @@ export type RuleLowering = {
   commit(i: number, conds: string[], cond: string, undo: boolean, nullable: boolean): string;  // alternative i committed: when conds hold its steps `cond` run, its match returned (none of no token, when nullable); else no match. undo: its failure is undone to a checkpoint
   commitFail: string;                            // no match, from the switch
   commitSw: CommitLowering;
+  // RECOGNIZE, THEN BUILD (RdRule.pick; markPicks), a building form's: null in a recognize form
+  // (its frame builds nothing already); absent, a rule with a pick fails loudly.
+  pick?: PickLowering | null;
+};
+export type PickLowering = {
+  steps: StepLowering;                           // the candidates' steps in recognize form, over the frame's receiver
+  live(alts: string[][], recognize: string[], build: string[]): string;   // when the buffered token is present and one conjunction of `alts` holds: the outermost live frame's bookkeeping (the memo's epoch) around `recognize`; else `build`
+  open: string;                                  // the winner so far: none
+  cand(i: number, cond: string): string;         // candidate i recognized from save: it wins when it ends past the winner so far, or at its end and declared earlier
+  build(cases: { i: number; stmt: string }[]): string;   // the best so far reset to save; the winner's building candidate statement
 };
 // The steps `cond` of an arm, in its target-context accumulator when it is a container (ArmForm 'acc').
 function accCond(f: ArmForm | undefined, cond: string, S: StepLowering): string {
@@ -1983,8 +1998,10 @@ function ruleBody(r: RdRule, ids: LexIdPlan, L: RuleLowering): string[] {
   }
   if (r.alts.length === 1) return [L.open(r.clean), `${L.ind}${L.ifThen(condAt(0, r.alts[0]!), L.accept(0))}`, L.fail(r.clean)];
   const arm = (i: number, keyed: boolean) => L.guard(r.altGuard[i]!, keyed, L.cand(r.altDispatch, i, condAt(i, guardedSteps(r.altGuard[i]!, r.alts[i]!))));
-  const needPeek = r.altGuard.some((g) => g !== null);
-  const frame = [dispatchWalk(r.altDispatch, ids, arm, L.dispatch, true), L.closeBest];
+  const picks = r.pick !== undefined && L.pick !== null;
+  const needPeek = r.altGuard.some((g) => g !== null) || picks;
+  const walk = dispatchWalk(r.altDispatch, ids, arm, L.dispatch, true);
+  const frame = [picks ? pickFrame(r, ids, L, walk) : walk, L.closeBest];
   if (r.altCommit === undefined) return [L.openBest(r.altDispatch), ...(needPeek ? [L.peekOpt] : []), ...frame];
   const S = L.commitSteps ?? L.steps;
   const tests = (t: CommitTest) => L.guardConds(commitGuard(r.altGuard[t.arm]!, t));
@@ -1993,6 +2010,18 @@ function ruleBody(r: RdRule, ids: LexIdPlan, L: RuleLowering): string[] {
   // A frame left with no candidate (the switch decides every key it could reach) matches nothing.
   const rest = dispatchArms(r.altDispatch).size === 0 ? [`${L.ind}${L.commitFail}`] : [L.openBest(r.altDispatch), ...frame];
   return [L.commitPeek, L.dispatch.nil(commitWalk(r.altCommit, ids, act, tests, L.commitSw)), ...rest];
+}
+
+// A LONGEST frame with RdRule.pick (see markPicks): where a pair is live, every candidate the
+// guards admit recognized in the frame's order, then the winner built; else `walk`, as before.
+function pickFrame(r: RdRule, ids: LexIdPlan, L: RuleLowering, walk: string): string {
+  const P = L.pick;
+  if (!P) throw new Error(`portable: rule ${r.name} recognizes, then builds (RdRule.pick), and this target does not print that`);
+  const steps = (i: number) => guardedSteps(r.altGuard[i]!, r.alts[i]!);
+  const alts = r.pick!.map((p) => [...(p.first ? L.guardConds({ first: p.first, second: null, lead: [], skip: 0 }) : []), ...L.guardConds(r.altGuard[p.i]!), ...L.guardConds(r.altGuard[p.j]!)]);
+  const recognize = dispatchWalk(r.altDispatch, ids, (i, keyed) => L.guard(r.altGuard[i]!, keyed, P.cand(i, accCond(r.altForm?.[i], armConj(steps(i), P.steps), P.steps))), L.dispatch, true);
+  const cases = [...dispatchArms(r.altDispatch)].sort((x, y) => x - y).map((i) => ({ i, stmt: L.cand(r.altDispatch, i, accCond(r.altForm?.[i], armConj(steps(i), L.steps), L.steps)) }));
+  return P.live(alts, [P.open, recognize, P.build(cases)], [walk]);
 }
 
 // ── The committed choice: one walk over a Commit, rendered by every target ──
@@ -2302,6 +2331,63 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
   return [L.entry(takesBp), bp, nud].join('\n');
 }
 
+// ── RECOGNIZE, THEN BUILD: a longest match whose two candidates would parse one rule twice ──
+// At a site (grammar-analysis.ts reenteredSites) two candidates i < j of an rd rule's longest match
+// both enter rule N at one position: building both, the loser's parse of N is thrown away, at every
+// nesting level (yaml's `[ [ [ x ] ] ]`: 2^depth). Where a pair is LIVE (the token at the frame is
+// in its `first` set and both candidates' guards admit the token), the LONGEST form recognizes
+// every candidate its guards admit, in the frame's order, and then builds the winner alone (the
+// longest, the earliest declared on a tie: the building frame's rule); N's recognize form keeps
+// its end per position (ParserIR.memo), so the recognitions inside one outermost live frame read
+// N at a position once, and the winner's build meets them again as kept ends. Not live: the
+// frame as before. The winner's build matches and ends where its recognition did (the two forms
+// examine the same tokens), so no verdict or tree changes, only the losers are no longer built.
+// Only where recognizing builds nothing: an alternation one of whose candidates reaches a Pratt
+// rule is not marked, because a Pratt rule has no nodeless recognize form (its leds read the
+// nodes it built: see Forms), so recognizing there IS building, and recognize-then-build would
+// build every winner twice. That is the uncovered family (ts/js `arrow default parameter`,
+// python's nested `try`); a nodeless recognize form for Pratt rules would lift it.
+// A rule is kept (memo) only when its function reads the token at its position before anything
+// moves back (a peek first), so a kept end replays the run's look extent exactly: what the run
+// folded and its last peek, nothing of the caller's.
+export type PickPair = { i: number; j: number; first: GuardSet | null };
+function markPicks(grammar: Grammar, rules: RuleIR[], lookaheads: Alt[], setOf: (keys: string[]) => GuardSet): string[] {
+  const byName = new Map(rules.map((r) => [r.name, r]));
+  // The rules that reach a Pratt rule (a template hole or a call at a binding power is one), a fixed point.
+  const pratt = new Set(rules.filter((r) => r.kind === 'pratt').map((r) => r.name));
+  const stepP = (s: Step): boolean => s.t === 'ruleBp' || (s.t === 'tok' && s.hole !== undefined) || (s.t === 'rule' && pratt.has(s.name))
+    || (s.t === 'look' && lookaheads[s.id]!.some(stepP)) || stepKids(s).some(stepP);
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const r of rules) if (!pratt.has(r.name) && r.kind === 'rd' && r.alts.some((a) => a.some(stepP))) { pratt.add(r.name); changed = true; }
+  }
+  const peeksFirst = (r: RuleIR | undefined): boolean => r?.kind === 'rd' && r.emptyAlt === undefined && r.twinOf === undefined
+    && (r.predictive || r.altCommit !== undefined || (r.alts.length > 1 && r.altGuard.some((g) => g !== null))
+      || (r.alts.length === 1 && (r.alts[0]![0]?.t === 'lit' || r.alts[0]![0]?.t === 'altlit' || (r.alts[0]![0]?.t === 'tok' && r.alts[0]![0].hole === undefined))));
+  const memo = new Set<string>();
+  const pairs = new Map<RdRule, Map<string, { i: number; j: number; first: Set<string> | null }>>();
+  for (const site of reenteredSites(grammar)) {
+    const decl = grammar.rules.find((x) => x.name === site.owner);
+    const r = byName.get(site.owner);
+    if (decl?.body !== site.alt || site.alt.type !== 'alt' || r?.kind !== 'rd' || r.predictive || r.twinOf !== undefined || r.alts.length !== site.alt.items.length) continue;
+    if (pratt.has(r.name) || !peeksFirst(byName.get(site.rule))) continue;
+    memo.add(site.rule);
+    const at = pairs.get(r) ?? new Map();
+    const k = `${site.i},${site.j}`, had = at.get(k);
+    at.set(k, { i: site.i, j: site.j, first: had === undefined ? (site.first && new Set(site.first)) : had.first === null || site.first === null ? null : new Set([...had.first, ...site.first]) });
+    pairs.set(r, at);
+  }
+  const raw = (k: string): string => (k.startsWith('"') ? JSON.parse(k) as string : k);
+  for (const [r, at] of pairs) r.pick = [...at.values()].map((p) => ({ i: p.i, j: p.j, first: p.first === null ? null : setOf([...p.first].map(raw)) }));
+  return rules.filter((r) => memo.has(r.name)).map((r) => r.name);
+}
+
+/** Whether a parse ever sets the context word (a `ctx` step anywhere): else it is 0 throughout. */
+export const hasCtxSteps = (ir: ParserIR): boolean => {
+  const has = (s: Step): boolean => s.t === 'ctx' || stepKids(s).some(has);
+  return ir.tpl?.holeCtx !== undefined || ir.rules.some((r) => ruleBodies(r).some((b) => b.some(has))) || ir.lookaheads.some((b) => b.some(has)) || ir.shared.some(has);
+};
+
 function formsOf(rules: RuleIR[], lookaheads: Alt[], nShared: number, entry: string): Forms {
   const byName = new Map(rules.map((r) => [r.name, r]));
   const build = new Set<string>(), recognize = new Set<string>();
@@ -2336,6 +2422,8 @@ function formsOf(rules: RuleIR[], lookaheads: Alt[], nShared: number, entry: str
   };
   buildRule(entry);
   for (const body of lookaheads) for (const s of body) recognizeStep(s);
+  // A recognize-then-build frame (RdRule.pick) recognizes its candidates' steps.
+  for (const r of rules) if (r.kind === 'rd' && r.pick !== undefined && build.has(r.name)) for (const alt of r.alts) for (const s of alt) recognizeStep(s);
   // Whether a recognize-form step runs a building form (a Pratt rule's), directly or through the
   // rd rules it recognizes (a fixed point over their recursion); a nested lookahead undoes its own.
   const rdBuilds = new Set<string>();

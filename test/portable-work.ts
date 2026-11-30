@@ -327,7 +327,10 @@ func main() {
   // ── Rust ──
   if (haveRust) {
     const rfile = join(dir, 'work.rs');
-    writeFileSync(rfile, emitParser(grammar, rustTarget) + `
+    const rsrc = emitParser(grammar, rustTarget);
+    // A grammar without incremental reuse (yaml) has no EntryMeta and no reuse hooks on Builder.
+    const reuse = rsrc.includes('fn entry_meta(');
+    writeFileSync(rfile, rsrc + `
 #[derive(Default)]
 struct Counting { inner: CstBuilder, nodes: u64 }
 impl Builder for Counting {
@@ -345,9 +348,9 @@ impl Builder for Counting {
     }
     fn span_of(&self, h: i32, toks: &[Tok]) -> (u32, u32) { self.inner.span_of(h, toks) }
     fn head_span(&self, h: i32, toks: &[Tok]) -> (u32, u32) { self.inner.head_span(h, toks) }
-    fn note_look(&mut self, h: i32, max_look: u32) { self.inner.note_look(h, max_look) }
+${reuse ? `    fn note_look(&mut self, h: i32, max_look: u32) { self.inner.note_look(h, max_look) }
     fn entry_meta(&mut self, h: i32, max_look: u32, toks: &[Tok]) -> EntryMeta { self.inner.entry_meta(h, max_look, toks) }
-    fn tok_range(&self, h: i32) -> (u32, u32) { self.inner.tok_range(h) }
+` : ''}    fn tok_range(&self, h: i32) -> (u32, u32) { self.inner.tok_range(h) }
     fn toks(&self) -> Option<&Vec<Tok>> { self.inner.toks() }
     fn toks_mut(&mut self) -> Option<&mut Vec<Tok>> { self.inner.toks_mut() }
 }
@@ -368,14 +371,28 @@ fn main() {
   return counts;
 }
 
+// yaml's nested flow collections: FlowSeqEntry's key and value candidates both enter the nested
+// collection (2^depth before recognize-then-build, parser-ir.ts markPicks). The same constructs
+// pin the interpreter (INTERP_CONSTRUCTS). Their bound is YAML_GROWTH, and the TS parser's token
+// reads are counted too (READS_GROWTH): the nodes built do not see a recognition that repeats.
+const YAML_CONSTRUCTS: Record<string, (d: number) => string> = {
+  'flow sequence': (d) => wrap(d, '[ ', ' ]', 'x') + '\n',
+  'flow mapping': (d) => wrap(d, '{ ', ' }', 'x') + '\n',
+  'flow sequence of mappings': (d) => wrap(d, '[ { ', ' } ]', 'x') + '\n',
+  'flow sequence keys': (d) => '[ '.repeat(d) + 'x' + ' ] :'.repeat(d) + '\n',
+  'flow keys with properties': (d) => '[ &a !<a> '.repeat(d) + 'x , *a' + ' ] :'.repeat(d - 1) + ' ]\n',
+  'block value flow sequence': (d) => 'a: ' + wrap(d, '[ ', ' ]', 'x') + '\n',
+};
+const YAML_GROWTH = 1.5;
 const GRAMMARS = [
-  { name: 'typescript', constructs: TS_CONSTRUCTS, known: TS_KNOWN_GROWTH },
-  { name: 'javascript', constructs: JS_CONSTRUCTS, known: JS_KNOWN_GROWTH },
+  { name: 'yaml', constructs: YAML_CONSTRUCTS, known: {} as Record<string, string>, growth: YAML_GROWTH },
+  { name: 'typescript', constructs: TS_CONSTRUCTS, known: TS_KNOWN_GROWTH, growth: GROWTH },
+  { name: 'javascript', constructs: JS_CONSTRUCTS, known: JS_KNOWN_GROWTH, growth: GROWTH },
 ];
 const dir = scratchDir('portable-work');
 const summary: string[] = [];
 let targets: string[] = [];
-for (const { name, constructs, known } of GRAMMARS) {
+for (const { name, constructs, known, growth: bound } of GRAMMARS) {
   const grammar = (await import(`../${name}.ts`)).default;
   const gdir = join(dir, name);
   mkdirSync(gdir);
@@ -403,14 +420,38 @@ for (const { name, constructs, known } of GRAMMARS) {
       if (flat == null || deep == null) { check(`${name} ${label}: ${n} is accepted at depth 1 and ${DEEP}`, false, flat == null ? 'depth 1 rejected' : `depth ${DEEP} rejected`); return; }
       const g = growth(cs, k);
       const detail = `nodes built per token ${(flat.nodes / flat.toks).toFixed(2)} at depth 1, ${(deep.nodes / deep.toks).toFixed(2)} at depth ${DEEP} (×${g.toFixed(2)})`;
-      if (known[n] === undefined) check(`${name} ${label}: ${n} — work per token does not grow with depth`, g <= GROWTH, detail);
-      else check(`${name} ${label}: ${n} — KNOWN_GROWTH entry still grows (remove the entry once it does not)`, g > GROWTH, detail);
+      if (known[n] === undefined) check(`${name} ${label}: ${n} — work per token does not grow with depth`, g <= bound, detail);
+      else check(`${name} ${label}: ${n} — KNOWN_GROWTH entry still grows (remove the entry once it does not)`, g > bound, detail);
     });
   }
   for (const n of Object.keys(known)) check(`${name} KNOWN_GROWTH names a construct: ${n}`, n in constructs);
 
   const free = names.map((n, k) => ({ n, g: growth(refCounts, k) })).filter((x) => !(x.n in known)).sort((a, b) => b.g - a.g)[0]!;
   summary.push(`${name}: ${names.length} constructs, largest growth outside KNOWN_GROWTH ×${free.g.toFixed(2)} (${free.n}), ${Object.keys(known).length} known to grow`);
+}
+// ── yaml, the TS parser's token reads ──
+// A recognized candidate builds nothing, so the nodes above cannot see recognition that repeats
+// (the kept ends of ParserIR.memo lost): the TS parser's token reads (its peek calls: every token
+// it examines, building or recognizing) are counted per token at depth DEEP / 2 and DEEP. Depth 1
+// holds no live frame (a level costs a recognition and a build from depth 2 on), so the two depths
+// compared are both past it: a linear parse reads the same per token, a repeating one doubles.
+const READS_GROWTH = 1.5;
+{
+  const file = join(dir, 'yaml-reads.ts');
+  const read = 'function peek(): Tok | null { peekEnd = pos + 1;';
+  const src = emitParser((await import('../yaml.ts')).default, tsTarget);
+  if (!src.includes(read)) throw new Error('portable-work: the TS parser\'s peek() is not where the read count expects it');
+  writeFileSync(file, `export const reads = { n: 0 };\n${src.replace(read, 'function peek(): Tok | null { reads.n++; peekEnd = pos + 1;')}`);
+  const m = await import(file);
+  const perToken = (s: string): number | null => { m.reads.n = 0; return m.parse(s) === null ? null : m.reads.n / m.tokenize(s).length; };
+  let worst = 0;
+  for (const [n, make] of Object.entries(YAML_CONSTRUCTS)) {
+    const half = perToken(make(DEEP / 2)), deep = perToken(make(DEEP));
+    if (half === null || deep === null) { check(`yaml ts: ${n} is accepted at depth ${DEEP / 2} and ${DEEP}`, false, ''); continue; }
+    worst = Math.max(worst, deep / half);
+    check(`yaml ts: ${n} — token reads per token do not grow with depth`, deep / half <= READS_GROWTH, `${half.toFixed(2)} at depth ${DEEP / 2}, ${deep.toFixed(2)} at depth ${DEEP} (×${(deep / half).toFixed(2)})`);
+  }
+  summary.push(`yaml ts reads: ${Object.keys(YAML_CONSTRUCTS).length} constructs, largest growth ×${worst.toFixed(2)} (depth ${DEEP / 2} to ${DEEP})`);
 }
 // ── The interpreter ──
 // The interpreter is the oracle: every parity gate runs it on every input, and total parsing's
@@ -420,14 +461,7 @@ for (const { name, constructs, known } of GRAMMARS) {
 // doubled (or quadrupled) its rule entries per level without that, are linear.
 const INTERP_GROWTH = 1.5;
 const INTERP_CONSTRUCTS: Record<string, Record<string, (d: number) => string>> = {
-  yaml: {
-    'flow sequence': (d) => wrap(d, '[ ', ' ]', 'x') + '\n',
-    'flow mapping': (d) => wrap(d, '{ ', ' }', 'x') + '\n',
-    'flow sequence of mappings': (d) => wrap(d, '[ { ', ' } ]', 'x') + '\n',
-    'flow sequence keys': (d) => '[ '.repeat(d) + 'x' + ' ] :'.repeat(d) + '\n',
-    'flow keys with properties': (d) => '[ &a !<a> '.repeat(d) + 'x , *a' + ' ] :'.repeat(d - 1) + ' ]\n',
-    'block value flow sequence': (d) => 'a: ' + wrap(d, '[ ', ' ]', 'x') + '\n',
-  },
+  yaml: YAML_CONSTRUCTS,
   python: {
     'match pattern, parenthesized': (d) => `match x:\n  case ${wrap(d, '(', ')', 'a')}:\n    pass\n`,
     'match pattern, sequence': (d) => `match x:\n  case ${wrap(d, '[', ']', 'a')}:\n    pass\n`,

@@ -6,7 +6,7 @@
 // portable logic surfaces here before Go/Rust are compiled.
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW } from '../ir/indent-family.ts';
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type NudRef, type Step, type Alt, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ReusePlan, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { MK_OPS, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, groupByPreserveOrder, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, binLeftOps, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, hasCtxSteps, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, groupByPreserveOrder, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, binLeftOps, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -949,9 +949,45 @@ function sharedFns(ir: ParserIR, ids: LexIdPlan, m: Mode): string {
 // rule has rdRuleW's control flow building nothing: its longest match compares end positions only
 // (a tie only chooses which node, and none is built). A Pratt rule runs its building form and
 // drops the node.
-function ruleR(r: RdRule | PrattRule, ids: LexIdPlan): string {
+function ruleR(r: RdRule | PrattRule, ids: LexIdPlan, memo: string[]): string {
   if (r.kind === 'pratt') return `function parse${r.name}R(): boolean { return _drop(_n, parse${r.name}W()); }`;
-  return ruleShell(r, ids, tsRules(r, ids, 'r'));
+  const k = memo.indexOf(r.name);
+  if (k < 0) return ruleShell(r, ids, tsRules(r, ids, 'r'));
+  // A kept rule (ParserIR.memo): its recognizer runs through _memo.
+  return `function parse${r.name}R(): boolean { return _memo(${k}, parse${r.name}Run); }\n${ruleShell(r, ids, tsRules(r, ids, 'r', `parse${r.name}Run`))}`;
+}
+// Recognize, then build (parser-ir.ts markPicks): the kept ends of the rules in ParserIR.memo, per
+// (position, rule): the epoch they belong to, the end (-1: no match), the run's folded look
+// extent and its last peek, and the context word (where the parse has one). An epoch is one
+// outermost live frame (_pickIn / _pickOut): no end outlives the call it was found in, and none
+// is read over another token list (a capped one: the run then keeps nothing).
+function memoRuntimeTs(ir: ParserIR): string {
+  const n = ir.memo?.length ?? 0;
+  if (n === 0) return '';
+  const ctx = hasCtxSteps(ir), w = ctx ? 5 : 4;
+  return `let _mm = new Int32Array(0);
+let _mmToks: Tok[] = toks;
+let _pkEpoch = 0, _pkDepth = 0;
+function _pickIn(): void { if (_pkDepth++ === 0 || _mmToks !== toks) { _mmToks = toks; if (++_pkEpoch === 0x7fffffff) { _mm.fill(0); _pkEpoch = 1; } } }
+function _memo(k: number, run: () => boolean): boolean {
+  if (_pkDepth === 0 || _mmToks !== toks) return run();
+  const at = (pos * ${n} + k) * ${w};
+  if (at >= _mm.length) { const g = new Int32Array((toks.length + 1) * ${n * w}); g.set(_mm); _mm = g; }
+  if (_mm[at] === _pkEpoch${ctx ? ` && _mm[at + 4] === _ctx` : ''}) {
+    if (_mm[at + 2]! > maxLook) maxLook = _mm[at + 2]!;
+    peekEnd = _mm[at + 3]!;
+    if (_mm[at + 1]! < 0) return false;
+    pos = _mm[at + 1]!;
+    return true;
+  }
+  const ml = maxLook;
+  maxLook = 0;
+  const ok = run();
+  _mm[at] = _pkEpoch; _mm[at + 1] = ok ? pos : -1; _mm[at + 2] = maxLook; _mm[at + 3] = peekEnd;${ctx ? ' _mm[at + 4] = _ctx;' : ''}
+  if (ml > maxLook) maxLook = ml;
+  return ok;
+}
+`;
 }
 
 /** An rd rule in building form, over the child stack. It returns whether it matched;
@@ -964,14 +1000,14 @@ function rdRuleW(r: RdRule, ids: LexIdPlan): string {
 // The TS spelling of an rd rule's shell (parser-ir.ts, ruleShell) in form m: building ('w')
 // keeps the child stack's height `b` beside the position and finishes the node (finR); a candidate
 // that wins is moved down to `b` over the best it beat (candTs).
-function tsRules(r: RdRule, ids: LexIdPlan, m: Mode): RuleLowering {
+function tsRules(r: RdRule, ids: LexIdPlan, m: Mode, fnName = `parse${r.name}${m === 'w' ? 'W' : 'R'}`): RuleLowering {
   const w = m === 'w';
   // A rule of the target closure (RdRule.altForm) returns its winning arm's form in _form.
   const tf = w ? r.altForm : undefined;
   const setForm = (i: number) => (tf && tf[i]!.k !== 'unit' ? ` _form = ${armFormTs(tf[i]!, false)};` : '');
   return {
     steps: tsSteps(ids, m),
-    fn: (lines) => `function parse${r.name}${w ? 'W' : 'R'}(): boolean {\n${lines.join('\n')}\n}`,
+    fn: (lines) => `function ${fnName}(): boolean {\n${lines.join('\n')}\n}`,
     ind: '  ',
     noTokens: 'toks.length === 0',
     ifThen: (test, then) => `if (${test}) ${then}`,
@@ -994,6 +1030,13 @@ function tsRules(r: RdRule, ids: LexIdPlan, m: Mode): RuleLowering {
       : `{ ${undo ? 'const s = pos; ' : ''}if (${cond}${nullable ? ' && pos > s' : ''}) return true;${undo ? ' back(s);' : ''} }`, 'return false;'),
     commitFail: '{ return false; }',
     commitSw: commitSwTs('_ft'),
+    pick: w ? {
+      steps: tsSteps(ids, 'r'),
+      live: (alts, recognize, build) => `  if (_ft !== null && (${alts.map((c) => (c.length ? `(${c.join(' && ')})` : 'true')).join(' || ')})) {\n  _pickIn();\n${recognize.join('\n')}\n  _pkDepth--;\n  } else {\n${build.join('\n')}\n  }`,
+      open: '  let pi = -1;',
+      cand: (i, cond) => `{ if (${cond} && (pos > bestPos || pos === bestPos && ${i} < pi)) { bestPos = pos; pi = ${i}; } back(save); }`,
+      build: (cases) => `  bestPos = save;\n  switch (pi) {\n${cases.map((c) => `  case ${c.i}: ${c.stmt} break;`).join('\n')}\n  }`,
+    } : null,
   };
 }
 
@@ -1361,7 +1404,7 @@ function engineRuntime(ir: ParserIR, ids: LexIdPlan): string {
     if (r.kind === 'pratt') return prattRuleW(r, ir, ids);
     if (reuse && r.name === ir.entry) return rdEntryWithReuseW(r, reuse, ids);
     return rdRuleW(r, ids);
-  }), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids))].join('\n\n');
+  }), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir.memo ?? []))].join('\n\n');
   const matchTemplateW = ir.tpl ? `// interp: the rule that parses each \`\${…}\` hole — the one the matching reference declares.
 // Matched, the template node is one slot at the height it found; else the stack is back there.
 function matchTemplateW(interp: () => boolean): boolean {
@@ -3690,7 +3733,7 @@ function back(sp: number): void { if (peekEnd > maxLook) maxLook = peekEnd; pos 
 function lookEnd(): number { return peekEnd > maxLook ? peekEnd : maxLook; }
 // Start recording an entry's extent.
 function lookReset(): void { maxLook = 0; peekEnd = 0; }
-${tokenSetRuntime(ir, ids)}
+${memoRuntimeTs(ir)}${tokenSetRuntime(ir, ids)}
 ${ir.markup ? markupRuntimeTs(ir, ids, shared) : ''}${gtRuntime(ir, ids)}
 ${engineRuntime(ir, ids)}${rebindRuntimeTs(ir, ids, shared)}${demandFnsTs(ir, ids, shared)}
 // Library entry. tokenize(src) is the lexer alone: fresh Token objects the caller owns, and no
