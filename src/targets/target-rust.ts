@@ -133,7 +133,9 @@ const rsMacro = (form: 'cand' | 'cand_last' | 'undo' | 'undo_ne' | 'clean' | 'nu
 let rsLibUses = new Set<string>();
 const RS_LIB_DEPS: Record<string, string[]> = {
   star_in_r: ['ahead'], star_in_c: ['ahead'], star_in_l: ['ahead'],
-  pair_in: ['second_in'], nll_blocked: ['head_leaf_text'],
+  pair_in: ['second_in'], nll_blocked: ['head_leaf_text'], head_leaf_text: ['src'],
+  // a markup container's tests (parser-ir.ts MkOp) read the register and the names' text
+  mk_open: ['mk_reg'], mk_more: ['mk_reg', 'src'], mk_same: ['mk_reg', 'src'], mk_optional: ['mk_reg', 'src'],
   star: ['mark'], opt: ['mark'], opt_out: ['mark'], star_in: ['ahead', 'mark'], sep_by: ['mark', 'match_lit'], sep_by_out: ['mark', 'match_lit'],
   sep_by_c: ['match_lit'], sep_by_out_c: ['match_lit'], sep_by_l: ['match_lit'], sep_by_out_l: ['match_lit'], alt_lit: ['match_lit'],
   sep_by_r: ['match_lit_r'], sep_by_out_r: ['match_lit_r'], sep_by_c_r: ['match_lit_r'], sep_by_out_c_r: ['match_lit_r'], alt_lit_r: ['match_lit_r'],
@@ -145,7 +147,7 @@ const rsLib = (name: string): string => {
 const rsNeed = (name: string): boolean => rsLibUses.has(name);
 // Parser fields read only by some grammars, by need as the methods are: `ctx` (a ctx / when step, a
 // context-gated prefix or lead test, ctx_word with context words, the recovery engine) and `src`
-// (head_leaf_text alone reads it). Without `src` nothing borrows the input, so the struct, its impls
+// (head_leaf_text and a markup container's tests read it). Without `src` nothing borrows the input, so the struct, its impls
 // and the guard that holds it take no lifetime: rsLt is the lifetime argument, `'a, ` or nothing.
 // Spanned's `off` / `tok_start` likewise (read by a Pratt rule's finish and the recovery engine).
 // The Pratt frame's state (capped, form, tail): read by Pratt rules, target
@@ -156,8 +158,8 @@ const rsPrattInit = (ir: ParserIR): string => (rsNeed('pratt_state') ? ` capped:
 // the offset) only adds tokens to it (test/portable-lists.ts, the default prefix).
 const rsFinBind = (): string => (rsNeed('span_tok') ? 'let (h, off, present)' : 'let r');
 const rsFinSpanned = (): string => (rsNeed('span_tok') ? rsSpanned('h', 'off', 'tok_start as u32', 'present') : rsSpanned('r.0', 'r.1', 'tok_start as u32', 'r.2'));
-const rsLt = (): string => (rsNeed('head_leaf_text') ? "'a, " : '');
-const rsParserInit = (src: string): string => `${rsNeed('ctx') ? ' ctx: 0,' : ''}${rsNeed('head_leaf_text') ? ` src: ${src},` : ''}`;
+const rsLt = (): string => (rsNeed('src') ? "'a, " : '');
+const rsParserInit = (src: string): string => `${rsNeed('ctx') ? ' ctx: 0,' : ''}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}`;
 const rsSpanned = (h: string, off: string, tok: string, present: string): string =>
   `Spanned { h${h === 'h' ? '' : `: ${h}`},${rsNeed('span_off') ? ` off${off === 'off' ? '' : `: ${off}`},` : ''}${rsNeed('span_tok') ? ` tok_start: ${tok},` : ''} present${present === 'present' ? '' : `: ${present}`} }`;
 const ckLetRs = (d: Dispatch) => `let ${d.sections.some((sec) => (sec.by === 'rest' ? sec.arms : sec.groups.flatMap((g) => g.arms)).some((i) => !d.final.includes(i))) ? 'mut ' : ''}ck = self.b.checkpoint();`;
@@ -460,7 +462,8 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
       : `toks.push(mk_tok(pos, e, pending_nl, ${kid}, ${lid})); pending_nl = false; `;
   // Identifier(-prefixed) token: fold a trailing non-ASCII ID_Continue run into the match
   // (caf|é → café), mirroring the interpreter's uniIdentContReY extension (lexer.ts).
-  const ext = identLike.has(name) ? 'let e = if e < b.len() && b[e] >= 0x80 { _lx_ext(b, e) } else { e }; ' : '';
+  // (Markup mode: after a tag's name every unit beyond ASCII is the attribute name's, MarkupPlan.)
+  const ext = identLike.has(name) && !ir.markup ? 'let e = if e < b.len() && b[e] >= 0x80 { _lx_ext(b, e) } else { e }; ' : '';
   // An identifier whose escapes spell no IdentifierName is the lexer error -2 - e (lex-family.ts);
   // a total lex records it and delivers the identifier (its diagnostic: lexDiags).
   const escTotal = recovery ? `if total { let e = (-2 - e) as usize; ${errAt} = Some(LexErr { kind: 1, off: pos as isize, end: e as isize }); ${ext}${push}pos = e; continue; } ` : '';
@@ -839,6 +842,70 @@ function rsLidAny(ids: LexIdPlan, texts: readonly string[], idExpr: string): str
   return ls.map((l) => `${idExpr} == ${l}`).join(' || ');
 }
 
+// A markup container's tests (parser-ir.ts MkOp) over the cursor, printed by need: the register
+// self.mk is the index of the element's name token; the name tests are the shared family's
+// (lex-family.ts markupFns).
+function markupRuntimeRs(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms): string {
+  const m = ir.markup;
+  if (!m) return '';
+  const fn = (which: 'same' | 'optional' | 'trigger'): string => shared.markupFn(which);
+  const isName = m.nameKinds.map((k) => `u.kid == ${kidOf(ids, k)}`).join(' || ') || 'false';
+  const f = (op: string, body: string): string => (rsNeed(`mk_${op}`) ? `    #[inline(always)]\n    fn mk_${op}(&mut self) -> bool {\n        ${body}\n    }\n` : '');
+  return f('open', 'self.mk = self.pos - 1; true') + f('more', `let t = match self.peek() { Some(t) => t, None => return true };
+        if t.lid != ${lidOf(ids, m.tagOpen)} { return true; }
+        if self.pos + 2 > self.max_look { self.max_look = self.pos + 2; }
+        if self.pos + 1 >= self.toks.len() { return true; }
+        let (u, o) = (self.toks[self.pos + 1], self.toks[self.mk]);
+        !((${isName}) && ${fn('trigger')}(self.src, o.off as isize, o.end as isize, u.off as isize, u.end as isize))`)
+    + f('same', `let (o, t) = (self.toks[self.mk], self.toks[self.pos - 1]); ${fn('same')}(self.src, o.off as isize, o.end as isize, t.off as isize, t.end as isize)`)
+    + f('optional', `let o = self.toks[self.mk]; ${fn('optional')}(self.src, o.off as isize, o.end as isize)`);
+}
+// The lexer of a markup-mode grammar (MarkupPlan): the machine's decisions are the shared family's
+// (lex-family.ts markupFns); what is here is their placement in the dispatch loop and the token
+// push (MkScan::emit, every token of the ordinary scan). Whitespace is skipped before the tag's own
+// lex (as in the TS and Go lexers), not in the dispatch's arms. There is no lex_from: the mode is not
+// recorded per token, so an edit lexes the text again.
+function markupLexerRust(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, p: { head: string; ws: string; cascade: string; tail: string }): string {
+  const m = ir.markup!;
+  const prevAssign = m.assign ? `st.acc.last().map_or(false, |t| t.kid == 0 && t.lid == ${lidOf(ids, m.assign)})` : 'false';
+  return `${p.head}struct MkScan<'a> { src: &'a str, acc: &'a mut Vec<Tok>, pending_nl: bool, mode: isize, ta: isize, tb: isize }
+impl<'a> MkScan<'a> {
+    #[inline(always)]
+    fn emit(&mut self, off: usize, end: usize, kid: u16, lid: u16) {
+        let (mode, ta, tb, k) = ${shared.markupFn('track')}(self.src, self.mode, self.ta, self.tb, kid as isize, lid as isize, off as isize, end as isize);
+        self.mode = mode; self.ta = ta; self.tb = tb;
+        self.acc.push(mk_tok(off, end, self.pending_nl, k as u16, lid)); self.pending_nl = false;
+    }
+}
+${RS_LEX_FN}/// Lexes src into toks, replacing what it held and keeping its capacity (a reused builder's buffer);
+/// the lexer error, if any.
+fn lex_into<'a>(src: &'a str, toks: &mut Vec<Tok>, _stk: &mut LexStacks) -> Option<LexErr> {
+    toks.clear();
+    let b = src.as_bytes();
+    let n = b.len();
+    let mut pos = 0usize;
+    let mut err: Option<LexErr> = None;
+    let mut st = MkScan { src, acc: toks, pending_nl: false, mode: 0, ta: 0, tb: 0 };
+    while pos < n {
+        if st.mode < ${shared.markupTag} {
+            let (e, k, mode) = ${shared.markupFn('text')}(src, pos as isize, st.mode, st.ta, st.tb);
+            st.mode = mode;
+            if k >= 0 { st.acc.push(mk_tok(pos, e as usize, st.pending_nl, k as u16, if k == 0 { ${lidOf(ids, m.tagOpen)} } else { 0 })); st.pending_nl = false; }
+            pos = e as usize; continue;
+        }
+        let c = b[pos] as u32;
+${p.ws}        {
+            let prev_assign = ${prevAssign};
+            let (e, k) = ${shared.markupFn('tag')}(src, pos as isize, st.mode, st.ta, st.tb, prev_assign);
+            if e >= 0 { if k >= 0 { st.acc.push(mk_tok(pos, e as usize, st.pending_nl, k as u16, 0)); } st.pending_nl = false; pos = e as usize; continue; }
+        }
+${p.cascade}
+${p.tail}
+    }
+    err
+}`;
+}
+
 function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery: boolean): string {
   const scanFns = shared.lexScan(ir, recovery);
   const scans = scanFns ? scanFns + '\n' : '';
@@ -851,7 +918,8 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery:
   const rxTpl = !!(rx && tpl && !nl);
   const rxOrTpl = !!(rx || tpl) && !rxOnly && !tplOnly && !rxTpl;
   const el = ir.elements;
-  const stateful = !!(rx || tpl || el);
+  // (a markup lexer's every token goes through its scan state: MkScan, the tag tracker)
+  const stateful = !!(rx || tpl || el || ir.markup);
   const newlineOnly = !!(nl && !rx && !tpl);
   const nlVar = stateful ? 'st.pending_nl' : 'pending_nl';
   const errAt = el ? 'st.err' : 'err';
@@ -1137,6 +1205,7 @@ struct LexStacks {${stkFields.length ? ` ${stkFields.join(', ')} ` : ''}}
   const loopBody = `        let c = b[pos] as u32;
 ${nlWs}${tplDispatch}${cascade}
 ${uniIdentOrPanic}`;
+  if (ir.markup) return markupLexerRust(ir, ids, shared, { head: `${renderIdTablesRust(ids)}${lexStacks}${scans}${rxConsts}`, ws: `        match c {\n${wsNlArms}            _ => {}\n        }\n${nonAsciiWsCheck}`, cascade, tail: uniIdentOrPanic });
   if (el) {
     return elementLexerRust(ir, ids, shared, {
       head: `${renderIdTablesRust(ids)}${rxConsts}`, scans, tplFn, lexCodes, lexFirsts, specialArms: `${wsNlArms}${tplOpenArm}`,
@@ -1376,6 +1445,9 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true):
     ret: (cond) => cond,
     // The body is a boolean expression (no `?`, no return), so the context is put back on either outcome.
     ctx: (keep, set, cond) => `{ let _c = ${recv}.${rsLib('ctx')}; ${recv}.ctx = ${ctxWord(keep, set, '_c')}; let _r = (${cond}); ${recv}.ctx = _c; _r }`,
+    // A markup container (parser-ir.ts MkOp): the element-name register, saved and put back as ctx is.
+    mk: (cond) => `{ let _m = ${recv}.mk; let _r = (${cond}); ${recv}.mk = _m; _r }`,
+    mkTest: (op) => `${recv}.${rsLib(`mk_${op}`)}()`,
     branch: (cond, clean) => branchRs(cond, r, clean),
     guarded: (first, branch) => `if let Some(t) = _ft { if ${firstCond(first, 't', ids)} ${branch} }`,
     choice: (peek, tries, total) => `${peek ? `let _ft = ${recv}.peek(); ` : ''}${tries.join(' ')}${total ? '' : ' false'}`,
@@ -2377,10 +2449,10 @@ pub trait Builder {
     /// Rule id of a rule-node handle (reuse finish). Default 0.
     #[inline(always)]
     fn rule_id_of(&self, _h: Self::H) -> u16 { 0 }
-    /// D1 EntryMeta ↔ arena asserts (CstBuilder). Default no-op.
+${reuse ? `    /// D1 EntryMeta ↔ arena asserts (CstBuilder). Default no-op.
     #[inline(always)]
     fn validate_entries(&self, _entries: &[EntryMeta], _root: Self::H) {}
-    /// treeEq oracle (CstBuilder). Default true (unused when SUPPORTS_TREE_EQ=false).
+` : ''}    /// treeEq oracle (CstBuilder). Default true (unused when SUPPORTS_TREE_EQ=false).
     #[inline(always)]
     fn check_tree_eq(&self, _text: &str, _root: Option<Self::H>) -> bool { true }
     /// Where the builder keeps the parse stream its handles' leaves index (CstBuilder and
@@ -2433,7 +2505,7 @@ pub trait Builder {
     fn dummy_h() -> Self::H;
     /// Record lookahead watermark on a finished kid (shape-A reuse). Default no-op.
     #[inline(always)] fn note_look(&mut self, _h: Self::H, _max_look: u32) {}
-    /// Build EntryMeta for an entry handle; CstBuilder also stamps Node.ext (note_look fused).
+${reuse ? `    /// Build EntryMeta for an entry handle; CstBuilder also stamps Node.ext (note_look fused).
     #[inline(always)]
     fn entry_meta(&mut self, h: Self::H, max_look: u32, toks: &[Tok]) -> EntryMeta {
         let (tok_start, tok_end) = self.tok_range(h);
@@ -2442,7 +2514,7 @@ pub trait Builder {
         let (off, end) = self.span_of(h, toks);
         EntryMeta { tok_start, tok_end, ext, off, end, kid_count: 1 }
     }
-    /// Token span of handle h (leaf encoding or rule node).
+` : ''}    /// Token span of handle h (leaf encoding or rule node).
     fn tok_range(&self, h: Self::H) -> (u32, u32);${SHAPE_RS ? `
     /// A shape's look at the token table, once after the lexer (rust-shape.ts: escaped identifiers).
     #[inline(always)] fn lexed(&mut self, _src: &str, _toks: &[Tok]) {}
@@ -2621,7 +2693,7 @@ ${reuse ? `    #[inline(always)]
             nd.ext = ext;
         }
     }
-    #[inline(always)]
+${reuse ? `    #[inline(always)]
     fn entry_meta(&mut self, h: i32, max_look: u32, toks: &[Tok]) -> EntryMeta {
         if h < 0 {
             let (ti, _) = decode_leaf(h);
@@ -2638,7 +2710,7 @@ ${reuse ? `    #[inline(always)]
             EntryMeta { tok_start: nd.tok_start, tok_end: nd.tok_end, ext, off: nd.offset, end: nd.end, kid_count: 1 }
         }
     }
-    #[inline(always)]
+` : ''}    #[inline(always)]
     fn tok_range(&self, h: i32) -> (u32, u32) {
         if h < 0 { let (ti, _) = decode_leaf(h); (ti, ti + 1) }
         else { let nd = &self.nodes[h as usize]; (nd.tok_start, nd.tok_end) }
@@ -2743,7 +2815,9 @@ ${SHAPE_RS ? 'pub ' : '' /* the public Doc::parse returns a Parser (rustc privat
     tail: bool,` : ''}${rsNeed('ctx') ? `
     /// The context word in force (a bit per context parameter; see parser-ir.ts's context word).
     /// A \`ctx\` step sets it for its body and puts back what it found, so outside every such body it is 0.
-    ctx: u8,` : ''}${rsNeed('head_leaf_text') ? `
+    ctx: u8,` : ''}${rsNeed('mk_reg') ? `
+    /// A markup container's element-name register: its name token's index (parser-ir.ts MkOp).
+    mk: usize,` : ''}${rsNeed('src') ? `
     src: &'a str,` : ''}
     b: B,
     scratch: Vec<B::H>,${entriesField}
@@ -2763,13 +2837,13 @@ impl<${rsLt()}B: Builder> Parser<${rsLt()}B> {
         if self.peek_end > self.max_look { self.max_look = self.peek_end; }
         self.pos = sp;
     }
-    /// One past the furthest token the current entry examined: max_look and the stretch since
+${reuse || recovery ? `    /// One past the furthest token the current entry examined: max_look and the stretch since
     /// the last move back.
     #[inline(always)]
     fn look_end(&self) -> usize { if self.peek_end > self.max_look { self.peek_end } else { self.max_look } }
     /// Start recording an entry's extent.
     #[inline(always)]
-    fn look_reset(&mut self) { self.max_look = 0; self.peek_end = 0; }${rsNeed('nud_none') ? `
+    fn look_reset(&mut self) { self.max_look = 0; self.peek_end = 0; }` : ''}${rsNeed('nud_none') ? `
     /// A NUD that matched nothing, from its commit switch: the state its frame leaves then (prattRule's nudClose).
     #[inline(always)]
     fn nud_none(&mut self) -> ${rsRuleTy()} { self.capped = false; self.form = 0; self.tail = false; ${rsNo()} }` : ''}${targetRuntimeRs(ir)}${rebindFns}${demandFns}${rsNeed('mark') ? `
@@ -2849,7 +2923,7 @@ ${rsNeed('head_leaf_text') ? `    #[inline(always)]
         let a = a as usize; let b = b as usize;
         if a <= b && b <= self.src.len() { &self.src[a..b] } else { "" }
     }
-` : ''}${rsNeed('nll_blocked') ? `    #[inline(always)]
+` : ''}${markupRuntimeRs(ir, ids, shared)}${rsNeed('nll_blocked') ? `    #[inline(always)]
     fn nll_blocked(&self, words: &[&str], left: ${SHAPE_RS ? 'usize' : '&Spanned<B::H>'}) -> bool {
         let h = self.head_leaf_text(left); words.iter().any(|w| *w == h)
     }
@@ -5824,7 +5898,6 @@ export const rustTarget = defineParserTarget({
   lowering: rustLowering,
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
     const ir = portableIR(grammar, FACTS);
-    if (ir.markup) throw new Error('rustTarget: markup-mode grammars are not printed yet (the TS target prints them)');
     if (opts.shape) {
       if (opts.recovery) throw new Error('rustTarget: a shape-building parser has no total parsing yet (emit options `shape` and `recovery` together)');
       if (opts.shape.source !== grammar) throw new Error('rustTarget: the shape was defined on another grammar object than the one emitted');
@@ -5865,8 +5938,9 @@ function emitRustLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms,
     const reuse = ir.reuse;
     const shapeB = reuse?.kind === 'B';
     const reuseInit = reuse ? ', entries: Vec::new()' : '';
-    // EntryMeta is always emitted — Builder::entry_meta returns it (even when the side table is unused).
-    const entryMetaStruct = `\n#[derive(Clone, Copy)]\nstruct EntryMeta { tok_start: u32, tok_end: u32, ext: u32, off: u32, end: u32, kid_count: u32 }\n`;
+    // EntryMeta: what Builder::entry_meta returns, for a grammar with entry reuse (ReusePlan); nothing
+    // reads it in a grammar without one.
+    const entryMetaStruct = reuse ? `\n#[derive(Clone, Copy)]\nstruct EntryMeta { tok_start: u32, tok_end: u32, ext: u32, off: u32, end: u32, kid_count: u32 }\n` : '';
     const arenaIdTables = renderArenaIdTablesRust(recovery ? withReservedRules(ar) : ar);
     return `// GENERATED by parser-ir.ts (rustTarget) — parser library for grammar "${ir.grammarName}".
 // Public API: tokenize(src) -> Result<Vec<Token>, LexError> (the lexer alone; tokens borrow only src), parse_with /

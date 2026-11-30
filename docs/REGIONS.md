@@ -559,8 +559,8 @@ Directive openers and continuations are derived from the grammar ("Directives").
 
 ## Owed
 
-- In the portable lexers: the root region, as it is built here (until then `buildIR` refuses
-  markup mode, as out of scope). Every other region feature is carried (`ElementPlan`:
+- In the portable lexers: the root region, as it is built here (markup mode itself is portable
+  through its own plan, `MarkupPlan` in `src/ir/parser-ir.ts`, not as a root region). Every other region feature is carried (`ElementPlan`:
   `tagStart`, `rawText[].unless`, `textTokens`, `directives`; the shared routines
   `lexElTagStart`, `lexElTextStop`, `lexElTrivia`, `lexElDirOpen` / `lexElDirCont`); a raw-text grammar that also declares a type-parameter signature is
   refused (the signature's rewind does not restore the raw-text tag records), and so is a

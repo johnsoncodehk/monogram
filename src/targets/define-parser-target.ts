@@ -167,7 +167,12 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     ext: def.ext,
     lowering: def.lowering,
     shared,
-    emitParser: (grammar, opts = {}) => def.emitParser(grammar, shared, opts),
+    emitParser: (grammar, opts = {}) => {
+      // What no printer has for a markup-mode grammar (MarkupPlan) yet, refused for every target.
+      if (grammar.markup && opts.recovery) throw new Error(`${def.name}Target: a markup-mode grammar has no total parsing yet (emit option \`recovery\`); parse, parseWith and createDoc are available`);
+      if (grammar.markup && opts.trivia) throw new Error(`${def.name}Target: a markup-mode grammar has no trivia (no skip token)`);
+      return def.emitParser(grammar, shared, opts);
+    },
   };
   if (def.emitRunner) target.emitRunner = def.emitRunner;
   registry.set(def.name, target);
