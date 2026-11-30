@@ -7,14 +7,16 @@
 //   first     — files where the FIRST error positions agree within ±SLACK
 // Diagnostic positions are parser-policy choices (where to blame a missing
 // token), so the slack absorbs token-boundary differences; the metric is about
-// reporting the same BREAKAGES, not byte-equal spans.
+// reporting the same BREAKAGES, not byte-equal spans. Monogram's diagnostics are the TS
+// target's total parse (the recovery emission's `parseTotal(src, cstBuilder).errors`).
 //
 //   node --max-old-space-size=4096 test/recovery-conformance.ts
 import { writeFileSync, readFileSync } from 'node:fs';
 import { readdir } from 'fs/promises';
 import { join } from 'path';
 import { emitParser } from '../src/targets/target.ts';
-import { jsTarget } from '../src/targets/target-js.ts';
+import { tsTarget } from '../src/targets/target-ts.ts';
+import { cachedEmit } from './emit-cache.ts';
 import ts from 'tsc-oracle';
 import { scratchDir } from './scratch.ts';
 
@@ -22,10 +24,9 @@ const TMP = scratchDir('recovery-conformance');
 
 const grammar = (await import('../typescript.ts')).default;
 const emPath = `${TMP}/emitted.mts`;
-writeFileSync(emPath, emitParser(grammar, jsTarget));
-type Cst = { root: number; errors: { offset: number; end: number; message: string }[] };
-const em = (await import(emPath + '?v=' + process.pid)) as { createParser(): { parse(s: string): Cst } };
-const p = em.createParser();
+writeFileSync(emPath, cachedEmit('typescript.ts', tsTarget.name, { recovery: true }, () => emitParser(grammar, tsTarget, { recovery: true })));
+type Total = { root: unknown; errors: { offset: number; end: number; message: string }[] };
+const em = (await import(emPath + '?v=' + process.pid)) as { parseTotal(s: string, b: unknown): Total; cstBuilder: unknown };
 
 const baseDir = '/tmp/ts-repo/tests/cases/conformance';
 const SLACK = 8;
@@ -55,7 +56,7 @@ for (const file of files) {
   const tDiags = (sf as unknown as { parseDiagnostics: { start: number }[] }).parseDiagnostics;
   if (tDiags.length === 0) continue;          // parser-valid: the accept/CST gates own it
   const T = [...new Set(tDiags.map(d => d.start ?? 0))].sort((a, b) => a - b);
-  const c = p.parse(code);
+  const c = em.parseTotal(code, em.cstBuilder);
   const M = [...new Set(c.errors.map(g => g.offset))].sort((a, b) => a - b);
   nFiles++;
   if (M.length === 0) {
