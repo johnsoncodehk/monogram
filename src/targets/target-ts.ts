@@ -1617,9 +1617,12 @@ function runW<H>(builder: Builder<H>): H | null {
  * Builder must be pure; backtracking drops handles without notifying the builder.
  */
 export function parseWith<H>(src: string, builder: Builder<H>): H | null {
-  _src = src;
-  toks = lex(src);
-  return runW(builder);
+  _enter('parseWith');
+  try {
+    _src = src;
+    toks = lex(src);
+    return runW(builder);
+  } finally { _busy = false; }
 }
 
 /** Parse with builder over AlignMeta-backed toks (Doc.edit path; avoids relex). */
@@ -1724,10 +1727,13 @@ ${ir.indent ? `  // TRANSITION (indent mode): no incremental document. A Doc reb
   // relexes it all), so the Doc reaches every later text an edit makes (edited ≡ fresh).
   if (lexErr !== null) prevToks = [];
   else {
-    const got = parseWithMeta(src, prevToks, builder);
-    root = got.root;${topReuse ? `
-    entries = got.entries;
-    entryHs = got.entryHs as H[];` : ''}
+    _enter('createDoc');
+    try {
+      const got = parseWithMeta(src, prevToks, builder);
+      root = got.root;${topReuse ? `
+      entries = got.entries;
+      entryHs = got.entryHs as H[];` : ''}
+    } finally { _busy = false; }
   }
   return {
     text(): string { return text; },
@@ -1736,6 +1742,8 @@ ${ir.indent ? `  // TRANSITION (indent mode): no incremental document. A Doc reb
     // the lexer error of the current text (null when it lexes): the Doc then has no tree
     lexError(): { off: number; message: string } | null { return lexErr === null ? null : { off: lexErr.off, message: lexError(text, lexErr).message }; },
     edit(edits: Edit[]): H | null {
+      _enter('createDoc().edit');
+      try {
       const oldText = text, oldToks = prevToks;
       let relexed = 0;
       // A lexer error (the generator's docRuntime): the text's own.
@@ -1779,6 +1787,7 @@ ${ir.indent ? `  // TRANSITION (indent mode): no incremental document. A Doc reb
         align = { ...core, reused };
       }
       return root;
+      } finally { _busy = false; }
     },
   };
 }
@@ -1800,7 +1809,10 @@ function cstJSON(n: Cst): string {
 }
 function checkTreeEq(text: string, root: Node | null): boolean {
   try {
-    const fresh = parse(text);
+    // the CST parse (parse()'s), run inside the edit that asks
+    _src = text;
+    toks = lex(text);
+    const fresh = runW(cstBuilder) as Cst | null;
     if (root === null || fresh === null) return root === fresh;
     return cstJSON(root) === cstJSON(fresh as Cst);
   } catch { return root === null; }
@@ -3304,6 +3316,8 @@ ${emitShapeCoverageExport(cov)}
 
 // ─── Shape parseAst entry ────────────────────────────────────────────────────
 export function parseAst(src: string, opts?: { customs?: AstCustoms }): ${rootType} | null {
+  _enter('parseAst');
+  try {
   _astCustoms = opts?.customs ?? {};
   _src = src;
   toks = lex(src);
@@ -3313,6 +3327,7 @@ export function parseAst(src: string, opts?: { customs?: AstCustoms }): ${rootTy
   _builder = cstBuilder; _n = 0;
   const root = parseAst${entry}();
   return root !== null && pos === toks.length ? (root as ${rootType}) : null;
+  } finally { _busy = false; }
 }
 `;
 }
@@ -3683,6 +3698,13 @@ function nudNone(): boolean { _capped = false; _form = 0; _tail = false; return 
 // every such body it is 0.
 let _ctx = 0;
 let _src = '';
+// One parse at a time: the state above is the module's. An entry that finds a parse running (a
+// builder callback calling back into the module) throws; tokenize touches none of it.
+let _busy = false;
+function _enter(what: string): void {
+  if (_busy) throw new Error(what + ' re-entered from a builder callback: a module parses one text at a time; finish the outer parse first');
+  _busy = true;
+}
 function peek(): Tok | null { peekEnd = pos + 1; return pos < toks.length ? toks[pos] : null; }
 // Move the position back to sp (sp <= pos), first folding the abandoned stretch's furthest peek into maxLook.
 function back(sp: number): void { if (peekEnd > maxLook) maxLook = peekEnd; pos = sp; }
@@ -3702,6 +3724,8 @@ export function tokenize(src: string): Token[] {
 ${SHAPE ? `// A shape-building parser: parse(src) is the shape's value of the text (its entry rule's), or
 // null when the grammar rejects the text; reading an arm the shape leaves out throws.
 export function parse(src: string): ShapeValue | null {
+  _enter('parse');
+  try {
   _src = src;
   _iv = _IV0.slice();
   toks = lex(src);
@@ -3709,10 +3733,14 @@ export function parse(src: string): ShapeValue | null {
   const root = runW(_shapeBuilder);
   if (root instanceof _Missing) throw new ShapeMissing(root.where, root.why);
   return root;
+  } finally { _busy = false; }
 }
 ${shapeRuntimeTs(SHAPE)}` : `export function parse(src: string): Cst | null {
+  _enter('parse');
+  try {
   _src = src;
   return parseTokens(lex(src));
+  } finally { _busy = false; }
 }
 // The entry rule over a token list of the CURRENT _src, with the CST builder.
 function parseTokens(tokens: Tok[]): Cst | null {
@@ -3816,6 +3844,8 @@ ${hasRebind(ir) ? '// The re-bind\'s capped operand, interpreted (rebind-family.
  * verdict on every input. \`steps\`: the interpreted steps it took.
  */
 export function parseInterpreted<H>(src: string, builder: Builder<H>, depth: number): { root: H | null; steps: number } {
+  _enter('parseInterpreted');
+  try {
   _src = src;
   const [ts, err] = lexAll(src);
   if (err !== null) return { root: null, steps: 0 };
@@ -3834,6 +3864,7 @@ export function parseInterpreted<H>(src: string, builder: Builder<H>, depth: num
   _hs.fill(null);
   if (ok && !sole) throw new Error('the builder kept no node for the root rule of an accepted parse (a Builder must return one for the entry rule)');
   return { root, steps: _rsteps };
+  } finally { _busy = false; }
 }`;
 }
 
@@ -3906,6 +3937,8 @@ export function tokenizeTotal(src: string): Token[] {
  * invalid escape in a template) gives no root and that error.
  */
 export function parseTotal<H>(src: string, builder: Builder<H>): { root: H | null; errors: Diagnostic[]; strict?: Diagnostic } {
+  _enter('parseTotal');
+  try {
   _src = src;
   _rwork = [0, 0, 0];
   const [ts, err] = lexAll(src, true);
@@ -3915,6 +3948,7 @@ export function parseTotal<H>(src: string, builder: Builder<H>): { root: H | nul
   // A lexer error the total lex continued past: parse()'s error is the strict lex's (or the strict parse's).
   const strict = strictOf(src, builder);
   return { ...parseTotalToks(src, ts, true, lexDiagnostics(src, ts), builder), strict };
+  } finally { _busy = false; }
 }
 // parseTotal from a total lex's tokens: soft, whether the lex found an error it continued past
 // (lexd, its diagnostics: an unterminated token, an invalid escape in an identifier; a character
@@ -3982,7 +4016,9 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
   let entries: EntryMeta[] = [];
   let entryHs: Cst[] = [];` : ''}
   // Parse the document's tokens after the text oldText (oldToks) changed into text: the entries reused.
-  const reparse = (${ir.reuse ? 'oldText: string | null, oldToks: AlignMeta[]' : ''}): number => {${ir.reuse ? `
+  const reparse = (${ir.reuse ? 'oldText: string | null, oldToks: AlignMeta[]' : ''}): number => {
+    _enter('createTotalDoc or its edit');
+    try {${ir.reuse ? `
     const reusable = strictTree;
     strictTree = false;` : ''}
     strictOfSoft = null;
@@ -4006,6 +4042,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
     entries = strictTree ? _entries.slice() : [];
     entryHs = strictTree ? _entryHs.slice() as Cst[] : [];` : ''}
     return 0;
+    } finally { _busy = false; }
   };
   reparse(${ir.reuse ? 'null, []' : ''});
   return {
@@ -4018,7 +4055,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
     // a soft text's strict error needs a strict lex: computed when asked
     strict(): Diagnostic | undefined {
       if (!soft) return tree.strict;
-      if (strictOfSoft === null) { _src = text; strictOfSoft = { d: strictOf(text, cstBuilder) }; }
+      if (strictOfSoft === null) { _enter('createTotalDoc().strict'); try { _src = text; strictOfSoft = { d: strictOf(text, cstBuilder) }; } finally { _busy = false; } }
       return strictOfSoft.d;
     },
     align(): TotalAlign | null { return align; },
