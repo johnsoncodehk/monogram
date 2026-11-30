@@ -1644,8 +1644,10 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   lookaheads.forEach((x) => annotateSteps(x));
   // ── Committed choices (Commit): the candidates each token can admit, per dispatch key ──
   {
-    // The kinds a parser can buffer: a skipped token (trivia) never reaches it.
-    const kinds = [...tokens.filter((t) => !t.skip).map((t) => t.name), ...(newlineCfg ? [newlineCfg.token] : []), ...(tpl ? ['$templateHead', '$templateMiddle', '$templateTail'] : [])];
+    // The kinds a parser can buffer: a skipped token (trivia) never reaches it. EVERY one: a
+    // list's frame is dropped where each of these is decided (frameDispatch), so a kind missing
+    // here is a token the list then fails at.
+    const kinds = [...tokens.filter((t) => !t.skip).map((t) => t.name), ...engineKinds({ newlineCfg, indent, tpl })];
     const nullableStep = (s: Step): boolean => {
       switch (s.t) {
         case 'lit': case 'tok': case 'altlit': return false;
@@ -2812,6 +2814,18 @@ function collectStepLitTexts(steps: Step[], out: Set<string>): void {
   }
 }
 
+/** The kinds a lexer's machine emits beside the scanned ones (`ParserIR.tokens`): the newline
+ *  token, an indent grammar's structural tokens and its block scalar, the pieces of an
+ *  interpolated template. The one list of them: the kid table and the commit analysis' "every
+ *  kind a parser can buffer" both read it. */
+export function engineKinds(ir: { newlineCfg: NewlineCfg | null; indent?: IndentPlan | undefined; tpl: ParserIR['tpl'] }): string[] {
+  return [
+    ...(ir.newlineCfg ? [ir.newlineCfg.token] : []),
+    ...(ir.indent ? [ir.indent.indentToken, ir.indent.dedentToken, ir.indent.newlineToken, ...(ir.indent.blockScalar ? [ir.indent.blockScalar.token] : [])] : []),
+    ...(ir.tpl ? ['$templateHead', '$templateMiddle', '$templateTail'] : []),
+  ];
+}
+
 /**
  * Build stable kid/lid tables for a ParserIR. Semantics:
  * - kid(kind) = kids.indexOf(kind); punct kind "" → 0.
@@ -2823,13 +2837,7 @@ export function buildLexIdPlan(ir: ParserIR): LexIdPlan {
   const seenKid = new Set<string>(['']);
   const addKid = (k: string) => { if (!seenKid.has(k)) { seenKid.add(k); kids.push(k); } };
   for (const t of ir.tokens) addKid(t.name);
-  if (ir.newlineCfg) addKid(ir.newlineCfg.token);
-  if (ir.indent) for (const k of [ir.indent.indentToken, ir.indent.dedentToken, ir.indent.newlineToken, ...(ir.indent.blockScalar ? [ir.indent.blockScalar.token] : [])]) addKid(k);
-  if (ir.tpl) {
-    addKid('$templateHead');
-    addKid('$templateMiddle');
-    addKid('$templateTail');
-  }
+  for (const k of engineKinds(ir)) addKid(k);
 
   // lids universe: puncts + keyword/other lit texts from IR + regexCtx text sets + tpl delimiters
   const litTexts = new Set<string>();

@@ -1276,6 +1276,13 @@ export const CASES: Case[] = [
     reject: ['a %b', '% a', ' @1', '@1', 'a @1', "'a''", "'", "'''", 'a# b', '1'],
   },
   {
+    // Alternatives that begin with an engine-emitted kind (Indent) in a rule whose scanned kinds
+    // all commit: the longest-match frame stays for the Indent token. tsOnly / strictOnly: as yaml.
+    grammar: 'indentframe', path: './fixtures/indentframe.ts', tsOnly: true, strictOnly: true,
+    accept: ['a:', 'a: b', 'a:\n  b', 'a:\n  b: c', 'a:\n  b\nc: d', 'a:\n  b: c\nd:\n  e'],
+    reject: ['a', 'a:\n  b:', 'a:\n  b c', 'a: b: c'],
+  },
+  {
     // Indent mode (src/ir/indent-family.ts): INDENT / DEDENT / NEWLINE, block scalars, flow
     // collections, compact notation, the plain fold, the tag-handle scope. The parity corpus adds
     // every yaml input of the lexer goldens (portable-harness.ts parityCorpus).
