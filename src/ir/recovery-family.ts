@@ -1098,8 +1098,8 @@ const riFrame = method('riFrame', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'
 // position passes upto (one element when upto is the position), or the entry rule over the whole
 // input (el < 0).
 // whole: the plan has no top-level element (every scope is the whole input), where an entry rule
-// that matched short of the end leaves a failure at the token it left (the bar the next attempt
-// repairs at: the native entry that stopped there recorded none).
+// that matched short of the end leaves a failure at the token it left: the bar the next attempt
+// repairs at (the native entry that stopped there recorded none, so without it no attempt repairs).
 const riUnitOf = (whole: boolean): Fn => method('riUnit', [['el', 'int'], ['upto', 'int']], ['bool'], [
   if_(lt(v('el'), n(0)), whole ? [
     let_('ok', call('riRule', T(TR(2)), n(INF)), 'bool'),
