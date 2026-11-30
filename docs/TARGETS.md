@@ -42,10 +42,10 @@ and `markupFns` in [`src/ir/lex-family.ts`](../src/ir/lex-family.ts)) and indent
 whole indent lexer is one shared function, [`src/ir/indent-family.ts`](../src/ir/indent-family.ts),
 that each printer prints; a token's flags beyond its newline, a comment or a multi-line flow before
 it, are the token's own field, so a parse's flags live and die with its tokens). For an indent
-grammar the targets emit the strict parser only: the emit options `recovery` and `shape` are
-refused and the document constructors (`createDoc`, `NewDoc` / `NewDocWith`, `Doc::new_with`)
-throw / panic (no total parsing and no incremental document yet), so for those two YAML still has
-`jsTarget` alone. An entry rule of several alternatives one of which matches nothing (YAML's
+grammar the emit option `shape` is refused and the document constructors (`createDoc`, `NewDoc` /
+`NewDocWith`, `Doc::new_with`, and the recovery emission's total documents) throw / panic (no
+incremental document yet), so for those YAML still has `jsTarget` alone. Total parsing (the emit
+option `recovery`) covers indent grammars; see below. An entry rule of several alternatives one of which matches nothing (YAML's
 `Stream`) follows the interpreter: zero tokens are an entry node with no children
 (`RdRule.emptyAlt`, printed by the shared rule shell).
 
@@ -64,6 +64,53 @@ of the corrected page; the native pass over the entries is not counted in either
 document has no entry reuse for html (no reuse plan: its entries include token branches), so an
 edit relexes and reparses the whole text. Emitted size of the recovery module for html: TS
 +51,123 B, Go +47,944 B, Rust +72,018 B over the default emission.
+
+Total parsing covers indent grammars (yaml). The indent lexer has a total mode
+(`src/ir/indent-family.ts`, `total`): a character no token begins with is a token of no kind, one
+character wide, that no rule accepts (it takes the pending line-break / comment / flow flags and
+changes no indentation state), and lexing goes on after it. Five indent errors stay HARD: a tab in
+indentation, a flow line or a quoted continuation under-indented, a block scalar's leading line
+over-indented, an undeclared tag handle. A hard error gives no tree and one diagnostic at the
+error's own span: `a: 1⏎\tb: 2` gives `Tab character used in indentation at offset 5` at [5, 5).
+Before (jsTarget, the only total parser for yaml until now) the same text gave a root that was a
+zero-width `$error` at 0 and the diagnostic at [0, 0). The total lex stops at the first hard error,
+so a soft error before it does not appear: only the hard one is reported. Which lexer kinds are hard is data
+(`hardLexKinds`: the template's invalid escape and the indent errors), read by every target's
+total entry. A recovery step `REC_S_FLAG` tests a token flag (no comment / no multi-line flow before
+the next token), as the strict parse's `sameLine` with a flag does.
+Indent mode's layout tokens (Newline, Indent, Dedent) are zero-width, so several tokens can share
+the offset of a `$missing`. The `$missing` stays at the start of the token after it, and the tree
+can put some of the layout tokens before it and some after it. Read in tree order, the leaf before
+the `$missing` is where an editor's "insert here" belongs: at the end of that leaf when it has a width
+(`*a :⏎*a ` gives `expected ':'` at 7, the end of the text), else at the `$missing`'s offset.
+Two engine rules hold for every grammar and only change trees where a total lex made zero-width
+tokens: a zero-width token is never the one extra token a repair takes out (no text can be taken out
+for it), and a skip's diagnostic names its first token that has a width.
+Some tokens are never supplied, because a repair is a text edit and the edited text has to lex to the
+stream the repair claims:
+- the kinds the indent stack decides (Newline, Indent, Dedent, the block scalar), as markup's state
+  kinds above;
+- the key indicator `:` is never supplied after a token whose kind the lexer would change because a `:`
+  follows it, and never taken out after a token that a following `:` made a key. The kinds come from
+  the token patterns (`IndentPlan.keyKinds`: a pattern ending in a look-ahead that requires the
+  indicator, yaml's Key / DQuoteKey / SQuoteKey; `keyBefore`: the kinds tried after one of them that
+  can start where it starts, yaml's Plain / Num / BoolNull / DQuote / SQuote). After an alias, an
+  anchor, a tag or a flow closer it is supplied;
+- a flow opener or closer (`[ ] { }`) changes how everything after it lexes, so it is supplied or
+  taken out only where no token with a width follows it: `a: [1` gives `expected ']'` at 5.
+Measured on yaml's 9058 recovered inputs of the recovery gate (TS):
+
+| form | P10 violations ($missing only) | fallback | keep a missing `]` / `}` |
+|---|---|---|---|
+| no rule | 192 | 5926 (65.4%) | 1534 |
+| `:` never, brackets only at the end | 0 | 7573 (83.6%) | 1087 |
+| `:` by the kind before it, brackets only at the end (shipped) | 0 | 7126 (78.7%) | 1114 |
+| `:` and brackets never | 0 | 8194 (90.5%) | 465 |
+
+The 874 inputs whose repair passed P10 with no rule and fall back now are mostly a `:` supplied
+after a plain scalar, which turns that scalar into a key. The grammar happens to accept a key there,
+but the repaired text does not lex to the stream the repair claimed. To get those repairs back, the
+repaired text would have to be lexed and compared with the claimed stream.
 
 Token patterns: a `lineStart()` anchor and a fixed-width lookbehind (literals and one-character
 classes; a negated class only as its leftmost item) have portable scanners. One shape is
