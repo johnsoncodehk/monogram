@@ -76,7 +76,8 @@ export interface RelexMode {
 }
 
 export function relexMode(ir: ParserIR): RelexMode {
-  const window = (!ir.regexCtx && !ir.tpl) || !ir.newlineCfg;
+  // Markup mode's lexer state (the mode and the tag's name) is not recorded per token: no window.
+  const window = !ir.markup && ((!ir.regexCtx && !ir.tpl) || !ir.newlineCfg);
   const ids = buildLexIdPlan(ir);
   const newline = window && !!ir.newlineCfg;
   const regex = window && !!ir.regexCtx;
