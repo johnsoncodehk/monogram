@@ -56,9 +56,48 @@ const ret = (e: Ex): Stmt => ({ k: 'return', es: [x(e)] });
 const BREAK: Stmt = { k: 'break' };
 const NONE = ret(I(-1));
 // Ordered alternation over matchers: the first one's match; `r` holds each try and starts at the first.
-const alts = (ms: string[]): Stmt[] => [...ms.flatMap((m, i) => [i === 0 ? let_('r', call(m, 'p')) : set('r', call(m, 'p')), if_(ge('r', I(0)), [ret('r')])]), NONE];
+// The last one's answer is the alternation's (a matcher answers a position or -1).
+const alts = (ms: string[]): Stmt[] => (ms.length === 0 ? [NONE] : [...ms.slice(0, -1).flatMap((m, i) => [i === 0 ? let_('r', call(m, 'p')) : set('r', call(m, 'p')), if_(ge('r', I(0)), [ret('r')])]), ret(call(ms[ms.length - 1]!, 'p'))]);
 
 const inRanges = (v: Ex, rs: CodeRange[]): Expr => any(rs.map(([lo, hi]) => (lo === hi ? eq(v, I(lo)) : and(ge(v, I(lo)), le(v, I(hi))))));
+
+// An ordered alternation that reads the first unit once and tries only the alternatives that can
+// begin with it, in their order: an alternative that consumes nothing (nullable) is tried for every
+// unit and at the end of s, one that must consume is tried where its first set (lex-match-plan
+// `info().first`) holds the unit. ASCII units are compared exactly; every unit >= 128 is one class
+// (a non-ASCII character begins with such a unit in every target's units, and no single unit is
+// it). Units with the same alternatives form a class; the class with the most ASCII units is the
+// fall-through, the others are tested before it. Where the fall-through tries every alternative
+// the plain order would try before its last one, the tests save nothing on the common path, so
+// the plain alternation is kept.
+function firstUnitAlts(pats: TokenPattern[], ms: string[]): Stmt[] {
+  const is = pats.map(info);
+  const at = (c: number): number[] => is.flatMap((i, k) => (i.nullable || i.first.some(([lo, hi]) => (c >= 128 ? hi >= 128 : lo <= c && c <= hi)) ? [k] : []));
+  const classes = new Map<string, { alts: number[]; units: number[] }>();
+  for (let c = 0; c <= 128; c++) {
+    const a = at(c), key = String(a);
+    const cl = classes.get(key) ?? { alts: a, units: [] };
+    cl.units.push(c);
+    classes.set(key, cl);
+  }
+  const ascii = (cl: { units: number[] }) => cl.units.filter((u) => u < 128).length;
+  const all = [...classes.values()];
+  const fall = all.reduce((a, b) => (ascii(b) > ascii(a) ? b : a));
+  if (fall.alts.length === 0 || fall.alts.length === fall.alts[fall.alts.length - 1]! + 1) return alts(ms);
+  const pick = (ks: number[]): Stmt[] => alts(ks.map((k) => ms[k]!));
+  const ranges = (units: number[]): CodeRange[] => units.reduce<CodeRange[]>((rs, u) => {
+    const r = rs[rs.length - 1];
+    if (r && r[1] === u - 1 && u < 128) r[1] = u; else rs.push([u, u]);
+    return rs;
+  }, []);
+  const test = (units: number[]): Expr => any(ranges(units).map(([lo, hi]) => (lo === 128 ? ge('c', I(128)) : lo === hi ? eq('c', I(lo)) : and(ge('c', I(lo)), le('c', I(hi))))));
+  return [
+    if_(ge('p', len('s')), pick(is.flatMap((i, k) => (i.nullable ? [k] : [])))),
+    ...(all.length > 1 ? [let_('c', code('p'))] : []),
+    ...all.filter((cl) => cl !== fall).map((cl) => if_(test(cl.units), pick(cl.alts))),
+    ...pick(fall.alts),
+  ];
+}
 // A class's ASCII ranges, compared with one code unit, and its non-ASCII characters, matched as
 // literals: a non-ASCII character is more than one unit in a UTF-8 target, so no single unit is
 // it. A non-ASCII range has no such spelling; it is refused rather than compared unit by unit.
@@ -179,7 +218,7 @@ class LexScan {
       }
       case 'alt': {
         const ms = p.items.map((it) => this.pattern(it));
-        return alts(ms);
+        return firstUnitAlts(p.items, ms);
       }
       case 'repeat': {
         if (!p.greedy) throw new Error('lex-family: lazy repeat unsupported');
@@ -258,7 +297,7 @@ class LexScan {
         return p.items.length === 0 ? this.exact('', k) : this.exact(p.items[0], [...p.items.slice(1), ...k]);
       case 'alt': {
         const ms = p.items.map((it) => this.exact(it, k));
-        return this.fnFor(['alt', p, k], () => alts(ms));
+        return this.fnFor(['alt', p, k], () => firstUnitAlts(p.items.map((it): TokenPattern => ({ type: 'seq', items: [it, ...k] })), ms));
       }
       case 'lookahead': {
         const m = this.exact(p.body);
