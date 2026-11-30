@@ -2027,14 +2027,26 @@ function pickFrame(r: RdRule, L: RuleLowering, walk: string): string {
   if (!L.pick) throw new Error(`portable: rule ${r.name} recognizes, then builds (RdRule.pick), and this target does not print that`);
   // The winner is the one candidate built: none is tried after it (every one is Dispatch.final) and
   // none before it, so no tie is compared (none ranked or marked).
-  const arms = [...dispatchArms(r.altDispatch)].sort((x, y) => x - y), d: Dispatch = { ...r.altDispatch, ranked: [], marked: [], final: arms };
+  const arms = [...dispatchArms(pickDispatch(r))].sort((x, y) => x - y), d: Dispatch = { ...r.altDispatch, ranked: [], marked: [], final: arms };
   const cases = arms.map((i) => ({ i, stmt: L.cand(d, i, accCond(r.altForm?.[i], armConj(guardedSteps(r.altGuard[i]!, r.alts[i]!), L.steps), L.steps)) }));
   return L.pick.frame(cases, walk);
+}
+// The candidates a live pair leaves in the frame: those whose guard admits a token of some pair's
+// `first` set (where a pair has none, every candidate).
+function pickDispatch(r: RdRule): Dispatch {
+  const live = r.pick!.every((p) => p.first !== null) ? new Set(r.pick!.flatMap((p) => [...p.first!.lits.map((l) => `l${l}`), ...p.first!.toks.map((k) => `k${k}`)])) : null;
+  const admits = (i: number): boolean => { const f = r.altGuard[i]?.first; return live === null || !f || [...f.lits.map((l) => `l${l}`), ...f.toks.map((k) => `k${k}`)].some((x) => live.has(x)); };
+  const sections = r.altDispatch.sections.flatMap((sec): DispatchSection[] => {
+    if (sec.by === 'rest') { const arms = sec.arms.filter(admits); return arms.length ? [{ by: 'rest', arms }] : []; }
+    const groups = sec.groups.map((g) => ({ key: g.key, arms: g.arms.filter(admits) })).filter((g) => g.arms.length > 0);
+    return groups.length ? [{ by: sec.by, groups }] : [];
+  });
+  return dispatchFrom(sections);
 }
 /** Rule r's pick function (RdRule.pick), over its recognize form's lowering `L`. */
 export function pickShell(r: RdRule, ids: LexIdPlan, L: Pick<RuleLowering, 'steps' | 'guard' | 'dispatch' | 'guardConds'>, P: PickFnLowering): string {
   const alts = r.pick!.map((p) => [...(p.first ? L.guardConds({ first: p.first, second: null, lead: [], skip: 0 }) : []), ...L.guardConds(r.altGuard[p.i]!), ...L.guardConds(r.altGuard[p.j]!)]);
-  const recognize = dispatchWalk(r.altDispatch, ids, (i, keyed) => L.guard(r.altGuard[i]!, keyed, P.cand(i, accCond(r.altForm?.[i], armConj(guardedSteps(r.altGuard[i]!, r.alts[i]!), L.steps), L.steps))), L.dispatch, true);
+  const recognize = dispatchWalk(pickDispatch(r), ids, (i, keyed) => L.guard(r.altGuard[i]!, keyed, P.cand(i, accCond(r.altForm?.[i], armConj(guardedSteps(r.altGuard[i]!, r.alts[i]!), L.steps), L.steps))), L.dispatch, true);
   return P.fn([P.open, P.live(alts), recognize, P.close]);
 }
 
