@@ -11,7 +11,7 @@
 // warmed parser allocates ~nothing per parse.
 import { type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, nudLowForm, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, type DemandIR, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -1273,9 +1273,9 @@ const goRowAt = (r: PrattRule, ids: LexIdPlan, lid: string): string => `row_${r.
 // The binary operator read through the row (`row`, loaded at the loop's top: PrattLowering.opRow):
 // the composite read (gtOp) only at a lead lid (the row's lead bit), then that operator's row; lbp 0
 // is no operator (every lbp is >= 1, minBp >= 0).
-function goRowOpRead(r: PrattRule, ids: LexIdPlan, withEnd: boolean, dem: boolean): string {
-  // opLid is read by the composite read, a target context's switch (binLeftOps) and a demand operator's tests only
-  const lid = ids.gtComps.length > 0 || binLeftOps(prattOpTables(r, ids)).length > 0 || dem;
+function goRowOpRead(r: PrattRule, ids: LexIdPlan, withEnd: boolean, formLid: boolean): string {
+  // opLid is read by the composite read and where the forms read it (prattForms lid) only
+  const lid = ids.gtComps.length > 0 || formLid;
   const head = `\t\t${lid ? 'opLid, ' : ''}opN${withEnd ? ', opEnd' : ''} := ${lid ? 't.Lid, ' : ''}1${withEnd ? ', t.End' : ''}
 `;
   const lead = ids.gtComps.length === 0 ? '' : `\t\tif row&${OP_ROW.lead} != 0 {
@@ -1679,27 +1679,17 @@ ${cases.map((c) => `\t\tcase ${c.idx}:\n${c.arms.map((a) => `\t\t\t${a}`).join('
   };
 };
 
-// A Pratt rule's forms (assign-targets.ts; without target contexts every arm's but the prefix
-// arm's is 0, a postfix or binary node's 1): each NUD arm's (fm), a postfix token arm's, the
-// template postfix's, the postfix operator node's, the binary node's (not a target, its leaf bits,
-// and those its left operand passes: info.acc); lf masks the low bits; ctx is assignTargetOps' test.
+// A Pratt rule's forms (parser-ir prattForms), in Go: a target context's operators behind the
+// table's test bit are the functions binFail / binKeep (goPrattOpTables), a demand operator's node
+// binDem, a left operand with a twin number goes to the cold demand_<rule> (demandFnsGo; p0 its mark).
 function prattFormGo(r: PrattRule, ir: ParserIR, ids: LexIdPlan) {
-  const D = ir.assignTargets?.demand, dem = demandLids(r, ids, D);
-  const postTok = (k: number) => r.postfixTokForm?.[r.postfixToks.findIndex((tok) => kidOf(ids, tok) === k)] ?? 0;
+  const F = prattForms(r, ir, ids);
   return {
-    fm: (i: number) => (r.nudForm ? armFormGo(r.nudForm[i]!, true) : `${nudLowForm(r, i)}`),
-    postTok,
-    tpl: ir.tpl ? postTok(kidOf(ids, ir.tpl.token)) : 0,
-    post: r.postForm ?? 1,
-    // The operators a target context reads (parser-ir binLeftOps): a switch behind the table's
-    // test bit (goBinLeft); every other operator tests what it did without contexts and its node's
-    // form is a constant.
-    // A demand operator (DemandIR): its node is ASSIGNED (binDem), a left operand with a twin
-    // number goes to the cold demand_<rule> (demandFnsGo); p0 is the left operand's mark.
-    bin: r.binForm ? `${1 | r.binForm.leaf}${binLeftOps(prattOpTables(r, ids)).some((o) => o.acc) ? ` | binKeep_${r.name}(infoTgt, opLid, form)` : ''}` : dem.length ? `binDem_${r.name}(infoTgt, opLid)` : '1',
-    tgt: binLeftOps(prattOpTables(r, ids)).length ? `binFail_${r.name}(opLid, form)` : dem.length ? `(form&3 != 0 || form&${D!.defer} != 0 && !p.demand_${r.name}(int(opLid), int(form), p0, p.pos))` : `${lowGo(ir, 'form')} != 0`,
-    p0: dem.length ? '\n\tp0 := p.pos' : '',
-    dem: dem.length > 0,
+    ...F,
+    fm: (i: number) => armFormGo(F.nud[i]!, true),
+    bin: F.bin === 'leaf' ? `${F.binLeaf}${F.keep.length ? ` | binKeep_${r.name}(infoTgt, opLid, form)` : ''}` : F.bin === 'demand' ? `binDem_${r.name}(infoTgt, opLid)` : '1',
+    tgt: F.test === 'left' ? `binFail_${r.name}(opLid, form)` : F.test === 'demand' ? `(form&3 != 0 || form&${F.defer} != 0 && !p.demand_${r.name}(int(opLid), int(form), p0, p.pos))` : `${lowGo(ir, 'form')} != 0`,
+    p0: F.dem.length ? '\n\tp0 := p.pos' : '',
     lf: (f: string) => lowGo(ir, f),
   };
 }
@@ -1767,13 +1757,13 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
 ${kids.map((k) => `\t\tcase ${k}:
 \t\t\tif !tailClosed {
 \t\t\t\tsb := len(p.scratch); p.scratch = append(p.scratch, left); p.${goLib('pushLeaf')}(uint8(t.Kid), uint32(p.pos)); p.pos++
-\t\t\t\tleft = ${fin}; form = ${T.postTok(k)}; continue LedLoop
+\t\t\t\tleft = ${fin}; form = ${T.postTok(k).form}; continue LedLoop
 \t\t\t}`).join('\n')}
 \t\t}`,
     postfixTpl: (hole) => `
 \t\tif !tailClosed && t.Kid == ${kidOf(ids, '$templateHead')} {
 \t\t\tnode := p.matchTemplate_${hole}()
-\t\t\tif node >= 0 { sb := len(p.scratch); p.scratch = append(p.scratch, left, node); left = ${fin}; form = ${T.tpl}; continue LedLoop }
+\t\t\tif node >= 0 { sb := len(p.scratch); p.scratch = append(p.scratch, left, node); left = ${fin}; form = ${T.tpl.form}; continue LedLoop }
 \t\t}`,
     postfixOp: `\t\tif row&${OP_ROW.bpMask << OP_ROW.postShift} != 0 && int((row >> ${OP_ROW.postShift}) & ${OP_ROW.bpMask}) > minBp && !tailClosed${r.postfixSameLine ? ' && !t.Nl' : ''} {
 \t\t\tif row&${OP_ROW.postTgt} != 0 && ${T.lf('form')} != 0 { return -1 }
@@ -1781,7 +1771,7 @@ ${kids.map((k) => `\t\tcase ${k}:
 \t\t\tleft = ${fin}; form = ${T.post}; continue
 \t\t}`,
     noBinary: '\t\tbreak\n\t}',
-    binary: `${goRowOpRead(r, ids, false, T.dem)}
+    binary: `${goRowOpRead(r, ids, false, T.lid)}
 \t\tif infoTgt && ${T.tgt} || infoNoUnary && ${T.lf('form')} == 2 { return -1 }
 \t\tledSave := p.pos; sb := len(p.scratch)
 \t\tp.scratch = append(p.scratch, left); p.${goLib('pushLeaf')}(${ttIdOf(ar, '$operator')}, uint32(p.pos))
@@ -1793,7 +1783,7 @@ ${kids.map((k) => `\t\tcase ${k}:
 \t\tif p.capped { p.form = ${T.bin}; return left }
 \t\tform = ${T.bin}${prattTail(r) === 'none' ? '' : '; tailClosed = true'}
 \t}`,
-    entry: (bp) => `${goPrattOpTables(r, ids, ir.assignTargets?.demand)}
+    entry: (bp) => `${goPrattOpTables(r, ir, ids)}
 func (p *engine) parse${r.name}() int32 {
 \treturn p.bp_${r.name}(${bp ? '0' : ''})
 }`,
@@ -1832,32 +1822,30 @@ ${B.nudClose}
 function preGateGo(r: PrattRule, ids: LexIdPlan): string {
   return prattOpTables(r, ids).pre.filter((p) => p.when !== undefined).map((p) => ` && !(t.Lid == ${p.lid} && p.ctx&${p.when!.mask} != ${p.when!.val})`).join('');
 }
-function goPrattOpTables(r: PrattRule, ids: LexIdPlan, D?: DemandIR): string {
-  const ops = prattOpTables(r, ids);
+function goPrattOpTables(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
+  const ops = prattOpTables(r, ids), F = prattForms(r, ir, ids);
   const pre = ops.pre.map((p) => `${p.lid}: {${p.rbp}, ${p.tgt}, ${p.form}, true}`).join(', ');
   // The operators a target context reads (parser-ir binLeftOps), behind the table's test bit:
   // does the left operand fail its context (binFail), the pass bits the node keeps from it (binKeep).
-  const left = binLeftOps(ops), keep = left.filter((o) => o.acc);
-  const fns = left.length === 0 ? '' : `
+  const fns = F.leftOps.length === 0 ? '' : `
 func binFail_${r.name}(op uint16, form uint8) bool {
-\tswitch op {${left.map((o) => `
+\tswitch op {${F.leftOps.map((o) => `
 \tcase ${o.lid}:
 \t\treturn ${o.ctx ? `form&${o.ctx} != ${o.ctx}` : 'false'}`).join('')}
 \t}
 \treturn form&3 != 0
-}${keep.length === 0 ? '' : `
+}${F.keep.length === 0 ? '' : `
 func binKeep_${r.name}(tgt bool, op uint16, form uint8) uint8 {
 \tif tgt {
-\t\tswitch op {${keep.map((o) => `
+\t\tswitch op {${F.keep.map((o) => `
 \t\tcase ${o.lid}:
 \t\t\treturn form & ${o.acc}`).join('')}
 \t\t}
 \t}
 \treturn 0
 }`}`;
-  const dem = demandLids(r, ids, D);
-  const demFn = dem.length ? `
-func binDem_${r.name}(tgt bool, op uint16) uint8 { if tgt && (${dem.map((l) => `op == ${l}`).join(' || ')}) { return ${1 | D!.assigned} }; return 1 }` : '';
+  const demFn = F.dem.length ? `
+func binDem_${r.name}(tgt bool, op uint16) uint8 { if tgt && (${F.dem.map((l) => `op == ${l}`).join(' || ')}) { return ${F.demForm} }; return 1 }` : '';
   const row = prattOpRow(r, ids);
   // the operator row (parser-ir prattOpRow), its nonzero entries keyed by lid
   const rowInit = row.rows.flatMap((v, lid) => (v ? [`${lid}: ${v}`] : [])).join(', ');
@@ -2466,7 +2454,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan,
 ${kids.map((k) => `\t\tcase ${k}:
 \t\t\tif !tailClosed {
 \t\t\t\tsb := len(p.scratch); p.scratch = append(p.scratch, left.h); p.${goLib('pushLeafW')}(uint16(t.Kid), uint32(p.pos), t.Off, t.End); p.pos++
-\t\t\t\tleft = ${fin}; form = ${T.postTok(k)}; continue LedLoop
+\t\t\t\tleft = ${fin}; form = ${T.postTok(k).form}; continue LedLoop
 \t\t\t}`).join('\n')}
 \t\t}`,
     postfixTpl: (hole) => `
@@ -2475,7 +2463,7 @@ ${kids.map((k) => `\t\tcase ${k}:
 \t\t\t\tsb := len(p.scratch)
 \t\t\t\tif left.present { p.scratch = append(p.scratch, left.h) }
 \t\t\t\tif n.present { p.scratch = append(p.scratch, n.h) }
-\t\t\t\tleft = ${fin}; form = ${T.tpl}; continue LedLoop
+\t\t\t\tleft = ${fin}; form = ${T.tpl.form}; continue LedLoop
 \t\t\t}
 \t\t}`,
     postfixOp: `\t\tif row&${OP_ROW.bpMask << OP_ROW.postShift} != 0 && int((row >> ${OP_ROW.postShift}) & ${OP_ROW.bpMask}) > minBp && !tailClosed${r.postfixSameLine ? ' && !t.Nl' : ''} {
@@ -2484,7 +2472,7 @@ ${kids.map((k) => `\t\tcase ${k}:
 \t\t\tleft = ${fin}; form = ${T.post}; continue
 \t\t}`,
     noBinary: '\t\tbreak\n\t}',
-    binary: `${goRowOpRead(r, ids, true, T.dem)}
+    binary: `${goRowOpRead(r, ids, true, T.lid)}
 \t\tif infoTgt && ${T.tgt} || infoNoUnary && ${T.lf('form')} == 2 { return spanned{}, false }
 \t\tledSave := p.pos; sb := len(p.scratch)
 \t\tp.scratch = append(p.scratch, left.h); p.${goLib('pushLeafW')}(${ttIdOf(ar, '$operator')}, uint32(p.pos), t.Off, opEnd)
