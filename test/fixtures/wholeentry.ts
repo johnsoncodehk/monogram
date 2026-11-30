@@ -5,6 +5,8 @@ import { token, rule, defineGrammar, many, opt, plus, range } from '../../src/ap
 
 const Word = token(plus(range('a', 'z')), { scope: 'variable.other' });
 const Item = rule(() => [['(', Word, ')'], ['(', Word, ':', Word, ')'], Word]);
-const Doc = rule(() => [[Word, ':', opt(Item), many(',', Word, ':', opt(Item))]]);
+// Two alternatives that begin alike (a longest match): after an extra first token the second may
+// beat the first (`:a = b c`), and its node holds the `$error` once.
+const Doc = rule(() => [[Word, ':', opt(Item), many(',', Word, ':', opt(Item))], [Word, '=', Word, many(Word)]]);
 
 export default defineGrammar({ name: 'wholeentry', scopeName: 'source.wholeentry', tokens: { Word }, prec: [], rules: { Item, Doc } });

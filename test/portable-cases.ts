@@ -1272,8 +1272,8 @@ export const CASES: Case[] = [
     // Pratt rule: an extra token before its first token is a repair its own node holds (the
     // recovery gate's P4 / P5 on `:a`, `)1`).
     grammar: 'wholeentry', path: './fixtures/wholeentry.ts',
-    accept: ['a:', 'a: b', 'a: (b)', 'a: (b: c)', 'a: b, c: d', 'a:, b: (c)'],
-    reject: [':a', ':a :(a)', 'a', 'a b', 'a: b c', ':: a', 'a: (b'],
+    accept: ['a:', 'a: b', 'a: (b)', 'a: (b: c)', 'a: b, c: d', 'a:, b: (c)', 'a = b', 'a = b c d'],
+    reject: [':a', ':a :(a)', 'a', 'a b', 'a: b c', ':: a', 'a: (b', ':a = b c', ':a = b', 'a = '],
   },
   {
     grammar: 'prattentry', path: './fixtures/prattentry.ts',
