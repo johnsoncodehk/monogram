@@ -6,8 +6,7 @@
 //
 // Deliberately NOT complete: unlowered constructs throw Unlowered (the verify driver
 // counts them) — the goal is an honest pain inventory, not a shipped frontend.
-import { matchStmt } from '../typescript.cst-match.ts';
-import type { ObjTree } from './obj-tree.ts';
+import { matchStmt, type Cst, type Leaf, type Node } from '../typescript.cst-match.ts';
 
 export type Ast = { kind: string; pos: number; end: number; children: Ast[] };
 const ast = (kind: string, pos: number, end: number, children: Ast[] = []): Ast => ({ kind, pos, end, children });
@@ -22,31 +21,23 @@ export class Unlowered extends Error {
   }
 }
 
-// ── Generic CST helpers over ARENA ENTRIES ──
-// A node is an id (>= 0), a leaf a token-encoded entry (< 0) — read through TreeAccess.
-// CAUTION: node id 0 is VALID and FALSY — every optional-entry check must compare
-// against undefined, never truthiness.
-type E = number;
+// ── Generic CST helpers over the plain-object CST ──
+// A node is { rule, children, offset, end }, a leaf { tokenType, offset, end } (absolute offsets).
+type E = Cst;
 let SRC = '';
-let T!: ObjTree;
-const isLeaf = (n: E | undefined): boolean => n !== undefined && n < 0;
-const isNode = (n: E | undefined): boolean => n !== undefined && n >= 0;
-const off = (n: E): number => T.offsetOf(n);
-const end = (n: E): number => T.endOf(n);
-const text = (n: E): string => SRC.slice(T.offsetOf(n), T.endOf(n));
-const tokTypeOf = (n: E): string => T.leafTokenType(n);
-const ruleNameOf = (n: E): string => T.ruleNameOf(n);
-const kidsOf = (n: E): E[] => {
-  const cc = T.childCount(n);
-  const a: E[] = new Array(cc);
-  for (let i = 0; i < cc; i++) a[i] = T.childAt(n, i);
-  return a;
-};
-const leafIs = (n: E | undefined, t: string): boolean => n !== undefined && n < 0 && text(n) === t;
-const ruleIs = (n: E | undefined, r: string): n is E => n !== undefined && n >= 0 && T.ruleNameOf(n) === r;
+const isLeaf = (n: E | undefined): boolean => n !== undefined && 'tokenType' in n;
+const isNode = (n: E | undefined): boolean => n !== undefined && 'rule' in n;
+const off = (n: E): number => n.offset;
+const end = (n: E): number => n.end;
+const text = (n: E): string => SRC.slice(n.offset, n.end);
+const tokTypeOf = (n: E): string => (n as Leaf).tokenType;
+const ruleNameOf = (n: E): string => (n as Node).rule;
+const kidsOf = (n: E): E[] => (n as Node).children;
+const leafIs = (n: E | undefined, t: string): boolean => isLeaf(n) && text(n!) === t;
+const ruleIs = (n: E | undefined, r: string): n is E => isNode(n) && (n as Node).rule === r;
 const findRule = (cs: E[], r: string): E | undefined => cs.find((c) => ruleIs(c, r));
 const rules = (cs: E[], r: string): E[] => cs.filter((c) => ruleIs(c, r));
-const findText = (cs: E[], t: string): number => cs.findIndex((c) => c < 0 && text(c) === t);
+const findText = (cs: E[], t: string): number => cs.findIndex((c) => isLeaf(c) && text(c) === t);
 
 // PAIN(2): operator/punct leaves carry no token-kind — a consumer mapping to a typed AST
 // (tsc SyntaxKind enums) must own a full literal-text → kind table and pay a getText per
@@ -537,7 +528,7 @@ function lowerBindingElement(n: E): Ast {
 // A few arms still reach into kidsOf(n) for the positions of uncaptured structural
 // keywords ('catch', the switch '{') — a noted destructurer gap.
 function lowerStmt(n: E): Ast {
-  const m = matchStmt(T as never, n as never, 0, SRC);
+  const m = matchStmt(n as Node<'Stmt'>, SRC);
   const c = kidsOf(n);
   switch (m.arm) {
     case 'block': return lowerBlock(m.block);
@@ -949,8 +940,7 @@ function lowerExport(n: E, c: E[], mods: Ast[]): Ast {
 }
 
 // ── Entry ──
-export function lowerProgram(t: ObjTree, root: E, source: string): Ast {
-  T = t;
+export function lowerProgram(root: Node, source: string): Ast {
   SRC = source;
   const stmts: Ast[] = [];
   for (const c of kidsOf(root)) {
