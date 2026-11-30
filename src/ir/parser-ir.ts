@@ -682,6 +682,9 @@ export type ParserIR = {
   /** The display names of rules that declare one (RuleDecl.label), by rule name: what a missing
    *  rule's `expected …` diagnostic names (total parsing); a rule without one is named by its name. */
   ruleLabels: Record<string, string>;
+  /** The display names of tokens that declare one (TokenDecl.label), by token name: what a missing
+   *  token's `expected …` diagnostic names (total parsing); a token without one is named by its name. */
+  tokenLabels: Record<string, string>;
   regexCtx: RegexCtx | null;   // null unless the grammar has a regex token with context
   tpl: TplCfg | null;          // null unless the grammar has a template token
   elements: ElementPlan | null;  // null unless the grammar declares an element region
@@ -1577,7 +1580,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     const f = new Set(reuse.rules.flatMap((r) => [...concrete.first1({ type: 'ref', name: r })]));
     entrySync = { lits: [...f].filter((x) => !x.startsWith(KIND)), toks: [...f].filter((x) => x.startsWith(KIND)).map((x) => x.slice(KIND.length)) };
   }
-  return { grammarName: grammar.name, entry, tokens, puncts, gtComps, rules, tokenSets, ctxWords, lookaheads, shared, forms, reuse, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), regexCtx, tpl, elements, newlineCfg, identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}) };
+  return { grammarName: grammar.name, entry, tokens, puncts, gtComps, rules, tokenSets, ctxWords, lookaheads, shared, forms, reuse, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, tpl, elements, newlineCfg, identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}) };
 }
 
 // The step lists a rule runs: an rd rule's alternatives, a Pratt rule's NUD and LED arms.

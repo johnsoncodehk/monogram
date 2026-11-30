@@ -126,7 +126,8 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
       if (!lowering().record || !lowering().relex) throw new Error(`defineParserTarget: target ${def.name} supplies no record and token-stream Lowering for the recovery family`);
       const ids = buildLexIdPlan(ir);
       const ar = buildArenaIdPlan(ir, ids);
-      const labels = Object.entries(ir.ruleLabels).flatMap(([name, label]): [number, string][] => { const r = ar.ruleNames.indexOf(name); return r < 0 ? [] : [[r, label]]; });
+      const byId = (names: string[], m: Record<string, string>) => Object.entries(m).flatMap(([name, label]): [number, string][] => { const i = names.indexOf(name); return i < 0 ? [] : [[i, label]]; });
+      const labels = { rule: byId(ar.ruleNames, ir.ruleLabels), tok: byId(ids.kids, ir.tokenLabels) };
       return emitRecoveryFamily(lowering(), recoveryTables(ir, ids, ar).data, methods, hasRebind(ir), ids, hasCappedSeq(ir), labels, hasUnaryNud(ir));
     },
     lexScan: (ir, open) => emitLexScan(ir, lowering(), open),
