@@ -180,11 +180,15 @@ export const ENGINE_EXTERNS: Fn[] = [
   // The examined extent (one past the furthest token examined: lookEnd), and its reset to e.
   extR('enLookEnd', [], ['int']), ext('enLookSet', [['e', 'int']]),
 ];
-// The native dispatch by id behind enLook, enRule, enBp, enShared and enTpl: per extern, the plan's
+// A rule with RdRule.pick (parser-ir.ts markPicks): its pick function (-2: no pair live; else the
+// winner of its candidates, -1 none, recognized natively), which enters a live frame that
+// enPickOut leaves, so the kept ends serve the interpreted winner's own picks too.
+const PICK_EXTERNS: Fn[] = [ext('enPick', [['r', 'int']], ['int']), ext('enPickOut', [])];
+// The native dispatch by id behind enLook, enRule, enBp, enShared, enTpl and enPick: per extern, the plan's
 // ids and what each calls (a lookahead's and a shared step's index, a rule's name). Every target
 // spells a case list two ways, a switch and a table of its functions indexed by id (a hole where
 // the plan has none), and prints the shorter (`shorterDispatch`).
-export interface NativeCases { look: [number, number][]; rule: [number, string][]; bp: [number, string][]; shared: [number, number][]; tpl: [number, string][] }
+export interface NativeCases { look: [number, number][]; rule: [number, string][]; bp: [number, string][]; shared: [number, number][]; tpl: [number, string][]; pick: [number, string][] }
 export function nativeCases(ir: ParserIR, ar: ArenaIdPlan): NativeCases {
   const build = ir.rules.filter((r) => ir.forms.buildRules.includes(r.name));
   return {
@@ -193,6 +197,7 @@ export function nativeCases(ir: ParserIR, ar: ArenaIdPlan): NativeCases {
     bp: build.filter((r) => r.kind === 'pratt' && prattTakesBp(r, ir)).map((r) => [ruleIdOf(ar, r.name), r.name]),
     shared: ir.shared.flatMap((_, i): [number, number][] => (ir.forms.buildShared[i] ? [[i, i]] : [])),
     tpl: (ir.tpl ? tplHoleRules(ir) : []).map((h) => [ruleIdOf(ar, h), h]),
+    pick: build.filter((r) => r.kind === 'rd' && r.pick !== undefined).map((r) => [ruleIdOf(ar, r.name), r.name]),
   };
 }
 // One case list printed by a target: `sw` spells it as a switch over the cases, `table` as a
@@ -398,7 +403,10 @@ const probe = (pr: string, body: Stmt[]): Stmt[] => [
 // `emptyEntry` (RecoveryTables.emptyEntry): the entry's record ends with its empty alternative
 // (RdRule.emptyAlt), which it takes alone when there is no token at all, as the native rule does
 // (parser-ir.ts ruleShell): a longest match never keeps a candidate that advances nothing.
-const riRdInOf = (whole: boolean, emptyEntry: boolean): Fn => {
+// `picks` (RecoveryTables.picks): strict (not recovering, where a repair could change the winner),
+// a record with predictive 2 tries only the candidate its pick function chose (enPick; -2: every
+// candidate, as any other), so the interpreted frames build the winners the native ones build.
+const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean): Fn => {
   // The scope's entry (own 1, 2) whose candidate matched and left tokens: nothing after it can take
   // them (a root has no sibling, and no step of the entry runs there), so where a repair fires (a bar
   // near: the attempt before failed there, riUnitOf) the tokens left are extra, one `$error` node of
@@ -452,11 +460,13 @@ const riRdInOf = (whole: boolean, emptyEntry: boolean): Fn => {
     ...(emptyEntry ? [let_('e0', and(eq(v('r'), T(TR(2))), eq(v('save'), n(0)), lt(call('enPeekKid'), n(0))), 'bool'), if_(v('e0'), [
       set('i', T(add(add(v('rec'), n(3)), add(v('na'), v('na'))))), set('na', add(v('i'), n(1))), { k: 'setField', name: 'best', f: 'pos', e: sub(s0, n(1)) },
     ])] : []),
+    ...(picks ? [let_('pk', n(-2)), if_(and(eq(at(v('rec'), 1), n(2)), eq(rm(RM_REC), n(0))), [set('pk', call('enPick', v('r')))])] : []),
     while_(lt(v('i'), v('na')), [
       let_('a', add(add(v('rec'), n(3)), add(v('i'), v('i')))),
-      ...(whole ? [if_(eq(v('own'), n(2)), candOwn, [cand])] : [cand]),
+      ...(picks ? [if_(or(lt(v('pk'), n(-1)), eq(v('i'), v('pk'))), whole ? [if_(eq(v('own'), n(2)), candOwn, [cand])] : [cand])] : whole ? [if_(eq(v('own'), n(2)), candOwn, [cand])] : [cand]),
       inc('i'),
     ]),
+    ...(picks ? [if_(gt(v('pk'), n(-2)), [run('enPickOut')])] : []),
     // Recovering, a rule no candidate matched where a repair fires (riRep) may follow an extra token:
     // the token becomes an `$error` node and the rule is tried after it, as a probe (no repair at its
     // first token), as a missing literal's is (riMiss) and a missing operand's (the NUD repairs).
@@ -1290,15 +1300,15 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 
 // `rebind`: the grammar has a re-bind (the interpreter's then calls the engine's rbBracket and
 // marks, printed with the native forms).
-export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false): Fn[] {
-  return [rejectDiag, repairDiag, diagMessageOf(labels), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry), riList, riStepOf(markup), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole), riBpOf(rebind, whole),
-    riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, riErrNode, riRepNode, riMissOf(markup), riNat, riUnitOf(whole), riAttempts, riSkip, riTotal, riErrTok, ...ENGINE_EXTERNS, ...(markup ? MARKUP_EXTERNS : []), ...TEXT_EXTERNS,
+export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false, picks = false): Fn[] {
+  return [rejectDiag, repairDiag, diagMessageOf(labels), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks), riList, riStepOf(markup), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole), riBpOf(rebind, whole),
+    riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, riErrNode, riRepNode, riMissOf(markup), riNat, riUnitOf(whole), riAttempts, riSkip, riTotal, riErrTok, ...ENGINE_EXTERNS, ...(markup ? MARKUP_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 
 // The family for a grammar: the functions, the record Diag and the plan's int table `rt`.
 // `methods`: print only the engine methods (true), only the free functions (false), or all.
 // rbBracket is the native forms' (printed with them).
-export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false): string {
-  return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud, markup, whole, emptyEntry), [], [DIAG, BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true);
+export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false, picks = false): string {
+  return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud, markup, whole, emptyEntry, picks), [], [DIAG, BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true);
 }

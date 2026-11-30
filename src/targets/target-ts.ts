@@ -6,7 +6,7 @@
 // portable logic surfaces here before Go/Rust are compiled.
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW } from '../ir/indent-family.ts';
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type NudRef, type Step, type Alt, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ReusePlan, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { MK_OPS, hasCtxSteps, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, groupByPreserveOrder, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, binLeftOps, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, hasCtxSteps, pickShell, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, groupByPreserveOrder, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, binLeftOps, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -956,6 +956,17 @@ function ruleR(r: RdRule | PrattRule, ids: LexIdPlan, memo: string[]): string {
   // A kept rule (ParserIR.memo): its recognizer runs through _memo.
   return `function parse${r.name}R(): boolean { return _memo(${k}, parse${r.name}Run); }\n${ruleShell(r, ids, tsRules(r, ids, 'r', `parse${r.name}Run`))}`;
 }
+// A rule's pick function (parser-ir.ts pickShell), over its recognize form: -2 no pair live, else
+// the winner of its candidates (-1: none), the live frame entered (the caller leaves it: _pkDepth).
+function pickTs(r: RdRule, ids: LexIdPlan): string {
+  return pickShell(r, ids, tsRules(r, ids, 'r'), {
+    fn: (lines) => `function pick${r.name}(): number {\n${lines.join('\n')}\n}`,
+    open: '  const save = pos;\n  let bestPos = save, pi = -1;\n  const _ft = peek();',
+    live: (alts) => `  if (_ft === null || !(${alts.map((c) => (c.length ? `(${c.join(' && ')})` : 'true')).join(' || ')})) return -2;\n  _pickIn();`,
+    cand: (i, cond) => `{ if (${cond} && (pos > bestPos || pos === bestPos && ${i} < pi)) { bestPos = pos; pi = ${i}; } back(save); }`,
+    close: '  return pi;',
+  });
+}
 // Recognize, then build (parser-ir.ts markPicks): the kept ends of the rules in ParserIR.memo, per
 // (position, rule): the epoch they belong to, the end (-1: no match), the run's folded look
 // extent and its last peek, and the context word (where the parse has one). An epoch is one
@@ -1031,11 +1042,7 @@ function tsRules(r: RdRule, ids: LexIdPlan, m: Mode, fnName = `parse${r.name}${m
     commitFail: '{ return false; }',
     commitSw: commitSwTs('_ft'),
     pick: w ? {
-      steps: tsSteps(ids, 'r'),
-      live: (alts, recognize, build) => `  if (_ft !== null && (${alts.map((c) => (c.length ? `(${c.join(' && ')})` : 'true')).join(' || ')})) {\n  _pickIn();\n${recognize.join('\n')}\n  _pkDepth--;\n  } else {\n${build.join('\n')}\n  }`,
-      open: '  let pi = -1;',
-      cand: (i, cond) => `{ if (${cond} && (pos > bestPos || pos === bestPos && ${i} < pi)) { bestPos = pos; pi = ${i}; } back(save); }`,
-      build: (cases) => `  bestPos = save;\n  switch (pi) {\n${cases.map((c) => `  case ${c.i}: ${c.stmt} break;`).join('\n')}\n  }`,
+      frame: (cases, walk) => `  const pi = pick${r.name}();\n  if (pi !== -2) {\n  switch (pi) {\n${cases.map((c) => `  case ${c.i}: ${c.stmt} break;`).join('\n')}\n  }\n  _pkDepth--;\n  } else {\n${walk}\n  }`,
     } : null,
   };
 }
@@ -1404,7 +1411,8 @@ function engineRuntime(ir: ParserIR, ids: LexIdPlan): string {
     if (r.kind === 'pratt') return prattRuleW(r, ir, ids);
     if (reuse && r.name === ir.entry) return rdEntryWithReuseW(r, reuse, ids);
     return rdRuleW(r, ids);
-  }), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir.memo ?? []))].join('\n\n');
+  }), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir.memo ?? [])),
+    ...ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickTs(r, ids))].join('\n\n');
   const matchTemplateW = ir.tpl ? `// interp: the rule that parses each \`\${…}\` hole — the one the matching reference declares.
 // Matched, the template node is one slot at the height it found; else the stack is back there.
 function matchTemplateW(interp: () => boolean): boolean {
@@ -3824,7 +3832,12 @@ function enShared(i: number): boolean {
 function enTpl(hole: number): boolean {
   ${disp('hole', nc.tpl, (h) => `parse${h}W`, (f) => `matchTemplateW(${f})`)}
 }
-function enSh(): number { return _n; }
+${nc.pick.length ? `function enPick(r: number): number {
+  switch (r) {${nc.pick.map(([k, r]) => ` case ${k}: return pick${r}();`).join('')} }
+  return -2;
+}
+function enPickOut(): void { _pkDepth--; }
+` : ''}function enSh(): number { return _n; }
 function enMark(): number { _rmarks.push(pos, _n, _rm.length); return _rmarks.length / 3 - 1; }
 function enReset(k: number): void { back(_rmarks[3 * k]!); _n = _rmarks[3 * k + 1]!; _rm.length = _rmarks[3 * k + 2]!; }
 function enUnmark(k: number): void { _rmarks.length = 3 * k; }

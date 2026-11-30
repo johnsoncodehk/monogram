@@ -14,7 +14,7 @@
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type NudRef, type Step, type Alt, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, hasCtxSteps, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, isFirstGuardable, groupByPreserveOrder, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, hasCtxSteps, pickShell, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, isFirstGuardable, groupByPreserveOrder, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -1658,14 +1658,21 @@ function memoMethodsRs(ir: ParserIR): string {
     }
 `;
 }
-// The pick lowering (parser-ir.ts PickLowering): the candidates recognized over `self`.
-const pickRs = (ids: LexIdPlan): PickLowering => ({
-  steps: rsSteps(ids, 'self', true),
-  live: (alts, recognize, build) => `        let live = match _ft { Some(t) => ${alts.map((c) => (c.length ? `(${c.join(' && ')})` : 'true')).join(' || ')}, None => false };\n        if live {\n        self.pick_in();\n${recognize.join('\n')}\n        self.pk_depth -= 1;\n        } else {\n${build.join('\n')}\n        }`,
-  open: '        let mut pi: i32 = -1;',
-  cand: (i, cond) => `{ if ${cond} && (self.pos > best_pos || self.pos == best_pos && ${i} < pi) { best_pos = self.pos; pi = ${i}; } self.back(save); }`,
-  build: (cases) => `        best_pos = save;\n        match pi {\n${cases.map((c) => `            ${c.i} => ${c.stmt}`).join('\n')}\n            _ => {}\n        }`,
+// The frame around a rule's pick function (parser-ir.ts PickLowering).
+const pickRs = (r: RdRule): PickLowering => ({
+  frame: (cases, walk) => `        let pi = self.pick_${r.name}();\n        if pi != -2 {\n        match pi {\n${cases.map((c) => `            ${c.i} => ${c.stmt}`).join('\n')}\n            _ => {}\n        }\n        self.pk_depth -= 1;\n        } else {\n${walk}\n        }`,
 });
+// A rule's pick function (parser-ir.ts pickShell), over its recognize form: -2 no pair live, else
+// the winner of its candidates (-1: none), the live frame entered (the caller leaves it: pk_depth).
+function pickFnRs(r: RdRule, ids: LexIdPlan): string {
+  return pickShell(r, ids, { ...rsRuleBase(ids, 'self'), steps: rsSteps(ids, 'self', true) }, {
+    fn: (lines) => `    fn pick_${r.name}(&mut self) -> i32 {\n${lines.join('\n')}\n    }`,
+    open: '        let save = self.pos;\n        let mut best_pos = save; let mut pi: i32 = -1;\n        let _ft = self.peek();',
+    live: (alts) => `        let live = match _ft { Some(t) => ${alts.map((c) => (c.length ? `(${c.join(' && ')})` : 'true')).join(' || ')}, None => false };\n        if !live { return -2; }\n        self.pick_in();`,
+    cand: (i, cond) => `{ if ${cond} && (self.pos > best_pos || self.pos == best_pos && ${i} < pi) { best_pos = self.pos; pi = ${i}; } self.back(save); }`,
+    close: '        pi',
+  });
+}
 function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan): string {
   const rid = ruleIdOf(ar, r.twinOf ?? r.name);
   const F = rdFormRs(r);
@@ -1683,7 +1690,7 @@ function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan): string {
     closeBest: `        self.pos = best_pos;${F.close}\n        ${rsBestRs()}`,
     commit: (i, conds, cond, undo, nullable) => commitRs(conds, commitBodyRs(aid(r.name, `alt${i}`, rid), cond, undo, nullable, F.set(i) ? `{ ${F.set(i)}}` : undefined), `return ${rsNo()};`),
     commitFail: `{ return ${rsNo()}; }`,
-    pick: pickRs(ids),
+    pick: pickRs(r),
   });
 }
 
@@ -2488,7 +2495,8 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
       return rdEntryWithReuse(r, reuse, ids, ar);
     }
     return rdRule(r, ids, ar);
-  }), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir))].join('\n\n');
+  }), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir)),
+    ...ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickFnRs(r, ids))].join('\n\n');
   // before the library: their steps record the combinators they call (rsLib)
   const lookSharedFns = lookFns(ir, ids, ar) + sharedFns(ir, ids, ar);
   // printed inside the library below, but their steps record what they call too: before it
@@ -6203,7 +6211,9 @@ ${decls.join('')}${shared.recoveryFamily(ir, true).split('\n').map((l) => (l ? `
         let n: Option<Spanned<B::H>> = ${dTpl};
         match n { Some(fr) => { if fr.present { self.p.scratch.push(fr.h); } true } None => false }` : ` ${dTpl}`}
     }
-    fn en_sh(&mut self) -> isize { self.p.scratch.len() as isize }
+${nc.pick.length ? `    fn en_pick(&mut self, r: isize) -> isize { match r { ${nc.pick.map(([k, r]) => `${k} => self.p.pick_${r}() as isize, `).join('')}_ => -2 } }
+    fn en_pick_out(&mut self) { self.p.pk_depth -= 1; }
+` : ''}    fn en_sh(&mut self) -> isize { self.p.scratch.len() as isize }
     fn en_mark(&mut self) -> isize { let m = self.p.mark(); self.marks.push((m, self.rm.len())); self.marks.len() as isize - 1 }
     fn en_reset(&mut self, k: isize) { let (m, h) = self.marks[k as usize]; self.p.reset(m); self.rm.truncate(h); }
     fn en_unmark(&mut self, k: isize) { self.marks.truncate(k as usize); }

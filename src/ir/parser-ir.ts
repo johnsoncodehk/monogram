@@ -1959,16 +1959,26 @@ export type RuleLowering = {
   commit(i: number, conds: string[], cond: string, undo: boolean, nullable: boolean): string;  // alternative i committed: when conds hold its steps `cond` run, its match returned (none of no token, when nullable); else no match. undo: its failure is undone to a checkpoint
   commitFail: string;                            // no match, from the switch
   commitSw: CommitLowering;
-  // RECOGNIZE, THEN BUILD (RdRule.pick; markPicks), a building form's: null in a recognize form
-  // (its frame builds nothing already); absent, a rule with a pick fails loudly.
+  // RECOGNIZE, THEN BUILD (RdRule.pick; markPicks), a building form's: the frame around the rule's
+  // pick function (pickShell); null in a recognize form (its frame builds nothing already);
+  // absent, a rule with a pick fails loudly.
   pick?: PickLowering | null;
 };
 export type PickLowering = {
-  steps: StepLowering;                           // the candidates' steps in recognize form, over the frame's receiver
-  live(alts: string[][], recognize: string[], build: string[]): string;   // when the buffered token is present and one conjunction of `alts` holds: the outermost live frame's bookkeeping (the memo's epoch) around `recognize`; else `build`
-  open: string;                                  // the winner so far: none
-  cand(i: number, cond: string): string;         // candidate i recognized from save: it wins when it ends past the winner so far, or at its end and declared earlier
-  build(cases: { i: number; stmt: string }[]): string;   // the best so far reset to save; the winner's building candidate statement
+  // The pick function called: -2 (no pair live) runs `walk`, the frame as before; else the winner's
+  // building candidate statement of `cases` (none: -1), then the live frame left (PickFnLowering.live).
+  frame(cases: { i: number; stmt: string }[], walk: string): string;
+};
+// The rule's PICK function (pickShell), over the recognize form's lowering: whether a pair is live
+// at the position, and if so the winner of its candidates recognized, leaving the position where
+// it found it. One function, so the native frame and the recovery interpreter (enPick) read one
+// decision.
+export type PickFnLowering = {
+  fn(lines: string[]): string;                   // the function around its statements, returning an int
+  open: string;                                  // save the position; the winner so far none (-1), its end save; buffer the token (`_ft`)
+  live(alts: string[][]): string;                // unless the token is present and one conjunction of `alts` holds: return -2; else a live frame entered (the outermost begins the memo's epoch)
+  cand(i: number, cond: string): string;         // candidate i recognized from save: it wins when it ends past the winner so far, or at it and declared earlier; back to save
+  close: string;                                 // return the winner
 };
 // The steps `cond` of an arm, in its target-context accumulator when it is a container (ArmForm 'acc').
 function accCond(f: ArmForm | undefined, cond: string, S: StepLowering): string {
@@ -1998,10 +2008,9 @@ function ruleBody(r: RdRule, ids: LexIdPlan, L: RuleLowering): string[] {
   }
   if (r.alts.length === 1) return [L.open(r.clean), `${L.ind}${L.ifThen(condAt(0, r.alts[0]!), L.accept(0))}`, L.fail(r.clean)];
   const arm = (i: number, keyed: boolean) => L.guard(r.altGuard[i]!, keyed, L.cand(r.altDispatch, i, condAt(i, guardedSteps(r.altGuard[i]!, r.alts[i]!))));
-  const picks = r.pick !== undefined && L.pick !== null;
-  const needPeek = r.altGuard.some((g) => g !== null) || picks;
+  const needPeek = r.altGuard.some((g) => g !== null);
   const walk = dispatchWalk(r.altDispatch, ids, arm, L.dispatch, true);
-  const frame = [picks ? pickFrame(r, ids, L, walk) : walk, L.closeBest];
+  const frame = [r.pick !== undefined && L.pick !== null ? pickFrame(r, L, walk) : walk, L.closeBest];
   if (r.altCommit === undefined) return [L.openBest(r.altDispatch), ...(needPeek ? [L.peekOpt] : []), ...frame];
   const S = L.commitSteps ?? L.steps;
   const tests = (t: CommitTest) => L.guardConds(commitGuard(r.altGuard[t.arm]!, t));
@@ -2012,16 +2021,19 @@ function ruleBody(r: RdRule, ids: LexIdPlan, L: RuleLowering): string[] {
   return [L.commitPeek, L.dispatch.nil(commitWalk(r.altCommit, ids, act, tests, L.commitSw)), ...rest];
 }
 
-// A LONGEST frame with RdRule.pick (see markPicks): where a pair is live, every candidate the
-// guards admit recognized in the frame's order, then the winner built; else `walk`, as before.
-function pickFrame(r: RdRule, ids: LexIdPlan, L: RuleLowering, walk: string): string {
-  const P = L.pick;
-  if (!P) throw new Error(`portable: rule ${r.name} recognizes, then builds (RdRule.pick), and this target does not print that`);
-  const steps = (i: number) => guardedSteps(r.altGuard[i]!, r.alts[i]!);
+// A LONGEST frame with RdRule.pick (see markPicks): the pick function's winner built alone, or
+// (no pair live) `walk`, as before.
+function pickFrame(r: RdRule, L: RuleLowering, walk: string): string {
+  if (!L.pick) throw new Error(`portable: rule ${r.name} recognizes, then builds (RdRule.pick), and this target does not print that`);
+  const cases = [...dispatchArms(r.altDispatch)].sort((x, y) => x - y)
+    .map((i) => ({ i, stmt: L.cand(r.altDispatch, i, accCond(r.altForm?.[i], armConj(guardedSteps(r.altGuard[i]!, r.alts[i]!), L.steps), L.steps)) }));
+  return L.pick.frame(cases, walk);
+}
+/** Rule r's pick function (RdRule.pick), over its recognize form's lowering `L`. */
+export function pickShell(r: RdRule, ids: LexIdPlan, L: Pick<RuleLowering, 'steps' | 'guard' | 'dispatch' | 'guardConds'>, P: PickFnLowering): string {
   const alts = r.pick!.map((p) => [...(p.first ? L.guardConds({ first: p.first, second: null, lead: [], skip: 0 }) : []), ...L.guardConds(r.altGuard[p.i]!), ...L.guardConds(r.altGuard[p.j]!)]);
-  const recognize = dispatchWalk(r.altDispatch, ids, (i, keyed) => L.guard(r.altGuard[i]!, keyed, P.cand(i, accCond(r.altForm?.[i], armConj(steps(i), P.steps), P.steps))), L.dispatch, true);
-  const cases = [...dispatchArms(r.altDispatch)].sort((x, y) => x - y).map((i) => ({ i, stmt: L.cand(r.altDispatch, i, accCond(r.altForm?.[i], armConj(steps(i), L.steps), L.steps)) }));
-  return P.live(alts, [P.open, recognize, P.build(cases)], [walk]);
+  const recognize = dispatchWalk(r.altDispatch, ids, (i, keyed) => L.guard(r.altGuard[i]!, keyed, P.cand(i, accCond(r.altForm?.[i], armConj(guardedSteps(r.altGuard[i]!, r.alts[i]!), L.steps), L.steps))), L.dispatch, true);
+  return P.fn([P.open, P.live(alts), recognize, P.close]);
 }
 
 // ── The committed choice: one walk over a Commit, rendered by every target ──
@@ -3582,6 +3594,7 @@ export function formatFirstBytes(fb: LexFirstBytes | null): string {
 // Layout: [0] the number of rules N; [1] the kid of a template head ($templateHead, or -1);
 // [2 + rid] each rule's record. Records, by their first int:
 //   RD   predictive nAlts (guard list)*         an rd rule: per alternative its Guard and steps
+//                                               (predictive 2: a longest match with RdRule.pick)
 //   PRATT ...                                   a Pratt rule (see pratt below)
 // A step list is [n, step*]; a step is [op, operand*] (the REC_S_* ops below). A Guard is
 // [first second nLead (set is ctx)* nPairs (when second)* firstSig], first / second token sets
@@ -3599,7 +3612,8 @@ export const MK_OPS: readonly MkOp[] = ['open', 'more', 'same', 'optional'];
 export const REC_N_TOK = 0, REC_N_BRACKET = 1, REC_N_SEQ = 2, REC_N_CAPPED = 3, REC_N_PREFIX = 4;
 // whole: the scope of an attempt is the whole input (no top-level element: the trailer's el is -1).
 // emptyEntry: the entry rule's record ends with its empty alternative (RdRule.emptyAlt).
-export type RecoveryTables = { data: number[]; ruleAt: number[]; whole: boolean; emptyEntry: boolean };
+// picks: a rule has RdRule.pick (its record says so; the interpreter asks enPick).
+export type RecoveryTables = { data: number[]; ruleAt: number[]; whole: boolean; emptyEntry: boolean; picks: boolean };
 // The rule names total parsing reserves (emit option `recovery`): its repair nodes. Their ids come
 // after the grammar's (ArenaIdPlan.ruleNames) in a module emitted with the option; a builder is
 // offered them through node / finish like any rule's.
@@ -3686,7 +3700,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
     // signature; a longest-match list each candidate after the lead tests its guard took over.
     const alts = r.alts.map((a, i) => (r.predictive ? [guard(null, r.altFirst[i]!), list(a)] : r.alts.length === 1 ? [-1, list(a)] : [guard(r.altGuard[i]!), list(skip(r.altGuard[i]!, a))]).map(ref));
     // (RdRule.emptyAlt, the entry's: its index after the alternatives; RecoveryTables.emptyEntry)
-    return emit([REC_RD, r.predictive ? 1 : 0, r.alts.length, ...alts.flat(), ...(r.emptyAlt !== undefined ? [r.emptyAlt] : [])]);
+    return emit([REC_RD, r.predictive ? 1 : r.pick !== undefined ? 2 : 0, r.alts.length, ...alts.flat(), ...(r.emptyAlt !== undefined ? [r.emptyAlt] : [])]);
   }
   // A Pratt rule: [PRATT nudTplHole postfixTplHole postfixSameLine, then the offsets from the
   //   record's start of its six sections:
@@ -3777,5 +3791,5 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   const stateKinds = ir.markup ? [...new Set([...ir.markup.nameKinds, ...(ir.markup.voids ? [ir.markup.voids.token] : []), ...(ir.markup.raw ? [ir.markup.raw.token] : [])])] : [];
   const names = ir.markup ? [ref(emit([stateKinds.length, ...stateKinds.map((k) => kidOf(ids, k))]))] : [];
   data[2 + n] = emit([errId, missId, rid(ir.entry), ref(el), ref(sync), ref(litFirst), ref(ctxWords), ir.ctxWords.length, ...names]);
-  return { data, ruleAt, whole: el < 0, emptyEntry: ir.rules.some((r) => r.kind === 'rd' && r.emptyAlt !== undefined) };
+  return { data, ruleAt, whole: el < 0, emptyEntry: ir.rules.some((r) => r.kind === 'rd' && r.emptyAlt !== undefined), picks: ir.rules.some((r) => r.kind === 'rd' && r.pick !== undefined) };
 }

@@ -11,7 +11,7 @@
 // warmed parser allocates ~nothing per parse.
 import { type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, hasCtxSteps, prattTail, hasRebind, nudLowForm, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, type DemandIR, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, hasCtxSteps, pickShell, prattTail, hasRebind, nudLowForm, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, type DemandIR, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -1303,7 +1303,7 @@ function goRowOpRead(r: PrattRule, ids: LexIdPlan, withEnd: boolean, dem: boolea
 // its methods, and called through either engine (Go promotes the embedded methods).
 function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean): string {
   // The cursor-only recognizers record what they call before the recognize helpers are printed (goLib).
-  const own = `${lookFnsR(ir, ids, CURSOR_GO, true)}${sharedFnsR(ir, ids, CURSOR_GO, true)}${ir.rules.filter((r) => ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r as RdRule, ids, CURSOR_GO, ir) + '\n').join('')}`;
+  const own = `${lookFnsR(ir, ids, CURSOR_GO, true)}${sharedFnsR(ir, ids, CURSOR_GO, true)}${ir.rules.filter((r) => ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r as RdRule, ids, CURSOR_GO, ir) + '\n').join('')}${ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickFnGo(r, ids) + '\n').join('')}`;
   return `type cursor struct {
 \ttoks []Tok
 \tpos, maxLook int
@@ -1387,14 +1387,21 @@ func (p *cursor) memoPut(at int, ok bool, ml int) {
 }
 `;
 }
-// The pick lowering of a building engine (parser-ir.ts PickLowering): recognize steps over its receiver.
-const pickGo = (ids: LexIdPlan, recv: string, e: GoEngine): PickLowering => ({
-  steps: goSteps(ids, 'R', recv, e),
-  live: (alts, recognize, build) => `\tif _ft != nil && (${alts.map((c) => (c.length ? `(${c.join(' && ')})` : 'true')).join(' || ')}) {\n\tp.pickIn()\n${recognize.join('\n')}\n\tp.pkDepth--\n\t} else {\n${build.join('\n')}\n\t}`,
-  open: '\tpi := -1',
-  cand: (i, cond) => `{ if ${cond} && (p.pos > bestPos || p.pos == bestPos && ${i} < pi) { bestPos = p.pos; pi = ${i} }; p.back(save) }`,
-  build: (cases) => `\tbestPos = save\n\tswitch pi {\n${cases.map((c) => `\tcase ${c.i}: ${c.stmt}`).join('\n')}\n\t}`,
+// The frame of a building engine around a rule's pick function (parser-ir.ts PickLowering).
+const pickGo = (r: RdRule): PickLowering => ({
+  frame: (cases, walk) => `\tpi := p.pick${r.name}()\n\tif pi != -2 {\n\tswitch pi {\n${cases.map((c) => `\tcase ${c.i}: ${c.stmt}`).join('\n')}\n\t}\n\tp.pkDepth--\n\t} else {\n${walk}\n\t}`,
 });
+// A rule's pick function (parser-ir.ts pickShell), a cursor method: its candidates reach no Pratt
+// rule (markPicks), so their recognizers are the cursor's (Forms.cursorOnly).
+function pickFnGo(r: RdRule, ids: LexIdPlan): string {
+  return pickShell(r, ids, { ...goRuleBase(ids), steps: goSteps(ids, 'R', CURSOR_GO.recv, CURSOR_GO) }, {
+    fn: (lines) => `func (p *cursor) pick${r.name}() int {\n${lines.join('\n')}\n}`,
+    open: '\tsave := p.pos\n\tbestPos := save; pi := -1\n\t_ft := p.peek()',
+    live: (alts) => `\tif _ft == nil || !(${alts.map((c) => (c.length ? `(${c.join(' && ')})` : 'true')).join(' || ')}) { return -2 }\n\tp.pickIn()`,
+    cand: (i, cond) => `{ if ${cond} && (p.pos > bestPos || p.pos == bestPos && ${i} < pi) { bestPos = p.pos; pi = ${i} }; p.back(save) }`,
+    close: '\treturn pi',
+  });
+}
 function engineMarkGo(recv: string): string {
   return `// mark: where a construct that may have to undo what it tries starts; ${recv === 'engine' ? 'reset undoes everything since (the position as back does, the scratch list and the arena).' : 'undoGoW undoes everything since.'}
 ${recv === 'engine'
@@ -1528,7 +1535,7 @@ function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan): string {
     commitPeek: '\t_ft := p.peek()',
     commit: (i, conds, cond, undo, nullable) => commitGo(conds, commitBodyGo(cond, undo ? UNDO_GO : null, nullable, finGo(ruleIdOf(ar, r.twinOf ?? r.name)), (n) => `${F.set(i)}return ${n}`), 'return -1'),
     commitFail: '{ return -1 }',
-    pick: pickGo(ids, 'engine', ENGINE_GO),
+    pick: pickGo(r),
   });
 }
 
@@ -2290,7 +2297,7 @@ function rdRuleW(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, recv: string): stri
     commitPeek: '\t_ft := p.peek()',
     commit: (i, conds, cond, undo, nullable) => commitGo(conds, commitBodyGo(cond, undo ? undoGoWc(recv) : null, nullable, (sb, save) => `p.finishW(${ruleIdOf(ar, r.twinOf ?? r.name)}, ${sb}, p.offAt(${save}), ${save})`, (n) => `${F.set(i)}return ${n}, true`), 'return spanned{}, false'),
     commitFail: '{ return spanned{}, false }',
-    pick: pickGo(ids, recv, ENGINE_GO_W),
+    pick: pickGo(r),
   });
 }
 
@@ -3737,7 +3744,14 @@ func (rv *recov) enShared(i int) bool {
 func (rv *recov) enTpl(hole int) bool {
 	${disp('hole', 'ntTpl', 'func(*parserW) (spanned, bool)', nc.tpl, (h) => `matchTemplateW_${h}`, (c) => `rv.p.${goLib('callRuleW')}(${c('')})`)}
 }
-func (rv *recov) enSh() int { return len(rv.p.scratch) }
+${nc.pick.length ? `func (rv *recov) enPick(r int) int {
+	switch r {
+${nc.pick.map(([k, r]) => `\tcase ${k}: return rv.p.pick${r}()`).join('\n')}
+	}
+	return -2
+}
+func (rv *recov) enPickOut() { rv.p.pkDepth-- }
+` : ''}func (rv *recov) enSh() int { return len(rv.p.scratch) }
 func (rv *recov) enMark() int { rv.marks = append(rv.marks, rv.p.mark()); rv.rmh = append(rv.rmh, len(rv.rm)); return len(rv.marks) - 1 }
 func (rv *recov) enReset(k int) { m := rv.marks[k]; rv.p.back(m.pos); rv.p.scratch = rv.p.scratch[:m.sb]; rv.p.b.Restore(m.nb, m.kb); rv.rm = rv.rm[:rv.rmh[k]] }
 func (rv *recov) enUnmark(k int) { rv.marks = rv.marks[:k]; rv.rmh = rv.rmh[:k] }
