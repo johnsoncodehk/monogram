@@ -38,10 +38,25 @@ and markup modes) carry the interpreter's lexer inlined into the module.
 
 The portable targets (`tsTarget` / `goTarget` / `rustTarget`) implement the token-stream,
 newline and markup modes (markup: `MarkupPlan` in [`src/ir/parser-ir.ts`](../src/ir/parser-ir.ts)
-and `markupFns` in [`src/ir/lex-family.ts`](../src/ir/lex-family.ts); strict parsing only: the
-emit options `recovery` and `trivia` are refused for a markup grammar). They refuse indent
-grammars (`buildIR`) rather than emit a lexer that would mis-tokenize them. So YAML has the
-interpreter and `jsTarget` only, and total parsing of HTML has `jsTarget` only.
+and `markupFns` in [`src/ir/lex-family.ts`](../src/ir/lex-family.ts)). They refuse indent
+grammars (`buildIR`) rather than emit a lexer that would mis-tokenize them, so YAML has the
+interpreter and `jsTarget` only.
+
+Total parsing (the emit option `recovery`) covers markup grammars. The recovery table has two
+more ops (`REC_S_MK`: the element-name register put back after a container, `REC_S_MKTEST`: its
+four tests, a passed `more` leaving its two-token window). There is one rule of its own: the kinds
+the markup lexer gives by its state (an element's name, a void element's name, raw text) are never
+supplied as `$missing`, because no text put in their place lexes as that token. A mismatched or
+missing end tag is therefore repaired by skipping, never by supplying a name: `<a>x</b>` gives
+`$error(<a>) x <$error(/)b$missing(/)>`. `trivia` needs a skip token, which html has none of.
+html recovers one top-level entry at a time (its entry is `many(alt(Element, Comment, Text))`).
+Measured on a synthetic page of 5031 tokens with one error near its end (a mismatched end tag, a
+deleted end tag, a deleted `>`): 724-1377 interpreted steps over 239-253 attempts (one per
+top-level entry, each run natively first), against 23284 interpreted steps for the strict parse
+of the corrected page; the native pass over the entries is not counted in either. The total
+document has no entry reuse for html (no reuse plan: its entries include token branches), so an
+edit relexes and reparses the whole text. Emitted size of the recovery module for html: TS
++51,123 B, Go +47,944 B, Rust +72,018 B over the default emission.
 
 They parse grammars with element regions (`elements`, [docs/REGIONS.md](REGIONS.md)): the
 portable lexers carry the region's frame stack (a3fb3a9), so
