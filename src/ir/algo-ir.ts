@@ -23,14 +23,19 @@ export type ValListTy = `vals_${string}`;
 export type ListTy = 'metas' | 'toks' | 'bools' | 'depths' | 'ints' | 'edits' | RecListTy | ValListTy;
 export type Ty = Num | 'bool' | 'str' | 'meta' | 'tok' | 'edit' | RecTy | OptTy | ListTy | ValTy;
 export type MetaInt = 'off' | 'end' | 'kid' | 'pd' | 'fd' | 'td';
-export type MetaFlag = 'nl' | 'lc' | 'lb' | 'hd';
-export type TokInt = 'off' | 'end' | 'kid' | 'lid';
+export type MetaFlag = 'nl' | 'lc' | 'lb' | 'hd' | 'cmt' | 'flw';
+export type TokInt = 'off' | 'end' | 'kid' | 'lid' | 'fl';
 export type BinOp = 'add' | 'sub' | 'shr' | 'shl' | 'lt' | 'le' | 'gt' | 'ge' | 'eq' | 'ne' | 'and' | 'or';
 export const COMPARISON = new Set<BinOp>(['lt', 'le', 'gt', 'ge', 'eq', 'ne']);
 
-export type MkMeta = { off: Expr; end: Expr; kid: Expr; nl: Expr; fd: Expr; pd: Expr; lc: Expr; lb: Expr; hd: Expr; td: Expr };
-// Argument order of the target runtime's meta constructor.
-export const MK_META_ORDER: (keyof MkMeta)[] = ['off', 'end', 'kid', 'nl', 'fd', 'pd', 'lc', 'lb', 'hd', 'td'];
+// Given for an indent grammar alone (relex-family.ts RelexMode.tokFl): `fl`, the token's flags beyond
+// nl (Tok.fl, indent-family.ts TOK_COMMENT / TOK_FLOW; its tokens are the only ones that carry them),
+// kept in flags' bits 16 / 32 and read back as the meta flags `cmt` / `flw`; `l0`, the lexer gave the
+// token no literal id (bit 64): its unknown character's text can be a literal the lexer never scans
+// (the indent plan's `:` in a grammar without one), so the id is not a function of kind and text.
+export type MkMeta = { off: Expr; end: Expr; kid: Expr; nl: Expr; fd: Expr; pd: Expr; lc: Expr; lb: Expr; hd: Expr; td: Expr; fl?: Expr; l0?: Expr };
+// Argument order of the target runtime's meta constructor (a field not given is not passed).
+export const MK_META_ORDER: (keyof MkMeta)[] = ['off', 'end', 'kid', 'nl', 'fd', 'pd', 'lc', 'lb', 'hd', 'td', 'fl', 'l0'];
 
 export type Expr =
   | { k: 'int'; v: number }
@@ -603,7 +608,7 @@ class Printer implements Cx {
       }
       case 'substr': return RX().substr(this, this.expr(e.s), this.expr(e.a), this.expr(e.b));
       case 'lidOf': return RX().lidOf(this, this.expr(e.s));
-      case 'mkMeta': return RX().mkMeta(this, MK_META_ORDER.map((f) => [f, this.expr(e[f])]));
+      case 'mkMeta': return RX().mkMeta(this, MK_META_ORDER.filter((f) => e[f] !== undefined).map((f) => [f, this.expr(e[f]!)]));
       case 'shiftMeta': return RX().shiftMeta(this, this.expr(e.m), this.expr(e.delta));
       case 'metaEq': return RX().metaEq(this, this.expr(e.a), this.expr(e.b));
       case 'call': {

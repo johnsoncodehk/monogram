@@ -2091,9 +2091,13 @@ func amNl(m alignMeta) bool { return m.Flags&1 != 0 }
 ${goLibFn('amLc', `func amLc(m alignMeta) bool { return m.Flags&2 != 0 }
 `)}${goLibFn('amLb', `func amLb(m alignMeta) bool { return m.Flags&4 != 0 }
 `)}${goLibFn('amHd', `func amHd(m alignMeta) bool { return m.Flags&8 != 0 }
-`)}func amText(src string, m alignMeta) string { return src[m.Off:m.End] }
-func mkAlign(off, end int32, kid uint16, nl bool, fd, pd uint16, lc, lb, hd bool, td uint8) alignMeta {
-	var flags uint8
+`)}${ir.indent ? `// An indent grammar's token flags beyond Nl (Tok.Fl: comment 2, multi-line flow 4) in bits 16 / 32;
+// bit 64: the lexer gave the token no literal id (algo-ir.ts MkMeta.l0).
+${goLibFn('amCmt', `func amCmt(m alignMeta) bool { return m.Flags&16 != 0 }
+`)}${goLibFn('amFlw', `func amFlw(m alignMeta) bool { return m.Flags&32 != 0 }
+`)}` : ''}func amText(src string, m alignMeta) string { return src[m.Off:m.End] }
+func mkAlign(off, end int32, kid uint16, nl bool, fd, pd uint16, lc, lb, hd bool, td uint8${ir.indent ? ', fl uint8, l0 bool' : ''}) alignMeta {
+	${ir.indent ? 'flags := fl << 3\n\tif l0 { flags |= 64 }' : 'var flags uint8'}
 	if nl { flags |= 1 }
 	if lc { flags |= 2 }
 	if lb { flags |= 4 }
@@ -2123,8 +2127,9 @@ func toksFromMeta(text string, meta []alignMeta) []Tok {
 	t := make([]Tok, len(meta))
 	for i, m := range meta {
 		tx := amText(text, m)
-		t[i] = mkTok(int(m.Off), int(m.End), amNl(m), m.Kid, ${regionKids(ir, buildLexIdPlan(ir)).length ? `func() uint16 { if ${regionKids(ir, buildLexIdPlan(ir)).map((k) => `m.Kid == ${k}`).join(' || ')} { return 0 }; return lidOf(tx) }()` : 'lidOf(tx)'})
-	}
+		t[i] = mkTok(int(m.Off), int(m.End), amNl(m), m.Kid, ${ir.indent ? 'func() uint16 { if m.Flags&64 != 0 { return 0 }; return lidOf(tx) }()' : regionKids(ir, buildLexIdPlan(ir)).length ? `func() uint16 { if ${regionKids(ir, buildLexIdPlan(ir)).map((k) => `m.Kid == ${k}`).join(' || ')} { return 0 }; return lidOf(tx) }()` : 'lidOf(tx)'})
+${ir.indent ? `		t[i].Fl = (m.Flags >> 3) & ${TOK_COMMENT | TOK_FLOW}
+` : ''}	}
 	return t
 }
 ${treeEqFn}${reuseFns}
@@ -2132,10 +2137,7 @@ ${treeEqFn}${reuseFns}
 // edits, and b (the caller's CstBuilder under NewDocWith) is pointed at that tree after each call.
 type Doc struct { text string; root int32; toks []alignMeta; lexErr *LexError; align *Align; validate bool; b *CstBuilder; e engine${topReuse ? '; entries []EntryMeta' : ''} }
 func (d *Doc) publish() { d.b.Nodes, d.b.Kids, d.b.Toks = d.e.nodes, d.e.kids, d.e.toks }
-${ir.indent ? `// TRANSITION (indent mode): no incremental document. A Doc rebuilds its tokens from AlignMeta, which
-// holds no comment / multi-line-flow flag. Exit: documents of indent grammars land.
-func noDoc() { panic("NewDoc: an indent grammar has no incremental document yet") }
-` : ''}func NewDoc(src string) *Doc { ${ir.indent ? 'noDoc(); ' : ''}return newDocCst(src, &CstBuilder{}) }
+func NewDoc(src string) *Doc { return newDocCst(src, &CstBuilder{}) }
 func newDocCst(src string, b *CstBuilder) *Doc {
 	d := &Doc{text: src, b: b}
 	defer d.publish()
@@ -2967,7 +2969,7 @@ type DocWith struct {
 // NewDocWith: *CstBuilder → a Doc whose tree lives in that builder (CST fast path, S3). Other
 // builders → DocWith (parserW).
 func NewDocWith(src string, b Builder) Document {
-${ir.indent ? '\tnoDoc()\n' : ''}	if cb, is := b.(*CstBuilder); is {
+	if cb, is := b.(*CstBuilder); is {
 		return newDocCst(src, cb)
 	}
 	return newDocWith(src, b)
@@ -3372,8 +3374,8 @@ const GO_TYPES: Record<Ty, string> = {
   metas: '[]alignMeta', toks: '[]Tok', bools: '[]bool', depths: '[]int', ints: '[]int', edits: '[]Edit',
 };
 const GO_META: Record<MetaInt, string> = { off: 'int32', end: 'int32', kid: 'uint16', pd: 'uint16', fd: 'uint16', td: 'uint8' };
-const GO_TOK: Record<TokInt, string> = { off: 'uint32', end: 'uint32', kid: 'uint16', lid: 'uint16' };
-const GO_MK: Record<keyof MkMeta, string> = { off: 'int32', end: 'int32', kid: 'uint16', nl: 'bool', fd: 'uint16', pd: 'uint16', lc: 'bool', lb: 'bool', hd: 'bool', td: 'uint8' };
+const GO_TOK: Record<TokInt, string> = { off: 'uint32', end: 'uint32', kid: 'uint16', lid: 'uint16', fl: 'uint8' };
+const GO_MK: Record<keyof MkMeta, string> = { off: 'int32', end: 'int32', kid: 'uint16', nl: 'bool', fd: 'uint16', pd: 'uint16', lc: 'bool', lb: 'bool', hd: 'bool', td: 'uint8', fl: 'uint8', l0: 'bool' };
 // Operator spelling and binding strength; unary is 90, a negative literal 7.
 const GO_OPS: Record<BinOp, [string, number]> = {
   or: ['||', 1], and: ['&&', 2], eq: ['==', 3], ne: ['!=', 3], lt: ['<', 4], le: ['<=', 4], gt: ['>', 4], ge: ['>=', 4], shr: ['>>', 5], shl: ['<<', 5], add: ['+', 6], sub: ['-', 6],
@@ -3962,7 +3964,7 @@ type TotalDoc struct {
 	soft bool; softStrict *Diagnostic
 }
 func NewTotalDoc(src string) *TotalDoc {
-${ir.indent ? '\tnoDoc() // TRANSITION (indent mode): as NewDoc; exit: documents of indent grammars land\n' : ''}	d := &TotalDoc{text: src, root: -1}
+	d := &TotalDoc{text: src, root: -1}
 	var err *lexErr
 	d.toks, err = scanMetaTotal(src)
 	if err != nil { d.toks = nil; d.hard = err; d.lexErr = lexError(src, err) }
@@ -3980,7 +3982,7 @@ func (d *TotalDoc) Tokens() []Token {
 	out := make([]Token, len(toks))
 	for i := range toks {
 		t := &toks[i]
-		out[i] = Token{Kind: tokKind(t), Text: tokText(d.text, t), Off: int(t.Off), End: int(t.End), Nl: t.Nl, Kid: t.Kid, Lid: t.Lid}
+		out[i] = Token{Kind: tokKind(t), Text: tokText(d.text, t), Off: int(t.Off), End: int(t.End), Nl: t.Nl, Kid: t.Kid, Lid: t.Lid${ir.indent ? ', Fl: t.Fl' : ''}}
 	}
 	return out
 }
@@ -4287,7 +4289,7 @@ type Token struct {
 \tOff, End   int
 \tNl         bool
 \tKid, Lid   uint16
-}
+${ir.indent ? '\tFl         uint8 // an indent grammar\'s token flags beyond Nl (comment 2, multi-line flow 4)\n' : ''}}
 
 // LexError reports input the lexer cannot tokenize. Tokenize returns it; ParseWith and the
 // Doc constructors panic with it.
@@ -4326,7 +4328,7 @@ func Tokenize(src string) ([]Token, error) {
 \tout := make([]Token, len(slim))
 \tfor i := range slim {
 \t\tt := &slim[i]
-\t\tout[i] = Token{Kind: tokKind(t), Text: tokText(src, t), Off: int(t.Off), End: int(t.End), Nl: t.Nl, Kid: t.Kid, Lid: t.Lid}
+\t\tout[i] = Token{Kind: tokKind(t), Text: tokText(src, t), Off: int(t.Off), End: int(t.End), Nl: t.Nl, Kid: t.Kid, Lid: t.Lid${ir.indent ? ', Fl: t.Fl' : ''}}
 \t}
 \treturn out, nil
 }

@@ -92,9 +92,8 @@ const FORBIDDEN: [string, RegExp][] = [
 // producer paths (FORBIDDEN).
 {
   const UNUSED = ['--noUnusedLocals', '--noUnusedParameters', '--allowUnusedLabels', 'false', '--allowUnreachableCode', 'false'];
-  // Every shipped grammar the TS target emits both modules for, and the newline-mode fixture envspec
-  // (yaml: its modules, default and total, do not type-check yet (TS2322 in its emitted code): it joins when they do).
-  const PORTABLE: [string, string][] = [['typescript', '../typescript.ts'], ['javascript', '../javascript.ts'], ['typescriptreact', '../typescriptreact.ts'], ['javascriptreact', '../javascriptreact.ts'], ['html', '../html.ts'], ['envspec', './fixtures/envspec.ts']];
+  // Every shipped grammar the TS target emits both modules for, and the newline-mode fixture envspec.
+  const PORTABLE: [string, string][] = [['typescript', '../typescript.ts'], ['javascript', '../javascript.ts'], ['typescriptreact', '../typescriptreact.ts'], ['javascriptreact', '../javascriptreact.ts'], ['html', '../html.ts'], ['yaml', '../yaml.ts'], ['envspec', './fixtures/envspec.ts']];
   const dir = scratchDir('standalone-ts-target');
   check('temp dir is outside the repository', !resolve(dir).startsWith(ROOT));
   const files: string[] = [];

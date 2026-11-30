@@ -101,8 +101,6 @@ for (const p of await prepareAll()) {
       gate.failures += lidBad.length;
 
       // The Doc path ≡ a fresh parse: the verdict, and the CST when both accept.
-      // (Case.noDoc: an indent grammar's createDoc refuses to open, so there is no Doc to run.)
-      if (c.noDoc) { console.log(`  ${c.grammar}/${r.label}: Doc NOT RUN (an indent grammar has no incremental document yet)`); continue; }
       const srcs = inputs.map((i) => i.src);
       const docs = r.doc(srcs), builders = r.docBuilder?.(srcs);
       const docBad: string[] = [];

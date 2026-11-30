@@ -231,6 +231,12 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
   // Go refuses a local that is set and never read.
   const keepFlowNl = flowCloseLids.length > 0;
   const setFlowNl = (v: number): Stmt[] => (keepFlowNl ? [set('flowNl', I(v))] : []);
+  // Likewise `lead` (no token yet on this line but structure) and `lineCol` (this line's column):
+  // read by a key / compact / `?` punctuation and by a quoted scalar's indentation check (with block
+  // scalars), lineCol by a block scalar too; a grammar with none of them keeps neither.
+  const keepLead = ir.puncts.some((l) => l === c.keyValueSep || l === '?' || c.compactIndicators.includes(l)) || (!!c.blockScalar && toks.some((t) => c.variants[t.name]?.string));
+  const keepLineCol = keepLead || !!c.blockScalar;
+  const setLead = (v: number): Stmt[] => (keepLead ? [set('lead', I(v))] : []);
   // (the literal-id rule is lex-family.ts tokenLiterals': a named token's id is a keyword's or 0)
   const litsOfTok = (t: LexTok): string[] => host.tokenLiterals(t);
   const litsOf = (name: string): string[] => litsOfTok(ir.tokens.find((t) => t.name === name)!);
@@ -286,7 +292,7 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
     push('out', off), push('out', end),
     push('out', add(I(k * 8), add('pNl', add(shl('pCmt', I(1)), shl('pFlow', I(2)))))), push('out', lidE),
     set('pNl', I(0)), set('pCmt', I(0)), set('pFlow', I(0)),
-    ...(structKids.has(k) ? [] : [set('content', I(1)), set('lead', I(0))]),
+    ...(structKids.has(k) ? [] : [set('content', I(1)), ...setLead(0)]),
     ...(k === 0 && flowOpenLids.includes(litLid) ? [
       // entering the outermost flow right after a `:` / `-` block indicator arms the indent rule of a flow's lines
       if_(eq('flow', I(0)), [
@@ -340,7 +346,7 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
             set('pos', 'ce'), set('pCmt', I(1)), set('goOn', I(0)),
           ])] : []),
           if_(eq('goOn', I(1)), [
-            set('pos', 'p'), set('lineCol', 'col'),
+            set('pos', 'p'), ...(keepLineCol ? [set('lineCol', 'col')] : []),
             let_('fold', I(0)),
             if_(gt('col', top), [
               ...foldLine,
@@ -350,7 +356,7 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
               if_(lt('col', 'keyCol'), [set('keyCol', I(-1))]),
               if_(all(eq('content', I(1)), eq(top, 'col')), tok(kNewline, I(0), 'pos', 'pos')),
             ]),
-            if_(eq('fold', I(0)), [set('ls', I(0)), set('lead', I(1))]),
+            if_(eq('fold', I(0)), [set('ls', I(0)), ...setLead(1)]),
           ]),
         ]),
       ]),
@@ -532,7 +538,7 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
         let_(cc0, A(q)),
         if_(all(gt(q, 'pos'), lt(q, n), not(isOne(cc0, EOL)), ...(c.comment !== null ? [not(has(q, c.comment))] : []),
           gt(add('lineCol', sub(q, sub('pos', L))), top), call(COMPACT_NESTS, 's', q)), [
-          ...stPush(add('lineCol', sub(q, sub('pos', L)))), ...tok(kIndent, I(0), q, q), set('lead', I(1)),
+          ...stPush(add('lineCol', sub(q, sub('pos', L)))), ...tok(kIndent, I(0), q, q), ...setLead(1),
         ]),
       ])] : []),
     ]);
@@ -584,8 +590,8 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
     ...(total ? [let_('soft', I(-1))] : []),
     let_('pos', I(0)), let_('errK', I(-1)), let_('errOff', I(0)), let_('errEnd', I(0)),
     let_('flow', I(0)), let_('pNl', I(0)), let_('pCmt', I(0)), let_('pFlow', I(0)), ...(keepFlowNl ? [let_('flowNl', I(0))] : []),
-    let_('ls', I(1)), let_('content', I(0)), let_('lead', I(0)),
-    let_('lineCol', I(0)), let_('keyCol', I(-1)), let_('flowCol', I(-1)),
+    let_('ls', I(1)), let_('content', I(0)), ...(keepLead ? [let_('lead', I(0))] : []),
+    ...(keepLineCol ? [let_('lineCol', I(0))] : []), let_('keyCol', I(-1)), let_('flowCol', I(-1)),
     ...(ts ? [let_('declLo', I(0)), let_('declHi', I(0)), let_('pendLo', I(0))] : []),
     while_(all(lt('pos', n), ok), [
       let_('h', I(0)), let_('mstop', I(0)),

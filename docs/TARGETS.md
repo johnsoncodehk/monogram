@@ -42,10 +42,15 @@ and `markupFns` in [`src/ir/lex-family.ts`](../src/ir/lex-family.ts)) and indent
 whole indent lexer is one shared function, [`src/ir/indent-family.ts`](../src/ir/indent-family.ts),
 that each printer prints; a token's flags beyond its newline, a comment or a multi-line flow before
 it, are the token's own field, so a parse's flags live and die with its tokens). For an indent
-grammar the emit option `shape` is refused and the document constructors (`createDoc`, `NewDoc` /
-`NewDocWith`, `Doc::new_with`, and the recovery emission's total documents) throw / panic (no
-incremental document yet), so for those YAML still has `jsTarget` alone. Total parsing (the emit
-option `recovery`) covers indent grammars; see below. An entry rule of several alternatives one of which matches nothing (YAML's
+grammar the emit option `shape` is refused. Its documents (`createDoc`, `NewDoc` / `NewDocWith`,
+`Doc::new_with`, and the recovery emission's total documents) relex the whole text on every edit
+(the indent lexer has no resume state) and keep each token's flags beyond its newline in the
+document's per-token record (`AlignMeta`, bits 16 / 32), with a bit (64) for a token the lexer gave
+no literal id (an unknown character's text can be a literal no punctuation scans: the indent plan's
+`:` in a grammar without one). The edit's alignment of the old and new streams compares those flags
+(a comment that replaces white space of its length changes nothing else), so a grammar whose entry
+is a `many(...)` of items reuses the items the edit leaves alone (`test/fixtures/indententries.ts`).
+Total parsing (the emit option `recovery`) covers indent grammars; see below. An entry rule of several alternatives one of which matches nothing (YAML's
 `Stream`) follows the interpreter: zero tokens are an entry node with no children
 (`RdRule.emptyAlt`, printed by the shared rule shell).
 

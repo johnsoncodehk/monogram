@@ -1760,10 +1760,7 @@ function tryReuseW<H>(builder: Builder<H>, shift: (h: H, bd: number, td: number)
  * a fresh parse's, and with cstBuilder the recorded entries are checked against the old tree.
  */
 export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; builder?: Builder<H> }): { text(): string; root(): H | null; align(): Align | null; lexError(): { off: number; message: string } | null; edit(edits: Edit[]): H | null } {
-${ir.indent ? `  // TRANSITION (indent mode): no incremental document. A Doc rebuilds its tokens from AlignMeta, which
-  // holds no comment / multi-line-flow flag. Exit: documents of indent grammars land.
-  if (src !== undefined) throw new Error('createDoc: an indent grammar has no incremental document yet');
-` : ''}  const builder = opts?.builder ?? (cstBuilder as unknown as Builder<H>);
+  const builder = opts?.builder ?? (cstBuilder as unknown as Builder<H>);
   const isCst = builder === (cstBuilder as unknown as Builder<H>);
   const validate = opts?.validate === true;${topReuse ? `
   const supportsShift = typeof builder.shift === 'function';
@@ -1904,9 +1901,13 @@ function am_nl(m: AlignMeta): boolean { return (m.flags & 1) !== 0; }
 function am_lc(m: AlignMeta): boolean { return (m.flags & 2) !== 0; }
 function am_lb(m: AlignMeta): boolean { return (m.flags & 4) !== 0; }
 function am_hd(m: AlignMeta): boolean { return (m.flags & 8) !== 0; }
-function am_text(src: string, m: AlignMeta): string { return src.slice(m.off, m.end); }
-function mk_align(off: number, end: number, kid: number, nl: boolean, fd: number, pd: number, lc: boolean, lb: boolean, hd: boolean, td: number): AlignMeta {
-  return { off, end, kid, pd, fd, flags: (nl ? 1 : 0) | (lc ? 2 : 0) | (lb ? 4 : 0) | (hd ? 8 : 0), td };
+${ir.indent ? `// An indent grammar's token flags beyond nl (Tok.fl: comment 2, multi-line flow 4) in bits 16 / 32;
+// bit 64: the lexer gave the token no literal id (algo-ir.ts MkMeta.l0).
+function am_cmt(m: AlignMeta): boolean { return (m.flags & 16) !== 0; }
+function am_flw(m: AlignMeta): boolean { return (m.flags & 32) !== 0; }
+` : ''}function am_text(src: string, m: AlignMeta): string { return src.slice(m.off, m.end); }
+function mk_align(off: number, end: number, kid: number, nl: boolean, fd: number, pd: number, lc: boolean, lb: boolean, hd: boolean, td: number${ir.indent ? ', fl: number, l0: boolean' : ''}): AlignMeta {
+  return { off, end, kid, pd, fd, flags: (nl ? 1 : 0) | (lc ? 2 : 0) | (lb ? 4 : 0) | (hd ? 8 : 0)${ir.indent ? ' | (fl << 3) | (l0 ? 64 : 0)' : ''}, td };
 }
 function shift_align(m: AlignMeta, delta: number): AlignMeta {
   return { off: m.off + delta, end: m.end + delta, kid: m.kid, pd: m.pd, fd: m.fd, flags: m.flags, td: m.td };
@@ -1923,7 +1924,9 @@ ${relexFamily}${reuseFamily}
 function toksFromMeta(text: string, meta: AlignMeta[]): Tok[] {
   return meta.map((m) => {
     const tx = am_text(text, m);
-    return mk_tok(m.off, m.end, am_nl(m), m.kid, ${regionKids(ir, buildLexIdPlan(ir)).length ? `${regionKids(ir, buildLexIdPlan(ir)).map((k) => `m.kid === ${k}`).join(' || ')} ? 0 : ` : ''}lid_of(tx));
+    ${ir.indent ? 'const t = ' : 'return '}mk_tok(m.off, m.end, am_nl(m), m.kid, ${ir.indent ? '(m.flags & 64) !== 0 ? 0 : ' : regionKids(ir, buildLexIdPlan(ir)).length ? `${regionKids(ir, buildLexIdPlan(ir)).map((k) => `m.kid === ${k}`).join(' || ')} ? 0 : ` : ''}lid_of(tx));${ir.indent ? `
+    t.fl = (m.flags >> 3) & ${TOK_COMMENT | TOK_FLOW};
+    return t;` : ''}
   });
 }
 ${reuseFns}`;
@@ -3730,7 +3733,7 @@ function emitTsLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, r
 // The CLI runner (stdin → CST JSON) is a SEPARATE piece — tsTarget.emitRunner(), appended by the harness.
 
 type Tok = { off: number; end: number; nl: boolean; kid: number; lid: number${ir.indent ? '; fl: number' : ''} };
-export type Token = { kind: string; text: string; off: number; end: number; nl: boolean; kid: number; lid: number };
+export type Token = { kind: string; text: string; off: number; end: number; nl: boolean; kid: number; lid: number${ir.indent ? '; fl: number /* the flags beyond nl: comment 2, multi-line flow 4 */' : ''} };
 // The CST is spans over the source: a leaf's text is src.slice(offset, end). Token indices are
 // parse bookkeeping (a composed '>'-led operator spans several tokens, and incremental reuse
 // shifts them), so they are not part of it.
@@ -3776,7 +3779,7 @@ ${engineRuntime(ir, ids)}${rebindRuntimeTs(ir, ids, shared)}${demandFnsTs(ir, id
 // parser state touched. parse(src) lexes and parses; the CST is plain objects, independent of
 // any later call. No I/O — see emitRunner() for the stdin → JSON wrapper.
 export function tokenize(src: string): Token[] {
-  return lex(src).map((t) => ({ kind: tok_kind(t), text: tok_text(src, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid }));
+  return lex(src).map((t) => ({ kind: tok_kind(t), text: tok_text(src, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} }));
 }
 ${SHAPE ? `// A shape-building parser: parse(src) is the shape's value of the text (its entry rule's), or
 // null when the grammar rejects the text; reading an arm the shape leaves out throws.
@@ -3984,7 +3987,7 @@ function strictOf<H>(src: string, builder: Builder<H>): Diagnostic {
 /** The tokens of src as total parsing reads them (a total lex): a text no strict lex accepts still
  *  has them, an unterminated token delivered as its kind (where it ends: lex-family.ts openForm). */
 export function tokenizeTotal(src: string): Token[] {
-  return lexAll(src, true)[0].map((t) => ({ kind: tok_kind(t), text: tok_text(src, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid }));
+  return lexAll(src, true)[0].map((t) => ({ kind: tok_kind(t), text: tok_text(src, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} }));
 }
 /**
  * parseTotal: parseWith that also parses a rejected text. An accepted text gives parseWith's root
@@ -4068,10 +4071,7 @@ function hasUnknownTok(ts: Tok[]): boolean { for (const t of ts) if (t.kid === 0
  * validate: align() also reports whether the tokens equal a fresh total lex's.
  */
 export function createTotalDoc(src: string, opts?: { validate?: boolean }): { text(): string; tokens(): Token[]; lexDiagnostics(): Diagnostic[]; lexError(): { off: number; message: string } | null; root(): Cst | null; errors(): Diagnostic[]; strict(): Diagnostic | undefined; align(): TotalAlign | null; edit(edits: Edit[]): void } {
-${ir.indent ? `  // TRANSITION (indent mode): no total document. It rebuilds its tokens from AlignMeta, as createDoc
-  // does. Exit: documents of indent grammars land.
-  if (src !== undefined) throw new Error('createTotalDoc: an indent grammar has no incremental document yet');
-` : ''}  const validate = opts?.validate === true;
+  const validate = opts?.validate === true;
   let text = src;
   let [meta, err] = scanMetaTotal(src);
   if (err !== null) meta = [];
@@ -4113,7 +4113,7 @@ ${ir.indent ? `  // TRANSITION (indent mode): no total document. It rebuilds its
   reparse(${ir.reuse ? 'null, []' : ''});
   return {
     text(): string { return text; },
-    tokens(): Token[] { return toksFromMeta(text, meta).map((t) => ({ kind: tok_kind(t), text: tok_text(text, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid })); },
+    tokens(): Token[] { return toksFromMeta(text, meta).map((t) => ({ kind: tok_kind(t), text: tok_text(text, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} })); },
     lexDiagnostics(): Diagnostic[] { return lexDiagnostics(text, toksFromMeta(text, meta)); },
     lexError(): { off: number; message: string } | null { return err === null ? null : { off: err.off, message: lexError(text, err).message }; },
     root(): Cst | null { return tree.root; },

@@ -60,6 +60,9 @@ export interface RelexMode {
   raw: boolean;
   // The kinds of the region's own tokens: they carry no literal id (parser-ir.ts regionKids).
   regionKids: number[];
+  // The tokens carry flags beyond nl (an indent grammar's Tok.fl): the meta keeps them, so the Doc's
+  // tokens rebuilt from it (toksFromMeta) are the lexer's, and the alignment compares them.
+  tokFl: boolean;
   kidNl: number;
   // The kinds of a template literal that ends at its closing delimiter (the whole literal and its
   // tail; none without templates): it reads nothing past its end, so it may anchor a relex at the
@@ -93,6 +96,7 @@ export function relexMode(ir: ParserIR): RelexMode {
     elements: window && !!ir.elements,
     raw: window && !!ir.elements?.rawText.length,
     regionKids: regionKids(ir, ids),
+    tokFl: !!ir.indent,
     kidNl: newline ? kidOf(ids, ir.newlineCfg!.token) : -1,
     kidTpl: tplEndKids(ir, ids),
     lidLParen: regex ? lidOf(ids, '(') : -1,
@@ -220,6 +224,7 @@ function metaOf(m: RelexMode, t: string): Expr {
     lb: m.regex ? x('lastBang') : F,
     hd: m.regex ? and(eq(ti(t, 'lid'), I(m.lidLParen)), gt(len('parenHead'), I(0)), last('parenHead')) : F,
     td: m.elements ? tdOf(t, depthNow(m)) : m.template ? depthNow(m) : I(0),
+    ...(m.tokFl ? { fl: ti(t, 'fl'), l0: eq(ti(t, 'lid'), I(0)) } : {}),
   };
 }
 
@@ -267,8 +272,8 @@ function restoreFromAnchor(m: RelexMode): Stmt[] {
 
 // ---- functions ----
 
-function toMetaFn(): Fn {
-  const zero: RelexMode = { window: false, newline: false, regex: false, template: false, elements: false, raw: false, regionKids: [], kidNl: -1, kidTpl: [], lidLParen: -1, look: { arms: [], over: [], reach: [] }, kidOf: () => -1, hard: [] };
+function toMetaFn(tokFl: boolean): Fn {
+  const zero: RelexMode = { window: false, newline: false, regex: false, template: false, elements: false, raw: false, regionKids: [], tokFl, kidNl: -1, kidTpl: [], lidLParen: -1, look: { arms: [], over: [], reach: [] }, kidOf: () => -1, hard: [] };
   return {
     name: 'toMeta',
     doc: 'Stateless meta for tokens of a lexer whose meta carries no lexer state.',
@@ -707,7 +712,7 @@ export function relexFamilyFns(m: RelexMode): Fn[] {
 export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
   const fns: Fn[] = [];
   const u = new UnitSets();
-  if (!perToken(m)) fns.push(toMetaFn());
+  if (!perToken(m)) fns.push(toMetaFn(m.tokFl));
   if (m.elements) fns.push(relexDepthFn());
   fns.push(scanMetaToksFn(m), scanMetaFn(m), checkStreamEqFn(m), ...editExterns(), editRangeFn(), applyEditsFn());
   if (m.window) {
