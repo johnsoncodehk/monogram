@@ -11,7 +11,7 @@ import type { Grammar, TokenPattern } from '../grammar/types.ts';
 import { lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_OPENS_FN, EL_RAW_FN, EL_REACH_FN, EL_TAG_START_FN, MK_OPEN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TAG_FN, MK_TEXT_FN, MK_TRACK_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, openTokens, scannedTokens, scannerName, templateLiterals, tokenLiterals } from '../ir/lex-family.ts';
 import { RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs } from '../ir/relex-family.ts';
 import { emitReuseFamily } from '../ir/reuse-family.ts';
-import { DK_BADESC, DK_UNTERM, emitRecoveryFamily } from '../ir/recovery-family.ts';
+import { DK_BADESC, DK_UNTERM, diagLabels, emitRecoveryFamily } from '../ir/recovery-family.ts';
 import { emitRebindFamily } from '../ir/rebind-family.ts';
 import { emitReparseFamily } from '../ir/reparse-family.ts';
 import { printFns } from '../ir/algo-ir.ts';
@@ -131,8 +131,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
       if (!lowering().record || !lowering().relex) throw new Error(`defineParserTarget: target ${def.name} supplies no record and token-stream Lowering for the recovery family`);
       const ids = buildLexIdPlan(ir);
       const ar = buildArenaIdPlan(ir, ids);
-      const labels = Object.entries(ir.ruleLabels).flatMap(([name, label]): [number, string][] => { const r = ar.ruleNames.indexOf(name); return r < 0 ? [] : [[r, label]]; });
-      return emitRecoveryFamily(lowering(), recoveryTables(ir, ids, ar).data, methods, hasRebind(ir), ids, hasCappedSeq(ir), labels, hasUnaryNud(ir));
+      return emitRecoveryFamily(lowering(), recoveryTables(ir, ids, ar).data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir));
     },
     lexScan: (ir, open) => emitLexScan(ir, lowering(), open),
     scannedTokens,
