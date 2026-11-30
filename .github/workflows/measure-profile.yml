@@ -158,7 +158,7 @@ jobs:
           restore-keys: |
             oxc-profile-${{ runner.os }}-${{ hashFiles('test/oxc-parse-bench/Cargo.lock', 'test/bench-rust-profile/oxc-*/Cargo.toml') }}-
 
-      - run: npm ci
+      - run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
 
       # The element inputs (jsx-corpus.tsx / .jsx) are built from its tests/cases
       # (test/bench-rust-profile/element-inputs.ts); the same sparse clone as ci.yml.

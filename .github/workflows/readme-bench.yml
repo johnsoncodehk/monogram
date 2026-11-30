@@ -83,7 +83,7 @@ jobs:
           go-version: '1.27.4'
           cache: false
 
-      - run: npm ci
+      - run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
 
       - name: Fetch pinned official VS Code grammars (TS / TSX / HTML / CSS / JS / JSX)
         run: |
