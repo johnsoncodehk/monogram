@@ -428,7 +428,7 @@ export const CASES: Case[] = [
     // Newline mode + template literals: the lexer mode without windowed relex (full re-lex per edit).
     grammar: 'envtpl', path: './fixtures/envtpl.ts',
     accept: ['A=1', 'A=`x`', 'A=`x${B}y`\nC=2', 'A=fn(`a`,\nb)\nB=`q${r}s${t}u`', 'A=`${a + b}`'],
-    reject: ['A=`x${B}', 'A=`x', 'A=`${}`'],
+    reject: ['A=`x${B}', 'A=`x', 'A=`${}`', 'a = `\\'],
   },
   {
     // General (non-literal) inline alt: object keys are alt(Ident | Str | Number) — a
@@ -993,7 +993,9 @@ export const CASES: Case[] = [
       'type F = <>() => void;', 'class C { m<>() {} }',
     ],
     // Operators that require an assignment target or forbid a unary left operand.
-    reject: ['interface {}', 'const x: = 1;', 'enum {}', 'a + ;',
+    // A template tail ending in a backslash: the lexer error is at the end of the input (the
+    // closer is missing there), not one past it.
+    reject: ['a = `${b}\\', 'interface {}', 'const x: = 1;', 'enum {}', 'a + ;',
       'type A = keyof void.x;', 'type A = keyof null.x;',   // `(keyof void).x`: the atom closed the tail (tsc: ';' expected)
       'type T = | | A;', 'type T = A | | B;', 'type T = A & | B;', 'type T = & & A;', 'type T = & | A;', 'f<| | A>();', 'let x: [| | A];',
       'const f = <>() => 1;', 'const f = async <>(a) => 1;', 'const f = <in T>() => 1;', 'f(<in out T>(a) => a);', ...REBIND.ts.reject, 'let x = f<T>.x;', 'new a?.b;', ...CAP_PROPAGATION.reject, ...NO_IN_HEADS.reject, ...FOR_HEADS.reject, ...RESERVED_EXPRS.reject, ...CALL_ARGS.reject, ...EXPORT_DECLS.reject, ...CTX_CASES.typescript.reject, ...TS_DECORATORS.reject, ...TEMPLATE_STEPS.ts.reject, ...TS_MEMBER_DECORATORS.reject, ...TS_MODULES.reject, ...TRY_STATEMENTS.reject, ...TS_TRY.reject, ...TS_TYPE_ASSERTION.reject, 'for (var a!: T;;);', 'for (let a!: T of b);',

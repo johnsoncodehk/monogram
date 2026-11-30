@@ -363,6 +363,14 @@ for (const { c, grammar, runners, oracleOut, dir, emitted } of await prepareAll(
     }
     for (const [i, src] of c.reject.entries()) {
       const want = oracleOut(src), got = rejOut[i]!;
+      // A lexer error is the oracle lexer's message (its offset in UTF-16 units: compared on ASCII
+      // texts where a target counts UTF-8 bytes).
+      const lexWant = want.ok ? null : primaryLexMsg(want.err);
+      if (!want.ok && !got.ok && lexWant !== null && (!r.utf8Edits || /^[\x00-\x7f]*$/.test(src)) && primaryLexMsg(got.err) !== lexWant) {
+        gate.failures++;
+        console.log(`  ${c.grammar}/${r.label}: REJECT lexer message ${JSON.stringify(primaryLexMsg(got.err) ?? got.err)}, the oracle's ${JSON.stringify(lexWant)} on ${JSON.stringify(src)}`);
+        continue;
+      }
       if (!want.ok && !got.ok) { rej++; continue; }
       gate.failures++;
       console.log(`  ${c.grammar}/${r.label}: REJECT mismatch on ${JSON.stringify(src)} (oracle ok=${want.ok}, ${r.label} ok=${got.ok})`);
