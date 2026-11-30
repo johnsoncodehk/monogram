@@ -19,7 +19,7 @@ import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, RM_FAIL, RM_PROBE, RM_SP,
 import { ATOM, COMPARISON, findAnyName, stopBytes, isNum, isOpt, isRec, isRecList, recName, type BinOp, type Lowering, unitMask, type MetaInt, type MkMeta, type R, type TokInt, type Ty } from '../ir/algo-ir.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
 import { type TextUnits, firstUnit, unitLen } from '../grammar/text-units.ts';
-import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW } from '../ir/indent-family.ts';
+import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 
 const J = (v: unknown) => JSON.stringify(v);
 // Go strings are indexed by UTF-8 byte: every offset and length printed here is in bytes.
@@ -544,7 +544,7 @@ function goTotalParam(text: string): string {
   const from = /(func lexFrom\([^)]*limit int)\) (\([^)]*\)) \{\n/;
   const into = /(func lexInto\(src string, buf \[\]Tok, stk \*lexStacks)\) (\(\[\]Tok, \*lexErr\) \{\n[\s\S]*?= lexFrom\([\s\S]*?, 0)\)/;
   // (a lexer whose loop is lexInto's own: lexInto takes the flag)
-  const loopInto = /(func lexInto\(src string, buf \[\]Tok, stk \*lexStacks)\) (\(\[\]Tok, \*lexErr\)) \{\n/;
+  const loopInto = /(func lexInto\(src string, buf \[\]Tok, [a-z_]+ \*lexStacks)\) (\(\[\]Tok, \*lexErr\)) \{\n/;
   if (!from.test(text)) {
     if (!loopInto.test(text)) throw new Error('go: no lexFrom / lexInto to give `total`');
     return text.replace(loopInto, '$1, totalOpt ...bool) $2 {\n\ttotal := len(totalOpt) > 0 && totalOpt[0]\n');
@@ -583,11 +583,12 @@ function buildLexCandidates(
 // push. There is no lexFrom: the mode is not recorded per token, so an edit lexes the text again.
 // Indent mode: the lexer is the shared family's (src/ir/indent-family.ts); here its ints become
 // tokens, a token's flags beyond nl its own field (Tok.Fl), read by the flag steps (goSteps sameLine).
-function indentLexerGo(head: string): string {
+// recovery: lexInto takes `total` (goTotalParam).
+function indentLexerGo(head: string, recovery: boolean): string {
   return `${head}func lexAll(src string) ([]Tok, *lexErr) { return lexInto(src, nil, &lexStacks{}) }
 // lexInto lexes src into buf[:0], reusing its capacity (a reused builder's token buffer).
 func lexInto(src string, buf []Tok, _ *lexStacks) ([]Tok, *lexErr) {
-\tr := ${INDENT_LEX_FN}(src)
+\tr := ${INDENT_LEX_FN}(src${recovery ? ', total' : ''})
 \tn := len(r)
 \ttoks := buf[:0]
 \tfor i := 0; i < r[n-1]; i++ {
@@ -1146,7 +1147,7 @@ ${uniIdentFallbackGo}${loopPanicGo}`;
   const lexStacks = `// lexStacks are the lexer's transient stacks, kept across lexes by a reused builder.
 type lexStacks struct {${stkFields ? `\n${stkFields}` : ''}}
 ${goLexErr()}`;
-  if (ir.indent) return indentLexerGo(`${idTables}${lexStacks}${scans}`);
+  if (ir.indent) return indentLexerGo(`${idTables}${lexStacks}${scans}`, recovery);
   if (ir.markup) return markupLexerGo(ir, ids, shared, { head: `${idTables}${lexStacks}${lexGoHelpers}`, scans, nlWs, cascade, tail: `${uniIdentFallbackGo}${loopPanicGo}` });
   if (el) return elementLexerGo(ir, ids, shared, { head: `${idTables}${lexStacks}${lexGoHelpers}${rxModuleConsts}`, scans, rxStateFrom, nlWs, lexCodes, lexFirsts, tplCloseTest, tplOpenTest, uniIdentFallbackGo, loopPanicGo, goBoolArr, tplEof: tplEof(true) });
   if (rxOnly) {
@@ -3293,7 +3294,7 @@ func runW(src string, b Builder${recovery ? ', total bool' : ''}) (*parserW, spa
 \tb.Restore(0, 0)
 \tp := &w.w
 \ttoks, err := lexInto(src, toksOf(b), &w.lex${recovery ? ', total' : ''})
-\tif err != nil${recovery ? ' && (!total || err.Kind == 3)' : ''} { return p, spanned{}, false, err }
+\tif err != nil${recovery ? ` && (!total || ${hardLexTest(!!ir.indent, 'err.Kind', '==')})` : ''} { return p, spanned{}, false, err }
 \t*p = parserW{cursor: cursor{toks: toks}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]${reuse ? ', entries: p.entries[:0], entryHs: p.entryHs[:0]' : ''}}
 \tfr, ok := p.parse${ir.entry}W()
 \trecordToks(b, p.toks)
@@ -3727,7 +3728,8 @@ func (rv *recov) enBack(q int) { rv.p.back(q) }
 func (rv *recov) enPeekKid() int { t := rv.p.peek(); if t == nil { return -1 }; return int(t.Kid) }
 func (rv *recov) enPeekLid() int { t := rv.p.peek(); if t == nil { return -1 }; return int(t.Lid) }
 func (rv *recov) enPeekNl() bool { t := rv.p.peek(); return t != nil && t.Nl }
-func (rv *recov) enLit(l int) bool { return rv.p.${goLib('litW')}(uint16(l)) && rv.p.takeW(${goLib('litTt')}(uint16(l))) }
+func (rv *recov) enPeekWide() bool { t := rv.p.peek(); return t != nil && t.End > t.Off }
+${ir.indent ? 'func (rv *recov) enPeekFl(f int) bool { t := rv.p.peek(); return t != nil && int(t.Fl)&f != 0 }\n' : ''}func (rv *recov) enLit(l int) bool { return rv.p.${goLib('litW')}(uint16(l)) && rv.p.takeW(${goLib('litTt')}(uint16(l))) }
 func (rv *recov) enComp(l int) bool { return rv.p.${goLib('matchComp')}(uint16(l)) }
 func (rv *recov) enTok(k int) bool { return rv.p.${goLib('tokW')}(uint16(k)) && rv.p.takeW(uint16(k)) }
 func (rv *recov) enAhead(set int, is bool) bool { return rv.p.${goLib('ahead')}(set, is) }
@@ -3960,7 +3962,7 @@ type TotalDoc struct {
 	soft bool; softStrict *Diagnostic
 }
 func NewTotalDoc(src string) *TotalDoc {
-	d := &TotalDoc{text: src, root: -1}
+${ir.indent ? '\tnoDoc() // TRANSITION (indent mode): as NewDoc; exit: documents of indent grammars land\n' : ''}	d := &TotalDoc{text: src, root: -1}
 	var err *lexErr
 	d.toks, err = scanMetaTotal(src)
 	if err != nil { d.toks = nil; d.hard = err; d.lexErr = lexError(src, err) }
@@ -4100,7 +4102,7 @@ func strictOfW(src string, b Builder) *Diagnostic {
 // ParseTotalWork is ParseTotal and the work its recovery took (zero for an accepted text).
 func ParseTotalWork(src string, b Builder) (h int32, ok bool, errs []Diagnostic, strict *Diagnostic, w TotalWork) {
 	p, fr, entryOk, err := runW(src, b, true)
-	if err != nil && err.Kind == 3 {
+	if err != nil && ${hardLexTest(!!ir.indent, 'err.Kind', '==')} {
 		// A lexer error a total lex does not continue past: no root, and parse()'s error (the strict lex's).
 		if _, se := lexAll(src); se != nil { err = se }
 		end := err.End

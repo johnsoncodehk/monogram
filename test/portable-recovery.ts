@@ -426,6 +426,18 @@ const REPAIR_CASES: Record<string, [string, [number, number, string][]][]> = {
     // No failure past the tokens left: they are one trailing `$error`.
     ['a: b )', [[5, 6, "unexpected ')'"]]],
   ],
+  yaml: [
+    // An unclosed flow collection at the end: its closer is missing (a closer is supplied where no
+    // token with a width follows it), not the collection a trailing `$error`.
+    ['a: [1', [[5, 5, "expected ']'"]]],
+    ['[1, 2', [[5, 5, "expected ']'"]]],
+    ['a: {b: 1', [[8, 8, "expected '}'"]]],
+    ['x: 1\ny: [1', [[10, 10, "expected ']'"]]],
+    // A layout token (Dedent, Indent, Newline) is never supplied: the indent stack decides it, so no
+    // text put in its place is that token (supplied, the repair
+    // here was `expected Num`, `expected Dedent`, then ` x: ]` extra).
+    ['- a\n- b\n\n x: ]', [[10, 14, "unexpected 'x'"]]],
+  ],
 };
 
 // ── A total lex, where each kind ends (lex-family.ts openForm) ──
@@ -467,6 +479,19 @@ const LEX_TOTAL: LexCase[] = [
   lexCase('let \\u0020x = 1;', [], [], [[4, 11]], true),
   lexCase('let y = 1;\nlet \\u0020x = 1;\nlet b = 2;', [], [], [[15, 22]], true),
 ];
+// An indent grammar's total lex: a character no token begins with is a token of its line like any
+// other, so the layout tokens after it are those of jsTarget's recovering lexer (the users' total lex
+// before the portable one; these streams are its output). It catches a soft token that is no content
+// of its line: the Newline, Indent and Dedent after it move (`@- - x⏎  - x`), and no other check
+// compares a total indent stream. ('' : a punctuation token, or the token of no kind.)
+const INDENT_LEX_TOTAL: Record<string, [string, [string, number, number][]][]> = {
+  yaml: [
+    ['@\n-', [['', 0, 1], ['Newline', 2, 2], ['', 2, 3]]],
+    ['@- - x\n  - x', [['', 0, 1], ['', 1, 2], ['', 3, 4], ['Plain', 5, 6], ['Indent', 9, 9], ['Plain', 9, 12], ['Dedent', 12, 12]]],
+    ['a:\n  @b: 1\n  c: 2', [['Key', 0, 1], ['', 1, 2], ['Indent', 5, 5], ['', 5, 6], ['Key', 6, 7], ['', 7, 8], ['Num', 9, 10], ['Newline', 13, 13], ['Key', 13, 14], ['', 14, 15], ['Num', 16, 17], ['Dedent', 17, 17]]],
+    ['- a\n@- b', [['', 0, 1], ['Plain', 2, 3], ['Newline', 4, 4], ['', 4, 5], ['', 5, 6], ['Plain', 7, 8]]],
+  ],
+};
 function lexTotalClass(c: Case, runners: Runner[], tokenize: (s: string) => Tok[]): void {
   type J = { tokenType?: string; rule?: string; offset: number; end: number; children?: J[] };
   const leavesOf = (n: J, out: [number, number][] = []): [number, number][] => { if (n.children) n.children.forEach((k) => leavesOf(k, out)); else if (n.tokenType !== undefined) out.push([n.offset, n.end]); return out; };
@@ -510,9 +535,9 @@ function lexTotalClass(c: Case, runners: Runner[], tokenize: (s: string) => Tok[
 // a line comment that can end where a Newline token begins (P10's insertion point,
 // recovery-contract.ts), html (a markup container's register: REC_S_MK), and wholeentry / prattentry,
 // whose whole-scope entry needs a token (an rd and a Pratt rule: the entry's node holds an extra
-// token before it), and nestedentry, a marked frame (RdRule.pick) nested in itself, which total
-// parsing measures, then builds (recovery-family.ts riMeasure), on their lists.
-const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envtpl', 'envspec', 'html', 'wholeentry', 'prattentry', 'emptyentry', 'nestedentry']);
+// token before it), and indentframe / yaml (an indent lexer: zero-width layout tokens, token flags
+// (REC_S_FLAG), state kinds never supplied), and nestedentry (measure, then build), on their lists.
+const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envtpl', 'envspec', 'html', 'wholeentry', 'prattentry', 'emptyentry', 'indentframe', 'yaml', 'nestedentry']);
 for (const p of await prepareAll(selectedCases().filter((c) => RECOVERY_GRAMMARS.has(c.grammar)))) {
   if (!RECOVERY_GRAMMARS.has(p.c.grammar)) continue;
   const { c, grammar, runners, oracleOut, tokenize } = p;
@@ -522,6 +547,10 @@ for (const p of await prepareAll(selectedCases().filter((c) => RECOVERY_GRAMMARS
   const ecma = c.grammar === 'javascript' || c.grammar === 'typescript';
   await recoveryClass(c, grammar, runners, oracleOut, [...parityCorpus(p).map((i) => i.src), ...c.accept, ...c.reject, ...(c.grammar === 'typescript' ? CURATED_TS : []), ...(RECOVERY_VERDICT_EXPECTED_FAIL[c.grammar] ?? []), ...LEX_TOTAL.map((l) => l.src)], tokenize);
   if (ecma) lexTotalClass(c, runners, tokenize);
+  for (const r of runners) if (r.lexTotal) for (const [src, want] of INDENT_LEX_TOTAL[c.grammar] ?? []) {
+    const got = r.lexTotal(src)?.map((t) => [t.kind, t.off, t.end]);
+    if (JSON.stringify(got) !== JSON.stringify(want)) { gate.failures++; console.log(`  ${c.grammar}/${r.label}: TOTAL LEX ${JSON.stringify(src)} gives ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`); }
+  }
 }
 
 finish('total parsing (parseTotal) on the corpus, the lists and the mutation corpus');

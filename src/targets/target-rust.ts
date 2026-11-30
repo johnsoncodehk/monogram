@@ -21,7 +21,7 @@ import type { EmitOptions } from './target.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { beginRsShape, RS_SLOT, rsIsPlanFn, rsPlanFns, rsShapeCall, rsShapeLowering, rsShapeRuntime, setRsShape, type RsShape } from './rust-shape.ts';
 import { ATOM, COMPARISON, findAnyName, stopBytes, unitMask, isList, isNum, isOpt, isRec, isRecList, isValList, isValTy, recName, type BinOp, type ListTy, type Lowering, type MetaInt, type MkMeta, type R, type TokInt } from '../ir/algo-ir.ts';
-import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW } from '../ir/indent-family.ts';
+import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
 import { type TextUnits, firstUnit, unitLen } from '../grammar/text-units.ts';
 import type {
@@ -869,12 +869,13 @@ function markupRuntimeRs(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms)
 // recorded per token, so an edit lexes the text again.
 // Indent mode: the lexer is the shared family's (src/ir/indent-family.ts); here its ints become
 // tokens, a token's flags beyond nl its own field (Tok.fl), read by the flag steps (rsSteps sameLine).
-function indentLexerRust(head: string): string {
+// recovery: lex_into reads `total` (rsTotalParam; lex_into_t is its copy with it true).
+function indentLexerRust(head: string, recovery: boolean): string {
   return `${head}${RS_LEX_FN}/// Lexes src into toks, replacing what it held and keeping its capacity (a reused builder's buffer);
 /// the lexer error, if any.
 fn lex_into<'a>(src: &'a str, toks: &mut Vec<Tok>, _stk: &mut LexStacks) -> Option<LexErr> {
     toks.clear();
-    let r = ${snake(INDENT_LEX_FN)}(src);
+    let r = ${snake(INDENT_LEX_FN)}(src${recovery ? ', total' : ''});
     let n = r.len();
     for i in 0..r[n - 1] as usize {
         let kf = r[4 * i + 2];
@@ -1229,7 +1230,7 @@ struct LexStacks {${stkFields.length ? ` ${stkFields.join(', ')} ` : ''}}
   const loopBody = `        let c = b[pos] as u32;
 ${nlWs}${tplDispatch}${cascade}
 ${uniIdentOrPanic}`;
-  if (ir.indent) return indentLexerRust(`${renderIdTablesRust(ids, true)}${lexStacks}${scans}${rsLexErr(ir)}${lexUtf8Helpers}`);
+  if (ir.indent) return indentLexerRust(`${renderIdTablesRust(ids, true)}${lexStacks}${scans}${rsLexErr(ir)}${lexUtf8Helpers}`, recovery);
   if (ir.markup) return markupLexerRust(ir, ids, shared, { head: `${renderIdTablesRust(ids)}${lexStacks}${scans}${rxConsts}`, ws: `        match c {\n${wsNlArms}            _ => {}\n        }\n${nonAsciiWsCheck}`, cascade, tail: uniIdentOrPanic });
   if (el) {
     return elementLexerRust(ir, ids, shared, {
@@ -6198,7 +6199,8 @@ ${decls.join('')}${shared.recoveryFamily(ir, true, verify).split('\n').map((l) =
     fn en_peek_kid(&mut self) -> isize { match self.p.peek() { Some(t) => t.kid as isize, None => -1 } }
     fn en_peek_lid(&mut self) -> isize { match self.p.peek() { Some(t) => t.lid as isize, None => -1 } }
     fn en_peek_nl(&mut self) -> bool { match self.p.peek() { Some(t) => t.nl, None => false } }
-    fn en_lit(&mut self, l: isize) -> bool { self.p.match_lit(l as u16) }
+    fn en_peek_wide(&mut self) -> bool { match self.p.peek() { Some(t) => t.end > t.off, None => false } }
+${ir.indent ? '    fn en_peek_fl(&mut self, f: isize) -> bool { match self.p.peek() { Some(t) => (t.fl as isize) & f != 0, None => false } }\n' : ''}    fn en_lit(&mut self, l: isize) -> bool { self.p.match_lit(l as u16) }
     fn en_comp(&mut self, l: isize) -> bool { self.p.match_comp(l as u16) }
     fn en_tok(&mut self, k: isize) -> bool { self.p.match_tok(k as u16) }
     fn en_ahead(&mut self, set: isize, is: bool) -> bool { self.p.ahead(set as usize, is) }
@@ -6361,7 +6363,7 @@ pub struct TotalDoc {
 }
 impl TotalDoc {
     pub fn new(text: String) -> TotalDoc {
-        let (toks, err) = scan_meta_total(&text);
+${ir.indent ? '        _no_doc(); // TRANSITION (indent mode): as Doc; exit: documents of indent grammars land\n' : ''}        let (toks, err) = scan_meta_total(&text);
         let lex_err = err.map(|e| lex_error(&text, e));
         let toks = if lex_err.is_some() { Vec::new() } else { toks };
         let mut d = TotalDoc { text, toks, lex_err, hard: err, align: None, validate: false, b: CstBuilder::default(), scratch: Vec::new(),${ir.reuse ? ' entries: Vec::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, soft: false, soft_strict: None };
@@ -6504,7 +6506,7 @@ pub fn parse_total_work<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (O
     let mut g = parse_begin(${rsLt() ? 'src, ' : ''}b);
     let p = &mut g.p;
     let lex_err = lex_into_t(src, &mut p.toks, &mut g.lex);
-    if let Some(e) = lex_err { if e.kind == 3 {
+    if let Some(e) = lex_err { if ${hardLexTest(!!ir.indent, 'e.kind', '==')} {
         // A lexer error a total lex does not continue past: no root, and parse()'s error (the strict lex's).
         let e = lex_all(src).1.unwrap_or(e);
         let end = if e.end > e.off { e.end as usize } else { e.off as usize };
