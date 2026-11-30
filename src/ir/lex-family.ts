@@ -21,7 +21,7 @@
 //
 // Offsets are in the target's native string units; the family only does arithmetic on them.
 
-import { type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
+import { type ElementPlan, type LexTok, type MarkupPlan, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, markupTokens, punctFirstBytes, tplEndKids } from './parser-ir.ts';
 import { tokenPatternLiteralRuns } from '../grammar/token-pattern.ts';
 import type { TokenCharClassItem, TokenPattern } from '../grammar/types.ts';
 import { relexMode } from './relex-family.ts';
@@ -642,8 +642,8 @@ export function lexLookPlan(ir: ParserIR): LookPlan {
 
 // The scanned tokens: every lexer token except the template token, which the target's template
 // state machine scans, and an element region's own tokens, which only its frames scan.
-export function scannedTokens(ir: Pick<ParserIR, 'tokens' | 'tpl'> & { elements?: ElementPlan | null }): LexTok[] {
-  const region = new Set(elementTokens(ir.elements ?? null));
+export function scannedTokens(ir: Pick<ParserIR, 'tokens' | 'tpl'> & { elements?: ElementPlan | null; markup?: MarkupPlan | null }): LexTok[] {
+  const region = new Set([...elementTokens(ir.elements ?? null), ...markupTokens(ir.markup ?? null)]);
   return ir.tokens.filter((t) => t.name !== ir.tpl?.token && !region.has(t.name));
 }
 
@@ -1023,6 +1023,173 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   return fns;
 }
 
+// ---- markup mode (MarkupPlan; the interpreter's lexer.ts markup parts are the oracle) ----
+//
+// The lexer's state is three ints: st (MK_*), and the span [ta, tb) of the current tag's name.
+// Text and raw text are lexed by MK_TEXT_FN before anything else (whitespace is theirs); in a tag
+// the dispatch loop skips whitespace, then MK_TAG_FN lexes what only a tag has (an unquoted value
+// after the assign, an attribute name after the tag name) or leaves the position to the ordinary
+// scan, whose every token goes through MK_TRACK_FN (the tag's name, a void name's kind, the tag's
+// end). A function returns the kind MK_SKIP for a span that is no token.
+export const MK_TEXT_FN = 'lexMkText', MK_TAG_FN = 'lexMkTag', MK_TRACK_FN = 'lexMkTrack', MK_FOLD_FN = 'lexMkFold';
+export const MK_SAME_FN = 'lexMkSame', MK_OPTIONAL_FN = 'lexMkOptional', MK_TRIGGER_FN = 'lexMkTrigger';
+export const MK_SKIP = -1;
+// st: text | raw text | in a tag: after its tagOpen | after tagOpen closeMarker | after an open
+// tag's name | after a close tag's name. (A tag is every state from MK_OPEN.)
+export const MK_TEXT = 0, MK_RAW = 1, MK_OPEN = 2, MK_CLOSE = 3, MK_NAMED = 4, MK_CNAMED = 5;
+
+function markupFns(ir: ParserIR, m: MarkupPlan, b: LexScan): Fn[] {
+  const ids = buildLexIdPlan(ir);
+  const fns: Fn[] = [];
+  const no = (what: string): never => { throw new Error(`portable: markup mode refuses this grammar: ${what}`); };
+  const tokOf = (name: string): LexTok => ir.tokens.find((t) => t.name === name) ?? no(`the plan names a token the lexer has not, ${name}`);
+  const kid = (name: string): Expr => I(kidOf(ids, name));
+  const delims = [m.tagOpen, m.tagClose, ...(m.closeMarker ? [m.closeMarker] : []), ...(m.assign ? [m.assign] : [])];
+  if (delims.some((d) => /[A-Za-z]/.test(d))) no('a delimiter with a letter (delimiters are compared exactly)');
+  // The tracker reads a delimiter as the punctuation token of that literal, and the close marker
+  // before a raw-text tag's end is decided where it stands: nothing else may be lexed at a
+  // delimiter in a tag (a scanned token that begins with its first unit, the attribute name).
+  const begins = (t: LexTok, lit: string): boolean => {
+    const u = lit.charCodeAt(0);
+    if ('pattern' in t) return info(t.pattern).first.some(([lo, hi]) => u >= lo && u <= hi);
+    const fb = lexTokFirstBytes(t);
+    return !fb || fb.bytes.includes(u);
+  };
+  for (const d of delims) {
+    for (const t of scannedTokens(ir)) if (begins(t, d)) no(`token '${t.name}' may begin with the delimiter ${JSON.stringify(d)}`);
+    if (ir.puncts.some((p) => p !== d && p.startsWith(d))) no(`a punctuation literal that begins with the delimiter ${JSON.stringify(d)}`);
+    if (m.attrName && begins(tokOf(m.attrName), d)) no(`the attribute name may begin with the delimiter ${JSON.stringify(d)}`);
+  }
+  if (m.opensAfter?.some(([lo, hi]) => [9, 10, 11, 12, 13, 32].some((u) => u >= lo && u <= hi))) no('tagOpenAfter admits whitespace');
+  const L = litLen(m.tagOpen);
+  const ret2 = (...es: Ex[]): Stmt => ({ k: 'return', es: es.map(x) });
+  const boolRet = (e: Expr): Stmt => ({ k: 'return', es: [e] });
+  const str = { name: 's', ty: 'str' as const }, int = (name: string) => ({ name, ty: 'int' as const });
+  const callN = (fn: string, ...args: Ex[]): Expr => ({ k: 'call', fn, args: args.map(x) });
+  // Lowercasing, as the interpreter's toLowerCase gives for the text a tag name can be: the ASCII
+  // fold, and U+212A (KELVIN SIGN), the one character beyond ASCII that lowercases into ASCII (k).
+  const KELVIN = String.fromCharCode(0x212a);
+  const low = (v: string, at: Ex): Stmt[] => [let_(v, code(at)), if_(and(ge(v, I(65)), le(v, I(90))), [set(v, add(v, I(32)))])];
+  fns.push({
+    name: MK_FOLD_FN,
+    doc: 'Where the text at c that equals s[a, b) once both are lowercased ends, or -1 (s[a, b) is ASCII).',
+    params: [str, int('a'), int('b'), int('c')], ret: ['int'],
+    body: [
+      let_('i', 'a'), let_('j', 'c'),
+      while_(lt('i', 'b'), [
+        if_(ge('j', len('s')), [NONE]),
+        ...low('u', 'i'),
+        if_(hasAt('j', KELVIN), [if_(ne('u', I(107)), [NONE]), set('j', add('j', litLen(KELVIN)))], [
+          ...low('v', 'j'), if_(ne('u', 'v'), [NONE]), set('j', add('j', I(1))),
+        ]),
+        set('i', add('i', I(1))),
+      ]),
+      ret('j'),
+    ],
+  });
+  // s[a, b) is the (lowercase ASCII) name, whatever its case.
+  const isName = (a: Ex, bb: Ex, name: string): Expr => and(eq(sub(bb, a), litLen(name)), [...name].reduce<Expr>((acc, ch, i) => {
+    const c = code(add(a, I(i)));
+    const one = ch.toLowerCase() === ch.toUpperCase() ? eq(c, I(ch.charCodeAt(0))) : or(eq(c, I(ch.toLowerCase().charCodeAt(0))), eq(c, I(ch.toUpperCase().charCodeAt(0))));
+    return i === 0 ? one : and(acc, one);
+  }, T));
+  const isAny = (a: Ex, bb: Ex, names: string[]): Expr => any(names.map((n) => isName(a, bb, n)));
+  const opens = (at: Ex): Expr => (m.opensAfter ? and(lt(add(at, L), len('s')), inRanges(code(add(at, L)), m.opensAfter)) : T);
+  // ── text and raw text ──
+  const text: Stmt[] = [];
+  if (m.raw) {
+    const close = m.tagOpen + (m.closeMarker ?? '');
+    text.push(if_(eq('st', I(MK_RAW)), [
+      let_('q', 'p'),
+      while_(and(lt('q', len('s')), not(and(hasAt('q', close), ge(callN(MK_FOLD_FN, 's', 'ta', 'tb', add('q', litLen(close))), I(0))))), [set('q', add('q', I(1)))]),
+      if_(gt('q', 'p'), [ret2('q', kid(m.raw.token), I(MK_TEXT))]),
+      ret2('q', I(MK_SKIP), I(MK_TEXT)),
+    ]));
+  }
+  if (m.comment) {
+    const c = m.comment;
+    text.push(if_(hasAt('p', c.open), [
+      let_('e', b.find(add('p', litLen(c.open)), c.close)),
+      if_(lt('e', len('s')), [set('e', add('e', litLen(c.close)))]),
+      ret2('e', kid(c.token), I(MK_TEXT)),
+    ]));
+  }
+  text.push(
+    if_(and(hasAt('p', m.tagOpen), opens('p')), [ret2(add('p', L), I(0), I(MK_OPEN))]),
+    let_('t', b.find('p', m.tagOpen)),
+    while_(and(lt('t', len('s')), not(opens('t'))), [set('t', b.find(add('t', I(1)), m.tagOpen))]),
+    ret2('t', kid(m.text), I(MK_TEXT)),
+  );
+  fns.push({
+    name: MK_TEXT_FN,
+    doc: 'Outside a tag (st text or raw text), what is lexed at p: (end, kid, st); kid 0 is the tagOpen, -1 no token.',
+    params: [str, int('p'), int('st'), int('ta'), int('tb')], ret: ['int', 'int', 'int'], body: text,
+  });
+  // ── in a tag, before the ordinary scan ──
+  const tag: Stmt[] = [];
+  if (m.unquoted) {
+    const run = b.pattern(m.unquoted.pattern);
+    tag.push(if_(and('prevAssign', not(any(m.quotes.map((q) => eq(code('p'), I(q.charCodeAt(0))))))), [
+      let_('e', call(run, 'p')), if_(gt('e', 'p'), [ret2('e', kid(m.unquoted.token))]),
+    ]));
+  }
+  if (m.attrName) {
+    const sc = { ...b.scanner(tokOf(m.attrName), null), inline: false };
+    fns.push(sc);
+    tag.push(if_(ge('st', I(MK_NAMED)), [let_('g', call(sc.name, 'p')), if_(gt('g', 'p'), [ret2('g', kid(m.attrName))])]));
+  }
+  if (m.raw && m.closeMarker) {
+    // A raw-text element is never self-closing: a close marker right before its tag's end is no token.
+    const ws = b.pattern({ type: 'repeat', min: 0, greedy: true, body: m.ws });
+    tag.push(if_(and(and(eq('st', I(MK_NAMED)), hasAt('p', m.closeMarker)), isAny('ta', 'tb', m.raw.tags)), [
+      if_(hasAt(call(ws, add('p', litLen(m.closeMarker))), m.tagClose), [ret2(add('p', litLen(m.closeMarker)), I(MK_SKIP))]),
+    ]));
+  }
+  tag.push(ret2(I(-1), I(0)));
+  fns.push({
+    name: MK_TAG_FN,
+    doc: 'In a tag at p (after whitespace; prevAssign: the last token is the assign), what the tag alone lexes: (end, kid); kid -1 no token; end -1: the ordinary scan lexes p.',
+    params: [str, int('p'), int('st'), int('ta'), int('tb'), { name: 'prevAssign', ty: 'bool' }], ret: ['int', 'int'], body: tag,
+  });
+  // ── after a token of the ordinary scan ──
+  const isPunct = (lit: string): Expr => and(eq('kid', I(0)), eq('lid', I(lidOf(ids, lit))));
+  fns.push({
+    name: MK_TRACK_FN,
+    doc: 'The ordinary scan lexed the token s[a, b) of kind kid and literal lid in a tag: (st, ta, tb, kid), the kind it is recorded with.',
+    params: [str, int('st'), int('ta'), int('tb'), int('kid'), int('lid'), int('a'), int('b')], ret: ['int', 'int', 'int', 'int'],
+    body: [
+      if_(isPunct(m.tagClose), [
+        ...(m.raw ? [if_(and(eq('st', I(MK_NAMED)), isAny('ta', 'tb', m.raw.tags)), [ret2(I(MK_RAW), 'ta', 'tb', 'kid')])] : []),
+        ret2(I(MK_TEXT), 'ta', 'tb', 'kid'),
+      ]),
+      if_(or(eq('st', I(MK_OPEN)), eq('st', I(MK_CLOSE))), [
+        ...(m.closeMarker ? [if_(isPunct(m.closeMarker), [ret2(I(MK_CLOSE), 'ta', 'tb', 'kid')])] : []),
+        if_(eq('st', I(MK_CLOSE)), [ret2(I(MK_CNAMED), 'a', 'b', 'kid')]),
+        ...(m.voids ? [if_(isAny('a', 'b', m.voids.tags), [ret2(I(MK_NAMED), 'a', 'b', kid(m.voids.token))])] : []),
+        ret2(I(MK_NAMED), 'a', 'b', 'kid'),
+      ]),
+      ret2('st', 'ta', 'tb', 'kid'),
+    ],
+  });
+  // ── the container's name tests (parser-ir.ts MkOp), over the name tokens' spans ──
+  fns.push({
+    name: MK_SAME_FN, doc: 'Whether the end tag name s[c, d) is the start tag name s[a, b), whatever their case.',
+    params: [str, int('a'), int('b'), int('c'), int('d')], ret: ['bool'],
+    body: [boolRet(eq(callN(MK_FOLD_FN, 's', 'a', 'b', 'c'), 'd'))],
+  });
+  fns.push({
+    name: MK_OPTIONAL_FN, doc: 'Whether the element named s[a, b) may omit its end tag.',
+    params: [str, int('a'), int('b')], ret: ['bool'],
+    body: [boolRet(isAny('a', 'b', m.optionalEnd.map(([k]) => k)))],
+  });
+  fns.push({
+    name: MK_TRIGGER_FN, doc: 'Whether a start tag named s[c, d) ends the element named s[a, b) (its optional end).',
+    params: [str, int('a'), int('b'), int('c'), int('d')], ret: ['bool'],
+    body: [...m.optionalEnd.map(([k, ts]) => if_(isName('a', 'b', k), [boolRet(isAny('c', 'd', ts))])), boolRet(F)],
+  });
+  return fns;
+}
+
 // Whether some identifier-like token has a prefix (`#name`): its scanner falls back to the prefix
 // then a Unicode IdentifierName (UNI_IDENT, which the target then prints).
 export const hasUniPrefix = (ir: Pick<ParserIR, 'identLike' | 'identPrefix'>): boolean => ir.identLike.some((n) => ir.identPrefix[n]);
@@ -1124,6 +1291,7 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
     }
     if (ir.tpl) b.fns.push(b.tplSpan(ir.tpl));
     if (ir.elements) b.fns.push(...elementFns(ir, ir.elements, b));
+    if (ir.markup) b.fns.push(...markupFns(ir, ir.markup, b));
     const noted = new Set(lexLookPlan(ir).arms.flatMap((a) => a.cands.filter((c) => c.readEnd).map((c) => c.tok!)));
     // (a text token's read-end routine may be the frame step's already)
     for (const t of scannedTokens(ir)) if (noted.has(t.name) && !b.fns.some((f) => f.name === readEndName(t.name))) b.fns.push(b.readEnd(t));
