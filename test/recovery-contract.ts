@@ -5,8 +5,13 @@
 //   with no children; a node's span is its children's; P5 one diagnostic per repair node, in tree
 //   order, at its span (`expected …` for a `$missing`, `unexpected …` for an `$error`);
 //   P10 repair validity: each `$missing` replaced by its literal (or a sample token of its kind)
-//   at its offset (the start of the token after it), each `$error` span blanked (its white space kept, so no
+//   between the tokens it stands between, each `$error` span blanked (its white space kept, so no
 //   token's line-break flag moves), the strict parser accepts the text.
+//   A `$missing`'s offset is the start of the token after it (at the end of the input, the last
+//   token's end: each target's enMiss). The trivia before that token ends there, and a line comment
+//   can end there too: in a newline-mode grammar the line break after the comment is a token. So
+//   the substitute goes at the end of the token BEFORE the `$missing` (the input's start when there
+//   is none). That is the start of the gap, and no trivia can hold it.
 export type Tok = { off: number; end: number; kind: string; text: string };
 /** The P10 substitute of a missing operand (`expected <Rule>`, a Pratt rule's NUD repair), added to
  *  `samples` (a sample token per kind) by rule name: a minimal operand of the rule, the grammar's
@@ -34,7 +39,7 @@ export type ContractRow = {
 const at = (src: string) => JSON.stringify(src.length > 90 ? src.slice(0, 90) + '…' : src);
 
 export function checkContract(src: string, toks: Tok[], root: Node | null, errors: [number, number, string][], steps: number, attempts: number, strictSteps: number,
-  samples: Map<string, string>, accepts: (s: string) => boolean, bad: string[], p10Gate: (k: ContractRow['p10']) => boolean = () => true): ContractRow | null {
+  samples: Map<string, string>, accepts: (s: string) => boolean, lineBreak: RegExp, bad: string[], p10Gate: (k: ContractRow['p10']) => boolean = () => true): ContractRow | null {
   if (root === null) { bad.push(`P1: no root — ${at(src)}`); return null; }
   const leaves: Node[] = [], reps: Node[] = [];
   const walk = (x: Node): void => {
@@ -75,14 +80,19 @@ export function checkContract(src: string, toks: Tok[], root: Node | null, error
     const kind = lit ? undefined : /^expected ([\s\S]+)$/.exec(msg)?.[1];
     const ins = lit ? lit[1]! : kind !== undefined ? samples.get(kind) : undefined;
     if (ins === undefined) { checkable = false; break; }
-    // At the node's offset, the start of the token it precedes. The parse never reads a supplied
-    // token's line-break flag, only the real tokens': a line break between the token before and
-    // the one after is kept on both sides of the supplied token (`( { *g()⏎h() {} })`: the body-less
+    // At the end of the token before it (the header: the node's own offset can be the end of a line
+    // comment). The parse never reads a supplied token's line-break flag, only the real tokens': a
+    // line break between the token before and the one after is kept on both sides of the supplied
+    // token, written before it and left in the gap after it (`( { *g()⏎h() {} })`: the body-less
     // `*g()` ends at the break, then the supplied ','; `{ x⏎++⏎break }`: the supplied operand of `++`,
-    // then `break` on its own line).
+    // then `break` on its own line). A line break is one the grammar's lexer breaks a line at
+    // (`lineBreak`). In newline mode that is LF / CR, and outside a flow bracket each one is a token,
+    // so a gap holds one only inside a flow bracket, where '\n' is white space. An LS / PS in a
+    // comment there is the comment's text.
     const prev = toks.filter((t) => t.end <= r.offset).pop();
-    const nl = /[\n\r\u2028\u2029]/.test(src.slice(prev ? prev.end : 0, r.offset)) ? '\n' : ' ';
-    text = `${text.slice(0, r.offset)} ${ins}${nl}${text.slice(r.offset)}`;
+    const at0 = prev ? prev.end : 0;
+    const nl = lineBreak.test(src.slice(at0, r.offset)) ? '\n' : ' ';
+    text = `${text.slice(0, at0)}${nl}${ins} ${text.slice(at0)}`;
   }
   const p10: ContractRow['p10'] = !checkable ? 'unchecked' : nMiss === reps.length ? 'missing-only' : 'with-error';
   const p10ok = checkable && accepts(text);
