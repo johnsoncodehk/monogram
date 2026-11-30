@@ -4,6 +4,7 @@
 // index LEDs), and a CST→JSON printer over stdin. It is the reference rendering — its CST
 // is checked byte-for-byte against the interpreter (createParser), so a divergence in the
 // portable logic surfaces here before Go/Rust are compiled.
+import { INDENT_ERRORS, INDENT_LEX_FN } from '../ir/indent-family.ts';
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type NudRef, type Step, type Alt, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ReusePlan, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { MK_OPS, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, groupByPreserveOrder, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, binLeftOps, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
@@ -491,9 +492,26 @@ function tsFlagTable(name: string, flags: boolean[]): string {
   return `const ${name}: number[] = [${flags.map((b) => (b ? 1 : 0)).join(', ')}];`;
 }
 
+// Indent mode: the lexer is the shared family's (src/ir/indent-family.ts); here its ints become
+// tokens. The flags beyond nl stay beside the tokens (_lexFl), read by the flag steps (tsSteps sameLine).
+function indentLexerTS(ids: LexIdPlan, scans: string): string {
+  return `${renderIdTablesTS(ids)}${scans}let _lexFl: number[] = [];
+function lexAll(src: string): [Tok[], LexErr | null] {
+  const r = ${INDENT_LEX_FN}(src), n = r[r.length - 1]!;
+  const toks: Tok[] = new Array(n), fl: number[] = new Array(n);
+  for (let i = 0; i < n; i++) { const kf = r[4 * i + 2]!; toks[i] = mk_tok(r[4 * i]!, r[4 * i + 1]!, (kf & 1) !== 0, kf >> 3, r[4 * i + 3]!); fl[i] = kf & 7; }
+  _lexFl = fl;
+  const kind = r[r.length - 4]!;
+  return [toks, kind < 0 ? null : { kind, off: r[r.length - 3]!, end: r[r.length - 2]! }];
+}`;
+}
+// The messages of indent mode's lexer errors (indent-family.ts INDENT_ERRORS), before the token-stream lexer's.
+const tsLexErr = (ir: ParserIR): string => (ir.indent ? TS_LEX_ERR.replace("  return new Error(e.kind === 0 ?", `${INDENT_ERRORS.map((x) => `  if (e.kind === ${x.kind}) return new Error(${J(x.head)}${x.quote ? ` + " '" + src.slice(e.off, e.end) + "'"` : ''} + ' at offset ' + e.off);\n`).join('')}  return new Error(e.kind === 0 ?`) : TS_LEX_ERR);
+
 function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery: boolean): string {
   const scanFns = shared.lexScan(ir, recovery);
   const scans = scanFns ? scanFns + '\n' : '';
+  if (ir.indent) return indentLexerTS(ids, scans);
   const rx = ir.regexCtx;
   const tpl = ir.tpl;
   const nl = ir.newlineCfg;
@@ -878,7 +896,7 @@ function tsSteps(ids: LexIdPlan, m: Mode): StepLowering {
     look: (id, is) => `${is ? '' : '!'}look${id}()`,
     ahead: (set, is) => `ahead(${set}, ${is})`,
     aheadCtx: (set, is) => (is ? `(ahead(${set}, true) || ctxWord())` : `(ahead(${set}, false) && !ctxWord())`),
-    sameLine: () => `${lift(ids, 'const t = peek(); return t !== null && !t.nl;')}()`,
+    sameLine: (flag) => `${lift(ids, flag === undefined ? 'const t = peek(); return t !== null && !t.nl;' : `return peek() !== null && (_lexFl[pos]! & ${flag}) === 0;`)}()`,
     when: (mask, val) => `((_ctx & ${mask}) === ${val})`,
     mk: (cond) => `const _m = _mk; const _r = (${cond}); _mk = _m; return _r;`,
     mkTest: (op) => `_mk${op[0]!.toUpperCase()}${op.slice(1)}()`,
@@ -1583,7 +1601,7 @@ function runW<H>(builder: Builder<H>): H | null {
   lookReset();
   _builder = builder;
   _n = 0;
-  const ok = parse${ir.entry}W() && pos === toks.length;
+  const ok = ${ir.entryEmpty ? `(toks.length === 0 ? (finR(${J(ir.entry)}, 0, 0), true) : parse${ir.entry}W())` : `parse${ir.entry}W()`} && pos === toks.length;
   const sole = ok && _soleOk(0);
   const root = sole ? _sole(0) as H : null;
   _hs.fill(null);   // the stack keeps no handle of this parse alive
@@ -1688,7 +1706,10 @@ function tryReuseW<H>(builder: Builder<H>, shift: (h: H, bd: number, td: number)
  * a fresh parse's, and with cstBuilder the recorded entries are checked against the old tree.
  */
 export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; builder?: Builder<H> }): { text(): string; root(): H | null; align(): Align | null; lexError(): { off: number; message: string } | null; edit(edits: Edit[]): H | null } {
-  const builder = opts?.builder ?? (cstBuilder as unknown as Builder<H>);
+${ir.indent ? `  // TRANSITION (indent mode): no incremental document. A Doc rebuilds its tokens from AlignMeta, which
+  // holds no comment / multi-line-flow flag. Exit: documents of indent grammars land.
+  if (src !== undefined) throw new Error('createDoc: an indent grammar has no incremental document yet');
+` : ''}  const builder = opts?.builder ?? (cstBuilder as unknown as Builder<H>);
   const isCst = builder === (cstBuilder as unknown as Builder<H>);
   const validate = opts?.validate === true;
   const supportsShift = typeof builder.shift === 'function';
@@ -3640,7 +3661,7 @@ export type Leaf = { tokenType: string; offset: number; end: number };
 export type Node = { rule: string; children: Cst[]; offset: number; end: number };
 export type Cst = Node | Leaf;
 
-${TS_LEX_ERR}${recovery ? tsTotalParam(lexer(ir, ids, shared, true)) : lexer(ir, ids, shared, false)}
+${tsLexErr(ir)}${recovery ? tsTotalParam(lexer(ir, ids, shared, true)) : lexer(ir, ids, shared, false)}
 
 let toks: Tok[] = [];
 let pos = 0;
