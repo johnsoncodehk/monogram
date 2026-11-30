@@ -277,6 +277,16 @@ register moves at the lexer loop's merges, not element work.
   | javascript (781) | 22.0% | 10.8% | 6.3% | 60.8% | 28.4% |
   | typescript (1838) | 27.2% | 13.5% | 8.9% | 58.4% | 28.0% |
 
+  SINGLE, the one number of these that is GATED: of the mutants made by deleting or inserting one
+  token (the other tokens unchanged; a replacement's inverse is two repairs, so it is not counted),
+  the share whose tree has exactly one diagnostic and no `$error` over more than one token: the
+  repair costs no more than the edit, whose inverse always exists. It is computed on every target
+  from its own trees and may not drop below its record per grammar (`RECOVERY_SINGLE_RECORD` in
+  `test/portable-recovery.ts`). DAMAGE cannot see a wrong repair made only of `$missing` (`for (…;
+  i < n i++)` repaired with `=>` and `>`), STABLE cannot see a fallback over a text of one
+  statement; SINGLE sees both. On ca4bb906: javascript 315 / 480 (65.6%), typescript 685 / 1112
+  (61.6%), yaml 4 / 22 (18.2%), html 22 / 35 (62.9%).
+
   Earlier versions of this table gave 76 to 80% stable. That measure often compared nothing: it
   skipped every entry that crossed the region (each entry reached to the next one's first leaf, the
   last one to the end of the text), so a text of one statement (as above) was stable whatever the
