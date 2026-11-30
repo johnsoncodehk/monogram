@@ -65,15 +65,18 @@ type Session = { init: string; batches: Batch[] };
 
 // ── The oracle build ──
 // The parse engine's token-array accesses, each guarded by an index test. Each test becomes
-// _saw(index), which notes the index and returns the test's result.
-const GUARDS: { test: string; index: string }[] = [
+// _saw(index), which notes the index and returns the test's result (`past`: the test is the
+// index's being past the end, which becomes !_saw(index)).
+const GUARDS: { test: string; index: string; past?: true }[] = [
   { test: 'pos < toks.length', index: 'pos' },             // peek
   { test: 'pos + 1 < toks.length', index: 'pos + 1' },     // secondIn
   { test: 'j < toks.length', index: 'j' },                 // _opLid: the tokens a '>' composes with
   { test: 'save < toks.length', index: 'save' },           // branch / finishNodeW: an empty node's offset
+  { test: 'i >= toks.length', index: 'i', past: true },    // matchLitR / matchTokR (src/ir/cursor.algo.ts)
 ];
 // `toks[i]`: the re-bind's candidate scan (_rebind), over tokens below the greedy operand's end,
-// which that operand consumed: within the extent already, so it needs no note.
+// which that operand consumed: within the extent already, so it needs no note; and the token
+// tests' read, after their guard (noted above).
 const READS = new Set(['toks[pos]', 'toks[pos + 1]', 'toks[j]', 'toks[save]', 'toks[i]']);
 function oracleSource(lib: string, shapeB: boolean): string {
   // The parse engine the oracle runs: from the parser state to the library entry (the engine
@@ -83,7 +86,7 @@ function oracleSource(lib: string, shapeB: boolean): string {
   if (a < 0 || b < a) throw new Error('oracle: parse engine bounds not found');
   let engine = lib.slice(a, b);
   if (!engine.includes(GUARDS[0]!.test)) throw new Error('oracle: peek\'s guard not found');
-  for (const g of GUARDS) engine = engine.split(g.test).join(`_saw(${g.index})`);
+  for (const g of GUARDS) engine = engine.split(g.test).join(`${g.past ? '!' : ''}_saw(${g.index})`);
   const left = engine.match(/\btoks(\.length|\[[^\]]*\])/g) ?? [];
   const stray = left.filter((x) => !READS.has(x));
   if (stray.length) throw new Error(`oracle: unguarded token-array access in the parse engine: ${[...new Set(stray)].join(', ')}`);
