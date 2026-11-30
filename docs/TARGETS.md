@@ -36,15 +36,17 @@ earlier result, and a parse is unaffected by any tokenize call before or after i
 the arena's token columns; grammars that need the general lexing machinery (indent, newline
 and markup modes) carry the interpreter's lexer inlined into the module.
 
-The portable targets (`tsTarget` / `goTarget` / `rustTarget`) implement the token-stream and
-newline modes. Indent mode (YAML) and markup mode (HTML) are features of the shared IR
-([`src/ir/indent-family.ts`](../src/ir/indent-family.ts): the whole indent lexer, authored once;
-markup mode in [`src/ir/lex-family.ts`](../src/ir/lex-family.ts)) that `tsTarget` prints: its
-YAML and HTML parsers give the interpreter's verdict and CST. `goTarget` and `rustTarget` refuse
-both modes until their printers print them, rather than emit a lexer that would mis-tokenize.
-For an indent grammar `tsTarget` emits the strict parser only: the emit option `recovery` is
-refused and `createDoc` throws (no total parsing and no incremental document yet), so for those
-two YAML still has `jsTarget` alone.
+The portable targets (`tsTarget` / `goTarget` / `rustTarget`) implement the token-stream,
+newline and markup modes (markup: `MarkupPlan` in [`src/ir/parser-ir.ts`](../src/ir/parser-ir.ts)
+and `markupFns` in [`src/ir/lex-family.ts`](../src/ir/lex-family.ts); strict parsing only: the
+emit options `recovery` and `trivia` are refused for a markup grammar). Indent mode (YAML) is a
+feature of the shared IR too ([`src/ir/indent-family.ts`](../src/ir/indent-family.ts): the whole
+indent lexer, authored once) that `tsTarget` prints: its YAML parser gives the interpreter's
+verdict and CST. `goTarget` and `rustTarget` refuse indent mode until their printers print it,
+rather than emit a lexer that would mis-tokenize. For an indent grammar `tsTarget` emits the
+strict parser only: the emit option `recovery` is refused and `createDoc` throws (no total
+parsing and no incremental document yet), so for those two YAML still has `jsTarget` alone, and
+total parsing of HTML has `jsTarget` only.
 
 Token patterns: a `lineStart()` anchor and a fixed-width lookbehind (literals and one-character
 classes; a negated class only as its leftmost item) have portable scanners. One shape is

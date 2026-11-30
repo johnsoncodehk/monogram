@@ -53,12 +53,11 @@ two, and the copies drift.
 | Markup grammars (`html.ts`) | refused by `buildIR` |
 | Incremental editing for all six grammars, gated by `incremental-grammars` | `Doc` for token-stream and newline grammars |
 | The arena handle API: `visit` / `tree` / `tokenAt`, isolated documents through `createParser()` | plain-object CST (TS), builder arenas (Go, Rust) |
-| The generated destructurers `<name>.cst-match.ts`, which read the `jsTarget` arena through its `tree` export (`src/targets/gen-cst-match.ts`) | none |
 
 Who depends on `jsTarget` in this repository: the gates `recovery`, `multi-doc`,
 `incremental-grammars`, `exhaustive-edits`, `diagnostic-labels`,
 `target-js-verify`, `emit-reject-messages`,
-`emit-reentrancy`, `emit-standalone`, `cst-match-totality`, `template-holes`,
+`emit-reentrancy`, `emit-standalone`, `template-holes`,
 `nullable-rules`, `conformance/html` (engine parity), the JS rows of `alloc-work`, and the
 benches `test/head-to-head.ts` and `test/recovery-conformance.ts`. The project listed under
 "Used by" ships the TextMate grammars and the language configuration, not a parser. The

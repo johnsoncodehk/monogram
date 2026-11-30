@@ -51,20 +51,29 @@ const tok = (i: Expr, f: 'off' | 'end'): Expr => ({ k: 'tokInt', t: { k: 'at', l
 const ret = (...es: Expr[]): Stmt => ({ k: 'return', es });
 const diag = (kind: Expr, off: Expr, end: Expr, relOff: Expr, relEnd: Expr, arg: Expr = n(0)): Expr => ({ k: 'mkRec', rec: 'Diag', fields: { kind, off, end, relOff, relEnd, arg } });
 
-// The message of a diagnostic of src. A missing rule is named by its label (`rule(..., { label })`,
-// RuleDecl.label: [rule id, label] in `labels`), else by its name.
-const diagMessageOf = (labels: [number, string][]): Fn => ({
+// The display names of `expected …` diagnostics: [rule id, label] of each rule that declares one
+// (`rule(..., { label })`, RuleDecl.label) and [kid, label] of each token (`token(p, { label })`,
+// TokenDecl.label).
+export type DiagLabels = { rule: [number, string][]; tok: [number, string][] };
+export function diagLabels(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): DiagLabels {
+  const byId = (names: string[], m: Record<string, string>) => Object.entries(m).flatMap(([name, label]): [number, string][] => { const i = names.indexOf(name); return i < 0 ? [] : [[i, label]]; });
+  return { rule: byId(ar.ruleNames, ir.ruleLabels), tok: byId(ids.kids, ir.tokenLabels) };
+}
+const named = (labels: [number, string][]): Stmt[] => labels.map(([id, label]): Stmt => ({ k: 'if', c: bin('eq', fld(v('d'), 'arg'), n(id)), then: [ret(s(`expected ${label}`))] }));
+// The message of a diagnostic of src. A missing rule or token is named by its label, else by its
+// name (unquoted: a name is no text of the source); a missing literal by its text, quoted.
+const diagMessageOf = (labels: DiagLabels): Fn => ({
   name: 'diagMessage',
   doc: '',
   params: [{ name: 'src', ty: 'str' }, { name: 'd', ty: 'rec_Diag' }],
   ret: ['str'],
   body: [
     { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_MISS_LIT)), then: [ret({ k: 'cat', parts: [s("expected '"), { k: 'call', fn: 'litText', args: [fld(v('d'), 'arg')] }, s("'")] })] },
-    { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_MISS_TOK)), then: [ret({ k: 'cat', parts: [s('expected '), { k: 'call', fn: 'kindText', args: [fld(v('d'), 'arg')] }] })] },
+    { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_MISS_TOK)), then: [...named(labels.tok), ret({ k: 'cat', parts: [s('expected '), { k: 'call', fn: 'kindText', args: [fld(v('d'), 'arg')] }] })] },
     { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_UNTERM)), then: [ret({ k: 'cat', parts: [s('unterminated '), { k: 'call', fn: 'kindText', args: [fld(v('d'), 'arg')] }] })] },
     { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_BADESC)), then: [ret({ k: 'cat', parts: [s('invalid escape in '), { k: 'call', fn: 'kindText', args: [fld(v('d'), 'arg')] }] })] },
     { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_MISS_RULE)), then: [
-      ...labels.map(([rid, label]): Stmt => ({ k: 'if', c: bin('eq', fld(v('d'), 'arg'), n(rid)), then: [ret(s(`expected ${label}`))] })),
+      ...named(labels.rule),
       ret({ k: 'cat', parts: [s('expected '), { k: 'call', fn: 'ruleText', args: [fld(v('d'), 'arg')] }] }),
     ] },
     { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_SKIP)), then: [
@@ -1189,7 +1198,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 
 // `rebind`: the grammar has a re-bind (the interpreter's then calls the engine's rbBracket and
 // marks, printed with the native forms).
-export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: [number, string][] = [], unaryNud = false): Fn[] {
+export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false): Fn[] {
   return [rejectDiag, repairDiag, diagMessageOf(labels), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riUndo, riBestSet, riTry, riCand, riFrame, riFrameIn, riRdIn, riList, riStep, riOperand, riOp, riNudOf(cappedSeq, unaryNud), riBpOf(rebind),
     riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, riErrNode, riRepNode, riMiss, riNat, riUnit, riAttempts, riSkip, riTotal, riErrTok, ...ENGINE_EXTERNS, ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
@@ -1198,6 +1207,6 @@ export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = 
 // The family for a grammar: the functions, the record Diag and the plan's int table `rt`.
 // `methods`: print only the engine methods (true), only the free functions (false), or all.
 // rbBracket is the native forms' (printed with them).
-export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: [number, string][] = [], unaryNud = false): string {
+export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false): string {
   return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud), [], [DIAG, BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true);
 }
