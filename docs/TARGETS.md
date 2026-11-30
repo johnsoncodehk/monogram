@@ -36,10 +36,12 @@ earlier result, and a parse is unaffected by any tokenize call before or after i
 the arena's token columns; grammars that need the general lexing machinery (indent, newline
 and markup modes) carry the interpreter's lexer inlined into the module.
 
-The portable targets (`tsTarget` / `goTarget` / `rustTarget`) implement the token-stream and
-newline modes. They refuse indent and markup grammars (`buildIR` in
-[`src/ir/parser-ir.ts`](../src/ir/parser-ir.ts)) rather than emit a lexer that would
-mis-tokenize them. So YAML and HTML have the interpreter and `jsTarget` only.
+The portable targets (`tsTarget` / `goTarget` / `rustTarget`) implement the token-stream,
+newline and markup modes (markup: `MarkupPlan` in [`src/ir/parser-ir.ts`](../src/ir/parser-ir.ts)
+and `markupFns` in [`src/ir/lex-family.ts`](../src/ir/lex-family.ts); strict parsing only: the
+emit options `recovery` and `trivia` are refused for a markup grammar). They refuse indent
+grammars (`buildIR`) rather than emit a lexer that would mis-tokenize them. So YAML has the
+interpreter and `jsTarget` only, and total parsing of HTML has `jsTarget` only.
 
 They parse grammars with element regions (`elements`, [docs/REGIONS.md](REGIONS.md)): the
 portable lexers carry the region's frame stack (a3fb3a9), so
