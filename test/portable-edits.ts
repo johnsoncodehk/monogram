@@ -490,10 +490,10 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
         if (open !== !k.kind.endsWith('removed')) tb.push(`${k.kind}: the edited text ${open ? 'still holds' : 'holds no'} unterminated token or unknown character`);
       });
       const malformed = [...MALFORMED_EDITS, { init: 'x = `a`;\ny;', batches: [[[6, 6, '!']], [[5, 5, '\\u{'], [3, 99, '']], [[9, 10, 'z']]] as EditBatch[] }];
-      totalCheck(r, malformed, tb, (i, k) => `malformed edit, session ${i}, batch ${k}`);
+      const ms = totalCheck(r, malformed, tb, (i, k) => `malformed edit, session ${i}, batch ${k}`);
       const trace = typingTrace();
       const ts = totalCheck(r, [trace], tb, (_, k) => `typing trace, character ${k}`);
-      totalStates.push({ label: r.label, kind: 'the kinds and the typing trace', states: [...ks, ...ts], name: (i) => TOTAL_KIND_EDITS[i]?.kind ?? 'typing trace' });
+      totalStates.push({ label: r.label, kind: 'the kinds and the typing trace', states: [...ks, ...ts, ...ms], name: (i) => TOTAL_KIND_EDITS[i]?.kind ?? (i === ks.length ? 'typing trace' : `malformed edit, session ${i - ks.length - 1}`) });
       const states = ts[0]!.slice(1);
       // the strict Doc over each prefix of the trace: where the text parses strictly before and after
       // the last edit, the total document reused what the strict Doc reused
