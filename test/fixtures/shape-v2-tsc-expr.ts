@@ -483,8 +483,9 @@ const CLASS_EXPRESSIONS: Record<string, Term> = {
 // A TypeReference's name is an EntityName: the inherited `entity` marks a Type that is the left of a
 // `.` / `<` and so hands its bare name up (Identifier / QualifiedName), and the parent builds the
 // TypeReference (or, over a `typeof`, the TypeQuery with the type arguments) around it. A union /
-// intersection is right-nested in the grammar and flat in tsc: `unionRest` / `intersectionRest`
-// mark the right operand of one, which then hands its members up as a LIST.
+// intersection is left-nested in the grammar (its level is the Type rule's ladder) and flat in tsc:
+// `unionRest` / `intersectionRest` mark the left operand of one, which then hands its members up as
+// a LIST (a leading `| A` / `& A` on the left hands up its one constituent).
 const KEYWORD_TYPES: Record<string, string> = {
   string: 'StringKeyword', number: 'NumberKeyword', bigint: 'BigIntKeyword', symbol: 'SymbolKeyword', boolean: 'BooleanKeyword',
   undefined: 'UndefinedKeyword', never: 'NeverKeyword', object: 'ObjectKeyword', any: 'AnyKeyword', unknown: 'UnknownKeyword', void: 'VoidKeyword',
@@ -496,12 +497,15 @@ const typeIdent: Term = iff(inh('entity'), idOf('ident'), match(text('ident'),
     null: literalOf('NullKeyword'), true: literalOf('TrueKeyword'), false: literalOf('FalseKeyword'), this: node('ThisType'),
   },
   node('TypeReference', { typeName: idOf('ident') })));
-/** The members a union / intersection's right operand adds: its own list when it is one. */
-const restOf = (arm: string): Term => match(armOf('type'), { [arm]: child('type') }, list(child('type')));
-const unionOf = (kind: string, rest: string, left: boolean): Term => {
-  const members = left ? list(child('left'), spread(restOf(rest))) : restOf(rest);
-  return iff(inh(rest === 'led_pipe' ? 'unionRest' : 'intersectionRest'), members, node(kind, { types: members }));
+/** A union / intersection's members: those its left operand hands up when it is one (or the leading
+ *  form), then its right operand. */
+const unionOf = (kind: string, led: string, lead: string): Term => {
+  const leftMembers = match(armOf('left'), { [led]: child('left'), [lead]: child('left') }, list(child('left')));
+  const members = list(spread(leftMembers), child('type'));
+  return iff(inh(led === 'led_pipe' ? 'unionRest' : 'intersectionRest'), members, node(kind, { types: members }));
 };
+const leadingOf = (kind: string, led: string): Term =>
+  iff(inh(led === 'led_pipe' ? 'unionRest' : 'intersectionRest'), list(child('type')), node(kind, { types: list(child('type')) }));
 const typeArgumentsOf = (callee: Term): Term => match(armOf('left'), {
   typeof_: node('TypeQuery', { exprName: child('left'), typeArguments: child('type') }),
 }, node('TypeReference', { typeName: callee, typeArguments: child('type') }));
@@ -527,10 +531,10 @@ const TYPE_RULES: ShapeSpec['rules'] = {
       node('TypeReference', { typeName: node('QualifiedName', { left: child('left'), right: idOf('ident') }) })),
     led_bracket: node('ArrayType', { elementType: child('left') }),
     led_bracket2: node('IndexedAccessType', { objectType: child('left'), indexType: child('type') }),
-    led_pipe: unionOf('UnionType', 'led_pipe', true),
-    led_amp: unionOf('IntersectionType', 'led_amp', true),
-    pipe: node('UnionType', { types: restOf('led_pipe') }),
-    amp: node('IntersectionType', { types: restOf('led_amp') }),
+    led_pipe: unionOf('UnionType', 'led_pipe', 'pipe'),
+    led_amp: unionOf('IntersectionType', 'led_amp', 'amp'),
+    pipe: leadingOf('UnionType', 'led_pipe'),
+    amp: leadingOf('IntersectionType', 'led_amp'),
     keyof: operator('KeyOfKeyword'),
     readonly: operator('ReadonlyKeyword'),
     unique: operator('UniqueKeyword'),
@@ -745,8 +749,8 @@ export const tscExprShape = defineShape(typescript, {
       },
     },
     entity: { type: 'bool', default: false, rules: { Type: { led_dot: { left: c(true) }, led_dot2: { left: c(true) }, led_lt: { left: c(true) } } } },
-    unionRest: { type: 'bool', default: false, rules: { Type: { led_pipe: { type: c(true) }, pipe: { type: c(true) } } } },
-    intersectionRest: { type: 'bool', default: false, rules: { Type: { led_amp: { type: c(true) }, amp: { type: c(true) } } } },
+    unionRest: { type: 'bool', default: false, rules: { Type: { led_pipe: { left: c(true) } } } },
+    intersectionRest: { type: 'bool', default: false, rules: { Type: { led_amp: { left: c(true) } } } },
     heritageElement: {
       type: 'bool', default: false,
       rules: { Decl: { namedClass: { base: c(true) }, anonymousClass: { base: c(true) }, prefixed: { base: c(true) }, exportDefault: { base: c(true) }, interface: { base: c(true) } }, Expr: { namedClass: { base: c(true) }, anonymousClass: { base: c(true) } } },

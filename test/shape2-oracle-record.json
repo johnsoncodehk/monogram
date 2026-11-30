@@ -36,7 +36,7 @@
   "view": "top-level statement",
   "units": 9208,
   "compared": 8686,
-  "identical": 8684,
+  "identical": 8685,
   "outOfSubset": 522
  },
  "tsc conformance/expressions file": {
@@ -60,7 +60,7 @@
   "view": "top-level statement",
   "units": 14523,
   "compared": 11425,
-  "identical": 11404,
+  "identical": 11425,
   "outOfSubset": 3098
  },
  "tsc conformance/types file": {
