@@ -2,13 +2,10 @@
 // grammar's accept / reject lists (test/portable-cases.ts) every target gives the oracle's verdict
 // and, when it accepts, the oracle's CST byte for byte, as the jsTarget parser (target-js.ts) does. Also: tok-spans (the token ranges each top-level kid consumed, the
 // same in every target and a partition of the stream), the Unicode corpus of the javascript
-// grammar, the recovery emission's default prefix, and the refusal of an entry rule that must
-// choose its empty alternative.
+// grammar, and the recovery emission's default prefix.
 import { writeFileSync } from 'node:fs';
 import { emitParser } from '../src/targets/target.ts';
 import { jsTarget } from '../src/targets/target-js.ts';
-import { goTarget } from '../src/targets/target-go.ts';
-import { rustTarget } from '../src/targets/target-rust.ts';
 import { RESERVED_RULES } from '../src/ir/parser-ir.ts';
 import { objectify } from './emitted-obj.ts';
 import { runsTarget } from './check-targets.ts';
