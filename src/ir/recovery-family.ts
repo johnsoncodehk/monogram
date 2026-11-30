@@ -18,7 +18,7 @@
 import { type Expr, type Fn, type Lowering, type RecordDecl, type Stmt, printFns } from './algo-ir.ts';
 import { RI_RB_SCAN, RB_EXTERNS_INTERP, REBIND_EXTERNS, rbBracketFn } from './rebind-family.ts';
 import { type ArenaIdPlan, type LexIdPlan, type ParserIR, prattTakesBp, ruleIdOf, tplHoleRules } from './parser-ir.ts';
-import { REC_RD, REC_N_TOK, REC_N_BRACKET, REC_N_SEQ, REC_N_CAPPED, REC_N_PREFIX, REC_S_LIT, REC_S_COMP, REC_S_TOK, REC_S_TPLTOK, REC_S_RULE, REC_S_RULEBP, REC_S_STAR, REC_S_OPT, REC_S_SEP, REC_S_ALTLIT, REC_S_ALT, REC_S_LOOK, REC_S_AHEAD, REC_S_AHEADCTX, REC_S_SEQ, REC_S_SAMELINE, REC_S_CTX, REC_S_SHARED, REC_S_WHEN, REC_S_MK, REC_S_MKTEST } from './parser-ir.ts';
+import { REC_RD, REC_N_TOK, REC_N_BRACKET, REC_N_SEQ, REC_N_CAPPED, REC_N_PREFIX, REC_S_LIT, REC_S_COMP, REC_S_TOK, REC_S_TPLTOK, REC_S_RULE, REC_S_RULEBP, REC_S_STAR, REC_S_OPT, REC_S_SEP, REC_S_ALTLIT, REC_S_ALT, REC_S_LOOK, REC_S_AHEAD, REC_S_AHEADCTX, REC_S_SEQ, REC_S_SAMELINE, REC_S_CTX, REC_S_SHARED, REC_S_WHEN, REC_S_MK, REC_S_MKTEST, REC_S_FLAG } from './parser-ir.ts';
 
 export const DIAG: RecordDecl = {
   name: 'Diag',
@@ -145,6 +145,9 @@ export const ENGINE_EXTERNS: Fn[] = [
   extR('enPos', [], ['int']), ext('enSetPos', [['p', 'int']]), ext('enBack', [['p', 'int']]),
   // The token at the position: its kid (-1 at the end of input), lid, and whether a line break precedes it.
   ext('enPeekKid', [], ['int']), ext('enPeekLid', [], ['int']), ext('enPeekNl', [], ['bool']),
+  // Whether the token at the position has a width (a total lex's zero-width tokens: a template tail
+  // that closes a hole open at the end of input, indent mode's layout tokens).
+  ext('enPeekWide', [], ['bool']),
   // The building matchers: a literal, a composed '>' literal, a token kind.
   ext('enLit', [['l', 'int']], ['bool']), ext('enComp', [['l', 'int']], ['bool']), ext('enTok', [['k', 'int']], ['bool']),
   ext('enAhead', [['set', 'int'], ['is', 'bool']], ['bool']), ext('enCtxWord', [], ['bool']), ext('enWhen', [['mask', 'int'], ['val', 'int']], ['bool']), ext('enCtxSet', [['keep', 'int'], ['set', 'int']]), ext('enSecondIn', [['set', 'int']], ['bool']),
@@ -523,7 +526,9 @@ const S1 = at(v('s'), 1), S2 = at(v('s'), 2), S3 = at(v('s'), 3), S1R = atR(v('s
 // A body guard that refuses: a failure at the position, as the body's attempt would have been (a
 // plan with more guards records the same failures: the bars do not depend on the plan).
 const guarded = (body: Stmt[]): Stmt => if_(and(ge(S1, n(0)), not(call('enAhead', S1, tru))), [run('riFail', call('enPos')), ...body]);
-const riStepOf = (markup: boolean): Fn => method('riStep', [['s', 'int'], ['d', 'int']], ['bool'], [
+// An indent grammar's engine: whether the token at the position carries token flag f (indent-family.ts TOK_*).
+const INDENT_EXTERNS: Fn[] = [ext('enPeekFl', [['f', 'int']], ['bool'])];
+const riStepOf = (markup: boolean, flags: boolean): Fn => method('riStep', [['s', 'int'], ['d', 'int']], ['bool'], [
   run('enTick'),
   let_('op', T(v('s'))),
   // (REC_S_LIT, REC_S_COMP, REC_S_TOK: riMatch)
@@ -651,6 +656,8 @@ const riStepOf = (markup: boolean): Fn => method('riStep', [['s', 'int'], ['d', 
   ]),
   op(REC_S_SEQ, [ret(call('riList', S1R, v('d')))]),
   op(REC_S_SAMELINE, [ret(and(ge(call('enPeekKid'), n(0)), not(call('enPeekNl'))))]),
+  // (the `sameLine` step with a token flag: a token follows that does not carry it)
+  ...(flags ? [op(REC_S_FLAG, [ret(and(ge(call('enPeekKid'), n(0)), not(call('enPeekFl', S1))))])] : []),
   // A `when` test: the context word in force passes (word & mask) === val (the target's enWhen).
   op(REC_S_WHEN, [ret(call('enWhen', S1, S2))]),
   // A `ctx` body: in the word (word & keep) | set (the target's enCtxSet), the one in force put back after.
@@ -1103,7 +1110,12 @@ const riNear = method('riNear', [['p', 'int']], ['bool'], [
 // The token at the position, extra: an `$error` node over its leaf (the tokens from p), and its
 // repair, when it keeps the live windows: a token-set test at p then reads the token after (riWinOk)
 // and is kept at that token (a window there). False: it does not (a failure at p; the caller undoes it).
-const riErrTok = method('riErrTok', [['p', 'int']], ['bool'], [
+// A zero-width token is never the extra one: no text can be taken out for it, so the repaired text
+// would be the rejected one (the totality fallback keeps such tokens: every token is a leaf).
+const riErrTokOf = (relex: boolean): Fn => method('riErrTok', [['p', 'int']], ['bool'], [
+  if_(not(call('enPeekWide')), [run('riFail', v('p')), ret(fls)]),
+  // (a literal whose text changes how the text around it lexes: riLexOk)
+  ...(relex ? [let_('xl', call('enPeekLid')), if_(not(call('riLexOk', v('xl'), v('p'), n(1))), [run('riFail', v('p')), ret(fls)])] : []),
   let_('c', call('enSh')),
   run('enLeafKid'),
   run('riErrNode', v('c'), v('p')),
@@ -1131,10 +1143,54 @@ const riRepNode = method('riRepNode', [['r', 'int'], ['kind', 'int'], ['arg', 'i
   let_('o', call('enFinOff')),
   run('enRmPush', v('kind')), run('enRmPush', v('o')), run('enRmPush', v('arg')),
 ]);
+// Whether literal l may be supplied at token p (take 0), or taken out as the extra token at p (take
+// 1), as a text edit that lexes to the stream the repair claims (parser-ir.ts recoveryTables, cells
+// 9 to 12): the key indicator (cell 9) not where the token with a width before p changes kind (a
+// kind of cell 11 when it is supplied, of cell 12 when it is taken out); a literal that changes the
+// lexer's state for what follows (cell 10) only where no token after it has a width.
+const riLexOk = method('riLexOk', [['l', 'int'], ['p', 'int'], ['take', 'int']], ['bool'], [
+  if_(call('riIn', R(TR(9)), v('l')), [
+    let_('k', call('riKidBefore', v('p'))),
+    ret(not(call('riIn', R(add(TR(11), v('take'))), v('k')))),
+  ]),
+  if_(not(call('riIn', R(TR(10)), v('l'))), [ret(tru)]),
+  ret(not(call('riWideFrom', add(v('p'), v('take'))))),
+]);
+// The kind of the last token with a width before index p (-1: none). Those tokens were read already.
+const riKidBefore = method('riKidBefore', [['p', 'int']], ['int'], [
+  let_('save', call('enPos')),
+  let_('le', call('enLookEnd')),
+  let_('i', sub(v('p'), n(1))),
+  let_('k', n(-1)),
+  while_(and(lt(v('k'), n(0)), ge(v('i'), n(0))), [
+    run('enSetPos', v('i')),
+    if_(call('enPeekWide'), [set('k', call('enPeekKid'))]),
+    set('i', sub(v('i'), n(1))),
+  ]),
+  run('enSetPos', v('save')),
+  run('enLookSet', v('le')),
+  ret(v('k')),
+]);
+// Whether a token from index q on has a width. It reads the tokens up to the first one with a width
+// (or the end), so the lookahead mark takes them in (an edit there changes this answer).
+const riWideFrom = method('riWideFrom', [['q', 'int']], ['bool'], [
+  let_('save', call('enPos')),
+  let_('le', call('enLookEnd')),
+  let_('w', fls, 'bool'),
+  run('enSetPos', v('q')),
+  while_(and(not(v('w')), ge(call('enPeekKid'), n(0))), [
+    if_(call('enPeekWide'), [set('w', tru)], [let_('nx', add(call('enPos'), n(1))), run('enSetPos', v('nx'))]),
+  ]),
+  let_('e', call('enLookEnd')),
+  run('enSetPos', v('save')),
+  if_(gt(v('le'), v('e')), [set('e', v('le'))]),
+  run('enLookSet', v('e')),
+  ret(v('w')),
+]);
 // A required literal or token (step op, x its lid / kid) is not at the position. When a repair
 // fires it is repaired: when it is the token after, the token at the position is extra (an `$error`
 // node over it, then the match); else it is supplied (a `$missing` node). Otherwise a failure.
-const riMissOf = (markup: boolean): Fn => method('riMiss', [['op', 'int'], ['x', 'int']], ['bool'], [
+const riMissOf = (stateKinds: boolean, relex: boolean): Fn => method('riMiss', [['op', 'int'], ['x', 'int']], ['bool'], [
   let_('p', call('enPos')),
   if_(not(call('riRep', v('p'))), [ret(fls)]),
   if_(ge(call('enPeekKid'), n(0)), [
@@ -1142,8 +1198,10 @@ const riMissOf = (markup: boolean): Fn => method('riMiss', [['op', 'int'], ['x',
     if_(and(call('riErrTok', v('p')), call('riMatch', v('op'), v('x'))), [run('enUnmark', v('k')), ret(tru)]),
     undo('k'),
   ]),
-  // (a markup grammar's kinds its lexer gives by its state are never supplied: parser-ir.ts recoveryTables)
-  ...(markup ? [if_(and(eq(v('op'), n(REC_S_TOK)), call('riIn', R(TR(8)), v('x'))), [run('riFail', v('p')), ret(fls)])] : []),
+  // (a kind its lexer gives by its state is never supplied: parser-ir.ts recoveryTables)
+  ...(stateKinds ? [if_(and(eq(v('op'), n(REC_S_TOK)), call('riIn', R(TR(8)), v('x'))), [run('riFail', v('p')), ret(fls)])] : []),
+  // (nor a literal whose text changes how the text around it lexes, where it would: riLexOk)
+  ...(relex ? [if_(and(eq(v('op'), n(REC_S_LIT)), not(call('riLexOk', v('x'), v('p'), n(0)))), [run('riFail', v('p')), ret(fls)])] : []),
   let_('kind', n(DK_MISS_LIT)),
   if_(eq(v('op'), n(REC_S_TOK)), [
     // (a supplied token of a kind is no literal: lid 0, as the sample P10 writes for it)
@@ -1315,7 +1373,15 @@ const repairDiag: Fn = {
   ret: ['rec_Diag'],
   body: [
     if_(eq(v('kind'), n(DK_SKIP)), [
-      if_(gt(v('arg'), n(0)), [ret(diag(v('kind'), tok(v('t'), 'off'), tok(sub(v('arg'), n(1)), 'end'), n(-1), n(-1), tok(v('t'), 'end')))]),
+      if_(gt(v('arg'), n(0)), [
+        // Named by the first token with a width, the skip's or after it (a zero-width token has no
+        // text to show); with none, the tokens end there: the end-of-input wording (arg = off).
+        { k: 'let', name: 'i', ty: 'idx', init: v('t') },
+        while_(and(lt(v('i'), { k: 'len', e: v('toks') }), bin('le', tok(v('i'), 'end'), tok(v('i'), 'off'))), [inc('i')]),
+        let_('a', tok(v('t'), 'off')),
+        if_(lt(v('i'), { k: 'len', e: v('toks') }), [set('a', tok(v('i'), 'end'))]),
+        ret(diag(v('kind'), tok(v('t'), 'off'), tok(sub(v('arg'), n(1)), 'end'), n(-1), n(-1), v('a'))),
+      ]),
       ret(diag(v('kind'), v('t'), v('t'), n(-1), n(-1), v('t'))),
     ]),
     ret(diag(v('kind'), v('t'), v('t'), n(-1), n(-1), v('arg'))),
@@ -1537,15 +1603,15 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // marks, printed with the native forms).
 // `measure` (RecoveryTables.measure): measure, then build, with its memo; `verify`: every kept outcome
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
-export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false, picks = false, measure = false, verify = false): Fn[] {
-  return [rejectDiag, repairDiag, diagMessageOf(labels), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole, measure), ...(measure ? [riRuleInOf(whole, 'riRuleIn'), riMoOpen, riMeasure, riMoWin, riMoFind, riMoKeep, riMoReplay, riMemoOf(verify), ...(verify ? [riMoCheck] : [])] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure), riList, riStepOf(markup), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole), riBpOf(rebind, whole),
-    riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(markup), riNat, riUnitOf(whole), riAttempts, riSkip, riTotal, riErrTok, ...ENGINE_EXTERNS, ...(markup ? MARKUP_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...(measure ? MEMO_EXTERNS : []), ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
+export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false): Fn[] {
+  return [rejectDiag, repairDiag, diagMessageOf(labels), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole, measure), ...(measure ? [riRuleInOf(whole, 'riRuleIn'), riMoOpen, riMeasure, riMoWin, riMoFind, riMoKeep, riMoReplay, riMemoOf(verify), ...(verify ? [riMoCheck] : [])] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure), riList, riStepOf(markup, flags), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole), riBpOf(rebind, whole),
+    riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riNat, riUnitOf(whole), riAttempts, riSkip, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...(measure ? MEMO_EXTERNS : []), ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 
 // The family for a grammar: the functions, the record Diag and the plan's int table `rt`.
 // `methods`: print only the engine methods (true), only the free functions (false), or all.
 // rbBracket is the native forms' (printed with them).
-export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false, picks = false, measure = false, verify = false): string {
-  return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud, markup, whole, emptyEntry, picks, measure, verify), [], [DIAG, BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true);
+export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false): string {
+  return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud, markup, whole, emptyEntry, stateKinds, flags, picks, measure, verify), [], [DIAG, BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true);
 }

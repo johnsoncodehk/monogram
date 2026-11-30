@@ -36,6 +36,7 @@
 // this is recorded by the lexer: the lexers pay nothing for it.
 
 import { type ParserIR, buildLexIdPlan, kidOf, lidOf, regionKids, tplEndKids } from './parser-ir.ts';
+import { hardLexKinds } from './indent-family.ts';
 import { type LookPlan, lexLookPlan } from './lex-family.ts';
 import type { CSet } from '../grammar/lex-match-plan.ts';
 import { type CharSet, type Expr, type Fn, type ListTy, type Lowering, type MetaFlag, type MetaInt, type RecordDecl, type Stmt, type TokInt, type Ty, printFns } from './algo-ir.ts';
@@ -68,6 +69,8 @@ export interface RelexMode {
   // The lexer's reads past a token's end + 1 (anchor rule (ii)); token names resolved to kids.
   look: LookPlan;
   kidOf: (tok: string) => number;
+  // The lexer error kinds a total lex does not continue past (indent-family.ts hardLexKinds).
+  hard: number[];
   // A total lex's relex (the recovery module's total document, relexTotalMode): every step lexes
   // totally (an unterminated token is a token; an unknown character a token of no kind); only an
   // invalid escape in a template (LexErr kind 3) stops it. The functions are the strict ones'
@@ -96,12 +99,11 @@ export function relexMode(ir: ParserIR): RelexMode {
     // lexLookPlan asks relexMode only for `window`: resolved lazily, after this returns.
     get look() { return lexLookPlan(ir); },
     kidOf: (tok) => kidOf(ids, tok),
+    hard: hardLexKinds(!!ir.indent),
   };
 }
 // A family function's name in the mode: a total relex's functions carry the suffix `Total`.
 const nm = (m: RelexMode, name: string): string => (m.total ? `${name}Total` : name);
-// The lexer error kind a total lex does not continue past (an invalid escape in a template).
-const HARD_KIND = 3;
 const looks = (m: RelexMode): boolean => m.look.arms.length > 0 || m.look.over.length > 0;
 
 // Meta records lexer state per token only when some state field feeds the meta.
@@ -183,7 +185,7 @@ const lexStep = (m: RelexMode, text: string, pos: string, out: string): Stmt =>
 // invalid escape: each is a token, its diagnostic derived from the tokens by lexDiags) is dropped,
 // so `err` holds only the one a total lex stops at.
 const softErr = (m: RelexMode): Stmt[] => (m.total
-  ? [if_(and(failed('err'), ne({ k: 'field', e: { k: 'unwrap', e: x('err') }, f: 'kind' }, I(HARD_KIND))), [set('err', NO_ERR)])]
+  ? [if_(and(failed('err'), ...m.hard.map((k) => ne({ k: 'field', e: { k: 'unwrap', e: x('err') }, f: 'kind' }, I(k)))), [set('err', NO_ERR)])]
   : []);
 // The tokens one step pushed, list[before, len). A total step at the end of input pushes the last
 // token and then a zero-width tail per template hole still open, each tail popping one: the lexer
@@ -266,7 +268,7 @@ function restoreFromAnchor(m: RelexMode): Stmt[] {
 // ---- functions ----
 
 function toMetaFn(): Fn {
-  const zero: RelexMode = { window: false, newline: false, regex: false, template: false, elements: false, raw: false, regionKids: [], kidNl: -1, kidTpl: [], lidLParen: -1, look: { arms: [], over: [], reach: [] }, kidOf: () => -1 };
+  const zero: RelexMode = { window: false, newline: false, regex: false, template: false, elements: false, raw: false, regionKids: [], kidNl: -1, kidTpl: [], lidLParen: -1, look: { arms: [], over: [], reach: [] }, kidOf: () => -1, hard: [] };
   return {
     name: 'toMeta',
     doc: 'Stateless meta for tokens of a lexer whose meta carries no lexer state.',

@@ -1329,8 +1329,10 @@ export function openForm(t: LexTok): TokenPattern | null {
 // `a`: the guess calls the position after a regex one where a regex may begin). Which one it is,
 // only the parse knows (tsc rescans the slash from its parser); so an unclosed regex stays the
 // division and the parse's repairs.
-export const openTokens = (ir: Pick<ParserIR, 'tokens' | 'tpl' | 'regexCtx'> & { elements?: ElementPlan | null }): LexTok[] =>
-  scannedTokens(ir).filter((t) => openForm(t) !== null && t.name !== ir.regexCtx?.regexToken);
+// An indent grammar has none either: its lexer (indent-family.ts) takes a token from its scanner
+// alone, and where none matches the character is the total lex's token of no kind.
+export const openTokens = (ir: Pick<ParserIR, 'tokens' | 'tpl' | 'regexCtx'> & { elements?: ElementPlan | null; indent?: unknown }): LexTok[] =>
+  (ir.indent ? [] : scannedTokens(ir).filter((t) => openForm(t) !== null && t.name !== ir.regexCtx?.regexToken));
 
 // How many characters before the token's start p's lookbehinds and line-start anchors can read,
 // `done` characters of the token being consumed before p for certain (counted along a sequence's
@@ -1378,7 +1380,7 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
       const n = t.kind === 'pattern' || t.kind === 'runBail' ? charsBefore(t.pattern, 0) : 0;
       if (n > 1) throw new Error(`lex-family: token ${t.name} reads ${n} characters before its start; an incremental document of this lexer mode keeps tokens after an edit that such a read could reach (one character is the limit)`);
     }
-    if (ir.indent) b.fns.push(...indentFns(ir, ir.indent, { scanner: (name, pattern, skip) => b.scanner({ kind: 'pattern', name, pattern, skip }, null), matcher: (pattern) => b.exact(pattern), tokenLiterals: (t) => lexerLiterals(ir, t, buildLexIdPlan(ir).lids.slice(1)) }));
+    if (ir.indent) b.fns.push(...indentFns(ir, ir.indent, { scanner: (name, pattern, skip) => b.scanner({ kind: 'pattern', name, pattern, skip }, null), matcher: (pattern) => b.exact(pattern), tokenLiterals: (t) => lexerLiterals(ir, t, buildLexIdPlan(ir).lids.slice(1)) }, open));
     if (ir.markup) b.fns.push(...markupFns(ir, ir.markup, b));
     const noted = new Set(lexLookPlan(ir).arms.flatMap((a) => a.cands.filter((c) => c.readEnd).map((c) => c.tok!)));
     // (a text token's read-end routine may be the frame step's already)
