@@ -117,20 +117,20 @@ for (const [mode, path] of [['indent', '../yaml.ts']]) {
   const P = 'const a = 1;', Q = 'let b = [1, 2];', alone = json(m.parse(P)), aloneTotal = json(m.parseTotal(P, m.cstBuilder));
   const other = m.createDoc(Q);
   const cases: [string, string, (cb: () => void) => unknown][] = [
-    ['parseWith, node() calls parse', 'parse re-entered', (cb) => m.parseWith(P, { ...m.cstBuilder, node: (...a: unknown[]) => { cb(); return m.cstBuilder.node(...a); } })],
-    ['parseWith, leaf() calls parse', 'parse re-entered', (cb) => m.parseWith(P, { ...m.cstBuilder, leaf: (...a: unknown[]) => { cb(); return m.cstBuilder.leaf(...a); } })],
-    ['createDoc, node() edits another document', 'createDoc().edit re-entered', (cb) => m.createDoc(P, { builder: { ...m.cstBuilder, node: (...a: unknown[]) => { cb(); return m.cstBuilder.node(...a); } } })],
-    ['parseTotal, node() calls parseTotal', 'parseTotal re-entered', (cb) => m.parseTotal(P, { ...m.cstBuilder, node: (...a: unknown[]) => { cb(); return m.cstBuilder.node(...a); } })],
+    ['parseWith, node() calls parse', 'parse', (cb) => m.parseWith(P, { ...m.cstBuilder, node: (...a: unknown[]) => { cb(); return m.cstBuilder.node(...a); } })],
+    ['parseWith, leaf() calls parse', 'parse', (cb) => m.parseWith(P, { ...m.cstBuilder, leaf: (...a: unknown[]) => { cb(); return m.cstBuilder.leaf(...a); } })],
+    ['createDoc, node() edits another document', 'edit', (cb) => m.createDoc(P, { builder: { ...m.cstBuilder, node: (...a: unknown[]) => { cb(); return m.cstBuilder.node(...a); } } })],
+    ['parseTotal, node() calls parseTotal', 'parseTotal', (cb) => m.parseTotal(P, { ...m.cstBuilder, node: (...a: unknown[]) => { cb(); return m.cstBuilder.node(...a); } })],
   ];
   const inner: Record<string, () => unknown> = {
-    'parse re-entered': () => m.parse(Q),
-    'createDoc().edit re-entered': () => other.edit([{ start: 0, end: 3, text: 'var' }]),
-    'parseTotal re-entered': () => m.parseTotal(Q, m.cstBuilder),
+    parse: () => m.parse(Q),
+    edit: () => other.edit([{ start: 0, end: 3, text: 'var' }]),
+    parseTotal: () => m.parseTotal(Q, m.cstBuilder),
   };
-  for (const [label, want, run] of cases) {
+  for (const [label, nested, run] of cases) {
     let msg = '';
-    try { run(inner[want]!); } catch (e) { msg = (e as Error).message; }
-    check(`ts: ${label}: throws`, msg.startsWith(want), msg || 'no error');
+    try { run(inner[nested]!); } catch (e) { msg = (e as Error).message; }
+    check(`ts: ${label}: throws`, msg.startsWith('parse re-entered from a builder callback'), msg || 'no error');
     check(`ts: ${label}: the module parses normally afterwards`, json(m.parse(P)) === alone && json(m.parseTotal(P, m.cstBuilder)) === aloneTotal);
   }
   check('ts: the refused nested edit left its document unchanged', other.text() === Q && json(other.root()) === json(m.parse(Q)));
