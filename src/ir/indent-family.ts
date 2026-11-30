@@ -4,11 +4,16 @@
 // lexer (src/interpreter/lexer.ts: the `indent` branches of emitLexer, emitIndentHelpers,
 // emitLineStart, emitBlockScalar); each stage below is that lexer's stage, in its order.
 //
-// `lexIndent(s) -> ints`: four ints per token (start, end, kind id * 8 + flags, literal id), then
+// `lexIndent(s) -> ints` (the recovery module's: `lexIndent(s, total)`): four ints per token (start, end, kind id * 8 + flags, literal id), then
 // a trailer of four: the error's kind (-1: none), start and end, and the token count (the list is
 // longer than 4 * count after the flow fold merged tokens). Flags: 1 a line terminator before the
 // token, 2 a comment before it, 4 a multi-line flow collection closed before it (the parser's
 // `sameLine` step reads them: parser-ir.ts Step). A target converts the ints to its tokens.
+//
+// A total lex (`total`, total parsing's): a character no token begins with is a token of no kind
+// and no literal over that character, and the lex goes on; it changes no indent state (it takes
+// the pending flags, as every token). The trailer then holds error kind 0 at the last such
+// character. The errors of INDENT_ERRORS end a total lex as they end a strict one (HARD_LEX_KINDS).
 //
 // Offsets are in the target's native string units. A column is a count of leading spaces, and a
 // difference of two offsets is used as a column only across ASCII indicators and spaces.
@@ -28,6 +33,15 @@ export const INDENT_ERRORS: readonly { kind: number; head: string; quote?: true 
   { kind: 11, head: 'Block scalar leading empty line is more indented than content' },
   { kind: 12, head: 'Undeclared tag handle', quote: true },
 ];
+// The lexer errors no total lex continues past (LexErr kinds): an invalid escape in a template (the
+// token-stream lexer's kind 3) and, in indent mode, every error of INDENT_ERRORS. Total parsing gives
+// such a text no root and that one error.
+export const hardLexKinds = (indent: boolean): number[] => [3, ...(indent ? INDENT_ERRORS.map((e) => e.kind) : [])];
+/** The test "the lexer error kind `lhs` is one no total lex continues past", with a target's equality operator. */
+export const hardLexTest = (indent: boolean, lhs: string, eq: string): string => {
+  const ks = hardLexKinds(indent).map((k) => `${lhs} ${eq} ${k}`);
+  return ks.length === 1 ? ks[0]! : `(${ks.join(' || ')})`;
+};
 const E_TAB = 8, E_FLOW = 9, E_QUOTED = 10, E_BLOCK_LEAD = 11, E_HANDLE = 12;
 export const TOK_NL = 1, TOK_COMMENT = 2, TOK_FLOW = 4;
 
@@ -66,7 +80,7 @@ const sig = (name: string, doc: string, params: string[], retTy: 'int' | 'bool',
 
 const AT = 'lexIndAt', SEP_AFTER = 'lexIndSepAfter', KEY_SEP_AT = 'lexIndKeySepAt', LINE_HAS_KEY = 'lexIndLineHasKeySep',
   STARTS_BLOCK = 'lexIndStartsBlock', COMPACT_NESTS = 'lexIndCompactNests', DASH_AFTER = 'lexIndDashAfter', MARKER_AT = 'lexIndMarkerAt',
-  BS_SIG = 'lexIndBlockHeader', BLANK = 'lexIndBlank', SPAN_EQ = 'lexIndSpanEq', HAS_LT = 'lexIndHasLineTerm', CP_LEN = 'lexIndCharLen';
+  BS_SIG = 'lexIndBlockHeader', BLANK = 'lexIndBlank', SPAN_EQ = 'lexIndSpanEq', HAS_LT = 'lexIndHasLineTerm', CP_LEN = 'lexIndCharLen', CH_WIDTH = 'lexIndCharWidth';
 const A = (i: Ex): Expr => call(AT, 's', i);   // the unit at i, or -1 outside s (the interpreter's charCodeAt giving NaN)
 const WS = [32, 9], EOL = [10, 13];
 
@@ -187,10 +201,17 @@ function sniffs(c: IndentPlan): Fn[] {
       if_(gt(add('i', 'w'), n), [ret(sub(n, 'i'))]),
       ret('w'),
     ]),
+    // A whole character in every target's units (a total lex's token over a character no token begins
+    // with, as the token-stream lexers': a surrogate pair is one token).
+    sig(CH_WIDTH, 'The units of the whole character at i (i < len(s)): a surrogate pair is two.', ['i'], 'int', [
+      if_(all(eq(litLen('é'), I(1)), ge(code('i'), I(0xd800)), le(code('i'), I(0xdbff)), lt(add('i', I(1)), n)), [ret(I(2))]),
+      ret(call(CP_LEN, 's', 'i')),
+    ]),
   ];
 }
 
-export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost): Fn[] {
+// total: the recovery module's lexer, `lexIndent(s, total)`.
+export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total = false): Fn[] {
   const ids = buildLexIdPlan(ir);
   const kid = (name: string): number => { const k = kidOf(ids, name); if (!(k > 0)) throw new Error(`indent-family: ${name} is not a token of the grammar`); return k; };
   const lid = (text: string): number => lidOf(ids, text);
@@ -560,6 +581,7 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost): Fn[] {
   const body: Stmt[] = [
     ints('out'), ints('st'), ...(ts ? [ints('hs')] : []),
     push('st', I(0)), let_('sp', I(1)),
+    ...(total ? [let_('soft', I(-1))] : []),
     let_('pos', I(0)), let_('errK', I(-1)), let_('errOff', I(0)), let_('errEnd', I(0)),
     let_('flow', I(0)), let_('pNl', I(0)), let_('pCmt', I(0)), let_('pFlow', I(0)), ...(keepFlowNl ? [let_('flowNl', I(0))] : []),
     let_('ls', I(1)), let_('content', I(0)), let_('lead', I(0)),
@@ -571,20 +593,27 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost): Fn[] {
       let_('cc', A('pos')),
       ...blank(), ...blockScalar(), ...flowSep(), ...matchers(), ...puncts(), ...midScalar(),
       // the turn's last stage: the error ends the loop (`ok`), so h is not set (Rust refuses a dead store)
-      if_(eq('h', I(0)), fail(0, 'pos', 'pos').slice(0, 3)),
+      if_(eq('h', I(0)), total ? [if_('total', [
+        // (not tok(): the character is no content of its line)
+        let_('uw', call(CH_WIDTH, 's', 'pos')),
+        push('out', 'pos'), push('out', add('pos', 'uw')), push('out', add('pNl', add(shl('pCmt', I(1)), shl('pFlow', I(2))))), push('out', I(0)),
+        set('pNl', I(0)), set('pCmt', I(0)), set('pFlow', I(0)),
+        set('soft', 'pos'), inc('pos', 'uw'),
+      ], fail(0, 'pos', 'pos').slice(0, 3))] : fail(0, 'pos', 'pos').slice(0, 3)),
     ]),
     let_('w', I(0)),
     if_(ok, [
       while_(gt('sp', I(1)), [set('sp', sub('sp', I(1))), ...tok(kDedent, I(0), 'pos', 'pos')]),
       ...merge(),
     ]),
+    ...(total ? [if_(all(ok, ge('soft', I(0))), [set('errK', I(0)), set('errOff', 'soft'), set('errEnd', 'soft')])] : []),
     push('out', 'errK'), push('out', 'errOff'), push('out', 'errEnd'), push('out', 'w'),
     ret('out'),
   ];
   const main: Fn = {
     name: INDENT_LEX_FN,
     doc: 'The tokens of s under indent mode: (start, end, kind * 8 + flags, literal id) per token, then (error kind or -1, start, end, token count).',
-    params: [{ name: 's', ty: 'str' }], ret: ['ints'], body,
+    params: [{ name: 's', ty: 'str' }, ...(total ? [{ name: 'total', ty: 'bool' as const }] : [])], ret: ['ints'], body,
   };
   // Only the sniffs this grammar's lexer calls (a grammar without block scalars or flows calls fewer):
   // Go compiles an uncalled function; the uncalled-function check (test/portable-lists.ts goUncalled) refuses it.
