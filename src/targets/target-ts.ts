@@ -12,7 +12,7 @@ import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, RM_ATT, RM_AMAX, RM_FAIL,
 import type { EmitOptions } from './target.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
-import { ATOM, COMPARISON, findAnyName, isNum, isOpt, isRec, isRecList, isValList, isValTy, recName, type BinOp, type Lowering, type R, type Ty } from '../ir/algo-ir.ts';
+import { ATOM, COMPARISON, findAnyName, printStmts, isNum, isOpt, isRec, isRecList, isValList, isValTy, recName, type BinOp, type Lowering, type R, type Ty } from '../ir/algo-ir.ts';
 import type { ShapePlan } from '../shape/shape-plan.ts';
 import { cookTable } from '../shape/shape-cook.ts';
 import { type TextUnits, unitLen } from '../grammar/text-units.ts';
@@ -44,8 +44,8 @@ const dispatchTsL = (t: string): DispatchLowering => ({
   nil: (sw) => `  if (${t} !== null) {\n${sw}\n  }`,
 });
 // A Commit's switch (parser-ir.ts commitWalk) over the buffered token t.
-const commitSwTs = (t: string): CommitLowering => ({
-  sw: (by, cases, dflt) => `  switch (${t}.${by}) {\n${cases.map((c) => `  ${c.keys.map((k) => `case ${k}:`).join('')}${c.stmt ? `\n${c.stmt}` : ''}${c.ends ? '' : '\n  break;'}`).join('\n')}${dflt ? `\n  default:\n${dflt}` : ''}\n  }`,
+const commitSwTs = (T: string): CommitLowering => ({
+  sw: (by, cases, dflt) => printStmts(tsLowering, [], [], [{ name: T, ty: 'tok' }], [{ k: 'intSwitch', on: { k: 'tokInt', t: { k: 'var', name: T }, f: by }, cases: cases.map((c) => ({ keys: c.keys.map(Number), body: c.stmt ? [{ k: 'text', lines: c.stmt.split('\n') }] : [], ends: c.ends })), else: dflt ? [{ k: 'text', lines: dflt.split('\n') }] : null }]).map((l) => `  ${l}`).join('\n'),
   ifAll: ifTs,
   notAll: (conds) => `!(${conds.join(' && ')})`,
   pickDecl: '  let _c = 0;',
@@ -2042,6 +2042,7 @@ function ${findAnyName(stops)}(s: string, i: number): number {
     },
     while: (c, body) => [`while (${c}) {`, ...tsBlock(body), '}'],
     break: () => ['break;'],
+    intSwitch: (on, cases, dflt) => [`switch (${on}) {`, ...cases.flatMap((c) => [`${TS_IND}${c.keys.map((k) => `case ${k}:`).join(' ')}`, ...tsBlock(tsBlock(c.body)), ...(c.ends ? [] : [`${TS_IND}${TS_IND}break;`])]), ...(dflt ? [`${TS_IND}default:`, ...tsBlock(tsBlock(dflt))] : []), '}'],
     run: (call) => `${call};`,
     return: (vals, fn) => {
       if (!tsSlotted(fn.ret)) return [vals.length === 0 ? 'return;' : `return ${vals.length === 1 ? vals[0] : `[${vals.join(', ')}]`};`];

@@ -152,7 +152,10 @@ export type Stmt =
   | { k: 'lexAll'; text: Expr; out: string; err: string; total?: boolean }
   | { k: 'comment'; text: string }
   // A case on a string shape value (`vConst` strings): the first case equal to it, else `else`.
-  | { k: 'switch'; on: Expr; cases: { v: string; body: Stmt[] }[]; else: Stmt[] };
+  | { k: 'switch'; on: Expr; cases: { v: string; body: Stmt[] }[]; else: Stmt[] }
+  // PROBE: a case on an int, several keys per case (ends: the body always returns); text: printed lines as given.
+  | { k: 'intSwitch'; on: Expr; cases: { keys: number[]; body: Stmt[]; ends: boolean }[]; else: Stmt[] | null }
+  | { k: 'text'; lines: string[] };
 
 // `ref`: a record the function writes, passed by reference (the caller's local is changed).
 export interface Param { name: string; ty: Ty; ref?: boolean }
@@ -358,6 +361,7 @@ export interface Lowering {
     if(s: { c: string; then: Lines; else?: Lines; inline?: string; depth: number }): Lines;
     while(c: string, body: Lines): Lines;
     break(): Lines;
+    intSwitch?(on: string, cases: { keys: string[]; body: Lines; ends: boolean }[], dflt: Lines | null): Lines;
     // A call statement (its value, if any, unused).
     run(call: string): string;
     // `fn`: the function returning: its printed name, its return types, and whether a returned
@@ -761,6 +765,7 @@ class Printer implements Cx {
         case 'if': scan(s.then); if (s.else) scan(s.else); break;
         case 'while': case 'for': case 'forEach': scan(s.body); break;
         case 'switch': for (const c of s.cases) scan(c.body); scan(s.else); break;
+        case 'intSwitch': for (const c of s.cases) scan(c.body); if (s.else) scan(s.else); break;
       }
     }
   }
@@ -781,6 +786,8 @@ class Printer implements Cx {
     const L = this.L, S = L.stmt;
     switch (s.k) {
       case 'comment': return S.comment(s.text);
+      case 'text': return s.lines;
+      case 'intSwitch': return S.intSwitch!(this.expr(s.on).c, s.cases.map((c) => ({ keys: c.keys.map(String), body: this.block(c.body, d + 1), ends: c.ends })), s.else && this.block(s.else, d + 1));
       case 'switch': {
         const on = this.valR(s.on);
         if (new Set(s.cases.map((c) => c.v)).size !== s.cases.length) throw new Error('algo-ir: a switch repeats a case');

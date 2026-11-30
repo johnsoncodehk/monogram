@@ -16,7 +16,7 @@ import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
-import { ATOM, COMPARISON, findAnyName, stopBytes, isNum, isOpt, isRec, isRecList, recName, type BinOp, type Lowering, unitMask, type MetaInt, type MkMeta, type R, type TokInt, type Ty } from '../ir/algo-ir.ts';
+import { ATOM, COMPARISON, findAnyName, printStmts, stopBytes, isNum, isOpt, isRec, isRecList, recName, type BinOp, type Lowering, unitMask, type MetaInt, type MkMeta, type R, type TokInt, type Ty } from '../ir/algo-ir.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
 import { type TextUnits, firstUnit, unitLen } from '../grammar/text-units.ts';
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
@@ -54,8 +54,8 @@ const dispatchGoL = (t: string): DispatchLowering => ({
   nil: (sw) => `\tif ${t} != nil {\n${sw}\n\t}`,
 });
 // A Commit's switch (parser-ir.ts commitWalk) over the buffered token t.
-const commitSwGo = (t: string): CommitLowering => ({
-  sw: (by, cases, dflt) => `\tswitch ${t}.${by === 'lid' ? 'Lid' : 'Kid'} {\n${cases.map((c) => `\tcase ${c.keys.join(', ')}:${c.stmt ? `\n${c.stmt}` : ''}`).join('\n')}${dflt ? `\n\tdefault:\n${dflt}` : ''}\n\t}`,
+const commitSwGo = (T: string): CommitLowering => ({
+  sw: (by, cases, dflt) => printStmts(goLowering, [], [], [{ name: T, ty: 'tok' }], [{ k: 'intSwitch', on: { k: 'tokInt', t: { k: 'var', name: T }, f: by }, cases: cases.map((c) => ({ keys: c.keys.map(Number), body: c.stmt ? [{ k: 'text', lines: c.stmt.split('\n') }] : [], ends: c.ends })), else: dflt ? [{ k: 'text', lines: dflt.split('\n') }] : null }]).map((l) => `\t${l}`).join('\n'),
   ifAll: ifGo,
   notAll: (conds) => `!(${conds.join(' && ')})`,
   pickDecl: '\t_c := 0',
@@ -3509,6 +3509,7 @@ ${[...ones, ...wides].join('\n')}
     },
     while: (c, body) => [c === 'true' ? 'for {' : `for ${c} {`, ...goBlock(body), '}'],
     break: () => ['break'],
+    intSwitch: (on, cases, dflt) => [`switch ${on} {`, ...cases.flatMap((c) => [`case ${c.keys.join(', ')}:`, ...goBlock(c.body)]), ...(dflt ? ['default:', ...goBlock(dflt)] : []), '}'],
     run: (call) => call,
     return: (vals) => [`return ${vals.join(', ')}`],
     fn: (f) => [

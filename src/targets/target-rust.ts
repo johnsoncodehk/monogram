@@ -20,7 +20,7 @@ import { defineParserTarget, type SharedAlgorithms } from './define-parser-targe
 import type { EmitOptions } from './target.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { beginRsShape, RS_SLOT, rsIsPlanFn, rsPlanFns, rsShapeCall, rsShapeLowering, rsShapeRuntime, setRsShape, type RsShape } from './rust-shape.ts';
-import { ATOM, COMPARISON, findAnyName, stopBytes, unitMask, isList, isNum, isOpt, isRec, isRecList, isValList, isValTy, recName, type BinOp, type ListTy, type Lowering, type MetaInt, type MkMeta, type R, type TokInt } from '../ir/algo-ir.ts';
+import { ATOM, COMPARISON, findAnyName, printStmts, stopBytes, unitMask, isList, isNum, isOpt, isRec, isRecList, isValList, isValTy, recName, type BinOp, type ListTy, type Lowering, type MetaInt, type MkMeta, type R, type TokInt } from '../ir/algo-ir.ts';
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
 import { type TextUnits, firstUnit, unitLen } from '../grammar/text-units.ts';
@@ -70,8 +70,9 @@ const keysRs = (keys: string[]): string => {
   return out.join(' | ');
 };
 // A Commit's switch (parser-ir.ts commitWalk) over the buffered token t.
+const T = 't';
 const commitSwRs: CommitLowering = {
-  sw: (by, cases, dflt) => `        match t.${by} {\n${cases.map((c) => `        ${keysRs(c.keys)} => {${c.stmt ? `\n${c.stmt}\n        ` : ''}}`).join('\n')}\n        _ => {${dflt ? `\n${dflt}\n        ` : ''}}\n        }`,
+  sw: (by, cases, dflt) => printStmts(rustLowering, [], [], [{ name: T, ty: 'tok' }], [{ k: 'intSwitch', on: { k: 'tokInt', t: { k: 'var', name: T }, f: by }, cases: cases.map((c) => ({ keys: c.keys.map(Number), body: c.stmt ? [{ k: 'text', lines: c.stmt.split('\n') }] : [], ends: c.ends })), else: dflt ? [{ k: 'text', lines: dflt.split('\n') }] : null }]).map((l) => `        ${l}`).join('\n'),
   ifAll: ifRs,
   notAll: (conds) => `!(${conds.join(' && ')})`,
   pickDecl: '        let mut _c = 0u8;',
@@ -3518,6 +3519,7 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
     },
     while: (c, body) => [c === 'true' ? 'loop {' : `while ${c} {`, ...rsBlock(body), '}'],
     break: () => ['break;'],
+    intSwitch: (on, cases, dflt) => [`match ${on} {`, ...cases.flatMap((c) => (c.body.length ? [`${RS_IND}${keysRs(c.keys)} => {`, ...rsBlock(rsBlock(c.body)), `${RS_IND}}`] : [`${RS_IND}${keysRs(c.keys)} => {}`])), ...(dflt ? [`${RS_IND}_ => {`, ...rsBlock(rsBlock(dflt)), `${RS_IND}}`] : [`${RS_IND}_ => {}`]), '}'],
     run: (call) => `${call};`,
     return: (vals) => [`return ${vals.length === 1 ? vals[0] : `(${vals.join(', ')})`};`],
     fn: (f) => [
