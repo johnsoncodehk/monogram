@@ -1670,7 +1670,8 @@ function pickFnRs(r: RdRule, ids: LexIdPlan): string {
     open: '        let save = self.pos;\n        let mut best_pos = save; let mut pi: i32 = -1;\n        let _ft = self.peek();',
     live: (alts) => `        let live = match _ft { Some(t) => ${alts.map((c) => (c.length ? `(${c.join(' && ')})` : 'true')).join(' || ')}, None => false };\n        if !live { return -2; }\n        self.pick_in();`,
     cand: (i, cond) => `{ if ${cond} && (self.pos > best_pos || self.pos == best_pos && ${i} < pi) { best_pos = self.pos; pi = ${i}; } self.back(save); }`,
-    close: '        pi',
+    // (none won exactly when the best end is still save: the form that reads best_pos after its last assignment)
+    close: '        if best_pos > save { pi } else { -1 }',
   });
 }
 function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan): string {

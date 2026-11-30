@@ -10,8 +10,8 @@
 // The count is taken through the public Builder API of each emitted parser (TS `parseWith`, Go
 // `ParseWith`, Rust `parse_with`) with a builder that forwards to the CST builder and counts the
 // nodes it is asked to build — nodes of attempts that lose included. It is taken for the
-// typescript grammar and for the javascript grammar, each with its own constructs (the javascript
-// list has no type syntax). Per construct, the input is one statement nested in the construct 1
+// typescript grammar, the javascript grammar and yaml, each with its own constructs (the
+// javascript list has no type syntax). Per construct, the input is one statement nested in the construct 1
 // and DEEP times:
 //   • nodes built per token at depth DEEP is at most GROWTH × the same at depth 1;
 //   • every target reports the same token and node counts.
@@ -122,13 +122,18 @@ const TS_CONSTRUCTS: Record<string, (d: number) => string> = {
 // EXPECTED-FAIL: constructs whose work per token grows with depth today, each with the candidates
 // that parse it more than once. Each is owed its own change (a grammar decision, or an engine
 // mechanism that shares a sub-parse between candidates).
+// The engine's mechanism for two candidates of one longest match that parse one rule at one
+// position is RECOGNIZE, THEN BUILD (parser-ir.ts markPicks: yaml's nested flow collections). It
+// covers an alternation only where recognizing builds nothing, so the family it leaves is the
+// alternations whose candidates reach a Pratt rule: ts/js `arrow default parameter` below, and on
+// the portable side python's nested `try` (its Block reaches Expression) once python is portable.
+// A Pratt rule has no form that recognizes without building (parser-ir.ts "Forms"), so recognize-
+// then-build there would parse every winner twice on ordinary input. What would lift the family:
+// a nodeless recognize form for Pratt rules, or a negative memo of the NUD candidates that failed
+// at a position (what tsc keeps for a parenthesized arrow function).
 // OWED, `arrow default parameter`: speculation at a Pratt rule's NUD. The two candidates are NUD
-// arms of Expr and what they both parse is Expr itself, reached through the `=` led; a Pratt rule
-// has no form that recognizes without building (parser-ir.ts "Forms"), so "recognize the
-// candidates, build the winner" would parse every parenthesized expression and every arrow
-// function body twice on ordinary input. The approach to evaluate, on its own measurement: a
-// negative memo of the NUD candidates that failed at a position (what tsc keeps for a
-// parenthesized arrow function), expected to turn the exponential into a quadratic.
+// arms of Expr and what they both parse is Expr itself, reached through the `=` led (the family
+// above); a negative memo is expected to turn the exponential into a quadratic.
 const TS_KNOWN_GROWTH: Record<string, string> = {
   'arrow default parameter': "Expr: `(a = …)` is parsed by the arrow arm as a parameter list and by the parenthesized arm as `(Expr)`, so a default that holds an arrow function is parsed twice per level",
 };

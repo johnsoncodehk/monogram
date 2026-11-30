@@ -2025,8 +2025,10 @@ function ruleBody(r: RdRule, ids: LexIdPlan, L: RuleLowering): string[] {
 // (no pair live) `walk`, as before.
 function pickFrame(r: RdRule, L: RuleLowering, walk: string): string {
   if (!L.pick) throw new Error(`portable: rule ${r.name} recognizes, then builds (RdRule.pick), and this target does not print that`);
-  const cases = [...dispatchArms(r.altDispatch)].sort((x, y) => x - y)
-    .map((i) => ({ i, stmt: L.cand(r.altDispatch, i, accCond(r.altForm?.[i], armConj(guardedSteps(r.altGuard[i]!, r.alts[i]!), L.steps), L.steps)) }));
+  // The winner is the one candidate built: none is tried after it (every one is Dispatch.final) and
+  // none before it, so no tie is compared (none ranked or marked).
+  const arms = [...dispatchArms(r.altDispatch)].sort((x, y) => x - y), d: Dispatch = { ...r.altDispatch, ranked: [], marked: [], final: arms };
+  const cases = arms.map((i) => ({ i, stmt: L.cand(d, i, accCond(r.altForm?.[i], armConj(guardedSteps(r.altGuard[i]!, r.alts[i]!), L.steps), L.steps)) }));
   return L.pick.frame(cases, walk);
 }
 /** Rule r's pick function (RdRule.pick), over its recognize form's lowering `L`. */
