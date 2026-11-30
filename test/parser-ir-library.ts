@@ -106,6 +106,38 @@ for (const [mode, path] of [['indent', '../yaml.ts']]) {
   const be = dBad.lexError();
   check('ts: createDoc of an unlexable text has no tree and its lexError()', dBad.root() === null && be !== null && be.message === refLexError && be.off === BAD_LEX.indexOf('#') && d.lexError() === null, json(be));
 }
+// One parse at a time (TS): the parse state is the module's, so an entry called from a builder
+// callback while a parse of the same module runs throws, before it touches that state; tokenize
+// touches none of it and stays callable (the yaml check below). The module parses normally
+// afterwards, also after a builder that throws.
+{
+  const file = join(dir, 'parser-rec.ts');
+  writeFileSync(file, cachedEmit('typescript.ts', tsTarget.name, { recovery: true }, () => emitParser(grammar, tsTarget, { recovery: true })));
+  const m = await import(file);
+  const P = 'const a = 1;', Q = 'let b = [1, 2];', alone = json(m.parse(P)), aloneTotal = json(m.parseTotal(P, m.cstBuilder));
+  const other = m.createDoc(Q);
+  const cases: [string, string, (cb: () => void) => unknown][] = [
+    ['parseWith, node() calls parse', 'parse', (cb) => m.parseWith(P, { ...m.cstBuilder, node: (...a: unknown[]) => { cb(); return m.cstBuilder.node(...a); } })],
+    ['parseWith, leaf() calls parse', 'parse', (cb) => m.parseWith(P, { ...m.cstBuilder, leaf: (...a: unknown[]) => { cb(); return m.cstBuilder.leaf(...a); } })],
+    ['createDoc, node() edits another document', 'edit', (cb) => m.createDoc(P, { builder: { ...m.cstBuilder, node: (...a: unknown[]) => { cb(); return m.cstBuilder.node(...a); } } })],
+    ['parseTotal, node() calls parseTotal', 'parseTotal', (cb) => m.parseTotal(P, { ...m.cstBuilder, node: (...a: unknown[]) => { cb(); return m.cstBuilder.node(...a); } })],
+  ];
+  const inner: Record<string, () => unknown> = {
+    parse: () => m.parse(Q),
+    edit: () => other.edit([{ start: 0, end: 3, text: 'var' }]),
+    parseTotal: () => m.parseTotal(Q, m.cstBuilder),
+  };
+  for (const [label, nested, run] of cases) {
+    let msg = '';
+    try { run(inner[nested]!); } catch (e) { msg = (e as Error).message; }
+    check(`ts: ${label}: throws`, msg.startsWith('parse re-entered from a builder callback'), msg || 'no error');
+    check(`ts: ${label}: the module parses normally afterwards`, json(m.parse(P)) === alone && json(m.parseTotal(P, m.cstBuilder)) === aloneTotal);
+  }
+  check('ts: the refused nested edit left its document unchanged', other.text() === Q && json(other.root()) === json(m.parse(Q)));
+  let boom = '';
+  try { m.parseWith(P, { ...m.cstBuilder, node: () => { throw new Error('boom'); } }); } catch (e) { boom = (e as Error).message; }
+  check('ts: after a builder that throws, the module parses normally', boom === 'boom' && json(m.parse(P)) === alone, boom);
+}
 // An indent grammar's token flags (a comment before the token, ...) belong to the parse's tokens: a
 // builder that tokenizes another text in the middle of a parse gets the tree of a parse alone. The
 // texts: the continuation line of `k: a` is a plain fold only when no comment flag stands before
