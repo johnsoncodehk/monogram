@@ -92,7 +92,7 @@ run); where it does not, the rule is outside even its syntactic layer.
 
 - `reject/lexer-division-after-object-literal` — `f({ a: 1 } / 2n, "/")`: after a `}` the lexer reads `/` as a regular expression (a `}` that ends a block or a function body is followed by a regex), but this `}` ends an object literal, a value. Which `}` it is, is the parser's knowledge: the lexer's regex / division choice needs that context (the lexer lane's; the `/` after a hex / octal / binary number was the same class's other cause, fixed).
 - `reject/lexer-optional-chain-before-digit` — `true ?.30 : false`: OptionalChainingPunctuator is `?. [lookahead ∉ DecimalDigit]`.
-- `reject/optional-chain-bracket-comma-expression` — `a?.[0, 1]`: OptionalChain `?. [ Expression ]`. Every other computed member takes the comma list (bracketIndex); this one waits on TypeScript's v1 ESTree shape (test/fixtures/shape-typescript.ts estreeOptionalChain and its Rust stream type), which tells the branch from a call by its kids.
+- `reject/optional-chain-bracket-comma-expression` — `a?.[0, 1]`: OptionalChain `?. [ Expression ]`. Every other computed member takes the comma list (bracketIndex); this one was held for the first shape generation's TypeScript ESTree shape (deleted), which told the branch from a call by its kids; nothing holds it now and the fix is owed.
 - `reject/annexb-html-comments` — `<!--` and a line-leading `-->` are comments in script code only; in module code they are not comments (`a <!--b` is `a < !--b` there). Without the script / module goal, accepting them changes the meaning of valid module code.
 
 ### WE-ACCEPT: SyntaxErrors the grammar parses

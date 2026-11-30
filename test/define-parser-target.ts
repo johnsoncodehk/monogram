@@ -45,7 +45,7 @@ const src = (f: string) => readFileSync(SRC_DIR + srcPath(f), 'utf8');
 // ── 0. the layer rule: src/ is laid out by layer, and a layer imports only the layers below it ──
 // grammar: nothing outside itself; interpreter, ir: grammar and themselves; shape: also interpreter and ir;
 // targets: also shape; editor: grammar, interpreter and itself; the entry points at the top (api, emit,
-// shape, cli) may import anything. (shape/v1 is part of the shape layer.)
+// shape, cli) may import anything.
 const LAYER_MAY_IMPORT: Record<string, string[]> = {
   grammar: ['grammar'],
   interpreter: ['grammar', 'interpreter'],
