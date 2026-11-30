@@ -307,6 +307,13 @@ function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracleOut: 
     const mrows = rows.filter((x): x is ContractRow => x !== null);
     if (r.lexToks && mrows.length > 0 && mrows.every((x) => x.fallbacks > 0 && x.missing === 0 && x.errors === x.fallbacks)) bad.push(`recovery: all ${mrows.length} recovered mutants are the totality fallback alone (no repair ran)`);
     if (r.lexToks) console.log(summarize(`  ${c.grammar}/${r.label} on the mutants`, rows).split('\n').map((l, j) => (j ? `    ${l}` : l)).join('\n'));
+    // The mismatches by property (the text before a message's first ':'), so a sample of ten is not
+    // read as the whole: a class the samples do not show is counted here.
+    if (bad.length) {
+      const by = new Map<string, number>();
+      for (const b of bad) { const key = b.split(/:| — /)[0]!.slice(0, 40); by.set(key, (by.get(key) ?? 0) + 1); }
+      console.log(`      by property: ${[...by].sort((a, b) => b[1] - a[1]).map(([k, x]) => `${k} ${x}`).join(', ')}`);
+    }
     for (const smp of bad.slice(0, 10)) console.log(`      ${smp}`);
     gate.failures += bad.length;
   }
@@ -459,7 +466,7 @@ function lexTotalClass(c: Case, runners: Runner[], tokenize: (s: string) => Tok[
 // cap on a REC_N_SEQ entry: recovery-family.ts riNudOf), and calc, whose Ident declares a label (a
 // missing token is named by it: `expected a name`, recovery-family.ts diagMessage), and envspec, a
 // plan whose scope is the whole input (recovery-family.ts riUnitOf), on their lists.
-const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envspec']);
+const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envspec', 'wholeentry', 'prattentry']);
 for (const p of await prepareAll(selectedCases().filter((c) => RECOVERY_GRAMMARS.has(c.grammar)))) {
   if (!RECOVERY_GRAMMARS.has(p.c.grammar)) continue;
   const { c, grammar, runners, oracleOut, tokenize } = p;

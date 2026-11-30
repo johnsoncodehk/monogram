@@ -1268,6 +1268,19 @@ export const CASES: Case[] = [
     reject: [';', '1;;', '1; 2', 'x'],
   },
   {
+    // An entry rule that is the whole scope of total parsing and is not nullable, an rd rule and a
+    // Pratt rule: an extra token before its first token is a repair its own node holds (the
+    // recovery gate's P4 / P5 on `:a`, `)1`).
+    grammar: 'wholeentry', path: './fixtures/wholeentry.ts',
+    accept: ['a:', 'a: b', 'a: (b)', 'a: (b: c)', 'a: b, c: d', 'a:, b: (c)'],
+    reject: [':a', ':a :(a)', 'a', 'a b', 'a: b c', ':: a', 'a: (b'],
+  },
+  {
+    grammar: 'prattentry', path: './fixtures/prattentry.ts',
+    accept: ['1', '1+2', '1*2+3', '(1)', '((1+2))*3'],
+    reject: [')1', ')1+2', '+1', '1 2', ')(1)', '(1', '1+'],
+  },
+  {
     // Tokens that read before their start (lex-family.ts: lineStart, lookbehind) and a repeat of
     // two widths the pattern backs up into, in every target's string units.
     grammar: 'anchortokens', path: './fixtures/anchortokens.ts',
