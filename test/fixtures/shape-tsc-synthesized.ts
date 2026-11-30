@@ -49,10 +49,18 @@ function mapTerms(v: unknown, f: (t: Term) => Term): unknown {
   if (typeof (v as { t?: unknown }).t === 'string') return f(v as Term);
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mapTerms(x, f)]));
 }
-/** Arms the typed target has no form for: a union / intersection hands its members up as a LIST under its inherited
- * flag (`unionRest`), so one site holds a list or a node (src/shape/shape-types.ts: "with list; no typed form"). They are
- * left unmapped here (a unit that reaches one is missing on both sides, as every unmapped arm is). */
-const NO_TYPED_FORM: Record<string, string[]> = { Type: ['led_pipe', 'pipe', 'led_amp', 'amp'] };
+/** Arms left unmapped here (a unit that reaches one is missing on both sides, as for every unmapped arm), because the typed
+ * Rust target cannot build them as the evaluator does:
+ * - a union / intersection hands its members up as a LIST under its inherited flag (`unionRest`), so one site holds a list or
+ *   a node (src/shape/shape-types.ts: "with list; no typed form");
+ * - a Param in a TYPE position (a function / constructor type, a call / construct / index signature) is built undefined
+ *   (`var f: (x: string) => number;`);
+ * - a template literal's parts are unsupported by the typed target (`f<T>\`x\``). */
+const NO_TYPED_FORM: Record<string, string[]> = {
+  Type: ['led_pipe', 'pipe', 'led_amp', 'amp', 'seq', 'abstract'],
+  TypeMember: ['new_', 'seq', 'seq3'],
+  Expr: ['led_lt', 'led_template'],
+};
 const rules: ShapeSpec['rules'] = Object.fromEntries(Object.entries(spec.rules).map(([rule, arms]) => [rule, Object.fromEntries(Object.entries(arms!)
   .filter(([arm]) => !NO_TYPED_FORM[rule]?.includes(arm))
   .map(([arm, term]) => [arm, atDefaults(term, new Set())]))]));
