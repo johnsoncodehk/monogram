@@ -1053,8 +1053,8 @@ const riNear = method('riNear', [['p', 'int']], ['bool'], [
 // would be the rejected one (the totality fallback keeps such tokens: every token is a leaf).
 const riErrTokOf = (relex: boolean): Fn => method('riErrTok', [['p', 'int']], ['bool'], [
   if_(not(call('enPeekWide')), [run('riFail', v('p')), ret(fls)]),
-  // (a literal whose text changes how the text around it lexes: riLexOk, the tokens after it from p + 1)
-  ...(relex ? [let_('xl', call('enPeekLid')), if_(not(call('riLexOk', v('xl'), add(v('p'), n(1)))), [run('riFail', v('p')), ret(fls)])] : []),
+  // (a literal whose text changes how the text around it lexes: riLexOk)
+  ...(relex ? [let_('xl', call('enPeekLid')), if_(not(call('riLexOk', v('xl'), v('p'), n(1))), [run('riFail', v('p')), ret(fls)])] : []),
   let_('c', call('enSh')),
   run('enLeafKid'),
   run('riErrNode', v('c'), v('p')),
@@ -1082,14 +1082,33 @@ const riRepNode = method('riRepNode', [['r', 'int'], ['kind', 'int'], ['arg', 'i
   let_('o', call('enFinOff')),
   run('enRmPush', v('kind')), run('enRmPush', v('o')), run('enRmPush', v('arg')),
 ]);
-// Whether literal l may be supplied at token q, or taken out as the extra token before q, as a text
-// edit that lexes to the stream the repair claims (parser-ir.ts recoveryTables, cells 9 and 10): a
-// literal the lexer reads ahead for (cell 9) never; one that changes the lexer's state for what
-// follows (cell 10) only where no token from q on has a width (the text after it is layout only).
-const riLexOk = method('riLexOk', [['l', 'int'], ['q', 'int']], ['bool'], [
-  if_(call('riIn', R(TR(9)), v('l')), [ret(fls)]),
+// Whether literal l may be supplied at token p (take 0), or taken out as the extra token at p (take
+// 1), as a text edit that lexes to the stream the repair claims (parser-ir.ts recoveryTables, cells
+// 9 to 12): the key indicator (cell 9) not where the token with a width before p changes kind (a
+// kind of cell 11 when it is supplied, of cell 12 when it is taken out); a literal that changes the
+// lexer's state for what follows (cell 10) only where no token after it has a width.
+const riLexOk = method('riLexOk', [['l', 'int'], ['p', 'int'], ['take', 'int']], ['bool'], [
+  if_(call('riIn', R(TR(9)), v('l')), [
+    let_('k', call('riKidBefore', v('p'))),
+    ret(not(call('riIn', R(add(TR(11), v('take'))), v('k')))),
+  ]),
   if_(not(call('riIn', R(TR(10)), v('l'))), [ret(tru)]),
-  ret(not(call('riWideFrom', v('q')))),
+  ret(not(call('riWideFrom', add(v('p'), v('take'))))),
+]);
+// The kind of the last token with a width before index p (-1: none). Those tokens were read already.
+const riKidBefore = method('riKidBefore', [['p', 'int']], ['int'], [
+  let_('save', call('enPos')),
+  let_('le', call('enLookEnd')),
+  let_('i', sub(v('p'), n(1))),
+  let_('k', n(-1)),
+  while_(and(lt(v('k'), n(0)), ge(v('i'), n(0))), [
+    run('enSetPos', v('i')),
+    if_(call('enPeekWide'), [set('k', call('enPeekKid'))]),
+    set('i', sub(v('i'), n(1))),
+  ]),
+  run('enSetPos', v('save')),
+  run('enLookSet', v('le')),
+  ret(v('k')),
 ]);
 // Whether a token from index q on has a width. It reads the tokens up to the first one with a width
 // (or the end), so the lookahead mark takes them in (an edit there changes this answer).
@@ -1121,7 +1140,7 @@ const riMissOf = (stateKinds: boolean, relex: boolean): Fn => method('riMiss', [
   // (a kind its lexer gives by its state is never supplied: parser-ir.ts recoveryTables)
   ...(stateKinds ? [if_(and(eq(v('op'), n(REC_S_TOK)), call('riIn', R(TR(8)), v('x'))), [run('riFail', v('p')), ret(fls)])] : []),
   // (nor a literal whose text changes how the text around it lexes, where it would: riLexOk)
-  ...(relex ? [if_(and(eq(v('op'), n(REC_S_LIT)), not(call('riLexOk', v('x'), v('p')))), [run('riFail', v('p')), ret(fls)])] : []),
+  ...(relex ? [if_(and(eq(v('op'), n(REC_S_LIT)), not(call('riLexOk', v('x'), v('p'), n(0)))), [run('riFail', v('p')), ret(fls)])] : []),
   let_('kind', n(DK_MISS_LIT)),
   if_(eq(v('op'), n(REC_S_TOK)), [
     // (a supplied token of a kind is no literal: lid 0, as the sample P10 writes for it)
@@ -1322,7 +1341,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // marks, printed with the native forms).
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, stateKinds = false, flags = false): Fn[] {
   return [rejectDiag, repairDiag, diagMessageOf(labels), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole), riList, riStepOf(markup, flags), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole), riBpOf(rebind, whole),
-    riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, riErrNode, riRepNode, riMissOf(stateKinds, flags), riNat, riUnitOf(whole), riAttempts, riSkip, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riWideFrom] : []), ...ENGINE_EXTERNS, ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...TEXT_EXTERNS,
+    riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, riErrNode, riRepNode, riMissOf(stateKinds, flags), riNat, riUnitOf(whole), riAttempts, riSkip, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 

@@ -27,7 +27,7 @@ import { planAssignTargets, type ArmForm } from './assign-targets.ts';
 import { KIND, type MarkupContainer, analyzeGrammar, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
 import { nameRule, syntaxKey, type RuleNames } from '../grammar/grammar-names.ts';
 import { collectLiterals, ctxEquation, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
-import { tokenPatternCharLoop } from '../grammar/token-pattern.ts';
+import { tokenBlockPatternFirstCharSet, tokenPatternCharLoop, tokenPatternFirstCharSet } from '../grammar/token-pattern.ts';
 import { type TextUnits, firstUnit, oneUnit, unitLen } from '../grammar/text-units.ts';
 import { scannedTokens, templateLiterals, tokenLiterals } from './lex-family.ts';
 import { info, oneChar } from '../grammar/lex-match-plan.ts';
@@ -649,6 +649,12 @@ export type IndentPlan = {
   // Per scanned token that has one: its pattern outside flow delimiters (TokenDecl.blockPattern),
   // whether it is matched only there (blockOnly), whether it is a quoted scalar (string).
   variants: Record<string, { blockPattern?: TokenPattern; blockOnly?: true; string?: true }>;
+  // The key indicator's look-ahead, read off the token patterns (keyLookahead): `keyKinds`, the
+  // kinds whose pattern ends in a look-ahead that requires the indicator (a plain or quoted scalar
+  // in key position); `keyBefore`, the kinds declared after one of them that can start where it
+  // starts (their first characters meet): a token of such a kind becomes the key kind when the
+  // indicator follows it.
+  keyKinds: string[]; keyBefore: string[];
 };
 
 /** How incremental reuse cuts the entry rule into top-level entries, read off the entry rule's
@@ -2452,6 +2458,29 @@ function shareSteps(roots: Step[][]): Step[] {
 // a string or a comment is scanned by its own matcher. The fast paths keep the common simple
 // tokens (and the calc/minijs grammars) on tight, readable scan code in every target.
 // An indent grammar's lexer plan. What the shared indent lexer does not implement is refused by name.
+// Which kinds the key indicator's look-ahead decides (IndentPlan.keyKinds / keyBefore). A kind is a
+// key kind when its pattern (or its block-context pattern) is a sequence ending in a positive
+// look-ahead whose body is a sequence holding the indicator as one of its items: the token is that
+// kind only where the indicator follows. A kind declared after a key kind is tried after it, so a
+// token of it whose text the key kind's body can match turns into the key kind once the indicator
+// follows; over-approximated by the first characters meeting (a pattern that can match nothing
+// meets every one).
+function keyLookahead(grammar: Grammar, sep: string): { keyKinds: string[]; keyBefore: string[] } {
+  const needs = (p: TokenPattern | undefined): boolean => {
+    if (p === undefined || typeof p === 'string' || p.type !== 'seq') return false;
+    const last = p.items[p.items.length - 1];
+    if (last === undefined || typeof last === 'string' || last.type !== 'lookahead' || last.negate) return false;
+    const b = last.body;
+    return b === sep || (typeof b !== 'string' && b.type === 'seq' && b.items.includes(sep));
+  };
+  const scanned = grammar.tokens.filter((t) => !isNeverPat(t.pattern) && !t.flags.includes('skip'));
+  const first = (t: TokenDecl) => [tokenPatternFirstCharSet(t), ...(t.blockPattern !== undefined ? [tokenBlockPatternFirstCharSet(t)] : [])];
+  const meet = (a: TokenDecl, b: TokenDecl) => first(a).some((x) => first(b).some((y) => x === null || y === null || x.nonAscii && y.nonAscii || [...x.ascii].some((c) => y.ascii.has(c))));
+  const keyKinds = scanned.filter((t) => needs(t.pattern) || needs(t.blockPattern));
+  const keyBefore = scanned.filter((t, i) => !keyKinds.includes(t) && keyKinds.some((k) => scanned.indexOf(k) < i && meet(k, t)));
+  return { keyKinds: keyKinds.map((t) => t.name), keyBefore: keyBefore.map((t) => t.name) };
+}
+
 function indentPlanOf(grammar: Grammar, c: NonNullable<Grammar['indent']>): IndentPlan {
   const no = (what: string): never => { throw new Error(`portable: an indent grammar with ${what} is not supported (src/ir/indent-family.ts)`); };
   if (c.rawBlock) no('`indent.rawBlock` (its signature is a regex source; no shipped grammar declares one)');
@@ -2469,7 +2498,9 @@ function indentPlanOf(grammar: Grammar, c: NonNullable<Grammar['indent']>): Inde
     const v = { ...(t.blockPattern !== undefined ? { blockPattern: t.blockPattern } : {}), ...(t.blockOnly ? { blockOnly: true as const } : {}), ...(t.string ? { string: true as const } : {}) };
     if (Object.keys(v).length) variants[t.name] = v;
   }
+  const keyLook = keyLookahead(grammar, c.keyValueSeparator ?? ':');
   return {
+    ...keyLook,
     indentToken: c.indentToken, dedentToken: c.dedentToken, newlineToken: c.newlineToken,
     flowOpen: [...(c.flowOpen ?? [])], flowClose: [...(c.flowClose ?? [])],
     comment: c.comment ?? null, commentExcept: c.commentExcept ?? null,
@@ -3693,12 +3724,14 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   // The literals whose text changes how the text AROUND them lexes (indent: IndentPlan). A repair is
   // a text edit, so such a literal is supplied, or taken out as the extra token, only where the
   // edited text lexes to the stream the repair claims (recovery-family.ts riLexOk):
-  // - cell 9: read AHEAD by the lexer, changing the tokens before it: the key indicator (a plain
-  //   scalar before it lexes as a key, and the layout around it moves): never;
+  // - cell 9: the key indicator, which the lexer reads AHEAD for: not where the token with a width
+  //   before it would change kind: supplied after a kind of cell 11 (IndentPlan.keyBefore: it would
+  //   lex as its key kind), taken out after a kind of cell 12 (keyKinds: it would lex as another);
   // - cell 10: changing the lexer's state for what follows: the flow openers and closers (flow depth
   //   decides how the text after lexes): only where no token with a width follows.
   const lits = (xs: string[]) => ref(emit([xs.length, ...xs.map((x) => lidOf(ids, x))]));
-  const relex = ir.indent ? [lits([ir.indent.keyValueSep]), lits([...ir.indent.flowOpen, ...ir.indent.flowClose])] : [];
+  const kinds = (xs: string[]) => ref(emit([xs.length, ...xs.map((x) => kidOf(ids, x))]));
+  const relex = ir.indent ? [lits([ir.indent.keyValueSep]), lits([...ir.indent.flowOpen, ...ir.indent.flowClose]), kinds(ir.indent.keyBefore), kinds(ir.indent.keyKinds)] : [];
   data[2 + n] = emit([errId, missId, rid(ir.entry), ref(el), ref(sync), ref(litFirst), ref(ctxWords), ir.ctxWords.length, ...states, ...relex]);
   return { data, ruleAt, whole: el < 0, stateKinds: stateKinds.length > 0 };
 }
