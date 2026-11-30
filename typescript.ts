@@ -1,7 +1,7 @@
 import {
   rule, defineGrammar,
   op, prefix, postfix, sameLine,
-  sep, opt, many, many1, alt, not, treeSitterRelax, capExpr, atLevel, notLeftLeaf, withHoles, cooked,
+  sep, opt, many, many1, alt, not, treeSitterRelax, capExpr, atLevel, when, notLeftLeaf, withHoles, cooked,
   arm, field,
   type Element,
 } from './src/api.ts';
@@ -597,7 +597,15 @@ const Expr = rule($ => [
   // Without this arm the bare form only "parsed" by splitting into two statements.
   arm('asyncArrowIdentifier', capExpr('?', field('asyncKeyword', 'async'), sameLine, fnCtx.async(notReservedExpr, field('parameter', Ident)), field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
   arm('arrowIdentifier', capExpr('?', notReservedExpr, field('parameter', Ident), field('arrow', '=>'), arrowBodyCtx.plain(field('body', conciseBody(Block, $))))),
-  arm('yield_', capExpr('?', 'yield', alt(arm('star', sameLine, field('asterisk', '*'), $), arm('expr', opt(sameLine, $))))),   // yield e | yield* e (delegate) | yield: an AssignmentExpression, capped as javascript.ts's
+  // yield e | yield* e (delegate) | yield: an AssignmentExpression, capped as javascript.ts's. As in tsc's
+  // isYieldExpression, outside a generator (`~yield`) `yield` is an identifier, and starts a yield
+  // expression only where an identifier, keyword or literal follows on its line (`yield x`, `yield 1`):
+  // `yield(foo)` is a call, `yield * []` a product, `yield [a]` an index.
+  arm('yield_', capExpr('?', 'yield', alt(
+    arm('star', when('+yield'), sameLine, field('asterisk', '*'), $),
+    arm('expr', when('+yield'), opt(sameLine, $)),
+    arm('exprOutside', when('~yield'), sameLine, not(not(alt(Ident, Number_, HexNumber, OctalNumber, BinaryNumber, BigInt_, String_))), $),
+  ))),
   ['(', inCtx(field('first', $), many(field('comma', ','), field('rest', $))), ')'],
   [$, 'satisfies', Type],
   arm('import_', field('importKeyword', 'import'), field('form', alt(arm('call', '(', inCtx(field('source', $)), ')'), arm('meta', '.', field('metaKeyword', alt('meta', 'defer', 'source'))), arm('typeArguments', ...typeArgsInExpr(), opt('(', inCtx(sep($, ',')), ')'))))),   // import(e) | import.meta | import.defer / import.source (tsc's parser reads `import.` and a name as a MetaProperty; a call after it is the call LED) | import<T>(args) (instantiation-expression; checker rejects)

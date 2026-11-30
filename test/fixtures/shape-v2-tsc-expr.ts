@@ -825,6 +825,7 @@ export const tscExprShape = defineShape(typescript, {
       yield_: branch('alt', {
         star: node('YieldExpression', { asteriskToken: token('AsteriskToken', 'asterisk'), expression: child('expr') }),
         expr: node('YieldExpression', { expression: orElse(child('expr'), absent) }),
+        exprOutside: node('YieldExpression', { expression: child('expr') }),
       }),
       binaryOp: node('BinaryExpression', { left: child('left'), operatorToken: token(kindOf(BINARY), 'op'), right: child('right') }),
       prefixOp: match(text('op'), {

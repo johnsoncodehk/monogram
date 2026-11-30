@@ -265,7 +265,7 @@ module.exports = grammar({
       seq(optional($.type_params), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", optional(seq(":", $.type)), "=>", choice(seq(optional($._starts_1), $.block), $.expr)),
       seq("async", $._same_line_4, choice(reserved("reserved_2", $.ident), $._names_4), "=>", choice(seq(optional($._starts_1), $.block), $.expr)),
       seq(choice(reserved("reserved_2", $.ident), $._names_2), "=>", choice(seq(optional($._starts_1), $.block), $.expr)),
-      seq("yield", choice(seq($._same_line_5, "*", $.expr), optional(prec.dynamic(2, seq($._same_line_5, $.expr))))),
+      seq("yield", choice(seq($._same_line_5, "*", $.expr), optional(prec.dynamic(2, seq($._same_line_5, $.expr))), seq($._same_line_5, $.expr))),
       seq("(", $.expr, repeat(seq(",", $.expr)), ")"),
       seq(prec.left(18, seq($.expr, "satisfies")), $.type),
       seq("import", choice(seq("(", $.expr, ")"), seq(".", choice("meta", "defer", "source")), seq("<", optional(seq($.type, repeat(seq(",", $.type)), optional(","))), ">", optional(prec.dynamic(2, seq("(", optional(seq($.expr, repeat(seq(",", $.expr)), optional(","))), ")")))))),

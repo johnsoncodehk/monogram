@@ -342,7 +342,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - Expr NUD / arrow: `alt(Block \| !{'{'} Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
 - Expr NUD / asyncArrowIdentifier: `alt(Block \| !{'{'} Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
 - Expr NUD / arrowIdentifier: `alt(Block \| !{'{'} Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
-- Expr NUD / yield_: `alt(sameLine '*' Expr \| opt(sameLine Expr))`: by attempt; takes a mark: branch 0: it can fail after `'*'`
+- Expr NUD / yield_: `alt(when(2:2) sameLine '*' Expr \| when(2:2) opt(sameLin…`: by attempt; takes a mark: branch 0: it can fail after `'*'`; branch 2: a call of Expr can fail after its operand (an operator that requires an assignment target)
 - Expr NUD / yield_: `opt(sameLine Expr)`: by attempt; takes a mark: a call of Expr can fail after its operand (an operator that requires an assignment target)
 - Expr LED / led_lt: `sep(Type, ',')`: by attempt
 - Expr LED / led_lt: `alt('(' sep(Expr, ',') ')' \| Template)`: one token; takes a mark: branch 0: it can fail after `'('`

@@ -340,7 +340,7 @@
   "view": "expression statement",
   "units": 1003,
   "compared": 1001,
-  "identical": 998,
+  "identical": 1001,
   "outOfSubset": 0
  },
  "tsc conformance/es6 top-level statement": {
@@ -348,7 +348,7 @@
   "view": "top-level statement",
   "units": 3283,
   "compared": 2990,
-  "identical": 2987,
+  "identical": 2990,
   "outOfSubset": 293
  },
  "tsc conformance/es6 file": {
@@ -356,7 +356,7 @@
   "view": "file",
   "units": 926,
   "compared": 769,
-  "identical": 766,
+  "identical": 769,
   "outOfSubset": 157
  },
  "tsc conformance/externalModules expression statement": {
