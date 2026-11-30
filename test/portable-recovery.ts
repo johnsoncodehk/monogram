@@ -406,6 +406,14 @@ const REPAIR_CASES: Record<string, [string, [number, number, string][]][]> = {
     // No failure past the tokens left: they are one trailing `$error`.
     ['a: b )', [[5, 6, "unexpected ')'"]]],
   ],
+  yaml: [
+    // An unclosed flow collection at the end: its closer is missing (a closer is supplied where no
+    // token with a width follows it), not the collection a trailing `$error`.
+    ['a: [1', [[5, 5, "expected ']'"]]],
+    ['[1, 2', [[5, 5, "expected ']'"]]],
+    ['a: {b: 1', [[8, 8, "expected '}'"]]],
+    ['x: 1\ny: [1', [[10, 10, "expected ']'"]]],
+  ],
 };
 
 // ── A total lex, where each kind ends (lex-family.ts openForm) ──
