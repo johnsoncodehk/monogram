@@ -370,10 +370,51 @@ export function markupContainerOf(grammar: Grammar): MarkupContainer | null {
   return null;
 }
 
-export function analyzeGrammar(grammar: Grammar) {
-  const tokenNames = new Set(grammar.tokens.map(t => t.name));
+/** A precedence ladder resolved to binding powers: what the Pratt core of a rule reads. Levels are
+ *  spaced 2 apart (level i has bp 2*(i+1)), so `below` (lbp-1) sits between two levels. */
+export interface Ladder {
+  opTable: Map<string, OpInfo>;          // infix and postfix MARKER operators (`[$, op, $]`, `[$, postfix]`)
+  prefixOps: Map<string, OpInfo>;        // prefix marker operators (`[prefix, $]`)
+  noUnaryLhsOps: Set<string>;            // infix ops whose left operand may not be a bare unary-prefix expression (`**`)
+  postfixOpValues: Set<string>;
+  requireAssignTargetOps: Set<string>;   // ops whose operand must be an assignment target (PrecOperator.requireAssignTarget)
+  // Alternative-form LEDs (`[$, connector, …]`): the led binds only where lbp > minBp; a non-null
+  // rhsBp reads its trailing self operand at that bp (else as a full parse of the rule).
+  ledPrecByConnector: Map<string, { lbp: number; rhsBp: number | null }>;
+  // Alternative-form NUDs of a rule ladder (`[connector, …, $]`): the trailing self operand is read
+  // at this bp, as a prefix operator's operand is read at its rbp.
+  nudOperandBp: Map<string, number>;
+  // A node whose MIDDLE child is one of these is a binary form, not an assignment target (`a in b = c`).
+  binaryConnectors: Set<string>;
+  connectorLbp: (connector: string) => number;
+  nudCapOf: (nud: RuleExpr) => number | null;
+  maxBp: number;                         // above every level: the bp no operand is read at
+}
 
-  // ── Precedence table ──
+function finishLadder(levels: number, opTable: Map<string, OpInfo>, prefixOps: Map<string, OpInfo>, noUnaryLhsOps: Set<string>, postfixOpValues: Set<string>, requireAssignTargetOps: Set<string>,
+  ledPrecByConnector: Ladder['ledPrecByConnector'], nudOperandBp: Ladder['nudOperandBp']): Ladder {
+  // Alternative-form binary connectors (`?`, `in`, `as`, …: the MIDDLE child of a ledPrec LED) —
+  // a node with one at child[1] is not a LeftHandSideExpression, so not an assignment target
+  // (`a in b = c`). Ladder INFIX ops are recognized by their operator-tagged leaf instead: the
+  // same text as a LED literal (`<` of `f<T>()`) is punctuation and keeps the call a target.
+  const binaryConnectors = new Set<string>(ledPrecByConnector.keys());
+  // A `cap`-group NUD (an ArrowFunction — the lowest-precedence AssignmentExpression) parses
+  // only when minBp is LOOSER than the named connector's binding power; the value resolves
+  // from the ladder or the ledPrec table.
+  const connectorLbp = (connector: string): number => {
+    const op = opTable.get(connector);
+    if (op) return op.lbp;
+    const lp = ledPrecByConnector.get(connector);
+    if (lp) return lp.lbp;
+    throw new Error(`capExpr / atLevel: connector ${JSON.stringify(connector)} is not a ladder operator or ledPrec connector`);
+  };
+  const nudCapOf = (nud: RuleExpr): number | null =>
+    nud.type === 'group' && nud.capBelow !== undefined ? connectorLbp(nud.capBelow) : null;
+  return { opTable, prefixOps, noUnaryLhsOps, postfixOpValues, requireAssignTargetOps, ledPrecByConnector, nudOperandBp, binaryConnectors, connectorLbp, nudCapOf, maxBp: (levels + 1) * 2 };
+}
+
+/** The grammar's ladder: marker operators by level, and the ledPrec entries anchored to them. */
+function buildGrammarLadder(grammar: Grammar): Ladder {
   const opTable = new Map<string, OpInfo>();
   const prefixOps = new Map<string, OpInfo>();
   // Infix ops whose LEFT operand may not be a bare unary-prefix expression (e.g. `**`).
@@ -417,39 +458,75 @@ export function analyzeGrammar(grammar: Grammar) {
     ledPrecByConnector.set(lp.connector, { lbp, rhsBp: lp.chainRhs ? lbp : null });
   }
 
-  // Alternative-form binary connectors (`?`, `in`, `as`, …: the MIDDLE child of a ledPrec LED) —
-  // a node with one at child[1] is not a LeftHandSideExpression, so not an assignment target
-  // (`a in b = c`). Ladder INFIX ops are recognized by their operator-tagged leaf instead: the
-  // same text as a LED literal (`<` of `f<T>()`) is punctuation and keeps the call a target.
-  const binaryConnectors = new Set<string>(ledPrecByConnector.keys());
+  return finishLadder(grammar.precs.length, opTable, prefixOps, noUnaryLhsOps, postfixOpValues, requireAssignTargetOps, ledPrecByConnector, new Map());
+}
 
-  // A `cap`-group NUD (an ArrowFunction — the lowest-precedence AssignmentExpression) parses
-  // only when minBp is LOOSER than the named connector's binding power; the value resolves
-  // from the ladder or the ledPrec table.
-  const connectorLbp = (connector: string): number => {
-    const op = opTable.get(connector);
-    if (op) return op.lbp;
-    const lp = ledPrecByConnector.get(connector);
-    if (lp) return lp.lbp;
-    throw new Error(`capExpr / atLevel: connector ${JSON.stringify(connector)} is not a ladder operator or ledPrec connector`);
-  };
-  const nudCapOf = (nud: RuleExpr): number | null =>
-    nud.type === 'group' && nud.capBelow !== undefined ? connectorLbp(nud.capBelow) : null;
-  // An atLevel group (`atLevel(op, R)`): the minBp R is read at, so that op's level and every
-  // tighter one bind (lbp > minBp) and every looser one does not. A PREFIX operator (no infix or
-  // postfix use of its text) names its operand's level, its rbp: TypeScript's type assertion
-  // `<T>e` reads `e` as `!`'s operand would be (`<T>a++` is `<T>(a++)`, `<T>a = b` is no assignment
-  // inside the assertion).
+/** A rule's own ladder (RuleDecl.prec): its levels name CONNECTORS, the first literal of a NUD arm
+ *  (`['keyof', $]`) or the first literal after the self `$` of a LED arm (`[$, '|', $]`, read past a
+ *  leading `sameLine`). An arm whose connector is on level i binds as a ladder operator there: a LED
+ *  only where minBp < bp, and its trailing self operand (a LED's or a NUD's) is read at the level's
+ *  rbp (bp, or bp - 1 for a right-associative level). Such an arm must end in that operand, and every
+ *  connector must begin some arm, or the grammar is refused here. */
+function buildRuleLadder(rule: RuleDecl): Ladder {
+  if (hasMarker(rule.body)) throw new Error(`rule ${rule.name}: a rule with its own ladder spells its operators as connectors; its op / prefix / postfix markers read the grammar's ladder`);
+  const ledPrecByConnector: Ladder['ledPrecByConnector'] = new Map();
+  const nudOperandBp: Ladder['nudOperandBp'] = new Map();
+  const levels = rule.prec!;
+  const alts = rule.body.type === 'alt' ? rule.body.items : [rule.body];
+  const isSelf = (e: RuleExpr | undefined): boolean => e?.type === 'ref' && e.name === rule.name;
+  for (let i = 0; i < levels.length; i++) {
+    const level = levels[i];
+    const bp = (i + 1) * 2;
+    const rbp = level.assoc === 'right' ? bp - 1 : bp;
+    for (const op of level.operators) {
+      const c = op.value;
+      if (ledPrecByConnector.has(c) || nudOperandBp.has(c)) throw new Error(`rule ${rule.name}: connector ${JSON.stringify(c)} is on two levels of its ladder`);
+      let used = false;
+      for (const alt of alts) {
+        const items = alt.type === 'seq' ? alt.items : [alt];
+        const head = items[0]?.type === 'notLeftLeaf' ? 1 : 0;
+        const led = isSelf(items[head]);
+        const conn = led ? ledConnector(items.slice(head + 1)) : items[0]?.type === 'literal' ? items[0].value : null;
+        if (conn !== c) continue;
+        if (!isSelf(items[items.length - 1]) || items.length < (led ? head + 3 : 2)) throw new Error(`rule ${rule.name}: the arm of ladder connector ${JSON.stringify(c)} must end in its operand (the rule itself)`);
+        if (led) ledPrecByConnector.set(c, { lbp: bp, rhsBp: rbp });
+        else nudOperandBp.set(c, rbp);
+        used = true;
+      }
+      if (!used) throw new Error(`rule ${rule.name}: ladder connector ${JSON.stringify(c)} begins no arm of the rule`);
+    }
+  }
+  return finishLadder(levels.length, new Map(), new Map(), new Set(), new Set(), new Set(), ledPrecByConnector, nudOperandBp);
+}
+
+export function analyzeGrammar(grammar: Grammar) {
+  const tokenNames = new Set(grammar.tokens.map(t => t.name));
+
+  // ── Precedence ladders ──
+  // The grammar's ladder (Grammar.precs + ledPrecs) is read by every rule that states none; a rule
+  // that states its own (RuleDecl.prec) reads only that one (buildRuleLadder).
+  const grammarLadder = buildGrammarLadder(grammar);
+  const ruleLadders = new Map<string, Ladder>();
+  for (const rule of grammar.rules) if (rule.prec !== undefined) ruleLadders.set(rule.name, buildRuleLadder(rule));
+  const ladderOf = (ruleName: string): Ladder => ruleLadders.get(ruleName) ?? grammarLadder;
+  // An atLevel group (`atLevel(op, R)`): the minBp R is read at, resolved in R's ladder, so that
+  // op's level and every tighter one bind (lbp > minBp) and every looser one does not. A PREFIX
+  // operator (no infix or postfix use of its text) names its operand's level, its rbp: TypeScript's
+  // type assertion `<T>e` reads `e` as `!`'s operand would be (`<T>a++` is `<T>(a++)`, `<T>a = b` is
+  // no assignment inside the assertion).
   const atLevelBp = (g: RuleExpr): number | null => {
     if (g.type !== 'group' || g.atLevel === undefined) return null;
+    if (g.body.type !== 'ref') throw new Error(`atLevel('${g.atLevel}', …): its body must be a reference to a Pratt rule`);
+    const { prefixOps, opTable, ledPrecByConnector, connectorLbp } = ladderOf(g.body.name);
     const pre = prefixOps.get(g.atLevel);
     if (pre !== undefined && !opTable.has(g.atLevel) && !ledPrecByConnector.has(g.atLevel)) return pre.rbp;
     return connectorLbp(g.atLevel) - 1;
   };
 
   // ── Pratt vs ordinary rules ──
+  // A rule is a Pratt rule when it has an operator marker or states its own ladder.
   const prattRules = new Set<string>();
-  for (const rule of grammar.rules) if (hasMarker(rule.body)) prattRules.add(rule.name);
+  for (const rule of grammar.rules) if (hasMarker(rule.body) || ruleLadders.has(rule.name)) prattRules.add(rule.name);
   // atLevel reads a Pratt rule at a binding power: refuse it on anything else, by name.
   const checkAtLevel = (e: RuleExpr, inRule: string): void => {
     if (e.type === 'group' && e.atLevel !== undefined) {
@@ -602,7 +679,6 @@ export function analyzeGrammar(grammar: Grammar) {
     return cornerCycle(leftCorner, rule.name) !== null;
   }
 
-  const maxBp = (grammar.precs.length + 1) * 2;
   const ruleByName = new Map<string, RuleDecl>(grammar.rules.map(r => [r.name, r]));
 
   // Left-recursive rules split two ways against the local transform:
@@ -701,6 +777,8 @@ export function analyzeGrammar(grammar: Grammar) {
   // prune decisions are engine-identical by construction.
   const SEC_TOP: Sec = { s: null, len1: true };
   const ruleSecond = new Map<string, Sec>();
+  // Marker items are the grammar ladder's (a rule with its own ladder has none: buildRuleLadder).
+  const { opTable, prefixOps, postfixOpValues } = grammarLadder;
   const opKeys = new Set<string>([...opTable.keys(), ...postfixOpValues]);
   function suffixFirst(items: RuleExpr[], j: number): Set<string> | null {
     const acc = new Set<string>();
@@ -899,17 +977,16 @@ export function analyzeGrammar(grammar: Grammar) {
 
   return {
     tokenNames,
-    opTable, prefixOps, noUnaryLhsOps, postfixOpValues, requireAssignTargetOps,
-    ledPrecByConnector, binaryConnectors, connectorLbp, nudCapOf, atLevelBp,
+    grammarLadder, ladderOf, atLevelBp,
     prattRules, classifyAlts, classifyLeftRec,
     nullableRules, exprNullable, leftRuleRefs, altsOf, itemsOf,
     isLeftRecursive, leftCorner, residualCorner, cornerCycle,
-    maxBp, ruleByName, leftRecSet, prattClassified, leftRecClassified,
+    ruleByName, leftRecSet, prattClassified, leftRecClassified,
     templateTokenName, templateTokenNames,
     firstSets, exprFirst, ruleSecond, exprSecond, exprSecondBy,
     // The context-word bits each rule's parse reads (grammar-utils.ts ctxObserves): with the rule,
     // the key of a memo entry and of a reusable row.
-    ctxObserve: ctxObserves(grammar, prattRules),
+    ctxObserve: ctxObserves(grammar, new Set([...prattRules].filter((n) => !ruleLadders.has(n)))),
   };
 }
 
@@ -991,7 +1068,8 @@ export function concreteFirst(grammar: Grammar, a: ReturnType<typeof analyzeGram
       case 'quantifier': { const f = first(e.body); return { syms: f.syms, empty: e.kind === '+' ? f.empty : true }; }
       case 'group': return first(e.body);
       case 'sep': return { syms: first(e.element).syms, empty: true };
-      case 'prefix': return { syms: new Set([...a.prefixOps.keys()].map(litSym)), empty: false };
+      case 'prefix': return { syms: new Set([...a.grammarLadder.prefixOps.keys()].map(litSym)), empty: false };   // a marker: the grammar ladder's
+
       default: return seqF([e]);   // a zero-width test alone
     }
   }

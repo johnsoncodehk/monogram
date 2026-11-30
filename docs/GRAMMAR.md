@@ -189,6 +189,21 @@ every operand position (Python's, [`python.ts`](../python.ts); fixture
   ```
 
   The body must be a reference to a Pratt rule; anything else is refused by name.
+- A rule may state its **own ladder** (`rule($ => [...], { prec: [...] })`) instead of reading the
+  grammar's. Its levels, loosest first, name CONNECTORS of the rule's arms (plain strings): the
+  first literal of a NUD arm, the first literal after `$` of a LED arm. An arm whose connector is
+  on a level binds as that level's operator would: a LED only where the enclosing operand is read
+  below its level, and the trailing `$` of either kind is read at the level (left: the level
+  itself, so the next same-level connector belongs to the outer arm; right: one below it). Arms on
+  no level bind as before (a continuation everywhere, a trailing `$` whole). Each connector must
+  begin an arm that ends in `$`, and the rule may have no `op` / `prefix` / `postfix` markers;
+  otherwise the grammar is refused by name. `atLevel(c, Rule)` resolves `c` in `Rule`'s ladder.
+
+  ```ts
+  const Type = rule($ => [Ident, ['keyof', $], ['|', $], [$, '|', $], [$, '&', $], [$, 'extends', $, '?', $, ':', $], [$, '[', ']']],
+    { prec: [right('extends'), left('|'), left('&'), right('keyof')] });
+  // A & B | C & D: (A & B) | (C & D).   keyof A | B: (keyof A) | B.   keyof A[]: keyof (A[]).
+  ```
 
 ## Contexts: `params`, `ctx`, `when`
 

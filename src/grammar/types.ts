@@ -700,6 +700,10 @@ export interface RuleDecl {
   flags: string[];
   // Display name for `expected …` diagnostics only (see api.ts RuleOptions.label).
   label?: string;
+  // The rule's own precedence ladder, loosest level first (api.ts RuleOptions.prec): its operators
+  // are the CONNECTORS of the rule's arms (grammar-analysis.ts buildRuleLadder). Absent: the rule
+  // reads the grammar's ladder (Grammar.precs / ledPrecs).
+  prec?: PrecLevel[];
 }
 
 // when: 'eager' (the default) computes the predicate in every Pratt call's form; 'demand' computes

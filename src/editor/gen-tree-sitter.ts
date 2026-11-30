@@ -855,7 +855,7 @@ function buildPrattRule(rule: RuleDecl, ctx: GrammarJsContext): string {
   // does (a higher number binds tighter, a tie goes by associativity).
   const levels = ctx.grammar.precs;
   const nLevels = levels.length;
-  const bp = bindingPowers(ctx.grammar);
+  const bp = bindingPowers(ctx.grammar).grammarLadder;   // a rule rendered here has operator markers: the grammar's ladder
   const levelNum = (lvl: Grammar['precs'][number], position: 'infix' | 'prefix' | 'postfix'): number => {
     const v = lvl.operators.find(o => o.position === position)!.value;
     const n = position === 'prefix' ? bp.prefixOps.get(v)?.rbp : bp.opTable.get(v)?.lbp;
@@ -1004,7 +1004,7 @@ function overlapOrder(rule: RuleDecl, alts: RuleExpr[], continuation: boolean[],
   const { firstOf } = ctx.terminalSets;
   const consuming = (alt: RuleExpr) => (alt.type === 'seq' ? alt.items : [alt]).filter(x => !ASSERTION_KINDS.has(treeSitterView(x).type));
   const last = (alt: RuleExpr) => { const items = alt.type === 'seq' ? alt.items : [alt]; return treeSitterView(items[items.length - 1]); };
-  const infix = new Set([...bindingPowers(ctx.grammar).opTable].filter(([, o]) => o.position === 'infix').map(([v]) => v));
+  const infix = new Set([...bindingPowers(ctx.grammar).grammarLadder.opTable].filter(([, o]) => o.position === 'infix').map(([v]) => v));
   const keys = alts.map(a => consuming(a).map(x => renderExpr(x, ctx)));
   const out: OverlapOrder = { yields: new Set(), dynamic: new Map(), suffixWeight: 0, connectorFirst: new Set() };
   for (const [j, alt] of alts.entries()) {
@@ -1289,6 +1289,13 @@ function refusalWinners(body: RuleExpr, ctx: GrammarJsContext): Set<RuleExpr> {
  * the CFG would take it (`T extends keyof U ? X : Y`), so after an operand it must not win: it
  * carries `<rule>_refusable`, ordered below `<rule>_operand`, so the reduce wins there (the outer
  * arm takes such a `?`: `keyof T?` nests as `(keyof T)?`, the same tokens accepted).
+ * A rule that states its own ladder (RuleDecl.prec: `|` < `&` < `keyof` …) reads an arm whose
+ * connector is on a level (a NUD's first literal, a LED's first after the self `$`) at that level, as
+ * the parsers do (grammar-analysis.ts buildRuleLadder): such an arm carries the named precedence
+ * `<rule>_level_<i>` with its level's associativity, ordered tightest first and above
+ * `<rule>_operand`, so after its operand a continuation on a tighter level shifts, one on the same
+ * level goes by associativity (`A | B | C` reduces: left), and a looser one reduces (`keyof A | B`).
+ * The arms on no level keep `<rule>_operand`: their operand is read whole, below every level.
  * What the static order gives up: an input the inner operand's continuation starts but cannot
  * finish while the enclosing expression can (`c as | V | -x`, `x as keyof T < b`): the interpreter
  * backtracks to the shorter operand, tree-sitter shows an ERROR (tsc's parser reads a type's
@@ -1301,15 +1308,23 @@ function operandPrecedences(rule: RuleDecl, body: RuleExpr, ctx: GrammarJsContex
   const consuming = (a: RuleExpr) => items(a).filter(x => !ASSERTION_KINDS.has(x.type));
   if (!body.items.some(a => isSelf(consuming(a)[0]))) return null;
   const snake = ctx.ruleSnake.get(rule.name)!;
+  const levels = rule.prec ?? [];
+  // The ladder level of an arm's connector (a NUD's first literal, a LED's first after the self `$`).
+  const levelOf = (c: RuleExpr[]): number => {
+    const conn = isSelf(c[0]) ? c[1] : c[0];
+    return conn?.type === 'literal' ? levels.findIndex(l => l.operators.some(o => o.value === conn.value)) : -1;
+  };
+  const wrap = { left: 'prec.left', right: 'prec.right', none: 'prec' } as const;
   const out = new Map<RuleExpr, string>();
   for (const a of body.items) {
     const all = items(a), c = consuming(a);
     const last = all[all.length - 1];
-    if (c.length >= 2 && isSelf(c[c.length - 1]) && last === c[c.length - 1]) out.set(a, `prec.right('${snake}_operand'`);
+    const level = levelOf(c);
+    if (c.length >= 2 && isSelf(c[c.length - 1]) && last === c[c.length - 1]) out.set(a, level >= 0 ? `${wrap[levels[level].assoc]}('${snake}_level_${level}'` : `prec.right('${snake}_operand'`);
     else if (isSelf(c[0]) && ASSERTION_KINDS.has(last.type) && renderExpr(last, ctx) === 'blank()') out.set(a, `prec.left('${snake}_refusable'`);
   }
-  if (![...out.values()].some(p => p.includes('_operand'))) return null;
-  const names = [`${snake}_operand`, ...([...out.values()].some(p => p.includes('_refusable')) ? [`${snake}_refusable`] : [])];
+  if (![...out.values()].some(p => p.includes('_operand') || p.includes('_level_'))) return null;
+  const names = [...levels.map((_, i) => `${snake}_level_${i}`).reverse(), `${snake}_operand`, ...([...out.values()].some(p => p.includes('_refusable')) ? [`${snake}_refusable`] : [])];
   if (!ctx.precedenceOrders.some(o => o.join() === names.join())) ctx.precedenceOrders.push(names);
   return out;
 }

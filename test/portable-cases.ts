@@ -601,6 +601,21 @@ export const CASES: Case[] = [
     reject: ['a ? b;', 'a ? : c;', 'in b;', 'a instanceof;'],
   },
   {
+    // A rule's own ladder (fixtures/typeprec.ts): a type rule's `extends` < `|` < `&` < `keyof`,
+    // spelled as its arms' connectors, beside an expression rule whose grammar ladder spells `|` and
+    // `&` too. Every engine must nest these as the interpreter does (the trees are compared): an
+    // engine that read the rule's levels in another order, or the grammar's, would nest
+    // `A & B | C & D`, `keyof A | keyof B` or `T & U extends V ? a : b` another way.
+    grammar: 'typeprec', path: './fixtures/typeprec.ts',
+    accept: [
+      'type U = A & B | C & D;', 'type K = keyof A | keyof B;', 'type C = T & U extends V ? a : b;',
+      'type L = | A | B;', 'type M = | A & B | C;', 'type N = & A & B | C;', 'type X = keyof A[];', 'type P = A | B | C;',
+      'type E = A extends B ? C : D extends E ? F : G;', 'type F = A extends B | C ? D | E : F & G;',
+      'type Q = keyof keyof A[K] | B[];', 'type R = (A | B)[] & C;', 'x as A | B | y;', 'x | y as A & B;', 'a & b | c;',
+    ],
+    reject: ['type Z = A |;', 'type Y = A extends B ? C;', 'x as;'],
+  },
+  {
     // The no-`in` (suppress) context: a `for (binding in iterable)` head parses its binding
     // with the `in` led disabled, so `in` belongs to the for-head, not the binding.
     grammar: 'noinjs', path: './fixtures/noinjs.ts',

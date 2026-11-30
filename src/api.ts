@@ -95,6 +95,13 @@ interface RuleOptions {
   // default, `expected a value` with `label: 'a value'`. Messages only; `ruleNameOf`, the CST,
   // and every derived artifact keep the rule name.
   label?: string;
+  // The rule's own precedence ladder, loosest level first, instead of the grammar's: each level
+  // (`left` / `right` / `none` of plain strings) names CONNECTORS of this rule's arms, the first
+  // literal of a NUD arm (`['keyof', $]`) or the first literal after `$` of a LED arm
+  // (`[$, '|', $]`). Such an arm binds as an operator of its level: a LED only where the enclosing
+  // operand is read below its level, and its trailing `$` (a LED's or a NUD's) is read at the
+  // level, as an infix or prefix operator's operand is. TypeScript's `Type`: `|` < `&` < `keyof`.
+  prec?: PrecLevelDef[];
 }
 
 type Element = string | TokenRef | RuleRef | Marker | Combinator;
@@ -772,6 +779,12 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
       body: convertAlternatives(alts, lowering),
       flags: r.opts.type ? ['type'] : [],
       label: r.opts.label,
+      ...(r.opts.prec ? { prec: r.opts.prec.map((p) => ({ assoc: p.assoc, operators: p.operators.map((o) => {
+        // A rule ladder names its arms' connectors; marker operators (prefix / postfix / noUnaryLhs /
+        // assignment-target forms) belong to the grammar's ladder.
+        if (o.position !== 'infix' || o.noUnaryLhs || o.requireAssignTarget || o.assignTargetCtx !== undefined) throw new Error(`rule ${name}: its ladder names connectors (plain strings), not ${JSON.stringify(o.value)} as a marker operator`);
+        return { value: o.value, position: o.position };
+      }) })) } : {}),
     };
   }) satisfies RuleDecl[];
 

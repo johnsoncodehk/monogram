@@ -1674,7 +1674,9 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       r.nudBrackets.forEach((b) => annotateSteps(b.steps));
       r.leds.forEach((b) => annotateSteps(b.steps));
       r.ledClean = r.leds.map((b) => restFailsClean(b.steps.slice(1)));
-      r.ledWhen = r.leds.map((b) => (b.first !== null ? ledGate.get(b.first) ?? null : null));
+      // The grammar's gated leds are the grammar ladder's: a rule with its own ladder reads none.
+      const gated = a.ladderOf(r.name) === a.grammarLadder;
+      r.ledWhen = r.leds.map((b) => (gated && b.first !== null ? ledGate.get(b.first) ?? null : null));
     }
   }
   lookaheads.forEach((x) => annotateSteps(x));
@@ -2764,6 +2766,7 @@ function buildPratt(
   altGuard: (e: RuleExpr, earlier: readonly RuleExpr[]) => Guard, templateTokens: ReadonlySet<string>,
 ): PrattRule {
   const alts = body.type === 'alt' ? body.items : [body];
+  const L = a.ladderOf(name);   // the rule's own ladder, else the grammar's
   const nudToks: string[] = [];
   const nudBrackets: Bracket[] = [];
   const nudSeqs: Step[][] = [];
@@ -2814,11 +2817,11 @@ function buildPratt(
       }
       if (items[0].type === 'prefix') {
         if (!sawPrefix) {
-          if ([...a.prefixOps.values()].some((info) => info.capBp === undefined)) { nudOrder.push({ kind: 'prefix' }); nudNames.push(names.ops!.prefix); }
+          if ([...L.prefixOps.values()].some((info) => info.capBp === undefined)) { nudOrder.push({ kind: 'prefix' }); nudNames.push(names.ops!.prefix); }
           // A capped prefix operator (cappedPrefix) is the sequence `op $` with its operand at the
           // level's rbp (a ruleBp step), a candidate only below its level (capBelow): the existing
           // steps and guard, so no target spells anything new. Its node is that sequence's.
-          for (const [op, info] of a.prefixOps) {
+          for (const [op, info] of L.prefixOps) {
             if (info.capBp === undefined) continue;
             const arm: RuleExpr = { type: 'seq', items: [{ type: 'literal', value: op }, { type: 'ref', name }] };
             nudOrder.push({ kind: 'seq', index: nudSeqs.length, capBp: info.capBp }); nudNames.push(names.ops!.prefix);
@@ -2830,7 +2833,7 @@ function buildPratt(
       }
       // A capExpr (arrow function): an assignment-level group{capBelow}.
       if (items.length === 1 && items[0].type === 'group' && items[0].capBelow !== undefined) {
-        const capBp = a.nudCapOf(items[0]);
+        const capBp = L.nudCapOf(items[0]);
         if (capBp === null) throw new Error(`portable: capBelow connector '${items[0].capBelow}' has no binding power (rule ${name})`);
         const b = items[0].body;
         nudOrder.push({ kind: 'capped', index: nudCapped.length }); nudNames.push(armName(alt));
@@ -2838,7 +2841,13 @@ function buildPratt(
         nudCapped.push({ steps: (b.type === 'seq' ? b.items : [b]).map((it) => stepOfPratt(it)), capBp });
         continue;
       }
-      if (items[0].type === 'literal') { nudOrder.push({ kind: 'bracket', index: nudBrackets.length }); nudNames.push(armName(alt)); nudBrackets.push({ first: items[0].value, steps: items.map((it) => stepOfPratt(it)) }); nudWritten.push(alt); continue; }
+      if (items[0].type === 'literal') {
+        const steps = items.map((it) => stepOfPratt(it));
+        // A NUD of a rule ladder (`['keyof', $]`): its trailing self operand is read at its level's bp.
+        const bp = L.nudOperandBp.get(items[0].value), last = steps[steps.length - 1];
+        if (bp !== undefined && last?.t === 'rule' && last.name === name) steps[steps.length - 1] = { t: 'ruleBp', name, bp, ...(last.field !== undefined ? { field: last.field } : {}), src: last.src };   // keeps the operand's names
+        nudOrder.push({ kind: 'bracket', index: nudBrackets.length }); nudNames.push(armName(alt)); nudBrackets.push({ first: items[0].value, steps }); nudWritten.push(alt); continue;
+      }
       // A single transparent group (no context) unwraps to its body (an explicit grouping).
       let nudItems = items;
       if (items.length === 1 && items[0].type === 'group' && items[0].ctx === undefined && items[0].when === undefined && items[0].atLevel === undefined) {
@@ -2858,7 +2867,7 @@ function buildPratt(
     if (rest[0].type === 'postfix') { sawPostfix = true; postfixSameLine = hasSameLine; continue; }   // postfix operator (`x++`), restricted when `$ sameLine ++`
     const conn = ledConnector(restAll);
     if (conn !== null) {
-      const prec = a.ledPrecByConnector.get(conn);   // { lbp, rhsBp } for ternary/in/instanceof
+      const prec = L.ledPrecByConnector.get(conn);   // { lbp, rhsBp } for ternary/in/instanceof
       const steps = rest.map((it) => stepOfPratt(it));
       const last = steps[steps.length - 1];
       const lastIsOperand = last !== undefined && last.t === 'rule' && last.name === name;   // open binary/ternary operand
@@ -2909,15 +2918,15 @@ function buildPratt(
     return stepOf(e);   // names its step itself (`named` again finds the same names)
   }
   const prefix = sawPrefix
-    ? [...a.prefixOps.entries()].filter(([, info]) => info.capBp === undefined).map(([op, info]) => ({ op, rbp: info.rbp, requireAssignTarget: !!info.requireAssignTarget, form: (a.postfixOpValues.has(op) ? FORM_NOT_TARGET : FORM_UNARY) as AssignForm, ...(info.when ? { when: info.when } : {}) }))
+    ? [...L.prefixOps.entries()].filter(([, info]) => info.capBp === undefined).map(([op, info]) => ({ op, rbp: info.rbp, requireAssignTarget: !!info.requireAssignTarget, form: (L.postfixOpValues.has(op) ? FORM_NOT_TARGET : FORM_UNARY) as AssignForm, ...(info.when ? { when: info.when } : {}) }))
     : [];
   const binary = sawBinary
-    ? [...a.opTable.entries()].filter(([, info]) => info.position === 'infix').map(([op, info]) => ({ op, lbp: info.lbp, rbp: info.rbp, requireAssignTarget: !!info.requireAssignTarget, noUnaryLhs: a.noUnaryLhsOps.has(op), ...(info.assignTargetCtx !== undefined ? { assignTargetCtx: true as const } : {}) }))
+    ? [...L.opTable.entries()].filter(([, info]) => info.position === 'infix').map(([op, info]) => ({ op, lbp: info.lbp, rbp: info.rbp, requireAssignTarget: !!info.requireAssignTarget, noUnaryLhs: L.noUnaryLhsOps.has(op), ...(info.assignTargetCtx !== undefined ? { assignTargetCtx: true as const } : {}) }))
     : [];
   const postfix = sawPostfix
-    ? [...a.opTable.entries()].filter(([, info]) => info.position === 'postfix').map(([op, info]) => ({ op, lbp: info.lbp, requireAssignTarget: !!info.requireAssignTarget }))
+    ? [...L.opTable.entries()].filter(([, info]) => info.position === 'postfix').map(([op, info]) => ({ op, lbp: info.lbp, requireAssignTarget: !!info.requireAssignTarget }))
     : [];
-  const ledForm = leds.map((l): AssignForm => a.binaryConnectors.has(l.first) ? FORM_NOT_TARGET : FORM_TARGET);
+  const ledForm = leds.map((l): AssignForm => L.binaryConnectors.has(l.first) ? FORM_NOT_TARGET : FORM_TARGET);
   const endsInOperand = (steps: Step[]): boolean => { const l = steps[steps.length - 1]; return l !== undefined && l.t === 'rule' && l.name === name; };
   // A NUD ending in an operand read at an operator's level (a capped prefix operator's `op operand`,
   // a type assertion's `<T> operand`) is prefix-shaped: it closes the tail and has the prefix form.

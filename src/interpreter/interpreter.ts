@@ -76,10 +76,9 @@ export function createParser(grammar: Grammar) {
   const markupContainer = markupContainerOf(grammar);
 
   const {
-    opTable, prefixOps, noUnaryLhsOps, postfixOpValues,
-    ledPrecByConnector, binaryConnectors, nudCapOf, atLevelBp,
+    grammarLadder, ladderOf, atLevelBp,
     prattRules, prattClassified, leftRecClassified, leftRecSet, ruleByName,
-    nullableRules, exprNullable, maxBp, templateTokenName, templateTokenNames,
+    nullableRules, exprNullable, templateTokenName, templateTokenNames,
     firstSets, exprFirst, exprSecond, ctxObserve,
   } = analyzeGrammar(grammar);
   const reentered = reenteredRules(grammar);
@@ -109,13 +108,23 @@ export function createParser(grammar: Grammar) {
   // A gated led (LedPrec.when): it exists only where the word passes the test.
   const ledWhenOf = new Map<object, { mask: number; val: number }>();
   const ledWhen = new Map((grammar.ledPrecs ?? []).flatMap((lp) => (lp.when !== undefined ? [[lp.connector, whenTest(lp.when, grammar.params)] as const] : [])));
-  for (const [ruleName, { leds }] of prattClassified.entries()) {
+  // A NUD of a rule ladder whose connector is on a level (Ladder.nudOperandBp): its trailing self
+  // operand is read at that bp, as a prefix operator's operand is.
+  const nudBpOf = new Map<object, number>();
+  for (const [ruleName, { leds, nuds }] of prattClassified.entries()) {
+    const ladder = ladderOf(ruleName);
+    for (const nud of nuds) {
+      const first = nud.type === 'seq' ? nud.items[0] : nud;
+      const bp = first?.type === 'literal' ? ladder.nudOperandBp.get(first.value) : undefined;
+      if (bp !== undefined) nudBpOf.set(nud, bp);
+    }
     for (const led of leds) {
       const conn = ledConnector(led.items);
       if (conn === null) continue;
-      const gate = ledWhen.get(conn);
+      // The grammar's gated leds are the grammar ladder's: a rule with its own ladder reads none.
+      const gate = ladder === grammarLadder ? ledWhen.get(conn) : undefined;
       if (gate !== undefined) ledWhenOf.set(led, gate);
-      const lp = ledPrecByConnector.get(conn);
+      const lp = ladder.ledPrecByConnector.get(conn);
       if (!lp) continue;
       if (lp.rhsBp !== null) {
         const last = led.items[led.items.length - 1];
@@ -707,6 +716,7 @@ export function createParser(grammar: Grammar) {
     // element / call / non-null (`!`) tail has no `$operator` leaf at head or tail → passes.
     const notAssignTarget = (node: CstNode): boolean => {
       if (unaryNodes.has(node)) return true;
+      const { prefixOps, postfixOpValues, binaryConnectors } = ladderOf(node.rule);
       const cs = node.children;
       if (cs.length === 0) return false;
       const head = cs[0];
@@ -751,6 +761,7 @@ export function createParser(grammar: Grammar) {
       // all below maxBp = 2 * (levels + 1): the non-op LEDs are therefore never skipped by
       // `maxBp <= minBp` (the skip this replaces; docs/CORRECTNESS.md). A new caller that passes
       // more (an operator's level read by atLevel, say) fails here, loudly.
+      const { maxBp } = ladderOf(rule.name);
       if (minBp >= maxBp) throw new Error(`parsePratt: ${rule.name} read at bp ${minBp}, not below maxBp ${maxBp}`);
       const saved = pos;
       const node = prattCore(rule, minBp);
@@ -759,6 +770,7 @@ export function createParser(grammar: Grammar) {
     }
     function prattCore(rule: RuleDecl, minBp: number): CstNode | null {
       const { nuds, leds, postfixSameLine } = prattClassified.get(rule.name)!;
+      const { opTable, prefixOps, noUnaryLhsOps, postfixOpValues, nudCapOf } = ladderOf(rule.name);
       const saved = pos;
       _prattCapped = false;   // reset; set true only on a capped (arrow) return
 
@@ -819,7 +831,8 @@ export function createParser(grammar: Grammar) {
           continue;
         }
 
-        const children = matchExpr(nud);
+        const nudBp = nudBpOf.get(nud);
+        const children = nudBp === undefined ? matchExpr(nud) : matchSeqAtBp(items, rule, nudBp);
         if (children !== null && pos > bestNudPos) {
           const startOff = children.length > 0 ? childOffset(children[0]) : offset();
           const endOff = children.length > 0 ? childEnd(children[children.length - 1]) : offset();
@@ -827,7 +840,7 @@ export function createParser(grammar: Grammar) {
           tw?.built(lhs, nud);
           bestNudPos = pos;
           const endsSelf = selfRefName(items[items.length - 1], rule.name);
-          const unary = selfAtLevel(items[items.length - 1], rule.name);
+          const unary = nudBp !== undefined || selfAtLevel(items[items.length - 1], rule.name);
           nudClosed = endsSelf || unary;
           if (unary) unaryNodes.add(lhs);
           // The LONGEST match wins; record whether it is capped: a capped arm, or one whose
@@ -877,14 +890,7 @@ export function createParser(grammar: Grammar) {
           if (lp !== undefined && lp.rhsBp !== null) {
             // Chain-rhs led ('in'/'instanceof'): the trailing self-operand parses at the
             // level's bp (left-chaining like a ladder op), not as a full expression.
-            const head = matchSeq(led.items.slice(0, -1));
-            if (head !== null) {
-              const rhs = parsePratt(rule, lp.rhsBp);
-              children = rhs !== null ? [...head, rhs] : null;
-            } else {
-              children = null;
-            }
-            if (children === null) pos = ledSaved;
+            children = matchSeqAtBp(led.items, rule, lp.rhsBp);
           } else {
             children = matchSeq(led.items);
           }
@@ -991,6 +997,16 @@ export function createParser(grammar: Grammar) {
       // capped returns above make THIS node capped.
       _prattCapped = false;
       return lhs;
+    }
+
+    // A sequence ending in a self operand read at `bp` (a chain-rhs led; a NUD of a rule ladder):
+    // the items before it as written, then the operand at that bp. A failure leaves `pos` as it was.
+    function matchSeqAtBp(items: RuleExpr[], rule: RuleDecl, bp: number): CstChild[] | null {
+      const saved = pos;
+      const head = matchSeq(items.slice(0, -1));
+      const rhs = head !== null ? parsePratt(rule, bp) : null;
+      if (rhs === null) { pos = saved; return null; }
+      return [...head!, rhs];
     }
 
     // Match a RuleExpr, return children or null
