@@ -4,7 +4,7 @@
 // index LEDs), and a CST→JSON printer over stdin. It is the reference rendering — its CST
 // is checked byte-for-byte against the interpreter (createParser), so a divergence in the
 // portable logic surfaces here before Go/Rust are compiled.
-import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW } from '../ir/indent-family.ts';
+import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type NudRef, type Step, type Alt, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ReusePlan, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, groupByPreserveOrder, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, binLeftOps, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
@@ -495,9 +495,10 @@ function tsFlagTable(name: string, flags: boolean[]): string {
 
 // Indent mode: the lexer is the shared family's (src/ir/indent-family.ts); here its ints become
 // tokens. A token's flags beyond nl are its own field (Tok.fl), read by the flag steps (tsSteps sameLine).
-function indentLexerTS(ids: LexIdPlan, scans: string): string {
-  return `${renderIdTablesTS(ids, true)}${scans}function lexAll(src: string): [Tok[], LexErr | null] {
-  const r = ${INDENT_LEX_FN}(src), n = r[r.length - 1]!;
+// recovery: lexAll takes `total` (default false: the strict entries lex as the default module does).
+function indentLexerTS(ids: LexIdPlan, scans: string, recovery: boolean): string {
+  return `${renderIdTablesTS(ids, true)}${scans}function lexAll(src: string${recovery ? ', total = false' : ''}): [Tok[], LexErr | null] {
+  const r = ${INDENT_LEX_FN}(src${recovery ? ', total' : ''}), n = r[r.length - 1]!;
   const toks: Tok[] = new Array(n);
   for (let i = 0; i < n; i++) { const kf = r[4 * i + 2]!; toks[i] = { off: r[4 * i]!, end: r[4 * i + 1]!, nl: (kf & 1) !== 0, kid: kf >> 3, lid: r[4 * i + 3]!, fl: kf & ${TOK_COMMENT | TOK_FLOW} }; }
   const kind = r[r.length - 4]!;
@@ -510,7 +511,7 @@ const tsLexErr = (ir: ParserIR): string => (ir.indent ? TS_LEX_ERR.replace("  re
 function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery: boolean): string {
   const scanFns = shared.lexScan(ir, recovery);
   const scans = scanFns ? scanFns + '\n' : '';
-  if (ir.indent) return indentLexerTS(ids, scans);
+  if (ir.indent) return indentLexerTS(ids, scans, recovery);
   const rx = ir.regexCtx;
   const tpl = ir.tpl;
   const nl = ir.newlineCfg;
@@ -3756,7 +3757,8 @@ function enBack(p: number): void { back(p); }
 function enPeekKid(): number { const t = peek(); return t === null ? -1 : t.kid; }
 function enPeekLid(): number { const t = peek(); return t === null ? -1 : t.lid; }
 function enPeekNl(): boolean { const t = peek(); return t !== null && t.nl; }
-function enLit(l: number): boolean { return matchLitW(l); }
+function enPeekWide(): boolean { const t = peek(); return t !== null && t.end > t.off; }
+${ir.indent ? 'function enPeekFl(f: number): boolean { const t = peek(); return t !== null && (t.fl & f) !== 0; }\n' : ''}function enLit(l: number): boolean { return matchLitW(l); }
 function enComp(l: number): boolean { return _matchComp(l); }
 function enTok(k: number): boolean { return matchTokW(k); }
 function enAhead(set: number, is: boolean): boolean { return ahead(set, is); }
@@ -3909,7 +3911,7 @@ export function parseTotal<H>(src: string, builder: Builder<H>): { root: H | nul
   _rwork = [0, 0, 0];
   const [ts, err] = lexAll(src, true);
   // A lexer error a total lex does not continue past: no root, and parse()'s error (the strict lex's).
-  if (err !== null && err.kind === 3) { const e = lexAll(src)[1] ?? err; return { root: null, errors: [{ offset: e.off, end: Math.max(e.off, e.end), message: lexError(src, e).message }] }; }
+  if (err !== null && ${hardLexTest(!!ir.indent, 'err.kind', '===')}) { const e = lexAll(src)[1] ?? err; return { root: null, errors: [{ offset: e.off, end: Math.max(e.off, e.end), message: lexError(src, e).message }] }; }
   if (err === null) return parseTotalToks(src, ts, false, [], builder);
   // A lexer error the total lex continued past: parse()'s error is the strict lex's (or the strict parse's).
   const strict = strictOf(src, builder);
@@ -3968,7 +3970,10 @@ function hasUnknownTok(ts: Tok[]): boolean { for (const t of ts) if (t.kid === 0
  * validate: align() also reports whether the tokens equal a fresh total lex's.
  */
 export function createTotalDoc(src: string, opts?: { validate?: boolean }): { text(): string; tokens(): Token[]; lexDiagnostics(): Diagnostic[]; lexError(): { off: number; message: string } | null; root(): Cst | null; errors(): Diagnostic[]; strict(): Diagnostic | undefined; align(): TotalAlign | null; edit(edits: Edit[]): void } {
-  const validate = opts?.validate === true;
+${ir.indent ? `  // TRANSITION (indent mode): no total document. It rebuilds its tokens from AlignMeta, as createDoc
+  // does. Exit: documents of indent grammars land.
+  if (src !== undefined) throw new Error('createTotalDoc: an indent grammar has no incremental document yet');
+` : ''}  const validate = opts?.validate === true;
   let text = src;
   let [meta, err] = scanMetaTotal(src);
   if (err !== null) meta = [];

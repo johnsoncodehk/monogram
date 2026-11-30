@@ -3503,11 +3503,12 @@ export function formatFirstBytes(fb: LexFirstBytes | null): string {
 export const REC_RD = 0, REC_PRATT = 1;
 export const REC_S_LIT = 0, REC_S_COMP = 1, REC_S_TOK = 2, REC_S_TPLTOK = 3, REC_S_RULE = 4, REC_S_RULEBP = 5, REC_S_STAR = 6, REC_S_OPT = 7,
   REC_S_SEP = 8, REC_S_ALTLIT = 9, REC_S_ALT = 10, REC_S_LOOK = 11, REC_S_AHEAD = 12, REC_S_AHEADCTX = 13, REC_S_SEQ = 14, REC_S_SAMELINE = 15,
-  REC_S_CTX = 16, REC_S_SHARED = 17, REC_S_WHEN = 18;
+  REC_S_CTX = 16, REC_S_SHARED = 17, REC_S_WHEN = 18, REC_S_FLAG = 21;
 // A Pratt rule's NUD arms (PrattRule.nudOrder), by tag.
 export const REC_N_TOK = 0, REC_N_BRACKET = 1, REC_N_SEQ = 2, REC_N_CAPPED = 3, REC_N_PREFIX = 4;
 // whole: the scope of an attempt is the whole input (no top-level element: the trailer's el is -1).
-export type RecoveryTables = { data: number[]; ruleAt: number[]; whole: boolean };
+// stateKinds: the trailer holds kinds a lexer gives by its state (cell 8).
+export type RecoveryTables = { data: number[]; ruleAt: number[]; whole: boolean; stateKinds: boolean };
 // The rule names total parsing reserves (emit option `recovery`): its repair nodes. Their ids come
 // after the grammar's (ArenaIdPlan.ruleNames) in a module emitted with the option; a builder is
 // offered them through node / finish like any rule's.
@@ -3580,7 +3581,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
       case 'ahead': return emit([REC_S_AHEAD, s.set, s.is ? 1 : 0]);
       case 'aheadCtx': return emit([REC_S_AHEADCTX, s.set, s.is ? 1 : 0]);
       case 'seq': { const b = list(s.steps); return emit([REC_S_SEQ, ref(b)]); }
-      case 'sameLine': if (s.flag !== undefined) throw new Error('portable: total parsing of an indent grammar is not supported yet (the emit option `recovery`)'); return emit([REC_S_SAMELINE]);
+      case 'sameLine': return emit(s.flag === undefined ? [REC_S_SAMELINE] : [REC_S_FLAG, s.flag]);
       case 'when': return emit([REC_S_WHEN, s.mask, s.val]);
       case 'assignTarget': throw new Error('portable recovery: unreachable (recoveryTables refuses target contexts)');
       case 'mk': case 'mkTest': throw new Error('portable recovery: markup-mode grammars have no total parsing yet (parse and parseWith are available)');
@@ -3672,6 +3673,11 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   const words = ctxWordLids(ir, ids);
   const ctxWords = emit([words.length, ...words.flatMap((w) => [Math.log2(w.bit), w.lid])]);
   const [errId, missId] = reservedRuleIds(ar);
-  data[2 + n] = emit([errId, missId, rid(ir.entry), ref(el), ref(sync), ref(litFirst), ref(ctxWords), ir.ctxWords.length]);
-  return { data, ruleAt, whole: el < 0 };
+  // The kinds a lexer gives by its state, not by the text at the position: indent mode's layout
+  // tokens and its block scalar (IndentPlan: the indent stack decides them). Total parsing never
+  // supplies one (recovery-family.ts riMiss): no text put in its place is that token.
+  const stateKinds = ir.indent ? [ir.indent.indentToken, ir.indent.dedentToken, ir.indent.newlineToken, ...(ir.indent.blockScalar ? [ir.indent.blockScalar.token] : [])] : [];
+  const states = stateKinds.length ? [ref(emit([stateKinds.length, ...stateKinds.map((k) => kidOf(ids, k))]))] : [];
+  data[2 + n] = emit([errId, missId, rid(ir.entry), ref(el), ref(sync), ref(litFirst), ref(ctxWords), ir.ctxWords.length, ...states]);
+  return { data, ruleAt, whole: el < 0, stateKinds: stateKinds.length > 0 };
 }
