@@ -14,7 +14,6 @@ import { join } from 'node:path';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { computeNullableRules } from '../src/grammar/grammar-analysis.ts';
 import { emitParser } from '../src/targets/target.ts';
-import { jsTarget } from '../src/targets/target-js.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
 import { defineShape, shapeCoverage, child, node } from '../src/shape.ts';
 import { token, rule, defineGrammar, many, opt, plus, oneOf, range } from '../src/api.ts';
@@ -122,8 +121,8 @@ for (const [name, entry] of [['typescript', 'Program'], ['javascript', 'Program'
 
 // ── 5. YAML: the rules that used to be nullable keep every empty / property-only form ──
 // Node, FlowNode and FlowMapEntry were rewritten to require content (FlowSeqEntry and AfterDocEnd
-// followed); emptiness now comes from `opt(...)` at the use sites. Interpreter and emitted parser
-// must both keep these accept/reject verdicts.
+// followed); emptiness now comes from `opt(...)` at the use sites. The interpreter and the TS target's
+// parser (its strict `parse`: a tree, or null / a lexer error) must both keep these verdicts.
 if (yaml) {
   const nullableNow = computeNullableRules(yaml).nullableRules;
   for (const r of ['Node', 'FlowNode', 'FlowMapEntry', 'FlowSeqEntry', 'AfterDocEnd']) check(`yaml ${r} is non-nullable`, !nullableNow.has(r));
@@ -138,9 +137,9 @@ if (yaml) {
   const interp = createParser(yaml);
   const iOk = (s: string) => { try { interp.parse(s); return true; } catch { return false; } };
   const file = join(scratchDir('nullable-rules'), 'yaml.ts');
-  writeFileSync(file, emitParser(yaml, jsTarget));
-  const em = (await import(file + '?v=' + Date.now())).createParser();
-  const eOk = (s: string) => { try { return em.parse(s).errors.length === 0; } catch { return false; } };
+  writeFileSync(file, emitParser(yaml, tsTarget));
+  const em = await import(file + '?v=' + Date.now());
+  const eOk = (s: string) => { try { return em.parse(s) !== null; } catch { return false; } };
   for (const s of accept) check(`yaml accepts ${JSON.stringify(s)} (interpreter + emitted)`, iOk(s) && eOk(s));
   for (const s of reject) check(`yaml rejects ${JSON.stringify(s)} (interpreter + emitted)`, !iOk(s) && !eOk(s));
 
