@@ -48,6 +48,8 @@ import { FACTS as RS_FACTS } from '../src/targets/target-rust.ts';
 // mutant's DAMAGE and STABILITY against its original: recovery-contract.ts damage) are printed for
 // the TS target; docs/TARGETS.md records them. Not gated: the seeded mutants are redrawn whenever a
 // grammar literal or an accept row changes, so a floor would be re-measured on every such change.
+// SINGLE (RECOVERY_SINGLE_RECORD) is the exception, a ratchet: it is the one measure shown to tell a
+// good repair from a bad one, so a change that lowers it must say so in the record.
 const RECOVERY_MUTANTS = 3, RECOVERY_SEED = 20261123;
 // 3 -> 4 (the NUD, list and choice repairs): measured max 3.07 (typescript, `export @aa  true`: a
 // short input, where the attempts' fixed work dominates); javascript 1.11.
@@ -86,6 +88,28 @@ const TOTAL_K = 3;
 // names no related location (`let }aa ;`: the interpreter's farthest 5, the engine none; `export  ,aa ;`:
 // the interpreter none, the engine 8).
 const RECOVERY_FARTHEST_FLOOR: Record<string, number> = { javascript: 5329, typescript: 6372 };
+// SINGLE, the repair-cost measure (scratch recovery-q, NOTES.md section 4): a mutant made by ONE edit
+// that a single repair inverts (a token deleted: one `$missing` puts it back; a token inserted: one
+// `$error` over it takes it out) is SINGLE when its tree has exactly one diagnostic and no `$error`
+// holds more than one token: the repair costs no more than the edit. SINGLE = 0 means the engine chose
+// a costlier repair than the inverse edit, which always exists (`if (x { y(); }` read as an arrow
+// `x $missing(=>) {…}` and then a fallback over the statement). Unlike the bench's diagnostic counts,
+// STABLE and DAMAGE (N = 1), it told ten repairs judged good by reading the trees from ten judged bad,
+// 10 / 10 against 0 / 10 (SINGLE_CASES below pins those twenty).
+// Its denominator is decided by construction (singleEdit): the rejected mutants whose edit is a
+// deletion or an insertion of exactly one token of the oracle lexer, the other tokens unchanged.
+// Not counted: a REPLACEMENT (mutationEdits' third kind: its inverse is two repairs, an `$error` and a
+// `$missing`), an edit that joins or splits tokens (a literal glued to its neighbour: `a+b` with a
+// `+` inserted lexes `++`), an edit the oracle lexer refuses, and a mutant of a text the oracle rejects.
+// A RATCHET per grammar, every target: the share may not go DOWN from the record (a change that
+// trades good repairs away fails here); a rise is printed, and the landing that makes it raises the
+// record. [SINGLE mutants, the denominator]. Like the farthest floor above, the record is re-measured
+// when an accept row or a grammar literal redraws the mutants; say why in a line here when it moves.
+// Recorded on master ca4bb906 (land/recovery-single-measure): the gate's mutants, every target alike.
+const RECOVERY_SINGLE_RECORD: Record<string, [number, number]> = {
+  javascript: [315, 480], typescript: [685, 1112], calc: [25, 29], cappedcalc: [18, 20], envspec: [11, 15], envtpl: [4, 6],
+  html: [22, 35], wholeentry: [10, 11], prattentry: [4, 6], emptyentry: [2, 3], indentframe: [7, 10], yaml: [4, 22], nestedentry: [9, 14],
+};
 const FARTHEST_HINT = / \[farthest: offset (\d+) near [\s\S]*\]$/;
 // P10 EXPECTED-FAIL on `$missing`-only repairs, by class. GREEDY CAPTURE: the repair is right by
 // position (each supplied token is where the derivation needs it), but the substituted token is
@@ -166,6 +190,29 @@ const mapTree = (x: unknown, u: (b: number) => number): unknown => {
   if (x === null || typeof x !== 'object') return x;
   return Object.fromEntries(Object.entries(x).map(([k, y]) => [k, k === 'offset' || k === 'end' ? u(y as number) : mapTree(y, u)]));
 };
+// SINGLE's denominator (RECOVERY_SINGLE_RECORD): whether the mutant is one token deleted from, or one
+// token inserted into, its original, every other token unchanged (the oracle lexer's tokens with a
+// width; a layout token of none is the indent lexer's, not the text's).
+function singleEdit(m: Mutant, tokenize: (s: string) => Tok[]): boolean {
+  if (m.del > 0 && m.ins > 0) return false;
+  let o: Tok[], t: Tok[];
+  try { o = tokenize(m.orig).filter((x) => x.text.length > 0); t = tokenize(m.src).filter((x) => x.text.length > 0); } catch { return false; }
+  // The longer stream holds the edited token at `at`, of the edit's length; without it the two are one.
+  const [long, short, len] = m.ins > 0 ? [t, o, m.ins] : [o, t, m.del];
+  if (long.length !== short.length + 1) return false;
+  const k = long.findIndex((x) => x.offset === m.at);
+  if (k < 0 || long[k]!.text.length !== len) return false;
+  return short.every((x, j) => x.text === long[j < k ? j : j + 1]!.text);
+}
+type CstNode = { rule?: string; tokenType?: string; offset: number; end: number; children?: CstNode[] };
+// SINGLE of one outcome: exactly one diagnostic (a repair, or a total lex's), its node no `$error` over
+// more than one token with a width.
+function isSingle(t: Total): boolean {
+  if (t.errors.length !== 1 || t.cst === undefined) return false;
+  const width = (x: CstNode): number => x.children ? x.children.reduce((a, y) => a + width(y), 0) : x.end > x.offset ? 1 : 0;
+  const over = (x: CstNode): boolean => x.rule === '$error' ? width(x) > 1 : (x.children ?? []).some(over);
+  return !over(JSON.parse(t.cst) as CstNode);
+}
 async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracleOut: (src: string) => Outcome, base: string[], tokenize: (s: string) => Tok[]): Promise<void> {
   const edits = mutationEdits(grammar, (s) => tokenize(s).map((t) => ({ offset: t.offset, text: t.text })), [...c.accept, ...(c.grammar === 'typescript' ? CURATED_TS : [])], RECOVERY_MUTANTS, RECOVERY_SEED);
   const mutants = edits.map((m) => m.src);
@@ -188,6 +235,8 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
   // A plan whose scope is the whole input (recovery-contract.ts checkContract `whole`).
   const pir = portableIR(grammar), lids = buildLexIdPlan(pir), whole = recoveryTables(pir, lids, buildArenaIdPlan(pir, lids)).whole;
   const mutantSet = new Set(mutants);
+  // SINGLE's denominator (singleEdit), of the mutants whose original the oracle accepts.
+  const oneEdit = new Set([...editOf.values()].filter((m) => want[index.get(m.orig) ?? -1]?.ok === true && singleEdit(m, tokenize)).map((m) => m.src));
   let ref: Total[] | null = null;
   for (const r of runners) {
     const raw = r.total(srcs);
@@ -205,6 +254,7 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
     const p10Hits = p10Lists.map(() => 0);
     const p10Failing = new Set<string>();
     const bad: string[] = [];
+    let singleN = 0, singleK = 0, mutRec = 0;
     let acc = 0, rec = 0, lexEq = 0, lexTot = 0, maxK = 0, maxAtt = 0, maxScope = 0;
     const rows: (ContractRow | null)[] = [];
     const at = (i: number) => JSON.stringify(srcs[i]!.length > 90 ? srcs[i]!.slice(0, 90) + '…' : srcs[i]);
@@ -263,6 +313,8 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
         const fo = relOff >= 0 ? relOff : off;
         if (first === fo) farFirstEq++; else if (first < fo) farFirstBefore++; else farFirstAfter++;
       }
+      if (mutantSet.has(srcs[i]!)) mutRec++;
+      if (oneEdit.has(srcs[i]!)) { singleN++; if (isSingle(g)) singleK++; }
       if (g.maxAttempts > RM_MAX_BARS + 1) bad.push(`recovery: a scope took ${g.maxAttempts} attempts, over ${RM_MAX_BARS + 1} — ${at(i)}`);
       let nTok = lexTotal?.(srcs[i]!)?.length ?? 0;
       if (!lexTotal) try { nTok = tokenize(srcs[i]!).length; } catch { /* counted as no token */ }
@@ -293,6 +345,10 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
       const got = r.total([src])[0]!.errors.map((e) => [e[0], e[1], e[2]]);
       if (JSON.stringify(got) !== JSON.stringify(diags)) bad.push(`repair: ${JSON.stringify(src)} gives ${JSON.stringify(got)}, expected ${JSON.stringify(diags)}`);
     }
+    for (const [src, want] of SINGLE_CASES[c.grammar] ?? []) {
+      const got = isSingle(r.total([src])[0]!);
+      if (got !== want) bad.push(`single: ${JSON.stringify(src)} is ${got ? '' : 'not '}SINGLE, pinned ${want ? '' : 'not '}SINGLE`);
+    }
     if (r.lexToks) {
       const again = r.total(srcs);
       got.forEach((g, i) => { if (JSON.stringify(g) !== JSON.stringify(again[i])) bad.push(`a second parseTotal differs — ${at(i)}`); });
@@ -310,6 +366,12 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
     if (r.lexToks) p10Lists.forEach(([name, l], j) => { if (p10Hits[j] !== l.length) bad.push(`P10 expected-fail: ${p10Hits[j]} of ${l.length} listed ${name} remain: remove the ones that hold now (${JSON.stringify(l.filter((x) => !p10Failing.has(x)))})`); });
     if (farEq < (RECOVERY_FARTHEST_FLOOR[c.grammar] ?? 0)) bad.push(`farthest agreement ${farEq} dropped below its recorded floor ${RECOVERY_FARTHEST_FLOOR[c.grammar]}`);
     console.log(`  ${c.grammar}/${r.label}: recovery ${bad.length ? `${bad.length} MISMATCH` : 'ok'} over ${srcs.length} inputs (${mutants.length} mutants): ${acc} accepted with no errors, ${rec} rejected and recovered (lexer ≡ oracle ${lexEq}; with a total lex's error ${lexTot}; strict error ≡ interpreter ${primary}, farthest ≡ its hint on ${farEq}/${farN} (counted); the first repair at the strict error ${firstEq}, before it ${firstBefore}, after it ${firstAfter}; at its farthest token ${farFirstEq}, before ${farFirstBefore}, after ${farFirstAfter}); steps ≤ ${maxK.toFixed(3)} × attempts × (tokens + 1) × rules; attempts per input ≤ ${maxAtt}, per scope ≤ ${maxScope}`);
+    // SINGLE (RECOVERY_SINGLE_RECORD), every target from its own trees; the ratchet.
+    const pctS = (k: number, n: number) => `${(100 * k / Math.max(1, n)).toFixed(1)}%`;
+    const recS = RECOVERY_SINGLE_RECORD[c.grammar];
+    const vsRec = recS === undefined ? 'no record' : singleK * recS[1] < recS[0] * singleN ? `BELOW the record ${recS[0]}/${recS[1]} = ${pctS(recS[0], recS[1])}` : singleK * recS[1] > recS[0] * singleN ? `above the record ${recS[0]}/${recS[1]} = ${pctS(recS[0], recS[1])}: raise it` : 'the record';
+    console.log(`  ${c.grammar}/${r.label}: SINGLE (one repair of at most one token) on ${singleK} of ${singleN} one-token deletions / insertions recovered = ${pctS(singleK, singleN)} (${vsRec}; of the ${mutRec} recovered mutants the other ${mutRec - singleN} are replacements, edits that join or split tokens, or texts the oracle lexer refuses)`);
+    if (recS !== undefined && singleK * recS[1] < recS[0] * singleN) { gate.failures++; console.log(`      SINGLE dropped below its record: a change traded repairs that cost no more than the edit for costlier ones`); }
     // A grammar whose every recovered mutant is the totality fallback alone ran no repair: its
     // attempts recorded no failure to place a bar at (a plan whose scope is the whole input did so
     // before its entry's leftover token was a failure: recovery-family.ts riUnitOf).
@@ -437,6 +499,47 @@ const REPAIR_CASES: Record<string, [string, [number, number, string][]][]> = {
     // text put in its place is that token (supplied, the repair
     // here was `expected Num`, `expected Dedent`, then ` x: ]` extra).
     ['- a\n- b\n\n x: ]', [[10, 14, "unexpected 'x'"]]],
+  ],
+};
+
+// SINGLE itself (isSingle), pinned on one-edit inputs whose repair was judged by reading the tree
+// (scratch recovery-q measure2.ts), for every runner: [input, SINGLE, why]. typescript: the ten judged
+// good are SINGLE and the ten judged bad are not; the measure is checked here, not claimed. yaml and
+// html: inputs where a reader expects a local repair, pinned at what the engine gives today, so the
+// day one improves its pin moves on purpose.
+const SINGLE_CASES: Record<string, [string, boolean, string][]> = {
+  typescript: [
+    ['function g(a b) { return a; }', true, "good: the missing ','"],
+    ['function g(a, b { return a; }', true, "good: the missing ')'"],
+    ['var o = { a: 1 b: 2 };', true, "good: the missing ','"],
+    ['a.b.;\nc();', true, 'good: the missing member name'],
+    ['switch (x) { case 1 f(); }', true, "good: the missing ':'"],
+    ['interface I { a: number b: string }', true, 'good: the missing separator'],
+    ['type T = { a:  };', true, 'good: the missing type'],
+    ['enum E { A B }', true, "good: the missing ','"],
+    ['x = ;', true, 'good: the missing operand'],
+    ['return return;', true, 'good: the extra `return` skipped'],
+    ['if (x { y(); } z();', false, "bad: the missing ')', then `{` and `}` skipped as extra; tsc: ')' expected alone"],
+    ['f(1 + );', false, "bad: a ';' supplied after `f` beside the missing operand"],
+    ['const a = ;', false, 'bad: `const $missing(enum) a $missing({) $missing(})`, `=` skipped: the first branch of an ordered choice that matched with repairs'],
+    ['class C { m() { if (a { b(); } } n() {} }', false, "bad: `a $missing(=>) { b(); }` (an arrow), then five more repairs; tsc: ')' expected"],
+    ['let a = [1, 2;\nf();', false, "bad: a label `let:` supplied and `[` skipped; tsc: ']' expected"],
+    ['class C { f() { this.x = new A[]; } g() { return 1; } }', false, 'bad: a fallback over the class, its closers then skipped one by one'],
+    ['for (let i = 0; i < n i++) {}', false, "bad: `=>` and `>` supplied before the missing ';'"],
+    ['let s = `a${x + }b`;', false, 'bad: no repair inside a template hole: five repairs around it'],
+    ['bar(a,b\nreturn;', false, "bad: a label `bar:` supplied and `(` skipped; tsc: ',' expected"],
+    // A replacement (`klass` -> `class`): its inverse is two repairs, so it is outside the gate's
+    // denominator, but it was one of the ten judged bad.
+    ['var class;', false, "bad: a fallback over the statement; tsc: '{' expected"],
+  ],
+  yaml: [
+    ['k: v\n- x\nm: n', false, 'expected local: `- x` is extra; today a trailing `$error` over `- x m: n`'],
+    ['a: 1\nb: ]\nc: 3', false, 'expected local: `]` is extra; today a trailing `$error` over `] c: 3`'],
+  ],
+  html: [
+    ['<p>a</p><div <p>b</p>', false, "expected local: the missing '>' of `<div`; today a fallback over `<div <p>`, then the `/` of `</p>` skipped"],
+    ['<a href=x>t</b></a><p>c</p>', false, 'expected local: the stray `</b>` skipped; today a fallback over `<a href=x>` and three repairs after it'],
+    ['<div><p>a</p></span></div>', false, 'expected local: the stray `</span>` skipped; today a fallback over `<div>` and four repairs after it'],
   ],
 };
 
