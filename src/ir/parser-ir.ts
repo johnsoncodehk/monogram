@@ -3576,14 +3576,17 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   // The trailer ([2 + N] holds its index): the reserved rule ids, the entry rule, the top-level
   // element and the FIRST signature that can begin one (recovery-family.ts riTotal).
   const deref = (c: number): number => (data[c]! < 0 ? -1 : c - data[c]!);
+  // The top-level element is read off the entry's record, whatever the reuse plan: an rd entry of
+  // one alternative that is one repetition (a reuse plan of form A has that entry; so has html's
+  // `many(alt(Element, Comment, Text))`, which has no reuse plan). A plan whose entry the table holds
+  // otherwise (a guarded alternative, a Pratt entry) recovers the whole input.
   let el = -1;
-  if (ir.reuse?.kind === 'A') {
-    const rec = ruleAt[rid(ir.entry)]!;
+  const rec = ruleAt[rid(ir.entry)]!;
+  if (data[rec] === REC_RD && data[rec + 2] === 1) {
     const lst = deref(rec + 4);
     let star = deref(lst + 1);
     while (data[star] === REC_S_SHARED) star = deref(star + 3);
-    // A plan whose entry the table holds otherwise (a guarded alternative) recovers the whole input.
-    if (data[rec] === REC_RD && data[rec + 2] === 1 && data[lst] === 1 && data[star] === REC_S_STAR) el = deref(star + 2);
+    if (data[lst] === 1 && data[star] === REC_S_STAR) el = deref(star + 2);
   }
   const sync = ir.entrySync === null ? -1 : firstSig({ lits: ir.entrySync.lits.filter((l) => lidOf(ids, l) > 0), toks: ir.entrySync.toks });
   // What a token-set test (`ahead` / `aheadCtx`) would read at a supplied literal: per lid, the
