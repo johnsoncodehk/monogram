@@ -1257,8 +1257,8 @@ export const CASES: Case[] = [
   {
     // Markup mode (MarkupPlan). The inputs are test/html-conformance.ts's curated corpus (accept) and
     // its malformed list (reject), as recorded there against parse5; the corpus gate adds the shared
-    // parity inputs. Go and Rust print markup mode in the next landing (tsOnly until then).
-    grammar: 'html', path: '../html.ts', tsOnly: true,
+    // parity inputs.
+    grammar: 'html', path: '../html.ts',
     accept: [
       "<div></div>",
       "<div>hello</div>",
