@@ -271,13 +271,6 @@ const WE_ACCEPT: CauseClass[] = [
     match: (t) => says(t, /Initialized name is explicitly barred|CoverInitializedName/i),
   },
   {
-    id: 'accept/template-escape', direction: 'we-accept', verdict: 'early-error',
-    checker: { needs: 'tree', reads: "an untagged template token: does it contain a NotEscapeSequence" },
-    title: 'a NotEscapeSequence in an untagged template',
-    why: 'Early error: "It is a Syntax Error if the [Tagged] parameter was not set and NotEscapeSequence is matched" (`\\9`, `\\u{`, `\\x0`).',
-    match: (t) => inDir(t, /\/template-literal\//) && says(t, /escape/i),
-  },
-  {
     id: 'accept/optional-chain-template', direction: 'we-accept', verdict: 'early-error',
     checker: { needs: 'tree', reads: "an optional chain: is a template literal applied to it" },
     title: 'a template after an optional chain',

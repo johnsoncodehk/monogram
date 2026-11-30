@@ -76,7 +76,7 @@ zero-width `$error` at 0 and the diagnostic at [0, 0). If a soft error comes bef
 hard one is not reported: the result is the strict lex's first error, the soft one, with no tree
 (`@"a⏎b"` gives `Unexpected character at offset 0: '@'` at [0, 0). The old JS target reported the
 under-indented continuation of the quoted scalar there). Which lexer kinds are hard is data
-(`hardLexKinds`: the template's invalid escape and the indent errors), read by every target's
+(`hardLexKinds`: the indent errors; a token-stream lexer has none), read by every target's
 total entry. A recovery step `REC_S_FLAG` tests a token flag (no comment / no multi-line flow before
 the next token), as the strict parse's `sameLine` with a flag does.
 Indent mode's layout tokens (Newline, Indent, Dedent) are zero-width, so several tokens can share
@@ -223,8 +223,14 @@ register moves at the lexer loop's merges, not element work.
   open at the end of input is closed by a zero-width tail there, after the hole's expression: one
   diagnostic `unterminated Template` each. An identifier whose escape spells no IdentifierName is
   delivered as the identifier with one diagnostic `invalid escape in <Kind>`. An unclosed regex
-  stays the strict lex's division (`/x//a` is valid and needs it). A lexer error a total lex does
-  not continue past yet (an invalid escape in a template) gives no tree and parse()'s error. The error of the
+  stays the strict lex's division (`/x//a` is valid and needs it). No lexer error stops a total lex
+  of a token-stream grammar (only an indent grammar's hard errors do, above), so every text of
+  javascript / typescript gets a tree. An invalid escape in a template is the parser's: a piece of
+  a template matched at a `cooked` reference (an untagged template, docs/GRAMMAR.md) that holds a
+  backslash beginning no escape fails the match in the strict parse (`Parse error at offset q:
+  invalid escape sequence in template`, q the backslash, where no match got past that piece); total
+  parsing accepts the piece near a bar and records one diagnostic `invalid escape in Template` at
+  [q, q + 1) per such piece (a repair kept in the repair memory, so a dropped attempt drops it). The error of the
   strict parse comes with them (TS `strict`; for a text a total lex found an error in, parse()'s
   error: the strict lexer's, or the strict parse's). It is
   the interpreter's primary error: the token where the entry rule stopped

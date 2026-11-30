@@ -745,10 +745,14 @@ const nudCand = (ok: Expr, form: Expr, tail: Expr, capped: Expr, fromTail?: Expr
 // a `cooked` reference TPL_COOKED_ALL (every piece checked) or TPL_COOKED_SUB (an interpolated
 // template's pieces). A piece without a cooked value fails the match in every attempt (the native
 // matchers: the farthest one is the strict error, rejectDiag), and a repair accepts it near a bar:
-// the record DK_BADESC at its backslash (repairDiag: [q, q + 1), `invalid escape in <the template
+// the record RK_BADESC at its backslash (repairDiag: [q, q + 1), `invalid escape in <the template
 // token>`), kept in the repair memory, so an undo, a dropped attempt or the measure memo drops it
 // with the derivation that made it.
 export const TPL_COOKED_ALL = 2, TPL_COOKED_SUB = 3;
+// The repair record of a template piece's invalid escape. A record's kind is below RK_WIN (the
+// windows are dropped before the repairs are read, and counted apart); DK_UNEXPECTED is a strict
+// error's kind, never a repair's, so it carries this one (repairDiag reads it as DK_BADESC).
+export const RK_BADESC = DK_UNEXPECTED;
 // The kids the walk over an interpolated template's tokens reads: the template token, head, middle, tail.
 export type TplCooked = { tok: number; head: number; middle: number; tail: number };
 const COOKED_EXTERNS: Fn[] = [
@@ -757,11 +761,19 @@ const COOKED_EXTERNS: Fn[] = [
   // The template piece at the position: the offset of its first backslash that begins no escape, or -1.
   extR('enTplEsc', [], ['int']),
 ];
-// The template piece at token p (the position) has a cooked value, or a repair accepts it there.
+// The template piece at token p (the position) has a cooked value, or a repair accepts it there:
+// a bar at p, or at the token before it (the operator, as the NUD's own repair reads it), else the
+// failure is recorded. Unlike a repair that supplies or skips a token, accepting the piece changes
+// no token the parse consumes, so it fires at a probe's first token too (`[\`\\u\`]`, `f(\`\\u\`)`).
+const riTplNear = method('riTplNear', [['p', 'int']], ['bool'], [
+  if_(call('riBarIn', sub(v('p'), n(1)), add(v('p'), n(2))), [ret(tru)]),
+  run('riFail', v('p')),
+  ret(fls),
+]);
 const riTplPieceOf = (c: TplCooked): Fn => method('riTplPiece', [['p', 'int']], ['bool'], [
   let_('q', call('enTplEsc')),
   if_(lt(v('q'), n(0)), [ret(tru)]),
-  if_(call('riRep', v('p')), [run('enRmPush', n(DK_BADESC)), run('enRmPush', v('q')), run('enRmPush', n(c.tok)), ret(tru)]),
+  if_(call('riTplNear', v('p')), [run('enRmPush', n(RK_BADESC)), run('enRmPush', v('q')), run('enRmPush', n(c.tok)), ret(tru)]),
   ret(fls),
 ]);
 // The NUD's interpolated template from token p, its holes rule `hole`, its row's template cell `mode`:
@@ -773,7 +785,7 @@ const riTplOf = (c: TplCooked): Fn => method('riTpl', [['hole', 'int'], ['p', 'i
   let_('k', call('enMark')),
   if_(call('enTplCk', v('hole')), [run('enUnmark', v('k')), ret(tru)]),
   run('enReset', v('k')), run('enUnmark', v('k')),
-  if_(or(not(call('riRep', v('p'))), not(call('enTpl', v('hole')))), [ret(fls)]),
+  if_(or(not(call('riTplNear', v('p'))), not(call('enTpl', v('hole')))), [ret(fls)]),
   let_('e', call('enPos')),
   let_('i', v('p')),
   let_('dep', n(0)),
@@ -786,7 +798,7 @@ const riTplOf = (c: TplCooked): Fn => method('riTpl', [['hole', 'int'], ['p', 'i
     if_(and(eq(v('kid'), n(c.tail)), gt(v('dep'), n(0))), [set('dep', sub(v('dep'), n(1)))]),
     if_(v('own'), [
       let_('q', call('enTplEsc')),
-      if_(ge(v('q'), n(0)), [run('enRmPush', n(DK_BADESC)), run('enRmPush', v('q')), run('enRmPush', n(c.tok))]),
+      if_(ge(v('q'), n(0)), [run('enRmPush', n(RK_BADESC)), run('enRmPush', v('q')), run('enRmPush', n(c.tok))]),
     ]),
     inc('i'),
   ]),
@@ -1453,7 +1465,7 @@ const repairDiagOf = (cooked: boolean): Fn => ({
       ret(diag(v('kind'), v('t'), v('t'), n(-1), n(-1), v('t'))),
     ]),
     // A template piece's invalid escape (riTplPiece, riTpl): t is the backslash's offset.
-    ...(cooked ? [if_(eq(v('kind'), n(DK_BADESC)), [ret(diag(v('kind'), v('t'), add(v('t'), n(1)), n(-1), n(-1), v('arg')))])] : []),
+    ...(cooked ? [if_(eq(v('kind'), n(RK_BADESC)), [ret(diag(n(DK_BADESC), v('t'), add(v('t'), n(1)), n(-1), n(-1), v('arg')))])] : []),
     ret(diag(v('kind'), v('t'), v('t'), n(-1), n(-1), v('arg'))),
   ],
 });
@@ -1674,7 +1686,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // `measure` (RecoveryTables.measure): measure, then build, with its memo; `verify`: every kept outcome
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null): Fn[] {
-  return [rejectDiagOf(cooked !== null), repairDiagOf(cooked !== null), diagMessageOf(labels, cooked !== null), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole, measure), ...(measure ? [riRuleInOf(whole, 'riRuleIn'), riMoOpen, riMeasure, riMoWin, riMoFind, riMoKeep, riMoReplay, riMemoOf(verify), ...(verify ? [riMoCheck] : [])] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure), riList, riStepOf(markup, flags), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked), ...(cooked ? [riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
+  return [rejectDiagOf(cooked !== null), repairDiagOf(cooked !== null), diagMessageOf(labels, cooked !== null), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole, measure), ...(measure ? [riRuleInOf(whole, 'riRuleIn'), riMoOpen, riMeasure, riMoWin, riMoFind, riMoKeep, riMoReplay, riMemoOf(verify), ...(verify ? [riMoCheck] : [])] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure), riList, riStepOf(markup, flags), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
     riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riNat, riUnitOf(whole), riAttempts, riSkip, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...(measure ? MEMO_EXTERNS : []), ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }

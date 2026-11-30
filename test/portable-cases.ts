@@ -188,6 +188,8 @@ const TEMPLATE_STEPS = {
 const TEMPLATE_ESCAPES = {
   js: {
     accept: [
+      // a backslash takes the next unit (an escaped closer, an escaped hole opener)
+      'a = `\\``;', 'a = `\\${b}`;', 'a = `${b}\\`${c}\\``;',
       'tag`\\u`;', 'tag`\\u${b}`;', 'tag`${b}\\u${c}`;', 'tag`${b}\\u`;', 'tag`\\x1`;', 'tag`\\x1${b}`;',
       'tag`${b}\\x1${c}`;', 'tag`${b}\\x1`;', 'tag`\\u{110000}`;', 'tag`\\u{110000}${b}`;',
       'tag`${b}\\u{110000}${c}`;', 'tag`${b}\\u{110000}`;', 'tag`\\01`;', 'tag`\\01${b}`;', 'tag`${b}\\01${c}`;',
@@ -205,6 +207,8 @@ const TEMPLATE_ESCAPES = {
       'x = `a``\\u`;', 'a = `\\0a`;', 'a?.`\\u`;', 'x = a\n`\\u`;', 'a = `\\\n`;',
     ],
     reject: [
+      // the error at the backslash of an escape that is neither the first nor at the piece's start
+      'a = `${b}c\\x41\\u{110000}`;',
       'a = `\\u`;', 'a = `\\u${b}`;', 'a = `${b}\\u${c}`;', 'a = `${b}\\u`;', 'a = `\\x1`;', 'a = `\\x1${b}`;',
       'a = `${b}\\x1${c}`;', 'a = `${b}\\x1`;', 'a = `\\u{110000}`;', 'a = `\\u{110000}${b}`;',
       'a = `${b}\\u{110000}${c}`;', 'a = `${b}\\u{110000}`;', 'a = `\\01`;', 'a = `\\01${b}`;',
@@ -237,6 +241,8 @@ const TEMPLATE_ESCAPES = {
       'type A = `${`\\u`}`;', 'type A = `\\u0041${B}\\x41`;',
     ],
     reject: [
+      // the error at the backslash of an escape that is neither the first nor at the piece's start
+      'a = `${b}c\\x41\\u{110000}`;',
       'a = `\\u`;', 'a = `\\u${b}`;', 'a = `${b}\\u${c}`;', 'a = `${b}\\u`;', 'a = `\\x1`;', 'a = `\\x1${b}`;',
       'a = `${b}\\x1${c}`;', 'a = `${b}\\x1`;', 'a = `\\u{110000}`;', 'a = `\\u{110000}${b}`;',
       'a = `${b}\\u{110000}${c}`;', 'a = `${b}\\u{110000}`;', 'a = `\\01`;', 'a = `\\01${b}`;',
