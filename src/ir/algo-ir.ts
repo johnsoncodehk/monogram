@@ -774,7 +774,7 @@ class Printer implements Cx {
   }
 
   private block(body: Stmt[], depth: number): Lines {
-    return body.flatMap((s, i) => this.stmt(s, depth, body, i));
+    return body.flatMap((s, i) => authored(s, () => this.stmt(s, depth, body, i)));
   }
 
   private stmt(s: Stmt, d: number, body: Stmt[] = [s], at = 0): Lines {
@@ -911,6 +911,9 @@ class Printer implements Cx {
   }
 
   fn(f: Fn): string {
+    return authored(f, () => this.fn1(f));
+  }
+  private fn1(f: Fn): string {
     this.env = new Map();
     this.mutable = new Set();
     this.reassigned = new Set();
@@ -1026,6 +1029,21 @@ export function inlineFn(f: Fn, args: string[], out: string, unset: number): Stm
 // `only`: print only these of `fns` (all are callable): a target that prints its engine methods
 // apart from the free functions (inside its receiver's declaration) prints a family twice;
 // `decls`: whether this print also declares the sets and tables (once per family).
+// Where a function or statement was authored, for one read from an algo-TS source (src/ir/algo-ts):
+// "file:line:col". A printer error inside it is prefixed with the innermost such place.
+export const AUTHORED_AT = new WeakMap<Fn | Stmt, string>();
+function authored<T>(node: Fn | Stmt, print: () => T): T {
+  const at = AUTHORED_AT.get(node);
+  if (at === undefined) return print();
+  try {
+    return print();
+  } catch (e) {
+    if (e instanceof Error && !AUTHORED_ERRORS.has(e)) { AUTHORED_ERRORS.add(e); e.message = `${at}: ${e.message}`; }
+    throw e;
+  }
+}
+const AUTHORED_ERRORS = new WeakSet<Error>();
+
 export function printFns(lowering: Lowering, fns: Fn[], sets: CharSet[] = [], records: RecordDecl[] = [], tables: IntTable[] = [], only?: (f: Fn) => boolean, decls = true): string {
   const all = tables.length && !fns.some((f) => f.name === UNPACK_INTS.name) ? [...fns, UNPACK_INTS] : fns;
   const p = new Printer(lowering, all, sets, records, tables);
