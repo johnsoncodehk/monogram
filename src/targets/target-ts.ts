@@ -3733,8 +3733,7 @@ function emitTsLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, r
 // The CLI runner (stdin → CST JSON) is a SEPARATE piece — tsTarget.emitRunner(), appended by the harness.
 
 type Tok = { off: number; end: number; nl: boolean; kid: number; lid: number${ir.indent ? '; fl: number' : ''} };
-// fl: an indent grammar's token flags beyond nl (comment 2, multi-line flow 4; its parser reads them).
-export type Token = { kind: string; text: string; off: number; end: number; nl: boolean; kid: number; lid: number${ir.indent ? '; fl: number' : ''} };
+export type Token = { kind: string; text: string; off: number; end: number; nl: boolean; kid: number; lid: number${ir.indent ? '; fl: number /* the flags beyond nl: comment 2, multi-line flow 4 */' : ''} };
 // The CST is spans over the source: a leaf's text is src.slice(offset, end). Token indices are
 // parse bookkeeping (a composed '>'-led operator spans several tokens, and incremental reuse
 // shifts them), so they are not part of it.

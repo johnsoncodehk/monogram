@@ -650,5 +650,5 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
   }
 }
 
-console.log(`  total document: ${treeless} edited states hold no tree, each where the total lex stops (an invalid escape in a template)`);
+console.log(`  total document: ${treeless} edited states hold no tree, each where the total lex stops (an invalid escape in a template, an indent grammar's hard lexer error)`);
 finish('edited ≡ fresh (one-character edits, edit sessions)');
