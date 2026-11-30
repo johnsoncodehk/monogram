@@ -78,7 +78,7 @@ jobs:
           for m in $only; do case $m in ts-parse|ts-parseWith|go-fresh|go-reuse) ;; *) echo "unknown target mode $m"; exit 1;; esac; done
           { echo "D=$D"; echo "E=$E"; echo "grammar=$grammar"; echo "rounds=$rounds"; echo "only=$only"; } >> "$GITHUB_OUTPUT"
 
-      - run: npm ci
+      - run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
 
       # The element grammars' input (jsx-corpus.tsx / .jsx) is built from its tests/cases
       # (test/bench-rust-profile/element-inputs.ts); the same sparse clone as ci.yml.
