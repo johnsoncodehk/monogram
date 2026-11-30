@@ -27,16 +27,16 @@
   "corpus": "conformance/expressions",
   "view": "expression statement",
   "units": 2176,
-  "compared": 2166,
-  "identical": 2165,
+  "compared": 2168,
+  "identical": 2167,
   "outOfSubset": 8
  },
  "tsc conformance/expressions top-level statement": {
   "corpus": "conformance/expressions",
   "view": "top-level statement",
   "units": 9208,
-  "compared": 8684,
-  "identical": 8680,
+  "compared": 8686,
+  "identical": 8684,
   "outOfSubset": 522
  },
  "tsc conformance/expressions file": {
@@ -530,18 +530,18 @@
  "tsc conformance/expressions built": {
   "corpus": "conformance/expressions",
   "view": "expression statement",
-  "units": 2180,
-  "compared": 2042,
-  "identical": 2042,
-  "outOfSubset": 130
+  "units": 2182,
+  "compared": 2043,
+  "identical": 2043,
+  "outOfSubset": 131
  },
  "tsc conformance/expressions built statement": {
   "corpus": "conformance/expressions",
   "view": "top-level statement",
-  "units": 2180,
-  "compared": 2042,
-  "identical": 2042,
-  "outOfSubset": 130
+  "units": 2182,
+  "compared": 2043,
+  "identical": 2043,
+  "outOfSubset": 131
  },
  "tsc conformance/expressions built file": {
   "corpus": "conformance/expressions",
