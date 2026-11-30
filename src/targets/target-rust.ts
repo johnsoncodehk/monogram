@@ -5898,6 +5898,8 @@ export const rustTarget = defineParserTarget({
   lowering: rustLowering,
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
     const ir = portableIR(grammar, FACTS);
+    if (ir.indent) throw new Error('rustTarget: indent-mode grammars are not printed yet (the TS target prints them)');
+    if (ir.entryEmpty) throw new Error(`rustTarget: an entry rule of several alternatives that can match the empty input (${ir.entry}) is not printed yet (the TS target prints it)`);
     if (opts.shape) {
       if (opts.recovery) throw new Error('rustTarget: a shape-building parser has no total parsing yet (emit options `shape` and `recovery` together)');
       if (opts.shape.source !== grammar) throw new Error('rustTarget: the shape was defined on another grammar object than the one emitted');
@@ -6852,6 +6854,7 @@ ${opts.recovery ? RS_BATCH_TOTAL + RS_BATCH_TOTAL_EDIT + RS_BATCH_INTERP : ''}${
 /** Emit a Rust parser with an optional specialized declarative-shape AST entry. */
 export function emitRust(grammar: Grammar, opts?: { shape?: ShapeSpec }): string {
   const ir = portableIR(grammar, FACTS);
+  if (ir.indent || ir.entryEmpty) throw new Error('rustTarget: indent-mode grammars and the empty entry are not printed yet (the TS target prints them)');
   const ids = buildLexIdPlan(ir);
   const base = emitRustLibrary(ir, ids, rustTarget.shared, false);
   return dropUnreferencedRs(opts?.shape ? base + emitRustShapeAddon(ir, validateShapeOrThrow(grammar, opts.shape), ids) : base);

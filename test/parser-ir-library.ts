@@ -71,9 +71,9 @@ for (const [mode, path] of [['markup', '../html.ts'], ['indent', '../yaml.ts']])
   const g = (await import(path)).default;
   for (const t of [tsTarget, goTarget, rustTarget]) {
     let msg = '';
-    // The portable targets print markup mode (the portable-targets gates compare it); what they refuse for a
-    // markup grammar is total parsing.
-    const total = mode === 'markup';
+    // The portable targets print markup mode, and the TS target indent mode (the portable-targets gates
+    // compare them); what they refuse for such a grammar is total parsing.
+    const total = mode === 'markup' || t === tsTarget;
     try { emitParser(g, t, total ? { recovery: true } : {}); } catch (e) { msg = (e as Error).message; }
     check(`${t.name}: a ${mode}-mode grammar${total ? ' with total parsing' : ''} is rejected`, msg.includes(`${mode}`), msg || 'emitted without error');
   }

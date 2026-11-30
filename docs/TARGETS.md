@@ -39,9 +39,22 @@ and markup modes) carry the interpreter's lexer inlined into the module.
 The portable targets (`tsTarget` / `goTarget` / `rustTarget`) implement the token-stream,
 newline and markup modes (markup: `MarkupPlan` in [`src/ir/parser-ir.ts`](../src/ir/parser-ir.ts)
 and `markupFns` in [`src/ir/lex-family.ts`](../src/ir/lex-family.ts); strict parsing only: the
-emit options `recovery` and `trivia` are refused for a markup grammar). They refuse indent
-grammars (`buildIR`) rather than emit a lexer that would mis-tokenize them. So YAML has the
-interpreter and `jsTarget` only, and total parsing of HTML has `jsTarget` only.
+emit options `recovery` and `trivia` are refused for a markup grammar). Indent mode (YAML) is a
+feature of the shared IR too ([`src/ir/indent-family.ts`](../src/ir/indent-family.ts): the whole
+indent lexer, authored once) that `tsTarget` prints: its YAML parser gives the interpreter's
+verdict and CST. `goTarget` and `rustTarget` refuse indent mode until their printers print it,
+rather than emit a lexer that would mis-tokenize. For an indent grammar `tsTarget` emits the
+strict parser only: the emit option `recovery` is refused and `createDoc` throws (no total
+parsing and no incremental document yet), so for those two YAML still has `jsTarget` alone, and
+total parsing of HTML has `jsTarget` only.
+
+Token patterns: a `lineStart()` anchor and a fixed-width lookbehind (literals and one-character
+classes; a negated class only as its leftmost item) have portable scanners. One shape is
+refused by name at emit time: a token that reads more than ONE character before its own start,
+in a lexer mode whose documents relex a window (after an edit the old tokens past the resync
+token are adopted unread, and only a one-character read back is known to stay in unchanged
+text). A named token carries a keyword's literal id or none (the interpreter matches a
+punctuation literal on a punctuation token alone).
 
 They parse grammars with element regions (`elements`, [docs/REGIONS.md](REGIONS.md)): the
 portable lexers carry the region's frame stack (a3fb3a9), so

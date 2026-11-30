@@ -8,7 +8,7 @@ import type { Lowering } from '../ir/algo-ir.ts';
 import type { EmitOptions, Target } from './target.ts';
 import { type LexTok, type ParserIR, buildArenaIdPlan, buildLexIdPlan, hasCappedSeq, hasRebind, hasUnaryNud, recoveryTables } from '../ir/parser-ir.ts';
 import type { Grammar, TokenPattern } from '../grammar/types.ts';
-import { lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_OPENS_FN, EL_RAW_FN, EL_REACH_FN, EL_TAG_START_FN, MK_OPEN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TAG_FN, MK_TEXT_FN, MK_TRACK_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, openTokens, scannedTokens, scannerName, templateLiterals, tokenLiterals } from '../ir/lex-family.ts';
+import { lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_OPENS_FN, EL_RAW_FN, EL_REACH_FN, EL_TAG_START_FN, MK_OPEN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TAG_FN, MK_TEXT_FN, MK_TRACK_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals } from '../ir/lex-family.ts';
 import { RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs } from '../ir/relex-family.ts';
 import { emitReuseFamily } from '../ir/reuse-family.ts';
 import { DK_BADESC, DK_UNTERM, diagLabels, emitRecoveryFamily } from '../ir/recovery-family.ts';
@@ -62,7 +62,8 @@ export interface SharedAlgorithms {
   // (start, end, kid) triples), printed with the emit option `recovery`.
   lexDiags(ir: ParserIR): string;
   triviaKinds(ir: ParserIR): string[];
-  // The literals (of `lits`) a token's text may equal: none proves its literal id is 0.
+  // The literals (of `lits`) a lexer looks a named token's text up among (lex-family.ts lexerLiterals:
+  // the literal-id rule, keywords only): none proves its literal id is 0.
   tokenLiterals(ir: ParserIR, token: LexTok, lits: readonly string[]): string[];
   templateLiterals(ir: ParserIR, lits: readonly string[]): { whole: string[]; head: string[]; middle: string[]; tail: string[] };
   // The template span scanner of template `tpl`: `call(s, p, strict)` prints its call over s from
@@ -131,7 +132,8 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
       if (!lowering().record || !lowering().relex) throw new Error(`defineParserTarget: target ${def.name} supplies no record and token-stream Lowering for the recovery family`);
       const ids = buildLexIdPlan(ir);
       const ar = buildArenaIdPlan(ir, ids);
-      return emitRecoveryFamily(lowering(), recoveryTables(ir, ids, ar).data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir));
+      const rt = recoveryTables(ir, ids, ar);
+      return emitRecoveryFamily(lowering(), rt.data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), rt.whole);
     },
     lexScan: (ir, open) => emitLexScan(ir, lowering(), open),
     scannedTokens,
@@ -145,7 +147,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     lexTrivia: (ir, open) => emitLexTrivia(ir, lowering(), open),
     lexDiags: (ir) => emitLexDiags(ir, lowering(), { unterm: DK_UNTERM, badEscape: DK_BADESC }),
     triviaKinds,
-    tokenLiterals,
+    tokenLiterals: lexerLiterals,
     templateLiterals,
     tplSpan: (tpl) => {
       const strict = tplSpanStrict(tpl);
@@ -171,6 +173,10 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
       // What no printer has for a markup-mode grammar (MarkupPlan) yet, refused for every target.
       if (grammar.markup && opts.recovery) throw new Error(`${def.name}Target: a markup-mode grammar has no total parsing yet (emit option \`recovery\`); parse, parseWith and createDoc are available`);
       if (grammar.markup && opts.trivia) throw new Error(`${def.name}Target: a markup-mode grammar has no trivia (no skip token)`);
+      // TRANSITION (indent mode, src/ir/indent-family.ts): an indent grammar has the strict parser
+      // only. Exit: total parsing over the indent lexer lands (its lexer errors as soft errors).
+      if (grammar.indent && opts.recovery) throw new Error('portable: total parsing of an indent grammar is not supported yet (the emit option `recovery`)');
+      if (grammar.indent && opts.shape) throw new Error('portable: a shape-building parser of an indent grammar is not supported yet (the emit option `shape`)');
       return def.emitParser(grammar, shared, opts);
     },
   };

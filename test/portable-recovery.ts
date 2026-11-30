@@ -301,6 +301,11 @@ function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracleOut: 
     if (r.lexToks) p10Lists.forEach(([name, l], j) => { if (p10Hits[j] !== l.length) bad.push(`P10 expected-fail: ${p10Hits[j]} of ${l.length} listed ${name} remain: remove the ones that hold now (${JSON.stringify(l.filter((x) => !p10Failing.has(x)))})`); });
     if (farEq < (RECOVERY_FARTHEST_FLOOR[c.grammar] ?? 0)) bad.push(`farthest agreement ${farEq} dropped below its recorded floor ${RECOVERY_FARTHEST_FLOOR[c.grammar]}`);
     console.log(`  ${c.grammar}/${r.label}: recovery ${bad.length ? `${bad.length} MISMATCH` : 'ok'} over ${srcs.length} inputs (${mutants.length} mutants): ${acc} accepted with no errors, ${rec} rejected and recovered (lexer ≡ oracle ${lexEq}; with a total lex's error ${lexTot}; strict error ≡ interpreter ${primary}, farthest ≡ its hint on ${farEq}/${farN} (counted); the first repair at the strict error ${firstEq}, before it ${firstBefore}, after it ${firstAfter}; at its farthest token ${farFirstEq}, before ${farFirstBefore}, after ${farFirstAfter}); steps ≤ ${maxK.toFixed(3)} × attempts × (tokens + 1) × rules; attempts per input ≤ ${maxAtt}, per scope ≤ ${maxScope}`);
+    // A grammar whose every recovered mutant is the totality fallback alone ran no repair: its
+    // attempts recorded no failure to place a bar at (a plan whose scope is the whole input did so
+    // before its entry's leftover token was a failure: recovery-family.ts riUnitOf).
+    const mrows = rows.filter((x): x is ContractRow => x !== null);
+    if (r.lexToks && mrows.length > 0 && mrows.every((x) => x.fallbacks > 0 && x.missing === 0 && x.errors === x.fallbacks)) bad.push(`recovery: all ${mrows.length} recovered mutants are the totality fallback alone (no repair ran)`);
     if (r.lexToks) console.log(summarize(`  ${c.grammar}/${r.label} on the mutants`, rows).split('\n').map((l, j) => (j ? `    ${l}` : l)).join('\n'));
     for (const smp of bad.slice(0, 10)) console.log(`      ${smp}`);
     gate.failures += bad.length;
@@ -452,8 +457,9 @@ function lexTotalClass(c: Case, runners: Runner[], tokenize: (s: string) => Tok[
 
 // Beyond ECMAScript, the grammars whose plan has a recovery encoding of its own (a capped prefix's
 // cap on a REC_N_SEQ entry: recovery-family.ts riNudOf), and calc, whose Ident declares a label (a
-// missing token is named by it: `expected a name`, recovery-family.ts diagMessage), on their lists.
-const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc']);
+// missing token is named by it: `expected a name`, recovery-family.ts diagMessage), and envspec, a
+// plan whose scope is the whole input (recovery-family.ts riUnitOf), on their lists.
+const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envspec']);
 for (const p of await prepareAll(selectedCases().filter((c) => RECOVERY_GRAMMARS.has(c.grammar)))) {
   if (!RECOVERY_GRAMMARS.has(p.c.grammar)) continue;
   const { c, grammar, runners, oracleOut, tokenize } = p;
