@@ -41,7 +41,7 @@ jobs:
           go-version: '1.27.4'
           cache: false
 
-      - run: npm ci
+      - run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
 
       # Regenerate every grammar's artifacts FIRST: the uncommitted one
       # (*.cst-match.ts, gitignored) must exist before Typecheck
@@ -161,7 +161,7 @@ jobs:
           go-version: '1.27.4'
           cache: false
       - if: steps.changed.outputs.value == 'true'
-        run: npm ci
+        run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
 
       # Pinned-SHA, shallow, sparse clone of the TS conformance corpus to the fixed path the
       # parity gates auto-detect (same pin + technique as the readme-bench workflow).
@@ -223,7 +223,7 @@ jobs:
         with:
           node-version: 24
       - if: steps.changed.outputs.value == 'true'
-        run: npm ci
+        run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
 
       # The oracle. uv (astral-sh/setup-uv, pinned by commit; uv itself pinned by version) installs
       # CPython 3.10.12 as built by python-build-standalone (github.com/astral-sh/python-build-standalone,
@@ -309,7 +309,7 @@ jobs:
         with:
           node-version: 24
       - if: steps.changed.outputs.value == 'true'
-        run: npm ci
+        run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
 
       # The generated parser and its wasm are a PURE FUNCTION of the grammar package's grammar.js,
       # scanner.c and tree-sitter.json (it selects the ABI) and of the tree-sitter-cli version (package-lock.json): one cache entry per grammar

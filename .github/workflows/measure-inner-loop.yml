@@ -40,7 +40,7 @@ jobs:
         with:
           go-version: '1.27.4'
           cache: false
-      - run: npm ci
+      - run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
       - run: npm run gen
       - name: Clone the pinned corpora
         run: test/inner-loop-measure.sh corpora
@@ -69,7 +69,7 @@ jobs:
         with:
           go-version: '1.27.4'
           cache: false
-      - run: npm ci
+      - run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
       - run: npm run gen
       - name: A declared-and-not-used Go variable, then --quick
         run: test/inner-loop-measure.sh go-unused | tee /tmp/go-unused.log
@@ -116,7 +116,7 @@ jobs:
         with:
           go-version: '1.27.4'
           cache: false
-      - run: npm ci
+      - run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
       - name: Clone the pinned corpora
         run: test/inner-loop-measure.sh corpora
       - name: Put the failure back, run --quick and --changed

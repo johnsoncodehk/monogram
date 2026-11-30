@@ -111,7 +111,7 @@ jobs:
             oxc-bench-${{ runner.os }}-${{ hashFiles('test/oxc-parse-bench/Cargo.lock', 'test/oxc-parse-bench/Cargo.toml') }}-
 
       - if: steps.want.outputs.value == 'true'
-        run: npm ci
+        run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
 
       - name: Time D and E beside oxc
         if: steps.want.outputs.value == 'true'
