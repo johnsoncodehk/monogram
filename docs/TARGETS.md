@@ -288,6 +288,19 @@ existing way:
   after warm-up. A lexer error panics.
 - TS: `parse(src) !== null`, which builds the plain-object CST. A lexer error throws.
 
+A builder callback may call back into the parser library only where the target keeps its parser
+state per call. Go and Rust do: every public entry (`ParseWith`, `NewDoc`, `Doc.Edit`, `Tokenize`,
+...) is reentrant from inside a callback. The TS module keeps its parse state in module-level
+variables (what its speed rests on) and parses one text at a time: `parse`, `parseWith`,
+`parseTotal`, `parseInterpreted`, `parseAst`, `createDoc` and its `edit`, `createTotalDoc`, its
+`edit` and `strict` called while another parse of the same module runs (from a builder callback)
+throw an `Error` ("… re-entered from a builder callback …") before touching that state, and the
+module works normally afterwards; `tokenize` / `tokenizeTotal` touch no parse state and stay
+callable. Before, such a call silently corrupted the outer parse (wrong tree, or a valid text
+rejected). Deferred: full re-entrancy on TS (save and restore the module's parse state around a
+nested entry, estimated at 1.5-2.5 KB per emitted module, not measured), on the trigger that a
+user needs nested parsing with one module.
+
 Owed: an `accepts(src)` entry per target that lexes and runs the recognize forms the engine
 already has for lookahead. It would keep no node, kid or scratch entry, take no checkpoint,
 return `false` on a lexer error, and cost below the direct engine's parse. It is not measured:
