@@ -144,12 +144,18 @@ async function getParser(wt: string) {
 
 // Generation-time inputs of an authored source: `$.<name>` constants (numbers, booleans) and
 // bare UPPER_CASE constants; an `if` on a generation-time boolean is resolved while reading.
-export interface GenEnv { consts?: Record<string, number | boolean> }
+export interface GenEnv { consts?: Record<string, number | boolean>; lists?: Record<string, number[]>; rename?: Record<string, string> }
 
 export class AlgoSrcError extends Error {}
 
-export async function fromSource(src: string, wt: string, gen: GenEnv = {}, file = '<algo>'): Promise<{ fns: Fn[]; records: RecordDecl[] }> {
-  const cst = (await getParser(wt)).parse(src);
+export async function fromSource(src: string, wt: string, gen: GenEnv = {}, file = '<algo>'): Promise<{ fns: Fn[]; records: RecordDecl[]; fields: { name: string; ty: Ty }[] }> {
+  await getParser(wt);
+  return readSource(src, gen, file);
+}
+export { getParser };
+// Synchronous once the parser is loaded (getParser).
+export function readSource(src: string, gen: GenEnv = {}, file = '<algo>'): { fns: Fn[]; records: RecordDecl[]; fields: { name: string; ty: Ty }[] } {
+  const cst = parser!.parse(src);
   const errs = (cst as unknown as { errors?: { offset: number; message: string }[] }).errors;
   const lineOf = (off: number) => src.slice(0, off).split('\n').length;
   if (errs?.length) throw new AlgoSrcError(`${file}:${lineOf(errs[0].offset)}: syntax: ${errs[0].message}`);
@@ -172,6 +178,9 @@ export async function fromSource(src: string, wt: string, gen: GenEnv = {}, file
   const records: RecordDecl[] = [];
   const sigs = new Map<string, Fn>();
   const decls: { fn: Fn; body?: Node }[] = [];
+  const fields: { name: string; ty: Ty }[] = [];
+  const macros = new Map<string, { fn: Fn; ret: Node }>();
+  let subst = new Map<string, Expr>();
   let prevEnd = 0;
   for (const d of cst.children) {
     if (!isNode(d)) continue;
@@ -184,12 +193,27 @@ export async function fromSource(src: string, wt: string, gen: GenEnv = {}, file
       const body = text(d).slice(text(d).indexOf('{') + 1, text(d).lastIndexOf('}'));
       void members;
       records.push({ name: name.slice(4), fields: body.split(';').map((x) => x.trim()).filter(Boolean).map((x) => { const [f, t] = x.split(':').map((y) => y.trim()); return { name: f, ty: t as 'int' }; }) });
+    } else if (kw === 'class') {
+      // An engine: its fields (`name: ty;`) and its methods (every member with a body is a method).
+      let prev = d.children[2]?.offset ?? d.offset;
+      for (const m of nodes(d, 'ClassMember')) {
+        const name = text(nodes(m, 'MemberName')[0]);
+        const blk = nodes(m, 'Block')[0];
+        if (!blk) { fields.push({ name, ty: text(nodes(m, 'Type')[0]).trim() as Ty }); prev = m.end; continue; }
+        decls.push({ fn: header(m, name, prev, false, true), body: blk });
+        prev = m.end;
+      }
     } else if (kw === 'function' || kw === 'declare') {
       const extern = kw === 'declare';
-      const lines = commentGroups(prevEnd, d.offset).flat();
+      const name0 = text(d.children.find((c) => !isNode(c) && c.tokenType === 'Ident')!), name = gen.rename?.[name0] ?? name0;
+      decls.push({ fn: header(d, name, prevEnd, extern, false), body: nodes(d, 'Block')[0] });
+    } else fail(d, 'only `interface rec_X`, `class`, `function` and `declare function` are algo-TS declarations');
+    prevEnd = d.end;
+  }
+  function header(d: Node, name: string, from: number, extern: boolean, method: boolean): Fn {
+      const lines = commentGroups(from, d.offset).flat();
       const tagLine = lines.length && /^(@\w+\s*)+$/.test(lines[lines.length - 1]) ? lines.pop()! : '';
       const tags = new Set(tagLine.split(/\s+/).filter(Boolean).map((t) => t.slice(1)));
-      const name = text(d.children.find((c) => !isNode(c) && c.tokenType === 'Ident')!);
       const params: Param[] = nodes(d, 'Param').map((p) => {
         const ty = nodes(p, 'Type')[0];
         if (!ty) fail(p, 'a parameter needs a type');
@@ -203,14 +227,13 @@ export async function fromSource(src: string, wt: string, gen: GenEnv = {}, file
       const ret = (rts === 'void' ? [] : rts.startsWith('[') ? rts.slice(1, -1).split(',') : [rts]) as Ty[];
       const fn: Fn = { name, doc: lines.join('\n'), params, ret, body: [] };
       for (const t of tags) {
-        if (!['inline', 'cold', 'method', 'reads'].includes(t)) fail(d, `unknown tag @${t}`);
+        if (!['inline', 'cold', 'method', 'reads', 'macro'].includes(t)) fail(d, `unknown tag @${t}`);
         (fn as unknown as Record<string, boolean>)[t] = true;
       }
+      if (method) fn.method = true;
       if (extern) fn.extern = true;
       sigs.set(name, fn);
-      decls.push({ fn, body: nodes(d, 'Block')[0] });
-    } else fail(d, 'only `interface rec_X`, `function` and `declare function` are algo-TS declarations');
-    prevEnd = d.end;
+      return fn;
   }
 
   // ── types, for the field reads that depend on the object's type ──
@@ -219,6 +242,7 @@ export async function fromSource(src: string, wt: string, gen: GenEnv = {}, file
   const tyOf = (e: Expr): Ty | undefined => {
     switch (e.k) {
       case 'var': return env.get(e.name);
+      case 'eng' as never: return fields.find((x) => x.name === (e as unknown as { f: string }).f)?.ty;
       case 'at': { const l = tyOf(e.list); return l === 'toks' ? 'tok' : l === 'metas' ? 'meta' : l === 'edits' ? 'edit' : l === 'ints' ? 'int' : l === 'bools' ? 'bool' : l === 'depths' ? 'depth' : l?.startsWith('recs_') ? `rec_${l.slice(5)}` as Ty : undefined; }
       case 'call': { const f = sigs.get(e.fn); return f && f.ret.length === 1 ? f.ret[0] : undefined; }
       case 'unwrap': { const t = tyOf(e.e); return t?.startsWith('opt_') ? `rec_${t.slice(4)}` as Ty : undefined; }
@@ -253,11 +277,12 @@ export async function fromSource(src: string, wt: string, gen: GenEnv = {}, file
       const kt = text(key).trim();
       const k = kt.startsWith('"') ? strLit(key) : kt;
       const val = p.children.filter(isNode).at(-1)!;
-      return [k, val];
+      // a shorthand `{ kind }` is `{ kind: kind }`
+      return [k, !val || val.rule === 'MemberName' ? ({ rule: 'Expr', children: [isNode(key) ? key.children[0] : key], offset: key.offset, end: key.end } as Node) : val];
     });
   };
   const args = (n: Node): Node[] => n.children.slice(1).filter(isNode);
-  const BIN: Record<string, BinOp> = { '||': 'or', '&&': 'and', '===': 'eq', '!==': 'ne', '<': 'lt', '<=': 'le', '>': 'gt', '>=': 'ge', '<<': 'shl', '>>': 'shr', '+': 'add', '-': 'sub' };
+  const BIN: Record<string, BinOp> = { '*': 'mul' as BinOp, '||': 'or', '&&': 'and', '===': 'eq', '!==': 'ne', '<': 'lt', '<=': 'le', '>': 'gt', '>=': 'ge', '<<': 'shl', '>>': 'shr', '+': 'add', '-': 'sub' };
 
   const ex = (n: Node): Expr => {
     if (n.rule !== 'Expr') fail(n, `expression expected (${n.rule})`);
@@ -269,13 +294,18 @@ export async function fromSource(src: string, wt: string, gen: GenEnv = {}, file
       if (c[0].tokenType === 'Number') return { k: 'int', v: Number(t) };
       if (c[0].tokenType === 'String') return { k: 'str', v: strLit(c[0]) };
       if (t === 'true' || t === 'false') return { k: 'bool', v: t === 'true' };
-      if (c[0].tokenType === 'Ident') return { k: 'var', name: t };
+      if (c[0].tokenType === 'Ident') return subst.get(t) ?? { k: 'var', name: t };
       fail(n, 'not an algo-TS expression');
     }
     if (c.length === 3 && !isNode(c[0]) && text(c[0]) === '(') return ex(c[1] as Node);
     if (c.length === 2 && !isNode(c[0]) && text(c[0]) === '!') return { k: 'not', e: ex(c[1] as Node) };
     if (c.length === 2 && !isNode(c[0]) && text(c[0]) === '-' && isNode(c[1])) { const v = ex(c[1]); if (v.k === 'int') return { k: 'int', v: -v.v }; }
     if (c.length === 3 && isNode(c[0]) && !isNode(c[1]) && c[1].tokenType === '$operator' && BIN[text(c[1])]) return { k: 'bin', op: BIN[text(c[1])], a: ex(c[0]), b: ex(c[2] as Node) };
+    if (c.length === 3 && isNode(c[0]) && text(c[0]) === 'this' && text(c[1]) === '.') {
+      const f = text(c[2]);
+      if (!fields.some((x) => x.name === f)) fail(n, `the engine has no field ${f}`);
+      return { k: 'eng', f } as unknown as Expr;
+    }
     if (c.length === 3 && isNode(c[0]) && text(c[1]) === '.') {
       const o = ex(c[0]), f = text(c[2]), t = tyOf(o);
       if (f === 'length') return { k: 'len', e: o };
@@ -287,10 +317,21 @@ export async function fromSource(src: string, wt: string, gen: GenEnv = {}, file
     }
     if (c.length === 4 && isNode(c[0]) && text(c[1]) === '[') return { k: 'at', list: ex(c[0]), i: ex(c[2] as Node) };
     if (isNode(c[0]) && !isNode(c[1]) && text(c[1]) === '(') {
-      const callee = text(c[0]), as = args(n);
+      const callee0 = text(c[0]).replace(/^this\./, ''), callee = gen.rename?.[callee0] ?? callee0, as = args(n);
+      if (callee === '$anyEq') {
+        const x = ex(as[0]), k = text(as[1]).replace(/^\$\./, ''), xs = gen.lists?.[k];
+        if (!xs) fail(as[1], `unknown generation-time list ${k}`);
+        return xs!.length ? xs!.map((v): Expr => ({ k: 'bin', op: 'eq', a: x, b: { k: 'int', v } })).reduce((a, b) => ({ k: 'bin', op: 'or', a, b })) : { k: 'bool', v: false };
+      }
       if (callee.startsWith('$')) return intrinsic(n, callee.slice(1), as);
       if (!/^\w+$/.test(callee)) fail(n, 'a call names a function');
       if (!sigs.has(callee)) fail(n, `unknown function ${callee}`);
+      const mac = macros.get(callee);
+      if (mac) {
+        const argv = as.map(ex), saved = subst;
+        subst = new Map(mac.fn.params.map((p, i) => [p.name, argv[i]]));
+        try { return ex(mac.ret); } finally { subst = saved; }
+      }
       return { k: 'call', fn: callee, args: as.map(ex) };
     }
     return fail(n, 'not an algo-TS expression');
@@ -452,6 +493,8 @@ export async function fromSource(src: string, wt: string, gen: GenEnv = {}, file
       }
       const rhs = ex(rhsN);
       if (lhs.children.length === 1) return [{ k: 'set', name: text(lhs), e: rhs }];
+      if (lhs.children.length === 3 && text(lhs.children[0]) === 'this') return [{ k: 'setEng', f: text(lhs.children[2]), e: rhs } as unknown as Stmt];
+      if (lhs.children.length === 3 && text(lhs.children[0]) === 'this') return [{ k: 'setEng', f: text(lhs.children[2]), e: rhs } as unknown as Stmt];
       if (text(lhs.children[1]) === '[') return [{ k: 'setAt', list: text(lhs.children[0]), i: ex(lhs.children[2] as Node), e: rhs }];
       if (text(lhs.children[1]) === '.') return [{ k: 'setField', name: text(lhs.children[0]), f: text(lhs.children[2]), e: rhs }];
       return fail(lhs, 'an assignment target is a local, l[i] or r.f');
@@ -473,9 +516,16 @@ export async function fromSource(src: string, wt: string, gen: GenEnv = {}, file
   };
 
   for (const d of decls) {
+    if (!(d.fn as { macro?: boolean }).macro) continue;
+    const r = d.body && nodes(d.body, 'Stmt');
+    if (!r || r.length !== 1 || leaf(r[0], 0) !== 'return') fail(d.body ?? cst, 'a @macro body is one `return <expr>;`');
+    macros.set(d.fn.name, { fn: d.fn, ret: nodes(r![0], 'Expr')[0] });
+  }
+  for (const d of decls) {
+    if (macros.has(d.fn.name)) continue;
     env = new Map(d.fn.params.map((p) => [p.name, p.ty]));
     if (d.body) d.fn.body = blockWith(d.body);
   }
   function blockWith(b: Node): Stmt[] { return block(b); }
-  return { fns: decls.map((d) => d.fn), records };
+  return { fns: decls.filter((d) => !macros.has(d.fn.name)).map((d) => d.fn), records, fields };
 }

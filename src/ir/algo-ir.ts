@@ -1028,6 +1028,13 @@ export function inlineFn(f: Fn, args: string[], out: string, unset: number): Stm
 // `decls`: whether this print also declares the sets and tables (once per family).
 export function printFns(lowering: Lowering, fns: Fn[], sets: CharSet[] = [], records: RecordDecl[] = [], tables: IntTable[] = [], only?: (f: Fn) => boolean, decls = true): string {
   // STUDY (study/algo-source, not for landing): capture every printed family for the source-form round trip.
+  const rt = (globalThis as { __algoRoundTrip?: (f: Fn[], r: RecordDecl[]) => Fn[] }).__algoRoundTrip;
+  if (rt) {
+    // `only` may test identity (f === fn): it is asked about the original of a read-back Fn.
+    const orig = fns, back = rt(fns, records), o = only;
+    fns = back;
+    if (o) only = (f) => o(orig[back.indexOf(f)] ?? f);
+  }
   (globalThis as { __algoCapture?: unknown[] }).__algoCapture?.push({ fns, sets, records, tables, only: only ? fns.filter(only).map((f) => f.name) : null });
   const all = tables.length && !fns.some((f) => f.name === UNPACK_INTS.name) ? [...fns, UNPACK_INTS] : fns;
   const p = new Printer(lowering, all, sets, records, tables);
