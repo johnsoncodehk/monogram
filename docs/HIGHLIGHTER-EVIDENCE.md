@@ -359,7 +359,7 @@ worse. The metric counts these as differences, not defects.
 interpreter's. Two classes share one cause: a tree-sitter grammar has no parameters, so the generated
 grammar cannot say that `yield` (or `await`) is an operator only in a generator (or async) body.
 
-- `yield-context-not-rendered` (20 entries): outside a generator the interpreter reads `yield` as a name,
+- `yield-context-not-rendered` (22 entries; TypeScript now reads `yield` as in tsc, as JavaScript does): outside a generator the interpreter reads `yield` as a name,
   so `yield a + c;` is rejected and `yield(x);` is a call; tree-sitter reads the operator everywhere and
   accepts the first and brackets the second differently.
 - `marker-wins-over-marker-free-reading` (2 test262 files): the scanner returns the same-line marker that
