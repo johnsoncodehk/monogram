@@ -10,11 +10,11 @@ Every choice point of the grammar and how the generated parser (the portable pla
 |:--|--:|--:|--:|--:|--:|--:|
 | rule alternatives | 25 | 6 | 4 | 0 | 15 | 19 |
 | NUD arms | 5 | 0 | 0 | 0 | 5 | 5 |
-| LED connectors | 5 | 2 | 0 | 3 | 0 | 4 |
+| LED connectors | 5 | 3 | 0 | 2 | 0 | 4 |
 | inline choice | 492 | 215 | 0 | 277 | 0 | 274 |
 | star | 145 | 136 | 0 | 9 | 0 | 47 |
-| opt | 317 | 275 | 0 | 42 | 0 | 139 |
-| sep | 132 | 19 | 0 | 113 | 0 | 0 |
+| opt | 318 | 276 | 0 | 42 | 0 | 140 |
+| sep | 131 | 19 | 0 | 112 | 0 | 0 |
 
 | finding | count |
 |:--|--:|
@@ -550,7 +550,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `.`: one token: led_dot
   - `?.`: one token: led_optChain
   - `[`: one token: led_bracket (takes a builder checkpoint: led_bracket: it can fail after `Expr many((',' Expr))`)
-  - `<`: by attempt, in order: led_lt, led_lt2 (takes a builder checkpoint: led_lt: it can fail after `sep(Type, ',')`; led_lt2: it can fail after `sep(Type, ',')`)
+  - `<`: one token: led_lt (takes a builder checkpoint: led_lt: it can fail after `sep(Type, ',')`)
   - `(`: one token: led_paren (takes a builder checkpoint: led_paren: it can fail after `sep(Expr, ',')`)
 - one token, no mark: 1 inline choice, 1 star, 2 opt
 - ClassHeritage NUD / class_: `opt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident)`: by attempt
@@ -560,8 +560,8 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - ClassHeritage LED / led_optChain: `sep(Expr, ',')`: by attempt
 - ClassHeritage LED / led_bracket: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - ClassHeritage LED / led_lt: `sep(Type, ',')`: by attempt
+- ClassHeritage LED / led_lt: `opt('(' sep(Expr, ',') ')')`: one token; takes a mark: it can fail after `'('`
 - ClassHeritage LED / led_lt: `sep(Expr, ',')`: by attempt
-- ClassHeritage LED / led_lt2: `sep(Type, ',')`: by attempt
 - ClassHeritage LED / led_paren: `sep(Expr, ',')`: by attempt
 
 ### Stmt

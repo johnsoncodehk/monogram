@@ -442,11 +442,11 @@ const ReturnType = treeSitterRelax(field('returnType', alt([notReserved, Ident, 
 // The heritage forms are JavaScript's (`classHeritageArms`, javascript.ts); TypeScript's class
 // expression carries type parameters and an `implements` clause, and a base may take type
 // arguments (`extends Base<T>`, tsc's ExpressionWithTypeArguments). Type arguments followed by a
-// call are one call with type arguments (`extends Base<T>()`, as Expr's typed call), tried before
-// the bare instantiation.
+// call are one call with type arguments (`extends Base<T>()`, as Expr's typed call): one arm, the call
+// optional, so the type arguments are read once.
 const ClassHeritage = rule($ => classHeritageArms($, Expr, NewTarget,
   ['class', opt(...bindingIdentifier), opt(TypeParams), opt('extends', $), opt('implements', sep(Type, ',')), '{', many(ClassMember), '}'],
-  [[$, '<', sep(Type, ','), '>', '(', sep(Expr, ','), ')'], [$, '<', sep(Type, ','), '>']]));
+  [[$, '<', sep(Type, ','), '>', opt(field('call', '('), sep(Expr, ','), ')')]]));
 
 // Heritage clauses, shared by every class shape: tsc parses REPEATED and order-free
 // `extends`/`implements` clauses (`class D extends A extends B implements I`), each a
