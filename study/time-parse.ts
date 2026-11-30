@@ -1,0 +1,13 @@
+import { readFileSync } from 'node:fs';
+const t0 = performance.now();
+const { createParser } = await import(process.argv[2] + '/src/interpreter/interpreter.ts');
+const ts = (await import(process.argv[2] + '/typescript.ts')).default;
+const t1 = performance.now();
+const p = createParser(ts);
+const t2 = performance.now();
+const src = readFileSync(process.argv[3], 'utf8');
+const r0 = performance.now(); let cst = p.parse(src); const r1 = performance.now();
+for (let i = 0; i < 5; i++) cst = p.parse(src);
+const r2 = performance.now();
+const count = (n: any): number => 1 + (n.children ? n.children.reduce((a: number, c: any) => a + count(c), 0) : 0);
+console.log(JSON.stringify({ importMs: Math.round(t1 - t0), createMs: Math.round(t2 - t1), firstParseMs: Math.round(r1 - r0), warmParseMs: Math.round((r2 - r1) / 5), lines: src.split('\n').length, nodes: count(cst), rule: cst.rule, errors: (cst as any).errors?.length }));
