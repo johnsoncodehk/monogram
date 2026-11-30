@@ -196,8 +196,8 @@ the failing gate and message of the original CI run): of the 12 that reproduce, 
   calc's and templatejs's parsers do not print, fails `--quick` in portable-targets/lists (`declared
   and not used: unusedProbe`, the javascript grammar's Go build); edits-small, on the small
   grammars' Go builds, passes.
-- jsTarget's emitted code under `tsc --strict` (land/regions-spec-lex-error: `emit-standalone`, a
-  `--changed` gate). Left out of the quick tier on purpose: jsTarget is being retired.
+- an emitted module under `tsc --strict` (land/regions-spec-lex-error: `emit-standalone`, a
+  `--changed` gate, then on jsTarget's code; it now checks the TypeScript target's modules).
 - inputs only the wide corpora hold (land/lexer-ident-ext, land/lexer-small-items: a Unicode
   identifier and a lexer item seen only by the parity corpus / edits-2 / wide / test262, the `ci`
   tier). `--changed` misses them too: only CI sees this class.
@@ -206,7 +206,7 @@ What `--quick` does not run at all: a Rust parser of a real grammar, the Go pars
 unless the Go target changed, the Go / Rust library build and run, every `ci`-tier gate (the parity
 corpus, edits-1 / edits-2, recovery, wide, test262, look-extent, textmate-mutation, ...), the native work
 and allocation gates (portable-work, lexer-work, lexer-reservation, builder-reuse,
-parser-ir-split, alloc-work), jsTarget's standalone type check (emit-standalone), and the
+parser-ir-split, alloc-work), the standalone type check of emitted modules (emit-standalone), and the
 generated artifacts' drift (CI runs `npm run gen` and diffs).
 
 The caches (`test/build-cache.ts`, `test/emit-cache.ts`): Go / Rust builds and emitted parsers are

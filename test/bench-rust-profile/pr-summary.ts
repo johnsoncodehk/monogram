@@ -31,7 +31,7 @@ const acc: Record<string, string> = {};
 const crashes: string[] = [];
 const files: string[] = [];
 // The other targets (run.sh, "Go and TS targets"): `GOIR <v>.<reuse|builder>.<file> <verdict> ir=<n>
-// total=<n> mapir=<n> mapcalls=<n>` (test/bench-targets/go-ir.ts), `TSBLK <v>.<ts-parse|js-fresh>.<file>
+// total=<n> mapir=<n> mapcalls=<n>` (test/bench-targets/go-ir.ts), `TSBLK <v>.<ts-parse>.<file>
 // <verdict> blocks=<n> functions=<k>`; v = A, M or M2 (M again).
 const work: Record<string, number> = {};
 const workVerdict: Record<string, string> = {};
@@ -132,21 +132,20 @@ for (const f of files) {
 }
 const workChanged = workDiff.some((r) => r[1] !== 'identical');
 
-// ---- every target side by side: Rust and Go instructions, TS-target and JS-target block executions
+// ---- every target side by side: Rust and Go instructions, TS-target block executions
 // A column "moves" when |Δ| > 0.1%; it "stays" when |Δ| <= 0.01% (the determinism bound below). An
 // input on which one target moves and another stays is listed as single-target (reported, not failing).
 const MOVE = 0.1, STILL = 0.01;
 const cols: { target: string; head: string; get: (v: string, f: string) => number | undefined; key?: string }[] = [
   { target: 'Rust', head: 'Rust Ir fresh', get: (v, f) => ir[`${v}.parse.${f}`] },
   { target: 'Rust', head: 'Rust Ir reuse', get: (v, f) => ir[`${v}.parse-reuse.${f}`] },
-  ...([['Go', 'Go Ir reuse', 'go-reuse'], ['Go', 'Go Ir builder', 'go-builder'], ['TS', 'TS blocks', 'ts-parse'], ['TS', 'TS allocs', 'ts-parse-allocs'],
-    ['JS', 'JS blocks', 'js-fresh'], ['JS', 'JS allocs', 'js-fresh-allocs']] as const)
+  ...([['Go', 'Go Ir reuse', 'go-reuse'], ['Go', 'Go Ir builder', 'go-builder'], ['TS', 'TS blocks', 'ts-parse'], ['TS', 'TS allocs', 'ts-parse-allocs']] as const)
     .map(([target, head, key]) => ({ target, head, key, get: (v: string, f: string) => work[`${v}.${key}.${f}`] })),
 ];
 const repeated = Object.keys(work).some((k) => k.startsWith('M2.'));
 // The inputs the other targets were measured on (run.sh: its main inputs); each needs every cell.
 const tfiles = files.filter((f) => Object.keys(work).some((k) => k.endsWith('.' + f)));
-if (tfiles.length === 0) notRun.push('the Go, TS and JS targets were measured on no input');
+if (tfiles.length === 0) notRun.push('the Go and TS targets were measured on no input');
 let repeatMax = 0;
 // A cell whose M does not repeat cannot be trusted: it is shown as NOT RUN and listed, and the job
 // stays green (the code it measures may be untouched by the pull request; a red job would block it).
@@ -195,7 +194,7 @@ say('## Rust parser profile: A = ' + A + ', M = ' + M);
 say();
 say('Deterministic measurements of the emitted Rust parser (typescript grammar; `jsx-corpus.tsx` by typescriptreact, `jsx-corpus.jsx` by javascriptreact: the element code of the pinned tsc corpus, test/bench-rust-profile/element-inputs.ts): Callgrind instructions, work counters, allocator calls, page faults; and emitted sizes. ' +
   'Instructions decide logic changes; allocator calls and page faults decide memory changes; no wall-clock time is measured here (on demand: the `measure-bench` workflow). ' +
-  'The Go target, the TS target and the emitted JS parser are measured on the same inputs beside it (section "Every target").');
+  'The Go target and the TS target are measured on the same inputs beside it (section "Every target").');
 say();
 say('**Reading the Rust instruction column** (docs/MEASUREMENT.md): for a logic change the work counters decide; Rust instructions move with code layout by up to about ±1% per input, so judge the real inputs as a set (none worse overall, none up by more than about 0.3% unexplained; synthetic inputs may move within that band), and check an input that moves against the counters with the per-function Callgrind; Go instructions and TS blocks have no such band.');
 say();
@@ -225,10 +224,10 @@ say();
 table(['input', ...cols.map((c) => c.head + ' Δ'), 'Go map calls (A → M)'], sideRows);
 say();
 say('Rust / Go: Callgrind instructions of one parse (Go reuse: `ParseWith` into the `CstBuilder` of a first parse, which runs the direct engine; Go builder: the same into a kept `SlimBuilder`, which runs the builder engine `parserW` through the `Builder` interface; reuse mode only: a first parse into a new builder varies between runs in the page allocator; built with `-tags faketime`, run with `GOGC=off GOMAXPROCS=1 GODEBUG=asyncpreemptoff=1`, the Go runtime\'s own work inside the parse included; the last column counts the calls from the parser\'s own code into the Go map runtime, which should be 0: a map\'s hash seed is random per process, so a parse that reads a map does not repeat its instruction count, and its Go cell becomes NOT RUN; the calling functions are in the artifact, `targets/*.map-callers.txt`). ' +
-  'TS / JS blocks: V8 block executions of one `parse(src)` of the TS target and one `createParser().parse(src)` of the emitted JS parser (precise block coverage with counts). **They detect a change of control flow, not its cost or its direction**: on PR #141 they rose 7-10% while time fell 10-28% and allocations fell 27%. TS / JS allocs: the exact allocations of the same parse (test/alloc-instrument.ts, the alloc-work gate\'s counting), the cost signal beside them. ' +
-  (repeated ? `M was measured twice for Go, TS and JS: the largest difference was ${fpct(repeatMax)}.` : 'M was measured once (PROFILE_TARGETS_REPEAT=0).'));
+  'TS blocks: V8 block executions of one `parse(src)` of the TS target (precise block coverage with counts). **They detect a change of control flow, not its cost or its direction**: on PR #141 they rose 7-10% while time fell 10-28% and allocations fell 27%. TS allocs: the exact allocations of the same parse (test/alloc-instrument.ts, the alloc-work gate\'s counting), the cost signal beside them. ' +
+  (repeated ? `M was measured twice for Go and TS: the largest difference was ${fpct(repeatMax)}.` : 'M was measured once (PROFILE_TARGETS_REPEAT=0).'));
 say();
-say('<details><summary>Go, TS and JS counts A / M</summary>');
+say('<details><summary>Go and TS counts A / M</summary>');
 say();
 table(['input', ...cols.slice(2).map((c) => c.head + ' A / M')], tfiles.map((f) => [f, ...cols.slice(2).map((c) =>
   num(c.get('A', f)) + ' / ' + num(c.get('M', f)) + (workVerdict[`M.${c.key}.${f}`] === 'REJECT' ? ' (M rejects)' : ''))]));

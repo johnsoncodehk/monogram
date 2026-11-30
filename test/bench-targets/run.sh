@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Wall-clock A/B of the TS target, the emitted JS parser and the Go target at two commits, in ONE
+# Wall-clock A/B of the TS target and the Go target at two commits, in ONE
 # job: D = TARGETS_BASE, E = TARGETS_COMMIT. Each round runs every input under every
 # (target, mode) for both variants back to back, the variant order alternating per round; each
 # measurement is a fresh process (go-main.go / time.ts: 3 warm-up parses, then >= 1 s). Medians and
@@ -7,7 +7,7 @@
 # Usage (repo root, full history):
 #   TARGETS_BASE=<commit> TARGETS_COMMIT=<commit> test/bench-targets/run.sh [rounds=9]
 # TARGETS_GRAMMAR = typescript (default) | javascript | typescriptreact | javascriptreact. TARGETS_ONLY = a space-separated subset of
-# "ts-parse ts-parseWith js-fresh js-reuse go-fresh go-reuse" (default all).
+# "ts-parse ts-parseWith go-fresh go-reuse" (default all).
 set -euo pipefail
 ROUNDS=${1:-9}
 REPO=$(pwd)
@@ -15,7 +15,7 @@ H=$REPO/test/bench-targets
 W=${TARGETS_WORK:-$REPO/../targets-work}
 TS_REPO_SHA=${TS_REPO_SHA:-6fbce89821d93a5b761581d9ac540455f38e9acb}
 GRAMMAR=${TARGETS_GRAMMAR:-typescript}
-ONLY=${TARGETS_ONLY:-ts-parse ts-parseWith js-fresh js-reuse go-fresh go-reuse}
+ONLY=${TARGETS_ONLY:-ts-parse ts-parseWith go-fresh go-reuse}
 [ -n "${TARGETS_BASE:-}" ] && [ -n "${TARGETS_COMMIT:-}" ] || { echo "TARGETS_BASE and TARGETS_COMMIT are required"; exit 1; }
 rm -rf "$W"; mkdir -p "$W/inputs" "$W/logs"
 D_SHA=$(git rev-parse "$TARGETS_BASE^{commit}"); E_SHA=$(git rev-parse "$TARGETS_COMMIT^{commit}")
@@ -33,7 +33,7 @@ for kv in "D:$D_SHA" "E:$E_SHA"; do
   (cd "$W/src-$v" && npm ci --silent --no-audit --no-fund)
   node "$H/emit.ts" "$W/src-$v" "$W/out-$v" "$GRAMMAR"
   (cd "$W/out-$v/go" && go build -trimpath -o bench .)
-  sha256sum "$W/out-$v/ts.mts" "$W/out-$v/js.mts" "$W/out-$v/go/parser/parser.go"
+  sha256sum "$W/out-$v/ts.mts" "$W/out-$v/go/parser/parser.go"
 done
 
 echo "=== inputs"
@@ -58,12 +58,11 @@ run1() { # <variant> <target-mode> <file>: one measurement, "ms n"
   case $tm in
     go-*) "$W/out-$v/go/bench" "${tm#go-}" "$W/inputs/$f" ;;
     ts-*) node "$H/time.ts" "$W/out-$v/ts.mts" "${tm#ts-}" "$W/inputs/$f" ;;
-    js-*) node "$H/time.ts" "$W/out-$v/js.mts" "${tm#js-}" "$W/inputs/$f" ;;
   esac
 }
 
 echo "=== acceptance (one untimed parse per target per input per variant)"
-for v in D E; do for f in $INPUTS; do for t in ts js go; do
+for v in D E; do for f in $INPUTS; do for t in ts go; do
   case $t in go) r=$("$W/out-$v/go/bench" check "$W/inputs/$f");; *) r=$(node "$H/time.ts" "$W/out-$v/$t.mts" "check-$t" "$W/inputs/$f");; esac
   echo "$v $t $r $f"
 done; done; done | tee "$W/logs/check.txt"

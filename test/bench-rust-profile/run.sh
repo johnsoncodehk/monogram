@@ -152,8 +152,8 @@ done
 
 # A variant whose parser crashed on an input above (an A older than the input's syntax: e6cc55c on
 # the element inputs) is not measured on it again: its CRASH line already makes the input NOT RUN
-# for that variant in the summary, and its other parsers of that tree (the emitted JS parser in
-# particular) may not terminate or may exhaust the runner's memory on it (runs 45222944792,
+# for that variant in the summary, and its other parsers of that tree (the emitted JS parser of an
+# A before its removal in particular) may not terminate or may exhaust the runner's memory on it (runs 45222944792,
 # 45236655409, 45239197173).
 crashed() { grep -qxF "${1%2} CRASH $2" "$R"; } # <variant> <file>; M2 is M
 skipped() { echo "SKIP $1 $2 (its parser crashed on it in the acceptance phase)" | tee -a "$OUT/skipped.txt"; }
@@ -253,13 +253,13 @@ else
   echo "SHAPE skipped (M has no typed shape target)" | tee -a "$R"
 fi
 
-phase go-ts-targets "Go and TS targets: work per parse of the same inputs (Go: Callgrind instructions; TS target and emitted JS parser: V8 block executions)"
+phase go-ts-targets "Go and TS targets: work per parse of the same inputs (Go: Callgrind instructions; TS target: V8 block executions)"
 # So that a change which improves one target only shows as a move in one column of the summary.
 # Go: test/bench-targets/go-main.go count (a parse into a reused CstBuilder: the direct engine) and
 # count-builder (into a reused SlimBuilder: the builder engine), collection toggled
 # around it by a client request; built with -tags faketime and run with GOGC=off GOMAXPROCS=1
 # GODEBUG=asyncpreemptoff=1 (go-main.go says why each is needed); the map runtime's instructions are
-# counted (test/bench-targets/go-ir.ts says why). TS / JS: test/bench-targets/blocks.ts (block
+# counted (test/bench-targets/go-ir.ts says why). TS: test/bench-targets/blocks.ts (block
 # executions) and test/bench-targets/allocs.ts (exact allocations).
 # Both are pure functions of the emitted code and the input; PROFILE_TARGETS_REPEAT=1 (the default)
 # measures M a second time (M2), and the summary fails the job if M2 differs from M.
@@ -271,7 +271,7 @@ for v in A M; do
     d=$W/targets-$v$(sfx "$g")
     node "$REPO/test/bench-targets/emit.ts" "$W/src-$v" "$d" "$g"
     (cd "$d/go" && go build -trimpath -tags faketime -o count .)
-    sha256sum "$d/ts.mts" "$d/js.mts" "$d/go/parser/parser.go"
+    sha256sum "$d/ts.mts" "$d/go/parser/parser.go"
   done
 done
 TVARIANTS="A M"; [ "${PROFILE_TARGETS_REPEAT:-1}" = 1 ] && TVARIANTS="A M M2"
@@ -294,7 +294,7 @@ for f in $TINPUTS; do
         echo "GOIR $v.$gm.$f FAILED" | tee -a "$R"; tail -5 "$out.log"
       fi
     done
-    for tm in ts-parse js-fresh; do
+    for tm in ts-parse; do
       if r=$(lim node "$REPO/test/bench-targets/blocks.ts" "$W/targets-$t/${tm%%-*}.mts" "$tm" "$f" "$OUT/targets/$v.$tm.$f.json"); then
         echo "TSBLK $v.$tm.$f $r" | tee -a "$R"
       else
@@ -303,14 +303,14 @@ for f in $TINPUTS; do
     done
   done
 done
-# Allocations of the TS / JS parse: exact counts, so A and M once (test/bench-targets/allocs.ts;
+# Allocations of the TS parse: exact counts, so A and M once (test/bench-targets/allocs.ts;
 # one process per module: instrumenting it is most of the cost).
 for v in A M; do
   for g in $GRAMMARS; do
     d=$W/targets-$v$(sfx "$g")
     gf=$(for f in $TINPUTS; do if [ "$(grammar_of "$f")" = "$g" ] && ! crashed $v "$f"; then echo "$f"; fi; done)
     [ -n "$gf" ] || continue
-    for tm in ts-parse js-fresh; do
+    for tm in ts-parse; do
       if out=$(lim node "$REPO/test/bench-targets/allocs.ts" "$d/${tm%%-*}.mts" "$tm" "$d/alloc" $gf); then
         while read -r f rest; do echo "TSALLOC $v.$tm.$f $rest" | tee -a "$R"; done <<< "$out"
       else

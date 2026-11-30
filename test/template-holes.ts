@@ -19,7 +19,6 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { emitParser } from '../src/targets/target.ts';
-import { jsTarget } from '../src/targets/target-js.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
 import { goTarget } from '../src/targets/target-go.ts';
 import { generateTreeSitter } from '../src/editor/gen-tree-sitter.ts';
@@ -29,7 +28,6 @@ import {
 } from '../src/api.ts';
 import type { Grammar, RuleExpr } from '../src/grammar/types.ts';
 import { asGoMain } from './go-main.ts';
-import { objectify } from './emitted-obj.ts';
 import { scratchDir } from './scratch.ts';
 import { cachedGoBuild } from './build-cache.ts';
 
@@ -166,12 +164,6 @@ const dir = scratchDir('template-holes');
 
 verify('interpreter', createParser(grammar).parse);
 
-{
-  const file = join(dir, 'emitted.mts');
-  writeFileSync(file, emitParser(grammar, jsTarget));
-  const m = await import(file);
-  verify('emitted', (src) => { const r = m.parse(src); return objectify(m.tree, (fns) => m.visit(r, fns)); });
-}
 {
   const file = join(dir, 'portable.ts');
   writeFileSync(file, emitParser(grammar, tsTarget));

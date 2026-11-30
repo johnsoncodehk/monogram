@@ -1,5 +1,5 @@
-// emit-corpus.ts — the IN-REPO TypeScript corpus for the three engine-parity gates
-// (target-js-verify / emit-reject-messages / lexer-verify).
+// emit-corpus.ts — the IN-REPO TypeScript corpus for the engine-parity gates
+// (emit-reject-messages; CURATED_TS also portable-recovery and shape-parity).
 //
 // The parity gates only need the two engines to AGREE — accept-identically (and produce
 // the byte-identical CST / token stream) or reject-identically (same error message). A
@@ -12,9 +12,8 @@
 //      diverse, real-world TypeScript with zero vendoring and no license question.
 //
 // This is what makes the parity check CORPUS-FREE, so it runs in `npm run check` on every
-// machine and every CI run — the mechanism that forces a interpreter change to propagate to
-// target-js (issue #45 A2/A4). When the optional /tmp/ts-repo corpus is also present the
-// gates additionally sweep it for breadth; absent, that sweep is skipped.
+// machine and every CI run (issue #45 A2/A4). When the optional /tmp/ts-repo corpus is also
+// present the gates additionally sweep it for breadth; absent, that sweep is skipped.
 import { execFileSync } from 'node:child_process';
 import { readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';

@@ -1,19 +1,10 @@
 // Gate class of the portable targets (test/portable-harness.ts): the HAND-WRITTEN LISTS. On each
 // grammar's accept / reject lists (test/portable-cases.ts) every target gives the oracle's verdict
-// and, when it accepts, the oracle's CST byte for byte, as the jsTarget parser (target-js.ts) does. Also: tok-spans (the token ranges each top-level kid consumed, the
+// and, when it accepts, the oracle's CST byte for byte. Also: tok-spans (the token ranges each top-level kid consumed, the
 // same in every target and a partition of the stream), the Unicode corpus of the javascript
 // grammar, and the recovery emission's default prefix.
-import { writeFileSync } from 'node:fs';
-import { emitParser } from '../src/targets/target.ts';
-import { jsTarget } from '../src/targets/target-js.ts';
 import { RESERVED_RULES } from '../src/ir/parser-ir.ts';
-import { objectify } from './emitted-obj.ts';
-import { runsTarget } from './check-targets.ts';
-import { cachedEmit } from './emit-cache.ts';
-import { ROOT } from './gate-deps.ts';
-import { relative } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { applyEdits, canon, errText, gate, finish, prepareAll, primaryLexMsg, runTokSpans, UNICODE_ACCEPT, cstInOracleForm, type EditBatch, type Outcome, type Runner } from './portable-harness.ts';
+import { applyEdits, gate, finish, prepareAll, primaryLexMsg, runTokSpans, UNICODE_ACCEPT, cstInOracleForm, type EditBatch, type Outcome, type Runner } from './portable-harness.ts';
 
 /** Reject cases. `lexMsg` set ⇒ expect that primary lexer message (≡ oracle). */
 const UNICODE_REJECT: { src: string; lexMsg: string | null }[] = [
@@ -167,7 +158,7 @@ function goUncalled(src: string): string[] {
   return [...decls].filter(([n, k]) => !/^[A-Z]/.test(n) && n !== 'main' && n !== 'init' && uses.get(n)! <= k).map(([n]) => n);
 }
 const RESERVED_NAMES =RESERVED_RULES.map((r) => `, ${JSON.stringify(r)}`).join('');
-for (const { c, grammar, runners, oracleOut, dir, emitted } of await prepareAll()) {
+for (const { c, runners, oracleOut, emitted } of await prepareAll()) {
   // Every module of this gate is emitted with total parsing (the emit option `recovery`), whose
   // region is added to the default module and changes none of it but the rule-name table, which
   // names the reserved rules after the grammar's (parser-ir.ts RESERVED_RULES): each module,
@@ -300,48 +291,6 @@ for (const { c, grammar, runners, oracleOut, dir, emitted } of await prepareAll(
       }
     }
     console.log(`  ${c.grammar}: tok-spans checked on ${cases.length} accept case(s)${c.grammar === 'calc' ? ' + trailing-punct probe' : ''}`);
-  }
-
-  // The jsTarget parser (target-js.ts, not built from the portable IR) on the same hand-written
-  // lists: the oracle's verdict on each, and on each accepted input the oracle's CST byte for byte
-  // (its contract, target-js-verify.ts). Its suppress gates (the no-`in` for-heads of
-  // NO_IN_HEADS) are compiled from the grammar analysis like the portable targets', by a
-  // different emitter, so they are checked here too.
-  // A grammar using a mechanism the retiring jsTarget refuses BY NAME (cappedPrefix, atLevel) is
-  // skipped here, saying so; any other emission error still fails.
-  let jsSrc: string | null = null;
-  if (runsTarget('js')) {
-    try { jsSrc = cachedEmit(relative(ROOT, fileURLToPath(new URL(c.path, import.meta.url))), jsTarget.name, {}, () => emitParser(grammar, jsTarget), c.parts ?? null); } catch (e) {
-      if (!/^jsTarget: /.test(errText(e))) throw e;
-      console.log(`  ${c.grammar}/js: refused by the jsTarget emitter (${errText(e).split('\n')[0]})`);
-    }
-  }
-  if (jsSrc !== null) {
-    const jsFile = `${dir}/js.mts`;
-    writeFileSync(jsFile, jsSrc);
-    const js = await import(jsFile);
-    const jsOut = (src: string): Outcome => {
-      try { const r = js.parse(src); return { ok: true, cst: canon(objectify(js.tree, (fns) => js.visit(r, fns))) }; } catch (e) { return { ok: false, err: errText(e) }; }
-    };
-    let acc = 0, rej = 0;
-    for (const src of c.accept) {
-      const want = oracleOut(src), got = jsOut(src);
-      if (want.ok === got.ok && (!want.ok || want.cst === (got as { cst: string }).cst)) { acc++; continue; }
-      gate.failures++;
-      console.log(`  ${c.grammar}/js: ACCEPT ${want.ok === got.ok ? 'CST' : 'verdict'} mismatch on ${JSON.stringify(src)} (oracle ok=${want.ok}, js ok=${got.ok})`);
-    }
-    // A grammar whose contexts are all on demand: jsTarget keeps the shallow check (target-js.ts
-    // shallowDemand), so a reject the context alone refuses may parse there (docs/CORRECTNESS.md).
-    const shallow = grammar.assignTargets !== undefined && Object.values(grammar.assignTargets).every((t) => t.when === 'demand');
-    let wide = 0;
-    for (const src of c.reject) {
-      const want = oracleOut(src), got = jsOut(src);
-      if (!want.ok && !got.ok) { rej++; continue; }
-      if (shallow && !want.ok) { wide++; continue; }
-      gate.failures++;
-      console.log(`  ${c.grammar}/js: REJECT mismatch on ${JSON.stringify(src)} (oracle ok=${want.ok}, js ok=${got.ok})`);
-    }
-    console.log(`  ${c.grammar}/js: ${acc}/${c.accept.length} accept ≡ oracle CST · ${rej}/${c.reject.length} reject ≡ oracle${wide ? ` · ${wide} taken by the shallow check (the recorded divergence)` : ''}`);
   }
 
   for (const r of runners) {

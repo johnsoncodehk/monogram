@@ -1,6 +1,6 @@
 name: measure targets
 
-# On demand only: wall-clock A/B of the TS target, the emitted JS parser and the Go target at two
+# On demand only: wall-clock A/B of the TS target and the Go target at two
 # commits (D = baseline, E = commit), alternating in ONE job (test/bench-targets/run.sh), medians
 # and per-round E/D ratios in the job summary. Only ratios inside one job compare, and a move
 # under 5% is not evidence on its own: the deterministic counts are the profile job's allocator
@@ -24,8 +24,8 @@ on:
         options: [typescript, javascript, typescriptreact, javascriptreact]
         default: typescript
       only:
-        description: 'target modes, space-separated subset of: ts-parse ts-parseWith js-fresh js-reuse go-fresh go-reuse'
-        default: 'ts-parse ts-parseWith js-fresh js-reuse go-fresh go-reuse'
+        description: 'target modes, space-separated subset of: ts-parse ts-parseWith go-fresh go-reuse'
+        default: 'ts-parse ts-parseWith go-fresh go-reuse'
       rounds:
         default: '9'
   pull_request:
@@ -68,14 +68,14 @@ jobs:
           resolve() { git fetch -q origin "$1" 2>/dev/null || true; git rev-parse "$1^{commit}" 2>/dev/null || git rev-parse "origin/$1^{commit}"; }
           if [ "$EVENT" = pull_request ]; then
             E=$PR_HEAD; D=$(git merge-base "$PR_BASE" "$PR_HEAD"); grammar=typescript; rounds=9
-            only='ts-parse ts-parseWith js-fresh js-reuse go-fresh go-reuse'
+            only='ts-parse ts-parseWith go-fresh go-reuse'
           else
             E=$(resolve "$IN_COMMIT")
             if [ -n "$IN_BASELINE" ]; then D=$(resolve "$IN_BASELINE"); else D=$(git merge-base origin/master "$E"); fi
             grammar=$IN_GRAMMAR; rounds=$IN_ROUNDS; only=$IN_ONLY
           fi
           case $rounds in ''|*[!0-9]*) echo "rounds must be a number"; exit 1;; esac
-          for m in $only; do case $m in ts-parse|ts-parseWith|js-fresh|js-reuse|go-fresh|go-reuse) ;; *) echo "unknown target mode $m"; exit 1;; esac; done
+          for m in $only; do case $m in ts-parse|ts-parseWith|go-fresh|go-reuse) ;; *) echo "unknown target mode $m"; exit 1;; esac; done
           { echo "D=$D"; echo "E=$E"; echo "grammar=$grammar"; echo "rounds=$rounds"; echo "only=$only"; } >> "$GITHUB_OUTPUT"
 
       - run: npm ci
@@ -114,7 +114,7 @@ jobs:
           set -euo pipefail
           L='${{ runner.temp }}/targets.log'
           {
-            echo "## TS / JS / Go targets wall-clock: E vs D, $GRAMMAR grammar, $ROUNDS alternating rounds"
+            echo "## TS / Go targets wall-clock: E vs D, $GRAMMAR grammar, $ROUNDS alternating rounds"
             echo
             echo "- D = $(git log -1 --format='`%h` %s' "$D")"
             echo "- E = $(git log -1 --format='`%h` %s' "$E")"

@@ -3,20 +3,17 @@
 // allocates nothing); the full table is a REPORT, docs/ALLOCATIONS.md, written by `--write` and
 // regenerated on master by the README auto-regen workflow (.github/workflows/readme-bench.yml).
 //
-//   • TS target (`parse`, and `parseWith(src, cstBuilder)`) and the emitted JS parser (`jsTarget`:
-//     a new `createParser()` per parse, and the module's one document reused): EXACT counts of the
-//     objects, arrays, closures, strings and array growths one parse creates, by site
-//     (test/alloc-instrument.ts rewrites the emitted module to count them), and their bytes by a
-//     model of V8's layout. For the TS target every object of the returned tree is traced back to
-//     its site, so a site's allocations split into RESULT (reachable from the returned CST) and
-//     OVERHEAD (garbage once the parse returns). A JS-target parse writes into its document's
-//     arena: in reuse mode every allocation is overhead; fresh − reuse is the document's set-up.
+//   • TS target (`parse`, and `parseWith(src, cstBuilder)`): EXACT counts of the objects, arrays,
+//     closures, strings and array growths one parse creates, by site (test/alloc-instrument.ts
+//     rewrites the emitted module to count them), and their bytes by a model of V8's layout. Every
+//     object of the returned tree is traced back to its site, so a site's allocations split into
+//     RESULT (reachable from the returned CST) and OVERHEAD (garbage once the parse returns).
 //   • Go target (a new CstBuilder per ParseWith, and one reused): runtime.MemStats deltas with the
 //     collector off (Mallocs, TotalAlloc: exact), and by allocation site through
 //     runtime.MemProfile at MemProfileRate = 1; the result is the final capacity of the builder's
 //     Nodes / Kids / Toks, everything else (growth copies, scratch, entries) is overhead.
 //   • Linearity: allocations per token on an input repeated 4× may not exceed the single copy's by
-//     more than LINEAR_TOL (JS/TS) — work per token must not grow with the input. Go bytes per token
+//     more than LINEAR_TOL (TS) — work per token must not grow with the input. Go bytes per token
 //     may vary within GEOMETRIC_TOL (slices grow geometrically).
 //   • The report: `--write` rewrites docs/ALLOCATIONS.md. The gate does NOT compare against it: an
 //     exact record made every landing that moved one allocation re-record (21 landings did, none
@@ -33,7 +30,6 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { emitParser } from '../src/targets/target.ts';
-import { jsTarget } from '../src/targets/target-js.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
 import { goTarget } from '../src/targets/target-go.ts';
 import { instrument, type SiteInfo } from './alloc-instrument.ts';
@@ -43,7 +39,7 @@ import { cachedGoBuild } from './build-cache.ts';
 const WRITE = process.argv.includes('--write');
 const HEAP_CHILD = process.argv.indexOf('--heap-child');
 const RECORD = new URL('../docs/ALLOCATIONS.md', import.meta.url);
-// Bytes of an arena-backed parse (Go, the JS target's document) grow geometrically, so its bytes per
+// Bytes of an arena-backed parse (Go) grow geometrically, so its bytes per
 // token move with where the input falls between two growths: GEOMETRIC_TOL. Counts stay within LINEAR_TOL.
 const LINEAR_TOL = 0.01, GEOMETRIC_TOL = 0.5;
 const TOP_SITES = 15;
@@ -70,7 +66,7 @@ type Measure = { target: string; grammar: string; input: string; mode: string; b
 
 // ── the heap cross-check child: one uninstrumented parse per input, used_heap_size delta ──
 if (HEAP_CHILD >= 0) {
-  const [file, target, ...inputs] = process.argv.slice(HEAP_CHILD + 1);
+  const [file, ...inputs] = process.argv.slice(HEAP_CHILD + 1);
   const { getHeapStatistics } = await import('node:v8');
   const { PerformanceObserver } = await import('node:perf_hooks');
   const m = await import(file!);
@@ -78,8 +74,7 @@ if (HEAP_CHILD >= 0) {
   new PerformanceObserver((l) => { gcs += l.getEntries().length; }).observe({ entryTypes: ['gc'] });
   const gc = (globalThis as any).gc as () => void;
   const tick = () => new Promise((r) => setTimeout(r, 50));
-  const p = target === 'js' ? m.createParser() : null;
-  const once = (src: string) => (target === 'js' ? p.parse(src) : m.parse(src));
+  const once = (src: string) => m.parse(src);
   for (const name of inputs) {
     const src = INPUTS[name]!;
     // Ten warm parses: compiled and optimized code, feedback vectors and lazy tables are not per parse.
@@ -255,7 +250,7 @@ const notRun: string[] = [];
 const crossCheck: string[] = [];
 const have = (cmd: string, arg: string) => { try { execFileSync(cmd, [arg], { stdio: 'pipe' }); return true; } catch { return false; } };
 
-// ── TS target and emitted JS parser: instrumented counts ──
+// ── TS target: instrumented counts ──
 type Alloc = { on: boolean; counts: Map<string, { n: number; bytes: number }>; site: WeakMap<object, number> };
 const st: Alloc = { on: false, counts: new Map(), site: new WeakMap() };
 (globalThis as any).__alloc = st;
@@ -268,30 +263,28 @@ function rows(sites: SiteInfo[], inResult: Map<number, number>): SiteRow[] {
   });
 }
 
-for (const target of ['ts', 'js'] as const) for (const [gname, g] of Object.entries(grammars)) {
-  const plain = emitParser(g, target === 'ts' ? tsTarget : jsTarget);
+const target = 'ts';
+for (const [gname, g] of Object.entries(grammars)) {
+  const plain = emitParser(g, tsTarget);
   const { code, sites } = instrument(plain, `${target}-${gname}.ts`);
   const file = join(dir, `${target}-${gname}.mjs`);
   writeFileSync(file, code);
   const m = await import(file);
-  const modes = target === 'ts' ? ['parse', 'parseWith'] : ['fresh', 'reuse'];
+  const modes = ['parse', 'parseWith'];
   for (const input of GRAMMAR_INPUTS[gname]!) {
     const src = INPUTS[input]!;
     const tokens = m.tokenize(src).length;
     for (const mode of modes) {
-      const once = () => {
-        if (target === 'ts') return mode === 'parse' ? m.parse(src) : m.parseWith(src, m.cstBuilder);
-        return mode === 'fresh' ? m.createParser().parse(src) : m.parse(src); // reuse: the module's one document
-      };
+      const once = () => (mode === 'parse' ? m.parse(src) : m.parseWith(src, m.cstBuilder));
       // One warm parse first: what a module builds once (lazy tables) is not per parse.
       if (once() === null) throw new Error(`${target} ${gname} rejects ${input}`);
       st.counts = new Map(); st.site = new WeakMap();
       st.on = true;
       const r = once();
       st.on = false;
-      let nodes = 0, resultAllocs: number | null = null, resultBytes: number | null = null;
+      let nodes = 0;
       const inResult = new Map<number, number>();
-      if (target === 'ts') {
+      {
         // Trace the returned tree back to its sites: nodes, their children arrays, leaves.
         const stack: any[] = [r];
         while (stack.length) {
@@ -305,13 +298,11 @@ for (const target of ['ts', 'js'] as const) for (const [gname, g] of Object.entr
             for (const c of x.children) stack.push(c);
           }
         }
-      } else { m.parse(src); nodes = m.__arenaStats().nodeN; }
-      const rs = rows(sites, inResult);
-      if (target === 'ts') {
-        resultAllocs = rs.reduce((a, s) => a + s.inResult, 0);
-        // A site's objects are one shape, so its result bytes are its share of its bytes.
-        resultBytes = rs.reduce((a, s) => a + (s.n ? Math.round((s.bytes * s.inResult) / s.n) : 0), 0);
       }
+      const rs = rows(sites, inResult);
+      const resultAllocs = rs.reduce((a, s) => a + s.inResult, 0);
+      // A site's objects are one shape, so its result bytes are its share of its bytes.
+      const resultBytes = rs.reduce((a, s) => a + (s.n ? Math.round((s.bytes * s.inResult) / s.n) : 0), 0);
       measures.push({ target, grammar: gname, input, mode, bytes: Buffer.byteLength(src), tokens, nodes,
         allocs: rs.reduce((a, s) => a + s.n, 0), allocBytes: rs.reduce((a, s) => a + s.bytes, 0), resultAllocs, resultBytes, sites: rs });
     }
@@ -321,10 +312,10 @@ for (const target of ['ts', 'js'] as const) for (const [gname, g] of Object.entr
     const pfile = join(dir, `${target}-${gname}-plain.mts`);
     writeFileSync(pfile, plain);
     try {
-      const out = execFileSync(process.execPath, ['--expose-gc', '--max-semi-space-size=256', new URL(import.meta.url).pathname, '--heap-child', pfile, target, ...GRAMMAR_INPUTS[gname]!], { encoding: 'utf8', maxBuffer: 1 << 24 });
+      const out = execFileSync(process.execPath, ['--expose-gc', '--max-semi-space-size=256', new URL(import.meta.url).pathname, '--heap-child', pfile, ...GRAMMAR_INPUTS[gname]!], { encoding: 'utf8', maxBuffer: 1 << 24 });
       for (const line of out.trim().split('\n')) {
         const [input, used] = line.split('\t');
-        const mm = measures.find((x) => x.target === target && x.grammar === gname && x.input === input && x.mode === (target === 'ts' ? 'parse' : 'reuse'))!;
+        const mm = measures.find((x) => x.target === target && x.grammar === gname && x.input === input && x.mode === 'parse')!;
         crossCheck.push(`${target} ${gname} ${input} (${mm.mode}): modeled ${fmt(mm.allocBytes)} B, measured heapUsed growth ${+used! < 0 ? 'n/a (a GC ran in every try)' : fmt(+used!) + ' B'}`);
       }
     } catch (e: any) { crossCheck.push(`${target}: heap cross-check failed: ${String(e.message).split('\n')[0]}`); }
@@ -386,8 +377,8 @@ for (const [small, big] of LINEAR) for (const a of measures.filter((x) => x.inpu
   } else {
     const ra = a.allocs / a.tokens, rb = b.allocs / b.tokens;
     check(`${label}: allocations within ${LINEAR_TOL * 100}%`, rb <= ra * (1 + LINEAR_TOL), `${ra.toFixed(3)} → ${rb.toFixed(3)} per token`);
-    const ba = a.allocBytes / a.tokens, bb = b.allocBytes / b.tokens, tol = a.target === 'js' ? GEOMETRIC_TOL : LINEAR_TOL;
-    check(`${label}: modeled bytes within ${tol * 100}%`, bb <= ba * (1 + tol), `${ba.toFixed(1)} → ${bb.toFixed(1)} B per token`);
+    const ba = a.allocBytes / a.tokens, bb = b.allocBytes / b.tokens;
+    check(`${label}: modeled bytes within ${LINEAR_TOL * 100}%`, bb <= ba * (1 + LINEAR_TOL), `${ba.toFixed(1)} → ${bb.toFixed(1)} B per token`);
   }
 }
 for (const x of measures.filter((x) => x.target === 'go' && (x.mode === 'reuse' || x.mode === 'slim-reuse')))
@@ -406,8 +397,8 @@ say();
 say('A REPORT, not a gate: `node test/alloc-work.ts --write` writes it and the README auto-regen workflow');
 say('(.github/workflows/readme-bench.yml) rewrites it on master. The gate `alloc-work` checks only the invariants');
 say('(per-token counts do not grow with the input; a reused Go builder allocates nothing). The counts are exact:');
-say('TS target and emitted JS parser by instrumentation of the emitted module (test/alloc-instrument.ts), Go by');
-say('`runtime.MemStats` with the collector off. Bytes: Go exact (`TotalAlloc`); TS / JS modeled from V8\'s layout');
+say('TS target by instrumentation of the emitted module (test/alloc-instrument.ts), Go by');
+say('`runtime.MemStats` with the collector off. Bytes: Go exact (`TotalAlloc`); TS modeled from V8\'s layout');
 say('(pointer compression; the model is in test/alloc-instrument.ts; the gate prints a measured `heapUsed` delta');
 say('beside it). One warm parse runs before the measured one; what a module builds once is not counted.');
 say();
@@ -418,10 +409,10 @@ say();
 say(`Inputs (locked npm packages): \`acorn@${pkgVersion('acorn')}\` \`dist/acorn.js\`, \`typescript@${pkgVersion('tsc-oracle')}\` \`lib/lib.es5.d.ts\` and \`lib/_tsserver.js\` (also repeated 4×: per-token counts must not grow with size).`);
 say();
 say('Modes. TS target: `parse(src)` and `parseWith(src, cstBuilder)`: one engine, run with the CST builder; `parse` adds no step of its own.');
-say('JS target: `fresh` = a new `createParser()` per parse, `reuse` = one parser, its document reused. Go: `fresh` = a new');
+say('Go: `fresh` = a new');
 say('`CstBuilder` per `ParseWith`, `reuse` = one kept. RESULT = what the returned tree holds (TS: objects reachable from');
 say('it; Go fresh: the final capacity of `Nodes` / `Kids` / `Toks`); OVERHEAD = everything else, garbage once the parse');
-say('returns. Tokens: each target\'s own `tokenize` count. Nodes: rule nodes of the result (JS, Go: the arena\'s node count).');
+say('returns. Tokens: each target\'s own `tokenize` count. Nodes: rule nodes of the result (Go: the arena\'s node count).');
 say();
 say('## Per parse');
 say();
