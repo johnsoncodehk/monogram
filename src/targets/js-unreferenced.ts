@@ -1,10 +1,6 @@
-// The emitted JavaScript / TypeScript module keeps only the top-level declarations something
-// reaches. A printer writes its runtime library (helpers, tables, constants) as text, whole; which
-// of it a grammar's rules call is known only once the rules are printed, so the one place that
-// decides it is the printed module itself: a top-level declaration is kept when a kept statement
-// names it, starting from every statement that is not a declaration and every `export`. What
-// nothing reaches is not printed (tsc's noUnusedLocals would otherwise report it in the user's
-// build). Used by the TypeScript target (target-ts.ts).
+// The JavaScript / TypeScript syntax of the shared pass that keeps only the top-level declarations
+// something reaches (src/ir/unreferenced.ts): the roots are every statement that is not a
+// declaration and every `export`. Used by the TypeScript target (target-ts.ts).
 //
 // The scanner knows the syntax the printers write: comments, strings, template literals (with
 // `${}` holes), regular-expression literals (a `/` where an operand starts), brackets. A top-level
@@ -15,7 +11,7 @@
 // (`.name`); an occurrence inside a string or comment does not count. A statement that declares
 // more than one name is kept when any of them is reached.
 
-interface Stmt { text: string; names: string[]; refs: Set<string>; root: boolean }
+import { keepReached, type Piece } from '../ir/unreferenced.ts';
 
 const isIdStart = (c: number): boolean => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36 || c > 127;
 const isId = (c: number): boolean => isIdStart(c) || (c >= 48 && c <= 57);
@@ -131,21 +127,10 @@ function declared(text: string): { names: string[]; root: boolean } {
 }
 
 export function dropUnreferenced(src: string): string {
-  const stmts: Stmt[] = split(src).map(({ text, refs }) => ({ text, refs, ...declared(text) }));
-  const byName = new Map<string, Stmt[]>();
-  for (const s of stmts) for (const nm of s.names) { const l = byName.get(nm); if (l) l.push(s); else byName.set(nm, [s]); }
-  const kept = new Set<Stmt>();
-  const work: Stmt[] = [];
-  const keep = (s: Stmt): void => { if (!kept.has(s)) { kept.add(s); work.push(s); } };
-  for (const s of stmts) if (s.root) keep(s);
-  while (work.length > 0) {
-    const s = work.pop()!;
-    for (const r of s.refs) for (const d of byName.get(r) ?? []) if (d !== s) keep(d);
-  }
+  const live: Piece[] = keepReached(split(src).map(({ text, refs }) => ({ text, refs, ...declared(text) })));
   // A kept top-level variable that is only ever assigned is not read either: its declaration and
   // its assignments go (an assignment that is a statement of its own, of a value without a call;
   // where any occurrence is anything else, the variable stays).
-  const live = stmts.filter((s) => kept.has(s));
   for (const s of live) {
     if (s.names.length !== 1 || !/^(?:let|var) [\w$]+(?:: [\w$<>[\] |]+)? = [\w$.'"-]*;\s*$/.test(stripLead(s.text))) continue;
     const nm = s.names[0]!.replace(/\$/g, '\\$');
