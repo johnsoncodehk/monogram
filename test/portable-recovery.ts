@@ -286,6 +286,10 @@ function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracleOut: 
       const got = t!.cst !== undefined && ot!.cst !== undefined && toks !== null ? damage(JSON.parse(t!.cst), JSON.parse(ot!.cst), toks, at0, del, src.length - orig.length).stable : undefined;
       if (got !== want) bad.push(`damage: ${JSON.stringify(src)} (from ${JSON.stringify(orig)}) is ${got === undefined ? 'unmeasured' : got ? 'stable' : 'unstable'}, its repair ${want ? 'keeps' : 'changes'} the tree outside the damaged region`);
     }
+    for (const [src, diags] of REPAIR_CASES[c.grammar] ?? []) {
+      const got = r.total([src])[0]!.errors.map((e) => [e[0], e[1], e[2]]);
+      if (JSON.stringify(got) !== JSON.stringify(diags)) bad.push(`repair: ${JSON.stringify(src)} gives ${JSON.stringify(got)}, expected ${JSON.stringify(diags)}`);
+    }
     if (r.lexToks) {
       const again = r.total(srcs);
       got.forEach((g, i) => { if (JSON.stringify(g) !== JSON.stringify(again[i])) bad.push(`a second parseTotal differs — ${at(i)}`); });
@@ -386,6 +390,21 @@ const DAMAGE_CASES: Record<string, [string, string, number, number, boolean][]> 
     // Unstable: the edit's `}` closes the switch and the switch's own `}` lands in `$error`; a repair
     // as cheap keeps it (`test(x) $error(}) }`): an unedited token changed owner.
     ['switch (a) { default: /re/.test(x); }', 'switch (a) { default: /re/.test(x)} }', 34, 1, false],
+  ],
+};
+
+// The repairs of inputs read by hand, for every runner: [input, its diagnostics [offset, end, message]].
+// The contract (recovery-contract.ts) measures whether a repair is valid, not whether a better one
+// was there; these pin the better one where a cheaper valid repair once won.
+const REPAIR_CASES: Record<string, [string, [number, number, string][]][]> = {
+  wholeentry: [
+    // The entry matches `a:` short and leaves `(b`; the attempt that stops there recorded a failure
+    // farther on, the missing ')' at the end: that is the repair, not `(b` as a trailing `$error`
+    // (recovery-family.ts riTailOk).
+    ['a: (b', [[5, 5, "expected ')'"]]],
+    ['a: b, c: (d', [[11, 11, "expected ')'"]]],
+    // No failure past the tokens left: they are one trailing `$error`.
+    ['a: b )', [[5, 6, "unexpected ')'"]]],
   ],
 };
 
