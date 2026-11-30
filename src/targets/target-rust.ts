@@ -14,7 +14,7 @@
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type NudRef, type Step, type Alt, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, isFirstGuardable, groupByPreserveOrder, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, noLidKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, isFirstGuardable, groupByPreserveOrder, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -883,9 +883,6 @@ fn lex_into<'a>(src: &'a str, toks: &mut Vec<Tok>, _stk: &mut LexStacks) -> Opti
     }
     if r[n - 4] >= 0 { Some(LexErr { kind: r[n - 4] as isize, off: r[n - 3] as isize, end: r[n - 2] as isize }) } else { None }
 }
-// TRANSITION (indent mode): no incremental document. A Doc rebuilds its tokens from AlignMeta, which
-// holds no comment / multi-line-flow flag. Exit: documents of indent grammars land.
-#[cold] fn _no_doc() { panic!("Doc: an indent grammar has no incremental document yet"); }
 `;
 }
 // The lexer error messages, indent mode's (indent-family.ts INDENT_ERRORS) before the token-stream lexer's.
@@ -2345,9 +2342,12 @@ struct AlignMeta { off: u32, end: u32, kid: u16, pd: u16, fd: u16, flags: u8, td
 #[inline(always)] fn am_lc(m: &AlignMeta) -> bool { m.flags & 2 != 0 }
 #[inline(always)] fn am_lb(m: &AlignMeta) -> bool { m.flags & 4 != 0 }
 #[inline(always)] fn am_hd(m: &AlignMeta) -> bool { m.flags & 8 != 0 }
-#[inline(always)] fn am_text<'a>(src: &'a str, m: &AlignMeta) -> &'a str { &src[m.off as usize..m.end as usize] }
-#[inline(always)] fn mk_align(off: u32, end: u32, kid: u16, nl: bool, fd: u16, pd: u16, lc: bool, lb: bool, hd: bool, td: u8) -> AlignMeta {
-    AlignMeta { off, end, kid, pd, fd, td, flags: (nl as u8) | ((lc as u8) << 1) | ((lb as u8) << 2) | ((hd as u8) << 3) }
+${ir.indent ? `// An indent grammar's token flags beyond nl (Tok.fl: comment 2, multi-line flow 4) in bits 16 / 32.
+#[inline(always)] fn am_cmt(m: &AlignMeta) -> bool { m.flags & 16 != 0 }
+#[inline(always)] fn am_flw(m: &AlignMeta) -> bool { m.flags & 32 != 0 }
+` : ''}#[inline(always)] fn am_text<'a>(src: &'a str, m: &AlignMeta) -> &'a str { &src[m.off as usize..m.end as usize] }
+#[inline(always)] fn mk_align(off: u32, end: u32, kid: u16, nl: bool, fd: u16, pd: u16, lc: bool, lb: bool, hd: bool, td: u8${ir.indent ? ', fl: u8' : ''}) -> AlignMeta {
+    AlignMeta { off, end, kid, pd, fd, td, flags: (nl as u8) | ((lc as u8) << 1) | ((lb as u8) << 2) | ((hd as u8) << 3)${ir.indent ? ' | (fl << 3)' : ''} }
 }
 #[inline(always)] fn shift_align(m: &AlignMeta, delta: isize) -> AlignMeta {
     AlignMeta { off: (m.off as isize + delta) as u32, end: (m.end as isize + delta) as u32, kid: m.kid, pd: m.pd, fd: m.fd, flags: m.flags, td: m.td }
@@ -2361,7 +2361,7 @@ fn edit_pos(s: &str, p: isize) -> bool { p >= 0 && s.is_char_boundary(p as usize
 }
 ${relexFamily}${reuseFamily}
 fn toks_from_meta(text: &str, meta: &[AlignMeta]) -> Vec<Tok> {
-    meta.iter().map(|m| { let tx = am_text(text, m); mk_tok(m.off as usize, m.end as usize, am_nl(m), m.kid, ${regionKids(ir, buildLexIdPlan(ir)).length ? `if ${regionKids(ir, buildLexIdPlan(ir)).map((k) => `m.kid == ${k}`).join(' || ')} { 0 } else { lid_of(tx.as_bytes()) }` : 'lid_of(tx.as_bytes())'}) }).collect()
+    meta.iter().map(|m| { let tx = am_text(text, m); ${ir.indent ? 'let mut t = ' : ''}mk_tok(m.off as usize, m.end as usize, am_nl(m), m.kid, ${noLidKids(ir, buildLexIdPlan(ir)).length ? `if ${noLidKids(ir, buildLexIdPlan(ir)).map((k) => `m.kid == ${k}`).join(' || ')} { 0 } else { lid_of(tx.as_bytes()) }` : 'lid_of(tx.as_bytes())'})${ir.indent ? `; t.fl = (m.flags >> 3) & ${TOK_COMMENT | TOK_FLOW}; t` : ''} }).collect()
 }
 ${treeEqFn}${reuseFns}pub struct Doc<B: Builder = CstBuilder> {
     text: String,
@@ -2378,7 +2378,7 @@ ${treeEqFn}${reuseFns}pub struct Doc<B: Builder = CstBuilder> {
 impl<B: Builder + Default> Doc<B> {
     /// Explicit builder (handout Doc::new(src, builder) form — Rust has no arity overload).
     pub fn new_with(text: String, b: B) -> Doc<B> {
-${ir.indent ? '        _no_doc();\n' : ''}        // A text that does not lex: the state an edit to it leaves (no tokens, no tree; the next
+        // A text that does not lex: the state an edit to it leaves (no tokens, no tree; the next
         // edit relexes it all), so the Doc reaches every later text an edit makes (edited ≡ fresh).
         let (toks, err) = ${initToks};
         let lexes = err.is_none();
@@ -5768,8 +5768,8 @@ pub fn parse_ast(src: &str) -> Option<AstRoot<'_>> {
 const RS_ELEM: Record<Exclude<ListTy, `recs_${string}`>, string> = { metas: 'AlignMeta', toks: 'Tok', bools: 'bool', depths: 'i64', ints: 'isize', edits: 'Edit' };
 const RS_SCALAR: Record<string, string> = { int: 'isize', lid: 'u16', depth: 'i64', pos: 'u32', idx: 'usize', bool: 'bool', meta: 'AlignMeta', tok: 'Tok' };
 const RS_META: Record<MetaInt, string> = { off: 'u32', end: 'u32', kid: 'u16', pd: 'u16', fd: 'u16', td: 'u8' };
-const RS_TOK: Record<TokInt, string> = { off: 'u32', end: 'u32', kid: 'u16', lid: 'u16' };
-const RS_MK: Record<keyof MkMeta, string> = { off: 'u32', end: 'u32', kid: 'u16', nl: 'bool', fd: 'u16', pd: 'u16', lc: 'bool', lb: 'bool', hd: 'bool', td: 'u8' };
+const RS_TOK: Record<TokInt, string> = { off: 'u32', end: 'u32', kid: 'u16', lid: 'u16', fl: 'u8' };
+const RS_MK: Record<keyof MkMeta, string> = { off: 'u32', end: 'u32', kid: 'u16', nl: 'bool', fd: 'u16', pd: 'u16', lc: 'bool', lb: 'bool', hd: 'bool', td: 'u8', fl: 'u8' };
 // Operator spelling and binding strength; unary is 90, a negative literal 7, an `as` cast 8
 // (bare as an argument or index, parenthesized as an operand, where `x as T < y` reads as generics).
 const RS_OPS: Record<BinOp, [string, number]> = {
@@ -6363,7 +6363,7 @@ pub struct TotalDoc {
 }
 impl TotalDoc {
     pub fn new(text: String) -> TotalDoc {
-${ir.indent ? '        _no_doc(); // TRANSITION (indent mode): as Doc; exit: documents of indent grammars land\n' : ''}        let (toks, err) = scan_meta_total(&text);
+        let (toks, err) = scan_meta_total(&text);
         let lex_err = err.map(|e| lex_error(&text, e));
         let toks = if lex_err.is_some() { Vec::new() } else { toks };
         let mut d = TotalDoc { text, toks, lex_err, hard: err, align: None, validate: false, b: CstBuilder::default(), scratch: Vec::new(),${ir.reuse ? ' entries: Vec::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, soft: false, soft_strict: None };

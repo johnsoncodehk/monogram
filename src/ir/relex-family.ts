@@ -35,7 +35,7 @@
 // only the unchanged text after them, so resync needs only the lexer state to match. Nothing of
 // this is recorded by the lexer: the lexers pay nothing for it.
 
-import { type ParserIR, buildLexIdPlan, kidOf, lidOf, regionKids, tplEndKids } from './parser-ir.ts';
+import { type ParserIR, buildLexIdPlan, kidOf, lidOf, noLidKids, tplEndKids } from './parser-ir.ts';
 import { hardLexKinds } from './indent-family.ts';
 import { type LookPlan, lexLookPlan } from './lex-family.ts';
 import type { CSet } from '../grammar/lex-match-plan.ts';
@@ -58,8 +58,11 @@ export interface RelexMode {
   elements: boolean;
   // Raw-text elements: the lexer keeps each element frame's tagOpen token index (tagAt).
   raw: boolean;
-  // The kinds of the region's own tokens: they carry no literal id (parser-ir.ts regionKids).
-  regionKids: number[];
+  // The kinds whose token carries no literal id whatever its text (parser-ir.ts noLidKids).
+  noLidKids: number[];
+  // The tokens carry flags beyond nl (an indent grammar's Tok.fl): the meta keeps them, so the Doc's
+  // tokens rebuilt from it (toksFromMeta) are the lexer's, and the alignment compares them.
+  tokFl: boolean;
   kidNl: number;
   // The kinds of a template literal that ends at its closing delimiter (the whole literal and its
   // tail; none without templates): it reads nothing past its end, so it may anchor a relex at the
@@ -92,7 +95,8 @@ export function relexMode(ir: ParserIR): RelexMode {
     template: window && !!ir.tpl,
     elements: window && !!ir.elements,
     raw: window && !!ir.elements?.rawText.length,
-    regionKids: regionKids(ir, ids),
+    noLidKids: noLidKids(ir, ids),
+    tokFl: !!ir.indent,
     kidNl: newline ? kidOf(ids, ir.newlineCfg!.token) : -1,
     kidTpl: tplEndKids(ir, ids),
     lidLParen: regex ? lidOf(ids, '(') : -1,
@@ -220,6 +224,7 @@ function metaOf(m: RelexMode, t: string): Expr {
     lb: m.regex ? x('lastBang') : F,
     hd: m.regex ? and(eq(ti(t, 'lid'), I(m.lidLParen)), gt(len('parenHead'), I(0)), last('parenHead')) : F,
     td: m.elements ? tdOf(t, depthNow(m)) : m.template ? depthNow(m) : I(0),
+    ...(m.tokFl ? { fl: ti(t, 'fl') } : {}),
   };
 }
 
@@ -244,9 +249,9 @@ function restoreFromAnchor(m: RelexMode): Stmt[] {
   const s: Stmt[] = [set('scanOff', mi('anchor', 'end'))];
   if (m.newline) s.push(set('flowDepth', mi('anchor', 'fd')), set('pendingNl', eq(mi('anchor', 'kid'), I(m.kidNl))));
   if (m.regex) {
-    // a token's literal id from its text: none for a region token (regionKids)
-    const lidOfTok = (name: string, t: Expr): Stmt[] => m.regionKids.length
-      ? [if_(or(...m.regionKids.map((k) => eq(mi(t, 'kid'), I(k)))), [set(name, I(0))], [set(name, { k: 'lidOf', s: mtext('oldText', t) })])]
+    // a token's literal id from its text: none for a kind of noLidKids
+    const lidOfTok = (name: string, t: Expr): Stmt[] => m.noLidKids.length
+      ? [if_(or(...m.noLidKids.map((k) => eq(mi(t, 'kid'), I(k)))), [set(name, I(0))], [set(name, { k: 'lidOf', s: mtext('oldText', t) })])]
       : [set(name, { k: 'lidOf', s: mtext('oldText', t) })];
     s.push(
       ...lidOfTok('prevLid', x('anchor')),
@@ -267,8 +272,8 @@ function restoreFromAnchor(m: RelexMode): Stmt[] {
 
 // ---- functions ----
 
-function toMetaFn(): Fn {
-  const zero: RelexMode = { window: false, newline: false, regex: false, template: false, elements: false, raw: false, regionKids: [], kidNl: -1, kidTpl: [], lidLParen: -1, look: { arms: [], over: [], reach: [] }, kidOf: () => -1, hard: [] };
+function toMetaFn(tokFl: boolean): Fn {
+  const zero: RelexMode = { window: false, newline: false, regex: false, template: false, elements: false, raw: false, noLidKids: [], tokFl, kidNl: -1, kidTpl: [], lidLParen: -1, look: { arms: [], over: [], reach: [] }, kidOf: () => -1, hard: [] };
   return {
     name: 'toMeta',
     doc: 'Stateless meta for tokens of a lexer whose meta carries no lexer state.',
@@ -707,7 +712,7 @@ export function relexFamilyFns(m: RelexMode): Fn[] {
 export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
   const fns: Fn[] = [];
   const u = new UnitSets();
-  if (!perToken(m)) fns.push(toMetaFn());
+  if (!perToken(m)) fns.push(toMetaFn(m.tokFl));
   if (m.elements) fns.push(relexDepthFn());
   fns.push(scanMetaToksFn(m), scanMetaFn(m), checkStreamEqFn(m), ...editExterns(), editRangeFn(), applyEditsFn());
   if (m.window) {

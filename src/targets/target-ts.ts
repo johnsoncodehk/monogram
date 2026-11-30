@@ -6,7 +6,7 @@
 // portable logic surfaces here before Go/Rust are compiled.
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type NudRef, type Step, type Alt, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ReusePlan, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { MK_OPS, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, groupByPreserveOrder, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, binLeftOps, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, noLidKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, groupByPreserveOrder, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, binLeftOps, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -1760,10 +1760,7 @@ function tryReuseW<H>(builder: Builder<H>, shift: (h: H, bd: number, td: number)
  * a fresh parse's, and with cstBuilder the recorded entries are checked against the old tree.
  */
 export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; builder?: Builder<H> }): { text(): string; root(): H | null; align(): Align | null; lexError(): { off: number; message: string } | null; edit(edits: Edit[]): H | null } {
-${ir.indent ? `  // TRANSITION (indent mode): no incremental document. A Doc rebuilds its tokens from AlignMeta, which
-  // holds no comment / multi-line-flow flag. Exit: documents of indent grammars land.
-  if (src !== undefined) throw new Error('createDoc: an indent grammar has no incremental document yet');
-` : ''}  const builder = opts?.builder ?? (cstBuilder as unknown as Builder<H>);
+  const builder = opts?.builder ?? (cstBuilder as unknown as Builder<H>);
   const isCst = builder === (cstBuilder as unknown as Builder<H>);
   const validate = opts?.validate === true;${topReuse ? `
   const supportsShift = typeof builder.shift === 'function';
@@ -1904,9 +1901,12 @@ function am_nl(m: AlignMeta): boolean { return (m.flags & 1) !== 0; }
 function am_lc(m: AlignMeta): boolean { return (m.flags & 2) !== 0; }
 function am_lb(m: AlignMeta): boolean { return (m.flags & 4) !== 0; }
 function am_hd(m: AlignMeta): boolean { return (m.flags & 8) !== 0; }
-function am_text(src: string, m: AlignMeta): string { return src.slice(m.off, m.end); }
-function mk_align(off: number, end: number, kid: number, nl: boolean, fd: number, pd: number, lc: boolean, lb: boolean, hd: boolean, td: number): AlignMeta {
-  return { off, end, kid, pd, fd, flags: (nl ? 1 : 0) | (lc ? 2 : 0) | (lb ? 4 : 0) | (hd ? 8 : 0), td };
+${ir.indent ? `// An indent grammar's token flags beyond nl (Tok.fl: comment 2, multi-line flow 4) in bits 16 / 32.
+function am_cmt(m: AlignMeta): boolean { return (m.flags & 16) !== 0; }
+function am_flw(m: AlignMeta): boolean { return (m.flags & 32) !== 0; }
+` : ''}function am_text(src: string, m: AlignMeta): string { return src.slice(m.off, m.end); }
+function mk_align(off: number, end: number, kid: number, nl: boolean, fd: number, pd: number, lc: boolean, lb: boolean, hd: boolean, td: number${ir.indent ? ', fl: number' : ''}): AlignMeta {
+  return { off, end, kid, pd, fd, flags: (nl ? 1 : 0) | (lc ? 2 : 0) | (lb ? 4 : 0) | (hd ? 8 : 0)${ir.indent ? ' | (fl << 3)' : ''}, td };
 }
 function shift_align(m: AlignMeta, delta: number): AlignMeta {
   return { off: m.off + delta, end: m.end + delta, kid: m.kid, pd: m.pd, fd: m.fd, flags: m.flags, td: m.td };
@@ -1923,7 +1923,9 @@ ${relexFamily}${reuseFamily}
 function toksFromMeta(text: string, meta: AlignMeta[]): Tok[] {
   return meta.map((m) => {
     const tx = am_text(text, m);
-    return mk_tok(m.off, m.end, am_nl(m), m.kid, ${regionKids(ir, buildLexIdPlan(ir)).length ? `${regionKids(ir, buildLexIdPlan(ir)).map((k) => `m.kid === ${k}`).join(' || ')} ? 0 : ` : ''}lid_of(tx));
+    ${ir.indent ? 'const t = ' : 'return '}mk_tok(m.off, m.end, am_nl(m), m.kid, ${noLidKids(ir, buildLexIdPlan(ir)).length ? `${noLidKids(ir, buildLexIdPlan(ir)).map((k) => `m.kid === ${k}`).join(' || ')} ? 0 : ` : ''}lid_of(tx));${ir.indent ? `
+    t.fl = (m.flags >> 3) & ${TOK_COMMENT | TOK_FLOW};
+    return t;` : ''}
   });
 }
 ${reuseFns}`;
@@ -4068,10 +4070,7 @@ function hasUnknownTok(ts: Tok[]): boolean { for (const t of ts) if (t.kid === 0
  * validate: align() also reports whether the tokens equal a fresh total lex's.
  */
 export function createTotalDoc(src: string, opts?: { validate?: boolean }): { text(): string; tokens(): Token[]; lexDiagnostics(): Diagnostic[]; lexError(): { off: number; message: string } | null; root(): Cst | null; errors(): Diagnostic[]; strict(): Diagnostic | undefined; align(): TotalAlign | null; edit(edits: Edit[]): void } {
-${ir.indent ? `  // TRANSITION (indent mode): no total document. It rebuilds its tokens from AlignMeta, as createDoc
-  // does. Exit: documents of indent grammars land.
-  if (src !== undefined) throw new Error('createTotalDoc: an indent grammar has no incremental document yet');
-` : ''}  const validate = opts?.validate === true;
+  const validate = opts?.validate === true;
   let text = src;
   let [meta, err] = scanMetaTotal(src);
   if (err !== null) meta = [];

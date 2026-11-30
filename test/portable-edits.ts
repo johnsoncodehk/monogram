@@ -16,14 +16,16 @@ import { QUICK } from './check-targets.ts';
 const QUICK_EDIT_STRIDE = 3;
 
 
-type AlignMeta = { kind: string; off: number; end: number; nl: boolean };
+// fl: the flags beyond nl an indent grammar's tokens carry (comment 2, multi-line flow 4), which its
+// parser reads: the alignment compares them as the engine's does (reuse-family.ts computeAlignCore).
+type AlignMeta = { kind: string; off: number; end: number; nl: boolean; fl: number };
 // The oracle lexer is compiled once per grammar, and the oracle's alignment of an edit is computed
 // once for all the runners that are compared with it (a lexer error is cached and thrown again).
 const tokenizers = new WeakMap<Grammar, ReturnType<typeof compileTokenizer>>();
 const oracleToks = (g: Grammar, src: string): AlignMeta[] => {
   let tokenize = tokenizers.get(g);
   if (!tokenize) tokenizers.set(g, (tokenize = compileTokenizer(lexSpecOf(g))));
-  return tokenize(src).map((t) => ({ kind: t.type, off: t.offset, end: t.offset + t.text.length, nl: t.newlineBefore }));
+  return tokenize(src).map((t) => ({ kind: t.type, off: t.offset, end: t.offset + t.text.length, nl: t.newlineBefore, fl: (t.commentBefore ? 2 : 0) | (t.multilineFlowBefore ? 4 : 0) }));
 };
 const aligns = new WeakMap<Grammar, Map<string, { align: Align } | { error: unknown }>>();
 const computeAlign = (oldText: string, oldToks: AlignMeta[], newText: string, newToks: AlignMeta[]): Align => {
@@ -31,7 +33,7 @@ const computeAlign = (oldText: string, oldToks: AlignMeta[], newText: string, ne
   let prefix = 0;
   while (prefix < oldN && prefix < newN) {
     const o = oldToks[prefix], n = newToks[prefix];
-    if (o.kind !== n.kind || o.off !== n.off || o.end !== n.end || o.nl !== n.nl) break;
+    if (o.kind !== n.kind || o.off !== n.off || o.end !== n.end || o.nl !== n.nl || o.fl !== n.fl) break;
     if (oldText.slice(o.off, o.end) !== newText.slice(n.off, n.end)) break;
     prefix++;
   }
@@ -40,7 +42,7 @@ const computeAlign = (oldText: string, oldToks: AlignMeta[], newText: string, ne
   let suffix = 0;
   while (prefix + suffix < minN) {
     const o = oldToks[oldN - 1 - suffix], n = newToks[newN - 1 - suffix];
-    if (o.kind !== n.kind || o.nl !== n.nl || n.off !== o.off + delta || n.end !== o.end + delta) break;
+    if (o.kind !== n.kind || o.nl !== n.nl || o.fl !== n.fl || n.off !== o.off + delta || n.end !== o.end + delta) break;
     if (oldText.slice(o.off, o.end) !== newText.slice(n.off, n.end)) break;
     suffix++;
   }
@@ -127,9 +129,19 @@ const HOLE_EDIT_GRAMMARS = new Set(['javascript', 'typescript']);
 // elements, code children with directives and a dynamic tag (as test/incremental-grammars.ts).
 // the text dialect's (test/incremental-grammars.ts TEXT_INS)
 const TEXT_INS = ['{', '}', '<', '>', '/', ';', 'x', ' ', '\n', '9', '_', '.'];
+const INDENT_INS = [' ', '\n', '#', 'x', ':', '-', '?', '[', ']', '{', '}', ',', '"', "'", '|', '\t'];
 const FRAME_INS = ['`', '$', '{', '}', '(', ')', '<', '>', '/', ':', ',', '=', 'x', ' ', '\n', '"', "'", '\\'];
 // A document is its text, or its text with the insertions it is edited with (FRAME_INS otherwise).
 const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[]> = {
+  // Indent grammars: edits that indent, dedent, join and split lines (zero-width Indent / Dedent /
+  // Newline tokens at one offset), make and break comments (the comment flag), flows over lines (the
+  // multi-line flow flag), quotes, block scalars, and a tab in indentation (a hard lexer error: no tree).
+  indententries: [{ doc: 'x\na  \n  b\n  c\nd #\ne\n  f', ins: INDENT_INS }],
+  yaml: [
+    { doc: 'a: 1\nb:\n  - c\n  - d # n\ne: [f, {g: h}]\n', ins: INDENT_INS },
+    { doc: 'k: |\n  t\nj: "q\n  r"\n# c\nm: n  \n  o\n', ins: INDENT_INS },
+    { doc: '? a\n: [b,\n c]\n--- x\n...\n', ins: INDENT_INS },
+  ],
   typescriptreact: [
     "let a = <p>It's {x} 50%</p>;\nlet b = 1;",
     'f(<a b={c > d}><i/>t</a>, `x${<b>y</b>}`);',
@@ -294,6 +306,32 @@ function oneCharEdits(doc: string, ins: string[] = ['x', ' ', '}', '{', '`', '$'
   return out;
 }
 const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
+  // An indent grammar with a reuse plan (test/fixtures/indententries.ts): a comment that replaces
+  // white space of its length changes only the Indent's comment flag, which the item's
+  // `noCommentBefore` reads (the item that held a nested block no longer parses); the reverse edit
+  // gives it back. Items before the edit are reused, edits that indent or dedent move zero-width
+  // Indent / Dedent tokens at one offset.
+  indententries: [
+    { init: 'x\na  \n  b\nc', batches: [[[4, 5, '#']]] },
+    { init: 'x\na  \n  b\nc', batches: [[[4, 5, '#']], [[4, 5, ' ']]] },
+    { init: 'x\na\n  b\n  d\nc\ne', batches: [[[8, 8, '  ']]] },
+    { init: 'x\na\n  b\n  d\nc\ne', batches: [[[6, 8, '']]] },
+    { init: 'x\na\nb\nc\nd', batches: [[[4, 4, '  ']]] },
+    { init: 'x\na\n  b\nc\nd', batches: [[[3, 3, '\n']]] },
+    { init: Array.from({ length: 30 }, (_, i) => `k${String.fromCharCode(97 + (i % 26))}\n  v`).join('\n'), batches: [[[40, 41, 'q']]], minReused: 5 },
+  ],
+  // yaml (no reuse plan: every edit relexes and re-parses the whole text): a comment that replaces
+  // white space of its length before a plain scalar's continuation (the comment flag ends the
+  // scalar), and a line break inside a flow that becomes a blank (the multi-line flow flag of the
+  // token after it).
+  yaml: [
+    { init: 'a: b  \n  c\nd: e\n', batches: [[[5, 6, '#']]] },
+    { init: 'a: b #\n  c\nd: e\n', batches: [[[5, 6, ' ']]] },
+    { init: 'a: [b,\n c]\nd: e\n', batches: [[[6, 7, ' ']]] },
+    { init: 'a: [b,  c]\nd: e\n', batches: [[[6, 7, '\n']]] },
+    { init: 'a: 1\nb:\n  - c\n  - d\n', batches: [[[9, 9, '  ']]] },
+    { init: '::\n-: x\n', batches: [[[4, 4, ' ']]] },
+  ],
   calc: [
     { init: '1+2*3', batches: [[[3, 3, '4']]] },
     { init: '1+2*3', batches: [[[1, 3, '']]] },

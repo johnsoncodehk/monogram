@@ -14,7 +14,8 @@
 // the re-parse starts, and when an entry is adopted or none can be any more.
 
 import type { ParserIR } from './parser-ir.ts';
-import { type Expr, type Fn, type Lowering, type RecordDecl, type Stmt, printFns } from './algo-ir.ts';
+import { type Expr, type Fn, type Lowering, type MetaFlag, type RecordDecl, type Stmt, printFns } from './algo-ir.ts';
+import { relexMode } from './relex-family.ts';
 
 export const ENTRY_META: RecordDecl = {
   name: 'EntryMeta',
@@ -154,14 +155,17 @@ const reuseSpan: Fn = {
 };
 
 // The edit's alignment of the old and new token streams: the tokens equal at the start (same kind,
-// span, newline flag and text) and at the end (same kind, flag and text, the span moved by the
-// text's length change), never overlapping.
+// span, flags and text) and at the end (same kind, flags and text, the span moved by the text's
+// length change), never overlapping. The flags are every flag the parser reads of a token: the
+// newline flag, and an indent grammar's comment / multi-line-flow flags (`tokFl`: its sameLine
+// steps read them; a comment that replaces white space of its length changes only a flag).
 const mi = (m: string, f: 'kid' | 'off' | 'end'): Expr => ({ k: 'metaInt', m: v(m), f });
-const nl = (m: string): Expr => ({ k: 'metaFlag', m: v(m), f: 'nl' });
+const mfl = (m: string, f: MetaFlag): Expr => ({ k: 'metaFlag', m: v(m), f });
+const flagsNe = (tokFl: boolean): Expr => or(...(tokFl ? ['nl', 'cmt', 'flw'] as const : ['nl'] as const).map((f) => bin('ne', mfl('o', f), mfl('m', f))));
 const text = (t: string, m: string): Expr => ({ k: 'metaText', text: v(t), m: v(m) });
 const or = (...es: Expr[]): Expr => es.reduce((a, b) => bin('or', a, b));
 const brk = (c: Expr): Stmt => ({ k: 'if', c, then: [{ k: 'break' }] });
-const computeAlignCore: Fn = {
+const computeAlignCore = (tokFl: boolean): Fn => ({
   name: 'computeAlignCore',
   doc: '',
   params: [{ name: 'oldText', ty: 'str' }, { name: 'oldToks', ty: 'metas' }, { name: 'newText', ty: 'str' }, { name: 'newToks', ty: 'metas' }],
@@ -173,7 +177,7 @@ const computeAlignCore: Fn = {
     { k: 'while', c: bin('and', bin('lt', v('prefix'), v('oldN')), bin('lt', v('prefix'), v('newN'))), body: [
       { k: 'let', name: 'o', ty: 'meta', init: { k: 'at', list: v('oldToks'), i: v('prefix') } },
       { k: 'let', name: 'm', ty: 'meta', init: { k: 'at', list: v('newToks'), i: v('prefix') } },
-      brk(or(bin('ne', mi('o', 'kid'), mi('m', 'kid')), bin('ne', mi('o', 'off'), mi('m', 'off')), bin('ne', mi('o', 'end'), mi('m', 'end')), bin('ne', nl('o'), nl('m')))),
+      brk(or(bin('ne', mi('o', 'kid'), mi('m', 'kid')), bin('ne', mi('o', 'off'), mi('m', 'off')), bin('ne', mi('o', 'end'), mi('m', 'end')), flagsNe(tokFl))),
       brk(bin('ne', text('oldText', 'o'), text('newText', 'm'))),
       { k: 'set', name: 'prefix', e: bin('add', v('prefix'), n(1)) },
     ] },
@@ -186,21 +190,22 @@ const computeAlignCore: Fn = {
     { k: 'while', c: bin('lt', bin('add', v('prefix'), v('suffix')), v('minN')), body: [
       { k: 'let', name: 'o', ty: 'meta', init: { k: 'at', list: v('oldToks'), i: bin('sub', bin('sub', v('oldN'), n(1)), v('suffix')) } },
       { k: 'let', name: 'm', ty: 'meta', init: { k: 'at', list: v('newToks'), i: bin('sub', bin('sub', v('newN'), n(1)), v('suffix')) } },
-      brk(or(bin('ne', mi('o', 'kid'), mi('m', 'kid')), bin('ne', nl('o'), nl('m')))),
+      brk(or(bin('ne', mi('o', 'kid'), mi('m', 'kid')), flagsNe(tokFl))),
       brk(or(bin('ne', mi('m', 'off'), bin('add', mi('o', 'off'), v('delta'))), bin('ne', mi('m', 'end'), bin('add', mi('o', 'end'), v('delta'))))),
       brk(bin('ne', text('oldText', 'o'), text('newText', 'm'))),
       { k: 'set', name: 'suffix', e: bin('add', v('suffix'), n(1)) },
     ] },
     ret(v('oldN'), v('newN'), v('prefix'), v('suffix')),
   ],
-};
+});
 
 export const REUSE_FNS: Fn[] = [reuseBounds, reuseAdoptAt, reuseGaveUp, shiftEntryMeta, reuseEntries, reuseKids, reuseSpan];
 
 // The functions a grammar's Doc uses: every Doc aligns the streams (computeAlignCore); the reuse
 // functions only with a reuse plan.
 export function reuseFamilyFns(ir: ParserIR): Fn[] {
-  return ir.reuse ? [computeAlignCore, ...REUSE_FNS] : [computeAlignCore];
+  const align = computeAlignCore(relexMode(ir).tokFl);
+  return ir.reuse ? [align, ...REUSE_FNS] : [align];
 }
 
 export function emitReuseFamily(ir: ParserIR, lowering: Lowering): string {

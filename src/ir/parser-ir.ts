@@ -29,7 +29,7 @@ import { nameRule, syntaxKey, type RuleNames } from '../grammar/grammar-names.ts
 import { collectLiterals, ctxEquation, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenBlockPatternFirstCharSet, tokenPatternCharLoop, tokenPatternFirstCharSet } from '../grammar/token-pattern.ts';
 import { type TextUnits, firstUnit, oneUnit, unitLen } from '../grammar/text-units.ts';
-import { scannedTokens, templateLiterals, tokenLiterals } from './lex-family.ts';
+import { lexerLiterals, scannedTokens, templateLiterals, tokenLiterals } from './lex-family.ts';
 import { info, oneChar } from '../grammar/lex-match-plan.ts';
 import type { CodeRange } from './algo-ir.ts';
 
@@ -912,10 +912,19 @@ export const elementSkipsText = (ir: ParserIR): boolean => !!ir.elements?.textTo
 // The kinds of a template literal that end at its closing delimiter: the whole literal and its
 // tail (none without templates).
 export const tplEndKids = (ir: ParserIR, ids: LexIdPlan): number[] => (ir.tpl ? [kidOf(ids, ir.tpl.token), kidOf(ids, '$templateTail')] : []);
-// The kinds of an element region's own tokens. They carry no literal id (0), whatever their text:
-// the parser matches a literal by its id alone, and a region token is never a literal (the
-// interpreter's lexer records 0 for them too). A Doc that rebuilds ids from text tests this class.
-export const regionKids = (ir: ParserIR, ids: LexIdPlan): number[] => [...elementTokens(ir.elements), ...markupTokens(ir.markup)].map((n) => kidOf(ids, n));
+// The kinds whose token carries no literal id (0) whatever its text, though its text may equal a
+// literal: the parser matches a literal by its id alone, and these tokens are never a literal.
+// They are an element region's own tokens (the interpreter's lexer records 0 for them too), and
+// the named kinds that can be no keyword (lex-family.ts THE LITERAL-ID RULE: lexerLiterals empty)
+// whose text may still equal a punctuation literal (tokenLiterals not empty: yaml's Key `:`). A
+// Doc rebuilds a token's id from its text (toksFromMeta, relex-family restoreFromAnchor) by this
+// rule, the lexer's; a kind outside it whose text equals no literal gets 0 from the lookup.
+export const noLidKids = (ir: ParserIR, ids: LexIdPlan): number[] => {
+  const region = [...elementTokens(ir.elements), ...markupTokens(ir.markup)].map((n) => kidOf(ids, n));
+  const lits = ids.lids.slice(1);
+  const named = ir.tokens.filter((t) => lexerLiterals(ir, t, lits).length === 0 && tokenLiterals(ir, t, lits).length > 0).map((t) => kidOf(ids, t.name));
+  return [...region, ...named.filter((k) => !region.includes(k))];
+};
 // The token names an element region lexes itself (never the ordinary scan).
 // The brace counting of an element lexer's holes (frame kinds 0 template hole, 1 element hole):
 // per punctuation literal, the frame kinds whose count it changes and by how much (a count sits

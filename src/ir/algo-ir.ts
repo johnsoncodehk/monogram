@@ -23,14 +23,17 @@ export type ValListTy = `vals_${string}`;
 export type ListTy = 'metas' | 'toks' | 'bools' | 'depths' | 'ints' | 'edits' | RecListTy | ValListTy;
 export type Ty = Num | 'bool' | 'str' | 'meta' | 'tok' | 'edit' | RecTy | OptTy | ListTy | ValTy;
 export type MetaInt = 'off' | 'end' | 'kid' | 'pd' | 'fd' | 'td';
-export type MetaFlag = 'nl' | 'lc' | 'lb' | 'hd';
-export type TokInt = 'off' | 'end' | 'kid' | 'lid';
+export type MetaFlag = 'nl' | 'lc' | 'lb' | 'hd' | 'cmt' | 'flw';
+export type TokInt = 'off' | 'end' | 'kid' | 'lid' | 'fl';
 export type BinOp = 'add' | 'sub' | 'shr' | 'shl' | 'lt' | 'le' | 'gt' | 'ge' | 'eq' | 'ne' | 'and' | 'or';
 export const COMPARISON = new Set<BinOp>(['lt', 'le', 'gt', 'ge', 'eq', 'ne']);
 
-export type MkMeta = { off: Expr; end: Expr; kid: Expr; nl: Expr; fd: Expr; pd: Expr; lc: Expr; lb: Expr; hd: Expr; td: Expr };
-// Argument order of the target runtime's meta constructor.
-export const MK_META_ORDER: (keyof MkMeta)[] = ['off', 'end', 'kid', 'nl', 'fd', 'pd', 'lc', 'lb', 'hd', 'td'];
+// `fl`: the token's flags beyond nl (Tok.fl, indent-family.ts TOK_COMMENT / TOK_FLOW), given for an
+// indent grammar alone: its tokens are the only ones that carry them (the meta keeps them in
+// flags' bits 16 / 32, read back as the meta flags `cmt` / `flw`).
+export type MkMeta = { off: Expr; end: Expr; kid: Expr; nl: Expr; fd: Expr; pd: Expr; lc: Expr; lb: Expr; hd: Expr; td: Expr; fl?: Expr };
+// Argument order of the target runtime's meta constructor (a field not given is not passed).
+export const MK_META_ORDER: (keyof MkMeta)[] = ['off', 'end', 'kid', 'nl', 'fd', 'pd', 'lc', 'lb', 'hd', 'td', 'fl'];
 
 export type Expr =
   | { k: 'int'; v: number }
@@ -603,7 +606,7 @@ class Printer implements Cx {
       }
       case 'substr': return RX().substr(this, this.expr(e.s), this.expr(e.a), this.expr(e.b));
       case 'lidOf': return RX().lidOf(this, this.expr(e.s));
-      case 'mkMeta': return RX().mkMeta(this, MK_META_ORDER.map((f) => [f, this.expr(e[f])]));
+      case 'mkMeta': return RX().mkMeta(this, MK_META_ORDER.filter((f) => e[f] !== undefined).map((f) => [f, this.expr(e[f]!)]));
       case 'shiftMeta': return RX().shiftMeta(this, this.expr(e.m), this.expr(e.delta));
       case 'metaEq': return RX().metaEq(this, this.expr(e.a), this.expr(e.b));
       case 'call': {
