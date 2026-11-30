@@ -126,9 +126,9 @@ seconds: the portable-targets corpus / edits / recovery classes, test262, textma
 …): those run in CI on every `land/**` push and on master, `--changed --all` runs them too, and a
 `ci`-tier gate whose own script changed runs in the inner loop (the change is to that gate). It
 assumes the generated artifacts are current (`npm run gen`). Inputs are split BY TARGET: each emit
-target's module (`src/targets/target-js.ts`, `src/targets/target-ts.ts`, `src/targets/target-go.ts`, `src/targets/target-rust.ts`)
+target's module (`src/targets/target-ts.ts`, `src/targets/target-go.ts`, `src/targets/target-rust.ts`)
 imports only the core `src/targets/target.ts`, never another target (`src/emit.ts`, the public surface,
-re-exports all four: a gate that imports it depends on every target), so a gate of one target does
+re-exports all three: a gate that imports it depends on every target), so a gate of one target does
 not run for another target's change; a gate marked `targets: true` (the portable-targets classes),
 whose inputs changed only in some targets' code, runs with `CHECK_TARGETS=<those targets>` and checks
 only them (the TypeScript target, their reference, always runs). A test-only or docs change takes
@@ -228,7 +228,7 @@ decision attached to it is a report, not a gate.
 CACHE: an entry per sha-256 of the emitted sources, the build command and the toolchain, under
 `<tmpdir>/monogram-build-cache/`, built once by whichever process takes its lock, swept when unused
 for 24 h or above 3 GB); `test/portable-cases.ts` the grammars and their hand-written lists; one file
-per class: `portable-lists.ts` (lists, jsTarget on them, tok-spans, Unicode, default prefix, empty
+per class: `portable-lists.ts` (lists, tok-spans, Unicode, default prefix, empty
 entry), `portable-edits.ts` (one-character edits, edit sessions), `portable-corpus.ts` (the parity
 corpus: verdict, CST byte for byte, tokens, literal ids, Doc; sharded by grammar in `check.ts`),
 `portable-recovery.ts` (total parsing). `--grammars=a,b` (or `PORTABLE_GRAMMARS`) and
