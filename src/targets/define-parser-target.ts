@@ -133,7 +133,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
       const ids = buildLexIdPlan(ir);
       const ar = buildArenaIdPlan(ir, ids);
       const rt = recoveryTables(ir, ids, ar);
-      return emitRecoveryFamily(lowering(), rt.data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), rt.whole);
+      return emitRecoveryFamily(lowering(), rt.data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), ir.markup !== null, rt.whole);
     },
     lexScan: (ir, open) => emitLexScan(ir, lowering(), open),
     scannedTokens,
@@ -170,9 +170,6 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     lowering: def.lowering,
     shared,
     emitParser: (grammar, opts = {}) => {
-      // What no printer has for a markup-mode grammar (MarkupPlan) yet, refused for every target.
-      if (grammar.markup && opts.recovery) throw new Error(`${def.name}Target: a markup-mode grammar has no total parsing yet (emit option \`recovery\`); parse, parseWith and createDoc are available`);
-      if (grammar.markup && opts.trivia) throw new Error(`${def.name}Target: a markup-mode grammar has no trivia (no skip token)`);
       // TRANSITION (indent mode, src/ir/indent-family.ts): an indent grammar has the strict parser
       // only. Exit: total parsing over the indent lexer lands (its lexer errors as soft errors).
       if (grammar.indent && opts.recovery) throw new Error('portable: total parsing of an indent grammar is not supported yet (the emit option `recovery`)');

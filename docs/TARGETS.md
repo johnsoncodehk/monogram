@@ -38,17 +38,32 @@ and markup modes) carry the interpreter's lexer inlined into the module.
 
 The portable targets (`tsTarget` / `goTarget` / `rustTarget`) implement the token-stream,
 newline and markup modes (markup: `MarkupPlan` in [`src/ir/parser-ir.ts`](../src/ir/parser-ir.ts)
-and `markupFns` in [`src/ir/lex-family.ts`](../src/ir/lex-family.ts); strict parsing only: the
-emit options `recovery` and `trivia` are refused for a markup grammar) and indent mode (YAML: the
+and `markupFns` in [`src/ir/lex-family.ts`](../src/ir/lex-family.ts)) and indent mode (YAML: the
 whole indent lexer is one shared function, [`src/ir/indent-family.ts`](../src/ir/indent-family.ts),
 that each printer prints; a token's flags beyond its newline, a comment or a multi-line flow before
 it, are the token's own field, so a parse's flags live and die with its tokens). For an indent
 grammar the targets emit the strict parser only: the emit options `recovery` and `shape` are
 refused and the document constructors (`createDoc`, `NewDoc` / `NewDocWith`, `Doc::new_with`)
 throw / panic (no total parsing and no incremental document yet), so for those two YAML still has
-`jsTarget` alone, and total parsing of HTML has `jsTarget` only. An entry rule of several
-alternatives one of which matches nothing (YAML's `Stream`) follows the interpreter: zero tokens
-are an entry node with no children (`RdRule.emptyAlt`, printed by the shared rule shell).
+`jsTarget` alone. An entry rule of several alternatives one of which matches nothing (YAML's
+`Stream`) follows the interpreter: zero tokens are an entry node with no children
+(`RdRule.emptyAlt`, printed by the shared rule shell).
+
+Total parsing (the emit option `recovery`) covers markup grammars. The recovery table has two
+more ops (`REC_S_MK`: the element-name register put back after a container, `REC_S_MKTEST`: its
+four tests, a passed `more` leaving its two-token window). There is one rule of its own: the kinds
+the markup lexer gives by its state (an element's name, a void element's name, raw text) are never
+supplied as `$missing`, because no text put in their place lexes as that token. A mismatched or
+missing end tag is therefore repaired by skipping, never by supplying a name: `<a>x</b>` gives
+`$error(<a>) x <$error(/)b$missing(/)>`. `trivia` needs a skip token, which html has none of.
+html recovers one top-level entry at a time (its entry is `many(alt(Element, Comment, Text))`).
+Measured on a synthetic page of 5031 tokens with one error near its end (a mismatched end tag, a
+deleted end tag, a deleted `>`): 724-1377 interpreted steps over 239-253 attempts (one per
+top-level entry, each run natively first), against 23284 interpreted steps for the strict parse
+of the corrected page; the native pass over the entries is not counted in either. The total
+document has no entry reuse for html (no reuse plan: its entries include token branches), so an
+edit relexes and reparses the whole text. Emitted size of the recovery module for html: TS
++51,123 B, Go +47,944 B, Rust +72,018 B over the default emission.
 
 Token patterns: a `lineStart()` anchor and a fixed-width lookbehind (literals and one-character
 classes; a negated class only as its leftmost item) have portable scanners. One shape is

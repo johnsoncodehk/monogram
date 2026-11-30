@@ -66,13 +66,14 @@ const ref = (s: string): Tok5[] => {
 const json = (v: unknown) => JSON.stringify(v);
 const dir = scratchDir('portable-library');
 
-// What the portable targets do not implement for a markup or indent grammar (total parsing) is refused, not mis-parsed.
-for (const [mode, path] of [['markup', '../html.ts'], ['indent', '../yaml.ts']]) {
+// What the portable targets do not implement for an indent grammar (total parsing) is refused, not
+// mis-parsed. (Markup mode is printed, total parsing included: the portable-targets gates compare it.)
+for (const [mode, path] of [['indent', '../yaml.ts']]) {
   const g = (await import(path)).default;
   for (const t of [tsTarget, goTarget, rustTarget]) {
     let msg = '';
-    // The portable targets print markup and indent mode (the portable-targets gates compare them); what
-    // they refuse for such a grammar is total parsing.
+    // The portable targets print indent mode (the portable-targets gates compare it); what they
+    // refuse for such a grammar is total parsing.
     try { emitParser(g, t, { recovery: true }); } catch (e) { msg = (e as Error).message; }
     check(`${t.name}: a ${mode}-mode grammar with total parsing is rejected`, msg.includes(`${mode}`), msg || 'emitted without error');
   }
