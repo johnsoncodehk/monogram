@@ -75,8 +75,8 @@ export interface RelexMode {
   // The lexer error kinds a total lex does not continue past (indent-family.ts hardLexKinds).
   hard: number[];
   // A total lex's relex (the recovery module's total document, relexTotalMode): every step lexes
-  // totally (an unterminated token is a token; an unknown character a token of no kind); only an
-  // invalid escape in a template (LexErr kind 3) stops it. The functions are the strict ones'
+  // totally (an unterminated token is a token; an unknown character a token of no kind); only, in
+  // indent mode, an error of INDENT_ERRORS (hardLexKinds) stops it. The functions are the strict ones'
   // with the suffix `Total`, printed beside them (emitRelexTotal).
   total?: boolean;
 }

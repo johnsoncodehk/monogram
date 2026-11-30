@@ -7,7 +7,6 @@
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type NudRef, type Step, type Alt, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ReusePlan, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { MK_OPS, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, groupByPreserveOrder, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, binLeftOps, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, tplCookedUsed, tplCookedHoles, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
-import { TPL_SPAN } from '../ir/lex-family.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -3783,12 +3782,18 @@ function lookReset(): void { maxLook = 0; peekEnd = 0; }
 ${tplCookedUsed(ir) ? `// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and the
 // backslash it refused at (rejectDiag reads them).
 let _tf = -1, _tq = 0;
-// Whether the template piece t, its lead delimiter lead units, has a cooked value (the span
-// scanner, strict: lex-family.ts tplSpan); a piece without one is recorded.
+// The offset of the first backslash in a template piece's text from at that begins no escape, or
+// -1 (the span scanner, strict: lex-family.ts tplSpan).
+function tplEsc(at: number): number {
+  const q = ${shared.tplSpan(ir.tpl!).call('_src', 'at', 'true')};
+  return q < -1 ? -2 - q : -1;
+}
+// Whether the template piece t, its lead delimiter lead units, has a cooked value; a piece without
+// one is recorded.
 function tplCooked(t: Tok, lead: number): boolean {
-  const q = ${TPL_SPAN}(_src, t.off + lead, true);
-  if (q >= -1) return true;
-  if (pos > _tf) { _tf = pos; _tq = -2 - q; }
+  const q = tplEsc(t.off + lead);
+  if (q < 0) return true;
+  if (pos > _tf) { _tf = pos; _tq = q; }
   return false;
 }
 ` : ''}${memoRuntimeTs(ir)}${tokenSetRuntime(ir, ids)}
@@ -3893,8 +3898,7 @@ ${tplCookedUsed(ir) ? `function enTplCk(hole: number): boolean {
 function enTplEsc(): number {
   const t = toks[pos];
   if (t === undefined) return -1;
-  const q = ${TPL_SPAN}(_src, t.off + (t.kid === ${kidOf(ids, '$templateMiddle')} || t.kid === ${kidOf(ids, '$templateTail')} ? ${tlen(ir.tpl!.interpClose)} : ${tlen(ir.tpl!.open)}), true);
-  return q < -1 ? -2 - q : -1;
+  return tplEsc(t.off + (t.kid === ${kidOf(ids, '$templateMiddle')} || t.kid === ${kidOf(ids, '$templateTail')} ? ${tlen(ir.tpl!.interpClose)} : ${tlen(ir.tpl!.open)}));
 }
 ` : ''}${nc.pick.length ? `function enPick(r: number): number {
   switch (r) {${nc.pick.map(([k, r]) => ` case ${k}: return pick${r}();`).join('')} }

@@ -619,6 +619,10 @@ export const tplCookedUsed = (ir: Pick<ParserIR, 'rules'>): boolean => ir.rules.
 /** The hole rules of the `cooked` template references (a target that specializes its template
  *  matcher per hole rule prints a checking variant for each). */
 export const tplCookedHoles = (ir: Pick<ParserIR, 'rules'>): string[] => [...new Set(ir.rules.flatMap((r) => (r.kind === 'pratt' && r.nudTplCooked !== undefined && r.nudTplHole !== undefined ? [r.nudTplHole] : [])))];
+/** The kids a recovery engine's walk over a `cooked` template reads (recovery-family.ts TplCooked):
+ *  the template token, head, middle and tail; null without a `cooked` reference. */
+export const tplCookedKids = (ir: Pick<ParserIR, 'rules' | 'tpl'>, ids: LexIdPlan): { tok: number; head: number; middle: number; tail: number } | null =>
+  (tplCookedUsed(ir) && ir.tpl ? { tok: kidOf(ids, ir.tpl.token), head: kidOf(ids, '$templateHead'), middle: kidOf(ids, '$templateMiddle'), tail: kidOf(ids, '$templateTail') } : null);
 /** Every rule that parses template holes in `ir` (a Pratt rule's template arms, a template `tok`
  *  step's hole), in first-use order: a target whose template matcher cannot take the hole rule as
  *  an argument emits one matcher per entry. */
@@ -2353,7 +2357,12 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
   const tests = (t: CommitTest): string[] => {
     const a = r.nudOrder[t.arm]!;
     switch (a.kind) {
-      case 'tok': return t.first ? [L.kidIs(kidOf(ids, r.nudToks[a.index]!))] : [];
+      case 'tok': {
+        const k = r.nudToks[a.index]!;
+        // a `cooked` reference's whole template: it must have a cooked value (PrattRule.nudTplCooked)
+        const ck = r.nudTplCooked === 'all' && r.nudTplHole !== undefined && !!ir.tpl && k === ir.tpl.token;
+        return [...(t.first ? [L.kidIs(kidOf(ids, k))] : []), ...(ck ? [L.tplCooked] : [])];
+      }
       case 'bracket': return t.first ? [L.lidIs(lidOf(ids, r.nudBrackets[a.index]!.first))] : [];
       case 'seq': return [...(a.capBp !== undefined ? [L.capBelow(a.capBp)] : []), ...L.nudGuard(commitGuard(r.nudSeqGuard[a.index]!, t), false)];
       case 'capped': return [L.capBelow(r.nudCapped[a.index]!.capBp), ...L.nudGuard(commitGuard(r.nudCappedGuard[a.index]!, t), false)];
