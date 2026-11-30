@@ -71,9 +71,9 @@ const RENDERED: AssertionClass[] = ['lowered', 'reserved-set'];
 // (owed to the tree-sitter lane: plan the marker across a rule that is an alternative of another).
 const PINNED: Record<string, Partial<Record<AssertionClass, number>>> = {
   javascript:      { lowered: 64,  vacuous: 4,  'reserved-set': 51, scanner: 0,  reserved: 0, lookahead1: 15, lookahead: 4 },
-  typescript:      { lowered: 161, vacuous: 60, 'reserved-set': 68, scanner: 7,  reserved: 0, lookahead1: 81, lookahead: 64, 'left-context': 2 },
+  typescript:      { lowered: 161, vacuous: 60, 'reserved-set': 68, scanner: 9,  reserved: 0, lookahead1: 81, lookahead: 64, 'left-context': 2 },
   javascriptreact: { lowered: 66,  vacuous: 4,  'reserved-set': 51, scanner: 0,  reserved: 0, lookahead1: 15, lookahead: 4 },
-  typescriptreact: { lowered: 163, vacuous: 60, 'reserved-set': 68, scanner: 7,  reserved: 0, lookahead1: 81, lookahead: 64, 'left-context': 2 },
+  typescriptreact: { lowered: 163, vacuous: 60, 'reserved-set': 68, scanner: 9,  reserved: 0, lookahead1: 81, lookahead: 64, 'left-context': 2 },
   yaml:            { lowered: 1,  scanner: 16, lookahead1: 6 },
 };
 

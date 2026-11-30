@@ -2,7 +2,7 @@ import type { Grammar, RuleExpr, RuleDecl, TokenPattern } from '../grammar/types
 import { collectLiterals, contextFreeView, isKeywordLiteral, ZERO_WIDTH_MARKERS, isZeroWidthMarker } from '../grammar/grammar-utils.ts';
 import { buildLr, END, type LeafGraph, type LrAnalysis } from './lr-automaton.ts';
 import { info as tokenPatternInfo, continuesAt, type CSet } from '../grammar/lex-match-plan.ts';
-import { analyzeGrammar, findEntryRule, hasMarker } from '../grammar/grammar-analysis.ts';
+import { analyzeGrammar, findEntryRule, hasMarker, ledConnector } from '../grammar/grammar-analysis.ts';
 import { identifierClassesOf, uniClassRanges, uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
 import { positionRules, propertyOverrideName, scopeToCapture, tokenCapture, declarationNames, literalRole, identifierNameHints, type PositionRule, type SiblingSelector } from './highlight-roles.ts';
 import { tokenPatternFirstCharSet, type TokenPatternFirstSet, tokenPatternIsNever, tokenPatternLiteralPrefix, tokenPatternLiteralPrefixes, tokenPatternSource, tokenPatternStringDelimiters, tokenPatternTrailingCharClass } from '../grammar/token-pattern.ts';
@@ -943,8 +943,8 @@ function buildPrattRule(rule: RuleDecl, ctx: GrammarJsContext): string {
   for (const [i, ab] of atomBranches.entries()) {
     if (isContinuation(ab)) {
       const alt = atomAlts[i];
-      const connector = alt.type === 'seq' ? alt.items.slice(1).find(x => !ASSERTION_KINDS.has(x.type)) : undefined;
-      const led = connector?.type === 'literal' ? bp.ledPrecByConnector.get(connector.value) : undefined;
+      const connector = alt.type === 'seq' ? ledConnector(alt.items.slice(1)) : null;
+      const led = connector !== null ? bp.ledPrecByConnector.get(connector) : undefined;
       const num = led?.lbp ?? high;
       const dyn = (b: string) => order.dynamic.has(i) ? `prec.dynamic(${order.dynamic.get(i)}, ${b})` : b;
       if (order.yields.has(i)) {
@@ -2147,6 +2147,7 @@ function planZeroWidth(grammar: Grammar, tokenNames: Set<string>, scannerTokens:
   if (grammar.indent || grammar.newline) return plan;
   const word = grammar.tokens.find(t => t.identifier)?.name;
   const guards = wordStepGuards(grammar, word, isWordLiteral);
+  const ledPrecConnectors = new Set((grammar.ledPrecs ?? []).map(lp => lp.connector));
   const tokSet = (e: RuleExpr): string[] | null => {
     e = treeSitterView(e);
     if (e.type === 'literal') return [`'${e.value}`];
@@ -2166,13 +2167,21 @@ function planZeroWidth(grammar: Grammar, tokenNames: Set<string>, scannerTokens:
     if (seen.has(e)) return;
     seen.add(e);
     switch (e.type) {
-      case 'seq':
+      case 'seq': {
+        // A same-line marker right after a continuation's self operand, before a connector with a
+        // binding power (`[$, sameLine, 'as', Type]`), stays dropped: as a token it stands where
+        // the LR automaton decides that connector's precedence, and the decision no longer reads
+        // it (measured: `a + c as T` bracketed `a + (c as T)`, `x as A | B` as `(x as A) | B`).
+        const head = e.items[0] !== undefined ? treeSitterView(e.items[0]) : undefined;
+        const conn = head?.type === 'ref' && head.name === owner ? ledConnector(e.items.slice(1).map(treeSitterView)) : null;
+        const ledSameLine = conn !== null && ledPrecConnectors.has(conn) ? treeSitterView(e.items[1]!) : null;
         for (const i of e.items) {
           const v = treeSitterView(i);
-          if (v.type === 'sameLine') cands.push({ node: v, kind: 'same-line', lineBreak: false, ahead: [], asserts: [v], owner });
+          if (v.type === 'sameLine') { if (v !== ledSameLine) cands.push({ node: v, kind: 'same-line', lineBreak: false, ahead: [], asserts: [v], owner }); }
           else walk(i);
         }
         return;
+      }
       case 'alt': {
         const pure = e.items.filter(a => armItems(a).every(i => ASSERTION_KINDS.has(i.type)));
         let lineBreak = false; const ahead: string[] = []; let ok = pure.length > 0 && pure.length < e.items.length;

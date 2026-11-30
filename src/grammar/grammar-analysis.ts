@@ -44,6 +44,15 @@ export function hasMarker(expr: RuleExpr): boolean {
   return false;
 }
 
+/** The connector of a LED or left-recursive continuation, given the items after its self `$`:
+ *  its first literal, read past a leading zero-width `sameLine` (`[$, sameLine, 'as', Type]` is
+ *  the `as` led restricted to its operand's line). The one rule every engine and derivation keys a
+ *  led's binding power (ledPrec), gate (LedPrec.when) and dispatch on; null = no literal connector. */
+export function ledConnector(rest: readonly RuleExpr[]): string | null {
+  const conn = rest[0]?.type === 'sameLine' ? rest[1] : rest[0];
+  return conn?.type === 'literal' ? conn.value : null;
+}
+
 /** The entry rule: the declared `entry` (`Grammar.entryRule`), else the last declared rule. */
 export function findEntryRule(grammar: Grammar): string {
   return grammar.entryRule ?? grammar.rules[grammar.rules.length - 1].name;
