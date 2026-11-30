@@ -9,7 +9,7 @@ generators need from it. [`docs/GRAMMAR.md`](GRAMMAR.md) has the grammar author'
 
 ## Status
 
-Built (the interpreter's lexer, `src/interpreter/lexer.ts`, which the emitted JS parser shares):
+Built (the interpreter's lexer, `src/interpreter/lexer.ts`):
 - **Element regions** (`ElementRegion`, grammar field `elements`, `src/grammar/types.ts`): elements entered
   from code, with text or code children, holes, close / self-close tokens that exist only inside
   an element, and TypeScript's type-parameter vetoes. JSX / TSX declare one (`withJsx` in
@@ -259,8 +259,8 @@ text before the `@`): the opener literal at q; when it ends with an identifier u
 it is none (`@iffy` is text); then code trivia (whitespace and the grammar's skip tokens); then one
 of the required next sequences, each literal separated by trivia, a word literal again not running
 on (`@for awaits (` is text). Any other `@word` is text. Its read, to the unit after the last
-literal it compared, is recorded in `lxLookEnd`: a comment in the trivia can reach the end of the
-file. The opener token itself is then lexed by the ordinary scan inside the new frame (a word
+literal it compared, counts as a read past the token (the relex's look end): a comment in the trivia
+can reach the end of the file. The opener token itself is then lexed by the ordinary scan inside the new frame (a word
 literal is a keyword of a scanned token, `AtWord` in the fixture, as `if` is of the identifier).
 
 **Frame kind and encoding.** An element frame (kind 2) with sub-state 3, the one free sub-state:
@@ -291,7 +291,7 @@ element there does), which is the line-start class.
 **Relex anchors.** Unchanged rule: the frame is pushed before the opener token and popped after
 the last body's closer, so every directive token records depth > 0 and the token after the frame
 records the enclosing frame's depth (> 0: a directive lives in children). The two reads past a
-token's end + 1, the opener test and the continuation test, are recorded in `lxLookEnd`, so a
+token's end + 1, the opener test and the continuation test, widen the relex's look end, so a
 comment left open in their trivia (`@if /* (`) flags every token after it.
 
 **What stays undecidable** (lexer-local): the refused arms above (a bare head, `@case x:`); a
@@ -343,12 +343,10 @@ decides it, records one level deeper (the signature is lexer state, as a frame i
 
 A token is also decided by what its lexer READ: its match, and the failed attempts before it at
 its start (the anchor rule, stated at the top of `src/ir/relex-family.ts`). The read bounds are the
-shared functions of `src/grammar/lex-match-plan.ts`: `failRead` and `readEndWalk` for a failed attempt,
-`overTrigger` and `examinedUnits` for a match (a lazy repeat bounded as the regex runs it, so a
-block comment reads nothing past its `*/`). The portable relex checks them at relex time. The
-interpreter's lexer (`src/interpreter/lexer.ts`, windowed) records them while lexing: `lxLookEnd` is the
-exclusive end of the furthest read any decision so far made, and a token pushed while it is past
-the token's end + 1 carries flag 32: it is no restart anchor and no resync point. Such reads: a regex attempt that
+shared functions of `src/grammar/lex-match-plan.ts`: `failRead` for a failed attempt (the read-end
+routine `readEnd` of `src/ir/lex-family.ts`), `overTrigger` and `examinedUnits` for a match (a lazy
+repeat bounded as the regex runs it, so a block comment reads nothing past its `*/`). The portable
+relex checks them at relex time. Such reads: a regex attempt that
 falls back to division (to the end of its line), an unterminated block comment (to the end of the
 file), a number that backed up inside its own pattern (`1._x`), and a type-parameter head veto
 (its match and the unit its trailing lookahead reads: it decides the `<` before it; a failed head
@@ -363,9 +361,9 @@ Reads of the region's own decisions: a tag start reads the unit after the `tagOp
 `tagOpen` token's end + 1, or inside the text token that goes on over it); a raw-text body
 condition reads the body's leading blanks and one unit after them, all inside the element frame
 (the element's close tag, or the end of the file, comes after them): neither is recorded. A text
-token's attempt is a scan matcher's attempt and is recorded as one (its `readEndWalk` end, its
-over-read): an unterminated `/*` in text reads to the end of the file, past the element's close
-tag, so every token after it carries flag 32 (`<p>q /*</p>; z = 1;` with `*/` inserted at the
+token's attempt is a scan matcher's attempt and is checked as one (its read end, its over-read):
+an unterminated `/*` in text reads to the end of the file, past the element's close tag, so no
+token after it is a restart anchor (`<p>q /*</p>; z = 1;` with `*/` inserted at the
 end: without the record a restart at `1` keeps `</p>` as a close tag).
 
 Per state: a frame is pushed before its opener and popped after its closer, so the opener and
@@ -398,7 +396,7 @@ Built from one plan (`ElementPlan`, `src/ir/parser-ir.ts`) and one family of sha
   permitting, or a directive opener), code trivia (`lexElTrivia`), and the opener and continuation
   tests (`lexElDirOpen` / `lexElDirCont`, each table unrolled at generation). Their reads (a text
   token's or a skip token's failed attempt, the furthest unit a directive test compared) widen the
-  look end, as the interpreter's `lxLookEnd`.
+  look end.
 In a directive the frame step needs the head's paren depth (the paren-head stack's length, a
 parameter only then). It reports an opener as an empty token (end = p): the printer pushes the frame
 (a head, or a code block's element hole) and the ordinary scan lexes the opener inside it; a body

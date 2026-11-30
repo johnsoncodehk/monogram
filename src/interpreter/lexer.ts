@@ -1,7 +1,7 @@
 // The lexer generator — the ONE implementation of the grammar's lexical semantics. Every
-// consumer runs code this file emits: the emitted parser module embeds it (TypeScript, with
-// windowed re-lexing for incremental edits), and the interpreter (interpreter.ts) compiles a
-// standalone JavaScript tokenizer from it (compileTokenizer). Nothing dispatches over grammar
+// consumer runs code this file emits: the interpreter (interpreter.ts) compiles a standalone
+// JavaScript tokenizer from it (compileTokenizer), which is also the oracle the portable
+// targets' lexers (src/ir/lex-family.ts) are checked against. Nothing dispatches over grammar
 // data at runtime: matcher lists, first-char filters and punct-literal groups are baked into
 // one `switch (charCode)` whose cases hold exactly the candidate regexes (declaration order)
 // and a punct compare-chain (longest-first); regex-vs-division context and paren-head
@@ -19,7 +19,7 @@ import type { Grammar, ElementRegion, IndentConfig, MarkupConfig, NewlineConfig,
 import { collectLiterals, gtComposites, isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { type Directives, directivesOf, tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
-import { type CSet, continuesAt, examinedUnits as examinedUnitsOf, failRead, failReadFirst, info as patternInfo, oneChar, overTrigger, readEndWalk, union } from '../grammar/lex-match-plan.ts';
+import { type CSet, info as patternInfo, oneChar, union } from '../grammar/lex-match-plan.ts';
 import {
   tokenBlockPatternFirstCharSet, tokenBlockPatternSource, tokenEscapeValidPatternSource, tokenPatternCharLoop,
   tokenPatternAnchorKinds, tokenPatternFirstCharSet, tokenPatternSource,
@@ -85,7 +85,7 @@ export interface LexerSymtab {
 // grammar analysis and passes that instead): '' = 1, the three template pieces 2..4, declared
 // token names from 5, '$error' (a recovered unexpected character) one past them; literal ints
 // keyword-first, punctuation after.
-export function lexSymtab(spec: LexSpec): LexerSymtab {
+function lexSymtab(spec: LexSpec): LexerSymtab {
   const typeKind = new Map<string, number>([['', 1], ['$templateHead', 2], ['$templateMiddle', 3], ['$templateTail', 4]]);
   let next = 5;
   for (const t of spec.tokens) if (!typeKind.has(t.name)) typeKind.set(t.name, next++);
@@ -98,23 +98,20 @@ export function lexSymtab(spec: LexSpec): LexerSymtab {
 }
 
 // Column element types: Uint8 when the kind / literal id spaces fit a byte.
-export function columnTypes(st: LexerSymtab): { kArr: string; tArr: string } {
+function columnTypes(st: LexerSymtab): { kArr: string; tArr: string } {
   const tMax = Math.max(1, ...st.kwLitKind.values(), ...st.puLitKind.values());
   return { kArr: st.KIND_NAMED_FALLBACK <= 255 ? 'Uint8Array' : 'Uint16Array', tArr: tMax <= 255 ? 'Uint8Array' : 'Uint16Array' };
 }
 
-// Type annotations in emitted source are written «like this»: kept (markers dropped) for
-// TypeScript output, removed for JavaScript output. Grammar strings reach the source only
-// through J (which escapes the markers) or as numbers.
-const J = (v: unknown) => JSON.stringify(v).replace(/«/g, '\\u00ab').replace(/»/g, '\\u00bb');
-const finish = (src: string, ts: boolean) => ts ? src.replace(/[«»]/g, '') : src.replace(/«[^»]*»/g, '');
+// Grammar strings reach the emitted source only through J or as numbers.
+const J = (v: unknown) => JSON.stringify(v);
 
 // The token columns the lexer writes, with their growth and the EOF-relative span decode
 // (an incremental session stores suffix spans as value − (srcLen + 1); batch lexes are all
 // positive).
-export function emitTokenColumns(st: LexerSymtab, ts: boolean): string {
+function emitTokenColumns(st: LexerSymtab): string {
   const { kArr, tArr } = columnTypes(st);
-  return finish(String.raw`// ── Token stream: struct-of-arrays (no per-token object, no eager text) ──
+  return String.raw`// ── Token stream: struct-of-arrays (no per-token object, no eager text) ──
 // tkK = type kind, tkT = literal kind, tkOff/tkEnd = source span, tkFl = stamp bits
 // (1 newlineBefore, 2 commentBefore, 4 multilineFlowBefore, 8 control-head '('). Token text is
 // its source span, materialized only on demand. The arrays persist across lexes and grow by
@@ -133,8 +130,8 @@ let tkCap = 4096;
 let tokN = 0;
 let srcLenP1 = 1;
 let negFrom = 0x7fffffff;
-function toff(i«: number») { const v = tkOff[i]; return v < 0 ? v + srcLenP1 : v; }
-function tend(i«: number») { const v = tkEnd[i]; return v < 0 ? v + srcLenP1 : v; }
+function toff(i) { const v = tkOff[i]; return v < 0 ? v + srcLenP1 : v; }
+function tend(i) { const v = tkEnd[i]; return v < 0 ? v + srcLenP1 : v; }
 function growTok() {
   tkCap *= 2;
   const k = new ${kArr}(tkCap); k.set(tkK); tkK = k;
@@ -144,7 +141,7 @@ function growTok() {
   const f = new Uint8Array(tkCap); f.set(tkFl); tkFl = f;
   const d = new Uint8Array(tkCap); d.set(tkDp); tkDp = d;
   const q = new Uint16Array(tkCap); q.set(tkPd); tkPd = q;
-}`, ts);
+}`;
 }
 
 // A standalone tokenizer module: columns + the lexer + `tokenize(source): Token[]`.
@@ -158,8 +155,8 @@ export function emitTokenizerModule(spec: LexSpec, st: LexerSymtab = lexSymtab(s
     `const K_NAMES = ${J(names)};`,
     `const recovering = false;`,
     `const docLex = [];`,
-    emitTokenColumns(st, false),
-    emitLexer(spec, st, { ts: false, windowed: false }).code,
+    emitTokenColumns(st),
+    emitLexer(spec, st).code,
     `function tokenize(source) {`,
     `  lexFull(source);`,
     `  const out = new Array(tokN);`,
@@ -179,17 +176,12 @@ export function compileTokenizer(spec: LexSpec): (source: string) => Token[] {
   return new Function(emitTokenizerModule(spec) + '\nreturn tokenize;')();
 }
 
-// The resync retract one-liner is emitted at two points in the relex loop (mid-loop and the
-// post-loop EOF check); a single producer keeps the two from drifting (#45 B3).
-const resyncRetractLine = (indent: string): string =>
-  `${indent}if (wndHit >= 0) { tokN--; while (docLex.length > lexDiagBase && docLex[docLex.length - 1].offset >= tkOff[tokN]) docLex.length--; return wndHit; }`;
-
 // The non-ASCII members of JS \s (the /u-free set), baked as a charCode test so a
 // non-whitespace cc>127 (e.g. a Unicode identifier char) skips the LX_WS regex entirely. The
 // regex `/\s+/y` matches at pos iff the lead char is \s, and ASCII \s is handled by the char
 // loop, so `cc>127 && lxNonAsciiWs(cc)` is EXACTLY "the regex would match here" (#45 B4).
 const NON_ASCII_WS_FN =
-  `function lxNonAsciiWs(cc«: number») { return cc === 0xa0 || cc === 0x1680 || (cc >= 0x2000 && cc <= 0x200a) || cc === 0x2028 || cc === 0x2029 || cc === 0x202f || cc === 0x205f || cc === 0x3000 || cc === 0xfeff; }`;
+  `function lxNonAsciiWs(cc) { return cc === 0xa0 || cc === 0x1680 || (cc >= 0x2000 && cc <= 0x200a) || cc === 0x2028 || cc === 0x2029 || cc === 0x202f || cc === 0x205f || cc === 0x3000 || cc === 0xfeff; }`;
 // The non-ASCII whitespace fallback, emitted at the two sites that need it (after an ASCII run,
 // and as the lead char). `cont` appends the `continue` the lead-char site needs.
 const nonAsciiWsConsume = (v: string, cont: boolean, indent: string): string =>
@@ -197,49 +189,15 @@ const nonAsciiWsConsume = (v: string, cont: boolean, indent: string): string =>
 
 type FirstSet = { ascii: Set<number>; nonAscii: boolean } | null;
 
-// A failed attempt that reads at most this many units from the start of the token it decides
-// reads within that token's end + 1 (a token is at least one unit): the relex window covers it.
-const FREE_FAIL = 2;
 // Whether UTF-16 unit `v` is one of `set` (EOF, -1, is never tested: callers bound v first).
 function unitIn(v: string, set: CSet): string {
   const rs = set.map(([a, b]): [number, number] => [Math.max(0, a), Math.min(0xffff, b)]).filter(([a, b]) => a <= b);
   if (rs.length === 1 && rs[0][0] === 0 && rs[0][1] === 0xffff) return 'true';
   return rs.length ? `(${rs.map(([a, b]) => (a === b ? `${v} === ${a}` : `(${v} >= ${a} && ${v} <= ${b})`)).join(' || ')})` : 'false';
 }
-// The read-end routine of a pattern's failed attempt at p (readEndWalk, src/grammar/lex-match-plan.ts):
-// the exclusive end of what it read.
-function emitReadEnd(emit: (s?: string) => void, name: string, p: TokenPattern) {
-  const w = readEndWalk(p);
-  emit(`function ${name}(s«: string», p«: number») {`);
-  emit(`  let q = p;`);
-  for (const it of w.lead) {
-    if ('lit' in it) emit(`  if (!s.startsWith(${JSON.stringify(it.lit)}, q)) return q + ${it.lit.length}; q += ${it.lit.length};`);
-    else emit(`  if (q >= s.length) return q + 1; { const c = s.charCodeAt(q); if (!${unitIn('c', it.cls)}) return q + 1; } q++;`);
-  }
-  const past = unitIn('c', w.past);
-  if (past === 'true') emit(`  return s.length + 1;`);
-  else if (past === 'false') emit(`  return q + 1;`);
-  else { emit(`  while (q < s.length) { const c = s.charCodeAt(q); if (!${past}) break; q++; }`); emit(`  return q + 1;`); }
-  emit(`}`);
-}
-// The over-read routine of a pattern's match ending at e, called when the unit at e is one at which
-// it can read more than one unit past e (overTrigger): the exclusive end of what it read, through
-// the units the pattern examines.
-function emitOverEnd(emit: (s?: string) => void, name: string, p: TokenPattern) {
-  emit(`function ${name}(s«: string», e«: number») {`);
-  const past = unitIn('c', examinedUnitsOf(p));
-  emit(past === 'true' ? `  return s.length + 1;` : `  let q = e; while (q < s.length) { const c = s.charCodeAt(q); if (!${past}) break; q++; } return q + 1;`);
-  emit(`}`);
-}
-
 // Emit the lexer for `spec` over the id spaces of `st`.
-//   windowed — the incremental-relex machinery (resync against the previous stream,
-//              restart anchors, paren-stack reconstruction) the emitted parser drives;
-//              a stateful grammar (markup / indent / newline mode) always re-lexes from the
-//              file head, so its restart anchor is fixed at -1.
-// Reads from its host: tkK… columns (emitTokenColumns), K_PUNCT, recovering, docLex, and in
-// windowed mode the alt* spare columns + docEmptyPops.
-export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; windowed: boolean }): { code: string; stateful: boolean } {
+// Reads from its host: tkK… columns (emitTokenColumns), K_PUNCT, recovering, docLex.
+function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: boolean } {
   const markup = spec.markup ?? undefined;
   const indent = spec.indent ?? undefined;
   const newline = spec.newline ?? undefined;
@@ -258,18 +216,6 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
   const recov = speculating ? '(recovering && specTok < 0)' : 'recovering';
   const lineSensitive = !!indent || !!newline;
   const stateful = !!markup || lineSensitive;
-  const windowed = opts.windowed;
-  const resync = windowed && !stateful;
-  // The relex anchor rule (src/ir/relex-family.ts states it): a token is decided by everything its
-  // lexer read, its own match and the failed attempts before it at its start. The windowed relex
-  // keeps the old tokens up to B, the last token ending before the edit, and lexes on from B's
-  // end: that is sound when nothing that decided B or a token before it read past B's end + 1
-  // (exclusive: up to the unit right after B, which is before the edit). The reads that can go
-  // further are tracked while lexing: \`lxLookEnd\` is the exclusive end of the furthest read any
-  // decision so far made, and a token pushed while it is past the token's end + 1 carries flag 32:
-  // no restart anchor (findRestart) and no resync point. Only a lexer that restarts at anchors (a
-  // resync lexer) tracks it; the tokenizer the interpreter runs does not.
-  const looks = resync;
 
   const out: string[] = [];
   const emit = (s = '') => out.push(s);
@@ -391,10 +337,6 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
         k: kOf(t.name),
         identLike: identLike.has(t.name),
         loop: tokenPatternCharLoop(t),
-        // The relex anchor rule (src/ir/relex-family.ts): what a failed attempt / a match reads past
-        // the end + 1 of the token it decides (`lxLookEnd` below); null when it cannot.
-        readEnd: looks && failRead(t.pattern) > FREE_FAIL ? `lxReadEnd_${id}` : null,
-        overEnd: looks && overTrigger(t.pattern).length > 0 ? `lxOverEnd_${id}` : null,
         tokenPattern: t.pattern,
       };
     });
@@ -405,17 +347,7 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
     emit(`const ${m.re} = new RegExp(${J(`(?:${m.pattern})`)}, ${J(m.flags)});`);
     if (m.blockRe) emit(`const ${m.blockRe} = new RegExp(${J(`(?:${m.blockPattern})`)}, ${J(m.flags)});`);
   }
-  // The reads past a token's end + 1 (\`looks\`): per matcher, its failed attempt's read end and its
-  // match's over-read; the type-parameter head veto's match decides the tagOpen before it.
-  const headOverEnd = looks && el?.typeParameters?.head ? 'lxOverEndTpHead' : null;
-  // directive tests read past the token they decide (trivia after the literal)
   const dirs = el && spec.elementDirectives ? spec.elementDirectives : null;
-  const tracks = matchers.some(m => m.readEnd || m.overEnd) || headOverEnd !== null || (looks && dirs !== null);
-  for (const m of matchers) {
-    if (m.readEnd) emitReadEnd(emit, m.readEnd, m.tokenPattern);
-    if (m.overEnd) emitOverEnd(emit, m.overEnd, m.tokenPattern);
-  }
-  if (headOverEnd) emitOverEnd(emit, headOverEnd, el!.typeParameters!.head!);
   emit(`const LX_WS = /\\s+/y;`);
   emit(NON_ASCII_WS_FN);
   emit(`// window-truncation retry: a matcher failing at the WINDOW edge is not a lex`);
@@ -430,38 +362,7 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
   // strict one: the two passes must lex the same stream.
   if (speculating) emit(`let specTok = -1;`);
   emit(`// ')' pops that found an empty stack, in THIS lexCore call's token indices`);
-  emit(`let lexEmptyPops«: number[]» = [];`);
-  if (windowed) {
-    emit(`// Shifted-resync support: lexResyncPd is the paren-depth delta between the live`);
-    emit(`// stack and the old record at the adopted suffix's first token (the splice adds`);
-    emit(`// it to every adopted tkPd, restoring true absolute depths). altSuffMin[j] =`);
-    emit(`// min paren depth recorded over the old suffix [j, altN) (pop-on-empty = -1),`);
-    emit(`// built lazily once per edit (the caller nulls it when the alt stream changes).`);
-    emit(`let lexResyncPd = 0;`);
-    emit(`let altSuffMin«: Int32Array | null» = null;`);
-    emit(`let altSuffMinBuf«: Int32Array | null» = null;`);
-    emit(`// Min OLD-stream paren depth over the tokens inside the damage itself (set by the`);
-    emit(`// caller before the window lex): the old-side trajectory min starts from here.`);
-    emit(`let wndOldMin0 = 0x7fffffff;`);
-  }
-  if (resync) {
-    emit(`// A token's place on the paren-depth trajectory: its recorded depth, except a '(' (which`);
-    emit(`// records the depth INCLUDING its own entry) stands at the depth before its push. An entry`);
-    emit(`// pushed after the divergence point is then never "at or below both minimums", so the fast`);
-    emit(`// resync tier compares only entries both lexes had (\`if (q)\` vs \`ifx (q)\` differ in theirs).`);
-    emit(`function lxPdBefore(k«: number», t«: number», pd«: number») { return k === K_PUNCT && t === ${tOf('(')} ? pd - 1 : pd; }`);
-    emit(`function buildAltSuffMin(lo«: number») {`);
-    emit(`  if (altSuffMinBuf === null || altSuffMinBuf.length < altN + 1) altSuffMinBuf = new Int32Array(altN + 1025);`);
-    emit(`  altSuffMin = altSuffMinBuf;`);
-    emit(`  altSuffMin«!»[altN] = 0x7fffffff;`);
-    emit(`  for (let j = altN - 1; j >= lo; j--) {`);
-    emit(`    let d = altPd«!»[j];`);
-    emit(`    if (d === 0 && altK«!»[j] === K_PUNCT && altT«!»[j] === ${tOf(')')} && (j === 0 || altPd«!»[j - 1] === 0)) d = -1;`);
-    emit(`    const nx = altSuffMin«!»[j + 1];`);
-    emit(`    altSuffMin«!»[j] = d < nx ? d : nx;`);
-    emit(`  }`);
-    emit(`}`);
-  }
+  emit(`let lexEmptyPops = [];`);
   const idc = identifierClassesOf(spec.tokens);   // the language's Unicode identifier characters
   emit(`const LX_UNI_IDENT = /${idc.start}${idc.continue}*/uy;`);
   // The extension of an identifier the ASCII pattern cut short: it begins only at a unit BEYOND
@@ -526,23 +427,23 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
         if (!spec.tokens.some(t => t.name === r.token)) throw new Error(`elements.rawText: no token named '${r.token}'`);
         for (const tag of r.tags) (r.ignoreCase ? fold : exact).push([r.ignoreCase ? tag.toLowerCase() : tag, kOf(r.token)]);
       }
-      emit(`const LX_RAW_EXACT = new Map«<string, number>»(${J(exact)});`);
-      emit(`const LX_RAW_FOLD = new Map«<string, number>»(${J(fold)});`);
+      emit(`const LX_RAW_EXACT = new Map(${J(exact)});`);
+      emit(`const LX_RAW_FOLD = new Map(${J(fold)});`);
       // the close tag of a case-folded raw-text element, in any ASCII case
-      emit(`const LX_RAW_FOLD_END = new Map«<string, RegExp>»([${fold.map(([tag]) => `[${J(tag)}, new RegExp(${J(reEsc(el.tagOpen + el.closeMarker + tag))}, 'gi')]`).join(', ')}]);`);
+      emit(`const LX_RAW_FOLD_END = new Map([${fold.map(([tag]) => `[${J(tag)}, new RegExp(${J(reEsc(el.tagOpen + el.closeMarker + tag))}, 'gi')]`).join(', ')}]);`);
       if (el.rawText.some(r => r.unlessBodyStarts !== undefined)) {
         // per raw-text name (exact, or case-folded): the body-start pattern under which its body is
         // ordinary children, not raw
         const un = (fold: boolean) => el.rawText!.filter(r => !!r.ignoreCase === fold && r.unlessBodyStarts !== undefined)
           .flatMap(r => r.tags.map(tag => `[${J(fold ? tag.toLowerCase() : tag)}, new RegExp(${J(`(?:${tokenPatternSource({ pattern: r.unlessBodyStarts! })})`)}, 'y')]`)).join(', ');
-        emit(`const LX_RAW_UNLESS_EXACT = new Map«<string, RegExp>»([${un(false)}]);`);
-        emit(`const LX_RAW_UNLESS_FOLD = new Map«<string, RegExp>»([${un(true)}]);`);
+        emit(`const LX_RAW_UNLESS_EXACT = new Map([${un(false)}]);`);
+        emit(`const LX_RAW_UNLESS_FOLD = new Map([${un(true)}]);`);
       }
     }
     if (el.tagStart !== undefined) {
       // a tagOpen opens a tag only when the unit after it is one of the tag-start class
       if (!oneChar(el.tagStart)) throw new Error('elements.tagStart: must be a one-unit class');
-      emit(`function lxTagStart(s«: string», p«: number») { if (p >= s.length) return false; const c = s.charCodeAt(p); return ${unitIn('c', patternInfo(el.tagStart).first)}; }`);
+      emit(`function lxTagStart(s, p) { if (p >= s.length) return false; const c = s.charCodeAt(p); return ${unitIn('c', patternInfo(el.tagStart).first)}; }`);
     }
     const dd = spec.elementDirectives;
     if (dd) {
@@ -551,9 +452,9 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
       const idc = patternInfo(spec.tokens.find(t => t.identifier)?.pattern ?? '').chars;
       const word = (l: string) => { const u = l.charCodeAt(l.length - 1); return idc.some(([a, b]) => u >= a && u <= b) ? 1 : 0; };
       const row = (d: { lit: string; nexts: string[][] }, block = false) => [d.lit, block ? 2 : word(d.lit), d.nexts.map(n => n.map(l => [l, word(l)]))];
-      emit(`const LX_DIR_OPEN«: [string, number, [string, number][][]][]» = ${J([...dd.openers.map(d => row(d)), ...dd.blocks.map(b => row({ lit: b, nexts: [[]] }, true))])};`);
-      emit(`const LX_DIR_CONT«: [string, number, [string, number][][]][]» = ${J(dd.continuations.map(d => row(d)))};`);
-      emit(`function lxIdCont(c«: number») { return ${unitIn('c', idc)}; }`);
+      emit(`const LX_DIR_OPEN = ${J([...dd.openers.map(d => row(d)), ...dd.blocks.map(b => row({ lit: b, nexts: [[]] }, true))])};`);
+      emit(`const LX_DIR_CONT = ${J(dd.continuations.map(d => row(d)))};`);
+      emit(`function lxIdCont(c) { return ${unitIn('c', idc)}; }`);
     }
     const tp = el.typeParameters;
     if (tp?.head) emit(`const LX_TP_HEAD = new RegExp(${J(`(?:${tokenPatternSource({ pattern: tp.head })})`)}, 'y');`);
@@ -586,12 +487,11 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
   const canBeKw = (first: FirstSet) => !first || [...first.ascii].some(cc => kwFirstCcs.has(cc));   // keywords are ASCII-initial
   const kIdent = identTokenName ? kOf(identTokenName) : 0;
   const tRParen = tOf(')');
-  const tLParen = tOf('(');
   emit(``);
   // ── Baked keyword recognizer over a SOURCE SPAN: t-intern with no slice and no hash.
   // Length window → first-charCode switch → per-keyword compare chains (shortest first);
   // returns exactly what LIT_KW.get(source.slice(a, b)) ?? 0 would.
-  emit(`function lexKwT(source«: string», a«: number», b«: number») {`);
+  emit(`function lexKwT(source, a, b) {`);
   const kwEntries = [...st.kwLitKind.entries()];
   if (kwEntries.length === 0) {
     emit(`  return 0;`);
@@ -621,11 +521,11 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
   }
   emit(`}`);
   // identTextValid: an identifier's `\u` escapes must decode to a well-formed IdentifierName.
-  emit(`function lexIdentValid(text«: string», prefixLen«: number») {`);
+  emit(`function lexIdentValid(text, prefixLen) {`);
   emit(`  const body = prefixLen > 0 ? text.slice(prefixLen) : text;`);
   emit(`  if (!body.includes('\\\\')) return true;`);
   emit(`  let bad = false;`);
-  emit(`  const decoded = body.replace(LX_DECODE_ESC, (_m«: string», braced«: string», fixed«: string») => {`);
+  emit(`  const decoded = body.replace(LX_DECODE_ESC, (_m, braced, fixed) => {`);
   emit(`    const cp = parseInt(braced ?? fixed, 16);`);
   emit(`    if (cp > 0x10FFFF) { bad = true; return ''; }`);
   emit(`    return String.fromCodePoint(cp);`);
@@ -635,7 +535,7 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
   emit(`  return m !== null && m[0].length === decoded.length;`);
   emit(`}`);
   if (templateToken) {
-    emit(`function lexTplSpan(source«: string», pos«: number», validateEscapes«: boolean») {`);
+    emit(`function lexTplSpan(source, pos, validateEscapes) {`);
     emit(`  const tplFrom = pos;`);
     emit(`  while (pos < source.length) {`);
     emit(`    if (${startsWithExpr('source', 'pos', tplInterpOpen)}) return { endsWithInterp: true, end: pos + ${tplInterpOpen.length} };`);
@@ -671,18 +571,13 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
   }
   if (indent) emitIndentHelpers(emit, indent, keyValueSep, compactIndicators, docMarkers);
   emit(``);
-  emit(`function lexFull(source«: string») {`);
+  emit(`function lexFull(source) {`);
   emit(`  tokN = 0;`);
-  if (windowed) emit(`  parenCachePos = -1;`);
   emit(`  srcLenP1 = source.length + 1;`);
   emit(`  negFrom = 0x7fffffff;`);
   emit(`  lexCore(source, 0, -1, 0, -1, 0, 0);`);
   emit(`  return tokN;`);
   emit(`}`);
-  // Verification of the WINDOWED path (issue #45 B2): the golden gate exercises full lexes;
-  // the windowed re-lex is checked at the tree level — incremental-grammars / exhaustive-edits
-  // compare an edited parse (whose tokens come from this windowed re-lex) to a FRESH FULL
-  // parse of the same text, byte-identical.
   emit(`// The lexer core, parameterized for WINDOWED re-lexing: start at startPos with`);
   emit(`// the previous token's (k, t) as the regex-context seed (-1 = none / file start)`);
   emit(`// and EMPTY template/paren stacks (the caller restarts only at depth-0 safe`);
@@ -691,7 +586,7 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
   emit(`// old token (same k/t, offsets shifted by wndDelta, both depth records 0) while`);
   emit(`// the window's own stacks are empty — returns that OLD index (the duplicate push`);
   emit(`// is retracted), or -1 when lexing ran to EOF.`);
-  emit(`function lexCore(source«: string», startPos«: number», pvK«: number», pvT«: number», wndPtr0«: number», wndMinOff«: number», wndDelta«: number», wndCs«?: number», initParens«?: boolean[] | null», srcBase«?: number», hasMore«?: boolean») {`);
+  emit(`function lexCore(source, startPos, pvK, pvT, wndPtr0, wndMinOff, wndDelta, wndCs, initParens, srcBase, hasMore) {`);
   emit(`  if (srcBase === undefined) srcBase = 0;`);
   emit(`  lexWindowMore = hasMore === true;`);
   emit(`  lexSrcBase = srcBase;`);
@@ -701,17 +596,8 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
   emit(`  let extraFl = 0;`);
   emit(`  let lastBangWasPostfix = false;`);
   emit(`  let lastCloseWasParenHead = false;`);
-  emit(`  const templateStack«: number[]» = [];`);
-  emit(`  const parenHeadStack«: boolean[]» = initParens !== undefined && initParens !== null ? initParens : [];`);
-  if (resync) {
-    emit(`  let wndPtr = wndPtr0;`);
-    emit(`  let wndHit = -1;`);
-    emit(`  // Trajectory minimums since the point the two lexes diverge (the damage start;`);
-    emit(`  // before it, identical bytes from an identical anchor state give identical`);
-    emit(`  // tokens and stack ops). An entry at depth <= BOTH mins was open at the`);
-    emit(`  // divergence point in both lexes - i.e. it is the SAME entry.`);
-    emit(`  let dmgMinOld = wndOldMin0, dmgMinNew = -1;`);
-  }
+  emit(`  const templateStack = [];`);
+  emit(`  const parenHeadStack = initParens !== undefined && initParens !== null ? initParens : [];`);
   emit(`  lexEmptyPops.length = 0;`);
   if (lineSensitive) emit(`  let flowDepth = 0;               // >0 inside flow delimiters: line structure suspended`);
   if (indent) {
@@ -727,35 +613,32 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
   if (indent) {
     emit(`  let currentLineCol = 0;          // leading-space column of the current logical line`);
     emit(`  let lastExplicitKeyCol = -1;     // column of a line-lead \`?\` awaiting its \`:\` value half`);
-    emit(`  const indentStack«: number[]» = [0];`);
+    emit(`  const indentStack = [0];`);
     emit(`  let flowValueIndent = -1;        // §7.4: a value/item-position flow's enclosing block column`);
   }
   if (tagScope) {
     emit(`  const declaredHandles = new Set(LX_TAG_BUILTINS);`);
-    emit(`  let pendingHandles = new Set«<string>»();`);
+    emit(`  let pendingHandles = new Set();`);
   }
   if (markup) {
     emit(`  let mode = 0;                    // 0 text, 1 tag, 2 raw text`);
     emit(`  let curTag = '';                 // tag name being read (decides raw-text entry)`);
     emit(`  let inTagName = false;           // the next tag-mode token is (part of) the tag name`);
     emit(`  let sawCloseMarker = false;      // this tag began with the close marker`);
-    emit(`  let lowerSrc«: string | null» = null;`);
+    emit(`  let lowerSrc = null;`);
   }
   if (el) {
     emit(`  let tagAngle = 0;               // type-argument depth inside the current tag (\`<List<string>>\`)`);
-    if (el.rawText?.length) emit(`  let lxTagAt«: number[]» = [];     // per element frame: the index of its current tag's tagOpen token`);
+    if (el.rawText?.length) emit(`  let lxTagAt = [];     // per element frame: the index of its current tag's tagOpen token`);
     emit(`  // A type-parameter signature being decided (\`<T>(x: T) => T\`): the group is lexed as code;`);
     emit(`  // the token after its closer keeps it (one of the signature's \`then\`) or rewinds to an element.`);
     emit(`  ${speculating ? 'specTok = -1; let' : 'let specTok = -1,'} specVerdict = 0, specClosedAt = -1, specParenBase = 0, specDocLex = 0, specPops = 0;`);
-    emit(`  let specStack«: number[]» = [], specParens«: boolean[]» = [];`);
+    emit(`  let specStack = [], specParens = [];`);
   }
-  if (tracks) emit(`  let lxLookEnd = -1;              // the furthest unit (exclusive) a decision so far read past its token's end + 1`);
   // ── push ──
-  emit(`  function tkPush(k«: number», t«: number», off«: number», end«: number») {`);
-  // a token whose decision, or one before it, read past its end + 1 is no restart anchor (flag 32)
-  if (tracks) emit(`    if (lxLookEnd > end + 1) extraFl |= 32;`);
+  emit(`  function tkPush(k, t, off, end) {`);
   if (tagScope) emit(`    const rawOff = off, rawEnd = end;`);
-  emit(`    off += srcBase«!»; end += srcBase«!»;`);
+  emit(`    off += srcBase; end += srcBase;`);
   emit(`    if (tokN === tkCap) growTok();`);
   emit(`    tkK[tokN] = k; tkT[tokN] = t; tkOff[tokN] = off; tkEnd[tokN] = end;`);
   if (indent) {
@@ -768,8 +651,7 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
   if (el) {
     // the frame depth saturates (only a zero record is read: restart / resync points)
     // A token lexed while a signature is undecided (and the token deciding it) counts one level
-    // deeper: its lexing depends on the `<` before it, so it is no restart or resync point. (A
-    // type-parameter head veto is a read like a matcher's: `lxLookEnd`.)
+    // deeper: its lexing depends on the `<` before it, so it is no restart or resync point.
     if (el.typeParameters?.signature) emit(`    { const d = templateStack.length + (specTok >= 0 ? 1 : 0); tkDp[tokN] = d > 255 ? 255 : d; }`);
     else emit(`    tkDp[tokN] = templateStack.length > 255 ? 255 : templateStack.length;`);
     if (el.typeParameters?.signature) {
@@ -836,60 +718,6 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
     emit(`      }`);
     emit(`    }`);
   }
-  if (resync) {
-    emit(`    // Resync: adopt the OLD suffix from this aligned token on. Sound iff the old`);
-    emit(`    // suffix's lexing is reproducible from OBSERVABLE state alone. Always required:`);
-    emit(`    //  - both template stacks EMPTY (an entry's brace counter is mutable state no`);
-    emit(`    //    record captures - depth equality cannot prove counters equal);`);
-    emit(`    //  - the candidate carries no cross-token flag its adopted successor reads`);
-    emit(`    //    (postfix-ambiguous op / control keyword / '(' / ')' each make the NEXT`);
-    emit(`    //    token's lexing depend on tokens BEFORE the candidate).`);
-    emit(`    // Then either of two sufficient paren-stack conditions:`);
-    emit(`    //  - FAST: equal depth, never dipped below it since the divergence point on`);
-    emit(`    //    either side - the stacks are content-EQUAL; or`);
-    emit(`    //  - SHIFTED: the old suffix never pops an entry that is open at the candidate`);
-    emit(`    //    (suffix min depth >= candidate depth, a pop-on-empty counted as -1): the`);
-    emit(`    //    caller re-bases the adopted tkPd column by lexResyncPd.`);
-    emit(`    if (wndPtr >= 0) {`);
-    emit(`      const pd = tkPd[tokN - 1], pd0 = lxPdBefore(k, t, pd);`);
-    emit(`      if (dmgMinNew < 0) { if (off >= wndCs«!») dmgMinNew = pd0; }`);
-    emit(`      else if (pd0 < dmgMinNew) dmgMinNew = pd0;`);
-    emit(`      if (off >= wndMinOff) {`);
-    emit(`        while (wndPtr < altN && (altOff«!»[wndPtr] < 0 ? altOff«!»[wndPtr] + srcLenP1 : altOff«!»[wndPtr]) + wndDelta < off) { const q0 = lxPdBefore(altK«!»[wndPtr], altT«!»[wndPtr], altPd«!»[wndPtr]); if (q0 < dmgMinOld) dmgMinOld = q0; wndPtr++; }`);
-    emit(`        if (wndPtr < altN && (altOff«!»[wndPtr] < 0 ? altOff«!»[wndPtr] + srcLenP1 : altOff«!»[wndPtr]) + wndDelta === off && altK«!»[wndPtr] === k && altT«!»[wndPtr] === t`);
-    emit(`            && (altEnd«!»[wndPtr] < 0 ? altEnd«!»[wndPtr] + srcLenP1 : altEnd«!»[wndPtr]) + wndDelta === end`);
-    emit(`            // the candidate's LEADING-TRIVIA flags must match too (parsers read them)`);
-    emit(`            && altFl«!»[wndPtr] === tkFl[tokN - 1]`);
-    emit(`            && templateStack.length === 0 && altDp«!»[wndPtr] === 0${el?.typeParameters?.signature ? ' && specTok < 0' : ''}`);
-    // outside every read past a token's end + 1: the adopted tokens' flag 32 is then a fresh lex's
-    if (tracks) emit(`            && (tkFl[tokN - 1] & 32) === 0`);
-    emit(`            && LX_PFXV[t] === 0 && LX_PARENKW[t] === 0 && LX_EXPRKW[t] === 0`);
-    emit(`            && !(k === K_PUNCT && (t === ${tLParen} || t === ${tRParen}))) {`);
-    emit(`          const q = altPd«!»[wndPtr];`);
-    emit(`          if (q < dmgMinOld) dmgMinOld = q;`);
-    emit(`          if (q === pd && pd <= dmgMinOld && pd <= dmgMinNew) {`);
-    emit(`            wndHit = wndPtr;`);
-    emit(`            lexResyncPd = 0;`);
-    emit(`          } else {`);
-    emit(`            // shifted: q = 0 needs only "no pop-on-empty beyond the candidate"`);
-    emit(`            // (the doc-level list is ascending - one end check); q > 0 needs the`);
-    emit(`            // full suffix minimum, built lazily once per edit`);
-    emit(`            let okTail;`);
-    emit(`            if (q === 0) {`);
-    emit(`              okTail = docEmptyPops.length === 0 || docEmptyPops[docEmptyPops.length - 1] <= wndPtr;`);
-    emit(`            } else {`);
-    emit(`              if (altSuffMin === null) buildAltSuffMin(wndPtr0);`);
-    emit(`              okTail = altSuffMin«!»[wndPtr + 1] >= q;`);
-    emit(`            }`);
-    emit(`            if (okTail) {`);
-    emit(`              wndHit = wndPtr;`);
-    emit(`              lexResyncPd = pd - q;`);
-    emit(`            }`);
-    emit(`          }`);
-    emit(`        }`);
-    emit(`      }`);
-    emit(`    }`);
-  }
   emit(`  }`);
   emit(`  // prevIsValue, baked: postfix-ambiguous op → its recorded position; an expression-`);
   emit(`  // head keyword or a control-head ')' is NOT a value; else division-prev type/text.`);
@@ -924,19 +752,18 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
     const m = matchers.find(x => x.name === token);
     if (!m) throw new Error(`elements.textTokens: no scanned token named '${token}'`);
     if (after !== undefined && !oneChar(after)) throw new Error(`elements.textTokens: '${token}'.after must be a one-unit class`);
-    return { re: m.re, k: m.k, skip: m.skip, readEnd: m.readEnd, overEnd: m.overEnd, pattern: m.tokenPattern, first: patternInfo(m.tokenPattern).first, after: after === undefined ? null : patternInfo(after).first };
+    return { re: m.re, k: m.k, skip: m.skip, pattern: m.tokenPattern, first: patternInfo(m.tokenPattern).first, after: after === undefined ? null : patternInfo(after).first };
   });
   const dirCtx = dirs ? {
     // the identifier's units: a word literal must not run on into one (\`@iffy\`)
     idCont: patternInfo(spec.tokens.find(t => t.identifier)?.pattern ?? '').chars,
-    skips: matchers.filter(m => m.skip).map(m => ({ re: m.re, first: patternInfo(m.tokenPattern).first, readEnd: m.readEnd })),
-    looks,
+    skips: matchers.filter(m => m.skip).map(m => ({ re: m.re, first: patternInfo(m.tokenPattern).first })),
   } : null;
-  if (el) emitElementHelpers(emit, el, enterAlways, { kOf, puT, startsWithExpr, J, headOverEnd, textTokens, dirs, dirCtx });
+  if (el) emitElementHelpers(emit, el, enterAlways, { kOf, puT, startsWithExpr, J, textTokens, dirs, dirCtx });
   if (markup) {
     // Tag-mode tracking after a token the scan emitted: the closing `tagClose` enters raw text
     // (a raw-text element) or text; the tag name decides raw-text entry and void retagging.
-    emit(`  function lxOpensTag(i«: number») {`);
+    emit(`  function lxOpensTag(i) {`);
     emit(markup.tagOpenAfter
       ? `    return i + ${markup.tagOpen.length} < n && LX_TAG_OPEN_AFTER.test(source[i + ${markup.tagOpen.length}]);`
       : `    return true;`);
@@ -972,11 +799,6 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
     emit(`  try {`);
     emit(`  while (true) {`);
   } else emit(`  while (pos < n) {`);
-  if (resync) {
-    emit(`    // resync retracts the duplicated token push — and any lexer diagnostics`);
-    emit(`    // emitted FOR it (the old stream's persisted entry survives via the shift)`);
-    emit(resyncRetractLine('    '));
-  }
   if (speculating) {
     emit(`    if (specTok >= 0 && (specVerdict === 2 || pos >= n)) lxSpecRewind();`);
     emit(`    if (pos >= n) break;`);
@@ -1215,8 +1037,7 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
     groups.get(sig)!.ccs.push(cc);
   }
 
-  // `ccs`: the first units of the dispatch arm (null: beyond ASCII), which bound a failed attempt's read
-  const emitMatcherTry = (m: M, re: string, ind: string, ccs: number[] | null) => {
+  const emitMatcherTry = (m: M, re: string, ind: string) => {
     emit(`${ind}${re}.lastIndex = pos;`);
     emit(`${ind}{ const m = ${re}.exec(source);`);
     emit(`${ind}  if (m !== null) {`);
@@ -1264,7 +1085,6 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
       emit(`${i2}  docLex.push({ offset: pos + lexSrcBase, end: pos + lexSrcBase + m[0].length, kind: 3, ch: m[0] });`);
       emit(`${i2}}`);
     }
-    if (m.overEnd) emit(`${i2}{ const e = pos + m[0].length; if (e < n) { const c = source.charCodeAt(e); if (${unitIn('c', overTrigger(m.tokenPattern))}) { const r = ${m.overEnd}(source, e); if (r > lxLookEnd) lxLookEnd = r; } } }`);
     if (m.skip) {
       emit(`${i2}if (/[\\n\\r\\u2028\\u2029]/.test(m[0])) pendingNl = true;`);
       if (indentComment) emit(`${i2}if (m[0].startsWith(${J(indentComment)})) pendingComment = true;`);
@@ -1276,22 +1096,16 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
       emit(`${i2}pos = _e;`);
     }
     emit(`${i2}${CONT}`);
-    // a failed attempt from this arm's first units that can read past the end + 1 of the token decided after it
-    const recFail = m.readEnd !== null && (ccs === null ? failRead(m.tokenPattern) : Math.max(...ccs.map(c => failReadFirst(m.tokenPattern, c)))) > FREE_FAIL;
-    // ... and only when the unit after the first is one after which it can read on (continuesAt)
-    const cont = recFail && ccs !== null ? unitIn('c1', ccs.reduce<CSet>((a, c) => union(a, continuesAt(m.tokenPattern, c)), [])) : 'true';
-    emit(!recFail || cont === 'false' ? `${ind}  } }`
-      : cont === 'true' ? `${ind}  } else { const r = ${m.readEnd}(source, pos); if (r > lxLookEnd) lxLookEnd = r; } }`
-      : `${ind}  } else if (pos + 1 < n) { const c1 = source.charCodeAt(pos + 1); if (${cont}) { const r = ${m.readEnd}(source, pos); if (r > lxLookEnd) lxLookEnd = r; } } }`);
+    emit(`${ind}  } }`);
   };
-  const emitAct = (a: Act, ind: string, ccs: number[] | null) => {
+  const emitAct = (a: Act, ind: string) => {
     const reOf = (v: 'R' | 'B') => (v === 'B' ? a.m.blockRe! : a.m.re);
     const body = (v: 'R' | 'B', i: string) => {
       if (a.m.isRegex) {
         emit(`${i}if (!prevIsValue()) {`);
-        emitMatcherTry(a.m, reOf(v), i + '  ', ccs);
+        emitMatcherTry(a.m, reOf(v), i + '  ');
         emit(`${i}}`);
-      } else emitMatcherTry(a.m, reOf(v), i, ccs);
+      } else emitMatcherTry(a.m, reOf(v), i);
     };
     if (a.v0 === a.v1) { body(a.v0!, ind); return; }
     if (a.v0 && a.v1) {
@@ -1313,7 +1127,7 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
       emit(`${ind}  extraFl = _ph ? 8 : 0; }`);
     } else if (lit === ')') {
       emit(`${ind}if (parenHeadStack.length === 0) { lastCloseWasParenHead = false; lexEmptyPops.push(tokN); }`);
-      emit(`${ind}else lastCloseWasParenHead = parenHeadStack.pop()«!»;`);
+      emit(`${ind}else lastCloseWasParenHead = parenHeadStack.pop();`);
       if (el?.typeParameters?.signature) emit(`${ind}if (specTok >= 0 && tokN > specTok + 3 && parenHeadStack.length === specParenBase) specClosedAt = tokN;`);
     }
     if (regexCtx?.postfixAfterValueTexts?.includes(lit)) {
@@ -1423,10 +1237,10 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
     }
     if (needsLabel && g.acts.length > 0) {
       emit(`        mt: {`);
-      for (const a of g.acts) emitAct(a, '          ', g.ccs);
+      for (const a of g.acts) emitAct(a, '          ');
       emit(`        }`);
     } else {
-      for (const a of g.acts) emitAct(a, '        ', g.ccs);
+      for (const a of g.acts) emitAct(a, '        ');
     }
     emitPunctChain(g.ps, '        ');
     emit(`        break;`);
@@ -1439,7 +1253,7 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
   if (defaultActs.length > 0) {
     emit(`        if (cc > 127) {`);
     if (needsLabel) emit(`        mt: {`);
-    for (const a of defaultActs) emitAct(a, '          ', null);
+    for (const a of defaultActs) emitAct(a, '          ');
     if (needsLabel) emit(`        }`);
     emit(`        }`);
   }
@@ -1513,7 +1327,6 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
     emit(`  } catch (e) { if (specTok < 0 || e === LEX_RETRY) throw e; specVerdict = 2; }`);
     emit(`  }`);
   }
-  if (resync) emit(resyncRetractLine('  '));
   if (indent) {
     emit(`  while (indentStack.length > 1) { indentStack.pop(); tkPush(${kOf(indent.dedentToken)}, 0, pos, pos); }`);
     if (foldTokens.length) {
@@ -1542,62 +1355,7 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
   }
   emit(`  return hasMore ? -2 : -1;`);
   emit(`}`);
-  if (windowed) {
-    emit(`// Windowed-relex restart anchor: the last token B ending before the damage whose`);
-    emit(`// recorded stack depths are zero and whose shape leaves no cross-token lexer flag`);
-    emit(`// live. -1 = file head (always sound, degrades to a full re-lex)${stateful ? ' — the only anchor for this grammar: its mode state (markup / line structure) is not recorded per token' : ''}.`);
-    emit(`function findRestart(cs«: number») {`);
-    if (stateful) {
-      emit(`  return -1;`);
-    } else {
-      // STRICTLY before the damage: a token ENDING exactly at cs can be EXTENDED by
-      // the edit under maximal munch, so it must fall inside the window.
-      emit(`  let lo = 0, hi = tokN;`);
-      emit(`  while (lo < hi) { const mid = (lo + hi) >> 1; if (tend(mid) < cs) lo = mid + 1; else hi = mid; }`);
-      emit(`  for (let b = lo - 1; b >= 0; b--) {`);
-      emit(`    // template depth zero, and no live cross-token flag: not a control-head ')',`);
-      emit(`    // not a postfix-ambiguous op, not a control KEYWORD. Paren depth may be`);
-      emit(`    // anything — the live stack is reconstructed from the recorded depths.`);
-      // (an expression-head keyword too: whether it is a member name reads the token before it,
-    // which a window seeded with one previous token does not have)
-    emit(`    if (tkDp[b] === 0${tracks ? ' && (tkFl[b] & 32) === 0' : ''} && LX_PFXV[tkT[b]] === 0 && LX_PARENKW[tkT[b]] === 0 && LX_EXPRKW[tkT[b]] === 0 && !(tkK[b] === 1 && tkT[b] === ${tRParen})) return b;`);
-      emit(`  }`);
-      emit(`  return -1;`);
-    }
-    emit(`}`);
-    emit(`// Rebuild the live paren-head stack enclosing token b: scanning backward, the`);
-    emit(`// first '(' recording exactly depth d is the live opener of level d. The '('`);
-    emit(`// records its depth INCLUDING itself, and carries its control-head-ness as tkFl bit 8.`);
-    emit(`function reconstructParens(b«: number») {`);
-    emit(`  let need = b >= 0 ? tkPd[b] : 0;`);
-    emit(`  const out«: boolean[]» = new Array(need);`);
-    emit(`  for (let i = b; i >= 0 && need > 0; i--) {`);
-    emit(`    if (tkK[i] === 1 && tkT[i] === ${tLParen} && tkPd[i] === need) { out[need - 1] = (tkFl[i] & 8) !== 0; need--; }`);
-    emit(`  }`);
-    emit(`  return out;`);
-    emit(`}`);
-    emit(`// Session cache for the live paren stack: the previous edit's anchor stack rolled`);
-    emit(`// FORWARD over the tokens between the two anchors; a backward jump falls back to`);
-    emit(`// the full scan.`);
-    emit(`let parenCachePos = -1;`);
-    emit(`let parenCacheStack«: boolean[]» = [];`);
-    emit(`function reconstructParensCached(b«: number») {`);
-    emit(`  let stack«: boolean[]»;`);
-    emit(`  if (b < 0) stack = [];`);
-    emit(`  else if (parenCachePos >= 0 && parenCachePos <= b) {`);
-    emit(`    stack = parenCacheStack;`);
-    emit(`    for (let i = parenCachePos + 1; i <= b; i++) {`);
-    emit(`      if (tkK[i] === 1) {`);
-    emit(`        if (tkT[i] === ${tLParen}) stack.push((tkFl[i] & 8) !== 0);`);
-    emit(`        else if (tkT[i] === ${tRParen}) { if (stack.length > 0) stack.pop(); }`);
-    emit(`      }`);
-    emit(`    }`);
-    emit(`  } else stack = reconstructParens(b);`);
-    emit(`  parenCachePos = b; parenCacheStack = stack;`);
-    emit(`  return stack.slice();`);
-    emit(`}`);
-  }
-  return { code: finish(out.join('\n'), opts.ts), stateful };
+  return { code: out.join('\n'), stateful };
 }
 
 // Indentation-mode sniffs over the source (all config is baked).
@@ -1607,9 +1365,9 @@ function emitIndentHelpers(emit: (s?: string) => void, indent: IndentConfig, kv:
     return cs.length ? `(${cs.map(c => `${v} === ${c}`).join(' || ')})` : 'false';
   };
   // sepAfter(c): c is undefined (EOF) / space / tab / newline.
-  emit(`function lxSepAfter(src«: string», i«: number») { if (i >= src.length) return true; const c = src.charCodeAt(i); return c === 32 || c === 9 || c === 10 || c === 13; }`);
+  emit(`function lxSepAfter(src, i) { if (i >= src.length) return true; const c = src.charCodeAt(i); return c === 32 || c === 9 || c === 10 || c === 13; }`);
   // keySepAt: the key/value separator followed by whitespace / EOL / a flow indicator.
-  emit(`function lxKeySepAt(src«: string», i«: number») {`);
+  emit(`function lxKeySepAt(src, i) {`);
   emit(`  if (!(${startsWithExpr('src', 'i', kv)})) return false;`);
   emit(`  if (i + ${kv.length} >= src.length) return true;`);
   emit(`  const c = src.charCodeAt(i + ${kv.length});`);
@@ -1617,7 +1375,7 @@ function emitIndentHelpers(emit: (s?: string) => void, indent: IndentConfig, kv:
   emit(`}`);
   // Does the line from `start` carry a key separator (quoted regions skipped; an unterminated
   // quote or a ` #` comment ends the scan)?
-  emit(`function lxLineHasKeySep(src«: string», start«: number») {`);
+  emit(`function lxLineHasKeySep(src, start) {`);
   emit(`  for (let i = start; i < src.length; i++) {`);
   emit(`    const ch = src.charCodeAt(i);`);
   emit(`    if (ch === 10 || ch === 13) break;`);
@@ -1636,7 +1394,7 @@ function emitIndentHelpers(emit: (s?: string) => void, indent: IndentConfig, kv:
   emit(`}`);
   // Does the line content at `start` begin a BLOCK-STRUCTURAL node (whose leading whitespace is
   // its indentation)? `allowProperty`: a node property counts (not after a `:`).
-  emit(`function lxStartsBlock(src«: string», start«: number», allowProperty«: boolean») {`);
+  emit(`function lxStartsBlock(src, start, allowProperty) {`);
   emit(`  const c0 = src.charCodeAt(start);`);
   emit(`  if (c0 === 91 || c0 === 123 || c0 === 42) return false;`);
   emit(`  if (start < src.length && ${ccIn('c0', compact)} && lxSepAfter(src, start + 1)) return true;`);
@@ -1654,7 +1412,7 @@ function emitIndentHelpers(emit: (s?: string) => void, indent: IndentConfig, kv:
   emit(`}`);
   // For a compact indicator: does its inline content begin a nested block collection (looking
   // through up to two property prefixes; a property alone on the line does not nest)?
-  emit(`function lxCompactNests(src«: string», start«: number») {`);
+  emit(`function lxCompactNests(src, start) {`);
   emit(`  let i = start;`);
   emit(`  for (let k = 0; k < 2; k++) {`);
   emit(`    const c = src.charCodeAt(i);`);
@@ -1667,12 +1425,12 @@ function emitIndentHelpers(emit: (s?: string) => void, indent: IndentConfig, kv:
   emit(`  if (${ccIn('src.charCodeAt(i)', compact)} && lxSepAfter(src, i + 1)) return true;`);
   emit(`  return lxStartsBlock(src, i, false);`);
   emit(`}`);
-  emit(`function lxDashAfter(src«: string», i«: number») {`);
+  emit(`function lxDashAfter(src, i) {`);
   emit(`  let q = i; while (q < src.length && src.charCodeAt(q) === 32) q++;`);
   emit(`  return q > i && src.charCodeAt(q) === 45 && lxSepAfter(src, q + 1);`);
   emit(`}`);
   // A document marker at i, followed by whitespace / EOL.
-  emit(`function lxMarkerAt(src«: string», i«: number») {`);
+  emit(`function lxMarkerAt(src, i) {`);
   for (const m of docMarkers) emit(`  if (${startsWithExpr('src', 'i', m)} && lxSepAfter(src, i + ${m.length})) return true;`);
   emit(`  return false;`);
   emit(`}`);
@@ -1818,7 +1576,7 @@ function emitRawBlock(emit: (s?: string) => void, indent: IndentConfig, kTok: nu
   emit(`      let glued = beforeText.length > 0 && /\\S/.test(beforeText);`);
   emit(`      if (glued) {`);
   emit(`        let depth = 0, quote = '';`);
-  emit(`        const lead = (beforeText.match(/^[ \\t]*/)«!»)[0].length;`);
+  emit(`        const lead = (beforeText.match(/^[ \\t]*/))[0].length;`);
   emit(`        for (let i = lead; i < beforeText.length; i++) {`);
   emit(`          const c = beforeText[i];`);
   emit(`          if (quote) { if (c === quote) quote = ''; continue; }`);
@@ -1861,18 +1619,17 @@ function startsWithExpr(src: string, posVar: string, lit: string, cc0Var?: strin
   return parts.join(' && ');
 }
 
-type TextTokenPlan = { re: string; k: number; skip: boolean; readEnd: string | null; overEnd: string | null; pattern: TokenPattern; first: CSet; after: CSet | null };
+type TextTokenPlan = { re: string; k: number; skip: boolean; pattern: TokenPattern; first: CSet; after: CSet | null };
 type ElementCtx = {
   kOf: (name: string) => number; puT: (text: string) => number; tOf?: (text: string) => number;
   startsWithExpr: typeof startsWithExpr; J?: (v: unknown) => string; punctIs?: (i: string, lits: string[]) => string;
-  headOverEnd?: string | null; textTokens: TextTokenPlan[];
-  dirs?: Directives | null; dirCtx?: { idCont: CSet; skips: { re: string; first: CSet; readEnd: string | null }[]; looks: boolean } | null;
+  textTokens: TextTokenPlan[];
+  dirs?: Directives | null; dirCtx?: { idCont: CSet; skips: { re: string; first: CSet }[] } | null;
 };
 // The first units of a region's directive openers and code block openers.
 const dirFirst = (d: Directives): CSet => union([], [...d.openers.map(o => o.lit), ...d.blocks].map((l): [number, number] => [l.charCodeAt(0), l.charCodeAt(0)]));
 // A failed attempt of a text token at `at`: its read, past the end + 1 of the token it decides,
 // is recorded (the relex anchor rule; the read bound is the scan matcher's own).
-const ttFailRecord = (t: TextTokenPlan, at: string) => (t.readEnd ? ` { const r = ${t.readEnd}(source, ${at}); if (r > lxLookEnd) lxLookEnd = r; }` : '');
 
 // Element-region helpers inside lexCore: whether a tagOpen at an operand position opens an
 // element (the type-parameter vetoes), the rewind of an undecided signature, and a tag's end.
@@ -1880,10 +1637,10 @@ function emitElementHelpers(emit: (s?: string) => void, el: ElementRegion, enter
   const L = el.tagOpen.length;
   const tp = el.typeParameters;
   if (!enterAlways) {
-    emit(`  function lxOpensElement(p«: number») {`);
+    emit(`  function lxOpensElement(p) {`);
     // a head that begins type parameters decides the tagOpen by what its match read (a failed one
     // opens an element, whose frame holds every token its attempt read)
-    if (tp?.head) emit(`    LX_TP_HEAD.lastIndex = p + ${L}; if (LX_TP_HEAD.test(source)) { ${c.headOverEnd ? `const e = LX_TP_HEAD.lastIndex, c = e < source.length ? source.charCodeAt(e) : -1, r = c >= 0 && ${unitIn('c', overTrigger(tp!.head!))} ? ${c.headOverEnd}(source, e) : e + 1; if (r > lxLookEnd) lxLookEnd = r; ` : ''}return false; }`);
+    if (tp?.head) emit(`    LX_TP_HEAD.lastIndex = p + ${L}; if (LX_TP_HEAD.test(source)) { return false; }`);
     if (tp?.signature) {
       emit(`    LX_TP_SIG.lastIndex = p + ${L};`);
       emit(`    if (LX_TP_SIG.test(source)) {`);
@@ -1909,7 +1666,7 @@ function emitElementHelpers(emit: (s?: string) => void, el: ElementRegion, enter
     emit(`    templateStack.push(18);`);
     emit(`    const d = templateStack.length > 255 ? 255 : templateStack.length;`);
     emit(`    tkDp[s] = d; tkDp[s + 1] = d; tkDp[s + 2] = d;`);
-    emit(`    pos = tkEnd[s + 2] - srcBase«!»;`);
+    emit(`    pos = tkEnd[s + 2] - srcBase;`);
     emit(`    pendingNl = false; extraFl = 0; tagAngle = 0;`);
     if (el.rawText?.length) emit(`    lxTagAt[templateStack.length - 1] = s; lxRawText(templateStack.length - 1);`);
     emit(`  }`);
@@ -1918,11 +1675,11 @@ function emitElementHelpers(emit: (s?: string) => void, el: ElementRegion, enter
     // Inside a text run (q past its first unit): whether a text token or a directive opener
     // starts at q, so the run stops before it. Its match is taken at the next run's start, which
     // records a text token's over-read.
-    emit(`  function lxTextStopAt(q«: number») {`);
+    emit(`  function lxTextStopAt(q) {`);
     emit(`    const c = source.charCodeAt(q);`);
     for (const t of c.textTokens) {
       const cond = [unitIn('c', t.first), ...(t.after ? [`((b) => ${unitIn('b', t.after)})(source.charCodeAt(q - 1))`] : [])].join(' && ');
-      emit(`    if (${cond}) { ${t.re}.lastIndex = q; if (${t.re}.test(source)) return true;${ttFailRecord(t, 'q')} }`);
+      emit(`    if (${cond}) { ${t.re}.lastIndex = q; if (${t.re}.test(source)) return true; }`);
     }
     if (c.dirs) emit(`    if (${unitIn('c', dirFirst(c.dirs))} && lxDirAt(q, LX_DIR_OPEN, false) >= 0) return true;`);
     emit(`    return false;`);
@@ -1932,20 +1689,20 @@ function emitElementHelpers(emit: (s?: string) => void, el: ElementRegion, enter
     const x = c.dirCtx!;
     // code trivia after a directive literal: whitespace and the grammar's skip tokens (a failed
     // skip attempt's read is recorded as the scan matcher's)
-    emit(`  function lxTrivia(p«: number») {`);
+    emit(`  function lxTrivia(p) {`);
     emit(`    for (;;) {`);
     emit(`      LX_WS.lastIndex = p; const w = LX_WS.exec(source); if (w !== null) p += w[0].length;`);
     emit(`      if (p >= n) return p;`);
     emit(`      const c = source.charCodeAt(p);`);
     emit(`      let moved = false;`);
-    for (const s of x.skips) emit(`      if (!moved && ${unitIn('c', s.first)}) { ${s.re}.lastIndex = p; const m = ${s.re}.exec(source); if (m !== null && m[0].length > 0) { p += m[0].length; moved = true; }${s.readEnd ? ` else { const r = ${s.readEnd}(source, p); if (r > lxLookEnd) lxLookEnd = r; }` : ''} }`);
+    for (const s of x.skips) emit(`      if (!moved && ${unitIn('c', s.first)}) { ${s.re}.lastIndex = p; const m = ${s.re}.exec(source); if (m !== null && m[0].length > 0) { p += m[0].length; moved = true; } }`);
     emit(`      if (!moved) return p;`);
     emit(`    }`);
     emit(`  }`);
     // A directive literal of \`tab\` at q (after blanks, with \`lead\`), not running on into an
     // identifier, followed by one of its required literal sequences (trivia between): its index,
     // or -1. What it read is recorded (a comment in the trivia can reach the end of the file).
-    emit(`  function lxDirAt(q«: number», tab«: [string, number, [string, number][][]][]», lead«: boolean») {`);
+    emit(`  function lxDirAt(q, tab, lead) {`);
     emit(`    let p0 = q;`);
     emit(`    if (lead) { LX_WS.lastIndex = q; const w = LX_WS.exec(source); if (w !== null) p0 += w[0].length; }`);
     emit(`    let far = p0 + 1, hit = -1;`);
@@ -1966,19 +1723,18 @@ function emitElementHelpers(emit: (s?: string) => void, el: ElementRegion, enter
     emit(`        if (ok) { hit = i; break; }`);
     emit(`      }`);
     emit(`    }`);
-    if (x.looks) emit(`    if (far > lxLookEnd) lxLookEnd = far;`);
     emit(`    return hit;`);
     emit(`  }`);
     // A body's closer was just pushed: a continuation after it returns the frame to a head (the
     // ordinary scan lexes it and what follows as code); otherwise the directive ends.
-    emit(`  function lxDirAfterBody(top«: number») {`);
+    emit(`  function lxDirAfterBody(top) {`);
     emit(`    if (lxDirAt(pos, LX_DIR_CONT, true) >= 0) templateStack[top] = 14 | ((parenHeadStack.length + 1) << 4);`);
     emit(`    else templateStack.pop();`);
     emit(`  }`);
   }
   // A tag ended (its tagClose or self-close token was just pushed): an open tag adds an open
   // element, a close tag removes one; at none the frame pops and that token is a value.
-  emit(`  function lxTagEnd(selfClosed«: boolean») {`);
+  emit(`  function lxTagEnd(selfClosed) {`);
   emit(`    const top = templateStack.length - 1, fr = templateStack[top];`);
   emit(`    let count = fr >> 4;`);
   if (el.rawText?.length) emit(`    const opened = !selfClosed && ((fr >> 2) & 3) === 1;`);
@@ -1994,7 +1750,7 @@ function emitElementHelpers(emit: (s?: string) => void, el: ElementRegion, enter
     // token, pushed inside a raw frame (kind 3) and popped after it; the close tag is lexed next,
     // in the children, as any close tag.
     const close = el.tagOpen + el.closeMarker;
-    emit(`  function lxRawText(top«: number») {`);
+    emit(`  function lxRawText(top) {`);
     emit(`    const i = lxTagAt[top] + 1;`);
     emit(`    if (i >= tokN - 1) return;`);
     emit(`    const name = source.slice(tkOff[i] - lexSrcBase, tkEnd[i] - lexSrcBase);`);
@@ -2008,7 +1764,7 @@ function emitElementHelpers(emit: (s?: string) => void, el: ElementRegion, enter
     emit(`    else {`);
     emit(`      k = LX_RAW_FOLD.get(name.toLowerCase());`);
     emit(`      if (k === undefined) return;`);
-    emit(`      const re = LX_RAW_FOLD_END.get(name.toLowerCase())«!»;`);
+    emit(`      const re = LX_RAW_FOLD_END.get(name.toLowerCase());`);
     emit(`      re.lastIndex = pos;`);
     emit(`      const m = re.exec(source);`);
     emit(`      end = m === null ? -1 : m.index;`);
@@ -2086,7 +1842,6 @@ function emitElementFrame(emit: (s?: string) => void, el: ElementRegion, c: Elem
     emit(`          ${t.re}.lastIndex = pos;`);
     emit(`          const xm = ${t.re}.exec(source);`);
     emit(`          if (xm !== null && xm[0].length > 0) {`);
-    if (t.overEnd) emit(`            { const e = pos + xm[0].length; if (e < n) { const c = source.charCodeAt(e); if (${unitIn('c', overTrigger(t.pattern))}) { const r = ${t.overEnd}(source, e); if (r > lxLookEnd) lxLookEnd = r; } } }`);
     if (t.skip) {
       emit(`            if (/[\\n\\r\\u2028\\u2029]/.test(xm[0])) pendingNl = true;`);
       emit(`            pos += xm[0].length;`);
@@ -2095,7 +1850,7 @@ function emitElementFrame(emit: (s?: string) => void, el: ElementRegion, c: Elem
       emit(`            pos += xm[0].length;`);
     }
     emit(`            continue;`);
-    emit(`          }${ttFailRecord(t, 'pos')}`);
+    emit(`          }`);
     emit(`        }`);
   }
   if (el.text !== undefined && el.tagStart === undefined && !c.textTokens.length && !D) {

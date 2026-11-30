@@ -1,10 +1,16 @@
 # Total parsing: the formal spine
 
-How the handle API (`createParser()`) parses *every* text into a tree plus
+> **History.** This describes the total parsing of the old JS target (`jsTarget`, its
+> `createParser()` handle API), which is removed. Total parsing today is the portable targets'
+> emit option `recovery` (`parseTotal`, `createTotalDoc`; `src/ir/recovery-family.ts`), described
+> in [TARGETS.md](TARGETS.md). The contract below (totality, strict-path identity, edit / fresh
+> identity) is the one the portable total parsers are gated on; the mechanisms after it are the
+> old target's. TODO(coordinator): keep as history, or delete in favour of TARGETS.md.
+
+How the handle API (`createParser()`) parsed *every* text into a tree plus
 `cst.errors` while keeping two byte-identity guarantees no mainstream engine
-makes, and why each piece is sound. The implementation lives in
-`src/targets/target-js.ts` (emitted runtime) and is held exact by the gates listed at
-the end.
+makes, and why each piece is sound. The implementation lived in
+`src/targets/target-js.ts` (emitted runtime).
 
 ## The contract
 

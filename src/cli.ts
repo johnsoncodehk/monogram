@@ -3,7 +3,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { generateLanguageConfig } from './editor/gen-vscode-config.ts';
 import { registeredHighlighters, highlighterInput } from './editor/define-highlighter.ts';
 import { treeSitterFiles } from './editor/highlighters.ts';
-import { generateCstMatch } from './targets/gen-cst-match.ts';
+import { generateCstMatch } from './shape/gen-cst-match.ts';
 import type { Grammar, RuleExpr } from './grammar/types.ts';
 import { tokenPatternSource } from './grammar/token-pattern.ts';
 import { decisionReport } from './ir/decision-report.ts';

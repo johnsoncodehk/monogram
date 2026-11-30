@@ -1,17 +1,16 @@
 # Emitted parsers: targets, API and cost model
 
-The grammar derives a parser library in TypeScript, Go or Rust, and an emitted JavaScript
-parser. [`emitParser(grammar, target)`](../src/emit.ts) is the single emitter. It returns
+The grammar derives a parser library in TypeScript, Go or Rust. [`emitParser(grammar, target)`](../src/emit.ts) is the single emitter. It returns
 **one self-contained source file**: no imports of monogram or anything on the producer's disk,
 no I/O, so the output can be copied anywhere and compiled offline. Every target embeds its own
 lexer and exposes it publicly next to the parser.
 
 ```ts
 import { writeFileSync } from 'node:fs';
-import { emitParser, jsTarget, tsTarget, goTarget, rustTarget } from './src/emit.ts';
+import { emitParser, tsTarget, goTarget, rustTarget } from './src/emit.ts';
 import grammar from './typescript.ts';
 
-writeFileSync('parser.ts', emitParser(grammar, tsTarget));   // or jsTarget / goTarget / rustTarget
+writeFileSync('parser.ts', emitParser(grammar, tsTarget));   // or goTarget / rustTarget
 
 // in the emitted TypeScript module:
 const tokens = tokenize(src);   // the lexer alone: a fresh array the caller owns
@@ -22,7 +21,6 @@ const cst    = parse(src);      // lex + parse; null when the input is rejected
 
 | target | output | tokenizer | parser |
 | --- | --- | --- | --- |
-| `jsTarget` | one `.ts` module | `tokenize(src): Token[]` (`type, text, offset, k, t, newlineBefore, commentBefore, multilineFlowBefore`) | arena parser: `parse(src)` → node handle (`visit` / `tree` / `tokenAt`), incremental `parseEdited`, isolated documents via `createParser()` (`parse` / `edit` / `visit` / `tree` / `tokenAt(handle, i)`) |
 | `tsTarget` | one `.ts` module | `tokenize(src): Token[]` | `parse(src)` → plain-object CST of spans (`Leaf { tokenType, offset, end }`, `Node { rule, children, offset, end }`), `parseWith`, `createDoc` (incremental) |
 | `goTarget` | `package parser` | `Tokenize(src) ([]Token, error)` — a `*LexError` on malformed input | `ParseWith`, `NewDoc` (incremental; each `Doc` owns its tree, read via `CstJSON`; different `Doc`s may be used from concurrent goroutines) |
 | `rustTarget` | one library crate file | `tokenize(src) -> Result<Vec<Token>, LexError>` — `Err` on malformed input (`LexError { off, msg }`, a `std::error::Error`); since f5a1c3e, before which it panicked | `parse_with`, `Doc` (incremental) |
@@ -32,11 +30,7 @@ earlier result, and a parse is unaffected by any tokenize call before or after i
 
 ## What each target accepts
 
-`jsTarget` is the emitted JavaScript path. Grammars it can specialize get a lexer fused into
-the arena's token columns; grammars that need the general lexing machinery (indent, newline
-and markup modes) carry the interpreter's lexer inlined into the module.
-
-The portable targets (`tsTarget` / `goTarget` / `rustTarget`) implement the token-stream,
+The targets (`tsTarget` / `goTarget` / `rustTarget`) implement the token-stream,
 newline and markup modes (markup: `MarkupPlan` in [`src/ir/parser-ir.ts`](../src/ir/parser-ir.ts)
 and `markupFns` in [`src/ir/lex-family.ts`](../src/ir/lex-family.ts)) and indent mode (YAML: the
 whole indent lexer is one shared function, [`src/ir/indent-family.ts`](../src/ir/indent-family.ts),
@@ -44,7 +38,7 @@ that each printer prints; a token's flags beyond its newline, a comment or a mul
 it, are the token's own field, so a parse's flags live and die with its tokens). For an indent
 grammar the emit option `shape` is refused and the document constructors (`createDoc`, `NewDoc` /
 `NewDocWith`, `Doc::new_with`, and the recovery emission's total documents) throw / panic (no
-incremental document yet), so for those YAML still has `jsTarget` alone. Total parsing (the emit
+incremental document yet). Total parsing (the emit
 option `recovery`) covers indent grammars; see below. An entry rule of several alternatives one of which matches nothing (YAML's
 `Stream`) follows the interpreter: zero tokens are an entry node with no children
 (`RdRule.emptyAlt`, printed by the shared rule shell).
@@ -68,14 +62,14 @@ edit relexes and reparses the whole text. Emitted size of the recovery module fo
 Total parsing covers indent grammars (yaml). The indent lexer has a total mode
 (`src/ir/indent-family.ts`, `total`): a character no token begins with is a token of no kind, one
 character wide, that no rule accepts. For layout it is a token of its line like any other (the line's
-content, as in jsTarget's recovering lexer), and lexing goes on after it. Five indent errors stay HARD: a tab in
+content, as in the old JS target's recovering lexer), and lexing goes on after it. Five indent errors stay HARD: a tab in
 indentation, a flow line or a quoted continuation under-indented, a block scalar's leading line
 over-indented, an undeclared tag handle. A hard error gives no tree and one diagnostic at the
 error's own span: `a: 1⏎\tb: 2` gives `Tab character used in indentation at offset 5` at [5, 5).
-Before (jsTarget, the only total parser for yaml until now) the same text gave a root that was a
+Before (the old JS target, `jsTarget`, removed since, was the only total parser for yaml) the same text gave a root that was a
 zero-width `$error` at 0 and the diagnostic at [0, 0). If a soft error comes before a hard one, the
 hard one is not reported: the result is the strict lex's first error, the soft one, with no tree
-(`@"a⏎b"` gives `Unexpected character at offset 0: '@'` at [0, 0). jsTarget reported the
+(`@"a⏎b"` gives `Unexpected character at offset 0: '@'` at [0, 0). The old JS target reported the
 under-indented continuation of the quoted scalar there). Which lexer kinds are hard is data
 (`hardLexKinds`: the template's invalid escape and the indent errors), read by every target's
 total entry. A recovery step `REC_S_FLAG` tests a token flag (no comment / no multi-line flow before
@@ -180,22 +174,9 @@ typescriptreact parser costs, against the typescript parser, +3.1% Rust lexer, +
 +1.6% Go (direct engine), -0.7% Go (builder engine), +0.06% TS blocks; the Rust lexer's +3.1% is
 register moves at the lexer loop's merges, not element work.
 
-What `jsTarget` has and the portable targets do not yet, the precondition for retiring it, is
-listed in [ROADMAP.md](ROADMAP.md#1-one-portable-engine-one-shared-runtime-description).
-
-## The `jsTarget` handle API
-
-- The module-level `tree` / `visit` / `tokenAt` always read the module's default document,
-  never a `createParser()` instance's; an instance reads its own through its methods.
-- Reads never switch documents, so a `visit` callback may read, traverse, parse, edit or
-  tokenize any *other* document (or the module one) without disturbing the traversal.
-- Parsing or editing the document being visited throws and leaves it unchanged.
-- `createParser()` is total: every text yields a tree plus `errors`
-  ([TOTAL-PARSING.md](TOTAL-PARSING.md)).
-
 ## Errors and tokens
 
-- Lexical errors: the JS/TS `tokenize` throws; Go's `Tokenize` returns a `*LexError`; Rust's
+- Lexical errors: the TS `tokenize` throws; Go's `Tokenize` returns a `*LexError`; Rust's
   `tokenize` returns `Err(LexError)` (since f5a1c3e; it panicked before). The parse entry points
   keep their form: TS `parse` throws, Go `ParseWith` panics with the `*LexError`, Rust
   `parse_with` / `parse` panic with the message. An incremental `Doc` exists for any text: a text

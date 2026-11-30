@@ -111,10 +111,9 @@ writeFileSync('parser.rs', emitParser(grammar, rustTarget));  // of monogram
 | Output | How | Status |
 |---|---|---|
 | Interpreter parser (CST) | `createParser(grammar)`, [`src/interpreter/interpreter.ts`](src/interpreter/interpreter.ts) | The reference. Every other parser is gated against it. All six grammars. |
-| Portable parsers: TypeScript, Go, Rust | `emitParser(grammar, tsTarget \| goTarget \| rustTarget)` | Checked against the interpreter (accept/reject, and the rule tree when both accept) on every CI run, the gates `portable-targets/*`: per grammar the parity corpus (generated inputs, their one-token mutants and the hand-written lists: about 11,300 inputs for TypeScript and JavaScript), a seeded mutation corpus, and (`portable-targets/wide`) every file of two external corpora: the tsc conformance corpus (5,695 files, TypeScript and JavaScript grammars) and test262 (24,677 tests, JavaScript grammar). Known disagreements are listed in [test/portable-wide-record.txt](test/portable-wide-record.txt): none today (the 514 found when the check was added, two engine mechanisms and two lexer differences, are fixed). Token-stream, newline, markup (HTML) and indent (YAML) grammars, and grammars with element regions: TSX, JSX and code-children dialects; a markup or indent grammar has strict parsing only (total parsing is refused for both, and an indent grammar has no incremental `Doc` yet). Refused, never mis-lexed: the region features the portable lexers do not carry yet ([TARGETS](docs/TARGETS.md#what-each-target-accepts)). |
-| Emitted JavaScript parser | `emitParser(grammar, jsTarget)` | All six grammars. To be retired once the portable TS target covers it ([ROADMAP](docs/ROADMAP.md)). |
-| Incremental `Doc` | TS `createDoc`, Go `NewDoc`, Rust `Doc`; `jsTarget`'s `createParser().edit` | Every edited re-parse equals a fresh parse, gated. For an indent grammar (YAML) the portable `Doc` refuses to open: `jsTarget` only. |
-| Total parsing with diagnostics | `jsTarget`'s `createParser()`: a tree plus `errors` for every text | `jsTarget` only. The portable parsers reject without recovery. |
+| Portable parsers: TypeScript, Go, Rust | `emitParser(grammar, tsTarget \| goTarget \| rustTarget)` | Checked against the interpreter (accept/reject, and the rule tree when both accept) on every CI run, the gates `portable-targets/*`: per grammar the parity corpus (generated inputs, their one-token mutants and the hand-written lists: about 11,300 inputs for TypeScript and JavaScript), a seeded mutation corpus, and (`portable-targets/wide`) every file of two external corpora: the tsc conformance corpus (5,695 files, TypeScript and JavaScript grammars) and test262 (24,677 tests, JavaScript grammar). Known disagreements are listed in [test/portable-wide-record.txt](test/portable-wide-record.txt): none today (the 514 found when the check was added, two engine mechanisms and two lexer differences, are fixed). Token-stream, newline, markup (HTML) and indent (YAML) grammars, and grammars with element regions: TSX, JSX and code-children dialects. Refused, never mis-lexed: the region features the portable lexers do not carry yet ([TARGETS](docs/TARGETS.md#what-each-target-accepts)). |
+| Incremental `Doc` | TS `createDoc`, Go `NewDoc`, Rust `Doc` | Every edited re-parse equals a fresh parse, gated. |
+| Total parsing with diagnostics | `emitParser(grammar, target, { recovery: true })`: TS `parseTotal` / `createTotalDoc`, and the Go / Rust equivalents: a tree plus diagnostics for every text, also after an edit | All six grammars ([TARGETS](docs/TARGETS.md)). |
 | TextMate grammar + VS Code language configuration | `node src/cli.ts` | All six grammars; compared with the official grammars below. |
 | tree-sitter grammar + highlight queries | `node src/cli.ts` | Builds to wasm in CI; TypeScript query accuracy gated. |
 | Monarch tokenizer (Monaco) | `node src/cli.ts` | Functional, bounded by JavaScript regex limits. |
@@ -213,16 +212,16 @@ cannot express: [docs/HIGHLIGHTER-EVIDENCE.md](docs/HIGHLIGHTER-EVIDENCE.md).
 
 - With a kept builder, a Go parse allocates nothing (0 allocations per parse in reuse mode,
   checked by the gate `alloc-work`; the counts for each input are in
-  [docs/ALLOCATIONS.md](docs/ALLOCATIONS.md), a report regenerated on master, with the TS and JS targets'.
+  [docs/ALLOCATIONS.md](docs/ALLOCATIONS.md), a report regenerated on master, with the TS target's.
 - Emitted parser sizes (`node test/emit-sizes.ts` on `d326d65`, recorded by the profile run
   45129600578):
 
-| grammar | TypeScript | Go | Rust | emitted JS (`jsTarget`) |
-|---|--:|--:|--:|--:|
-| `typescript.ts` | 279,033 B | 510,353 B | 371,413 B | 1,462,627 B |
-| `javascript.ts` | 193,639 B | 331,230 B | 273,387 B | 869,603 B |
-| `typescriptreact.ts` | 309,794 B | 545,370 B | 408,054 B | 1,516,020 B |
-| `javascriptreact.ts` | 206,830 B | 350,928 B | 288,389 B | 921,558 B |
+| grammar | TypeScript | Go | Rust |
+|---|--:|--:|--:|
+| `typescript.ts` | 279,033 B | 510,353 B | 371,413 B |
+| `javascript.ts` | 193,639 B | 331,230 B | 273,387 B |
+| `typescriptreact.ts` | 309,794 B | 545,370 B | 408,054 B |
+| `javascriptreact.ts` | 206,830 B | 350,928 B | 288,389 B |
 
 ## Design
 
@@ -234,8 +233,6 @@ grammar (*.ts, src/api.ts)
    ├─ IR: parse plan + lexer plans (src/ir/parser-ir.ts, src/ir/lex-family.ts,
    │      src/grammar/lex-match-plan.ts, src/ir/algo-ir.ts)
    │        └─▶ one engine, rendered per target: src/targets/target-ts.ts, target-go.ts, target-rust.ts
-   │
-   ├─ emitted JS parser: src/targets/target-js.ts + src/interpreter/lexer.ts   (to be retired)
    │
    └─ highlighters: src/editor/gen-textmate.ts (TextMate), src/editor/gen-tree-sitter.ts, src/editor/gen-monarch.ts,
                     src/editor/gen-vscode-config.ts (language configuration)
@@ -287,7 +284,7 @@ What it handles today, and what it does not:
 |:--|:--|
 | JavaScript, TypeScript, JSX, TSX | shipped; checked against tsc, acorn and test262 ([Conformance](#conformance)) |
 | A template dialect with JSX-like elements over a host language | one grammar file ([A dialect with elements](#a-dialect-with-elements)) |
-| HTML (markup mode), YAML (indentation) | reference parser and highlighters; the portable TypeScript / Go / Rust parsers have both modes with strict parsing; total parsing of both and an incremental document of YAML are still `jsTarget`'s |
+| HTML (markup mode), YAML (indentation) | reference parser and highlighters; the portable TypeScript / Go / Rust parsers have both modes, with total parsing and incremental documents |
 | Parameterised productions (strict mode, module goal, `[Yield]`, `[Await]`, `[Return]`) | not yet: a grammar cannot say "this rule, in this context" |
 | Early errors and other static semantics | out of scope for the parser ([docs/CORRECTNESS.md](docs/CORRECTNESS.md)) |
 
@@ -394,7 +391,7 @@ longer guessed from a `/>` token or a rule that starts with `<`.
 ## Where this is going
 
 [docs/ROADMAP.md](docs/ROADMAP.md), in order: one portable engine and shared runtime for all
-targets (and retiring the emitted JS parser); editor artifacts derived from grammar data, with
+targets; editor artifacts derived from grammar data, with
 lexer regions a grammar can declare; a second language family compared against its fastest
 hand-written parser; decisions made at generation time instead of attempts at parse time, with
 the specification's parameterised productions and cover grammars; grammar plus shape spec as
