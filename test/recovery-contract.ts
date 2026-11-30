@@ -41,6 +41,9 @@ type Node = { rule?: string; tokenType?: string; children?: Node[]; offset: numb
 export type ContractRow = {
   missing: number; errors: number; fallbacks: number; errSpans: number[]; errShare: number[]; attempts: number; steps: number; strictSteps: number;
   p10: 'missing-only' | 'with-error' | 'unchecked'; p10ok: boolean;
+  // A whole plan's (undefined in others): the only repair is the entry's trailing `$error` over the
+  // tokens it left (recovery-family.ts riTailOk), the cheapest repair a whole entry has.
+  tailOnly?: boolean;
   // A mutant's (`damage`; absent: its original is unknown).
   errTokens?: number; stable?: boolean;
 };
@@ -124,6 +127,7 @@ export function checkContract(src: string, toks: Tok[], root: Node | null, error
   return {
     missing: nMiss, errors: reps.length - nMiss, fallbacks: errs.length, errSpans: errs.map(span), errShare: errs.map((r) => span(r) / Math.max(1, toks.length)),
     attempts, steps, strictSteps, p10, p10ok,
+    ...(whole ? { tailOnly: errs.length === 0 && reps.length === 1 && reps[0] === kids[kids.length - 1] && reps[0]!.rule === '$error' && reps[0]!.end === (toks[toks.length - 1]?.end ?? -1) } : {}),
   };
 }
 
@@ -214,7 +218,7 @@ const mpm = (xs: number[], f = (x: number) => String(x)) => `median ${f(q(xs, 0.
 /** The measurements over the rejected inputs (the coordinator's (a)-(c)). */
 export function summarize(label: string, rows: (ContractRow | null)[]): string {
   const rs = rows.filter((r): r is ContractRow => r !== null);
-  const fb = rs.filter((r) => r.fallbacks > 0).length;
+  const fb = rs.filter((r) => r.fallbacks > 0).length, tail = rs.filter((r) => r.tailOnly).length;
   const spans = rs.flatMap((r) => r.errSpans), shares = rs.flatMap((r) => r.errShare);
   const pct = (a: number, b: number) => `${(100 * a / Math.max(1, b)).toFixed(1)}%`;
   const dm = rs.filter((r) => r.stable !== undefined);
@@ -222,6 +226,7 @@ export function summarize(label: string, rows: (ContractRow | null)[]): string {
   return [
     `${label}: ${rs.length} rejected inputs recovered; repairs: $missing ${rs.reduce((s, r) => s + r.missing, 0)}, $error ${rs.reduce((s, r) => s + r.errors, 0)} (of them the fallback's ${spans.length})`,
     `  the fallback on ${fb} (${pct(fb, rs.length)}); its $error spans in tokens ${mpm(spans)}; as a share of the input's tokens ${mpm(shares, (x) => pct(x, 1))}`,
+    ...(rs.some((r) => r.tailOnly !== undefined) ? [`  only a trailing $error over the tokens the entry left on ${tail} (${pct(tail, rs.length)})`] : []),
     `  attempts per input ${mpm(rs.map((r) => r.attempts))}; recovered / strict interpreted steps ${mpm(rs.map((r) => r.steps / Math.max(1, r.strictSteps)), (x) => x.toFixed(2))}`,
     `  damage: more than N tokens inside \$error nodes on ${[1, 3, 5].map((k) => `${pct(dm.filter((r) => r.errTokens! > k).length, dm.length)} (N = ${k})`).join(', ')}; stable outside the damaged region on ${pct(dm.filter((r) => r.stable).length, dm.length)} (of ${dm.length} with their original)`,
     `  P10 checkable on ${mo.length + we.length} (${pct(mo.length + we.length, rs.length)}): $missing only ${mo.length} (holds ${mo.filter((r) => r.p10ok).length}), with $error ${we.length} (holds ${we.filter((r) => r.p10ok).length}); unchecked ${un.length}`,
