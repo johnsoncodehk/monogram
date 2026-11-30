@@ -1,8 +1,19 @@
-// The algo-TS reader: an algo-TS source (`src/ir/*.algo.ts`, restricted TypeScript) parsed with
-// monogram's OWN TypeScript grammar (typescript.ts, through the interpreter) and mapped to an
-// algo-ir TEMPLATE: algo-ir Fns in which the generation-time constructs are still nodes (`$if`,
-// `$anyEq`), resolved when the generated module is instantiated. Run only at `npm run gen`
-// (compile.ts); nothing on the emit path imports it.
+// algo-TS: run-time logic shared by the parser targets, authored as restricted TypeScript
+// (`src/ir/*.algo.ts`) and compiled here, at `npm run gen` (after typescript.ts's artifacts, whose
+// typescript.cst-match.ts the reader uses), into `src/ir/*.algo.gen.ts`: a module that builds the
+// algo-ir Fns in plain TypeScript. The emit path imports only that module, never this file nor a
+// source: reading a source costs a parse with the interpreter (about a second per process with the
+// grammar's setup), building from the module microseconds. The generated modules
+// are committed (a fresh clone emits without running gen) and CI fails when one drifts from its
+// source (ci.yml, the artifact step).
+//
+// Each source function becomes one exported function of the module that returns its Fn:
+// `f($, rename)`: `$` the generation-time inputs the function reads (only those), `rename` the
+// names this instance gives to the source's function names (template instances).
+//
+// The reader: a source parsed with monogram's OWN TypeScript grammar (typescript.ts, through the
+// interpreter) and mapped to an algo-ir TEMPLATE: algo-ir Fns in which the generation-time
+// constructs are still nodes (`$if`, `$anyEq`), resolved when the generated module is instantiated.
 //
 // THE ONE PLACE that knows typescript.ts's CST shape: every node is read through the generated
 // destructurers of typescript.cst-match.ts (one `match<Rule>` per rule, its arms named by the
@@ -11,7 +22,7 @@
 // `npm run gen` with the arm's name (`outside` below).
 //
 // The subset (what an author writes; anything else fails with file:line:col and the construct):
-//   import { … } from './algo-ts/prelude.ts';        the vocabulary (prelude.ts), for tsc only
+//   import { … } from './algo-ts-prelude.ts';        the vocabulary, for tsc only
 //   declare const $: { name: bool | readonly int[]; … };   generation-time inputs
 //   [export] declare function f(p: ty, …): ret;     an extern (the target prints it)
 //   [export] function f(p: ty, …): ret { … }        a function; ret: void | ty | [ty, …]
@@ -22,16 +33,19 @@
 //   if ($.flag) … (resolved at instantiation); let x: ty = $when($.flag, e) (x exists only there).
 // Expressions: int / bool literals, locals, calls, ! && || === !== < <= > >= + - << >>, ( ),
 //   $anyEq(x, $.list).
-import type { BinOp, Expr, Fn, Param, Stmt, Ty } from '../algo-ir.ts';
-import { createParser } from '../../interpreter/interpreter.ts';
-import typescript from '../../../typescript.ts';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { BinOp, Expr, Fn, Param, Stmt, Ty } from './ir/algo-ir.ts';
+import { createParser } from './interpreter/interpreter.ts';
+import typescript from '../typescript.ts';
 import {
   type Cst, type Leaf, type Node, matchBinding, matchBindingPattern, matchArrayBindingElement, matchBindingElement,
   matchBlock, matchDecl, matchExpr, matchImportClause, matchImportSpecifier, matchMemberName, matchParam, matchProgram,
   matchStmt, matchType, matchTypeMember,
-} from '../../../typescript.cst-match.ts';
+} from '../typescript.cst-match.ts';
 
-// A generation-time node inside the template (compile.ts prints it as code over `$`).
+// A generation-time node inside the template (printed as code over `$`).
 export type GenIf = { k: '$if'; flag: string; then: Stmt[]; else?: Stmt[] };
 export type GenAnyEq = { k: '$anyEq'; x: Expr; list: string };
 export interface GenInput { name: string; kind: 'flag' | 'list'; tyText: string }
@@ -45,7 +59,7 @@ export interface Template {
 
 export class AlgoTsError extends Error {}
 
-const PRELUDE = './algo-ts/prelude.ts';
+const PRELUDE = './algo-ts-prelude.ts';
 const TAGS = ['inline', 'cold', 'method', 'reads'] as const;
 const TYS = new Set(['int', 'lid', 'depth', 'pos', 'idx', 'bool', 'str', 'meta', 'tok', 'edit']);
 const BIN: Record<string, BinOp> = { '||': 'or', '&&': 'and', '===': 'eq', '!==': 'ne', '<': 'lt', '<=': 'le', '>': 'gt', '>=': 'ge', '<<': 'shl', '>>': 'shr', '+': 'add', '-': 'sub' };
@@ -68,14 +82,14 @@ export function readAlgoTs(src: string, file: string): Template {
   };
   // A construct of TypeScript outside the subset, by the grammar's name for it.
   const outside = (c: { offset: number; end: number }, rule: string, arm: string): never =>
-    fail(c, `${rule} \`${arm}\` is outside algo-TS (if it is in the subset, typescript.ts's CST shape changed: see src/ir/algo-ts/read.ts)`);
+    fail(c, `${rule} \`${arm}\` is outside algo-TS (if it is in the subset, typescript.ts's CST shape changed: see src/algo-ts.ts)`);
   const text = (c: { offset: number; end: number }): string => src.slice(c.offset, c.end);
 
   let cst: Node<'Program'>;
   try {
     cst = parser.parse(src) as Node<'Program'>;
   } catch (e) {
-    const m = /offset (\d+)/.exec(String(e));
+    const m = /farthest: offset (\d+)/.exec(String(e)) ?? /offset (\d+)/.exec(String(e));
     if (m) fail({ offset: Number(m[1]), end: Number(m[1]) + 1 }, `syntax error (${(e as Error).message})`);
     throw new AlgoTsError(`${file}: syntax error: ${(e as Error).message}`);
   }
@@ -411,4 +425,84 @@ function insideBlockComment(src: string, from: number, i: number): boolean {
     if (!open && src.startsWith('/*', j)) { open = true; j++; } else if (open && src.startsWith('*/', j)) { open = false; j++; } else if (!open && src.startsWith('//', j)) { const e = src.indexOf('\n', j); j = e < 0 ? i : e; }
   }
   return open;
+}
+
+// ── the generated module ──
+const q = (s: string): string => JSON.stringify(s);
+const key = (k: string): string => (/^[A-Za-z_$][\w$]*$/.test(k) ? k : q(k));
+
+export function compileAlgoTs(t: Template): string {
+  const out: string[] = [];
+  // The `$` members and the renamable names one function's printed code reads.
+  let used: Set<string>;
+  const names = new Set(t.fns.map((f) => f.name));
+  const fns = new Set<unknown>(t.fns);
+  const name = (n: string): string => (names.has(n) ? `r.${n} ?? ${q(n)}` : q(n));
+
+  // A template value as code: algo-ir nodes as object literals, generation-time nodes as code over
+  // `$`, a recorded node wrapped in `at(line, col, …)`.
+  const val = (v: unknown, ind: string): string => {
+    if (Array.isArray(v)) return list(v, ind);
+    if (v === null || typeof v !== 'object') return JSON.stringify(v);
+    const o = v as Record<string, unknown>;
+    if (o.k === '$anyEq') { used.add(o.list as string); return `anyEq(${val(o.x, ind)}, $.${o.list as string})`; }
+    const fields = Object.entries(o).filter(([, x]) => x !== undefined).map(([k, x]) =>
+      `${key(k)}: ${(k === 'fn' && o.k === 'call') || (k === 'name' && fns.has(v)) ? name(x as string) : val(x, ind)}`);
+    const lit = `{ ${fields.join(', ')} }`;
+    const p = t.at.get(v);
+    return p ? `at(${p[0]}, ${p[1]}, ${lit})` : lit;
+  };
+  // A list; one whose items are statements is printed one per line, a `$if` spread into it.
+  const list = (xs: unknown[], ind: string): string => {
+    if (xs.length === 0) return '[]';
+    const isStmts = xs.some((x) => x !== null && typeof x === 'object' && (t.at.has(x) || (x as { k?: string }).k === '$if'));
+    if (!isStmts) return `[${xs.map((x) => val(x, ind)).join(', ')}]`;
+    const ind2 = ind + '  ';
+    const item = (x: unknown): string => {
+      const o = x as { k: string; flag?: string; then?: unknown[]; else?: unknown[] };
+      if (o.k !== '$if') return val(x, ind2);
+      used.add(o.flag!);
+      return `...($.${o.flag} ? ${list(o.then!, ind2)} : ${o.else ? list(o.else, ind2) : '[]'})`;
+    };
+    return `[\n${xs.map((x) => `${ind2}${item(x)},`).join('\n')}\n${ind}]`;
+  };
+
+  const rel = t.file;
+  out.push(`// GENERATED by src/algo-ts.ts (npm run gen) from ${rel}: do not edit.`);
+  out.push(`import type { Fn } from './algo-ir.ts';`);
+  out.push(`import { anyEq, authoredIn, type Rename } from './algo-ts-runtime.ts';`);
+  if (t.gen.length) out.push(`import type { int, bool } from './algo-ts-prelude.ts';`);
+  out.push('');
+  if (t.gen.length) out.push(`export type Gen = { ${t.gen.map((g) => `${g.name}: ${g.tyText}`).join('; ')} };`);
+  out.push(`const at = authoredIn(${q(rel)});`);
+  for (const f of t.fns) {
+    used = new Set();
+    const body = val(f, '  ');
+    const ps = [...(used.size ? [`$: Pick<Gen, ${[...used].map(q).join(' | ')}>`] : []), 'r: Rename = {}'];
+    out.push('', `export function ${f.name}(${ps.join(', ')}): Fn {`, `  return ${body};`, '}');
+  }
+  return out.join('\n') + '\n';
+}
+
+// `node src/algo-ts.ts`: (re)write every generated module whose source changed it.
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const dir = join(root, 'src', 'ir');
+  for (const f of readdirSync(dir).filter((x) => x.endsWith('.algo.ts')).sort()) {
+    const file = join(dir, f), outFile = file.replace(/\.algo\.ts$/, '.algo.gen.ts');
+    const rel = relative(root, file);
+    let code: string;
+    try {
+      code = compileAlgoTs(readAlgoTs(readFileSync(file, 'utf8'), rel));
+    } catch (e) {
+      // An author's error names the source place; any other is the reader meeting a CST it does not
+      // know: typescript.ts changed shape under it, and `npx tsc --noEmit` names the reader's line.
+      console.error(e instanceof AlgoTsError ? `✗ ${e.message}` : `✗ ${rel}: the algo-TS reader failed (did typescript.ts's CST shape change? \`npx tsc --noEmit\` names the line of src/algo-ts.ts that no longer fits): ${(e as Error).stack}`);
+      process.exit(1);
+    }
+    let old = '';
+    try { old = readFileSync(outFile, 'utf8'); } catch { /* new */ }
+    if (old !== code) writeFileSync(outFile, code);
+    console.log(`→ Generated ${relative(root, outFile)}`);
+  }
 }

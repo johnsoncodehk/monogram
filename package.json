@@ -11,7 +11,7 @@
     "./grammars/html": "./html.ts"
   },
   "scripts": {
-    "gen": "node src/cli.ts typescript.ts && node src/ir/algo-ts/compile.ts && node src/cli.ts javascript.ts && node src/cli.ts typescriptreact.ts && node src/cli.ts javascriptreact.ts && node src/cli.ts html.ts && node src/cli.ts yaml.ts && node test/textmate-completeness.ts --gen && node --stack-size=7000 test/decision-report.ts --gen",
+    "gen": "node src/cli.ts typescript.ts && node src/algo-ts.ts && node src/cli.ts javascript.ts && node src/cli.ts typescriptreact.ts && node src/cli.ts javascriptreact.ts && node src/cli.ts html.ts && node src/cli.ts yaml.ts && node test/textmate-completeness.ts --gen && node --stack-size=7000 test/decision-report.ts --gen",
     "test": "node test/check.ts",
     "check": "node test/check.ts",
     "gate:generative": "node test/generative.ts",

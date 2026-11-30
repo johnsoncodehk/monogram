@@ -1,4 +1,4 @@
-/* Rebind family (algo-TS: the subset is described in src/ir/algo-ts/read.ts): the mixfix operand re-bind
+/* Rebind family (algo-TS: the subset is described in src/algo-ts.ts): the mixfix operand re-bind
    (parser-ir.ts PrattRule.ledRebind), authored once and printed for every engine form of every
    target (the native rule functions and the recovery interpreter alike). Compiled by `npm run gen`
    into rebind.algo.gen.ts; rebind-family.ts instantiates it.
@@ -12,7 +12,7 @@
 
    Boundary: the led's steps are the engine's (`rbStep`: the native form's lowered step, or the
    interpreter's table walk); the marks, the cap and the token read are each engine form's externs. */
-import { type int, type bool, $when, $anyEq } from './algo-ts/prelude.ts';
+import { type int, type bool, $when, $anyEq } from './algo-ts-prelude.ts';
 
 /* Generation-time inputs. `held`: one more engine length the marks hold, the recovery
    interpreter's repair memory (recovery-family.ts: a repair made in an undone try is undone with

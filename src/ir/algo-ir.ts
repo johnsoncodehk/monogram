@@ -1029,8 +1029,8 @@ export function inlineFn(f: Fn, args: string[], out: string, unset: number): Stm
 // `only`: print only these of `fns` (all are callable): a target that prints its engine methods
 // apart from the free functions (inside its receiver's declaration) prints a family twice;
 // `decls`: whether this print also declares the sets and tables (once per family).
-// Where a function or statement was authored, for one read from an algo-TS source (src/ir/algo-ts):
-// "file:line:col". A printer error inside it is prefixed with the innermost such place.
+// Where a function or statement was authored, for one read from an algo-TS source (src/algo-ts.ts):
+// the prefix "file:line:col: " that a printer error inside it gets (the innermost such place).
 export const AUTHORED_AT = new WeakMap<Fn | Stmt, string>();
 function authored<T>(node: Fn | Stmt, print: () => T): T {
   const at = AUTHORED_AT.get(node);
@@ -1038,7 +1038,7 @@ function authored<T>(node: Fn | Stmt, print: () => T): T {
   try {
     return print();
   } catch (e) {
-    if (e instanceof Error && !AUTHORED_ERRORS.has(e)) { AUTHORED_ERRORS.add(e); e.message = `${at}: ${e.message}`; }
+    if (e instanceof Error && !AUTHORED_ERRORS.has(e)) { AUTHORED_ERRORS.add(e); e.message = at + e.message; }
     throw e;
   }
 }

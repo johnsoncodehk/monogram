@@ -1,4 +1,4 @@
-// The vocabulary of algo-TS sources (`src/ir/*.algo.ts`, read by read.ts), declared for `tsc`:
+// The vocabulary of algo-TS sources (`src/ir/*.algo.ts`, read by src/algo-ts.ts), declared for `tsc`:
 // a source imports from here what it uses, and `tsc --noEmit` checks it as TypeScript. Nothing here
 // runs: a source is never executed, only read at `npm run gen`.
 //
