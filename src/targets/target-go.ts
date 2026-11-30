@@ -11,7 +11,7 @@
 // warmed parser allocates ~nothing per parse.
 import { type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, nudLowForm, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, type DemandIR, blockBody, elementBraceSteps, elementSkipsText, noLidKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, nudLowForm, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, type DemandIR, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -2091,12 +2091,13 @@ func amNl(m alignMeta) bool { return m.Flags&1 != 0 }
 ${goLibFn('amLc', `func amLc(m alignMeta) bool { return m.Flags&2 != 0 }
 `)}${goLibFn('amLb', `func amLb(m alignMeta) bool { return m.Flags&4 != 0 }
 `)}${goLibFn('amHd', `func amHd(m alignMeta) bool { return m.Flags&8 != 0 }
-`)}${ir.indent ? `// An indent grammar's token flags beyond Nl (Tok.Fl: comment 2, multi-line flow 4) in bits 16 / 32.
+`)}${ir.indent ? `// An indent grammar's token flags beyond Nl (Tok.Fl: comment 2, multi-line flow 4) in bits 16 / 32;
+// bit 64: the lexer gave the token no literal id (algo-ir.ts MkMeta.l0).
 ${goLibFn('amCmt', `func amCmt(m alignMeta) bool { return m.Flags&16 != 0 }
 `)}${goLibFn('amFlw', `func amFlw(m alignMeta) bool { return m.Flags&32 != 0 }
 `)}` : ''}func amText(src string, m alignMeta) string { return src[m.Off:m.End] }
-func mkAlign(off, end int32, kid uint16, nl bool, fd, pd uint16, lc, lb, hd bool, td uint8${ir.indent ? ', fl uint8' : ''}) alignMeta {
-	${ir.indent ? 'flags := fl << 3' : 'var flags uint8'}
+func mkAlign(off, end int32, kid uint16, nl bool, fd, pd uint16, lc, lb, hd bool, td uint8${ir.indent ? ', fl uint8, l0 bool' : ''}) alignMeta {
+	${ir.indent ? 'flags := fl << 3\n\tif l0 { flags |= 64 }' : 'var flags uint8'}
 	if nl { flags |= 1 }
 	if lc { flags |= 2 }
 	if lb { flags |= 4 }
@@ -2126,7 +2127,7 @@ func toksFromMeta(text string, meta []alignMeta) []Tok {
 	t := make([]Tok, len(meta))
 	for i, m := range meta {
 		tx := amText(text, m)
-		t[i] = mkTok(int(m.Off), int(m.End), amNl(m), m.Kid, ${noLidKids(ir, buildLexIdPlan(ir)).length ? `func() uint16 { if ${noLidKids(ir, buildLexIdPlan(ir)).map((k) => `m.Kid == ${k}`).join(' || ')} { return 0 }; return lidOf(tx) }()` : 'lidOf(tx)'})
+		t[i] = mkTok(int(m.Off), int(m.End), amNl(m), m.Kid, ${ir.indent ? 'func() uint16 { if m.Flags&64 != 0 { return 0 }; return lidOf(tx) }()' : regionKids(ir, buildLexIdPlan(ir)).length ? `func() uint16 { if ${regionKids(ir, buildLexIdPlan(ir)).map((k) => `m.Kid == ${k}`).join(' || ')} { return 0 }; return lidOf(tx) }()` : 'lidOf(tx)'})
 ${ir.indent ? `		t[i].Fl = (m.Flags >> 3) & ${TOK_COMMENT | TOK_FLOW}
 ` : ''}	}
 	return t
@@ -3374,7 +3375,7 @@ const GO_TYPES: Record<Ty, string> = {
 };
 const GO_META: Record<MetaInt, string> = { off: 'int32', end: 'int32', kid: 'uint16', pd: 'uint16', fd: 'uint16', td: 'uint8' };
 const GO_TOK: Record<TokInt, string> = { off: 'uint32', end: 'uint32', kid: 'uint16', lid: 'uint16', fl: 'uint8' };
-const GO_MK: Record<keyof MkMeta, string> = { off: 'int32', end: 'int32', kid: 'uint16', nl: 'bool', fd: 'uint16', pd: 'uint16', lc: 'bool', lb: 'bool', hd: 'bool', td: 'uint8', fl: 'uint8' };
+const GO_MK: Record<keyof MkMeta, string> = { off: 'int32', end: 'int32', kid: 'uint16', nl: 'bool', fd: 'uint16', pd: 'uint16', lc: 'bool', lb: 'bool', hd: 'bool', td: 'uint8', fl: 'uint8', l0: 'bool' };
 // Operator spelling and binding strength; unary is 90, a negative literal 7.
 const GO_OPS: Record<BinOp, [string, number]> = {
   or: ['||', 1], and: ['&&', 2], eq: ['==', 3], ne: ['!=', 3], lt: ['<', 4], le: ['<=', 4], gt: ['>', 4], ge: ['>=', 4], shr: ['>>', 5], shl: ['<<', 5], add: ['+', 6], sub: ['-', 6],
@@ -3981,7 +3982,7 @@ func (d *TotalDoc) Tokens() []Token {
 	out := make([]Token, len(toks))
 	for i := range toks {
 		t := &toks[i]
-		out[i] = Token{Kind: tokKind(t), Text: tokText(d.text, t), Off: int(t.Off), End: int(t.End), Nl: t.Nl, Kid: t.Kid, Lid: t.Lid}
+		out[i] = Token{Kind: tokKind(t), Text: tokText(d.text, t), Off: int(t.Off), End: int(t.End), Nl: t.Nl, Kid: t.Kid, Lid: t.Lid${ir.indent ? ', Fl: t.Fl' : ''}}
 	}
 	return out
 }
@@ -4288,7 +4289,7 @@ type Token struct {
 \tOff, End   int
 \tNl         bool
 \tKid, Lid   uint16
-}
+${ir.indent ? '\tFl         uint8 // an indent grammar\'s token flags beyond Nl (comment 2, multi-line flow 4)\n' : ''}}
 
 // LexError reports input the lexer cannot tokenize. Tokenize returns it; ParseWith and the
 // Doc constructors panic with it.
@@ -4327,7 +4328,7 @@ func Tokenize(src string) ([]Token, error) {
 \tout := make([]Token, len(slim))
 \tfor i := range slim {
 \t\tt := &slim[i]
-\t\tout[i] = Token{Kind: tokKind(t), Text: tokText(src, t), Off: int(t.Off), End: int(t.End), Nl: t.Nl, Kid: t.Kid, Lid: t.Lid}
+\t\tout[i] = Token{Kind: tokKind(t), Text: tokText(src, t), Off: int(t.Off), End: int(t.End), Nl: t.Nl, Kid: t.Kid, Lid: t.Lid${ir.indent ? ', Fl: t.Fl' : ''}}
 \t}
 \treturn out, nil
 }
