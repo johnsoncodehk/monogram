@@ -1282,7 +1282,8 @@ export const CASES: Case[] = [
     // per level would leave the step bound (portable-recovery.ts).
     grammar: 'nestedentry', path: './fixtures/nestedentry.ts',
     accept: ['a', '[]', '[a]', '[a: b]', '[a, b: [c]]', '[[a]: b, c]; d', '[[[[[[a]]]]]]', '[[[[[[a: b] : c] : d] : e] : f] : g]', '[[[[[[a], b], [c: d]]]]]'],
-    reject: ['[', '[a', 'a:', '[a b]', '[[a]', '[a: b: c]', '[[[[[[a]]]]]', '[,]'],
+    // (the last two: half-typed at depth 7, past the step bound when each level doubles)
+    reject: ['[', '[a', 'a:', '[a b]', '[[a]', '[a: b: c]', '[[[[[[a]]]]]', '[,]', '[[[[[[[a', '[ [ [ [ [ [ [ a :'],
   },
   {
     grammar: 'prattentry', path: './fixtures/prattentry.ts',
