@@ -1793,11 +1793,13 @@ var pre_${r.name} = [${ops.size}]preOp{${pre}}`;
 // The relex of an edit (both Docs). A lexer error in the relex is the text's own (the relexed
 // stream equals a fresh lex: relex-family.ts): the text is rejected with no token stream, after
 // `clear` empties what the Doc keeps of its tree.
+// A malformed edit panics (editRange) before the Doc changes: its state is assigned only after
+// every edit applied.
 const goEditBody = (relexCall: string, clear: string, treeEq: boolean) => `\ttext, toks, relexed, lerr := ${relexCall}
+\tif lerr != nil { text = applyEdits(oldText, edits) }
 \td.text = text
 \td.lexErr = nil
 \tif lerr != nil {
-\t\td.text = applyEdits(oldText, edits)
 \t\td.lexErr = lexError(d.text, lerr)
 ${clear}
 \t\td.toks = nil
@@ -2032,6 +2034,11 @@ ${goLibFn('shiftAlign', `func shiftAlign(m alignMeta, delta int) alignMeta {
 	Reused   int   \`json:"reused"\`
 	StreamEq *bool \`json:"streamEq,omitempty"\`
 	TreeEq   *bool \`json:"treeEq,omitempty"\`
+}
+// A position of s (relex-family.ts editRange): 0 <= p <= len(s), not inside a UTF-8 sequence.
+func editPos(s string, p int) bool { return p >= 0 && p <= len(s) && (p == len(s) || s[p]&0xC0 != 0x80) }
+func editReject(start, end, n int) {
+	panic(fmt.Sprintf("edit: start %d, end %d is not a range of the text (length %d)", start, end, n))
 }
 ${relexFamily}${reuseFamily}
 func toksFromMeta(text string, meta []alignMeta) []Tok {
@@ -3562,7 +3569,7 @@ const GO_BATCH_TOTAL_EDIT = `	if len(os.Args) > 1 && os.Args[1] == "batch-total-
 			for _, batch := range sess.Batches {
 				edits := make([]Edit, len(batch))
 				for i, t := range batch { edits[i] = Edit{Start: int(t[0].(float64)), End: int(t[1].(float64)), Text: t[2].(string)} }
-				d.Edit(edits)
+				tryEdit(func() { d.Edit(edits) })
 				states = append(states, state(d, d.Align().Relexed, *d.Align().StreamEq, d.Align().Reused))
 			}
 			line, _ := json.Marshal(states)
@@ -3909,9 +3916,12 @@ func (d *TotalDoc) Strict() *Diagnostic {
 func (d *TotalDoc) Edit(edits []Edit) {
 	oldText, oldToks := d.text, d.toks
 	text, toks, relexed, err := ${shared.relexEditsTotal(ir, 'oldText', 'oldToks', 'edits')}
+	// a malformed edit panics (editRange) before the document changes: its state is assigned only
+	// after every edit applied
+	if err != nil { text = applyEdits(oldText, edits) }
 	d.text, d.toks, d.lexErr, d.hard = text, toks, nil, nil
 	// the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
-	if err != nil { d.text = applyEdits(oldText, edits); d.toks = nil; relexed = 0; d.hard = err; d.lexErr = lexError(d.text, err) }
+	if err != nil { d.toks = nil; relexed = 0; d.hard = err; d.lexErr = lexError(d.text, err) }
 	reused := d.reparse(oldText, oldToks, true)
 	a := &TotalAlign{OldN: len(oldToks), NewN: len(d.toks), Relexed: relexed, Reused: reused}
 	if d.validate {
@@ -4438,6 +4448,18 @@ func editSession(data []byte, fast bool) ([]byte, string, bool) {
 \treturn align, d.CstJSON(), true
 }
 
+// tryEdit runs a document's edit; a malformed edit (editRange's panic) is rejected and the session
+// goes on, any other panic propagates.
+func tryEdit(edit func()) {
+\tdefer func() {
+\t\tif r := recover(); r != nil {
+\t\t\tif m, ok := r.(string); ok && strings.HasPrefix(m, "edit: ") { return }
+\t\t\tpanic(r)
+\t\t}
+\t}()
+\tedit()
+}
+
 // editSessionDoc: the edited Doc of a payload and its alignment JSON. A payload that does not
 // decode ends the process with status 1.
 func editSessionDoc(data []byte, fast bool) (*Doc, []byte) {
@@ -4453,7 +4475,7 @@ func editSessionDoc(data []byte, fast bool) (*Doc, []byte) {
 \t\tfor i, t := range batch {
 \t\t\tedits[i] = Edit{Start: int(t[0].(float64)), End: int(t[1].(float64)), Text: t[2].(string)}
 \t\t}
-\t\td.Edit(edits)
+\t\ttryEdit(func() { d.Edit(edits) })
 \t}
 \tvar align []byte
 \tif a := d.Align(); a != nil { align, _ = json.Marshal(a) }
