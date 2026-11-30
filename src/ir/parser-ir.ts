@@ -3254,6 +3254,35 @@ export function binLeftOps(ops: PrattOpTables): Array<{ lid: number; ctx: number
     return [{ lid: b.lid, ...b.left }];
   });
 }
+/** What a Pratt rule's printers read of its forms (assign-targets.ts; without target contexts a
+ *  NUD arm's is nudLowForm, a postfix token's 0, a postfix or binary node's 1), derived once. Behind
+ *  the operator row's test bit: the left operand's `test` ('left': leftOps' switch, else the low bits;
+ *  'demand': the low bits, else a twin number goes to the cold <rule>_demand; 'low') and the binary
+ *  node's form `bin` ('leaf': binLeaf, plus keep's pass bits; 'demand': demForm for a demand
+ *  operator (dem), else 1; 'one'). `lid`: the test or the form reads the operator's lid. */
+export type PrattForms = {
+  nud: ArmForm[]; post: number; tpl: { key: string; form: number };   // tpl: the interpolated-template postfix's
+  postTok(kid: number): { key: string; form: number };   // the postfix token arm a kind selects (the first declared): its node key, its form
+  leftOps: Array<{ lid: number; ctx: number; acc: number }>; keep: PrattForms['leftOps'];   // keep: those whose node takes pass bits from the left operand
+  dem: number[]; demForm: number; defer: number;         // DemandIR: 1 | assigned; the twin number's mask
+  test: 'left' | 'demand' | 'low'; bin: 'leaf' | 'demand' | 'one'; binLeaf: number; lid: boolean;
+};
+export function prattForms(r: PrattRule, ir: Pick<ParserIR, 'tpl' | 'assignTargets'>, ids: LexIdPlan): PrattForms {
+  const postTok = (kid: number) => {
+    const j = r.postfixToks.findIndex((tok) => kidOf(ids, tok) === kid);
+    return { key: `post${j}`, form: r.postfixTokForm?.[j] ?? 0 };
+  };
+  const leftOps = binLeftOps(prattOpTables(r, ids)), D = ir.assignTargets?.demand, dem = demandLids(r, ids, D);
+  return {
+    nud: r.nudOrder.map((_, i) => r.nudForm?.[i] ?? { k: 'const', v: nudLowForm(r, i) }),
+    postTok, tpl: ir.tpl ? postTok(kidOf(ids, ir.tpl.token)) : { key: 'post0', form: 0 }, post: r.postForm ?? 1,
+    leftOps, keep: leftOps.filter((o) => o.acc), dem, demForm: 1 | (D?.assigned ?? 0), defer: D?.defer ?? 0,
+    test: leftOps.length ? 'left' : dem.length ? 'demand' : 'low',
+    bin: r.binForm ? 'leaf' : dem.length ? 'demand' : 'one',
+    binLeaf: 1 | (r.binForm?.leaf ?? 0),
+    lid: leftOps.length > 0 || dem.length > 0,
+  };
+}
 
 /** The LED loop's exits: the literal ids of a Pratt rule's led groups (its leds by first literal)
  *  after which the loop ENDS when every arm of the group was tried and failed. The reference
