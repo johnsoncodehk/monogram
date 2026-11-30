@@ -12,7 +12,7 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readAlgoTs, type Template } from './read.ts';
+import { AlgoTsError, readAlgoTs, type Template } from './read.ts';
 
 const q = (s: string): string => JSON.stringify(s);
 const key = (k: string): string => (/^[A-Za-z_$][\w$]*$/.test(k) ? k : q(k));
@@ -81,7 +81,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     try {
       code = compileAlgoTs(readAlgoTs(readFileSync(file, 'utf8'), rel));
     } catch (e) {
-      console.error(`✗ ${(e as Error).message}`);
+      // An author's error names the source place; any other is the reader meeting a CST it does not
+      // know: typescript.ts changed shape under it, and `npx tsc --noEmit` names the reader's line.
+      console.error(e instanceof AlgoTsError ? `✗ ${e.message}` : `✗ ${rel}: the algo-TS reader failed (did typescript.ts's CST shape change? \`npx tsc --noEmit\` names the line of src/ir/algo-ts/read.ts that no longer fits): ${(e as Error).stack}`);
       process.exit(1);
     }
     let old = '';
