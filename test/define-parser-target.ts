@@ -23,7 +23,7 @@ import { tsTarget } from '../src/targets/target-ts.ts';
 import { goTarget } from '../src/targets/target-go.ts';
 import { rustTarget } from '../src/targets/target-rust.ts';
 import { defineParserTarget, registeredTargets } from '../src/targets/define-parser-target.ts';
-import { buildArenaIdPlan, buildLexIdPlan, hasCappedSeq, hasRebind, hasUnaryNud, portableIR } from '../src/ir/parser-ir.ts';
+import { buildArenaIdPlan, buildLexIdPlan, hasCappedSeq, hasRebind, hasUnaryNud, portableIR, recoveryTables } from '../src/ir/parser-ir.ts';
 import { planShape } from '../src/shape/shape-plan.ts';
 import namedcalcShape from './fixtures/shape-namedcalc.ts';
 import { estreeExprShape } from './fixtures/shape-v2-estree-expr.ts';
@@ -363,7 +363,8 @@ for (const path of FIXTURES) {
   const ir = irOf(grammar);
   const lex = lexScanFamily(ir);
   const ids = buildLexIdPlan(ir);
-  const fns = [...lex.fns, ...relexFamilyFns(relexMode(ir)), ...reuseFamilyFns(ir), ...recoveryFamilyFns(hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, buildArenaIdPlan(ir, ids)), hasUnaryNud(ir)).filter((f) => f.name !== 'rbBracket'), UNPACK_INTS];
+  const ar = buildArenaIdPlan(ir, ids);
+  const fns = [...lex.fns, ...relexFamilyFns(relexMode(ir)), ...reuseFamilyFns(ir), ...recoveryFamilyFns(hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), recoveryTables(ir, ids, ar).whole).filter((f) => f.name !== 'rbBracket'), UNPACK_INTS];
   const out = target.emitParser(grammar);
   const code = out.split('\n').filter((l) => !/^\s*;;/.test(l)).join('\n').replace(/"(?:[^"\\]|\\.)*"/g, '""');
   const bad = code.match(C_SURFACE);

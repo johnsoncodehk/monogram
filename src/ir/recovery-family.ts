@@ -1072,8 +1072,15 @@ const riFrame = method('riFrame', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'
 // One attempt at the scope from the position: top-level elements el, each consuming, until the
 // position passes upto (one element when upto is the position), or the entry rule over the whole
 // input (el < 0).
-const riUnit = method('riUnit', [['el', 'int'], ['upto', 'int']], ['bool'], [
-  if_(lt(v('el'), n(0)), [ret(and(call('riRule', T(TR(2)), n(INF)), lt(call('enPeekKid'), n(0))))]),
+// whole: the plan has no top-level element (every scope is the whole input), where an entry rule
+// that matched short of the end leaves a failure at the token it left: the bar the next attempt
+// repairs at (the native entry that stopped there recorded none, so without it no attempt repairs).
+const riUnitOf = (whole: boolean): Fn => method('riUnit', [['el', 'int'], ['upto', 'int']], ['bool'], [
+  if_(lt(v('el'), n(0)), whole ? [
+    let_('ok', call('riRule', T(TR(2)), n(INF)), 'bool'),
+    if_(and(v('ok'), ge(call('enPeekKid'), n(0))), [run('riFail', call('enPos')), ret(fls)]),
+    ret(v('ok')),
+  ] : [ret(and(call('riRule', T(TR(2)), n(INF)), lt(call('enPeekKid'), n(0))))]),
   while_(tru, [
     let_('p0', call('enPos')),
     if_(not(call('riStep', v('el'), n(INF))), [ret(fls)]),
@@ -1198,15 +1205,15 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 
 // `rebind`: the grammar has a re-bind (the interpreter's then calls the engine's rbBracket and
 // marks, printed with the native forms).
-export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false): Fn[] {
+export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, whole = false): Fn[] {
   return [rejectDiag, repairDiag, diagMessageOf(labels), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riUndo, riBestSet, riTry, riCand, riFrame, riFrameIn, riRdIn, riList, riStep, riOperand, riOp, riNudOf(cappedSeq, unaryNud), riBpOf(rebind),
-    riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, riErrNode, riRepNode, riMiss, riNat, riUnit, riAttempts, riSkip, riTotal, riErrTok, ...ENGINE_EXTERNS, ...TEXT_EXTERNS,
+    riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, riErrNode, riRepNode, riMiss, riNat, riUnitOf(whole), riAttempts, riSkip, riTotal, riErrTok, ...ENGINE_EXTERNS, ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 
 // The family for a grammar: the functions, the record Diag and the plan's int table `rt`.
 // `methods`: print only the engine methods (true), only the free functions (false), or all.
 // rbBracket is the native forms' (printed with them).
-export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false): string {
-  return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud), [], [DIAG, BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true);
+export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, whole = false): string {
+  return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud, whole), [], [DIAG, BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true);
 }
