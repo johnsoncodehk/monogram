@@ -12,6 +12,14 @@
 //   can end there too: in a newline-mode grammar the line break after the comment is a token. So
 //   the substitute goes at the end of the token BEFORE the `$missing` (the input's start when there
 //   is none). That is the start of the gap, and no trivia can hold it.
+//   A total lex can put zero-width tokens at the `$missing`'s offset (indent mode's layout tokens: a
+//   Newline, Indent or Dedent at the start of a line; a template tail at the end of the input). In
+//   the stream they come before the `$missing`'s offset ends, but in the tree some of them can come
+//   after the `$missing`, so the token before it is read in TREE order: the leaf before it. A leaf
+//   with a width: the substitute goes at its end, and no line break is written (the line break is
+//   the layout tokens' after the `$missing`: written before the substitute it would move it to the
+//   next line); a zero-width leaf (a layout token the tree puts before the `$missing`), or none: the
+//   substitute goes at the offset, after the line's indentation, with no white space before it.
 export type Tok = { off: number; end: number; kind: string; text: string };
 /** The P10 substitute of a missing operand (`expected <Rule>`, a Pratt rule's NUD repair), added to
  *  `samples` (a sample token per kind) by rule name: a minimal operand of the rule, the grammar's
@@ -42,10 +50,12 @@ export function checkContract(src: string, toks: Tok[], root: Node | null, error
   samples: Map<string, string>, accepts: (s: string) => boolean, lineBreak: RegExp, bad: string[], p10Gate: (k: ContractRow['p10']) => boolean = () => true): ContractRow | null {
   if (root === null) { bad.push(`P1: no root — ${at(src)}`); return null; }
   const leaves: Node[] = [], reps: Node[] = [];
+  // The leaf before each repair node in tree order (undefined: none).
+  const leafBefore = new Map<Node, Node | undefined>();
   const walk = (x: Node): void => {
     if (x.tokenType !== undefined) { leaves.push(x); return; }
     const ks = x.children ?? [];
-    if (x.rule === '$missing' || x.rule === '$error') reps.push(x);
+    if (x.rule === '$missing' || x.rule === '$error') reps.push(x), leafBefore.set(x, leaves[leaves.length - 1]);
     if (x.rule === '$missing' && (ks.length !== 0 || x.offset !== x.end)) bad.push(`P4: a $missing with children or a width — ${at(src)}`);
     if (ks.length && (x.offset !== ks[0]!.offset || x.end !== ks[ks.length - 1]!.end)) bad.push(`P4: ${x.rule}'s span [${x.offset}, ${x.end}) is not its children's — ${at(src)}`);
     ks.forEach(walk);
@@ -89,6 +99,12 @@ export function checkContract(src: string, toks: Tok[], root: Node | null, error
     // (`lineBreak`). In newline mode that is LF / CR, and outside a flow bracket each one is a token,
     // so a gap holds one only inside a flow bracket, where '\n' is white space. An LS / PS in a
     // comment there is the comment's text.
+    if (toks.some((t) => t.off === r.offset && t.end === r.offset)) {
+      // (zero-width tokens at the offset: the leaf before it in tree order, as the header says)
+      const prev = leafBefore.get(r);
+      text = prev && prev.end > prev.offset ? `${text.slice(0, prev.end)} ${ins} ${text.slice(prev.end)}` : `${text.slice(0, r.offset)}${ins} ${text.slice(r.offset)}`;
+      continue;
+    }
     const prev = toks.filter((t) => t.end <= r.offset).pop();
     const at0 = prev ? prev.end : 0;
     const nl = lineBreak.test(src.slice(at0, r.offset)) ? '\n' : ' ';
