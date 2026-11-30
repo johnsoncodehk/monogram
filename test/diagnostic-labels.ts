@@ -37,7 +37,7 @@ function build(labelled: boolean) {
   const SEMI = token(';', {});
   const Value = rule(() => [[NUM], [IDENT, '(', opt(NUM), ')']], labelled ? { label: 'a value' } : {});
   // `opt('=', Value)`: once the optional group has consumed `=` it is committed, so a missing
-  // Value synthesizes a $missing row (the tsc-style rule the engine derives; see TOTAL-PARSING.md).
+  // Value synthesizes a $missing row (the tsc-style rule the engine derives; see docs/TARGETS.md, total parsing).
   const Stmt = rule(() => [[IDENT, opt('=', Value), SEMI]]);
   const Program = rule(() => [[many(Stmt)]]);
   return defineGrammar({ name: 'labels', tokens: { WS, IDENT, NUM, SEMI }, rules: { Value, Stmt, Program }, entry: Program });

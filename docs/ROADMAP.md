@@ -51,7 +51,7 @@ Where what `jsTarget` had is now:
 |---|---|
 | Total parsing: error recovery, diagnostics with `expected …` messages, zero-width `$missing` nodes, diagnostic labels | the emit option `recovery`: `parseTotal` (TS; Go / Rust likewise), recovery family in `src/ir/recovery-family.ts` |
 | Total incremental documents (an edit of a rejected text gives a tree and diagnostics) | `createTotalDoc` (TS; Go / Rust likewise) |
-| Indent-mode grammars (`yaml.ts`) | strict and total parsing (`src/ir/indent-family.ts`); documents: TODO(coordinator): state after land/indent-docs and land/indent-total-doc-gates |
+| Indent-mode grammars (`yaml.ts`) | strict and total parsing (`src/ir/indent-family.ts`); incremental and total documents on the three targets (whole-text relex per edit; `test/fixtures/indententries.ts` for a grammar whose items are reused) |
 | Markup grammars (`html.ts`) | strict and total parsing, documents |
 | Incremental editing of all six grammars, gated by `incremental-grammars` | `Doc` / total documents, the same gate |
 | The arena handle API: `visit` / `tree` / `tokenAt`, isolated documents through `createParser()` | not ported: a CST of plain objects (TS) or builder arenas (Go, Rust); each `Doc` owns its tree |

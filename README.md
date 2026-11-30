@@ -127,7 +127,7 @@ surfaces are unchanged ([docs/TARGETS.md](docs/TARGETS.md#errors-and-tokens)).
 
 The CST holds every token, punctuation and keywords included, which is what highlighting and
 lossless source reconstruction need. Per-target API, error mechanisms and the builder-reuse
-cost model: [docs/TARGETS.md](docs/TARGETS.md). Total parsing: [docs/TOTAL-PARSING.md](docs/TOTAL-PARSING.md).
+cost model: [docs/TARGETS.md](docs/TARGETS.md).
 
 ## Evidence
 
