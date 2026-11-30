@@ -2,13 +2,10 @@
 // grammar's accept / reject lists (test/portable-cases.ts) every target gives the oracle's verdict
 // and, when it accepts, the oracle's CST byte for byte, as the jsTarget parser (target-js.ts) does. Also: tok-spans (the token ranges each top-level kid consumed, the
 // same in every target and a partition of the stream), the Unicode corpus of the javascript
-// grammar, the recovery emission's default prefix, and the refusal of an entry rule that must
-// choose its empty alternative.
+// grammar, and the recovery emission's default prefix.
 import { writeFileSync } from 'node:fs';
 import { emitParser } from '../src/targets/target.ts';
 import { jsTarget } from '../src/targets/target-js.ts';
-import { goTarget } from '../src/targets/target-go.ts';
-import { rustTarget } from '../src/targets/target-rust.ts';
 import { RESERVED_RULES } from '../src/ir/parser-ir.ts';
 import { objectify } from './emitted-obj.ts';
 import { runsTarget } from './check-targets.ts';
@@ -363,6 +360,14 @@ for (const { c, grammar, runners, oracleOut, dir, emitted } of await prepareAll(
     }
     for (const [i, src] of c.reject.entries()) {
       const want = oracleOut(src), got = rejOut[i]!;
+      // A lexer error is the oracle lexer's message (its offset in UTF-16 units: compared on ASCII
+      // texts where a target counts UTF-8 bytes).
+      const lexWant = want.ok ? null : primaryLexMsg(want.err);
+      if (!want.ok && !got.ok && lexWant !== null && (!r.utf8Edits || /^[\x00-\x7f]*$/.test(src)) && primaryLexMsg(got.err) !== lexWant) {
+        gate.failures++;
+        console.log(`  ${c.grammar}/${r.label}: REJECT lexer message ${JSON.stringify(primaryLexMsg(got.err) ?? got.err)}, the oracle's ${JSON.stringify(lexWant)} on ${JSON.stringify(src)}`);
+        continue;
+      }
       if (!want.ok && !got.ok) { rej++; continue; }
       gate.failures++;
       console.log(`  ${c.grammar}/${r.label}: REJECT mismatch on ${JSON.stringify(src)} (oracle ok=${want.ok}, ${r.label} ok=${got.ok})`);
@@ -381,20 +386,4 @@ for (const { c, grammar, runners, oracleOut, dir, emitted } of await prepareAll(
   }
 }
 
-// A grammar a target's rendering cannot express is refused at emit time, never mis-parsed. An
-// entry rule of several alternatives that can match the empty input (the case `emptyentry`, which
-// the TypeScript target parses as the interpreter does) is refused by the targets that do not
-// print the empty entry yet. Exit: the Go and Rust printers print it; this block is deleted then.
-{
-  const g = (await import('./fixtures/emptyentry.ts')).default;
-  for (const [label, target] of [['go', goTarget], ['rust', rustTarget]] as const) {
-    let msg = '';
-    try { emitParser(g, target); } catch (e) { msg = errText(e); }
-    if (/an entry rule of several alternatives that can match the empty input \(Program\) is not printed yet/.test(msg)) continue;
-    gate.failures++;
-    console.log(`  emptyentry/${label}: not refused (${msg || 'emitted'})`);
-  }
-  console.log('  emptyentry: refused by the targets that do not print the empty entry yet (go, rust)');
-}
-
-finish('the hand-written lists, tok-spans, Unicode, default prefix, empty entry');
+finish('the hand-written lists, tok-spans, Unicode, default prefix');

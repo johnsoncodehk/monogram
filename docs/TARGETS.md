@@ -38,13 +38,16 @@ and markup modes) carry the interpreter's lexer inlined into the module.
 
 The portable targets (`tsTarget` / `goTarget` / `rustTarget`) implement the token-stream,
 newline and markup modes (markup: `MarkupPlan` in [`src/ir/parser-ir.ts`](../src/ir/parser-ir.ts)
-and `markupFns` in [`src/ir/lex-family.ts`](../src/ir/lex-family.ts)). Indent mode (YAML) is a
-feature of the shared IR too ([`src/ir/indent-family.ts`](../src/ir/indent-family.ts): the whole
-indent lexer, authored once) that `tsTarget` prints: its YAML parser gives the interpreter's
-verdict and CST. `goTarget` and `rustTarget` refuse indent mode until their printers print it,
-rather than emit a lexer that would mis-tokenize. For an indent grammar `tsTarget` emits the
-strict parser only: the emit option `recovery` is refused and `createDoc` throws (no total
-parsing and no incremental document yet), so for those two YAML still has `jsTarget` alone.
+and `markupFns` in [`src/ir/lex-family.ts`](../src/ir/lex-family.ts)) and indent mode (YAML: the
+whole indent lexer is one shared function, [`src/ir/indent-family.ts`](../src/ir/indent-family.ts),
+that each printer prints; a token's flags beyond its newline, a comment or a multi-line flow before
+it, are the token's own field, so a parse's flags live and die with its tokens). For an indent
+grammar the targets emit the strict parser only: the emit options `recovery` and `shape` are
+refused and the document constructors (`createDoc`, `NewDoc` / `NewDocWith`, `Doc::new_with`)
+throw / panic (no total parsing and no incremental document yet), so for those two YAML still has
+`jsTarget` alone. An entry rule of several alternatives one of which matches nothing (YAML's
+`Stream`) follows the interpreter: zero tokens are an entry node with no children
+(`RdRule.emptyAlt`, printed by the shared rule shell).
 
 Total parsing (the emit option `recovery`) covers markup grammars. The recovery table has two
 more ops (`REC_S_MK`: the element-name register put back after a container, `REC_S_MKTEST`: its

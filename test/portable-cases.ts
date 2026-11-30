@@ -19,7 +19,7 @@ import { CTX_CASES } from './context-cases.ts';
 // `strictOnly`: the grammar is emitted without total parsing and its Doc path is not run. It marks
 // an INDENT grammar (src/ir/indent-family.ts): emitParser refuses `recovery` for it and its createDoc
 // refuses to open. Exit: recovery and documents of indent grammars land; the flag is deleted then.
-export type Case = { grammar: string; path: string; parts?: Record<string, boolean>; accept: string[]; reject: string[]; tsOnly?: boolean; strictOnly?: boolean };
+export type Case = { grammar: string; path: string; parts?: Record<string, boolean>; accept: string[]; reject: string[]; strictOnly?: boolean };
 // A for-head's no-`in` region (`ctx({ in: false }, Expr)`, the [~In] parameter): it holds for what
 // the expression reaches but brackets (parentheses, arguments, an object, array or template, a
 // function or arrow block body), which set `in` again, and every alternative of the head that fails
@@ -428,7 +428,7 @@ export const CASES: Case[] = [
     // Newline mode + template literals: the lexer mode without windowed relex (full re-lex per edit).
     grammar: 'envtpl', path: './fixtures/envtpl.ts',
     accept: ['A=1', 'A=`x`', 'A=`x${B}y`\nC=2', 'A=fn(`a`,\nb)\nB=`q${r}s${t}u`', 'A=`${a + b}`'],
-    reject: ['A=`x${B}', 'A=`x', 'A=`${}`'],
+    reject: ['A=`x${B}', 'A=`x', 'A=`${}`', 'a = `\\'],
   },
   {
     // General (non-literal) inline alt: object keys are alt(Ident | Str | Number) — a
@@ -993,7 +993,9 @@ export const CASES: Case[] = [
       'type F = <>() => void;', 'class C { m<>() {} }',
     ],
     // Operators that require an assignment target or forbid a unary left operand.
-    reject: ['interface {}', 'const x: = 1;', 'enum {}', 'a + ;',
+    // A template tail ending in a backslash: the lexer error is at the end of the input (the
+    // closer is missing there), not one past it.
+    reject: ['a = `${b}\\', 'interface {}', 'const x: = 1;', 'enum {}', 'a + ;',
       'type A = keyof void.x;', 'type A = keyof null.x;',   // `(keyof void).x`: the atom closed the tail (tsc: ';' expected)
       'type T = | | A;', 'type T = A | | B;', 'type T = A & | B;', 'type T = & & A;', 'type T = & | A;', 'f<| | A>();', 'let x: [| | A];',
       'const f = <>() => 1;', 'const f = async <>(a) => 1;', 'const f = <in T>() => 1;', 'f(<in out T>(a) => a);', ...REBIND.ts.reject, 'let x = f<T>.x;', 'new a?.b;', ...CAP_PROPAGATION.reject, ...NO_IN_HEADS.reject, ...FOR_HEADS.reject, ...RESERVED_EXPRS.reject, ...CALL_ARGS.reject, ...EXPORT_DECLS.reject, ...CTX_CASES.typescript.reject, ...TS_DECORATORS.reject, ...TEMPLATE_STEPS.ts.reject, ...TS_MEMBER_DECORATORS.reject, ...TS_MODULES.reject, ...TRY_STATEMENTS.reject, ...TS_TRY.reject, ...TS_TYPE_ASSERTION.reject, 'for (var a!: T;;);', 'for (let a!: T of b);',
@@ -1260,8 +1262,8 @@ export const CASES: Case[] = [
   {
     // An entry rule of several alternatives, one of which matches nothing: zero tokens are an
     // empty entry node (the interpreter's rule: ParserIR.entryEmpty); with tokens, an alternative
-    // must advance. tsOnly: the Go and Rust printers of it are the next landing's.
-    grammar: 'emptyentry', path: './fixtures/emptyentry.ts', tsOnly: true,
+    // must advance.
+    grammar: 'emptyentry', path: './fixtures/emptyentry.ts',
     accept: ['', ' ', '1;', '1', '1 2 3', '12 ;'],
     reject: [';', '1;;', '1; 2', 'x'],
   },
@@ -1277,8 +1279,8 @@ export const CASES: Case[] = [
   },
   {
     // Alternatives that begin with an engine-emitted kind (Indent) in a rule whose scanned kinds
-    // all commit: the longest-match frame stays for the Indent token. tsOnly / strictOnly: as yaml.
-    grammar: 'indentframe', path: './fixtures/indentframe.ts', tsOnly: true, strictOnly: true,
+    // all commit: the longest-match frame stays for the Indent token. strictOnly: as yaml.
+    grammar: 'indentframe', path: './fixtures/indentframe.ts', strictOnly: true,
     accept: ['a:', 'a: b', 'a:\n  b', 'a:\n  b: c', 'a:\n  b\nc: d', 'a:\n  b: c\nd:\n  e'],
     reject: ['a', 'a:\n  b:', 'a:\n  b c', 'a: b: c'],
   },
@@ -1286,8 +1288,7 @@ export const CASES: Case[] = [
     // Indent mode (src/ir/indent-family.ts): INDENT / DEDENT / NEWLINE, block scalars, flow
     // collections, compact notation, the plain fold, the tag-handle scope. The parity corpus adds
     // every yaml input of the lexer goldens (portable-harness.ts parityCorpus).
-    // tsOnly: the Go and Rust printers of the indent lexer are the next landing's.
-    grammar: 'yaml', path: '../yaml.ts', tsOnly: true, strictOnly: true,
+    grammar: 'yaml', path: '../yaml.ts', strictOnly: true,
     accept: [
       '', '# only a comment\n', 'a: 1', 'a: 1\nb: 2\n', 'a:\n  b: c\n  d: e\nf: g\n', '- a\n- b\n', '- a: 1\n  b: 2\n- c\n',
       'a:\n- b\n- c\n', '{a: [1, 2], b: {c: d}}', '[a,\n b]', 'k: |\n  text\n  more\nj: >-\n  folded\n', 'a: b\n  c\n',
