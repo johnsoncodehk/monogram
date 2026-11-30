@@ -395,11 +395,22 @@ const probe = (pr: string, body: Stmt[]): Stmt[] => [
 // `$error` node pushed again under the candidate's mark (a longest match keeps its best's node on
 // the list while the next candidate runs, so a node over one pushed once would lose it to a later
 // winner); the frame's own first token is s = save + 1, where the guards read and failures are kept.
-const riRdInOf = (whole: boolean): Fn => {
-  const cand: Stmt = if_(call('riGuard', atR(v('a'), 0)), [
+// `emptyEntry` (RecoveryTables.emptyEntry): the entry's record ends with its empty alternative
+// (RdRule.emptyAlt), which it takes alone when there is no token at all, as the native rule does
+// (parser-ir.ts ruleShell): a longest match never keeps a candidate that advances nothing.
+const riRdInOf = (whole: boolean, emptyEntry: boolean): Fn => {
+  // The scope's entry (own 1, 2) whose candidate matched and left tokens: nothing after it can take
+  // them (a root has no sibling, and no step of the entry runs there), so where a repair fires (a bar
+  // near: the attempt before failed there, riUnitOf) the tokens left are extra, one `$error` node of
+  // them all (riSkip with no element), the candidate's last child, as the extra token before its first
+  // token is its first.
+  const tail: Stmt[] = whole ? [if_(and(v('ok'), ge(v('own'), n(1)), ge(call('enPeekKid'), n(0)), call('riNear', call('enPos'))), [run('riSkip', n(-1), n(-1))])] : [];
+  // (the empty alternative taken alone is unguarded, as the native rule's SINGLE form)
+  const cand: Stmt = if_(emptyEntry ? or(v('e0'), call('riGuard', atR(v('a'), 0))) : call('riGuard', atR(v('a'), 0)), [
     let_('c', call('enSh')),
     let_('k', call('enMark')),
     let_('ok', call('riList', atR(v('a'), 1), v('d')), 'bool'),
+    ...tail,
     run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), n(0), n(0), n(0), v('best')),
     if_(v('one'), [brk]),
   ]);
@@ -408,7 +419,7 @@ const riRdInOf = (whole: boolean): Fn => {
     let_('k', call('enMark')),
     let_('adm', fls, 'bool'),
     let_('ok', fls, 'bool'),
-    if_(call('riErrTok', v('save')), [if_(call('riGuard', atR(v('a'), 0)), [set('adm', tru), set('ok', call('riList', atR(v('a'), 1), v('d')))])]),
+    if_(call('riErrTok', v('save')), [if_(call('riGuard', atR(v('a'), 0)), [set('adm', tru), set('ok', call('riList', atR(v('a'), 1), v('d'))), ...tail])]),
     run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), n(0), n(0), n(0), v('best')),
     if_(and(v('one'), v('adm')), [brk]),
   ];
@@ -432,12 +443,15 @@ const riRdInOf = (whole: boolean): Fn => {
   return method('riRdIn', [['r', 'int'], ['rec', 'int'], ['d', 'int'], ...ownP(whole)], ['bool'], [
     let_('na', at(v('rec'), 2)),
     let_('one', or(isT(v('rec'), 1), eq(v('na'), n(1))), 'bool'),
+    let_('i', n(0)),
+    ...(emptyEntry ? [let_('e0', and(eq(v('r'), T(TR(2))), eq(call('enPos'), n(0)), lt(call('enPeekKid'), n(0))), 'bool'), if_(v('e0'), [
+      set('i', T(add(add(v('rec'), n(3)), add(v('na'), v('na'))))), set('na', add(v('i'), n(1))), set('one', tru),
+    ])] : []),
     let_('save', call('enPos')),
     let_('sb', call('enSh')),
     ...(whole ? [let_('s', v('save')), if_(eq(v('own'), n(2)), [set('s', add(v('save'), n(1)))])] : []),
     { k: 'let', name: 'best', ty: 'rec_BestCand', init: newBest(s0) },
     if_(v('one'), [{ k: 'setField', name: 'best', f: 'pos', e: sub(s0, n(1)) }]),
-    let_('i', n(0)),
     while_(lt(v('i'), v('na')), [
       let_('a', add(add(v('rec'), n(3)), add(v('i'), v('i')))),
       ...(whole ? [if_(eq(v('own'), n(2)), candOwn, [cand])] : [cand]),
@@ -871,6 +885,9 @@ const riBpOf = (rebind: boolean, whole: boolean): Fn => method('riBpIn', [['r', 
       set('tc', n(1)),
     ]),
   ]),
+  // The scope's entry (own 1, 2) with tokens left: where a repair fires they are extra, one `$error`
+  // node of them all, and the entry's node holds it as its last child (riRdInOf's tail).
+  ...(whole ? [if_(and(ge(v('own'), n(1)), ge(call('enPeekKid'), n(0)), call('riNear', call('enPos'))), [run('riSkip', n(-1), n(-1)), run('enFinLed', v('r'), v('sb'), v('leftOff'), v('start'))])] : []),
   // A sub-parse's capped flag is not this node's (PrattLowering.bpClose).
   run('enSetSt', n(ST_CAPPED), n(0)),
   run('enSetSt', n(ST_FORM), v('fm')),
@@ -1273,8 +1290,8 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 
 // `rebind`: the grammar has a re-bind (the interpreter's then calls the engine's rbBracket and
 // marks, printed with the native forms).
-export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false): Fn[] {
-  return [rejectDiag, repairDiag, diagMessageOf(labels), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole), riList, riStepOf(markup), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole), riBpOf(rebind, whole),
+export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false): Fn[] {
+  return [rejectDiag, repairDiag, diagMessageOf(labels), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry), riList, riStepOf(markup), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole), riBpOf(rebind, whole),
     riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, riErrNode, riRepNode, riMissOf(markup), riNat, riUnitOf(whole), riAttempts, riSkip, riTotal, riErrTok, ...ENGINE_EXTERNS, ...(markup ? MARKUP_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
@@ -1282,6 +1299,6 @@ export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = 
 // The family for a grammar: the functions, the record Diag and the plan's int table `rt`.
 // `methods`: print only the engine methods (true), only the free functions (false), or all.
 // rbBracket is the native forms' (printed with them).
-export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false): string {
-  return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud, markup, whole), [], [DIAG, BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true);
+export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false): string {
+  return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud, markup, whole, emptyEntry), [], [DIAG, BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true);
 }

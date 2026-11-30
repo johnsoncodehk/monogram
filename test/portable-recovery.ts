@@ -6,7 +6,7 @@ import { ECMASCRIPT, canon, finish, gate, parityCorpus, prepareAll, selectedCase
 import { checkContract, damage, summarize, withOperandSamples, type ContractRow } from './recovery-contract.ts';
 import { RM_MAX_BARS } from '../src/ir/recovery-family.ts';
 import type { Tok } from './parity-corpus.ts';
-import { portableIR, type PortableFacts } from '../src/ir/parser-ir.ts';
+import { buildArenaIdPlan, buildLexIdPlan, portableIR, recoveryTables, type PortableFacts } from '../src/ir/parser-ir.ts';
 import { FACTS as TS_FACTS } from '../src/targets/target-ts.ts';
 import { FACTS as GO_FACTS } from '../src/targets/target-go.ts';
 import { FACTS as RS_FACTS } from '../src/targets/target-rust.ts';
@@ -182,6 +182,8 @@ function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracleOut: 
   const kindSamples = new Map<string, string>();
   for (const a of c.accept) for (const t of lex(a) ?? []) if (t.kind !== '' && t.lid === 0 && !kindSamples.has(t.kind)) kindSamples.set(t.kind, t.text);
   const samples = withOperandSamples(portableIR(grammar), kindSamples);
+  // A plan whose scope is the whole input (recovery-contract.ts checkContract `whole`).
+  const pir = portableIR(grammar), lids = buildLexIdPlan(pir), whole = recoveryTables(pir, lids, buildArenaIdPlan(pir, lids)).whole;
   const mutantSet = new Set(mutants);
   let ref: Total[] | null = null;
   for (const r of runners) {
@@ -272,7 +274,7 @@ function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracleOut: 
         const toks = (r.lexTotal ?? r.lexToks)(srcs[i]!)!;
         const strict = r.interp([srcs[i]!], 1 << 30)[0]!.steps;
         const row = checkContract(srcs[i]!, toks, JSON.parse(g.cst), repairs.map((e) => [e[0], e[1], e[2]]), g.steps, g.attempts, strict, samples,
-          (s) => oracleOut(s).ok, grammar.newline ? /[\n\r]/ : /[\n\r\u2028\u2029]/, bad, (k) => lexed && k === 'missing-only' && !greedy.includes(srcs[i]!));
+          (s) => oracleOut(s).ok, grammar.newline ? /[\n\r]/ : /[\n\r\u2028\u2029]/, bad, (k) => lexed && k === 'missing-only' && !greedy.includes(srcs[i]!), whole);
         if (greedy.includes(srcs[i]!)) { if (row && row.p10 === 'missing-only' && !row.p10ok) p10Failing.add(srcs[i]!), p10Lists.forEach(([, l], j) => { if (l.includes(srcs[i]!)) p10Hits[j]!++; }); }
         const m = editOf.get(srcs[i]!), o = m && got[index.get(m.orig) ?? -1];
         if (row && m && o?.ok && o.cst !== undefined) Object.assign(row, damage(JSON.parse(g.cst), JSON.parse(o.cst), toks, m.at, m.del, srcs[i]!.length - m.orig.length));
@@ -470,7 +472,7 @@ function lexTotalClass(c: Case, runners: Runner[], tokenize: (s: string) => Tok[
 // recovery-contract.ts), html (a markup container's register: REC_S_MK), and wholeentry / prattentry,
 // whose whole-scope entry needs a token (an rd and a Pratt rule: the entry's node holds an extra
 // token before it), on their lists.
-const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envtpl', 'envspec', 'html', 'wholeentry', 'prattentry']);
+const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envtpl', 'envspec', 'html', 'wholeentry', 'prattentry', 'emptyentry']);
 for (const p of await prepareAll(selectedCases().filter((c) => RECOVERY_GRAMMARS.has(c.grammar)))) {
   if (!RECOVERY_GRAMMARS.has(p.c.grammar)) continue;
   const { c, grammar, runners, oracleOut, tokenize } = p;
