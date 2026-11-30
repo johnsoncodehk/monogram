@@ -437,7 +437,10 @@ const CLASS_RULES: ShapeSpec['rules'] = {
   // arguments of `Base<T>`. The member / call tails after the base are the chain's own nodes.
   ClassHeritage: {
     newTarget: asElement(child('newTarget')),
-    led_lt: node('ExpressionWithTypeArguments', { expression: child('left'), typeArguments: child('type') }),
+    // `Base<T>(args)` is one call with type arguments (as Expr's); without the call, the instantiation.
+    led_lt: iff(present('call'),
+      asElement(node('CallExpression', { expression: child('left'), typeArguments: child('type'), arguments: child('expr') })),
+      node('ExpressionWithTypeArguments', { expression: child('left'), typeArguments: child('type') })),
     led_dot: asElement(node('PropertyAccessExpression', { expression: child('left'), name: name() })),
     led_bracket: asElement(node('ElementAccessExpression', { expression: child('left'), argumentExpression: commaOf('expr', 'exprComma', 'exprRest') })),
     led_paren: asElement(node('CallExpression', { expression: child('left'), arguments: child('expr') })),
@@ -824,6 +827,7 @@ export const tscExprShape = defineShape(typescript, {
       yield_: branch('alt', {
         star: node('YieldExpression', { asteriskToken: token('AsteriskToken', 'asterisk'), expression: child('expr') }),
         expr: node('YieldExpression', { expression: orElse(child('expr'), absent) }),
+        exprOutside: node('YieldExpression', { expression: child('expr') }),
       }),
       binaryOp: node('BinaryExpression', { left: child('left'), operatorToken: token(kindOf(BINARY), 'op'), right: child('right') }),
       prefixOp: match(text('op'), {

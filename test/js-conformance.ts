@@ -543,11 +543,10 @@ const y_tsDeparts: string[] = [];
   const tsParse = createParser((await import('../typescript.ts')).default).parse;
   const tsWe = (code: string) => { try { tsParse(code); return true; } catch (e) { if (isInputError(e)) return false; throw e; } };
   const tsAccepts = (code: string) => !((ts.createSourceFile('t.ts', code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS) as any).parseDiagnostics?.length);
-  // TypeScript's grammar is unchanged by `when` (step 1 gates javascript.ts only; TypeScript keeps
-  // tsc's reading, `await` an operator everywhere): tsc's parser refuses `yield * x = 1` outside a
-  // generator, where typescript.ts reads `yield` as the operator everywhere. A recorded
-  // divergence, owed to the TypeScript contexts step (the declared-contexts design, step 4).
-  const tsRecorded = ['yield * x = 1'];
+  // TypeScript keeps tsc's reading where it departs from the productions: `await` an operator everywhere;
+  // `yield` an operator only in a generator and, outside one, where an identifier, keyword or literal
+  // follows on its line (tsc's isYieldExpression), so `yield * x = 1` is a product there as in tsc.
+  const tsRecorded: string[] = [];
   for (const [want, codes] of [[true, contexts.accept], [false, contexts.reject]] as const) {
     for (const code of codes) {
       if (acornAccepts(code) !== want) y_fail.push(`acorn ${want ? 'rejects' : 'accepts'} ${JSON.stringify(code)}: fix the case`);

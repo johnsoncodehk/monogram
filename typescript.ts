@@ -1,7 +1,7 @@
 import {
   rule, defineGrammar,
   op, prefix, postfix, sameLine,
-  sep, opt, many, many1, alt, not, treeSitterRelax, capExpr, atLevel, notLeftLeaf, withHoles, cooked,
+  sep, opt, many, many1, alt, not, treeSitterRelax, capExpr, atLevel, when, notLeftLeaf, withHoles, cooked,
   arm, field,
   type Element,
 } from './src/api.ts';
@@ -441,10 +441,12 @@ const ReturnType = treeSitterRelax(field('returnType', alt([notReserved, Ident, 
 
 // The heritage forms are JavaScript's (`classHeritageArms`, javascript.ts); TypeScript's class
 // expression carries type parameters and an `implements` clause, and a base may take type
-// arguments (`extends Base<T>`, tsc's ExpressionWithTypeArguments).
+// arguments (`extends Base<T>`, tsc's ExpressionWithTypeArguments). Type arguments followed by a
+// call are one call with type arguments (`extends Base<T>()`, as Expr's typed call): one arm, the call
+// optional, so the type arguments are read once.
 const ClassHeritage = rule($ => classHeritageArms($, Expr, NewTarget,
   ['class', opt(...bindingIdentifier), opt(TypeParams), opt('extends', $), opt('implements', sep(Type, ',')), '{', many(ClassMember), '}'],
-  [[$, '<', sep(Type, ','), '>']]));
+  [[$, '<', sep(Type, ','), '>', opt(field('call', '('), sep(Expr, ','), ')')]]));
 
 // Heritage clauses, shared by every class shape: tsc parses REPEATED and order-free
 // `extends`/`implements` clauses (`class D extends A extends B implements I`), each a
@@ -595,7 +597,16 @@ const Expr = rule($ => [
   // Without this arm the bare form only "parsed" by splitting into two statements.
   arm('asyncArrowIdentifier', capExpr('?', field('asyncKeyword', 'async'), sameLine, fnCtx.async(notReservedExpr, field('parameter', Ident)), field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
   arm('arrowIdentifier', capExpr('?', notReservedExpr, field('parameter', Ident), field('arrow', '=>'), arrowBodyCtx.plain(field('body', conciseBody(Block, $))))),
-  arm('yield_', capExpr('?', 'yield', alt(arm('star', sameLine, field('asterisk', '*'), $), arm('expr', opt(sameLine, $))))),   // yield e | yield* e (delegate) | yield: an AssignmentExpression, capped as javascript.ts's
+  // yield e | yield* e (delegate) | yield: an AssignmentExpression, capped as javascript.ts's. As in tsc's
+  // isYieldExpression, outside a generator (`~yield`) `yield` is an identifier, and starts a yield
+  // expression only where an identifier, keyword or literal follows on its line (`yield x`, `yield 1`):
+  // `yield(foo)` is a call, `yield * []` a product, `yield [a]` an index.
+  // tree-sitter keeps the operator everywhere (it renders no context test).
+  arm('yield_', capExpr('?', 'yield', treeSitterRelax(alt(
+    arm('star', when('+yield'), sameLine, field('asterisk', '*'), $),
+    arm('expr', when('+yield'), opt(sameLine, $)),
+    arm('exprOutside', when('~yield'), sameLine, not(not(alt(Ident, Number_, HexNumber, OctalNumber, BinaryNumber, BigInt_, String_))), $),
+  ), alt(arm('star', sameLine, field('asterisk', '*'), $), arm('expr', opt(sameLine, $)))))),
   ['(', inCtx(field('first', $), many(field('comma', ','), field('rest', $))), ')'],
   [$, 'satisfies', Type],
   arm('import_', field('importKeyword', 'import'), field('form', alt(arm('call', '(', inCtx(field('source', $)), ')'), arm('meta', '.', field('metaKeyword', alt('meta', 'defer', 'source'))), arm('typeArguments', ...typeArgsInExpr(), opt('(', inCtx(sep($, ',')), ')'))))),   // import(e) | import.meta | import.defer / import.source (tsc's parser reads `import.` and a name as a MetaProperty; a call after it is the call LED) | import<T>(args) (instantiation-expression; checker rejects)
@@ -1071,6 +1082,12 @@ const declMods = modifierRun(['abstract', 'public', 'private', 'protected', 'rea
 // interface, enum, namespace or module) needs nothing after it; every other one ends as a
 // statement does, at `asi()` (tsc's parseSemicolon). An arm that wraps another declaration or
 // statement (`export …`, `declare …`, a modifier or decorator prefix) takes the wrapped one's end.
+// A declaration keyword that tsc takes only when the next token is on its line (isDeclaration:
+// `interface`, `type`, `declare`): after a line break it is an identifier and ends its statement
+// (`interface⏎I {}` is the identifiers `interface` and `I`, then a block).
+// tree-sitter renders none of these line-break tests (its scanner token would only be one more state): it keeps the
+// declaration whatever follows the keyword, as before.
+const declSameLine = treeSitterRelax(sameLine, []);
 const Decl = rule($ => [
   // Function declarations live here (not in Stmt) so that at statement level a
   // leading `function` is preferred as a declaration over an IIFE expression-
@@ -1084,17 +1101,17 @@ const Decl = rule($ => [
   // tsc parses REPEATED `extends` clauses on an interface (`interface I extends A
   // extends B`) — the parser accepts them and the checker reports the duplicate;
   // mirror with many() rather than a single opt() clause.
-  ['interface', ...bindingIdentifier, opt(TypeParams), heritageClauses, '{', many(TypeMember), '}'],   // shared heritage: repeated/order-free extends+implements, `extends Foo?.Bar`, empty `extends {`
-  ['type', ...bindingIdentifier, opt(TypeParams), '=', Type, asi()],   // type-alias name can't be a reserved word (`type void = …`); contextual type keywords (`string`/`any`/…) stay valid
+  ['interface', declSameLine, ...bindingIdentifier, opt(TypeParams), heritageClauses, '{', many(TypeMember), '}'],   // shared heritage: repeated/order-free extends+implements, `extends Foo?.Bar`, empty `extends {`
+  ['type', declSameLine, ...bindingIdentifier, opt(TypeParams), '=', Type, asi()],   // type-alias name can't be a reserved word (`type void = …`); contextual type keywords (`string`/`any`/…) stay valid
   ...classDecls,   // a class with no decorator or modifier; with them, the prefix arm below
   ['enum', ...bindingIdentifier, '{', sep(EnumMember, ','), '}'],
-  ['declare', 'function', opt('*'), ...bindingIdentifier, opt(TypeParams), '(', sep(Param, ','), ')', opt(":", ReturnType), asi()],
+  ['declare', declSameLine, 'function', opt('*'), ...bindingIdentifier, opt(TypeParams), '(', sep(Param, ','), ')', opt(":", ReturnType), asi()],
   // ambient module shorthand `declare module "foo";` (no body — the module arm below
   // requires `{…}`) and `declare global { … }` (global-scope augmentation; `global`
   // is a contextual-keyword block, not a namespace name). tsc accepts both.
-  ['declare', 'module', String_, asi()],
-  ['declare', 'global', '{', many(Stmt), '}'],
-  arm('declared', field('declareKeyword', 'declare'), field('declaration', alt(arm('decl', field('decl', $)), arm('statement', field('stmt', Stmt))))),
+  ['declare', declSameLine, 'module', String_, asi()],
+  ['declare', declSameLine, 'global', '{', many(Stmt), '}'],
+  arm('declared', field('declareKeyword', 'declare'), declSameLine, field('declaration', alt(arm('decl', field('decl', $)), arm('statement', field('stmt', Stmt))))),
   // A declaration's prefix: decorators, then modifier words, parsed ONCE; the declaration it
   // prefixes is chosen after it (tsc's parseDeclaration: decorators, modifiers, then the keyword).
   // A second decorator run follows `export` (the export arms read it, `@dec export @e class C
@@ -1211,6 +1228,8 @@ export default defineGrammar({
     // a statement that starts with `{` is a dropped lookahead); with the statement's end a token of
     // its own (the line-end token), both readings meet at `a` before `}`.
     ['prop', 'export_specifier'],
+    // `class A extends B<T>()`: the typed call, or the instantiation followed by the plain call tail.
+    ['class_heritage'],
     ['expr'], ['stmt'], ['stmt', 'decl'], ['expr', 'decl'], ['program', 'stmt'], ['new_target'],
     ['type', 'type_param'], ['type_param'], ['expr', 'param'], ['expr', 'new_target'],
     ['expr', 'block'], ['expr', 'member_name'], ['expr', 'prop'], ['member_name', 'stmt'], ['decl'],

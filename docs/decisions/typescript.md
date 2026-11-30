@@ -13,8 +13,8 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | LED connectors | 5 | 3 | 0 | 2 | 0 | 4 |
 | inline choice | 490 | 215 | 0 | 275 | 0 | 272 |
 | star | 139 | 132 | 0 | 7 | 0 | 47 |
-| opt | 311 | 270 | 0 | 41 | 0 | 136 |
-| sep | 128 | 19 | 0 | 109 | 0 | 0 |
+| opt | 312 | 271 | 0 | 41 | 0 | 137 |
+| sep | 129 | 19 | 0 | 110 | 0 | 0 |
 
 | finding | count |
 |:--|--:|
@@ -342,7 +342,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - Expr NUD / arrow: `alt(Block \| !{'{'} Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
 - Expr NUD / asyncArrowIdentifier: `alt(Block \| !{'{'} Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
 - Expr NUD / arrowIdentifier: `alt(Block \| !{'{'} Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
-- Expr NUD / yield_: `alt(sameLine '*' Expr \| opt(sameLine Expr))`: by attempt; takes a mark: branch 0: it can fail after `'*'`
+- Expr NUD / yield_: `alt(when(2:2) sameLine '*' Expr \| when(2:2) opt(sameLin…`: by attempt; takes a mark: branch 0: it can fail after `'*'`; branch 2: a call of Expr can fail after its operand (an operator that requires an assignment target)
 - Expr NUD / yield_: `opt(sameLine Expr)`: by attempt; takes a mark: a call of Expr can fail after its operand (an operator that requires an assignment target)
 - Expr LED / led_lt: `sep(Type, ',')`: by attempt
 - Expr LED / led_lt: `alt('(' sep(Expr, ',') ')' \| Template)`: one token; takes a mark: branch 0: it can fail after `'('`
@@ -560,6 +560,8 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - ClassHeritage LED / led_optChain: `sep(Expr, ',')`: by attempt
 - ClassHeritage LED / led_bracket: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - ClassHeritage LED / led_lt: `sep(Type, ',')`: by attempt
+- ClassHeritage LED / led_lt: `opt('(' sep(Expr, ',') ')')`: one token; takes a mark: it can fail after `'('`
+- ClassHeritage LED / led_lt: `sep(Expr, ',')`: by attempt
 - ClassHeritage LED / led_paren: `sep(Expr, ',')`: by attempt
 
 ### Stmt
