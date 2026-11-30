@@ -69,16 +69,11 @@ const RENDERED: AssertionClass[] = ['lowered', 'reserved-set'];
 // expression statement's `not('{' | 'function' | 'class' | '@' | Decorator)` is no longer beside
 // the declarations (they are Stmt's, one rule up): start markers do not reach it, lookahead1 +1
 // (owed to the tree-sitter lane: plan the marker across a rule that is an alternative of another).
-// `[no LineTerminator here]` after `interface`, `type` and the four `declare` arms (tsc's isDeclaration reads
-// a declaration keyword only before a token on its line): each a `sameLine` tree-sitter does not express,
-// ts / tsx lowered +6.
-// TypeScript's `yield` outside a generator (`exprOutside`): a `sameLine` (lowered +1) and the not(not(...)) of what
-// may follow it (lookahead1 +1).
 const PINNED: Record<string, Partial<Record<AssertionClass, number>>> = {
   javascript:      { lowered: 64,  vacuous: 4,  'reserved-set': 51, scanner: 0,  reserved: 0, lookahead1: 15, lookahead: 4 },
-  typescript:      { lowered: 168, vacuous: 60, 'reserved-set': 68, scanner: 7,  reserved: 0, lookahead1: 82, lookahead: 64, 'left-context': 2 },
+  typescript:      { lowered: 161, vacuous: 60, 'reserved-set': 68, scanner: 7,  reserved: 0, lookahead1: 81, lookahead: 64, 'left-context': 2 },
   javascriptreact: { lowered: 66,  vacuous: 4,  'reserved-set': 51, scanner: 0,  reserved: 0, lookahead1: 15, lookahead: 4 },
-  typescriptreact: { lowered: 170, vacuous: 60, 'reserved-set': 68, scanner: 7,  reserved: 0, lookahead1: 82, lookahead: 64, 'left-context': 2 },
+  typescriptreact: { lowered: 163, vacuous: 60, 'reserved-set': 68, scanner: 7,  reserved: 0, lookahead1: 81, lookahead: 64, 'left-context': 2 },
   yaml:            { lowered: 1,  scanner: 16, lookahead1: 6 },
 };
 
