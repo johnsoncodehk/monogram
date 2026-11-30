@@ -5,6 +5,7 @@
 // is checked byte-for-byte against the interpreter (createParser), so a divergence in the
 // portable logic surfaces here before Go/Rust are compiled.
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
+import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ReusePlan, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { MK_OPS, tplCookedUsed, tplCookedHoles, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
@@ -1559,17 +1560,8 @@ function altLitW(lids: number[]): boolean {
 // A recognized Pratt rule (ParserIR.forms) runs its building form: its node, if any, is dropped
 // from the stack back to height b.
 function _drop(b: number, ok: boolean): boolean { _n = b; return ok; }
-// The recognize forms (ParserIR.forms): the same tokens examined, nothing built.
-function matchLitR(lid: number): boolean {
-  const t = peek();
-  if (t === null || t.lid !== lid) return false;
-  pos++; return true;
-}
-function matchTokR(kid: number): boolean {
-  const t = peek();
-  if (t === null || t.kid !== kid) return false;
-  pos++; return true;
-}
+// The recognize forms (ParserIR.forms): the same tokens examined, nothing built (matchLitR /
+// matchTokR: cursor-family.ts).
 function starR(once: () => boolean): boolean {
   for (;;) { const sp = pos; if (!once()) { back(sp); break; } }
   return true;
@@ -1945,6 +1937,8 @@ const SHAPE_SLOT_TS: Record<string, (a: string[]) => string> = {
   slotAt: ([i, lo, hi, t0, t1]) => `((${i}) >= ${lo} && (${i}) < ${hi} && _tg[${i}]! >= ${t0} && _tg[${i}]! <= ${t1} ? ${i} : -1)`,
 };
 const tsLowering: Lowering = {
+  // the parser's state is the module's (one parse at a time: _enter)
+  engine: (f) => f,
   units: UNITS,
   ident: (n) => n,
   num: { int: 'number', lid: 'number', depth: 'number', pos: 'number', idx: 'number' },
@@ -2292,12 +2286,7 @@ let _src = '';
 let _busy = false;
 function _enter(): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time'); _busy = true; }
 function peek(): Tok | null { peekEnd = pos + 1; return pos < toks.length ? toks[pos] : null; }
-// Move the position back to sp (sp <= pos), first folding the abandoned stretch's furthest peek into maxLook.
-function back(sp: number): void { if (peekEnd > maxLook) maxLook = peekEnd; pos = sp; }
-// One past the furthest token the current entry examined.
-function lookEnd(): number { return peekEnd > maxLook ? peekEnd : maxLook; }
-// Start recording an entry's extent.
-function lookReset(): void { maxLook = 0; peekEnd = 0; }
+${emitCursorFamily(tsLowering, () => true)}
 ${tplCookedUsed(ir) ? `${recovery ? `// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and the
 // backslash it refused at (rejectDiag reads them).
 let _tf = -1, _tq = 0;

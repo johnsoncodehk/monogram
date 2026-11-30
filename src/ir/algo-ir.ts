@@ -96,6 +96,8 @@ export type Expr =
   | { k: 'cat'; parts: Expr[] }
   // Element i of a declared constant int table (`IntTable`), an int; 0 <= i < its length.
   | { k: 'tab'; t: string; i: Expr }
+  // A field of the engine (`EngineField`), read in a method.
+  | { k: 'eng'; f: string }
   // ── Shape values (src/shape/shape-plan.ts: a shape's construct plans), printed by Lowering.shape ──
   // A scalar constant; no value (a node field holding it is omitted, a list element is null); the
   // text of a string; a node of kind `kind` (a string value) spanning start..end, its fields in
@@ -132,6 +134,8 @@ export type Stmt =
   | { k: 'extend'; list: string; from: Expr }
   // A field of a local record (a copy the function owns) or of a by-reference record parameter.
   | { k: 'setField'; name: string; f: string; e: Expr }
+  // A field of the engine (`EngineField`) written, in a method.
+  | { k: 'setEng'; f: string; e: Expr }
   // A call of a function that returns nothing, for its effect.
   | { k: 'run'; call: Expr & { k: 'call' } }
   | { k: 'if'; c: Expr; then: Stmt[]; else?: Stmt[] }
@@ -156,8 +160,8 @@ export type Stmt =
 
 // `ref`: a record the function writes, passed by reference (the caller's local is changed).
 export interface Param { name: string; ty: Ty; ref?: boolean }
-// `inline`: called once per token from a lexer's dispatch loop. A lowering may ask its compiler
-// to inline it, or splice it into its call sites at generation time (`spliceInline`).
+// `inline`: called once per token from a lexer's dispatch loop, or a parser cursor's token test
+// (cursor-family.ts). A lowering may ask its compiler to inline it, or splice it into its call sites at generation time (`spliceInline`).
 // `cold`: called only on a path normal input does not take (an error); a lowering keeps it out of
 // line.
 // `extern`: a signature only; the target prints the function itself (a runtime routine whose
@@ -169,6 +173,10 @@ export interface Param { name: string; ty: Ty; ref?: boolean }
 // another method's argument may call it (Rust: `&self`, which a `&mut self` call's argument may borrow).
 export interface Fn { name: string; doc: string; params: Param[]; ret: Ty[]; body: Stmt[]; inline?: boolean; cold?: boolean; extern?: boolean; method?: boolean; reads?: boolean }
 export type CodeRange = [number, number];
+// A field of the engine a family's methods read and write directly (`eng` / `setEng`): its state
+// that every target keeps under one name (the parser's position, token list, look extent). The
+// family declares its type; the lowering spells the access (`Lowering.engine`) and keeps the field.
+export interface EngineField { name: string; ty: Ty }
 // A record type a family declares: its fields in declaration order. The lowering spells the
 // record's type and its field reads; a field's type is a number kind or bool.
 export interface RecordDecl { name: string; fields: { name: string; ty: Num | 'bool' }[] }
@@ -378,6 +386,9 @@ export interface Lowering {
   relex?: RelexLowering;
   // Family-declared records (`RecordDecl`): `type` spells `rec_` / `recs_` types too.
   record?: RecordLowering;
+  // The access to engine field `name` (already an identifier) from a method. Absent: a family
+  // that reads engine fields cannot be printed for the target.
+  engine?(name: string): string;
   // Shape values (`val_` / `vals_` types and the shape constructs). Absent: a shape-building plan
   // cannot be printed for the target, and the printer says so (it never guesses a spelling).
   shape?: ShapeLowering;
@@ -483,10 +494,12 @@ class Printer implements Cx {
   private sets: Map<string, CharSet>;
   private recs: Map<string, RecordDecl>;
   private tabs: Set<string>;
+  private engs: Map<string, Ty>;
   private L: Lowering;
 
-  constructor(lowering: Lowering, fns: Fn[], sets: CharSet[], records: RecordDecl[] = [], tables: IntTable[] = []) {
+  constructor(lowering: Lowering, fns: Fn[], sets: CharSet[], records: RecordDecl[] = [], tables: IntTable[] = [], fields: EngineField[] = []) {
     this.L = lowering;
+    this.engs = new Map(fields.map((f) => [f.name, f.ty]));
     this.sigs = new Map(fns.map((f) => [f.name, f]));
     this.sets = new Map(sets.map((c) => [c.name, c]));
     this.recs = new Map(records.map((r) => [r.name, r]));
@@ -508,6 +521,15 @@ class Printer implements Cx {
     const fd = this.recs.get(recName(v.ty))?.fields.find((x) => x.name === f);
     if (!fd) throw new Error(`algo-ir: record ${v.ty} has no field ${f}`);
     return fd.ty;
+  }
+
+  // Engine field f, read or written by the method being printed: its type and its spelling.
+  private eng(f: string): { ty: Ty; c: string } {
+    const ty = this.engs.get(f);
+    if (ty === undefined) throw new Error(`algo-ir: undeclared engine field ${f}`);
+    if (!this.L.engine) throw new Error('algo-ir: the lowering prints no engine fields');
+    if (!this.cur?.method) throw new Error(`algo-ir: engine field ${f} outside a method`);
+    return { ty, c: this.L.engine(this.id(f)) };
   }
 
   private shapeL(): ShapeLowering {
@@ -556,6 +578,10 @@ class Printer implements Cx {
         const v = this.env.get(e.name);
         if (!v) throw new Error(`algo-ir: unknown variable ${e.name}`);
         return this.atom(this.id(e.name), v.ty, this.nat(v.ty), { owned: v.owned });
+      }
+      case 'eng': {
+        const g = this.eng(e.f);
+        return this.atom(g.c, g.ty, this.nat(g.ty));
       }
       case 'bin': return this.bin(e.op, this.expr(e.a), this.expr(e.b));
       case 'not': return { ...X.not(this.expr(e.e)), ty: 'bool', nat: 'bool' };
@@ -829,6 +855,10 @@ class Printer implements Cx {
         const ty = this.fieldOf(s.name, s.f);
         return this.recL().setField(this.id(s.name), s.f, this.fieldVal(this.expr(s.e), recName(this.env.get(s.name)!.ty as RecTy), s.f, ty));
       }
+      case 'setEng': {
+        const g = this.eng(s.f), r = this.expr(s.e);
+        return S.set(g.c, isNum(g.ty) ? this.coerce(r, this.nat(g.ty)) : r.c);
+      }
       case 'run': {
         const fn = this.sigs.get(s.call.fn);
         if (!fn || fn.ret.length !== 0) throw new Error(`algo-ir: run of ${s.call.fn}, which returns a value`);
@@ -837,7 +867,7 @@ class Printer implements Cx {
       case 'if': {
         const c = this.expr(s.c).c;
         let inline: string | undefined;
-        if (!s.else && s.then.length === 1 && (s.then[0].k === 'break' || s.then[0].k === 'set' || s.then[0].k === 'return')) {
+        if (!s.else && s.then.length === 1 && (s.then[0].k === 'break' || s.then[0].k === 'set' || s.then[0].k === 'setEng' || s.then[0].k === 'return')) {
           const inner = this.stmt(s.then[0], 0);
           if (inner.length === 1) inline = inner[0];
         }
@@ -1026,9 +1056,9 @@ export function inlineFn(f: Fn, args: string[], out: string, unset: number): Stm
 // `only`: print only these of `fns` (all are callable): a target that prints its engine methods
 // apart from the free functions (inside its receiver's declaration) prints a family twice;
 // `decls`: whether this print also declares the sets and tables (once per family).
-export function printFns(lowering: Lowering, fns: Fn[], sets: CharSet[] = [], records: RecordDecl[] = [], tables: IntTable[] = [], only?: (f: Fn) => boolean, decls = true): string {
+export function printFns(lowering: Lowering, fns: Fn[], sets: CharSet[] = [], records: RecordDecl[] = [], tables: IntTable[] = [], only?: (f: Fn) => boolean, decls = true, fields: EngineField[] = []): string {
   const all = tables.length && !fns.some((f) => f.name === UNPACK_INTS.name) ? [...fns, UNPACK_INTS] : fns;
-  const p = new Printer(lowering, all, sets, records, tables);
+  const p = new Printer(lowering, all, sets, records, tables, fields);
   const decl = (t: IntTable): string => {
     if (!lowering.intTable) throw new Error('algo-ir: the lowering prints no int tables');
     return lowering.intTable(t.name, packInts(t.data));
