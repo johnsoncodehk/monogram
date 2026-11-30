@@ -664,7 +664,9 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
     emit(`    docLex.push({ offset: tplFrom + lexSrcBase, end: source.length + lexSrcBase, kind: 2, ch: '' });`);
     emit(`    return { endsWithInterp: false, end: source.length };`);
     emit(`  }`);
-    emit(`  throw new Error('Unterminated template literal at offset ' + pos);`);
+    // At the end of the input, where the closer is missing (pos may be one past it: an escape's
+    // backslash as the last character skipped two units).
+    emit(`  throw new Error('Unterminated template literal at offset ' + source.length);`);
     emit(`}`);
   }
   if (indent) emitIndentHelpers(emit, indent, keyValueSep, compactIndicators, docMarkers);
