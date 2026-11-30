@@ -161,7 +161,13 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     ext: def.ext,
     lowering: def.lowering,
     shared,
-    emitParser: (grammar, opts = {}) => def.emitParser(grammar, shared, opts),
+    emitParser: (grammar, opts = {}) => {
+      // TRANSITION (indent mode, src/ir/indent-family.ts): an indent grammar has the strict parser
+      // only. Exit: total parsing over the indent lexer lands (its lexer errors as soft errors).
+      if (grammar.indent && opts.recovery) throw new Error('portable: total parsing of an indent grammar is not supported yet (the emit option `recovery`)');
+      if (grammar.indent && opts.shape) throw new Error('portable: a shape-building parser of an indent grammar is not supported yet (the emit option `shape`)');
+      return def.emitParser(grammar, shared, opts);
+    },
   };
   if (def.emitRunner) target.emitRunner = def.emitRunner;
   registry.set(def.name, target);

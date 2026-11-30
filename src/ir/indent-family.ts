@@ -1,0 +1,591 @@
+// Indent mode's lexer (IndentConfig, src/grammar/types.ts), authored once as algo-ir and printed
+// for each target with the scan family (lex-family.ts lexScanFamily): the whole lexer of an indent
+// grammar, not a set of hooks in a target's dispatch loop. The reference is the interpreter's
+// lexer (src/interpreter/lexer.ts: the `indent` branches of emitLexer, emitIndentHelpers,
+// emitLineStart, emitBlockScalar); each stage below is that lexer's stage, in its order.
+//
+// `lexIndent(s) -> ints`: four ints per token (start, end, kind id * 8 + flags, literal id), then
+// a trailer of four: the error's kind (-1: none), start and end, and the token count (the list is
+// longer than 4 * count after the flow fold merged tokens). Flags: 1 a line terminator before the
+// token, 2 a comment before it, 4 a multi-line flow collection closed before it (the parser's
+// `sameLine` step reads them: parser-ir.ts Step). A target converts the ints to its tokens.
+//
+// Offsets are in the target's native string units. A column is a count of leading spaces, and a
+// difference of two offsets is used as a column only across ASCII indicators and spaces.
+import { type IndentPlan, type LexTok, type ParserIR, buildLexIdPlan, kidOf, lidOf } from './parser-ir.ts';
+import type { TokenPattern } from '../grammar/types.ts';
+import type { Expr, Fn, Stmt } from './algo-ir.ts';
+import { isKeywordLiteral } from '../grammar/grammar-utils.ts';
+
+export const INDENT_LEX_FN = 'lexIndent';
+// The lexer errors of indent mode (LexErr kinds; 0..4 are the token-stream lexer's): the message
+// is `head` + ' at offset ' + the error's start; `quote`: the text start..end stands, quoted, after
+// the head (the interpreter's messages, word for word).
+export const INDENT_ERRORS: readonly { kind: number; head: string; quote?: true }[] = [
+  { kind: 8, head: 'Tab character used in indentation' },
+  { kind: 9, head: 'Flow collection line is not sufficiently indented' },
+  { kind: 10, head: 'Multi-line quoted scalar continuation is not sufficiently indented' },
+  { kind: 11, head: 'Block scalar leading empty line is more indented than content' },
+  { kind: 12, head: 'Undeclared tag handle', quote: true },
+];
+const E_TAB = 8, E_FLOW = 9, E_QUOTED = 10, E_BLOCK_LEAD = 11, E_HANDLE = 12;
+export const TOK_NL = 1, TOK_COMMENT = 2, TOK_FLOW = 4;
+
+type Ex = Expr | string;
+const x = (e: Ex): Expr => (typeof e === 'string' ? { k: 'var', name: e } : e);
+const I = (v: number): Expr => ({ k: 'int', v });
+const F: Expr = { k: 'bool', v: false };
+const T: Expr = { k: 'bool', v: true };
+const bin = (op: Extract<Expr, { k: 'bin' }>['op']) => (a: Ex, b: Ex): Expr => ({ k: 'bin', op, a: x(a), b: x(b) });
+const add = bin('add'), sub = bin('sub'), shl = bin('shl'), shr = bin('shr'), lt = bin('lt'), le = bin('le'), gt = bin('gt'), ge = bin('ge'), eq = bin('eq'), ne = bin('ne'), and2 = bin('and'), or2 = bin('or');
+const all = (...es: Ex[]): Expr => es.map(x).reduce((a, b) => and2(a, b));
+const any = (...es: Ex[]): Expr => (es.length ? es.map(x).reduce((a, b) => or2(a, b)) : F);
+const not = (e: Ex): Expr => ({ k: 'not', e: x(e) });
+const len = (e: Ex): Expr => ({ k: 'len', e: x(e) });
+const code = (i: Ex): Expr => ({ k: 'code', s: x('s'), i: x(i) });
+const litLen = (lit: string): Expr => ({ k: 'litLen', lit });
+const at = (list: string, i: Ex): Expr => ({ k: 'at', list: x(list), i: x(i) });
+const call = (fn: string, ...args: Ex[]): Expr & { k: 'call' } => ({ k: 'call', fn, args: args.map(x) });
+const substr = (a: Ex, b: Ex): Expr => ({ k: 'substr', s: x('s'), a: x(a), b: x(b) });
+const let_ = (name: string, init: Ex): Stmt => ({ k: 'let', name, ty: 'int', init: x(init) });
+const set = (name: string, e: Ex): Stmt => ({ k: 'set', name, e: x(e) });
+const inc = (name: string, by: Ex = I(1)): Stmt => set(name, add(name, by));
+const if_ = (c: Ex, then: Stmt[], els?: Stmt[]): Stmt => ({ k: 'if', c: x(c), then, else: els });
+const while_ = (c: Ex, body: Stmt[]): Stmt => ({ k: 'while', c: x(c), body });
+const ret = (e: Ex): Stmt => ({ k: 'return', es: [x(e)] });
+const push = (list: string, e: Ex): Stmt => ({ k: 'push', list, e: x(e) });
+const setAt = (list: string, i: Ex, e: Ex): Stmt => ({ k: 'setAt', list, i: x(i), e: x(e) });
+const BREAK: Stmt = { k: 'break' };
+const isOne = (v: Ex, cs: number[]): Expr => any(...[...new Set(cs)].map((c) => eq(v, I(c))));
+// Whether the literal stands in s at i, for any i >= 0 (hasAt takes i <= len(s)).
+const has = (i: Ex, lit: string): Expr => all(le(i, len('s')), { k: 'hasAt', s: x('s'), i: x(i), lit });
+// Bit b of a non-negative int (the IR has no bitwise and).
+const bit = (v: Ex, b: number): Expr => sub(shr(v, I(b)), shl(shr(v, I(b + 1)), I(1)));
+const sig = (name: string, doc: string, params: string[], retTy: 'int' | 'bool', body: Stmt[]): Fn =>
+  ({ name, doc, params: [{ name: 's', ty: 'str' }, ...params.map((p) => ({ name: p, ty: 'int' as const }))], ret: [retTy], body });
+
+const AT = 'lexIndAt', SEP_AFTER = 'lexIndSepAfter', KEY_SEP_AT = 'lexIndKeySepAt', LINE_HAS_KEY = 'lexIndLineHasKeySep',
+  STARTS_BLOCK = 'lexIndStartsBlock', COMPACT_NESTS = 'lexIndCompactNests', DASH_AFTER = 'lexIndDashAfter', MARKER_AT = 'lexIndMarkerAt',
+  BS_SIG = 'lexIndBlockHeader', BLANK = 'lexIndBlank', SPAN_EQ = 'lexIndSpanEq', HAS_LT = 'lexIndHasLineTerm', CP_LEN = 'lexIndCharLen';
+const A = (i: Ex): Expr => call(AT, 's', i);   // the unit at i, or -1 outside s (the interpreter's charCodeAt giving NaN)
+const WS = [32, 9], EOL = [10, 13];
+
+export type IndentHost = {
+  // A scanner Fn of a token pattern under a name of its own (pushed by the caller's family).
+  scanner(name: string, pattern: TokenPattern, skip: boolean): Fn;
+  // The name of the matcher of a pattern (the family's own, registered there).
+  matcher(pattern: TokenPattern): string;
+  // The literals a token's text can be (lex-family.ts tokenLiterals).
+  tokenLiterals(t: LexTok): string[];
+};
+
+export const scannerNameOf = (tok: string): string => `lexScan${tok.replace(/[^A-Za-z0-9]/g, '_')}`;
+
+// The sniffs over the source (the interpreter's emitIndentHelpers, statement for statement).
+function sniffs(c: IndentPlan): Fn[] {
+  const kv = c.keyValueSep, kvL = litLen(kv);
+  const compact = c.compactIndicators.filter((ch) => ch.length === 1).map((ch) => ch.charCodeAt(0));
+  const n = len('s');
+  // The quoted-region skips of the two line scans; `strict`: an unterminated quote ends the scan.
+  const dq = (strict: boolean): Stmt[] => [inc('i'),
+    while_(all(lt('i', n), ne(code('i'), I(34)), ne(code('i'), I(10)), ...(strict ? [ne(code('i'), I(13))] : [])), [if_(eq(code('i'), I(92)), [inc('i')]), inc('i')]),
+    ...(strict ? [if_(ne(A('i'), I(34)), [BREAK])] : [])];
+  const sq = (strict: boolean): Stmt[] => [inc('i'),
+    while_(all(lt('i', n), ne(code('i'), I(10)), ...(strict ? [ne(code('i'), I(13))] : [])), [if_(all(eq(code('i'), I(39)), ne(A(add('i', I(1))), I(39))), [BREAK]), if_(eq(code('i'), I(39)), [inc('i')]), inc('i')]),
+    ...(strict ? [if_(ne(A('i'), I(39)), [BREAK])] : [])];
+  const lineScan = (strict: boolean): Stmt[] => [
+    while_(lt('i', n), [
+      let_('ch', code('i')),
+      if_(isOne('ch', EOL), [BREAK]),
+      if_(eq('ch', I(34)), dq(strict), [if_(eq('ch', I(39)), sq(strict), [
+        if_(all(isOne('ch', WS), eq(A(add('i', I(1))), I(35))), [BREAK]),
+        if_(call(KEY_SEP_AT, 's', 'i'), [ret(T)]),
+      ])]),
+      inc('i'),
+    ]),
+    ret(F),
+  ];
+  return [
+    sig(AT, 'The unit of s at i, or -1 outside s.', ['i'], 'int', [if_(any(lt('i', I(0)), ge('i', n)), [ret(I(-1))]), ret(code('i'))]),
+    sig(SEP_AFTER, 'Whether i is the end of s or at a space, tab or line break.', ['i'], 'bool', [if_(ge('i', n), [ret(T)]), ret(isOne(code('i'), [...WS, ...EOL]))]),
+    sig(KEY_SEP_AT, 'Whether the key / value separator stands at i, followed by white space, a line break, a flow indicator or the end.', ['i'], 'bool', [
+      if_(not(has('i', kv)), [ret(F)]),
+      if_(ge(add('i', kvL), n), [ret(T)]),
+      ret(isOne(code(add('i', kvL)), [...WS, ...EOL, 44, 91, 93, 123, 125])),
+    ]),
+    sig(LINE_HAS_KEY, 'Whether the line from i carries a key separator (quoted regions skipped; an unterminated quote or a comment ends the scan).', ['i0'], 'bool', [let_('i', 'i0'), ...lineScan(true)]),
+    sig(STARTS_BLOCK, 'Whether the line content at i0 begins a block-structural node (whose leading white space is its indentation); prop: a node property counts.', ['i0', 'prop'], 'bool', [
+      let_('c0', A('i0')),
+      if_(isOne('c0', [91, 123, 42]), [ret(F)]),
+      if_(all(lt('i0', n), isOne('c0', compact), call(SEP_AFTER, 's', add('i0', I(1)))), [ret(T)]),
+      if_(all(has('i0', kv), call(SEP_AFTER, 's', add('i0', kvL))), [ret(T)]),
+      if_(isOne('c0', [38, 33]), [ret(ne('prop', I(0)))]),
+      let_('i', 'i0'), ...lineScan(false),
+    ]),
+    sig(COMPACT_NESTS, "Whether a compact indicator's inline content at i0 begins a nested block collection (through up to two node properties).", ['i0'], 'bool', [
+      let_('i', 'i0'), let_('k', I(0)),
+      while_(lt('k', I(2)), [
+        if_(not(isOne(A('i'), [38, 33])), [BREAK]),
+        inc('i'),
+        while_(all(lt('i', n), not(call(SEP_AFTER, 's', 'i')), ne(code('i'), I(44))), [inc('i')]),
+        while_(all(lt('i', n), isOne(code('i'), WS)), [inc('i')]),
+        inc('k'),
+      ]),
+      if_(any(ge('i', n), isOne(code('i'), EOL)), [ret(F)]),
+      if_(all(isOne(code('i'), compact), call(SEP_AFTER, 's', add('i', I(1)))), [ret(T)]),
+      ret(call(STARTS_BLOCK, 's', 'i', I(0))),
+    ]),
+    sig(DASH_AFTER, 'Whether spaces and then a `-` entry indicator follow i.', ['i'], 'bool', [
+      let_('q', 'i'), while_(all(lt('q', n), eq(code('q'), I(32))), [inc('q')]),
+      ret(all(gt('q', 'i'), eq(A('q'), I(45)), call(SEP_AFTER, 's', add('q', I(1))))),
+    ]),
+    sig(MARKER_AT, 'Whether a document marker stands at i, followed by white space, a line break or the end.', ['i'], 'bool', [
+      ...(c.blockScalar?.documentMarkers ?? []).map((m) => if_(all(has('i', m), call(SEP_AFTER, 's', add('i', litLen(m)))), [ret(T)])),
+      ret(F),
+    ]),
+    // /[|>](?:[1-9][+-]?|[+-][1-9]?|[+-]|)[ \t]*(?:(?<=[ \t])#[^\n]*)?(?:\r?\n|$)/y at the introducer p
+    sig(BS_SIG, "Whether a block scalar's header runs from the introducer at p to the end of its line: indicators, white space, a comment after white space.", ['p'], 'bool', [
+      let_('i', add('p', I(1))),
+      if_(all(ge(A('i'), I(49)), le(A('i'), I(57))), [inc('i'), if_(isOne(A('i'), [43, 45]), [inc('i')])],
+        [if_(isOne(A('i'), [43, 45]), [inc('i'), if_(all(ge(A('i'), I(49)), le(A('i'), I(57))), [inc('i')])])]),
+      let_('j', 'i'), while_(isOne(A('j'), WS), [inc('j')]),
+      if_(all(gt('j', 'i'), eq(A('j'), I(35))), [while_(all(lt('j', n), ne(code('j'), I(10))), [inc('j')])]),
+      if_(ge('j', n), [ret(T)]),
+      ret(any(eq(code('j'), I(10)), all(eq(code('j'), I(13)), eq(A(add('j', I(1))), I(10))))),
+    ]),
+    // String.prototype.trim's white space: the ASCII units and the wide characters, as literals.
+    sig(BLANK, 'Whether s[a, b) is white space only (what trim removes).', ['a', 'b'], 'bool', [
+      let_('i', 'a'),
+      while_(lt('i', 'b'), [
+        let_('w', I(0)),
+        if_(isOne(code('i'), [9, 10, 11, 12, 13, 32]), [set('w', I(1))]),
+        ...[' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', '　', '﻿']
+          .map((ch) => if_(all(eq('w', I(0)), has('i', ch)), [set('w', litLen(ch))])),
+        if_(eq('w', I(0)), [ret(F)]),
+        inc('i', 'w'),
+      ]),
+      ret(T),
+    ]),
+    sig(SPAN_EQ, 'Whether s[a, b) and the span of the same length at c hold the same units.', ['a', 'b', 'c'], 'bool', [
+      if_(gt(add('c', sub('b', 'a')), n), [ret(F)]),
+      let_('i', I(0)),
+      while_(lt('i', sub('b', 'a')), [if_(ne(code(add('a', 'i')), code(add('c', 'i'))), [ret(F)]), inc('i')]),
+      ret(T),
+    ]),
+    sig(HAS_LT, 'Whether s[a, b) holds a line terminator (LF, CR, U+2028, U+2029).', ['a', 'b'], 'bool', [
+      let_('i', 'a'),
+      while_(lt('i', 'b'), [if_(any(isOne(code('i'), EOL), has('i', ' '), has('i', ' ')), [ret(T)]), inc('i')]),
+      ret(F),
+    ]),
+    // One UTF-16 unit of the interpreter's is a whole character here, except half of a surrogate
+    // pair: the width of the character at i in this target's units (litLen tells the units apart).
+    sig(CP_LEN, 'The units of the character at i (i < len(s)).', ['i'], 'int', [
+      let_('c', code('i')),
+      if_(eq(litLen('é'), I(1)), [ret(I(1))]),
+      if_(lt('c', I(0xc0)), [ret(I(1))]),
+      let_('w', I(2)), if_(ge('c', I(0xe0)), [set('w', I(3))]), if_(ge('c', I(0xf0)), [set('w', I(4))]),
+      if_(gt(add('i', 'w'), n), [ret(sub(n, 'i'))]),
+      ret('w'),
+    ]),
+  ];
+}
+
+export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost): Fn[] {
+  const ids = buildLexIdPlan(ir);
+  const kid = (name: string): number => { const k = kidOf(ids, name); if (!(k > 0)) throw new Error(`indent-family: ${name} is not a token of the grammar`); return k; };
+  const lid = (text: string): number => lidOf(ids, text);
+  const fns: Fn[] = [];
+  let uid = 0;
+  const u = (name: string): string => `${name}${uid++}`;
+  const toks = ir.tokens.filter((t) => !(c.blockScalar && t.name === c.blockScalar.token));
+  const anyKeyword = ids.lids.slice(1).some(isKeywordLiteral);
+  const kIndent = kid(c.indentToken), kDedent = kid(c.dedentToken), kNewline = kid(c.newlineToken);
+  const structKids = new Set([kIndent, kDedent, kNewline, ...(c.blockScalar ? [kid(c.blockScalar.token)] : [])]);
+  const foldKids = c.foldTokens.map(kid), flowSepKids = c.flowSepAfter.map(kid);
+  const plainCont = c.foldTokens.length ? c.foldTokens[c.foldTokens.length - 1]! : null;
+  const flowOpenLids = c.flowOpen.map(lid).filter((l) => l > 0), flowCloseLids = c.flowClose.map(lid).filter((l) => l > 0);
+  const kv = c.keyValueSep, kvLid = lid(kv);
+  const ts = c.tagScope;
+  // A named token is a literal only as a KEYWORD (the interpreter's matchLiteral: a punctuation
+  // literal matches a punctuation token alone), so its literal id is a keyword's or 0: a token
+  // whose text is `:` is not the separator.
+  const litsOfTok = (t: LexTok): string[] => host.tokenLiterals(t).filter(isKeywordLiteral);
+  const litsOf = (name: string): string[] => litsOfTok(ir.tokens.find((t) => t.name === name)!);
+  const KW_LID = 'lexIndKeywordLid';
+  let kwLidUsed = false;
+  const kwLid = (a: Ex, b: Ex): Expr => { kwLidUsed = true; return call(KW_LID, 's', a, b); };
+  // The literal id of the token s[a, b) of a kind: 0 where its text can be no literal.
+  const lidFor = (may: boolean, a: Ex, b: Ex): Expr => (may ? kwLid(a, b) : I(0));
+
+  // ── state ──
+  const n = len('s');
+  const tokN = shr(len('out'), I(2));
+  const prevKf = at('out', sub(len('out'), I(2))), prevLid = at('out', sub(len('out'), I(1)));
+  const prevKid = shr(prevKf, I(3));
+  const prevPunctIs = (lids: number[]): Expr => { const l = lids.filter((v) => v > 0); return l.length ? all(eq(prevKid, I(0)), isOne(prevLid, l)) : F; };
+  const top = at('st', sub('sp', I(1)));
+  const stPush = (v: Ex): Stmt[] => [if_(lt('sp', len('st')), [setAt('st', 'sp', v)], [push('st', v)]), inc('sp')];
+  const fail = (kind: number, off: Ex, end: Ex): Stmt[] => [set('errK', I(kind)), set('errOff', off), set('errEnd', end), set('h', I(1))];
+  const ok = eq('errK', I(-1));
+
+  // The tag-handle scope (tagScope): `hs` holds every handle a directive declared, as spans;
+  // [declLo, declHi) are the ones in force, [pendLo, len) the ones the next document takes.
+  const handleFn = ts ? host.matcher(ts.handle) : '', leadFn = ts ? host.matcher(ts.directiveLead) : '';
+  const tagHook = (k: number, off: Ex, end: Ex): Stmt[] => {
+    if (!ts) return [];
+    const text = substr(off, end);
+    if (ts.directiveTokens.map(kid).includes(k)) {
+      const i = u('di'), e1 = u('de'), e2 = u('dh');
+      return [let_(i, I(0)), while_(le(i, sub(end, off)), [
+        let_(e1, call(leadFn, text, i)),
+        if_(ge(e1, I(0)), [let_(e2, call(handleFn, text, e1)), if_(ge(e2, I(0)), [if_(gt(e2, e1), [push('hs', add(off, e1)), push('hs', add(off, e2))]), BREAK])]),
+        inc(i),
+      ])];
+    }
+    if (ts.activateTokens.map(kid).includes(k)) return [set('declLo', 'pendLo'), set('declHi', len('hs')), set('pendLo', len('hs'))];
+    if (ts.resetTokens.map(kid).includes(k)) return [set('declLo', len('hs')), set('declHi', len('hs')), set('pendLo', len('hs'))];
+    if (kid(ts.tagToken) === k) {
+      const e = u('te'), known = u('tk'), j = u('tj');
+      return [let_(e, call(handleFn, text, I(0))), if_(gt(e, I(0)), [
+        let_(known, I(0)),
+        ...ts.builtinHandles.map((b) => if_(all(eq(e, litLen(b)), has(off, b)), [set(known, I(1))])),
+        let_(j, 'declLo'),
+        while_(all(eq(known, I(0)), lt(j, 'declHi')), [
+          if_(all(eq(sub(at('hs', add(j, I(1))), at('hs', j)), e), call(SPAN_EQ, 's', off, add(off, e), at('hs', j))), [set(known, I(1))]),
+          inc(j, I(2)),
+        ]),
+        if_(eq(known, I(0)), fail(E_HANDLE, off, add(off, e))),
+      ])];
+    }
+    return [];
+  };
+  // A token pushed (the interpreter's tkPush): its flags, then what the push changes.
+  const tok = (k: number, lidE: Ex, off: Ex, end: Ex, litLid = 0): Stmt[] => [
+    push('out', off), push('out', end),
+    push('out', add(I(k * 8), add('pNl', add(shl('pCmt', I(1)), shl('pFlow', I(2)))))), push('out', lidE),
+    set('pNl', I(0)), set('pCmt', I(0)), set('pFlow', I(0)),
+    ...(structKids.has(k) ? [] : [set('content', I(1)), set('lead', I(0))]),
+    ...(k === 0 && flowOpenLids.includes(litLid) ? [
+      // entering the outermost flow right after a `:` / `-` block indicator arms the indent rule of a flow's lines
+      if_(eq('flow', I(0)), [
+        set('flowCol', I(-1)),
+        if_(all(ge(len('out'), I(8)), eq(shr(at('out', sub(len('out'), I(6))), I(3)), I(0)), isOne(at('out', sub(len('out'), I(5))), [kvLid, lid('-')].filter((l) => l > 0))), [set('flowCol', top)]),
+        set('flowNl', I(0)),
+      ]),
+      inc('flow'),
+    ] : []),
+    ...(k === 0 && flowCloseLids.includes(litLid) ? [
+      if_(gt('flow', I(0)), [set('flow', sub('flow', I(1)))]),
+      if_(eq('flow', I(0)), [set('flowCol', I(-1)), if_(eq('flowNl', I(1)), [set('pFlow', I(1))]), set('flowNl', I(0))]),
+    ] : []),
+    ...tagHook(k, off, end),
+  ];
+
+  // ── the line start: blank and comment lines, then INDENT / DEDENT / NEWLINE and the plain fold ──
+  const lineStart = (): Stmt[] => {
+    const cmt = c.comment;
+    const foldLine: Stmt[] = plainCont === null ? [] : [
+      if_(all(gt(tokN, I(0)), isOne(prevKid, foldKids), not(call(LINE_HAS_KEY, 's', 'pos'))), [
+        ...stPush('col'), ...tok(kIndent, I(0), 'pos', 'pos'),
+        let_('fe', 'pos'),
+        while_(all(lt('fe', n), not(isOne(code('fe'), EOL)), ...(cmt !== null ? [not(all(isOne(code('fe'), WS), has(add('fe', I(1)), cmt)))] : [])), [inc('fe')]),
+        let_('fb', 'fe'), while_(all(gt('fb', 'pos'), isOne(code(sub('fb', I(1))), WS)), [set('fb', sub('fb', I(1)))]),
+        ...tok(kid(plainCont), lidFor(litsOf(plainCont).length > 0, 'pos', 'fb'), 'pos', 'fb'),
+        set('pos', 'fe'), set('ls', I(0)), set('fold', I(1)),
+      ]),
+    ];
+    return [if_(all(eq('h', I(0)), eq('flow', I(0)), eq('ls', I(1))), [
+      set('h', I(1)),
+      let_('p', 'pos'), let_('col', I(0)),
+      while_(all(lt('p', n), eq(code('p'), I(32))), [inc('p'), inc('col')]),
+      if_(ge('p', n), [set('pos', 'p'), set('ls', I(0))], [
+        let_('ch', code('p')),
+        if_(isOne('ch', EOL), [set('pos', add('p', I(1))), if_(all(eq('ch', I(13)), eq(A('pos'), I(10))), [inc('pos')])], [
+          let_('go', I(1)),
+          if_(eq('ch', I(9)), [
+            let_('b', 'p'), while_(isOne(A('b'), WS), [inc('b')]),
+            let_('bc', A('b')),
+            if_(any(ge('b', n), isOne('bc', EOL)), [
+              set('pos', 'b'), if_(all(eq('bc', I(13)), eq(A(add('pos', I(1))), I(10))), [inc('pos', I(2))], [if_(lt('b', n), [inc('pos')])]),
+              set('go', I(0)),
+            ], [
+              // a tab is illegal where the leading white space is a block-structural node's indentation
+              if_(call(STARTS_BLOCK, 's', 'b', I(1)), [...fail(E_TAB, 'p', 'p'), set('go', I(0))]),
+            ]),
+          ]),
+          ...(cmt !== null ? [if_(all(eq('go', I(1)), has('p', cmt), ...(c.commentExcept !== null ? [not(has(add('p', litLen(cmt)), c.commentExcept))] : [])), [
+            let_('ce', 'p'), while_(all(lt('ce', n), ne(code('ce'), I(10))), [inc('ce')]),
+            set('pos', 'ce'), set('pCmt', I(1)), set('go', I(0)),
+          ])] : []),
+          if_(eq('go', I(1)), [
+            set('pos', 'p'), set('lineCol', 'col'),
+            let_('fold', I(0)),
+            if_(gt('col', top), [
+              ...foldLine,
+              if_(eq('fold', I(0)), [...stPush('col'), ...tok(kIndent, I(0), 'pos', 'pos')]),
+            ], [
+              while_(all(gt('sp', I(1)), gt(top, 'col')), [set('sp', sub('sp', I(1))), ...tok(kDedent, I(0), 'pos', 'pos')]),
+              if_(lt('col', 'keyCol'), [set('keyCol', I(-1))]),
+              if_(all(eq('content', I(1)), eq(top, 'col')), tok(kNewline, I(0), 'pos', 'pos')),
+            ]),
+            if_(eq('fold', I(0)), [set('ls', I(0)), set('lead', I(1))]),
+          ]),
+        ]),
+      ]),
+    ])];
+  };
+
+  // ── white space and line breaks ──
+  const blank = (): Stmt[] => {
+    const closeCodes = c.flowClose.filter((ch) => ch.length === 1).map((ch) => ch.charCodeAt(0));
+    return [
+      if_(all(eq('h', I(0)), isOne('cc', WS)), [
+        set('h', I(1)),
+        // a tab between a block indicator and the block-structural node it introduces is that node's indentation
+        if_(all(eq('flow', I(0)), gt(tokN, I(0)), prevPunctIs([...c.compactIndicators.map(lid), kvLid])), [
+          let_('wq', 'pos'), let_('wt', I(0)),
+          while_(isOne(A('wq'), WS), [if_(eq(code('wq'), I(9)), [set('wt', I(1))]), inc('wq')]),
+          let_('wp', I(1)), if_(eq(prevLid, I(kvLid)), [set('wp', I(0))]),
+          if_(all(eq('wt', I(1)), call(STARTS_BLOCK, 's', 'wq', 'wp')), fail(E_TAB, 'pos', 'pos')),
+        ]),
+        if_(ok, [inc('pos')]),
+      ]),
+      if_(all(eq('h', I(0)), isOne('cc', EOL)), [
+        set('h', I(1)),
+        inc('pos'), if_(all(eq('cc', I(13)), eq(A('pos'), I(10))), [inc('pos')]),
+        if_(eq('flow', I(0)), [set('ls', I(1))], [
+          set('flowNl', I(1)),
+          // inside a value / item flow a content line is indented more than the enclosing block column
+          if_(ge('flowCol', I(0)), [
+            let_('nc', I(0)), while_(eq(A(add('pos', 'nc')), I(32)), [inc('nc')]),
+            let_('nq', add('pos', 'nc')), while_(isOne(A('nq'), WS), [inc('nq')]),
+            let_('nf', A('nq')),
+            if_(all(lt('nq', n), not(isOne('nf', EOL)), ...(c.comment !== null ? [not(has('nq', c.comment))] : []), not(isOne('nf', closeCodes)), le('nc', 'flowCol')), fail(E_FLOW, 'nq', 'nq')),
+          ]),
+        ]),
+      ]),
+    ];
+  };
+
+  // ── a block scalar: the introducer's line and every following line indented as its content ──
+  const blockScalar = (): Stmt[] => {
+    const bs = c.blockScalar;
+    if (!bs) return [];
+    const intro = bs.introducers.filter((ch) => ch.length === 1).map((ch) => ch.charCodeAt(0));
+    const kTok = kid(bs.token);
+    const lineBreakAfter = (p: string, at0: string, c0: string): Stmt[] => [set(p, add(at0, I(1))), if_(all(eq(c0, I(13)), eq(A(p), I(10))), [inc(p)])];
+    return [if_(all(eq('h', I(0)), eq('flow', I(0)), isOne('cc', intro), call(BS_SIG, 's', 'pos')), [
+      set('h', I(1)),
+      let_('lb', 'pos'), while_(all(gt('lb', I(0)), ne(code(sub('lb', I(1))), I(10))), [set('lb', sub('lb', I(1)))]),
+      while_(all(lt('lb', 'pos'), isOne(code('lb'), WS)), [inc('lb')]),
+      let_('root', I(0)),
+      if_(all(eq('lineCol', I(0)), any(eq('lb', 'pos'), ...bs.documentMarkers.map((m) => all(has('lb', `${m} `), le(add('lb', litLen(`${m} `)), 'pos'))))), [set('root', I(1))]),
+      let_('parent', top), if_(eq('root', I(1)), [set('parent', I(-1))]),
+      let_('bi', add('pos', I(1))), if_(isOne(A('bi'), [43, 45]), [inc('bi')]),
+      let_('bd', A('bi')),
+      let_('explicit', I(0)), if_(all(ge('bd', I(49)), le('bd', I(57))), [set('explicit', I(1))]),
+      let_('pinned', I(-1)), if_(all(eq('explicit', I(1)), eq('root', I(0))), [set('pinned', add(top, sub('bd', I(48))))]),
+      let_('p', 'pos'), while_(all(lt('p', n), ne(code('p'), I(10))), [inc('p')]), if_(lt('p', n), [inc('p')]),
+      let_('maxLead', I(-1)), let_('saw', I(0)), let_('stop', I(0)),
+      while_(all(lt('p', n), eq('stop', I(0))), [
+        let_('q', 'p'), let_('bc', I(0)),
+        while_(all(lt('q', n), eq(code('q'), I(32))), [inc('q'), inc('bc')]),
+        if_(ge('q', n), [set('p', 'q'), set('stop', I(1))], [
+          let_('qc', code('q')),
+          if_(isOne('qc', EOL), [if_(all(eq('saw', I(0)), gt('bc', 'maxLead')), [set('maxLead', 'bc')]), ...lineBreakAfter('p', 'q', 'qc')], [
+            let_('tabBlank', I(0)),
+            if_(eq('qc', I(9)), [
+              let_('t', 'q'), while_(isOne(A('t'), WS), [inc('t')]),
+              let_('tc', A('t')),
+              if_(any(ge('t', n), isOne('tc', EOL)), [
+                set('tabBlank', I(1)),
+                if_(le('bc', 'parent'), [...fail(E_TAB, 'q', 'q'), set('stop', I(1))], [
+                  if_(all(eq('saw', I(0)), gt('bc', 'maxLead')), [set('maxLead', 'bc')]),
+                  ...lineBreakAfter('p', 't', 'tc'),
+                ]),
+              ]),
+            ]),
+            if_(eq('tabBlank', I(0)), [
+              if_(all(eq('bc', I(0)), call(MARKER_AT, 's', 'q')), [set('stop', I(1))], [
+                let_('isContent', I(0)),
+                if_(ge('pinned', I(0)), [if_(ge('bc', 'pinned'), [set('isContent', I(1))])], [if_(gt('bc', 'parent'), [set('isContent', I(1))])]),
+                if_(eq('isContent', I(1)), [
+                  if_(all(eq('saw', I(0)), gt('maxLead', 'bc'), eq('explicit', I(0))), [...fail(E_BLOCK_LEAD, 'q', 'q'), set('stop', I(1))], [
+                    set('saw', I(1)),
+                    let_('e', 'q'), while_(all(lt('e', n), ne(code('e'), I(10))), [inc('e')]),
+                    set('p', 'e'), if_(lt('e', n), [inc('p')]),
+                  ]),
+                ], [set('stop', I(1))]),
+              ]),
+            ]),
+          ]),
+        ]),
+      ]),
+      if_(ok, [
+        let_('be', 'p'), if_(ge('p', n), [set('be', n)]),
+        ...tok(kTok, lidFor(anyKeyword, 'pos', 'be'), 'pos', 'be'),
+        set('pos', 'p'), set('ls', I(1)),
+      ]),
+    ])];
+  };
+
+  // ── the flow `key: value` separator glued to a quoted key or a flow close ──
+  const flowSep = (): Stmt[] => (flowSepKids.length === 0 ? [] : [
+    if_(all(eq('h', I(0)), gt('flow', I(0)), gt(tokN, I(0)), has('pos', kv), any(isOne(prevKid, flowSepKids), prevPunctIs(flowCloseLids))), [
+      set('h', I(1)), ...tok(0, I(kvLid), 'pos', add('pos', litLen(kv)), kvLid), inc('pos', litLen(kv)),
+    ]),
+  ]);
+
+  // ── the token matchers, in declaration order: the block pattern outside flow, the plain one inside ──
+  const matchers = (): Stmt[] => toks.flatMap((t): Stmt[] => {
+    const v = c.variants[t.name] ?? {};
+    const k = kid(t.name), plain = scannerNameOf(t.name);
+    let block = plain;
+    if (v.blockPattern !== undefined) { const f = host.scanner(`${t.name}_block`, v.blockPattern, t.skip); fns.push(f); block = f.name; }
+    const r = u('r');
+    const scan: Stmt[] = v.blockPattern !== undefined || v.blockOnly
+      ? [if_(eq('flow', I(0)), [set(r, call(block, 's', 'pos'))], v.blockOnly ? [] : [set(r, call(plain, 's', 'pos'))])]
+      : [set(r, call(plain, 's', 'pos'))];
+    const lits = litsOfTok(t).length > 0;
+    const quoted: Stmt[] = [];
+    if (v.string && c.blockScalar) {
+      const kk = u('k'), cut = u('cut'), par = u('par'), bad = u('bad'), e = u('e'), spn = u('sp'), mk = u('mk');
+      quoted.push(if_(call(HAS_LT, 's', 'pos', r), [
+        // a document marker at the start of a line inside the scalar is a document boundary: the token ends before that line
+        let_(cut, I(-1)), let_(kk, 'pos'),
+        while_(all(lt(kk, r), lt(cut, I(0))), [if_(all(eq(code(kk), I(10)), call(MARKER_AT, 's', add(kk, I(1)))), [set(cut, kk)]), inc(kk)]),
+        if_(ge(cut, I(0)), [...tok(k, lidFor(lits, 'pos', cut), 'pos', cut), set('pos', cut), set('h', I(1))], [
+          // each non-blank continuation line is indented more than the scalar's parent node
+          if_(eq('flow', I(0)), [
+            let_(mk, I(0)),
+            ...(c.blockScalar.documentMarkers.length ? [if_(gt(tokN, I(0)), c.blockScalar.documentMarkers.map((m) =>
+              if_(all(eq(sub(at('out', sub(len('out'), I(3))), at('out', sub(len('out'), I(4)))), litLen(m)), has(at('out', sub(len('out'), I(4))), m)), [set(mk, I(1))])))] : []),
+            let_(par, 'lineCol'),
+            if_(eq('lead', I(1)), [set(par, I(-1)), if_(gt('sp', I(1)), [set(par, at('st', sub('sp', I(2))))])], [if_(eq(mk, I(1)), [set(par, I(-1))])]),
+            let_(bad, I(-1)), set(kk, 'pos'),
+            while_(all(lt(kk, r), lt(bad, I(0))), [
+              if_(eq(code(kk), I(10)), [
+                let_(e, add(kk, I(1))), while_(all(lt(e, r), ne(code(e), I(10))), [inc(e)]),
+                if_(not(call(BLANK, 's', add(kk, I(1)), e)), [
+                  let_(spn, I(0)), while_(all(lt(add(add(kk, I(1)), spn), e), eq(code(add(add(kk, I(1)), spn)), I(32))), [inc(spn)]),
+                  if_(le(spn, par), [set(bad, add(kk, I(1)))]),
+                ]),
+              ]),
+              inc(kk),
+            ]),
+            if_(ge(bad, I(0)), fail(E_QUOTED, bad, bad)),
+          ]),
+        ]),
+      ]));
+    }
+    // a comment indicator opens a comment only at a line start or after white space: glued, it
+    // refuses the match and every matcher after it (the punctuation follows)
+    const glued: Stmt[] = c.comment === null ? [] : [if_(all(eq('h', I(0)), has('pos', c.comment), gt('pos', I(0)), not(isOne(code(sub('pos', I(1))), [...WS, ...EOL]))), [set('mstop', I(1))])];
+    const take: Stmt[] = t.skip
+      ? [if_(call(HAS_LT, 's', 'pos', r), [set('pNl', I(1))]), ...(c.comment !== null ? [if_(has('pos', c.comment), [set('pCmt', I(1))])] : []), set('pos', r), set('h', I(1))]
+      : [...tok(k, lidFor(lits, 'pos', r), 'pos', r), set('pos', r), set('h', I(1))];
+    return [if_(all(eq('h', I(0)), eq('mstop', I(0))), [
+      let_(r, I(-1)), ...scan,
+      if_(ge(r, I(0)), [...quoted, ...glued, if_(all(eq('h', I(0)), eq('mstop', I(0))), take)]),
+    ])];
+  });
+
+  // ── punctuation, longest first; a compact indicator's inline node nests at its own column ──
+  const puncts = (): Stmt[] => ir.puncts.map((lit): Stmt => {
+    const L = litLen(lit), l = lid(lit);
+    const isKv = lit === kv, isCompact = c.compactIndicators.includes(lit), isQ = lit === '?';
+    const was = u('was'), pair = u('pair'), nest = u('nest'), q = u('q'), cc0 = u('c');
+    return if_(all(eq('h', I(0)), has('pos', lit)), [
+      set('h', I(1)),
+      let_(was, 'lead'),
+      ...(isQ ? [if_(all(eq('flow', I(0)), eq(was, I(1))), [set('keyCol', 'lineCol')])] : []),
+      ...tok(0, I(l), 'pos', add('pos', L), l), inc('pos', L),
+      let_(nest, I(0)),
+      // the value half of a line-lead `? key` at the same column, a `-` sequence on its line: nests too
+      ...(isKv ? [let_(pair, I(0)), if_(all(eq(was, I(1)), eq('lineCol', 'keyCol')), [set(pair, I(1))]),
+        if_(eq(pair, I(1)), [if_(call(DASH_AFTER, 's', 'pos'), [set(nest, I(1))]), set('keyCol', I(-1))])] : []),
+      ...(isCompact ? [if_(eq(was, I(1)), [set(nest, I(1))])] : []),
+      ...(isKv || isCompact ? [if_(all(eq('flow', I(0)), eq(nest, I(1))), [
+        let_(q, 'pos'), while_(all(lt(q, n), eq(code(q), I(32))), [inc(q)]),
+        let_(cc0, A(q)),
+        if_(all(gt(q, 'pos'), lt(q, n), not(isOne(cc0, EOL)), ...(c.comment !== null ? [not(has(q, c.comment))] : []),
+          gt(add('lineCol', sub(q, sub('pos', L))), top), call(COMPACT_NESTS, 's', q)), [
+          ...stPush(add('lineCol', sub(q, sub('pos', L)))), ...tok(kIndent, I(0), q, q), set('lead', I(1)),
+        ]),
+      ])] : []),
+    ]);
+  });
+
+  // ── a character no token starts with, right after a plain scalar in a flow: more of that scalar ──
+  const midScalar = (): Stmt[] => (plainCont === null ? [] : [
+    if_(all(eq('h', I(0)), gt('flow', I(0)), gt(tokN, I(0)), isOne(prevKid, foldKids)), [
+      set('h', I(1)),
+      let_('me', add('pos', call(CP_LEN, 's', 'pos'))),
+      let_('mb', call(scannerNameOf(plainCont), substr('me', n), I(0))),
+      if_(gt('mb', I(0)), [inc('me', 'mb')]),
+      ...tok(kid(plainCont), lidFor(litsOf(plainCont).length > 0, 'pos', 'me'), 'pos', 'me'), set('pos', 'me'),
+    ]),
+  ]);
+
+  // ── the end: DEDENTs, then a plain scalar folded across a line break inside a flow is ONE token ──
+  const foldMay = c.foldTokens.some((t) => litsOf(t).length > 0);
+  const q4 = (i: Ex, f: number): Expr => add(shl(i, I(2)), I(f));
+  const merge = (): Stmt[] => (foldKids.length === 0 ? [set('w', tokN)] : [
+    let_('depth', I(0)), let_('r', I(0)), let_('total', tokN),
+    while_(lt('r', 'total'), [
+      let_('kf', at('out', q4('r', 2))), let_('mk', shr('kf', I(3))), let_('mt', at('out', q4('r', 3))),
+      let_('joined', I(0)),
+      if_(all(gt('depth', I(0)), gt('w', I(0)), eq(bit('kf', 1), I(0)), isOne('mk', foldKids)), [
+        let_('pk', at('out', q4(sub('w', I(1)), 2))),
+        if_(isOne(shr('pk', I(3)), foldKids), [
+          setAt('out', q4(sub('w', I(1)), 1), at('out', q4('r', 1))),
+          setAt('out', q4(sub('w', I(1)), 2), add(shl('mk', I(3)), sub('pk', shl(shr('pk', I(3)), I(3))))),
+          setAt('out', q4(sub('w', I(1)), 3), lidFor(foldMay, at('out', q4(sub('w', I(1)), 0)), at('out', q4('r', 1)))),
+          set('joined', I(1)),
+        ]),
+      ]),
+      if_(eq('joined', I(0)), [
+        if_(ne('w', 'r'), [0, 1, 2, 3].map((f) => setAt('out', q4('w', f), at('out', q4('r', f))))),
+        inc('w'),
+      ]),
+      if_(eq('mk', I(0)), [
+        if_(isOne('mt', flowOpenLids), [inc('depth')], [if_(all(isOne('mt', flowCloseLids), gt('depth', I(0))), [set('depth', sub('depth', I(1)))])]),
+      ]),
+      inc('r'),
+    ]),
+  ]);
+
+  const ints = (name: string): Stmt => ({ k: 'let', name, ty: 'ints', init: { k: 'newList', ty: 'ints' } });
+  const body: Stmt[] = [
+    ints('out'), ints('st'), ints('hs'),
+    push('st', I(0)), let_('sp', I(1)),
+    let_('pos', I(0)), let_('errK', I(-1)), let_('errOff', I(0)), let_('errEnd', I(0)),
+    let_('flow', I(0)), let_('pNl', I(0)), let_('pCmt', I(0)), let_('pFlow', I(0)), let_('flowNl', I(0)),
+    let_('ls', I(1)), let_('content', I(0)), let_('lead', I(0)),
+    let_('lineCol', I(0)), let_('keyCol', I(-1)), let_('flowCol', I(-1)),
+    let_('declLo', I(0)), let_('declHi', I(0)), let_('pendLo', I(0)),
+    while_(all(lt('pos', n), ok), [
+      let_('h', I(0)), let_('mstop', I(0)),
+      ...lineStart(),
+      let_('cc', A('pos')),
+      ...blank(), ...blockScalar(), ...flowSep(), ...matchers(), ...puncts(), ...midScalar(),
+      if_(eq('h', I(0)), fail(0, 'pos', 'pos')),
+    ]),
+    let_('w', I(0)),
+    if_(ok, [
+      while_(gt('sp', I(1)), [set('sp', sub('sp', I(1))), ...tok(kDedent, I(0), 'pos', 'pos')]),
+      ...merge(),
+    ]),
+    push('out', 'errK'), push('out', 'errOff'), push('out', 'errEnd'), push('out', 'w'),
+    ret('out'),
+  ];
+  const main: Fn = {
+    name: INDENT_LEX_FN,
+    doc: 'The tokens of s under indent mode: (start, end, kind * 8 + flags, literal id) per token, then (error kind or -1, start, end, token count).',
+    params: [{ name: 's', ty: 'str' }], ret: ['ints'], body,
+  };
+  const kwFn: Fn[] = kwLidUsed ? [sig(KW_LID, 'The literal id of the keyword s[a, b) is, or 0.', ['a', 'b'], 'int', [
+    let_('l', { k: 'lidOf', s: substr('a', 'b') }), if_(lt('l', I(ids.kwLid)), [ret(I(0))]), ret('l'),
+  ])] : [];
+  return [...sniffs(c), ...fns, ...kwFn, main];
+}
