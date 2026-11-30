@@ -13,7 +13,9 @@ import type { Shape } from '../shape/shape2-eval.ts';
 // the kind names (src/ir/lex-family.ts TRIVIA_FN); without it the module has no such symbol.
 // `shape`: a parser that builds the shape's values instead of the CST (src/shape/shape-plan.ts; S1: the
 // TypeScript target only, its synthesized-only terms); the shape must be defined on `grammar`.
-export interface EmitOptions { recovery?: boolean; trivia?: boolean; shape?: Shape }
+// `recovery: 'verify'` (the gates' emission): as `true`, and every outcome total parsing's measure
+// memo reads back is interpreted again and compared, a difference thrown (recovery-family.ts riMoCheck).
+export interface EmitOptions { recovery?: boolean | 'verify'; trivia?: boolean; shape?: Shape }
 
 export interface Target {
   name: string;

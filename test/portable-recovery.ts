@@ -6,8 +6,11 @@ import { ECMASCRIPT, canon, finish, gate, parityCorpus, prepareAll, selectedCase
 import { checkContract, damage, summarize, withOperandSamples, type ContractRow } from './recovery-contract.ts';
 import { RM_MAX_BARS } from '../src/ir/recovery-family.ts';
 import type { Tok } from './parity-corpus.ts';
-import { buildArenaIdPlan, buildLexIdPlan, portableIR, recoveryTables, type PortableFacts } from '../src/ir/parser-ir.ts';
-import { FACTS as TS_FACTS } from '../src/targets/target-ts.ts';
+import { buildArenaIdPlan, buildLexIdPlan, measureOn, portableIR, recoveryTables, type PortableFacts } from '../src/ir/parser-ir.ts';
+import { FACTS as TS_FACTS, tsTarget } from '../src/targets/target-ts.ts';
+import { emitParser } from '../src/targets/target.ts';
+import { scratchDir } from './scratch.ts';
+import { writeFileSync } from 'node:fs';
 import { FACTS as GO_FACTS } from '../src/targets/target-go.ts';
 import { FACTS as RS_FACTS } from '../src/targets/target-rust.ts';
 
@@ -163,7 +166,7 @@ const mapTree = (x: unknown, u: (b: number) => number): unknown => {
   if (x === null || typeof x !== 'object') return x;
   return Object.fromEntries(Object.entries(x).map(([k, y]) => [k, k === 'offset' || k === 'end' ? u(y as number) : mapTree(y, u)]));
 };
-function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracleOut: (src: string) => Outcome, base: string[], tokenize: (s: string) => Tok[]): void {
+async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracleOut: (src: string) => Outcome, base: string[], tokenize: (s: string) => Tok[]): Promise<void> {
   const edits = mutationEdits(grammar, (s) => tokenize(s).map((t) => ({ offset: t.offset, text: t.text })), [...c.accept, ...(c.grammar === 'typescript' ? CURATED_TS : [])], RECOVERY_MUTANTS, RECOVERY_SEED);
   const mutants = edits.map((m) => m.src);
   // (a mutant drawn twice: its first edit)
@@ -323,6 +326,23 @@ function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracleOut: 
     for (const smp of bad.slice(0, 10)) console.log(`      ${smp}`);
     gate.failures += bad.length;
   }
+  if (measureOn(pir)) await verifyMeasure(c, grammar, srcs);
+}
+
+// Measure, then build (recovery-family.ts riMeasure): every outcome its memo reads back is
+// interpreted again and compared (the TS target's verifying emission, EmitOptions.recovery
+// 'verify', which throws on a difference), on every input of the recovery class.
+async function verifyMeasure(c: Case, grammar: Grammar, srcs: string[]): Promise<void> {
+  const file = `${scratchDir(`recovery-verify-${c.grammar}`)}/lib.ts`;
+  writeFileSync(file, emitParser(grammar, tsTarget, { recovery: 'verify' }));
+  const lib = await import(file) as { parseTotal(src: string, b: unknown): unknown; cstBuilder: unknown };
+  const bad: string[] = [];
+  for (const src of srcs) {
+    try { lib.parseTotal(src, lib.cstBuilder); } catch (e) { if (String(e).includes('measure memo')) bad.push(JSON.stringify(src.length > 90 ? src.slice(0, 90) + '…' : src)); }
+  }
+  for (const b of bad.slice(0, 10)) console.log(`      measure memo: a kept outcome differs from its rule interpreted again — ${b}`);
+  console.log(`  ${c.grammar}/typescript: measure memo ${bad.length ? `${bad.length} MISMATCH` : 'ok'}: every kept outcome read back ≡ its rule interpreted again, over ${srcs.length} inputs`);
+  gate.failures += bad.length;
 }
 
 // ── The strict interpreter (recovery-family.ts, stage 2) ≡ the native parse ──
@@ -516,8 +536,8 @@ function lexTotalClass(c: Case, runners: Runner[], tokenize: (s: string) => Tok[
 // recovery-contract.ts), html (a markup container's register: REC_S_MK), and wholeentry / prattentry,
 // whose whole-scope entry needs a token (an rd and a Pratt rule: the entry's node holds an extra
 // token before it), and indentframe / yaml (an indent lexer: zero-width layout tokens, token flags
-// (REC_S_FLAG), state kinds never supplied), on their lists.
-const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envtpl', 'envspec', 'html', 'wholeentry', 'prattentry', 'emptyentry', 'indentframe', 'yaml']);
+// (REC_S_FLAG), state kinds never supplied), and nestedentry (measure, then build), on their lists.
+const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envtpl', 'envspec', 'html', 'wholeentry', 'prattentry', 'emptyentry', 'indentframe', 'yaml', 'nestedentry']);
 for (const p of await prepareAll(selectedCases().filter((c) => RECOVERY_GRAMMARS.has(c.grammar)))) {
   if (!RECOVERY_GRAMMARS.has(p.c.grammar)) continue;
   const { c, grammar, runners, oracleOut, tokenize } = p;
@@ -525,7 +545,7 @@ for (const p of await prepareAll(selectedCases().filter((c) => RECOVERY_GRAMMARS
   // The total-lex inputs are ECMAScript's; every grammar recovers on them too (in cappedcalc, which has
   // no templates, they are odd token sequences: they found a TS / Go+Rust divergence of its repairs).
   const ecma = c.grammar === 'javascript' || c.grammar === 'typescript';
-  recoveryClass(c, grammar, runners, oracleOut, [...parityCorpus(p).map((i) => i.src), ...c.accept, ...c.reject, ...(c.grammar === 'typescript' ? CURATED_TS : []), ...(RECOVERY_VERDICT_EXPECTED_FAIL[c.grammar] ?? []), ...LEX_TOTAL.map((l) => l.src)], tokenize);
+  await recoveryClass(c, grammar, runners, oracleOut, [...parityCorpus(p).map((i) => i.src), ...c.accept, ...c.reject, ...(c.grammar === 'typescript' ? CURATED_TS : []), ...(RECOVERY_VERDICT_EXPECTED_FAIL[c.grammar] ?? []), ...LEX_TOTAL.map((l) => l.src)], tokenize);
   if (ecma) lexTotalClass(c, runners, tokenize);
   for (const r of runners) if (r.lexTotal) for (const [src, want] of INDENT_LEX_TOTAL[c.grammar] ?? []) {
     const got = r.lexTotal(src)?.map((t) => [t.kind, t.off, t.end]);

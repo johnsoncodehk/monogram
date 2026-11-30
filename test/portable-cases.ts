@@ -1277,6 +1277,15 @@ export const CASES: Case[] = [
     reject: [':a', ':a :(a)', 'a', 'a b', 'a: b c', ':: a', 'a: (b', ':a = b c', ':a = b', 'a = '],
   },
   {
+    // yaml's flow-sequence shape without a Pratt rule: an entry's key and value candidates both
+    // enter the nested sequence (RdRule.pick); nested deep enough that a mutant's recovery doubling
+    // per level would leave the step bound (portable-recovery.ts).
+    grammar: 'nestedentry', path: './fixtures/nestedentry.ts',
+    accept: ['a', '[]', '[a]', '[a: b]', '[a, b: [c]]', '[[a]: b, c]; d', '[[[[[[a]]]]]]', '[[[[[[a: b] : c] : d] : e] : f] : g]', '[[[[[[a], b], [c: d]]]]]'],
+    // (the last two: half-typed at depth 7, past the step bound when each level doubles)
+    reject: ['[', '[a', 'a:', '[a b]', '[[a]', '[a: b: c]', '[[[[[[a]]]]]', '[,]', '[[[[[[[a', '[ [ [ [ [ [ [ a :'],
+  },
+  {
     grammar: 'prattentry', path: './fixtures/prattentry.ts',
     accept: ['1', '1+2', '1*2+3', '(1)', '((1+2))*3'],
     reject: [')1', ')1+2', '+1', '1 2', ')(1)', '(1', '1+'],

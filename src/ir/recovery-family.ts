@@ -333,7 +333,16 @@ const riGuard = method('riGuard', [['g', 'int']], ['bool'], [
   ret(fls),
 ]);
 // A rule (by id), interpreted with d levels left, or native at d = 0.
-const riRuleOf = (whole: boolean): Fn => method('riRule', [['r', 'int'], ['d', 'int']], ['bool'], [
+// With `measure` (RecoveryTables.measure) the body is riRuleIn's, and riRule first asks the measure
+// memo: a rule of ParserIR.memo (its record's predictive cell holds 4 more) inside a measure pass is
+// riMemo's.
+const riRuleOf = (whole: boolean, measure: boolean): Fn => (measure ? method('riRule', [['r', 'int'], ['d', 'int']], ['bool'], [
+  if_(le0('d'), [ret(call('enRule', v('r')))]),
+  let_('rec', T(add(n(2), v('r')))),
+  if_(and(eq(T(v('rec')), n(REC_RD)), ge(at(v('rec'), 1), n(4)), gt(call('enMoLen'), n(0)), gt(mo(n(MO_DEPTH)), n(0))), [ret(call('riMemo', v('r'), v('d')))]),
+  ret(call('riRuleIn', v('r'), v('d'))),
+]) : riRuleInOf(whole, 'riRule'));
+const riRuleInOf = (whole: boolean, name: string): Fn => method(name, [['r', 'int'], ['d', 'int']], ['bool'], [
   if_(le0('d'), [ret(call('enRule', v('r')))]),
   if_(call('riNat', v('r'), n(-1)), [ret(tru)]),
   let_('rec', T(add(n(2), v('r')))),
@@ -409,7 +418,13 @@ const probe = (pr: string, body: Stmt[]): Stmt[] => [
 // `picks` (RecoveryTables.picks): strict (not recovering, where a repair could change the winner),
 // a record with predictive 2 tries only the candidate its pick function chose (enPick; -2: every
 // candidate, as any other), so the interpreted frames build the winners the native ones build.
-const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean): Fn => {
+// (a frame the scope's entry owns, own 1 / 2, and the entry's empty alternative taken alone: as before)
+const measureAt = (whole: boolean, emptyEntry: boolean): Stmt[] => {
+  const conds = [...(whole ? [eq(v('own'), n(0))] : []), ...(emptyEntry ? [not(v('e0'))] : [])];
+  const s = set('pk', call('riMeasure', v('rec'), v('d')));
+  return conds.length ? [if_(and(...conds), [s])] : [s];
+};
+const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: boolean): Fn => {
   // The scope's entry (own 1, 2) whose candidate matched and left tokens: nothing after it can take
   // them (a root has no sibling, and no step of the entry runs there), so where a repair fires (a bar
   // near: the attempt before failed there, riUnitOf) the tokens left are extra, one `$error` node of
@@ -454,7 +469,7 @@ const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean): Fn => {
   ];
   return method('riRdIn', [['r', 'int'], ['rec', 'int'], ['d', 'int'], ...ownP(whole)], ['bool'], [
     let_('na', at(v('rec'), 2)),
-    let_('one', or(isT(v('rec'), 1), eq(v('na'), n(1))), 'bool'),
+    let_('one', or(measure ? eq(low2(at(v('rec'), 1)), n(1)) : isT(v('rec'), 1), eq(v('na'), n(1))), 'bool'),
     let_('save', call('enPos')),
     let_('sb', call('enSh')),
     ...(whole ? [let_('s', v('save')), if_(eq(v('own'), n(2)), [set('s', add(v('save'), n(1)))])] : []),
@@ -464,13 +479,19 @@ const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean): Fn => {
     ...(emptyEntry ? [let_('e0', and(eq(v('r'), T(TR(2))), eq(v('save'), n(0)), lt(call('enPeekKid'), n(0))), 'bool'), if_(v('e0'), [
       set('i', T(add(add(v('rec'), n(3)), add(v('na'), v('na'))))), set('na', add(v('i'), n(1))), { k: 'setField', name: 'best', f: 'pos', e: sub(s0, n(1)) },
     ])] : []),
-    ...(picks ? [let_('pk', n(-2)), if_(and(eq(at(v('rec'), 1), n(2)), eq(rm(RM_REC), n(0))), [set('pk', call('enPick', v('r')))])] : []),
+    ...(picks && !measure ? [let_('pk', n(-2)), if_(and(eq(at(v('rec'), 1), n(2)), eq(rm(RM_REC), n(0))), [set('pk', call('enPick', v('r')))])] : []),
+    // Recovering, a marked frame of a caller's (own 0): measured, then its winner built (riMeasure).
+    ...(measure ? [let_('pk', n(-2)), if_(eq(low2(at(v('rec'), 1)), n(2)), [
+      if_(eq(rm(RM_REC), n(0)), [set('pk', call('enPick', v('r')))], [
+        ...measureAt(whole, emptyEntry),
+      ]),
+    ])] : []),
     while_(lt(v('i'), v('na')), [
       let_('a', add(add(v('rec'), n(3)), add(v('i'), v('i')))),
       ...(picks ? [if_(or(lt(v('pk'), n(-1)), eq(v('i'), v('pk'))), whole ? [if_(eq(v('own'), n(2)), candOwn, [cand])] : [cand])] : whole ? [if_(eq(v('own'), n(2)), candOwn, [cand])] : [cand]),
       inc('i'),
     ]),
-    ...(picks ? [if_(gt(v('pk'), n(-2)), [run('enPickOut')])] : []),
+    ...(picks ? [if_(measure ? and(eq(rm(RM_REC), n(0)), gt(v('pk'), n(-2))) : gt(v('pk'), n(-2)), [run('enPickOut')])] : []),
     // Recovering, a rule no candidate matched where a repair fires (riRep) may follow an extra token:
     // the token becomes an `$error` node and the rule is tried after it, as a probe (no repair at its
     // first token), as a missing literal's is (riMiss) and a missing operand's (the NUD repairs).
@@ -1367,6 +1388,207 @@ const repairDiag: Fn = {
   ],
 };
 
+// ── Measure, then build (RecoveryTables.measure) ──
+// A longest match whose two candidates both enter one rule N at one position (RdRule.pick, a pair
+// of grammar-analysis.ts reenteredSites) interprets N twice, and N holds the same frame again: on
+// a repair's path the steps double per nesting level (yaml's `[ [ [ x` with the closers missing).
+// The strict run asks the native pick (enPick); a recovering run cannot (a repair can change the
+// winner), so, where at least two candidates' guards admit the token, it MEASURES: each admitted
+// candidate interpreted under a mark and undone, keeping where it ended and how many repairs it
+// made; the winner is the one riCand keeps (the farthest end, then fewer repairs, then the one
+// declared first); then it BUILDS: the winner alone, interpreted for real, so its tree and repairs
+// are an interpretation's and only the choice rests on the measurement. Inside a measure pass the
+// outcome of a rule of ParserIR.memo at a position is kept (riMemo) and read back where the same
+// key meets it again, within one attempt.
+// The memo, an int list of the engine's (enMo*, made fresh per parse): MO_ATT the attempt it holds
+// outcomes of (another attempt: it is cleared, riMoOpen), MO_DEPTH the measure passes open, then
+// MO_B chain heads by position (-1: none), then the entries: [next, key, outcome] (riMoKeep).
+const MO_ATT = 0, MO_DEPTH = 1, MO_HEADS = 2, MO_B = 64;
+// An entry's cells: the next entry of its chain; the key's scalars (riMoFind); the number of open
+// windows; the windows (three cells each); then the outcome (MO_O* from the outcome's start).
+const ME_NEXT = 0, ME_R = 1, ME_P = 2, ME_D = 3, ME_PROBE = 4, ME_SP = 5, ME_SD = 6, ME_CTX = 7, ME_NW = 8, ME_WIN = 9;
+const MO_OK = 0, MO_END = 1, MO_FAIL = 2, MO_NC = 3, MO_CELLS = 4;
+const mo = (i: Expr): Expr => call('enMo', i);
+const moPush = (x: Expr): Stmt => run('enMoSet', call('enMoLen'), x);
+// The low two bits of a record's predictive cell (4 more: a rule of ParserIR.memo).
+const low2 = (c: Expr): Expr => sub(c, bin('shl', bin('shr', c, n(2)), n(2)));
+const bucket = (p: Expr): Expr => add(n(MO_HEADS), sub(p, bin('shl', bin('shr', p, n(6)), n(6))));
+// The outcome's first cell of entry e.
+const outAt = (e: Expr): Expr => add(add(e, n(ME_WIN)), add(add(mo(add(e, n(ME_NW))), mo(add(e, n(ME_NW)))), mo(add(e, n(ME_NW)))));
+// The engine's memo list: its cell i, set (i at the length: one more cell), its length, cut back to n.
+const MEMO_EXTERNS: Fn[] = [extR('enMo', [['i', 'int']], ['int']), ext('enMoSet', [['i', 'int'], ['v', 'int']]), extR('enMoLen', [], ['int']), ext('enMoCut', [['n', 'int']])];
+// The verifying emission's (RecoveryTables.measure with `verify`): a kept outcome that its rule,
+// interpreted again, does not give (throws / panics).
+const VERIFY_EXTERNS: Fn[] = [ext('enMoBad', [])];
+// A measure pass opens: the memo holds this attempt's outcomes.
+const riMoOpen = method('riMoOpen', [], [], [
+  let_('att', rm(RM_ATT)),
+  if_(or(eq(call('enMoLen'), n(0)), ne(mo(n(MO_ATT)), v('att'))), [
+    run('enMoCut', n(0)), moPush(v('att')), moPush(n(0)),
+    let_('i', n(0)),
+    while_(lt(v('i'), n(MO_B)), [moPush(n(-1)), inc('i')]),
+  ]),
+  run('enMoSet', n(MO_DEPTH), add(mo(n(MO_DEPTH)), n(1))),
+]);
+// Rule record rec's frame at the position, recovering and marked (predictive 2): the index of its
+// winner, measured (-1: none matched), or -2 when fewer than two candidates' guards admit the token
+// (the frame tries them as before).
+const riMeasure = method('riMeasure', [['rec', 'int'], ['d', 'int']], ['int'], [
+  let_('na', at(v('rec'), 2)),
+  let_('adm', n(0)),
+  let_('i', n(0)),
+  while_(lt(v('i'), v('na')), [if_(eq(call('riGuardIn', atR(add(add(v('rec'), n(3)), add(v('i'), v('i'))), 0)), n(0)), [inc('adm')]), inc('i')]),
+  if_(lt(v('adm'), n(2)), [ret(n(-2))]),
+  run('riMoOpen'),
+  let_('save', call('enPos')),
+  let_('h0', call('enRmLen')),
+  let_('bi', n(-1)),
+  let_('be', v('save')),
+  let_('bn', n(0)),
+  set('i', n(0)),
+  while_(lt(v('i'), v('na')), [
+    let_('a', add(add(v('rec'), n(3)), add(v('i'), v('i')))),
+    // (riGuard records where a guard refused, as the frame's candidate does)
+    if_(call('riGuard', atR(v('a'), 0)), [
+      let_('k', call('enMark')),
+      if_(call('riList', atR(v('a'), 1), v('d')), [
+        let_('e', call('enPos')),
+        let_('nr', call('riRepN', v('h0'), call('enRmLen'))),
+        // (riCand's rule)
+        if_(or(gt(v('e'), v('be')), and(eq(v('e'), v('be')), ge(v('bi'), n(0)), lt(v('nr'), v('bn')))), [set('bi', v('i')), set('be', v('e')), set('bn', v('nr'))]),
+      ]),
+      undo('k'),
+    ]),
+    inc('i'),
+  ]),
+  run('enMoSet', n(MO_DEPTH), sub(mo(n(MO_DEPTH)), n(1))),
+  ret(v('bi')),
+]);
+// Whether repair-memory cell i is a window open at token p: one a read inside a rule entered at p can
+// meet (riWinOk, riSupLit and riErrTok read the windows at a token at or after the rule's start).
+const riMoWin = method('riMoWin', [['i', 'int'], ['p', 'int']], ['bool'], [
+  let_('kd', call('enRm', v('i'))),
+  if_(eq(v('kd'), n(RK_WIN)), [ret(gt(call('enRm', add(v('i'), n(2))), v('p')))]),
+  ret(and(gt(v('kd'), n(RK_WIN)), ge(call('enRm', add(v('i'), n(1))), v('p')))),
+]);
+// The entry kept for rule r entered at the position with d levels left, under the key of the state
+// now (-1: none). The key is every read inside the rule's interpretation of state it does not set:
+//   r          the record interpreted;
+//   p          the position: every peek, match, guard and native call reads the tokens from it;
+//   d          the levels left: riRule's, riOperand's and REC_S_SHARED's tests of d (native at 0);
+//   probe      RM_PROBE: riNear, which decides every repair inside the rule;
+//   sp, sd     RM_SP / RM_SD: riFrame's termination T2 (frames entered at one position);
+//   ctx        the context word (ST_CTX): enWhen, enCtxWord, riGuardIn, riCtxArg, and the native
+//              functions riNat runs;
+//   attempt    RM_ATT (the memo holds one attempt's: riMoOpen): the bars RM_NB / RM_BARS it fixes,
+//              read by riBarIn (riNear, riNat, riWin, riWinSet);
+//   windows    the repair memory's windows open at p (riMoWin), in order: riWinOk, riSupLit and
+//              riErrTok read windows at tokens from p on, and riErrTok copies a token-set window.
+// Not keys: the repairs below the rule's start (no read inside it: riRepN and riRmDrop there start
+// at the rule's own frames' best, after it); RM_FAIL (only riTailOk reads it, in the scope's entry,
+// own >= 1, and a rule is entered with own 0); the capped flag, form and tail (no Pratt rule is
+// reached: markPicks); the examined extent (a maximum only native calls' bracketing reads).
+const riMoFind = method('riMoFind', [['r', 'int'], ['p', 'int'], ['d', 'int']], ['int'], [
+  let_('pr', rm(RM_PROBE)),
+  let_('sp', rm(RM_SP)),
+  let_('sd', rm(RM_SD)),
+  let_('cx', call('enSt', n(ST_CTX))),
+  let_('ln', call('enRmLen')),
+  let_('e', mo(bucket(v('p')))),
+  while_(ge(v('e'), n(0)), [
+    if_(and(eq(mo(add(v('e'), n(ME_R))), v('r')), eq(mo(add(v('e'), n(ME_P))), v('p')), eq(mo(add(v('e'), n(ME_D))), v('d')), eq(mo(add(v('e'), n(ME_PROBE))), v('pr')),
+      eq(mo(add(v('e'), n(ME_SP))), v('sp')), eq(mo(add(v('e'), n(ME_SD))), v('sd')), eq(mo(add(v('e'), n(ME_CTX))), v('cx'))), [
+      let_('nw', mo(add(v('e'), n(ME_NW)))),
+      let_('j', n(0)),
+      let_('same', tru, 'bool'),
+      let_('i', n(RM_DIAGS)),
+      while_(and(v('same'), lt(add(v('i'), n(2)), v('ln'))), [
+        if_(call('riMoWin', v('i'), v('p')), [
+          let_('w', add(add(v('e'), n(ME_WIN)), add(add(v('j'), v('j')), v('j')))),
+          set('same', and(lt(v('j'), v('nw')), eq(mo(v('w')), call('enRm', v('i'))), eq(mo(add(v('w'), n(1))), call('enRm', add(v('i'), n(1)))), eq(mo(add(v('w'), n(2))), call('enRm', add(v('i'), n(2)))))),
+          inc('j'),
+        ]),
+        inc('i', n(3)),
+      ]),
+      if_(and(v('same'), eq(v('j'), v('nw'))), [ret(v('e'))]),
+    ]),
+    set('e', mo(add(v('e'), n(ME_NEXT)))),
+  ]),
+  ret(n(-1)),
+]);
+// Rule r entered at p (d, and the key's scalars as riMoFind reads them) gave ok (1 / 0), ending at
+// the position, with the farthest failure f, its repairs and windows the cells from len0: kept.
+const riMoKeep = method('riMoKeep', [['r', 'int'], ['p', 'int'], ['d', 'int'], ['pr', 'int'], ['sp', 'int'], ['sd', 'int'], ['cx', 'int'], ['len0', 'int'], ['ok', 'int'], ['f', 'int']], [], [
+  let_('e', call('enMoLen')),
+  let_('bk', bucket(v('p'))),
+  moPush(mo(v('bk'))), moPush(v('r')), moPush(v('p')), moPush(v('d')), moPush(v('pr')), moPush(v('sp')), moPush(v('sd')), moPush(v('cx')), moPush(n(0)),
+  let_('nw', n(0)),
+  let_('i', n(RM_DIAGS)),
+  while_(lt(add(v('i'), n(2)), v('len0')), [
+    if_(call('riMoWin', v('i'), v('p')), [moPush(call('enRm', v('i'))), moPush(call('enRm', add(v('i'), n(1)))), moPush(call('enRm', add(v('i'), n(2)))), inc('nw')]),
+    inc('i', n(3)),
+  ]),
+  run('enMoSet', add(v('e'), n(ME_NW)), v('nw')),
+  moPush(v('ok')), moPush(call('enPos')), moPush(v('f')),
+  let_('ln', call('enRmLen')),
+  moPush(sub(v('ln'), v('len0'))),
+  set('i', v('len0')),
+  while_(lt(v('i'), v('ln')), [moPush(call('enRm', v('i'))), inc('i')]),
+  run('enMoSet', v('bk'), v('e')),
+]);
+// Entry e's outcome read back: the position where the rule ended, its farthest failure (a maximum,
+// as riFail keeps it), its repairs and windows; whether it matched.
+const riMoReplay = method('riMoReplay', [['e', 'int']], ['bool'], [
+  let_('o', outAt(v('e'))),
+  let_('ok', eq(mo(add(v('o'), n(MO_OK))), n(1)), 'bool'),
+  if_(v('ok'), [run('enSetPos', mo(add(v('o'), n(MO_END))))]),
+  run('riFail', mo(add(v('o'), n(MO_FAIL)))),
+  let_('nc', mo(add(v('o'), n(MO_NC)))),
+  let_('i', n(0)),
+  while_(lt(v('i'), v('nc')), [run('enRmPush', mo(add(add(v('o'), n(MO_CELLS)), v('i')))), inc('i')]),
+  ret(v('ok')),
+]);
+// Rule r of ParserIR.memo inside a measure pass: its kept outcome under the key of the state now, or
+// it is interpreted (riRuleIn) and its outcome kept. Its farthest failure is its own (RM_FAIL from
+// -1 while it runs, then the maximum again).
+const riMemoOf = (verify: boolean): Fn => method('riMemo', [['r', 'int'], ['d', 'int']], ['bool'], [
+  let_('p', call('enPos')),
+  let_('e', call('riMoFind', v('r'), v('p'), v('d'))),
+  if_(ge(v('e'), n(0)), [...(verify ? [run('riMoCheck', v('r'), v('d'), v('e'))] : []), ret(call('riMoReplay', v('e')))]),
+  let_('pr', rm(RM_PROBE)),
+  let_('sp', rm(RM_SP)),
+  let_('sd', rm(RM_SD)),
+  let_('cx', call('enSt', n(ST_CTX))),
+  let_('len0', call('enRmLen')),
+  let_('f0', rm(RM_FAIL)),
+  run('enRmSet', n(RM_FAIL), n(-1)),
+  let_('ok', call('riRuleIn', v('r'), v('d')), 'bool'),
+  let_('f', rm(RM_FAIL)),
+  run('riFail', v('f0')),
+  let_('oi', n(0)),
+  if_(v('ok'), [set('oi', n(1))]),
+  run('riMoKeep', v('r'), v('p'), v('d'), v('pr'), v('sp'), v('sd'), v('cx'), v('len0'), v('oi'), v('f')),
+  ret(v('ok')),
+]);
+// (verify) Entry e, found for rule r: the rule interpreted again under a mark gives the same outcome
+// (else enMoBad), and is undone.
+const riMoCheck = method('riMoCheck', [['r', 'int'], ['d', 'int'], ['e', 'int']], [], [
+  let_('k', call('enMark')),
+  let_('f0', rm(RM_FAIL)),
+  run('enRmSet', n(RM_FAIL), n(-1)),
+  let_('len0', call('enRmLen')),
+  let_('oi', n(0)),
+  if_(call('riRuleIn', v('r'), v('d')), [set('oi', n(1))]),
+  let_('o', outAt(v('e'))),
+  let_('nc', mo(add(v('o'), n(MO_NC)))),
+  let_('bad', or(ne(v('oi'), mo(add(v('o'), n(MO_OK)))), ne(call('enPos'), mo(add(v('o'), n(MO_END)))), ne(rm(RM_FAIL), mo(add(v('o'), n(MO_FAIL)))), ne(sub(call('enRmLen'), v('len0')), v('nc'))), 'bool'),
+  let_('i', n(0)),
+  while_(and(not(v('bad')), lt(v('i'), v('nc'))), [set('bad', ne(call('enRm', add(v('len0'), v('i'))), mo(add(add(v('o'), n(MO_CELLS)), v('i'))))), inc('i')]),
+  if_(v('bad'), [run('enMoBad')]),
+  run('enRmSet', n(RM_FAIL), v('f0')),
+  undo('k'),
+]);
+
 // Step k of the led at record x for the re-bind (rebind-family.ts): 0 the connector, 1 the operand,
 // 2 L2, 3 the rest.
 const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], ['bool'], [
@@ -1379,15 +1601,17 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 
 // `rebind`: the grammar has a re-bind (the interpreter's then calls the engine's rbBracket and
 // marks, printed with the native forms).
-export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false): Fn[] {
-  return [rejectDiag, repairDiag, diagMessageOf(labels), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks), riList, riStepOf(markup, flags), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole), riBpOf(rebind, whole),
-    riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riNat, riUnitOf(whole), riAttempts, riSkip, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...TEXT_EXTERNS,
+// `measure` (RecoveryTables.measure): measure, then build, with its memo; `verify`: every kept outcome
+// read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
+export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false): Fn[] {
+  return [rejectDiag, repairDiag, diagMessageOf(labels), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole, measure), ...(measure ? [riRuleInOf(whole, 'riRuleIn'), riMoOpen, riMeasure, riMoWin, riMoFind, riMoKeep, riMoReplay, riMemoOf(verify), ...(verify ? [riMoCheck] : [])] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure), riList, riStepOf(markup, flags), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole), riBpOf(rebind, whole),
+    riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riNat, riUnitOf(whole), riAttempts, riSkip, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...(measure ? MEMO_EXTERNS : []), ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 
 // The family for a grammar: the functions, the record Diag and the plan's int table `rt`.
 // `methods`: print only the engine methods (true), only the free functions (false), or all.
 // rbBracket is the native forms' (printed with them).
-export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false): string {
-  return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud, markup, whole, emptyEntry, stateKinds, flags, picks), [], [DIAG, BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true);
+export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false): string {
+  return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud, markup, whole, emptyEntry, stateKinds, flags, picks, measure, verify), [], [DIAG, BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true);
 }

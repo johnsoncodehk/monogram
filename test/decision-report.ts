@@ -18,7 +18,8 @@
 //   node test/decision-report.ts --observe <grammar.ts> <input>...   # any grammar: its page with the ties observed on those inputs (stdout)
 import { readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { portableIR, type ParserIR } from '../src/ir/parser-ir.ts';
+import { measureBlocked, portableIR, type ParserIR } from '../src/ir/parser-ir.ts';
+import { CASES } from './portable-cases.ts';
 import { analyzeDecisions, renderDecisions, decisionReport, type DecisionFindings } from '../src/ir/decision-report.ts';
 import { emitParser } from '../src/targets/target.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
@@ -197,6 +198,25 @@ if (argv[0] === '--observe') {
   process.stdout.write(renderDecisions(name, ir, portableIR(grammar, { calleeFirstGuards: false }), rep, { command: `node test/decision-report.ts --observe ${name}.ts <inputs>`, observed: `${inputs.length} given input${inputs.length > 1 ? 's' : ''}` }));
   process.exit(0);
 }
+// No shipped or case grammar has a marked frame that total parsing interprets in full (the page's
+// "Marked frames total parsing interprets in full": parser-ir.ts measureBlocked). The day one does,
+// this fails and someone decides: widen the measure memo's key, or accept the doubling and list it.
+async function unmeasuredGate(): Promise<number> {
+  // (python has no portable plan yet: no total parsing)
+  const shipped = ['typescript', 'javascript', 'typescriptreact', 'javascriptreact', 'html', 'yaml'];
+  const grammars: Array<[string, Grammar]> = [];
+  for (const g of shipped) grammars.push([`${g}.ts`, (await import(`${ROOT}${g}.ts`)).default]);
+  for (const c of CASES) { const m = await import(new URL(c.path, new URL('./portable-cases.ts', import.meta.url)).href); grammars.push([`${c.path}${c.parts ? ` ${JSON.stringify(c.parts)}` : ''}`, c.parts ? m.textDialect(c.parts) : m.default]); }
+  let failures = 0;
+  for (const [name, g] of grammars) {
+    let ir: ParserIR;
+    // (a grammar the portable plan refuses has no total parsing)
+    try { ir = portableIR(g); } catch { continue; }
+    for (const u of measureBlocked(ir)) { console.log(`  FAIL ${name}: ${u.rule}: total parsing interprets this marked frame in full (${u.reads.join(', ')})`); failures++; }
+  }
+  console.log(`  unmeasured marked frames: ${failures} over ${grammars.length} grammars (shipped and portable cases)`);
+  return failures;
+}
 const mode = argv.includes('--gen') ? 'gen' : argv.includes('--dead') ? 'dead' : 'check';
 const t0 = Date.now();
 let failures = 0;
@@ -223,6 +243,7 @@ else {
     console.log(`  ${rel}: ${f.length ? f.length + ' witness failure(s)' : 'witnesses hold'} (${counts})`);
   }
   if (mode === 'check') failures += await deadGate();
+  if (mode === 'check') failures += await unmeasuredGate();
 }
 console.log(`decision-report${mode === 'check' ? '' : ' --' + mode}: ${((Date.now() - t0) / 1000).toFixed(1)}s, ${failures} failures`);
 process.exit(failures ? 1 : 0);
