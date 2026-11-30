@@ -16,10 +16,10 @@ import { CTX_CASES } from './context-cases.ts';
 
 // `parts`: the module's `textDialect(parts)` builds the grammar (a stage of the text dialect)
 // instead of its default export.
-// `strictOnly`: the grammar is emitted without total parsing and its Doc path is not run. It marks
-// an INDENT grammar (src/ir/indent-family.ts): emitParser refuses `recovery` for it and its createDoc
-// refuses to open. Exit: recovery and documents of indent grammars land; the flag is deleted then.
-export type Case = { grammar: string; path: string; parts?: Record<string, boolean>; accept: string[]; reject: string[]; strictOnly?: boolean };
+// `noDoc`: the grammar's Doc path is not run. It marks an INDENT grammar (src/ir/indent-family.ts):
+// its createDoc and createTotalDoc refuse to open. Exit: documents of indent grammars land; the
+// flag is deleted then.
+export type Case = { grammar: string; path: string; parts?: Record<string, boolean>; accept: string[]; reject: string[]; noDoc?: boolean };
 // A for-head's no-`in` region (`ctx({ in: false }, Expr)`, the [~In] parameter): it holds for what
 // the expression reaches but brackets (parentheses, arguments, an object, array or template, a
 // function or arrow block body), which set `in` again, and every alternative of the head that fails
@@ -1279,8 +1279,8 @@ export const CASES: Case[] = [
   },
   {
     // Alternatives that begin with an engine-emitted kind (Indent) in a rule whose scanned kinds
-    // all commit: the longest-match frame stays for the Indent token. strictOnly: as yaml.
-    grammar: 'indentframe', path: './fixtures/indentframe.ts', strictOnly: true,
+    // all commit: the longest-match frame stays for the Indent token. noDoc: as yaml.
+    grammar: 'indentframe', path: './fixtures/indentframe.ts', noDoc: true,
     accept: ['a:', 'a: b', 'a:\n  b', 'a:\n  b: c', 'a:\n  b\nc: d', 'a:\n  b: c\nd:\n  e'],
     reject: ['a', 'a:\n  b:', 'a:\n  b c', 'a: b: c'],
   },
@@ -1288,7 +1288,7 @@ export const CASES: Case[] = [
     // Indent mode (src/ir/indent-family.ts): INDENT / DEDENT / NEWLINE, block scalars, flow
     // collections, compact notation, the plain fold, the tag-handle scope. The parity corpus adds
     // every yaml input of the lexer goldens (portable-harness.ts parityCorpus).
-    grammar: 'yaml', path: '../yaml.ts', strictOnly: true,
+    grammar: 'yaml', path: '../yaml.ts', noDoc: true,
     accept: [
       '', '# only a comment\n', 'a: 1', 'a: 1\nb: 2\n', 'a:\n  b: c\n  d: e\nf: g\n', '- a\n- b\n', '- a: 1\n  b: 2\n- c\n',
       'a:\n- b\n- c\n', '{a: [1, 2], b: {c: d}}', '[a,\n b]', 'k: |\n  text\n  more\nj: >-\n  folded\n', 'a: b\n  c\n',
