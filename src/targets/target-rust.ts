@@ -11,6 +11,7 @@
 // parser allocates ~nothing per parse. Rule fns return `i32` (-1 = fail); sub-sequence
 // combinators take non-capturing `fn(&mut Parser) -> bool` pointers. Arena lives in
 // `Parser.b` (CstBuilder by default); rule fns return `Option<Spanned<B::H>>`.
+import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
@@ -2937,20 +2938,8 @@ impl<${rsLt()}B: Builder> Parser<${rsLt()}B> {
         self.peek_end = self.pos + 1;
         if self.pos < self.toks.len() { Some(self.toks[self.pos]) } else { None }
     }
-    /// Move the position back to sp (sp <= pos), first folding the stretch being abandoned into
-    /// max_look: the furthest token it peeked at is the latest peek.
-    #[inline(always)]
-    fn back(&mut self, sp: usize) {
-        if self.peek_end > self.max_look { self.max_look = self.peek_end; }
-        self.pos = sp;
-    }
-${memoMethodsRs(ir)}${reuse || recovery ? `    /// One past the furthest token the current entry examined: max_look and the stretch since
-    /// the last move back.
-    #[inline(always)]
-    fn look_end(&self) -> usize { if self.peek_end > self.max_look { self.peek_end } else { self.max_look } }
-    /// Start recording an entry's extent.
-    #[inline(always)]
-    fn look_reset(&mut self) { self.max_look = 0; self.peek_end = 0; }` : ''}${rsNeed('tpl_cooked') ? `
+${rsCursorFns((f) => f === 'back')}
+${memoMethodsRs(ir)}${reuse || recovery ? rsCursorFns((f) => f === 'lookEnd' || f === 'lookReset') : ''}${rsNeed('tpl_cooked') ? `
     /// Whether the template piece at off, its lead delimiter lead bytes, has a cooked value (the
     /// span scanner, strict: lex-family.ts tplSpan); a piece without one is recorded.
     /// The offset of the first backslash in the piece's text from off + lead that begins no escape, or -1.
@@ -3242,15 +3231,7 @@ ${compLeadLids(ids).length > 0 ? '' : `        if self.pos + n + 1 > self.max_lo
         true
     }
 ` : ''}    // The recognize forms (ParserIR.forms): the same tokens examined, nothing built.
-${rsNeed('match_lit_r') ? `    #[inline(always)]
-    fn match_lit_r(&mut self, lid: u16) -> bool {
-        match self.peek() { Some(t) if t.lid == lid => { self.pos += 1; true } _ => false }
-    }
-` : ''}${rsNeed('match_tok_r') ? `    #[inline(always)]
-    fn match_tok_r(&mut self, kid: u16) -> bool {
-        match self.peek() { Some(t) if t.kid == kid => { self.pos += 1; true } _ => false }
-    }
-` : ''}${rsNeed('star_r') ? `    #[inline(always)]
+${rsCursorFns((f) => (f === 'matchLitR' || f === 'matchTokR') && rsNeed(snake(f)), true)}${rsNeed('star_r') ? `    #[inline(always)]
     fn star_r(&mut self, once: fn(&mut Self) -> bool) -> bool {
         loop { let sp = self.pos; if !once(self) { self.back(sp); break; } }
         true
@@ -3355,9 +3336,15 @@ const snake = (s: string): string => s.replace(/[A-Z]/g, (m) => '_' + m.toLowerC
 const rsWrap = (r: R, min: number): string => (r.prec < min ? `(${r.c})` : r.c);
 const rsBlock = (lines: string[]): string[] => lines.map((l) => RS_IND + l);
 
+// The cursor family's methods (cursor.algo.ts) `only` admits, inside the Parser impl.
+const rsCursorFns = (only: (f: string) => boolean, nl = false): string => {
+  const t = emitCursorFamily(rustLowering, only);
+  return t ? t.split('\n').map((l) => (l ? `    ${l}` : l)).join('\n') + (nl ? '\n' : '') : '';
+};
 // Shared-algorithm lowering: snake_case, `as` casts, owned String/Vec vs borrowed &str/&[T].
 // Lists without an exact capacity grow as they are pushed to. Exact capacities are kept.
 const rustLowering: Lowering = {
+  engine: (f) => `self.${f}`,
   units: UNITS,
   ident: snake,
   num: { int: 'isize', lid: 'u16', depth: 'i64', pos: 'u32', idx: 'usize' },

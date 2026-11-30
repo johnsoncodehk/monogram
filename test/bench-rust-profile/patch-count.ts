@@ -1,5 +1,6 @@
 // node patch-count.ts <parser.rs> <out.rs>: the emitted library with work counters patched into
-// CstBuilder (finish/node/leaf/checkpoint/restore) and Parser::peek, for the separate count build.
+// CstBuilder (finish/node/leaf/checkpoint/restore) and Parser::peek (and the token tests that peek
+// inline), for the separate count build.
 // Each replacement must match exactly once inside its region, or this fails.
 import { readFileSync, writeFileSync } from 'node:fs';
 const [inp, out] = process.argv.slice(2);
@@ -22,6 +23,18 @@ src = src.slice(0, r0) + region + src.slice(r1);
 const peek = 'fn peek(&mut self) -> Option<Tok> {\n';
 if (src.split(peek).length !== 2) throw new Error('Parser::peek not found exactly once');
 src = src.replace(peek, peek + '        cnt_add(C_PEEK, 1);\n');
+// The recognize forms' token tests (match_lit_r / match_tok_r) look at one token as a peek does
+// (peek_end = pos + 1): one that does not call peek() (the shared form, cursor.algo.ts) counts its
+// look itself, so `peeks` counts the same events whichever form a parser prints.
+for (const name of ['match_lit_r', 'match_tok_r']) {
+  const head = new RegExp(`fn ${name}\\(&mut self, \\w+: u16\\) -> bool \\{\\n`, 'g');
+  const at = [...src.matchAll(head)];
+  if (at.length > 1) throw new Error(`Parser::${name} found ${at.length} times`);
+  if (at.length === 0) continue;
+  const open = at[0].index + at[0][0].length, close = src.indexOf('\n    }\n', open);
+  if (close < 0) throw new Error(`Parser::${name}: end of body not found`);
+  if (!src.slice(open, close).includes('self.peek()')) src = src.slice(0, open) + '        cnt_add(C_PEEK, 1);\n' + src.slice(open);
+}
 // Buffer lengths and capacities left in the Parser by parse_with (scratch, top-level entries).
 // Two shapes of parse_with: the Parser's buffers moved back into the builder by hand (`*b = p.b;`),
 // or by a drop guard after `root` (a builder carrying a Workspace); the stores go right before either.

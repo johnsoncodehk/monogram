@@ -24,6 +24,8 @@
 // The subset (what an author writes; anything else fails with file:line:col and the construct):
 //   import { … } from './algo-ts-prelude.ts';        the vocabulary, for tsc only
 //   declare const $: { name: bool | readonly int[]; … };   generation-time inputs
+//   declare let f: ty;                              an engine field (algo-ir EngineField): a method
+//                                                   reads it as `f` and assigns it as `f = e`
 //   [export] declare function f(p: ty, …): ret;     an extern (the target prints it)
 //   [export] function f(p: ty, …): ret { … }        a function; ret: void | ty | [ty, …]
 //   `//` lines directly above a function: its doc; a last line of @tags sets flags
@@ -31,12 +33,12 @@
 //   `/* … */`: a note in the source only.
 // Statements: let x: ty = e; let [a, b] = f(…); x = e; f(…); if/else; while; return [e];
 //   if ($.flag) … (resolved at instantiation); let x: ty = $when($.flag, e) (x exists only there).
-// Expressions: int / bool literals, locals, calls, ! && || === !== < <= > >= + - << >>, ( ),
-//   $anyEq(x, $.list).
+// Expressions: int / bool literals, locals, engine fields, calls, ! && || === !== < <= > >= + - << >>,
+//   ( ), xs.length, xs[i], t.lid (a token's int fields: algo-ir TokInt), $anyEq(x, $.list).
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { BinOp, Expr, Fn, Param, Stmt, Ty } from './ir/algo-ir.ts';
+import type { BinOp, EngineField, Expr, Fn, Param, Stmt, TokInt, Ty } from './ir/algo-ir.ts';
 import { createParser } from './interpreter/interpreter.ts';
 import typescript from '../typescript.ts';
 import {
@@ -52,6 +54,7 @@ export interface GenInput { name: string; kind: 'flag' | 'list'; tyText: string 
 export interface Template {
   file: string;
   gen: GenInput[];
+  fields: EngineField[];
   fns: Fn[];
   // Where each Fn and statement was authored: [line, col] (1-based), for the side table.
   at: Map<object, [number, number]>;
@@ -61,7 +64,8 @@ export class AlgoTsError extends Error {}
 
 const PRELUDE = './algo-ts-prelude.ts';
 const TAGS = ['inline', 'cold', 'method', 'reads'] as const;
-const TYS = new Set(['int', 'lid', 'depth', 'pos', 'idx', 'bool', 'str', 'meta', 'tok', 'edit']);
+const TYS = new Set(['int', 'lid', 'depth', 'pos', 'idx', 'bool', 'str', 'meta', 'tok', 'edit', 'toks']);
+const TOK_INTS = new Set<string>(['off', 'end', 'kid', 'lid', 'fl'] satisfies TokInt[]);
 const BIN: Record<string, BinOp> = { '||': 'or', '&&': 'and', '===': 'eq', '!==': 'ne', '<': 'lt', '<=': 'le', '>': 'gt', '>=': 'ge', '<<': 'shl', '>>': 'shr', '+': 'add', '-': 'sub' };
 
 let parser: ReturnType<typeof createParser> | null = null;
@@ -132,6 +136,11 @@ export function readAlgoTs(src: string, file: string): Template {
     return g?.name;
   };
 
+  // ── engine fields (`declare let f: ty`): a local or parameter never takes one's name ──
+  const fields: EngineField[] = [];
+  const isField = (name: string): boolean => fields.some((f) => f.name === name);
+  const local = (l: Leaf): string => (isField(text(l)) ? fail(l, `${text(l)} is an engine field`) : text(l));
+
   // ── types ──
   const ty = (t: Node<'Type'>): Ty => {
     const s = text(t);
@@ -148,7 +157,7 @@ export function readAlgoTs(src: string, file: string): Template {
     const m = matchParam(p, src);
     if (m.arm !== 'plain' || m.decorator.length || m.binding.branch !== 'single' || m.binding.name.branch !== 'ident' || m.binding.value) return outside(p, 'parameter', m.arm);
     if (!m.binding.type) return fail(p, 'a parameter needs a type');
-    return { name: text(m.binding.name.ident), ty: ty(m.binding.type) };
+    return { name: local(m.binding.name.ident), ty: ty(m.binding.type) };
   });
 
   // ── declarations ──
@@ -208,8 +217,15 @@ export function readAlgoTs(src: string, file: string): Template {
   };
   const declareGen = (s: Node<'Stmt'>): void => {
     const m = matchStmt(s, src);
-    if (m.arm !== 'variable' || m.kind !== 'const' || m.bindingRest.length) return outside(s, 'declaration', 'declare ' + m.arm);
+    if (m.arm !== 'variable' || m.kind === 'var' || m.bindingRest.length) return outside(s, 'declaration', 'declare ' + m.arm);
     const b = matchBinding(m.binding, src);
+    if (m.kind === 'let') {
+      if (b.name.branch !== 'ident' || !b.type || b.value) return fail(s, 'an engine field is `declare let name: ty;`');
+      const name = text(b.name.ident);
+      if (isField(name) || fns.some((f) => f.name === name)) fail(s, `${name} is declared twice`);
+      fields.push({ name, ty: ty(b.type) });
+      return;
+    }
     if (b.name.branch !== 'ident' || text(b.name.ident) !== '$' || !b.type) return fail(s, 'the generation-time inputs are `declare const $: { … }`');
     const t = matchType(b.type, src);
     if (t.arm !== 'brace') return fail(b.type, 'the generation-time inputs are `declare const $: { … }`');
@@ -254,7 +270,7 @@ export function readAlgoTs(src: string, file: string): Template {
         const name = text(m.ident);
         const flag = whenLocals.get(name);
         if (flag !== undefined && !flagsOn.includes(flag)) fail(n, `${name} exists only where $.${flag} holds: use it inside \`if ($.${flag})\``);
-        return { k: 'var', name };
+        return isField(name) ? { k: 'eng', f: name } : { k: 'var', name };
       }
       case 'paren':
         if (m.rest.length) return outside(n, 'expression', 'comma');
@@ -270,6 +286,16 @@ export function readAlgoTs(src: string, file: string): Template {
         if (!op) return fail(n, `operator ${text(m.op)} is outside algo-TS`);
         return { k: 'bin', op, a: ex(m.left), b: ex(m.right) };
       }
+      case 'led_dot': {
+        const f = m.alt.branch === 'ident' ? text(m.alt.ident) : '';
+        if (text(m.left) === '$') return fail(n, '$.name is a flag (`if ($.flag)`) or a list (`$anyEq`)');
+        if (f === 'length') return { k: 'len', e: ex(m.left) };
+        if (TOK_INTS.has(f)) return { k: 'tokInt', t: ex(m.left), f: f as TokInt };
+        return fail(n, `a member is .length or a token's int field (${[...TOK_INTS].join(' ')})`);
+      }
+      case 'led_bracket':
+        if (m.exprRest.length) return outside(n, 'expression', 'comma');
+        return { k: 'at', list: ex(m.left), i: ex(m.expr) };
       case 'led_paren': {
         const callee = text(m.left);
         if (callee === '$anyEq') {
@@ -338,12 +364,12 @@ export function readAlgoTs(src: string, file: string): Template {
             if (a.arm !== 'bindingElement') return outside(el, 'binding element', a.arm);
             const be = matchBindingElement(a.bindingElement, src);
             if (be.name.branch !== 'ident' || be.value) return fail(el, 'a destructured name is a plain identifier');
-            return text(be.name.ident);
+            return local(be.name.ident);
           });
           return { k: 'letCall', names, call: call(b.value) };
         }
         if (!b.type) return fail(s, 'a let needs a type');
-        const name = text(b.name.ident);
+        const name = local(b.name.ident);
         const v = matchExpr(b.value, src);
         if (v.arm === 'led_paren' && text(v.left) === '$when') {
           const flag = v.expr.length === 2 ? flagOf(v.expr[0]) : undefined;
@@ -386,8 +412,9 @@ export function readAlgoTs(src: string, file: string): Template {
         const e = matchExpr(m.first, src);
         if (e.arm === 'binaryOp' && text(e.op) === '=') {
           const lhs = matchExpr(e.left, src);
-          if (lhs.arm !== 'ident') return fail(e.left, 'an assignment target is a local');
-          return { k: 'set', name: text(lhs.ident), e: ex(e.right) };
+          if (lhs.arm !== 'ident') return fail(e.left, 'an assignment target is a local or an engine field');
+          const name = text(lhs.ident);
+          return isField(name) ? { k: 'setEng', f: name, e: ex(e.right) } : { k: 'set', name, e: ex(e.right) };
         }
         return { k: 'run', call: call(m.first) };
       }
@@ -415,7 +442,7 @@ export function readAlgoTs(src: string, file: string): Template {
       i = eol < 0 ? -1 : src.indexOf('//', eol);
     }
   }
-  return { file, gen, fns, at };
+  return { file, gen, fields, fns, at };
 }
 
 // Whether offset i of src (inside the trivia gap starting at `from`) is inside a `/* */` comment.
@@ -469,18 +496,20 @@ export function compileAlgoTs(t: Template): string {
 
   const rel = t.file;
   out.push(`// GENERATED by src/algo-ts.ts (npm run gen) from ${rel}: do not edit.`);
-  out.push(`import type { Fn } from './algo-ir.ts';`);
-  out.push(`import { anyEq, authoredIn, type Rename } from './algo-ts-runtime.ts';`);
+  out.push(`import type { ${t.fields.length ? 'EngineField, ' : ''}Fn } from './algo-ir.ts';`);
+  const runtimeAt = out.push('') - 1; // the runtime import, written once the functions are (anyEq only when one uses it)
   if (t.gen.length) out.push(`import type { int, bool } from './algo-ts-prelude.ts';`);
   out.push('');
   if (t.gen.length) out.push(`export type Gen = { ${t.gen.map((g) => `${g.name}: ${g.tyText}`).join('; ')} };`);
   out.push(`const at = authoredIn(${q(rel)});`);
+  if (t.fields.length) out.push('', '// The engine fields the methods read and write (`declare let`).', `export const ENGINE_FIELDS: EngineField[] = ${val(t.fields, '')};`);
   for (const f of t.fns) {
     used = new Set();
     const body = val(f, '  ');
     const ps = [...(used.size ? [`$: Pick<Gen, ${[...used].map(q).join(' | ')}>`] : []), 'r: Rename = {}'];
     out.push('', `export function ${f.name}(${ps.join(', ')}): Fn {`, `  return ${body};`, '}');
   }
+  out[runtimeAt] = `import { ${out.some((l) => l.includes('anyEq(')) ? 'anyEq, ' : ''}authoredIn, type Rename } from './algo-ts-runtime.ts';`;
   return out.join('\n') + '\n';
 }
 
