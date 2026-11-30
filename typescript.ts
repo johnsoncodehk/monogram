@@ -1,5 +1,5 @@
 import {
-  rule, defineGrammar,
+  rule, defineGrammar, left, right,
   op, prefix, postfix, sameLine,
   sep, opt, many, many1, alt, not, treeSitterRelax, capExpr, atLevel, when, notLeftLeaf, withHoles, cooked,
   arm, field,
@@ -138,9 +138,10 @@ const Type = rule($ => {
   // type operators, and a leading `|` / `&` belongs to the union / intersection it starts, read
   // once at that level (`| A`, `& A`, `| & A`). So what follows a `|` (leading or between
   // constituents) begins no `|`, and what follows a `&` begins neither `|` nor `&`: `| | A`,
-  // `A | | B`, `A & | B`, `& & A` have no parse. The arms are flat (one Type each), so the level
-  // is stated as that first token. (A type operator's operand is the same level, but `keyof |
-  // A` still parses: `keyof` is also read as a type name, which tsc never does; owed.)
+  // `A | | B`, `A & | B`, `& & A` have no parse. The levels themselves are the rule's ladder (below:
+  // `A & B | C & D` is `(A & B) | (C & D)`); what may begin a constituent is stated as that first
+  // token. (A type operator's operand is the same level, but `keyof | A` still parses: `keyof` is
+  // also read as a type name, which tsc never does; owed.)
   const unionMember = not('|'), intersectionMember = not(alt('|', '&'));
   return [
     // A bare type reference / entity name. The identifier-subject predicate `x is T` is NOT
@@ -244,7 +245,14 @@ const Type = rule($ => {
     // members the checker rejects anyway is harmless.
     ['{', opt(opt(alt('+', '-')), 'readonly'), '[', ...bindingIdentifier, 'in', $, opt('as', $), ']', opt(opt(alt('+', '-')), '?'), opt(':', $), treeSitterRelax([asi(), many(TypeMember)], [opt(';')]), '}'],
   ];
-}, { type: true });
+  // tsc's levels (parseType, parseUnionTypeOrHigher, parseIntersectionTypeOrHigher,
+  // parseTypeOperatorOrHigher), loosest first: the conditional type's check type is a union or
+  // tighter, a union's constituents are intersections or tighter, an intersection's are type
+  // operators or tighter, and a type operator's operand is a type operator or tighter; a leading
+  // `|` / `&` reads its constituent at its level. The arms on no level bind as before: the postfix
+  // continuations (`[]`, `[K]`, `<…>`, `.`, `!`, `?`) at every level, a function type's return and
+  // the other trailing operands whole.
+}, { type: true, prec: [right('extends'), left('|'), left('&'), right('keyof', 'unique', 'readonly')] });
 
 // tsc's isStartOfMappedType, read after the `{`: `+readonly` / `-readonly`, or `readonly`? then
 // `[ identifier in` (isIdentifier: no reserved word, so `{ [if in K]: U }` is no mapped type).
