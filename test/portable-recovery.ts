@@ -10,7 +10,7 @@ import { buildArenaIdPlan, buildLexIdPlan, measureOn, portableIR, recoveryTables
 import { FACTS as TS_FACTS, tsTarget } from '../src/targets/target-ts.ts';
 import { emitParser } from '../src/targets/target.ts';
 import { scratchDir } from './scratch.ts';
-import { writeFileSync } from 'node:fs';
+import { writeFileSync, appendFileSync } from 'node:fs';
 import { FACTS as GO_FACTS } from '../src/targets/target-go.ts';
 import { FACTS as RS_FACTS } from '../src/targets/target-rust.ts';
 
@@ -334,6 +334,7 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
         const m = editOf.get(srcs[i]!), o = m && got[index.get(m.orig) ?? -1];
         if (row && m && o?.ok && o.cst !== undefined) Object.assign(row, damage(JSON.parse(g.cst), JSON.parse(o.cst), toks, m.at, m.del, srcs[i]!.length - m.orig.length));
         if (mutantSet.has(srcs[i]!)) rows.push(row);
+        if (process.env.RDUMP && mutantSet.has(srcs[i]!)) appendFileSync(process.env.RDUMP, JSON.stringify({ g: c.grammar, src: srcs[i], one: oneEdit.has(srcs[i]!), single: isSingle(g), errs: g.errors.map((e) => [e[0], e[1], e[2]]), steps: g.steps, stable: row?.stable, et: row?.errTokens, fb: row?.fallbacks }) + '\n');
       }
     });
     if (r.lexToks) for (const [orig, src, at0, del, want] of DAMAGE_CASES[c.grammar] ?? []) {

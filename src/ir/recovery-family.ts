@@ -229,7 +229,7 @@ export const TEXT_EXTERNS: Fn[] = [textExt('litText'), textExt('kindText'), text
 // (RK_WIN, lo, hi: riWin), a token-set test's one token (RK_SET, p, set * 2 + is; RK_SETCTX, p, that
 // shifted left by the context bits, plus the context in force: riWinSet).
 export const RK_WIN = 7, RK_SET = 8, RK_SETCTX = 9;
-export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_BARS = 8, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
+export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_MODE = 8, RM_BARS = 9, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
 export const ST_CAPPED = 0, ST_FORM = 1, ST_TAIL = 2, ST_CTX = 3;
 // A markup grammar's element-name register (MarkupPlan; the index of the element's name token).
 export const ST_MK = 4;
@@ -385,7 +385,10 @@ const riCand = method('riCand', [['r', 'int'], ['sb', 'int'], ['save', 'int'], [
   let_('win', fls, 'bool'),
   if_(v('ok'), [
     let_('e', call('enPos')),
-    set('win', or(gt(v('e'), fld(v('best'), 'pos')), and(eq(v('e'), fld(v('best'), 'pos')), gt(fld(v('best'), 'won'), n(0)), lt(call('riRepN', v('x'), call('enRmLen')), call('riRepN', fld(v('best'), 'h0'), v('x')))))),
+    let_('rn', call('riRepN', v('x'), call('enRmLen'))),
+    let_('rb', call('riRepN', fld(v('best'), 'h0'), v('x'))),
+    set('win', or(gt(v('e'), fld(v('best'), 'pos')), and(eq(v('e'), fld(v('best'), 'pos')), gt(fld(v('best'), 'won'), n(0)), lt(v('rn'), v('rb'))))),
+    if_(and(gt(call('enRm', n(RM_MODE)), n(0)), gt(fld(v('best'), 'won'), n(0))), [set('win', or(lt(v('rn'), v('rb')), and(eq(v('rn'), v('rb')), gt(v('e'), fld(v('best'), 'pos')))))]),
   ]),
   if_(v('win'), [
     run('enUnmark', v('k')),
@@ -1278,7 +1281,42 @@ const riUnitOf = (whole: boolean): Fn => method('riUnit', [['el', 'int'], ['upto
 ]);
 // The attempts at one scope: attempt 0 strict, each next one with one more bar; whether one matched
 // (its nodes and repairs kept; a failed one undone).
+// The cost of the repairs in cells [a, b): a skip its tokens, any other repair 1 (windows not counted).
+const riCost = method('riCost', [['a', 'int'], ['b', 'int']], ['int'], [
+  let_('c', n(0)),
+  let_('i', v('a')),
+  while_(lt(v('i'), v('b')), [
+    let_('kd', call('enRm', v('i'))),
+    if_(lt(v('kd'), n(RK_WIN)), [
+      let_('w', n(1)),
+      if_(and(eq(v('kd'), n(DK_SKIP)), gt(call('enRm', add(v('i'), n(2))), call('enRm', add(v('i'), n(1))))), [set('w', sub(call('enRm', add(v('i'), n(2))), call('enRm', add(v('i'), n(1)))))]),
+      set('c', add(v('c'), v('w'))),
+    ]),
+    inc('i', n(3)),
+  ]),
+  ret(v('c')),
+]);
+// The attempts at one scope, twice where the first pass repaired at a cost over 1: candidates by their
+// end first (mode 0), then by their repairs first (mode 1); the cheaper success is kept (a tie: mode 0).
 const riAttempts = method('riAttempts', [['el', 'int'], ['upto', 'int']], ['bool'], [
+  let_('k0', call('enMark')),
+  let_('h', call('enRmLen')),
+  run('enRmSet', n(RM_MODE), n(0)),
+  let_('ok', call('riAttempts1', v('el'), v('upto')), 'bool'),
+  let_('ca', call('riCost', v('h'), call('enRmLen'))),
+  if_(and(v('ok'), bin('le', v('ca'), n(1))), [run('enUnmark', v('k0')), ret(tru)]),
+  run('riUndo', v('k0')),
+  let_('k1', call('enMark')),
+  run('enRmSet', n(RM_MODE), n(1)),
+  let_('okb', call('riAttempts1', v('el'), v('upto')), 'bool'),
+  run('enRmSet', n(RM_MODE), n(0)),
+  let_('cb', call('riCost', v('h'), call('enRmLen'))),
+  if_(and(v('okb'), or(not(v('ok')), lt(v('cb'), v('ca')))), [run('enUnmark', v('k1')), ret(tru)]),
+  run('riUndo', v('k1')),
+  if_(not(v('ok')), [ret(fls)]),
+  ret(call('riAttempts1', v('el'), v('upto'))),
+]);
+const riAttempts1 = method('riAttempts1', [['el', 'int'], ['upto', 'int']], ['bool'], [
   run('enRmSet', n(RM_NB), n(0)),
   let_('a0', rm(RM_ATT)),
   while_(tru, [
@@ -1605,7 +1643,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false): Fn[] {
   return [rejectDiag, repairDiag, diagMessageOf(labels), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole, measure), ...(measure ? [riRuleInOf(whole, 'riRuleIn'), riMoOpen, riMeasure, riMoWin, riMoFind, riMoKeep, riMoReplay, riMemoOf(verify), ...(verify ? [riMoCheck] : [])] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure), riList, riStepOf(markup, flags), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole), riBpOf(rebind, whole),
-    riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riNat, riUnitOf(whole), riAttempts, riSkip, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...(measure ? MEMO_EXTERNS : []), ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
+    riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riNat, riUnitOf(whole), riCost, riAttempts, riAttempts1, riSkip, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...(measure ? MEMO_EXTERNS : []), ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 
