@@ -49,6 +49,12 @@ function mapTerms(v: unknown, f: (t: Term) => Term): unknown {
   if (typeof (v as { t?: unknown }).t === 'string') return f(v as Term);
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mapTerms(x, f)]));
 }
-const rules: ShapeSpec['rules'] = Object.fromEntries(Object.entries(spec.rules).map(([rule, arms]) => [rule, Object.fromEntries(Object.entries(arms!).map(([arm, term]) => [arm, atDefaults(term, new Set())]))]));
+/** Arms the typed target has no form for: a union / intersection hands its members up as a LIST under its inherited
+ * flag (`unionRest`), so one site holds a list or a node (src/shape/shape-types.ts: "with list; no typed form"). They are
+ * left unmapped here (a unit that reaches one is missing on both sides, as every unmapped arm is). */
+const NO_TYPED_FORM: Record<string, string[]> = { Type: ['led_pipe', 'pipe', 'led_amp', 'amp'] };
+const rules: ShapeSpec['rules'] = Object.fromEntries(Object.entries(spec.rules).map(([rule, arms]) => [rule, Object.fromEntries(Object.entries(arms!)
+  .filter(([arm]) => !NO_TYPED_FORM[rule]?.includes(arm))
+  .map(([arm, term]) => [arm, atDefaults(term, new Set())]))]));
 const synthesized = Object.fromEntries(Object.entries(spec.synthesized ?? {}).map(([a, d]) => [a, { ...d, rules: Object.fromEntries(Object.entries(d.rules).map(([rule, arms]) => [rule, Object.fromEntries(Object.entries(arms!).map(([arm, term]) => [arm, atDefaults(term, new Set())]))])) }]));
 export default defineShape(typescript, { ...spec, name: 'tsc-expr-synthesized', inherited: undefined, synthesized, rules });
