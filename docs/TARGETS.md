@@ -170,7 +170,14 @@ listed in [ROADMAP.md](ROADMAP.md#1-one-portable-engine-one-shared-runtime-descr
   an accepted text gives `parseWith`'s root and no errors; a text the parser rejects gives a tree
   all the same, with its repairs: zero-width `$missing` nodes where a literal, a token or an
   operand the parse required is absent, `$error` nodes over tokens it skipped, and one diagnostic
-  `{ offset, end, message, related? }` per repair, in order. The text is lexed totally
+  `{ offset, end, message, related? }` per repair, in order. A `$missing` (and its diagnostic)
+  sits at the start of the token after it, or at the last token's end when the input ends first.
+  The trivia before that token therefore comes before the `$missing`, and a node that ends in a
+  `$missing` spans that trivia (`a = // c⏎;`: the missing operand is at the `;`). In a newline-mode
+  grammar the line break is a token, so after a line comment the `$missing` sits at the comment's
+  end, which is the line break (`x # c⏎`: `expected '='` at the `⏎`). An editor that wants the
+  squiggle on the text before the gap puts it at the end of the token before the `$missing`.
+  The text is lexed totally
   (src/ir/lex-family.ts `openForm`; TS `tokenizeTotal`): where no token matches, an unterminated
   token is delivered as its kind up to where its declaration ends it (a single-line string before
   the line terminator; a block comment, or a multi-line string, at the end of input) with one
