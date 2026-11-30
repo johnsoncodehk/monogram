@@ -13,10 +13,12 @@
 // (tree-sitter's line/col points are precomputed outside). tsc runs with
 // setParentNodes=false; node-tree-sitter caps any input string at 32767 chars,
 // so it reads through a 16KB chunk callback (its documented large-input path).
+// Monogram is the TS target's total document (the recovery emission's createTotalDoc): every
+// edit gives a tree and its diagnostics, broken texts included.
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { emitParser } from '../src/targets/target.ts';
-import { jsTarget } from '../src/targets/target-js.ts';
+import { tsTarget } from '../src/targets/target-ts.ts';
 import { writeFileSync } from 'node:fs';
 import ts from 'tsc-oracle';
 import { scratchDir } from './scratch.ts';
@@ -31,8 +33,8 @@ const TSLang = require(TS_BENCH + '/node_modules/tree-sitter-typescript').typesc
 
 const grammar = (await import('../typescript.ts')).default;
 const emPath = `${TMP}/emitted.mts`;
-writeFileSync(emPath, emitParser(grammar, jsTarget));
-const { createParser } = await import(emPath + '?v=' + process.pid);
+writeFileSync(emPath, emitParser(grammar, tsTarget, { recovery: true }));
+const { createTotalDoc } = (await import(emPath + '?v=' + process.pid)) as { createTotalDoc(s: string): { edit(e: { start: number; end: number; text: string }[]): void; errors(): unknown[] } };
 
 const unit = readFileSync(CORPUS, 'utf-8');
 const BASE = unit.repeat(Math.ceil(9 * 1024 * 1024 / unit.length));
@@ -74,16 +76,15 @@ function runScript(eng: Engine) {
 
 const engines: Record<string, Engine> = {
   monogram: (() => {
-    const p = createParser();
-    let c: { errors: unknown[] };
+    let d: ReturnType<typeof createTotalDoc>;
     return {
-      fresh(text: string) { c = p.parse(text); },
+      fresh(text: string) { d = createTotalDoc(text); },
       edit(_text: string, start: number, end: number, ins: string) {
         const t0 = performance.now();
-        p.edit(c, [{ start, end, text: ins }]);
+        d.edit([{ start, end, text: ins }]);
         return performance.now() - t0;
       },
-      errors() { return c.errors.length; },
+      errors() { return d.errors().length; },
     };
   })(),
   tsc: (() => {
