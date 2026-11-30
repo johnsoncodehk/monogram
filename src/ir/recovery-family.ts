@@ -443,15 +443,15 @@ const riRdInOf = (whole: boolean, emptyEntry: boolean): Fn => {
   return method('riRdIn', [['r', 'int'], ['rec', 'int'], ['d', 'int'], ...ownP(whole)], ['bool'], [
     let_('na', at(v('rec'), 2)),
     let_('one', or(isT(v('rec'), 1), eq(v('na'), n(1))), 'bool'),
-    let_('i', n(0)),
-    ...(emptyEntry ? [let_('e0', and(eq(v('r'), T(TR(2))), eq(call('enPos'), n(0)), lt(call('enPeekKid'), n(0))), 'bool'), if_(v('e0'), [
-      set('i', T(add(add(v('rec'), n(3)), add(v('na'), v('na'))))), set('na', add(v('i'), n(1))), set('one', tru),
-    ])] : []),
     let_('save', call('enPos')),
     let_('sb', call('enSh')),
     ...(whole ? [let_('s', v('save')), if_(eq(v('own'), n(2)), [set('s', add(v('save'), n(1)))])] : []),
     { k: 'let', name: 'best', ty: 'rec_BestCand', init: newBest(s0) },
     if_(v('one'), [{ k: 'setField', name: 'best', f: 'pos', e: sub(s0, n(1)) }]),
+    let_('i', n(0)),
+    ...(emptyEntry ? [let_('e0', and(eq(v('r'), T(TR(2))), eq(v('save'), n(0)), lt(call('enPeekKid'), n(0))), 'bool'), if_(v('e0'), [
+      set('i', T(add(add(v('rec'), n(3)), add(v('na'), v('na'))))), set('na', add(v('i'), n(1))), { k: 'setField', name: 'best', f: 'pos', e: sub(s0, n(1)) },
+    ])] : []),
     while_(lt(v('i'), v('na')), [
       let_('a', add(add(v('rec'), n(3)), add(v('i'), v('i')))),
       ...(whole ? [if_(eq(v('own'), n(2)), candOwn, [cand])] : [cand]),
