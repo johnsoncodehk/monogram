@@ -626,12 +626,15 @@ export const tplCookedKids = (ir: Pick<ParserIR, 'rules' | 'tpl'>, ids: LexIdPla
 /** Every rule that parses template holes in `ir` (a Pratt rule's template arms, a template `tok`
  *  step's hole), in first-use order: a target whose template matcher cannot take the hole rule as
  *  an argument emits one matcher per entry. */
-export function tplHoleRules(ir: ParserIR): string[] {
+// lenient: only the references that match a template without checking its pieces (all but the
+// `cooked` NUD arms): the holes whose unchecked matcher the engine calls (a recovery engine calls
+// it for every hole: its repair matches a refused cooked template unchecked, recovery-family.ts riTpl).
+export function tplHoleRules(ir: ParserIR, lenient = false): string[] {
   const out = new Set<string>();
   const visit = (st: Step): void => { if (st.t === 'tok' && st.hole !== undefined) out.add(st.hole); stepKids(st).forEach(visit); };
   for (const r of ir.rules) {
     if (r.kind === 'pratt') {
-      if (r.nudTplHole !== undefined) out.add(r.nudTplHole);
+      if (r.nudTplHole !== undefined && !(lenient && r.nudTplCooked !== undefined)) out.add(r.nudTplHole);
       if (r.postfixTplHole !== undefined) out.add(r.postfixTplHole);
     }
     for (const body of ruleBodies(r)) body.forEach(visit);

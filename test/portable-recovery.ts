@@ -492,7 +492,7 @@ const INDENT_LEX_TOTAL: Record<string, [string, [string, number, number][]][]> =
     ['- a\n@- b', [['', 0, 1], ['Plain', 2, 3], ['Newline', 4, 4], ['', 4, 5], ['', 5, 6], ['Plain', 7, 8]]],
   ],
 };
-// ── Templates with invalid escapes (a `cooked` reference's pieces; recovery-family.ts RK_BADESC) ──
+// ── Templates with invalid escapes (a `cooked` reference's pieces; recovery-family.ts DK_BADESC, a repair record) ──
 // Every backslash below begins an invalid escape in an untagged template. For every runner: a tree,
 // and no backslash lost silently: each has its diagnostic `invalid escape in Template` at [q, q + 1),
 // or lies in a span a diagnostic `unexpected …` skipped. A scope accepts one piece per attempt, so

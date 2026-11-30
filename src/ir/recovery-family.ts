@@ -33,7 +33,29 @@ export const DIAG: RecordDecl = {
 // The lexer's (a total lex): a token of a kind its closer never ended, delivered as that kind up to
 // where its unterminated form ends (lex-family.ts openForm; arg: its kid); a character no token
 // begins with, skipped (DK_UNEXPECTED over it).
-export const DK_MISS_LIT = 0, DK_MISS_TOK = 1, DK_SKIP = 2, DK_UNEXPECTED = 3, DK_EOF = 4, DK_LEFTOVER = 5, DK_MISS_RULE = 6, DK_UNTERM = 7, DK_BADESC = 8, DK_TPLESC = 9;
+// A template piece's invalid escape: the lexer's in a string-like token (arg: its kid); the repair
+// that accepts a refused piece of a `cooked` template reference (riTplPiece; [q, q + 1) at its
+// backslash q, arg: the template token's kid); the strict parse's error at the farthest piece a
+// `cooked` reference refused (DK_TPLESC).
+// ONE number space: a diagnostic's kind and a repair-memory record's kind (RM_DIAGS layout below)
+// are the same numbers. Every diagnostic kind is below RK_WIN; a record below RK_WIN is a repair,
+// read back as the diagnostic of its own kind (repairDiag); the kinds from RK_WIN up are a passed
+// lookahead's windows, dropped before the repairs are read (riWinDrop), never a diagnostic.
+export const RECOVERY_KINDS = {
+  DK_MISS_LIT: 0, DK_MISS_TOK: 1, DK_SKIP: 2, DK_UNEXPECTED: 3, DK_EOF: 4, DK_LEFTOVER: 5, DK_MISS_RULE: 6, DK_UNTERM: 7, DK_BADESC: 8, DK_TPLESC: 9,
+  RK_WIN: 10, RK_SET: 11, RK_SETCTX: 12,
+} as const;
+export const { DK_MISS_LIT, DK_MISS_TOK, DK_SKIP, DK_UNEXPECTED, DK_EOF, DK_LEFTOVER, DK_MISS_RULE, DK_UNTERM, DK_BADESC, DK_TPLESC, RK_WIN, RK_SET, RK_SETCTX } = RECOVERY_KINDS;
+// Checked where every emission and gate loads this module: two kinds on one number, or a diagnostic
+// kind at or above RK_WIN (its repair would be dropped as a window), fails all of them.
+{
+  const seen = new Map<number, string>();
+  for (const [name, k] of Object.entries(RECOVERY_KINDS)) {
+    if (seen.has(k)) throw new Error(`recovery-family.ts RECOVERY_KINDS: ${name} and ${seen.get(k)} share the number ${k}`);
+    if (name.startsWith('DK_') && k >= RK_WIN) throw new Error(`recovery-family.ts RECOVERY_KINDS: the diagnostic kind ${name} (${k}) is not below RK_WIN (${RK_WIN})`);
+    seen.set(k, name);
+  }
+}
 // The best candidate of a longest match so far (riCand): where it ended, its node's offset, whether
 // one won, the node's form, tail and capped flag, and where the repair memory stood when the
 // match began (h0) and where the best's repairs end (hb).
@@ -230,10 +252,9 @@ export const TEXT_EXTERNS: Fn[] = [textExt('litText'), textExt('kindText'), text
 // -1: none); the position and depth of the interpreted frames entered there with nothing consumed
 // (termination T2); the attempts made, and the most one scope took; the bars (strictly increasing, at most RM_MAX_BARS); then the
 // repairs, three ints each (kind, token index, arg), among them the windows of the passed lookaheads
-// (kinds from RK_WIN), dropped before the repairs are read (riWinDrop): a lookahead body's tokens
+// (kinds from RK_WIN: RECOVERY_KINDS), dropped before the repairs are read (riWinDrop): a lookahead body's tokens
 // (RK_WIN, lo, hi: riWin), a token-set test's one token (RK_SET, p, set * 2 + is; RK_SETCTX, p, that
 // shifted left by the context bits, plus the context in force: riWinSet).
-export const RK_WIN = 7, RK_SET = 8, RK_SETCTX = 9;
 export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_BARS = 8, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
 export const ST_CAPPED = 0, ST_FORM = 1, ST_TAIL = 2, ST_CTX = 3;
 // A markup grammar's element-name register (MarkupPlan; the index of the element's name token).
@@ -745,14 +766,10 @@ const nudCand = (ok: Expr, form: Expr, tail: Expr, capped: Expr, fromTail?: Expr
 // a `cooked` reference TPL_COOKED_ALL (every piece checked) or TPL_COOKED_SUB (an interpolated
 // template's pieces). A piece without a cooked value fails the match in every attempt (the native
 // matchers: the farthest one is the strict error, rejectDiag), and a repair accepts it near a bar:
-// the record RK_BADESC at its backslash (repairDiag: [q, q + 1), `invalid escape in <the template
+// the record DK_BADESC at its backslash (repairDiag: [q, q + 1), `invalid escape in <the template
 // token>`), kept in the repair memory, so an undo, a dropped attempt or the measure memo drops it
 // with the derivation that made it.
 export const TPL_COOKED_ALL = 2, TPL_COOKED_SUB = 3;
-// The repair record of a template piece's invalid escape. A record's kind is below RK_WIN (the
-// windows are dropped before the repairs are read, and counted apart); DK_UNEXPECTED is a strict
-// error's kind, never a repair's, so it carries this one (repairDiag reads it as DK_BADESC).
-export const RK_BADESC = DK_UNEXPECTED;
 // The kids the walk over an interpolated template's tokens reads: the template token, head, middle, tail.
 export type TplCooked = { tok: number; head: number; middle: number; tail: number };
 const COOKED_EXTERNS: Fn[] = [
@@ -773,7 +790,7 @@ const riTplNear = method('riTplNear', [['p', 'int']], ['bool'], [
 const riTplPieceOf = (c: TplCooked): Fn => method('riTplPiece', [['p', 'int']], ['bool'], [
   let_('q', call('enTplEsc')),
   if_(lt(v('q'), n(0)), [ret(tru)]),
-  if_(call('riTplNear', v('p')), [run('enRmPush', n(RK_BADESC)), run('enRmPush', v('q')), run('enRmPush', n(c.tok)), ret(tru)]),
+  if_(call('riTplNear', v('p')), [run('enRmPush', n(DK_BADESC)), run('enRmPush', v('q')), run('enRmPush', n(c.tok)), ret(tru)]),
   ret(fls),
 ]);
 // The NUD's interpolated template from token p, its holes rule `hole`, its row's template cell `mode`:
@@ -798,7 +815,7 @@ const riTplOf = (c: TplCooked): Fn => method('riTpl', [['hole', 'int'], ['p', 'i
     if_(and(eq(v('kid'), n(c.tail)), gt(v('dep'), n(0))), [set('dep', sub(v('dep'), n(1)))]),
     if_(v('own'), [
       let_('q', call('enTplEsc')),
-      if_(ge(v('q'), n(0)), [run('enRmPush', n(RK_BADESC)), run('enRmPush', v('q')), run('enRmPush', n(c.tok))]),
+      if_(ge(v('q'), n(0)), [run('enRmPush', n(DK_BADESC)), run('enRmPush', v('q')), run('enRmPush', n(c.tok))]),
     ]),
     inc('i'),
   ]),
@@ -1465,7 +1482,7 @@ const repairDiagOf = (cooked: boolean): Fn => ({
       ret(diag(v('kind'), v('t'), v('t'), n(-1), n(-1), v('t'))),
     ]),
     // A template piece's invalid escape (riTplPiece, riTpl): t is the backslash's offset.
-    ...(cooked ? [if_(eq(v('kind'), n(RK_BADESC)), [ret(diag(n(DK_BADESC), v('t'), add(v('t'), n(1)), n(-1), n(-1), v('arg')))])] : []),
+    ...(cooked ? [if_(eq(v('kind'), n(DK_BADESC)), [ret(diag(v('kind'), v('t'), add(v('t'), n(1)), n(-1), n(-1), v('arg')))])] : []),
     ret(diag(v('kind'), v('t'), v('t'), n(-1), n(-1), v('arg'))),
   ],
 });

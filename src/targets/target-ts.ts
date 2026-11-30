@@ -1428,7 +1428,7 @@ function matchTemplateW(interp: () => boolean${ck ? ', ck = false' : ''}): boole
     if (!_ok) { back(save); _n = c; return false; }` : 'if (!interp()) { back(save); _n = c; return false; }'}
     const next = peek();
     if (next === null) { back(save); _n = c; return false; }
-${ck ? `    if (ck && !tplCooked(next, ${tlen(ir.tpl!.interpClose)})) { back(save); _n = c; return false; }
+${ck ? `    if (ck && (next.kid === ${kidOf(ids, '$templateMiddle')} || next.kid === ${kidOf(ids, '$templateTail')}) && !tplCooked(next, ${tlen(ir.tpl!.interpClose)})) { back(save); _n = c; return false; }
 ` : ''}    if (next.kid === ${kidOf(ids, '$templateMiddle')}) { leafSlotW('$templateMiddle', next); pos++; continue; }
     if (next.kid === ${kidOf(ids, '$templateTail')}) { leafSlotW('$templateTail', next); pos++; break; }
     back(save); _n = c; return false;
@@ -3182,7 +3182,7 @@ function matchTemplateAstKids(interp: () => unknown | null${ck ? ', ck = false' 
     kids.push(holeAst);
     const next = peek();
     if (next === null) { _shapeTplRestore(saveSnap); return null; }
-${ck ? `    if (ck && !tplCooked(next, ${tlen(tpl!.interpClose)})) { _shapeTplRestore(saveSnap); return null; }
+${ck ? `    if (ck && (next.kid === ${kidOf(ids, '$templateMiddle')} || next.kid === ${kidOf(ids, '$templateTail')}) && !tplCooked(next, ${tlen(tpl!.interpClose)})) { _shapeTplRestore(saveSnap); return null; }
 ` : ''}    if (next.kid === ${kidOf(ids, '$templateMiddle')}) {
       kids.push(_shapeLeafString(next));
       pos++;
@@ -3790,10 +3790,8 @@ function tplEsc(at: number): number {
 }
 // Whether the template piece t, its lead delimiter lead units, has a cooked value${recovery ? '; a piece without\n// one is recorded' : ''}.
 function tplCooked(t: Tok, lead: number): boolean {
-  ${recovery ? `const q = tplEsc(t.off + lead);
-  if (q < 0) return true;
-  if (pos > _tf) { _tf = pos; _tq = q; }
-  return false;` : 'return tplEsc(t.off + lead) < 0;'}
+  const q = tplEsc(t.off + lead);
+${recovery ? '  if (q >= 0 && pos > _tf) { _tf = pos; _tq = q; }\n' : ''}  return q < 0;
 }
 ` : ''}${memoRuntimeTs(ir)}${tokenSetRuntime(ir, ids)}
 ${ir.markup ? markupRuntimeTs(ir, ids, shared) : ''}${gtRuntime(ir, ids)}

@@ -2528,7 +2528,7 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
             ${((call) => (SHAPE_RS ? `if !${call} { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return false; }` : `let expr = match ${call} { Some(e) => e, None => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return None; } };
             if expr.present { self.scratch.push(expr.h); }`))(ir.tpl?.holeCtx ? `{ let _hc = self.ctx; self.ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir.tpl.holeCtx.set, '_hc')}; let _hr = interp(self); self.ctx = _hc; _hr }` : 'interp(self)')}
             let next = match self.peek() { Some(x) => x, None => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return ${rsNo()}; } };
-${ck ? `            if !self.tpl_cooked(next.off, ${tlen(ir.tpl!.interpClose)}) { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return ${rsNo()}; }\n` : ''}            if next.kid == ${kidOf(ids, "$templateMiddle")} { self.push_leaf(${ttIdOf(ar, '$templateMiddle')}, self.pos as u32, next.off, next.end); self.pos += 1; continue; }
+${ck ? `            if (next.kid == ${kidOf(ids, "$templateMiddle")} || next.kid == ${kidOf(ids, "$templateTail")}) && !self.tpl_cooked(next.off, ${tlen(ir.tpl!.interpClose)}) { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return ${rsNo()}; }\n` : ''}            if next.kid == ${kidOf(ids, "$templateMiddle")} { self.push_leaf(${ttIdOf(ar, '$templateMiddle')}, self.pos as u32, next.off, next.end); self.pos += 1; continue; }
             if next.kid == ${kidOf(ids, "$templateTail")} { self.push_leaf(${ttIdOf(ar, '$templateTail')}, self.pos as u32, next.off, next.end); self.pos += 1; break; }
             self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return ${rsNo()};
         }
@@ -4364,7 +4364,7 @@ function emitRustPrattMethod(
                 Some(v) => v,
                 None => { self.shape_tpl_restore(&save_snap); return None; }
             };
-${ck ? `            if !self.tpl_cooked(next.off, ${tlen(ir.tpl!.interpClose)}) { self.shape_tpl_restore(&save_snap); return None; }\n` : ''}            if next.kid == ${kidOf(ids, '$templateMiddle')} {
+${ck ? `            if (next.kid == ${kidOf(ids, '$templateMiddle')} || next.kid == ${kidOf(ids, '$templateTail')}) && !self.tpl_cooked(next.off, ${tlen(ir.tpl!.interpClose)}) { self.shape_tpl_restore(&save_snap); return None; }\n` : ''}            if next.kid == ${kidOf(ids, '$templateMiddle')} {
                 kids.push(SVal::Str(next.off, next.end - next.off));
                 self.pos += 1;
                 continue;
