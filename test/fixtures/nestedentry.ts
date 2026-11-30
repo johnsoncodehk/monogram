@@ -13,4 +13,4 @@ const Key = rule(() => [Seq, Word]);
 const Entry = rule(() => [[Key, ':', opt(Node)], Node]);
 const Doc = rule(() => [[Node, many(';', Node)]]);
 
-export default defineGrammar({ name: 'nestedentry', scopeName: 'source.nestedentry', tokens: { Word }, prec: [], rules: { Doc, Entry, Key, Node, Seq } });
+export default defineGrammar({ name: 'nestedentry', scopeName: 'source.nestedentry', tokens: { Word }, prec: [], rules: { Seq, Node, Key, Entry, Doc } });
