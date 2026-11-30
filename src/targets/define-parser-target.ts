@@ -131,7 +131,8 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
       if (!lowering().record || !lowering().relex) throw new Error(`defineParserTarget: target ${def.name} supplies no record and token-stream Lowering for the recovery family`);
       const ids = buildLexIdPlan(ir);
       const ar = buildArenaIdPlan(ir, ids);
-      return emitRecoveryFamily(lowering(), recoveryTables(ir, ids, ar).data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir));
+      const rt = recoveryTables(ir, ids, ar);
+      return emitRecoveryFamily(lowering(), rt.data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), ir.markup !== null, rt.whole);
     },
     lexScan: (ir, open) => emitLexScan(ir, lowering(), open),
     scannedTokens,
@@ -167,12 +168,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     ext: def.ext,
     lowering: def.lowering,
     shared,
-    emitParser: (grammar, opts = {}) => {
-      // What no printer has for a markup-mode grammar (MarkupPlan) yet, refused for every target.
-      if (grammar.markup && opts.recovery) throw new Error(`${def.name}Target: a markup-mode grammar has no total parsing yet (emit option \`recovery\`); parse, parseWith and createDoc are available`);
-      if (grammar.markup && opts.trivia) throw new Error(`${def.name}Target: a markup-mode grammar has no trivia (no skip token)`);
-      return def.emitParser(grammar, shared, opts);
-    },
+    emitParser: (grammar, opts = {}) => def.emitParser(grammar, shared, opts),
   };
   if (def.emitRunner) target.emitRunner = def.emitRunner;
   registry.set(def.name, target);

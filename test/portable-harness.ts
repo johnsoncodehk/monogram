@@ -622,8 +622,7 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
     // A grammar that declares target contexts has no total parsing yet (recoveryTables refuses it).
     // ... and the trivia walk where the grammar declares a skip token (emitParser refuses it elsewhere).
     const trivia = grammar.tokens.some((t) => t.flags.includes('skip'));
-    // ... nor has a markup-mode grammar (the emitter refuses the option for it).
-    const rec = { ...(grammar.assignTargets || grammar.markup ? {} : RECOVERY), trivia };
+    const rec = { ...(grammar.assignTargets ? {} : RECOVERY), trivia };
     const tsLibSrc = emit(tsTarget, rec);
     const emitted: Prepared['emitted'] = [{ label: 'typescript', def: () => emit(tsTarget), rec: tsLibSrc }];
     const tsFile = `${dir}/p.ts`;

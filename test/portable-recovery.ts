@@ -452,8 +452,9 @@ function lexTotalClass(c: Case, runners: Runner[], tokenize: (s: string) => Tok[
 
 // Beyond ECMAScript, the grammars whose plan has a recovery encoding of its own (a capped prefix's
 // cap on a REC_N_SEQ entry: recovery-family.ts riNudOf), and calc, whose Ident declares a label (a
-// missing token is named by it: `expected a name`, recovery-family.ts diagMessage), on their lists.
-const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc']);
+// missing token is named by it: `expected a name`, recovery-family.ts diagMessage), and html (a
+// markup container's register: REC_S_MK), on their lists.
+const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'html']);
 for (const p of await prepareAll(selectedCases().filter((c) => RECOVERY_GRAMMARS.has(c.grammar)))) {
   if (!RECOVERY_GRAMMARS.has(p.c.grammar)) continue;
   const { c, grammar, runners, oracleOut, tokenize } = p;
