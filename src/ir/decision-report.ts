@@ -45,6 +45,8 @@ function show(ir: ParserIR, s: Step, d = 0): string {
   const sub = (ss: Step[]) => ss.map((x) => show(ir, x, d + 1)).join(' ');
   if (d > 3) return '…';
   switch (s.t) {
+    case 'mk': return `mk(${sub(s.steps)})`;
+    case 'mkTest': return `mk:${s.op}`;
     case 'lit': return `'${s.value}'`;
     case 'tok': return s.name;
     case 'rule': return s.name;
@@ -65,7 +67,7 @@ function show(ir: ParserIR, s: Step, d = 0): string {
 }
 
 // ── the plan's facts, read per step ──
-const zeroWidth = (s: Step) => s.t === 'ahead' || s.t === 'aheadCtx' || s.t === 'sameLine' || s.t === 'when' || s.t === 'assignTarget' || s.t === 'look';
+const zeroWidth = (s: Step) => s.t === 'ahead' || s.t === 'aheadCtx' || s.t === 'sameLine' || s.t === 'when' || s.t === 'assignTarget' || s.t === 'look' || s.t === 'mkTest';
 const neverFails = (s: Step): boolean => s.t === 'star' || s.t === 'opt' || s.t === 'sep' || ((s.t === 'seq' || s.t === 'ctx') && s.steps.every(neverFails));
 // Why a body that is not clean can fail after it consumed: where it consumes first.
 function dirtyAfter(ir: ParserIR, steps: Step[]): string {
