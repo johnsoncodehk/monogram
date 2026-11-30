@@ -14,7 +14,7 @@
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type NudRef, type Step, type Alt, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, hasCtxSteps, pickShell, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, isFirstGuardable, groupByPreserveOrder, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, isFirstGuardable, groupByPreserveOrder, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -6029,7 +6029,7 @@ export const rustTarget = defineParserTarget({
     RS_TOTAL = !!opts.recovery;
     try {
       const lib = emitRustLibrary(ir, buildLexIdPlan(ir), shared, !!opts.recovery);
-      return dropUnreferencedRs(lib + (opts.recovery ? rsLexIntoTotal(lib) + recoveryRegionRust(ir, shared) : '') + (opts.trivia ? triviaRegionRust(ir, shared, !!opts.recovery) : ''));
+      return dropUnreferencedRs(lib + (opts.recovery ? rsLexIntoTotal(lib) + recoveryRegionRust(ir, shared, opts.recovery === 'verify') : '') + (opts.trivia ? triviaRegionRust(ir, shared, !!opts.recovery) : ''));
     } finally { RS_TOTAL = false; }
   },
   emitRunner: (opts) => emitRunner(opts),
@@ -6158,7 +6158,8 @@ ${emitParseWithHelpers(ir)}
 // the parser, so the default module's Parser is unchanged; the interpreter's methods are printed
 // inside its impl. The native dispatch by id is a match over the plan's ids (ParserIR.forms says
 // which functions exist in building form).
-function recoveryEngineRust(ir: ParserIR, shared: SharedAlgorithms): string {
+function recoveryEngineRust(ir: ParserIR, shared: SharedAlgorithms, verify: boolean): string {
+  const mo = measureOn(ir);
   const ids = buildLexIdPlan(ir), ar = buildArenaIdPlan(ir, ids);
   const sw = (on: string, cases: [number, string][]) => `match ${on} {${cases.map(([k, c]) => ` ${k} => ${c},`).join('')} _ => panic!("recovery: no native function") }`;
   // The native dispatch (recovery-family.ts nativeCases): a match, or an associated const `name`
@@ -6182,7 +6183,7 @@ function recoveryEngineRust(ir: ParserIR, shared: SharedAlgorithms): string {
   const op = ttIdOf(ar, '$operator');
   return `/// The interpreter's engine over p: the marks it took, the plan's decoded table, the offset of
 /// the node it last finished, the binary operator it last read, and the steps of the run.
-struct Recov<'r, 'a, B: Builder> { p: &'r mut Parser<'a, B>, marks: Vec<(Mark, usize)>, rm: Vec<isize>, tab_rt: &'static [isize], fin_off: isize, op_n: usize, op_end: u32, steps: usize }
+struct Recov<'r, 'a, B: Builder> { p: &'r mut Parser<'a, B>, marks: Vec<(Mark, usize)>, rm: Vec<isize>, ${mo ? 'mo: Vec<isize>, ' : ''}tab_rt: &'static [isize], fin_off: isize, op_n: usize, op_end: u32, steps: usize }
 /// A fresh repair memory (recovery-family.ts RM_*): not recovering, no failure, no probe, no frame.
 fn fresh_rm() -> Vec<isize> { let mut rm = vec![0isize; ${RM_DIAGS}]; rm[${RM_FAIL}] = -1; rm[${RM_PROBE}] = -1; rm[${RM_SP}] = -1; rm }
 /// The plan's table, decoded once, at the first interpreted parse.
@@ -6190,7 +6191,7 @@ static TAB_RT: std::sync::OnceLock<Vec<isize>> = std::sync::OnceLock::new();
 impl<'r, 'a, B: Builder> Recov<'r, 'a, B> {
     #[inline(always)]
     fn t_rt(&self, i: isize) -> isize { self.tab_rt[i as usize] }
-${decls.join('')}${shared.recoveryFamily(ir, true).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
+${decls.join('')}${shared.recoveryFamily(ir, true, verify).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
     fn en_pos(&self) -> isize { self.p.pos as isize }
     fn en_set_pos(&mut self, q: isize) { self.p.pos = q as usize; }
     fn en_back(&mut self, q: isize) { self.p.back(q as usize); }
@@ -6229,7 +6230,11 @@ ${nc.pick.length ? `    fn en_pick(&mut self, r: isize) -> isize { match r { ${n
     fn en_rm_len(&self) -> isize { self.rm.len() as isize }
     fn en_rm_push(&mut self, v: isize) { self.rm.push(v); }
     fn en_rm_cut(&mut self, n: isize) { self.rm.truncate(n as usize); }
-    fn en_miss(&mut self, r: isize) {
+${mo ? `    fn en_mo(&self, i: isize) -> isize { self.mo[i as usize] }
+    fn en_mo_set(&mut self, i: isize, v: isize) { if i as usize == self.mo.len() { self.mo.push(v); } else { self.mo[i as usize] = v; } }
+    fn en_mo_len(&self) -> isize { self.mo.len() as isize }
+    fn en_mo_cut(&mut self, n: isize) { self.mo.truncate(n as usize); }
+${verify ? '    fn en_mo_bad(&mut self) { panic!("recovery: a kept outcome of the measure memo differs from its rule interpreted again"); }\n' : ''}` : ''}    fn en_miss(&mut self, r: isize) {
         let p = &mut *self.p;
         let off = if p.pos < p.toks.len() { p.toks[p.pos].off as usize } else if p.pos > 0 { p.toks[p.pos - 1].end as usize } else { 0 };
         let n = p.finish(r as u16, p.scratch.len(), off, p.pos);
@@ -6287,7 +6292,7 @@ pub fn parse_interpreted<'a, B: Builder + Default>(src: &'a str, b: &mut B, dept
     if lex_into(src, &mut p.toks, &mut g.lex).is_some() { return (None, 0); }
     p.scratch.clear();
     let tab_rt: &'static [isize] = TAB_RT.get_or_init(|| unpack_ints(TABS_RT));
-    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0 };
+    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), ${measureOn(ir) ? 'mo: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0 };
     let ok = rv.ri_rule(${ruleIdOf(ar, ir.entry)}, depth) && rv.p.pos == rv.p.toks.len();
     let steps = rv.steps;
     if !ok { return (None, steps); }
@@ -6296,7 +6301,7 @@ pub fn parse_interpreted<'a, B: Builder + Default>(src: &'a str, b: &mut B, dept
 }`;
 }
 
-function recoveryRegionRust(ir: ParserIR, shared: SharedAlgorithms): string {
+function recoveryRegionRust(ir: ParserIR, shared: SharedAlgorithms, verify: boolean): string {
   return `
 // ---- recovery: the emit option { recovery: true }; generated from src/ir/recovery-family.ts (shared by the TS / Go / Rust targets) ----
 #[derive(Clone, Copy)]
@@ -6308,11 +6313,11 @@ struct BestCand { pos: isize, off: isize, won: isize, form: isize, tail: isize, 
 fn lit_text(x: isize) -> &'static str { _LIDS[x as usize] }
 fn kind_text(x: isize) -> &'static str { KIND_STR[x as usize] }
 fn rule_text(x: isize) -> &'static str { RULE_NAMES[x as usize] }
-${shared.recoveryFamily(ir, false)}
+${shared.recoveryFamily(ir, false, verify)}
 ${shared.lexDiags(ir)}
 // ---- the total relex (the total document's): generated from src/ir/relex-family.ts ----
 ${shared.relexTotal(ir)}
-${recoveryEngineRust(ir, shared)}
+${recoveryEngineRust(ir, shared, verify)}
 /// A diagnostic: a span of the source (byte offsets), its message, and a related location.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Diagnostic { pub off: usize, pub end: usize, pub message: String, pub related: Option<Related> }
@@ -6535,7 +6540,7 @@ fn total_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, soft: bool, lexd
     p.look_reset();
     p.capped = false; p.form = 0; p.tail = false; p.ctx = 0;
     let tab_rt: &'static [isize] = TAB_RT.get_or_init(|| unpack_ints(TABS_RT));
-    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0 };
+    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), ${measureOn(ir) ? 'mo: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0 };
     rv.ri_total();
     if rv.p.scratch.len() != 1 { panic!("the builder kept no node for the root rule of a recovered parse (a Builder must return one for the entry rule)"); }
     let root = rv.p.scratch[0];

@@ -3609,6 +3609,7 @@ export function formatFirstBytes(fb: LexFirstBytes | null): string {
 // [2 + rid] each rule's record. Records, by their first int:
 //   RD   predictive nAlts (guard list)*         an rd rule: per alternative its Guard and steps
 //                                               (predictive 2: a longest match with RdRule.pick)
+//                                               (+4, with RecoveryTables.measure: a rule of ParserIR.memo)
 //   PRATT ...                                   a Pratt rule (see pratt below)
 // A step list is [n, step*]; a step is [op, operand*] (the REC_S_* ops below). A Guard is
 // [first second nLead (set is ctx)* nPairs (when second)* firstSig], first / second token sets
@@ -3627,7 +3628,24 @@ export const REC_N_TOK = 0, REC_N_BRACKET = 1, REC_N_SEQ = 2, REC_N_CAPPED = 3, 
 // whole: the scope of an attempt is the whole input (no top-level element: the trailer's el is -1).
 // emptyEntry: the entry rule's record ends with its empty alternative (RdRule.emptyAlt).
 // picks: a rule has RdRule.pick (its record says so; the interpreter asks enPick).
-export type RecoveryTables = { data: number[]; ruleAt: number[]; whole: boolean; emptyEntry: boolean; picks: boolean };
+// measure: picks, and the recovering interpreter measures, then builds (recovery-family.ts riMeasure;
+// measureBlocked names what keeps it off); each rule of ParserIR.memo then has 4 added to its
+// record's predictive cell (the interpreter keeps its outcome inside a measure pass: riMemo).
+export type RecoveryTables = { data: number[]; ruleAt: number[]; whole: boolean; emptyEntry: boolean; picks: boolean; measure: boolean };
+// The reads inside a kept rule (ParserIR.memo) that the measure memo's key does not cover
+// (recovery-family.ts riMoFind), per rule with RdRule.pick: where one is in the grammar, the
+// recovering interpreter does not measure (its marked frames try every candidate, as an unmarked
+// one does: the work doubles per nesting level on a repair's path) and the decision report says
+// so. A re-bind (rebind-family.ts) interprets a capped operand over `toks` sliced: the token
+// list's end would be one more key; a markup grammar's element-name register (ST_MK) is read and
+// written inside a rule, one more key and one more outcome. (Target contexts, whose native rd
+// frames write the form: recoveryTables refuses a grammar that declares them.)
+/** Whether total parsing measures, then builds (RecoveryTables.measure): a rule has RdRule.pick and nothing blocks it. */
+export const measureOn = (ir: ParserIR): boolean => ir.rules.some((r) => r.kind === 'rd' && r.pick !== undefined) && measureBlocked(ir).length === 0;
+export function measureBlocked(ir: ParserIR): { rule: string; reads: string[] }[] {
+  const reads = [...(hasRebind(ir) ? ['a re-bind interprets a capped operand over a sliced token list'] : []), ...(ir.markup ? ['the markup element-name register'] : [])];
+  return reads.length === 0 ? [] : ir.rules.flatMap((r) => (r.kind === 'rd' && r.pick !== undefined ? [{ rule: r.name, reads }] : []));
+}
 // The rule names total parsing reserves (emit option `recovery`): its repair nodes. Their ids come
 // after the grammar's (ArenaIdPlan.ruleNames) in a module emitted with the option; a builder is
 // offered them through node / finish like any rule's.
@@ -3640,6 +3658,8 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   // their checks and accept what the parser rejects): refused by name.
   if (ir.assignTargets) throw new Error(`portable recovery: grammar ${ir.grammarName} declares target contexts (Grammar.assignTargets), which total parsing does not encode yet`);
   const data: number[] = [];
+  const picks = ir.rules.some((r) => r.kind === 'rd' && r.pick !== undefined);
+  const measure = measureOn(ir), memo = new Set(ir.memo ?? []);
   const cappedSeq = hasCappedSeq(ir);   // REC_N_SEQ entries carry their cap (recovery-family riNudOf)
   const unaryNud = hasUnaryNud(ir);     // REC_N_BRACKET / REC_N_SEQ entries carry their form (likewise)
   const rid = (name: string) => ruleIdOf(ar, name);
@@ -3714,7 +3734,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
     // signature; a longest-match list each candidate after the lead tests its guard took over.
     const alts = r.alts.map((a, i) => (r.predictive ? [guard(null, r.altFirst[i]!), list(a)] : r.alts.length === 1 ? [-1, list(a)] : [guard(r.altGuard[i]!), list(skip(r.altGuard[i]!, a))]).map(ref));
     // (RdRule.emptyAlt, the entry's: its index after the alternatives; RecoveryTables.emptyEntry)
-    return emit([REC_RD, r.predictive ? 1 : r.pick !== undefined ? 2 : 0, r.alts.length, ...alts.flat(), ...(r.emptyAlt !== undefined ? [r.emptyAlt] : [])]);
+    return emit([REC_RD, (r.predictive ? 1 : r.pick !== undefined ? 2 : 0) + (measure && memo.has(r.name) ? 4 : 0), r.alts.length, ...alts.flat(), ...(r.emptyAlt !== undefined ? [r.emptyAlt] : [])]);
   }
   // A Pratt rule: [PRATT nudTplHole postfixTplHole postfixSameLine, then the offsets from the
   //   record's start of its six sections:
@@ -3805,5 +3825,5 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   const stateKinds = ir.markup ? [...new Set([...ir.markup.nameKinds, ...(ir.markup.voids ? [ir.markup.voids.token] : []), ...(ir.markup.raw ? [ir.markup.raw.token] : [])])] : [];
   const names = ir.markup ? [ref(emit([stateKinds.length, ...stateKinds.map((k) => kidOf(ids, k))]))] : [];
   data[2 + n] = emit([errId, missId, rid(ir.entry), ref(el), ref(sync), ref(litFirst), ref(ctxWords), ir.ctxWords.length, ...names]);
-  return { data, ruleAt, whole: el < 0, emptyEntry: ir.rules.some((r) => r.kind === 'rd' && r.emptyAlt !== undefined), picks: ir.rules.some((r) => r.kind === 'rd' && r.pick !== undefined) };
+  return { data, ruleAt, whole: el < 0, emptyEntry: ir.rules.some((r) => r.kind === 'rd' && r.emptyAlt !== undefined), picks, measure };
 }

@@ -27,7 +27,7 @@
 //   • alternatives NO TOKEN REACHES: a candidate the plan's dispatch and commit switch never try.
 // Nothing here is written per rule: every line comes from the plan.
 import {
-  portableIR, buildLexIdPlan, literalKinds,
+  portableIR, buildLexIdPlan, literalKinds, measureBlocked,
   type ParserIR, type Step, type Guard, type PrattRule, type Commit, type CommitAct, type CommitCase, type Dispatch, type TokenSet, type LeadTest,
 } from './parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
@@ -161,7 +161,9 @@ function oneToken(ir: ParserIR, x: Cand): { set: TokenSet; always: boolean } | n
 // ran the parser over inputs (test/decision-report.ts), never by this module.
 export type Tie = { list: string; rule: string; winner: number; loser: number; wName: string; lName: string; tokens: Cls[]; witness?: string; observed?: { n: number; at: string } };
 export type Dead = { list: string; rule: string; arm: number; name: string; by: number[]; tokens: Cls[] };
-export type DecisionFindings = { lists: LM[]; ties: Tie[]; dead: Dead[]; unreached: Array<{ list: string; arm: number; name: string }> };
+// unmeasured: the marked frames (RdRule.pick) total parsing does not measure, then build (parser-ir.ts
+// measureBlocked), with the reads that keep it off.
+export type DecisionFindings = { lists: LM[]; ties: Tie[]; dead: Dead[]; unreached: Array<{ list: string; arm: number; name: string }>; unmeasured: Array<{ rule: string; reads: string[] }> };
 export function analyzeDecisions(ir: ParserIR): DecisionFindings {
   const lists = listsOf(ir);
   const { all } = classesOf(ir);
@@ -208,7 +210,7 @@ export function analyzeDecisions(ir: ParserIR): DecisionFindings {
       l.cands.forEach((x, i) => { if (!reached.has(i)) unreached.push({ list: l.list, arm: i, name: x.name }); });
     }
   }
-  return { lists, ties, dead, unreached };
+  return { lists, ties, dead, unreached, unmeasured: measureBlocked(ir) };
 }
 
 // ── what the author can do about a finding: derived from the finding, never written per rule ──
@@ -405,6 +407,13 @@ export function renderDecisions(name: string, ir: ParserIR, irGoTs: ParserIR, re
   if (rep.unreached.length === 0) L.push('None.');
   else for (const u of rep.unreached) L.push(`- ${u.list}: ${u.name} (#${u.arm}): neither the dispatch nor the commit switch tries it at any token. Action: ${unreachedAction(u)}.`);
   L.push('');
+  // (only where there is one: a grammar without it has no such section)
+  if (rep.unmeasured.length) {
+    L.push('### Marked frames total parsing interprets in full');
+    L.push('');
+    for (const u of rep.unmeasured) L.push(`- ${u.rule}: two candidates enter one rule at one position (recognize, then build); total parsing does not measure, then build this frame, because the memo's key cannot cover ${u.reads.join(' and ')}. Consequence: on a repair's path through it nested in itself, total parsing's work doubles per nesting level (valid input is not affected).`);
+    L.push('');
+  }
   L.push('## Choice points');
   L.push('');
   L.push('Per rule: its candidate lists (every key and what decides it), then the inline choices and repetitions that are not decided by one token without a mark (the others are counted).');
