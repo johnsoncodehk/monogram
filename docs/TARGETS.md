@@ -37,9 +37,14 @@ the arena's token columns; grammars that need the general lexing machinery (inde
 and markup modes) carry the interpreter's lexer inlined into the module.
 
 The portable targets (`tsTarget` / `goTarget` / `rustTarget`) implement the token-stream and
-newline modes. They refuse indent and markup grammars (`buildIR` in
-[`src/ir/parser-ir.ts`](../src/ir/parser-ir.ts)) rather than emit a lexer that would
-mis-tokenize them. So YAML and HTML have the interpreter and `jsTarget` only.
+newline modes. Indent mode (YAML) and markup mode (HTML) are features of the shared IR
+([`src/ir/indent-family.ts`](../src/ir/indent-family.ts): the whole indent lexer, authored once;
+markup mode in [`src/ir/lex-family.ts`](../src/ir/lex-family.ts)) that `tsTarget` prints: its
+YAML and HTML parsers give the interpreter's verdict and CST. `goTarget` and `rustTarget` refuse
+both modes until their printers print them, rather than emit a lexer that would mis-tokenize.
+For an indent grammar `tsTarget` emits the strict parser only: the emit option `recovery` is
+refused and `createDoc` throws (no total parsing and no incremental document yet), so for those
+two YAML still has `jsTarget` alone.
 
 They parse grammars with element regions (`elements`, [docs/REGIONS.md](REGIONS.md)): the
 portable lexers carry the region's frame stack (a3fb3a9), so
