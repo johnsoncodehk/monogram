@@ -3433,7 +3433,8 @@ export const REC_S_LIT = 0, REC_S_COMP = 1, REC_S_TOK = 2, REC_S_TPLTOK = 3, REC
   REC_S_CTX = 16, REC_S_SHARED = 17, REC_S_WHEN = 18;
 // A Pratt rule's NUD arms (PrattRule.nudOrder), by tag.
 export const REC_N_TOK = 0, REC_N_BRACKET = 1, REC_N_SEQ = 2, REC_N_CAPPED = 3, REC_N_PREFIX = 4;
-export type RecoveryTables = { data: number[]; ruleAt: number[] };
+// whole: the scope of an attempt is the whole input (no top-level element: the trailer's el is -1).
+export type RecoveryTables = { data: number[]; ruleAt: number[]; whole: boolean };
 // The rule names total parsing reserves (emit option `recovery`): its repair nodes. Their ids come
 // after the grammar's (ArenaIdPlan.ruleNames) in a module emitted with the option; a builder is
 // offered them through node / finish like any rule's.
@@ -3599,5 +3600,5 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   const ctxWords = emit([words.length, ...words.flatMap((w) => [Math.log2(w.bit), w.lid])]);
   const [errId, missId] = reservedRuleIds(ar);
   data[2 + n] = emit([errId, missId, rid(ir.entry), ref(el), ref(sync), ref(litFirst), ref(ctxWords), ir.ctxWords.length]);
-  return { data, ruleAt };
+  return { data, ruleAt, whole: el < 0 };
 }
