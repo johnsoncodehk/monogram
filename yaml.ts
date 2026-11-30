@@ -660,8 +660,8 @@ const indent: IndentConfig = {
     activateTokens: ['DocStart'],
     resetTokens: ['DocEnd'],
     builtinHandles: ['!', '!!'],
-    handlePattern: String.raw`^(![0-9A-Za-z-]*!|!)`,
-    directiveHandlePattern: String.raw`%TAG[ \t]+(![0-9A-Za-z-]*!|!)`,
+    handle: altPattern(seq('!', star(oneOf(digit, range('A', 'Z'), range('a', 'z'), '-')), '!'), '!'),
+    directiveLead: seq('%TAG', plus(hspace)),
   },
 };
 
