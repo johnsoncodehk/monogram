@@ -11,9 +11,9 @@
 // `sameLine` step reads them: parser-ir.ts Step). A target converts the ints to its tokens.
 //
 // A total lex (`total`, total parsing's): a character no token begins with is a token of no kind
-// and no literal over that character, and the lex goes on; it changes no indent state (it takes
-// the pending flags, as every token). The trailer then holds error kind 0 at the last such
-// character. The errors of INDENT_ERRORS end a total lex as they end a strict one (HARD_LEX_KINDS).
+// and no literal over that character, and the lex goes on; it is a token of its line as any other
+// (the line's content: what jsTarget's recovering lexer, the users' total lex before the portable
+// one, did). The trailer then holds error kind 0 at the last such character. The errors of INDENT_ERRORS end a total lex as they end a strict one (HARD_LEX_KINDS).
 //
 // Offsets are in the target's native string units. A column is a count of leading spaces, and a
 // difference of two offsets is used as a column only across ASCII indicators and spaces.
@@ -594,10 +594,9 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
       ...blank(), ...blockScalar(), ...flowSep(), ...matchers(), ...puncts(), ...midScalar(),
       // the turn's last stage: the error ends the loop (`ok`), so h is not set (Rust refuses a dead store)
       if_(eq('h', I(0)), total ? [if_('total', [
-        // (not tok(): the character is no content of its line)
+        // (a token of its line, as any other: its line's content)
         let_('uw', call(CH_WIDTH, 's', 'pos')),
-        push('out', 'pos'), push('out', add('pos', 'uw')), push('out', add('pNl', add(shl('pCmt', I(1)), shl('pFlow', I(2))))), push('out', I(0)),
-        set('pNl', I(0)), set('pCmt', I(0)), set('pFlow', I(0)),
+        ...tok(0, I(0), 'pos', add('pos', 'uw')),
         set('soft', 'pos'), inc('pos', 'uw'),
       ], fail(0, 'pos', 'pos').slice(0, 3))] : fail(0, 'pos', 'pos').slice(0, 3)),
     ]),

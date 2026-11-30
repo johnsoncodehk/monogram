@@ -428,6 +428,19 @@ const LEX_TOTAL: LexCase[] = [
   lexCase('let \\u0020x = 1;', [], [], [[4, 11]], true),
   lexCase('let y = 1;\nlet \\u0020x = 1;\nlet b = 2;', [], [], [[15, 22]], true),
 ];
+// An indent grammar's total lex: a character no token begins with is a token of its line like any
+// other, so the layout tokens after it are those of jsTarget's recovering lexer (the users' total lex
+// before the portable one; these streams are its output). It catches a soft token that is no content
+// of its line: the Newline, Indent and Dedent after it move (`@- - x⏎  - x`), and no other check
+// compares a total indent stream. ('' : a punctuation token, or the token of no kind.)
+const INDENT_LEX_TOTAL: Record<string, [string, [string, number, number][]][]> = {
+  yaml: [
+    ['@\n-', [['', 0, 1], ['Newline', 2, 2], ['', 2, 3]]],
+    ['@- - x\n  - x', [['', 0, 1], ['', 1, 2], ['', 3, 4], ['Plain', 5, 6], ['Indent', 9, 9], ['Plain', 9, 12], ['Dedent', 12, 12]]],
+    ['a:\n  @b: 1\n  c: 2', [['Key', 0, 1], ['', 1, 2], ['Indent', 5, 5], ['', 5, 6], ['Key', 6, 7], ['', 7, 8], ['Num', 9, 10], ['Newline', 13, 13], ['Key', 13, 14], ['', 14, 15], ['Num', 16, 17], ['Dedent', 17, 17]]],
+    ['- a\n@- b', [['', 0, 1], ['Plain', 2, 3], ['Newline', 4, 4], ['', 4, 5], ['', 5, 6], ['Plain', 7, 8]]],
+  ],
+};
 function lexTotalClass(c: Case, runners: Runner[], tokenize: (s: string) => Tok[]): void {
   type J = { tokenType?: string; rule?: string; offset: number; end: number; children?: J[] };
   const leavesOf = (n: J, out: [number, number][] = []): [number, number][] => { if (n.children) n.children.forEach((k) => leavesOf(k, out)); else if (n.tokenType !== undefined) out.push([n.offset, n.end]); return out; };
@@ -483,6 +496,10 @@ for (const p of await prepareAll(selectedCases().filter((c) => RECOVERY_GRAMMARS
   const ecma = c.grammar === 'javascript' || c.grammar === 'typescript';
   recoveryClass(c, grammar, runners, oracleOut, [...parityCorpus(p).map((i) => i.src), ...c.accept, ...c.reject, ...(c.grammar === 'typescript' ? CURATED_TS : []), ...(RECOVERY_VERDICT_EXPECTED_FAIL[c.grammar] ?? []), ...LEX_TOTAL.map((l) => l.src)], tokenize);
   if (ecma) lexTotalClass(c, runners, tokenize);
+  for (const r of runners) if (r.lexTotal) for (const [src, want] of INDENT_LEX_TOTAL[c.grammar] ?? []) {
+    const got = r.lexTotal(src)?.map((t) => [t.kind, t.off, t.end]);
+    if (JSON.stringify(got) !== JSON.stringify(want)) { gate.failures++; console.log(`  ${c.grammar}/${r.label}: TOTAL LEX ${JSON.stringify(src)} gives ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`); }
+  }
 }
 
 finish('total parsing (parseTotal) on the corpus, the lists and the mutation corpus');

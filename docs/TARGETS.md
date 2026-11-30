@@ -67,14 +67,16 @@ edit relexes and reparses the whole text. Emitted size of the recovery module fo
 
 Total parsing covers indent grammars (yaml). The indent lexer has a total mode
 (`src/ir/indent-family.ts`, `total`): a character no token begins with is a token of no kind, one
-character wide, that no rule accepts (it takes the pending line-break / comment / flow flags and
-changes no indentation state), and lexing goes on after it. Five indent errors stay HARD: a tab in
+character wide, that no rule accepts. For layout it is a token of its line like any other (the line's
+content, as in jsTarget's recovering lexer), and lexing goes on after it. Five indent errors stay HARD: a tab in
 indentation, a flow line or a quoted continuation under-indented, a block scalar's leading line
 over-indented, an undeclared tag handle. A hard error gives no tree and one diagnostic at the
 error's own span: `a: 1⏎\tb: 2` gives `Tab character used in indentation at offset 5` at [5, 5).
 Before (jsTarget, the only total parser for yaml until now) the same text gave a root that was a
-zero-width `$error` at 0 and the diagnostic at [0, 0). The total lex stops at the first hard error,
-so a soft error before it does not appear: only the hard one is reported. Which lexer kinds are hard is data
+zero-width `$error` at 0 and the diagnostic at [0, 0). If a soft error comes before a hard one, the
+hard one is not reported: the result is the strict lex's first error, the soft one, with no tree
+(`@"a⏎b"` gives `Unexpected character at offset 0: '@'` at [0, 0). jsTarget reported the
+under-indented continuation of the quoted scalar there). Which lexer kinds are hard is data
 (`hardLexKinds`: the template's invalid escape and the indent errors), read by every target's
 total entry. A recovery step `REC_S_FLAG` tests a token flag (no comment / no multi-line flow before
 the next token), as the strict parse's `sameLine` with a flag does.
