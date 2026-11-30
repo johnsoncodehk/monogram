@@ -4,7 +4,7 @@
 // index LEDs), and a CST→JSON printer over stdin. It is the reference rendering — its CST
 // is checked byte-for-byte against the interpreter (createParser), so a divergence in the
 // portable logic surfaces here before Go/Rust are compiled.
-import { INDENT_ERRORS, INDENT_LEX_FN } from '../ir/indent-family.ts';
+import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW } from '../ir/indent-family.ts';
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type NudRef, type Step, type Alt, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ReusePlan, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, groupByPreserveOrder, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, binLeftOps, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
@@ -93,7 +93,8 @@ const candTs = (d: Dispatch, i: number, m: Mode, cond: string, win: string) => m
 const astGuard = (r: RdRule, i: number): string => { const c = guardCond(r.altGuard[i]!, '_ft', false); return c.length ? `_ft !== null && ${c.join(' && ')}` : 'true'; };
 
 /** Emit kid/lid lookup tables into generated lexer source. */
-function renderIdTablesTS(ids: LexIdPlan): string {
+// indent: the grammar's Tok carries `fl` (an indent grammar's token flags beyond nl; mk_tok gives 0).
+function renderIdTablesTS(ids: LexIdPlan, indent = false): string {
   const pf = buildLidPrefilter(ids, UNITS);
   const bitsLit = [...pf.firstByLenBits].join(', ');
   return `const KIND_STR: string[] = ${J(ids.kids)};
@@ -114,7 +115,7 @@ function lid_of(text: string): number {
 }
 function tok_kind(t: Tok): string { return KIND_STR[t.kid]!; }
 function tok_text(src: string, t: Tok): string { return src.slice(t.off, t.end); }
-function mk_tok(off: number, end: number, nl: boolean, kid: number, lid: number): Tok { return { off, end, nl, kid, lid }; }
+function mk_tok(off: number, end: number, nl: boolean, kid: number, lid: number): Tok { return { off, end, nl, kid, lid${indent ? ', fl: 0' : ''} }; }
 `;
 }
 
@@ -493,14 +494,12 @@ function tsFlagTable(name: string, flags: boolean[]): string {
 }
 
 // Indent mode: the lexer is the shared family's (src/ir/indent-family.ts); here its ints become
-// tokens. The flags beyond nl stay beside the tokens (_lexFl), read by the flag steps (tsSteps sameLine).
+// tokens. A token's flags beyond nl are its own field (Tok.fl), read by the flag steps (tsSteps sameLine).
 function indentLexerTS(ids: LexIdPlan, scans: string): string {
-  return `${renderIdTablesTS(ids)}${scans}let _lexFl: number[] = [];
-function lexAll(src: string): [Tok[], LexErr | null] {
+  return `${renderIdTablesTS(ids, true)}${scans}function lexAll(src: string): [Tok[], LexErr | null] {
   const r = ${INDENT_LEX_FN}(src), n = r[r.length - 1]!;
-  const toks: Tok[] = new Array(n), fl: number[] = new Array(n);
-  for (let i = 0; i < n; i++) { const kf = r[4 * i + 2]!; toks[i] = mk_tok(r[4 * i]!, r[4 * i + 1]!, (kf & 1) !== 0, kf >> 3, r[4 * i + 3]!); fl[i] = kf & 7; }
-  _lexFl = fl;
+  const toks: Tok[] = new Array(n);
+  for (let i = 0; i < n; i++) { const kf = r[4 * i + 2]!; toks[i] = { off: r[4 * i]!, end: r[4 * i + 1]!, nl: (kf & 1) !== 0, kid: kf >> 3, lid: r[4 * i + 3]!, fl: kf & ${TOK_COMMENT | TOK_FLOW} }; }
   const kind = r[r.length - 4]!;
   return [toks, kind < 0 ? null : { kind, off: r[r.length - 3]!, end: r[r.length - 2]! }];
 }`;
@@ -896,7 +895,7 @@ function tsSteps(ids: LexIdPlan, m: Mode): StepLowering {
     look: (id, is) => `${is ? '' : '!'}look${id}()`,
     ahead: (set, is) => `ahead(${set}, ${is})`,
     aheadCtx: (set, is) => (is ? `(ahead(${set}, true) || ctxWord())` : `(ahead(${set}, false) && !ctxWord())`),
-    sameLine: (flag) => `${lift(ids, flag === undefined ? 'const t = peek(); return t !== null && !t.nl;' : `return peek() !== null && (_lexFl[pos]! & ${flag}) === 0;`)}()`,
+    sameLine: (flag) => `${lift(ids, flag === undefined ? 'const t = peek(); return t !== null && !t.nl;' : `const t = peek(); return t !== null && (t.fl & ${flag}) === 0;`)}()`,
     when: (mask, val) => `((_ctx & ${mask}) === ${val})`,
     mk: (cond) => `const _m = _mk; const _r = (${cond}); _mk = _m; return _r;`,
     mkTest: (op) => `_mk${op[0]!.toUpperCase()}${op.slice(1)}()`,
@@ -974,6 +973,7 @@ function tsRules(r: RdRule, ids: LexIdPlan, m: Mode): RuleLowering {
     steps: tsSteps(ids, m),
     fn: (lines) => `function parse${r.name}${w ? 'W' : 'R'}(): boolean {\n${lines.join('\n')}\n}`,
     ind: '  ',
+    noTokens: 'toks.length === 0',
     ifThen: (test, then) => `if (${test}) ${then}`,
     first: (f) => firstCond(f, 't', ids),
     accept: (i) => (w ? `{ ${finRTs(r.twinOf ?? r.name, `alt${i}`, 'b', 'save')};${setForm(i)} return true; }` : 'return true;'),
@@ -1601,7 +1601,7 @@ function runW<H>(builder: Builder<H>): H | null {
   lookReset();
   _builder = builder;
   _n = 0;
-  const ok = ${ir.entryEmpty ? `(toks.length === 0 ? (finR(${J(ir.entry)}, 0, 0), true) : parse${ir.entry}W())` : `parse${ir.entry}W()`} && pos === toks.length;
+  const ok = parse${ir.entry}W() && pos === toks.length;
   const sole = ok && _soleOk(0);
   const root = sole ? _sole(0) as H : null;
   _hs.fill(null);   // the stack keeps no handle of this parse alive
@@ -3652,7 +3652,7 @@ function emitTsLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, r
     return `// GENERATED by parser-ir.ts (tsTarget) — parser LIBRARY for grammar "${ir.grammarName}" (exports \`tokenize\` + \`parse\`).
 // The CLI runner (stdin → CST JSON) is a SEPARATE piece — tsTarget.emitRunner(), appended by the harness.
 
-type Tok = { off: number; end: number; nl: boolean; kid: number; lid: number };
+type Tok = { off: number; end: number; nl: boolean; kid: number; lid: number${ir.indent ? '; fl: number' : ''} };
 export type Token = { kind: string; text: string; off: number; end: number; nl: boolean; kid: number; lid: number };
 // The CST is spans over the source: a leaf's text is src.slice(offset, end). Token indices are
 // parse bookkeeping (a composed '>'-led operator spans several tokens, and incremental reuse

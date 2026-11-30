@@ -99,7 +99,8 @@ interpreter. Where that argument cannot be made for a row, the row says so.
 | `*` / `+` stop on an empty iteration; `sep` takes a trailing delimiter | `Step star` / `sep` | `StepLowering.star` / `sep` | lists (`[a, , ...b,]`) | V |
 | Zero-width tests: `not(…)`, a keyword-set fast path, a guard's `when` words | `Step look` / `ahead` / `aheadCtx` | `StepLowering.look` / `ahead` | `RESERVED_EXPRS`, `conciseBody` rows (`() => { b() {} }.x`) | V |
 | Newline sensitivity: `sameLine` (restricted productions, ASI through `not(sameLine)`) | `Step sameLine`, `PrattRule.postfixSameLine`, `ledSameLine` | `StepLowering.sameLine`, `postfixOp`, `led.sameLine` | `x\n++\ny`, `async\nx => …`, `a ? b : () => {}\n+x;` | V |
-| `noCommentBefore`, `noMultilineFlowBefore`, indent, markup containers | none: refused loudly (`portable: rd construct … not in scope`; indent and markup grammars throw in `portableIR`) | — | — | R: the refusal is the argument; no portable grammar can contain them |
+| Indent mode and its token flags: `noCommentBefore`, `noMultilineFlowBefore` | the shared indent lexer (`src/ir/indent-family.ts` `lexIndent`), `Step sameLine` with `flag` | `StepLowering.sameLine(flag)`, the printers' ints-to-tokens loop | the `yaml`, `indentframe` and `anchortokens` cases (lists and the parity corpus with the yaml lexer goldens) | V |
+| Markup containers | `MarkupPlan`, `lex-family.ts` `markupFns` | the printers' markup lexers | the `html` case | V |
 | `[Await]` / `[Yield]`: the context word (`ctxWordOfMode`, `ctxObserves`) | `Step ctx`, `aheadCtx`, `ctxWords` | `StepLowering.ctx` | `CTX_CASES` (generator / async rows) | V |
 | Contextual keywords: a word is an identifier except where an arm names it | literal steps over the identifier token (`identLike`), `reservableNot` | lexer id plan (`lidOf`) | `RESERVED_EXPRS`, `let;`, `for (async of => {};;)` | V |
 | Context equations: a `ctx` group parses its body in `(word & keep) \| set` and puts the word back; a gated led (`LedPrec.when`) is tried only where the word passes | `Step ctx`; `PrattRule.ledWhen` | `StepLowering.ctx`, `led.when` | `NO_IN_HEADS`, `FOR_HEADS` | V |
@@ -122,11 +123,10 @@ interpreter. Where that argument cannot be made for a row, the row says so.
 | `>`-composites: `>` `>` `=` are separate tokens, read as one operator where an operator is read | `gtComps`, `gtOp` | `_opLid` / `gt_op` | `a >>= b`, `let x = f<A<B>>(c);` | V |
 | The empty node's offset (`offset()` with no children) | unreachable: `defineGrammar` refuses nullable rules except the entry | — | `''`, `'// c'` | V |
 
-Not argued by the table: the interpreter's indent / markup / `noCommentBefore` mechanisms. Their
-grammars are refused by the portable engine, so no comparison exists. Their argument is the
-refusal, and an engine for those grammars owes its own rows. Indent becomes checkable when the
-Python lane's offside layer reaches the portable engine: from then on its row is a V row, compared
-on `python.ts` (the lists and conformance/cpython) as the others are.
+Not argued by the table: total parsing of indent and markup grammars and incremental documents of
+indent grammars, which the portable engine refuses (emit option `recovery`; an indent grammar's
+document constructors throw). Python's offside rule is not the indent lexer's yet: its row comes when
+`python.ts` reaches the portable engine (the lists and conformance/cpython).
 
 ## Where the record of each file lives
 

@@ -21,6 +21,7 @@ import type { EmitOptions } from './target.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, RM_DIAGS, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { beginRsShape, RS_SLOT, rsIsPlanFn, rsPlanFns, rsShapeCall, rsShapeLowering, rsShapeRuntime, setRsShape, type RsShape } from './rust-shape.ts';
 import { ATOM, COMPARISON, findAnyName, stopBytes, unitMask, isList, isNum, isOpt, isRec, isRecList, isValList, isValTy, recName, type BinOp, type ListTy, type Lowering, type MetaInt, type MkMeta, type R, type TokInt } from '../ir/algo-ir.ts';
+import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW } from '../ir/indent-family.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
 import { type TextUnits, firstUnit, unitLen } from '../grammar/text-units.ts';
 import type {
@@ -245,7 +246,8 @@ fn gt_op(toks: &[Tok], i: usize) -> (u16, usize, u32) {
 }
 
 /** Emit kid/lid lookup tables into generated lexer source (length-bucketed lid_of match). */
-function renderIdTablesRust(ids: LexIdPlan): string {
+// indent: the grammar's Tok carries `fl` (an indent grammar's token flags beyond nl; mk_tok gives 0).
+function renderIdTablesRust(ids: LexIdPlan, indent = false): string {
   const kidsLit = ids.kids.map(J).join(', ');
   const lidsLit = ids.lids.map(J).join(', ');
   const kidArms = ids.kids.map((k, i) => `${J(k)} => ${i}`).join(', ');
@@ -284,7 +286,7 @@ const _LID_MAX_LEN: usize = ${pf.maxLen};
 const _LID_FIRST_BITS: &[u8] = &[${bitsLit}];
 #[inline(always)] fn tok_kind(t: &Tok) -> &'static str { KIND_STR[t.kid as usize] }
 #[inline(always)] fn tok_text<'a>(src: &'a str, t: &Tok) -> &'a str { &src[t.off as usize..t.end as usize] }
-#[inline(always)] fn mk_tok(off: usize, end: usize, nl: bool, kid: u16, lid: u16) -> Tok { Tok { off: off as u32, end: end as u32, kid, lid, nl } }
+#[inline(always)] fn mk_tok(off: usize, end: usize, nl: bool, kid: u16, lid: u16) -> Tok { Tok { off: off as u32, end: end as u32, kid, lid, nl${indent ? ', fl: 0' : ''} } }
 fn kid_of(kind: &str) -> u16 { match kind { ${kidArms}, _ => 0 } }
 /// O(1) length×first-byte prefilter: false when no literal has the text's key (its bits hold every
 /// literal's key).
@@ -865,6 +867,28 @@ function markupRuntimeRs(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms)
 // push (MkScan::emit, every token of the ordinary scan). Whitespace is skipped before the tag's own
 // lex (as in the TS and Go lexers), not in the dispatch's arms. There is no lex_from: the mode is not
 // recorded per token, so an edit lexes the text again.
+// Indent mode: the lexer is the shared family's (src/ir/indent-family.ts); here its ints become
+// tokens, a token's flags beyond nl its own field (Tok.fl), read by the flag steps (rsSteps sameLine).
+function indentLexerRust(head: string): string {
+  return `${head}${RS_LEX_FN}/// Lexes src into toks, replacing what it held and keeping its capacity (a reused builder's buffer);
+/// the lexer error, if any.
+fn lex_into<'a>(src: &'a str, toks: &mut Vec<Tok>, _stk: &mut LexStacks) -> Option<LexErr> {
+    toks.clear();
+    let r = ${snake(INDENT_LEX_FN)}(src);
+    let n = r.len();
+    for i in 0..r[n - 1] as usize {
+        let kf = r[4 * i + 2];
+        toks.push(Tok { off: r[4 * i] as u32, end: r[4 * i + 1] as u32, kid: (kf >> 3) as u16, lid: r[4 * i + 3] as u16, nl: kf & 1 != 0, fl: (kf & ${TOK_COMMENT | TOK_FLOW}) as u8 });
+    }
+    if r[n - 4] >= 0 { Some(LexErr { kind: r[n - 4] as isize, off: r[n - 3] as isize, end: r[n - 2] as isize }) } else { None }
+}
+// TRANSITION (indent mode): no incremental document. A Doc rebuilds its tokens from AlignMeta, which
+// holds no comment / multi-line-flow flag. Exit: documents of indent grammars land.
+#[cold] fn _no_doc() { panic!("Doc: an indent grammar has no incremental document yet"); }
+`;
+}
+// The lexer error messages, indent mode's (indent-family.ts INDENT_ERRORS) before the token-stream lexer's.
+const rsLexErr = (ir: ParserIR): string => (ir.indent ? RS_LEX_ERR.replace('        0 => format!', `${INDENT_ERRORS.map((x) => `        ${x.kind} => format!("${x.head}${x.quote ? " '{}'" : ''} at offset {}", ${x.quote ? '&src[off..e.end as usize], ' : ''}off),\n`).join('')}        0 => format!`) : RS_LEX_ERR);
 function markupLexerRust(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, p: { head: string; ws: string; cascade: string; tail: string }): string {
   const m = ir.markup!;
   const prevAssign = m.assign ? `st.acc.last().map_or(false, |t| t.kid == 0 && t.lid == ${lidOf(ids, m.assign)})` : 'false';
@@ -1205,6 +1229,7 @@ struct LexStacks {${stkFields.length ? ` ${stkFields.join(', ')} ` : ''}}
   const loopBody = `        let c = b[pos] as u32;
 ${nlWs}${tplDispatch}${cascade}
 ${uniIdentOrPanic}`;
+  if (ir.indent) return indentLexerRust(`${renderIdTablesRust(ids, true)}${lexStacks}${scans}${rsLexErr(ir)}${lexUtf8Helpers}`);
   if (ir.markup) return markupLexerRust(ir, ids, shared, { head: `${renderIdTablesRust(ids)}${lexStacks}${scans}${rxConsts}`, ws: `        match c {\n${wsNlArms}            _ => {}\n        }\n${nonAsciiWsCheck}`, cascade, tail: uniIdentOrPanic });
   if (el) {
     return elementLexerRust(ir, ids, shared, {
@@ -1439,7 +1464,7 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true):
     look: (id, is) => `${is ? '' : '!'}${recv}.look_${id}()`,
     ahead: (set, is) => `${recv}.${rsLib('ahead')}(${set}, ${is})`,
     aheadCtx: (set, is) => (rsLib('ahead'), rsLib('ctx_word'), is ? `(${recv}.ahead(${set}, true) || ${recv}.ctx_word())` : `(${recv}.ahead(${set}, false) && !${recv}.ctx_word())`),
-    sameLine: () => `matches!(${recv}.peek(), Some(t) if !t.nl)`,
+    sameLine: (flag) => `matches!(${recv}.peek(), Some(t) if ${flag === undefined ? '!t.nl' : `t.fl & ${flag} == 0`})`,
     when: (mask, val) => `(${recv}.${rsLib('ctx')} & ${mask} == ${val})`,
     inPlace: (kind, stmts) => (kind === 'alt' ? `(|p: &mut Self| -> bool { ${stmts} })(${recv})` : stmts),
     ret: (cond) => cond,
@@ -1526,6 +1551,7 @@ function sharedFns(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): string {
 // a guard reads the token bound by `if let Some(t)` (the buffered token is an Option).
 const rsRuleBase = (ids: LexIdPlan, recv: string) => ({
   ind: '        ',
+  noTokens: 'self.toks.is_empty()',
   ifThen: (test: string, then: string) => `if ${test} ${then}`,
   first: (f: FirstSig) => firstCond(f, 't', ids),
   armJoin: '\n',
@@ -2270,7 +2296,7 @@ ${treeEqFn}${reuseFns}pub struct Doc<B: Builder = CstBuilder> {
 impl<B: Builder + Default> Doc<B> {
     /// Explicit builder (handout Doc::new(src, builder) form — Rust has no arity overload).
     pub fn new_with(text: String, b: B) -> Doc<B> {
-        // A text that does not lex: the state an edit to it leaves (no tokens, no tree; the next
+${ir.indent ? '        _no_doc();\n' : ''}        // A text that does not lex: the state an edit to it leaves (no tokens, no tree; the next
         // edit relexes it all), so the Doc reaches every later text an edit makes (edited ≡ fresh).
         let (toks, err) = ${initToks};
         let lexes = err.is_none();
@@ -5898,8 +5924,6 @@ export const rustTarget = defineParserTarget({
   lowering: rustLowering,
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
     const ir = portableIR(grammar, FACTS);
-    if (ir.indent) throw new Error('rustTarget: indent-mode grammars are not printed yet (the TS target prints them)');
-    if (ir.entryEmpty) throw new Error(`rustTarget: an entry rule of several alternatives that can match the empty input (${ir.entry}) is not printed yet (the TS target prints it)`);
     if (opts.shape) {
       if (opts.recovery) throw new Error('rustTarget: a shape-building parser has no total parsing yet (emit options `shape` and `recovery` together)');
       if (opts.shape.source !== grammar) throw new Error('rustTarget: the shape was defined on another grammar object than the one emitted');
@@ -5952,7 +5976,7 @@ function emitRustLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms,
 // Slim hot-path token (16B): kind/text reconstructed via KIND_STR / src[off..end].
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Tok { off: u32, end: u32, kid: u16, lid: u16, nl: bool }
+struct Tok { off: u32, end: u32, kid: u16, lid: u16, nl: bool${ir.indent ? ', fl: u8' : ''} }
 const _: () = assert!(std::mem::size_of::<Tok>() == 16);
 
 // Arena node: a flat record in \`nodes\`; children are a contiguous range in \`kids\`.
@@ -6298,8 +6322,8 @@ impl TotalDoc {
     fn keep(&mut self, b: CstBuilder, toks: Vec<Tok>) { self.b = b; if let Some(s) = self.b.toks_mut() { *s = toks; } }
     /// Parses the document's tokens after the text old (its tokens) changed into its text: the
     /// top-level entries it reused.
-    fn reparse(&mut self, old: Option<(&str, &[AlignMeta])>) -> usize {
-        let old_root = self.root.take();
+    fn reparse(&mut self, ${ir.reuse ? 'old' : '_old'}: Option<(&str, &[AlignMeta])>) -> usize {
+        ${ir.reuse ? 'let old_root = self.root.take();' : 'self.root = None;'}
         self.rtree = None; self.errs = Vec::new(); self.strict = None; self.soft = false; self.soft_strict = None;
         if let Some(e) = self.hard {
             // parse_total's: no root, and parse()'s error (the strict lex's)
@@ -6371,7 +6395,7 @@ fn strict_in<'a, B: Builder>(p: &mut Parser<'a, B>, lex: &mut LexStacks, src: &s
     let ck = p.b.checkpoint();
     let fr = p.parse_${ir.entry}();
     if fr.is_some() && p.pos == p.toks.len() { panic!("parseTotal: a total lex found an error in a text the strict parse accepts"); }
-    let mut look = p.look_end();${ir.reuse ? '\n    for m in &p.entries { if m.ext as usize > look { look = m.ext as usize; } }' : ''}
+    let ${ir.reuse ? 'mut ' : ''}look = p.look_end();${ir.reuse ? '\n    for m in &p.entries { if m.ext as usize > look { look = m.ext as usize; } }' : ''}
     let d = diagnostic_of(src, reject_diag(&p.toks, p.pos, fr.is_some(), look));
     p.b.restore(ck);
     p.scratch.clear();
@@ -6414,7 +6438,7 @@ fn total_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, soft: bool, lexd
     let fr = p.parse_${ir.entry}();
     if let Some(fr) = &fr { if p.pos == p.toks.len() { return (Some(fr.root()), lexd, None, (0, 0, 0)); } }
     // The examined extent: the furthest of every top-level entry's (look_end holds the last one's).
-    let mut look = p.look_end();${ir.reuse ? '\n    for m in &p.entries { if m.ext as usize > look { look = m.ext as usize; } }' : ''}
+    let ${ir.reuse ? 'mut ' : ''}look = p.look_end();${ir.reuse ? '\n    for m in &p.entries { if m.ext as usize > look { look = m.ext as usize; } }' : ''}
     let strict = if soft { None } else { Some(diagnostic_of(src, reject_diag(&p.toks, p.pos, fr.is_some(), look))) };
     p.b.restore(ck);
     p.scratch.clear();
@@ -6854,7 +6878,8 @@ ${opts.recovery ? RS_BATCH_TOTAL + RS_BATCH_TOTAL_EDIT + RS_BATCH_INTERP : ''}${
 /** Emit a Rust parser with an optional specialized declarative-shape AST entry. */
 export function emitRust(grammar: Grammar, opts?: { shape?: ShapeSpec }): string {
   const ir = portableIR(grammar, FACTS);
-  if (ir.indent || ir.entryEmpty) throw new Error('rustTarget: indent-mode grammars and the empty entry are not printed yet (the TS target prints them)');
+  // The typed AST's own steps and entry (emitRustShapeAddon) print neither the flag step nor RdRule.emptyAlt.
+  if (opts?.shape && (ir.indent || ir.rules.some((r) => r.kind === 'rd' && r.emptyAlt !== undefined))) throw new Error('rustTarget: a typed AST of an indent grammar or of an entry rule that matches the empty input is not printed yet');
   const ids = buildLexIdPlan(ir);
   const base = emitRustLibrary(ir, ids, rustTarget.shared, false);
   return dropUnreferencedRs(opts?.shape ? base + emitRustShapeAddon(ir, validateShapeOrThrow(grammar, opts.shape), ids) : base);
