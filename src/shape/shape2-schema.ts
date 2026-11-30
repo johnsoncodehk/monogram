@@ -1,8 +1,7 @@
 // ShapeSpec v2: the CORE CALCULUS a shape is written in. A shape maps each (rule, arm NAME) of a
 // grammar to a TERM: plain data over the arm's NAMED children (src/grammar/grammar-names.ts), closed
 // under the operators below. There is no escape to code: a spec holding a function, or a term
-// tag not listed here, is rejected when it is loaded (src/shape/shape2-eval.ts `defineShape`). v1
-// (src/shape/v1/shape-schema.ts) binds by position and is not changed by this file.
+// tag not listed here, is rejected when it is loaded (src/shape/shape2-eval.ts `defineShape`).
 //
 // It is an attribute grammar in a restricted form:
 // - The node's VALUE is a synthesized attribute: computed from its arm and its named children.

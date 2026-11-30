@@ -117,7 +117,7 @@ writeFileSync('parser.rs', emitParser(grammar, rustTarget));  // of monogram
 | TextMate grammar + VS Code language configuration | `node src/cli.ts` | All six grammars; compared with the official grammars below. |
 | tree-sitter grammar + highlight queries | `node src/cli.ts` | Builds to wasm in CI; TypeScript query accuracy gated. |
 | Monarch tokenizer (Monaco) | `node src/cli.ts` | Functional, bounded by JavaScript regex limits. |
-| Shape-mapped AST | `emitTs(grammar, { shape })`, `emitRust(grammar, { shape })` | TypeScript and Rust. Go not yet. |
+| Shape-mapped AST | `emitParser(grammar, tsTarget \| rustTarget, { shape })`, the shape written with `defineShape` (`monogram/shape`) | TypeScript and Rust; Go cannot emit a shape-building parser yet, nor any target for an indent grammar. Rust builds typed data for a shape with no inherited attribute yet. Checked against the shape's reference evaluator; what the TypeScript board does not reach yet (class and function declarations, imports, templates) is in [SHAPE](docs/SHAPE.md#gates). |
 
 **Changed interface (Rust):** the emitted Rust parser's `tokenize(src)` returns
 `Result<Vec<Token>, LexError>` since `f5a1c3e`; before, it returned `Vec<Token>` and panicked on
@@ -250,9 +250,8 @@ printer. Making them thin, so that adding a target means writing one renderer, i
 item 1.
 
 **Grammar and AST shape are separate.** The grammar describes syntax and knows no AST. A
-consumer supplies a `ShapeSpec` that maps the CST to its AST ([docs/SHAPE.md](docs/SHAPE.md)).
-Today a shape spec binds partly by position and arm index (`{ at: n }`, `altIndices`); stable
-names in the grammar API are planned, so a grammar change cannot move an AST.
+consumer supplies a shape (`defineShape`) that maps the CST to its AST ([docs/SHAPE.md](docs/SHAPE.md)).
+A shape binds the grammar's stable names, not positions.
 
 **Correctness policy.** JavaScript syntax follows the ECMAScript productions. TypeScript-only
 syntax follows what `tsc`'s parser accepts. Static semantics (early errors, valid assignment

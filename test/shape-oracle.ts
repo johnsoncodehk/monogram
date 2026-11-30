@@ -1,7 +1,7 @@
 // The AST oracle harness: ONE normalised tree form, ONE comparison, ONE report. An oracle
 // (test/shape-oracle-tsc.ts: the real `typescript` parser; test/shape-oracle-estree.ts: acorn)
 // turns source text into an NTree; a CANDIDATE (anything monogram produces: the hand-written
-// lowering, a ShapeSpec's parseAst, a spec interpreter) is a function from source text to an
+// lowering, a shape's emitted parser, a spec interpreter) is a function from source text to an
 // NTree in the same form. `compareTrees` walks both; `runCorpus` aggregates over files.
 //
 // The comparison (declared here, in one place):
@@ -185,37 +185,6 @@ export function formatReport(r: CorpusReport, opts: { top?: number; samples?: nu
   return out.join('\n');
 }
 
-/** A ShapeSpec AST (what an emitted `parseAst` returns: `{ type, off?, end?, ...fields }`) in
- * the harness's form: `type` -> kind, `off` -> start; a span the spec did not emit is -1 (so it
- * is reported, never assumed); a string where the oracle has a node is reported as a `type`
- * divergence, not converted; an undefined field is absent; a plain object without `type` is a
- * record. */
-export function fromShapeAst(v: unknown): NTree {
-  const val = (x: unknown): NValue | undefined => {
-    if (x === undefined) return undefined;
-    if (x === null) return null;
-    if (Array.isArray(x)) return x.map((e) => val(e) ?? null);
-    if (typeof x === 'bigint') return `${x}n`;
-    if (typeof x === 'object') {
-      const o = x as Record<string, unknown>;
-      if (typeof o.type === 'string') return fromShapeAst(o);
-      const record: Record<string, NValue> = {};
-      for (const [k, e] of Object.entries(o)) { const w = val(e); if (w !== undefined) record[k] = w; }
-      return { record };
-    }
-    if (typeof x === 'string' || typeof x === 'number' || typeof x === 'boolean') return x;
-    return String(x);
-  };
-  const o = v as Record<string, unknown>;
-  const fields: Record<string, NValue> = {};
-  for (const [k, e] of Object.entries(o)) {
-    if (k === 'type' || k === 'off' || k === 'end') continue;
-    const w = val(e);
-    if (w !== undefined) fields[k] = w;
-  }
-  return { kind: String(o.type), start: typeof o.off === 'number' ? o.off : -1, end: typeof o.end === 'number' ? o.end : -1, fields };
-}
-
 /** Single-file TS conformance cases: no `// @filename` (multi-file) directive. */
 export function conformanceFiles(root = '/tmp/ts-repo/tests/cases/conformance'): string[] {
   const out: string[] = [];
@@ -281,10 +250,6 @@ if (import.meta.main) {
   { const g = clone(e); at(g, `${arr}.elements`)[1] = at(g, `${arr}.elements`)[0]; one(e, g, 'type', `${arr}.elements[1]`, 'a filled hole is a type divergence'); }
   check(e.fields.sourceType === 'module', 'estree: Module goal first');
 
-  const es = tree(estreeOracle('x;\n\n', 'f.js'));
-  one(es, fromShapeAst({ type: 'Program', off: 0, end: 4, body: [{ type: 'ExpressionStatement', off: 0, end: 2, expression: 'x' }], sourceType: 'module' }),
-    'type', '$.body[0].expression', 'fromShapeAst: spans from off/end; a bare string where acorn has an Identifier is a type divergence');
-  one(es, fromShapeAst({ type: 'Program', body: [], sourceType: 'module' }), 'span', '$', 'fromShapeAst: a span the spec did not emit is reported');
 
   const rep = runCorpus('selftest', [{ path: 'a', src }, { path: 'b', src: 'let q = 1;' }, { path: 'c', src: 'let = ;' }], tscOracle,
     (s, p) => p === 'b' ? { tree: (() => { const g = clone(tree(tscOracle(s, p))); at(g, '$.statements[0].declarationList').fields.flags = 'Const'; return g; })() } : tscOracle(s, p));
