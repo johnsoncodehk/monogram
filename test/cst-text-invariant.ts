@@ -18,11 +18,10 @@
 //    the strict lex: docs/TARGETS.md, "Total parsing"): a recovered tree must hold every token of
 //    that lex (and the gate counts the inputs where the two lexes differ).
 //
-// TRANSITION: the TS target's recovery emission refuses yaml (indent mode: no portable parser yet)
-// and html (markup mode: a strict parser since fc5d809a, no total parsing yet), so for them the
-// emitted parser is still the emitted-JS parser (EMITTED_JS below). Exit: each moves to the TS
-// target when `emitParser(g, tsTarget, { recovery: true })` accepts it (land/portable-indent-* /
-// land/portable-markup-* on master).
+// TRANSITION: the TS target's recovery emission refuses yaml (indent mode: no portable parser yet),
+// so for it the emitted parser is still the emitted-JS parser (EMITTED_JS below). Exit: it moves to
+// the TS target when `emitParser(g, tsTarget, { recovery: true })` accepts it (land/portable-indent-*
+// on master). (html moved when markup total parsing landed: land/markup-total.)
 //
 // Inputs, per grammar: the parity corpus (test/parity-corpus.ts — generated inputs, one-token
 // mutants of them, and for the ECMAScript grammars the expressions an operator check refuses),
@@ -44,8 +43,8 @@ import { scratchDir } from './scratch.ts';
 
 const GRAMMARS = ['typescript', 'javascript', 'typescriptreact', 'javascriptreact', 'yaml', 'html'];
 // TRANSITION (see the header): the grammars the TS target's recovery emission refuses; exit: it
-// accepts them (land/portable-indent-* / land/portable-markup-* on master), then this goes.
-const EMITTED_JS = new Set(['yaml', 'html']);
+// accepts them (land/portable-indent-* on master), then this goes.
+const EMITTED_JS = new Set(['yaml']);
 // A directory of this run's own: two runs at once must not read each other's emitted module.
 const TMP = scratchDir('cst-text-invariant');
 
