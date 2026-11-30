@@ -333,6 +333,15 @@ class HolesNode {
   constructor(token: TokenRef, rule: RuleRef) { this.token = token; this.rule = rule; }
 }
 
+class CookedNode {
+  // A reference to a `template` token (bare or `withHoles`) whose pieces must each have a cooked
+  // value (see `cooked`). Lowers to the reference's `ref` with `cooked` set.
+  readonly __kind = 'cooked' as const;
+  readonly ref: TokenRef | HolesNode;
+  readonly cooked: 'all' | 'substituted';
+  constructor(ref: TokenRef | HolesNode, cooked: 'all' | 'substituted') { this.ref = ref; this.cooked = cooked; }
+}
+
 // Names (read through src/grammar/grammar-names.ts). A name describes a SYNTAX role: the keyword or
 // spec production an alternative is (`arm('if', ...)`, `arm('memberDot', ...)`), the role a
 // child plays (`field('condition', Expr)`, `field('then', Stmt)`), never one AST's node or
@@ -359,7 +368,7 @@ class FieldNode {
   constructor(name: string, item: Element) { this.name = name; this.item = item; }
 }
 
-type Combinator = HolesNode | SepNode | OptNode | ManyNode | Many1Node | AltNode | NotNode | CtxNode | WhenNode | RelaxNode | CapExprNode | AtLevelNode | FieldNode;
+type Combinator = HolesNode | CookedNode | SepNode | OptNode | ManyNode | Many1Node | AltNode | NotNode | CtxNode | WhenNode | RelaxNode | CapExprNode | AtLevelNode | FieldNode;
 
 /** A named alternative (see ArmNode). */
 export function arm(name: string, ...items: Element[]): ArmNode {
@@ -396,6 +405,19 @@ export function alt(...items: Alternative[]): AltNode {
 // TypeScript's Type rule is the template-literal type, whose holes are types.
 export function withHoles(token: TokenRef, rule: RuleRef): HolesNode {
   return new HolesNode(token, rule);
+}
+
+// Reference the template token `ref` (bare, or `withHoles(token, rule)`) where the language gives
+// the template a COOKED value: every piece it is made of (the whole literal, or the head, each
+// middle and the tail of an interpolated one) must have one, so a piece holding a backslash that
+// begins no escape of the token's `escapeValid` pattern fails the match (ECMAScript: a
+// NotEscapeSequence is an error in an untagged template; a tagged one has only a raw value, so a
+// bare reference, the tagged sites', checks nothing). The lexer never checks it: whether a
+// template is tagged is a fact of the grammar, not of the token before it.
+// `exceptNoSubstitution`: a template without substitutions is not checked (only its interpolated
+// form is): TypeScript's template-literal type, as tsc's parser reads it.
+export function cooked(ref: TokenRef | HolesNode, opts: { exceptNoSubstitution?: boolean } = {}): CookedNode {
+  return new CookedNode(ref, opts.exceptNoSubstitution ? 'substituted' : 'all');
 }
 
 // Parse `strict` (in the parser and all generators) but render `relaxed` for tree-sitter.
@@ -522,6 +544,13 @@ function toRuleExpr(el: Element, names: Lowering): RuleExpr {
     const hole = names.get(names.expression);
     if (!hole) throw new Error('The `expression` rule is not registered in defineGrammar');
     return { type: 'ref', name, hole };
+  }
+  if (el instanceof CookedNode) {
+    const r = toRuleExpr(el.ref, names);
+    if (r.type !== 'ref' || r.hole === undefined) throw new Error('cooked(…): the reference is not one of a template token');
+    const tok = el.ref instanceof HolesNode ? el.ref.token : el.ref;
+    if (!tok.opts.escapeValid) throw new Error(`cooked(${r.name}): the template token declares no \`escapeValid\` pattern, so a cooked value has nothing to check`);
+    return { ...r, cooked: el.cooked };
   }
   if (el instanceof HolesNode) {
     const name = names.get(el.token);

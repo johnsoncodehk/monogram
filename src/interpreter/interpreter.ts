@@ -1,5 +1,6 @@
 import type { Grammar, RuleExpr, RuleDecl } from '../grammar/types.ts';
 import { ctxEquation, ctxSpan, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
+import { tokenEscapeValidPatternSource } from '../grammar/token-pattern.ts';
 import { analyzeGrammar, entryDerivesEmpty, findEntryRule, markupContainerOf, reenteredRules } from '../grammar/grammar-analysis.ts';
 import { compileTokenizer, lexSpecOf, type Token } from './lexer.ts';
 import { assignTargetWalker } from './assign-targets-cst.ts';
@@ -48,6 +49,22 @@ export function createParser(grammar: Grammar) {
   const whenOf = (cond: string) => whenTests.get(cond) ?? whenTests.set(cond, whenTest(cond, grammar.params)).get(cond)!;
   const eqOf = (eqs: Readonly<Record<string, boolean>>) => ctxEqs.get(eqs) ?? ctxEqs.set(eqs, ctxEquation(eqs, grammar.params)).get(eqs)!;
   const tokenNames = new Set(grammar.tokens.map(t => t.name));
+  // The template token's escape (TokenDecl.escapeValidPattern), read only at a `cooked` reference.
+  const tplDecl = grammar.tokens.find((t) => t.template !== undefined);
+  const tplEscSrc = tplDecl ? tokenEscapeValidPatternSource(tplDecl) : undefined;
+  const tplEsc = tplEscSrc !== undefined ? new RegExp(tplEscSrc, 'y') : null;
+  // The first backslash in source[from, to) (a template piece's text after its lead delimiter)
+  // that begins no escape of the template's pattern, or -1: the scan of lex-family.ts tplSpan, strict.
+  function tplBadEscape(source: string, from: number, to: number): number {
+    for (let q = from; q < to;) {
+      if (source.charCodeAt(q) !== 92) { q++; continue; }
+      tplEsc!.lastIndex = q;
+      const m = tplEsc!.exec(source);
+      if (m === null) return q;
+      q += m[0].length;
+    }
+    return -1;
+  }
 
 
   // ── Markup container arm (HTML element with children; see MarkupConfig.optionalEndTags) ──
@@ -364,6 +381,17 @@ export function createParser(grammar: Grammar) {
     const tokens = tokenize(source);
     let pos = 0;
     let maxPos = 0;   // farthest token index ever ADVANCED past (diagnostic; updated at the pos++ sites, mirroring the emitted engine so reject messages stay engine-identical)
+    // The farthest piece a `cooked` template reference refused (its token index; -1: none) and the
+    // backslash it refused at: the reject's error when no match reached past it.
+    let tplFailTok = -1, tplFailQ = -1;
+    // Whether the template piece tok (token index i, its lead delimiter `lead` units) has a cooked
+    // value; a piece without one is recorded as a failure.
+    function tplCooked(tok: Token, i: number, lead: number): boolean {
+      const q = tplBadEscape(source, tok.offset + lead, tok.offset + tok.text.length);
+      if (q < 0) return true;
+      if (i > tplFailTok) { tplFailTok = i; tplFailQ = q; }
+      return false;
+    }
     // Cap-propagation flag (capExpr), mirrors the emitted engine: set true when a parsePratt
     // call returns a CAPPED assignment-level expression (an ArrowFunction). An enclosing
     // operator LED reads it right after parsing its RHS and refuses to continue (so the RHS of
@@ -465,16 +493,20 @@ export function createParser(grammar: Grammar) {
     // A reference to the template token, matched at the current position: the token itself (a
     // template with no holes), or a head·hole·(middle·hole)*·tail chain whose holes are parsed
     // by `hole` — the rule the reference declares (RuleExpr ref.hole).
-    function parseTemplateExpr(hole: string): CstChild | null {
+    // `cooked` (RuleExpr ref.cooked): every piece must have a cooked value ('substituted': every
+    // piece of an interpolated template), else the match fails.
+    function parseTemplateExpr(hole: string, cooked: 'all' | 'substituted' | undefined): CstChild | null {
       const tok = peek();
       if (!tok) return null;
       if (tok.type === templateTokenName) {
+        if (cooked === 'all' && !tplCooked(tok, pos, tplDecl!.template!.open.length)) return null;
         if (++pos > maxPos) maxPos = pos;
         return { tokenType: templateTokenName, offset: tok.offset, end: tok.offset + tok.text.length };
       }
       if (tok.type === '$templateHead') {
         const children: CstChild[] = [];
         const save = pos;
+        if (cooked !== undefined && !tplCooked(tok, pos, tplDecl!.template!.open.length)) return null;
         if (++pos > maxPos) maxPos = pos;
         children.push({ tokenType: '$templateHead', offset: tok.offset, end: tok.offset + tok.text.length });
         // a head COMMITS to the full chain: every substitution must hold an
@@ -490,6 +522,7 @@ export function createParser(grammar: Grammar) {
           children.push(exprNode);
           const next = peek();
           if (!next) { pos = save; return null; }
+          if ((next.type === '$templateMiddle' || next.type === '$templateTail') && cooked !== undefined && !tplCooked(next, pos, tplDecl!.template!.interpClose.length)) { pos = save; return null; }
           if (next.type === '$templateMiddle') {
             if (++pos > maxPos) maxPos = pos;
             children.push({ tokenType: '$templateMiddle', offset: next.offset, end: next.offset + next.text.length });
@@ -968,8 +1001,8 @@ export function createParser(grammar: Grammar) {
           if (tokenNames.has(expr.name)) {
             // A template reference (it carries its hole rule): also an interpolated template
             if (expr.hole !== undefined) {
-              const tmpl = parseTemplateExpr(expr.hole);
-              if (tmpl) return [tmpl];
+              const tmpl = parseTemplateExpr(expr.hole, expr.cooked);
+              return tmpl ? [tmpl] : null;
             }
             const leaf = matchToken(expr.name);
             return leaf ? [leaf] : null;
@@ -1301,6 +1334,10 @@ export function createParser(grammar: Grammar) {
       return { rule: entry, children: [], offset: 0, end: 0 };
     }
     const result = parseRule(entry);
+    // A piece a cooked reference refused, where no match reached past it: the parse's error.
+    if ((!result || pos < tokens.length) && tplFailTok >= 0 && tplFailTok >= maxPos) {
+      throw new Error(`Parse error at offset ${tplFailQ}: invalid escape sequence in template`);
+    }
     if (!result) {
       const tok = peek();
       throw new Error(`Parse error at offset ${tok?.offset ?? 0}: unexpected ${tok ? `'${tok.text}'` : 'end of input'}${farthest(pos)}`);

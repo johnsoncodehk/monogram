@@ -560,6 +560,9 @@ export type PrattRule = {
   // `${…}` holes of a template matched there — the one that reference declares (RuleExpr ref.hole).
   nudTplHole?: string;
   postfixTplHole?: string;
+  // Present iff the NUD template reference is `cooked` (RuleExpr ref.cooked): every piece of a
+  // template matched there must have a cooked value; 'substituted': only an interpolated one's.
+  nudTplCooked?: 'all' | 'substituted';
 };
 // The assignment-target form of a Pratt node (the interpreter's notAssignTarget), decided by the
 // construct that builds it: an operator node is not a target, a prefix-unary one (`-x`, not
@@ -1160,7 +1163,10 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       case 'literal': return { t: 'lit', value: e.value, ttype: litTtype(e.value) };
       // A template reference carries its hole rule (RuleExpr ref.hole): the step also matches an
       // interpolated template, wherever it stands.
-      case 'ref': return tokenNames.has(e.name) ? { t: 'tok', name: e.name, ...(e.hole !== undefined ? { hole: e.hole } : {}) } : { t: 'rule', name: e.name };
+      // A `cooked` reference is implemented in a Pratt rule's NUD only (PrattRule.nudTplCooked).
+      case 'ref':
+        if (e.cooked !== undefined) throw new Error(`portable: a cooked(${e.name}) reference outside a Pratt rule's NUD arm is not implemented`);
+        return tokenNames.has(e.name) ? { t: 'tok', name: e.name, ...(e.hole !== undefined ? { hole: e.hole } : {}) } : { t: 'rule', name: e.name };
       case 'group': {
         // atLevel(op, R): the Pratt rule R called at op's level (the chain-rhs operand's step).
         const lvl = a.atLevelBp(e);
@@ -2762,7 +2768,7 @@ function buildPratt(
   // The hole rule of the template reference in NUD / postfix position. One Pratt rule matches
   // the template token there through ONE arm, so two references naming different hole rules
   // cannot both be honoured: refuse the grammar instead of picking one.
-  let nudTplHole: string | undefined, postfixTplHole: string | undefined;
+  let nudTplHole: string | undefined, postfixTplHole: string | undefined, nudTplCooked: 'all' | 'substituted' | undefined;
   const oneHole = (where: string, prev: string | undefined, hole: string): string => {
     if (prev !== undefined && prev !== hole) throw new Error(`portable: rule ${name} references its template token in ${where} position with two hole rules (${prev}, ${hole})`);
     return hole;
@@ -2783,6 +2789,7 @@ function buildPratt(
         nudToks.push(items[0].name);
         nudWritten.push(alt);
         if (items[0].hole !== undefined) nudTplHole = oneHole('NUD', nudTplHole, items[0].hole);
+        if (items[0].cooked !== undefined) nudTplCooked = items[0].cooked;
         continue;
       }
       if (items[0].type === 'prefix') {
@@ -2855,6 +2862,7 @@ function buildPratt(
     }
     if (rest.length === 1 && rest[0].type === 'ref' && a.tokenNames.has(rest[0].name)) {   // postfix token (tagged template)
       postfixToks.push(rest[0].name); postfixTokNames.push(armName(alt));
+      if (rest[0].cooked !== undefined) throw new Error(`portable: rule ${name}: a cooked template reference in postfix (tagged) position`);
       if (rest[0].hole !== undefined) postfixTplHole = oneHole('postfix', postfixTplHole, rest[0].hole);
       continue;
     }
@@ -2915,7 +2923,7 @@ function buildPratt(
       case 'prefix': return null;
     }
   }));
-  return { kind: 'pratt', name, nudToks, nudBrackets, nudSeqs, nudSeqGuard, nudSeqPredictive: false, nudBracketClosesTail, nudSeqClosesTail, nudBracketForm, nudSeqForm, nudBracketCapsFromTail, nudSeqCapsFromTail, nudCapped, nudCappedGuard, nudOrder, nudNames, nudDispatch, prefix, binary, leds, ledNames, ledLeftNames, ledAccessTail, ledLbp, ledSameLine, ledNotLeftLeaf, ledWhen: [], ledForm, ledClosesTail, ledCapsFromTail, ledRebind, ledClean: [], postfixToks, postfixTokNames, postfix, postfixSameLine, opNames: names.ops ?? null, ...(nudTplHole !== undefined ? { nudTplHole } : {}), ...(postfixTplHole !== undefined ? { postfixTplHole } : {}) };
+  return { kind: 'pratt', name, nudToks, nudBrackets, nudSeqs, nudSeqGuard, nudSeqPredictive: false, nudBracketClosesTail, nudSeqClosesTail, nudBracketForm, nudSeqForm, nudBracketCapsFromTail, nudSeqCapsFromTail, nudCapped, nudCappedGuard, nudOrder, nudNames, nudDispatch, prefix, binary, leds, ledNames, ledLeftNames, ledAccessTail, ledLbp, ledSameLine, ledNotLeftLeaf, ledWhen: [], ledForm, ledClosesTail, ledCapsFromTail, ledRebind, ledClean: [], postfixToks, postfixTokNames, postfix, postfixSameLine, opNames: names.ops ?? null, ...(nudTplHole !== undefined ? { nudTplHole } : {}), ...(postfixTplHole !== undefined ? { postfixTplHole } : {}), ...(nudTplCooked !== undefined ? { nudTplCooked } : {}) };
 }
 
 // ── Lex integer ids (kid = kind index, lid = text/literal index) ──
