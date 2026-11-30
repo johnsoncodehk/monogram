@@ -364,7 +364,7 @@ for (const path of FIXTURES) {
   const lex = lexScanFamily(ir);
   const ids = buildLexIdPlan(ir);
   const ar = buildArenaIdPlan(ir, ids);
-  const fns = [...lex.fns, ...relexFamilyFns(relexMode(ir)), ...reuseFamilyFns(ir), ...recoveryFamilyFns(hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), recoveryTables(ir, ids, ar).whole).filter((f) => f.name !== 'rbBracket'), UNPACK_INTS];
+  const fns = [...lex.fns, ...relexFamilyFns(relexMode(ir)), ...reuseFamilyFns(ir), ...recoveryFamilyFns(hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), ir.markup !== null, recoveryTables(ir, ids, ar).whole).filter((f) => f.name !== 'rbBracket'), UNPACK_INTS];
   const out = target.emitParser(grammar);
   const code = out.split('\n').filter((l) => !/^\s*;;/.test(l)).join('\n').replace(/"(?:[^"\\]|\\.)*"/g, '""');
   const bad = code.match(C_SURFACE);

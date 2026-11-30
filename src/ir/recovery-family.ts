@@ -18,7 +18,7 @@
 import { type Expr, type Fn, type Lowering, type RecordDecl, type Stmt, printFns } from './algo-ir.ts';
 import { RI_RB_SCAN, RB_EXTERNS_INTERP, REBIND_EXTERNS, rbBracketFn } from './rebind-family.ts';
 import { type ArenaIdPlan, type LexIdPlan, type ParserIR, prattTakesBp, ruleIdOf, tplHoleRules } from './parser-ir.ts';
-import { REC_RD, REC_N_TOK, REC_N_BRACKET, REC_N_SEQ, REC_N_CAPPED, REC_N_PREFIX, REC_S_LIT, REC_S_COMP, REC_S_TOK, REC_S_TPLTOK, REC_S_RULE, REC_S_RULEBP, REC_S_STAR, REC_S_OPT, REC_S_SEP, REC_S_ALTLIT, REC_S_ALT, REC_S_LOOK, REC_S_AHEAD, REC_S_AHEADCTX, REC_S_SEQ, REC_S_SAMELINE, REC_S_CTX, REC_S_SHARED, REC_S_WHEN } from './parser-ir.ts';
+import { REC_RD, REC_N_TOK, REC_N_BRACKET, REC_N_SEQ, REC_N_CAPPED, REC_N_PREFIX, REC_S_LIT, REC_S_COMP, REC_S_TOK, REC_S_TPLTOK, REC_S_RULE, REC_S_RULEBP, REC_S_STAR, REC_S_OPT, REC_S_SEP, REC_S_ALTLIT, REC_S_ALT, REC_S_LOOK, REC_S_AHEAD, REC_S_AHEADCTX, REC_S_SEQ, REC_S_SAMELINE, REC_S_CTX, REC_S_SHARED, REC_S_WHEN, REC_S_MK, REC_S_MKTEST } from './parser-ir.ts';
 
 export const DIAG: RecordDecl = {
   name: 'Diag',
@@ -223,7 +223,13 @@ export const TEXT_EXTERNS: Fn[] = [textExt('litText'), textExt('kindText'), text
 export const RK_WIN = 7, RK_SET = 8, RK_SETCTX = 9;
 export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_BARS = 8, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
 export const ST_CAPPED = 0, ST_FORM = 1, ST_TAIL = 2, ST_CTX = 3;
+// A markup grammar's element-name register (MarkupPlan; the index of the element's name token).
+export const ST_MK = 4;
 const ST_ALL = [ST_CAPPED, ST_FORM, ST_TAIL, ST_CTX];
+// The markup container's tests (parser-ir.ts MK_OPS): the index of `more`.
+const MK_MORE = 1;
+// A markup grammar's engine: its element-name register's test op (MK_OPS) at the position, as the native step does.
+const MARKUP_EXTERNS: Fn[] = [ext('enMk', [['op', 'int']], ['bool'])];
 
 const T = (i: Expr): Expr => ({ k: 'tab', t: 'rt', i });
 // The trailer of the plan's table ([2 + N] holds its index): the rule ids of `$error`, `$missing`
@@ -471,7 +477,7 @@ const S1 = at(v('s'), 1), S2 = at(v('s'), 2), S3 = at(v('s'), 3), S1R = atR(v('s
 // A body guard that refuses: a failure at the position, as the body's attempt would have been (a
 // plan with more guards records the same failures: the bars do not depend on the plan).
 const guarded = (body: Stmt[]): Stmt => if_(and(ge(S1, n(0)), not(call('enAhead', S1, tru))), [run('riFail', call('enPos')), ...body]);
-const riStep = method('riStep', [['s', 'int'], ['d', 'int']], ['bool'], [
+const riStepOf = (markup: boolean): Fn => method('riStep', [['s', 'int'], ['d', 'int']], ['bool'], [
   run('enTick'),
   let_('op', T(v('s'))),
   // (REC_S_LIT, REC_S_COMP, REC_S_TOK: riMatch)
@@ -614,6 +620,23 @@ const riStep = method('riStep', [['s', 'int'], ['d', 'int']], ['bool'], [
     if_(and(le0('d'), eq(S2, n(1))), [ret(call('enShared', S1))]),
     ret(call('riStep', S3R, v('d'))),
   ]),
+  ...(markup ? [
+    // A markup container's steps: the element-name register put back after, as REC_S_CTX does the word.
+    op(REC_S_MK, [
+      let_('m0', call('enSt', n(ST_MK))),
+      let_('ok', call('riList', S1R, v('d')), 'bool'),
+      run('enSetSt', n(ST_MK), v('m0')),
+      ret(v('ok')),
+    ]),
+    // A test of the register; `more` read the token at the position and the one after (a start tag's
+    // name): passed, it leaves that window (riWin), as a lookahead body does.
+    op(REC_S_MKTEST, [
+      let_('p', call('enPos')),
+      let_('ok', call('enMk', S1), 'bool'),
+      if_(and(v('ok'), eq(S1, n(MK_MORE))), [run('riWin', v('p'), add(v('p'), n(2)))]),
+      ret(v('ok')),
+    ]),
+  ] : []),
   ret(fls),
 ]);
 
@@ -1050,7 +1073,7 @@ const riRepNode = method('riRepNode', [['r', 'int'], ['kind', 'int'], ['arg', 'i
 // A required literal or token (step op, x its lid / kid) is not at the position. When a repair
 // fires it is repaired: when it is the token after, the token at the position is extra (an `$error`
 // node over it, then the match); else it is supplied (a `$missing` node). Otherwise a failure.
-const riMiss = method('riMiss', [['op', 'int'], ['x', 'int']], ['bool'], [
+const riMissOf = (markup: boolean): Fn => method('riMiss', [['op', 'int'], ['x', 'int']], ['bool'], [
   let_('p', call('enPos')),
   if_(not(call('riRep', v('p'))), [ret(fls)]),
   if_(ge(call('enPeekKid'), n(0)), [
@@ -1058,6 +1081,8 @@ const riMiss = method('riMiss', [['op', 'int'], ['x', 'int']], ['bool'], [
     if_(and(call('riErrTok', v('p')), call('riMatch', v('op'), v('x'))), [run('enUnmark', v('k')), ret(tru)]),
     undo('k'),
   ]),
+  // (a markup grammar's kinds its lexer gives by its state are never supplied: parser-ir.ts recoveryTables)
+  ...(markup ? [if_(and(eq(v('op'), n(REC_S_TOK)), call('riIn', R(TR(8)), v('x'))), [run('riFail', v('p')), ret(fls)])] : []),
   let_('kind', n(DK_MISS_LIT)),
   if_(eq(v('op'), n(REC_S_TOK)), [
     // (a supplied token of a kind is no literal: lid 0, as the sample P10 writes for it)
@@ -1248,15 +1273,15 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 
 // `rebind`: the grammar has a re-bind (the interpreter's then calls the engine's rbBracket and
 // marks, printed with the native forms).
-export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, whole = false): Fn[] {
-  return [rejectDiag, repairDiag, diagMessageOf(labels), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole), riList, riStep, riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole), riBpOf(rebind, whole),
-    riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, riErrNode, riRepNode, riMiss, riNat, riUnitOf(whole), riAttempts, riSkip, riTotal, riErrTok, ...ENGINE_EXTERNS, ...TEXT_EXTERNS,
+export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false): Fn[] {
+  return [rejectDiag, repairDiag, diagMessageOf(labels), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole), riList, riStepOf(markup), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole), riBpOf(rebind, whole),
+    riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, riErrNode, riRepNode, riMissOf(markup), riNat, riUnitOf(whole), riAttempts, riSkip, riTotal, riErrTok, ...ENGINE_EXTERNS, ...(markup ? MARKUP_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 
 // The family for a grammar: the functions, the record Diag and the plan's int table `rt`.
 // `methods`: print only the engine methods (true), only the free functions (false), or all.
 // rbBracket is the native forms' (printed with them).
-export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, whole = false): string {
-  return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud, whole), [], [DIAG, BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true);
+export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false): string {
+  return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud, markup, whole), [], [DIAG, BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true);
 }

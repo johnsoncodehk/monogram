@@ -24,7 +24,7 @@
 import type { Grammar, IdentifierClasses, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
-import { KIND, type MarkupContainer, analyzeGrammar, markupContainerOf, concreteFirst, directivesOf, findEntryRule, tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
+import { KIND, type MarkupContainer, analyzeGrammar, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
 import { nameRule, syntaxKey, type RuleNames } from '../grammar/grammar-names.ts';
 import { collectLiterals, ctxEquation, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenPatternCharLoop } from '../grammar/token-pattern.ts';
@@ -1324,12 +1324,13 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     });
   };
   // Longest match never picks an alternative that advances nothing, and only the entry rule
-  // may match the empty input. An entry of several alternatives cannot choose its empty one, so
-  // the empty input is the interpreter's rule, stated once here: zero tokens are an entry node
-  // with no children (interpreter.ts "Entry"); with tokens, an alternative must advance.
+  // may match the empty input (when it derives it: grammar-analysis.ts entryDerivesEmpty, the
+  // interpreter's rule too). An entry of several alternatives cannot choose its empty one, so
+  // there zero tokens are an entry node with no children; with tokens, an alternative must advance.
   const entryDecl = grammar.rules.find((r) => r.name === findEntryRule(grammar));
-  const entryEmpty = !!entryDecl && entryDecl.body.type === 'alt' && entryDecl.body.items.length > 1 && a.exprNullable(entryDecl.body)
-    && !a.prattRules.has(entryDecl.name) && !a.leftRecSet.has(entryDecl.name);
+  const derivesEmpty = !!entryDecl && entryDerivesEmpty(a.nullableRules, entryDecl.name);
+  if (derivesEmpty && (a.prattRules.has(entryDecl!.name) || a.leftRecSet.has(entryDecl!.name))) throw new Error(`portable: an entry rule that matches the empty input and is a Pratt or left-recursive rule (${entryDecl!.name}) is not supported`);
+  const entryEmpty = derivesEmpty && entryDecl!.body.type === 'alt' && entryDecl!.body.items.length > 1;
   const rules: RuleIR[] = grammar.rules.map((r) => {
     // Pratt rules AND left-recursive non-Pratt rules (e.g. NewTarget, TS Type) both parse as
     // atom-then-continuation: buildPratt detects `startsSelf` and splits accordingly, so routing
@@ -3503,7 +3504,9 @@ export function formatFirstBytes(fb: LexFirstBytes | null): string {
 export const REC_RD = 0, REC_PRATT = 1;
 export const REC_S_LIT = 0, REC_S_COMP = 1, REC_S_TOK = 2, REC_S_TPLTOK = 3, REC_S_RULE = 4, REC_S_RULEBP = 5, REC_S_STAR = 6, REC_S_OPT = 7,
   REC_S_SEP = 8, REC_S_ALTLIT = 9, REC_S_ALT = 10, REC_S_LOOK = 11, REC_S_AHEAD = 12, REC_S_AHEADCTX = 13, REC_S_SEQ = 14, REC_S_SAMELINE = 15,
-  REC_S_CTX = 16, REC_S_SHARED = 17, REC_S_WHEN = 18;
+  REC_S_CTX = 16, REC_S_SHARED = 17, REC_S_WHEN = 18, REC_S_MK = 19, REC_S_MKTEST = 20;
+// A markup container's test (REC_S_MKTEST's operand), by MkOp.
+export const MK_OPS: readonly MkOp[] = ['open', 'more', 'same', 'optional'];
 // A Pratt rule's NUD arms (PrattRule.nudOrder), by tag.
 export const REC_N_TOK = 0, REC_N_BRACKET = 1, REC_N_SEQ = 2, REC_N_CAPPED = 3, REC_N_PREFIX = 4;
 // whole: the scope of an attempt is the whole input (no top-level element: the trailer's el is -1).
@@ -3583,7 +3586,8 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
       case 'sameLine': if (s.flag !== undefined) throw new Error('portable: total parsing of an indent grammar is not supported yet (the emit option `recovery`)'); return emit([REC_S_SAMELINE]);
       case 'when': return emit([REC_S_WHEN, s.mask, s.val]);
       case 'assignTarget': throw new Error('portable recovery: unreachable (recoveryTables refuses target contexts)');
-      case 'mk': case 'mkTest': throw new Error('portable recovery: markup-mode grammars have no total parsing yet (parse and parseWith are available)');
+      case 'mk': { const b = list(s.steps); return emit([REC_S_MK, ref(b)]); }
+      case 'mkTest': return emit([REC_S_MKTEST, MK_OPS.indexOf(s.op)]);
       case 'ctx': { const b = list(s.steps); return emit([REC_S_CTX, s.keep, s.set, ref(b)]); }
     }
   }
@@ -3646,14 +3650,17 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   // The trailer ([2 + N] holds its index): the reserved rule ids, the entry rule, the top-level
   // element and the FIRST signature that can begin one (recovery-family.ts riTotal).
   const deref = (c: number): number => (data[c]! < 0 ? -1 : c - data[c]!);
+  // The top-level element is read off the entry's record, whatever the reuse plan: an rd entry of
+  // one alternative that is one repetition (a reuse plan of form A has that entry; so has html's
+  // `many(alt(Element, Comment, Text))`, which has no reuse plan). A plan whose entry the table holds
+  // otherwise (a guarded alternative, a Pratt entry) recovers the whole input.
   let el = -1;
-  if (ir.reuse?.kind === 'A') {
-    const rec = ruleAt[rid(ir.entry)]!;
+  const rec = ruleAt[rid(ir.entry)]!;
+  if (data[rec] === REC_RD && data[rec + 2] === 1) {
     const lst = deref(rec + 4);
     let star = deref(lst + 1);
     while (data[star] === REC_S_SHARED) star = deref(star + 3);
-    // A plan whose entry the table holds otherwise (a guarded alternative) recovers the whole input.
-    if (data[rec] === REC_RD && data[rec + 2] === 1 && data[lst] === 1 && data[star] === REC_S_STAR) el = deref(star + 2);
+    if (data[lst] === 1 && data[star] === REC_S_STAR) el = deref(star + 2);
   }
   const sync = ir.entrySync === null ? -1 : firstSig({ lits: ir.entrySync.lits.filter((l) => lidOf(ids, l) > 0), toks: ir.entrySync.toks });
   // What a token-set test (`ahead` / `aheadCtx`) would read at a supplied literal: per lid, the
@@ -3672,6 +3679,13 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   const words = ctxWordLids(ir, ids);
   const ctxWords = emit([words.length, ...words.flatMap((w) => [Math.log2(w.bit), w.lid])]);
   const [errId, missId] = reservedRuleIds(ar);
-  data[2 + n] = emit([errId, missId, rid(ir.entry), ref(el), ref(sync), ref(litFirst), ref(ctxWords), ir.ctxWords.length]);
+  // A markup grammar's kinds its lexer gives by its state (MarkupPlan): an element's name, a void
+  // element's name, raw text. Total parsing never supplies one (recovery-family.ts riMiss): which of
+  // them a text lexes as is decided by the tags around it (a name after a tag open, a void tag's
+  // name, the body of a raw-text tag), so no text put in its place is that token, and the
+  // element-name register then always holds a token of the text, which its tests compare.
+  const stateKinds = ir.markup ? [...new Set([...ir.markup.nameKinds, ...(ir.markup.voids ? [ir.markup.voids.token] : []), ...(ir.markup.raw ? [ir.markup.raw.token] : [])])] : [];
+  const names = ir.markup ? [ref(emit([stateKinds.length, ...stateKinds.map((k) => kidOf(ids, k))]))] : [];
+  data[2 + n] = emit([errId, missId, rid(ir.entry), ref(el), ref(sync), ref(litFirst), ref(ctxWords), ir.ctxWords.length, ...names]);
   return { data, ruleAt, whole: el < 0 };
 }

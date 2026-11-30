@@ -373,6 +373,16 @@ for (const { c, grammar, runners, oracleOut, dir, emitted } of await prepareAll(
       console.log(`  ${c.grammar}/${r.label}: REJECT mismatch on ${JSON.stringify(src)} (oracle ok=${want.ok}, ${r.label} ok=${got.ok})`);
     }
     console.log(`  ${c.grammar}/${r.label}: ${acc}/${c.accept.length} accept ≡ oracle CST · ${rej}/${c.reject.length} reject ≡ oracle${snap ? ` · ${snap} CST differs` : ''}`);
+    // The empty input and a whitespace-only one (zero tokens): a document exactly when the entry
+    // derives the empty string (grammar-analysis.ts entryDerivesEmpty), in every engine; accepted,
+    // the oracle's CST.
+    const empties = ['', '  '], emptyOut = outs(empties);
+    for (const [i, src] of empties.entries()) {
+      const want = oracleOut(src), got = emptyOut[i]!;
+      if (want.ok === got.ok && (!want.ok || !got.ok || want.cst === cstInOracleForm(got.cst, src, r.utf8Edits))) continue;
+      gate.failures++;
+      console.log(`  ${c.grammar}/${r.label}: EMPTY input ${JSON.stringify(src)} ${want.ok === got.ok ? 'CST differs' : `verdict differs (oracle ok=${want.ok}, ${r.label} ok=${got.ok})`}`);
+    }
     // A demand context's re-parses (src/ir/reparse-family.ts): each nested one starts inside the one
     // around it, so the work per demand operator is bounded by the nesting depth (the counter of
     // those that do not; the fixture's nested rows exercise it).

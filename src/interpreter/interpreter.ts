@@ -1,6 +1,6 @@
 import type { Grammar, RuleExpr, RuleDecl } from '../grammar/types.ts';
 import { ctxEquation, ctxSpan, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
-import { analyzeGrammar, findEntryRule, markupContainerOf } from '../grammar/grammar-analysis.ts';
+import { analyzeGrammar, entryDerivesEmpty, findEntryRule, markupContainerOf } from '../grammar/grammar-analysis.ts';
 import { compileTokenizer, lexSpecOf, type Token } from './lexer.ts';
 import { assignTargetWalker } from './assign-targets-cst.ts';
 
@@ -1293,7 +1293,8 @@ export function createParser(grammar: Grammar) {
 
     // Entry
     const entry = entryRule ?? findEntryRule(grammar);
-    if (tokens.length === 0) {
+    // (an entry that needs a token fails below, as on any text it does not derive)
+    if (tokens.length === 0 && entryDerivesEmpty(nullableRules, entry)) {
       return { rule: entry, children: [], offset: 0, end: 0 };
     }
     const result = parseRule(entry);
