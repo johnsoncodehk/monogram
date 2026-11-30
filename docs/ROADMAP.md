@@ -15,10 +15,12 @@ in the [README](../README.md#what-you-get).
 
 ## 1. One portable engine, one shared runtime description
 
-**Why.** There are two execution paths today besides the interpreter (`src/interpreter/interpreter.ts`, the
-reference): the emitted JavaScript parser (`jsTarget`: `src/targets/target-js.ts`, with the lexer
-emitter in `src/interpreter/lexer.ts`) and the portable targets (`tsTarget`, `goTarget`,
-`rustTarget`: `src/ir/parser-ir.ts` plus one printer each in `src/targets/target-*.ts`). The shared
+**Why.** There is one execution path besides the interpreter (`src/interpreter/interpreter.ts`, the
+reference): the portable targets (`tsTarget`, `goTarget`, `rustTarget`: `src/ir/parser-ir.ts` plus
+one printer each in `src/targets/target-*.ts`). The emitted JavaScript parser (`jsTarget`) that
+stood beside them is retired: what it had (total parsing, indent and markup grammars, incremental
+editing of all six grammars) is on the portable targets, and its arena handle API is not ported
+(the portable targets hand out a CST of plain objects, TS, or builder arenas, Go and Rust). The shared
 layer of the portable targets covers the analysis, the parse plan (`ParserIR`), the token
 scanners (`src/ir/lex-family.ts`, `src/grammar/lex-match-plan.ts`) and the re-lex family
 (`src/ir/relex-family.ts`, through `src/ir/algo-ir.ts`). The rest of each printer is a hand-written
@@ -43,31 +45,23 @@ two, and the copies drift.
 - Each step is gated on byte-identical emitted output where it is a pure move, and on the
   measurement records where output changes.
 
-**Retire `jsTarget`** once the portable TypeScript target covers what it does. Today
-`jsTarget` has, and the portable targets do not:
+Where what `jsTarget` had is now:
 
-| `jsTarget` capability | portable targets today |
+| `jsTarget` capability | portable targets (TS, Go, Rust) |
 |---|---|
-| Total parsing: error recovery, `errors` with `expected …` messages and related spans, zero-width `$missing` nodes, diagnostic labels ([TOTAL-PARSING.md](TOTAL-PARSING.md)) | a rejected input gives `null` (TS) or a reject; no recovery |
-| Indent-mode grammars (`yaml.ts`) | strict parsing on TS, Go and Rust; total parsing and `Doc` refused |
-| Markup grammars (`html.ts`) | strict parsing and `Doc` on TS, Go and Rust; total parsing refused |
-| Incremental editing for all six grammars, gated by `incremental-grammars` | `Doc` for token-stream and newline grammars |
-| The arena handle API: `visit` / `tree` / `tokenAt`, isolated documents through `createParser()` | plain-object CST (TS), builder arenas (Go, Rust) |
+| Total parsing: error recovery, diagnostics with `expected …` messages, zero-width `$missing` nodes, diagnostic labels | the emit option `recovery`: `parseTotal` (TS; Go / Rust likewise), recovery family in `src/ir/recovery-family.ts` |
+| Total incremental documents (an edit of a rejected text gives a tree and diagnostics) | `createTotalDoc` (TS; Go / Rust likewise) |
+| Indent-mode grammars (`yaml.ts`) | strict and total parsing (`src/ir/indent-family.ts`); incremental and total documents on the three targets (whole-text relex per edit; `test/fixtures/indententries.ts` for a grammar whose items are reused) |
+| Markup grammars (`html.ts`) | strict and total parsing, documents |
+| Incremental editing of all six grammars, gated by `incremental-grammars` | `Doc` / total documents, the same gate |
+| The arena handle API: `visit` / `tree` / `tokenAt`, isolated documents through `createParser()` | not ported: a CST of plain objects (TS) or builder arenas (Go, Rust); each `Doc` owns its tree |
 
-Who depends on `jsTarget` in this repository: the gates `recovery`, `multi-doc`,
-`incremental-grammars`, `exhaustive-edits`, `diagnostic-labels`,
-`target-js-verify`, `emit-reject-messages`,
-`emit-reentrancy`, `emit-standalone`, `template-holes`,
-`nullable-rules`, `conformance/html` (engine parity), the JS rows of `alloc-work`, and the
-benches `test/head-to-head.ts` and `test/recovery-conformance.ts`. The project listed under
-"Used by" ships the TextMate grammars and the language configuration, not a parser. The
-interpreter and several gates use `compileTokenizer` from `src/interpreter/lexer.ts` as their lexer,
-so that part of the file is not retired with `jsTarget`.
+The interpreter and several gates use `compileTokenizer` from `src/interpreter/lexer.ts` as their
+lexer; it is also the oracle the portable lexers are checked against.
 
 **Done means:** the three printers hold only their language's spelling (syntax, type spelling,
-compiler facts with a reason each) over one shared runtime description; the portable TS target
-has every row of the table above; `jsTarget` and its gates are gone, the gates ported to the
-portable targets.
+compiler facts with a reason each) over one shared runtime description (`jsTarget`, the second
+path, is gone; its gates were ported to the portable targets or deleted with it).
 Acceptance: adding a target means writing one renderer.
 
 ## 2. Editor artifacts derived from grammar data, not built-in vocabulary

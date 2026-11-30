@@ -12,8 +12,8 @@
 //
 // A total lex (`total`, total parsing's): a character no token begins with is a token of no kind
 // and no literal over that character, and the lex goes on; it is a token of its line as any other
-// (the line's content: what jsTarget's recovering lexer, the users' total lex before the portable
-// one, did). The trailer then holds error kind 0 at the last such character. The errors of INDENT_ERRORS end a total lex as they end a strict one (HARD_LEX_KINDS).
+// (the line's content: what the recovering lexer of the old JS target, the users' total lex before
+// the portable one, did). The trailer then holds error kind 0 at the last such character. The errors of INDENT_ERRORS end a total lex as they end a strict one (HARD_LEX_KINDS).
 //
 // Offsets are in the target's native string units. A column is a count of leading spaces, and a
 // difference of two offsets is used as a column only across ASCII indicators and spaces.

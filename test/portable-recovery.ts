@@ -480,8 +480,8 @@ const LEX_TOTAL: LexCase[] = [
   lexCase('let y = 1;\nlet \\u0020x = 1;\nlet b = 2;', [], [], [[15, 22]], true),
 ];
 // An indent grammar's total lex: a character no token begins with is a token of its line like any
-// other, so the layout tokens after it are those of jsTarget's recovering lexer (the users' total lex
-// before the portable one; these streams are its output). It catches a soft token that is no content
+// other, so the layout tokens after it are those of the old JS target's recovering lexer (the users' total
+// lex before the portable one; these streams are its output). It catches a soft token that is no content
 // of its line: the Newline, Indent and Dedent after it move (`@- - x⏎  - x`), and no other check
 // compares a total indent stream. ('' : a punctuation token, or the token of no kind.)
 const INDENT_LEX_TOTAL: Record<string, [string, [string, number, number][]][]> = {

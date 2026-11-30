@@ -133,7 +133,7 @@ shares no token with TypeScript.
 
 A rule chooses among its alternatives by **longest match**: every alternative is a candidate,
 the one that consumes the most input wins, and the earliest-declared one wins a tie. This holds
-in the interpreter, the emitted JS parser and the portable TypeScript/Go/Rust parsers alike, so
+in the interpreter and the portable TypeScript/Go/Rust parsers alike, so
 the order of a rule's alternatives decides only ties.
 
 For an expression rule that holds for the forms an expression can *start* with (atoms,
@@ -207,14 +207,12 @@ conditions: they render the items everywhere (tree-sitter reads `contextFreeView
 group, no guard word that only a context refuses).
 
 Every engine holds the context as ONE word, a bit per parameter set where it differs from its
-entry value (so the entry word is 0): the interpreter, the jsTarget parser and the portable parsers
+entry value (so the entry word is 0): the interpreter and the portable parsers
 set it at a `ctx` group for the group's body and put it back after, and read it at a `when`, a
 gated operator or led and the reserved-word guard. A rule's parse is a function of its position
 and of the word masked by the bits the rule can read (`ctxObserves`, computed once from the
 grammar: a `when`, a gated operator or led or a guard word reachable from the rule, minus the bits
-a `ctx` group on the way fixes); that pair is the key of the interpreter's and jsTarget's packrat
-memo, and jsTarget's incremental rows carry the masked word (`rowCtx`) beside the rule, compared
-by every reuse check. Rules are the grammar's own (no copies per context).
+a `ctx` group on the way fixes); that pair is the key of the interpreter's packrat memo. Rules are the grammar's own (no copies per context).
 
 **Transition** (declared contexts; steps 1-3 of the design landed): the end state is named boolean
 parameters declared by the grammar, set / cleared at a reference, read by `when`, held as the one
@@ -272,12 +270,12 @@ takes (the generator names any arm that breaks this); it must be the grammar's o
 `assignTarget(...)` marker may read it, and a `last` arm must be a container. A nested container is
 parsed again by its own twin, so each token is parsed at most once more per enclosing container.
 Fixture: [`test/fixtures/patterndemand.ts`](../test/fixtures/patterndemand.ts) (the same rows as
-its eager twin). The retiring jsTarget keeps the shallow check for such a grammar. The interpreter checks the same thing by walking its tree. Fixtures:
+its eager twin). The interpreter checks the same thing by walking its tree. Fixtures:
 [`test/fixtures/patterncalc.ts`](../test/fixtures/patterncalc.ts) (an ECMAScript-style pattern)
 and [`test/fixtures/startargets.ts`](../test/fixtures/startargets.ts) (Python's star, single and
-del targets). Three things refuse a grammar that declares contexts, by name: total parsing (`{
-recovery: true }`), the typed-AST shape forms and the retiring jsTarget emitter (which takes an
-on-demand context as the shallow check, below; the Rust typed-AST form likewise, for now).
+del targets). Two things refuse a grammar that declares contexts, by name: total parsing (`{
+recovery: true }`) and the typed-AST shape forms (the Rust typed-AST form takes an on-demand
+context as the shallow check, for now).
 
 ## No nullable rule except the entry
 

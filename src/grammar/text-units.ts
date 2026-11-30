@@ -1,7 +1,7 @@
 // The units a target's strings are measured in, and a text's length in them.
 //
-// Go and Rust index their strings by UTF-8 byte; the TS target (like the interpreter and the
-// emitted JS parser) by UTF-16 code unit. A character beyond ASCII is one or two UTF-16 units but
+// Go and Rust index their strings by UTF-8 byte; the TS target (like the interpreter) by UTF-16
+// code unit. A character beyond ASCII is one or two UTF-16 units but
 // two to four UTF-8 bytes. Every length or offset the generator prints into a target (how far a
 // lexer advances past a literal, a literal's length in a lookup key) is the text's length in that
 // target's units, from `unitLen`: a JavaScript `.length` is the length in UTF-16 units only.

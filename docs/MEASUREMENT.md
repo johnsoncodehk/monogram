@@ -451,7 +451,7 @@ How to read it:
   inside an element goes from the element loop to one plain round and back: +1.2% Rust lexer,
   +0.5% Rust parse against the single-loop lexer (run 45126133065).
 
-The Go, TS and JS targets have not been compared with another parser on full TypeScript (an
+The Go and TS targets have not been compared with another parser on full TypeScript (an
 earlier Go-vs-tsgo comparison used the JavaScript grammar on repeated snippets, and its harness
 is gone). What each target allocates per parse is reported in [ALLOCATIONS.md](ALLOCATIONS.md);
 `measure-targets` times them A/B on demand.

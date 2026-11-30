@@ -17,7 +17,7 @@ import { tsTarget } from '../src/targets/target-ts.ts';
 import { goTarget } from '../src/targets/target-go.ts';
 import { rustTarget } from '../src/targets/target-rust.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
-import { generateCstMatch } from '../src/targets/gen-cst-match.ts';
+import { generateCstMatch } from '../src/shape/gen-cst-match.ts';
 import { nameReport, nameRule } from '../src/grammar/grammar-names.ts';
 import { portableIR, type RdRule, type PrattRule, type Step } from '../src/ir/parser-ir.ts';
 import type { Grammar, RuleExpr } from '../src/grammar/types.ts';
