@@ -16,8 +16,8 @@ export {
 
 interface TokenOptions {
   skip?: boolean;
-  // Display name for `expected …` diagnostics (the emitted engine's $missing rows): a token
-  // `NUM` reads as `expected 'NUM'` by default; `label: 'a number'` renders `expected a number`.
+  // Display name for `expected …` diagnostics (total parsing's $missing rows): a token `NUM`
+  // reads as `expected NUM` by default; `label: 'a number'` renders `expected a number`.
   // Messages ONLY: leaf tokenTypes, scopes, and every derived artifact keep the grammar name.
   label?: string;
   scope?: string;

@@ -12,14 +12,16 @@ export type Tok = { off: number; end: number; kind: string; text: string };
  *  `samples` (a sample token per kind) by rule name: a minimal operand of the rule, the grammar's
  *  identifier token (ParserIR.identToken: every operand rule of the ECMAScript grammars admits a
  *  name: a reference, a type reference) when the lists hold a sample of it, else the rule's first
- *  NUD token arm (`nudToks`) that has one. */
-export function withOperandSamples(ir: { identToken: string | null; rules: { kind: string; name: string; nudToks?: string[] }[] }, samples: Map<string, string>): Map<string, string> {
+ *  NUD token arm (`nudToks`) that has one. A token or rule that declares a label is named by it in
+ *  its `expected …` (ParserIR.tokenLabels / ruleLabels): its sample is added under the label too. */
+export function withOperandSamples(ir: { identToken: string | null; rules: { kind: string; name: string; nudToks?: string[] }[]; tokenLabels: Record<string, string>; ruleLabels: Record<string, string> }, samples: Map<string, string>): Map<string, string> {
   const out = new Map(samples);
   for (const r of ir.rules) {
     if (r.kind !== 'pratt' || out.has(r.name)) continue;
     const k = [ir.identToken, ...(r.nudToks ?? [])].find((x) => x !== null && samples.has(x));
     if (k) out.set(r.name, samples.get(k)!);
   }
+  for (const [name, label] of [...Object.entries(ir.tokenLabels), ...Object.entries(ir.ruleLabels)]) if (out.has(name)) out.set(label, out.get(name)!);
   return out;
 }
 type Node = { rule?: string; tokenType?: string; children?: Node[]; offset: number; end: number };
@@ -70,7 +72,7 @@ export function checkContract(src: string, toks: Tok[], root: Node | null, error
     if (r.rule === '$error') { text = text.slice(0, r.offset) + text.slice(r.offset, r.end).replace(/\S/g, ' ') + text.slice(r.end); continue; }
     const msg = errors[i]?.[2] ?? '';
     const lit = /^expected '([\s\S]*)'$/.exec(msg);
-    const kind = lit ? undefined : /^expected (\S+)$/.exec(msg)?.[1];
+    const kind = lit ? undefined : /^expected ([\s\S]+)$/.exec(msg)?.[1];
     const ins = lit ? lit[1]! : kind !== undefined ? samples.get(kind) : undefined;
     if (ins === undefined) { checkable = false; break; }
     // At the node's offset, the start of the token it precedes. The parse never reads a supplied

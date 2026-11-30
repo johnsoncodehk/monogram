@@ -11,7 +11,7 @@
 // the grammar name, so a grammar that adds labels parses byte-identically.
 // This gate runs the TS target; Go and Rust print the same family, and the cross-target recovery
 // gate (emit-parity/portable-targets/recovery, P6) gives their diagnostics the TS target's on the
-// `calc` fixture, whose Ident declares a label.
+// `calc` fixture, whose Ident declares a label (checked here: `let = 1;`).
 //
 // Run with: node test/diagnostic-labels.ts
 import { writeFileSync } from 'node:fs';
@@ -84,6 +84,13 @@ check('labelled: unlabelled token keeps the unquoted grammar name', msgs(pl, 'a 
   const p = await load(g, 'pair');
   check('labelled: missing token → expected a number (unquoted label)', msgs(p, '1,').includes('expected a number'));
   check('labelled: the raw token name is gone', !msgs(p, '1,').includes('expected NUM'));
+}
+
+// The labelled fixture the cross-target recovery gate runs (test/portable-recovery.ts, `calc`): P6
+// there gives Go and Rust the TS target's diagnostics, so this message is theirs too.
+{
+  const p = await load((await import('./fixtures/calc.ts')).default, 'calc');
+  check('calc fixture: missing labelled Ident → expected a name', JSON.stringify(msgs(p, 'let = 1;')) === JSON.stringify(['expected a name']));
 }
 
 const tree = (p: Total, src: string) => JSON.stringify(p.parseTotal(src, p.cstBuilder).root);
