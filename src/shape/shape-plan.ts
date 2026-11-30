@@ -369,6 +369,8 @@ function armEqs(shape: Shape, rule: string, arm: string): Eqs {
 
 /** Compile `shape` against `ir` (built from the shape's own grammar). */
 export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
+  // The shape's own entry forms do not print RdRule.emptyAlt (the empty entry): refused, not mis-parsed.
+  if (ir.rules.some((r) => r.kind === 'rd' && r.emptyAlt !== undefined)) throw new Error(`shape: a grammar whose entry rule matches the empty input (${ir.entry}) has no shape-building parser yet`);
   const arms: EngineArm[] = [];
   const ids = new Map<string, number>();
   const unsupported = new Map<number, string>();

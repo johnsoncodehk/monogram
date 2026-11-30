@@ -19,6 +19,7 @@ import { ST_CAPPED, ST_FORM, ST_TAIL, RM_DIAGS, RM_FAIL, RM_PROBE, RM_SP, RM_ATT
 import { ATOM, COMPARISON, findAnyName, stopBytes, isNum, isOpt, isRec, isRecList, recName, type BinOp, type Lowering, unitMask, type MetaInt, type MkMeta, type R, type TokInt, type Ty } from '../ir/algo-ir.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
 import { type TextUnits, firstUnit, unitLen } from '../grammar/text-units.ts';
+import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW } from '../ir/indent-family.ts';
 
 const J = (v: unknown) => JSON.stringify(v);
 // Go strings are indexed by UTF-8 byte: every offset and length printed here is in bytes.
@@ -112,6 +113,7 @@ const candGo = (d: Dispatch, i: number, cond: string, win: string, lost: string)
 // break `}` / `else if` across lines.
 const goRuleBase = (ids: LexIdPlan) => ({
   ind: '\t',
+  noTokens: 'len(p.toks) == 0',
   ifThen: (test: string, then: string) => `if ${test} ${then}`,
   first: (f: FirstSig) => firstCond(f, 't', ids),
   armJoin: ' ',
@@ -251,7 +253,7 @@ function goSteps(ids: LexIdPlan, f: GoForm, recv: string, e: GoEngine, ar?: Aren
     look: (id, is) => `${is ? '' : '!'}p.look${id}()`,   // recognize form (lookFnsR)
     ahead: (set, is) => `p.${goLib(e.ahead)}(${set}, ${is})`,
     aheadCtx: (set, is) => (is ? `(p.${goLib(e.ahead)}(${set}, true) || p.${goLib('ctxWord')}())` : `(p.${goLib(e.ahead)}(${set}, false) && !p.${goLib('ctxWord')}())`),
-    sameLine: () => `func() bool { t := p.${e.peek}(); return t != nil && !t.Nl }()`,
+    sameLine: (flag) => `func() bool { t := p.${e.peek}(); return t != nil && ${flag === undefined ? '!t.Nl' : `t.Fl&${flag} == 0`} }()`,
     when: (mask, val) => `(p.ctx&${mask} == ${val})`,
     inPlace: (_kind, stmts) => `func() bool { ${stmts} }()`,
     ret: (cond) => `return ${cond}`,
@@ -565,6 +567,23 @@ function buildLexCandidates(
 // The lexer of a markup-mode grammar (MarkupPlan): the machine's decisions are the shared family's
 // (lex-family.ts markupFns); what is here is their placement in the dispatch loop and the token
 // push. There is no lexFrom: the mode is not recorded per token, so an edit lexes the text again.
+// Indent mode: the lexer is the shared family's (src/ir/indent-family.ts); here its ints become
+// tokens, a token's flags beyond nl its own field (Tok.Fl), read by the flag steps (goSteps sameLine).
+function indentLexerGo(head: string): string {
+  return `${head}func lexAll(src string) ([]Tok, *lexErr) { return lexInto(src, nil, &lexStacks{}) }
+// lexInto lexes src into buf[:0], reusing its capacity (a reused builder's token buffer).
+func lexInto(src string, buf []Tok, _ *lexStacks) ([]Tok, *lexErr) {
+\tr := ${INDENT_LEX_FN}(src)
+\tn := len(r)
+\ttoks := buf[:0]
+\tfor i := 0; i < r[n-1]; i++ {
+\t\tkf := r[4*i+2]
+\t\ttoks = append(toks, Tok{Off: uint32(r[4*i]), End: uint32(r[4*i+1]), Kid: uint16(kf >> 3), Lid: uint16(r[4*i+3]), Nl: kf&1 != 0, Fl: uint8(kf & ${TOK_COMMENT | TOK_FLOW})})
+\t}
+\tif r[n-4] >= 0 { return toks, &lexErr{Kind: r[n-4], Off: r[n-3], End: r[n-2]} }
+\treturn toks, nil
+}`;
+}
 function markupLexerGo(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, p: { head: string; scans: string; nlWs: string; cascade: string; tail: string }): string {
   const m = ir.markup!;
   const prevAssign = m.assign ? `len(toks) > 0 && toks[len(toks)-1].Kid == 0 && toks[len(toks)-1].Lid == ${lidOf(ids, m.assign)}` : 'false';
@@ -1113,6 +1132,7 @@ ${uniIdentFallbackGo}${loopPanicGo}`;
   const lexStacks = `// lexStacks are the lexer's transient stacks, kept across lexes by a reused builder.
 type lexStacks struct {${stkFields ? `\n${stkFields}` : ''}}
 ${goLexErr()}`;
+  if (ir.indent) return indentLexerGo(`${idTables}${lexStacks}${scans}`);
   if (ir.markup) return markupLexerGo(ir, ids, shared, { head: `${idTables}${lexStacks}${lexGoHelpers}`, scans, nlWs, cascade, tail: `${uniIdentFallbackGo}${loopPanicGo}` });
   if (el) return elementLexerGo(ir, ids, shared, { head: `${idTables}${lexStacks}${lexGoHelpers}${rxModuleConsts}`, scans, rxStateFrom, nlWs, lexCodes, lexFirsts, tplCloseTest, tplOpenTest, uniIdentFallbackGo, loopPanicGo, goBoolArr, tplEof: tplEof(true) });
   if (rxOnly) {
@@ -2027,7 +2047,10 @@ ${treeEqFn}${reuseFns}
 // edits, and b (the caller's CstBuilder under NewDocWith) is pointed at that tree after each call.
 type Doc struct { text string; root int32; toks []alignMeta; lexErr *LexError; align *Align; validate bool; b *CstBuilder; e engine${topReuse ? '; entries []EntryMeta' : ''} }
 func (d *Doc) publish() { d.b.Nodes, d.b.Kids, d.b.Toks = d.e.nodes, d.e.kids, d.e.toks }
-func NewDoc(src string) *Doc { return newDocCst(src, &CstBuilder{}) }
+${ir.indent ? `// TRANSITION (indent mode): no incremental document. A Doc rebuilds its tokens from AlignMeta, which
+// holds no comment / multi-line-flow flag. Exit: documents of indent grammars land.
+func noDoc() { panic("NewDoc: an indent grammar has no incremental document yet") }
+` : ''}func NewDoc(src string) *Doc { ${ir.indent ? 'noDoc(); ' : ''}return newDocCst(src, &CstBuilder{}) }
 func newDocCst(src string, b *CstBuilder) *Doc {
 	d := &Doc{text: src, b: b}
 	defer d.publish()
@@ -2858,7 +2881,7 @@ type DocWith struct {
 // NewDocWith: *CstBuilder → a Doc whose tree lives in that builder (CST fast path, S3). Other
 // builders → DocWith (parserW).
 func NewDocWith(src string, b Builder) Document {
-	if cb, is := b.(*CstBuilder); is {
+${ir.indent ? '\tnoDoc()\n' : ''}	if cb, is := b.(*CstBuilder); is {
 		return newDocCst(src, cb)
 	}
 	return newDocWith(src, b)
@@ -4048,8 +4071,6 @@ export const goTarget = defineParserTarget({
   lowering: goLowering,
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
     const ir = portableIR(grammar, FACTS);
-    if (ir.indent) throw new Error('goTarget: indent-mode grammars are not printed yet (the TS target prints them)');
-    if (ir.entryEmpty) throw new Error(`goTarget: an entry rule of several alternatives that can match the empty input (${ir.entry}) is not printed yet (the TS target prints it)`);
     // A shape-building parser needs Lowering.shape, which this target does not have yet: refused.
     if (opts.shape) shared.shapeFamily(shared.shapePlan(opts.shape, ir));
     const ids = buildLexIdPlan(ir);
@@ -4115,7 +4136,7 @@ type Tok struct {
 \tOff, End uint32
 \tKid, Lid uint16
 \tNl       bool
-}
+${ir.indent ? '\tFl       uint8 // an indent grammar\'s token flags beyond Nl (indent-family.ts TOK_COMMENT / TOK_FLOW)\n' : ''}}
 // Arena node: an int32 index into nodes; children are a flat range in kids (node indices or encoded leaf refs).
 // Ext is lookahead watermark for top-level reuse (not emitted in JSON).
 type Node struct {
@@ -4170,7 +4191,7 @@ func (e *LexError) Error() string { return e.Msg }
 // lexError is the LexError of the lexer's error e in src.
 func lexError(src string, e *lexErr) *LexError {
 \tswitch e.Kind {
-\tcase 0:
+${ir.indent ? INDENT_ERRORS.map((x) => `\tcase ${x.kind}:\n\t\treturn &LexError{Off: e.Off, Msg: fmt.Sprintf("${x.head}${x.quote ? " '%s'" : ''} at offset %d", ${x.quote ? 'src[e.Off:e.End], ' : ''}e.Off)}\n`).join('') : ''}\tcase 0:
 \t\tr, _ := utf8.DecodeRuneInString(src[e.Off:])
 \t\treturn &LexError{Off: e.Off, Msg: fmt.Sprintf("Unexpected character at offset %d: '%c'", e.Off, r)}
 \tcase 1:

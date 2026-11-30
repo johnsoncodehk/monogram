@@ -217,6 +217,10 @@ export type RdRule = {
   kind: 'rd'; name: string; alts: Alt[];
   altNames: string[];       // parallel to alts: each one's arm name (see Step, NAMES)
   altFirst: FirstSig[];     // parallel to alts: each one's Step-level FIRST signature — the `predictive` switch's keys
+  // The entry rule of several alternatives, one of which matches nothing: the interpreter's rule for
+  // zero tokens (interpreter.ts "Entry"), an entry node with no children, is this alternative taken
+  // alone (ruleShell); with tokens, an alternative must advance. Absent on every other rule.
+  emptyAlt?: number;
   predictive: boolean;
   altGuard: Guard[];        // parallel to alts: when each one is a candidate at all
   altDispatch: Dispatch;    // how a target reaches the alts a token admits (unused when predictive / one alt)
@@ -716,7 +720,6 @@ export type ParserIR = {
   markup: MarkupPlan | null;     // null unless the grammar declares markup mode
   newlineCfg: NewlineCfg | null;  // null unless the grammar declares `newline`
   indent?: IndentPlan;            // an indent grammar's lexer plan (absent otherwise)
-  entryEmpty?: true;              // the entry rule has several alternatives and one matches nothing: zero tokens are an empty entry node (the interpreter's rule)
   /** Token flagged `identifier` (Unicode ID_Start/ID_Continue fallback target); null if none. */
   identToken: string | null;
   /** Identifier-like tokens (bare identifier + identifierPrefix tokens): an adjacent
@@ -1320,6 +1323,13 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       return { ...g, pairs: [...at.values()].map((x) => ({ when: guardSet({ lits: x.lits, toks: [] }), second: guardSet(x.sec) })) };
     });
   };
+  // Longest match never picks an alternative that advances nothing, and only the entry rule
+  // may match the empty input. An entry of several alternatives cannot choose its empty one, so
+  // the empty input is the interpreter's rule, stated once here: zero tokens are an entry node
+  // with no children (interpreter.ts "Entry"); with tokens, an alternative must advance.
+  const entryDecl = grammar.rules.find((r) => r.name === findEntryRule(grammar));
+  const entryEmpty = !!entryDecl && entryDecl.body.type === 'alt' && entryDecl.body.items.length > 1 && a.exprNullable(entryDecl.body)
+    && !a.prattRules.has(entryDecl.name) && !a.leftRecSet.has(entryDecl.name);
   const rules: RuleIR[] = grammar.rules.map((r) => {
     // Pratt rules AND left-recursive non-Pratt rules (e.g. NewTarget, TS Type) both parse as
     // atom-then-continuation: buildPratt detects `startsSelf` and splits accordingly, so routing
@@ -1337,16 +1347,9 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     // A single alternative is no candidate (ruleShell SINGLE): it has no guard to take tests over.
     const altGuards = items.map((e, i) => altGuard(e, items.slice(0, i)));
     if (items.length > 1) rdItems.set(r.name, items);
-    return { kind: 'rd', name: r.name, alts, altNames, altFirst: [], predictive: false, altGuard: items.length > 1 ? altGuards.map((g, i) => leadOf(g, alts[i]!)) : altGuards, altDispatch: NO_DISPATCH, clean: false };
+    const emptyAlt = entryEmpty && r === entryDecl ? items.findIndex((e) => a.exprNullable(e)) : -1;
+    return { kind: 'rd', name: r.name, alts, altNames, altFirst: [], predictive: false, altGuard: items.length > 1 ? altGuards.map((g, i) => leadOf(g, alts[i]!)) : altGuards, altDispatch: NO_DISPATCH, clean: false, ...(emptyAlt >= 0 ? { emptyAlt } : {}) };
   });
-  // Longest match never picks an alternative that advances nothing, and only the entry rule
-  // may match the empty input. An entry of several alternatives cannot choose its empty one, so
-  // the empty input is the interpreter's rule, stated once here: zero tokens are an entry node
-  // with no children (interpreter.ts "Entry"); with tokens, an alternative must advance.
-  const entryDecl = grammar.rules.find((r) => r.name === findEntryRule(grammar));
-  const entryEmpty = !!entryDecl && entryDecl.body.type === 'alt' && entryDecl.body.items.length > 1 && a.exprNullable(entryDecl.body)
-    && !a.prattRules.has(entryDecl.name) && !a.leftRecSet.has(entryDecl.name);
-
   // Regex-vs-division context (only if the grammar declares a regex token + config).
   let regexCtx: RegexCtx | null = null;
   const rxTok = grammar.tokens.find((t) => t.flags.includes('regex'));
@@ -1700,12 +1703,14 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   const forms = formsOf(rules, lookaheads, shared.length, entry);
   const identPrefix = Object.fromEntries(identLike.map((n) => [n, grammar.tokens.find((t) => t.name === n)?.identifierPrefix ?? '']));
   const reuse = reusePlanOf(rules, entry);
+  // The reuse plan's entry (entryShell) does not print RdRule.emptyAlt: refused, not mis-parsed.
+  if (reuse && entryEmpty) throw new Error(`portable: an entry rule that matches the empty input (${entry}) with top-level reuse is not supported`);
   let entrySync: FirstSig = null;
   if (reuse?.kind === 'A' && !reuse.rules.some((r) => a.nullableRules.has(r))) {
     const f = new Set(reuse.rules.flatMap((r) => [...concrete.first1({ type: 'ref', name: r })]));
     entrySync = { lits: [...f].filter((x) => !x.startsWith(KIND)), toks: [...f].filter((x) => x.startsWith(KIND)).map((x) => x.slice(KIND.length)) };
   }
-  return { grammarName: grammar.name, entry, tokens, puncts, gtComps, rules, tokenSets, ctxWords, lookaheads, shared, forms, reuse, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, tpl, elements, markup, newlineCfg, ...(indent ? { indent } : {}), ...(entryEmpty ? { entryEmpty } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}) };
+  return { grammarName: grammar.name, entry, tokens, puncts, gtComps, rules, tokenSets, ctxWords, lookaheads, shared, forms, reuse, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, tpl, elements, markup, newlineCfg, ...(indent ? { indent } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}) };
 }
 
 // The step lists a rule runs: an rd rule's alternatives, a Pratt rule's NUD and LED arms.
@@ -1926,6 +1931,7 @@ export function dispatchWalk(d: Dispatch, ids: LexIdPlan, arm: (i: number, keyed
 export type RuleLowering = {
   steps: StepLowering;                           // the alternatives' steps
   fn(lines: string[]): string;                   // the rule's function around its statements
+  noTokens: string;                              // the token list is empty (RdRule.emptyAlt)
   ind: string;                                   // a statement's indentation
   ifThen(test: string, then: string): string;    // `if test then` (no indentation)
   first(f: FirstSig): string;                    // whether the buffered token starts an alternative (predictive)
@@ -1961,24 +1967,31 @@ export function demandLids(r: PrattRule, ids: LexIdPlan, D: DemandIR | undefined
   return D ? D.ops.filter((o) => o.rule === r.name).map((o) => lidOf(ids, o.op)) : [];
 }/** An rd rule's function in the form `L` spells. */
 export function ruleShell(r: RdRule, ids: LexIdPlan, L: RuleLowering): string {
+  if (r.emptyAlt === undefined) return L.fn(ruleBody(r, ids, L));
+  // RdRule.emptyAlt: with no token at all, that alternative alone (SINGLE); else the rule's choice.
+  const k = r.emptyAlt;
+  const empty = [L.open(r.clean), `${L.ind}${L.ifThen(accCond(r.altForm?.[k], armConj(r.alts[k]!, L.steps), L.steps), L.accept(k))}`, L.fail(r.clean)];
+  return L.fn([`${L.ind}${L.ifThen(L.noTokens, `{\n${empty.join('\n')}\n${L.ind}}`)} else {\n${ruleBody(r, ids, L).join('\n')}\n${L.ind}}`]);
+}
+function ruleBody(r: RdRule, ids: LexIdPlan, L: RuleLowering): string[] {
   // A container arm of a target context (RdRule.altForm) runs its steps inside its accumulator.
   const condAt = (i: number, steps: Step[], S = L.steps) => accCond(r.altForm?.[i], armConj(steps, S), S);
   if (r.predictive) {
     const arm = (steps: Step[], i: number) => `${L.ind}${i === 0 ? '' : 'else '}${L.ifThen(L.first(r.altFirst[i] ?? null), `{ ${L.ifThen(condAt(i, steps), L.accept(i))} }`)}`;
-    return L.fn([L.open(r.clean), L.peekOrFail, r.alts.map(arm).join(L.armJoin), L.fail(r.clean)]);
+    return [L.open(r.clean), L.peekOrFail, r.alts.map(arm).join(L.armJoin), L.fail(r.clean)];
   }
-  if (r.alts.length === 1) return L.fn([L.open(r.clean), `${L.ind}${L.ifThen(condAt(0, r.alts[0]!), L.accept(0))}`, L.fail(r.clean)]);
+  if (r.alts.length === 1) return [L.open(r.clean), `${L.ind}${L.ifThen(condAt(0, r.alts[0]!), L.accept(0))}`, L.fail(r.clean)];
   const arm = (i: number, keyed: boolean) => L.guard(r.altGuard[i]!, keyed, L.cand(r.altDispatch, i, condAt(i, guardedSteps(r.altGuard[i]!, r.alts[i]!))));
   const needPeek = r.altGuard.some((g) => g !== null);
   const frame = [dispatchWalk(r.altDispatch, ids, arm, L.dispatch, true), L.closeBest];
-  if (r.altCommit === undefined) return L.fn([L.openBest(r.altDispatch), ...(needPeek ? [L.peekOpt] : []), ...frame]);
+  if (r.altCommit === undefined) return [L.openBest(r.altDispatch), ...(needPeek ? [L.peekOpt] : []), ...frame];
   const S = L.commitSteps ?? L.steps;
   const tests = (t: CommitTest) => L.guardConds(commitGuard(r.altGuard[t.arm]!, t));
   const act = (a: CommitAct | null) => (a === null ? L.commitFail
     : L.commit(a.arm, tests(a), condAt(a.arm, guardedSteps(r.altGuard[a.arm]!, r.alts[a.arm]!), S), !a.clean || a.nullable, a.nullable));
   // A frame left with no candidate (the switch decides every key it could reach) matches nothing.
   const rest = dispatchArms(r.altDispatch).size === 0 ? [`${L.ind}${L.commitFail}`] : [L.openBest(r.altDispatch), ...frame];
-  return L.fn([L.commitPeek, L.dispatch.nil(commitWalk(r.altCommit, ids, act, tests, L.commitSw)), ...rest]);
+  return [L.commitPeek, L.dispatch.nil(commitWalk(r.altCommit, ids, act, tests, L.commitSw)), ...rest];
 }
 
 // ── The committed choice: one walk over a Commit, rendered by every target ──

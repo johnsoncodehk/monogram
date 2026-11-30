@@ -585,7 +585,7 @@ export const QUICK_GRAMMARS = ['calc', 'templatejs', 'javascript'];
 // real grammar's parser takes about a minute on a 2-core box; the native parsers of the real
 // grammars are `--changed`'s and CI's.
 const QUICK_TS_ONLY = new Set(['javascript']);
-const nativeFor = (c: Case, t: 'go' | 'rust'): boolean => !c.tsOnly && !(QUICK && QUICK_TS_ONLY.has(c.grammar) && !(t === 'go' && QUICK_GO));
+const nativeFor = (c: Case, t: 'go' | 'rust'): boolean => !(QUICK && QUICK_TS_ONLY.has(c.grammar) && !(t === 'go' && QUICK_GO));
 export const selectedCases = (): Case[] => CASES.filter((c) => (ONLY ? ONLY.includes(c.grammar) : !QUICK || QUICK_GRAMMARS.includes(c.grammar)) && !EXCEPT?.includes(c.grammar));
 
 /**
