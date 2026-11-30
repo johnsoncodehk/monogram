@@ -67,15 +67,13 @@ const json = (v: unknown) => JSON.stringify(v);
 const dir = scratchDir('portable-library');
 
 // Lexing modes the portable lexers do not implement must be refused, not mis-lexed.
-for (const [mode, path] of [['markup', '../html.ts'], ['indent', '../yaml.ts']]) {
+// (Markup mode is printed, total parsing included: the portable-targets gates compare it.)
+for (const [mode, path] of [['indent', '../yaml.ts']]) {
   const g = (await import(path)).default;
   for (const t of [tsTarget, goTarget, rustTarget]) {
     let msg = '';
-    // The portable targets print markup mode (the portable-targets gates compare it); what they refuse for a
-    // markup grammar is total parsing.
-    const total = mode === 'markup';
-    try { emitParser(g, t, total ? { recovery: true } : {}); } catch (e) { msg = (e as Error).message; }
-    check(`${t.name}: a ${mode}-mode grammar${total ? ' with total parsing' : ''} is rejected`, msg.includes(`${mode}`), msg || 'emitted without error');
+    try { emitParser(g, t); } catch (e) { msg = (e as Error).message; }
+    check(`${t.name}: a ${mode}-mode grammar is rejected`, msg.includes(`${mode}`), msg || 'emitted without error');
   }
 }
 
