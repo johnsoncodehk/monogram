@@ -133,7 +133,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
       const ids = buildLexIdPlan(ir);
       const ar = buildArenaIdPlan(ir, ids);
       const rt = recoveryTables(ir, ids, ar);
-      return emitRecoveryFamily(lowering(), rt.data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), ir.markup !== null, rt.whole);
+      return emitRecoveryFamily(lowering(), rt.data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), ir.markup !== null, rt.whole, rt.stateKinds, ir.indent !== null);
     },
     lexScan: (ir, open) => emitLexScan(ir, lowering(), open),
     scannedTokens,
@@ -170,9 +170,6 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     lowering: def.lowering,
     shared,
     emitParser: (grammar, opts = {}) => {
-      // TRANSITION (indent mode, src/ir/indent-family.ts): an indent grammar has the strict parser
-      // only. Exit: total parsing over the indent lexer lands (its lexer errors as soft errors).
-      if (grammar.indent && opts.recovery) throw new Error('portable: total parsing of an indent grammar is not supported yet (the emit option `recovery`)');
       if (grammar.indent && opts.shape) throw new Error('portable: a shape-building parser of an indent grammar is not supported yet (the emit option `shape`)');
       return def.emitParser(grammar, shared, opts);
     },
