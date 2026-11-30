@@ -9,7 +9,7 @@
 // may differ: the engine also counts a guard's read of the next token, so it gives one where the
 // interpreter gives none on some inputs (docs/TARGETS.md, "Total parsing"; accepted). A
 // farthest-only difference is reported and counted, not failed: on master when this gate moved
-// off jsTarget it was 2 in-repo and 78 external inputs (the retired emitted-JS parser's was 0 / 0).
+// off the emitted-JS parser it was 2 in-repo and 78 external inputs (that parser's was 0 / 0).
 //
 // HARD gate = the in-repo corpus (test/emit-corpus.ts); the optional /tmp/ts-repo corpus
 // is also swept when present. Corpus-free, so it runs in `npm run check` everywhere.
