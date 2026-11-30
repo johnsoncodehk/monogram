@@ -1711,9 +1711,9 @@ ${ir.indent ? `  // TRANSITION (indent mode): no incremental document. A Doc reb
   if (src !== undefined) throw new Error('createDoc: an indent grammar has no incremental document yet');
 ` : ''}  const builder = opts?.builder ?? (cstBuilder as unknown as Builder<H>);
   const isCst = builder === (cstBuilder as unknown as Builder<H>);
-  const validate = opts?.validate === true;
+  const validate = opts?.validate === true;${topReuse ? `
   const supportsShift = typeof builder.shift === 'function';
-  const shift = supportsShift ? builder.shift!.bind(builder) : null;
+  const shift = supportsShift ? builder.shift!.bind(builder) : null;` : ''}
   let text = src;
   let [prevToks, lexErr] = scanMeta(src);
   let align: Align | null = null;${topReuse ? `
@@ -1751,11 +1751,11 @@ ${ir.indent ? `  // TRANSITION (indent mode): no incremental document. A Doc reb
         return null;
       }
       ${tsTake(['oldN', 'newN', 'prefix', 'suffix'], 'computeAlignCore', 'oldText, oldToks, text, prevToks')}
-      const core = { oldN, newN, prefix, suffix, relexed };
-      const byteDelta = text.length - oldText.length;
+      const core = { oldN, newN, prefix, suffix, relexed };${topReuse ? `
+      const byteDelta = text.length - oldText.length;` : ''}
       let reused = 0;
-      let next: H | null = null;
-      const forceFresh = !supportsShift || root === null;${topReuse ? `
+      let next: H | null = null;${topReuse ? `
+      const forceFresh = !supportsShift || root === null;
       if (!forceFresh${shapeB ? ' && entries.length > 0' : ''}) {
         if (validate && isCst) assertEntriesVs${shapeA ? 'Nodes' : 'Kids'}(entries, root as unknown as Node);
         const got = tryReuseW(builder, shift!, entryHs, entries, text, prevToks, byteDelta, core.oldN, core.newN, core.prefix, core.suffix);
@@ -3492,7 +3492,7 @@ function ${findAnyName(stops)}(s: string, i: number): number {
         return [`${s.names.some((n) => s.reassigned(n)) ? 'let' : 'const'} ${pat} = ${s.call};`];
       },
       lexStep: (_cx, s) => [`({ ${[s.posName === 'pos' ? 'pos' : `pos: ${s.posName}`, ...s.state, s.err === 'err' ? 'err' : `err: ${s.err}`].join(', ')} } = lexFrom(${s.text.c}, ${s.pos}, ${[...s.state, s.out].join(', ')}, 1${s.total ? ', true' : ''}));`],
-      lexAll: (_cx, s) => [`const [${s.out}, ${s.err}] = lexAll(${s.text.c}${s.total ? ', true' : ''});`],
+      lexAll: (_cx, s) => [`${s.total ? 'let' : 'const'} [${s.out}, ${s.err}] = lexAll(${s.text.c}${s.total ? ', true' : ''});`],
     },
   },  record: {
     field: (cx, r, _rec, f, ty, nat) => cx.atom(`${tsWrap(r, ATOM)}.${f}`, ty, nat),
@@ -3613,7 +3613,7 @@ function ahead(k: number, is: boolean): boolean {
 }
 // Whether the next token is a word the context in force reserves (ParserIR.ctxWords): with the
 // \`ahead\` test of the guard's own set, an \`aheadCtx\` test. Outside every context it reads nothing.
-function ctxWord(): boolean {
+${ctxWordLids(ir, ids).length ? `function ctxWord(): boolean {
   if ((_ctx & ${ctxWordBits(ir)}) === 0) return false;
   const t = peek();
   return t !== null && inCtxWords(t);
@@ -3621,7 +3621,7 @@ function ctxWord(): boolean {
 // Whether t is a word the context in force reserves (a guard's lead test reads the buffered token).
 function inCtxWords(t: Tok): boolean {
   return (_ctx & ${ctxWordBits(ir)}) !== 0 && (false${ctxWordLids(ir, ids).map((w) => ` || ((_ctx & ${w.bit}) !== 0 && t.lid === ${w.lid})`).join('')});
-}
+}` : `function ctxWord(): boolean { return false; }`}
 // Whether the token after the current one is in set k (a longest-match candidate's SECOND guard).
 function secondIn(k: number): boolean {
   maxLook = Math.max(maxLook, pos + 2);
@@ -3772,7 +3772,8 @@ function enRule(r: number): boolean {
   ${disp('r', nc.rule, (r) => `parse${r}W`, (f) => `${f}()`)}
 }
 function enBp(r: number, bp: number): boolean {
-  ${disp('r', nc.bp, (r) => `${r}_bpW`, (f) => `${f}(bp)`)}
+  ${nc.bp.length ? disp('r', nc.bp, (r) => `${r}_bpW`, (f) => `${f}(bp)`) : `// Without a Pratt rule the interpreter never reaches enBp: it throws naming its arguments.
+  throw new Error('recovery: no Pratt rule (rule ' + r + ', binding power ' + bp + ')');`}
 }
 function enShared(i: number): boolean {
   ${disp('i', nc.shared, (i) => `sub${i}W`, (f) => `${f}()`)}
@@ -3973,17 +3974,17 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
   let [meta, err] = scanMetaTotal(src);
   if (err !== null) meta = [];
   let align: TotalAlign | null = null;
-  // The tree and its diagnostics; soft: the text's total lex found an error it continued past;
-  // strictTree: the tree is the strict parse's (no diagnostic), so the next edit may reuse it.
+  // The tree and its diagnostics; soft: the text's total lex found an error it continued past;${ir.reuse ? `
+  // strictTree: the tree is the strict parse's (no diagnostic), so the next edit may reuse it.` : ''}
   let tree: { root: Cst | null; errors: Diagnostic[]; strict?: Diagnostic } = { root: null, errors: [] };
-  let soft = false, strictTree = false;
+  let soft = false${ir.reuse ? ', strictTree = false' : ''};
   let strictOfSoft: { d: Diagnostic } | null = null;${ir.reuse ? `
   let entries: EntryMeta[] = [];
   let entryHs: Cst[] = [];` : ''}
   // Parse the document's tokens after the text oldText (oldToks) changed into text: the entries reused.
-  const reparse = (oldText: string | null, oldToks: AlignMeta[]): number => {
+  const reparse = (${ir.reuse ? 'oldText: string | null, oldToks: AlignMeta[]' : ''}): number => {${ir.reuse ? `
     const reusable = strictTree;
-    strictTree = false;
+    strictTree = false;` : ''}
     strictOfSoft = null;
     soft = false;
     if (err !== null) {
@@ -4000,13 +4001,13 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
       const got = tryReuseW(cstBuilder, cstBuilder.shift!, entryHs, entries, text, meta, text.length - oldText.length, oldN, newN, prefix, suffix);
       if (got) { tree = { root: got.root, errors: [] }; entries = got.entries; entryHs = got.entryHs; strictTree = true; return got.reused; }
     }` : ''}
-    tree = parseTotalToks(text, ts, soft, lexd, cstBuilder);
-    strictTree = !soft && tree.strict === undefined;${ir.reuse ? `
+    tree = parseTotalToks(text, ts, soft, lexd, cstBuilder);${ir.reuse ? `
+    strictTree = !soft && tree.strict === undefined;
     entries = strictTree ? _entries.slice() : [];
     entryHs = strictTree ? _entryHs.slice() as Cst[] : [];` : ''}
     return 0;
   };
-  reparse(null, []);
+  reparse(${ir.reuse ? 'null, []' : ''});
   return {
     text(): string { return text; },
     tokens(): Token[] { return toksFromMeta(text, meta).map((t) => ({ kind: tok_kind(t), text: tok_text(text, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid })); },
@@ -4027,7 +4028,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
       [text, meta, relexed, err] = ${shared.relexEditsTotal(ir, 'oldText', 'oldToks', 'edits')};
       // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
       if (err !== null) { text = applyEdits(oldText, edits); meta = []; relexed = 0; }
-      const reused = reparse(oldText, oldToks);
+      const reused = reparse(${ir.reuse ? 'oldText, oldToks' : ''});
       align = { oldN: oldToks.length, newN: meta.length, relexed, reused };
       if (validate) align.streamEq = err !== null ? scanMetaTotal(text)[1] !== null : checkStreamEqTotal(text, meta);
     },

@@ -187,7 +187,9 @@ for (const c of CASES) {
 // src/targets/target-js.ts is deleted.
 {
   const UNUSED = ['--noUnusedLocals', '--noUnusedParameters', '--allowUnusedLabels', 'false', '--allowUnreachableCode', 'false'];
-  const PORTABLE: [string, string][] = [['typescript', '../typescript.ts'], ['javascript', '../javascript.ts'], ['typescriptreact', '../typescriptreact.ts'], ['javascriptreact', '../javascriptreact.ts']];
+  // Every shipped grammar the TS target emits both modules for (yaml: no recovery emission yet, and its
+  // default one does not type-check yet: it joins when both hold).
+  const PORTABLE: [string, string][] = [['typescript', '../typescript.ts'], ['javascript', '../javascript.ts'], ['typescriptreact', '../typescriptreact.ts'], ['javascriptreact', '../javascriptreact.ts'], ['html', '../html.ts']];
   const dir = scratchDir('standalone-ts-target');
   const files: string[] = [];
   for (const [name, path] of PORTABLE) {

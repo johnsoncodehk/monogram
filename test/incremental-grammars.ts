@@ -13,10 +13,12 @@
 //     4. the session's tokens ≡ a fresh total lex (tokenizeTotal) of the text (the relexed
 //        window spliced into the kept tokens)
 //
-// TRANSITION: yaml (indent mode) and html (markup mode) are refused by the portable targets, so
-// they still run on the emitted-JS parser's handle API (EMITTED_JS below: edited tree + errors ≡ a
-// fresh handle parse, self-consistency, tokens ≡ tokenize when the text lexes). Exit: they move to
-// the TS target when land/portable-indent-* / land/portable-markup-* is on master.
+// TRANSITION: yaml (indent mode) is refused by the TS target's recovery emission, so it still runs
+// on the emitted-JS parser's handle API (EMITTED_JS below: edited tree + errors ≡ a fresh handle
+// parse, self-consistency, tokens ≡ tokenize when the text lexes). Exit: it moves to the TS target
+// when land/portable-indent-* is on master. (html moved when markup total parsing landed:
+// land/markup-total. Its total document has no entry reuse, so each edit re-lexes and re-parses the
+// whole text; the checks above hold for it as for every grammar: this gate counts no reuse.)
 //
 //   node test/incremental-grammars.ts
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -109,9 +111,9 @@ function jsEngine(em: JsEm): Engine {
 }
 
 const GRAMMARS = ['typescript', 'javascript', 'typescriptreact', 'javascriptreact', 'yaml', 'html', 'test/fixtures/envspec', 'test/fixtures/elementdialect', 'test/fixtures/textdialect'];
-// TRANSITION (see the header): the grammars the TS target refuses; exit: indent / markup mode in the
-// portable targets (land/portable-indent-* / land/portable-markup-* on master), then this goes.
-const EMITTED_JS = new Set(['yaml', 'html']);
+// TRANSITION (see the header): the grammars the TS target refuses; exit: indent mode in the TS
+// target's recovery emission (land/portable-indent-* on master), then this goes.
+const EMITTED_JS = new Set(['yaml']);
 const engines = new Map<string, Engine>();
 async function engineOf(name: string): Promise<Engine> {
   let e = engines.get(name);
