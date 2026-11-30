@@ -62,7 +62,7 @@ export function findEntryRule(grammar: Grammar): string {
  * rule's empty case is unreachable: a reference to it FAILS wherever it would have matched
  * nothing, which silently drops whole parses (`[Filler, Stmt]` with a `Filler = rule(() =>
  * [[many(NL)]])` rejects every `Stmt`). The entry rule is exempt (an empty document is handled
- * by the driver).
+ * by the driver: entryDerivesEmpty).
  */
 export function computeNullableRules(grammar: Grammar): { nullableRules: Set<string>; exprNullable: (e: RuleExpr) => boolean } {
   const tokenNames = new Set(grammar.tokens.map(t => t.name));
@@ -87,6 +87,15 @@ export function computeNullableRules(grammar: Grammar): { nullableRules: Set<str
     }
   }
   return { nullableRules, exprNullable };
+}
+
+/** Whether the empty input (zero tokens: nothing, or only trivia) is a document: exactly when the
+ *  entry rule derives the empty string. The grammar decides, not the engine: an author who wants the
+ *  empty document writes a nullable entry (`many(...)`); an entry that needs a token rejects it.
+ *  The document is then an entry node with no children. Both engines read this one statement (the
+ *  interpreter's driver, parser-ir.ts entryEmpty). */
+export function entryDerivesEmpty(nullableRules: ReadonlySet<string>, entry: string): boolean {
+  return nullableRules.has(entry);
 }
 
 /** The markup CONTAINER arm — `tagOpen Name … tagClose content* tagOpen closeMarker Name tagClose`

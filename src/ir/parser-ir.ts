@@ -24,7 +24,7 @@
 import type { Grammar, IdentifierClasses, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
-import { KIND, type MarkupContainer, analyzeGrammar, markupContainerOf, concreteFirst, directivesOf, findEntryRule, tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
+import { KIND, type MarkupContainer, analyzeGrammar, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
 import { nameRule, syntaxKey, type RuleNames } from '../grammar/grammar-names.ts';
 import { collectLiterals, ctxEquation, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenPatternCharLoop } from '../grammar/token-pattern.ts';
@@ -1324,12 +1324,13 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     });
   };
   // Longest match never picks an alternative that advances nothing, and only the entry rule
-  // may match the empty input. An entry of several alternatives cannot choose its empty one, so
-  // the empty input is the interpreter's rule, stated once here: zero tokens are an entry node
-  // with no children (interpreter.ts "Entry"); with tokens, an alternative must advance.
+  // may match the empty input (when it derives it: grammar-analysis.ts entryDerivesEmpty, the
+  // interpreter's rule too). An entry of several alternatives cannot choose its empty one, so
+  // there zero tokens are an entry node with no children; with tokens, an alternative must advance.
   const entryDecl = grammar.rules.find((r) => r.name === findEntryRule(grammar));
-  const entryEmpty = !!entryDecl && entryDecl.body.type === 'alt' && entryDecl.body.items.length > 1 && a.exprNullable(entryDecl.body)
-    && !a.prattRules.has(entryDecl.name) && !a.leftRecSet.has(entryDecl.name);
+  const derivesEmpty = !!entryDecl && entryDerivesEmpty(a.nullableRules, entryDecl.name);
+  if (derivesEmpty && (a.prattRules.has(entryDecl!.name) || a.leftRecSet.has(entryDecl!.name))) throw new Error(`portable: an entry rule that matches the empty input and is a Pratt or left-recursive rule (${entryDecl!.name}) is not supported`);
+  const entryEmpty = derivesEmpty && entryDecl!.body.type === 'alt' && entryDecl!.body.items.length > 1;
   const rules: RuleIR[] = grammar.rules.map((r) => {
     // Pratt rules AND left-recursive non-Pratt rules (e.g. NewTarget, TS Type) both parse as
     // atom-then-continuation: buildPratt detects `startsSelf` and splits accordingly, so routing
