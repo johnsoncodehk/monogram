@@ -8,7 +8,7 @@ import type { Lowering } from '../ir/algo-ir.ts';
 import type { EmitOptions, Target } from './target.ts';
 import { type LexTok, type ParserIR, buildArenaIdPlan, buildLexIdPlan, hasCappedSeq, hasRebind, hasUnaryNud, recoveryTables } from '../ir/parser-ir.ts';
 import type { Grammar, TokenPattern } from '../grammar/types.ts';
-import { lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_OPENS_FN, EL_RAW_FN, EL_REACH_FN, EL_TAG_START_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, openTokens, scannedTokens, scannerName, templateLiterals, tokenLiterals } from '../ir/lex-family.ts';
+import { lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_OPENS_FN, EL_RAW_FN, EL_REACH_FN, EL_TAG_START_FN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TAG_FN, MK_TEXT_FN, MK_TRACK_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, openTokens, scannedTokens, scannerName, templateLiterals, tokenLiterals } from '../ir/lex-family.ts';
 import { RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs } from '../ir/relex-family.ts';
 import { emitReuseFamily } from '../ir/reuse-family.ts';
 import { DK_BADESC, DK_UNTERM, emitRecoveryFamily } from '../ir/recovery-family.ts';
@@ -81,6 +81,9 @@ export interface SharedAlgorithms {
   // step, the type-parameter vetoes, the read end of a signature's decision, the raw body, and
   // whether a tagOpen opens a tag (tagStart).
   elementFn(which: 'frame' | 'opens' | 'reach' | 'raw' | 'tagStart'): string;
+  // The printed names of markup mode's routines (lex-family.ts markupFns): the lexer's three steps
+  // and the container's name tests.
+  markupFn(which: 'text' | 'tag' | 'track' | 'same' | 'optional' | 'trigger'): string;
   // A shape (emit option `shape`) planned against the IR built from its grammar (src/shape/shape-plan.ts),
   // and its construct plans printed (refused for a target whose Lowering has no `shape`).
   shapePlan(shape: Shape, ir: ParserIR): ShapePlan;
@@ -155,6 +158,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
       return printFns(lowering(), plan.fns);
     },
     elementFn: (which) => lowering().ident({ frame: EL_FRAME_FN, opens: EL_OPENS_FN, reach: EL_REACH_FN, raw: EL_RAW_FN, tagStart: EL_TAG_START_FN }[which]),
+    markupFn: (which) => lowering().ident({ text: MK_TEXT_FN, tag: MK_TAG_FN, track: MK_TRACK_FN, same: MK_SAME_FN, optional: MK_OPTIONAL_FN, trigger: MK_TRIGGER_FN }[which]),
   };
   const target: PortableTarget = {
     name: def.name,

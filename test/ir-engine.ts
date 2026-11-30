@@ -205,6 +205,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
       case 'sameLine': { const t = peek(); return t !== null && !t.nl; }
       case 'when': return (ctx & s.mask) === s.val;
       case 'ctx': { const c0 = ctx; ctx = (ctx & s.keep) | s.set; const ok = all(s.steps, r); ctx = c0; return ok; }
+      case 'mk': case 'mkTest': throw new Error('ir-engine: markup containers are not modelled');
       // Not modelled (no grammar this engine runs declares a target context): say so, not a silent reject.
       case 'assignTarget': throw new Error(`ir-engine: the declared assignment-target check (${s.ctx}) is not modelled`);
     }

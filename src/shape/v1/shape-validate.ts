@@ -27,6 +27,7 @@ function leafDropped(ttype: string, leaves: Record<string, TokenLeafPolicy>): bo
 
 function slotsOfStep(s: Step, leaves: Record<string, TokenLeafPolicy>): Slot[] {
   switch (s.t) {
+      case 'mk': case 'mkTest': throw new Error('typed AST: markup containers are not printed (use the CST or a shape plan)');
     case 'lit':
       return [{ k: 'leaf', ttype: s.ttype, text: s.value, dropped: leafDropped(s.ttype, leaves) }];
     case 'tok':

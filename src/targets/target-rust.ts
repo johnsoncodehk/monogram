@@ -3177,6 +3177,7 @@ function rustShapeFirstOfSteps(steps: Step[]): FirstSig {
   };
   const walkStep = (s: Step): 'done' | 'nullable' | 'unknown' => {
     switch (s.t) {
+      case 'mk': case 'mkTest': throw new Error('typed AST: markup containers are not printed (use the CST or a shape plan)');
       case 'lit': lits.add(s.value); return 'done';
       case 'tok': toks.add(s.name); return 'done';
       case 'altlit': s.opts.forEach((o) => lits.add(o.value)); return 'done';
@@ -3454,6 +3455,7 @@ function emitRustAstRdAltSteps(
 ): { ok: string; okVar: string } {
   const visible = (s: Step): boolean => {
     switch (s.t) {
+      case 'mk': case 'mkTest': throw new Error('typed AST: markup containers are not printed (use the CST or a shape plan)');
       case 'lit': return !rustLeafDropped(s.ttype, leaves);
       case 'tok': return !rustLeafDropped(s.name, leaves);
       case 'rule':
@@ -3483,6 +3485,7 @@ function emitRustAstRdAltSteps(
    *  (customs/pack) — always impure. */
   const pure = (s: Step): boolean => {
     switch (s.t) {
+      case 'mk': case 'mkTest': throw new Error('typed AST: markup containers are not printed (use the CST or a shape plan)');
       case 'lit':
       case 'tok':
       case 'altlit': return true;
@@ -3520,6 +3523,8 @@ function emitRustAstRdAltSteps(
     xs.map((x) => emitStep(x, okVar)).join('\n');
   const emitStep = (s: Step, okVar: string): string => {
     switch (s.t) {
+      case 'mk': case 'mkTest': throw new Error('typed AST: markup containers are not printed (use the CST or a shape plan)');
+      case 'mk': case 'mkTest': throw new Error('typed AST: markup containers are not printed (use the CST or a shape plan)');
       case 'lit': {
         // M15: a consumed literal's text is exactly its token span in src.
         const push = rustLeafDropped(s.ttype, leaves) ? '' : `let _lt = self.toks[self.pos - 1]; self.vals.push(SVal::Str(_lt.off, _lt.end - _lt.off));`;
