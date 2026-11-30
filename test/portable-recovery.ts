@@ -413,6 +413,10 @@ const REPAIR_CASES: Record<string, [string, [number, number, string][]][]> = {
     ['[1, 2', [[5, 5, "expected ']'"]]],
     ['a: {b: 1', [[8, 8, "expected '}'"]]],
     ['x: 1\ny: [1', [[10, 10, "expected ']'"]]],
+    // A layout token (Dedent, Indent, Newline) is never supplied: the indent stack decides it, so no
+    // text put in its place is that token (supplied, the repair
+    // here was `expected Num`, `expected Dedent`, then ` x: ]` extra).
+    ['- a\n- b\n\n x: ]', [[10, 14, "unexpected 'x'"]]],
   ],
 };
 
