@@ -88,6 +88,7 @@ module.exports = grammar({
   conflicts: $ => [
     [$.expr, $.type],
     [$.prop, $.export_specifier],
+    [$.class_heritage],
     [$.expr],
     [$.stmt],
     [$.stmt, $.decl],

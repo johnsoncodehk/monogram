@@ -1224,6 +1224,8 @@ export default defineGrammar({
     // a statement that starts with `{` is a dropped lookahead); with the statement's end a token of
     // its own (the line-end token), both readings meet at `a` before `}`.
     ['prop', 'export_specifier'],
+    // `class A extends B<T>()`: the typed call, or the instantiation followed by the plain call tail.
+    ['class_heritage'],
     ['expr'], ['stmt'], ['stmt', 'decl'], ['expr', 'decl'], ['program', 'stmt'], ['new_target'],
     ['type', 'type_param'], ['type_param'], ['expr', 'param'], ['expr', 'new_target'],
     ['expr', 'block'], ['expr', 'member_name'], ['expr', 'prop'], ['member_name', 'stmt'], ['decl'],
