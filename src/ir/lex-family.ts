@@ -1545,7 +1545,8 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
   ];
   const fn: Fn = {
     name: LEX_DIAGS_FN, doc: 'The lexer diagnostics of s, lexed totally as toks: its unterminated tokens and its identifiers with an invalid escape, (start, end, kid, diagnostic kind) quads, in order.',
-    params: [{ name: 's', ty: 'str' }, { name: 'toks', ty: 'toks' }], ret: ['ints'], body,
+    // A grammar with nothing to diagnose (no unterminated token, template or escape) reads neither.
+    params: [{ name: checks.length || gap.length ? 's' : '_s', ty: 'str' }, { name: checks.length || gap.length ? 'toks' : '_toks', ty: 'toks' }], ret: ['ints'], body,
   };
   return printFns(lowering, [...fns, fn], sets, [], [], (g) => g === fn, false);
 }

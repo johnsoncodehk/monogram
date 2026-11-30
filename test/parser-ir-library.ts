@@ -66,16 +66,15 @@ const ref = (s: string): Tok5[] => {
 const json = (v: unknown) => JSON.stringify(v);
 const dir = scratchDir('portable-library');
 
-// Lexing modes the portable lexers do not implement must be refused, not mis-lexed.
+// What the portable targets do not implement for a markup or indent grammar (total parsing) is refused, not mis-parsed.
 for (const [mode, path] of [['markup', '../html.ts'], ['indent', '../yaml.ts']]) {
   const g = (await import(path)).default;
   for (const t of [tsTarget, goTarget, rustTarget]) {
     let msg = '';
-    // The portable targets print markup mode, and the TS target indent mode (the portable-targets gates
-    // compare them); what they refuse for such a grammar is total parsing.
-    const total = mode === 'markup' || t === tsTarget;
-    try { emitParser(g, t, total ? { recovery: true } : {}); } catch (e) { msg = (e as Error).message; }
-    check(`${t.name}: a ${mode}-mode grammar${total ? ' with total parsing' : ''} is rejected`, msg.includes(`${mode}`), msg || 'emitted without error');
+    // The portable targets print markup and indent mode (the portable-targets gates compare them); what
+    // they refuse for such a grammar is total parsing.
+    try { emitParser(g, t, { recovery: true }); } catch (e) { msg = (e as Error).message; }
+    check(`${t.name}: a ${mode}-mode grammar with total parsing is rejected`, msg.includes(`${mode}`), msg || 'emitted without error');
   }
 }
 
@@ -105,6 +104,23 @@ for (const [mode, path] of [['markup', '../html.ts'], ['indent', '../yaml.ts']])
   const dBad = m.createDoc(BAD_LEX);
   const be = dBad.lexError();
   check('ts: createDoc of an unlexable text has no tree and its lexError()', dBad.root() === null && be !== null && be.message === refLexError && be.off === BAD_LEX.indexOf('#') && d.lexError() === null, json(be));
+}
+// An indent grammar's token flags (a comment before the token, ...) belong to the parse's tokens: a
+// builder that tokenizes another text in the middle of a parse gets the tree of a parse alone. The
+// texts: the continuation line of `k: a` is a plain fold only when no comment flag stands before
+// it, and most tokens of Z carry one.
+{
+  const file = join(dir, 'yaml.ts');
+  const yaml = (await import('../yaml.ts')).default;
+  writeFileSync(file, cachedEmit('yaml.ts', tsTarget.name, {}, () => emitParser(yaml, tsTarget)));
+  const m = await import(file);
+  const Z = 'a: 1 # c\nb: 2 # c\nc: 3 # c\n'.repeat(4);
+  for (const Y of ['k: a\n  b\n', 'k: a\n  b\n  c\n']) {
+    const alone = json(m.parse(Y));
+    const b = { ...m.cstBuilder, node: (...a: unknown[]) => { m.tokenize(Z); return m.cstBuilder.node(...a); } };
+    const mid = json(m.parseWith(Y, b));
+    check(`ts: yaml ${json(Y)}: a builder that tokenizes mid-parse ≡ parse() alone`, alone !== 'null' && mid === alone, mid);
+  }
 }
 
 // ── Go ──

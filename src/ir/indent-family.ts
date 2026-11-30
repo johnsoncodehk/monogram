@@ -206,6 +206,10 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost): Fn[] {
   const flowOpenLids = c.flowOpen.map(lid).filter((l) => l > 0), flowCloseLids = c.flowClose.map(lid).filter((l) => l > 0);
   const kv = c.keyValueSep, kvLid = lid(kv);
   const ts = c.tagScope;
+  // flowNl (a line break inside a flow, read when the flow closes) exists only where a flow can close:
+  // Go refuses a local that is set and never read.
+  const keepFlowNl = flowCloseLids.length > 0;
+  const setFlowNl = (v: number): Stmt[] => (keepFlowNl ? [set('flowNl', I(v))] : []);
   // (the literal-id rule is lex-family.ts tokenLiterals': a named token's id is a keyword's or 0)
   const litsOfTok = (t: LexTok): string[] => host.tokenLiterals(t);
   const litsOf = (name: string): string[] => litsOfTok(ir.tokens.find((t) => t.name === name)!);
@@ -250,7 +254,8 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost): Fn[] {
           if_(all(eq(sub(at('hs', add(j, I(1))), at('hs', j)), e), call(SPAN_EQ, 's', off, add(off, e), at('hs', j))), [set(known, I(1))]),
           inc(j, I(2)),
         ]),
-        if_(eq(known, I(0)), fail(E_HANDLE, off, add(off, e))),
+        // (h is the token's: its matcher sets it after the push; Rust refuses the dead store here)
+        if_(eq(known, I(0)), fail(E_HANDLE, off, add(off, e)).slice(0, 3)),
       ])];
     }
     return [];
@@ -266,7 +271,7 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost): Fn[] {
       if_(eq('flow', I(0)), [
         set('flowCol', I(-1)),
         if_(all(ge(len('out'), I(8)), eq(shr(at('out', sub(len('out'), I(6))), I(3)), I(0)), isOne(at('out', sub(len('out'), I(5))), [kvLid, lid('-')].filter((l) => l > 0))), [set('flowCol', top)]),
-        set('flowNl', I(0)),
+        ...setFlowNl(0),
       ]),
       inc('flow'),
     ] : []),
@@ -297,23 +302,23 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost): Fn[] {
       if_(ge('p', n), [set('pos', 'p'), set('ls', I(0))], [
         let_('ch', code('p')),
         if_(isOne('ch', EOL), [set('pos', add('p', I(1))), if_(all(eq('ch', I(13)), eq(A('pos'), I(10))), [inc('pos')])], [
-          let_('go', I(1)),
+          let_('goOn', I(1)),
           if_(eq('ch', I(9)), [
             let_('b', 'p'), while_(isOne(A('b'), WS), [inc('b')]),
             let_('bc', A('b')),
             if_(any(ge('b', n), isOne('bc', EOL)), [
               set('pos', 'b'), if_(all(eq('bc', I(13)), eq(A(add('pos', I(1))), I(10))), [inc('pos', I(2))], [if_(lt('b', n), [inc('pos')])]),
-              set('go', I(0)),
+              set('goOn', I(0)),
             ], [
               // a tab is illegal where the leading white space is a block-structural node's indentation
-              if_(call(STARTS_BLOCK, 's', 'b', I(1)), [...fail(E_TAB, 'p', 'p'), set('go', I(0))]),
+              if_(call(STARTS_BLOCK, 's', 'b', I(1)), [...fail(E_TAB, 'p', 'p'), set('goOn', I(0))]),
             ]),
           ]),
-          ...(cmt !== null ? [if_(all(eq('go', I(1)), has('p', cmt), ...(c.commentExcept !== null ? [not(has(add('p', litLen(cmt)), c.commentExcept))] : [])), [
+          ...(cmt !== null ? [if_(all(eq('goOn', I(1)), has('p', cmt), ...(c.commentExcept !== null ? [not(has(add('p', litLen(cmt)), c.commentExcept))] : [])), [
             let_('ce', 'p'), while_(all(lt('ce', n), ne(code('ce'), I(10))), [inc('ce')]),
-            set('pos', 'ce'), set('pCmt', I(1)), set('go', I(0)),
+            set('pos', 'ce'), set('pCmt', I(1)), set('goOn', I(0)),
           ])] : []),
-          if_(eq('go', I(1)), [
+          if_(eq('goOn', I(1)), [
             set('pos', 'p'), set('lineCol', 'col'),
             let_('fold', I(0)),
             if_(gt('col', top), [
@@ -350,7 +355,7 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost): Fn[] {
         set('h', I(1)),
         inc('pos'), if_(all(eq('cc', I(13)), eq(A('pos'), I(10))), [inc('pos')]),
         if_(eq('flow', I(0)), [set('ls', I(1))], [
-          set('flowNl', I(1)),
+          ...setFlowNl(1),
           // inside a value / item flow a content line is indented more than the enclosing block column
           if_(ge('flowCol', I(0)), [
             let_('nc', I(0)), while_(eq(A(add('pos', 'nc')), I(32)), [inc('nc')]),
@@ -553,19 +558,20 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost): Fn[] {
 
   const ints = (name: string): Stmt => ({ k: 'let', name, ty: 'ints', init: { k: 'newList', ty: 'ints' } });
   const body: Stmt[] = [
-    ints('out'), ints('st'), ints('hs'),
+    ints('out'), ints('st'), ...(ts ? [ints('hs')] : []),
     push('st', I(0)), let_('sp', I(1)),
     let_('pos', I(0)), let_('errK', I(-1)), let_('errOff', I(0)), let_('errEnd', I(0)),
-    let_('flow', I(0)), let_('pNl', I(0)), let_('pCmt', I(0)), let_('pFlow', I(0)), let_('flowNl', I(0)),
+    let_('flow', I(0)), let_('pNl', I(0)), let_('pCmt', I(0)), let_('pFlow', I(0)), ...(keepFlowNl ? [let_('flowNl', I(0))] : []),
     let_('ls', I(1)), let_('content', I(0)), let_('lead', I(0)),
     let_('lineCol', I(0)), let_('keyCol', I(-1)), let_('flowCol', I(-1)),
-    let_('declLo', I(0)), let_('declHi', I(0)), let_('pendLo', I(0)),
+    ...(ts ? [let_('declLo', I(0)), let_('declHi', I(0)), let_('pendLo', I(0))] : []),
     while_(all(lt('pos', n), ok), [
       let_('h', I(0)), let_('mstop', I(0)),
       ...lineStart(),
       let_('cc', A('pos')),
       ...blank(), ...blockScalar(), ...flowSep(), ...matchers(), ...puncts(), ...midScalar(),
-      if_(eq('h', I(0)), fail(0, 'pos', 'pos')),
+      // the turn's last stage: the error ends the loop (`ok`), so h is not set (Rust refuses a dead store)
+      if_(eq('h', I(0)), fail(0, 'pos', 'pos').slice(0, 3)),
     ]),
     let_('w', I(0)),
     if_(ok, [
@@ -580,5 +586,16 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost): Fn[] {
     doc: 'The tokens of s under indent mode: (start, end, kind * 8 + flags, literal id) per token, then (error kind or -1, start, end, token count).',
     params: [{ name: 's', ty: 'str' }], ret: ['ints'], body,
   };
-  return [...sniffs(c), ...fns, main];
+  // Only the sniffs this grammar's lexer calls (a grammar without block scalars or flows calls fewer):
+  // Go compiles an uncalled function; the uncalled-function check (test/portable-lists.ts goUncalled) refuses it.
+  const sn = sniffs(c), keep = new Set<string>(), todo: unknown[] = [main, ...fns];
+  while (todo.length) {
+    const v = todo.pop();
+    if (typeof v !== 'object' || v === null) continue;
+    if (Array.isArray(v)) { todo.push(...v); continue; }
+    const e = v as { k?: string; fn?: string };
+    if (e.k === 'call' && e.fn !== undefined && !keep.has(e.fn)) { keep.add(e.fn); const f = sn.find((g) => g.name === e.fn); if (f) todo.push(f); }
+    todo.push(...Object.values(v));
+  }
+  return [...sn.filter((f) => keep.has(f.name)), ...fns, main];
 }
