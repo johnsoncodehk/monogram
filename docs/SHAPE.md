@@ -246,9 +246,18 @@ treatments from the spec; neither is a term the author writes:
   default. A method named `constructor` (the identifier, or a string with that value) is tsc's
   Constructor: synthesized `constructorName` on MemberName. A modifier word is its keyword token
   (`match` on the word's text), and `modifiers` is absent when it would be empty.
-- **Not yet in the subset (tsc).** Decorators (DecoratorExpr), index signatures, types, the `new
-  class` arms, and a class expression as a heritage base. A class an `export` / `declare` / modifier
-  prefix arm wraps is in it (the `modifiers` attribute, below).
+- **Types.** A TypeReference's name is an EntityName: the inherited `entity` marks a Type that is the left
+  of a `.` / `<`, which then hands its bare name up, and the parent builds the TypeReference (over a
+  `typeof`, the TypeQuery with its type arguments). A union / intersection is right-nested in the grammar
+  and flat in tsc: `unionRest` / `intersectionRest` mark the right operand of one, which then hands its
+  members up as a LIST.
+- **Not in the subset (tsc): 25 of 248 arms** (223 are mapped). Each lacks a term the calculus has not:
+  an UNNAMED literal token the tsc node needs (`declare`, `const enum`, `asserts`, the `?` of a member,
+  the `?` / `...` of a tuple element, the `+` / `-` of a mapped type), a right-nested chain built from a
+  flat repetition (`namespace A.B {}`, `import("m").A.B`), a position inside a token (`@name`), and
+  `switch` (SwitchCase). A unit that reaches one is outside the subset, never wrong. Where the CST's
+  structure differs from tsc's (type-operator precedence, a call with type arguments in a heritage
+  clause) the oracle reports the statement as different.
 
 ### Modules
 
@@ -288,6 +297,7 @@ treatments from the spec; neither is a term the author writes:
 
 | Gate | Question |
 |---|---|
+| [`test/shape2-oracle.ts`](../test/shape2-oracle.ts) `--check` (shape vs reference parser) | The ESTree shape against acorn on node_modules, and the tsc shape against tsc on 20 conformance folders (`TSC_FOLDERS`, single-file cases), recorded per folder in `test/shape2-oracle-record.json`: top-level statements 28,975 identical of 29,028 compared of 34,353; whole files 2,425 identical of 2,437 compared of 3,928. It fails on a regression against the record, never on a difference. |
 | [`test/shape2-oracle.ts`](../test/shape2-oracle.ts) `--check` (built boards) | The TypeScript shape-building parser ≡ the evaluator, per expression statement, top-level statement and file, on node_modules (ESTree) and conformance/expressions (tsc). What the tsc board does NOT reach: every class / function declaration and import (the `modifiers` nodes attribute is not built yet, so they are outside what the plans build), and templates; the witnesses the corpus misses are in [`test/fixtures/shape-built-witnesses.ts`](../test/fixtures/shape-built-witnesses.ts) (a class expression's heritage clause). |
 | [`test/shape-typed-rust.ts`](../test/shape-typed-rust.ts) | The typed Rust AST ≡ the evaluator: namedcalc, a losing candidate, and the tsc expression shape's synthesized subset (every inherited attribute at its default: [`test/fixtures/shape-tsc-synthesized.ts`](../test/fixtures/shape-tsc-synthesized.ts)) on conformance/expressions files (whole files: most hold a type annotation, which the shape does not map, so they compare as missing on both sides). |
 

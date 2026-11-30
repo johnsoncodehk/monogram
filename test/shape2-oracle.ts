@@ -39,7 +39,13 @@ const RECORD = new URL('./shape2-oracle-record.json', import.meta.url);
 const STATEMENT_RULES = new Set(['Statement', 'Stmt']);
 /** The corpus each shape is gated on, available in CI: the JavaScript of installed packages
  * (PACKAGES) for acorn, the pinned TypeScript checkout's expression cases for tsc. */
-const CI_CORPUS: Record<string, string> = { estree: 'node_modules', tsc: 'conformance/expressions' };
+const TSC_FOLDERS = [
+  'expressions', 'types', 'classes', 'enums', 'constEnums', 'interfaces', 'internalModules', 'decorators', 'esDecorators', 'ambient',
+  'statements', 'functions', 'parser', 'es6', 'externalModules', 'declarationEmit', 'override', 'es7', 'async', 'generators',
+];
+const CI_CORPUS: Record<string, string[]> = { estree: ['node_modules'], tsc: TSC_FOLDERS.map((d) => `conformance/${d}`) };
+/** The corpus the emitted shape-building parser is compared on (one emission per shape). */
+const BUILT_CORPUS: Record<string, string> = { estree: 'node_modules', tsc: 'conformance/expressions' };
 
 type OracleShape = { name: 'estree' | 'tsc'; grammar: Grammar; shape: Shape; oracle: (src: string, path: string) => NTree | string };
 
@@ -302,7 +308,8 @@ if (import.meta.main) {
     const next: Record_ = {};
     const problems: string[] = [];
     for (const name of ['estree', 'tsc']) {
-      for (const r of runShape(await shapeOf(name), CI_CORPUS[name], corpusPaths(CI_CORPUS[name]), 4)) {
+      const shape = await shapeOf(name);
+      for (const r of CI_CORPUS[name]!.flatMap((corpus) => runShape(shape, corpus, corpusPaths(corpus), 4))) {
         console.log(formatScoreboard(r));
         next[keyOf(r)] = { corpus: r.corpus, view: r.view, units: r.units, compared: r.compared, identical: r.identical, outOfSubset: r.outOfSubset };
         const was = record[keyOf(r)];
@@ -317,7 +324,7 @@ if (import.meta.main) {
     // construct plans cover.
     // The tsc board also builds the witnesses the corpus does not reach (test/fixtures/shape-built-witnesses.ts).
     const WITNESSES = new URL('./fixtures/shape-built-witnesses.ts', import.meta.url).pathname;
-    for (const name of ['estree', 'tsc']) for (const b of await runBuilt(await shapeOf(name), CI_CORPUS[name]!, [...corpusPaths(CI_CORPUS[name]!), ...(name === 'tsc' ? [WITNESSES] : [])], 4)) {
+    for (const name of ['estree', 'tsc']) for (const b of await runBuilt(await shapeOf(name), BUILT_CORPUS[name]!, [...corpusPaths(BUILT_CORPUS[name]!), ...(name === 'tsc' ? [WITNESSES] : [])], 4)) {
       console.log(formatBuilt(b));
       const key = `${name} ${b.corpus} built${b.view === 'expression' ? '' : ` ${b.view}`}`;
       next[key] = { corpus: b.corpus, view: b.view === 'expression' ? 'expression statement' : b.view === 'statement' ? 'top-level statement' : 'file', units: b.units, compared: b.compared, identical: b.identical, outOfSubset: b.unsupported };
@@ -333,7 +340,7 @@ if (import.meta.main) {
     else console.log('shape2-oracle: no regression against the record');
   } else if (args[0] === '--built') {
     const shape = await shapeOf(args[1] ?? '');
-    for (const c of args.slice(2).length ? args.slice(2) : [CI_CORPUS[shape.name]!]) for (const b of await runBuilt(shape, c, corpusPaths(c))) console.log(formatBuilt(b));
+    for (const c of args.slice(2).length ? args.slice(2) : [BUILT_CORPUS[shape.name]!]) for (const b of await runBuilt(shape, c, corpusPaths(c))) console.log(formatBuilt(b));
   } else {
     const shape = await shapeOf(args.shift() ?? '');
     const samples = args.indexOf('--samples') >= 0 ? Number(args.splice(args.indexOf('--samples'), 2)[1]) : 12;

@@ -49,6 +49,26 @@ function mapTerms(v: unknown, f: (t: Term) => Term): unknown {
   if (typeof (v as { t?: unknown }).t === 'string') return f(v as Term);
   return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mapTerms(x, f)]));
 }
-const rules: ShapeSpec['rules'] = Object.fromEntries(Object.entries(spec.rules).map(([rule, arms]) => [rule, Object.fromEntries(Object.entries(arms!).map(([arm, term]) => [arm, atDefaults(term, new Set())]))]));
+/** Arms left unmapped here (a unit that reaches one is missing on both sides, as for every unmapped arm) because the typed
+ * Rust target cannot build them as the evaluator does. None of them was built by typed Rust on master: Type, TypeMember and
+ * Expr.led_lt are new in the full tsc shape, and Expr.led_template was mapped but refused by the typed target
+ * ("unsupported arm Expr.led_template (a template literal's parts)"); measured on master 216b6705 against this branch: whole
+ * conformance/expressions files built 13 -> 97, none lost; profile `shape` row on checker.ts 4648 -> 4885 covered statements, none lost.
+ * Each entry has its exit condition:
+ * - Type.led_pipe / pipe / led_amp / amp: a union / intersection hands its members up as a LIST under its inherited flag
+ *   (`unionRest`), so one site holds a list or a node (src/shape/shape-types.ts: "with list; no typed form").
+ *   Remove when shape-types.ts has a form for a site that is a list or a node.
+ * - Type.seq / abstract, TypeMember.new_ / seq / seq3: a Param in a TYPE position is built as an empty list
+ *   (`var f: (x: string) => number;`; DEFECTS.md 2). Remove when rust-shape.ts builds it.
+ * - Expr.led_lt, Expr.led_template: they hold a template literal's parts (`f<T>\`x\``), unsupported by the typed target.
+ *   Remove when rust-shape.ts supports template parts. */
+const NO_TYPED_FORM: Record<string, string[]> = {
+  Type: ['led_pipe', 'pipe', 'led_amp', 'amp', 'seq', 'abstract'],
+  TypeMember: ['new_', 'seq', 'seq3'],
+  Expr: ['led_lt', 'led_template'],
+};
+const rules: ShapeSpec['rules'] = Object.fromEntries(Object.entries(spec.rules).map(([rule, arms]) => [rule, Object.fromEntries(Object.entries(arms!)
+  .filter(([arm]) => !NO_TYPED_FORM[rule]?.includes(arm))
+  .map(([arm, term]) => [arm, atDefaults(term, new Set())]))]));
 const synthesized = Object.fromEntries(Object.entries(spec.synthesized ?? {}).map(([a, d]) => [a, { ...d, rules: Object.fromEntries(Object.entries(d.rules).map(([rule, arms]) => [rule, Object.fromEntries(Object.entries(arms!).map(([arm, term]) => [arm, atDefaults(term, new Set())]))])) }]));
 export default defineShape(typescript, { ...spec, name: 'tsc-expr-synthesized', inherited: undefined, synthesized, rules });
