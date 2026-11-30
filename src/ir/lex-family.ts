@@ -721,12 +721,14 @@ export function tokenLiterals(ir: Pick<ParserIR, 'identToken' | 'identLike'>, t:
 // text only when that text is a keyword literal, and 0 otherwise: a plain scalar `-`, a text token
 // `=`, a key `:` are not the punctuation. These are the literals a lexer looks a named token's text
 // up among (every target's lexer, through SharedAlgorithms.tokenLiterals, and the indent lexer):
-// tokenLiterals' keywords. A kind that could be a keyword AND a punctuation literal would get the
-// punctuation's id from that lookup: refused.
+// tokenLiterals' keywords. OWED: a kind that can be a keyword is looked up in the whole literal
+// table (each target's lid_of), so a token of it whose text were a punctuation literal's would get
+// that id. tokenLiterals is a superset (it says an identifier may be any non-ASCII literal), so
+// this cannot be refused here without refusing grammars it never happens in; the exact form is a
+// keyword-only lookup in each printer. The corpus gate's literal-id check states the rule for
+// every token of every grammar and fails on such a token.
 export function lexerLiterals(ir: Pick<ParserIR, 'identToken' | 'identLike'>, t: LexTok, lits: readonly string[]): string[] {
-  const can = tokenLiterals(ir, t, lits);
-  const kw = can.filter(isKeywordLiteral);
-  if (kw.length > 0 && kw.length < can.length) throw new Error(`lex-family: a ${t.name} token can be a keyword (${kw[0]}) and a punctuation literal (${can.find((l) => !isKeywordLiteral(l))}): its literal id has no lookup`);
+  const kw = tokenLiterals(ir, t, lits).filter(isKeywordLiteral);
   return kw;
 }
 
