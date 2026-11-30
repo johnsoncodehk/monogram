@@ -458,7 +458,9 @@ function lexTotalClass(c: Case, runners: Runner[], tokenize: (s: string) => Tok[
 // Beyond ECMAScript, the grammars whose plan has a recovery encoding of its own (a capped prefix's
 // cap on a REC_N_SEQ entry: recovery-family.ts riNudOf), and calc, whose Ident declares a label (a
 // missing token is named by it: `expected a name`, recovery-family.ts diagMessage), and envspec, a
-// plan whose scope is the whole input (recovery-family.ts riUnitOf), on their lists.
+// plan whose scope is the whole input (recovery-family.ts riUnitOf), and envtpl, the same with a
+// template and a line comment that can end where a Newline token begins (P10's insertion point,
+// recovery-contract.ts), on their lists.
 const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envtpl', 'envspec']);
 for (const p of await prepareAll(selectedCases().filter((c) => RECOVERY_GRAMMARS.has(c.grammar)))) {
   if (!RECOVERY_GRAMMARS.has(p.c.grammar)) continue;
