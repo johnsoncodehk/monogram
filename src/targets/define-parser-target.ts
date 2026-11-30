@@ -8,7 +8,7 @@ import type { Lowering } from '../ir/algo-ir.ts';
 import type { EmitOptions, Target } from './target.ts';
 import { type LexTok, type ParserIR, buildArenaIdPlan, buildLexIdPlan, hasCappedSeq, hasRebind, hasUnaryNud, recoveryTables } from '../ir/parser-ir.ts';
 import type { Grammar, TokenPattern } from '../grammar/types.ts';
-import { lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_OPENS_FN, EL_RAW_FN, EL_REACH_FN, EL_TAG_START_FN, MK_OPEN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TAG_FN, MK_TEXT_FN, MK_TRACK_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, openTokens, scannedTokens, scannerName, templateLiterals, tokenLiterals } from '../ir/lex-family.ts';
+import { lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_OPENS_FN, EL_RAW_FN, EL_REACH_FN, EL_TAG_START_FN, MK_OPEN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TAG_FN, MK_TEXT_FN, MK_TRACK_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals } from '../ir/lex-family.ts';
 import { RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs } from '../ir/relex-family.ts';
 import { emitReuseFamily } from '../ir/reuse-family.ts';
 import { DK_BADESC, DK_UNTERM, emitRecoveryFamily } from '../ir/recovery-family.ts';
@@ -62,7 +62,8 @@ export interface SharedAlgorithms {
   // (start, end, kid) triples), printed with the emit option `recovery`.
   lexDiags(ir: ParserIR): string;
   triviaKinds(ir: ParserIR): string[];
-  // The literals (of `lits`) a token's text may equal: none proves its literal id is 0.
+  // The literals (of `lits`) a lexer looks a named token's text up among (lex-family.ts lexerLiterals:
+  // the literal-id rule, keywords only): none proves its literal id is 0.
   tokenLiterals(ir: ParserIR, token: LexTok, lits: readonly string[]): string[];
   templateLiterals(ir: ParserIR, lits: readonly string[]): { whole: string[]; head: string[]; middle: string[]; tail: string[] };
   // The template span scanner of template `tpl`: `call(s, p, strict)` prints its call over s from
@@ -146,7 +147,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     lexTrivia: (ir, open) => emitLexTrivia(ir, lowering(), open),
     lexDiags: (ir) => emitLexDiags(ir, lowering(), { unterm: DK_UNTERM, badEscape: DK_BADESC }),
     triviaKinds,
-    tokenLiterals,
+    tokenLiterals: lexerLiterals,
     templateLiterals,
     tplSpan: (tpl) => {
       const strict = tplSpanStrict(tpl);

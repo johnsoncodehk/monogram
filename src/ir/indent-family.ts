@@ -206,14 +206,10 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost): Fn[] {
   const flowOpenLids = c.flowOpen.map(lid).filter((l) => l > 0), flowCloseLids = c.flowClose.map(lid).filter((l) => l > 0);
   const kv = c.keyValueSep, kvLid = lid(kv);
   const ts = c.tagScope;
-  // A named token is a literal only as a KEYWORD (the interpreter's matchLiteral: a punctuation
-  // literal matches a punctuation token alone), so its literal id is a keyword's or 0: a token
-  // whose text is `:` is not the separator.
-  const litsOfTok = (t: LexTok): string[] => host.tokenLiterals(t).filter(isKeywordLiteral);
+  // (the literal-id rule is lex-family.ts tokenLiterals': a named token's id is a keyword's or 0)
+  const litsOfTok = (t: LexTok): string[] => host.tokenLiterals(t);
   const litsOf = (name: string): string[] => litsOfTok(ir.tokens.find((t) => t.name === name)!);
-  const KW_LID = 'lexIndKeywordLid';
-  let kwLidUsed = false;
-  const kwLid = (a: Ex, b: Ex): Expr => { kwLidUsed = true; return call(KW_LID, 's', a, b); };
+  const kwLid = (a: Ex, b: Ex): Expr => ({ k: 'lidOf', s: substr(a, b) });
   // The literal id of the token s[a, b) of a kind: 0 where its text can be no literal.
   const lidFor = (may: boolean, a: Ex, b: Ex): Expr => (may ? kwLid(a, b) : I(0));
 
@@ -497,10 +493,10 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost): Fn[] {
     const was = u('was'), pair = u('pair'), nest = u('nest'), q = u('q'), cc0 = u('c');
     return if_(all(eq('h', I(0)), has('pos', lit)), [
       set('h', I(1)),
-      let_(was, 'lead'),
+      ...(isKv || isCompact || isQ ? [let_(was, 'lead')] : []),
       ...(isQ ? [if_(all(eq('flow', I(0)), eq(was, I(1))), [set('keyCol', 'lineCol')])] : []),
       ...tok(0, I(l), 'pos', add('pos', L), l), inc('pos', L),
-      let_(nest, I(0)),
+      ...(isKv || isCompact ? [let_(nest, I(0))] : []),
       // the value half of a line-lead `? key` at the same column, a `-` sequence on its line: nests too
       ...(isKv ? [let_(pair, I(0)), if_(all(eq(was, I(1)), eq('lineCol', 'keyCol')), [set(pair, I(1))]),
         if_(eq(pair, I(1)), [if_(call(DASH_AFTER, 's', 'pos'), [set(nest, I(1))]), set('keyCol', I(-1))])] : []),
@@ -584,8 +580,5 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost): Fn[] {
     doc: 'The tokens of s under indent mode: (start, end, kind * 8 + flags, literal id) per token, then (error kind or -1, start, end, token count).',
     params: [{ name: 's', ty: 'str' }], ret: ['ints'], body,
   };
-  const kwFn: Fn[] = kwLidUsed ? [sig(KW_LID, 'The literal id of the keyword s[a, b) is, or 0.', ['a', 'b'], 'int', [
-    let_('l', { k: 'lidOf', s: substr('a', 'b') }), if_(lt('l', I(ids.kwLid)), [ret(I(0))]), ret('l'),
-  ])] : [];
-  return [...sniffs(c), ...fns, ...kwFn, main];
+  return [...sniffs(c), ...fns, main];
 }

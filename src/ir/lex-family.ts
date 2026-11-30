@@ -25,6 +25,7 @@ import { type ElementPlan, type LexTok, type MarkupPlan, type ParserIR, buildLex
 import { tokenPatternLiteralRuns } from '../grammar/token-pattern.ts';
 import type { TokenCharClassItem, TokenPattern } from '../grammar/types.ts';
 import { relexMode } from './relex-family.ts';
+import { isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { indentFns } from './indent-family.ts';
 import { type CharSet, type CodeRange, type Expr, type Fn, type Lowering, type Stmt, inlineFn, printFns, printStmts } from './algo-ir.ts';
 import { ACCEPT, ALL, type CSet, committed, complement, contOf, examinedUnits, exitsWhereBodyStops, failRead, info, intersect, mayMatchText, minUnits, oneChar, oneEnd, overRead, overTrigger, union } from '../grammar/lex-match-plan.ts';
@@ -714,6 +715,21 @@ export function tokenLiterals(ir: Pick<ParserIR, 'identToken' | 'identLike'>, t:
   return lits.filter(may);
 }
 
+// THE LITERAL-ID RULE, for every grammar and lexer mode (the interpreter's matchLiteral,
+// interpreter.ts): a punctuation literal matches a punctuation token alone, a keyword literal a
+// named token alone. The parsers match a literal by its id, so a NAMED token carries the id of its
+// text only when that text is a keyword literal, and 0 otherwise: a plain scalar `-`, a text token
+// `=`, a key `:` are not the punctuation. These are the literals a lexer looks a named token's text
+// up among (every target's lexer, through SharedAlgorithms.tokenLiterals, and the indent lexer):
+// tokenLiterals' keywords. A kind that could be a keyword AND a punctuation literal would get the
+// punctuation's id from that lookup: refused.
+export function lexerLiterals(ir: Pick<ParserIR, 'identToken' | 'identLike'>, t: LexTok, lits: readonly string[]): string[] {
+  const can = tokenLiterals(ir, t, lits);
+  const kw = can.filter(isKeywordLiteral);
+  if (kw.length > 0 && kw.length < can.length) throw new Error(`lex-family: a ${t.name} token can be a keyword (${kw[0]}) and a punctuation literal (${can.find((l) => !isKeywordLiteral(l))}): its literal id has no lookup`);
+  return kw;
+}
+
 // The literals each piece of a template literal can be, by its delimiters (a superset, as
 // tokenLiterals): the whole literal and the head run from the opener, the middle and the tail
 // from a hole's closer; the whole literal and the tail end at the opener, the head and the middle
@@ -1360,7 +1376,7 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
       const n = t.kind === 'pattern' || t.kind === 'runBail' ? charsBefore(t.pattern, 0) : 0;
       if (n > 1) throw new Error(`lex-family: token ${t.name} reads ${n} characters before its start; an incremental document of this lexer mode keeps tokens after an edit that such a read could reach (one character is the limit)`);
     }
-    if (ir.indent) b.fns.push(...indentFns(ir, ir.indent, { scanner: (name, pattern, skip) => b.scanner({ kind: 'pattern', name, pattern, skip }, null), matcher: (pattern) => b.exact(pattern), tokenLiterals: (t) => tokenLiterals(ir, t, buildLexIdPlan(ir).lids.slice(1)) }));
+    if (ir.indent) b.fns.push(...indentFns(ir, ir.indent, { scanner: (name, pattern, skip) => b.scanner({ kind: 'pattern', name, pattern, skip }, null), matcher: (pattern) => b.exact(pattern), tokenLiterals: (t) => lexerLiterals(ir, t, buildLexIdPlan(ir).lids.slice(1)) }));
     if (ir.markup) b.fns.push(...markupFns(ir, ir.markup, b));
     const noted = new Set(lexLookPlan(ir).arms.flatMap((a) => a.cands.filter((c) => c.readEnd).map((c) => c.tok!)));
     // (a text token's read-end routine may be the frame step's already)

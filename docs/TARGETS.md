@@ -46,6 +46,15 @@ For an indent grammar `tsTarget` emits the strict parser only: the emit option `
 refused and `createDoc` throws (no total parsing and no incremental document yet), so for those
 two YAML still has `jsTarget` alone.
 
+Token patterns: a `lineStart()` anchor and a fixed-width lookbehind (literals and one-character
+classes; a negated class only as its leftmost item) have portable scanners. Two shapes are
+refused by name at emit time: a token that reads more than ONE character before its own start,
+in a lexer mode whose documents relex a window (after an edit the old tokens past the resync
+token are adopted unread, and only a one-character read back is known to stay in unchanged
+text); and a token kind whose text can be both a keyword and a punctuation literal (a named
+token carries a keyword's literal id or none: the interpreter matches a punctuation literal on
+a punctuation token alone).
+
 They parse grammars with element regions (`elements`, [docs/REGIONS.md](REGIONS.md)): the
 portable lexers carry the region's frame stack (a3fb3a9), so
 [`typescriptreact.ts`](../typescriptreact.ts) (TSX), [`javascriptreact.ts`](../javascriptreact.ts)
