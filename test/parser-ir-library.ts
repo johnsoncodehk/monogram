@@ -115,17 +115,20 @@ for (const [mode, path] of [['indent', '../yaml.ts']]) {
   writeFileSync(file, cachedEmit('typescript.ts', tsTarget.name, { recovery: true }, () => emitParser(grammar, tsTarget, { recovery: true })));
   const m = await import(file);
   const P = 'const a = 1;', Q = 'let b = [1, 2];', alone = json(m.parse(P)), aloneTotal = json(m.parseTotal(P, m.cstBuilder));
-  const other = m.createDoc(Q);
+  const other = m.createDoc(Q), otherTotal = m.createTotalDoc(Q);
+  const totalState = () => json([otherTotal.text(), otherTotal.tokens(), otherTotal.root(), otherTotal.errors()]), totalBefore = totalState();
   const cases: [string, string, (cb: () => void) => unknown][] = [
     ['parseWith, node() calls parse', 'parse', (cb) => m.parseWith(P, { ...m.cstBuilder, node: (...a: unknown[]) => { cb(); return m.cstBuilder.node(...a); } })],
     ['parseWith, leaf() calls parse', 'parse', (cb) => m.parseWith(P, { ...m.cstBuilder, leaf: (...a: unknown[]) => { cb(); return m.cstBuilder.leaf(...a); } })],
     ['createDoc, node() edits another document', 'edit', (cb) => m.createDoc(P, { builder: { ...m.cstBuilder, node: (...a: unknown[]) => { cb(); return m.cstBuilder.node(...a); } } })],
+    ['parseWith, node() edits a total document', 'totalEdit', (cb) => m.parseWith(P, { ...m.cstBuilder, node: (...a: unknown[]) => { cb(); return m.cstBuilder.node(...a); } })],
     ['parseTotal, node() calls parseTotal', 'parseTotal', (cb) => m.parseTotal(P, { ...m.cstBuilder, node: (...a: unknown[]) => { cb(); return m.cstBuilder.node(...a); } })],
   ];
   const inner: Record<string, () => unknown> = {
     parse: () => m.parse(Q),
     edit: () => other.edit([{ start: 0, end: 3, text: 'var' }]),
     parseTotal: () => m.parseTotal(Q, m.cstBuilder),
+    totalEdit: () => otherTotal.edit([{ start: 0, end: 3, text: 'var' }]),
   };
   for (const [label, nested, run] of cases) {
     let msg = '';
@@ -134,6 +137,7 @@ for (const [mode, path] of [['indent', '../yaml.ts']]) {
     check(`ts: ${label}: the module parses normally afterwards`, json(m.parse(P)) === alone && json(m.parseTotal(P, m.cstBuilder)) === aloneTotal);
   }
   check('ts: the refused nested edit left its document unchanged', other.text() === Q && json(other.root()) === json(m.parse(Q)));
+  check('ts: the refused nested total-document edit left its text, tokens and tree as they were', totalState() === totalBefore, totalState());
   let boom = '';
   try { m.parseWith(P, { ...m.cstBuilder, node: () => { throw new Error('boom'); } }); } catch (e) { boom = (e as Error).message; }
   check('ts: after a builder that throws, the module parses normally', boom === 'boom' && json(m.parse(P)) === alone, boom);
