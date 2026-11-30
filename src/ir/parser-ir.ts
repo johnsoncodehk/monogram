@@ -613,6 +613,12 @@ export type TplCfg = {
   holeCtx: { keep: number; set: number } | null;
 };
 
+/** Whether a Pratt rule of `ir` has a `cooked` template reference (PrattRule.nudTplCooked): the
+ *  engine then checks pieces and records the farthest piece it refused. */
+export const tplCookedUsed = (ir: Pick<ParserIR, 'rules'>): boolean => ir.rules.some((r) => r.kind === 'pratt' && r.nudTplCooked !== undefined);
+/** The hole rules of the `cooked` template references (a target that specializes its template
+ *  matcher per hole rule prints a checking variant for each). */
+export const tplCookedHoles = (ir: Pick<ParserIR, 'rules'>): string[] => [...new Set(ir.rules.flatMap((r) => (r.kind === 'pratt' && r.nudTplCooked !== undefined && r.nudTplHole !== undefined ? [r.nudTplHole] : [])))];
 /** Every rule that parses template holes in `ir` (a Pratt rule's template arms, a template `tok`
  *  step's hole), in first-use order: a target whose template matcher cannot take the hole rule as
  *  an argument emits one matcher per entry. */
@@ -2205,7 +2211,8 @@ export type PrattLowering = {
   beats(i: number, end: string): string;         // arm i, ending at end, beats the best so far
   leafEnd: string;                               // where a one-token arm ends
   nudLeaf(i: number): string;                    // the token arm i (after its tests): its node as the best
-  nudTpl(i: number, hole: string): string;       // arm i's interpolated template, whose holes `hole` parses
+  nudTpl(i: number, hole: string, cooked: boolean): string;  // arm i's interpolated template, whose holes `hole` parses (cooked: each piece must have a cooked value, PrattRule.nudTplCooked)
+  tplCooked: string;                             // the buffered token, a template without substitutions, has a cooked value (else it is recorded as the farthest such failure)
   nudSeq(i: number, cond: string, closesTail: boolean, cap: NodeCap): string;  // the CANDIDATE frame of a sequence arm
   nudPrefix(i: number): string;                  // the prefix-operator arm
   dispatch: DispatchLowering;
@@ -2284,8 +2291,9 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
     switch (a.kind) {
       case 'tok': {
         const k = r.nudToks[a.index]!;
-        const leaf = L.ifAll([...(keyed ? [] : [L.kidIs(kidOf(ids, k))]), L.beats(i, L.leafEnd)], L.nudLeaf(i));
-        return r.nudTplHole === undefined || !ir.tpl || k !== ir.tpl.token ? leaf : `${leaf}\n${L.nudTpl(i, r.nudTplHole)}`;
+        const tplArm = r.nudTplHole !== undefined && !!ir.tpl && k === ir.tpl.token;
+        const leaf = L.ifAll([...(keyed ? [] : [L.kidIs(kidOf(ids, k))]), ...(tplArm && r.nudTplCooked === 'all' ? [L.tplCooked] : []), L.beats(i, L.leafEnd)], L.nudLeaf(i));
+        return !tplArm ? leaf : `${leaf}\n${L.nudTpl(i, r.nudTplHole!, r.nudTplCooked !== undefined)}`;
       }
       case 'bracket': {
         const b = r.nudBrackets[a.index]!;
@@ -3790,7 +3798,8 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   function pratt(r: PrattRule): number {
     const arms = r.nudOrder.map((a): Cell[] => {
       switch (a.kind) {
-        case 'tok': return [REC_N_TOK, kidOf(ids, r.nudToks[a.index]!), r.nudTplHole !== undefined && ir.tpl !== null && r.nudToks[a.index] === ir.tpl.token ? 1 : 0];
+        // the template cell (recovery-family.ts TPL_COOKED_ALL / TPL_COOKED_SUB): 2 / 3 for a `cooked` reference
+        case 'tok': return [REC_N_TOK, kidOf(ids, r.nudToks[a.index]!), r.nudTplHole !== undefined && ir.tpl !== null && r.nudToks[a.index] === ir.tpl.token ? (r.nudTplCooked === 'all' ? 2 : r.nudTplCooked === 'substituted' ? 3 : 1) : 0];
         case 'bracket': return [REC_N_BRACKET, lid(r.nudBrackets[a.index]!.first), ref(list(r.nudBrackets[a.index]!.steps)), r.nudBracketClosesTail[a.index] ? 1 : 0, r.nudBracketCapsFromTail[a.index] ? 1 : 0, ...(unaryNud ? [r.nudBracketForm[a.index]!] : [])];
         case 'seq': { const g = r.nudSeqGuard[a.index]!; return [REC_N_SEQ, ref(guard(g)), ref(list(skip(g, r.nudSeqs[a.index]!))), r.nudSeqClosesTail[a.index] ? 1 : 0, r.nudSeqCapsFromTail[a.index] ? 1 : 0, ...(cappedSeq ? [a.capBp ?? -1] : []), ...(unaryNud ? [r.nudSeqForm[a.index]!] : [])]; }
         case 'capped': { const g = r.nudCappedGuard[a.index]!, c = r.nudCapped[a.index]!; return [REC_N_CAPPED, ref(guard(g)), ref(list(skip(g, c.steps))), c.capBp]; }

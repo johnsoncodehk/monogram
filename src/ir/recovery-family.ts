@@ -33,7 +33,7 @@ export const DIAG: RecordDecl = {
 // The lexer's (a total lex): a token of a kind its closer never ended, delivered as that kind up to
 // where its unterminated form ends (lex-family.ts openForm; arg: its kid); a character no token
 // begins with, skipped (DK_UNEXPECTED over it).
-export const DK_MISS_LIT = 0, DK_MISS_TOK = 1, DK_SKIP = 2, DK_UNEXPECTED = 3, DK_EOF = 4, DK_LEFTOVER = 5, DK_MISS_RULE = 6, DK_UNTERM = 7, DK_BADESC = 8;
+export const DK_MISS_LIT = 0, DK_MISS_TOK = 1, DK_SKIP = 2, DK_UNEXPECTED = 3, DK_EOF = 4, DK_LEFTOVER = 5, DK_MISS_RULE = 6, DK_UNTERM = 7, DK_BADESC = 8, DK_TPLESC = 9;
 // The best candidate of a longest match so far (riCand): where it ended, its node's offset, whether
 // one won, the node's form, tail and capped flag, and where the repair memory stood when the
 // match began (h0) and where the best's repairs end (hb).
@@ -62,7 +62,7 @@ export function diagLabels(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): DiagL
 const named = (labels: [number, string][]): Stmt[] => labels.map(([id, label]): Stmt => ({ k: 'if', c: bin('eq', fld(v('d'), 'arg'), n(id)), then: [ret(s(`expected ${label}`))] }));
 // The message of a diagnostic of src. A missing rule or token is named by its label, else by its
 // name (unquoted: a name is no text of the source); a missing literal by its text, quoted.
-const diagMessageOf = (labels: DiagLabels): Fn => ({
+const diagMessageOf = (labels: DiagLabels, cooked: boolean): Fn => ({
   name: 'diagMessage',
   doc: '',
   params: [{ name: 'src', ty: 'str' }, { name: 'd', ty: 'rec_Diag' }],
@@ -81,6 +81,7 @@ const diagMessageOf = (labels: DiagLabels): Fn => ({
       ret({ k: 'cat', parts: [s("unexpected '"), { k: 'substr', s: v('src'), a: fld(v('d'), 'off'), b: fld(v('d'), 'arg') }, s("'")] }),
     ] },
     { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_EOF)), then: [ret(s('unexpected end of input'))] },
+    ...(cooked ? [{ k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_TPLESC)), then: [ret(s('invalid escape sequence in template'))] } as Stmt] : []),
     { k: 'let', name: 'text', ty: 'str', init: { k: 'cat', parts: [s("unexpected '"), { k: 'substr', s: v('src'), a: fld(v('d'), 'off'), b: fld(v('d'), 'end') }, s("'")] } },
     { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_LEFTOVER)), then: [ret({ k: 'cat', parts: [v('text'), s(' after successful parse')] })] },
     ret(v('text')),
@@ -101,13 +102,17 @@ const diagRelated: Fn = {
 // read reached). The related location is the furthest examined token when it lies past pos (the
 // interpreter's farthest hint, which counts only tokens a match advanced past: a guard's read of
 // the token after the current one is examined, not advanced past, so the two can differ);
-// otherwise none (-1).
-const rejectDiag: Fn = {
+// otherwise none (-1). `cooked` (a grammar with a `cooked` template reference): tf, the farthest
+// template piece such a reference refused (-1: none), and tq, the backslash it refused at: where
+// nothing past that piece was examined, the error is the piece's, at the backslash (the
+// interpreter's `invalid escape sequence in template`).
+const rejectDiagOf = (cooked: boolean): Fn => ({
   name: 'rejectDiag',
   doc: '',
-  params: [{ name: 'toks', ty: 'toks' }, { name: 'pos', ty: 'idx' }, { name: 'entryOk', ty: 'bool' }, { name: 'look', ty: 'idx' }],
+  params: [{ name: 'toks', ty: 'toks' }, { name: 'pos', ty: 'idx' }, { name: 'entryOk', ty: 'bool' }, { name: 'look', ty: 'idx' }, ...(cooked ? [{ name: 'tf', ty: 'int' as const }, { name: 'tq', ty: 'int' as const }] : [])],
   ret: ['rec_Diag'],
   body: [
+    ...(cooked ? [{ k: 'if', c: bin('and', bin('ge', v('tf'), n(0)), bin('ge', bin('add', v('tf'), n(1)), v('look'))), then: [ret(diag(n(DK_TPLESC), v('tq'), bin('add', v('tq'), n(1)), n(-1), n(-1)))] } as Stmt] : []),
     { k: 'let', name: 'relOff', ty: 'int', init: n(-1) },
     { k: 'let', name: 'relEnd', ty: 'int', init: n(-1) },
     { k: 'if', c: bin('and', bin('gt', v('look'), bin('add', v('pos'), n(1))), bin('le', v('look'), { k: 'len', e: v('toks') })), then: [
@@ -121,7 +126,7 @@ const rejectDiag: Fn = {
     { k: 'if', c: bin('and', v('entryOk'), bin('gt', v('pos'), n(0))), then: [{ k: 'set', name: 'kind', e: n(DK_LEFTOVER) }] },
     ret(diag(v('kind'), tok(v('pos'), 'off'), tok(v('pos'), 'end'), v('relOff'), v('relEnd'))),
   ],
-};
+});
 
 
 // ── The strict interpreter (stage 2) ──
@@ -735,12 +740,65 @@ const nudCand = (ok: Expr, form: Expr, tail: Expr, capped: Expr, fromTail?: Expr
 // cap: each REC_N_SEQ entry then carries one more cell, the cap (-1: none). unaryNud: the grammar has a
 // prefix-shaped NUD arm (PrattRule.nudSeqForm): each REC_N_BRACKET and REC_N_SEQ entry then ends in one
 // more cell, the node's form. Absent, the code and the tables are as before.
+// ── Cooked templates (a `cooked` reference: PrattRule.nudTplCooked) ──
+// A REC_N_TOK row's template cell: 0 no template, 1 a template (its interpolated form too), and with
+// a `cooked` reference TPL_COOKED_ALL (every piece checked) or TPL_COOKED_SUB (an interpolated
+// template's pieces). A piece without a cooked value fails the match in every attempt (the native
+// matchers: the farthest one is the strict error, rejectDiag), and a repair accepts it near a bar:
+// the record DK_BADESC at its backslash (repairDiag: [q, q + 1), `invalid escape in <the template
+// token>`), kept in the repair memory, so an undo, a dropped attempt or the measure memo drops it
+// with the derivation that made it.
+export const TPL_COOKED_ALL = 2, TPL_COOKED_SUB = 3;
+// The kids the walk over an interpolated template's tokens reads: the template token, head, middle, tail.
+export type TplCooked = { tok: number; head: number; middle: number; tail: number };
+const COOKED_EXTERNS: Fn[] = [
+  // The cooked matcher of an interpolated template whose holes rule `hole` parses (its node appended).
+  ext('enTplCk', [['hole', 'int']], ['bool']),
+  // The template piece at the position: the offset of its first backslash that begins no escape, or -1.
+  extR('enTplEsc', [], ['int']),
+];
+// The template piece at token p (the position) has a cooked value, or a repair accepts it there.
+const riTplPieceOf = (c: TplCooked): Fn => method('riTplPiece', [['p', 'int']], ['bool'], [
+  let_('q', call('enTplEsc')),
+  if_(lt(v('q'), n(0)), [ret(tru)]),
+  if_(call('riRep', v('p')), [run('enRmPush', n(DK_BADESC)), run('enRmPush', v('q')), run('enRmPush', n(c.tok)), ret(tru)]),
+  ret(fls),
+]);
+// The NUD's interpolated template from token p, its holes rule `hole`, its row's template cell `mode`:
+// matched natively (cooked or not); a cooked one that fails is, near a bar, matched as a plain one
+// (its holes still parsed as they are) with a repair per piece of its own (not of a template in a
+// hole: the head, then each middle and tail at depth 0) that has no cooked value.
+const riTplOf = (c: TplCooked): Fn => method('riTpl', [['hole', 'int'], ['p', 'int'], ['mode', 'int']], ['bool'], [
+  if_(eq(v('mode'), n(1)), [ret(call('enTpl', v('hole')))]),
+  let_('k', call('enMark')),
+  if_(call('enTplCk', v('hole')), [run('enUnmark', v('k')), ret(tru)]),
+  run('enReset', v('k')), run('enUnmark', v('k')),
+  if_(or(not(call('riRep', v('p'))), not(call('enTpl', v('hole')))), [ret(fls)]),
+  let_('e', call('enPos')),
+  let_('i', v('p')),
+  let_('dep', n(0)),
+  while_(lt(v('i'), v('e')), [
+    run('enSetPos', v('i')),
+    let_('kid', call('enPeekKid')),
+    let_('own', eq(v('i'), v('p')), 'bool'),
+    if_(and(eq(v('kid'), n(c.head)), gt(v('i'), v('p'))), [inc('dep')]),
+    if_(and(or(eq(v('kid'), n(c.middle)), eq(v('kid'), n(c.tail))), eq(v('dep'), n(0))), [set('own', tru)]),
+    if_(and(eq(v('kid'), n(c.tail)), gt(v('dep'), n(0))), [set('dep', sub(v('dep'), n(1)))]),
+    if_(v('own'), [
+      let_('q', call('enTplEsc')),
+      if_(ge(v('q'), n(0)), [run('enRmPush', n(DK_BADESC)), run('enRmPush', v('q')), run('enRmPush', n(c.tok))]),
+    ]),
+    inc('i'),
+  ]),
+  run('enSetPos', v('e')),
+  ret(tru),
+]);
 // The engine's capped flag, form and tail (ST_CAPPED, ST_FORM, ST_TAIL) as f0, f1, f2.
 const ST_LETS = [let_('f0', call('enSt', n(ST_CAPPED))), let_('f1', call('enSt', n(ST_FORM))), let_('f2', call('enSt', n(ST_TAIL)))];
 // own (whole plans: ownP) 1: the scope's entry, whose node holds the extra token's `$error`: the
 // NUD after it and the `$error` become one node of the rule over both (as a continuation's node holds
 // its left operand: enFinLed), so the entry leaves one node.
-const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean): Fn => method('riNud', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool', 'int'], [
+const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: TplCooked | null): Fn => method('riNud', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool', 'int'], [
   run('enSetSt', n(ST_CAPPED), n(0)),
   let_('kid', call('enPeekKid')),
   let_('lid', call('enPeekLid')),
@@ -753,13 +811,23 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean): Fn => m
     let_('tag', T(v('x'))),
     if_(eq(v('tag'), n(REC_N_TOK)), [
       // A token arm's leaf is offered only when its one-token match would win.
-      if_(and(eq(v('kid'), at(v('x'), 1)), gt(add(v('save'), n(1)), fld(v('best'), 'pos'))), [
+      if_(and(eq(v('kid'), at(v('x'), 1)), gt(add(v('save'), n(1)), fld(v('best'), 'pos'))), cooked === null ? [
         let_('c', call('enSh')),
         let_('k', call('enMark')),
         run('enLeafKid'),
         run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), tru, n(0), n(0), n(0), v('best')),
+      ] : [
+        // A `cooked` reference's whole template (TPL_COOKED_ALL): its piece must have a cooked value,
+        // or be repaired (riTplPiece), the repair recorded under the candidate's mark.
+        let_('c', call('enSh')),
+        let_('k', call('enMark')),
+        let_('lv', or(ne(at(v('x'), 2), n(TPL_COOKED_ALL)), call('riTplPiece', v('save'))), 'bool'),
+        if_(v('lv'), [run('enLeafKid')]),
+        run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('lv'), n(0), n(0), n(0), v('best')),
       ]),
-      if_(and(isT(v('x'), 2), eq(v('kid'), T(n(1)))), nudCand(call('enTpl', at(v('rec'), P_NUD_HOLE)), n(0), n(0), n(0))),
+      ...(cooked === null
+        ? [if_(and(isT(v('x'), 2), eq(v('kid'), T(n(1)))), nudCand(call('enTpl', at(v('rec'), P_NUD_HOLE)), n(0), n(0), n(0)))]
+        : [if_(and(ge(at(v('x'), 2), n(1)), eq(v('kid'), T(n(1)))), nudCand(call('riTpl', at(v('rec'), P_NUD_HOLE), v('save'), at(v('x'), 2)), n(0), n(0), n(0)))]),
       inc('x', n(3)),
     ], [
       if_(eq(v('tag'), n(REC_N_PREFIX)), [
@@ -1366,7 +1434,7 @@ const riTotal = method('riTotal', [], [], [
 // A repair's diagnostic (kind, t, arg as riErrNode / riRepNode recorded them): a skip spans its
 // tokens [t, arg); a zero-width repair (a missing literal, token or operand; a skip at the end of
 // input, arg 0: a skip ends past its first token) is at its node's offset t.
-const repairDiag: Fn = {
+const repairDiagOf = (cooked: boolean): Fn => ({
   name: 'repairDiag',
   doc: '',
   params: [{ name: 'toks', ty: 'toks' }, { name: 'kind', ty: 'int' }, { name: 't', ty: 'idx' }, { name: 'arg', ty: 'idx' }],
@@ -1384,9 +1452,11 @@ const repairDiag: Fn = {
       ]),
       ret(diag(v('kind'), v('t'), v('t'), n(-1), n(-1), v('t'))),
     ]),
+    // A template piece's invalid escape (riTplPiece, riTpl): t is the backslash's offset.
+    ...(cooked ? [if_(eq(v('kind'), n(DK_BADESC)), [ret(diag(v('kind'), v('t'), add(v('t'), n(1)), n(-1), n(-1), v('arg')))])] : []),
     ret(diag(v('kind'), v('t'), v('t'), n(-1), n(-1), v('arg'))),
   ],
-};
+});
 
 // ── Measure, then build (RecoveryTables.measure) ──
 // A longest match whose two candidates both enter one rule N at one position (RdRule.pick, a pair
@@ -1603,8 +1673,8 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // marks, printed with the native forms).
 // `measure` (RecoveryTables.measure): measure, then build, with its memo; `verify`: every kept outcome
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
-export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false): Fn[] {
-  return [rejectDiag, repairDiag, diagMessageOf(labels), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole, measure), ...(measure ? [riRuleInOf(whole, 'riRuleIn'), riMoOpen, riMeasure, riMoWin, riMoFind, riMoKeep, riMoReplay, riMemoOf(verify), ...(verify ? [riMoCheck] : [])] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure), riList, riStepOf(markup, flags), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole), riBpOf(rebind, whole),
+export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null): Fn[] {
+  return [rejectDiagOf(cooked !== null), repairDiagOf(cooked !== null), diagMessageOf(labels, cooked !== null), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole, measure), ...(measure ? [riRuleInOf(whole, 'riRuleIn'), riMoOpen, riMeasure, riMoWin, riMoFind, riMoKeep, riMoReplay, riMemoOf(verify), ...(verify ? [riMoCheck] : [])] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure), riList, riStepOf(markup, flags), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked), ...(cooked ? [riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
     riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riNat, riUnitOf(whole), riAttempts, riSkip, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...(measure ? MEMO_EXTERNS : []), ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
@@ -1612,6 +1682,6 @@ export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = 
 // The family for a grammar: the functions, the record Diag and the plan's int table `rt`.
 // `methods`: print only the engine methods (true), only the free functions (false), or all.
 // rbBracket is the native forms' (printed with them).
-export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false): string {
-  return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud, markup, whole, emptyEntry, stateKinds, flags, picks, measure, verify), [], [DIAG, BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true);
+export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null): string {
+  return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud, markup, whole, emptyEntry, stateKinds, flags, picks, measure, verify, cooked), [], [DIAG, BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true);
 }
