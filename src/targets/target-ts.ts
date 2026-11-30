@@ -1788,11 +1788,13 @@ ${ir.indent ? `  // TRANSITION (indent mode): no incremental document. A Doc reb
     lexError(): { off: number; message: string } | null { return lexErr === null ? null : { off: lexErr.off, message: lexError(text, lexErr).message }; },
     edit(edits: Edit[]): H | null {
       const oldText = text, oldToks = prevToks;
-      let relexed = 0;
-      // A lexer error (the generator's docRuntime): the text's own.
-      [text, prevToks, relexed, lexErr] = ${tsTarget.shared.relexEdits(ir, 'oldText', 'oldToks', 'edits')};
+      // A lexer error (the generator's docRuntime): the text's own. A malformed edit throws
+      // (editRange) before any state is assigned.
+      const [nextText, nextToks, relexed, nextErr] = ${tsTarget.shared.relexEdits(ir, 'oldText', 'oldToks', 'edits')};
+      text = nextErr === null ? nextText : applyEdits(oldText, edits);
+      prevToks = nextToks;
+      lexErr = nextErr;
       if (lexErr !== null) {
-        text = applyEdits(oldText, edits);
         prevToks = [];
         root = null;${topReuse ? `
         entries = [];
@@ -1902,6 +1904,13 @@ function shift_align(m: AlignMeta, delta: number): AlignMeta {
   return { off: m.off + delta, end: m.end + delta, kid: m.kid, pd: m.pd, fd: m.fd, flags: m.flags, td: m.td };
 }
 type Align = { oldN: number; newN: number; prefix: number; suffix: number; relexed: number; reused: number; streamEq?: boolean; treeEq?: boolean | null };
+// relex-family.ts editRange: a position (not inside a surrogate pair); a malformed edit.
+function editPos(s: string, p: number): boolean {
+  return Number.isInteger(p) && p >= 0 && p <= s.length && !((s.charCodeAt(p) & 0xFC00) === 0xDC00 && (s.charCodeAt(p - 1) & 0xFC00) === 0xD800);
+}
+function editReject(start: number, end: number, n: number): void {
+  throw new RangeError('edit: start ' + start + ', end ' + end + ' is not a range of the text (length ' + n + ')');
+}
 ${relexFamily}${reuseFamily}
 function toksFromMeta(text: string, meta: AlignMeta[]): Tok[] {
   return meta.map((m) => {
@@ -4080,10 +4089,13 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
     align(): TotalAlign | null { return align; },
     edit(edits: Edit[]): void {
       const oldText = text, oldToks = meta;
-      let relexed = 0;
-      [text, meta, relexed, err] = ${shared.relexEditsTotal(ir, 'oldText', 'oldToks', 'edits')};
+      // a malformed edit throws (editRange) before any state is assigned
+      const [nextText, nextMeta, nextRelexed, nextErr] = ${shared.relexEditsTotal(ir, 'oldText', 'oldToks', 'edits')};
       // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
-      if (err !== null) { text = applyEdits(oldText, edits); meta = []; relexed = 0; }
+      text = nextErr === null ? nextText : applyEdits(oldText, edits);
+      meta = nextErr === null ? nextMeta : [];
+      err = nextErr;
+      const relexed = nextErr === null ? nextRelexed : 0;
       const reused = reparse(${ir.reuse ? 'oldText, oldToks' : ''});
       align = { oldN: oldToks.length, newN: meta.length, relexed, reused };
       if (validate) align.streamEq = err !== null ? scanMetaTotal(text)[1] !== null : checkStreamEqTotal(text, meta);

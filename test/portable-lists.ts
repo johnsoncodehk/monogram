@@ -139,6 +139,18 @@ function unicodeParity(r: Runner, oracleOut: (src: string) => Outcome): void {
     }
   }
   console.log(`  javascript/unicode/${r.label}: ${editOk}/${UNICODE_EDITS.length} edit-sessions ≡ fresh`);
+  // An offset inside a character is not a position (relex-family.ts editRange): the edit is rejected
+  // and the Doc goes on as it was. Inside the surrogate pair of U+1F600 (TS, UTF-16 units) or inside
+  // its UTF-8 sequence and inside 'é''s (Go / Rust, bytes); the good edit is ASCII, the same offsets.
+  const inside: EditBatch[] = r.utf8Edits ? [[[12, 12, 'x']], [[16, 16, 'x']]] : [[[12, 12, 'x']]];
+  const init = 'const u = "\u{1F600}\u00e9";', good: EditBatch = [[0, 5, 'let']];
+  const inner = r.edit(JSON.stringify({ init, batches: [...inside, good] }), false);
+  const innerFresh = r.run('let' + init.slice(5));
+  if (inner.ok && innerFresh.ok && inner.cst === innerFresh.cst) console.log(`  javascript/unicode/${r.label}: ${inside.length} edits inside a character rejected, the Doc unchanged`);
+  else {
+    gate.failures++;
+    console.log(`  javascript/unicode/${r.label}: an edit inside a character: the session ≢ a fresh parse of the good edit's text (ok=${inner.ok} ${(inner.ok ? '' : inner.err ?? '').slice(0, 200)})`);
+  }
 }
 
 // The unexported top-level functions and methods of an emitted Go module whose name occurs nowhere

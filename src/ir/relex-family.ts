@@ -339,21 +339,29 @@ const checkStreamEqFn = (m: RelexMode): Fn => ({
   ],
 });
 
+// THE rule of a well-formed edit, for every document of every target: start and end are positions
+// of the text the edit applies to (each edit of a list against the text the previous one left) and
+// start <= end. A position is an integer 0 <= p <= len(text) in the target's offset unit that is
+// not strictly inside a character (`editPos`, the target's: its string encoding's). A malformed
+// edit is rejected (`editReject`, the target's: TS throws a RangeError, Go and Rust panic) before
+// the document changes: the documents assign their new state only after every edit applied.
 const editRangeFn = (): Fn => ({
   name: 'editRange',
-  doc: 'Edit range clamped to 0 <= start <= end <= n.',
-  params: [{ name: 'n', ty: 'int' }, { name: 'e', ty: 'edit' }],
+  doc: 'The edit\'s range in text, which it must be a range of (editReject otherwise).',
+  params: [{ name: 'text', ty: 'str' }, { name: 'e', ty: 'edit' }],
   ret: ['int', 'int'],
   body: [
     let_('start', 'int', { k: 'editInt', e: x('e'), f: 'start' }),
-    if_(lt('start', I(0)), [set('start', I(0))]),
-    if_(gt('start', 'n'), [set('start', 'n')]),
     let_('end', 'int', { k: 'editInt', e: x('e'), f: 'end' }),
-    if_(lt('end', 'start'), [set('end', 'start')]),
-    if_(gt('end', 'n'), [set('end', 'n')]),
+    if_({ k: 'not', e: and(le('start', 'end'), call('editPos', 'text', 'start'), call('editPos', 'text', 'end')) }, [{ k: 'run', call: call('editReject', 'start', 'end', len('text')) }]),
     ret('start', 'end'),
   ],
 });
+// The target's own routines of the rule above (printed with each target's documents).
+const editExterns = (): Fn[] => [
+  { name: 'editPos', doc: '', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['bool'], body: [], extern: true },
+  { name: 'editReject', doc: '', params: [{ name: 'start', ty: 'int' }, { name: 'end', ty: 'int' }, { name: 'n', ty: 'int' }], ret: [], body: [], extern: true },
+];
 
 const applyEditsFn = (): Fn => ({
   name: 'applyEdits',
@@ -363,7 +371,7 @@ const applyEditsFn = (): Fn => ({
   body: [
     let_('out', 'str', { k: 'own', e: x('text') }),
     { k: 'forEach', v: 'e', list: x('edits'), body: [
-      { k: 'letCall', names: ['start', 'end'], call: call('editRange', len('out'), 'e') },
+      { k: 'letCall', names: ['start', 'end'], call: call('editRange', 'out', 'e') },
       set('out', { k: 'splice', s: x('out'), a: x('start'), b: x('end'), ins: { k: 'editText', e: x('e') } }),
     ] },
     ret('out'),
@@ -675,7 +683,7 @@ function relexEditsFn(m: RelexMode): Fn {
       let_('curToks', 'metas', { k: 'own', e: x('toks') }),
       let_('relexed', 'int', I(0)),
       { k: 'forEach', v: 'e', list: x('edits'), body: [
-        { k: 'letCall', names: ['start', 'end'], call: call('editRange', len('curText'), 'e') },
+        { k: 'letCall', names: ['start', 'end'], call: call('editRange', 'curText', 'e') },
         let_('ins', 'str', { k: 'editText', e: x('e') }),
         let_('next', 'str', { k: 'splice', s: x('curText'), a: x('start'), b: x('end'), ins: x('ins') }),
         { k: 'letCall', names: ['stepToks', 'stepRelexed', 'err'], call: call(nm(m, 'windowRelexStep'), 'curText', 'curToks', 'next', 'start', 'end', 'ins') },
@@ -699,7 +707,7 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
   const u = new UnitSets();
   if (!perToken(m)) fns.push(toMetaFn());
   if (m.elements) fns.push(relexDepthFn());
-  fns.push(scanMetaToksFn(m), scanMetaFn(m), checkStreamEqFn(m), editRangeFn(), applyEditsFn());
+  fns.push(scanMetaToksFn(m), scanMetaFn(m), checkStreamEqFn(m), ...editExterns(), editRangeFn(), applyEditsFn());
   if (m.window) {
     fns.push(findTokAtOffKindFn());
     if (m.regex) fns.push(reconstructParensFn(), parenStacksEqFn());

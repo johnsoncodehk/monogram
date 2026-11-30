@@ -411,8 +411,9 @@ const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean): Fn => {
   // them (a root has no sibling, and no step of the entry runs there), so where a repair fires (a bar
   // near: the attempt before failed there, riUnitOf) the tokens left are extra, one `$error` node of
   // them all (riSkip with no element), the candidate's last child, as the extra token before its first
-  // token is its first.
-  const tail: Stmt[] = whole ? [if_(and(v('ok'), ge(v('own'), n(1)), ge(call('enPeekKid'), n(0)), call('riNear', call('enPos'))), [run('riSkip', n(-1), n(-1))])] : [];
+  // token is its first. Only when the attempt recorded no failure past them (riTailOk): a failure
+  // farther on is where the next bar goes, a repair inside the tokens left (`a: (b`: the missing ')').
+  const tail: Stmt[] = whole ? [if_(and(v('ok'), ge(v('own'), n(1)), call('riTailOk')), [run('riSkip', n(-1), n(-1))])] : [];
   // (the empty alternative taken alone is unguarded, as the native rule's SINGLE form)
   const cand: Stmt = if_(emptyEntry ? or(v('e0'), call('riGuard', atR(v('a'), 0))) : call('riGuard', atR(v('a'), 0)), [
     let_('c', call('enSh')),
@@ -897,7 +898,7 @@ const riBpOf = (rebind: boolean, whole: boolean): Fn => method('riBpIn', [['r', 
   ]),
   // The scope's entry (own 1, 2) with tokens left: where a repair fires they are extra, one `$error`
   // node of them all, and the entry's node holds it as its last child (riRdInOf's tail).
-  ...(whole ? [if_(and(ge(v('own'), n(1)), ge(call('enPeekKid'), n(0)), call('riNear', call('enPos'))), [run('riSkip', n(-1), n(-1)), run('enFinLed', v('r'), v('sb'), v('leftOff'), v('start'))])] : []),
+  ...(whole ? [if_(and(ge(v('own'), n(1)), call('riTailOk')), [run('riSkip', n(-1), n(-1)), run('enFinLed', v('r'), v('sb'), v('leftOff'), v('start'))])] : []),
   // A sub-parse's capped flag is not this node's (PrattLowering.bpClose).
   run('enSetSt', n(ST_CAPPED), n(0)),
   run('enSetSt', n(ST_FORM), v('fm')),
@@ -1060,6 +1061,18 @@ const riWinDrop = method('riWinDrop', [], [], [
     inc('i', n(3)),
   ]),
   run('enRmCut', v('j')),
+]);
+// Whether the scope's entry, stopped here with tokens left, takes them as one trailing `$error`
+// (riRdInOf's tail, riBpIn's): a repair fires here (riNear) and the attempt recorded no failure where
+// the next attempt would place a bar (past here and past the last bar: riAttempts). Such a failure
+// lies inside the tokens left, where a closer repair may be (`a: (b`: ')' missing at the end, not
+// `(b` extra): the attempt fails instead and the next one repairs there; when that one stops here
+// again (its failure at a bar already), the tokens left are extra.
+const riTailOk = method('riTailOk', [], ['bool'], [
+  let_('p', call('enPos')),
+  let_('f', rm(RM_FAIL)),
+  let_('nb', rm(RM_NB)),
+  ret(and(ge(call('enPeekKid'), n(0)), call('riNear', v('p')), or(bin('le', v('f'), v('p')), and(gt(v('nb'), n(0)), bin('le', v('f'), call('enRm', add(n(RM_BARS - 1), v('nb')))))))),
 ]);
 // Whether a repair can fire at token p (riRep, nothing recorded).
 const riNear = method('riNear', [['p', 'int']], ['bool'], [
@@ -1302,7 +1315,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // marks, printed with the native forms).
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false, picks = false): Fn[] {
   return [rejectDiag, repairDiag, diagMessageOf(labels), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks), riList, riStepOf(markup), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole), riBpOf(rebind, whole),
-    riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, riErrNode, riRepNode, riMissOf(markup), riNat, riUnitOf(whole), riAttempts, riSkip, riTotal, riErrTok, ...ENGINE_EXTERNS, ...(markup ? MARKUP_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...TEXT_EXTERNS,
+    riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(markup), riNat, riUnitOf(whole), riAttempts, riSkip, riTotal, riErrTok, ...ENGINE_EXTERNS, ...(markup ? MARKUP_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 
