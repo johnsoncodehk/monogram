@@ -3978,6 +3978,7 @@ export const goTarget = defineParserTarget({
   lowering: goLowering,
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
     const ir = portableIR(grammar, FACTS);
+    if (ir.markup) throw new Error('goTarget: markup-mode grammars are not printed yet (the TS target prints them)');
     // A shape-building parser needs Lowering.shape, which this target does not have yet: refused.
     if (opts.shape) shared.shapeFamily(shared.shapePlan(opts.shape, ir));
     const ids = buildLexIdPlan(ir);
