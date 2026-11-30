@@ -552,7 +552,7 @@ const Expr = rule($ => [
   [$, ...bracketIndex($)],
   [$, sameLine, '!'],   // TS non-null assertion — RESTRICTED (no line break before `!`, like postfix ++/--); a LHS-chain tail (access can follow: `x!.y`, `x!()`)
   [$, field('question', '?'), inCtx(field('then', $)), field('colon', ':'), field('otherwise', $)],
-  [$, 'as', Type],
+  [$, sameLine, 'as', Type],
   [$, field('instanceofKeyword', 'instanceof'), $],
   [$, field('inKeyword', 'in'), $],
   [$, Template],
@@ -608,7 +608,7 @@ const Expr = rule($ => [
     arm('exprOutside', when('~yield'), sameLine, not(not(alt(Ident, Number_, HexNumber, OctalNumber, BinaryNumber, BigInt_, String_))), $),
   ), alt(arm('star', sameLine, field('asterisk', '*'), $), arm('expr', opt(sameLine, $)))))),
   ['(', inCtx(field('first', $), many(field('comma', ','), field('rest', $))), ')'],
-  [$, 'satisfies', Type],
+  [$, sameLine, 'satisfies', Type],
   arm('import_', field('importKeyword', 'import'), field('form', alt(arm('call', '(', inCtx(field('source', $)), ')'), arm('meta', '.', field('metaKeyword', alt('meta', 'defer', 'source'))), arm('typeArguments', ...typeArgsInExpr(), opt('(', inCtx(sep($, ',')), ')'))))),   // import(e) | import.meta | import.defer / import.source (tsc's parser reads `import.` and a name as a MetaProperty; a call after it is the call LED) | import<T>(args) (instantiation-expression; checker rejects)
   PrivateField,
   HexNumber, OctalNumber, BinaryNumber, BigInt_,

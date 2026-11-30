@@ -24,7 +24,7 @@
 import type { Grammar, IdentifierClasses, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
-import { KIND, type MarkupContainer, analyzeGrammar, reenteredSites, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
+import { KIND, type MarkupContainer, analyzeGrammar, reenteredSites, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, ledConnector, tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
 import { nameRule, syntaxKey, type RuleNames } from '../grammar/grammar-names.ts';
 import { collectLiterals, ctxEquation, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenBlockPatternFirstCharSet, tokenPatternCharLoop, tokenPatternFirstCharSet } from '../grammar/token-pattern.ts';
@@ -2856,8 +2856,8 @@ function buildPratt(
     const rest = hasSameLine ? restAll.slice(1) : restAll;
     if (!hasSameLine && rest[0].type === 'op') { sawBinary = true; continue; }
     if (rest[0].type === 'postfix') { sawPostfix = true; postfixSameLine = hasSameLine; continue; }   // postfix operator (`x++`), restricted when `$ sameLine ++`
-    if (rest[0].type === 'literal') {
-      const conn = rest[0].value;
+    const conn = ledConnector(restAll);
+    if (conn !== null) {
       const prec = a.ledPrecByConnector.get(conn);   // { lbp, rhsBp } for ternary/in/instanceof
       const steps = rest.map((it) => stepOfPratt(it));
       const last = steps[steps.length - 1];

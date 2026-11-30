@@ -2,7 +2,7 @@ import type { Grammar, RuleExpr, RuleDecl, TokenPattern } from '../grammar/types
 import { collectLiterals, contextFreeView, isKeywordLiteral, ZERO_WIDTH_MARKERS, isZeroWidthMarker } from '../grammar/grammar-utils.ts';
 import { buildLr, END, type LeafGraph, type LrAnalysis } from './lr-automaton.ts';
 import { info as tokenPatternInfo, continuesAt, type CSet } from '../grammar/lex-match-plan.ts';
-import { analyzeGrammar, findEntryRule, hasMarker } from '../grammar/grammar-analysis.ts';
+import { analyzeGrammar, findEntryRule, hasMarker, ledConnector } from '../grammar/grammar-analysis.ts';
 import { identifierClassesOf, uniClassRanges, uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
 import { positionRules, propertyOverrideName, scopeToCapture, tokenCapture, declarationNames, literalRole, identifierNameHints, type PositionRule, type SiblingSelector } from './highlight-roles.ts';
 import { tokenPatternFirstCharSet, type TokenPatternFirstSet, tokenPatternIsNever, tokenPatternLiteralPrefix, tokenPatternLiteralPrefixes, tokenPatternSource, tokenPatternStringDelimiters, tokenPatternTrailingCharClass } from '../grammar/token-pattern.ts';
@@ -943,8 +943,8 @@ function buildPrattRule(rule: RuleDecl, ctx: GrammarJsContext): string {
   for (const [i, ab] of atomBranches.entries()) {
     if (isContinuation(ab)) {
       const alt = atomAlts[i];
-      const connector = alt.type === 'seq' ? alt.items.slice(1).find(x => !ASSERTION_KINDS.has(x.type)) : undefined;
-      const led = connector?.type === 'literal' ? bp.ledPrecByConnector.get(connector.value) : undefined;
+      const connector = alt.type === 'seq' ? ledConnector(alt.items.slice(1)) : null;
+      const led = connector !== null ? bp.ledPrecByConnector.get(connector) : undefined;
       const num = led?.lbp ?? high;
       const dyn = (b: string) => order.dynamic.has(i) ? `prec.dynamic(${order.dynamic.get(i)}, ${b})` : b;
       if (order.yields.has(i)) {

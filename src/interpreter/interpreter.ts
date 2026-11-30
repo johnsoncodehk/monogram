@@ -1,7 +1,7 @@
 import type { Grammar, RuleExpr, RuleDecl } from '../grammar/types.ts';
 import { ctxEquation, ctxSpan, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenEscapeValidPatternSource } from '../grammar/token-pattern.ts';
-import { analyzeGrammar, entryDerivesEmpty, findEntryRule, markupContainerOf, reenteredRules } from '../grammar/grammar-analysis.ts';
+import { analyzeGrammar, entryDerivesEmpty, findEntryRule, ledConnector, markupContainerOf, reenteredRules } from '../grammar/grammar-analysis.ts';
 import { compileTokenizer, lexSpecOf, type Token } from './lexer.ts';
 import { assignTargetWalker } from './assign-targets-cst.ts';
 
@@ -101,25 +101,26 @@ export function createParser(grammar: Grammar) {
   const gtLeads = new Set([...gtComps].map((c) => c[0]));   // the characters a composite begins at (compositeLeads)
 
 
-  // Per-LED binding-power lookup (object-keyed like ledFirst): a led whose first
-  // connector literal has a declared LedPrec is precedence-gated; chainRhs leds must
-  // end in a self-operand (the trailing ref the chain re-parses at the level's bp).
+  // Per-LED binding-power lookup (object-keyed like ledFirst): a led whose connector
+  // (ledConnector: its first literal, past a leading `sameLine`) has a declared LedPrec is
+  // precedence-gated; chainRhs leds must end in a self-operand (the trailing ref the chain
+  // re-parses at the level's bp).
   const ledPrecOf = new Map<object, { lbp: number; rhsBp: number | null }>();
   // A gated led (LedPrec.when): it exists only where the word passes the test.
   const ledWhenOf = new Map<object, { mask: number; val: number }>();
   const ledWhen = new Map((grammar.ledPrecs ?? []).flatMap((lp) => (lp.when !== undefined ? [[lp.connector, whenTest(lp.when, grammar.params)] as const] : [])));
   for (const [ruleName, { leds }] of prattClassified.entries()) {
     for (const led of leds) {
-      const first = led.items[0];
-      if (first?.type !== 'literal') continue;
-      const gate = ledWhen.get(first.value);
+      const conn = ledConnector(led.items);
+      if (conn === null) continue;
+      const gate = ledWhen.get(conn);
       if (gate !== undefined) ledWhenOf.set(led, gate);
-      const lp = ledPrecByConnector.get(first.value);
+      const lp = ledPrecByConnector.get(conn);
       if (!lp) continue;
       if (lp.rhsBp !== null) {
         const last = led.items[led.items.length - 1];
         if (!(last?.type === 'ref' && last.name === ruleName)) {
-          throw new Error(`ledPrec ${first.value}: chainRhs requires a trailing self-operand`);
+          throw new Error(`ledPrec ${conn}: chainRhs requires a trailing self-operand`);
         }
       }
       ledPrecOf.set(led, lp);
@@ -168,9 +169,11 @@ export function createParser(grammar: Grammar) {
   // First token of each Pratt LED continuation (the element right after `$`), so
   // the LED loop can skip leds whose continuation can't begin with the lookahead
   // — that loop was otherwise ~97% wasted matchSeq attempts that fail on token 1.
+  // A led restricted to its operand's line (`[$, sameLine, 'as', Type]`) begins at the item after
+  // the zero-width `sameLine`, as its connector does (ledConnector).
   const ledFirst = new Map<object, FirstTok>();
   for (const { leds } of prattClassified.values()) {
-    for (const led of leds) ledFirst.set(led, firstTokenOf({ type: 'seq', items: led.items } as RuleExpr));
+    for (const led of leds) ledFirst.set(led, firstTokenOf({ type: 'seq', items: led.items[0]?.type === 'sameLine' ? led.items.slice(1) : led.items } as RuleExpr));
   }
 
   // ── Mixfix operand re-bound info ──
@@ -265,10 +268,10 @@ export function createParser(grammar: Grammar) {
   const classifyTail = (it: RuleExpr[], ruleName: string): void => {
     if (it.length === 0) return;
     if (it[0].type === 'op' || it[0].type === 'postfix') return;   // operator LEDs, not tails
-    const conn = it[0].type === 'sameLine' ? it[1] : it[0];
+    const conn = ledConnector(it);
     const last = it[it.length - 1];
     const lastIsOperand = selfRefName(last, ruleName);                // open binary/ternary operand
-    const wordConnector = conn?.type === 'literal' && /^[A-Za-z]/.test(conn.value);
+    const wordConnector = conn !== null && /^[A-Za-z]/.test(conn);
     if (!lastIsOperand && !wordConnector) accessTailLeds.add(it);
     // A trailing NEGATIVE lookahead closes the tail: the construct asserts that nothing of its kind
     // follows (`Foo<T>` then no `(`). A positive one (`not(not(X))`, Python's `&t_lookahead`) asserts
