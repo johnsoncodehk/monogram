@@ -522,8 +522,9 @@ export interface IndentConfig {
     activateTokens: string[];    // boundary tokens that ACTIVATE the pending prologue for the doc they head (e.g. ['DocStart'] — `---`)
     resetTokens: string[];       // boundary tokens that RESET the handle set to the builtins (e.g. ['DocEnd'] — `...`)
     builtinHandles: string[];    // handles always valid without declaration (e.g. ['!', '!!'])
-    handlePattern: string;       // ^-anchored regex; group 1 = the handle prefixing a TAG token (e.g. '(![0-9A-Za-z-]*!|!)')
-    directiveHandlePattern: string; // regex over a DIRECTIVE token's text; group 1 = the handle it declares (e.g. '%TAG[ \\t]+(![0-9A-Za-z-]*!|!)')
+    // Token patterns, not regex sources: every engine that lexes the grammar matches them.
+    handle: TokenPattern;        // the handle a TAG token's text begins with (e.g. `!name!`, `!!` or `!`)
+    directiveLead: TokenPattern; // what stands before the handle a DIRECTIVE token declares (e.g. `%TAG` and the blanks after it): the directive's text is searched for the lead followed by a handle
   };
 }
 

@@ -574,8 +574,10 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
   }
   if (tagScope) {
     emit(`const LX_TAG_BUILTINS = new Set(${J(tagScope.builtinHandles)});`);
-    emit(`const LX_TAG_HANDLE = new RegExp(${J(tagScope.handlePattern)});`);
-    emit(`const LX_TAG_DIRECTIVE = new RegExp(${J(tagScope.directiveHandlePattern)});`);
+    // group 1: the handle a tag begins with / the handle after a directive's lead
+    const handleSrc = tokenPatternSource({ pattern: tagScope.handle });
+    emit(`const LX_TAG_HANDLE = new RegExp(${J(`^(${handleSrc})`)});`);
+    emit(`const LX_TAG_DIRECTIVE = new RegExp(${J(`(?:${tokenPatternSource({ pattern: tagScope.directiveLead })})(${handleSrc})`)});`);
   }
   if (indent && plainContDecl) emit(`const LX_PLAIN_FLOW = new RegExp(${J(`^(?:${tokenPatternSource(plainContDecl)})`)});`);
 
