@@ -524,7 +524,7 @@ export interface IndentConfig {
     builtinHandles: string[];    // handles always valid without declaration (e.g. ['!', '!!'])
     // Token patterns, not regex sources: every engine that lexes the grammar matches them.
     handle: TokenPattern;        // the handle a TAG token's text begins with (e.g. `!name!`, `!!` or `!`)
-    directiveLead: TokenPattern; // what stands before the handle a DIRECTIVE token declares (e.g. `%TAG` and the blanks after it): the directive's text is searched for the lead followed by a handle
+    directiveLead: TokenPattern; // what stands before the handle a DIRECTIVE token declares (e.g. `%TAG` and the blanks after it): the directive's text is searched for the first place where the lead matches and a handle follows it
   };
 }
 

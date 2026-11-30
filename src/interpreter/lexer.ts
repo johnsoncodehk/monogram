@@ -574,10 +574,11 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
   }
   if (tagScope) {
     emit(`const LX_TAG_BUILTINS = new Set(${J(tagScope.builtinHandles)});`);
-    // group 1: the handle a tag begins with / the handle after a directive's lead
+    // The handle a tag begins with (group 1); in a directive, the lead matched on its own (the
+    // lookahead and its back-reference: no backing up into it) and then the handle (group 2).
     const handleSrc = tokenPatternSource({ pattern: tagScope.handle });
     emit(`const LX_TAG_HANDLE = new RegExp(${J(`^(${handleSrc})`)});`);
-    emit(`const LX_TAG_DIRECTIVE = new RegExp(${J(`(?:${tokenPatternSource({ pattern: tagScope.directiveLead })})(${handleSrc})`)});`);
+    emit(`const LX_TAG_DIRECTIVE = new RegExp(${J(`(?=(${tokenPatternSource({ pattern: tagScope.directiveLead })}))\\1(${handleSrc})`)});`);
   }
   if (indent && plainContDecl) emit(`const LX_PLAIN_FLOW = new RegExp(${J(`^(?:${tokenPatternSource(plainContDecl)})`)});`);
 
@@ -815,7 +816,7 @@ export function emitLexer(spec: LexSpec, st: LexerSymtab, opts: { ts: boolean; w
     const ks = (names: string[]) => { const v = names.map(n => st.typeKind.get(n)).filter((k): k is number => k !== undefined); return v.length ? v.map(k => `k === ${k}`).join(' || ') : 'false'; };
     emit(`    if (${ks(tagScope.directiveTokens)}) {`);
     emit(`      const m = LX_TAG_DIRECTIVE.exec(source.slice(rawOff, rawEnd));`);
-    emit(`      if (m && m[1]) pendingHandles.add(m[1]);`);
+    emit(`      if (m && m[2]) pendingHandles.add(m[2]);`);
     emit(`    } else if (${ks(tagScope.activateTokens)}) {`);
     emit(`      declaredHandles.clear();`);
     emit(`      for (const h of LX_TAG_BUILTINS) declaredHandles.add(h);`);
