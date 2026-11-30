@@ -298,7 +298,7 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: '1+2*3', batches: [[[3, 3, '4']]] },
     { init: '1+2*3', batches: [[[1, 3, '']]] },
     { init: '1+2*3', batches: [[[2, 5, '(7-8)']]] },
-    { init: '1+2*3', batches: [[[0, 0, '9-']], [[7, 8, '']]] },
+    { init: '1+2*3', batches: [[[0, 0, '9-']], [[6, 7, '']]] },
     { init: calcLargeInit, batches: [[[600, 601, '9']]], large: true, maxRelexed: 8 },
     { init: '1 2;', batches: [[[1, 2, '']]] },
     { init: calcLargeInit, batches: [[[calcLargeInit.length, calcLargeInit.length, '+4']]], maxRelexed: 5 },

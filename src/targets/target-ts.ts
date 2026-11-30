@@ -1738,7 +1738,7 @@ ${ir.indent ? `  // TRANSITION (indent mode): no incremental document. A Doc reb
     edit(edits: Edit[]): H | null {
       const oldText = text, oldToks = prevToks;
       // A lexer error (the generator's docRuntime): the text's own. A malformed edit throws
-      // (editRange) before the Doc changes: its state is assigned only after every edit applied.
+      // (editRange) before any state is assigned.
       const [nextText, nextToks, relexed, nextErr] = ${tsTarget.shared.relexEdits(ir, 'oldText', 'oldToks', 'edits')};
       text = nextErr === null ? nextText : applyEdits(oldText, edits);
       prevToks = nextToks;
@@ -1853,8 +1853,7 @@ function shift_align(m: AlignMeta, delta: number): AlignMeta {
   return { off: m.off + delta, end: m.end + delta, kid: m.kid, pd: m.pd, fd: m.fd, flags: m.flags, td: m.td };
 }
 type Align = { oldN: number; newN: number; prefix: number; suffix: number; relexed: number; reused: number; streamEq?: boolean; treeEq?: boolean | null };
-// A position of s (relex-family.ts editRange): an integer 0 <= p <= length, not between the two
-// halves of a surrogate pair.
+// relex-family.ts editRange: a position (not inside a surrogate pair); a malformed edit.
 function editPos(s: string, p: number): boolean {
   return Number.isInteger(p) && p >= 0 && p <= s.length && !((s.charCodeAt(p) & 0xFC00) === 0xDC00 && (s.charCodeAt(p - 1) & 0xFC00) === 0xD800);
 }
@@ -4034,8 +4033,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
     align(): TotalAlign | null { return align; },
     edit(edits: Edit[]): void {
       const oldText = text, oldToks = meta;
-      // A malformed edit throws (editRange) before the document changes: its state is assigned
-      // only after every edit applied.
+      // a malformed edit throws (editRange) before any state is assigned
       const [nextText, nextMeta, nextRelexed, nextErr] = ${shared.relexEditsTotal(ir, 'oldText', 'oldToks', 'edits')};
       // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
       text = nextErr === null ? nextText : applyEdits(oldText, edits);
