@@ -106,8 +106,11 @@ const RECOVERY_FARTHEST_FLOOR: Record<string, number> = { javascript: 5329, type
 // record. [SINGLE mutants, the denominator]. Like the farthest floor above, the record is re-measured
 // when an accept row or a grammar literal redraws the mutants; say why in a line here when it moves.
 // Recorded on master ca4bb906 (land/recovery-single-measure): the gate's mutants, every target alike.
+// javascript 315/480 -> 339/557, typescript 685/1112 -> 723/1229 (land/template-escape-by-parser): the
+// template-escape accept rows redraw the mutants; on the old mutants (those rows left out of the draw)
+// the branch measures 315/480 and 685/1112 exactly, on every target.
 const RECOVERY_SINGLE_RECORD: Record<string, [number, number]> = {
-  javascript: [315, 480], typescript: [685, 1112], calc: [25, 29], cappedcalc: [18, 20], envspec: [11, 15], envtpl: [4, 6],
+  javascript: [339, 557], typescript: [723, 1229], calc: [25, 29], cappedcalc: [18, 20], envspec: [11, 15], envtpl: [4, 6],
   html: [22, 35], wholeentry: [10, 11], prattentry: [4, 6], emptyentry: [2, 3], indentframe: [7, 10], yaml: [4, 22], nestedentry: [9, 14],
 };
 const FARTHEST_HINT = / \[farthest: offset (\d+) near [\s\S]*\]$/;
