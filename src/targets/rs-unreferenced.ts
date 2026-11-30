@@ -1,10 +1,6 @@
-// The emitted Rust module keeps only the top-level items something reaches. The Rust printer writes
-// its runtime library (helpers, tables, constants, small structs) as text, whole; which of it a
-// grammar's rules use is known only once the rules are printed, so the one place that decides it is
-// the printed module itself (as js-unreferenced.ts for the JavaScript-syntax targets): a top-level
-// item is kept when a kept item names it, starting from every `pub` item, every `impl` / `trait` /
-// `macro_rules!` block, `fn main`, `const _` and every inner attribute. What nothing reaches is not
-// printed (rustc's dead_code lint would otherwise report it in the user's build).
+// The Rust syntax of the shared pass that keeps only the top-level items something reaches
+// (src/ir/unreferenced.ts): the roots are every `pub` item, every `impl` / `trait` /
+// `macro_rules!` block, `fn main`, `const _` and every inner attribute.
 //
 // Only whole top-level items go: a method, field or macro rule nothing uses is decided where it is
 // printed. The scanner knows the syntax the printer writes: line and block comments, string literals
@@ -15,7 +11,7 @@
 // identifier that is not a field or method (`.name`); an occurrence inside a string or comment does
 // not count.
 
-interface Item { text: string; names: string[]; refs: Set<string>; root: boolean }
+import { keepReached } from '../ir/unreferenced.ts';
 
 const isIdStart = (c: number): boolean => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
 const isId = (c: number): boolean => isIdStart(c) || (c >= 48 && c <= 57);
@@ -91,16 +87,5 @@ function declared(text: string): { names: string[]; root: boolean } {
 }
 
 export function dropUnreferencedRs(src: string): string {
-  const items: Item[] = split(src).map(({ text, refs }) => ({ text, refs, ...declared(text) }));
-  const byName = new Map<string, Item[]>();
-  for (const s of items) for (const nm of s.names) { const l = byName.get(nm); if (l) l.push(s); else byName.set(nm, [s]); }
-  const kept = new Set<Item>();
-  const work: Item[] = [];
-  const keep = (s: Item): void => { if (!kept.has(s)) { kept.add(s); work.push(s); } };
-  for (const s of items) if (s.root) keep(s);
-  while (work.length > 0) {
-    const s = work.pop()!;
-    for (const r of s.refs) for (const d of byName.get(r) ?? []) if (d !== s) keep(d);
-  }
-  return items.filter((s) => kept.has(s)).map((s) => s.text).join('');
+  return keepReached(split(src).map(({ text, refs }) => ({ text, refs, ...declared(text) }))).map((s) => s.text).join('');
 }
