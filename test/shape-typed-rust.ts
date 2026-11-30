@@ -54,6 +54,18 @@ const want = (shape: AnyShape, src: string): string => {
   try { return `A\t${JSON.stringify(canon(JSON.parse(JSON.stringify(evaluateShape(shape, createParser(shape.source).parse(src), src) ?? null))))}`; }
   catch (e) { return /Parse error|Unexpected character/.test(String(e)) ? 'R' : 'M'; }
 };
+/** The Rust parser's offsets are BYTES, the evaluator's UTF-16 units: a source with a non-ASCII character (a BOM) is compared
+ * after mapping the typed AST's `start` / `end` (the node keys of these shapes) to units. */
+function utf16Offsets(v: unknown, src: string): unknown {
+  if (!/[^\x00-\x7f]/.test(src)) return v;
+  const at = new Map<number, number>();
+  let b = 0;
+  for (let i = 0; i < src.length;) { const cp = src.codePointAt(i)!; at.set(b, i); b += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4; i += cp > 0xffff ? 2 : 1; }
+  at.set(b, src.length);
+  const walk = (x: unknown): unknown => Array.isArray(x) ? x.map(walk) : x !== null && typeof x === 'object'
+    ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, (k === 'start' || k === 'end') && typeof y === 'number' ? (at.get(y) ?? y) : walk(y)])) : x;
+  return walk(v);
+}
 let failures = 0, rows = 0;
 const kinds = new Map<string, number>();
 function check(name: string, shape: AnyShape, srcs: string[], quiet = false): void {
@@ -65,11 +77,12 @@ function check(name: string, shape: AnyShape, srcs: string[], quiet = false): vo
   // assigned and never read), plus Parser methods (look_end, look_reset, sh_tag, finish), EntryMeta's
   // fields and Ast helpers the shape plan does not call. This line takes RUSTC_LINTS when they are 0.
   cachedRustc(['-A', 'warnings', '-C', 'opt-level=1', file, '-o', bin], { timeout: 600_000 });
-  const out = execFileSync(bin, { input: srcs.join('\0') }).toString().trimEnd().split('\n');
+  // maxBuffer: the whole-file JSON of the tsc rows is several MB now that types are mapped (the default is 1 MB)
+  const out = execFileSync(bin, { input: srcs.join('\0'), maxBuffer: 1 << 30 }).toString().trimEnd().split('\n');
   srcs.forEach((src, i) => {
     const line = out[i] ?? '';
     // A lex error panics in parse_with (the interpreter throws it too): a rejection.
-    const got = /^P\tUnexpected character/.test(line) ? 'R' : line.startsWith('A\t') ? `A\t${JSON.stringify(canon(JSON.parse(line.slice(2))))}` : line.slice(0, 1);
+    const got = /^P\tUnexpected character/.test(line) ? 'R' : line.startsWith('A\t') ? `A\t${JSON.stringify(canon(utf16Offsets(JSON.parse(line.slice(2)), src)))}` : line.slice(0, 1);
     const w = want(shape, src);
     rows++; kinds.set(`${name} ${got.slice(0, 1)}`, (kinds.get(`${name} ${got.slice(0, 1)}`) ?? 0) + 1);
     if (got !== w) { failures++; if (quiet && failures > 20) return; console.error(`✗ ${name} ${JSON.stringify(src).slice(0, 200)}:\n    ${got[0] === 'A' && w[0] === 'A' ? firstDiff(JSON.parse(got.slice(2)), JSON.parse(w.slice(2))) : `rust ${line.slice(0, 300)}\n    eval ${w.slice(0, 300)}`}`); }
