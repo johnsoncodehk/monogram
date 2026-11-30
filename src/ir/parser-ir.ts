@@ -880,7 +880,7 @@ export const tplEndKids = (ir: ParserIR, ids: LexIdPlan): number[] => (ir.tpl ? 
 // The kinds of an element region's own tokens. They carry no literal id (0), whatever their text:
 // the parser matches a literal by its id alone, and a region token is never a literal (the
 // interpreter's lexer records 0 for them too). A Doc that rebuilds ids from text tests this class.
-export const regionKids = (ir: ParserIR, ids: LexIdPlan): number[] => elementTokens(ir.elements).map((n) => kidOf(ids, n));
+export const regionKids = (ir: ParserIR, ids: LexIdPlan): number[] => [...elementTokens(ir.elements), ...markupTokens(ir.markup)].map((n) => kidOf(ids, n));
 // The token names an element region lexes itself (never the ordinary scan).
 // The brace counting of an element lexer's holes (frame kinds 0 template hole, 1 element hole):
 // per punctuation literal, the frame kinds whose count it changes and by how much (a count sits

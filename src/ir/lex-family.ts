@@ -1041,8 +1041,8 @@ export const MK_TEXT = 0, MK_RAW = 1, MK_OPEN = 2, MK_CLOSE = 3, MK_NAMED = 4, M
 function markupFns(ir: ParserIR, m: MarkupPlan, b: LexScan): Fn[] {
   const ids = buildLexIdPlan(ir);
   const fns: Fn[] = [];
-  const no = (what: string): never => { throw new Error(`portable: markup mode: ${what}`); };
-  const tokOf = (name: string): LexTok => ir.tokens.find((t) => t.name === name) ?? no(`no lexer token '${name}'`);
+  const no = (what: string): never => { throw new Error(`portable: markup mode refuses this grammar: ${what}`); };
+  const tokOf = (name: string): LexTok => ir.tokens.find((t) => t.name === name) ?? no(`the plan names a token the lexer has not, ${name}`);
   const kid = (name: string): Expr => I(kidOf(ids, name));
   const delims = [m.tagOpen, m.tagClose, ...(m.closeMarker ? [m.closeMarker] : []), ...(m.assign ? [m.assign] : [])];
   if (delims.some((d) => /[A-Za-z]/.test(d))) no('a delimiter with a letter (delimiters are compared exactly)');
@@ -1068,6 +1068,7 @@ function markupFns(ir: ParserIR, m: MarkupPlan, b: LexScan): Fn[] {
   const callN = (fn: string, ...args: Ex[]): Expr => ({ k: 'call', fn, args: args.map(x) });
   // Lowercasing, as the interpreter's toLowerCase gives for the text a tag name can be: the ASCII
   // fold, and U+212A (KELVIN SIGN), the one character beyond ASCII that lowercases into ASCII (k).
+  const KELVIN = String.fromCharCode(0x212a);
   const low = (v: string, at: Ex): Stmt[] => [let_(v, code(at)), if_(and(ge(v, I(65)), le(v, I(90))), [set(v, add(v, I(32)))])];
   fns.push({
     name: MK_FOLD_FN,
@@ -1078,7 +1079,7 @@ function markupFns(ir: ParserIR, m: MarkupPlan, b: LexScan): Fn[] {
       while_(lt('i', 'b'), [
         if_(ge('j', len('s')), [NONE]),
         ...low('u', 'i'),
-        if_(hasAt('j', '\u212a'), [if_(ne('u', I(107)), [NONE]), set('j', add('j', litLen('\u212a')))], [
+        if_(hasAt('j', KELVIN), [if_(ne('u', I(107)), [NONE]), set('j', add('j', litLen(KELVIN)))], [
           ...low('v', 'j'), if_(ne('u', 'v'), [NONE]), set('j', add('j', I(1))),
         ]),
         set('i', add('i', I(1))),

@@ -5,7 +5,6 @@
 // is checked byte-for-byte against the interpreter (createParser), so a divergence in the
 // portable logic surfaces here before Go/Rust are compiled.
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type NudRef, type Step, type Alt, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ReusePlan, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { MK_OPEN } from '../ir/lex-family.ts';
 import { prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, groupByPreserveOrder, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, binLeftOps, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, RM_DIAGS, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
@@ -284,7 +283,7 @@ function markupLexerTS(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, p
     toks.push(mk_tok(off, end, pendingNl, k, lid)); pendingNl = false;
   };
   while (pos < n) {
-    if (mkSt < ${MK_OPEN}) {
+    if (mkSt < ${shared.markupTag}) {
       ${tsTake(['e', 'k', 'st'], shared.markupFn('text'), 'src, pos, mkSt, mkA, mkB')}
       mkSt = st;
       if (k >= 0) { toks.push(mk_tok(pos, e, pendingNl, k, k === 0 ? ${lidOf(ids, m.tagOpen)} : 0)); pendingNl = false; }
