@@ -86,6 +86,10 @@ node src/cli.ts mini.ts
 #   mini.cst-match.ts
 ```
 
+`mini.cst-match.ts` has one destructurer per rule: `matchExpr(node, src)` takes a CST node (the
+TS target's `parse` output, or the interpreter's CST) and returns which alternative of `Expr` the
+node matched (`arm`) with its children bound to named fields. It imports nothing.
+
 The parsers (`npm run gen` regenerates the committed artifacts of every grammar the same way):
 
 ```ts

@@ -13,13 +13,11 @@ import { existsSync, readFileSync } from 'node:fs';
 import type ts from 'tsc-oracle';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { lowerProgram, Unlowered, type Ast } from './ts-ast-lowering.ts';
-import { objTree } from './obj-tree.ts';
 import { compareTrees, structureView, type NTree, type Producer } from './shape-oracle.ts';
 import { canonicalKind, normaliseTs, tscProduce } from './shape-oracle-tsc.ts';
 
-// The lowering runs against the INTERPRETER oracle through the object-tree adapter
-// (absolute coordinates) — the grammar↔tsc structure contract is engine-independent,
-// and the emitted tree's green (relative) coordinates stay the emitted gates' concern.
+// The lowering runs over the INTERPRETER's CST (the plain-object CST the TS target's parse
+// builds too) — the grammar↔tsc structure contract is engine-independent.
 const grammar = (await import('../typescript.ts')).default;
 const parser = createParser(grammar);
 
@@ -45,8 +43,7 @@ export const loweringCandidate: Producer = (code) => {
   let rootObj;
   try { rootObj = parser.parse(code); }
   catch (e) { return { fail: `MONOGRAM REJECT ${(e as Error).message.slice(0, 60)}` }; }
-  const adapter = objTree(rootObj as never, grammar);
-  try { return { tree: rootView(lowerProgram(adapter, adapter.rootId, code).children.map(fromAst)) }; }
+  try { return { tree: rootView(lowerProgram(rootObj, code).children.map(fromAst)) }; }
   catch (e) {
     if (e instanceof Unlowered) return { fail: `UNLOWERED ${e.what} @${e.at}` };
     return { fail: `LOWER THROW ${(e as Error).message.slice(0, 80)}` };

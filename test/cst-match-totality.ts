@@ -4,21 +4,19 @@
 // generator's unification semantics diverged from the engine's matcher semantics
 // (greediness, sep trailing delimiters, template duals, op forms, …).
 //
-// The matchers are ARENA-NATIVE: inputs are parsed with the EMITTED parser (built
-// fresh per grammar) and every node id is destructured through TreeAccess — this gate
-// therefore also exercises the emitted arena end-to-end.
+// The matchers read the plain-object CST, which the TS target's `parse` and the interpreter
+// build alike. This gate parses with the INTERPRETER, the one producer that covers all six
+// grammars; that its CST is the TS target's rests on the portable parity gates
+// (emit-parity/portable-targets/*), which compare the two trees byte for byte on every accepted
+// input of the parity corpus.
 //
 // Inputs: the deterministic generative corpus per grammar (grammar-gen), plus a TS
 // conformance stride sample when the corpus is present.
 //   node test/cst-match-totality.ts
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { emitParser } from '../src/targets/target.ts';
-import { jsTarget } from '../src/targets/target-js.ts';
+import { createParser, type CstNode } from '../src/interpreter/interpreter.ts';
 import { generateInputs } from './grammar-gen.ts';
-import { scratchDir } from './scratch.ts';
-
-const TMP = scratchDir('cst-match-totality');
 
 const GRAMMARS = ['typescript', 'javascript', 'typescriptreact', 'javascriptreact', 'yaml', 'html'];
 
@@ -26,43 +24,31 @@ let nodes = 0;
 let misses = 0;
 const samples: string[] = [];
 
-type Emitted = {
-  parse(src: string, entry?: string): number;
-  visit(entry: number, fns: { enter?(id: number, charBase: number, tokBase: number): boolean | void; leaf?(e: number, tok: number): void }): void;
-  tree: { ruleNameOf(id: number): string; lenOf(id: number): number };
-};
-
-function checkTree(em: Emitted, root: number, src: string, matchers: Record<string, (t: never, n: never, tb: number, src: string) => { arm: string }>, tag: string): void {
-  em.visit(root, {
-    enter(id, charBase, tokBase) {
-      const m = matchers[em.tree.ruleNameOf(id)];
-      if (m !== undefined) {
-        nodes++;
-        try {
-          m(em.tree as never, id as never, tokBase, src);
-        } catch (e) {
-          misses++;
-          if (samples.length < 10) {
-            const end = charBase + em.tree.lenOf(id);
-            samples.push(`${tag} ${em.tree.ruleNameOf(id)} @${charBase}..${end} «${src.slice(charBase, Math.min(end, charBase + 50)).replace(/\n/g, '\\n')}» — ${(e as Error).message.slice(0, 60)}`);
-          }
-        }
+function checkTree(n: CstNode, src: string, matchers: Record<string, (n: never, src: string) => { arm: string }>, tag: string): void {
+  const m = matchers[n.rule];
+  if (m !== undefined) {
+    nodes++;
+    try {
+      m(n as never, src);
+    } catch (e) {
+      misses++;
+      if (samples.length < 10) {
+        samples.push(`${tag} ${n.rule} @${n.offset}..${n.end} «${src.slice(n.offset, Math.min(n.end, n.offset + 50)).replace(/\n/g, '\\n')}» — ${(e as Error).message.slice(0, 60)}`);
       }
-    },
-  });
+    }
+  }
+  for (const c of n.children) if ('rule' in c) checkTree(c, src, matchers, tag);
 }
 
 for (const name of GRAMMARS) {
   const grammar = (await import(`../${name}.ts`)).default;
   const matchers = (await import(`../${name}.cst-match.ts`)).MATCHERS;
-  const emPath = `${TMP}/${name}.mts`;
-  writeFileSync(emPath, emitParser(grammar, jsTarget));
-  const em = (await import(emPath + '?v=' + process.pid)) as Emitted;
+  const parser = createParser(grammar);
   let parsed = 0;
   for (const input of generateInputs(grammar, { depth: 5, nestDepth: 5, cap: 7, fuzzRounds: 250, maxInputs: 1500, seed: 5 })) {
-    let root: number;
-    try { root = em.parse(input.text); } catch { continue; }
-    checkTree(em, root, input.text, matchers, name);
+    let root: CstNode;
+    try { root = parser.parse(input.text); } catch { continue; }
+    checkTree(root, input.text, matchers, name);
     parsed++;
   }
   console.log(`${name.padEnd(18)} inputs parsed: ${parsed}`);
@@ -83,9 +69,9 @@ for (const name of GRAMMARS) {
       let parsed2 = 0;
       for (let i = 0; i < files.length; i += stride) {
         const src = readFileSync(files[i], 'utf-8');
-        let root: number;
-        try { root = em.parse(src); } catch { continue; }
-        checkTree(em, root, src, matchers, 'ts-corpus:' + files[i].split('/').pop());
+        let root: CstNode;
+        try { root = parser.parse(src); } catch { continue; }
+        checkTree(root, src, matchers, 'ts-corpus:' + files[i].split('/').pop());
         parsed2++;
       }
       console.log(`${'ts-corpus'.padEnd(18)} corpus files parsed: ${parsed2}`);

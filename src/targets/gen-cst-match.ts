@@ -1,11 +1,12 @@
 // Generate per-rule, per-ARM destructurers for a grammar's CST. For every rule it emits
 //
-//   export type <Rule>Match = { arm: 'if', expr: NodeEntry<'Expr'>, … } | …
-//   export function match<Rule>(t: TreeAccess, n: NodeEntry<'Rule'>, src: string): <Rule>Match
+//   export type <Rule>Match = { arm: 'if', expr: Node<'Expr'>, … } | …
+//   export function match<Rule>(n: Node<'Rule'>, src: string): <Rule>Match
 //
-// ARENA-NATIVE: matchers read the emitted parser's arena through the TreeAccess
-// interface (the emitted module's `tree` export satisfies it) — a node is an id, a
-// leaf is a token-encoded entry; nothing is materialized to match.
+// The matchers read the plain-object CST: a Node is { rule, children, offset, end }, a Leaf
+// { tokenType, offset, end }, every token a leaf (punctuation included). That is the TS
+// target's `parse` output and the interpreter's CST alike (the parity gates hold the two equal);
+// the file declares the shape itself and imports nothing. A leaf's text is src.slice(offset, end).
 //
 // The matcher re-derives WHICH grammar alternative a node matched and binds its
 // children to named fields — the discrimination the parser performed and the CST does
@@ -56,16 +57,6 @@ const J = (v: unknown) => JSON.stringify(v);
 export function generateCstMatch(grammar: Grammar): string {
   const tokenNames = new Set(grammar.tokens.map(t => t.name));
   const templateTokenNames = new Set(grammar.tokens.filter(t => t.template).map(t => t.name));
-  // Int worlds, replicated from target-js's symtab (same deterministic derivation
-  // from the grammar; any drift is caught instantly by cst-match-totality):
-  //   token TYPE kinds — '' punct = 1, $template spans = 2/3/4, named tokens from 5
-  //   rule ids — declaration order; the synthetic '$template' node = rules.length
-  const typeKind = new Map<string, number>([['', 1], ['$templateHead', 2], ['$templateMiddle', 3], ['$templateTail', 4]]);
-  { let next = 5; for (const t of grammar.tokens) if (!typeKind.has(t.name)) typeKind.set(t.name, next++); }
-  const ruleId = new Map<string, number>(grammar.rules.map((r, i) => [r.name, i]));
-  ruleId.set('$template', grammar.rules.length);
-  const cid = (name: string) => ruleId.get(name)!;
-  
 
   // Pratt / leftRec classification (mirrors the engines' classifyAlts/classifyLeftRec:
   // a rule is op-bearing if any alt contains op/prefix/postfix markers; an alt whose
@@ -121,7 +112,7 @@ export function generateCstMatch(grammar: Grammar): string {
       return { kind: 'node', rule: self, cap: { name: nm, field: nm, tsType: nodeType(self), card: 'one' } };
     }
     function opLeafCap(nm: string): Step {
-      return { kind: 'tok', name: '$operator', template: false, cap: { name: nm, field: nm, tsType: 'LeafEntry', card: 'one' } };
+      return { kind: 'tok', name: '$operator', template: false, cap: { name: nm, field: nm, tsType: 'Leaf', card: 'one' } };
     }
     function opPlan(name: string, steps: Step[]): ArmPlan {
       const captures = steps.map(s => (s as { cap: Capture }).cap);
@@ -139,7 +130,7 @@ export function generateCstMatch(grammar: Grammar): string {
   }
 
   function nodeType(rule: string): string {
-    return `NodeEntry<${J(rule)}>`;
+    return `Node<${J(rule)}>`;
   }
 
   // Translate one RuleExpr item into steps. `card` is the cardinality CONTEXT
@@ -155,7 +146,7 @@ export function generateCstMatch(grammar: Grammar): string {
         if (tokenNames.has(it.name)) {
           steps.push({
             kind: 'tok', name: it.name, template: templateTokenNames.has(it.name),
-            cap: addCap(captures, it, templateTokenNames.has(it.name) ? `LeafEntry | NodeEntry<'$template'>` : 'LeafEntry', card),
+            cap: addCap(captures, it, templateTokenNames.has(it.name) ? `Leaf | Node<'$template'>` : 'Leaf', card),
           });
         } else {
           steps.push({ kind: 'node', rule: it.name, cap: addCap(captures, it, nodeType(it.name), card) });
@@ -174,7 +165,7 @@ export function generateCstMatch(grammar: Grammar): string {
         // capture it as <kw>Tok.
         const lead = inner[0];
         if (it.kind === '?' && lead !== undefined && lead.kind === 'lit' && lead.tt === '$keyword' && lead.cap === undefined) {
-          lead.cap = addCap(captures, lead.node, 'LeafEntry', innerCard);
+          lead.cap = addCap(captures, lead.node, 'Leaf', innerCard);
         }
         if (it.kind === '?') steps.push({ kind: 'opt', min1: false, body: inner });
         else if (it.kind === '*') steps.push({ kind: 'many', body: inner });
@@ -251,11 +242,11 @@ export function generateCstMatch(grammar: Grammar): string {
   const tmp = () => `_t${tmpId++}`;
   // What the arm being rendered reads (its parameter list is exactly that), and which
   // header helpers the whole module calls (only those are emitted).
-  let armReadsTb = false, armReadsSrc = false;
+  let armReadsKids = false, armReadsSrc = false;
   const helpersUsed = new Set<string>();
-  const helper = (name: string, readsTb: boolean, readsSrc: boolean): string => {
+  const helper = (name: string, readsSrc: boolean): string => {
     helpersUsed.add(name);
-    if (readsTb) armReadsTb = true;
+    armReadsKids = true;
     if (readsSrc) armReadsSrc = true;
     return name;
   };
@@ -266,7 +257,7 @@ export function generateCstMatch(grammar: Grammar): string {
   function renderArmFn(rule: RuleDecl, plan: ArmPlan): ArmFn {
     const fn = `_${sanitizeIdent(rule.name)}$${plan.name}`;
     tmpId = 0;
-    armReadsTb = false;
+    armReadsKids = false;
     armReadsSrc = false;
     const body: string[] = [];
     const w = (line: string) => body.push(line);
@@ -283,7 +274,7 @@ export function generateCstMatch(grammar: Grammar): string {
       return c.field === c.name ? c.name : `${c.field}: ${c.name}`;
     });
     w(`  return { arm: ${J(plan.name)}${fields.length ? ', ' + fields.join(', ') : ''} };`);
-    const params = ['t: TreeAccess', 'cc: number', ...(armReadsTb ? ['tb: number'] : []), ...(armReadsSrc ? ['src: string'] : [])];
+    const params = [...(armReadsKids ? ['k: Cst[]'] : []), 'cc: number', ...(armReadsSrc ? ['src: string'] : [])];
     emit(`function ${fn}(${params.join(', ')}): ${matchTypeName(rule.name)} | null {`);
     for (const line of body) emit(line);
     emit(`}`);
@@ -339,40 +330,37 @@ export function generateCstMatch(grammar: Grammar): string {
   }
 
   function litCond(text: string, tt: string): string {
-    return `${helper('__lit', true, true)}(t, cc, tb, i, src, ${J(text)}, ${tt === '$keyword' ? 1 : 0})`;
+    return `${helper('__lit', true)}(k, cc, i, src, ${J(text)}, ${J(tt)})`;
   }
 
   function renderStep(st: Step, w: (s: string) => void, ind: string, fail: () => string, suffixMin: number): void {
     switch (st.kind) {
       case 'lit':
         w(`${ind}if (!${litCond(st.text, st.tt)}) ${fail()}`);
-        if (st.cap) assign(st.cap, `__SC[i] as LeafEntry`, w, ind);
+        if (st.cap) assign(st.cap, `k[i] as Leaf`, w, ind);
         w(`${ind}i++;`);
         return;
       case 'litAlt': {
         const conds = st.texts.map((t, k) => litCond(t, st.tt[k]));
         w(`${ind}if (!(${conds.join(' || ')})) ${fail()}`);
         if (st.cap) {
-          armReadsTb = armReadsSrc = true;
-          assign(st.cap, `src.slice(t.leafOffsetOf(__SC[i], tb), t.leafEndOf(__SC[i], tb)) as ${st.cap.tsType}`, w, ind);
+          assign(st.cap, `src.slice(k[i].offset, k[i].end) as ${st.cap.tsType}`, w, ind);
         }
         w(`${ind}i++;`);
         return;
       }
       case 'tok': {
-        const cond = st.name === '$operator'
-          ? `${helper('__opTok', false, false)}(t, cc, i)`
-          : st.template
-            ? `${helper('__tok', true, false)}(t, cc, tb, i, ${typeKind.get(st.name)}) || ${helper('__nodeOf', false, false)}(t, cc, i, ${cid('$template')})`
-            : `${helper('__tok', true, false)}(t, cc, tb, i, ${typeKind.get(st.name)})`;
+        const cond = st.template
+          ? `${helper('__tok', false)}(k, cc, i, ${J(st.name)}) || ${helper('__nodeOf', false)}(k, cc, i, "$template")`
+          : `${helper('__tok', false)}(k, cc, i, ${J(st.name)})`;
         w(`${ind}if (!(${cond})) ${fail()}`);
-        if (st.cap) assign(st.cap, `__SC[i] as ${st.cap.tsType}`, w, ind);
+        if (st.cap) assign(st.cap, `k[i] as ${st.cap.tsType}`, w, ind);
         w(`${ind}i++;`);
         return;
       }
       case 'node':
-        w(`${ind}if (!${helper('__nodeOf', false, false)}(t, cc, i, ${cid(st.rule)})) ${fail()}`);
-        if (st.cap) assign(st.cap, `__SC[i] as ${st.cap.tsType}`, w, ind);
+        w(`${ind}if (!${helper('__nodeOf', false)}(k, cc, i, ${J(st.rule)})) ${fail()}`);
+        if (st.cap) assign(st.cap, `k[i] as ${st.cap.tsType}`, w, ind);
         w(`${ind}i++;`);
         return;
       case 'opt': {
@@ -654,13 +642,13 @@ export function generateCstMatch(grammar: Grammar): string {
           else cset.add(Number(key.slice(2)));
         }
       }
-      lines.push(`${pad}let e1 = 0; let _k1 = 0;`);
       lines.push(`${pad}if (cc < 2) {`);
       lines.push(...memberIdx.map((k, i) => (restAdmit[i] === null || restAdmit[i]!.canEmpty ? pad + '  ' + tryLine(k).trim() : '')).filter(Boolean));
-      lines.push(`${pad}} else if ((e1 = __SC[1]) >= 0) {`);
-      lines.push(`${pad}  switch (t.ruleIdOf(e1)) {`);
+      lines.push(`${pad}} else { const e1 = k[1];`);
+      lines.push(`${pad}if ('rule' in e1) {`);
+      lines.push(`${pad}  switch (e1.rule) {`);
       for (const r of [...nset].sort()) {
-        lines.push(`${pad}    case ${cid(r)}: { // ${r}`);
+        lines.push(`${pad}    case ${J(r)}: {`);
         lines.push(...subTry(i => restAdmit[i]!.keys.has('n:' + r)).map(l => '    ' + l));
         lines.push(`${pad}      break;`);
         lines.push(`${pad}    }`);
@@ -670,8 +658,9 @@ export function generateCstMatch(grammar: Grammar): string {
       lines.push(`${pad}      break;`);
       lines.push(`${pad}    }`);
       lines.push(`${pad}  }`);
-      lines.push(`${pad}} else if ((_k1 = t.leafKindOf(e1)) === 1 || (_k1 === 0 && t.leafTokKindOf(e1, tb) === 1)) {`);
-      lines.push(`${pad}  switch (src.charCodeAt(t.leafOffsetOf(e1, tb))) {`);
+      lines.push(`${pad}} else { const _k1 = e1.tokenType;`);
+      lines.push(`${pad}if (_k1 === '$keyword' || _k1 === '$punct') {`);
+      lines.push(`${pad}  switch (src.charCodeAt(e1.offset)) {`);
       for (const cc of [...cset].sort((a, b) => a - b)) {
         lines.push(`${pad}    case ${cc}: {`);
         lines.push(...subTry(i => restAdmit[i]!.keys.has('c:' + cc)).map(l => '    ' + l));
@@ -683,13 +672,13 @@ export function generateCstMatch(grammar: Grammar): string {
       lines.push(`${pad}      break;`);
       lines.push(`${pad}    }`);
       lines.push(`${pad}  }`);
-      lines.push(`${pad}} else if (_k1 === 2) {`);
+      lines.push(`${pad}} else if (_k1 === '$operator') {`);
       lines.push(...subTry(i => restAdmit[i]!.keys.has('t:$operator')));
       lines.push(`${pad}} else {`);
-      lines.push(`${pad}  switch (t.leafTokKindOf(e1, tb)) {`);
+      lines.push(`${pad}  switch (_k1) {`);
       for (const t of [...tset].sort()) {
-        if (t === '$operator') continue;   // handled by the kind-2 branch above
-        lines.push(`${pad}    case ${typeKind.get(t)}: { // ${t}`);
+        if (t === '$operator') continue;   // handled by the branch above
+        lines.push(`${pad}    case ${J(t)}: {`);
         lines.push(...subTry(i => restAdmit[i]!.keys.has('t:' + t)).map(l => '    ' + l));
         lines.push(`${pad}      break;`);
         lines.push(`${pad}    }`);
@@ -699,20 +688,20 @@ export function generateCstMatch(grammar: Grammar): string {
       lines.push(`${pad}      break;`);
       lines.push(`${pad}    }`);
       lines.push(`${pad}  }`);
-      lines.push(`${pad}}`);
+      lines.push(`${pad}} } }`);
       return lines;
     };
 
     const disp: string[] = [];
-    disp.push(`export function match${sanitizeIdent(rule.name)}(t: TreeAccess, n: NodeEntry<${J(rule.name)}>, tb: number, src: string): ${tName} {`);
-    disp.push(`  const cc = __load(t, n);`);
+    disp.push(`export function match${sanitizeIdent(rule.name)}(n: Node<${J(rule.name)}>, src: string): ${tName} {`);
+    disp.push(`  const k = n.children; const cc = k.length;`);
     disp.push(`  if (cc === 0) {`);
     for (let k = 0; k < plans.length; k++) if (admits[k].canEmpty || admits[k].keys.size === 0) disp.push(tryLine(k));
-    disp.push(`  } else { const e0 = __SC[0];`);
-    disp.push(`  if (e0 >= 0) {`);
-    disp.push(`    switch (t.ruleIdOf(e0)) {`);
+    disp.push(`  } else { const e0 = k[0];`);
+    disp.push(`  if ('rule' in e0) {`);
+    disp.push(`    switch (e0.rule) {`);
     for (const r of [...nodeRules].sort()) {
-      disp.push(`      case ${cid(r)}: { // ${r}`);
+      disp.push(`      case ${J(r)}: {`);
       const members = plans.map((_, k) => k).filter(k => admits[k].keys.size === 0 || admits[k].keys.has('n:' + r));
       const concrete = members.filter(k => admits[k].keys.size !== 0);
       const oneStep = concrete.every(k => plans[k].steps[0]?.kind === 'node');
@@ -731,9 +720,9 @@ export function generateCstMatch(grammar: Grammar): string {
       disp.push(`      }`);
     }
     disp.push(`    }`);
-    disp.push(`  } else { const _k0 = t.leafKindOf(e0);`);
-    disp.push(`  if (_k0 === 1 || (_k0 === 0 && t.leafTokKindOf(e0, tb) === 1)) {`);
-    disp.push(`    switch (src.charCodeAt(t.leafOffsetOf(e0, tb))) {`);
+    disp.push(`  } else { const _k0 = e0.tokenType;`);
+    disp.push(`  if (_k0 === '$keyword' || _k0 === '$punct') {`);
+    disp.push(`    switch (src.charCodeAt(e0.offset)) {`);
     for (const cc of [...charCodes].sort((a, b) => a - b)) {
       disp.push(`      case ${cc}: {`);
       for (const l of bucketLines(keys => keys.has('c:' + cc))) disp.push('    ' + l);
@@ -747,13 +736,13 @@ export function generateCstMatch(grammar: Grammar): string {
       disp.push(`      }`);
     }
     disp.push(`    }`);
-    disp.push(`  } else if (_k0 === 2) {`);
+    disp.push(`  } else if (_k0 === '$operator') {`);
     for (const l of bucketLines(keys => keys.has('t:$operator'))) disp.push(l);
     disp.push(`  } else {`);
-    disp.push(`    switch (t.leafTokKindOf(e0, tb)) {`);
+    disp.push(`    switch (_k0) {`);
     for (const t of [...tokNames].sort()) {
-      if (t === '$operator') continue;   // handled by the kind-2 branch above
-      disp.push(`      case ${typeKind.get(t)}: { // ${t}`);
+      if (t === '$operator') continue;   // handled by the branch above
+      disp.push(`      case ${J(t)}: {`);
       for (const l of bucketLines(keys => keys.has('t:' + t))) disp.push('    ' + l);
       disp.push(`        break;`);
       disp.push(`      }`);
@@ -766,7 +755,7 @@ export function generateCstMatch(grammar: Grammar): string {
     }
     disp.push(`    }`);
     disp.push(`  } } }`);
-    disp.push(`  throw new Error(${J(`match${sanitizeIdent(rule.name)}: no arm matches`)} + ' @tok' + tb);`);
+    disp.push(`  throw new Error(${J(`match${sanitizeIdent(rule.name)}: no arm matches`)} + ' @' + n.offset);`);
     disp.push(`}`);
     bodyParts.push(disp.join('\n'));
     matcherMapEntries.push(`  ${J(rule.name)}: match${sanitizeIdent(rule.name)},`);
@@ -775,59 +764,28 @@ export function generateCstMatch(grammar: Grammar): string {
   header.push(`// GENERATED by src/targets/gen-cst-match.ts — do not edit. Per-arm CST destructurers for ${J(grammar.name)}.`);
   header.push(`/* eslint-disable */`);
   header.push(``);
-  header.push(`// The arena accessor surface the matchers read through (the emitted parser's`);
-  header.push(`// \`tree\` export satisfies it). An ENTRY is a node id (>= 0) or a leaf (< 0).`);
-  header.push(`export interface TreeAccess {`);
-  header.push(`  ruleNameOf(id: number): string;`);
-  header.push(`  ruleIdOf(id: number): number;`);
-  header.push(`  childCount(id: number): number;`);
-  header.push(`  childAt(id: number, i: number): number;`);
-  header.push(`  childrenInto(id: number, out: number[]): number;`);
-  header.push(`  leafKindOf(entry: number): number;`);
-  header.push(`  leafTokKindOf(entry: number, tokBase: number): number;`);
-  header.push(`  leafOffsetOf(entry: number, tokBase: number): number;`);
-  header.push(`  leafEndOf(entry: number, tokBase: number): number;`);
-  header.push(`}`);
-  header.push(`// Branded entry aliases — compile-time discrimination over plain numbers.`);
-  header.push(`export type NodeEntry<R extends string = string> = number & { readonly __node?: R };`);
-  header.push(`export type LeafEntry = number & { readonly __leaf?: true };`);
+  header.push(`// The CST the matchers read: the TS target's \`parse\` output (and the interpreter's CST).`);
+  header.push(`// A node's rule brand R is compile-time only: a plain Node is assignable to Node<R>.`);
+  header.push(`export type Leaf = { tokenType: string; offset: number; end: number };`);
+  header.push(`export type Node<R extends string = string> = { rule: string; children: Cst[]; offset: number; end: number; readonly __rule?: R };`);
+  header.push(`export type Cst = Node | Leaf;`);
   header.push(``);
-  header.push(`// Per-call child-entry scratch: matchers are non-reentrant (one node at a time),`);
-  header.push(`// so one bulk load replaces a childAt round-trip per probe.`);
-  header.push(`const __SC: number[] = [];`);
-  header.push(`const __load = (t: TreeAccess, n: number): number => t.childrenInto(n, __SC);`);
-  // The child probes, each emitted only when some arm calls it.
+  // The child probes, each emitted only when some arm calls it. A node has no tokenType and a
+  // leaf no rule, so each probe is one field read.
   const probes: [string, string[]][] = [
     ['__lit', [
-      `// kind: 1 = '$keyword' (leaf kind bit), 0 = '$punct' (type-derived + tok-kind 1).`,
-      `const __lit = (t: TreeAccess, cc: number, tb: number, i: number, src: string, text: string, kind: number): boolean => {`,
+      `// tt: the literal's leaf type, '$keyword' or '$punct'.`,
+      `const __lit = (k: Cst[], cc: number, i: number, src: string, text: string, tt: string): boolean => {`,
       `  if (i >= cc) return false;`,
-      `  const e = __SC[i];`,
-      `  if (e >= 0 || t.leafKindOf(e) !== kind || (kind === 0 && t.leafTokKindOf(e, tb) !== 1)) return false;`,
-      `  const off = t.leafOffsetOf(e, tb);`,
-      `  return t.leafEndOf(e, tb) - off === text.length && src.startsWith(text, off);`,
+      `  const e = k[i] as Leaf;`,
+      `  return e.tokenType === tt && e.end - e.offset === text.length && src.startsWith(text, e.offset);`,
       `};`,
     ]],
     ['__tok', [
-      `const __tok = (t: TreeAccess, cc: number, tb: number, i: number, k: number): boolean => {`,
-      `  if (i >= cc) return false;`,
-      `  const e = __SC[i];`,
-      `  return e < 0 && t.leafKindOf(e) === 0 && t.leafTokKindOf(e, tb) === k;`,
-      `};`,
-    ]],
-    ['__opTok', [
-      `const __opTok = (t: TreeAccess, cc: number, i: number): boolean => {`,
-      `  if (i >= cc) return false;`,
-      `  const e = __SC[i];`,
-      `  return e < 0 && t.leafKindOf(e) === 2;`,
-      `};`,
+      `const __tok = (k: Cst[], cc: number, i: number, tokenType: string): boolean => i < cc && (k[i] as Leaf).tokenType === tokenType;`,
     ]],
     ['__nodeOf', [
-      `const __nodeOf = (t: TreeAccess, cc: number, i: number, rid: number): boolean => {`,
-      `  if (i >= cc) return false;`,
-      `  const e = __SC[i];`,
-      `  return e >= 0 && t.ruleIdOf(e) === rid;`,
-      `};`,
+      `const __nodeOf = (k: Cst[], cc: number, i: number, rule: string): boolean => i < cc && (k[i] as Node).rule === rule;`,
     ]],
   ];
   for (const [name, lines] of probes) if (helpersUsed.has(name)) header.push(...lines);
@@ -836,13 +794,9 @@ export function generateCstMatch(grammar: Grammar): string {
   const footer = [
     ``,
     `/** rule name → its matcher (generic walking; the totality gate uses this). */`,
-    `export const MATCHERS: Record<string, (t: TreeAccess, n: never, tb: number, src: string) => { arm: string }> = {`,
+    `export const MATCHERS: Record<string, (n: never, src: string) => { arm: string }> = {`,
     ...matcherMapEntries,
     `};`,
-    `/** rule ID → matcher (the emitted parser's rowRule ids — declaration order). */`,
-    `export const MATCHERS_BY_ID: ((t: TreeAccess, n: never, tb: number, src: string) => { arm: string })[] = [`,
-    ...grammar.rules.map(r => `  match${sanitizeIdent(r.name)},`),
-    `];`,
   ];
 
   return [...header, ...bodyParts.join('\n\n').split('\n'), ...footer].join('\n') + '\n';
