@@ -13,7 +13,6 @@
 //      them dropped, the IR of a named grammar equals the unnamed one's.
 import { createHash } from 'node:crypto';
 import { emitParser } from '../src/targets/target.ts';
-import { jsTarget } from '../src/targets/target-js.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
 import { goTarget } from '../src/targets/target-go.ts';
 import { rustTarget } from '../src/targets/target-rust.ts';
@@ -32,7 +31,7 @@ const check = (ok: boolean, what: string, detail = ''): void => {
   if (!ok) failed++;
 };
 const sha = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 12);
-const TARGETS = { ts: tsTarget, js: jsTarget, go: goTarget, rust: rustTarget } as const;
+const TARGETS = { ts: tsTarget, go: goTarget, rust: rustTarget } as const;
 
 const strip = (v: unknown): unknown => JSON.parse(JSON.stringify(v, (k, x) => (k === 'arm' || k === 'field' ? undefined : x)));
 const countNames = (v: unknown): number => { let n = 0; JSON.stringify(v, (k, x) => { if (k === 'arm' || k === 'field') n++; return x; }); return n; };

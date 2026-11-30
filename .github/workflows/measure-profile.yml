@@ -3,8 +3,8 @@ name: measure profile
 # The deterministic profile of the emitted Rust parser, A against M (test/bench-rust-profile/run.sh):
 # Callgrind instructions per parse in both modes (a new CstBuilder per parse; one kept across
 # parses), the lexer alone, work counters, allocator calls and bytes, page faults, peak memory; beside
-# it the Go target's Callgrind instructions per parse (both modes) and the TS target's and emitted JS
-# parser's V8 block executions per parse, side by side per input; and emitParser sizes for both real
+# it the Go target's Callgrind instructions per parse (both modes) and the TS target's
+# V8 block executions per parse, side by side per input; and emitParser sizes for both real
 # grammars and every target (test/emit-sizes.ts). The report goes to
 # the job summary (test/bench-rust-profile/pr-summary.ts); the raw results are the run's artifact.
 #

@@ -1,5 +1,5 @@
-// node allocs.ts <ts.mts|js.mts> <ts-parse|js-fresh> <work dir> <file>...: the allocations of ONE
-// parse of the TS target (`parse(src)`) or the emitted JS parser (`createParser().parse(src)`) of
+// node allocs.ts <ts.mts> <ts-parse> <work dir> <file>...: the allocations of ONE
+// parse of the TS target (`parse(src)`) of
 // each file, counted exactly by test/alloc-instrument.ts (the alloc-work gate's instrumentation)
 // after one warm parse. Prints "<file> allocs=<n> bytes=<modeled bytes>" per file (the module is
 // instrumented once: that is most of the cost). Beside the block counts of blocks.ts it gives
@@ -11,7 +11,8 @@ import { pathToFileURL } from 'node:url';
 import { instrument } from '../alloc-instrument.ts';
 
 const [mod, mode, dir, ...files] = process.argv.slice(2);
-if (!mod || !mode || !dir || files.length === 0) throw new Error('usage: allocs.ts <module> <ts-parse|js-fresh> <work dir> <file>...');
+if (!mod || !mode || !dir || files.length === 0) throw new Error('usage: allocs.ts <module> <ts-parse> <work dir> <file>...');
+if (mode !== 'ts-parse') throw new Error('unknown mode ' + mode);
 type Alloc = { on: boolean; counts: Map<string, { n: number; bytes: number }>; site: WeakMap<object, number> };
 const st: Alloc = { on: false, counts: new Map(), site: new WeakMap() };
 (globalThis as any).__alloc = st;
@@ -22,7 +23,7 @@ writeFileSync(out, code);
 const m = await import(pathToFileURL(out).href);
 for (const file of files) {
   const src = readFileSync(file, 'utf8');
-  const once = () => (mode === 'ts-parse' ? m.parse(src) : mode === 'js-fresh' ? m.createParser().parse(src) : (() => { throw new Error('unknown mode ' + mode); })());
+  const once = () => m.parse(src);
   once(); // what a module builds once (lazy tables) is not per parse
   st.counts = new Map(); st.site = new WeakMap();
   st.on = true;

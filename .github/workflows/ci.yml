@@ -114,11 +114,11 @@ jobs:
           path: /tmp/gate-output
           retention-days: 14
 
-  # Engine-parity BREADTH guard. The `test` job already runs the three parity gates
-  # (target-js-verify / emit-reject-messages / lexer-verify) on the corpus-free
-  # in-repo corpus — that is the standing mechanism that forces a interpreter change to
-  # propagate to target-js. This job adds the full external TS corpus for breadth, so a
-  # divergence on some construct the in-repo corpus does not exercise still gets caught.
+  # Engine-parity BREADTH guard. The `test` job already runs the parity gates
+  # (emit-reject-messages / lexer-verify) on the corpus-free in-repo corpus. This job
+  # adds the full external TS corpus for breadth, so a divergence on some construct the
+  # in-repo corpus does not exercise still gets caught. (The portable targets' verdict and
+  # CST on every file of that corpus is the gate portable-targets/wide.)
   # Gated on parser/grammar changes (like the treesitter job) so it doesn't clone the
   # corpus on doc-only pushes; schedule / workflow_dispatch force the full run.
   emit-parity:
@@ -181,7 +181,6 @@ jobs:
         if: steps.changed.outputs.value == 'true'
         run: |
           node test/corpus-pin.ts --fetch
-          node test/target-js-verify.ts all
           node test/emit-reject-messages.ts
           node test/lexer-verify.ts
 

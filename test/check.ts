@@ -21,7 +21,7 @@ import { join } from 'node:path';
 // tier 'ci': the gate runs in CI (and with --all), not in the inner loop (`--changed`): a
 // whole-corpus cross or a gate of more than about ten seconds whose inputs rarely change.
 // reads: inputs the gate opens through a path test/gate-deps.ts cannot derive from its source.
-// targets: the gate runs each emit target's checks apart, honouring CHECK_TARGETS=js,ts,go,rust
+// targets: the gate runs each emit target's checks apart, honouring CHECK_TARGETS=ts,go,rust
 // (a target's checks use no other target's code, except the TypeScript target as a reference, which
 // always runs): `--changed` narrows it to the targets whose code changed (test/gate-deps.ts).
 // quick: the gate is in the QUICK tier (`--quick`): it runs whole (it costs about a second), or its
@@ -50,10 +50,8 @@ const GATES: Gate[] = [
   { group: 'core', name: 'cst-match-totality', args: ['test/cst-match-totality.ts'] },
   { group: 'core', name: 'grammar-names', args: ['test/grammar-names-transparent.ts'] },
   { group: 'core', name: 'shape2-eval', args: ['--stack-size=7000', 'test/shape2-eval.ts'] },
-  { group: 'emit-parity', name: 'target-js-verify', args: ['test/target-js-verify.ts'] },
   { group: 'emit-parity', name: 'emit-reject-messages', args: ['test/emit-reject-messages.ts'] },
   { group: 'emit-parity', name: 'lexer-verify', args: ['test/lexer-verify.ts'] },
-  { group: 'emit-parity', name: 'emit-reentrancy', args: ['test/emit-reentrancy.ts'] },
   { group: 'emit-parity', name: 'emit-standalone', args: ['test/emit-standalone.ts'] },
   { group: 'emit-parity', name: 'parser-ir-library', args: ['test/parser-ir-library.ts'] },
   { group: 'emit-parity', name: 'parser-ir-split', args: ['test/parser-ir-split.ts'] },
@@ -79,7 +77,7 @@ const GATES: Gate[] = [
   { group: 'emit-parity', name: 'lexer-reservation', args: ['test/lexer-reservation.ts'] },
   { group: 'emit-parity', name: 'alloc-work', args: ['test/alloc-work.ts'], tier: 'ci' },
   { group: 'emit-parity', name: 'builder-reuse', args: ['test/builder-reuse.ts'] },
-  { group: 'emit-parity', name: 'define-parser-target', args: ['test/define-parser-target.ts'], reads: ['src/emit.ts', 'src/targets/target-js.ts'] },
+  { group: 'emit-parity', name: 'define-parser-target', args: ['test/define-parser-target.ts'], reads: ['src/emit.ts'] },
   { group: 'emit-parity', name: 'lex-family', args: ['test/lex-family.ts'], tier: 'ci' },
   { group: 'emit-parity', name: 'shape-rust', args: ['test/shape-rust.ts'], tier: 'ci' },
   // the typed Rust shape-building parser ≡ the evaluator (needs rustc: on the dev box through rustlink)
@@ -124,7 +122,7 @@ const GATES: Gate[] = [
 const QUICK_GATES = new Set([
   'emit-parity/portable-targets/lists', 'emit-parity/portable-targets/edits-small', 'emit-parity/define-parser-target',
   'emit-parity/shape-parity', 'emit-parity/guard-refutation', 'emit-parity/guard-lead', 'emit-parity/predictive-first',
-  'emit-parity/emit-reentrancy', 'emit-parity/parser-ir-library', 'core/recovery', 'core/template-holes', 'core/diagnostic-labels', 'core/issue-cases',
+  'emit-parity/parser-ir-library', 'core/recovery', 'core/template-holes', 'core/diagnostic-labels', 'core/issue-cases',
   'core/env-spec-regressions', 'core/nullable-rules', 'core/agnostic', 'core/tag-open-entry', 'core/left-recursion',
   'core/indent-extensions', 'core/text-dialect', 'conformance/js', 'conformance/tsx', 'conformance/jsx', 'conformance/html',
   'conformance/ts-ast-structure', 'highlighter/textmate-guards', 'highlighter/tree-sitter-assertions', 'highlighter/textmate-dialect',
