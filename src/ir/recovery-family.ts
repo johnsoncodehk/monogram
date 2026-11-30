@@ -325,13 +325,21 @@ const riGuard = method('riGuard', [['g', 'int']], ['bool'], [
   ret(fls),
 ]);
 // A rule (by id), interpreted with d levels left, or native at d = 0.
-const riRule = method('riRule', [['r', 'int'], ['d', 'int']], ['bool'], [
+const riRuleOf = (whole: boolean): Fn => method('riRule', [['r', 'int'], ['d', 'int']], ['bool'], [
   if_(le0('d'), [ret(call('enRule', v('r')))]),
   if_(call('riNat', v('r'), n(-1)), [ret(tru)]),
   let_('rec', T(add(n(2), v('r')))),
-  if_(eq(T(v('rec')), n(REC_RD)), [ret(call('riFrame', v('r'), v('rec'), n(0), sub(v('d'), n(1))))]),
-  ret(call('riFrame', v('r'), v('rec'), n(0), sub(v('d'), n(1)))),
+  if_(eq(T(v('rec')), n(REC_RD)), [ret(call('riFrame', v('r'), v('rec'), n(0), sub(v('d'), n(1)), ...own0(whole)))]),
+  ret(call('riFrame', v('r'), v('rec'), n(0), sub(v('d'), n(1)), ...own0(whole))),
 ]);
+// Which frame owns an extra token before its first token (the `$error` the frame's repair makes
+// there), in a plan whose scope is the whole input (`whole`; elsewhere the parameter is not printed):
+// own 0, a frame with a caller: the token is a SIBLING before the frame's node, held by the caller's
+// node, which is the better tree (the stray token is not part of the construct that follows it);
+// own 1, the scope's entry: a root has no sibling, so the entry's node holds it as its first child;
+// own 2, the entry's frame after that token (each candidate begins with it again: riRdIn).
+const ownP = (whole: boolean): [string, Ty0][] => (whole ? [['own', 'int']] : []);
+const own0 = (whole: boolean): Expr[] => (whole ? [n(0)] : []);
 // Mark k undone (the position, the list, the builder and the repair memory as they were) and dropped.
 const riUndo = method('riUndo', [['k', 'int']], [], [run('enReset', v('k')), run('enUnmark', v('k'))]);
 const undo = (k: string): Stmt => run('riUndo', v(k));
@@ -383,42 +391,69 @@ const probe = (pr: string, body: Stmt[]): Stmt[] => [
 // alternative's match (an empty one too); a longest-match list keeps a candidate only when it
 // ends past the best so far (an earlier-declared one wins a tie).
 // (The single and predictive forms' best starts below save, so their one match wins even empty.)
-const riRdIn = method('riRdIn', [['r', 'int'], ['rec', 'int'], ['d', 'int']], ['bool'], [
-  let_('na', at(v('rec'), 2)),
-  let_('one', or(isT(v('rec'), 1), eq(v('na'), n(1))), 'bool'),
-  let_('save', call('enPos')),
-  let_('sb', call('enSh')),
-  { k: 'let', name: 'best', ty: 'rec_BestCand', init: newBest(v('save')) },
-  if_(v('one'), [{ k: 'setField', name: 'best', f: 'pos', e: sub(v('save'), n(1)) }]),
-  let_('i', n(0)),
-  while_(lt(v('i'), v('na')), [
-    let_('a', add(add(v('rec'), n(3)), add(v('i'), v('i')))),
-    if_(call('riGuard', atR(v('a'), 0)), [
-      let_('c', call('enSh')),
-      let_('k', call('enMark')),
-      let_('ok', call('riList', atR(v('a'), 1), v('d')), 'bool'),
-      run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), n(0), n(0), n(0), v('best')),
-      if_(v('one'), [brk]),
+// With own 2 (whole plans: ownP) the token at save is extra and every candidate begins with it, an
+// `$error` node pushed again under the candidate's mark (a longest match keeps its best's node on
+// the list while the next candidate runs, so a node over one pushed once would lose it to a later
+// winner); the frame's own first token is s = save + 1, where the guards read and failures are kept.
+const riRdInOf = (whole: boolean): Fn => {
+  const cand: Stmt = if_(call('riGuard', atR(v('a'), 0)), [
+    let_('c', call('enSh')),
+    let_('k', call('enMark')),
+    let_('ok', call('riList', atR(v('a'), 1), v('d')), 'bool'),
+    run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), n(0), n(0), n(0), v('best')),
+    if_(v('one'), [brk]),
+  ]);
+  const candOwn: Stmt[] = [
+    let_('c', call('enSh')),
+    let_('k', call('enMark')),
+    let_('adm', fls, 'bool'),
+    let_('ok', fls, 'bool'),
+    if_(call('riErrTok', v('save')), [if_(call('riGuard', atR(v('a'), 0)), [set('adm', tru), set('ok', call('riList', atR(v('a'), 1), v('d')))])]),
+    run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), n(0), n(0), n(0), v('best')),
+    if_(and(v('one'), v('adm')), [brk]),
+  ];
+  const s0 = whole ? v('s') : v('save');
+  // The route's retry: a frame with a caller after the `$error` it pushed (a sibling); the entry
+  // (own 1) as own 2, which pushes it inside each candidate, under the probe the token after it begins.
+  const retry: Stmt[] = [
+    let_('k', call('enMark')),
+    if_(call('riErrTok', v('save')), [
+      ...probe('pr', [let_('ok', call('riRdIn', v('r'), v('rec'), v('d'), ...own0(whole)), 'bool')]),
+      if_(v('ok'), [run('enUnmark', v('k')), ret(tru)]),
     ]),
-    inc('i'),
-  ]),
-  // Recovering, a rule no candidate matched where a repair fires (riRep) may follow an extra token:
-  // the token becomes an `$error` node and the rule is tried after it, as a probe (no repair at its
-  // first token), as a missing literal's is (riMiss) and a missing operand's (the NUD repairs).
-  if_(eq(fld(v('best'), 'won'), n(0)), [
-    if_(and(call('riRep', v('save')), ge(call('enPeekKid'), n(0))), [
-      let_('k', call('enMark')),
-      if_(call('riErrTok', v('save')), [
-        ...probe('pr', [let_('ok', call('riRdIn', v('r'), v('rec'), v('d')), 'bool')]),
-        if_(v('ok'), [run('enUnmark', v('k')), ret(tru)]),
-      ]),
-      undo('k'),
+    undo('k'),
+  ];
+  const retryOwn: Stmt[] = [
+    let_('pr', call('enRm', n(RM_PROBE))), run('enRmSet', n(RM_PROBE), add(v('save'), n(1))),
+    let_('ok', call('riRdIn', v('r'), v('rec'), v('d'), n(2)), 'bool'),
+    run('enRmSet', n(RM_PROBE), v('pr')),
+    if_(v('ok'), [ret(tru)]),
+  ];
+  return method('riRdIn', [['r', 'int'], ['rec', 'int'], ['d', 'int'], ...ownP(whole)], ['bool'], [
+    let_('na', at(v('rec'), 2)),
+    let_('one', or(isT(v('rec'), 1), eq(v('na'), n(1))), 'bool'),
+    let_('save', call('enPos')),
+    let_('sb', call('enSh')),
+    ...(whole ? [let_('s', v('save')), if_(eq(v('own'), n(2)), [set('s', add(v('save'), n(1)))])] : []),
+    { k: 'let', name: 'best', ty: 'rec_BestCand', init: newBest(s0) },
+    if_(v('one'), [{ k: 'setField', name: 'best', f: 'pos', e: sub(s0, n(1)) }]),
+    let_('i', n(0)),
+    while_(lt(v('i'), v('na')), [
+      let_('a', add(add(v('rec'), n(3)), add(v('i'), v('i')))),
+      ...(whole ? [if_(eq(v('own'), n(2)), candOwn, [cand])] : [cand]),
+      inc('i'),
     ]),
-    run('riFail', v('save')),
-  ]),
-  ...wonPos,
-  ret(gt(fld(v('best'), 'won'), n(0))),
-]);
+    // Recovering, a rule no candidate matched where a repair fires (riRep) may follow an extra token:
+    // the token becomes an `$error` node and the rule is tried after it, as a probe (no repair at its
+    // first token), as a missing literal's is (riMiss) and a missing operand's (the NUD repairs).
+    if_(eq(fld(v('best'), 'won'), n(0)), [
+      if_(and(call('riRep', s0), ge(call('enPeekKid'), n(0))), whole ? [if_(eq(v('own'), n(1)), retryOwn, retry)] : retry),
+      run('riFail', s0),
+    ]),
+    ...wonPos,
+    ret(gt(fld(v('best'), 'won'), n(0))),
+  ]);
+};
 const riList = method('riList', [['l', 'int'], ['d', 'int']], ['bool'], [
   let_('nn', T(v('l'))),
   let_('i', n(0)),
@@ -611,10 +646,10 @@ const P_NUD_HOLE = 1, P_POST_HOLE = 2, P_POST_SAMELINE = 3, P_ARMS = 4, P_PRE = 
 const sec = (k: number): Expr => add(v('rec'), at(v('rec'), k));
 // The operand of an operator: the rule again at binding power bp, interpreted or native.
 const operand = (bp: Expr): Expr => ({ k: 'call', fn: 'riOperand', args: [v('r'), v('rec'), bp, v('d')] });
-const riOperand = method('riOperand', [['r', 'int'], ['rec', 'int'], ['bp', 'int'], ['d', 'int']], ['bool'], [
+const riOperandOf = (whole: boolean): Fn => method('riOperand', [['r', 'int'], ['rec', 'int'], ['bp', 'int'], ['d', 'int']], ['bool'], [
   if_(le0('d'), [ret(call('enBp', v('r'), v('bp')))]),
   if_(call('riNat', v('r'), v('bp')), [ret(tru)]),
-  ret(call('riFrame', v('r'), v('rec'), v('bp'), sub(v('d'), n(1)))),
+  ret(call('riFrame', v('r'), v('rec'), v('bp'), sub(v('d'), n(1)), ...own0(whole))),
 ]);
 // The entry of an operator table (tables[i] = [n (lid field*)*], `w` ints each) for lid, or -1.
 const riOp = method('riOp', [['tb', 'int'], ['w', 'int'], ['lid', 'int']], ['int'], [
@@ -649,7 +684,10 @@ const nudCand = (ok: Expr, form: Expr, tail: Expr, capped: Expr, fromTail?: Expr
 // more cell, the node's form. Absent, the code and the tables are as before.
 // The engine's capped flag, form and tail (ST_CAPPED, ST_FORM, ST_TAIL) as f0, f1, f2.
 const ST_LETS = [let_('f0', call('enSt', n(ST_CAPPED))), let_('f1', call('enSt', n(ST_FORM))), let_('f2', call('enSt', n(ST_TAIL)))];
-const riNudOf = (cappedSeq: boolean, unaryNud: boolean): Fn => method('riNud', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int']], ['bool', 'int'], [
+// own (whole plans: ownP) 1: the scope's entry, whose node holds the extra token's `$error`: the
+// NUD after it and the `$error` become one node of the rule over both (as a continuation's node holds
+// its left operand: enFinLed), so the entry leaves one node.
+const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean): Fn => method('riNud', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool', 'int'], [
   run('enSetSt', n(ST_CAPPED), n(0)),
   let_('kid', call('enPeekKid')),
   let_('lid', call('enPeekLid')),
@@ -730,12 +768,13 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean): Fn => method('riNud', [
       // (not across a line break: a token that ends its line ends an unfinished construct, `x = ;`)
       let_('oke', fls, 'bool'),
       if_(and(v('sk'), not(call('enPeekNl'))), [
-        ...probe('pr', [{ k: 'letCall', names: ['ok3', '_'], call: call('riNud', v('r'), v('rec'), v('minBp'), v('d')) }]),
+        ...probe('pr', [{ k: 'letCall', names: ['ok3', '_'], call: call('riNud', v('r'), v('rec'), v('minBp'), v('d'), ...own0(whole)) }]),
         set('oke', v('ok3')),
       ]),
       if_(v('oke'), [
         run('enUnmark', v('ke')),
         ...ST_LETS,
+        ...(whole ? [if_(eq(v('own'), n(1)), [run('enFinLed', v('r'), v('sb'), v('eo'), v('save'))])] : []),
         run('riBestSet', call('enPos'), v('eo'), v('f1'), v('f2'), v('f0'), v('best')),
       ], [undo('ke')]),
     ]),
@@ -774,10 +813,10 @@ const ledWon: Stmt[] = [
   if_(isT(v('x'), 5), [set('tc', n(1))]),
 ];
 // `rebind`: the grammar has a re-bind (rebind-family.ts), which a led tries where its match failed.
-const riBpOf = (rebind: boolean): Fn => method('riBpIn', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int']], ['bool'], [
+const riBpOf = (rebind: boolean, whole: boolean): Fn => method('riBpIn', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool'], [
   let_('start', call('enPos')),
   let_('sb', call('enSh')),
-  { k: 'letCall', names: ['ok', 'leftOff'], call: call('riNud', v('r'), v('rec'), v('minBp'), v('d')) },
+  { k: 'letCall', names: ['ok', 'leftOff'], call: call('riNud', v('r'), v('rec'), v('minBp'), v('d'), ...(whole ? [v('own')] : [])) },
   if_(not(v('ok')), [ret(fls)]),
   let_('fm', call('enSt', n(ST_FORM))),
   if_(ne(call('enSt', n(ST_CAPPED)), n(0)), [ret(tru)]),
@@ -1076,12 +1115,13 @@ const riNat = method('riNat', [['r', 'int'], ['bp', 'int']], ['bool'], [
 // nothing consumed are at most 2N + 2 deep (a strict parse never re-enters a rule there with the
 // same state, so a deeper chain is a repair's recursion).
 // An interpreted frame of rule r (record rec: an rd rule, or a Pratt rule at minBp).
-const frame: Expr = { k: 'call', fn: 'riFrameIn', args: [v('r'), v('rec'), v('minBp'), v('d')] };
-const riFrameIn = method('riFrameIn', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int']], ['bool'], [
-  if_(eq(T(v('rec')), n(REC_RD)), [ret(call('riRdIn', v('r'), v('rec'), v('d')))]),
-  ret(call('riBpIn', v('r'), v('rec'), v('minBp'), v('d'))),
+const ownA = (whole: boolean): Expr[] => (whole ? [v('own')] : []);
+const frameOf = (whole: boolean): Expr => ({ k: 'call', fn: 'riFrameIn', args: [v('r'), v('rec'), v('minBp'), v('d'), ...ownA(whole)] });
+const riFrameInOf = (whole: boolean): Fn => method('riFrameIn', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool'], [
+  if_(eq(T(v('rec')), n(REC_RD)), [ret(call('riRdIn', v('r'), v('rec'), v('d'), ...ownA(whole)))]),
+  ret(call('riBpIn', v('r'), v('rec'), v('minBp'), v('d'), ...ownA(whole))),
 ]);
-const riFrame = method('riFrame', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int']], ['bool'], [
+const riFrameOf = (whole: boolean): Fn => { const frame = frameOf(whole); return method('riFrame', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool'], [
   if_(eq(rm(RM_REC), n(0)), [ret(frame)]),
   let_('p', call('enPos')),
   let_('sp', rm(RM_SP)),
@@ -1093,7 +1133,7 @@ const riFrame = method('riFrame', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'
   let_('ok', frame, 'bool'),
   run('enRmSet', n(RM_SP), v('sp')), run('enRmSet', n(RM_SD), v('sd')),
   ret(v('ok')),
-]);
+]); };
 // One attempt at the scope from the position: top-level elements el, each consuming, until the
 // position passes upto (one element when upto is the position), or the entry rule over the whole
 // input (el < 0).
@@ -1102,7 +1142,10 @@ const riFrame = method('riFrame', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'
 // repairs at (the native entry that stopped there recorded none, so without it no attempt repairs).
 const riUnitOf = (whole: boolean): Fn => method('riUnit', [['el', 'int'], ['upto', 'int']], ['bool'], [
   if_(lt(v('el'), n(0)), whole ? [
-    let_('ok', call('riRule', T(TR(2)), n(INF)), 'bool'),
+    // The entry rule as riRule takes it (native first, then its frame), the frame the scope's entry (own 1).
+    let_('e', T(TR(2))),
+    let_('ok', call('riNat', v('e'), n(-1)), 'bool'),
+    if_(not(v('ok')), [set('ok', call('riFrame', v('e'), T(add(n(2), v('e'))), n(0), n(INF - 1), n(1)))]),
     if_(and(v('ok'), ge(call('enPeekKid'), n(0))), [run('riFail', call('enPos')), ret(fls)]),
     ret(v('ok')),
   ] : [ret(and(call('riRule', T(TR(2)), n(INF)), lt(call('enPeekKid'), n(0))))]),
@@ -1231,7 +1274,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // `rebind`: the grammar has a re-bind (the interpreter's then calls the engine's rbBracket and
 // marks, printed with the native forms).
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false): Fn[] {
-  return [rejectDiag, repairDiag, diagMessageOf(labels), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riUndo, riBestSet, riTry, riCand, riFrame, riFrameIn, riRdIn, riList, riStepOf(markup), riOperand, riOp, riNudOf(cappedSeq, unaryNud), riBpOf(rebind),
+  return [rejectDiag, repairDiag, diagMessageOf(labels), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole), riList, riStepOf(markup), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole), riBpOf(rebind, whole),
     riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, riErrNode, riRepNode, riMissOf(markup), riNat, riUnitOf(whole), riAttempts, riSkip, riTotal, riErrTok, ...ENGINE_EXTERNS, ...(markup ? MARKUP_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
