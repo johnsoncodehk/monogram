@@ -18,11 +18,6 @@
 //    the strict lex: docs/TARGETS.md, "Total parsing"): a recovered tree must hold every token of
 //    that lex (and the gate counts the inputs where the two lexes differ).
 //
-// TRANSITION: the TS target's recovery emission refuses yaml (indent mode: no portable parser yet),
-// so for it the emitted parser is still the emitted-JS parser (EMITTED_JS below). Exit: it moves to
-// the TS target when `emitParser(g, tsTarget, { recovery: true })` accepts it (land/portable-indent-*
-// on master). (html moved when markup total parsing landed: land/markup-total.)
-//
 // Inputs, per grammar: the parity corpus (test/parity-corpus.ts — generated inputs, one-token
 // mutants of them, and for the ECMAScript grammars the expressions an operator check refuses),
 // each run through every engine; plus a stride sample of the real-world TS conformance corpus
@@ -33,18 +28,13 @@ import { join } from 'node:path';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { compileTokenizer, lexSpecOf } from '../src/interpreter/lexer.ts';
 import { emitParser } from '../src/targets/target.ts';
-import { jsTarget } from '../src/targets/target-js.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
 import { cachedEmit } from './emit-cache.ts';
-import { objectify, type TreeView } from './emitted-obj.ts';
 import { parityInputs, type Tok } from './parity-corpus.ts';
 import type { Grammar } from '../src/grammar/types.ts';
 import { scratchDir } from './scratch.ts';
 
 const GRAMMARS = ['typescript', 'javascript', 'typescriptreact', 'javascriptreact', 'yaml', 'html'];
-// TRANSITION (see the header): the grammars the TS target's recovery emission refuses; exit: it
-// accepts them (land/portable-indent-* on master), then this goes.
-const EMITTED_JS = new Set(['yaml']);
 // A directory of this run's own: two runs at once must not read each other's emitted module.
 const TMP = scratchDir('cst-text-invariant');
 
@@ -107,13 +97,6 @@ function checkText(tree: AnyCst, toks: Tok[], src: string, tag: string): void {
   if (textSamples.length < 12) textSamples.push(`${tag}: ${why} — ${JSON.stringify(src.length > 90 ? src.slice(0, 90) + '…' : src)}`);
 }
 
-type EmittedJs = {
-  createParser(): {
-    parse(s: string): { root: number; errors: unknown[] };
-    visit(c: object, fns: object): void;
-    tree: TreeView;
-  };
-};
 type EmittedTs = { parseTotal(s: string, b: unknown): { root: AnyCst | null; errors: unknown[] }; cstBuilder: unknown; tokenizeTotal(s: string): { off: number; text: string }[] };
 // The emitted parser of a grammar: its verdict on a text, the tree it hands out (accepted or
 // recovered) and, for a recovered tree, the tokens it parsed when they are not the strict lex's.
@@ -121,14 +104,6 @@ let totalLexDiffers = 0;
 const sameToks = (a: Tok[], b: Tok[]) => a.length === b.length && a.every((t, i) => t.offset === b[i].offset && t.text === b[i].text);
 async function emittedOf(name: string, grammar: Grammar): Promise<(src: string, toks: Tok[]) => { ok: boolean; tree: AnyCst | null; toks: Tok[] }> {
   const emPath = `${TMP}/${name}.mts`;
-  if (EMITTED_JS.has(name)) {
-    writeFileSync(emPath, emitParser(grammar, jsTarget));
-    const em = ((await import(emPath + '?v=' + process.pid)) as EmittedJs).createParser();
-    return (src, toks) => {
-      const c = em.parse(src);
-      return { ok: c.errors.length === 0, tree: objectify(em.tree, (fns) => em.visit(c, fns)) as AnyCst, toks };
-    };
-  }
   writeFileSync(emPath, cachedEmit(`${name}.ts`, tsTarget.name, { recovery: true }, () => emitParser(grammar, tsTarget, { recovery: true })));
   const em = (await import(emPath + '?v=' + process.pid)) as EmittedTs;
   return (src, toks) => {
