@@ -548,6 +548,8 @@ export const NON_ASCII_LEX: string[] = [
   // Refused: NUL, a private-use and a non-character code point, a digit or combining mark first,
   // lone surrogates, a code point past U+10FFFF, a symbol, a digit-first private name.
   'a\\u0062c', '\\u{000000061}b', '\\u00e9t\\u00E9', '\\uD835\\uDC9C', 'x\\u{1D465}', 'a\\u0301', '#\\u0061 in o', 'class C { #\\u{61}b; }',
+  // A surrogate pair's edges (the high surrogate U+D800 and the low U+DC00 decode to U+10000, an ID_Start).
+  '\\uD800\\uDC00',
   '\\u0000', 'a\\uF000', 'a\\u{10FFFF}', '\\u0030a', '\\u0301a', 'a\\uD800', 'a\\uDC00b', '\\uD835\\u0041', 'a\\u{110000}', 'x\\u2603', 'class C { #\\u0030; }',
 ];
 

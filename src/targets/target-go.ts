@@ -11,7 +11,7 @@
 // warmed parser allocates ~nothing per parse.
 import { type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, nudLowForm, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, type DemandIR, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, nudLowForm, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, type DemandIR, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -485,12 +485,7 @@ ${l.steps.map((e) => `\ti = ${e}\n\tif i < ${l.uniform} { return i }\n`).join(''
 
 const goLexErr = () => `// lexErr is a lexer error (relex-family.ts): its kind, offset and end; lexError spells its message.
 type lexErr struct { Kind, Off, End int }
-${goLibFn('lexTplErr', `// lexTplErr is the lexer error of a template span (-1 unterminated, -2 - q an invalid escape at q).
-func lexTplErr(q, n int) *lexErr {
-\tif q == -1 { return &lexErr{Kind: 2, Off: n} }
-\treturn &lexErr{Kind: 3, Off: -2 - q}
-}
-`)}`;
+`;
 // A lexer error (relex-family.ts LexErr): recorded, and the lex ends: a jump to the loop's exit,
 // `lexFail` (with a type-parameter signature undecided, the exit returns to the loop, whose head
 // rewinds it). Go: an error path that continued the loop would carry err around every iteration
@@ -1023,19 +1018,20 @@ ${emitHooks}
   const elRefreshClose = ir.elements ? 'refresh(); if hot { bound = 0 }; ' : '';
   // A total lex delivers a piece the input ends inside (the whole template, or the tail after a
   // hole) as its kind, to the end of input (its diagnostic: lexDiags).
-  const tplSpanGo = (from: string, strict: string, piece: string): string => `\t\t\tq := ${shared.tplSpan(tpl!).call('src', from, strict)}
-${recovery ? `\t\t\tif q == -1 && total { emit(pos, n, ${kidOf(ids, piece)}, ${lidCallGo(piece === '$templateTail' ? tplLits.tail : tplLits.whole, 'src[pos:n]')}); err = &lexErr{Kind: 4, Off: pos, End: n}; ${elRefresh}pos = n; continue }\n` : ''}\t\t\tif q < 0 { err = ${goLib('lexTplErr')}(q, n); goto lexFail }
+  // The lexer scans every piece leniently: an escape's validity is the parser's (a `cooked` reference).
+  const tplSpanGo = (from: string, piece: string): string => `\t\t\tq := ${shared.tplSpan(tpl!).call('src', from, 'false')}
+${recovery ? `\t\t\tif q == -1 && total { emit(pos, n, ${kidOf(ids, piece)}, ${lidCallGo(piece === '$templateTail' ? tplLits.tail : tplLits.whole, 'src[pos:n]')}); err = &lexErr{Kind: 4, Off: pos, End: n}; ${elRefresh}pos = n; continue }\n` : ''}\t\t\tif q < 0 { err = &lexErr{Kind: 2, Off: n}; goto lexFail }
 \t\t\tinterp, e := strings.HasPrefix(src[q:], ${J(tpl!.interpOpen)}), q + ${tlen(tpl!.open)}
 \t\t\tif interp { e = q + ${tlen(tpl!.interpOpen)} }
 `;
   const tplCloseTest = tpl ? `\t\tif len(templateStack) > 0 && strings.HasPrefix(src[pos:], ${J(tpl.interpClose)}) && templateStack[len(templateStack)-1] == 0 {
 \t\t\ttemplateStack = templateStack[:len(templateStack)-1]
-${tplSpanGo('pos + ' + tlen(tpl.interpClose), 'false', '$templateTail')}\t\t\tif interp { emit(pos, e, ${kidOf(ids, '$templateMiddle')}, ${lidCallGo(tplLits.middle, 'src[pos:e]')}); templateStack = append(templateStack, 0) } else { emit(pos, e, ${kidOf(ids, '$templateTail')}, ${lidCallGo(tplLits.tail, 'src[pos:e]')}) }
+${tplSpanGo('pos + ' + tlen(tpl.interpClose), '$templateTail')}\t\t\tif interp { emit(pos, e, ${kidOf(ids, '$templateMiddle')}, ${lidCallGo(tplLits.middle, 'src[pos:e]')}); templateStack = append(templateStack, 0) } else { emit(pos, e, ${kidOf(ids, '$templateTail')}, ${lidCallGo(tplLits.tail, 'src[pos:e]')}) }
 \t\t\t${elRefreshClose}pos = e; continue
 \t\t}
 ` : '';
   const tplOpenTest = tpl ? `\t\tif strings.HasPrefix(src[pos:], ${J(tpl.open)}) {
-${tplSpanGo('pos + ' + tlen(tpl.open), rx ? '!prevIsValue()' : 'true', tpl.token)}\t\t\tif interp { emit(pos, e, ${kidOf(ids, '$templateHead')}, ${lidCallGo(tplLits.head, 'src[pos:e]')}); templateStack = append(templateStack, 0) } else { emit(pos, e, ${kidOf(ids, tpl.token)}, ${lidCallGo(tplLits.whole, 'src[pos:e]')}) }
+${tplSpanGo('pos + ' + tlen(tpl.open), tpl.token)}\t\t\tif interp { emit(pos, e, ${kidOf(ids, '$templateHead')}, ${lidCallGo(tplLits.head, 'src[pos:e]')}); templateStack = append(templateStack, 0) } else { emit(pos, e, ${kidOf(ids, tpl.token)}, ${lidCallGo(tplLits.whole, 'src[pos:e]')}) }
 \t\t\t${elRefresh}pos = e; continue
 \t\t}
 ` : '';
@@ -1310,7 +1306,7 @@ function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean): string {
 \tpos, maxLook int
 \tpeekEnd int // one past the token of the latest peek (see back)
 \tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)
-${ir.markup ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${memoFieldsGo(ir)}}
+${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.markup ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${memoFieldsGo(ir)}}
 ${memoHelpersGo(ir)}
 func (p *cursor) peek() *Tok {
 \tp.peekEnd = p.pos + 1
@@ -1741,8 +1737,9 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     steps: goSteps(ids, '', 'engine', ENGINE_GO),
     nudGuard: (g, keyed) => guardCond(g, 't', keyed),
     nudLeaf: (i) => `{ p.${goLib('pushLeaf')}(uint8(t.Kid), uint32(p.pos)); p.pos++; best = p.finish(${rid}, sb, int(t.Off), save); ${won(i, T.fm(i), false, 'false')}; p.back(save) }`,
-    nudTpl: (i, hole) => `\tif t.Kid == ${kidOf(ids, '$templateHead')} {
-\t\tnode := p.matchTemplate_${hole}()
+    tplCooked: `p.tplCooked(p.src, t, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
+    nudTpl: (i, hole, ck) => `\tif t.Kid == ${kidOf(ids, '$templateHead')} {
+\t\tnode := p.matchTemplate${ck ? 'Ck' : ''}_${hole}()
 \t\tif node >= 0 && ${beatsGo(d, 'p.pos', i)} { p.scratch = append(p.scratch, node); best = p.finish(${rid}, sb, int(p.nodes[node].Offset), int(p.nodes[node].TokStart)); ${won(i, T.fm(i), false, 'false')} } else { ${lost} }
 \t\tp.back(save)
 \t}`,
@@ -2441,8 +2438,9 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan,
     steps: goSteps(ids, 'W', recv, ENGINE_GO_W, ar),
     nudGuard: (g, keyed) => guardCond(g, 't', keyed),
     nudLeaf: (i) => `{ p.${goLib('pushLeafW')}(uint16(t.Kid), uint32(p.pos), t.Off, t.End); p.pos++; best = p.finishW(${rid}, sb, int(t.Off), save); ${won(i, T.fm(i), false, 'false')}; p.back(save) }`,
-    nudTpl: (i, hole) => `\tif t.Kid == ${kidOf(ids, '$templateHead')} {
-\t\tn, ok := p.matchTemplateW_${hole}()
+    tplCooked: `p.tplCooked(p.src, t, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
+    nudTpl: (i, hole, ck) => `\tif t.Kid == ${kidOf(ids, '$templateHead')} {
+\t\tn, ok := p.matchTemplate${ck ? 'Ck' : ''}W_${hole}()
 \t\tif ok && ${beatsGo(d, 'p.pos', i)} { if n.present { p.scratch = append(p.scratch, n.h) }; best = p.finishW(${rid}, sb, int(n.off), int(n.tokStart)); ${won(i, T.fm(i), false, 'false')} } else { ${lost} }
 \t\tp.back(save)
 \t}`,
@@ -2527,7 +2525,7 @@ ${B.nudPeek}
   return prattShell(r, ir, ids, L);
 }
 
-function emitParserMethodsW(recv: string, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shared: SharedAlgorithms): string {
+function emitParserMethodsW(recv: string, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shared: SharedAlgorithms, recovery: boolean): string {
   const reuse = ir.reuse;
   // entryHs: flat entry-level handles (shape-A kids / shape-B root kids), snapshotted
   // before finishW consumes scratch — DocWith reuse reads this, never Builder.Nodes.
@@ -2540,9 +2538,11 @@ function emitParserMethodsW(recv: string, ir: ParserIR, ids: LexIdPlan, ar: Aren
   }), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name) && !ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r, ids, ENGINE_GO_W, ir))].join('\n\n');
   // One template matcher per hole rule (tplHoleRules): the hole is parsed by the rule the
   // matching reference declares, called directly.
-  const matchTemplateW = tplHoleRules(ir).map((hole) => `func (p *${recv}) matchTemplateW_${hole}() (spanned, bool) {
+  // A `cooked` reference's hole rule also gets a checking matcher (tplCookedHoles): each piece must
+  // have a cooked value (Go specializes rather than test a flag on every template).
+  const matchTemplateW = [...tplHoleRules(ir, !recovery).map((h) => [h, false] as const), ...tplCookedHoles(ir).map((h) => [h, true] as const)].map(([hole, ck]) => `func (p *${recv}) matchTemplate${ck ? 'Ck' : ''}W_${hole}() (spanned, bool) {
 \tt := p.peek()
-\tif t == nil || t.Kid != ${kidOf(ids, '$templateHead')} { return spanned{}, false }
+\tif t == nil || t.Kid != ${kidOf(ids, '$templateHead')}${ck ? ` || !p.tplCooked(p.src, t, ${tlen(ir.tpl!.open)})` : ''} { return spanned{}, false }
 \tsave := p.pos; sb := len(p.scratch); ${arenaCkpt()}
 \tp.${goLib('pushLeafW')}(${ttIdOf(ar, '$templateHead')}, uint32(p.pos), t.Off, t.End); p.pos++
 \tfor {
@@ -2552,7 +2552,7 @@ ${ir.tpl?.holeCtx ? `\t\t_hc := p.ctx; p.ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir
 \t\tif !ok { p.back(save); p.scratch = p.scratch[:sb]; ${arenaRestore()}; return spanned{}, false }
 \t\tif expr.present { p.scratch = append(p.scratch, expr.h) }
 \t\tnext := p.peek()
-\t\tif next == nil { p.back(save); p.scratch = p.scratch[:sb]; ${arenaRestore()}; return spanned{}, false }
+\t\tif next == nil${ck ? ` || (next.Kid == ${kidOf(ids, '$templateMiddle')} || next.Kid == ${kidOf(ids, '$templateTail')}) && !p.tplCooked(p.src, next, ${tlen(ir.tpl!.interpClose)})` : ''} { p.back(save); p.scratch = p.scratch[:sb]; ${arenaRestore()}; return spanned{}, false }
 \t\tif next.Kid == ${kidOf(ids, '$templateMiddle')} { p.${goLib('pushLeafW')}(${ttIdOf(ar, '$templateMiddle')}, uint32(p.pos), next.Off, next.End); p.pos++; continue }
 \t\tif next.Kid == ${kidOf(ids, '$templateTail')} { p.${goLib('pushLeafW')}(${ttIdOf(ar, '$templateTail')}, uint32(p.pos), next.Off, next.End); p.pos++; break }
 \t\tp.back(save); p.scratch = p.scratch[:sb]; ${arenaRestore()}; return spanned{}, false
@@ -3047,7 +3047,7 @@ function emitBuilderAddonGo(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, share
   // interface and about 25 are parserW's own steps (leaf push through peek + Builder.Leaf, the
   // spanned return of every rule, a builder checkpoint per mark): one engine is not taken until
   // parserW is rebuilt on the direct engine's steps and the interface's ~9% is measured again.
-  const wMethods = emitParserMethodsW('parserW', ir, ids, ar, shared);
+  const wMethods = emitParserMethodsW('parserW', ir, ids, ar, shared, recovery);
   const topReuse = ir.reuse;
   const shapeA = topReuse?.kind === 'A';
   const shapeB = topReuse?.kind === 'B';
@@ -3296,7 +3296,7 @@ func runW(src string, b Builder${recovery ? ', total bool' : ''}) (*parserW, spa
 \tb.Restore(0, 0)
 \tp := &w.w
 \ttoks, err := lexInto(src, toksOf(b), &w.lex${recovery ? ', total' : ''})
-\tif err != nil${recovery ? ` && (!total || ${hardLexTest(!!ir.indent, 'err.Kind', '==')})` : ''} { return p, spanned{}, false, err }
+\tif err != nil${recovery ? ` && ${hardLexTest(!!ir.indent, 'err.Kind', '==') === null ? '!total' : `(!total || ${hardLexTest(!!ir.indent, 'err.Kind', '==')})`}` : ''} { return p, spanned{}, false, err }
 \t*p = parserW{cursor: cursor{toks: toks}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]${reuse ? ', entries: p.entries[:0], entryHs: p.entryHs[:0]' : ''}}
 \tfr, ok := p.parse${ir.entry}W()
 \trecordToks(b, p.toks)
@@ -3755,7 +3755,17 @@ func (rv *recov) enShared(i int) bool {
 func (rv *recov) enTpl(hole int) bool {
 	${disp('hole', 'ntTpl', 'func(*parserW) (spanned, bool)', nc.tpl, (h) => `matchTemplateW_${h}`, (c) => `rv.p.${goLib('callRuleW')}(${c('')})`)}
 }
-${nc.pick.length ? `func (rv *recov) enPick(r int) int {
+${tplCookedUsed(ir) ? `func (rv *recov) enTplCk(hole int) bool {
+	${disp('hole', 'ntTplCk', 'func(*parserW) (spanned, bool)', nc.tpl.filter(([, h]) => tplCookedHoles(ir).includes(h)), (h) => `matchTemplateCkW_${h}`, (c) => `rv.p.${goLib('callRuleW')}(${c('')})`)}
+}
+func (rv *recov) enTplEsc() int {
+	if rv.p.pos >= len(rv.p.toks) { return -1 }
+	t := &rv.p.toks[rv.p.pos]
+	lead := ${tlen(ir.tpl!.open)}
+	if t.Kid == ${kidOf(ids, '$templateMiddle')} || t.Kid == ${kidOf(ids, '$templateTail')} { lead = ${tlen(ir.tpl!.interpClose)} }
+	return tplEsc(rv.p.src, int(t.Off) + lead)
+}
+` : ''}${nc.pick.length ? `func (rv *recov) enPick(r int) int {
 	switch r {
 ${nc.pick.map(([k, r]) => `\tcase ${k}: return rv.p.pick${r}()`).join('\n')}
 	}
@@ -4098,20 +4108,20 @@ func strictOfW(src string, b Builder) *Diagnostic {
 		return &Diagnostic{Off: se.Off, End: end, Message: lexError(src, se).Msg}
 	}
 	if okS && ps.pos == len(ps.toks) { panic("parseTotal: a total lex found an error in a text the strict parse accepts") }
-	sd := diagnosticOf(src, rejectDiag(ps.toks, ps.pos, okS, ps.examined()))
+	sd := diagnosticOf(src, rejectDiag(ps.toks, ps.pos, okS, ps.examined()${tplCookedUsed(ir) ? ', ps.tfEnd - 1, ps.tq' : ''}))
 	return &sd
 }
 // ParseTotalWork is ParseTotal and the work its recovery took (zero for an accepted text).
 func ParseTotalWork(src string, b Builder) (h int32, ok bool, errs []Diagnostic, strict *Diagnostic, w TotalWork) {
 	p, fr, entryOk, err := runW(src, b, true)
-	if err != nil && ${hardLexTest(!!ir.indent, 'err.Kind', '==')} {
+${hardLexTest(!!ir.indent, 'err.Kind', '==') === null ? '' : `	if err != nil && ${hardLexTest(!!ir.indent, 'err.Kind', '==')} {
 		// A lexer error a total lex does not continue past: no root, and parse()'s error (the strict lex's).
 		if _, se := lexAll(src); se != nil { err = se }
 		end := err.End
 		if end < err.Off { end = err.Off }
 		return 0, false, []Diagnostic{{Off: err.Off, End: end, Message: lexError(src, err).Msg}}, nil, w
 	}
-	// The lexer's diagnostics (an unterminated token; a character no token begins with is a token
+`}	// The lexer's diagnostics (an unterminated token; a character no token begins with is a token
 	// the repairs skip): none for a text that lexes.
 	var lexd []Diagnostic
 	if err != nil {
@@ -4134,7 +4144,7 @@ func (p *parserW) totalFrom(src string, b Builder, fr spanned, entryOk, soft boo
 		return fr.h, lexd, nil, w
 	}
 	if !soft {
-		sd := diagnosticOf(src, rejectDiag(p.toks, p.pos, entryOk, p.examined()))
+		sd := diagnosticOf(src, rejectDiag(p.toks, p.pos, entryOk, p.examined()${tplCookedUsed(ir) ? ', p.tfEnd - 1, p.tq' : ''}))
 		strict = &sd
 	}
 	b.Restore(0, 0)
@@ -4197,9 +4207,9 @@ export const goTarget = defineParserTarget({
     }), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name) && !ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r, ids, ENGINE_GO, ir))].join('\n\n');
     // One template matcher per hole rule (tplHoleRules): the hole is parsed by the rule the
     // matching reference declares, called directly.
-    const matchTemplate = tplHoleRules(ir).map((hole) => `func (p *engine) matchTemplate_${hole}() int32 {
+    const matchTemplate = [...tplHoleRules(ir, true).map((h) => [h, false] as const), ...tplCookedHoles(ir).map((h) => [h, true] as const)].map(([hole, ck]) => `func (p *engine) matchTemplate${ck ? 'Ck' : ''}_${hole}() int32 {
 \tt := p.peek()
-\tif t == nil || t.Kid != ${kidOf(ids, '$templateHead')} { return -1 }
+\tif t == nil || t.Kid != ${kidOf(ids, '$templateHead')}${ck ? ` || !p.tplCooked(p.src, t, ${tlen(ir.tpl!.open)})` : ''} { return -1 }
 \tsb := len(p.scratch); nb := len(p.nodes); kb := len(p.kids); save := p.pos
 \tp.${goLib('pushLeaf')}(${ttIdOf(ar, '$templateHead')}, uint32(p.pos)); p.pos++
 \tfor {
@@ -4209,7 +4219,7 @@ ${ir.tpl?.holeCtx ? `\t\t_hc := p.ctx; p.ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir
 \t\tif expr < 0 { p.back(save); p.scratch = p.scratch[:sb]; p.nodes = p.nodes[:nb]; p.kids = p.kids[:kb]; return -1 }
 \t\tp.scratch = append(p.scratch, expr)
 \t\tnext := p.peek()
-\t\tif next == nil { p.back(save); p.scratch = p.scratch[:sb]; p.nodes = p.nodes[:nb]; p.kids = p.kids[:kb]; return -1 }
+\t\tif next == nil${ck ? ` || (next.Kid == ${kidOf(ids, '$templateMiddle')} || next.Kid == ${kidOf(ids, '$templateTail')}) && !p.tplCooked(p.src, next, ${tlen(ir.tpl!.interpClose)})` : ''} { p.back(save); p.scratch = p.scratch[:sb]; p.nodes = p.nodes[:nb]; p.kids = p.kids[:kb]; return -1 }
 \t\tif next.Kid == ${kidOf(ids, '$templateMiddle')} { p.${goLib('pushLeaf')}(${ttIdOf(ar, '$templateMiddle')}, uint32(p.pos)); p.pos++; continue }
 \t\tif next.Kid == ${kidOf(ids, '$templateTail')} { p.${goLib('pushLeaf')}(${ttIdOf(ar, '$templateTail')}, uint32(p.pos)); p.pos++; break }
 \t\tp.back(save); p.scratch = p.scratch[:sb]; p.nodes = p.nodes[:nb]; p.kids = p.kids[:kb]; return -1
@@ -4224,7 +4234,21 @@ ${ir.tpl?.holeCtx ? `\t\t_hc := p.ctx; p.ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir
     const builderAddon = emitBuilderAddonGo(ir, ids, ar, shared, !!opts.recovery);
     const docEdit = docEditBlockGo(ir, shared);
     const engineRest = `${rebindRuntimeGo('engine', ir, ids, shared)}${demandFnsGo('engine', ir, ids, ar, shared)}${rebindCursorGo(ir, shared)}`;
-    const engineTail = `${matchTemplate}${lookFnsR(ir, ids, ENGINE_GO, false)}`;
+    // Whether the template piece t, its lead delimiter lead bytes, has a cooked value (the span
+    // scanner, strict: lex-family.ts tplSpan); a piece without one is recorded (rejectDiag).
+    const tplCooked = tplCookedUsed(ir) ? `// tplEsc is the offset of the first backslash in the template piece's text from at that begins no
+// escape, or -1.
+func tplEsc(src string, at int) int {
+\tq := ${shared.tplSpan(ir.tpl!).call('src', 'at', 'true')}
+\tif q < -1 { return -2 - q }
+\treturn -1
+}
+func (p *cursor) tplCooked(src string, t *Tok, lead int) bool {
+\tq := tplEsc(src, int(t.Off) + lead)
+${opts.recovery ? '\tif q >= 0 && p.pos >= p.tfEnd { p.tfEnd = p.pos + 1; p.tq = q }\n' : ''}\treturn q < 0
+}
+` : '';
+    const engineTail = `${matchTemplate}${tplCooked}${lookFnsR(ir, ids, ENGINE_GO, false)}`;
     const engineTailR = `${sharedFnsR(ir, ids, ENGINE_GO, false)}${ruleFns}`;
     const engineSubs = sharedFns(ir, ids);
     // The mark / NUD-state / target-context helpers after all that may call them.
@@ -4308,10 +4332,8 @@ ${ir.indent ? INDENT_ERRORS.map((x) => `\tcase ${x.kind}:\n\t\treturn &LexError{
 \t\treturn &LexError{Off: e.Off, Msg: fmt.Sprintf("Unexpected character at offset %d: '%c'", e.Off, r)}
 \tcase 1:
 \t\treturn &LexError{Off: e.Off, Msg: fmt.Sprintf("Invalid identifier escape at offset %d: '%s'", e.Off, src[e.Off:e.End])}
-\tcase 2:
-\t\treturn &LexError{Off: e.Off, Msg: fmt.Sprintf("Unterminated template literal at offset %d", e.Off)}
 \t}
-\treturn &LexError{Off: e.Off, Msg: fmt.Sprintf("Invalid escape sequence in template at offset %d", e.Off)}
+\treturn &LexError{Off: e.Off, Msg: fmt.Sprintf("Unterminated template literal at offset %d", e.Off)}
 }
 
 // lex is the tokens of src; a lexer error panics (*LexError).

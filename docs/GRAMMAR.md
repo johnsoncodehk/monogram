@@ -64,6 +64,25 @@ reference takes the grammar's `expression` rule, and `withHoles(Template, rule)`
 reference with neither is a `defineGrammar` error; no engine guesses the rule from where the
 reference was reached ([`test/template-holes.ts`](../test/template-holes.ts)).
 
+Whether a template's escapes must be well formed is also a fact of the reference, not of the
+token. ECMAScript gives an untagged template a cooked value, so a `NotEscapeSequence` (`\u`
+without hex digits, `\x1`, `\u{110000}`, a legacy octal `\01`, `\8`) is a syntax error in any
+of its pieces; a tagged template (`` tag`\u` ``) has only a raw value and allows it. The grammar
+says which references are untagged with `cooked(ref)`: every piece of a template matched there
+(the whole literal, or the head, each middle and the tail) must contain only escapes of the
+token's `escapeValid` pattern, else the match fails like any other mismatch (so
+`` x = a < b > `\u` `` still parses as TypeScript's instantiation-tagged reading). A bare reference,
+which is what every tagged site writes, checks nothing. The lexer never checks escapes and never
+guesses tagged-ness from the previous token: `tokenize` returns the tokens of `` a = `\u` `` and
+the parser reports `Parse error at offset 5: invalid escape sequence in template` (the offset of
+the backslash); total parsing gives a tree with one diagnostic per refused piece.
+`cooked(ref, { exceptNoSubstitution: true })` checks only an interpolated template's pieces: it
+exists for TypeScript's template-literal type, which tsc 5.9.3's parser reads that way
+(`` type A = `\u` ``, `` `\01` ``, `` `\u{110000}` `` and `` let a: `\x1` `` parse; `` type A = `\u${B}` ``,
+`` `${B}\u${C}` ``, `` `${B}\u` ``, `` `${B}\01` `` and `` let a: `${B}\u` `` are errors 1125 / 1487). A
+`cooked` reference is implemented in a Pratt rule's NUD arm; anywhere else `portableIR` refuses
+the grammar.
+
 ## Element regions
 
 A token-stream grammar can contain markup elements whose children are text (JSX) or code. The

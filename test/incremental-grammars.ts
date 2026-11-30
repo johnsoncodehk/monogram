@@ -13,10 +13,11 @@
 //     4. the session's tokens ≡ a fresh total lex (tokenizeTotal) of the text (the relexed
 //        window spliced into the kept tokens)
 //
-//     5. a text whose total lex stops (an invalid escape in a template; an indent grammar's hard
-//        lexer error: a tab in indentation, a flow line under-indented, ...): no tree and exactly
-//        one diagnostic, at the error (its lexError), as a fresh parseTotal; and the next edit
-//        that removes the error gives the tree back
+//     5. a text whose total lex stops (only an indent grammar's hard lexer error: a tab in
+//        indentation, a flow line under-indented, ...): no tree and exactly one diagnostic, at the
+//        error (its lexError), as a fresh parseTotal; and the next edit that removes the error
+//        gives the tree back. A token-stream grammar's total lex never stops (an invalid escape in
+//        a template is the parser's: a tree and its diagnostic)
 // (html's and yaml's total documents have no entry reuse, so each edit re-lexes and re-parses the
 // whole text; the checks above hold for them as for every grammar: this gate counts no reuse. The
 // tokens compared in 4 include an indent grammar's flags beyond nl, Token.fl.)
@@ -131,6 +132,8 @@ function mutate(text: string): { next: string; edit: Edit } {
 let totalSteps = 0, totalEqual = 0, totalErr = 0;
 // per grammar: the random sessions' steps whose text the total lex stops in, and the steps that left one
 const hardSteps = new Map<string, number>(), hardLeft = new Map<string, number>();
+// The grammars whose lexers have hard errors (indent-family.ts hardLexKinds): indent mode's.
+const INDENT_GRAMMARS = new Set(['yaml']);
 let fails = 0;
 const failures: string[] = [];
 for (const name of GRAMMARS) {
@@ -198,7 +201,7 @@ for (const name of GRAMMARS) {
       const hd = session.hard();
       if (hd.stopped) hardSteps.set(name, (hardSteps.get(name) ?? 0) + 1);
       else if (wasHard) hardLeft.set(name, (hardLeft.get(name) ?? 0) + 1);
-      const hb = hd.bad ?? (wasHard && !hd.stopped && !hd.tree ? 'no tree after the edit that removed the error the total lex stopped at' : null);
+      const hb = (hd.stopped && !INDENT_GRAMMARS.has(name) ? 'the total lex of a token-stream grammar stopped' : null) ?? hd.bad ?? (wasHard && !hd.stopped && !hd.tree ? 'no tree after the edit that removed the error the total lex stopped at' : null);
       if (hb !== null) {
         fails++;
         if (failures.length < 10) failures.push(`${name} doc${docs} step${k}: ${hb}`);
@@ -244,6 +247,31 @@ const HARD_EDITS: [string, string][] = [
     else if (wasHard) hardLeft.set(name, (hardLeft.get(name) ?? 0) + 1);
     if (bad !== null) { fails++; failures.push(`${name} hard-error edit ${JSON.stringify(repl)}: ${bad}`); break; }
     wasHard = hd.stopped;
+    totalEqual++;
+    text = next;
+  }
+}
+
+// A token-stream grammar's total lex never stops: an edit that makes an untagged template's escape
+// invalid, or a tagged one untagged, keeps a tree (the invalid escape is the parser's diagnostic),
+// and each step is edit ≡ fresh (the reuse sees the new verdict, not the old node).
+{
+  const name = 'javascript';
+  const eng = await engineOf(name);
+  const session = eng.session();
+  let text = 'tag`\\u${a}x`;\nb = `y`;\n';
+  session.open(text);
+  const edits: [string, string][] = [['`y`', '`\\u`'], ['tag`', ';`'], [';`', 'tag`'], ['`\\u`', '`y`']];
+  for (const [find, repl] of edits) {
+    const at = text.indexOf(find);
+    if (at < 0) { fails++; failures.push(`${name} escape edit: ${JSON.stringify(find)} not in the document`); break; }
+    const next = text.slice(0, at) + repl + text.slice(at + find.length);
+    totalSteps++;
+    session.edit({ start: at, end: at + find.length, text: repl });
+    const why = eng.fresh(next).key !== session.key() ? 'edit ≠ fresh' : session.tokens(next) ?? session.consistent();
+    const hd = session.hard();
+    const bad = why ?? (hd.stopped ? 'the total lex stopped' : !hd.tree ? 'no tree' : null);
+    if (bad !== null) { fails++; failures.push(`${name} escape edit ${JSON.stringify(repl)}: ${bad}`); break; }
     totalEqual++;
     text = next;
   }

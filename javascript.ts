@@ -29,7 +29,7 @@ import {
   left, right, none, noUnaryLhs, lhsAssignTarget, prefixAssignTarget, postfixAssignTarget,
   op, prefix, postfix, sameLine,
   sep, opt, many, many1, alt, not, capExpr, atLevel, treeSitterRelax, arm, field,
-  ctx, when,
+  ctx, when, cooked,
   altPattern, optPattern, seq, oneOf, noneOf, range, anyChar, star, plus, repeat, notFollowedBy, start,
   type Element, type Alternative,
 } from './src/api.ts';
@@ -153,15 +153,21 @@ const LegacyNumber = token(altPattern(
   seq('0', star(range('0', '7')), oneOf('8', '9'), star(digit), optPattern(fracTail), optPattern(expTail), numericTailGuard),
   seq('0', plus(range('0', '7')), numericTailGuard),
 ), { scope: 'constant.numeric.decimal' });
-// A well-formed JS escape, used in the string-body pattern below. `\u`/`\x` must
-// match their strict forms — a `\u{cp}` with cp ≤ 0x10FFFF, a 4-hex `\uXXXX`, or a
-// 2-hex `\xXX` — while `\` + any *other* char (\n, \\, \q non-escape, line
-// continuation) stays valid via `[^ux]`. A malformed `\u`/`\x` (e.g. `\u{110000}`,
-// `\u{r}`, `\u{}`, `\u{67`) matches no escape, so the string matches no token and the
-// lexer throws — TS's exact rejection. The in-range codepoint is `0*` leading zeros
-// then 1–5 hex (0–0xFFFFF) or `10`+4 hex (0x100000–0x10FFFF).
+// The well-formed JS escapes, after the backslash. `\u`/`\x` must match their strict forms — a
+// `\u{cp}` with cp ≤ 0x10FFFF, a 4-hex `\uXXXX`, or a 2-hex `\xXX` — and a LineContinuation is
+// the backslash and a LineTerminatorSequence. A malformed `\u`/`\x` (e.g. `\u{110000}`, `\u{r}`,
+// `\u{}`, `\u{67`) matches no escape. The in-range codepoint is `0*` leading zeros then 1–5 hex
+// (0–0xFFFFF) or `10`+4 hex (0x100000–0x10FFFF).
 const codePoint = seq(star('0'), altPattern(repeat(hexDigit, 1, 5), seq('10', repeat(hexDigit, 4, 4))));
-const escape = seq('\\', altPattern(seq('u{', codePoint, '}'), seq('u', repeat(hexDigit, 4, 4)), seq('x', repeat(hexDigit, 2, 2)), '\r\n', seq('\r', notFollowedBy('\n')), noneOf('u', 'x', '\r')));
+const escapeForms = [seq('u{', codePoint, '}'), seq('u', repeat(hexDigit, 4, 4)), seq('x', repeat(hexDigit, 2, 2)), '\r\n', seq('\r', notFollowedBy('\n'))];
+// A string's escape (EscapeSequence, LegacyOctalEscapeSequence and NonOctalDecimalEscapeSequence
+// included, as sloppy-mode code has them): every other character after the backslash. A string
+// with a malformed `\u`/`\x` matches no token, so the lexer throws — TS's exact rejection.
+const escape = seq('\\', altPattern(...escapeForms, noneOf('u', 'x', '\r')));
+// A template's escape (TemplateCharacter's `\` EscapeSequence | LineContinuation): the string's
+// without the legacy forms — `\0` only where no decimal digit follows, and no other digit after
+// the backslash (a template has no LegacyOctalEscapeSequence or NonOctalDecimalEscapeSequence).
+const templateEscape = seq('\\', altPattern(...escapeForms, seq('0', notFollowedBy(digit)), seq(notFollowedBy(digit), noneOf('u', 'x', '\r'))));
 const highlightedEscape = seq('\\', altPattern(
   oneOf('n', 'r', 't', 'b', 'f', 'v', '0', "'", '"', '\\'),
   seq('x', repeat(hexDigit, 2, 2)),
@@ -183,9 +189,9 @@ const Template     = token(seq('`', star(altPattern(noneOf('`', '\\', '$'), seq(
     seq('u', repeat(hexDigit, 4, 4)),
     seq('u{', plus(hexDigit), '}'),
   )),
-  // Same well-formed-escape rule as strings; the lexer rejects a malformed `\u`/`\x`
-  // in an *untagged* template (`\u{110000}`, `\u{r}`), but allows it when tagged.
-  escapeValid: escape,
+  // The template's own escape: a piece matched at a `cooked` reference (an untagged template)
+  // fails where a backslash begins none of them; a tagged one allows it. The lexer never checks it.
+  escapeValid: templateEscape,
   template: { open: '`', interpOpen: '${', interpClose: '}', holeCtx: { in: true } },   // SubstitutionTemplate: TemplateHead Expression[+In] …
 });
 const regexEscape = seq('\\', noneOf(lineTerminator));
@@ -553,7 +559,7 @@ export const newTargetArms = ($: Element, Expr: Element, newArgs: Element, { ide
   arm('newDotTarget', field('newKeyword', 'new'), '.', field('targetKeyword', 'target')),
   arm('importMeta', 'import', '.', 'meta'),
   ['new', not('<'), $, newArgs],
-  Template,
+  cooked(Template),   // an untagged template: a cooked value (the tagged forms below are bare references)
   arm('array', field('bracket', '['), opt(field('element', Expr)), many(field('comma', ','), opt(field('elementRest', Expr))), ']'),
   arm('object', '{', sep(field('property', Prop), ','), '}'),
   ...fnExprArms,
@@ -582,7 +588,7 @@ const Expr = rule($ => [
   [notReservedJsExpr, Ident],
   Number_,
   String_,
-  Template,
+  cooked(Template),   // an untagged template: a cooked value; the tagged forms (`$ Template`) are bare references
   Regex_,
   [$, op, $],
   [prefix, $],

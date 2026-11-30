@@ -6,7 +6,7 @@
 // portable logic surfaces here before Go/Rust are compiled.
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ReusePlan, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { MK_OPS, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, binLeftOps, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, tplCookedUsed, tplCookedHoles, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, binLeftOps, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -129,10 +129,8 @@ const TS_LEX_ERR = `type LexErr = { kind: number; off: number; end: number };
 function lexError(src: string, e: LexErr): Error {
   return new Error(e.kind === 0 ? 'Unexpected character at offset ' + e.off + ': \\'' + src[e.off] + '\\''
     : e.kind === 1 ? "Invalid identifier escape at offset " + e.off + ": '" + src.slice(e.off, e.end) + "'"
-    : e.kind === 2 ? 'Unterminated template literal at offset ' + e.off : 'Invalid escape sequence in template at offset ' + e.off);
+    : 'Unterminated template literal at offset ' + e.off);
 }
-// The lexer error of a template span (-1 unterminated, -2 - q an invalid escape at q).
-function lexTplErr(q: number, n: number): LexErr { return q === -1 ? { kind: 2, off: n, end: 0 } : { kind: 3, off: -2 - q, end: 0 }; }
 // The tokens of src; a lexer error throws.
 function lex(src: string): Tok[] {
   const [toks, err] = lexAll(src);
@@ -608,19 +606,20 @@ ${emitHooks}
   const elRefreshClose = ir.elements ? 'refresh(); if (hot) bound = 0; ' : '';
   // A total lex delivers a piece the input ends inside (the whole template, or the tail after a
   // hole) as its kind, to the end of input (its diagnostic: lexDiags).
-  const tplSpanTs = (from: string, strict: string, piece: string): string => `      const q = ${shared.tplSpan(tpl!).call('src', from, strict)};
-${recovery ? `      if (q === -1 && total) { emit(pos, n, ${kidOf(ids, piece)}, ${lidCallTs(piece === '$templateTail' ? tplLits.tail : tplLits.whole, 'src.slice(pos, n)')}); err = { kind: 4, off: pos, end: n }; ${elRefresh}pos = n; continue; }\n` : ''}      if (q < 0) { err = lexTplErr(q, n); pos = n; continue; }
+  // The lexer scans every piece leniently: an escape's validity is the parser's (a `cooked` reference).
+  const tplSpanTs = (from: string, piece: string): string => `      const q = ${shared.tplSpan(tpl!).call('src', from, 'false')};
+${recovery ? `      if (q === -1 && total) { emit(pos, n, ${kidOf(ids, piece)}, ${lidCallTs(piece === '$templateTail' ? tplLits.tail : tplLits.whole, 'src.slice(pos, n)')}); err = { kind: 4, off: pos, end: n }; ${elRefresh}pos = n; continue; }\n` : ''}      if (q < 0) { err = { kind: 2, off: n, end: 0 }; pos = n; continue; }
       const interp = src.startsWith(${J(tpl!.interpOpen)}, q), e = interp ? q + ${tlen(tpl!.interpOpen)} : q + ${tlen(tpl!.open)};
 `;
   const tplCloseTest = tpl ? `    if (templateStack.length > 0 && src.startsWith(${J(tpl.interpClose)}, pos) && templateStack[templateStack.length - 1] === 0) {
       templateStack.pop();
-${tplSpanTs('pos + ' + tlen(tpl.interpClose), 'false', '$templateTail')}      if (interp) { emit(pos, e, ${kidOf(ids, '$templateMiddle')}, ${lidCallTs(tplLits.middle, 'src.slice(pos, e)')}); templateStack.push(0); }
+${tplSpanTs('pos + ' + tlen(tpl.interpClose), '$templateTail')}      if (interp) { emit(pos, e, ${kidOf(ids, '$templateMiddle')}, ${lidCallTs(tplLits.middle, 'src.slice(pos, e)')}); templateStack.push(0); }
       else { emit(pos, e, ${kidOf(ids, '$templateTail')}, ${lidCallTs(tplLits.tail, 'src.slice(pos, e)')}); }
       ${elRefreshClose}pos = e; continue;
     }
 ` : '';
   const tplOpenTest = tpl ? `    if (src.startsWith(${J(tpl.open)}, pos)) {
-${tplSpanTs('pos + ' + tlen(tpl.open), rx ? '!prevIsValue()' : 'true', tpl.token)}      if (interp) { emit(pos, e, ${kidOf(ids, '$templateHead')}, ${lidCallTs(tplLits.head, 'src.slice(pos, e)')}); templateStack.push(0); }
+${tplSpanTs('pos + ' + tlen(tpl.open), tpl.token)}      if (interp) { emit(pos, e, ${kidOf(ids, '$templateHead')}, ${lidCallTs(tplLits.head, 'src.slice(pos, e)')}); templateStack.push(0); }
       else { emit(pos, e, ${kidOf(ids, tpl.token)}, ${lidCallTs(tplLits.whole, 'src.slice(pos, e)')}); }
       ${elRefresh}pos = e; continue;
     }
@@ -1189,7 +1188,8 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
     beats: (i, end) => beatsTs(d, end, i),
     leafEnd: 'save + 1',
     nudLeaf: (i) => `{ const c = _n; leafSlotW(tok_kind(t), t); pos++; ${won(i, 'finP', fm(i), false, 'false')} back(save); }`,
-    nudTpl: (i, hole) => `  if (t.kid === ${kidOf(ids, '$templateHead')}) { const c = _n; if (matchTemplateW(parse${hole}W) && ${beatsTs(d, 'pos', i)}) { ${won(i, 'finP', fm(i), false, 'false')} } else _n = c; back(save); }`,
+    tplCooked: `tplCooked(t, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
+    nudTpl: (i, hole, ck) => `  if (t.kid === ${kidOf(ids, '$templateHead')}) { const c = _n; if (matchTemplateW(parse${hole}W${ck ? ', true' : ''}) && ${beatsTs(d, 'pos', i)}) { ${won(i, 'finP', fm(i), false, 'false')} } else _n = c; back(save); }`,
     nudSeq: (i, cond, tail, cap) => candTs(d, i, 'w', cond, won(i, 'finR', fm(i), tail, capTs(cap))),
     // An operand that parses but is not the target the operator requires fails the whole Pratt
     // call, whatever another arm matched.
@@ -1405,11 +1405,13 @@ function engineRuntime(ir: ParserIR, ids: LexIdPlan): string {
     return rdRuleW(r, ids);
   }), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir.memo ?? [])),
     ...ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickTs(r, ids))].join('\n\n');
-  const matchTemplateW = ir.tpl ? `// interp: the rule that parses each \`\${…}\` hole — the one the matching reference declares.
+  const ck = tplCookedUsed(ir);
+  const matchTemplateW = ir.tpl ? `// interp: the rule that parses each \`\${…}\` hole — the one the matching reference declares.${ck ? `
+// ck: each piece must have a cooked value (a \`cooked\` reference: tplCooked).` : ''}
 // Matched, the template node is one slot at the height it found; else the stack is back there.
-function matchTemplateW(interp: () => boolean): boolean {
+function matchTemplateW(interp: () => boolean${ck ? ', ck = false' : ''}): boolean {
   const t = peek();
-  if (t === null || t.kid !== ${kidOf(ids, '$templateHead')}) return false;
+  if (t === null || t.kid !== ${kidOf(ids, '$templateHead')}${ck ? ` || ck && !tplCooked(t, ${tlen(ir.tpl!.open)})` : ''}) return false;
   const save = pos, c = _n;
   leafSlotW('$templateHead', t); pos++;
   for (;;) {
@@ -1417,7 +1419,8 @@ function matchTemplateW(interp: () => boolean): boolean {
     if (!_ok) { back(save); _n = c; return false; }` : 'if (!interp()) { back(save); _n = c; return false; }'}
     const next = peek();
     if (next === null) { back(save); _n = c; return false; }
-    if (next.kid === ${kidOf(ids, '$templateMiddle')}) { leafSlotW('$templateMiddle', next); pos++; continue; }
+${ck ? `    if (ck && (next.kid === ${kidOf(ids, '$templateMiddle')} || next.kid === ${kidOf(ids, '$templateTail')}) && !tplCooked(next, ${tlen(ir.tpl!.interpClose)})) { back(save); _n = c; return false; }
+` : ''}    if (next.kid === ${kidOf(ids, '$templateMiddle')}) { leafSlotW('$templateMiddle', next); pos++; continue; }
     if (next.kid === ${kidOf(ids, '$templateTail')}) { leafSlotW('$templateTail', next); pos++; break; }
     back(save); _n = c; return false;
   }
@@ -2306,7 +2309,21 @@ function back(sp: number): void { if (peekEnd > maxLook) maxLook = peekEnd; pos 
 function lookEnd(): number { return peekEnd > maxLook ? peekEnd : maxLook; }
 // Start recording an entry's extent.
 function lookReset(): void { maxLook = 0; peekEnd = 0; }
-${memoRuntimeTs(ir)}${tokenSetRuntime(ir, ids)}
+${tplCookedUsed(ir) ? `${recovery ? `// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and the
+// backslash it refused at (rejectDiag reads them).
+let _tf = -1, _tq = 0;
+` : ''}// The offset of the first backslash in a template piece's text from at that begins no escape, or
+// -1 (the span scanner, strict: lex-family.ts tplSpan).
+function tplEsc(at: number): number {
+  const q = ${shared.tplSpan(ir.tpl!).call('_src', 'at', 'true')};
+  return q < -1 ? -2 - q : -1;
+}
+// Whether the template piece t, its lead delimiter lead units, has a cooked value${recovery ? '; a piece without\n// one is recorded' : ''}.
+function tplCooked(t: Tok, lead: number): boolean {
+  const q = tplEsc(t.off + lead);
+${recovery ? '  if (q >= 0 && pos > _tf) { _tf = pos; _tq = q; }\n' : ''}  return q < 0;
+}
+` : ''}${memoRuntimeTs(ir)}${tokenSetRuntime(ir, ids)}
 ${ir.markup ? markupRuntimeTs(ir, ids, shared) : ''}${gtRuntime(ir, ids)}
 ${engineRuntime(ir, ids)}${rebindRuntimeTs(ir, ids, shared)}${demandFnsTs(ir, ids, shared)}
 // Library entry. tokenize(src) is the lexer alone: fresh Token objects the caller owns, and no
@@ -2402,7 +2419,15 @@ function enShared(i: number): boolean {
 function enTpl(hole: number): boolean {
   ${disp('hole', nc.tpl, (h) => `parse${h}W`, (f) => `matchTemplateW(${f})`)}
 }
-${nc.pick.length ? `function enPick(r: number): number {
+${tplCookedUsed(ir) ? `function enTplCk(hole: number): boolean {
+  ${disp('hole', nc.tpl.filter(([, h]) => tplCookedHoles(ir).includes(h)), (h) => `parse${h}W`, (f) => `matchTemplateW(${f}, true)`)}
+}
+function enTplEsc(): number {
+  const t = toks[pos];
+  if (t === undefined) return -1;
+  return tplEsc(t.off + (t.kid === ${kidOf(ids, '$templateMiddle')} || t.kid === ${kidOf(ids, '$templateTail')} ? ${tlen(ir.tpl!.interpClose)} : ${tlen(ir.tpl!.open)}));
+}
+` : ''}${nc.pick.length ? `function enPick(r: number): number {
   switch (r) {${nc.pick.map(([k, r]) => ` case ${k}: return pick${r}();`).join('')} }
   return -2;
 }
@@ -2494,13 +2519,13 @@ function diagnosticOf(src: string, d: Diag): Diagnostic {
 // examined extent is the furthest of every top-level entry's (lookEnd() holds the last one's).
 function rejectRun<H>(builder: Builder<H>): Diag {
   pos = 0;
-  lookReset();
+  lookReset();${tplCookedUsed(ir) ? '\n  _tf = -1;' : ''}
   _builder = builder;
   _n = 0;
   const ok = parse${ir.entry}W();
   let look = lookEnd();${ext}
   _hs.fill(null);
-  return rejectDiag(toks, pos, ok, look);
+  return rejectDiag(toks, pos, ok, look${tplCookedUsed(ir) ? ', _tf, _tq' : ''});
 }
 // The work of the last parseTotal (the gate's measurement): interpreted steps, attempts, the most
 // attempts one scope took.
@@ -2544,9 +2569,9 @@ export function parseTotal<H>(src: string, builder: Builder<H>): { root: H | nul
   _src = src;
   _rwork = [0, 0, 0];
   const [ts, err] = lexAll(src, true);
-  // A lexer error a total lex does not continue past: no root, and parse()'s error (the strict lex's).
+${hardLexTest(!!ir.indent, 'err.kind', '===') === null ? '' : `  // A lexer error a total lex does not continue past: no root, and parse()'s error (the strict lex's).
   if (err !== null && ${hardLexTest(!!ir.indent, 'err.kind', '===')}) { const e = lexAll(src)[1] ?? err; return { root: null, errors: [{ offset: e.off, end: Math.max(e.off, e.end), message: lexError(src, e).message }] }; }
-  if (err === null) return parseTotalToks(src, ts, false, [], builder);
+`}  if (err === null) return parseTotalToks(src, ts, false, [], builder);
   // A lexer error the total lex continued past: parse()'s error is the strict lex's (or the strict parse's).
   const strict = strictOf(src, builder);
   return { ...parseTotalToks(src, ts, true, lexDiagnostics(src, ts), builder), strict };

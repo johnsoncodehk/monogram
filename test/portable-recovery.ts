@@ -106,8 +106,11 @@ const RECOVERY_FARTHEST_FLOOR: Record<string, number> = { javascript: 5329, type
 // record. [SINGLE mutants, the denominator]. Like the farthest floor above, the record is re-measured
 // when an accept row or a grammar literal redraws the mutants; say why in a line here when it moves.
 // Recorded on master ca4bb906 (land/recovery-single-measure): the gate's mutants, every target alike.
+// javascript 315/480 -> 339/557, typescript 685/1112 -> 723/1229 (land/template-escape-by-parser): the
+// template-escape accept rows redraw the mutants; on the old mutants (those rows left out of the draw)
+// the branch measures 315/480 and 685/1112 exactly, on every target.
 const RECOVERY_SINGLE_RECORD: Record<string, [number, number]> = {
-  javascript: [315, 480], typescript: [685, 1112], calc: [25, 29], cappedcalc: [18, 20], envspec: [11, 15], envtpl: [4, 6],
+  javascript: [339, 557], typescript: [723, 1229], calc: [25, 29], cappedcalc: [18, 20], envspec: [11, 15], envtpl: [4, 6],
   html: [22, 35], wholeentry: [10, 11], prattentry: [4, 6], emptyentry: [2, 3], indentframe: [7, 10], yaml: [4, 22], nestedentry: [9, 14],
 };
 const FARTHEST_HINT = / \[farthest: offset (\d+) near [\s\S]*\]$/;
@@ -596,6 +599,41 @@ const INDENT_LEX_TOTAL: Record<string, [string, [string, number, number][]][]> =
     ['- a\n@- b', [['', 0, 1], ['Plain', 2, 3], ['Newline', 4, 4], ['', 4, 5], ['', 5, 6], ['Plain', 7, 8]]],
   ],
 };
+// ── Templates with invalid escapes (a `cooked` reference's pieces; recovery-family.ts DK_BADESC, a repair record) ──
+// Every backslash below begins an invalid escape in an untagged template. For every runner: a tree,
+// and no backslash lost silently: each has its diagnostic `invalid escape in Template` at [q, q + 1),
+// or lies in a span a diagnostic `unexpected …` skipped. A scope accepts one piece per attempt, so
+// more invalid pieces in ONE top-level entry than the attempts allow (RM_MAX_BARS) fall back to a
+// skipped span: the counts are printed (docs/TARGETS.md records them).
+const tplRuns = (n: number, f: (i: number) => string, sep: string): string => Array.from({ length: n }, (_, i) => f(i)).join(sep);
+const TPL_TOTAL: [string, string][] = [
+  ['one', 'a = `\\u`;'],
+  ['pieces', 'a = `\\u${b}c\\x1${d}\\u{110000}`;'],
+  ['probe starts', 'f(`\\u`, [`\\x`]);\n`\\u`;'],
+  ['40 in one statement', `x = [${tplRuns(40, () => '`\\u`', ', ')}];`],
+  ['40 statements', tplRuns(40, (i) => `a${i} = \`\\u\`;`, '\n')],
+  ['40 statements in one function body', `test("x", () => {\n${tplRuns(40, (i) => `  a${i} = \`\\u\`;`, '\n')}\n});\nok();`],
+];
+function tplTotalClass(c: Case, runners: Runner[]): void {
+  for (const r of runners) {
+    const got = r.total(TPL_TOTAL.map(([, src]) => src));
+    const bad: string[] = [], counts: string[] = [];
+    got.forEach((g, i) => {
+      const [name, src] = TPL_TOTAL[i]!;
+      if (!g.root || g.cst === undefined) { bad.push(`no tree — ${name}`); return; }
+      let esc = 0, skipped = 0;
+      for (let q = src.indexOf('\\'); q >= 0; q = src.indexOf('\\', q + 1)) {
+        if (g.errors.some((e) => e[0] === q && e[1] === q + 1 && e[2] === 'invalid escape in Template')) esc++;
+        else if (g.errors.some((e) => e[0] <= q && q < e[1] && e[2].startsWith('unexpected'))) skipped++;
+        else bad.push(`the invalid escape at ${q} has no diagnostic — ${name}`);
+      }
+      counts.push(`${name}: ${esc} escapes${skipped ? `, ${skipped} skipped` : ''}`);
+    });
+    gate.failures += bad.length;
+    for (const b of bad.slice(0, 10)) console.log(`  ${c.grammar}/${r.label}: TEMPLATE ESCAPES ${b}`);
+    console.log(`  ${c.grammar}/${r.label}: template escapes ${bad.length ? `${bad.length} MISMATCH` : 'ok'} (${counts.join('; ')})`);
+  }
+}
 function lexTotalClass(c: Case, runners: Runner[], tokenize: (s: string) => Tok[]): void {
   type J = { tokenType?: string; rule?: string; offset: number; end: number; children?: J[] };
   const leavesOf = (n: J, out: [number, number][] = []): [number, number][] => { if (n.children) n.children.forEach((k) => leavesOf(k, out)); else if (n.tokenType !== undefined) out.push([n.offset, n.end]); return out; };
@@ -651,6 +689,7 @@ for (const p of await prepareAll(selectedCases().filter((c) => RECOVERY_GRAMMARS
   const ecma = c.grammar === 'javascript' || c.grammar === 'typescript';
   await recoveryClass(c, grammar, runners, oracleOut, [...parityCorpus(p).map((i) => i.src), ...c.accept, ...c.reject, ...(c.grammar === 'typescript' ? CURATED_TS : []), ...(RECOVERY_VERDICT_EXPECTED_FAIL[c.grammar] ?? []), ...LEX_TOTAL.map((l) => l.src)], tokenize);
   if (ecma) lexTotalClass(c, runners, tokenize);
+  if (ecma) tplTotalClass(c, runners);
   for (const r of runners) if (r.lexTotal) for (const [src, want] of INDENT_LEX_TOTAL[c.grammar] ?? []) {
     const got = r.lexTotal(src)?.map((t) => [t.kind, t.off, t.end]);
     if (JSON.stringify(got) !== JSON.stringify(want)) { gate.failures++; console.log(`  ${c.grammar}/${r.label}: TOTAL LEX ${JSON.stringify(src)} gives ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`); }

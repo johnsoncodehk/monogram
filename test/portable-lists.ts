@@ -18,8 +18,10 @@ const UNICODE_REJECT: { src: string; lexMsg: string | null }[] = [
   { src: 'x = 1;"', lexMsg: 'Unexpected character at offset 6: \'"\'' },
   { src: 'a\\u002e = 1;', lexMsg: "Invalid identifier escape at offset 0: 'a\\u002e'" },
   { src: 'x = a\\u002e', lexMsg: "Invalid identifier escape at offset 4: 'a\\u002e'" },
-  { src: 'x = `a\\xg`;', lexMsg: 'Invalid escape sequence in template at offset 6' },
-  { src: 'x = `${a}` + `\\u{`', lexMsg: 'Invalid escape sequence in template at offset 14' },
+  // an invalid escape in an untagged template is the parser's error (a `cooked` reference), not the
+  // lexer's: its message is compared by the recovery class's strict error (P7)
+  { src: 'x = `a\\xg`;', lexMsg: null },
+  { src: 'x = `${a}` + `\\u{`', lexMsg: null },
   { src: 'x = `${`${"}`}`', lexMsg: 'Unexpected character at offset 10: \'"\'' },
   // emoji is not ID_Start; ZWSP is not JS \s — all targets must reject (messages differ in
   // encoding of the offending char across targets, so no lexMsg pin)

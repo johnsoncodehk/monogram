@@ -178,6 +178,84 @@ const TEMPLATE_STEPS = {
     reject: ['a?.`x${`;', '@x`a${}` class C {}', 'a?.`x${y`;', 'new a?.`x${y}`;', '@x`a${b` class C {}', '@x`${}` class C {}'],
   },
 };
+// A template's escapes (ECMAScript 13.15 / 12.9.6; TypeScript-only rows: tsc 5.9.3's parser): an
+// UNTAGGED template (NoSubstitutionTemplate, TemplateHead / Middle / Tail outside a tag) has a cooked
+// value, so a NotEscapeSequence (`\u` without hex digits, `\x1`, `\u{110000}`, legacy octal `\01`, `\8`,
+// `\9`) is a syntax error in it, in every piece; a TAGGED one allows them. Tagged-ness is the grammar's
+// (what precedes the template: a member / call / `new` operand, a TypeScript `!` or type arguments),
+// never a guess from the previous token. A type-level template is checked as tsc checks it: its
+// pieces when it has a substitution, not at all when it has none.
+const TEMPLATE_ESCAPES = {
+  js: {
+    accept: [
+      // a backslash takes the next unit (an escaped closer, an escaped hole opener)
+      'a = `\\``;', 'a = `\\${b}`;', 'a = `${b}\\`${c}\\``;',
+      'tag`\\u`;', 'tag`\\u${b}`;', 'tag`${b}\\u${c}`;', 'tag`${b}\\u`;', 'tag`\\x1`;', 'tag`\\x1${b}`;',
+      'tag`${b}\\x1${c}`;', 'tag`${b}\\x1`;', 'tag`\\u{110000}`;', 'tag`\\u{110000}${b}`;',
+      'tag`${b}\\u{110000}${c}`;', 'tag`${b}\\u{110000}`;', 'tag`\\01`;', 'tag`\\01${b}`;', 'tag`${b}\\01${c}`;',
+      'tag`${b}\\01`;', 'tag`\\8`;', 'tag`\\8${b}`;', 'tag`${b}\\8${c}`;', 'tag`${b}\\8`;', 'a = `\\u0041`;',
+      'tag`\\u0041`;', 'a = `\\u0041${b}`;', 'tag`\\u0041${b}`;', 'a = `${b}\\u0041${c}`;', 'tag`${b}\\u0041${c}`;',
+      'a = `${b}\\u0041`;', 'tag`${b}\\u0041`;', 'a = `\\x41`;', 'tag`\\x41`;', 'a = `\\x41${b}`;',
+      'tag`\\x41${b}`;', 'a = `${b}\\x41${c}`;', 'tag`${b}\\x41${c}`;', 'a = `${b}\\x41`;', 'tag`${b}\\x41`;',
+      'a = `\\u{10FFFF}`;', 'tag`\\u{10FFFF}`;', 'a = `\\u{10FFFF}${b}`;', 'tag`\\u{10FFFF}${b}`;',
+      'a = `${b}\\u{10FFFF}${c}`;', 'tag`${b}\\u{10FFFF}${c}`;', 'a = `${b}\\u{10FFFF}`;', 'tag`${b}\\u{10FFFF}`;',
+      'a = `\\0`;', 'tag`\\0`;', 'a = `\\0${b}`;', 'tag`\\0${b}`;', 'a = `${b}\\0${c}`;', 'tag`${b}\\0${c}`;',
+      'a = `${b}\\0`;', 'tag`${b}\\0`;', 'a = `\\q`;', 'tag`\\q`;', 'a = `\\q${b}`;', 'tag`\\q${b}`;',
+      'a = `${b}\\q${c}`;', 'tag`${b}\\q${c}`;', 'a = `${b}\\q`;', 'tag`${b}\\q`;', 'a = `${tag`\\u`}`;',
+      'a = `${tag`${b}\\u`}`;', 'tag`${`${b}`}\\u`;', 'tag`${ {b} }\\u`;', 'a.b`${c}\\u`;', 'f()`${c}\\u`;',
+      'new Foo`${c}\\u`;', 'x = {}`\\u`;', 'yield`\\u`;', 'this`\\u`;', 'x = /r/`\\u`;', 'x = 1`\\u`;',
+      'x = `a``\\u`;', 'a = `\\0a`;', 'a?.`\\u`;', 'x = a\n`\\u`;', 'a = `\\\n`;',
+    ],
+    reject: [
+      // the error at the backslash of an escape that is neither the first nor at the piece's start
+      'a = `${b}c\\x41\\u{110000}`;',
+      'a = `\\u`;', 'a = `\\u${b}`;', 'a = `${b}\\u${c}`;', 'a = `${b}\\u`;', 'a = `\\x1`;', 'a = `\\x1${b}`;',
+      'a = `${b}\\x1${c}`;', 'a = `${b}\\x1`;', 'a = `\\u{110000}`;', 'a = `\\u{110000}${b}`;',
+      'a = `${b}\\u{110000}${c}`;', 'a = `${b}\\u{110000}`;', 'a = `\\01`;', 'a = `\\01${b}`;',
+      'a = `${b}\\01${c}`;', 'a = `${b}\\01`;', 'a = `\\8`;', 'a = `\\8${b}`;', 'a = `${b}\\8${c}`;',
+      'a = `${b}\\8`;', 'if (a) `\\u`;', 'if (a) `${b}\\u`;', 'tag`${`\\u`}`;', 'tag`${`${b}\\u`}`;',
+      'a = `${tag`${b}`}\\u`;', 'a = `${ {b} }\\u`;', '{}`\\u`;', 'function* g() { yield `\\u`; }',
+      'function* g() { yield `${b}\\u`; }', 'async function g() { await `\\u`; }', 'a = `\\00`;', 'new `\\u`;',
+      'class C extends `\\u` {}', 'a = `\\\n\\u`;',
+    ],
+  },
+  ts: {
+    accept: [
+      'tag`\\u`;', 'tag`\\u${b}`;', 'tag`${b}\\u${c}`;', 'tag`${b}\\u`;', 'tag`\\x1`;', 'tag`\\x1${b}`;',
+      'tag`${b}\\x1${c}`;', 'tag`${b}\\x1`;', 'tag`\\u{110000}`;', 'tag`\\u{110000}${b}`;',
+      'tag`${b}\\u{110000}${c}`;', 'tag`${b}\\u{110000}`;', 'tag`\\01`;', 'tag`\\01${b}`;', 'tag`${b}\\01${c}`;',
+      'tag`${b}\\01`;', 'tag`\\8`;', 'tag`\\8${b}`;', 'tag`${b}\\8${c}`;', 'tag`${b}\\8`;', 'a = `\\u0041`;',
+      'tag`\\u0041`;', 'a = `\\u0041${b}`;', 'tag`\\u0041${b}`;', 'a = `${b}\\u0041${c}`;', 'tag`${b}\\u0041${c}`;',
+      'a = `${b}\\u0041`;', 'tag`${b}\\u0041`;', 'a = `\\x41`;', 'tag`\\x41`;', 'a = `\\x41${b}`;',
+      'tag`\\x41${b}`;', 'a = `${b}\\x41${c}`;', 'tag`${b}\\x41${c}`;', 'a = `${b}\\x41`;', 'tag`${b}\\x41`;',
+      'a = `\\u{10FFFF}`;', 'tag`\\u{10FFFF}`;', 'a = `\\u{10FFFF}${b}`;', 'tag`\\u{10FFFF}${b}`;',
+      'a = `${b}\\u{10FFFF}${c}`;', 'tag`${b}\\u{10FFFF}${c}`;', 'a = `${b}\\u{10FFFF}`;', 'tag`${b}\\u{10FFFF}`;',
+      'a = `\\0`;', 'tag`\\0`;', 'a = `\\0${b}`;', 'tag`\\0${b}`;', 'a = `${b}\\0${c}`;', 'tag`${b}\\0${c}`;',
+      'a = `${b}\\0`;', 'tag`${b}\\0`;', 'a = `\\q`;', 'tag`\\q`;', 'a = `\\q${b}`;', 'tag`\\q${b}`;',
+      'a = `${b}\\q${c}`;', 'tag`${b}\\q${c}`;', 'a = `${b}\\q`;', 'tag`${b}\\q`;', 'a = `${tag`\\u`}`;',
+      'a = `${tag`${b}\\u`}`;', 'tag`${`${b}`}\\u`;', 'tag`${ {b} }\\u`;', 'a.b`${c}\\u`;', 'f()`${c}\\u`;',
+      'new Foo`${c}\\u`;', 'x = {}`\\u`;', 'yield`\\u`;', 'this`\\u`;', 'x = /r/`\\u`;', 'x = 1`\\u`;',
+      'x = `a``\\u`;', 'a = `\\0a`;', 'f<T>`\\u`;', 'f<T>`${b}\\u`;', 'a!`${b}\\u`;', 'a!`\\u`;', 'new Foo<T>`\\u`;',
+      'a.b<T>`\\u`;', 'x = a < b > `\\u`;', 'a?.`\\u`;', 'x = a\n`\\u`;', 'a = `\\\n`;', 'type A = `\\u`;',
+      'let a: `\\u`;', 'type A = `\\01`;', 'type A = `\\8`;', 'type A = `\\u{110000}`;', 'let a: `\\x1`;',
+      'type A = `${`\\u`}`;', 'type A = `\\u0041${B}\\x41`;',
+    ],
+    reject: [
+      // the error at the backslash of an escape that is neither the first nor at the piece's start
+      'a = `${b}c\\x41\\u{110000}`;',
+      'a = `\\u`;', 'a = `\\u${b}`;', 'a = `${b}\\u${c}`;', 'a = `${b}\\u`;', 'a = `\\x1`;', 'a = `\\x1${b}`;',
+      'a = `${b}\\x1${c}`;', 'a = `${b}\\x1`;', 'a = `\\u{110000}`;', 'a = `\\u{110000}${b}`;',
+      'a = `${b}\\u{110000}${c}`;', 'a = `${b}\\u{110000}`;', 'a = `\\01`;', 'a = `\\01${b}`;',
+      'a = `${b}\\01${c}`;', 'a = `${b}\\01`;', 'a = `\\8`;', 'a = `\\8${b}`;', 'a = `${b}\\8${c}`;',
+      'a = `${b}\\8`;', 'if (a) `\\u`;', 'if (a) `${b}\\u`;', 'tag`${`\\u`}`;', 'tag`${`${b}\\u`}`;',
+      'a = `${tag`${b}`}\\u`;', 'a = `${ {b} }\\u`;', '{}`\\u`;', 'function* g() { yield `\\u`; }',
+      'function* g() { yield `${b}\\u`; }', 'async function g() { await `\\u`; }', 'a = `\\00`;', 'new `\\u`;',
+      'class C extends `\\u` {}', 'a = `\\\n\\u`;', 'type A = `\\u${B}`;', 'type A = `${B}\\u${C}`;',
+      'type A = `${B}\\u`;', 'type A = `${B}\\01`;', 'type A = `${B}\\8`;', 'let a: `${B}\\u`;',
+    ],
+  },
+};
+
 // TypeScript decorators and modifiers before a declaration or a class expression, as tsc's
 // parser reads them (parseModifiers): decorators, modifier words, and a second decorator run
 // only after `export` / `default` (the two words a `@` may follow); every word is a modifier
@@ -680,7 +758,7 @@ export const CASES: Case[] = [
       'for (a in b) { d = c in e; }',
       'new a.b();', '((((x))));',
       ...CAP_PROPAGATION.accept, ...NO_IN_HEADS.accept.filter((c) => !NO_IN_HEADS.nonLhsLeft.includes(c)), ...NO_IN_HEADS.jsLhsLeft, ...FOR_HEADS.accept, ...RESERVED_EXPRS.accept, ...CALL_ARGS.accept, ...EXPORT_DECLS.accept,
-      ...CTX_CASES.javascript.accept, ...JS_DECORATORS.accept, ...TEMPLATE_STEPS.js.accept, ...JS_MODULES.accept, ...TRY_STATEMENTS.accept,
+      ...CTX_CASES.javascript.accept, ...JS_DECORATORS.accept, ...TEMPLATE_STEPS.js.accept, ...TEMPLATE_ESCAPES.js.accept, ...JS_MODULES.accept, ...TRY_STATEMENTS.accept,
       // An assignment / update operand needs only a LeftHandSideExpression's shape; target validity is a consumer's.
       '-x++;', '(a) = 1;', 'a = b = c;', '1 = 2;', '1++;', '++1;', 'f() = 1;', 'f()++;', '++f();', 'this = 1;',
       '(a + b) = c;', '(a, b) = 1;', 'a?.b = 1;', 'a?.b++;', '[a + b] = c;', '({a: 1} = c);', 'new.target = 1;',
@@ -767,7 +845,7 @@ export const CASES: Case[] = [
       'x\n++;', 'x\n--', '(x\n++);', 'a = [x\n++];', 'x\n++\n-y;', 'x\n++\ny++;', 'x\n++ ++y;', 'class C { p = x\n++ }', 'class C { p = x\n++\ny }',
       'for (a = (x in b)) c;',
       'new a?.b;', ...CAP_PROPAGATION.reject, ...NO_IN_HEADS.reject, ...NO_IN_HEADS.nonLhsLeft, ...NO_IN_HEADS.jsNonLhsLeft, ...FOR_HEADS.reject, ...RESERVED_EXPRS.reject, ...CALL_ARGS.reject, ...EXPORT_DECLS.reject,
-      ...CTX_CASES.javascript.reject, ...TEMPLATE_STEPS.js.reject,
+      ...CTX_CASES.javascript.reject, ...TEMPLATE_STEPS.js.reject, ...TEMPLATE_ESCAPES.js.reject,
       // An assignment / update operand (prefix ++/-- included) without a LeftHandSideExpression's shape has no parse.
       'a + b = c;', 'a++ = 1;', '-a = 1;', '++ -x;', '++x++;', '++ ++x;',
       // … wherever the expression is optional or repeated: a refused operand is not skipped.
@@ -799,7 +877,7 @@ export const CASES: Case[] = [
       'x = `${a}` / 2 / 3;', 'x = `a${b}c${d}` / e / f;',
       'x = a.new / 2 / 3;', 'x = a.default / b / c;', 'x = a?.typeof / 2 / 3;', 'x = a.return / 2 / 3;', 'class C { #x = 1; m() { return this.#x / 2 / 3; } }',
       'function f() { return /re/.test(x); }', 'x = typeof /re/;', 'switch (a) { case /re/: break; }',
-      ...CTX_CASES.typescript.accept, ...TS_DECORATORS.accept, ...TEMPLATE_STEPS.ts.accept, ...TS_MEMBER_DECORATORS.accept, ...TS_MODULES.accept, ...TRY_STATEMENTS.accept, ...TS_TRY.accept, ...TS_TYPE_ASSERTION.accept,
+      ...CTX_CASES.typescript.accept, ...TS_DECORATORS.accept, ...TEMPLATE_STEPS.ts.accept, ...TEMPLATE_ESCAPES.ts.accept, ...TS_MEMBER_DECORATORS.accept, ...TS_MODULES.accept, ...TRY_STATEMENTS.accept, ...TS_TRY.accept, ...TS_TYPE_ASSERTION.accept,
       // A class heritage is a LeftHandSideExpression (see the JavaScript cases).
       'f(class extends (a, b) {});', 'f(class extends a[0] {});', 'f(class extends a`t` {});', 'f(class extends a?.b() {});',
       // `return` takes an expression only on its own line (a restricted production), so a
@@ -996,7 +1074,7 @@ export const CASES: Case[] = [
     reject: ['a = `${b}\\', 'interface {}', 'const x: = 1;', 'enum {}', 'a + ;',
       'type A = keyof void.x;', 'type A = keyof null.x;',   // `(keyof void).x`: the atom closed the tail (tsc: ';' expected)
       'type T = | | A;', 'type T = A | | B;', 'type T = A & | B;', 'type T = & & A;', 'type T = & | A;', 'f<| | A>();', 'let x: [| | A];',
-      'const f = <>() => 1;', 'const f = async <>(a) => 1;', 'const f = <in T>() => 1;', 'f(<in out T>(a) => a);', ...REBIND.ts.reject, 'let x = f<T>.x;', 'new a?.b;', ...CAP_PROPAGATION.reject, ...NO_IN_HEADS.reject, ...FOR_HEADS.reject, ...RESERVED_EXPRS.reject, ...CALL_ARGS.reject, ...EXPORT_DECLS.reject, ...CTX_CASES.typescript.reject, ...TS_DECORATORS.reject, ...TEMPLATE_STEPS.ts.reject, ...TS_MEMBER_DECORATORS.reject, ...TS_MODULES.reject, ...TRY_STATEMENTS.reject, ...TS_TRY.reject, ...TS_TYPE_ASSERTION.reject, 'for (var a!: T;;);', 'for (let a!: T of b);',
+      'const f = <>() => 1;', 'const f = async <>(a) => 1;', 'const f = <in T>() => 1;', 'f(<in out T>(a) => a);', ...REBIND.ts.reject, 'let x = f<T>.x;', 'new a?.b;', ...CAP_PROPAGATION.reject, ...NO_IN_HEADS.reject, ...FOR_HEADS.reject, ...RESERVED_EXPRS.reject, ...CALL_ARGS.reject, ...EXPORT_DECLS.reject, ...CTX_CASES.typescript.reject, ...TS_DECORATORS.reject, ...TEMPLATE_STEPS.ts.reject, ...TEMPLATE_ESCAPES.ts.reject, ...TS_MEMBER_DECORATORS.reject, ...TS_MODULES.reject, ...TRY_STATEMENTS.reject, ...TS_TRY.reject, ...TS_TYPE_ASSERTION.reject, 'for (var a!: T;;);', 'for (let a!: T of b);',
       '{ a: 1 }.x;', '{} .b;', '{}\n.b;', '{} = b;', '{ function () {} }', 'if (a) {} = b;', 'L: {}.x;', 'do {}\n(x)\nwhile (y)',
       '{ b(); }.x;', '{ static x }.y;', '{ static x }', '@dec class {}.x;', '@dec class C {}.x;', 'class C {}.name;',
       'let[0] = 1;', '(async\nfunction f() {});',

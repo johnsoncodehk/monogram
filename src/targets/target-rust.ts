@@ -14,7 +14,7 @@
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, tplCookedUsed, tplCookedHoles, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -127,7 +127,7 @@ const rsMacro = (form: 'cand' | 'cand_last' | 'undo' | 'undo_ne' | 'clean' | 'nu
 let rsLibUses = new Set<string>();
 const RS_LIB_DEPS: Record<string, string[]> = {
   star_in_r: ['ahead'], star_in_c: ['ahead'], star_in_l: ['ahead'],
-  pair_in: ['second_in'], nll_blocked: ['head_leaf_text'], head_leaf_text: ['src'],
+  pair_in: ['second_in'], nll_blocked: ['head_leaf_text'], head_leaf_text: ['src'], tpl_cooked: ['src'],
   // a markup container's tests (parser-ir.ts MkOp) read the register and the names' text
   mk_open: ['mk_reg'], mk_more: ['mk_reg', 'src'], mk_same: ['mk_reg', 'src'], mk_optional: ['mk_reg', 'src'],
   star: ['mark'], opt: ['mark'], opt_out: ['mark'], star_in: ['ahead', 'mark'], sep_by: ['mark', 'match_lit'], sep_by_out: ['mark', 'match_lit'],
@@ -153,7 +153,7 @@ const rsPrattInit = (ir: ParserIR): string => (rsNeed('pratt_state') ? ` capped:
 const rsFinBind = (): string => (rsNeed('span_tok') ? 'let (h, off, present)' : 'let r');
 const rsFinSpanned = (): string => (rsNeed('span_tok') ? rsSpanned('h', 'off', 'tok_start as u32', 'present') : rsSpanned('r.0', 'r.1', 'tok_start as u32', 'r.2'));
 const rsLt = (): string => (rsNeed('src') ? "'a, " : '');
-const rsParserInit = (src: string): string => `${rsNeed('memo') ? ' mm: Vec::new(), mm_toks: (0, 0), pk_epoch: 0, pk_depth: 0,' : ''}${rsNeed('ctx') ? ' ctx: 0,' : ''}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}`;
+const rsParserInit = (src: string): string => `${rsNeed('memo') ? ' mm: Vec::new(), mm_toks: (0, 0), pk_epoch: 0, pk_depth: 0,' : ''}${rsNeed('ctx') ? ' ctx: 0,' : ''}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}${rsNeed('tpl_far') ? ' tf: -1, tq: 0,' : ''}`;
 const rsSpanned = (h: string, off: string, tok: string, present: string): string =>
   `Spanned { h${h === 'h' ? '' : `: ${h}`},${rsNeed('span_off') ? ` off${off === 'off' ? '' : `: ${off}`},` : ''}${rsNeed('span_tok') ? ` tok_start: ${tok},` : ''} present${present === 'present' ? '' : `: ${present}`} }`;
 const ckLetRs = (d: Dispatch) => `let ${d.sections.some((sec) => (sec.by === 'rest' ? sec.arms : sec.groups.flatMap((g) => g.arms)).some((i) => !d.final.includes(i))) ? 'mut ' : ''}ck = self.b.checkpoint();`;
@@ -362,10 +362,6 @@ const rsFail = (at: string, kind: string, off: string, end: string): string => `
 const RS_LEX_ERR = `/// A lexer error (relex-family.ts LexErr): its kind, offset and end; lex_error spells its message.
 #[derive(Clone, Copy)]
 struct LexErr { kind: isize, off: isize, end: isize }
-/// The lexer error of a template span (-1 unterminated, -2 - q an invalid escape at q).
-#[cold] #[inline(never)] fn _lex_tpl_err(q: isize, n: usize) -> LexErr {
-    if q == -1 { LexErr { kind: 2, off: n as isize, end: 0 } } else { LexErr { kind: 3, off: -2 - q, end: 0 } }
-}
 /// Input the lexer cannot tokenize: where, and the message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LexError { pub off: usize, pub msg: String }
@@ -379,8 +375,7 @@ impl std::error::Error for LexError {}
     let msg = match e.kind {
         0 => format!("Unexpected character at offset {}: '{}'", off, _char_at(src, off).map(|(ch, _)| ch).unwrap_or(src.as_bytes()[off] as char)),
         1 => format!("Invalid identifier escape at offset {}: '{}'", off, &src[off..e.end as usize]),
-        2 => format!("Unterminated template literal at offset {}", off),
-        _ => format!("Invalid escape sequence in template at offset {}", off),
+        _ => format!("Unterminated template literal at offset {}", off),
     };
     LexError { off, msg }
 }
@@ -965,13 +960,13 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery:
   // there (its diagnostic: lexDiags), innermost first; an element frame stops it.
   const tplEof = recovery && tpl ? `    if total && pos >= n { while let Some(&f) = st.template_stack.last() { ${el ? 'if (f & 3) != 0 { break; } ' : '_ = f; '}st.template_stack.pop(); st.emit(n, n, ${kidOf(ids, '$templateTail')}, ${lidCall(tplLits.tail, '&b[n..n]')}); ${errAt} = Some(LexErr { kind: 4, off: n as isize, end: n as isize }); } }\n` : '';
   const tplOpenArm = tplOpenByte !== null ? `        ${tplOpenByte} => {
-            let (interp, e) = _scan_tpl_span(src, pos + ${tlen(tpl!.open)}${shared.tplSpan(tpl!).strict ? `, ${rx ? '!st.prev_is_value()' : 'true'}` : ''}); ${tplUnterm(tpl!.token, elRefresh)}if e < 0 { ${errAt} = Some(_lex_tpl_err(e, n)); pos = n; continue; } let e = e as usize;
+            let (interp, e) = _scan_tpl_span(src, pos + ${tlen(tpl!.open)}); ${tplUnterm(tpl!.token, elRefresh)}if e < 0 { ${errAt} = Some(LexErr { kind: 2, off: n as isize, end: 0 }); pos = n; continue; } let e = e as usize;
             if interp { st.emit(pos, e, ${kidOf(ids, "$templateHead")}, ${lidCall(tplLits.head, '&b[pos..e]')}); st.template_stack.push(0);${elRefresh} } else { st.emit(pos, e, ${kidOf(ids, tpl!.token)}, ${lidCall(tplLits.whole, '&b[pos..e]')}); }
             pos = e; continue;
         }
 ` : '';
   const tplOpenPreCheck = tpl && tplOpenByte === null ? `        if ${startByteEq('pos', tpl.open)} {
-            let (interp, e) = _scan_tpl_span(src, pos + ${tlen(tpl.open)}${shared.tplSpan(tpl).strict ? `, ${rx ? '!st.prev_is_value()' : 'true'}` : ''}); ${tplUnterm(tpl.token, elRefresh)}if e < 0 { ${errAt} = Some(_lex_tpl_err(e, n)); pos = n; continue; } let e = e as usize;
+            let (interp, e) = _scan_tpl_span(src, pos + ${tlen(tpl.open)}); ${tplUnterm(tpl.token, elRefresh)}if e < 0 { ${errAt} = Some(LexErr { kind: 2, off: n as isize, end: 0 }); pos = n; continue; } let e = e as usize;
             if interp { st.emit(pos, e, ${kidOf(ids, "$templateHead")}, ${lidCall(tplLits.head, '&b[pos..e]')}); st.template_stack.push(0);${elRefresh} } else { st.emit(pos, e, ${kidOf(ids, tpl.token)}, ${lidCall(tplLits.whole, '&b[pos..e]')}); }
             pos = e; continue;
         }
@@ -983,7 +978,7 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery:
   const closeByte = tpl && closeFirst < 128 && !specialBytes.includes(closeFirst) ? closeFirst : null;
   const tplCloseTest = tpl ? `        if !st.template_stack.is_empty() && ${startByteEq('pos', tpl.interpClose)} && *st.template_stack.last().unwrap() == 0 {
             st.template_stack.pop();
-            let (interp, e) = _scan_tpl_span(src, pos + ${tlen(tpl.interpClose)}${shared.tplSpan(tpl).strict ? ', false' : ''}); ${tplUnterm('$templateTail', elRefresh)}if e < 0 { ${errAt} = Some(_lex_tpl_err(e, n)); pos = n; continue; } let e = e as usize;
+            let (interp, e) = _scan_tpl_span(src, pos + ${tlen(tpl.interpClose)}); ${tplUnterm('$templateTail', elRefresh)}if e < 0 { ${errAt} = Some(LexErr { kind: 2, off: n as isize, end: 0 }); pos = n; continue; } let e = e as usize;
             if interp { st.emit(pos, e, ${kidOf(ids, "$templateMiddle")}, ${lidCall(tplLits.middle, '&b[pos..e]')}); st.template_stack.push(0); } else { st.emit(pos, e, ${kidOf(ids, "$templateTail")}, ${lidCall(tplLits.tail, '&b[pos..e]')}); }${elRefreshClose}
             pos = e; continue;
         }
@@ -1074,14 +1069,21 @@ ${uniClassRs ? `#[inline(always)] fn ${uniClassRs}(cp: isize) -> isize { _uni_cl
   const rxConsts = `${RS_LEX_ERR}${lexUtf8Helpers}${rxBitTables}${tplLidConsts}${nlRs ? nlRs.consts : ''}`;
   const pavHot = rx ? rsLidAny(ids, rx.postfixAfterValue, 'lid') : 'false';
   // The span itself is the shared family's scanner; this reads which delimiter ended it.
-  // (interp, end), or the span's lexer error: (false, q) with q < 0 (_lex_tpl_err).
-  const tplFn = tpl ? `fn _scan_tpl_span(s: &str, p: usize${shared.tplSpan(tpl).strict ? ', strict: bool' : ''}) -> (bool, isize) {
-    let q = ${shared.tplSpan(tpl).call('s', 'p as isize', 'strict')};
+  // (interp, end), or (false, -1) where the source ends first. The lexer scans every piece
+  // leniently: an escape's validity is the parser's (a `cooked` reference).
+  const tplFn = tpl ? `fn _scan_tpl_span(s: &str, p: usize) -> (bool, isize) {
+    let q = ${shared.tplSpan(tpl).call('s', 'p as isize', 'false')};
     if q < 0 { return (false, q); }
     if s.as_bytes()[q as usize..].starts_with(${J(tpl.interpOpen)}.as_bytes()) { return (true, q + ${tlen(tpl.interpOpen)}); }
     (false, q + ${tlen(tpl.open)})
 }
-` : '';
+${tplCookedUsed(ir) ? `/// The offset of the first backslash in a template piece's text from at that begins no escape, or
+/// -1 (the span scanner, strict): a \`cooked\` reference's check, read by the parsers.
+fn _tpl_esc(s: &str, at: isize) -> isize {
+    let q = ${shared.tplSpan(tpl).call('s', 'at', 'true')};
+    if q < -1 { -2 - q } else { -1 }
+}
+` : ''}` : '';
   const fields = ['toks: Vec<Tok>', 'pending_nl: bool',
     rx ? 'base: usize, prev0: (bool, u16, u16), bp0: (bool, u16), kid1: u16, lid1: u16, lid2: u16, paren_head: Vec<bool>, last_close: bool, last_bang: bool' : '',
     tpl ? 'template_stack: Vec<i64>' : '',
@@ -1907,8 +1909,9 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     beats: (i, end) => beatsRs(d, end, i),
     leafEnd: 'save + 1',
     nudLeaf: (i) => `{ self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, t.off as usize, save')}); ${won(i, fm(i), false, false)} self.back(save); }`,
-    nudTpl: (i, hole) => `        if t.kid == ${kidOf(ids, '$templateHead')} {
-            ${T ? `if self.match_template(Self::parse_${hole}) && ${beatsRs(d, 'self.pos', i)} { best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, fm(i), false, false)} } else { ${lost} }` : `match self.match_template(Self::parse_${hole}) {
+    tplCooked: `self.tpl_cooked(t.off, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
+    nudTpl: (i, hole, ck) => `        if t.kid == ${kidOf(ids, '$templateHead')} {
+            ${T ? `if self.match_template${ck ? '_ck' : ''}(Self::parse_${hole}) && ${beatsRs(d, 'self.pos', i)} { best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, fm(i), false, false)} } else { ${lost} }` : `match self.match_template${ck ? '_ck' : ''}(Self::parse_${hole}) {
                 Some(n) if ${beatsRs(d, 'self.pos', i)} => { if n.present { self.scratch.push(n.h); } best = Some(${finRs(aid(r.name, `nud${i}`, rid), `sb, n.${rsLib('span_off') && 'off'} as usize, n.${rsLib('span_tok') && 'tok_start'} as usize`)}); ${won(i, fm(i), false, false)} }
                 _ => { ${lost} }
             }`}
@@ -2483,6 +2486,9 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
   rsMacroUses = new Set();
   rsLibUses = new Set();
   if (ir.memo?.length) rsLib('memo');
+  if (tplCookedUsed(ir)) rsLib('tpl_cooked');
+  // the farthest refused piece is read only by the strict error of total parsing (reject_diag)
+  if (tplCookedUsed(ir) && recovery) rsLib('tpl_far');
   if (recovery || ir.assignTargets || ir.rules.some((r) => r.kind === 'pratt')) rsLib('pratt_state');
   if (recovery) { for (const m of RECOV_LIB_USES) rsLib(m); ir.forms.buildShared.forEach((b, id) => { if (b) rsLib(`sub_${id}`); }); }
   const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
@@ -2499,25 +2505,27 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
   // printed inside the library below, but their steps record what they call too: before it
   const rebindFns = rebindRuntimeRs(ir, ids, shared), demandFns = demandFnsRs(ir, ids, ar, shared);
   if (rsNeed('ctx_word') && ctxWordLids(ir, ids).length) rsLib('ctx');
-  const matchTemplate = ir.tpl ? `    // interp: the rule that parses each \`\${…}\` hole — the one the matching reference declares
-    // (the grammar's expression rule, or the rule a withHoles reference names).
-    fn match_template(&mut self, interp: fn(&mut Self) -> ${rsRuleTy()}) -> ${rsRuleTy()} {
+  // ck: the `cooked` references' matcher (tplCookedUsed): each piece must have a cooked value.
+  const matchTemplateOf = (ck: boolean): string => `    // interp: the rule that parses each \`\${…}\` hole — the one the matching reference declares
+    // (the grammar's expression rule, or the rule a withHoles reference names).${ck ? ' Each piece must\n    // have a cooked value (a `cooked` reference).' : ''}
+    fn match_template${ck ? '_ck' : ''}(&mut self, interp: fn(&mut Self) -> ${rsRuleTy()}) -> ${rsRuleTy()} {
         ${rsPeekOrFail()}
-        if t.kid != ${kidOf(ids, "$templateHead")} { return ${rsNo()}; }
+        if t.kid != ${kidOf(ids, "$templateHead")}${ck ? ` || !self.tpl_cooked(t.off, ${tlen(ir.tpl!.open)})` : ''} { return ${rsNo()}; }
         let save = self.pos; let sb = self.scratch.len(); let ck = self.b.checkpoint();
         self.push_leaf(${ttIdOf(ar, '$templateHead')}, self.pos as u32, t.off, t.end); self.pos += 1;
         loop {
             ${((call) => (SHAPE_RS ? `if !${call} { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return false; }` : `let expr = match ${call} { Some(e) => e, None => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return None; } };
             if expr.present { self.scratch.push(expr.h); }`))(ir.tpl?.holeCtx ? `{ let _hc = self.ctx; self.ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir.tpl.holeCtx.set, '_hc')}; let _hr = interp(self); self.ctx = _hc; _hr }` : 'interp(self)')}
             let next = match self.peek() { Some(x) => x, None => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return ${rsNo()}; } };
-            if next.kid == ${kidOf(ids, "$templateMiddle")} { self.push_leaf(${ttIdOf(ar, '$templateMiddle')}, self.pos as u32, next.off, next.end); self.pos += 1; continue; }
+${ck ? `            if (next.kid == ${kidOf(ids, "$templateMiddle")} || next.kid == ${kidOf(ids, "$templateTail")}) && !self.tpl_cooked(next.off, ${tlen(ir.tpl!.interpClose)}) { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return ${rsNo()}; }\n` : ''}            if next.kid == ${kidOf(ids, "$templateMiddle")} { self.push_leaf(${ttIdOf(ar, '$templateMiddle')}, self.pos as u32, next.off, next.end); self.pos += 1; continue; }
             if next.kid == ${kidOf(ids, "$templateTail")} { self.push_leaf(${ttIdOf(ar, '$templateTail')}, self.pos as u32, next.off, next.end); self.pos += 1; break; }
             self.back(save); self.scratch.truncate(sb); self.b.restore(ck); return ${rsNo()};
         }
         ${SHAPE_RS ? `let n = self.finish(${0xFFFF}, sb, self.off_at(save), save); if n.present { self.scratch.push(n.h); }
         true` : `Some(self.finish(${ruleIdOf(ar, '$template')}, sb, self.off_at(save), save))`}
     }
-` : '';
+`;
+  const matchTemplate = ir.tpl ? matchTemplateOf(false) + (tplCookedUsed(ir) ? matchTemplateOf(true) : '') : '';
 
   const punctId = ttIdOf(ar, '$punct');
   // The leaf types SlimBuilder never keeps (its leaf's match).
@@ -2918,7 +2926,11 @@ ${SHAPE_RS ? 'pub ' : '' /* the public Doc::parse returns a Parser (rustc privat
     ctx: u8,` : ''}${rsNeed('mk_reg') ? `
     /// A markup container's element-name register: its name token's index (parser-ir.ts MkOp).
     mk: usize,` : ''}${rsNeed('src') ? `
-    src: &'a str,` : ''}${rsNeed('memo') ? `
+    src: &'a str,` : ''}${rsNeed('tpl_far') ? `
+    /// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and
+    /// the backslash it refused at (reject_diag reads them).
+    tf: isize,
+    tq: isize,` : ''}${rsNeed('memo') ? `
     /// Recognize, then build (parser-ir.ts markPicks): the kept ends (memo_at), the token list
     /// they were found over (address, length), the epoch and the live frames' depth (pick_in).
     mm: Vec<i32>,
@@ -2949,7 +2961,19 @@ ${memoMethodsRs(ir)}${reuse || recovery ? `    /// One past the furthest token t
     fn look_end(&self) -> usize { if self.peek_end > self.max_look { self.peek_end } else { self.max_look } }
     /// Start recording an entry's extent.
     #[inline(always)]
-    fn look_reset(&mut self) { self.max_look = 0; self.peek_end = 0; }` : ''}${rsNeed('nud_none') ? `
+    fn look_reset(&mut self) { self.max_look = 0; self.peek_end = 0; }` : ''}${rsNeed('tpl_cooked') ? `
+    /// Whether the template piece at off, its lead delimiter lead bytes, has a cooked value (the
+    /// span scanner, strict: lex-family.ts tplSpan); a piece without one is recorded.
+    /// The offset of the first backslash in the piece's text from off + lead that begins no escape, or -1.
+    fn tpl_esc(&self, off: u32, lead: isize) -> isize { _tpl_esc(self.src, off as isize + lead) }
+${rsNeed('tpl_far') ? `    #[cold]
+    fn tpl_cooked_miss(&mut self, q: isize) -> bool { if self.pos as isize > self.tf { self.tf = self.pos as isize; self.tq = q; } false }
+    #[inline]
+    fn tpl_cooked(&mut self, off: u32, lead: isize) -> bool {
+        let q = self.tpl_esc(off, lead);
+        q < 0 || self.tpl_cooked_miss(q)
+    }` : `    #[inline]
+    fn tpl_cooked(&self, off: u32, lead: isize) -> bool { self.tpl_esc(off, lead) < 0 }`}` : ''}${rsNeed('nud_none') ? `
     /// A NUD that matched nothing, from its commit switch: the state its frame leaves then (prattRule's nudClose).
     #[inline(always)]
     fn nud_none(&mut self) -> ${rsRuleTy()} { self.capped = false; self.form = 0; self.tail = false; ${rsNo()} }` : ''}${targetRuntimeRs(ir)}${rebindFns}${demandFns}${rsNeed('mark') ? `
@@ -3781,7 +3805,15 @@ ${ir.indent ? '    fn en_peek_fl(&mut self, f: isize) -> bool { match self.p.pee
         let n: Option<Spanned<B::H>> = ${dTpl};
         match n { Some(fr) => { if fr.present { self.p.scratch.push(fr.h); } true } None => false }` : ` ${dTpl}`}
     }
-${nc.pick.length ? `    fn en_pick(&mut self, r: isize) -> isize { match r { ${nc.pick.map(([k, r]) => `${k} => self.p.pick_${r}() as isize, `).join('')}_ => -2 } }
+${tplCookedUsed(ir) ? `    fn en_tpl_ck(&mut self, hole: isize) -> bool {
+        let n: Option<Spanned<B::H>> = ${disp('hole', 'NT_TPL_CK', `fn(&mut ${P}) -> ${N}`, nc.tpl.filter(([, h]) => tplCookedHoles(ir).includes(h)), (h) => `Parser::parse_${h}`, (f) => `self.p.match_template_ck(${f})`)};
+        match n { Some(fr) => { if fr.present { self.p.scratch.push(fr.h); } true } None => false }
+    }
+    fn en_tpl_esc(&self) -> isize {
+        let t = match self.p.toks.get(self.p.pos) { Some(t) => *t, None => return -1 };
+        self.p.tpl_esc(t.off, if t.kid == ${kidOf(ids, '$templateMiddle')} || t.kid == ${kidOf(ids, '$templateTail')} { ${tlen(ir.tpl!.interpClose)} } else { ${tlen(ir.tpl!.open)} })
+    }
+` : ''}${nc.pick.length ? `    fn en_pick(&mut self, r: isize) -> isize { match r { ${nc.pick.map(([k, r]) => `${k} => self.p.pick_${r}() as isize, `).join('')}_ => -2 } }
     fn en_pick_out(&mut self) { self.p.pk_depth -= 1; }
 ` : ''}    fn en_sh(&mut self) -> isize { self.p.scratch.len() as isize }
     fn en_mark(&mut self) -> isize { let m = self.p.mark(); self.marks.push((m, self.rm.len())); self.marks.len() as isize - 1 }
@@ -4050,10 +4082,10 @@ fn strict_in<'a, B: Builder>(p: &mut Parser<'a, B>, lex: &mut LexStacks, src: &s
     }
     p.scratch.clear();
     let ck = p.b.checkpoint();
-    let fr = p.parse_${ir.entry}();
+${tplCookedUsed(ir) ? '    p.tf = -1;\n' : ''}    let fr = p.parse_${ir.entry}();
     if fr.is_some() && p.pos == p.toks.len() { panic!("parseTotal: a total lex found an error in a text the strict parse accepts"); }
     let ${ir.reuse ? 'mut ' : ''}look = p.look_end();${ir.reuse ? '\n    for m in &p.entries { if m.ext as usize > look { look = m.ext as usize; } }' : ''}
-    let d = diagnostic_of(src, reject_diag(&p.toks, p.pos, fr.is_some(), look));
+    let d = diagnostic_of(src, reject_diag(&p.toks, p.pos, fr.is_some(), look${tplCookedUsed(ir) ? ', p.tf, p.tq' : ''}));
     p.b.restore(ck);
     p.scratch.clear();
     p.pos = 0;
@@ -4067,14 +4099,14 @@ pub fn parse_total_work<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (O
     let mut g = parse_begin(${rsLt() ? 'src, ' : ''}b);
     let p = &mut g.p;
     let lex_err = lex_into_t(src, &mut p.toks, &mut g.lex);
-    if let Some(e) = lex_err { if ${hardLexTest(!!ir.indent, 'e.kind', '==')} {
+${hardLexTest(!!ir.indent, 'e.kind', '==') === null ? '' : `    if let Some(e) = lex_err { if ${hardLexTest(!!ir.indent, 'e.kind', '==')} {
         // A lexer error a total lex does not continue past: no root, and parse()'s error (the strict lex's).
         let e = lex_all(src).1.unwrap_or(e);
         let end = if e.end > e.off { e.end as usize } else { e.off as usize };
         let le = lex_error(src, e);
         return (None, vec![Diagnostic { off: le.off, end, message: le.msg, related: None }], None, (0, 0, 0));
     } }
-    // The lexer's diagnostics (an unterminated token; a character no token begins with is a token
+`}    // The lexer's diagnostics (an unterminated token; a character no token begins with is a token
     // the repairs skip), and parse()'s error (strict_in); then the total tokens again.
     let mut lexd: Vec<Diagnostic> = Vec::new();
     let mut strict_lex: Option<Diagnostic> = None;
@@ -4092,11 +4124,11 @@ pub fn parse_total_work<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (O
 fn total_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, soft: bool, lexd: Vec<Diagnostic>) -> (Option<B::H>, Vec<Diagnostic>, Option<Diagnostic>, (usize, usize, usize)) {
     p.scratch.clear();
     let ck = p.b.checkpoint();
-    let fr = p.parse_${ir.entry}();
+${tplCookedUsed(ir) ? '    p.tf = -1;\n' : ''}    let fr = p.parse_${ir.entry}();
     if let Some(fr) = &fr { if p.pos == p.toks.len() { return (Some(fr.root()), lexd, None, (0, 0, 0)); } }
     // The examined extent: the furthest of every top-level entry's (look_end holds the last one's).
     let ${ir.reuse ? 'mut ' : ''}look = p.look_end();${ir.reuse ? '\n    for m in &p.entries { if m.ext as usize > look { look = m.ext as usize; } }' : ''}
-    let strict = if soft { None } else { Some(diagnostic_of(src, reject_diag(&p.toks, p.pos, fr.is_some(), look))) };
+    let strict = if soft { None } else { Some(diagnostic_of(src, reject_diag(&p.toks, p.pos, fr.is_some(), look${tplCookedUsed(ir) ? ', p.tf, p.tq' : ''}))) };
     p.b.restore(ck);
     p.scratch.clear();
     p.pos = 0;

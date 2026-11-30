@@ -2862,10 +2862,6 @@ language/statements/class/elements/syntax/early-errors/grammar-static-private-me
 language/statements/class/elements/syntax/early-errors/grammar-static-set-meth-prototype.js
 ## accept/cover-initialized-name
 language/expressions/object/cover-initialized-name.js
-## accept/template-escape
-language/expressions/template-literal/invalid-legacy-octal-escape-sequence-8.js
-language/expressions/template-literal/invalid-legacy-octal-escape-sequence-9.js
-language/expressions/template-literal/invalid-legacy-octal-escape-sequence.js
 ## accept/optional-chain-template
 language/expressions/optional-chaining/early-errors-tail-position-null-op-template-string-esi.js
 language/expressions/optional-chaining/early-errors-tail-position-null-op-template-string.js

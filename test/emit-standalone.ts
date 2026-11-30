@@ -40,17 +40,18 @@ const HIGHLIGHT_GOLDEN: { grammar: 'typescript' | 'javascript'; src: string; tre
   { grammar: 'typescript', src: "/** d */ type A = B; // c", tree: true, spans: [[0, 8, 'comment.block.documentation'], [9, 13, 'storage.type.type'], [14, 15, 'entity.name.type'], [16, 17, 'keyword.operator.assignment'], [18, 19, 'entity.name.type'], [19, 20, 'punctuation.terminator.statement'], [21, 25, 'comment.line.double-slash']] },
   { grammar: 'typescript', src: "let t = `a${b}c`;", tree: true, spans: [[0, 3, 'storage.type'], [4, 5, 'variable.other'], [6, 7, 'keyword.operator.assignment'], [8, 10, 'string.quoted.other.template'], [10, 12, 'punctuation.definition.template-expression'], [12, 13, 'variable.other'], [13, 14, 'punctuation.definition.template-expression'], [14, 16, 'string.quoted.other.template'], [16, 17, 'punctuation.terminator.statement']] },
   { grammar: 'typescript', src: "let s = \"abc", tree: true, spans: [[0, 3, 'storage.type'], [4, 5, 'variable.other'], [6, 7, 'keyword.operator.assignment'], [8, 12, 'string.quoted.double']] },
-  { grammar: 'typescript', src: "let q = `\\u{zz}`; x", tree: false, spans: [[0, 3, 'storage.type'], [4, 5, 'variable.other'], [6, 7, 'keyword.operator.assignment']] },
+  // an invalid escape in an untagged template is the parser's error: the text still has a tree
+  { grammar: 'typescript', src: "let q = `\\u{zz}`; x", tree: true, spans: [[0, 3, 'storage.type'], [4, 5, 'variable.other'], [6, 7, 'keyword.operator.assignment'], [8, 16, 'string.quoted.other.template'], [16, 17, 'punctuation.terminator.statement'], [18, 19, 'variable.other']] },
   { grammar: 'javascript', src: "class C { get x() { return this.y; } }", tree: true, spans: [[0, 5, 'storage.type.class'], [6, 7, 'entity.name.type'], [8, 9, 'punctuation.bracket.curly'], [10, 13, 'storage.type.property'], [14, 15, 'variable.other.property'], [15, 16, 'punctuation.bracket.round'], [16, 17, 'punctuation.bracket.round'], [18, 19, 'punctuation.bracket.curly'], [20, 26, 'keyword.control.flow'], [27, 31, 'variable.language.this'], [31, 32, 'punctuation.accessor'], [32, 33, 'variable.other.property'], [33, 34, 'punctuation.terminator.statement'], [35, 36, 'punctuation.bracket.curly'], [37, 38, 'punctuation.bracket.curly']] },
 ];
 
 // The output layer's HTML (highlightToHtml) for three inputs: escaping (`<`, `&`), a merged run
-// (`))`), a comment, an unterminated string, a template hole, and a text with no tree (an invalid
-// template escape), whose text after the lexer error is left unwrapped.
+// (`))`), a comment, an unterminated string, a template hole, and an untagged template with an
+// invalid escape (the parser's error: the text has a tree, so the template is highlighted).
 const HTML_GOLDEN: { grammar: 'typescript' | 'javascript'; src: string; html: string }[] = [
   { grammar: 'typescript', src: "if (a < b && c) g(f(x)); // <b>&", html: "<span class=\"hl-keyword-control-conditional\">if</span> <span class=\"hl-punctuation-bracket-round\">(</span><span class=\"hl-variable-other\">a</span> <span class=\"hl-keyword-operator-relational\">&lt;</span> <span class=\"hl-variable-other\">b</span> <span class=\"hl-keyword-operator-logical\">&amp;&amp;</span> <span class=\"hl-variable-other\">c</span><span class=\"hl-punctuation-bracket-round\">)</span> <span class=\"hl-entity-name-function\">g</span><span class=\"hl-punctuation-bracket-round\">(</span><span class=\"hl-entity-name-function\">f</span><span class=\"hl-punctuation-bracket-round\">(</span><span class=\"hl-variable-other\">x</span><span class=\"hl-punctuation-bracket-round\">))</span><span class=\"hl-punctuation-terminator-statement\">;</span> <span class=\"hl-comment-line-double-slash\">// &lt;b&gt;&amp;</span>" },
   { grammar: 'typescript', src: "let s = 'a&b", html: "<span class=\"hl-storage-type\">let</span> <span class=\"hl-variable-other\">s</span> <span class=\"hl-keyword-operator-assignment\">=</span> <span class=\"hl-string-quoted-double\">'a&amp;b</span>" },
-  { grammar: 'javascript', src: "x = `t${y}` + `\\u{`;", html: "<span class=\"hl-variable-other\">x</span> <span class=\"hl-keyword-operator-assignment\">=</span> <span class=\"hl-string-quoted-other-template\">`t</span><span class=\"hl-punctuation-definition-template-expression\">${</span><span class=\"hl-variable-other\">y</span><span class=\"hl-punctuation-definition-template-expression\">}</span><span class=\"hl-string-quoted-other-template\">`</span> <span class=\"hl-keyword-operator-arithmetic\">+</span> `\\u{`;" },
+  { grammar: 'javascript', src: "x = `t${y}` + `\\u{`;", html: "<span class=\"hl-variable-other\">x</span> <span class=\"hl-keyword-operator-assignment\">=</span> <span class=\"hl-string-quoted-other-template\">`t</span><span class=\"hl-punctuation-definition-template-expression\">${</span><span class=\"hl-variable-other\">y</span><span class=\"hl-punctuation-definition-template-expression\">}</span><span class=\"hl-string-quoted-other-template\">`</span> <span class=\"hl-keyword-operator-arithmetic\">+</span> <span class=\"hl-string-quoted-other-template\">`\\u{`</span><span class=\"hl-punctuation-terminator-statement\">;</span>" },
 ];
 
 // An example theme, as a caller passes one to highlightToHtml / highlightRuns: what common editor
@@ -65,12 +66,11 @@ const EXAMPLE_THEME: { [prefix: string]: string | null } = {
   'punctuation.definition.template-expression': 'keyword', invalid: 'invalid',
 };
 // The HTML of HTML_GOLDEN's inputs under EXAMPLE_THEME: unstyled roles (identifiers, punctuation,
-// operators) unwrapped, a template's string and hole apart (two keys), the text after the lexer
-// error unwrapped as without a theme.
+// operators) unwrapped, a template's string and hole apart (two keys).
 const THEMED_GOLDEN: string[] = [
   "<span class=\"control\">if</span> (a &lt; b &amp;&amp; c) <span class=\"function\">g</span>(<span class=\"function\">f</span>(x)); <span class=\"comment\">// &lt;b&gt;&amp;</span>",
   "<span class=\"storage\">let</span> s = <span class=\"string\">'a&amp;b</span>",
-  "x = <span class=\"string\">`t</span><span class=\"keyword\">${</span>y<span class=\"keyword\">}</span><span class=\"string\">`</span> + `\\u{`;",
+  "x = <span class=\"string\">`t</span><span class=\"keyword\">${</span>y<span class=\"keyword\">}</span><span class=\"string\">`</span> + <span class=\"string\">`\\u{`</span>;",
 ];
 
 const FORBIDDEN: [string, RegExp][] = [

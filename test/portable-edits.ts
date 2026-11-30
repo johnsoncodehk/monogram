@@ -377,6 +377,13 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     // Division → regex flip far from the edit; suffix adoption needs equal prev-token/paren state.
     { init: 'x = a / b / c; `t${y}u`;', batches: [[[4, 6, '']]] },
     { init: jsLargeInit, batches: [[[jsLargeEdit, jsLargeEdit + 1, '9']]], large: true, maxRelexed: 15 },
+    // A template with an invalid escape is valid only tagged (a `cooked` reference refuses it): an
+    // edit that removes or adds its tag, or the line break that makes it one, changes the verdict
+    // of the same template tokens, so the document must not adopt the old node.
+    { init: 'x = 1;\ntag`\\u${a}`;\ny = 2;', batches: [[[7, 10, '']]] },
+    { init: 'x = 1;\n`\\u${a}`;\ny = 2;', batches: [[[7, 7, 'tag']]] },
+    { init: 'x = a\n`\\u`;\ny = 2;', batches: [[[5, 5, ';']]] },
+    { init: 'x = a;\n`\\u`;\ny = 2;', batches: [[[5, 6, '']]] },
     ...CTX_EDITS,
     ...MALFORMED_EDITS,
   ],

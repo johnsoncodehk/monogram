@@ -560,6 +560,9 @@ export type PrattRule = {
   // `${…}` holes of a template matched there — the one that reference declares (RuleExpr ref.hole).
   nudTplHole?: string;
   postfixTplHole?: string;
+  // Present iff the NUD template reference is `cooked` (RuleExpr ref.cooked): every piece of a
+  // template matched there must have a cooked value; 'substituted': only an interpolated one's.
+  nudTplCooked?: 'all' | 'substituted';
 };
 // The assignment-target form of a Pratt node (the interpreter's notAssignTarget), decided by the
 // construct that builds it: an operator node is not a target, a prefix-unary one (`-x`, not
@@ -610,15 +613,28 @@ export type TplCfg = {
   holeCtx: { keep: number; set: number } | null;
 };
 
+/** Whether a Pratt rule of `ir` has a `cooked` template reference (PrattRule.nudTplCooked): the
+ *  engine then checks pieces and records the farthest piece it refused. */
+export const tplCookedUsed = (ir: Pick<ParserIR, 'rules'>): boolean => ir.rules.some((r) => r.kind === 'pratt' && r.nudTplCooked !== undefined);
+/** The hole rules of the `cooked` template references (a target that specializes its template
+ *  matcher per hole rule prints a checking variant for each). */
+export const tplCookedHoles = (ir: Pick<ParserIR, 'rules'>): string[] => [...new Set(ir.rules.flatMap((r) => (r.kind === 'pratt' && r.nudTplCooked !== undefined && r.nudTplHole !== undefined ? [r.nudTplHole] : [])))];
+/** The kids a recovery engine's walk over a `cooked` template reads (recovery-family.ts TplCooked):
+ *  the template token, head, middle and tail; null without a `cooked` reference. */
+export const tplCookedKids = (ir: Pick<ParserIR, 'rules' | 'tpl'>, ids: LexIdPlan): { tok: number; head: number; middle: number; tail: number } | null =>
+  (tplCookedUsed(ir) && ir.tpl ? { tok: kidOf(ids, ir.tpl.token), head: kidOf(ids, '$templateHead'), middle: kidOf(ids, '$templateMiddle'), tail: kidOf(ids, '$templateTail') } : null);
 /** Every rule that parses template holes in `ir` (a Pratt rule's template arms, a template `tok`
  *  step's hole), in first-use order: a target whose template matcher cannot take the hole rule as
  *  an argument emits one matcher per entry. */
-export function tplHoleRules(ir: ParserIR): string[] {
+// lenient: only the references that match a template without checking its pieces (all but the
+// `cooked` NUD arms): the holes whose unchecked matcher the engine calls (a recovery engine calls
+// it for every hole: its repair matches a refused cooked template unchecked, recovery-family.ts riTpl).
+export function tplHoleRules(ir: ParserIR, lenient = false): string[] {
   const out = new Set<string>();
   const visit = (st: Step): void => { if (st.t === 'tok' && st.hole !== undefined) out.add(st.hole); stepKids(st).forEach(visit); };
   for (const r of ir.rules) {
     if (r.kind === 'pratt') {
-      if (r.nudTplHole !== undefined) out.add(r.nudTplHole);
+      if (r.nudTplHole !== undefined && !(lenient && r.nudTplCooked !== undefined)) out.add(r.nudTplHole);
       if (r.postfixTplHole !== undefined) out.add(r.postfixTplHole);
     }
     for (const body of ruleBodies(r)) body.forEach(visit);
@@ -1160,7 +1176,10 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       case 'literal': return { t: 'lit', value: e.value, ttype: litTtype(e.value) };
       // A template reference carries its hole rule (RuleExpr ref.hole): the step also matches an
       // interpolated template, wherever it stands.
-      case 'ref': return tokenNames.has(e.name) ? { t: 'tok', name: e.name, ...(e.hole !== undefined ? { hole: e.hole } : {}) } : { t: 'rule', name: e.name };
+      // A `cooked` reference is implemented in a Pratt rule's NUD only (PrattRule.nudTplCooked).
+      case 'ref':
+        if (e.cooked !== undefined) throw new Error(`portable: a cooked(${e.name}) reference outside a Pratt rule's NUD arm is not implemented`);
+        return tokenNames.has(e.name) ? { t: 'tok', name: e.name, ...(e.hole !== undefined ? { hole: e.hole } : {}) } : { t: 'rule', name: e.name };
       case 'group': {
         // atLevel(op, R): the Pratt rule R called at op's level (the chain-rhs operand's step).
         const lvl = a.atLevelBp(e);
@@ -2199,7 +2218,8 @@ export type PrattLowering = {
   beats(i: number, end: string): string;         // arm i, ending at end, beats the best so far
   leafEnd: string;                               // where a one-token arm ends
   nudLeaf(i: number): string;                    // the token arm i (after its tests): its node as the best
-  nudTpl(i: number, hole: string): string;       // arm i's interpolated template, whose holes `hole` parses
+  nudTpl(i: number, hole: string, cooked: boolean): string;  // arm i's interpolated template, whose holes `hole` parses (cooked: each piece must have a cooked value, PrattRule.nudTplCooked)
+  tplCooked: string;                             // the buffered token, a template without substitutions, has a cooked value (else it is recorded as the farthest such failure)
   nudSeq(i: number, cond: string, closesTail: boolean, cap: NodeCap): string;  // the CANDIDATE frame of a sequence arm
   nudPrefix(i: number): string;                  // the prefix-operator arm
   dispatch: DispatchLowering;
@@ -2278,8 +2298,9 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
     switch (a.kind) {
       case 'tok': {
         const k = r.nudToks[a.index]!;
-        const leaf = L.ifAll([...(keyed ? [] : [L.kidIs(kidOf(ids, k))]), L.beats(i, L.leafEnd)], L.nudLeaf(i));
-        return r.nudTplHole === undefined || !ir.tpl || k !== ir.tpl.token ? leaf : `${leaf}\n${L.nudTpl(i, r.nudTplHole)}`;
+        const tplArm = r.nudTplHole !== undefined && !!ir.tpl && k === ir.tpl.token;
+        const leaf = L.ifAll([...(keyed ? [] : [L.kidIs(kidOf(ids, k))]), ...(tplArm && r.nudTplCooked === 'all' ? [L.tplCooked] : []), L.beats(i, L.leafEnd)], L.nudLeaf(i));
+        return !tplArm ? leaf : `${leaf}\n${L.nudTpl(i, r.nudTplHole!, r.nudTplCooked !== undefined)}`;
       }
       case 'bracket': {
         const b = r.nudBrackets[a.index]!;
@@ -2339,7 +2360,12 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
   const tests = (t: CommitTest): string[] => {
     const a = r.nudOrder[t.arm]!;
     switch (a.kind) {
-      case 'tok': return t.first ? [L.kidIs(kidOf(ids, r.nudToks[a.index]!))] : [];
+      case 'tok': {
+        const k = r.nudToks[a.index]!;
+        // a `cooked` reference's whole template: it must have a cooked value (PrattRule.nudTplCooked)
+        const ck = r.nudTplCooked === 'all' && r.nudTplHole !== undefined && !!ir.tpl && k === ir.tpl.token;
+        return [...(t.first ? [L.kidIs(kidOf(ids, k))] : []), ...(ck ? [L.tplCooked] : [])];
+      }
       case 'bracket': return t.first ? [L.lidIs(lidOf(ids, r.nudBrackets[a.index]!.first))] : [];
       case 'seq': return [...(a.capBp !== undefined ? [L.capBelow(a.capBp)] : []), ...L.nudGuard(commitGuard(r.nudSeqGuard[a.index]!, t), false)];
       case 'capped': return [L.capBelow(r.nudCapped[a.index]!.capBp), ...L.nudGuard(commitGuard(r.nudCappedGuard[a.index]!, t), false)];
@@ -2762,7 +2788,7 @@ function buildPratt(
   // The hole rule of the template reference in NUD / postfix position. One Pratt rule matches
   // the template token there through ONE arm, so two references naming different hole rules
   // cannot both be honoured: refuse the grammar instead of picking one.
-  let nudTplHole: string | undefined, postfixTplHole: string | undefined;
+  let nudTplHole: string | undefined, postfixTplHole: string | undefined, nudTplCooked: 'all' | 'substituted' | undefined;
   const oneHole = (where: string, prev: string | undefined, hole: string): string => {
     if (prev !== undefined && prev !== hole) throw new Error(`portable: rule ${name} references its template token in ${where} position with two hole rules (${prev}, ${hole})`);
     return hole;
@@ -2783,6 +2809,7 @@ function buildPratt(
         nudToks.push(items[0].name);
         nudWritten.push(alt);
         if (items[0].hole !== undefined) nudTplHole = oneHole('NUD', nudTplHole, items[0].hole);
+        if (items[0].cooked !== undefined) nudTplCooked = items[0].cooked;
         continue;
       }
       if (items[0].type === 'prefix') {
@@ -2855,6 +2882,7 @@ function buildPratt(
     }
     if (rest.length === 1 && rest[0].type === 'ref' && a.tokenNames.has(rest[0].name)) {   // postfix token (tagged template)
       postfixToks.push(rest[0].name); postfixTokNames.push(armName(alt));
+      if (rest[0].cooked !== undefined) throw new Error(`portable: rule ${name}: a cooked template reference in postfix (tagged) position`);
       if (rest[0].hole !== undefined) postfixTplHole = oneHole('postfix', postfixTplHole, rest[0].hole);
       continue;
     }
@@ -2915,7 +2943,7 @@ function buildPratt(
       case 'prefix': return null;
     }
   }));
-  return { kind: 'pratt', name, nudToks, nudBrackets, nudSeqs, nudSeqGuard, nudSeqPredictive: false, nudBracketClosesTail, nudSeqClosesTail, nudBracketForm, nudSeqForm, nudBracketCapsFromTail, nudSeqCapsFromTail, nudCapped, nudCappedGuard, nudOrder, nudNames, nudDispatch, prefix, binary, leds, ledNames, ledLeftNames, ledAccessTail, ledLbp, ledSameLine, ledNotLeftLeaf, ledWhen: [], ledForm, ledClosesTail, ledCapsFromTail, ledRebind, ledClean: [], postfixToks, postfixTokNames, postfix, postfixSameLine, opNames: names.ops ?? null, ...(nudTplHole !== undefined ? { nudTplHole } : {}), ...(postfixTplHole !== undefined ? { postfixTplHole } : {}) };
+  return { kind: 'pratt', name, nudToks, nudBrackets, nudSeqs, nudSeqGuard, nudSeqPredictive: false, nudBracketClosesTail, nudSeqClosesTail, nudBracketForm, nudSeqForm, nudBracketCapsFromTail, nudSeqCapsFromTail, nudCapped, nudCappedGuard, nudOrder, nudNames, nudDispatch, prefix, binary, leds, ledNames, ledLeftNames, ledAccessTail, ledLbp, ledSameLine, ledNotLeftLeaf, ledWhen: [], ledForm, ledClosesTail, ledCapsFromTail, ledRebind, ledClean: [], postfixToks, postfixTokNames, postfix, postfixSameLine, opNames: names.ops ?? null, ...(nudTplHole !== undefined ? { nudTplHole } : {}), ...(postfixTplHole !== undefined ? { postfixTplHole } : {}), ...(nudTplCooked !== undefined ? { nudTplCooked } : {}) };
 }
 
 // ── Lex integer ids (kid = kind index, lid = text/literal index) ──
@@ -3782,7 +3810,8 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   function pratt(r: PrattRule): number {
     const arms = r.nudOrder.map((a): Cell[] => {
       switch (a.kind) {
-        case 'tok': return [REC_N_TOK, kidOf(ids, r.nudToks[a.index]!), r.nudTplHole !== undefined && ir.tpl !== null && r.nudToks[a.index] === ir.tpl.token ? 1 : 0];
+        // the template cell (recovery-family.ts TPL_COOKED_ALL / TPL_COOKED_SUB): 2 / 3 for a `cooked` reference
+        case 'tok': return [REC_N_TOK, kidOf(ids, r.nudToks[a.index]!), r.nudTplHole !== undefined && ir.tpl !== null && r.nudToks[a.index] === ir.tpl.token ? (r.nudTplCooked === 'all' ? 2 : r.nudTplCooked === 'substituted' ? 3 : 1) : 0];
         case 'bracket': return [REC_N_BRACKET, lid(r.nudBrackets[a.index]!.first), ref(list(r.nudBrackets[a.index]!.steps)), r.nudBracketClosesTail[a.index] ? 1 : 0, r.nudBracketCapsFromTail[a.index] ? 1 : 0, ...(unaryNud ? [r.nudBracketForm[a.index]!] : [])];
         case 'seq': { const g = r.nudSeqGuard[a.index]!; return [REC_N_SEQ, ref(guard(g)), ref(list(skip(g, r.nudSeqs[a.index]!))), r.nudSeqClosesTail[a.index] ? 1 : 0, r.nudSeqCapsFromTail[a.index] ? 1 : 0, ...(cappedSeq ? [a.capBp ?? -1] : []), ...(unaryNud ? [r.nudSeqForm[a.index]!] : [])]; }
         case 'capped': { const g = r.nudCappedGuard[a.index]!, c = r.nudCapped[a.index]!; return [REC_N_CAPPED, ref(guard(g)), ref(list(skip(g, c.steps))), c.capBp]; }

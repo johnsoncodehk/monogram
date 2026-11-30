@@ -1,7 +1,7 @@
 import {
   rule, defineGrammar,
   op, prefix, postfix, sameLine,
-  sep, opt, many, many1, alt, not, treeSitterRelax, capExpr, atLevel, notLeftLeaf, withHoles,
+  sep, opt, many, many1, alt, not, treeSitterRelax, capExpr, atLevel, notLeftLeaf, withHoles, cooked,
   arm, field,
   type Element,
 } from './src/api.ts';
@@ -195,7 +195,12 @@ const Type = rule($ => {
     ['this', opt(sameLine, 'is', $)],
     ['unique', $],   // `unique` is a general prefix type operator (tsc parses `unique <Type>`); `unique symbol` is the checker-valid case
     ['import', '(', $, ')'],
-    withHoles(Template, $),   // template-literal type: its `${…}` holes are types
+    // The template-literal type: its `${…}` holes are types. Its escapes are checked as tsc 5.9.3's
+    // parser checks them: an interpolated one's pieces are (`type A = \`\\u${B}\``, `\`${B}\\u${C}\``,
+    // `\`${B}\\u\``, `\`${B}\\01\`` and `let a: \`${B}\\u\`` are errors 1125 / 1487), one without
+    // substitutions is not (`type A = \`\\u\``, `\`\\01\``, `\`\\u{110000}\`` and `let a: \`\\x1\`` parse):
+    // tsc reads that token's cooked value only in an expression.
+    cooked(withHoles(Template, $), { exceptNoSubstitution: true }),
     [$, sameLine, '[', $, ']'],   // indexed access T[K] — `[` must be on the same line (no ASI)
     // qualified type name `A.B`: a TypeName's root is an IdentifierReference, so the
     // keyword/literal types `void`/`null`/`true`/`false`/`this` are NOT `.`-qualifiable
@@ -514,7 +519,7 @@ const Expr = rule($ => [
   [notReservedExpr, Ident],
   Number_,
   String_,
-  Template,
+  cooked(Template),   // an untagged template: a cooked value; the tagged forms (`$ Template`, `$ <T> Template`) are bare references
   Regex_,
   [$, op, $],
   [prefix, $],

@@ -43,7 +43,7 @@ export interface TokenDecl {
     continuationBrackets?: [string, string][];
     markup?: { pattern: TokenPattern; scope: string }[];
   };
-  escapeValidPattern?: TokenPattern; // one well-formed escape; engine-scanned tokens reject non-matching `\`-escapes (skipped in tag position)
+  escapeValidPattern?: TokenPattern; // one well-formed escape: a piece of a template matched at a `cooked` reference fails where a `\` begins none (the lexer never checks it)
   embed?: string;         // @embed(lang) — embedded language scope name
   // ── Lexer hints (keep the engine language-agnostic; all optional) ──
   identifier?: boolean;          // THE identifier token: engine uses its name for the
@@ -607,7 +607,10 @@ type RuleExprNode =
   // `${…}` hole of an interpolated template matched at THIS reference. defineGrammar resolves it
   // (the grammar's `expression` rule, or the rule a `withHoles(token, rule)` reference names), so
   // every consumer reads it from the reference and none infers it from the parse context.
-  | { type: 'ref'; name: string; hole?: string }
+  // `cooked`: on a template reference, and only there — every piece of a template matched at THIS
+  // reference must have a cooked value (api.ts `cooked`): 'all', or 'substituted' (only an
+  // interpolated template's pieces; a template without substitutions is not checked).
+  | { type: 'ref'; name: string; hole?: string; cooked?: 'all' | 'substituted' }
   | { type: 'quantifier'; body: RuleExpr; kind: '*' | '+' | '?' }
   // `ctx`: the equations of the grammar's context parameters for the body (api.ts `ctx`; the
   // spec's `[+Yield]` / `[~In]` at a reference): every parser parses the body with the named

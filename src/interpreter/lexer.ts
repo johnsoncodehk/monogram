@@ -21,7 +21,7 @@ import { type Directives, directivesOf, tagOpenOnlyOpensTags } from '../grammar/
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { type CSet, info as patternInfo, oneChar, union } from '../grammar/lex-match-plan.ts';
 import {
-  tokenBlockPatternFirstCharSet, tokenBlockPatternSource, tokenEscapeValidPatternSource, tokenPatternCharLoop,
+  tokenBlockPatternFirstCharSet, tokenBlockPatternSource, tokenPatternCharLoop,
   tokenPatternAnchorKinds, tokenPatternFirstCharSet, tokenPatternSource,
 } from '../grammar/token-pattern.ts';
 
@@ -241,7 +241,6 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
   const tplInterpOpen = templateToken?.template?.interpOpen ?? '';
   const tplInterpClose = templateToken?.template?.interpClose ?? '';
   const tplBraceOpen = tplInterpOpen.slice(-1);
-  const tplEscapeValid = templateToken ? tokenEscapeValidPatternSource(templateToken) : undefined;
 
   const regexCtx = spec.tokens.find(t => t.regexContext)?.regexContext;
   const kOf = (name: string) => st.typeKind.get(name) ?? st.KIND_NAMED_FALLBACK;
@@ -373,7 +372,6 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
   emit(`const LX_UNI_CONT = /(?![\\0-\\x7f])${idc.continue}+/uy;`);
   emit(`const LX_UNI_FULL = /^${idc.start}${idc.continue}*/u;`);
   emit(`const LX_DECODE_ESC = /\\\\u\\{([0-9a-fA-F]+)\\}|\\\\u([0-9a-fA-F]{4})/g;`);
-  if (tplEscapeValid) emit(`const LX_TPL_ESC = new RegExp(${J(tplEscapeValid)}, 'y');`);
   // Regex-vs-division context tables (over interned k / t ints).
   litTable(`LX_PFXV`, regexCtx?.postfixAfterValueTexts ?? []);
   litTable(`LX_EXPRKW`, regexCtx?.regexAfterTexts ?? []);
@@ -535,25 +533,14 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
   emit(`  return m !== null && m[0].length === decoded.length;`);
   emit(`}`);
   if (templateToken) {
-    emit(`function lexTplSpan(source, pos, validateEscapes) {`);
+    // A backslash takes the next unit, whatever follows it: whether the escape is well formed is
+    // the parser's question (a `cooked` template reference), never the lexer's.
+    emit(`function lexTplSpan(source, pos) {`);
     emit(`  const tplFrom = pos;`);
     emit(`  while (pos < source.length) {`);
     emit(`    if (${startsWithExpr('source', 'pos', tplInterpOpen)}) return { endsWithInterp: true, end: pos + ${tplInterpOpen.length} };`);
     emit(`    if (source.charCodeAt(pos) === 92) {`);
-    if (tplEscapeValid) {
-      emit(`      if (validateEscapes) {`);
-      emit(`        LX_TPL_ESC.lastIndex = pos;`);
-      emit(`        const m = LX_TPL_ESC.exec(source);`);
-      emit(`        if (!m) {`);
-      emit(`          if (lexWindowMore) throw LEX_RETRY;`);
-      emit(`          if (${recov}) { docLex.push({ offset: pos + lexSrcBase, end: pos + lexSrcBase + 1, kind: 1, ch: '' }); pos += 1; continue; }`);
-      emit(`          throw new Error('Invalid escape sequence in template at offset ' + pos);`);
-      emit(`        }`);
-      emit(`        pos += m[0].length;`);
-      emit(`      } else { pos += 2; }`);
-    } else {
-      emit(`      pos += 2;`);
-    }
+    emit(`      pos += 2;`);
     emit(`      continue;`);
     emit(`    }`);
     emit(`    if (${startsWithExpr('source', 'pos', tplOpen)}) return { endsWithInterp: false, end: pos + ${tplOpen.length} };`);
@@ -937,7 +924,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     // stack at its push); only the tail, which closes it, is recorded outside. A window
     // re-lex restarts and resyncs at depth-0 tokens only, so it never starts inside a hole.
     emit(`          const startPos = pos;`);
-    emit(`          const r = lexTplSpan(source, pos + ${tplInterpClose.length}, false);`);
+    emit(`          const r = lexTplSpan(source, pos + ${tplInterpClose.length});`);
     emit(`          if (r.endsWithInterp) {`);
     emit(`            tkPush(${kOf('$templateMiddle')}, ${tplCloseT}, startPos, r.end);`);
     emit(`          } else {`);
@@ -953,9 +940,8 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     emit(`      }`);
     emit(`    }`);
     emit(`    if (${startsWithExpr('source', 'pos', tplOpen, 'cc')}) {`);
-    emit(`      const tagged = prevIsValue();`);
     emit(`      const startPos = pos;`);
-    emit(`      const r = lexTplSpan(source, pos + ${tplOpen.length}, !tagged);`);
+    emit(`      const r = lexTplSpan(source, pos + ${tplOpen.length});`);
     emit(`      if (r.endsWithInterp) {`);
     emit(`        templateStack.push(0);`);
     emit(`        tkPush(${kOf('$templateHead')}, ${tplOpenT}, startPos, r.end);`);

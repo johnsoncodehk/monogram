@@ -20,7 +20,7 @@ a test that test262 runs both sloppy and strict, or only in one mode, or as a mo
 first run's text: `"use strict";` prepended for `onlyStrict`). What depends on the goal or the mode is a class
 of its own below (`needs-parameter`).
 
-**21777 of 24677 agree (88.2%).**
+**21780 of 24677 agree (88.3%).**
 
 ## Scoreboard
 
@@ -35,7 +35,7 @@ of its own below (`needs-parameter`).
 | `directive-prologue` | 62 | 51 | 0 | 11 | 0 | 0 |
 | `eval-code` | 347 | 347 | 0 | 0 | 0 | 0 |
 | `export` | 3 | 0 | 3 | 0 | 0 | 0 |
-| `expressions` | 11156 | 9110 | 748 | 1294 | 4 | 0 |
+| `expressions` | 11156 | 9110 | 751 | 1291 | 4 | 0 |
 | `function-code` | 217 | 217 | 0 | 0 | 0 | 0 |
 | `future-reserved-words` | 55 | 29 | 8 | 18 | 0 | 0 |
 | `global-code` | 42 | 28 | 0 | 14 | 0 | 0 |
@@ -61,7 +61,7 @@ of its own below (`needs-parameter`).
 | `annexB/global-code` | 153 | 153 | 0 | 0 | 0 | 0 |
 | `annexB/literals` | 8 | 8 | 0 | 0 | 0 | 0 |
 | `annexB/statements` | 22 | 16 | 1 | 5 | 0 | 0 |
-| **total** | **24677** | **20188** | **1589** | **2888** | **12** | **0** |
+| **total** | **24677** | **20188** | **1592** | **2885** | **12** | **0** |
 
 WE-ACCEPT: test262 says SyntaxError, the grammar parses. WE-REJECT: test262 parses, the grammar rejects.
 
@@ -130,14 +130,13 @@ run); where it does not, the rule is outside even its syntactic layer.
 | `accept/optional-chain-template`: a template after an optional chain | 8 | 8 | early error: a checker over the tree, not the grammar: not built | `language/expressions/optional-chaining/early-errors-tail-position-null-op-template-string-esi.js`<br>`language/expressions/optional-chaining/early-errors-tail-position-null-optchain-template-string-esi.js`<br>`language/expressions/optional-chaining/early-errors-tail-position-op-template-string.js` |
 | `accept/using-placement`: a `using` declaration directly in a switch clause | 4 | 4 | early error: a checker over the tree, not the grammar: not built | `language/statements/await-using/syntax/await-using-invalid-switchstatement-caseclause.js`<br>`language/statements/await-using/syntax/await-using-invalid-switchstatement-defaultclause.js`<br>`language/statements/using/syntax/using-invalid-switchstatement-caseclause.js` |
 | `accept/static-block-contexts`: `arguments`, `await` and `yield` in a class static block | 3 | 3 | early error: a checker over the tree, not the grammar: not built | `language/statements/class/static-init-invalid-arguments.js`<br>`language/statements/class/static-init-invalid-await.js`<br>`language/statements/class/static-init-invalid-yield.js` |
-| `accept/template-escape`: a NotEscapeSequence in an untagged template | 3 | 3 | early error: a checker over the tree, not the grammar: not built | `language/expressions/template-literal/invalid-legacy-octal-escape-sequence-8.js`<br>`language/expressions/template-literal/invalid-legacy-octal-escape-sequence-9.js`<br>`language/expressions/template-literal/invalid-legacy-octal-escape-sequence.js` |
 | `accept/cover-initialized-name`: a CoverInitializedName in an object literal | 1 | 1 | early error: a checker over the tree, not the grammar: not built | `language/expressions/object/cover-initialized-name.js` |
 
 | verdict | files |
 |---|---:|
 | grammar bug: fix | 511 |
 | needs a parameterised production the engine lacks (roadmap item 4) | 442 |
-| early error: a checker over the tree, not the grammar: not built | 1935 |
+| early error: a checker over the tree, not the grammar: not built | 1932 |
 
 - `accept/rest-element-shape` — `function f(...a = 1) {}`, `function f(...a,) {}`, `var [...a, b] = c`, `({...a,} = b)` in binding position: FunctionRestParameter and BindingRestElement are `... BindingIdentifier | ... BindingPattern`, last, with no Initializer and no comma after.
 - `accept/await-yield-identifier-reference` — IdentifierReference and LabelIdentifier are `[~Yield] yield` / `[~Await] await`, parameterised productions the engine has ([Await]/[Yield] families): `({await})` in an async function, `({yield})` in a generator, `yield: ;` in a generator, `await` in a class static block.
@@ -170,7 +169,6 @@ run); where it does not, the rule is outside even its syntactic layer.
 - `accept/optional-chain-template` — Early error: `OptionalChain :: ?. TemplateLiteral` and `OptionalChain TemplateLiteral` are productions with "It is a Syntax Error if any source text is matched by this production" (`a?.b`x``).
 - `accept/using-placement` — Early error: a CaseClause / DefaultClause StatementList may not contain a UsingDeclaration or AwaitUsingDeclaration.
 - `accept/static-block-contexts` — Early error: ContainsArguments / ContainsAwait of ClassStaticBlockStatementList, and `yield` / `await` reserved there by the block's own [~Yield, +Await] context.
-- `accept/template-escape` — Early error: "It is a Syntax Error if the [Tagged] parameter was not set and NotEscapeSequence is matched" (`\9`, `\u{`, `\x0`).
 - `accept/cover-initialized-name` — Early error: `({ a = 1 })` is matched by the cover grammar for `({ a = 1 } = b)` and is an error unless it refines to an AssignmentPattern.
 
 ## TypeScript: `typescript.ts` on the valid tests
@@ -221,10 +219,9 @@ means the pass must collect the names each scope (or class) declares.
 | `accept/optional-chain-template`: a template after an optional chain | 8 | tree | an optional chain: is a template literal applied to it |
 | `accept/using-placement`: a `using` declaration directly in a switch clause | 4 | tree | a `using` declaration and its parent: a case / default clause directly |
 | `accept/static-block-contexts`: `arguments`, `await` and `yield` in a class static block | 3 | tree | a class static block: does it contain `arguments` or an AwaitExpression outside a nested function |
-| `accept/template-escape`: a NotEscapeSequence in an untagged template | 3 | tree | an untagged template token: does it contain a NotEscapeSequence |
 | `accept/cover-initialized-name`: a CoverInitializedName in an object literal | 1 | tree | an object literal not refined to an AssignmentPattern: does it contain a CoverInitializedName |
 
-Tree alone: 1341 files; scope analysis: 594 files. The strict-mode and Module-goal rules (`needs-parameter` above) are early errors too where they forbid a name or a statement; they are counted there because they need the goal and mode first.
+Tree alone: 1338 files; scope analysis: 594 files. The strict-mode and Module-goal rules (`needs-parameter` above) are early errors too where they forbid a name or a statement; they are counted there because they need the goal and mode first.
 
 ## Calibration: production parsers on the same files
 
@@ -237,9 +234,9 @@ declarations, labels, which tsc reports outside its parser; it includes TypeScri
 
 | parser | right | of 24677 | on the 20200 valid tests | on the 4477 parse-negative tests |
 |---|---:|---:|---:|---:|
-| `javascript.ts` (interpreter) | 21777 | 88.2% | 20188 (99.9%) | 1589 (35.5%) |
+| `javascript.ts` (interpreter) | 21780 | 88.3% | 20188 (99.9%) | 1592 (35.6%) |
 | acorn 8.16.0 | 24394 | 98.9% | 19926 (98.6%) | 4468 (99.8%) |
 | tsc 5.9.3 parser | 21391 | 86.7% | 20123 (99.6%) | 1268 (28.3%) |
 | tsc 5.9.3 parser + binder | 21829 | 88.5% | 19934 (98.7%) | 1895 (42.3%) |
 
-Of the 2888 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 2528, tsc's parser + binder 1901.
+Of the 2885 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 2528, tsc's parser + binder 1901.

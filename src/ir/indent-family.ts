@@ -33,14 +33,15 @@ export const INDENT_ERRORS: readonly { kind: number; head: string; quote?: true 
   { kind: 11, head: 'Block scalar leading empty line is more indented than content' },
   { kind: 12, head: 'Undeclared tag handle', quote: true },
 ];
-// The lexer errors no total lex continues past (LexErr kinds): an invalid escape in a template (the
-// token-stream lexer's kind 3) and, in indent mode, every error of INDENT_ERRORS. Total parsing gives
-// such a text no root and that one error.
-export const hardLexKinds = (indent: boolean): number[] => [3, ...(indent ? INDENT_ERRORS.map((e) => e.kind) : [])];
-/** The test "the lexer error kind `lhs` is one no total lex continues past", with a target's equality operator. */
-export const hardLexTest = (indent: boolean, lhs: string, eq: string): string => {
+// The lexer errors no total lex continues past (LexErr kinds): in indent mode, every error of
+// INDENT_ERRORS; a token-stream lexer has none (every error of its is a token and a diagnostic).
+// Total parsing gives such a text no root and that one error.
+export const hardLexKinds = (indent: boolean): number[] => (indent ? INDENT_ERRORS.map((e) => e.kind) : []);
+/** The test "the lexer error kind `lhs` is one no total lex continues past", with a target's
+ *  equality operator; null when the lexer has no such kind. */
+export const hardLexTest = (indent: boolean, lhs: string, eq: string): string | null => {
   const ks = hardLexKinds(indent).map((k) => `${lhs} ${eq} ${k}`);
-  return ks.length === 1 ? ks[0]! : `(${ks.join(' || ')})`;
+  return ks.length === 0 ? null : ks.length === 1 ? ks[0]! : `(${ks.join(' || ')})`;
 };
 const E_TAB = 8, E_FLOW = 9, E_QUOTED = 10, E_BLOCK_LEAD = 11, E_HANDLE = 12;
 export const TOK_NL = 1, TOK_COMMENT = 2, TOK_FLOW = 4;
