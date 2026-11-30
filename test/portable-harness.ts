@@ -10,8 +10,7 @@
 //
 // The checks are split into classes, one gate (one process) each, run in parallel by
 // test/check.ts; this module is what they share:
-//   - test/portable-lists.ts     the hand-written accept/reject lists (and the jsTarget parser on
-//                                them), tok-spans, the Unicode corpus, the default-prefix property
+//   - test/portable-lists.ts     the hand-written accept/reject lists, tok-spans, the Unicode corpus, the default-prefix property
 //                                of the recovery emission, the empty-entry refusal;
 //   - test/portable-edits.ts     edited ≡ fresh: exhaustive one-character edits and the edit
 //                                sessions (token alignment, reuse, fast ≡ validated);

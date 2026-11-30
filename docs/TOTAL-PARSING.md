@@ -228,10 +228,8 @@ first-error agreement 57.5%.
   determinism on an invalid corpus, a char-by-char typing session, and
   exact-match diagnostic pins (synthesis quality must not silently regress to
   absorption).
-- `test/target-js-verify.ts` / `test/emit-reject-messages.ts` /
-  `test/lexer-verify.ts` — the emitted runtime ≡ the interpreter (CST,
-  token streams, and reject messages). They run on a corpus-free in-repo corpus
-  (`test/emit-corpus.ts`: curated snippets + the repo's own sources), so they are
-  part of `npm run check` on every machine — the mechanism that forces a
-  interpreter change to propagate to target-js. The CI `emit-parity` job adds the
-  full external TS corpus for breadth.
+- `test/emit-reject-messages.ts` — the reject messages ≡ the interpreter's, on a
+  corpus-free in-repo corpus (`test/emit-corpus.ts`: curated snippets + the repo's
+  own sources); the portable targets' CST and verdict ≡ the interpreter's are the
+  `portable-targets/*` gates. The CI `emit-parity` job adds the full external TS
+  corpus for breadth.

@@ -1,5 +1,5 @@
-// node blocks.ts <ts.mts|js.mts> <ts-parse|js-fresh> <file> <per-function.json>: the work of ONE
-// parse of the TS target (`parse(src)`) or the emitted JS parser (`createParser().parse(src)`), as
+// node blocks.ts <ts.mts> <ts-parse> <file> <per-function.json>: the work of ONE
+// parse of the TS target (`parse(src)`), as
 // V8 precise block coverage with counts (inspector Profiler.startPreciseCoverage({ callCount: true,
 // detailed: true })). Prints "<ACCEPT|REJECT> blocks=<total> functions=<n>" and writes, per function
 // of the emitted module, its block executions to <per-function.json>.
@@ -19,7 +19,8 @@ import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 
 const [mod, mode, file, perFn] = process.argv.slice(2);
-if (!mod || !mode || !file || !perFn) throw new Error('usage: blocks.ts <module> <ts-parse|js-fresh> <file> <per-function.json>');
+if (!mod || !mode || !file || !perFn) throw new Error('usage: blocks.ts <module> <ts-parse> <file> <per-function.json>');
+if (mode !== 'ts-parse') throw new Error('unknown mode ' + mode);
 const url = pathToFileURL(resolve(mod)).href;
 const src = readFileSync(file, 'utf8');
 const s = new Session();
@@ -30,10 +31,10 @@ const m = await import(url);
 await s.post('Profiler.takePreciseCoverage'); // resets the counters: the import is not counted
 let ok: boolean;
 try {
-  const r = mode === 'ts-parse' ? m.parse(src) : mode === 'js-fresh' ? m.createParser().parse(src) : (() => { throw new Error('unknown mode ' + mode); })();
+  const r = m.parse(src);
   ok = r !== null && r !== undefined;
 } catch {
-  ok = false; // the JS target's parse throws on a reject
+  ok = false;
 }
 const { result } = await s.post('Profiler.takePreciseCoverage');
 await s.post('Profiler.stopPreciseCoverage');

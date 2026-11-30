@@ -126,9 +126,9 @@ seconds: the portable-targets corpus / edits / recovery classes, test262, textma
 …): those run in CI on every `land/**` push and on master, `--changed --all` runs them too, and a
 `ci`-tier gate whose own script changed runs in the inner loop (the change is to that gate). It
 assumes the generated artifacts are current (`npm run gen`). Inputs are split BY TARGET: each emit
-target's module (`src/targets/target-js.ts`, `src/targets/target-ts.ts`, `src/targets/target-go.ts`, `src/targets/target-rust.ts`)
+target's module (`src/targets/target-ts.ts`, `src/targets/target-go.ts`, `src/targets/target-rust.ts`)
 imports only the core `src/targets/target.ts`, never another target (`src/emit.ts`, the public surface,
-re-exports all four: a gate that imports it depends on every target), so a gate of one target does
+re-exports all three: a gate that imports it depends on every target), so a gate of one target does
 not run for another target's change; a gate marked `targets: true` (the portable-targets classes),
 whose inputs changed only in some targets' code, runs with `CHECK_TARGETS=<those targets>` and checks
 only them (the TypeScript target, their reference, always runs). A test-only or docs change takes
@@ -196,8 +196,8 @@ the failing gate and message of the original CI run): of the 12 that reproduce, 
   calc's and templatejs's parsers do not print, fails `--quick` in portable-targets/lists (`declared
   and not used: unusedProbe`, the javascript grammar's Go build); edits-small, on the small
   grammars' Go builds, passes.
-- jsTarget's emitted code under `tsc --strict` (land/regions-spec-lex-error: `emit-standalone`, a
-  `--changed` gate). Left out of the quick tier on purpose: jsTarget is being retired.
+- an emitted module under `tsc --strict` (land/regions-spec-lex-error: `emit-standalone`, a
+  `--changed` gate, then on jsTarget's code; it now checks the TypeScript target's modules).
 - inputs only the wide corpora hold (land/lexer-ident-ext, land/lexer-small-items: a Unicode
   identifier and a lexer item seen only by the parity corpus / edits-2 / wide / test262, the `ci`
   tier). `--changed` misses them too: only CI sees this class.
@@ -206,7 +206,7 @@ What `--quick` does not run at all: a Rust parser of a real grammar, the Go pars
 unless the Go target changed, the Go / Rust library build and run, every `ci`-tier gate (the parity
 corpus, edits-1 / edits-2, recovery, wide, test262, look-extent, textmate-mutation, ...), the native work
 and allocation gates (portable-work, lexer-work, lexer-reservation, builder-reuse,
-parser-ir-split, alloc-work), jsTarget's standalone type check (emit-standalone), and the
+parser-ir-split, alloc-work), the standalone type check of emitted modules (emit-standalone), and the
 generated artifacts' drift (CI runs `npm run gen` and diffs).
 
 The caches (`test/build-cache.ts`, `test/emit-cache.ts`): Go / Rust builds and emitted parsers are
@@ -228,7 +228,7 @@ decision attached to it is a report, not a gate.
 CACHE: an entry per sha-256 of the emitted sources, the build command and the toolchain, under
 `<tmpdir>/monogram-build-cache/`, built once by whichever process takes its lock, swept when unused
 for 24 h or above 3 GB); `test/portable-cases.ts` the grammars and their hand-written lists; one file
-per class: `portable-lists.ts` (lists, jsTarget on them, tok-spans, Unicode, default prefix, empty
+per class: `portable-lists.ts` (lists, tok-spans, Unicode, default prefix, empty
 entry), `portable-edits.ts` (one-character edits, edit sessions), `portable-corpus.ts` (the parity
 corpus: verdict, CST byte for byte, tokens, literal ids, Doc; sharded by grammar in `check.ts`),
 `portable-recovery.ts` (total parsing). `--grammars=a,b` (or `PORTABLE_GRAMMARS`) and

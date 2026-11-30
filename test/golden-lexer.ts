@@ -4,7 +4,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 
 type Golden = { spec: { name: string | null }; types: string[]; cases: [string, number[] | string][] };
-type Tok = { type: string; text: string; offset: number; newlineBefore: boolean; commentBefore: boolean; multilineFlowBefore: boolean };
 export type Stream = [string, number, number, number][] | { error: string };
 
 const DIR = new URL('./golden/lexer/', import.meta.url);
@@ -25,10 +24,4 @@ export function goldenStream(grammarName: string, src: string): Stream | undefin
   const out: [string, number, number, number][] = [];
   for (let i = 0; i < want.length; i += 4) out.push([gs[0].types[want[i]], want[i + 1], want[i + 2], want[i + 3]]);
   return out;
-}
-
-export function streamOf(toks: Tok[] | { error: string }): Stream {
-  if (!Array.isArray(toks)) return toks;
-  return toks.map((t) => [t.type, t.offset, t.text.length,
-    (t.newlineBefore ? 1 : 0) | (t.commentBefore ? 2 : 0) | (t.multilineFlowBefore ? 4 : 0)] as [string, number, number, number]);
 }

@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url';
 const root = resolve(process.argv[2] ?? '.');
 const url = (p: string) => pathToFileURL(root + '/' + p).href;
 const emit = await import(url('src/emit.ts'));
-const TARGETS = ['tsTarget', 'jsTarget', 'goTarget', 'rustTarget'] as const;
+const TARGETS = ['tsTarget', 'goTarget', 'rustTarget'] as const;
 const out: Record<string, Record<string, { bytes: number; sha: string }>> = {};
 for (const path of ['typescript', 'javascript', 'typescriptreact', 'javascriptreact', 'test/fixtures/textdialect']) {
   const g = path.split('/').pop()!;
@@ -31,7 +31,6 @@ for (const path of ['typescript', 'javascript', 'typescriptreact', 'javascriptre
     out[g][t.replace(/Target$/, '')] = { bytes: Buffer.byteLength(s, 'utf8'), sha: createHash('sha256').update(s).digest('hex').slice(0, 12) };
     // The emit option `recovery` (total parsing): the key `<target>+recovery`, for a target of a
     // tree that has it (an older tree ignores the option and emits the default module: no row).
-    if (t === 'jsTarget') continue;
     const r = emit.emitParser(grammar, emit[t], { recovery: true });
     if (r === s) continue;
     out[g][t.replace(/Target$/, '') + '+recovery'] = { bytes: Buffer.byteLength(r, 'utf8'), sha: createHash('sha256').update(r).digest('hex').slice(0, 12) };

@@ -103,7 +103,7 @@ for (const f of CORE) {
 }
 
 const defineCalls = new Map<string, number>();
-for (const f of ['emit.ts', 'parser-ir.ts', 'target-js.ts', ...CORE, ...TARGETS.map((t) => t.file)]) {
+for (const f of ['emit.ts', 'parser-ir.ts', ...CORE, ...TARGETS.map((t) => t.file)]) {
   const n = (code(src(f)).match(/(?<!function )\bdefineParserTarget\(/g) ?? []).length;
   if (n) defineCalls.set(f, n);
 }
