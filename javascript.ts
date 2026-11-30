@@ -597,9 +597,9 @@ const Expr = rule($ => [
   // valid current ECMAScript (V8 + Babel accept it; tsc's lone parse rejection is a bug being
   // removed in TS#60263) — so PrivateField stays. The CST producer models the syntax; it does
   // not adjudicate tsc-only restrictions.
-  // Owed: `a?.[0, 1]` (OptionalChain `?. [ Expression ]`): TypeScript's v1 ESTree shape
-  // (test/fixtures/shape-typescript.ts estreeOptionalChain and its Rust stream type) tells this branch
-  // from a call by its kids, so both grammars keep one expression here until that shape names it.
+  // Owed: `a?.[0, 1]` (OptionalChain `?. [ Expression ]`): both grammars keep one expression here,
+  // held for the first shape generation's TypeScript ESTree shape (deleted), which told this branch
+  // from a call by its kids. Nothing holds it now.
   [$, '?.', alt(Ident, PrivateField, ['(', inCtx(sep($, ',')), ')'], ['[', inCtx($), ']'], Template)],
   [$, ...bracketIndex($)],
   [$, '?', inCtx(field('then', $)), ':', field('otherwise', $)],

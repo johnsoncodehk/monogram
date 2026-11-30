@@ -155,6 +155,27 @@ for (const p of await prepareAll()) {
     corpusMs += Date.now() - t0;
     corpusInputs += inputs.length;
   }
+  // A ≥2 MB valid document: every runner accepts it (a parser that fails only at size: an offset
+  // or capacity overflow, a stack exhausted by the statement list). Moved from the first shape
+  // generation's gate shape-rust, which checked the Rust CST parser on the same document.
+  if (c.grammar === 'typescript') {
+    const unit = [
+      'const a: number = 1;',
+      'function f<T>(x: T): T { return x; }',
+      'class C { m() { return 1; } }',
+      'type U = A | B;',
+      'const g = (x: number) => x + 1;',
+      'if (a) b(); else c();',
+      'for (const k of xs) { y(k); }',
+      'const t = `a${b}c`;',
+    ].join('\n') + '\n';
+    const large = unit.repeat(Math.ceil(2_000_000 / unit.length));
+    for (const r of runners) {
+      const ok = r.batch([large])[0]!.ok;
+      console.log(`  ${c.grammar}/${r.label}: a ${(large.length / 1e6).toFixed(2)} MB document ${ok ? 'accepted' : 'REJECTED'}`);
+      if (!ok) gate.failures++;
+    }
+  }
 }
 console.log(`  parity corpus: ${corpusInputs} inputs over ${CASES.length} grammars, ${(corpusMs / 1000).toFixed(1)}s`);
 

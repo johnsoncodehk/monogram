@@ -338,7 +338,7 @@ A builder callback may call back into the parser library only where the target k
 state per call. Go and Rust do: every public entry (`ParseWith`, `NewDoc`, `Doc.Edit`, `Tokenize`,
 ...) is reentrant from inside a callback. The TS module keeps its parse state in module-level
 variables (what its speed rests on) and parses one text at a time: `parse`, `parseWith`,
-`parseTotal`, `parseInterpreted`, `parseAst`, `createDoc` and its `edit`, `createTotalDoc`, its
+`parseTotal`, `parseInterpreted`, `createDoc` and its `edit`, `createTotalDoc`, its
 `edit` and `strict` called while another parse of the same module runs (from a builder callback)
 throw an `Error` ("… re-entered from a builder callback …") before touching that state, and the
 module works normally afterwards; `tokenize` / `tokenizeTotal` touch no parse state and stay
@@ -402,8 +402,8 @@ that regex would ([`src/grammar/lex-match-plan.ts`](../src/grammar/lex-match-pla
 
 ## AST shapes
 
-`emitTs(grammar, { shape })` ([`src/targets/target-ts.ts`](../src/targets/target-ts.ts)) and
-`emitRust(grammar, { shape })` ([`src/targets/target-rust.ts`](../src/targets/target-rust.ts)) append a
-declarative AST layer (`parseAst`) to the CST parser. The Go target has none. Spec format,
-primitives and contracts: [SHAPE.md](SHAPE.md). Gates: `shape-rust`,
-`shape-parity`, `builder-reuse`.
+`emitParser(grammar, tsTarget | rustTarget, { shape })`, with a shape written with `defineShape`,
+emits a parser that builds the shape's values instead of the CST (TypeScript: plain objects;
+Rust: typed data, [`src/targets/rust-shape.ts`](../src/targets/rust-shape.ts)). The Go target
+has none. The calculus, what each target builds today and its limits: [SHAPE.md](SHAPE.md).
+Gates: `shape2-oracle`, `shape-typed-rust`, `define-parser-target`.

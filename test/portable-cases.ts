@@ -1003,7 +1003,7 @@ export const CASES: Case[] = [
       'import defer * from "m";', 'import defer * as from "m";',
       'let x: T? !;', 'let x = y as T? -0x1;', 'function f(): T?\n... {}', 'type A = { a: T?\n() };', 'let x: T? string;', 'let x: T?\nin;',
       'a + b = 1;', 'a < b = 1;', 'a in b = 1;', 'a as T = 1;', '-x = 1;', 'x++ = 1;', '++x++;', '++-x;', '++ ++x;', '-x ** 2;', 'typeof x ** 2;', 'm > B<C> >>= 1;',
-      'x\n++\n++\ny;', 'x\n++\n++y;', 'x\n--\n--\ny;', 'x\n++\n--\ny;', 'var z =\nx\n++\n++\ny;',
+      'x\n++\n++\ny;', 'x\n++\n++y;', 'x\n--\n--\ny;', 'x\n--\n--y;', 'x\n++\n--\ny;', 'var z =\nx\n++\n++\ny;',
       'function f() { return x\n++\n++\ny; }', 'f()\n++\n++\ny;', 'a[0]\n--\n--y;', '{ x\n++\n++\ny }',
       'x\n++;', 'x\n--', '(x\n++);', 'a = [x\n++];', 'x\n++\n-y;', 'x\n++\ny++;', 'x\n++ ++y;', 'x ++ ++\ny;', 'class C { p = x\n++ }', 'class C { p = x\n++\ny }',
       // Only an access tail extends an access tail.
