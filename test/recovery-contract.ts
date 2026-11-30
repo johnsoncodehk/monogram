@@ -62,7 +62,9 @@ export function checkContract(src: string, toks: Tok[], root: Node | null, error
     if (x.rule === '$missing' && (ks.length !== 0 || x.offset !== x.end)) bad.push(`P4: a $missing with children or a width — ${at(src)}`);
     // An extra token is text taken out: an `$error` over tokens of no width (an indent lexer's layout)
     // takes out nothing and names a token it does not hold (recovery-family.ts riErrTok refuses one).
-    if (x.rule === '$error' && ks.length !== 0 && x.offset === x.end) bad.push(`P4: an $error over no text — ${at(src)}`);
+    // At the end of the input the tokens left are skipped whatever their width (riSkip: every token is
+    // a leaf; an unterminated template's zero-width tail).
+    if (x.rule === '$error' && ks.length !== 0 && x.offset === x.end && x.end < src.length) bad.push(`P4: an $error over no text — ${at(src)}`);
     if (ks.length && (x.offset !== ks[0]!.offset || x.end !== ks[ks.length - 1]!.end)) bad.push(`P4: ${x.rule}'s span [${x.offset}, ${x.end}) is not its children's — ${at(src)}`);
     ks.forEach(walk);
   };
