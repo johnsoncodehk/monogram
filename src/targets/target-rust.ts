@@ -2278,6 +2278,11 @@ struct AlignMeta { off: u32, end: u32, kid: u16, pd: u16, fd: u16, flags: u8, td
 }
 /// What the last edit re-used and re-lexed (\`Doc::alignment\` returns it).
 pub struct Align { pub old_n: usize, pub new_n: usize, pub prefix: usize, pub suffix: usize, pub relexed: usize, pub reused: usize, pub stream_eq: Option<bool>, pub tree_eq: Option<bool> }
+// A position of s (relex-family.ts editRange): 0 <= p <= len(s), on a character boundary.
+fn edit_pos(s: &str, p: isize) -> bool { p >= 0 && s.is_char_boundary(p as usize) }
+#[cold] fn edit_reject(start: isize, end: isize, n: isize) {
+    panic!("edit: start {}, end {} is not a range of the text (length {})", start, end, n);
+}
 ${relexFamily}${reuseFamily}
 fn toks_from_meta(text: &str, meta: &[AlignMeta]) -> Vec<Tok> {
     meta.iter().map(|m| { let tx = am_text(text, m); mk_tok(m.off as usize, m.end as usize, am_nl(m), m.kid, ${regionKids(ir, buildLexIdPlan(ir)).length ? `if ${regionKids(ir, buildLexIdPlan(ir)).map((k) => `m.kid == ${k}`).join(' || ')} { 0 } else { lid_of(tx.as_bytes()) }` : 'lid_of(tx.as_bytes())'}) }).collect()
@@ -6305,18 +6310,16 @@ ${ir.indent ? '        _no_doc(); // TRANSITION (indent mode): as Doc; exit: doc
     pub fn edit(&mut self, edits: &[Edit]) {
         let old_n = self.toks.len();
         let old_text = self.text.clone();
-        let old_toks = std::mem::take(&mut self.toks);
-        let relexed = match ${shared.relexEditsTotal(ir, '&old_text', '&old_toks', 'edits')} {
-            (text, toks, n, None) => { self.text = text; self.toks = toks; self.lex_err = None; self.hard = None; n as usize }
-            // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
-            (_, _, _, Some(e)) => {
-                self.text = apply_edits(&old_text, edits);
-                self.lex_err = Some(lex_error(&self.text, e));
-                self.hard = Some(e);
-                self.toks = Vec::new();
-                0
-            }
-        };
+        // a malformed edit panics (edit_range) before the document changes: its tokens are taken
+        // only after every edit applied
+        let (text, toks, n, err) = ${shared.relexEditsTotal(ir, '&old_text', '&self.toks', 'edits')};
+        // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
+        let text = if err.is_some() { apply_edits(&old_text, edits) } else { text };
+        let old_toks = std::mem::replace(&mut self.toks, if err.is_some() { Vec::new() } else { toks });
+        self.lex_err = err.map(|e| lex_error(&text, e));
+        self.hard = err;
+        self.text = text;
+        let relexed = if err.is_some() { 0 } else { n as usize };
         let reused = self.reparse(Some((&old_text, &old_toks)));
         let stream_eq = if !self.validate { None } else if self.lex_err.is_some() { Some(scan_meta_total(&self.text).1.is_some()) } else { Some(check_stream_eq_total(&self.text, &self.toks)) };
         self.align = Some(TotalAlign { old_n, new_n: self.toks.len(), relexed, reused, stream_eq });
@@ -6545,7 +6548,7 @@ const RS_BATCH_TOTAL_EDIT = `    if args.get(1).map(|a| a.as_str()) == Some("bat
             state(&mut d, -1, true, -1, &mut out);
             for batch in &batches {
                 let edits: Vec<Edit> = batch.iter().map(|&(s, e, ref t)| Edit { start: s, end: e, text: t.clone() }).collect();
-                d.edit(&edits);
+                try_edit(|| d.edit(&edits));
                 let a = *d.alignment().unwrap();
                 out.push(',');
                 state(&mut d, a.relexed as isize, a.stream_eq.unwrap(), a.reused as isize, &mut out);
@@ -6698,6 +6701,13 @@ fn edit_session(src: &str, fast: bool) -> (Option<String>, Option<String>) {
     let (doc, align) = edit_session_doc(src, fast);
     (align, doc.cst_json())
 }
+// A document's edit; a malformed edit (edit_range's panic) is rejected and the session goes on, any
+// other panic propagates.
+fn try_edit(edit: impl FnOnce()) {
+    if let Err(p) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(edit)) {
+        if !p.downcast_ref::<String>().is_some_and(|m| m.starts_with("edit: ")) { std::panic::resume_unwind(p); }
+    }
+}
 // The edited Doc of a payload and its alignment JSON.
 fn edit_session_doc(src: &str, fast: bool) -> (Doc, Option<String>) {
     let (init, batches) = parse_edit_session(src).unwrap();
@@ -6705,7 +6715,7 @@ fn edit_session_doc(src: &str, fast: bool) -> (Doc, Option<String>) {
     if !fast { doc.set_validate(true); }
     for batch in &batches {
         let edits: Vec<Edit> = batch.iter().map(|&(s, e, ref t)| Edit { start: s, end: e, text: t.clone() }).collect();
-        doc.edit(&edits);
+        try_edit(|| doc.edit(&edits));
     }
     let align = doc.alignment().map(|a| match (a.stream_eq, a.tree_eq) {
         (Some(eq), Some(te)) => format!("{{\\"oldN\\":{},\\"newN\\":{},\\"prefix\\":{},\\"suffix\\":{},\\"relexed\\":{},\\"reused\\":{},\\"streamEq\\":{},\\"treeEq\\":{}}}", a.old_n, a.new_n, a.prefix, a.suffix, a.relexed, a.reused, eq, te),

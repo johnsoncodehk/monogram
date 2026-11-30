@@ -59,11 +59,8 @@ const expectAlign = (g: Grammar, init: string, batches: EditBatch[]): Align => {
   return { ...hit.align };
 };
 const computeExpectAlign = (g: Grammar, init: string, batches: EditBatch[]): Align => {
-  let text = init;
-  for (let i = 0; i < batches.length - 1; i++) for (const [s, e, r] of batches[i]) text = text.slice(0, s) + r + text.slice(e);
-  const oldText = text;
-  const batch = batches[batches.length - 1];
-  for (const [s, e, r] of batch) text = text.slice(0, s) + r + text.slice(e);
+  const oldText = applyEdits(init, batches.slice(0, -1));
+  const text = applyEdits(oldText, batches.slice(-1));
   return computeAlign(oldText, oracleToks(g, oldText), text, oracleToks(g, text));
 };
 
@@ -217,6 +214,15 @@ const TOTAL_KIND_EDITS: { kind: string; init: string; batch: [number, number, st
   { kind: 'unknown character, removed', init: 'a # b;\nc;', batch: [2, 3, ''] },
   { kind: 'unknown character, beside', init: 'a # b;\nc;', batch: [3, 3, '#'] },
 ];
+// A malformed edit (relex-family.ts editRange) between two good ones: the document rejects its whole
+// batch and is left as it was, so the session ends as a fresh parse of the good edits' text
+// (applyEdits skips the batch): an end past the text, an end before the start, a start past the
+// text, a good edit then a bad one in one batch, and a bad one after an edit that does not lex (a
+// lexer error the relex returns early, before the bad edit is reached).
+const MALFORMED_EDITS: EditScenario[] = ([
+  [[3, 99, '']], [[4, 3, 'b']], [[20, 20, 'x']], [[0, 0, 'var x;'], [2, 40, '']], [[0, 0, '"'], [3, 99, '']],
+] as EditBatch[]).map((bad) => ({ init: 'let a = 1;\nf(a);', batches: [[[8, 9, '42']], bad, [[0, 3, 'var']]] }));
+
 // The typing trace: a 60-character statement (a newline, then a line with a string, a template with
 // a hole, a block comment) typed one character at a time at the end of a line in the middle of
 // src/editor/region-view.ts (its non-ASCII characters made ASCII, so every target's offsets agree).
@@ -292,7 +298,7 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: '1+2*3', batches: [[[3, 3, '4']]] },
     { init: '1+2*3', batches: [[[1, 3, '']]] },
     { init: '1+2*3', batches: [[[2, 5, '(7-8)']]] },
-    { init: '1+2*3', batches: [[[0, 0, '9-']], [[7, 8, '']]] },
+    { init: '1+2*3', batches: [[[0, 0, '9-']], [[6, 7, '']]] },
     { init: calcLargeInit, batches: [[[600, 601, '9']]], large: true, maxRelexed: 8 },
     { init: '1 2;', batches: [[[1, 2, '']]] },
     { init: calcLargeInit, batches: [[[calcLargeInit.length, calcLargeInit.length, '+4']]], maxRelexed: 5 },
@@ -334,6 +340,7 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: 'x = a / b / c; `t${y}u`;', batches: [[[4, 6, '']]] },
     { init: jsLargeInit, batches: [[[jsLargeEdit, jsLargeEdit + 1, '9']]], large: true, maxRelexed: 15 },
     ...CTX_EDITS,
+    ...MALFORMED_EDITS,
   ],
   // The same edits of the [Await]/[Yield] context (test/context-cases.ts) on the typescript grammar.
   typescript: [
@@ -482,9 +489,11 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
         const st = ks[i]![1]!, open = st.d.length > 0 || unknownChar(st);
         if (open !== !k.kind.endsWith('removed')) tb.push(`${k.kind}: the edited text ${open ? 'still holds' : 'holds no'} unterminated token or unknown character`);
       });
+      const malformed = [...MALFORMED_EDITS, { init: 'x = `a`;\ny;', batches: [[[6, 6, '!']], [[5, 5, '\\u{'], [3, 99, '']], [[9, 10, 'z']]] as EditBatch[] }];
+      const ms = totalCheck(r, malformed, tb, (i, k) => `malformed edit, session ${i}, batch ${k}`);
       const trace = typingTrace();
       const ts = totalCheck(r, [trace], tb, (_, k) => `typing trace, character ${k}`);
-      totalStates.push({ label: r.label, kind: 'the kinds and the typing trace', states: [...ks, ...ts], name: (i) => TOTAL_KIND_EDITS[i]?.kind ?? 'typing trace' });
+      totalStates.push({ label: r.label, kind: 'the kinds and the typing trace', states: [...ks, ...ts, ...ms], name: (i) => TOTAL_KIND_EDITS[i]?.kind ?? (i === ks.length ? 'typing trace' : `malformed edit, session ${i - ks.length - 1}`) });
       const states = ts[0]!.slice(1);
       // the strict Doc over each prefix of the trace: where the text parses strictly before and after
       // the last edit, the total document reused what the strict Doc reused

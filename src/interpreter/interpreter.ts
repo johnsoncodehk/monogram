@@ -1,6 +1,6 @@
 import type { Grammar, RuleExpr, RuleDecl } from '../grammar/types.ts';
 import { ctxEquation, ctxSpan, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
-import { analyzeGrammar, entryDerivesEmpty, findEntryRule, markupContainerOf } from '../grammar/grammar-analysis.ts';
+import { analyzeGrammar, entryDerivesEmpty, findEntryRule, markupContainerOf, reenteredRules } from '../grammar/grammar-analysis.ts';
 import { compileTokenizer, lexSpecOf, type Token } from './lexer.ts';
 import { assignTargetWalker } from './assign-targets-cst.ts';
 
@@ -65,6 +65,7 @@ export function createParser(grammar: Grammar) {
     nullableRules, exprNullable, maxBp, templateTokenName, templateTokenNames,
     firstSets, exprFirst, exprSecond, ctxObserve,
   } = analyzeGrammar(grammar);
+  const reentered = reenteredRules(grammar);
   // Declared target contexts (assign-targets-cst.ts): the predicate as a walk over the CST; absent, nothing is recorded.
   const tw = grammar.assignTargets && Object.keys(grammar.assignTargets).length ? assignTargetWalker(grammar, ruleByName.values(), tokenNames) : null;
 
@@ -368,7 +369,8 @@ export function createParser(grammar: Grammar) {
     // operator LED reads it right after parsing its RHS and refuses to continue (so the RHS of
     // `a = () => {}` admits no trailing `||`/`?:` — it stays unconsumed and the parse rejects).
     let _prattCapped = false;
-    // Packrat memo for pratt/left-recursive rules (Expr, Type, …): cache the
+    // Packrat memo for pratt/left-recursive rules (Expr, Type, …) and the rules two candidates of
+    // one alternation enter at one position (`reentered`: yaml's FlowSequence): cache the
     // parse result + end position by start position, so backtracking doesn't
     // re-parse the same rule at the same spot. Sound because a rule's result is
     // a function of its start position and context word (the capped parses
@@ -516,10 +518,11 @@ export function createParser(grammar: Grammar) {
 
       const isPratt = prattRules.has(name);
       const isLeftRec = leftRecSet.has(name);
-      // Non-recursive rules don't reset context and aren't memoized.
-      if (!isPratt && !isLeftRec) return parseNonRec(rule);
+      // Any other rule is memoized only where two candidates of one alternation enter it at one
+      // position (grammar-analysis.ts reenteredRules): there the second would parse it again.
+      if (!isPratt && !isLeftRec && !reentered.has(name)) return parseNonRec(rule);
 
-      // Memoizable (pratt / left-recursive): look up by start position and the context word it
+      // Memoizable: look up by start position and the context word it
       // reads. A capped parse (parseLimit active, from the mixfix re-bind retry) is
       // position+cap dependent, so it bypasses the memo entirely.
       const capped = parseLimit >= 0;
@@ -536,7 +539,7 @@ export function createParser(grammar: Grammar) {
       let result: CstNode | null;
       if (verify) memoVerifying = true;
       try {
-        result = isPratt ? parsePratt(rule, 0) : parseLeftRec(rule);
+        result = isPratt ? parsePratt(rule, 0) : isLeftRec ? parseLeftRec(rule) : parseNonRec(rule);
       } finally {
         if (verify) memoVerifying = false;
       }

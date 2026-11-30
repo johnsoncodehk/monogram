@@ -89,6 +89,127 @@ export function computeNullableRules(grammar: Grammar): { nullableRules: Set<str
   return { nullableRules, exprNullable };
 }
 
+// ── Rules that two candidates of one alternation both enter at the same position ──
+// A candidate that fails after a nested rule N matched throws N's parse away; the next candidate of
+// the same alternation that enters N at the same position parses it again. Where N can reach the
+// alternation's own rule, that repeats at every nesting level: yaml's `[ [ [ x ] ] ]` reads each
+// inner sequence once as FlowSeqEntry's key candidate (`FlowSeqKey ':' …`, refused at the missing
+// `:`) and once as its value candidate, 2^depth parses of the innermost entry. N's parse at a
+// position is one function of (position, context word), so an engine that keeps N's result there
+// does the work once. This is the set of such N, from the grammar alone:
+//   an alternation (a rule's alternatives, or an inline `alt`) has two candidates that each enter
+//   N after the same fixed tokens (literal / token-kind items, at most PREFIX of them, and only
+//   nullable items between: the same position whatever the input), and N reaches the rule the
+//   alternation is in.
+// A superset of the places that really repeat (whether the first candidate gets past N before it
+// fails is the input's), and not every such place: a candidate that reaches N through a Pratt
+// rule's led, or after tokens that are not fixed, is not seen. Being in the set claims nothing
+// about a rule but "worth keeping its result": an engine's memo must be sound for any rule.
+const REENTRY_PREFIX = 2;
+const reentered = new WeakMap<Grammar, ReadonlySet<string>>();
+export function reenteredRules(grammar: Grammar): ReadonlySet<string> {
+  const known = reentered.get(grammar);
+  if (known !== undefined) return known;
+  const { nullableRules, exprNullable } = computeNullableRules(grammar);
+  const rules = new Map(grammar.rules.map((r) => [r.name, r]));
+  const tokenNames = new Set(grammar.tokens.map((t) => t.name));
+  // An entry is "<the fixed tokens before it>|<rule>"; a prefix is its tokens joined by '\u0001'.
+  const extend = (pres: string[], tok: string): string[] =>
+    pres.filter((p) => (p === '' ? 0 : p.split('\u0001').length) < REENTRY_PREFIX).map((p) => (p === '' ? tok : p + '\u0001' + tok));
+  // The rules `e` enters when it starts after each of `pres`, into `out`; returns the prefixes
+  // that can stand right after `e` (none: what `e` consumed is not a fixed token sequence).
+  const walk = (e: RuleExpr, pres: string[], out: Set<string>): string[] => {
+    if (pres.length === 0) return pres;
+    switch (e.type) {
+      case 'seq': { let cur = pres; for (const it of e.items) cur = walk(it, cur, out); return cur; }
+      case 'alt': { const r = new Set<string>(); for (const it of e.items) for (const p of walk(it, pres, out)) r.add(p); return [...r]; }
+      case 'literal': return extend(pres, JSON.stringify(e.value));
+      case 'ref':
+        if (tokenNames.has(e.name)) return extend(pres, e.name);
+        if (!rules.has(e.name)) return [];
+        for (const p of pres) out.add(p + '|' + e.name);
+        return nullableRules.has(e.name) ? pres : [];
+      case 'quantifier': { const after = walk(e.body, pres, out); return e.kind === '+' ? (exprNullable(e.body) ? [...new Set([...pres, ...after])] : after) : pres; }
+      case 'sep': walk(e.element, pres, out); return pres;
+      case 'group': return walk(e.body, pres, out);
+      case 'op': case 'prefix': case 'postfix': return [];   // an operator token: not a fixed one
+      default: return pres;                                  // zero-width: not, sameLine, …
+    }
+  };
+  // What entering rule N after prefix p enters directly, once per (N, p); the closure follows them.
+  const direct = new Map<string, Set<string>>();
+  const close = (seeds: Set<string>): Set<string> => {
+    const seen = new Set<string>(), todo = [...seeds];
+    for (let entry = todo.pop(); entry !== undefined; entry = todo.pop()) {
+      if (seen.has(entry)) continue;
+      seen.add(entry);
+      let d = direct.get(entry);
+      if (d === undefined) {
+        const bar = entry.lastIndexOf('|');
+        d = new Set();
+        walk(rules.get(entry.slice(bar + 1))!.body, [entry.slice(0, bar)], d);
+        direct.set(entry, d);
+      }
+      for (const x of d) todo.push(x);
+    }
+    return seen;
+  };
+  // Every rule a rule can reach (through any reference, a lookahead's included).
+  const refs = new Map<string, Set<string>>();
+  const collect = (e: RuleExpr, into: Set<string>): void => {
+    switch (e.type) {
+      case 'ref': if (rules.has(e.name)) into.add(e.name); if (e.hole !== undefined) into.add(e.hole); return;
+      case 'seq': case 'alt': e.items.forEach((x) => collect(x, into)); return;
+      case 'quantifier': case 'group': case 'not': collect(e.body, into); return;
+      case 'sep': collect(e.element, into); return;
+      default: return;
+    }
+  };
+  for (const r of grammar.rules) { const into = new Set<string>(); collect(r.body, into); refs.set(r.name, into); }
+  const reachC = new Map<string, Set<string>>();
+  const reach = (n: string): Set<string> => {
+    let s = reachC.get(n);
+    if (s !== undefined) return s;
+    s = new Set();
+    reachC.set(n, s);
+    const todo = [n];
+    for (let x = todo.pop(); x !== undefined; x = todo.pop()) for (const y of refs.get(x) ?? []) if (!s.has(y)) { s.add(y); todo.push(y); }
+    return s;
+  };
+  const found = new Set<string>();
+  // A candidate that begins with its own rule is a continuation of a left-recursive / Pratt rule
+  // (a led): it does not start at the alternation's position.
+  const selfLed = (x: RuleExpr, owner: string): boolean =>
+    x.type === 'ref' ? x.name === owner : x.type === 'seq' ? x.items.length > 0 && selfLed(x.items[0]!, owner) : x.type === 'group' ? selfLed(x.body, owner) : false;
+  const visit = (owner: string, e: RuleExpr): void => {
+    switch (e.type) {
+      case 'alt': {
+        const entered = e.items.map((x) => { const d = new Set<string>(); if (!selfLed(x, owner)) walk(x, [''], d); return close(d); });
+        for (let i = 0; i < entered.length; i++) for (let j = i + 1; j < entered.length; j++) {
+          const both = [...entered[i]!].filter((entry) => entered[j]!.has(entry));
+          // Of the entries both enter, the outermost: one entered only inside another of them is
+          // parsed inside that one's parse, which is kept.
+          const inside = new Map(both.map((entry) => [entry, close(direct.get(entry)!)]));
+          for (const entry of both) {
+            if (both.some((o) => o !== entry && inside.get(o)!.has(entry) && !inside.get(entry)!.has(o))) continue;
+            const n = entry.slice(entry.lastIndexOf('|') + 1);
+            if (reach(n).has(owner)) found.add(n);
+          }
+        }
+        e.items.forEach((x) => visit(owner, x));
+        return;
+      }
+      case 'seq': e.items.forEach((x) => visit(owner, x)); return;
+      case 'quantifier': case 'group': case 'not': visit(owner, e.body); return;
+      case 'sep': visit(owner, e.element); return;
+      default: return;
+    }
+  };
+  for (const r of grammar.rules) visit(r.name, r.body);
+  reentered.set(grammar, found);
+  return found;
+}
+
 /** Whether the empty input (zero tokens: nothing, or only trivia) is a document: exactly when the
  *  entry rule derives the empty string. The grammar decides, not the engine: an author who wants the
  *  empty document writes a nullable entry (`many(...)`); an entry that needs a token rejects it.

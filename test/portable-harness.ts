@@ -227,7 +227,7 @@ export function tsTotalEdit(lib: TsLib, json: string): TotalState[] {
   const d = lib.createTotalDoc(init, { validate: true });
   const out = [tsTotalState(d, -1, true, -1)];
   for (const b of batches) {
-    d.edit(b.map(([start, end, text]) => ({ start, end, text })));
+    try { d.edit(b.map(([start, end, text]) => ({ start, end, text }))); } catch (e) { if (!editRejected(e)) throw e; }
     const a = d.align()!;
     out.push(tsTotalState(d, a.relexed, a.streamEq === true, a.reused));
   }
@@ -277,7 +277,9 @@ export function tsEditSession(lib: TsLib, json: string, fast: boolean): EditOutc
   try {
     const { init, batches } = JSON.parse(json) as { init: string; batches: EditBatch[] };
     doc = lib.createDoc(init, { validate: !fast });
-    for (const batch of batches) doc.edit(batch.map(([start, end, text]) => ({ start, end, text })));
+    for (const batch of batches) {
+      try { doc.edit(batch.map(([start, end, text]) => ({ start, end, text }))); } catch (e) { if (!editRejected(e)) throw e; }
+    }
     a = doc.align();
   } catch (e) { return { ok: false, err: errText(e) }; }
   // Through JSON, as the CLI runner reports it: a field left undefined is absent.
@@ -464,11 +466,22 @@ export function triviaBatch(cmd: string, srcs: string[]): (TriviaRow[] | null)[]
 }
 
 export type EditBatch = [number, number, string][];
+// A batch holding a malformed edit (relex-family.ts editRange: not a range of the text it applies
+// to) is rejected whole and leaves the text as it was (the sessions' texts here are ASCII).
 export const applyEdits = (init: string, batches: EditBatch[]): string => {
   let text = init;
-  for (const batch of batches) for (const [start, end, repl] of batch) text = text.slice(0, start) + repl + text.slice(end);
+  for (const batch of batches) {
+    let t: string | null = text;
+    for (const [start, end, repl] of batch) {
+      if (!(Number.isInteger(start) && Number.isInteger(end) && 0 <= start && start <= end && end <= t.length)) { t = null; break; }
+      t = t.slice(0, start) + repl + t.slice(end);
+    }
+    if (t !== null) text = t;
+  }
   return text;
 };
+/** A document's edit that rejected a malformed edit (relex-family.ts editRange): the session goes on. */
+export const editRejected = (e: unknown): boolean => e instanceof RangeError && e.message.startsWith('edit: ');
 
 // ── Unicode on the real javascript grammar ──
 // Every target accepts the oracle's non-ASCII inputs (no panic / no silent reject) with the same
