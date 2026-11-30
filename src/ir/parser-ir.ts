@@ -24,7 +24,7 @@
 import type { Grammar, IdentifierClasses, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
-import { KIND, analyzeGrammar, concreteFirst, directivesOf, findEntryRule, tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
+import { KIND, type MarkupContainer, analyzeGrammar, markupContainerOf, concreteFirst, directivesOf, findEntryRule, tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
 import { nameRule, syntaxKey, type RuleNames } from '../grammar/grammar-names.ts';
 import { collectLiterals, ctxEquation, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenPatternCharLoop } from '../grammar/token-pattern.ts';
@@ -143,7 +143,15 @@ type StepOp =
   | { t: 'sameLine'; flag?: 2 | 4 }                                           // zero-width: the next token is on the same line (no preceding newline); with `flag` (an indent grammar, IndentPlan): the next token does not carry that flag (2: a comment before it, 4: a multi-line flow closed before it)
   | { t: 'assignTarget'; ctx: string; mask?: number }                // zero-width: the node just returned passes target context ctx (its pass bit: mask; assign-targets.ts)
   | { t: 'ctx'; keep: number; set: number; steps: Step[]; share?: number }   // parse the body in the word `(word & keep) | set` (ctxWord), then put back the one in force
-  | { t: 'when'; mask: number; val: number };                  // zero-width: the context word in force passes `(word & mask) === val` (api.ts `when`)
+  | { t: 'when'; mask: number; val: number }                   // zero-width: the context word in force passes `(word & mask) === val` (api.ts `when`)
+  | { t: 'mk'; steps: Step[] }                                  // a markup container's steps (MarkupPlan): run with the element-name register saved, and put back after
+  | { t: 'mkTest'; op: MkOp };                                  // zero-width, inside a `mk`: a test of the element-name register (MkOp)
+// The tests of a markup container (MarkupPlan; the interpreter's matchMarkupContainer is the oracle).
+// open: the token just matched is the element's name (the register is its index); always true.
+// more: the next two tokens are not a start tag that ends the element (a trigger of its optional end).
+// same: the token just matched spells the element's name (case-insensitively).
+// optional: the element's end tag may be absent (its name has an optional end).
+export type MkOp = 'open' | 'more' | 'same' | 'optional';
 export type Alt = Step[];
 /** A `when` group (api.ts `when`) as steps: the word test, then the items (none: the test alone). */
 const whenOf = (test: { mask: number; val: number }, steps: Step[]): Step => { const w: Step = { t: 'when', ...test }; return steps.length === 0 ? w : { t: 'seq', steps: [w, ...steps] }; };
@@ -702,6 +710,7 @@ export type ParserIR = {
   regexCtx: RegexCtx | null;   // null unless the grammar has a regex token with context
   tpl: TplCfg | null;          // null unless the grammar has a template token
   elements: ElementPlan | null;  // null unless the grammar declares an element region
+  markup: MarkupPlan | null;     // null unless the grammar declares markup mode
   newlineCfg: NewlineCfg | null;  // null unless the grammar declares `newline`
   indent?: IndentPlan;            // an indent grammar's lexer plan (absent otherwise)
   entryEmpty?: true;              // the entry rule has several alternatives and one matches nothing: zero tokens are an empty entry node (the interpreter's rule)
@@ -745,7 +754,7 @@ export const DEFER_SHIFT = 4, DEMAND_ASSIGNED = 128, DEMAND_MAX_TWINS = 7;
 // `facts`: what a target's compiler makes a step cost, where the plan's choice depends on it (each
 // printer states its facts with the measurement behind them). Omitted: every step the analysis
 // proves, the plan the soundness gates check.
-export function portableIR(grammar: Grammar, facts: PortableFacts = { calleeFirstGuards: true, indentMode: true }): ParserIR {
+export function portableIR(grammar: Grammar, facts: PortableFacts = { calleeFirstGuards: true }): ParserIR {
   return buildIR(grammar, facts);
 }
 /**
@@ -754,10 +763,7 @@ export function portableIR(grammar: Grammar, facts: PortableFacts = { calleeFirs
  * iteration to save the one call that refuses at the loop's exit, so it pays only where a refused
  * call costs more than that test: a target whose function entry runs before the callee's dispatch.
  */
-// indentMode: TRANSITION. The target prints indent mode (ParserIR.indent, the flag form of the
-// `sameLine` step) and the empty entry (ParserIR.entryEmpty); buildIR refuses a grammar that needs
-// either for a target that does not. Exit: the Go and Rust printers print both; the field is deleted.
-export type PortableFacts = { calleeFirstGuards: boolean; indentMode?: boolean };
+export type PortableFacts = { calleeFirstGuards: boolean };
 
 // An element region (ElementRegion, docs/REGIONS.md) as the portable lexers read it: the frame
 // stack's delimiters, its region tokens (scanned only inside the region, never by the ordinary
@@ -893,7 +899,7 @@ export const tplEndKids = (ir: ParserIR, ids: LexIdPlan): number[] => (ir.tpl ? 
 // The kinds of an element region's own tokens. They carry no literal id (0), whatever their text:
 // the parser matches a literal by its id alone, and a region token is never a literal (the
 // interpreter's lexer records 0 for them too). A Doc that rebuilds ids from text tests this class.
-export const regionKids = (ir: ParserIR, ids: LexIdPlan): number[] => elementTokens(ir.elements).map((n) => kidOf(ids, n));
+export const regionKids = (ir: ParserIR, ids: LexIdPlan): number[] => [...elementTokens(ir.elements), ...markupTokens(ir.markup)].map((n) => kidOf(ids, n));
 // The token names an element region lexes itself (never the ordinary scan).
 // The brace counting of an element lexer's holes (frame kinds 0 template hole, 1 element hole):
 // per punctuation literal, the frame kinds whose count it changes and by how much (a count sits
@@ -915,6 +921,102 @@ export function elementBraceSteps(ir: ParserIR): Map<string, { delta: number; ki
 }
 export const elementTokens = (e: ElementPlan | null): string[] => (e ? [...(e.text ? [e.text] : []), e.closeTag, e.selfClose, ...e.tagTokens, ...e.rawText.map((r) => r.token)] : []);
 
+// ── Markup mode (MarkupConfig) as the portable lexers and parsers read it ──
+// The lexer is a three-mode machine keyed on its own tokens (text / tag / raw text): every decision
+// is the shared lexer family's (lex-family.ts markupFns); the interpreter's lexer (lexer.ts) is the
+// oracle. The parser's one special arm is the container (grammar-analysis.ts markupContainerOf,
+// shared with the interpreter): its steps are markupArmSteps.
+// What the plan refuses is what the family has no proven form for; each refusal names it.
+export type MarkupPlan = {
+  tagOpen: string; tagClose: string; closeMarker: string | null;
+  opensAfter: CharRange[] | null;       // tagOpenAfter: the units after a tagOpen that opens a tag; null: every tagOpen does
+  text: string;                         // the text run's token
+  comment: { open: string; close: string; token: string } | null;
+  raw: { tags: string[]; token: string } | null;        // lowercased tag names
+  voids: { tags: string[]; token: string } | null;      // lowercased tag names
+  assign: string | null; quotes: string[];
+  unquoted: { token: string; pattern: TokenPattern } | null;   // an unquoted attribute value: its token and the run it is
+  attrName: string | null;              // the attribute-name token, matched by its own pattern after the tag name
+  ws: TokenPattern;                     // one whitespace character the lexers skip in a tag
+  nameKinds: string[];                  // the container's name token kinds (MarkupContainer.nameTokens)
+  optionalEnd: [string, string[]][];    // lowercased element name -> the lowercased start-tag names that end it
+};
+/** The engine-emitted tokens of markup mode: the lexer's machine scans them, never the ordinary scan. */
+export const markupTokens = (m: MarkupPlan | null): string[] => (m ? [m.text, ...(m.comment ? [m.comment.token] : []), ...(m.raw ? [m.raw.token] : []), ...(m.voids ? [m.voids.token] : []), ...(m.unquoted ? [m.unquoted.token] : []), ...(m.attrName ? [m.attrName] : [])] : []);
+// The characters a JavaScript regex's \s matches (the interpreter's whitespace, and its unquoted-value bound).
+const JS_SPACE = [9, 10, 11, 12, 13, 32, 0xa0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff];
+function markupPlanOf(grammar: Grammar, arm: MarkupContainer | null, puncts: string[]): MarkupPlan {
+  const m = grammar.markup!;
+  const no = (what: string): never => { throw new Error(`portable: markup mode: ${what}`); };
+  if (grammar.elements || grammar.newline || grammar.tokens.some((t) => t.template || t.regexContext)) no('with an element region, newline mode, a template, a regex-context or a skip token (no lexer covers the combination)');
+  const lits = new Set<string>();
+  for (const r of grammar.rules) for (const l of collectLiterals(r.body)) lits.add(l);
+  if ([...lits].some(isKeywordLiteral) || grammar.precs.length) no('keyword literals or operators (a markup token carries no literal id)');
+  const ascii = (x: string) => [...x].every((c) => c.charCodeAt(0) < 128);
+  const delims = [m.tagOpen, m.tagClose, ...(m.closeMarker ? [m.closeMarker] : []), ...(m.attributeAssign ? [m.attributeAssign] : [])];
+  if (!delims.every((d) => d.length > 0 && ascii(d) && puncts.includes(d))) no('a delimiter that is not an ASCII punctuation literal of the rules');
+  // The lexers decide at a closeMarker whether it is dropped (lex-family.ts): only the marker itself may be lexed there.
+  if (m.closeMarker && puncts.some((p) => p !== m.closeMarker && p.startsWith(m.closeMarker!))) no(`a punctuation literal that begins with the close marker ${JSON.stringify(m.closeMarker)}`);
+  const names = [...(m.rawText?.tags ?? []), ...(m.voidTags ?? []), ...Object.entries(m.optionalEndTags ?? {}).flatMap(([k, v]) => [k, ...v])];
+  if (!names.every(ascii)) no('a tag name beyond ASCII');
+  // A tag name is compared by lowercasing (the interpreter's toLowerCase). That is the ASCII fold
+  // (and U+212A, which lowercases to k) only where an open tag's name is ASCII: the tag opens before
+  // an ASCII unit only, and after the name every unit beyond ASCII is the attribute name's (so the
+  // identifier token never extends over one).
+  const attr = m.attributeNameToken ? grammar.tokens.find((t) => t.name === m.attributeNameToken)?.pattern : undefined;
+  const takesWide = (p: TokenPattern | undefined): boolean => typeof p === 'object' && p.type === 'repeat' && p.min >= 1 && p.greedy && typeof p.body === 'object' && p.body.type === 'charClass' && p.body.negate && p.body.items.every((it) => (it.type === 'char' ? it.value : it.to).charCodeAt(0) < 128);
+  if (m.tagOpenAfter === undefined || !takesWide(attr)) no('a tag name could hold letters beyond ASCII (needs tagOpenAfter, and an attributeNameToken that is a run of a negated ASCII class)');
+  // tagOpenAfter is a regex class body: single characters and a-z ranges, a backslash before a literal one.
+  const opensAfter: CharRange[] = [];
+  const body = [...m.tagOpenAfter!];
+  for (let i = 0; i < body.length; i++) {
+    let c = body[i]!;
+    if (c === '\\') { c = body[++i] ?? no('tagOpenAfter ends in a backslash'); if (/[a-zA-Z0-9]/.test(c)) no(`tagOpenAfter: the class escape \\${c}`); }
+    else if (c === '^' && i === 0) no('tagOpenAfter: a negated class');
+    let hi = c;
+    if (body[i + 1] === '-' && i + 2 < body.length) { hi = body[i + 2]!; if (hi === '\\') no('tagOpenAfter: an escaped range end'); i += 2; }
+    if (c.charCodeAt(0) > 127 || hi.charCodeAt(0) > 127) no('tagOpenAfter beyond ASCII');
+    opensAfter.push([c.charCodeAt(0), hi.charCodeAt(0)]);
+  }
+  const tok = (name: string | undefined, what: string): string | null => (name === undefined ? null : grammar.tokens.some((t) => t.name === name) ? name : no(`${what} names ${name}, which is not a token`));
+  const quotes = m.attributeQuotes ?? ['"', "'"];
+  const cls = (codes: number[]): TokenPattern => ({ type: 'charClass', negate: false, items: codes.map((c) => ({ type: 'char' as const, value: String.fromCharCode(c) })) });
+  const bound = [...new Set([...JS_SPACE, ...[...(quotes.join('') + m.tagOpen + m.tagClose + (m.attributeAssign ?? '=') + '`')].map((c) => c.charCodeAt(0))])];
+  const unquotedTok = m.attributeAssign ? tok(m.unquotedValueToken, 'unquotedValueToken') : null;
+  const rawTok = tok(m.rawText?.token, 'rawText.token'), voidTok = tok(m.voidNameToken, 'voidNameToken'), commentTok = tok(m.comment?.token, 'comment.token');
+  return {
+    tagOpen: m.tagOpen, tagClose: m.tagClose, closeMarker: m.closeMarker ?? null, opensAfter,
+    text: tok(m.textToken, 'textToken')!,
+    comment: m.comment && commentTok ? { open: m.comment.open, close: m.comment.close, token: commentTok } : null,
+    raw: m.rawText && rawTok ? { tags: m.rawText.tags.map((t) => t.toLowerCase()), token: rawTok } : null,
+    voids: m.voidTags && voidTok ? { tags: m.voidTags.map((t) => t.toLowerCase()), token: voidTok } : null,
+    assign: m.attributeAssign ?? null, quotes: quotes.filter((q) => q.length === 1),
+    unquoted: unquotedTok ? { token: unquotedTok, pattern: { type: 'repeat', min: 1, greedy: true, body: { ...(cls(bound) as { type: 'charClass'; negate: boolean; items: Extract<TokenPattern, { type: 'charClass' }>['items'] }), negate: true } } } : null,
+    attrName: tok(m.attributeNameToken, 'attributeNameToken'),
+    ws: cls(JS_SPACE),
+    nameKinds: arm ? [...arm.nameTokens] : [],
+    optionalEnd: arm ? [...arm.optionalEnd].map(([k, v]) => [k, [...v]]) : [],
+  };
+}
+/** The container arm's steps: its start tag with the name kept in the register, its content while no
+ *  trigger start tag follows, then its end tag with the same name or, for an optional end, nothing
+ *  (the interpreter's matchMarkupContainer: an ordered choice, the end tag first). */
+function markupArmSteps(c: MarkupContainer, stepOf: (e: RuleExpr) => Step, named: (e: RuleExpr, s: Step) => Step): Step[] {
+  if (c.items.some((it) => it.type === 'op' || it.type === 'prefix' || it.type === 'postfix')) throw new Error('portable: markup mode: an operator in the container arm');
+  const at = (i: number): Step => stepOf(c.items[i]!);
+  const test = (op: MkOp): Step => ({ t: 'mkTest', op });
+  const content = c.items[c.contentIdx] as Extract<RuleExpr, { type: 'quantifier' }>;
+  const open: Step[] = [];
+  for (let i = 0; i < c.contentIdx; i++) { open.push(at(i)); if (i === c.openNameIdx) break; }
+  const inside: Step[] = [test('open')];
+  for (let i = c.openNameIdx + 1; i < c.contentIdx; i++) inside.push(at(i));
+  inside.push(named(content, { t: 'star', step: { t: 'seq', steps: [test('more'), stepOf(content.body)] } }));
+  const close: Step[] = [];
+  for (let i = c.closeStart; i < c.items.length; i++) { close.push(at(i)); if (i === c.closeNameIdx) close.push(test('same')); }
+  inside.push({ t: 'alt', branches: [close, [test('optional')]] });
+  return [...open, { t: 'mk', steps: inside }];
+}
+
 // ── buildIR: grammar + analysis → the target-agnostic parse plan ──
 
 function isNeverPat(p: TokenPattern): boolean {
@@ -922,12 +1024,10 @@ function isNeverPat(p: TokenPattern): boolean {
 }
 
 function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
-  if (grammar.markup) {
-    throw new Error('portable: markup-mode grammars are out of scope (use jsTarget or the interpreter path)');
-  }
 
   const a = analyzeGrammar(grammar);
   const tokenNames = a.tokenNames;
+  const markupArm = grammar.markup ? markupContainerOf(grammar) : null;
 
   // Engine-emitted tokens (`never()` pattern — NEWLINE in newline mode) are excluded from the
   // char scanner; the target lexer state machine emits them instead.
@@ -1230,7 +1330,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     }
     const items = r.body.type === 'alt' ? r.body.items : [r.body];
     const altNames = items.map((e) => names!.armOf.get(e)!.name);
-    const alts = items.map(altSteps);
+    const alts = items.map((e) => (markupArm !== null && e === markupArm.arm ? markupArmSteps(markupArm, stepOf, named) : altSteps(e)));
     // A single alternative is no candidate (ruleShell SINGLE): it has no guard to take tests over.
     const altGuards = items.map((e, i) => altGuard(e, items.slice(0, i)));
     if (items.length > 1) rdItems.set(r.name, items);
@@ -1243,9 +1343,6 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   const entryDecl = grammar.rules.find((r) => r.name === findEntryRule(grammar));
   const entryEmpty = !!entryDecl && entryDecl.body.type === 'alt' && entryDecl.body.items.length > 1 && a.exprNullable(entryDecl.body)
     && !a.prattRules.has(entryDecl.name) && !a.leftRecSet.has(entryDecl.name);
-  if ((grammar.indent || entryEmpty) && !facts.indentMode) {
-    throw new Error(`portable: this target does not print ${grammar.indent ? 'indent mode' : `an entry rule of several alternatives that can match the empty input (${entryDecl!.name})`} yet (PortableFacts.indentMode)`);
-  }
 
   // Regex-vs-division context (only if the grammar declares a regex token + config).
   let regexCtx: RegexCtx | null = null;
@@ -1293,6 +1390,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   const indent = grammar.indent ? indentPlanOf(grammar, grammar.indent) : undefined;
   const identToken = grammar.tokens.find((t) => t.identifier)?.name ?? null;
   const elements = grammar.elements ? elementPlanOf(grammar, grammar.elements, identToken) : null;
+  const markup = grammar.markup ? markupPlanOf(grammar, markupArm, puncts) : null;
   const identLike = [
     ...(identToken ? [identToken] : []),
     ...grammar.tokens.filter((t) => t.identifierPrefix).map((t) => t.name),
@@ -1320,8 +1418,8 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
         return { lits: [...lits], toks: [...toks] };
       }
       case 'seq': return seqFirst(s.steps);
-      case 'ctx': return seqFirst(s.steps);
-      case 'look': case 'ahead': case 'aheadCtx': case 'sameLine': case 'when': case 'assignTarget': case 'star': case 'opt': case 'sep': return null;   // zero-width / nullable leading → unpredictable
+      case 'ctx': case 'mk': return seqFirst(s.steps);
+      case 'mkTest': case 'look': case 'ahead': case 'aheadCtx': case 'sameLine': case 'when': case 'assignTarget': case 'star': case 'opt': case 'sep': return null;   // zero-width / nullable leading → unpredictable
     }
   };
   for (let changed = true, guard = 0; changed && guard <= rules.length + 2; guard++) {
@@ -1347,7 +1445,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   // the literal's spelling: `get` is an identifier, `@new` a decorator. So the signatures share no
   // literal text and no token kind, and neither begins with a literal some kind of the other's can
   // carry (`alt(['get', …], [Ident, …])` must try the second branch when the first fails on `get`).
-  const kindsOf = literalKinds({ tokens, tpl, elements, identToken, identLike, puncts });
+  const kindsOf = literalKinds({ tokens, tpl, elements, markup, identToken, identLike, puncts });
   // ── Refusal by the complement of FIRST ──
   // A candidate whose FIRST the plain analysis does not know (a Pratt rule leads: Stmt's expression
   // statement, a for-head's expression arms) has no `first` set, so it was tried at every token. Its
@@ -1441,7 +1539,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   // binary or postfix operator returns with the left operand built; a prefix one in the NUD frame
   // returns with the best so far built). Not clean: such a Pratt rule's call, and any list whose
   // later step can fail after an earlier one consumed.
-  const zeroWidth = (s: Step): boolean => s.t === 'ahead' || s.t === 'aheadCtx' || s.t === 'sameLine' || s.t === 'when' || s.t === 'assignTarget' || s.t === 'look';
+  const zeroWidth = (s: Step): boolean => s.t === 'ahead' || s.t === 'aheadCtx' || s.t === 'sameLine' || s.t === 'when' || s.t === 'assignTarget' || s.t === 'look' || s.t === 'mkTest';
   const cleanRules = new Set(rules.filter((r) => r.kind === 'rd' || (!r.binary.some((b) => b.requireAssignTarget || b.noUnaryLhs || b.assignTargetCtx) && !r.postfix.some((o) => o.requireAssignTarget) && !r.prefix.some((o) => o.requireAssignTarget))).map((r) => r.name));
   const failsClean = (s: Step): boolean => {
     switch (s.t) {
@@ -1516,7 +1614,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       const next = k + 1 < steps.length ? steps[k + 1] : after;
       if (s.t === 'star') { annotateSteps([s.step]); const g = bodyGuard([s.step]); if (g !== undefined) s.guard = g; if (failsClean(s.step) || doomed([s.step], next)) s.clean = true; else if (listFailsLeaves([s.step])) s.leaves = true; }
       else if (s.t === 'opt') { annotateSteps(s.steps); const g = bodyGuard(s.steps); if (g !== undefined) s.guard = g; if (listFailsClean(s.steps) || doomed(s.steps, next)) s.clean = true; else if (listFailsLeaves(s.steps)) s.leaves = true; }
-      else if (s.t === 'seq' || s.t === 'ctx') annotateSteps(s.steps, next);
+      else if (s.t === 'seq' || s.t === 'ctx' || s.t === 'mk') annotateSteps(s.steps, next);
       else if (s.t === 'sep') { annotateSteps([s.elem]); const g = bodyGuard([s.elem]); if (g !== undefined) s.guard = g; if (failsClean(s.elem) || doomed([s.elem], next)) s.clean = true; else if (listFailsLeaves([s.elem])) s.leaves = true; }
       else if (s.t === 'alt') {
         s.firsts = s.branches.map((b) => seqFirst(b));
@@ -1553,7 +1651,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
         case 'lit': case 'tok': case 'altlit': return false;
         case 'rule': case 'ruleBp': return a.nullableRules.has(s.name);
         case 'alt': return s.branches.some(nullableList);
-        case 'seq': case 'ctx': return nullableList(s.steps);
+        case 'seq': case 'ctx': case 'mk': return nullableList(s.steps);
         default: return true;   // star / opt / sep, and every zero-width test
       }
     };
@@ -1602,7 +1700,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     const f = new Set(reuse.rules.flatMap((r) => [...concrete.first1({ type: 'ref', name: r })]));
     entrySync = { lits: [...f].filter((x) => !x.startsWith(KIND)), toks: [...f].filter((x) => x.startsWith(KIND)).map((x) => x.slice(KIND.length)) };
   }
-  return { grammarName: grammar.name, entry, tokens, puncts, gtComps, rules, tokenSets, ctxWords, lookaheads, shared, forms, reuse, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), regexCtx, tpl, elements, newlineCfg, ...(indent ? { indent } : {}), ...(entryEmpty ? { entryEmpty } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}) };
+  return { grammarName: grammar.name, entry, tokens, puncts, gtComps, rules, tokenSets, ctxWords, lookaheads, shared, forms, reuse, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), regexCtx, tpl, elements, markup, newlineCfg, ...(indent ? { indent } : {}), ...(entryEmpty ? { entryEmpty } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}) };
 }
 
 // The step lists a rule runs: an rd rule's alternatives, a Pratt rule's NUD and LED arms.
@@ -1625,7 +1723,7 @@ const stepKids = (s: Step): Step[] => {
   switch (s.t) {
     case 'star': return [s.step];
     case 'sep': return [s.elem];
-    case 'opt': case 'seq': case 'ctx': return s.steps;
+    case 'opt': case 'seq': case 'ctx': case 'mk': return s.steps;
     case 'alt': return s.branches.flat();
     default: return [];
   }
@@ -1698,6 +1796,8 @@ export type StepLowering = {
   aheadCtx(set: number, is: boolean): string;
   sameLine(flag?: 2 | 4): string;   // flag: an indent grammar's token flag (Step sameLine)
   when(mask: number, val: number): string;       // the context word in force passes (word & mask) === val
+  mk?(cond: string): string;                     // statements: cond with the element-name register saved, put back after (a markup container; absent: the target prints none)
+  mkTest?(op: MkOp): string;                     // a markup container's test of the register (MkOp)
   inPlace(kind: 'alt' | 'ctx', stmts: string): string;  // the step's statements (stepStmts) run where the step is
   ret(cond: string): string;                     // statements returning cond
   ctx(keep: number, set: number, cond: string): string;   // statements: cond in the word (word & keep) | set (ctxWord), the one in force put back after
@@ -1734,6 +1834,10 @@ function need<F>(f: F | undefined, what: string): F {
   if (f === undefined) throw new Error(`portable: this target does not print declared target contexts yet (step ${what})`);
   return f;
 }
+function needMk<F>(f: F | undefined): F {
+  if (f === undefined) throw new Error('portable: this target form does not print markup containers');
+  return f;
+}
 /** The step itself, printed in place (a shared step's function body; every other step's site). */
 export function stepBody(s: Step, L: StepLowering): string {
   switch (s.t) {
@@ -1755,6 +1859,8 @@ export function stepBody(s: Step, L: StepLowering): string {
     case 'seq': return `(${conjOf(s.steps, L)})`;
     case 'sameLine': return L.sameLine(s.flag);
     case 'when': return L.when(s.mask, s.val);
+    case 'mk': return L.inPlace('ctx', needMk(L.mk)(conjOf(s.steps, L)));
+    case 'mkTest': return needMk(L.mkTest)(s.op);
     case 'assignTarget': return need(L.assignTarget, 'assignTarget')(s.mask!);
     case 'ctx': return L.inPlace('ctx', L.ctx(s.keep, s.set, conjOf(s.steps, L)));
   }
@@ -1780,6 +1886,7 @@ export function stepStmts(s: Step, L: StepLowering): string {
       return L.choice(tried.some((_, i) => isFirstGuardable(firsts[i] ?? null, n)), always < 0 ? tries : [...tries, L.ret('true')], always >= 0);
     }
     case 'ctx': return L.ctx(s.keep, s.set, conjOf(s.steps, L));
+    case 'mk': return needMk(L.mk)(conjOf(s.steps, L));
     default: return L.ret(stepBody(s, L));
   }
 }
@@ -2670,7 +2777,7 @@ export type LexIdPlan = {
  * delimiters admit it (templateLiterals). A superset, as those are: a kind not listed never
  * carries the literal, so a token with the literal's id has one of these kinds.
  */
-export function literalKinds(ir: Pick<ParserIR, 'tokens' | 'tpl' | 'elements' | 'identToken' | 'identLike' | 'puncts'>): (text: string) => ReadonlySet<string> {
+export function literalKinds(ir: Pick<ParserIR, 'tokens' | 'tpl' | 'elements' | 'identToken' | 'identLike' | 'puncts'> & { markup?: MarkupPlan | null }): (text: string) => ReadonlySet<string> {
   const memo = new Map<string, Set<string>>();
   return (text) => {
     let ks = memo.get(text);
@@ -2696,7 +2803,7 @@ function collectStepLitTexts(steps: Step[], out: Set<string>): void {
       case 'lit': out.add(s.value); break;
       case 'altlit': for (const o of s.opts) out.add(o.value); break;
       case 'sep': out.add(s.delim); collectStepLitTexts([s.elem], out); break;
-      case 'ctx': collectStepLitTexts(s.steps, out); break;
+      case 'ctx': case 'mk': collectStepLitTexts(s.steps, out); break;
       case 'star': collectStepLitTexts([s.step], out); break;
       case 'opt': case 'seq': collectStepLitTexts(s.steps, out); break;
       case 'alt': for (const b of s.branches) collectStepLitTexts(b, out); break;
@@ -3100,7 +3207,7 @@ function collectStepTtypes(steps: Step[], out: Set<string>): void {
       case 'tok': out.add(s.name); break;
       case 'altlit': for (const o of s.opts) out.add(o.ttype); break;
       case 'sep': collectStepTtypes([s.elem], out); break;
-      case 'ctx': collectStepTtypes(s.steps, out); break;
+      case 'ctx': case 'mk': collectStepTtypes(s.steps, out); break;
       case 'star': collectStepTtypes([s.step], out); break;
       case 'opt': case 'seq': collectStepTtypes(s.steps, out); break;
       case 'alt': for (const b of s.branches) collectStepTtypes(b, out); break;
@@ -3451,6 +3558,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
       case 'sameLine': if (s.flag !== undefined) throw new Error('portable: total parsing of an indent grammar is not supported yet (the emit option `recovery`)'); return emit([REC_S_SAMELINE]);
       case 'when': return emit([REC_S_WHEN, s.mask, s.val]);
       case 'assignTarget': throw new Error('portable recovery: unreachable (recoveryTables refuses target contexts)');
+      case 'mk': case 'mkTest': throw new Error('portable recovery: markup-mode grammars have no total parsing yet (parse and parseWith are available)');
       case 'ctx': { const b = list(s.steps); return emit([REC_S_CTX, s.keep, s.set, ref(b)]); }
     }
   }

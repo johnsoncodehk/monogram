@@ -381,23 +381,20 @@ for (const { c, grammar, runners, oracleOut, dir, emitted } of await prepareAll(
   }
 }
 
-// A grammar a target's rendering cannot express is refused at emit time, never mis-parsed.
-// An entry rule of several alternatives that can match the empty input (the case `emptyentry`,
-// which the TypeScript target parses as the interpreter does) and an indent grammar are refused by
-// the targets that do not print them yet (PortableFacts.indentMode: the Go and Rust printers).
+// A grammar a target's rendering cannot express is refused at emit time, never mis-parsed. An
+// entry rule of several alternatives that can match the empty input (the case `emptyentry`, which
+// the TypeScript target parses as the interpreter does) is refused by the targets that do not
+// print the empty entry yet. Exit: the Go and Rust printers print it; this block is deleted then.
 {
   const g = (await import('./fixtures/emptyentry.ts')).default;
-  const yaml = (await import('../yaml.ts')).default;
   for (const [label, target] of [['go', goTarget], ['rust', rustTarget]] as const) {
-    for (const [what, grammar, want] of [['emptyentry', g, /does not print an entry rule of several alternatives that can match the empty input \(Program\) yet/], ['yaml', yaml, /does not print indent mode yet/]] as const) {
-      let msg = '';
-      try { emitParser(grammar, target); } catch (e) { msg = errText(e); }
-      if (want.test(msg)) continue;
-      gate.failures++;
-      console.log(`  ${what}/${label}: not refused (${msg || 'emitted'})`);
-    }
+    let msg = '';
+    try { emitParser(g, target); } catch (e) { msg = errText(e); }
+    if (/an entry rule of several alternatives that can match the empty input \(Program\) is not printed yet/.test(msg)) continue;
+    gate.failures++;
+    console.log(`  emptyentry/${label}: not refused (${msg || 'emitted'})`);
   }
-  console.log('  emptyentry, yaml: refused by the targets that do not print the empty entry / indent mode yet (go, rust)');
+  console.log('  emptyentry: refused by the targets that do not print the empty entry yet (go, rust)');
 }
 
 finish('the hand-written lists, tok-spans, Unicode, default prefix, empty entry');

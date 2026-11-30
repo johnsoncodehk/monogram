@@ -76,7 +76,9 @@ export interface RelexMode {
 }
 
 export function relexMode(ir: ParserIR): RelexMode {
-  const window = ((!ir.regexCtx && !ir.tpl) || !ir.newlineCfg) && !ir.indent;   // (an indent grammar's lexer is whole-text: indent-family.ts)
+  // Markup mode's lexer state (the mode and the tag's name) is not recorded per token: no window.
+  // An indent grammar's lexer is whole-text (indent-family.ts): no window either.
+  const window = !ir.markup && !ir.indent && ((!ir.regexCtx && !ir.tpl) || !ir.newlineCfg);
   const ids = buildLexIdPlan(ir);
   const newline = window && !!ir.newlineCfg;
   const regex = window && !!ir.regexCtx;

@@ -185,7 +185,8 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
     : `${stateful ? 'emit' : 'push'}(pos, e, ${kid}, ${lidCallTs(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src.slice(pos, e)')}); `;
   // Identifier(-prefixed) token: fold a trailing non-ASCII ID_Continue run into the match
   // (caf|é → café), mirroring the interpreter's uniIdentContReY extension (lexer.ts).
-  const ext = identLike.has(name) ? 'e = lx_ext(src, e); ' : '';
+  // (Markup mode: after a tag's name every unit beyond ASCII is the attribute name's, MarkupPlan.)
+  const ext = identLike.has(name) && !ir.markup ? 'e = lx_ext(src, e); ' : '';
   // An identifier whose escapes spell no IdentifierName is the lexer error -2 - e (lex-family.ts);
   // a total lex records it and delivers the identifier (its diagnostic: lexDiags).
   const escTotal = recovery ? `if (total) { e = -2 - e; err = { kind: 1, off: pos, end: e }; ${ext}${push}pos = e; continue; } ` : '';
@@ -263,6 +264,42 @@ function newlineParts(nl: NewlineCfg, pushFn: string, ids: LexIdPlan): { state: 
     hooks: `    if (kid === 0) { const d = _FLOW_D[lid]!; if (d !== 0) flowDepth = Math.max(0, flowDepth + d); }
 `,
   };
+}
+
+// The lexer of a markup-mode grammar (MarkupPlan): the machine's decisions are the shared family's
+// (lex-family.ts markupFns); what is here is their placement in the dispatch loop and the token
+// push. There is no lexFrom: the mode is not recorded per token, so an edit lexes the text again.
+function markupLexerTS(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, p: { scans: string; consts: string; nlWs: string; cascade: string; tail: string }): string {
+  const m = ir.markup!;
+  return `${p.consts}${p.scans}function lexAll(src: string): [Tok[], LexErr | null] {
+  const toks: Tok[] = [];
+  const n = src.length;
+  let pos = 0;
+  let pendingNl = false;
+  let err: LexErr | null = null;
+  let mkSt = 0, mkA = 0, mkB = 0;
+  const push = (off: number, end: number, kid: number, lid: number) => {
+    ${tsTake(['st', 'ta', 'tb', 'k'], shared.markupFn('track'), 'src, mkSt, mkA, mkB, kid, lid, off, end')}
+    mkSt = st; mkA = ta; mkB = tb;
+    toks.push(mk_tok(off, end, pendingNl, k, lid)); pendingNl = false;
+  };
+  while (pos < n) {
+    if (mkSt < ${shared.markupTag}) {
+      ${tsTake(['e', 'k', 'st'], shared.markupFn('text'), 'src, pos, mkSt, mkA, mkB')}
+      mkSt = st;
+      if (k >= 0) { toks.push(mk_tok(pos, e, pendingNl, k, k === 0 ? ${lidOf(ids, m.tagOpen)} : 0)); pendingNl = false; }
+      pos = e; continue;
+    }
+    const c = src.charCodeAt(pos);
+${p.nlWs}    {
+      ${tsTake(['e', 'k'], shared.markupFn('tag'), `src, pos, mkSt, mkA, mkB, ${m.assign ? `toks.length > 0 && toks[toks.length - 1]!.kid === 0 && toks[toks.length - 1]!.lid === ${lidOf(ids, m.assign)}` : 'false'}`)}
+      if (e >= 0) { if (k >= 0) toks.push(mk_tok(pos, e, pendingNl, k, 0)); pendingNl = false; pos = e; continue; }
+    }
+${p.cascade}
+${p.tail}
+  }
+  return [toks, err];
+}`;
 }
 
 // The lexer of a grammar with an element region (ElementPlan): the frame stack is the template
@@ -669,6 +706,7 @@ ${pushHooks}    toks.push(mk_tok(off, end, pendingNl, kid, lid)); pendingNl = fa
     // JS line terminators LF/CR/LS/PS set newline-before, matching the interpreter (lexer.ts).
 ${nlWs}${tplDispatch}${cascade}
 ${uniIdentFallbackTs}${tsUnexpected(recovery, pushFn)}`;
+  if (ir.markup) return markupLexerTS(ir, ids, shared, { scans, consts: `${renderIdTablesTS(ids)}${lxUniIdentConst}`, nlWs, cascade, tail: `${uniIdentFallbackTs}${tsUnexpected(recovery, pushFn)}` });
   if (el) return elementLexerTS(ir, ids, shared, { scans, consts: `${renderIdTablesTS(ids)}${lxUniIdentConst}${rxModuleConsts}`, rxStateFrom, nlWs, lexCodes, lexFirsts, tplCloseTest, tplOpenTest, uniIdentFallbackTs, unexpected: tsUnexpected(recovery, 'emit'), tplEof: tplEof(true) });
   if (rxOnly) {
     return `${renderIdTablesTS(ids)}${lxUniIdentConst}${rxModuleConsts}${scans}function lexFrom(src: string, pos: number, pendingNl: boolean, prevLid: number, prevKid: number, bpLid: number, hasPrev: boolean, hasPrev2: boolean, parenHead: boolean[], lastClose: boolean, lastBang: boolean, toks: Tok[], limit?: number): { pos: number; pendingNl: boolean; prevLid: number; prevKid: number; hasPrev: boolean; bpLid: number; hasPrev2: boolean; parenHead: boolean[]; lastClose: boolean; lastBang: boolean; err: LexErr | null } {
@@ -860,6 +898,8 @@ function tsSteps(ids: LexIdPlan, m: Mode): StepLowering {
     aheadCtx: (set, is) => (is ? `(ahead(${set}, true) || ctxWord())` : `(ahead(${set}, false) && !ctxWord())`),
     sameLine: (flag) => `${lift(ids, flag === undefined ? 'const t = peek(); return t !== null && !t.nl;' : `return peek() !== null && (_lexFl[pos]! & ${flag}) === 0;`)}()`,
     when: (mask, val) => `((_ctx & ${mask}) === ${val})`,
+    mk: (cond) => `const _m = _mk; const _r = (${cond}); _mk = _m; return _r;`,
+    mkTest: (op) => `_mk${op[0]!.toUpperCase()}${op.slice(1)}()`,
     inPlace: (_kind, stmts) => `${lift(ids, stmts)}()`,
     ret: (cond) => `return ${cond};`,
     ctx: (keep, set, cond) => `const _c = _ctx; _ctx = ${ctxWord(keep, set, '_c')}; const _r = (${cond}); _ctx = _c; return _r;`,
@@ -2022,6 +2062,7 @@ function emitAstRdAltSteps(
 ): { ok: string } {
   const visible = (s: Step): boolean => {
     switch (s.t) {
+      case 'mk': case 'mkTest': throw new Error('typed AST: markup containers are not printed (use the CST or a shape plan)');
       case 'lit': return !leafDropped(s.ttype, leaves);
       case 'tok': return !leafDropped(s.name, leaves);
       case 'rule':
@@ -2055,6 +2096,7 @@ function emitAstRdAltSteps(
     xs.length ? xs.map((x) => emitStep(x, sink)).join(' && ') : 'true';
   const emitStep = (s: Step, sink: string): string => {
     if (s.t === 'assignTarget') throw new Error('ts typed AST: declared target contexts not printed yet');
+    if (s.t === 'mk' || s.t === 'mkTest') throw new Error('typed AST: markup containers are not printed (use the CST or a shape plan)');
     ctx.step[s.t]++;
     switch (s.t) {
       case 'lit':
@@ -3484,7 +3526,7 @@ const tsTake = (names: string[], fn: string, args: string): string =>
 
 // No callee-FIRST body guards: a JS rd call refused at its dispatch costs less than the guard's test
 // on every iteration (measured: TS blocks +0.19% to +0.53% on the real inputs with them).
-export const FACTS: PortableFacts = { calleeFirstGuards: false, indentMode: true };
+export const FACTS: PortableFacts = { calleeFirstGuards: false };
 
 // The trivia region (EmitOptions.trivia): the skip tokens of a gap between two tokens, from the
 // shared trivia walk (lex-family.ts TRIVIA_FN).
@@ -3513,6 +3555,8 @@ export const tsTarget = defineParserTarget({
       try { return dropUnreferenced(emitTsLibrary(plan.ir, buildLexIdPlan(plan.ir), shared) + '\n' + shared.shapeFamily(plan) + (opts.trivia ? triviaRegionTs(plan.ir, shared) : '')); } finally { SHAPE = null; }
     }
     const rec = !!opts.recovery;
+    if (ir.markup && rec) throw new Error('tsTarget: a markup-mode grammar has no total parsing yet (emit option `recovery`); parse, parseWith and createDoc are available');
+    if (ir.markup && opts.trivia) throw new Error('tsTarget: a markup-mode grammar has no trivia (no skip token)');
     return dropUnreferenced(emitTsLibrary(ir, buildLexIdPlan(ir), shared, rec) + (rec ? recoveryRegionTs(ir, shared) : '') + (opts.trivia ? triviaRegionTs(ir, shared, rec) : ''));
   },
   emitRunner,
@@ -3587,6 +3631,25 @@ function secondIn(k: number): boolean {
 }`;
 }
 
+// A markup container's tests (parser-ir.ts MkOp) over the cursor: the register _mk is the index of
+// the element's name token; the name tests are the shared family's (lex-family.ts markupFns).
+function markupRuntimeTs(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms): string {
+  const m = ir.markup!;
+  return `let _mk = 0;
+function _mkOpen(): boolean { _mk = pos - 1; return true; }
+function _mkMore(): boolean {
+  const t = peek();
+  if (t === null || t.lid !== ${lidOf(ids, m.tagOpen)}) return true;
+  maxLook = Math.max(maxLook, pos + 2);
+  if (pos + 1 >= toks.length) return true;
+  const u = toks[pos + 1]!, o = toks[_mk]!;
+  return !((${m.nameKinds.map((k) => `u.kid === ${kidOf(ids, k)}`).join(' || ') || 'false'}) && ${shared.markupFn('trigger')}(_src, o.off, o.end, u.off, u.end));
+}
+function _mkSame(): boolean { const o = toks[_mk]!, t = toks[pos - 1]!; return ${shared.markupFn('same')}(_src, o.off, o.end, t.off, t.end); }
+function _mkOptional(): boolean { const o = toks[_mk]!; return ${shared.markupFn('optional')}(_src, o.off, o.end); }
+`;
+}
+
 function emitTsLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery = false): string {
     return `// GENERATED by parser-ir.ts (tsTarget) — parser LIBRARY for grammar "${ir.grammarName}" (exports \`tokenize\` + \`parse\`).
 // The CLI runner (stdin → CST JSON) is a SEPARATE piece — tsTarget.emitRunner(), appended by the harness.
@@ -3630,7 +3693,7 @@ function lookEnd(): number { return peekEnd > maxLook ? peekEnd : maxLook; }
 // Start recording an entry's extent.
 function lookReset(): void { maxLook = 0; peekEnd = 0; }
 ${tokenSetRuntime(ir, ids)}
-${gtRuntime(ir, ids)}
+${ir.markup ? markupRuntimeTs(ir, ids, shared) : ''}${gtRuntime(ir, ids)}
 ${engineRuntime(ir, ids)}${rebindRuntimeTs(ir, ids, shared)}${demandFnsTs(ir, ids, shared)}
 // Library entry. tokenize(src) is the lexer alone: fresh Token objects the caller owns, and no
 // parser state touched. parse(src) lexes and parses; the CST is plain objects, independent of

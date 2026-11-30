@@ -5,7 +5,7 @@
 // and, when it accepts, the oracle's CST byte for byte; every lexer gives the oracle lexer's token
 // stream (kind, text, newline-before; text rather than offsets, whose units differ by target), or
 // fails on it as the oracle lexer does; literal ids are the table's; the Doc path ≡ a fresh parse.
-import { buildLexIdPlan, elementTokens, portableIR } from '../src/ir/parser-ir.ts';
+import { buildLexIdPlan, elementTokens, markupTokens, portableIR } from '../src/ir/parser-ir.ts';
 import { cstInOracleForm, errText, finish, gate, parityCorpus, prepareAll, unLid, type TokStream } from './portable-harness.ts';
 import { CASES } from './portable-cases.ts';
 import { isKeywordLiteral } from '../src/grammar/grammar-utils.ts';
@@ -78,7 +78,9 @@ for (const p of await prepareAll()) {
       // the grammar's literal table (0: no literal) — for every token of the corpus and for
       // every literal of the table. A token of an element region's own (text, raw text, tag
       // tokens, close / self-close) carries 0 whatever its text: it is never a literal.
-      const regionTok = new Set(elementTokens(portableIR(grammar).elements));
+      // Likewise a markup-mode token (text, raw text, comment, attribute name, unquoted value, void
+      // name): the interpreter matches a punctuation literal only on a punctuation token.
+      const regionTok = new Set([...elementTokens(portableIR(grammar).elements), ...markupTokens(portableIR(grammar).markup)]);
       const lidBad: string[] = [];
       const texts = new Set<string>(lids.slice(1));
       inputs.forEach((input, i) => {
