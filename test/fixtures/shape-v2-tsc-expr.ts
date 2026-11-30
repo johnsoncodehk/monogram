@@ -437,7 +437,8 @@ const CLASS_RULES: ShapeSpec['rules'] = {
   // arguments of `Base<T>`. The member / call tails after the base are the chain's own nodes.
   ClassHeritage: {
     newTarget: asElement(child('newTarget')),
-    led_lt: node('ExpressionWithTypeArguments', { expression: child('left'), typeArguments: child('type') }),
+    led_lt: asElement(node('CallExpression', { expression: child('left'), typeArguments: child('type'), arguments: child('expr') })),   // `Base<T>(args)`: one call with type arguments, as Expr's
+    led_lt2: node('ExpressionWithTypeArguments', { expression: child('left'), typeArguments: child('type') }),
     led_dot: asElement(node('PropertyAccessExpression', { expression: child('left'), name: name() })),
     led_bracket: asElement(node('ElementAccessExpression', { expression: child('left'), argumentExpression: commaOf('expr', 'exprComma', 'exprRest') })),
     led_paren: asElement(node('CallExpression', { expression: child('left'), arguments: child('expr') })),

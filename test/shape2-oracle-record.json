@@ -51,16 +51,16 @@
   "corpus": "conformance/types",
   "view": "expression statement",
   "units": 4075,
-  "compared": 4047,
-  "identical": 4047,
+  "compared": 4051,
+  "identical": 4051,
   "outOfSubset": 24
  },
  "tsc conformance/types top-level statement": {
   "corpus": "conformance/types",
   "view": "top-level statement",
   "units": 14523,
-  "compared": 11424,
-  "identical": 11402,
+  "compared": 11425,
+  "identical": 11404,
   "outOfSubset": 3098
  },
  "tsc conformance/types file": {
@@ -68,7 +68,7 @@
   "view": "file",
   "units": 814,
   "compared": 245,
-  "identical": 244,
+  "identical": 245,
   "outOfSubset": 569
  },
  "tsc conformance/classes expression statement": {
@@ -84,7 +84,7 @@
   "view": "top-level statement",
   "units": 1865,
   "compared": 1726,
-  "identical": 1725,
+  "identical": 1726,
   "outOfSubset": 139
  },
  "tsc conformance/classes file": {
@@ -92,7 +92,7 @@
   "view": "file",
   "units": 427,
   "compared": 356,
-  "identical": 355,
+  "identical": 356,
   "outOfSubset": 71
  },
  "tsc conformance/enums expression statement": {
@@ -147,16 +147,16 @@
   "corpus": "conformance/interfaces",
   "view": "expression statement",
   "units": 14,
-  "compared": 3,
-  "identical": 3,
+  "compared": 14,
+  "identical": 14,
   "outOfSubset": 0
  },
  "tsc conformance/interfaces top-level statement": {
   "corpus": "conformance/interfaces",
   "view": "top-level statement",
   "units": 437,
-  "compared": 207,
-  "identical": 188,
+  "compared": 214,
+  "identical": 214,
   "outOfSubset": 223
  },
  "tsc conformance/interfaces file": {
@@ -164,7 +164,7 @@
   "view": "file",
   "units": 64,
   "compared": 10,
-  "identical": 6,
+  "identical": 10,
   "outOfSubset": 54
  },
  "tsc conformance/internalModules expression statement": {
@@ -363,16 +363,16 @@
   "corpus": "conformance/externalModules",
   "view": "expression statement",
   "units": 8,
-  "compared": 2,
-  "identical": 2,
+  "compared": 4,
+  "identical": 4,
   "outOfSubset": 0
  },
  "tsc conformance/externalModules top-level statement": {
   "corpus": "conformance/externalModules",
   "view": "top-level statement",
   "units": 151,
-  "compared": 110,
-  "identical": 110,
+  "compared": 111,
+  "identical": 111,
   "outOfSubset": 38
  },
  "tsc conformance/externalModules file": {
