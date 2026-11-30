@@ -13,21 +13,20 @@
 //     4. the session's tokens ≡ a fresh total lex (tokenizeTotal) of the text (the relexed
 //        window spliced into the kept tokens)
 //
-// TRANSITION: yaml (indent mode) is refused by the TS target's recovery emission, so it still runs
-// on the emitted-JS parser's handle API (EMITTED_JS below: edited tree + errors ≡ a fresh handle
-// parse, self-consistency, tokens ≡ tokenize when the text lexes). Exit: it moves to the TS target
-// when land/portable-indent-* is on master. (html moved when markup total parsing landed:
-// land/markup-total. Its total document has no entry reuse, so each edit re-lexes and re-parses the
-// whole text; the checks above hold for it as for every grammar: this gate counts no reuse.)
+//     5. a text whose total lex stops (an invalid escape in a template; an indent grammar's hard
+//        lexer error: a tab in indentation, a flow line under-indented, ...): no tree and exactly
+//        one diagnostic, at the error (its lexError), as a fresh parseTotal; and the next edit
+//        that removes the error gives the tree back
+// (html's and yaml's total documents have no entry reuse, so each edit re-lexes and re-parses the
+// whole text; the checks above hold for them as for every grammar: this gate counts no reuse. The
+// tokens compared in 4 include an indent grammar's flags beyond nl, Token.fl.)
 //
 //   node test/incremental-grammars.ts
 import { readFileSync, writeFileSync } from 'node:fs';
 import { emitParser } from '../src/targets/target.ts';
-import { jsTarget } from '../src/targets/target-js.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
 import { cachedEmit } from './emit-cache.ts';
 import { generateInputs } from './grammar-gen.ts';
-import { objectify } from './emitted-obj.ts';
 import { scratchDir } from './scratch.ts';
 import { CTX_DOCS, CTX_SCRIPT } from './context-cases.ts';
 import { HOLE_EDIT_DOCS, LOOK_EDIT_DOCS } from './relex-edit-docs.ts';
@@ -35,20 +34,15 @@ import { HOLE_EDIT_DOCS, LOOK_EDIT_DOCS } from './relex-edit-docs.ts';
 const TMP = scratchDir('incremental-grammars');
 
 type Edit = { start: number; end: number; text: string };
-type Diag = { offset: number; end: number; message: string };
-type Cst = { root: number; errors: Diag[] };
-type Parser = { parse(s: string): Cst; edit(cst: Cst, edits: Edit[]): void; visit(cst: Cst, fns: object): void; tree: import('./emitted-obj.ts').TreeView & { lenOf(id: number): number; leafOffsetOf(e: number, tb: number): number; leafEndOf(e: number, tb: number): number } };
-type Tok = { type: string; text: string; offset: number; newlineBefore: boolean; commentBefore: boolean; multilineFlowBefore: boolean };
-type JsEm = { createParser(): Parser & { tokenAt(cst: Cst, i: number): Tok }; tokenize(s: string): Tok[] };
 type TsCst = { rule?: string; offset: number; end: number; children?: TsCst[] };
 type TsDiag = { offset: number; end: number; message: string };
-type TotalDoc = { root(): TsCst | null; errors(): TsDiag[]; strict(): TsDiag | undefined; tokens(): unknown[]; edit(edits: Edit[]): void };
+type TotalDoc = { root(): TsCst | null; errors(): TsDiag[]; strict(): TsDiag | undefined; tokens(): unknown[]; lexError(): { off: number } | null; edit(edits: Edit[]): void };
 type TsEm = { createTotalDoc(s: string): TotalDoc; parseTotal(s: string, b: unknown): { root: TsCst | null; errors: TsDiag[]; strict?: TsDiag }; tokenizeTotal(s: string): unknown[]; cstBuilder: unknown };
 
 // One engine's documents as the gate drives them: a session document opened on a text and edited,
 // its comparison key (tree + errors), the session's token check and its self-consistency (null:
 // holds; else what is wrong); and a fresh parse's key and whether that parse has errors.
-type Session = { open(text: string): void; edit(e: Edit): void; key(): string; tokens(next: string): string | null; consistent(): string | null };
+type Session = { open(text: string): void; edit(e: Edit): void; key(): string; tokens(next: string): string | null; consistent(): string | null; hard(): { stopped: boolean; tree: boolean; bad: string | null } };
 type Engine = { session(): Session; fresh(text: string): { key: string; errors: boolean } };
 
 function tsSelfConsistent(root: TsCst | null): string | null {
@@ -79,54 +73,28 @@ function tsEngine(em: TsEm): Engine {
           return `token ${i} ≠ tokenizeTotal: ${JSON.stringify(got[i])} vs ${JSON.stringify(want[i])}`;
         },
         consistent() { return tsSelfConsistent(d.root()); },
+        hard() {
+          const le = d.lexError(), root = d.root(), errs = d.errors();
+          if (le === null) return { stopped: false, tree: root !== null, bad: null };
+          const bad = root !== null ? 'a tree where the total lex stops'
+            : errs.length !== 1 ? `${errs.length} diagnostics where the total lex stops`
+            : errs[0]!.offset !== le.off ? `its diagnostic at ${errs[0]!.offset}, the error at ${le.off}` : null;
+          return { stopped: true, tree: false, bad };
+        },
       };
     },
     fresh(text) { const t = em.parseTotal(text, em.cstBuilder); return { key: keyOf(t.root, t.errors, t.strict), errors: t.errors.length > 0 }; },
   };
 }
-function jsEngine(em: JsEm): Engine {
-  const fp = em.createParser();
-  const keyOf = (p: Parser, c: Cst) => JSON.stringify(objectify(p.tree, (fns) => p.visit(c, fns))) + JSON.stringify(c.errors);
-  return {
-    session() {
-      const p = em.createParser();
-      let c: Cst;
-      return {
-        open(text) { c = p.parse(text); },
-        edit(e) { p.edit(c, [e]); },
-        key() { return keyOf(p, c); },
-        tokens(next) {
-          let want: Tok[];
-          try { want = em.tokenize(next); } catch { return null; /* recovered lex: the tree compare covers it */ }
-          const got = want.map((_, i) => p.tokenAt(c, i));
-          if (JSON.stringify(got) === JSON.stringify(want)) return null;
-          const i = want.findIndex((t, j) => JSON.stringify(t) !== JSON.stringify(got[j]));
-          return `token ${i} ≠ tokenize: ${JSON.stringify(got[i])} vs ${JSON.stringify(want[i])}`;
-        },
-        consistent() { return selfConsistent(p, c); },
-      };
-    },
-    fresh(text) { const c = fp.parse(text); return { key: keyOf(fp, c), errors: c.errors.length > 0 }; },
-  };
-}
-
 const GRAMMARS = ['typescript', 'javascript', 'typescriptreact', 'javascriptreact', 'yaml', 'html', 'test/fixtures/envspec', 'test/fixtures/elementdialect', 'test/fixtures/textdialect'];
-// TRANSITION (see the header): the grammars the TS target refuses; exit: indent mode in the TS
-// target's recovery emission (land/portable-indent-* on master), then this goes.
-const EMITTED_JS = new Set(['yaml']);
 const engines = new Map<string, Engine>();
 async function engineOf(name: string): Promise<Engine> {
   let e = engines.get(name);
   if (e) return e;
   const grammar = (await import(`../${name}.ts`)).default;
   const emPath = `${TMP}/${name.replace(/\//g, '_')}.mts`;
-  if (EMITTED_JS.has(name)) {
-    writeFileSync(emPath, emitParser(grammar, jsTarget));
-    e = jsEngine((await import(emPath + '?v=' + process.pid)) as JsEm);
-  } else {
-    writeFileSync(emPath, cachedEmit(`${name}.ts`, tsTarget.name, { recovery: true }, () => emitParser(grammar, tsTarget, { recovery: true })));
-    e = tsEngine((await import(emPath + '?v=' + process.pid)) as TsEm);
-  }
+  writeFileSync(emPath, cachedEmit(`${name}.ts`, tsTarget.name, { recovery: true }, () => emitParser(grammar, tsTarget, { recovery: true })));
+  e = tsEngine((await import(emPath + '?v=' + process.pid)) as TsEm);
   engines.set(name, e);
   return e;
 }
@@ -159,33 +127,10 @@ function mutate(text: string): { next: string; edit: Edit } {
   }
 }
 
-function selfConsistent(p: Parser, c: Cst): string | null {
-  const stack: [number, number][] = [];
-  let bad: string | null = null;
-  p.visit(c, {
-    enter(id: number, cb: number) {
-      const span: [number, number] = [cb, cb + p.tree.lenOf(id)];
-      const top = stack[stack.length - 1];
-      if (top !== undefined && (span[0] < top[0] || span[1] > top[1]) && bad === null) {
-        bad = `node span [${span[0]},${span[1]}) outside parent [${top[0]},${top[1]})`;
-      }
-      stack.push(span);
-    },
-    leave() { stack.pop(); },
-    leaf(e: number, tok: number) {
-      if (bad !== null) return;
-      const tb = tok - ((~e) >>> 2);
-      const lo = p.tree.leafOffsetOf(e, tb), hi = p.tree.leafEndOf(e, tb);
-      const top = stack[stack.length - 1];
-      if (top !== undefined && (lo < top[0] || hi > top[1])) {
-        bad = `leaf span [${lo},${hi}) outside parent [${top[0]},${top[1]})`;
-      }
-    },
-  });
-  return bad;
-}
 
 let totalSteps = 0, totalEqual = 0, totalErr = 0;
+// per grammar: the random sessions' steps whose text the total lex stops in, and the steps that left one
+const hardSteps = new Map<string, number>(), hardLeft = new Map<string, number>();
 let fails = 0;
 const failures: string[] = [];
 for (const name of GRAMMARS) {
@@ -205,6 +150,7 @@ for (const name of GRAMMARS) {
       fails++; failures.push(`${name}: parse THREW on generated input: ${(e as Error).message.slice(0, 60)}`);
       continue;
     }
+    let wasHard = session.hard().stopped;
     for (let k = 0; k < 12; k++) {
       const { next, edit } = mutate(text);
       totalSteps++;
@@ -247,9 +193,59 @@ for (const name of GRAMMARS) {
         if (failures.length < 10) failures.push(`${name} doc${docs} step${k}: SELF-INCONSISTENT: ${sc}`);
         break;
       }
+      // 5: where the total lex stops, no tree and one diagnostic at the error; the edit after one
+      // that leaves the error gives the tree back
+      const hd = session.hard();
+      if (hd.stopped) hardSteps.set(name, (hardSteps.get(name) ?? 0) + 1);
+      else if (wasHard) hardLeft.set(name, (hardLeft.get(name) ?? 0) + 1);
+      const hb = hd.bad ?? (wasHard && !hd.stopped && !hd.tree ? 'no tree after the edit that removed the error the total lex stopped at' : null);
+      if (hb !== null) {
+        fails++;
+        if (failures.length < 10) failures.push(`${name} doc${docs} step${k}: ${hb}`);
+        break;
+      }
+      wasHard = hd.stopped;
       totalEqual++;
       text = next;
     }
+  }
+}
+
+// ── An indent grammar's hard lexer errors (property 5) ──────────────────────────────
+// The random mutator inserts no tab and rarely breaks an indentation, so it reaches none of yaml's
+// five hard lexer errors; each is introduced and then removed by an edit here, in one document,
+// and every step is held to the main loop's checks (≡ a fresh parseTotal, tokens ≡ tokenizeTotal,
+// self-consistency) and to property 5.
+const HARD_DOC = 'a:\n  - b\n  - c\nd: [e,\n  f]\ng: "q\n  r"\nk: |\n  t\nm: !!str n\n';
+const HARD_EDITS: [string, string][] = [
+  ['  - c', '\t- c'], ['\t- c', '  - c'],         // a tab in indentation
+  ['[e,\n  f]', '[e,\nf]'], ['[e,\nf]', '[e,\n  f]'], // a flow line under-indented
+  ['"q\n  r"', '"q\nr"'], ['"q\nr"', '"q\n  r"'], // a quoted scalar's continuation under-indented
+  ['|\n  t', '|\n    \n  t'], ['|\n    \n  t', '|\n  t'], // a block scalar's leading blank line over-indented
+  ['!!str n', '!e!str n'], ['!e!str n', '!!str n'], // an undeclared tag handle
+];
+{
+  const name = 'yaml';
+  const eng = await engineOf(name);
+  const session = eng.session();
+  let text = HARD_DOC;
+  session.open(text);
+  let wasHard = session.hard().stopped;
+  for (const [find, repl] of HARD_EDITS) {
+    const at = text.indexOf(find);
+    if (at < 0) { fails++; failures.push(`${name} hard-error edit: ${JSON.stringify(find)} not in the document`); break; }
+    const next = text.slice(0, at) + repl + text.slice(at + find.length);
+    totalSteps++;
+    session.edit({ start: at, end: at + find.length, text: repl });
+    const why = eng.fresh(next).key !== session.key() ? 'edit ≠ fresh' : session.tokens(next) ?? session.consistent();
+    const hd = session.hard();
+    const bad = why ?? hd.bad ?? (wasHard && !hd.stopped && !hd.tree ? 'no tree after the edit that removed the error' : null) ?? (hd.stopped === wasHard ? `the edit ${hd.stopped ? 'kept' : 'made no'} hard lexer error` : null);
+    if (hd.stopped) hardSteps.set(name, (hardSteps.get(name) ?? 0) + 1);
+    else if (wasHard) hardLeft.set(name, (hardLeft.get(name) ?? 0) + 1);
+    if (bad !== null) { fails++; failures.push(`${name} hard-error edit ${JSON.stringify(repl)}: ${bad}`); break; }
+    wasHard = hd.stopped;
+    totalEqual++;
+    text = next;
   }
 }
 
@@ -515,6 +511,7 @@ console.log(`  deep-hole edits: ${deepSteps} edits on documents with 254-300 nes
 }
 
 console.log(`incremental-grammars: ${totalEqual}/${totalSteps} steps equal+consistent across ${GRAMMARS.length} grammars (${totalErr} recovered with errors)`);
+console.log(`  steps where the total lex stops (no tree, one diagnostic at the error): ${GRAMMARS.map((g) => `${g} ${hardSteps.get(g) ?? 0} (${hardLeft.get(g) ?? 0} edits leaving one)`).join(', ')}`);
 for (const s of failures) console.log('  ✗ ' + s);
 if (fails > 0) {
   console.error('✗ cross-grammar incremental equivalence violated');
