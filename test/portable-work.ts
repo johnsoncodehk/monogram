@@ -458,6 +458,31 @@ const READS_GROWTH = 1.5;
   }
   summary.push(`yaml ts reads: ${Object.keys(YAML_CONSTRUCTS).length} constructs, largest growth ×${worst.toFixed(2)} (depth ${DEEP / 2} to ${DEEP})`);
 }
+// ── Total parsing's interpreted steps (recovery-family.ts riMeasure) ──
+// A marked frame (RdRule.pick) on a repair's path: a recovering run cannot ask the native pick, and
+// interpreting both candidates at every nesting level doubled its steps per level (the fixture
+// nestedentry: steps per token ×9.5 from depth 4 to 8 with the closers missing, past the recovery
+// gate's step bound from depth 4). It measures, then builds: the TS target's interpreted steps of
+// parseTotal per token at depth DEEP / 2 and DEEP, on half-typed nested inputs.
+const TOTAL_GROWTH = 1.5;
+{
+  const NESTED: Record<string, (d: number) => string> = {
+    'nested sequences, the closers missing': (d) => '[ '.repeat(d) + 'x',
+    'nested keys, the closers missing': (d) => '[ '.repeat(d) + 'a :',
+  };
+  const file = join(dir, 'nestedentry-total.ts');
+  writeFileSync(file, emitParser((await import('./fixtures/nestedentry.ts')).default, tsTarget, { recovery: true }));
+  const m = await import(file);
+  const perToken = (s: string): number | null => { const t = m.parseTotal(s, m.cstBuilder); return t.root === null || t.errors.length === 0 ? null : m.lastTotalWork().steps / m.tokenizeTotal(s).length; };
+  let worst = 0;
+  for (const [n, make] of Object.entries(NESTED)) {
+    const half = perToken(make(DEEP / 2)), deep = perToken(make(DEEP));
+    if (half === null || deep === null) { check(`nestedentry ts: ${n} is recovered at depth ${DEEP / 2} and ${DEEP}`, false, ''); continue; }
+    worst = Math.max(worst, deep / half);
+    check(`nestedentry ts: ${n} — total parsing's steps per token do not grow with depth`, deep / half <= TOTAL_GROWTH, `${half.toFixed(2)} at depth ${DEEP / 2}, ${deep.toFixed(2)} at depth ${DEEP} (×${(deep / half).toFixed(2)})`);
+  }
+  summary.push(`nestedentry ts total parsing: ${Object.keys(NESTED).length} shapes, largest growth ×${worst.toFixed(2)} (depth ${DEEP / 2} to ${DEEP})`);
+}
 // ── The interpreter ──
 // The interpreter is the oracle: every parity gate runs it on every input, and total parsing's
 // step bound is a multiple of its work. Its work is counted in rule entries (its PROF counter),

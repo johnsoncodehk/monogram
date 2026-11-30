@@ -11,7 +11,7 @@
 // warmed parser allocates ~nothing per parse.
 import { type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, hasCtxSteps, pickShell, prattTail, hasRebind, nudLowForm, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, type DemandIR, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, nudLowForm, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, type DemandIR, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -3690,7 +3690,7 @@ const GO_BATCH_TOTAL = `	if len(os.Args) > 1 && os.Args[1] == "batch-total" {
 // each a call of what its native functions do. recov is a struct of its own, so the default
 // module's parserW is unchanged; the native dispatch by id is a switch over the plan's ids
 // (ParserIR.forms says which functions exist in building form).
-function recoveryEngineGo(ir: ParserIR): string {
+function recoveryEngineGo(ir: ParserIR, verify: boolean): string {
   const ids = buildLexIdPlan(ir), ar = buildArenaIdPlan(ir, ids);
   // The native dispatch (recovery-family.ts nativeCases): a switch, or a package-level table
   // `name` of the method expressions of type `ty` (a hole: nil); `use` spells the result of the
@@ -3710,7 +3710,7 @@ type recov struct {
 	p *parserW
 	marks []mark
 	rmh []int
-	rm []int
+	rm []int${measureOn(ir) ? '\n\tmo []int // the measure memo (recovery-family.ts riMemo)' : ''}
 	tabrt []int
 	finOff, opN, steps int
 	opEnd uint32
@@ -3768,7 +3768,11 @@ func (rv *recov) enRmSet(i, v int) { rv.rm[i] = v }
 func (rv *recov) enRmLen() int { return len(rv.rm) }
 func (rv *recov) enRmPush(v int) { rv.rm = append(rv.rm, v) }
 func (rv *recov) enRmCut(n int) { rv.rm = rv.rm[:n] }
-func (rv *recov) enMiss(r int) {
+${measureOn(ir) ? `func (rv *recov) enMo(i int) int { return rv.mo[i] }
+func (rv *recov) enMoSet(i, v int) { if i == len(rv.mo) { rv.mo = append(rv.mo, v) } else { rv.mo[i] = v } }
+func (rv *recov) enMoLen() int { return len(rv.mo) }
+func (rv *recov) enMoCut(n int) { rv.mo = rv.mo[:n] }
+${verify ? 'func (rv *recov) enMoBad() { panic("recovery: a kept outcome of the measure memo differs from its rule interpreted again") }\n' : ''}` : ''}func (rv *recov) enMiss(r int) {
 	p := rv.p
 	off := 0
 	if p.pos < len(p.toks) { off = int(p.toks[p.pos].Off) } else if p.pos > 0 { off = int(p.toks[p.pos-1].End) }
@@ -3874,7 +3878,7 @@ func ParseInterpreted(src string, b Builder, depth int) (h int32, ok bool, steps
   return out + decls.join('');
 }
 
-function recoveryRegionGo(ir: ParserIR, shared: SharedAlgorithms): string {
+function recoveryRegionGo(ir: ParserIR, shared: SharedAlgorithms, verify: boolean): string {
   return `
 // ---- recovery: the emit option { recovery: true }; generated from src/ir/recovery-family.ts (shared by the TS / Go / Rust targets) ----
 type diag struct{ Kind, Off, End, RelOff, RelEnd, Arg int }
@@ -3885,11 +3889,11 @@ type bestCand struct{ Pos, Off, Won, Form, Tail, Capped, H0, Hb int }
 func litText(x int) string { return _lids[x] }
 func kindText(x int) string { return kindStr[x] }
 func ruleText(x int) string { return RULE_NAMES[x] }
-${shared.recoveryFamily(ir)}
+${shared.recoveryFamily(ir, undefined, verify)}
 ${shared.lexDiags(ir)}
 // ---- the total relex (the total document's): generated from src/ir/relex-family.ts ----
 ${shared.relexTotal(ir)}
-${recoveryEngineGo(ir)}
+${recoveryEngineGo(ir, verify)}
 // Diagnostic is a span of the source (byte offsets), its message, and a related location or nil.
 type Diagnostic struct {
 \tOff, End int
@@ -4212,7 +4216,7 @@ ${ir.tpl?.holeCtx ? `\t\t_hc := p.ctx; p.ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir
     // Everything that may call a library helper (goLib) is printed before the library is: the
     // recovery region and the builder engine (whose own library they call), the edit blocks, the
     // engine's rules and the runtime pieces; then the cursor (whose recognizers every engine calls).
-    const recovery = opts.recovery ? recoveryRegionGo(ir, shared) : '';
+    const recovery = opts.recovery ? recoveryRegionGo(ir, shared, opts.recovery === 'verify') : '';
     const builderAddon = emitBuilderAddonGo(ir, ids, ar, shared, !!opts.recovery);
     const docEdit = docEditBlockGo(ir, shared);
     const engineRest = `${rebindRuntimeGo('engine', ir, ids, shared)}${demandFnsGo('engine', ir, ids, ar, shared)}${rebindCursorGo(ir, shared)}`;
