@@ -39,7 +39,7 @@ export type ContractRow = {
 const at = (src: string) => JSON.stringify(src.length > 90 ? src.slice(0, 90) + '…' : src);
 
 export function checkContract(src: string, toks: Tok[], root: Node | null, errors: [number, number, string][], steps: number, attempts: number, strictSteps: number,
-  samples: Map<string, string>, accepts: (s: string) => boolean, lineBreak: RegExp, bad: string[], p10Gate: (k: ContractRow['p10']) => boolean = () => true): ContractRow | null {
+  samples: Map<string, string>, accepts: (s: string) => boolean, lineBreak: RegExp, bad: string[], p10Gate: (k: ContractRow['p10']) => boolean = () => true, whole = false): ContractRow | null {
   if (root === null) { bad.push(`P1: no root — ${at(src)}`); return null; }
   const leaves: Node[] = [], reps: Node[] = [];
   const walk = (x: Node): void => {
@@ -98,8 +98,12 @@ export function checkContract(src: string, toks: Tok[], root: Node | null, error
   const p10ok = checkable && accepts(text);
   if (checkable && !p10ok && p10Gate(p10)) bad.push(`P10: the repaired text is rejected: ${at(text)} — ${at(src)}`);
   // The totality fallback's `$error` nodes are top-level entries (children of the root); a skip
-  // inside an entry is a local repair. The measurements are the fallback's.
-  const errs = (root.children ?? []).filter((r) => r.rule === '$error');
+  // inside an entry is a local repair. The measurements are the fallback's. Where the scope is the
+  // whole input (`whole`: the root is the entry's node, no top-level entries), the fallback is the
+  // root over one `$error` of every token; an `$error` beside other children is the entry's own
+  // repair (an extra token before its first token or after its last: recovery-family.ts riRdInOf).
+  const kids = root.children ?? [];
+  const errs = whole ? (kids.length === 1 && kids[0]!.rule === '$error' ? [kids[0]!] : []) : kids.filter((r) => r.rule === '$error');
   const span = (r: Node) => toks.filter((t) => t.off >= r.offset && t.end <= r.end).length;
   return {
     missing: nMiss, errors: reps.length - nMiss, fallbacks: errs.length, errSpans: errs.map(span), errShare: errs.map((r) => span(r) / Math.max(1, toks.length)),

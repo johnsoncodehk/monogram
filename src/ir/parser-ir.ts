@@ -3510,7 +3510,8 @@ export const MK_OPS: readonly MkOp[] = ['open', 'more', 'same', 'optional'];
 // A Pratt rule's NUD arms (PrattRule.nudOrder), by tag.
 export const REC_N_TOK = 0, REC_N_BRACKET = 1, REC_N_SEQ = 2, REC_N_CAPPED = 3, REC_N_PREFIX = 4;
 // whole: the scope of an attempt is the whole input (no top-level element: the trailer's el is -1).
-export type RecoveryTables = { data: number[]; ruleAt: number[]; whole: boolean };
+// emptyEntry: the entry rule's record ends with its empty alternative (RdRule.emptyAlt).
+export type RecoveryTables = { data: number[]; ruleAt: number[]; whole: boolean; emptyEntry: boolean };
 // The rule names total parsing reserves (emit option `recovery`): its repair nodes. Their ids come
 // after the grammar's (ArenaIdPlan.ruleNames) in a module emitted with the option; a builder is
 // offered them through node / finish like any rule's.
@@ -3596,7 +3597,8 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
     // The single form runs its alternative whole and unguarded; the predictive one by FIRST
     // signature; a longest-match list each candidate after the lead tests its guard took over.
     const alts = r.alts.map((a, i) => (r.predictive ? [guard(null, r.altFirst[i]!), list(a)] : r.alts.length === 1 ? [-1, list(a)] : [guard(r.altGuard[i]!), list(skip(r.altGuard[i]!, a))]).map(ref));
-    return emit([REC_RD, r.predictive ? 1 : 0, r.alts.length, ...alts.flat()]);
+    // (RdRule.emptyAlt, the entry's: its index after the alternatives; RecoveryTables.emptyEntry)
+    return emit([REC_RD, r.predictive ? 1 : 0, r.alts.length, ...alts.flat(), ...(r.emptyAlt !== undefined ? [r.emptyAlt] : [])]);
   }
   // A Pratt rule: [PRATT nudTplHole postfixTplHole postfixSameLine, then the offsets from the
   //   record's start of its six sections:
@@ -3687,5 +3689,5 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   const stateKinds = ir.markup ? [...new Set([...ir.markup.nameKinds, ...(ir.markup.voids ? [ir.markup.voids.token] : []), ...(ir.markup.raw ? [ir.markup.raw.token] : [])])] : [];
   const names = ir.markup ? [ref(emit([stateKinds.length, ...stateKinds.map((k) => kidOf(ids, k))]))] : [];
   data[2 + n] = emit([errId, missId, rid(ir.entry), ref(el), ref(sync), ref(litFirst), ref(ctxWords), ir.ctxWords.length, ...names]);
-  return { data, ruleAt, whole: el < 0 };
+  return { data, ruleAt, whole: el < 0, emptyEntry: ir.rules.some((r) => r.kind === 'rd' && r.emptyAlt !== undefined) };
 }
