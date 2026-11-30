@@ -49,8 +49,8 @@ two, and the copies drift.
 | `jsTarget` capability | portable targets today |
 |---|---|
 | Total parsing: error recovery, `errors` with `expected …` messages and related spans, zero-width `$missing` nodes, diagnostic labels ([TOTAL-PARSING.md](TOTAL-PARSING.md)) | a rejected input gives `null` (TS) or a reject; no recovery |
-| Indent-mode grammars (`yaml.ts`) | refused by `buildIR` |
-| Markup grammars (`html.ts`) | refused by `buildIR` |
+| Indent-mode grammars (`yaml.ts`) | strict parsing on TS, Go and Rust; total parsing and `Doc` refused |
+| Markup grammars (`html.ts`) | strict parsing and `Doc` on TS, Go and Rust; total parsing refused |
 | Incremental editing for all six grammars, gated by `incremental-grammars` | `Doc` for token-stream and newline grammars |
 | The arena handle API: `visit` / `tree` / `tokenAt`, isolated documents through `createParser()` | plain-object CST (TS), builder arenas (Go, Rust) |
 
