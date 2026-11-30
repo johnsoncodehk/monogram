@@ -79,10 +79,9 @@ const GATES: Gate[] = [
   { group: 'emit-parity', name: 'builder-reuse', args: ['test/builder-reuse.ts'] },
   { group: 'emit-parity', name: 'define-parser-target', args: ['test/define-parser-target.ts'], reads: ['src/emit.ts'] },
   { group: 'emit-parity', name: 'lex-family', args: ['test/lex-family.ts'], tier: 'ci' },
-  { group: 'emit-parity', name: 'shape-rust', args: ['test/shape-rust.ts'], tier: 'ci' },
   // the typed Rust shape-building parser ≡ the evaluator (needs rustc: on the dev box through rustlink)
   { group: 'emit-parity', name: 'shape-typed-rust', args: ['test/shape-typed-rust.ts'], tier: 'ci' },
-  { group: 'emit-parity', name: 'shape-parity', args: ['test/shape-parity.ts'] },
+  { group: 'emit-parity', name: 'toy-cst', args: ['test/toy-cst.ts'] },
   { group: 'core', name: 'multi-doc', args: ['test/multi-doc.ts'] },
   { group: 'core', name: 'recovery', args: ['test/recovery.ts'] },
   { group: 'core', name: 'incremental-grammars', args: ['test/incremental-grammars.ts'], tier: 'ci' },
@@ -121,7 +120,7 @@ const GATES: Gate[] = [
 // the CI times (each about 3 s or less there, or sampled to that).
 const QUICK_GATES = new Set([
   'emit-parity/portable-targets/lists', 'emit-parity/portable-targets/edits-small', 'emit-parity/define-parser-target',
-  'emit-parity/shape-parity', 'emit-parity/guard-refutation', 'emit-parity/guard-lead', 'emit-parity/predictive-first',
+  'emit-parity/toy-cst', 'emit-parity/guard-refutation', 'emit-parity/guard-lead', 'emit-parity/predictive-first',
   'emit-parity/parser-ir-library', 'core/recovery', 'core/template-holes', 'core/diagnostic-labels', 'core/issue-cases',
   'core/env-spec-regressions', 'core/nullable-rules', 'core/agnostic', 'core/tag-open-entry', 'core/left-recursion',
   'core/indent-extensions', 'core/text-dialect', 'conformance/js', 'conformance/tsx', 'conformance/jsx', 'conformance/html',

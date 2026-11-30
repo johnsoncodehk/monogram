@@ -1,5 +1,5 @@
 // node synth2mb.ts <out>: the 2 MB synthetic TypeScript file used for earlier Rust timings
-// (docs/TYPED-BACKEND.md "2MB bench"; tok2mb.ts in PR #78's Linux package): an 8-line unit
+// (the "2MB bench" of the deleted docs/TYPED-BACKEND.md; tok2mb.ts in PR #78's Linux package): an 8-line unit
 // repeated 9,616 times = 2,000,128 bytes, sha256 297997ed...1866.
 import { writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';

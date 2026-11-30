@@ -1,5 +1,5 @@
 // emit-corpus.ts — the IN-REPO TypeScript corpus for the engine-parity gates
-// (emit-reject-messages; CURATED_TS also portable-recovery and shape-parity).
+// (emit-reject-messages; CURATED_TS also portable-recovery).
 //
 // The parity gates only need the two engines to AGREE — accept-identically (and produce
 // the byte-identical CST / token stream) or reject-identically (same error message). A
@@ -106,11 +106,11 @@ export const CURATED_TS: string[] = [
 
 // ── 1a) Valid snippets for the CST gates only ───────────────────────────────────────────
 // Parsed by the interpreter-vs-emitted parity gates like CURATED_TS, but kept out of it:
-// CURATED_TS also seeds the ESTree shape corpora (shape-parity / shape-rust), and the
-// hand-written Rust ESTree customs have no schema for these — their `$template` schema is one
-// `Type` hole between a head and a tail, and a type alias binds only a `Type` kid, so a
-// template-literal type with several holes, or standing alone as an annotation, has no Rust
-// tree to compare. The portable Rust parser itself is covered by portable-targets.
+// CURATED_TS seeded the first shape generation's ESTree corpora (its gates shape-parity /
+// shape-rust, deleted with it), whose hand-written Rust ESTree customs had no schema for these
+// (a template-literal type with several holes, or standing alone as an annotation). That reason
+// is gone; the two lists are still apart. The portable Rust parser itself is covered by
+// portable-targets.
 export const CURATED_TS_CST: string[] = [
   // a template's holes are parsed by the rule its reference declares: types in a
   // template-literal type, expressions in a template-literal expression, at any nesting

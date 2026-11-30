@@ -64,7 +64,7 @@ export const CLASSES: CauseClass[] = [
   {
     id: 'reject/optional-chain-bracket-comma-expression', direction: 'we-reject', verdict: 'grammar-bug',
     title: 'an optional chain\'s computed member takes an Expression, comma included',
-    why: '`a?.[0, 1]`: OptionalChain `?. [ Expression ]`. Every other computed member takes the comma list (bracketIndex); this one waits on TypeScript\'s v1 ESTree shape (test/fixtures/shape-typescript.ts estreeOptionalChain and its Rust stream type), which tells the branch from a call by its kids.',
+    why: '`a?.[0, 1]`: OptionalChain `?. [ Expression ]`. Every other computed member takes the comma list (bracketIndex); this one was held for the first shape generation\'s TypeScript ESTree shape (deleted), which told the branch from a call by its kids; nothing holds it now and the fix is owed.',
     match: (t) => inDir(t, /optional-chaining\/optional-chain-prod-expression\.js$/),
   },
   {

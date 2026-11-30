@@ -157,9 +157,9 @@ test; the portable parsers recover from errors.
 ## 5. Output contract: grammar plus shape spec
 
 **Why.** The grammar is shape-agnostic: one grammar must be able to give a tsc-shaped AST and
-ESTree, each consumer writing only a spec. The first spec format ([SHAPE.md](SHAPE.md)) binds by
-position and arm index, needs hand-written functions, and had never been compared with a
-reference parser (its ESTree-like fixture matched acorn on 0 of 1,330 files).
+ESTree, each consumer writing only a spec. The first spec format bound by position and arm
+index, needed hand-written functions, and had never been compared with a reference parser (its
+ESTree-like fixture matched acorn on 0 of 1,330 files); it is deleted.
 
 **State.**
 
