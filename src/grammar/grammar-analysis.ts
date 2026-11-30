@@ -96,44 +96,83 @@ export function computeNullableRules(grammar: Grammar): { nullableRules: Set<str
 // inner sequence once as FlowSeqEntry's key candidate (`FlowSeqKey ':' …`, refused at the missing
 // `:`) and once as its value candidate, 2^depth parses of the innermost entry. N's parse at a
 // position is one function of (position, context word), so an engine that keeps N's result there
-// does the work once. This is the set of such N, from the grammar alone:
-//   an alternation (a rule's alternatives, or an inline `alt`) has two candidates that each enter
-//   N after the same fixed tokens (literal / token-kind items, at most PREFIX of them, and only
-//   nullable items between: the same position whatever the input), and N reaches the rule the
+// does the work once. A SITE is such a place, from the grammar alone:
+//   an alternation (a rule's alternatives, or an inline `alt`) has two candidates i < j that each
+//   enter N after the same fixed tokens (literal / token-kind items, at most PREFIX of them, and
+//   only nullable items between: the same position whatever the input), and N reaches the rule the
 //   alternation is in.
+// A one-token `not(X)` refuses the token after it: an entry whose next token it refuses (a fixed
+// token of the prefix, or every token N can begin with) is none (yaml's Node: `not('-')` before
+// the content that holds BlockSequence, so its first arm never enters BlockSequence where its
+// `BlockSequence` arm does). `first`: the tokens a match of each of the two candidates that enters
+// N anywhere can begin with, both (a superset: whether N is entered at one position is the
+// input's; null: not known), in the walk's spelling (a literal as its JSON text, a token kind by
+// name). yaml's FlowSeqEntry: '[', '{', Anchor, Tag (a property before the collection), not Key.
 // A superset of the places that really repeat (whether the first candidate gets past N before it
 // fails is the input's), and not every such place: a candidate that reaches N through a Pratt
-// rule's led, or after tokens that are not fixed, is not seen. Being in the set claims nothing
+// rule's led, or after tokens that are not fixed, is not seen. Being a site's N claims nothing
 // about a rule but "worth keeping its result": an engine's memo must be sound for any rule.
+export type ReentrySite = { owner: string; alt: RuleExpr; i: number; j: number; rule: string; first: ReadonlySet<string> | null };
 const REENTRY_PREFIX = 2;
+const sitesOf = new WeakMap<Grammar, readonly ReentrySite[]>();
 const reentered = new WeakMap<Grammar, ReadonlySet<string>>();
+/** The N of every site (see ReentrySite). */
 export function reenteredRules(grammar: Grammar): ReadonlySet<string> {
-  const known = reentered.get(grammar);
+  let known = reentered.get(grammar);
+  if (known === undefined) { known = new Set(reenteredSites(grammar).map((s) => s.rule)); reentered.set(grammar, known); }
+  return known;
+}
+export function reenteredSites(grammar: Grammar): readonly ReentrySite[] {
+  const known = sitesOf.get(grammar);
   if (known !== undefined) return known;
   const { nullableRules, exprNullable } = computeNullableRules(grammar);
   const rules = new Map(grammar.rules.map((r) => [r.name, r]));
   const tokenNames = new Set(grammar.tokens.map((t) => t.name));
-  // An entry is "<the fixed tokens before it>|<rule>"; a prefix is its tokens joined by '\u0001'.
-  const extend = (pres: string[], tok: string): string[] =>
-    pres.filter((p) => (p === '' ? 0 : p.split('\u0001').length) < REENTRY_PREFIX).map((p) => (p === '' ? tok : p + '\u0001' + tok));
-  // The rules `e` enters when it starts after each of `pres`, into `out`; returns the prefixes
-  // that can stand right after `e` (none: what `e` consumed is not a fixed token sequence).
+  const { exprFirst } = analyzeGrammar(grammar);
+  const keyOf = (k: string): string => (tokenNames.has(k) ? k : JSON.stringify(k));
+  const firstOf = (name: string): Set<string> | null => { const f = exprFirst({ type: 'ref', name }); return f === null ? null : new Set([...f].map(keyOf)); };
+  // A state is "<the fixed tokens before here>" joined by '\u0001', and, after a one-token `not`,
+  // '\u0002' and the tokens it refuses next joined by '\u0003'. An entry is "<tokens>|<rule>".
+  const split = (p: string): [string, Set<string> | null] => { const at = p.indexOf('\u0002'); return at < 0 ? [p, null] : [p.slice(0, at), new Set(p.slice(at + 1).split('\u0003'))]; };
+  const extend = (pres: string[], tok: string): string[] => pres.flatMap((s) => {
+    const [p, no] = split(s);
+    if (no?.has(tok) || (p === '' ? 0 : p.split('\u0001').length) >= REENTRY_PREFIX) return [];
+    return [p === '' ? tok : p + '\u0001' + tok];
+  });
+  // The tokens a one-token lookahead body reads (null: it reads more than one, or not a fixed one).
+  const oneToken = (e: RuleExpr): string[] | null => {
+    if (e.type === 'literal') return [JSON.stringify(e.value)];
+    if (e.type === 'ref' && tokenNames.has(e.name)) return [e.name];
+    if (e.type === 'alt') { const all = e.items.map(oneToken); return all.every((x) => x !== null) ? all.flat() as string[] : null; }
+    if (e.type === 'group' && e.ctx === undefined && e.when === undefined) return oneToken(e.body);
+    return null;
+  };
+  // The rules `e` enters when it starts after each of `pres`, into `out`; returns the states that
+  // can stand right after `e` (none: what `e` consumed is not a fixed token sequence).
   const walk = (e: RuleExpr, pres: string[], out: Set<string>): string[] => {
     if (pres.length === 0) return pres;
     switch (e.type) {
       case 'seq': { let cur = pres; for (const it of e.items) cur = walk(it, cur, out); return cur; }
       case 'alt': { const r = new Set<string>(); for (const it of e.items) for (const p of walk(it, pres, out)) r.add(p); return [...r]; }
       case 'literal': return extend(pres, JSON.stringify(e.value));
-      case 'ref':
+      case 'ref': {
         if (tokenNames.has(e.name)) return extend(pres, e.name);
         if (!rules.has(e.name)) return [];
-        for (const p of pres) out.add(p + '|' + e.name);
+        const f = firstOf(e.name);
+        const live = pres.filter((s) => { const no = split(s)[1]; return no === null || f === null || [...f].some((k) => !no.has(k)); });
+        for (const s of live) out.add(split(s)[0] + '|' + e.name);
         return nullableRules.has(e.name) ? pres : [];
+      }
       case 'quantifier': { const after = walk(e.body, pres, out); return e.kind === '+' ? (exprNullable(e.body) ? [...new Set([...pres, ...after])] : after) : pres; }
       case 'sep': walk(e.element, pres, out); return pres;
       case 'group': return walk(e.body, pres, out);
+      case 'not': {
+        const ks = oneToken(notStaticBody(e.body));
+        if (ks === null) return pres;
+        return pres.map((s) => { const [p, no] = split(s); return p + '\u0002' + [...new Set([...(no ?? []), ...ks])].sort().join('\u0003'); });
+      }
       case 'op': case 'prefix': case 'postfix': return [];   // an operator token: not a fixed one
-      default: return pres;                                  // zero-width: not, sameLine, …
+      default: return pres;                                  // zero-width: sameLine, …
     }
   };
   // What entering rule N after prefix p enters directly, once per (N, p); the closure follows them.
@@ -176,7 +215,50 @@ export function reenteredRules(grammar: Grammar): ReadonlySet<string> {
     for (let x = todo.pop(); x !== undefined; x = todo.pop()) for (const y of refs.get(x) ?? []) if (!s.has(y)) { s.add(y); todo.push(y); }
     return s;
   };
-  const found = new Set<string>();
+  // The tokens a match of `e` that enters rule N can begin with (null: not known). A sequence's
+  // match enters N in an item that reaches N, and begins with that item's tokens or with those of
+  // an item before it (as far as the items before can be empty: a superset). Over the rules, a fixed point.
+  const toMemo = new Map<string, Set<string> | null>();
+  const firstTo = (e: RuleExpr, n: string): Set<string> | null => {
+    const go = (x: RuleExpr, seen: Set<string>): Set<string> | null => {
+      switch (x.type) {
+        case 'ref': {
+          if (!rules.has(x.name)) return new Set();
+          if (x.name === n) return firstOf(n);
+          if (!reach(x.name).has(n)) return new Set();
+          const key = x.name + '|' + n;
+          if (seen.has(key)) return toMemo.get(key) ?? new Set();
+          seen.add(key);
+          const r = go(rules.get(x.name)!.body, seen);
+          toMemo.set(key, r);
+          return r;
+        }
+        case 'seq': {
+          const acc = new Set<string>();
+          for (let k = 0; k < x.items.length; k++) {
+            const it = x.items[k]!;
+            const f = go(it, seen);
+            if (f === null) return null;
+            for (const t of f) acc.add(t);
+            if (x.items.slice(k + 1).some((y) => { const d = new Set<string>(); collect(y, d); return [...d].some((m) => m === n || reach(m).has(n)); })) {
+              const ff = exprFirst(it);
+              if (ff === null) return null;
+              for (const t of ff) acc.add(keyOf(t));
+            }
+            if (!exprNullable(it)) return acc;
+          }
+          return acc;
+        }
+        case 'alt': { const acc = new Set<string>(); for (const it of x.items) { const f = go(it, seen); if (f === null) return null; for (const t of f) acc.add(t); } return acc; }
+        case 'quantifier': case 'group': return go(x.body, seen);
+        case 'sep': return go(x.element, seen);
+        default: return new Set();
+      }
+    };
+    // Iterate to the fixed point (a rule met again in its own walk reads the value so far).
+    for (let prev = ''; ;) { const r = go(e, new Set()); const now = r === null ? 'null' : [...r].sort().join(' '); if (now === prev) return r; prev = now; }
+  };
+  const found: ReentrySite[] = [];
   // A candidate that begins with its own rule is a continuation of a left-recursive / Pratt rule
   // (a led): it does not start at the alternation's position.
   const selfLed = (x: RuleExpr, owner: string): boolean =>
@@ -190,10 +272,15 @@ export function reenteredRules(grammar: Grammar): ReadonlySet<string> {
           // Of the entries both enter, the outermost: one entered only inside another of them is
           // parsed inside that one's parse, which is kept.
           const inside = new Map(both.map((entry) => [entry, close(direct.get(entry)!)]));
+          const kept = new Set<string>();
           for (const entry of both) {
             if (both.some((o) => o !== entry && inside.get(o)!.has(entry) && !inside.get(entry)!.has(o))) continue;
             const n = entry.slice(entry.lastIndexOf('|') + 1);
-            if (reach(n).has(owner)) found.add(n);
+            if (reach(n).has(owner)) kept.add(n);
+          }
+          for (const rule of kept) {
+            const fi = firstTo(e.items[i]!, rule), fj = firstTo(e.items[j]!, rule);
+            found.push({ owner, alt: e, i, j, rule, first: fi === null ? fj : fj === null ? fi : new Set([...fi].filter((k) => fj.has(k))) });
           }
         }
         e.items.forEach((x) => visit(owner, x));
@@ -206,7 +293,7 @@ export function reenteredRules(grammar: Grammar): ReadonlySet<string> {
     }
   };
   for (const r of grammar.rules) visit(r.name, r.body);
-  reentered.set(grammar, found);
+  sitesOf.set(grammar, found);
   return found;
 }
 
