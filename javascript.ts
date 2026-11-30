@@ -163,11 +163,13 @@ const escapeForms = [seq('u{', codePoint, '}'), seq('u', repeat(hexDigit, 4, 4))
 // A string's escape (EscapeSequence, LegacyOctalEscapeSequence and NonOctalDecimalEscapeSequence
 // included, as sloppy-mode code has them): every other character after the backslash. A string
 // with a malformed `\u`/`\x` matches no token, so the lexer throws — TS's exact rejection.
-const escape = seq('\\', altPattern(...escapeForms, noneOf('u', 'x', '\r')));
+const escapeBody = altPattern(...escapeForms, noneOf('u', 'x', '\r'));
+const escape = seq('\\', escapeBody);
 // A template's escape (TemplateCharacter's `\` EscapeSequence | LineContinuation): the string's
 // without the legacy forms — `\0` only where no decimal digit follows, and no other digit after
 // the backslash (a template has no LegacyOctalEscapeSequence or NonOctalDecimalEscapeSequence).
-const templateEscape = seq('\\', altPattern(...escapeForms, seq('0', notFollowedBy(digit)), seq(notFollowedBy(digit), noneOf('u', 'x', '\r'))));
+// Written as that exclusion before the string's escape, so both share one matcher.
+const templateEscape = seq('\\', notFollowedBy(altPattern(range('1', '9'), seq('0', digit))), escapeBody);
 const highlightedEscape = seq('\\', altPattern(
   oneOf('n', 'r', 't', 'b', 'f', 'v', '0', "'", '"', '\\'),
   seq('x', repeat(hexDigit, 2, 2)),
