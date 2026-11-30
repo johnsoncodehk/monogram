@@ -3690,6 +3690,15 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   const stateKinds = ir.markup ? [...new Set([...ir.markup.nameKinds, ...(ir.markup.voids ? [ir.markup.voids.token] : []), ...(ir.markup.raw ? [ir.markup.raw.token] : [])])]
     : ir.indent ? [ir.indent.indentToken, ir.indent.dedentToken, ir.indent.newlineToken, ...(ir.indent.blockScalar ? [ir.indent.blockScalar.token] : [])] : [];
   const states = stateKinds.length ? [ref(emit([stateKinds.length, ...stateKinds.map((k) => kidOf(ids, k))]))] : [];
-  data[2 + n] = emit([errId, missId, rid(ir.entry), ref(el), ref(sync), ref(litFirst), ref(ctxWords), ir.ctxWords.length, ...states]);
+  // The literals whose text changes how the text AROUND them lexes (indent: IndentPlan). A repair is
+  // a text edit, so such a literal is supplied, or taken out as the extra token, only where the
+  // edited text lexes to the stream the repair claims (recovery-family.ts riLexOk):
+  // - cell 9: read AHEAD by the lexer, changing the tokens before it: the key indicator (a plain
+  //   scalar before it lexes as a key, and the layout around it moves): never;
+  // - cell 10: changing the lexer's state for what follows: the flow openers and closers (flow depth
+  //   decides how the text after lexes): only where no token with a width follows.
+  const lits = (xs: string[]) => ref(emit([xs.length, ...xs.map((x) => lidOf(ids, x))]));
+  const relex = ir.indent ? [lits([ir.indent.keyValueSep]), lits([...ir.indent.flowOpen, ...ir.indent.flowClose])] : [];
+  data[2 + n] = emit([errId, missId, rid(ir.entry), ref(el), ref(sync), ref(litFirst), ref(ctxWords), ir.ctxWords.length, ...states, ...relex]);
   return { data, ruleAt, whole: el < 0, stateKinds: stateKinds.length > 0 };
 }
