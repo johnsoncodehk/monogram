@@ -273,7 +273,7 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
   // ── 5. mutants ──
   const MUTANTS: [string, RegExp, string][] = [
     ['a block ignores its guard', /if \(g < 0\) return -1;/, ''],
-    ['an alternative does not give way to the next', /(r = lexMatch\d+\(s, p\);\n\s+if \(r >= 0\) return r;\n\s+)r = lexMatch\d+\(s, p\);\n\s+if \(r >= 0\) return r;/, '$1'],
+    ['an alternative does not give way to the next', /(r(?:: number)? = lexMatch\d+\(s, p\);\n\s+if \(r >= 0\) return r;\n\s+)return lexMatch\d+\(s, p\);/, '$1return -1;'],
     ['a repeat of one character gives nothing back', /q = q - 1;/, 'q = p - 1;'],
     ['a lazy repeat tries one more first', /(const r: number = )(lexMatch\d+\(s, q\));/, '$1-1;'],
     ['string escape skips one character', /e = e \+ 2/, 'e = e + 1'],
