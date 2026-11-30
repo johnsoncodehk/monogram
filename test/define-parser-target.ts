@@ -23,14 +23,14 @@ import { tsTarget } from '../src/targets/target-ts.ts';
 import { goTarget } from '../src/targets/target-go.ts';
 import { rustTarget } from '../src/targets/target-rust.ts';
 import { defineParserTarget, registeredTargets } from '../src/targets/define-parser-target.ts';
-import { buildLexIdPlan, hasCappedSeq, hasRebind, hasUnaryNud, portableIR } from '../src/ir/parser-ir.ts';
+import { buildArenaIdPlan, buildLexIdPlan, hasCappedSeq, hasRebind, hasUnaryNud, portableIR } from '../src/ir/parser-ir.ts';
 import { planShape } from '../src/shape/shape-plan.ts';
 import namedcalcShape from './fixtures/shape-namedcalc.ts';
 import { estreeExprShape } from './fixtures/shape-v2-estree-expr.ts';
 import { relexFamily, relexFamilyFns, relexMode } from '../src/ir/relex-family.ts';
 import { lexScanFamily } from '../src/ir/lex-family.ts';
 import { reuseFamilyFns } from '../src/ir/reuse-family.ts';
-import { recoveryFamilyFns } from '../src/ir/recovery-family.ts';
+import { diagLabels, recoveryFamilyFns } from '../src/ir/recovery-family.ts';
 import { ATOM, type BinOp, type Expr, type Fn, type Lowering, type Stmt, UNPACK_INTS, packInts, printFns } from '../src/ir/algo-ir.ts';
 
 let failures = 0;
@@ -362,7 +362,8 @@ for (const path of FIXTURES) {
   const grammar = (await import(path)).default;
   const ir = irOf(grammar);
   const lex = lexScanFamily(ir);
-  const fns = [...lex.fns, ...relexFamilyFns(relexMode(ir)), ...reuseFamilyFns(ir), ...recoveryFamilyFns(hasRebind(ir), buildLexIdPlan(ir), hasCappedSeq(ir), undefined, hasUnaryNud(ir)).filter((f) => f.name !== 'rbBracket'), UNPACK_INTS];
+  const ids = buildLexIdPlan(ir);
+  const fns = [...lex.fns, ...relexFamilyFns(relexMode(ir)), ...reuseFamilyFns(ir), ...recoveryFamilyFns(hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, buildArenaIdPlan(ir, ids)), hasUnaryNud(ir)).filter((f) => f.name !== 'rbBracket'), UNPACK_INTS];
   const out = target.emitParser(grammar);
   const code = out.split('\n').filter((l) => !/^\s*;;/.test(l)).join('\n').replace(/"(?:[^"\\]|\\.)*"/g, '""');
   const bad = code.match(C_SURFACE);

@@ -55,6 +55,10 @@ const diag = (kind: Expr, off: Expr, end: Expr, relOff: Expr, relEnd: Expr, arg:
 // (`rule(..., { label })`, RuleDecl.label) and [kid, label] of each token (`token(p, { label })`,
 // TokenDecl.label).
 export type DiagLabels = { rule: [number, string][]; tok: [number, string][] };
+export function diagLabels(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): DiagLabels {
+  const byId = (names: string[], m: Record<string, string>) => Object.entries(m).flatMap(([name, label]): [number, string][] => { const i = names.indexOf(name); return i < 0 ? [] : [[i, label]]; });
+  return { rule: byId(ar.ruleNames, ir.ruleLabels), tok: byId(ids.kids, ir.tokenLabels) };
+}
 const named = (labels: [number, string][]): Stmt[] => labels.map(([id, label]): Stmt => ({ k: 'if', c: bin('eq', fld(v('d'), 'arg'), n(id)), then: [ret(s(`expected ${label}`))] }));
 // The message of a diagnostic of src. A missing rule or token is named by its label, else by its
 // name (unquoted: a name is no text of the source); a missing literal by its text, quoted.
