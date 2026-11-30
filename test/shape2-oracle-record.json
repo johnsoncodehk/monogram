@@ -47,6 +47,462 @@
   "identical": 13,
   "outOfSubset": 336
  },
+ "tsc conformance/types expression statement": {
+  "corpus": "conformance/types",
+  "view": "expression statement",
+  "units": 4075,
+  "compared": 3842,
+  "identical": 3842,
+  "outOfSubset": 229
+ },
+ "tsc conformance/types top-level statement": {
+  "corpus": "conformance/types",
+  "view": "top-level statement",
+  "units": 14523,
+  "compared": 3762,
+  "identical": 3762,
+  "outOfSubset": 10760
+ },
+ "tsc conformance/types file": {
+  "corpus": "conformance/types",
+  "view": "file",
+  "units": 814,
+  "compared": 13,
+  "identical": 13,
+  "outOfSubset": 801
+ },
+ "tsc conformance/classes expression statement": {
+  "corpus": "conformance/classes",
+  "view": "expression statement",
+  "units": 1176,
+  "compared": 1159,
+  "identical": 1159,
+  "outOfSubset": 17
+ },
+ "tsc conformance/classes top-level statement": {
+  "corpus": "conformance/classes",
+  "view": "top-level statement",
+  "units": 1865,
+  "compared": 975,
+  "identical": 975,
+  "outOfSubset": 890
+ },
+ "tsc conformance/classes file": {
+  "corpus": "conformance/classes",
+  "view": "file",
+  "units": 427,
+  "compared": 135,
+  "identical": 135,
+  "outOfSubset": 292
+ },
+ "tsc conformance/enums expression statement": {
+  "corpus": "conformance/enums",
+  "view": "expression statement",
+  "units": 1,
+  "compared": 1,
+  "identical": 1,
+  "outOfSubset": 0
+ },
+ "tsc conformance/enums top-level statement": {
+  "corpus": "conformance/enums",
+  "view": "top-level statement",
+  "units": 87,
+  "compared": 5,
+  "identical": 5,
+  "outOfSubset": 82
+ },
+ "tsc conformance/enums file": {
+  "corpus": "conformance/enums",
+  "view": "file",
+  "units": 13,
+  "compared": 0,
+  "identical": 0,
+  "outOfSubset": 13
+ },
+ "tsc conformance/constEnums expression statement": {
+  "corpus": "conformance/constEnums",
+  "view": "expression statement",
+  "units": 22,
+  "compared": 22,
+  "identical": 22,
+  "outOfSubset": 0
+ },
+ "tsc conformance/constEnums top-level statement": {
+  "corpus": "conformance/constEnums",
+  "view": "top-level statement",
+  "units": 43,
+  "compared": 28,
+  "identical": 28,
+  "outOfSubset": 15
+ },
+ "tsc conformance/constEnums file": {
+  "corpus": "conformance/constEnums",
+  "view": "file",
+  "units": 8,
+  "compared": 0,
+  "identical": 0,
+  "outOfSubset": 8
+ },
+ "tsc conformance/interfaces expression statement": {
+  "corpus": "conformance/interfaces",
+  "view": "expression statement",
+  "units": 14,
+  "compared": 3,
+  "identical": 3,
+  "outOfSubset": 0
+ },
+ "tsc conformance/interfaces top-level statement": {
+  "corpus": "conformance/interfaces",
+  "view": "top-level statement",
+  "units": 437,
+  "compared": 59,
+  "identical": 59,
+  "outOfSubset": 371
+ },
+ "tsc conformance/interfaces file": {
+  "corpus": "conformance/interfaces",
+  "view": "file",
+  "units": 64,
+  "compared": 0,
+  "identical": 0,
+  "outOfSubset": 64
+ },
+ "tsc conformance/internalModules expression statement": {
+  "corpus": "conformance/internalModules",
+  "view": "expression statement",
+  "units": 9,
+  "compared": 1,
+  "identical": 1,
+  "outOfSubset": 0
+ },
+ "tsc conformance/internalModules top-level statement": {
+  "corpus": "conformance/internalModules",
+  "view": "top-level statement",
+  "units": 304,
+  "compared": 53,
+  "identical": 53,
+  "outOfSubset": 245
+ },
+ "tsc conformance/internalModules file": {
+  "corpus": "conformance/internalModules",
+  "view": "file",
+  "units": 61,
+  "compared": 2,
+  "identical": 2,
+  "outOfSubset": 59
+ },
+ "tsc conformance/decorators expression statement": {
+  "corpus": "conformance/decorators",
+  "view": "expression statement",
+  "units": 1,
+  "compared": 1,
+  "identical": 1,
+  "outOfSubset": 0
+ },
+ "tsc conformance/decorators top-level statement": {
+  "corpus": "conformance/decorators",
+  "view": "top-level statement",
+  "units": 134,
+  "compared": 3,
+  "identical": 3,
+  "outOfSubset": 131
+ },
+ "tsc conformance/decorators file": {
+  "corpus": "conformance/decorators",
+  "view": "file",
+  "units": 59,
+  "compared": 0,
+  "identical": 0,
+  "outOfSubset": 59
+ },
+ "tsc conformance/esDecorators expression statement": {
+  "corpus": "conformance/esDecorators",
+  "view": "expression statement",
+  "units": 156,
+  "compared": 108,
+  "identical": 108,
+  "outOfSubset": 48
+ },
+ "tsc conformance/esDecorators top-level statement": {
+  "corpus": "conformance/esDecorators",
+  "view": "top-level statement",
+  "units": 290,
+  "compared": 28,
+  "identical": 28,
+  "outOfSubset": 262
+ },
+ "tsc conformance/esDecorators file": {
+  "corpus": "conformance/esDecorators",
+  "view": "file",
+  "units": 63,
+  "compared": 0,
+  "identical": 0,
+  "outOfSubset": 63
+ },
+ "tsc conformance/ambient expression statement": {
+  "corpus": "conformance/ambient",
+  "view": "expression statement",
+  "units": 0,
+  "compared": 0,
+  "identical": 0,
+  "outOfSubset": 0
+ },
+ "tsc conformance/ambient top-level statement": {
+  "corpus": "conformance/ambient",
+  "view": "top-level statement",
+  "units": 52,
+  "compared": 9,
+  "identical": 9,
+  "outOfSubset": 43
+ },
+ "tsc conformance/ambient file": {
+  "corpus": "conformance/ambient",
+  "view": "file",
+  "units": 10,
+  "compared": 0,
+  "identical": 0,
+  "outOfSubset": 10
+ },
+ "tsc conformance/statements expression statement": {
+  "corpus": "conformance/statements",
+  "view": "expression statement",
+  "units": 93,
+  "compared": 92,
+  "identical": 92,
+  "outOfSubset": 1
+ },
+ "tsc conformance/statements top-level statement": {
+  "corpus": "conformance/statements",
+  "view": "top-level statement",
+  "units": 1038,
+  "compared": 641,
+  "identical": 637,
+  "outOfSubset": 397
+ },
+ "tsc conformance/statements file": {
+  "corpus": "conformance/statements",
+  "view": "file",
+  "units": 189,
+  "compared": 101,
+  "identical": 101,
+  "outOfSubset": 88
+ },
+ "tsc conformance/functions expression statement": {
+  "corpus": "conformance/functions",
+  "view": "expression statement",
+  "units": 47,
+  "compared": 45,
+  "identical": 45,
+  "outOfSubset": 2
+ },
+ "tsc conformance/functions top-level statement": {
+  "corpus": "conformance/functions",
+  "view": "top-level statement",
+  "units": 250,
+  "compared": 151,
+  "identical": 151,
+  "outOfSubset": 99
+ },
+ "tsc conformance/functions file": {
+  "corpus": "conformance/functions",
+  "view": "file",
+  "units": 18,
+  "compared": 3,
+  "identical": 3,
+  "outOfSubset": 15
+ },
+ "tsc conformance/parser expression statement": {
+  "corpus": "conformance/parser",
+  "view": "expression statement",
+  "units": 762,
+  "compared": 732,
+  "identical": 732,
+  "outOfSubset": 30
+ },
+ "tsc conformance/parser top-level statement": {
+  "corpus": "conformance/parser",
+  "view": "top-level statement",
+  "units": 920,
+  "compared": 605,
+  "identical": 605,
+  "outOfSubset": 315
+ },
+ "tsc conformance/parser file": {
+  "corpus": "conformance/parser",
+  "view": "file",
+  "units": 624,
+  "compared": 364,
+  "identical": 364,
+  "outOfSubset": 260
+ },
+ "tsc conformance/es6 expression statement": {
+  "corpus": "conformance/es6",
+  "view": "expression statement",
+  "units": 1003,
+  "compared": 977,
+  "identical": 974,
+  "outOfSubset": 24
+ },
+ "tsc conformance/es6 top-level statement": {
+  "corpus": "conformance/es6",
+  "view": "top-level statement",
+  "units": 3283,
+  "compared": 2244,
+  "identical": 2241,
+  "outOfSubset": 1039
+ },
+ "tsc conformance/es6 file": {
+  "corpus": "conformance/es6",
+  "view": "file",
+  "units": 926,
+  "compared": 470,
+  "identical": 467,
+  "outOfSubset": 456
+ },
+ "tsc conformance/externalModules expression statement": {
+  "corpus": "conformance/externalModules",
+  "view": "expression statement",
+  "units": 8,
+  "compared": 2,
+  "identical": 2,
+  "outOfSubset": 0
+ },
+ "tsc conformance/externalModules top-level statement": {
+  "corpus": "conformance/externalModules",
+  "view": "top-level statement",
+  "units": 151,
+  "compared": 99,
+  "identical": 99,
+  "outOfSubset": 49
+ },
+ "tsc conformance/externalModules file": {
+  "corpus": "conformance/externalModules",
+  "view": "file",
+  "units": 58,
+  "compared": 37,
+  "identical": 37,
+  "outOfSubset": 21
+ },
+ "tsc conformance/declarationEmit expression statement": {
+  "corpus": "conformance/declarationEmit",
+  "view": "expression statement",
+  "units": 79,
+  "compared": 79,
+  "identical": 79,
+  "outOfSubset": 0
+ },
+ "tsc conformance/declarationEmit top-level statement": {
+  "corpus": "conformance/declarationEmit",
+  "view": "top-level statement",
+  "units": 101,
+  "compared": 86,
+  "identical": 86,
+  "outOfSubset": 15
+ },
+ "tsc conformance/declarationEmit file": {
+  "corpus": "conformance/declarationEmit",
+  "view": "file",
+  "units": 12,
+  "compared": 3,
+  "identical": 3,
+  "outOfSubset": 9
+ },
+ "tsc conformance/override expression statement": {
+  "corpus": "conformance/override",
+  "view": "expression statement",
+  "units": 17,
+  "compared": 17,
+  "identical": 17,
+  "outOfSubset": 0
+ },
+ "tsc conformance/override top-level statement": {
+  "corpus": "conformance/override",
+  "view": "top-level statement",
+  "units": 116,
+  "compared": 46,
+  "identical": 46,
+  "outOfSubset": 70
+ },
+ "tsc conformance/override file": {
+  "corpus": "conformance/override",
+  "view": "file",
+  "units": 27,
+  "compared": 5,
+  "identical": 5,
+  "outOfSubset": 22
+ },
+ "tsc conformance/es7 expression statement": {
+  "corpus": "conformance/es7",
+  "view": "expression statement",
+  "units": 454,
+  "compared": 441,
+  "identical": 441,
+  "outOfSubset": 13
+ },
+ "tsc conformance/es7 top-level statement": {
+  "corpus": "conformance/es7",
+  "view": "top-level statement",
+  "units": 710,
+  "compared": 630,
+  "identical": 630,
+  "outOfSubset": 80
+ },
+ "tsc conformance/es7 file": {
+  "corpus": "conformance/es7",
+  "view": "file",
+  "units": 38,
+  "compared": 17,
+  "identical": 17,
+  "outOfSubset": 21
+ },
+ "tsc conformance/async expression statement": {
+  "corpus": "conformance/async",
+  "view": "expression statement",
+  "units": 199,
+  "compared": 199,
+  "identical": 199,
+  "outOfSubset": 0
+ },
+ "tsc conformance/async top-level statement": {
+  "corpus": "conformance/async",
+  "view": "top-level statement",
+  "units": 694,
+  "compared": 213,
+  "identical": 213,
+  "outOfSubset": 481
+ },
+ "tsc conformance/async file": {
+  "corpus": "conformance/async",
+  "view": "file",
+  "units": 153,
+  "compared": 48,
+  "identical": 48,
+  "outOfSubset": 105
+ },
+ "tsc conformance/generators expression statement": {
+  "corpus": "conformance/generators",
+  "view": "expression statement",
+  "units": 67,
+  "compared": 52,
+  "identical": 52,
+  "outOfSubset": 15
+ },
+ "tsc conformance/generators top-level statement": {
+  "corpus": "conformance/generators",
+  "view": "top-level statement",
+  "units": 147,
+  "compared": 58,
+  "identical": 58,
+  "outOfSubset": 89
+ },
+ "tsc conformance/generators file": {
+  "corpus": "conformance/generators",
+  "view": "file",
+  "units": 15,
+  "compared": 2,
+  "identical": 2,
+  "outOfSubset": 13
+ },
  "estree node_modules built": {
   "corpus": "node_modules",
   "view": "expression statement",
