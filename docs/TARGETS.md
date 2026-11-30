@@ -100,19 +100,20 @@ stream the repair claims:
   anchor, a tag or a flow closer it is supplied;
 - a flow opener or closer (`[ ] { }`) changes how everything after it lexes, so it is supplied or
   taken out only where no token with a width follows it: `a: [1` gives `expected ']'` at 5.
-Measured on yaml's 9058 recovered inputs of the recovery gate (TS):
+Measured on yaml's 9058 recovered inputs of the recovery gate (TS). A fallback here is a tree whose
+root holds one `$error` over the whole input.
 
 | form | P10 violations ($missing only) | fallback | keep a missing `]` / `}` |
 |---|---|---|---|
-| no rule | 192 | 5926 (65.4%) | 1534 |
-| `:` never, brackets only at the end | 0 | 7573 (83.6%) | 1087 |
-| `:` by the kind before it, brackets only at the end (shipped) | 0 | 7126 (78.7%) | 1114 |
-| `:` and brackets never | 0 | 8194 (90.5%) | 465 |
+| no rule | 192 | 254 (2.8%) | 2262 |
+| `:` never, brackets only at the end | 0 | 1095 (12.1%) | 1605 |
+| `:` by the kind before it, brackets only at the end (shipped) | 0 | 963 (10.6%) | 1637 |
+| `:` and brackets never | 0 | 1517 (16.7%) | 983 |
 
-The 874 inputs whose repair passed P10 with no rule and fall back now are mostly a `:` supplied
-after a plain scalar, which turns that scalar into a key. The grammar happens to accept a key there,
-but the repaired text does not lex to the stream the repair claimed. To get those repairs back, the
-repaired text would have to be lexed and compared with the claimed stream.
+711 inputs fall back with the shipped rule and did not with no rule; 530 of them had a repair that
+passed P10. Their repairs mostly supply or take out a flow bracket or a `:` in the middle of the
+text, where the token after it would lex differently. To get those repairs back, the repaired text
+would have to be lexed and compared with the stream the repair claimed.
 
 Token patterns: a `lineStart()` anchor and a fixed-width lookbehind (literals and one-character
 classes; a negated class only as its leftmost item) have portable scanners. One shape is
