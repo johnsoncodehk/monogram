@@ -3979,6 +3979,8 @@ export const goTarget = defineParserTarget({
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
     const ir = portableIR(grammar, FACTS);
     if (ir.markup) throw new Error('goTarget: markup-mode grammars are not printed yet (the TS target prints them)');
+    if (ir.indent) throw new Error('goTarget: indent-mode grammars are not printed yet (the TS target prints them)');
+    if (ir.entryEmpty) throw new Error(`goTarget: an entry rule of several alternatives that can match the empty input (${ir.entry}) is not printed yet (the TS target prints it)`);
     // A shape-building parser needs Lowering.shape, which this target does not have yet: refused.
     if (opts.shape) shared.shapeFamily(shared.shapePlan(opts.shape, ir));
     const ids = buildLexIdPlan(ir);

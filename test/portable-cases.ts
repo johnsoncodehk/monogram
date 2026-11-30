@@ -16,7 +16,10 @@ import { CTX_CASES } from './context-cases.ts';
 
 // `parts`: the module's `textDialect(parts)` builds the grammar (a stage of the text dialect)
 // instead of its default export.
-export type Case = { grammar: string; path: string; parts?: Record<string, boolean>; accept: string[]; reject: string[]; tsOnly?: boolean };
+// `strictOnly`: the grammar is emitted without total parsing and its Doc path is not run. It marks
+// an INDENT grammar (src/ir/indent-family.ts): emitParser refuses `recovery` for it and its createDoc
+// refuses to open. Exit: recovery and documents of indent grammars land; the flag is deleted then.
+export type Case = { grammar: string; path: string; parts?: Record<string, boolean>; accept: string[]; reject: string[]; tsOnly?: boolean; strictOnly?: boolean };
 // A for-head's no-`in` region (`ctx({ in: false }, Expr)`, the [~In] parameter): it holds for what
 // the expression reaches but brackets (parentheses, arguments, an object, array or template, a
 // function or arrow block body), which set `in` again, and every alternative of the head that fails
@@ -1253,6 +1256,38 @@ export const CASES: Case[] = [
     ],
     reject: ['component C(a) { <p>@if (a) {y</p>; }', 'component C(a) { <p>@if (a) { </q> y }</p>; }', 'component C(a) { <p>a } b</p>; }',
       'component C(a) { <p>@if (<b/>) {y}</p>; }'],
+  },
+  {
+    // An entry rule of several alternatives, one of which matches nothing: zero tokens are an
+    // empty entry node (the interpreter's rule: ParserIR.entryEmpty); with tokens, an alternative
+    // must advance. tsOnly: the Go and Rust printers of it are the next landing's.
+    grammar: 'emptyentry', path: './fixtures/emptyentry.ts', tsOnly: true,
+    accept: ['', ' ', '1;', '1', '1 2 3', '12 ;'],
+    reject: [';', '1;;', '1; 2', 'x'],
+  },
+  {
+    // Tokens that read before their start (lex-family.ts: lineStart, lookbehind) and a repeat of
+    // two widths the pattern backs up into, in every target's string units.
+    grammar: 'anchortokens', path: './fixtures/anchortokens.ts',
+    accept: [
+      '%a', 'a\n%b', 'a\r%b', 'a\u2028%b', 'a\u2029%é', '%a\r\n%b\n\n%c', 'a #note\nb', '#note', 'a\t#n', 'a#b', 'é#あ', 'あ#b#c',
+      'a@1', 'é@22', 'あ@3 b@4', "'it''s'", "''", "''''", "'a''b''' c", "'é''あ'", "a 'q' #n", "'#' a#b",
+    ],
+    reject: ['a %b', '% a', ' @1', '@1', 'a @1', "'a''", "'", "'''", 'a# b', '1'],
+  },
+  {
+    // Indent mode (src/ir/indent-family.ts): INDENT / DEDENT / NEWLINE, block scalars, flow
+    // collections, compact notation, the plain fold, the tag-handle scope. The parity corpus adds
+    // every yaml input of the lexer goldens (portable-harness.ts parityCorpus).
+    // tsOnly: the Go and Rust printers of the indent lexer are the next landing's.
+    grammar: 'yaml', path: '../yaml.ts', tsOnly: true, strictOnly: true,
+    accept: [
+      '', '# only a comment\n', 'a: 1', 'a: 1\nb: 2\n', 'a:\n  b: c\n  d: e\nf: g\n', '- a\n- b\n', '- a: 1\n  b: 2\n- c\n',
+      'a:\n- b\n- c\n', '{a: [1, 2], b: {c: d}}', '[a,\n b]', 'k: |\n  text\n  more\nj: >-\n  folded\n', 'a: b\n  c\n',
+      '? a\n: b\n', '? - a\n: - b\n', '--- a\n...\n--- b\n', '%TAG !e! tag:x,2000:\n---\n!e!t a\n', 'a: "q\n  r"\n', "a: 'it''s'\n",
+      '&x a: *x\n', 'a: !!str b # c\n', '::\n', 'a:\tb\n',
+    ],
+    reject: ['a: [1', 'a:\n\t- b\n', '!e!t a\n', 'a: "q\nr"\n', 'k: |\n \n  \n text\n', 'a: [b\nc]\n', 'a: b: c\n', '- a\n -b: c\n  - d\n', '{a: 1}}'],
   },
   {
     // Markup mode (MarkupPlan). The inputs are test/html-conformance.ts's curated corpus (accept) and

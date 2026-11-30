@@ -140,7 +140,7 @@ type StepOp =
   | { t: 'ahead'; set: number; is: boolean }                    // zero-width: whether the next token is (is) or is not (!is) in ParserIR.tokenSets[set]
   | { t: 'aheadCtx'; set: number; is: boolean }                 // zero-width: the `ahead` test of tokenSets[set] plus the operator words of the context in force (ParserIR.ctxWords)
   | { t: 'seq'; steps: Step[]; share?: number }                 // a grouped sub-sequence (e.g. a star body `(',' Expr)`)
-  | { t: 'sameLine' }                                           // zero-width: the next token is on the same line (no preceding newline)
+  | { t: 'sameLine'; flag?: 2 | 4 }                                           // zero-width: the next token is on the same line (no preceding newline); with `flag` (an indent grammar, IndentPlan): the next token does not carry that flag (2: a comment before it, 4: a multi-line flow closed before it)
   | { t: 'assignTarget'; ctx: string; mask?: number }                // zero-width: the node just returned passes target context ctx (its pass bit: mask; assign-targets.ts)
   | { t: 'ctx'; keep: number; set: number; steps: Step[]; share?: number }   // parse the body in the word `(word & keep) | set` (ctxWord), then put back the one in force
   | { t: 'when'; mask: number; val: number }                   // zero-width: the context word in force passes `(word & mask) === val` (api.ts `when`)
@@ -630,6 +630,23 @@ export type NewlineCfg = {
   flowClose: string[];
 };
 
+// Indent mode (IndentConfig, src/grammar/types.ts): the lexer of an indent grammar is the shared
+// family's (src/ir/indent-family.ts), which reads this plan; names are token names and literal texts.
+export type IndentPlan = {
+  indentToken: string; dedentToken: string; newlineToken: string;
+  flowOpen: string[]; flowClose: string[];
+  comment: string | null; commentExcept: string | null;
+  keyValueSep: string;
+  flowSepAfter: string[];     // IndentConfig.flowSeparatorAfterTokens
+  foldTokens: string[];
+  blockScalar: { introducers: string[]; token: string; documentMarkers: string[] } | null;
+  compactIndicators: string[];
+  tagScope: { tagToken: string; directiveTokens: string[]; activateTokens: string[]; resetTokens: string[]; builtinHandles: string[]; handle: TokenPattern; directiveLead: TokenPattern } | null;
+  // Per scanned token that has one: its pattern outside flow delimiters (TokenDecl.blockPattern),
+  // whether it is matched only there (blockOnly), whether it is a quoted scalar (string).
+  variants: Record<string, { blockPattern?: TokenPattern; blockOnly?: true; string?: true }>;
+};
+
 /** How incremental reuse cuts the entry rule into top-level entries, read off the entry rule's
  *  shape once for every target. A: `star(rule)` or `star(alt(rule, ...))`, each entry one of `rules`
  *  (tried in order). B: `[opt(headRule)] star(seq(loopTok, opt(loopRule)))`, the entries being the
@@ -695,6 +712,8 @@ export type ParserIR = {
   elements: ElementPlan | null;  // null unless the grammar declares an element region
   markup: MarkupPlan | null;     // null unless the grammar declares markup mode
   newlineCfg: NewlineCfg | null;  // null unless the grammar declares `newline`
+  indent?: IndentPlan;            // an indent grammar's lexer plan (absent otherwise)
+  entryEmpty?: true;              // the entry rule has several alternatives and one matches nothing: zero tokens are an empty entry node (the interpreter's rule)
   /** Token flagged `identifier` (Unicode ID_Start/ID_Continue fallback target); null if none. */
   identToken: string | null;
   /** Identifier-like tokens (bare identifier + identifierPrefix tokens): an adjacent
@@ -1005,9 +1024,6 @@ function isNeverPat(p: TokenPattern): boolean {
 }
 
 function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
-  if (grammar.indent) {
-    throw new Error('portable: indent-sensitive grammars are out of scope (use the interpreter path); declare `newline` without `indent` for line-boundary-only mode');
-  }
 
   const a = analyzeGrammar(grammar);
   const tokenNames = a.tokenNames;
@@ -1140,6 +1156,8 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       }
       case 'not': return reservableOf(e.body) ?? notOf(altSteps(e.body));   // zero-width negative lookahead
       case 'sameLine': return { t: 'sameLine' };                  // zero-width no-newline assertion
+      case 'noCommentBefore': return { t: 'sameLine', flag: 2 };       // zero-width: no comment was skipped before the next token (indent mode)
+      case 'noMultilineFlowBefore': return { t: 'sameLine', flag: 4 }; // zero-width: the flow that closed before the next token was on one line (indent mode)
       case 'assignTarget': return { t: 'assignTarget', ctx: e.ctx };          // zero-width declared target check (assign-targets.ts)
       case 'seq': return { t: 'seq', steps: e.items.map(stepOf) };  // grouped sub-sequence (star/sep body)
       case 'sep': return { t: 'sep', elem: stepOf(e.element), delim: e.delimiter };
@@ -1319,12 +1337,12 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     return { kind: 'rd', name: r.name, alts, altNames, altFirst: [], predictive: false, altGuard: items.length > 1 ? altGuards.map((g, i) => leadOf(g, alts[i]!)) : altGuards, altDispatch: NO_DISPATCH, clean: false };
   });
   // Longest match never picks an alternative that advances nothing, and only the entry rule
-  // may match the empty input: an entry that must CHOOSE its empty alternative has no rendering.
+  // may match the empty input. An entry of several alternatives cannot choose its empty one, so
+  // the empty input is the interpreter's rule, stated once here: zero tokens are an entry node
+  // with no children (interpreter.ts "Entry"); with tokens, an alternative must advance.
   const entryDecl = grammar.rules.find((r) => r.name === findEntryRule(grammar));
-  if (entryDecl && entryDecl.body.type === 'alt' && entryDecl.body.items.length > 1 && a.exprNullable(entryDecl.body)
-    && !a.prattRules.has(entryDecl.name) && !a.leftRecSet.has(entryDecl.name)) {
-    throw new Error(`portable: entry rule ${entryDecl.name} has several alternatives and can match the empty input — not in scope (give it one alternative)`);
-  }
+  const entryEmpty = !!entryDecl && entryDecl.body.type === 'alt' && entryDecl.body.items.length > 1 && a.exprNullable(entryDecl.body)
+    && !a.prattRules.has(entryDecl.name) && !a.leftRecSet.has(entryDecl.name);
 
   // Regex-vs-division context (only if the grammar declares a regex token + config).
   let regexCtx: RegexCtx | null = null;
@@ -1369,6 +1387,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     };
   }
 
+  const indent = grammar.indent ? indentPlanOf(grammar, grammar.indent) : undefined;
   const identToken = grammar.tokens.find((t) => t.identifier)?.name ?? null;
   const elements = grammar.elements ? elementPlanOf(grammar, grammar.elements, identToken) : null;
   const markup = grammar.markup ? markupPlanOf(grammar, markupArm, puncts) : null;
@@ -1681,7 +1700,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     const f = new Set(reuse.rules.flatMap((r) => [...concrete.first1({ type: 'ref', name: r })]));
     entrySync = { lits: [...f].filter((x) => !x.startsWith(KIND)), toks: [...f].filter((x) => x.startsWith(KIND)).map((x) => x.slice(KIND.length)) };
   }
-  return { grammarName: grammar.name, entry, tokens, puncts, gtComps, rules, tokenSets, ctxWords, lookaheads, shared, forms, reuse, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), regexCtx, tpl, elements, markup, newlineCfg, identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}) };
+  return { grammarName: grammar.name, entry, tokens, puncts, gtComps, rules, tokenSets, ctxWords, lookaheads, shared, forms, reuse, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), regexCtx, tpl, elements, markup, newlineCfg, ...(indent ? { indent } : {}), ...(entryEmpty ? { entryEmpty } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}) };
 }
 
 // The step lists a rule runs: an rd rule's alternatives, a Pratt rule's NUD and LED arms.
@@ -1775,7 +1794,7 @@ export type StepLowering = {
   look(id: number, is: boolean): string;         // a lookahead runs in recognize form whatever the form around it
   ahead(set: number, is: boolean): string;
   aheadCtx(set: number, is: boolean): string;
-  sameLine(): string;
+  sameLine(flag?: 2 | 4): string;   // flag: an indent grammar's token flag (Step sameLine)
   when(mask: number, val: number): string;       // the context word in force passes (word & mask) === val
   mk?(cond: string): string;                     // statements: cond with the element-name register saved, put back after (a markup container; absent: the target prints none)
   mkTest?(op: MkOp): string;                     // a markup container's test of the register (MkOp)
@@ -1838,7 +1857,7 @@ export function stepBody(s: Step, L: StepLowering): string {
     case 'ahead': return L.ahead(s.set, s.is);
     case 'aheadCtx': return L.aheadCtx(s.set, s.is);
     case 'seq': return `(${conjOf(s.steps, L)})`;
-    case 'sameLine': return L.sameLine();
+    case 'sameLine': return L.sameLine(s.flag);
     case 'when': return L.when(s.mask, s.val);
     case 'mk': return L.inPlace('ctx', needMk(L.mk)(conjOf(s.steps, L)));
     case 'mkTest': return needMk(L.mkTest)(s.op);
@@ -2413,6 +2432,37 @@ function shareSteps(roots: Step[][]): Step[] {
 // taken only for a pattern of exactly that language; a pattern that merely begins and ends like
 // a string or a comment is scanned by its own matcher. The fast paths keep the common simple
 // tokens (and the calc/minijs grammars) on tight, readable scan code in every target.
+// An indent grammar's lexer plan. What the shared indent lexer does not implement is refused by name.
+function indentPlanOf(grammar: Grammar, c: NonNullable<Grammar['indent']>): IndentPlan {
+  const no = (what: string): never => { throw new Error(`portable: an indent grammar with ${what} is not supported (src/ir/indent-family.ts)`); };
+  if (c.rawBlock) no('`indent.rawBlock` (its signature is a regex source; no shipped grammar declares one)');
+  if (grammar.newline) no('`newline`');
+  if (grammar.elements) no('an element region');
+  for (const t of grammar.tokens) {
+    if (t.identifier || t.identifierPrefix) no(`an identifier token (${t.name})`);
+    if (t.template) no(`a template token (${t.name})`);
+    if (t.regexContext || t.flags.includes('regex')) no(`a regex token (${t.name})`);
+  }
+  if (gtComposites(grammar).length) no("composed '>' operators");
+  const variants: IndentPlan['variants'] = {};
+  for (const t of grammar.tokens) {
+    if (isNeverPat(t.pattern)) continue;
+    const v = { ...(t.blockPattern !== undefined ? { blockPattern: t.blockPattern } : {}), ...(t.blockOnly ? { blockOnly: true as const } : {}), ...(t.string ? { string: true as const } : {}) };
+    if (Object.keys(v).length) variants[t.name] = v;
+  }
+  return {
+    indentToken: c.indentToken, dedentToken: c.dedentToken, newlineToken: c.newlineToken,
+    flowOpen: [...(c.flowOpen ?? [])], flowClose: [...(c.flowClose ?? [])],
+    comment: c.comment ?? null, commentExcept: c.commentExcept ?? null,
+    keyValueSep: c.keyValueSeparator ?? ':',
+    flowSepAfter: [...(c.flowSeparatorAfterTokens ?? [])], foldTokens: [...(c.foldTokens ?? [])],
+    blockScalar: c.blockScalar ? { introducers: [...c.blockScalar.introducers], token: c.blockScalar.token, documentMarkers: [...(c.blockScalar.documentMarkers ?? [])] } : null,
+    compactIndicators: [...(c.compactIndicators ?? [])],
+    tagScope: c.tagScope ? { ...c.tagScope } : null,
+    variants,
+  };
+}
+
 function lexTok(t: TokenDecl): LexTok {
   const skip = t.flags.includes('skip');
   const delim = stringShape(t.pattern);
@@ -2774,6 +2824,7 @@ export function buildLexIdPlan(ir: ParserIR): LexIdPlan {
   const addKid = (k: string) => { if (!seenKid.has(k)) { seenKid.add(k); kids.push(k); } };
   for (const t of ir.tokens) addKid(t.name);
   if (ir.newlineCfg) addKid(ir.newlineCfg.token);
+  if (ir.indent) for (const k of [ir.indent.indentToken, ir.indent.dedentToken, ir.indent.newlineToken, ...(ir.indent.blockScalar ? [ir.indent.blockScalar.token] : [])]) addKid(k);
   if (ir.tpl) {
     addKid('$templateHead');
     addKid('$templateMiddle');
@@ -2821,6 +2872,7 @@ export function buildLexIdPlan(ir: ParserIR): LexIdPlan {
     for (const x of ir.newlineCfg.flowOpen) litTexts.add(x);
     for (const x of ir.newlineCfg.flowClose) litTexts.add(x);
   }
+  if (ir.indent) for (const x of [...ir.indent.flowOpen, ...ir.indent.flowClose, ir.indent.keyValueSep, ...ir.indent.compactIndicators]) litTexts.add(x);
 
   // Stable order: puncts longest-first (ir.puncts, never words), then the remaining non-word texts,
   // then the words, each lexicographically: the words are one range from kwLid on.
@@ -3503,7 +3555,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
       case 'ahead': return emit([REC_S_AHEAD, s.set, s.is ? 1 : 0]);
       case 'aheadCtx': return emit([REC_S_AHEADCTX, s.set, s.is ? 1 : 0]);
       case 'seq': { const b = list(s.steps); return emit([REC_S_SEQ, ref(b)]); }
-      case 'sameLine': return emit([REC_S_SAMELINE]);
+      case 'sameLine': if (s.flag !== undefined) throw new Error('portable: total parsing of an indent grammar is not supported yet (the emit option `recovery`)'); return emit([REC_S_SAMELINE]);
       case 'when': return emit([REC_S_WHEN, s.mask, s.val]);
       case 'assignTarget': throw new Error('portable recovery: unreachable (recoveryTables refuses target contexts)');
       case 'mk': case 'mkTest': throw new Error('portable recovery: markup-mode grammars have no total parsing yet (parse and parseWith are available)');
