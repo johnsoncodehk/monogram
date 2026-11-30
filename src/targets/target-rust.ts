@@ -14,7 +14,7 @@
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, tplCookedUsed, tplCookedHoles, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, binLeftOps, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, tplCookedUsed, tplCookedHoles, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -1859,24 +1859,14 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
   // table's power-of-two length (in range by construction: no bounds check).
   const row = prattOpRow(r, ids);
   const rowAt = (lid: string) => `Self::${r.name}_ROW[(${lid} as usize) & ${row.size - 1}]`;
-  // Each arm's form (assign-targets.ts; without target contexts every one but the prefix arm's is 0).
-  const fm = (i: number) => (r.nudForm ? armFormRs(r.nudForm[i]!, true) : `${nudLowForm(r, i)}`);
-  const postTokForm = (k: number) => r.postfixTokForm?.[r.postfixToks.findIndex((tok) => kidOf(ids, tok) === k)] ?? 0;
+  // Each arm's form, the postfix and binary nodes' (parser-ir prattForms); lf masks the low bits.
+  const F = prattForms(r, ir, ids), fm = (i: number) => armFormRs(F.nud[i]!, true);
   const lf = (f: string) => lowRs(ir, f);
-  // The binary node's form: not a target, plus its leaf bits and those its left operand passes.
-  // The operators a target context reads (parser-ir binLeftOps) are a switch behind the table's
-  // test bit: every other operator tests what it did without contexts and its node's form is a constant.
-  const leftOps = binLeftOps(ops);
-  const tgtFail = leftOps.length === 0 ? `${lf('form')} != 0`
-    : `match op_lid { ${leftOps.map((o) => `${o.lid} => ${o.ctx ? `(form & ${o.ctx}) != ${o.ctx}` : 'false'}, `).join('')}_ => ${lf('form')} != 0 }`;
-  const keep = leftOps.filter((o) => o.acc);
-  // A demand operator (DemandIR): its node is ASSIGNED, a left operand with a twin number goes to
-  // the cold demand_<rule> (demandFnsRs); p0 is the left operand's mark.
-  const D = ir.assignTargets?.demand, dem = demandLids(r, ids, D);
-  const binF = r.binForm ? `${1 | r.binForm.leaf}${keep.length ? ` | (if tgt { match op_lid { ${keep.map((o) => `${o.lid} => form & ${o.acc}, `).join('')}_ => 0 } } else { 0 })` : ''}` : dem.length ? `(if tgt && (${dem.map((l) => `op_lid == ${l}`).join(' || ')}) { ${1 | D!.assigned} } else { 1 })` : '1';
-  const tgtDem = dem.length ? `(${lf('form')} != 0 || (form & ${D!.defer}) != 0 && !self.demand_${r.name}(op_lid as isize, form as isize, p0, self.pos as isize))` : tgtFail;
-  // the operator's lid is read by a target context's switch and by a demand operator's test
-  const binLid = leftOps.length > 0 || dem.length > 0;
+  // The operators a target context reads are a `match` behind the table's test bit; a demand
+  // operator's left operand with a twin number goes to the cold demand_<rule> (demandFnsRs; p0 its mark).
+  const tgtDem = F.test === 'left' ? `match op_lid { ${F.leftOps.map((o) => `${o.lid} => ${o.ctx ? `(form & ${o.ctx}) != ${o.ctx}` : 'false'}, `).join('')}_ => ${lf('form')} != 0 }`
+    : F.test === 'demand' ? `(${lf('form')} != 0 || (form & ${F.defer}) != 0 && !self.demand_${r.name}(op_lid as isize, form as isize, p0, self.pos as isize))` : `${lf('form')} != 0`;
+  const binF = F.bin === 'leaf' ? `${F.binLeaf}${F.keep.length ? ` | (if tgt { match op_lid { ${F.keep.map((o) => `${o.lid} => form & ${o.acc}, `).join('')}_ => 0 } } else { 0 })` : ''}` : F.bin === 'demand' ? `(if tgt && (${F.dem.map((l) => `op_lid == ${l}`).join(' || ')}) { ${F.demForm} } else { 1 })` : '1';
   // A gated prefix operator (`await`, PrattRule.prefix's `when`) is one only where the context word
   // passes: a guard on its own arm, so no other operator's lookup reads the word.
   const preArms = ops.pre.map((p) => `${p.lid}${p.when ? ` if ctx & ${p.when.mask} == ${p.when.val}` : ''} => Some((${p.rbp}, ${p.tgt}, ${p.form}))`).join(', ');
@@ -1898,7 +1888,6 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
   const fin = finK('bin');
   // the frame's results: matched (the left handed over), and failed with the left taken
   const ret = T ? 'true' : 'Some(left)', noneRet = T ? 'self.scratch.truncate(lsb); return false;' : 'return None;';
-  const postKey = (kid: number) => `post${r.postfixToks.findIndex((tok) => kidOf(ids, tok) === kid)}`;
   const L: PrattLowering = {
     steps: rsSteps(ids, 'self', false, false),   // no body guards in Pratt arms (see rsSteps)
     ifAll: ifRs,
@@ -1980,16 +1969,16 @@ ${cases.map((c) => `                ${c.idx} => {\n${c.arms.map((a) => `        
                 _ => {}
             }`,
     postfixToks: (kids) => `            match t.kid {
-${kids.map((k) => `                ${k} => { if !tail_closed { ${T ? '' : 'let sb = self.scratch.len(); self.scratch.push(left.h); '}self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; ${finK(postKey(k))} form = ${postTokForm(k)}; continue; } }`).join('\n')}
+${kids.map((k) => `                ${k} => { if !tail_closed { ${T ? '' : 'let sb = self.scratch.len(); self.scratch.push(left.h); '}self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; ${finK(F.postTok(k).key)} form = ${F.postTok(k).form}; continue; } }`).join('\n')}
                 _ => {}
             }`,
     postfixTpl: (hole) => `
-            if !tail_closed && t.kid == ${kidOf(ids, '$templateHead')} { ${T ? `if self.match_template(Self::parse_${hole}) { ` : `if let Some(n) = self.match_template(Self::parse_${hole}) { let sb = self.scratch.len(); if left.present { self.scratch.push(left.h); } if n.present { self.scratch.push(n.h); } `}${finK(ir.tpl ? postKey(kidOf(ids, ir.tpl.token)) : 'post0')} form = ${ir.tpl ? postTokForm(kidOf(ids, ir.tpl.token)) : 0}; continue; } }`,
+            if !tail_closed && t.kid == ${kidOf(ids, '$templateHead')} { ${T ? `if self.match_template(Self::parse_${hole}) { ` : `if let Some(n) = self.match_template(Self::parse_${hole}) { let sb = self.scratch.len(); if left.present { self.scratch.push(left.h); } if n.present { self.scratch.push(n.h); } `}${finK(F.tpl.key)} form = ${F.tpl.form}; continue; } }`,
     // a postfix lbp of 0 is no postfix operator (min_bp >= 0)
-    postfixOp: `            if row & ${OP_ROW.bpMask << OP_ROW.postShift} != 0 && ((row >> ${OP_ROW.postShift}) & ${OP_ROW.bpMask}) as i64 > min_bp && !tail_closed${r.postfixSameLine ? ' && !t.nl' : ''} { if row & ${OP_ROW.postTgt} != 0 && ${lf('form')} != 0 { ${noneRet} } ${T ? '' : 'let sb = self.scratch.len(); self.scratch.push(left.h); '}self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1; ${finK('postop')} tail_closed = true; form = ${r.postForm ?? 1}; continue; }`,
+    postfixOp: `            if row & ${OP_ROW.bpMask << OP_ROW.postShift} != 0 && ((row >> ${OP_ROW.postShift}) & ${OP_ROW.bpMask}) as i64 > min_bp && !tail_closed${r.postfixSameLine ? ' && !t.nl' : ''} { if row & ${OP_ROW.postTgt} != 0 && ${lf('form')} != 0 { ${noneRet} } ${T ? '' : 'let sb = self.scratch.len(); self.scratch.push(left.h); '}self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1; ${finK('postop')} tail_closed = true; form = ${F.post}; continue; }`,
     noBinary: `            break;
         }`,
-    get binary() { return `            let (${binLid ? 'op_lid, ' : ''}op_n, op_end, row) = if row & ${OP_ROW.lead} != 0 { let (l, n, e) = self.${rsLib('op_read')}(t); (${binLid ? 'l, ' : ''}n, e, ${rowAt('l')}) } else { (${binLid ? 't.lid, ' : ''}1, t.end, row) };
+    get binary() { return `            let (${F.lid ? 'op_lid, ' : ''}op_n, op_end, row) = if row & ${OP_ROW.lead} != 0 { let (l, n, e) = self.${rsLib('op_read')}(t); (${F.lid ? 'l, ' : ''}n, e, ${rowAt('l')}) } else { (${F.lid ? 't.lid, ' : ''}1, t.end, row) };
             let lbp = (row & ${OP_ROW.bpMask}) as i64;
             if lbp <= min_bp { break; }
             let rbp = ((row >> ${OP_ROW.rbpShift}) & ${OP_ROW.bpMask}) as i64; let tgt = row & ${OP_ROW.test} != 0; let no_unary = row & ${OP_ROW.noUnary} != 0;
@@ -2012,7 +2001,7 @@ ${kids.map((k) => `                ${k} => { if !tail_closed { ${T ? '' : 'let s
 ${preArms ? `    fn ${r.name}_pre(op: u16${preGated ? ', ctx: u8' : ''}) -> Option<(i64, bool, u8)> { match op { ${preArms}, _ => None } }
 ` : '' /* no prefix operator: no prefix arm calls it */}`,
     // Rust's `loop` takes no label here: a led's `continue` / `break` are the innermost loop's.
-    bpOpen: (_label, nudBp, bp, tail) => `    fn ${r.name}_bp(&mut self${bp ? ', min_bp: i64' : ''}) -> ${rsRuleTy()} {${dem.length ? '\n        let p0 = self.pos as isize;' : ''}
+    bpOpen: (_label, nudBp, bp, tail) => `    fn ${r.name}_bp(&mut self${bp ? ', min_bp: i64' : ''}) -> ${rsRuleTy()} {${F.dem.length ? '\n        let p0 = self.pos as isize;' : ''}
         ${T ? `let lsb = self.scratch.len(); let lpos = self.pos;
         if !self.${r.name}_nud(${nudBp ? 'min_bp' : ''}) { return false; }` : `let mut left = self.${r.name}_nud(${nudBp ? 'min_bp' : ''})?;`}
         let mut form = self.form;

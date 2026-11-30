@@ -6,7 +6,7 @@
 // portable logic surfaces here before Go/Rust are compiled.
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ReusePlan, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { MK_OPS, tplCookedUsed, tplCookedHoles, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, nudLowForm, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, binLeftOps, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, tplCookedUsed, tplCookedHoles, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -1158,26 +1158,15 @@ const capTs = (cap: NodeCap): string => (cap === 'arm' ? 'true' : cap === 'tail'
 const NUD_FAIL_TS = '{ return nudNone(); }';
 function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
   const d = r.nudDispatch;
-  // Each arm's form (assign-targets.ts; without target contexts every one but the prefix arm's is 0).
-  const fm = (i: number) => (r.nudForm ? armFormTs(r.nudForm[i]!, true) : `${nudLowForm(r, i)}`);
-  const postTokForm = (k: number) => r.postfixTokForm?.[r.postfixToks.findIndex((tok) => kidOf(ids, tok) === k)] ?? 0;
+  // Each arm's form, the postfix and binary nodes' (parser-ir prattForms); lf masks the low bits.
+  const F = prattForms(r, ir, ids), fm = (i: number) => armFormTs(F.nud[i]!, true);
   const lf = (f: string) => lowTs(ir, f);
-  // The binary node's form: not a target, plus its leaf bits and those its left operand passes.
-  // The operators a target context reads (parser-ir binLeftOps) are a switch behind the table's
-  // test bit: every other operator tests what it did without contexts and its node's form is a constant.
-  const leftOps = binLeftOps(prattOpTables(r, ids));
-  // The demand operators of this rule (DemandIR.ops): their node is ASSIGNED, and a left operand
-  // with a twin number goes to the cold `<rule>_demand` (demandFnsTs).
-  const D = ir.assignTargets?.demand;
-  const dem = demandLids(r, ids, D);
-  const tgtFail = `(${leftOps.map((o) => `opLid === ${o.lid} ? ${o.ctx ? `(form & ${o.ctx}) !== ${o.ctx}` : 'false'} : `).join('')}${lf('form')} !== 0)`;
-  const keep = leftOps.filter((o) => o.acc);
-  const binF = r.binForm ? `${1 | r.binForm.leaf}${keep.length ? ` | ((info & ${OP_ROW.test}) !== 0 ? ${keep.map((o) => `opLid === ${o.lid} ? form & ${o.acc} : `).join('')}0 : 0)` : ''}` : dem.length ? `((info & ${OP_ROW.test}) !== 0 && (${dem.map((l) => `opLid === ${l}`).join(' || ')}) ? ${1 | D!.assigned} : 1)` : '1';
+  // The operators a target context reads are a ternary chain behind the table's test bit.
+  const tgtFail = `(${F.leftOps.map((o) => `opLid === ${o.lid} ? ${o.ctx ? `(form & ${o.ctx}) !== ${o.ctx}` : 'false'} : `).join('')}${lf('form')} !== 0)`;
+  const binF = F.bin === 'leaf' ? `${F.binLeaf}${F.keep.length ? ` | ((info & ${OP_ROW.test}) !== 0 ? ${F.keep.map((o) => `opLid === ${o.lid} ? form & ${o.acc} : `).join('')}0 : 0)` : ''}` : F.bin === 'demand' ? `((info & ${OP_ROW.test}) !== 0 && (${F.dem.map((l) => `opLid === ${l}`).join(' || ')}) ? ${F.demForm} : 1)` : '1';
   // A NUD arm that won: its node at slot c finished (`fin`), _keep moves it over the best it beat.
   const won = (i: number, fin: string, form: string, tail: boolean, capped: string) =>
     `${fin === 'finR' ? finRTs(r.name, `nud${i}`, 'c', 'save') : finPTs(r.name, `nud${i}`, 'c')}; _keep(b, c); bestPos = pos;${markTs(d, i)} bf = ${form}; bt = ${tail}; bc = ${capped};`;
-  // The postfix token arm a token kind (or the template head) selects: the first one declared.
-  const postKey = (kid: number) => `post${r.postfixToks.findIndex((tok) => kidOf(ids, tok) === kid)}`;
   const L: PrattLowering = {
     steps: tsSteps(ids, 'w'),
     ifAll: ifTs,
@@ -1248,15 +1237,15 @@ ${cases.map((c) => `      case ${c.idx}:\n${c.arms.map((a) => `      ${a}`).join
     }`,
     postfixToks: (kids) => `    switch (t.kid) {
 ${kids.map((k) => `      case ${k}:
-        if (!tailClosed) { leafSlotW(tok_kind(t), t); pos++; ${finPTs(r.name, postKey(k), 'b')}; form = ${postTokForm(k)}; continue ledLoop; }
+        if (!tailClosed) { leafSlotW(tok_kind(t), t); pos++; ${finPTs(r.name, F.postTok(k).key, 'b')}; form = ${F.postTok(k).form}; continue ledLoop; }
         break;`).join('\n')}
     }`,
     postfixTpl: (hole) => `
-    if (!tailClosed && t.kid === ${kidOf(ids, '$templateHead')}) { if (matchTemplateW(parse${hole}W)) { ${finPTs(r.name, ir.tpl ? postKey(kidOf(ids, ir.tpl.token)) : 'post0', 'b')}; form = ${ir.tpl ? postTokForm(kidOf(ids, ir.tpl.token)) : 0}; continue ledLoop; } }`,
+    if (!tailClosed && t.kid === ${kidOf(ids, '$templateHead')}) { if (matchTemplateW(parse${hole}W)) { ${finPTs(r.name, F.tpl.key, 'b')}; form = ${F.tpl.form}; continue ledLoop; } }`,
     // a postfix lbp of 0 is no postfix operator (minBp >= 0)
     postfixOp: `    if ((row & ${OP_ROW.bpMask << OP_ROW.postShift}) !== 0 && (row >>> ${OP_ROW.postShift} & ${OP_ROW.bpMask}) > minBp && !tailClosed${r.postfixSameLine ? ' && !t.nl' : ''}) {
       if (${lf('form')} !== 0 && (row & ${OP_ROW.postTgt}) !== 0) { _n = b; return false; }
-      leafSlotW('$operator', t); pos++; ${finPTs(r.name, 'postop', 'b')}; tailClosed = true; form = ${r.postForm ?? 1}; continue;
+      leafSlotW('$operator', t); pos++; ${finPTs(r.name, 'postop', 'b')}; tailClosed = true; form = ${F.post}; continue;
     }`,
     noBinary: `    break;
   }`,
@@ -1264,7 +1253,7 @@ ${kids.map((k) => `      case ${k}:
     binary: `${ids.gtComps.length === 0 ? `    const opLid = t.lid, info = row; _opN = 1; _opEnd = t.end;` : `    let opLid = t.lid, info = row;
     if ((row & ${OP_ROW.lead}) !== 0) { opLid = _opLid(t); info = ${r.name}_ROW[opLid]!; } else { _opN = 1; _opEnd = t.end; }`}
     if ((info & ${OP_ROW.bpMask}) <= minBp) break;
-    if ((info & ${OP_ROW.test}) !== 0 && ${leftOps.length ? tgtFail : dem.length ? `(${lf('form')} !== 0 || (form & ${D!.defer}) !== 0 && !${r.name}_demand(opLid, form, p0, pos))` : `${lf('form')} !== 0`} || (info & ${OP_ROW.noUnary}) !== 0 && ${lf('form')} === 2) { _n = b; return false; }
+    if ((info & ${OP_ROW.test}) !== 0 && ${F.test === 'left' ? tgtFail : F.test === 'demand' ? `(${lf('form')} !== 0 || (form & ${F.defer}) !== 0 && !${r.name}_demand(opLid, form, p0, pos))` : `${lf('form')} !== 0`} || (info & ${OP_ROW.noUnary}) !== 0 && ${lf('form')} === 2) { _n = b; return false; }
     const ledSave = pos;
     opLeafW(t, opLid);
     pos += _opN;${rsOf(r.name) ? `
@@ -1279,7 +1268,7 @@ function parse${r.name}W(): boolean {
   return ${r.name}_bpW(${bp ? '0' : ''});
 }`,
     bpOpen: (label, nudBp, bp, tail) => `function ${r.name}_bpW(${bp ? 'minBp: number' : ''}): boolean {
-  const b = _n;${rsOf(r.name) ? ' const p0 = pos; let nr = 0;' : dem.length ? ' const p0 = pos;' : ''}
+  const b = _n;${rsOf(r.name) ? ' const p0 = pos; let nr = 0;' : F.dem.length ? ' const p0 = pos;' : ''}
   if (!${r.name}_nudW(${nudBp ? 'minBp' : ''})) return false;
   let form = _form;
   if (_capped) return true;   // an assignment-level arrow admits no led${tail === 'none' ? '' : `
