@@ -154,6 +154,8 @@ export interface RawEmbed {
   // inside a `meta.tag.<name>` region (so a markup `inject` aimed at tags applies there), its body by
   // the default embed again (recursively). Cannot be combined with `forceClose` (a line holding any
   // close tag drops that body). ABSENT / false → the body ends at the first close tag.
+  // TRANSITION: syntax stated as an option. End state: the template language's syntax is grammar
+  // rules and the TextMate injection is derived from them; this option is removed when that derivation lands.
   nests?: boolean;
   // Tag NAMES that, in the DEFAULT dialect's markup body, are not elements of the embedded language but
   // COMPONENTS of the template language (Vue: a capitalised name, `<Div />`, `<MyComp>`). Such a start tag
@@ -161,6 +163,8 @@ export interface RawEmbed {
   // `meta.tag.<name>` region (where a markup inject aimed at tags applies) — and may end with `/>`; the
   // embedded grammar would read `<Div />` as its own `<div>` (whose `/` an HTML grammar flags). The close
   // tag stays the embed's. Cannot be combined with `forceClose`. ABSENT → every tag is the embed's.
+  // TRANSITION: syntax stated as an option. End state: the template language's syntax is grammar
+  // rules and the TextMate injection is derived from them; this option is removed when that derivation lands.
   componentName?: TokenPattern;
 }
 
@@ -427,18 +431,27 @@ export interface MarkupInject {
     // besides whitespace and the markup's own tag delimiters: a directive may start right after one and
     // ends right before one. Pug's attribute list `div(@click="go()", v-else)` → ['(', ',', ')'].
     // ABSENT → only whitespace and the tag delimiters.
+    // TRANSITION: it describes the HOST template language the injection targets, not this
+    // grammar's syntax. It stays, but moves to the injection target it describes when the directive
+    // injection is derived from the template language's grammar rules.
     attributeDelimiters?: string[];
     // The long form's ARGUMENT separator (`v-bind:href`, `v-on:click` → ':'). An argument may itself contain
     // it (`@update:show`, `:xlink:href`): each further part is scoped like the argument, the separator
     // `eqScope`. ABSENT → the long form takes no argument.
+    // TRANSITION: syntax stated as an option. End state: the template language's syntax is grammar
+    // rules and the TextMate injection is derived from them; this option is removed when that derivation lands.
     argumentSeparator?: string;
     // The character that introduces a directive MODIFIER after its name or argument (`v-model.trim`,
     // `@click.once` → '.'): the character is scoped `eqScope`, the modifier `nameScope`. ABSENT → none.
+    // TRANSITION: syntax stated as an option. End state: the template language's syntax is grammar
+    // rules and the TextMate injection is derived from them; this option is removed when that derivation lands.
     modifier?: string;
     // Attributes whose VALUE embeds a language inside the injected tags, in the shape of
     // `MarkupConfig.attributeEmbed` (Vue: `style="…"` → source.css#rule-list-innards, which a host
     // template grammar may leave a flat string). Delimited like a directive; the name is scoped
     // `nameScope`, the `=` `eqScope`, the quotes `valueString`. ABSENT → none.
+    // TRANSITION: syntax stated as an option. End state: the template language's syntax is grammar
+    // rules and the TextMate injection is derived from them; this option is removed when that derivation lands.
     attributeEmbed?: MarkupConfig['attributeEmbed'];
   };
 }
