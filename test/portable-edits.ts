@@ -144,6 +144,9 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
   // An `adjacent` test reads the gap before a token: edits that open and close the gaps of a dotted
   // name and of a top-level entry glued to the one before (test/fixtures/adjjs.ts).
   adjjs: [{ doc: 'a.b;.c;x;', ins: [' ', '.', 'a'] }],
+  // A markup grammar whose attributes are tokens (test/fixtures/tplattr.ts): edits that split and
+  // join a directive's glued parts, open and close a tag, and make text of a keyword (`v-if`).
+  tplattr: [{ doc: '<a @u:s.o="x" v-if>v-if</a>', ins: [' ', '.', ':', '@', '<', '>', '/', '=', '"', 'v'] }],
   yaml: [
     { doc: 'a: 1\nb:\n  - c\n  - d # n\ne: [f, {g: h}]\n', ins: INDENT_INS },
     { doc: 'k: |\n  t\nj: "q\n  r"\n# c\nm: n  \n  o\n', ins: INDENT_INS },

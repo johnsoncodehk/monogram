@@ -932,7 +932,12 @@ export const tplEndKids = (ir: ParserIR, ids: LexIdPlan): number[] => (ir.tpl ? 
 // The kinds of an element region's own tokens. They carry no literal id (0), whatever their text:
 // the parser matches a literal by its id alone, and a region token is never a literal (the
 // interpreter's lexer records 0 for them too). A Doc that rebuilds ids from text tests this class.
-export const regionKids = (ir: ParserIR, ids: LexIdPlan): number[] => [...elementTokens(ir.elements), ...markupTokens(ir.markup)].map((n) => kidOf(ids, n));
+// A markup-mode token carries a keyword's id when its text is one (lex-family.ts markupKeywords),
+// so it is in this class only in a grammar without keyword literals, and in markupKwKids otherwise.
+const hasKeywords = (ids: LexIdPlan): boolean => ids.lids.slice(1).some(isKeywordLiteral);
+export const regionKids = (ir: ParserIR, ids: LexIdPlan): number[] => [...elementTokens(ir.elements), ...(hasKeywords(ids) ? [] : markupTokens(ir.markup))].map((n) => kidOf(ids, n));
+/** The markup-mode tokens whose literal id a Doc rebuilds by the keyword lookup alone (MK_KW_FN). */
+export const markupKwKids = (ir: ParserIR, ids: LexIdPlan): number[] => (hasKeywords(ids) ? markupTokens(ir.markup).map((n) => kidOf(ids, n)) : []);
 // The token names an element region lexes itself (never the ordinary scan).
 // The brace counting of an element lexer's holes (frame kinds 0 template hole, 1 element hole):
 // per punctuation literal, the frame kinds whose count it changes and by how much (a count sits
@@ -982,9 +987,7 @@ function markupPlanOf(grammar: Grammar, arm: MarkupContainer | null, puncts: str
   const m = grammar.markup!;
   const no = (what: string): never => { throw new Error(`portable: markup mode: ${what}`); };
   if (grammar.elements || grammar.newline || grammar.tokens.some((t) => t.template || t.regexContext)) no('with an element region, newline mode, a template, a regex-context or a skip token (no lexer covers the combination)');
-  const lits = new Set<string>();
-  for (const r of grammar.rules) for (const l of collectLiterals(r.body)) lits.add(l);
-  if ([...lits].some(isKeywordLiteral) || grammar.precs.length) no('keyword literals or operators (a markup token carries no literal id)');
+  if (grammar.precs.length) no('operators');
   const ascii = (x: string) => [...x].every((c) => c.charCodeAt(0) < 128);
   const delims = [m.tagOpen, m.tagClose, ...(m.closeMarker ? [m.closeMarker] : []), ...(m.attributeAssign ? [m.attributeAssign] : [])];
   if (!delims.every((d) => d.length > 0 && ascii(d) && puncts.includes(d))) no('a delimiter that is not an ASCII punctuation literal of the rules');
@@ -994,11 +997,17 @@ function markupPlanOf(grammar: Grammar, arm: MarkupContainer | null, puncts: str
   if (!names.every(ascii)) no('a tag name beyond ASCII');
   // A tag name is compared by lowercasing (the interpreter's toLowerCase). That is the ASCII fold
   // (and U+212A, which lowercases to k) only where an open tag's name is ASCII: the tag opens before
-  // an ASCII unit only, and after the name every unit beyond ASCII is the attribute name's (so the
-  // identifier token never extends over one).
+  // an ASCII unit only (tagOpenAfter), what the ordinary scan may lex there holds ASCII units only,
+  // and no identifier's run goes on over a unit beyond ASCII (the interpreter's identifier
+  // extension, which the markup lexers leave out): an identifier-like token is taken only with an
+  // attribute-name token that is a run of a negated ASCII class, which in a tag takes every such
+  // unit first. Without an attribute-name token, a tag's attributes are the ordinary scan's tokens.
+  if (m.tagOpenAfter === undefined) no('a tag name could hold letters beyond ASCII (needs tagOpenAfter)');
   const attr = m.attributeNameToken ? grammar.tokens.find((t) => t.name === m.attributeNameToken)?.pattern : undefined;
   const takesWide = (p: TokenPattern | undefined): boolean => typeof p === 'object' && p.type === 'repeat' && p.min >= 1 && p.greedy && typeof p.body === 'object' && p.body.type === 'charClass' && p.body.negate && p.body.items.every((it) => (it.type === 'char' ? it.value : it.to).charCodeAt(0) < 128);
-  if (m.tagOpenAfter === undefined || !takesWide(attr)) no('a tag name could hold letters beyond ASCII (needs tagOpenAfter, and an attributeNameToken that is a run of a negated ASCII class)');
+  if (m.attributeNameToken !== undefined && !takesWide(attr)) no('an attributeNameToken that is not a run of a negated ASCII class (it takes every unit beyond ASCII in a tag)');
+  const identLike = grammar.tokens.filter((t) => t.identifier || t.identifierPrefix);
+  if (identLike.length && m.attributeNameToken === undefined) no(`identifier token ${identLike[0]!.name} without an attributeNameToken: the interpreter extends an identifier over the units beyond ASCII that follow it where no token takes them, which the markup lexers do not`);
   // tagOpenAfter is a regex class body: single characters and a-z ranges, a backslash before a literal one.
   const opensAfter: CharRange[] = [];
   const body = [...m.tagOpenAfter!];
@@ -1011,6 +1020,14 @@ function markupPlanOf(grammar: Grammar, arm: MarkupContainer | null, puncts: str
     if (c.charCodeAt(0) > 127 || hi.charCodeAt(0) > 127) no('tagOpenAfter beyond ASCII');
     opensAfter.push([c.charCodeAt(0), hi.charCodeAt(0)]);
   }
+  const atName = (first: readonly CodeRange[]): boolean => first.some(([lo, hi]) => opensAfter.some(([a, b]) => lo <= b && a <= hi));
+  const region = new Set([m.textToken, m.comment?.token, m.rawText?.token, m.voidNameToken, m.unquotedValueToken, m.attributeNameToken]);
+  for (const t of grammar.tokens) {
+    if (region.has(t.name)) continue;
+    const i = info(t.pattern);
+    if (atName(i.first) && i.chars.some(([, hi]) => hi > 127)) no(`token ${t.name} may begin a tag's name and hold a character beyond ASCII`);
+  }
+  for (const p of puncts) if (atName([[p.charCodeAt(0), p.charCodeAt(0)]]) && !ascii(p)) no(`the punctuation ${JSON.stringify(p)} may begin a tag's name and holds a character beyond ASCII`);
   const tok = (name: string | undefined, what: string): string | null => (name === undefined ? null : grammar.tokens.some((t) => t.name === name) ? name : no(`${what} names ${name}, which is not a token`));
   const quotes = m.attributeQuotes ?? ['"', "'"];
   const cls = (codes: number[]): TokenPattern => ({ type: 'charClass', negate: false, items: codes.map((c) => ({ type: 'char' as const, value: String.fromCharCode(c) })) });

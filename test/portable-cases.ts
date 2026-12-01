@@ -588,6 +588,24 @@ export const CASES: Case[] = [
     reject: ['a . b;', 'a .b;', 'a. b;', 'a/**/.b;', 'a.\nb;', 'a.b. c;', 'a; .b;', '.b;'],
   },
   {
+    // A markup grammar whose attributes are several tokens and rules (no attribute-name token): a
+    // template directive's parts glued by `adjacent`, and `v-if` a keyword literal. In a tag, after
+    // its name, the ordinary scan lexes; the machine's own tokens (text, an unquoted value) carry a
+    // keyword's literal id as the interpreter gives it (`v-if` as text, as an unquoted value).
+    grammar: 'tplattr', path: './fixtures/tplattr.ts',
+    accept: [
+      '<a @update:show.once="open = $event"></a>', '<a v-model:title.trim="title"></a>', '<a :[key]="v"></a>',
+      '<a #default></a>', '<a .prop="x"></a>', '<a v-if="ok"></a>', '<a class="a"></a>', '<a data-x></a>',
+      '<a xlink:href="#a"></a>', '<a (e)="x" $x _ngcontent-c0 é=1 *ngIf=y></a>', '<br v-if=ok/>', '<a @click = "x" v-if:x>v-if</a>',
+      '<p a=v-if>x</p>', '<script v-if>a</b></script>', '<a\n  @click="x"\n  :a.b>t</a>', '<A V-IF></a>', '<a v-on:click.stop.prevent="go(1)" :xlink:href="u"></a>', '<a x=true y=truer z="true">true</a>',
+      // a unit beyond ASCII after a name part begins a Generic token: `<scripté>` is a script element
+      '<a dataé=1></a>', '<scripté>x</a>',
+    ],
+    // `@ click`, `v-model . trim`: the parts do not touch, so they are not one directive (and a
+    // lone `@` / `.` begins none).
+    reject: ['<a @ click="x"></a>', '<a v-model . trim="x"></a>', '<a @click. once></a>', '<a></é>', '<a v-if=></a>', '<a [k]></a>', '<a :></a>'],
+  },
+  {
     // capBelow (assignment-level) arrow functions: a NUD parsed only when minBp < the
     // connector's bp, admitting NO led once parsed; the `(x) => y` vs `(x)` ambiguity is
     // resolved by longest-match ordering (the arrow is tried first, falls back to grouping).

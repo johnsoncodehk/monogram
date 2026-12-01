@@ -111,7 +111,7 @@ const RECOVERY_FARTHEST_FLOOR: Record<string, number> = { javascript: 5329, type
 // the branch measures 315/480 and 685/1112 exactly, on every target.
 const RECOVERY_SINGLE_RECORD: Record<string, [number, number]> = {
   javascript: [339, 557], typescript: [723, 1229], calc: [25, 29], cappedcalc: [18, 20], envspec: [11, 15], envtpl: [4, 6],
-  html: [22, 35], wholeentry: [10, 11], prattentry: [4, 6], emptyentry: [2, 3], indentframe: [7, 10], yaml: [4, 22], nestedentry: [9, 14],
+  html: [22, 35], wholeentry: [10, 11], prattentry: [4, 6], emptyentry: [2, 3], indentframe: [7, 10], yaml: [4, 22], nestedentry: [9, 14], tplattr: [15, 19],
 };
 const FARTHEST_HINT = / \[farthest: offset (\d+) near [\s\S]*\]$/;
 // P10 EXPECTED-FAIL on `$missing`-only repairs, by class. GREEDY CAPTURE: the repair is right by
@@ -421,14 +421,31 @@ async function verifyMeasure(c: Case, grammar: Grammar, srcs: string[]): Promise
 // are reported, not compared). The targets interpret alike: two targets whose parse plans are one
 // (the same PortableFacts, so the same table) take the same step count on every input (a plan with
 // more guards takes fewer steps). Termination (recovery-1/DESIGN.md): the steps of a run are at most
-// INTERP_K × (tokens + 1) × rules, with k recorded here from the measurement.
+// INTERP_K × (tokens + 1) × rules, with k recorded here from the measurement; a grammar whose
+// measured k is above it has its own entry in INTERP_K_RECORD, with the reason.
 const INTERP_ALL = 1 << 30, INTERP_MIXED = 2;
 const INTERP_K = 3;
+// tplattr (land/markup-attribute-tokens): linear, k tending to 45 steps per directive / 7 rules =
+// 6.4 (`<a` + n × ` v-if` + `> < a`: n 3 / 12 / 24 / 48 take 172 / 577 / 1117 / 2197 steps, k 3.07 /
+// 4.85 / 5.50 / 5.92). Two factors, measured at n = 48:
+// - x3, the start tag's attributes parsed again in each Element arm that reaches them (void, self-
+//   closing, container, raw text to EOF; the void arm stops at the name): with the container arm
+//   alone k is 2.00. The interpreter's behaviour for arms that share a prefix (each arm runs from
+//   its first item; nothing of `'<' Name many(Attr)` is kept across arms), and html.ts has it too.
+//   html sits at 2.556 with 48 attributes because its attribute is one token and one arm (about 3
+//   steps per attribute per Element arm, over 4 rules); here one is about 15 (Attr's three arms
+//   tried for the longest match, Directive's three, their opt / many / adjacent tests, over 7 rules).
+// - Directive's three arms, each with its own modifiers and value tail: the fixture's shape. With the
+//   tail written once after a head rule (`[Head, many(adjacent, '.', adjacent, Name), opt(Value)]`) k
+//   is 4.50 over 8 rules; Attr's three arms remain, also the fixture's.
+// OWED: neither is fixed here; trigger: landing 3's real template grammar measured against INTERP_K.
+const INTERP_K_RECORD: Record<string, number> = { tplattr: 6.5 };
 const interpRef = new Map<string, number[]>();
 const FACTS_OF: Record<string, PortableFacts> = { typescript: TS_FACTS, go: GO_FACTS, rust: RS_FACTS };
 function interpCheck(c: Case, grammar: Grammar, r: Runner, srcs: string[], own: Outcome[], tokenize: (s: string) => Tok[], bad: string[]): void {
   const at = (i: number) => JSON.stringify(srcs[i]!.length > 90 ? srcs[i]!.slice(0, 90) + '…' : srcs[i]);
   const nRules = portableIR(grammar).rules.length;
+  const kBound = INTERP_K_RECORD[c.grammar] ?? INTERP_K;
   for (const depth of [INTERP_ALL, INTERP_MIXED]) {
     const got = r.interp(srcs, depth);
     const key = `${c.grammar}/${depth}/${JSON.stringify(FACTS_OF[r.label])}`;
@@ -446,9 +463,9 @@ function interpCheck(c: Case, grammar: Grammar, r: Runner, srcs: string[], own: 
       try { nTok = tokenize(srcs[i]!).length; } catch { /* a lexer error: the interpreter takes no step */ }
       const bound = (nTok + 1) * nRules;
       maxK = Math.max(maxK, g.steps / bound);
-      if (g.steps > INTERP_K * bound) bad.push(`interpreter (depth ${depth}): ${g.steps} steps, over the bound ${INTERP_K} × (tokens + 1) × ${nRules} rules — ${at(i)}`);
+      if (g.steps > kBound * bound) bad.push(`interpreter (depth ${depth}): ${g.steps} steps, over the bound ${kBound} × (tokens + 1) × ${nRules} rules — ${at(i)}`);
     });
-    console.log(`  ${c.grammar}/${r.label}: interpreter ${depth === INTERP_ALL ? 'forced (every level)' : `${depth} levels`} ≡ native: ${ok} accepted, ${rej} rejected${r.label === 'typescript' ? `, leaves equal on ${leafEq}` : (ref ? ', steps ≡ the target of the same plan' : ', the first of its plan')}; steps ≤ ${maxK.toFixed(3)} × (tokens + 1) × rules`);
+    console.log(`  ${c.grammar}/${r.label}: interpreter ${depth === INTERP_ALL ? 'forced (every level)' : `${depth} levels`} ≡ native: ${ok} accepted, ${rej} rejected${r.label === 'typescript' ? `, leaves equal on ${leafEq}` : (ref ? ', steps ≡ the target of the same plan' : ', the first of its plan')}; steps ≤ ${maxK.toFixed(3)} × (tokens + 1) × rules (bound ${kBound})`);
   }
 }
 
@@ -679,7 +696,7 @@ function lexTotalClass(c: Case, runners: Runner[], tokenize: (s: string) => Tok[
 // whose whole-scope entry needs a token (an rd and a Pratt rule: the entry's node holds an extra
 // token before it), and indentframe / yaml (an indent lexer: zero-width layout tokens, token flags
 // (REC_S_FLAG), state kinds never supplied), and nestedentry (measure, then build), on their lists.
-const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envtpl', 'envspec', 'html', 'wholeentry', 'prattentry', 'emptyentry', 'indentframe', 'yaml', 'nestedentry']);
+const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envtpl', 'envspec', 'html', 'wholeentry', 'prattentry', 'emptyentry', 'indentframe', 'yaml', 'nestedentry', 'tplattr']);
 for (const p of await prepareAll(selectedCases().filter((c) => RECOVERY_GRAMMARS.has(c.grammar)))) {
   if (!RECOVERY_GRAMMARS.has(p.c.grammar)) continue;
   const { c, grammar, runners, oracleOut, tokenize } = p;

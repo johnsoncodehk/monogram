@@ -7,7 +7,7 @@
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ReusePlan, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { MK_OPS, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, markupKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -176,7 +176,7 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
     : `${stateful ? 'emit' : 'push'}(pos, e, ${kid}, ${lidCallTs(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src.slice(pos, e)')}); `;
   // Identifier(-prefixed) token: fold a trailing non-ASCII ID_Continue run into the match
   // (caf|é → café), mirroring the interpreter's uniIdentContReY extension (lexer.ts).
-  // (Markup mode: after a tag's name every unit beyond ASCII is the attribute name's, MarkupPlan.)
+  // (Markup mode extends none: MarkupPlan takes an identifier only with an attribute-name token, which takes every unit beyond ASCII in a tag.)
   const ext = identLike.has(name) && !ir.markup ? 'e = lx_ext(src, e); ' : '';
   // An identifier whose escapes spell no IdentifierName is the lexer error -2 - e (lex-family.ts);
   // a total lex records it and delivers the identifier (its diagnostic: lexDiags).
@@ -262,6 +262,7 @@ function newlineParts(nl: NewlineCfg, pushFn: string, ids: LexIdPlan): { state: 
 // push. There is no lexFrom: the mode is not recorded per token, so an edit lexes the text again.
 function markupLexerTS(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, p: { scans: string; consts: string; nlWs: string; cascade: string; tail: string }): string {
   const m = ir.markup!;
+  const kw = shared.markupKeywords(ir).length ? `${shared.markupFn('kw')}(src, pos, e)` : '0';
   return `${p.consts}${p.scans}function lexAll(src: string): [Tok[], LexErr | null] {
   const toks: Tok[] = [];
   const n = src.length;
@@ -278,13 +279,13 @@ function markupLexerTS(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, p
     if (mkSt < ${shared.markupTag}) {
       ${tsTake(['e', 'k', 'st'], shared.markupFn('text'), 'src, pos, mkSt, mkA, mkB')}
       mkSt = st;
-      if (k >= 0) { toks.push(mk_tok(pos, e, pendingNl, k, k === 0 ? ${lidOf(ids, m.tagOpen)} : 0)); pendingNl = false; }
+      if (k >= 0) { toks.push(mk_tok(pos, e, pendingNl, k, k === 0 ? ${lidOf(ids, m.tagOpen)} : ${kw})); pendingNl = false; }
       pos = e; continue;
     }
     const c = src.charCodeAt(pos);
 ${p.nlWs}    {
       ${tsTake(['e', 'k'], shared.markupFn('tag'), `src, pos, mkSt, mkA, mkB, ${m.assign ? `toks.length > 0 && toks[toks.length - 1]!.kid === 0 && toks[toks.length - 1]!.lid === ${lidOf(ids, m.assign)}` : 'false'}`)}
-      if (e >= 0) { if (k >= 0) toks.push(mk_tok(pos, e, pendingNl, k, 0)); pendingNl = false; pos = e; continue; }
+      if (e >= 0) { if (k >= 0) toks.push(mk_tok(pos, e, pendingNl, k, ${kw})); pendingNl = false; pos = e; continue; }
     }
 ${p.cascade}
 ${p.tail}
@@ -1900,7 +1901,7 @@ ${relexFamily}${reuseFamily}
 function toksFromMeta(text: string, meta: AlignMeta[]): Tok[] {
   return meta.map((m) => {
     const tx = am_text(text, m);
-    ${ir.indent ? 'const t = ' : 'return '}mk_tok(m.off, m.end, am_nl(m), m.kid, ${ir.indent ? '(m.flags & 64) !== 0 ? 0 : ' : regionKids(ir, buildLexIdPlan(ir)).length ? `${regionKids(ir, buildLexIdPlan(ir)).map((k) => `m.kid === ${k}`).join(' || ')} ? 0 : ` : ''}lid_of(tx));${ir.indent ? `
+    ${ir.indent ? 'const t = ' : 'return '}mk_tok(m.off, m.end, am_nl(m), m.kid, ${ir.indent ? '(m.flags & 64) !== 0 ? 0 : ' : regionKids(ir, buildLexIdPlan(ir)).length ? `${regionKids(ir, buildLexIdPlan(ir)).map((k) => `m.kid === ${k}`).join(' || ')} ? 0 : ` : ''}${markupKwKids(ir, buildLexIdPlan(ir)).map((k) => `m.kid === ${k} ? ${shared.markupFn('kw')}(text, m.off, m.end) : `).join('')}lid_of(tx));${ir.indent ? `
     t.fl = (m.flags >> 3) & ${TOK_COMMENT | TOK_FLOW};
     return t;` : ''}
   });

@@ -1134,7 +1134,12 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
 // scan, whose every token goes through MK_TRACK_FN (the tag's name, a void name's kind, the tag's
 // end). A function returns the kind MK_SKIP for a span that is no token.
 export const MK_TEXT_FN = 'lexMkText', MK_TAG_FN = 'lexMkTag', MK_TRACK_FN = 'lexMkTrack', MK_FOLD_FN = 'lexMkFold';
-export const MK_SAME_FN = 'lexMkSame', MK_OPTIONAL_FN = 'lexMkOptional', MK_TRIGGER_FN = 'lexMkTrigger';
+export const MK_SAME_FN = 'lexMkSame', MK_OPTIONAL_FN = 'lexMkOptional', MK_TRIGGER_FN = 'lexMkTrigger', MK_KW_FN = 'lexMkKw';
+// The keyword literals a token the machine lexes (text, raw text, comment, an unquoted value, an
+// attribute name) may be: the interpreter gives every token the id of its text when that text is a
+// keyword literal (THE LITERAL-ID RULE, lexerLiterals), whatever lexed it. Looked up among the
+// keywords alone (MK_KW_FN): a text `>` is not the punctuation. None: the lexers record 0.
+export const markupKeywords = (ir: ParserIR): string[] => (ir.markup ? buildLexIdPlan(ir).lids.slice(1).filter(isKeywordLiteral) : []);
 export const MK_SKIP = -1;
 // st: text | raw text | in a tag: after its tagOpen | after tagOpen closeMarker | after an open
 // tag's name | after a close tag's name. (A tag is every state from MK_OPEN.)
@@ -1288,6 +1293,12 @@ function markupFns(ir: ParserIR, m: MarkupPlan, b: LexScan): Fn[] {
     name: MK_TRIGGER_FN, doc: 'Whether a start tag named s[c, d) ends the element named s[a, b) (its optional end).',
     params: [str, int('a'), int('b'), int('c'), int('d')], ret: ['bool'],
     body: [...m.optionalEnd.map(([k, ts]) => if_(isName('a', 'b', k), [boolRet(isAny('c', 'd', ts))])), boolRet(F)],
+  });
+  const kws = markupKeywords(ir);
+  if (kws.length) fns.push({
+    name: MK_KW_FN, doc: 'The literal id of the keyword s[a, b) is, or 0 (for a token the machine lexes).',
+    params: [str, int('a'), int('b')], ret: ['int'],
+    body: [...kws.map((kw) => if_(and(eq(sub('b', 'a'), litLen(kw)), hasAt('a', kw)), [boolRet(I(lidOf(ids, kw)))])), boolRet(I(0))],
   });
   return fns;
 }
