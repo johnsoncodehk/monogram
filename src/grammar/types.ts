@@ -304,8 +304,10 @@ export interface MarkupConfig {
   // any run of characters other than whitespace, quotes, `<`, `>`, `/`, `=` and NUL — `@click`,
   // `:x`, `[p]`, `#r` — while a tag name starts with a letter). The lexer matches this token, by its
   // own pattern, at every tag-mode position after the tag name (and only there, so it never races
-  // the tag name); the highlighters scope its pattern as the attribute name. ABSENT → attribute
-  // names are the identifier token, like tag names.
+  // the tag name); the highlighters scope its pattern as the attribute name. ABSENT → a tag's
+  // attributes are the grammar's rules over the ordinary scan (several tokens and literals: a template
+  // directive `@update:show.once`); the parsers take them, while the markup renderers (TextMate,
+  // Monarch, tree-sitter) refuse the grammar until attributes are derived from the rules.
   attributeNameToken?: string;
   // Attributes whose VALUE is embedded source, selected by a name pattern (HTML event handlers:
   // `on*`→source.js, like the official). The value is CAPTURE-embedded (bounded to the quoted

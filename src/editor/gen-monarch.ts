@@ -1,6 +1,6 @@
 import type { Grammar, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { regionView, tagNameContextualScope, type RegionView, type NameShape } from './region-view.ts';
-import { directivesOf } from '../grammar/grammar-analysis.ts';
+import { directivesOf, markupAttributeNameToken } from '../grammar/grammar-analysis.ts';
 import { armGraph, findWindows, hasWindow, inArmOrder } from './arm-graph.ts';
 import { contextualScopeRefusal, scopeToMonarch, tokenRole } from './highlight-roles.ts';
 import { highlightFacts, type TypeContext } from './highlight-facts.ts';
@@ -167,8 +167,7 @@ function generateMarkupMonarch(grammar: Grammar): MonarchLanguage {
   const m = grammar.markup!;
   const idTok = grammar.tokens.find(t => t.identifier);
   const name = idTok ? tokenPatternSource(idTok) : '[a-zA-Z][\\w:.-]*';
-  const attrTok = m.attributeNameToken ? grammar.tokens.find(t => t.name === m.attributeNameToken) : undefined;
-  const attrName = attrTok ? tokenPatternSource(attrTok) : name;
+  const attrName = tokenPatternSource(markupAttributeNameToken(grammar, 'monarch'));
   const o = escapeRegex(m.tagOpen), c = escapeRegex(m.tagClose), sl = escapeRegex(m.closeMarker ?? '/');
   const oc = m.tagOpen;                                   // raw open char for char classes (`<` is class-safe)
   // Attribute rules shared by the normal tag state and each raw-text start tag.

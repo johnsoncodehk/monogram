@@ -3,7 +3,7 @@ import type { HighlighterRefusal } from './define-highlighter.ts';
 import { collectLiterals, contextFreeView, isKeywordLiteral, ZERO_WIDTH_MARKERS, isZeroWidthMarker } from '../grammar/grammar-utils.ts';
 import { buildLr, END, type LeafGraph, type LrAnalysis } from './lr-automaton.ts';
 import { info as tokenPatternInfo, continuesAt, type CSet } from '../grammar/lex-match-plan.ts';
-import { analyzeGrammar, findEntryRule, hasMarker, ledConnector } from '../grammar/grammar-analysis.ts';
+import { analyzeGrammar, findEntryRule, hasMarker, ledConnector, markupAttributeNameToken } from '../grammar/grammar-analysis.ts';
 import { identifierClassesOf, uniClassRanges, uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
 import { contextualScopeRefusal, positionRules, propertyOverrideName, scopeToCapture, tokenCapture, declarationNames, literalRole, identifierNameHints, type PositionRule, type SiblingSelector } from './highlight-roles.ts';
 import { tokenPatternFirstCharSet, type TokenPatternFirstSet, tokenPatternIsNever, tokenPatternLiteralPrefix, tokenPatternLiteralPrefixes, tokenPatternSource, tokenPatternStringDelimiters, tokenPatternTrailingCharClass } from '../grammar/token-pattern.ts';
@@ -3101,8 +3101,7 @@ function buildMarkupTreeSitter(grammar: Grammar, grammarName: string): Omit<Tree
   const m = grammar.markup!;
   const idTok = grammar.tokens.find(t => t.identifier);
   const namePat = idTok ? tokenPatternSource(idTok) : '[a-zA-Z][\\w:.-]*';
-  const attrTok = m.attributeNameToken ? grammar.tokens.find(t => t.name === m.attributeNameToken) : undefined;
-  const attrNamePat = attrTok ? tokenPatternSource(attrTok) : namePat;
+  const attrNamePat = tokenPatternSource(markupAttributeNameToken(grammar, 'tree-sitter'));
   const o = m.tagOpen, c = m.tagClose, sl = m.closeMarker ?? '/';
   const voidAlt = (m.voidTags ?? []).join('|');
   const cOpen = m.comment?.open ?? '<!--', cClose = m.comment?.close ?? '-->';
