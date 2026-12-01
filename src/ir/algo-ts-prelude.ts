@@ -12,6 +12,14 @@
 // algo-ir's types (algo-ir.ts Ty) as a source spells them.
 export type int = number;
 export type bool = boolean;
+export type idx = number;
+export type lid = number;
+// A token (algo-ir.ts TokInt: its int fields) and the token list.
+export type tok = { readonly off: int; readonly end: int; readonly kid: int; readonly lid: lid; readonly fl: int };
+export type toks = readonly tok[];
+
+// An engine field (algo-ir.ts EngineField): `declare let name: ty;` at the top level of a source;
+// a method reads it by its name and assigns it (`name = e`).
 
 // ── Generation-time constructs (resolved when the generated module is instantiated) ──
 // A source declares its generation-time inputs as `declare const $: { … }` (a `bool` member is a

@@ -9,6 +9,7 @@
 // stack. A node is an int32 index, never a heap pointer. Backtracking truncates the three
 // slices to saved lengths; the slices keep their capacity across parses (reset to len 0), so a
 // warmed parser allocates ~nothing per parse.
+import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { MK_OPS, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
@@ -322,21 +323,8 @@ function ruleR(r: RdRule | PrattRule, ids: LexIdPlan, e: GoEngine, ir: ParserIR)
   });
 }
 // The recognize forms of the cursor helpers (the same tokens examined, nothing built).
-const recognizeHelpersGo = (recv: string) => `${goLibFn('matchLitR', `func (p *${recv}) matchLitR(lid uint16) bool {
-\ti := p.pos
-\tp.peekEnd = i + 1
-\tif i >= len(p.toks) || p.toks[i].Lid != lid { return false }
-\tp.pos = i + 1
-\treturn true
-}
-`)}${goLibFn('matchTokR', `func (p *${recv}) matchTokR(kid uint16) bool {
-\ti := p.pos
-\tp.peekEnd = i + 1
-\tif i >= len(p.toks) || p.toks[i].Kid != kid { return false }
-\tp.pos = i + 1
-\treturn true
-}
-`)}${goLibFn('starR', `func (p *${recv}) starR(once func() bool) bool {
+const recognizeHelpersGo = (recv: string) => `${emitCursorFamily(goLoweringFor('p', recv), (f) => (f === 'matchLitR' || f === 'matchTokR') && goNeed(f))}
+${goLibFn('starR', `func (p *${recv}) starR(once func() bool) bool {
 \tfor { sp := p.pos; if !once() { p.back(sp); break } }
 \treturn true
 }
@@ -1298,6 +1286,7 @@ function goRowOpRead(r: PrattRule, ids: LexIdPlan, withEnd: boolean, formLid: bo
 // extent and the context word in force). Both engine types embed it, so the cursor's
 // helpers and every recognizer that runs no building form (Forms.cursorOnly) are printed once, as
 // its methods, and called through either engine (Go promotes the embedded methods).
+const CURSOR_LOWERING_GO = (): Lowering => goLoweringFor('p', 'cursor');
 function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean): string {
   // The cursor-only recognizers record what they call before the recognize helpers are printed (goLib).
   const own = `${lookFnsR(ir, ids, CURSOR_GO, true)}${sharedFnsR(ir, ids, CURSOR_GO, true)}${ir.rules.filter((r) => ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r as RdRule, ids, CURSOR_GO, ir) + '\n').join('')}${ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickFnGo(r, ids) + '\n').join('')}`;
@@ -1313,13 +1302,7 @@ func (p *cursor) peek() *Tok {
 \tif p.pos < len(p.toks) { return &p.toks[p.pos] }
 \treturn nil
 }
-// back moves the position back to sp (sp <= pos), first folding the abandoned stretch's furthest
-// peek into maxLook.
-func (p *cursor) back(sp int) { if p.peekEnd > p.maxLook { p.maxLook = p.peekEnd }; p.pos = sp }
-${ir.reuse || recovery ? `// lookEnd: one past the furthest token the current entry examined.
-func (p *cursor) lookEnd() int { if p.peekEnd > p.maxLook { return p.peekEnd }; return p.maxLook }
-` : ''}// lookReset starts recording an entry's extent.
-func (p *cursor) lookReset() { p.maxLook = 0; p.peekEnd = 0 }
+${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => f === 'back' || f === 'lookReset' || (f === 'lookEnd' && (!!ir.reuse || recovery)))}
 ${goLibFn('ahead', `func (p *cursor) ahead(k int, is bool) bool { t := p.peek(); return (t != nil && inTokenSet(k, t)) == is }
 `)}${goLibFn('ctxWord', `// ctxWord: whether the next token is a word the context in force reserves; outside every context it reads nothing.
 func (p *cursor) ctxWord() bool { if p.ctx&${ctxWordBits(ir)} == 0 { return false }; t := p.peek(); return t != nil && inCtxWords(p.ctx, t) }
@@ -3385,6 +3368,7 @@ const goLit = (v: string): string => JSON.stringify(v).replace(/\ufeff/g, '\\uFE
 // `rv` / `rt`: an engine method's receiver and its type (the recovery interpreter's; the re-bind
 // family's is each engine form's: goLoweringFor).
 const goLoweringFor = (rv: string, rt: string): Lowering => ({
+  engine: (f) => `${rv}.${f}`,
   units: UNITS,
   ident: (n) => n,
   num: { int: 'int', lid: 'uint16', depth: 'int', pos: 'int', idx: 'int' },
