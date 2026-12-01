@@ -192,9 +192,20 @@ export interface ElementRegion {
   tagClose: string;      // ends a tag (e.g. '>')
   closeMarker: string;   // after `tagOpen`: a close tag; before `tagClose`: a self-close (e.g. '/')
   text?: string;         // token TYPE of a children text run; its pattern must be a run of a character class. ABSENT → the children are code
-  closeTag: string;      // token TYPE of `tagOpen`+`closeMarker` in children
-  selfClose: string;     // token TYPE of `closeMarker`+`tagClose` in a tag
-  hole: { open: string; close: string };  // a code region inside a tag or the children (e.g. '{' '}')
+  closeTag?: string;     // token TYPE of `tagOpen`+`closeMarker` in children. PROBE (root region): ABSENT → the two literals, two tokens
+  selfClose?: string;    // token TYPE of `closeMarker`+`tagClose` in a tag. PROBE (root region): ABSENT → no self-close token (`/` is lexed by the ordinary scan)
+  hole?: { open: string; close: string };  // a code region inside a tag or the children (e.g. '{' '}'). PROBE: ABSENT → no holes
+  // PROBE (lane/root-region-probe; docs/REGIONS.md "Not built" 1): the file starts inside a
+  // children frame that never pops. Absent on every shipped grammar.
+  entry?: 'root';
+  // PROBE: the tag-name state. Right after `tagOpen` (or `tagOpen closeMarker`) the name is ONE
+  // token of `tagName`'s pattern; in an OPEN tag a name in `voidTags.tags` gets `voidTags.token`.
+  tagName?: string;
+  voidTags?: { tags: string[]; token: string; ignoreCase?: boolean };
+  // PROBE: a tag token tried in a tag everywhere except at the tag-name position.
+  attributeName?: string;
+  // PROBE: a tag token tried only right after the `assign` literal when the unit is not one of `quotes`.
+  unquotedValue?: { token: string; assign: string; quotes: string[] };
   // Token TYPES lexed only inside a tag (open or close tag, outside its holes), tried before the
   // ordinary scan there and nowhere else: e.g. an attribute string with no escapes (`b="\"`).
   tagTokens?: string[];
@@ -207,7 +218,7 @@ export interface ElementRegion {
   //   unlessBodyStarts — the body is NOT raw when this pattern matches at its start (the unit after
   //   the open tag's `tagClose`): the element then has ordinary children. E.g. a `<style>` whose
   //   first non-blank character is the hole opener holds an expression, not CSS.
-  rawText?: { tags: string[]; token: string; ignoreCase?: boolean; unlessBodyStarts?: TokenPattern; embed?: Record<string, string | RawEmbed> }[];
+  rawText?: { tags: string[]; token: string; ignoreCase?: boolean; unlessBodyStarts?: TokenPattern; embed?: Record<string, string | RawEmbed>; ignoreSelfClose?: boolean /* PROBE: `<script/>` is an open tag and the `/` token is dropped (markup mode's rule) */ }[];
   // TAG START: a `tagOpen` opens a tag (open or close) only when the unit right after it is one
   // of this one-unit class; any other `tagOpen` is not a tag: in the children it is TEXT (the text
   // run goes on over it), in code it is lexed by the ordinary scan. ABSENT → every `tagOpen`
