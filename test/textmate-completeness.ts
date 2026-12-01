@@ -39,7 +39,7 @@
 import {
   token, rule, defineGrammar, sep, opt, many, many1, alt, not,
   treeSitterRelax, capExpr, ctx, when, op, prefix, postfix,
-  sameLine, noCommentBefore, noMultilineFlowBefore, notLeftLeaf,
+  sameLine, adjacent, noCommentBefore, noMultilineFlowBefore, notLeftLeaf,
   oneOf, noneOf, seq, altPattern, optPattern, star, plus, repeat,
   followedBy, notFollowedBy, precededBy, notPrecededBy, start, end, never, anyChar, range, none, left,
 } from '../src/api.ts';
@@ -71,7 +71,7 @@ const check = (label: string, cond: boolean, detail = '') => {
 // closure witness below will report it as an unreachable constructor.
 const RULE_EXPR_UNION = [
   'seq', 'alt', 'literal', 'ref', 'quantifier', 'group', 'not',
-  'sameLine', 'noCommentBefore', 'noMultilineFlowBefore', 'notLeftLeaf',
+  'sameLine', 'adjacent', 'noCommentBefore', 'noMultilineFlowBefore', 'notLeftLeaf',
   'sep', 'op', 'prefix', 'postfix',
 ] as const;
 
@@ -113,7 +113,7 @@ function checkRuleExprClosure(): void {
   ]]);
   const Nots = rule(() => [[not(A), not(alt('kw', when('+p', 'kw2'))), B]]);   // not (+ a context word)
   const Markers = rule(() => [[                                  // zero-width markers
-    sameLine, noCommentBefore, noMultilineFlowBefore, notLeftLeaf('void', 'null'), A,
+    sameLine, adjacent, noCommentBefore, noMultilineFlowBefore, notLeftLeaf('void', 'null'), A,
   ]]);
   const Pratt = rule(($: any) => [[$, op, $], [prefix, $], [$, postfix]]); // op/prefix/postfix
   const Entry = rule(() => [[many(alt(Leaf, Refs, Quant, Alt, Sep, Group, Nots, Markers, Pratt))]]);
@@ -454,7 +454,7 @@ function checkCollectLiteralsClosure(): void {
       `collected=${got}, expected=${shouldCollect}`);
   }
   // markers carry no consumed literal
-  for (const m of ['op', 'prefix', 'postfix', 'sameLine', 'noCommentBefore', 'noMultilineFlowBefore'] as const) {
+  for (const m of ['op', 'prefix', 'postfix', 'sameLine', 'adjacent', 'noCommentBefore', 'noMultilineFlowBefore'] as const) {
     check(`collectLiterals: marker \`${m}\` contributes no literal`, collectLiterals({ type: m } as RuleExpr).length === 0);
   }
 }

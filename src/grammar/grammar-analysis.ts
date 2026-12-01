@@ -49,6 +49,9 @@ export function hasMarker(expr: RuleExpr): boolean {
  *  the `as` led restricted to its operand's line). The one rule every engine and derivation keys a
  *  led's binding power (ledPrec), gate (LedPrec.when) and dispatch on; null = no literal connector. */
 export function ledConnector(rest: readonly RuleExpr[]): string | null {
+  // `adjacent` here would be a test on the operand's last token made before the connector is read;
+  // no engine dispatches a led on it yet: refused, not silently read as a led without a connector.
+  if (rest[0]?.type === 'adjacent') throw new Error('`adjacent` at the head of a led / left-recursive continuation (`[$, adjacent, …]`) is not supported');
   const conn = rest[0]?.type === 'sameLine' ? rest[1] : rest[0];
   return conn?.type === 'literal' ? conn.value : null;
 }
@@ -749,7 +752,7 @@ export function analyzeGrammar(grammar: Grammar) {
         return acc;
       }
       case 'quantifier': case 'group': return exprFirst(e.body);
-      case 'not': case 'sameLine': case 'noCommentBefore': case 'noMultilineFlowBefore': case 'notLeftLeaf': case 'assignTarget': return new Set();
+      case 'not': case 'sameLine': case 'adjacent': case 'noCommentBefore': case 'noMultilineFlowBefore': case 'notLeftLeaf': case 'assignTarget': return new Set();
       case 'sep': return exprFirst(e.element);
       default: return null;
     }
@@ -867,7 +870,7 @@ export function analyzeGrammar(grammar: Grammar) {
         if (sec.len1) acc.add(e.delimiter);
         return { s: acc, len1: sec.len1 };
       }
-      case 'not': case 'sameLine': case 'noCommentBefore': case 'noMultilineFlowBefore': case 'notLeftLeaf': case 'assignTarget':
+      case 'not': case 'sameLine': case 'adjacent': case 'noCommentBefore': case 'noMultilineFlowBefore': case 'notLeftLeaf': case 'assignTarget':
         return { s: new Set(), len1: false };
       case 'op': case 'prefix': case 'postfix':
         return { s: new Set(), len1: true };
@@ -950,7 +953,7 @@ export function analyzeGrammar(grammar: Grammar) {
         for (const [k, x] of m) addSec(out, k, extend(x, new Set([e.delimiter]), true));
         return out;
       }
-      case 'not': case 'sameLine': case 'noCommentBefore': case 'noMultilineFlowBefore': case 'notLeftLeaf': case 'assignTarget': return new Map();
+      case 'not': case 'sameLine': case 'adjacent': case 'noCommentBefore': case 'noMultilineFlowBefore': case 'notLeftLeaf': case 'assignTarget': return new Map();
       default: return null;
     }
   }

@@ -12,7 +12,7 @@
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, hasCtxSteps, hasAdjacentSteps, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -255,6 +255,7 @@ function goSteps(ids: LexIdPlan, f: GoForm, recv: string, e: GoEngine, ar?: Aren
     ahead: (set, is) => `p.${goLib(e.ahead)}(${set}, ${is})`,
     aheadCtx: (set, is) => (is ? `(p.${goLib(e.ahead)}(${set}, true) || p.${goLib('ctxWord')}())` : `(p.${goLib(e.ahead)}(${set}, false) && !p.${goLib('ctxWord')}())`),
     sameLine: (flag) => `func() bool { t := p.${e.peek}(); return t != nil && ${flag === undefined ? '!t.Nl' : `t.Fl&${flag} == 0`} }()`,
+    adjacent: () => `p.${goLib('adjacent')}()`,
     when: (mask, val) => `(p.ctx&${mask} == ${val})`,
     inPlace: (_kind, stmts) => `func() bool { ${stmts} }()`,
     ret: (cond) => `return ${cond}`,
@@ -1302,7 +1303,7 @@ func (p *cursor) peek() *Tok {
 \tif p.pos < len(p.toks) { return &p.toks[p.pos] }
 \treturn nil
 }
-${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => f === 'back' || f === 'lookReset' || (f === 'lookEnd' && (!!ir.reuse || recovery)))}
+${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => f === 'back' || f === 'lookReset' || (f === 'lookEnd' && (!!ir.reuse || recovery)) || (f === 'adjacent' && goNeed(f)))}
 ${goLibFn('ahead', `func (p *cursor) ahead(k int, is bool) bool { t := p.peek(); return (t != nil && inTokenSet(k, t)) == is }
 `)}${goLibFn('ctxWord', `// ctxWord: whether the next token is a word the context in force reserves; outside every context it reads nothing.
 func (p *cursor) ctxWord() bool { if p.ctx&${ctxWordBits(ir)} == 0 { return false }; t := p.peek(); return t != nil && inCtxWords(p.ctx, t) }
@@ -3703,7 +3704,7 @@ func (rv *recov) enPeekKid() int { t := rv.p.peek(); if t == nil { return -1 }; 
 func (rv *recov) enPeekLid() int { t := rv.p.peek(); if t == nil { return -1 }; return int(t.Lid) }
 func (rv *recov) enPeekNl() bool { t := rv.p.peek(); return t != nil && t.Nl }
 func (rv *recov) enPeekWide() bool { t := rv.p.peek(); return t != nil && t.End > t.Off }
-${ir.indent ? 'func (rv *recov) enPeekFl(f int) bool { t := rv.p.peek(); return t != nil && int(t.Fl)&f != 0 }\n' : ''}func (rv *recov) enLit(l int) bool { return rv.p.${goLib('litW')}(uint16(l)) && rv.p.takeW(${goLib('litTt')}(uint16(l))) }
+${ir.indent ? 'func (rv *recov) enPeekFl(f int) bool { t := rv.p.peek(); return t != nil && int(t.Fl)&f != 0 }\n' : ''}${hasAdjacentSteps(ir) ? `func (rv *recov) enAdjacent() bool { return rv.p.${goLib('adjacent')}() }\n` : ''}func (rv *recov) enLit(l int) bool { return rv.p.${goLib('litW')}(uint16(l)) && rv.p.takeW(${goLib('litTt')}(uint16(l))) }
 func (rv *recov) enComp(l int) bool { return rv.p.${goLib('matchComp')}(uint16(l)) }
 func (rv *recov) enTok(k int) bool { return rv.p.${goLib('tokW')}(uint16(k)) && rv.p.takeW(uint16(k)) }
 func (rv *recov) enAhead(set int, is bool) bool { return rv.p.${goLib('ahead')}(set, is) }

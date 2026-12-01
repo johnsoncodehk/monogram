@@ -60,6 +60,7 @@ function show(ir: ParserIR, s: Step, d = 0): string {
     case 'ahead': case 'aheadCtx': return `${s.is ? '&' : '!'}{${setText(ir.tokenSets[s.set]!)}}`;
     case 'seq': return `(${sub(s.steps)})`;
     case 'sameLine': return 'sameLine';
+    case 'adjacent': return 'adjacent';
     case 'when': return `when(${s.mask}:${s.val})`;
     case 'assignTarget': return `assignTarget(${s.ctx})`;
     case 'ctx': return sub(s.steps);
@@ -67,7 +68,7 @@ function show(ir: ParserIR, s: Step, d = 0): string {
 }
 
 // ── the plan's facts, read per step ──
-const zeroWidth = (s: Step) => s.t === 'ahead' || s.t === 'aheadCtx' || s.t === 'sameLine' || s.t === 'when' || s.t === 'assignTarget' || s.t === 'look' || s.t === 'mkTest';
+const zeroWidth = (s: Step) => s.t === 'ahead' || s.t === 'aheadCtx' || s.t === 'sameLine' || s.t === 'adjacent' || s.t === 'when' || s.t === 'assignTarget' || s.t === 'look' || s.t === 'mkTest';
 const neverFails = (s: Step): boolean => s.t === 'star' || s.t === 'opt' || s.t === 'sep' || ((s.t === 'seq' || s.t === 'ctx') && s.steps.every(neverFails));
 // Why a body that is not clean can fail after it consumed: where it consumes first.
 function dirtyAfter(ir: ParserIR, steps: Step[]): string {

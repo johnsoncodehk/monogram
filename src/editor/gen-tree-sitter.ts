@@ -72,7 +72,7 @@ export const EXACT_ASSERTION_CLASSES: readonly AssertionClass[] = ['lowered', 'v
 export interface AssertionRecord {
   /** grammar rule whose tree holds the assertion */
   rule: string;
-  kind: 'not' | 'sameLine' | 'noCommentBefore' | 'noMultilineFlowBefore' | 'notLeftLeaf' | 'assignTarget';
+  kind: 'not' | 'sameLine' | 'adjacent' | 'noCommentBefore' | 'noMultilineFlowBefore' | 'notLeftLeaf' | 'assignTarget';
   cls: AssertionClass;
   /** the assertion, written compactly (`not("{" | Ident)`), cut at 160 characters */
   text: string;
@@ -795,6 +795,7 @@ function renderExpr(expr: RuleExpr, ctx: GrammarJsContext, wordGuard?: WordGuard
     }
     // falls through
     case 'not':
+    case 'adjacent':          // (owed: `token.immediate` before a literal, or a scanner token; until then a recorded inexact drop)
     case 'noCommentBefore':
     case 'noMultilineFlowBefore':
     case 'notLeftLeaf':
@@ -1536,7 +1537,7 @@ function classifyAssertions(grammar: Grammar, tokenNames: Set<string>, sets: Ter
   const guardWords = new Map<AssertionRecord, string[]>();
 
   const classify = (e: RuleExpr, P: Set<string>, next: RuleExpr | undefined): AssertionClass => {
-    if (e.type === 'sameLine' || e.type === 'noCommentBefore' || e.type === 'noMultilineFlowBefore') return 'scanner';
+    if (e.type === 'sameLine' || e.type === 'adjacent' || e.type === 'noCommentBefore' || e.type === 'noMultilineFlowBefore') return 'scanner';
     if (e.type === 'notLeftLeaf' || e.type === 'assignTarget') return 'left-context';   // a predicate over the node to its left
     if (e.type !== 'not') throw new Error(`classifyAssertions: ${e.type} is not an assertion`);
     const body = treeSitterView(e.body);

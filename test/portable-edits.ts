@@ -28,7 +28,10 @@ const oracleToks = (g: Grammar, src: string): AlignMeta[] => {
   return tokenize(src).map((t) => ({ kind: t.type, off: t.offset, end: t.offset + t.text.length, nl: t.newlineBefore, fl: (t.commentBefore ? 2 : 0) | (t.multilineFlowBefore ? 4 : 0) }));
 };
 const aligns = new WeakMap<Grammar, Map<string, { align: Align } | { error: unknown }>>();
-const computeAlign = (oldText: string, oldToks: AlignMeta[], newText: string, newToks: AlignMeta[]): Align => {
+// adj: the grammar has an `adjacent` test, which reads the gap before a token: an unchanged suffix
+// token keeps that gap too (reuse-family.ts computeAlignCore).
+const glued = (toks: AlignMeta[], i: number): boolean => i > 0 && toks[i].off === toks[i - 1].end;
+const computeAlign = (oldText: string, oldToks: AlignMeta[], newText: string, newToks: AlignMeta[], adj: boolean): Align => {
   const oldN = oldToks.length, newN = newToks.length;
   let prefix = 0;
   while (prefix < oldN && prefix < newN) {
@@ -43,6 +46,7 @@ const computeAlign = (oldText: string, oldToks: AlignMeta[], newText: string, ne
   while (prefix + suffix < minN) {
     const o = oldToks[oldN - 1 - suffix], n = newToks[newN - 1 - suffix];
     if (o.kind !== n.kind || o.nl !== n.nl || o.fl !== n.fl || n.off !== o.off + delta || n.end !== o.end + delta) break;
+    if (adj && glued(oldToks, oldN - 1 - suffix) !== glued(newToks, newN - 1 - suffix)) break;
     if (oldText.slice(o.off, o.end) !== newText.slice(n.off, n.end)) break;
     suffix++;
   }
@@ -63,7 +67,7 @@ const expectAlign = (g: Grammar, init: string, batches: EditBatch[]): Align => {
 const computeExpectAlign = (g: Grammar, init: string, batches: EditBatch[]): Align => {
   const oldText = applyEdits(init, batches.slice(0, -1));
   const text = applyEdits(oldText, batches.slice(-1));
-  return computeAlign(oldText, oracleToks(g, oldText), text, oracleToks(g, text));
+  return computeAlign(oldText, oracleToks(g, oldText), text, oracleToks(g, text), JSON.stringify(g.rules).includes('"type":"adjacent"'));
 };
 
 type EditScenario = {
@@ -137,6 +141,9 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
   // Newline tokens at one offset), make and break comments (the comment flag), flows over lines (the
   // multi-line flow flag), quotes, block scalars, and a tab in indentation (a hard lexer error: no tree).
   indententries: [{ doc: 'x\na  \n  b\n  c\nd #\ne\n  f', ins: INDENT_INS }],
+  // An `adjacent` test reads the gap before a token: edits that open and close the gaps of a dotted
+  // name and of a top-level entry glued to the one before (test/fixtures/adjjs.ts).
+  adjjs: [{ doc: 'a.b;.c;x;', ins: [' ', '.', 'a'] }],
   yaml: [
     { doc: 'a: 1\nb:\n  - c\n  - d # n\ne: [f, {g: h}]\n', ins: INDENT_INS },
     { doc: 'k: |\n  t\nj: "q\n  r"\n# c\nm: n  \n  o\n', ins: INDENT_INS },

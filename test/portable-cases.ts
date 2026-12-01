@@ -578,6 +578,16 @@ export const CASES: Case[] = [
     reject: ['return\n1;', 'return\nx;', 'return /*\n*/ 1;', 'return // c\n 1;', 'return\r1;', 'return\r\n1;', 'return /*\r*/ 1;', 'return\u20281;', 'return\u2029x;'],
   },
   {
+    // The `adjacent` zero-width assertion (the next token begins where the previous one ended):
+    // a dotted name's parts must touch. White space, a line break or a comment between them makes
+    // the `.` not the name's (nothing else takes it: rejected). The test reads the token BEFORE the
+    // position, which no other step does.
+    grammar: 'adjjs', path: './fixtures/adjjs.ts',
+    accept: ['a.b;', 'a;', 'a.b.c;', 'let x = a.b;', 'let x =a.b;', 'a.b ;', 'a.b;c.d;', 'a;.b;'],
+    // `.b;` first: no token before it, so nothing is adjacent.
+    reject: ['a . b;', 'a .b;', 'a. b;', 'a/**/.b;', 'a.\nb;', 'a.b. c;', 'a; .b;', '.b;'],
+  },
+  {
     // capBelow (assignment-level) arrow functions: a NUD parsed only when minBp < the
     // connector's bp, admitting NO led once parsed; the `(x) => y` vs `(x)` ambiguity is
     // resolved by longest-match ordering (the arrow is tried first, falls back to grouping).
