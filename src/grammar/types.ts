@@ -410,6 +410,11 @@ export interface MarkupInject {
     // Optional scope for the quotes around a directive value. DATA, so the engine names them
     // from the grammar instead of inventing a scope string; omit → quotes left unscoped.
     valueString?: { begin: string; end: string };
+    // Characters that DELIMIT an attribute in a host template language the directives are injected into,
+    // besides whitespace and the markup's own tag delimiters: a directive may start right after one and
+    // ends right before one. Pug's attribute list `div(@click="go()", v-else)` → ['(', ',', ')'].
+    // ABSENT → only whitespace and the tag delimiters.
+    attributeDelimiters?: string[];
   };
 }
 

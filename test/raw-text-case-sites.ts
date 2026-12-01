@@ -18,7 +18,8 @@
 //   (B) the CLOSE-TAG NAME must be `entity.name.tag` (a raw-text close, not an attribute name).
 // The LOWERCASE form is the by-construction-correct PRESERVE baseline; every cased variant must match
 // it on both roles. Self-contained pass/fail; the official VS Code HTML grammar is shown for context.
-// A second section checks the <script> body is delegated to Monogram's own JavaScript grammar.
+// A second section checks the <script> body is delegated to Monogram's own JavaScript grammar; a third
+// builds an SFC-shaped markup in memory for the raw-block and inject options no repository grammar declares.
 //
 // Run: node test/raw-text-case-sites.ts
 import { readFileSync, existsSync } from 'node:fs';
@@ -26,7 +27,7 @@ import { createRequire } from 'node:module';
 import vsctm from 'vscode-textmate';
 import onig from 'vscode-oniguruma';
 import grammar from '../html.ts';
-import { generateTmLanguage } from '../src/editor/gen-textmate.ts';
+import { generateTmLanguage, generateMarkupInjection } from '../src/editor/gen-textmate.ts';
 
 const { INITIAL, Registry, parseRawGrammar } = vsctm;
 const { loadWASM, OnigScanner, OnigString } = onig;
@@ -177,20 +178,37 @@ if (official) {
   embedCheck(`official-boundary ratchet (${agree}/${total} ≥ 216/221)`, agree >= 216 && total === 221);
 }
 
-// A block whose default dialect NESTS (RawEmbed.nests; no repository grammar declares it, Vue's
-// `<template>` does): html.ts's markup with a `tpl` block whose body is HTML. A nested `<tpl …>` must
-// not end the block: the text after the nested close (`y`) is still the block's HTML body. Its `lang`
-// dialect and a longer name (`<tpl-x>`) do not nest.
+// An SFC-shaped markup on html.ts's pieces, for the generator options no repository grammar declares
+// (Vue's grammar, in vuejs/language-tools, does): a `tpl` block whose body is HTML (or, with
+// `lang="pugish"`, a stub template language whose tags are `name(attr, attr)`), with directives injected.
+const directiveScope = 'entity.other.attribute-name.dir', dirPunct = 'punctuation.separator.dir';
+const sfc = { ...grammar, name: 'sfc', scopeName: 'text.sfc', markup: { ...grammar.markup!,
+  rawText: { tags: ['tpl'], token: 'RawText', embed: { tpl: { default: 'text.html.basic', lang: { raw: 'source.raw', pugish: 'text.pugish' }, nests: true } } },
+  inject: { exprEmbed: 'source.expr.embedded', exprInclude: 'source.expr', directives: {
+    scopeName: 'sfc.directives', repoKey: 'sfc-directives', selector: [{ scope: 'meta.tag' }],
+    control: [{ match: 'v-if', scope: 'keyword.control.dir' }], shorthand: [{ char: '@', scope: 'punctuation.shorthand.dir' }],
+    prefix: 'v-', nameScope: directiveScope, eqScope: dirPunct, attributeDelimiters: ['(', ',', ')'] } } } };
+const stubs: Record<string, object> = {
+  'source.raw': { scopeName: 'source.raw', patterns: [] },
+  'source.expr': { scopeName: 'source.expr', patterns: [{ match: '\\w+', name: 'variable.expr' }] },
+  'text.pugish': { scopeName: 'text.pugish', patterns: [{ begin: '^\\s*(\\w+)(\\()', end: '\\)', name: 'meta.tag.other.pugish' }] },
+};
+const injections = generateMarkupInjection(sfc);
+const sfcTm = await new Registry({
+  onigLib: Promise.resolve({ createOnigScanner: (p: string[]) => new OnigScanner(p), createOnigString: (s: string) => new OnigString(s) }),
+  loadGrammar: async (sn: string) => {
+    if (sn === 'text.sfc') return parseRawGrammar(JSON.stringify(generateTmLanguage(sfc)), 'sfc.json');
+    if (sn === 'text.html.basic') return parseRawGrammar(readFileSync('html.tmLanguage.json', 'utf8'), 'html.json');
+    const inj = injections.find(i => i.scopeName === sn);
+    return inj || stubs[sn] ? parseRawGrammar(JSON.stringify(inj ?? stubs[sn]), sn + '.json') : null;
+  },
+  getInjections: (sn: string) => sn === 'text.sfc' ? injections.map(i => i.scopeName) : undefined,
+}).loadGrammar('text.sfc');
+const sfcScopes = (src: string, text: string, nth = 0) => { let i = -1; for (let k = 0; k <= nth; k++) i = src.indexOf(text, i + 1); return chainAt(tokenize(sfcTm!, src), i); };
+// A NESTING block (RawEmbed.nests): a nested `<tpl …>` must not end the block: the text after the nested
+// close (`y`) is still the block's HTML body. Its `lang` dialect and a longer name (`<tpl-x>`) do not nest.
 {
-  const sfc = { ...grammar, name: 'sfc', scopeName: 'text.sfc', markup: { ...grammar.markup!, inject: undefined,
-    rawText: { tags: ['tpl'], token: 'RawText', embed: { tpl: { default: 'text.html.basic', lang: { raw: 'source.raw' }, nests: true } } } } };
-  const sfcTm = await new Registry({
-    onigLib: Promise.resolve({ createOnigScanner: (p: string[]) => new OnigScanner(p), createOnigString: (s: string) => new OnigString(s) }),
-    loadGrammar: async (sn: string) => sn === 'text.sfc' ? parseRawGrammar(JSON.stringify(generateTmLanguage(sfc)), 'sfc.json')
-      : sn === 'text.html.basic' ? parseRawGrammar(readFileSync('html.tmLanguage.json', 'utf8'), 'html.json')
-      : sn === 'source.raw' ? parseRawGrammar(JSON.stringify({ scopeName: 'source.raw', patterns: [] }), 'raw.json') : null,
-  }).loadGrammar('text.sfc');
-  const inBody = (src: string, text: string) => { const toks = tokenize(sfcTm!, src); return chainAt(toks, src.indexOf(text)).includes('text.html.basic'); };
+  const inBody = (src: string, text: string) => sfcScopes(src, text).includes('text.html.basic');
   embedCheck('nests: text after a nested `<tpl a="1">…</tpl>` is still the block body',
     inBody('<tpl>\n<div>\n<tpl a="1">x</tpl>\n<p>y</p>\n</div>\n</tpl>', 'y'));
   embedCheck('nests: same with the nested start tag over two lines and the root start tag over two lines',
@@ -198,6 +216,13 @@ if (official) {
   embedCheck('nests: a self-closing nested `<tpl a />` opens no level', !inBody('<tpl>\n<tpl a />\n</tpl>\n<p>y</p>', 'y'));
   embedCheck('nests: `<tpl-x>` is another element', !inBody('<tpl>\n<tpl-x>\n</tpl>\n<p>y</p>', 'y'));
   embedCheck('nests: a `lang` dialect body ends at the first close', !inBody('<tpl lang="raw">\n<tpl>\n</tpl>\n<p>y</p>', 'y'));
+}
+// Injected directives in a host whose attributes are a `(a, b)` list (inject.directives.attributeDelimiters):
+// a directive right after `(` or `,` is recognised and ends before `,` / `)`.
+{
+  const src = '<tpl lang="pugish">\ndiv(@go="a",v-if)\n</tpl>';
+  embedCheck('attributeDelimiters: `@` right after `(` is the directive shorthand', sfcScopes(src, '@').includes('punctuation.shorthand.dir'));
+  embedCheck('attributeDelimiters: `v-if` right after `,` and before `)` is the control directive', sfcScopes(src, 'v-if').includes('keyword.control.dir'));
 }
 
 console.log(`  ${embedChecks} <script>-embed / block checks · ${embedChecks - embedFails.length} ok`);

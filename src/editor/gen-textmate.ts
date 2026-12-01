@@ -2413,8 +2413,11 @@ function buildMarkupInjectParts(grammar: Grammar, mainScopeName: string): { repo
   const ccOpen = escapeForCharClass(m.tagOpen), ccClose = escapeForCharClass(m.tagClose), ccSlash = escapeForCharClass(m.closeMarker ?? '/');
   const assign = escapeRegex(m.attributeAssign ?? '='), assignCc = escapeForCharClass(m.attributeAssign ?? '=');
   const quotes = m.attributeQuotes ?? ['"', "'"], quoteCc = quotes.map(escapeForCharClass).join('');
-  const beforeAttr = `(?<=[\\s${ccOpen}])`;          // preceded by whitespace or tag-open
-  const endAttr = `(?=[\\s${ccSlash}${ccClose}])`;   // ends at whitespace / close-marker / tag-close
+  // A host template language may delimit attributes with more than whitespace and the tag delimiters
+  // (pug: `div(@click="go()", v-else)`): `directives.attributeDelimiters` (DATA) joins both classes.
+  const ccDelim = (inj.directives?.attributeDelimiters ?? []).map(escapeForCharClass).join('');
+  const beforeAttr = `(?<=[\\s${ccOpen}${ccDelim}])`;          // preceded by whitespace, tag-open or a host delimiter
+  const endAttr = `(?=[\\s${ccSlash}${ccClose}${ccDelim}])`;   // ends at whitespace / close-marker / tag-close / a host delimiter
   const $schema = 'https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json';
   const repo: Record<string, TmPattern> = {};
   const files: InjectionGrammar[] = [];
@@ -2463,7 +2466,7 @@ function buildMarkupInjectParts(grammar: Grammar, mainScopeName: string): { repo
     const dir: TmPattern[] = [];
     for (const c of d.control) {         // v-for / v-if … — distinct scope, value embedded
       dir.push({
-        begin: `${beforeAttr}(${tokenPatternToRegex(c.match)})(?=[${assignCc}\\s${ccSlash}${ccClose}]|$)`,
+        begin: `${beforeAttr}(${tokenPatternToRegex(c.match)})(?=[${assignCc}\\s${ccSlash}${ccClose}${ccDelim}]|$)`,
         beginCaptures: { '1': { name: c.scope } },
         end: endAttr, patterns: values,
       });
