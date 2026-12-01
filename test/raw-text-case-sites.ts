@@ -187,7 +187,7 @@ const sfc = { ...grammar, name: 'sfc', scopeName: 'text.sfc', markup: { ...gramm
   inject: { exprEmbed: 'source.expr.embedded', exprInclude: 'source.expr', directives: {
     scopeName: 'sfc.directives', repoKey: 'sfc-directives', selector: [{ scope: 'meta.tag' }],
     control: [{ match: 'v-if', scope: 'keyword.control.dir' }], shorthand: [{ char: '@', scope: 'punctuation.shorthand.dir' }],
-    prefix: 'v-', nameScope: directiveScope, eqScope: dirPunct, attributeDelimiters: ['(', ',', ')'] } } } };
+    prefix: 'v-', nameScope: directiveScope, eqScope: dirPunct, attributeDelimiters: ['(', ',', ')'], argumentSeparator: ':', modifier: '.' } } } };
 const stubs: Record<string, object> = {
   'source.raw': { scopeName: 'source.raw', patterns: [] },
   'source.expr': { scopeName: 'source.expr', patterns: [{ match: '\\w+', name: 'variable.expr' }] },
@@ -223,6 +223,13 @@ const sfcScopes = (src: string, text: string, nth = 0) => { let i = -1; for (let
   const src = '<tpl lang="pugish">\ndiv(@go="a",v-if)\n</tpl>';
   embedCheck('attributeDelimiters: `@` right after `(` is the directive shorthand', sfcScopes(src, '@').includes('punctuation.shorthand.dir'));
   embedCheck('attributeDelimiters: `v-if` right after `,` and before `)` is the control directive', sfcScopes(src, 'v-if').includes('keyword.control.dir'));
+}
+// A directive's argument may contain the argument separator, and modifiers follow (argumentSeparator, modifier).
+{
+  const src = '<tpl>\n<div v-a:b:c.d="x" @e.f></div>\n</tpl>';
+  embedCheck('argumentSeparator: the second argument part `c` of `v-a:b:c` is the argument', sfcScopes(src, 'c').includes(directiveScope));
+  embedCheck('modifier: `d` of `v-a:b:c.d` and `f` of `@e.f` are modifiers', sfcScopes(src, 'd', 1).includes(directiveScope) && sfcScopes(src, 'f').includes(directiveScope));
+  embedCheck('modifier: the `.` of a modifier is the separator', sfcScopes(src, '.').includes(dirPunct));
 }
 
 console.log(`  ${embedChecks} <script>-embed / block checks · ${embedChecks - embedFails.length} ok`);

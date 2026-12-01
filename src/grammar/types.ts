@@ -415,6 +415,13 @@ export interface MarkupInject {
     // ends right before one. Pug's attribute list `div(@click="go()", v-else)` → ['(', ',', ')'].
     // ABSENT → only whitespace and the tag delimiters.
     attributeDelimiters?: string[];
+    // The long form's ARGUMENT separator (`v-bind:href`, `v-on:click` → ':'). An argument may itself contain
+    // it (`@update:show`, `:xlink:href`): each further part is scoped like the argument, the separator
+    // `eqScope`. ABSENT → the long form takes no argument.
+    argumentSeparator?: string;
+    // The character that introduces a directive MODIFIER after its name or argument (`v-model.trim`,
+    // `@click.once` → '.'): the character is scoped `eqScope`, the modifier `nameScope`. ABSENT → none.
+    modifier?: string;
   };
 }
 

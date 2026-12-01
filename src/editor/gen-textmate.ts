@@ -2471,17 +2471,26 @@ function buildMarkupInjectParts(grammar: Grammar, mainScopeName: string): { repo
         end: endAttr, patterns: values,
       });
     }
+    // After the name / argument: further argument parts joined by the argument separator (`@update:show`,
+    // `:xlink:href` — an argument may contain it) and modifiers (`.trim`, `.once`), each separator scoped
+    // `eqScope` and each part `nameScope`. Both are DATA (`argumentSeparator`, `modifier`); absent → none.
+    const tail: TmPattern[] = [d.argumentSeparator, d.modifier].filter((x): x is string => !!x)
+      .map(sep => ({ match: `(${escapeRegex(sep)})([\\w-]+)`, captures: { '1': { name: d.eqScope }, '2': { name: d.nameScope } } }));
     for (const s of d.shorthand) {       // `:`/`.`/`@`/`#` (+ arg), value embedded
       dir.push({
         begin: `${beforeAttr}(${escapeRegex(s.char)})${argFragment}`,
         beginCaptures: { '1': { name: s.scope }, ...argCaptures(2) },
-        end: endAttr, patterns: values,
+        end: endAttr, patterns: [...tail, ...values],
       });
     }
-    dir.push({                            // long-form `v-name`(`:arg`), value embedded
-      begin: `${beforeAttr}(${escapeRegex(d.prefix)}[\\w-]+)(?:(:)${argFragment})?`,
+    dir.push(d.argumentSeparator ? {      // long-form `v-name`(`:arg`), value embedded
+      begin: `${beforeAttr}(${escapeRegex(d.prefix)}[\\w-]+)(?:(${escapeRegex(d.argumentSeparator)})${argFragment})?`,
       beginCaptures: { '1': { name: d.nameScope }, '2': { name: d.eqScope }, ...argCaptures(3) },
-      end: endAttr, patterns: values,
+      end: endAttr, patterns: [...tail, ...values],
+    } : {                                 // long-form `v-name` without an argument
+      begin: `${beforeAttr}(${escapeRegex(d.prefix)}[\\w-]+)`,
+      beginCaptures: { '1': { name: d.nameScope } },
+      end: endAttr, patterns: [...tail, ...values],
     });
     repo[d.repoKey] = { patterns: dir };
     files.push(stub(d.scopeName, d.selector, d.repoKey));
