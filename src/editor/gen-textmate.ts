@@ -2320,7 +2320,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   for (const [lang, scope] of Object.entries(m.customBlockEmbed ?? {})) {
     const key = `block-${lang}`;
     repository[key] = {
-      name: `meta.embedded.block.${L}`,
+      name: `meta.block.${L}`,
       begin: `(${o})(${namePat})\\b(?=${attrRun}\\blang\\s*=\\s*["']?${escapeRegex(lang)}\\b)(${attrRun})(${c})`,
       beginCaptures: { '1': { name: sOpen }, '2': { name: sName }, '3': { patterns: [{ include: '#attribute' }] }, '4': { name: sClose } },
       end: `(${o}${slash})(\\2)\\s*(${c})`,
