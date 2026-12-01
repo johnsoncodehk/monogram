@@ -224,6 +224,9 @@ const sfcScopes = (src: string, text: string, nth = 0) => { let i = -1; for (let
   embedCheck('attributeDelimiters: `@` right after `(` is the directive shorthand', sfcScopes(src, '@').includes('punctuation.shorthand.dir'));
   embedCheck('attributeDelimiters: `v-if` right after `,` and before `)` is the control directive', sfcScopes(src, 'v-if').includes('keyword.control.dir'));
 }
+// The block tag's attributes are the inherited markup's (attributeLanguage: html.ts declares 'html').
+embedCheck('attributeLanguage: a block tag\'s attribute value is `string.quoted.double.html` in the dialect',
+  sfcScopes('<tpl lang="raw">\n</tpl>', 'raw').includes('string.quoted.double.html'));
 // A directive's argument may contain the argument separator, and modifiers follow (argumentSeparator, modifier).
 {
   const src = '<tpl>\n<div v-a:b:c.d="x" @e.f></div>\n</tpl>';

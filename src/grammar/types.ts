@@ -273,6 +273,12 @@ export interface MarkupConfig {
   // and `" '`; a grammar declares them (see html.ts) and the injection layer reads them too.
   attributeAssign?: string;    // e.g. '='
   attributeQuotes?: string[];  // e.g. ['"', "'"]
+  // The language whose ATTRIBUTE syntax this is, as the suffix of the attribute scopes the highlighter
+  // emits (`entity.other.attribute-name.<x>`, `punctuation.separator.key-value.<x>`, the quote punctuation,
+  // `string.quoted.double.<x>` / `string.unquoted.<x>`; themes colour HTML attribute values by these
+  // `.html` names). A dialect built on another markup's config inherits it (Vue's block tags carry HTML
+  // attributes). ABSENT → the grammar's name.
+  attributeLanguage?: string;
   // Token TYPE the lexer emits for an UNQUOTED attribute value (HTML `href=foo`, `colspan=2`).
   // When declared, the lexer SCANS the whole value as one token the moment it sits right after an
   // `attributeAssign` (and the next char is not a quote) — stopping only at whitespace or `tagClose`,

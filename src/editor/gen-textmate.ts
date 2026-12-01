@@ -1977,10 +1977,13 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   const sOpen = `${tagPunct}.begin.${L}`;
   const sClose = `${tagPunct}.end.${L}`;
   const sName = `entity.name.tag.${L}`;
-  const sAttr = `entity.other.attribute-name.${L}`;
-  const sEq = `punctuation.separator.key-value.${L}`;
-  const sStrPunctB = `punctuation.definition.string.begin.${L}`;
-  const sStrPunctE = `punctuation.definition.string.end.${L}`;
+  // The attribute syntax's scopes end with the language whose attribute syntax this is (markup.attributeLanguage),
+  // which a dialect built on another markup's pieces inherits (Vue's block tags: HTML attributes → `.html`).
+  const AL = m.attributeLanguage ?? L;
+  const sAttr = `entity.other.attribute-name.${AL}`;
+  const sEq = `punctuation.separator.key-value.${AL}`;
+  const sStrPunctB = `punctuation.definition.string.begin.${AL}`;
+  const sStrPunctE = `punctuation.definition.string.end.${AL}`;
   const o = escapeRegex(m.tagOpen), c = escapeRegex(m.tagClose), slash = escapeRegex(m.closeMarker ?? '/');
   // Attribute syntax from config (DATA, like the tag delimiters above) — no HTML literal is
   // baked into the emitter; defaults mirror closeMarker's `?? '/'` convention.
@@ -2322,10 +2325,10 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // One string pattern per declared quote char (`"`→double, `'`→single by convention).
   const quoteKind = (q: string) => q === '"' ? 'double' : q === "'" ? 'single' : 'other';
   const strs = attrQuotes.map(q => ({
-    begin: escapeRegex(q), end: escapeRegex(q), name: `string.quoted.${quoteKind(q)}.${L}`,
+    begin: escapeRegex(q), end: escapeRegex(q), name: `string.quoted.${quoteKind(q)}.${AL}`,
     beginCaptures: { '0': { name: sStrPunctB } }, endCaptures: { '0': { name: sStrPunctE } },
   }));
-  const unquoted = { match: `[^\\s${quoteCc}${ccTagOpen}${escapeForCharClass(m.tagClose)}${assignCc}\`]+`, name: `string.unquoted.${L}` };
+  const unquoted = { match: `[^\\s${quoteCc}${ccTagOpen}${escapeForCharClass(m.tagClose)}${assignCc}\`]+`, name: `string.unquoted.${AL}` };
   // Embedded-value attributes (HTML event handlers: `on*`=…→source.js). Mirrors a Vue directive's
   // shape — an outer region keyed on the attribute NAME, then the SHARED capture-embed value
   // (embedValuePatterns) bounds the embed to the quoted span. Placed FIRST so it wins the
