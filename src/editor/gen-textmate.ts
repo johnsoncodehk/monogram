@@ -2044,6 +2044,14 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // Capture-embed: the start-tag attributes (`lang="ts"`, …) are re-tokenized by #attribute
   // instead of being lumped; the body is re-tokenized by the embedded grammar.
   const attrCap = { patterns: [{ include: '#attribute' }] };
+  // The body patterns of an EMBEDDING region: the embed, then a pattern that never matches. TextMate drops a
+  // begin/end (begin/while) rule whose ONLY pattern is an include it cannot resolve (an editor without the
+  // embedded grammar), and then the region does not exist: its start tag falls to a sibling rule (the default
+  // embed, the generic tag) and its body to the top level, where a `<` in it starts a tag. With a second
+  // pattern the region stays, ends where its `end`/`while` says, and the body is plain text inside it. The
+  // region's own `begin` decides what it claims; whether the embedded grammar loads does not.
+  const keepRegion: TmPattern = { match: '(?!)' };
+  const embedPatterns = (embed: string, before: TmPattern[] = []): TmPattern[] => [...before, { include: embed }, keepRegion];
   const emitRaw = (key: string, tag: string, embed: string, langVal?: string, forceClose = true, body?: RawEmbed) => {
     const nests = !!body?.nests;
     if ((nests || body?.componentName) && forceClose) throw new Error(`markup.rawText.embed.${tag}: \`nests\` / \`componentName\` need the lookahead-end body, not \`forceClose\` (the force-close drops the body at a line holding ANY close tag)`);
@@ -2061,9 +2069,19 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     // a langVal is present — `g(n)` renumbers those maps relative to that offset rather than hardcoding.
     const quoteGroup = 4;                                                     // (`<`)1 (name)2 (attrs)3 (quote)4
     const extra = langVal ? 1 : 0;
+    // The DEFAULT region (no `langVal`) must not take a start tag a dialect region claims: a dialect region
+    // whose grammar the editor lacks is DROPPED by TextMate (its only pattern is an unresolvable include),
+    // and the default, whose attribute run accepts anything, would draw that body as the default language.
+    // So the default's start tag is guarded by a lookahead for exactly the `lang="<val>"` shapes the dialect
+    // regions match (listed values only: no `lang`, an unlisted value or a value naming the default itself
+    // keep the default); with no grammar the body is then left plain, like the hand-written Vue grammar's.
+    const claimed = langVal === undefined ? Object.keys(body?.lang ?? {}) : [];
+    const notClaimed = claimed.length
+      ? `(?!${attrRun}\\blang\\s*=\\s*(?:${attrQuotes.map(q => `${escapeRegex(q)}(?:${claimed.map(escapeRegex).join('|')})${escapeRegex(q)}`).join('|')}))`
+      : '';
     const attrs = langVal
       ? `(${attrRun}\\blang\\s*=\\s*(["'])${langVal}\\${quoteGroup}${attrRun})`   // start tag carries lang="<val>" (quotes back-ref'd)
-      : `(${attrRun})`;
+      : `${notClaimed}(${attrRun})`;
     const g = (n: number) => String(n + (n >= quoteGroup ? extra : 0));      // capture index after the `attrs`(3)+quote(4) group shifts by `extra`
     const bodyCap = { name: embed, patterns: [{ include: embed }] };          // capture re-tokenized as the embed
     // A NESTING body (RawEmbed.nests) must not be bounded at the first close by the one-line forms: a body
@@ -2132,7 +2150,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
         beginCaptures: { '1': { name: sOpen }, '2': { name: sName }, '3': attrCap, [g(4)]: { name: sClose } },
         while: `^(?!.*${closeAhead})`,
         contentName: embed,
-        patterns: [{ include: embed }],
+        patterns: embedPatterns(embed),
       };
       // (3) CLOSE LINE with leading content — `BODY</tag>` where BODY shares the close's line (the
       //     open tag was on an earlier line, so this is NOT the `-inline` single-line shape; and the
@@ -2245,6 +2263,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       ...(body?.nests ? [{ include: `#${key}-nest` }] : []),
       ...(body?.componentName ? [{ include: `#${key}-component` }] : []),
       { include: embed },
+      keepRegion,
     ];
   }
   // Multi-line START TAG variant — `<script\n  lang="ts"\n>` (force-expand-multiline
@@ -2261,8 +2280,8 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const tagRe = caseFoldLiteralSource(tag);   // case-insensitive tag-name pattern (see emitRaw)
     const closeAhead = `${o}${slash}${tagRe}(?:[\\s${ccClose}]|$)`;      // `</tag` then ws / `>` / EOL (a DEFERRED `>` on a later line, tmbundle#97)
     const content = (embed: string): TmPattern[] => [                 // body after `>`, bounded at `</tag>`
-      { begin: `(?<=${c})(?=[^\\n]*${closeAhead})`, end: `(?=${closeAhead})`, contentName: embed, patterns: [{ include: embed }] },
-      { begin: `(?<=${c})`, while: `^(?!.*${closeAhead})`, contentName: embed, patterns: [{ include: embed }] },
+      { begin: `(?<=${c})(?=[^\\n]*${closeAhead})`, end: `(?=${closeAhead})`, contentName: embed, patterns: embedPatterns(embed) },
+      { begin: `(?<=${c})`, while: `^(?!.*${closeAhead})`, contentName: embed, patterns: embedPatterns(embed) },
     ];
     const langAlt = langs.map(([v]) => escapeRegex(v)).join('|');
     const langLA = langAlt ? `\\blang\\s*=\\s*["']?(?:${langAlt})\\b` : '';
@@ -2307,7 +2326,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       end: `(${o}${slash})(\\2)\\s*(${c})`,
       endCaptures: { '1': { name: sOpen }, '2': { name: sName }, '3': { name: sClose } },
       contentName: scope,
-      patterns: [{ include: scope }],
+      patterns: embedPatterns(scope),
     };
     top.push({ include: `#${key}` });
   }
