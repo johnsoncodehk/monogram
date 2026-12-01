@@ -1891,7 +1891,7 @@ export function regexPrecedingKeywords(grammar: Grammar, beginsRegex: (ref: Rule
     const extend = (path: number[]): void => {
       for (const n of g.follow[path[path.length - 1]]) {
         const e = g.node[n];
-        if (e.type === 'sameLine') extend([...path, n]);
+        if (e.type === 'sameLine' || e.type === 'adjacent') extend([...path, n]);
         else if (e.type === 'ref' && !tokenNames.has(e.name) && beginsRegex(e)) met.push({ value: kw.value, window: [...path, n] });
       }
     };

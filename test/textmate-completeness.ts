@@ -39,7 +39,7 @@
 import {
   token, rule, defineGrammar, sep, opt, many, many1, alt, not,
   treeSitterRelax, capExpr, ctx, when, op, prefix, postfix,
-  sameLine, noCommentBefore, noMultilineFlowBefore, notLeftLeaf,
+  sameLine, adjacent, noCommentBefore, noMultilineFlowBefore, notLeftLeaf,
   oneOf, noneOf, seq, altPattern, optPattern, star, plus, repeat,
   followedBy, notFollowedBy, precededBy, notPrecededBy, start, end, never, anyChar, range, none, left,
 } from '../src/api.ts';
@@ -113,7 +113,7 @@ function checkRuleExprClosure(): void {
   ]]);
   const Nots = rule(() => [[not(A), not(alt('kw', when('+p', 'kw2'))), B]]);   // not (+ a context word)
   const Markers = rule(() => [[                                  // zero-width markers
-    sameLine, noCommentBefore, noMultilineFlowBefore, notLeftLeaf('void', 'null'), A,
+    sameLine, adjacent, noCommentBefore, noMultilineFlowBefore, notLeftLeaf('void', 'null'), A,
   ]]);
   const Pratt = rule(($: any) => [[$, op, $], [prefix, $], [$, postfix]]); // op/prefix/postfix
   const Entry = rule(() => [[many(alt(Leaf, Refs, Quant, Alt, Sep, Group, Nots, Markers, Pratt))]]);
