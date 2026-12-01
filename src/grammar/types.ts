@@ -144,6 +144,17 @@ export interface RawEmbed {
   // an open construct — so the body uses a lookahead-`end` region (matching the official Vue grammar):
   // the embed stays active up to `</tag` so a WITH-CONTENT close line keeps its DIALECT (issue #43).
   forceClose?: boolean;
+  // Whether the DEFAULT dialect's body is MARKUP in which an element of the block's own tag name
+  // NESTS, so the block ends at the MATCHING close tag rather than the first one. TRUE for Vue's
+  // `<template>`: its HTML body holds `<template v-if>` / `<template #slot>` elements, and Vue's SFC
+  // parser parses a root `<template>` without `lang` (or `lang="html"`) as markup while it reads every
+  // other root block, and a `<template lang="…">` of another language, as raw text up to the first
+  // close tag; the `lang` dialects keep that first-close shape. A nested element is tokenized by the
+  // host: its tag with the host's tag scopes, its start tag's attributes by the host's attribute rules
+  // inside a `meta.tag.<name>` region (so a markup `inject` aimed at tags applies there), its body by
+  // the default embed again (recursively). Cannot be combined with `forceClose` (a line holding any
+  // close tag drops that body). ABSENT / false → the body ends at the first close tag.
+  nests?: boolean;
 }
 
 /**

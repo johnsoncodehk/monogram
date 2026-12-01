@@ -26,6 +26,7 @@ import { createRequire } from 'node:module';
 import vsctm from 'vscode-textmate';
 import onig from 'vscode-oniguruma';
 import grammar from '../html.ts';
+import { generateTmLanguage } from '../src/editor/gen-textmate.ts';
 
 const { INITIAL, Registry, parseRawGrammar } = vsctm;
 const { loadWASM, OnigScanner, OnigString } = onig;
@@ -175,7 +176,31 @@ if (official) {
   // `<script ...>` while Monogram starts at the first token
   embedCheck(`official-boundary ratchet (${agree}/${total} ≥ 216/221)`, agree >= 216 && total === 221);
 }
-console.log(`  ${embedChecks} <script>-embed checks · ${embedChecks - embedFails.length} ok`);
+
+// A block whose default dialect NESTS (RawEmbed.nests; no repository grammar declares it, Vue's
+// `<template>` does): html.ts's markup with a `tpl` block whose body is HTML. A nested `<tpl …>` must
+// not end the block: the text after the nested close (`y`) is still the block's HTML body. Its `lang`
+// dialect and a longer name (`<tpl-x>`) do not nest.
+{
+  const sfc = { ...grammar, name: 'sfc', scopeName: 'text.sfc', markup: { ...grammar.markup!, inject: undefined,
+    rawText: { tags: ['tpl'], token: 'RawText', embed: { tpl: { default: 'text.html.basic', lang: { raw: 'source.raw' }, nests: true } } } } };
+  const sfcTm = await new Registry({
+    onigLib: Promise.resolve({ createOnigScanner: (p: string[]) => new OnigScanner(p), createOnigString: (s: string) => new OnigString(s) }),
+    loadGrammar: async (sn: string) => sn === 'text.sfc' ? parseRawGrammar(JSON.stringify(generateTmLanguage(sfc)), 'sfc.json')
+      : sn === 'text.html.basic' ? parseRawGrammar(readFileSync('html.tmLanguage.json', 'utf8'), 'html.json')
+      : sn === 'source.raw' ? parseRawGrammar(JSON.stringify({ scopeName: 'source.raw', patterns: [] }), 'raw.json') : null,
+  }).loadGrammar('text.sfc');
+  const inBody = (src: string, text: string) => { const toks = tokenize(sfcTm!, src); return chainAt(toks, src.indexOf(text)).includes('text.html.basic'); };
+  embedCheck('nests: text after a nested `<tpl a="1">…</tpl>` is still the block body',
+    inBody('<tpl>\n<div>\n<tpl a="1">x</tpl>\n<p>y</p>\n</div>\n</tpl>', 'y'));
+  embedCheck('nests: same with the nested start tag over two lines and the root start tag over two lines',
+    inBody('<tpl\n class="r">\n<tpl\n a="1">x</tpl>\n<p>y</p>\n</tpl>', 'y'));
+  embedCheck('nests: a self-closing nested `<tpl a />` opens no level', !inBody('<tpl>\n<tpl a />\n</tpl>\n<p>y</p>', 'y'));
+  embedCheck('nests: `<tpl-x>` is another element', !inBody('<tpl>\n<tpl-x>\n</tpl>\n<p>y</p>', 'y'));
+  embedCheck('nests: a `lang` dialect body ends at the first close', !inBody('<tpl lang="raw">\n<tpl>\n</tpl>\n<p>y</p>', 'y'));
+}
+
+console.log(`  ${embedChecks} <script>-embed / block checks · ${embedChecks - embedFails.length} ok`);
 
 if (wrong || embedFails.length) {
   if (wrong) console.error(`\n  RAW-TEXT-CASE REGRESSION — mixed-case raw-text element tokenised as markup: ${fails.join(' · ')}`);
