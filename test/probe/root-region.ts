@@ -104,16 +104,20 @@ if (process.argv.includes('--work')) {
   };
   const exec = RegExp.prototype.exec;
   const saved = Object.fromEntries(Object.keys(reads).map((k) => [k, S[k]!]));
-  const measure = (lex: (s: string) => Tok[], src: string) => {
+  const by = new Map<string, number>();
+  const add = (k: string, w: number) => by.set(k, (by.get(k) ?? 0) + w);
+  const measure = (lex: (s: string) => Tok[], src: string, tag = '') => {
     let work = 0, calls = 0, execs = 0;
     RegExp.prototype.exec = function (this: RegExp, s: string) {
       const from = this.sticky || this.global ? this.lastIndex : 0;
       const r = exec.call(this, s);
       execs++;
-      work += this.sticky ? Math.min((r ? r[0].length : 0) + 1, s.length - from) : s.length - from;
+      const w = this.sticky ? Math.min((r ? r[0].length : 0) + 1, s.length - from) : s.length - from;
+      work += w;
+      if (tag) add(`${tag} re ${(saved.slice as (this: string, a: number, b: number) => string).call(this.source, 0, 40)}`, w);
       return r;
     };
-    for (const [k, f] of Object.entries(reads)) { const orig = saved[k]!; S[k] = function (this: string, ...a: unknown[]) { const r = orig.apply(this, a); calls++; work += f(String(this), a, r); return r; }; }
+    for (const [k, f] of Object.entries(reads)) { const orig = saved[k]!; S[k] = function (this: string, ...a: unknown[]) { const r = orig.apply(this, a); calls++; const w = f(String(this), a, r); work += w; if (tag) add(`${tag} ${k}`, w); return r; }; }
     try { let n = -1; try { n = lex(src).length; } catch { /* lex error */ } return { work, calls, execs, n }; }
     finally { RegExp.prototype.exec = exec; Object.assign(S, saved); }
   };
@@ -134,4 +138,16 @@ if (process.argv.includes('--work')) {
   console.log(`  inputs where new reads more ${more}, less ${less}, equal ${inputs.length - more - less}`);
   for (const [d, s] of worst.slice(0, 3)) console.log(`  +${d}: ${JSON.stringify(s.slice(0, 100))}`);
   for (const [d, s] of worst.slice(-2)) console.log(`  ${d}: ${JSON.stringify(s.slice(0, 100))}`);
+  // Real documents: given files (a DOCTYPE / <?xml> line removed: neither lexer has a state for it)
+  const files = process.argv.filter((a) => a.startsWith('--file=')).map((a) => a.slice(7));
+  for (const f of files) {
+    const src = readFileSync(f, 'utf8').replace(/<![Dd][Oo][Cc][Tt][Yy][Pp][Ee][^>]*>|<\?xml[^>]*>/g, '');
+    const a = run(() => oldLex(src), serToks), b = run(() => newLex(src), serToks);
+    const pa = run(() => oldP.parse(src), (x) => JSON.stringify(x)), pb = run(() => newP.parse(src), (x) => JSON.stringify(x));
+    by.clear();
+    const o = measure(oldLex, src, 'old'), w = measure(newLex, src, 'new');
+    console.log(`\n${f} (${src.length} units, ${o.n} tokens): tokens ${a.ok && b.ok && a.v === b.v ? 'identical' : `DIFFER (${a.ok ? 'ok' : a.err} / ${b.ok ? 'ok' : b.err})`}; parse ${pa.ok === pb.ok && (!pa.ok || pa.v === (pb as { v: string }).v) ? `identical (${pa.ok ? 'accepted' : 'rejected'})` : 'DIFFERS'}`);
+    console.log(`  old: units read ${o.work} (${(o.work / src.length).toFixed(3)}/unit), calls ${o.calls}, execs ${o.execs};  new: units read ${w.work} (${(w.work / src.length).toFixed(3)}/unit), calls ${w.calls}, execs ${w.execs}`);
+    for (const [k, v] of [...by].sort((p, q) => q[1] - p[1]).slice(0, 12)) console.log(`    ${String(v).padStart(8)}  ${k}`);
+  }
 }
