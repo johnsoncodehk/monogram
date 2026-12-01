@@ -1,8 +1,8 @@
 import type { Grammar, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
-import { regionView, type RegionView, type NameShape } from './region-view.ts';
+import { regionView, tagNameContextualScope, type RegionView, type NameShape } from './region-view.ts';
 import { directivesOf, markupAttributeNameToken } from '../grammar/grammar-analysis.ts';
 import { armGraph, findWindows, hasWindow, inArmOrder } from './arm-graph.ts';
-import { scopeToMonarch, tokenRole } from './highlight-roles.ts';
+import { contextualScopeRefusal, scopeToMonarch, tokenRole } from './highlight-roles.ts';
 import { highlightFacts, type TypeContext } from './highlight-facts.ts';
 import type { HighlighterRefusal } from './define-highlighter.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
@@ -238,6 +238,7 @@ function generateMarkupMonarch(grammar: Grammar): MonarchLanguage {
 // ── Main generator ──
 
 export function generateMonarch(grammar: Grammar): MonarchLanguage {
+  if (grammar.markup) refusalsOf.set(grammar, (grammar.contextualScopes ?? []).map(e => contextualScopeRefusal(e, 'the markup Monarch tokenizer reads no rule context')));
   return monacoRegexes(grammar.markup ? generateMarkupMonarch(grammar) : generateTokenMonarch(grammar));
 }
 
@@ -972,6 +973,9 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
     tokenizer['interpExprBody'] = interpExprBody;
   }
 
+  // contextualScopes: Monarch renders the rule context of an element region's tag name only.
+  const tagEntry = tagNameContextualScope(grammar, view);
+  for (const e of grammar.contextualScopes ?? []) if (e !== tagEntry) refusals.push(contextualScopeRefusal(e, 'Monarch keeps no rule context outside an element region'));
   refusalsOf.set(grammar, refusals);
   return {
     ident: anchoredSource(identRegex),
@@ -1076,7 +1080,7 @@ function elementLayer(view: RegionView, grammar: Grammar, cx: ElementCtx): Eleme
 
   // ── names (region-view.ts NameShape): prefix joiner, member accessors, joiners within ──
   const nameBody = (shape: NameShape | null) => `${id}${shape?.within.length ? `(?:${alt(shape.within)}${id})*` : ''}`;
-  const ctxTagScope = view.tagName && (grammar.contextualScopes ?? []).find(s => s.within.includes(view.tagName!.rule))?.scope;
+  const ctxTagScope = tagNameContextualScope(grammar, view)?.scope;
   const tagNameRules = (act: (token: string) => MonarchAction): MonarchRule[] => {
     const shape = view.tagName;
     const out: MonarchRule[] = [];

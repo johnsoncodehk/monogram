@@ -1,8 +1,8 @@
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
-import type { Grammar, RuleExpr, InjectClause, TokenDecl, RawEmbed, TokenPattern } from '../grammar/types.ts';
+import type { ContextualScope, Grammar, RuleExpr, InjectClause, TokenDecl, RawEmbed, TokenPattern } from '../grammar/types.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { analyzeGrammar, directivesOf, markupAttributeNameToken } from '../grammar/grammar-analysis.ts';
-import { regionView, expandArms, operandEntry, type RegionView } from './region-view.ts';
+import { regionView, expandArms, operandEntry, tagNameContextualScope, type RegionView } from './region-view.ts';
 import {
   caseFoldLiteralSource,
   tokenEscapePatternSource,
@@ -18,7 +18,8 @@ import {
   tokenPatternStringDelimiters,
   tokenPatternToRegex,
 } from '../grammar/token-pattern.ts';
-import { tokenRole, quoteScope, propertyOverrideName } from './highlight-roles.ts';
+import { tokenRole, quoteScope, propertyOverrideName, contextualScopeRefusal } from './highlight-roles.ts';
+import type { HighlighterRefusal } from './define-highlighter.ts';
 import { type ContextualPattern, getScope, detectTypeParamConstraintKeywords, type AngleBracketAmbiguity, type RegexLiteralInfo, highlightFacts } from './highlight-facts.ts';
 
 interface TmPattern {
@@ -530,7 +531,7 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   const hasMember = memberJoiners.length > 0;
   const inName = tagShape?.within ?? [];
   const nameBody = `${identRegex}${inName.length ? `(?:(?:${inName.map(escapeRegex).join('|')})${identRegex})*` : ''}`;
-  const ctxTagScope = view.tagName && (grammar.contextualScopes ?? []).find(s => s.within.includes(view.tagName!.rule))?.scope;
+  const ctxTagScope = tagNameContextualScope(grammar, view)?.scope;
   // One alternative per `highlight.tagName` entry, its `match` a test at the name's start (an
   // entry without `match` takes every name), then, unless the last entry takes every name, the
   // default. The name's extent is the tag-name rule's (`nameBody`).
@@ -2749,6 +2750,14 @@ function applyCanonicalRepoNames(
   }
 }
 
+// What the TextMate renderer declines, per grammar (src/editor/highlighters.ts reads it): filled by
+// generateTmLanguage.
+const tmRefusalsOf = new WeakMap<Grammar, HighlighterRefusal[]>();
+export function textmateRefusals(grammar: Grammar): HighlighterRefusal[] {
+  if (!tmRefusalsOf.has(grammar)) generateTmLanguage(grammar);
+  return tmRefusalsOf.get(grammar) ?? [];
+}
+
 export function generateTmLanguage(grammar: Grammar): TmGrammar {
   // Honour the grammar's DECLARED scopeName (e.g. source.ts) and derive every scope's
   // language suffix from it (ts / js / tsx) instead of the raw grammar name
@@ -2758,7 +2767,10 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
   const grammarName = nameOf(grammar);
   const scopeName = grammar.scopeName ?? `source.${grammarName}`;
   // Markup languages (HTML/Vue) derive a region-based grammar, not the token-stream one.
-  if (grammar.markup) return generateMarkupTm(grammar, grammarName, scopeName);
+  if (grammar.markup) {
+    tmRefusalsOf.set(grammar, (grammar.contextualScopes ?? []).map(e => contextualScopeRefusal(e, 'the markup TextMate grammar reads no rule context')));
+    return generateMarkupTm(grammar, grammarName, scopeName);
+  }
   const langName = scopeName.replace(/^source\./, '');
   const repository: Record<string, TmPattern> = {};
   const topPatterns: { include: string }[] = [];
@@ -2952,14 +2964,15 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
   // where these override rules are tried before the token's flat rule; top-level occurrences
   // keep the token's declared scope. (tree-sitter consumes the same declaration exactly, as
   // `(rule (token) @capture)` queries.)
+  // A literal entry matches the literal's text (a keyword literal between word boundaries).
+  const ctxKeyOf = (entry: ContextualScope, i: number) => `ctx-scope-${i}-${'literal' in entry ? 'literal' : entry.token.toLowerCase()}`;
   const ctxOverrideIncludes = (grammar.contextualScopes ?? []).map((entry, i) => {
-    const target = grammar.tokens.find((t) => t.name === entry.token);
-    if (!target) return null;
-    const ctxKey = `ctx-scope-${i}-${entry.token.toLowerCase()}`;
-    repository[ctxKey] ??= {
-      match: tokenPatternSource(target),
-      name: `${entry.scope}.${langName}`,
-    };
+    const target = 'token' in entry ? grammar.tokens.find((t) => t.name === entry.token) : undefined;
+    const match = 'literal' in entry ? (isKeywordLiteral(entry.literal) ? `\\b${escapeRegex(entry.literal)}\\b` : escapeRegex(entry.literal))
+      : target ? tokenPatternSource(target) : null;
+    if (match === null) return null;
+    const ctxKey = ctxKeyOf(entry, i);
+    repository[ctxKey] ??= { match, name: `${entry.scope}.${langName}` };
     return { include: `#${ctxKey}` };
   }).filter((x): x is { include: string } => !!x);
 
@@ -6690,11 +6703,19 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
     ];
   }
 
-  return {
+  const tm: TmGrammar = {
     $schema: 'https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json',
     name: grammarName,
     scopeName,
     patterns: finalPatterns,
     repository,
   };
+  // The contextualScopes entries this grammar renders nowhere (no derived construct region includes
+  // them, and none is the region's tag-name entry): recorded as refusals (textmateRefusals).
+  const included = (grammar.contextualScopes ?? []).length ? JSON.stringify(repository) : '';
+  const tagEntry = tagNameContextualScope(grammar, regionView(grammar));
+  tmRefusalsOf.set(grammar, (grammar.contextualScopes ?? []).flatMap((entry, i) =>
+    entry === tagEntry || included.includes(`"#${ctxKeyOf(entry, i)}"`) ? []
+      : [contextualScopeRefusal(entry, 'the flat TextMate grammar has the rule context only inside its derived call-argument and continuation-bracket regions, and this grammar has none of them')]));
+  return tm;
 }

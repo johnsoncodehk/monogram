@@ -778,6 +778,9 @@ export interface AssignTargetContext { leaves: string[]; containers?: Record<str
  * consumer keyed by rule name (a shape: `defineShape` in src/shape.ts) is checked by TypeScript.
  * Arm and child names are not in the type: half of them are DERIVED from the syntax at load time
  * (src/grammar/grammar-names.ts), so their check is the consumer's load-time check. */
+/** One `contextualScopes` entry: a token's or a literal's scope within the listed rules. */
+export type ContextualScope = { token: string; within: string[]; scope: string } | { literal: string; within: string[]; scope: string };
+
 export interface Grammar<R extends string = string> {
   tokens: TokenDecl[];
   precs: PrecLevel[];
@@ -806,12 +809,15 @@ export interface Grammar<R extends string = string> {
   rules: (RuleDecl & { name: R })[];
   entryRule?: string;  // the rule a parse starts from (`defineGrammar`'s `entry`); absent → the last declared rule. Read it through findEntryRule, never by position
   scopeOverrides: Map<string, string[]>;
-  // Highlight-only CONTEXTUAL token scopes: token T carries scope S when it appears within
-  // rule R (T's immediate enclosing rule). Generators consume this at their own fidelity:
-  // tree-sitter emits exact `(rule (token) @capture)` queries; the TextMate generator applies
-  // the override inside its derived bracket-construct regions (call args, continuation
-  // brackets) — the flat top-level rules keep the token's declared scope.
-  contextualScopes?: { token: string; within: string[]; scope: string }[];  // literal → scope overrides from `scopes` section (multiple if keyword appears in multiple groups)
+  // Highlight-only CONTEXTUAL scopes: a token T, or a literal L (a punctuation such as `:`), carries
+  // scope S when it appears within rule R (its immediate enclosing rule); inside R it wins over the
+  // token's declared scope and the literal's `scopes` scope. Generators consume this at their own
+  // fidelity: tree-sitter emits exact `(rule (token) @capture)` / `(rule "L" @capture)` queries, the
+  // direct highlighter matches the leaf's parent rule; the TextMate generator applies the override
+  // inside its derived bracket-construct regions (call args, continuation brackets) — the flat
+  // top-level rules keep the declared scope; Monarch renders none outside an element region's tag
+  // name and records a refusal for each entry it does not render.
+  contextualScopes?: ContextualScope[];
   name: string;
   scopeName?: string;  // declared TextMate scope name (e.g. source.ts); its suffix drives every scope's language tag
   markup?: MarkupConfig;  // opt-in markup-mode tokenization (HTML/Vue); absent for token-stream languages

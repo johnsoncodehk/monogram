@@ -2,7 +2,7 @@
 // tree-sitter's highlight queries. `src/cli.ts` writes what each renders. No construct is under
 // the shared context IR yet; Monarch lists what it declines (gen-monarch monarchRefusals).
 import { defineHighlighter } from './define-highlighter.ts';
-import { generateTmLanguage, generateMarkupInjection, generateAliasGrammar, generateContributes } from './gen-textmate.ts';
+import { generateTmLanguage, generateMarkupInjection, generateAliasGrammar, generateContributes, textmateRefusals } from './gen-textmate.ts';
 import { generateMonarch, monarchRefusals } from './gen-monarch.ts';
 import { generateTreeSitter } from './gen-tree-sitter.ts';
 import type { Grammar } from '../grammar/types.ts';
@@ -29,7 +29,7 @@ export const textmate = defineHighlighter({
     // The VS Code `contributes` snippet wiring the grammars above, when the grammar declares a manifest.
     ...((c) => c ? [{ path: `${name}.contributes.json`, content: json({ contributes: c }) }] : [])(generateContributes(grammar)),
   ],
-  refusals: () => [],
+  refusals: ({ grammar }) => textmateRefusals(grammar),
 });
 
 export const monarch = defineHighlighter({
@@ -60,5 +60,5 @@ export const treeSitterHighlights = defineHighlighter({
     embed: false, stateStack: false, unicodeClasses: 'tree', treeQuery: true,
   },
   render: ({ grammar, name }) => [{ path: `tree-sitter/${name}/queries/highlights.scm`, content: treeSitterFiles(grammar, name).highlightsScm }],
-  refusals: () => [],
+  refusals: ({ grammar, name }) => treeSitterFiles(grammar, name).refusals,
 });

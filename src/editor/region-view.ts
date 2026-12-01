@@ -4,7 +4,7 @@
 // Every fact here is read from the grammar: the region declaration (`elements`) and the rules
 // that use it. Nothing is a built-in element vocabulary: a grammar that declares no region gets
 // no view (null), so no element layer, whatever tokens or rules it has.
-import type { Grammar, ElementRegion, ElementHighlight, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
+import type { ContextualScope, Grammar, ElementRegion, ElementHighlight, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
 import { tokenPatternLiteralText } from '../grammar/token-pattern.ts';
 import { armGraph, armsFrom } from './arm-graph.ts';
@@ -107,6 +107,14 @@ export function expandArms(expr: RuleExpr): readonly RuleExpr[][] {
 }
 
 const isLit = (e: RuleExpr | undefined, v: string): boolean => e?.type === 'literal' && e.value === v;
+
+/** The `contextualScopes` entry that scopes an element region's tag name: the first TOKEN entry
+ *  within the tag-name rule (a literal there is no name), or undefined. TextMate and Monarch read
+ *  this one answer. */
+export function tagNameContextualScope(grammar: Grammar, view: RegionView | null): ContextualScope | undefined {
+  const rule = view?.tagName?.rule;
+  return rule === undefined ? undefined : (grammar.contextualScopes ?? []).find(s => 'token' in s && s.within.includes(rule));
+}
 
 export function regionView(grammar: Grammar): RegionView | null {
   const region = grammar.elements;

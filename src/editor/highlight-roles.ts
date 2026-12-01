@@ -2,7 +2,7 @@
 // convention, and each engine's name for a role: TextMate uses the role as is, Monarch maps it with
 // `scopeToMonarch`, tree-sitter with `scopeToCapture` / `tokenCapture`. Every highlighter reads the
 // role from here; an engine difference lives only in its mapping function.
-import type { Grammar, RuleExpr, TokenDecl } from '../grammar/types.ts';
+import type { ContextualScope, Grammar, RuleExpr, TokenDecl } from '../grammar/types.ts';
 import { isKeywordLiteral, isZeroWidthMarker } from '../grammar/grammar-utils.ts';
 import { hasMarker } from '../grammar/grammar-analysis.ts';
 import { tokenPatternBlockDelimiters, tokenPatternLiteralPrefix, tokenPatternStartsWithDecimal, tokenPatternStringDelimiters } from '../grammar/token-pattern.ts';
@@ -88,6 +88,14 @@ export function literalRole(grammar: Grammar, lit: string): string {
   if (isKeywordLiteral(lit)) return 'keyword.other';
   if (grammar.precs.some(l => l.operators.some(o => o.value === lit))) return 'keyword.operator';
   return 'punctuation';
+}
+
+/** The refusal a highlighter records for a `contextualScopes` entry it does not render (the leaf: a
+ *  token's name, a literal quoted), with the reason in its engine's terms. One spelling for every
+ *  back end, so the agreement record and the CLI name an entry the same way. */
+export function contextualScopeRefusal(entry: ContextualScope, reason: string): { construct: string; reason: string } {
+  const leaf = 'literal' in entry ? JSON.stringify(entry.literal) : entry.token;
+  return { construct: `contextualScopes ${leaf} within ${entry.within.join(', ')}`, reason };
 }
 
 /**
