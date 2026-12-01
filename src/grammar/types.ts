@@ -428,6 +428,11 @@ export interface MarkupInject {
     // The character that introduces a directive MODIFIER after its name or argument (`v-model.trim`,
     // `@click.once` → '.'): the character is scoped `eqScope`, the modifier `nameScope`. ABSENT → none.
     modifier?: string;
+    // Attributes whose VALUE embeds a language inside the injected tags, in the shape of
+    // `MarkupConfig.attributeEmbed` (Vue: `style="…"` → source.css#rule-list-innards, which a host
+    // template grammar may leave a flat string). Delimited like a directive; the name is scoped
+    // `nameScope`, the `=` `eqScope`, the quotes `valueString`. ABSENT → none.
+    attributeEmbed?: MarkupConfig['attributeEmbed'];
   };
 }
 

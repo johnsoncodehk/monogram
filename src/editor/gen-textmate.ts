@@ -2467,6 +2467,16 @@ function buildMarkupInjectParts(grammar: Grammar, mainScopeName: string): { repo
       [base + 3]: { name: d.nameScope },                                      // static arg name
     });
     const dir: TmPattern[] = [];
+    // Attributes whose value embeds a language inside the injected tags (`style` → CSS), as
+    // markup.attributeEmbed does for the host's own tags, with the directives' delimiters and scopes.
+    for (const spec of d.attributeEmbed ?? []) {
+      dir.push({
+        begin: `${beforeAttr}(${tokenPatternToRegex(spec.namePattern)})(?=[${assignCc}\\s${ccSlash}${ccClose}${ccDelim}]|$)`,
+        beginCaptures: { '1': { name: d.nameScope } },
+        end: endAttr,
+        patterns: embedValuePatterns(spec.embed, spec.include ?? spec.embed, d.eqScope, assign, quotes, quoteCc, d.valueString, spec.valuePatterns),
+      });
+    }
     for (const c of d.control) {         // v-for / v-if … — distinct scope, value embedded
       dir.push({
         begin: `${beforeAttr}(${tokenPatternToRegex(c.match)})(?=[${assignCc}\\s${ccSlash}${ccClose}${ccDelim}]|$)`,

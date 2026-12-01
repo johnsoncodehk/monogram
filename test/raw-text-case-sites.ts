@@ -187,10 +187,12 @@ const sfc = { ...grammar, name: 'sfc', scopeName: 'text.sfc', markup: { ...gramm
   inject: { exprEmbed: 'source.expr.embedded', exprInclude: 'source.expr', directives: {
     scopeName: 'sfc.directives', repoKey: 'sfc-directives', selector: [{ scope: 'meta.tag' }],
     control: [{ match: 'v-if', scope: 'keyword.control.dir' }], shorthand: [{ char: '@', scope: 'punctuation.shorthand.dir' }],
-    prefix: 'v-', nameScope: directiveScope, eqScope: dirPunct, attributeDelimiters: ['(', ',', ')'], argumentSeparator: ':', modifier: '.' } } } };
+    prefix: 'v-', nameScope: directiveScope, eqScope: dirPunct, attributeDelimiters: ['(', ',', ')'], argumentSeparator: ':', modifier: '.',
+    attributeEmbed: [{ namePattern: 'css', embed: 'source.cssish' }] } } } };
 const stubs: Record<string, object> = {
   'source.raw': { scopeName: 'source.raw', patterns: [] },
   'source.expr': { scopeName: 'source.expr', patterns: [{ match: '\\w+', name: 'variable.expr' }] },
+  'source.cssish': { scopeName: 'source.cssish', patterns: [] },
   'text.pugish': { scopeName: 'text.pugish', patterns: [{ begin: '^\\s*(\\w+)(\\()', end: '\\)', name: 'meta.tag.other.pugish' }] },
 };
 const injections = generateMarkupInjection(sfc);
@@ -224,6 +226,9 @@ const sfcScopes = (src: string, text: string, nth = 0) => { let i = -1; for (let
   embedCheck('attributeDelimiters: `@` right after `(` is the directive shorthand', sfcScopes(src, '@').includes('punctuation.shorthand.dir'));
   embedCheck('attributeDelimiters: `v-if` right after `,` and before `)` is the control directive', sfcScopes(src, 'v-if').includes('keyword.control.dir'));
 }
+// An attribute whose value embeds a language inside the injected tags (inject.directives.attributeEmbed).
+embedCheck('attributeEmbed: `css="color: red"` in the template body embeds its language',
+  sfcScopes('<tpl>\n<div css="color: red"></div>\n</tpl>', 'color').includes('source.cssish'));
 // The block tag's attributes are the inherited markup's (attributeLanguage: html.ts declares 'html').
 embedCheck('attributeLanguage: a block tag\'s attribute value is `string.quoted.double.html` in the dialect',
   sfcScopes('<tpl lang="raw">\n</tpl>', 'raw').includes('string.quoted.double.html'));
