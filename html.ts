@@ -115,6 +115,7 @@ export const markup: MarkupConfig = {
   tagOpenAfter: 'a-zA-Z/!?',
   attributeAssign: '=',          // `name = value`
   attributeQuotes: ['"', "'"],   // quoted attribute values
+  attributeLanguage: 'html',     // attribute scopes end `.html` — also in a dialect built on this config (Vue's block tags)
   attributeNameToken: 'AttrName', // an attribute name is its own token, matched after the tag name
   unquotedValueToken: 'UnquotedValue', // scan a whole unquoted value after `=` (so `/` in a URL/path stays in the value, not a self-close)
   // `on*` event-handler attributes carry JS, and `style` carries CSS — embed the platform's

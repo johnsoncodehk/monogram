@@ -1,5 +1,5 @@
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
-import type { Grammar, RuleExpr, InjectClause, TokenDecl } from '../grammar/types.ts';
+import type { Grammar, RuleExpr, InjectClause, TokenDecl, RawEmbed, TokenPattern } from '../grammar/types.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { analyzeGrammar, directivesOf } from '../grammar/grammar-analysis.ts';
 import { regionView, expandArms, operandEntry, type RegionView } from './region-view.ts';
@@ -1977,10 +1977,13 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   const sOpen = `${tagPunct}.begin.${L}`;
   const sClose = `${tagPunct}.end.${L}`;
   const sName = `entity.name.tag.${L}`;
-  const sAttr = `entity.other.attribute-name.${L}`;
-  const sEq = `punctuation.separator.key-value.${L}`;
-  const sStrPunctB = `punctuation.definition.string.begin.${L}`;
-  const sStrPunctE = `punctuation.definition.string.end.${L}`;
+  // The attribute syntax's scopes end with the language whose attribute syntax this is (markup.attributeLanguage),
+  // which a dialect built on another markup's pieces inherits (Vue's block tags: HTML attributes → `.html`).
+  const AL = m.attributeLanguage ?? L;
+  const sAttr = `entity.other.attribute-name.${AL}`;
+  const sEq = `punctuation.separator.key-value.${AL}`;
+  const sStrPunctB = `punctuation.definition.string.begin.${AL}`;
+  const sStrPunctE = `punctuation.definition.string.end.${AL}`;
   const o = escapeRegex(m.tagOpen), c = escapeRegex(m.tagClose), slash = escapeRegex(m.closeMarker ?? '/');
   // Attribute syntax from config (DATA, like the tag delimiters above) — no HTML literal is
   // baked into the emitter; defaults mirror closeMarker's `?? '/'` convention.
@@ -2031,11 +2034,19 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // script→source.js, style→source.css); else the token's own scope. Nothing HTML-specific
   // is baked in — a grammar that wants script→JS declares it (html.ts does). A `{ default, lang }`
   // embed selects by a `lang="…"` start-tag attribute → one region per lang (first), then default.
-  const ccClose = escapeForCharClass(m.tagClose);
+  const ccClose = escapeForCharClass(m.tagClose), ccSlash = escapeForCharClass(m.closeMarker ?? '/');
+  // The ATTRIBUTE RUN of a start tag matched by one regex (a raw block's `<tag …>`): any char but the
+  // tag close or a quote, or a whole quoted value — so a `>` INSIDE a quoted value (`generic="T extends
+  // Record<K, V>"`, `data-x="a>b"`) does not end the tag (WHATWG: the attribute-value states consume
+  // `>`). An unterminated quote does not match (the tag then has no `>` on this line: the multi-line
+  // start-tag rule takes it). Built from `attributeQuotes` (DATA).
+  const attrRun = `(?:[^${ccClose}${quoteCc}]${attrQuotes.map(q => { const e = escapeRegex(q), cc = escapeForCharClass(q); return `|${e}[^${cc}]*${e}`; }).join('')})*`;
   // Capture-embed: the start-tag attributes (`lang="ts"`, …) are re-tokenized by #attribute
   // instead of being lumped; the body is re-tokenized by the embedded grammar.
   const attrCap = { patterns: [{ include: '#attribute' }] };
-  const emitRaw = (key: string, tag: string, embed: string, langVal?: string, forceClose = true) => {
+  const emitRaw = (key: string, tag: string, embed: string, langVal?: string, forceClose = true, body?: RawEmbed) => {
+    const nests = !!body?.nests;
+    if ((nests || body?.componentName) && forceClose) throw new Error(`markup.rawText.embed.${tag}: \`nests\` / \`componentName\` need the lookahead-end body, not \`forceClose\` (the force-close drops the body at a line holding ANY close tag)`);
     // HTML tag names are CASE-INSENSITIVE; the lexer folds case (`.toLowerCase()`), so the
     // raw-text open/close PATTERNS must match `<SCRIPT>`/`<Script>` too — else the body falls
     // through to the generic #tag rule and the highlighter invents tags inside it (bug). We
@@ -2051,15 +2062,18 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const quoteGroup = 4;                                                     // (`<`)1 (name)2 (attrs)3 (quote)4
     const extra = langVal ? 1 : 0;
     const attrs = langVal
-      ? `([^${ccClose}]*\\blang\\s*=\\s*(["'])${langVal}\\${quoteGroup}[^${ccClose}]*)`   // start tag carries lang="<val>" (quotes back-ref'd)
-      : `([^${ccClose}]*)`;
+      ? `(${attrRun}\\blang\\s*=\\s*(["'])${langVal}\\${quoteGroup}${attrRun})`   // start tag carries lang="<val>" (quotes back-ref'd)
+      : `(${attrRun})`;
     const g = (n: number) => String(n + (n >= quoteGroup ? extra : 0));      // capture index after the `attrs`(3)+quote(4) group shifts by `extra`
     const bodyCap = { name: embed, patterns: [{ include: embed }] };          // capture re-tokenized as the embed
+    // A NESTING body (RawEmbed.nests) must not be bounded at the first close by the one-line forms: a body
+    // holding an open of the same tag is left to the region (2') below, which counts the nesting.
+    const inlineBody = nests ? `((?:(?!${nestOpen(tagRe)}).)*?)` : '(.*?)';
     // (1) single-line `<tag …>BODY</tag>` — one regex bounds the body at `</tag>` (so even
     //     a mid-construct embed can't escape), body + attrs re-tokenized via capture-embed.
     repository[`${key}-inline`] = {
       name: `meta.${tag}.${L}`,
-      match: `(${o})(${tagRe})\\b${attrs}(${c})(.*?)(${o}${slash})(${tagRe})\\s*(${c})`,
+      match: `(${o})(${tagRe})\\b${attrs}(${c})${inlineBody}(${o}${slash})(${tagRe})\\s*(${c})`,
       captures: {
         '1': { name: sOpen }, '2': { name: sName }, '3': attrCap, [g(4)]: { name: sClose },
         [g(5)]: bodyCap,
@@ -2079,7 +2093,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     //     delimiters only, like every other raw-text rule.
     repository[`${key}-inline-ml`] = {
       name: `meta.${tag}.${L}`,
-      begin: `(${o})(${tagRe})\\b${attrs}(${c})(.*?)(${o}${slash})(${tagRe})(?=\\s*$)`,
+      begin: `(${o})(${tagRe})\\b${attrs}(${c})${inlineBody}(${o}${slash})(${tagRe})(?=\\s*$)`,
       beginCaptures: {
         '1': { name: sOpen }, '2': { name: sName }, '3': attrCap, [g(4)]: { name: sClose },
         [g(5)]: bodyCap, [g(6)]: { name: sOpen }, [g(7)]: { name: sName },
@@ -2179,11 +2193,60 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
         beginCaptures: { '1': { name: sOpen }, '2': { name: sName }, '3': attrCap, [g(4)]: { name: sClose } },
         end: `(?=${closeAhead})`,
         contentName: embed,
-        patterns: [{ include: embed }],
+        patterns: bodyPatterns(key, embed, body),
       };
       top.push({ include: `#${key}` });
+      if (nests) emitNest(key, tag, embed, body!);
+      if (body?.componentName) emitComponent(key, body.componentName);
     }
   };
+  // (4) NESTING body (RawEmbed.nests, Vue `<template>` in `<template>`): a start tag of the block's own
+  //     name inside the body opens this region, which ends at ITS close tag (`</tag>`) or at `/>` when the
+  //     start tag self-closes, so the enclosing body's lookahead `end` only sees the matching close. It
+  //     is listed before the embed in the body, so it wins the tie with the embed's own tag rule. Shape of
+  //     the hand-written Vue grammar's `template-tag`: the start tag's attributes (a `\G` region named
+  //     `meta.tag.<L>`, so a markup inject aimed at tags fires; it opens only when something precedes the
+  //     `>`, never as an empty region) end before `/>` / `>`; the `>` opens the body, which embeds the
+  //     same language and nests again. The name must END at whitespace, `/`, `>` or the line end, so
+  //     `<template-foo>` / `<template:foo>` are not this tag.
+  function nestOpen(tagRe: string): string { return `${o}${tagRe}(?=[\\s${ccSlash}${ccClose}]|$)`; }
+  function emitNest(key: string, tag: string, embed: string, body: RawEmbed): void {
+    const tagRe = caseFoldLiteralSource(tag);
+    const closeAhead = `${o}${slash}${tagRe}(?:[\\s${ccClose}]|$)`;
+    repository[`${key}-nest`] = {
+      name: `meta.${tag}.${L}`,
+      begin: `(${o})(${tagRe})(?=[\\s${ccSlash}${ccClose}]|$)`,
+      beginCaptures: { '1': { name: sOpen }, '2': { name: sName } },
+      end: `(${slash}${c})|(${o}${slash})(${tagRe})\\s*(${c})`,
+      endCaptures: { '1': { name: sClose }, '2': { name: sOpen }, '3': { name: sName }, '4': { name: sClose } },
+      patterns: [
+        { name: `meta.tag.${L}`, begin: `\\G(?!${slash}?${c})`, end: `(?=${slash}?${c})`, patterns: [{ include: '#attribute' }] },
+        { begin: `(${c})`, beginCaptures: { '1': { name: sClose } }, end: `(?=${closeAhead})`, patterns: bodyPatterns(key, embed, body) },
+      ],
+    };
+  }
+  // (5) COMPONENT start tags in a markup body (RawEmbed.componentName, Vue: a capitalised name): not an
+  //     element of the embedded language, so the host tokenizes the start tag (tag scopes, attributes by
+  //     `#attribute` in a `meta.tag.<L>` region, where a markup inject aimed at tags fires) and it may end
+  //     with `/>`; the embedded grammar would otherwise read `<Div />` as its `<div>` element. The hand-
+  //     written Vue grammar's `capitalized-tag`. The close tag stays the embed's.
+  function emitComponent(key: string, name: TokenPattern): void {
+    repository[`${key}-component`] = {
+      name: `meta.tag.${L}`,
+      begin: `(${o})(${tokenPatternToRegex(name)})(?=[\\s${ccSlash}${ccClose}]|$)`,
+      beginCaptures: { '1': { name: sOpen }, '2': { name: sName } },
+      end: `(${slash}?${c})`, endCaptures: { '1': { name: sClose } },
+      patterns: [{ include: '#attribute' }],
+    };
+  }
+  // A markup body's patterns: the nest (4) and component (5) rules the body declares, before the embed.
+  function bodyPatterns(key: string, embed: string, body?: RawEmbed): TmPattern[] {
+    return [
+      ...(body?.nests ? [{ include: `#${key}-nest` }] : []),
+      ...(body?.componentName ? [{ include: `#${key}-component` }] : []),
+      { include: embed },
+    ];
+  }
   // Multi-line START TAG variant — `<script\n  lang="ts"\n>` (force-expand-multiline
   // formatting; vuejs/language-tools#3999). A TextMate `begin` is single-line, so the entries
   // above (which need `>` on the line) can't open a tag whose `>` is on a later line. This is
@@ -2192,7 +2255,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // then the body embeds via the same begin/while bound as the single-line path. Mirrors the
   // official grammar's #multi-line-script-tag-stuff. Mutually exclusive with the single-line
   // begin (this requires NO `>` on the opening line), so the single-line path is untouched.
-  const emitRawMultiline = (tag: string, spec: string | { default: string; lang?: Record<string, string> }) => {
+  const emitRawMultiline = (tag: string, spec: string | RawEmbed) => {
     const defaultEmbed = typeof spec === 'string' ? spec : spec.default;
     const langs = typeof spec === 'string' ? [] : Object.entries(spec.lang ?? {});
     const tagRe = caseFoldLiteralSource(tag);   // case-insensitive tag-name pattern (see emitRaw)
@@ -2214,10 +2277,14 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
         patterns: [{ begin: `\\G`, end: `(${c})`, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] }, ...content(embed)],
       });
     }
-    pats.push(...content(defaultEmbed));           // default (no recognised lang)
+    // default (no recognised lang). A MARKUP default body (RawEmbed.nests / componentName) is one lookahead-`end`
+    // region holding the nest (4) / component (5) rules, like the single-line-start-tag region (2') — the `while` shape would drop
+    // it at a nested close tag.
+    if (typeof spec !== 'string' && (spec.nests || spec.componentName)) pats.push({ begin: `(?<=${c})`, end: `(?=${closeAhead})`, contentName: defaultEmbed, patterns: bodyPatterns(`raw-${tag}`, defaultEmbed, spec) });
+    else pats.push(...content(defaultEmbed));
     repository[`raw-${tag}-ml`] = {
       name: `meta.${tag}.${L}`,
-      begin: `(${o})(${tagRe})\\b(?![^${ccClose}]*${c})`,               // `<tag` with NO `>` on this line
+      begin: `(${o})(${tagRe})\\b(?!${attrRun}${c})`,                    // `<tag` with NO `>` (outside quotes) on this line
       beginCaptures: { '1': { name: sOpen }, '2': { name: sName } },
       end: `(${o}${slash})(${tagRe})\\s*(${c})`,
       endCaptures: { '1': { name: sOpen }, '2': { name: sName }, '3': { name: sClose } },
@@ -2235,7 +2302,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const key = `block-${lang}`;
     repository[key] = {
       name: `meta.embedded.block.${L}`,
-      begin: `(${o})(${namePat})\\b(?=[^${ccClose}]*\\blang\\s*=\\s*["']?${escapeRegex(lang)}\\b)([^${ccClose}]*)(${c})`,
+      begin: `(${o})(${namePat})\\b(?=${attrRun}\\blang\\s*=\\s*["']?${escapeRegex(lang)}\\b)(${attrRun})(${c})`,
       beginCaptures: { '1': { name: sOpen }, '2': { name: sName }, '3': { patterns: [{ include: '#attribute' }] }, '4': { name: sClose } },
       end: `(${o}${slash})(\\2)\\s*(${c})`,
       endCaptures: { '1': { name: sOpen }, '2': { name: sName }, '3': { name: sClose } },
@@ -2258,7 +2325,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       const forceClose = spec.forceClose ?? false;
       // lang-specific regions FIRST (they require the matching lang= attr), default LAST.
       for (const [langVal, langEmbed] of Object.entries(spec.lang ?? {})) emitRaw(`raw-${tag}-${langVal}`, tag, langEmbed, langVal, forceClose);
-      emitRaw(`raw-${tag}`, tag, spec.default, undefined, forceClose);
+      emitRaw(`raw-${tag}`, tag, spec.default, undefined, forceClose, spec);
     }
     emitRawMultiline(tag, spec);   // multi-line start-tag variant (one per tag, all langs inside)
   }
@@ -2282,10 +2349,10 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // One string pattern per declared quote char (`"`→double, `'`→single by convention).
   const quoteKind = (q: string) => q === '"' ? 'double' : q === "'" ? 'single' : 'other';
   const strs = attrQuotes.map(q => ({
-    begin: escapeRegex(q), end: escapeRegex(q), name: `string.quoted.${quoteKind(q)}.${L}`,
+    begin: escapeRegex(q), end: escapeRegex(q), name: `string.quoted.${quoteKind(q)}.${AL}`,
     beginCaptures: { '0': { name: sStrPunctB } }, endCaptures: { '0': { name: sStrPunctE } },
   }));
-  const unquoted = { match: `[^\\s${quoteCc}${ccTagOpen}${escapeForCharClass(m.tagClose)}${assignCc}\`]+`, name: `string.unquoted.${L}` };
+  const unquoted = { match: `[^\\s${quoteCc}${ccTagOpen}${escapeForCharClass(m.tagClose)}${assignCc}\`]+`, name: `string.unquoted.${AL}` };
   // Embedded-value attributes (HTML event handlers: `on*`=…→source.js). Mirrors a Vue directive's
   // shape — an outer region keyed on the attribute NAME, then the SHARED capture-embed value
   // (embedValuePatterns) bounds the embed to the quoted span. Placed FIRST so it wins the
@@ -2373,8 +2440,11 @@ function buildMarkupInjectParts(grammar: Grammar, mainScopeName: string): { repo
   const ccOpen = escapeForCharClass(m.tagOpen), ccClose = escapeForCharClass(m.tagClose), ccSlash = escapeForCharClass(m.closeMarker ?? '/');
   const assign = escapeRegex(m.attributeAssign ?? '='), assignCc = escapeForCharClass(m.attributeAssign ?? '=');
   const quotes = m.attributeQuotes ?? ['"', "'"], quoteCc = quotes.map(escapeForCharClass).join('');
-  const beforeAttr = `(?<=[\\s${ccOpen}])`;          // preceded by whitespace or tag-open
-  const endAttr = `(?=[\\s${ccSlash}${ccClose}])`;   // ends at whitespace / close-marker / tag-close
+  // A host template language may delimit attributes with more than whitespace and the tag delimiters
+  // (pug: `div(@click="go()", v-else)`): `directives.attributeDelimiters` (DATA) joins both classes.
+  const ccDelim = (inj.directives?.attributeDelimiters ?? []).map(escapeForCharClass).join('');
+  const beforeAttr = `(?<=[\\s${ccOpen}${ccDelim}])`;          // preceded by whitespace, tag-open or a host delimiter
+  const endAttr = `(?=[\\s${ccSlash}${ccClose}${ccDelim}])`;   // ends at whitespace / close-marker / tag-close / a host delimiter
   const $schema = 'https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json';
   const repo: Record<string, TmPattern> = {};
   const files: InjectionGrammar[] = [];
@@ -2421,24 +2491,43 @@ function buildMarkupInjectParts(grammar: Grammar, mainScopeName: string): { repo
       [base + 3]: { name: d.nameScope },                                      // static arg name
     });
     const dir: TmPattern[] = [];
+    // Attributes whose value embeds a language inside the injected tags (`style` → CSS), as
+    // markup.attributeEmbed does for the host's own tags, with the directives' delimiters and scopes.
+    for (const spec of d.attributeEmbed ?? []) {
+      dir.push({
+        begin: `${beforeAttr}(${tokenPatternToRegex(spec.namePattern)})(?=[${assignCc}\\s${ccSlash}${ccClose}${ccDelim}]|$)`,
+        beginCaptures: { '1': { name: d.nameScope } },
+        end: endAttr,
+        patterns: embedValuePatterns(spec.embed, spec.include ?? spec.embed, d.eqScope, assign, quotes, quoteCc, d.valueString, spec.valuePatterns),
+      });
+    }
     for (const c of d.control) {         // v-for / v-if … — distinct scope, value embedded
       dir.push({
-        begin: `${beforeAttr}(${tokenPatternToRegex(c.match)})(?=[${assignCc}\\s${ccSlash}${ccClose}]|$)`,
+        begin: `${beforeAttr}(${tokenPatternToRegex(c.match)})(?=[${assignCc}\\s${ccSlash}${ccClose}${ccDelim}]|$)`,
         beginCaptures: { '1': { name: c.scope } },
         end: endAttr, patterns: values,
       });
     }
+    // After the name / argument: further argument parts joined by the argument separator (`@update:show`,
+    // `:xlink:href` — an argument may contain it) and modifiers (`.trim`, `.once`), each separator scoped
+    // `eqScope` and each part `nameScope`. Both are DATA (`argumentSeparator`, `modifier`); absent → none.
+    const tail: TmPattern[] = [d.argumentSeparator, d.modifier].filter((x): x is string => !!x)
+      .map(sep => ({ match: `(${escapeRegex(sep)})([\\w-]+)`, captures: { '1': { name: d.eqScope }, '2': { name: d.nameScope } } }));
     for (const s of d.shorthand) {       // `:`/`.`/`@`/`#` (+ arg), value embedded
       dir.push({
         begin: `${beforeAttr}(${escapeRegex(s.char)})${argFragment}`,
         beginCaptures: { '1': { name: s.scope }, ...argCaptures(2) },
-        end: endAttr, patterns: values,
+        end: endAttr, patterns: [...tail, ...values],
       });
     }
-    dir.push({                            // long-form `v-name`(`:arg`), value embedded
-      begin: `${beforeAttr}(${escapeRegex(d.prefix)}[\\w-]+)(?:(:)${argFragment})?`,
+    dir.push(d.argumentSeparator ? {      // long-form `v-name`(`:arg`), value embedded
+      begin: `${beforeAttr}(${escapeRegex(d.prefix)}[\\w-]+)(?:(${escapeRegex(d.argumentSeparator)})${argFragment})?`,
       beginCaptures: { '1': { name: d.nameScope }, '2': { name: d.eqScope }, ...argCaptures(3) },
-      end: endAttr, patterns: values,
+      end: endAttr, patterns: [...tail, ...values],
+    } : {                                 // long-form `v-name` without an argument
+      begin: `${beforeAttr}(${escapeRegex(d.prefix)}[\\w-]+)`,
+      beginCaptures: { '1': { name: d.nameScope } },
+      end: endAttr, patterns: [...tail, ...values],
     });
     repo[d.repoKey] = { patterns: dir };
     files.push(stub(d.scopeName, d.selector, d.repoKey));

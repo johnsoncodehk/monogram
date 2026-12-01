@@ -18,7 +18,8 @@
 //   (B) the CLOSE-TAG NAME must be `entity.name.tag` (a raw-text close, not an attribute name).
 // The LOWERCASE form is the by-construction-correct PRESERVE baseline; every cased variant must match
 // it on both roles. Self-contained pass/fail; the official VS Code HTML grammar is shown for context.
-// A second section checks the <script> body is delegated to Monogram's own JavaScript grammar.
+// A second section checks the <script> body is delegated to Monogram's own JavaScript grammar; a third
+// builds an SFC-shaped markup in memory for the raw-block and inject options no repository grammar declares.
 //
 // Run: node test/raw-text-case-sites.ts
 import { readFileSync, existsSync } from 'node:fs';
@@ -26,6 +27,8 @@ import { createRequire } from 'node:module';
 import vsctm from 'vscode-textmate';
 import onig from 'vscode-oniguruma';
 import grammar from '../html.ts';
+import { range, seq, star } from '../src/api.ts';
+import { generateTmLanguage, generateMarkupInjection } from '../src/editor/gen-textmate.ts';
 
 const { INITIAL, Registry, parseRawGrammar } = vsctm;
 const { loadWASM, OnigScanner, OnigString } = onig;
@@ -142,6 +145,13 @@ embedCheck('<script>: `</div>` inside a JS string does not end the embed',
   embedCheck('<script>: a `//` line comment is a JS comment', toks.some(t => t.text.includes('line comment') && t.scopes.includes('source.js') && t.scopes.includes('comment')));
   embedCheck('<script>: JS after the comment still highlights (`let` storage.type)', !!findTok(toks, 'let', s => s.includes('source.js') && s.includes('storage.type')));
 }
+{
+  // A `>` inside a QUOTED value of the start tag does not end it (WHATWG attribute-value states):
+  // the value stays an attribute string and the body is JS (Vue's `generic="T extends A<B>"`).
+  const toks = embedToks('<script data-x="a>b">let y = 1;</script>');
+  embedCheck('<script data-x="a>b">: the quoted `>` stays in the attribute value', toks.some(t => t.text.includes('b') && t.scopes.includes('string') && !t.scopes.includes('source.js')));
+  embedCheck('<script data-x="a>b">: the body after the real `>` is JS (`let` storage.type, not a string)', !!findTok(toks, 'let', s => s.includes('source.js') && s.includes('storage.type') && !s.includes('string')));
+}
 if (official) {
   const off = (await loadEmbedding(officialPath))!;
   // per-character mask: is this offset inside an embedded source.js region (robust to the two
@@ -168,7 +178,78 @@ if (official) {
   // `<script ...>` while Monogram starts at the first token
   embedCheck(`official-boundary ratchet (${agree}/${total} ≥ 216/221)`, agree >= 216 && total === 221);
 }
-console.log(`  ${embedChecks} <script>-embed checks · ${embedChecks - embedFails.length} ok`);
+
+// An SFC-shaped markup on html.ts's pieces, for the generator options no repository grammar declares
+// (Vue's grammar, in vuejs/language-tools, does): a `tpl` block whose body is HTML (or, with
+// `lang="pugish"`, a stub template language whose tags are `name(attr, attr)`), with directives injected.
+const directiveScope = 'entity.other.attribute-name.dir', dirPunct = 'punctuation.separator.dir';
+const sfc = { ...grammar, name: 'sfc', scopeName: 'text.sfc', markup: { ...grammar.markup!,
+  rawText: { tags: ['tpl'], token: 'RawText', embed: { tpl: { default: 'text.html.basic', lang: { raw: 'source.raw', pugish: 'text.pugish' }, nests: true,
+    componentName: seq(range('A', 'Z'), star(range('a', 'z'))) } } },
+  inject: { exprEmbed: 'source.expr.embedded', exprInclude: 'source.expr', directives: {
+    scopeName: 'sfc.directives', repoKey: 'sfc-directives', selector: [{ scope: 'meta.tag' }],
+    control: [{ match: 'v-if', scope: 'keyword.control.dir' }], shorthand: [{ char: '@', scope: 'punctuation.shorthand.dir' }],
+    prefix: 'v-', nameScope: directiveScope, eqScope: dirPunct, attributeDelimiters: ['(', ',', ')'], argumentSeparator: ':', modifier: '.',
+    attributeEmbed: [{ namePattern: 'css', embed: 'source.cssish' }] } } } };
+const stubs: Record<string, object> = {
+  'source.raw': { scopeName: 'source.raw', patterns: [] },
+  'source.expr': { scopeName: 'source.expr', patterns: [{ match: '\\w+', name: 'variable.expr' }] },
+  'source.cssish': { scopeName: 'source.cssish', patterns: [] },
+  'text.pugish': { scopeName: 'text.pugish', patterns: [{ begin: '^\\s*(\\w+)(\\()', end: '\\)', name: 'meta.tag.other.pugish' }] },
+};
+const injections = generateMarkupInjection(sfc);
+const sfcTm = await new Registry({
+  onigLib: Promise.resolve({ createOnigScanner: (p: string[]) => new OnigScanner(p), createOnigString: (s: string) => new OnigString(s) }),
+  loadGrammar: async (sn: string) => {
+    if (sn === 'text.sfc') return parseRawGrammar(JSON.stringify(generateTmLanguage(sfc)), 'sfc.json');
+    if (sn === 'text.html.basic') return parseRawGrammar(readFileSync('html.tmLanguage.json', 'utf8'), 'html.json');
+    const inj = injections.find(i => i.scopeName === sn);
+    return inj || stubs[sn] ? parseRawGrammar(JSON.stringify(inj ?? stubs[sn]), sn + '.json') : null;
+  },
+  getInjections: (sn: string) => sn === 'text.sfc' ? injections.map(i => i.scopeName) : undefined,
+}).loadGrammar('text.sfc');
+const sfcScopes = (src: string, text: string, nth = 0) => { let i = -1; for (let k = 0; k <= nth; k++) i = src.indexOf(text, i + 1); return chainAt(tokenize(sfcTm!, src), i); };
+// A NESTING block (RawEmbed.nests): a nested `<tpl …>` must not end the block: the text after the nested
+// close (`y`) is still the block's HTML body. Its `lang` dialect and a longer name (`<tpl-x>`) do not nest.
+{
+  const inBody = (src: string, text: string) => sfcScopes(src, text).includes('text.html.basic');
+  embedCheck('nests: text after a nested `<tpl a="1">…</tpl>` is still the block body',
+    inBody('<tpl>\n<div>\n<tpl a="1">x</tpl>\n<p>y</p>\n</div>\n</tpl>', 'y'));
+  embedCheck('nests: same with the nested start tag over two lines and the root start tag over two lines',
+    inBody('<tpl\n class="r">\n<tpl\n a="1">x</tpl>\n<p>y</p>\n</tpl>', 'y'));
+  embedCheck('nests: a self-closing nested `<tpl a />` opens no level', !inBody('<tpl>\n<tpl a />\n</tpl>\n<p>y</p>', 'y'));
+  embedCheck('nests: `<tpl-x>` is another element', !inBody('<tpl>\n<tpl-x>\n</tpl>\n<p>y</p>', 'y'));
+  embedCheck('nests: a `lang` dialect body ends at the first close', !inBody('<tpl lang="raw">\n<tpl>\n</tpl>\n<p>y</p>', 'y'));
+}
+// Injected directives in a host whose attributes are a `(a, b)` list (inject.directives.attributeDelimiters):
+// a directive right after `(` or `,` is recognised and ends before `,` / `)`.
+{
+  const src = '<tpl lang="pugish">\ndiv(@go="a",v-if)\n</tpl>';
+  embedCheck('attributeDelimiters: `@` right after `(` is the directive shorthand', sfcScopes(src, '@').includes('punctuation.shorthand.dir'));
+  embedCheck('attributeDelimiters: `v-if` right after `,` and before `)` is the control directive', sfcScopes(src, 'v-if').includes('keyword.control.dir'));
+}
+// A component start tag in the block body is the host's (RawEmbed.componentName), with injected directives.
+{
+  const src = '<tpl>\n<div>\n<Comp @go="a" />\n</div>\n</tpl>';
+  embedCheck('componentName: `<Comp …/>` in the block body is a host tag', sfcScopes(src, 'Comp').includes('entity.name.tag.sfc'));
+  embedCheck('componentName: its `/>` is the host tag end', sfcScopes(src, '/>').includes('punctuation.definition.tag.end.sfc'));
+  embedCheck('componentName: a directive applies in it', sfcScopes(src, '@').includes('punctuation.shorthand.dir'));
+}
+// An attribute whose value embeds a language inside the injected tags (inject.directives.attributeEmbed).
+embedCheck('attributeEmbed: `css="color: red"` in the template body embeds its language',
+  sfcScopes('<tpl>\n<div css="color: red"></div>\n</tpl>', 'color').includes('source.cssish'));
+// The block tag's attributes are the inherited markup's (attributeLanguage: html.ts declares 'html').
+embedCheck('attributeLanguage: a block tag\'s attribute value is `string.quoted.double.html` in the dialect',
+  sfcScopes('<tpl lang="raw">\n</tpl>', 'raw').includes('string.quoted.double.html'));
+// A directive's argument may contain the argument separator, and modifiers follow (argumentSeparator, modifier).
+{
+  const src = '<tpl>\n<div v-a:b:c.d="x" @e.f></div>\n</tpl>';
+  embedCheck('argumentSeparator: the second argument part `c` of `v-a:b:c` is the argument', sfcScopes(src, 'c').includes(directiveScope));
+  embedCheck('modifier: `d` of `v-a:b:c.d` and `f` of `@e.f` are modifiers', sfcScopes(src, 'd', 1).includes(directiveScope) && sfcScopes(src, 'f').includes(directiveScope));
+  embedCheck('modifier: the `.` of a modifier is the separator', sfcScopes(src, '.').includes(dirPunct));
+}
+
+console.log(`  ${embedChecks} <script>-embed / block checks · ${embedChecks - embedFails.length} ok`);
 
 if (wrong || embedFails.length) {
   if (wrong) console.error(`\n  RAW-TEXT-CASE REGRESSION — mixed-case raw-text element tokenised as markup: ${fails.join(' · ')}`);

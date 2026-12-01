@@ -144,6 +144,24 @@ export interface RawEmbed {
   // an open construct — so the body uses a lookahead-`end` region (matching the official Vue grammar):
   // the embed stays active up to `</tag` so a WITH-CONTENT close line keeps its DIALECT (issue #43).
   forceClose?: boolean;
+  // Whether the DEFAULT dialect's body is MARKUP in which an element of the block's own tag name
+  // NESTS, so the block ends at the MATCHING close tag rather than the first one. TRUE for Vue's
+  // `<template>`: its HTML body holds `<template v-if>` / `<template #slot>` elements, and Vue's SFC
+  // parser parses a root `<template>` without `lang` (or `lang="html"`) as markup while it reads every
+  // other root block, and a `<template lang="…">` of another language, as raw text up to the first
+  // close tag; the `lang` dialects keep that first-close shape. A nested element is tokenized by the
+  // host: its tag with the host's tag scopes, its start tag's attributes by the host's attribute rules
+  // inside a `meta.tag.<name>` region (so a markup `inject` aimed at tags applies there), its body by
+  // the default embed again (recursively). Cannot be combined with `forceClose` (a line holding any
+  // close tag drops that body). ABSENT / false → the body ends at the first close tag.
+  nests?: boolean;
+  // Tag NAMES that, in the DEFAULT dialect's markup body, are not elements of the embedded language but
+  // COMPONENTS of the template language (Vue: a capitalised name, `<Div />`, `<MyComp>`). Such a start tag
+  // is tokenized by the host — the host's tag scopes, its attributes by the host's attribute rules inside a
+  // `meta.tag.<name>` region (where a markup inject aimed at tags applies) — and may end with `/>`; the
+  // embedded grammar would read `<Div />` as its own `<div>` (whose `/` an HTML grammar flags). The close
+  // tag stays the embed's. Cannot be combined with `forceClose`. ABSENT → every tag is the embed's.
+  componentName?: TokenPattern;
 }
 
 /**
@@ -262,6 +280,12 @@ export interface MarkupConfig {
   // and `" '`; a grammar declares them (see html.ts) and the injection layer reads them too.
   attributeAssign?: string;    // e.g. '='
   attributeQuotes?: string[];  // e.g. ['"', "'"]
+  // The language whose ATTRIBUTE syntax this is, as the suffix of the attribute scopes the highlighter
+  // emits (`entity.other.attribute-name.<x>`, `punctuation.separator.key-value.<x>`, the quote punctuation,
+  // `string.quoted.double.<x>` / `string.unquoted.<x>`; themes colour HTML attribute values by these
+  // `.html` names). A dialect built on another markup's config inherits it (Vue's block tags carry HTML
+  // attributes). ABSENT → the grammar's name.
+  attributeLanguage?: string;
   // Token TYPE the lexer emits for an UNQUOTED attribute value (HTML `href=foo`, `colspan=2`).
   // When declared, the lexer SCANS the whole value as one token the moment it sits right after an
   // `attributeAssign` (and the next char is not a quote) — stopping only at whitespace or `tagClose`,
@@ -399,6 +423,23 @@ export interface MarkupInject {
     // Optional scope for the quotes around a directive value. DATA, so the engine names them
     // from the grammar instead of inventing a scope string; omit → quotes left unscoped.
     valueString?: { begin: string; end: string };
+    // Characters that DELIMIT an attribute in a host template language the directives are injected into,
+    // besides whitespace and the markup's own tag delimiters: a directive may start right after one and
+    // ends right before one. Pug's attribute list `div(@click="go()", v-else)` → ['(', ',', ')'].
+    // ABSENT → only whitespace and the tag delimiters.
+    attributeDelimiters?: string[];
+    // The long form's ARGUMENT separator (`v-bind:href`, `v-on:click` → ':'). An argument may itself contain
+    // it (`@update:show`, `:xlink:href`): each further part is scoped like the argument, the separator
+    // `eqScope`. ABSENT → the long form takes no argument.
+    argumentSeparator?: string;
+    // The character that introduces a directive MODIFIER after its name or argument (`v-model.trim`,
+    // `@click.once` → '.'): the character is scoped `eqScope`, the modifier `nameScope`. ABSENT → none.
+    modifier?: string;
+    // Attributes whose VALUE embeds a language inside the injected tags, in the shape of
+    // `MarkupConfig.attributeEmbed` (Vue: `style="…"` → source.css#rule-list-innards, which a host
+    // template grammar may leave a flat string). Delimited like a directive; the name is scoped
+    // `nameScope`, the `=` `eqScope`, the quotes `valueString`. ABSENT → none.
+    attributeEmbed?: MarkupConfig['attributeEmbed'];
   };
 }
 
