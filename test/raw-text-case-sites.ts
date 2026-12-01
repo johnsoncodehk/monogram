@@ -184,8 +184,10 @@ if (official) {
 // `lang="pugish"`, a stub template language whose tags are `name(attr, attr)`), with directives injected.
 const directiveScope = 'entity.other.attribute-name.dir', dirPunct = 'punctuation.separator.dir';
 const sfc = { ...grammar, name: 'sfc', scopeName: 'text.sfc', markup: { ...grammar.markup!,
-  rawText: { tags: ['tpl'], token: 'RawText', embed: { tpl: { default: 'text.html.basic', lang: { raw: 'source.raw', pugish: 'text.pugish' }, nests: true,
-    componentName: seq(range('A', 'Z'), star(range('a', 'z'))) } } },
+  rawText: { tags: ['tpl', 'scr'], token: 'RawText', embed: { tpl: { default: 'text.html.basic', lang: { raw: 'source.raw', pugish: 'text.pugish', gone: 'source.gone' }, nests: true,
+    componentName: seq(range('A', 'Z'), star(range('a', 'z'))) },
+    // a force-close block (begin/while body) whose default is `source.expr`; `gone` is a declared dialect whose grammar is absent
+    scr: { default: 'source.expr', lang: { gone: 'source.gone' }, forceClose: true } } },
   inject: { exprEmbed: 'source.expr.embedded', exprInclude: 'source.expr', directives: {
     scopeName: 'sfc.directives', repoKey: 'sfc-directives', selector: [{ scope: 'meta.tag' }],
     control: [{ match: 'v-if', scope: 'keyword.control.dir' }], shorthand: [{ char: '@', scope: 'punctuation.shorthand.dir' }],
@@ -220,6 +222,22 @@ const sfcScopes = (src: string, text: string, nth = 0) => { let i = -1; for (let
   embedCheck('nests: a self-closing nested `<tpl a />` opens no level', !inBody('<tpl>\n<tpl a />\n</tpl>\n<p>y</p>', 'y'));
   embedCheck('nests: `<tpl-x>` is another element', !inBody('<tpl>\n<tpl-x>\n</tpl>\n<p>y</p>', 'y'));
   embedCheck('nests: a `lang` dialect body ends at the first close', !inBody('<tpl lang="raw">\n<tpl>\n</tpl>\n<p>y</p>', 'y'));
+}
+// A block's default embed applies only to a start tag that does not select a DECLARED dialect. A dialect
+// whose grammar the editor lacks (`gone`: nothing resolves `source.gone`) leaves its body plain, not drawn
+// as the default (TextMate drops a region whose only pattern is an unresolvable include, so the default
+// region would otherwise take the start tag). No `lang`, an unlisted value and a quoted/unquoted variant
+// that no dialect rule claims keep the default.
+{
+  const inDefault = (src: string, text: string, scope: string) => sfcScopes(src, text).includes(scope);
+  for (const [shape, open] of [['one-line start tag', '<tpl lang="gone">'], ['multi-line start tag', '<tpl\n lang="gone">']])
+    embedCheck(`dialect without a grammar (${shape}): the body is not the default embed`, !inDefault(`${open}\n<p>y</p>\n</tpl>`, 'y', 'text.html.basic'));
+  embedCheck('dialect without a grammar (forceClose body): the body is not the default embed', !inDefault('<scr lang="gone">\nfoo\n</scr>', 'foo', 'variable.expr'));
+  embedCheck('dialect without a grammar: a single-line block is not the default embed either', !inDefault('<scr lang="gone">foo</scr>', 'foo', 'variable.expr'));
+  embedCheck('default embed: no `lang` attribute', inDefault('<scr>\nfoo\n</scr>', 'foo', 'variable.expr') && inDefault('<tpl>\n<p>y</p>\n</tpl>', 'y', 'text.html.basic'));
+  embedCheck('default embed: an unlisted `lang` value', inDefault('<scr lang="zzz">\nfoo\n</scr>', 'foo', 'variable.expr') && inDefault('<tpl lang="zzz">\n<p>y</p>\n</tpl>', 'y', 'text.html.basic'));
+  embedCheck('default embed: other attributes around no `lang`', inDefault('<scr a="b" c>\nfoo\n</scr>', 'foo', 'variable.expr'));
+  embedCheck('default embed: a `>` inside another attribute\'s value does not hide a following dialect', !inDefault('<scr a="x>y" lang="gone">\nfoo\n</scr>', 'foo', 'variable.expr'));
 }
 // Injected directives in a host whose attributes are a `(a, b)` list (inject.directives.attributeDelimiters):
 // a directive right after `(` or `,` is recognised and ends before `,` / `)`.

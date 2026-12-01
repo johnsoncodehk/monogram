@@ -2061,9 +2061,19 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     // a langVal is present — `g(n)` renumbers those maps relative to that offset rather than hardcoding.
     const quoteGroup = 4;                                                     // (`<`)1 (name)2 (attrs)3 (quote)4
     const extra = langVal ? 1 : 0;
+    // The DEFAULT region (no `langVal`) must not take a start tag a dialect region claims: a dialect region
+    // whose grammar the editor lacks is DROPPED by TextMate (its only pattern is an unresolvable include),
+    // and the default, whose attribute run accepts anything, would draw that body as the default language.
+    // So the default's start tag is guarded by a lookahead for exactly the `lang="<val>"` shapes the dialect
+    // regions match (listed values only: no `lang`, an unlisted value or a value naming the default itself
+    // keep the default); with no grammar the body is then left plain, like the hand-written Vue grammar's.
+    const claimed = langVal === undefined ? Object.keys(body?.lang ?? {}) : [];
+    const notClaimed = claimed.length
+      ? `(?!${attrRun}\\blang\\s*=\\s*(?:${attrQuotes.map(q => `${escapeRegex(q)}(?:${claimed.map(escapeRegex).join('|')})${escapeRegex(q)}`).join('|')}))`
+      : '';
     const attrs = langVal
       ? `(${attrRun}\\blang\\s*=\\s*(["'])${langVal}\\${quoteGroup}${attrRun})`   // start tag carries lang="<val>" (quotes back-ref'd)
-      : `(${attrRun})`;
+      : `${notClaimed}(${attrRun})`;
     const g = (n: number) => String(n + (n >= quoteGroup ? extra : 0));      // capture index after the `attrs`(3)+quote(4) group shifts by `extra`
     const bodyCap = { name: embed, patterns: [{ include: embed }] };          // capture re-tokenized as the embed
     // A NESTING body (RawEmbed.nests) must not be bounded at the first close by the one-line forms: a body
