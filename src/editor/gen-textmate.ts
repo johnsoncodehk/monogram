@@ -1,7 +1,7 @@
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import type { Grammar, RuleExpr, InjectClause, TokenDecl, RawEmbed, TokenPattern } from '../grammar/types.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
-import { analyzeGrammar, directivesOf } from '../grammar/grammar-analysis.ts';
+import { analyzeGrammar, directivesOf, markupAttributeNameToken } from '../grammar/grammar-analysis.ts';
 import { regionView, expandArms, operandEntry, type RegionView } from './region-view.ts';
 import {
   caseFoldLiteralSource,
@@ -1967,9 +1967,8 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // Tag name pattern = the grammar's identifier token (widened for Unicode).
   const identTok = grammar.tokens.find(t => t.identifier);
   const namePat = identTok ? unicodeWidenIdentPattern(tokenPatternSource(identTok), grammar) : '[a-zA-Z][\\w:.-]*';
-  // Attribute name pattern = the declared attribute-name token's (markup.attributeNameToken), else the tag name's.
-  const attrTok = m.attributeNameToken ? grammar.tokens.find(t => t.name === m.attributeNameToken) : undefined;
-  const attrNamePat = attrTok ? tokenPatternSource(attrTok) : namePat;
+  // Attribute name pattern = the declared attribute-name token's (markup.attributeNameToken); refused without one.
+  const attrNamePat = tokenPatternSource(markupAttributeNameToken(grammar, 'textmate'));
 
   // Punctuation scope for the tag delimiters is declared in the grammar (`<`,`>`,`/` →
   // punctuation.definition.tag); begin/end leaves follow the TextMate convention.
