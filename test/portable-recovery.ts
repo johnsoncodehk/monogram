@@ -111,7 +111,7 @@ const RECOVERY_FARTHEST_FLOOR: Record<string, number> = { javascript: 5329, type
 // the branch measures 315/480 and 685/1112 exactly, on every target.
 const RECOVERY_SINGLE_RECORD: Record<string, [number, number]> = {
   javascript: [339, 557], typescript: [723, 1229], calc: [25, 29], cappedcalc: [18, 20], envspec: [11, 15], envtpl: [4, 6],
-  html: [22, 35], wholeentry: [10, 11], prattentry: [4, 6], emptyentry: [2, 3], indentframe: [7, 10], yaml: [4, 22], nestedentry: [9, 14],
+  html: [22, 35], wholeentry: [10, 11], prattentry: [4, 6], emptyentry: [2, 3], indentframe: [7, 10], yaml: [4, 22], nestedentry: [9, 14], tplattr: [15, 19],
 };
 const FARTHEST_HINT = / \[farthest: offset (\d+) near [\s\S]*\]$/;
 // P10 EXPECTED-FAIL on `$missing`-only repairs, by class. GREEDY CAPTURE: the repair is right by
@@ -421,9 +421,13 @@ async function verifyMeasure(c: Case, grammar: Grammar, srcs: string[]): Promise
 // are reported, not compared). The targets interpret alike: two targets whose parse plans are one
 // (the same PortableFacts, so the same table) take the same step count on every input (a plan with
 // more guards takes fewer steps). Termination (recovery-1/DESIGN.md): the steps of a run are at most
-// INTERP_K × (tokens + 1) × rules, with k recorded here from the measurement.
+// INTERP_K × (tokens + 1) × rules, with k recorded here from the measurement. 3 -> 7 with tplattr
+// (land/markup-attribute-tokens): a directive is one of three Directive arms tried in each of three
+// Element arms that reach the start tag's attributes, about 45 steps per directive over 7 rules,
+// linear (`<a` + n × ` v-if` + `> < a`: n 3 / 12 / 24 / 48 take 172 / 577 / 1117 / 2197 steps,
+// k 3.07 / 4.85 / 5.50 / 5.92, tending to 45 / 7 = 6.4); html stays at 2.556 with 48 attributes.
 const INTERP_ALL = 1 << 30, INTERP_MIXED = 2;
-const INTERP_K = 3;
+const INTERP_K = 7;
 const interpRef = new Map<string, number[]>();
 const FACTS_OF: Record<string, PortableFacts> = { typescript: TS_FACTS, go: GO_FACTS, rust: RS_FACTS };
 function interpCheck(c: Case, grammar: Grammar, r: Runner, srcs: string[], own: Outcome[], tokenize: (s: string) => Tok[], bad: string[]): void {
@@ -679,7 +683,7 @@ function lexTotalClass(c: Case, runners: Runner[], tokenize: (s: string) => Tok[
 // whose whole-scope entry needs a token (an rd and a Pratt rule: the entry's node holds an extra
 // token before it), and indentframe / yaml (an indent lexer: zero-width layout tokens, token flags
 // (REC_S_FLAG), state kinds never supplied), and nestedentry (measure, then build), on their lists.
-const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envtpl', 'envspec', 'html', 'wholeentry', 'prattentry', 'emptyentry', 'indentframe', 'yaml', 'nestedentry']);
+const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envtpl', 'envspec', 'html', 'wholeentry', 'prattentry', 'emptyentry', 'indentframe', 'yaml', 'nestedentry', 'tplattr']);
 for (const p of await prepareAll(selectedCases().filter((c) => RECOVERY_GRAMMARS.has(c.grammar)))) {
   if (!RECOVERY_GRAMMARS.has(p.c.grammar)) continue;
   const { c, grammar, runners, oracleOut, tokenize } = p;

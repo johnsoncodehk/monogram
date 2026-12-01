@@ -8,7 +8,7 @@ import type { Lowering } from '../ir/algo-ir.ts';
 import type { EmitOptions, Target } from './target.ts';
 import { type LexTok, type ParserIR, buildArenaIdPlan, buildLexIdPlan, hasAdjacentSteps, hasCappedSeq, hasRebind, hasUnaryNud, recoveryTables, tplCookedKids } from '../ir/parser-ir.ts';
 import type { Grammar, TokenPattern } from '../grammar/types.ts';
-import { lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_OPENS_FN, EL_RAW_FN, EL_REACH_FN, EL_TAG_START_FN, MK_OPEN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TAG_FN, MK_TEXT_FN, MK_TRACK_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals } from '../ir/lex-family.ts';
+import { lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_OPENS_FN, EL_RAW_FN, EL_REACH_FN, EL_TAG_START_FN, MK_OPEN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TAG_FN, MK_TEXT_FN, MK_TRACK_FN, MK_TRIGGER_FN, MK_KW_FN, markupKeywords, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals } from '../ir/lex-family.ts';
 import { RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs } from '../ir/relex-family.ts';
 import { emitReuseFamily } from '../ir/reuse-family.ts';
 import { DK_BADESC, DK_UNTERM, diagLabels, emitRecoveryFamily } from '../ir/recovery-family.ts';
@@ -83,8 +83,10 @@ export interface SharedAlgorithms {
   // whether a tagOpen opens a tag (tagStart).
   elementFn(which: 'frame' | 'opens' | 'reach' | 'raw' | 'tagStart'): string;
   // The printed names of markup mode's routines (lex-family.ts markupFns): the lexer's three steps
-  // and the container's name tests.
-  markupFn(which: 'text' | 'tag' | 'track' | 'same' | 'optional' | 'trigger'): string;
+  // the container's name tests, and the keyword id of a token the machine lexes ('kw': printed only
+  // when the grammar has a keyword literal, lex-family.ts markupKeywords; the lexers record 0 otherwise).
+  markupFn(which: 'text' | 'tag' | 'track' | 'same' | 'optional' | 'trigger' | 'kw'): string;
+  markupKeywords(ir: ParserIR): string[];
   // The first of the lexer's in-a-tag states (lex-family.ts MK_OPEN): below it the machine lexes text.
   markupTag: number;
   // A shape (emit option `shape`) planned against the IR built from its grammar (src/shape/shape-plan.ts),
@@ -162,7 +164,8 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     },
     elementFn: (which) => lowering().ident({ frame: EL_FRAME_FN, opens: EL_OPENS_FN, reach: EL_REACH_FN, raw: EL_RAW_FN, tagStart: EL_TAG_START_FN }[which]),
     markupTag: MK_OPEN,
-    markupFn: (which) => lowering().ident({ text: MK_TEXT_FN, tag: MK_TAG_FN, track: MK_TRACK_FN, same: MK_SAME_FN, optional: MK_OPTIONAL_FN, trigger: MK_TRIGGER_FN }[which]),
+    markupKeywords,
+    markupFn: (which) => lowering().ident({ text: MK_TEXT_FN, tag: MK_TAG_FN, track: MK_TRACK_FN, same: MK_SAME_FN, optional: MK_OPTIONAL_FN, trigger: MK_TRIGGER_FN, kw: MK_KW_FN }[which]),
   };
   const target: PortableTarget = {
     name: def.name,

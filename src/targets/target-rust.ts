@@ -15,7 +15,7 @@ import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, markupKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -449,7 +449,7 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
       : `toks.push(mk_tok(pos, e, pending_nl, ${kid}, ${lid})); pending_nl = false; `;
   // Identifier(-prefixed) token: fold a trailing non-ASCII ID_Continue run into the match
   // (caf|é → café), mirroring the interpreter's uniIdentContReY extension (lexer.ts).
-  // (Markup mode: after a tag's name every unit beyond ASCII is the attribute name's, MarkupPlan.)
+  // (Markup mode extends none: MarkupPlan takes an identifier only with an attribute-name token, which takes every unit beyond ASCII in a tag.)
   const ext = identLike.has(name) && !ir.markup ? 'let e = if e < b.len() && b[e] >= 0x80 { _lx_ext(b, e) } else { e }; ' : '';
   // An identifier whose escapes spell no IdentifierName is the lexer error -2 - e (lex-family.ts);
   // a total lex records it and delivers the identifier (its diagnostic: lexDiags).
@@ -874,6 +874,7 @@ fn lex_into<'a>(src: &'a str, toks: &mut Vec<Tok>, _stk: &mut LexStacks) -> Opti
 const rsLexErr = (ir: ParserIR): string => (ir.indent ? RS_LEX_ERR.replace('        0 => format!', `${INDENT_ERRORS.map((x) => `        ${x.kind} => format!("${x.head}${x.quote ? " '{}'" : ''} at offset {}", ${x.quote ? '&src[off..e.end as usize], ' : ''}off),\n`).join('')}        0 => format!`) : RS_LEX_ERR);
 function markupLexerRust(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, p: { head: string; ws: string; cascade: string; tail: string }): string {
   const m = ir.markup!;
+  const kw = shared.markupKeywords(ir).length ? `${shared.markupFn('kw')}(src, pos as isize, e) as u16` : '0';
   const prevAssign = m.assign ? `st.acc.last().map_or(false, |t| t.kid == 0 && t.lid == ${lidOf(ids, m.assign)})` : 'false';
   return `${p.head}struct MkScan<'a> { src: &'a str, acc: &'a mut Vec<Tok>, pending_nl: bool, mode: isize, ta: isize, tb: isize }
 impl<'a> MkScan<'a> {
@@ -897,14 +898,14 @@ fn lex_into<'a>(src: &'a str, toks: &mut Vec<Tok>, _stk: &mut LexStacks) -> Opti
         if st.mode < ${shared.markupTag} {
             let (e, k, mode) = ${shared.markupFn('text')}(src, pos as isize, st.mode, st.ta, st.tb);
             st.mode = mode;
-            if k >= 0 { st.acc.push(mk_tok(pos, e as usize, st.pending_nl, k as u16, if k == 0 { ${lidOf(ids, m.tagOpen)} } else { 0 })); st.pending_nl = false; }
+            if k >= 0 { st.acc.push(mk_tok(pos, e as usize, st.pending_nl, k as u16, if k == 0 { ${lidOf(ids, m.tagOpen)} } else { ${kw} })); st.pending_nl = false; }
             pos = e as usize; continue;
         }
         let c = b[pos] as u32;
 ${p.ws}        {
             let prev_assign = ${prevAssign};
             let (e, k) = ${shared.markupFn('tag')}(src, pos as isize, st.mode, st.ta, st.tb, prev_assign);
-            if e >= 0 { if k >= 0 { st.acc.push(mk_tok(pos, e as usize, st.pending_nl, k as u16, 0)); } st.pending_nl = false; pos = e as usize; continue; }
+            if e >= 0 { if k >= 0 { st.acc.push(mk_tok(pos, e as usize, st.pending_nl, k as u16, ${kw})); } st.pending_nl = false; pos = e as usize; continue; }
         }
 ${p.cascade}
 ${p.tail}
@@ -2345,7 +2346,7 @@ fn edit_pos(s: &str, p: isize) -> bool { p >= 0 && s.is_char_boundary(p as usize
 }
 ${relexFamily}${reuseFamily}
 fn toks_from_meta(text: &str, meta: &[AlignMeta]) -> Vec<Tok> {
-    meta.iter().map(|m| { let tx = am_text(text, m); ${ir.indent ? 'let mut t = ' : ''}mk_tok(m.off as usize, m.end as usize, am_nl(m), m.kid, ${ir.indent ? 'if m.flags & 64 != 0 { 0 } else { lid_of(tx.as_bytes()) }' : regionKids(ir, buildLexIdPlan(ir)).length ? `if ${regionKids(ir, buildLexIdPlan(ir)).map((k) => `m.kid == ${k}`).join(' || ')} { 0 } else { lid_of(tx.as_bytes()) }` : 'lid_of(tx.as_bytes())'})${ir.indent ? `; t.fl = (m.flags >> 3) & ${TOK_COMMENT | TOK_FLOW}; t` : ''} }).collect()
+    meta.iter().map(|m| { let tx = am_text(text, m); ${ir.indent ? 'let mut t = ' : ''}mk_tok(m.off as usize, m.end as usize, am_nl(m), m.kid, ${ir.indent ? 'if m.flags & 64 != 0 { 0 } else { lid_of(tx.as_bytes()) }' : regionKids(ir, buildLexIdPlan(ir)).length ? `if ${regionKids(ir, buildLexIdPlan(ir)).map((k) => `m.kid == ${k}`).join(' || ')} { 0 } else { lid_of(tx.as_bytes()) }` : markupKwKids(ir, buildLexIdPlan(ir)).length ? `if ${markupKwKids(ir, buildLexIdPlan(ir)).map((k) => `m.kid == ${k}`).join(' || ')} { ${shared.markupFn('kw')}(text, m.off as isize, m.end as isize) as u16 } else { lid_of(tx.as_bytes()) }` : 'lid_of(tx.as_bytes())'})${ir.indent ? `; t.fl = (m.flags >> 3) & ${TOK_COMMENT | TOK_FLOW}; t` : ''} }).collect()
 }
 ${treeEqFn}${reuseFns}pub struct Doc<B: Builder = CstBuilder> {
     text: String,

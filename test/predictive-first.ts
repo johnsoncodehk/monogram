@@ -23,6 +23,7 @@ import { readdirSync } from 'node:fs';
 import { portableIR, type ParserIR, type Step, type FirstSig } from '../src/ir/parser-ir.ts';
 import { compileTokenizer, lexSpecOf } from '../src/interpreter/lexer.ts';
 import type { Grammar } from '../src/grammar/types.ts';
+import { isKeywordLiteral } from '../src/grammar/grammar-utils.ts';
 
 const ROOT = new URL('..', import.meta.url).pathname;
 const paths = [
@@ -42,12 +43,16 @@ for (const path of paths) {
   }
   grammars++;
   const lex = compileTokenizer(lexSpecOf(grammar));
-  // The kind the lexer gives a literal's text on its own (null: not one token of that text).
+  // The kind the lexer gives a literal's text on its own (null: not one token of that text). A
+  // punctuation literal is never a named token's (THE LITERAL-ID RULE, lex-family.ts: a named token
+  // carries a keyword's id alone), though its text alone may lex as one: in markup mode `<` alone is text.
+  const named = new Set(grammar.tokens.map((t) => t.name));
   const kindMemo = new Map<string, string | null>();
   const kindOf = (lit: string): string | null => {
     if (!kindMemo.has(lit)) {
       let k: string | null = null;
       try { const t = lex(lit); if (t.length === 1 && t[0]!.text === lit) k = t[0]!.type; } catch { /* not lexable alone */ }
+      if (k !== null && named.has(k) && !isKeywordLiteral(lit)) k = null;
       kindMemo.set(lit, k);
     }
     return kindMemo.get(lit)!;

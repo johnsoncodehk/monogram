@@ -12,7 +12,7 @@
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, hasCtxSteps, hasAdjacentSteps, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, hasCtxSteps, hasAdjacentSteps, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, markupKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -491,7 +491,7 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
     : `${stateful ? 'emit' : 'pushTok'}(pos, e, ${kid}, ${lidCallGo(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src[pos:e]')}); `;
   // Identifier(-prefixed) token: fold a trailing non-ASCII ID_Continue run into the match
   // (caf|é → café), mirroring the interpreter's uniIdentContReY extension (lexer.ts).
-  // (Markup mode: after a tag's name every unit beyond ASCII is the attribute name's, MarkupPlan.)
+  // (Markup mode extends none: MarkupPlan takes an identifier only with an attribute-name token, which takes every unit beyond ASCII in a tag.)
   const ext = identLike.has(name) && !ir.markup ? 'e = lxExt(src, e); ' : '';
   const body = shared.scanInline(ir, name, { s: 'src', p: 'pos', out: 'e' });
   // An identifier whose escapes spell no IdentifierName is the lexer error -2 - e (lex-family.ts);
@@ -585,6 +585,7 @@ func lexInto(src string, buf []Tok, _ *lexStacks) ([]Tok, *lexErr) {
 }
 function markupLexerGo(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, p: { head: string; scans: string; nlWs: string; cascade: string; tail: string }): string {
   const m = ir.markup!;
+  const kw = shared.markupKeywords(ir).length ? `uint16(${shared.markupFn('kw')}(src, pos, e))` : '';
   const prevAssign = m.assign ? `len(toks) > 0 && toks[len(toks)-1].Kid == 0 && toks[len(toks)-1].Lid == ${lidOf(ids, m.assign)}` : 'false';
   return `${p.head}${p.scans}func lexAll(src string) ([]Tok, *lexErr) { return lexInto(src, nil, &lexStacks{}) }
 // lexInto lexes src into buf[:0], reusing its capacity (a reused builder's token buffer).
@@ -604,12 +605,12 @@ func lexInto(src string, buf []Tok, stk *lexStacks) ([]Tok, *lexErr) {
 \t\tif mkSt < ${shared.markupTag} {
 \t\t\te, k, st := ${shared.markupFn('text')}(src, pos, mkSt, mkA, mkB)
 \t\t\tmkSt = st
-\t\t\tif k >= 0 { var lid uint16; if k == 0 { lid = ${lidOf(ids, m.tagOpen)} }; toks = append(toks, mkTok(pos, e, pendingNl, uint16(k), lid)); pendingNl = false }
+\t\t\tif k >= 0 { var lid uint16; if k == 0 { lid = ${lidOf(ids, m.tagOpen)} }${kw ? ` else { lid = ${kw} }` : ''}; toks = append(toks, mkTok(pos, e, pendingNl, uint16(k), lid)); pendingNl = false }
 \t\t\tpos = e; continue
 \t\t}
 \t\tc := int(src[pos])
 ${p.nlWs}\t\tif e, k := ${shared.markupFn('tag')}(src, pos, mkSt, mkA, mkB, ${prevAssign}); e >= 0 {
-\t\t\tif k >= 0 { toks = append(toks, mkTok(pos, e, pendingNl, uint16(k), 0)) }
+\t\t\tif k >= 0 { toks = append(toks, mkTok(pos, e, pendingNl, uint16(k), ${kw || '0'})) }
 \t\t\tpendingNl = false; pos = e; continue
 \t\t}
 ${p.cascade}
@@ -2096,7 +2097,7 @@ func toksFromMeta(text string, meta []alignMeta) []Tok {
 	t := make([]Tok, len(meta))
 	for i, m := range meta {
 		tx := amText(text, m)
-		t[i] = mkTok(int(m.Off), int(m.End), amNl(m), m.Kid, ${ir.indent ? 'func() uint16 { if m.Flags&64 != 0 { return 0 }; return lidOf(tx) }()' : regionKids(ir, buildLexIdPlan(ir)).length ? `func() uint16 { if ${regionKids(ir, buildLexIdPlan(ir)).map((k) => `m.Kid == ${k}`).join(' || ')} { return 0 }; return lidOf(tx) }()` : 'lidOf(tx)'})
+		t[i] = mkTok(int(m.Off), int(m.End), amNl(m), m.Kid, ${ir.indent ? 'func() uint16 { if m.Flags&64 != 0 { return 0 }; return lidOf(tx) }()' : regionKids(ir, buildLexIdPlan(ir)).length ? `func() uint16 { if ${regionKids(ir, buildLexIdPlan(ir)).map((k) => `m.Kid == ${k}`).join(' || ')} { return 0 }; return lidOf(tx) }()` : markupKwKids(ir, buildLexIdPlan(ir)).length ? `func() uint16 { if ${markupKwKids(ir, buildLexIdPlan(ir)).map((k) => `m.Kid == ${k}`).join(' || ')} { return uint16(${shared.markupFn('kw')}(text, int(m.Off), int(m.End))) }; return lidOf(tx) }()` : 'lidOf(tx)'})
 ${ir.indent ? `		t[i].Fl = (m.Flags >> 3) & ${TOK_COMMENT | TOK_FLOW}
 ` : ''}	}
 	return t
