@@ -14,7 +14,7 @@
 // loops independent so it remains a genuine oracle for the emitter's loops — an oracle sharing
 // the suspect machinery could not catch bugs in it.
 import { ZERO_WIDTH_MARKERS, ctxObserves, isZeroWidthMarker, notStaticBody, whenTest } from './grammar-utils.ts';
-import type { Grammar, RuleExpr, RuleDecl, ElementRegion } from './types.ts';
+import type { Grammar, RuleExpr, RuleDecl, ElementRegion, TokenDecl } from './types.ts';
 import { tokenPatternFirstCharSet } from './token-pattern.ts';
 
 export interface OpInfo {
@@ -316,6 +316,21 @@ export function reenteredSites(grammar: Grammar): readonly ReentrySite[] {
  *  interpreter's driver, parser-ir.ts entryEmpty). */
 export function entryDerivesEmpty(nullableRules: ReadonlySet<string>, entry: string): boolean {
   return nullableRules.has(entry);
+}
+
+/** The token a markup grammar's attribute NAME is (`markup.attributeNameToken`): the one pattern the
+ *  markup renderers (TextMate, Monarch, tree-sitter) draw an attribute from. Without it a tag's
+ *  attributes are the grammar's rules over the ordinary scan (several tokens and literals, as
+ *  `test/fixtures/tplattr.ts` writes them), which no markup renderer derives yet: `who` refuses the
+ *  grammar here, by name, instead of drawing its attributes with a pattern the grammar never states. */
+export function markupAttributeNameToken(grammar: Grammar, who: string): TokenDecl {
+  const name = grammar.markup?.attributeNameToken;
+  if (name === undefined) {
+    throw new Error(`${who}: grammar ${grammar.name} is a markup grammar without markup.attributeNameToken: its attributes are rules over several tokens, and ${who} draws an attribute only as one attribute-name token's pattern (deriving it from the attribute rules is not built)`);
+  }
+  const tok = grammar.tokens.find(t => t.name === name);
+  if (!tok) throw new Error(`${who}: grammar ${grammar.name}: markup.attributeNameToken names ${name}, which is not a token`);
+  return tok;
 }
 
 /** The markup CONTAINER arm — `tagOpen Name … tagClose content* tagOpen closeMarker Name tagClose`

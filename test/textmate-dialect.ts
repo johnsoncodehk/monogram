@@ -11,6 +11,10 @@
 //   3. PARSE rows: the interpreter (src/interpreter/interpreter.ts) parses the dialect source of part 1. The
 //      fixture declares an element region with code children (docs/REGIONS.md), so these rows
 //      gate the lexer's region frames on a grammar that is not JSX, beside the highlighter's.
+//   4. REFUSAL rows: a markup grammar whose attributes are rules over several tokens
+//      (test/fixtures/tplattr.ts, no `markup.attributeNameToken`): the markup renderers (TextMate,
+//      and Monarch and tree-sitter beside it) draw an attribute only as one token's pattern, so each
+//      refuses the grammar by name instead of drawing its attributes as the tag name.
 //
 // Every row states the behaviour WANTED. A row the generator does not meet yet is marked
 // `xfail` with its reason and the editor-queue item expected to flip it. The gate fails when a
@@ -28,6 +32,9 @@ import { createParser } from '../src/interpreter/interpreter.ts';
 import type { Grammar } from '../src/grammar/types.ts';
 import dialect from './fixtures/elementdialect.ts';
 import textDialect from './fixtures/textdialect.ts';
+import tplattr from './fixtures/tplattr.ts';
+import { generateMonarch } from '../src/editor/gen-monarch.ts';
+import { generateTreeSitter } from '../src/editor/gen-tree-sitter.ts';
 
 const { INITIAL, Registry, parseRawGrammar } = vsctm;
 const require = createRequire(import.meta.url);
@@ -301,6 +308,18 @@ const textSrc = [
   rows.push({ section, id: 'must reject: a code child the grammar does not have (an identifier)', status: 'pass', check: () => rejects('component C() { <a>x</a> }') });
 }
 
+// ── 4. a markup grammar whose attributes are several tokens: every markup renderer refuses it ──
+{
+  section = 'refusal';
+  const refuses = (who: string, render: () => unknown) => (): { ok: boolean; saw: string } => {
+    try { render(); return { ok: false, saw: 'rendered without refusing' }; }
+    catch (e) { const m = (e as Error).message; return { ok: m.startsWith(`${who}: grammar tplattr `) && m.includes('markup.attributeNameToken'), saw: m }; }
+  };
+  rows.push({ section, id: 'TextMate refuses a markup grammar whose attributes are rules (tplattr)', status: 'pass', check: refuses('textmate', () => generateTmLanguage(tplattr)) });
+  rows.push({ section, id: 'Monarch refuses a markup grammar whose attributes are rules (tplattr)', status: 'pass', check: refuses('monarch', () => generateMonarch(tplattr)) });
+  rows.push({ section, id: 'tree-sitter refuses a markup grammar whose attributes are rules (tplattr)', status: 'pass', check: refuses('tree-sitter', () => generateTreeSitter(tplattr, 'tplattr')) });
+}
+
 const all = process.argv.includes('--all');
 let pass = 0, xfail = 0, regress = 0, flipped = 0;
 for (const r of rows) {
@@ -311,7 +330,7 @@ for (const r of rows) {
   else xfail++;
   if (all) console.log(`  ${r.status === 'pass' ? (res.ok ? 'pass ' : 'FAIL ') : (res.ok ? 'XPASS' : 'xfail')} ${r.id}\n      saw: ${res.saw}${r.why && !res.ok ? `\n      why: ${r.why}` : ''}`);
 }
-for (const sec of ['dialect', 'textdialect', 'agnostic', 'parse']) {
+for (const sec of ['dialect', 'textdialect', 'agnostic', 'parse', 'refusal']) {
   const rs = rows.filter(r => r.section === sec);
   console.log(`${sec}: ${rs.filter(r => r.status === 'pass').length} pass rows, ${rs.filter(r => r.status === 'xfail').length} expected-fail rows`);
 }
