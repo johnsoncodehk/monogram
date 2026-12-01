@@ -89,12 +89,12 @@ jobs:
         run: |
           set -euo pipefail
           base="https://raw.githubusercontent.com/microsoft/vscode/${OFFICIAL_TM_TAG}/extensions"
-          curl -fsSL "$base/typescript-basics/syntaxes/TypeScript.tmLanguage.json"      -o /tmp/official-ts.json
-          curl -fsSL "$base/typescript-basics/syntaxes/TypeScriptReact.tmLanguage.json" -o /tmp/official-tsx.json
-          curl -fsSL "$base/html/syntaxes/html.tmLanguage.json"                         -o /tmp/official-html.json
-          curl -fsSL "$base/css/syntaxes/css.tmLanguage.json"                           -o /tmp/official-css.json
-          curl -fsSL "$base/javascript/syntaxes/JavaScript.tmLanguage.json"             -o /tmp/official-js.json
-          curl -fsSL "$base/javascript/syntaxes/JavaScriptReact.tmLanguage.json"        -o /tmp/official-jsx.json
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 "$base/typescript-basics/syntaxes/TypeScript.tmLanguage.json"      -o /tmp/official-ts.json
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 "$base/typescript-basics/syntaxes/TypeScriptReact.tmLanguage.json" -o /tmp/official-tsx.json
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 "$base/html/syntaxes/html.tmLanguage.json"                         -o /tmp/official-html.json
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 "$base/css/syntaxes/css.tmLanguage.json"                           -o /tmp/official-css.json
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 "$base/javascript/syntaxes/JavaScript.tmLanguage.json"             -o /tmp/official-js.json
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 "$base/javascript/syntaxes/JavaScriptReact.tmLanguage.json"        -o /tmp/official-jsx.json
 
       - name: Clone pinned corpora to the fixed /tmp paths the coverage adapters read
         run: |
