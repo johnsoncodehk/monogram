@@ -8,7 +8,9 @@ import { type TextUnits, utf8Of, unitLen } from '../grammar/text-units.ts';
 
 // `pos`: a token index or text offset held in a record field (a lowering may store it narrow).
 // `idx`: a count or list index, never negative (a lowering may give it its unsigned size type).
-export type Num = 'int' | 'lid' | 'depth' | 'pos' | 'idx';
+// `cell`: an int stored in 32 bits (an element of `cells`: a table whose memory is per token).
+// `flags`: a word of at most 8 flags (the parser's context in force).
+export type Num = 'int' | 'lid' | 'depth' | 'pos' | 'idx' | 'cell' | 'flags';
 // A record a family declares (`RecordDecl`), and a list of such records.
 export type RecTy = `rec_${string}`;
 export type RecListTy = `recs_${string}`;
@@ -20,12 +22,12 @@ export type OptTy = `opt_${string}`;
 // for typed handles (`val_<Kind>`).
 export type ValTy = `val_${string}`;
 export type ValListTy = `vals_${string}`;
-export type ListTy = 'metas' | 'toks' | 'bools' | 'depths' | 'ints' | 'edits' | RecListTy | ValListTy;
+export type ListTy = 'metas' | 'toks' | 'bools' | 'depths' | 'ints' | 'cells' | 'edits' | RecListTy | ValListTy;
 export type Ty = Num | 'bool' | 'str' | 'meta' | 'tok' | 'edit' | RecTy | OptTy | ListTy | ValTy;
 export type MetaInt = 'off' | 'end' | 'kid' | 'pd' | 'fd' | 'td';
 export type MetaFlag = 'nl' | 'lc' | 'lb' | 'hd' | 'cmt' | 'flw';
 export type TokInt = 'off' | 'end' | 'kid' | 'lid' | 'fl';
-export type BinOp = 'add' | 'sub' | 'shr' | 'shl' | 'lt' | 'le' | 'gt' | 'ge' | 'eq' | 'ne' | 'and' | 'or';
+export type BinOp = 'add' | 'sub' | 'mul' | 'shr' | 'shl' | 'lt' | 'le' | 'gt' | 'ge' | 'eq' | 'ne' | 'and' | 'or';
 export const COMPARISON = new Set<BinOp>(['lt', 'le', 'gt', 'ge', 'eq', 'ne']);
 
 // Given for an indent grammar alone (relex-family.ts RelexMode.tokFl): `fl`, the token's flags beyond
@@ -126,6 +128,7 @@ export type Expr =
 export type Stmt =
   | { k: 'let'; name: string; ty: Ty; init: Expr }
   | { k: 'set'; name: string; e: Expr }
+  // Element i of a local list, or of an engine field's list (in a method), written.
   | { k: 'setAt'; list: string; i: Expr; e: Expr }
   | { k: 'push'; list: string; e: Expr }
   // A value pushed onto a value list under construction (vNewList).
@@ -190,7 +193,7 @@ export function unitMask(rs: CodeRange[], base: number): string {
   return `0x${m.toString(16)}`;
 }
 
-export const ELEM: Record<Exclude<ListTy, RecListTy>, Ty> = { metas: 'meta', toks: 'tok', bools: 'bool', depths: 'depth', ints: 'int', edits: 'edit' };
+export const ELEM: Record<Exclude<ListTy, RecListTy>, Ty> = { metas: 'meta', toks: 'tok', bools: 'bool', depths: 'depth', ints: 'int', cells: 'cell', edits: 'edit' };
 
 // A constant int table a family reads (`tab`): its values, each >= -1. It is printed PACKED (one
 // string literal, `packInts`) and decoded by the shared `unpackInts` when the target's engine first
@@ -238,7 +241,7 @@ export const UNPACK_INTS: Fn = {
     { k: 'return', es: [iv('out')] },
   ],
 };
-export const isNum = (t: Ty): t is Num => t === 'int' || t === 'lid' || t === 'depth' || t === 'pos' || t === 'idx';
+export const isNum = (t: Ty): t is Num => t === 'int' || t === 'lid' || t === 'depth' || t === 'pos' || t === 'idx' || t === 'cell' || t === 'flags';
 export const isRec = (t: Ty): t is RecTy => t.startsWith('rec_');
 export const isRecList = (t: Ty): t is RecListTy => t.startsWith('recs_');
 export const isOpt = (t: Ty): t is OptTy => t.startsWith('opt_');
@@ -835,11 +838,14 @@ class Printer implements Cx {
         return S.set(this.id(s.name), val);
       }
       case 'setAt': {
-        const v = this.env.get(s.list)!;
-        const elem = elemOf(v.ty as ListTy);
+        // A local list, or (in a method) an engine field's.
+        const g = this.env.has(s.list) ? null : this.eng(s.list);
+        const ty = g ? g.ty : this.env.get(s.list)!.ty;
+        if (!isList(ty)) throw new Error(`algo-ir: setAt on ${s.list}, not a list`);
+        const elem = elemOf(ty);
         const i = this.expr(s.i), r = this.expr(s.e);
         const val = isNum(elem) ? this.coerce(r, this.nat(elem)) : r.c;
-        return this.rx().stmt.setAt(this.id(s.list), this.coerce(i, this.rx().index), val);
+        return this.rx().stmt.setAt(g ? g.c : this.id(s.list), this.coerce(i, this.rx().index), val);
       }
       case 'push': return this.rx().stmt.push(this, this.id(s.list), this.expr(s.e));
       case 'vPush': {

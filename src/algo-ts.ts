@@ -23,18 +23,19 @@
 //
 // The subset (what an author writes; anything else fails with file:line:col and the construct):
 //   import { … } from './algo-ts-prelude.ts';        the vocabulary, for tsc only
-//   declare const $: { name: bool | readonly int[]; … };   generation-time inputs
-//   declare let f: ty;                              an engine field (algo-ir EngineField): a method
+//   declare const $: { name: bool | int | readonly int[]; … };   generation-time inputs
+//   declare let f: ty, …;                           an engine field (algo-ir EngineField): a method
 //                                                   reads it as `f` and assigns it as `f = e`
 //   [export] declare function f(p: ty, …): ret;     an extern (the target prints it)
 //   [export] function f(p: ty, …): ret { … }        a function; ret: void | ty | [ty, …]
 //   `//` lines directly above a function: its doc; a last line of @tags sets flags
 //   (@inline @cold @method @reads). `//` lines in a body: a printed comment statement.
 //   `/* … */`: a note in the source only.
-// Statements: let x: ty = e; let [a, b] = f(…); x = e; f(…); if/else; while; return [e];
+// Statements: let x: ty = e; let [a, b] = f(…); x = e; xs[i] = e; f(…); if/else; while; return [e];
 //   if ($.flag) … (resolved at instantiation); let x: ty = $when($.flag, e) (x exists only there).
-// Expressions: int / bool literals, locals, engine fields, calls, ! && || === !== < <= > >= + - << >>,
-//   ( ), xs.length, xs[i], t.lid (a token's int fields: algo-ir TokInt), $anyEq(x, $.list).
+// Expressions: int / bool literals, locals, engine fields, calls, ! && || === !== < <= > >= + - * << >>,
+//   ( ), xs.length, xs[i], t.lid (a token's int fields: algo-ir TokInt), $.int (an int input),
+//   $anyEq(x, $.list).
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,7 +51,8 @@ import {
 // A generation-time node inside the template (printed as code over `$`).
 export type GenIf = { k: '$if'; flag: string; then: Stmt[]; else?: Stmt[] };
 export type GenAnyEq = { k: '$anyEq'; x: Expr; list: string };
-export interface GenInput { name: string; kind: 'flag' | 'list'; tyText: string }
+export type GenInt = { k: '$int'; name: string };
+export interface GenInput { name: string; kind: 'flag' | 'list' | 'int'; tyText: string }
 export interface Template {
   file: string;
   gen: GenInput[];
@@ -64,9 +66,9 @@ export class AlgoTsError extends Error {}
 
 const PRELUDE = './algo-ts-prelude.ts';
 const TAGS = ['inline', 'cold', 'method', 'reads'] as const;
-const TYS = new Set(['int', 'lid', 'depth', 'pos', 'idx', 'bool', 'str', 'meta', 'tok', 'edit', 'toks']);
+const TYS = new Set(['int', 'lid', 'depth', 'pos', 'idx', 'cell', 'flags', 'bool', 'str', 'meta', 'tok', 'edit', 'toks', 'cells']);
 const TOK_INTS = new Set<string>(['off', 'end', 'kid', 'lid', 'fl'] satisfies TokInt[]);
-const BIN: Record<string, BinOp> = { '||': 'or', '&&': 'and', '===': 'eq', '!==': 'ne', '<': 'lt', '<=': 'le', '>': 'gt', '>=': 'ge', '<<': 'shl', '>>': 'shr', '+': 'add', '-': 'sub' };
+const BIN: Record<string, BinOp> = { '||': 'or', '&&': 'and', '===': 'eq', '!==': 'ne', '<': 'lt', '<=': 'le', '>': 'gt', '>=': 'ge', '<<': 'shl', '>>': 'shr', '+': 'add', '-': 'sub', '*': 'mul' };
 
 let parser: ReturnType<typeof createParser> | null = null;
 
@@ -132,7 +134,7 @@ export function readAlgoTs(src: string, file: string): Template {
   };
   const flagOf = (e: Node<'Expr'>): string | undefined => {
     const g = genOf(e);
-    if (g && g.kind !== 'flag') fail(e, `$.${g.name} is a list, not a flag`);
+    if (g && g.kind !== 'flag') fail(e, `$.${g.name} is ${g.kind === 'list' ? 'a list' : 'an int'}, not a flag`);
     return g?.name;
   };
 
@@ -217,27 +219,31 @@ export function readAlgoTs(src: string, file: string): Template {
   };
   const declareGen = (s: Node<'Stmt'>): void => {
     const m = matchStmt(s, src);
-    if (m.arm !== 'variable' || m.kind === 'var' || m.bindingRest.length) return outside(s, 'declaration', 'declare ' + m.arm);
-    const b = matchBinding(m.binding, src);
+    if (m.arm !== 'variable' || m.kind === 'var') return outside(s, 'declaration', 'declare ' + m.arm);
     if (m.kind === 'let') {
-      if (b.name.branch !== 'ident' || !b.type || b.value) return fail(s, 'an engine field is `declare let name: ty;`');
-      const name = text(b.name.ident);
-      if (isField(name) || fns.some((f) => f.name === name)) fail(s, `${name} is declared twice`);
-      fields.push({ name, ty: ty(b.type) });
+      for (const bn of [m.binding, ...m.bindingRest]) {
+        const b = matchBinding(bn, src);
+        if (b.name.branch !== 'ident' || !b.type || b.value) return fail(bn, 'an engine field is `declare let name: ty, …;`');
+        const name = text(b.name.ident);
+        if (isField(name) || fns.some((f) => f.name === name)) fail(bn, `${name} is declared twice`);
+        fields.push({ name, ty: ty(b.type) });
+      }
       return;
     }
+    if (m.bindingRest.length) return fail(s, 'the generation-time inputs are `declare const $: { … }`');
+    const b = matchBinding(m.binding, src);
     if (b.name.branch !== 'ident' || text(b.name.ident) !== '$' || !b.type) return fail(s, 'the generation-time inputs are `declare const $: { … }`');
     const t = matchType(b.type, src);
     if (t.arm !== 'brace') return fail(b.type, 'the generation-time inputs are `declare const $: { … }`');
     if (gen.length) fail(s, '$ is declared twice');
     for (const tm of t.typeMember) {
       const x = matchTypeMember(tm, src);
-      if (x.arm !== 'seq2' || x.alt.branch !== 'seq' || !x.alt.type) return fail(tm, 'a generation-time input is `name: bool` or `name: readonly int[]`');
+      if (x.arm !== 'seq2' || x.alt.branch !== 'seq' || !x.alt.type) return fail(tm, 'a generation-time input is `name: bool`, `name: int` or `name: readonly int[]`');
       const xt = x.alt.type;
       const k = matchMemberName(x.key, src);
       if (k.arm !== 'ident') return fail(tm, 'a generation-time input is named by an identifier');
       const tyText = text(xt).replace(/\s+/g, ' ');
-      const kind = tyText === 'bool' ? 'flag' : tyText === 'readonly int[]' ? 'list' : fail(xt, 'a generation-time input is `bool` or `readonly int[]`');
+      const kind = tyText === 'bool' ? 'flag' : tyText === 'int' ? 'int' : tyText === 'readonly int[]' ? 'list' : fail(xt, 'a generation-time input is `bool`, `int` or `readonly int[]`');
       gen.push({ name: text(k.ident), kind, tyText });
     }
   };
@@ -288,7 +294,11 @@ export function readAlgoTs(src: string, file: string): Template {
       }
       case 'led_dot': {
         const f = m.alt.branch === 'ident' ? text(m.alt.ident) : '';
-        if (text(m.left) === '$') return fail(n, '$.name is a flag (`if ($.flag)`) or a list (`$anyEq`)');
+        if (text(m.left) === '$') {
+          const g = genOf(n)!;
+          if (g.kind !== 'int') return fail(n, `$.${g.name} is a ${g.kind}: a flag is tested (\`if ($.flag)\`), a list read by $anyEq`);
+          return { k: '$int', name: g.name } satisfies GenInt as unknown as Expr;
+        }
         if (f === 'length') return { k: 'len', e: ex(m.left) };
         if (TOK_INTS.has(f)) return { k: 'tokInt', t: ex(m.left), f: f as TokInt };
         return fail(n, `a member is .length or a token's int field (${[...TOK_INTS].join(' ')})`);
@@ -412,7 +422,13 @@ export function readAlgoTs(src: string, file: string): Template {
         const e = matchExpr(m.first, src);
         if (e.arm === 'binaryOp' && text(e.op) === '=') {
           const lhs = matchExpr(e.left, src);
-          if (lhs.arm !== 'ident') return fail(e.left, 'an assignment target is a local or an engine field');
+          if (lhs.arm === 'led_bracket') {
+            // An element of a list (a local's, or an engine field's).
+            const l = matchExpr(lhs.left, src);
+            if (l.arm !== 'ident' || lhs.exprRest.length) return fail(e.left, 'an element assignment is `xs[i] = e` on a local or an engine field');
+            return { k: 'setAt', list: text(l.ident), i: ex(lhs.expr), e: ex(e.right) };
+          }
+          if (lhs.arm !== 'ident') return fail(e.left, 'an assignment target is a local, an engine field or a list element');
           const name = text(lhs.ident);
           return isField(name) ? { k: 'setEng', f: name, e: ex(e.right) } : { k: 'set', name, e: ex(e.right) };
         }
@@ -473,6 +489,7 @@ export function compileAlgoTs(t: Template): string {
     if (v === null || typeof v !== 'object') return JSON.stringify(v);
     const o = v as Record<string, unknown>;
     if (o.k === '$anyEq') { used.add(o.list as string); return `anyEq(${val(o.x, ind)}, $.${o.list as string})`; }
+    if (o.k === '$int') { used.add(o.name as string); return `{ k: "int", v: $.${o.name as string} }`; }
     const fields = Object.entries(o).filter(([, x]) => x !== undefined).map(([k, x]) =>
       `${key(k)}: ${(k === 'fn' && o.k === 'call') || (k === 'name' && fns.has(v)) ? name(x as string) : val(x, ind)}`);
     const lit = `{ ${fields.join(', ')} }`;

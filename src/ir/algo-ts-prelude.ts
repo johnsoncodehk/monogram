@@ -14,6 +14,11 @@ export type int = number;
 export type bool = boolean;
 export type idx = number;
 export type lid = number;
+// An int stored in 32 bits, and a list of them (a per-token table: algo-ir.ts Num `cell`); a word of
+// at most 8 flags (the parser's context in force).
+export type cell = number;
+export type cells = cell[];
+export type flags = number;
 // A token (algo-ir.ts TokInt: its int fields) and the token list.
 export type tok = { readonly off: int; readonly end: int; readonly kid: int; readonly lid: lid; readonly fl: int };
 export type toks = readonly tok[];

@@ -6,6 +6,7 @@
 // portable logic surfaces here before Go/Rust are compiled.
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { emitCursorFamily } from '../ir/cursor-family.ts';
+import { emitMemoFamily } from '../ir/memo-family.ts';
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ReusePlan, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { MK_OPS, tplCookedUsed, tplCookedHoles, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
@@ -945,8 +946,17 @@ function ruleR(r: RdRule | PrattRule, ids: LexIdPlan, memo: string[]): string {
   if (r.kind === 'pratt') return `function parse${r.name}R(): boolean { return _drop(_n, parse${r.name}W()); }`;
   const k = memo.indexOf(r.name);
   if (k < 0) return ruleShell(r, ids, tsRules(r, ids, 'r'));
-  // A kept rule (ParserIR.memo): its recognizer runs through _memo.
-  return `function parse${r.name}R(): boolean { return _memo(${k}, parse${r.name}Run); }\n${ruleShell(r, ids, tsRules(r, ids, 'r', `parse${r.name}Run`))}`;
+  // A kept rule (ParserIR.memo): its recognizer reads and keeps its end through the memo (memoAt).
+  return `function parse${r.name}R(): boolean {
+  const at = memoAt(${k});
+  if (at < 0) return parse${r.name}Run();
+  if (memoHas(at)) return memoHit(at);
+  const ml = maxLook;
+  maxLook = 0;
+  const ok = parse${r.name}Run();
+  memoPut(at, ok, ml);
+  return ok;
+}\n${ruleShell(r, ids, tsRules(r, ids, 'r', `parse${r.name}Run`))}`;
 }
 // A rule's pick function (parser-ir.ts pickShell), over its recognize form: -2 no pair live, else
 // the winner of its candidates (-1: none), the live frame entered (the caller leaves it: _pkDepth).
@@ -954,42 +964,23 @@ function pickTs(r: RdRule, ids: LexIdPlan): string {
   return pickShell(r, ids, tsRules(r, ids, 'r'), {
     fn: (lines) => `function pick${r.name}(): number {\n${lines.join('\n')}\n}`,
     open: '  const save = pos;\n  let bestPos = save, pi = -1;\n  const _ft = peek();',
-    live: (alts) => `  if (_ft === null || !(${alts.map((c) => (c.length ? `(${c.join(' && ')})` : 'true')).join(' || ')})) return -2;\n  _pickIn();`,
+    live: (alts) => `  if (_ft === null || !(${alts.map((c) => (c.length ? `(${c.join(' && ')})` : 'true')).join(' || ')})) return -2;\n  pickIn();`,
     cand: (i, cond) => `{ if (${cond} && (pos > bestPos || pos === bestPos && ${i} < pi)) { bestPos = pos; pi = ${i}; } back(save); }`,
     close: '  return pi;',
   });
 }
-// Recognize, then build (parser-ir.ts markPicks): the kept ends of the rules in ParserIR.memo, per
-// (position, rule): the epoch they belong to, the end (-1: no match), the run's folded look
-// extent and its last peek, and the context word (where the parse has one). An epoch is one
-// outermost live frame (_pickIn / _pickOut): no end outlives the call it was found in, and none
-// is read over another token list (a capped one: the run then keeps nothing).
+// Recognize, then build (parser-ir.ts markPicks): the memo family (memo.algo.ts) over the module's
+// state, and its externs: the token list's identity (the list itself) and the cells' growth.
 function memoRuntimeTs(ir: ParserIR): string {
   const n = ir.memo?.length ?? 0;
   if (n === 0) return '';
-  const ctx = hasCtxSteps(ir), w = ctx ? 5 : 4;
   return `let _mm = new Int32Array(0);
 let _mmToks: Tok[] = toks;
 let _pkEpoch = 0, _pkDepth = 0;
-function _pickIn(): void { if (_pkDepth++ === 0 || _mmToks !== toks) { _mmToks = toks; if (++_pkEpoch === 0x7fffffff) { _mm.fill(0); _pkEpoch = 1; } } }
-function _memo(k: number, run: () => boolean): boolean {
-  if (_pkDepth === 0 || _mmToks !== toks) return run();
-  const at = (pos * ${n} + k) * ${w};
-  if (at >= _mm.length) { const g = new Int32Array((toks.length + 1) * ${n * w}); g.set(_mm); _mm = g; }
-  if (_mm[at] === _pkEpoch${ctx ? ` && _mm[at + 4] === _ctx` : ''}) {
-    if (_mm[at + 2]! > maxLook) maxLook = _mm[at + 2]!;
-    peekEnd = _mm[at + 3]!;
-    if (_mm[at + 1]! < 0) return false;
-    pos = _mm[at + 1]!;
-    return true;
-  }
-  const ml = maxLook;
-  maxLook = 0;
-  const ok = run();
-  _mm[at] = _pkEpoch; _mm[at + 1] = ok ? pos : -1; _mm[at + 2] = maxLook; _mm[at + 3] = peekEnd;${ctx ? ' _mm[at + 4] = _ctx;' : ''}
-  if (ml > maxLook) maxLook = ml;
-  return ok;
-}
+function mmSame(): boolean { return _mmToks === toks; }
+function mmTake(): void { _mmToks = toks; }
+function mmGrow(n: number): void { const g = new Int32Array(n); g.set(_mm); _mm = g; }
+${emitMemoFamily(tsLowering, n, hasCtxSteps(ir))}
 `;
 }
 
@@ -1909,12 +1900,12 @@ ${reuseFns}`;
 }
 
 const TS_TYPES: Record<Ty, string> = {
-  int: 'number', lid: 'number', depth: 'number', pos: 'number', idx: 'number', bool: 'boolean', str: 'string', meta: 'AlignMeta', tok: 'Tok', edit: 'Edit',
-  metas: 'AlignMeta[]', toks: 'Tok[]', bools: 'boolean[]', depths: 'number[]', ints: 'number[]', edits: 'Edit[]',
+  int: 'number', lid: 'number', depth: 'number', pos: 'number', idx: 'number', cell: 'number', flags: 'number', bool: 'boolean', str: 'string', meta: 'AlignMeta', tok: 'Tok', edit: 'Edit',
+  metas: 'AlignMeta[]', toks: 'Tok[]', bools: 'boolean[]', depths: 'number[]', ints: 'number[]', cells: 'Int32Array', edits: 'Edit[]',
 };
 // Operator spelling and binding strength; unary is 90, a negative literal 7.
 const TS_OPS: Record<BinOp, [string, number]> = {
-  or: ['||', 1], and: ['&&', 2], eq: ['===', 3], ne: ['!==', 3], lt: ['<', 4], le: ['<=', 4], gt: ['>', 4], ge: ['>=', 4], shr: ['>>', 5], shl: ['<<', 5], add: ['+', 6], sub: ['-', 6],
+  or: ['||', 1], and: ['&&', 2], eq: ['===', 3], ne: ['!==', 3], lt: ['<', 4], le: ['<=', 4], gt: ['>', 4], ge: ['>=', 4], shr: ['>>', 5], shl: ['<<', 5], add: ['+', 6], sub: ['-', 6], mul: ['*', 7],
 };
 const TS_IND = '  ';
 const tsWrap = (r: R, min: number): string => (r.prec < min ? `(${r.c})` : r.c);
@@ -1936,12 +1927,14 @@ const SHAPE_SLOT_TS: Record<string, (a: string[]) => string> = {
   topBit: ([c]) => `(_tbit = ${c})`,
   slotAt: ([i, lo, hi, t0, t1]) => `((${i}) >= ${lo} && (${i}) < ${hi} && _tg[${i}]! >= ${t0} && _tg[${i}]! <= ${t1} ? ${i} : -1)`,
 };
+// The engine fields this module keeps under underscored names (its module-level state).
+const TS_STATE: Record<string, string> = { ctx: '_ctx', mm: '_mm', pkEpoch: '_pkEpoch', pkDepth: '_pkDepth' };
 const tsLowering: Lowering = {
   // the parser's state is the module's (one parse at a time: _enter)
-  engine: (f) => f,
+  engine: (f) => TS_STATE[f] ?? f,
   units: UNITS,
   ident: (n) => n,
-  num: { int: 'number', lid: 'number', depth: 'number', pos: 'number', idx: 'number' },
+  num: { int: 'number', lid: 'number', depth: 'number', pos: 'number', idx: 'number', cell: 'number', flags: 'number' },
   type: (t) => (isRecList(t) ? `${recName(t)}[]` : isRec(t) ? recName(t) : isOpt(t) ? `${recName(t)} | null` : isValList(t) ? 'ShapeValue[]' : isValTy(t) ? 'any' : TS_TYPES[t]),
   owns: false,
   // Shape values: the evaluator's own representation (src/shape/shape2-eval.ts ShapeValue), absent as

@@ -147,7 +147,7 @@ try {
 // comments, for every lexer mode; the printed forms are counted against the IR: every statement,
 // operator, index and negation the IR holds reaches the lowering and comes out as its own form.
 // Not a supported language; a proof that all syntax lives in the lowering.
-const OP: Record<BinOp, string> = { add: '+', sub: '-', shr: 'shr', shl: 'shl', lt: '<', le: '<=', gt: '>', ge: '>=', eq: '=', ne: '/=', and: 'and', or: 'or' };
+const OP: Record<BinOp, string> = { add: '+', sub: '-', mul: '*', shr: 'shr', shl: 'shl', lt: '<', le: '<=', gt: '>', ge: '>=', eq: '=', ne: '/=', and: 'and', or: 'or' };
 const form = (...xs: string[]) => `(${xs.join(' ')})`;
 const nest = (lines: string[]) => lines.map((l) => '  ' + l);
 const kebab = (s: string) => s.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());
@@ -156,7 +156,7 @@ const at = (c: string) => ({ c, prec: ATOM });
 const sexpr: Lowering = {
   units: 'utf8',  // what the lowering got by omission (text-units.ts reads anything but 'utf16' as utf8)
   ident: kebab,
-  num: { int: 'int', lid: 'lid', depth: 'int', pos: 'int', idx: 'int' },
+  num: { int: 'int', lid: 'lid', depth: 'int', pos: 'int', idx: 'int', cell: 'cell', flags: 'flags' },
   type: (t) => t,
   cast: (_cx, r, nat) => ({ ...r, c: form('as', nat, r.c), nat, prec: ATOM }),
   owns: false,

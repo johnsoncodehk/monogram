@@ -12,6 +12,7 @@
 // combinators take non-capturing `fn(&mut Parser) -> bool` pointers. Arena lives in
 // `Parser.b` (CstBuilder by default); rule fns return `Option<Spanned<B::H>>`.
 import { emitCursorFamily } from '../ir/cursor-family.ts';
+import { emitMemoFamily } from '../ir/memo-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
@@ -1567,8 +1568,8 @@ function ruleR(r: RuleIR, ids: LexIdPlan, ir: ParserIR): string {
   // A kept rule (ParserIR.memo): its recognizer reads and keeps its end through the memo (memo_at).
   const kept = k < 0 ? '' : `    fn rec_${r.name}(&mut self) -> bool {
         let at = self.memo_at(${k});
-        if at == usize::MAX { return self.rec_${r.name}_run(); }
-        if self.mm[at] == self.pk_epoch${hasCtxSteps(ir) ? ' && self.mm[at + 4] == self.ctx as i32' : ''} { return self.memo_hit(at); }
+        if at < 0 { return self.rec_${r.name}_run(); }
+        if self.memo_has(at) { return self.memo_hit(at); }
         let ml = self.max_look;
         self.max_look = 0;
         let ok = self.rec_${r.name}_run();
@@ -1603,49 +1604,15 @@ function rdFormRs(r: RdRule) {
   const set = (i: number) => (tf && tf[i]!.k !== 'unit' ? `self.form = ${armFormRs(tf[i]!, false)}; ` : '');
   return { set, best: tf ? ' let mut bfm: u8 = 0;' : '', keep: (i: number) => (tf ? ` bfm = ${armFormRs(tf[i]!, false)};` : ''), close: tf ? '\n        self.form = bfm;' : '' };
 }
-// Recognize, then build (parser-ir.ts markPicks): the kept ends of the rules in ParserIR.memo, per
-// (position, rule): the epoch they belong to, the end (-1: no match), the run's folded look extent
-// and its last peek, and the context word (where the parse has one). An epoch is one outermost
-// live frame (pick_in; pk_depth): no end outlives the call it was found in, and none is read over
-// another token list (a capped one: the run then keeps nothing).
+// Recognize, then build (parser-ir.ts markPicks): the memo family (memo.algo.ts) as Parser methods,
+// and its externs: the token list's identity (its address and length) and the cells' growth.
 function memoMethodsRs(ir: ParserIR): string {
   const n = ir.memo?.length ?? 0;
   if (n === 0) return '';
-  const w = hasCtxSteps(ir) ? 5 : 4;
   return `    fn mm_same(&self) -> bool { self.mm_toks == (self.toks.as_ptr() as usize, self.toks.len()) }
-    /// A live frame begins; the outermost one (or one over another token list) begins an epoch.
-    fn pick_in(&mut self) {
-        if self.pk_depth == 0 || !self.mm_same() {
-            self.mm_toks = (self.toks.as_ptr() as usize, self.toks.len());
-            self.pk_epoch += 1;
-            if self.pk_epoch == i32::MAX { self.mm.fill(0); self.pk_epoch = 1; }
-        }
-        self.pk_depth += 1;
-    }
-    /// The cell of kept rule k at the position, or usize::MAX where nothing is kept.
-    fn memo_at(&mut self, k: usize) -> usize {
-        if self.pk_depth == 0 || !self.mm_same() { return usize::MAX; }
-        let at = (self.pos * ${n} + k) * ${w};
-        if at >= self.mm.len() { self.mm.resize((self.toks.len() + 1) * ${n * w}, 0); }
-        at
-    }
-    /// The kept end at cell at, as its run left the position and the look extent.
-    fn memo_hit(&mut self, at: usize) -> bool {
-        let l = self.mm[at + 2] as usize;
-        if l > self.max_look { self.max_look = l; }
-        self.peek_end = self.mm[at + 3] as usize;
-        if self.mm[at + 1] < 0 { return false; }
-        self.pos = self.mm[at + 1] as usize;
-        true
-    }
-    /// Keep the run just made at cell at (ml: the extent folded before it).
-    fn memo_put(&mut self, at: usize, ok: bool, ml: usize) {
-        self.mm[at] = self.pk_epoch;
-        self.mm[at + 1] = if ok { self.pos as i32 } else { -1 };
-        self.mm[at + 2] = self.max_look as i32;
-        self.mm[at + 3] = self.peek_end as i32;${w === 5 ? '\n        self.mm[at + 4] = self.ctx as i32;' : ''}
-        if ml > self.max_look { self.max_look = ml; }
-    }
+    fn mm_take(&mut self) { self.mm_toks = (self.toks.as_ptr() as usize, self.toks.len()); }
+    fn mm_grow(&mut self, n: usize) { self.mm.resize(n, 0); }
+${rsIndent(emitMemoFamily(rustLowering, n, hasCtxSteps(ir)))}
 `;
 }
 // The frame around a rule's pick function (parser-ir.ts PickLowering).
@@ -3320,15 +3287,15 @@ pub fn slim_json_with(b: &SlimBuilder, root: i32) -> String {
 `;
 }
 
-const RS_ELEM: Record<Exclude<ListTy, `recs_${string}`>, string> = { metas: 'AlignMeta', toks: 'Tok', bools: 'bool', depths: 'i64', ints: 'isize', edits: 'Edit' };
-const RS_SCALAR: Record<string, string> = { int: 'isize', lid: 'u16', depth: 'i64', pos: 'u32', idx: 'usize', bool: 'bool', meta: 'AlignMeta', tok: 'Tok' };
+const RS_ELEM: Record<Exclude<ListTy, `recs_${string}`>, string> = { metas: 'AlignMeta', toks: 'Tok', bools: 'bool', depths: 'i64', ints: 'isize', cells: 'i32', edits: 'Edit' };
+const RS_SCALAR: Record<string, string> = { int: 'isize', lid: 'u16', depth: 'i64', pos: 'u32', idx: 'usize', cell: 'i32', flags: 'u8', bool: 'bool', meta: 'AlignMeta', tok: 'Tok' };
 const RS_META: Record<MetaInt, string> = { off: 'u32', end: 'u32', kid: 'u16', pd: 'u16', fd: 'u16', td: 'u8' };
 const RS_TOK: Record<TokInt, string> = { off: 'u32', end: 'u32', kid: 'u16', lid: 'u16', fl: 'u8' };
 const RS_MK: Record<keyof MkMeta, string> = { off: 'u32', end: 'u32', kid: 'u16', nl: 'bool', fd: 'u16', pd: 'u16', lc: 'bool', lb: 'bool', hd: 'bool', td: 'u8', fl: 'u8', l0: 'bool' };
 // Operator spelling and binding strength; unary is 90, a negative literal 7, an `as` cast 8
 // (bare as an argument or index, parenthesized as an operand, where `x as T < y` reads as generics).
 const RS_OPS: Record<BinOp, [string, number]> = {
-  or: ['||', 1], and: ['&&', 2], eq: ['==', 3], ne: ['!=', 3], lt: ['<', 4], le: ['<=', 4], gt: ['>', 4], ge: ['>=', 4], shr: ['>>', 5], shl: ['<<', 5], add: ['+', 6], sub: ['-', 6],
+  or: ['||', 1], and: ['&&', 2], eq: ['==', 3], ne: ['!=', 3], lt: ['<', 4], le: ['<=', 4], gt: ['>', 4], ge: ['>=', 4], shr: ['>>', 5], shl: ['<<', 5], add: ['+', 6], sub: ['-', 6], mul: ['*', 7],
 };
 const RS_CAST = 8;
 const RS_IND = '    ';
@@ -3338,16 +3305,18 @@ const rsBlock = (lines: string[]): string[] => lines.map((l) => RS_IND + l);
 
 // The cursor family's methods (cursor.algo.ts) `only` admits, inside the Parser impl.
 const rsCursorFns = (only: (f: string) => boolean, nl = false): string => {
-  const t = emitCursorFamily(rustLowering, only);
-  return t ? t.split('\n').map((l) => (l ? `    ${l}` : l)).join('\n') + (nl ? '\n' : '') : '';
+  const t = rsIndent(emitCursorFamily(rustLowering, only));
+  return t ? t + (nl ? '\n' : '') : '';
 };
+// Shared-algorithm methods placed inside the Parser impl.
+const rsIndent = (t: string): string => t.split('\n').map((l) => (l ? `    ${l}` : l)).join('\n');
 // Shared-algorithm lowering: snake_case, `as` casts, owned String/Vec vs borrowed &str/&[T].
 // Lists without an exact capacity grow as they are pushed to. Exact capacities are kept.
 const rustLowering: Lowering = {
   engine: (f) => `self.${f}`,
   units: UNITS,
   ident: snake,
-  num: { int: 'isize', lid: 'u16', depth: 'i64', pos: 'u32', idx: 'usize' },
+  num: { int: 'isize', lid: 'u16', depth: 'i64', pos: 'u32', idx: 'usize', cell: 'i32', flags: 'u8' },
   type: (t, role, owned) => {
     if (isValTy(t)) return 'W';
     // a value list under construction: its start on the builder's list stack (rust-shape.ts vNewList)

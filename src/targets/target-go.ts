@@ -10,6 +10,7 @@
 // slices to saved lengths; the slices keep their capacity across parses (reset to len 0), so a
 // warmed parser allocates ~nothing per parse.
 import { emitCursorFamily } from '../ir/cursor-family.ts';
+import { emitMemoFamily } from '../ir/memo-family.ts';
 import { type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { MK_OPS, hasCtxSteps, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
@@ -296,7 +297,7 @@ function ruleR(r: RdRule | PrattRule, ids: LexIdPlan, e: GoEngine, ir: ParserIR)
   const kept = k < 0 ? '' : `func (p *${e.recv}) rec${r.name}() bool {
 \tat := p.memoAt(${k})
 \tif at < 0 { return p.rec${r.name}Run() }
-\tif p.mm[at] == p.pkEpoch${hasCtxSteps(ir) ? ' && p.mm[at+4] == int32(p.ctx)' : ''} { return p.memoHit(at) }
+\tif p.memoHas(at) { return p.memoHit(at) }
 \tml := p.maxLook
 \tp.maxLook = 0
 \tok := p.rec${r.name}Run()
@@ -1320,51 +1321,20 @@ ${compLeadLids(ids).length > 0 ? '' : `\tif e := p.pos + n + 1; e > p.maxLook { 
 }
 `)}${recognizeHelpersGo('cursor')}${own}`;
 }
-// Recognize, then build (parser-ir.ts markPicks): the kept ends of the rules in ParserIR.memo, per
-// (position, rule): the epoch they belong to, the end (-1: no match), the run's folded look extent
-// and its last peek, and the context word (where the parse has one). An epoch is one outermost
-// live frame (pickIn; pkDepth): no end outlives the call it was found in, and none is read over
-// another token list (a capped one: the run then keeps nothing).
+// Recognize, then build (parser-ir.ts markPicks): the memo's fields (memo.algo.ts).
 function memoFieldsGo(ir: ParserIR): string {
   if (!ir.memo?.length) return '';
   return '\tmm []int32 // the kept ends (see memoAt)\n\tmmToks []Tok // the token list they were found over\n\tpkEpoch, pkDepth int32\n';
 }
+// The memo family (memo.algo.ts) as cursor methods, and its externs: the token list's identity
+// (its first element's address and its length) and the cells' growth.
 function memoHelpersGo(ir: ParserIR): string {
   const n = ir.memo?.length ?? 0;
   if (n === 0) return '';
-  const w = hasCtxSteps(ir) ? 5 : 4;
   return `func (p *cursor) mmSame() bool { return len(p.mmToks) == len(p.toks) && (len(p.toks) == 0 || &p.mmToks[0] == &p.toks[0]) }
-// pickIn: a live frame begins; the outermost one (or one over another token list) begins an epoch.
-func (p *cursor) pickIn() {
-\tif p.pkDepth == 0 || !p.mmSame() {
-\t\tp.mmToks = p.toks
-\t\tp.pkEpoch++
-\t\tif p.pkEpoch == 0x7fffffff { clear(p.mm); p.pkEpoch = 1 }
-\t}
-\tp.pkDepth++
-}
-// memoAt: the cell of kept rule k at the position, or -1 where nothing is kept (no live frame, another token list).
-func (p *cursor) memoAt(k int) int {
-\tif p.pkDepth == 0 || !p.mmSame() { return -1 }
-\tat := (p.pos*${n} + k) * ${w}
-\tif at >= len(p.mm) { g := make([]int32, (len(p.toks)+1)*${n * w}); copy(g, p.mm); p.mm = g }
-\treturn at
-}
-// memoHit: the kept end at cell at, as its run left the position and the look extent.
-func (p *cursor) memoHit(at int) bool {
-\tif l := int(p.mm[at+2]); l > p.maxLook { p.maxLook = l }
-\tp.peekEnd = int(p.mm[at+3])
-\tif p.mm[at+1] < 0 { return false }
-\tp.pos = int(p.mm[at+1])
-\treturn true
-}
-// memoPut: keep the run just made at cell at (ml: the extent folded before it).
-func (p *cursor) memoPut(at int, ok bool, ml int) {
-\te := int32(-1)
-\tif ok { e = int32(p.pos) }
-\tp.mm[at] = p.pkEpoch; p.mm[at+1] = e; p.mm[at+2] = int32(p.maxLook); p.mm[at+3] = int32(p.peekEnd)${w === 5 ? '; p.mm[at+4] = int32(p.ctx)' : ''}
-\tif ml > p.maxLook { p.maxLook = ml }
-}
+func (p *cursor) mmTake() { p.mmToks = p.toks }
+func (p *cursor) mmGrow(n int) { g := make([]int32, n); copy(g, p.mm); p.mm = g }
+${emitMemoFamily(CURSOR_LOWERING_GO(), n, hasCtxSteps(ir))}
 `;
 }
 // The frame of a building engine around a rule's pick function (parser-ir.ts PickLowering).
@@ -3341,15 +3311,15 @@ func SlimJSONWith(b *SlimBuilder, root int32) string {
 }
 
 const GO_TYPES: Record<Ty, string> = {
-  int: 'int', lid: 'uint16', depth: 'int', pos: 'int', idx: 'int', bool: 'bool', str: 'string', meta: 'alignMeta', tok: 'Tok', edit: 'Edit',
-  metas: '[]alignMeta', toks: '[]Tok', bools: '[]bool', depths: '[]int', ints: '[]int', edits: '[]Edit',
+  int: 'int', lid: 'uint16', depth: 'int', pos: 'int', idx: 'int', cell: 'int32', flags: 'uint8', bool: 'bool', str: 'string', meta: 'alignMeta', tok: 'Tok', edit: 'Edit',
+  metas: '[]alignMeta', toks: '[]Tok', bools: '[]bool', depths: '[]int', ints: '[]int', cells: '[]int32', edits: '[]Edit',
 };
 const GO_META: Record<MetaInt, string> = { off: 'int32', end: 'int32', kid: 'uint16', pd: 'uint16', fd: 'uint16', td: 'uint8' };
 const GO_TOK: Record<TokInt, string> = { off: 'uint32', end: 'uint32', kid: 'uint16', lid: 'uint16', fl: 'uint8' };
 const GO_MK: Record<keyof MkMeta, string> = { off: 'int32', end: 'int32', kid: 'uint16', nl: 'bool', fd: 'uint16', pd: 'uint16', lc: 'bool', lb: 'bool', hd: 'bool', td: 'uint8', fl: 'uint8', l0: 'bool' };
 // Operator spelling and binding strength; unary is 90, a negative literal 7.
 const GO_OPS: Record<BinOp, [string, number]> = {
-  or: ['||', 1], and: ['&&', 2], eq: ['==', 3], ne: ['!=', 3], lt: ['<', 4], le: ['<=', 4], gt: ['>', 4], ge: ['>=', 4], shr: ['>>', 5], shl: ['<<', 5], add: ['+', 6], sub: ['-', 6],
+  or: ['||', 1], and: ['&&', 2], eq: ['==', 3], ne: ['!=', 3], lt: ['<', 4], le: ['<=', 4], gt: ['>', 4], ge: ['>=', 4], shr: ['>>', 5], shl: ['<<', 5], add: ['+', 6], sub: ['-', 6], mul: ['*', 7],
 };
 const GO_IND = '\t';
 const exported = (s: string): string => s[0].toUpperCase() + s.slice(1);
@@ -3371,7 +3341,7 @@ const goLoweringFor = (rv: string, rt: string): Lowering => ({
   engine: (f) => `${rv}.${f}`,
   units: UNITS,
   ident: (n) => n,
-  num: { int: 'int', lid: 'uint16', depth: 'int', pos: 'int', idx: 'int' },
+  num: { int: 'int', lid: 'uint16', depth: 'int', pos: 'int', idx: 'int', cell: 'int32', flags: 'uint8' },
   type: (t) => goType(t),
   cast: (_cx, r, nat) => ({ ...r, c: `${nat}(${r.c})`, nat, prec: ATOM }),
   owns: false,
