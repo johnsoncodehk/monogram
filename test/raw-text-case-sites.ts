@@ -142,6 +142,13 @@ embedCheck('<script>: `</div>` inside a JS string does not end the embed',
   embedCheck('<script>: a `//` line comment is a JS comment', toks.some(t => t.text.includes('line comment') && t.scopes.includes('source.js') && t.scopes.includes('comment')));
   embedCheck('<script>: JS after the comment still highlights (`let` storage.type)', !!findTok(toks, 'let', s => s.includes('source.js') && s.includes('storage.type')));
 }
+{
+  // A `>` inside a QUOTED value of the start tag does not end it (WHATWG attribute-value states):
+  // the value stays an attribute string and the body is JS (Vue's `generic="T extends A<B>"`).
+  const toks = embedToks('<script data-x="a>b">let y = 1;</script>');
+  embedCheck('<script data-x="a>b">: the quoted `>` stays in the attribute value', toks.some(t => t.text.includes('b') && t.scopes.includes('string') && !t.scopes.includes('source.js')));
+  embedCheck('<script data-x="a>b">: the body after the real `>` is JS (`let` storage.type, not a string)', !!findTok(toks, 'let', s => s.includes('source.js') && s.includes('storage.type') && !s.includes('string')));
+}
 if (official) {
   const off = (await loadEmbedding(officialPath))!;
   // per-character mask: is this offset inside an embedded source.js region (robust to the two

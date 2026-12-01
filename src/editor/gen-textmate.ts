@@ -2032,6 +2032,12 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // is baked in — a grammar that wants script→JS declares it (html.ts does). A `{ default, lang }`
   // embed selects by a `lang="…"` start-tag attribute → one region per lang (first), then default.
   const ccClose = escapeForCharClass(m.tagClose);
+  // The ATTRIBUTE RUN of a start tag matched by one regex (a raw block's `<tag …>`): any char but the
+  // tag close or a quote, or a whole quoted value — so a `>` INSIDE a quoted value (`generic="T extends
+  // Record<K, V>"`, `data-x="a>b"`) does not end the tag (WHATWG: the attribute-value states consume
+  // `>`). An unterminated quote does not match (the tag then has no `>` on this line: the multi-line
+  // start-tag rule takes it). Built from `attributeQuotes` (DATA).
+  const attrRun = `(?:[^${ccClose}${quoteCc}]${attrQuotes.map(q => { const e = escapeRegex(q), cc = escapeForCharClass(q); return `|${e}[^${cc}]*${e}`; }).join('')})*`;
   // Capture-embed: the start-tag attributes (`lang="ts"`, …) are re-tokenized by #attribute
   // instead of being lumped; the body is re-tokenized by the embedded grammar.
   const attrCap = { patterns: [{ include: '#attribute' }] };
@@ -2051,8 +2057,8 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const quoteGroup = 4;                                                     // (`<`)1 (name)2 (attrs)3 (quote)4
     const extra = langVal ? 1 : 0;
     const attrs = langVal
-      ? `([^${ccClose}]*\\blang\\s*=\\s*(["'])${langVal}\\${quoteGroup}[^${ccClose}]*)`   // start tag carries lang="<val>" (quotes back-ref'd)
-      : `([^${ccClose}]*)`;
+      ? `(${attrRun}\\blang\\s*=\\s*(["'])${langVal}\\${quoteGroup}${attrRun})`   // start tag carries lang="<val>" (quotes back-ref'd)
+      : `(${attrRun})`;
     const g = (n: number) => String(n + (n >= quoteGroup ? extra : 0));      // capture index after the `attrs`(3)+quote(4) group shifts by `extra`
     const bodyCap = { name: embed, patterns: [{ include: embed }] };          // capture re-tokenized as the embed
     // (1) single-line `<tag …>BODY</tag>` — one regex bounds the body at `</tag>` (so even
@@ -2217,7 +2223,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     pats.push(...content(defaultEmbed));           // default (no recognised lang)
     repository[`raw-${tag}-ml`] = {
       name: `meta.${tag}.${L}`,
-      begin: `(${o})(${tagRe})\\b(?![^${ccClose}]*${c})`,               // `<tag` with NO `>` on this line
+      begin: `(${o})(${tagRe})\\b(?!${attrRun}${c})`,                    // `<tag` with NO `>` (outside quotes) on this line
       beginCaptures: { '1': { name: sOpen }, '2': { name: sName } },
       end: `(${o}${slash})(${tagRe})\\s*(${c})`,
       endCaptures: { '1': { name: sOpen }, '2': { name: sName }, '3': { name: sClose } },
@@ -2235,7 +2241,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const key = `block-${lang}`;
     repository[key] = {
       name: `meta.embedded.block.${L}`,
-      begin: `(${o})(${namePat})\\b(?=[^${ccClose}]*\\blang\\s*=\\s*["']?${escapeRegex(lang)}\\b)([^${ccClose}]*)(${c})`,
+      begin: `(${o})(${namePat})\\b(?=${attrRun}\\blang\\s*=\\s*["']?${escapeRegex(lang)}\\b)(${attrRun})(${c})`,
       beginCaptures: { '1': { name: sOpen }, '2': { name: sName }, '3': { patterns: [{ include: '#attribute' }] }, '4': { name: sClose } },
       end: `(${o}${slash})(\\2)\\s*(${c})`,
       endCaptures: { '1': { name: sOpen }, '2': { name: sName }, '3': { name: sClose } },
