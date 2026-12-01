@@ -7,8 +7,11 @@
 // Run with: node test/env-spec-regressions.ts
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { alt, defineGrammar, many, opt, rule, token, seq, star, altPattern, oneOf, noneOf, anyChar, never, range, plus, followedBy, notPrecededBy } from '../src/api.ts';
-import { generateTmLanguage } from '../src/editor/gen-textmate.ts';
+import { generateTmLanguage, textmateRefusals } from '../src/editor/gen-textmate.ts';
 import { generateTreeSitter } from '../src/editor/gen-tree-sitter.ts';
+import { monarchRefusals } from '../src/editor/gen-monarch.ts';
+import { emitHighlighter } from '../src/emit.ts';
+import { scratchDir } from './scratch.ts';
 
 let ok = 0;
 let fail = 0;
@@ -111,7 +114,9 @@ const check = (label: string, cond: boolean) => {
 // And all of it is HIGHLIGHT-ONLY: the parser must produce a byte-identical
 // CST whether or not the highlight metadata is declared.
 // ---------------------------------------------------------------------------
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import vsctm from 'vscode-textmate';
 import onigLib from 'vscode-oniguruma';
@@ -289,6 +294,59 @@ const has = (scopes: string[], frag: string) => scopes.some((sc) => sc.includes(
   let err = '';
   try { generateTreeSitter(make([['stmt', 'type']]), 'conflict-decl'); } catch (e) { err = (e as Error).message; }
   check(`conflicts: a tuple naming an undefined symbol is rejected (${err})`, /undefined symbol\(s\): type$/.test(err));
+}
+
+// ── contextualScopes on a LITERAL: one `:` scoped by its enclosing rule ──
+// `a: f(b: 1, c: 2)`: the label's `:` has the `scopes` scope (punctuation.separator.label), a named
+// argument's `:` the entry's (keyword.operator.assignment, a distinct capture / Monarch token so a
+// reader that ignores the entry shows). Each reader either scopes every `:` as declared or refuses.
+{
+  const Name = token(plus(range('a', 'z')), { identifier: true });
+  const Num = token(plus(range('0', '9')));
+  const Comment = token(seq('#', star(noneOf('\n'))), { skip: true, scope: 'comment.line' });   // the direct highlighter's trivia needs a skip token
+  const Arg = rule(() => [[Name, ':', Num]]);
+  const Call = rule(() => [[Name, '(', opt(Arg, many(',', Arg)), ')']]);
+  const Label = rule(() => [[Name, ':', alt(Call, Num)]]);
+  const File = rule(() => [[many(Label)]]);
+  const g = defineGrammar({
+    name: 'ctxlit', scopeName: 'source.ctxlit', tokens: { Name, Num, Comment }, rules: { Arg, Call, Label, File }, entry: File,
+    scopes: { 'punctuation.separator.label': [':'] },
+    contextualScopes: [{ literal: ':', within: Arg, scope: 'keyword.operator.assignment' }],
+  });
+  const src = 'a: f(b: 1, c: 2)';
+  const colons = [...src.matchAll(/:/g)].map((m) => m.index!);
+  const want = ['punctuation.separator.label', 'keyword.operator.assignment', 'keyword.operator.assignment'];
+  // TextMate
+  const tm = generateTmLanguage(g);
+  const registry = new Registry({
+    onigLib: Promise.resolve({ createOnigScanner: (p: string[]) => new OnigScanner(p), createOnigString: (str: string) => new OnigString(str) }),
+    loadGrammar: async (scopeName: string) => scopeName === 'source.ctxlit' ? parseRawGrammar(JSON.stringify(tm), 'g.json') : null,
+  });
+  const toks = (await registry.loadGrammar('source.ctxlit'))!.tokenizeLine(src, INITIAL).tokens;
+  const tmAt = (i: number) => toks.find((t) => t.startIndex <= i && i < t.endIndex)!.scopes.at(-1)!;
+  check(`ctx-literal: TextMate scopes each \`:\` by its rule (saw ${colons.map(tmAt).join(', ')})`, colons.every((i, k) => tmAt(i) === `${want[k]}.ctxlit`));
+  // tree-sitter: the entry is an exact query on the literal, after the flat literal captures
+  const scm = generateTreeSitter(g, 'ctxlit').highlightsScm;
+  check('ctx-literal: tree-sitter emits `(arg ":" @operator)`, last', scm.includes('(arg ":" @operator)') && scm.lastIndexOf('(arg ":" @operator)') > scm.lastIndexOf('":" @punctuation.delimiter'));
+  // the direct highlighter (the emitted TypeScript module, run from a scratch directory)
+  const dir = scratchDir('env-spec-ctxlit');
+  writeFileSync(join(dir, 'ctxlit-highlight.ts'), emitHighlighter(g));
+  const hl = await import(pathToFileURL(join(dir, 'ctxlit-highlight.ts')).href) as { highlight(s: string): { spans: Uint32Array }; HIGHLIGHT_ROLES: readonly string[] };
+  const { spans } = hl.highlight(src);
+  const roleAt = (i: number) => { for (let k = 0; k < spans.length; k += 3) if (spans[k]! <= i && i < spans[k + 1]!) return hl.HIGHLIGHT_ROLES[spans[k + 2]!]!; return ''; };
+  check(`ctx-literal: the direct highlighter scopes each \`:\` by its rule (saw ${colons.map(roleAt).join(', ')})`, colons.every((i, k) => roleAt(i) === want[k]));
+  // Monarch renders no rule context for a token-stream grammar: the entry is a recorded refusal
+  const refused = monarchRefusals(g);
+  check(`ctx-literal: Monarch records a refusal for the entry (saw ${JSON.stringify(refused)})`, refused.some((r) => r.construct.includes('contextualScopes') && r.construct.includes('":"')));
+  // TextMate places entries only in its derived call-argument regions: a grammar without one gets
+  // the entry as a recorded refusal, not a silent drop
+  const NoCall = rule(() => [[Name, ':', Num]]);
+  const NoCallFile = rule(() => [[many(NoCall)]]);
+  const flat = defineGrammar({ name: 'ctxflat', scopeName: 'source.ctxflat', tokens: { Name, Num, Comment }, rules: { NoCall, NoCallFile }, entry: NoCallFile,
+    contextualScopes: [{ literal: ':', within: NoCall, scope: 'keyword.operator.assignment' }] });
+  const tmRefused = textmateRefusals(flat);
+  check(`ctx-literal: TextMate records a refusal for an entry it places nowhere (saw ${JSON.stringify(tmRefused)})`, tmRefused.some((r) => r.construct === 'contextualScopes ":" within NoCall'));
+  check('ctx-literal: TextMate records none for an entry it places (inside call arguments)', textmateRefusals(g).length === 0);
 }
 
 console.log(

@@ -1,6 +1,6 @@
-import type { LedPrec, Grammar, TokenDecl, PrecLevel, PrecOperator, RuleDecl, RuleExpr, MarkupConfig, ElementRegion, IndentConfig, NewlineConfig, StringInterpolation, TokenPattern, AssignTargetContext } from './grammar/types.ts';
+import type { LedPrec, Grammar, TokenDecl, PrecLevel, PrecOperator, RuleDecl, RuleExpr, MarkupConfig, ElementRegion, IndentConfig, NewlineConfig, StringInterpolation, TokenPattern, AssignTargetContext, ContextualScope } from './grammar/types.ts';
 import { computeNullableRules, findEntryRule } from './grammar/grammar-analysis.ts';
-import { ctxEquation, whenTest } from './grammar/grammar-utils.ts';
+import { collectLiterals, ctxEquation, whenTest } from './grammar/grammar-utils.ts';
 import {
   altPattern, anyChar, followedBy, never, noneOf, notFollowedBy,
   notPrecededBy, oneOf, optPattern, plus, precededBy, range, repeat,
@@ -689,9 +689,10 @@ interface GrammarConfig<R extends Record<string, RuleRef> = Record<string, RuleR
   composeLt?: true;       // likewise for `<` and the `<`-led operators (Grammar.composeLt)
   rules: R;
   scopes?: Record<string, string[]>;
-  // Highlight-only contextual token scopes: token T carries scope S within rule R (T's
-  // immediate enclosing rule) — see Grammar.contextualScopes for generator fidelity.
-  contextualScopes?: { token: TokenRef; within: RuleRef | RuleRef[]; scope: string }[];
+  // Highlight-only contextual scopes: token T (or literal L, such as a punctuation `':'`) carries
+  // scope S within rule R (its immediate enclosing rule) — see Grammar.contextualScopes for
+  // generator fidelity.
+  contextualScopes?: ({ token: TokenRef; within: RuleRef | RuleRef[]; scope: string } | { literal: string; within: RuleRef | RuleRef[]; scope: string })[];
   entry?: RuleRef;       // omitted: the entry is the last rule (findEntryRule)
   markup?: MarkupConfig;  // opt-in markup-mode tokenization (HTML/Vue)
   elements?: ElementRegion;  // opt-in element regions entered from code (JSX), by token TYPE names like `markup`
@@ -809,15 +810,23 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
     }
   }
 
-  const contextualScopes = (config.contextualScopes ?? []).map((entry) => {
-    const tokenName = names.get(entry.token);
-    if (!tokenName) throw new Error('contextualScopes entry references an undeclared token');
+  const contextualScopes = (config.contextualScopes ?? []).map((entry): ContextualScope => {
+    const leaf = 'literal' in entry ? `literal ${JSON.stringify(entry.literal)}` : `token '${names.get(entry.token)}'`;
     const withinRefs = Array.isArray(entry.within) ? entry.within : [entry.within];
     const within = withinRefs.map((ref) => {
       const ruleName = names.get(ref);
-      if (!ruleName) throw new Error(`contextualScopes entry for token '${tokenName}' references an undeclared rule`);
+      if (!ruleName) throw new Error(`contextualScopes entry for ${leaf} references an undeclared rule`);
       return ruleName;
     });
+    if ('literal' in entry) {
+      // the literal must be one the entry's rules can hold (written in one of them, directly)
+      if (!within.some((r) => collectLiterals(rules.find((x) => x.name === r)!.body).includes(entry.literal))) {
+        throw new Error(`contextualScopes entry for ${leaf}: no rule of ${within.join(', ')} writes that literal`);
+      }
+      return { literal: entry.literal, within, scope: entry.scope };
+    }
+    const tokenName = names.get(entry.token);
+    if (!tokenName) throw new Error('contextualScopes entry references an undeclared token');
     return { token: tokenName, within, scope: entry.scope };
   });
   const entryRule = config.entry ? names.get(config.entry) : undefined;   // `entry` may be omitted: findEntryRule then takes the last rule

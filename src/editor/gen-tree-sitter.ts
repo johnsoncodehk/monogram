@@ -1,10 +1,11 @@
-import type { Grammar, RuleExpr, RuleDecl, TokenPattern } from '../grammar/types.ts';
+import type { ContextualScope, Grammar, RuleExpr, RuleDecl, TokenPattern } from '../grammar/types.ts';
+import type { HighlighterRefusal } from './define-highlighter.ts';
 import { collectLiterals, contextFreeView, isKeywordLiteral, ZERO_WIDTH_MARKERS, isZeroWidthMarker } from '../grammar/grammar-utils.ts';
 import { buildLr, END, type LeafGraph, type LrAnalysis } from './lr-automaton.ts';
 import { info as tokenPatternInfo, continuesAt, type CSet } from '../grammar/lex-match-plan.ts';
 import { analyzeGrammar, findEntryRule, hasMarker, ledConnector } from '../grammar/grammar-analysis.ts';
 import { identifierClassesOf, uniClassRanges, uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
-import { positionRules, propertyOverrideName, scopeToCapture, tokenCapture, declarationNames, literalRole, identifierNameHints, type PositionRule, type SiblingSelector } from './highlight-roles.ts';
+import { contextualScopeRefusal, positionRules, propertyOverrideName, scopeToCapture, tokenCapture, declarationNames, literalRole, identifierNameHints, type PositionRule, type SiblingSelector } from './highlight-roles.ts';
 import { tokenPatternFirstCharSet, type TokenPatternFirstSet, tokenPatternIsNever, tokenPatternLiteralPrefix, tokenPatternLiteralPrefixes, tokenPatternSource, tokenPatternStringDelimiters, tokenPatternTrailingCharClass } from '../grammar/token-pattern.ts';
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -47,6 +48,8 @@ export interface TreeSitterOutput {
   /** planStartMarkers: every dropped negative lookahead met at an alternative's start, with the paths
    *  rendered as a start marker and the ones left (with the reason). */
   startMarkers?: StartMarkerPlan['report'];
+  /** The `contextualScopes` entries highlights.scm does not render, as highlighter refusals. */
+  refusals: HighlighterRefusal[];
 }
 
 /** How grammar.js renders a zero-width assertion. `reserved-set`: a one-token exclusion of word-shaped
@@ -3094,7 +3097,7 @@ function externalSymbols(ctx: GrammarJsContext): string[] {
 // supported yet (a generated external scanner is the next increment). No external
 // tokens → no scanner.c. Void elements use a higher-precedence `_void_name` token so
 // `<br>` never enters the container branch (the same idea as the parser's VoidName).
-function buildMarkupTreeSitter(grammar: Grammar, grammarName: string): Omit<TreeSitterOutput, 'treeSitterJson'> {
+function buildMarkupTreeSitter(grammar: Grammar, grammarName: string): Omit<TreeSitterOutput, 'treeSitterJson' | 'refusals'> {
   const m = grammar.markup!;
   const idTok = grammar.tokens.find(t => t.identifier);
   const namePat = idTok ? tokenPatternSource(idTok) : '[a-zA-Z][\\w:.-]*';
@@ -3240,8 +3243,12 @@ export function generateTreeSitter(input: Grammar, langName?: string): TreeSitte
   const name = (langName ?? grammar.name);
   const grammarName = toSnake(name);
   // Markup languages (HTML/Vue) get the purpose-built markup grammar, not the token-stream one.
-  const out = grammar.markup ? buildMarkupTreeSitter(grammar, grammarName) : buildTokenTreeSitter(grammar, grammarName);
-  return { ...out, treeSitterJson: buildTreeSitterJson(grammar, grammarName) };
+  const unrendered: ContextualScope[] = [];
+  const out = grammar.markup ? buildMarkupTreeSitter(grammar, grammarName) : buildTokenTreeSitter(grammar, grammarName, unrendered);
+  const refusals = grammar.markup
+    ? (grammar.contextualScopes ?? []).map((e) => contextualScopeRefusal(e, 'the markup tree-sitter grammar reads no rule context'))
+    : unrendered.map((e) => contextualScopeRefusal(e, 'grammar.js has no capture, leaf or rule node to query for it'));
+  return { ...out, treeSitterJson: buildTreeSitterJson(grammar, grammarName), refusals };
 }
 
 /** tree-sitter.json, the package's tree-sitter metadata. `tree-sitter generate` emits ABI 15 only
@@ -3254,7 +3261,7 @@ function buildTreeSitterJson(grammar: Grammar, grammarName: string): string {
   }, null, 2);
 }
 
-function buildTokenTreeSitter(source: Grammar, grammarName: string): Omit<TreeSitterOutput, 'treeSitterJson'> {
+function buildTokenTreeSitter(source: Grammar, grammarName: string, unrendered: ContextualScope[]): Omit<TreeSitterOutput, 'treeSitterJson' | 'refusals'> {
   const tokenNames = new Set(source.tokens.map(t => t.name));
   // The ledger is the source grammar's; the one-token lookaheads it leaves dropped render as
   // FIRST-filtered copies (planFirstFilters), and everything below renders the grammar with them.
@@ -3338,7 +3345,7 @@ function buildTokenTreeSitter(source: Grammar, grammarName: string): Omit<TreeSi
   };
 
   const grammarJs = buildGrammarJs(ctx, grammarName);
-  const highlightsScm = buildHighlightsScm(source, ctx);
+  const highlightsScm = buildHighlightsScm(source, ctx, unrendered);
   const { scannerC, externalTokens } = buildScannerC(grammar, ctx, grammarName);
 
   return { grammarJs, highlightsScm, scannerC, externalTokens, assertions: assertions.records, ...(ctx.reserved.word ? { contextualKeywords: ctx.bothReadings } : {}), startMarkers: startMarkers.report };
@@ -3615,7 +3622,7 @@ interface ScmRule {
  * so specific patterns (literal keyword lists) are emitted AFTER the broad
  * identifier fallback.
  */
-function buildHighlightsScm(grammar: Grammar, ctx: GrammarJsContext): string {
+function buildHighlightsScm(grammar: Grammar, ctx: GrammarJsContext, unrendered: ContextualScope[]): string {
   const { scopeOverrides } = grammar;
   const out: string[] = [];
 
@@ -3859,21 +3866,18 @@ function buildHighlightsScm(grammar: Grammar, ctx: GrammarJsContext): string {
     rules.filter(r => r.leaf !== undefined && scopeToCapture(r.role) !== scopeToCapture(literalRole(grammar, r.leaf))).map(query));
 
   // ── Contextual token scopes (grammar.contextualScopes, highlight-only) ──
-  // Token T carries scope S within rule R (T's immediate enclosing rule) — expressed
-  // exactly as `(rule (token) @capture)` queries. Emitted LAST: highlight resolution is
-  // last-wins (nvim-treesitter / tree-sitter-cli), so these override the token's flat
-  // capture above inside their declared rules only.
+  // Token T (or literal L) carries scope S within rule R (its immediate enclosing rule) —
+  // expressed exactly as `(rule (token) @capture)` / `(rule "L" @capture)` queries. Emitted LAST:
+  // highlight resolution is last-wins (nvim-treesitter / tree-sitter-cli), so these override the
+  // leaf's flat capture above inside their declared rules only. An entry with no capture, leaf or
+  // rule node to query is not rendered (`unrendered`: a recorded refusal).
   const ctxQueries: string[] = [];
   for (const entry of grammar.contextualScopes ?? []) {
     const cap = scopeToCapture(entry.scope);
-    if (!cap) continue;
-    const tokSnake = ctx.tokenSnake.get(entry.token);
-    if (!tokSnake) continue;
-    for (const ruleName of entry.within) {
-      const ruleSnake = ctx.ruleSnake.get(ruleName);
-      if (!ruleSnake) continue;
-      ctxQueries.push(`(${ruleSnake} (${tokSnake}) ${cap})`);
-    }
+    const leaf = 'literal' in entry ? jsString(entry.literal) : ctx.tokenSnake.has(entry.token) ? `(${ctx.tokenSnake.get(entry.token)})` : undefined;
+    const queries = cap && leaf ? entry.within.flatMap((r) => ctx.ruleSnake.has(r) ? [`(${ctx.ruleSnake.get(r)} ${leaf} ${cap})`] : []) : [];
+    if (queries.length < entry.within.length) unrendered.push(entry);
+    ctxQueries.push(...queries);
   }
   if (ctxQueries.length) {
     out.push(';; Contextual token scopes (grammar.contextualScopes).');

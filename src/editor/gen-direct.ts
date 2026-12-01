@@ -12,7 +12,7 @@
 // Every role comes from the shared role data (highlight-roles.ts): `tokenRole` (a token kind),
 // `literalRole` (a keyword, operator or punctuator), `positionRules` (an identifier or a literal by
 // its place in the tree), `identifierNameHints` and the `.name` property overrides (by text),
-// `grammar.contextualScopes` (a token within a rule), `TEMPLATE_HOLE_ROLE` and `INVALID_ROLE`. It
+// `grammar.contextualScopes` (a token or literal within a rule), `TEMPLATE_HOLE_ROLE` and `INVALID_ROLE`. It
 // is printed here as tables; the walker below holds no grammar-specific decision. The output layer
 // (HTML_LAYER: `highlightRuns`, `highlightToHtml`) turns the spans into runs of one style under an
 // optional theme, and those into HTML; it is the same for every grammar.
@@ -68,9 +68,14 @@ export function emitDirectHighlighter(grammar: Grammar): string {
   // identifier names by text: property names after a member access (`.length`), then names
   const props = [...grammar.scopeOverrides].filter(([l, s]) => propertyOverrideName(l) !== null && s.length > 0).map(([l, s]) => [propertyOverrideName(l)!, role(s[0]!)] as const);
   const names = identifierNameHints(grammar, new Set()).map((h) => [h.lit, role(h.role)] as const);
-  // a token within a rule: [rule, role] per token, the later entry first
+  // a token (by its kind) or a literal (by its text) within a rule: [rule, role] per leaf, the later
+  // entry first
   const ctx = new Map<string, [string, number][]>();
-  for (const c of [...(grammar.contextualScopes ?? [])].reverse()) for (const w of c.within) ctx.set(c.token, [...(ctx.get(c.token) ?? []), [w, role(c.scope)]]);
+  const ctxLit = new Map<string, [string, number][]>();
+  for (const c of [...(grammar.contextualScopes ?? [])].reverse()) {
+    const [m, leaf] = 'literal' in c ? [ctxLit, c.literal] : [ctx, c.token];
+    for (const w of c.within) m.set(leaf, [...(m.get(leaf) ?? []), [w, role(c.scope)]]);
+  }
   const tpl = template?.template;
   const tplRoles = tpl ? [role(tokenRole(template!).scope), role(TEMPLATE_HOLE_ROLE)] : null;
   const invalid = role(INVALID_ROLE);
@@ -86,7 +91,8 @@ type HlRule = readonly [grandparent: string, afterLiteral: string, afterRule: st
 const _hlPos = new Map<string, Map<string, readonly HlRule[]>>((${J(pos)} as [string, [string, HlRule[]][]][]).map(([p, l]) => [p, new Map(l)]));
 const _hlProp = new Map<string, number>(${J(props)});
 const _hlName = new Map<string, number>(${J(names)});
-const _hlCtx = new Map<string, readonly (readonly [string, number])[]>(${J([...ctx])} as [string, [string, number][]][]);
+const _hlCtx = new Map<string, readonly (readonly [string, number])[]>(${J([...ctx])} as [string, [string, number][]][]);${ctxLit.size ? `
+const _hlCtxLit = new Map<string, readonly (readonly [string, number])[]>(${J([...ctxLit])} as [string, [string, number][]][]);` : ''}
 const _hlTrivia: readonly number[] = TRIVIA_KINDS.map((k) => _hlTok.get(k)!);
 let _hlSrc = '';
 // the spans written so far: _hlN uint32s of _hlOut (kept across calls, doubled when full)
@@ -159,7 +165,7 @@ function _hlLeaf(k: Leaf, n: Node, gp: Node | null, ni: number, i: number): void
     let role = _hlBase(t, k.offset, k.end);
     if (_hlIsLit(t)) { const r = _hlRule(_hlSrc.slice(k.offset, k.end), n, gp, ni, i); if (r !== undefined) role = r[11]; }
 ${ident ? `    else if (t === ${J(ident)}) role = _hlIdent(n, gp, ni, i, _hlSrc.slice(k.offset, k.end), role);
-` : ''}    const c = _hlCtx.get(t);
+` : ''}    const c = ${ctxLit.size ? '_hlIsLit(t) ? _hlCtxLit.get(_hlSrc.slice(k.offset, k.end)) : ' : ''}_hlCtx.get(t);
     if (c !== undefined) for (const [rule, r] of c) if (rule === n.rule) { role = r; break; }
     if (role >= 0) _hlSpan(k.offset, k.end, role);
   }
