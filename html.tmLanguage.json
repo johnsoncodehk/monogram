@@ -235,6 +235,9 @@
       "patterns": [
         {
           "include": "source.js"
+        },
+        {
+          "match": "(?!)"
         }
       ]
     },
@@ -333,6 +336,9 @@
           "patterns": [
             {
               "include": "source.js"
+            },
+            {
+              "match": "(?!)"
             }
           ]
         },
@@ -343,6 +349,9 @@
           "patterns": [
             {
               "include": "source.js"
+            },
+            {
+              "match": "(?!)"
             }
           ]
         }
@@ -455,6 +464,9 @@
       "patterns": [
         {
           "include": "source.css"
+        },
+        {
+          "match": "(?!)"
         }
       ]
     },
@@ -553,6 +565,9 @@
           "patterns": [
             {
               "include": "source.css"
+            },
+            {
+              "match": "(?!)"
             }
           ]
         },
@@ -563,6 +578,9 @@
           "patterns": [
             {
               "include": "source.css"
+            },
+            {
+              "match": "(?!)"
             }
           ]
         }
@@ -675,6 +693,9 @@
       "patterns": [
         {
           "include": "source.embedded"
+        },
+        {
+          "match": "(?!)"
         }
       ]
     },
@@ -773,6 +794,9 @@
           "patterns": [
             {
               "include": "source.embedded"
+            },
+            {
+              "match": "(?!)"
             }
           ]
         },
@@ -783,6 +807,9 @@
           "patterns": [
             {
               "include": "source.embedded"
+            },
+            {
+              "match": "(?!)"
             }
           ]
         }
@@ -895,6 +922,9 @@
       "patterns": [
         {
           "include": "source.embedded"
+        },
+        {
+          "match": "(?!)"
         }
       ]
     },
@@ -993,6 +1023,9 @@
           "patterns": [
             {
               "include": "source.embedded"
+            },
+            {
+              "match": "(?!)"
             }
           ]
         },
@@ -1003,6 +1036,9 @@
           "patterns": [
             {
               "include": "source.embedded"
+            },
+            {
+              "match": "(?!)"
             }
           ]
         }
