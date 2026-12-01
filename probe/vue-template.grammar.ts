@@ -15,11 +15,13 @@ const VoidName = token(seq(oneOf(range('a', 'z'), range('A', 'Z')), star(oneOf(w
 // The long-form directive name `v-<name>` (Vue tokenizer state InDirName).
 const DirName = token(seq('v-', plus(oneOf(range('a', 'z'), range('0', '9'), '-'))), { scope: 'entity.other.attribute-name.html.vue' });
 // A dynamic argument `[expr]` (Vue tokenizer state InDirDynamicArg): its inside is an expression.
-const DynArg = token(seq('[', star(noneOf(']')), ']'), { scope: 'meta.dynamic-argument.html.vue' });
 
 const { AttrValue, UnquotedValue, Text, RawText, Comment } = H;
 // The directive punctuation as tokens, so each can carry a scope per enclosing rule (contextualScopes).
 const Colon = token(':'), Dot = token('.'), At = token('@'), Hash = token('#'), Eq = token('=');
+// A dynamic argument `[expr]` (Vue tokenizer state InDirDynamicArg): its inside is an expression of
+// ANOTHER language (the script's), so it is one token here, as an attribute value is.
+const DynArg = token(seq('[', star(noneOf(']')), ']'));
 
 // The argument: static parts joined by `:` (`update:show`, `xlink:href`), or a dynamic `[expr]`.
 const DirArg = rule(() => [
@@ -59,6 +61,7 @@ export default defineGrammar({
   scopes: {
     'entity.name.tag': [],
     'punctuation.definition.tag': ['<', '>', '/'],
+    'punctuation.separator.key-value.html.vue': ['[', ']'],   // a dynamic argument's brackets
   },
   contextualScopes: [
     { token: Colon, within: Shorthand, scope: 'punctuation.attribute-shorthand.bind.html.vue' },
