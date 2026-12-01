@@ -155,6 +155,13 @@ export interface RawEmbed {
   // the default embed again (recursively). Cannot be combined with `forceClose` (a line holding any
   // close tag drops that body). ABSENT / false → the body ends at the first close tag.
   nests?: boolean;
+  // Tag NAMES that, in the DEFAULT dialect's markup body, are not elements of the embedded language but
+  // COMPONENTS of the template language (Vue: a capitalised name, `<Div />`, `<MyComp>`). Such a start tag
+  // is tokenized by the host — the host's tag scopes, its attributes by the host's attribute rules inside a
+  // `meta.tag.<name>` region (where a markup inject aimed at tags applies) — and may end with `/>`; the
+  // embedded grammar would read `<Div />` as its own `<div>` (whose `/` an HTML grammar flags). The close
+  // tag stays the embed's. Cannot be combined with `forceClose`. ABSENT → every tag is the embed's.
+  componentName?: TokenPattern;
 }
 
 /**

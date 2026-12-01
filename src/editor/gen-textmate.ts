@@ -1,5 +1,5 @@
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
-import type { Grammar, RuleExpr, InjectClause, TokenDecl, RawEmbed } from '../grammar/types.ts';
+import type { Grammar, RuleExpr, InjectClause, TokenDecl, RawEmbed, TokenPattern } from '../grammar/types.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { analyzeGrammar, directivesOf } from '../grammar/grammar-analysis.ts';
 import { regionView, expandArms, operandEntry, type RegionView } from './region-view.ts';
@@ -2044,8 +2044,9 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // Capture-embed: the start-tag attributes (`lang="ts"`, …) are re-tokenized by #attribute
   // instead of being lumped; the body is re-tokenized by the embedded grammar.
   const attrCap = { patterns: [{ include: '#attribute' }] };
-  const emitRaw = (key: string, tag: string, embed: string, langVal?: string, forceClose = true, nests = false) => {
-    if (nests && forceClose) throw new Error(`markup.rawText.embed.${tag}: \`nests\` cannot be combined with \`forceClose\` (the force-close drops the body at a line holding ANY close tag)`);
+  const emitRaw = (key: string, tag: string, embed: string, langVal?: string, forceClose = true, body?: RawEmbed) => {
+    const nests = !!body?.nests;
+    if ((nests || body?.componentName) && forceClose) throw new Error(`markup.rawText.embed.${tag}: \`nests\` / \`componentName\` need the lookahead-end body, not \`forceClose\` (the force-close drops the body at a line holding ANY close tag)`);
     // HTML tag names are CASE-INSENSITIVE; the lexer folds case (`.toLowerCase()`), so the
     // raw-text open/close PATTERNS must match `<SCRIPT>`/`<Script>` too — else the body falls
     // through to the generic #tag rule and the highlighter invents tags inside it (bug). We
@@ -2192,10 +2193,11 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
         beginCaptures: { '1': { name: sOpen }, '2': { name: sName }, '3': attrCap, [g(4)]: { name: sClose } },
         end: `(?=${closeAhead})`,
         contentName: embed,
-        patterns: nests ? [{ include: `#${key}-nest` }, { include: embed }] : [{ include: embed }],
+        patterns: bodyPatterns(key, embed, body),
       };
       top.push({ include: `#${key}` });
-      if (nests) emitNest(key, tag, embed);
+      if (nests) emitNest(key, tag, embed, body!);
+      if (body?.componentName) emitComponent(key, body.componentName);
     }
   };
   // (4) NESTING body (RawEmbed.nests, Vue `<template>` in `<template>`): a start tag of the block's own
@@ -2208,7 +2210,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   //     same language and nests again. The name must END at whitespace, `/`, `>` or the line end, so
   //     `<template-foo>` / `<template:foo>` are not this tag.
   function nestOpen(tagRe: string): string { return `${o}${tagRe}(?=[\\s${ccSlash}${ccClose}]|$)`; }
-  function emitNest(key: string, tag: string, embed: string): void {
+  function emitNest(key: string, tag: string, embed: string, body: RawEmbed): void {
     const tagRe = caseFoldLiteralSource(tag);
     const closeAhead = `${o}${slash}${tagRe}(?:[\\s${ccClose}]|$)`;
     repository[`${key}-nest`] = {
@@ -2219,9 +2221,31 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       endCaptures: { '1': { name: sClose }, '2': { name: sOpen }, '3': { name: sName }, '4': { name: sClose } },
       patterns: [
         { name: `meta.tag.${L}`, begin: `\\G(?!${slash}?${c})`, end: `(?=${slash}?${c})`, patterns: [{ include: '#attribute' }] },
-        { begin: `(${c})`, beginCaptures: { '1': { name: sClose } }, end: `(?=${closeAhead})`, patterns: [{ include: `#${key}-nest` }, { include: embed }] },
+        { begin: `(${c})`, beginCaptures: { '1': { name: sClose } }, end: `(?=${closeAhead})`, patterns: bodyPatterns(key, embed, body) },
       ],
     };
+  }
+  // (5) COMPONENT start tags in a markup body (RawEmbed.componentName, Vue: a capitalised name): not an
+  //     element of the embedded language, so the host tokenizes the start tag (tag scopes, attributes by
+  //     `#attribute` in a `meta.tag.<L>` region, where a markup inject aimed at tags fires) and it may end
+  //     with `/>`; the embedded grammar would otherwise read `<Div />` as its `<div>` element. The hand-
+  //     written Vue grammar's `capitalized-tag`. The close tag stays the embed's.
+  function emitComponent(key: string, name: TokenPattern): void {
+    repository[`${key}-component`] = {
+      name: `meta.tag.${L}`,
+      begin: `(${o})(${tokenPatternToRegex(name)})(?=[\\s${ccSlash}${ccClose}]|$)`,
+      beginCaptures: { '1': { name: sOpen }, '2': { name: sName } },
+      end: `(${slash}?${c})`, endCaptures: { '1': { name: sClose } },
+      patterns: [{ include: '#attribute' }],
+    };
+  }
+  // A markup body's patterns: the nest (4) and component (5) rules the body declares, before the embed.
+  function bodyPatterns(key: string, embed: string, body?: RawEmbed): TmPattern[] {
+    return [
+      ...(body?.nests ? [{ include: `#${key}-nest` }] : []),
+      ...(body?.componentName ? [{ include: `#${key}-component` }] : []),
+      { include: embed },
+    ];
   }
   // Multi-line START TAG variant — `<script\n  lang="ts"\n>` (force-expand-multiline
   // formatting; vuejs/language-tools#3999). A TextMate `begin` is single-line, so the entries
@@ -2253,10 +2277,10 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
         patterns: [{ begin: `\\G`, end: `(${c})`, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] }, ...content(embed)],
       });
     }
-    // default (no recognised lang). A NESTING default body (RawEmbed.nests) is one lookahead-`end` region
-    // holding the nest rule (4), like the single-line-start-tag region (2') — the `while` shape would drop
+    // default (no recognised lang). A MARKUP default body (RawEmbed.nests / componentName) is one lookahead-`end`
+    // region holding the nest (4) / component (5) rules, like the single-line-start-tag region (2') — the `while` shape would drop
     // it at a nested close tag.
-    if (typeof spec !== 'string' && spec.nests) pats.push({ begin: `(?<=${c})`, end: `(?=${closeAhead})`, contentName: defaultEmbed, patterns: [{ include: `#raw-${tag}-nest` }, { include: defaultEmbed }] });
+    if (typeof spec !== 'string' && (spec.nests || spec.componentName)) pats.push({ begin: `(?<=${c})`, end: `(?=${closeAhead})`, contentName: defaultEmbed, patterns: bodyPatterns(`raw-${tag}`, defaultEmbed, spec) });
     else pats.push(...content(defaultEmbed));
     repository[`raw-${tag}-ml`] = {
       name: `meta.${tag}.${L}`,
@@ -2301,7 +2325,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       const forceClose = spec.forceClose ?? false;
       // lang-specific regions FIRST (they require the matching lang= attr), default LAST.
       for (const [langVal, langEmbed] of Object.entries(spec.lang ?? {})) emitRaw(`raw-${tag}-${langVal}`, tag, langEmbed, langVal, forceClose);
-      emitRaw(`raw-${tag}`, tag, spec.default, undefined, forceClose, spec.nests ?? false);
+      emitRaw(`raw-${tag}`, tag, spec.default, undefined, forceClose, spec);
     }
     emitRawMultiline(tag, spec);   // multi-line start-tag variant (one per tag, all langs inside)
   }

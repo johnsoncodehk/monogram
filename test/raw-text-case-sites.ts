@@ -27,6 +27,7 @@ import { createRequire } from 'node:module';
 import vsctm from 'vscode-textmate';
 import onig from 'vscode-oniguruma';
 import grammar from '../html.ts';
+import { range, seq, star } from '../src/api.ts';
 import { generateTmLanguage, generateMarkupInjection } from '../src/editor/gen-textmate.ts';
 
 const { INITIAL, Registry, parseRawGrammar } = vsctm;
@@ -183,7 +184,8 @@ if (official) {
 // `lang="pugish"`, a stub template language whose tags are `name(attr, attr)`), with directives injected.
 const directiveScope = 'entity.other.attribute-name.dir', dirPunct = 'punctuation.separator.dir';
 const sfc = { ...grammar, name: 'sfc', scopeName: 'text.sfc', markup: { ...grammar.markup!,
-  rawText: { tags: ['tpl'], token: 'RawText', embed: { tpl: { default: 'text.html.basic', lang: { raw: 'source.raw', pugish: 'text.pugish' }, nests: true } } },
+  rawText: { tags: ['tpl'], token: 'RawText', embed: { tpl: { default: 'text.html.basic', lang: { raw: 'source.raw', pugish: 'text.pugish' }, nests: true,
+    componentName: seq(range('A', 'Z'), star(range('a', 'z'))) } } },
   inject: { exprEmbed: 'source.expr.embedded', exprInclude: 'source.expr', directives: {
     scopeName: 'sfc.directives', repoKey: 'sfc-directives', selector: [{ scope: 'meta.tag' }],
     control: [{ match: 'v-if', scope: 'keyword.control.dir' }], shorthand: [{ char: '@', scope: 'punctuation.shorthand.dir' }],
@@ -225,6 +227,13 @@ const sfcScopes = (src: string, text: string, nth = 0) => { let i = -1; for (let
   const src = '<tpl lang="pugish">\ndiv(@go="a",v-if)\n</tpl>';
   embedCheck('attributeDelimiters: `@` right after `(` is the directive shorthand', sfcScopes(src, '@').includes('punctuation.shorthand.dir'));
   embedCheck('attributeDelimiters: `v-if` right after `,` and before `)` is the control directive', sfcScopes(src, 'v-if').includes('keyword.control.dir'));
+}
+// A component start tag in the block body is the host's (RawEmbed.componentName), with injected directives.
+{
+  const src = '<tpl>\n<div>\n<Comp @go="a" />\n</div>\n</tpl>';
+  embedCheck('componentName: `<Comp …/>` in the block body is a host tag', sfcScopes(src, 'Comp').includes('entity.name.tag.sfc'));
+  embedCheck('componentName: its `/>` is the host tag end', sfcScopes(src, '/>').includes('punctuation.definition.tag.end.sfc'));
+  embedCheck('componentName: a directive applies in it', sfcScopes(src, '@').includes('punctuation.shorthand.dir'));
 }
 // An attribute whose value embeds a language inside the injected tags (inject.directives.attributeEmbed).
 embedCheck('attributeEmbed: `css="color: red"` in the template body embeds its language',
