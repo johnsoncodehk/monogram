@@ -1093,6 +1093,15 @@ export function createParser(grammar: Grammar) {
           const tok = peek();
           return tok && !tok.newlineBefore ? [] : null;
         }
+        case 'adjacent': {
+          // Zero-width "nothing between": succeed (no children) iff the next token begins where the
+          // token before it ended (no white space, no comment between). With no token before (the
+          // first) or none after (end of input) nothing is adjacent: it fails.
+          const tok = peek();
+          if (!tok || pos === 0) return null;
+          const prev = tokens[pos - 1];
+          return prev.offset + prev.text.length === tok.offset ? [] : null;
+        }
         case 'noCommentBefore': {
           // Zero-width "no comment was skipped before the next token": succeed (no children) iff the
           // next token isn't flagged `commentBefore`. At EOF there is no continuation, so it fails.

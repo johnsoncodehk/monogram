@@ -13,7 +13,7 @@
 // root are each target's engine and builder; this family decides which entries are kept, where
 // the re-parse starts, and when an entry is adopted or none can be any more.
 
-import type { ParserIR } from './parser-ir.ts';
+import { type ParserIR, hasAdjacentSteps } from './parser-ir.ts';
 import { type Expr, type Fn, type Lowering, type MetaFlag, type RecordDecl, type Stmt, printFns } from './algo-ir.ts';
 import { relexMode } from './relex-family.ts';
 
@@ -165,7 +165,10 @@ const flagsNe = (tokFl: boolean): Expr => or(...(tokFl ? ['nl', 'cmt', 'flw'] as
 const text = (t: string, m: string): Expr => ({ k: 'metaText', text: v(t), m: v(m) });
 const or = (...es: Expr[]): Expr => es.reduce((a, b) => bin('or', a, b));
 const brk = (c: Expr): Stmt => ({ k: 'if', c, then: [{ k: 'break' }] });
-const computeAlignCore = (tokFl: boolean): Fn => ({
+// Whether token i of a stream begins where token i - 1 ends (an `adjacent` step's test): with such a
+// step the parse of a token reads the gap before it, so an unchanged suffix token keeps its gap too.
+const glued = (toks: string, i: string, t: string): Expr => bin('and', bin('gt', v(i), n(0)), bin('eq', mi(t, 'off'), { k: 'metaInt', m: { k: 'at', list: v(toks), i: bin('sub', v(i), n(1)) }, f: 'end' }));
+const computeAlignCore = (tokFl: boolean, adj: boolean): Fn => ({
   name: 'computeAlignCore',
   doc: '',
   params: [{ name: 'oldText', ty: 'str' }, { name: 'oldToks', ty: 'metas' }, { name: 'newText', ty: 'str' }, { name: 'newToks', ty: 'metas' }],
@@ -191,6 +194,11 @@ const computeAlignCore = (tokFl: boolean): Fn => ({
       { k: 'let', name: 'o', ty: 'meta', init: { k: 'at', list: v('oldToks'), i: bin('sub', bin('sub', v('oldN'), n(1)), v('suffix')) } },
       { k: 'let', name: 'm', ty: 'meta', init: { k: 'at', list: v('newToks'), i: bin('sub', bin('sub', v('newN'), n(1)), v('suffix')) } },
       brk(or(bin('ne', mi('o', 'kid'), mi('m', 'kid')), flagsNe(tokFl))),
+      ...(adj ? [
+        { k: 'let', name: 'oi', ty: 'idx', init: bin('sub', bin('sub', v('oldN'), n(1)), v('suffix')) },
+        { k: 'let', name: 'ni', ty: 'idx', init: bin('sub', bin('sub', v('newN'), n(1)), v('suffix')) },
+        brk(bin('ne', glued('oldToks', 'oi', 'o'), glued('newToks', 'ni', 'm'))),
+      ] as Stmt[] : []),
       brk(or(bin('ne', mi('m', 'off'), bin('add', mi('o', 'off'), v('delta'))), bin('ne', mi('m', 'end'), bin('add', mi('o', 'end'), v('delta'))))),
       brk(bin('ne', text('oldText', 'o'), text('newText', 'm'))),
       { k: 'set', name: 'suffix', e: bin('add', v('suffix'), n(1)) },
@@ -204,7 +212,7 @@ export const REUSE_FNS: Fn[] = [reuseBounds, reuseAdoptAt, reuseGaveUp, shiftEnt
 // The functions a grammar's Doc uses: every Doc aligns the streams (computeAlignCore); the reuse
 // functions only with a reuse plan.
 export function reuseFamilyFns(ir: ParserIR): Fn[] {
-  const align = computeAlignCore(relexMode(ir).tokFl);
+  const align = computeAlignCore(relexMode(ir).tokFl, hasAdjacentSteps(ir));
   return ir.reuse ? [align, ...REUSE_FNS] : [align];
 }
 

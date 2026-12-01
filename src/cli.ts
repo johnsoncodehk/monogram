@@ -137,6 +137,7 @@ function formatExpr(expr: RuleExpr): string {
     case 'group': return `(${formatExpr(expr.body)})`;
     case 'not': return `not(${formatExpr(expr.body)})`;
     case 'sameLine': return 'sameLine';
+    case 'adjacent': return 'adjacent';
     case 'assignTarget': return `assignTarget('${expr.ctx}')`;
     case 'noCommentBefore': return 'noCommentBefore';
     case 'noMultilineFlowBefore': return 'noMultilineFlowBefore';

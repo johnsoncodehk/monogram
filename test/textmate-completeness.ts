@@ -71,7 +71,7 @@ const check = (label: string, cond: boolean, detail = '') => {
 // closure witness below will report it as an unreachable constructor.
 const RULE_EXPR_UNION = [
   'seq', 'alt', 'literal', 'ref', 'quantifier', 'group', 'not',
-  'sameLine', 'noCommentBefore', 'noMultilineFlowBefore', 'notLeftLeaf',
+  'sameLine', 'adjacent', 'noCommentBefore', 'noMultilineFlowBefore', 'notLeftLeaf',
   'sep', 'op', 'prefix', 'postfix',
 ] as const;
 
@@ -454,7 +454,7 @@ function checkCollectLiteralsClosure(): void {
       `collected=${got}, expected=${shouldCollect}`);
   }
   // markers carry no consumed literal
-  for (const m of ['op', 'prefix', 'postfix', 'sameLine', 'noCommentBefore', 'noMultilineFlowBefore'] as const) {
+  for (const m of ['op', 'prefix', 'postfix', 'sameLine', 'adjacent', 'noCommentBefore', 'noMultilineFlowBefore'] as const) {
     check(`collectLiterals: marker \`${m}\` contributes no literal`, collectLiterals({ type: m } as RuleExpr).length === 0);
   }
 }

@@ -5,7 +5,7 @@
 import { type Fn, type Lowering, printFns } from './algo-ir.ts';
 import * as CU from './cursor.algo.gen.ts';
 
-const CURSOR_FNS: Fn[] = [CU.back(), CU.lookEnd(), CU.lookReset(), CU.matchLitR(), CU.matchTokR()];
+const CURSOR_FNS: Fn[] = [CU.back(), CU.lookEnd(), CU.lookReset(), CU.matchLitR(), CU.matchTokR(), CU.adjacent()];
 
 // The family's methods `only` admits (a target prints the helpers its plan calls).
 export function emitCursorFamily(L: Lowering, only: (name: string) => boolean): string {

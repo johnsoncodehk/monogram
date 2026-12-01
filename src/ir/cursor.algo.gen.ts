@@ -55,3 +55,14 @@ export function matchTokR(r: Rename = {}): Fn {
     at(52, 3, { k: "return", es: [{ k: "bool", v: true }] }),
   ], inline: true, method: true });
 }
+
+export function adjacent(r: Rename = {}): Fn {
+  return at(59, 1, { name: r.adjacent ?? "adjacent", doc: "", params: [], ret: ["bool"], body: [
+    at(60, 3, { k: "let", name: "i", ty: "idx", init: { k: "eng", f: "pos" } }),
+    at(61, 3, { k: "setEng", f: "peekEnd", e: { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } } }),
+    at(62, 3, { k: "if", c: { k: "bin", op: "or", a: { k: "bin", op: "eq", a: { k: "var", name: "i" }, b: { k: "int", v: 0 } }, b: { k: "bin", op: "ge", a: { k: "var", name: "i" }, b: { k: "len", e: { k: "eng", f: "toks" } } } }, then: [
+      at(62, 36, { k: "return", es: [{ k: "bool", v: false }] }),
+    ] }),
+    at(63, 3, { k: "return", es: [{ k: "bin", op: "eq", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "i" } }, f: "off" }, b: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "bin", op: "sub", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } } }, f: "end" } }] }),
+  ], inline: true, method: true });
+}

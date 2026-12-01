@@ -203,6 +203,7 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
       case 'aheadCtx': return s.is ? (ahead(s.set, true) || ctxWord()) : (ahead(s.set, false) && !ctxWord());
       case 'seq': return all(s.steps, r);
       case 'sameLine': { const t = peek(); return t !== null && !t.nl; }
+      case 'adjacent': { const t = peek(); return t !== null && pos > 0 && toks[pos - 1]!.end === t.off; }
       case 'when': return (ctx & s.mask) === s.val;
       case 'ctx': { const c0 = ctx; ctx = (ctx & s.keep) | s.set; const ok = all(s.steps, r); ctx = c0; return ok; }
       case 'mk': case 'mkTest': throw new Error('ir-engine: markup containers are not modelled');

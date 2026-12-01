@@ -140,6 +140,7 @@ type StepOp =
   | { t: 'ahead'; set: number; is: boolean }                    // zero-width: whether the next token is (is) or is not (!is) in ParserIR.tokenSets[set]
   | { t: 'aheadCtx'; set: number; is: boolean }                 // zero-width: the `ahead` test of tokenSets[set] plus the operator words of the context in force (ParserIR.ctxWords)
   | { t: 'seq'; steps: Step[]; share?: number }                 // a grouped sub-sequence (e.g. a star body `(',' Expr)`)
+  | { t: 'adjacent' }                                                     // zero-width: the next token begins where the token before it ends (no trivia between; RuleExpr 'adjacent')
   | { t: 'sameLine'; flag?: 2 | 4 }                                           // zero-width: the next token is on the same line (no preceding newline); with `flag` (an indent grammar, IndentPlan): the next token does not carry that flag (2: a comment before it, 4: a multi-line flow closed before it)
   | { t: 'assignTarget'; ctx: string; mask?: number }                // zero-width: the node just returned passes target context ctx (its pass bit: mask; assign-targets.ts)
   | { t: 'ctx'; keep: number; set: number; steps: Step[]; share?: number }   // parse the body in the word `(word & keep) | set` (ctxWord), then put back the one in force
@@ -1191,6 +1192,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       }
       case 'not': return reservableOf(e.body) ?? notOf(altSteps(e.body));   // zero-width negative lookahead
       case 'sameLine': return { t: 'sameLine' };                  // zero-width no-newline assertion
+      case 'adjacent': return { t: 'adjacent' };                  // zero-width nothing-between assertion
       case 'noCommentBefore': return { t: 'sameLine', flag: 2 };       // zero-width: no comment was skipped before the next token (indent mode)
       case 'noMultilineFlowBefore': return { t: 'sameLine', flag: 4 }; // zero-width: the flow that closed before the next token was on one line (indent mode)
       case 'assignTarget': return { t: 'assignTarget', ctx: e.ctx };          // zero-width declared target check (assign-targets.ts)
@@ -1455,7 +1457,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       }
       case 'seq': return seqFirst(s.steps);
       case 'ctx': case 'mk': return seqFirst(s.steps);
-      case 'mkTest': case 'look': case 'ahead': case 'aheadCtx': case 'sameLine': case 'when': case 'assignTarget': case 'star': case 'opt': case 'sep': return null;   // zero-width / nullable leading → unpredictable
+      case 'mkTest': case 'look': case 'ahead': case 'aheadCtx': case 'sameLine': case 'adjacent': case 'when': case 'assignTarget': case 'star': case 'opt': case 'sep': return null;   // zero-width / nullable leading → unpredictable
     }
   };
   for (let changed = true, guard = 0; changed && guard <= rules.length + 2; guard++) {
@@ -1575,7 +1577,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   // binary or postfix operator returns with the left operand built; a prefix one in the NUD frame
   // returns with the best so far built). Not clean: such a Pratt rule's call, and any list whose
   // later step can fail after an earlier one consumed.
-  const zeroWidth = (s: Step): boolean => s.t === 'ahead' || s.t === 'aheadCtx' || s.t === 'sameLine' || s.t === 'when' || s.t === 'assignTarget' || s.t === 'look' || s.t === 'mkTest';
+  const zeroWidth = (s: Step): boolean => s.t === 'ahead' || s.t === 'aheadCtx' || s.t === 'sameLine' || s.t === 'adjacent' || s.t === 'when' || s.t === 'assignTarget' || s.t === 'look' || s.t === 'mkTest';
   const cleanRules = new Set(rules.filter((r) => r.kind === 'rd' || (!r.binary.some((b) => b.requireAssignTarget || b.noUnaryLhs || b.assignTargetCtx) && !r.postfix.some((o) => o.requireAssignTarget) && !r.prefix.some((o) => o.requireAssignTarget))).map((r) => r.name));
   const failsClean = (s: Step): boolean => {
     switch (s.t) {
@@ -1838,6 +1840,7 @@ export type StepLowering = {
   ahead(set: number, is: boolean): string;
   aheadCtx(set: number, is: boolean): string;
   sameLine(flag?: 2 | 4): string;   // flag: an indent grammar's token flag (Step sameLine)
+  adjacent(): string;                // the cursor's `adjacent()` test (cursor.algo.ts), spelled for this form's receiver
   when(mask: number, val: number): string;       // the context word in force passes (word & mask) === val
   mk?(cond: string): string;                     // statements: cond with the element-name register saved, put back after (a markup container; absent: the target prints none)
   mkTest?(op: MkOp): string;                     // a markup container's test of the register (MkOp)
@@ -1901,6 +1904,7 @@ export function stepBody(s: Step, L: StepLowering): string {
     case 'aheadCtx': return L.aheadCtx(s.set, s.is);
     case 'seq': return `(${conjOf(s.steps, L)})`;
     case 'sameLine': return L.sameLine(s.flag);
+    case 'adjacent': return L.adjacent();
     case 'when': return L.when(s.mask, s.val);
     case 'mk': return L.inPlace('ctx', needMk(L.mk)(conjOf(s.steps, L)));
     case 'mkTest': return needMk(L.mkTest)(s.op);
@@ -2443,6 +2447,12 @@ function markPicks(grammar: Grammar, rules: RuleIR[], lookaheads: Alt[], setOf: 
 }
 
 /** Whether a parse ever sets the context word (a `ctx` step anywhere): else it is 0 throughout. */
+/** Whether any step of the plan is an `adjacent` test: the run time it needs (the cursor's
+ *  `adjacent`, the recovery engine's REC_S_ADJ, the reuse alignment's gap compare) is printed only then. */
+export const hasAdjacentSteps = (ir: ParserIR): boolean => {
+  const has = (s: Step): boolean => s.t === 'adjacent' || stepKids(s).some(has);
+  return ir.rules.some((r) => ruleBodies(r).some((b) => b.some(has))) || ir.lookaheads.some((b) => b.some(has)) || ir.shared.some(has);
+};
 export const hasCtxSteps = (ir: ParserIR): boolean => {
   const has = (s: Step): boolean => s.t === 'ctx' || stepKids(s).some(has);
   return ir.tpl?.holeCtx !== undefined || ir.rules.some((r) => ruleBodies(r).some((b) => b.some(has))) || ir.lookaheads.some((b) => b.some(has)) || ir.shared.some(has);
@@ -2904,6 +2914,7 @@ function buildPratt(
     if (e.type === 'group' && e.atLevel !== undefined) return stepOf(e);   // a ruleBp step (atLevel)
     if (e.type === 'seq') return { t: 'seq', steps: e.items.map(stepOfPratt) };
     if (e.type === 'sameLine') return { t: 'sameLine' };
+    if (e.type === 'adjacent') return { t: 'adjacent' };
     if (e.type === 'not') return reservableOf(e.body) ?? notOf((e.body.type === 'seq' ? e.body.items : [e.body]).map(stepOfPratt));
     if (e.type === 'group' && e.when !== undefined && !e.capBelow) return whenOf(whenTestOf(e.when), (e.body.type === 'seq' ? e.body.items : [e.body]).map(stepOfPratt));
     if (e.type === 'group' && e.ctx !== undefined && !e.capBelow) return ctxOf(e.ctx, (e.body.type === 'seq' ? e.body.items : [e.body]).map(stepOfPratt));
@@ -3717,7 +3728,7 @@ export function formatFirstBytes(fb: LexFirstBytes | null): string {
 export const REC_RD = 0, REC_PRATT = 1;
 export const REC_S_LIT = 0, REC_S_COMP = 1, REC_S_TOK = 2, REC_S_TPLTOK = 3, REC_S_RULE = 4, REC_S_RULEBP = 5, REC_S_STAR = 6, REC_S_OPT = 7,
   REC_S_SEP = 8, REC_S_ALTLIT = 9, REC_S_ALT = 10, REC_S_LOOK = 11, REC_S_AHEAD = 12, REC_S_AHEADCTX = 13, REC_S_SEQ = 14, REC_S_SAMELINE = 15,
-  REC_S_CTX = 16, REC_S_SHARED = 17, REC_S_WHEN = 18, REC_S_MK = 19, REC_S_MKTEST = 20, REC_S_FLAG = 21;
+  REC_S_CTX = 16, REC_S_SHARED = 17, REC_S_WHEN = 18, REC_S_MK = 19, REC_S_MKTEST = 20, REC_S_FLAG = 21, REC_S_ADJ = 22;
 // A markup container's test (REC_S_MKTEST's operand), by MkOp.
 export const MK_OPS: readonly MkOp[] = ['open', 'more', 'same', 'optional'];
 // A Pratt rule's NUD arms (PrattRule.nudOrder), by tag.
@@ -3819,6 +3830,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
       case 'aheadCtx': return emit([REC_S_AHEADCTX, s.set, s.is ? 1 : 0]);
       case 'seq': { const b = list(s.steps); return emit([REC_S_SEQ, ref(b)]); }
       case 'sameLine': return emit(s.flag === undefined ? [REC_S_SAMELINE] : [REC_S_FLAG, s.flag]);
+      case 'adjacent': return emit([REC_S_ADJ]);
       case 'when': return emit([REC_S_WHEN, s.mask, s.val]);
       case 'assignTarget': throw new Error('portable recovery: unreachable (recoveryTables refuses target contexts)');
       case 'mk': { const b = list(s.steps); return emit([REC_S_MK, ref(b)]); }

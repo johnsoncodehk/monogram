@@ -51,3 +51,14 @@ export function matchTokR(kid: lid): bool {
   pos = i + 1;
   return true;
 }
+
+/* The `adjacent` step (RuleExpr 'adjacent'): whether the next token begins exactly where the token
+   before it ended, nothing (no white space, no comment) between them; a peek. With no token before
+   (the first) or none after (the end of the input) nothing is adjacent. */
+// @inline @method
+export function adjacent(): bool {
+  let i: idx = pos;
+  peekEnd = i + 1;
+  if (i === 0 || i >= toks.length) return false;
+  return toks[i].off === toks[i - 1].end;
+}

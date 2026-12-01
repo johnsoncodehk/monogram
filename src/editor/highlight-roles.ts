@@ -324,7 +324,7 @@ function hasCallArm(grammar: Grammar, expr: string): boolean {
 }
 
 /** Items that read no token (a lookahead, a line or comment test). */
-const ZERO_WIDTH = new Set<RuleExpr['type']>(['not', 'sameLine', 'noCommentBefore', 'noMultilineFlowBefore', 'notLeftLeaf', 'assignTarget']);
+const ZERO_WIDTH = new Set<RuleExpr['type']>(['not', 'sameLine', 'adjacent', 'noCommentBefore', 'noMultilineFlowBefore', 'notLeftLeaf', 'assignTarget']);
 
 /** Every seq's items, zero-width ones dropped, of every rule (not descending into rule refs). */
 function eachSeq(body: RuleExpr, f: (items: RuleExpr[]) => void): void {

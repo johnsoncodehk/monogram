@@ -704,6 +704,13 @@ type RuleExprNode =
   // generators (they treat it as a no-op marker). In a Pratt rule's postfix arm
   // (`$ sameLine postfix`) it restricts the ladder's postfix operators the same way.
   | { type: 'sameLine' }
+  // Zero-width "nothing between" assertion: matches (consuming nothing) iff the NEXT token begins
+  // exactly where the token before it ended (no whitespace, comment or other trivia between them).
+  // Token-level: "before it" is the last token consumed, whatever item consumed it; with no token
+  // before (the input's first) or none after (end of input) it fails. Encodes a syntax whose parts
+  // must touch: a template directive `@click.once` is one attribute, `@ click` two. Not allowed at
+  // the head of a led / left-recursive continuation (ledConnector refuses it).
+  | { type: 'adjacent' }
   // Zero-width "no comment was skipped before the next token" assertion (indentation grammars):
   // matches (consuming nothing) iff the next token is not flagged `commentBefore`. Encodes YAML's
   // rule that a comment ENDS a plain scalar, so a multi-line fold cannot cross a comment. Like

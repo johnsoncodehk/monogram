@@ -130,6 +130,7 @@ export function rule(def: RuleBody, opts?: RuleOptions): RuleRef {
 
 interface OpMarker { readonly __kind: 'op' }
 interface SameLineMarker { readonly __kind: 'sameLine' }
+interface AdjacentMarker { readonly __kind: 'adjacent' }
 interface NoCommentMarker { readonly __kind: 'noCommentBefore' }
 interface NoMultilineFlowMarker { readonly __kind: 'noMultilineFlowBefore' }
 interface NotLeftLeafMarker { readonly __kind: 'notLeftLeaf'; readonly words: string[] }
@@ -147,7 +148,7 @@ interface PostfixOps { readonly __kind: 'postfix-ops'; ops: string[]; requireAss
 interface NoUnaryLhsOps { readonly __kind: 'no-unary-lhs-ops'; ops: string[] }
 interface LhsAssignTargetOps { readonly __kind: 'lhs-assign-target-ops'; ops: string[]; ctx?: string }
 
-type Marker = OpMarker | PrefixSlot | PostfixSlot | SameLineMarker | NoCommentMarker | NoMultilineFlowMarker | NotLeftLeafMarker | AssignTargetMarker;
+type Marker = OpMarker | PrefixSlot | PostfixSlot | SameLineMarker | AdjacentMarker | NoCommentMarker | NoMultilineFlowMarker | NotLeftLeafMarker | AssignTargetMarker;
 
 export const op: OpMarker = { __kind: 'op' };
 
@@ -155,6 +156,11 @@ export const op: OpMarker = { __kind: 'op' };
 // slot — `[$, sameLine, postfix]` — it makes the rule's postfix operators a restricted
 // production: an operator after a line break is not the operand's (JS `x\n++\ny` is `x; ++y`).
 export const sameLine: SameLineMarker = { __kind: 'sameLine' };
+
+// Zero-width "nothing between" assertion (see RuleExpr 'adjacent'): the next token begins where the
+// previous one ended, with no whitespace or comment between. `[Shorthand, adjacent, Arg]` makes
+// `@click` one directive and `@ click` not one (it is two attributes).
+export const adjacent: AdjacentMarker = { __kind: 'adjacent' };
 
 // Zero-width "no comment was skipped before the next token" assertion (indentation grammars). A
 // comment ENDS a plain scalar in YAML, so a multi-line plain fold guards each continuation line
@@ -644,6 +650,7 @@ function toRuleExpr(el: Element, names: Lowering): RuleExpr {
   if (marker.__kind === 'prefix') return { type: 'prefix' };
   if (marker.__kind === 'postfix') return { type: 'postfix' };
   if (marker.__kind === 'sameLine') return { type: 'sameLine' };
+  if (marker.__kind === 'adjacent') return { type: 'adjacent' };
   if (marker.__kind === 'noCommentBefore') return { type: 'noCommentBefore' };
   if (marker.__kind === 'noMultilineFlowBefore') return { type: 'noMultilineFlowBefore' };
   if (marker.__kind === 'notLeftLeaf') return { type: 'notLeftLeaf', words: marker.words };
