@@ -131,6 +131,7 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
     ...(el.tagStart !== undefined ? { tagOpenAfter: classBody(el.tagStart) } : {}),
     ...(after[0] ? { attributeAssign: after[0].after } : {}),
     ...(el.attributeQuotes ? { attributeQuotes: el.attributeQuotes } : {}),
+    ...(facts.language !== undefined ? { language: facts.language } : {}),
     ...(facts.attributeLanguage !== undefined ? { attributeLanguage: facts.attributeLanguage } : {}),
     ...(plain[0] ? { attributeNameToken: plain[0] } : {}),
     ...(after[0] ? { unquotedValueToken: after[0].token } : {}),

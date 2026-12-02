@@ -28,7 +28,9 @@ import { createRequire } from 'node:module';
 import vsctm from 'vscode-textmate';
 import onig from 'vscode-oniguruma';
 import grammar from '../html.ts';
-import sfc, { directiveScope, dirPunct } from './fixtures/sfc.ts';
+import sfc, { directiveScope as dirDeclared, dirPunct as dirPunctDeclared } from './fixtures/sfc.ts';
+// the fixture's declared scopes as drawn: the generator appends its language suffix (`text.sfc` -> `.sfc`)
+const directiveScope = `${dirDeclared}.sfc`, dirPunct = `${dirPunctDeclared}.sfc`;
 import { generateTmLanguage, generateInjections } from '../src/editor/gen-textmate.ts';
 
 const { INITIAL, Registry, parseRawGrammar } = vsctm;
@@ -223,7 +225,7 @@ const sfcScopes = (src: string, text: string, nth = 0) => { let i = -1; for (let
     tagEnd(cap, 'Input').includes('entity.name.tag.html') && tagEnd(cap, 'Input', 1).includes('entity.name.tag.html') && tagEnd(cap, '</', 0).includes('punctuation.definition.tag.begin.html'));
   // the body's directives are this grammar's (the injection excludes the body): each scope once on the stack
   const once = (src: string, text: string, scope: string) => sfcScopes(src, text).filter(x => x === scope).length === 1;
-  embedCheck('markup body: a directive applies in it, drawn once', once(cap, '@', 'punctuation.shorthand.dir') && once(cap, 'go', directiveScope));
+  embedCheck('markup body: a directive applies in it, drawn once', once(cap, '@', 'punctuation.shorthand.dir.sfc') && once(cap, 'go', directiveScope));
   // a `<tpl>` inside a `scr` block's string is the script's text, and a block after it is still a block
   const scr = '<scr>\'<tpl></tpl>\'</scr>\n<tpl>\n<p>y</p>\n</tpl>';
   embedCheck('markup body: `<tpl>` in a `scr` string is script text', !sfcScopes(scr, 'tpl').some(x => x.startsWith('entity.name.tag')) && inBody(scr, 'y'));
@@ -259,8 +261,8 @@ const sfcScopes = (src: string, text: string, nth = 0) => { let i = -1; for (let
 // a directive right after `(` or `,` is recognised and ends before `,` / `)`.
 {
   const src = '<tpl lang="pugish">\ndiv(@go="a",v-if)\n</tpl>';
-  embedCheck('attributeDelimiters: `@` right after `(` is the directive shorthand', sfcScopes(src, '@').includes('punctuation.shorthand.dir'));
-  embedCheck('attributeDelimiters: `v-if` right after `,` and before `)` is the control directive', sfcScopes(src, 'v-if').includes('keyword.control.dir'));
+  embedCheck('attributeDelimiters: `@` right after `(` is the directive shorthand', sfcScopes(src, '@').includes('punctuation.shorthand.dir.sfc'));
+  embedCheck('attributeDelimiters: `v-if` right after `,` and before `)` is the control directive', sfcScopes(src, 'v-if').includes('keyword.control.dir.sfc'));
 }
 // An attribute whose value embeds a language, in the markup body's tags.
 embedCheck('attribute embed: `css="color: red"` in the template body embeds its language',

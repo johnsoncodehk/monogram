@@ -381,15 +381,15 @@ const textSrc = [
   pieceRow('a modifier chain: <a @click.stop.prevent="go()">', '<a @click.stop.prevent="go()">', ['<→-', 'a→-', `@→${EV}`, `click→${N}`, `.→${S}`, `stop→${N}`, `.→${S}`, `prevent→${N}`, `=→${S}`, `"→${QB}`, `go()→${E}`, `"→${QE}`, '>→-']);
   pieceRow('a same-name shorthand without a value: <a :id>', '<a :id>', ['<→-', 'a→-', `:→${B}`, `id→${N}`, '>→-']);
   pieceRow('the long form with a dynamic argument and a modifier: <a v-on:[ev].once="h">', '<a v-on:[ev].once="h">', ['<→-', 'a→-', `v-on→${N}`, `:→${S}`, `[→${S}`, `ev→${E}`, `]→${S}`, `.→${S}`, `once→${N}`, `=→${S}`, `"→${QB}`, `h→${E}`, `"→${QE}`, '>→-']);
-  pieceRow('a control directive is its keyword; a longer name is a directive name: <a v-if="x" v-iffy>', '<a v-if="x" v-iffy>', ['<→-', 'a→-', 'v-if→keyword.control.conditional.vue', `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, `v-iffy→${N}`, '>→-']);
+  pieceRow('a control directive is its keyword; a longer name is a directive name: <a v-if="x" v-iffy>', '<a v-if="x" v-iffy>', ['<→-', 'a→-', 'v-if→keyword.control.conditional.html.vue', `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, `v-iffy→${N}`, '>→-']);
   pieceRow('`{{ }}` in text is an embedded expression', '<a>{{ n + 1 }}', ['<→-', 'a→-', '>→-', '{{→punctuation.definition.interpolation.begin.html.vue', `n + 1→${E}`, '}}→punctuation.definition.interpolation.end.html.vue']);
   pieceRow('`style` is CSS, another attribute the host\'s: <a style="c" title="t">', '<a style="c" title="t">', ['<→-', 'a→-', `style→${N}`, `=→${S}`, `"→${QB}`, 'c→source.css', `"→${QE}`, 'title="t"→-', '>→-']);
   // Line ends (a tag over several lines): the attribute's region stays open over a line end and
   // ends at the next line's first character no tail item starts with.
-  pieceRow('multi-line tag: each attribute on its own line', '<a\n  @click="x"\n  v-else\n  :b.c>', ['<→-', 'a→-', `@→${EV}`, `click→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, 'v-else→keyword.control.conditional.vue', `:→${B}`, `b→${N}`, `.→${S}`, `c→${N}`, '>→-']);
+  pieceRow('multi-line tag: each attribute on its own line', '<a\n  @click="x"\n  v-else\n  :b.c>', ['<→-', 'a→-', `@→${EV}`, `click→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, 'v-else→keyword.control.conditional.html.vue', `:→${B}`, `b→${N}`, `.→${S}`, `c→${N}`, '>→-']);
   pieceRow('multi-line tag: `=` on the line after the name', '<a @click\n  ="x">', ['<→-', 'a→-', `@→${EV}`, `click→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, '>→-']);
   pieceRow('multi-line tag: the value on the line after `=`', '<a :b=\n  "x">', ['<→-', 'a→-', `:→${B}`, `b→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, '>→-']);
-  pieceRow('multi-line tag: a quoted value over two lines', '<a v-for="i in\n  xs" :b="c">', ['<→-', 'a→-', 'v-for→keyword.control.loop.vue', `=→${S}`, `"→${QB}`, `i in→${E}`, `xs→${E}`, `"→${QE}`, `:→${B}`, `b→${N}`, `=→${S}`, `"→${QB}`, `c→${E}`, `"→${QE}`, '>→-']);
+  pieceRow('multi-line tag: a quoted value over two lines', '<a v-for="i in\n  xs" :b="c">', ['<→-', 'a→-', 'v-for→keyword.control.loop.html.vue', `=→${S}`, `"→${QB}`, `i in→${E}`, `xs→${E}`, `"→${QE}`, `:→${B}`, `b→${N}`, `=→${S}`, `"→${QB}`, `c→${E}`, `"→${QE}`, '>→-']);
   // The region ends right after its one tail item: a second `="…"` is not this attribute's (the host's).
   pieceRow('the attribute ends after its value: <a @click="x" ="y">', '<a @click="x" ="y">', ['<→-', 'a→-', `@→${EV}`, `click→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, '="y"→-', '>→-']);
   // A line break after `=` and a value over several lines: the rest of the item is again a tail item.

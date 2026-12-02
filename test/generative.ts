@@ -226,10 +226,11 @@ async function runLang(cfg: LangCfg): Promise<{ name: string; ok: boolean; viola
 // delimiters, self-close marker, quotes and the void class read from `grammar.markup`); the NEUTRAL
 // ORACLE parse5 says whether the `/` lies inside an attribute value's source span (→ must stay
 // `string.unquoted`) or outside every value span (→ must read tag punctuation).
-// (2) MUTATION PROOF — on a copy of the html grammar with the attribute value-context `end` rolled back
-// (the `(?<=[quotes])(?=/)` self-close release arm dropped, reintroducing the self-close gap) the
-// scope≡role detector must FIND the divergence, and on the shipped grammar it must not: the detector is
-// not blind, independent of whether the shipped grammar is currently clean.
+// (2) MUTATION PROOF — on a copy of the html grammar whose self-close `/` is drawn as an unquoted value's
+// content (the gap the old attribute value context had: its end left a `/` glued after a quote to the
+// value; the attributes drawn by the rule lowering match a value whole, so the copy writes the bug in the
+// tag rule's end instead) the scope≡role detector must FIND the divergence, and on the shipped grammar it
+// must not: the detector is not blind, independent of whether the shipped grammar is currently clean.
 // (3) CLASSIFIER LOCK — a structural-literal / anchored-marker / comment divergence GATES on every
 // strategy, never conceded as a report-only "fuzz frontier limit" (fe4afc0: the concession had hidden
 // the self-close bug the generator printed).
@@ -302,14 +303,11 @@ async function runHtmlSites(): Promise<{ name: string; ok: boolean; violations: 
   const roleOf = buildRoleMap(grammar), anchored = anchoredScopes(grammar);
   const shippedTm = (await loadTm(cfg.scopeName, { [cfg.scopeName]: cfg.tmPath, ...(cfg.tmExtra ?? {}) }))!;
   const raw = JSON.parse(readFileSync(cfg.tmPath, 'utf8'));
-  let rolled = 0;
-  for (const p of raw.repository?.attribute?.patterns ?? []) {
-    if (typeof p.begin === 'string' && /^\(=\)/.test(p.begin) && typeof p.end === 'string' && /\(\?<=/.test(p.end)) {
-      p.end = p.end.replace(/\|\(\?<=\[[^\]]*\]\)\(\?=[^)]*\)\s*$/, '');
-      rolled++;
-    }
-  }
-  if (!rolled) failsAt.push('mutation proof: the attribute value-context `end` to roll back is not in html.tmLanguage.json (grammar shape changed?)');
+  // the tag rule's end `(/?)(>)`: its first capture is the self-close marker
+  const tagEnd = raw.repository?.tag;
+  const rolled = typeof tagEnd?.end === 'string' && tagEnd.end.startsWith(`(${SLASH}?)`) && tagEnd.endCaptures?.['1'];
+  if (rolled) tagEnd.endCaptures['1'] = { name: 'string.unquoted.html' };
+  else failsAt.push('mutation proof: the tag rule\'s self-close capture to perturb is not in html.tmLanguage.json (grammar shape changed?)');
   const file = join(scratchDir('generative'), 'html-perturbed.tmLanguage.json');
   writeFileSync(file, JSON.stringify(raw));
   // every embed that pointed back at the html grammar (`source.css`) points at the perturbed copy too:

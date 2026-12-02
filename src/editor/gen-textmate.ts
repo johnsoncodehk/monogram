@@ -1,10 +1,10 @@
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { markupOf } from '../grammar/markup-view.ts';
-import { generateInjections, loweredRules, markupRulePatterns } from './tm-rule-lowering.ts';
+import { generateInjections, loweredRules, markupRulePatterns, scopeLanguage } from './tm-rule-lowering.ts';
 import type { ContextualScope, Grammar, RuleExpr, TokenDecl } from '../grammar/types.ts';
-import { anyTagEmbeds, attributeEmbeds, embedsOf, rawTextEmbed } from '../grammar/embeds.ts';
+import { anyTagEmbeds, embedsOf, rawTextEmbed } from '../grammar/embeds.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
-import { analyzeGrammar, directivesOf, markupAttributeNameToken } from '../grammar/grammar-analysis.ts';
+import { analyzeGrammar, directivesOf } from '../grammar/grammar-analysis.ts';
 import { regionView, expandArms, operandEntry, tagNameContextualScope, type RegionView } from './region-view.ts';
 import {
   caseFoldLiteralSource,
@@ -1910,47 +1910,6 @@ function generateJsdocPatterns(langName: string): Record<string, TmPattern> {
 
 // ── Generator ──
 
-// Patterns that embed a quoted attribute VALUE as an expression/source grammar, BOUNDED to the
-// quoted span. SHARED by Vue directive values (`:x="e as T"`, `@click="…"`) and plain-HTML embed
-// attributes (`on*="…"`→source.js). The per-quote form is a CAPTURE-embed (group 3 = the value),
-// whose text range the embedded grammar physically cannot cross — so an `as`-cast type context
-// can't run past the closing quote and swallow the rest of the tag (vuejs/language-tools#5012),
-// and a derived JS grammar keeps a `//` inside a string a string, not a comment (html.tmbundle#113).
-// The trailing begin/end is a multi-line fallback (the capture bound is single-line) for a value
-// whose closing quote sits on a later line. `str` (the quote-punctuation scopes) is optional: omit
-// it → quotes left unscoped (Vue passes it from `d.valueString`; HTML from the string-punct scopes).
-// `assign` arrives pre-escaped; `quotes` raw; `quoteCc` is the char-class-escaped quote set.
-// `valuePatterns` (optional) overrides the single `include` with an explicit pattern list (Vue
-// `generic="…"` — a TS type-PARAMETER list: comments + variance keyword + types + commas + `=`,
-// mirroring Volar's hand-written rule via the host's PUBLIC repository keys). When given it REPLACES
-// `[{ include }]` everywhere the value is tokenized; the quote bounding is unchanged.
-function embedValuePatterns(
-  embed: string, include: string, eqScope: string,
-  assign: string, quotes: string[], quoteCc: string,
-  str?: { begin: string; end: string },
-  valuePatterns?: (TmPattern | { include: string })[],
-): TmPattern[] {
-  const valuePats: (TmPattern | { include: string })[] = valuePatterns ?? [{ include }];
-  const valueCap = (q: string): TmPattern => {
-    const captures: Record<string, TmCapture> = {
-      '1': { name: eqScope },
-      '3': { name: embed, patterns: valuePats },
-    };
-    if (str) { captures['2'] = { name: str.begin }; captures['4'] = { name: str.end }; }
-    return { match: `(${assign})\\s*(${escapeRegex(q)})([^${escapeForCharClass(q)}]*)(${escapeRegex(q)})`, captures };
-  };
-  return [
-    ...quotes.map(valueCap),
-    {
-      begin: `(${assign})\\s*([${quoteCc}])`,
-      beginCaptures: str ? { '1': { name: eqScope }, '2': { name: str.begin } } : { '1': { name: eqScope } },
-      end: `\\2`,
-      ...(str ? { endCaptures: { '0': { name: str.end } } } : {}),
-      contentName: embed, patterns: valuePats,
-    },
-  ];
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 //  Markup TextMate grammar (HTML/Vue). When a grammar declares `markup`, its
 //  highlighter is a different shape from a token-stream language's: text between
@@ -1963,7 +1922,7 @@ function embedValuePatterns(
 // ─────────────────────────────────────────────────────────────────────────────
 function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: string): TmGrammar {
   const m = markupOf(grammar)!;
-  const L = grammarName;                                   // scope suffix, e.g. 'html'
+  const L = scopeLanguage(grammar);                        // scope suffix, e.g. 'html'
   const { scopeOverrides } = grammar;
   const tokScope = (name?: string) => grammar.tokens.find(t => t.name === name)?.scope;
 
@@ -1972,10 +1931,6 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   const identTok = grammar.tokens.find(t => t.identifier);
   const tagNameTok = grammar.elements?.tagName === undefined ? undefined : grammar.tokens.find(t => t.name === grammar.elements!.tagName);
   const namePat = identTok ? unicodeWidenIdentPattern(tokenPatternSource(identTok), grammar) : tagNameTok ? tokenPatternSource(tagNameTok) : '[a-zA-Z][\\w:.-]*';
-  // Attribute name pattern = the declared attribute-name token's (markup.attributeNameToken); without
-  // one the attributes are rules, lowered by tm-rule-lowering (below).
-  const attrNameTok = m.attributeNameToken !== undefined ? markupAttributeNameToken(grammar, 'textmate') : undefined;
-
   // Punctuation scope for the tag delimiters is declared in the grammar (`<`,`>`,`/` →
   // punctuation.definition.tag); begin/end leaves follow the TextMate convention.
   const tagPunct = getScope(scopeOverrides, m.tagOpen) ?? 'punctuation.definition.tag';
@@ -1985,16 +1940,11 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // The attribute syntax's scopes end with the language whose attribute syntax this is (markup.attributeLanguage),
   // which a dialect built on another markup's pieces inherits (Vue's block tags: HTML attributes → `.html`).
   const AL = m.attributeLanguage ?? L;
-  const sAttr = `entity.other.attribute-name.${AL}`;
-  const sEq = `punctuation.separator.key-value.${AL}`;
-  const sStrPunctB = `punctuation.definition.string.begin.${AL}`;
-  const sStrPunctE = `punctuation.definition.string.end.${AL}`;
   const o = escapeRegex(m.tagOpen), c = escapeRegex(m.tagClose), slash = escapeRegex(m.closeMarker ?? '/');
   // Attribute syntax from config (DATA, like the tag delimiters above) — no HTML literal is
   // baked into the emitter; defaults mirror closeMarker's `?? '/'` convention.
-  const assign = escapeRegex(m.attributeAssign ?? '='), assignCc = escapeForCharClass(m.attributeAssign ?? '=');
+  const assign = escapeRegex(m.attributeAssign ?? '=');
   const attrQuotes = m.attributeQuotes ?? ['"', "'"], quoteCc = attrQuotes.map(escapeForCharClass).join('');
-  const ccTagOpen = escapeForCharClass(m.tagOpen);
 
   const repository: Record<string, TmPattern> = {};
   const top: { include: string }[] = [];
@@ -2381,8 +2331,8 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   if (markupTags.length) for (const tag of regionRaw?.tags ?? []) emitRawTag(bodySet, tag, regionRaw!.token);
 
   // Text tokens of the root text besides the comment (a template's `{{ … }}`): the rule lowering's.
-  const ruleParts = attrNameTok ? undefined : markupRulePatterns(grammar, AL, m.comment ? [m.comment.token] : [], m.entity ? [{ include: '#entities' }] : undefined);
-  (ruleParts?.text ?? []).forEach((p, i) => { repository[`text-token-${i + 1}`] = p as TmPattern; top.push({ include: `#text-token-${i + 1}` }); });
+  const ruleParts = markupRulePatterns(grammar, AL, m.comment ? [m.comment.token] : [], m.entity ? [{ include: '#entities' }] : undefined);
+  ruleParts.text.forEach((p, i) => { repository[`text-token-${i + 1}`] = p as TmPattern; top.push({ include: `#text-token-${i + 1}` }); });
 
   // A tag — open `<div …`, close `</div>`, self-close `<br/>`, or void `<br>`, all the
   // same shape: `<` + optional `/` + name, attributes, then optional `/` + `>`.
@@ -2404,64 +2354,14 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     repository['markup-body'] = { patterns: [
       ...(m.comment ? [{ include: `#${bodyKey('comment')}` }] : []),
       ...(m.entity ? [{ include: '#entities' }] : []),
-      ...(ruleParts?.text ?? []).map((_, i) => ({ include: `#text-token-${i + 1}` })),
+      ...ruleParts.text.map((_, i) => ({ include: `#text-token-${i + 1}` })),
       ...bodySet.out,
       { include: `#${bodyKey('tag')}` },
     ] };
   }
 
-  // Attributes inside a tag. The VALUE is scoped only inside a `= …` region, so a
-  // value that happens to look like a name (`href=https://…`) is NOT mis-scoped as an
-  // attribute name (a real bug in flat-pattern grammars), and an unquoted value may
-  // contain `/` (URLs) — the HTML spec only bars whitespace / quotes / `<>` / `=` / backtick.
-  // One string pattern per declared quote char (`"`→double, `'`→single by convention).
-  const quoteKind = (q: string) => q === '"' ? 'double' : q === "'" ? 'single' : 'other';
-  const strs = attrQuotes.map(q => ({
-    begin: escapeRegex(q), end: escapeRegex(q), name: `string.quoted.${quoteKind(q)}.${AL}`,
-    beginCaptures: { '0': { name: sStrPunctB } }, endCaptures: { '0': { name: sStrPunctE } },
-    // A quoted value holds character references too (WHATWG decodes them there), drawn as in text.
-    ...(m.entity ? { patterns: [{ include: '#entities' }] } : {}),
-  }));
-  const unquoted = { match: `[^\\s${quoteCc}${ccTagOpen}${escapeForCharClass(m.tagClose)}${assignCc}\`]+`, name: `string.unquoted.${AL}` };
-  // Embedded-value attributes (HTML event handlers: `on*`=…→source.js). Mirrors a Vue directive's
-  // shape — an outer region keyed on the attribute NAME, then the SHARED capture-embed value
-  // (embedValuePatterns) bounds the embed to the quoted span. Placed FIRST so it wins the
-  // name/value tie on a real `on*`; leftmost-match still prefers the generic name rule for
-  // `data-on…` (it matches at the earlier, true attribute start). The lookahead completes the name:
-  // it ends where an attribute name ends (whitespace, the assign char, the tag close or the close marker).
-  if (!attrNameTok) repository['attribute'] = { patterns: ruleParts!.attribute as TmPattern[] };
-  else {
-  const attrNamePat = tokenPatternSource(attrNameTok);
-  const attrEmbed: TmPattern[] = attributeEmbeds(grammar).map(e => {
-    // the name pattern is matched where the attribute-name token is: `when.sibling` must be that token
-    if (e.when!.sibling !== attrNameTok.name) throw new Error(`embeds: the attribute-value entry for token '${e.token}' has \`when.sibling\` '${e.when!.sibling}'; the markup's attribute name is token '${attrNameTok.name}'`);
-    return {
-      begin: `(${tokenPatternToRegex(e.when!.text)})(?=[\\s${assignCc}${escapeForCharClass(m.tagClose)}${escapeForCharClass(m.closeMarker ?? '/')}]|$)`,
-      beginCaptures: { '1': { name: sAttr } },
-      end: `(?=[\\s${escapeForCharClass(m.tagClose)}${escapeForCharClass(m.closeMarker ?? '/')}])`,
-      patterns: embedValuePatterns(e.language!, e.include ?? e.language!, sEq, assign, attrQuotes, quoteCc, { begin: sStrPunctB, end: sStrPunctE }, e.valuePatterns),
-    };
-  });
-  repository['attribute'] = {
-    patterns: [
-      ...attrEmbed,                                                     // `on*`=…→embedded source (before the generic name)
-      { match: `(${attrNamePat})(?=\\s*${assign})`, name: sAttr },     // attribute name (followed by the assign char)
-      {                                                                 // `= value`
-        // Release the value context at whitespace / `>` (normal), OR at a close-marker `/` that is
-        // GLUED right after a CLOSING QUOTE (`A=""/>`, `A="x"/>`): there the value ended at the quote,
-        // so the `/` is the tag's self-close punctuation, not value content — the `(?<=[quotes])(?=/)`
-        // arm (a FIXED-WIDTH, Onigmo-portable lookbehind) hands that `/` back to #tag. A `/` INSIDE or
-        // ENDING an UNQUOTED value (`href=x/`, `href=https://x/`) is NOT preceded by a quote, so it
-        // stays in the value (WHATWG: `/` is a legal unquoted-value char) — preserved. The quote arm
-        // is only emitted when the grammar HAS attribute quotes (else `[${quoteCc}]` would be empty).
-        begin: `(${assign})\\s*`, beginCaptures: { '1': { name: sEq } },
-        end: `(?=[\\s${escapeForCharClass(m.tagClose)}])${quoteCc ? `|(?<=[${quoteCc}])(?=${slash})` : ''}`,
-        patterns: [...strs, unquoted],
-      },
-      { match: `(${attrNamePat})`, name: sAttr },                      // boolean attribute (no `=`)
-    ],
-  };
-  }
+  // Attributes inside a tag: the grammar's attribute rules, lowered (tm-rule-lowering).
+  repository['attribute'] = { patterns: ruleParts.attribute as TmPattern[] };
 
   // Injections (manifest.injections): their rule BODIES live in THIS grammar's repository, so the
   // injection files can `include` them as text.html.vue#vue-directives. Repo-only — NOT pushed to
@@ -2686,7 +2586,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
   // Markup languages (HTML/Vue) derive a region-based grammar, not the token-stream one.
   if (markupOf(grammar)) {
     // The rule context is read in the lowered attribute rules (tm-rule-lowering) and nowhere else.
-    const lowered = markupOf(grammar)!.attributeNameToken === undefined || grammar.manifest?.injections?.length ? loweredRules(grammar) : new Set<string>();
+    const lowered = loweredRules(grammar);
     tmRefusalsOf.set(grammar, (grammar.contextualScopes ?? []).filter(e => !e.within.every(r => lowered.has(r)))
       .map(e => contextualScopeRefusal(e, 'the markup TextMate grammar reads rule context only in attribute rules')));
     return generateMarkupTm(grammar, grammarName, scopeName);
