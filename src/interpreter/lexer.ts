@@ -18,7 +18,7 @@
 import { markupOf, codeRegionOf, type CodeElementRegion } from '../grammar/markup-view.ts';
 import type { Grammar, ElementRegion, IndentConfig, NewlineConfig, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { collectLiterals, gtComposites, isKeywordLiteral } from '../grammar/grammar-utils.ts';
-import { type Directives, directivesOf, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
+import { type Directives, directivesOf, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { type CSet, info as patternInfo, oneChar, union } from '../grammar/lex-match-plan.ts';
 import {
@@ -56,6 +56,8 @@ export interface LexSpec {
   elementTagOpenInTag?: true;
   // A tag's whitespace when it is not the engine's (derived: grammar-analysis.ts tagBlankOf).
   elementTagBlank?: [number, number][];
+  // Whether a text token can start inside a text run (derived: grammar-analysis.ts textStopInRun).
+  elementTextStopInRun?: true;
   // The region's directives (derived: grammar-analysis.ts directivesOf); ABSENT when it has none.
   elementDirectives?: Directives;
   indent?: IndentConfig | null;
@@ -74,6 +76,7 @@ export function lexSpecOf(grammar: Grammar): LexSpec {
   return { tokens: grammar.tokens, literals: [...lits], composed: gtComposites(grammar),
     ...(grammar.elements && tagOpenInTag(grammar, grammar.elements) ? { elementTagOpenInTag: true as const } : {}),
     ...(grammar.elements && tagBlankOf(grammar, grammar.elements) ? { elementTagBlank: tagBlankOf(grammar, grammar.elements)! } : {}),
+    ...(grammar.elements && textStopInRun(grammar, grammar.elements) ? { elementTextStopInRun: true as const } : {}),
     ...(root ? { elements: root } : {}),
     ...(region ? { elements: region, ...(tagOpenOnlyOpensTags(grammar, region) ? { elementEntry: 'always' as const } : {}), ...directivesSpec(grammar, region) } : {}), indent: grammar.indent, newline: grammar.newline };
 }
@@ -766,7 +769,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
   }
   emit(`    const cc = source.charCodeAt(pos);`);
   if (el) emitElementFrame(emit, el, { kOf, puT, tOf, startsWithExpr, punctIs, textTokens, dirs,
-    textFirst: el.text !== undefined ? patternInfo(spec.tokens.find(t => t.name === el.text)!.pattern).first : [],
+    textStopInRun: !!spec.elementTextStopInRun,
     // a tag token whose first units hold a keyword's carries the keyword's literal id, as the
     // ordinary scan's tokens do (an unquoted attribute value \`true\`)
     tagOpenInTag: !!spec.elementTagOpenInTag, tagBlank: spec.elementTagBlank ?? null, tagKw: (el.tagTokens ?? []).map(e => { const f = patternInfo(spec.tokens.find(t => t.name === tagTokName(e))!.pattern).first; return [...kwFirstCcs].some(cc => f.some(([a, b]) => cc >= a && cc <= b)); }) });
@@ -1521,13 +1524,12 @@ function startsWithExpr(src: string, posVar: string, lit: string, cc0Var?: strin
 }
 
 // whether two unit sets share a unit
-const intersects = (a: CSet, b: CSet): boolean => a.some(([x, y]) => b.some(([u, v]) => x <= v && u <= y));
 type TextTokenPlan = { name: string; re: string; k: number; skip: boolean; pattern: TokenPattern; first: CSet; after: CSet | null };
 type ElementCtx = {
   kOf: (name: string) => number; puT: (text: string) => number; tOf?: (text: string) => number;
   startsWithExpr: typeof startsWithExpr; J?: (v: unknown) => string; punctIs?: (i: string, lits: string[]) => string;
   textTokens: TextTokenPlan[];
-  textFirst?: CSet;   // the units of the children's text run (its token's class)
+  textStopInRun?: boolean;   // a text token can start inside a text run (LexSpec.elementTextStopInRun)
   tagOpenInTag?: boolean;
   tagBlank?: [number, number][] | null;
   tagKw?: boolean[];  // per tag token: whether it carries a keyword literal id
@@ -1800,7 +1802,7 @@ function emitElementFrame(emit: (s?: string) => void, el: ElementRegion, c: Elem
     emit(`          const tm = LX_EL_TEXT.exec(source);`);
     // a text token can stop a run of the class only at a unit both share: tokens whose first units
     // are outside the class (HTML's \`<!--\`) are tried at the run's start and at a joined tagOpen only
-    const inRun = c.textTokens.some(t => intersects(t.first, c.textFirst ?? []));
+    const inRun = c.textStopInRun;
     if (inRun || D) {
       emit(`          const _r = tm !== null ? _e + tm[0].length : _e;`);
       emit(`          let q = _e > pos ? _e : pos + 1;`);

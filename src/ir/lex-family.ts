@@ -1007,10 +1007,14 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
       set('more', I(0)),
       let_('tm', call(scannerName(e.text), 'te')),
       let_('tr', 'te'), if_(gt('tm', 'te'), [set('tr', 'tm')]),
-      let_('q', 'te'), if_(eq('te', 'p'), [set('q', add('p', I(1)))]),
-      set('hit', I(0)),
-      while_(and(lt('q', 'tr'), eq('hit', I(0))), [stopAt('q'), if_(eq('hit', I(0)), [set('q', add('q', I(1)))])]),
-      if_(lt('q', 'tr'), [set('te', 'q')], [set('te', 'tr'), ...join]),
+      // a text token can stop the run only at a unit both share (grammar-analysis textStopInRun):
+      // else it is tried at the run's start and at a joined tagOpen only, as the interpreter does
+      ...(e.textStopInRun || D ? [
+        let_('q', 'te'), if_(eq('te', 'p'), [set('q', add('p', I(1)))]),
+        set('hit', I(0)),
+        while_(and(lt('q', 'tr'), eq('hit', I(0))), [stopAt('q'), if_(eq('hit', I(0)), [set('q', add('q', I(1)))])]),
+        if_(lt('q', 'tr'), [set('te', 'q')], [set('te', 'tr'), ...join]),
+      ] : [set('te', 'tr'), ...join]),
     ]));
     children.push(if_(gt('te', 'p'), [tok('te', kidE(e.text), 0, 'fr', 0, 'angle')]));
   } else if (e.text) {

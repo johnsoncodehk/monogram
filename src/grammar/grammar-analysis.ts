@@ -1153,6 +1153,16 @@ export function tagBlankOf(grammar: Pick<Grammar, 'tokens'>, region: Pick<Elemen
  * Then a `tagOpen` in a tag is code (type arguments; an element after `=`); otherwise the ordinary
  * scan lexes it.
  */
+// Whether a text token (ElementRegion.textTokens) can start inside a run of the text token's
+// class: only then a lexer walks the run's units for one (HTML's `<!--` starts outside `[^<]`, so
+// it is tried only at a run's start). Read by the interpreter and the portable frame step.
+export function textStopInRun(grammar: Pick<Grammar, 'tokens'>, region: Pick<ElementRegion, 'text' | 'textTokens'>): boolean {
+  if (region.text === undefined || !region.textTokens?.length) return false;
+  const tok = (n: string) => { const t = grammar.tokens.find((x) => x.name === n); if (!t) throw new Error(`elements: no token named '${n}'`); return t; };
+  const run = patternFirst(tok(region.text).pattern);
+  return region.textTokens.some(({ token }) => patternFirst(tok(token).pattern).some(([x, y]) => run.some(([u, v]) => x <= v && u <= y)));
+}
+
 export function tagOpenInTag(grammar: Grammar, region: Pick<ElementRegion, 'tagOpen' | 'tagClose' | 'closeMarker' | 'closeTag' | 'selfClose' | 'hole'>): boolean {
   const lit = region.tagOpen;
   const rules = new Map(grammar.rules.map((r) => [r.name, r.body]));

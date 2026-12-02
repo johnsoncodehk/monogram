@@ -25,7 +25,7 @@ import { codeRegionOf, type CodeElementRegion } from '../grammar/markup-view.ts'
 import type { ElementRegion, Grammar, IdentifierClasses, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
-import { KIND, type MarkupContainer, analyzeGrammar, reenteredSites, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, ledConnector, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
+import { KIND, type MarkupContainer, analyzeGrammar, reenteredSites, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, ledConnector, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
 import { nameRule, syntaxKey, type RuleNames } from '../grammar/grammar-names.ts';
 import { collectLiterals, ctxEquation, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenBlockPatternFirstCharSet, tokenPatternCharLoop, tokenPatternFirstCharSet } from '../grammar/token-pattern.ts';
@@ -817,6 +817,7 @@ export type ElementPlan = {
   // A tag's whitespace when its own tokens take some of the engine's (grammar-analysis.ts tagBlankOf);
   // null: the engine's, skipped by the ordinary scan as in code.
   tagBlank: CodeRange[] | null;
+  textStopInRun: boolean;     // a text token can start inside a text run (grammar-analysis textStopInRun)
   // A root region (ElementRegion.entry 'root'): the file is the children of a frame that never pops.
   // `tagName`: the token at a tag's name position (right after tagOpen; a closeMarker there keeps the
   // position); `voids`: an open tag's name of this set (ASCII case folded, as toLowerCase folds a tag
@@ -967,6 +968,7 @@ function elementPlanOf(grammar: Grammar, region: ElementRegion, identToken: stri
     tagTokens, tagAfterEq: afterEq, tagKw,
     textItems: (el.textTokens ?? []).filter((t) => !grammar.tokens.find((x) => x.name === t.token)?.flags.includes('skip')).map((t) => t.token),
     tagBlank: tagBlankOf(grammar, region),
+    textStopInRun: textStopInRun(grammar, region),
     root,
     rawText: [...(el.rawText ?? [])].sort((a, b) => Number(!!a.ignoreCase) - Number(!!b.ignoreCase))
       .map((r) => ({ tags: [...r.tags], token: tok(r.token, 'rawText.token'), ignoreCase: !!r.ignoreCase, unless: r.unlessBodyStarts ?? null })),
