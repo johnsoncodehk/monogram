@@ -18,7 +18,7 @@
 import { markupOf, codeRegionOf, type CodeElementRegion } from '../grammar/markup-view.ts';
 import type { Grammar, ElementRegion, IndentConfig, NewlineConfig, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { collectLiterals, gtComposites, isKeywordLiteral } from '../grammar/grammar-utils.ts';
-import { type Directives, directivesOf, tagOpenInTag, tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
+import { type Directives, directivesOf, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { type CSet, info as patternInfo, oneChar, union } from '../grammar/lex-match-plan.ts';
 import {
@@ -54,6 +54,8 @@ export interface LexSpec {
   elementEntry?: 'always';
   // Whether a tagOpen can stand in a tag (derived: grammar-analysis.ts tagOpenInTag): then it is code there.
   elementTagOpenInTag?: true;
+  // A tag's whitespace when it is not the engine's (derived: grammar-analysis.ts tagBlankOf).
+  elementTagBlank?: [number, number][];
   // The region's directives (derived: grammar-analysis.ts directivesOf); ABSENT when it has none.
   elementDirectives?: Directives;
   indent?: IndentConfig | null;
@@ -71,6 +73,7 @@ export function lexSpecOf(grammar: Grammar): LexSpec {
   const region = root ? undefined : codeRegionOf(grammar);
   return { tokens: grammar.tokens, literals: [...lits], composed: gtComposites(grammar),
     ...(grammar.elements && tagOpenInTag(grammar, grammar.elements) ? { elementTagOpenInTag: true as const } : {}),
+    ...(grammar.elements && tagBlankOf(grammar, grammar.elements) ? { elementTagBlank: tagBlankOf(grammar, grammar.elements)! } : {}),
     ...(root ? { elements: root } : {}),
     ...(region ? { elements: region, ...(tagOpenOnlyOpensTags(grammar, region) ? { elementEntry: 'always' as const } : {}), ...directivesSpec(grammar, region) } : {}), indent: grammar.indent, newline: grammar.newline };
 }
@@ -766,7 +769,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     textFirst: el.text !== undefined ? patternInfo(spec.tokens.find(t => t.name === el.text)!.pattern).first : [],
     // a tag token whose first units hold a keyword's carries the keyword's literal id, as the
     // ordinary scan's tokens do (an unquoted attribute value \`true\`)
-    tagOpenInTag: !!spec.elementTagOpenInTag, tagKw: (el.tagTokens ?? []).map(e => { const f = patternInfo(spec.tokens.find(t => t.name === tagTokName(e))!.pattern).first; return [...kwFirstCcs].some(cc => f.some(([a, b]) => cc >= a && cc <= b)); }) });
+    tagOpenInTag: !!spec.elementTagOpenInTag, tagBlank: spec.elementTagBlank ?? null, tagKw: (el.tagTokens ?? []).map(e => { const f = patternInfo(spec.tokens.find(t => t.name === tagTokName(e))!.pattern).first; return [...kwFirstCcs].some(cc => f.some(([a, b]) => cc >= a && cc <= b)); }) });
   if (indent) emitLineStart(emit, indent, lineComment, kOf, plainContName);
   // ── whitespace ──
   if (lineSensitive) {
@@ -1526,6 +1529,7 @@ type ElementCtx = {
   textTokens: TextTokenPlan[];
   textFirst?: CSet;   // the units of the children's text run (its token's class)
   tagOpenInTag?: boolean;
+  tagBlank?: [number, number][] | null;
   tagKw?: boolean[];  // per tag token: whether it carries a keyword literal id
   dirs?: Directives | null; dirCtx?: { idCont: CSet; skips: { re: string; first: CSet }[] } | null;
 };
@@ -1827,10 +1831,19 @@ function emitElementFrame(emit: (s?: string) => void, el: ElementRegion, c: Elem
     emit(`        }`);
   }
   emit(`      } else {`);
+  if (c.tagBlank) {
+    // a tag's whitespace when its own tokens take some of the engine's (grammar-analysis.ts tagBlankOf)
+    const blank = (v: string) => c.tagBlank!.map(([a, b]) => (a === b ? `${v} === ${a}` : `(${v} >= ${a} && ${v} <= ${b})`)).join(' || ');
+    emit(`        if (${blank('cc')}) {`);
+    emit(`          let wc = cc;`);
+    emit(`          do { if (wc === 10 || wc === 13) pendingNl = true; pos++; wc = source.charCodeAt(pos); } while (${blank('wc')});`);
+    emit(`          continue;`);
+    emit(`        }`);
+  }
   // a tag's own tokens (outside type arguments, after whitespace, not at the tag-name position):
   // tried in order before the ordinary scan; an \`after\` entry only right after its literal
   if (el.tagTokens?.length) {
-    const guard = [`tagAngle === 0`, `!(cc === 32 || (cc >= 9 && cc <= 13) || (cc > 127 && lxNonAsciiWs(cc)))`, ...(el.tagName !== undefined ? [`lxNameAt !== tokN`] : [])];
+    const guard = [`tagAngle === 0`, ...(c.tagBlank ? [] : [`!(cc === 32 || (cc >= 9 && cc <= 13) || (cc > 127 && lxNonAsciiWs(cc)))`]), ...(el.tagName !== undefined ? [`lxNameAt !== tokN`] : [])];
     emit(`        if (${guard.join(' && ')}) {`);
     el.tagTokens.forEach((e, i) => {
       const name = typeof e === 'string' ? e : e.token;

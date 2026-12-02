@@ -17,6 +17,8 @@ import { markupOf, type CodeElementRegion } from './markup-view.ts';
 import { ZERO_WIDTH_MARKERS, ctxObserves, isZeroWidthMarker, notStaticBody, whenTest } from './grammar-utils.ts';
 import type { ElementRegion, Grammar, RuleExpr, RuleDecl, TokenDecl } from './types.ts';
 import { tokenPatternFirstCharSet } from './token-pattern.ts';
+import { info as patternInfoOf } from './lex-match-plan.ts';
+const patternFirst = (p: Parameters<typeof patternInfoOf>[0]): [number, number][] => patternInfoOf(p).first as [number, number][];
 
 export interface OpInfo {
   lbp: number;
@@ -1110,6 +1112,36 @@ export function concreteFirst(grammar: Grammar, a: ReturnType<typeof analyzeGram
     /** The grammar's literal texts a token of `kind` may be. */
     literalsOf: (kind: string): readonly string[] => ofKind.get(kind) ?? [],
   };
+}
+
+/** The engine's whitespace (ECMAScript WhiteSpace and LineTerminator: JavaScript's `\s`), as unit ranges. */
+export const ENGINE_WHITESPACE: [number, number][] = [[9, 13], [32, 32], [0xa0, 0xa0], [0x1680, 0x1680], [0x2000, 0x200a],
+  [0x2028, 0x2029], [0x202f, 0x202f], [0x205f, 0x205f], [0x3000, 0x3000], [0xfeff, 0xfeff]];
+/**
+ * The whitespace of a tag: the engine's whitespace minus every unit that can begin one of the
+ * region's tag tokens or its tag-name token (a tag's own tokens decide by their patterns: HTML's
+ * attribute name and unquoted value take a no-break space, so it is no blank there; WHATWG's tag
+ * states know tab, LF, FF, CR and space only). Null when it is the engine's whitespace (no tag
+ * token can begin with one: JSX), and every lexer then skips the engine's in a tag as in code.
+ */
+export function tagBlankOf(grammar: Pick<Grammar, 'tokens'>, region: Pick<ElementRegion, 'tagTokens' | 'tagName'>): [number, number][] | null {
+  const names = [...(region.tagTokens ?? []).map((t) => (typeof t === 'string' ? t : t.token)), ...(region.tagName !== undefined ? [region.tagName] : [])];
+  let starts: [number, number][] = [];
+  for (const n of names) {
+    const t = grammar.tokens.find((x) => x.name === n);
+    if (!t) throw new Error(`elements: no token named '${n}'`);
+    starts = starts.concat(patternFirst(t.pattern));
+  }
+  const out: [number, number][] = [];
+  for (const [lo, hi] of ENGINE_WHITESPACE) {
+    let a = lo;
+    for (let u = lo; u <= hi + 1; u++) {
+      const taken = u <= hi && starts.some(([x, y]) => u >= x && u <= y);
+      if (u > hi || taken) { if (u > a) out.push([a, u - 1]); a = u + 1; }
+    }
+  }
+  const same = out.length === ENGINE_WHITESPACE.length && out.every(([a, b], i) => a === ENGINE_WHITESPACE[i]![0] && b === ENGINE_WHITESPACE[i]![1]);
+  return same ? null : out;
 }
 
 /**

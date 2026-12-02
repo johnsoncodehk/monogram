@@ -105,22 +105,27 @@ for (const html of malformed) {
 }
 
 // ── 5. LEXING: token extents against parse5's attribute value / element text ──
-type LexRow = { src: string; tok: 'UnquotedValue' | 'RawText' };
+type LexRow = { src: string; tok: 'UnquotedValue' | 'AttrName' | 'RawText' };
 const lexRows: LexRow[] = [
   ...['\u00a0', '\u000b', '\u2028', '\u3000', '\ufeff'].map((ws): LexRow => ({ src: `<p a=x${ws}y>t</p>`, tok: 'UnquotedValue' })),
+  // a tag's whitespace is WHATWG's (tab, LF, FF, CR, space): a unit the attribute name or the
+  // unquoted value can begin with begins one (grammar-analysis.ts tagBlankOf)
+  ...['\u00a0', '\u000b', '\u2028'].map((ws): LexRow => ({ src: `<p a=${ws}x>t</p>`, tok: 'UnquotedValue' })),
+  { src: '<p \u00a0>t</p>', tok: 'AttrName' },
+  { src: '<p \u000ba>t</p>', tok: 'AttrName' },
   { src: '<title>\u0130</title><p>x</p>', tok: 'RawText' },
   { src: '<script>\u0130\u0130</SCRIPT>x', tok: 'RawText' },
   { src: '<textarea>\u0130<b></textarea>', tok: 'RawText' },
 ];
 // Rows on which the TS target (markup mode's plan) is known to differ from the interpreter until 2b.
-const portableUntil2b = new Set(lexRows.filter((r) => r.tok === 'UnquotedValue').map((r) => r.src));
+const portableUntil2b = new Set(lexRows.filter((r) => r.tok !== 'RawText').map((r) => r.src));
 const tokenize = compileTokenizer(lexSpecOf(grammar));
 const lexFails: string[] = [];
 let lexOk = 0, portableKnown = 0;
 for (const { src, tok } of lexRows) {
   // parse5: the first element's first attribute value, or its text
-  const el = (parseFragment(src) as unknown as { childNodes: { attrs?: { value: string }[]; childNodes?: { value?: string }[] }[] }).childNodes[0]!;
-  const want = tok === 'UnquotedValue' ? el.attrs![0]!.value : el.childNodes![0]!.value!;
+  const el = (parseFragment(src) as unknown as { childNodes: { attrs?: { name: string; value: string }[]; childNodes?: { value?: string }[] }[] }).childNodes[0]!;
+  const want = tok === 'UnquotedValue' ? el.attrs![0]!.value : tok === 'AttrName' ? el.attrs![0]!.name : el.childNodes![0]!.value!;
   const got = tokenize(src).find((t) => t.type === tok)?.text;
   if (got === want) lexOk++; else lexFails.push(`${JSON.stringify(src)}\n      → ${tok} ${JSON.stringify(got)}, parse5 ${JSON.stringify(want)}`);
   let same = false;
