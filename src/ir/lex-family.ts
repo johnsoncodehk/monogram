@@ -228,7 +228,14 @@ class LexScan {
         const step = [set('q', add('q', I(1))), ...(counted ? [set('n', add('n', I(1)))] : [])];
         const cap = p.max !== undefined ? [if_(ge('n', I(p.max)), [BREAK])] : [];
         if (typeof b !== 'string' && b.type === 'charClass' && classParts(b.items).wide.length === 0) {
-          const m = inRanges('c', classParts(b.items).narrow);
+          const narrow = classParts(b.items).narrow;
+          // A run over everything but a few single units (`[^<]+`) ends at the first of them: the
+          // target's findAny walks it, as it does a line comment's stop.
+          const stops = b.negate && p.max === undefined && p.min <= 1 && narrow.every(([lo, hi]) => lo === hi) ? [...new Set(narrow.map(([lo]) => lo))].sort((a, c) => a - c) : [];
+          if (stops.length > 0 && stops.length <= 4 && stops.every((c) => c < 0xd800 || c > 0xdfff)) {
+            return [let_('q', this.findAny('p', stops)), ...(p.min === 1 ? [if_(eq('q', 'p'), [NONE])] : []), ret('q')];
+          }
+          const m = inRanges('c', narrow);
           return [
             let_('q', 'p'), ...(counted ? [let_('n', I(0))] : []),
             while_(lt('q', len('s')), [...cap, let_('c', code('q')), if_(b.negate ? m : not(m), [BREAK]), ...step]),
