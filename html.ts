@@ -9,7 +9,7 @@
 // tags). It does not implement the WHATWG error-recovery tree-construction
 // algorithm (that is not a context-free grammar); conformance is measured against
 // `parse5` on well-formed input. See memory: html-vue-markup.
-import { type EmbedDecl, type RuleRef, type TokenRef, token, rule, defineGrammar, many, opt, alt, altPattern, seq, oneOf, noneOf, range, anyChar, star, plus, notFollowedBy, end } from './src/api.ts';
+import { type EmbedDecl, type RuleRef, type ValuePattern, type TokenRef, token, rule, defineGrammar, many, opt, alt, altPattern, seq, oneOf, noneOf, range, anyChar, star, plus, notFollowedBy, end } from './src/api.ts';
 import type { ElementRegion, MarkupFacts } from './src/grammar/types.ts';
 
 // ── Tokens ──
@@ -152,11 +152,27 @@ export const elements: ElementRegion = {
 // of the stylesheet root (which mis-reads `color:red` as a selector). This is GRANULAR, beating
 // VS Code's own HTML grammar (a flat source.css blob there) and matching the hand-written Vue
 // grammar's `#vue-directives-style-attr` (its "Copy from source.css#rule-list-innards").
+// One fact about CSS in an attribute is restated: CSS's property value (VS Code's css.tmLanguage.json, the `(:)\s*`
+// region of `rule-list-innards`) ends only at `;` `}` `)` and reads a quote as a CSS string, so a value whose last
+// declaration has no `;` and spans lines would take the attribute's closing quote (`style="color:⏎ red"`). The region
+// is CSS's own, listed before `rule-list-innards` so it is the one that opens at `:`, and it `endsWithValue`.
+// Depends on source.css's keys `rule-list-innards`, `comment-block`, `property-values`. Exported for a grammar that
+// declares its own `style` embed (Vue's).
+export const styleValuePatterns: ValuePattern[] = [
+  {
+    begin: '(:)\\s*', beginCaptures: { 1: { name: 'punctuation.separator.key-value.css' } },
+    end: '\\s*(;)|\\s*(?=}|\\))', endCaptures: { 1: { name: 'punctuation.terminator.rule.css' } },
+    contentName: 'meta.property-value.css',
+    patterns: [{ include: 'source.css#comment-block' }, { include: 'source.css#property-values' }],
+    endsWithValue: true,
+  },
+  { include: 'source.css#rule-list-innards' },
+];
 export const embeds: EmbedDecl[] = [
   { token: RawText, tag: ['script'], language: 'source.js', forceClose: true },
   { token: RawText, tag: ['style'], language: 'source.css', forceClose: true },
   { token: AttrValue, when: { sibling: AttrName, text: seq('on', plus(word)) }, language: 'source.js', string: true },
-  { token: AttrValue, when: { sibling: AttrName, text: 'style' }, language: 'source.css', include: 'source.css#rule-list-innards', scope: 'meta.attribute.style' },
+  { token: AttrValue, when: { sibling: AttrName, text: 'style' }, language: 'source.css', valuePatterns: styleValuePatterns, scope: 'meta.attribute.style' },
 ];
 // The highlight and parser facts of HTML markup (the markup view, `markupOf`, adds the lexing facts above).
 export const markup: MarkupFacts = {
