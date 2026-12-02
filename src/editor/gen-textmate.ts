@@ -1,6 +1,6 @@
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { markupOf } from '../grammar/markup-view.ts';
-import { generateInjections, loweredRules, markupRulePatterns, scopeLanguage, shareValues, suffixed } from './tm-rule-lowering.ts';
+import { generateInjections, loweredRules, markupRulePatterns, scopeLanguage, suffixed } from './tm-rule-lowering.ts';
 import type { ContextualScope, Grammar, MarkupConfig, RuleExpr, TokenDecl } from '../grammar/types.ts';
 import { anyTagEmbeds, embedsOf, rawTextEmbed } from '../grammar/embeds.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
@@ -2403,7 +2403,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   }
 
   // Attributes inside a tag: the grammar's attribute rules, lowered (tm-rule-lowering).
-  repository['attribute'] = { patterns: shareValues(ruleParts.attribute, 'attribute', repository as Record<string, { patterns: never[] }>) as TmPattern[] };
+  repository['attribute'] = { patterns: ruleParts.attribute as TmPattern[] };
 
   // Injections (manifest.injections): their rule BODIES live in THIS grammar's repository, so the
   // injection files can `include` them as text.html.vue#vue-directives. Repo-only — NOT pushed to
@@ -2609,6 +2609,67 @@ function applyCanonicalRepoNames(
   }
 }
 
+// Each rule once: a rule, or a pattern list of two or more rules, that the grammar has in two or more places goes into
+// the repository once (`<key>-shared-<n>`, after the top-level key it is first met in) and every place includes it; a
+// place equal to a repository entry includes that entry. An include of a repository rule is that rule in its place, so
+// tokenization is unchanged. Largest saving first, while a repeat's include makes the file smaller (in lines and in
+// bytes): a short rule stays written where it is when its include would be as long.
+function shareRepeatedRules(tm: TmGrammar): TmGrammar {
+  const out: TmGrammar = JSON.parse(JSON.stringify(tm));   // no list or rule is shared by reference between places
+  const repo = out.repository;
+  type Rule = TmPattern | { include: string };
+  const lines = (x: unknown) => JSON.stringify(x, null, 1).split('\n').length;
+  const bytes = (x: unknown) => JSON.stringify(x).length;
+  const includeOf = (key: string) => ({ include: `#${key}` });
+  const newKey = (top: string) => { let n = 1; while (`${top}-shared-${n}` in repo) n++; return `${top}-shared-${n}`; };
+  for (;;) {
+    // every rule of a pattern list (a bare include excepted) and every pattern list of two or more rules, by its text
+    const rules = new Map<string, { at: [Rule[], number][]; top: string }>();
+    const lists = new Map<string, { at: { patterns?: Rule[] }[]; top: string }>();
+    const walk = (x: unknown, top: string): void => {
+      if (Array.isArray(x)) { for (const v of x) walk(v, top); return; }
+      if (!x || typeof x !== 'object') return;
+      const o = x as { patterns?: Rule[] };
+      if (Array.isArray(o.patterns)) {
+        o.patterns.forEach((r, i) => {
+          if (Object.keys(r).length === 1 && 'include' in r) return;
+          const k = JSON.stringify(r), e = rules.get(k) ?? { at: [], top };
+          e.at.push([o.patterns!, i]); rules.set(k, e);
+        });
+        if (o.patterns.length > 1) { const k = JSON.stringify(o.patterns), e = lists.get(k) ?? { at: [], top }; e.at.push(o); lists.set(k, e); }
+      }
+      for (const v of Object.values(o)) walk(v, top);
+    };
+    walk(out.patterns, 'patterns');
+    for (const [k, v] of Object.entries(repo)) walk(v, k);
+    const entries = new Map(Object.entries(repo).map(([k, v]) => [JSON.stringify(v), k]));
+    let best: { lines: number; bytes: number; apply: () => void } | undefined;
+    const consider = (dl: number, db: number, apply: () => void) => {
+      if (dl > 0 && db > 0 && (!best || dl > best.lines || (dl === best.lines && db > best.bytes))) best = { lines: dl, bytes: db, apply };
+    };
+    for (const [k, { at, top }] of rules) {
+      const existing = entries.get(k), rule = JSON.parse(k) as TmPattern, l = lines(rule), b = bytes(rule);
+      if (existing) {
+        // a repository entry already is this rule: every place includes it
+        const inc = includeOf(existing);
+        consider(at.length * (l - lines(inc)), at.length * (b - bytes(inc)), () => at.forEach(([list, i]) => list[i] = inc));
+      } else if (at.length > 1) {
+        const key = newKey(top), inc = includeOf(key);
+        consider(at.length * (l - lines(inc)) - l, at.length * (b - bytes(inc)) - b - key.length - 3,
+          () => { repo[key] = rule; at.forEach(([list, i]) => list[i] = inc); });
+      }
+    }
+    for (const [k, { at, top }] of lists) {
+      if (at.length < 2) continue;
+      const list = JSON.parse(k) as Rule[], entry = { patterns: list }, key = newKey(top), inc = [includeOf(key)];
+      consider(at.length * (lines(list) - lines(inc)) - lines(entry), at.length * (bytes(list) - bytes(inc)) - bytes(entry) - key.length - 3,
+        () => { repo[key] = entry; at.forEach(o => o.patterns = inc.map(x => ({ ...x }))); });
+    }
+    if (!best) return out;
+    best.apply();
+  }
+}
+
 // What the TextMate renderer declines, per grammar (src/editor/highlighters.ts reads it): filled by
 // generateTmLanguage.
 const tmRefusalsOf = new WeakMap<Grammar, HighlighterRefusal[]>();
@@ -2631,7 +2692,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
     const lowered = loweredRules(grammar);
     tmRefusalsOf.set(grammar, (grammar.contextualScopes ?? []).filter(e => !e.within.every(r => lowered.has(r)))
       .map(e => contextualScopeRefusal(e, 'the markup TextMate grammar reads rule context only in attribute rules')));
-    return generateMarkupTm(grammar, grammarName, scopeName);
+    return shareRepeatedRules(generateMarkupTm(grammar, grammarName, scopeName));
   }
   const langName = scopeName.replace(/^source\./, '');
   const repository: Record<string, TmPattern> = {};
@@ -6579,7 +6640,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
   tmRefusalsOf.set(grammar, (grammar.contextualScopes ?? []).flatMap((entry, i) =>
     entry === tagEntry || included.includes(`"#${ctxKeyOf(entry, i)}"`) ? []
       : [contextualScopeRefusal(entry, 'the flat TextMate grammar has the rule context only inside its derived call-argument and continuation-bracket regions, and this grammar has none of them')]));
-  return tm;
+  return shareRepeatedRules(tm);
 }
 
 // The injection grammars (manifest.injections) are derived by the rule lowering; re-exported here,

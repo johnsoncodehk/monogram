@@ -311,19 +311,7 @@
       },
       "patterns": [
         {
-          "name": "meta.tag.html",
-          "begin": "\\G",
-          "end": "(>)",
-          "endCaptures": {
-            "1": {
-              "name": "punctuation.definition.tag.end.html"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#attribute"
-            }
-          ]
+          "include": "#raw-script-ml-shared-1"
         },
         {
           "begin": "(?<=>)(?=[^\\n]*</[Ss][Cc][Rr][Ii][Pp][Tt](?:[\\s>]|$))",
@@ -540,19 +528,7 @@
       },
       "patterns": [
         {
-          "name": "meta.tag.html",
-          "begin": "\\G",
-          "end": "(>)",
-          "endCaptures": {
-            "1": {
-              "name": "punctuation.definition.tag.end.html"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#attribute"
-            }
-          ]
+          "include": "#raw-script-ml-shared-1"
         },
         {
           "begin": "(?<=>)(?=[^\\n]*</[Ss][Tt][Yy][Ll][Ee](?:[\\s>]|$))",
@@ -769,19 +745,7 @@
       },
       "patterns": [
         {
-          "name": "meta.tag.html",
-          "begin": "\\G",
-          "end": "(>)",
-          "endCaptures": {
-            "1": {
-              "name": "punctuation.definition.tag.end.html"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#attribute"
-            }
-          ]
+          "include": "#raw-script-ml-shared-1"
         },
         {
           "begin": "(?<=>)(?=[^\\n]*</[Tt][Ee][Xx][Tt][Aa][Rr][Ee][Aa](?:[\\s>]|$))",
@@ -998,19 +962,7 @@
       },
       "patterns": [
         {
-          "name": "meta.tag.html",
-          "begin": "\\G",
-          "end": "(>)",
-          "endCaptures": {
-            "1": {
-              "name": "punctuation.definition.tag.end.html"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#attribute"
-            }
-          ]
+          "include": "#raw-script-ml-shared-1"
         },
         {
           "begin": "(?<=>)(?=[^\\n]*</[Tt][Ii][Tt][Ll][Ee](?:[\\s>]|$))",
@@ -1692,6 +1644,21 @@
               ]
             }
           ]
+        }
+      ]
+    },
+    "raw-script-ml-shared-1": {
+      "name": "meta.tag.html",
+      "begin": "\\G",
+      "end": "(>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.end.html"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#attribute"
         }
       ]
     }
