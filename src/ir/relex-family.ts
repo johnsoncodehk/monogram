@@ -214,7 +214,7 @@ function stepToks(m: RelexMode, list: string, each: Stmt[]): Stmt[] {
   ];
 }
 // The template depth right after the step's token t (a total step counts the tails after t).
-const depthNow = (m: RelexMode): Expr => (m.total && m.kidTpl.length ? add(len('templateStack'), 'rem') : m.root ? sub(len('templateStack'), I(1)) : len('templateStack'));
+const depthNow = (m: RelexMode): Expr => (m.total && m.kidTpl.length ? add(len('templateStack'), 'rem') : m.root ? call('relexRootDepth', 'templateStack') : len('templateStack'));
 
 // Meta for a freshly lexed token: the token plus the lexer state right after it.
 function metaOf(m: RelexMode, t: string): Expr {
@@ -245,6 +245,16 @@ const relexDepthFn = (): Fn => ({
     if_(gt('d', I(255)), [set('d', I(255))]),
     ret('d'),
   ],
+});
+
+// A root region's frames open: the stack less the root frame, which counts only while it holds a
+// tag's state (in the root's children, its plain value, the token is at depth 0).
+const rootDepthFn = (): Fn => ({
+  name: 'relexRootDepth',
+  doc: 'The frames open in a root region: the stack less the root frame unless it holds a tag\'s state.',
+  params: [{ name: 'stack', ty: 'depths' }],
+  ret: ['int'],
+  body: [if_(eq(at('stack', I(0)), I(2)), [ret(sub(len('stack'), I(1)))]), ret(len('stack'))],
 });
 
 // Lexer state at the resume point, recovered from the anchor token `anchor` = oldToks[rb].
@@ -565,6 +575,12 @@ function windowRelexStepFn(m: RelexMode): Fn {
             : [if_(eq(mi(at('oldToks', 'i'), 'end'), 'start'), [BREAK])]),
           if_(eq(mi(at('oldToks', 'i'), 'td'), I(0)), [set('rb', 'i'), BREAK]),
         ]),
+        // A root region: none of those is at depth 0 (a tag's tokens are, its text after it is):
+        // the anchor is the last one before them at depth 0 (the walk back below).
+        ...(m.root ? [if_(lt('rb', I(0)), [
+          set('rb', 'rb0'),
+          while_(and(ge('rb', I(0)), ne(mi(at('oldToks', 'rb'), 'td'), I(0))), [set('rb', sub('rb', I(1)))]),
+        ])] : []),
       ]),
     );
   }
@@ -717,6 +733,7 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
   const u = new UnitSets();
   if (!perToken(m)) fns.push(toMetaFn(m.tokFl));
   if (m.elements) fns.push(relexDepthFn());
+  if (m.root) fns.push(rootDepthFn());
   fns.push(scanMetaToksFn(m), scanMetaFn(m), checkStreamEqFn(m), ...editExterns(), editRangeFn(), applyEditsFn());
   if (m.window) {
     fns.push(findTokAtOffKindFn());

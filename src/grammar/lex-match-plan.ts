@@ -278,6 +278,8 @@ function ovr(p: TokenPattern, rest: TokenPattern[]): number {
       // the alternative begins: the alternative consumed at least its fewest units past there.
       // An item that matches only at the end of the text (an end anchor) leaves no unit for the
       // attempts before it to have read: they count only where a later item can match elsewhere.
+      // An item that matches only at the end of the text (an end anchor) leaves no unit for the
+      // attempts before it to have read: they count only where a later item can match elsewhere.
       const own = p.items.reduce((a, it) => Math.max(a, ovr(it, rest)), -Infinity);
       const atEnd = (it: TokenPattern) => typeof it !== 'string' && it.type === 'anchor' && it.kind === 'end';
       const last = p.items.length - 1 - [...p.items].reverse().findIndex((it) => !atEnd(it));
