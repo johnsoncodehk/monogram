@@ -41,7 +41,7 @@
 //   or nothing, an embedded `open … close` token before another part of a tail item, a `when` embed
 //   whose sibling is no direct item of any arm.
 import type { AttributeEmbed, ContentEmbed, Grammar, InjectClause, Injection, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
-import { attributeEmbeds, contentEmbeds } from '../grammar/embeds.ts';
+import { attributeEmbeds, contentEmbeds, rawTextEmbed } from '../grammar/embeds.ts';
 
 import { tokenPatternFirstCharSet, tokenPatternToRegex } from '../grammar/token-pattern.ts';
 import { escapeRegex } from '../grammar/grammar-utils.ts';
@@ -80,11 +80,13 @@ class Lowering {
   private readonly specText = new Map<RuleExpr, TokenPattern>();   // a `when` sibling item → its text
   private spec: AttributeEmbed | undefined;                         // the attribute-value embed being contributed
   readonly embedScopes = new Set<string>();                         // scopes of the embeds lowered (the selector guard)
+  private readonly valuePatterns: TmRule[] | undefined;             // drawn inside a plain quoted value (the markup's entities)
 
   // `suffix`: the language suffix of the derived (role) scopes, decided by the caller.
-  constructor(g: Grammar, suffix: string) {
+  constructor(g: Grammar, suffix: string, valuePatterns?: TmRule[]) {
     this.g = g;
     this.suffix = suffix;
+    this.valuePatterns = valuePatterns;
     this.assign = (g.elements?.tagTokens ?? []).find((t): t is { token: string; after: string } => typeof t !== 'string')?.after;
   }
 
@@ -113,6 +115,14 @@ class Lowering {
     for (const p of parts) {
       const [o, b, c] = [escapeRegex(p.open), tokenPatternToRegex(p.body), escapeRegex(p.close)];
       if (!capture) { res.push(`${o}${b}${c}`); continue; }
+      // The value patterns go on the body's own group, which carries the string scope again: vscode-textmate re-tokenizes
+      // a capture with patterns whole (the quotes inside it would be lost) and under the rule's scopes, not the
+      // enclosing capture's.
+      if (this.valuePatterns) {
+        res.push(`((${o})(${b})(${c}))`);
+        caps.push({ name: `${quoteScope(p.open)}.${this.suffix}` }, this.delimScope(t, p.open, 'begin'), { name: `${quoteScope(p.open)}.${this.suffix}`, patterns: this.valuePatterns }, this.delimScope(t, p.close, 'end'));
+        continue;
+      }
       res.push(`((${o})${b}(${c}))`);
       caps.push({ name: `${quoteScope(p.open)}.${this.suffix}` }, this.delimScope(t, p.open, 'begin'), this.delimScope(t, p.close, 'end'));
     }
@@ -509,20 +519,22 @@ class Lowering {
 
   // The attributes of the grammar's own tags: every attribute-value embed's arms (before the plain
   // arms, so `style="…"` is the embed's), then the arms of each rule a tag references.
-  tagAttributes(): TmRule[] {
+  // `shared`: the lowering of a part an injection contributes (with the injection's suffix), so that part carries
+  // one set of scopes wherever it is drawn.
+  tagAttributes(shared: Contributed): TmRule[] {
     const who = 'the markup grammar\'s tag attributes';
     return [
-      ...attributeEmbeds(this.g).flatMap(e => this.embedArms(e, [], `${who}, the embed of '${tokenPatternToRegex(e.when.text)}'`)),
-      ...[...this.attributeRules(true)].flatMap(r => this.attributeArms(r, `${who}, rule ${r}`).map(({ arm, rule }) => this.attributeArm(arm, rule, [], `${who}, rule ${r}`))),
+      ...attributeEmbeds(this.g).flatMap(e => (shared.embeds.has(e.when.text) ? shared.l : this).embedArms(e, [], `${who}, the embed of '${tokenPatternToRegex(e.when.text)}'`)),
+      ...[...this.attributeRules(true)].flatMap(r => this.attributeArms(r, `${who}, rule ${r}`).map(({ arm, rule }) => (shared.parts.has(rule) ? shared.l : this).attributeArm(arm, rule, [], `${who}, rule ${r}`))),
     ];
   }
   // The text tokens of the grammar's root text (besides `skip`), as top-level patterns.
-  textTokens(except: string[]): TmRule[] {
+  textTokens(except: string[], shared: Contributed): TmRule[] {
     return (this.g.elements?.textTokens ?? []).filter(x => !except.includes(x.token))
-      .map(x => this.textToken(this.token(x.token)!, { path: [], who: `the markup grammar's text token ${x.token}` }));
+      .map(x => (shared.parts.has(x.token) ? shared.l : this).textToken(this.token(x.token)!, { path: [], who: `the markup grammar's text token ${x.token}` }));
   }
 
-  private textToken(t: TokenDecl, ctx: Ctx): TmRule {
+  textToken(t: TokenDecl, ctx: Ctx): TmRule {
     const e = this.embedOf(t.name, ctx.path);
     const parts = Lowering.delimited(t.pattern);
     if (e && parts && parts.length === 1) {
@@ -554,14 +566,32 @@ function selectorOf(clauses: InjectClause[], guards: Iterable<string>): string {
  * grammar's repository. Empty for a grammar that declares none. Derived scopes end with the
  * grammar's own scope language (its scopeName without the kind: `html.vue`).
  */
+// The grammar's own scope language (its scopeName without the kind: `html.vue`): the suffix of an injection's derived scopes.
+const scopeLanguage = (grammar: Grammar): string => (grammar.scopeName ?? `source.${grammar.name}`).split('.').slice(1).join('.');
+// The parts the injections contribute (rules, text tokens, attribute embeds by their `when.text`), lowered with the
+// injections' suffix.
+interface Contributed { l: Lowering; parts: Set<string>; embeds: Set<TokenPattern> }
+function contributed(grammar: Grammar): Contributed {
+  const cs = (grammar.manifest?.injections ?? []).flatMap(i => i.contribute);
+  return { l: new Lowering(grammar, scopeLanguage(grammar)), parts: new Set(cs.filter((c): c is string => typeof c === 'string')),
+    embeds: new Set(attributeEmbeds(grammar).filter(e => cs.some(c => typeof c !== 'string' && c.embed === e.when.text)).map(e => e.when.text)) };
+}
+
 export function generateInjections(grammar: Grammar): { files: InjectionGrammar[]; repository: Record<string, { patterns: TmRule[] }> } {
   const files: InjectionGrammar[] = [], repository: Record<string, { patterns: TmRule[] }> = {};
   const main = grammar.scopeName ?? `source.${grammar.name}`;
-  const suffix = main.split('.').slice(1).join('.');
+  const suffix = scopeLanguage(grammar);
+  // Where this grammar draws the injected constructs itself: the markup body of a root tag (Vue's `<template>`),
+  // under its scope. An injection does not fire there (its host scope may be that body's, `text.html.derivative`).
+  const own = (grammar.elements?.root?.rawText ?? []).flatMap(r => r.unlessAttribute && r.tags !== '*' ? r.tags.map(tag => {
+    const scope = rawTextEmbed(grammar, r.token, tag)?.language;
+    if (scope === undefined && grammar.manifest?.injections?.length) throw new Error(`manifest.injections: the markup body of <${tag}> (elements.root.rawText) has no scope to exclude the injections from: declare its language (an embeds entry { token: '${r.token}', tag: ['${tag}'], language })`);
+    return `${main} ${scope}`;
+  }) : []);
   for (const inj of grammar.manifest?.injections ?? []) {
     const l = new Lowering(grammar, suffix);
     repository[inj.repoKey] = { patterns: inj.contribute.flatMap(c => l.contribution(c, inj)) };
-    files.push({ $schema, scopeName: inj.scopeName, injectionSelector: selectorOf(inj.selector, l.embedScopes), patterns: [{ include: `${main}#${inj.repoKey}` }] });
+    files.push({ $schema, scopeName: inj.scopeName, injectionSelector: selectorOf(inj.selector, [...l.embedScopes, ...own]), patterns: [{ include: `${main}#${inj.repoKey}` }] });
   }
   return { files, repository };
 }
@@ -569,11 +599,13 @@ export function generateInjections(grammar: Grammar): { files: InjectionGrammar[
 /**
  * The patterns of a markup grammar's own tag attributes when its attributes are rules (no
  * attribute-name token), and of its text tokens other than `except` (the comment, which the markup
- * grammar draws itself). `suffix`: the markup's attribute language.
+ * grammar draws itself). `suffix`: the markup's attribute language; a part an injection contributes keeps the
+ * injection's suffix (the grammar's scope language), so it carries one set of scopes in a host and in these tags.
+ * `valuePatterns`: drawn inside a plain quoted value (the markup's character references).
  */
-export function markupRulePatterns(grammar: Grammar, suffix: string, except: string[]): { attribute: TmRule[]; text: TmRule[] } {
-  const l = new Lowering(grammar, suffix);
-  return { attribute: l.tagAttributes(), text: l.textTokens(except) };
+export function markupRulePatterns(grammar: Grammar, suffix: string, except: string[], valuePatterns?: TmRule[]): { attribute: TmRule[]; text: TmRule[] } {
+  const l = new Lowering(grammar, suffix, valuePatterns), shared = contributed(grammar);
+  return { attribute: l.tagAttributes(shared), text: l.textTokens(except, shared) };
 }
 
 /** The rules whose context (`contextualScopes` `within`) the lowering reads: every rule reached from

@@ -146,7 +146,11 @@ export interface RawTextEmbed {
   // `language`). The markup TextMate grammar renders a '*' entry before the named tags, so a `lang`
   // value it lists wins over a named tag's default.
   tag: string[] | '*';
-  language?: string;                // the body's language when no `lang` value selects one
+  // The body's language when no `lang` value selects one. For a root tag whose body the region reads
+  // as MARKUP (`elements.root.rawText` with `unlessAttribute` holding: Vue's `<template>` without
+  // `lang`), it is the scope over that body (the TextMate `contentName`; the editor's language there,
+  // e.g. `text.html.derivative`), and the body is drawn by this grammar's own patterns, not embedded.
+  language?: string;
   // The start tag's `lang="…"` attribute value → the embedded grammar's scope (`{ ts: 'source.ts' }`).
   // The dialects are tried before the default; an unlisted value takes the default.
   lang?: Record<string, string>;
@@ -197,35 +201,6 @@ export interface ContentEmbed {
   include?: string;                 // what tokenizes the content (`source.ts#expression`); ABSENT: `language`
   scope?: string;                   // the scope over the content; ABSENT: `language`
   tag?: never; when?: never; lang?: never; forceClose?: never; valuePatterns?: never;
-}
-
-/** A raw-text element's MARKUP body (`MarkupFacts.templateBody`, per tag): syntax of a template
- *  language stated as options, read only by the markup TextMate grammar.
- *  TRANSITION (ref-exceptions): they were `RawEmbed` fields beside the embed; they are syntax, not
- *  embeds, so they wait here, unchanged in meaning. End state: the template language's syntax is
- *  grammar rules (an element arm whose tag is the block's own name; case-sensitive void tags) and
- *  the TextMate rendering is derived from them. Exit: the template body landing deletes this type. */
-export interface TemplateBody {
-  // Whether the DEFAULT embed's body (the embed's `language`, no `lang` dialect) is MARKUP in which
-  // an element of the block's own tag name NESTS, so the block ends at the MATCHING close tag rather
-  // than the first one. TRUE for Vue's `<template>`: its HTML body holds `<template v-if>` /
-  // `<template #slot>` elements, and Vue's SFC parser parses a root `<template>` without `lang` (or
-  // `lang="html"`) as markup while it reads every other root block, and a `<template lang="…">` of
-  // another language, as raw text up to the first close tag; the `lang` dialects keep that
-  // first-close shape. A nested element is tokenized by the host: its tag with the host's tag
-  // scopes, its start tag's attributes by the host's attribute rules inside a `meta.tag.<name>`
-  // region (so an injection aimed at tags applies there), its body by the default embed again
-  // (recursively). Cannot be combined with the embed's `forceClose` (a line holding any close tag
-  // drops that body). ABSENT / false → the body ends at the first close tag.
-  nests?: boolean;
-  // Tag NAMES that, in the DEFAULT embed's markup body, are not elements of the embedded language but
-  // COMPONENTS of the template language (Vue: a capitalised name, `<Div />`, `<MyComp>`). Such a start
-  // tag is tokenized by the host (the host's tag scopes, its attributes by the host's attribute rules
-  // inside a `meta.tag.<name>` region, where an injection aimed at tags applies) and may end with
-  // `/>`; the embedded grammar would read `<Div />` as its own `<div>` (whose `/` an HTML grammar
-  // flags). The close tag stays the embed's. Cannot be combined with `forceClose`. ABSENT → every
-  // tag is the embed's.
-  componentName?: TokenPattern;
 }
 
 /**
@@ -392,7 +367,10 @@ export interface MarkupConfig {
   // emits (`entity.other.attribute-name.<x>`, `punctuation.separator.key-value.<x>`, the quote punctuation,
   // `string.quoted.double.<x>` / `string.unquoted.<x>`; themes colour HTML attribute values by these
   // `.html` names). A dialect built on another markup's config inherits it (Vue's block tags carry HTML
-  // attributes). ABSENT → the grammar's name.
+  // attributes). The same language ends the scopes of the tags, comments and entities inside a root
+  // tag's MARKUP body (`rootRawText` with `unlessAttribute`: Vue's `<template>` body is HTML's
+  // elements, `entity.name.tag.html`), while the root's own tags keep the grammar's name.
+  // ABSENT → the grammar's name.
   attributeLanguage?: string;
   // Token TYPE the lexer emits for an UNQUOTED attribute value (HTML `href=foo`, `colspan=2`).
   // When declared, the lexer SCANS the whole value as one token the moment it sits right after an
@@ -415,11 +393,13 @@ export interface MarkupConfig {
   attributeNameToken?: string;
   // Elements whose content is raw (CDATA-like): after the start tag's `tagClose`, everything up to
   // the matching `tagOpen+closeMarker+name` is one `token`. The language of a body is the grammar's
-  // `embeds` (an entry with `tag`); without one the body is scoped by `token`.
-  rawText?: { tags: string[]; token: string };
-  // TRANSITION: syntax of a raw-text element's markup body, per tag (see `TemplateBody`). Exit: the
-  // template body landing.
-  templateBody?: Record<string, TemplateBody>;
+  // `embeds` (an entry with `tag`); without one the body is scoped by `token`. `ignoreCase: false`: the
+  // names match exactly (Vue: `<Textarea>` is a component); `ignoreSelfClose: false`: a self-closed tag
+  // opens no raw body. ABSENT → HTML's (case-insensitive names, the self-closing flag ignored).
+  rawText?: { tags: string[]; token: string; ignoreCase?: false; ignoreSelfClose?: false };
+  // The root's own raw-text list (`ElementRegion.root.rawText`): a tag opened at the top level is
+  // decided by it (`'*'`: any name; `unlessAttribute`: a markup body when the attribute condition holds).
+  rootRawText?: RootRawText[];
   comment?: { open: string; close: string; token: string }; // e.g. `<!--` … `-->`
   // Void elements (`<br>`, `<img>`, `<meta>`, …) — no children, no close tag. The
   // lexer RETAGS an OPEN void-tag name from the identifier token to `voidNameToken`,
@@ -429,7 +409,7 @@ export interface MarkupConfig {
   voidTags?: string[];
   voidNameToken?: string;
   // The void names are compared exactly (ElementRegion.voidTags.ignoreCase false: Vue's `<Input>` is
-  // no `<input>`); absent, case-insensitively. A consumer that draws void names folded refuses it.
+  // no `<input>`); absent, case-insensitively. A consumer that cannot draw exact names (tree-sitter) refuses it.
   voidTagsExact?: true;
   // Elements whose END tag is OPTIONAL (HTML's omittable end tags: `<li>` closes at the
   // next `<li>`, `<p>` at the next block element, `<tr>`/`<td>` at the next row/cell, …).
@@ -461,7 +441,7 @@ export interface MarkupConfig {
 /** What a markup grammar declares beside its root region (`elements` with `entry: 'root'`, which
  *  holds every lexing fact): highlight and parser facts. `markupOf` (src/grammar/markup-view.ts)
  *  derives the whole `MarkupConfig` view from the two. */
-export type MarkupFacts = Pick<MarkupConfig, 'attributeLanguage' | 'templateBody' | 'entity' | 'optionalEndTags'>;
+export type MarkupFacts = Pick<MarkupConfig, 'attributeLanguage' | 'entity' | 'optionalEndTags'>;
 
 /** Character entities in markup text (HTML `&amp;` / `&#169;` / `&#xAB;`). All DATA, so the
  *  emitter hardcodes nothing HTML-specific. `prefix`+`terminator` delimit an entity; `numericMarker`

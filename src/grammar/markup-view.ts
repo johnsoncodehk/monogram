@@ -71,6 +71,25 @@ export const markupInjectMoved = 'markup.inject: the injection grammars are deri
   + 'and each injection file as a `manifest.injections` entry ({ scopeName, repoKey, contribute: [<rule> | <text token> | { embed: <when.text> }], '
   + 'selector, host?: { attributeDelimiters }, injectTo }); `manifest.injectTo` moves onto each entry';
 
+// The refusal of the options a root `<template>` body was described by before the root region knew it.
+// TRANSITION (ref-exceptions; a consumer still holds the old shape: vue.monogram.ts in
+// vuejs/language-tools writes `markup.templateBody`). Exit: that definition declares `root.rawText`; then this goes.
+export const templateBodyMoved = 'markup.templateBody: a root tag whose body is markup is a fact of the root region now, read by the lexer '
+  + 'and the highlighters alike. Write `elements.root.rawText` entries: { tags: [<tag>], token: <raw token>, unlessAttribute: { name: \'lang\', '
+  + 'values: [null, \'\', \'html\'] } } (the body is markup, ending at its MATCHING close, when the condition holds) before { tags: \'*\', token }; '
+  + '`nests` has nothing left to state, and `componentName` neither (a capitalised tag is an ordinary tag of the body; '
+  + 'declare `elements.voidTags.ignoreCase: false` and leave `rawText.ignoreCase` out for Vue\'s case-sensitive names)';
+
+/** What only the markup TextMate grammar renders of the view, refused by name for another generator. */
+export function refuseTemplateFacts(m: MarkupConfig, generator: string): void {
+  const what = [
+    ...((m.rootRawText ?? []).some((r) => r.tags !== '*' || r.unlessAttribute) ? ['a named or conditional `elements.root.rawText` entry'] : []),
+    ...(m.rawText?.ignoreCase === false ? ['case-sensitive raw-text names'] : []),
+    ...(m.rawText?.ignoreSelfClose === false ? ['a raw-text tag that may self-close'] : []),
+  ];
+  if (what.length) throw new Error(`${generator}: ${what.join(', ')}: only the TextMate grammar renders it so far (the root region's generators, landing 7)`);
+}
+
 /** The markup view of a grammar: derived from its root region; undefined without one. */
 export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'>): MarkupConfig | undefined {
   const el = grammar.elements;
@@ -81,6 +100,7 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
   const facts = grammar.markup ?? {};
   if ('attributeQuotes' in facts) throw new Error('markup.attributeQuotes: the attribute quotes are a fact of the root element region now (elements.attributeQuotes), read by its lexer and its highlighters');
   if ('inject' in facts) throw new Error(markupInjectMoved);
+  if ('templateBody' in facts) throw new Error(templateBodyMoved);
   const no = (what: string): never => { throw new Error(`elements (root): ${what}: the markup view cannot hold it (the portable lexers and the markup generators read that view)`); };
   if (el.text === undefined) no('no text token');
   if (el.closeTag !== undefined || el.selfClose !== undefined || el.hole !== undefined) no('a close-tag, self-close or hole token');
@@ -92,11 +112,11 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
   if ((el.textTokens ?? []).some((t) => t.after !== undefined)) no('a text token with `after`');
   if ((el.rawText ?? []).length > 1) no('more than one raw-text declaration');
   const raw = el.rawText?.[0];
-  if (raw && (!raw.ignoreCase || !raw.ignoreSelfClose || raw.unlessBodyStarts !== undefined)) no('a raw-text declaration that is not ignoreCase + ignoreSelfClose without unlessBodyStarts');
-  // the root's own raw list: the markup TextMate grammar renders a '*' body only through a
-  // `tag: '*'` embed's `lang` (a block whose `lang` selects none is highlighted as markup: owed to
-  // landing 7, the region generators); a named or conditional entry it cannot render
-  if (rootRawTextOf(grammar).some((r) => r.tags !== '*' || r.unlessAttribute)) no('a root raw-text entry that is not `tags: \'*\'` alone');
+  if (raw?.unlessBodyStarts !== undefined) no('a raw-text declaration with unlessBodyStarts');
+  // the root's own raw list (a '*' body is rendered through a `tag: '*'` embed's `lang`, a named tag
+  // through its embed; a block whose `lang` selects none is highlighted as markup: owed to landing 7,
+  // the region generators)
+  const rootRaw = rootRawTextOf(grammar);
   // the first text token is the comment; the others are drawn through the rule lowering (TextMate only)
   const comment = el.textTokens?.[0];
   const more = (el.textTokens ?? []).slice(1).map((t) => t.token);
@@ -114,8 +134,8 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
     ...(facts.attributeLanguage !== undefined ? { attributeLanguage: facts.attributeLanguage } : {}),
     ...(plain[0] ? { attributeNameToken: plain[0] } : {}),
     ...(after[0] ? { unquotedValueToken: after[0].token } : {}),
-    ...(raw ? { rawText: { tags: raw.tags, token: raw.token } } : {}),
-    ...(facts.templateBody ? { templateBody: facts.templateBody } : {}),
+    ...(raw ? { rawText: { tags: raw.tags, token: raw.token, ...(raw.ignoreCase ? {} : { ignoreCase: false as const }), ...(raw.ignoreSelfClose ? {} : { ignoreSelfClose: false as const }) } } : {}),
+    ...(rootRaw.length ? { rootRawText: rootRaw } : {}),
     ...(comment ? { comment: { ...delimiters(commentTok!.pattern, comment.token), token: comment.token } } : {}),
     ...(more.length ? { textTokens: more } : {}),
     ...(facts.entity ? { entity: facts.entity } : {}),

@@ -99,29 +99,25 @@
     "entities": {
       "patterns": [
         {
-          "match": "(&)(#(?:[xX][0-9a-fA-F]+|[0-9]+))(;)",
+          "match": "(&)#(?:[xX][0-9a-fA-F]+|[0-9]+)(;)",
+          "name": "constant.character.entity.html",
           "captures": {
             "1": {
               "name": "punctuation.definition.entity.html"
             },
             "2": {
-              "name": "constant.character.entity.html"
-            },
-            "3": {
               "name": "punctuation.definition.entity.html"
             }
           }
         },
         {
-          "match": "(&)([a-zA-Z][a-zA-Z0-9]*)(;)",
+          "match": "(&)[a-zA-Z][a-zA-Z0-9]*(;)",
+          "name": "constant.character.entity.named.html",
           "captures": {
             "1": {
               "name": "punctuation.definition.entity.html"
             },
             "2": {
-              "name": "constant.character.entity.named.html"
-            },
-            "3": {
               "name": "punctuation.definition.entity.html"
             }
           }
@@ -149,7 +145,7 @@
           "name": "punctuation.definition.tag.end.html"
         },
         "5": {
-          "name": "source.js",
+          "name": "meta.embedded.block.html source.js",
           "patterns": [
             {
               "include": "source.js"
@@ -188,7 +184,7 @@
           "name": "punctuation.definition.tag.end.html"
         },
         "5": {
-          "name": "source.js",
+          "name": "meta.embedded.block.html source.js",
           "patterns": [
             {
               "include": "source.js"
@@ -231,7 +227,7 @@
         }
       },
       "while": "^(?!.*</[Ss][Cc][Rr][Ii][Pp][Tt](?:[\\s>]|$))",
-      "contentName": "source.js",
+      "contentName": "meta.embedded.block.html source.js",
       "patterns": [
         {
           "include": "source.js"
@@ -246,7 +242,7 @@
       "match": "^(\\s*)((?:(?!<[Ss][Cc][Rr][Ii][Pp][Tt]\\b).)+?)(</)([Ss][Cc][Rr][Ii][Pp][Tt])\\s*(>)",
       "captures": {
         "2": {
-          "name": "source.js",
+          "name": "meta.embedded.block.html source.js",
           "patterns": [
             {
               "include": "source.js"
@@ -269,7 +265,7 @@
       "begin": "^(\\s*)((?:(?!<[Ss][Cc][Rr][Ii][Pp][Tt]\\b).)+?)(</)([Ss][Cc][Rr][Ii][Pp][Tt])(?=\\s*$)",
       "beginCaptures": {
         "2": {
-          "name": "source.js",
+          "name": "meta.embedded.block.html source.js",
           "patterns": [
             {
               "include": "source.js"
@@ -332,7 +328,7 @@
         {
           "begin": "(?<=>)(?=[^\\n]*</[Ss][Cc][Rr][Ii][Pp][Tt](?:[\\s>]|$))",
           "end": "(?=</[Ss][Cc][Rr][Ii][Pp][Tt](?:[\\s>]|$))",
-          "contentName": "source.js",
+          "contentName": "meta.embedded.block.html source.js",
           "patterns": [
             {
               "include": "source.js"
@@ -345,7 +341,7 @@
         {
           "begin": "(?<=>)",
           "while": "^(?!.*</[Ss][Cc][Rr][Ii][Pp][Tt](?:[\\s>]|$))",
-          "contentName": "source.js",
+          "contentName": "meta.embedded.block.html source.js",
           "patterns": [
             {
               "include": "source.js"
@@ -378,7 +374,7 @@
           "name": "punctuation.definition.tag.end.html"
         },
         "5": {
-          "name": "source.css",
+          "name": "meta.embedded.block.html source.css",
           "patterns": [
             {
               "include": "source.css"
@@ -417,7 +413,7 @@
           "name": "punctuation.definition.tag.end.html"
         },
         "5": {
-          "name": "source.css",
+          "name": "meta.embedded.block.html source.css",
           "patterns": [
             {
               "include": "source.css"
@@ -460,7 +456,7 @@
         }
       },
       "while": "^(?!.*</[Ss][Tt][Yy][Ll][Ee](?:[\\s>]|$))",
-      "contentName": "source.css",
+      "contentName": "meta.embedded.block.html source.css",
       "patterns": [
         {
           "include": "source.css"
@@ -475,7 +471,7 @@
       "match": "^(\\s*)((?:(?!<[Ss][Tt][Yy][Ll][Ee]\\b).)+?)(</)([Ss][Tt][Yy][Ll][Ee])\\s*(>)",
       "captures": {
         "2": {
-          "name": "source.css",
+          "name": "meta.embedded.block.html source.css",
           "patterns": [
             {
               "include": "source.css"
@@ -498,7 +494,7 @@
       "begin": "^(\\s*)((?:(?!<[Ss][Tt][Yy][Ll][Ee]\\b).)+?)(</)([Ss][Tt][Yy][Ll][Ee])(?=\\s*$)",
       "beginCaptures": {
         "2": {
-          "name": "source.css",
+          "name": "meta.embedded.block.html source.css",
           "patterns": [
             {
               "include": "source.css"
@@ -561,7 +557,7 @@
         {
           "begin": "(?<=>)(?=[^\\n]*</[Ss][Tt][Yy][Ll][Ee](?:[\\s>]|$))",
           "end": "(?=</[Ss][Tt][Yy][Ll][Ee](?:[\\s>]|$))",
-          "contentName": "source.css",
+          "contentName": "meta.embedded.block.html source.css",
           "patterns": [
             {
               "include": "source.css"
@@ -574,7 +570,7 @@
         {
           "begin": "(?<=>)",
           "while": "^(?!.*</[Ss][Tt][Yy][Ll][Ee](?:[\\s>]|$))",
-          "contentName": "source.css",
+          "contentName": "meta.embedded.block.html source.css",
           "patterns": [
             {
               "include": "source.css"
@@ -1257,7 +1253,12 @@
                 "0": {
                   "name": "punctuation.definition.string.end.html"
                 }
-              }
+              },
+              "patterns": [
+                {
+                  "include": "#entities"
+                }
+              ]
             },
             {
               "begin": "'",
@@ -1272,7 +1273,12 @@
                 "0": {
                   "name": "punctuation.definition.string.end.html"
                 }
-              }
+              },
+              "patterns": [
+                {
+                  "include": "#entities"
+                }
+              ]
             },
             {
               "match": "[^\\s\"'<>=`]+",

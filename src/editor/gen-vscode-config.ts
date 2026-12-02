@@ -180,9 +180,15 @@ export function generateLanguageConfig(grammar: Grammar): LanguageConfig {
     // elements whose body is a PROGRAMMING language (`source.*`, its own grammar owns indentation).
     // A raw-text block embedding MARKUP (Vue `<template>` → text.html.*) is excluded, so it indents.
     const codeRawTags = (mk.rawText?.tags ?? []).filter(t => !!rawTextEmbed(grammar, mk.rawText!.token, t)?.language?.startsWith('source.'));
-    // (its patterns fold case: `flags: 'i'` below)
-    if (mk.voidTagsExact) throw new Error(`language configuration: grammar ${grammar.name} compares its void names exactly (elements.voidTags.ignoreCase false), which the indentation patterns, folded, cannot`);
-    const voidAlt = [...new Set([...(mk.voidTags ?? []), ...codeRawTags])].map(escRe).join('|');
+    // The name alternation follows each fact's declaration: with every name folded (HTML) the enter patterns carry
+    // `flags: 'i'`; when the void names (`voidTagsExact`) or the raw-text names (`rawText.ignoreCase: false`) are exact
+    // (Vue: `<Input>` is a component, `<Script>` no script), the patterns are case-sensitive and a folded name is spelled
+    // per letter (`[sS][cC]…`). The tag-name patterns name both cases, so only these names depend on it.
+    const rawExact = mk.rawText?.ignoreCase === false, exact = !!mk.voidTagsExact || rawExact;
+    const folded = (n: string) => escRe(n).replace(/[a-zA-Z]/g, ch => `[${ch.toLowerCase()}${ch.toUpperCase()}]`);
+    const spell = (n: string, isExact: boolean) => (!exact || isExact ? escRe(n) : folded(n));
+    const voidAlt = [...new Set([...(mk.voidTags ?? []).map(n => spell(n, !!mk.voidTagsExact)), ...codeRawTags.map(n => spell(n, rawExact))])].join('|');
+    const enterText = (pattern: string): EnterText => (exact ? pattern : { pattern, flags: 'i' });
 
     // ── Brackets ── the comment pair, plus the embedded language's `{}` `()`.
     const brk: [string, string][] = [];
@@ -236,8 +242,8 @@ export function generateLanguageConfig(grammar: Grammar): LanguageConfig {
     const beforeOpen = `${to}(?!(?:${voidAlt}))(${tagName})(?:${attrSkip}(?!${cm})${tc})[^${toCls}]*$`;
     const afterClose = `^${to}${cm}(${tagName})\\s*${tc}`;
     config.onEnterRules = [
-      { beforeText: { pattern: beforeOpen, flags: 'i' }, afterText: { pattern: afterClose, flags: 'i' }, action: { indent: 'indentOutdent' } },
-      { beforeText: { pattern: beforeOpen, flags: 'i' }, action: { indent: 'indent' } },
+      { beforeText: enterText(beforeOpen), afterText: enterText(afterClose), action: { indent: 'indentOutdent' } },
+      { beforeText: enterText(beforeOpen), action: { indent: 'indent' } },
     ];
 
     // ── Indentation ── increase after a non-void / non-self-closed open tag (and an open comment /

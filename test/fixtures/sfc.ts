@@ -1,9 +1,9 @@
 // An SFC-shaped markup on html.ts's pieces, for the highlighter facts no repository grammar declares
-// (Vue's grammar, in vuejs/language-tools, does): a `tpl` block whose body is HTML (or, with
+// (Vue's grammar, in vuejs/language-tools, does): a `tpl` block whose body is this grammar's own markup, drawn by its own patterns (or, with
 // `lang="pugish"`, a stub template language whose tags are `name(attr, attr)`), a force-close `scr`
 // block, a `sty` block with dialects, custom blocks, an attribute embed tokenized by an explicit
-// pattern list, a directive syntax stated as attribute rules (drawn in the grammar's own tags and
-// injected into the `tpl` body's tags), and a `contributes` manifest. It states every kind of embed
+// pattern list, a directive syntax stated as attribute rules (drawn in the grammar's own tags, the `tpl` body's included, and
+// injected into a foreign host's tags), and a `contributes` manifest. It states every kind of embed
 // that `vue.monogram.ts` states. Read by test/raw-text-case-sites.ts.
 import { tokens as H, elements, embeds, markup, scopes } from '../../html.ts';
 import type { MarkupFacts } from '../../src/grammar/types.ts';
@@ -47,9 +47,10 @@ export default defineGrammar({
   ],
   // html.ts's root region; the attribute names are the rules' tokens (no one attribute-name token)
   elements: { ...elements, tagTokens: [{ token: 'UnquotedValue', after: '=' }],
-    rawText: [{ tags: ['tpl', 'scr', 'sty'], token: 'RawText', ignoreCase: true, ignoreSelfClose: true }],
-    // every top-level block is raw text (the custom blocks the `tag: '*'` embed selects a language for)
-    root: { rawText: [{ tags: '*', token: 'RawText' }] } },
+    rawText: [{ tags: ['scr', 'sty'], token: 'RawText', ignoreCase: true, ignoreSelfClose: true }],
+    // every top-level block is raw text (the custom blocks the `tag: '*'` embed selects a language for), but a `tpl`
+    // without `lang` (or `lang=""` / `lang="html"`): its body is markup, ending at its MATCHING `</tpl>`
+    root: { rawText: [{ tags: ['tpl'], token: 'RawText', unlessAttribute: { name: 'lang', values: [null, '', 'html'] } }, { tags: '*', token: 'RawText' }] } },
   embeds: [
     // the `on*` / `style` attribute embeds of html.ts, on this grammar's attribute name
     ...embeds.flatMap((e): EmbedDecl[] => e.when ? [{ ...e, when: { ...e.when, sibling: Part } }] : []),
@@ -58,6 +59,7 @@ export default defineGrammar({
       valuePatterns: [{ include: 'source.expr#comment' }, { name: 'storage.modifier.expr', match: '\\b(extends|in|out)\\b' }, { include: 'source.expr' }] },
     // an attribute value in the injected tags whose value is CSS
     { token: AttrValue, when: { sibling: Part, text: 'css' }, language: 'source.cssish' },
+    // the `tpl` body's scope when it is markup (drawn by this grammar), its language when raw (an unlisted `lang`)
     { token: RawText, tag: ['tpl'], language: 'text.html.basic', lang: { raw: 'source.raw', pugish: 'text.pugish', gone: 'source.gone' } },
     // a force-close block (begin/while body) whose default is `source.expr`; `gone` is a declared dialect whose grammar is absent
     { token: RawText, tag: ['scr'], language: 'source.expr', lang: { gone: 'source.gone' }, forceClose: true },
@@ -69,9 +71,7 @@ export default defineGrammar({
     { token: AttrValue, within: Directive, language: 'source.expr', scope: 'source.expr.embedded' },
   ],
   // (no optional end tags: the root's raw list counts open elements)
-  markup: { ...withoutOptionalEnds(markup),
-    // TRANSITION (TemplateBody): the `tpl` body is markup in which `tpl` nests and a capitalised tag is a component
-    templateBody: { tpl: { nests: true, componentName: seq(range('A', 'Z'), star(range('a', 'z'))) } } },
+  markup: withoutOptionalEnds(markup),
   manifest: { extensions: ['.sfc'], embeddedLanguages: { 'source.expr': 'javascript', 'source.cssish': 'css' },
     injections: [{ scopeName: 'sfc.directives', repoKey: 'sfc-directives', contribute: [{ embed: 'css' }, 'Directive'], injectTo: ['text.sfc'],
       selector: [{ scope: 'meta.tag' }], host: { attributeDelimiters: ['(', ',', ')'] } }] },
