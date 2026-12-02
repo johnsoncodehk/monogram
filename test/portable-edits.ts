@@ -147,7 +147,7 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
   // A template language whose attributes are tokens and rules (test/fixtures/vuetpl.ts): edits that
   // split and join a directive's glued parts, open and close a tag, make text of a keyword (`v-if`),
   // and open and close an interpolation.
-  vuetpl: [{ doc: '<a @u:s.o="x" v-if :id #d>{{ v }}v-if<Input/></a>', ins: [' ', '.', ':', '@', '#', '<', '>', '/', '=', '"', 'v', '{', '}'] }],
+  vuetpl: [{ doc: '<a @u:s.o="x" v-if :id #d :[k] [j]>{{ v }}v-if<Input/></a>', ins: [' ', '.', ':', '@', '#', '<', '>', '/', '=', '"', 'v', '{', '}', '[', ']'] }],
   // A root region (html.ts): edits that open and close tags, comments and raw-text bodies, make and
   // break an unquoted value, a void name, a self-close a raw-text tag ignores, and a tag's
   // whitespace (the relex depth does not count the root frame: the root's children anchor). ASCII

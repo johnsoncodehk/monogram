@@ -23,40 +23,59 @@ const word = oneOf(range('A', 'Z'), range('a', 'z'), range('0', '9'), '_');
 const space = oneOf('\t', '\n', '\f', '\r', ' ');
 const { Name, VoidName, AttrValue, UnquotedValue, Text, RawText, Comment } = H;
 
+// An attribute's name runs, as in Vue's tokenizer, to a blank, `/`, `>` or `=`; it is read in pieces that
+// touch (`adjacent`): name runs (DirName, Part, Generic), bracket runs (DynArg, BracketName) and the
+// punctuation `:` `.` `@` `#`. A name that begins `v-` + a name unit, `:`, `.`, `@` or `#` is a directive:
+// its name, then its argument (after the first `:`, or after the shorthand) up to a `.`, then its
+// modifiers, each up to the next `.`; any of them may be empty (`@`, `v-on:`, `:a.`), as Vue reads them.
 // A long-form directive's name `v-…` (declared before Part: it wins the tie on `v-model`).
-const DirName = token(seq('v-', plus(oneOf(range('a', 'z'), range('0', '9'), '-'))));
-// A part of an attribute's name: a plain name, a directive's argument part or modifier (no `:` or `.`:
-// those separate the parts).
+// Vue reads any name unit after `v-` as the directive's name, up to `:` or `.` (`v-Foo`, `v-my_dir`).
+const DirName = token(seq('v-', plus(noneOf(space, '/', '>', '=', '"', "'", '<', ':', '.'))));
+// A run of name units that begins with a letter or `_` (no `:` `.` `@` `#`: those separate the pieces).
 const Part = token(seq(oneOf(range('a', 'z'), range('A', 'Z'), '_'), star(oneOf(word, '-'))));
-// An attribute name that begins with no part's or directive punctuation's character.
+// A dynamic argument `[expr]`: ended at the first `]`, as Vue's InDirDynamicArg state, which a blank, `/`,
+// `>` or `=` ends with error 27 (declared before BracketName: it wins the tie on `[k]`).
+const DynArg = token(seq('[', star(noneOf(']', space, '/', '>', '=', '"', "'", '<')), ']'));
+// A name run that begins with `[` and is no closed `[…]`: a later piece of a plain name or a modifier
+// (`a[b`, `:a.[b`), never the first, never in an argument (Vue: `:a[b` is error 27). Vue reads `<a [k>` as a plain attribute but `:[k` as error 27 (a dynamic argument with no end);
+// telling them apart needs `not(adjacent)` before a first BracketName, which TextMate's attribute
+// lowering has no pattern for, so both are rejected.
+const BracketName = token(seq('[', star(noneOf(space, '/', '>', '=', '"', "'", '<'))));
+// A name run that begins with no other piece's unit (`(e)`, `$x`, `*ngIf`, `é`, `!x`).
 const Generic = token(seq(
-  noneOf(space, '/', '>', '=', '"', "'", '<', '`', range('a', 'z'), range('A', 'Z'), '_', ':', '.', '@', '#', '[', '!', '?'),
-  star(noneOf(space, '/', '>', '=', '"', "'", '<', '`')),
+  noneOf(space, '/', '>', '=', '"', "'", '<', range('a', 'z'), range('A', 'Z'), '_', ':', '.', '@', '#', '['),
+  star(noneOf(space, '/', '>', '=', '"', "'", '<')),
 ));
-// A dynamic argument `[expr]`: ended at the first `]`, as Vue's InDirDynamicArg state.
-const DynArg = token(seq('[', star(noneOf(']', '"', "'", '>')), ']'));
 // Vue ends an interpolation at the first `}}` without reading the expression.
 const Interpolation = token(seq('{{', star(anyChar(), { greedy: false }), '}}'));
 
+// `=` and a value (Vue reads `v-if=` with no value as the empty value: not written here, because
+// TextMate's attribute lowering refuses a tail item that can be empty).
 const Value = rule(() => [['=', alt(AttrValue, UnquotedValue)]]);
-// An argument's part is any name: one that begins `v-` lexes as a DirName (`:v-if`, `:v-model`).
-const Arg = rule(() => [[alt(Part, DirName), many(adjacent, ':', adjacent, alt(Part, DirName))], [DynArg]]);
+// A directive's argument: a run of pieces up to a `.`, a `[` opening a closed `[…]` (`update:show`, `:a`
+// in `::a`, `v-if` in `:v-if`); Vue reads it as dynamic when it begins `[` (`:[k]x` is one directive).
+const Arg = rule(() => [
+  [DynArg, many(adjacent, alt(Part, DirName, Generic, DynArg, ':', '@', '#'))],
+  [alt(Part, DirName, Generic, ':', '@', '#'), many(adjacent, alt(Part, DirName, Generic, DynArg, ':', '@', '#'))],
+]);
 const Shorthand = rule(() => [':', '@', '.']);
 const DirHead = rule(() => [
-  [alt('v-if', 'v-else-if', 'v-else', 'v-for')],
-  [DirName, opt(adjacent, ':', adjacent, Arg)],
-  [Shorthand, adjacent, Arg],
+  [alt('v-if', 'v-else-if', 'v-else', 'v-for'), opt(adjacent, ':', opt(adjacent, Arg))],
+  [DirName, opt(adjacent, ':', opt(adjacent, Arg))],
+  [Shorthand, opt(adjacent, Arg)],
   ['#', opt(adjacent, Arg)],
 ]);
-const Directive = rule(() => [[DirHead, many(adjacent, '.', adjacent, Part), opt(Value)]]);
+// modifiers: a `.` touching the head, then a run of touching pieces; each `.` begins one, empty when
+// another `.` or the name's end follows (one run, not a list of lists: recovery repairs a run's piece)
+const Directive = rule(() => [[DirHead, opt(adjacent, '.', many(adjacent, alt('.', Part, DirName, Generic, DynArg, BracketName, ':', '@', '#'))), opt(Value)]]);
 const Attr = rule(() => [
   Directive,
-  [Part, many(adjacent, ':', adjacent, Part), opt(Value)],
-  [Generic, opt(Value)],
+  [Part, many(adjacent, alt(Part, DirName, Generic, DynArg, BracketName, ':', '.', '@', '#')), opt(Value)],
+  [alt(Generic, DynArg), many(adjacent, alt(Part, DirName, Generic, DynArg, BracketName, ':', '.', '@', '#')), opt(Value)],
 ]);
 const { Element, Node, Document } = markupRules({ TagName: Name, Attr, text: [Interpolation] });
 
-export const tokens = { DirName, Part, Name, VoidName, Generic, DynArg, Interpolation, AttrValue, UnquotedValue, Text, RawText, Comment };
+export const tokens = { DirName, Part, Name, VoidName, DynArg, BracketName, Generic, Interpolation, AttrValue, UnquotedValue, Text, RawText, Comment };
 export const rules = { Value, Arg, Shorthand, DirHead, Directive, Attr, Node, Element, Document };
 // html's root region: the attribute names are the rules' tokens (no attribute-name tag token), `{{ }}` a
 // text token, void names case-sensitive.

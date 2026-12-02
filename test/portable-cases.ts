@@ -588,15 +588,23 @@ export const CASES: Case[] = [
     reject: ['a . b;', 'a .b;', 'a. b;', 'a/**/.b;', 'a.\nb;', 'a.b. c;', 'a; .b;', '.b;'],
   },
   {
-    // A template language on HTML (fixtures/vuetpl.ts; Vue's template syntax, each accept row checked
-    // against @vue/compiler-dom 3.5 in html mode): html's element rules with attributes written as
-    // several tokens and rules (a directive's parts glued by `adjacent`, `v-if` a keyword literal) and
-    // `{{ }}` a text token. In a tag, after its name, the ordinary scan lexes; the machine's own tokens
-    // (text, an unquoted value) carry a keyword's literal id as the interpreter gives it (`v-if` as text,
-    // as an unquoted value). Vue differs on four rejected rows, accepting them as attributes it reports
-    // later or not at all: `@ click` (a `v-on` with no argument, then `click`), `<a :>`, `<a [k]>`,
-    // `<a v-if=>` (an empty value); and on `<p>{{ a </p>`, which Vue reads as text to the end (ours: text
-    // up to `</p>`, which closes the p).
+    // A template language on HTML (fixtures/vuetpl.ts; Vue's template syntax, each row checked against
+    // @vue/compiler-dom 3.5.40 in html mode, errors collected): html's element rules with attributes
+    // written as several tokens and rules (a directive's pieces glued by `adjacent`, `v-if` a keyword
+    // literal) and `{{ }}` a text token. Every accept row is one Vue reads with no parse error and the
+    // same attributes (a directive's name, argument, modifiers, value); every reject row carries Vue's
+    // error code. In a tag, after its name, the ordinary scan lexes; the machine's own tokens (text, an
+    // unquoted value) carry a keyword's literal id as the interpreter gives it (`v-if` as text, as an
+    // unquoted value). Two rows Vue reports and we accept: `<p>{{ a </p>` (25: Vue reads text to the
+    // end; ours: text up to `</p>`, which closes the p) and `<a v->` (26: no directive name; ours a
+    // plain attribute `v-`, Vue's reading too). Rows Vue reads with no error and we reject: a `"`, `'` or
+    // `<` in a directive's piece (`:a"b`, `:[a<b]`) or as a plain name's first unit (`<a "b>`, `<a <b>`):
+    // a name token holding them would take the place of a quoted value or a tag's `<` (owed: the trigger
+    // is a lexer token admitted only after another name piece, or a report of such a template). Rows
+    // Vue reads with no error and we reject because TextMate's attribute lowering has no shape for them
+    // (owed, trigger: the lowering drawing an attribute tail that can be empty, and `not(adjacent)`):
+    // an empty value (`v-if=`), and a name beginning `[` with no closing `]` (`<a [k>`; `:[k`, error 27,
+    // needs `not(adjacent)` to stay rejected).
     grammar: 'vuetpl', path: './fixtures/vuetpl.ts',
     accept: [
       '<a v-if="ok" v-else-if="b" v-else v-for="i in xs"></a>', '<a v-bind:href="u"></a>', '<a :prop="x"></a>', '<a @click.stop.prevent="go()"></a>',
@@ -614,11 +622,23 @@ export const CASES: Case[] = [
       // a unit beyond ASCII after a name part begins a Generic token; a tag name runs over it
       // (`<scripté>` is no script element: its body is children)
       '<a dataé=1></a>', '<scripté>x<b></b></scripté>',
+      // an attribute's name runs to a blank, `/`, `>` or `=`, as Vue reads it: a directive's argument
+      // or modifier may be empty or hold `:` `@` `#`; a lone shorthand is a directive with no argument;
+      // a closed `[k]` is a plain attribute's name
+      '<a @ click="x"></a>', '<a v-model . trim="x"></a>', '<a @click. once></a>', '<a :></a>', '<a #></a>', '<a .></a>', '<a @></a>',
+      '<a @="x" :="x" #="x" .="x"></a>', '<a v-if.></a>', '<a :a. :a: v-on: @click.></a>',
+      '<a ::a :.a .:a ##a @@a></a>', '<a [k]></a>', '<a [k]="v" ] a[b :a.[b v-x[b :a.b[c]></a>', '<a :[]></a>', '<a #[k]></a>', '<a a.b a@b !x ?y></a>',
+      '<a .prop.x="y" :$x.y v-Foo v-my_dir:A.B v-if.x:y v-@x v-[x]></a>', '<a :v-if v-else-if:a :a[b]c :a.[b]></a>', '<a v-></a>', '<a v-="x"></a>',
+      '<a a`b `c :[a`b] v-x`y :a.`m></a>',
+      // after a dynamic argument's `]` the argument goes on to the next `.` (Vue: one directive, no error)
+      '<a :[k]x :[k][j] :[k]:x.y :[k].m #[a]b="v"></a>',
     ],
-    // `@ click`, `v-model . trim`: the parts do not touch, so they are not one directive (and a
-    // lone `@` / `.` begins none); an end tag of another name; an unclosed component.
-    reject: ['<a @ click="x"></a>', '<a v-model . trim="x"></a>', '<a @click. once></a>', '<a></é>', '<a v-if=></a>', '<a [k]></a>', '<a :></a>',
-      '<scripté>x</a>', '<a></b>', '<Input>', '<template v-if="a"><template></template>'],
+    // Vue's error code on each: a dynamic argument with no `]` before a blank, `/`, `>` or `=` (27); an end tag of another name (23, 24);
+    // an unclosed element (24).
+    reject: ['<a :[k></a>' /* 27 */, '<a :[k="x"></a>' /* 27 */, '<a v-bind:[k></a>' /* 27 */, '<a :[a b]></a>' /* 27 */, '<a :[a=b]></a>' /* 27 */, '<a :a[b></a>' /* 27 */, '<a #a[b></a>' /* 27 */, '<a></é>' /* 24 */, '<scripté>x</a>' /* 23, 24 */,
+      '<a></b>' /* 23, 24 */, '<Input>' /* 24 */, '<template v-if="a"><template></template>' /* 24 */,
+      // Vue: no error (see above)
+      '<a v-if=></a>', '<a :a=></a>', '<a [k></a>', '<a [></a>'],
   },
   {
     // A Vue SFC's lexing (fixtures/vuesfc.ts; each row checked against @vue/compiler-sfc 3.5): a
