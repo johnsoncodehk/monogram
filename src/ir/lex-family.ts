@@ -1223,7 +1223,7 @@ function rootRawFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   // attribute was found + 16 when one had a value outside the list.
   if (unless) {
     const lEq = lidOr(unless.assign), lMark = lidOr(e.closeMarker), lClose = lidOr(e.tagClose);
-    const valueIn = any(unless.values.filter((v): v is string => v !== null).map((v) => textIs('a', 'b', v)));
+    const valueIn = any(unless.texts.map((v) => textIs('a', 'b', v)));
     const found = (ok: Expr): Stmt[] => [if_(ok, [if_(lt('m', I(8)), [set('m', I(8))])], [set('m', I(24))])];
     fns.push({
       name: EL_ATTR_FN, doc: 'The attribute condition after one more token of a tag: s[a, b), literal id l, the token before it ending at pe.',

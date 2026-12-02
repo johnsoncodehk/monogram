@@ -201,7 +201,8 @@ open is decided by this list instead of `rawText`: the first entry whose `tags` 
 (exactly; `'*'` holds every name) gives its body as one `token` up to `tagOpen + closeMarker +
 name` (exact case), unless the tag is self-closed (a `closeMarker` token right before its
 `tagClose`) or the entry's `unlessAttribute` holds: every attribute `name` of the tag has one of
-`values` (whole token texts, quotes included), or the tag has none and `values` holds `null`. An
+`values` (a value token's text without one pair of the region's `attributeQuotes` around it), or
+the tag has none and `values` holds `null`. An
 attribute is read off the tag's tokens: a token of that text not touching the token before it,
 followed by the attribute assign (the literal of the `tagTokens` entry with `after`; its value is
 the token after it), by a token it does not touch, or by the `closeMarker` / `tagClose` (no value).
@@ -210,7 +211,7 @@ sub-state and name position): a named open tag that is neither void nor self-clo
 named close tag closes one (never below 0). An element closed by omission cannot be counted, so
 the list is refused beside `markup.optionalEndTags`. Vue's SFC rule (`@vue/compiler-core`
 3.5, `inSFCRoot`, `stateInSFCRootTagName`, `onattribend`) is
-`[{ tags: ['template'], unlessAttribute: { name: 'lang', values: [null, '""', "''", 'html', '"html"', "'html'"] } }, { tags: '*' }]`
+`[{ tags: ['template'], unlessAttribute: { name: 'lang', values: [null, '', 'html'] } }, { tags: '*' }]`
 (`test/fixtures/vuesfc.ts`). Without the list the root counts nothing and every lexer is as before.
 Relex: a root word with a count is not the children's plain word, so its tokens record depth > 0
 and a window restarts only where the count is 0. An embed `tag: '*'` (a block of any tag) needs a

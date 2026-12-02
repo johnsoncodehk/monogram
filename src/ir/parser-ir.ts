@@ -21,7 +21,7 @@
 // bracket NUDs (grouping, array), and mixfix LEDs (call / member / index) tried before
 // operators. buildIR THROWS on a construct outside this set rather than emit a wrong
 // parser. This is enough to derive a real JavaScript-subset parser (test/fixtures/minijs.ts).
-import { attributeAssignOf, codeRegionOf, rootRawTextOf, type CodeElementRegion } from '../grammar/markup-view.ts';
+import { attributeAssignOf, attributeValueTexts, codeRegionOf, rootRawTextOf, type CodeElementRegion } from '../grammar/markup-view.ts';
 import type { ElementRegion, Grammar, IdentifierClasses, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
@@ -827,7 +827,7 @@ export type ElementPlan = {
   // counts the open elements (above EL_NAME_AT, step EL_ROOT_STEP) and an open tag at count 0 is
   // decided by these entries, in order (`tags` null: every name); `unless`: the attribute condition.
   root: { tagName: string; voids: { tags: string[]; token: string; ignoreCase: boolean } | null; noSelf: string[];
-    raw: { tags: string[] | null; token: string; unless: { name: string; values: (string | null)[]; assign: string } | null }[] | null } | null;
+    raw: { tags: string[] | null; token: string; unless: { name: string; values: (string | null)[]; texts: string[]; assign: string } | null }[] | null } | null;
   // An open tag whose name is one of `tags` (ASCII case folded under `ignoreCase`) has a raw body:
   // one `token` up to tagOpen + closeMarker + name (or the end), lexed in a raw frame (kind 3).
   // `unless`: a pattern tested at the body's first unit; when it matches the body is ordinary
@@ -964,7 +964,7 @@ function elementPlanOf(grammar: Grammar, region: ElementRegion, identToken: stri
       tagName: tok(region.tagName, 'tagName'),
       voids: v ? { tags: v.tags.map((t) => (v.ignoreCase ? t.toLowerCase() : t)), token: tok(v.token, 'voidTags.token'), ignoreCase: !!v.ignoreCase } : null,
       noSelf: (region.rawText ?? []).filter((r) => r.ignoreSelfClose).flatMap((r) => r.tags.map((t) => t.toLowerCase())),
-      raw: rootRaw.length ? rootRaw.map((r) => ({ tags: r.tags === '*' ? null : [...r.tags], token: r.token, unless: r.unlessAttribute ? { ...r.unlessAttribute, assign: attributeAssignOf(region)! } : null })) : null,
+      raw: rootRaw.length ? rootRaw.map((r) => ({ tags: r.tags === '*' ? null : [...r.tags], token: r.token, unless: r.unlessAttribute ? { ...r.unlessAttribute, texts: attributeValueTexts(region, r.unlessAttribute.values), assign: attributeAssignOf(region)! } : null })) : null,
     };
   }
   const tagTokens = (el.tagTokens ?? []).map((n) => tok(n, 'tagTokens'));

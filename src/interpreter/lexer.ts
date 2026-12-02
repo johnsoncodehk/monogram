@@ -15,7 +15,7 @@
 // a newline-mode NEWLINE spans its line break).
 // Flag bits: 1 newlineBefore, 2 commentBefore, 4 multilineFlowBefore, 8 '(' heads a control
 // group. test/lexer-verify.ts gates the output against the golden token streams.
-import { markupOf, codeRegionOf, rootRawTextOf, attributeAssignOf, type CodeElementRegion } from '../grammar/markup-view.ts';
+import { markupOf, codeRegionOf, rootRawTextOf, attributeAssignOf, attributeValueTexts, type CodeElementRegion } from '../grammar/markup-view.ts';
 import type { Grammar, ElementRegion, IndentConfig, NewlineConfig, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { collectLiterals, gtComposites, isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { type Directives, directivesOf, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
@@ -449,7 +449,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
       // its attribute condition applies], in order: the first entry holding the name decides
       emit(`const LX_ROOT_RAW = ${J(rootRaw.map(r => [r.tags, kOf(r.token), r.unlessAttribute ? 1 : 0]))};`);
       const ua = rootRaw.find(r => r.unlessAttribute)?.unlessAttribute;
-      if (ua) emit(`const LX_ROOT_ATTR = ${J(ua.name)}, LX_ROOT_VALUES = new Set(${J(ua.values.filter(v => v !== null))}), LX_ROOT_NULL = ${ua.values.includes(null)};`);
+      if (ua) emit(`const LX_ROOT_ATTR = ${J(ua.name)}, LX_ROOT_VALUES = new Set(${J(attributeValueTexts(el, ua.values))}), LX_ROOT_NULL = ${ua.values.includes(null)};`);
     }
     if (el.tagName !== undefined) {
       // the tag-name position's one token: its own pattern, tried there alone

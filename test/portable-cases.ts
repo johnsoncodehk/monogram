@@ -616,7 +616,7 @@ export const CASES: Case[] = [
       '<script>a < b</script>', '<style>a < b</style>', '<docs>a < b</docs>', '<template lang="pug">a < b</template>',
       '<template><template v-if="x"><a></a></template></template>', '<template lang="html"><a>x</a></template>',
       '<template><Input></Input><input></template>', '<docs/>', '<template lang><a></a></template>',
-      '<template lang=""><a></a></template>', "<template lang='html'><a></a></template>", '<template lang=html><a></a></template>',
+      '<template lang=""><a></a></template>', "<template lang='html'><a></a></template>", '<template lang=html><a></a></template>', "<template lang=''><a></a></template>", "<template lang='pug'>a < b</template>", '<template lang=pug>a < b</template>',
       '<template lang = "pug">a < b</template>', '<template lang="ts">a < b</template>', '<template><script>a < b</script></template>',
       '<template><Comp/></template><docs>a < b</docs>', '<template><input></template><docs>a<b</docs>', '<Template>a < b</Template>',
       '<template :lang="x"><a></a></template>', '<template xlang="pug"><a></a></template>', '<template lang/><x>a<b</x>',

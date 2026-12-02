@@ -1,41 +1,79 @@
-// An SFC-shaped markup on html.ts's pieces, for the highlighter options no repository grammar
-// declares (Vue's grammar, in vuejs/language-tools, does): a `tpl` block whose body is HTML (or, with
+// An SFC-shaped markup on html.ts's pieces, for the highlighter facts no repository grammar declares
+// (Vue's grammar, in vuejs/language-tools, does): a `tpl` block whose body is HTML (or, with
 // `lang="pugish"`, a stub template language whose tags are `name(attr, attr)`), a force-close `scr`
 // block, a `sty` block with dialects, custom blocks, an attribute embed tokenized by an explicit
-// pattern list, directives injected, and a `contributes` manifest. It states every kind of embed
+// pattern list, a directive syntax stated as attribute rules (drawn in the grammar's own tags and
+// injected into the `tpl` body's tags), and a `contributes` manifest. It states every kind of embed
 // that `vue.monogram.ts` states. Read by test/raw-text-case-sites.ts.
-import grammar from '../../html.ts';
-import { range, seq, star } from '../../src/api.ts';
-import type { Grammar } from '../../src/grammar/types.ts';
+import { tokens as H, elements, embeds, markup, scopes } from '../../html.ts';
+import type { MarkupFacts } from '../../src/grammar/types.ts';
+import { type EmbedDecl, adjacent, alt, defineGrammar, many, noneOf, oneOf, opt, plus, range, rule, seq, star, token } from '../../src/api.ts';
 
 export const directiveScope = 'entity.other.attribute-name.dir', dirPunct = 'punctuation.separator.dir';
-const sfc: Grammar = { ...grammar, name: 'sfc', scopeName: 'text.sfc', elements: { ...grammar.elements!,
-  rawText: [{ tags: ['tpl', 'scr', 'sty'], token: 'RawText', ignoreCase: true, ignoreSelfClose: true }],
-  // every top-level block is raw text (the custom blocks the `tag: '*'` embed selects a language for)
-  root: { rawText: [{ tags: '*', token: 'RawText' }] } },
+const { Name, VoidName, AttrValue, UnquotedValue, Text, RawText, Comment } = H;
+const space = oneOf('\t', '\n', '\f', '\r', ' ');
+// The parts of an attribute's name (`:` and `.` separate a directive's argument parts and modifiers).
+const Part = token(seq(oneOf(range('a', 'z'), range('A', 'Z'), '_'), star(oneOf(range('a', 'z'), range('A', 'Z'), range('0', '9'), '_', '-'))));
+const DirName = token(seq('v-', plus(oneOf(range('a', 'z'), range('0', '9'), '-'))));
+const Other = token(seq(noneOf(space, '/', '>', '=', '"', "'", '<', range('a', 'z'), range('A', 'Z'), '_', ':', '.', '@'), star(noneOf(space, '/', '>', '=', '"', "'", '<'))));
+
+const Value = rule(() => [['=', alt(AttrValue, UnquotedValue)]]);
+const Arg = rule(() => [[Part, many(adjacent, ':', adjacent, Part)]]);
+const DirHead = rule(() => [['v-if'], [DirName, opt(adjacent, ':', adjacent, Arg)], ['@', adjacent, Arg]]);
+const Directive = rule(() => [[DirHead, many(adjacent, '.', adjacent, Part), opt(Value)]]);
+const Attr = rule(() => [Directive, [Part, many(adjacent, ':', adjacent, Part), opt(Value)], [Other, opt(Value)]]);
+const Node = rule(() => [Element, Comment, RawText, Text]);
+const Element = rule(() => [
+  ['<', VoidName, many(Attr), opt('/'), '>'],
+  ['<', Name, many(Attr), '/', '>'],
+  ['<', Name, many(Attr), '>', many(Node), '<', '/', Name, '>'],
+  ['<', Name, many(Attr), '>', RawText],
+]);
+const Document = rule(() => [[many(alt(Element, Comment, Text))]]);
+
+export default defineGrammar({
+  name: 'sfc', scopeName: 'text.sfc',
+  tokens: { Name, VoidName, DirName, Part, Other, AttrValue, UnquotedValue, Text, RawText, Comment },
+  rules: { Value, Arg, DirHead, Directive, Attr, Node, Element, Document },
+  entry: Document,
+  scopes: { ...scopes, 'keyword.control.dir': ['v-if'] },
+  contextualScopes: [
+    { literal: '@', within: DirHead, scope: 'punctuation.shorthand.dir' },
+    { literal: ':', within: [DirHead, Arg], scope: dirPunct },
+    { literal: '.', within: Directive, scope: dirPunct },
+    { literal: '=', within: Value, scope: dirPunct },
+    { token: DirName, within: DirHead, scope: directiveScope },
+    { token: Part, within: [Arg, Directive], scope: directiveScope },
+  ],
+  // html.ts's root region; the attribute names are the rules' tokens (no one attribute-name token)
+  elements: { ...elements, tagTokens: [{ token: 'UnquotedValue', after: '=' }],
+    rawText: [{ tags: ['tpl', 'scr', 'sty'], token: 'RawText', ignoreCase: true, ignoreSelfClose: true }],
+    // every top-level block is raw text (the custom blocks the `tag: '*'` embed selects a language for)
+    root: { rawText: [{ tags: '*', token: 'RawText' }] } },
   embeds: [
-    // the `on*` / `style` attribute embeds the markup inherits from html.ts
-    ...grammar.embeds!.filter(e => e.when),
+    // the `on*` / `style` attribute embeds of html.ts, on this grammar's attribute name
+    ...embeds.flatMap((e): EmbedDecl[] => e.when ? [{ ...e, when: { ...e.when, sibling: Part } }] : []),
     // an attribute whose value is tokenized by an explicit pattern list (Vue's `generic="…"`)
-    { token: 'AttrValue', when: { sibling: 'AttrName', text: 'generic' }, language: 'source.expr',
+    { token: AttrValue, when: { sibling: Part, text: 'generic' }, language: 'source.expr',
       valuePatterns: [{ include: 'source.expr#comment' }, { name: 'storage.modifier.expr', match: '\\b(extends|in|out)\\b' }, { include: 'source.expr' }] },
-    { token: 'RawText', tag: ['tpl'], language: 'text.html.basic', lang: { raw: 'source.raw', pugish: 'text.pugish', gone: 'source.gone' } },
+    // an attribute value in the injected tags whose value is CSS
+    { token: AttrValue, when: { sibling: Part, text: 'css' }, language: 'source.cssish' },
+    { token: RawText, tag: ['tpl'], language: 'text.html.basic', lang: { raw: 'source.raw', pugish: 'text.pugish', gone: 'source.gone' } },
     // a force-close block (begin/while body) whose default is `source.expr`; `gone` is a declared dialect whose grammar is absent
-    { token: 'RawText', tag: ['scr'], language: 'source.expr', lang: { gone: 'source.gone' }, forceClose: true },
+    { token: RawText, tag: ['scr'], language: 'source.expr', lang: { gone: 'source.gone' }, forceClose: true },
     // a lookahead-end block with dialects (Vue's `<style lang="scss">`)
-    { token: 'RawText', tag: ['sty'], language: 'source.cssish', lang: { scssish: 'source.scssish' } },
+    { token: RawText, tag: ['sty'], language: 'source.cssish', lang: { scssish: 'source.scssish' } },
     // custom blocks: any tag whose `lang` selects one; `cgone`: a dialect whose grammar is absent
-    { token: 'RawText', tag: '*', lang: { cgone: 'source.cgone', yamlish: 'source.yamlish' } },
+    { token: RawText, tag: '*', lang: { cgone: 'source.cgone', yamlish: 'source.yamlish' } },
+    // a directive's value is an expression
+    { token: AttrValue, within: Directive, language: 'source.expr', scope: 'source.expr.embedded' },
   ],
   // (no optional end tags: the root's raw list counts open elements)
-  markup: { ...withoutOptionalEnds(grammar.markup!),
-  // TRANSITION (TemplateBody): the `tpl` body is markup in which `tpl` nests and a capitalised tag is a component
-  templateBody: { tpl: { nests: true, componentName: seq(range('A', 'Z'), star(range('a', 'z'))) } },
-  inject: { exprEmbed: 'source.expr.embedded', exprInclude: 'source.expr', directives: {
-    scopeName: 'sfc.directives', repoKey: 'sfc-directives', selector: [{ scope: 'meta.tag' }],
-    control: [{ match: 'v-if', scope: 'keyword.control.dir' }], shorthand: [{ char: '@', scope: 'punctuation.shorthand.dir' }],
-    prefix: 'v-', nameScope: directiveScope, eqScope: dirPunct, attributeDelimiters: ['(', ',', ')'], argumentSeparator: ':', modifier: '.',
-    attributeEmbed: [{ namePattern: 'css', embed: 'source.cssish' }] } } },
-  manifest: { extensions: ['.sfc'], injectTo: ['text.sfc'], embeddedLanguages: { 'source.expr': 'javascript', 'source.cssish': 'css' } } };
-function withoutOptionalEnds({ optionalEndTags: _, ...facts }: NonNullable<Grammar['markup']>): NonNullable<Grammar['markup']> { return facts; }
-export default sfc;
+  markup: { ...withoutOptionalEnds(markup),
+    // TRANSITION (TemplateBody): the `tpl` body is markup in which `tpl` nests and a capitalised tag is a component
+    templateBody: { tpl: { nests: true, componentName: seq(range('A', 'Z'), star(range('a', 'z'))) } } },
+  manifest: { extensions: ['.sfc'], embeddedLanguages: { 'source.expr': 'javascript', 'source.cssish': 'css' },
+    injections: [{ scopeName: 'sfc.directives', repoKey: 'sfc-directives', contribute: [{ embed: 'css' }, 'Directive'], injectTo: ['text.sfc'],
+      selector: [{ scope: 'meta.tag' }], host: { attributeDelimiters: ['(', ',', ')'] } }] },
+});
+function withoutOptionalEnds({ optionalEndTags: _, ...facts }: MarkupFacts): MarkupFacts { return facts; }

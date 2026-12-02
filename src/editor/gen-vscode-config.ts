@@ -174,7 +174,6 @@ export function generateLanguageConfig(grammar: Grammar): LanguageConfig {
     // JSDoc `/** */` — and a general word pattern, exactly as VS Code's HTML config does for its
     // embedded JS/CSS. A markup-only embed (e.g. Vue `<template>` → text.html.*) does not trigger it.
     const embedScopes: string[] = embedsOf(grammar).flatMap(e => [...(e.language !== undefined ? [e.language] : []), ...Object.values(e.lang ?? {})]);
-    if (mk.inject?.exprEmbed) embedScopes.push(mk.inject.exprEmbed);
     const embedsCode = embedScopes.some(s => s?.startsWith('source.'));
 
     // Tags that must NOT indent-on-Enter / increase indent: void elements (no children) + raw-text

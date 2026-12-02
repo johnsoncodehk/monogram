@@ -114,6 +114,7 @@ export const scopes: Record<string, string[]> = {
 // Every LEXING fact of an HTML file, once: the file is the children of a root region.
 export const elements: ElementRegion = {
   entry: 'root',
+  attributeQuotes: ['"', "'"],   // quoted attribute values
   tagOpen: '<',
   tagClose: '>',
   closeMarker: '/',
@@ -159,7 +160,6 @@ export const embeds: EmbedDecl[] = [
 ];
 // The highlight and parser facts of HTML markup (the markup view, `markupOf`, adds the lexing facts above).
 export const markup: MarkupFacts = {
-  attributeQuotes: ['"', "'"],   // quoted attribute values
   attributeLanguage: 'html',     // attribute scopes end `.html` — also in a dialect built on this config (Vue's block tags)
   // Character entities (`&amp;`, `&#169;`, `&#xAB;`) in text — lifted out of the text blob and
   // scoped individually, like the official grammar (textmate/html.tmbundle#81). Highlight-only.

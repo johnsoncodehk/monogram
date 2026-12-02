@@ -21,7 +21,7 @@ export default defineGrammar({
     voidTags: { ...html.voidTags!, ignoreCase: false },
     rawText: [{ tags: ['script', 'style', 'textarea', 'title'], token: 'RawText' }],
     root: { rawText: [
-      { tags: ['template'], token: 'RawText', unlessAttribute: { name: 'lang', values: [null, '""', "''", 'html', '"html"', "'html'"] } },
+      { tags: ['template'], token: 'RawText', unlessAttribute: { name: 'lang', values: [null, '', 'html'] } },
       { tags: '*', token: 'RawText' },
     ] },
   },

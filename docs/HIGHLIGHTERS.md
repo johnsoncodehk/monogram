@@ -4,7 +4,7 @@ A highlighter back end turns one grammar into the files an editor's highlighting
 
 | back end | engine | files |
 |---|---|---|
-| `textmate` | TextMate (vscode-textmate, Oniguruma) | `<name>.tmLanguage.json`, plus markup injections, alias grammars and the `contributes` snippet when the grammar declares them |
+| `textmate` | TextMate (vscode-textmate, Oniguruma) | `<name>.tmLanguage.json`, plus injection grammars (`manifest.injections`), alias grammars and the `contributes` snippet when the grammar declares them |
 | `monarch` | Monaco's Monarch (JavaScript RegExp) | `<name>.monarch.json` |
 | `treesitter-highlights` | tree-sitter queries | `tree-sitter/<name>/queries/highlights.scm` |
 

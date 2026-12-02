@@ -44,7 +44,7 @@ function markupOf(g: Grammar) {
   const rawTags = [...(el.rawText ?? []).flatMap((r) => r.tags), ...(el.root?.rawText ?? []).flatMap((r) => (r.tags === '*' ? [] : r.tags))];
   return {
     tagOpen: el.tagOpen, tagClose: el.tagClose, closeMarker: el.closeMarker as string | undefined,
-    attributeAssign: attributeAssignOf(el), attributeQuotes: g.markup?.attributeQuotes,
+    attributeAssign: attributeAssignOf(el), attributeQuotes: el.attributeQuotes,
     rawText: rawTags.length ? { tags: [...new Set(rawTags)] } : undefined,
     voidTags: el.voidTags?.tags,
     comment: ct && tok ? { ...delimiters(tok.pattern, ct.token), token: ct.token } : undefined,
