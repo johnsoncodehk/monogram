@@ -150,7 +150,8 @@ export interface RawTextEmbed {
   // The body's language when no `lang` value selects one. For a root tag whose body the region reads
   // as MARKUP (`elements.root.rawText` with `unlessAttribute` holding: Vue's `<template>` without
   // `lang`), it is the scope over that body (the TextMate `contentName`; the editor's language there,
-  // e.g. `text.html.derivative`), and the body is drawn by this grammar's own patterns, not embedded.
+  // e.g. `text.html.derivative`), and the body is drawn by this grammar's own patterns, not embedded; so is the body of
+  // such a tag whose `lang` value no dialect lists (the region reads it raw, up to the first close tag).
   language?: string;
   // The start tag's `lang="…"` attribute value → the embedded grammar's scope (`{ ts: 'source.ts' }`).
   // The dialects are tried before the default; an unlisted value takes the default.

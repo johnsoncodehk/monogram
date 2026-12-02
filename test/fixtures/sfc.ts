@@ -61,7 +61,7 @@ export default defineGrammar({
       valuePatterns: [{ include: 'source.expr#comment' }, { name: 'storage.modifier.expr', match: '\\b(extends|in|out)\\b' }, { include: 'source.expr' }] },
     // an attribute value in the injected tags whose value is CSS
     { token: AttrValue, when: { sibling: Part, text: 'css' }, language: 'source.cssish' },
-    // the `tpl` body's scope when it is markup (drawn by this grammar), its language when raw (an unlisted `lang`)
+    // the `tpl` body's scope: drawn by this grammar when markup and when raw with a `lang` no dialect lists
     { token: BlockText, tag: ['tpl'], language: 'text.html.basic', lang: { raw: 'source.raw', pugish: 'text.pugish', gone: 'source.gone' } },
     // a force-close block (begin/while body) whose default is `source.expr`; `gone` is a declared dialect whose grammar is absent
     { token: BlockText, tag: ['scr'], language: 'source.expr', lang: { gone: 'source.gone' }, forceClose: true },

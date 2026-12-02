@@ -226,6 +226,11 @@ const sfcScopes = (src: string, text: string, nth = 0) => { let i = -1; for (let
   // the body's directives are this grammar's (the injection excludes the body): each scope once on the stack
   const once = (src: string, text: string, scope: string) => sfcScopes(src, text).filter(x => x === scope).length === 1;
   embedCheck('markup body: a directive applies in it, drawn once', once(cap, '@', 'punctuation.shorthand.dir.sfc') && once(cap, 'go', directiveScope));
+  // a `lang` no dialect lists: read raw (up to the first close), but in the markup body's language, so drawn as the body
+  // (the editor's grammar of that scope would be out of the injections' reach)
+  embedCheck('markup body: an unlisted `lang` body is drawn by the body patterns (over lines, on one line, start tag over lines)',
+    ['<tpl lang="zzz">\n<Div @go="a" />\n</tpl>', '<tpl lang="zzz"><Div @go="a" /></tpl>', '<tpl\n lang="zzz">\n<Div @go="a" />\n</tpl>']
+      .every(src => once(src, '@', 'punctuation.shorthand.dir.sfc') && once(src, 'go', directiveScope)));
   // a `<tpl>` inside a `scr` block's string is the script's text, and a block after it is still a block
   const scr = '<scr>\'<tpl></tpl>\'</scr>\n<tpl>\n<p>y</p>\n</tpl>';
   embedCheck('markup body: `<tpl>` in a `scr` string is script text', !sfcScopes(scr, 'tpl').some(x => x.startsWith('entity.name.tag')) && inBody(scr, 'y'));
