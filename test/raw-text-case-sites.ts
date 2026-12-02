@@ -28,7 +28,7 @@ import { createRequire } from 'node:module';
 import vsctm from 'vscode-textmate';
 import onig from 'vscode-oniguruma';
 import grammar from '../html.ts';
-import { range, seq, star } from '../src/api.ts';
+import sfc, { directiveScope, dirPunct } from './fixtures/sfc.ts';
 import { generateTmLanguage, generateMarkupInjection } from '../src/editor/gen-textmate.ts';
 
 const { INITIAL, Registry, parseRawGrammar } = vsctm;
@@ -180,22 +180,7 @@ if (official) {
   embedCheck(`official-boundary ratchet (${agree}/${total} ≥ 216/221)`, agree >= 216 && total === 221);
 }
 
-// An SFC-shaped markup on html.ts's pieces, for the generator options no repository grammar declares
-// (Vue's grammar, in vuejs/language-tools, does): a `tpl` block whose body is HTML (or, with
-// `lang="pugish"`, a stub template language whose tags are `name(attr, attr)`), with directives injected.
-const directiveScope = 'entity.other.attribute-name.dir', dirPunct = 'punctuation.separator.dir';
-const sfc = { ...grammar, name: 'sfc', scopeName: 'text.sfc', elements: { ...grammar.elements!,
-  rawText: [{ tags: ['tpl', 'scr'], token: 'RawText', ignoreCase: true, ignoreSelfClose: true, embed: { tpl: { default: 'text.html.basic', lang: { raw: 'source.raw', pugish: 'text.pugish', gone: 'source.gone' }, nests: true,
-    componentName: seq(range('A', 'Z'), star(range('a', 'z'))) },
-    // a force-close block (begin/while body) whose default is `source.expr`; `gone` is a declared dialect whose grammar is absent
-    scr: { default: 'source.expr', lang: { gone: 'source.gone' }, forceClose: true } } }] },
-  markup: { ...grammar.markup!,
-  customBlockEmbed: { cgone: 'source.cgone' },   // a custom-block dialect whose grammar is absent
-  inject: { exprEmbed: 'source.expr.embedded', exprInclude: 'source.expr', directives: {
-    scopeName: 'sfc.directives', repoKey: 'sfc-directives', selector: [{ scope: 'meta.tag' }],
-    control: [{ match: 'v-if', scope: 'keyword.control.dir' }], shorthand: [{ char: '@', scope: 'punctuation.shorthand.dir' }],
-    prefix: 'v-', nameScope: directiveScope, eqScope: dirPunct, attributeDelimiters: ['(', ',', ')'], argumentSeparator: ':', modifier: '.',
-    attributeEmbed: [{ namePattern: 'css', embed: 'source.cssish' }] } } } };
+// The SFC-shaped markup (test/fixtures/sfc.ts): the raw-block and inject options no repository grammar declares.
 const stubs: Record<string, object> = {
   'source.raw': { scopeName: 'source.raw', patterns: [] },
   'source.expr': { scopeName: 'source.expr', patterns: [{ match: '\\w+', name: 'variable.expr' }] },
