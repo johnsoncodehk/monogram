@@ -2,7 +2,7 @@ import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { markupOf } from '../grammar/markup-view.ts';
 import { generateInjections, languageOf, loweredRules, markupRulePatterns, scopeLanguage, suffixed } from './tm-rule-lowering.ts';
 import type { ContextualScope, Grammar, MarkupConfig, RuleExpr, TokenDecl } from '../grammar/types.ts';
-import { anyTagEmbeds, embedsOf, rawTextEmbed } from '../grammar/embeds.ts';
+import { anyTagEmbeds, contentEmbeds, embedsOf, rawTextEmbed } from '../grammar/embeds.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { analyzeGrammar, directivesOf, findEntryRule } from '../grammar/grammar-analysis.ts';
 import { regionView, expandArms, operandEntry, tagNameContextualScope, type RegionView } from './region-view.ts';
@@ -1987,7 +1987,20 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     return { name, begin: escapeRegex(m.comment!.open), end: escapeRegex(m.comment!.close), captures: { '0': { name: `punctuation.definition.comment.${languageOf(name, sfx, grammar)}` } } };
   };
   if (m.comment) {
-    repository['comment'] = commentRule(topCommentEntry(grammar)?.scope ?? commentScope!, L);
+    const plain = commentRule(topCommentEntry(grammar)?.scope ?? commentScope!, L);
+    // A content embed of the top-level comment (the comment token within the entry rule): its content, when it begins
+    // with the embed's `head`, is the embed's language, the head's pieces in their scopes; another comment is plain.
+    const entry = findEntryRule(grammar), embeds = contentEmbeds(grammar).filter(e => e.token === m.comment!.token);
+    for (const e of embeds) if (e.within !== entry || !e.head?.length || !drawsTopComment(grammar)) throw new Error(`embeds: the content embed of the comment token '${e.token}' is drawn only on the top-level comment (\`within\` the entry rule, beside an \`elements.root.rawText\` entry with \`tags: '*'\`) and with a \`head\` (a comment whose content begins with it)`);
+    const punct = plain.captures!['0'];
+    const headed = embeds.map((e): TmPattern => {
+      const pieces = e.head!.map(h => h.scope === undefined ? `(?:${tokenPatternToRegex(h.pattern)})` : `(${tokenPatternToRegex(h.pattern)})`);
+      const caps: Record<string, typeof punct> = { '1': punct };
+      e.head!.filter(h => h.scope !== undefined).forEach((h, i) => { caps[String(i + 2)] = { name: suffixed(h.scope!, L, grammar) }; });
+      return { name: plain.name, begin: `(${escapeRegex(m.comment!.open)})${pieces.join('')}`, beginCaptures: caps, end: `(${escapeRegex(m.comment!.close)})`,
+        endCaptures: { '1': punct }, contentName: e.scope ?? e.language, patterns: [{ include: e.include ?? e.language }] };
+    });
+    repository['comment'] = headed.length ? { patterns: [...headed, plain] } : plain;
     top.push({ include: '#comment' });
   }
 
@@ -2687,13 +2700,13 @@ export function textmateRefusals(grammar: Grammar): HighlighterRefusal[] {
   return tmRefusalsOf.get(grammar) ?? [];
 }
 
-// The `contextualScopes` entry a markup TextMate grammar draws on the comments of its top level: the comment token within
-// the entry rule alone, where the comment is a direct item of that rule (the file's top-level text is the entry rule's).
-// The flat TextMate grammar's top level holds only the entry rule's text when every root tag opens a block (an
-// `elements.root.rawText` entry with `tags: '*'`, as `root.highlight.tagName` needs); otherwise no entry is drawn there.
-function topCommentEntry(grammar: Grammar): ContextualScope | undefined {
+// Whether a markup TextMate grammar draws the comments of its top level as the entry rule's: the comment token is a direct
+// item of that rule (the file's top-level text is the entry rule's), and the flat TextMate grammar's top level holds only
+// the entry rule's text, which it does when every root tag opens a block (an `elements.root.rawText` entry with
+// `tags: '*'`, as `root.highlight.tagName` needs).
+function drawsTopComment(grammar: Grammar): boolean {
   const m = markupOf(grammar), entry = findEntryRule(grammar), token = m?.comment?.token;
-  if (token === undefined || !(m!.rootRawText ?? []).some(r => r.tags === '*')) return undefined;
+  if (token === undefined || !(m!.rootRawText ?? []).some(r => r.tags === '*')) return false;
   const direct = (x: RuleExpr): boolean => {
     switch (x.type) {
       case 'seq': case 'alt': return x.items.some(direct);
@@ -2703,7 +2716,13 @@ function topCommentEntry(grammar: Grammar): ContextualScope | undefined {
     }
   };
   const body = grammar.rules.find(r => r.name === entry)?.body;
-  if (!body || !direct(body)) return undefined;
+  return !!body && direct(body);
+}
+// The `contextualScopes` entry a markup TextMate grammar draws on the comments of its top level: the comment token within
+// the entry rule alone.
+function topCommentEntry(grammar: Grammar): ContextualScope | undefined {
+  if (!drawsTopComment(grammar)) return undefined;
+  const entry = findEntryRule(grammar), token = markupOf(grammar)!.comment!.token;
   return (grammar.contextualScopes ?? []).find(e => 'token' in e && e.token === token && e.within.length === 1 && e.within[0] === entry);
 }
 

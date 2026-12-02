@@ -301,6 +301,16 @@ embedCheck('attributeLanguage: a block tag\'s attribute value is `string.quoted.
     name('tpl', 1) === 'entity.name.tag.tpl.sfc' && sfcScopes(src, '<tpl v-if').at(-1) === 'punctuation.definition.tag.begin.sfc'
     && name('div', 0) === 'entity.name.tag.html' && sfcScopes(src, '<div').at(-1) === 'punctuation.definition.tag.begin.html');
 }
+// A content embed's `head` on the top-level comment: a comment that begins with it is the embed's language after it, the
+// head's pieces in their scopes; another top-level comment and a comment in the `tpl` body stay plain.
+{
+  const src = '<!-- @key a -->\n<!-- note a -->\n<tpl>\n<!-- @key a -->\n</tpl>';
+  const at = (nth: number) => sfcScopes(src, 'a', nth);
+  embedCheck('comment head: `@` and the name in their scopes, the rest the embed\'s language',
+    sfcScopes(src, '@').includes('punctuation.definition.option.sfc') && sfcScopes(src, 'key').includes('keyword.other.option.sfc') && at(0).includes('variable.expr'));
+  embedCheck('comment head: a comment without the head, and a comment in the markup body, are plain',
+    !at(1).includes('variable.expr') && !at(2).includes('variable.expr') && at(2).includes('comment.block.html'));
+}
 // An attribute embed's `valueScope` is over its value, the quotes and the content, on one line and over lines.
 {
   const src = '<scr generic="T extends U">\n</scr>\n<scr generic="T,\n U">\n</scr>';

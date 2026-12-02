@@ -148,6 +148,7 @@ class Lowering {
       if (e.within !== undefined && d < 0) continue;
       if (d > depth) { best = e; depth = d; }
     }
+    if (best && 'head' in best && best.head) throw new Error(`embeds: the content embed of token '${token}' has a \`head\`, which is drawn only on a markup grammar's top-level comment`);
     return best;
   }
 

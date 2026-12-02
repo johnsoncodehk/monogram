@@ -7,7 +7,7 @@
 // that `vue.monogram.ts` states. Read by test/raw-text-case-sites.ts.
 import { tokens as H, elements, embeds, markup, markupRules, scopes } from '../../html.ts';
 import type { MarkupFacts } from '../../src/grammar/types.ts';
-import { type EmbedDecl, adjacent, alt, defineGrammar, many, noneOf, notFollowedBy, oneOf, opt, plus, range, rule, seq, star, token } from '../../src/api.ts';
+import { type EmbedDecl, adjacent, alt, defineGrammar, followedBy, many, noneOf, notFollowedBy, oneOf, opt, plus, range, rule, seq, star, token } from '../../src/api.ts';
 
 export const directiveScope = 'entity.other.attribute-name.dir', dirPunct = 'punctuation.separator.dir';
 const { Name, VoidName, AttrValue, UnquotedValue, Text, RawText, Comment } = H;
@@ -75,6 +75,9 @@ export default defineGrammar({
     { token: BlockText, tag: '*', language: 'source.raw', lang: { cgone: 'source.cgone', yamlish: 'source.yamlish', html: 'text.html.basic' } },
     // a directive's value is an expression
     { token: AttrValue, within: Directive, language: 'source.expr', scope: 'source.expr.embedded' },
+    // a top-level comment `<!-- @name value -->`: `@` and the name in their scopes, the value an expression (another is plain)
+    { token: Comment, within: Document, language: 'source.expr', head: [{ pattern: star(space) }, { pattern: '@', scope: 'punctuation.definition.option' },
+      { pattern: plus(oneOf(range('a', 'z'))), scope: 'keyword.other.option' }, { pattern: followedBy(space) }] },
   ],
   // (no optional end tags: the root's raw list counts open elements)
   markup: withoutOptionalEnds(markup),
