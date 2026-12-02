@@ -79,6 +79,9 @@ class Lowering {
   private readonly suffix: string;
   private readonly assign: string | undefined;                     // the region's attribute assign (`tagTokens` `after`)
   private readonly specText = new Map<RuleExpr, TokenPattern>();   // a `when` sibling item → its text
+  // The host's attribute delimiters while an injected attribute is lowered (pug's `(` `,` `)`): they end every piece of
+  // the attribute, not only the attribute (`div(@click)`: `)` is no part of the name `click`).
+  private hostOut: string[] = [];
   private spec: AttributeEmbed | undefined;                         // the attribute-value embed being contributed
   readonly embedScopes = new Set<string>();                         // scopes of the embeds lowered (the selector guard)
   private readonly valuePatterns: TmRule[] | undefined;             // drawn inside a plain quoted value (the markup's entities)
@@ -183,10 +186,15 @@ class Lowering {
   private frame(e: EmbedOf, open: string): string | undefined {
     return 'string' in e && e.string && quoteScope(open) ? this.scoped(quoteScope(open)!) : undefined;
   }
+  // A token's regex in an attribute: an undelimited token stops at the host's attribute delimiters (an `open … close`
+  // token keeps its body: `(` `)` inside a quoted value are the value's).
+  private tokenRe(t: TokenDecl): string {
+    return tokenPatternToRegex(this.hostOut.length && !Lowering.delimited(t.pattern) ? withoutChars(t.pattern, this.hostOut) : t.pattern);
+  }
   private embedded(t: TokenDecl, e: EmbedOf, capture: boolean): Lowered {
     const parts = Lowering.delimited(t.pattern);
     if (!parts) {
-      const re = tokenPatternToRegex(t.pattern);
+      const re = this.tokenRe(t);
       return capture ? { re: `(${re})`, caps: [this.contentCapture(e)] } : { re: `(?:${re})`, caps: [] };
     }
     const res: string[] = [], caps: TmCapture[] = [];
@@ -279,7 +287,7 @@ class Lowering {
         }
         const e = this.embedOf(t.name, ctx.path);
         if (e) return this.embedded(t, e, capture);
-        const s = this.tokenScope(t, ctx), re = tokenPatternToRegex(t.pattern);
+        const s = this.tokenScope(t, ctx), re = this.tokenRe(t);
         const q = s === undefined ? this.quoted(t, capture) : null;
         if (q) return q;
         return capture && s ? { re: `(${re})`, caps: [{ name: s }] } : { re: `(?:${re})`, caps: [] };
@@ -451,6 +459,11 @@ class Lowering {
 
   // One attribute arm → one TextMate rule.
   attributeArm(arm: RuleExpr, rule: string, host: string[], who: string, scopes: string[] = []): TmRule {
+    const outer = this.hostOut;
+    this.hostOut = host;
+    try { return this.attributeArmIn(arm, rule, host, who, scopes); } finally { this.hostOut = outer; }
+  }
+  private attributeArmIn(arm: RuleExpr, rule: string, host: string[], who: string, scopes: string[]): TmRule {
     const name = scopes.length ? { name: scopes.map(x => this.scoped(x)).join(' ') } : {};
     const el = this.g.elements!;
     const ctx: Ctx = { path: [rule], who };
@@ -557,8 +570,13 @@ class Lowering {
     this.spec = e;
     try {
       return arms.map(({ arm, rule, scopes }) => {
-        for (const i of (arm as { items: RuleExpr[] }).items) if (i.type === 'ref' && i.name === e.when.sibling) this.specText.set(i, e.when.text);
-        return this.attributeArm(arm, rule, host, who, scopes);
+        // The name is `when.text` whole: the pieces that would continue it (the items touching the sibling) are dropped,
+        // so `style2` / `style:x` is no `style`.
+        const items = (arm as { items: RuleExpr[] }).items, at = items.findIndex(i => i.type === 'ref' && i.name === e.when.sibling);
+        let end = at + 1;
+        while (end < items.length && Lowering.glued(items[end])) end++;
+        this.specText.set(items[at], e.when.text);
+        return this.attributeArm({ ...arm, items: [...items.slice(0, at + 1), ...items.slice(end)] } as RuleExpr, rule, host, who, scopes);
       });
     } finally { this.spec = undefined; this.specText.clear(); }
   }
@@ -614,6 +632,19 @@ class Lowering {
     }
     const l = this.lower({ type: 'ref', name: t.name }, ctx, true, true);
     return { match: l.re, captures: captureObject(l.caps) };
+  }
+}
+
+// A token pattern that matches none of `chars` where it matches a character class or any character (its literals stay).
+function withoutChars(p: TokenPattern, chars: string[]): TokenPattern {
+  if (typeof p === 'string') return p;
+  const cls = { type: 'charClass' as const, negate: false, items: chars.map(c => ({ type: 'char' as const, value: c })) };
+  switch (p.type) {
+    case 'anyChar': return { type: 'charClass', negate: true, items: cls.items };
+    case 'charClass': return p.negate ? { ...p, items: [...p.items, ...cls.items] } : { type: 'seq', items: [{ type: 'lookahead', negate: true, body: cls }, p] };
+    case 'seq': case 'alt': return { ...p, items: p.items.map(i => withoutChars(i, chars)) };
+    case 'repeat': return { ...p, body: withoutChars(p.body, chars) };
+    default: return p;
   }
 }
 
