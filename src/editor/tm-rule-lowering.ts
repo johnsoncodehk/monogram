@@ -41,7 +41,7 @@
 //   or nothing, an embedded `open … close` token before another part of a tail item, a `when` embed
 //   whose sibling is no direct item of any arm.
 import type { AttributeEmbed, ContentEmbed, Grammar, InjectClause, Injection, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
-import { attributeEmbeds, contentEmbeds } from '../grammar/embeds.ts';
+import { attributeEmbeds, contentEmbeds, rawTextEmbed } from '../grammar/embeds.ts';
 
 import { tokenPatternFirstCharSet, tokenPatternToRegex } from '../grammar/token-pattern.ts';
 import { escapeRegex } from '../grammar/grammar-utils.ts';
@@ -558,10 +558,17 @@ export function generateInjections(grammar: Grammar): { files: InjectionGrammar[
   const files: InjectionGrammar[] = [], repository: Record<string, { patterns: TmRule[] }> = {};
   const main = grammar.scopeName ?? `source.${grammar.name}`;
   const suffix = main.split('.').slice(1).join('.');
+  // Where this grammar draws the injected constructs itself: the markup body of a root tag (Vue's `<template>`),
+  // under its scope. An injection does not fire there (its host scope may be that body's, `text.html.derivative`).
+  const own = (grammar.elements?.root?.rawText ?? []).flatMap(r => r.unlessAttribute && r.tags !== '*' ? r.tags.map(tag => {
+    const scope = rawTextEmbed(grammar, r.token, tag)?.language;
+    if (scope === undefined && grammar.manifest?.injections?.length) throw new Error(`manifest.injections: the markup body of <${tag}> (elements.root.rawText) has no scope to exclude the injections from: declare its language (an embeds entry { token: '${r.token}', tag: ['${tag}'], language })`);
+    return `${main} ${scope}`;
+  }) : []);
   for (const inj of grammar.manifest?.injections ?? []) {
     const l = new Lowering(grammar, suffix);
     repository[inj.repoKey] = { patterns: inj.contribute.flatMap(c => l.contribution(c, inj)) };
-    files.push({ $schema, scopeName: inj.scopeName, injectionSelector: selectorOf(inj.selector, l.embedScopes), patterns: [{ include: `${main}#${inj.repoKey}` }] });
+    files.push({ $schema, scopeName: inj.scopeName, injectionSelector: selectorOf(inj.selector, [...l.embedScopes, ...own]), patterns: [{ include: `${main}#${inj.repoKey}` }] });
   }
   return { files, repository };
 }

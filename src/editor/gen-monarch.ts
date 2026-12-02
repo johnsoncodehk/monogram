@@ -1,5 +1,5 @@
 import type { Grammar, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
-import { markupOf, codeRegionOf } from '../grammar/markup-view.ts';
+import { markupOf, refuseTemplateFacts, codeRegionOf } from '../grammar/markup-view.ts';
 import { regionView, tagNameContextualScope, type RegionView, type NameShape } from './region-view.ts';
 import { directivesOf, markupAttributeNameToken } from '../grammar/grammar-analysis.ts';
 import { rawTextEmbed } from '../grammar/embeds.ts';
@@ -167,6 +167,7 @@ function detectAngleBrackets(grammar: Grammar): AngleInfo | null {
 // are split into states to keep the `<`/`>` delimiter distinct from the tag name.
 function generateMarkupMonarch(grammar: Grammar): MonarchLanguage {
   const m = markupOf(grammar)!;
+  refuseTemplateFacts(m, 'monarch');
   const idTok = grammar.tokens.find(t => t.identifier);
   const name = idTok ? tokenPatternSource(idTok) : '[a-zA-Z][\\w:.-]*';
   const attrName = tokenPatternSource(markupAttributeNameToken(grammar, 'monarch'));

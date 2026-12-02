@@ -199,17 +199,34 @@ const sfcTm = await new Registry({
   getInjections: (sn: string) => sn === 'text.sfc' ? injections.map(i => i.scopeName) : undefined,
 }).loadGrammar('text.sfc');
 const sfcScopes = (src: string, text: string, nth = 0) => { let i = -1; for (let k = 0; k <= nth; k++) i = src.indexOf(text, i + 1); return chainAt(tokenize(sfcTm!, src), i); };
-// A NESTING block (markup.templateBody `nests`): a nested `<tpl …>` must not end the block: the text after the nested
-// close (`y`) is still the block's HTML body. Its `lang` dialect and a longer name (`<tpl-x>`) do not nest.
+// A root block whose body is MARKUP (root.rawText `unlessAttribute`: a `tpl` without `lang`): drawn by the grammar's
+// own patterns under the embed's scope, ending at its MATCHING close: a nested `<tpl …>` does not end it, and the text
+// after the nested close (`y`) is still the body. A `lang` dialect body and a longer name (`<tpl-x>`) do not nest.
 {
   const inBody = (src: string, text: string) => sfcScopes(src, text).includes('text.html.basic');
-  embedCheck('nests: text after a nested `<tpl a="1">…</tpl>` is still the block body',
+  embedCheck('markup body: text after a nested `<tpl a="1">…</tpl>` is still the block body',
     inBody('<tpl>\n<div>\n<tpl a="1">x</tpl>\n<p>y</p>\n</div>\n</tpl>', 'y'));
-  embedCheck('nests: same with the nested start tag over two lines and the root start tag over two lines',
+  embedCheck('markup body: text after a nested `<tpl v-if>` / `<tpl @go>` (directives) over lines is still the body',
+    inBody('<tpl>\n<tpl v-if>\n<tpl @go="a">\nx\n</tpl>\n</tpl>\n<p>y</p>\n</tpl>', 'y'));
+  embedCheck('markup body: same with the nested start tag over two lines and the root start tag over two lines',
     inBody('<tpl\n class="r">\n<tpl\n a="1">x</tpl>\n<p>y</p>\n</tpl>', 'y'));
-  embedCheck('nests: a self-closing nested `<tpl a />` opens no level', !inBody('<tpl>\n<tpl a />\n</tpl>\n<p>y</p>', 'y'));
-  embedCheck('nests: `<tpl-x>` is another element', !inBody('<tpl>\n<tpl-x>\n</tpl>\n<p>y</p>', 'y'));
-  embedCheck('nests: a `lang` dialect body ends at the first close', !inBody('<tpl lang="raw">\n<tpl>\n</tpl>\n<p>y</p>', 'y'));
+  embedCheck('markup body: a self-closing nested `<tpl a />` opens no level', !inBody('<tpl>\n<tpl a />\n</tpl>\n<p>y</p>', 'y'));
+  embedCheck('markup body: `<tpl-x>` is another element', !inBody('<tpl>\n<tpl-x>\n</tpl>\n<p>y</p>', 'y'));
+  embedCheck('markup body: `lang=""` and `lang="html"` keep the markup body', inBody('<tpl lang="">\n<tpl>\n</tpl>\n<p>y</p>\n</tpl>', 'y') && inBody('<tpl lang=\'html\'>\n<tpl>\n</tpl>\n<p>y</p>\n</tpl>', 'y'));
+  embedCheck('markup body: a `lang` dialect body ends at the first close', !inBody('<tpl lang="raw">\n<tpl>\n</tpl>\n<p>y</p>', 'y'));
+  // a capitalised tag is an ordinary tag of the body (no option names it): `<Div />` is not HTML's `<div>`, `<Input>` not void
+  const tagEnd = (src: string, text: string, nth = 0) => sfcScopes(src, text, nth);
+  const cap = '<tpl>\n<div>\n<Div @go="a" />\n<Input></Input>\n</div>\n</tpl>';
+  embedCheck('markup body: `<Div …/>` is a tag of the body (`entity.name.tag.html`), nothing flagged', tagEnd(cap, 'Div').includes('entity.name.tag.html') && !tagEnd(cap, 'Div').some(x => x.startsWith('invalid')));
+  embedCheck('markup body: its `/>` is the tag end', tagEnd(cap, '/>').includes('punctuation.definition.tag.end.html'));
+  embedCheck('markup body: `<Input></Input>`: both tags are tags of the body, the close is no stray',
+    tagEnd(cap, 'Input').includes('entity.name.tag.html') && tagEnd(cap, 'Input', 1).includes('entity.name.tag.html') && tagEnd(cap, '</', 0).includes('punctuation.definition.tag.begin.html'));
+  // the body's directives are this grammar's (the injection excludes the body): each scope once on the stack
+  const once = (src: string, text: string, scope: string) => sfcScopes(src, text).filter(x => x === scope).length === 1;
+  embedCheck('markup body: a directive applies in it, drawn once', once(cap, '@', 'punctuation.shorthand.dir') && once(cap, 'go', directiveScope));
+  // a `<tpl>` inside a `scr` block's string is the script's text, and a block after it is still a block
+  const scr = '<scr>\'<tpl></tpl>\'</scr>\n<tpl>\n<p>y</p>\n</tpl>';
+  embedCheck('markup body: `<tpl>` in a `scr` string is script text', !sfcScopes(scr, 'tpl').some(x => x.startsWith('entity.name.tag')) && inBody(scr, 'y'));
 }
 // A block's default embed applies only to a start tag that does not select a DECLARED dialect. A dialect
 // whose grammar the editor lacks (`gone`: nothing resolves `source.gone`) leaves its body plain, not drawn
@@ -245,15 +262,8 @@ const sfcScopes = (src: string, text: string, nth = 0) => { let i = -1; for (let
   embedCheck('attributeDelimiters: `@` right after `(` is the directive shorthand', sfcScopes(src, '@').includes('punctuation.shorthand.dir'));
   embedCheck('attributeDelimiters: `v-if` right after `,` and before `)` is the control directive', sfcScopes(src, 'v-if').includes('keyword.control.dir'));
 }
-// A component start tag in the block body is the host's (markup.templateBody `componentName`), with injected directives.
-{
-  const src = '<tpl>\n<div>\n<Comp @go="a" />\n</div>\n</tpl>';
-  embedCheck('componentName: `<Comp …/>` in the block body is a host tag', sfcScopes(src, 'Comp').includes('entity.name.tag.sfc'));
-  embedCheck('componentName: its `/>` is the host tag end', sfcScopes(src, '/>').includes('punctuation.definition.tag.end.sfc'));
-  embedCheck('componentName: a directive applies in it', sfcScopes(src, '@').includes('punctuation.shorthand.dir'));
-}
-// An attribute whose value embeds a language inside the injected tags (an attribute embed the injection contributes).
-embedCheck('injected attribute embed: `css="color: red"` in the template body embeds its language',
+// An attribute whose value embeds a language, in the markup body's tags.
+embedCheck('attribute embed: `css="color: red"` in the template body embeds its language',
   sfcScopes('<tpl>\n<div css="color: red"></div>\n</tpl>', 'color').includes('source.cssish'));
 // The block tag's attributes are the inherited markup's (attributeLanguage: html.ts declares 'html').
 embedCheck('attributeLanguage: a block tag\'s attribute value is `string.quoted.double.html` in the dialect',

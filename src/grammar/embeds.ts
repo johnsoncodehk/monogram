@@ -23,8 +23,10 @@ export function embedsOf(grammar: EmbedSource): readonly Embed[] {
     if (!root && (e.when !== undefined || e.tag === '*' || e.lang !== undefined || e.forceClose !== undefined)) no("has `when`, `tag: '*'`, `lang` or `forceClose`, which only a root element region (a markup file) renders so far");
     if (e.tag !== undefined) {
       const decls = raw.filter((r) => r.token === e.token);
+      // a tag the root's own list makes raw (named, or any name by '*') is lexed raw at the top level
+      const rootDecls = (grammar.elements?.root?.rawText ?? []).filter((r) => r.token === e.token);
       if (e.tag === '*' && !(grammar.elements?.root?.rawText ?? []).some((r) => r.token === e.token && r.tags === '*')) no("has `tag: '*'`, but no `elements.root.rawText` entry with `tags: '*'` lexes that token (a block of any tag is raw text only at the root)");
-      if (e.tag !== '*' && !decls.length) no('has `tag`, but no `elements.rawText` declaration lexes that token');
+      if (e.tag !== '*' && !decls.length && !rootDecls.length) no('has `tag`, but no `elements.rawText` (or `elements.root.rawText`) declaration lexes that token');
       if (e.tag === '*') {
         if (!e.lang || e.language !== undefined) no("with `tag: '*'` needs `lang` and no `language` (a block of any tag is embedded only when its `lang` selects a language)");
         for (const v of Object.keys(e.lang!)) {
@@ -34,7 +36,7 @@ export function embedsOf(grammar: EmbedSource): readonly Embed[] {
       } else {
         if (e.language === undefined) no("has no `language` (the body's language when no `lang` value selects one)");
         for (const tag of e.tag) {
-          if (!decls.some((r) => r.tags.includes(tag))) no(`names tag '${tag}', which no \`elements.rawText\` declaration of token '${e.token}' lists`);
+          if (!decls.some((r) => r.tags.includes(tag)) && !rootDecls.some((r) => r.tags === '*' || r.tags.includes(tag))) no(`names tag '${tag}', which no \`elements.rawText\` (or \`elements.root.rawText\`) declaration of token '${e.token}' lists`);
           if (seen.has(`${e.token} ${tag}`)) no(`names tag '${tag}', which an earlier entry for the same token names`);
           seen.add(`${e.token} ${tag}`);
         }
@@ -75,7 +77,7 @@ function refuseMovedFields(grammar: EmbedSource): void {
     throw new Error(`${field}: an embed is declared in the grammar's \`embeds\` list now, as ${entry}`);
   };
   for (const r of grammar.elements?.rawText ?? []) {
-    if ('embed' in r) moved('elements.rawText[].embed', `one entry per tag { token: '${r.token}', tag: [<tag>], language: <default>, lang?: { <value>: <scope> }, forceClose? } (\`nests\` / \`componentName\` go to \`markup.templateBody\`)`);
+    if ('embed' in r) moved('elements.rawText[].embed', `one entry per tag { token: '${r.token}', tag: [<tag>], language: <default>, lang?: { <value>: <scope> }, forceClose? }`);
   }
   const m = grammar.markup as Record<string, unknown> | undefined;
   if (m && 'attributeEmbed' in m) moved('markup.attributeEmbed', '{ token: <the value token>, when: { sibling: <the attribute-name token>, text: <namePattern> }, language: <embed>, include?, valuePatterns? }');
