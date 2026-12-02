@@ -58,6 +58,9 @@ export interface RelexMode {
   elements: boolean;
   // Raw-text elements: the lexer keeps each element frame's tagOpen token index (tagAt).
   raw: boolean;
+  // A root region: its frame stays at the bottom of the stack (the lexer pushes it on an empty one),
+  // and a token's depth does not count it: the root's children are depth 0, as code outside frames.
+  root: boolean;
   // The kinds of the region's own tokens: they carry no literal id (parser-ir.ts regionKids).
   regionKids: number[];
   // The tokens carry flags beyond nl (an indent grammar's Tok.fl): the meta keeps them, so the Doc's
@@ -82,9 +85,8 @@ export interface RelexMode {
 }
 
 export function relexMode(ir: ParserIR): RelexMode {
-  // Markup mode's lexer state (the mode and the tag's name) is not recorded per token: no window.
   // An indent grammar's lexer is whole-text (indent-family.ts): no window either.
-  const window = !ir.markup && !ir.indent && ((!ir.regexCtx && !ir.tpl) || !ir.newlineCfg);
+  const window = !ir.indent && ((!ir.regexCtx && !ir.tpl) || !ir.newlineCfg);
   const ids = buildLexIdPlan(ir);
   const newline = window && !!ir.newlineCfg;
   const regex = window && !!ir.regexCtx;
@@ -95,6 +97,7 @@ export function relexMode(ir: ParserIR): RelexMode {
     template: window && !!ir.tpl,
     elements: window && !!ir.elements,
     raw: window && !!ir.elements?.rawText.length,
+    root: window && !!ir.elements?.root,
     regionKids: regionKids(ir, ids),
     tokFl: !!ir.indent,
     kidNl: newline ? kidOf(ids, ir.newlineCfg!.token) : -1,
@@ -211,7 +214,7 @@ function stepToks(m: RelexMode, list: string, each: Stmt[]): Stmt[] {
   ];
 }
 // The template depth right after the step's token t (a total step counts the tails after t).
-const depthNow = (m: RelexMode): Expr => (m.total && m.kidTpl.length ? add(len('templateStack'), 'rem') : len('templateStack'));
+const depthNow = (m: RelexMode): Expr => (m.total && m.kidTpl.length ? add(len('templateStack'), 'rem') : m.root ? call('relexRootDepth', 'templateStack') : len('templateStack'));
 
 // Meta for a freshly lexed token: the token plus the lexer state right after it.
 function metaOf(m: RelexMode, t: string): Expr {
@@ -244,6 +247,16 @@ const relexDepthFn = (): Fn => ({
   ],
 });
 
+// A root region's frames open: the stack less the root frame, which counts only while it holds a
+// tag's state (in the root's children, its plain value, the token is at depth 0).
+const rootDepthFn = (): Fn => ({
+  name: 'relexRootDepth',
+  doc: 'The frames open in a root region: the stack less the root frame unless it holds a tag\'s state.',
+  params: [{ name: 'stack', ty: 'depths' }],
+  ret: ['int'],
+  body: [if_(eq(at('stack', I(0)), I(2)), [ret(sub(len('stack'), I(1)))]), ret(len('stack'))],
+});
+
 // Lexer state at the resume point, recovered from the anchor token `anchor` = oldToks[rb].
 function restoreFromAnchor(m: RelexMode): Stmt[] {
   const s: Stmt[] = [set('scanOff', mi('anchor', 'end'))];
@@ -273,7 +286,7 @@ function restoreFromAnchor(m: RelexMode): Stmt[] {
 // ---- functions ----
 
 function toMetaFn(tokFl: boolean): Fn {
-  const zero: RelexMode = { window: false, newline: false, regex: false, template: false, elements: false, raw: false, regionKids: [], tokFl, kidNl: -1, kidTpl: [], lidLParen: -1, look: { arms: [], over: [], reach: [] }, kidOf: () => -1, hard: [] };
+  const zero: RelexMode = { window: false, newline: false, regex: false, template: false, elements: false, raw: false, root: false, regionKids: [], tokFl, kidNl: -1, kidTpl: [], lidLParen: -1, look: { arms: [], over: [], reach: [] }, kidOf: () => -1, hard: [] };
   return {
     name: 'toMeta',
     doc: 'Stateless meta for tokens of a lexer whose meta carries no lexer state.',
@@ -562,6 +575,12 @@ function windowRelexStepFn(m: RelexMode): Fn {
             : [if_(eq(mi(at('oldToks', 'i'), 'end'), 'start'), [BREAK])]),
           if_(eq(mi(at('oldToks', 'i'), 'td'), I(0)), [set('rb', 'i'), BREAK]),
         ]),
+        // A root region: none of those is at depth 0 (a tag's tokens are, its text after it is):
+        // the anchor is the last one before them at depth 0 (the walk back below).
+        ...(m.root ? [if_(lt('rb', I(0)), [
+          set('rb', 'rb0'),
+          while_(and(ge('rb', I(0)), ne(mi(at('oldToks', 'rb'), 'td'), I(0))), [set('rb', sub('rb', I(1)))]),
+        ])] : []),
       ]),
     );
   }
@@ -714,6 +733,7 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
   const u = new UnitSets();
   if (!perToken(m)) fns.push(toMetaFn(m.tokFl));
   if (m.elements) fns.push(relexDepthFn());
+  if (m.root) fns.push(rootDepthFn());
   fns.push(scanMetaToksFn(m), scanMetaFn(m), checkStreamEqFn(m), ...editExterns(), editRangeFn(), applyEditsFn());
   if (m.window) {
     fns.push(findTokAtOffKindFn());

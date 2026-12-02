@@ -41,12 +41,18 @@ Built (the interpreter's lexer, `src/interpreter/lexer.ts`):
   void name is retagged), tag tokens tried only after a literal (`tagTokens` entry `{ token, after }`:
   HTML's unquoted value after `=`), `rawText[].ignoreSelfClose` (`<script/>` opens script data); a
   root region may omit `closeTag` (two literal tokens), `selfClose` and `hole`. Its tags are not
-  code (a `tagOpen` in one is lexed by the ordinary scan), and its non-skip text tokens are lexed
-  only in the children. TRANSITION: only the interpreter's lexer runs it; the portable lexers and
-  the markup-mode generators read the markup view derived from the same declaration (`markupOf`,
-  `src/grammar/markup-view.ts`). Exit: landing 2b (portable lexers on frames, `MarkupPlan` deleted),
-  then landing 7 (the region generators render a root region). Until 2b the portable lexers end an
-  unquoted value at JS whitespace (the corpus and `conformance/html` list those rows).
+  code where its grammar puts no `tagOpen` in a tag (below, "A tag's content"), and its non-skip text
+  tokens are lexed only in the children. The interpreter's lexer and the portable lexers run it
+  (`ElementPlan.root`). TRANSITION: the markup-mode generators read the markup view derived from
+  the same declaration (`markupOf`, `src/grammar/markup-view.ts`). Exit: landing 7 (the region
+  generators render a root region).
+- **A tag's content** (`src/grammar/grammar-analysis.ts`, read by both lexers):
+  `tagOpenInTag`: a `tagOpen` in a tag is code (type arguments; an element after `=`) only where
+  the grammar can put one there: the literal is reachable from a tag's content (an element arm's
+  items between `tagOpen` and `tagClose` / self-close, and a close tag's name) outside holes (TSX,
+  JSX: true; the dialect fixtures, HTML: false). `tagBlankOf`: a tag's whitespace is the engine's
+  minus every unit that can begin one of the region's tag tokens or its tag-name token (JSX: the
+  engine's; HTML: tab, LF, FF, CR, space, WHATWG's tag-state whitespace).
 
 Not built: nothing of the list that stood here.
 
@@ -381,9 +387,11 @@ everything inside record depth > 0 and the token after the closer may record 0. 
 the raw token is inside its frame, the close tag outside; the raw token's end is decided by the
 text after it (the first close tag), and it lies inside its element frame, so it is never an
 anchor. Root region: the interpreter's lexer keeps the root frame on the stack, so every token of
-a markup file records depth > 0 (no restart anchor), as markup mode's relex restarts at the file
-head. Planned with landing 2b (the portable relex): depth counted excluding the root frame, so a
-markup file gets depth-0 anchors (the state "root children, no open frame" is the default).
+a markup file records depth > 0 in the interpreter (it has no relex). The portable relex counts
+the root frame only while it holds a tag (`relexRootDepth`): the root's children are depth 0 (the
+state "root children, no open frame" is the lexers' start: lexFrom pushes the root frame on an
+empty stack), and when the tokens right before an edit are in a tag the anchor is the last
+depth-0 token before them.
 
 `test/incremental-grammars.ts` has the exhaustive frame class: every one-character insertion of
 the characters that open, close or change a frame, and every deletion, at every offset of
@@ -567,16 +575,19 @@ Directive openers and continuations are derived from the grammar ("Directives").
 
 ## Owed
 
-- In the portable lexers: the root region, as it is built here (markup mode itself is portable
-  through its own plan, `MarkupPlan` in `src/ir/parser-ir.ts`, not as a root region). Every other region feature is carried (`ElementPlan`:
+- In the portable lexers every region feature is carried (`ElementPlan`, the root region included:
   `tagStart`, `rawText[].unless`, `textTokens`, `directives`; the shared routines
   `lexElTagStart`, `lexElTextStop`, `lexElTrivia`, `lexElDirOpen` / `lexElDirCont`); a raw-text grammar that also declares a type-parameter signature is
   refused (the signature's rewind does not restore the raw-text tag records), and so is a
   grammar that declares both elements and `newline` mode.
-- The root region in the portable lexers and relex (landing 2b; the rows listed in
-  `test/portable-corpus.ts` and `test/html-conformance.ts` section 5 are its witnesses).
-- Whitespace in a root region's tag is the ordinary scan's (JS whitespace: `<p \u00a0a=b>` skips
-  the no-break space and lexes the attribute name `a`); WHATWG's before-attribute-name state skips
-  ASCII whitespace only (the name is `\u00a0a`). Unchanged by the root region (markup mode did the
-  same); trigger: landing 2b, which moves the interpreter and the portable lexers at once.
+- A tag's name position: `<p\u00a0a>` (parse5: one tag named `p\u00a0a`; here `p` and an attribute)
+  and `</\u00a0p>` (parse5: a comment; here a close tag) come from the Name pattern and the
+  tag-name position, not from a tag's whitespace; trigger: landing 3 (the tagName token work).
+- The relex's clause (ii) charges html's `AttrValue` (`"…"` or `'…'`) with the read of its failed
+  first alternative to the end of the text, though that attempt fails at its first unit: every
+  attribute value before an edit then blocks the anchors after it, and an edit relexes from the
+  file head (measured: median tokens relexed per edit html-text 36,469, html-dense 85,549, against
+  5 with the bound tightened). A first attempt at the tighter bound (lex-match-plan.ts `ovr`,
+  alternatives with disjoint first units) broke edited = fresh on 100 of 875 html edits and is not
+  shipped; trigger: the next change to the relex look plan.
 - Re-measuring the five undecidable JSX shapes on a larger TSX corpus.

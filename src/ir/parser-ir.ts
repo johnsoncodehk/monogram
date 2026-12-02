@@ -21,11 +21,11 @@
 // bracket NUDs (grouping, array), and mixfix LEDs (call / member / index) tried before
 // operators. buildIR THROWS on a construct outside this set rather than emit a wrong
 // parser. This is enough to derive a real JavaScript-subset parser (test/fixtures/minijs.ts).
-import { markupOf, codeRegionOf, type CodeElementRegion } from '../grammar/markup-view.ts';
-import type { Grammar, MarkupConfig, IdentifierClasses, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
+import { codeRegionOf, type CodeElementRegion } from '../grammar/markup-view.ts';
+import type { ElementRegion, Grammar, IdentifierClasses, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
-import { KIND, type MarkupContainer, analyzeGrammar, reenteredSites, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, ledConnector, tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
+import { KIND, type MarkupContainer, analyzeGrammar, reenteredSites, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, ledConnector, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
 import { nameRule, syntaxKey, type RuleNames } from '../grammar/grammar-names.ts';
 import { collectLiterals, ctxEquation, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenBlockPatternFirstCharSet, tokenPatternCharLoop, tokenPatternFirstCharSet } from '../grammar/token-pattern.ts';
@@ -146,9 +146,9 @@ type StepOp =
   | { t: 'assignTarget'; ctx: string; mask?: number }                // zero-width: the node just returned passes target context ctx (its pass bit: mask; assign-targets.ts)
   | { t: 'ctx'; keep: number; set: number; steps: Step[]; share?: number }   // parse the body in the word `(word & keep) | set` (ctxWord), then put back the one in force
   | { t: 'when'; mask: number; val: number }                   // zero-width: the context word in force passes `(word & mask) === val` (api.ts `when`)
-  | { t: 'mk'; steps: Step[] }                                  // a markup container's steps (MarkupPlan): run with the element-name register saved, and put back after
+  | { t: 'mk'; steps: Step[] }                                  // a markup container's steps (ContainerPlan): run with the element-name register saved, and put back after
   | { t: 'mkTest'; op: MkOp };                                  // zero-width, inside a `mk`: a test of the element-name register (MkOp)
-// The tests of a markup container (MarkupPlan; the interpreter's matchMarkupContainer is the oracle).
+// The tests of a markup container (ContainerPlan; the interpreter's matchMarkupContainer is the oracle).
 // open: the token just matched is the element's name (the register is its index); always true.
 // more: the next two tokens are not a start tag that ends the element (a trigger of its optional end).
 // same: the token just matched spells the element's name (case-insensitively).
@@ -742,7 +742,7 @@ export type ParserIR = {
   regexCtx: RegexCtx | null;   // null unless the grammar has a regex token with context
   tpl: TplCfg | null;          // null unless the grammar has a template token
   elements: ElementPlan | null;  // null unless the grammar declares an element region
-  markup: MarkupPlan | null;     // null unless the grammar declares markup mode
+  container: ContainerPlan | null;  // null unless the grammar has a markup container arm (optional end tags)
   newlineCfg: NewlineCfg | null;  // null unless the grammar declares `newline`
   indent?: IndentPlan;            // an indent grammar's lexer plan (absent otherwise)
   /** Token flagged `identifier` (Unicode ID_Start/ID_Continue fallback target); null if none. */
@@ -806,10 +806,24 @@ export type PortableFacts = { calleeFirstGuards: boolean };
 // (lex-family.ts elementFns); the interpreter's lexer (lexer.ts) is the oracle.
 export type ElementPlan = {
   tagOpen: string; tagClose: string; closeMarker: string;
-  holeOpen: string; holeClose: string;
+  holeOpen: string; holeClose: string;   // '' in a root region without holes (no hole is lexed)
   text: string | null;        // the children text run's token; null: children are lexed as code
-  closeTag: string; selfClose: string;
+  closeTag: string; selfClose: string;   // '' in a root region without them (a close tag is two literals; no self-close token)
+  tagOpenInTag: boolean;      // a tagOpen can stand in a tag (grammar-analysis.ts tagOpenInTag): code there
   tagTokens: string[];        // tried in a tag (outside type arguments) before the ordinary scan
+  tagAfterEq: string[];       // of tagTokens: tried only right after the attribute assign `=` (ElementRegion.tagTokens `after`)
+  textItems: string[];        // the text tokens that are no skip token: children items, never the ordinary scan's
+  tagKw: string[];            // of tagTokens: a token that carries the literal id of the keyword its text is (its first units hold a keyword's)
+  // A tag's whitespace when its own tokens take some of the engine's (grammar-analysis.ts tagBlankOf);
+  // null: the engine's, skipped by the ordinary scan as in code.
+  tagBlank: CodeRange[] | null;
+  textStopInRun: boolean;     // a text token can start inside a text run (grammar-analysis textStopInRun)
+  // A root region (ElementRegion.entry 'root'): the file is the children of a frame that never pops.
+  // `tagName`: the token at a tag's name position (right after tagOpen; a closeMarker there keeps the
+  // position); `voids`: an open tag's name of this set (ASCII case folded, as toLowerCase folds a tag
+  // name: U+212A is k) is of the `token` kind; `noSelf`: the lowercased raw-text names whose open tag
+  // ignores a self-close (the closeMarker before its tagClose is no token). null: entered from code.
+  root: { tagName: string; voids: { tags: string[]; token: string } | null; noSelf: string[] } | null;
   // An open tag whose name is one of `tags` (ASCII case folded under `ignoreCase`) has a raw body:
   // one `token` up to tagOpen + closeMarker + name (or the end), lexed in a raw frame (kind 3).
   // `unless`: a pattern tested at the body's first unit; when it matches the body is ordinary
@@ -836,12 +850,16 @@ export type ElementPlan = {
   // the _mem / LX_MEMBER table: `a?.<T>(x)` opens no element). It is lxOperandStarts in
   // src/interpreter/lexer.ts, operandStarts in target-ts.ts and target-go.ts, operand_starts in
   // target-rust.ts; a new target writes it beside its prevIsValue.
-  entry: 'always' | 'operand';
+  entry: 'always' | 'operand' | 'root';
   head: TokenPattern | null;  // after tagOpen: a type-parameter list, never an element
   // `tagOpen Name tagClose (`: decided by lexing the group as code; kept when its closer is
   // followed by one of `then`.
   signature: { pre: TokenPattern; then: string[] } | null;
 };
+
+// A root region's frame (kind 2, children, no count: it never pops); bit 4 of it marks a tag's name
+// position (the next token is the tag's name; a closeMarker there keeps it).
+export const EL_ROOT_FRAME = 2, EL_NAME_AT = 16;
 
 export type ElDirRow = { lit: string; word: boolean; block: boolean; nexts: { lit: string; word: boolean }[][] };
 
@@ -860,17 +878,21 @@ function unitClassOf(p: TokenPattern, role: string): CodeRange[] {
   return rs.map(([lo, hi]): CodeRange => [lo, hi]);
 }
 
-function elementPlanOf(grammar: Grammar, el: CodeElementRegion, identToken: string | null): ElementPlan {
+function elementPlanOf(grammar: Grammar, region: ElementRegion, identToken: string | null): ElementPlan {
+  const isRoot = region.entry === 'root';
+  // a region entered from code: its required fields checked, its root-only fields refused (codeRegionOf)
+  const el: CodeElementRegion = isRoot ? { ...region, closeTag: region.closeTag ?? '', selfClose: region.selfClose ?? '', hole: region.hole ?? { open: '', close: '' }, tagTokens: (region.tagTokens ?? []).map((t) => (typeof t === 'string' ? t : t.token)) } : codeRegionOf(grammar)!;
   const tok = (name: string, role: string): string => {
     if (!grammar.tokens.some((t) => t.name === name)) throw new Error(`portable: elements.${role}: no token named '${name}'`);
     return name;
   };
   if (grammar.newline) throw new Error('portable: elements with newline mode are out of scope');
-  const always = tagOpenOnlyOpensTags(grammar, el);
+  if (isRoot && (region.typeParameters || region.hole || region.closeTag !== undefined || region.selfClose !== undefined)) throw new Error('portable: a root region with type parameters, holes, a close-tag or a self-close token is out of scope');
+  const always = !isRoot && tagOpenOnlyOpensTags(grammar, el);
   const tp = el.typeParameters;
   if (always && tp) throw new Error(`portable: elements.typeParameters: this grammar uses '${el.tagOpen}' only to open tags`);
   // Not built in the portable lexers yet: refused, not lexed without them (docs/REGIONS.md, Owed).
-  const dir = directivesOf(grammar, el);
+  const dir = isRoot ? null : directivesOf(grammar, el);
   let directives: ElementPlan['directives'] = null;
   if (dir && (dir.openers.length || dir.continuations.length || dir.blocks.length)) {
     if (dir.refused.length) throw new Error(`portable: element directives refused: ${dir.refused.map((r) => `${r.arm} (${r.reason})`).join('; ')}`);
@@ -904,12 +926,50 @@ function elementPlanOf(grammar: Grammar, el: CodeElementRegion, identToken: stri
     const ws: TokenPattern = { type: 'repeat', body: JS_WS, min: 0, greedy: true };
     signature = { pre: { type: 'seq', items: [ws, ident.pattern, ws, el.tagClose, ws, tp.signature.open] }, then: [...tp.signature.then] };
   }
+  const ascii = (x: string) => [...x].every((c) => c.charCodeAt(0) < 128);
+  let root: ElementPlan['root'] = null;
+  const afterEq: string[] = [];
+  if (isRoot) {
+    if (region.tagName === undefined) throw new Error('portable: a root region needs elements.tagName (its tag-name position)');
+    for (const t of region.tagTokens ?? []) if (typeof t !== 'string') {
+      // the frame step reads `=` before a tag token (the printers' test of the last token's literal)
+      if (t.after !== '=') throw new Error(`portable: elements.tagTokens '${t.token}'.after: only the attribute assign '=' is carried`);
+      afterEq.push(t.token);
+    }
+    const v = region.voidTags;
+    if (v && (!v.ignoreCase || !v.tags.every(ascii))) throw new Error('portable: elements.voidTags: only ASCII names folded by case are carried');
+    if (region.rawText?.some((r) => r.ignoreSelfClose && !r.ignoreCase)) throw new Error('portable: elements.rawText: ignoreSelfClose on an exact-case declaration is not carried');
+    // The interpreter extends an identifier over the units beyond ASCII after it only where no
+    // token matched there; in a root region the ordinary scan runs in tags only, where the frame
+    // tries the tag tokens first: a tag token that may begin with every unit beyond ASCII takes them
+    // all, and the portable lexers, which extend at once, then extend none (identLike scanners).
+    if (grammar.tokens.some((t) => t.identifier || t.identifierPrefix)) {
+      const wide = (region.tagTokens ?? []).filter((t): t is string => typeof t === 'string')
+        .some((n) => { const f = info(grammar.tokens.find((t) => t.name === n)!.pattern).first; return f.some(([a, b]) => a <= 128 && b >= 0xffff); });
+      if (!wide) throw new Error('portable: a root region with an identifier token needs a tag token that may begin with every unit beyond ASCII (the interpreter extends an identifier only where none matched)');
+    }
+    root = {
+      tagName: tok(region.tagName, 'tagName'),
+      voids: v ? { tags: v.tags.map((t) => t.toLowerCase()), token: tok(v.token, 'voidTags.token') } : null,
+      noSelf: (region.rawText ?? []).filter((r) => r.ignoreSelfClose).flatMap((r) => r.tags.map((t) => t.toLowerCase())),
+    };
+  }
+  const tagTokens = (el.tagTokens ?? []).map((n) => tok(n, 'tagTokens'));
+  // a tag token whose first units hold a keyword's first carries the keyword's literal id (as the
+  // interpreter's lexKwT): the keywords of the grammar's rules
+  const kwFirst = new Set([...grammar.rules.flatMap((r) => collectLiterals(r.body)), ...grammar.precs.flatMap((l) => l.operators.map((o) => o.value))].filter(isKeywordLiteral).map((k) => k.charCodeAt(0)));
+  const tagKw = tagTokens.filter((n) => info(grammar.tokens.find((t) => t.name === n)!.pattern).first.some(([a, b]) => [...kwFirst].some((c) => c >= a && c <= b)));
   return {
     tagOpen: el.tagOpen, tagClose: el.tagClose, closeMarker: el.closeMarker,
     holeOpen: el.hole.open, holeClose: el.hole.close,
     text: el.text === undefined ? null : tok(el.text, 'text'),
-    closeTag: tok(el.closeTag, 'closeTag'), selfClose: tok(el.selfClose, 'selfClose'),
-    tagTokens: (el.tagTokens ?? []).map((n) => tok(n, 'tagTokens')),
+    closeTag: isRoot ? '' : tok(el.closeTag, 'closeTag'), selfClose: isRoot ? '' : tok(el.selfClose, 'selfClose'),
+    tagOpenInTag: tagOpenInTag(grammar, region),
+    tagTokens, tagAfterEq: afterEq, tagKw,
+    textItems: (el.textTokens ?? []).filter((t) => !grammar.tokens.find((x) => x.name === t.token)?.flags.includes('skip')).map((t) => t.token),
+    tagBlank: tagBlankOf(grammar, region),
+    textStopInRun: textStopInRun(grammar, region),
+    root,
     rawText: [...(el.rawText ?? [])].sort((a, b) => Number(!!a.ignoreCase) - Number(!!b.ignoreCase))
       .map((r) => ({ tags: [...r.tags], token: tok(r.token, 'rawText.token'), ignoreCase: !!r.ignoreCase, unless: r.unlessBodyStarts ?? null })),
     tagStart: el.tagStart === undefined ? null : unitClassOf(el.tagStart, 'elements.tagStart'),
@@ -918,7 +978,7 @@ function elementPlanOf(grammar: Grammar, el: CodeElementRegion, identToken: stri
       if (el.text === undefined) throw new Error('portable: elements.textTokens: needs a text token (elements.text)');
       return { token: tok(t.token, 'textTokens'), after: t.after === undefined ? null : unitClassOf(t.after, `elements.textTokens '${t.token}'.after`) };
     }),
-    entry: always ? 'always' : 'operand',
+    entry: isRoot ? 'root' : always ? 'always' : 'operand',
     head: tp?.head ?? null,
     signature,
   };
@@ -926,6 +986,9 @@ function elementPlanOf(grammar: Grammar, el: CodeElementRegion, identToken: stri
 
 // Whether a text token of the region is a skip token (the frame step then returns EL_SKIP for it:
 // the printers skip its span, recording a line terminator in it).
+// Whether the frame step reads that the last token is the attribute assign `=` (a nested element
+// after it, a tag token tried only after it).
+export const elementReadsEq = (e: ElementPlan): boolean => e.tagOpenInTag || e.tagAfterEq.length > 0;
 export const elementSkipsText = (ir: ParserIR): boolean => !!ir.elements?.textTokens.some((t) => ir.tokens.find((x) => x.name === t.token)?.skip);
 // The kinds of a template literal that end at its closing delimiter: the whole literal and its
 // tail (none without templates).
@@ -933,12 +996,11 @@ export const tplEndKids = (ir: ParserIR, ids: LexIdPlan): number[] => (ir.tpl ? 
 // The kinds of an element region's own tokens. They carry no literal id (0), whatever their text:
 // the parser matches a literal by its id alone, and a region token is never a literal (the
 // interpreter's lexer records 0 for them too). A Doc that rebuilds ids from text tests this class.
-// A markup-mode token carries a keyword's id when its text is one (lex-family.ts markupKeywords),
-// so it is in this class only in a grammar without keyword literals, and in markupKwKids otherwise.
-const hasKeywords = (ids: LexIdPlan): boolean => ids.lids.slice(1).some(isKeywordLiteral);
-export const regionKids = (ir: ParserIR, ids: LexIdPlan): number[] => [...elementTokens(ir.elements), ...(hasKeywords(ids) ? [] : markupTokens(ir.markup))].map((n) => kidOf(ids, n));
-/** The markup-mode tokens whose literal id a Doc rebuilds by the keyword lookup alone (MK_KW_FN). */
-export const markupKwKids = (ir: ParserIR, ids: LexIdPlan): number[] => (hasKeywords(ids) ? markupTokens(ir.markup).map((n) => kidOf(ids, n)) : []);
+// A tag token of ElementPlan.tagKw carries a keyword's id when its text is one: it is not in this
+// class but in regionKwKids.
+export const regionKids = (ir: ParserIR, ids: LexIdPlan): number[] => elementTokens(ir.elements).filter((n) => !ir.elements!.tagKw.includes(n)).map((n) => kidOf(ids, n));
+/** The region tokens whose literal id a Doc rebuilds by the keyword lookup alone (EL_KW_FN). */
+export const regionKwKids = (ir: ParserIR, ids: LexIdPlan): number[] => (ir.elements?.tagKw ?? []).map((n) => kidOf(ids, n));
 // The token names an element region lexes itself (never the ordinary scan).
 // The brace counting of an element lexer's holes (frame kinds 0 template hole, 1 element hole):
 // per punctuation literal, the frame kinds whose count it changes and by how much (a count sits
@@ -955,99 +1017,22 @@ export function elementBraceSteps(ir: ParserIR): Map<string, { delta: number; ki
     s.kinds.push(kind); steps.set(lit, s);
   };
   if (ir.tpl) { add(ir.tpl.braceOpen, 4, 0); add(ir.tpl.interpClose, -4, 0); }
-  add(e.holeOpen, 4, 1); add(e.holeClose, -4, 1);
+  if (e.holeOpen) { add(e.holeOpen, 4, 1); add(e.holeClose, -4, 1); }
   return steps;
 }
-export const elementTokens = (e: ElementPlan | null): string[] => (e ? [...(e.text ? [e.text] : []), e.closeTag, e.selfClose, ...e.tagTokens, ...e.rawText.map((r) => r.token)] : []);
+// A text token that is no skip token is a children item, lexed only in the children (the
+// interpreter's childrenOnly); a root region's void kind is given by its frames.
+export const elementTokens = (e: ElementPlan | null): string[] => (e ? [...(e.text ? [e.text] : []), ...(e.closeTag ? [e.closeTag] : []), ...(e.selfClose ? [e.selfClose] : []), ...e.tagTokens, ...e.rawText.map((r) => r.token),
+  ...e.textItems, ...(e.root?.voids ? [e.root.voids.token] : [])] : []);
 
-// ── Markup mode (MarkupConfig) as the portable lexers and parsers read it ──
-// The lexer is a three-mode machine keyed on its own tokens (text / tag / raw text): every decision
-// is the shared lexer family's (lex-family.ts markupFns); the interpreter's lexer (lexer.ts) is the
-// oracle. The parser's one special arm is the container (grammar-analysis.ts markupContainerOf,
-// shared with the interpreter): its steps are markupArmSteps.
-// What the plan refuses is what the family has no proven form for; each refusal names it.
-export type MarkupPlan = {
-  tagOpen: string; tagClose: string; closeMarker: string | null;
-  opensAfter: CharRange[] | null;       // tagOpenAfter: the units after a tagOpen that opens a tag; null: every tagOpen does
-  text: string;                         // the text run's token
-  comment: { open: string; close: string; token: string } | null;
-  raw: { tags: string[]; token: string } | null;        // lowercased tag names
-  voids: { tags: string[]; token: string } | null;      // lowercased tag names
-  assign: string | null; quotes: string[];
-  unquoted: { token: string; pattern: TokenPattern } | null;   // an unquoted attribute value: its token and the run it is
-  attrName: string | null;              // the attribute-name token, matched by its own pattern after the tag name
-  ws: TokenPattern;                     // one whitespace character the lexers skip in a tag
+// ── The markup container (an element with children whose end tag may be optional) ──
+// The parser's one special arm (grammar-analysis.ts markupContainerOf, shared with the interpreter):
+// its steps are markupArmSteps; its tests read the element-name register (lex-family.ts
+// containerFns). Parser facts of a root region, apart from its lexer facts (ElementPlan).
+export type ContainerPlan = {
   nameKinds: string[];                  // the container's name token kinds (MarkupContainer.nameTokens)
   optionalEnd: [string, string[]][];    // lowercased element name -> the lowercased start-tag names that end it
 };
-/** The engine-emitted tokens of markup mode: the lexer's machine scans them, never the ordinary scan. */
-export const markupTokens = (m: MarkupPlan | null): string[] => (m ? [m.text, ...(m.comment ? [m.comment.token] : []), ...(m.raw ? [m.raw.token] : []), ...(m.voids ? [m.voids.token] : []), ...(m.unquoted ? [m.unquoted.token] : []), ...(m.attrName ? [m.attrName] : [])] : []);
-// The characters a JavaScript regex's \s matches (the interpreter's whitespace, and its unquoted-value bound).
-const JS_SPACE = [9, 10, 11, 12, 13, 32, 0xa0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff];
-function markupPlanOf(grammar: Grammar, m: MarkupConfig, arm: MarkupContainer | null, puncts: string[]): MarkupPlan {
-  const no = (what: string): never => { throw new Error(`portable: markup mode: ${what}`); };
-  if (codeRegionOf(grammar) || grammar.newline || grammar.tokens.some((t) => t.template || t.regexContext)) no('with an element region, newline mode, a template, a regex-context or a skip token (no lexer covers the combination)');
-  if (grammar.precs.length) no('operators');
-  const ascii = (x: string) => [...x].every((c) => c.charCodeAt(0) < 128);
-  const delims = [m.tagOpen, m.tagClose, ...(m.closeMarker ? [m.closeMarker] : []), ...(m.attributeAssign ? [m.attributeAssign] : [])];
-  if (!delims.every((d) => d.length > 0 && ascii(d) && puncts.includes(d))) no('a delimiter that is not an ASCII punctuation literal of the rules');
-  // The lexers decide at a closeMarker whether it is dropped (lex-family.ts): only the marker itself may be lexed there.
-  if (m.closeMarker && puncts.some((p) => p !== m.closeMarker && p.startsWith(m.closeMarker!))) no(`a punctuation literal that begins with the close marker ${JSON.stringify(m.closeMarker)}`);
-  const names = [...(m.rawText?.tags ?? []), ...(m.voidTags ?? []), ...Object.entries(m.optionalEndTags ?? {}).flatMap(([k, v]) => [k, ...v])];
-  if (!names.every(ascii)) no('a tag name beyond ASCII');
-  // A tag name is compared by lowercasing (the interpreter's toLowerCase). That is the ASCII fold
-  // (and U+212A, which lowercases to k) only where an open tag's name is ASCII: the tag opens before
-  // an ASCII unit only (tagOpenAfter), what the ordinary scan may lex there holds ASCII units only,
-  // and no identifier's run goes on over a unit beyond ASCII (the interpreter's identifier
-  // extension, which the markup lexers leave out): an identifier-like token is taken only with an
-  // attribute-name token that is a run of a negated ASCII class, which in a tag takes every such
-  // unit first. Without an attribute-name token, a tag's attributes are the ordinary scan's tokens.
-  if (m.tagOpenAfter === undefined) no('a tag name could hold letters beyond ASCII (needs tagOpenAfter)');
-  const attr = m.attributeNameToken ? grammar.tokens.find((t) => t.name === m.attributeNameToken)?.pattern : undefined;
-  const takesWide = (p: TokenPattern | undefined): boolean => typeof p === 'object' && p.type === 'repeat' && p.min >= 1 && p.greedy && typeof p.body === 'object' && p.body.type === 'charClass' && p.body.negate && p.body.items.every((it) => (it.type === 'char' ? it.value : it.to).charCodeAt(0) < 128);
-  if (m.attributeNameToken !== undefined && !takesWide(attr)) no('an attributeNameToken that is not a run of a negated ASCII class (it takes every unit beyond ASCII in a tag)');
-  const identLike = grammar.tokens.filter((t) => t.identifier || t.identifierPrefix);
-  if (identLike.length && m.attributeNameToken === undefined) no(`identifier token ${identLike[0]!.name} without an attributeNameToken: the interpreter extends an identifier over the units beyond ASCII that follow it where no token takes them, which the markup lexers do not`);
-  // tagOpenAfter is a regex class body: single characters and a-z ranges, a backslash before a literal one.
-  const opensAfter: CharRange[] = [];
-  const body = [...m.tagOpenAfter!];
-  for (let i = 0; i < body.length; i++) {
-    let c = body[i]!;
-    if (c === '\\') { c = body[++i] ?? no('tagOpenAfter ends in a backslash'); if (/[a-zA-Z0-9]/.test(c)) no(`tagOpenAfter: the class escape \\${c}`); }
-    else if (c === '^' && i === 0) no('tagOpenAfter: a negated class');
-    let hi = c;
-    if (body[i + 1] === '-' && i + 2 < body.length) { hi = body[i + 2]!; if (hi === '\\') no('tagOpenAfter: an escaped range end'); i += 2; }
-    if (c.charCodeAt(0) > 127 || hi.charCodeAt(0) > 127) no('tagOpenAfter beyond ASCII');
-    opensAfter.push([c.charCodeAt(0), hi.charCodeAt(0)]);
-  }
-  const atName = (first: readonly CodeRange[]): boolean => first.some(([lo, hi]) => opensAfter.some(([a, b]) => lo <= b && a <= hi));
-  const region = new Set([m.textToken, m.comment?.token, m.rawText?.token, m.voidNameToken, m.unquotedValueToken, m.attributeNameToken]);
-  for (const t of grammar.tokens) {
-    if (region.has(t.name)) continue;
-    const i = info(t.pattern);
-    if (atName(i.first) && i.chars.some(([, hi]) => hi > 127)) no(`token ${t.name} may begin a tag's name and hold a character beyond ASCII`);
-  }
-  for (const p of puncts) if (atName([[p.charCodeAt(0), p.charCodeAt(0)]]) && !ascii(p)) no(`the punctuation ${JSON.stringify(p)} may begin a tag's name and holds a character beyond ASCII`);
-  const tok = (name: string | undefined, what: string): string | null => (name === undefined ? null : grammar.tokens.some((t) => t.name === name) ? name : no(`${what} names ${name}, which is not a token`));
-  const quotes = m.attributeQuotes ?? ['"', "'"];
-  const cls = (codes: number[]): TokenPattern => ({ type: 'charClass', negate: false, items: codes.map((c) => ({ type: 'char' as const, value: String.fromCharCode(c) })) });
-  const bound = [...new Set([...JS_SPACE, ...[...(quotes.join('') + m.tagOpen + m.tagClose + (m.attributeAssign ?? '=') + '`')].map((c) => c.charCodeAt(0))])];
-  const unquotedTok = m.attributeAssign ? tok(m.unquotedValueToken, 'unquotedValueToken') : null;
-  const rawTok = tok(m.rawText?.token, 'rawText.token'), voidTok = tok(m.voidNameToken, 'voidNameToken'), commentTok = tok(m.comment?.token, 'comment.token');
-  return {
-    tagOpen: m.tagOpen, tagClose: m.tagClose, closeMarker: m.closeMarker ?? null, opensAfter,
-    text: tok(m.textToken, 'textToken')!,
-    comment: m.comment && commentTok ? { open: m.comment.open, close: m.comment.close, token: commentTok } : null,
-    raw: m.rawText && rawTok ? { tags: m.rawText.tags.map((t) => t.toLowerCase()), token: rawTok } : null,
-    voids: m.voidTags && voidTok ? { tags: m.voidTags.map((t) => t.toLowerCase()), token: voidTok } : null,
-    assign: m.attributeAssign ?? null, quotes: quotes.filter((q) => q.length === 1),
-    unquoted: unquotedTok ? { token: unquotedTok, pattern: { type: 'repeat', min: 1, greedy: true, body: { ...(cls(bound) as { type: 'charClass'; negate: boolean; items: Extract<TokenPattern, { type: 'charClass' }>['items'] }), negate: true } } } : null,
-    attrName: tok(m.attributeNameToken, 'attributeNameToken'),
-    ws: cls(JS_SPACE),
-    nameKinds: arm ? [...arm.nameTokens] : [],
-    optionalEnd: arm ? [...arm.optionalEnd].map(([k, v]) => [k, [...v]]) : [],
-  };
-}
 /** The container arm's steps: its start tag with the name kept in the register, its content while no
  *  trigger start tag follows, then its end tag with the same name or, for an optional end, nothing
  *  (the interpreter's matchMarkupContainer: an ordered choice, the end tag first). */
@@ -1077,8 +1062,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
 
   const a = analyzeGrammar(grammar);
   const tokenNames = a.tokenNames;
-  const markupView = markupOf(grammar);
-  const markupArm = markupView ? markupContainerOf(grammar) : null;
+  const markupArm = markupContainerOf(grammar);
 
   // Engine-emitted tokens (`never()` pattern — NEWLINE in newline mode) are excluded from the
   // char scanner; the target lexer state machine emits them instead.
@@ -1445,9 +1429,9 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
 
   const indent = grammar.indent ? indentPlanOf(grammar, grammar.indent) : undefined;
   const identToken = grammar.tokens.find((t) => t.identifier)?.name ?? null;
-  const codeRegion = codeRegionOf(grammar);
-  const elements = codeRegion ? elementPlanOf(grammar, codeRegion, identToken) : null;
-  const markup = markupView ? markupPlanOf(grammar, markupView, markupArm, puncts) : null;
+  const elements = grammar.elements ? elementPlanOf(grammar, grammar.elements, identToken) : null;
+  if (markupArm && markupArm.items.some((it) => it.type === 'op' || it.type === 'prefix' || it.type === 'postfix')) throw new Error('portable: markup container: an operator in the container arm');
+  const container: ContainerPlan | null = markupArm ? { nameKinds: [...markupArm.nameTokens], optionalEnd: [...markupArm.optionalEnd].map(([k, v]) => [k, [...v]]) } : null;
   const identLike = [
     ...(identToken ? [identToken] : []),
     ...grammar.tokens.filter((t) => t.identifierPrefix).map((t) => t.name),
@@ -1502,7 +1486,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   // the literal's spelling: `get` is an identifier, `@new` a decorator. So the signatures share no
   // literal text and no token kind, and neither begins with a literal some kind of the other's can
   // carry (`alt(['get', …], [Ident, …])` must try the second branch when the first fails on `get`).
-  const kindsOf = literalKinds({ tokens, tpl, elements, markup, identToken, identLike, puncts });
+  const kindsOf = literalKinds({ tokens, tpl, elements, identToken, identLike, puncts });
   // ── Refusal by the complement of FIRST ──
   // A candidate whose FIRST the plain analysis does not know (a Pratt rule leads: Stmt's expression
   // statement, a for-head's expression arms) has no `first` set, so it was tried at every token. Its
@@ -1764,7 +1748,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     const f = new Set(reuse.rules.flatMap((r) => [...concrete.first1({ type: 'ref', name: r })]));
     entrySync = { lits: [...f].filter((x) => !x.startsWith(KIND)), toks: [...f].filter((x) => x.startsWith(KIND)).map((x) => x.slice(KIND.length)) };
   }
-  return { grammarName: grammar.name, entry, tokens, puncts, gtComps, rules, tokenSets, ctxWords, lookaheads, shared, forms, reuse, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, tpl, elements, markup, newlineCfg, ...(indent ? { indent } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}) };
+  return { grammarName: grammar.name, entry, tokens, puncts, gtComps, rules, tokenSets, ctxWords, lookaheads, shared, forms, reuse, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, tpl, elements, container, newlineCfg, ...(indent ? { indent } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}) };
 }
 
 // The step lists a rule runs: an rd rule's alternatives, a Pratt rule's NUD and LED arms.
@@ -3008,7 +2992,7 @@ export type LexIdPlan = {
  * delimiters admit it (templateLiterals). A superset, as those are: a kind not listed never
  * carries the literal, so a token with the literal's id has one of these kinds.
  */
-export function literalKinds(ir: Pick<ParserIR, 'tokens' | 'tpl' | 'elements' | 'identToken' | 'identLike' | 'puncts'> & { markup?: MarkupPlan | null }): (text: string) => ReadonlySet<string> {
+export function literalKinds(ir: Pick<ParserIR, 'tokens' | 'tpl' | 'elements' | 'identToken' | 'identLike' | 'puncts'>): (text: string) => ReadonlySet<string> {
   const memo = new Map<string, Set<string>>();
   return (text) => {
     let ks = memo.get(text);
@@ -3103,7 +3087,7 @@ export function buildLexIdPlan(ir: ParserIR): LexIdPlan {
   }
   if (ir.elements) {
     const e = ir.elements;
-    for (const x of [e.tagOpen, e.tagClose, e.holeOpen, e.holeClose, '=', '(', ')', ...(e.signature?.then ?? [])]) litTexts.add(x);
+    for (const x of e.root ? [e.tagOpen, e.tagClose, e.closeMarker] : [e.tagOpen, e.tagClose, e.holeOpen, e.holeClose, '=', '(', ')', ...(e.signature?.then ?? [])]) litTexts.add(x);
   }
   if (ir.newlineCfg) {
     for (const x of ir.newlineCfg.flowOpen) litTexts.add(x);
@@ -3771,7 +3755,7 @@ export type RecoveryTables = { data: number[]; ruleAt: number[]; whole: boolean;
 /** Whether total parsing measures, then builds (RecoveryTables.measure): a rule has RdRule.pick and nothing blocks it. */
 export const measureOn = (ir: ParserIR): boolean => ir.rules.some((r) => r.kind === 'rd' && r.pick !== undefined) && measureBlocked(ir).length === 0;
 export function measureBlocked(ir: ParserIR): { rule: string; reads: string[] }[] {
-  const reads = [...(hasRebind(ir) ? ['a re-bind interprets a capped operand over a sliced token list'] : []), ...(ir.markup ? ['the markup element-name register'] : [])];
+  const reads = [...(hasRebind(ir) ? ['a re-bind interprets a capped operand over a sliced token list'] : []), ...(ir.container ? ['the markup element-name register'] : [])];
   return reads.length === 0 ? [] : ir.rules.flatMap((r) => (r.kind === 'rd' && r.pick !== undefined ? [{ rule: r.name, reads }] : []));
 }
 // The rule names total parsing reserves (emit option `recovery`): its repair nodes. Their ids come
@@ -3949,12 +3933,12 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   const [errId, missId] = reservedRuleIds(ar);
   // The kinds a lexer gives by its state, not by the text at the position. Total parsing never
   // supplies one (recovery-family.ts riMiss): no text put in its place is that token.
-  // - markup (MarkupPlan): an element's name, a void element's name, raw text: which of them a text
+  // - a root region (ElementPlan.root): an element's name, a void element's name, raw text: which of them a text
   //   lexes as is decided by the tags around it (a name after a tag open, a void tag's name, the body
   //   of a raw-text tag), and the element-name register then always holds a token of the text, which
   //   its tests compare;
   // - indent (IndentPlan): the layout tokens and the block scalar: the indent stack decides them.
-  const stateKinds = ir.markup ? [...new Set([...ir.markup.nameKinds, ...(ir.markup.voids ? [ir.markup.voids.token] : []), ...(ir.markup.raw ? [ir.markup.raw.token] : [])])]
+  const stateKinds = ir.elements?.root ? [...new Set([...(ir.container?.nameKinds ?? []), ...(ir.elements.root.voids ? [ir.elements.root.voids.token] : []), ...ir.elements.rawText.map((r) => r.token)])]
     : ir.indent ? [ir.indent.indentToken, ir.indent.dedentToken, ir.indent.newlineToken, ...(ir.indent.blockScalar ? [ir.indent.blockScalar.token] : [])] : [];
   const states = stateKinds.length ? [ref(emit([stateKinds.length, ...stateKinds.map((k) => kidOf(ids, k))]))] : [];
   // The literals whose text changes how the text AROUND them lexes (indent: IndentPlan). A repair is

@@ -15,8 +15,10 @@
 // the suspect machinery could not catch bugs in it.
 import { markupOf, type CodeElementRegion } from './markup-view.ts';
 import { ZERO_WIDTH_MARKERS, ctxObserves, isZeroWidthMarker, notStaticBody, whenTest } from './grammar-utils.ts';
-import type { Grammar, RuleExpr, RuleDecl, TokenDecl } from './types.ts';
+import type { ElementRegion, Grammar, RuleExpr, RuleDecl, TokenDecl } from './types.ts';
 import { tokenPatternFirstCharSet } from './token-pattern.ts';
+import { info as patternInfoOf } from './lex-match-plan.ts';
+const patternFirst = (p: Parameters<typeof patternInfoOf>[0]): [number, number][] => patternInfoOf(p).first as [number, number][];
 
 export interface OpInfo {
   lbp: number;
@@ -351,18 +353,20 @@ export interface MarkupContainer {
   closeStart: number;       // index where the end tag begins (its tagOpen)
   closeNameIdx: number;     // index of the end tag's name (a token ref)
   nameTokens: Set<string>;  // token name(s) that carry an element name (e.g. Name)
+  tagOpen: string; closeMarker: string;   // the root region's delimiters the container's tests read
   optionalEnd: Map<string, Set<string>>;  // lowercased name → lowercased trigger start-tag names
 }
 export function markupContainerOf(grammar: Grammar): MarkupContainer | null {
-  const markup = markupOf(grammar);
-  if (!markup?.optionalEndTags) return null;
+  // the parser facts of a markup file: its root region's delimiters and its optional end tags
+  const el = grammar.elements;
+  const optionalEndTags = el?.entry === 'root' ? grammar.markup?.optionalEndTags : undefined;
+  if (!el || !optionalEndTags) return null;
   const optionalEnd = new Map<string, Set<string>>();
-  for (const [name, triggers] of Object.entries(markup.optionalEndTags)) {
+  for (const [name, triggers] of Object.entries(optionalEndTags)) {
     optionalEnd.set(name.toLowerCase(), new Set(triggers.map(t => t.toLowerCase())));
   }
   if (optionalEnd.size === 0) return null;
-  const open = markup.tagOpen, close = markup.tagClose, cm = markup.closeMarker;
-  if (!cm) return null;
+  const open = el.tagOpen, close = el.tagClose, cm = el.closeMarker;
   const tokenNames = new Set(grammar.tokens.map(t => t.name));
   const isLit = (e: RuleExpr | undefined, v: string) => !!e && e.type === 'literal' && e.value === v;
   for (const rule of grammar.rules) {
@@ -382,7 +386,7 @@ export function markupContainerOf(grammar: Grammar): MarkupContainer | null {
       if (!isLit(items[contentIdx - 1], close)) continue;   // the start tag's `>` precedes content
       return {
         arm: alt, items, openNameIdx: 1, contentIdx, closeStart: n - 4, closeNameIdx: n - 2,
-        nameTokens: new Set([openName.name, closeName.name]), optionalEnd,
+        nameTokens: new Set([openName.name, closeName.name]), optionalEnd, tagOpen: open, closeMarker: cm,
       };
     }
   }
@@ -1110,6 +1114,93 @@ export function concreteFirst(grammar: Grammar, a: ReturnType<typeof analyzeGram
     /** The grammar's literal texts a token of `kind` may be. */
     literalsOf: (kind: string): readonly string[] => ofKind.get(kind) ?? [],
   };
+}
+
+/** The engine's whitespace (ECMAScript WhiteSpace and LineTerminator: JavaScript's `\s`), as unit ranges. */
+export const ENGINE_WHITESPACE: [number, number][] = [[9, 13], [32, 32], [0xa0, 0xa0], [0x1680, 0x1680], [0x2000, 0x200a],
+  [0x2028, 0x2029], [0x202f, 0x202f], [0x205f, 0x205f], [0x3000, 0x3000], [0xfeff, 0xfeff]];
+/**
+ * The whitespace of a tag: the engine's whitespace minus every unit that can begin one of the
+ * region's tag tokens or its tag-name token (a tag's own tokens decide by their patterns: HTML's
+ * attribute name and unquoted value take a no-break space, so it is no blank there; WHATWG's tag
+ * states know tab, LF, FF, CR and space only). Null when it is the engine's whitespace (no tag
+ * token can begin with one: JSX), and every lexer then skips the engine's in a tag as in code.
+ */
+export function tagBlankOf(grammar: Pick<Grammar, 'tokens'>, region: Pick<ElementRegion, 'tagTokens' | 'tagName'>): [number, number][] | null {
+  const names = [...(region.tagTokens ?? []).map((t) => (typeof t === 'string' ? t : t.token)), ...(region.tagName !== undefined ? [region.tagName] : [])];
+  let starts: [number, number][] = [];
+  for (const n of names) {
+    const t = grammar.tokens.find((x) => x.name === n);
+    if (!t) throw new Error(`elements: no token named '${n}'`);
+    starts = starts.concat(patternFirst(t.pattern));
+  }
+  const out: [number, number][] = [];
+  for (const [lo, hi] of ENGINE_WHITESPACE) {
+    let a = lo;
+    for (let u = lo; u <= hi + 1; u++) {
+      const taken = u <= hi && starts.some(([x, y]) => u >= x && u <= y);
+      if (u > hi || taken) { if (u > a) out.push([a, u - 1]); a = u + 1; }
+    }
+  }
+  const same = out.length === ENGINE_WHITESPACE.length && out.every(([a, b], i) => a === ENGINE_WHITESPACE[i]![0] && b === ENGINE_WHITESPACE[i]![1]);
+  return same ? null : out;
+}
+
+/**
+ * Whether a `tagOpen` can stand inside a tag of the region (outside its holes): the literal is
+ * reachable from a tag's content (an element arm's items between its `tagOpen` and its `tagClose`
+ * or self-close, and a close tag's name), through rules, not through `hole.open … hole.close`.
+ * Then a `tagOpen` in a tag is code (type arguments; an element after `=`); otherwise the ordinary
+ * scan lexes it.
+ */
+// Whether a text token (ElementRegion.textTokens) can start inside a run of the text token's
+// class: only then a lexer walks the run's units for one (HTML's `<!--` starts outside `[^<]`, so
+// it is tried only at a run's start). Read by the interpreter and the portable frame step.
+export function textStopInRun(grammar: Pick<Grammar, 'tokens'>, region: Pick<ElementRegion, 'text' | 'textTokens'>): boolean {
+  if (region.text === undefined || !region.textTokens?.length) return false;
+  const tok = (n: string) => { const t = grammar.tokens.find((x) => x.name === n); if (!t) throw new Error(`elements: no token named '${n}'`); return t; };
+  const run = patternFirst(tok(region.text).pattern);
+  return region.textTokens.some(({ token }) => patternFirst(tok(token).pattern).some(([x, y]) => run.some(([u, v]) => x <= v && u <= y)));
+}
+
+export function tagOpenInTag(grammar: Grammar, region: Pick<ElementRegion, 'tagOpen' | 'tagClose' | 'closeMarker' | 'closeTag' | 'selfClose' | 'hole'>): boolean {
+  const lit = region.tagOpen;
+  const rules = new Map(grammar.rules.map((r) => [r.name, r.body]));
+  const ops = grammar.precs.flatMap((l) => l.operators.map((o) => o.value));
+  const lits = new Set<string>(), seen = new Set<string>();
+  const walk = (e: RuleExpr): void => {
+    switch (e.type) {
+      case 'literal': lits.add(e.value); return;
+      case 'ref': { const b = rules.get(e.name); if (b && !seen.has(e.name)) { seen.add(e.name); walk(b); } return; }
+      case 'seq': {
+        let hole = false;
+        for (const it of e.items) {
+          if (region.hole && it.type === 'literal' && it.value === (hole ? region.hole.close : region.hole.open)) { hole = !hole; continue; }
+          if (!hole) walk(it);
+        }
+        return;
+      }
+      case 'alt': e.items.forEach(walk); return;
+      case 'quantifier': case 'group': case 'not': walk(e.body); return;
+      case 'sep': lits.add(e.delimiter); walk(e.element); return;
+      case 'op': case 'prefix': case 'postfix': ops.forEach((o) => lits.add(o)); return;
+      default: return;
+    }
+  };
+  const closers = new Set([region.selfClose, region.closeTag].filter((x): x is string => x !== undefined));
+  const ends = (it: RuleExpr) => (it.type === 'literal' && it.value === region.tagClose) || (it.type === 'ref' && closers.has(it.name));
+  const arm = (e: RuleExpr): void => {
+    if (e.type === 'seq' && e.items[0]?.type === 'literal' && e.items[0].value === lit && e.items.some(ends)) {
+      const k = e.items.findIndex(ends);
+      e.items.slice(1, k).forEach(walk);
+      const ct = e.items.findIndex((it, i) => i > k && ((it.type === 'ref' && it.name === region.closeTag)
+        || (it.type === 'literal' && it.value === lit && e.items[i + 1]?.type === 'literal' && (e.items[i + 1] as { value: string }).value === region.closeMarker)));
+      if (ct > 0) e.items.slice(ct + (e.items[ct]!.type === 'ref' ? 1 : 2), e.items.findIndex((it, i) => i > ct && ends(it))).forEach(walk);
+    }
+    if (e.type === 'seq' || e.type === 'alt') e.items.forEach(arm);
+  };
+  for (const r of grammar.rules) arm(r.body);
+  return [...lits].some((l) => l.startsWith(lit));
 }
 
 /**
