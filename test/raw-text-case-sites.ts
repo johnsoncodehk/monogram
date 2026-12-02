@@ -245,15 +245,22 @@ const sfcScopes = (src: string, text: string, nth = 0) => { let i = -1; for (let
   embedCheck('default embed: an unlisted `lang` value', inDefault('<scr lang="zzz">\nfoo\n</scr>', 'foo', 'variable.expr') && inDefault('<tpl lang="zzz">\n<p>y</p>\n</tpl>', 'y', 'text.html.basic'));
   // the body stays INSIDE the block's region: a `<` and a tag-looking line in it are text, the block ends at its own close
   for (const [shape, src] of [
-    ['raw block, forceClose', '<scr lang="gone">\na < b "<tpl>"\n<qq lang="x">\n</scr>\n<p>after</p>'],
-    ['raw block, nesting default tag', '<tpl lang="gone">\na < b "<scr>"\n<qq lang="x">\n</tpl>\n<p>after</p>'],
-    ['raw block, multi-line start tag', '<tpl\n lang="gone">\na < b "<scr>"\n<qq lang="x">\n</tpl>\n<p>after</p>'],
-    ['custom block', '<blk lang="cgone">\na < b "<tpl>"\n<qq lang="x">\n</blk>\n<p>after</p>'],
+    ['raw block, forceClose', '<scr lang="gone">\na < b "<tpl>"\n<qq lang="x">\n</scr>\nafter'],
+    ['raw block, nesting default tag', '<tpl lang="gone">\na < b "<scr>"\n<qq lang="x">\n</tpl>\nafter'],
+    ['raw block, multi-line start tag', '<tpl\n lang="gone">\na < b "<scr>"\n<qq lang="x">\n</tpl>\nafter'],
+    ['custom block', '<blk lang="cgone">\na < b "<tpl>"\n<qq lang="x">\n</blk>\nafter'],
   ]) {
     const t = sfcScopes(src, 'qq');
     embedCheck(`dialect without a grammar (${shape}): a tag-looking body line is no tag`, !t.some(x => x.startsWith('entity.name.tag') || x.startsWith('meta.tag')));
     embedCheck(`dialect without a grammar (${shape}): the block ends at its own close (what follows is the host's)`, !sfcScopes(src, 'after').some(x => x.startsWith('meta.') && !x.startsWith('meta.tag')));
   }
+  // a root block of any tag that no `lang` value selects: raw, its body the '*' entry's `language`; a void name and a
+  // self-closed start tag open no block (the lexer's root list), so the next line's tag is a tag
+  const custom = '<blk a="1">\n<qq lang="x">\n</blk>\nafter';
+  embedCheck('custom block without a listed `lang`: the body is raw (the \'*\' default), the block ends at its close',
+    inDefault(custom, 'qq', 'source.raw') && !sfcScopes(custom, 'qq').some(x => x.startsWith('entity.name.tag')) && !sfcScopes(custom, 'after').some(x => x.startsWith('meta.')));
+  embedCheck('a void name or a self-closed start tag at the root opens no block',
+    ['<br>\n<qq>', '<blk/>\n<qq>', '<blk lang="yamlish" />\n<qq>'].every(src => sfcScopes(src, 'qq').some(x => x.startsWith('entity.name.tag'))));
   embedCheck('default embed: other attributes around no `lang`', inDefault('<scr a="b" c>\nfoo\n</scr>', 'foo', 'variable.expr'));
   embedCheck('default embed: a `>` inside another attribute\'s value does not hide a following dialect', !inDefault('<scr a="x>y" lang="gone">\nfoo\n</scr>', 'foo', 'variable.expr'));
 }

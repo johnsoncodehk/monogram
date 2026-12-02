@@ -67,8 +67,9 @@ export default defineGrammar({
     // in the `tpl` markup, `scr` / `sty` are raw-text elements: no `lang` selects their language (Vue reads a block's)
     { token: RawText, tag: ['scr'], language: 'source.expr', forceClose: true },
     { token: RawText, tag: ['sty'], language: 'source.cssish' },
-    // custom blocks: any tag whose `lang` selects one; `cgone`: a dialect whose grammar is absent
-    { token: BlockText, tag: '*', lang: { cgone: 'source.cgone', yamlish: 'source.yamlish' } },
+    // custom blocks: any tag whose `lang` selects one (`html`: the value a `tpl` with a markup body may carry);
+    // `cgone`: a dialect whose grammar is absent; another block's body is `source.raw`
+    { token: BlockText, tag: '*', language: 'source.raw', lang: { cgone: 'source.cgone', yamlish: 'source.yamlish', html: 'text.html.basic' } },
     // a directive's value is an expression
     { token: AttrValue, within: Directive, language: 'source.expr', scope: 'source.expr.embedded' },
   ],
