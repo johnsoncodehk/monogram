@@ -702,6 +702,7 @@ interface GrammarConfig<R extends Record<string, RuleRef> = Record<string, RuleR
   aliasScopes?: { scope: string; file: string }[];  // extra grammars re-exposing this one under another scopeName (e.g. text.html.derivative)
   canonicalRepoNames?: Record<string, string | string[]>;  // official repo KEY NAME → structural key(s) for the SAME construct; gen-textmate RENAMES the structural key (or synthesises a union wrapper) to emit the official name natively (the 限制器; see Grammar.canonicalRepoNames)
   manifest?: import('./grammar/types.ts').ContributesManifest;  // VS Code `contributes` packaging (emits a pasteable snippet)
+  embeds?: import('./grammar/types.ts').Embed[];  // which language tokenizes a token's content (Grammar.embeds), by token / rule NAME
   treeSitterConflicts?: string[][];  // tree-sitter GLR conflict tuples for THIS grammar (see Grammar.treeSitterConflicts)
   treeSitterContextualNames?: string[] | 'all';  // keywords the tree-sitter grammar also reads as names (see Grammar.treeSitterContextualNames)
 }
@@ -843,7 +844,17 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
   for (const l of precs) for (const o of l.operators) if (o.when !== undefined) whenTest(o.when, config.params);
   for (const lp of config.ledPrec ?? []) if (lp.when !== undefined) whenTest(lp.when, config.params);
   for (const t of tokens) if (t.template?.holeCtx !== undefined) ctxEquation(t.template.holeCtx, config.params);
-  const grammar = { name: config.name, scopeName: config.scopeName, tokens, precs, ledPrecs: config.ledPrec, ...(config.params ? { params: config.params } : {}), ...(config.composeGt ? { composeGt: true as const } : {}), ...(config.composeLt ? { composeLt: true as const } : {}), ...(config.assignTargets ? { assignTargets: config.assignTargets } : {}), rules, entryRule, scopeOverrides, contextualScopes, markup: config.markup, elements: config.elements, indent: config.indent, newline: config.newline, expressionRule: config.expression ? names.get(config.expression) : undefined, aliasScopes: config.aliasScopes, canonicalRepoNames: config.canonicalRepoNames, manifest: config.manifest, treeSitterConflicts: config.treeSitterConflicts, treeSitterContextualNames: config.treeSitterContextualNames };
+  // Every name an embed or an injection names is declared (each throws by name).
+  const isToken = (n: string) => tokens.some((t) => t.name === n), isRule = (n: string) => rules.some((r) => r.name === n);
+  for (const e of config.embeds ?? []) {
+    if (!isToken(e.token)) throw new Error(`embeds: '${e.token}' is not a declared token`);
+    if (e.within !== undefined && !isRule(e.within)) throw new Error(`embeds entry for '${e.token}': within '${e.within}' is not a declared rule`);
+    if (e.when && (e.within === undefined || !isToken(e.when.sibling))) throw new Error(`embeds entry for '${e.token}': \`when\` needs \`within\` and a declared sibling token`);
+  }
+  for (const inj of config.manifest?.injections ?? []) {
+    for (const c of inj.contribute) if (typeof c === 'string' && !isToken(c) && !isRule(c)) throw new Error(`injection ${inj.scopeName}: '${c}' is not a declared rule or token`);
+  }
+  const grammar = { name: config.name, scopeName: config.scopeName, tokens, precs, ledPrecs: config.ledPrec, ...(config.params ? { params: config.params } : {}), ...(config.composeGt ? { composeGt: true as const } : {}), ...(config.composeLt ? { composeLt: true as const } : {}), ...(config.assignTargets ? { assignTargets: config.assignTargets } : {}), rules, entryRule, scopeOverrides, contextualScopes, markup: config.markup, elements: config.elements, indent: config.indent, newline: config.newline, expressionRule: config.expression ? names.get(config.expression) : undefined, aliasScopes: config.aliasScopes, canonicalRepoNames: config.canonicalRepoNames, manifest: config.manifest, ...(config.embeds ? { embeds: config.embeds } : {}), treeSitterConflicts: config.treeSitterConflicts, treeSitterContextualNames: config.treeSitterContextualNames };
 
   // Nullable NON-ENTRY rules are a definition error: the engine never returns an empty match for a
   // rule, so such a rule's empty case is unreachable and references to it fail silently where the

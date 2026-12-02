@@ -894,6 +894,51 @@ export interface Grammar<R extends string = string> {
   // vuejs/language-tools' files). All DATA the grammar declares; gen emits a pasteable
   // `<name>.contributes.json` snippet. Absent → no manifest emitted.
   manifest?: ContributesManifest;
+  // Which language tokenizes a token's CONTENT (see Embed). Read by the TextMate rule lowering
+  // (src/editor/tm-rule-lowering.ts) for the parts an injection contributes; no other generator
+  // reads it yet.
+  embeds?: Embed[];
+}
+
+/**
+ * An EMBED: the content of a token is tokenized by another language (a template directive's value IS
+ * an expression of the script's language). Not syntax of this grammar: the parser keeps the token
+ * opaque. ONE list for every embed (MERGE POINT: land/grammar-embeds introduces this same list for
+ * raw-text and attribute embeds; the two declarations are merged into one when both are on master).
+ * Token and rule names are the grammar's own (as in `elements`).
+ */
+export interface Embed {
+  token: string;                // the token whose content is embedded
+  // A rule that must ENCLOSE the token's reference: some rule on the path from the contributed part
+  // down to the token (a directive's value sits in `Value` inside `Directive`: within 'Directive').
+  // The innermost matching `within` wins. ABSENT → the token's content is embedded everywhere.
+  within?: string;
+  // Only where a token of the same arm of `within` (a direct item of that arm) has this text: an
+  // attribute named `style`. Needs `within`.
+  when?: { sibling: string; text: TokenPattern };
+  language: string;             // the embedded grammar's scope (e.g. `source.css`)
+  include?: string;             // what tokenizes the content (e.g. `source.ts#expression`); ABSENT → `language`
+  scope?: string;               // the scope over the content; ABSENT → `language`
+}
+
+/**
+ * Packaging: parts of THIS grammar contributed into FOREIGN grammars' scopes as one TextMate
+ * injection grammar (a stub file `scopeName` whose rules live in this grammar's repository under
+ * `repoKey`). The parts are DERIVED from the named rules / tokens (src/editor/tm-rule-lowering.ts);
+ * everything here is a fact of the packaging or of the foreign hosts, not syntax.
+ */
+export interface Injection {
+  scopeName: string;            // the injection grammar's scopeName (its file is `<scopeName>.tmLanguage.json`)
+  repoKey: string;              // the key of its rules in this grammar's repository
+  // What is contributed: a RULE name (an attribute: a rule referenced in an element's tag, or an arm
+  // of one), a TOKEN name (a text token of the root region's `textTokens`), or `{ embed }`: the arms
+  // carrying the `when` embed whose `when.text` is this string (an attribute `style` whose value is CSS).
+  contribute: (string | { embed: string })[];
+  selector: InjectClause[];     // the foreign host scopes it is injected into, with their excludes
+  // What delimits an attribute in the hosts besides whitespace and the tag delimiters: a fact of a
+  // host (pug's attribute list `div(a="x", b)`: `(`, `,`, `)`), not of this grammar.
+  host?: { attributeDelimiters?: string[] };
+  injectTo: string[];           // the host grammars that load it (VS Code `injectTo`)
 }
 
 /** VS Code `contributes` packaging for a grammar. The emitter pairs this with what it
@@ -905,6 +950,10 @@ export interface ContributesManifest {
   // the places a Vue template appears — text.html.vue / markdown / derivative / pug. This is a
   // packaging fact (which document languages activate the injection), distinct from a selector.
   injectTo?: string[];
+  // Injection grammars DERIVED from this grammar's rules (see Injection). TRANSITION: the replacement of
+  // `MarkupConfig.inject` (MarkupInject); its callers move in more than one change. Exit: MarkupInject
+  // deleted in the next landing (with `injectTo` above, which then lives on each Injection).
+  injections?: Injection[];
   // scope → VS Code language id for the main grammar's embedded regions (template/script/style),
   // so the editor knows each embed's language for IntelliSense / indentation / comments.
   embeddedLanguages?: Record<string, string>;
