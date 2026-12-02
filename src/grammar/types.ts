@@ -281,7 +281,11 @@ export interface ElementRegion {
   //   assign `=` (its value: the token after the `=`, its text without one pair of the region's
   //   `attributeQuotes` around it), by a token it does not touch, or by the closeMarker / tagClose
   //   (no value: null). So `values` holds one entry per meaning: [null, '', 'html'].
-  root?: { rawText?: RootRawText[] };
+  //   highlight.tagName — replaces `highlight.tagName` for such a tag (Vue SFC: a block's name scope holds the
+  //   block's name, `entity.name.tag.script`, while a tag in the template is HTML's). Highlighter data. The flat
+  //   TextMate grammar tells a root tag from a nested one only when every root tag opens a block: it needs a
+  //   `rawText` entry with `tags: '*'`.
+  root?: { rawText?: RootRawText[]; highlight?: Pick<ElementHighlight, 'tagName'> };
   // The characters that quote an attribute value (`"`, `'`): a quoted value means its text without
   // them (the root's attribute condition; the markup highlighters' value strings).
   attributeQuotes?: string[];
@@ -322,7 +326,13 @@ export interface ElementHighlight {
   // A tag name's scope: the first entry whose `match` matches at the name's start wins (an entry
   // without `match` takes every name); the name's extent is the tag-name rule's. A name no entry
   // takes is `entity.name.tag` (or the `contextualScopes` scope declared for the tag-name rule).
-  tagName?: { match?: TokenPattern; scope: string }[];
+  // `withName`: the scope is followed by the tag's own name, as written (`entity.name.tag` → `entity.name.tag.script`),
+  // so a theme can select one tag. Only a markup grammar's TextMate grammar draws it so far.
+  // In a markup grammar (a root region), a tag whose name an entry takes is the grammar's own tag: all its scopes (the
+  // name, the tag punctuation) end with the grammar's language (`markup.language`); a tag no entry takes is the
+  // markup's, `entity.name.tag`, and inside a root tag's markup body its scopes end with `markup.attributeLanguage`
+  // (Vue's `<template>` body: a component is Vue's, `<div>` is HTML's).
+  tagName?: { match?: TokenPattern; scope: string; withName?: true }[];
   // Scope-only patterns inside the children's text run (the lexer does not tokenize them, e.g. an
   // `&entity;`). `delimiters`: a scope for the pattern's leading and trailing literal.
   text?: { match: TokenPattern; scope: string; delimiters?: string }[];
@@ -369,7 +379,8 @@ export interface MarkupConfig {
   // `.html` names). A dialect built on another markup's config inherits it (Vue's block tags carry HTML
   // attributes). The same language ends the scopes of the tags, comments and entities inside a root
   // tag's MARKUP body (`rootRawText` with `unlessAttribute`: Vue's `<template>` body is HTML's
-  // elements, `entity.name.tag.html`), while the root's own tags end with `language`.
+  // elements, `entity.name.tag.html`), while the root's own tags, and a body tag an `elements.highlight.tagName`
+  // entry takes (the grammar's own: a Vue component), end with `language`.
   // It differs from `language` only for a dialect: the inherited markup's syntax keeps that markup's suffix.
   // ABSENT → `language`.
   attributeLanguage?: string;
@@ -406,6 +417,9 @@ export interface MarkupConfig {
   // The root's own raw-text list (`ElementRegion.root.rawText`): a tag opened at the top level is
   // decided by it (`'*'`: any name; `unlessAttribute`: a markup body when the attribute condition holds).
   rootRawText?: RootRawText[];
+  // The tag-name scopes (`ElementRegion.highlight.tagName`) and the root's own (`root.highlight.tagName`).
+  tagNames?: NonNullable<ElementHighlight['tagName']>;
+  rootTagNames?: NonNullable<ElementHighlight['tagName']>;
   comment?: { open: string; close: string; token: string }; // e.g. `<!--` … `-->`
   // Void elements (`<br>`, `<img>`, `<meta>`, …) — no children, no close tag. The
   // lexer RETAGS an OPEN void-tag name from the identifier token to `voidNameToken`,
