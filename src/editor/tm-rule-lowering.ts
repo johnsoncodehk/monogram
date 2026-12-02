@@ -225,17 +225,18 @@ class Lowering {
     const parts = Lowering.delimited(t.pattern);
     if (!parts) return [];
     // the region of alternative `p` with its delimiters written `open` / `close`; `at`: the begin group of the open one
-    const region = (p: { open: string; close: string }, open: string, close: string): { rule: TmRule; at: number } => {
+    const region = (p: { open: string; body: TokenPattern; close: string }, open: string, close: string): { rule: TmRule; at: number } => {
       const frame = e && this.frame(e, p.open);
+      const content = e && [{ match: `(${tokenPatternToRegex(p.body)})(?=${escapeRegex(p.close)})`, captures: { '1': { patterns: Lowering.contentPatterns(e) } } }, ...Lowering.contentPatterns(e)];
       if (e && frame) return { at: lead.caps.length + 2, rule: {
         begin: `${lead.re}((${open}))`, beginCaptures: captureObject([...lead.caps, { name: frame }, this.delimScope(t, p.open, 'begin')]),
         end: `((${close}))`, endCaptures: captureObject([{ name: frame }, this.delimScope(t, p.close, 'end')]),
-        contentName: `${frame} ${Lowering.contentScope(e)}`, patterns: Lowering.contentPatterns(e),
+        contentName: `${frame} ${Lowering.contentScope(e)}`, patterns: content,
       } };
       if (e) return { at: lead.caps.length + 1, rule: {
         begin: `${lead.re}(${open})`, beginCaptures: captureObject([...lead.caps, this.delimScope(t, p.open, 'begin')]),
         end: `(${close})`, endCaptures: { '1': this.delimScope(t, p.close, 'end') },
-        contentName: Lowering.contentScope(e), patterns: Lowering.contentPatterns(e),
+        contentName: Lowering.contentScope(e), patterns: content,
       } };
       const string = { name: this.scoped(quoteScope(p.open)!) };
       return { at: lead.caps.length + 2, rule: {
@@ -244,7 +245,7 @@ class Lowering {
         contentName: string.name, ...(this.valuePatterns ? { patterns: this.valuePatterns } : {}),
       } };
     };
-    const shape = (p: { open: string; close: string }) => p.open === p.close ? JSON.stringify(region(p, '', '').rule) : undefined;
+    const shape = (p: { open: string; body: TokenPattern; close: string }) => p.open === p.close ? JSON.stringify(region(p, '', '').rule) : undefined;
     const runs: (typeof parts)[] = [];
     for (const p of parts) {
       const prev = runs[runs.length - 1];
