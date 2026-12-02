@@ -48,7 +48,7 @@ const AttrValue = token(altPattern(seq('"', star(noneOf('"')), '"'), seq("'", st
 // stay in the value, while a `/>` self-close (where no value is being read) stays punctuation.
 // `\`` excluded to mirror the highlighter's value pattern. This pattern IS the value's extent: the value ends at ASCII whitespace, as WHATWG's unquoted
 // attribute value state does, so a U+2028 or a no-break space is part of the value.
-const UnquotedValue = token(plus(noneOf(whitespace, '"', "'", '<', '>', '=', '`')), { scope: 'string.unquoted.html' });
+const UnquotedValue = token(plus(noneOf(whitespace, '"', "'", '<', '>', '=', '`')), { scope: 'string.unquoted' });
 // The region's own tokens, lexed only in the children: a text run (by this pattern, joined over
 // every `<` that opens no tag), a raw-text body (one token up to the close tag; the pattern is a
 // placeholder) and a comment. A comment left open runs to the end of the file (WHATWG: an EOF in a

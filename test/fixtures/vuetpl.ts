@@ -89,21 +89,22 @@ export const elements: ElementRegion = {
 const { optionalEndTags: _, ...facts } = htmlMarkup;
 export const markup: MarkupFacts = facts;
 
-const name = 'entity.other.attribute-name.html.vue', sep = 'punctuation.separator.key-value.html.vue';
+// Declared without the language suffix: the generators append it (the injections' scope language, `html.vue`).
+const name = 'entity.other.attribute-name', sep = 'punctuation.separator.key-value';
 const ts = { language: 'source.ts', include: 'source.ts#expression', scope: 'source.ts.embedded.html.vue' };
 export const scopes: Record<string, string[]> = {
   'punctuation.definition.tag': ['<', '>', '/'],
-  'keyword.control.loop.vue': ['v-for'],
-  'keyword.control.conditional.vue': ['v-if', 'v-else-if', 'v-else'],
-  'punctuation.definition.interpolation.begin.html.vue': ['{{'],
-  'punctuation.definition.interpolation.end.html.vue': ['}}'],
+  'keyword.control.loop': ['v-for'],
+  'keyword.control.conditional': ['v-if', 'v-else-if', 'v-else'],
+  'punctuation.definition.interpolation.begin': ['{{'],
+  'punctuation.definition.interpolation.end': ['}}'],
   [sep]: ['[', ']'],
 };
 export const contextualScopes = [
-  { literal: ':', within: Shorthand, scope: 'punctuation.attribute-shorthand.bind.html.vue' },
-  { literal: '.', within: Shorthand, scope: 'punctuation.attribute-shorthand.bind.html.vue' },
-  { literal: '@', within: Shorthand, scope: 'punctuation.attribute-shorthand.event.html.vue' },
-  { literal: '#', within: DirHead, scope: 'punctuation.attribute-shorthand.slot.html.vue' },
+  { literal: ':', within: Shorthand, scope: 'punctuation.attribute-shorthand.bind' },
+  { literal: '.', within: Shorthand, scope: 'punctuation.attribute-shorthand.bind' },
+  { literal: '@', within: Shorthand, scope: 'punctuation.attribute-shorthand.event' },
+  { literal: '#', within: DirHead, scope: 'punctuation.attribute-shorthand.slot' },
   { literal: ':', within: [DirHead, Arg], scope: sep },
   { literal: '.', within: Directive, scope: sep },
   { token: DirName, within: [DirHead, Arg], scope: name },

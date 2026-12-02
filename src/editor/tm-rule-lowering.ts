@@ -97,15 +97,20 @@ class Lowering {
   private literalScope(value: string, ctx: Ctx): string | undefined {
     const rule = ctx.path[ctx.path.length - 1];
     const c = (this.g.contextualScopes ?? []).find(e => 'literal' in e && e.literal === value && e.within.includes(rule));
-    return c?.scope ?? this.g.scopeOverrides.get(value)?.[0]
-      ?? (value === this.assign ? `punctuation.separator.key-value.${this.suffix}` : this.nameRole(ctx));
+    const declared = c?.scope ?? this.g.scopeOverrides.get(value)?.[0];
+    return declared !== undefined ? this.scoped(declared)
+      : value === this.assign ? this.scoped('punctuation.separator.key-value') : this.nameRole(ctx);
   }
   // An undeclared part of an attribute's head names the attribute.
-  private nameRole(ctx: Ctx): string | undefined { return ctx.head ? `entity.other.attribute-name.${this.suffix}` : undefined; }
+  private nameRole(ctx: Ctx): string | undefined { return ctx.head ? this.scoped('entity.other.attribute-name') : undefined; }
+  // Every scope the lowering writes, declared (a token's, a literal's, a contextual one) or a role's, ends with the
+  // language suffix, as in every other generator: a grammar declares a scope without it.
+  private scoped(scope: string): string { return `${scope}.${this.suffix}`; }
   private tokenScope(t: TokenDecl, ctx: Ctx): string | undefined {
     const rule = ctx.path[ctx.path.length - 1];
     const c = (this.g.contextualScopes ?? []).find(e => 'token' in e && e.token === t.name && e.within.includes(rule));
-    return c?.scope ?? t.scope ?? this.nameRole(ctx);
+    const declared = c?.scope ?? t.scope;
+    return declared !== undefined ? this.scoped(declared) : this.nameRole(ctx);
   }
   // An undeclared quoted token outside a head (an attribute's plain value): per alternative, the
   // string over the whole and its quotes as string punctuation. Null for a token of another shape.
@@ -121,11 +126,11 @@ class Lowering {
       // enclosing capture's.
       if (this.valuePatterns) {
         res.push(`((${o})(${b})(${c}))`);
-        caps.push({ name: `${quoteScope(p.open)}.${this.suffix}` }, this.delimScope(t, p.open, 'begin'), { name: `${quoteScope(p.open)}.${this.suffix}`, patterns: this.valuePatterns }, this.delimScope(t, p.close, 'end'));
+        caps.push({ name: this.scoped(quoteScope(p.open)!) }, this.delimScope(t, p.open, 'begin'), { name: this.scoped(quoteScope(p.open)!), patterns: this.valuePatterns }, this.delimScope(t, p.close, 'end'));
         continue;
       }
       res.push(`((${o})${b}(${c}))`);
-      caps.push({ name: `${quoteScope(p.open)}.${this.suffix}` }, this.delimScope(t, p.open, 'begin'), this.delimScope(t, p.close, 'end'));
+      caps.push({ name: this.scoped(quoteScope(p.open)!) }, this.delimScope(t, p.open, 'begin'), this.delimScope(t, p.close, 'end'));
     }
     return { re: `(?:${res.join('|')})`, caps };
   }
@@ -157,8 +162,8 @@ class Lowering {
     return out;
   }
   private delimScope(t: TokenDecl, text: string, side: 'begin' | 'end'): TmCapture {
-    const s = this.g.scopeOverrides.get(text)?.[0] ?? (t.string ? `punctuation.definition.string.${side}.${this.suffix}` : undefined);
-    return s ? { name: s } : {};
+    const s = this.g.scopeOverrides.get(text)?.[0] ?? (t.string ? `punctuation.definition.string.${side}` : undefined);
+    return s ? { name: this.scoped(s) } : {};
   }
   // What tokenizes an embed's content: its `valuePatterns` (an attribute embed's adapter onto a
   // foreign grammar's repository keys), else its include.
@@ -197,7 +202,7 @@ class Lowering {
         end: `(${escapeRegex(p.close)})`, endCaptures: { '1': this.delimScope(t, p.close, 'end') },
         contentName: e.scope ?? e.language, patterns: Lowering.contentPatterns(e),
       };
-      const string = { name: `${quoteScope(p.open)}.${this.suffix}` };
+      const string = { name: this.scoped(quoteScope(p.open)!) };
       return {
         begin: `${lead.re}((${escapeRegex(p.open)}))`, beginCaptures: captureObject([...lead.caps, string, this.delimScope(t, p.open, 'begin')]),
         end: `((${escapeRegex(p.close)}))`, endCaptures: captureObject([string, this.delimScope(t, p.close, 'end')]),

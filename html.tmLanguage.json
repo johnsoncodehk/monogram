@@ -1075,7 +1075,7 @@
           "begin": "(?<=[\\s<\"'])(on[A-Za-z0-9_]+)(?=[=\\s/>]|$)",
           "beginCaptures": {
             "1": {
-              "name": "entity.other.attribute-name"
+              "name": "entity.other.attribute-name.html"
             }
           },
           "end": "(?=\\s*[^=\\s])|(?!\\G)(?<=\"|'|[^\\t\\n\\f\\r \"'<>=`])",
@@ -1258,7 +1258,7 @@
           "begin": "(?<=[\\s<\"'])(style)(?=[=\\s/>]|$)",
           "beginCaptures": {
             "1": {
-              "name": "entity.other.attribute-name"
+              "name": "entity.other.attribute-name.html"
             }
           },
           "end": "(?=\\s*[^=\\s])|(?!\\G)(?<=\"|'|[^\\t\\n\\f\\r \"'<>=`])",
@@ -1441,7 +1441,7 @@
           "begin": "(?<=[\\s<\"'])([^\\t\\n\\f\\r />=\"'<\\x00]+)(?=[=\\s/>]|$)",
           "beginCaptures": {
             "1": {
-              "name": "entity.other.attribute-name"
+              "name": "entity.other.attribute-name.html"
             }
           },
           "end": "(?=\\s*[^=\\s])|(?!\\G)(?<=\"|'|[^\\t\\n\\f\\r \"'<>=`])",
