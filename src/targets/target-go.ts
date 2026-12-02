@@ -799,7 +799,7 @@ func lexAll(src string) ([]Tok, *lexErr) { return lexInto(src, nil, &lexStacks{}
 func lexInto(src string, buf []Tok, stk *lexStacks) ([]Tok, *lexErr) {
 \tout := buf[:0]
 \tvar err *lexErr
-\t_, _, ${rxBlank}stk.templateStack, _, _, _, _${raw ? ', _' : ''}, err = lexFrom(src, 0, false, ${rxInit}stk.templateStack[:0], false, 0, 0, 0, ${raw ? 'nil, ' : ''}&out, 0)
+\t_, _, ${rxBlank}stk.templateStack, _, _, _, _${raw ? (root ? ', stk.tagAt' : ', _') : ''}, err = lexFrom(src, 0, false, ${rxInit}stk.templateStack[:0], false, 0, 0, 0, ${raw ? (root ? 'stk.tagAt[:0], ' : 'nil, ') : ''}&out, 0)
 \treturn out, err
 }`;
 }
@@ -1103,7 +1103,8 @@ ${uniIdentFallbackGo}${loopPanicGo}`;
   const idTables = renderIdTablesGo(ids);
   // The lexer's bracket-head and template-depth stacks, bounded by nesting depth: lexInto reuses
   // the capacity of the ones in stk (a reused builder's) and leaves them there.
-  const stkFields = [rx ? '\tparenHead []bool\n' : '', tpl || el ? '\ttemplateStack []int\n' : ''].join('');
+  // (a root region's tag records too: its root frame holds one from the first token on)
+  const stkFields = [rx ? '\tparenHead []bool\n' : '', tpl || el ? '\ttemplateStack []int\n' : '', el?.root && el.rawText.length ? '\ttagAt []int\n' : ''].join('');
   const lexStacks = `// lexStacks are the lexer's transient stacks, kept across lexes by a reused builder.
 type lexStacks struct {${stkFields ? `\n${stkFields}` : ''}}
 ${goLexErr()}`;

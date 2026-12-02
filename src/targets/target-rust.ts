@@ -769,8 +769,8 @@ ${RS_LEX_FN}/// Lexes src into toks, replacing what it held and keeping its capa
 /// the lexer error, if any.
 fn lex_into<'a>(src: &'a str, toks: &mut Vec<Tok>, stk: &mut LexStacks) -> Option<LexErr> {
     toks.clear();
-    let r = lex_from(src, 0, false, ${rx ? `0, 0, 0, false, false, ${p.takeStk('paren_head')}, false, false, ` : ''}${p.takeStk('template_stack')}, false, 0, 0, 0, ${raw ? 'Vec::new(), ' : ''}toks, 0);
-    ${rx ? 'stk.paren_head = r.7; ' : ''}stk.template_stack = r.${rx ? 10 : 2};
+    let r = lex_from(src, 0, false, ${rx ? `0, 0, 0, false, false, ${p.takeStk('paren_head')}, false, false, ` : ''}${p.takeStk('template_stack')}, false, 0, 0, 0, ${raw ? (root ? `${p.takeStk('tag_at')}, ` : 'Vec::new(), ') : ''}toks, 0);
+    ${rx ? 'stk.paren_head = r.7; ' : ''}stk.template_stack = r.${rx ? 10 : 2};${root && raw ? ` stk.tag_at = r.${rx ? 15 : 7};` : ''}
     r.${(rx ? 15 : 7) + (raw ? 1 : 0)}
 }`;
 }
@@ -1172,7 +1172,7 @@ ${inlAlways}    fn emit(&mut self, off: usize, end: usize, kid: u16, lid: u16) {
   // registers, which a by-reference field costs about 14 instructions per token (Callgrind, CI:
   // checker.ts lex 79.9M by value vs 84.7M by reference). A lexer error is returned, so they come
   // back after one too.
-  const stkFields = [rx ? 'paren_head: Vec<bool>' : '', tpl || el ? 'template_stack: Vec<i64>' : ''].filter(Boolean);
+  const stkFields = [rx ? 'paren_head: Vec<bool>' : '', tpl || el ? 'template_stack: Vec<i64>' : '', el?.root && el.rawText.length ? 'tag_at: Vec<i64>' : ''].filter(Boolean);
   const lexStacks = `/// The lexer's transient stacks (bracket heads, template depths), kept across lexes by a reused builder.
 #[derive(Default)]
 struct LexStacks {${stkFields.length ? ` ${stkFields.join(', ')} ` : ''}}
