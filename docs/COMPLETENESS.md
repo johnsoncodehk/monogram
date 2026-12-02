@@ -113,8 +113,8 @@ co-blind):
   adversarial review.)
 - **Shapes** (JSX elements, generic/cast angle brackets, regex context, declarations, ternary,
   conditional types, arrow params, contextual operators/modifiers) and **config surfaces**
-  (markup, indent, newline, `expressionRule`, `aliasScopes`, `canonicalRepoNames`, `manifest`,
-  `inject`) each emit a family of repository entries; that the detectors fire on the *shape*
+  (markup, indent, newline, `expressionRule`, `aliasScopes`, `canonicalRepoNames`, `manifest` with its
+  `injections`) each emit a family of repository entries; that the detectors fire on the *shape*
   rather than on TypeScript-specific names — the detector-completeness requirement — is held by
   `test/agnostic.ts` (synthetic grammars with deliberately non-TS names/delimiters).
 
