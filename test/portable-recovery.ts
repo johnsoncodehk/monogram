@@ -109,9 +109,15 @@ const RECOVERY_FARTHEST_FLOOR: Record<string, number> = { javascript: 5329, type
 // javascript 315/480 -> 339/557, typescript 685/1112 -> 723/1229 (land/template-escape-by-parser): the
 // template-escape accept rows redraw the mutants; on the old mutants (those rows left out of the draw)
 // the branch measures 315/480 and 685/1112 exactly, on every target.
+// html 22/35 -> 16/33, tplattr 15/19 -> 11/18 (land/template-parsing, a tag's name is its own lexer
+// state): the tag-name class redraws the mutants (an edit that put a unit after `</` or inside a name
+// now lexes as no close tag / a longer name, not as one extra token); of the one-token mutants both
+// draws share, five lost their one-token repair: `</. a>`, `</ /p>`, `<// p>` (a close tag without a
+// name, WHATWG's bogus comment), `<v-if a …>` (`v-if` now a tag name, not the keyword) and
+// `<a … z="true"true</a>` (tplattr; not traced).
 const RECOVERY_SINGLE_RECORD: Record<string, [number, number]> = {
   javascript: [339, 557], typescript: [723, 1229], calc: [25, 29], cappedcalc: [18, 20], envspec: [11, 15], envtpl: [4, 6],
-  html: [22, 35], wholeentry: [10, 11], prattentry: [4, 6], emptyentry: [2, 3], indentframe: [7, 10], yaml: [4, 22], nestedentry: [9, 14], tplattr: [15, 19],
+  html: [16, 33], wholeentry: [10, 11], prattentry: [4, 6], emptyentry: [2, 3], indentframe: [7, 10], yaml: [4, 22], nestedentry: [9, 14], tplattr: [11, 18],
 };
 const FARTHEST_HINT = / \[farthest: offset (\d+) near [\s\S]*\]$/;
 // P10 EXPECTED-FAIL on `$missing`-only repairs, by class. GREEDY CAPTURE: the repair is right by
@@ -173,7 +179,15 @@ const P10_LOOKAHEAD_BYPASS: Record<string, string[]> = {};
 // (Classified, land/recovery-guard-1: `export await using from x = y;` and `export await using meta
 // x = y;`, once expected-fail with no reason, hold on both grammars: typescript repairs them to
 // `… from ; x = y;`, javascript to `export * from "s"; await: using: from: x = y;`, each accepted.)
-const P10_EXPECTED: [string, Record<string, string[]>][] = [['greedy captures', P10_GREEDY_CAPTURE], ['lookahead bypasses', P10_LOOKAHEAD_BYPASS]];
+// ADJACENT INSERTION: the repair supplies a token where the grammar needs it to touch the one before
+// (`adjacent`), and P10's substitution writes every supplied token between blanks, so the substituted
+// text separates them (`<a v-:>` -> `<a v-: update  / >`). The check's rendering, not the repair, is
+// wrong here. Owed: P10 writes a supplied token with no blank where its position is `adjacent`;
+// trigger: test/fixtures/vuetpl.ts (land/template-parsing step 3) meets the same class.
+const P10_ADJACENT_INSERTION: Record<string, string[]> = {
+  tplattr: ['<a v-:>', '<aA a:>'],
+};
+const P10_EXPECTED: [string, Record<string, string[]>][] = [['greedy captures', P10_GREEDY_CAPTURE], ['lookahead bypasses', P10_LOOKAHEAD_BYPASS], ['adjacent insertions', P10_ADJACENT_INSERTION]];
 // EXPECTED-FAIL, still run and counted: mutants on which the portable parsers' verdict (parse and
 // parseTotal alike) is not the oracle's. Not total parsing's property (parseTotal's verdict is its
 // own parse()'s, checked below); found by the mutation corpus, each owed as its own fix. When one

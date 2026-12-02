@@ -264,9 +264,11 @@ export interface ElementRegion {
   closeTag?: string;     // token TYPE of `tagOpen`+`closeMarker` in children. ABSENT → the two literals, two tokens (a root region only)
   selfClose?: string;    // token TYPE of `closeMarker`+`tagClose` in a tag. ABSENT → no self-close token: the two are lexed apart (a root region only)
   hole?: { open: string; close: string };  // a code region inside a tag or the children (e.g. '{' '}'). ABSENT → none (a root region only)
-  // The TAG-NAME position: right after `tagOpen` (or the close tag's `tagOpen closeMarker`, and any
-  // further `closeMarker`s) the ordinary scan lexes the tag's name, of this token type; tag tokens
-  // are not tried there. The void test reads it. ABSENT → no name position (tag tokens everywhere).
+  // The TAG-NAME state: right after `tagOpen` (or the close tag's `tagOpen closeMarker`, and any
+  // further `closeMarker`s) this token TYPE alone is tried, by its own pattern; it is lexed nowhere
+  // else (a region token, not the ordinary scan's). Where it does not match right there (a blank,
+  // a unit no name begins with) the tag has no name and goes on as anywhere in a tag. The void and
+  // raw-text tests read it. ABSENT → no name position (tag tokens everywhere).
   tagName?: string;
   // VOID elements: in an OPEN tag a `tagName` token whose text is one of `tags` (ASCII
   // case-insensitively under `ignoreCase`) is of type `token` instead (HTML `<br>`): the

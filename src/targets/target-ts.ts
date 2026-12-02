@@ -396,7 +396,7 @@ ${sig ? `      if (op === 2) {
 ${dirs ? `        // a directive opener: its frame (or a code block's hole) is pushed before its token
         if (fe === pos) { templateStack.push(fp);${raw ? ' if ((fp & 3) === 2) tagAt.push(-1);' : ''} refresh(); continue; }
 ` : ''}${elementSkipsText(ir) || el.tagBlank ? `        // a skipped text token (a comment in text)${el.tagBlank ? ' or a tag\'s whitespace' : ''}: no token
-        if (fk < 0) { if (lexHasLineTerm(src, pos, fe)) pendingNl = true; pos = fe; continue; }
+        if (fk < 0) { if (lexHasLineTerm(src, pos, fe)) pendingNl = true;${root ? ' templateStack[templateStack.length - 1] = ft;' : ''} pos = fe; continue; }
 ` : ''}        emit(pos, fe, fk, fl);
 ${raw ? `        // each element frame's current tag: the index of its tagOpen token (the name is the next)
         if (fl === LID_EL_OPEN) { if (fp === 6) tagAt.push(toks.length - 1); else if (((fr >> 2) & 3) === 0) tagAt[tagAt.length - 1] = toks.length - 1; }

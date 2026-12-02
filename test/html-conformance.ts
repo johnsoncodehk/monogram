@@ -26,7 +26,8 @@
 //       raw-text element ends at the first `</` + its name compared ASCII case-insensitively
 //       (§13.2.5.3 / 13.2.5.12, "appropriate end tag"), whatever comes before it (an `İ`, whose
 //       lowercase is two units long). A tag's whitespace is WHATWG's (tab, LF, FF, CR, space): a no-break space, VT or U+2028 begins an
-//       attribute name or an unquoted value there. The TS target's CST must equal the
+//       attribute name or an unquoted value there. A tag's name runs from the letter after `<` / `</` to
+//       ASCII whitespace, `/` or `>` (§13.2.5.8). The TS target's CST must equal the
 //       interpreter's on every row.
 //
 //  The lists are test/html-cases.ts's (portable-cases.ts reads the same two).
@@ -103,7 +104,7 @@ for (const html of malformed) {
 }
 
 // ── 5. LEXING: token extents against parse5's attribute value / element text ──
-type LexRow = { src: string; tok: 'UnquotedValue' | 'AttrName' | 'RawText' };
+type LexRow = { src: string; tok: 'UnquotedValue' | 'AttrName' | 'RawText' | 'Name' };
 const lexRows: LexRow[] = [
   ...['\u00a0', '\u000b', '\u2028', '\u3000', '\ufeff'].map((ws): LexRow => ({ src: `<p a=x${ws}y>t</p>`, tok: 'UnquotedValue' })),
   // a tag's whitespace is WHATWG's (tab, LF, FF, CR, space): a unit the attribute name or the
@@ -111,6 +112,8 @@ const lexRows: LexRow[] = [
   ...['\u00a0', '\u000b', '\u2028'].map((ws): LexRow => ({ src: `<p a=${ws}x>t</p>`, tok: 'UnquotedValue' })),
   { src: '<p \u00a0>t</p>', tok: 'AttrName' },
   { src: '<p \u000ba>t</p>', tok: 'AttrName' },
+  // a tag's name runs to ASCII whitespace, `/` or `>` (§13.2.5.8)
+  ...['\u00a0', '\u000b', '\u2028', '$', '=', '"', '<'].map((u): LexRow => ({ src: `<p${u}a>t</p${u}a>`, tok: 'Name' })),
   { src: '<title>\u0130</title><p>x</p>', tok: 'RawText' },
   { src: '<script>\u0130\u0130</SCRIPT>x', tok: 'RawText' },
   { src: '<textarea>\u0130<b></textarea>', tok: 'RawText' },
@@ -120,8 +123,9 @@ const lexFails: string[] = [];
 let lexOk = 0;
 for (const { src, tok } of lexRows) {
   // parse5: the first element's first attribute value, or its text
-  const el = (parseFragment(src) as unknown as { childNodes: { attrs?: { name: string; value: string }[]; childNodes?: { value?: string }[] }[] }).childNodes[0]!;
-  const want = tok === 'UnquotedValue' ? el.attrs![0]!.value : tok === 'AttrName' ? el.attrs![0]!.name : el.childNodes![0]!.value!;
+  const el = (parseFragment(src) as unknown as { childNodes: { tagName: string; attrs?: { name: string; value: string }[]; childNodes?: { value?: string }[] }[] }).childNodes[0]!;
+  // (parse5 lowercases a tag name: the rows' names are lowercase)
+  const want = tok === 'UnquotedValue' ? el.attrs![0]!.value : tok === 'AttrName' ? el.attrs![0]!.name : tok === 'Name' ? el.tagName : el.childNodes![0]!.value!;
   const got = tokenize(src).find((t) => t.type === tok)?.text;
   if (got === want) lexOk++; else lexFails.push(`${JSON.stringify(src)}\n      → ${tok} ${JSON.stringify(got)}, parse5 ${JSON.stringify(want)}`);
   let same = false;

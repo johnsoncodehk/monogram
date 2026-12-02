@@ -598,12 +598,13 @@ export const CASES: Case[] = [
       '<a #default></a>', '<a .prop="x"></a>', '<a v-if="ok"></a>', '<a class="a"></a>', '<a data-x></a>',
       '<a xlink:href="#a"></a>', '<a (e)="x" $x _ngcontent-c0 é=1 *ngIf=y></a>', '<br v-if=ok/>', '<a @click = "x" v-if:x>v-if</a>',
       '<p a=v-if>x</p>', '<script v-if>a</b></script>', '<a\n  @click="x"\n  :a.b>t</a>', '<A V-IF></a>', '<a v-on:click.stop.prevent="go(1)" :xlink:href="u"></a>', '<a x=true y=truer z="true">true</a>',
-      // a unit beyond ASCII after a name part begins a Generic token: `<scripté>` is a script element
-      '<a dataé=1></a>', '<scripté>x</a>',
+      // a unit beyond ASCII after a name part begins a Generic token; a tag name runs over it
+      // (`<scripté>` is no script element: its body is children)
+      '<a dataé=1></a>', '<scripté>x<b></b></scripté>',
     ],
     // `@ click`, `v-model . trim`: the parts do not touch, so they are not one directive (and a
     // lone `@` / `.` begins none).
-    reject: ['<a @ click="x"></a>', '<a v-model . trim="x"></a>', '<a @click. once></a>', '<a></é>', '<a v-if=></a>', '<a [k]></a>', '<a :></a>'],
+    reject: ['<a @ click="x"></a>', '<a v-model . trim="x"></a>', '<a @click. once></a>', '<a></é>', '<a v-if=></a>', '<a [k]></a>', '<a :></a>', '<scripté>x</a>'],
   },
   {
     // capBelow (assignment-level) arrow functions: a NUD parsed only when minBp < the

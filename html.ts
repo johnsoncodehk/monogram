@@ -18,9 +18,16 @@ import type { ElementRegion, MarkupFacts } from './src/grammar/types.ts';
 const word = oneOf(range('A', 'Z'), range('a', 'z'), range('0', '9'), '_');
 const whitespace = oneOf('\t', '\n', '\f', '\r', ' ');
 
-// Tag names: a letter, then name chars (incl. `-` for custom elements, `:` for namespaced
-// names like `svg:rect`).
-const Name = token(seq(oneOf(range('a', 'z'), range('A', 'Z')), star(oneOf(word, ':', '.', '-'))), { identifier: true });
+// A tag's name (WHATWG §13.2.5.8, the tag-name state): an ASCII letter right after `<` or `</`, then
+// every unit up to ASCII whitespace, `/` or `>` (so `svg:rect`, `a.b`, `x-y`, `p\u00a0a` are one name).
+// Lexed only at a tag's name position (`elements.tagName`), by this pattern alone.
+const Name = token(seq(oneOf(range('a', 'z'), range('A', 'Z')), star(noneOf(whitespace, '/', '>'))));
+// TRANSITION (docs/REGIONS.md "Root region"): the markup-mode generators (TextMate, Monarch,
+// tree-sitter, language configuration) draw a tag name with the grammar's `identifier` token, not with
+// `elements.tagName`; this token is the pattern they have always drawn (a letter, then word chars,
+// `:`, `.`, `-`). No rule refers to it and no lexer state reaches it (in a tag the attribute-name tag
+// token takes a letter first). Exit: landing 7 (the region generators read `elements.tagName`).
+const TagWord = token(seq(oneOf(range('a', 'z'), range('A', 'Z')), star(oneOf(word, ':', '.', '-'))), { identifier: true });
 // An OPEN void-element name (`br`, `img`, `meta`, …). The lexer retags these from
 // Name (driven by `elements.voidTags`); the pattern is a placeholder, never matched
 // fresh. A distinct token lets the parser's void branch match void elements without
@@ -53,7 +60,7 @@ const Comment = token(seq('<!--', star(seq(notFollowedBy('-->'), anyChar()), { g
 // ── Rules ──
 // An attribute: a name, optionally `= value` (quoted, or an unquoted name/number).
 const Attr = rule(() => [
-  [AttrName, opt('=', alt(AttrValue, Name, UnquotedValue))],
+  [AttrName, opt('=', alt(AttrValue, UnquotedValue))],
 ]);
 
 // A child node inside an element. RawText only ever appears as the sole child of a
@@ -98,7 +105,7 @@ const Document = rule(() => [
 // the SAME tokens/rules/scopes via its OWN `defineGrammar` call — rather than spreading
 // html.ts's already-built grammar (which bypasses the API). Calling `defineGrammar` twice
 // with these shared refs is safe: it only reads them (no mutation).
-export const tokens = { Name, VoidName, AttrName, AttrValue, UnquotedValue, Text, RawText, Comment };
+export const tokens = { Name, TagWord, VoidName, AttrName, AttrValue, UnquotedValue, Text, RawText, Comment };
 export const rules = { Element, Attr, Node, Document };
 export const scopes: Record<string, string[]> = {
   'entity.name.tag': [],            // tag names — refined by the highlighter from rule shape
