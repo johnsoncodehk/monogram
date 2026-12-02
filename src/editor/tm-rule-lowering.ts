@@ -600,14 +600,16 @@ function selectorOf(clauses: InjectClause[], guards: Iterable<string>): string {
   return clauses.map(cl => `L:${cl.scope}${(cl.excludes ?? []).map(e => ` -${e}`).join('')}${g}`).join(', ');
 }
 
+/** The language suffix of a markup grammar's own scopes, the one place it is decided: `markup.language`, else the
+ *  grammar's name. generateMarkupTm and the lowering (the injections, the parts shared with them) read it. */
+export const scopeLanguage = (grammar: Pick<Grammar, 'name' | 'markup'>): string => grammar.markup?.language ?? grammar.name;
+
 /**
  * The injection grammars of `grammar.manifest.injections`: one stub file per injection (selector +
  * an include of this grammar's repository key) and the rules for that key, to be placed in this
- * grammar's repository. Empty for a grammar that declares none. Derived scopes end with the
- * grammar's own scope language (its scopeName without the kind: `html.vue`).
+ * grammar's repository. Empty for a grammar that declares none. Every scope ends with the grammar's
+ * scope language (`scopeLanguage`).
  */
-// The grammar's own scope language (its scopeName without the kind: `html.vue`): the suffix of an injection's derived scopes.
-const scopeLanguage = (grammar: Grammar): string => (grammar.scopeName ?? `source.${grammar.name}`).split('.').slice(1).join('.');
 // The parts the injections contribute (rules, text tokens, attribute embeds by their `when.text`), lowered with the
 // injections' suffix.
 interface Contributed { l: Lowering; parts: Set<string>; embeds: Set<TokenPattern> }

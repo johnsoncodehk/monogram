@@ -1,6 +1,6 @@
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { markupOf } from '../grammar/markup-view.ts';
-import { generateInjections, loweredRules, markupRulePatterns } from './tm-rule-lowering.ts';
+import { generateInjections, loweredRules, markupRulePatterns, scopeLanguage } from './tm-rule-lowering.ts';
 import type { ContextualScope, Grammar, RuleExpr, TokenDecl } from '../grammar/types.ts';
 import { anyTagEmbeds, embedsOf, rawTextEmbed } from '../grammar/embeds.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
@@ -1922,7 +1922,7 @@ function generateJsdocPatterns(langName: string): Record<string, TmPattern> {
 // ─────────────────────────────────────────────────────────────────────────────
 function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: string): TmGrammar {
   const m = markupOf(grammar)!;
-  const L = grammarName;                                   // scope suffix, e.g. 'html'
+  const L = scopeLanguage(grammar);                        // scope suffix, e.g. 'html'
   const { scopeOverrides } = grammar;
   const tokScope = (name?: string) => grammar.tokens.find(t => t.name === name)?.scope;
 

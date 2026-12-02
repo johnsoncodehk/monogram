@@ -87,9 +87,10 @@ export const elements: ElementRegion = {
 };
 // html's highlight facts without its optional end tags (a Vue template has none).
 const { optionalEndTags: _, ...facts } = htmlMarkup;
-export const markup: MarkupFacts = facts;
+// The scopes end `.html.vue`, as the Vue extension's (its attribute syntax inherited from html keeps `.html`).
+export const markup: MarkupFacts = { ...facts, language: 'html.vue' };
 
-// Declared without the language suffix: the generators append it (the injections' scope language, `html.vue`).
+// Declared without the language suffix: the generators append it (`markup.language`).
 const name = 'entity.other.attribute-name', sep = 'punctuation.separator.key-value';
 const ts = { language: 'source.ts', include: 'source.ts#expression', scope: 'source.ts.embedded.html.vue' };
 export const scopes: Record<string, string[]> = {

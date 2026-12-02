@@ -369,9 +369,15 @@ export interface MarkupConfig {
   // `.html` names). A dialect built on another markup's config inherits it (Vue's block tags carry HTML
   // attributes). The same language ends the scopes of the tags, comments and entities inside a root
   // tag's MARKUP body (`rootRawText` with `unlessAttribute`: Vue's `<template>` body is HTML's
-  // elements, `entity.name.tag.html`), while the root's own tags keep the grammar's name.
-  // ABSENT → the grammar's name.
+  // elements, `entity.name.tag.html`), while the root's own tags end with `language`.
+  // It differs from `language` only for a dialect: the inherited markup's syntax keeps that markup's suffix.
+  // ABSENT → `language`.
   attributeLanguage?: string;
+  // The language suffix of this grammar's own scopes (every scope the TextMate generators derive or read from a
+  // declaration ends with it: the root's tags, the grammar's own attribute syntax, the parts its injections
+  // contribute). The TextMate convention is the language's, not a formula: html's is `html` (scopeName
+  // text.html.basic), Vue's hand-written grammar's `html.vue` (text.html.vue). ABSENT → the grammar's name.
+  language?: string;
   // Token TYPE the lexer emits for an UNQUOTED attribute value (HTML `href=foo`, `colspan=2`).
   // When declared, the lexer SCANS the whole value as one token the moment it sits right after an
   // `attributeAssign` (and the next char is not a quote) — stopping only at whitespace or `tagClose`,
@@ -441,7 +447,7 @@ export interface MarkupConfig {
 /** What a markup grammar declares beside its root region (`elements` with `entry: 'root'`, which
  *  holds every lexing fact): highlight and parser facts. `markupOf` (src/grammar/markup-view.ts)
  *  derives the whole `MarkupConfig` view from the two. */
-export type MarkupFacts = Pick<MarkupConfig, 'attributeLanguage' | 'entity' | 'optionalEndTags'>;
+export type MarkupFacts = Pick<MarkupConfig, 'language' | 'attributeLanguage' | 'entity' | 'optionalEndTags'>;
 
 /** Character entities in markup text (HTML `&amp;` / `&#169;` / `&#xAB;`). All DATA, so the
  *  emitter hardcodes nothing HTML-specific. `prefix`+`terminator` delimit an entity; `numericMarker`
