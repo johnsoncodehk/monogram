@@ -15,7 +15,7 @@ import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, elementReadsEq, EL_NAME_AT, EL_ROOT_FRAME, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, regionKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, elementReadsEq, elementTagAt, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, regionKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -549,7 +549,7 @@ function elementLexerRust(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms
   head: string; scans: string; tplFn: string; lexCodes: string[]; lexFirsts: (LexFirstBytes | null)[]; specialArms: string; nonAscii: string;
   tplCloseTest: string; tplOpenPreCheck: string; closeByte: number | null; uniIdentOrPanic: string; pavHot: string; lexStacks: string; takeStk: (f: string) => string; tplEof: string;
 }): string {
-  const el = ir.elements!, rx = ir.regexCtx, tpl = ir.tpl, sig = el.signature, raw = el.rawText.length > 0, dirs = !!el.directives;
+  const el = ir.elements!, rx = ir.regexCtx, tpl = ir.tpl, sig = el.signature, raw = elementTagAt(el), dirs = !!el.directives;
   const operand = el.entry === 'operand', root = el.root;
   if (operand && !rx) throw new Error('portable: an operand element entry needs the regex context (prevIsValue)');
   const L = tlen(el.tagOpen);
@@ -592,7 +592,7 @@ ${operand ? `    /// Where an operand may start (an operand element entry): not 
 ${root ? `        // a root region: the token at a tag's name position (the root frame's EL_NAME_AT bit) ends
         // it, unless it is a closeMarker; in an open tag a void name is of the void kind
         let rf = self.template_stack[0];
-        if rf >= ${EL_NAME_AT} && (kid != 0 || lid != _LID_EL_MARK) {
+        if ${root.raw ? `rf & ${EL_NAME_AT} != 0` : `rf >= ${EL_NAME_AT}`} && (kid != 0 || lid != _LID_EL_MARK) {
             self.template_stack[0] = rf - ${EL_NAME_AT};
 ${root.voids ? `            if kid == ${kidOf(ids, root.tagName)} && (rf >> 2) & 3 == 1 && ${shared.elementFn('void')}(self.src, off as isize, end as isize) { kid = ${kidOf(ids, root.voids.token)}; }
 ` : ''}        }
@@ -707,7 +707,17 @@ ${raw ? `                // each element frame's current tag: the index of its t
                 if fl as u16 == _LID_EL_OPEN { let at = st.acc.len() as i64 - 1; if fp == 6 { st.tag_at.push(at); } else if (fr >> 2) & 3 == 0 { *st.tag_at.last_mut().unwrap() = at; } }
 ${dirs ? '                if fp == 10 { st.tag_at.push(-1); }\n' : ''}` : ''}                if ft < 0 { st.template_stack.pop();${raw ? ' st.tag_at.pop();' : ''}${dirs ? ' if ft == -1 { st.el_end_at = st.acc.len() as isize; }' : ' st.el_end_at = st.acc.len() as isize;'} } else { *st.template_stack.last_mut().unwrap() = ft as i64; }
                 if fp != 0 { st.template_stack.push(fp as i64); }
-${raw ? `                // an open tag ended: a raw-text name gives its body to a raw frame (kind 3), lexed next
+${root?.raw ? `                // a root tag ended: the root's element count and the raw body it opens (lexElRoot); the
+                // attribute condition walks the tag's tokens (lexElAttr)
+                if fl as u16 == _LID_EL_CLOSE && (fr >> 2) & 3 != 0 {
+                    let sb = (fr >> 2) & 3; let i = (st.tag_at[0] + sb) as usize; let last = st.acc.len() - 1;
+                    let (k, na, nb) = if i < last { let t = st.acc[i]; (t.kid as isize, t.off as isize, t.end as isize) } else { (0, 0, 0) };
+${root.raw.some((r) => r.unless) ? `                    let mut cs = 0isize;
+                    if i < last && sb == 1 && fr < ${EL_ROOT_STEP} { for j in i + 1..=last { let t = st.acc[j]; cs = ${shared.elementFn('attr')}(src, cs, t.off as isize, t.end as isize, st.acc[j - 1].end as isize, t.lid as isize); } }
+` : '                    let cs = 0isize;\n'}                    let (rw, rp) = ${shared.elementFn('root')}(src, st.template_stack[0] as isize, sb as isize, k, na, nb, st.acc[last - 1].lid as isize, cs, fe);
+                    st.template_stack[0] = rw as i64; if rp != 0 { st.template_stack.push(rp as i64); }
+                }
+` : raw ? `                // an open tag ended: a raw-text name gives its body to a raw frame (kind 3), lexed next
                 if fl as u16 == _LID_EL_CLOSE && (fr >> 2) & 3 == 1 && st.tag_angle == 0 {
                     let i = (*st.tag_at.last().unwrap() + 1) as usize;
                     if i + 1 < st.acc.len() { let t = st.acc[i]; let (re, rk) = ${shared.elementFn('raw')}(src, t.off as isize, t.end as isize, fe); if rk != 0 && re > fe { st.template_stack.push(3); } }
@@ -723,6 +733,11 @@ ${root?.noSelf.length ? `            // in a raw-text open tag that ignores a se
 ${raw ? `        if st.template_stack.last() == Some(&3) {
             let t = st.acc[(*st.tag_at.last().unwrap() + 1) as usize];
             let (re, rk) = ${shared.elementFn('raw')}(src, t.off as isize, t.end as isize, pos as isize);
+            st.emit(pos, re as usize, rk as u16, 0); st.template_stack.pop(); st.refresh(); pos = re as usize; continue;
+        }
+` : ''}${root?.raw ? `        if st.template_stack.last() == Some(&${EL_ROOT_RAW}) {
+            let t = st.acc[(st.tag_at[0] + 1) as usize];
+            let (re, rk) = ${shared.elementFn('rootRaw')}(src, t.off as isize, t.end as isize, pos as isize);
             st.emit(pos, re as usize, rk as u16, 0); st.template_stack.pop(); st.refresh(); pos = re as usize; continue;
         }
 ` : ''}`;
@@ -1172,7 +1187,7 @@ ${inlAlways}    fn emit(&mut self, off: usize, end: usize, kid: u16, lid: u16) {
   // registers, which a by-reference field costs about 14 instructions per token (Callgrind, CI:
   // checker.ts lex 79.9M by value vs 84.7M by reference). A lexer error is returned, so they come
   // back after one too.
-  const stkFields = [rx ? 'paren_head: Vec<bool>' : '', tpl || el ? 'template_stack: Vec<i64>' : '', el?.root && el.rawText.length ? 'tag_at: Vec<i64>' : ''].filter(Boolean);
+  const stkFields = [rx ? 'paren_head: Vec<bool>' : '', tpl || el ? 'template_stack: Vec<i64>' : '', el?.root && elementTagAt(el) ? 'tag_at: Vec<i64>' : ''].filter(Boolean);
   const lexStacks = `/// The lexer's transient stacks (bracket heads, template depths), kept across lexes by a reused builder.
 #[derive(Default)]
 struct LexStacks {${stkFields.length ? ` ${stkFields.join(', ')} ` : ''}}

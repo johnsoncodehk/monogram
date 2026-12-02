@@ -291,6 +291,25 @@ export interface ElementRegion {
   //   the tag opens the raw body (HTML: a non-void element's self-closing flag is ignored, so
   //   `<script/>` opens script data).
   rawText?: { tags: string[]; token: string; ignoreCase?: boolean; unlessBodyStarts?: TokenPattern; ignoreSelfClose?: boolean }[];
+  // The ROOT's own lists (a root region only): what differs for a tag opened while no element is
+  // open. ABSENT → the root's tags are lexed as every other tag.
+  //   rawText — replaces `rawText` for such a tag (Vue SFC: every top-level block is raw text but
+  //   a markup `<template>`). The FIRST entry whose `tags` hold the tag's name (exactly; '*' holds
+  //   every name) decides: its body is one `token` up to tagOpen + closeMarker + the name (or the
+  //   end), unless the tag is self-closed (a closeMarker right before its tagClose) or
+  //   `unlessAttribute` holds. The lexer then counts the open elements (an open tag that is
+  //   neither void nor self-closed opens one, a close tag closes one), so the declaration is
+  //   refused beside `markup.optionalEndTags` (an element closed by omission is not countable).
+  //   unlessAttribute — the body is ordinary children when every attribute `name` of the tag has
+  //   one of `values`, or the tag has none and `values` holds null. An attribute `name` is a token
+  //   of that text that does not touch the token before it and is followed by the attribute
+  //   assign `=` (its value: the token after the `=`, its text without one pair of the region's
+  //   `attributeQuotes` around it), by a token it does not touch, or by the closeMarker / tagClose
+  //   (no value: null). So `values` holds one entry per meaning: [null, '', 'html'].
+  root?: { rawText?: RootRawText[] };
+  // The characters that quote an attribute value (`"`, `'`): a quoted value means its text without
+  // them (the root's attribute condition; the markup highlighters' value strings).
+  attributeQuotes?: string[];
   // TAG START: a `tagOpen` opens a tag (open or close) only when the unit right after it is one
   // of this one-unit class; any other `tagOpen` is not a tag: in the children it is TEXT (the text
   // run goes on over it), in code it is lexed by the ordinary scan. ABSENT → every `tagOpen`
@@ -313,6 +332,13 @@ export interface ElementRegion {
   // HIGHLIGHTER DATA (the lexer does not read it): scopes a dialect gives its elements beyond
   // what the rules say. A dialect that declares none gets none (no built-in default).
   highlight?: ElementHighlight;
+}
+
+/** One entry of a root region's own raw-text list (`ElementRegion.root.rawText`). */
+export interface RootRawText {
+  tags: string[] | '*';
+  token: string;
+  unlessAttribute?: { name: string; values: (string | null)[] };
 }
 
 /** Scopes of an element region's highlighting (docs/REGIONS.md, "What the generators need").
@@ -432,7 +458,7 @@ export interface MarkupConfig {
 /** What a markup grammar declares beside its root region (`elements` with `entry: 'root'`, which
  *  holds every lexing fact): highlight and parser facts. `markupOf` (src/grammar/markup-view.ts)
  *  derives the whole `MarkupConfig` view from the two. */
-export type MarkupFacts = Pick<MarkupConfig, 'attributeQuotes' | 'attributeLanguage' | 'templateBody' | 'entity' | 'optionalEndTags'>;
+export type MarkupFacts = Pick<MarkupConfig, 'attributeLanguage' | 'templateBody' | 'entity' | 'optionalEndTags'>;
 
 /** Character entities in markup text (HTML `&amp;` / `&#169;` / `&#xAB;`). All DATA, so the
  *  emitter hardcodes nothing HTML-specific. `prefix`+`terminator` delimit an entity; `numericMarker`

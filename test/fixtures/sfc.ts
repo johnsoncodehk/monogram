@@ -6,6 +6,7 @@
 // injected into the `tpl` body's tags), and a `contributes` manifest. It states every kind of embed
 // that `vue.monogram.ts` states. Read by test/raw-text-case-sites.ts.
 import { tokens as H, elements, embeds, markup, scopes } from '../../html.ts';
+import type { MarkupFacts } from '../../src/grammar/types.ts';
 import { type EmbedDecl, adjacent, alt, defineGrammar, many, noneOf, oneOf, opt, plus, range, rule, seq, star, token } from '../../src/api.ts';
 
 export const directiveScope = 'entity.other.attribute-name.dir', dirPunct = 'punctuation.separator.dir';
@@ -46,7 +47,9 @@ export default defineGrammar({
   ],
   // html.ts's root region; the attribute names are the rules' tokens (no one attribute-name token)
   elements: { ...elements, tagTokens: [{ token: 'UnquotedValue', after: '=' }],
-    rawText: [{ tags: ['tpl', 'scr', 'sty'], token: 'RawText', ignoreCase: true, ignoreSelfClose: true }] },
+    rawText: [{ tags: ['tpl', 'scr', 'sty'], token: 'RawText', ignoreCase: true, ignoreSelfClose: true }],
+    // every top-level block is raw text (the custom blocks the `tag: '*'` embed selects a language for)
+    root: { rawText: [{ tags: '*', token: 'RawText' }] } },
   embeds: [
     // the `on*` / `style` attribute embeds of html.ts, on this grammar's attribute name
     ...embeds.flatMap((e): EmbedDecl[] => e.when ? [{ ...e, when: { ...e.when, sibling: Part } }] : []),
@@ -65,10 +68,12 @@ export default defineGrammar({
     // a directive's value is an expression
     { token: AttrValue, within: Directive, language: 'source.expr', scope: 'source.expr.embedded' },
   ],
-  markup: { ...markup,
+  // (no optional end tags: the root's raw list counts open elements)
+  markup: { ...withoutOptionalEnds(markup),
     // TRANSITION (TemplateBody): the `tpl` body is markup in which `tpl` nests and a capitalised tag is a component
     templateBody: { tpl: { nests: true, componentName: seq(range('A', 'Z'), star(range('a', 'z'))) } } },
   manifest: { extensions: ['.sfc'], embeddedLanguages: { 'source.expr': 'javascript', 'source.cssish': 'css' },
     injections: [{ scopeName: 'sfc.directives', repoKey: 'sfc-directives', contribute: [{ embed: 'css' }, 'Directive'], injectTo: ['text.sfc'],
       selector: [{ scope: 'meta.tag' }], host: { attributeDelimiters: ['(', ',', ')'] } }] },
 });
+function withoutOptionalEnds({ optionalEndTags: _, ...facts }: MarkupFacts): MarkupFacts { return facts; }

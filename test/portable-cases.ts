@@ -607,6 +607,27 @@ export const CASES: Case[] = [
     reject: ['<a @ click="x"></a>', '<a v-model . trim="x"></a>', '<a @click. once></a>', '<a></é>', '<a v-if=></a>', '<a [k]></a>', '<a :></a>', '<scripté>x</a>'],
   },
   {
+    // A Vue SFC's lexing (fixtures/vuesfc.ts; each row checked against @vue/compiler-sfc 3.5): a
+    // tag opened while no element is open has a raw body (the root's own raw list) unless it is a
+    // `<template>` whose `lang` is absent, empty or `html`, which ends at its MATCHING close
+    // (the root frame counts open elements); void names are case-sensitive (`<Input>` has children).
+    grammar: 'vuesfc', path: './fixtures/vuesfc.ts',
+    accept: [
+      '<script>a < b</script>', '<style>a < b</style>', '<docs>a < b</docs>', '<template lang="pug">a < b</template>',
+      '<template><template v-if="x"><a></a></template></template>', '<template lang="html"><a>x</a></template>',
+      '<template><Input></Input><input></template>', '<docs/>', '<template lang><a></a></template>',
+      '<template lang=""><a></a></template>', "<template lang='html'><a></a></template>", '<template lang=html><a></a></template>', "<template lang=''><a></a></template>", "<template lang='pug'>a < b</template>", '<template lang=pug>a < b</template>',
+      '<template lang = "pug">a < b</template>', '<template lang="ts">a < b</template>', '<template><script>a < b</script></template>',
+      '<template><Comp/></template><docs>a < b</docs>', '<template><input></template><docs>a<b</docs>', '<Template>a < b</Template>',
+      '<template :lang="x"><a></a></template>', '<template xlang="pug"><a></a></template>', '<template lang/><x>a<b</x>',
+      '<template><input/></template><x>a<b</x>', '<!-- c --><docs>a<b</docs>', '<template><Script>a<b></b></Script></template>',
+      '<template><Input><a></a></Input></template>', '<template><div></div></template>\n<script>if (a < b) x()</script>\n<style>a{}</style>',
+    ],
+    // an unclosed markup template; a `<` in a markup template's text that opens a tag; a nested
+    // template that is not closed
+    reject: ['<template>', '<template><div>', '<template><template></template>', '<template lang="html">a <b c</template>', '<docs>a</docsx></docs>'],
+  },
+  {
     // capBelow (assignment-level) arrow functions: a NUD parsed only when minBp < the
     // connector's bp, admitting NO led once parsed; the `(x) => y` vs `(x)` ambiguity is
     // resolved by longest-match ordering (the arrow is tried first, falls back to grouping).

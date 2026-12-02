@@ -21,7 +21,7 @@
 //
 // Offsets are in the target's native string units; the family only does arithmetic on them.
 
-import { EL_NAME_AT, EL_ROOT_FRAME, elementReadsEq, type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
+import { EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, elementReadsEq, type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
 import { tokenPatternLiteralRuns } from '../grammar/token-pattern.ts';
 import type { TokenCharClassItem, TokenPattern } from '../grammar/types.ts';
 import { relexMode } from './relex-family.ts';
@@ -801,6 +801,10 @@ export const EL_DIR_CONT_FN = 'lexElDirCont';
 // A root region's tests (ElementPlan.root): an open tag's void name; a closeMarker that is no token
 // (before the tagClose of a raw-text open tag that ignores a self-close); a tag token's keyword id.
 export const EL_VOID_FN = 'lexElVoid', EL_NO_SELF_FN = 'lexElNoSelf', EL_KW_FN = 'lexElKw';
+// The root's own raw list (ElementPlan.root.raw): a root tag's end (the element count and the raw
+// body it opens), the body of a raw frame EL_ROOT_RAW, and one step of the attribute condition over
+// a tag's tokens (the printers walk the tag's tokens, which only they hold).
+export const EL_ROOT_FN = 'lexElRoot', EL_ROOT_RAW_FN = 'lexElRootRaw', EL_ATTR_FN = 'lexElAttr';
 
 // A directive frame (an element frame in sub-state 3) with its head's paren depth d: count d + 1.
 // A body is count 0 (14). The frame step's `frame` -2: pop the frame, which ended no element.
@@ -946,6 +950,9 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   // a directive frame for the head beginning here (its paren depth + 1 in the count)
   const headFrame = add(shl(add('depth', I(1)), I(4)), I(14));
   const R = e.root;
+  // the root frame entering a tag (sub-state and name position added): with the root's own raw
+  // list it keeps its element count (in the children it is EL_ROOT_FRAME + the count)
+  const rootAt = (add_: number): Expr => (R?.raw ? add('fr', I(add_)) : I(EL_ROOT_FRAME + add_));
   const tagOpenUnit = e.tagOpen.charCodeAt(0);
   const ttTry = (t: (typeof tts)[number], i: number): Stmt => if_(t.begin('p'), [
     let_(`x${i}`, call(t.name, 'p')),
@@ -960,8 +967,8 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     // token is at the name position; a close tag without its token is its two literals (the
     // ordinary scan lexes the closeMarker)
     ...(R ? [if_(opensTag('p'), [
-      if_(hasAt(add('p', L), e.closeMarker), [tok(add('p', L), 0, lidE(e.tagOpen), I(EL_ROOT_FRAME + 8 + EL_NAME_AT), 0, I(0))]),
-      tok(add('p', L), 0, lidE(e.tagOpen), I(EL_ROOT_FRAME + 4 + EL_NAME_AT), 0, I(0)),
+      if_(hasAt(add('p', L), e.closeMarker), [tok(add('p', L), 0, lidE(e.tagOpen), rootAt(8 + EL_NAME_AT), 0, I(0))]),
+      tok(add('p', L), 0, lidE(e.tagOpen), rootAt(4 + EL_NAME_AT), 0, I(0)),
     ])] : [if_(opensTag('p'), [
       // in a directive body a tag opens a frame of its own; a close tag closes none of the body's
       ...(D ? [if_(eq('sb', I(3)), [
@@ -1035,7 +1042,9 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     // the tagName token alone, by its own pattern; anything else means the tag has no name and
     // goes on as anywhere in a tag. Past this statement tf never has the bit, so the tag tokens
     // below test no position.
-    tag.push(let_('tf', 'fr'), if_(ne(shr('fr', I(4)), I(0)), [
+    // (with the root's element count above it, the position is bit 4 alone)
+    const nameAt = R.raw ? ne(sub(shr('fr', I(4)), shl(shr('fr', I(5)), I(1))), I(0)) : ne(shr('fr', I(4)), I(0));
+    tag.push(let_('tf', 'fr'), if_(nameAt, [
       if_(hasAt('p', e.closeMarker), [NO]),
       let_('nm', call(scannerName(R.tagName), 'p')),
       if_(gt('nm', 'p'), [tok('nm', kidE(R.tagName), 0, sub('fr', I(EL_NAME_AT)), 0, 'angle')]),
@@ -1061,7 +1070,8 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     ])] : []),
     // a root region's tag ends back in the root's children (no count: a void or optional-end
     // element has no close tag)
-    if_(hasAt('p', e.tagClose), R ? [tok(add('p', litLen(e.tagClose)), 0, lidE(e.tagClose), I(EL_ROOT_FRAME), 0, I(0))] : [
+    // (with the root's own raw list the count stays: EL_ROOT_FN updates it from what the tag was)
+    if_(hasAt('p', e.tagClose), R ? [tok(add('p', litLen(e.tagClose)), 0, lidE(e.tagClose), R.raw ? add(shl(shr('tf', I(4)), I(4)), I(EL_ROOT_FRAME)) : I(EL_ROOT_FRAME), 0, I(0))] : [
       if_(gt('angle', I(0)), [tok(add('p', litLen(e.tagClose)), 0, lidE(e.tagClose), 'fr', 0, sub('angle', I(1)))]),
       ...tagEnd(false), tok(add('p', litLen(e.tagClose)), 0, lidE(e.tagClose), 'top', 0, I(0)),
     ]),
@@ -1172,6 +1182,101 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   return fns;
 }
 
+// The root's own raw list (ElementPlan.root.raw; the interpreter's lxTagEnd, lxRootRaw and
+// lxRootAttrHolds are the oracle). The root frame word is EL_ROOT_FRAME + count * EL_ROOT_STEP in
+// the children.
+function rootRawFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
+  const R = e.root!, raw = R.raw!, ids = buildLexIdPlan(ir), fns: Fn[] = [];
+  const close = e.tagOpen + e.closeMarker, S = EL_ROOT_STEP;
+  const kidE = (n: string) => kidOf(ids, n);
+  const callLook2 = (names: string[], fn: string, args: string[]): Stmt => ({ k: 'letCall', names, call: { k: 'call', fn, args: args.map((v) => x(v)) } });
+  // a literal's id, or one no token has (the interpreter's test is false for a literal the grammar lacks)
+  const lidOr = (l: string) => (ids.lids.includes(l) ? lidOf(ids, l) : -1);
+  const textIs = (a: Ex, bb: Ex, t: string): Expr => and(eq(sub(bb, a), litLen(t)), hasAt(a, t));
+  const unless = raw.find((r) => r.unless)?.unless ?? null;
+  const nullIn = !!unless?.values.includes(null);
+  // The body of the first entry holding the name s[a, b), opened at p: (end, kid); (-1, 0) for none.
+  const body: Stmt[] = [];
+  for (const r of raw) {
+    const kid = I(kidE(r.token));
+    if (r.tags) {
+      for (const tag of r.tags) body.push(if_(textIs('a', 'b', tag), [retN(b.find('p', close + tag), kid)]));
+      continue;
+    }
+    // every name: the first tagOpen + closeMarker followed by the name's own units
+    body.push(
+      let_('q', b.find('p', close)),
+      while_(lt('q', len('s')), [
+        let_('j', add('q', litLen(close))), let_('i', 'a'),
+        while_(and(and(lt('i', 'b'), lt('j', len('s'))), eq(code('j'), code('i'))), [set('i', add('i', I(1))), set('j', add('j', I(1)))]),
+        if_(eq('i', 'b'), [BREAK]),
+        set('q', b.find(add('q', I(1)), close)),
+      ]),
+      retN('q', kid),
+    );
+    break;
+  }
+  if (raw.every((r) => r.tags)) body.push(retN(I(-1), I(0)));
+  fns.push({ name: EL_ROOT_RAW_FN, doc: 'The root\'s raw body after an open tag named s[a, b) that ended at p: (end, kid), kid 0 when no entry holds the name.', params: [str, int('a'), int('b'), int('p')], ret: ['int', 'int'], body });
+  // The condition over the tag's tokens, one token s[a, b) (literal id l, the one before it ending
+  // at pe) at a time: st = state (0, 1 a candidate name, 2 after its assign) + 8 when an
+  // attribute was found + 16 when one had a value outside the list.
+  if (unless) {
+    const lEq = lidOr(unless.assign), lMark = lidOr(e.closeMarker), lClose = lidOr(e.tagClose);
+    const valueIn = any(unless.texts.map((v) => textIs('a', 'b', v)));
+    const found = (ok: Expr): Stmt[] => [if_(ok, [if_(lt('m', I(8)), [set('m', I(8))])], [set('m', I(24))])];
+    fns.push({
+      name: EL_ATTR_FN, doc: 'The attribute condition after one more token of a tag: s[a, b), literal id l, the token before it ending at pe.',
+      params: [str, int('st'), int('a'), int('b'), int('pe'), int('l')], ret: ['int'],
+      body: [
+        let_('m', shl(shr('st', I(3)), I(3))), let_('q', sub('st', 'm')),
+        if_(eq('q', I(2)), [if_(eq('l', I(lClose)), found(nullIn ? T : F), found(valueIn)), boolRet(x('m'))]),
+        if_(eq('q', I(1)), [
+          if_(eq('l', I(lEq)), [boolRet(add('m', I(2)))]),
+          if_(and(eq('a', 'pe'), and(ne('l', I(lMark)), ne('l', I(lClose)))), [boolRet(x('m'))]),
+          ...found(nullIn ? T : F),
+        ]),
+        if_(and(ne('a', 'pe'), textIs('a', 'b', unless.name)), [boolRet(add('m', I(1)))]),
+        boolRet(x('m')),
+      ],
+    });
+  }
+  // A root tag ended: its frame word was fr (the children's, count kept) and its sub-state sb (1
+  // open, 2 close); k: the kind of its name token s[a, b) (0: none); ml: the literal id of the
+  // token before its tagClose; st: the attribute condition; p: where the body would begin.
+  // (frame, push): the root word, and the raw frame to push (0 none).
+  const named = R.voids ? or(eq('k', I(kidE(R.tagName))), eq('k', I(kidE(R.voids.token)))) : eq('k', I(kidE(R.tagName)));
+  const regionRaw: Stmt[] = e.rawText.length ? [
+    callLook2(['re', 'rk'], EL_RAW_FN, ['s', 'a', 'b', 'p']),
+    if_(and(ne('rk', I(0)), gt('re', 'p')), [retN(add('fr', I(S)), I(3))]),
+  ] : [];
+  const rootBody: Stmt[] = [];
+  for (const r of raw) {
+    const holds = r.tags ? any(r.tags.map((t) => textIs('a', 'b', t))) : T;
+    rootBody.push(if_(holds, [
+      ...(r.unless ? [if_(ge('st', I(8)), [if_(lt('st', I(16)), [retN(add('fr', I(S)), I(0))])], nullIn ? [retN(add('fr', I(S)), I(0))] : [])] : []),
+      callLook2(['re', 'rk'], EL_ROOT_RAW_FN, ['s', 'a', 'b', 'p']),
+      if_(and(ne('rk', I(0)), gt('re', 'p')), [retN(add('fr', I(S)), I(EL_ROOT_RAW))]),
+      retN(add('fr', I(S)), I(0)),
+    ]));
+    if (!r.tags) break;
+  }
+  fns.push({
+    name: EL_ROOT_FN, doc: 'A root tag ended (the root word fr, sub-state sb, its name s[a, b) of kind k, the literal id ml before its tagClose, the attribute condition st, the body at p): (the root word, the raw frame to push or 0).',
+    params: [str, int('fr'), int('sb'), int('k'), int('a'), int('b'), int('ml'), int('st'), int('p')], ret: ['int', 'int'],
+    body: [
+      if_(not(named), [retN('fr', I(0))]),
+      if_(eq('sb', I(2)), [if_(ge('fr', I(S)), [retN(sub('fr', I(S)), I(0))]), retN('fr', I(0))]),
+      ...(R.voids ? [if_(eq('k', I(kidE(R.voids.token))), [retN('fr', I(0))])] : []),
+      if_(eq('ml', I(lidOr(e.closeMarker))), [retN('fr', I(0))]),
+      if_(ge('fr', I(S)), [...regionRaw, retN(add('fr', I(S)), I(0))]),
+      ...rootBody,
+      retN(add('fr', I(S)), I(0)),
+    ],
+  });
+  return fns;
+}
+
 // ---- a root region's name tests and the markup container's (ElementPlan.root, ContainerPlan) ----
 // A tag name is compared as the interpreter compares it, by toLowerCase: the ASCII fold, and U+212A
 // (KELVIN SIGN), the one character beyond ASCII that lowercases into ASCII (k).
@@ -1188,9 +1293,13 @@ const isName = (a: Ex, bb: Ex, name: string): Expr => and(eq(sub(bb, a), litLen(
 const isAny = (a: Ex, bb: Ex, names: string[]): Expr => any(names.map((n) => isName(a, bb, n)));
 const lowUnit = (v: string, at: Ex): Stmt[] => [let_(v, code(at)), if_(and(ge(v, I(65)), le(v, I(90))), [set(v, add(v, I(32)))])];
 
-function rootFns(ir: ParserIR, e: ElementPlan): Fn[] {
+function rootFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   const R = e.root!, ids = buildLexIdPlan(ir), fns: Fn[] = [];
-  if (R.voids) {
+  if (R.voids && !R.voids.ignoreCase) {
+    // s[a, b) is a void name, exactly (voidTags.ignoreCase false)
+    const body: Stmt[] = [...R.voids.tags.map((name) => if_(and(eq(sub('b', 'a'), litLen(name)), hasAt('a', name)), [boolRet(T)])), boolRet(F)];
+    fns.push({ name: EL_VOID_FN, doc: 'Whether s[a, b) is a void element\'s name.', params: [str, int('a'), int('b')], ret: ['bool'], body });
+  } else if (R.voids) {
     // s[a, b) lowercases to a void name: each unit folded, a `k` also as U+212A
     // Each name is folded only where the name's first unit is (and its length, with no `k`): a tag
     // name is read once per tag, so the names that cannot match cost one test each.
@@ -1214,6 +1323,7 @@ function rootFns(ir: ParserIR, e: ElementPlan): Fn[] {
     body.push(boolRet(F));
     fns.push({ name: EL_VOID_FN, doc: 'Whether s[a, b) is a void element\'s name (lowercased as toLowerCase folds it).', params: [str, int('a'), int('b')], ret: ['bool'], body });
   }
+  if (R.raw) fns.push(...rootRawFns(ir, e, b));
   if (R.noSelf.length) {
     // at p: the closeMarker right before an open tag's tagClose (the tag's whitespace between),
     // in the open tag of a raw-text element that ignores a self-close: its end, else -1
@@ -1400,7 +1510,7 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
       if (n > 1) throw new Error(`lex-family: token ${t.name} reads ${n} characters before its start; an incremental document of this lexer mode keeps tokens after an edit that such a read could reach (one character is the limit)`);
     }
     if (ir.indent) b.fns.push(...indentFns(ir, ir.indent, { scanner: (name, pattern, skip) => b.scanner({ kind: 'pattern', name, pattern, skip }, null), matcher: (pattern) => b.exact(pattern), tokenLiterals: (t) => lexerLiterals(ir, t, buildLexIdPlan(ir).lids.slice(1)) }, open));
-    if (ir.elements?.root) b.fns.push(...rootFns(ir, ir.elements));
+    if (ir.elements?.root) b.fns.push(...rootFns(ir, ir.elements, b));
     if (ir.container) b.fns.push(...containerFns(ir.container));
     const noted = new Set(lexLookPlan(ir).arms.flatMap((a) => a.cands.filter((c) => c.readEnd).map((c) => c.tok!)));
     // (a text token's read-end routine may be the frame step's already)

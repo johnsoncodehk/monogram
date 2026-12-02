@@ -32,8 +32,25 @@
 //     `[`-in-key leak) deterministically, not by the luck of a seed. Polynomial (C^D rounds),
 //     never the exponential full derivation tree.
 // ─────────────────────────────────────────────────────────────────────────────
-import { markupOf } from '../src/grammar/markup-view.ts';
-import type { Grammar, RuleExpr, RuleDecl, TokenDecl, TokenPattern, TokenCharClassItem, MarkupConfig } from '../src/grammar/types.ts';
+import { attributeAssignOf, delimiters } from '../src/grammar/markup-view.ts';
+
+// The markup facts the generator renders inputs from, read off the root element region (the markup
+// view, markupOf, also refuses what only its highlighters cannot render, such as case-sensitive
+// names: the generator writes tags, not scopes). Undefined without a root region.
+function markupOf(g: Grammar) {
+  const el = g.elements;
+  if (!el || el.entry !== 'root') return undefined;
+  const ct = el.textTokens?.[0], tok = ct && g.tokens.find((t) => t.name === ct.token);
+  const rawTags = [...(el.rawText ?? []).flatMap((r) => r.tags), ...(el.root?.rawText ?? []).flatMap((r) => (r.tags === '*' ? [] : r.tags))];
+  return {
+    tagOpen: el.tagOpen, tagClose: el.tagClose, closeMarker: el.closeMarker as string | undefined,
+    attributeAssign: attributeAssignOf(el), attributeQuotes: el.attributeQuotes,
+    rawText: rawTags.length ? { tags: [...new Set(rawTags)] } : undefined,
+    voidTags: el.voidTags?.tags,
+    comment: ct && tok ? { ...delimiters(tok.pattern, ct.token), token: ct.token } : undefined,
+  };
+}
+import type { Grammar, RuleExpr, RuleDecl, TokenDecl, TokenPattern, TokenCharClassItem } from '../src/grammar/types.ts';
 import { tokenPatternStartsWithDecimal, tokenPatternHasStartAnchor, tokenPatternBlockDelimiters } from '../src/grammar/token-pattern.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { findEntryRule } from '../src/grammar/grammar-analysis.ts';
@@ -1030,7 +1047,7 @@ export function commentSpec(grammar: Grammar): CommentSpec | null {
 // The body is a minimal `' c '` (space-padded), legal in every comment grammar. `tagClose` (markup only)
 // is the grammar's tag-close delimiter (`>`), passed in so the function bakes in no HTML-specific literal.
 // Returns null when no safe position exists in this particular input (then no comment variant is produced).
-function injectComment(text: string, spec: CommentSpec, tagClose: string, mk?: MarkupConfig): { text: string; start: number; end: number; comment: string } | null {
+function injectComment(text: string, spec: CommentSpec, tagClose: string, mk?: ReturnType<typeof markupOf>): { text: string; start: number; end: number; comment: string } | null {
   if (spec.mode === 'token-stream') {
     const comment = spec.open + ' c ' + spec.close;     // `/* c */`
     for (let i = 1; i < text.length - 1; i++) {

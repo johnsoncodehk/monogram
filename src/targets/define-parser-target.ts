@@ -8,7 +8,7 @@ import type { Lowering } from '../ir/algo-ir.ts';
 import type { EmitOptions, Target } from './target.ts';
 import { type LexTok, type ParserIR, buildArenaIdPlan, buildLexIdPlan, hasAdjacentSteps, hasCappedSeq, hasRebind, hasUnaryNud, recoveryTables, tplCookedKids } from '../ir/parser-ir.ts';
 import type { Grammar, TokenPattern } from '../grammar/types.ts';
-import { lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_OPENS_FN, EL_RAW_FN, EL_REACH_FN, EL_TAG_START_FN, EL_VOID_FN, EL_NO_SELF_FN, EL_KW_FN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals } from '../ir/lex-family.ts';
+import { lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_OPENS_FN, EL_RAW_FN, EL_REACH_FN, EL_TAG_START_FN, EL_VOID_FN, EL_NO_SELF_FN, EL_KW_FN, EL_ROOT_FN, EL_ROOT_RAW_FN, EL_ATTR_FN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals } from '../ir/lex-family.ts';
 import { RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs } from '../ir/relex-family.ts';
 import { emitReuseFamily } from '../ir/reuse-family.ts';
 import { DK_BADESC, DK_UNTERM, diagLabels, emitRecoveryFamily } from '../ir/recovery-family.ts';
@@ -83,7 +83,7 @@ export interface SharedAlgorithms {
   // whether a tagOpen opens a tag (tagStart).
   // A root region's (lex-family.ts rootFns): an open tag's void name, a closeMarker that is no token,
   // the keyword id of a tag token of ElementPlan.tagKw.
-  elementFn(which: 'frame' | 'opens' | 'reach' | 'raw' | 'tagStart' | 'void' | 'noSelf' | 'kw'): string;
+  elementFn(which: 'frame' | 'opens' | 'reach' | 'raw' | 'tagStart' | 'void' | 'noSelf' | 'kw' | 'root' | 'rootRaw' | 'attr'): string;
   // The printed names of the markup container's name tests (lex-family.ts containerFns).
   markupFn(which: 'same' | 'optional' | 'trigger'): string;
   // A shape (emit option `shape`) planned against the IR built from its grammar (src/shape/shape-plan.ts),
@@ -159,7 +159,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
       if (!lowering().shape) throw new Error(`defineParserTarget: target ${def.name} prints no shape values (Lowering.shape): it cannot emit a shape-building parser yet`);
       return printFns(lowering(), plan.fns);
     },
-    elementFn: (which) => lowering().ident({ frame: EL_FRAME_FN, opens: EL_OPENS_FN, reach: EL_REACH_FN, raw: EL_RAW_FN, tagStart: EL_TAG_START_FN, void: EL_VOID_FN, noSelf: EL_NO_SELF_FN, kw: EL_KW_FN }[which]),
+    elementFn: (which) => lowering().ident({ frame: EL_FRAME_FN, opens: EL_OPENS_FN, reach: EL_REACH_FN, raw: EL_RAW_FN, tagStart: EL_TAG_START_FN, void: EL_VOID_FN, noSelf: EL_NO_SELF_FN, kw: EL_KW_FN, root: EL_ROOT_FN, rootRaw: EL_ROOT_RAW_FN, attr: EL_ATTR_FN }[which]),
     markupFn: (which) => lowering().ident({ same: MK_SAME_FN, optional: MK_OPTIONAL_FN, trigger: MK_TRIGGER_FN }[which]),
   };
   const target: PortableTarget = {

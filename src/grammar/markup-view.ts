@@ -9,7 +9,7 @@
 // region and `markup.optionalEndTags` (grammar-analysis.ts markupContainerOf); the markup-mode
 // generators and tests read this view. Exit: landing 7 (the region generators render a root
 // region, and the view is deleted with the markup-mode generators).
-import type { ElementRegion, Grammar, MarkupConfig, TokenPattern } from './types.ts';
+import type { ElementRegion, Grammar, MarkupConfig, RootRawText, TokenPattern } from './types.ts';
 
 /** A region entered from code, as every consumer other than the interpreter's lexer reads it:
  *  a root region is not one (those consumers read `markupOf`). */
@@ -29,6 +29,38 @@ export function codeRegionOf(grammar: Pick<Grammar, 'elements'>): CodeElementReg
   return el as CodeElementRegion;
 }
 
+/** The attribute assign of a region: the literal its `tagTokens` entry with `after` is tried after. */
+export const attributeAssignOf = (el: Pick<ElementRegion, 'tagTokens'>): string | undefined =>
+  (el.tagTokens ?? []).find((t): t is { token: string; after: string } => typeof t !== 'string')?.after;
+
+/** The value texts under which a root raw-text entry's attribute condition holds: each value as
+ *  written, and inside each pair of the region's `attributeQuotes` (a quoted value means its text
+ *  without the quotes); `null` (no value) is the caller's. */
+export const attributeValueTexts = (el: Pick<ElementRegion, 'attributeQuotes'>, values: (string | null)[]): string[] =>
+  [...new Set(values.filter((v): v is string => v !== null).flatMap((v) => [v, ...(el.attributeQuotes ?? []).map((q) => q + v + q)]))];
+
+/** A root region's own raw-text list (`ElementRegion.root.rawText`), checked once for every lexer
+ *  that reads it; empty when none is declared. */
+export function rootRawTextOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'>): RootRawText[] {
+  const el = grammar.elements, list = el?.root?.rawText;
+  if (!list) return [];
+  const no = (what: string): never => { throw new Error(`elements.root.rawText: ${what}`); };
+  if (el!.entry !== 'root') no('a region entered from code has no root (elements.entry: \'root\')');
+  if (el!.tagName === undefined) no('needs elements.tagName (the test reads the tag name)');
+  if (grammar.markup?.optionalEndTags) no('refused beside markup.optionalEndTags: the lexer counts the open elements to know the root, and an element closed by omission is not countable');
+  if (list.filter((r) => r.unlessAttribute).length > 1) no('`unlessAttribute` on more than one entry is not carried');
+  // an attribute's value follows the attribute assign: the literal a tag token is tried after
+  if (list.some((r) => r.unlessAttribute) && attributeAssignOf(el!) === undefined) no('unlessAttribute needs the attribute assign (an elements.tagTokens entry with `after`)');
+  list.forEach((r, i) => {
+    const at = `the entry for token '${r.token}'`;
+    if (!grammar.tokens.some((t) => t.name === r.token)) no(`${at} names no declared token`);
+    for (const k of Object.keys(r)) if (k !== 'tags' && k !== 'token' && k !== 'unlessAttribute') no(`${at}: \`${k}\` is not carried in the root's list`);
+    if (r.tags !== '*' && (!r.tags.length || r.tags.some((t) => !t || [...t].some((c) => c.charCodeAt(0) > 127)))) no(`${at}: tags must be '*' or ASCII names`);
+    if (r.tags === '*' && i < list.length - 1) no(`${at}: an entry after a '*' entry is never reached`);
+    if (r.unlessAttribute && (!r.unlessAttribute.name || !r.unlessAttribute.values.length)) no(`${at}: unlessAttribute needs a name and values`);
+  });
+  return list;
+}
 // TRANSITION (ref-exceptions; a consumer still holds the old shape: vue.monogram.ts in
 // vuejs/language-tools writes `markup.inject`): the refusal of the field the injections were
 // declared in. Exit: that definition file is rewritten (rules + embeds + manifest.injections); then this goes.
@@ -47,6 +79,7 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
     return undefined;
   }
   const facts = grammar.markup ?? {};
+  if ('attributeQuotes' in facts) throw new Error('markup.attributeQuotes: the attribute quotes are a fact of the root element region now (elements.attributeQuotes), read by its lexer and its highlighters');
   if ('inject' in facts) throw new Error(markupInjectMoved);
   const no = (what: string): never => { throw new Error(`elements (root): ${what}: the markup view cannot hold it (the portable lexers and the markup generators read that view)`); };
   if (el.text === undefined) no('no text token');
@@ -61,6 +94,10 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
   const raw = el.rawText?.[0];
   if (raw && (!raw.ignoreCase || !raw.ignoreSelfClose || raw.unlessBodyStarts !== undefined)) no('a raw-text declaration that is not ignoreCase + ignoreSelfClose without unlessBodyStarts');
   if (el.voidTags && !el.voidTags.ignoreCase) no('case-sensitive void tags');
+  // the root's own raw list: the markup TextMate grammar renders a '*' body only through a
+  // `tag: '*'` embed's `lang` (a block whose `lang` selects none is highlighted as markup: owed to
+  // landing 7, the region generators); a named or conditional entry it cannot render
+  if (rootRawTextOf(grammar).some((r) => r.tags !== '*' || r.unlessAttribute)) no('a root raw-text entry that is not `tags: \'*\'` alone');
   // the first text token is the comment; the others are drawn through the rule lowering (TextMate only)
   const comment = el.textTokens?.[0];
   const more = (el.textTokens ?? []).slice(1).map((t) => t.token);
@@ -74,7 +111,7 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
     closeMarker: el.closeMarker,
     ...(el.tagStart !== undefined ? { tagOpenAfter: classBody(el.tagStart) } : {}),
     ...(after[0] ? { attributeAssign: after[0].after } : {}),
-    ...(facts.attributeQuotes ? { attributeQuotes: facts.attributeQuotes } : {}),
+    ...(el.attributeQuotes ? { attributeQuotes: el.attributeQuotes } : {}),
     ...(facts.attributeLanguage !== undefined ? { attributeLanguage: facts.attributeLanguage } : {}),
     ...(plain[0] ? { attributeNameToken: plain[0] } : {}),
     ...(after[0] ? { unquotedValueToken: after[0].token } : {}),
@@ -100,7 +137,7 @@ function classBody(p: TokenPattern): string {
 
 // A delimited token `open … close` whose body is a lazy repeat and whose close may be the end of
 // the text (`seq('<!--', lazy any, altPattern('-->', end()))`): its two delimiters.
-function delimiters(p: TokenPattern, name: string): { open: string; close: string } {
+export function delimiters(p: TokenPattern, name: string): { open: string; close: string } {
   if (typeof p !== 'string' && p.type === 'seq' && p.items.length === 3) {
     const [o, body, c] = p.items;
     const close = typeof c === 'string' ? c
