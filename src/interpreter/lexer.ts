@@ -1830,8 +1830,8 @@ function emitElementFrame(emit: (s?: string) => void, el: ElementRegion, c: Elem
     emit(`        if (${guard.join(' && ')}) {`);
     el.tagTokens.forEach((e, i) => {
       const name = typeof e === 'string' ? e : e.token;
-      const cond = typeof e === 'string' ? '' : `tokN > 0 && ${c.punctIs!('tokN - 1', [e.after])} && `;
-      emit(`          if (${cond}true) { LX_EL_TAG_${i}.lastIndex = pos; const gm = LX_EL_TAG_${i}.exec(source);`);
+      const cond = typeof e === 'string' ? '' : `if (tokN > 0 && ${c.punctIs!('tokN - 1', [e.after])}) `;
+      emit(`          ${cond}{ LX_EL_TAG_${i}.lastIndex = pos; const gm = LX_EL_TAG_${i}.exec(source);`);
       emit(`            if (gm !== null && gm[0].length > 0) { const _e = pos + gm[0].length; tkPush(${c.kOf(name)}, ${c.tagKw![i] ? 'lexKwT(source, pos, _e)' : '0'}, pos, _e); pos = _e; continue; } }`);
     });
     emit(`        }`);
