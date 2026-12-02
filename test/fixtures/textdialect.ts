@@ -112,10 +112,11 @@ export function textDialect(parts: TextDialectParts = { textTokens: true, direct
       tagStart: oneOf('/', '>', '{', '$', '_', range('A', 'Z'), range('a', 'z')),
       ...(parts.textTokens ? { textTokens: [{ token: 'BlockComment' }, { token: 'LineComment', after: blank }] } : {}),
       rawText: [
-        { tags: ['style'], token: 'StyleBody', unlessBodyStarts: seq(star(blank), '{'), embed: { style: 'source.css' } },
-        { tags: ['script'], token: 'ScriptBody', ignoreCase: true, embed: { script: 'source.js' } },
+        { tags: ['style'], token: 'StyleBody', unlessBodyStarts: seq(star(blank), '{') },
+        { tags: ['script'], token: 'ScriptBody', ignoreCase: true },
       ],
     },
+    embeds: [{ token: StyleBody, tag: ['style'], language: 'source.css' }, { token: ScriptBody, tag: ['script'], language: 'source.js' }],
     prec: [left('==', '!='), left('<', '>'), left('+', '-'), right(prefix('!'))],
     scopes: {
       'keyword.control': ['return', '@if', '@else', '@for', '@empty', '@try', '@pending', '@catch', 'of', 'await', 'if'],

@@ -10,17 +10,24 @@ import type { Grammar } from '../../src/grammar/types.ts';
 
 export const directiveScope = 'entity.other.attribute-name.dir', dirPunct = 'punctuation.separator.dir';
 const sfc: Grammar = { ...grammar, name: 'sfc', scopeName: 'text.sfc', elements: { ...grammar.elements!,
-  rawText: [{ tags: ['tpl', 'scr', 'sty'], token: 'RawText', ignoreCase: true, ignoreSelfClose: true, embed: { tpl: { default: 'text.html.basic', lang: { raw: 'source.raw', pugish: 'text.pugish', gone: 'source.gone' }, nests: true,
-    componentName: seq(range('A', 'Z'), star(range('a', 'z'))) },
+  rawText: [{ tags: ['tpl', 'scr', 'sty'], token: 'RawText', ignoreCase: true, ignoreSelfClose: true }] },
+  embeds: [
+    // the `on*` / `style` attribute embeds the markup inherits from html.ts
+    ...grammar.embeds!.filter(e => e.when),
+    // an attribute whose value is tokenized by an explicit pattern list (Vue's `generic="…"`)
+    { token: 'AttrValue', when: { sibling: 'AttrName', text: 'generic' }, language: 'source.expr',
+      valuePatterns: [{ include: 'source.expr#comment' }, { name: 'storage.modifier.expr', match: '\\b(extends|in|out)\\b' }, { include: 'source.expr' }] },
+    { token: 'RawText', tag: ['tpl'], language: 'text.html.basic', lang: { raw: 'source.raw', pugish: 'text.pugish', gone: 'source.gone' } },
     // a force-close block (begin/while body) whose default is `source.expr`; `gone` is a declared dialect whose grammar is absent
-    scr: { default: 'source.expr', lang: { gone: 'source.gone' }, forceClose: true },
+    { token: 'RawText', tag: ['scr'], language: 'source.expr', lang: { gone: 'source.gone' }, forceClose: true },
     // a lookahead-end block with dialects (Vue's `<style lang="scss">`)
-    sty: { default: 'source.cssish', lang: { scssish: 'source.scssish' } } } }] },
+    { token: 'RawText', tag: ['sty'], language: 'source.cssish', lang: { scssish: 'source.scssish' } },
+    // custom blocks: any tag whose `lang` selects one; `cgone`: a dialect whose grammar is absent
+    { token: 'RawText', tag: '*', lang: { cgone: 'source.cgone', yamlish: 'source.yamlish' } },
+  ],
   markup: { ...grammar.markup!,
-  // an attribute whose value is tokenized by an explicit pattern list (Vue's `generic="…"`)
-  attributeEmbed: [...grammar.markup!.attributeEmbed!, { namePattern: 'generic', embed: 'source.expr',
-    valuePatterns: [{ include: 'source.expr#comment' }, { name: 'storage.modifier.expr', match: '\\b(extends|in|out)\\b' }, { include: 'source.expr' }] }],
-  customBlockEmbed: { cgone: 'source.cgone', yamlish: 'source.yamlish' },   // `cgone`: a custom-block dialect whose grammar is absent
+  // TRANSITION (TemplateBody): the `tpl` body is markup in which `tpl` nests and a capitalised tag is a component
+  templateBody: { tpl: { nests: true, componentName: seq(range('A', 'Z'), star(range('a', 'z'))) } },
   inject: { exprEmbed: 'source.expr.embedded', exprInclude: 'source.expr', directives: {
     scopeName: 'sfc.directives', repoKey: 'sfc-directives', selector: [{ scope: 'meta.tag' }],
     control: [{ match: 'v-if', scope: 'keyword.control.dir' }], shorthand: [{ char: '@', scope: 'punctuation.shorthand.dir' }],

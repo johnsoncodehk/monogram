@@ -1,5 +1,6 @@
 import type { Grammar } from '../grammar/types.ts';
 import { markupOf } from '../grammar/markup-view.ts';
+import { embedsOf, rawTextEmbed } from '../grammar/embeds.ts';
 import { collectLiterals } from '../grammar/grammar-utils.ts';
 import { tokenPatternBlockDelimiters, tokenPatternHasStartAnchor, tokenPatternLiteralPrefix, tokenPatternSource, tokenPatternStringDelimiters } from '../grammar/token-pattern.ts';
 
@@ -172,21 +173,14 @@ export function generateLanguageConfig(grammar: Grammar): LanguageConfig {
     // scope is `source.*`) is edited with that language's brackets — `{}` `[]` `()`, backtick, the
     // JSDoc `/** */` — and a general word pattern, exactly as VS Code's HTML config does for its
     // embedded JS/CSS. A markup-only embed (e.g. Vue `<template>` → text.html.*) does not trigger it.
-    const embedScopes: string[] = [];
-    if (mk.rawText?.embed) for (const e of Object.values(mk.rawText.embed)) embedScopes.push(typeof e === 'string' ? e : e.default);
-    if (mk.attributeEmbed) for (const a of mk.attributeEmbed) embedScopes.push(a.embed);
-    if (mk.customBlockEmbed) embedScopes.push(...Object.values(mk.customBlockEmbed));
+    const embedScopes: string[] = embedsOf(grammar).flatMap(e => [...(e.language !== undefined ? [e.language] : []), ...Object.values(e.lang ?? {})]);
     if (mk.inject?.exprEmbed) embedScopes.push(mk.inject.exprEmbed);
     const embedsCode = embedScopes.some(s => s?.startsWith('source.'));
 
     // Tags that must NOT indent-on-Enter / increase indent: void elements (no children) + raw-text
     // elements whose body is a PROGRAMMING language (`source.*`, its own grammar owns indentation).
     // A raw-text block embedding MARKUP (Vue `<template>` → text.html.*) is excluded, so it indents.
-    const codeRawTags = (mk.rawText?.tags ?? []).filter(t => {
-      const e = mk.rawText!.embed?.[t];
-      const s = typeof e === 'string' ? e : e?.default;
-      return !!s?.startsWith('source.');
-    });
+    const codeRawTags = (mk.rawText?.tags ?? []).filter(t => !!rawTextEmbed(grammar, mk.rawText!.token, t)?.language?.startsWith('source.'));
     const voidAlt = [...new Set([...(mk.voidTags ?? []), ...codeRawTags])].map(escRe).join('|');
 
     // ── Brackets ── the comment pair, plus the embedded language's `{}` `()`.

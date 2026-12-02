@@ -67,7 +67,8 @@ export default defineGrammar({
   scopeName: 'source.elementdialect',
   tokens: { Ident, Number: Number_, Str, LineComment, Annotation, CloseOpen, SelfClose, StyleBody },
   elements: { tagOpen: '<', tagClose: '>', closeMarker: '/', closeTag: 'CloseOpen', selfClose: 'SelfClose', hole: { open: '{', close: '}' },
-    rawText: [{ tags: ['style'], token: 'StyleBody', embed: { style: 'source.css' } }] },
+    rawText: [{ tags: ['style'], token: 'StyleBody' }] },
+  embeds: [{ token: StyleBody, tag: ['style'], language: 'source.css' }],
   prec: [left('==', '!='), left('+', '-'), right(prefix('!'))],
   scopes: {
     'keyword.control.conditional': ['@if', '@else'],

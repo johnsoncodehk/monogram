@@ -199,7 +199,7 @@ const sfcTm = await new Registry({
   getInjections: (sn: string) => sn === 'text.sfc' ? injections.map(i => i.scopeName) : undefined,
 }).loadGrammar('text.sfc');
 const sfcScopes = (src: string, text: string, nth = 0) => { let i = -1; for (let k = 0; k <= nth; k++) i = src.indexOf(text, i + 1); return chainAt(tokenize(sfcTm!, src), i); };
-// A NESTING block (RawEmbed.nests): a nested `<tpl …>` must not end the block: the text after the nested
+// A NESTING block (markup.templateBody `nests`): a nested `<tpl …>` must not end the block: the text after the nested
 // close (`y`) is still the block's HTML body. Its `lang` dialect and a longer name (`<tpl-x>`) do not nest.
 {
   const inBody = (src: string, text: string) => sfcScopes(src, text).includes('text.html.basic');
@@ -245,7 +245,7 @@ const sfcScopes = (src: string, text: string, nth = 0) => { let i = -1; for (let
   embedCheck('attributeDelimiters: `@` right after `(` is the directive shorthand', sfcScopes(src, '@').includes('punctuation.shorthand.dir'));
   embedCheck('attributeDelimiters: `v-if` right after `,` and before `)` is the control directive', sfcScopes(src, 'v-if').includes('keyword.control.dir'));
 }
-// A component start tag in the block body is the host's (RawEmbed.componentName), with injected directives.
+// A component start tag in the block body is the host's (markup.templateBody `componentName`), with injected directives.
 {
   const src = '<tpl>\n<div>\n<Comp @go="a" />\n</div>\n</tpl>';
   embedCheck('componentName: `<Comp …/>` in the block body is a host tag', sfcScopes(src, 'Comp').includes('entity.name.tag.sfc'));
