@@ -18,7 +18,7 @@
 import { markupOf, codeRegionOf, type CodeElementRegion } from '../grammar/markup-view.ts';
 import type { Grammar, ElementRegion, IndentConfig, NewlineConfig, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { collectLiterals, gtComposites, isKeywordLiteral } from '../grammar/grammar-utils.ts';
-import { type Directives, directivesOf, tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
+import { type Directives, directivesOf, tagOpenInTag, tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { type CSet, info as patternInfo, oneChar, union } from '../grammar/lex-match-plan.ts';
 import {
@@ -52,6 +52,8 @@ export interface LexSpec {
   // 'always' = every `tagOpen` in code opens an element; ABSENT = only one where an operand
   // may start (`!prevIsValue()` and the `typeParameters` vetoes).
   elementEntry?: 'always';
+  // Whether a tagOpen can stand in a tag (derived: grammar-analysis.ts tagOpenInTag): then it is code there.
+  elementTagOpenInTag?: true;
   // The region's directives (derived: grammar-analysis.ts directivesOf); ABSENT when it has none.
   elementDirectives?: Directives;
   indent?: IndentConfig | null;
@@ -68,6 +70,7 @@ export function lexSpecOf(grammar: Grammar): LexSpec {
   if (grammar.markup && !root) markupOf(grammar);  // refuses markup facts without a root region, by name
   const region = root ? undefined : codeRegionOf(grammar);
   return { tokens: grammar.tokens, literals: [...lits], composed: gtComposites(grammar),
+    ...(grammar.elements && tagOpenInTag(grammar, grammar.elements) ? { elementTagOpenInTag: true as const } : {}),
     ...(root ? { elements: root } : {}),
     ...(region ? { elements: region, ...(tagOpenOnlyOpensTags(grammar, region) ? { elementEntry: 'always' as const } : {}), ...directivesSpec(grammar, region) } : {}), indent: grammar.indent, newline: grammar.newline };
 }
@@ -763,7 +766,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     textFirst: el.text !== undefined ? patternInfo(spec.tokens.find(t => t.name === el.text)!.pattern).first : [],
     // a tag token whose first units hold a keyword's carries the keyword's literal id, as the
     // ordinary scan's tokens do (an unquoted attribute value \`true\`)
-    tagKw: (el.tagTokens ?? []).map(e => { const f = patternInfo(spec.tokens.find(t => t.name === tagTokName(e))!.pattern).first; return [...kwFirstCcs].some(cc => f.some(([a, b]) => cc >= a && cc <= b)); }) });
+    tagOpenInTag: !!spec.elementTagOpenInTag, tagKw: (el.tagTokens ?? []).map(e => { const f = patternInfo(spec.tokens.find(t => t.name === tagTokName(e))!.pattern).first; return [...kwFirstCcs].some(cc => f.some(([a, b]) => cc >= a && cc <= b)); }) });
   if (indent) emitLineStart(emit, indent, lineComment, kOf, plainContName);
   // ── whitespace ──
   if (lineSensitive) {
@@ -1522,6 +1525,7 @@ type ElementCtx = {
   startsWithExpr: typeof startsWithExpr; J?: (v: unknown) => string; punctIs?: (i: string, lits: string[]) => string;
   textTokens: TextTokenPlan[];
   textFirst?: CSet;   // the units of the children's text run (its token's class)
+  tagOpenInTag?: boolean;
   tagKw?: boolean[];  // per tag token: whether it carries a keyword literal id
   dirs?: Directives | null; dirCtx?: { idCont: CSet; skips: { re: string; first: CSet }[] } | null;
 };
@@ -1852,7 +1856,7 @@ function emitElementFrame(emit: (s?: string) => void, el: ElementRegion, c: Elem
   emit(`        }`);
   // a root region's tags are not code: a tagOpen in one is lexed by the ordinary scan (no type
   // arguments, no element as an attribute value)
-  if (!root) {
+  if (c.tagOpenInTag) {
     emit(`        if (${sw(el.tagOpen)}${ts}) {`);
     // after the attribute assign an element is a value (`a=<b/>`); elsewhere type arguments
     emit(`          const nested = tokN > 0 && ${c.punctIs!('tokN - 1', ['='])};`);

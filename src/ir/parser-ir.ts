@@ -25,7 +25,7 @@ import { markupOf, codeRegionOf, type CodeElementRegion } from '../grammar/marku
 import type { Grammar, MarkupConfig, IdentifierClasses, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
-import { KIND, type MarkupContainer, analyzeGrammar, reenteredSites, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, ledConnector, tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
+import { KIND, type MarkupContainer, analyzeGrammar, reenteredSites, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, ledConnector, tagOpenInTag, tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
 import { nameRule, syntaxKey, type RuleNames } from '../grammar/grammar-names.ts';
 import { collectLiterals, ctxEquation, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenBlockPatternFirstCharSet, tokenPatternCharLoop, tokenPatternFirstCharSet } from '../grammar/token-pattern.ts';
@@ -809,6 +809,7 @@ export type ElementPlan = {
   holeOpen: string; holeClose: string;
   text: string | null;        // the children text run's token; null: children are lexed as code
   closeTag: string; selfClose: string;
+  tagOpenInTag: boolean;      // a tagOpen can stand in a tag (grammar-analysis.ts tagOpenInTag): code there
   tagTokens: string[];        // tried in a tag (outside type arguments) before the ordinary scan
   // An open tag whose name is one of `tags` (ASCII case folded under `ignoreCase`) has a raw body:
   // one `token` up to tagOpen + closeMarker + name (or the end), lexed in a raw frame (kind 3).
@@ -909,6 +910,7 @@ function elementPlanOf(grammar: Grammar, el: CodeElementRegion, identToken: stri
     holeOpen: el.hole.open, holeClose: el.hole.close,
     text: el.text === undefined ? null : tok(el.text, 'text'),
     closeTag: tok(el.closeTag, 'closeTag'), selfClose: tok(el.selfClose, 'selfClose'),
+    tagOpenInTag: tagOpenInTag(grammar, el as never),
     tagTokens: (el.tagTokens ?? []).map((n) => tok(n, 'tagTokens')),
     rawText: [...(el.rawText ?? [])].sort((a, b) => Number(!!a.ignoreCase) - Number(!!b.ignoreCase))
       .map((r) => ({ tags: [...r.tags], token: tok(r.token, 'rawText.token'), ignoreCase: !!r.ignoreCase, unless: r.unlessBodyStarts ?? null })),

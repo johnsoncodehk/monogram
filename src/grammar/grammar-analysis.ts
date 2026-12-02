@@ -15,7 +15,7 @@
 // the suspect machinery could not catch bugs in it.
 import { markupOf, type CodeElementRegion } from './markup-view.ts';
 import { ZERO_WIDTH_MARKERS, ctxObserves, isZeroWidthMarker, notStaticBody, whenTest } from './grammar-utils.ts';
-import type { Grammar, RuleExpr, RuleDecl, TokenDecl } from './types.ts';
+import type { ElementRegion, Grammar, RuleExpr, RuleDecl, TokenDecl } from './types.ts';
 import { tokenPatternFirstCharSet } from './token-pattern.ts';
 
 export interface OpInfo {
@@ -1110,6 +1110,53 @@ export function concreteFirst(grammar: Grammar, a: ReturnType<typeof analyzeGram
     /** The grammar's literal texts a token of `kind` may be. */
     literalsOf: (kind: string): readonly string[] => ofKind.get(kind) ?? [],
   };
+}
+
+/**
+ * Whether a `tagOpen` can stand inside a tag of the region (outside its holes): the literal is
+ * reachable from a tag's content (an element arm's items between its `tagOpen` and its `tagClose`
+ * or self-close, and a close tag's name), through rules, not through `hole.open … hole.close`.
+ * Then a `tagOpen` in a tag is code (type arguments; an element after `=`); otherwise the ordinary
+ * scan lexes it.
+ */
+export function tagOpenInTag(grammar: Grammar, region: Pick<ElementRegion, 'tagOpen' | 'tagClose' | 'closeMarker' | 'closeTag' | 'selfClose' | 'hole'>): boolean {
+  const lit = region.tagOpen;
+  const rules = new Map(grammar.rules.map((r) => [r.name, r.body]));
+  const ops = grammar.precs.flatMap((l) => l.operators.map((o) => o.value));
+  const lits = new Set<string>(), seen = new Set<string>();
+  const walk = (e: RuleExpr): void => {
+    switch (e.type) {
+      case 'literal': lits.add(e.value); return;
+      case 'ref': { const b = rules.get(e.name); if (b && !seen.has(e.name)) { seen.add(e.name); walk(b); } return; }
+      case 'seq': {
+        let hole = false;
+        for (const it of e.items) {
+          if (region.hole && it.type === 'literal' && it.value === (hole ? region.hole.close : region.hole.open)) { hole = !hole; continue; }
+          if (!hole) walk(it);
+        }
+        return;
+      }
+      case 'alt': e.items.forEach(walk); return;
+      case 'quantifier': case 'group': case 'not': walk(e.body); return;
+      case 'sep': lits.add(e.delimiter); walk(e.element); return;
+      case 'op': case 'prefix': case 'postfix': ops.forEach((o) => lits.add(o)); return;
+      default: return;
+    }
+  };
+  const closers = new Set([region.selfClose, region.closeTag].filter((x): x is string => x !== undefined));
+  const ends = (it: RuleExpr) => (it.type === 'literal' && it.value === region.tagClose) || (it.type === 'ref' && closers.has(it.name));
+  const arm = (e: RuleExpr): void => {
+    if (e.type === 'seq' && e.items[0]?.type === 'literal' && e.items[0].value === lit && e.items.some(ends)) {
+      const k = e.items.findIndex(ends);
+      e.items.slice(1, k).forEach(walk);
+      const ct = e.items.findIndex((it, i) => i > k && ((it.type === 'ref' && it.name === region.closeTag)
+        || (it.type === 'literal' && it.value === lit && e.items[i + 1]?.type === 'literal' && (e.items[i + 1] as { value: string }).value === region.closeMarker)));
+      if (ct > 0) e.items.slice(ct + (e.items[ct]!.type === 'ref' ? 1 : 2), e.items.findIndex((it, i) => i > ct && ends(it))).forEach(walk);
+    }
+    if (e.type === 'seq' || e.type === 'alt') e.items.forEach(arm);
+  };
+  for (const r of grammar.rules) arm(r.body);
+  return [...lits].some((l) => l.startsWith(lit));
 }
 
 /**

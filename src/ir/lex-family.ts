@@ -1020,10 +1020,10 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
       ...tagEnd(false), tok(add('p', litLen(e.tagClose)), 0, lidE(e.tagClose), 'top', 0, I(0)),
     ]),
     // after the attribute assign an element is a value (`a=<b/>`); elsewhere type arguments
-    if_(opensTag('p'), [
+    ...(e.tagOpenInTag ? [if_(opensTag('p'), [
       if_('afterEq', [tok(add('p', L), 0, lidE(e.tagOpen), 'fr', 6, I(0))]),
       tok(add('p', L), 0, lidE(e.tagOpen), 'fr', 0, add('angle', I(1))),
-    ]),
+    ])] : []),
     if_(and(eq('angle', I(0)), hasAt('p', e.holeOpen)), [tok(add('p', litLen(e.holeOpen)), 0, lidE(e.holeOpen), 'fr', 1, 'angle')]),
   );
   fns.push({
