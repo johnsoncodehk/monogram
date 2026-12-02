@@ -181,10 +181,14 @@ class Lowering {
     this.embedScopes.add(scope);
     return { name: scope, patterns: Lowering.contentPatterns(e) };
   }
-  // An attribute embed that keeps its value's string frame (`AttributeEmbed.string`): the quoted-string scope of an
-  // unembedded value, over the quotes and the embedded content.
-  private frame(e: EmbedOf, open: string): string | undefined {
-    return 'string' in e && e.string && quoteScope(open) ? this.scoped(quoteScope(open)!) : undefined;
+  // The scopes over an attribute embed's value, its quotes and its embedded content: its declared `valueScope`, then
+  // the quoted-string scope of an unembedded value when it keeps its string frame (`AttributeEmbed.string`; `open`: the
+  // value's open quote, absent for an undelimited value).
+  private frame(e: EmbedOf, open?: string): string | undefined {
+    if (!('when' in e && e.when)) return undefined;
+    const string = e.string && open !== undefined ? quoteScope(open) : undefined;
+    const names = [e.valueScope, string].filter((x): x is string => x !== undefined).map(x => this.scoped(x));
+    return names.length ? names.join(' ') : undefined;
   }
   // A token's regex in an attribute: an undelimited token stops at the host's attribute delimiters (an `open … close`
   // token keeps its body: `(` `)` inside a quoted value are the value's).
@@ -195,7 +199,9 @@ class Lowering {
     const parts = Lowering.delimited(t.pattern);
     if (!parts) {
       const re = this.tokenRe(t);
-      return capture ? { re: `(${re})`, caps: [this.contentCapture(e)] } : { re: `(?:${re})`, caps: [] };
+      if (!capture) return { re: `(?:${re})`, caps: [] };
+      const frame = this.frame(e), content = this.contentCapture(e);
+      return { re: `(${re})`, caps: [frame ? { ...content, name: `${frame} ${content.name}` } : content] };
     }
     const res: string[] = [], caps: TmCapture[] = [];
     for (const p of parts) {

@@ -296,6 +296,13 @@ embedCheck('attributeLanguage: a block tag\'s attribute value is `string.quoted.
     name('tpl', 1) === 'entity.name.tag.tpl.sfc' && sfcScopes(src, '<tpl v-if').at(-1) === 'punctuation.definition.tag.begin.sfc'
     && name('div', 0) === 'entity.name.tag.html' && sfcScopes(src, '<div').at(-1) === 'punctuation.definition.tag.begin.html');
 }
+// An attribute embed's `valueScope` is over its value, the quotes and the content, on one line and over lines.
+{
+  const src = '<scr generic="T extends U">\n</scr>\n<scr generic="T,\n U">\n</scr>';
+  const value = (text: string, nth = 0) => sfcScopes(src, text, nth).includes('meta.type.parameters.html');
+  embedCheck('attribute embed valueScope: over the quotes and the content of a one-line and a multi-line value',
+    value('"T') && value('T e') && value('U"') && value('"', 1) && value('"T,') && value('U"', 1) && value('"', 3) && !value('generic'));
+}
 // A directive's argument may contain the argument separator, and modifiers follow (the rules' `:` / `.` parts).
 {
   const src = '<tpl>\n<div v-a:b:c.d="x" @e.f></div>\n</tpl>';
