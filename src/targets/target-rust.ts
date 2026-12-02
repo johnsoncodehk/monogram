@@ -701,7 +701,7 @@ ${elementReadsEq(el) ? `            let after_eq = st.acc.last().map_or(false, |
 ${dirs ? `                // a directive opener: its frame (or a code block's hole) is pushed before its token
                 if fe as usize == pos { st.template_stack.push(fp as i64);${raw ? ' if fp & 3 == 2 { st.tag_at.push(-1); }' : ''} st.refresh(); continue; }
 ` : ''}${elementSkipsText(ir) || el.tagBlank ? `                // a skipped text token (a comment in text)${el.tagBlank ? ' or a tag\'s whitespace' : ''}: no token
-                if fk < 0 { if _lx_has_line_term(&b[pos..fe as usize]) { st.pending_nl = true; } pos = fe as usize; continue; }
+                if fk < 0 { if _lx_has_line_term(&b[pos..fe as usize]) { st.pending_nl = true; }${root ? ' *st.template_stack.last_mut().unwrap() = ft as i64;' : ''} pos = fe as usize; continue; }
 ` : ''}                st.emit(pos, fe as usize, fk as u16, fl as u16);
 ${raw ? `                // each element frame's current tag: the index of its tagOpen token (the name is the next)
                 if fl as u16 == _LID_EL_OPEN { let at = st.acc.len() as i64 - 1; if fp == 6 { st.tag_at.push(at); } else if (fr >> 2) & 3 == 0 { *st.tag_at.last_mut().unwrap() = at; } }

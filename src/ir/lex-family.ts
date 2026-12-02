@@ -817,7 +817,7 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   const fns: Fn[] = [];
   const tokOf = (name: string): LexTok => ir.tokens.find((t) => t.name === name)!;
   // Called from the frame step only, so never spliced into a dispatch site.
-  for (const name of [...(e.text ? [e.text] : []), ...e.tagTokens]) fns.push(b.scanner(tokOf(name), null));
+  for (const name of [...(e.text ? [e.text] : []), ...e.tagTokens, ...(e.root ? [e.root.tagName] : [])]) fns.push(b.scanner(tokOf(name), null));
   // A tag token whose failed attempt reads further than its decided successor's end + 1 widens the
   // lexer's look end (the tokens before it record one level deeper: docs/REGIONS.md, Relex).
   const tagLooks = e.tagTokens.map((name) => tokLook(tokOf(name)).failRead > FREE_FAIL);
@@ -1026,18 +1026,31 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     children.push(if_(gt('te', 'p'), [tok('te', kidE(e.text), 0, 'fr', 0, 'angle')]));
   }
   const tag: Stmt[] = [];
+  // a root region's tag: its frame after the name position (tf: the frame without the position's
+  // bit once no name can follow)
+  const tf = R ? 'tf' : 'fr';
+  if (R) {
+    // the tag-name position (the root frame's EL_NAME_AT bit): the tagName token alone, by its own
+    // pattern; where it does not match the tag has no name and goes on as anywhere in a tag (a
+    // closeMarker keeps the position: the ordinary scan lexes it)
+    tag.push(let_('tf', 'fr'), if_(ne(shr('fr', I(4)), I(0)), [
+      let_('nm', call(scannerName(R.tagName), 'p')),
+      if_(gt('nm', 'p'), [tok('nm', kidE(R.tagName), 0, sub('fr', I(EL_NAME_AT)), 0, 'angle')]),
+      if_(not(hasAt('p', e.closeMarker)), [set('tf', sub('fr', I(EL_NAME_AT)))]),
+    ]));
+  }
   if (e.tagBlank) {
     // a tag's whitespace (grammar-analysis.ts tagBlankOf): skipped, no token
     const blank = (at: Ex) => and(lt(at, len('s')), inRanges(code(at), e.tagBlank!));
-    tag.push(if_(blank('p'), [let_('w', add('p', I(1))), while_(blank('w'), [set('w', add('w', I(1)))]), retN('w', I(EL_SKIP), I(0), 'fr', I(0), 'angle', 'look')]));
+    tag.push(if_(blank('p'), [let_('w', add('p', I(1))), while_(blank('w'), [set('w', add('w', I(1)))]), retN('w', I(EL_SKIP), I(0), tf, I(0), 'angle', 'look')]));
   }
   // (a root region: not at the name position, where the ordinary scan lexes the name; one of
   // tagAfterEq only right after the attribute assign)
-  e.tagTokens.forEach((name, i) => tag.push(if_([eq('angle', I(0)), ...(R ? [eq(shr('fr', I(4)), I(0))] : []), ...(e.tagAfterEq.includes(name) ? [x('afterEq')] : [])].reduce((a, b) => and(a, b)), [
+  e.tagTokens.forEach((name, i) => tag.push(if_([eq('angle', I(0)), ...(R ? [eq(shr(tf, I(4)), I(0))] : []), ...(e.tagAfterEq.includes(name) ? [x('afterEq')] : [])].reduce((a, b) => and(a, b)), [
     let_(`g${i}`, call(scannerName(name), 'p')),
     if_(gt(`g${i}`, 'p'), [e.tagKw.includes(name)
-      ? retN(`g${i}`, I(kidE(name)), { k: 'call', fn: EL_KW_FN, args: [x('s'), x('p'), x(`g${i}`)] }, 'fr', I(0), 'angle', 'look')
-      : tok(`g${i}`, kidE(name), 0, 'fr', 0, 'angle')]),
+      ? retN(`g${i}`, I(kidE(name)), { k: 'call', fn: EL_KW_FN, args: [x('s'), x('p'), x(`g${i}`)] }, tf, I(0), 'angle', 'look')
+      : tok(`g${i}`, kidE(name), 0, tf, 0, 'angle')]),
     ...(tagLooks[i] ? [if_(mayBegin(name), [let_(`r${i}`, call(readEndName(name), 'p')), if_(gt(`r${i}`, 'look'), [set('look', `r${i}`)])])] : []),
   ])));
   tag.push(

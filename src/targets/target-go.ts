@@ -732,7 +732,7 @@ ${sig ? `\t\t\tif op == 2 {
 ${dirs ? `\t\t\t\t// a directive opener: its frame (or a code block's hole) is pushed before its token
 \t\t\t\tif fe == pos { templateStack = append(templateStack, fp);${raw ? ' if fp&3 == 2 { tagAt = append(tagAt, -1) };' : ''} refresh(); continue }
 ` : ''}${elementSkipsText(ir) || el.tagBlank ? `\t\t\t\t// a skipped text token (a comment in text)${el.tagBlank ? ' or a tag\'s whitespace' : ''}: no token
-\t\t\t\tif fk < 0 { if lexHasLineTerm(src[pos:fe]) { pendingNl = true }; pos = fe; continue }
+\t\t\t\tif fk < 0 { if lexHasLineTerm(src[pos:fe]) { pendingNl = true };${root ? ' templateStack[len(templateStack)-1] = ft;' : ''} pos = fe; continue }
 ` : ''}\t\t\t\temit(pos, fe, uint16(fk), uint16(fl))
 ${raw ? `\t\t\t\t// each element frame's current tag: the index of its tagOpen token (the name is the next)
 \t\t\t\tif uint16(fl) == lidElOpen { if fp == 6 { tagAt = append(tagAt, len(*acc)-1) } else if (fr>>2)&3 == 0 { tagAt[len(tagAt)-1] = len(*acc) - 1 } }

@@ -36,8 +36,11 @@ Built (the interpreter's lexer, `src/interpreter/lexer.ts`):
   every lexing mode (strict and recovering), so both passes lex one stream.
 
 - **Root region** (`entry: 'root'`): the file is the children of a frame that never pops
-  (`html.ts`). Its own facts: a tag-name position (`tagName`: the ordinary scan lexes the name, tag
-  tokens are not tried there, further `closeMarker`s keep the position), `voidTags` (an open tag's
+  (`html.ts`). Its own facts: a tag-name state (`tagName`: right after `tagOpen` / `tagOpen
+  closeMarker` that token alone is tried, by its own pattern, and lexed nowhere else; where it does
+  not match there the tag has no name; further `closeMarker`s keep the position: so a template's
+  attribute name parts can exclude `:` `.` while `svg:rect` is one tag name, and `</ p>` is no close
+  tag of `p`), `voidTags` (an open tag's
   void name is retagged), tag tokens tried only after a literal (`tagTokens` entry `{ token, after }`:
   HTML's unquoted value after `=`), `rawText[].ignoreSelfClose` (`<script/>` opens script data); a
   root region may omit `closeTag` (two literal tokens), `selfClose` and `hole`. Its tags are not

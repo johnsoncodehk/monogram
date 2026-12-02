@@ -22,6 +22,8 @@ const Generic = token(seq(
   noneOf(space, '/', '>', '=', '"', "'", '<', '`', range('a', 'z'), range('A', 'Z'), '_', ':', '.', '@', '#', '[', '!', '?'),
   star(noneOf(space, '/', '>', '=', '"', "'", '<', '`')),
 ), { scope: 'entity.other.attribute-name' });
+// A tag's name: html's tag-name state (to ASCII whitespace, `/` or `>`).
+const TagName = token(seq(oneOf(range('a', 'z'), range('A', 'Z')), star(noneOf(space, '/', '>'))), { scope: 'entity.name.tag' });
 // A dynamic argument `[expr]`: its inside is another language's expression, one token here.
 const DynArg = token(seq('[', star(noneOf(']', '"', "'", '>')), ']'), { scope: 'meta.attribute.dynamic' });
 
@@ -42,21 +44,21 @@ const Attr = rule(() => [
 const Node = rule(() => [Element, Comment, RawText, Text]);
 const Element = rule(() => [
   ['<', VoidName, many(Attr), opt('/'), '>'],
-  ['<', Name, many(Attr), '/', '>'],
-  ['<', Name, many(Attr), '>', many(Node), '<', '/', Name, '>'],
-  ['<', Name, many(Attr), '>', RawText],
+  ['<', TagName, many(Attr), '/', '>'],
+  ['<', TagName, many(Attr), '>', many(Node), '<', '/', TagName, '>'],
+  ['<', TagName, many(Attr), '>', RawText],
 ]);
 const Document = rule(() => [[many(alt(Element, Comment, Text))]]);
 
 // html's region without its attribute-name tag token (the attributes are rules over the ordinary
 // scan), and html's markup facts without its attribute embeds.
-const elements = { ...htmlElements, tagTokens: (htmlElements.tagTokens ?? []).filter((t) => typeof t !== 'string') };
+const elements = { ...htmlElements, tagName: 'TagName', tagTokens: (htmlElements.tagTokens ?? []).filter((t) => typeof t !== 'string') };
 const { attributeEmbed: _, ...markup } = htmlMarkup;
 
 export default defineGrammar({
   name: 'tplattr',
   scopeName: 'text.html.tplattr',
-  tokens: { DirName, Name, VoidName, Generic, DynArg, AttrValue, UnquotedValue, Text, RawText, Comment },
+  tokens: { DirName, Name, TagName, VoidName, Generic, DynArg, AttrValue, UnquotedValue, Text, RawText, Comment },
   rules: { Value, Arg, Directive, Attr, Node, Element, Document },
   entry: Document,
   scopes: { 'punctuation.definition.tag': ['<', '>', '/'] },

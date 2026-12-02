@@ -275,7 +275,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
 
   // ── Mode configuration (all dormant unless declared) ──
   // Region tokens: lexed only inside their element region, never by the ordinary scan.
-  const elTokenNames = new Set<string>(el ? [el.text, el.closeTag, el.selfClose, ...(el.tagTokens ?? []).map(tagTokName), ...(el.rawText ?? []).map(r => r.token), el.voidTags?.token].filter((x): x is string => !!x) : []);
+  const elTokenNames = new Set<string>(el ? [el.text, el.closeTag, el.selfClose, ...(el.tagTokens ?? []).map(tagTokName), ...(el.rawText ?? []).map(r => r.token), el.voidTags?.token, el.tagName].filter((x): x is string => !!x) : []);
   const lineTokenNames = new Set<string>(
     indent ? [indent.indentToken, indent.dedentToken, indent.newlineToken].filter(Boolean)
            : newline ? [newline.token] : [],
@@ -440,6 +440,12 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
         emit(`const LX_RAW_UNLESS_EXACT = new Map([${un(false)}]);`);
         emit(`const LX_RAW_UNLESS_FOLD = new Map([${un(true)}]);`);
       }
+    }
+    if (el.tagName !== undefined) {
+      // the tag-name position's one token: its own pattern, tried there alone
+      const d = spec.tokens.find(t => t.name === el.tagName);
+      if (!d) throw new Error(`elements.tagName: no token named '${el.tagName}'`);
+      emit(`const LX_EL_NAME = new RegExp(${J(`(?:${tokenPatternSource(d)})`)}, 'y');`);
     }
     if (el.voidTags) emit(`const LX_EL_VOID = new Set(${J(el.voidTags.tags.map(t => (el.voidTags!.ignoreCase ? t.toLowerCase() : t)))});`);
     if (el.tagStart !== undefined) {
@@ -1832,6 +1838,17 @@ function emitElementFrame(emit: (s?: string) => void, el: ElementRegion, c: Elem
     emit(`        }`);
   }
   emit(`      } else {`);
+  if (el.tagName !== undefined) {
+    // the tag-name position (right after tagOpen, or tagOpen closeMarker): the tagName token alone,
+    // by its own pattern; where it does not match the tag has no name and goes on as anywhere in a
+    // tag (a closeMarker keeps the position: the ordinary scan lexes it)
+    emit(`        if (lxNameAt === tokN) {`);
+    emit(`          LX_EL_NAME.lastIndex = pos;`);
+    emit(`          const nm = LX_EL_NAME.exec(source);`);
+    emit(`          if (nm !== null && nm[0].length > 0) { const _e = pos + nm[0].length; tkPush(${c.kOf(el.tagName)}, 0, pos, _e); pos = _e; continue; }`);
+    emit(`          if (!(${c.startsWithExpr('source', 'pos', el.closeMarker, 'cc')})) lxNameAt = -1;`);
+    emit(`        }`);
+  }
   if (c.tagBlank) {
     // a tag's whitespace when its own tokens take some of the engine's (grammar-analysis.ts tagBlankOf)
     const blank = (v: string) => c.tagBlank!.map(([a, b]) => (a === b ? `${v} === ${a}` : `(${v} >= ${a} && ${v} <= ${b})`)).join(' || ');
