@@ -296,6 +296,22 @@ embedCheck('attributeLanguage: a block tag\'s attribute value is `string.quoted.
     name('tpl', 1) === 'entity.name.tag.tpl.sfc' && sfcScopes(src, '<tpl v-if').at(-1) === 'punctuation.definition.tag.begin.sfc'
     && name('div', 0) === 'entity.name.tag.html' && sfcScopes(src, '<div').at(-1) === 'punctuation.definition.tag.begin.html');
 }
+// An attribute embed's `valueScope` is over its value, the quotes and the content, on one line and over lines.
+{
+  const src = '<scr generic="T extends U">\n</scr>\n<scr generic="T,\n U">\n</scr>';
+  const value = (text: string, nth = 0) => sfcScopes(src, text, nth).includes('meta.type.parameters.html');
+  embedCheck('attribute embed valueScope: over the quotes and the content of a one-line and a multi-line value',
+    value('"T') && value('T e') && value('U"') && value('"', 1) && value('"T,') && value('U"', 1) && value('"', 3) && !value('generic'));
+}
+// A comment's scope at the top level is the entry rule's contextual one (`comment.block.sfc`), its delimiters in that
+// language; in the `tpl` body it is the comment token's, html's.
+{
+  const src = '<!-- a -->\n<tpl>\n<!-- b -->\n</tpl>\n<!--\nc\n-->';
+  embedCheck('root comment: the entry rule\'s contextual scope at the top level, the token\'s in the markup body',
+    sfcScopes(src, '<!--').join(' ').endsWith('comment.block.sfc punctuation.definition.comment.sfc') && sfcScopes(src, ' a').at(-1) === 'comment.block.sfc'
+    && sfcScopes(src, 'c').at(-1) === 'comment.block.sfc'
+    && sfcScopes(src, '<!--', 1).join(' ').endsWith('comment.block.html punctuation.definition.comment.html') && sfcScopes(src, ' b').at(-1) === 'comment.block.html');
+}
 // A directive's argument may contain the argument separator, and modifiers follow (the rules' `:` / `.` parts).
 {
   const src = '<tpl>\n<div v-a:b:c.d="x" @e.f></div>\n</tpl>';

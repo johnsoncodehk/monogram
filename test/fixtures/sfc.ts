@@ -39,6 +39,8 @@ export default defineGrammar({
     { literal: '=', within: Value, scope: dirPunct },
     { token: DirName, within: DirHead, scope: directiveScope },
     { token: Part, within: [Arg, Directive], scope: directiveScope },
+    // a comment between the blocks (the entry rule's) is this grammar's; one in the `tpl` body html's
+    { token: Comment, within: Document, scope: 'comment.block.sfc' },
   ],
   // html.ts's root region; the attribute names are the rules' tokens (no one attribute-name token)
   elements: { ...elements, tagTokens: [{ token: 'UnquotedValue', after: '=' }],
@@ -54,7 +56,8 @@ export default defineGrammar({
     // the `on*` / `style` attribute embeds of html.ts, on this grammar's attribute name
     ...embeds.flatMap((e): EmbedDecl[] => e.when ? [{ ...e, when: { ...e.when, sibling: Part } }] : []),
     // an attribute whose value is tokenized by an explicit pattern list (Vue's `generic="…"`)
-    { token: AttrValue, when: { sibling: Part, text: 'generic' }, language: 'source.expr',
+    // (its value, quotes included, under a scope of its own)
+    { token: AttrValue, when: { sibling: Part, text: 'generic' }, language: 'source.expr', valueScope: 'meta.type.parameters',
       valuePatterns: [{ include: 'source.expr#comment' }, { name: 'storage.modifier.expr', match: '\\b(extends|in|out)\\b' }, { include: 'source.expr' }] },
     // an attribute value in the injected tags whose value is CSS
     { token: AttrValue, when: { sibling: Part, text: 'css' }, language: 'source.cssish' },
