@@ -149,8 +149,9 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
   tplattr: [{ doc: '<a @u:s.o="x" v-if>v-if</a>', ins: [' ', '.', ':', '@', '<', '>', '/', '=', '"', 'v'] }],
   // A root region (html.ts): edits that open and close tags, comments and raw-text bodies, make and
   // break an unquoted value, a void name, a self-close a raw-text tag ignores, and a tag's
-  // whitespace (the relex depth does not count the root frame: the root's children anchor)
-  html: [{ doc: '<p a=b c="d">x <br> y</p><!-- c --><script/>a</b></script><ul><li>z</ul>', ins: [' ', '<', '>', '/', '!', '-', '=', '"', 'x', '\u00a0', '\n'] }],
+  // whitespace (the relex depth does not count the root frame: the root's children anchor). ASCII
+  // insertions: the sessions compare the targets' offsets, which are their own string units.
+  html: [{ doc: '<p a=b c="d">x <br> y</p><!-- c --><script/>a</b></script><ul><li>z</ul>', ins: [' ', '<', '>', '/', '!', '-', '=', '"', 'x', '\n', '\t'] }],
   yaml: [
     { doc: 'a: 1\nb:\n  - c\n  - d # n\ne: [f, {g: h}]\n', ins: INDENT_INS },
     { doc: 'k: |\n  t\nj: "q\n  r"\n# c\nm: n  \n  o\n', ins: INDENT_INS },

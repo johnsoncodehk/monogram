@@ -21,7 +21,7 @@
 //
 // Offsets are in the target's native string units; the family only does arithmetic on them.
 
-import { type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
+import { EL_NAME_AT, EL_ROOT_FRAME, elementReadsEq, type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
 import { tokenPatternLiteralRuns } from '../grammar/token-pattern.ts';
 import type { TokenCharClassItem, TokenPattern } from '../grammar/types.ts';
 import { relexMode } from './relex-family.ts';
@@ -801,9 +801,7 @@ export const EL_DIR_CONT_FN = 'lexElDirCont';
 // A root region's tests (ElementPlan.root): an open tag's void name; a closeMarker that is no token
 // (before the tagClose of a raw-text open tag that ignores a self-close); a tag token's keyword id.
 export const EL_VOID_FN = 'lexElVoid', EL_NO_SELF_FN = 'lexElNoSelf', EL_KW_FN = 'lexElKw';
-// The root frame (kind 2, children, no count: it never pops); bit 4 marks a tag's name position
-// (the next token is the tag's name; a closeMarker there keeps it).
-export const EL_ROOT_FRAME = 2, EL_NAME_AT = 16;
+
 // A directive frame (an element frame in sub-state 3) with its head's paren depth d: count d + 1.
 // A body is count 0 (14). The frame step's `frame` -2: pop the frame, which ended no element.
 // The kid the frame step returns for a skipped text token (a comment in text): no token is pushed.
@@ -1058,7 +1056,7 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   fns.push({
     name: EL_FRAME_FN,
     doc: 'The element frame fr on top of the frame stack lexes at p: (end, kid, lid, frame, push, angle, look).',
-    params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }, { name: 'fr', ty: 'int' }, { name: 'angle', ty: 'int' }, { name: 'afterEq', ty: 'bool' }, { name: 'look0', ty: 'int' }, ...(D ? [{ name: 'depth', ty: 'int' as const }] : [])],
+    params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }, { name: 'fr', ty: 'int' }, { name: 'angle', ty: 'int' }, ...(elementReadsEq(e) ? [{ name: 'afterEq', ty: 'bool' as const }] : []), { name: 'look0', ty: 'int' }, ...(D ? [{ name: 'depth', ty: 'int' as const }] : [])],
     ret: ['int', 'int', 'int', 'int', 'int', 'int', 'int'],
     body: [
       let_('look', 'look0'),
@@ -1194,7 +1192,7 @@ function rootFns(ir: ParserIR, e: ElementPlan): Fn[] {
     // at p: the closeMarker right before an open tag's tagClose (the tag's whitespace between),
     // in the open tag of a raw-text element that ignores a self-close: its end, else -1
     const blank = (at: Ex) => and(lt(at, len('s')), inRanges(code(at), e.tagBlank ?? []));
-    if (!e.tagBlank) throw new Error('portable: rawText.ignoreSelfClose needs a tag whitespace of its own (grammar-analysis.ts tagBlankOf)');
+    if (!e.tagBlank) throw new Error('portable: rawText.ignoreSelfClose needs a tag whitespace of its own (grammar-analysis tagBlankOf)');
     fns.push({
       name: EL_NO_SELF_FN, doc: 'In the open tag named s[a, b): the end of a closeMarker at p that is no token (a raw-text element ignores a self-close), or -1.',
       params: [str, int('a'), int('b'), int('p')], ret: ['int'],

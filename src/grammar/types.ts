@@ -192,10 +192,10 @@ export interface ElementRegion {
   // document is text, elements and comments). ABSENT → the region is entered from code. A root
   // region's tags are not code: a `tagOpen` in a tag is lexed by the ordinary scan (no tag type
   // arguments, no element as an attribute value), and its non-skip text tokens are lexed only in
-  // the children. TRANSITION (docs/REGIONS.md "Root region"): the interpreter's lexer runs a root
-  // region; every other consumer (the portable plan, the markup-mode generators) reads the same
-  // declaration through `markupOf` (src/grammar/markup-view.ts). Exit: landing 2b (the portable
-  // lexers run the frames) and landing 7 (the region generators render a root region).
+  // the children. Every lexer (the interpreter's and the portable ones) runs a root region.
+  // TRANSITION (docs/REGIONS.md "Root region"): the markup-mode generators (TextMate, Monarch,
+  // tree-sitter, language configuration) read the same declaration through `markupOf`
+  // (src/grammar/markup-view.ts). Exit: landing 7 (the region generators render a root region).
   entry?: 'root';
   tagOpen: string;       // opens a tag (e.g. '<')
   tagClose: string;      // ends a tag (e.g. '>')
@@ -275,12 +275,12 @@ export interface ElementHighlight {
 }
 
 /**
- * The MARKUP VIEW of a markup file (HTML): the shape the portable plan (`markupPlanOf`) and the
+ * The MARKUP VIEW of a markup file (HTML): the shape the
  * markup-mode generators (TextMate, Monarch, tree-sitter, language configuration) read. No grammar
  * declares it: `markupOf` (src/grammar/markup-view.ts) derives it from the grammar's root element
  * region (`elements` with `entry: 'root'`, every lexing fact) and its `markup` facts (highlight and
  * parser facts, `MarkupFacts`). The interpreter's lexer runs the root region itself.
- * TRANSITION: exit landing 2b (the portable lexers run the frames) and landing 7 (the region
+ * TRANSITION: exit landing 7 (the region
  * generators render a root region); the view goes with the last reader.
  */
 export interface MarkupConfig {

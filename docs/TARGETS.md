@@ -31,8 +31,8 @@ earlier result, and a parse is unaffected by any tokenize call before or after i
 ## What each target accepts
 
 The targets (`tsTarget` / `goTarget` / `rustTarget`) implement the token-stream,
-newline and markup modes (markup: `MarkupPlan` in [`src/ir/parser-ir.ts`](../src/ir/parser-ir.ts)
-and `markupFns` in [`src/ir/lex-family.ts`](../src/ir/lex-family.ts)) and indent mode (YAML: the
+newline modes, element regions including a root region (HTML: `ElementPlan` in [`src/ir/parser-ir.ts`](../src/ir/parser-ir.ts)
+and `elementFns` in [`src/ir/lex-family.ts`](../src/ir/lex-family.ts)) and indent mode (YAML: the
 whole indent lexer is one shared function, [`src/ir/indent-family.ts`](../src/ir/indent-family.ts),
 that each printer prints; a token's flags beyond its newline, a comment or a multi-line flow before
 it, are the token's own field, so a parse's flags live and die with its tokens). For an indent

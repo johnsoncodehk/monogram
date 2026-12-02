@@ -12,8 +12,7 @@
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, hasCtxSteps, hasAdjacentSteps, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, regionKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
-import { EL_NAME_AT, EL_ROOT_FRAME } from '../ir/lex-family.ts';
+import { MK_OPS, elementReadsEq, EL_NAME_AT, EL_ROOT_FRAME, hasCtxSteps, hasAdjacentSteps, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, regionKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -597,8 +596,7 @@ function elementLexerGo(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, 
   const consts = `const lidElOpen uint16 = ${lidOf(ids, el.tagOpen)}
 const lidElClose uint16 = ${lidOf(ids, el.tagClose)}
 ${root ? `const lidElMark uint16 = ${lidOf(ids, el.closeMarker)}` : `const lidHoleOpen uint16 = ${lidOf(ids, el.holeOpen)}
-const lidHoleClose uint16 = ${lidOf(ids, el.holeClose)}`}
-const lidEq uint16 = ${lidOf(ids, '=')}
+const lidHoleClose uint16 = ${lidOf(ids, el.holeClose)}`}${elementReadsEq(el) ? `\nconst lidEq uint16 = ${lidOf(ids, '=')}` : ''}
 ${sig ? `${p.goBoolArr('_elThen', lidFlagTable(ids, sig.then))}\n` : ''}`;
   // prevIsValue: in a tag nothing is a regex; the token that ended an element is a value.
   const prevIsValue = p.rxStateFrom.replace('\tprevIsValue := func() bool {\n', `\tprevIsValue := func() bool {
@@ -694,8 +692,9 @@ ${nameAt}${rx ? `\t\tif lid == lidLParen {
   // the frame step lexes every tagOpen).
   const enter = `\t\t\ttemplateStack = append(templateStack, 6); refresh(); bound = 0; emit(pos, pos + ${L}, 0, lidElOpen);${raw ? ' tagAt = append(tagAt, len(*acc)-1);' : ''} tagAngle = 0; pos += ${L}; continue\n`;
   // a tagOpen that opens no tag (tagStart) is the ordinary scan's
-  // (in a directive head, code inside an element frame, a tagOpen opens no element)
-  const opensTag = `strings.HasPrefix(src[pos:], ${J(el.tagOpen)})${el.tagStart ? ` && ${shared.elementFn('tagStart')}(src, pos + ${L})` : ''}${dirs ? ' && (len(templateStack) == 0 || templateStack[len(templateStack)-1]&3 != 2)' : ''}`;
+  // (in a directive head, code inside an element frame, a tagOpen opens no element; nor in a tag
+  // where the grammar puts none: the ordinary scan lexes it there, grammar-analysis.ts tagOpenInTag)
+  const opensTag = `strings.HasPrefix(src[pos:], ${J(el.tagOpen)})${el.tagStart ? ` && ${shared.elementFn('tagStart')}(src, pos + ${L})` : ''}${dirs || !el.tagOpenInTag ? ' && (len(templateStack) == 0 || templateStack[len(templateStack)-1]&3 != 2)' : ''}`;
   const entry = !operand ? `\t\tif ${opensTag} {\n${enter}\t\t}\n`
     : !(el.head || sig) ? `\t\tif ${opensTag} && operandStarts() {\n${enter}\t\t}\n`
     : `\t\tif ${opensTag}${sig ? ' && specTok < 0 && pos >= specUntil' : ''} && operandStarts() {
@@ -727,7 +726,7 @@ ${sig ? `\t\t\tif op == 2 {
   const cascade = renderLexByteDispatchGo(p.lexCodes, p.lexFirsts, '\t', heads);
   const frameStep = `\t\tif len(templateStack) > 0 && templateStack[len(templateStack)-1]&3 == 2 {
 \t\t\tfr := templateStack[len(templateStack)-1]
-\t\t\tfe, fk, fl, ft, fp, fa, fla := ${shared.elementFn('frame')}(src, pos, fr, tagAngle, len(*acc) > 0 && (*acc)[len(*acc)-1].Lid == lidEq, laEnd${dirs ? ', len(parenHead)' : ''})
+\t\t\tfe, fk, fl, ft, fp, fa, fla := ${shared.elementFn('frame')}(src, pos, fr, tagAngle, ${elementReadsEq(el) ? 'len(*acc) > 0 && (*acc)[len(*acc)-1].Lid == lidEq, ' : ''}laEnd${dirs ? ', len(parenHead)' : ''})
 \t\t\tlaEnd = fla
 \t\t\tif fe >= 0 {
 ${dirs ? `\t\t\t\t// a directive opener: its frame (or a code block's hole) is pushed before its token

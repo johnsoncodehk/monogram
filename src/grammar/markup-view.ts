@@ -1,14 +1,14 @@
 // The markup view of a ROOT element region: the one derivation from a grammar's root region
 // (`elements` with `entry: 'root'`, where every lexing fact of a markup file is declared once) plus
 // its highlight / parser facts (`markup`) to the shape `MarkupConfig` that the consumers still built
-// on markup mode read: the portable plan (`markupPlanOf`, src/ir/parser-ir.ts), the markup-mode
-// generators (TextMate, Monarch, tree-sitter, language configuration) and the parser's optional
-// end tags.
+// on markup mode read: the markup-mode generators (TextMate, Monarch, tree-sitter, language
+// configuration), and tests.
 //
 // TRANSITION (ref-exceptions; docs/REGIONS.md "Root region"): the interpreter's lexer runs the root
-// region as frames; everything else reads this view. Exit: landing 2b (the portable lexers run the
-// frames and `MarkupPlan` is deleted) and landing 7 (the region generators render a root region,
-// and the view is deleted with the markup-mode generators).
+// region as frames, and so do the portable lexers (landing 2b); the parser's container reads the
+// region and `markup.optionalEndTags` (grammar-analysis.ts markupContainerOf); the markup-mode
+// generators and tests read this view. Exit: landing 7 (the region generators render a root
+// region, and the view is deleted with the markup-mode generators).
 import type { ElementRegion, Grammar, MarkupConfig, TokenPattern } from './types.ts';
 
 /** A region entered from code, as every consumer other than the interpreter's lexer reads it:

@@ -856,6 +856,10 @@ export type ElementPlan = {
   signature: { pre: TokenPattern; then: string[] } | null;
 };
 
+// A root region's frame (kind 2, children, no count: it never pops); bit 4 of it marks a tag's name
+// position (the next token is the tag's name; a closeMarker there keeps it).
+export const EL_ROOT_FRAME = 2, EL_NAME_AT = 16;
+
 export type ElDirRow = { lit: string; word: boolean; block: boolean; nexts: { lit: string; word: boolean }[][] };
 
 // JavaScript's \s (the interpreter's signature regex is built with it).
@@ -980,6 +984,9 @@ function elementPlanOf(grammar: Grammar, region: ElementRegion, identToken: stri
 
 // Whether a text token of the region is a skip token (the frame step then returns EL_SKIP for it:
 // the printers skip its span, recording a line terminator in it).
+// Whether the frame step reads that the last token is the attribute assign `=` (a nested element
+// after it, a tag token tried only after it).
+export const elementReadsEq = (e: ElementPlan): boolean => e.tagOpenInTag || e.tagAfterEq.length > 0;
 export const elementSkipsText = (ir: ParserIR): boolean => !!ir.elements?.textTokens.some((t) => ir.tokens.find((x) => x.name === t.token)?.skip);
 // The kinds of a template literal that end at its closing delimiter: the whole literal and its
 // tail (none without templates).
