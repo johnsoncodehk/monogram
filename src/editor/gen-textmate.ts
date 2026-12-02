@@ -2059,13 +2059,19 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   const keepRegion: TmPattern = { match: '(?!)' };
   // A set of raw-text rules: `sfx` ends their scopes, `kp` prefixes their repository keys, `out` receives their
   // includes; `fold`: the tag name matches case-insensitively; `selfCloses`: a self-closed start tag opens no body.
-  interface RawSet { sfx: string; kp: string; out: { include: string }[]; fold: boolean; selfCloses: boolean }
+  // `region`: the set draws the region's raw-text elements (not the root's own list); `meta`: the scope around an embedded
+  // body (set per tag, below).
+  interface RawSet { sfx: string; kp: string; out: { include: string }[]; fold: boolean; selfCloses: boolean; region: boolean; meta?: string }
   // A root tag's markup body, for its raw forms: the region's key, the body patterns' key, the lookahead of a
   // `lang` value that makes the body raw, the body's scope.
   interface MarkupBody { key: string; body: string; rawLang: string; scope?: string }
   const tagScopes = (sfx: string) => ({ sOpen: `${tagPunct}.begin.${sfx}`, sClose: `${tagPunct}.end.${sfx}`, sName: `entity.name.tag.${sfx}` });
   const startTagEnd = (R: RawSet) => `${R.selfCloses ? `(?<!${slash})` : ''}(${c})`;
   const embedPatterns = (embed: string, before: TmPattern[] = []): TmPattern[] => [...before, { include: embed }, keepRegion];
+  // The scope of a raw body: its embed's language, inside `meta.embedded.block.<sfx>` for a region element whose body
+  // is another language (HTML's <script>/<style>, as VS Code's HTML grammar scopes them; themes colour plain embedded
+  // text by it). The root's own blocks (Vue's SFC blocks) are not region elements.
+  const bodyScope = (R: RawSet, embed: string) => R.meta ? `${R.meta} ${embed}` : embed;
   const emitRaw = (R: RawSet, key: string, tag: string, embed: string, langVal: string | undefined, forceClose: boolean, lang: Record<string, string> = {}) => {
     const { sOpen, sClose, sName } = tagScopes(R.sfx);
     const cEnd = startTagEnd(R);
@@ -2097,7 +2103,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       ? `(${attrRun}\\blang\\s*=\\s*(["'])${langVal}\\${quoteGroup}${attrRun})`   // start tag carries lang="<val>" (quotes back-ref'd)
       : `${notClaimed}(${attrRun})`;
     const g = (n: number) => String(n + (n >= quoteGroup ? extra : 0));      // capture index after the `attrs`(3)+quote(4) group shifts by `extra`
-    const bodyCap = { name: embed, patterns: [{ include: embed }] };          // capture re-tokenized as the embed
+    const bodyCap = { name: bodyScope(R, embed), patterns: [{ include: embed }] };          // capture re-tokenized as the embed
     // (1) single-line `<tag …>BODY</tag>` — one regex bounds the body at `</tag>` (so even
     //     a mid-construct embed can't escape), body + attrs re-tokenized via capture-embed.
     repository[`${key}-inline`] = {
@@ -2160,7 +2166,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
         begin: `(${o})(${tagRe})\\b${attrs}${cEnd}`,
         beginCaptures: { '1': { name: sOpen }, '2': { name: sName }, '3': attrCap, [g(4)]: { name: sClose } },
         while: `^(?!.*${closeAhead})`,
-        contentName: embed,
+        contentName: bodyScope(R, embed),
         patterns: embedPatterns(embed),
       };
       // (3) CLOSE LINE with leading content — `BODY</tag>` where BODY shares the close's line (the
@@ -2221,7 +2227,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
         begin: `(${o})(${tagRe})\\b${attrs}${cEnd}`,
         beginCaptures: { '1': { name: sOpen }, '2': { name: sName }, '3': attrCap, [g(4)]: { name: sClose } },
         end: `(?=${closeAhead})`,
-        contentName: embed,
+        contentName: bodyScope(R, embed),
         patterns: embedPatterns(embed),
       };
       R.out.push({ include: `#${key}` });
@@ -2241,8 +2247,8 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const tagRe = R.fold ? caseFoldLiteralSource(tag) : escapeRegex(tag);   // the tag-name pattern (see emitRaw)
     const closeAhead = `${o}${slash}${tagRe}(?:[\\s${ccClose}]|$)`;      // `</tag` then ws / `>` / EOL (a DEFERRED `>` on a later line, tmbundle#97)
     const content = (embed: string): TmPattern[] => [                 // body after `>`, bounded at `</tag>`
-      { begin: `(?<=${c})(?=[^\\n]*${closeAhead})`, end: `(?=${closeAhead})`, contentName: embed, patterns: embedPatterns(embed) },
-      { begin: `(?<=${c})`, while: `^(?!.*${closeAhead})`, contentName: embed, patterns: embedPatterns(embed) },
+      { begin: `(?<=${c})(?=[^\\n]*${closeAhead})`, end: `(?=${closeAhead})`, contentName: bodyScope(R, embed), patterns: embedPatterns(embed) },
+      { begin: `(?<=${c})`, while: `^(?!.*${closeAhead})`, contentName: bodyScope(R, embed), patterns: embedPatterns(embed) },
     ];
     const langAlt = langs.map(([v]) => escapeRegex(v)).join('|');
     const langLA = langAlt ? `\\blang\\s*=\\s*["']?(?:${langAlt})\\b` : '';
@@ -2299,11 +2305,12 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // tag's markup body the region's list (`rawText`); without a root list the region's list decides everywhere (HTML).
   const regionRaw = m.rawText, rootList = m.rootRawText ?? [];
   const regionShape = { fold: regionRaw?.ignoreCase !== false, selfCloses: regionRaw?.ignoreSelfClose === false };
-  const topSet: RawSet = rootList.length ? { sfx: L, kp: '', out: top, fold: false, selfCloses: true } : { sfx: L, kp: '', out: top, ...regionShape };
+  const topSet: RawSet = rootList.length ? { sfx: L, kp: '', out: top, fold: false, selfCloses: true, region: false } : { sfx: L, kp: '', out: top, ...regionShape, region: true };
   // One raw tag's rules in a set: its `lang` dialects first, then the default (`markup`: the tag's markup body, which
   // takes the start tag before the default when the root's attribute condition holds).
-  const emitRawTag = (R: RawSet, tag: string, token: string, markup?: MarkupBody) => {
+  const emitRawTag = (R0: RawSet, tag: string, token: string, markup?: MarkupBody) => {
     const embed = rawTextEmbed(grammar, token, tag);
+    const R: RawSet = { ...R0, meta: R0.region && embed?.language ? `meta.embedded.block.${R0.sfx}` : undefined };
     // Without an embed the body is the raw token's own scope, in the `begin/while` force-close shape.
     const language = embed?.language ?? tokScope(token) ?? `source.${L}`;
     // Whether the embed can swallow the close mid-line (script) or is well-behaved (style). All of
@@ -2326,7 +2333,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   const markupTags = rootList.flatMap(r => r.unlessAttribute && r.tags !== '*' ? r.tags.map(tag => ({ tag, r })) : []);
   const AS = tagScopes(AL);
   const bodyKey = (k: string) => (markupTags.length && AL !== L ? `body-${k}` : k);
-  const bodySet: RawSet = { sfx: AL, kp: markupTags.length ? 'body-' : '', out: [], ...regionShape };
+  const bodySet: RawSet = { sfx: AL, kp: markupTags.length ? 'body-' : '', out: [], ...regionShape, region: true };
   for (const { tag, r } of markupTags) {
     const u = r.unlessAttribute!;
     if (!u.values.includes(null)) throw new Error(`elements.root.rawText: <${tag}>'s unlessAttribute without null (the attribute required) is not rendered by the TextMate grammar`);
