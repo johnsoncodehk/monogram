@@ -186,7 +186,7 @@ export interface AttributeEmbed {
 }
 /** A token's content embedded where the token is read (a template directive's value, the inside of a
  *  text token such as `{{ … }}`). The TextMate rule lowering (src/editor/tm-rule-lowering.ts) renders
- *  it in the parts an injection contributes; no other generator reads it yet. */
+ *  it in the attributes and text tokens it lowers; no other generator reads it yet. */
 export interface ContentEmbed {
   token: string;
   // Only where the token is read inside this rule (some rule on the path from the contributed part
@@ -214,14 +214,14 @@ export interface TemplateBody {
   // another language, as raw text up to the first close tag; the `lang` dialects keep that
   // first-close shape. A nested element is tokenized by the host: its tag with the host's tag
   // scopes, its start tag's attributes by the host's attribute rules inside a `meta.tag.<name>`
-  // region (so a markup `inject` aimed at tags applies there), its body by the default embed again
+  // region (so an injection aimed at tags applies there), its body by the default embed again
   // (recursively). Cannot be combined with the embed's `forceClose` (a line holding any close tag
   // drops that body). ABSENT / false → the body ends at the first close tag.
   nests?: boolean;
   // Tag NAMES that, in the DEFAULT embed's markup body, are not elements of the embedded language but
   // COMPONENTS of the template language (Vue: a capitalised name, `<Div />`, `<MyComp>`). Such a start
   // tag is tokenized by the host (the host's tag scopes, its attributes by the host's attribute rules
-  // inside a `meta.tag.<name>` region, where a markup inject aimed at tags applies) and may end with
+  // inside a `meta.tag.<name>` region, where an injection aimed at tags applies) and may end with
   // `/>`; the embedded grammar would read `<Div />` as its own `<div>` (whose `/` an HTML grammar
   // flags). The close tag stays the embed's. Cannot be combined with `forceClose`. ABSENT → every
   // tag is the embed's.
@@ -423,18 +423,16 @@ export interface MarkupConfig {
   // text stays one blob (current behaviour). Highlight-only: the parser still emits one text
   // token (an entity is ordinary text to the grammar), so conformance is unchanged.
   entity?: MarkupEntity;
-  // Markup-injection layer (Vue: directives + `{{ }}` interpolation). Because the
-  // `<template>` body reuses the HTML grammar WHOLESALE (it `embed`s text.html.basic),
-  // Vue syntax can't be baked into HTML — it must be INJECTED onto HTML's scopes, the
-  // same reason the official Vue grammar uses an injection grammar. gen-textmate derives a
-  // separate injection grammar (injectionSelector over `into`) from this declaration.
-  inject?: MarkupInject;
+  // Text tokens of the root region besides the comment (a template language's `{{ … }}`): the
+  // TextMate grammar draws them through the rule lowering (src/editor/tm-rule-lowering.ts); Monarch
+  // and tree-sitter refuse a markup grammar that has them.
+  textTokens?: string[];
 }
 
 /** What a markup grammar declares beside its root region (`elements` with `entry: 'root'`, which
  *  holds every lexing fact): highlight and parser facts. `markupOf` (src/grammar/markup-view.ts)
  *  derives the whole `MarkupConfig` view from the two. */
-export type MarkupFacts = Pick<MarkupConfig, 'attributeQuotes' | 'attributeLanguage' | 'templateBody' | 'entity' | 'optionalEndTags' | 'inject'>;
+export type MarkupFacts = Pick<MarkupConfig, 'attributeQuotes' | 'attributeLanguage' | 'templateBody' | 'entity' | 'optionalEndTags'>;
 
 /** Character entities in markup text (HTML `&amp;` / `&#169;` / `&#xAB;`). All DATA, so the
  *  emitter hardcodes nothing HTML-specific. `prefix`+`terminator` delimit an entity; `numericMarker`
@@ -452,67 +450,9 @@ export interface MarkupEntity {
 
 /** One injectionSelector clause: a host scope plus the scopes that disqualify it, e.g.
  *  `{scope:'text.pug', excludes:['comment','string.comment']}` → `L:text.pug -comment -string.comment`.
- *  The emitter always appends `-exprEmbed` (so the injection can't re-fire inside an expression
- *  it already embedded — the #5722 guard). */
+ *  The generator appends the scopes of the embeds the injection opens (so it cannot re-fire inside
+ *  a value it embedded — the #5722 guard). */
 export interface InjectClause { scope: string; excludes?: string[] }
-
-/** A markup-injection layer (Vue directives + `{{ }}` interpolation) injected onto a host
- *  grammar's scopes. Each CONCERN (interpolation / directives) becomes one THIN-STUB grammar
- *  file: its `scopeName` + `selector`, with `patterns:[{include: <host>#<repoKey>}]`. The rule
- *  BODIES live in the host (main) grammar's repository under `repoKey` — exactly the official
- *  Vue topology (`vue-directives.json` / `vue-interpolations.json` include `text.html.vue#…`),
- *  so the files are byte-diffable against it. All scope names + delimiters are DATA. */
-export interface MarkupInject {
-  exprEmbed: string;     // scope wrapping an embedded expression (e.g. source.ts.embedded.html.vue)
-  exprInclude: string;   // grammar to tokenize the expression (e.g. source.ts#expression — Monogram's own TS)
-  // `{{ … }}` interpolation in text content → injected onto the embedded-HTML scope.
-  interpolation?: {
-    scopeName: string;        // emitted file's scopeName, e.g. vue.interpolations
-    repoKey: string;          // main-grammar repository key the stub includes, e.g. vue-interpolations
-    selector: InjectClause[]; // host scopes (e.g. text.html.derivative / markdown / pug)
-    open: string; close: string; beginScope: string; endScope: string;
-  };
-  // Directives in tag-attribute position → injected onto the tag scope.
-  directives?: {
-    scopeName: string;        // emitted file's scopeName, e.g. vue.directives
-    repoKey: string;          // main-grammar repository key the stub includes, e.g. vue-directives
-    selector: InjectClause[]; // host scopes (e.g. meta.tag / meta.element)
-    control: { match: TokenPattern; scope: string }[];  // e.g. [{match:lit('v-for'), scope:'keyword.control.loop.vue'}, …]
-    shorthand: { char: string; scope: string }[];  // e.g. [{char:':', scope:'punctuation.attribute-shorthand.bind.html.vue'}, …]
-    prefix: string;        // long-form directive prefix, e.g. 'v-'
-    nameScope: string;     // scope for a directive name / argument (entity.other.attribute-name.html.vue)
-    eqScope: string;       // scope for the `=` before a directive value (punctuation.separator.key-value.html.vue)
-    // Optional scope for the quotes around a directive value. DATA, so the engine names them
-    // from the grammar instead of inventing a scope string; omit → quotes left unscoped.
-    valueString?: { begin: string; end: string };
-    // Characters that DELIMIT an attribute in a host template language the directives are injected into,
-    // besides whitespace and the markup's own tag delimiters: a directive may start right after one and
-    // ends right before one. Pug's attribute list `div(@click="go()", v-else)` → ['(', ',', ')'].
-    // ABSENT → only whitespace and the tag delimiters.
-    // TRANSITION: it describes the HOST template language the injection targets, not this
-    // grammar's syntax. It stays, but moves to the injection target it describes when the directive
-    // injection is derived from the template language's grammar rules.
-    attributeDelimiters?: string[];
-    // The long form's ARGUMENT separator (`v-bind:href`, `v-on:click` → ':'). An argument may itself contain
-    // it (`@update:show`, `:xlink:href`): each further part is scoped like the argument, the separator
-    // `eqScope`. ABSENT → the long form takes no argument.
-    // TRANSITION: syntax stated as an option. End state: the template language's syntax is grammar
-    // rules and the TextMate injection is derived from them; this option is removed when that derivation lands.
-    argumentSeparator?: string;
-    // The character that introduces a directive MODIFIER after its name or argument (`v-model.trim`,
-    // `@click.once` → '.'): the character is scoped `eqScope`, the modifier `nameScope`. ABSENT → none.
-    // TRANSITION: syntax stated as an option. End state: the template language's syntax is grammar
-    // rules and the TextMate injection is derived from them; this option is removed when that derivation lands.
-    modifier?: string;
-    // Attributes whose VALUE embeds a language inside the injected tags, by an attribute-name pattern
-    // (Vue: `style="…"` → source.css#rule-list-innards, which a host
-    // template grammar may leave a flat string). Delimited like a directive; the name is scoped
-    // `nameScope`, the `=` `eqScope`, the quotes `valueString`. ABSENT → none.
-    // TRANSITION: syntax stated as an option. End state: the template language's syntax is grammar
-    // rules and the TextMate injection is derived from them; this option is removed when that derivation lands.
-    attributeEmbed?: { namePattern: TokenPattern; embed: string; include?: string; valuePatterns?: RepoAlias[] }[];
-  };
-}
 
 /** A small TextMate-rule fragment a grammar may inline as DATA — either a reuse `include` of an
  *  existing internal repository key, or an inline `match` with a scope `name` (e.g. an attribute
@@ -958,13 +898,7 @@ export interface Injection {
  *  build a `{languages, grammars}` snippet — so the only DATA here is what isn't derivable. */
 export interface ContributesManifest {
   extensions?: string[];                       // language file extensions (e.g. ['.vue']); default ['.' + name]
-  // Host grammars each injection loads into (VS Code `injectTo`). For Vue: the SFC itself plus
-  // the places a Vue template appears — text.html.vue / markdown / derivative / pug. This is a
-  // packaging fact (which document languages activate the injection), distinct from a selector.
-  injectTo?: string[];
-  // Injection grammars DERIVED from this grammar's rules (see Injection). TRANSITION: the replacement of
-  // `MarkupConfig.inject` (MarkupInject); its callers move in more than one change. Exit: MarkupInject
-  // deleted in the next landing (with `injectTo` above, which then lives on each Injection).
+  // Injection grammars DERIVED from this grammar's rules (see Injection).
   injections?: Injection[];
   // scope → VS Code language id for the main grammar's embedded regions (template/script/style),
   // so the editor knows each embed's language for IntelliSense / indentation / comments.

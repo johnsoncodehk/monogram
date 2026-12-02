@@ -1,6 +1,7 @@
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
-import { markupOf } from '../grammar/markup-view.ts';
-import type { ContextualScope, Grammar, RuleExpr, InjectClause, TokenDecl, TemplateBody, TokenPattern } from '../grammar/types.ts';
+import { markupInjectMoved, markupOf } from '../grammar/markup-view.ts';
+import { generateInjections, loweredRules, markupRulePatterns } from './tm-rule-lowering.ts';
+import type { ContextualScope, Grammar, RuleExpr, TokenDecl, TemplateBody, TokenPattern } from '../grammar/types.ts';
 import { anyTagEmbeds, attributeEmbeds, rawTextEmbed } from '../grammar/embeds.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { analyzeGrammar, directivesOf, markupAttributeNameToken } from '../grammar/grammar-analysis.ts';
@@ -1969,9 +1970,9 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // Tag name pattern = the grammar's identifier token (widened for Unicode).
   const identTok = grammar.tokens.find(t => t.identifier);
   const namePat = identTok ? unicodeWidenIdentPattern(tokenPatternSource(identTok), grammar) : '[a-zA-Z][\\w:.-]*';
-  // Attribute name pattern = the declared attribute-name token's (markup.attributeNameToken); refused without one.
-  const attrNameTok = markupAttributeNameToken(grammar, 'textmate');
-  const attrNamePat = tokenPatternSource(attrNameTok);
+  // Attribute name pattern = the declared attribute-name token's (markup.attributeNameToken); without
+  // one the attributes are rules, lowered by tm-rule-lowering (below).
+  const attrNameTok = m.attributeNameToken !== undefined ? markupAttributeNameToken(grammar, 'textmate') : undefined;
 
   // Punctuation scope for the tag delimiters is declared in the grammar (`<`,`>`,`/` →
   // punctuation.definition.tag); begin/end leaves follow the TextMate convention.
@@ -2352,6 +2353,10 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
 
   // A tag — open `<div …`, close `</div>`, self-close `<br/>`, or void `<br>`, all the
   // same shape: `<` + optional `/` + name, attributes, then optional `/` + `>`.
+  // Text tokens of the root text besides the comment (a template's `{{ … }}`): the rule lowering's.
+  const ruleParts = attrNameTok ? undefined : markupRulePatterns(grammar, AL, m.comment ? [m.comment.token] : []);
+  (ruleParts?.text ?? []).forEach((p, i) => { repository[`text-token-${i + 1}`] = p as TmPattern; top.push({ include: `#text-token-${i + 1}` }); });
+
   repository['tag'] = {
     name: `meta.tag.${L}`,
     begin: `(${o})(${slash}?)(${namePat})`,
@@ -2379,6 +2384,9 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // name/value tie on a real `on*`; leftmost-match still prefers the generic name rule for
   // `data-on…` (it matches at the earlier, true attribute start). The lookahead completes the name:
   // it ends where an attribute name ends (whitespace, the assign char, the tag close or the close marker).
+  if (!attrNameTok) repository['attribute'] = { patterns: ruleParts!.attribute as TmPattern[] };
+  else {
+  const attrNamePat = tokenPatternSource(attrNameTok);
   const attrEmbed: TmPattern[] = attributeEmbeds(grammar).map(e => {
     // the name pattern is matched where the attribute-name token is: `when.sibling` must be that token
     if (e.when!.sibling !== attrNameTok.name) throw new Error(`embeds: the attribute-value entry for token '${e.token}' has \`when.sibling\` '${e.when!.sibling}'; the markup's attribute name is token '${attrNameTok.name}'`);
@@ -2408,12 +2416,12 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       { match: `(${attrNamePat})`, name: sAttr },                      // boolean attribute (no `=`)
     ],
   };
+  }
 
-  // Thin-stub injection (Vue): merge the directive/interpolation rule BODIES into THIS host
-  // grammar's repository, so the injection files can `include` them as text.html.vue#vue-directives.
-  // Repo-only — NOT pushed to `top`, so they fire via injection, not the main SFC parse.
-  const injectParts = buildMarkupInjectParts(grammar, scopeName);
-  if (injectParts) Object.assign(repository, injectParts.repo);
+  // Injections (manifest.injections): their rule BODIES live in THIS grammar's repository, so the
+  // injection files can `include` them as text.html.vue#vue-directives. Repo-only — NOT pushed to
+  // `top`, so they fire via injection, not the main parse.
+  Object.assign(repository, generateInjections(grammar).repository);
 
   // Repository-key NAMING CONSTRAINT (官方命名「限制器」): same projection as the token-stream path —
   // markup grammars may also declare canonical names (none today), so the path is symmetric.
@@ -2428,155 +2436,17 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   };
 }
 
-interface InjectionGrammar {
-  $schema: string;
-  scopeName: string;
-  injectionSelector: string;
-  patterns: ({ include: string })[];
-  repository?: Record<string, TmPattern>;   // thin-stub injection files carry none (rules live in the host repo)
-}
-
-// One injectionSelector string from clauses. ALWAYS append `-exprEmbed` so the injection can't
-// re-fire inside an expression it already embedded — otherwise a directive shorthand `:` matches
-// the ternary `:` in `{{ a ? b : c }}` (its lookbehind `[\s<]` is satisfied by the space before
-// the colon) and wrecks the rest of the file (vuejs/language-tools#5722). Mirrors the official's
-// per-clause excludes (`-source.tsx -source.js.jsx`, `-comment.block`, …) which come from DATA.
-function buildInjectionSelector(clauses: InjectClause[], exprEmbed: string): string {
-  const guard = exprEmbed ? ` -${exprEmbed}` : '';
-  return clauses.map(cl => `L:${cl.scope}${(cl.excludes ?? []).map((e: string) => ` -${e}`).join('')}${guard}`).join(', ');
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-//  Markup INJECTION (Vue directives + `{{ }}` interpolation). A Vue `<template>` reuses the
-//  HTML grammar wholesale, so Vue syntax can't be baked in — it must be INJECTED onto HTML's
-//  scopes (the official does the same). Each CONCERN becomes one THIN-STUB file (selector +
-//  `include: <host>#<repoKey>`); the rule BODIES live in the HOST grammar's repository. This
-//  shared builder returns both halves so generateMarkupTm (merges the repo) and
-//  generateMarkupInjection (emits the files) can't drift. `mainScopeName` is the host scope
-//  (text.html.vue) the stubs include from. Matches the official topology byte-for-byte at the
-//  file level (vue-directives.json / vue-interpolations.json include text.html.vue#…).
-// ─────────────────────────────────────────────────────────────────────────────
-function buildMarkupInjectParts(grammar: Grammar, mainScopeName: string): { repo: Record<string, TmPattern>; files: InjectionGrammar[] } | null {
-  const m = markupOf(grammar);
-  const inj = m?.inject;
-  if (!m || !inj) return null;
-  // Markup delimiters from config (DATA) — bakes in no HTML literal, matching generateMarkupTm.
-  const ccOpen = escapeForCharClass(m.tagOpen), ccClose = escapeForCharClass(m.tagClose), ccSlash = escapeForCharClass(m.closeMarker ?? '/');
-  const assign = escapeRegex(m.attributeAssign ?? '='), assignCc = escapeForCharClass(m.attributeAssign ?? '=');
-  const quotes = m.attributeQuotes ?? ['"', "'"], quoteCc = quotes.map(escapeForCharClass).join('');
-  // A host template language may delimit attributes with more than whitespace and the tag delimiters
-  // (pug: `div(@click="go()", v-else)`): `directives.attributeDelimiters` (DATA) joins both classes.
-  const ccDelim = (inj.directives?.attributeDelimiters ?? []).map(escapeForCharClass).join('');
-  const beforeAttr = `(?<=[\\s${ccOpen}${ccDelim}])`;          // preceded by whitespace, tag-open or a host delimiter
-  const endAttr = `(?=[\\s${ccSlash}${ccClose}${ccDelim}])`;   // ends at whitespace / close-marker / tag-close / a host delimiter
-  const $schema = 'https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json';
-  const repo: Record<string, TmPattern> = {};
-  const files: InjectionGrammar[] = [];
-  const stub = (scopeName: string, selector: InjectClause[], repoKey: string): InjectionGrammar =>
-    ({ $schema, scopeName, injectionSelector: buildInjectionSelector(selector, inj.exprEmbed), patterns: [{ include: `${mainScopeName}#${repoKey}` }] });
-
-  // `{{ … }}` → an embedded expression (Monogram's own TS via `exprInclude`).
-  if (inj.interpolation) {
-    const ip = inj.interpolation;
-    repo[ip.repoKey] = {
-      begin: `(${escapeRegex(ip.open)})`,
-      end: `(${escapeRegex(ip.close)})`,
-      beginCaptures: { '1': { name: ip.beginScope } },
-      endCaptures: { '1': { name: ip.endScope } },
-      contentName: inj.exprEmbed,
-      patterns: [{ include: inj.exprInclude }],
-    };
-    files.push(stub(ip.scopeName, ip.selector, ip.repoKey));
-  }
-
-  // Directives in attribute position. Each is a begin/end region (name … then value) so the
-  // expression embed applies ONLY to a directive's value, never a plain HTML attribute.
-  if (inj.directives) {
-    const d = inj.directives;
-    // `= "expr"` → the value is an EXPRESSION. Capture-embedded (bounded to the quoted span) so an
-    // `as`-cast can't run its type context past the closing quote and swallow the tag (#5012). The
-    // SAME embed-value helper plain-HTML `on*` attributes use — `d.valueString` (optional) scopes
-    // the quotes; the value scope + include come from `inject`. See embedValuePatterns.
-    const values = embedValuePatterns(inj.exprEmbed, inj.exprInclude, d.eqScope, assign, quotes, quoteCc, d.valueString);
-    // The optional directive ARGUMENT, shared by the shorthand (`:arg`) and long-form (`v-bind:arg`)
-    // begins. A DYNAMIC arg `[expr]` is itself an expression (`:[attr]`, `v-slot:[`k-${i}`]` —
-    // vuejs/language-tools#4410/#2666): split into `[` + inner-embedded + `]`, the inner re-tokenized
-    // by `exprInclude` (so `${idx}` lights as code). A STATIC arg is a plain name. This is the
-    // official's arg shape `(?:(?:(\[)([^\]]*)(\]))|([\w-]+))?`. The embed scope/include come from
-    // the `inject` config (NOT hardcoded — gen-textmate stays agnostic); the only Vue-specific knowledge
-    // is "a bracketed directive arg is an expression", which is the generic markup-injection rule.
-    // Returns the regex fragment + the four capture entries indexed from `base` (so a head's own
-    // groups precede the arg's). `[` / `]` reuse `eqScope` (punctuation), matching the official.
-    const argFragment = `(?:(?:(\\[)([^\\]]*)(\\]))|([\\w-]+))?`;
-    const argCaptures = (base: number): Record<string, TmCapture> => ({
-      [base]: { name: d.eqScope },                                            // `[`
-      [base + 1]: { name: inj.exprEmbed, patterns: [{ include: inj.exprInclude }] },  // dynamic arg → embedded
-      [base + 2]: { name: d.eqScope },                                        // `]`
-      [base + 3]: { name: d.nameScope },                                      // static arg name
-    });
-    const dir: TmPattern[] = [];
-    // Attributes whose value embeds a language inside the injected tags (`style` → CSS), as
-    // markup.attributeEmbed does for the host's own tags, with the directives' delimiters and scopes.
-    for (const spec of d.attributeEmbed ?? []) {
-      dir.push({
-        begin: `${beforeAttr}(${tokenPatternToRegex(spec.namePattern)})(?=[${assignCc}\\s${ccSlash}${ccClose}${ccDelim}]|$)`,
-        beginCaptures: { '1': { name: d.nameScope } },
-        end: endAttr,
-        patterns: embedValuePatterns(spec.embed, spec.include ?? spec.embed, d.eqScope, assign, quotes, quoteCc, d.valueString, spec.valuePatterns),
-      });
-    }
-    for (const c of d.control) {         // v-for / v-if … — distinct scope, value embedded
-      dir.push({
-        begin: `${beforeAttr}(${tokenPatternToRegex(c.match)})(?=[${assignCc}\\s${ccSlash}${ccClose}${ccDelim}]|$)`,
-        beginCaptures: { '1': { name: c.scope } },
-        end: endAttr, patterns: values,
-      });
-    }
-    // After the name / argument: further argument parts joined by the argument separator (`@update:show`,
-    // `:xlink:href` — an argument may contain it) and modifiers (`.trim`, `.once`), each separator scoped
-    // `eqScope` and each part `nameScope`. Both are DATA (`argumentSeparator`, `modifier`); absent → none.
-    const tail: TmPattern[] = [d.argumentSeparator, d.modifier].filter((x): x is string => !!x)
-      .map(sep => ({ match: `(${escapeRegex(sep)})([\\w-]+)`, captures: { '1': { name: d.eqScope }, '2': { name: d.nameScope } } }));
-    for (const s of d.shorthand) {       // `:`/`.`/`@`/`#` (+ arg), value embedded
-      dir.push({
-        begin: `${beforeAttr}(${escapeRegex(s.char)})${argFragment}`,
-        beginCaptures: { '1': { name: s.scope }, ...argCaptures(2) },
-        end: endAttr, patterns: [...tail, ...values],
-      });
-    }
-    dir.push(d.argumentSeparator ? {      // long-form `v-name`(`:arg`), value embedded
-      begin: `${beforeAttr}(${escapeRegex(d.prefix)}[\\w-]+)(?:(${escapeRegex(d.argumentSeparator)})${argFragment})?`,
-      beginCaptures: { '1': { name: d.nameScope }, '2': { name: d.eqScope }, ...argCaptures(3) },
-      end: endAttr, patterns: [...tail, ...values],
-    } : {                                 // long-form `v-name` without an argument
-      begin: `${beforeAttr}(${escapeRegex(d.prefix)}[\\w-]+)`,
-      beginCaptures: { '1': { name: d.nameScope } },
-      end: endAttr, patterns: [...tail, ...values],
-    });
-    repo[d.repoKey] = { patterns: dir };
-    files.push(stub(d.scopeName, d.selector, d.repoKey));
-  }
-
-  return { repo, files };
-}
-
 // The grammar's name — its single source of truth (declared via `defineGrammar({ name })`, or set
-// by the CLI from the filename for an unnamed grammar). Falls back to the scopeName's last segment.
+// by the CLI from the filename for an unnamed grammar).
 function nameOf(grammar: Grammar): string {
   return grammar.name;
-}
-
-// The injection FILES (thin stubs, one per concern). The rule BODIES are merged into the host
-// grammar's repository by generateMarkupTm. Returns [] when no injection is declared.
-export function generateMarkupInjection(grammar: Grammar): InjectionGrammar[] {
-  return buildMarkupInjectParts(grammar, grammar.scopeName ?? `text.${nameOf(grammar)}`)?.files ?? [];
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  VS Code `contributes` snippet — the packaging that wires the generated grammars into an
 //  editor (and makes Monogram's Vue a drop-in for vuejs/language-tools' files). Assembled from
 //  the grammar's declared `manifest` DATA + what the emitter already knows: the main scopeName,
-//  the injection scopeNames (generateMarkupInjection), and the standard generated filenames
+//  the injections (manifest.injections), and the standard generated filenames
 //  (matching cli's naming). Returns null when no manifest is declared.
 // ─────────────────────────────────────────────────────────────────────────────
 interface ContributesSnippet {
@@ -2586,17 +2456,15 @@ interface ContributesSnippet {
 export function generateContributes(grammar: Grammar): ContributesSnippet | null {
   const man = grammar.manifest;
   if (!man) return null;
+  if ('injectTo' in man) throw new Error(markupInjectMoved);
   const grammarName = nameOf(grammar);
   const scopeName = grammar.scopeName ?? `source.${grammarName}`;
   const grammars: ContributesSnippet['grammars'] = [
     // The main grammar — carries the embeddedLanguages map (template/script/style regions).
     { language: grammarName, scopeName, path: `./${grammarName}.tmLanguage.json`,
       ...(man.embeddedLanguages ? { embeddedLanguages: man.embeddedLanguages } : {}) },
-    // Each injection (thin stub) loads into the declared host grammars (injectTo).
-    ...generateMarkupInjection(grammar).map(inj => ({
-      scopeName: inj.scopeName, path: `./${inj.scopeName}.tmLanguage.json`,
-      ...(man.injectTo ? { injectTo: man.injectTo } : {}),
-    })),
+    // Each injection (thin stub) loads into its declared host grammars (injectTo).
+    ...(man.injections ?? []).map(inj => ({ scopeName: inj.scopeName, path: `./${inj.scopeName}.tmLanguage.json`, injectTo: inj.injectTo })),
     // Alias grammars (e.g. text.html.derivative) — re-exports, no language/injectTo.
     ...(grammar.aliasScopes ?? []).map(a => ({ scopeName: a.scope, path: `./${a.file}.tmLanguage.json` })),
   ];
@@ -2773,7 +2641,10 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
   const scopeName = grammar.scopeName ?? `source.${grammarName}`;
   // Markup languages (HTML/Vue) derive a region-based grammar, not the token-stream one.
   if (markupOf(grammar)) {
-    tmRefusalsOf.set(grammar, (grammar.contextualScopes ?? []).map(e => contextualScopeRefusal(e, 'the markup TextMate grammar reads no rule context')));
+    // The rule context is read in the lowered attribute rules (tm-rule-lowering) and nowhere else.
+    const lowered = markupOf(grammar)!.attributeNameToken === undefined || grammar.manifest?.injections?.length ? loweredRules(grammar) : new Set<string>();
+    tmRefusalsOf.set(grammar, (grammar.contextualScopes ?? []).filter(e => !e.within.every(r => lowered.has(r)))
+      .map(e => contextualScopeRefusal(e, 'the markup TextMate grammar reads rule context only in attribute rules')));
     return generateMarkupTm(grammar, grammarName, scopeName);
   }
   const langName = scopeName.replace(/^source\./, '');
@@ -6724,3 +6595,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
       : [contextualScopeRefusal(entry, 'the flat TextMate grammar has the rule context only inside its derived call-argument and continuation-bracket regions, and this grammar has none of them')]));
   return tm;
 }
+
+// The injection grammars (manifest.injections) are derived by the rule lowering; re-exported here,
+// beside the main grammar, for consumers of this module (`monogram/textmate`).
+export { generateInjections } from './tm-rule-lowering.ts';

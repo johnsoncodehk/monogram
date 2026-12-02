@@ -1,8 +1,8 @@
 // A template language on html.ts's pieces whose attribute syntax (directives `v-if`, `v-bind:href`,
 // `:prop`, `@click.once`, `#slot`, `.prop`, `v-on:[dyn].mod`, values quoted or not) and text syntax
 // (`{{ expr }}`) are tokens and rules, and whose injection grammars are DERIVED from those rules
-// (`manifest.injections`, src/editor/tm-rule-lowering.ts). The scopes are the ones the options-driven
-// injection (`markup.inject`) of the Vue extension gives today, on the grammar's own parts.
+// (`manifest.injections`, src/editor/tm-rule-lowering.ts). The scopes are the ones the Vue
+// extension's injection gives, on the grammar's own parts.
 // Test-local: replaced by test/fixtures/vuetpl.ts when land/template-parsing is on master.
 import { token, rule, defineGrammar, many, opt, alt, seq, oneOf, noneOf, range, star, plus, anyChar, adjacent } from '../../src/api.ts';
 import { tokens as H, markup, elements as htmlElements } from '../../html.ts';
@@ -48,7 +48,7 @@ const Document = rule(() => [[many(alt(Element, Comment, Text))]]);
 const elements = {
   ...htmlElements,
   tagTokens: (htmlElements.tagTokens ?? []).filter((t) => typeof t !== 'string'),
-  textTokens: [{ token: 'Interpolation' }, ...(htmlElements.textTokens ?? [])],
+  textTokens: [...(htmlElements.textTokens ?? []), { token: 'Interpolation' }],
 };
 
 const name = 'entity.other.attribute-name.html.vue', sep = 'punctuation.separator.key-value.html.vue';
@@ -78,11 +78,10 @@ export default defineGrammar({
     { literal: '.', within: Shorthand, scope: 'punctuation.attribute-shorthand.bind.html.vue' },
     { literal: '@', within: Shorthand, scope: 'punctuation.attribute-shorthand.event.html.vue' },
     { literal: '#', within: DirHead, scope: 'punctuation.attribute-shorthand.slot.html.vue' },
-    { literal: ':', within: [DirHead, Arg, Attr], scope: sep },
+    { literal: ':', within: [DirHead, Arg], scope: sep },
     { literal: '.', within: Directive, scope: sep },
-    { literal: '=', within: Value, scope: sep },
     { token: DirName, within: DirHead, scope: name },
-    { token: Name, within: [Arg, Directive, Attr], scope: name },
+    { token: Name, within: [Arg, Directive], scope: name },
   ],
   embeds: [
     { token: AttrValue, within: Directive, ...ts },

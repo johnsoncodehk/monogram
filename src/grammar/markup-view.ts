@@ -29,6 +29,16 @@ export function codeRegionOf(grammar: Pick<Grammar, 'elements'>): CodeElementReg
   return el as CodeElementRegion;
 }
 
+// TRANSITION (ref-exceptions; a consumer still holds the old shape: vue.monogram.ts in
+// vuejs/language-tools writes `markup.inject`): the refusal of the field the injections were
+// declared in. Exit: that definition file is rewritten (rules + embeds + manifest.injections); then this goes.
+export const markupInjectMoved = 'markup.inject: the injection grammars are derived from the grammar\'s rules now. Write the '
+  + 'directive syntax as attribute rules referenced in an element\'s tag, `{{ … }}` as a text token of the root region '
+  + '(`elements.textTokens`), the expression values as `embeds` entries ({ token, within?, language, include?, scope? }; '
+  + '`exprEmbed` is `scope`, `exprInclude` is `include`; `directives.attributeEmbed` is { token, when: { sibling, text }, language }), '
+  + 'and each injection file as a `manifest.injections` entry ({ scopeName, repoKey, contribute: [<rule> | <text token> | { embed: <when.text> }], '
+  + 'selector, host?: { attributeDelimiters }, injectTo }); `manifest.injectTo` moves onto each entry';
+
 /** The markup view of a grammar: derived from its root region; undefined without one. */
 export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'>): MarkupConfig | undefined {
   const el = grammar.elements;
@@ -37,6 +47,7 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
     return undefined;
   }
   const facts = grammar.markup ?? {};
+  if ('inject' in facts) throw new Error(markupInjectMoved);
   const no = (what: string): never => { throw new Error(`elements (root): ${what}: the markup view cannot hold it (the portable lexers and the markup generators read that view)`); };
   if (el.text === undefined) no('no text token');
   if (el.closeTag !== undefined || el.selfClose !== undefined || el.hole !== undefined) no('a close-tag, self-close or hole token');
@@ -45,12 +56,14 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
   const plain = (el.tagTokens ?? []).filter((t): t is string => typeof t === 'string');
   const after = (el.tagTokens ?? []).filter((t): t is { token: string; after: string } => typeof t !== 'string');
   if (plain.length > 1 || after.length > 1) no('more than one tag token of a kind');
-  if ((el.textTokens ?? []).length > 1 || (el.textTokens ?? []).some((t) => t.after !== undefined)) no('more than one text token, or one with `after`');
+  if ((el.textTokens ?? []).some((t) => t.after !== undefined)) no('a text token with `after`');
   if ((el.rawText ?? []).length > 1) no('more than one raw-text declaration');
   const raw = el.rawText?.[0];
   if (raw && (!raw.ignoreCase || !raw.ignoreSelfClose || raw.unlessBodyStarts !== undefined)) no('a raw-text declaration that is not ignoreCase + ignoreSelfClose without unlessBodyStarts');
   if (el.voidTags && !el.voidTags.ignoreCase) no('case-sensitive void tags');
+  // the first text token is the comment; the others are drawn through the rule lowering (TextMate only)
   const comment = el.textTokens?.[0];
+  const more = (el.textTokens ?? []).slice(1).map((t) => t.token);
   const commentTok = comment && grammar.tokens.find((t) => t.name === comment.token);
   if (comment && !commentTok) no(`no token named '${comment.token}'`);
   // the key order is the one the markup declarations had: the generators print in it
@@ -68,10 +81,10 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
     ...(raw ? { rawText: { tags: raw.tags, token: raw.token } } : {}),
     ...(facts.templateBody ? { templateBody: facts.templateBody } : {}),
     ...(comment ? { comment: { ...delimiters(commentTok!.pattern, comment.token), token: comment.token } } : {}),
+    ...(more.length ? { textTokens: more } : {}),
     ...(facts.entity ? { entity: facts.entity } : {}),
     ...(el.voidTags ? { voidTags: el.voidTags.tags, voidNameToken: el.voidTags.token } : {}),
     ...(facts.optionalEndTags ? { optionalEndTags: facts.optionalEndTags } : {}),
-    ...(facts.inject ? { inject: facts.inject } : {}),
   };
   return out;
 }
