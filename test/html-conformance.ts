@@ -20,6 +20,17 @@
 //       (The same lists run on Go and Rust in portable-targets/lists; this gate keeps the verdicts
 //       beside the parse5 trees in the loop of seconds.)
 //
+//    5. LEXING — rows where a token's extent is WHATWG's tokenizer's, checked against parse5's
+//       attribute value / element text: an unquoted attribute value ends at ASCII whitespace only
+//       (§13.2.5.40: tab, LF, FF, space; a no-break space, VT or U+2028 is part of the value), and a
+//       raw-text element ends at the first `</` + its name compared ASCII case-insensitively
+//       (§13.2.5.3 / 13.2.5.12, "appropriate end tag"), whatever comes before it (an `İ`, whose
+//       lowercase is two units long). TRANSITION (docs/REGIONS.md "Root region"): the portable
+//       lexers still run markup mode's plan, which ends an unquoted value at JS whitespace: the TS
+//       target's CST differs from the interpreter's on the rows `portableUntil2b` lists (the raw-text
+//       rows agree: the portable search does not shift on an `İ`). Exit: landing 2b (the portable lexers run
+//       the frames); the gate fails as soon as a listed row agrees, so the list is removed then.
+//
 //  The lists are test/html-cases.ts's (portable-cases.ts reads the same two).
 //
 //  Run: node test/html-conformance.ts
@@ -27,6 +38,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createParser } from '../src/interpreter/interpreter.ts';
+import { compileTokenizer, lexSpecOf } from '../src/interpreter/lexer.ts';
 import { emitParser } from '../src/targets/target.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
 import { cachedEmit } from './emit-cache.ts';
@@ -92,12 +104,40 @@ for (const html of malformed) {
   else rejectFails.push(`${html}\n      → interpreter ${interp ? 'rejects' : 'ACCEPTS'}, emitted parser ${em ? 'rejects' : 'ACCEPTS'}`);
 }
 
+// ── 5. LEXING: token extents against parse5's attribute value / element text ──
+type LexRow = { src: string; tok: 'UnquotedValue' | 'RawText' };
+const lexRows: LexRow[] = [
+  ...['\u00a0', '\u000b', '\u2028', '\u3000', '\ufeff'].map((ws): LexRow => ({ src: `<p a=x${ws}y>t</p>`, tok: 'UnquotedValue' })),
+  { src: '<title>\u0130</title><p>x</p>', tok: 'RawText' },
+  { src: '<script>\u0130\u0130</SCRIPT>x', tok: 'RawText' },
+  { src: '<textarea>\u0130<b></textarea>', tok: 'RawText' },
+];
+// Rows on which the TS target (markup mode's plan) is known to differ from the interpreter until 2b.
+const portableUntil2b = new Set(lexRows.filter((r) => r.tok === 'UnquotedValue').map((r) => r.src));
+const tokenize = compileTokenizer(lexSpecOf(grammar));
+const lexFails: string[] = [];
+let lexOk = 0, portableKnown = 0;
+for (const { src, tok } of lexRows) {
+  // parse5: the first element's first attribute value, or its text
+  const el = (parseFragment(src) as unknown as { childNodes: { attrs?: { value: string }[]; childNodes?: { value?: string }[] }[] }).childNodes[0]!;
+  const want = tok === 'UnquotedValue' ? el.attrs![0]!.value : el.childNodes![0]!.value!;
+  const got = tokenize(src).find((t) => t.type === tok)?.text;
+  if (got === want) lexOk++; else lexFails.push(`${JSON.stringify(src)}\n      → ${tok} ${JSON.stringify(got)}, parse5 ${JSON.stringify(want)}`);
+  let same = false;
+  try { same = JSON.stringify(emittedParse(src)) === JSON.stringify(parse(src)); } catch { /* the interpreter rejects: no parity to compare */ }
+  if (!same && portableUntil2b.has(src)) portableKnown++;
+  else if (!same) lexFails.push(`${JSON.stringify(src)}\n      → the TS target's CST differs from the interpreter's (not a listed transition row)`);
+  else if (portableUntil2b.has(src)) lexFails.push(`${JSON.stringify(src)}\n      → the TS target now agrees: remove the row from portableUntil2b`);
+}
+
 console.log(`── HTML conformance vs parse5 (${corpus.length} well-formed fragments) ──`);
 console.log(`  accepted     : ${accepted}/${corpus.length}`);
 console.log(`  tree-match   : ${treeMatch}/${corpus.length}  (element names + nesting === parse5)`);
 console.log(`  emitted      : ${emittedSame}/${corpus.length}  (TS target's parse accepts, CST === interpreter's)`);
 console.log(`  rejected     : ${rejected}/${malformed.length}  (malformed fragments, both engines)`);
 console.log(`  parseTotal   : ${corpus.length + malformed.length - totalFails.length}/${corpus.length + malformed.length}  (no diagnostic exactly when parse accepts, then parse's tree)`);
+console.log(`  lexing       : ${lexOk}/${lexRows.length}  (token extent === parse5's; the TS target differs on ${portableKnown}/${portableUntil2b.size} listed rows until landing 2b)`);
+if (lexFails.length) { console.log('\n  LEXING FAILURES:'); for (const f of lexFails) console.log('    - ' + f); }
 if (acceptFails.length) { console.log('\n  ACCEPT FAILURES (valid HTML we reject):'); for (const f of acceptFails) console.log('    - ' + f); }
 if (treeFails.length)   { console.log('\n  TREE MISMATCHES (parsed, but wrong structure):'); for (const f of treeFails) console.log('    - ' + f); }
 if (emittedFails.length) { console.log('\n  EMITTED-PARSER FAILURES (the two engines differ on valid HTML):'); for (const f of emittedFails) console.log('    - ' + f); }
@@ -105,7 +145,7 @@ if (rejectFails.length) { console.log('\n  REJECT FAILURES (malformed HTML an en
 if (totalFails.length) { console.log('\n  TOTAL-PARSE FAILURES (parseTotal disagrees with parse):'); for (const f of totalFails) console.log('    - ' + f); }
 console.log(`\n  known B-lite gaps (documented, not gated): ${unsupported.map(u => u[0]).join(', ')}`);
 
-if (accepted < corpus.length || treeMatch < corpus.length || emittedSame < corpus.length || rejected < malformed.length || totalFails.length > 0) {
+if (accepted < corpus.length || treeMatch < corpus.length || emittedSame < corpus.length || rejected < malformed.length || totalFails.length > 0 || lexFails.length > 0) {
   console.log('\n✗ HTML conformance FAILED');
   process.exit(1);
 }
