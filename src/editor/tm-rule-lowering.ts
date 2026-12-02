@@ -80,11 +80,13 @@ class Lowering {
   private readonly specText = new Map<RuleExpr, TokenPattern>();   // a `when` sibling item → its text
   private spec: AttributeEmbed | undefined;                         // the attribute-value embed being contributed
   readonly embedScopes = new Set<string>();                         // scopes of the embeds lowered (the selector guard)
+  private readonly valuePatterns: TmRule[] | undefined;             // drawn inside a plain quoted value (the markup's entities)
 
   // `suffix`: the language suffix of the derived (role) scopes, decided by the caller.
-  constructor(g: Grammar, suffix: string) {
+  constructor(g: Grammar, suffix: string, valuePatterns?: TmRule[]) {
     this.g = g;
     this.suffix = suffix;
+    this.valuePatterns = valuePatterns;
     this.assign = (g.elements?.tagTokens ?? []).find((t): t is { token: string; after: string } => typeof t !== 'string')?.after;
   }
 
@@ -113,6 +115,14 @@ class Lowering {
     for (const p of parts) {
       const [o, b, c] = [escapeRegex(p.open), tokenPatternToRegex(p.body), escapeRegex(p.close)];
       if (!capture) { res.push(`${o}${b}${c}`); continue; }
+      // The value patterns go on the body's own group, which carries the string scope again: vscode-textmate re-tokenizes
+      // a capture with patterns whole (the quotes inside it would be lost) and under the rule's scopes, not the
+      // enclosing capture's.
+      if (this.valuePatterns) {
+        res.push(`((${o})(${b})(${c}))`);
+        caps.push({ name: `${quoteScope(p.open)}.${this.suffix}` }, this.delimScope(t, p.open, 'begin'), { name: `${quoteScope(p.open)}.${this.suffix}`, patterns: this.valuePatterns }, this.delimScope(t, p.close, 'end'));
+        continue;
+      }
       res.push(`((${o})${b}(${c}))`);
       caps.push({ name: `${quoteScope(p.open)}.${this.suffix}` }, this.delimScope(t, p.open, 'begin'), this.delimScope(t, p.close, 'end'));
     }
@@ -591,9 +601,10 @@ export function generateInjections(grammar: Grammar): { files: InjectionGrammar[
  * attribute-name token), and of its text tokens other than `except` (the comment, which the markup
  * grammar draws itself). `suffix`: the markup's attribute language; a part an injection contributes keeps the
  * injection's suffix (the grammar's scope language), so it carries one set of scopes in a host and in these tags.
+ * `valuePatterns`: drawn inside a plain quoted value (the markup's character references).
  */
-export function markupRulePatterns(grammar: Grammar, suffix: string, except: string[]): { attribute: TmRule[]; text: TmRule[] } {
-  const l = new Lowering(grammar, suffix), shared = contributed(grammar);
+export function markupRulePatterns(grammar: Grammar, suffix: string, except: string[], valuePatterns?: TmRule[]): { attribute: TmRule[]; text: TmRule[] } {
+  const l = new Lowering(grammar, suffix, valuePatterns), shared = contributed(grammar);
   return { attribute: l.tagAttributes(shared), text: l.textTokens(except, shared) };
 }
 

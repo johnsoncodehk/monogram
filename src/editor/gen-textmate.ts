@@ -2014,7 +2014,8 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // DATA (prefix / terminator / numeric+hex markers / scopes) — nothing HTML-specific is
   // baked in. Two captured forms: NAMED (a letter then name chars) → namedScope, or NUMERIC
   // (`#` then digits, or `#x` then hex) → numericScope; the prefix and terminator are the
-  // entity punctuation. A lone prefix (no `name;` tail) matches nothing → stays plain text,
+  // entity punctuation, inside the reference's scope (the whole `&amp;` is the constant, as in VS Code's HTML grammar,
+  // whose themes colour the `&` and `;` by it). A lone prefix (no `name;` tail) matches nothing → stays plain text,
   // matching the official. Highlight-only: the lexer/parser still see one text token.
   if (m.entity) {
     const e = m.entity;
@@ -2023,11 +2024,11 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     repository['entities'] = {
       patterns: [
         // Numeric / hex reference: `#` digits, or `#` `x`/`X` hex digits.
-        { match: `(${pfx})(${numM}(?:[${hexM}${hexM.toUpperCase()}][0-9a-fA-F]+|[0-9]+))(${term})`,
-          captures: { '1': { name: e.punctuationScope }, '2': { name: e.numericScope }, '3': { name: e.punctuationScope } } },
+        { match: `(${pfx})${numM}(?:[${hexM}${hexM.toUpperCase()}][0-9a-fA-F]+|[0-9]+)(${term})`, name: e.numericScope,
+          captures: { '1': { name: e.punctuationScope }, '2': { name: e.punctuationScope } } },
         // Named reference: a letter, then name chars (letters/digits).
-        { match: `(${pfx})([a-zA-Z][a-zA-Z0-9]*)(${term})`,
-          captures: { '1': { name: e.punctuationScope }, '2': { name: e.namedScope }, '3': { name: e.punctuationScope } } },
+        { match: `(${pfx})[a-zA-Z][a-zA-Z0-9]*(${term})`, name: e.namedScope,
+          captures: { '1': { name: e.punctuationScope }, '2': { name: e.punctuationScope } } },
       ],
     };
     top.push({ include: '#entities' });
@@ -2373,7 +2374,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   if (markupTags.length) for (const tag of regionRaw?.tags ?? []) emitRawTag(bodySet, tag, regionRaw!.token);
 
   // Text tokens of the root text besides the comment (a template's `{{ … }}`): the rule lowering's.
-  const ruleParts = attrNameTok ? undefined : markupRulePatterns(grammar, AL, m.comment ? [m.comment.token] : []);
+  const ruleParts = attrNameTok ? undefined : markupRulePatterns(grammar, AL, m.comment ? [m.comment.token] : [], m.entity ? [{ include: '#entities' }] : undefined);
   (ruleParts?.text ?? []).forEach((p, i) => { repository[`text-token-${i + 1}`] = p as TmPattern; top.push({ include: `#text-token-${i + 1}` }); });
 
   // A tag — open `<div …`, close `</div>`, self-close `<br/>`, or void `<br>`, all the
@@ -2411,6 +2412,8 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   const strs = attrQuotes.map(q => ({
     begin: escapeRegex(q), end: escapeRegex(q), name: `string.quoted.${quoteKind(q)}.${AL}`,
     beginCaptures: { '0': { name: sStrPunctB } }, endCaptures: { '0': { name: sStrPunctE } },
+    // A quoted value holds character references too (WHATWG decodes them there), drawn as in text.
+    ...(m.entity ? { patterns: [{ include: '#entities' }] } : {}),
   }));
   const unquoted = { match: `[^\\s${quoteCc}${ccTagOpen}${escapeForCharClass(m.tagClose)}${assignCc}\`]+`, name: `string.unquoted.${AL}` };
   // Embedded-value attributes (HTML event handlers: `on*`=…→source.js). Mirrors a Vue directive's
