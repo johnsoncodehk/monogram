@@ -694,7 +694,7 @@ ${sig ? '            if op == 2 { st.spec_begin(&mut sp, pos); bound = 0; }\n' :
   if (tpl) { if (p.closeByte !== null) place(tpl.interpClose, p.tplCloseTest); else pre += p.tplCloseTest; pre += p.tplOpenPreCheck; }
   const cascade = renderLexByteDispatchRust(p.lexCodes, p.lexFirsts, '        ', p.specialArms, p.nonAscii, null, heads);
   const frameStep = `        if let Some(&fr) = st.template_stack.last() { if fr & 3 == 2 {
-${elementReadsEq(el) ? `            let after_eq = ${el.root ? 'fr & 12 != 0 && ' : ''}st.acc.last().map_or(false, |t| t.lid == _LID_EQ);
+${elementReadsEq(el) ? `            let after_eq = st.acc.last().map_or(false, |t| t.lid == _LID_EQ);
 ` : ''}            let (fe, fk, fl, ft, fp, fa, fla) = ${shared.elementFn('frame')}(src, pos as isize, fr as isize, st.tag_angle, ${elementReadsEq(el) ? 'after_eq, ' : ''}st.la_end${dirs ? ', st.paren_head.len() as isize' : ''});
             st.la_end = fla;
             if fe >= 0 {

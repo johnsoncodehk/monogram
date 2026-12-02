@@ -726,7 +726,7 @@ ${sig ? `\t\t\tif op == 2 {
   const cascade = renderLexByteDispatchGo(p.lexCodes, p.lexFirsts, '\t', heads);
   const frameStep = `\t\tif len(templateStack) > 0 && templateStack[len(templateStack)-1]&3 == 2 {
 \t\t\tfr := templateStack[len(templateStack)-1]
-\t\t\tfe, fk, fl, ft, fp, fa, fla := ${shared.elementFn('frame')}(src, pos, fr, tagAngle, ${elementReadsEq(el) ? `${el.root ? 'fr&12 != 0 && ' : ''}len(*acc) > 0 && (*acc)[len(*acc)-1].Lid == lidEq, ` : ''}laEnd${dirs ? ', len(parenHead)' : ''})
+\t\t\tfe, fk, fl, ft, fp, fa, fla := ${shared.elementFn('frame')}(src, pos, fr, tagAngle, ${elementReadsEq(el) ? `len(*acc) > 0 && (*acc)[len(*acc)-1].Lid == lidEq, ` : ''}laEnd${dirs ? ', len(parenHead)' : ''})
 \t\t\tlaEnd = fla
 \t\t\tif fe >= 0 {
 ${dirs ? `\t\t\t\t// a directive opener: its frame (or a code block's hole) is pushed before its token
