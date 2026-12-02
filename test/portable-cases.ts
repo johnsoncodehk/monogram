@@ -632,10 +632,15 @@ export const CASES: Case[] = [
       '<a a`b `c :[a`b] v-x`y :a.`m></a>',
       // after a dynamic argument's `]` the argument goes on to the next `.` (Vue: one directive, no error)
       '<a :[k]x :[k][j] :[k]:x.y :[k].m #[a]b="v"></a>',
+      // a `.` ends an argument and each modifier whatever piece it follows, and a `[` in an argument opens a
+      // dynamic `[…]` (Vue: `:$x.y` is argument `$x`, modifier `y`; `:a.$b.c` modifiers `$b` `c`). Not yet
+      // as Vue: `:a.[b.c]` (Vue: modifiers `[b` `c]`; ours one modifier: the lexer reads `[b.c]` as a
+      // dynamic argument's token wherever it stands)
+      '<a :$x[a.b] :a.$b.c :a.[b.c></a>',
     ],
     // Vue's error code on each: a dynamic argument with no `]` before a blank, `/`, `>` or `=` (27); an end tag of another name (23, 24);
     // an unclosed element (24).
-    reject: ['<a :[k></a>' /* 27 */, '<a :[k="x"></a>' /* 27 */, '<a v-bind:[k></a>' /* 27 */, '<a :[a b]></a>' /* 27 */, '<a :[a=b]></a>' /* 27 */, '<a :a[b></a>' /* 27 */, '<a #a[b></a>' /* 27 */, '<a></é>' /* 24 */, '<scripté>x</a>' /* 23, 24 */,
+    reject: ['<a :[k></a>' /* 27 */, '<a :[k="x"></a>' /* 27 */, '<a v-bind:[k></a>' /* 27 */, '<a :[a b]></a>' /* 27 */, '<a :[a=b]></a>' /* 27 */, '<a :a[b></a>' /* 27 */, '<a :$x[b></a>' /* 27 */, '<a #a[b></a>' /* 27 */, '<a></é>' /* 24 */, '<scripté>x</a>' /* 23, 24 */,
       '<a></b>' /* 23, 24 */, '<Input>' /* 24 */, '<template v-if="a"><template></template>' /* 24 */,
       // Vue: no error (see above)
       '<a v-if=></a>', '<a :a=></a>', '<a [k></a>', '<a [></a>'],
