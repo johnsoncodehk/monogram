@@ -39,6 +39,8 @@ export default defineGrammar({
     { literal: '=', within: Value, scope: dirPunct },
     { token: DirName, within: DirHead, scope: directiveScope },
     { token: Part, within: [Arg, Directive], scope: directiveScope },
+    // a comment between the blocks (the entry rule's) is this grammar's; one in the `tpl` body html's
+    { token: Comment, within: Document, scope: 'comment.block.sfc' },
   ],
   // html.ts's root region; the attribute names are the rules' tokens (no one attribute-name token)
   elements: { ...elements, tagTokens: [{ token: 'UnquotedValue', after: '=' }],

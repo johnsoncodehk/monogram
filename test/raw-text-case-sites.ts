@@ -303,6 +303,15 @@ embedCheck('attributeLanguage: a block tag\'s attribute value is `string.quoted.
   embedCheck('attribute embed valueScope: over the quotes and the content of a one-line and a multi-line value',
     value('"T') && value('T e') && value('U"') && value('"', 1) && value('"T,') && value('U"', 1) && value('"', 3) && !value('generic'));
 }
+// A comment's scope at the top level is the entry rule's contextual one (`comment.block.sfc`), its delimiters in that
+// language; in the `tpl` body it is the comment token's, html's.
+{
+  const src = '<!-- a -->\n<tpl>\n<!-- b -->\n</tpl>\n<!--\nc\n-->';
+  embedCheck('root comment: the entry rule\'s contextual scope at the top level, the token\'s in the markup body',
+    sfcScopes(src, '<!--').join(' ').endsWith('comment.block.sfc punctuation.definition.comment.sfc') && sfcScopes(src, ' a').at(-1) === 'comment.block.sfc'
+    && sfcScopes(src, 'c').at(-1) === 'comment.block.sfc'
+    && sfcScopes(src, '<!--', 1).join(' ').endsWith('comment.block.html punctuation.definition.comment.html') && sfcScopes(src, ' b').at(-1) === 'comment.block.html');
+}
 // A directive's argument may contain the argument separator, and modifiers follow (the rules' `:` / `.` parts).
 {
   const src = '<tpl>\n<div v-a:b:c.d="x" @e.f></div>\n</tpl>';

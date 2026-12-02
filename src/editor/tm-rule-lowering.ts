@@ -671,10 +671,19 @@ export const scopeLanguage = (grammar: Pick<Grammar, 'name' | 'markup'>): string
  *  one of the grammar's language segments (its `markup.language`, its `attributeLanguage`, the suffix at hand):
  *  `keyword.control.loop.vue` under `html.vue`, `meta.attribute.generic.vue` on a Vue root tag whose attributes are
  *  `.html`, `comment.block.html` under `html`. Such a name is written complete and drawn as written. */
-export const suffixed = (scope: string, suffix: string, grammar: Pick<Grammar, 'name' | 'markup'>): string => {
-  const segs = [suffix, scopeLanguage(grammar), grammar.markup?.attributeLanguage ?? ''].flatMap(x => x.split('.'));
-  return segs.includes(scope.slice(scope.lastIndexOf('.') + 1)) ? scope : `${scope}.${suffix}`;
+export const suffixed = (scope: string, suffix: string, grammar: Pick<Grammar, 'name' | 'markup'>): string =>
+  languageSegments(suffix, grammar).includes(scope.slice(scope.lastIndexOf('.') + 1)) ? scope : `${scope}.${suffix}`;
+/** The language a scope drawn by `suffixed` ends with: its trailing language segments (`vue` of `comment.block.vue`,
+ *  `html.vue` of `comment.block.html.vue`). A part of the construct that scope names is in the same language (a
+ *  comment's delimiters: `punctuation.definition.comment.vue`). */
+export const languageOf = (scope: string, suffix: string, grammar: Pick<Grammar, 'name' | 'markup'>): string => {
+  const segs = languageSegments(suffix, grammar), parts = scope.split('.');
+  let i = parts.length;
+  while (i > 1 && segs.includes(parts[i - 1])) i--;
+  return parts.slice(i).join('.');
 };
+const languageSegments = (suffix: string, grammar: Pick<Grammar, 'name' | 'markup'>): string[] =>
+  [suffix, scopeLanguage(grammar), grammar.markup?.attributeLanguage ?? ''].flatMap(x => x.split('.'));
 
 /**
  * The injection grammars of `grammar.manifest.injections`: one stub file per injection (selector +

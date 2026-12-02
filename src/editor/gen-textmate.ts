@@ -1,10 +1,10 @@
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { markupOf } from '../grammar/markup-view.ts';
-import { generateInjections, loweredRules, markupRulePatterns, scopeLanguage, shareValues, suffixed } from './tm-rule-lowering.ts';
+import { generateInjections, languageOf, loweredRules, markupRulePatterns, scopeLanguage, shareValues, suffixed } from './tm-rule-lowering.ts';
 import type { ContextualScope, Grammar, MarkupConfig, RuleExpr, TokenDecl } from '../grammar/types.ts';
 import { anyTagEmbeds, embedsOf, rawTextEmbed } from '../grammar/embeds.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
-import { analyzeGrammar, directivesOf } from '../grammar/grammar-analysis.ts';
+import { analyzeGrammar, directivesOf, findEntryRule } from '../grammar/grammar-analysis.ts';
 import { regionView, expandArms, operandEntry, tagNameContextualScope, type RegionView } from './region-view.ts';
 import {
   caseFoldLiteralSource,
@@ -1978,14 +1978,16 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   const repository: Record<string, TmPattern> = {};
   const top: { include: string }[] = [];
 
-  // Comment — `<!-- … -->`.
+  // Comment — `<!-- … -->`: its scope ends with the language of where it is drawn, and its delimiters are the comment's
+  // punctuation in the language that scope ends with. The comment token's scope; at the top level, the entry rule's
+  // contextual one when declared (`topCommentEntry`).
+  const commentScope = m.comment && (tokScope(m.comment.token) ?? 'comment.block');
+  const commentRule = (scope: string, sfx: string): TmPattern => {
+    const name = suffixed(scope, sfx, grammar);
+    return { name, begin: escapeRegex(m.comment!.open), end: escapeRegex(m.comment!.close), captures: { '0': { name: `punctuation.definition.comment.${languageOf(name, sfx, grammar)}` } } };
+  };
   if (m.comment) {
-    repository['comment'] = {
-      name: suffixed(tokScope(m.comment.token) ?? 'comment.block', L, grammar),
-      begin: escapeRegex(m.comment.open),
-      end: escapeRegex(m.comment.close),
-      captures: { '0': { name: `punctuation.definition.comment.${L}` } },
-    };
+    repository['comment'] = commentRule(topCommentEntry(grammar)?.scope ?? commentScope!, L);
     top.push({ include: '#comment' });
   }
 
@@ -2311,7 +2313,6 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // scope; it ends at its own close, which nested regions of the same tag name (the tag may occur in the body: the
   // children take any tag) keep from ending it early.
   const markupTags = rootList.flatMap(r => r.unlessAttribute && r.tags !== '*' ? r.tags.map(tag => ({ tag, r })) : []);
-  const bodyKey = (k: string) => (markupTags.length && AL !== L ? `body-${k}` : k);
   const bodySet: RawSet = { sfx: AL, kp: markupTags.length ? 'body-' : '', out: [], ...regionShape, region: true, names: regionNames };
   const markupRaw: { tag: string; token: string; markup: MarkupBody }[] = [];
   for (const { tag, r } of markupTags) {
@@ -2390,11 +2391,13 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // The BODY patterns of a root tag's markup body: the markup's own text constructs and tags, under the
   // attribute language's scopes (the body is the inherited markup's elements: Vue's `<template>` holds HTML's).
   if (markupTags.length) {
-    if (m.comment && bodyKey('comment') !== 'comment') repository[bodyKey('comment')] = { ...repository['comment'], captures: { '0': { name: `punctuation.definition.comment.${AL}` } } };
+    // the body's comment: the top level's rule unless it differs (another suffix, the top level's own scope)
+    const bodyComment = m.comment && commentRule(commentScope!, AL);
+    if (bodyComment && JSON.stringify(bodyComment) !== JSON.stringify(repository['comment'])) repository['body-comment'] = bodyComment;
     // the body's tags: the top level's rules unless they differ (another suffix, the root's own tag names)
     const bodyTags = AL !== L || m.rootTagNames ? tagRules('body-tag', regionNames, AL) : topTags;
     repository['markup-body'] = { patterns: [
-      ...(m.comment ? [{ include: `#${bodyKey('comment')}` }] : []),
+      ...(m.comment ? [{ include: repository['body-comment'] ? '#body-comment' : '#comment' }] : []),
       ...(m.entity ? [{ include: '#entities' }] : []),
       ...ruleParts.text.map((_, i) => ({ include: `#text-token-${i + 1}` })),
       ...bodySet.out,
@@ -2617,6 +2620,26 @@ export function textmateRefusals(grammar: Grammar): HighlighterRefusal[] {
   return tmRefusalsOf.get(grammar) ?? [];
 }
 
+// The `contextualScopes` entry a markup TextMate grammar draws on the comments of its top level: the comment token within
+// the entry rule alone, where the comment is a direct item of that rule (the file's top-level text is the entry rule's).
+// The flat TextMate grammar's top level holds only the entry rule's text when every root tag opens a block (an
+// `elements.root.rawText` entry with `tags: '*'`, as `root.highlight.tagName` needs); otherwise no entry is drawn there.
+function topCommentEntry(grammar: Grammar): ContextualScope | undefined {
+  const m = markupOf(grammar), entry = findEntryRule(grammar), token = m?.comment?.token;
+  if (token === undefined || !(m!.rootRawText ?? []).some(r => r.tags === '*')) return undefined;
+  const direct = (x: RuleExpr): boolean => {
+    switch (x.type) {
+      case 'seq': case 'alt': return x.items.some(direct);
+      case 'group': case 'quantifier': return direct(x.body);
+      case 'ref': return x.name === token;
+      default: return false;
+    }
+  };
+  const body = grammar.rules.find(r => r.name === entry)?.body;
+  if (!body || !direct(body)) return undefined;
+  return (grammar.contextualScopes ?? []).find(e => 'token' in e && e.token === token && e.within.length === 1 && e.within[0] === entry);
+}
+
 export function generateTmLanguage(grammar: Grammar): TmGrammar {
   // Honour the grammar's DECLARED scopeName (e.g. source.ts) and derive every scope's
   // language suffix from it (ts / js / tsx) instead of the raw grammar name
@@ -2629,8 +2652,9 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
   if (markupOf(grammar)) {
     // The rule context is read in the lowered attribute rules (tm-rule-lowering) and nowhere else.
     const lowered = loweredRules(grammar);
-    tmRefusalsOf.set(grammar, (grammar.contextualScopes ?? []).filter(e => !e.within.every(r => lowered.has(r)))
-      .map(e => contextualScopeRefusal(e, 'the markup TextMate grammar reads rule context only in attribute rules')));
+    const topComment = topCommentEntry(grammar);
+    tmRefusalsOf.set(grammar, (grammar.contextualScopes ?? []).filter(e => e !== topComment && !e.within.every(r => lowered.has(r)))
+      .map(e => contextualScopeRefusal(e, 'the markup TextMate grammar reads rule context only in attribute rules and on a comment of the entry rule')));
     return generateMarkupTm(grammar, grammarName, scopeName);
   }
   const langName = scopeName.replace(/^source\./, '');
