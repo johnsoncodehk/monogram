@@ -190,7 +190,12 @@ export interface AttributeEmbed {
   // (`string.quoted.double.<suffix>`) over its quotes and the embedded content, as VS Code's HTML draws an
   // event handler (`onclick="…"`) and not a `style="…"`. ABSENT: the quotes are punctuation only.
   string?: true;
-  tag?: never; lang?: never; forceClose?: never; within?: never; scope?: never;
+  // The scope over the whole attribute this embed draws (its name, `=` and value), as a rule's `scope` is over the
+  // rule's match: html.ts's `style` is `meta.attribute.style` (VS Code's HTML `meta.attribute.style.html`). Declaring
+  // it makes the attribute this grammar's own: its name, `=` and quotes end with `markup.language`, not with the
+  // inherited `attributeLanguage` (an undeclared one is the markup's ordinary attribute with an embedded value).
+  scope?: string;
+  tag?: never; lang?: never; forceClose?: never; within?: never;
 }
 /** A token's content embedded where the token is read (a template directive's value, the inside of a
  *  text token such as `{{ … }}`). The TextMate rule lowering (src/editor/tm-rule-lowering.ts) renders
@@ -375,6 +380,7 @@ export interface MarkupConfig {
   // tag's MARKUP body (`rootRawText` with `unlessAttribute`: Vue's `<template>` body is HTML's
   // elements, `entity.name.tag.html`), while the root's own tags end with `language`.
   // It differs from `language` only for a dialect: the inherited markup's syntax keeps that markup's suffix.
+  // An attribute embed that declares its `scope` is the grammar's own: its attribute's scopes end with `language`.
   // ABSENT → `language`.
   attributeLanguage?: string;
   // The language suffix of this grammar's own scopes (every scope the TextMate generators derive or read from a
@@ -825,6 +831,10 @@ export interface Grammar<R extends string = string> {
   assignTargets?: Record<string, AssignTargetContext>;
   rules: (RuleDecl & { name: R })[];
   entryRule?: string;  // the rule a parse starts from (`defineGrammar`'s `entry`); absent → the last declared rule. Read it through findEntryRule, never by position
+  // Every declared scope (a token's or rule's `scope`, `scopes`, `contextualScopes`) is written without the language
+  // suffix, and a markup grammar's TextMate generator appends it (`markup.language`); a name that already ends in one of
+  // the grammar's language segments (`markup.language` and
+  // `markup.attributeLanguage`: `keyword.control.loop.vue` under `html.vue`) is complete and drawn as written.
   scopeOverrides: Map<string, string[]>;
   // Highlight-only CONTEXTUAL scopes: a token T, or a literal L (a punctuation such as `:`), carries
   // scope S when it appears within rule R (its immediate enclosing rule); inside R it wins over the

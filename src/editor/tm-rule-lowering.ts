@@ -105,7 +105,7 @@ class Lowering {
   private nameRole(ctx: Ctx): string | undefined { return ctx.head ? this.scoped('entity.other.attribute-name') : undefined; }
   // Every scope the lowering writes, declared (a token's, a literal's, a contextual one) or a role's, ends with the
   // language suffix (`suffixed`): a grammar declares a scope without it, or writes it complete.
-  private scoped(scope: string): string { return suffixed(scope, this.suffix); }
+  private scoped(scope: string): string { return suffixed(scope, this.suffix, this.g); }
   private tokenScope(t: TokenDecl, ctx: Ctx): string | undefined {
     const rule = ctx.path[ctx.path.length - 1];
     const c = (this.g.contextualScopes ?? []).find(e => 'token' in e && e.token === t.name && e.within.includes(rule));
@@ -170,8 +170,11 @@ class Lowering {
   static contentPatterns(e: EmbedOf): TmRule[] {
     return 'valuePatterns' in e && e.valuePatterns ? e.valuePatterns.map(p => ({ ...p })) : [{ include: e.include ?? e.language }];
   }
+  // The scope over an embed's content: a content embed's `scope`, else its language (an attribute embed's `scope` is over
+  // the whole attribute: attributeArm's).
+  static contentScope(e: EmbedOf): string { return 'when' in e && e.when ? e.language : e.scope ?? e.language; }
   contentCapture(e: EmbedOf): TmCapture {
-    const scope = e.scope ?? e.language;
+    const scope = Lowering.contentScope(e);
     this.embedScopes.add(scope);
     return { name: scope, patterns: Lowering.contentPatterns(e) };
   }
@@ -210,12 +213,12 @@ class Lowering {
       if (e && frame) return {
         begin: `${lead.re}((${escapeRegex(p.open)}))`, beginCaptures: captureObject([...lead.caps, { name: frame }, this.delimScope(t, p.open, 'begin')]),
         end: `((${escapeRegex(p.close)}))`, endCaptures: captureObject([{ name: frame }, this.delimScope(t, p.close, 'end')]),
-        contentName: `${frame} ${e.scope ?? e.language}`, patterns: Lowering.contentPatterns(e),
+        contentName: `${frame} ${Lowering.contentScope(e)}`, patterns: Lowering.contentPatterns(e),
       };
       if (e) return {
         begin: `${lead.re}(${escapeRegex(p.open)})`, beginCaptures: captureObject([...lead.caps, this.delimScope(t, p.open, 'begin')]),
         end: `(${escapeRegex(p.close)})`, endCaptures: { '1': this.delimScope(t, p.close, 'end') },
-        contentName: e.scope ?? e.language, patterns: Lowering.contentPatterns(e),
+        contentName: Lowering.contentScope(e), patterns: Lowering.contentPatterns(e),
       };
       const string = { name: this.scoped(quoteScope(p.open)!) };
       return {
@@ -548,7 +551,7 @@ class Lowering {
       const body = this.rule(rule)!.body;
       return (body.type === 'alt' ? body.items : [body])
         .filter(arm => arm.type === 'seq' && arm.items.some(i => i.type === 'ref' && i.name === e.when.sibling))
-        .map(arm => ({ arm, rule, scopes: this.rule(rule)!.scope !== undefined ? [this.rule(rule)!.scope!] : [] }));
+        .map(arm => ({ arm, rule, scopes: [this.rule(rule)!.scope, e.scope].filter((x): x is string => x !== undefined) }));
     });
     if (arms.length === 0) fail(who, `no arm of an attribute rule has the token ${e.when.sibling} as a direct item`);
     this.spec = e;
@@ -579,12 +582,15 @@ class Lowering {
 
   // The attributes of the grammar's own tags: every attribute-value embed's arms (before the plain
   // arms, so `style="…"` is the embed's), then the arms of each rule a tag references.
+  // An attribute embed that declares its `scope` is this grammar's own attribute: its arms take the grammar's scope
+  // language (`shared.l`), not the inherited attribute language (Vue's `generic="…"` is `.html.vue` beside html's `.html`
+  // attributes); without one it is the markup's ordinary attribute with an embedded value.
   // `shared`: the lowering of a part an injection contributes (with the injection's suffix), so that part carries
   // one set of scopes wherever it is drawn.
   tagAttributes(shared: Contributed): TmRule[] {
     const who = 'the markup grammar\'s tag attributes';
     return [
-      ...attributeEmbeds(this.g).flatMap(e => (shared.embeds.has(e.when.text) ? shared.l : this).embedArms(e, [], `${who}, the embed of '${tokenPatternToRegex(e.when.text)}'`)),
+      ...attributeEmbeds(this.g).flatMap(e => (e.scope !== undefined || shared.embeds.has(e.when.text) ? shared.l : this).embedArms(e, [], `${who}, the embed of '${tokenPatternToRegex(e.when.text)}'`)),
       ...[...this.attributeRules(true)].flatMap(r => this.attributeArms(r, `${who}, rule ${r}`).map(({ arm, rule, scopes }) => (shared.parts.has(rule) ? shared.l : this).attributeArm(arm, rule, [], `${who}, rule ${r}`, scopes))),
     ];
   }
@@ -625,10 +631,13 @@ function selectorOf(clauses: InjectClause[], guards: Iterable<string>): string {
  *  grammar's name. generateMarkupTm and the lowering (the injections, the parts shared with them) read it. */
 export const scopeLanguage = (grammar: Pick<Grammar, 'name' | 'markup'>): string => grammar.markup?.language ?? grammar.name;
 /** A declared scope as a markup grammar draws it: with the language suffix appended, unless its last segment is already
- *  one of the suffix's segments (`keyword.control.loop.vue` under `html.vue`, `comment.block.html` under `html`): such a
- *  name is written complete and drawn as written. */
-export const suffixed = (scope: string, suffix: string): string =>
-  suffix.split('.').includes(scope.slice(scope.lastIndexOf('.') + 1)) ? scope : `${scope}.${suffix}`;
+ *  one of the grammar's language segments (its `markup.language`, its `attributeLanguage`, the suffix at hand):
+ *  `keyword.control.loop.vue` under `html.vue`, `meta.attribute.generic.vue` on a Vue root tag whose attributes are
+ *  `.html`, `comment.block.html` under `html`. Such a name is written complete and drawn as written. */
+export const suffixed = (scope: string, suffix: string, grammar: Pick<Grammar, 'name' | 'markup'>): string => {
+  const segs = [suffix, scopeLanguage(grammar), grammar.markup?.attributeLanguage ?? ''].flatMap(x => x.split('.'));
+  return segs.includes(scope.slice(scope.lastIndexOf('.') + 1)) ? scope : `${scope}.${suffix}`;
+};
 
 /**
  * The injection grammars of `grammar.manifest.injections`: one stub file per injection (selector +

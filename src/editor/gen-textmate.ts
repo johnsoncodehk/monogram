@@ -1952,7 +1952,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // Comment — `<!-- … -->`.
   if (m.comment) {
     repository['comment'] = {
-      name: suffixed(tokScope(m.comment.token) ?? 'comment.block', L),
+      name: suffixed(tokScope(m.comment.token) ?? 'comment.block', L, grammar),
       begin: escapeRegex(m.comment.open),
       end: escapeRegex(m.comment.close),
       captures: { '0': { name: `punctuation.definition.comment.${L}` } },
