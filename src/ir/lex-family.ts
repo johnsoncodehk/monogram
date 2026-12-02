@@ -1117,8 +1117,9 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
         // the body condition: when it matches at the body's start the children are ordinary
         const unless = r.unless === null ? [] : [if_(ge(call(b.exact(r.unless), 'p'), I(0)), [retN(I(-1), I(0))])];
         body.push(if_(named, [...unless, ...(r.ignoreCase ? [
-          let_('q', 'p'),
-          while_(and(lt('q', len('s')), not(and(hasAt('q', close), foldAt(add('q', litLen(close)), tag)))), [set('q', add('q', I(1)))]),
+          // the target's find routine walks to each tagOpen + closeMarker; only there the name is folded
+          let_('q', b.find('p', close)),
+          while_(and(lt('q', len('s')), not(foldAt(add('q', litLen(close)), tag))), [set('q', b.find(add('q', I(1)), close))]),
           retN('q', kid),
         ] : [retN(b.find('p', close + tag), kid)])]));
       }
@@ -1172,18 +1173,23 @@ function rootFns(ir: ParserIR, e: ElementPlan): Fn[] {
   const R = e.root!, ids = buildLexIdPlan(ir), fns: Fn[] = [];
   if (R.voids) {
     // s[a, b) lowercases to a void name: each unit folded, a `k` also as U+212A
-    const body: Stmt[] = [];
+    // Each name is folded only where the name's first unit is (and, with no `k`, its length): a
+    // tag name is read once per tag, so the names that cannot match cost one test each.
+    const body: Stmt[] = [if_(ge('a', 'b'), [boolRet(F)]), ...lowUnit('c0', 'a')];
     R.voids.tags.forEach((name, n) => {
-      const j = `j${n}`, ok = `ok${n}`;
-      body.push(let_(j, 'a'), let_(ok, I(1)));
+      const j = `j${n}`, ok = `ok${n}`, inner: Stmt[] = [];
+      const first = name[0]!, firstOk = first === 'k' ? or(eq('c0', I(107)), hasAt('a', KELVIN)) : eq('c0', I(first.charCodeAt(0)));
+      const guard = name.includes('k') ? firstOk : and(eq(sub('b', 'a'), litLen(name)), firstOk);
+      inner.push(let_(j, 'a'), let_(ok, I(1)));
       for (const ch of name) {
         const one = ch.toLowerCase() === ch.toUpperCase() ? eq(code(j), I(ch.charCodeAt(0))) : or(eq(code(j), I(ch.charCodeAt(0))), eq(code(j), I(ch.toUpperCase().charCodeAt(0))));
-        body.push(if_(ne(ok, I(0)), [
+        inner.push(if_(ne(ok, I(0)), [
           ...(ch === 'k' ? [if_(hasAt(j, KELVIN), [set(j, add(j, litLen(KELVIN)))], [if_(and(lt(j, 'b'), one), [set(j, add(j, I(1)))], [set(ok, I(0))])])]
             : [if_(and(lt(j, 'b'), one), [set(j, add(j, I(1)))], [set(ok, I(0))])]),
         ]));
       }
-      body.push(if_(and(ne(ok, I(0)), eq(j, 'b')), [boolRet(T)]));
+      inner.push(if_(and(ne(ok, I(0)), eq(j, 'b')), [boolRet(T)]));
+      body.push(if_(guard, inner));
     });
     body.push(boolRet(F));
     fns.push({ name: EL_VOID_FN, doc: 'Whether s[a, b) is a void element\'s name (lowercased as toLowerCase folds it).', params: [str, int('a'), int('b')], ret: ['bool'], body });
