@@ -150,7 +150,8 @@ export interface RawTextEmbed {
   // The body's language when no `lang` value selects one. For a root tag whose body the region reads
   // as MARKUP (`elements.root.rawText` with `unlessAttribute` holding: Vue's `<template>` without
   // `lang`), it is the scope over that body (the TextMate `contentName`; the editor's language there,
-  // e.g. `text.html.derivative`), and the body is drawn by this grammar's own patterns, not embedded.
+  // e.g. `text.html.derivative`), and the body is drawn by this grammar's own patterns, not embedded; so is the body of
+  // such a tag whose `lang` value no dialect lists (the region reads it raw, up to the first close tag).
   language?: string;
   // The start tag's `lang="…"` attribute value → the embedded grammar's scope (`{ ts: 'source.ts' }`).
   // The dialects are tried before the default; an unlisted value takes the default.
@@ -170,7 +171,7 @@ export interface RawTextEmbed {
   // DIALECT (issue #43). A fact about the embedded language's TextMate grammar, stated where the
   // embed is; the element-region TextMate path does not carry it (refused there).
   forceClose?: boolean;
-  when?: never; within?: never; include?: never; scope?: never; valuePatterns?: never; valueScope?: never;
+  when?: never; within?: never; include?: never; scope?: never; valuePatterns?: never; valueScope?: never; head?: never;
 }
 /** An attribute value's embed (`when`). */
 export interface AttributeEmbed {
@@ -201,7 +202,7 @@ export interface AttributeEmbed {
   // it makes the attribute this grammar's own: its name, `=` and quotes end with `markup.language`, not with the
   // inherited `attributeLanguage` (an undeclared one is the markup's ordinary attribute with an embedded value).
   scope?: string;
-  tag?: never; lang?: never; forceClose?: never; within?: never;
+  tag?: never; lang?: never; forceClose?: never; within?: never; head?: never;
 }
 /** A token's content embedded where the token is read (a template directive's value, the inside of a
  *  text token such as `{{ … }}`). The TextMate rule lowering (src/editor/tm-rule-lowering.ts) renders
@@ -215,6 +216,12 @@ export interface ContentEmbed {
   language: string;                 // the embedded grammar's scope
   include?: string;                 // what tokenizes the content (`source.ts#expression`); ABSENT: `language`
   scope?: string;                   // the scope over the content; ABSENT: `language`
+  // The content is in `language` only when it BEGINS with these pieces, in order, each drawn in its `scope` (a piece
+  // without one is matched only); the embed covers what follows them, and a content that does not begin so is the token
+  // as without the embed. A convention read in a token's text that the parser does not read (a Vue SFC's root
+  // `<!-- @strictTemplates true -->`: `@`, a name, a JSON value). TextMate only, on a markup grammar's top-level
+  // comment (its comment token `within` the entry rule); refused elsewhere.
+  head?: { pattern: TokenPattern; scope?: string }[];
   tag?: never; when?: never; lang?: never; forceClose?: never; valuePatterns?: never; valueScope?: never;
 }
 
