@@ -1102,7 +1102,7 @@
               "contentName": "string.quoted.double.html source.js",
               "patterns": [
                 {
-                  "include": "#attribute-shared-3"
+                  "include": "#attribute-shared-5"
                 }
               ]
             },
@@ -1131,7 +1131,7 @@
               "contentName": "string.quoted.single.html source.js",
               "patterns": [
                 {
-                  "include": "#attribute-shared-4"
+                  "include": "#attribute-shared-6"
                 }
               ]
             },
@@ -1208,7 +1208,7 @@
                   "contentName": "string.quoted.double.html source.js",
                   "patterns": [
                     {
-                      "include": "#attribute-shared-3"
+                      "include": "#attribute-shared-5"
                     }
                   ]
                 },
@@ -1234,7 +1234,7 @@
                   "contentName": "string.quoted.single.html source.js",
                   "patterns": [
                     {
-                      "include": "#attribute-shared-4"
+                      "include": "#attribute-shared-6"
                     }
                   ]
                 }
@@ -1265,6 +1265,9 @@
                   "name": "source.css",
                   "patterns": [
                     {
+                      "include": "#attribute-shared-1"
+                    },
+                    {
                       "include": "source.css#rule-list-innards"
                     }
                   ]
@@ -1278,6 +1281,9 @@
                 "6": {
                   "name": "source.css",
                   "patterns": [
+                    {
+                      "include": "#attribute-shared-2"
+                    },
                     {
                       "include": "source.css#rule-list-innards"
                     }
@@ -1310,10 +1316,7 @@
               "contentName": "source.css",
               "patterns": [
                 {
-                  "include": "#attribute-shared-1"
-                },
-                {
-                  "include": "source.css#rule-list-innards"
+                  "include": "#attribute-shared-3"
                 }
               ]
             },
@@ -1336,10 +1339,7 @@
               "contentName": "source.css",
               "patterns": [
                 {
-                  "include": "#attribute-shared-2"
-                },
-                {
-                  "include": "source.css#rule-list-innards"
+                  "include": "#attribute-shared-4"
                 }
               ]
             },
@@ -1362,6 +1362,9 @@
                       "name": "source.css",
                       "patterns": [
                         {
+                          "include": "#attribute-shared-1"
+                        },
+                        {
                           "include": "source.css#rule-list-innards"
                         }
                       ]
@@ -1375,6 +1378,9 @@
                     "5": {
                       "name": "source.css",
                       "patterns": [
+                        {
+                          "include": "#attribute-shared-2"
+                        },
                         {
                           "include": "source.css#rule-list-innards"
                         }
@@ -1404,10 +1410,7 @@
                   "contentName": "source.css",
                   "patterns": [
                     {
-                      "include": "#attribute-shared-1"
-                    },
-                    {
-                      "include": "source.css#rule-list-innards"
+                      "include": "#attribute-shared-3"
                     }
                   ]
                 },
@@ -1427,10 +1430,7 @@
                   "contentName": "source.css",
                   "patterns": [
                     {
-                      "include": "#attribute-shared-2"
-                    },
-                    {
-                      "include": "source.css#rule-list-innards"
+                      "include": "#attribute-shared-4"
                     }
                   ]
                 }
@@ -1659,6 +1659,82 @@
         }
       ]
     },
+    "attribute-shared-1": {
+      "begin": "(:)\\s*",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.separator.key-value.css"
+        }
+      },
+      "end": "(?:\\s*(;)|\\s*(?=}|\\)))|(?=\")",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.terminator.rule.css"
+        }
+      },
+      "contentName": "meta.property-value.css",
+      "patterns": [
+        {
+          "match": "((?:(?!(?:\\s*(;)|\\s*(?=}|\\))))(?!\").)*)(?=\")",
+          "captures": {
+            "1": {
+              "patterns": [
+                {
+                  "include": "source.css#comment-block"
+                },
+                {
+                  "include": "source.css#property-values"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "include": "source.css#comment-block"
+        },
+        {
+          "include": "source.css#property-values"
+        }
+      ]
+    },
+    "attribute-shared-2": {
+      "begin": "(:)\\s*",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.separator.key-value.css"
+        }
+      },
+      "end": "(?:\\s*(;)|\\s*(?=}|\\)))|(?=')",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.terminator.rule.css"
+        }
+      },
+      "contentName": "meta.property-value.css",
+      "patterns": [
+        {
+          "match": "((?:(?!(?:\\s*(;)|\\s*(?=}|\\))))(?!').)*)(?=')",
+          "captures": {
+            "1": {
+              "patterns": [
+                {
+                  "include": "source.css#comment-block"
+                },
+                {
+                  "include": "source.css#property-values"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "include": "source.css#comment-block"
+        },
+        {
+          "include": "source.css#property-values"
+        }
+      ]
+    },
     "raw-script-ml-shared-1": {
       "name": "meta.tag.html",
       "begin": "\\G",
@@ -1674,31 +1750,57 @@
         }
       ]
     },
-    "attribute-shared-1": {
-      "match": "([^\"]*)(?=\")",
-      "captures": {
-        "1": {
-          "patterns": [
-            {
-              "include": "source.css#rule-list-innards"
-            }
-          ]
-        }
-      }
-    },
-    "attribute-shared-2": {
-      "match": "([^']*)(?=')",
-      "captures": {
-        "1": {
-          "patterns": [
-            {
-              "include": "source.css#rule-list-innards"
-            }
-          ]
-        }
-      }
-    },
     "attribute-shared-3": {
+      "patterns": [
+        {
+          "match": "([^\"]*)(?=\")",
+          "captures": {
+            "1": {
+              "patterns": [
+                {
+                  "include": "#attribute-shared-1"
+                },
+                {
+                  "include": "source.css#rule-list-innards"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "include": "#attribute-shared-1"
+        },
+        {
+          "include": "source.css#rule-list-innards"
+        }
+      ]
+    },
+    "attribute-shared-4": {
+      "patterns": [
+        {
+          "match": "([^']*)(?=')",
+          "captures": {
+            "1": {
+              "patterns": [
+                {
+                  "include": "#attribute-shared-2"
+                },
+                {
+                  "include": "source.css#rule-list-innards"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "include": "#attribute-shared-2"
+        },
+        {
+          "include": "source.css#rule-list-innards"
+        }
+      ]
+    },
+    "attribute-shared-5": {
       "patterns": [
         {
           "match": "([^\"]*)(?=\")",
@@ -1717,7 +1819,7 @@
         }
       ]
     },
-    "attribute-shared-4": {
+    "attribute-shared-6": {
       "patterns": [
         {
           "match": "([^']*)(?=')",
