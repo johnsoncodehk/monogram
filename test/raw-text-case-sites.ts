@@ -320,6 +320,26 @@ embedCheck('attributeLanguage: a block tag\'s attribute value is `string.quoted.
   embedCheck('modifier: the `.` of a modifier is the separator', sfcScopes(src, '.').includes(dirPunct));
 }
 
+// The pieces of an element on different lines: each element ends at its own end tag (as the parser reads it), and what
+// follows is the host's.
+{
+  // a start tag across lines with the body and the close on the `>` line: the body is bounded at the close even when the
+  // embedded language leaves a construct open there (a JS block comment; the raw text ends at `</script` all the same)
+  const toks = embedToks('<script\n type="module">a /* c</script>\n<p>y</p>');
+  embedCheck('start tag across lines, body and close on the `>` line: the close and the next tag are HTML, outside source.js',
+    !!findTok(toks, 'p', s => s.includes('entity.name.tag') && !s.includes('source.js')));
+  const outside = (src: string) => !sfcScopes(src, 'after').some(x => x.startsWith('meta.') || x === 'text.html.basic');
+  // a close tag whose `>` is on a later line ends its element: a raw block with a start tag across lines, a custom block, a
+  // nested markup tag of the block's own name (the enclosing block still ends at its own close)
+  embedCheck('close tag `>` on the next line: a raw block whose start tag is across lines ends', outside('<sty\n a="1">\nqa\n</sty\n>\nafter'));
+  embedCheck('close tag `>` on the next line: a custom block ends', outside('<blk a="1">\nqq\n</blk\n>\nafter'));
+  embedCheck('close tag `>` on the next line: a nested `<tpl>` ends, and the block after it',
+    outside('<tpl>\n<tpl a="1">x</tpl\n>\n</tpl>\nafter') && outside('<tpl>\n<tpl a="1">\n<i />\n</tpl\n  >\n<tpl />\n</tpl>\nafter'));
+  // the content before the close on its line, after a body over lines, is the body's language
+  embedCheck('start tag across lines: the content before the close on its line is the body\'s language',
+    sfcScopes('<sty\n a="1">\nqa\nqb</sty>', 'qb').includes('source.cssish') && sfcScopes('<scr\n a="1">\nqa\nqb</scr>', 'qb').includes('variable.expr'));
+}
+
 console.log(`  ${embedChecks} <script>-embed / block checks · ${embedChecks - embedFails.length} ok`);
 
 if (wrong || embedFails.length) {

@@ -2226,9 +2226,15 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const langs = Object.entries(lang);
     const tagRe = R.fold ? caseFoldLiteralSource(tag) : escapeRegex(tag);   // the tag-name pattern (see emitRaw)
     const closeAhead = `${o}${slash}${tagRe}(?:[\\s${ccClose}]|$)`;      // `</tag` then ws / `>` / EOL (a DEFERRED `>` on a later line, tmbundle#97)
-    const content = (embed: string): TmPattern[] => [                 // body after `>`, bounded at `</tag>`
-      { begin: `(?<=${c})(?=[^\\n]*${closeAhead})`, end: `(?=${closeAhead})`, contentName: bodyScope(R, embed), patterns: embedPatterns(embed) },
-      { begin: `(?<=${c})`, while: `^(?!.*${closeAhead})`, contentName: bodyScope(R, embed), patterns: embedPatterns(embed) },
+    // The body after `>`, bounded at `</tag`. Content that shares a line with the close is CAPTURED and run through the embed
+    // in isolation (as `-inline` / `-close` do), so a construct the embed leaves open there cannot reach across the close:
+    // a region's lookahead `end` is not tried while the embed's own region is innermost. On the `>` line; and on the close's
+    // line after a body over lines (the `while` drops that line; its leading whitespace stays outside, as in `-close`).
+    // A body over lines is the `begin/while` region; an empty body (`></tag`) opens nothing.
+    const content = (embed: string): TmPattern[] => [
+      { match: `(?<=${c})(.+?)(?=${closeAhead})`, captures: { '1': { name: bodyScope(R, embed), patterns: [{ include: embed }] } } },
+      { begin: `(?<=${c})(?!${closeAhead})`, while: `^(?!.*${closeAhead})`, contentName: bodyScope(R, embed), patterns: embedPatterns(embed) },
+      { match: `^(\\s*)(\\S.*?)(?=${closeAhead})`, captures: { '2': { name: bodyScope(R, embed), patterns: [{ include: embed }] } } },
     ];
     const langAlt = langs.map(([v]) => escapeRegex(v)).join('|');
     const langLA = langAlt ? `\\blang\\s*=\\s*["']?(?:${langAlt})\\b` : '';
@@ -2256,7 +2262,8 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       name: `meta.${tag}.${sfx}`,
       begin: `(${o})(${tagRe})\\b(?!${attrRun}${c})`,                    // `<tag` with NO `>` (outside quotes) on this line
       beginCaptures: { '1': { name: sOpen }, '2': { name: sName(2) } },
-      end: `(${o}${slash})(${tagRe})\\s*(${c})`,
+      // the close tag; one whose `>` is not on its line ends the element before it, and the host's tag rule draws it
+      end: `(${o}${slash})(${tagRe})\\s*(${c})|(?=${closeAhead})`,
       endCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': { name: sClose } },
       patterns: pats,
     };
@@ -2277,7 +2284,8 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       name: `meta.block.${L}`,
       begin: `(${o})${ahead}${voids}(${namePat})\\b${lang === undefined ? '' : `(?=${attrRun}\\blang\\s*=\\s*["']?${escapeRegex(lang)}\\b)`}(${attrRun})(?<!${slash})(${c})`,
       beginCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': { patterns: [{ include: '#attribute' }] }, '4': { name: sClose } },
-      end: `(${o}${slash})(\\2)\\s*(${c})`,
+      // the close tag; one whose `>` is not on its line ends the block before it, and the host's tag rule draws it
+      end: `(${o}${slash})(\\2)\\s*(${c})|(?=${o}${slash}\\2(?:[\\s${ccClose}]|$))`,
       endCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': { name: sClose } },
       contentName: scope,
       patterns: embedPatterns(scope),
@@ -2336,16 +2344,26 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       ...(embed?.language ? { contentName: embed.language } : {}),
       patterns: [{ include: `#${body}` }],
     };
-    // a nested element of the tag's own name: one level, ending at `/>` or its own close tag
+    // a nested element of the tag's own name: one level, ending at `/>` or its own close tag. Two regions, so the close's
+    // `>` may be on a later line: the inner one holds the start tag and the body and ends at `/>` or by consuming `</tag`
+    // (the close is consumed inside the nest: the enclosing region, which ends at a `</tag` lookahead, never sees it); the
+    // outer one ends at the next `>` after it (its end is tried after the inner one's begin, which takes the start tag's
+    // `>` right after the name: `<tag>`).
     repository[`${key}-nest`] = {
       begin: `(${o})(${tagRe})${nameEnd}`,
       beginCaptures: { '1': { name: N.sOpen }, '2': { name: N.sName(2) } },
-      end: `(${slash}${c})|(${o}${slash})(${tagRe})\\s*(${c})`,
-      endCaptures: { '1': { name: N.sClose }, '2': { name: N.sOpen }, '3': { name: N.sName(3) }, '4': { name: N.sClose } },
-      patterns: [
-        { name: `meta.tag.${N.sfx}`, begin: `\\G(?!${slash}?${c})`, end: `(?=${slash}?${c})`, patterns: [{ include: '#attribute' }] },
-        { begin: `(${c})`, beginCaptures: { '1': { name: N.sClose } }, end: `(?=${closeAhead})`, patterns: [{ include: `#${body}` }] },
-      ],
+      end: `(${slash}?${c})`,
+      endCaptures: { '1': { name: N.sClose } },
+      applyEndPatternLast: true,
+      patterns: [{
+        begin: `\\G(?!${slash}${c})`,
+        end: `(?=${slash}${c})|(${o}${slash})(${tagRe})(?=[\\s${ccClose}]|$)`,
+        endCaptures: { '1': { name: N.sOpen }, '2': { name: N.sName(2) } },
+        patterns: [
+          { name: `meta.tag.${N.sfx}`, begin: `\\G(?!${slash}?${c})`, end: `(?=${slash}?${c})`, patterns: [{ include: '#attribute' }] },
+          { begin: `(${c})`, beginCaptures: { '1': { name: N.sClose } }, end: `(?=${closeAhead})`, patterns: [{ include: `#${body}` }] },
+        ],
+      }],
     };
     bodySet.out.push({ include: `#${key}-nest` });
     top.push({ include: `#${key}` });
