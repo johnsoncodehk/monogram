@@ -104,8 +104,8 @@ class Lowering {
   // An undeclared part of an attribute's head names the attribute.
   private nameRole(ctx: Ctx): string | undefined { return ctx.head ? this.scoped('entity.other.attribute-name') : undefined; }
   // Every scope the lowering writes, declared (a token's, a literal's, a contextual one) or a role's, ends with the
-  // language suffix, as in every other generator: a grammar declares a scope without it.
-  private scoped(scope: string): string { return `${scope}.${this.suffix}`; }
+  // language suffix (`suffixed`): a grammar declares a scope without it, or writes it complete.
+  private scoped(scope: string): string { return suffixed(scope, this.suffix); }
   private tokenScope(t: TokenDecl, ctx: Ctx): string | undefined {
     const rule = ctx.path[ctx.path.length - 1];
     const c = (this.g.contextualScopes ?? []).find(e => 'token' in e && e.token === t.name && e.within.includes(rule));
@@ -175,6 +175,11 @@ class Lowering {
     this.embedScopes.add(scope);
     return { name: scope, patterns: Lowering.contentPatterns(e) };
   }
+  // An attribute embed that keeps its value's string frame (`AttributeEmbed.string`): the quoted-string scope of an
+  // unembedded value, over the quotes and the embedded content.
+  private frame(e: EmbedOf, open: string): string | undefined {
+    return 'string' in e && e.string && quoteScope(open) ? this.scoped(quoteScope(open)!) : undefined;
+  }
   private embedded(t: TokenDecl, e: EmbedOf, capture: boolean): Lowered {
     const parts = Lowering.delimited(t.pattern);
     if (!parts) {
@@ -185,8 +190,12 @@ class Lowering {
     for (const p of parts) {
       const [o, b, c] = [escapeRegex(p.open), tokenPatternToRegex(p.body), escapeRegex(p.close)];
       if (!capture) { res.push(`${o}${b}${c}`); continue; }
-      res.push(`(${o})(${b})(${c})`);
-      caps.push(this.delimScope(t, p.open, 'begin'), this.contentCapture(e), this.delimScope(t, p.close, 'end'));
+      const frame = this.frame(e, p.open);
+      res.push(frame ? `((${o})(${b})(${c}))` : `(${o})(${b})(${c})`);
+      // the content's capture names the frame again: vscode-textmate re-tokenizes a capture with patterns under the rule's
+      // scopes, not the enclosing capture's
+      const content = this.contentCapture(e);
+      caps.push(...(frame ? [{ name: frame }] : []), this.delimScope(t, p.open, 'begin'), frame ? { ...content, name: `${frame} ${content.name}` } : content, this.delimScope(t, p.close, 'end'));
     }
     return { re: `(?:${res.join('|')})`, caps };
   }
@@ -197,6 +206,12 @@ class Lowering {
     const parts = Lowering.delimited(t.pattern);
     if (!parts) return [];
     return parts.map(p => {
+      const frame = e && this.frame(e, p.open);
+      if (e && frame) return {
+        begin: `${lead.re}((${escapeRegex(p.open)}))`, beginCaptures: captureObject([...lead.caps, { name: frame }, this.delimScope(t, p.open, 'begin')]),
+        end: `((${escapeRegex(p.close)}))`, endCaptures: captureObject([{ name: frame }, this.delimScope(t, p.close, 'end')]),
+        contentName: `${frame} ${e.scope ?? e.language}`, patterns: Lowering.contentPatterns(e),
+      };
       if (e) return {
         begin: `${lead.re}(${escapeRegex(p.open)})`, beginCaptures: captureObject([...lead.caps, this.delimScope(t, p.open, 'begin')]),
         end: `(${escapeRegex(p.close)})`, endCaptures: { '1': this.delimScope(t, p.close, 'end') },
@@ -248,6 +263,7 @@ class Lowering {
       case 'ref': {
         const r = this.rule(x.name);
         if (r) {
+          if (r.scope !== undefined) fail(ctx.who, `rule ${r.name} declares a scope: it is drawn over an attribute (a rule that is an attribute or one of its arms), not inside one`);
           const at = ctx.path.indexOf(r.name);
           if (at >= 0) fail(ctx.who, `rule ${r.name} is recursive (${[...ctx.path.slice(at), r.name].join(' → ')}): a TextMate pattern is one regex per line; write it as a token, or put the recursion behind a region`);
           return this.lower(r.body, { ...ctx, path: [...ctx.path, r.name] }, capture, spaced);
@@ -431,7 +447,8 @@ class Lowering {
   }
 
   // One attribute arm → one TextMate rule.
-  attributeArm(arm: RuleExpr, rule: string, host: string[], who: string): TmRule {
+  attributeArm(arm: RuleExpr, rule: string, host: string[], who: string, scopes: string[] = []): TmRule {
+    const name = scopes.length ? { name: scopes.map(x => this.scoped(x)).join(' ') } : {};
     const el = this.g.elements!;
     const ctx: Ctx = { path: [rule], who };
     const items = arm.type === 'seq' ? arm.items : [arm];
@@ -446,7 +463,7 @@ class Lowering {
     for (const t of tail) this.first(t, ctx, firsts);
     const F = [...firsts].map(cc).join('');
     const boundary = `(?=[${F}\\s${cc(el.closeMarker)}${cc(el.tagClose)}${delims}]|$)`;
-    if (tail.length === 0) return { match: `${before}${head.re}${boundary}`, captures: captureObject(head.caps) };
+    if (tail.length === 0) return { match: `${before}${head.re}${boundary}`, ...name, captures: captureObject(head.caps) };
     // The tail's items keep no order inside one region (its end is the union of their FIRST sets), so
     // a tail is ONE item; the region ends at a character no tail item starts with, and right after the
     // item has matched unless it repeats (`a="x" ="y"`: the second `=` is not this attribute's).
@@ -454,7 +471,7 @@ class Lowering {
     if (tail.length > 1) fail(who, `rule ${rule}: an attribute arm whose tail (the items after the head, trivia between them) has ${tail.length} items: one region cannot keep their order; group them into one item`);
     const after = Lowering.repeats(tail[0]) ? '' : `|${this.afterItem(tail[0], ctx)}`;
     return {
-      begin: `${before}${head.re}${boundary}`, beginCaptures: captureObject(head.caps),
+      begin: `${before}${head.re}${boundary}`, ...name, beginCaptures: captureObject(head.caps),
       end: `(?=\\s*[^${F}\\s])${after}`,
       patterns: this.tailItem(tail[0], ctx),
     };
@@ -472,6 +489,7 @@ class Lowering {
       if (x.type === 'group') { x = x.body; continue; }
       if (x.type === 'ref' && this.rule(x.name)) {
         if (c.path.includes(x.name)) break;   // lower() reports the recursion
+        if (this.rule(x.name)!.scope !== undefined) fail(c.who, `rule ${x.name} declares a scope: it is drawn over an attribute (a rule that is an attribute or one of its arms), not inside one`);
         c = { ...c, path: [...c.path, x.name] }; x = this.rule(x.name)!.body; continue;
       }
       break;
@@ -512,12 +530,14 @@ class Lowering {
     return out;
   }
 
-  // The arms of an attribute rule; an arm that is one rule reference is that rule's arms.
-  attributeArms(rule: string, who: string, seen: string[] = []): { arm: RuleExpr; rule: string }[] {
+  // The arms of an attribute rule; an arm that is one rule reference is that rule's arms. `scopes`: the declared scopes
+  // of the rules from the attribute rule down to the arm's own (`RuleDecl.scope`), outermost first.
+  attributeArms(rule: string, who: string, seen: string[] = [], outer: string[] = []): { arm: RuleExpr; rule: string; scopes: string[] }[] {
     const r = this.rule(rule)!;
     if (seen.includes(rule)) fail(who, `rule ${rule} is recursive (${[...seen, rule].join(' → ')}): a TextMate pattern is one regex per line; write it as a token, or put the recursion behind a region`);
     const arms = r.body.type === 'alt' ? r.body.items : [r.body];
-    return arms.flatMap(a => a.type === 'ref' && this.rule(a.name) ? this.attributeArms(a.name, who, [...seen, rule]) : [{ arm: a, rule }]);
+    const own = r.scope !== undefined ? [...outer, r.scope] : outer;
+    return arms.flatMap(a => a.type === 'ref' && this.rule(a.name) ? this.attributeArms(a.name, who, [...seen, rule], own) : [{ arm: a, rule, scopes: own }]);
   }
 
   // ── what is rendered ──
@@ -528,14 +548,14 @@ class Lowering {
       const body = this.rule(rule)!.body;
       return (body.type === 'alt' ? body.items : [body])
         .filter(arm => arm.type === 'seq' && arm.items.some(i => i.type === 'ref' && i.name === e.when.sibling))
-        .map(arm => ({ arm, rule }));
+        .map(arm => ({ arm, rule, scopes: this.rule(rule)!.scope !== undefined ? [this.rule(rule)!.scope!] : [] }));
     });
     if (arms.length === 0) fail(who, `no arm of an attribute rule has the token ${e.when.sibling} as a direct item`);
     this.spec = e;
     try {
-      return arms.map(({ arm, rule }) => {
+      return arms.map(({ arm, rule, scopes }) => {
         for (const i of (arm as { items: RuleExpr[] }).items) if (i.type === 'ref' && i.name === e.when.sibling) this.specText.set(i, e.when.text);
-        return this.attributeArm(arm, rule, host, who);
+        return this.attributeArm(arm, rule, host, who, scopes);
       });
     } finally { this.spec = undefined; this.specText.clear(); }
   }
@@ -550,7 +570,7 @@ class Lowering {
     const who = `injection ${inj.scopeName}, '${c}'`;
     if (this.rule(c)) {
       if (!this.attributeRules().has(c)) fail(who, `rule ${c} is not in an attribute position (referenced in an element's tag, or an arm of such a rule)`);
-      return this.attributeArms(c, who).map(({ arm, rule }) => this.attributeArm(arm, rule, host, who));
+      return this.attributeArms(c, who).map(({ arm, rule, scopes }) => this.attributeArm(arm, rule, host, who, scopes));
     }
     const t = this.token(c)!;
     if (!(this.g.elements?.textTokens ?? []).some(x => x.token === c)) fail(who, `token ${c} is not a text token (the root region's \`textTokens\`)`);
@@ -565,7 +585,7 @@ class Lowering {
     const who = 'the markup grammar\'s tag attributes';
     return [
       ...attributeEmbeds(this.g).flatMap(e => (shared.embeds.has(e.when.text) ? shared.l : this).embedArms(e, [], `${who}, the embed of '${tokenPatternToRegex(e.when.text)}'`)),
-      ...[...this.attributeRules(true)].flatMap(r => this.attributeArms(r, `${who}, rule ${r}`).map(({ arm, rule }) => (shared.parts.has(rule) ? shared.l : this).attributeArm(arm, rule, [], `${who}, rule ${r}`))),
+      ...[...this.attributeRules(true)].flatMap(r => this.attributeArms(r, `${who}, rule ${r}`).map(({ arm, rule, scopes }) => (shared.parts.has(rule) ? shared.l : this).attributeArm(arm, rule, [], `${who}, rule ${r}`, scopes))),
     ];
   }
   // The text tokens of the grammar's root text (besides `skip`), as top-level patterns.
@@ -580,6 +600,7 @@ class Lowering {
     if (e && parts && parts.length === 1) {
       const [p] = parts;
       return {
+        ...(t.scope !== undefined ? { name: this.scoped(t.scope) } : {}),
         begin: `(${escapeRegex(p.open)})`, beginCaptures: { '1': this.delimScope(t, p.open, 'begin') },
         end: `(${escapeRegex(p.close)})`, endCaptures: { '1': this.delimScope(t, p.close, 'end') },
         contentName: this.contentCapture(e).name, patterns: Lowering.contentPatterns(e),
@@ -603,6 +624,11 @@ function selectorOf(clauses: InjectClause[], guards: Iterable<string>): string {
 /** The language suffix of a markup grammar's own scopes, the one place it is decided: `markup.language`, else the
  *  grammar's name. generateMarkupTm and the lowering (the injections, the parts shared with them) read it. */
 export const scopeLanguage = (grammar: Pick<Grammar, 'name' | 'markup'>): string => grammar.markup?.language ?? grammar.name;
+/** A declared scope as a markup grammar draws it: with the language suffix appended, unless its last segment is already
+ *  one of the suffix's segments (`keyword.control.loop.vue` under `html.vue`, `comment.block.html` under `html`): such a
+ *  name is written complete and drawn as written. */
+export const suffixed = (scope: string, suffix: string): string =>
+  suffix.split('.').includes(scope.slice(scope.lastIndexOf('.') + 1)) ? scope : `${scope}.${suffix}`;
 
 /**
  * The injection grammars of `grammar.manifest.injections`: one stub file per injection (selector +

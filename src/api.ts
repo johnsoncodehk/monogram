@@ -96,6 +96,10 @@ interface RuleOptions {
   // default, `expected a value` with `label: 'a value'`. Messages only; `ruleNameOf`, the CST,
   // and every derived artifact keep the rule name.
   label?: string;
+  // The scope over the rule's whole match, as a token's `scope` is over the token's, with the language suffix as
+  // every declared scope. Drawn by the TextMate rule lowering over an attribute (a rule that is an attribute of a
+  // markup tag or one of its arms: `meta.attribute.directive` over a Vue directive); refused inside one.
+  scope?: string;
   // The rule's own precedence ladder, loosest level first, instead of the grammar's: each level
   // (`left` / `right` / `none` of plain strings) names CONNECTORS of this rule's arms, the first
   // literal of a NUD arm (`['keyof', $]`) or the first literal after `$` of a LED arm
@@ -796,6 +800,7 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
       body: convertAlternatives(alts, lowering),
       flags: r.opts.type ? ['type'] : [],
       label: r.opts.label,
+      ...(r.opts.scope !== undefined ? { scope: r.opts.scope } : {}),
       ...(r.opts.prec ? { prec: r.opts.prec.map((p) => ({ assoc: p.assoc, operators: p.operators.map((o) => {
         // A rule ladder names its arms' connectors; marker operators (prefix / postfix / noUnaryLhs /
         // assignment-target forms) belong to the grammar's ladder.

@@ -1,6 +1,6 @@
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { markupOf } from '../grammar/markup-view.ts';
-import { generateInjections, loweredRules, markupRulePatterns, scopeLanguage } from './tm-rule-lowering.ts';
+import { generateInjections, loweredRules, markupRulePatterns, scopeLanguage, suffixed } from './tm-rule-lowering.ts';
 import type { ContextualScope, Grammar, RuleExpr, TokenDecl } from '../grammar/types.ts';
 import { anyTagEmbeds, embedsOf, rawTextEmbed } from '../grammar/embeds.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
@@ -1952,7 +1952,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // Comment — `<!-- … -->`.
   if (m.comment) {
     repository['comment'] = {
-      name: tokScope(m.comment.token) ?? `comment.block.${L}`,
+      name: suffixed(tokScope(m.comment.token) ?? 'comment.block', L),
       begin: escapeRegex(m.comment.open),
       end: escapeRegex(m.comment.close),
       captures: { '0': { name: `punctuation.definition.comment.${L}` } },
