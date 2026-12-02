@@ -277,8 +277,8 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
   const kSize = st.KIND_NAMED_FALLBACK + 1;
 
   // ── Mode configuration (all dormant unless declared) ──
-  // Region tokens: lexed only inside their element region, never by the ordinary scan.
-  const elTokenNames = new Set<string>(el ? [el.text, el.closeTag, el.selfClose, ...(el.tagTokens ?? []).map(tagTokName), ...(el.rawText ?? []).map(r => r.token), el.voidTags?.token, el.tagName].filter((x): x is string => !!x) : []);
+  // Region tokens: lexed only inside their element region, never by the ordinary scan (a root list's raw token included).
+  const elTokenNames = new Set<string>(el ? [el.text, el.closeTag, el.selfClose, ...(el.tagTokens ?? []).map(tagTokName), ...(el.rawText ?? []).map(r => r.token), ...rootRaw.map(r => r.token), el.voidTags?.token, el.tagName].filter((x): x is string => !!x) : []);
   const lineTokenNames = new Set<string>(
     indent ? [indent.indentToken, indent.dedentToken, indent.newlineToken].filter(Boolean)
            : newline ? [newline.token] : [],
