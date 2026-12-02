@@ -1292,7 +1292,7 @@
               }
             },
             {
-              "begin": "(=)\\s*(\")",
+              "begin": "(=)\\s*(\"|')",
               "beginCaptures": {
                 "1": {
                   "name": "punctuation.separator.key-value.html"
@@ -1301,30 +1301,7 @@
                   "name": "punctuation.definition.string.begin.html"
                 }
               },
-              "end": "(\")",
-              "endCaptures": {
-                "1": {
-                  "name": "punctuation.definition.string.end.html"
-                }
-              },
-              "contentName": "source.css",
-              "patterns": [
-                {
-                  "include": "source.css#rule-list-innards"
-                }
-              ]
-            },
-            {
-              "begin": "(=)\\s*(')",
-              "beginCaptures": {
-                "1": {
-                  "name": "punctuation.separator.key-value.html"
-                },
-                "2": {
-                  "name": "punctuation.definition.string.begin.html"
-                }
-              },
-              "end": "(')",
+              "end": "(\\2)",
               "endCaptures": {
                 "1": {
                   "name": "punctuation.definition.string.end.html"
@@ -1383,33 +1360,13 @@
                   }
                 },
                 {
-                  "begin": "\\s*(\")",
+                  "begin": "\\s*(\"|')",
                   "beginCaptures": {
                     "1": {
                       "name": "punctuation.definition.string.begin.html"
                     }
                   },
-                  "end": "(\")",
-                  "endCaptures": {
-                    "1": {
-                      "name": "punctuation.definition.string.end.html"
-                    }
-                  },
-                  "contentName": "source.css",
-                  "patterns": [
-                    {
-                      "include": "source.css#rule-list-innards"
-                    }
-                  ]
-                },
-                {
-                  "begin": "\\s*(')",
-                  "beginCaptures": {
-                    "1": {
-                      "name": "punctuation.definition.string.begin.html"
-                    }
-                  },
-                  "end": "(')",
+                  "end": "(\\1)",
                   "endCaptures": {
                     "1": {
                       "name": "punctuation.definition.string.end.html"

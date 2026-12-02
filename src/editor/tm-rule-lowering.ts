@@ -213,28 +213,40 @@ class Lowering {
   // The multi-line form of a delimited token whose content may span lines (an embedded token, or an
   // undeclared quoted value): per alternative, a region from its open delimiter (after `lead`) to its
   // close delimiter. A quoted value's string scope is over its delimiters too, as in its one-line form.
+  // Adjacent alternatives whose regions differ only by the delimiter (`"…"` and `'…'` under one scope) are one region:
+  // its begin matches either open delimiter, its end is the backreference to the one it matched.
   multiLine(t: TokenDecl, e: EmbedOf | undefined, lead: Lowered): TmRule[] {
     const parts = Lowering.delimited(t.pattern);
     if (!parts) return [];
-    return parts.map(p => {
+    // the region of alternative `p` with its delimiters written `open` / `close`; `at`: the begin group of the open one
+    const region = (p: { open: string; close: string }, open: string, close: string): { rule: TmRule; at: number } => {
       const frame = e && this.frame(e, p.open);
-      if (e && frame) return {
-        begin: `${lead.re}((${escapeRegex(p.open)}))`, beginCaptures: captureObject([...lead.caps, { name: frame }, this.delimScope(t, p.open, 'begin')]),
-        end: `((${escapeRegex(p.close)}))`, endCaptures: captureObject([{ name: frame }, this.delimScope(t, p.close, 'end')]),
+      if (e && frame) return { at: lead.caps.length + 2, rule: {
+        begin: `${lead.re}((${open}))`, beginCaptures: captureObject([...lead.caps, { name: frame }, this.delimScope(t, p.open, 'begin')]),
+        end: `((${close}))`, endCaptures: captureObject([{ name: frame }, this.delimScope(t, p.close, 'end')]),
         contentName: `${frame} ${Lowering.contentScope(e)}`, patterns: Lowering.contentPatterns(e),
-      };
-      if (e) return {
-        begin: `${lead.re}(${escapeRegex(p.open)})`, beginCaptures: captureObject([...lead.caps, this.delimScope(t, p.open, 'begin')]),
-        end: `(${escapeRegex(p.close)})`, endCaptures: { '1': this.delimScope(t, p.close, 'end') },
+      } };
+      if (e) return { at: lead.caps.length + 1, rule: {
+        begin: `${lead.re}(${open})`, beginCaptures: captureObject([...lead.caps, this.delimScope(t, p.open, 'begin')]),
+        end: `(${close})`, endCaptures: { '1': this.delimScope(t, p.close, 'end') },
         contentName: Lowering.contentScope(e), patterns: Lowering.contentPatterns(e),
-      };
+      } };
       const string = { name: this.scoped(quoteScope(p.open)!) };
-      return {
-        begin: `${lead.re}((${escapeRegex(p.open)}))`, beginCaptures: captureObject([...lead.caps, string, this.delimScope(t, p.open, 'begin')]),
-        end: `((${escapeRegex(p.close)}))`, endCaptures: captureObject([string, this.delimScope(t, p.close, 'end')]),
+      return { at: lead.caps.length + 2, rule: {
+        begin: `${lead.re}((${open}))`, beginCaptures: captureObject([...lead.caps, string, this.delimScope(t, p.open, 'begin')]),
+        end: `((${close}))`, endCaptures: captureObject([string, this.delimScope(t, p.close, 'end')]),
         contentName: string.name, ...(this.valuePatterns ? { patterns: this.valuePatterns } : {}),
-      };
-    });
+      } };
+    };
+    const shape = (p: { open: string; close: string }) => p.open === p.close ? JSON.stringify(region(p, '', '').rule) : undefined;
+    const runs: (typeof parts)[] = [];
+    for (const p of parts) {
+      const prev = runs[runs.length - 1];
+      if (prev && shape(p) !== undefined && shape(p) === shape(prev[0])) prev.push(p); else runs.push([p]);
+    }
+    return runs.map(([p, ...more]) => more.length
+      ? region(p, [p, ...more].map(x => escapeRegex(x.open)).join('|'), `\\${region(p, '', '').at}`).rule
+      : region(p, escapeRegex(p.open), escapeRegex(p.close)).rule);
   }
 
   // Whether an item begins with `adjacent` (it touches what precedes it).
