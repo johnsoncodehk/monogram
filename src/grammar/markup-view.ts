@@ -86,7 +86,7 @@ export function refuseTemplateFacts(m: MarkupConfig, generator: string): void {
     ...((m.rootRawText ?? []).some((r) => r.tags !== '*' || r.unlessAttribute) ? ['a named or conditional `elements.root.rawText` entry'] : []),
     ...(m.rawText?.ignoreCase === false ? ['case-sensitive raw-text names'] : []),
     ...(m.rawText?.ignoreSelfClose === false ? ['a raw-text tag that may self-close'] : []),
-    ...(m.voidIgnoreCase === false ? ['case-sensitive void names'] : []),
+    ...(m.voidTagsExact ? ['case-sensitive void names'] : []),
   ];
   if (what.length) throw new Error(`${generator}: ${what.join(', ')}: only the TextMate grammar renders it so far (the root region's generators, landing 7)`);
 }
@@ -140,7 +140,7 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
     ...(comment ? { comment: { ...delimiters(commentTok!.pattern, comment.token), token: comment.token } } : {}),
     ...(more.length ? { textTokens: more } : {}),
     ...(facts.entity ? { entity: facts.entity } : {}),
-    ...(el.voidTags ? { voidTags: el.voidTags.tags, voidNameToken: el.voidTags.token, ...(el.voidTags.ignoreCase ? {} : { voidIgnoreCase: false as const }) } : {}),
+    ...(el.voidTags ? { voidTags: el.voidTags.tags, voidNameToken: el.voidTags.token, ...(el.voidTags.ignoreCase ? {} : { voidTagsExact: true as const }) } : {}),
     ...(facts.optionalEndTags ? { optionalEndTags: facts.optionalEndTags } : {}),
   };
   return out;
