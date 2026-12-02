@@ -12,12 +12,13 @@
 //      fixture declares an element region with code children (docs/REGIONS.md), so these rows
 //      gate the lexer's region frames on a grammar that is not JSX, beside the highlighter's.
 //   4. REFUSAL rows: a markup grammar whose attributes are rules over several tokens
-//      (test/fixtures/tplattr.ts, no `markup.attributeNameToken`): the markup renderers (TextMate,
-//      and Monarch and tree-sitter beside it) draw an attribute only as one token's pattern, so each
+//      (test/fixtures/tplattr.ts, no `markup.attributeNameToken`): TextMate draws them through the
+//      rule lowering; Monarch and tree-sitter draw an attribute only as one token's pattern, so each
 //      refuses the grammar by name instead of drawing its attributes as the tag name.
 //   5. INJECTION rows: the injection grammars DERIVED from a template language's attribute and text
 //      rules (test/fixtures/tpl-lowering.ts, src/editor/tm-rule-lowering.ts): scopes per piece of
-//      each construct, line ends in a multi-line tag, and each refusal of a shape it cannot render.
+//      each construct, line ends in a multi-line tag, each refusal of a shape it cannot render (in an
+//      injection and in the markup grammar's own tags), and the refusal of the old `markup.inject`.
 //
 // Every row states the behaviour WANTED. A row the generator does not meet yet is marked
 // `xfail` with its reason and the editor-queue item expected to flip it. The gate fails when a
@@ -34,7 +35,7 @@ import { generateInjections } from '../src/editor/tm-rule-lowering.ts';
 import tplLowering from './fixtures/tpl-lowering.ts';
 import { generateTmLanguage } from '../src/editor/gen-textmate.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
-import type { Grammar } from '../src/grammar/types.ts';
+import type { Grammar, MarkupFacts } from '../src/grammar/types.ts';
 import dialect from './fixtures/elementdialect.ts';
 import textDialect from './fixtures/textdialect.ts';
 import tplattr from './fixtures/tplattr.ts';
@@ -313,14 +314,18 @@ const textSrc = [
   rows.push({ section, id: 'must reject: a code child the grammar does not have (an identifier)', status: 'pass', check: () => rejects('component C() { <a>x</a> }') });
 }
 
-// ── 4. a markup grammar whose attributes are several tokens: every markup renderer refuses it ──
+// ── 4. a markup grammar whose attributes are several tokens: TextMate lowers them, Monarch / tree-sitter refuse ──
 {
   section = 'refusal';
   const refuses = (who: string, render: () => unknown) => (): { ok: boolean; saw: string } => {
     try { render(); return { ok: false, saw: 'rendered without refusing' }; }
     catch (e) { const m = (e as Error).message; return { ok: m.startsWith(`${who}: grammar tplattr `) && m.includes('markup.attributeNameToken'), saw: m }; }
   };
-  rows.push({ section, id: 'TextMate refuses a markup grammar whose attributes are rules (tplattr)', status: 'pass', check: refuses('textmate', () => generateTmLanguage(tplattr)) });
+  // TextMate draws them through the rule lowering (src/editor/tm-rule-lowering.ts): `#attribute` holds the lowered arms.
+  rows.push({ section, id: 'TextMate draws a markup grammar whose attributes are rules (tplattr) from its attribute rules', status: 'pass', check: () => {
+    const a = JSON.stringify(generateTmLanguage(tplattr).repository.attribute);
+    return { ok: a.includes('"begin":"(?<=[') && a.includes('entity.other.attribute-name'), saw: a.slice(0, 200) };
+  } });
   rows.push({ section, id: 'Monarch refuses a markup grammar whose attributes are rules (tplattr)', status: 'pass', check: refuses('monarch', () => generateMonarch(tplattr)) });
   rows.push({ section, id: 'tree-sitter refuses a markup grammar whose attributes are rules (tplattr)', status: 'pass', check: refuses('tree-sitter', () => generateTreeSitter(tplattr, 'tplattr')) });
 }
@@ -386,6 +391,10 @@ const textSrc = [
   pieceRow('multi-line tag: `=` on the line after the name', '<a @click\n  ="x">', ['<→-', 'a→-', `@→${EV}`, `click→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, '>→-']);
   pieceRow('multi-line tag: the value on the line after `=`', '<a :b=\n  "x">', ['<→-', 'a→-', `:→${B}`, `b→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, '>→-']);
   pieceRow('multi-line tag: a quoted value over two lines', '<a v-for="i in\n  xs" :b="c">', ['<→-', 'a→-', 'v-for→keyword.control.loop.vue', `=→${S}`, `"→${QB}`, `i in→${E}`, `xs→${E}`, `"→${QE}`, `:→${B}`, `b→${N}`, `=→${S}`, `"→${QB}`, `c→${E}`, `"→${QE}`, '>→-']);
+  // The region ends right after its one tail item: a second `="…"` is not this attribute's (the host's).
+  pieceRow('the attribute ends after its value: <a @click="x" ="y">', '<a @click="x" ="y">', ['<→-', 'a→-', `@→${EV}`, `click→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, '="y"→-', '>→-']);
+  // A line break after `=` and a value over several lines: the rest of the item is again a tail item.
+  pieceRow('multi-line tag: `=` at a line end, then a value over two lines', '<a :b=\n  "x\n  y" :c>', ['<→-', 'a→-', `:→${B}`, `b→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `y→${E}`, `"→${QE}`, `:→${B}`, `c→${N}`, '>→-']);
   rows.push({ section, id: 'the selector excludes the scopes the injection embeds (no directive inside its own expression)', status: 'pass',
     check: () => { const d = files.find(f => f.scopeName === 'vue.directives')!.injectionSelector; return { ok: d.split(', ').every(c => c.endsWith(' -source.css -source.ts.embedded.html.vue')) && d.includes('L:meta.tag -meta.attribute'), saw: d }; } });
 
@@ -395,15 +404,17 @@ const textSrc = [
   const Val = token(seq('"', star(noneOf('"')), '"'), { string: true });
   const Txt = token(plus(noneOf('<')));
   // A one-element markup language whose tag holds `Attr`, contributing `contribute` as an injection.
-  const mini = (Attr: RuleRef, more: Record<string, RuleRef>, contribute: (string | { embed: string })[], extra: { tokens?: Record<string, TokenRef>; embeds?: EmbedDecl[] } = {}) => {
+  const mini = (Attr: RuleRef, more: Record<string, RuleRef>, contribute: (string | { embed: string })[], extra: { tokens?: Record<string, TokenRef>; embeds?: EmbedDecl[]; markup?: MarkupFacts } = {}, grammarOnly = false) => {
     const Element = rule(() => [['<', word, many(Attr), '>']]);
     const Doc = rule(() => [[many(alt(Element, Txt))]]);
-    return () => generateInjections(defineGrammar({
+    const define = () => defineGrammar({
       name: 'mini', scopeName: 'text.mini', tokens: { word, Val, Txt, ...extra.tokens }, rules: { ...more, Attr, Element, Doc }, entry: Doc,
       elements: { entry: 'root', tagOpen: '<', tagClose: '>', closeMarker: '/', text: 'Txt', tagName: 'word' },
       ...(extra.embeds ? { embeds: extra.embeds } : {}),
-      manifest: { injections: [{ scopeName: 'mini.attrs', repoKey: 'k', contribute, selector: [{ scope: 'meta.tag' }], injectTo: [] }] },
-    }));
+      ...(extra.markup ? { markup: extra.markup } : {}),
+      manifest: { injections: contribute.length ? [{ scopeName: 'mini.attrs', repoKey: 'k', contribute, selector: [{ scope: 'meta.tag' }], injectTo: [] }] : [] },
+    });
+    return grammarOnly ? define : () => generateInjections(define());
   };
   { const A: RuleRef = rule(() => [['@', adjacent, word, opt(adjacent, '.', adjacent, A)]]);
     throwsRow('refused: a recursive attribute rule', mini(A, {}, ['Attr']), /tm: injection mini\.attrs, 'Attr': rule Attr is recursive \(Attr → Attr\)/); }
@@ -415,6 +426,8 @@ const textSrc = [
     throwsRow('refused: a zero-width marker other than `adjacent`', mini(A, {}, ['Attr']), /the zero-width marker `sameLine` \(rule Attr\) has no TextMate pattern/); }
   { const Arg = rule(() => [[word, ':', word]]), A = rule(() => [['@', adjacent, Arg]]);
     throwsRow('refused: parts of a head that do not touch', mini(A, { Arg }, ['Attr']), /rule Arg: parts of an attribute's head that do not touch/); }
+  { const A = rule(() => [['@', adjacent, word, opt('=', Val), opt('!', word)]]);
+    throwsRow('refused: an attribute tail of two items (one region keeps no order)', mini(A, {}, ['Attr']), /rule Attr: an attribute arm whose tail .* has 2 items/); }
   { const A = rule(() => [[adjacent, word]]);
     throwsRow('refused: an arm starting with `adjacent`', mini(A, {}, ['Attr']), /an arm of rule Attr starts with `adjacent`/); }
   { const Wide = token(plus(noneOf(' ', '>'))), A = rule(() => [['@', adjacent, word, opt(Wide)]]);
@@ -422,9 +435,29 @@ const textSrc = [
   { const Key = rule(() => [[word]]), A = rule(() => [[Key, opt('=', Val)]]);
     throwsRow('refused: an attribute-value embed whose sibling is no direct item of an attribute arm', mini(A, { Key }, [{ embed: 'style' }], { embeds: [{ token: Val, when: { sibling: word, text: 'style' }, language: 'source.css' }] }), /no arm of an attribute rule has the token word as a direct item/); }
   { const A = rule(() => [[word, opt('=', Val)]]);
-    throwsRow('refused: an attribute-value embed with `valuePatterns` (an adapter the lowering does not render)', mini(A, {}, [{ embed: 'style' }], { embeds: [{ token: Val, when: { sibling: word, text: 'style' }, language: 'source.css', valuePatterns: [{ include: 'source.css#x' }] }] }), /`valuePatterns` \(a TextMate adapter\) is not rendered/);
+    rows.push({ section, id: 'an attribute-value embed\'s `valuePatterns` replace its include', status: 'pass', check: () => {
+      const r = JSON.stringify((mini(A, {}, [{ embed: 'style' }], { embeds: [{ token: Val, when: { sibling: word, text: 'style' }, language: 'source.css', valuePatterns: [{ include: 'source.css#x' }] }] })() as ReturnType<typeof generateInjections>).repository);
+      return { ok: r.includes('"include":"source.css#x"') && !r.includes('"include":"source.css"'), saw: r.slice(0, 300) };
+    } });
     const Stray = rule(() => [[word]]);
     throwsRow('refused: a content embed within a rule the grammar does not declare', mini(A, {}, ['Attr'], { embeds: [{ token: Val, within: Stray, language: 'source.ts' }] }), /embeds: an entry's within is not one of the grammar's rules/); }
+  // The markup grammar's own tags use the same lowering: a shape it cannot render is refused by name there too.
+  { const A: RuleRef = rule(() => [['@', adjacent, word, opt(adjacent, '.', adjacent, A)]]);
+    throwsRow('refused in the markup grammar\'s own tags: a recursive attribute rule', () => generateTmLanguage(mini(A, {}, [], {}, true)() as Grammar),
+      /tm: the markup grammar's tag attributes, rule Attr: rule Attr is recursive \(Attr → Attr\)/); }
+  // The options the injections were declared in before `manifest.injections` are refused with what to write instead.
+  { const A = rule(() => [['@', adjacent, word]]);
+    throwsRow('refused: `markup.inject` (the old options), naming what to write instead', () => mini(A, {}, [], { markup: { inject: {} } as never })(),
+      /markup\.inject: the injection grammars are derived from the grammar's rules now\. Write the directive syntax as attribute rules/); }
+  // The main grammar's own tags and an injection draw the same rule; the derived (role) scopes end with the markup's
+  // attribute language in the first (`.html`, html.ts's) and with the grammar's own in the second (`.html.vue`).
+  rows.push({ section, id: 'the main grammar draws rule attributes; its derived scopes end with the attribute language', status: 'pass', check: () => {
+    const main = JSON.stringify(generateTmLanguage(tplLowering).repository.attribute);
+    const inj = JSON.stringify(repository['vue-directives']);
+    const ok = main.includes('"entity.other.attribute-name.html"') && main.includes('"punctuation.separator.key-value.html"') && main.includes('"string.quoted.double.html"')
+      && main.includes('"punctuation.attribute-shorthand.bind.html.vue"') && inj.includes('"punctuation.definition.string.begin.html.vue"') && !inj.includes('"punctuation.definition.string.begin.html"');
+    return { ok, saw: main.slice(0, 300) };
+  } });
 }
 
 const all = process.argv.includes('--all');

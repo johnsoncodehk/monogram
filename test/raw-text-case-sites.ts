@@ -29,7 +29,7 @@ import vsctm from 'vscode-textmate';
 import onig from 'vscode-oniguruma';
 import grammar from '../html.ts';
 import sfc, { directiveScope, dirPunct } from './fixtures/sfc.ts';
-import { generateTmLanguage, generateMarkupInjection } from '../src/editor/gen-textmate.ts';
+import { generateTmLanguage, generateInjections } from '../src/editor/gen-textmate.ts';
 
 const { INITIAL, Registry, parseRawGrammar } = vsctm;
 const { loadWASM, OnigScanner, OnigString } = onig;
@@ -180,14 +180,14 @@ if (official) {
   embedCheck(`official-boundary ratchet (${agree}/${total} ≥ 216/221)`, agree >= 216 && total === 221);
 }
 
-// The SFC-shaped markup (test/fixtures/sfc.ts): the raw-block and inject options no repository grammar declares.
+// The SFC-shaped markup (test/fixtures/sfc.ts): the raw-block facts and injections no repository grammar declares.
 const stubs: Record<string, object> = {
   'source.raw': { scopeName: 'source.raw', patterns: [] },
   'source.expr': { scopeName: 'source.expr', patterns: [{ match: '\\w+', name: 'variable.expr' }] },
   'source.cssish': { scopeName: 'source.cssish', patterns: [] },
   'text.pugish': { scopeName: 'text.pugish', patterns: [{ begin: '^\\s*(\\w+)(\\()', end: '\\)', name: 'meta.tag.other.pugish' }] },
 };
-const injections = generateMarkupInjection(sfc);
+const injections = generateInjections(sfc).files;
 const sfcTm = await new Registry({
   onigLib: Promise.resolve({ createOnigScanner: (p: string[]) => new OnigScanner(p), createOnigString: (s: string) => new OnigString(s) }),
   loadGrammar: async (sn: string) => {
@@ -238,7 +238,7 @@ const sfcScopes = (src: string, text: string, nth = 0) => { let i = -1; for (let
   embedCheck('default embed: other attributes around no `lang`', inDefault('<scr a="b" c>\nfoo\n</scr>', 'foo', 'variable.expr'));
   embedCheck('default embed: a `>` inside another attribute\'s value does not hide a following dialect', !inDefault('<scr a="x>y" lang="gone">\nfoo\n</scr>', 'foo', 'variable.expr'));
 }
-// Injected directives in a host whose attributes are a `(a, b)` list (inject.directives.attributeDelimiters):
+// Injected directives in a host whose attributes are a `(a, b)` list (the injection's host.attributeDelimiters):
 // a directive right after `(` or `,` is recognised and ends before `,` / `)`.
 {
   const src = '<tpl lang="pugish">\ndiv(@go="a",v-if)\n</tpl>';
@@ -252,16 +252,16 @@ const sfcScopes = (src: string, text: string, nth = 0) => { let i = -1; for (let
   embedCheck('componentName: its `/>` is the host tag end', sfcScopes(src, '/>').includes('punctuation.definition.tag.end.sfc'));
   embedCheck('componentName: a directive applies in it', sfcScopes(src, '@').includes('punctuation.shorthand.dir'));
 }
-// An attribute whose value embeds a language inside the injected tags (inject.directives.attributeEmbed).
-embedCheck('attributeEmbed: `css="color: red"` in the template body embeds its language',
+// An attribute whose value embeds a language inside the injected tags (an attribute embed the injection contributes).
+embedCheck('injected attribute embed: `css="color: red"` in the template body embeds its language',
   sfcScopes('<tpl>\n<div css="color: red"></div>\n</tpl>', 'color').includes('source.cssish'));
 // The block tag's attributes are the inherited markup's (attributeLanguage: html.ts declares 'html').
 embedCheck('attributeLanguage: a block tag\'s attribute value is `string.quoted.double.html` in the dialect',
   sfcScopes('<tpl lang="raw">\n</tpl>', 'raw').includes('string.quoted.double.html'));
-// A directive's argument may contain the argument separator, and modifiers follow (argumentSeparator, modifier).
+// A directive's argument may contain the argument separator, and modifiers follow (the rules' `:` / `.` parts).
 {
   const src = '<tpl>\n<div v-a:b:c.d="x" @e.f></div>\n</tpl>';
-  embedCheck('argumentSeparator: the second argument part `c` of `v-a:b:c` is the argument', sfcScopes(src, 'c').includes(directiveScope));
+  embedCheck('argument: the second argument part `c` of `v-a:b:c` is the argument', sfcScopes(src, 'c').includes(directiveScope));
   embedCheck('modifier: `d` of `v-a:b:c.d` and `f` of `@e.f` are modifiers', sfcScopes(src, 'd', 1).includes(directiveScope) && sfcScopes(src, 'f').includes(directiveScope));
   embedCheck('modifier: the `.` of a modifier is the separator', sfcScopes(src, '.').includes(dirPunct));
 }

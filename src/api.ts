@@ -1,6 +1,7 @@
 import type { LedPrec, Grammar, TokenDecl, PrecLevel, PrecOperator, RuleDecl, RuleExpr, MarkupFacts, ElementRegion, IndentConfig, NewlineConfig, StringInterpolation, TokenPattern, AssignTargetContext, ContextualScope, Embed, RawTextEmbed, AttributeEmbed, ContentEmbed } from './grammar/types.ts';
 import { computeNullableRules, findEntryRule } from './grammar/grammar-analysis.ts';
 import { collectLiterals, ctxEquation, whenTest } from './grammar/grammar-utils.ts';
+import { markupInjectMoved } from './grammar/markup-view.ts';
 import {
   altPattern, anyChar, followedBy, never, noneOf, notFollowedBy,
   notPrecededBy, oneOf, optPattern, plus, precededBy, range, repeat,
@@ -863,6 +864,8 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
   for (const l of precs) for (const o of l.operators) if (o.when !== undefined) whenTest(o.when, config.params);
   for (const lp of config.ledPrec ?? []) if (lp.when !== undefined) whenTest(lp.when, config.params);
   for (const t of tokens) if (t.template?.holeCtx !== undefined) ctxEquation(t.template.holeCtx, config.params);
+  // The fields injections were declared in before `manifest.injections` (markup-view.ts markupInjectMoved).
+  if ((config.markup && 'inject' in config.markup) || (config.manifest && 'injectTo' in config.manifest)) throw new Error(markupInjectMoved);
   // Every rule or token an injection contributes is declared (each throws by name).
   for (const inj of config.manifest?.injections ?? []) {
     for (const c of inj.contribute) if (typeof c === 'string' && !tokens.some((t) => t.name === c) && !rules.some((r) => r.name === c)) throw new Error(`injection ${inj.scopeName}: '${c}' is not a declared rule or token`);
