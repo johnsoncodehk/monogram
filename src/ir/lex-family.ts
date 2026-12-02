@@ -1030,14 +1030,15 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   // bit once no name can follow)
   const tf = R ? 'tf' : 'fr';
   if (R) {
-    // the tag-name position (the root frame's EL_NAME_AT bit): the tagName token alone, by its own
-    // pattern; a closeMarker keeps the position (nothing here: the ordinary scan lexes it);
-    // anything else means the tag has no name and goes on as anywhere in a tag. Past this
-    // statement tf never has the bit, so the tag tokens below test no position.
+    // the tag-name position (the root frame's EL_NAME_AT bit): a closeMarker keeps the position
+    // (nothing here: the ordinary scan lexes it; tested first, so `</` costs no name scan); else
+    // the tagName token alone, by its own pattern; anything else means the tag has no name and
+    // goes on as anywhere in a tag. Past this statement tf never has the bit, so the tag tokens
+    // below test no position.
     tag.push(let_('tf', 'fr'), if_(ne(shr('fr', I(4)), I(0)), [
+      if_(hasAt('p', e.closeMarker), [NO]),
       let_('nm', call(scannerName(R.tagName), 'p')),
       if_(gt('nm', 'p'), [tok('nm', kidE(R.tagName), 0, sub('fr', I(EL_NAME_AT)), 0, 'angle')]),
-      if_(hasAt('p', e.closeMarker), [NO]),
       set('tf', sub('fr', I(EL_NAME_AT))),
     ]));
   }
