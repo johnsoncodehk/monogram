@@ -264,11 +264,11 @@ Written by `npm run gen` (`node test/textmate-completeness.ts --gen`); CI's arti
 | javascript | 12/12 | 52/52 | 109/109 | 51/51 |
 | typescriptreact | 15/15 | 75/75 | 180/180 | 101/101 |
 | javascriptreact | 16/16 | 52/52 | 123/123 | 69/69 |
-| html | 9/9 | 0/0 | 33/33 | 172/172 |
+| html | 9/9 | 0/0 | 35/35 | 172/172 |
 | yaml | 19/19 | 0/0 | 60/60 | 1541/1541 |
-| **total** | **82/82** | **254/254** | **671/671** | **2023/2023** |
+| **total** | **82/82** | **254/254** | **673/673** | **2023/2023** |
 
-**Decidable completeness: 1007/1007 = 100.00%** (token discharge 82/82 · keyword-literal discharge 254/254 · repository reachability 671/671) — a structural check on the emitted artifact, no corpus. Leaf cross-check (corpus, redundant): 2023/2023. **0 open completeness gaps.**
+**Decidable completeness: 1009/1009 = 100.00%** (token discharge 82/82 · keyword-literal discharge 254/254 · repository reachability 673/673) — a structural check on the emitted artifact, no corpus. Leaf cross-check (corpus, redundant): 2023/2023. **0 open completeness gaps.**
 
 <!-- COMPLETENESS-LEDGER:END -->
 

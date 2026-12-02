@@ -1,4 +1,4 @@
-import type { LedPrec, Grammar, TokenDecl, PrecLevel, PrecOperator, RuleDecl, RuleExpr, MarkupFacts, ElementRegion, IndentConfig, NewlineConfig, StringInterpolation, TokenPattern, AssignTargetContext, ContextualScope, Embed, RawTextEmbed, AttributeEmbed, ContentEmbed } from './grammar/types.ts';
+import type { LedPrec, Grammar, TokenDecl, PrecLevel, PrecOperator, RuleDecl, RuleExpr, MarkupFacts, ElementRegion, IndentConfig, NewlineConfig, StringInterpolation, TokenPattern, AssignTargetContext, ContextualScope, Embed, RawTextEmbed, AttributeEmbed, ContentEmbed, ValuePattern } from './grammar/types.ts';
 import { computeNullableRules, findEntryRule } from './grammar/grammar-analysis.ts';
 import { collectLiterals, ctxEquation, whenTest } from './grammar/grammar-utils.ts';
 import { markupInjectMoved } from './grammar/markup-view.ts';
@@ -720,7 +720,7 @@ export type EmbedDecl =
   | (Omit<ContentEmbed, 'token' | 'within'> & { token: TokenRef; within?: RuleRef });
 
 // The DSL's own vocabulary, for a grammar file's helpers to name what they take and return.
-export type { Grammar, Element, Sequence, Alternative };
+export type { Grammar, Element, Sequence, Alternative, ValuePattern };
 
 export function defineGrammar<const R extends Record<string, RuleRef>>(config: GrammarConfig<R>): Grammar<keyof R & string> {
   // `indent` is the richer layer built on top of newline-significant line boundaries, so the two
