@@ -7,7 +7,7 @@
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ReusePlan, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { MK_OPS, elementReadsEq, EL_NAME_AT, EL_ROOT_FRAME, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, regionKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, elementReadsEq, elementTagAt, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, regionKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -265,7 +265,7 @@ function elementLexerTS(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, 
   scans: string; consts: string; rxStateFrom: string; nlWs: string; lexCodes: string[]; lexFirsts: (LexFirstBytes | null)[]; unexpected: string; tplEof: string;
   tplCloseTest: string; tplOpenTest: string; uniIdentFallbackTs: string;
 }): string {
-  const el = ir.elements!, rx = ir.regexCtx, tpl = ir.tpl, sig = el.signature, raw = el.rawText.length > 0, dirs = !!el.directives;
+  const el = ir.elements!, rx = ir.regexCtx, tpl = ir.tpl, sig = el.signature, raw = elementTagAt(el), dirs = !!el.directives;
   const operand = el.entry === 'operand', root = el.root;
   if (operand && !rx) throw new Error('portable: an operand element entry needs the regex context (prevIsValue)');
   const L = tlen(el.tagOpen);
@@ -338,7 +338,7 @@ ${rx ? `    valueTo = (top & 3) === 2 && (top & 12) !== 0${dirs ? ' && (top & 12
   // a root region: the token at a tag's name position (the root frame's EL_NAME_AT bit) ends it,
   // unless it is a closeMarker; in an open tag a void name is of the void kind
   const nameAt = root ? `    const rf = templateStack[0];
-    if (rf >= ${EL_NAME_AT}) {
+    if (${root?.raw ? `(rf & ${EL_NAME_AT}) !== 0` : `rf >= ${EL_NAME_AT}`}) {
       if (kid !== 0 || lid !== LID_EL_MARK) {
         templateStack[0] = rf - ${EL_NAME_AT};
 ${root.voids ? `        if (kid === ${kidOf(ids, root.tagName)} && ((rf >> 2) & 3) === 1 && ${shared.elementFn('void')}(src, off, end)) kid = ${kidOf(ids, root.voids.token)};
@@ -402,7 +402,16 @@ ${raw ? `        // each element frame's current tag: the index of its tagOpen t
         if (fl === LID_EL_OPEN) { if (fp === 6) tagAt.push(toks.length - 1); else if (((fr >> 2) & 3) === 0) tagAt[tagAt.length - 1] = toks.length - 1; }
 ${dirs ? '        if (fp === 10) tagAt.push(-1);\n' : ''}` : ''}        if (ft < 0) { templateStack.pop();${raw ? ' tagAt.pop();' : ''}${dirs ? ' if (ft === -1)' : ''} elEndAt = toks.length; } else templateStack[templateStack.length - 1] = ft;
         if (fp !== 0) templateStack.push(fp);
-${raw ? `        // an open tag ended: a raw-text name gives its body to a raw frame (kind 3), lexed next
+${root?.raw ? `        // a root tag ended: the root's element count and the raw body it opens (lexElRoot); the
+        // attribute condition walks the tag's tokens (lexElAttr)
+        if (fl === LID_EL_CLOSE && ((fr >> 2) & 3) !== 0) {
+          const sb = (fr >> 2) & 3, i = tagAt[0] + sb, last = toks.length - 1, nm = i < last;
+          let st = 0;
+${root.raw.some((r) => r.unless) ? `          if (nm && sb === 1 && fr < ${EL_ROOT_STEP}) for (let j = i + 1; j <= last; j++) st = ${shared.elementFn('attr')}(src, st, toks[j].off, toks[j].end, toks[j - 1].end, toks[j].lid);
+` : ''}          ${tsTake(['rw', 'rp'], shared.elementFn('root'), `src, templateStack[0], sb, nm ? toks[i].kid : 0, nm ? toks[i].off : 0, nm ? toks[i].end : 0, toks[last - 1].lid, st, fe`)}
+          templateStack[0] = rw; if (rp !== 0) templateStack.push(rp);
+        }
+` : raw ? `        // an open tag ended: a raw-text name gives its body to a raw frame (kind 3), lexed next
         if (fl === LID_EL_CLOSE && ((fr >> 2) & 3) === 1 && tagAngle === 0) {
           const i = tagAt[tagAt.length - 1] + 1;
           if (i < toks.length - 1) { ${tsTake(['re', 'rk'], shared.elementFn('raw'), 'src, toks[i].off, toks[i].end, fe')} if (rk !== 0 && re > fe) templateStack.push(3); }
@@ -418,6 +427,11 @@ ${root?.noSelf.length ? `      // in a raw-text open tag that ignores a self-clo
 ${raw ? `    if (templateStack.length > 0 && templateStack[templateStack.length - 1] === 3) {
       const i = tagAt[tagAt.length - 1] + 1;
       ${tsTake(['re', 'rk'], shared.elementFn('raw'), 'src, toks[i].off, toks[i].end, pos')}
+      emit(pos, re, rk, 0); templateStack.pop(); refresh(); pos = re; continue;
+    }
+` : ''}${root?.raw ? `    if (templateStack.length > 0 && templateStack[templateStack.length - 1] === ${EL_ROOT_RAW}) {
+      const i = tagAt[0] + 1;
+      ${tsTake(['re', 'rk'], shared.elementFn('rootRaw'), 'src, toks[i].off, toks[i].end, pos')}
       emit(pos, re, rk, 0); templateStack.pop(); refresh(); pos = re; continue;
     }
 ` : ''}`;

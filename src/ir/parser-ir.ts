@@ -21,7 +21,7 @@
 // bracket NUDs (grouping, array), and mixfix LEDs (call / member / index) tried before
 // operators. buildIR THROWS on a construct outside this set rather than emit a wrong
 // parser. This is enough to derive a real JavaScript-subset parser (test/fixtures/minijs.ts).
-import { codeRegionOf, type CodeElementRegion } from '../grammar/markup-view.ts';
+import { codeRegionOf, rootRawTextOf, type CodeElementRegion } from '../grammar/markup-view.ts';
 import type { ElementRegion, Grammar, IdentifierClasses, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
@@ -823,7 +823,11 @@ export type ElementPlan = {
   // the position), by its own pattern alone (a region token: never the ordinary scan's); `voids`: an open tag's name of this set (ASCII case folded, as toLowerCase folds a tag
   // name: U+212A is k) is of the `token` kind; `noSelf`: the lowercased raw-text names whose open tag
   // ignores a self-close (the closeMarker before its tagClose is no token). null: entered from code.
-  root: { tagName: string; voids: { tags: string[]; token: string } | null; noSelf: string[] } | null;
+  // `raw`: the root's own raw list (ElementRegion.root.rawText; null: none): the root frame then
+  // counts the open elements (above EL_NAME_AT, step EL_ROOT_STEP) and an open tag at count 0 is
+  // decided by these entries, in order (`tags` null: every name); `unless`: the attribute condition.
+  root: { tagName: string; voids: { tags: string[]; token: string; ignoreCase: boolean } | null; noSelf: string[];
+    raw: { tags: string[] | null; token: string; unless: { name: string; values: (string | null)[] } | null }[] | null } | null;
   // An open tag whose name is one of `tags` (ASCII case folded under `ignoreCase`) has a raw body:
   // one `token` up to tagOpen + closeMarker + name (or the end), lexed in a raw frame (kind 3).
   // `unless`: a pattern tested at the body's first unit; when it matches the body is ordinary
@@ -860,6 +864,13 @@ export type ElementPlan = {
 // A root region's frame (kind 2, children, no count: it never pops); bit 4 of it marks a tag's name
 // position (the next token is the tag's name; a closeMarker there keeps it).
 export const EL_ROOT_FRAME = 2, EL_NAME_AT = 16;
+// With the root's own raw list (ElementPlan.root.raw) the root frame counts the open elements in
+// the bits above EL_NAME_AT: one element is this step. A raw body from that list is lexed in frame
+// EL_ROOT_RAW (a raw frame, kind 3, marked apart from the region's).
+export const EL_ROOT_STEP = 32, EL_ROOT_RAW = 7;
+// Whether the lexers keep each element frame's current tag (its tagOpen token's index): a raw-text
+// test reads the tag's name (and the root's attribute condition its tokens).
+export const elementTagAt = (e: ElementPlan): boolean => e.rawText.length > 0 || !!e.root?.raw;
 
 export type ElDirRow = { lit: string; word: boolean; block: boolean; nexts: { lit: string; word: boolean }[][] };
 
@@ -931,13 +942,14 @@ function elementPlanOf(grammar: Grammar, region: ElementRegion, identToken: stri
   const afterEq: string[] = [];
   if (isRoot) {
     if (region.tagName === undefined) throw new Error('portable: a root region needs elements.tagName (its tag-name position)');
+    const rootRaw = rootRawTextOf(grammar);
     for (const t of region.tagTokens ?? []) if (typeof t !== 'string') {
       // the frame step reads `=` before a tag token (the printers' test of the last token's literal)
       if (t.after !== '=') throw new Error(`portable: elements.tagTokens '${t.token}'.after: only the attribute assign '=' is carried`);
       afterEq.push(t.token);
     }
     const v = region.voidTags;
-    if (v && (!v.ignoreCase || !v.tags.every(ascii))) throw new Error('portable: elements.voidTags: only ASCII names folded by case are carried');
+    if (v && !v.tags.every(ascii)) throw new Error('portable: elements.voidTags: only ASCII names are carried');
     if (region.rawText?.some((r) => r.ignoreSelfClose && !r.ignoreCase)) throw new Error('portable: elements.rawText: ignoreSelfClose on an exact-case declaration is not carried');
     // The interpreter extends an identifier over the units beyond ASCII after it only where no
     // token matched there; in a root region the ordinary scan runs in tags only, where the frame
@@ -950,8 +962,9 @@ function elementPlanOf(grammar: Grammar, region: ElementRegion, identToken: stri
     }
     root = {
       tagName: tok(region.tagName, 'tagName'),
-      voids: v ? { tags: v.tags.map((t) => t.toLowerCase()), token: tok(v.token, 'voidTags.token') } : null,
+      voids: v ? { tags: v.tags.map((t) => (v.ignoreCase ? t.toLowerCase() : t)), token: tok(v.token, 'voidTags.token'), ignoreCase: !!v.ignoreCase } : null,
       noSelf: (region.rawText ?? []).filter((r) => r.ignoreSelfClose).flatMap((r) => r.tags.map((t) => t.toLowerCase())),
+      raw: rootRaw.length ? rootRaw.map((r) => ({ tags: r.tags === '*' ? null : [...r.tags], token: r.token, unless: r.unlessAttribute ?? null })) : null,
     };
   }
   const tagTokens = (el.tagTokens ?? []).map((n) => tok(n, 'tagTokens'));
@@ -1023,7 +1036,7 @@ export function elementBraceSteps(ir: ParserIR): Map<string, { delta: number; ki
 // A text token that is no skip token is a children item, lexed only in the children (the
 // interpreter's childrenOnly); a root region's void kind is given by its frames.
 export const elementTokens = (e: ElementPlan | null): string[] => (e ? [...(e.text ? [e.text] : []), ...(e.closeTag ? [e.closeTag] : []), ...(e.selfClose ? [e.selfClose] : []), ...e.tagTokens, ...e.rawText.map((r) => r.token),
-  ...e.textItems, ...(e.root ? [e.root.tagName] : []), ...(e.root?.voids ? [e.root.voids.token] : [])] : []);
+  ...e.textItems, ...(e.root ? [e.root.tagName] : []), ...(e.root?.voids ? [e.root.voids.token] : []), ...(e.root?.raw ?? []).map((r) => r.token)] : []);
 
 // ── The markup container (an element with children whose end tag may be optional) ──
 // The parser's one special arm (grammar-analysis.ts markupContainerOf, shared with the interpreter):
@@ -3938,7 +3951,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   //   of a raw-text tag), and the element-name register then always holds a token of the text, which
   //   its tests compare;
   // - indent (IndentPlan): the layout tokens and the block scalar: the indent stack decides them.
-  const stateKinds = ir.elements?.root ? [...new Set([...(ir.container?.nameKinds ?? []), ...(ir.elements.root.voids ? [ir.elements.root.voids.token] : []), ...ir.elements.rawText.map((r) => r.token)])]
+  const stateKinds = ir.elements?.root ? [...new Set([...(ir.container?.nameKinds ?? []), ...(ir.elements.root.voids ? [ir.elements.root.voids.token] : []), ...ir.elements.rawText.map((r) => r.token), ...(ir.elements.root.raw ?? []).map((r) => r.token)])]
     : ir.indent ? [ir.indent.indentToken, ir.indent.dedentToken, ir.indent.newlineToken, ...(ir.indent.blockScalar ? [ir.indent.blockScalar.token] : [])] : [];
   const states = stateKinds.length ? [ref(emit([stateKinds.length, ...stateKinds.map((k) => kidOf(ids, k))]))] : [];
   // The literals whose text changes how the text AROUND them lexes (indent: IndentPlan). A repair is

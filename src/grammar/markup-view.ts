@@ -9,7 +9,7 @@
 // region and `markup.optionalEndTags` (grammar-analysis.ts markupContainerOf); the markup-mode
 // generators and tests read this view. Exit: landing 7 (the region generators render a root
 // region, and the view is deleted with the markup-mode generators).
-import type { ElementRegion, Grammar, MarkupConfig, TokenPattern } from './types.ts';
+import type { ElementRegion, Grammar, MarkupConfig, RootRawText, TokenPattern } from './types.ts';
 
 /** A region entered from code, as every consumer other than the interpreter's lexer reads it:
  *  a root region is not one (those consumers read `markupOf`). */
@@ -27,6 +27,29 @@ export function codeRegionOf(grammar: Pick<Grammar, 'elements'>): CodeElementReg
     ...((el.tagTokens ?? []).some((t) => typeof t !== 'string') ? ['a tagTokens entry with `after`'] : [])];
   if (only.length) throw new Error(`elements: ${only.join(', ')} is carried only in a root region so far (the portable lexers and the region generators do not read it)`);
   return el as CodeElementRegion;
+}
+
+/** A root region's own raw-text list (`ElementRegion.root.rawText`), checked once for every lexer
+ *  that reads it; empty when none is declared. */
+export function rootRawTextOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'>): RootRawText[] {
+  const el = grammar.elements, list = el?.root?.rawText;
+  if (!list) return [];
+  const no = (what: string): never => { throw new Error(`elements.root.rawText: ${what}`); };
+  if (el!.entry !== 'root') no('a region entered from code has no root (elements.entry: \'root\')');
+  if (el!.tagName === undefined) no('needs elements.tagName (the test reads the tag name)');
+  if (grammar.markup?.optionalEndTags) no('refused beside markup.optionalEndTags: the lexer counts the open elements to know the root, and an element closed by omission is not countable');
+  if (list.filter((r) => r.unlessAttribute).length > 1) no('`unlessAttribute` on more than one entry is not carried');
+  // (a self-closed open tag opens no element; a region name whose self-close is ignored would)
+  if (el!.rawText?.some((r) => r.ignoreSelfClose)) no('beside an elements.rawText entry with ignoreSelfClose is not carried');
+  list.forEach((r, i) => {
+    const at = `the entry for token '${r.token}'`;
+    if (!grammar.tokens.some((t) => t.name === r.token)) no(`${at} names no declared token`);
+    for (const k of Object.keys(r)) if (k !== 'tags' && k !== 'token' && k !== 'unlessAttribute') no(`${at}: \`${k}\` is not carried in the root's list`);
+    if (r.tags !== '*' && (!r.tags.length || r.tags.some((t) => !t || [...t].some((c) => c.charCodeAt(0) > 127)))) no(`${at}: tags must be '*' or ASCII names`);
+    if (r.tags === '*' && i < list.length - 1) no(`${at}: an entry after a '*' entry is never reached`);
+    if (r.unlessAttribute && (!r.unlessAttribute.name || !r.unlessAttribute.values.length)) no(`${at}: unlessAttribute needs a name and values`);
+  });
+  return list;
 }
 
 /** The markup view of a grammar: derived from its root region; undefined without one. */
@@ -50,6 +73,10 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
   const raw = el.rawText?.[0];
   if (raw && (!raw.ignoreCase || !raw.ignoreSelfClose || raw.unlessBodyStarts !== undefined)) no('a raw-text declaration that is not ignoreCase + ignoreSelfClose without unlessBodyStarts');
   if (el.voidTags && !el.voidTags.ignoreCase) no('case-sensitive void tags');
+  // the root's own raw list: the markup TextMate grammar renders a '*' body only through a
+  // `tag: '*'` embed's `lang` (a block whose `lang` selects none is highlighted as markup: owed to
+  // landing 7, the region generators); a named or conditional entry it cannot render
+  if (rootRawTextOf(grammar).some((r) => r.tags !== '*' || r.unlessAttribute)) no('a root raw-text entry that is not `tags: \'*\'` alone');
   const comment = el.textTokens?.[0];
   const commentTok = comment && grammar.tokens.find((t) => t.name === comment.token);
   if (comment && !commentTok) no(`no token named '${comment.token}'`);

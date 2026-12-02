@@ -24,7 +24,8 @@ export function embedsOf(grammar: EmbedSource): readonly Embed[] {
     if (!root && (e.when !== undefined || e.tag === '*' || e.lang !== undefined || e.forceClose !== undefined)) no("has `when`, `tag: '*'`, `lang` or `forceClose`, which only a root element region (a markup file) renders so far");
     if (e.tag !== undefined) {
       const decls = raw.filter((r) => r.token === e.token);
-      if (!decls.length) no('has `tag`, but no `elements.rawText` declaration lexes that token');
+      if (e.tag === '*' && !(grammar.elements?.root?.rawText ?? []).some((r) => r.token === e.token && r.tags === '*')) no("has `tag: '*'`, but no `elements.root.rawText` entry with `tags: '*'` lexes that token (a block of any tag is raw text only at the root)");
+      if (e.tag !== '*' && !decls.length) no('has `tag`, but no `elements.rawText` declaration lexes that token');
       if (e.include !== undefined || e.valuePatterns !== undefined) no('has `include` / `valuePatterns`, which a raw-text body does not carry');
       if (e.tag === '*') {
         if (!e.lang || e.language !== undefined) no("with `tag: '*'` needs `lang` and no `language` (a block of any tag is embedded only when its `lang` selects a language)");

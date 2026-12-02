@@ -35,7 +35,7 @@
 // only the unchanged text after them, so resync needs only the lexer state to match. Nothing of
 // this is recorded by the lexer: the lexers pay nothing for it.
 
-import { type ParserIR, buildLexIdPlan, kidOf, lidOf, regionKids, tplEndKids } from './parser-ir.ts';
+import { type ParserIR, buildLexIdPlan, elementTagAt, kidOf, lidOf, regionKids, tplEndKids } from './parser-ir.ts';
 import { hardLexKinds } from './indent-family.ts';
 import { type LookPlan, lexLookPlan } from './lex-family.ts';
 import type { CSet } from '../grammar/lex-match-plan.ts';
@@ -96,7 +96,7 @@ export function relexMode(ir: ParserIR): RelexMode {
     regex,
     template: window && !!ir.tpl,
     elements: window && !!ir.elements,
-    raw: window && !!ir.elements?.rawText.length,
+    raw: window && !!ir.elements && elementTagAt(ir.elements),
     root: window && !!ir.elements?.root,
     regionKids: regionKids(ir, ids),
     tokFl: !!ir.indent,

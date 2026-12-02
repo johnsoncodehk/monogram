@@ -10,7 +10,9 @@ import type { Grammar } from '../../src/grammar/types.ts';
 
 export const directiveScope = 'entity.other.attribute-name.dir', dirPunct = 'punctuation.separator.dir';
 const sfc: Grammar = { ...grammar, name: 'sfc', scopeName: 'text.sfc', elements: { ...grammar.elements!,
-  rawText: [{ tags: ['tpl', 'scr', 'sty'], token: 'RawText', ignoreCase: true, ignoreSelfClose: true }] },
+  rawText: [{ tags: ['tpl', 'scr', 'sty'], token: 'RawText', ignoreCase: true, ignoreSelfClose: true }],
+  // every top-level block is raw text (the custom blocks the `tag: '*'` embed selects a language for)
+  root: { rawText: [{ tags: '*', token: 'RawText' }] } },
   embeds: [
     // the `on*` / `style` attribute embeds the markup inherits from html.ts
     ...grammar.embeds!.filter(e => e.when),
@@ -25,7 +27,8 @@ const sfc: Grammar = { ...grammar, name: 'sfc', scopeName: 'text.sfc', elements:
     // custom blocks: any tag whose `lang` selects one; `cgone`: a dialect whose grammar is absent
     { token: 'RawText', tag: '*', lang: { cgone: 'source.cgone', yamlish: 'source.yamlish' } },
   ],
-  markup: { ...grammar.markup!,
+  // (no optional end tags: the root's raw list counts open elements)
+  markup: { ...withoutOptionalEnds(grammar.markup!),
   // TRANSITION (TemplateBody): the `tpl` body is markup in which `tpl` nests and a capitalised tag is a component
   templateBody: { tpl: { nests: true, componentName: seq(range('A', 'Z'), star(range('a', 'z'))) } },
   inject: { exprEmbed: 'source.expr.embedded', exprInclude: 'source.expr', directives: {
@@ -34,4 +37,5 @@ const sfc: Grammar = { ...grammar, name: 'sfc', scopeName: 'text.sfc', elements:
     prefix: 'v-', nameScope: directiveScope, eqScope: dirPunct, attributeDelimiters: ['(', ',', ')'], argumentSeparator: ':', modifier: '.',
     attributeEmbed: [{ namePattern: 'css', embed: 'source.cssish' }] } } },
   manifest: { extensions: ['.sfc'], injectTo: ['text.sfc'], embeddedLanguages: { 'source.expr': 'javascript', 'source.cssish': 'css' } } };
+function withoutOptionalEnds({ optionalEndTags: _, ...facts }: NonNullable<Grammar['markup']>): NonNullable<Grammar['markup']> { return facts; }
 export default sfc;
