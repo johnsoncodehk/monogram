@@ -28,8 +28,10 @@ export function embedsOf(grammar: EmbedSource): readonly Embed[] {
       if (e.tag === '*' && !(grammar.elements?.root?.rawText ?? []).some((r) => r.token === e.token && r.tags === '*')) no("has `tag: '*'`, but no `elements.root.rawText` entry with `tags: '*'` lexes that token (a block of any tag is raw text only at the root)");
       if (e.tag !== '*' && !decls.length && !rootDecls.length) no('has `tag`, but no `elements.rawText` (or `elements.root.rawText`) declaration lexes that token');
       if (e.tag === '*') {
-        if (!e.lang || e.language !== undefined) no("with `tag: '*'` needs `lang` and no `language` (a block of any tag is embedded only when its `lang` selects a language)");
-        for (const v of Object.keys(e.lang!)) {
+        if (!e.lang && e.language === undefined) no("with `tag: '*'` needs `lang` or `language`");
+        if (e.language !== undefined && seen.has(`${e.token} *`)) no("with `tag: '*'` has a `language`, which an earlier such entry has (a block of any tag has one default body)");
+        if (e.language !== undefined) seen.add(`${e.token} *`);
+        for (const v of Object.keys(e.lang ?? {})) {
           if (seen.has(`${e.token} * ${v}`)) no(`with \`tag: '*'\` lists \`lang\` value '${v}', which an earlier such entry lists`);
           seen.add(`${e.token} * ${v}`);
         }

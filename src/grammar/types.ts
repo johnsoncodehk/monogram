@@ -141,10 +141,11 @@ export type Embed = RawTextEmbed | AttributeEmbed | ContentEmbed;
 /** A raw-text body's embed (`tag`). */
 export interface RawTextEmbed {
   token: string;                    // the raw-text token (a token NAME here; a TokenRef in `defineGrammar`)
-  // Raw text: the element tag names whose body this is, or '*': ANY element whose start tag selects
-  // one of `lang` (the Vue SFC custom-block convention, `<i18n lang="yaml">`; `lang` required, no
-  // `language`). The markup TextMate grammar renders a '*' entry before the named tags, so a `lang`
-  // value it lists wins over a named tag's default.
+  // Raw text: the element tag names whose body this is, or '*': ANY element the root's '*' entry
+  // (`elements.root.rawText`) makes a block, a tag a named entry gives no language: its `lang`
+  // selects one of `lang` (the Vue SFC custom-block convention, `<i18n lang="yaml">`), else the body
+  // is `language` (one '*' entry per token has it; without one, the token's own scope). A `lang`
+  // value a '*' entry lists wins over a named tag's default (`<script lang="json">`).
   tag: string[] | '*';
   // The body's language when no `lang` value selects one. For a root tag whose body the region reads
   // as MARKUP (`elements.root.rawText` with `unlessAttribute` holding: Vue's `<template>` without

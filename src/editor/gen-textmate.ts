@@ -2260,37 +2260,40 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     };
     R.out.push({ include: `#${R.kp}raw-${tag}-ml` });
   };
-  // Custom-block embeds: ANY block tag carrying `lang="<lang>"` embeds the mapped scope in its body
-  // (the SFC custom-block convention — `<i18n lang="yaml">`, `<docs lang="md">`, `<gql lang="gql">`).
-  // One begin/end per lang: the tag NAME is captured (group 2) and the close is its BACKREFERENCE
-  // (`</\2>`), so the region is tag-agnostic. Emitted BEFORE the named rawText blocks so a data lang
-  // on a named tag still resolves here when that tag's lang map doesn't list it. The lookahead asserts
-  // `lang=<lang>` in the start tag; the start-tag attrs re-tokenize via #attribute; body → the grammar.
-  for (const [lang, scope] of anyTagEmbeds(grammar).flatMap(e => Object.entries(e.lang!))) nameLooks(rootNames).forEach(({ ahead, e }, i) => {
-    const key = lookKey(`block-${lang}`, i), { sOpen, sClose, sName } = tagScopes(L, e);
+  // The raw-text elements: at the top level the root's own list decides (when declared: Vue's blocks), inside a root
+  // tag's markup body the region's list (`rawText`); without a root list the region's list decides everywhere (HTML).
+  const regionRaw = m.rawText, rootList = m.rootRawText ?? [];
+  const regionShape = { fold: regionRaw?.ignoreCase !== false, selfCloses: regionRaw?.ignoreSelfClose === false };
+  // A root block of ANY tag (the root's '*' entry): one begin/end per `lang` value of the '*' embeds, then one for
+  // every other start tag, the default (its body: `rawBody`). The tag NAME is captured (group 2) and the close is
+  // its BACKREFERENCE (`</\2>`), so a rule is tag-agnostic. Like the lexer, a void name and a self-closed start tag
+  // open no block. The start-tag attrs re-tokenize via #attribute; the body is the language's grammar.
+  const voids = m.voidTags?.length ? `(?!(?:${m.voidTags.map(v => m.voidTagsExact ? escapeRegex(v) : caseFoldLiteralSource(v)).join('|')})(?:[\\s${ccSlash}${ccClose}]|$))` : '';
+  const anyBlock = (k: string, lang: string | undefined, scope: string) => nameLooks(rootNames).map(({ ahead, e }, i) => {
+    const key = lookKey(k, i), { sOpen, sClose, sName } = tagScopes(L, e);
     repository[key] = {
       name: `meta.block.${L}`,
-      begin: `(${o})${ahead}(${namePat})\\b(?=${attrRun}\\blang\\s*=\\s*["']?${escapeRegex(lang)}\\b)(${attrRun})(${c})`,
+      begin: `(${o})${ahead}${voids}(${namePat})\\b${lang === undefined ? '' : `(?=${attrRun}\\blang\\s*=\\s*["']?${escapeRegex(lang)}\\b)`}(${attrRun})(?<!${slash})(${c})`,
       beginCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': { patterns: [{ include: '#attribute' }] }, '4': { name: sClose } },
       end: `(${o}${slash})(\\2)\\s*(${c})`,
       endCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': { name: sClose } },
       contentName: scope,
       patterns: embedPatterns(scope),
     };
-    top.push({ include: `#${key}` });
+    return { include: `#${key}` };
   });
-  // The raw-text elements: at the top level the root's own list decides (when declared: Vue's blocks), inside a root
-  // tag's markup body the region's list (`rawText`); without a root list the region's list decides everywhere (HTML).
-  const regionRaw = m.rawText, rootList = m.rootRawText ?? [];
-  const regionShape = { fold: regionRaw?.ignoreCase !== false, selfCloses: regionRaw?.ignoreSelfClose === false };
   const topSet: RawSet = rootList.length ? { sfx: L, kp: '', out: top, fold: false, selfCloses: true, region: false, names: rootNames } : { sfx: L, kp: '', out: top, ...regionShape, region: true, names: rootNames };
-  // One raw tag's rules in a set: its `lang` dialects first, then the default (`markup`: the tag's markup body, which
-  // takes the start tag before the default when the root's attribute condition holds).
+  // The body of a raw tag no embed of its own gives a language: a root block of any tag (the root's '*' entry) has the
+  // '*' embed's `language`; else (and without one) the raw token's own scope, in the `begin/while` force-close shape.
+  const any = rootList.find(r => r.tags === '*');
+  const anyLanguage = anyTagEmbeds(grammar).find(e => e.language !== undefined)?.language;
+  const rawBody = (token: string) => (token === any?.token ? anyLanguage : undefined) ?? tokScope(token) ?? `source.${L}`;
+  // One raw tag's rules in a set: its `lang` dialects first, then the default (`markup`: the tag's markup body, whose
+  // rule the caller lists first: it takes the start tag when the root's attribute condition holds).
   const emitRawTag = (R0: RawSet, tag: string, token: string, markup?: MarkupBody) => {
     const embed = rawTextEmbed(grammar, token, tag);
     const R: RawSet = { ...R0, meta: R0.region && embed?.language ? `meta.embedded.block.${R0.sfx}` : undefined };
-    // Without an embed the body is the raw token's own scope, in the `begin/while` force-close shape.
-    const language = embed?.language ?? tokScope(token) ?? `source.${L}`;
+    const language = embed?.language ?? rawBody(token);
     // Whether the embed can swallow the close mid-line (script) or is well-behaved (style). All of
     // a tag's dialects share one verdict (the lang on the open tag selects scope, not close shape),
     // so it is read ONCE and passed to every dialect's emit. Absent = dialect-correct close lines via
@@ -2300,7 +2303,6 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const lang = embed?.lang ?? {};
     // lang-specific regions FIRST (they require the matching lang= attr), default LAST.
     for (const [langVal, langEmbed] of Object.entries(lang)) emitRaw(R, `${R.kp}raw-${tag}-${langVal}`, tag, langEmbed, langVal, forceClose);
-    if (markup) R.out.push({ include: `#${markup.key}` });
     emitRaw(R, `${R.kp}raw-${tag}`, tag, language, undefined, forceClose, lang);
     emitRawMultiline(R, tag, language, lang, markup);   // multi-line start-tag variant (one per tag, all langs inside)
   };
@@ -2311,6 +2313,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   const markupTags = rootList.flatMap(r => r.unlessAttribute && r.tags !== '*' ? r.tags.map(tag => ({ tag, r })) : []);
   const bodyKey = (k: string) => (markupTags.length && AL !== L ? `body-${k}` : k);
   const bodySet: RawSet = { sfx: AL, kp: markupTags.length ? 'body-' : '', out: [], ...regionShape, region: true, names: regionNames };
+  const markupRaw: { tag: string; token: string; markup: MarkupBody }[] = [];
   for (const { tag, r } of markupTags) {
     const u = r.unlessAttribute!;
     if (!u.values.includes(null)) throw new Error(`elements.root.rawText: <${tag}>'s unlessAttribute without null (the attribute required) is not rendered by the TextMate grammar`);
@@ -2344,17 +2347,23 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       ],
     };
     bodySet.out.push({ include: `#${key}-nest` });
-    emitRawTag(topSet, tag, r.token, { key, body, rawLang, scope: embed?.language });
+    top.push({ include: `#${key}` });
+    markupRaw.push({ tag, token: r.token, markup: { key, body, rawLang, scope: embed?.language } });
   }
-  // the other raw tags of the top level, in order: the root's named entries, then (a '*' entry) every tag a
-  // named embed or the region's list names
-  const any = rootList.find(r => r.tags === '*');
+  // The top level's raw tags in the lexer's order: a root entry naming the tag before the '*' entry. A markup body's
+  // rule first (it takes only a start tag the lexer reads as markup), then the '*' entry's `lang` values: they win over
+  // a named block's default, which lists no such `lang` (`<script lang="json">`). Then the named blocks' rules: the
+  // root's named entries, then every tag a named embed or the region's list names (a '*' block, with a rule of its
+  // own name for its embed and close shape). Last, the '*' default: a block no rule above takes.
+  for (const [lang, scope] of anyTagEmbeds(grammar).flatMap(e => Object.entries(e.lang ?? {}))) top.push(...anyBlock(`block-${lang}`, lang, scope));
+  for (const { tag, token, markup } of markupRaw) emitRawTag(topSet, tag, token, markup);
   const topRaw = rootList.length
     ? [...rootList.flatMap(r => r.tags !== '*' && !r.unlessAttribute ? r.tags.map(tag => ({ tag, token: r.token })) : []),
        ...(any ? [...embedsOf(grammar).flatMap(e => e.token === any.token && Array.isArray(e.tag) ? e.tag : []), ...(regionRaw?.tags ?? [])].map(tag => ({ tag, token: any.token })) : [])]
     : (regionRaw?.tags ?? []).map(tag => ({ tag, token: regionRaw!.token }));
   const seen = new Set(markupTags.map(t => t.tag));
   for (const { tag, token } of topRaw) if (!seen.has(tag)) { seen.add(tag); emitRawTag(topSet, tag, token); }
+  if (any) top.push(...anyBlock('any-block', undefined, rawBody(any.token)));
   // inside a markup body: the region's raw tags
   if (markupTags.length) for (const tag of regionRaw?.tags ?? []) emitRawTag(bodySet, tag, regionRaw!.token);
 
