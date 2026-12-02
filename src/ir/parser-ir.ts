@@ -38,7 +38,10 @@ import type { CodeRange } from './algo-ir.ts';
 
 export type CharRange = [number, number];   // inclusive char-code range
 export type LexTok =
-  | { kind: 'run'; name: string; first: CharRange[]; cont: CharRange[]; skip: boolean }   // ident/number char run
+  | { kind: 'run'; name: string; first: CharRange[]; cont: CharRange[]; skip: boolean   // ident/number char run
+      // A run that goes on over every unit but these ASCII stops (`[A-Za-z][^\t\n\f\r />]*`): `cont`
+      // is then their ASCII complement; a unit >= 128 (a UTF-16 unit, a UTF-8 byte) is no stop.
+      stops?: number[] }
   // Char-run with bail stops (e.g. Ident with `\u…` escapes): ASCII tight loop when safe,
   // else fall back to the general pattern matcher from the token start. `bail` governs where
   // the cont run may STOP; `headBail` are ENTRY chars claimed by a complex head alternative
@@ -2707,6 +2710,8 @@ function lexTok(t: TokenDecl): LexTok {
   }
   const line = lineCommentShape(t.pattern);
   if (line) return { kind: 'line', name: t.name, ...line, skip };
+  const stopRun = stopRunShape(t.pattern);
+  if (stopRun) return { kind: 'run', name: t.name, first: codesToRanges(stopRun.first), cont: codesToRanges(asciiBut(stopRun.stops)), stops: stopRun.stops, skip };
   return { kind: 'pattern', name: t.name, pattern: t.pattern, skip };
 }
 
@@ -2772,6 +2777,39 @@ function lineCommentShape(p: TokenPattern): { prefix: string; stops: number[] } 
   }
   return { prefix: head, stops: [...new Set(stops)].sort((a, b) => a - b) };
 }
+
+// `<ASCII class> [^stops]*`: one character of a (non-negated) ASCII class, then a greedy run of every
+// character but a set of ASCII stops. The scanner stops only at a stop: every other unit, a unit
+// beyond ASCII included (a UTF-16 unit, a UTF-8 byte), belongs to the run, as it does to the class.
+function stopRunShape(p: TokenPattern): { first: number[]; stops: number[] } | null {
+  if (typeof p === 'string' || p.type !== 'seq' || p.items.length !== 2) return null;
+  const [head, tail] = p.items;
+  const first = asciiClassCodes(head!);
+  if (!first || first.length === 0) return null;
+  if (typeof tail === 'string' || tail.type !== 'repeat' || tail.min !== 0 || tail.max !== undefined || !tail.greedy) return null;
+  const body = tail.body;
+  if (typeof body === 'string' || body.type !== 'charClass' || !body.negate || body.items.length === 0) return null;
+  const stops = asciiClassCodes({ ...body, negate: false });
+  return stops && stops.length ? { first, stops } : null;
+}
+// The codes of a one-character literal or a non-negated class, all ASCII; null for any other.
+function asciiClassCodes(p: TokenPattern): number[] | null {
+  if (typeof p === 'string') return p.length === 1 && p.charCodeAt(0) <= 127 ? [p.charCodeAt(0)] : null;
+  if (p.type !== 'charClass' || p.negate) return null;
+  const out: number[] = [];
+  for (const it of p.items) {
+    if (it.type === 'char') {
+      if (it.value.length !== 1 || it.value.charCodeAt(0) > 127) return null;
+      out.push(it.value.charCodeAt(0));
+    } else {
+      const a = it.from.charCodeAt(0), b = it.to.charCodeAt(0);
+      if (it.from.length !== 1 || it.to.length !== 1 || a > b || b > 127) return null;
+      for (let c = a; c <= b; c++) out.push(c);
+    }
+  }
+  return [...new Set(out)].sort((x, y) => x - y);
+}
+const asciiBut = (stops: number[]): number[] => [...Array(128).keys()].filter((c) => !stops.includes(c));
 
 function codesToRanges(codes: number[]): CharRange[] {
   const s = [...new Set(codes)].sort((x, y) => x - y);

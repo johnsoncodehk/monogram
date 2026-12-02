@@ -577,7 +577,7 @@ class LexScan {
       case 'run':
         return sig(name, `${t.name}: a first character, then a run of continue characters.`, first(t.first, [
           let_('e', add('p', I(1))),
-          while_(lt('e', len('s')), [let_('d', code('e')), if_(not(inRanges('d', t.cont)), [BREAK]), set('e', add('e', I(1)))]),
+          while_(lt('e', len('s')), [let_('d', code('e')), if_(t.stops ? any(t.stops.map((c) => eq('d', I(c)))) : not(inRanges('d', t.cont)), [BREAK]), set('e', add('e', I(1)))]),
           ret('e'),
         ]));
       case 'runBail': {
@@ -657,7 +657,7 @@ export function tokLook(t: LexTok): TokLook {
     failRead: Math.max(fast, failRead(p)), over: Math.max(fast, overRead(p)), trig: overTrigger(p), examined: examinedUnits(p),
   });
   switch (t.kind) {
-    case 'run': return { failRead: 1, over: 1, trig: [], examined: union(ranges(t.first), ranges(t.cont)) };
+    case 'run': return { failRead: 1, over: 1, trig: [], examined: union(ranges(t.first), t.stops ? complement(union(t.stops.map((c) => [c, c]), [[-1, -1]])) : ranges(t.cont)) };
     // The ASCII run reads the unit it stops at; a bail goes to the pattern.
     case 'runBail': { const l = pat(t.pattern, 1); return { ...l, examined: union(l.examined, union(ranges(t.first), ranges(t.cont))) }; }
     // Unterminated, it reads to the end of the source; a match ends at its closing delimiter.
@@ -744,7 +744,7 @@ export function tokenLiterals(ir: Pick<ParserIR, 'identToken' | 'identLike'>, t:
   const may = (l: string): boolean => {
     if (ext && wide(l)) return true;
     switch (t.kind) {
-      case 'run': return wide(l) || (l.length > 0 && inR(t.first, l.charCodeAt(0)) && [...l.slice(1)].every((c) => inR(t.cont, c.charCodeAt(0))));
+      case 'run': return wide(l) || (l.length > 0 && inR(t.first, l.charCodeAt(0)) && [...l.slice(1)].every((c) => (t.stops ? !t.stops.includes(c.charCodeAt(0)) : inR(t.cont, c.charCodeAt(0)))));
       case 'runBail': case 'pattern': return mayMatchText(t.pattern, l);
       case 'string': return span(l, t.delim, t.delim);
       case 'line': return l.startsWith(t.prefix);
