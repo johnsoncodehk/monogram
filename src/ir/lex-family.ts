@@ -1222,7 +1222,7 @@ function rootRawFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   // at pe) at a time: st = state (0, 1 a candidate name, 2 after its assign) + 8 when an
   // attribute was found + 16 when one had a value outside the list.
   if (unless) {
-    const lEq = lidOr('='), lMark = lidOr(e.closeMarker), lClose = lidOr(e.tagClose);
+    const lEq = lidOr(unless.assign), lMark = lidOr(e.closeMarker), lClose = lidOr(e.tagClose);
     const valueIn = any(unless.values.filter((v): v is string => v !== null).map((v) => textIs('a', 'b', v)));
     const found = (ok: Expr): Stmt[] => [if_(ok, [if_(lt('m', I(8)), [set('m', I(8))])], [set('m', I(24))])];
     fns.push({

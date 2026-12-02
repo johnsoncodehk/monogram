@@ -42,7 +42,8 @@ Built (the interpreter's lexer, `src/interpreter/lexer.ts`):
   attribute name parts can exclude `:` `.` while `svg:rect` is one tag name, and `</ p>` is no close
   tag of `p`), `voidTags` (an open tag's
   void name is retagged), tag tokens tried only after a literal (`tagTokens` entry `{ token, after }`:
-  HTML's unquoted value after `=`), `rawText[].ignoreSelfClose` (`<script/>` opens script data); a
+  HTML's unquoted value after `=`), `rawText[].ignoreSelfClose` (`<script/>` opens script data),
+  the root's own raw list (`root.rawText`, below "Raw text": a Vue SFC's top-level blocks); a
   root region may omit `closeTag` (two literal tokens), `selfClose` and `hole`. Its tags are not
   code where its grammar puts no `tagOpen` in a tag (below, "A tag's content"), and its non-skip text
   tokens are lexed only in the children. The interpreter's lexer and the portable lexers run it
@@ -194,6 +195,26 @@ lexed as usual). An
 empty body is no token; with no close tag the body runs to the end of the file. The close tag
 is then lexed in the children as any close tag. A dynamic tag (`<{x}>`) has no name token and is
 never raw.
+
+**The root's own raw list** (`root.rawText`, a root region only). A tag opened while no element is
+open is decided by this list instead of `rawText`: the first entry whose `tags` hold the name
+(exactly; `'*'` holds every name) gives its body as one `token` up to `tagOpen + closeMarker +
+name` (exact case), unless the tag is self-closed (a `closeMarker` token right before its
+`tagClose`) or the entry's `unlessAttribute` holds: every attribute `name` of the tag has one of
+`values` (whole token texts, quotes included), or the tag has none and `values` holds `null`. An
+attribute is read off the tag's tokens: a token of that text not touching the token before it,
+followed by the attribute assign (the literal of the `tagTokens` entry with `after`; its value is
+the token after it), by a token it does not touch, or by the `closeMarker` / `tagClose` (no value).
+To know "no element is open" the root frame then COUNTS open elements (in the bits above its
+sub-state and name position): a named open tag that is neither void nor self-closed opens one, a
+named close tag closes one (never below 0). An element closed by omission cannot be counted, so
+the list is refused beside `markup.optionalEndTags`. Vue's SFC rule (`@vue/compiler-core`
+3.5, `inSFCRoot`, `stateInSFCRootTagName`, `onattribend`) is
+`[{ tags: ['template'], unlessAttribute: { name: 'lang', values: [null, '""', "''", 'html', '"html"', "'html'"] } }, { tags: '*' }]`
+(`test/fixtures/vuesfc.ts`). Without the list the root counts nothing and every lexer is as before.
+Relex: a root word with a count is not the children's plain word, so its tokens record depth > 0
+and a window restarts only where the count is 0. An embed `tag: '*'` (a block of any tag) needs a
+`'*'` entry of its token in this list.
 
 A grammar without `elements` gets the lexer it had before regions existed, byte for byte.
 

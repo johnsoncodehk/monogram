@@ -15,7 +15,7 @@
 // a newline-mode NEWLINE spans its line break).
 // Flag bits: 1 newlineBefore, 2 commentBefore, 4 multilineFlowBefore, 8 '(' heads a control
 // group. test/lexer-verify.ts gates the output against the golden token streams.
-import { markupOf, codeRegionOf, rootRawTextOf, type CodeElementRegion } from '../grammar/markup-view.ts';
+import { markupOf, codeRegionOf, rootRawTextOf, attributeAssignOf, type CodeElementRegion } from '../grammar/markup-view.ts';
 import type { Grammar, ElementRegion, IndentConfig, NewlineConfig, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { collectLiterals, gtComposites, isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { type Directives, directivesOf, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
@@ -1676,6 +1676,16 @@ function emitElementHelpers(emit: (s?: string) => void, el: ElementRegion, enter
     emit(`    if (at >= tokN - 1 || !${named}) return;`);
     emit(`    if (sub === 2) { if (count > 0) templateStack[top] = ((count - 1) << 4) | 2; return; }`);
     if (el.voidTags) emit(`    if (tkK[at] === ${c.kOf(el.voidTags.token)}) return;`);
+    if (el.rawText?.some(r => r.ignoreSelfClose)) {
+      // a raw-text name that ignores a self-close: the closeMarker before its tagClose is no token
+      // (at any depth, as the portable frame step skips it), so the tag is not self-closed
+      const fold = el.rawText.some(r => r.ignoreSelfClose && r.ignoreCase);
+      emit(`    if (${mark} && LX_RAW_NO_SELF.has(source.slice(tkOff[at] - lexSrcBase, tkEnd[at] - lexSrcBase)${fold ? '.toLowerCase()' : ''})) {`);
+      emit(`      const a = tokN - 2, b = tokN - 1;`);
+      emit(`      tkK[a] = tkK[b]; tkT[a] = tkT[b]; tkOff[a] = tkOff[b]; tkEnd[a] = tkEnd[b]; tkFl[a] = tkFl[b]; tkDp[a] = tkDp[b]; tkPd[a] = tkPd[b];`);
+      emit(`      tokN--;`);
+      emit(`    }`);
+    }
     emit(`    if (count === 0) { if (!(${mark})) { templateStack[top] = (1 << 4) | 2; lxRootRaw(top, at); } return; }`);
     emit(`    if (${mark}) return;`);
     emit(`    templateStack[top] = ((count + 1) << 4) | 2;`);
@@ -1712,7 +1722,7 @@ function emitElementHelpers(emit: (s?: string) => void, el: ElementRegion, enter
       // is its tagClose): an attribute is a token of the name's text not touching the one before
       // it, followed by the assign (its value: the next token, whole), a token it does not touch,
       // or the closeMarker / tagClose (no value)
-      const eq = (i: string) => c.punctIs!(i, ['=']), endish = (i: string) => c.punctIs!(i, [el.closeMarker, el.tagClose]);
+      const eq = (i: string) => c.punctIs!(i, [attributeAssignOf(el)!]), endish = (i: string) => c.punctIs!(i, [el.closeMarker, el.tagClose]);
       emit(`  function lxRootAttrHolds(at) {`);
       emit(`    let st = 0, found = false, bad = false, pe = tkEnd[at];`);
       emit(`    const txt = (j) => source.slice(tkOff[j] - lexSrcBase, tkEnd[j] - lexSrcBase);`);

@@ -29,6 +29,10 @@ export function codeRegionOf(grammar: Pick<Grammar, 'elements'>): CodeElementReg
   return el as CodeElementRegion;
 }
 
+/** The attribute assign of a region: the literal its `tagTokens` entry with `after` is tried after. */
+export const attributeAssignOf = (el: Pick<ElementRegion, 'tagTokens'>): string | undefined =>
+  (el.tagTokens ?? []).find((t): t is { token: string; after: string } => typeof t !== 'string')?.after;
+
 /** A root region's own raw-text list (`ElementRegion.root.rawText`), checked once for every lexer
  *  that reads it; empty when none is declared. */
 export function rootRawTextOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'>): RootRawText[] {
@@ -39,8 +43,8 @@ export function rootRawTextOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'to
   if (el!.tagName === undefined) no('needs elements.tagName (the test reads the tag name)');
   if (grammar.markup?.optionalEndTags) no('refused beside markup.optionalEndTags: the lexer counts the open elements to know the root, and an element closed by omission is not countable');
   if (list.filter((r) => r.unlessAttribute).length > 1) no('`unlessAttribute` on more than one entry is not carried');
-  // (a self-closed open tag opens no element; a region name whose self-close is ignored would)
-  if (el!.rawText?.some((r) => r.ignoreSelfClose)) no('beside an elements.rawText entry with ignoreSelfClose is not carried');
+  // an attribute's value follows the attribute assign: the literal a tag token is tried after
+  if (list.some((r) => r.unlessAttribute) && attributeAssignOf(el!) === undefined) no('unlessAttribute needs the attribute assign (an elements.tagTokens entry with `after`)');
   list.forEach((r, i) => {
     const at = `the entry for token '${r.token}'`;
     if (!grammar.tokens.some((t) => t.name === r.token)) no(`${at} names no declared token`);
