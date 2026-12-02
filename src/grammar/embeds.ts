@@ -1,8 +1,8 @@
 // The grammar's embeds (`Grammar.embeds`): which language tokenizes a token's content. Every
 // generator reads them here, and only here: the list is checked once per read (each entry is one of
-// the two kinds `Embed` describes, with only the fields that kind carries), and a grammar that still
+// the kinds `Embed` describes: its type admits only the fields each kind carries), and a grammar that still
 // declares an embed in a field it used to live in is refused with the entry to write instead.
-import type { Embed, Grammar } from './types.ts';
+import type { AttributeEmbed, ContentEmbed, Embed, Grammar } from './types.ts';
 
 type EmbedSource = Pick<Grammar, 'embeds' | 'elements' | 'markup' | 'tokens'>;
 
@@ -20,12 +20,10 @@ export function embedsOf(grammar: EmbedSource): readonly Embed[] {
     const at = `embeds: the entry for token '${e.token}'`;
     const no = (what: string): never => { throw new Error(`${at} ${what}`); };
     if (!tokens.has(e.token)) no('names no declared token');
-    if ((e.tag === undefined) === (e.when === undefined)) no('needs exactly one of `tag` (a raw-text body) and `when` (an attribute value)');
     if (!root && (e.when !== undefined || e.tag === '*' || e.lang !== undefined || e.forceClose !== undefined)) no("has `when`, `tag: '*'`, `lang` or `forceClose`, which only a root element region (a markup file) renders so far");
     if (e.tag !== undefined) {
       const decls = raw.filter((r) => r.token === e.token);
       if (!decls.length) no('has `tag`, but no `elements.rawText` declaration lexes that token');
-      if (e.include !== undefined || e.valuePatterns !== undefined) no('has `include` / `valuePatterns`, which a raw-text body does not carry');
       if (e.tag === '*') {
         if (!e.lang || e.language !== undefined) no("with `tag: '*'` needs `lang` and no `language` (a block of any tag is embedded only when its `lang` selects a language)");
         for (const v of Object.keys(e.lang!)) {
@@ -40,10 +38,8 @@ export function embedsOf(grammar: EmbedSource): readonly Embed[] {
           seen.add(`${e.token} ${tag}`);
         }
       }
-    } else {
-      if (!tokens.has(e.when!.sibling)) no(`has \`when.sibling\` '${e.when!.sibling}', which names no declared token`);
-      if (e.language === undefined) no('has no `language`');
-      if (e.lang !== undefined || e.forceClose !== undefined) no('has `lang` / `forceClose`, which an attribute value does not carry');
+    } else if (e.when !== undefined) {
+      if (!tokens.has(e.when.sibling)) no(`has \`when.sibling\` '${e.when.sibling}', which names no declared token`);
     }
   }
   return embeds;
@@ -60,8 +56,13 @@ export function anyTagEmbeds(grammar: EmbedSource): Embed[] {
 }
 
 /** The attribute-value embeds (`when`), in declaration order. */
-export function attributeEmbeds(grammar: EmbedSource): Embed[] {
-  return embedsOf(grammar).filter((e) => e.when !== undefined);
+export function attributeEmbeds(grammar: EmbedSource): AttributeEmbed[] {
+  return embedsOf(grammar).filter((e): e is AttributeEmbed => e.when !== undefined);
+}
+
+/** The embeds of a token's content (neither `tag` nor `when`), in declaration order. */
+export function contentEmbeds(grammar: EmbedSource): ContentEmbed[] {
+  return embedsOf(grammar).filter((e): e is ContentEmbed => e.tag === undefined && e.when === undefined);
 }
 
 // The fields an embed was declared in before `Grammar.embeds`: each refused with what to write instead,

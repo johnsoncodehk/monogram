@@ -1,4 +1,4 @@
-import type { LedPrec, Grammar, TokenDecl, PrecLevel, PrecOperator, RuleDecl, RuleExpr, MarkupFacts, ElementRegion, IndentConfig, NewlineConfig, StringInterpolation, TokenPattern, AssignTargetContext, ContextualScope, Embed } from './grammar/types.ts';
+import type { LedPrec, Grammar, TokenDecl, PrecLevel, PrecOperator, RuleDecl, RuleExpr, MarkupFacts, ElementRegion, IndentConfig, NewlineConfig, StringInterpolation, TokenPattern, AssignTargetContext, ContextualScope, Embed, RawTextEmbed, AttributeEmbed, ContentEmbed } from './grammar/types.ts';
 import { computeNullableRules, findEntryRule } from './grammar/grammar-analysis.ts';
 import { collectLiterals, ctxEquation, whenTest } from './grammar/grammar-utils.ts';
 import {
@@ -709,7 +709,10 @@ interface GrammarConfig<R extends Record<string, RuleRef> = Record<string, RuleR
 
 /** One `embeds` entry of `defineGrammar` (`Embed`, src/grammar/types.ts), its tokens named by ref
  *  as `contextualScopes` names them. */
-export type EmbedDecl = Omit<Embed, 'token' | 'when'> & { token: TokenRef; when?: { sibling: TokenRef; text: TokenPattern } };
+export type EmbedDecl =
+  | (Omit<RawTextEmbed, 'token'> & { token: TokenRef })
+  | (Omit<AttributeEmbed, 'token' | 'when'> & { token: TokenRef; when: { sibling: TokenRef; text: TokenPattern } })
+  | (Omit<ContentEmbed, 'token' | 'within'> & { token: TokenRef; within?: RuleRef });
 
 // The DSL's own vocabulary, for a grammar file's helpers to name what they take and return.
 export type { Grammar, Element, Sequence, Alternative };
@@ -840,8 +843,11 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
       if (!n) throw new Error(`embeds: an entry's ${what} is not one of the grammar's tokens`);
       return n;
     };
-    const { when, ...rest } = e;
-    return { ...rest, token: name(e.token, 'token'), ...(when ? { when: { sibling: name(when.sibling, 'when.sibling'), text: when.text } } : {}) };
+    if (e.when) return { ...e, token: name(e.token, 'token'), when: { sibling: name(e.when.sibling, 'when.sibling'), text: e.when.text } };
+    if (e.tag !== undefined) return { ...e, token: name(e.token, 'token') };
+    const within = e.within === undefined ? undefined : names.get(e.within);
+    if (e.within !== undefined && !rules.some((r) => r.name === within)) throw new Error(`embeds: an entry's within is not one of the grammar's rules`);
+    return { ...e, token: name(e.token, 'token'), ...(within !== undefined ? { within } : {}) } as Embed;
   });
   const entryRule = config.entry ? names.get(config.entry) : undefined;   // `entry` may be omitted: findEntryRule then takes the last rule
   if (config.entry && !entryRule) throw new Error('`entry` references an undeclared rule');
@@ -857,6 +863,10 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
   for (const l of precs) for (const o of l.operators) if (o.when !== undefined) whenTest(o.when, config.params);
   for (const lp of config.ledPrec ?? []) if (lp.when !== undefined) whenTest(lp.when, config.params);
   for (const t of tokens) if (t.template?.holeCtx !== undefined) ctxEquation(t.template.holeCtx, config.params);
+  // Every rule or token an injection contributes is declared (each throws by name).
+  for (const inj of config.manifest?.injections ?? []) {
+    for (const c of inj.contribute) if (typeof c === 'string' && !tokens.some((t) => t.name === c) && !rules.some((r) => r.name === c)) throw new Error(`injection ${inj.scopeName}: '${c}' is not a declared rule or token`);
+  }
   const grammar = { name: config.name, scopeName: config.scopeName, tokens, precs, ledPrecs: config.ledPrec, ...(config.params ? { params: config.params } : {}), ...(config.composeGt ? { composeGt: true as const } : {}), ...(config.composeLt ? { composeLt: true as const } : {}), ...(config.assignTargets ? { assignTargets: config.assignTargets } : {}), rules, entryRule, scopeOverrides, contextualScopes, markup: config.markup, elements: config.elements, ...(embeds ? { embeds } : {}), indent: config.indent, newline: config.newline, expressionRule: config.expression ? names.get(config.expression) : undefined, aliasScopes: config.aliasScopes, canonicalRepoNames: config.canonicalRepoNames, manifest: config.manifest, treeSitterConflicts: config.treeSitterConflicts, treeSitterContextualNames: config.treeSitterContextualNames };
 
   // Nullable NON-ENTRY rules are a definition error: the engine never returns an empty match for a

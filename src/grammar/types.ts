@@ -129,28 +129,27 @@ export interface RegexContext {
 
 /** Which language tokenizes a token's CONTENT (`Grammar.embeds`, one list for every embed the
  *  grammar declares). Not syntax: the parser keeps the token opaque; a highlighter hands its content
- *  to another grammar. Each entry is one of two kinds, told by which of `tag` / `when` it has:
+ *  to another grammar. Each entry is one of three kinds, told by which of `tag` / `when` it has (the
+ *  type admits no other combination):
  *   - a RAW-TEXT body (`tag`): `token` is the raw-text token of an element region's `rawText`
  *     declaration, and the entry applies to the body of the elements named in `tag`;
  *   - an ATTRIBUTE VALUE (`when`): `token` is the attribute's value token, and the entry applies
- *     where the attribute name (`when.sibling`) matches `when.text`.
- *  A field a reader does not carry for that kind is refused by name (src/grammar/embeds.ts). */
-export interface Embed {
-  token: string;                    // the token whose content is embedded (a token NAME here; a TokenRef in `defineGrammar`)
+ *     where the attribute name (`when.sibling`) matches `when.text`;
+ *   - a token's CONTENT (neither): wherever the token is read, or only inside the rule `within`.
+ *  Readers go through src/grammar/embeds.ts. */
+export type Embed = RawTextEmbed | AttributeEmbed | ContentEmbed;
+/** A raw-text body's embed (`tag`). */
+export interface RawTextEmbed {
+  token: string;                    // the raw-text token (a token NAME here; a TokenRef in `defineGrammar`)
   // Raw text: the element tag names whose body this is, or '*': ANY element whose start tag selects
   // one of `lang` (the Vue SFC custom-block convention, `<i18n lang="yaml">`; `lang` required, no
   // `language`). The markup TextMate grammar renders a '*' entry before the named tags, so a `lang`
   // value it lists wins over a named tag's default.
-  tag?: string[] | '*';
-  // Attribute value: the token of the same arm that must match `text` (the attribute name). The
-  // name ends where an attribute name ends (white space, the assign character, the tag close or
-  // the close marker), so `data-on…` does not match `seq('on', …)` at a later position.
-  when?: { sibling: string; text: TokenPattern };
-  language?: string;                // the embedded grammar's scope (raw text: the default, when no `lang` value selects one)
+  tag: string[] | '*';
+  language?: string;                // the body's language when no `lang` value selects one
   // The start tag's `lang="…"` attribute value → the embedded grammar's scope (`{ ts: 'source.ts' }`).
   // The dialects are tried before the default; an unlisted value takes the default.
   lang?: Record<string, string>;
-  include?: string;                 // attribute value: what tokenizes it when not the whole `language` (`source.css#rule-list-innards`)
   // Raw text, TextMate only: whether the embedded language can swallow the close tag mid-line or
   // leave an open construct at the close that misreads it, i.e. whether the body must FORCE-CLOSE
   // mid-line and FORCE-UNWIND an open embedded region at the close tag. TRUE for `<script>` (JS
@@ -166,12 +165,38 @@ export interface Embed {
   // DIALECT (issue #43). A fact about the embedded language's TextMate grammar, stated where the
   // embed is; the element-region TextMate path does not carry it (refused there).
   forceClose?: boolean;
+  when?: never; within?: never; include?: never; scope?: never; valuePatterns?: never;
+}
+/** An attribute value's embed (`when`). */
+export interface AttributeEmbed {
+  token: string;                    // the attribute's value token
+  // Attribute value: the token of the same arm that must match `text` (the attribute name). The
+  // name ends where an attribute name ends (white space, the assign character, the tag close or
+  // the close marker), so `data-on…` does not match `seq('on', …)` at a later position.
+  when: { sibling: string; text: TokenPattern };
+  language: string;                 // the embedded grammar's scope
+  include?: string;                 // what tokenizes it when not the whole `language` (`source.css#rule-list-innards`)
   // Attribute value, TextMate only. ADAPTER onto a foreign grammar's public repository keys: an
   // EXPLICIT list of TextMate patterns that REPLACES `include` inside the value span (the quote
   // bounding is unchanged), for a value that is a small grammar of its own (Vue `generic="…"`: a TS
   // type-PARAMETER list, comments + a variance keyword + types + commas + `=` defaults, mirroring
   // the hand-written `vue-directives-generic-attr` through `source.ts#comment` / `#type` / ...).
   valuePatterns?: RepoAlias[];
+  tag?: never; lang?: never; forceClose?: never; within?: never; scope?: never;
+}
+/** A token's content embedded where the token is read (a template directive's value, the inside of a
+ *  text token such as `{{ … }}`). The TextMate rule lowering (src/editor/tm-rule-lowering.ts) renders
+ *  it in the parts an injection contributes; no other generator reads it yet. */
+export interface ContentEmbed {
+  token: string;
+  // Only where the token is read inside this rule (some rule on the path from the contributed part
+  // down to the token: a value in `Value` inside `Directive` is within 'Directive'); the innermost
+  // matching `within` wins over an entry without one. ABSENT: wherever the token is read.
+  within?: string;
+  language: string;                 // the embedded grammar's scope
+  include?: string;                 // what tokenizes the content (`source.ts#expression`); ABSENT: `language`
+  scope?: string;                   // the scope over the content; ABSENT: `language`
+  tag?: never; when?: never; lang?: never; forceClose?: never; valuePatterns?: never;
 }
 
 /** A raw-text element's MARKUP body (`MarkupFacts.templateBody`, per tag): syntax of a template
@@ -908,6 +933,26 @@ export interface Grammar<R extends string = string> {
   manifest?: ContributesManifest;
 }
 
+/**
+ * Packaging: parts of THIS grammar contributed into FOREIGN grammars' scopes as one TextMate
+ * injection grammar (a stub file `scopeName` whose rules live in this grammar's repository under
+ * `repoKey`). The parts are DERIVED from the named rules / tokens (src/editor/tm-rule-lowering.ts);
+ * everything here is a fact of the packaging or of the foreign hosts, not syntax.
+ */
+export interface Injection {
+  scopeName: string;            // the injection grammar's scopeName (its file is `<scopeName>.tmLanguage.json`)
+  repoKey: string;              // the key of its rules in this grammar's repository
+  // What is contributed: a RULE name (an attribute: a rule referenced in an element's tag, or an arm
+  // of one), a TOKEN name (a text token of the root region's `textTokens`), or `{ embed }`: the arms
+  // carrying the `when` embed whose `when.text` is this string (an attribute `style` whose value is CSS).
+  contribute: (string | { embed: string })[];
+  selector: InjectClause[];     // the foreign host scopes it is injected into, with their excludes
+  // What delimits an attribute in the hosts besides whitespace and the tag delimiters: a fact of a
+  // host (a host whose attribute list is `div(a="x", b)`: `(`, `,`, `)`), not of this grammar.
+  host?: { attributeDelimiters?: string[] };
+  injectTo: string[];           // the host grammars that load it (VS Code `injectTo`)
+}
+
 /** VS Code `contributes` packaging for a grammar. The emitter pairs this with what it
  *  already knows (scopeName, name, the injection scopeNames, the generated filenames) to
  *  build a `{languages, grammars}` snippet — so the only DATA here is what isn't derivable. */
@@ -917,6 +962,10 @@ export interface ContributesManifest {
   // the places a Vue template appears — text.html.vue / markdown / derivative / pug. This is a
   // packaging fact (which document languages activate the injection), distinct from a selector.
   injectTo?: string[];
+  // Injection grammars DERIVED from this grammar's rules (see Injection). TRANSITION: the replacement of
+  // `MarkupConfig.inject` (MarkupInject); its callers move in more than one change. Exit: MarkupInject
+  // deleted in the next landing (with `injectTo` above, which then lives on each Injection).
+  injections?: Injection[];
   // scope → VS Code language id for the main grammar's embedded regions (template/script/style),
   // so the editor knows each embed's language for IntelliSense / indentation / comments.
   embeddedLanguages?: Record<string, string>;

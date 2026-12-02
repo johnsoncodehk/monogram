@@ -1,0 +1,426 @@
+// TextMate patterns DERIVED from a grammar's rules, and the injection grammars built from them
+// (Grammar.manifest.injections). A part a grammar contributes into a FOREIGN TextMate grammar (an
+// attribute form, a text token) is stated once, as tokens and rules the parser reads; this module
+// lowers those rules to TextMate patterns. It knows the rule model, the root element region's
+// delimiters and the declared scopes / embeds; it knows no language.
+//
+// TRANSITION: the replacement of the options-driven injection (`MarkupInject`, built by
+// gen-textmate.ts buildMarkupInjectParts); the callers move in more than one change. Exit:
+// MarkupInject deleted in the next landing, when the consumer's definition states its attribute
+// syntax as rules and its injections as `manifest.injections`.
+//
+// How a contributed part is lowered:
+// - ATTRIBUTE (a rule referenced in an element's tag, or an arm of one). Each arm splits into a
+//   HEAD (its first item and every item joined to it by `adjacent`: the parts that touch) and a TAIL
+//   (the rest: items the parser lets trivia, line breaks included, separate). The head becomes the
+//   `begin` of a region, after the attribute-start lookbehind and before a boundary lookahead (the
+//   next character can only start the tail or end the attribute); the region ends before the first
+//   non-blank character no tail item can start with, so a tail on a later line stays in it. An arm
+//   with an empty tail is one `match`.
+// - TEXT token (a token of the root region's `textTokens`): a token `open body close` with an embed
+//   is a region over its content (it may span lines); another is a `match`.
+// - Inside: seq → concatenation; alt → (?:a|b); opt → (?:x)?; many / + → ONE capture of the
+//   repetition whose `patterns` re-match one repetition (a capture in a repetition keeps only its last
+//   match); a token → its pattern, captured with its scope; a literal → escaped, captured when it has
+//   a scope; a rule reference → inlined, that rule becoming the enclosing rule. A scope is the
+//   `contextualScopes` entry for the IMMEDIATE enclosing rule, else the token's scope / the literal's
+//   `scopes` scope. An embedded token (Grammar.embeds) is split into its delimiters and its content,
+//   the content tokenized by the embed's include.
+// - Refused by name (never a silently wrong pattern): recursion, a part in no attribute / text
+//   position, zero-width markers other than `adjacent`, `sep` and operator markers, a head with a
+//   non-adjacent boundary, an arm starting with `adjacent`, a tail whose first characters include a
+//   non-ASCII one, a `when` embed whose sibling is no direct item of any arm.
+import type { AttributeEmbed, ContentEmbed, Grammar, InjectClause, Injection, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
+import { attributeEmbeds, contentEmbeds } from '../grammar/embeds.ts';
+
+// What an embed tells the lowering: the language, what tokenizes the content, the scope over it.
+type EmbedOf = ContentEmbed | AttributeEmbed;
+import { tokenPatternFirstCharSet, tokenPatternToRegex } from '../grammar/token-pattern.ts';
+import { escapeRegex } from '../grammar/grammar-utils.ts';
+
+interface TmCapture { name?: string; patterns?: TmRule[] }
+interface TmRule {
+  name?: string; contentName?: string; match?: string; begin?: string; end?: string; include?: string;
+  captures?: Record<string, TmCapture>; beginCaptures?: Record<string, TmCapture>; endCaptures?: Record<string, TmCapture>;
+  patterns?: TmRule[];
+}
+export interface InjectionGrammar {
+  $schema: string;
+  scopeName: string;
+  injectionSelector: string;
+  patterns: { include: string }[];
+}
+
+type Lowered = { re: string; caps: TmCapture[] };
+// The context of an item: the rules enclosing it (outermost first; the last is the immediate one).
+interface Ctx { path: string[]; who: string }
+
+const fail = (who: string, msg: string): never => { throw new Error(`tm: ${who}: ${msg}`); };
+const cc = (s: string) => s.replace(/[\[\]\\^-]/g, '\\$&');
+const captureObject = (caps: TmCapture[]) => Object.fromEntries(caps.map((c, i) => [String(i + 1), c]));
+const ZERO_WIDTH_REFUSED = new Set(['not', 'sameLine', 'noCommentBefore', 'noMultilineFlowBefore', 'notLeftLeaf', 'assignTarget']);
+
+class Lowering {
+  private readonly g: Grammar;
+  private readonly suffix: string;
+  private readonly specText = new Map<RuleExpr, TokenPattern>();   // a `when` sibling item → its text
+  private spec: AttributeEmbed | undefined;                         // the attribute-value embed being contributed
+  readonly embedScopes = new Set<string>();                         // scopes of the embeds lowered (the selector guard)
+
+  constructor(g: Grammar) {
+    this.g = g;
+    // The language suffix of derived punctuation scopes: the scopeName without its kind (`text.`, `source.`).
+    this.suffix = (g.scopeName ?? `source.${g.name}`).split('.').slice(1).join('.');
+  }
+
+  token(name: string): TokenDecl | undefined { return this.g.tokens.find(t => t.name === name); }
+  rule(name: string) { return this.g.rules.find(r => r.name === name); }
+
+  private literalScope(value: string, ctx: Ctx): string | undefined {
+    const rule = ctx.path[ctx.path.length - 1];
+    const c = (this.g.contextualScopes ?? []).find(e => 'literal' in e && e.literal === value && e.within.includes(rule));
+    return c?.scope ?? this.g.scopeOverrides.get(value)?.[0];
+  }
+  private tokenScope(t: TokenDecl, ctx: Ctx): string | undefined {
+    const rule = ctx.path[ctx.path.length - 1];
+    const c = (this.g.contextualScopes ?? []).find(e => 'token' in e && e.token === t.name && e.within.includes(rule));
+    return c?.scope ?? t.scope;
+  }
+  // The embed of a token at this path: the attribute-value embed whose arms are being contributed,
+  // else the content embed with the innermost `within` on the path.
+  embedOf(token: string, path: string[]): EmbedOf | undefined {
+    if (this.spec?.token === token) return this.spec;
+    let best: EmbedOf | undefined, depth = -2;
+    for (const e of contentEmbeds(this.g)) {
+      if (e.token !== token) continue;
+      const d = e.within === undefined ? -1 : path.lastIndexOf(e.within);
+      if (e.within !== undefined && d < 0) continue;
+      if (d > depth) { best = e; depth = d; }
+    }
+    return best;
+  }
+
+  // A token `open body close` (per alternative): the open / close literals and the body pattern.
+  static delimited(p: TokenPattern): { open: string; body: TokenPattern; close: string }[] | null {
+    const branches = typeof p !== 'string' && p.type === 'alt' ? p.items : [p];
+    const out: { open: string; body: TokenPattern; close: string }[] = [];
+    for (const b of branches) {
+      if (typeof b === 'string' || b.type !== 'seq' || b.items.length < 3) return null;
+      const open = b.items[0], close = b.items[b.items.length - 1];
+      if (typeof open !== 'string' || typeof close !== 'string') return null;
+      const mid = b.items.slice(1, -1);
+      out.push({ open, body: mid.length === 1 ? mid[0] : { type: 'seq', items: mid }, close });
+    }
+    return out;
+  }
+  private delimScope(t: TokenDecl, text: string, side: 'begin' | 'end'): TmCapture {
+    const s = this.g.scopeOverrides.get(text)?.[0] ?? (t.string ? `punctuation.definition.string.${side}.${this.suffix}` : undefined);
+    return s ? { name: s } : {};
+  }
+  contentCapture(e: EmbedOf): TmCapture {
+    const scope = e.scope ?? e.language;
+    this.embedScopes.add(scope);
+    return { name: scope, patterns: [{ include: e.include ?? e.language }] };
+  }
+  private embedded(t: TokenDecl, e: EmbedOf, capture: boolean): Lowered {
+    const parts = Lowering.delimited(t.pattern);
+    if (!parts) {
+      const re = tokenPatternToRegex(t.pattern);
+      return capture ? { re: `(${re})`, caps: [this.contentCapture(e)] } : { re: `(?:${re})`, caps: [] };
+    }
+    const res: string[] = [], caps: TmCapture[] = [];
+    for (const p of parts) {
+      const [o, b, c] = [escapeRegex(p.open), tokenPatternToRegex(p.body), escapeRegex(p.close)];
+      if (!capture) { res.push(`${o}${b}${c}`); continue; }
+      res.push(`(${o})(${b})(${c})`);
+      caps.push(this.delimScope(t, p.open, 'begin'), this.contentCapture(e), this.delimScope(t, p.close, 'end'));
+    }
+    return { re: `(?:${res.join('|')})`, caps };
+  }
+  // The multi-line form of an embedded token whose content may span lines: per alternative, a
+  // region from its open delimiter (after `lead`) to its close delimiter.
+  multiLine(t: TokenDecl, e: EmbedOf, lead: Lowered): TmRule[] {
+    const parts = Lowering.delimited(t.pattern);
+    if (!parts) return [];
+    return parts.map(p => {
+      const caps = [...lead.caps, this.delimScope(t, p.open, 'begin')];
+      return {
+        begin: `${lead.re}(${escapeRegex(p.open)})`, beginCaptures: captureObject(caps),
+        end: `(${escapeRegex(p.close)})`, endCaptures: { '1': this.delimScope(t, p.close, 'end') },
+        contentName: e.scope ?? e.language, patterns: [{ include: e.include ?? e.language }],
+      };
+    });
+  }
+
+  // Whether an item begins with `adjacent` (it touches what precedes it).
+  static glued(x: RuleExpr): boolean {
+    switch (x.type) {
+      case 'adjacent': return true;
+      case 'seq': return x.items.length > 0 && Lowering.glued(x.items[0]);
+      case 'quantifier': case 'group': return Lowering.glued(x.body);
+      default: return false;
+    }
+  }
+
+  // Lower an item. `spaced`: a boundary without `adjacent` is optional white space on one line
+  // (a tail item); otherwise (a head) such a boundary is refused.
+  lower(x: RuleExpr, ctx: Ctx, capture: boolean, spaced: boolean): Lowered {
+    switch (x.type) {
+      case 'seq': return this.lowerSeq(x.items, ctx, capture, spaced);
+      case 'alt': {
+        const ls = x.items.map(i => this.lower(i, ctx, capture, spaced));
+        return { re: `(?:${ls.map(l => l.re).join('|')})`, caps: ls.flatMap(l => l.caps) };
+      }
+      case 'group': return this.lower(x.body, ctx, capture, spaced);
+      case 'quantifier': {
+        if (!spaced && !Lowering.glued(x.body) && x.kind !== '?') fail(ctx.who, `a repetition in an attribute's head (rule ${ctx.path[ctx.path.length - 1]}) must begin with \`adjacent\`: its parts touch`);
+        if (x.kind === '?') { const l = this.lower(x.body, ctx, capture, spaced); return { re: `(?:${l.re})?`, caps: l.caps }; }
+        const lead = spaced && !Lowering.glued(x.body) ? '\\s*' : '';
+        const flat = this.lower(x.body, ctx, false, spaced);
+        const re = `(?:${lead}${flat.re})${x.kind}`;
+        if (!capture) return { re, caps: [] };
+        const one = this.lower(x.body, ctx, true, spaced);
+        return { re: `(${re})`, caps: [{ patterns: [{ match: `${lead}${one.re}`, captures: captureObject(one.caps) }] }] };
+      }
+      case 'literal': {
+        const s = this.literalScope(x.value, ctx);
+        return capture && s ? { re: `(${escapeRegex(x.value)})`, caps: [{ name: s }] } : { re: escapeRegex(x.value), caps: [] };
+      }
+      case 'ref': {
+        const r = this.rule(x.name);
+        if (r) {
+          const at = ctx.path.indexOf(r.name);
+          if (at >= 0) fail(ctx.who, `rule ${r.name} is recursive (${[...ctx.path.slice(at), r.name].join(' → ')}): a TextMate pattern is one regex per line; write it as a token, or put the recursion behind a region`);
+          return this.lower(r.body, { ...ctx, path: [...ctx.path, r.name] }, capture, spaced);
+        }
+        const t = this.token(x.name) ?? fail(ctx.who, `'${x.name}' is neither a rule nor a token`);
+        const text = this.specText.get(x);
+        if (text !== undefined) {
+          const s = this.tokenScope(t, ctx), re = tokenPatternToRegex(text);
+          return capture && s ? { re: `(${re})`, caps: [{ name: s }] } : { re: `(?:${re})`, caps: [] };
+        }
+        const e = this.embedOf(t.name, ctx.path);
+        if (e) return this.embedded(t, e, capture);
+        const s = this.tokenScope(t, ctx), re = tokenPatternToRegex(t.pattern);
+        return capture && s ? { re: `(${re})`, caps: [{ name: s }] } : { re: `(?:${re})`, caps: [] };
+      }
+      case 'adjacent': return { re: '', caps: [] };
+      default:
+        return fail(ctx.who, `${ZERO_WIDTH_REFUSED.has(x.type) ? 'the zero-width marker' : 'the rule element'} \`${x.type}\` (rule ${ctx.path[ctx.path.length - 1]}) has no TextMate pattern`);
+    }
+  }
+  private lowerSeq(items: RuleExpr[], ctx: Ctx, capture: boolean, spaced: boolean): Lowered {
+    let re = '';
+    const caps: TmCapture[] = [];
+    let glue = true;   // the first item joins whatever precedes the sequence; its container decided that
+    for (const item of items) {
+      if (item.type === 'adjacent') { glue = true; continue; }
+      if (!glue && !Lowering.glued(item)) {
+        if (!spaced) fail(ctx.who, `rule ${ctx.path[ctx.path.length - 1]}: parts of an attribute's head that do not touch (no \`adjacent\` between them) cannot be one begin`);
+        if (item.type !== 'quantifier' || item.kind === '?') re += '\\s*';
+      }
+      const l = this.lower(item, ctx, capture, spaced);
+      re += l.re; caps.push(...l.caps);
+      glue = false;
+    }
+    return { re, caps };
+  }
+
+  // FIRST characters of an item, as a set of single characters (null: nullable item contributes nothing).
+  first(x: RuleExpr, ctx: Ctx, out: Set<string>, seen: string[] = []): boolean /* nullable */ {
+    switch (x.type) {
+      case 'seq': { for (const i of x.items) if (!this.first(i, ctx, out, seen)) return false; return true; }
+      case 'alt': { let n = false; for (const i of x.items) n = this.first(i, ctx, out, seen) || n; return n; }
+      case 'group': return this.first(x.body, ctx, out, seen);
+      case 'quantifier': { const n = this.first(x.body, ctx, out, seen); return x.kind === '+' ? n : true; }
+      case 'literal': out.add(x.value[0]); return x.value.length === 0;
+      case 'adjacent': return true;
+      case 'ref': {
+        const r = this.rule(x.name);
+        if (r) { if (seen.includes(r.name)) return false; return this.first(r.body, ctx, out, [...seen, r.name]); }
+        const t = this.token(x.name)!;
+        const fs = tokenPatternFirstCharSet(t);
+        if (!fs || fs.nonAscii) fail(ctx.who, `token ${t.name} can begin an attribute's tail with ${fs ? 'a non-ASCII character' : 'nothing'}: the attribute's end (the first character no tail item can start with) is not a character class`);
+        for (const c of fs!.ascii) out.add(String.fromCharCode(c));
+        return false;
+      }
+      default: return true;
+    }
+  }
+
+  // ── attribute position ──
+  // The rules an element's tag holds as attributes: references between the region's `tagOpen` and
+  // `tagClose` literals of an arm, and (transitively) the rules that are a whole arm of one.
+  attributeRules(): Set<string> {
+    const el = this.g.elements;
+    const out = new Set<string>();
+    if (!el) return out;
+    const scanArm = (items: RuleExpr[]) => {
+      let inTag = false;
+      for (const i of items) {
+        if (i.type === 'literal' && i.value === el.tagOpen) { inTag = true; continue; }
+        if (i.type === 'literal' && i.value === el.tagClose) { inTag = false; continue; }
+        if (!inTag) continue;
+        const ref = i.type === 'quantifier' ? i.body : i;
+        if (ref.type === 'ref' && this.rule(ref.name)) out.add(ref.name);
+      }
+    };
+    const walk = (x: RuleExpr) => {
+      if (x.type === 'seq') { scanArm(x.items); x.items.forEach(walk); }
+      else if (x.type === 'alt') x.items.forEach(walk);
+      else if (x.type === 'group' || x.type === 'quantifier') walk(x.body);
+    };
+    for (const r of this.g.rules) walk(r.body);
+    const arms = (x: RuleExpr): RuleExpr[] => x.type === 'alt' ? x.items : [x];
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const name of [...out]) for (const a of arms(this.rule(name)!.body)) {
+        if (a.type === 'ref' && this.rule(a.name) && !out.has(a.name)) { out.add(a.name); grew = true; }
+      }
+    }
+    return out;
+  }
+
+  // One attribute arm → one TextMate rule.
+  attributeArm(arm: RuleExpr, rule: string, host: string[], who: string): TmRule {
+    const el = this.g.elements!;
+    const ctx: Ctx = { path: [rule], who };
+    const items = arm.type === 'seq' ? arm.items : [arm];
+    if (items.length === 0 || items[0].type === 'adjacent') fail(who, `an arm of rule ${rule} starts with \`adjacent\`: an attribute starts after white space or the tag's name`);
+    let split = 1;
+    while (split < items.length && (items[split - 1].type === 'adjacent' || Lowering.glued(items[split]))) split++;
+    const head = this.lowerSeq(items.slice(0, split), ctx, true, false);
+    const tail = items.slice(split);
+    const delims = host.map(cc).join('');
+    const before = `(?<=[\\s${cc(el.tagOpen)}${delims}])`;
+    const firsts = new Set<string>();
+    for (const t of tail) this.first(t, ctx, firsts);
+    const F = [...firsts].map(cc).join('');
+    const boundary = `(?=[${F}\\s${cc(el.closeMarker)}${cc(el.tagClose)}${delims}]|$)`;
+    if (tail.length === 0) return { match: `${before}${head.re}${boundary}`, captures: captureObject(head.caps) };
+    return {
+      begin: `${before}${head.re}${boundary}`, beginCaptures: captureObject(head.caps),
+      end: `(?=\\s*[^${F}\\s])`,
+      patterns: tail.flatMap(t => this.tailItem(t, ctx)),
+    };
+  }
+
+  // A tail item → its patterns inside the attribute's region: the whole item on one line; for an
+  // embedded `open … close` token as its last part, the region of a value whose content spans lines;
+  // for each boundary between its parts, a region from the parts before a line end to the rest.
+  private tailItem(item: RuleExpr, ctx: Ctx): TmRule[] {
+    // Unwrap the item to its top-level sequence of parts (an optional item is optional anyway: the
+    // region's patterns need not match).
+    let x = item, c = ctx;
+    for (;;) {
+      if (x.type === 'quantifier' && x.kind === '?') { x = x.body; continue; }
+      if (x.type === 'group') { x = x.body; continue; }
+      if (x.type === 'ref' && this.rule(x.name)) {
+        if (c.path.includes(x.name)) break;   // lower() reports the recursion
+        c = { ...c, path: [...c.path, x.name] }; x = this.rule(x.name)!.body; continue;
+      }
+      break;
+    }
+    const whole = this.lower(x, c, true, true);
+    const out: TmRule[] = [{ match: whole.re, captures: captureObject(whole.caps) }];
+    if (x.type !== 'seq') return out;
+    const parts = x.items.filter(i => i.type !== 'adjacent');
+    // The last part: an embedded `open … close` token, or an alternation holding such tokens.
+    const last = parts[parts.length - 1];
+    const lead = this.lowerSeq(parts.slice(0, -1), c, true, true);
+    const leadSpaced = { re: `${lead.re}\\s*`, caps: lead.caps };
+    for (const r of last.type === 'alt' ? last.items : [last]) {
+      if (r.type !== 'ref' || this.rule(r.name)) continue;
+      const e = this.embedOf(r.name, c.path);
+      if (e) out.push(...this.multiLine(this.token(r.name)!, e, leadSpaced));
+    }
+    for (let k = 1; k < parts.length; k++) {
+      if (Lowering.glued(parts[k])) continue;
+      const a = this.lowerSeq(parts.slice(0, k), c, true, true), b = this.lowerSeq(parts.slice(k), c, true, true);
+      out.push({ begin: `${a.re}(?=\\s*$)`, beginCaptures: captureObject(a.caps), end: b.re, endCaptures: captureObject(b.caps) });
+    }
+    return out;
+  }
+
+  // The arms of an attribute rule; an arm that is one rule reference is that rule's arms.
+  attributeArms(rule: string, who: string, seen: string[] = []): { arm: RuleExpr; rule: string }[] {
+    const r = this.rule(rule)!;
+    if (seen.includes(rule)) fail(who, `rule ${rule} is recursive (${[...seen, rule].join(' → ')}): a TextMate pattern is one regex per line; write it as a token, or put the recursion behind a region`);
+    const arms = r.body.type === 'alt' ? r.body.items : [r.body];
+    return arms.flatMap(a => a.type === 'ref' && this.rule(a.name) ? this.attributeArms(a.name, who, [...seen, rule]) : [{ arm: a, rule }]);
+  }
+
+  // ── what an injection contributes ──
+  contribution(c: string | { embed: string }, inj: Injection): TmRule[] {
+    const host = inj.host?.attributeDelimiters ?? [];
+    if (typeof c !== 'string') {
+      const who = `injection ${inj.scopeName}, embed '${c.embed}'`;
+      const e = attributeEmbeds(this.g).find(x => x.when.text === c.embed) ?? fail(who, `no attribute-value embed has \`when.text\` '${c.embed}'`);
+      // The arms of the attribute rules that hold the embed's sibling (the attribute's name) as a direct item.
+      const arms = [...this.attributeRules()].flatMap(rule => {
+        const body = this.rule(rule)!.body;
+        return (body.type === 'alt' ? body.items : [body])
+          .filter(arm => arm.type === 'seq' && arm.items.some(i => i.type === 'ref' && i.name === e.when.sibling))
+          .map(arm => ({ arm, rule }));
+      });
+      if (arms.length === 0) fail(who, `no arm of an attribute rule has the token ${e.when.sibling} as a direct item`);
+      if (e.valuePatterns) fail(who, '`valuePatterns` (a TextMate adapter) is not rendered in a contributed attribute');
+      this.spec = e;
+      try {
+        return arms.map(({ arm, rule }) => {
+          for (const i of (arm as { items: RuleExpr[] }).items) if (i.type === 'ref' && i.name === e.when.sibling) this.specText.set(i, e.when.text);
+          return this.attributeArm(arm, rule, host, who);
+        });
+      } finally { this.spec = undefined; this.specText.clear(); }
+    }
+    const who = `injection ${inj.scopeName}, '${c}'`;
+    if (this.rule(c)) {
+      if (!this.attributeRules().has(c)) fail(who, `rule ${c} is not in an attribute position (referenced in an element's tag, or an arm of such a rule)`);
+      return this.attributeArms(c, who).map(({ arm, rule }) => this.attributeArm(arm, rule, host, who));
+    }
+    const t = this.token(c)!;
+    if (!(this.g.elements?.textTokens ?? []).some(x => x.token === c)) fail(who, `token ${c} is not a text token (the root region's \`textTokens\`)`);
+    return [this.textToken(t, { path: [], who })];
+  }
+
+  private textToken(t: TokenDecl, ctx: Ctx): TmRule {
+    const e = this.embedOf(t.name, ctx.path);
+    const parts = Lowering.delimited(t.pattern);
+    if (e && parts && parts.length === 1) {
+      const [p] = parts;
+      return {
+        begin: `(${escapeRegex(p.open)})`, beginCaptures: { '1': this.delimScope(t, p.open, 'begin') },
+        end: `(${escapeRegex(p.close)})`, endCaptures: { '1': this.delimScope(t, p.close, 'end') },
+        contentName: this.contentCapture(e).name, patterns: [{ include: e.include ?? e.language }],
+      };
+    }
+    const l = this.lower({ type: 'ref', name: t.name }, ctx, true, true);
+    return { match: l.re, captures: captureObject(l.caps) };
+  }
+}
+
+const $schema = 'https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json';
+
+// One injectionSelector from the host clauses; every clause excludes the scopes of the embeds the
+// injection itself opens, so it cannot fire again inside a value it embedded (a `:` of a ternary in
+// an embedded expression, preceded by a space, is no attribute).
+function selectorOf(clauses: InjectClause[], guards: Iterable<string>): string {
+  const g = [...guards].map(s => ` -${s}`).join('');
+  return clauses.map(cl => `L:${cl.scope}${(cl.excludes ?? []).map(e => ` -${e}`).join('')}${g}`).join(', ');
+}
+
+/**
+ * The injection grammars of `grammar.manifest.injections`: one stub file per injection (selector +
+ * an include of this grammar's repository key) and the rules for that key, to be placed in this
+ * grammar's repository. Empty for a grammar that declares none.
+ */
+export function generateInjections(grammar: Grammar): { files: InjectionGrammar[]; repository: Record<string, { patterns: TmRule[] }> } {
+  const files: InjectionGrammar[] = [], repository: Record<string, { patterns: TmRule[] }> = {};
+  const main = grammar.scopeName ?? `source.${grammar.name}`;
+  for (const inj of grammar.manifest?.injections ?? []) {
+    const l = new Lowering(grammar);
+    repository[inj.repoKey] = { patterns: inj.contribute.flatMap(c => l.contribution(c, inj)) };
+    files.push({ $schema, scopeName: inj.scopeName, injectionSelector: selectorOf(inj.selector, l.embedScopes), patterns: [{ include: `${main}#${inj.repoKey}` }] });
+  }
+  return { files, repository };
+}
