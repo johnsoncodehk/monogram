@@ -229,11 +229,14 @@ class LexScan {
         const cap = p.max !== undefined ? [if_(ge('n', I(p.max)), [BREAK])] : [];
         if (typeof b !== 'string' && b.type === 'charClass' && classParts(b.items).wide.length === 0) {
           const narrow = classParts(b.items).narrow;
-          // A run over everything but a few single units (`[^<]+`) ends at the first of them: the
-          // target's findAny walks it, as it does a line comment's stop.
-          const stops = b.negate && p.max === undefined && p.min <= 1 && narrow.every(([lo, hi]) => lo === hi) ? [...new Set(narrow.map(([lo]) => lo))].sort((a, c) => a - c) : [];
-          if (stops.length > 0 && stops.length <= 4 && stops.every((c) => c < 0xd800 || c > 0xdfff)) {
-            return [let_('q', this.findAny('p', stops)), ...(p.min === 1 ? [if_(eq('q', 'p'), [NONE])] : []), ret('q')];
+          // A non-empty run over everything but ONE single unit (`[^<]+`, a text run) ends at the first
+          // such unit: the target's findAny walks it. Only this shape: findAny costs a call, and Go's
+          // one IndexByte per stop, so a run that is short (a quoted value `"[^"]*"`, which may be
+          // empty) or has several stops (JSX text `[^{<>}]+`) is cheaper as the loop; measured
+          // (profile of a2040af5: Go +0.7..+1.4% on html-dense, jsx-corpus, html-raw).
+          const stops = b.negate && p.max === undefined && p.min === 1 && narrow.every(([lo, hi]) => lo === hi) ? [...new Set(narrow.map(([lo]) => lo))].sort((a, c) => a - c) : [];
+          if (stops.length === 1 && (stops[0]! < 0xd800 || stops[0]! > 0xdfff)) {
+            return [let_('q', this.findAny('p', stops)), if_(eq('q', 'p'), [NONE]), ret('q')];
           }
           const m = inRanges('c', narrow);
           return [
