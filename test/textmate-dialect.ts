@@ -451,8 +451,10 @@ const textSrc = [
   // The main grammar's own tags and an injection draw the same rule; the derived (role) scopes end with the markup's
   // attribute language in the first (`.html`, html.ts's) and with the grammar's own in the second (`.html.vue`).
   rows.push({ section, id: 'the main grammar draws rule attributes; its derived scopes end with the attribute language', status: 'pass', check: () => {
-    const main = JSON.stringify(generateTmLanguage(vuetpl).repository.attribute);
-    const inj = JSON.stringify(repository['vue-directives']);
+    // a rule with the value handling it includes (shareValues: `<key>-value-<n>`)
+    const withValues = (repo: Record<string, unknown>, key: string) => JSON.stringify(Object.entries(repo).filter(([k]) => k === key || k.startsWith(`${key}-value-`)));
+    const main = withValues(generateTmLanguage(vuetpl).repository, 'attribute');
+    const inj = withValues(repository, 'vue-directives');
     const ok = main.includes('"entity.other.attribute-name.html"') && main.includes('"punctuation.separator.key-value.html"') && main.includes('"string.quoted.double.html"')
       && main.includes('"punctuation.attribute-shorthand.bind.html.vue"') && inj.includes('"punctuation.definition.string.begin.html.vue"') && !inj.includes('"punctuation.definition.string.begin.html"');
     return { ok, saw: main.slice(0, 300) };

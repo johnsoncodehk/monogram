@@ -156,7 +156,7 @@ export const embeds: EmbedDecl[] = [
   { token: RawText, tag: ['script'], language: 'source.js', forceClose: true },
   { token: RawText, tag: ['style'], language: 'source.css', forceClose: true },
   { token: AttrValue, when: { sibling: AttrName, text: seq('on', plus(word)) }, language: 'source.js', string: true },
-  { token: AttrValue, when: { sibling: AttrName, text: 'style' }, language: 'source.css', include: 'source.css#rule-list-innards' },
+  { token: AttrValue, when: { sibling: AttrName, text: 'style' }, language: 'source.css', include: 'source.css#rule-list-innards', scope: 'meta.attribute.style' },
 ];
 // The highlight and parser facts of HTML markup (the markup view, `markupOf`, adds the lexing facts above).
 export const markup: MarkupFacts = {

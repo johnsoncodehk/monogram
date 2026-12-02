@@ -1292,6 +1292,7 @@
         },
         {
           "begin": "(?<=[\\s<\"'])(style)(?=[=\\s/>]|$)",
+          "name": "meta.attribute.style.html",
           "beginCaptures": {
             "1": {
               "name": "entity.other.attribute-name.html"
