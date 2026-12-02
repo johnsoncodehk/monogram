@@ -127,44 +127,104 @@ export interface RegexContext {
   postfixAfterValueTexts?: string[];
 }
 
-/** A raw-text element's embed, selected by a `lang="…"` attribute on the start tag. */
-export interface RawEmbed {
-  default: string;                  // embed scope when no (or an unlisted) lang= attribute
-  lang?: Record<string, string>;    // lang attribute value → embed scope (e.g. { ts: 'source.ts' })
-  // Whether the embedded language can swallow the close tag mid-line or leave an open construct at
-  // the close that misreads it — i.e. whether the body must FORCE-CLOSE mid-line and FORCE-UNWIND an
-  // open embedded region at the close tag. TRUE for `<script>` (JS `//</script>` on one line must
-  // still close — tmbundle#85; an unterminated `type T =` must unwind before `</script>` is read as
-  // type-args — #5538/#2060): the body uses a `begin/while` open region whose `.*` drops at the first
-  // line CONTAINING the close, plus separate close-LINE rules. That `while` drop is what makes a non-
-  // first DIALECT's close-line content land on a lang-INDEPENDENT close rule (only the first fires),
-  // so a multi-dialect `forceClose` embed cannot keep per-dialect close lines — script accepts this
-  // (mid-line force-close is the priority for JS). FALSE (the default for a `{ default, lang }` embed)
-  // is for a well-behaved embed like CSS — no greedy line-comment swallows `</style>`, nothing leaves
-  // an open construct — so the body uses a lookahead-`end` region (matching the official Vue grammar):
-  // the embed stays active up to `</tag` so a WITH-CONTENT close line keeps its DIALECT (issue #43).
+/** Which language tokenizes a token's CONTENT (`Grammar.embeds`, one list for every embed the
+ *  grammar declares). Not syntax: the parser keeps the token opaque; a highlighter hands its content
+ *  to another grammar. Each entry is one of three kinds, told by which of `tag` / `when` it has (the
+ *  type admits no other combination):
+ *   - a RAW-TEXT body (`tag`): `token` is the raw-text token of an element region's `rawText`
+ *     declaration, and the entry applies to the body of the elements named in `tag`;
+ *   - an ATTRIBUTE VALUE (`when`): `token` is the attribute's value token, and the entry applies
+ *     where the attribute name (`when.sibling`) matches `when.text`;
+ *   - a token's CONTENT (neither): wherever the token is read, or only inside the rule `within`.
+ *  Readers go through src/grammar/embeds.ts. */
+export type Embed = RawTextEmbed | AttributeEmbed | ContentEmbed;
+/** A raw-text body's embed (`tag`). */
+export interface RawTextEmbed {
+  token: string;                    // the raw-text token (a token NAME here; a TokenRef in `defineGrammar`)
+  // Raw text: the element tag names whose body this is, or '*': ANY element whose start tag selects
+  // one of `lang` (the Vue SFC custom-block convention, `<i18n lang="yaml">`; `lang` required, no
+  // `language`). The markup TextMate grammar renders a '*' entry before the named tags, so a `lang`
+  // value it lists wins over a named tag's default.
+  tag: string[] | '*';
+  language?: string;                // the body's language when no `lang` value selects one
+  // The start tag's `lang="…"` attribute value → the embedded grammar's scope (`{ ts: 'source.ts' }`).
+  // The dialects are tried before the default; an unlisted value takes the default.
+  lang?: Record<string, string>;
+  // Raw text, TextMate only: whether the embedded language can swallow the close tag mid-line or
+  // leave an open construct at the close that misreads it, i.e. whether the body must FORCE-CLOSE
+  // mid-line and FORCE-UNWIND an open embedded region at the close tag. TRUE for `<script>` (JS
+  // `//</script>` on one line must still close: tmbundle#85; an unterminated `type T =` must unwind
+  // before `</script>` is read as type-args: #5538/#2060): the body uses a `begin/while` open region
+  // whose `.*` drops at the first line CONTAINING the close, plus separate close-LINE rules. That
+  // `while` drop is what makes a non-first DIALECT's close-line content land on a lang-INDEPENDENT
+  // close rule (only the first fires), so a multi-dialect `forceClose` embed cannot keep
+  // per-dialect close lines; script accepts this (mid-line force-close is the priority for JS).
+  // ABSENT is for a well-behaved embed like CSS (no greedy line comment swallows `</style>`,
+  // nothing leaves an open construct): the body is a lookahead-`end` region (as the official Vue
+  // grammar does), the embed stays active up to `</tag`, so a WITH-CONTENT close line keeps its
+  // DIALECT (issue #43). A fact about the embedded language's TextMate grammar, stated where the
+  // embed is; the element-region TextMate path does not carry it (refused there).
   forceClose?: boolean;
-  // Whether the DEFAULT dialect's body is MARKUP in which an element of the block's own tag name
-  // NESTS, so the block ends at the MATCHING close tag rather than the first one. TRUE for Vue's
-  // `<template>`: its HTML body holds `<template v-if>` / `<template #slot>` elements, and Vue's SFC
-  // parser parses a root `<template>` without `lang` (or `lang="html"`) as markup while it reads every
-  // other root block, and a `<template lang="…">` of another language, as raw text up to the first
-  // close tag; the `lang` dialects keep that first-close shape. A nested element is tokenized by the
-  // host: its tag with the host's tag scopes, its start tag's attributes by the host's attribute rules
-  // inside a `meta.tag.<name>` region (so a markup `inject` aimed at tags applies there), its body by
-  // the default embed again (recursively). Cannot be combined with `forceClose` (a line holding any
-  // close tag drops that body). ABSENT / false → the body ends at the first close tag.
-  // TRANSITION: syntax stated as an option. End state: the template language's syntax is grammar
-  // rules and the TextMate injection is derived from them; this option is removed when that derivation lands.
+  when?: never; within?: never; include?: never; scope?: never; valuePatterns?: never;
+}
+/** An attribute value's embed (`when`). */
+export interface AttributeEmbed {
+  token: string;                    // the attribute's value token
+  // Attribute value: the token of the same arm that must match `text` (the attribute name). The
+  // name ends where an attribute name ends (white space, the assign character, the tag close or
+  // the close marker), so `data-on…` does not match `seq('on', …)` at a later position.
+  when: { sibling: string; text: TokenPattern };
+  language: string;                 // the embedded grammar's scope
+  include?: string;                 // what tokenizes it when not the whole `language` (`source.css#rule-list-innards`)
+  // Attribute value, TextMate only. ADAPTER onto a foreign grammar's public repository keys: an
+  // EXPLICIT list of TextMate patterns that REPLACES `include` inside the value span (the quote
+  // bounding is unchanged), for a value that is a small grammar of its own (Vue `generic="…"`: a TS
+  // type-PARAMETER list, comments + a variance keyword + types + commas + `=` defaults, mirroring
+  // the hand-written `vue-directives-generic-attr` through `source.ts#comment` / `#type` / ...).
+  valuePatterns?: RepoAlias[];
+  tag?: never; lang?: never; forceClose?: never; within?: never; scope?: never;
+}
+/** A token's content embedded where the token is read (a template directive's value, the inside of a
+ *  text token such as `{{ … }}`). The TextMate rule lowering (src/editor/tm-rule-lowering.ts) renders
+ *  it in the parts an injection contributes; no other generator reads it yet. */
+export interface ContentEmbed {
+  token: string;
+  // Only where the token is read inside this rule (some rule on the path from the contributed part
+  // down to the token: a value in `Value` inside `Directive` is within 'Directive'); the innermost
+  // matching `within` wins over an entry without one. ABSENT: wherever the token is read.
+  within?: string;
+  language: string;                 // the embedded grammar's scope
+  include?: string;                 // what tokenizes the content (`source.ts#expression`); ABSENT: `language`
+  scope?: string;                   // the scope over the content; ABSENT: `language`
+  tag?: never; when?: never; lang?: never; forceClose?: never; valuePatterns?: never;
+}
+
+/** A raw-text element's MARKUP body (`MarkupFacts.templateBody`, per tag): syntax of a template
+ *  language stated as options, read only by the markup TextMate grammar.
+ *  TRANSITION (ref-exceptions): they were `RawEmbed` fields beside the embed; they are syntax, not
+ *  embeds, so they wait here, unchanged in meaning. End state: the template language's syntax is
+ *  grammar rules (an element arm whose tag is the block's own name; case-sensitive void tags) and
+ *  the TextMate rendering is derived from them. Exit: the template body landing deletes this type. */
+export interface TemplateBody {
+  // Whether the DEFAULT embed's body (the embed's `language`, no `lang` dialect) is MARKUP in which
+  // an element of the block's own tag name NESTS, so the block ends at the MATCHING close tag rather
+  // than the first one. TRUE for Vue's `<template>`: its HTML body holds `<template v-if>` /
+  // `<template #slot>` elements, and Vue's SFC parser parses a root `<template>` without `lang` (or
+  // `lang="html"`) as markup while it reads every other root block, and a `<template lang="…">` of
+  // another language, as raw text up to the first close tag; the `lang` dialects keep that
+  // first-close shape. A nested element is tokenized by the host: its tag with the host's tag
+  // scopes, its start tag's attributes by the host's attribute rules inside a `meta.tag.<name>`
+  // region (so a markup `inject` aimed at tags applies there), its body by the default embed again
+  // (recursively). Cannot be combined with the embed's `forceClose` (a line holding any close tag
+  // drops that body). ABSENT / false → the body ends at the first close tag.
   nests?: boolean;
-  // Tag NAMES that, in the DEFAULT dialect's markup body, are not elements of the embedded language but
-  // COMPONENTS of the template language (Vue: a capitalised name, `<Div />`, `<MyComp>`). Such a start tag
-  // is tokenized by the host — the host's tag scopes, its attributes by the host's attribute rules inside a
-  // `meta.tag.<name>` region (where a markup inject aimed at tags applies) — and may end with `/>`; the
-  // embedded grammar would read `<Div />` as its own `<div>` (whose `/` an HTML grammar flags). The close
-  // tag stays the embed's. Cannot be combined with `forceClose`. ABSENT → every tag is the embed's.
-  // TRANSITION: syntax stated as an option. End state: the template language's syntax is grammar
-  // rules and the TextMate injection is derived from them; this option is removed when that derivation lands.
+  // Tag NAMES that, in the DEFAULT embed's markup body, are not elements of the embedded language but
+  // COMPONENTS of the template language (Vue: a capitalised name, `<Div />`, `<MyComp>`). Such a start
+  // tag is tokenized by the host (the host's tag scopes, its attributes by the host's attribute rules
+  // inside a `meta.tag.<name>` region, where a markup inject aimed at tags applies) and may end with
+  // `/>`; the embedded grammar would read `<Div />` as its own `<div>` (whose `/` an HTML grammar
+  // flags). The close tag stays the embed's. Cannot be combined with `forceClose`. ABSENT → every
+  // tag is the embed's.
   componentName?: TokenPattern;
 }
 
@@ -221,15 +281,14 @@ export interface ElementRegion {
   // its whole body up to `tagOpen + closeMarker + name` is ONE `token` (none when the body is
   // empty; to the end of the file when no close tag follows), and the close tag is lexed as
   // usual. `ignoreCase`: the name and the close tag match case-insensitively (HTML `<SCRIPT>`).
-  // `embed` (per tag name: the embedded language's scope) is highlighter data, as in
-  // `MarkupConfig.rawText`; the lexer does not read it.
+  // Which language tokenizes the body is not declared here: `Grammar.embeds` (an entry with `tag`).
   //   unlessBodyStarts — the body is NOT raw when this pattern matches at its start (the unit after
   //   the open tag's `tagClose`): the element then has ordinary children. E.g. a `<style>` whose
   //   first non-blank character is the hole opener holds an expression, not CSS.
   //   ignoreSelfClose — a `closeMarker` right before such an open tag's `tagClose` is no token:
   //   the tag opens the raw body (HTML: a non-void element's self-closing flag is ignored, so
   //   `<script/>` opens script data).
-  rawText?: { tags: string[]; token: string; ignoreCase?: boolean; unlessBodyStarts?: TokenPattern; embed?: Record<string, string | RawEmbed>; ignoreSelfClose?: boolean }[];
+  rawText?: { tags: string[]; token: string; ignoreCase?: boolean; unlessBodyStarts?: TokenPattern; ignoreSelfClose?: boolean }[];
   // TAG START: a `tagOpen` opens a tag (open or close) only when the unit right after it is one
   // of this one-unit class; any other `tagOpen` is not a tag: in the children it is TEXT (the text
   // run goes on over it), in code it is lexed by the ordinary scan. ABSENT → every `tagOpen`
@@ -326,40 +385,13 @@ export interface MarkupConfig {
   // directive `@update:show.once`); the parsers take them, while the markup renderers (TextMate,
   // Monarch, tree-sitter) refuse the grammar until attributes are derived from the rules.
   attributeNameToken?: string;
-  // Attributes whose VALUE is embedded source, selected by a name pattern (HTML event handlers:
-  // `on*`→source.js, like the official). The value is CAPTURE-embedded (bounded to the quoted
-  // span) via the SAME helper Vue directive values use — so the embedded grammar can't run past
-  // the closing quote (the #5012 fix), and a derived JS grammar reads `//` inside a string as
-  // string content, not a comment (the official hand-rolls a `//` splitter here and mis-fires:
-  // textmate/html.tmbundle#113). Highlight-only; the parser never sees attribute values as code.
-  // `include` (optional) overrides what the value is tokenized BY when it differs from the embed
-  // SCOPE — e.g. an inline `style="…"` carries a CSS *declaration list* (no selector/braces), so it
-  // embeds scope `source.css` but is tokenized by `source.css#rule-list-innards` (property:value),
-  // not the stylesheet root (which would mis-read `color:red` as a selector). Defaults to `embed`.
-  // `valuePatterns` (optional) overrides the single `include` with an EXPLICIT list of TextMate
-  // patterns to tokenize the value by — for a value that is not one homogeneous embed but a small
-  // grammar of its own (Vue `generic="…"` is a TS type-PARAMETER list: comments + a variance
-  // keyword + types + commas + `=` defaults). Each entry is a plain fragment ({include} or
-  // {name,match}); when present it REPLACES `include` inside the value span (the quote bounding is
-  // unchanged). Lets an embed mirror a hand-written grammar's value rule verbatim (e.g. Volar's
-  // `vue-directives-generic-attr`) using the host's PUBLIC repository keys.
-  attributeEmbed?: { namePattern: TokenPattern; embed: string; include?: string; valuePatterns?: RepoAlias[] }[];
-  // Elements whose content is raw (CDATA-like): after the start tag's `tagClose`,
-  // everything up to the matching `tagOpen+closeMarker+name` is one `token`. `embed`
-  // optionally maps a tag → the grammar scope to embed in its body (e.g. Vue SFC blocks:
-  // template→text.html.basic, script→source.js, style→source.css); without it the body
-  // is scoped by `token` (HTML's script/style convention → source.js/css). A tag may
-  // instead map to `{ default, lang }` to pick the embed by a `lang="…"` attribute on the
-  // start tag (Vue: `<script lang="ts">`→source.ts, `<style lang="scss">`→source.css.scss).
-  rawText?: { tags: string[]; token: string; embed?: Record<string, string | RawEmbed> };
-  // Custom-block embeds: ANY top-level block tag (not just the named rawText ones) whose start
-  // tag carries `lang="<lang>"` embeds the mapped scope in its body — the Vue SFC custom-block
-  // convention (`<i18n lang="yaml">`→source.yaml, `<docs lang="md">`→text.html.markdown, also
-  // `<script lang="coffee">`, `<style lang="sass">`). Keyed by lang → embed scope; matches a
-  // generic tag name and closes on its backreferenced `</tag>`. Tried BEFORE the named rawText
-  // blocks, so an exotic lang wins over a named block's default (a `<script lang="coffee">`
-  // embeds source.coffee, not the script default). The common langs stay on the named blocks.
-  customBlockEmbed?: Record<string, string>;
+  // Elements whose content is raw (CDATA-like): after the start tag's `tagClose`, everything up to
+  // the matching `tagOpen+closeMarker+name` is one `token`. The language of a body is the grammar's
+  // `embeds` (an entry with `tag`); without one the body is scoped by `token`.
+  rawText?: { tags: string[]; token: string };
+  // TRANSITION: syntax of a raw-text element's markup body, per tag (see `TemplateBody`). Exit: the
+  // template body landing.
+  templateBody?: Record<string, TemplateBody>;
   comment?: { open: string; close: string; token: string }; // e.g. `<!--` … `-->`
   // Void elements (`<br>`, `<img>`, `<meta>`, …) — no children, no close tag. The
   // lexer RETAGS an OPEN void-tag name from the identifier token to `voidNameToken`,
@@ -400,7 +432,7 @@ export interface MarkupConfig {
 /** What a markup grammar declares beside its root region (`elements` with `entry: 'root'`, which
  *  holds every lexing fact): highlight and parser facts. `markupOf` (src/grammar/markup-view.ts)
  *  derives the whole `MarkupConfig` view from the two. */
-export type MarkupFacts = Pick<MarkupConfig, 'attributeQuotes' | 'attributeLanguage' | 'attributeEmbed' | 'customBlockEmbed' | 'entity' | 'optionalEndTags' | 'inject'>;
+export type MarkupFacts = Pick<MarkupConfig, 'attributeQuotes' | 'attributeLanguage' | 'templateBody' | 'entity' | 'optionalEndTags' | 'inject'>;
 
 /** Character entities in markup text (HTML `&amp;` / `&#169;` / `&#xAB;`). All DATA, so the
  *  emitter hardcodes nothing HTML-specific. `prefix`+`terminator` delimit an entity; `numericMarker`
@@ -470,19 +502,19 @@ export interface MarkupInject {
     // TRANSITION: syntax stated as an option. End state: the template language's syntax is grammar
     // rules and the TextMate injection is derived from them; this option is removed when that derivation lands.
     modifier?: string;
-    // Attributes whose VALUE embeds a language inside the injected tags, in the shape of
-    // `MarkupConfig.attributeEmbed` (Vue: `style="…"` → source.css#rule-list-innards, which a host
+    // Attributes whose VALUE embeds a language inside the injected tags, by an attribute-name pattern
+    // (Vue: `style="…"` → source.css#rule-list-innards, which a host
     // template grammar may leave a flat string). Delimited like a directive; the name is scoped
     // `nameScope`, the `=` `eqScope`, the quotes `valueString`. ABSENT → none.
     // TRANSITION: syntax stated as an option. End state: the template language's syntax is grammar
     // rules and the TextMate injection is derived from them; this option is removed when that derivation lands.
-    attributeEmbed?: MarkupConfig['attributeEmbed'];
+    attributeEmbed?: { namePattern: TokenPattern; embed: string; include?: string; valuePatterns?: RepoAlias[] }[];
   };
 }
 
 /** A small TextMate-rule fragment a grammar may inline as DATA — either a reuse `include` of an
  *  existing internal repository key, or an inline `match` with a scope `name` (e.g. an attribute
- *  value sub-pattern; see `MarkupConfig.attributeEmbed.valuePatterns`). gen-textmate passes it through
+ *  value sub-pattern; see `Embed.valuePatterns`). gen-textmate passes it through
  *  verbatim, so it stays language-agnostic (the engine never inspects the strings). */
 export interface RepoAlias {
   include?: string;   // e.g. '#type-inner'  (reuse an existing internal key)
@@ -844,6 +876,9 @@ export interface Grammar<R extends string = string> {
   scopeName?: string;  // declared TextMate scope name (e.g. source.ts); its suffix drives every scope's language tag
   markup?: MarkupFacts;  // a markup file's highlight and parser facts; its lexing facts are its root region's (`elements`, entry 'root')
   elements?: ElementRegion;  // opt-in element regions entered from code (JSX); absent → byte-identical lexer
+  // Which language tokenizes a token's content (see `Embed`): highlighter data, read through
+  // `embedsOf` (src/grammar/embeds.ts); no parser reads it. Absent → none.
+  embeds?: Embed[];
   indent?: IndentConfig;  // opt-in indentation-sensitive tokenization (YAML); absent → byte-identical token stream
   newline?: NewlineConfig;  // opt-in NEWLINE-sensitive tokenization, independent of indent (no indent stack): a NEWLINE token at every block-context line break
   expressionRule?: string;  // name of the rule that produces an EXPRESSION: the rule a template reference's `${…}` holes parse with unless the reference names another (RuleExpr ref.hole), and the rule gen-textmate derives a `#expression` sub-grammar from (for expression-only embeds, e.g. Vue `{{ }}`)
@@ -894,31 +929,6 @@ export interface Grammar<R extends string = string> {
   // vuejs/language-tools' files). All DATA the grammar declares; gen emits a pasteable
   // `<name>.contributes.json` snippet. Absent → no manifest emitted.
   manifest?: ContributesManifest;
-  // Which language tokenizes a token's CONTENT (see Embed). Read by the TextMate rule lowering
-  // (src/editor/tm-rule-lowering.ts) for the parts an injection contributes; no other generator
-  // reads it yet.
-  embeds?: Embed[];
-}
-
-/**
- * An EMBED: the content of a token is tokenized by another language (a template directive's value IS
- * an expression of the script's language). Not syntax of this grammar: the parser keeps the token
- * opaque. ONE list for every embed (MERGE POINT: land/grammar-embeds introduces this same list for
- * raw-text and attribute embeds; the two declarations are merged into one when both are on master).
- * Token and rule names are the grammar's own (as in `elements`).
- */
-export interface Embed {
-  token: string;                // the token whose content is embedded
-  // A rule that must ENCLOSE the token's reference: some rule on the path from the contributed part
-  // down to the token (a directive's value sits in `Value` inside `Directive`: within 'Directive').
-  // The innermost matching `within` wins. ABSENT → the token's content is embedded everywhere.
-  within?: string;
-  // Only where a token of the same arm of `within` (a direct item of that arm) has this text: an
-  // attribute named `style`. Needs `within`.
-  when?: { sibling: string; text: TokenPattern };
-  language: string;             // the embedded grammar's scope (e.g. `source.css`)
-  include?: string;             // what tokenizes the content (e.g. `source.ts#expression`); ABSENT → `language`
-  scope?: string;               // the scope over the content; ABSENT → `language`
 }
 
 /**

@@ -5,7 +5,7 @@
 // injection (`markup.inject`) of the Vue extension gives today, on the grammar's own parts.
 // Test-local: replaced by test/fixtures/vuetpl.ts when land/template-parsing is on master.
 import { token, rule, defineGrammar, many, opt, alt, seq, oneOf, noneOf, range, star, plus, anyChar, adjacent } from '../../src/api.ts';
-import { tokens as H, markup as htmlMarkup, elements as htmlElements } from '../../html.ts';
+import { tokens as H, markup, elements as htmlElements } from '../../html.ts';
 
 const word = oneOf(range('A', 'Z'), range('a', 'z'), range('0', '9'), '_');
 const space = oneOf('\t', '\n', '\f', '\r', ' ');
@@ -50,7 +50,6 @@ const elements = {
   tagTokens: (htmlElements.tagTokens ?? []).filter((t) => typeof t !== 'string'),
   textTokens: [{ token: 'Interpolation' }, ...(htmlElements.textTokens ?? [])],
 };
-const { attributeEmbed: _, ...markup } = htmlMarkup;
 
 const name = 'entity.other.attribute-name.html.vue', sep = 'punctuation.separator.key-value.html.vue';
 const ts = { language: 'source.ts', include: 'source.ts#expression', scope: 'source.ts.embedded.html.vue' };
@@ -86,11 +85,11 @@ export default defineGrammar({
     { token: Name, within: [Arg, Directive, Attr], scope: name },
   ],
   embeds: [
-    { token: 'AttrValue', within: 'Directive', ...ts },
-    { token: 'UnquotedValue', within: 'Directive', ...ts },
-    { token: 'DynArg', within: 'Arg', ...ts },
-    { token: 'Interpolation', ...ts },
-    { token: 'AttrValue', within: 'Attr', when: { sibling: 'Name', text: 'style' }, language: 'source.css', include: 'source.css#rule-list-innards' },
+    { token: AttrValue, within: Directive, ...ts },
+    { token: UnquotedValue, within: Directive, ...ts },
+    { token: DynArg, within: Arg, ...ts },
+    { token: Interpolation, ...ts },
+    { token: AttrValue, when: { sibling: Name, text: 'style' }, language: 'source.css', include: 'source.css#rule-list-innards' },
   ],
   manifest: {
     injections: [

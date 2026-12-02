@@ -326,8 +326,7 @@ for (const [name, file, g] of [['jsx', 'javascriptreact.monarch.json', jsx], ['t
   // a declaration without an embed: the body is the raw token's own scope
   {
     let m2: MonarchLanguage | null = null;
-    const el = textDialect.elements!;
-    const plain = () => (m2 ??= generateMonarch({ ...textDialect, elements: { ...el, rawText: [{ tags: ['style'], token: 'StyleBody' }, ...el.rawText!.slice(1)] } } as Grammar));
+    const plain = () => (m2 ??= generateMonarch({ ...textDialect, embeds: textDialect.embeds!.filter(e => e.token !== 'StyleBody') } as Grammar));
     // the raw token's Monarch token, as the generator maps its scope (`meta.embedded.block.css`)
     const bodyTok = () => tokenAt(plain(), rsrc, '.a', 0).token;
     tokRow('without an embed a raw body is one token of the raw token\'s scope; its `{` opens no hole', 'pass', undefined, plain, rsrc, '{ color', 0, t => t === bodyTok() && !t.startsWith('embedded.') && t !== 'delimiter.bracket');

@@ -30,7 +30,11 @@
 //   position, zero-width markers other than `adjacent`, `sep` and operator markers, a head with a
 //   non-adjacent boundary, an arm starting with `adjacent`, a tail whose first characters include a
 //   non-ASCII one, a `when` embed whose sibling is no direct item of any arm.
-import type { Embed, Grammar, InjectClause, Injection, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
+import type { AttributeEmbed, ContentEmbed, Grammar, InjectClause, Injection, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
+import { attributeEmbeds, contentEmbeds } from '../grammar/embeds.ts';
+
+// What an embed tells the lowering: the language, what tokenizes the content, the scope over it.
+type EmbedOf = ContentEmbed | AttributeEmbed;
 import { tokenPatternFirstCharSet, tokenPatternToRegex } from '../grammar/token-pattern.ts';
 import { escapeRegex } from '../grammar/grammar-utils.ts';
 
@@ -60,7 +64,7 @@ class Lowering {
   private readonly g: Grammar;
   private readonly suffix: string;
   private readonly specText = new Map<RuleExpr, TokenPattern>();   // a `when` sibling item → its text
-  private spec: Embed | undefined;                                  // the `when` embed being contributed
+  private spec: AttributeEmbed | undefined;                         // the attribute-value embed being contributed
   readonly embedScopes = new Set<string>();                         // scopes of the embeds lowered (the selector guard)
 
   constructor(g: Grammar) {
@@ -82,12 +86,13 @@ class Lowering {
     const c = (this.g.contextualScopes ?? []).find(e => 'token' in e && e.token === t.name && e.within.includes(rule));
     return c?.scope ?? t.scope;
   }
-  // The embed of a token at this path: the innermost `within` on the path; a `when` embed only while
-  // its arms are being contributed.
-  embedOf(token: string, path: string[]): Embed | undefined {
-    let best: Embed | undefined, depth = -2;
-    for (const e of this.g.embeds ?? []) {
-      if (e.token !== token || (e.when && e !== this.spec)) continue;
+  // The embed of a token at this path: the attribute-value embed whose arms are being contributed,
+  // else the content embed with the innermost `within` on the path.
+  embedOf(token: string, path: string[]): EmbedOf | undefined {
+    if (this.spec?.token === token) return this.spec;
+    let best: EmbedOf | undefined, depth = -2;
+    for (const e of contentEmbeds(this.g)) {
+      if (e.token !== token) continue;
       const d = e.within === undefined ? -1 : path.lastIndexOf(e.within);
       if (e.within !== undefined && d < 0) continue;
       if (d > depth) { best = e; depth = d; }
@@ -112,12 +117,12 @@ class Lowering {
     const s = this.g.scopeOverrides.get(text)?.[0] ?? (t.string ? `punctuation.definition.string.${side}.${this.suffix}` : undefined);
     return s ? { name: s } : {};
   }
-  contentCapture(e: Embed): TmCapture {
+  contentCapture(e: EmbedOf): TmCapture {
     const scope = e.scope ?? e.language;
     this.embedScopes.add(scope);
     return { name: scope, patterns: [{ include: e.include ?? e.language }] };
   }
-  private embedded(t: TokenDecl, e: Embed, capture: boolean): Lowered {
+  private embedded(t: TokenDecl, e: EmbedOf, capture: boolean): Lowered {
     const parts = Lowering.delimited(t.pattern);
     if (!parts) {
       const re = tokenPatternToRegex(t.pattern);
@@ -134,7 +139,7 @@ class Lowering {
   }
   // The multi-line form of an embedded token whose content may span lines: per alternative, a
   // region from its open delimiter (after `lead`) to its close delimiter.
-  multiLine(t: TokenDecl, e: Embed, lead: Lowered): TmRule[] {
+  multiLine(t: TokenDecl, e: EmbedOf, lead: Lowered): TmRule[] {
     const parts = Lowering.delimited(t.pattern);
     if (!parts) return [];
     return parts.map(p => {
@@ -350,14 +355,20 @@ class Lowering {
     const host = inj.host?.attributeDelimiters ?? [];
     if (typeof c !== 'string') {
       const who = `injection ${inj.scopeName}, embed '${c.embed}'`;
-      const e = (this.g.embeds ?? []).find(x => x.when && x.when.text === c.embed) ?? fail(who, `no embed has \`when.text\` '${c.embed}'`);
-      const arms = this.attributeArms(e.within!, who).filter(({ arm }) => arm.type === 'seq' && arm.items.some(i => i.type === 'ref' && i.name === e.when!.sibling));
-      if (arms.length === 0) fail(who, `no arm of rule ${e.within} has the token ${e.when!.sibling} as a direct item`);
-      if (!this.attributeRules().has(e.within!)) fail(who, `rule ${e.within} is not in an attribute position (referenced in an element's tag, or an arm of such a rule)`);
+      const e = attributeEmbeds(this.g).find(x => x.when.text === c.embed) ?? fail(who, `no attribute-value embed has \`when.text\` '${c.embed}'`);
+      // The arms of the attribute rules that hold the embed's sibling (the attribute's name) as a direct item.
+      const arms = [...this.attributeRules()].flatMap(rule => {
+        const body = this.rule(rule)!.body;
+        return (body.type === 'alt' ? body.items : [body])
+          .filter(arm => arm.type === 'seq' && arm.items.some(i => i.type === 'ref' && i.name === e.when.sibling))
+          .map(arm => ({ arm, rule }));
+      });
+      if (arms.length === 0) fail(who, `no arm of an attribute rule has the token ${e.when.sibling} as a direct item`);
+      if (e.valuePatterns) fail(who, '`valuePatterns` (a TextMate adapter) is not rendered in a contributed attribute');
       this.spec = e;
       try {
         return arms.map(({ arm, rule }) => {
-          for (const i of (arm as { items: RuleExpr[] }).items) if (i.type === 'ref' && i.name === e.when!.sibling) this.specText.set(i, e.when!.text);
+          for (const i of (arm as { items: RuleExpr[] }).items) if (i.type === 'ref' && i.name === e.when.sibling) this.specText.set(i, e.when.text);
           return this.attributeArm(arm, rule, host, who);
         });
       } finally { this.spec = undefined; this.specText.clear(); }

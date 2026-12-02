@@ -29,12 +29,12 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import vsctm from 'vscode-textmate';
 import onig from 'vscode-oniguruma';
-import { token, rule, defineGrammar, seq, oneOf, range, star, plus, opt, many, alt, noneOf, adjacent, sameLine, type RuleRef, type TokenRef } from '../src/api.ts';
+import { token, rule, defineGrammar, seq, oneOf, range, star, plus, opt, many, alt, noneOf, adjacent, sameLine, type RuleRef, type TokenRef, type EmbedDecl } from '../src/api.ts';
 import { generateInjections } from '../src/editor/tm-rule-lowering.ts';
 import tplLowering from './fixtures/tpl-lowering.ts';
 import { generateTmLanguage } from '../src/editor/gen-textmate.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
-import type { Embed, Grammar } from '../src/grammar/types.ts';
+import type { Grammar } from '../src/grammar/types.ts';
 import dialect from './fixtures/elementdialect.ts';
 import textDialect from './fixtures/textdialect.ts';
 import tplattr from './fixtures/tplattr.ts';
@@ -395,7 +395,7 @@ const textSrc = [
   const Val = token(seq('"', star(noneOf('"')), '"'), { string: true });
   const Txt = token(plus(noneOf('<')));
   // A one-element markup language whose tag holds `Attr`, contributing `contribute` as an injection.
-  const mini = (Attr: RuleRef, more: Record<string, RuleRef>, contribute: (string | { embed: string })[], extra: { tokens?: Record<string, TokenRef>; embeds?: Embed[] } = {}) => {
+  const mini = (Attr: RuleRef, more: Record<string, RuleRef>, contribute: (string | { embed: string })[], extra: { tokens?: Record<string, TokenRef>; embeds?: EmbedDecl[] } = {}) => {
     const Element = rule(() => [['<', word, many(Attr), '>']]);
     const Doc = rule(() => [[many(alt(Element, Txt))]]);
     return () => generateInjections(defineGrammar({
@@ -410,7 +410,7 @@ const textSrc = [
   { const A = rule(() => [['@', adjacent, word]]);
     throwsRow('refused: a rule in no attribute position', mini(A, {}, ['Doc']), /rule Doc is not in an attribute position/);
     throwsRow('refused: a token that is no text token', mini(A, {}, ['Val']), /token Val is not a text token/);
-    throwsRow('refused: an unknown `when` embed', mini(A, {}, [{ embed: 'style' }]), /no embed has `when.text` 'style'/); }
+    throwsRow('refused: an unknown `when` embed', mini(A, {}, [{ embed: 'style' }]), /no attribute-value embed has `when.text` 'style'/); }
   { const A = rule(() => [['@', sameLine, word]]);
     throwsRow('refused: a zero-width marker other than `adjacent`', mini(A, {}, ['Attr']), /the zero-width marker `sameLine` \(rule Attr\) has no TextMate pattern/); }
   { const Arg = rule(() => [[word, ':', word]]), A = rule(() => [['@', adjacent, Arg]]);
@@ -420,7 +420,11 @@ const textSrc = [
   { const Wide = token(plus(noneOf(' ', '>'))), A = rule(() => [['@', adjacent, word, opt(Wide)]]);
     throwsRow('refused: a tail that can start with a non-ASCII character', mini(A, {}, ['Attr'], { tokens: { Wide } }), /token Wide can begin an attribute's tail with a non-ASCII character/); }
   { const Key = rule(() => [[word]]), A = rule(() => [[Key, opt('=', Val)]]);
-    throwsRow('refused: a `when` embed whose sibling is no direct item', mini(A, { Key }, [{ embed: 'style' }], { embeds: [{ token: 'Val', within: 'Attr', when: { sibling: 'word', text: 'style' }, language: 'source.css' }] }), /no arm of rule Attr has the token word as a direct item/); }
+    throwsRow('refused: an attribute-value embed whose sibling is no direct item of an attribute arm', mini(A, { Key }, [{ embed: 'style' }], { embeds: [{ token: Val, when: { sibling: word, text: 'style' }, language: 'source.css' }] }), /no arm of an attribute rule has the token word as a direct item/); }
+  { const A = rule(() => [[word, opt('=', Val)]]);
+    throwsRow('refused: an attribute-value embed with `valuePatterns` (an adapter the lowering does not render)', mini(A, {}, [{ embed: 'style' }], { embeds: [{ token: Val, when: { sibling: word, text: 'style' }, language: 'source.css', valuePatterns: [{ include: 'source.css#x' }] }] }), /`valuePatterns` \(a TextMate adapter\) is not rendered/);
+    const Stray = rule(() => [[word]]);
+    throwsRow('refused: a content embed within a rule the grammar does not declare', mini(A, {}, ['Attr'], { embeds: [{ token: Val, within: Stray, language: 'source.ts' }] }), /embeds: an entry's within is not one of the grammar's rules/); }
 }
 
 const all = process.argv.includes('--all');

@@ -1,4 +1,4 @@
-import type { LedPrec, Grammar, TokenDecl, PrecLevel, PrecOperator, RuleDecl, RuleExpr, MarkupFacts, ElementRegion, IndentConfig, NewlineConfig, StringInterpolation, TokenPattern, AssignTargetContext, ContextualScope } from './grammar/types.ts';
+import type { LedPrec, Grammar, TokenDecl, PrecLevel, PrecOperator, RuleDecl, RuleExpr, MarkupFacts, ElementRegion, IndentConfig, NewlineConfig, StringInterpolation, TokenPattern, AssignTargetContext, ContextualScope, Embed, RawTextEmbed, AttributeEmbed, ContentEmbed } from './grammar/types.ts';
 import { computeNullableRules, findEntryRule } from './grammar/grammar-analysis.ts';
 import { collectLiterals, ctxEquation, whenTest } from './grammar/grammar-utils.ts';
 import {
@@ -696,16 +696,23 @@ interface GrammarConfig<R extends Record<string, RuleRef> = Record<string, RuleR
   entry?: RuleRef;       // omitted: the entry is the last rule (findEntryRule)
   markup?: MarkupFacts;  // a markup file's highlight / parser facts (its lexing facts: `elements` with entry 'root')
   elements?: ElementRegion;  // opt-in element regions entered from code (JSX), by token TYPE names like `markup`
+  embeds?: EmbedDecl[];      // which language tokenizes a token's content (Grammar.embeds), the tokens as refs
   indent?: IndentConfig;  // opt-in indentation-sensitive tokenization (YAML)
   newline?: NewlineConfig;  // opt-in NEWLINE-sensitive tokenization, independent of indent (no indent stack)
   expression?: RuleRef;   // the rule that produces an EXPRESSION: parses the `${…}` holes of every bare template-token reference (see withHoles), and enables a derived `#expression` sub-grammar (expression-only embeds)
   aliasScopes?: { scope: string; file: string }[];  // extra grammars re-exposing this one under another scopeName (e.g. text.html.derivative)
   canonicalRepoNames?: Record<string, string | string[]>;  // official repo KEY NAME → structural key(s) for the SAME construct; gen-textmate RENAMES the structural key (or synthesises a union wrapper) to emit the official name natively (the 限制器; see Grammar.canonicalRepoNames)
   manifest?: import('./grammar/types.ts').ContributesManifest;  // VS Code `contributes` packaging (emits a pasteable snippet)
-  embeds?: import('./grammar/types.ts').Embed[];  // which language tokenizes a token's content (Grammar.embeds), by token / rule NAME
   treeSitterConflicts?: string[][];  // tree-sitter GLR conflict tuples for THIS grammar (see Grammar.treeSitterConflicts)
   treeSitterContextualNames?: string[] | 'all';  // keywords the tree-sitter grammar also reads as names (see Grammar.treeSitterContextualNames)
 }
+
+/** One `embeds` entry of `defineGrammar` (`Embed`, src/grammar/types.ts), its tokens named by ref
+ *  as `contextualScopes` names them. */
+export type EmbedDecl =
+  | (Omit<RawTextEmbed, 'token'> & { token: TokenRef })
+  | (Omit<AttributeEmbed, 'token' | 'when'> & { token: TokenRef; when: { sibling: TokenRef; text: TokenPattern } })
+  | (Omit<ContentEmbed, 'token' | 'within'> & { token: TokenRef; within?: RuleRef });
 
 // The DSL's own vocabulary, for a grammar file's helpers to name what they take and return.
 export type { Grammar, Element, Sequence, Alternative };
@@ -830,6 +837,18 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
     if (!tokenName) throw new Error('contextualScopes entry references an undeclared token');
     return { token: tokenName, within, scope: entry.scope };
   });
+  const embeds = config.embeds?.map((e): Embed => {
+    const name = (ref: TokenRef, what: string): string => {
+      const n = names.get(ref);
+      if (!n) throw new Error(`embeds: an entry's ${what} is not one of the grammar's tokens`);
+      return n;
+    };
+    if (e.when) return { ...e, token: name(e.token, 'token'), when: { sibling: name(e.when.sibling, 'when.sibling'), text: e.when.text } };
+    if (e.tag !== undefined) return { ...e, token: name(e.token, 'token') };
+    const within = e.within === undefined ? undefined : names.get(e.within);
+    if (e.within !== undefined && !rules.some((r) => r.name === within)) throw new Error(`embeds: an entry's within is not one of the grammar's rules`);
+    return { ...e, token: name(e.token, 'token'), ...(within !== undefined ? { within } : {}) } as Embed;
+  });
   const entryRule = config.entry ? names.get(config.entry) : undefined;   // `entry` may be omitted: findEntryRule then takes the last rule
   if (config.entry && !entryRule) throw new Error('`entry` references an undeclared rule');
   // Every `when` condition and `ctx` equation names a declared parameter (each throws by name).
@@ -844,17 +863,11 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
   for (const l of precs) for (const o of l.operators) if (o.when !== undefined) whenTest(o.when, config.params);
   for (const lp of config.ledPrec ?? []) if (lp.when !== undefined) whenTest(lp.when, config.params);
   for (const t of tokens) if (t.template?.holeCtx !== undefined) ctxEquation(t.template.holeCtx, config.params);
-  // Every name an embed or an injection names is declared (each throws by name).
-  const isToken = (n: string) => tokens.some((t) => t.name === n), isRule = (n: string) => rules.some((r) => r.name === n);
-  for (const e of config.embeds ?? []) {
-    if (!isToken(e.token)) throw new Error(`embeds: '${e.token}' is not a declared token`);
-    if (e.within !== undefined && !isRule(e.within)) throw new Error(`embeds entry for '${e.token}': within '${e.within}' is not a declared rule`);
-    if (e.when && (e.within === undefined || !isToken(e.when.sibling))) throw new Error(`embeds entry for '${e.token}': \`when\` needs \`within\` and a declared sibling token`);
-  }
+  // Every rule or token an injection contributes is declared (each throws by name).
   for (const inj of config.manifest?.injections ?? []) {
-    for (const c of inj.contribute) if (typeof c === 'string' && !isToken(c) && !isRule(c)) throw new Error(`injection ${inj.scopeName}: '${c}' is not a declared rule or token`);
+    for (const c of inj.contribute) if (typeof c === 'string' && !tokens.some((t) => t.name === c) && !rules.some((r) => r.name === c)) throw new Error(`injection ${inj.scopeName}: '${c}' is not a declared rule or token`);
   }
-  const grammar = { name: config.name, scopeName: config.scopeName, tokens, precs, ledPrecs: config.ledPrec, ...(config.params ? { params: config.params } : {}), ...(config.composeGt ? { composeGt: true as const } : {}), ...(config.composeLt ? { composeLt: true as const } : {}), ...(config.assignTargets ? { assignTargets: config.assignTargets } : {}), rules, entryRule, scopeOverrides, contextualScopes, markup: config.markup, elements: config.elements, indent: config.indent, newline: config.newline, expressionRule: config.expression ? names.get(config.expression) : undefined, aliasScopes: config.aliasScopes, canonicalRepoNames: config.canonicalRepoNames, manifest: config.manifest, ...(config.embeds ? { embeds: config.embeds } : {}), treeSitterConflicts: config.treeSitterConflicts, treeSitterContextualNames: config.treeSitterContextualNames };
+  const grammar = { name: config.name, scopeName: config.scopeName, tokens, precs, ledPrecs: config.ledPrec, ...(config.params ? { params: config.params } : {}), ...(config.composeGt ? { composeGt: true as const } : {}), ...(config.composeLt ? { composeLt: true as const } : {}), ...(config.assignTargets ? { assignTargets: config.assignTargets } : {}), rules, entryRule, scopeOverrides, contextualScopes, markup: config.markup, elements: config.elements, ...(embeds ? { embeds } : {}), indent: config.indent, newline: config.newline, expressionRule: config.expression ? names.get(config.expression) : undefined, aliasScopes: config.aliasScopes, canonicalRepoNames: config.canonicalRepoNames, manifest: config.manifest, treeSitterConflicts: config.treeSitterConflicts, treeSitterContextualNames: config.treeSitterContextualNames };
 
   // Nullable NON-ENTRY rules are a definition error: the engine never returns an empty match for a
   // rule, so such a rule's empty case is unreachable and references to it fail silently where the

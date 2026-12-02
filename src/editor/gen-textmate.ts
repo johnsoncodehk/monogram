@@ -1,6 +1,7 @@
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { markupOf } from '../grammar/markup-view.ts';
-import type { ContextualScope, Grammar, RuleExpr, InjectClause, TokenDecl, RawEmbed, TokenPattern } from '../grammar/types.ts';
+import type { ContextualScope, Grammar, RuleExpr, InjectClause, TokenDecl, TemplateBody, TokenPattern } from '../grammar/types.ts';
+import { anyTagEmbeds, attributeEmbeds, rawTextEmbed } from '../grammar/embeds.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { analyzeGrammar, directivesOf, markupAttributeNameToken } from '../grammar/grammar-analysis.ts';
 import { regionView, expandArms, operandEntry, tagNameContextualScope, type RegionView } from './region-view.ts';
@@ -1007,8 +1008,8 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
 
   // ── <name>-raw-element: an element whose tag name a `rawText` declaration lists. Its open tag
   // ends with `tagClose`, then the body up to the close tag `tagOpen closeMarker name` is ONE
-  // token for the lexer: here a region whose content is the declaration's embedded language
-  // (`embed[name]`), else the raw token's own scope. A declaration's `unlessBodyStarts` is a
+  // token for the lexer: here a region whose content is the embedded language (the grammar's
+  // embed of the token and tag name, `rawTextEmbed`), else the raw token's own scope. A declaration's `unlessBodyStarts` is a
   // negative lookahead on the body's begin: when the body starts with it, the element takes
   // the ordinary children instead. Tried before the ordinary element in the children and the
   // triggers. Case: `ignoreCase` folds the name in the open and the close tag, as the lexer does.
@@ -1021,8 +1022,7 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
     const tok = grammar.tokens.find(t => t.name === decl.token);
     for (const tag of decl.tags) {
       const tagRe = decl.ignoreCase ? caseFoldLiteralSource(tag) : escapeRegex(tag);
-      const emb = decl.embed?.[tag];
-      const embedScope = typeof emb === 'string' ? emb : emb?.default;
+      const embedScope = rawTextEmbed(grammar, decl.token, tag)?.language;
       const nameScope = scopeOfName(tag);
       const key = K(`raw-element-${tag}`);
       const unless = decl.unlessBodyStarts !== undefined ? `(?!${tokenPatternToRegex(decl.unlessBodyStarts)})` : '';
@@ -1970,7 +1970,8 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   const identTok = grammar.tokens.find(t => t.identifier);
   const namePat = identTok ? unicodeWidenIdentPattern(tokenPatternSource(identTok), grammar) : '[a-zA-Z][\\w:.-]*';
   // Attribute name pattern = the declared attribute-name token's (markup.attributeNameToken); refused without one.
-  const attrNamePat = tokenPatternSource(markupAttributeNameToken(grammar, 'textmate'));
+  const attrNameTok = markupAttributeNameToken(grammar, 'textmate');
+  const attrNamePat = tokenPatternSource(attrNameTok);
 
   // Punctuation scope for the tag delimiters is declared in the grammar (`<`,`>`,`/` →
   // punctuation.definition.tag); begin/end leaves follow the TextMate convention.
@@ -2031,10 +2032,10 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
 
   // Raw-text elements (script/style/…): the body is verbatim (CDATA-like), so it is a
   // single embedded region — `<`/`>` inside it never start a tag. The embedded grammar
-  // comes from the declared `embed` map (Vue SFC blocks: template→text.html.basic,
+  // comes from the grammar's embed of the tag (Vue SFC blocks: template→text.html.basic,
   // script→source.js, style→source.css); else the token's own scope. Nothing HTML-specific
-  // is baked in — a grammar that wants script→JS declares it (html.ts does). A `{ default, lang }`
-  // embed selects by a `lang="…"` start-tag attribute → one region per lang (first), then default.
+  // is baked in — a grammar that wants script→JS declares it (html.ts does). An embed with `lang`
+  // selects by a `lang="…"` start-tag attribute → one region per lang (first), then the default.
   const ccClose = escapeForCharClass(m.tagClose), ccSlash = escapeForCharClass(m.closeMarker ?? '/');
   // The ATTRIBUTE RUN of a start tag matched by one regex (a raw block's `<tag …>`): any char but the
   // tag close or a quote, or a whole quoted value — so a `>` INSIDE a quoted value (`generic="T extends
@@ -2053,9 +2054,9 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // region's own `begin` decides what it claims; whether the embedded grammar loads does not.
   const keepRegion: TmPattern = { match: '(?!)' };
   const embedPatterns = (embed: string, before: TmPattern[] = []): TmPattern[] => [...before, { include: embed }, keepRegion];
-  const emitRaw = (key: string, tag: string, embed: string, langVal?: string, forceClose = true, body?: RawEmbed) => {
+  const emitRaw = (key: string, tag: string, embed: string, langVal: string | undefined, forceClose: boolean, lang: Record<string, string> = {}, body?: TemplateBody) => {
     const nests = !!body?.nests;
-    if ((nests || body?.componentName) && forceClose) throw new Error(`markup.rawText.embed.${tag}: \`nests\` / \`componentName\` need the lookahead-end body, not \`forceClose\` (the force-close drops the body at a line holding ANY close tag)`);
+    if ((nests || body?.componentName) && forceClose) throw new Error(`markup.templateBody.${tag}: \`nests\` / \`componentName\` need the lookahead-end body, not the embed's \`forceClose\` (the force-close drops the body at a line holding ANY close tag)`);
     // HTML tag names are CASE-INSENSITIVE; the lexer folds case (`.toLowerCase()`), so the
     // raw-text open/close PATTERNS must match `<SCRIPT>`/`<Script>` too — else the body falls
     // through to the generic #tag rule and the highlighter invents tags inside it (bug). We
@@ -2076,7 +2077,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     // So the default's start tag is guarded by a lookahead for exactly the `lang="<val>"` shapes the dialect
     // regions match (listed values only: no `lang`, an unlisted value or a value naming the default itself
     // keep the default); with no grammar the body is then left plain, like the hand-written Vue grammar's.
-    const claimed = langVal === undefined ? Object.keys(body?.lang ?? {}) : [];
+    const claimed = langVal === undefined ? Object.keys(lang) : [];
     const notClaimed = claimed.length
       ? `(?!${attrRun}\\blang\\s*=\\s*(?:${attrQuotes.map(q => `${escapeRegex(q)}(?:${claimed.map(escapeRegex).join('|')})${escapeRegex(q)}`).join('|')}))`
       : '';
@@ -2085,7 +2086,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       : `${notClaimed}(${attrRun})`;
     const g = (n: number) => String(n + (n >= quoteGroup ? extra : 0));      // capture index after the `attrs`(3)+quote(4) group shifts by `extra`
     const bodyCap = { name: embed, patterns: [{ include: embed }] };          // capture re-tokenized as the embed
-    // A NESTING body (RawEmbed.nests) must not be bounded at the first close by the one-line forms: a body
+    // A NESTING body (TemplateBody.nests) must not be bounded at the first close by the one-line forms: a body
     // holding an open of the same tag is left to the region (2') below, which counts the nesting.
     const inlineBody = nests ? `((?:(?!${nestOpen(tagRe)}).)*?)` : '(.*?)';
     // (1) single-line `<tag …>BODY</tag>` — one regex bounds the body at `</tag>` (so even
@@ -2205,7 +2206,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       //     also covers the deferred-`>` (#97) shape (the `$`/ws alternatives), so no separate close-ml
       //     rule is needed. This is the official Vue grammar's `multi-line-style-tag-stuff` body shape,
       //     generalised to the config delimiters. Safe ONLY for embeds that cannot force-close mid-line
-      //     (see `forceClose` doc on RawEmbed) — script keeps the `if` branch.
+      //     (see `forceClose` doc on Embed) — script keeps the `if` branch.
       repository[key] = {
         name: `meta.${tag}.${L}`,
         begin: `(${o})(${tagRe})\\b${attrs}(${c})`,
@@ -2219,7 +2220,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       if (body?.componentName) emitComponent(key, body.componentName);
     }
   };
-  // (4) NESTING body (RawEmbed.nests, Vue `<template>` in `<template>`): a start tag of the block's own
+  // (4) NESTING body (TemplateBody.nests, Vue `<template>` in `<template>`): a start tag of the block's own
   //     name inside the body opens this region, which ends at ITS close tag (`</tag>`) or at `/>` when the
   //     start tag self-closes, so the enclosing body's lookahead `end` only sees the matching close. It
   //     is listed before the embed in the body, so it wins the tie with the embed's own tag rule. Shape of
@@ -2229,7 +2230,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   //     same language and nests again. The name must END at whitespace, `/`, `>` or the line end, so
   //     `<template-foo>` / `<template:foo>` are not this tag.
   function nestOpen(tagRe: string): string { return `${o}${tagRe}(?=[\\s${ccSlash}${ccClose}]|$)`; }
-  function emitNest(key: string, tag: string, embed: string, body: RawEmbed): void {
+  function emitNest(key: string, tag: string, embed: string, body: TemplateBody): void {
     const tagRe = caseFoldLiteralSource(tag);
     const closeAhead = `${o}${slash}${tagRe}(?:[\\s${ccClose}]|$)`;
     repository[`${key}-nest`] = {
@@ -2244,7 +2245,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       ],
     };
   }
-  // (5) COMPONENT start tags in a markup body (RawEmbed.componentName, Vue: a capitalised name): not an
+  // (5) COMPONENT start tags in a markup body (TemplateBody.componentName, Vue: a capitalised name): not an
   //     element of the embedded language, so the host tokenizes the start tag (tag scopes, attributes by
   //     `#attribute` in a `meta.tag.<L>` region, where a markup inject aimed at tags fires) and it may end
   //     with `/>`; the embedded grammar would otherwise read `<Div />` as its `<div>` element. The hand-
@@ -2259,7 +2260,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     };
   }
   // A markup body's patterns: the nest (4) and component (5) rules the body declares, before the embed.
-  function bodyPatterns(key: string, embed: string, body?: RawEmbed): TmPattern[] {
+  function bodyPatterns(key: string, embed: string, body?: TemplateBody): TmPattern[] {
     return [
       ...(body?.nests ? [{ include: `#${key}-nest` }] : []),
       ...(body?.componentName ? [{ include: `#${key}-component` }] : []),
@@ -2275,9 +2276,8 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // then the body embeds via the same begin/while bound as the single-line path. Mirrors the
   // official grammar's #multi-line-script-tag-stuff. Mutually exclusive with the single-line
   // begin (this requires NO `>` on the opening line), so the single-line path is untouched.
-  const emitRawMultiline = (tag: string, spec: string | RawEmbed) => {
-    const defaultEmbed = typeof spec === 'string' ? spec : spec.default;
-    const langs = typeof spec === 'string' ? [] : Object.entries(spec.lang ?? {});
+  const emitRawMultiline = (tag: string, defaultEmbed: string, lang: Record<string, string>, body?: TemplateBody) => {
+    const langs = Object.entries(lang);
     const tagRe = caseFoldLiteralSource(tag);   // case-insensitive tag-name pattern (see emitRaw)
     const closeAhead = `${o}${slash}${tagRe}(?:[\\s${ccClose}]|$)`;      // `</tag` then ws / `>` / EOL (a DEFERRED `>` on a later line, tmbundle#97)
     const content = (embed: string): TmPattern[] => [                 // body after `>`, bounded at `</tag>`
@@ -2297,10 +2297,10 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
         patterns: [{ begin: `\\G`, end: `(${c})`, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] }, ...content(embed)],
       });
     }
-    // default (no recognised lang). A MARKUP default body (RawEmbed.nests / componentName) is one lookahead-`end`
+    // default (no recognised lang). A MARKUP default body (TemplateBody.nests / componentName) is one lookahead-`end`
     // region holding the nest (4) / component (5) rules, like the single-line-start-tag region (2') — the `while` shape would drop
     // it at a nested close tag.
-    if (typeof spec !== 'string' && (spec.nests || spec.componentName)) pats.push({ begin: `(?<=${c})`, end: `(?=${closeAhead})`, contentName: defaultEmbed, patterns: bodyPatterns(`raw-${tag}`, defaultEmbed, spec) });
+    if (body?.nests || body?.componentName) pats.push({ begin: `(?<=${c})`, end: `(?=${closeAhead})`, contentName: defaultEmbed, patterns: bodyPatterns(`raw-${tag}`, defaultEmbed, body) });
     else pats.push(...content(defaultEmbed));
     repository[`raw-${tag}-ml`] = {
       name: `meta.${tag}.${L}`,
@@ -2318,7 +2318,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // (`</\2>`), so the region is tag-agnostic. Emitted BEFORE the named rawText blocks so a data lang
   // on a named tag still resolves here when that tag's lang map doesn't list it. The lookahead asserts
   // `lang=<lang>` in the start tag; the start-tag attrs re-tokenize via #attribute; body → the grammar.
-  for (const [lang, scope] of Object.entries(m.customBlockEmbed ?? {})) {
+  for (const [lang, scope] of anyTagEmbeds(grammar).flatMap(e => Object.entries(e.lang!))) {
     const key = `block-${lang}`;
     repository[key] = {
       name: `meta.block.${L}`,
@@ -2331,23 +2331,23 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     };
     top.push({ include: `#${key}` });
   }
+  for (const tag of Object.keys(m.templateBody ?? {})) {
+    if (!m.rawText?.tags.includes(tag) || !rawTextEmbed(grammar, m.rawText.token, tag)) throw new Error(`markup.templateBody.${tag}: needs a raw-text tag whose body the grammar's \`embeds\` embed (its markup body is that embed's default)`);
+  }
   for (const tag of m.rawText?.tags ?? []) {
-    const spec = m.rawText!.embed?.[tag] ?? (tokScope(m.rawText!.token) ?? `source.${L}`);
-    if (typeof spec === 'string') {
-      // A bare-string embed has no dialects (no per-dialect close collision) — keep the `begin/while`
-      // force-close shape (a single-blob `source.js`/`source.css` body still needs #85/#5538 fidelity).
-      emitRaw(`raw-${tag}`, tag, spec);
-    } else {
-      // Whether the embed can swallow the close mid-line (script) or is well-behaved (style). All of
-      // a tag's dialects share one verdict (the lang on the open tag selects scope, not close shape),
-      // so derive `forceClose` ONCE and pass it to every dialect's emit. Default false = dialect-correct
-      // close lines via lookahead-`end` (issue #43); script opts in to the `while` (RawEmbed.forceClose).
-      const forceClose = spec.forceClose ?? false;
-      // lang-specific regions FIRST (they require the matching lang= attr), default LAST.
-      for (const [langVal, langEmbed] of Object.entries(spec.lang ?? {})) emitRaw(`raw-${tag}-${langVal}`, tag, langEmbed, langVal, forceClose);
-      emitRaw(`raw-${tag}`, tag, spec.default, undefined, forceClose, spec);
-    }
-    emitRawMultiline(tag, spec);   // multi-line start-tag variant (one per tag, all langs inside)
+    const embed = rawTextEmbed(grammar, m.rawText!.token, tag);
+    // Without an embed the body is the raw token's own scope, in the `begin/while` force-close shape.
+    const language = embed?.language ?? tokScope(m.rawText!.token) ?? `source.${L}`;
+    // Whether the embed can swallow the close mid-line (script) or is well-behaved (style). All of
+    // a tag's dialects share one verdict (the lang on the open tag selects scope, not close shape),
+    // so it is read ONCE and passed to every dialect's emit. Absent = dialect-correct close lines via
+    // lookahead-`end` (issue #43); script opts in to the `while` (Embed.forceClose).
+    const forceClose = embed ? !!embed.forceClose : true;
+    const lang = embed?.lang ?? {};
+    // lang-specific regions FIRST (they require the matching lang= attr), default LAST.
+    for (const [langVal, langEmbed] of Object.entries(lang)) emitRaw(`raw-${tag}-${langVal}`, tag, langEmbed, langVal, forceClose);
+    emitRaw(`raw-${tag}`, tag, language, undefined, forceClose, lang, m.templateBody?.[tag]);
+    emitRawMultiline(tag, language, lang, m.templateBody?.[tag]);   // multi-line start-tag variant (one per tag, all langs inside)
   }
 
   // A tag — open `<div …`, close `</div>`, self-close `<br/>`, or void `<br>`, all the
@@ -2379,12 +2379,16 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // name/value tie on a real `on*`; leftmost-match still prefers the generic name rule for
   // `data-on…` (it matches at the earlier, true attribute start). The lookahead completes the name:
   // it ends where an attribute name ends (whitespace, the assign char, the tag close or the close marker).
-  const attrEmbed: TmPattern[] = (m.attributeEmbed ?? []).map(spec => ({
-    begin: `(${tokenPatternToRegex(spec.namePattern)})(?=[\\s${assignCc}${escapeForCharClass(m.tagClose)}${escapeForCharClass(m.closeMarker ?? '/')}]|$)`,
-    beginCaptures: { '1': { name: sAttr } },
-    end: `(?=[\\s${escapeForCharClass(m.tagClose)}${escapeForCharClass(m.closeMarker ?? '/')}])`,
-    patterns: embedValuePatterns(spec.embed, spec.include ?? spec.embed, sEq, assign, attrQuotes, quoteCc, { begin: sStrPunctB, end: sStrPunctE }, spec.valuePatterns),
-  }));
+  const attrEmbed: TmPattern[] = attributeEmbeds(grammar).map(e => {
+    // the name pattern is matched where the attribute-name token is: `when.sibling` must be that token
+    if (e.when!.sibling !== attrNameTok.name) throw new Error(`embeds: the attribute-value entry for token '${e.token}' has \`when.sibling\` '${e.when!.sibling}'; the markup's attribute name is token '${attrNameTok.name}'`);
+    return {
+      begin: `(${tokenPatternToRegex(e.when!.text)})(?=[\\s${assignCc}${escapeForCharClass(m.tagClose)}${escapeForCharClass(m.closeMarker ?? '/')}]|$)`,
+      beginCaptures: { '1': { name: sAttr } },
+      end: `(?=[\\s${escapeForCharClass(m.tagClose)}${escapeForCharClass(m.closeMarker ?? '/')}])`,
+      patterns: embedValuePatterns(e.language!, e.include ?? e.language!, sEq, assign, attrQuotes, quoteCc, { begin: sStrPunctB, end: sStrPunctE }, e.valuePatterns),
+    };
+  });
   repository['attribute'] = {
     patterns: [
       ...attrEmbed,                                                     // `on*`=…→embedded source (before the generic name)
