@@ -9,7 +9,7 @@
 // tags). It does not implement the WHATWG error-recovery tree-construction
 // algorithm (that is not a context-free grammar); conformance is measured against
 // `parse5` on well-formed input. See memory: html-vue-markup.
-import { type EmbedDecl, token, rule, defineGrammar, many, opt, alt, altPattern, seq, oneOf, noneOf, range, anyChar, star, plus, notFollowedBy, end } from './src/api.ts';
+import { type EmbedDecl, type RuleRef, type TokenRef, token, rule, defineGrammar, many, opt, alt, altPattern, seq, oneOf, noneOf, range, anyChar, star, plus, notFollowedBy, end } from './src/api.ts';
 import type { ElementRegion, MarkupFacts } from './src/grammar/types.ts';
 
 // ── Tokens ──
@@ -58,48 +58,47 @@ const RawText = token(plus(noneOf('<')), { scope: 'source.embedded' });
 const Comment = token(seq('<!--', star(seq(notFollowedBy('-->'), anyChar()), { greedy: false }), altPattern('-->', end())), { scope: 'comment.block.html' });
 
 // ── Rules ──
-// An attribute: a name, optionally `= value` (quoted, or an unquoted name/number).
+// The ELEMENT rules of a markup language on html's tokens, given its tag-name token and its attribute
+// rule: html's own grammar is built from them (below), and so is a template language on HTML (its
+// attributes and text tokens are its own: test/fixtures/vuetpl.ts). `text`: the region's text tokens
+// besides the comment that are nodes of their own (a template's `{{ … }}`), in the order given, after
+// the comment.
+//   Node: a child node inside an element. RawText only ever appears as the sole child of a raw-text
+//   element (the lexer guarantees this), but listing it here keeps the rule uniform — `many(Node)` over
+//   a <script> body is exactly one RawText token.
+//   Element: shapes tried in order (the parser keeps the LONGEST match, so the close-tag container
+//   always wins over the to-EOF arm when a close tag is present):
+//     1. void:           <br>  <img src="x">  <br/>   (name retagged to VoidName by the lexer)
+//     2. self-closing:   <Foo/>  <svg .../>            (non-void, explicitly self-closed)
+//     3. container:      <div>…</div>  <p>text</p>   (the end tag's name is the start tag's)
+//     4. raw-text to EOF: <script …>body            (a raw-text element with its close tag
+//        OMITTED — body runs to EOF). The RawText body token is the discriminator: the lexer
+//        emits RawText ONLY inside a raw-text element (<script>/<style>/<textarea>/<title>), so
+//        this arm can never fire for an ordinary element. It also catches `<script …/>body`
+//        because the lexer (per WHATWG) IGNORES the self-close `/` on a raw-text tag and runs
+//        the body as raw-text — matching parse5 (`<script src=… />…</…>` is NOT self-closed).
+//   Void comes first so a `<br>` never enters the container branch and swallows its following
+//   siblings + a mismatched close tag.
+//   Document: a sequence of top-level nodes (elements, comments, text). The DOCTYPE is not modelled
+//   (kept out of the minimal corpus).
+export function markupRules(o: { TagName: TokenRef; Attr: RuleRef; text?: TokenRef[] }): { Element: RuleRef; Node: RuleRef; Document: RuleRef } {
+  const { TagName, Attr } = o, text = o.text ?? [];
+  const Node = rule(() => [Element, Comment, ...text, RawText, Text]);
+  const Element = rule(() => [
+    ['<', VoidName, many(Attr), opt('/'), '>'],
+    ['<', TagName, many(Attr), '/', '>'],
+    ['<', TagName, many(Attr), '>', many(Node), '<', '/', TagName, '>'],
+    ['<', TagName, many(Attr), '>', RawText],
+  ]);
+  const Document = rule(() => [[many(alt(Element, Comment, ...text, Text))]]);
+  return { Element, Node, Document };
+}
+
+// html's own: an attribute is one name token, then optionally `= value` (quoted, or unquoted).
 const Attr = rule(() => [
   [AttrName, opt('=', alt(AttrValue, UnquotedValue))],
 ]);
-
-// A child node inside an element. RawText only ever appears as the sole child of a
-// raw-text element (the lexer guarantees this), but listing it here keeps the rule
-// uniform — `many(Node)` over a <script> body is exactly one RawText token.
-const Node = rule(() => [
-  Element,
-  Comment,
-  RawText,
-  Text,
-]);
-
-// An element. Shapes tried in order (the parser keeps the LONGEST match, so the close-tag
-// container always wins over the to-EOF arm when a close tag is present):
-//   1. void:           <br>  <img src="x">  <br/>   (name retagged to VoidName by the lexer)
-//   2. self-closing:   <Foo/>  <svg .../>            (non-void, explicitly self-closed)
-//   3. container:      <div>…</div>  <p>text</p>
-//   4. raw-text to EOF: <script …>body            (a raw-text element with its close tag
-//      OMITTED — body runs to EOF). The RawText body token is the discriminator: the lexer
-//      emits RawText ONLY inside a raw-text element (<script>/<style>/<textarea>/<title>), so
-//      this arm can never fire for an ordinary element. It also catches `<script …/>body`
-//      because the lexer (per WHATWG) IGNORES the self-close `/` on a raw-text tag and runs
-//      the body as raw-text — matching parse5 (`<script src=… />…</…>` is NOT self-closed).
-// Void comes first so a `<br>` never enters the container branch and swallows its
-// following siblings + a mismatched close tag.
-const Element = rule(() => [
-  ['<', VoidName, many(Attr), opt('/'), '>'],
-  ['<', Name, many(Attr), '/', '>'],
-  ['<', Name, many(Attr), '>', many(Node), '<', '/', Name, '>'],
-  ['<', Name, many(Attr), '>', RawText],
-]);
-
-// A document: a sequence of top-level nodes (elements, comments, text, doctype).
-// The DOCTYPE is lexed as a comment-shaped token only if declared; for now a
-// leading `<!doctype html>` is matched structurally as an element-ish node is not
-// — kept out of the minimal corpus. Document is LAST → it is the parser entry.
-const Document = rule(() => [
-  [many(alt(Element, Comment, Text))],
-]);
+const { Element, Node, Document } = markupRules({ TagName: Name, Attr });
 
 // The reusable pieces. Exported so a DIALECT (e.g. vuejs/language-tools' vue.monogram.ts) can build a sibling grammar from
 // the SAME tokens/rules/scopes via its OWN `defineGrammar` call — rather than spreading
