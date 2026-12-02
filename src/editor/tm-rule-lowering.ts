@@ -41,7 +41,7 @@
 //   non-ASCII one, a tail of more than one item, a tail item whose last character may be white space
 //   or nothing, an embedded `open … close` token before another part of a tail item, a `when` embed
 //   whose sibling is no direct item of any arm.
-import type { AttributeEmbed, ContentEmbed, Grammar, InjectClause, Injection, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
+import type { AttributeEmbed, ContentEmbed, Grammar, InjectClause, Injection, RuleExpr, TokenDecl, TokenPattern, ValuePattern } from '../grammar/types.ts';
 import { attributeEmbeds, contentEmbeds, rawTextEmbed } from '../grammar/embeds.ts';
 
 import { tokenPatternFirstCharSet, tokenPatternToRegex } from '../grammar/token-pattern.ts';
@@ -169,17 +169,18 @@ class Lowering {
     return s ? { name: this.scoped(s) } : {};
   }
   // What tokenizes an embed's content: its `valuePatterns` (an attribute embed's adapter onto a
-  // foreign grammar's repository keys), else its include.
-  static contentPatterns(e: EmbedOf): TmRule[] {
-    return 'valuePatterns' in e && e.valuePatterns ? e.valuePatterns.map(p => ({ ...p })) : [{ include: e.include ?? e.language }];
+  // foreign grammar's repository keys), else its include. `close`: the value's close delimiter where the content is
+  // drawn (absent for an undelimited value), which ends a region that `endsWithValue`.
+  static contentPatterns(e: EmbedOf, close?: string): TmRule[] {
+    return 'valuePatterns' in e && e.valuePatterns ? e.valuePatterns.map(p => valueRule(p, close)) : [{ include: e.include ?? e.language }];
   }
   // The scope over an embed's content: a content embed's `scope`, else its language (an attribute embed's `scope` is over
   // the whole attribute: attributeArm's).
   static contentScope(e: EmbedOf): string { return 'when' in e && e.when ? e.language : e.scope ?? e.language; }
-  contentCapture(e: EmbedOf): TmCapture {
+  contentCapture(e: EmbedOf, close?: string): TmCapture {
     const scope = Lowering.contentScope(e);
     this.embedScopes.add(scope);
-    return { name: scope, patterns: Lowering.contentPatterns(e) };
+    return { name: scope, patterns: Lowering.contentPatterns(e, close) };
   }
   // The scopes over an attribute embed's value, its quotes and its embedded content: its declared `valueScope`, then
   // the quoted-string scope of an unembedded value when it keeps its string frame (`AttributeEmbed.string`; `open`: the
@@ -211,7 +212,7 @@ class Lowering {
       res.push(frame ? `((${o})(${b})(${c}))` : `(${o})(${b})(${c})`);
       // the content's capture names the frame again: vscode-textmate re-tokenizes a capture with patterns under the rule's
       // scopes, not the enclosing capture's
-      const content = this.contentCapture(e);
+      const content = this.contentCapture(e, p.close);
       caps.push(...(frame ? [{ name: frame }] : []), this.delimScope(t, p.open, 'begin'), frame ? { ...content, name: `${frame} ${content.name}` } : content, this.delimScope(t, p.close, 'end'));
     }
     return { re: `(?:${res.join('|')})`, caps };
@@ -219,23 +220,32 @@ class Lowering {
   // The multi-line form of a delimited token whose content may span lines (an embedded token, or an
   // undeclared quoted value): per alternative, a region from its open delimiter (after `lead`) to its
   // close delimiter. A quoted value's string scope is over its delimiters too, as in its one-line form.
+  // An embedded content is drawn by the embed's patterns, and on a line that holds the close by those patterns CONFINED to
+  // the text before it (a capture: what they open there cannot read past it), so a region the embedded grammar opens
+  // there (CSS's property value, a TS string) cannot take the close as its content. TextMate consults that pattern only
+  // when no embedded region is open: a region opened on an EARLIER line keeps its state and its end, and a close it does
+  // not end is still read as its content (`style="color:\n red"`); no pattern of the value can end a foreign region.
   // Adjacent alternatives whose regions differ only by the delimiter (`"…"` and `'…'` under one scope) are one region:
-  // its begin matches either open delimiter, its end is the backreference to the one it matched.
+  // its begin matches either open delimiter, its end is the backreference to the one it matched. An embedded value's
+  // regions name their close in the confined pattern (a pattern inside a region cannot refer to the begin's match), so
+  // they are one region per delimiter.
   multiLine(t: TokenDecl, e: EmbedOf | undefined, lead: Lowered): TmRule[] {
     const parts = Lowering.delimited(t.pattern);
     if (!parts) return [];
     // the region of alternative `p` with its delimiters written `open` / `close`; `at`: the begin group of the open one
-    const region = (p: { open: string; close: string }, open: string, close: string): { rule: TmRule; at: number } => {
+    const region = (p: { open: string; body: TokenPattern; close: string }, open: string, close: string): { rule: TmRule; at: number } => {
       const frame = e && this.frame(e, p.open);
+      const content = e && [{ match: `(${tokenPatternToRegex(p.body)})(?=${escapeRegex(p.close)})`, captures: { '1': { patterns: Lowering.contentPatterns(e, p.close) } } },
+        ...Lowering.contentPatterns(e, p.close)];
       if (e && frame) return { at: lead.caps.length + 2, rule: {
         begin: `${lead.re}((${open}))`, beginCaptures: captureObject([...lead.caps, { name: frame }, this.delimScope(t, p.open, 'begin')]),
         end: `((${close}))`, endCaptures: captureObject([{ name: frame }, this.delimScope(t, p.close, 'end')]),
-        contentName: `${frame} ${Lowering.contentScope(e)}`, patterns: Lowering.contentPatterns(e),
+        contentName: `${frame} ${Lowering.contentScope(e)}`, patterns: content,
       } };
       if (e) return { at: lead.caps.length + 1, rule: {
         begin: `${lead.re}(${open})`, beginCaptures: captureObject([...lead.caps, this.delimScope(t, p.open, 'begin')]),
         end: `(${close})`, endCaptures: { '1': this.delimScope(t, p.close, 'end') },
-        contentName: Lowering.contentScope(e), patterns: Lowering.contentPatterns(e),
+        contentName: Lowering.contentScope(e), patterns: content,
       } };
       const string = { name: this.scoped(quoteScope(p.open)!) };
       return { at: lead.caps.length + 2, rule: {
@@ -244,7 +254,7 @@ class Lowering {
         contentName: string.name, ...(this.valuePatterns ? { patterns: this.valuePatterns } : {}),
       } };
     };
-    const shape = (p: { open: string; close: string }) => p.open === p.close ? JSON.stringify(region(p, '', '').rule) : undefined;
+    const shape = (p: { open: string; body: TokenPattern; close: string }) => p.open === p.close ? JSON.stringify(region(p, '', '').rule) : undefined;
     const runs: (typeof parts)[] = [];
     for (const p of parts) {
       const prev = runs[runs.length - 1];
@@ -651,6 +661,24 @@ class Lowering {
     const l = this.lower({ type: 'ref', name: t.name }, ctx, true, true);
     return { match: l.re, captures: captureObject(l.caps) };
   }
+}
+
+// An attribute value's pattern as TextMate data. A region that `endsWithValue` inside a value closed by `close` ends
+// there too, and on the line that holds the close its text up to the close is drawn by its patterns confined to that
+// text (a capture), unless its own end comes first on the line: so what it opens there (a CSS string) cannot take the
+// close as content. In a value without a close delimiter (one line, one capture) the field changes nothing.
+function valueRule(p: ValuePattern, close: string | undefined): TmRule {
+  if (!('begin' in p)) return { ...p };
+  const { endsWithValue, patterns, ...rest } = p;
+  const inner = patterns?.map(x => valueRule(x, close));
+  const own = { ...rest, ...(inner ? { patterns: inner } : {}) };
+  if (!endsWithValue || close === undefined) return own;
+  if (/(?<!\\)\\[1-9]/.test(rest.end)) throw new Error(`tm: a value region that endsWithValue has an end referring to its begin (${rest.end}): a pattern inside the region cannot read that reference`);
+  const c = escapeRegex(close);
+  return {
+    ...rest, end: `(?:${rest.end})|(?=${c})`,
+    patterns: [{ match: `((?:(?!(?:${rest.end}))(?!${c}).)*)(?=${c})`, captures: { '1': { patterns: inner ?? [] } } }, ...(inner ?? [])],
+  };
 }
 
 // A token pattern that matches none of `chars` where it matches a character class or any character (its literals stay).
