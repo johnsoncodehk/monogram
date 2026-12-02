@@ -355,10 +355,14 @@ tokens and the `hole` braces, and as needed
 |---|---|
 | `text` | children are text; leave it out and children are code |
 | `tagTokens` | tokens lexed only inside a tag (attribute strings) |
-| `rawText` | tags such as `<style>` / `<script>` whose body is one raw token, with `ignoreCase`, `unlessBodyStarts` and an `embed` scope such as `source.css` |
+| `rawText` | tags such as `<style>` / `<script>` whose body is one raw token, with `ignoreCase` and `unlessBodyStarts` |
 | `tagStart` | which characters after the tag opener open a tag; otherwise it is text |
 | `textTokens` | tokens tried before a text run (comments in text), with an `after` class |
 | `highlight` | highlighter data: tag-name scopes, patterns inside text, a children scope |
+
+The language of a raw body (`source.css` for `<style>`) is not part of the region: the grammar's
+`embeds` list says which language tokenizes a token's content, for raw-text bodies and attribute
+values alike (`{ token: StyleBody, tag: ['style'], language: 'source.css' }`).
 
 Directives in children (`@if (…) { … } @else { … }`) and dynamic tags (`<{expr}>`) need no
 declaration: they are derived from the rules. How code enters an element is derived too, from

@@ -9,7 +9,7 @@
 // tags). It does not implement the WHATWG error-recovery tree-construction
 // algorithm (that is not a context-free grammar); conformance is measured against
 // `parse5` on well-formed input. See memory: html-vue-markup.
-import { token, rule, defineGrammar, many, opt, alt, altPattern, seq, oneOf, noneOf, range, anyChar, star, plus, notFollowedBy, end } from './src/api.ts';
+import { type EmbedDecl, token, rule, defineGrammar, many, opt, alt, altPattern, seq, oneOf, noneOf, range, anyChar, star, plus, notFollowedBy, end } from './src/api.ts';
 import type { ElementRegion, MarkupFacts } from './src/grammar/types.ts';
 
 // ── Tokens ──
@@ -125,34 +125,35 @@ export const elements: ElementRegion = {
   // The HTML void elements (no children, no close tag).
   voidTags: { tags: ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
                      'link', 'meta', 'param', 'source', 'track', 'wbr'], token: 'VoidName', ignoreCase: true },
-  // Raw-text element bodies are scanned verbatim by the parser, but the HIGHLIGHTER
-  // delegates `<script>`/`<style>` to the platform's real JS/CSS grammars (exactly as
-  // the official HTML grammar embeds source.js / source.css — Monogram has no own CSS
-  // grammar). `embed` is highlight-only data; the parser still raw-texts every body, so
-  // conformance is unchanged. `textarea`/`title` have no embed → their body stays scoped
-  // by `token` (source.embedded), matching the official's plain raw-text content.
-  rawText: [{ tags: ['script', 'style', 'textarea', 'title'], token: 'RawText', ignoreCase: true, ignoreSelfClose: true,
-              embed: { script: 'source.js', style: 'source.css' } }],
+  // Raw-text element bodies are scanned verbatim (their languages: `embeds` below).
+  rawText: [{ tags: ['script', 'style', 'textarea', 'title'], token: 'RawText', ignoreCase: true, ignoreSelfClose: true }],
 };
+// Which language tokenizes a token's content: highlight-only data, the parser keeps every body raw.
+// Raw-text bodies: the HIGHLIGHTER delegates `<script>`/`<style>` to the platform's real JS/CSS
+// grammars (exactly as the official HTML grammar embeds source.js / source.css — Monogram has no
+// own CSS grammar), in the force-close body shape. `textarea`/`title` have no embed → their body
+// stays scoped by the raw token (source.embedded), matching the official's plain raw-text content.
+// Attribute values: `on*` event-handler attributes carry JS, and `style` carries CSS — embed the
+// platform's source.js / source.css, capture-bounded to the quoted value. The JS embed also beats the
+// official, whose inline-JS value rule hand-rolls a `//` splitter that mis-reads `//` inside a
+// string as a comment (html.tmbundle#113); the `style`→source.css embed matches the official's
+// inline-CSS delegation (html.tmbundle#88). `data-on…` / `style-…` aren't grabbed — the `(?![\w:.-])`
+// name boundary + leftmost-match keep the generic attribute-name rule winning at the true start.
+// `style="…"` carries a CSS DECLARATION LIST (no selector/braces), so it embeds scope source.css
+// but is tokenized by source.css#rule-list-innards — `color`→property-name, `red`→value — instead
+// of the stylesheet root (which mis-reads `color:red` as a selector). This is GRANULAR, beating
+// VS Code's own HTML grammar (a flat source.css blob there) and matching the hand-written Vue
+// grammar's `#vue-directives-style-attr` (its "Copy from source.css#rule-list-innards").
+export const embeds: EmbedDecl[] = [
+  { token: RawText, tag: ['script'], language: 'source.js', forceClose: true },
+  { token: RawText, tag: ['style'], language: 'source.css', forceClose: true },
+  { token: AttrValue, when: { sibling: AttrName, text: seq('on', plus(word)) }, language: 'source.js' },
+  { token: AttrValue, when: { sibling: AttrName, text: 'style' }, language: 'source.css', include: 'source.css#rule-list-innards' },
+];
 // The highlight and parser facts of HTML markup (the markup view, `markupOf`, adds the lexing facts above).
 export const markup: MarkupFacts = {
   attributeQuotes: ['"', "'"],   // quoted attribute values
   attributeLanguage: 'html',     // attribute scopes end `.html` — also in a dialect built on this config (Vue's block tags)
-  // `on*` event-handler attributes carry JS, and `style` carries CSS — embed the platform's
-  // source.js / source.css, capture-bounded to the quoted value. The JS embed also beats the
-  // official, whose inline-JS value rule hand-rolls a `//` splitter that mis-reads `//` inside a
-  // string as a comment (html.tmbundle#113); the `style`→source.css embed matches the official's
-  // inline-CSS delegation (html.tmbundle#88). `data-on…` / `style-…` aren't grabbed — the `(?![\w:.-])`
-  // name boundary + leftmost-match keep the generic attribute-name rule winning at the true start.
-  // `style="…"` carries a CSS DECLARATION LIST (no selector/braces), so it embeds scope source.css
-  // but is tokenized by source.css#rule-list-innards — `color`→property-name, `red`→value — instead
-  // of the stylesheet root (which mis-reads `color:red` as a selector). This is GRANULAR, beating
-  // VS Code's own HTML grammar (a flat source.css blob there) and matching the hand-written Vue
-  // grammar's `#vue-directives-style-attr` (its "Copy from source.css#rule-list-innards").
-  attributeEmbed: [
-    { namePattern: seq('on', plus(word)), embed: 'source.js' },
-    { namePattern: 'style', embed: 'source.css', include: 'source.css#rule-list-innards' },
-  ],
   // Character entities (`&amp;`, `&#169;`, `&#xAB;`) in text — lifted out of the text blob and
   // scoped individually, like the official grammar (textmate/html.tmbundle#81). Highlight-only.
   entity: {
@@ -195,6 +196,7 @@ export default defineGrammar({
   entry: Document,
   scopes,
   elements,
+  embeds,
   markup,
   // text.html.derivative — the embedded-HTML-fragment scope. Same rules as text.html.basic,
   // re-exposed under the scopeName that Vue/markdown/pug injections target (Vue's <template>

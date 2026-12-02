@@ -2,6 +2,7 @@ import type { Grammar, RuleExpr, TokenDecl, TokenPattern } from '../grammar/type
 import { markupOf, codeRegionOf } from '../grammar/markup-view.ts';
 import { regionView, tagNameContextualScope, type RegionView, type NameShape } from './region-view.ts';
 import { directivesOf, markupAttributeNameToken } from '../grammar/grammar-analysis.ts';
+import { rawTextEmbed } from '../grammar/embeds.ts';
 import { armGraph, findWindows, hasWindow, inArmOrder } from './arm-graph.ts';
 import { contextualScopeRefusal, scopeToMonarch, tokenRole } from './highlight-roles.ts';
 import { highlightFacts, type TypeContext } from './highlight-facts.ts';
@@ -215,7 +216,7 @@ function generateMarkupMonarch(grammar: Grammar): MonarchLanguage {
     ];
   }
   for (const tag of m.rawText?.tags ?? []) {
-    const embed = tag === 'script' ? 'source.js' : tag === 'style' ? 'source.css' : 'source';
+    const embed = rawTextEmbed(grammar, m.rawText!.token, tag)?.language ?? 'source';
     tokenizer[`rawtag_${tag}`] = [
       ...attrRules,
       [`${c}`, { token: 'delimiter', switchTo: `@rawbody_${tag}` }],
@@ -1227,8 +1228,7 @@ function elementLayer(view: RegionView, grammar: Grammar, cx: ElementCtx): Eleme
   // line. The tag name is told by a `cases` dispatch on the name rules' match (ASCII case-folded
   // under `ignoreCase`). A dynamic tag and a fragment are never raw, as for the lexer.
   const raws = (r.rawText ?? []).flatMap(decl => decl.tags.map(tag => {
-    const emb = decl.embed?.[tag];
-    const scope = typeof emb === 'string' ? emb : emb?.default;
+    const scope = rawTextEmbed(grammar, decl.token, tag)?.language;
     const tok = grammar.tokens.find(t => t.name === decl.token);
     return {
       decl, tag, key: tag.replace(/\W/g, '_'),

@@ -1,0 +1,81 @@
+// The grammar's embeds (`Grammar.embeds`): which language tokenizes a token's content. Every
+// generator reads them here, and only here: the list is checked once per read (each entry is one of
+// the two kinds `Embed` describes, with only the fields that kind carries), and a grammar that still
+// declares an embed in a field it used to live in is refused with the entry to write instead.
+import type { Embed, Grammar } from './types.ts';
+
+type EmbedSource = Pick<Grammar, 'embeds' | 'elements' | 'markup' | 'tokens'>;
+
+/** The grammar's embeds, checked. */
+export function embedsOf(grammar: EmbedSource): readonly Embed[] {
+  refuseMovedFields(grammar);
+  const embeds = grammar.embeds ?? [];
+  const tokens = new Set(grammar.tokens.map((t) => t.name));
+  const raw = grammar.elements?.rawText ?? [];
+  const seen = new Set<string>();
+  // only the markup TextMate grammar (a root region) renders an attribute value, `tag: '*'`, `lang`
+  // and `forceClose` so far; the element-region generators (entered from code) render `language`
+  const root = grammar.elements?.entry === 'root';
+  for (const e of embeds) {
+    const at = `embeds: the entry for token '${e.token}'`;
+    const no = (what: string): never => { throw new Error(`${at} ${what}`); };
+    if (!tokens.has(e.token)) no('names no declared token');
+    if ((e.tag === undefined) === (e.when === undefined)) no('needs exactly one of `tag` (a raw-text body) and `when` (an attribute value)');
+    if (!root && (e.when !== undefined || e.tag === '*' || e.lang !== undefined || e.forceClose !== undefined)) no("has `when`, `tag: '*'`, `lang` or `forceClose`, which only a root element region (a markup file) renders so far");
+    if (e.tag !== undefined) {
+      const decls = raw.filter((r) => r.token === e.token);
+      if (!decls.length) no('has `tag`, but no `elements.rawText` declaration lexes that token');
+      if (e.include !== undefined || e.valuePatterns !== undefined) no('has `include` / `valuePatterns`, which a raw-text body does not carry');
+      if (e.tag === '*') {
+        if (!e.lang || e.language !== undefined) no("with `tag: '*'` needs `lang` and no `language` (a block of any tag is embedded only when its `lang` selects a language)");
+        for (const v of Object.keys(e.lang!)) {
+          if (seen.has(`${e.token} * ${v}`)) no(`with \`tag: '*'\` lists \`lang\` value '${v}', which an earlier such entry lists`);
+          seen.add(`${e.token} * ${v}`);
+        }
+      } else {
+        if (e.language === undefined) no("has no `language` (the body's language when no `lang` value selects one)");
+        for (const tag of e.tag) {
+          if (!decls.some((r) => r.tags.includes(tag))) no(`names tag '${tag}', which no \`elements.rawText\` declaration of token '${e.token}' lists`);
+          if (seen.has(`${e.token} ${tag}`)) no(`names tag '${tag}', which an earlier entry for the same token names`);
+          seen.add(`${e.token} ${tag}`);
+        }
+      }
+    } else {
+      if (!tokens.has(e.when!.sibling)) no(`has \`when.sibling\` '${e.when!.sibling}', which names no declared token`);
+      if (e.language === undefined) no('has no `language`');
+      if (e.lang !== undefined || e.forceClose !== undefined) no('has `lang` / `forceClose`, which an attribute value does not carry');
+    }
+  }
+  return embeds;
+}
+
+/** The embed of a raw-text body: the entry for `token` naming `tag`, if any. */
+export function rawTextEmbed(grammar: EmbedSource, token: string, tag: string): Embed | undefined {
+  return embedsOf(grammar).find((e) => e.token === token && Array.isArray(e.tag) && e.tag.includes(tag));
+}
+
+/** The raw-text embeds of any tag (`tag: '*'`), in declaration order. */
+export function anyTagEmbeds(grammar: EmbedSource): Embed[] {
+  return embedsOf(grammar).filter((e) => e.tag === '*');
+}
+
+/** The attribute-value embeds (`when`), in declaration order. */
+export function attributeEmbeds(grammar: EmbedSource): Embed[] {
+  return embedsOf(grammar).filter((e) => e.when !== undefined);
+}
+
+// The fields an embed was declared in before `Grammar.embeds`: each refused with what to write instead,
+// so a grammar written against them fails instead of losing its embeds silently.
+// TRANSITION (ref-exceptions, a consumer still holds the old shape): vue.monogram.ts in
+// vuejs/language-tools writes all three. Exit: that grammar declares `embeds`; then this goes.
+function refuseMovedFields(grammar: EmbedSource): void {
+  const moved = (field: string, entry: string): never => {
+    throw new Error(`${field}: an embed is declared in the grammar's \`embeds\` list now, as ${entry}`);
+  };
+  for (const r of grammar.elements?.rawText ?? []) {
+    if ('embed' in r) moved('elements.rawText[].embed', `one entry per tag { token: '${r.token}', tag: [<tag>], language: <default>, lang?: { <value>: <scope> }, forceClose? } (\`nests\` / \`componentName\` go to \`markup.templateBody\`)`);
+  }
+  const m = grammar.markup as Record<string, unknown> | undefined;
+  if (m && 'attributeEmbed' in m) moved('markup.attributeEmbed', '{ token: <the value token>, when: { sibling: <the attribute-name token>, text: <namePattern> }, language: <embed>, include?, valuePatterns? }');
+  if (m && 'customBlockEmbed' in m) moved('markup.customBlockEmbed', "{ token: <the raw-text token>, tag: '*', lang: { <lang>: <scope> } }");
+}

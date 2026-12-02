@@ -6,7 +6,7 @@
 // part may begin with `_` (`_ngcontent-c0`). Tag names are one name part (no `svg:rect`, `a.b`: the
 // ordinary scan lexes the tag name, so a tag name and an attribute's name part are one token).
 import { token, rule, defineGrammar, many, opt, alt, seq, oneOf, noneOf, range, star, plus, adjacent } from '../../src/api.ts';
-import { tokens as H, markup as htmlMarkup, elements as htmlElements } from '../../html.ts';
+import { tokens as H, markup, elements as htmlElements, embeds as htmlEmbeds } from '../../html.ts';
 
 const word = oneOf(range('A', 'Z'), range('a', 'z'), range('0', '9'), '_');
 const space = oneOf('\t', '\n', '\f', '\r', ' ');
@@ -49,9 +49,9 @@ const Element = rule(() => [
 const Document = rule(() => [[many(alt(Element, Comment, Text))]]);
 
 // html's region without its attribute-name tag token (the attributes are rules over the ordinary
-// scan), and html's markup facts without its attribute embeds.
+// scan), html's markup facts, and html's raw-text embeds without its attribute embeds.
 const elements = { ...htmlElements, tagTokens: (htmlElements.tagTokens ?? []).filter((t) => typeof t !== 'string') };
-const { attributeEmbed: _, ...markup } = htmlMarkup;
+const embeds = htmlEmbeds.filter((e) => e.tag !== undefined);
 
 export default defineGrammar({
   name: 'tplattr',
@@ -61,5 +61,6 @@ export default defineGrammar({
   entry: Document,
   scopes: { 'punctuation.definition.tag': ['<', '>', '/'] },
   elements,
+  embeds,
   markup,
 });
