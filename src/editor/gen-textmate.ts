@@ -1,6 +1,6 @@
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { markupOf } from '../grammar/markup-view.ts';
-import { generateInjections, languageOf, loweredRules, markupRulePatterns, scopeLanguage, suffixed } from './tm-rule-lowering.ts';
+import { generateInjections, languageOf, loweredRules, markupRulePatterns, rootBlockScope, scopeLanguage, suffixed } from './tm-rule-lowering.ts';
 import type { ContextualScope, Grammar, MarkupConfig, RuleExpr, TokenDecl } from '../grammar/types.ts';
 import { anyTagEmbeds, contentEmbeds, embedsOf, rawTextEmbed } from '../grammar/embeds.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
@@ -2348,7 +2348,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const key = `markup-${tag}`, body = 'markup-body', closeAhead = `${o}${slash}${tagRe}(?:[\\s${ccClose}]|$)`;
     const { sOpen, sClose, sName } = tagScopes(L, entryOf(rootNames, tag, false)), N = tagScopes(AL, entryOf(regionNames, tag, false));
     repository[key] = {
-      name: `meta.${tag}.${L}`,
+      name: rootBlockScope(tag, grammar),
       begin: `(${o})(${tagRe})${nameEnd}(?!${attrRun}${rawLang})(${attrRun})(?<!${slash})(${c})`,
       beginCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': attrCap, '4': { name: sClose } },
       end: `(?=${closeAhead})`,

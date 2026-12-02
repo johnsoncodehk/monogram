@@ -231,6 +231,10 @@ const sfcScopes = (src: string, text: string, nth = 0) => { let i = -1; for (let
   embedCheck('markup body: an unlisted `lang` body is drawn by the body patterns (over lines, on one line, start tag over lines)',
     ['<tpl lang="zzz">\n<Div @go="a" />\n</tpl>', '<tpl lang="zzz"><Div @go="a" /></tpl>', '<tpl\n lang="zzz">\n<Div @go="a" />\n</tpl>']
       .every(src => once(src, '@', 'punctuation.shorthand.dir.sfc') && once(src, 'go', directiveScope)));
+  // the injections are excluded from that body only: a custom block's embedded HTML (the '*' `html` dialect, the same
+  // scope) is a foreign host they reach
+  embedCheck('markup body: the injections reach a custom block\'s embedded HTML of the body\'s scope',
+    once('<blk lang="html">\n<div @go="a"></div>\n</blk>', '@', 'punctuation.shorthand.dir.sfc'));
   // a `<tpl>` inside a `scr` block's string is the script's text, and a block after it is still a block
   const scr = '<scr>\'<tpl></tpl>\'</scr>\n<tpl>\n<p>y</p>\n</tpl>';
   embedCheck('markup body: `<tpl>` in a `scr` string is script text', !sfcScopes(scr, 'tpl').some(x => x.startsWith('entity.name.tag')) && inBody(scr, 'y'));
