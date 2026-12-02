@@ -1967,9 +1967,11 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   const { scopeOverrides } = grammar;
   const tokScope = (name?: string) => grammar.tokens.find(t => t.name === name)?.scope;
 
-  // Tag name pattern = the grammar's identifier token (widened for Unicode).
+  // Tag name pattern = the grammar's identifier token (widened for Unicode); without one, the root region's
+  // tag-name token (`elements.tagName`, what the lexer reads at a tag's name position).
   const identTok = grammar.tokens.find(t => t.identifier);
-  const namePat = identTok ? unicodeWidenIdentPattern(tokenPatternSource(identTok), grammar) : '[a-zA-Z][\\w:.-]*';
+  const tagNameTok = grammar.elements?.tagName === undefined ? undefined : grammar.tokens.find(t => t.name === grammar.elements!.tagName);
+  const namePat = identTok ? unicodeWidenIdentPattern(tokenPatternSource(identTok), grammar) : tagNameTok ? tokenPatternSource(tagNameTok) : '[a-zA-Z][\\w:.-]*';
   // Attribute name pattern = the declared attribute-name token's (markup.attributeNameToken); without
   // one the attributes are rules, lowered by tm-rule-lowering (below).
   const attrNameTok = m.attributeNameToken !== undefined ? markupAttributeNameToken(grammar, 'textmate') : undefined;
