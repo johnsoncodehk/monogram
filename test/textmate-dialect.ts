@@ -38,6 +38,7 @@ import type { Grammar, MarkupFacts } from '../src/grammar/types.ts';
 import dialect from './fixtures/elementdialect.ts';
 import textDialect from './fixtures/textdialect.ts';
 import vuetpl from './fixtures/vuetpl.ts';
+import html from '../html.ts';
 import { generateMonarch } from '../src/editor/gen-monarch.ts';
 import { generateTreeSitter } from '../src/editor/gen-tree-sitter.ts';
 
@@ -48,7 +49,12 @@ await onig.loadWASM(wasmBin.buffer.slice(wasmBin.byteOffset, wasmBin.byteOffset 
 
 // An embedded grammar the dialect's `<style>` body should delegate to. A stub is enough: a
 // row asks only whether the body lands under `source.css`.
-const cssStub = { scopeName: 'source.css', patterns: [{ match: '[a-z-]+(?=\\s*:)', name: 'support.type.property-name.css' }] };
+// Its `rule-list-innards` (what html.ts's `style` value includes) has CSS's property value as VS Code's CSS writes it: a
+// region that ends only at `;` and reads a quote as a CSS string, so a value whose last declaration has no `;` is open
+// when the attribute's closing quote arrives.
+const cssStub = { scopeName: 'source.css', patterns: [{ match: '[a-z-]+(?=\\s*:)', name: 'support.type.property-name.css' }],
+  repository: { 'rule-list-innards': { patterns: [{ match: '[a-z-]+(?=\\s*:)', name: 'support.type.property-name.css' },
+    { begin: ':', end: ';', contentName: 'meta.property-value.css', patterns: [{ begin: '"', end: '"', name: 'string.quoted.double.css' }, { begin: "'", end: "'", name: 'string.quoted.single.css' }] }] } } };
 const jsStub = { scopeName: 'source.js', patterns: [{ match: '\\blet\\b', name: 'storage.type.js' }] };
 
 async function load(g: Grammar) {
@@ -394,6 +400,12 @@ const textSrc = [
   pieceRow('the attribute ends after its value: <a @click="x" ="y">', '<a @click="x" ="y">', ['<→-', 'a→-', `@→${EV}`, `click→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, '="y"→-', '>→-']);
   // A line break after `=` and a value over several lines: the rest of the item is again a tail item.
   pieceRow('multi-line tag: `=` at a line end, then a value over two lines', '<a :b=\n  "x\n  y" :c>', ['<→-', 'a→-', `:→${B}`, `b→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `y→${E}`, `"→${QE}`, `:→${B}`, `c→${N}`, '>→-']);
+  // A quoted value over several lines closes at its quote even when the embedded grammar has a region open there that the
+  // quote does not end (CSS's property value after a last declaration without `;`): on the line that holds the close,
+  // what precedes it is drawn confined to that text (html.ts's own tags; the injections lower the same way).
+  { const { grammar: h } = await load(html as Grammar);
+    for (const q of ['"', "'"]) scopeRow(`a multi-line ${q}…${q} style value closes at its quote: <a style=${q}a: b;\\n  c: d${q} title="t">`, 'pass', undefined, h,
+      `<a style=${q}a: b;\n  c: d${q} title="t">`, 'title', 0, x => inner(x).startsWith('entity.other.attribute-name') && !has('source.css')(x)); }
   rows.push({ section, id: 'the selector excludes the scopes the injection embeds (no directive inside its own expression)', status: 'pass',
     check: () => { const d = files.find(f => f.scopeName === 'vue.directives')!.injectionSelector; return { ok: d.split(', ').every(c => c.endsWith(' -source.css -source.ts.embedded.html.vue')) && d.includes('L:meta.tag -meta.attribute'), saw: d }; } });
 

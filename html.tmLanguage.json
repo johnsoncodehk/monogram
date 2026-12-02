@@ -1102,7 +1102,7 @@
               "contentName": "string.quoted.double.html source.js",
               "patterns": [
                 {
-                  "include": "source.js"
+                  "include": "#attribute-shared-3"
                 }
               ]
             },
@@ -1131,7 +1131,7 @@
               "contentName": "string.quoted.single.html source.js",
               "patterns": [
                 {
-                  "include": "source.js"
+                  "include": "#attribute-shared-4"
                 }
               ]
             },
@@ -1208,7 +1208,7 @@
                   "contentName": "string.quoted.double.html source.js",
                   "patterns": [
                     {
-                      "include": "source.js"
+                      "include": "#attribute-shared-3"
                     }
                   ]
                 },
@@ -1234,7 +1234,7 @@
                   "contentName": "string.quoted.single.html source.js",
                   "patterns": [
                     {
-                      "include": "source.js"
+                      "include": "#attribute-shared-4"
                     }
                   ]
                 }
@@ -1292,7 +1292,7 @@
               }
             },
             {
-              "begin": "(=)\\s*(\"|')",
+              "begin": "(=)\\s*(\")",
               "beginCaptures": {
                 "1": {
                   "name": "punctuation.separator.key-value.html"
@@ -1301,7 +1301,7 @@
                   "name": "punctuation.definition.string.begin.html"
                 }
               },
-              "end": "(\\2)",
+              "end": "(\")",
               "endCaptures": {
                 "1": {
                   "name": "punctuation.definition.string.end.html"
@@ -1309,6 +1309,35 @@
               },
               "contentName": "source.css",
               "patterns": [
+                {
+                  "include": "#attribute-shared-1"
+                },
+                {
+                  "include": "source.css#rule-list-innards"
+                }
+              ]
+            },
+            {
+              "begin": "(=)\\s*(')",
+              "beginCaptures": {
+                "1": {
+                  "name": "punctuation.separator.key-value.html"
+                },
+                "2": {
+                  "name": "punctuation.definition.string.begin.html"
+                }
+              },
+              "end": "(')",
+              "endCaptures": {
+                "1": {
+                  "name": "punctuation.definition.string.end.html"
+                }
+              },
+              "contentName": "source.css",
+              "patterns": [
+                {
+                  "include": "#attribute-shared-2"
+                },
                 {
                   "include": "source.css#rule-list-innards"
                 }
@@ -1360,13 +1389,13 @@
                   }
                 },
                 {
-                  "begin": "\\s*(\"|')",
+                  "begin": "\\s*(\")",
                   "beginCaptures": {
                     "1": {
                       "name": "punctuation.definition.string.begin.html"
                     }
                   },
-                  "end": "(\\1)",
+                  "end": "(\")",
                   "endCaptures": {
                     "1": {
                       "name": "punctuation.definition.string.end.html"
@@ -1374,6 +1403,32 @@
                   },
                   "contentName": "source.css",
                   "patterns": [
+                    {
+                      "include": "#attribute-shared-1"
+                    },
+                    {
+                      "include": "source.css#rule-list-innards"
+                    }
+                  ]
+                },
+                {
+                  "begin": "\\s*(')",
+                  "beginCaptures": {
+                    "1": {
+                      "name": "punctuation.definition.string.begin.html"
+                    }
+                  },
+                  "end": "(')",
+                  "endCaptures": {
+                    "1": {
+                      "name": "punctuation.definition.string.end.html"
+                    }
+                  },
+                  "contentName": "source.css",
+                  "patterns": [
+                    {
+                      "include": "#attribute-shared-2"
+                    },
                     {
                       "include": "source.css#rule-list-innards"
                     }
@@ -1616,6 +1671,68 @@
       "patterns": [
         {
           "include": "#attribute"
+        }
+      ]
+    },
+    "attribute-shared-1": {
+      "match": "([^\"]*)(?=\")",
+      "captures": {
+        "1": {
+          "patterns": [
+            {
+              "include": "source.css#rule-list-innards"
+            }
+          ]
+        }
+      }
+    },
+    "attribute-shared-2": {
+      "match": "([^']*)(?=')",
+      "captures": {
+        "1": {
+          "patterns": [
+            {
+              "include": "source.css#rule-list-innards"
+            }
+          ]
+        }
+      }
+    },
+    "attribute-shared-3": {
+      "patterns": [
+        {
+          "match": "([^\"]*)(?=\")",
+          "captures": {
+            "1": {
+              "patterns": [
+                {
+                  "include": "source.js"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "include": "source.js"
+        }
+      ]
+    },
+    "attribute-shared-4": {
+      "patterns": [
+        {
+          "match": "([^']*)(?=')",
+          "captures": {
+            "1": {
+              "patterns": [
+                {
+                  "include": "source.js"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "include": "source.js"
         }
       ]
     }
