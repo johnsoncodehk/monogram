@@ -10,7 +10,8 @@
 import { token, rule, defineGrammar, seq, oneOf, range, star, plus, many, opt, sep, left, op, not, noneOf } from '../src/api.ts';
 import { tagOpenOnlyOpensTags } from '../src/grammar/grammar-analysis.ts';
 import { compileTokenizer, lexSpecOf } from '../src/interpreter/lexer.ts';
-import type { Grammar, ElementRegion } from '../src/grammar/types.ts';
+import type { Grammar } from '../src/grammar/types.ts';
+import { codeRegionOf, type CodeElementRegion } from '../src/grammar/markup-view.ts';
 import javascript from '../javascript.ts';
 import typescript from '../typescript.ts';
 import javascriptreact from '../javascriptreact.ts';
@@ -24,19 +25,19 @@ const row = (id: string, got: boolean, want: boolean) => {
 };
 
 // JSX's region shape, for the base grammars that declare none (the question is what their rules imply).
-const jsxShape: ElementRegion = { tagOpen: '<', tagClose: '>', closeMarker: '/', text: 'JSXText', closeTag: 'JSXClose', selfClose: 'JSXSelfClose', hole: { open: '{', close: '}' } };
+const jsxShape: CodeElementRegion = { tagOpen: '<', tagClose: '>', closeMarker: '/', text: 'JSXText', closeTag: 'JSXClose', selfClose: 'JSXSelfClose', hole: { open: '{', close: '}' } };
 row('javascript: `<` is a relational operator', tagOpenOnlyOpensTags(javascript, jsxShape), false);
 row('typescript: `<` is a relational operator and opens type arguments', tagOpenOnlyOpensTags(typescript, jsxShape), false);
-row('javascriptreact: `<` is a relational operator', tagOpenOnlyOpensTags(javascriptreact, javascriptreact.elements!), false);
-row('typescriptreact: `<` is a relational operator and opens type arguments', tagOpenOnlyOpensTags(typescriptreact, typescriptreact.elements!), false);
-row('elementdialect: `<` begins only element arms', tagOpenOnlyOpensTags(dialect, dialect.elements!), true);
-row('textdialect: `<` is also a relational operator', tagOpenOnlyOpensTags(textDialect, textDialect.elements!), false);
+row('javascriptreact: `<` is a relational operator', tagOpenOnlyOpensTags(javascriptreact, codeRegionOf(javascriptreact)!), false);
+row('typescriptreact: `<` is a relational operator and opens type arguments', tagOpenOnlyOpensTags(typescriptreact, codeRegionOf(typescriptreact)!), false);
+row('elementdialect: `<` begins only element arms', tagOpenOnlyOpensTags(dialect, codeRegionOf(dialect)!), true);
+row('textdialect: `<` is also a relational operator', tagOpenOnlyOpensTags(textDialect, codeRegionOf(textDialect)!), false);
 
 // Toys: a minimal element grammar, then one change per clause.
 const Ident = token(seq(oneOf(range('a', 'z')), star(oneOf(range('a', 'z')))), { identifier: true });
 const Shut = token(seq('<', '/'));
 const Solo = token(seq('/', '>'));
-const region: ElementRegion = { tagOpen: '<', tagClose: '>', closeMarker: '/', closeTag: 'Shut', selfClose: 'Solo', hole: { open: '{', close: '}' } };
+const region: CodeElementRegion = { tagOpen: '<', tagClose: '>', closeMarker: '/', closeTag: 'Shut', selfClose: 'Solo', hole: { open: '{', close: '}' } };
 function toy(extra: { expr?: (E: unknown) => unknown[]; tokens?: Record<string, ReturnType<typeof token>>; prec?: unknown[] } = {}): Grammar {
   const Expr = rule(($) => [Ident, ...(extra.expr?.($) ?? [])] as never);
   const Elem = rule(($) => [['<', Ident, Solo], ['<', Ident, '>', many($), Shut, Ident, '>']]);

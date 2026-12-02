@@ -125,8 +125,8 @@ for (const [name, file, g] of [['jsx', 'javascriptreact.monarch.json', jsx], ['t
   }
   // cross-check: each token of the region's own kinds gets its kind's Monarch token
   const kinds = new Map<string, (t: string) => boolean>([
-    [g.elements!.text!, is('')], [g.elements!.closeTag, is('delimiter.tag')], [g.elements!.selfClose, is('delimiter.tag')],
-    ...(g.elements!.tagTokens ?? []).map(k => [k, is('string')] as [string, (t: string) => boolean]),
+    [g.elements!.text!, is('')], [g.elements!.closeTag!, is('delimiter.tag')], [g.elements!.selfClose!, is('delimiter.tag')],
+    ...(g.elements!.tagTokens ?? []).map(k => [k as string, is('string')] as [string, (t: string) => boolean]),
   ]);
   rows.push({ section, id: 'every region-own token of the interpreter\'s stream has its Monarch kind', status: 'pass', check: () => {
     const lex = createParser(g as Grammar).tokenize(src) as { type: string; text: string; offset: number }[];

@@ -4,6 +4,7 @@
 // `tagStart`, a raw-text body condition (`unlessBodyStarts`). A row is `pass` or `xfail` (an
 // expected failure, with its cause); an xfail that passes fails the gate until its mark flips.
 //   node test/text-dialect.ts [--all]
+import { codeRegionOf } from '../src/grammar/markup-view.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { directivesOf } from '../src/grammar/grammar-analysis.ts';
 import { lexSpecOf } from '../src/interpreter/lexer.ts';
@@ -79,7 +80,7 @@ reject('a comment does not end an element: its close tag is commented out', C('<
 
 // ── directives: openers, heads, bodies, continuations, all derived from the rules ──
 section = 'directives';
-const derived = directivesOf(dialect, dialect.elements!)!;
+const derived = directivesOf(dialect, codeRegionOf(dialect)!)!;
 const table = (es: { lit: string; nexts: string[][] }[]) => es.map((e) => `${e.lit} ${e.nexts.map((n) => n.join(' ')).join(' | ')}`).join('; ');
 console.log(`derived openers: ${table(derived.openers)}\nderived continuations: ${table(derived.continuations)}\nderived code blocks: ${derived.blocks.join(' ')}\nrefused arms: ${derived.refused.length}`);
 rows.push({ section, id: 'the derived openers', status: 'pass', check: () => { const s = table(derived.openers); return { ok: s === '@if (; @for await ( | (; @try {', saw: s }; } });
@@ -134,7 +135,7 @@ tokens('with no directive before it, `@else {n}` is text and a hole', C('<p>@els
       elements: { tagOpen: '<', tagClose: '>', closeMarker: '/', text: 'Txt', closeTag: 'Shut', selfClose: 'Solo', hole: { open: '{', close: '}' } } });
   };
   const refusal = (id: string, g: () => Grammar, want: RegExp) => rows.push({ section, id: `refused by name: ${id}`, status: 'pass', check: () => {
-    const gr = g(); const d = directivesOf(gr, gr.elements!)!;
+    const gr = g(); const d = directivesOf(gr, codeRegionOf(gr)!)!;
     let threw = ''; try { lexSpecOf(gr); } catch (e) { threw = (e as Error).message; }
     const r = d.refused.map((x) => `${x.arm}: ${x.reason}`).join(' / ');
     console.log(`  refused (${id}): ${r}`);
@@ -144,7 +145,7 @@ tokens('with no directive before it, `@else {n}` is text and a hole', C('<p>@els
   refusal('an opener followed by an expression (`@case x:`)', () => toy(() => [['@case', Ident, ':']]), /@case.*Ident.*stands between/);
   refusal('an opener with nothing after it', () => toy(() => [['@here']]), /@here.*nothing follows it/);
   refusal('a head not followed by a body', () => toy(() => [['@if', '(', Ident, ')', Txt]]), /@if.*head `\( … \)` is not followed by a body/);
-  rows.push({ section, id: 'a derivable toy has no refusal and loads', status: 'pass', check: () => { const gr = toy((B) => [['@if', '(', Ident, ')', B]]); const d = directivesOf(gr, gr.elements!)!; let ok = true; try { lexSpecOf(gr); } catch { ok = false; } return { ok: ok && d.refused.length === 0 && d.openers.length === 1, saw: JSON.stringify(d) }; } });
+  rows.push({ section, id: 'a derivable toy has no refusal and loads', status: 'pass', check: () => { const gr = toy((B) => [['@if', '(', Ident, ')', B]]); const d = directivesOf(gr, codeRegionOf(gr)!)!; let ok = true; try { lexSpecOf(gr); } catch { ok = false; } return { ok: ok && d.refused.length === 0 && d.openers.length === 1, saw: JSON.stringify(d) }; } });
 }
 
 // ── entry: where code enters an element (derived: `operand`, `<` is also relational) ──
