@@ -11,9 +11,13 @@
 //   HEAD (its first item and every item joined to it by `adjacent`: the parts that touch) and a TAIL
 //   (the rest: items the parser lets trivia, line breaks included, separate). The head becomes the
 //   `begin` of a region, after the attribute-start lookbehind and before a boundary lookahead (the
-//   next character can only start the tail or end the attribute); the region ends before the first
-//   non-blank character no tail item can start with, so a tail on a later line stays in it. An arm
-//   with an empty tail is one `match`.
+//   next character can only start the tail or end the attribute). The tail is ONE item (a region
+//   keeps no order between several); the region ends before the first non-blank character the item
+//   cannot start with (so a tail on a later line stays in it) and right after the item has matched,
+//   unless it repeats. Inside, the item on one line; its last part, an embedded `open … close` token,
+//   over several lines; and at each boundary between its parts a line break: a region from the parts
+//   before it over the rest, which is lowered again as a tail item. An arm with an empty tail is one
+//   `match`.
 // - TEXT token (a token of the root region's `textTokens`): a token `open body close` with an embed
 //   is a region over its content (it may span lines); another is a `match`.
 // - Inside: seq → concatenation; alt → (?:a|b); opt → (?:x)?; many / + → ONE capture of the
@@ -33,7 +37,9 @@
 // - Refused by name (never a silently wrong pattern): recursion, a part in no attribute / text
 //   position, zero-width markers other than `adjacent`, `sep` and operator markers, a head with a
 //   non-adjacent boundary, an arm starting with `adjacent`, a tail whose first characters include a
-//   non-ASCII one, a `when` embed whose sibling is no direct item of any arm.
+//   non-ASCII one, a tail of more than one item, a tail item whose last character may be white space
+//   or nothing, an embedded `open … close` token before another part of a tail item, a `when` embed
+//   whose sibling is no direct item of any arm.
 import type { AttributeEmbed, ContentEmbed, Grammar, InjectClause, Injection, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { attributeEmbeds, contentEmbeds } from '../grammar/embeds.ts';
 
@@ -281,6 +287,64 @@ class Lowering {
     }
   }
 
+  // LAST characters of an item, as single-character regex atoms (the lookbehind that ends an
+  // attribute's region right after its one tail item). Returns whether the item is nullable.
+  // `fromStart`: the FIRST characters instead (atoms, unlike `first`, also beyond ASCII).
+  last(x: RuleExpr, ctx: Ctx, out: Set<string>, seen: string[] = [], fromStart = false): boolean {
+    switch (x.type) {
+      case 'seq': {
+        const items = fromStart ? x.items : [...x.items].reverse();
+        for (const i of items) if (!this.last(i, ctx, out, seen, fromStart)) return false;
+        return true;
+      }
+      case 'alt': { let n = false; for (const i of x.items) n = this.last(i, ctx, out, seen, fromStart) || n; return n; }
+      case 'group': return this.last(x.body, ctx, out, seen, fromStart);
+      case 'quantifier': { const n = this.last(x.body, ctx, out, seen, fromStart); return x.kind === '+' ? n : true; }
+      case 'literal': if (x.value) out.add(escapeRegex(fromStart ? x.value[0] : x.value[x.value.length - 1])); return x.value.length === 0;
+      case 'adjacent': return true;
+      case 'ref': {
+        const r = this.rule(x.name);
+        if (r) return seen.includes(r.name) ? false : this.last(r.body, ctx, out, [...seen, r.name], fromStart);
+        const t = this.token(x.name)!;
+        if (!Lowering.tokenLast(t.pattern, out, fromStart)) return false;
+        return fail(ctx.who, `token ${t.name} can be empty at the end of an attribute's tail: the region's end after it is not a character`);
+      }
+      default: return true;
+    }
+  }
+  // The last character of a token pattern (single-character atoms); false when the pattern cannot be
+  // empty, true when it can. A shape without one character class at its end is refused by the caller.
+  static tokenLast(p: TokenPattern, out: Set<string>, fromStart = false): boolean {
+    if (typeof p === 'string') { if (p) out.add(escapeRegex(fromStart ? p[0] : p[p.length - 1])); return p.length === 0; }
+    switch (p.type) {
+      case 'charClass': out.add(tokenPatternToRegex(p)); return false;
+      case 'seq': {
+        const items = fromStart ? p.items : [...p.items].reverse();
+        for (const i of items) if (!Lowering.tokenLast(i, out, fromStart)) return false;
+        return true;
+      }
+      case 'alt': { let n = false; for (const i of p.items) n = Lowering.tokenLast(i, out, fromStart) || n; return n; }
+      case 'repeat': return Lowering.tokenLast(p.body, out, fromStart) || p.min === 0;
+      case 'lookahead': case 'lookbehind': case 'anchor': return true;
+      default: out.add('.'); return false;   // anyChar: refused below (it matches white space)
+    }
+  }
+  // The end of a region right after its tail `item` has matched (`(?!\G)`: not right after the head
+  // on the begin line, where the last character is the head's). Refused when the item's last
+  // character may be white space or nothing (the end would fire inside the attribute's trivia).
+  private afterItem(item: RuleExpr, ctx: Ctx): string {
+    while (item.type === 'group' || (item.type === 'quantifier' && item.kind === '?')) item = item.body;   // absent: the other end
+    const atoms = new Set<string>();
+    if (this.last(item, ctx, atoms) || atoms.size === 0) fail(ctx.who, `rule ${ctx.path[ctx.path.length - 1]}: an attribute's tail item that can be empty has no last character to end the region after`);
+    for (const a of atoms) if ([' ', '\t'].some(w => new RegExp(a).test(w))) fail(ctx.who, `rule ${ctx.path[ctx.path.length - 1]}: an attribute's tail item can end with white space (${a}), so the region's end after it is not a character`);
+    return `(?!\\G)(?<=${[...atoms].join('|')})`;
+  }
+  // An item that repeats (`many` / `+`), after unwrapping groups and options.
+  private static repeats(x: RuleExpr): boolean {
+    while (x.type === 'group' || (x.type === 'quantifier' && x.kind === '?')) x = x.body;
+    return x.type === 'quantifier';
+  }
+
   // ── attribute position ──
   // The rules an element's tag holds as attributes: references between the region's `tagOpen` and
   // `tagClose` literals of an arm, and (transitively) the rules that are a whole arm of one.
@@ -333,10 +397,16 @@ class Lowering {
     const F = [...firsts].map(cc).join('');
     const boundary = `(?=[${F}\\s${cc(el.closeMarker)}${cc(el.tagClose)}${delims}]|$)`;
     if (tail.length === 0) return { match: `${before}${head.re}${boundary}`, captures: captureObject(head.caps) };
+    // The tail's items keep no order inside one region (its end is the union of their FIRST sets), so
+    // a tail is ONE item; the region ends at a character no tail item starts with, and right after the
+    // item has matched unless it repeats (`a="x" ="y"`: the second `=` is not this attribute's).
+    for (const t of tail) this.lower(t, ctx, false, true);   // a part with no pattern is refused by name first
+    if (tail.length > 1) fail(who, `rule ${rule}: an attribute arm whose tail (the items after the head, trivia between them) has ${tail.length} items: one region cannot keep their order; group them into one item`);
+    const after = Lowering.repeats(tail[0]) ? '' : `|${this.afterItem(tail[0], ctx)}`;
     return {
       begin: `${before}${head.re}${boundary}`, beginCaptures: captureObject(head.caps),
-      end: `(?=\\s*[^${F}\\s])`,
-      patterns: tail.flatMap(t => this.tailItem(t, ctx)),
+      end: `(?=\\s*[^${F}\\s])${after}`,
+      patterns: this.tailItem(tail[0], ctx),
     };
   }
 
@@ -360,6 +430,11 @@ class Lowering {
     const out: TmRule[] = [{ match: whole.re, captures: captureObject(whole.caps) }];
     if (x.type !== 'seq') return out;
     const parts = x.items.filter(i => i.type !== 'adjacent');
+    // An embedded `open … close` token gets its multi-line form only as the LAST part (a value that
+    // spans lines); before another part it is refused, not left one-line.
+    const embeddedDelimited = (r: RuleExpr) => (r.type === 'alt' ? r.items : [r]).some(i => i.type === 'ref' && !this.rule(i.name)
+      && !!this.embedOf(i.name, c.path) && !!Lowering.delimited(this.token(i.name)!.pattern));
+    for (const p of parts.slice(0, -1)) if (embeddedDelimited(p)) fail(c.who, `rule ${c.path[c.path.length - 1]}: an embedded delimited token before another part of an attribute's tail item: its content may span lines, and only the item's last part gets that form`);
     // The last part: an embedded `open … close` token, or an alternation holding such tokens.
     const last = parts[parts.length - 1];
     const lead = this.lowerSeq(parts.slice(0, -1), c, true, true);
@@ -369,10 +444,20 @@ class Lowering {
       const e = this.embedOf(r.name, c.path);
       if (e) out.push(...this.multiLine(this.token(r.name)!, e, leadSpaced));
     }
+    // A line break at a boundary between parts: a region from the parts before it (at the line's
+    // end) over the REST, which is again a tail item (its own line breaks, its multi-line value),
+    // ending right after the rest or at a character it cannot start with.
     for (let k = 1; k < parts.length; k++) {
       if (Lowering.glued(parts[k])) continue;
-      const a = this.lowerSeq(parts.slice(0, k), c, true, true), b = this.lowerSeq(parts.slice(k), c, true, true);
-      out.push({ begin: `${a.re}(?=\\s*$)`, beginCaptures: captureObject(a.caps), end: b.re, endCaptures: captureObject(b.caps) });
+      const a = this.lowerSeq(parts.slice(0, k), c, true, true);
+      const rest: RuleExpr = { type: 'seq', items: parts.slice(k) } as RuleExpr;
+      const firsts = new Set<string>();
+      this.last(rest, c, firsts, [], true);
+      out.push({
+        begin: `${a.re}(?=\\s*$)`, beginCaptures: captureObject(a.caps),
+        end: `(?=\\s*\\S)(?!\\s*(?:${[...firsts].join('|')}))|${this.afterItem(rest, c)}`,
+        patterns: this.tailItem(rest, c),
+      });
     }
     return out;
   }

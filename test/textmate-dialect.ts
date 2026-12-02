@@ -391,6 +391,10 @@ const textSrc = [
   pieceRow('multi-line tag: `=` on the line after the name', '<a @click\n  ="x">', ['<→-', 'a→-', `@→${EV}`, `click→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, '>→-']);
   pieceRow('multi-line tag: the value on the line after `=`', '<a :b=\n  "x">', ['<→-', 'a→-', `:→${B}`, `b→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, '>→-']);
   pieceRow('multi-line tag: a quoted value over two lines', '<a v-for="i in\n  xs" :b="c">', ['<→-', 'a→-', 'v-for→keyword.control.loop.vue', `=→${S}`, `"→${QB}`, `i in→${E}`, `xs→${E}`, `"→${QE}`, `:→${B}`, `b→${N}`, `=→${S}`, `"→${QB}`, `c→${E}`, `"→${QE}`, '>→-']);
+  // The region ends right after its one tail item: a second `="…"` is not this attribute's (the host's).
+  pieceRow('the attribute ends after its value: <a @click="x" ="y">', '<a @click="x" ="y">', ['<→-', 'a→-', `@→${EV}`, `click→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, '="y"→-', '>→-']);
+  // A line break after `=` and a value over several lines: the rest of the item is again a tail item.
+  pieceRow('multi-line tag: `=` at a line end, then a value over two lines', '<a :b=\n  "x\n  y" :c>', ['<→-', 'a→-', `:→${B}`, `b→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `y→${E}`, `"→${QE}`, `:→${B}`, `c→${N}`, '>→-']);
   rows.push({ section, id: 'the selector excludes the scopes the injection embeds (no directive inside its own expression)', status: 'pass',
     check: () => { const d = files.find(f => f.scopeName === 'vue.directives')!.injectionSelector; return { ok: d.split(', ').every(c => c.endsWith(' -source.css -source.ts.embedded.html.vue')) && d.includes('L:meta.tag -meta.attribute'), saw: d }; } });
 
@@ -422,6 +426,8 @@ const textSrc = [
     throwsRow('refused: a zero-width marker other than `adjacent`', mini(A, {}, ['Attr']), /the zero-width marker `sameLine` \(rule Attr\) has no TextMate pattern/); }
   { const Arg = rule(() => [[word, ':', word]]), A = rule(() => [['@', adjacent, Arg]]);
     throwsRow('refused: parts of a head that do not touch', mini(A, { Arg }, ['Attr']), /rule Arg: parts of an attribute's head that do not touch/); }
+  { const A = rule(() => [['@', adjacent, word, opt('=', Val), opt('!', word)]]);
+    throwsRow('refused: an attribute tail of two items (one region keeps no order)', mini(A, {}, ['Attr']), /rule Attr: an attribute arm whose tail .* has 2 items/); }
   { const A = rule(() => [[adjacent, word]]);
     throwsRow('refused: an arm starting with `adjacent`', mini(A, {}, ['Attr']), /an arm of rule Attr starts with `adjacent`/); }
   { const Wide = token(plus(noneOf(' ', '>'))), A = rule(() => [['@', adjacent, word, opt(Wide)]]);
