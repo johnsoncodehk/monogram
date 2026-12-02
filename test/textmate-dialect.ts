@@ -15,6 +15,9 @@
 //      (test/fixtures/tplattr.ts, no `markup.attributeNameToken`): the markup renderers (TextMate,
 //      and Monarch and tree-sitter beside it) draw an attribute only as one token's pattern, so each
 //      refuses the grammar by name instead of drawing its attributes as the tag name.
+//   5. INJECTION rows: the injection grammars DERIVED from a template language's attribute and text
+//      rules (test/fixtures/tpl-lowering.ts, src/editor/tm-rule-lowering.ts): scopes per piece of
+//      each construct, line ends in a multi-line tag, and each refusal of a shape it cannot render.
 //
 // Every row states the behaviour WANTED. A row the generator does not meet yet is marked
 // `xfail` with its reason and the editor-queue item expected to flip it. The gate fails when a
@@ -26,7 +29,9 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import vsctm from 'vscode-textmate';
 import onig from 'vscode-oniguruma';
-import { token, rule, defineGrammar, seq, oneOf, range, star, opt, many, alt, noneOf } from '../src/api.ts';
+import { token, rule, defineGrammar, seq, oneOf, range, star, plus, opt, many, alt, noneOf, adjacent, sameLine, type RuleRef, type TokenRef, type EmbedDecl } from '../src/api.ts';
+import { generateInjections } from '../src/editor/tm-rule-lowering.ts';
+import tplLowering from './fixtures/tpl-lowering.ts';
 import { generateTmLanguage } from '../src/editor/gen-textmate.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import type { Grammar } from '../src/grammar/types.ts';
@@ -320,6 +325,108 @@ const textSrc = [
   rows.push({ section, id: 'tree-sitter refuses a markup grammar whose attributes are rules (tplattr)', status: 'pass', check: refuses('tree-sitter', () => generateTreeSitter(tplattr, 'tplattr')) });
 }
 
+// ── 5. injection grammars derived from attribute and text rules (src/editor/tm-rule-lowering.ts) ──
+// test/fixtures/tpl-lowering.ts states a template language's directives and `{{ }}` as rules; its two
+// injections are generated and run on a stub host whose start tags are `meta.tag.host` (what the
+// injection's selector names). Each row writes out, per piece of the line, the innermost scope the
+// injection gives it ('-' = the host's). The constructs are the ones the options-driven injection
+// could not express (unquoted value, dynamic argument, `.prop`, a modifier chain, a same-name
+// shorthand without a value) and the line-end behaviour of a multi-line tag.
+{
+  section = 'injection';
+  const { files, repository } = generateInjections(tplLowering);
+  const hostStub = { scopeName: 'text.host', patterns: [
+    { begin: '(<)([a-zA-Z][\\w-]*)', end: '(/?>)', name: 'meta.tag.host', beginCaptures: { '1': { name: 'punctuation.definition.tag.host' } }, endCaptures: { '1': { name: 'punctuation.definition.tag.host' } } },
+  ] };
+  const stubs: Record<string, object> = {
+    'text.host': hostStub,
+    'text.html.vue': { scopeName: 'text.html.vue', patterns: [], repository },
+    'source.ts': { scopeName: 'source.ts', patterns: [], repository: { expression: { patterns: [] } } },
+    'source.css': { scopeName: 'source.css', patterns: [], repository: { 'rule-list-innards': { patterns: [] } } },
+    ...Object.fromEntries(files.map(f => [f.scopeName, { ...f, injectionSelector: f.injectionSelector.replace(/text\.html\.derivative/g, 'text.host') }])),
+  };
+  const reg = new Registry({
+    onigLib: Promise.resolve({ createOnigScanner: (p: string[]) => new onig.OnigScanner(p), createOnigString: (s: string) => new onig.OnigString(s) }),
+    loadGrammar: async (sc: string) => stubs[sc] ? parseRawGrammar(JSON.stringify(stubs[sc]), `${sc}.json`) : null,
+    getInjections: (sc: string) => sc === 'text.host' ? files.map(f => f.scopeName) : undefined,
+  });
+  const host = (await reg.loadGrammar('text.host'))!;
+  const HOST = new Set(['text.host', 'meta.tag.host']);
+  // Every line's pieces as `text→scope` (consecutive characters of one scope chain merged).
+  const pieces = (src: string): string => {
+    let st = INITIAL; const out: string[] = [];
+    for (const line of src.split('\n')) {
+      const r = host.tokenizeLine(line, st); st = r.ruleStack;
+      for (const t of r.tokens) {
+        const text = line.slice(t.startIndex, t.endIndex);
+        if (!text.trim()) continue;
+        const inner = t.scopes.filter(x => !HOST.has(x)).pop();
+        out.push(`${text.trim()}→${inner === undefined || inner === 'punctuation.definition.tag.host' ? '-' : inner}`);
+      }
+    }
+    return out.join(' ');
+  };
+  const B = 'punctuation.attribute-shorthand.bind.html.vue', EV = 'punctuation.attribute-shorthand.event.html.vue';
+  const N = 'entity.other.attribute-name.html.vue', S = 'punctuation.separator.key-value.html.vue', E = 'source.ts.embedded.html.vue';
+  const QB = 'punctuation.definition.string.begin.html.vue', QE = 'punctuation.definition.string.end.html.vue';
+  const pieceRow = (id: string, src: string, want: string[]) =>
+    rows.push({ section, id, status: 'pass', check: () => { const saw = pieces(src); return { ok: saw === want.join(' '), saw }; } });
+  pieceRow('an unquoted value is an embedded expression: <a :id=id>', '<a :id=id>', ['<→-', 'a→-', `:→${B}`, `id→${N}`, `=→${S}`, `id→${E}`, '>→-']);
+  pieceRow('a dynamic argument is an embedded expression: <a :[key]="v">', '<a :[key]="v">', ['<→-', 'a→-', `:→${B}`, `[→${S}`, `key→${E}`, `]→${S}`, `=→${S}`, `"→${QB}`, `v→${E}`, `"→${QE}`, '>→-']);
+  pieceRow('the `.prop` shorthand: <a .prop="p">', '<a .prop="p">', ['<→-', 'a→-', `.→${B}`, `prop→${N}`, `=→${S}`, `"→${QB}`, `p→${E}`, `"→${QE}`, '>→-']);
+  pieceRow('a modifier chain: <a @click.stop.prevent="go()">', '<a @click.stop.prevent="go()">', ['<→-', 'a→-', `@→${EV}`, `click→${N}`, `.→${S}`, `stop→${N}`, `.→${S}`, `prevent→${N}`, `=→${S}`, `"→${QB}`, `go()→${E}`, `"→${QE}`, '>→-']);
+  pieceRow('a same-name shorthand without a value: <a :id>', '<a :id>', ['<→-', 'a→-', `:→${B}`, `id→${N}`, '>→-']);
+  pieceRow('the long form with a dynamic argument and a modifier: <a v-on:[ev].once="h">', '<a v-on:[ev].once="h">', ['<→-', 'a→-', `v-on→${N}`, `:→${S}`, `[→${S}`, `ev→${E}`, `]→${S}`, `.→${S}`, `once→${N}`, `=→${S}`, `"→${QB}`, `h→${E}`, `"→${QE}`, '>→-']);
+  pieceRow('a control directive is its keyword; a longer name is a directive name: <a v-if="x" v-iffy>', '<a v-if="x" v-iffy>', ['<→-', 'a→-', 'v-if→keyword.control.conditional.vue', `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, `v-iffy→${N}`, '>→-']);
+  pieceRow('`{{ }}` in text is an embedded expression', '<a>{{ n + 1 }}', ['<→-', 'a→-', '>→-', '{{→punctuation.definition.interpolation.begin.html.vue', `n + 1→${E}`, '}}→punctuation.definition.interpolation.end.html.vue']);
+  pieceRow('`style` is CSS, another attribute the host\'s: <a style="c" title="t">', '<a style="c" title="t">', ['<→-', 'a→-', `style→${N}`, `=→${S}`, `"→${QB}`, 'c→source.css', `"→${QE}`, 'title="t"→-', '>→-']);
+  // Line ends (a tag over several lines): the attribute's region stays open over a line end and
+  // ends at the next line's first character no tail item starts with.
+  pieceRow('multi-line tag: each attribute on its own line', '<a\n  @click="x"\n  v-else\n  :b.c>', ['<→-', 'a→-', `@→${EV}`, `click→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, 'v-else→keyword.control.conditional.vue', `:→${B}`, `b→${N}`, `.→${S}`, `c→${N}`, '>→-']);
+  pieceRow('multi-line tag: `=` on the line after the name', '<a @click\n  ="x">', ['<→-', 'a→-', `@→${EV}`, `click→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, '>→-']);
+  pieceRow('multi-line tag: the value on the line after `=`', '<a :b=\n  "x">', ['<→-', 'a→-', `:→${B}`, `b→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, '>→-']);
+  pieceRow('multi-line tag: a quoted value over two lines', '<a v-for="i in\n  xs" :b="c">', ['<→-', 'a→-', 'v-for→keyword.control.loop.vue', `=→${S}`, `"→${QB}`, `i in→${E}`, `xs→${E}`, `"→${QE}`, `:→${B}`, `b→${N}`, `=→${S}`, `"→${QB}`, `c→${E}`, `"→${QE}`, '>→-']);
+  rows.push({ section, id: 'the selector excludes the scopes the injection embeds (no directive inside its own expression)', status: 'pass',
+    check: () => { const d = files.find(f => f.scopeName === 'vue.directives')!.injectionSelector; return { ok: d.split(', ').every(c => c.endsWith(' -source.css -source.ts.embedded.html.vue')) && d.includes('L:meta.tag -meta.attribute'), saw: d }; } });
+
+  // Refusals: a part the lowering cannot render is an error naming it, never a wrong pattern.
+  const throwsRow = (id: string, f: () => unknown, want: RegExp) => rows.push({ section, id, status: 'pass', check: () => { try { f(); return { ok: false, saw: 'did not throw' }; } catch (e) { const m = (e as Error).message; return { ok: want.test(m), saw: m }; } } });
+  const word = token(seq(oneOf(range('a', 'z')), star(oneOf(range('a', 'z'), '-'))));
+  const Val = token(seq('"', star(noneOf('"')), '"'), { string: true });
+  const Txt = token(plus(noneOf('<')));
+  // A one-element markup language whose tag holds `Attr`, contributing `contribute` as an injection.
+  const mini = (Attr: RuleRef, more: Record<string, RuleRef>, contribute: (string | { embed: string })[], extra: { tokens?: Record<string, TokenRef>; embeds?: EmbedDecl[] } = {}) => {
+    const Element = rule(() => [['<', word, many(Attr), '>']]);
+    const Doc = rule(() => [[many(alt(Element, Txt))]]);
+    return () => generateInjections(defineGrammar({
+      name: 'mini', scopeName: 'text.mini', tokens: { word, Val, Txt, ...extra.tokens }, rules: { ...more, Attr, Element, Doc }, entry: Doc,
+      elements: { entry: 'root', tagOpen: '<', tagClose: '>', closeMarker: '/', text: 'Txt', tagName: 'word' },
+      ...(extra.embeds ? { embeds: extra.embeds } : {}),
+      manifest: { injections: [{ scopeName: 'mini.attrs', repoKey: 'k', contribute, selector: [{ scope: 'meta.tag' }], injectTo: [] }] },
+    }));
+  };
+  { const A: RuleRef = rule(() => [['@', adjacent, word, opt(adjacent, '.', adjacent, A)]]);
+    throwsRow('refused: a recursive attribute rule', mini(A, {}, ['Attr']), /tm: injection mini\.attrs, 'Attr': rule Attr is recursive \(Attr → Attr\)/); }
+  { const A = rule(() => [['@', adjacent, word]]);
+    throwsRow('refused: a rule in no attribute position', mini(A, {}, ['Doc']), /rule Doc is not in an attribute position/);
+    throwsRow('refused: a token that is no text token', mini(A, {}, ['Val']), /token Val is not a text token/);
+    throwsRow('refused: an unknown `when` embed', mini(A, {}, [{ embed: 'style' }]), /no attribute-value embed has `when.text` 'style'/); }
+  { const A = rule(() => [['@', sameLine, word]]);
+    throwsRow('refused: a zero-width marker other than `adjacent`', mini(A, {}, ['Attr']), /the zero-width marker `sameLine` \(rule Attr\) has no TextMate pattern/); }
+  { const Arg = rule(() => [[word, ':', word]]), A = rule(() => [['@', adjacent, Arg]]);
+    throwsRow('refused: parts of a head that do not touch', mini(A, { Arg }, ['Attr']), /rule Arg: parts of an attribute's head that do not touch/); }
+  { const A = rule(() => [[adjacent, word]]);
+    throwsRow('refused: an arm starting with `adjacent`', mini(A, {}, ['Attr']), /an arm of rule Attr starts with `adjacent`/); }
+  { const Wide = token(plus(noneOf(' ', '>'))), A = rule(() => [['@', adjacent, word, opt(Wide)]]);
+    throwsRow('refused: a tail that can start with a non-ASCII character', mini(A, {}, ['Attr'], { tokens: { Wide } }), /token Wide can begin an attribute's tail with a non-ASCII character/); }
+  { const Key = rule(() => [[word]]), A = rule(() => [[Key, opt('=', Val)]]);
+    throwsRow('refused: an attribute-value embed whose sibling is no direct item of an attribute arm', mini(A, { Key }, [{ embed: 'style' }], { embeds: [{ token: Val, when: { sibling: word, text: 'style' }, language: 'source.css' }] }), /no arm of an attribute rule has the token word as a direct item/); }
+  { const A = rule(() => [[word, opt('=', Val)]]);
+    throwsRow('refused: an attribute-value embed with `valuePatterns` (an adapter the lowering does not render)', mini(A, {}, [{ embed: 'style' }], { embeds: [{ token: Val, when: { sibling: word, text: 'style' }, language: 'source.css', valuePatterns: [{ include: 'source.css#x' }] }] }), /`valuePatterns` \(a TextMate adapter\) is not rendered/);
+    const Stray = rule(() => [[word]]);
+    throwsRow('refused: a content embed within a rule the grammar does not declare', mini(A, {}, ['Attr'], { embeds: [{ token: Val, within: Stray, language: 'source.ts' }] }), /embeds: an entry's within is not one of the grammar's rules/); }
+}
+
 const all = process.argv.includes('--all');
 let pass = 0, xfail = 0, regress = 0, flipped = 0;
 for (const r of rows) {
@@ -330,7 +437,7 @@ for (const r of rows) {
   else xfail++;
   if (all) console.log(`  ${r.status === 'pass' ? (res.ok ? 'pass ' : 'FAIL ') : (res.ok ? 'XPASS' : 'xfail')} ${r.id}\n      saw: ${res.saw}${r.why && !res.ok ? `\n      why: ${r.why}` : ''}`);
 }
-for (const sec of ['dialect', 'textdialect', 'agnostic', 'parse', 'refusal']) {
+for (const sec of ['dialect', 'textdialect', 'agnostic', 'parse', 'refusal', 'injection']) {
   const rs = rows.filter(r => r.section === sec);
   console.log(`${sec}: ${rs.filter(r => r.status === 'pass').length} pass rows, ${rs.filter(r => r.status === 'xfail').length} expected-fail rows`);
 }
