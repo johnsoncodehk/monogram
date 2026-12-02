@@ -698,7 +698,7 @@ export function generateInjections(grammar: Grammar): { files: InjectionGrammar[
   }) : []);
   for (const inj of grammar.manifest?.injections ?? []) {
     const l = new Lowering(grammar, suffix);
-    repository[inj.repoKey] = { patterns: inj.contribute.flatMap(c => l.contribution(c, inj)) };
+    repository[inj.repoKey] = { patterns: shareValues(inj.contribute.flatMap(c => l.contribution(c, inj)), inj.repoKey, repository) };
     files.push({ $schema, scopeName: inj.scopeName, injectionSelector: selectorOf(inj.selector, [...l.embedScopes, ...own]), patterns: [{ include: `${main}#${inj.repoKey}` }] });
   }
   return { files, repository };
@@ -713,6 +713,20 @@ export function generateInjections(grammar: Grammar): { files: InjectionGrammar[
 export function markupRulePatterns(grammar: Grammar, suffix: string, except: string[], valuePatterns?: TmRule[]): { attribute: TmRule[]; text: TmRule[] } {
   const l = new Lowering(grammar, suffix, valuePatterns), shared = contributed(grammar);
   return { attribute: l.tagAttributes(shared), text: l.textTokens(except, shared) };
+}
+
+/** The value handling of attribute arms (a region's `patterns`: the `= value` on one line, a value across lines, a line
+ *  break between parts), emitted once per distinct shape into `repository` (`<key>-value-<n>`) and included by every arm
+ *  that has it, when two or more arms do. An include of a repository rule is the rule's patterns in its place. */
+export function shareValues(arms: TmRule[], key: string, repository: Record<string, { patterns: TmRule[] }>): TmRule[] {
+  const count = new Map<string, number>(), names = new Map<string, string>();
+  for (const a of arms) if (a.patterns) { const k = JSON.stringify(a.patterns); count.set(k, (count.get(k) ?? 0) + 1); }
+  return arms.map(a => {
+    const k = a.patterns && JSON.stringify(a.patterns);
+    if (!k || count.get(k)! < 2) return a;
+    if (!names.has(k)) { const n = `${key}-value-${names.size + 1}`; names.set(k, n); repository[n] = { patterns: a.patterns! }; }
+    return { ...a, patterns: [{ include: `#${names.get(k)}` }] };
+  });
 }
 
 /** The rules whose context (`contextualScopes` `within`) the lowering reads: every rule reached from
