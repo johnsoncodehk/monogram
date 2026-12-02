@@ -14,7 +14,7 @@ Go rows measured with go1.27.4. Which function an allocation is attributed to de
 commit: a 16 B slice growth in `(*engine).matchLit` under go1.27.4, in `(*engine).finish` under go1.26.11), so the
 rows hold for this toolchain only.
 
-Inputs (locked npm packages): `acorn@8.16.0` `dist/acorn.js`, `typescript@5.9.3` `lib/lib.es5.d.ts` and `lib/_tsserver.js` (also repeated 4×: per-token counts must not grow with size). The html grammar's inputs are generated from this repository's docs and sources at a pinned commit (test/bench-rust-profile/html-inputs.ts): text and attributes, raw-text elements, small elements.
+Inputs (locked npm packages): `acorn@8.16.0` `dist/acorn.js`, `typescript@5.9.3` `lib/lib.es5.d.ts` and `lib/_tsserver.js` (also repeated 4×: per-token counts must not grow with size). The html grammar's inputs are pages generated from files of the same packages (test/bench-rust-profile/html-inputs.ts): text and attributes, raw-text elements, small elements.
 
 Modes. TS target: `parse(src)` and `parseWith(src, cstBuilder)`: one engine, run with the CST builder; `parse` adds no step of its own.
 Go: `fresh` = a new
@@ -40,12 +40,12 @@ returns. Tokens: each target's own `tokenize` count. Nodes: rule nodes of the re
 | ts | javascript | _tsserver.js | parseWith | 4,928 | 3,411 | 19,197 | 3.90 | 5.63 | 638,752 | 129.6 | 187.3 | 11,750 | 348,191 | 290,561 |
 | ts | javascript | _tsserver.js ×4 | parse | 19,712 | 13,641 | 76,709 | 3.89 | 5.62 | 2,509,456 | 127.3 | 184.0 | 46,994 | 1,392,635 | 1,116,821 |
 | ts | javascript | _tsserver.js ×4 | parseWith | 19,712 | 13,641 | 76,709 | 3.89 | 5.62 | 2,509,456 | 127.3 | 184.0 | 46,994 | 1,392,635 | 1,116,821 |
-| ts | html | html-text.html | parse | 56,547 | 22,949 | 242,658 | 4.29 | 10.57 | 8,259,484 | 146.1 | 359.9 | 102,445 | 3,079,616 | 5,179,868 |
-| ts | html | html-text.html | parseWith | 56,547 | 22,949 | 242,658 | 4.29 | 10.57 | 8,259,484 | 146.1 | 359.9 | 102,445 | 3,079,616 | 5,179,868 |
-| ts | html | html-raw.html | parse | 831 | 248 | 3,510 | 4.22 | 14.15 | 115,432 | 138.9 | 465.5 | 1,327 | 39,880 | 75,552 |
-| ts | html | html-raw.html | parseWith | 831 | 248 | 3,510 | 4.22 | 14.15 | 115,432 | 138.9 | 465.5 | 1,327 | 39,880 | 75,552 |
-| ts | html | html-dense.html | parse | 170,294 | 59,232 | 682,350 | 4.01 | 11.52 | 22,763,600 | 133.7 | 384.3 | 288,758 | 8,697,052 | 14,066,548 |
-| ts | html | html-dense.html | parseWith | 170,294 | 59,232 | 682,350 | 4.01 | 11.52 | 22,763,600 | 133.7 | 384.3 | 288,758 | 8,697,052 | 14,066,548 |
+| ts | html | html-text.html | parse | 64,920 | 25,853 | 287,897 | 4.43 | 11.14 | 9,627,592 | 148.3 | 372.4 | 116,626 | 3,504,375 | 6,123,217 |
+| ts | html | html-text.html | parseWith | 64,920 | 25,853 | 287,897 | 4.43 | 11.14 | 9,627,592 | 148.3 | 372.4 | 116,626 | 3,504,375 | 6,123,217 |
+| ts | html | html-raw.html | parse | 971 | 271 | 4,129 | 4.25 | 15.24 | 139,404 | 143.6 | 514.4 | 1,513 | 45,426 | 93,978 |
+| ts | html | html-raw.html | parseWith | 971 | 271 | 4,129 | 4.25 | 15.24 | 139,404 | 143.6 | 514.4 | 1,513 | 45,426 | 93,978 |
+| ts | html | html-dense.html | parse | 155,595 | 54,925 | 619,843 | 3.98 | 11.29 | 20,869,684 | 134.1 | 380.0 | 265,445 | 7,995,280 | 12,874,404 |
+| ts | html | html-dense.html | parseWith | 155,595 | 54,925 | 619,843 | 3.98 | 11.29 | 20,869,684 | 134.1 | 380.0 | 265,445 | 7,995,280 | 12,874,404 |
 | go | typescript | acorn.js | fresh | 42,251 | 28,638 | 85 | 0.00 | 0.00 | 9,671,168 | 228.9 | 337.7 | 3 | 2,154,496 | 7,516,672 |
 | go | typescript | acorn.js | reuse | 42,251 | 28,638 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | typescript | acorn.js | slim-reuse | 42,251 | 11,491 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
@@ -67,15 +67,15 @@ returns. Tokens: each target's own `tokenize` count. Nodes: rule nodes of the re
 | go | javascript | _tsserver.js ×4 | fresh | 19,712 | 13,641 | 81 | 0.00 | 0.01 | 4,554,400 | 231.0 | 333.9 | 3 | 1,089,536 | 3,464,864 |
 | go | javascript | _tsserver.js ×4 | reuse | 19,712 | 13,641 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | javascript | _tsserver.js ×4 | slim-reuse | 19,712 | 5,465 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | html | html-text.html | fresh | 56,547 | 22,949 | 82 | 0.00 | 0.00 | 9,729,728 | 172.1 | 424.0 | 3 | 2,170,880 | 7,558,848 |
-| go | html | html-text.html | reuse | 56,547 | 22,949 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | html | html-text.html | slim-reuse | 56,547 | 10,474 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | html | html-raw.html | fresh | 831 | 248 | 35 | 0.04 | 0.14 | 57,888 | 69.7 | 233.4 | 3 | 26,624 | 31,264 |
-| go | html | html-raw.html | reuse | 831 | 248 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | html | html-raw.html | slim-reuse | 831 | 161 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | html | html-dense.html | fresh | 170,294 | 59,232 | 96 | 0.00 | 0.00 | 29,726,400 | 174.6 | 501.9 | 3 | 6,250,496 | 23,475,904 |
-| go | html | html-dense.html | reuse | 170,294 | 59,232 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | html | html-dense.html | slim-reuse | 170,294 | 33,098 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
+| go | html | html-text.html | fresh | 64,920 | 25,853 | 86 | 0.00 | 0.00 | 11,376,960 | 175.2 | 440.1 | 3 | 2,506,752 | 8,870,208 |
+| go | html | html-text.html | reuse | 64,920 | 25,853 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
+| go | html | html-text.html | slim-reuse | 64,920 | 12,859 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
+| go | html | html-raw.html | fresh | 971 | 271 | 38 | 0.04 | 0.14 | 101,664 | 104.7 | 375.1 | 3 | 43,776 | 57,888 |
+| go | html | html-raw.html | reuse | 971 | 271 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
+| go | html | html-raw.html | slim-reuse | 971 | 192 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
+| go | html | html-dense.html | fresh | 155,595 | 54,925 | 95 | 0.00 | 0.00 | 28,612,288 | 183.9 | 520.9 | 3 | 6,021,120 | 22,591,168 |
+| go | html | html-dense.html | reuse | 155,595 | 54,925 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
+| go | html | html-dense.html | slim-reuse | 155,595 | 30,186 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 
 ## Where: ts target, parse, typescript grammar, acorn.js (top 15 of 16 sites by bytes)
 

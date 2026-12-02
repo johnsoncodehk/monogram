@@ -135,7 +135,7 @@ node "$H/element-inputs.ts" "${TS_CASES:-/tmp/ts-repo/tests/cases}" "$W/inputs" 
 # gen-tm.ts through the typescript one it is what the element machinery costs code outside elements.
 cp "$W/inputs/gen-tm.ts" "$W/inputs/gen-tm.tsx"
 # The HTML inputs (html-inputs.ts says where each comes from and why three): text and attributes,
-# raw-text elements, small elements. They are generated from this repository's own pinned text.
+# raw-text elements, small elements. They are generated from files of the locked npm packages.
 node "$H/html-inputs.ts" "$W/inputs"
 HTMLS="html-text.html html-raw.html html-dense.html"
 MAIN="checker.ts gen-tm.ts typescript.d.ts dense-semi.ts"

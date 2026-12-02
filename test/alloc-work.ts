@@ -52,7 +52,7 @@ const INPUTS: Record<string, string> = {
   'lib.es5.d.ts': nm('tsc-oracle/lib/lib.es5.d.ts'),
   '_tsserver.js': TSSERVER,
   '_tsserver.js ×4': (TSSERVER + '\n').repeat(4),
-  // Pages generated from this repository's pinned docs and sources (the profile's HTML inputs): text and
+  // Pages generated from files of the locked npm packages (the profile's HTML inputs): text and
   // attributes, raw-text elements, small elements.
   ...htmlInputs(),
 };
@@ -413,7 +413,7 @@ say('commit: a 16 B slice growth in `(*engine).matchLit` under go1.27.4, in `(*e
 say('rows hold for this toolchain only.');
 say();
 say(`Inputs (locked npm packages): \`acorn@${pkgVersion('acorn')}\` \`dist/acorn.js\`, \`typescript@${pkgVersion('tsc-oracle')}\` \`lib/lib.es5.d.ts\` and \`lib/_tsserver.js\` (also repeated 4×: per-token counts must not grow with size).`
-  + ' The html grammar\'s inputs are generated from this repository\'s docs and sources at a pinned commit (test/bench-rust-profile/html-inputs.ts): text and attributes, raw-text elements, small elements.');
+  + ' The html grammar\'s inputs are pages generated from files of the same packages (test/bench-rust-profile/html-inputs.ts): text and attributes, raw-text elements, small elements.');
 say();
 say('Modes. TS target: `parse(src)` and `parseWith(src, cstBuilder)`: one engine, run with the CST builder; `parse` adds no step of its own.');
 say('Go: `fresh` = a new');

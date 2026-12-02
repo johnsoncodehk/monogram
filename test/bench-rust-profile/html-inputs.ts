@@ -1,32 +1,35 @@
-// node html-inputs.ts <out dir>: the profile's HTML inputs, generated from the repository's own text
-// (nothing fetched, no third-party file): the docs and sources of one pinned commit of this
-// repository, read with `git show`, so the inputs do not move when the repository does and a
-// number recorded today stays comparable with one recorded later (the same reason gen-tm.ts and
-// typescript.ts are read at 2632c2c). Three inputs, one per kind of page, because the lexer and
-// the parser spend their work differently on each:
-//   html-text.html   text and attributes: every docs/*.md as sections of headings, paragraphs
+// node html-inputs.ts <out dir>: the profile's HTML inputs, generated from files of the locked npm
+// packages (node_modules after `npm ci`: the READMEs and changelogs as the documents, acorn,
+// tsc-oracle's lib.es5.d.ts and _tsserver.js as the sources), the same kind of source as
+// typescript.js / typescript.d.ts and test/alloc-work.ts's inputs: nothing is fetched and no
+// third-party file is added to the repository, and the inputs move only with package-lock.json.
+// Three inputs, one per kind of page, because the lexer and the parser spend their work
+// differently on each:
+//   html-text.html   text and attributes: the documents as sections of headings, paragraphs
 //                    (inline code, links, entities), lists and preformatted text, each element with
 //                    class / id / data-* attributes. Many tokens, short text runs.
-//   html-raw.html    raw-text elements: the sources as <script> bodies, a stylesheet per doc as a
-//                    <style> body, docs as <textarea> bodies and long <title>s, between a few
+//   html-raw.html    raw-text elements: the sources as <script> bodies, a stylesheet per document as
+//                    a <style> body, documents as <textarea> bodies and long <title>s, between a few
 //                    ordinary elements. Few tokens, long raw-text runs the lexer scans for the close tag.
-//   html-dense.html  small elements: tables of the docs' words, one cell per word, with attributes,
-//                    comments and void elements. Many nodes per byte, almost no text.
-// Writes the three files into <out dir> and checks that the interpreter (html.ts) accepts each: an
-// input it rejects fails here, not as a silent REJECT row in the profile.
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+//   html-dense.html  small elements: tables of the documents' words, one cell per word, with
+//                    attributes, comments and void elements. Many nodes per byte, almost no text.
+// The documents are about 70 KB of text, so they are used COPIES times (named `<file>#<k>`) to make
+// pages of a few hundred KB. Writes the three files into <out dir> and checks that the interpreter
+// (html.ts) accepts each: an input it rejects fails here, not as a silent REJECT row in the profile.
+import { readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createParser } from '../../src/interpreter/interpreter.ts';
 
-// The commit the texts are read from (master at the time the inputs were added).
-const PIN = 'ac1c16cba5f2452318083e54b10ece7459739059';
-const git = (...a: string[]) => execFileSync('git', a, { encoding: 'utf8', maxBuffer: 1 << 26 });
-const at = (path: string) => git('show', `${PIN}:${path}`);
-const docs = git('ls-tree', '--name-only', PIN, 'docs/').split('\n').filter((f) => f.endsWith('.md')).sort();
-const SOURCES = ['src/emit.ts', 'src/api.ts', 'src/cli.ts', 'src/algo-ts.ts', 'src/shape.ts', 'src/targets/target-go.ts', 'src/interpreter/interpreter.ts', 'html.ts', 'typescript.ts'];
+const nm = (p: string) => readFileSync(new URL('../../node_modules/' + p, import.meta.url), 'utf8');
+const COPIES = 3;
+const DOC_FILES = ['acorn/README.md', 'acorn/CHANGELOG.md', 'web-tree-sitter/README.md', 'yaml/README.md', 'vscode-textmate/README.md',
+  'entities/readme.md', 'vscode-onigmo/README.md', 'typescript/README.md', 'tsc-oracle/README.md'];
+const docs = Array.from({ length: COPIES }, (_, k) => DOC_FILES.map((f) => `${f}#${k}`)).flat();
+const SOURCES = ['acorn/dist/acorn.js', 'acorn/dist/acorn.mjs', 'tsc-oracle/lib/lib.es5.d.ts', 'tsc-oracle/lib/_tsserver.js'];
+const at = (path: string) => nm(path.replace(/#\d+$/, ''));
+const PIN = 'npm';
 
 // Each input is a few hundred KB: the Go parse costs about 3x the Rust one under Callgrind (run.sh).
-const SCRIPT_BYTES = 40_000, TEXTAREA_BYTES = 12_000, DENSE_LINES = 90;
+const SCRIPT_BYTES = 70_000, TEXTAREA_BYTES = 12_000, DENSE_LINES = 70;
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const attr = (s: string) => esc(s).replace(/"/g, '&quot;');
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'x';
@@ -116,6 +119,6 @@ if (import.meta.main) {
   for (const [name, src] of Object.entries(htmlInputs())) {
     try { parse(src); } catch (e) { throw new Error(`${name}: html.ts rejects it: ${(e as Error).message}`); }
     writeFileSync(`${out}/${name}`, src);
-    console.log(`${name}: ${Buffer.byteLength(src)} bytes, ${src.split('\n').length} lines, from ${PIN.slice(0, 7)}`);
+    console.log(`${name}: ${Buffer.byteLength(src)} bytes, ${src.split('\n').length} lines, from ${PIN}`);
   }
 }
