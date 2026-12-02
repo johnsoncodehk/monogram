@@ -277,6 +277,18 @@ embedCheck('attribute embed: `css="color: red"` in the template body embeds its 
 // The block tag's attributes are the inherited markup's (attributeLanguage: html.ts declares 'html').
 embedCheck('attributeLanguage: a block tag\'s attribute value is `string.quoted.double.html` in the dialect',
   sfcScopes('<tpl lang="raw">\n</tpl>', 'raw').includes('string.quoted.double.html'));
+// Tag-name scopes (`highlight.tagName`, `root.highlight.tagName`): a block's name is in its scope, in every rule that
+// draws a root tag; in the `tpl` body a nested `tpl` is the grammar's own tag (`.sfc`), `div` html's.
+{
+  const src = '<sty lang="scssish">qa</sty>\n<sty lang="scssish">\nqb\n</sty>\n<cb lang="yamlish">qc</cb>\n<tpl>\n<tpl v-if="x"><div></div></tpl>\n</tpl>';
+  const name = (text: string, nth: number) => sfcScopes(src, text, nth).at(-1);
+  // a dialect's rule has one more capture group (the `lang` quote) before the close tag's name
+  embedCheck('root tag names: a block\'s open and close names hold its name (a dialect rule, one line and over lines; a custom block)',
+    [0, 1, 2, 3].every(n => name('sty', n) === 'entity.name.tag.sty.sfc') && [0, 1].every(n => name('cb', n) === 'entity.name.tag.cb.sfc'));
+  embedCheck('region tag names: a nested `tpl` is the grammar\'s own (name and punctuation), `div` the markup\'s',
+    name('tpl', 1) === 'entity.name.tag.tpl.sfc' && sfcScopes(src, '<tpl v-if').at(-1) === 'punctuation.definition.tag.begin.sfc'
+    && name('div', 0) === 'entity.name.tag.html' && sfcScopes(src, '<div').at(-1) === 'punctuation.definition.tag.begin.html');
+}
 // A directive's argument may contain the argument separator, and modifiers follow (the rules' `:` / `.` parts).
 {
   const src = '<tpl>\n<div v-a:b:c.d="x" @e.f></div>\n</tpl>';

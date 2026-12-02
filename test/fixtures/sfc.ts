@@ -7,7 +7,7 @@
 // that `vue.monogram.ts` states. Read by test/raw-text-case-sites.ts.
 import { tokens as H, elements, embeds, markup, markupRules, scopes } from '../../html.ts';
 import type { MarkupFacts } from '../../src/grammar/types.ts';
-import { type EmbedDecl, adjacent, alt, defineGrammar, many, noneOf, oneOf, opt, plus, range, rule, seq, star, token } from '../../src/api.ts';
+import { type EmbedDecl, adjacent, alt, defineGrammar, many, noneOf, notFollowedBy, oneOf, opt, plus, range, rule, seq, star, token } from '../../src/api.ts';
 
 export const directiveScope = 'entity.other.attribute-name.dir', dirPunct = 'punctuation.separator.dir';
 const { Name, VoidName, AttrValue, UnquotedValue, Text, RawText, Comment } = H;
@@ -45,7 +45,11 @@ export default defineGrammar({
     rawText: [{ tags: ['scr', 'sty'], token: 'RawText', ignoreCase: true, ignoreSelfClose: true }],
     // every top-level block is raw text (the custom blocks the `tag: '*'` embed selects a language for), but a `tpl`
     // without `lang` (or `lang=""` / `lang="html"`): its body is markup, ending at its MATCHING `</tpl>`
-    root: { rawText: [{ tags: ['tpl'], token: 'BlockText', unlessAttribute: { name: 'lang', values: [null, '', 'html'] } }, { tags: '*', token: 'BlockText' }] } },
+    // in the `tpl` body a nested `tpl` is this grammar's tag (its name in its scope), another tag html's
+    highlight: { tagName: [{ match: seq('tpl', notFollowedBy(noneOf(space, '/', '>'))), scope: 'entity.name.tag', withName: true }] },
+    root: { rawText: [{ tags: ['tpl'], token: 'BlockText', unlessAttribute: { name: 'lang', values: [null, '', 'html'] } }, { tags: '*', token: 'BlockText' }],
+      // a block's name scope holds its name
+      highlight: { tagName: [{ scope: 'entity.name.tag', withName: true }] } } },
   embeds: [
     // the `on*` / `style` attribute embeds of html.ts, on this grammar's attribute name
     ...embeds.flatMap((e): EmbedDecl[] => e.when ? [{ ...e, when: { ...e.when, sibling: Part } }] : []),
