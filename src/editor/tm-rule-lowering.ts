@@ -1,5 +1,5 @@
 // TextMate patterns DERIVED from a grammar's rules: the attributes of a markup grammar's own tags
-// (generateMarkupTm's `#attribute`, when the attributes are rules) and the injection grammars built
+// (generateMarkupTm's `#attribute`) and the injection grammars built
 // from them (Grammar.manifest.injections). A part a grammar contributes into a FOREIGN TextMate
 // grammar (an attribute form, a text token) is stated once, as tokens and rules the parser reads; this
 // module lowers those rules to TextMate patterns, the one implementation of "attribute rule ->
@@ -10,14 +10,15 @@
 // - ATTRIBUTE (a rule referenced in an element's tag, or an arm of one). Each arm splits into a
 //   HEAD (its first item and every item joined to it by `adjacent`: the parts that touch) and a TAIL
 //   (the rest: items the parser lets trivia, line breaks included, separate). The head becomes the
-//   `begin` of a region, after the attribute-start lookbehind and before a boundary lookahead (the
-//   next character can only start the tail or end the attribute). The tail is ONE item (a region
-//   keeps no order between several); the region ends before the first non-blank character the item
-//   cannot start with (so a tail on a later line stays in it) and right after the item has matched,
-//   unless it repeats. Inside, the item on one line; its last part, an embedded `open … close` token,
-//   over several lines; and at each boundary between its parts a line break: a region from the parts
-//   before it over the rest, which is lowered again as a tail item. An arm with an empty tail is one
-//   `match`.
+//   `begin` of a region, after the attribute-start lookbehind (white space, the tag open, a host's
+//   attribute delimiters, or the close delimiter of a token that can end an attribute: `a="1"b`) and
+//   before a boundary lookahead (the next character can only start the tail or end the attribute).
+//   The tail is ONE item (a region keeps no order between several); the region ends before the first
+//   non-blank character the item cannot start with (so a tail on a later line stays in it) and right
+//   after the item has matched, unless it repeats. Inside, the item on one line; its last part, an
+//   `open … close` token (embedded, or a quoted value), over several lines; and at each boundary
+//   between its parts a line break: a region from the parts before it over the rest, which is lowered
+//   again as a tail item. An arm with an empty tail is one `match`.
 // - TEXT token (a token of the root region's `textTokens`): a token `open body close` with an embed
 //   is a region over its content (it may span lines); another is a `match`.
 // - Inside: seq → concatenation; alt → (?:a|b); opt → (?:x)?; many / + → ONE capture of the
@@ -184,17 +185,23 @@ class Lowering {
     }
     return { re: `(?:${res.join('|')})`, caps };
   }
-  // The multi-line form of an embedded token whose content may span lines: per alternative, a
-  // region from its open delimiter (after `lead`) to its close delimiter.
-  multiLine(t: TokenDecl, e: EmbedOf, lead: Lowered): TmRule[] {
+  // The multi-line form of a delimited token whose content may span lines (an embedded token, or an
+  // undeclared quoted value): per alternative, a region from its open delimiter (after `lead`) to its
+  // close delimiter. A quoted value's string scope is over its delimiters too, as in its one-line form.
+  multiLine(t: TokenDecl, e: EmbedOf | undefined, lead: Lowered): TmRule[] {
     const parts = Lowering.delimited(t.pattern);
     if (!parts) return [];
     return parts.map(p => {
-      const caps = [...lead.caps, this.delimScope(t, p.open, 'begin')];
-      return {
-        begin: `${lead.re}(${escapeRegex(p.open)})`, beginCaptures: captureObject(caps),
+      if (e) return {
+        begin: `${lead.re}(${escapeRegex(p.open)})`, beginCaptures: captureObject([...lead.caps, this.delimScope(t, p.open, 'begin')]),
         end: `(${escapeRegex(p.close)})`, endCaptures: { '1': this.delimScope(t, p.close, 'end') },
         contentName: e.scope ?? e.language, patterns: Lowering.contentPatterns(e),
+      };
+      const string = { name: `${quoteScope(p.open)}.${this.suffix}` };
+      return {
+        begin: `${lead.re}((${escapeRegex(p.open)}))`, beginCaptures: captureObject([...lead.caps, string, this.delimScope(t, p.open, 'begin')]),
+        end: `((${escapeRegex(p.close)}))`, endCaptures: captureObject([string, this.delimScope(t, p.close, 'end')]),
+        contentName: string.name, ...(this.valuePatterns ? { patterns: this.valuePatterns } : {}),
       };
     });
   }
@@ -390,6 +397,34 @@ class Lowering {
     return out;
   }
 
+  // Where an attribute may start besides white space: right after the close delimiter of a token that
+  // can end an attribute (a quoted value): the lexer starts the next token there, and the rules let
+  // attributes touch (`a="1"b="2"` is two attributes).
+  private closes?: string[];
+  attributeCloses(): string[] {
+    if (this.closes) return this.closes;
+    const toks = new Set<string>();
+    const lastTokens = (x: RuleExpr, seen: string[]): boolean /* nullable */ => {
+      switch (x.type) {
+        case 'seq': { for (const i of [...x.items].reverse()) if (!lastTokens(i, seen)) return false; return true; }
+        case 'alt': { let n = false; for (const i of x.items) n = lastTokens(i, seen) || n; return n; }
+        case 'group': return lastTokens(x.body, seen);
+        case 'quantifier': { const n = lastTokens(x.body, seen); return x.kind === '+' ? n : true; }
+        case 'literal': return x.value.length === 0;
+        case 'ref': {
+          const r = this.rule(x.name);
+          if (r) return seen.includes(r.name) ? false : lastTokens(r.body, [...seen, r.name]);
+          toks.add(x.name); return false;
+        }
+        default: return true;
+      }
+    };
+    for (const r of this.attributeRules()) lastTokens(this.rule(r)!.body, [r]);
+    const out = new Set<string>();
+    for (const name of toks) for (const p of Lowering.delimited(this.token(name)!.pattern) ?? []) out.add(p.close);
+    return (this.closes = [...out]);
+  }
+
   // One attribute arm → one TextMate rule.
   attributeArm(arm: RuleExpr, rule: string, host: string[], who: string): TmRule {
     const el = this.g.elements!;
@@ -401,7 +436,7 @@ class Lowering {
     const head = this.lowerSeq(items.slice(0, split), { ...ctx, head: true }, true, false);
     const tail = items.slice(split);
     const delims = host.map(cc).join('');
-    const before = `(?<=[\\s${cc(el.tagOpen)}${delims}])`;
+    const before = `(?<=[\\s${[...new Set([el.tagOpen, ...host, ...this.attributeCloses()])].map(cc).join('')}])`;
     const firsts = new Set<string>();
     for (const t of tail) this.first(t, ctx, firsts);
     const F = [...firsts].map(cc).join('');
@@ -421,8 +456,8 @@ class Lowering {
   }
 
   // A tail item → its patterns inside the attribute's region: the whole item on one line; for an
-  // embedded `open … close` token as its last part, the region of a value whose content spans lines;
-  // for each boundary between its parts, a region from the parts before a line end to the rest.
+  // `open … close` token as its last part (embedded, or a quoted value), the region of a value whose
+  // content spans lines; for each boundary between its parts, a region from the parts before a line end to the rest.
   private tailItem(item: RuleExpr, ctx: Ctx): TmRule[] {
     // Unwrap the item to its top-level sequence of parts (an optional item is optional anyway: the
     // region's patterns need not match).
@@ -451,8 +486,8 @@ class Lowering {
     const leadSpaced = { re: `${lead.re}\\s*`, caps: lead.caps };
     for (const r of last.type === 'alt' ? last.items : [last]) {
       if (r.type !== 'ref' || this.rule(r.name)) continue;
-      const e = this.embedOf(r.name, c.path);
-      if (e) out.push(...this.multiLine(this.token(r.name)!, e, leadSpaced));
+      const t = this.token(r.name)!, e = this.embedOf(r.name, c.path);
+      if (e || (this.tokenScope(t, c) === undefined && this.quoted(t, false))) out.push(...this.multiLine(t, e, leadSpaced));
     }
     // A line break at a boundary between parts: a region from the parts before it (at the line's
     // end) over the REST, which is again a tail item (its own line breaks, its multi-line value),
@@ -597,9 +632,8 @@ export function generateInjections(grammar: Grammar): { files: InjectionGrammar[
 }
 
 /**
- * The patterns of a markup grammar's own tag attributes when its attributes are rules (no
- * attribute-name token), and of its text tokens other than `except` (the comment, which the markup
- * grammar draws itself). `suffix`: the markup's attribute language; a part an injection contributes keeps the
+ * The patterns of a markup grammar's own tag attributes (its attribute rules), and of its text tokens
+ * other than `except` (the comment, which the markup grammar draws itself). `suffix`: the markup's attribute language; a part an injection contributes keeps the
  * injection's suffix (the grammar's scope language), so it carries one set of scopes in a host and in these tags.
  * `valuePatterns`: drawn inside a plain quoted value (the markup's character references).
  */
