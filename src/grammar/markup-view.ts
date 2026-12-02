@@ -86,6 +86,7 @@ export function refuseTemplateFacts(m: MarkupConfig, generator: string): void {
     ...((m.rootRawText ?? []).some((r) => r.tags !== '*' || r.unlessAttribute) ? ['a named or conditional `elements.root.rawText` entry'] : []),
     ...(m.rawText?.ignoreCase === false ? ['case-sensitive raw-text names'] : []),
     ...(m.rawText?.ignoreSelfClose === false ? ['a raw-text tag that may self-close'] : []),
+    ...(m.tagNames || m.rootTagNames ? ['tag-name scopes (`highlight.tagName`)'] : []),
   ];
   if (what.length) throw new Error(`${generator}: ${what.join(', ')}: only the TextMate grammar renders it so far (the root region's generators, landing 7)`);
 }
@@ -104,7 +105,9 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
   const no = (what: string): never => { throw new Error(`elements (root): ${what}: the markup view cannot hold it (the portable lexers and the markup generators read that view)`); };
   if (el.text === undefined) no('no text token');
   if (el.closeTag !== undefined || el.selfClose !== undefined || el.hole !== undefined) no('a close-tag, self-close or hole token');
-  if (el.typeParameters || el.highlight || el.name) no('typeParameters, highlight or name');
+  if (el.typeParameters || el.name) no('typeParameters or name');
+  // of the highlighter data, the tag-name scopes (the markup generators draw entities and the children from `markup`)
+  for (const h of [el.highlight, el.root?.highlight]) for (const k of Object.keys(h ?? {})) if (k !== 'tagName') no(`highlight.${k}`);
   // tag tokens: at most one plain entry (the attribute name) and one `after` entry (the unquoted value)
   const plain = (el.tagTokens ?? []).filter((t): t is string => typeof t === 'string');
   const after = (el.tagTokens ?? []).filter((t): t is { token: string; after: string } => typeof t !== 'string');
@@ -137,6 +140,8 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
     ...(after[0] ? { unquotedValueToken: after[0].token } : {}),
     ...(raw ? { rawText: { tags: raw.tags, token: raw.token, ...(raw.ignoreCase ? {} : { ignoreCase: false as const }), ...(raw.ignoreSelfClose ? {} : { ignoreSelfClose: false as const }) } } : {}),
     ...(rootRaw.length ? { rootRawText: rootRaw } : {}),
+    ...(el.highlight?.tagName ? { tagNames: el.highlight.tagName } : {}),
+    ...(el.root?.highlight?.tagName ? { rootTagNames: el.root.highlight.tagName } : {}),
     ...(comment ? { comment: { ...delimiters(commentTok!.pattern, comment.token), token: comment.token } } : {}),
     ...(more.length ? { textTokens: more } : {}),
     ...(facts.entity ? { entity: facts.entity } : {}),
