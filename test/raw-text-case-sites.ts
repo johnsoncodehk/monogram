@@ -340,6 +340,20 @@ embedCheck('attributeLanguage: a block tag\'s attribute value is `string.quoted.
     sfcScopes('<sty\n a="1">\nqa\nqb</sty>', 'qb').includes('source.cssish') && sfcScopes('<scr\n a="1">\nqa\nqb</scr>', 'qb').includes('variable.expr'));
 }
 
+// An unquoted `lang` value is a value: it selects the dialect like a quoted one (and the default does not take it), in a
+// block on one line, over lines, with the start tag across lines, a custom block and a markup tag's raw body; a longer
+// value does not.
+{
+  const has = (src: string, text: string, scope: string) => sfcScopes(src, text).includes(scope);
+  embedCheck('unquoted `lang`: selects the dialect (block over lines, on one line, start tag across lines)',
+    has('<sty lang=scssish>\nqa\n</sty>', 'qa', 'source.scssish') && has('<sty lang=scssish>qb</sty>', 'qb', 'source.scssish')
+    && has('<sty\n lang=scssish>\nqc\n</sty>', 'qc', 'source.scssish') && has('<sty\n lang=scssish>qd</sty>', 'qd', 'source.scssish'));
+  embedCheck('unquoted `lang`: selects a custom block\'s language and a markup tag\'s raw dialect',
+    has('<cb lang=yamlish>\nqe\n</cb>', 'qe', 'source.yamlish') && has('<tpl lang=raw>\nqf\n</tpl>', 'qf', 'source.raw'));
+  embedCheck('unquoted `lang`: a dialect without a grammar is not the default embed; a longer value is the default',
+    !has('<scr lang=gone>\nfoo\n</scr>', 'foo', 'variable.expr') && has('<sty lang=scssishx>\nqa\n</sty>', 'qa', 'source.cssish'));
+}
+
 console.log(`  ${embedChecks} <script>-embed / block checks · ${embedChecks - embedFails.length} ok`);
 
 if (wrong || embedFails.length) {

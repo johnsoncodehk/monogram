@@ -2031,6 +2031,12 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // Capture-embed: the start-tag attributes (`lang="ts"`, …) are re-tokenized by #attribute
   // instead of being lumped; the body is re-tokenized by the embedded grammar.
   const attrCap = { patterns: [{ include: '#attribute' }] };
+  // A `lang` attribute whose value is one of `vals`, in every form the attribute syntax gives a value: quoted (the same
+  // quote both sides) or unquoted (the value then ends at whitespace, the tag close or the line end).
+  const langAttr = (vals: string[]) => {
+    const alt = vals.map(escapeRegex).join('|');
+    return `\\blang\\s*${assign}\\s*(?:${attrQuotes.map(q => `${escapeRegex(q)}(?:${alt})${escapeRegex(q)}`).join('|')}|(?:${alt})(?=[\\s${ccClose}]|$))`;
+  };
   // The body patterns of an EMBEDDING region: the embed, then a pattern that never matches. TextMate drops a
   // begin/end (begin/while) rule whose ONLY pattern is an include it cannot resolve (an editor without the
   // embedded grammar), and then the region does not exist: its start tag falls to a sibling rule (the default
@@ -2061,14 +2067,8 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     // case-fold the tag literal per-character (`script`→`[Ss][Cc]…`, Onigmo-portable, no `(?i)`)
     // for every MATCH; repository keys and meta `name`s stay the canonical lowercase `tag`.
     const tagRe = R.fold ? caseFoldLiteralSource(tag) : escapeRegex(tag);
-    // The `lang="<val>"` matcher CAPTURES the open quote and BACK-REFERENCES it for the close, so
-    // the two quotes MUST be the same char — a malformed `lang="ts'` / `lang='ts"` is NOT a match
-    // (two independent `["']` classes would accept the mismatched pair). The quote opens its OWN
-    // capture group right INSIDE the `attrs` group (always group 3, after `<`=1 and the name=2), so
-    // the quote is group 4 (= `quoteGroup`) and every capture DOWNSTREAM of `attrs` shifts by 1 when
-    // a langVal is present — `g(n)` renumbers those maps relative to that offset rather than hardcoding.
-    const quoteGroup = 4;                                                     // (`<`)1 (name)2 (attrs)3 (quote)4
-    const extra = langVal ? 1 : 0;
+    // The `lang` value matcher (`langAttr`) takes each quote on both sides, so a malformed `lang="ts'` is NOT a match,
+    // and the unquoted value.
     // The DEFAULT region (no `langVal`) must not take a start tag a dialect region claims: a dialect region
     // whose grammar the editor lacks is DROPPED by TextMate (its only pattern is an unresolvable include),
     // and the default, whose attribute run accepts anything, would draw that body as the default language.
@@ -2077,12 +2077,11 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     // keep the default); with no grammar the body is then left plain, like the hand-written Vue grammar's.
     const claimed = langVal === undefined ? Object.keys(lang) : [];
     const notClaimed = claimed.length
-      ? `(?!${attrRun}\\blang\\s*=\\s*(?:${attrQuotes.map(q => `${escapeRegex(q)}(?:${claimed.map(escapeRegex).join('|')})${escapeRegex(q)}`).join('|')}))`
+      ? `(?!${attrRun}${langAttr(claimed)})`
       : '';
     const attrs = langVal
-      ? `(${attrRun}\\blang\\s*=\\s*(["'])${langVal}\\${quoteGroup}${attrRun})`   // start tag carries lang="<val>" (quotes back-ref'd)
+      ? `(${attrRun}${langAttr([langVal])}${attrRun})`                           // start tag carries lang="<val>"
       : `${notClaimed}(${attrRun})`;
-    const g = (n: number) => String(n + (n >= quoteGroup ? extra : 0));      // capture index after the `attrs`(3)+quote(4) group shifts by `extra`
     const bodyCap = { name: bodyScope(R, embed), patterns: [{ include: embed }] };          // capture re-tokenized as the embed
     // (1) single-line `<tag …>BODY</tag>` — one regex bounds the body at `</tag>` (so even
     //     a mid-construct embed can't escape), body + attrs re-tokenized via capture-embed.
@@ -2090,9 +2089,9 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       name: `meta.${tag}.${sfx}`,
       match: `(${o})(${tagRe})\\b${attrs}${cEnd}(.*?)(${o}${slash})(${tagRe})\\s*(${c})`,
       captures: {
-        '1': { name: sOpen }, '2': { name: sName(2) }, '3': attrCap, [g(4)]: { name: sClose },
-        [g(5)]: bodyCap,
-        [g(6)]: { name: sOpen }, [g(7)]: { name: sName(g(7)) }, [g(8)]: { name: sClose },
+        '1': { name: sOpen }, '2': { name: sName(2) }, '3': attrCap, '4': { name: sClose },
+        '5': bodyCap,
+        '6': { name: sOpen }, '7': { name: sName(7) }, '8': { name: sClose },
       },
     };
     // (1b) single-line OPEN+BODY then `</tag` whose `>` is DEFERRED to a later line — the whole
@@ -2110,8 +2109,8 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       name: `meta.${tag}.${sfx}`,
       begin: `(${o})(${tagRe})\\b${attrs}${cEnd}(.*?)(${o}${slash})(${tagRe})(?=\\s*$)`,
       beginCaptures: {
-        '1': { name: sOpen }, '2': { name: sName(2) }, '3': attrCap, [g(4)]: { name: sClose },
-        [g(5)]: bodyCap, [g(6)]: { name: sOpen }, [g(7)]: { name: sName(g(7)) },
+        '1': { name: sOpen }, '2': { name: sName(2) }, '3': attrCap, '4': { name: sClose },
+        '5': bodyCap, '6': { name: sOpen }, '7': { name: sName(7) },
       },
       end: `(${c})`, endCaptures: { '1': { name: sClose } },
     };
@@ -2144,7 +2143,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       repository[key] = {
         name: `meta.${tag}.${sfx}`,
         begin: `(${o})(${tagRe})\\b${attrs}${cEnd}`,
-        beginCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': attrCap, [g(4)]: { name: sClose } },
+        beginCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': attrCap, '4': { name: sClose } },
         while: `^(?!.*${closeAhead})`,
         contentName: bodyScope(R, embed),
         patterns: embedPatterns(embed),
@@ -2205,7 +2204,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       repository[key] = {
         name: `meta.${tag}.${sfx}`,
         begin: `(${o})(${tagRe})\\b${attrs}${cEnd}`,
-        beginCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': attrCap, [g(4)]: { name: sClose } },
+        beginCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': attrCap, '4': { name: sClose } },
         end: `(?=${closeAhead})`,
         contentName: bodyScope(R, embed),
         patterns: embedPatterns(embed),
@@ -2236,8 +2235,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       { begin: `(?<=${c})(?!${closeAhead})`, while: `^(?!.*${closeAhead})`, contentName: bodyScope(R, embed), patterns: embedPatterns(embed) },
       { match: `^(\\s*)(\\S.*?)(?=${closeAhead})`, captures: { '2': { name: bodyScope(R, embed), patterns: [{ include: embed }] } } },
     ];
-    const langAlt = langs.map(([v]) => escapeRegex(v)).join('|');
-    const langLA = langAlt ? `\\blang\\s*=\\s*["']?(?:${langAlt})\\b` : '';
+    const langLA = langs.length ? langAttr(langs.map(([v]) => v)) : '';
     // a MARKUP body's tag: the attr phase also stops at a `lang` whose value makes the body raw (the default embed)
     const stop = [langLA, markup?.rawLang ?? ''].filter(Boolean).join('|');
     const pats: TmPattern[] = [
@@ -2246,7 +2244,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     ];
     for (const [val, embed] of langs) {            // per-lang: lookahead-selected (works across lines)
       pats.push({
-        begin: `(?=\\blang\\s*=\\s*["']?${escapeRegex(val)}\\b)`,
+        begin: `(?=${langAttr([val])})`,
         end: `(?=${closeAhead})`,
         patterns: [{ begin: `\\G`, end: `(${c})`, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] }, ...content(embed)],
       });
@@ -2282,7 +2280,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const key = lookKey(k, i), { sOpen, sClose, sName } = tagScopes(L, e);
     repository[key] = {
       name: `meta.block.${L}`,
-      begin: `(${o})${ahead}${voids}(${namePat})\\b${lang === undefined ? '' : `(?=${attrRun}\\blang\\s*=\\s*["']?${escapeRegex(lang)}\\b)`}(${attrRun})(?<!${slash})(${c})`,
+      begin: `(${o})${ahead}${voids}(${namePat})\\b${lang === undefined ? '' : `(?=${attrRun}${langAttr([lang])})`}(${attrRun})(?<!${slash})(${c})`,
       beginCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': { patterns: [{ include: '#attribute' }] }, '4': { name: sClose } },
       // the close tag; one whose `>` is not on its line ends the block before it, and the host's tag rule draws it
       end: `(${o}${slash})(\\2)\\s*(${c})|(?=${o}${slash}\\2(?:[\\s${ccClose}]|$))`,
