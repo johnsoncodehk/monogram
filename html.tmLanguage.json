@@ -311,19 +311,7 @@
       },
       "patterns": [
         {
-          "name": "meta.tag.html",
-          "begin": "\\G",
-          "end": "(>)",
-          "endCaptures": {
-            "1": {
-              "name": "punctuation.definition.tag.end.html"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#attribute"
-            }
-          ]
+          "include": "#raw-script-ml-shared-1"
         },
         {
           "begin": "(?<=>)(?=[^\\n]*</[Ss][Cc][Rr][Ii][Pp][Tt](?:[\\s>]|$))",
@@ -540,19 +528,7 @@
       },
       "patterns": [
         {
-          "name": "meta.tag.html",
-          "begin": "\\G",
-          "end": "(>)",
-          "endCaptures": {
-            "1": {
-              "name": "punctuation.definition.tag.end.html"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#attribute"
-            }
-          ]
+          "include": "#raw-script-ml-shared-1"
         },
         {
           "begin": "(?<=>)(?=[^\\n]*</[Ss][Tt][Yy][Ll][Ee](?:[\\s>]|$))",
@@ -769,19 +745,7 @@
       },
       "patterns": [
         {
-          "name": "meta.tag.html",
-          "begin": "\\G",
-          "end": "(>)",
-          "endCaptures": {
-            "1": {
-              "name": "punctuation.definition.tag.end.html"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#attribute"
-            }
-          ]
+          "include": "#raw-script-ml-shared-1"
         },
         {
           "begin": "(?<=>)(?=[^\\n]*</[Tt][Ee][Xx][Tt][Aa][Rr][Ee][Aa](?:[\\s>]|$))",
@@ -998,19 +962,7 @@
       },
       "patterns": [
         {
-          "name": "meta.tag.html",
-          "begin": "\\G",
-          "end": "(>)",
-          "endCaptures": {
-            "1": {
-              "name": "punctuation.definition.tag.end.html"
-            }
-          },
-          "patterns": [
-            {
-              "include": "#attribute"
-            }
-          ]
+          "include": "#raw-script-ml-shared-1"
         },
         {
           "begin": "(?<=>)(?=[^\\n]*</[Tt][Ii][Tt][Ll][Ee](?:[\\s>]|$))",
@@ -1340,7 +1292,7 @@
               }
             },
             {
-              "begin": "(=)\\s*(\")",
+              "begin": "(=)\\s*(\"|')",
               "beginCaptures": {
                 "1": {
                   "name": "punctuation.separator.key-value.html"
@@ -1349,30 +1301,7 @@
                   "name": "punctuation.definition.string.begin.html"
                 }
               },
-              "end": "(\")",
-              "endCaptures": {
-                "1": {
-                  "name": "punctuation.definition.string.end.html"
-                }
-              },
-              "contentName": "source.css",
-              "patterns": [
-                {
-                  "include": "source.css#rule-list-innards"
-                }
-              ]
-            },
-            {
-              "begin": "(=)\\s*(')",
-              "beginCaptures": {
-                "1": {
-                  "name": "punctuation.separator.key-value.html"
-                },
-                "2": {
-                  "name": "punctuation.definition.string.begin.html"
-                }
-              },
-              "end": "(')",
+              "end": "(\\2)",
               "endCaptures": {
                 "1": {
                   "name": "punctuation.definition.string.end.html"
@@ -1431,33 +1360,13 @@
                   }
                 },
                 {
-                  "begin": "\\s*(\")",
+                  "begin": "\\s*(\"|')",
                   "beginCaptures": {
                     "1": {
                       "name": "punctuation.definition.string.begin.html"
                     }
                   },
-                  "end": "(\")",
-                  "endCaptures": {
-                    "1": {
-                      "name": "punctuation.definition.string.end.html"
-                    }
-                  },
-                  "contentName": "source.css",
-                  "patterns": [
-                    {
-                      "include": "source.css#rule-list-innards"
-                    }
-                  ]
-                },
-                {
-                  "begin": "\\s*(')",
-                  "beginCaptures": {
-                    "1": {
-                      "name": "punctuation.definition.string.begin.html"
-                    }
-                  },
-                  "end": "(')",
+                  "end": "(\\1)",
                   "endCaptures": {
                     "1": {
                       "name": "punctuation.definition.string.end.html"
@@ -1692,6 +1601,21 @@
               ]
             }
           ]
+        }
+      ]
+    },
+    "raw-script-ml-shared-1": {
+      "name": "meta.tag.html",
+      "begin": "\\G",
+      "end": "(>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.end.html"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#attribute"
         }
       ]
     }

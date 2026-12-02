@@ -389,8 +389,7 @@
           "name": "entity.name.type.ts"
         },
         {
-          "match": ",",
-          "name": "punctuation.separator.comma.ts"
+          "include": "#punctuation-comma"
         },
         {
           "include": "#ident"
@@ -412,8 +411,7 @@
           "name": "entity.name.type.ts"
         },
         {
-          "match": ",",
-          "name": "punctuation.separator.comma.ts"
+          "include": "#punctuation-comma"
         },
         {
           "include": "#ident"
@@ -1552,46 +1550,7 @@
       },
       "patterns": [
         {
-          "include": "#type-parameters"
-        },
-        {
-          "match": "\\bconst\\b",
-          "name": "storage.type.ts"
-        },
-        {
-          "match": "\\bin\\b",
-          "name": "keyword.control.loop.ts"
-        },
-        {
-          "match": "\\bpublic\\b",
-          "name": "storage.modifier.ts"
-        },
-        {
-          "match": "\\bprivate\\b",
-          "name": "storage.modifier.ts"
-        },
-        {
-          "match": "\\bprotected\\b",
-          "name": "storage.modifier.ts"
-        },
-        {
-          "match": "\\breadonly\\b",
-          "name": "storage.modifier.ts"
-        },
-        {
-          "match": "\\bextends\\b",
-          "name": "keyword.other.extends.ts"
-        },
-        {
-          "include": "#type"
-        },
-        {
-          "match": "=",
-          "name": "keyword.operator.assignment.ts"
-        },
-        {
-          "match": ",",
-          "name": "punctuation.separator.comma.ts"
+          "include": "#arrow-type-parameters-shared-1"
         }
       ]
     },
@@ -1623,19 +1582,7 @@
       },
       "patterns": [
         {
-          "include": "#type-parameters"
-        },
-        {
-          "include": "#declaration-params"
-        },
-        {
-          "include": "#decl-return-type"
-        },
-        {
-          "include": "#code-block"
-        },
-        {
-          "include": "$self"
+          "include": "#function-declaration-shared-1"
         }
       ],
       "end": "(?<=\\})|(?=;)"
@@ -1654,19 +1601,7 @@
       "end": "(?<=\\})",
       "patterns": [
         {
-          "include": "#type-parameters"
-        },
-        {
-          "include": "#declaration-params"
-        },
-        {
-          "include": "#decl-return-type"
-        },
-        {
-          "include": "#code-block"
-        },
-        {
-          "include": "$self"
+          "include": "#function-declaration-shared-1"
         }
       ]
     },
@@ -1873,19 +1808,7 @@
       "end": "(?<=\\})|(?=[;\\}])",
       "patterns": [
         {
-          "include": "#type-parameters"
-        },
-        {
-          "include": "#declaration-params"
-        },
-        {
-          "include": "#decl-return-type"
-        },
-        {
-          "include": "#code-block"
-        },
-        {
-          "include": "$self"
+          "include": "#function-declaration-shared-1"
         }
       ]
     },
@@ -1974,15 +1897,7 @@
           "name": "keyword.operator.rest.ts"
         },
         {
-          "match": "((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\s*)(:)",
-          "captures": {
-            "1": {
-              "name": "variable.object.property.ts"
-            },
-            "3": {
-              "name": "punctuation.destructuring.ts"
-            }
-          }
+          "include": "#const-bind-prop-shared-1"
         },
         {
           "include": "#bind-default"
@@ -1998,8 +1913,7 @@
           "name": "variable.other.constant.ts"
         },
         {
-          "match": ",",
-          "name": "punctuation.separator.comma.ts"
+          "include": "#punctuation-comma"
         }
       ]
     },
@@ -2023,8 +1937,7 @@
           "name": "variable.other.constant.ts"
         },
         {
-          "match": ",",
-          "name": "punctuation.separator.comma.ts"
+          "include": "#punctuation-comma"
         }
       ]
     },
@@ -2073,15 +1986,7 @@
           "name": "keyword.operator.rest.ts"
         },
         {
-          "match": "((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\s*)(:)",
-          "captures": {
-            "1": {
-              "name": "variable.object.property.ts"
-            },
-            "3": {
-              "name": "punctuation.destructuring.ts"
-            }
-          }
+          "include": "#const-bind-prop-shared-1"
         },
         {
           "include": "#bind-default"
@@ -2097,8 +2002,7 @@
           "name": "variable.other.readwrite.ts"
         },
         {
-          "match": ",",
-          "name": "punctuation.separator.comma.ts"
+          "include": "#punctuation-comma"
         }
       ]
     },
@@ -2122,8 +2026,7 @@
           "name": "variable.other.readwrite.ts"
         },
         {
-          "match": ",",
-          "name": "punctuation.separator.comma.ts"
+          "include": "#punctuation-comma"
         }
       ]
     },
@@ -2532,27 +2435,7 @@
       },
       "patterns": [
         {
-          "include": "#parameter-type-annotation"
-        },
-        {
-          "include": "#param-bind-type-annotation"
-        },
-        {
-          "match": "(?<=[,(])\\s*(\\.\\.\\.)?\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*[,:)?=])",
-          "captures": {
-            "1": {
-              "name": "keyword.operator.spread.ts"
-            },
-            "2": {
-              "name": "variable.parameter.ts"
-            }
-          }
-        },
-        {
-          "include": "#nested-parens"
-        },
-        {
-          "include": "$self"
+          "include": "#arrow-function-params-shared-1"
         }
       ]
     },
@@ -2572,27 +2455,7 @@
       },
       "patterns": [
         {
-          "include": "#parameter-type-annotation"
-        },
-        {
-          "include": "#param-bind-type-annotation"
-        },
-        {
-          "match": "(?<=[,(])\\s*(\\.\\.\\.)?\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*[,:)?=])",
-          "captures": {
-            "1": {
-              "name": "keyword.operator.spread.ts"
-            },
-            "2": {
-              "name": "variable.parameter.ts"
-            }
-          }
-        },
-        {
-          "include": "#nested-parens"
-        },
-        {
-          "include": "$self"
+          "include": "#arrow-function-params-shared-1"
         }
       ]
     },
@@ -3426,16 +3289,14 @@
           "include": "#type-bracket"
         },
         {
-          "match": "=>",
-          "name": "storage.type.function.arrow.ts"
+          "include": "#scope-storage-type-function-arrow"
         },
         {
           "match": ":",
           "name": "keyword.operator.type.annotation.ts"
         },
         {
-          "match": ",",
-          "name": "punctuation.separator.comma.ts"
+          "include": "#punctuation-comma"
         }
       ]
     },
@@ -3577,46 +3438,7 @@
       },
       "patterns": [
         {
-          "include": "#type-parameters"
-        },
-        {
-          "match": "\\bconst\\b",
-          "name": "storage.type.ts"
-        },
-        {
-          "match": "\\bin\\b",
-          "name": "keyword.control.loop.ts"
-        },
-        {
-          "match": "\\bpublic\\b",
-          "name": "storage.modifier.ts"
-        },
-        {
-          "match": "\\bprivate\\b",
-          "name": "storage.modifier.ts"
-        },
-        {
-          "match": "\\bprotected\\b",
-          "name": "storage.modifier.ts"
-        },
-        {
-          "match": "\\breadonly\\b",
-          "name": "storage.modifier.ts"
-        },
-        {
-          "match": "\\bextends\\b",
-          "name": "keyword.other.extends.ts"
-        },
-        {
-          "include": "#type"
-        },
-        {
-          "match": "=",
-          "name": "keyword.operator.assignment.ts"
-        },
-        {
-          "match": ",",
-          "name": "punctuation.separator.comma.ts"
+          "include": "#arrow-type-parameters-shared-1"
         }
       ]
     },
@@ -3800,6 +3622,108 @@
           "include": "#decl-return-type"
         }
       ]
+    },
+    "arrow-type-parameters-shared-1": {
+      "patterns": [
+        {
+          "include": "#type-parameters"
+        },
+        {
+          "match": "\\bconst\\b",
+          "name": "storage.type.ts"
+        },
+        {
+          "match": "\\bin\\b",
+          "name": "keyword.control.loop.ts"
+        },
+        {
+          "match": "\\bpublic\\b",
+          "name": "storage.modifier.ts"
+        },
+        {
+          "match": "\\bprivate\\b",
+          "name": "storage.modifier.ts"
+        },
+        {
+          "match": "\\bprotected\\b",
+          "name": "storage.modifier.ts"
+        },
+        {
+          "match": "\\breadonly\\b",
+          "name": "storage.modifier.ts"
+        },
+        {
+          "match": "\\bextends\\b",
+          "name": "keyword.other.extends.ts"
+        },
+        {
+          "include": "#type"
+        },
+        {
+          "match": "=",
+          "name": "keyword.operator.assignment.ts"
+        },
+        {
+          "include": "#punctuation-comma"
+        }
+      ]
+    },
+    "function-declaration-shared-1": {
+      "patterns": [
+        {
+          "include": "#type-parameters"
+        },
+        {
+          "include": "#declaration-params"
+        },
+        {
+          "include": "#decl-return-type"
+        },
+        {
+          "include": "#code-block"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "arrow-function-params-shared-1": {
+      "patterns": [
+        {
+          "include": "#parameter-type-annotation"
+        },
+        {
+          "include": "#param-bind-type-annotation"
+        },
+        {
+          "match": "(?<=[,(])\\s*(\\.\\.\\.)?\\s*((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(?=\\s*[,:)?=])",
+          "captures": {
+            "1": {
+              "name": "keyword.operator.spread.ts"
+            },
+            "2": {
+              "name": "variable.parameter.ts"
+            }
+          }
+        },
+        {
+          "include": "#nested-parens"
+        },
+        {
+          "include": "$self"
+        }
+      ]
+    },
+    "const-bind-prop-shared-1": {
+      "match": "((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\s*)(:)",
+      "captures": {
+        "1": {
+          "name": "variable.object.property.ts"
+        },
+        "3": {
+          "name": "punctuation.destructuring.ts"
+        }
+      }
     }
   }
 }

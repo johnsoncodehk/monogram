@@ -451,8 +451,17 @@ const textSrc = [
   // The main grammar's own tags and an injection draw the same rule; the derived (role) scopes end with the markup's
   // attribute language in the first (`.html`, html.ts's) and with the grammar's own in the second (`.html.vue`).
   rows.push({ section, id: 'the main grammar draws rule attributes; its derived scopes end with the attribute language', status: 'pass', check: () => {
-    // a rule with the value handling it includes (shareValues: `<key>-value-<n>`)
-    const withValues = (repo: Record<string, unknown>, key: string) => JSON.stringify(Object.entries(repo).filter(([k]) => k === key || k.startsWith(`${key}-value-`)));
+    // a rule with the repository rules it includes in their places (a rule written in several places is emitted once)
+    const withValues = (repo: Record<string, unknown>, key: string): string => {
+      const inline = (x: unknown, seen: Set<string>): unknown => {
+        if (Array.isArray(x)) return x.map(v => inline(v, seen));
+        if (!x || typeof x !== 'object') return x;
+        const inc = (x as { include?: unknown }).include;
+        if (typeof inc === 'string' && inc.startsWith('#') && repo[inc.slice(1)] && !seen.has(inc)) return inline(repo[inc.slice(1)], new Set([...seen, inc]));
+        return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, inline(v, seen)]));
+      };
+      return JSON.stringify(inline(repo[key], new Set()));
+    };
     const main = withValues(generateTmLanguage(vuetpl).repository, 'attribute');
     const inj = withValues(repository, 'vue-directives');
     const ok = main.includes('"entity.other.attribute-name.html"') && main.includes('"punctuation.separator.key-value.html"') && main.includes('"string.quoted.double.html"')

@@ -9,130 +9,7 @@
       "name": "meta.stream.yaml",
       "patterns": [
         {
-          "include": "#comment"
-        },
-        {
-          "include": "#blockscalar-seq"
-        },
-        {
-          "include": "#blockscalar-key"
-        },
-        {
-          "include": "#blockscalar-explicit-1"
-        },
-        {
-          "include": "#blockscalar-explicit-2"
-        },
-        {
-          "include": "#blockscalar-explicit-3"
-        },
-        {
-          "include": "#blockscalar-explicit-4"
-        },
-        {
-          "include": "#blockscalar-explicit-5"
-        },
-        {
-          "include": "#blockscalar-explicit-6"
-        },
-        {
-          "include": "#blockscalar-explicit-7"
-        },
-        {
-          "include": "#blockscalar-explicit-8"
-        },
-        {
-          "include": "#blockscalar-explicit-9"
-        },
-        {
-          "include": "#blockscalar-doc"
-        },
-        {
-          "include": "#blockscalar"
-        },
-        {
-          "include": "#explicit-key-continuation"
-        },
-        {
-          "include": "#block-sequence"
-        },
-        {
-          "include": "#plain-continuation"
-        },
-        {
-          "include": "#plain-bare-fold"
-        },
-        {
-          "include": "#explicit-key"
-        },
-        {
-          "include": "#explicit-key-indicator"
-        },
-        {
-          "include": "#flow-sequence"
-        },
-        {
-          "include": "#flow-mapping"
-        },
-        {
-          "include": "#dquotekey"
-        },
-        {
-          "include": "#squotekey"
-        },
-        {
-          "include": "#key"
-        },
-        {
-          "include": "#docstart"
-        },
-        {
-          "include": "#docend"
-        },
-        {
-          "include": "#dquote"
-        },
-        {
-          "include": "#squote"
-        },
-        {
-          "include": "#yamldirective"
-        },
-        {
-          "include": "#directive"
-        },
-        {
-          "include": "#tag"
-        },
-        {
-          "include": "#directive-malformed"
-        },
-        {
-          "include": "#num"
-        },
-        {
-          "include": "#boolnull"
-        },
-        {
-          "include": "#plain"
-        },
-        {
-          "include": "#punctuation"
-        },
-        {
-          "include": "#alias"
-        },
-        {
-          "include": "#indent"
-        },
-        {
-          "include": "#dedent"
-        },
-        {
-          "include": "#newline"
-        },
-        {
-          "include": "#anchor"
+          "include": "#patterns-shared-1"
         }
       ]
     },
@@ -142,130 +19,7 @@
       "name": "meta.stream.yaml",
       "patterns": [
         {
-          "include": "#comment"
-        },
-        {
-          "include": "#blockscalar-seq"
-        },
-        {
-          "include": "#blockscalar-key"
-        },
-        {
-          "include": "#blockscalar-explicit-1"
-        },
-        {
-          "include": "#blockscalar-explicit-2"
-        },
-        {
-          "include": "#blockscalar-explicit-3"
-        },
-        {
-          "include": "#blockscalar-explicit-4"
-        },
-        {
-          "include": "#blockscalar-explicit-5"
-        },
-        {
-          "include": "#blockscalar-explicit-6"
-        },
-        {
-          "include": "#blockscalar-explicit-7"
-        },
-        {
-          "include": "#blockscalar-explicit-8"
-        },
-        {
-          "include": "#blockscalar-explicit-9"
-        },
-        {
-          "include": "#blockscalar-doc"
-        },
-        {
-          "include": "#blockscalar"
-        },
-        {
-          "include": "#explicit-key-continuation"
-        },
-        {
-          "include": "#block-sequence"
-        },
-        {
-          "include": "#plain-continuation"
-        },
-        {
-          "include": "#plain-bare-fold"
-        },
-        {
-          "include": "#explicit-key"
-        },
-        {
-          "include": "#explicit-key-indicator"
-        },
-        {
-          "include": "#flow-sequence"
-        },
-        {
-          "include": "#flow-mapping"
-        },
-        {
-          "include": "#dquotekey"
-        },
-        {
-          "include": "#squotekey"
-        },
-        {
-          "include": "#key"
-        },
-        {
-          "include": "#docstart"
-        },
-        {
-          "include": "#docend"
-        },
-        {
-          "include": "#dquote"
-        },
-        {
-          "include": "#squote"
-        },
-        {
-          "include": "#yamldirective"
-        },
-        {
-          "include": "#directive"
-        },
-        {
-          "include": "#tag"
-        },
-        {
-          "include": "#directive-malformed"
-        },
-        {
-          "include": "#num"
-        },
-        {
-          "include": "#boolnull"
-        },
-        {
-          "include": "#plain"
-        },
-        {
-          "include": "#punctuation"
-        },
-        {
-          "include": "#alias"
-        },
-        {
-          "include": "#indent"
-        },
-        {
-          "include": "#dedent"
-        },
-        {
-          "include": "#newline"
-        },
-        {
-          "include": "#anchor"
+          "include": "#patterns-shared-1"
         }
       ]
     }
@@ -398,83 +152,7 @@
       "while": "\\G(?=\\1[ \\t]|[ \\t]*$)",
       "patterns": [
         {
-          "begin": "[\\t ]*([|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?)(?=[\\t ]*(?:#|$))([\\t ]*.*)",
-          "beginCaptures": {
-            "1": {
-              "name": "keyword.control.flow.block-scalar.yaml"
-            },
-            "2": {
-              "patterns": [
-                {
-                  "include": "#comment"
-                }
-              ]
-            }
-          },
-          "while": "\\G",
-          "patterns": [
-            {
-              "begin": "$",
-              "while": "\\G",
-              "patterns": [
-                {
-                  "begin": "\\G( ++)$",
-                  "while": "\\G(?>(\\1)$|(?!\\1)( *+)($|.))",
-                  "contentName": "string.unquoted.block.yaml"
-                },
-                {
-                  "begin": "\\G(?!$)(?=( *+))",
-                  "end": "\\G(?!\\1)(?=[\\t ]*+#)",
-                  "patterns": [
-                    {
-                      "begin": "\\G( *+)",
-                      "while": "\\G(?>(\\1)|( *+)($|[^\\t#]|[\\t ]++[^#]))",
-                      "contentName": "string.unquoted.block.yaml"
-                    }
-                  ]
-                },
-                {
-                  "begin": "(?!\\G)(?=[\\t ]*+#)",
-                  "while": "\\G",
-                  "patterns": [
-                    {
-                      "include": "#comment"
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "include": "#docstart"
-        },
-        {
-          "include": "#docend"
-        },
-        {
-          "include": "#explicit-key"
-        },
-        {
-          "include": "#explicit-key-indicator"
-        },
-        {
-          "include": "#dquotekey"
-        },
-        {
-          "include": "#squotekey"
-        },
-        {
-          "include": "#key"
-        },
-        {
-          "include": "#anchor"
-        },
-        {
-          "include": "#tag"
-        },
-        {
-          "include": "#punctuation"
+          "include": "#blockscalar-shared-1"
         }
       ]
     },
@@ -511,83 +189,7 @@
       "while": "\\G(?!(?:---|\\.\\.\\.)(?=[\\t ]|$))",
       "patterns": [
         {
-          "begin": "[\\t ]*([|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?)(?=[\\t ]*(?:#|$))([\\t ]*.*)",
-          "beginCaptures": {
-            "1": {
-              "name": "keyword.control.flow.block-scalar.yaml"
-            },
-            "2": {
-              "patterns": [
-                {
-                  "include": "#comment"
-                }
-              ]
-            }
-          },
-          "while": "\\G",
-          "patterns": [
-            {
-              "begin": "$",
-              "while": "\\G",
-              "patterns": [
-                {
-                  "begin": "\\G( ++)$",
-                  "while": "\\G(?>(\\1)$|(?!\\1)( *+)($|.))",
-                  "contentName": "string.unquoted.block.yaml"
-                },
-                {
-                  "begin": "\\G(?!$)(?=( *+))",
-                  "end": "\\G(?!\\1)(?=[\\t ]*+#)",
-                  "patterns": [
-                    {
-                      "begin": "\\G( *+)",
-                      "while": "\\G(?>(\\1)|( *+)($|[^\\t#]|[\\t ]++[^#]))",
-                      "contentName": "string.unquoted.block.yaml"
-                    }
-                  ]
-                },
-                {
-                  "begin": "(?!\\G)(?=[\\t ]*+#)",
-                  "while": "\\G",
-                  "patterns": [
-                    {
-                      "include": "#comment"
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "include": "#docstart"
-        },
-        {
-          "include": "#docend"
-        },
-        {
-          "include": "#explicit-key"
-        },
-        {
-          "include": "#explicit-key-indicator"
-        },
-        {
-          "include": "#dquotekey"
-        },
-        {
-          "include": "#squotekey"
-        },
-        {
-          "include": "#key"
-        },
-        {
-          "include": "#anchor"
-        },
-        {
-          "include": "#tag"
-        },
-        {
-          "include": "#punctuation"
+          "include": "#blockscalar-shared-1"
         }
       ]
     },
@@ -620,9 +222,7 @@
           "while": "\\G(?> {1}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "begin": "$",
-              "while": "\\G",
-              "contentName": "string.unquoted.block.yaml"
+              "include": "#blockscalar-seq-shared-2"
             }
           ]
         },
@@ -643,9 +243,7 @@
           "while": "\\G(?> {2}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "begin": "$",
-              "while": "\\G",
-              "contentName": "string.unquoted.block.yaml"
+              "include": "#blockscalar-seq-shared-2"
             }
           ]
         },
@@ -666,9 +264,7 @@
           "while": "\\G(?> {3}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "begin": "$",
-              "while": "\\G",
-              "contentName": "string.unquoted.block.yaml"
+              "include": "#blockscalar-seq-shared-2"
             }
           ]
         },
@@ -689,9 +285,7 @@
           "while": "\\G(?> {4}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "begin": "$",
-              "while": "\\G",
-              "contentName": "string.unquoted.block.yaml"
+              "include": "#blockscalar-seq-shared-2"
             }
           ]
         },
@@ -712,9 +306,7 @@
           "while": "\\G(?> {5}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "begin": "$",
-              "while": "\\G",
-              "contentName": "string.unquoted.block.yaml"
+              "include": "#blockscalar-seq-shared-2"
             }
           ]
         },
@@ -735,9 +327,7 @@
           "while": "\\G(?> {6}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "begin": "$",
-              "while": "\\G",
-              "contentName": "string.unquoted.block.yaml"
+              "include": "#blockscalar-seq-shared-2"
             }
           ]
         },
@@ -758,9 +348,7 @@
           "while": "\\G(?> {7}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "begin": "$",
-              "while": "\\G",
-              "contentName": "string.unquoted.block.yaml"
+              "include": "#blockscalar-seq-shared-2"
             }
           ]
         },
@@ -781,9 +369,7 @@
           "while": "\\G(?> {8}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "begin": "$",
-              "while": "\\G",
-              "contentName": "string.unquoted.block.yaml"
+              "include": "#blockscalar-seq-shared-2"
             }
           ]
         },
@@ -804,60 +390,12 @@
           "while": "\\G(?> {9}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "begin": "$",
-              "while": "\\G",
-              "contentName": "string.unquoted.block.yaml"
+              "include": "#blockscalar-seq-shared-2"
             }
           ]
         },
         {
-          "begin": "[\\t ]*([|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?)(?=[\\t ]*(?:#|$))([\\t ]*.*)",
-          "beginCaptures": {
-            "1": {
-              "name": "keyword.control.flow.block-scalar.yaml"
-            },
-            "2": {
-              "patterns": [
-                {
-                  "include": "#comment"
-                }
-              ]
-            }
-          },
-          "while": "\\G",
-          "patterns": [
-            {
-              "begin": "$",
-              "while": "\\G",
-              "patterns": [
-                {
-                  "begin": "\\G( ++)$",
-                  "while": "\\G(?>(\\1)$|(?!\\1)( *+)($|.))",
-                  "contentName": "string.unquoted.block.yaml"
-                },
-                {
-                  "begin": "\\G(?!$)(?=( *+))",
-                  "end": "\\G(?!\\1)(?=[\\t ]*+#)",
-                  "patterns": [
-                    {
-                      "begin": "\\G( *+)",
-                      "while": "\\G(?>(\\1)|( *+)($|[^\\t#]|[\\t ]++[^#]))",
-                      "contentName": "string.unquoted.block.yaml"
-                    }
-                  ]
-                },
-                {
-                  "begin": "(?!\\G)(?=[\\t ]*+#)",
-                  "while": "\\G",
-                  "patterns": [
-                    {
-                      "include": "#comment"
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
+          "include": "#blockscalar-seq-shared-1"
         },
         {
           "include": "#docstart"
@@ -1886,83 +1424,7 @@
       "while": "\\G(?=\\1[ \\t]|[ \\t]*$)",
       "patterns": [
         {
-          "begin": "[\\t ]*([|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?)(?=[\\t ]*(?:#|$))([\\t ]*.*)",
-          "beginCaptures": {
-            "1": {
-              "name": "keyword.control.flow.block-scalar.yaml"
-            },
-            "2": {
-              "patterns": [
-                {
-                  "include": "#comment"
-                }
-              ]
-            }
-          },
-          "while": "\\G",
-          "patterns": [
-            {
-              "begin": "$",
-              "while": "\\G",
-              "patterns": [
-                {
-                  "begin": "\\G( ++)$",
-                  "while": "\\G(?>(\\1)$|(?!\\1)( *+)($|.))",
-                  "contentName": "string.unquoted.block.yaml"
-                },
-                {
-                  "begin": "\\G(?!$)(?=( *+))",
-                  "end": "\\G(?!\\1)(?=[\\t ]*+#)",
-                  "patterns": [
-                    {
-                      "begin": "\\G( *+)",
-                      "while": "\\G(?>(\\1)|( *+)($|[^\\t#]|[\\t ]++[^#]))",
-                      "contentName": "string.unquoted.block.yaml"
-                    }
-                  ]
-                },
-                {
-                  "begin": "(?!\\G)(?=[\\t ]*+#)",
-                  "while": "\\G",
-                  "patterns": [
-                    {
-                      "include": "#comment"
-                    }
-                  ]
-                }
-              ]
-            }
-          ]
-        },
-        {
-          "include": "#docstart"
-        },
-        {
-          "include": "#docend"
-        },
-        {
-          "include": "#explicit-key"
-        },
-        {
-          "include": "#explicit-key-indicator"
-        },
-        {
-          "include": "#dquotekey"
-        },
-        {
-          "include": "#squotekey"
-        },
-        {
-          "include": "#key"
-        },
-        {
-          "include": "#anchor"
-        },
-        {
-          "include": "#tag"
-        },
-        {
-          "include": "#punctuation"
+          "include": "#blockscalar-shared-1"
         }
       ]
     },
@@ -2137,46 +1599,14 @@
     "flow-sequence-map-key": {
       "patterns": [
         {
-          "begin": "\\?(?=[\\s\\[\\],{}]|$)",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.definition.key-value.yaml"
-            }
-          },
-          "end": "(?=[\\[\\],{}])",
-          "patterns": [
-            {
-              "include": "#comment"
-            },
-            {
-              "include": "#flow-mapping-map-key"
-            },
-            {
-              "include": "#flow-map-value"
-            },
-            {
-              "include": "#flow-node"
-            }
-          ]
+          "include": "#flow-sequence-map-key-shared-1"
         },
         {
           "begin": "(?=(?:\"(?:\\\\(?:[0abtnvfre\"/\\\\N_LP \\t]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|\\r?\\n)|[^\"\\\\])*\"|'(?:''|[^'])*')[\\t ]*:)",
           "end": "(?=[\\[\\],{}])",
           "patterns": [
             {
-              "include": "#comment"
-            },
-            {
-              "include": "#flow-key-double"
-            },
-            {
-              "include": "#flow-key-single"
-            },
-            {
-              "include": "#flow-map-value-json"
-            },
-            {
-              "include": "#flow-map-value"
+              "include": "#flow-sequence-map-key-shared-2"
             }
           ]
         },
@@ -2236,46 +1666,14 @@
     "flow-mapping-map-key": {
       "patterns": [
         {
-          "begin": "\\?(?=[\\s\\[\\],{}]|$)",
-          "beginCaptures": {
-            "0": {
-              "name": "punctuation.definition.key-value.yaml"
-            }
-          },
-          "end": "(?=[\\[\\],{}])",
-          "patterns": [
-            {
-              "include": "#comment"
-            },
-            {
-              "include": "#flow-mapping-map-key"
-            },
-            {
-              "include": "#flow-map-value"
-            },
-            {
-              "include": "#flow-node"
-            }
-          ]
+          "include": "#flow-sequence-map-key-shared-1"
         },
         {
           "begin": "(?=[\"'])",
           "end": "(?=[\\[\\],{}])",
           "patterns": [
             {
-              "include": "#comment"
-            },
-            {
-              "include": "#flow-key-double"
-            },
-            {
-              "include": "#flow-key-single"
-            },
-            {
-              "include": "#flow-map-value-json"
-            },
-            {
-              "include": "#flow-map-value"
+              "include": "#flow-sequence-map-key-shared-2"
             }
           ]
         },
@@ -2299,6 +1697,269 @@
     "punctuation": {
       "match": ":|\\?|-|\\{|,|\\}|\\[|\\]",
       "name": "punctuation.yaml"
+    },
+    "blockscalar-shared-1": {
+      "patterns": [
+        {
+          "include": "#blockscalar-seq-shared-1"
+        },
+        {
+          "include": "#docstart"
+        },
+        {
+          "include": "#docend"
+        },
+        {
+          "include": "#explicit-key"
+        },
+        {
+          "include": "#explicit-key-indicator"
+        },
+        {
+          "include": "#dquotekey"
+        },
+        {
+          "include": "#squotekey"
+        },
+        {
+          "include": "#key"
+        },
+        {
+          "include": "#anchor"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#punctuation"
+        }
+      ]
+    },
+    "patterns-shared-1": {
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#blockscalar-seq"
+        },
+        {
+          "include": "#blockscalar-key"
+        },
+        {
+          "include": "#blockscalar-explicit-1"
+        },
+        {
+          "include": "#blockscalar-explicit-2"
+        },
+        {
+          "include": "#blockscalar-explicit-3"
+        },
+        {
+          "include": "#blockscalar-explicit-4"
+        },
+        {
+          "include": "#blockscalar-explicit-5"
+        },
+        {
+          "include": "#blockscalar-explicit-6"
+        },
+        {
+          "include": "#blockscalar-explicit-7"
+        },
+        {
+          "include": "#blockscalar-explicit-8"
+        },
+        {
+          "include": "#blockscalar-explicit-9"
+        },
+        {
+          "include": "#blockscalar-doc"
+        },
+        {
+          "include": "#blockscalar"
+        },
+        {
+          "include": "#explicit-key-continuation"
+        },
+        {
+          "include": "#block-sequence"
+        },
+        {
+          "include": "#plain-continuation"
+        },
+        {
+          "include": "#plain-bare-fold"
+        },
+        {
+          "include": "#explicit-key"
+        },
+        {
+          "include": "#explicit-key-indicator"
+        },
+        {
+          "include": "#flow-sequence"
+        },
+        {
+          "include": "#flow-mapping"
+        },
+        {
+          "include": "#dquotekey"
+        },
+        {
+          "include": "#squotekey"
+        },
+        {
+          "include": "#key"
+        },
+        {
+          "include": "#docstart"
+        },
+        {
+          "include": "#docend"
+        },
+        {
+          "include": "#dquote"
+        },
+        {
+          "include": "#squote"
+        },
+        {
+          "include": "#yamldirective"
+        },
+        {
+          "include": "#directive"
+        },
+        {
+          "include": "#tag"
+        },
+        {
+          "include": "#directive-malformed"
+        },
+        {
+          "include": "#num"
+        },
+        {
+          "include": "#boolnull"
+        },
+        {
+          "include": "#plain"
+        },
+        {
+          "include": "#punctuation"
+        },
+        {
+          "include": "#alias"
+        },
+        {
+          "include": "#indent"
+        },
+        {
+          "include": "#dedent"
+        },
+        {
+          "include": "#newline"
+        },
+        {
+          "include": "#anchor"
+        }
+      ]
+    },
+    "blockscalar-seq-shared-1": {
+      "begin": "[\\t ]*([|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?)(?=[\\t ]*(?:#|$))([\\t ]*.*)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.flow.block-scalar.yaml"
+        },
+        "2": {
+          "patterns": [
+            {
+              "include": "#comment"
+            }
+          ]
+        }
+      },
+      "while": "\\G",
+      "patterns": [
+        {
+          "begin": "$",
+          "while": "\\G",
+          "patterns": [
+            {
+              "begin": "\\G( ++)$",
+              "while": "\\G(?>(\\1)$|(?!\\1)( *+)($|.))",
+              "contentName": "string.unquoted.block.yaml"
+            },
+            {
+              "begin": "\\G(?!$)(?=( *+))",
+              "end": "\\G(?!\\1)(?=[\\t ]*+#)",
+              "patterns": [
+                {
+                  "begin": "\\G( *+)",
+                  "while": "\\G(?>(\\1)|( *+)($|[^\\t#]|[\\t ]++[^#]))",
+                  "contentName": "string.unquoted.block.yaml"
+                }
+              ]
+            },
+            {
+              "begin": "(?!\\G)(?=[\\t ]*+#)",
+              "while": "\\G",
+              "patterns": [
+                {
+                  "include": "#comment"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "flow-sequence-map-key-shared-1": {
+      "begin": "\\?(?=[\\s\\[\\],{}]|$)",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.key-value.yaml"
+        }
+      },
+      "end": "(?=[\\[\\],{}])",
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#flow-mapping-map-key"
+        },
+        {
+          "include": "#flow-map-value"
+        },
+        {
+          "include": "#flow-node"
+        }
+      ]
+    },
+    "blockscalar-seq-shared-2": {
+      "begin": "$",
+      "while": "\\G",
+      "contentName": "string.unquoted.block.yaml"
+    },
+    "flow-sequence-map-key-shared-2": {
+      "patterns": [
+        {
+          "include": "#comment"
+        },
+        {
+          "include": "#flow-key-double"
+        },
+        {
+          "include": "#flow-key-single"
+        },
+        {
+          "include": "#flow-map-value-json"
+        },
+        {
+          "include": "#flow-map-value"
+        }
+      ]
     }
   }
 }
