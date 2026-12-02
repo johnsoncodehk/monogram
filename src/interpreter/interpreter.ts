@@ -67,10 +67,10 @@ export function createParser(grammar: Grammar) {
   }
 
 
-  // ── Markup container arm (HTML element with children; see MarkupConfig.optionalEndTags) ──
+  // ── Markup container arm (an element with children of a root region: its end tag's name) ──
   // Which arm it is, and the optional-end map, are a function of the grammar alone and are
   // derived once for both engines (grammar-analysis.ts markupContainerOf). The control —
-  // matchMarkupContainer below — is this engine's own. Absent markup / optionalEndTags →
+  // matchMarkupContainer below — is this engine's own. No root region or no such arm →
   // `markupContainer` is null and the dedicated path is never taken.
   const markupContainer = markupContainerOf(grammar);
 

@@ -588,23 +588,37 @@ export const CASES: Case[] = [
     reject: ['a . b;', 'a .b;', 'a. b;', 'a/**/.b;', 'a.\nb;', 'a.b. c;', 'a; .b;', '.b;'],
   },
   {
-    // A markup grammar whose attributes are several tokens and rules (no attribute-name token): a
-    // template directive's parts glued by `adjacent`, and `v-if` a keyword literal. In a tag, after
-    // its name, the ordinary scan lexes; the machine's own tokens (text, an unquoted value) carry a
-    // keyword's literal id as the interpreter gives it (`v-if` as text, as an unquoted value).
-    grammar: 'tplattr', path: './fixtures/tplattr.ts',
+    // A template language on HTML (fixtures/vuetpl.ts; Vue's template syntax, each accept row checked
+    // against @vue/compiler-dom 3.5 in html mode): html's element rules with attributes written as
+    // several tokens and rules (a directive's parts glued by `adjacent`, `v-if` a keyword literal) and
+    // `{{ }}` a text token. In a tag, after its name, the ordinary scan lexes; the machine's own tokens
+    // (text, an unquoted value) carry a keyword's literal id as the interpreter gives it (`v-if` as text,
+    // as an unquoted value). Vue differs on four rejected rows, accepting them as attributes it reports
+    // later or not at all: `@ click` (a `v-on` with no argument, then `click`), `<a :>`, `<a [k]>`,
+    // `<a v-if=>` (an empty value); and on `<p>{{ a </p>`, which Vue reads as text to the end (ours: text
+    // up to `</p>`, which closes the p).
+    grammar: 'vuetpl', path: './fixtures/vuetpl.ts',
     accept: [
-      '<a @update:show.once="open = $event"></a>', '<a v-model:title.trim="title"></a>', '<a :[key]="v"></a>',
-      '<a #default></a>', '<a .prop="x"></a>', '<a v-if="ok"></a>', '<a class="a"></a>', '<a data-x></a>',
+      '<a v-if="ok" v-else-if="b" v-else v-for="i in xs"></a>', '<a v-bind:href="u"></a>', '<a :prop="x"></a>', '<a @click.stop.prevent="go()"></a>',
+      '<a #default="p"></a>', '<a #></a>', '<a .prop="x"></a>', '<a v-on:[dyn].mod="h"></a>', '<a :id></a>', '<a :id=id></a>',
+      '<a class="c" data-x></a>', '<a @update:show.once="open = $event"></a>', '<a v-model:title.trim="title"></a>', '<a :[key]="v"></a>',
       '<a xlink:href="#a"></a>', '<a (e)="x" $x _ngcontent-c0 é=1 *ngIf=y></a>', '<br v-if=ok/>', '<a @click = "x" v-if:x>v-if</a>',
-      '<p a=v-if>x</p>', '<script v-if>a</b></script>', '<a\n  @click="x"\n  :a.b>t</a>', '<A V-IF></a>', '<a v-on:click.stop.prevent="go(1)" :xlink:href="u"></a>', '<a x=true y=truer z="true">true</a>',
+      '<p a=v-if>x</p>', '<script v-if>a</b></script>', '<a\n  @click="x"\n  :a.b>t</a>', '<A V-IF></a>', '<a v-on:click.stop.prevent="go(1)" :xlink:href="u"></a>',
+      // an argument spelled like a keyword literal or a long-form name is a name
+      '<a :v-if="x"></a>', '<a :v-model.trim="x"></a>', '<a v-bind:v-if="x"></a>',
+      // a tag's name runs to a blank, `/` or `>`; void names are case-sensitive
+      '<template:foo></template:foo>', '<svg:rect></svg:rect>', '<Input></Input>', '<input>', '<Input><a></a></Input><input/>',
+      '<template v-if="a"><template v-if="b"><b></b></template><template #x></template></template>',
+      // `{{ }}` ends at the first `}}`; an unterminated `{{` is text
+      '<p>{{ a + b }} x</p>', '{{ x }}', '<p>{{ a }}{{ b }}</p>', '<p>{{ a </p>', '<p>a }} b</p>', '<p>{{ "}" }}</p>',
       // a unit beyond ASCII after a name part begins a Generic token; a tag name runs over it
       // (`<scripté>` is no script element: its body is children)
       '<a dataé=1></a>', '<scripté>x<b></b></scripté>',
     ],
     // `@ click`, `v-model . trim`: the parts do not touch, so they are not one directive (and a
-    // lone `@` / `.` begins none).
-    reject: ['<a @ click="x"></a>', '<a v-model . trim="x"></a>', '<a @click. once></a>', '<a></é>', '<a v-if=></a>', '<a [k]></a>', '<a :></a>', '<scripté>x</a>'],
+    // lone `@` / `.` begins none); an end tag of another name; an unclosed component.
+    reject: ['<a @ click="x"></a>', '<a v-model . trim="x"></a>', '<a @click. once></a>', '<a></é>', '<a v-if=></a>', '<a [k]></a>', '<a :></a>',
+      '<scripté>x</a>', '<a></b>', '<Input>', '<template v-if="a"><template></template>'],
   },
   {
     // A Vue SFC's lexing (fixtures/vuesfc.ts; each row checked against @vue/compiler-sfc 3.5): a
@@ -622,10 +636,12 @@ export const CASES: Case[] = [
       '<template :lang="x"><a></a></template>', '<template xlang="pug"><a></a></template>', '<template lang/><x>a<b</x>',
       '<template><input/></template><x>a<b</x>', '<!-- c --><docs>a<b</docs>', '<template><Script>a<b></b></Script></template>',
       '<template><Input><a></a></Input></template>', '<template><div></div></template>\n<script>if (a < b) x()</script>\n<style>a{}</style>',
+      // the template body is the template language: directives, `{{ }}`
+      '<template><a v-if="ok" :b.c="d" @e="f">{{ g }}</a></template>\n<docs>{{ raw }}</docs>', '<template><template #x="{ y }">{{ y }}</template></template>',
     ],
     // an unclosed markup template; a `<` in a markup template's text that opens a tag; a nested
     // template that is not closed
-    reject: ['<template>', '<template><div>', '<template><template></template>', '<template lang="html">a <b c</template>', '<docs>a</docsx></docs>'],
+    reject: ['<template>', '<template><div>', '<template><template></template>', '<template lang="html">a <b c</template>', '<docs>a</docsx></docs>', '<template><a></b></template>'],
   },
   {
     // capBelow (assignment-level) arrow functions: a NUD parsed only when minBp < the

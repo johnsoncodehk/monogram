@@ -12,11 +12,11 @@
 //      fixture declares an element region with code children (docs/REGIONS.md), so these rows
 //      gate the lexer's region frames on a grammar that is not JSX, beside the highlighter's.
 //   4. REFUSAL rows: a markup grammar whose attributes are rules over several tokens
-//      (test/fixtures/tplattr.ts, no `markup.attributeNameToken`): TextMate draws them through the
+//      (test/fixtures/vuetpl.ts, no `markup.attributeNameToken`): TextMate draws them through the
 //      rule lowering; Monarch and tree-sitter draw an attribute only as one token's pattern, so each
 //      refuses the grammar by name instead of drawing its attributes as the tag name.
 //   5. INJECTION rows: the injection grammars DERIVED from a template language's attribute and text
-//      rules (test/fixtures/tpl-lowering.ts, src/editor/tm-rule-lowering.ts): scopes per piece of
+//      rules (test/fixtures/vuetpl.ts, src/editor/tm-rule-lowering.ts): scopes per piece of
 //      each construct, line ends in a multi-line tag, each refusal of a shape it cannot render (in an
 //      injection and in the markup grammar's own tags), and the refusal of the old `markup.inject`.
 //
@@ -32,13 +32,12 @@ import vsctm from 'vscode-textmate';
 import onig from 'vscode-oniguruma';
 import { token, rule, defineGrammar, seq, oneOf, range, star, plus, opt, many, alt, noneOf, adjacent, sameLine, type RuleRef, type TokenRef, type EmbedDecl } from '../src/api.ts';
 import { generateInjections } from '../src/editor/tm-rule-lowering.ts';
-import tplLowering from './fixtures/tpl-lowering.ts';
 import { generateTmLanguage } from '../src/editor/gen-textmate.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import type { Grammar, MarkupFacts } from '../src/grammar/types.ts';
 import dialect from './fixtures/elementdialect.ts';
 import textDialect from './fixtures/textdialect.ts';
-import tplattr from './fixtures/tplattr.ts';
+import vuetpl from './fixtures/vuetpl.ts';
 import { generateMonarch } from '../src/editor/gen-monarch.ts';
 import { generateTreeSitter } from '../src/editor/gen-tree-sitter.ts';
 
@@ -319,19 +318,19 @@ const textSrc = [
   section = 'refusal';
   const refuses = (who: string, render: () => unknown) => (): { ok: boolean; saw: string } => {
     try { render(); return { ok: false, saw: 'rendered without refusing' }; }
-    catch (e) { const m = (e as Error).message; return { ok: m.startsWith(`${who}: grammar tplattr `) && m.includes('markup.attributeNameToken'), saw: m }; }
+    catch (e) { const m = (e as Error).message; return { ok: m.startsWith(`${who}: grammar vuetpl `) && m.includes('markup.attributeNameToken'), saw: m }; }
   };
   // TextMate draws them through the rule lowering (src/editor/tm-rule-lowering.ts): `#attribute` holds the lowered arms.
-  rows.push({ section, id: 'TextMate draws a markup grammar whose attributes are rules (tplattr) from its attribute rules', status: 'pass', check: () => {
-    const a = JSON.stringify(generateTmLanguage(tplattr).repository.attribute);
+  rows.push({ section, id: 'TextMate draws a markup grammar whose attributes are rules (vuetpl) from its attribute rules', status: 'pass', check: () => {
+    const a = JSON.stringify(generateTmLanguage(vuetpl).repository.attribute);
     return { ok: a.includes('"begin":"(?<=[') && a.includes('entity.other.attribute-name'), saw: a.slice(0, 200) };
   } });
-  rows.push({ section, id: 'Monarch refuses a markup grammar whose attributes are rules (tplattr)', status: 'pass', check: refuses('monarch', () => generateMonarch(tplattr)) });
-  rows.push({ section, id: 'tree-sitter refuses a markup grammar whose attributes are rules (tplattr)', status: 'pass', check: refuses('tree-sitter', () => generateTreeSitter(tplattr, 'tplattr')) });
+  rows.push({ section, id: 'Monarch refuses a markup grammar whose attributes are rules (vuetpl)', status: 'pass', check: refuses('monarch', () => generateMonarch(vuetpl)) });
+  rows.push({ section, id: 'tree-sitter refuses a markup grammar whose attributes are rules (vuetpl)', status: 'pass', check: refuses('tree-sitter', () => generateTreeSitter(vuetpl, 'vuetpl')) });
 }
 
 // ── 5. injection grammars derived from attribute and text rules (src/editor/tm-rule-lowering.ts) ──
-// test/fixtures/tpl-lowering.ts states a template language's directives and `{{ }}` as rules; its two
+// test/fixtures/vuetpl.ts states a template language's directives and `{{ }}` as rules; its two
 // injections are generated and run on a stub host whose start tags are `meta.tag.host` (what the
 // injection's selector names). Each row writes out, per piece of the line, the innermost scope the
 // injection gives it ('-' = the host's). The constructs are the ones the options-driven injection
@@ -339,7 +338,7 @@ const textSrc = [
 // shorthand without a value) and the line-end behaviour of a multi-line tag.
 {
   section = 'injection';
-  const { files, repository } = generateInjections(tplLowering);
+  const { files, repository } = generateInjections(vuetpl);
   const hostStub = { scopeName: 'text.host', patterns: [
     { begin: '(<)([a-zA-Z][\\w-]*)', end: '(/?>)', name: 'meta.tag.host', beginCaptures: { '1': { name: 'punctuation.definition.tag.host' } }, endCaptures: { '1': { name: 'punctuation.definition.tag.host' } } },
   ] };
@@ -452,7 +451,7 @@ const textSrc = [
   // The main grammar's own tags and an injection draw the same rule; the derived (role) scopes end with the markup's
   // attribute language in the first (`.html`, html.ts's) and with the grammar's own in the second (`.html.vue`).
   rows.push({ section, id: 'the main grammar draws rule attributes; its derived scopes end with the attribute language', status: 'pass', check: () => {
-    const main = JSON.stringify(generateTmLanguage(tplLowering).repository.attribute);
+    const main = JSON.stringify(generateTmLanguage(vuetpl).repository.attribute);
     const inj = JSON.stringify(repository['vue-directives']);
     const ok = main.includes('"entity.other.attribute-name.html"') && main.includes('"punctuation.separator.key-value.html"') && main.includes('"string.quoted.double.html"')
       && main.includes('"punctuation.attribute-shorthand.bind.html.vue"') && inj.includes('"punctuation.definition.string.begin.html.vue"') && !inj.includes('"punctuation.definition.string.begin.html"');
