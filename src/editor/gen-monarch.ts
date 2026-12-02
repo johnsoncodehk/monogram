@@ -1,4 +1,5 @@
 import type { Grammar, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
+import { markupOf, codeRegionOf } from '../grammar/markup-view.ts';
 import { regionView, tagNameContextualScope, type RegionView, type NameShape } from './region-view.ts';
 import { directivesOf, markupAttributeNameToken } from '../grammar/grammar-analysis.ts';
 import { armGraph, findWindows, hasWindow, inArmOrder } from './arm-graph.ts';
@@ -164,7 +165,7 @@ function detectAngleBrackets(grammar: Grammar): AngleInfo | null {
 // emits a single token (the type models no multi-capture action), so open/close tags
 // are split into states to keep the `<`/`>` delimiter distinct from the tag name.
 function generateMarkupMonarch(grammar: Grammar): MonarchLanguage {
-  const m = grammar.markup!;
+  const m = markupOf(grammar)!;
   const idTok = grammar.tokens.find(t => t.identifier);
   const name = idTok ? tokenPatternSource(idTok) : '[a-zA-Z][\\w:.-]*';
   const attrName = tokenPatternSource(markupAttributeNameToken(grammar, 'monarch'));
@@ -238,8 +239,9 @@ function generateMarkupMonarch(grammar: Grammar): MonarchLanguage {
 // ── Main generator ──
 
 export function generateMonarch(grammar: Grammar): MonarchLanguage {
-  if (grammar.markup) refusalsOf.set(grammar, (grammar.contextualScopes ?? []).map(e => contextualScopeRefusal(e, 'the markup Monarch tokenizer reads no rule context')));
-  return monacoRegexes(grammar.markup ? generateMarkupMonarch(grammar) : generateTokenMonarch(grammar));
+  const markup = !!markupOf(grammar);
+  if (markup) refusalsOf.set(grammar, (grammar.contextualScopes ?? []).map(e => contextualScopeRefusal(e, 'the markup Monarch tokenizer reads no rule context')));
+  return monacoRegexes(markup ? generateMarkupMonarch(grammar) : generateTokenMonarch(grammar));
 }
 
 // Monaco's Monarch compiler reads `@name` in a rule's regex as a reference to the language
@@ -593,9 +595,10 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
 
   // ── Other simple scoped tokens (decorator @x, private #x, …) → value ──
   const otherTokenRules: MonarchRule[] = [];
+  const codeRegion = codeRegionOf(grammar);
   for (const t of grammar.tokens) {
     if (t.flags.includes('skip') || t.flags.includes('regex') || t.template || t === identToken) continue;
-    if (t.name === grammar.elements?.text || grammar.elements?.tagTokens?.includes(t.name) || grammar.elements?.rawText?.some(r => r.token === t.name)) continue;  // an element region's own tokens exist only inside the region
+    if (t.name === codeRegion?.text || codeRegion?.tagTokens?.includes(t.name) || codeRegion?.rawText?.some(r => r.token === t.name)) continue;  // an element region's own tokens exist only inside the region
     if (t.string) continue;  // handled as a string span above
     // a prefixed identifier (`#name`: `identifierPrefix`) reads its name as the identifier does
     const pattern = t.identifierPrefix && uniIdent

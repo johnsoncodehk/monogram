@@ -32,7 +32,8 @@
 //     `[`-in-key leak) deterministically, not by the luck of a seed. Polynomial (C^D rounds),
 //     never the exponential full derivation tree.
 // ─────────────────────────────────────────────────────────────────────────────
-import type { Grammar, RuleExpr, RuleDecl, TokenDecl, TokenPattern, TokenCharClassItem } from '../src/grammar/types.ts';
+import { markupOf } from '../src/grammar/markup-view.ts';
+import type { Grammar, RuleExpr, RuleDecl, TokenDecl, TokenPattern, TokenCharClassItem, MarkupConfig } from '../src/grammar/types.ts';
 import { tokenPatternStartsWithDecimal, tokenPatternHasStartAnchor, tokenPatternBlockDelimiters } from '../src/grammar/token-pattern.ts';
 import { createParser } from '../src/interpreter/interpreter.ts';
 import { findEntryRule } from '../src/grammar/grammar-analysis.ts';
@@ -103,7 +104,9 @@ function sample(pat: TokenPattern, ctx: SampleCtx): string | null {
   switch (pat.type) {
     case 'never': return null;                        // structural-token placeholder
     case 'anyChar': return 'x';
-    case 'anchor': return '';
+    // the end of the text holds only after the last token: a branch that ends there is not a sample
+    // (`<!--` closed by the end of the file would swallow every token after it)
+    case 'anchor': return pat.kind === 'end' ? null : '';
     case 'lookahead': case 'lookbehind': return '';   // zero-width; context handled by the materializer's separators
     case 'charClass': {
       const ch = pat.negate ? pickNonExcluded(pat.items) : firstOfClass(pat.items);
@@ -775,7 +778,7 @@ class Walker {
   // the flat grammar mis-scoping the self-close `/` as unquoted-value content (a STANDING flat-TM limit).
   // Returns [] when the grammar lacks the needed tokens (no string/identifier token) — then it is a no-op.
   markupSelfCloseAttr(): Emission[] {
-    const mk = this.grammar.markup;
+    const mk = markupOf(this.grammar);
     if (!mk || !mk.closeMarker) return [];
     const nameTok = this.grammar.tokens.find((t) => t.identifier);   // the tag / attribute NAME token
     // a string token whose conservative sample is a QUOTED value (opens with one of the attribute quotes)
@@ -808,7 +811,7 @@ class Walker {
   // the tag-name CASE variation in `push`, this is what produces `<SCRIPT><b</SCRIPT>` — the witness for a
   // case-sensitive raw-text region. Returns [] when the grammar declares no rawText/void tags.
   markupRawText(): Emission[][] {
-    const mk = this.grammar.markup;
+    const mk = markupOf(this.grammar);
     const nameTok = this.grammar.tokens.find((t) => t.identifier);
     if (!mk || !nameTok) return [];
     const open = mk.tagOpen, closeTag = mk.tagClose, closeMk = mk.closeMarker ?? '';
@@ -990,9 +993,9 @@ export function commentSpec(grammar: Grammar): CommentSpec | null {
   const names = new Set(grammar.tokens.filter(isCommentTok).map((t) => t.name));
   if (!names.size) return null;
 
-  const mode: CommentSpec['mode'] = grammar.indent ? 'indent' : grammar.markup ? 'markup' : 'token-stream';
+  const mode: CommentSpec['mode'] = grammar.indent ? 'indent' : markupOf(grammar) ? 'markup' : 'token-stream';
   if (mode === 'markup') {
-    const c = grammar.markup!.comment; if (!c) return null;
+    const c = markupOf(grammar)!.comment; if (!c) return null;
     return { open: c.open, close: c.close, witnessName: c.token, names, mode };
   }
   if (mode === 'indent') {
@@ -1027,7 +1030,7 @@ export function commentSpec(grammar: Grammar): CommentSpec | null {
 // The body is a minimal `' c '` (space-padded), legal in every comment grammar. `tagClose` (markup only)
 // is the grammar's tag-close delimiter (`>`), passed in so the function bakes in no HTML-specific literal.
 // Returns null when no safe position exists in this particular input (then no comment variant is produced).
-function injectComment(text: string, spec: CommentSpec, tagClose: string, mk?: Grammar['markup']): { text: string; start: number; end: number; comment: string } | null {
+function injectComment(text: string, spec: CommentSpec, tagClose: string, mk?: MarkupConfig): { text: string; start: number; end: number; comment: string } | null {
   if (spec.mode === 'token-stream') {
     const comment = spec.open + ' c ' + spec.close;     // `/* c */`
     for (let i = 1; i < text.length - 1; i++) {
@@ -1128,8 +1131,8 @@ function materialize(grammar: Grammar, ems: Emission[], opts: MatOptions): { tex
   }
 
   if (opts.mode === 'markup') {
-    const noSpaceBefore = new Set([grammar.markup?.tagClose, grammar.markup?.closeMarker].filter(Boolean) as string[]);
-    const assign = grammar.markup?.attributeAssign;   // `=`; in tight mode it glues `name=value`
+    const noSpaceBefore = new Set([markupOf(grammar)?.tagClose, markupOf(grammar)?.closeMarker].filter(Boolean) as string[]);
+    const assign = markupOf(grammar)?.attributeAssign;   // `=`; in tight mode it glues `name=value`
     let prev = '';
     for (const e of ems) {
       if (e.t === 'struct' || e.t === 'compact') continue;
@@ -1140,7 +1143,7 @@ function materialize(grammar: Grammar, ems: Emission[], opts: MatOptions): { tex
       // this renders `<img src="a"/>`. The inter-attribute / name boundary still takes a space (the
       // value isn't an assign, the next name isn't), so `a="x" b="y"` stays well-formed.
       const tightGlue = !!opts.tight && !!assign && (s === assign || prev === assign);
-      const adjacent = prev === grammar.markup?.tagOpen || prev === grammar.markup?.closeMarker || noSpaceBefore.has(s) || tightGlue || prev === '';
+      const adjacent = prev === markupOf(grammar)?.tagOpen || prev === markupOf(grammar)?.closeMarker || noSpaceBefore.has(s) || tightGlue || prev === '';
       if (!adjacent) emit(' ');
       if (e.t === 'tok') emitTok(e.name, s); else emit(s);
       prev = s;
@@ -1184,7 +1187,7 @@ function compactify(ems: Emission[], compactLits: Set<string>): Emission[] {
 // is an equally-legal variant; `<!`-led forms (comments / doctype) start with a non-letter and are untouched.
 // Derived from `grammar.markup` (tagOpen / closeMarker) — no hardcoded `<`.
 function caseVaryTags(grammar: Grammar, text: string): string {
-  const m = grammar.markup; if (!m) return text;
+  const m = markupOf(grammar); if (!m) return text;
   const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const re = new RegExp(`(${esc(m.tagOpen)}${m.closeMarker ? `${esc(m.closeMarker)}?` : ''})([A-Za-z][A-Za-z0-9]*)`, 'g');
   return text.replace(re, (_full, open: string, name: string) => open + name.toUpperCase());
@@ -1201,7 +1204,7 @@ export function generateInputs(grammar: Grammar, opts: GenOptions = {}): GenInpu
   const nestDepth = opts.nestDepth ?? 5;
   const w = new Walker(grammar, cap);
 
-  const mode: MatOptions['mode'] = grammar.indent ? 'indent' : grammar.markup ? 'markup' : 'token-stream';
+  const mode: MatOptions['mode'] = grammar.indent ? 'indent' : markupOf(grammar) ? 'markup' : 'token-stream';
   const matOpts: MatOptions = { mode, indentStep: 2 };
   const entry = grammar.rules.find((r) => r.name === findEntryRule(grammar))!;
 
@@ -1262,7 +1265,7 @@ export function generateInputs(grammar: Grammar, opts: GenOptions = {}): GenInpu
   // highlighter loses to the stack-keeping parser (the monogram#23/#24 class). Token-stream grammars
   // are whitespace-insensitive and the flat grammar is exact, so their (large) self-recursive rule set
   // is skipped: it adds no depth coverage and would dominate the time budget.
-  const depthMatters = !!(grammar.indent || grammar.markup);
+  const depthMatters = !!(grammar.indent || markupOf(grammar));
   const recursive = depthMatters ? w.selfRecursive() : [];
 
   // 2) bounded-exhaustive ROOTED at each self-recursive rule: exercises every rule's own small shapes
@@ -1364,11 +1367,11 @@ export function generateInputs(grammar: Grammar, opts: GenOptions = {}): GenInpu
   const commentInputs: GenInput[] = [];
   const cspec = commentSpec(grammar);
   if (cspec) {
-    const tagClose = grammar.markup?.tagClose ?? '';
+    const tagClose = markupOf(grammar)?.tagClose ?? '';
     const { parse } = createParser(grammar);   // lazy: only built when a comment can be injected
     for (const inp of base) {                  // a snapshot — never inject into an already-injected variant
       if (commentInputs.length >= maxInputs) break;
-      const inj = injectComment(inp.text, cspec, tagClose, grammar.markup);
+      const inj = injectComment(inp.text, cspec, tagClose, markupOf(grammar));
       if (!inj) continue;
       if (inj.text.slice(inj.start, inj.end) !== inj.comment) continue;   // span sanity (the splice put it exactly here)
       // re-parse-and-DROP, at the ENTRY rule: the injected text must be a FULL DOCUMENT (the highlighter

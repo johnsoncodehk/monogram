@@ -1,4 +1,5 @@
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
+import { markupOf } from '../grammar/markup-view.ts';
 import type { ContextualScope, Grammar, RuleExpr, InjectClause, TokenDecl, RawEmbed, TokenPattern } from '../grammar/types.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { analyzeGrammar, directivesOf, markupAttributeNameToken } from '../grammar/grammar-analysis.ts';
@@ -1960,7 +1961,7 @@ function embedValuePatterns(
 //  names, and comment delimiters are all grammar DATA.
 // ─────────────────────────────────────────────────────────────────────────────
 function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: string): TmGrammar {
-  const m = grammar.markup!;
+  const m = markupOf(grammar)!;
   const L = grammarName;                                   // scope suffix, e.g. 'html'
   const { scopeOverrides } = grammar;
   const tokScope = (name?: string) => grammar.tokens.find(t => t.name === name)?.scope;
@@ -2452,9 +2453,9 @@ function buildInjectionSelector(clauses: InjectClause[], exprEmbed: string): str
 //  file level (vue-directives.json / vue-interpolations.json include text.html.vue#…).
 // ─────────────────────────────────────────────────────────────────────────────
 function buildMarkupInjectParts(grammar: Grammar, mainScopeName: string): { repo: Record<string, TmPattern>; files: InjectionGrammar[] } | null {
-  const inj = grammar.markup?.inject;
-  if (!inj) return null;
-  const m = grammar.markup!;
+  const m = markupOf(grammar);
+  const inj = m?.inject;
+  if (!m || !inj) return null;
   // Markup delimiters from config (DATA) — bakes in no HTML literal, matching generateMarkupTm.
   const ccOpen = escapeForCharClass(m.tagOpen), ccClose = escapeForCharClass(m.tagClose), ccSlash = escapeForCharClass(m.closeMarker ?? '/');
   const assign = escapeRegex(m.attributeAssign ?? '='), assignCc = escapeForCharClass(m.attributeAssign ?? '=');
@@ -2767,7 +2768,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
   const grammarName = nameOf(grammar);
   const scopeName = grammar.scopeName ?? `source.${grammarName}`;
   // Markup languages (HTML/Vue) derive a region-based grammar, not the token-stream one.
-  if (grammar.markup) {
+  if (markupOf(grammar)) {
     tmRefusalsOf.set(grammar, (grammar.contextualScopes ?? []).map(e => contextualScopeRefusal(e, 'the markup TextMate grammar reads no rule context')));
     return generateMarkupTm(grammar, grammarName, scopeName);
   }

@@ -1,4 +1,5 @@
 import type { Grammar, RuleExpr, RuleDecl } from '../grammar/types.ts';
+import { markupOf } from '../grammar/markup-view.ts';
 import { ctxEquation, ctxSpan, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenEscapeValidPatternSource } from '../grammar/token-pattern.ts';
 import { analyzeGrammar, entryDerivesEmpty, findEntryRule, ledConnector, markupContainerOf, reenteredRules } from '../grammar/grammar-analysis.ts';
@@ -72,7 +73,7 @@ export function createParser(grammar: Grammar) {
   // derived once for both engines (grammar-analysis.ts markupContainerOf). The control —
   // matchMarkupContainer below — is this engine's own. Absent markup / optionalEndTags →
   // `markupContainer` is null and the dedicated path is never taken.
-  const markup = grammar.markup;
+  const markup = markupOf(grammar);
   const markupContainer = markupContainerOf(grammar);
 
   const {

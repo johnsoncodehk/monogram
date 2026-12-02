@@ -13,8 +13,9 @@
 // reserved-aware "qualKeys" variant) and every parse CONTROL loop. The interpreter keeps its
 // loops independent so it remains a genuine oracle for the emitter's loops — an oracle sharing
 // the suspect machinery could not catch bugs in it.
+import { markupOf, type CodeElementRegion } from './markup-view.ts';
 import { ZERO_WIDTH_MARKERS, ctxObserves, isZeroWidthMarker, notStaticBody, whenTest } from './grammar-utils.ts';
-import type { Grammar, RuleExpr, RuleDecl, ElementRegion, TokenDecl } from './types.ts';
+import type { Grammar, RuleExpr, RuleDecl, TokenDecl } from './types.ts';
 import { tokenPatternFirstCharSet } from './token-pattern.ts';
 
 export interface OpInfo {
@@ -324,7 +325,7 @@ export function entryDerivesEmpty(nullableRules: ReadonlySet<string>, entry: str
  *  `test/fixtures/tplattr.ts` writes them), which no markup renderer derives yet: `who` refuses the
  *  grammar here, by name, instead of drawing its attributes with a pattern the grammar never states. */
 export function markupAttributeNameToken(grammar: Grammar, who: string): TokenDecl {
-  const name = grammar.markup?.attributeNameToken;
+  const name = markupOf(grammar)?.attributeNameToken;
   if (name === undefined) {
     throw new Error(`${who}: grammar ${grammar.name} is a markup grammar without markup.attributeNameToken: its attributes are rules over several tokens, and ${who} draws an attribute only as one attribute-name token's pattern (deriving it from the attribute rules is not built)`);
   }
@@ -353,7 +354,7 @@ export interface MarkupContainer {
   optionalEnd: Map<string, Set<string>>;  // lowercased name → lowercased trigger start-tag names
 }
 export function markupContainerOf(grammar: Grammar): MarkupContainer | null {
-  const markup = grammar.markup;
+  const markup = markupOf(grammar);
   if (!markup?.optionalEndTags) return null;
   const optionalEnd = new Map<string, Set<string>>();
   for (const [name, triggers] of Object.entries(markup.optionalEndTags)) {
@@ -1124,7 +1125,7 @@ export function concreteFirst(grammar: Grammar, a: ReturnType<typeof analyzeGram
  *     could never be lexed at a code position. The region's own tokens are not scanned in code.
  * A pure function of the grammar; the lexer reads it once (lexSpecOf).
  */
-export function tagOpenOnlyOpensTags(grammar: Grammar, region: ElementRegion): boolean {
+export function tagOpenOnlyOpensTags(grammar: Grammar, region: CodeElementRegion): boolean {
   const lit = region.tagOpen;
   if (grammar.precs.some((l) => l.operators.some((o) => o.value.startsWith(lit)))) return false;
   const closers = new Set([region.closeTag, region.selfClose]);
@@ -1182,7 +1183,7 @@ export type Directives = {
  * is REFUSED by name, with the reason. Null for a region without `text` (code children lex a
  * directive as code).
  */
-export function directivesOf(grammar: Grammar, region: ElementRegion): Directives | null {
+export function directivesOf(grammar: Grammar, region: CodeElementRegion): Directives | null {
   if (region.text === undefined) return null;
   const rules = new Map(grammar.rules.map((r) => [r.name, r]));
   const out: Directives = { openers: [], continuations: [], blocks: [], refused: [] };

@@ -44,6 +44,7 @@ import {
   followedBy, notFollowedBy, precededBy, notPrecededBy, start, end, never, anyChar, range, none, left,
 } from '../src/api.ts';
 import { tokenPatternToRegex, tokenPatternIsNever, tokenPatternLiteralText } from '../src/grammar/token-pattern.ts';
+import { markupOf } from '../src/grammar/markup-view.ts';
 import { collectLiterals, isKeywordLiteral } from '../src/grammar/grammar-utils.ts';
 import type { RuleExpr, TokenPattern, Grammar } from '../src/grammar/types.ts';
 import { generateTmLanguage } from '../src/editor/gen-textmate.ts';
@@ -263,7 +264,7 @@ export function tokenCensus(g: Grammar, tmJson: TmGrammarJson): TokenCensus {
     if (flat) { if (flatNeutered(flat)) neutered.push(`${t.name}→${(flat as any).name ?? '∅'}`); else bump('flat'); continue; }
     if (t.flags.includes('regex')) { bump('regex-family'); continue; }
     if (tokenPatternIsNever(t)) { bump('engine-emitted'); continue; }
-    if (g.markup) {
+    if (markupOf(g)) {
       // generateMarkupTm owns the ROLE-based markup tokens (text / tag / attr — no explicit `scope`).
       // But a markup token with an EXPLICITLY declared scope (a construct generateMarkupTm may not
       // model, e.g. a `<?…?>` processing instruction) must actually have that scope emitted — else it
@@ -724,8 +725,8 @@ function checkShapeRobustness(): void {
     {
       name: "markup-tag", observable: (tm => !!tm.repository['tag']),
       factorings: [
-        { label: "canonical", build: () => { const Id = token(plus(range('a', 'z')), { identifier: true }); const Text = token(never(), { scope: 'text' }); const Tag = rule(() => [['<', Id, '>']]); const Doc = rule(() => [[many(alt(Tag, Id))]]); return { name: 'mkA', scopeName: 'text.mkA', tokens: { Id, Text }, markup: { textToken: 'Text', tagOpen: '<', tagClose: '>', closeMarker: '/', attributeNameToken: 'Id' }, rules: { Tag, Doc }, entry: Doc }; } },
-        { label: "alt-split (open/self-close/close element)", build: () => { const Id = token(plus(range('a', 'z')), { identifier: true }); const Text = token(never(), { scope: 'text' }); const SelfEnd = token(seq('/', '>')); const CloseTg = token(seq('<', '/')); const Tag = rule(() => [['<', Id, alt(SelfEnd, ['>', CloseTg, Id, '>'])]]); const Doc = rule(() => [[many(alt(Tag, Id))]]); return { name: 'mkB', scopeName: 'text.mkB', tokens: { SelfEnd, CloseTg, Id, Text }, markup: { textToken: 'Text', tagOpen: '<', tagClose: '>', closeMarker: '/', attributeNameToken: 'Id' }, rules: { Tag, Doc }, entry: Doc }; } },
+        { label: "canonical", build: () => { const Id = token(plus(range('a', 'z')), { identifier: true }); const Text = token(never(), { scope: 'text' }); const Tag = rule(() => [['<', Id, '>']]); const Doc = rule(() => [[many(alt(Tag, Id))]]); return { name: 'mkA', scopeName: 'text.mkA', tokens: { Id, Text }, elements: { entry: 'root', tagOpen: '<', tagClose: '>', closeMarker: '/', text: 'Text', tagTokens: ['Id'] }, rules: { Tag, Doc }, entry: Doc }; } },
+        { label: "alt-split (open/self-close/close element)", build: () => { const Id = token(plus(range('a', 'z')), { identifier: true }); const Text = token(never(), { scope: 'text' }); const SelfEnd = token(seq('/', '>')); const CloseTg = token(seq('<', '/')); const Tag = rule(() => [['<', Id, alt(SelfEnd, ['>', CloseTg, Id, '>'])]]); const Doc = rule(() => [[many(alt(Tag, Id))]]); return { name: 'mkB', scopeName: 'text.mkB', tokens: { SelfEnd, CloseTg, Id, Text }, elements: { entry: 'root', tagOpen: '<', tagClose: '>', closeMarker: '/', text: 'Text', tagTokens: ['Id'] }, rules: { Tag, Doc }, entry: Doc }; } },
       ],
     },
     // ── jsx-element (a declared element region, key #jsx-element-in-expression) ──

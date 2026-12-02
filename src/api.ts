@@ -1,4 +1,4 @@
-import type { LedPrec, Grammar, TokenDecl, PrecLevel, PrecOperator, RuleDecl, RuleExpr, MarkupConfig, ElementRegion, IndentConfig, NewlineConfig, StringInterpolation, TokenPattern, AssignTargetContext, ContextualScope } from './grammar/types.ts';
+import type { LedPrec, Grammar, TokenDecl, PrecLevel, PrecOperator, RuleDecl, RuleExpr, MarkupFacts, ElementRegion, IndentConfig, NewlineConfig, StringInterpolation, TokenPattern, AssignTargetContext, ContextualScope } from './grammar/types.ts';
 import { computeNullableRules, findEntryRule } from './grammar/grammar-analysis.ts';
 import { collectLiterals, ctxEquation, whenTest } from './grammar/grammar-utils.ts';
 import {
@@ -694,7 +694,7 @@ interface GrammarConfig<R extends Record<string, RuleRef> = Record<string, RuleR
   // generator fidelity.
   contextualScopes?: ({ token: TokenRef; within: RuleRef | RuleRef[]; scope: string } | { literal: string; within: RuleRef | RuleRef[]; scope: string })[];
   entry?: RuleRef;       // omitted: the entry is the last rule (findEntryRule)
-  markup?: MarkupConfig;  // opt-in markup-mode tokenization (HTML/Vue)
+  markup?: MarkupFacts;  // a markup file's highlight / parser facts (its lexing facts: `elements` with entry 'root')
   elements?: ElementRegion;  // opt-in element regions entered from code (JSX), by token TYPE names like `markup`
   indent?: IndentConfig;  // opt-in indentation-sensitive tokenization (YAML)
   newline?: NewlineConfig;  // opt-in NEWLINE-sensitive tokenization, independent of indent (no indent stack)
