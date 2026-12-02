@@ -1,16 +1,16 @@
 // HTML — a markup language on the shared Monogram core. Unlike the token-stream
-// languages (javascript.ts / typescript.ts), HTML opts into the lexer's MARKUP
-// MODE (see `markup` below): text between tags is one token, raw-text elements
-// (<script>/<style>) scan verbatim to their close tag, and comments are scanned
-// whole. The parser then consumes that stream with ordinary recursive-descent
+// languages (javascript.ts / typescript.ts), an HTML file is a ROOT ELEMENT REGION
+// (see `elements` below, docs/REGIONS.md): the file is the children of a frame that
+// never pops; text between tags is one token, raw-text elements (<script>/<style>)
+// scan verbatim to their close tag, and comments are scanned whole. The parser then consumes that stream with ordinary recursive-descent
 // rules — element nesting, attributes, text/comment/raw nodes.
 //
 // Scope: B-lite — WELL-FORMED HTML (proper nesting / explicit or self-closing
 // tags). It does not implement the WHATWG error-recovery tree-construction
 // algorithm (that is not a context-free grammar); conformance is measured against
 // `parse5` on well-formed input. See memory: html-vue-markup.
-import { token, rule, defineGrammar, many, opt, alt, altPattern, seq, oneOf, noneOf, range, anyChar, star, plus, notFollowedBy } from './src/api.ts';
-import type { MarkupConfig } from './src/grammar/types.ts';
+import { token, rule, defineGrammar, many, opt, alt, altPattern, seq, oneOf, noneOf, range, anyChar, star, plus, notFollowedBy, end } from './src/api.ts';
+import type { ElementRegion, MarkupFacts } from './src/grammar/types.ts';
 
 // ── Tokens ──
 // ASCII word chars [A-Za-z0-9_] — NOT `\w` (Oniguruma treats `\w` as Unicode-aware); tag
@@ -22,7 +22,7 @@ const whitespace = oneOf('\t', '\n', '\f', '\r', ' ');
 // names like `svg:rect`).
 const Name = token(seq(oneOf(range('a', 'z'), range('A', 'Z')), star(oneOf(word, ':', '.', '-'))), { identifier: true });
 // An OPEN void-element name (`br`, `img`, `meta`, …). The lexer retags these from
-// Name (driven by `markup.voidTags`); the pattern is a placeholder, never matched
+// Name (driven by `elements.voidTags`); the pattern is a placeholder, never matched
 // fresh. A distinct token lets the parser's void branch match void elements without
 // the generic engine knowing any tag names.
 const VoidName = token(seq(oneOf(range('a', 'z'), range('A', 'Z')), star(oneOf(word, ':', '.', '-'))), { scope: 'entity.name.tag' });
@@ -30,23 +30,25 @@ const VoidName = token(seq(oneOf(range('a', 'z'), range('A', 'Z')), star(oneOf(w
 // run of characters other than ASCII whitespace, `/`, `>` and `=` (which end the name) and `"`, `'`,
 // `<`, NUL (parse errors) — so `@click`, `:x`, `[p]`, `(e)`, `#r`, `_ngcontent-c0`, `$x` are names,
 // and `=` cannot start one. Wider than a tag name; the lexer matches it only after the tag name
-// (markup.attributeNameToken), so the two never race.
+// (a tag token of `elements`, not tried at the tag-name position), so the two never race.
 const AttrName = token(plus(noneOf(whitespace, '/', '>', '=', '"', "'", '<', '\0')), { scope: 'entity.other.attribute-name' });
 // Quoted attribute value (double or single).
 const AttrValue = token(altPattern(seq('"', star(noneOf('"')), '"'), seq("'", star(noneOf("'")), "'")), { string: true });
 // Unquoted attribute value (`colspan=2`, `value=5px`, `href=https://x/`, `href=/a/b.css`):
 // per WHATWG, an unquoted value ends ONLY at whitespace or `>`, so `/` is a legal value char
-// (URLs / paths). The lexer scans the whole value as ONE token the moment it follows `=` (see
-// markup.unquotedValueToken below) — so the leading `/` of a path and the trailing `/` of a URL
+// (URLs / paths). The lexer scans the whole value as ONE token the moment it follows `=` (a tag
+// token of `elements`, tried only after `=`) — so the leading `/` of a path and the trailing `/` of a URL
 // stay in the value, while a `/>` self-close (where no value is being read) stays punctuation.
-// `\`` excluded to mirror the highlighter's value pattern. The leading-char-class scan in the
-// lexer makes this token's own pattern a backstop (it is no longer subject to the Name-first race).
+// `\`` excluded to mirror the highlighter's value pattern. This pattern IS the value's extent: the value ends at ASCII whitespace, as WHATWG's unquoted
+// attribute value state does, so a U+2028 or a no-break space is part of the value.
 const UnquotedValue = token(plus(noneOf(whitespace, '"', "'", '<', '>', '=', '`')), { scope: 'string.unquoted.html' });
-// Markup-mode content tokens — emitted by the lexer state machine, not matched by
-// these patterns (the patterns are placeholders; see lexer markupTokenNames).
+// The region's own tokens, lexed only in the children: a text run (by this pattern, joined over
+// every `<` that opens no tag), a raw-text body (one token up to the close tag; the pattern is a
+// placeholder) and a comment. A comment left open runs to the end of the file (WHATWG: an EOF in a
+// comment emits the comment), so its close may be the end of the text.
 const Text = token(plus(noneOf('<')), { scope: 'text.html' });
 const RawText = token(plus(noneOf('<')), { scope: 'source.embedded' });
-const Comment = token(seq('<!--', star(seq(notFollowedBy('-->'), anyChar()), { greedy: false }), '-->'), { scope: 'comment.block.html' });
+const Comment = token(seq('<!--', star(seq(notFollowedBy('-->'), anyChar()), { greedy: false }), altPattern('-->', end())), { scope: 'comment.block.html' });
 
 // ── Rules ──
 // An attribute: a name, optionally `= value` (quoted, or an unquoted name/number).
@@ -102,22 +104,40 @@ export const scopes: Record<string, string[]> = {
   'entity.name.tag': [],            // tag names — refined by the highlighter from rule shape
   'punctuation.definition.tag': ['<', '>', '/'],
 };
-export const markup: MarkupConfig = {
-  textToken: 'Text',
+// Every LEXING fact of an HTML file, once: the file is the children of a root region.
+export const elements: ElementRegion = {
+  entry: 'root',
   tagOpen: '<',
   tagClose: '>',
   closeMarker: '/',
+  text: 'Text',
   // WHATWG tag-open state: `<` opens a tag ONLY before a letter (tag name), `/` (close tag),
   // or `!`/`?` (markup-declaration / bogus-comment). A `<` before anything else (`<` then a
   // space/digit/`=`, or at EOF) is a literal text char — so `<p>a < b</p>` and `<p>5 < 3</p>`
   // are text, matching parse5, instead of throwing. (`<p>a<b</p>` — `<`+letter — still opens a
   // tag and is rejected as malformed, exactly as before; that is a different branch.)
-  tagOpenAfter: 'a-zA-Z/!?',
-  attributeAssign: '=',          // `name = value`
+  tagStart: oneOf(range('a', 'z'), range('A', 'Z'), '/', '!', '?'),
+  textTokens: [{ token: 'Comment' }],
+  tagName: 'Name',
+  // In a tag: an unquoted value right after `=` (so `/` in a URL/path stays in the value, not a
+  // self-close), and an attribute name anywhere but the tag-name position.
+  tagTokens: [{ token: 'UnquotedValue', after: '=' }, 'AttrName'],
+  // The HTML void elements (no children, no close tag).
+  voidTags: { tags: ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+                     'link', 'meta', 'param', 'source', 'track', 'wbr'], token: 'VoidName', ignoreCase: true },
+  // Raw-text element bodies are scanned verbatim by the parser, but the HIGHLIGHTER
+  // delegates `<script>`/`<style>` to the platform's real JS/CSS grammars (exactly as
+  // the official HTML grammar embeds source.js / source.css — Monogram has no own CSS
+  // grammar). `embed` is highlight-only data; the parser still raw-texts every body, so
+  // conformance is unchanged. `textarea`/`title` have no embed → their body stays scoped
+  // by `token` (source.embedded), matching the official's plain raw-text content.
+  rawText: [{ tags: ['script', 'style', 'textarea', 'title'], token: 'RawText', ignoreCase: true, ignoreSelfClose: true,
+              embed: { script: 'source.js', style: 'source.css' } }],
+};
+// The highlight and parser facts of HTML markup (the markup view, `markupOf`, adds the lexing facts above).
+export const markup: MarkupFacts = {
   attributeQuotes: ['"', "'"],   // quoted attribute values
   attributeLanguage: 'html',     // attribute scopes end `.html` — also in a dialect built on this config (Vue's block tags)
-  attributeNameToken: 'AttrName', // an attribute name is its own token, matched after the tag name
-  unquotedValueToken: 'UnquotedValue', // scan a whole unquoted value after `=` (so `/` in a URL/path stays in the value, not a self-close)
   // `on*` event-handler attributes carry JS, and `style` carries CSS — embed the platform's
   // source.js / source.css, capture-bounded to the quoted value. The JS embed also beats the
   // official, whose inline-JS value rule hand-rolls a `//` splitter that mis-reads `//` inside a
@@ -133,15 +153,6 @@ export const markup: MarkupConfig = {
     { namePattern: seq('on', plus(word)), embed: 'source.js' },
     { namePattern: 'style', embed: 'source.css', include: 'source.css#rule-list-innards' },
   ],
-  // Raw-text element bodies are scanned verbatim by the parser, but the HIGHLIGHTER
-  // delegates `<script>`/`<style>` to the platform's real JS/CSS grammars (exactly as
-  // the official HTML grammar embeds source.js / source.css — Monogram has no own CSS
-  // grammar). `embed` is highlight-only data; the parser still raw-texts every body, so
-  // conformance is unchanged. `textarea`/`title` have no embed → their body stays scoped
-  // by `token` (source.embedded), matching the official's plain raw-text content.
-  rawText: { tags: ['script', 'style', 'textarea', 'title'], token: 'RawText',
-             embed: { script: 'source.js', style: 'source.css' } },
-  comment: { open: '<!--', close: '-->', token: 'Comment' },
   // Character entities (`&amp;`, `&#169;`, `&#xAB;`) in text — lifted out of the text blob and
   // scoped individually, like the official grammar (textmate/html.tmbundle#81). Highlight-only.
   entity: {
@@ -150,10 +161,6 @@ export const markup: MarkupConfig = {
     numericScope: 'constant.character.entity.html',
     punctuationScope: 'punctuation.definition.entity.html',
   },
-  // The HTML void elements (no children, no close tag).
-  voidTags: ['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
-             'link', 'meta', 'param', 'source', 'track', 'wbr'],
-  voidNameToken: 'VoidName',
   // HTML's OPTIONAL (omittable) end tags. Each element maps to the sibling start tags that
   // implicitly close it (the WHATWG "an end tag may be omitted if …" follow set); it also
   // closes on any ancestor end tag (handled for free — content stops at every `</…>`). This
@@ -187,6 +194,7 @@ export default defineGrammar({
   rules,
   entry: Document,
   scopes,
+  elements,
   markup,
   // text.html.derivative — the embedded-HTML-fragment scope. Same rules as text.html.basic,
   // re-exposed under the scopeName that Vue/markdown/pug injections target (Vue's <template>

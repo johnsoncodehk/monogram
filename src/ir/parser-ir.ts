@@ -21,7 +21,8 @@
 // bracket NUDs (grouping, array), and mixfix LEDs (call / member / index) tried before
 // operators. buildIR THROWS on a construct outside this set rather than emit a wrong
 // parser. This is enough to derive a real JavaScript-subset parser (test/fixtures/minijs.ts).
-import type { Grammar, IdentifierClasses, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
+import { markupOf, codeRegionOf, type CodeElementRegion } from '../grammar/markup-view.ts';
+import type { Grammar, MarkupConfig, IdentifierClasses, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
 import { KIND, type MarkupContainer, analyzeGrammar, reenteredSites, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, ledConnector, tagOpenOnlyOpensTags } from '../grammar/grammar-analysis.ts';
@@ -859,7 +860,7 @@ function unitClassOf(p: TokenPattern, role: string): CodeRange[] {
   return rs.map(([lo, hi]): CodeRange => [lo, hi]);
 }
 
-function elementPlanOf(grammar: Grammar, el: NonNullable<Grammar['elements']>, identToken: string | null): ElementPlan {
+function elementPlanOf(grammar: Grammar, el: CodeElementRegion, identToken: string | null): ElementPlan {
   const tok = (name: string, role: string): string => {
     if (!grammar.tokens.some((t) => t.name === name)) throw new Error(`portable: elements.${role}: no token named '${name}'`);
     return name;
@@ -983,10 +984,9 @@ export type MarkupPlan = {
 export const markupTokens = (m: MarkupPlan | null): string[] => (m ? [m.text, ...(m.comment ? [m.comment.token] : []), ...(m.raw ? [m.raw.token] : []), ...(m.voids ? [m.voids.token] : []), ...(m.unquoted ? [m.unquoted.token] : []), ...(m.attrName ? [m.attrName] : [])] : []);
 // The characters a JavaScript regex's \s matches (the interpreter's whitespace, and its unquoted-value bound).
 const JS_SPACE = [9, 10, 11, 12, 13, 32, 0xa0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff];
-function markupPlanOf(grammar: Grammar, arm: MarkupContainer | null, puncts: string[]): MarkupPlan {
-  const m = grammar.markup!;
+function markupPlanOf(grammar: Grammar, m: MarkupConfig, arm: MarkupContainer | null, puncts: string[]): MarkupPlan {
   const no = (what: string): never => { throw new Error(`portable: markup mode: ${what}`); };
-  if (grammar.elements || grammar.newline || grammar.tokens.some((t) => t.template || t.regexContext)) no('with an element region, newline mode, a template, a regex-context or a skip token (no lexer covers the combination)');
+  if (codeRegionOf(grammar) || grammar.newline || grammar.tokens.some((t) => t.template || t.regexContext)) no('with an element region, newline mode, a template, a regex-context or a skip token (no lexer covers the combination)');
   if (grammar.precs.length) no('operators');
   const ascii = (x: string) => [...x].every((c) => c.charCodeAt(0) < 128);
   const delims = [m.tagOpen, m.tagClose, ...(m.closeMarker ? [m.closeMarker] : []), ...(m.attributeAssign ? [m.attributeAssign] : [])];
@@ -1077,7 +1077,8 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
 
   const a = analyzeGrammar(grammar);
   const tokenNames = a.tokenNames;
-  const markupArm = grammar.markup ? markupContainerOf(grammar) : null;
+  const markupView = markupOf(grammar);
+  const markupArm = markupView ? markupContainerOf(grammar) : null;
 
   // Engine-emitted tokens (`never()` pattern — NEWLINE in newline mode) are excluded from the
   // char scanner; the target lexer state machine emits them instead.
@@ -1444,8 +1445,9 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
 
   const indent = grammar.indent ? indentPlanOf(grammar, grammar.indent) : undefined;
   const identToken = grammar.tokens.find((t) => t.identifier)?.name ?? null;
-  const elements = grammar.elements ? elementPlanOf(grammar, grammar.elements, identToken) : null;
-  const markup = grammar.markup ? markupPlanOf(grammar, markupArm, puncts) : null;
+  const codeRegion = codeRegionOf(grammar);
+  const elements = codeRegion ? elementPlanOf(grammar, codeRegion, identToken) : null;
+  const markup = markupView ? markupPlanOf(grammar, markupView, markupArm, puncts) : null;
   const identLike = [
     ...(identToken ? [identToken] : []),
     ...grammar.tokens.filter((t) => t.identifierPrefix).map((t) => t.name),

@@ -715,18 +715,18 @@ export function parityCorpus(p: Prepared): CorpusInput[] {
     ...(ECMASCRIPT.has(c.grammar) ? LINE_TERMINATORS.map((src) => ({ src, kind: 'line terminators' })) : []),
     ...(JSX_GRAMMARS.has(c.grammar) ? jsxCorpus().map((src) => ({ src, kind: 'tsc JSX conformance' })) : []),
     ...(c.grammar === 'yaml' ? goldenInputs((spec) => !!spec.indent?.tagScope).map((src) => ({ src, kind: 'yaml lexer golden' })) : []),
-    ...(c.grammar === 'html' ? goldenInputs((spec) => !!spec.markup).map((src) => ({ src, kind: 'markup lexer golden' })) : [])];
+    ...(c.grammar === 'html' ? goldenInputs((spec) => spec.elements?.entry === 'root').map((src) => ({ src, kind: 'markup lexer golden' })) : [])];
 }
 // Every input of the lexer goldens (test/golden/lexer) whose spec `holds` names, accepted and
 // rejected alike. yaml: the specs with a tag scope (the yaml-test-suite inputs and what the yaml
-// gates feed the lexer). html: the markup specs (html's own and an earlier markup spec's: the inputs
+// gates feed the lexer). html: the root-region specs (html's own and an earlier html spec's: the inputs
 // the html gates fed the lexer, lexer-verify's emitted-html check among them).
-function goldenInputs(holds: (spec: { indent?: { tagScope?: unknown }; markup?: unknown }) => boolean): string[] {
+function goldenInputs(holds: (spec: { indent?: { tagScope?: unknown }; elements?: { entry?: string } }) => boolean): string[] {
   const dir = new URL('./golden/lexer/', import.meta.url);
   const out = new Set<string>();
   for (const f of readdirSync(dir)) {
     if (!f.endsWith('.json')) continue;
-    const g = JSON.parse(readFileSync(new URL(f, dir), 'utf8')) as { spec: { indent?: { tagScope?: unknown }; markup?: unknown }; cases: [string, unknown][] };
+    const g = JSON.parse(readFileSync(new URL(f, dir), 'utf8')) as { spec: { indent?: { tagScope?: unknown }; elements?: { entry?: string } }; cases: [string, unknown][] };
     if (holds(g.spec)) for (const [src] of g.cases) out.add(src);
   }
   return [...out];

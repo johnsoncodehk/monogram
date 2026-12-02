@@ -1,4 +1,5 @@
 import type { Grammar } from '../grammar/types.ts';
+import { markupOf } from '../grammar/markup-view.ts';
 import { collectLiterals } from '../grammar/grammar-utils.ts';
 import { tokenPatternBlockDelimiters, tokenPatternHasStartAnchor, tokenPatternLiteralPrefix, tokenPatternSource, tokenPatternStringDelimiters } from '../grammar/token-pattern.ts';
 
@@ -55,8 +56,9 @@ export function generateLanguageConfig(grammar: Grammar): LanguageConfig {
   const blockComment = blockCands.slice().sort((a, b) => a[0].length - b[0].length)[0];
   // A markup grammar's comment is declared in its markup config (e.g. `<!--`…`-->`),
   // not as a skip token, so take it from there when present.
-  const markupBlock: [string, string] | undefined = grammar.markup?.comment
-    ? [grammar.markup.comment.open, grammar.markup.comment.close]
+  const markupComment = markupOf(grammar)?.comment;
+  const markupBlock: [string, string] | undefined = markupComment
+    ? [markupComment.open, markupComment.close]
     : undefined;
   if (lineComment || blockComment || markupBlock) {
     config.comments = {};
@@ -157,7 +159,7 @@ export function generateLanguageConfig(grammar: Grammar): LanguageConfig {
   // indent / onEnter, region folding, comment + embedded-language brackets), which the token /
   // scope heuristics above cannot produce for a markup language. Everything below is derived
   // from that data; nothing is HTML-hardcoded — the same branch fits any markup grammar.
-  const mk = grammar.markup;
+  const mk = markupOf(grammar);
   if (mk) {
     const tagOpen = mk.tagOpen, tagClose = mk.tagClose, closeMarker = mk.closeMarker ?? '/';
     const to = escRe(tagOpen), tc = escRe(tagClose), cm = escRe(closeMarker);

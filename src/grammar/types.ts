@@ -188,16 +188,35 @@ export interface RawEmbed {
  * ABSENT → the emitted lexer is byte-identical to a grammar without it.
  */
 export interface ElementRegion {
+  // ROOT: the file itself is this region's children, in a frame that never pops (HTML: the whole
+  // document is text, elements and comments). ABSENT → the region is entered from code. A root
+  // region's tags are not code: a `tagOpen` in a tag is lexed by the ordinary scan (no tag type
+  // arguments, no element as an attribute value), and its non-skip text tokens are lexed only in
+  // the children. TRANSITION (docs/REGIONS.md "Root region"): the interpreter's lexer runs a root
+  // region; every other consumer (the portable plan, the markup-mode generators) reads the same
+  // declaration through `markupOf` (src/grammar/markup-view.ts). Exit: landing 2b (the portable
+  // lexers run the frames) and landing 7 (the region generators render a root region).
+  entry?: 'root';
   tagOpen: string;       // opens a tag (e.g. '<')
   tagClose: string;      // ends a tag (e.g. '>')
   closeMarker: string;   // after `tagOpen`: a close tag; before `tagClose`: a self-close (e.g. '/')
   text?: string;         // token TYPE of a children text run; its pattern must be a run of a character class. ABSENT → the children are code
-  closeTag: string;      // token TYPE of `tagOpen`+`closeMarker` in children
-  selfClose: string;     // token TYPE of `closeMarker`+`tagClose` in a tag
-  hole: { open: string; close: string };  // a code region inside a tag or the children (e.g. '{' '}')
-  // Token TYPES lexed only inside a tag (open or close tag, outside its holes), tried before the
-  // ordinary scan there and nowhere else: e.g. an attribute string with no escapes (`b="\"`).
-  tagTokens?: string[];
+  closeTag?: string;     // token TYPE of `tagOpen`+`closeMarker` in children. ABSENT → the two literals, two tokens (a root region only)
+  selfClose?: string;    // token TYPE of `closeMarker`+`tagClose` in a tag. ABSENT → no self-close token: the two are lexed apart (a root region only)
+  hole?: { open: string; close: string };  // a code region inside a tag or the children (e.g. '{' '}'). ABSENT → none (a root region only)
+  // The TAG-NAME position: right after `tagOpen` (or the close tag's `tagOpen closeMarker`, and any
+  // further `closeMarker`s) the ordinary scan lexes the tag's name, of this token type; tag tokens
+  // are not tried there. The void test reads it. ABSENT → no name position (tag tokens everywhere).
+  tagName?: string;
+  // VOID elements: in an OPEN tag a `tagName` token whose text is one of `tags` (ASCII
+  // case-insensitively under `ignoreCase`) is of type `token` instead (HTML `<br>`): the
+  // parser's void arm matches it by type. Needs `tagName`.
+  voidTags?: { tags: string[]; token: string; ignoreCase?: boolean };
+  // Token TYPES lexed only inside a tag (open or close tag, outside its holes), tried in order
+  // before the ordinary scan there (after its whitespace) and nowhere else: e.g. an attribute
+  // string with no escapes (`b="\"`). An entry `{ token, after }` is tried only right after the
+  // literal `after` (HTML's unquoted attribute value after `=`).
+  tagTokens?: (string | { token: string; after: string })[];
   // RAW-TEXT elements (`<style>`, `<script>`): when an open tag whose NAME is one of `tags` ends,
   // its whole body up to `tagOpen + closeMarker + name` is ONE `token` (none when the body is
   // empty; to the end of the file when no close tag follows), and the close tag is lexed as
@@ -207,7 +226,10 @@ export interface ElementRegion {
   //   unlessBodyStarts — the body is NOT raw when this pattern matches at its start (the unit after
   //   the open tag's `tagClose`): the element then has ordinary children. E.g. a `<style>` whose
   //   first non-blank character is the hole opener holds an expression, not CSS.
-  rawText?: { tags: string[]; token: string; ignoreCase?: boolean; unlessBodyStarts?: TokenPattern; embed?: Record<string, string | RawEmbed> }[];
+  //   ignoreSelfClose — a `closeMarker` right before such an open tag's `tagClose` is no token:
+  //   the tag opens the raw body (HTML: a non-void element's self-closing flag is ignored, so
+  //   `<script/>` opens script data).
+  rawText?: { tags: string[]; token: string; ignoreCase?: boolean; unlessBodyStarts?: TokenPattern; embed?: Record<string, string | RawEmbed>; ignoreSelfClose?: boolean }[];
   // TAG START: a `tagOpen` opens a tag (open or close) only when the unit right after it is one
   // of this one-unit class; any other `tagOpen` is not a tag: in the children it is TEXT (the text
   // run goes on over it), in code it is lexed by the ordinary scan. ABSENT → every `tagOpen`
@@ -253,18 +275,13 @@ export interface ElementHighlight {
 }
 
 /**
- * Declarative markup-mode tokenization (opt-in, e.g. HTML/Vue). When a grammar
- * declares `markup`, the lexer runs a text / tag / raw-text STATE MACHINE instead
- * of the pure token stream: text between tags is one TEXT token (whitespace and
- * arbitrary punctuation included, not skipped), `<…>` is tokenized as a tag, and
- * raw-text elements (`<script>`/`<style>`/…) scan verbatim to their close tag.
- *
- * Every delimiter is grammar DATA — nothing in the lexer hardcodes `<`/`>`/HTML —
- * so the engine stays language-agnostic. Mode transitions are LEXER-LOCAL (keyed
- * on the tokens the lexer itself emits: tagOpen/tagClose and the tag name), so the
- * lexer never needs parser feedback and the "lexer depends only on tokens, not
- * rules" architecture is preserved. ABSENT for token-stream languages (JS/TS),
- * where the machine is dormant and tokenization is byte-identical to before.
+ * The MARKUP VIEW of a markup file (HTML): the shape the portable plan (`markupPlanOf`) and the
+ * markup-mode generators (TextMate, Monarch, tree-sitter, language configuration) read. No grammar
+ * declares it: `markupOf` (src/grammar/markup-view.ts) derives it from the grammar's root element
+ * region (`elements` with `entry: 'root'`, every lexing fact) and its `markup` facts (highlight and
+ * parser facts, `MarkupFacts`). The interpreter's lexer runs the root region itself.
+ * TRANSITION: exit landing 2b (the portable lexers run the frames) and landing 7 (the region
+ * generators render a root region); the view goes with the last reader.
  */
 export interface MarkupConfig {
   textToken: string;   // token TYPE emitted for a run of text between tags
@@ -379,6 +396,11 @@ export interface MarkupConfig {
   // separate injection grammar (injectionSelector over `into`) from this declaration.
   inject?: MarkupInject;
 }
+
+/** What a markup grammar declares beside its root region (`elements` with `entry: 'root'`, which
+ *  holds every lexing fact): highlight and parser facts. `markupOf` (src/grammar/markup-view.ts)
+ *  derives the whole `MarkupConfig` view from the two. */
+export type MarkupFacts = Pick<MarkupConfig, 'attributeQuotes' | 'attributeLanguage' | 'attributeEmbed' | 'customBlockEmbed' | 'entity' | 'optionalEndTags' | 'inject'>;
 
 /** Character entities in markup text (HTML `&amp;` / `&#169;` / `&#xAB;`). All DATA, so the
  *  emitter hardcodes nothing HTML-specific. `prefix`+`terminator` delimit an entity; `numericMarker`
@@ -820,7 +842,7 @@ export interface Grammar<R extends string = string> {
   contextualScopes?: ContextualScope[];
   name: string;
   scopeName?: string;  // declared TextMate scope name (e.g. source.ts); its suffix drives every scope's language tag
-  markup?: MarkupConfig;  // opt-in markup-mode tokenization (HTML/Vue); absent for token-stream languages
+  markup?: MarkupFacts;  // a markup file's highlight and parser facts; its lexing facts are its root region's (`elements`, entry 'root')
   elements?: ElementRegion;  // opt-in element regions entered from code (JSX); absent → byte-identical lexer
   indent?: IndentConfig;  // opt-in indentation-sensitive tokenization (YAML); absent → byte-identical token stream
   newline?: NewlineConfig;  // opt-in NEWLINE-sensitive tokenization, independent of indent (no indent stack): a NEWLINE token at every block-context line break

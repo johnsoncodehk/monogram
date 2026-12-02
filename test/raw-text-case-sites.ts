@@ -22,6 +22,7 @@
 // builds an SFC-shaped markup in memory for the raw-block and inject options no repository grammar declares.
 //
 // Run: node test/raw-text-case-sites.ts
+import { markupOf } from '../src/grammar/markup-view.ts';
 import { readFileSync, existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import vsctm from 'vscode-textmate';
@@ -75,7 +76,7 @@ function variants(tag: string): { label: string; tag: string }[] {
   return out;
 }
 
-const m = grammar.markup!;
+const m = markupOf(grammar)!;
 const O = m.tagOpen, C = m.tagClose, S = m.closeMarker ?? '/';
 const rawTags = m.rawText?.tags ?? [];
 const BODY = `a${O}b`;        // a raw-text body containing a would-be `<b` open tag (the invented-tag trap)
@@ -183,12 +184,13 @@ if (official) {
 // (Vue's grammar, in vuejs/language-tools, does): a `tpl` block whose body is HTML (or, with
 // `lang="pugish"`, a stub template language whose tags are `name(attr, attr)`), with directives injected.
 const directiveScope = 'entity.other.attribute-name.dir', dirPunct = 'punctuation.separator.dir';
-const sfc = { ...grammar, name: 'sfc', scopeName: 'text.sfc', markup: { ...grammar.markup!,
-  customBlockEmbed: { cgone: 'source.cgone' },   // a custom-block dialect whose grammar is absent
-  rawText: { tags: ['tpl', 'scr'], token: 'RawText', embed: { tpl: { default: 'text.html.basic', lang: { raw: 'source.raw', pugish: 'text.pugish', gone: 'source.gone' }, nests: true,
+const sfc = { ...grammar, name: 'sfc', scopeName: 'text.sfc', elements: { ...grammar.elements!,
+  rawText: [{ tags: ['tpl', 'scr'], token: 'RawText', ignoreCase: true, ignoreSelfClose: true, embed: { tpl: { default: 'text.html.basic', lang: { raw: 'source.raw', pugish: 'text.pugish', gone: 'source.gone' }, nests: true,
     componentName: seq(range('A', 'Z'), star(range('a', 'z'))) },
     // a force-close block (begin/while body) whose default is `source.expr`; `gone` is a declared dialect whose grammar is absent
-    scr: { default: 'source.expr', lang: { gone: 'source.gone' }, forceClose: true } } },
+    scr: { default: 'source.expr', lang: { gone: 'source.gone' }, forceClose: true } } }] },
+  markup: { ...grammar.markup!,
+  customBlockEmbed: { cgone: 'source.cgone' },   // a custom-block dialect whose grammar is absent
   inject: { exprEmbed: 'source.expr.embedded', exprInclude: 'source.expr', directives: {
     scopeName: 'sfc.directives', repoKey: 'sfc-directives', selector: [{ scope: 'meta.tag' }],
     control: [{ match: 'v-if', scope: 'keyword.control.dir' }], shorthand: [{ char: '@', scope: 'punctuation.shorthand.dir' }],

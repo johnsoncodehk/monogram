@@ -1,33 +1,30 @@
 // ─────────────────────────────────────────────────────────────────────────────
-//  html-lexer-spike.ts — proves the lexer's markup state machine (the B-lite
-//  lexer re-architecture) tokenizes markup CORRECTLY, before any parser/generator
+//  html-lexer-spike.ts — proves the lexer's root element region (a markup file:
+//  docs/REGIONS.md) tokenizes markup CORRECTLY, before any parser/generator
 //  work depends on it. The risk it retires: can the lexer handle the things that
 //  block a token-stream lexer on markup —
 //    • raw-text elements: `<script>1 < 2</script>` — the `< 2` is RAW, not a tag;
 //    • comments: `<!-- a < b -->` — the `< b` is not a tag;
 //    • arbitrary text: `<p>Price: $5 — 50% (今天)!</p>` — never throws;
 //    • tags / attributes / self-close / nesting / close tags.
-//  All delimiters come from the grammar's `markup` config (no hardcoded HTML), so
-//  this also demonstrates the machine is language-agnostic. Non-regression of the
-//  existing token-stream languages is proved separately (agnostic.ts + the JS/TS
-//  conformance gates) — they declare no `markup`, so the machine stays dormant.
+//  All delimiters come from the grammar's `elements` declaration (no hardcoded HTML),
+//  so this also demonstrates the region is language-agnostic.
 //
 //  Run: node test/html-lexer-spike.ts
 // ─────────────────────────────────────────────────────────────────────────────
-import { token, rule, defineGrammar, seq, plus, oneOf, range, anyChar, star, noneOf } from '../src/api.ts';
+import { token, rule, defineGrammar, seq, plus, oneOf, range, anyChar, star, noneOf, altPattern, end } from '../src/api.ts';
 import { compileTokenizer, lexSpecOf } from '../src/interpreter/lexer.ts';
 
 // A minimal markup grammar: just enough tokens + a stub rule (so the `< > / =`
-// punctuation literals are collected) + the declarative markup config. The lexer
-// uses only tokens/literals/markup — it never parses the rule.
+// punctuation literals are collected) + a root element region. The lexer uses only
+// tokens/literals/elements — it never parses the rule.
 const word = oneOf(range('A', 'Z'), range('a', 'z'), range('0', '9'), '_');
 const Name = token(seq(oneOf(range('a', 'z'), range('A', 'Z')), star(oneOf(word, '-'))), { identifier: true });
 const AttrValue = token(seq('"', star(noneOf('"')), '"'), { string: true });
-// Content tokens are emitted by the state machine; their patterns are placeholders
-// (the lexer skips them in the regex-matcher loop — see markupTokenNames).
+// The region's own tokens: lexed only in the children (the raw body's pattern is a placeholder).
 const Text = token(plus(noneOf('<')), { scope: 'text' });
 const RawText = token(plus(noneOf('<')), { scope: 'source' });
-const Comment = token(seq('<!--', star(anyChar(), { greedy: false }), '-->'), { scope: 'comment.block.html' });
+const Comment = token(seq('<!--', star(anyChar(), { greedy: false }), altPattern('-->', end())), { scope: 'comment.block.html' });
 
 const Element = rule(() => [['<', Name, '=', AttrValue, '/', '>']]); // mentions every punctuation literal
 
@@ -36,13 +33,14 @@ const html = defineGrammar({
   tokens: { Name, AttrValue, Text, RawText, Comment },
   rules: { Element },
   entry: Element,
-  markup: {
-    textToken: 'Text',
+  elements: {
+    entry: 'root',
     tagOpen: '<',
     tagClose: '>',
     closeMarker: '/',
-    rawText: { tags: ['script', 'style', 'textarea', 'title'], token: 'RawText' },
-    comment: { open: '<!--', close: '-->', token: 'Comment' },
+    text: 'Text',
+    textTokens: [{ token: 'Comment' }],
+    rawText: [{ tags: ['script', 'style', 'textarea', 'title'], token: 'RawText', ignoreCase: true, ignoreSelfClose: true }],
   },
 });
 
@@ -142,7 +140,7 @@ for (const c of cases) {
 
 console.log(`\nhtml-lexer-spike: ${pass}/${cases.length} cases pass`);
 if (fail > 0) {
-  console.log('✗ lexer markup state machine FAILED');
+  console.log('✗ lexer root region FAILED');
   process.exit(1);
 }
-console.log('✓ lexer markup state machine: raw-text, comments, arbitrary text, tags all correct');
+console.log('✓ lexer root region: raw-text, comments, arbitrary text, tags all correct');

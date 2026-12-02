@@ -29,6 +29,7 @@
 //  Run (bare node):  node test/generative.ts            # all languages
 //                    node test/generative.ts yaml       # one language
 // ─────────────────────────────────────────────────────────────────────────────
+import { markupOf } from '../src/grammar/markup-view.ts';
 import { readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -235,7 +236,7 @@ async function runLang(cfg: LangCfg): Promise<{ name: string; ok: boolean; viola
 async function runHtmlSites(): Promise<{ name: string; ok: boolean; violations: number; reason: string }> {
   const cfg = LANGS.find((l) => l.name === 'html')!;
   const grammar = (await import(cfg.module)).default as Grammar;
-  const m = grammar.markup!;
+  const m = markupOf(grammar)!;
   const failsAt: string[] = [];
   // (1)
   const tm = (await loadTm(cfg.scopeName, { [cfg.scopeName]: 'html.tmLanguage.json' }))!;

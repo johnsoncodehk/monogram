@@ -19,6 +19,13 @@ import { isKeywordLiteral } from '../src/grammar/grammar-utils.ts';
 // and the targets it holds for (all when absent).
 type ExpectedFail = { grammars: string[]; reason: string; inputs?: string[]; oracleLexError?: RegExp; targets?: string[] };
 const CORPUS_EXPECTED_FAIL: ExpectedFail[] = [
+  // TRANSITION (docs/REGIONS.md "Root region"; exit: landing 2b, the portable lexers run the frames).
+  // The interpreter lexes html.ts as a root region, where an unquoted attribute value is its token's
+  // own pattern and ends at ASCII whitespace (WHATWG §13.2.5.40); the portable lexers still run
+  // markup mode's plan, which ends it at any JS whitespace unit (here U+2028). Rows of the same
+  // class beside parse5: test/html-conformance.ts, section 5.
+  { grammars: ['html', 'tplattr'], reason: 'an unquoted attribute value holding a JS-only whitespace unit: the portable lexers end it there until landing 2b',
+    inputs: ['<aA a=x\u2028x>', '<aA a=xx\u2028x>', '<aA aA=x\u2028x>', '<aA aA=xx\u2028x>'] },
 ];
 let corpusMs = 0, corpusInputs = 0;
 

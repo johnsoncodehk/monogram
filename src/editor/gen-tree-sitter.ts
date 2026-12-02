@@ -1,4 +1,5 @@
 import type { ContextualScope, Grammar, RuleExpr, RuleDecl, TokenPattern } from '../grammar/types.ts';
+import { markupOf } from '../grammar/markup-view.ts';
 import type { HighlighterRefusal } from './define-highlighter.ts';
 import { collectLiterals, contextFreeView, isKeywordLiteral, ZERO_WIDTH_MARKERS, isZeroWidthMarker } from '../grammar/grammar-utils.ts';
 import { buildLr, END, type LeafGraph, type LrAnalysis } from './lr-automaton.ts';
@@ -3098,7 +3099,7 @@ function externalSymbols(ctx: GrammarJsContext): string[] {
 // tokens → no scanner.c. Void elements use a higher-precedence `_void_name` token so
 // `<br>` never enters the container branch (the same idea as the parser's VoidName).
 function buildMarkupTreeSitter(grammar: Grammar, grammarName: string): Omit<TreeSitterOutput, 'treeSitterJson' | 'refusals'> {
-  const m = grammar.markup!;
+  const m = markupOf(grammar)!;
   const idTok = grammar.tokens.find(t => t.identifier);
   const namePat = idTok ? tokenPatternSource(idTok) : '[a-zA-Z][\\w:.-]*';
   const attrNamePat = tokenPatternSource(markupAttributeNameToken(grammar, 'tree-sitter'));
@@ -3243,8 +3244,9 @@ export function generateTreeSitter(input: Grammar, langName?: string): TreeSitte
   const grammarName = toSnake(name);
   // Markup languages (HTML/Vue) get the purpose-built markup grammar, not the token-stream one.
   const unrendered: ContextualScope[] = [];
-  const out = grammar.markup ? buildMarkupTreeSitter(grammar, grammarName) : buildTokenTreeSitter(grammar, grammarName, unrendered);
-  const refusals = grammar.markup
+  const markup = !!markupOf(grammar);
+  const out = markup ? buildMarkupTreeSitter(grammar, grammarName) : buildTokenTreeSitter(grammar, grammarName, unrendered);
+  const refusals = markup
     ? (grammar.contextualScopes ?? []).map((e) => contextualScopeRefusal(e, 'the markup tree-sitter grammar reads no rule context'))
     : unrendered.map((e) => contextualScopeRefusal(e, 'grammar.js has no capture, leaf or rule node to query for it'));
   return { ...out, treeSitterJson: buildTreeSitterJson(grammar, grammarName), refusals };

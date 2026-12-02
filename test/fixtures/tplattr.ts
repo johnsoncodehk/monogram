@@ -4,9 +4,9 @@
 // literal. The parts of a directive touch (`adjacent`): `@ click` and `v-model . trim` are not one.
 // Generic attribute names that are no name part (`(e)`, `$x`, `é`) are one `Generic` token; a name
 // part may begin with `_` (`_ngcontent-c0`). Tag names are one name part (no `svg:rect`, `a.b`: the
-// ordinary scan has no tag-name state, so a tag name and an attribute's name part are one token).
+// ordinary scan lexes the tag name, so a tag name and an attribute's name part are one token).
 import { token, rule, defineGrammar, many, opt, alt, seq, oneOf, noneOf, range, star, plus, adjacent } from '../../src/api.ts';
-import { tokens as H, markup as htmlMarkup } from '../../html.ts';
+import { tokens as H, markup as htmlMarkup, elements as htmlElements } from '../../html.ts';
 
 const word = oneOf(range('A', 'Z'), range('a', 'z'), range('0', '9'), '_');
 const space = oneOf('\t', '\n', '\f', '\r', ' ');
@@ -48,7 +48,10 @@ const Element = rule(() => [
 ]);
 const Document = rule(() => [[many(alt(Element, Comment, Text))]]);
 
-const { attributeNameToken: _, attributeEmbed: __, ...markup } = htmlMarkup;
+// html's region without its attribute-name tag token (the attributes are rules over the ordinary
+// scan), and html's markup facts without its attribute embeds.
+const elements = { ...htmlElements, tagTokens: (htmlElements.tagTokens ?? []).filter((t) => typeof t !== 'string') };
+const { attributeEmbed: _, ...markup } = htmlMarkup;
 
 export default defineGrammar({
   name: 'tplattr',
@@ -57,5 +60,6 @@ export default defineGrammar({
   rules: { Value, Arg, Directive, Attr, Node, Element, Document },
   entry: Document,
   scopes: { 'punctuation.definition.tag': ['<', '>', '/'] },
+  elements,
   markup,
 });
