@@ -1031,12 +1031,14 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   const tf = R ? 'tf' : 'fr';
   if (R) {
     // the tag-name position (the root frame's EL_NAME_AT bit): the tagName token alone, by its own
-    // pattern; where it does not match the tag has no name and goes on as anywhere in a tag (a
-    // closeMarker keeps the position: the ordinary scan lexes it)
+    // pattern; a closeMarker keeps the position (nothing here: the ordinary scan lexes it);
+    // anything else means the tag has no name and goes on as anywhere in a tag. Past this
+    // statement tf never has the bit, so the tag tokens below test no position.
     tag.push(let_('tf', 'fr'), if_(ne(shr('fr', I(4)), I(0)), [
       let_('nm', call(scannerName(R.tagName), 'p')),
       if_(gt('nm', 'p'), [tok('nm', kidE(R.tagName), 0, sub('fr', I(EL_NAME_AT)), 0, 'angle')]),
-      if_(not(hasAt('p', e.closeMarker)), [set('tf', sub('fr', I(EL_NAME_AT)))]),
+      if_(hasAt('p', e.closeMarker), [NO]),
+      set('tf', sub('fr', I(EL_NAME_AT))),
     ]));
   }
   if (e.tagBlank) {
@@ -1044,9 +1046,8 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     const blank = (at: Ex) => and(lt(at, len('s')), inRanges(code(at), e.tagBlank!));
     tag.push(if_(blank('p'), [let_('w', add('p', I(1))), while_(blank('w'), [set('w', add('w', I(1)))]), retN('w', I(EL_SKIP), I(0), tf, I(0), 'angle', 'look')]));
   }
-  // (a root region: not at the name position, where the ordinary scan lexes the name; one of
-  // tagAfterEq only right after the attribute assign)
-  e.tagTokens.forEach((name, i) => tag.push(if_([eq('angle', I(0)), ...(R ? [eq(shr(tf, I(4)), I(0))] : []), ...(e.tagAfterEq.includes(name) ? [x('afterEq')] : [])].reduce((a, b) => and(a, b)), [
+  // (one of tagAfterEq only right after the attribute assign)
+  e.tagTokens.forEach((name, i) => tag.push(if_([eq('angle', I(0)), ...(e.tagAfterEq.includes(name) ? [x('afterEq')] : [])].reduce((a, b) => and(a, b)), [
     let_(`g${i}`, call(scannerName(name), 'p')),
     if_(gt(`g${i}`, 'p'), [e.tagKw.includes(name)
       ? retN(`g${i}`, I(kidE(name)), { k: 'call', fn: EL_KW_FN, args: [x('s'), x('p'), x(`g${i}`)] }, tf, I(0), 'angle', 'look')
