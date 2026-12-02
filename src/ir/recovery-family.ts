@@ -257,7 +257,7 @@ export const TEXT_EXTERNS: Fn[] = [textExt('litText'), textExt('kindText'), text
 // shifted left by the context bits, plus the context in force: riWinSet).
 export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_BARS = 8, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
 export const ST_CAPPED = 0, ST_FORM = 1, ST_TAIL = 2, ST_CTX = 3;
-// A markup grammar's element-name register (MarkupPlan; the index of the element's name token).
+// A markup grammar's element-name register (ContainerPlan; the index of the element's name token).
 export const ST_MK = 4;
 const ST_ALL = [ST_CAPPED, ST_FORM, ST_TAIL, ST_CTX];
 // The markup container's tests (parser-ir.ts MK_OPS): the index of `more`.

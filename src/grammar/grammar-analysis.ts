@@ -353,18 +353,20 @@ export interface MarkupContainer {
   closeStart: number;       // index where the end tag begins (its tagOpen)
   closeNameIdx: number;     // index of the end tag's name (a token ref)
   nameTokens: Set<string>;  // token name(s) that carry an element name (e.g. Name)
+  tagOpen: string; closeMarker: string;   // the root region's delimiters the container's tests read
   optionalEnd: Map<string, Set<string>>;  // lowercased name → lowercased trigger start-tag names
 }
 export function markupContainerOf(grammar: Grammar): MarkupContainer | null {
-  const markup = markupOf(grammar);
-  if (!markup?.optionalEndTags) return null;
+  // the parser facts of a markup file: its root region's delimiters and its optional end tags
+  const el = grammar.elements;
+  const optionalEndTags = el?.entry === 'root' ? grammar.markup?.optionalEndTags : undefined;
+  if (!el || !optionalEndTags) return null;
   const optionalEnd = new Map<string, Set<string>>();
-  for (const [name, triggers] of Object.entries(markup.optionalEndTags)) {
+  for (const [name, triggers] of Object.entries(optionalEndTags)) {
     optionalEnd.set(name.toLowerCase(), new Set(triggers.map(t => t.toLowerCase())));
   }
   if (optionalEnd.size === 0) return null;
-  const open = markup.tagOpen, close = markup.tagClose, cm = markup.closeMarker;
-  if (!cm) return null;
+  const open = el.tagOpen, close = el.tagClose, cm = el.closeMarker;
   const tokenNames = new Set(grammar.tokens.map(t => t.name));
   const isLit = (e: RuleExpr | undefined, v: string) => !!e && e.type === 'literal' && e.value === v;
   for (const rule of grammar.rules) {
@@ -384,7 +386,7 @@ export function markupContainerOf(grammar: Grammar): MarkupContainer | null {
       if (!isLit(items[contentIdx - 1], close)) continue;   // the start tag's `>` precedes content
       return {
         arm: alt, items, openNameIdx: 1, contentIdx, closeStart: n - 4, closeNameIdx: n - 2,
-        nameTokens: new Set([openName.name, closeName.name]), optionalEnd,
+        nameTokens: new Set([openName.name, closeName.name]), optionalEnd, tagOpen: open, closeMarker: cm,
       };
     }
   }

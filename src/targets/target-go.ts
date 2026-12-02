@@ -12,7 +12,8 @@
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, hasCtxSteps, hasAdjacentSteps, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, markupKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, hasCtxSteps, hasAdjacentSteps, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, regionKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { EL_NAME_AT, EL_ROOT_FRAME } from '../ir/lex-family.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -491,8 +492,8 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
     : `${stateful ? 'emit' : 'pushTok'}(pos, e, ${kid}, ${lidCallGo(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src[pos:e]')}); `;
   // Identifier(-prefixed) token: fold a trailing non-ASCII ID_Continue run into the match
   // (caf|é → café), mirroring the interpreter's uniIdentContReY extension (lexer.ts).
-  // (Markup mode extends none: MarkupPlan takes an identifier only with an attribute-name token, which takes every unit beyond ASCII in a tag.)
-  const ext = identLike.has(name) && !ir.markup ? 'e = lxExt(src, e); ' : '';
+  // (A root region extends none: its tag tokens take every unit beyond ASCII first, parser-ir.ts elementPlanOf.)
+  const ext = identLike.has(name) && !ir.elements?.root ? 'e = lxExt(src, e); ' : '';
   const body = shared.scanInline(ir, name, { s: 'src', p: 'pos', out: 'e' });
   // An identifier whose escapes spell no IdentifierName is the lexer error -2 - e (lex-family.ts);
   // a total lex records it and delivers the identifier (its diagnostic: lexDiags).
@@ -562,9 +563,6 @@ function buildLexCandidates(
 /** Shared first-byte dispatch for all lexFrom variants in this target. */
 // `heads`: per ASCII byte, code that runs first in that byte's arm (and nowhere else), for a test
 // only that byte can pass; a byte no candidate starts with gets an arm of its own.
-// The lexer of a markup-mode grammar (MarkupPlan): the machine's decisions are the shared family's
-// (lex-family.ts markupFns); what is here is their placement in the dispatch loop and the token
-// push. There is no lexFrom: the mode is not recorded per token, so an edit lexes the text again.
 // Indent mode: the lexer is the shared family's (src/ir/indent-family.ts); here its ints become
 // tokens, a token's flags beyond nl its own field (Tok.Fl), read by the flag steps (goSteps sameLine).
 // recovery: lexInto takes `total` (goTotalParam).
@@ -583,43 +581,6 @@ func lexInto(src string, buf []Tok, _ *lexStacks) ([]Tok, *lexErr) {
 \treturn toks, nil
 }`;
 }
-function markupLexerGo(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, p: { head: string; scans: string; nlWs: string; cascade: string; tail: string }): string {
-  const m = ir.markup!;
-  const kw = shared.markupKeywords(ir).length ? `uint16(${shared.markupFn('kw')}(src, pos, e))` : '';
-  const prevAssign = m.assign ? `len(toks) > 0 && toks[len(toks)-1].Kid == 0 && toks[len(toks)-1].Lid == ${lidOf(ids, m.assign)}` : 'false';
-  return `${p.head}${p.scans}func lexAll(src string) ([]Tok, *lexErr) { return lexInto(src, nil, &lexStacks{}) }
-// lexInto lexes src into buf[:0], reusing its capacity (a reused builder's token buffer).
-func lexInto(src string, buf []Tok, stk *lexStacks) ([]Tok, *lexErr) {
-\ttoks := buf[:0]
-\tn := len(src)
-\tpos := 0
-\tpendingNl := false
-\tvar err *lexErr
-\tmkSt, mkA, mkB := 0, 0, 0
-\tpushTok := func(off, end int, kid, lid uint16) {
-\t\tst, ta, tb, k := ${shared.markupFn('track')}(src, mkSt, mkA, mkB, int(kid), int(lid), off, end)
-\t\tmkSt, mkA, mkB = st, ta, tb
-\t\ttoks = append(toks, mkTok(off, end, pendingNl, uint16(k), lid)); pendingNl = false
-\t}
-\tfor pos < n {
-\t\tif mkSt < ${shared.markupTag} {
-\t\t\te, k, st := ${shared.markupFn('text')}(src, pos, mkSt, mkA, mkB)
-\t\t\tmkSt = st
-\t\t\tif k >= 0 { var lid uint16; if k == 0 { lid = ${lidOf(ids, m.tagOpen)} }${kw ? ` else { lid = ${kw} }` : ''}; toks = append(toks, mkTok(pos, e, pendingNl, uint16(k), lid)); pendingNl = false }
-\t\t\tpos = e; continue
-\t\t}
-\t\tc := int(src[pos])
-${p.nlWs}\t\tif e, k := ${shared.markupFn('tag')}(src, pos, mkSt, mkA, mkB, ${prevAssign}); e >= 0 {
-\t\t\tif k >= 0 { toks = append(toks, mkTok(pos, e, pendingNl, uint16(k), ${kw || '0'})) }
-\t\t\tpendingNl = false; pos = e; continue
-\t\t}
-${p.cascade}
-${p.tail}\t}
-lexFail:
-\treturn toks, err
-}`;
-}
-
 // The lexer of a grammar with an element region (ElementPlan): the frame stack is the template
 // stack, and the frame decisions are the shared family's (lex-family.ts elementFns); what is here
 // is their placement in the dispatch loop, the token push, and the type-parameter signature's
@@ -629,13 +590,14 @@ function elementLexerGo(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, 
   tplCloseTest: string; tplOpenTest: string; uniIdentFallbackGo: string; loopPanicGo: string; goBoolArr: (name: string, flags: boolean[]) => string; tplEof: string;
 }): string {
   const el = ir.elements!, rx = ir.regexCtx, tpl = ir.tpl, sig = el.signature, raw = el.rawText.length > 0, dirs = !!el.directives;
-  const operand = el.entry === 'operand';
+  const operand = el.entry === 'operand', root = el.root;
   if (operand && !rx) throw new Error('portable: an operand element entry needs the regex context (prevIsValue)');
   const L = tlen(el.tagOpen);
+  // (a root region has no holes and is never entered from code)
   const consts = `const lidElOpen uint16 = ${lidOf(ids, el.tagOpen)}
 const lidElClose uint16 = ${lidOf(ids, el.tagClose)}
-const lidHoleOpen uint16 = ${lidOf(ids, el.holeOpen)}
-const lidHoleClose uint16 = ${lidOf(ids, el.holeClose)}
+${root ? `const lidElMark uint16 = ${lidOf(ids, el.closeMarker)}` : `const lidHoleOpen uint16 = ${lidOf(ids, el.holeOpen)}
+const lidHoleClose uint16 = ${lidOf(ids, el.holeClose)}`}
 const lidEq uint16 = ${lidOf(ids, '=')}
 ${sig ? `${p.goBoolArr('_elThen', lidFlagTable(ids, sig.then))}\n` : ''}`;
   // prevIsValue: in a tag nothing is a regex; the token that ended an element is a value.
@@ -710,8 +672,14 @@ ${refreshFn}\t// Each token the speculation lexes, read at the next loop head (a
 \t\treturn svPos
 \t}
 ` : '';
+  // a root region: the token at a tag's name position (the root frame's EL_NAME_AT bit) ends it,
+  // unless it is a closeMarker; in an open tag a void name is of the void kind
+  const nameAt = root ? `\t\tif rf := templateStack[0]; rf >= ${EL_NAME_AT} && (kid != 0 || lid != lidElMark) {
+\t\t\ttemplateStack[0] = rf - ${EL_NAME_AT}
+${root.voids ? `\t\t\tif kid == ${kidOf(ids, root.tagName)} && (rf>>2)&3 == 1 && ${shared.elementFn('void')}(src, off, end) { kid = ${kidOf(ids, root.voids.token)} }\n` : ''}\t\t}
+` : '';
   const emitFn = `\temit := func(off, end int, kid, lid uint16) {
-${rx ? `\t\tif lid == lidLParen {
+${nameAt}${rx ? `\t\tif lid == lidLParen {
 \t\t\tisMember := hasPrev2 && _mem[bpLid]
 \t\t\tparenHead = append(parenHead, !isMember && prevKid == kidIdent && _phK[prevLid])
 \t\t} else if lid == lidRParen {
@@ -754,8 +722,7 @@ ${sig ? `\t\t\tif op == 2 {
   const headByte = (t: string) => { const b = Buffer.from(t, 'utf8')[0]!; return b < 128 && ![9, 10, 11, 12, 13, 32].includes(b) ? b : null; };
   let pre = '';
   const place = (lit: string, code: string) => { const u = headByte(lit); if (u === null) pre += code; else heads.set(u, (heads.get(u) ?? '') + code); };
-  place(el.tagOpen, entry);
-  place(el.holeClose, holeClose);
+  if (!root) { place(el.tagOpen, entry); place(el.holeClose, holeClose); }
   if (tpl) { place(tpl.interpClose, p.tplCloseTest); place(tpl.open, p.tplOpenTest); }
   const cascade = renderLexByteDispatchGo(p.lexCodes, p.lexFirsts, '\t', heads);
   const frameStep = `\t\tif len(templateStack) > 0 && templateStack[len(templateStack)-1]&3 == 2 {
@@ -765,7 +732,7 @@ ${sig ? `\t\t\tif op == 2 {
 \t\t\tif fe >= 0 {
 ${dirs ? `\t\t\t\t// a directive opener: its frame (or a code block's hole) is pushed before its token
 \t\t\t\tif fe == pos { templateStack = append(templateStack, fp);${raw ? ' if fp&3 == 2 { tagAt = append(tagAt, -1) };' : ''} refresh(); continue }
-` : ''}${elementSkipsText(ir) ? `\t\t\t\t// a skipped text token (a comment in text): no token
+` : ''}${elementSkipsText(ir) || el.tagBlank ? `\t\t\t\t// a skipped text token (a comment in text)${el.tagBlank ? ' or a tag\'s whitespace' : ''}: no token
 \t\t\t\tif fk < 0 { if lexHasLineTerm(src[pos:fe]) { pendingNl = true }; pos = fe; continue }
 ` : ''}\t\t\t\temit(pos, fe, uint16(fk), uint16(fl))
 ${raw ? `\t\t\t\t// each element frame's current tag: the index of its tagOpen token (the name is the next)
@@ -780,7 +747,13 @@ ${raw ? `\t\t\t\t// an open tag ended: a raw-text name gives its body to a raw f
 \t\t\t\t}
 ` : ''}\t\t\t\trefresh(); tagAngle = fa; pos = fe; continue
 \t\t\t}
-\t\t}
+${root?.noSelf.length ? `\t\t\t// in a raw-text open tag that ignores a self-close, the closeMarker before its tagClose is no token
+\t\t\tif (fr>>2)&3 == 1 {
+\t\t\t\tif i := tagAt[len(tagAt)-1] + 1; i < len(*acc) {
+\t\t\t\t\tif ne := ${shared.elementFn('noSelf')}(src, int((*acc)[i].Off), int((*acc)[i].End), pos); ne >= 0 { pendingNl = false; pos = ne; continue }
+\t\t\t\t}
+\t\t\t}
+` : ''}\t\t}
 ${raw ? `\t\tif len(templateStack) > 0 && templateStack[len(templateStack)-1] == 3 {
 \t\t\ti := tagAt[len(tagAt)-1] + 1
 \t\t\tre, rk := ${shared.elementFn('raw')}(src, int((*acc)[i].Off), int((*acc)[i].End), pos)
@@ -815,7 +788,9 @@ ${p.uniIdentFallbackGo}${p.loopPanicGo}
   return `${p.head}${consts}${p.scans}func lexFrom(src string, pos int, pendingNl bool, ${rxParams}templateStack []int, elEnded bool, tagAngle, laEnd, specUntil int, ${raw ? 'tagAt []int, ' : ''}acc *[]Tok, limit int) (int, bool, ${rxRet}[]int, bool, int, int, int${raw ? ', []int' : ''}, *lexErr) {
 \tn := len(src)
 \tvar err *lexErr
-${hotState}${prevIsValue}${operandStarts}${sig ? '' : refreshFn}${specState}${emitFn}\tbase := len(*acc)
+${root ? `\t// the root frame, at the bottom of the stack: the file is its children
+\tif len(templateStack) == 0 { templateStack = append(templateStack, ${EL_ROOT_FRAME});${raw ? ' tagAt = append(tagAt, -1);' : ''} }
+` : ''}${hotState}${prevIsValue}${operandStarts}${sig ? '' : refreshFn}${specState}${emitFn}\tbase := len(*acc)
 ${loop}${p.tplEof}lexFail:
 ${sig ? '\tif specTok >= 0 { specStep(); pos = specRewind(err != nil); err = svErr; goto lexLoop }\n' : ''}\treturn pos, pendingNl, ${rxNames}templateStack, len(*acc) == elEndAt, tagAngle, laEnd, specUntil${raw ? ', tagAt' : ''}, err
 }
@@ -1038,7 +1013,7 @@ ${tplSpanGo('pos + ' + tlen(tpl.open), tpl.token)}\t\t\tif interp { emit(pos, e,
   const cascade = renderLexByteDispatchGo(lexCodes, lexFirsts, '\t', tplHeads);
   const identNameGo = ir.identToken;
   const identKidGo = identNameGo ? kidOf(ids, identNameGo) : 0;
-  const lexGoHelpers = (nl ? newlinePartsGo(nl, 'emit', ids).table : '') + (shared.scannedTokens(ir).some((t) => t.skip) ? GO_HAS_LINE_TERM : '') + ((identNameGo || ir.identLike.length) ? `func isJsWs(r rune) bool {
+  const lexGoHelpers = (nl ? newlinePartsGo(nl, 'emit', ids).table : '') + (shared.scannedTokens(ir).some((t) => t.skip) || ir.elements?.tagBlank ? GO_HAS_LINE_TERM : '') + ((identNameGo || ir.identLike.length) ? `func isJsWs(r rune) bool {
 	if r == 0xA0 || r == 0x1680 || r == 0x2028 || r == 0x2029 || r == 0x202F || r == 0x205F || r == 0x3000 || r == 0xFEFF {
 		return true
 	}
@@ -1055,7 +1030,7 @@ ${shared.uniClass(ir) ? `func ${shared.uniClass(ir)}(cp int) int { return int(un
 	if e, ok := scanUniIdent(s, p); ok { return e }
 	return -1
 }
-` : ''}${ir.markup ? '' : `// Extend an identifier token that the ASCII pattern cut short at a non-ASCII
+` : ''}${ir.elements?.root ? '' : `// Extend an identifier token that the ASCII pattern cut short at a non-ASCII
 // ID_Continue char (caf|é → café), mirroring lexer's uniIdentContReY extension.
 func lxExt(src string, e int) int {
 	if e >= len(src) || src[e] < 0x80 { return e }
@@ -1134,7 +1109,6 @@ ${uniIdentFallbackGo}${loopPanicGo}`;
 type lexStacks struct {${stkFields ? `\n${stkFields}` : ''}}
 ${goLexErr()}`;
   if (ir.indent) return indentLexerGo(`${idTables}${lexStacks}${scans}`, recovery);
-  if (ir.markup) return markupLexerGo(ir, ids, shared, { head: `${idTables}${lexStacks}${lexGoHelpers}`, scans, nlWs, cascade, tail: `${uniIdentFallbackGo}${loopPanicGo}` });
   if (el) return elementLexerGo(ir, ids, shared, { head: `${idTables}${lexStacks}${lexGoHelpers}${rxModuleConsts}`, scans, rxStateFrom, nlWs, lexCodes, lexFirsts, tplCloseTest, tplOpenTest, uniIdentFallbackGo, loopPanicGo, goBoolArr, tplEof: tplEof(true) });
   if (rxOnly) {
     return `${idTables}${lexStacks}${lexGoHelpers}${rxModuleConsts}${scans}func lexFrom(src string, pos int, pendingNl bool, prevLid, prevKid, bpLid uint16, hasPrev, hasPrev2 bool, parenHead []bool, lastClose, lastBang bool, acc *[]Tok, limit int) (int, bool, uint16, uint16, uint16, bool, bool, []bool, bool, bool, *lexErr) {
@@ -1297,7 +1271,7 @@ function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean): string {
 \tpos, maxLook int
 \tpeekEnd int // one past the token of the latest peek (see back)
 \tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)
-${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.markup ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${memoFieldsGo(ir)}}
+${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.container ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${memoFieldsGo(ir)}}
 ${memoHelpersGo(ir)}
 func (p *cursor) peek() *Tok {
 \tp.peekEnd = p.pos + 1
@@ -1414,14 +1388,14 @@ function goLeadIs(ids: LexIdPlan, x: string, inAnd = false): string {
 }
 // A markup container's tests (parser-ir.ts MkOp) over the cursor, as methods of each engine that
 // calls them (both hold the text): the register p.mk is the index of the element's name token; the
-// name tests are the shared family's (lex-family.ts markupFns).
+// name tests are the shared family's (lex-family.ts containerFns).
 function markupRuntimeGo(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms): string {
-  const m = ir.markup!;
+  const m = ir.container!, tagOpen = ir.elements!.tagOpen;
   const isName = m.nameKinds.map((k) => `u.Kid == ${kidOf(ids, k)}`).join(' || ') || 'false';
   const body = (op: string): string => ({
     mkOpen: 'p.mk = p.pos - 1; return true',
     mkMore: `t := p.peek()
-\tif t == nil || t.Lid != ${lidOf(ids, m.tagOpen)} { return true }
+\tif t == nil || t.Lid != ${lidOf(ids, tagOpen)} { return true }
 \tif e := p.pos + 2; e > p.maxLook { p.maxLook = e }
 \tif p.pos+1 >= len(p.toks) { return true }
 \tu, o := &p.toks[p.pos+1], &p.toks[p.mk]
@@ -2097,7 +2071,7 @@ func toksFromMeta(text string, meta []alignMeta) []Tok {
 	t := make([]Tok, len(meta))
 	for i, m := range meta {
 		tx := amText(text, m)
-		t[i] = mkTok(int(m.Off), int(m.End), amNl(m), m.Kid, ${ir.indent ? 'func() uint16 { if m.Flags&64 != 0 { return 0 }; return lidOf(tx) }()' : regionKids(ir, buildLexIdPlan(ir)).length ? `func() uint16 { if ${regionKids(ir, buildLexIdPlan(ir)).map((k) => `m.Kid == ${k}`).join(' || ')} { return 0 }; return lidOf(tx) }()` : markupKwKids(ir, buildLexIdPlan(ir)).length ? `func() uint16 { if ${markupKwKids(ir, buildLexIdPlan(ir)).map((k) => `m.Kid == ${k}`).join(' || ')} { return uint16(${shared.markupFn('kw')}(text, int(m.Off), int(m.End))) }; return lidOf(tx) }()` : 'lidOf(tx)'})
+		t[i] = mkTok(int(m.Off), int(m.End), amNl(m), m.Kid, ${ir.indent ? 'func() uint16 { if m.Flags&64 != 0 { return 0 }; return lidOf(tx) }()' : regionKids(ir, buildLexIdPlan(ir)).length || regionKwKids(ir, buildLexIdPlan(ir)).length ? `func() uint16 { ${regionKids(ir, buildLexIdPlan(ir)).length ? `if ${regionKids(ir, buildLexIdPlan(ir)).map((k) => `m.Kid == ${k}`).join(' || ')} { return 0 }; ` : ''}${regionKwKids(ir, buildLexIdPlan(ir)).length ? `if ${regionKwKids(ir, buildLexIdPlan(ir)).map((k) => `m.Kid == ${k}`).join(' || ')} { return uint16(${shared.elementFn('kw')}(text, int(m.Off), int(m.End))) }; ` : ''}return lidOf(tx) }()` : 'lidOf(tx)'})
 ${ir.indent ? `		t[i].Fl = (m.Flags >> 3) & ${TOK_COMMENT | TOK_FLOW}
 ` : ''}	}
 	return t
@@ -3806,7 +3780,7 @@ func (rv *recov) enSt(k int) int {
 		return int(p.form)
 	case ${ST_TAIL}:
 		if p.tail { return 1 }
-		return 0${ir.markup ? `
+		return 0${ir.container ? `
 	case ${ST_MK}:
 		return p.mk` : ''}
 	}
@@ -3820,7 +3794,7 @@ func (rv *recov) enSetSt(k, v int) {
 	case ${ST_FORM}:
 		p.form = uint8(v)
 	case ${ST_TAIL}:
-		p.tail = v != 0${ir.markup ? `
+		p.tail = v != 0${ir.container ? `
 	case ${ST_MK}:
 		p.mk = v` : ''}
 	default:
@@ -3828,7 +3802,7 @@ func (rv *recov) enSetSt(k, v int) {
 	}
 }
 func (rv *recov) enTick() { rv.steps++ }
-${ir.markup ? `func (rv *recov) enMk(op int) bool {
+${ir.container ? `func (rv *recov) enMk(op int) bool {
 \tswitch op {
 ${MK_OPS.map((o, i) => { const f = `mk${o[0]!.toUpperCase()}${o.slice(1)}`; return `\tcase ${i}:\n\t\treturn rv.p.${goLibAs(`${f}@parserW`, f)}()\n`; }).join('')}\t}
 \treturn false
@@ -4228,7 +4202,7 @@ ${opts.recovery ? '\tif q >= 0 && p.pos >= p.tfEnd { p.tfEnd = p.pos + 1; p.tq =
     // The mark / NUD-state / target-context helpers after all that may call them.
     const engineRuntime = `${engineMarkGo('engine')}${targetRuntimeGo(ir, 'engine', 'int32')}${engineRest}`;
     const cursor = cursorGo(ir, ids, !!opts.recovery);
-    const markupRuntime = ir.markup ? markupRuntimeGo(ir, ids, shared) : '';
+    const markupRuntime = ir.container ? markupRuntimeGo(ir, ids, shared) : '';
     return `// GENERATED by parser-ir.ts (goTarget) — parser LIBRARY (package parser) for grammar "${ir.grammarName}".
 // Public API: Tokenize(src) []Token (the lexer alone, a fresh slice the caller owns), ParseWith /
 // NewDoc / NewDocWith (CST). The CLI runner (stdin → CST JSON) is goTarget.emitRunner(): the

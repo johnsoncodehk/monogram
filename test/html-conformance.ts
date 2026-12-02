@@ -25,11 +25,9 @@
 //       (§13.2.5.40: tab, LF, FF, space; a no-break space, VT or U+2028 is part of the value), and a
 //       raw-text element ends at the first `</` + its name compared ASCII case-insensitively
 //       (§13.2.5.3 / 13.2.5.12, "appropriate end tag"), whatever comes before it (an `İ`, whose
-//       lowercase is two units long). TRANSITION (docs/REGIONS.md "Root region"): the portable
-//       lexers still run markup mode's plan, which ends an unquoted value at JS whitespace: the TS
-//       target's CST differs from the interpreter's on the rows `portableUntil2b` lists (the raw-text
-//       rows agree: the portable search does not shift on an `İ`). Exit: landing 2b (the portable lexers run
-//       the frames); the gate fails as soon as a listed row agrees, so the list is removed then.
+//       lowercase is two units long). A tag's whitespace is WHATWG's (tab, LF, FF, CR, space): a no-break space, VT or U+2028 begins an
+//       attribute name or an unquoted value there. The TS target's CST must equal the
+//       interpreter's on every row.
 //
 //  The lists are test/html-cases.ts's (portable-cases.ts reads the same two).
 //
@@ -117,11 +115,9 @@ const lexRows: LexRow[] = [
   { src: '<script>\u0130\u0130</SCRIPT>x', tok: 'RawText' },
   { src: '<textarea>\u0130<b></textarea>', tok: 'RawText' },
 ];
-// Rows on which the TS target (markup mode's plan) is known to differ from the interpreter until 2b.
-const portableUntil2b = new Set(lexRows.filter((r) => r.tok !== 'RawText').map((r) => r.src));
 const tokenize = compileTokenizer(lexSpecOf(grammar));
 const lexFails: string[] = [];
-let lexOk = 0, portableKnown = 0;
+let lexOk = 0;
 for (const { src, tok } of lexRows) {
   // parse5: the first element's first attribute value, or its text
   const el = (parseFragment(src) as unknown as { childNodes: { attrs?: { name: string; value: string }[]; childNodes?: { value?: string }[] }[] }).childNodes[0]!;
@@ -130,9 +126,7 @@ for (const { src, tok } of lexRows) {
   if (got === want) lexOk++; else lexFails.push(`${JSON.stringify(src)}\n      → ${tok} ${JSON.stringify(got)}, parse5 ${JSON.stringify(want)}`);
   let same = false;
   try { same = JSON.stringify(emittedParse(src)) === JSON.stringify(parse(src)); } catch { /* the interpreter rejects: no parity to compare */ }
-  if (!same && portableUntil2b.has(src)) portableKnown++;
-  else if (!same) lexFails.push(`${JSON.stringify(src)}\n      → the TS target's CST differs from the interpreter's (not a listed transition row)`);
-  else if (portableUntil2b.has(src)) lexFails.push(`${JSON.stringify(src)}\n      → the TS target now agrees: remove the row from portableUntil2b`);
+  if (!same) lexFails.push(`${JSON.stringify(src)}\n      → the TS target's CST differs from the interpreter's`);
 }
 
 console.log(`── HTML conformance vs parse5 (${corpus.length} well-formed fragments) ──`);
@@ -141,7 +135,7 @@ console.log(`  tree-match   : ${treeMatch}/${corpus.length}  (element names + ne
 console.log(`  emitted      : ${emittedSame}/${corpus.length}  (TS target's parse accepts, CST === interpreter's)`);
 console.log(`  rejected     : ${rejected}/${malformed.length}  (malformed fragments, both engines)`);
 console.log(`  parseTotal   : ${corpus.length + malformed.length - totalFails.length}/${corpus.length + malformed.length}  (no diagnostic exactly when parse accepts, then parse's tree)`);
-console.log(`  lexing       : ${lexOk}/${lexRows.length}  (token extent === parse5's; the TS target differs on ${portableKnown}/${portableUntil2b.size} listed rows until landing 2b)`);
+console.log(`  lexing       : ${lexOk}/${lexRows.length}  (token extent === parse5's, and the TS target's CST === the interpreter's)`);
 if (lexFails.length) { console.log('\n  LEXING FAILURES:'); for (const f of lexFails) console.log('    - ' + f); }
 if (acceptFails.length) { console.log('\n  ACCEPT FAILURES (valid HTML we reject):'); for (const f of acceptFails) console.log('    - ' + f); }
 if (treeFails.length)   { console.log('\n  TREE MISMATCHES (parsed, but wrong structure):'); for (const f of treeFails) console.log('    - ' + f); }

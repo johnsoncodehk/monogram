@@ -1,5 +1,4 @@
 import type { Grammar, RuleExpr, RuleDecl } from '../grammar/types.ts';
-import { markupOf } from '../grammar/markup-view.ts';
 import { ctxEquation, ctxSpan, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenEscapeValidPatternSource } from '../grammar/token-pattern.ts';
 import { analyzeGrammar, entryDerivesEmpty, findEntryRule, ledConnector, markupContainerOf, reenteredRules } from '../grammar/grammar-analysis.ts';
@@ -73,7 +72,6 @@ export function createParser(grammar: Grammar) {
   // derived once for both engines (grammar-analysis.ts markupContainerOf). The control —
   // matchMarkupContainer below — is this engine's own. Absent markup / optionalEndTags →
   // `markupContainer` is null and the dedicated path is never taken.
-  const markup = markupOf(grammar);
   const markupContainer = markupContainerOf(grammar);
 
   const {
@@ -1239,10 +1237,10 @@ export function createParser(grammar: Grammar) {
     // close tag (`tagOpen closeMarker …`) is NOT a trigger — content stops at it anyway.
     function atTriggerStartTag(triggers: Set<string>): boolean {
       const t0 = tokens[pos];
-      if (!t0 || t0.type !== '' || t0.text !== markup!.tagOpen) return false;
+      if (!t0 || t0.type !== '' || t0.text !== markupContainer!.tagOpen) return false;
       const t1 = tokens[pos + 1];
       if (!t1) return false;
-      if (markup!.closeMarker && t1.type === '' && t1.text === markup!.closeMarker) return false;
+      if (t1.type === '' && t1.text === markupContainer!.closeMarker) return false;
       if (!markupContainer!.nameTokens.has(t1.type)) return false;   // not a name token
       return triggers.has(t1.text.toLowerCase());
     }

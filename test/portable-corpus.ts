@@ -19,13 +19,6 @@ import { isKeywordLiteral } from '../src/grammar/grammar-utils.ts';
 // and the targets it holds for (all when absent).
 type ExpectedFail = { grammars: string[]; reason: string; inputs?: string[]; oracleLexError?: RegExp; targets?: string[] };
 const CORPUS_EXPECTED_FAIL: ExpectedFail[] = [
-  // TRANSITION (docs/REGIONS.md "Root region"; exit: landing 2b, the portable lexers run the frames).
-  // The interpreter lexes html.ts as a root region, where an unquoted attribute value is its token's
-  // own pattern and ends at ASCII whitespace (WHATWG §13.2.5.40); the portable lexers still run
-  // markup mode's plan, which ends it at any JS whitespace unit (here U+2028). Rows of the same
-  // class beside parse5: test/html-conformance.ts, section 5.
-  { grammars: ['html', 'tplattr'], reason: 'an unquoted attribute value holding a JS-only whitespace unit: the portable lexers end it there until landing 2b',
-    inputs: ['<aA a=x\u2028x>', '<aA a=xx\u2028x>', '<aA aA=x\u2028x>', '<aA aA=xx\u2028x>'] },
 ];
 let corpusMs = 0, corpusInputs = 0;
 
@@ -84,11 +77,11 @@ for (const p of await prepareAll()) {
       // same text when a Doc rebuilds that token from its metadata, are both the text's index in
       // the grammar's literal table (0: no literal) — for every token of the corpus and for
       // every literal of the table. A token of an element region's own (text, raw text, tag
-      // tokens, close / self-close) carries 0 whatever its text: it is never a literal.
-      // A markup-mode token (text, raw text, comment, attribute name, unquoted value, void name) is
-      // a named token like any other: a keyword's id when its text is one (the interpreter's lexKwT
-      // gives every token that id), 0 otherwise.
-      const regionTok = new Set(elementTokens(portableIR(grammar).elements));
+      // tokens, close / self-close) carries 0 whatever its text: it is never a literal, except a tag
+      // token of ElementPlan.tagKw, which carries a keyword's id when its text is one (the
+      // interpreter's lexKwT), as any named token does.
+      const pir = portableIR(grammar);
+      const regionTok = new Set(elementTokens(pir.elements).filter((n) => !pir.elements!.tagKw.includes(n)));
       const lidBad: string[] = [];
       const texts = new Set<string>(lids.slice(1));
       inputs.forEach((input, i) => {

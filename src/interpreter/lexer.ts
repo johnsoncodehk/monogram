@@ -1702,7 +1702,6 @@ function emitElementFrame(emit: (s?: string) => void, el: ElementRegion, c: Elem
   const sw = (lit: string, at = 'pos') => c.startsWithExpr('source', at, lit, at === 'pos' ? 'cc' : undefined);
   const L = el.tagOpen.length, LC = el.tagOpen.length + el.closeMarker.length;
   const LS = el.closeMarker.length + el.tagClose.length, LH = el.hole?.open.length ?? 0;
-  const root = el.entry === 'root';
   // entering a tag: its name position is the next token's (ElementRegion.tagName)
   const nameAt = el.tagName !== undefined ? ' lxNameAt = tokN;' : '';
   // the close tag: one token, or (no closeTag token) its two literals
