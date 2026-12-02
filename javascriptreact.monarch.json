@@ -1122,7 +1122,7 @@
         ]
       ],
       [
-        "(?:@ident)(?:(?:\\.|-)(?:@ident))*",
+        "(?:@ident)(?:-(?:@ident))*",
         "attribute.name"
       ],
       [
@@ -1371,7 +1371,7 @@
         ]
       ],
       [
-        "(?:@ident)(?:(?:\\.|-)(?:@ident))*",
+        "(?:@ident)(?:-(?:@ident))*",
         "attribute.name"
       ],
       [

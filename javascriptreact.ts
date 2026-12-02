@@ -106,10 +106,13 @@ function buildJsxDecls(hasTypes: boolean): { rules: RuleDecl[]; tokens: TokenDec
   const typeArgs = hasTypes ? [opt('<', sep(Type, ','), '>')] : [];
 
   const JSXTagName = rule(() => [[Ident, nameTail]]);
-  const JSXAttrValue = rule(() => [JSXString, ['{', Expr, '}']]);
+  // An attribute name has no '.' (JSXAttributeName: JSXIdentifier or JSXNamespacedName), unlike a tag name.
+  const attrNameTail = many(alt([':', Ident], [sameLine, '-', Ident]));
+  // JSXAttributeValue: a string, `{AssignmentExpression}`, a JSXElement or a JSXFragment (an arm of JSXElement).
+  const JSXAttrValue = rule(() => [JSXString, ['{', Expr, '}'], JSXElement]);
   const JSXAttr = rule(() => [
     ['{', '...', Expr, '}'],                       // spread attribute {...expr}
-    [Ident, nameTail, opt('=', JSXAttrValue)],     // name (= value)?
+    [Ident, attrNameTail, opt('=', JSXAttrValue)], // name (= value)?
   ]);
   const JSXContainer = rule(() => [['{', opt('...'), opt(Expr), '}']]);
   const JSXChild = rule(() => [
