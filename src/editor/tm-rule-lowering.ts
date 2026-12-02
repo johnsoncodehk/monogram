@@ -148,6 +148,7 @@ class Lowering {
       if (e.within !== undefined && d < 0) continue;
       if (d > depth) { best = e; depth = d; }
     }
+    if (best && 'head' in best && best.head) throw new Error(`embeds: the content embed of token '${token}' has a \`head\`, which is drawn only on a markup grammar's top-level comment`);
     return best;
   }
 
@@ -704,6 +705,9 @@ function selectorOf(clauses: InjectClause[], guards: Iterable<string>): string {
   return clauses.map(cl => `L:${cl.scope}${(cl.excludes ?? []).map(e => ` -${e}`).join('')}${g}`).join(', ');
 }
 
+/** The scope of the region of a root tag's block (`meta.template.html.vue`): gen-textmate names it, the injections exclude
+ *  the markup body inside it. */
+export const rootBlockScope = (tag: string, grammar: Pick<Grammar, 'name' | 'markup'>): string => `meta.${tag}.${scopeLanguage(grammar)}`;
 /** The language suffix of a markup grammar's own scopes, the one place it is decided: `markup.language`, else the
  *  grammar's name. generateMarkupTm and the lowering (the injections, the parts shared with them) read it. */
 export const scopeLanguage = (grammar: Pick<Grammar, 'name' | 'markup'>): string => grammar.markup?.language ?? grammar.name;
@@ -744,12 +748,13 @@ export function generateInjections(grammar: Grammar): { files: InjectionGrammar[
   const files: InjectionGrammar[] = [], repository: Record<string, { patterns: TmRule[] }> = {};
   const main = grammar.scopeName ?? `source.${grammar.name}`;
   const suffix = scopeLanguage(grammar);
-  // Where this grammar draws the injected constructs itself: the markup body of a root tag (Vue's `<template>`),
-  // under its scope. An injection does not fire there (its host scope may be that body's, `text.html.derivative`).
+  // Where this grammar draws the injected constructs itself: the body of a root tag with a markup body (Vue's
+  // `<template>`), under the tag's region and the body's scope. An injection does not fire there (its host scope may be
+  // that body's, `text.html.derivative`); it does in another region of that scope (a custom block's embedded HTML).
   const own = (grammar.elements?.root?.rawText ?? []).flatMap(r => r.unlessAttribute && r.tags !== '*' ? r.tags.map(tag => {
     const scope = rawTextEmbed(grammar, r.token, tag)?.language;
     if (scope === undefined && grammar.manifest?.injections?.length) throw new Error(`manifest.injections: the markup body of <${tag}> (elements.root.rawText) has no scope to exclude the injections from: declare its language (an embeds entry { token: '${r.token}', tag: ['${tag}'], language })`);
-    return `${main} ${scope}`;
+    return `${main} ${rootBlockScope(tag, grammar)} ${scope}`;
   }) : []);
   for (const inj of grammar.manifest?.injections ?? []) {
     const l = new Lowering(grammar, suffix);

@@ -7,7 +7,7 @@
 // that `vue.monogram.ts` states. Read by test/raw-text-case-sites.ts.
 import { tokens as H, elements, embeds, markup, markupRules, scopes } from '../../html.ts';
 import type { MarkupFacts } from '../../src/grammar/types.ts';
-import { type EmbedDecl, adjacent, alt, defineGrammar, many, noneOf, notFollowedBy, oneOf, opt, plus, range, rule, seq, star, token } from '../../src/api.ts';
+import { type EmbedDecl, adjacent, alt, defineGrammar, followedBy, many, noneOf, notFollowedBy, oneOf, opt, plus, range, rule, seq, star, token } from '../../src/api.ts';
 
 export const directiveScope = 'entity.other.attribute-name.dir', dirPunct = 'punctuation.separator.dir';
 const { Name, VoidName, AttrValue, UnquotedValue, Text, RawText, Comment } = H;
@@ -61,7 +61,7 @@ export default defineGrammar({
       valuePatterns: [{ include: 'source.expr#comment' }, { name: 'storage.modifier.expr', match: '\\b(extends|in|out)\\b' }, { include: 'source.expr' }] },
     // an attribute value in the injected tags whose value is CSS
     { token: AttrValue, when: { sibling: Part, text: 'css' }, language: 'source.cssish' },
-    // the `tpl` body's scope when it is markup (drawn by this grammar), its language when raw (an unlisted `lang`)
+    // the `tpl` body's scope: drawn by this grammar when markup and when raw with a `lang` no dialect lists
     { token: BlockText, tag: ['tpl'], language: 'text.html.basic', lang: { raw: 'source.raw', pugish: 'text.pugish', gone: 'source.gone' } },
     // a force-close block (begin/while body) whose default is `source.expr`; `gone` is a declared dialect whose grammar is absent
     { token: BlockText, tag: ['scr'], language: 'source.expr', lang: { gone: 'source.gone' }, forceClose: true },
@@ -75,6 +75,9 @@ export default defineGrammar({
     { token: BlockText, tag: '*', language: 'source.raw', lang: { cgone: 'source.cgone', yamlish: 'source.yamlish', html: 'text.html.basic' } },
     // a directive's value is an expression
     { token: AttrValue, within: Directive, language: 'source.expr', scope: 'source.expr.embedded' },
+    // a top-level comment `<!-- @name value -->`: `@` and the name in their scopes, the value an expression (another is plain)
+    { token: Comment, within: Document, language: 'source.expr', head: [{ pattern: star(space) }, { pattern: '@', scope: 'punctuation.definition.option' },
+      { pattern: plus(oneOf(range('a', 'z'))), scope: 'keyword.other.option' }, { pattern: followedBy(space) }] },
   ],
   // (no optional end tags: the root's raw list counts open elements)
   markup: withoutOptionalEnds(markup),

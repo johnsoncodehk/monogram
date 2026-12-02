@@ -226,6 +226,15 @@ const sfcScopes = (src: string, text: string, nth = 0) => { let i = -1; for (let
   // the body's directives are this grammar's (the injection excludes the body): each scope once on the stack
   const once = (src: string, text: string, scope: string) => sfcScopes(src, text).filter(x => x === scope).length === 1;
   embedCheck('markup body: a directive applies in it, drawn once', once(cap, '@', 'punctuation.shorthand.dir.sfc') && once(cap, 'go', directiveScope));
+  // a `lang` no dialect lists: read raw (up to the first close), but in the markup body's language, so drawn as the body
+  // (the editor's grammar of that scope would be out of the injections' reach)
+  embedCheck('markup body: an unlisted `lang` body is drawn by the body patterns (over lines, on one line, start tag over lines)',
+    ['<tpl lang="zzz">\n<Div @go="a" />\n</tpl>', '<tpl lang="zzz"><Div @go="a" /></tpl>', '<tpl\n lang="zzz">\n<Div @go="a" />\n</tpl>']
+      .every(src => once(src, '@', 'punctuation.shorthand.dir.sfc') && once(src, 'go', directiveScope)));
+  // the injections are excluded from that body only: a custom block's embedded HTML (the '*' `html` dialect, the same
+  // scope) is a foreign host they reach
+  embedCheck('markup body: the injections reach a custom block\'s embedded HTML of the body\'s scope',
+    once('<blk lang="html">\n<div @go="a"></div>\n</blk>', '@', 'punctuation.shorthand.dir.sfc'));
   // a `<tpl>` inside a `scr` block's string is the script's text, and a block after it is still a block
   const scr = '<scr>\'<tpl></tpl>\'</scr>\n<tpl>\n<p>y</p>\n</tpl>';
   embedCheck('markup body: `<tpl>` in a `scr` string is script text', !sfcScopes(scr, 'tpl').some(x => x.startsWith('entity.name.tag')) && inBody(scr, 'y'));
@@ -295,6 +304,16 @@ embedCheck('attributeLanguage: a block tag\'s attribute value is `string.quoted.
   embedCheck('region tag names: a nested `tpl` is the grammar\'s own (name and punctuation), `div` the markup\'s',
     name('tpl', 1) === 'entity.name.tag.tpl.sfc' && sfcScopes(src, '<tpl v-if').at(-1) === 'punctuation.definition.tag.begin.sfc'
     && name('div', 0) === 'entity.name.tag.html' && sfcScopes(src, '<div').at(-1) === 'punctuation.definition.tag.begin.html');
+}
+// A content embed's `head` on the top-level comment: a comment that begins with it is the embed's language after it, the
+// head's pieces in their scopes; another top-level comment and a comment in the `tpl` body stay plain.
+{
+  const src = '<!-- @key a -->\n<!-- note a -->\n<tpl>\n<!-- @key a -->\n</tpl>';
+  const at = (nth: number) => sfcScopes(src, 'a', nth);
+  embedCheck('comment head: `@` and the name in their scopes, the rest the embed\'s language',
+    sfcScopes(src, '@').includes('punctuation.definition.option.sfc') && sfcScopes(src, 'key').includes('keyword.other.option.sfc') && at(0).includes('variable.expr'));
+  embedCheck('comment head: a comment without the head, and a comment in the markup body, are plain',
+    !at(1).includes('variable.expr') && !at(2).includes('variable.expr') && at(2).includes('comment.block.html'));
 }
 // An attribute embed's `valueScope` is over its value, the quotes and the content, on one line and over lines.
 {
