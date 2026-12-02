@@ -36,8 +36,8 @@ export const cases: HtmlCase[] = [
     at: 'svg', nth: 1, want: s => isTag(s) && !s.includes('invalid') },       // official's SVG-child whitelist marks a nested <svg> invalid.illegal; Monogram's generic nesting accepts it
 
   // ── #81 (entities), #102 (`<style>`/`<script>` embedding) and #113 (`on*` JS) WERE Monogram-only
-  //    gaps, now CLOSED: html.ts gained `markup.entity`, a `rawText.embed` map (delegating CSS — and
-  //    Monogram's OWN JS — to the platform grammars), and `markup.attributeEmbed` (`on*`→source.js).
+  //    gaps, now CLOSED: html.ts gained `markup.entity`, raw-text `embeds` (delegating CSS — and
+  //    Monogram's OWN JS — to the platform grammars), and attribute-value `embeds` (`on*`→source.js).
   //    All graded against the REAL embedded JS/CSS so a ✓ means *correctly highlighted*, not merely
   //    delegated — for #113 that's the whole point: the official DOES embed JS in `on*` yet still
   //    mis-reads `//` in the string as a comment (its inline-JS value rule hand-rolls a `//`

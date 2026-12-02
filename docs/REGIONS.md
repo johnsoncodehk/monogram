@@ -96,8 +96,7 @@ elements: {
   hole: { open: '{', close: '}' },
   tagTokens?: ['JSXString'],  // token TYPES lexed only in a tag, tried before the ordinary scan there
   typeParameters?: { head, signature },  // a tagOpen at an operand position that begins type parameters
-  rawText?: [{ tags: ['style'], token: 'StyleBody', ignoreCase?: true, unlessBodyStarts?: seq(star(blank), '{'),
-               embed?: { style: 'source.css' } }],
+  rawText?: [{ tags: ['style'], token: 'StyleBody', ignoreCase?: true, unlessBodyStarts?: seq(star(blank), '{') }],
   tagStart?: oneOf('/', '>', '{', '$', '_', range('A', 'Z'), range('a', 'z')),  // one-unit class
   textTokens?: [{ token: 'BlockComment' }, { token: 'LineComment', after: blank }],
   name?: 'jsx',               // the generators' prefix for the region (TextMate keys `jsx-element`, …);
@@ -117,7 +116,8 @@ outside the region, so `</` and `/>` are tokens only where an element says so:
 
 `rawText` is a list of declarations, each in the shape of `MarkupConfig.rawText` plus its own
 `ignoreCase` (an evaluated dialect has a case-insensitive `<script>` and an exact-case `<style>`).
-`embed` is highlighter data; the lexer does not read it. `unlessBodyStarts` is a pattern tested at
+The body's language is the grammar's `embeds` (an entry `{ token, tag, language }`): highlighter
+data, which the lexer does not read. `unlessBodyStarts` is a pattern tested at
 the body's first unit: when it matches, the element has ordinary children (the evaluated dialect
 reads `<style>{css}</style>` as an element with a hole, and `<style> /* c */ {x}` as CSS: blanks
 are skipped, comments are not). `tagStart` is a one-unit class (`MarkupConfig.tagOpenAfter` is
