@@ -170,7 +170,7 @@ export interface RawTextEmbed {
   // DIALECT (issue #43). A fact about the embedded language's TextMate grammar, stated where the
   // embed is; the element-region TextMate path does not carry it (refused there).
   forceClose?: boolean;
-  when?: never; within?: never; include?: never; scope?: never; valuePatterns?: never;
+  when?: never; within?: never; include?: never; scope?: never; valuePatterns?: never; valueScope?: never;
 }
 /** An attribute value's embed (`when`). */
 export interface AttributeEmbed {
@@ -191,6 +191,10 @@ export interface AttributeEmbed {
   // (`string.quoted.double.<suffix>`) over its quotes and the embedded content, as VS Code's HTML draws an
   // event handler (`onclick="…"`) and not a `style="…"`. ABSENT: the quotes are punctuation only.
   string?: true;
+  // Attribute value, TextMate only: the scope over the VALUE, its quotes and its content, as `scope` is over the whole
+  // attribute and `language` over the content: Vue's `generic="…"` is `meta.type.parameters.vue`. Beside `string`, it
+  // is the outer of the two. ABSENT: the value has no scope of its own.
+  valueScope?: string;
   // The scope over the whole attribute this embed draws (its name, `=` and value), as a rule's `scope` is over the
   // rule's match: html.ts's `style` is `meta.attribute.style` (VS Code's HTML `meta.attribute.style.html`). Declaring
   // it makes the attribute this grammar's own: its name, `=` and quotes end with `markup.language`, not with the
@@ -210,7 +214,7 @@ export interface ContentEmbed {
   language: string;                 // the embedded grammar's scope
   include?: string;                 // what tokenizes the content (`source.ts#expression`); ABSENT: `language`
   scope?: string;                   // the scope over the content; ABSENT: `language`
-  tag?: never; when?: never; lang?: never; forceClose?: never; valuePatterns?: never;
+  tag?: never; when?: never; lang?: never; forceClose?: never; valuePatterns?: never; valueScope?: never;
 }
 
 /**
