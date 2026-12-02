@@ -819,8 +819,8 @@ export type ElementPlan = {
   tagBlank: CodeRange[] | null;
   textStopInRun: boolean;     // a text token can start inside a text run (grammar-analysis textStopInRun)
   // A root region (ElementRegion.entry 'root'): the file is the children of a frame that never pops.
-  // `tagName`: the token at a tag's name position (right after tagOpen; a closeMarker there keeps the
-  // position); `voids`: an open tag's name of this set (ASCII case folded, as toLowerCase folds a tag
+  // `tagName`: the token lexed at a tag's name position (right after tagOpen; a closeMarker there keeps
+  // the position), by its own pattern alone (a region token: never the ordinary scan's); `voids`: an open tag's name of this set (ASCII case folded, as toLowerCase folds a tag
   // name: U+212A is k) is of the `token` kind; `noSelf`: the lowercased raw-text names whose open tag
   // ignores a self-close (the closeMarker before its tagClose is no token). null: entered from code.
   root: { tagName: string; voids: { tags: string[]; token: string } | null; noSelf: string[] } | null;
@@ -1023,7 +1023,7 @@ export function elementBraceSteps(ir: ParserIR): Map<string, { delta: number; ki
 // A text token that is no skip token is a children item, lexed only in the children (the
 // interpreter's childrenOnly); a root region's void kind is given by its frames.
 export const elementTokens = (e: ElementPlan | null): string[] => (e ? [...(e.text ? [e.text] : []), ...(e.closeTag ? [e.closeTag] : []), ...(e.selfClose ? [e.selfClose] : []), ...e.tagTokens, ...e.rawText.map((r) => r.token),
-  ...e.textItems, ...(e.root?.voids ? [e.root.voids.token] : [])] : []);
+  ...e.textItems, ...(e.root ? [e.root.tagName] : []), ...(e.root?.voids ? [e.root.voids.token] : [])] : []);
 
 // ── The markup container (an element with children whose end tag may be optional) ──
 // The parser's one special arm (grammar-analysis.ts markupContainerOf, shared with the interpreter):

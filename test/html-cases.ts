@@ -82,6 +82,14 @@ export const HTML_WELL_FORMED: string[] = [
   '<a b-c_d.e:f="1"></a>',
   '<a 1b="1" -c></a>',
   '<img _b=1 @c>',
+  // A tag's name is WHATWG's tag-name state (§13.2.5.8): it runs from the letter after `<` or `</` to
+  // ASCII whitespace, `/` or `>`, so a no-break space, `$`, `=` or a unit beyond ASCII is part of it.
+  '<p\u00a0a>t</p\u00a0a>',
+  '<a$b>t</a$b>',
+  '<a=b>t</a=b>',
+  '<x\u00e9>t</x\u00e9>',
+  '<svg:rect></svg:rect>',
+  '<p>t</p\t>',
 ];
 
 // MALFORMED: an end tag whose name is not its element's. Not in the well-formed language —
@@ -117,4 +125,11 @@ export const HTML_MALFORMED: string[] = [
   "<a b'c=\"1\"></a>",
   '<a b<c="1"></a>',
   '<a b\u0000c="1"></a>',
+  // `</` opens an end tag only before a letter (§13.2.5.7 end tag open state; anything else but `>` is
+  // invalid-first-character-of-tag-name: parse5 reads a bogus comment, which this grammar has no
+  // token for), and the name is not trimmed: `</ p>`, `</\u00a0p>` close nothing; `<p\u00a0a>` is
+  // not `p`, so `</p>` does not end it.
+  '<p>t</ p>',
+  '<p>t</\u00a0p>',
+  '<p\u00a0a>t</p>',
 ];
