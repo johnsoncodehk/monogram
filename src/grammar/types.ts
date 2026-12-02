@@ -186,6 +186,10 @@ export interface AttributeEmbed {
   // type-PARAMETER list, comments + a variance keyword + types + commas + `=` defaults, mirroring
   // the hand-written `vue-directives-generic-attr` through `source.ts#comment` / `#type` / ...).
   valuePatterns?: RepoAlias[];
+  // Attribute value, TextMate only: the quoted value keeps the string scope an unembedded value has
+  // (`string.quoted.double.<suffix>`) over its quotes and the embedded content, as VS Code's HTML draws an
+  // event handler (`onclick="…"`) and not a `style="…"`. ABSENT: the quotes are punctuation only.
+  string?: true;
   tag?: never; lang?: never; forceClose?: never; within?: never; scope?: never;
 }
 /** A token's content embedded where the token is read (a template directive's value, the inside of a
@@ -788,6 +792,8 @@ export interface RuleDecl {
   flags: string[];
   // Display name for `expected …` diagnostics only (see api.ts RuleOptions.label).
   label?: string;
+  // The scope over the rule's whole match, as a token's `scope` is over the token's (api.ts RuleOptions.scope).
+  scope?: string;
   // The rule's own precedence ladder, loosest level first (api.ts RuleOptions.prec): its operators
   // are the CONNECTORS of the rule's arms (grammar-analysis.ts buildRuleLadder). Absent: the rule
   // reads the grammar's ladder (Grammar.precs / ledPrecs).

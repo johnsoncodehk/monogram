@@ -155,7 +155,7 @@ export const elements: ElementRegion = {
 export const embeds: EmbedDecl[] = [
   { token: RawText, tag: ['script'], language: 'source.js', forceClose: true },
   { token: RawText, tag: ['style'], language: 'source.css', forceClose: true },
-  { token: AttrValue, when: { sibling: AttrName, text: seq('on', plus(word)) }, language: 'source.js' },
+  { token: AttrValue, when: { sibling: AttrName, text: seq('on', plus(word)) }, language: 'source.js', string: true },
   { token: AttrValue, when: { sibling: AttrName, text: 'style' }, language: 'source.css', include: 'source.css#rule-list-innards' },
 ];
 // The highlight and parser facts of HTML markup (the markup view, `markupOf`, adds the lexing facts above).

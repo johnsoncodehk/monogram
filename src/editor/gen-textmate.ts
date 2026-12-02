@@ -1,6 +1,6 @@
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { markupOf } from '../grammar/markup-view.ts';
-import { generateInjections, loweredRules, markupRulePatterns, scopeLanguage } from './tm-rule-lowering.ts';
+import { generateInjections, loweredRules, markupRulePatterns, scopeLanguage, suffixed } from './tm-rule-lowering.ts';
 import type { ContextualScope, Grammar, MarkupConfig, RuleExpr, TokenDecl } from '../grammar/types.ts';
 import { anyTagEmbeds, embedsOf, rawTextEmbed } from '../grammar/embeds.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
@@ -1945,7 +1945,9 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   interface TagScopes { sOpen: string; sClose: string; sName: (n: number | string) => string; sfx: string }
   const tagScopes = (sfx: string, e?: TagNameEntry): TagScopes => {
     const x = e ? L : sfx;
-    return { sOpen: `${tagPunct}.begin.${x}`, sClose: `${tagPunct}.end.${x}`, sName: n => `${e?.scope ?? 'entity.name.tag'}${e?.withName ? `.$${n}` : ''}.${x}`, sfx: x };
+    // an entry's scope that is already complete (`suffixed`) is kept as written; the tag's name follows it
+    const scope = e?.scope ?? 'entity.name.tag', complete = suffixed(scope, x) === scope;
+    return { sOpen: `${tagPunct}.begin.${x}`, sClose: `${tagPunct}.end.${x}`, sName: n => `${scope}${e?.withName ? `.$${n}` : ''}${complete ? '' : `.${x}`}`, sfx: x };
   };
   // The entries of a place: the region's (`highlight.tagName`); at the top level, the root's own when declared.
   const regionNames = m.tagNames ?? [], rootNames = m.rootTagNames ?? regionNames;
@@ -1979,7 +1981,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // Comment — `<!-- … -->`.
   if (m.comment) {
     repository['comment'] = {
-      name: tokScope(m.comment.token) ?? `comment.block.${L}`,
+      name: suffixed(tokScope(m.comment.token) ?? 'comment.block', L),
       begin: escapeRegex(m.comment.open),
       end: escapeRegex(m.comment.close),
       captures: { '0': { name: `punctuation.definition.comment.${L}` } },

@@ -1081,61 +1081,73 @@
           "end": "(?=\\s*[^=\\s])|(?!\\G)(?<=\"|'|[^\\t\\n\\f\\r \"'<>=`])",
           "patterns": [
             {
-              "match": "(=)\\s*(?:(?:(\")([^\"]*)(\")|(')([^']*)('))|([^\\t\\n\\f\\r \"'<>=`]+))",
+              "match": "(=)\\s*(?:(?:((\")([^\"]*)(\"))|((')([^']*)(')))|([^\\t\\n\\f\\r \"'<>=`]+))",
               "captures": {
                 "1": {
                   "name": "punctuation.separator.key-value.html"
                 },
                 "2": {
-                  "name": "punctuation.definition.string.begin.html"
+                  "name": "string.quoted.double.html"
                 },
                 "3": {
-                  "name": "source.js",
-                  "patterns": [
-                    {
-                      "include": "source.js"
-                    }
-                  ]
-                },
-                "4": {
-                  "name": "punctuation.definition.string.end.html"
-                },
-                "5": {
                   "name": "punctuation.definition.string.begin.html"
                 },
-                "6": {
-                  "name": "source.js",
+                "4": {
+                  "name": "string.quoted.double.html source.js",
                   "patterns": [
                     {
                       "include": "source.js"
                     }
                   ]
                 },
-                "7": {
+                "5": {
                   "name": "punctuation.definition.string.end.html"
                 },
+                "6": {
+                  "name": "string.quoted.single.html"
+                },
+                "7": {
+                  "name": "punctuation.definition.string.begin.html"
+                },
                 "8": {
+                  "name": "string.quoted.single.html source.js",
+                  "patterns": [
+                    {
+                      "include": "source.js"
+                    }
+                  ]
+                },
+                "9": {
+                  "name": "punctuation.definition.string.end.html"
+                },
+                "10": {
                   "name": "string.unquoted.html"
                 }
               }
             },
             {
-              "begin": "(=)\\s*(\")",
+              "begin": "(=)\\s*((\"))",
               "beginCaptures": {
                 "1": {
                   "name": "punctuation.separator.key-value.html"
                 },
                 "2": {
+                  "name": "string.quoted.double.html"
+                },
+                "3": {
                   "name": "punctuation.definition.string.begin.html"
                 }
               },
-              "end": "(\")",
+              "end": "((\"))",
               "endCaptures": {
                 "1": {
+                  "name": "string.quoted.double.html"
+                },
+                "2": {
                   "name": "punctuation.definition.string.end.html"
                 }
               },
-              "contentName": "source.js",
+              "contentName": "string.quoted.double.html source.js",
               "patterns": [
                 {
                   "include": "source.js"
@@ -1143,22 +1155,28 @@
               ]
             },
             {
-              "begin": "(=)\\s*(')",
+              "begin": "(=)\\s*(('))",
               "beginCaptures": {
                 "1": {
                   "name": "punctuation.separator.key-value.html"
                 },
                 "2": {
+                  "name": "string.quoted.single.html"
+                },
+                "3": {
                   "name": "punctuation.definition.string.begin.html"
                 }
               },
-              "end": "(')",
+              "end": "(('))",
               "endCaptures": {
                 "1": {
+                  "name": "string.quoted.single.html"
+                },
+                "2": {
                   "name": "punctuation.definition.string.end.html"
                 }
               },
-              "contentName": "source.js",
+              "contentName": "string.quoted.single.html source.js",
               "patterns": [
                 {
                   "include": "source.js"
@@ -1175,55 +1193,67 @@
               "end": "(?=\\s*\\S)(?!\\s*(?:\"|'|[^\\t\\n\\f\\r \"'<>=`]))|(?!\\G)(?<=\"|'|[^\\t\\n\\f\\r \"'<>=`])",
               "patterns": [
                 {
-                  "match": "(?:(?:(\")([^\"]*)(\")|(')([^']*)('))|([^\\t\\n\\f\\r \"'<>=`]+))",
+                  "match": "(?:(?:((\")([^\"]*)(\"))|((')([^']*)(')))|([^\\t\\n\\f\\r \"'<>=`]+))",
                   "captures": {
                     "1": {
-                      "name": "punctuation.definition.string.begin.html"
+                      "name": "string.quoted.double.html"
                     },
                     "2": {
-                      "name": "source.js",
-                      "patterns": [
-                        {
-                          "include": "source.js"
-                        }
-                      ]
-                    },
-                    "3": {
-                      "name": "punctuation.definition.string.end.html"
-                    },
-                    "4": {
                       "name": "punctuation.definition.string.begin.html"
                     },
-                    "5": {
-                      "name": "source.js",
+                    "3": {
+                      "name": "string.quoted.double.html source.js",
                       "patterns": [
                         {
                           "include": "source.js"
                         }
                       ]
                     },
-                    "6": {
+                    "4": {
                       "name": "punctuation.definition.string.end.html"
                     },
+                    "5": {
+                      "name": "string.quoted.single.html"
+                    },
+                    "6": {
+                      "name": "punctuation.definition.string.begin.html"
+                    },
                     "7": {
+                      "name": "string.quoted.single.html source.js",
+                      "patterns": [
+                        {
+                          "include": "source.js"
+                        }
+                      ]
+                    },
+                    "8": {
+                      "name": "punctuation.definition.string.end.html"
+                    },
+                    "9": {
                       "name": "string.unquoted.html"
                     }
                   }
                 },
                 {
-                  "begin": "\\s*(\")",
+                  "begin": "\\s*((\"))",
                   "beginCaptures": {
                     "1": {
+                      "name": "string.quoted.double.html"
+                    },
+                    "2": {
                       "name": "punctuation.definition.string.begin.html"
                     }
                   },
-                  "end": "(\")",
+                  "end": "((\"))",
                   "endCaptures": {
                     "1": {
+                      "name": "string.quoted.double.html"
+                    },
+                    "2": {
                       "name": "punctuation.definition.string.end.html"
                     }
                   },
-                  "contentName": "source.js",
+                  "contentName": "string.quoted.double.html source.js",
                   "patterns": [
                     {
                       "include": "source.js"
@@ -1231,19 +1261,25 @@
                   ]
                 },
                 {
-                  "begin": "\\s*(')",
+                  "begin": "\\s*(('))",
                   "beginCaptures": {
                     "1": {
+                      "name": "string.quoted.single.html"
+                    },
+                    "2": {
                       "name": "punctuation.definition.string.begin.html"
                     }
                   },
-                  "end": "(')",
+                  "end": "(('))",
                   "endCaptures": {
                     "1": {
+                      "name": "string.quoted.single.html"
+                    },
+                    "2": {
                       "name": "punctuation.definition.string.end.html"
                     }
                   },
-                  "contentName": "source.js",
+                  "contentName": "string.quoted.single.html source.js",
                   "patterns": [
                     {
                       "include": "source.js"
