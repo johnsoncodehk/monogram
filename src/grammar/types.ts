@@ -275,18 +275,13 @@ export interface ElementHighlight {
 }
 
 /**
- * Declarative markup-mode tokenization (opt-in, e.g. HTML/Vue). When a grammar
- * declares `markup`, the lexer runs a text / tag / raw-text STATE MACHINE instead
- * of the pure token stream: text between tags is one TEXT token (whitespace and
- * arbitrary punctuation included, not skipped), `<…>` is tokenized as a tag, and
- * raw-text elements (`<script>`/`<style>`/…) scan verbatim to their close tag.
- *
- * Every delimiter is grammar DATA — nothing in the lexer hardcodes `<`/`>`/HTML —
- * so the engine stays language-agnostic. Mode transitions are LEXER-LOCAL (keyed
- * on the tokens the lexer itself emits: tagOpen/tagClose and the tag name), so the
- * lexer never needs parser feedback and the "lexer depends only on tokens, not
- * rules" architecture is preserved. ABSENT for token-stream languages (JS/TS),
- * where the machine is dormant and tokenization is byte-identical to before.
+ * The MARKUP VIEW of a markup file (HTML): the shape the portable plan (`markupPlanOf`) and the
+ * markup-mode generators (TextMate, Monarch, tree-sitter, language configuration) read. No grammar
+ * declares it: `markupOf` (src/grammar/markup-view.ts) derives it from the grammar's root element
+ * region (`elements` with `entry: 'root'`, every lexing fact) and its `markup` facts (highlight and
+ * parser facts, `MarkupFacts`). The interpreter's lexer runs the root region itself.
+ * TRANSITION: exit landing 2b (the portable lexers run the frames) and landing 7 (the region
+ * generators render a root region); the view goes with the last reader.
  */
 export interface MarkupConfig {
   textToken: string;   // token TYPE emitted for a run of text between tags

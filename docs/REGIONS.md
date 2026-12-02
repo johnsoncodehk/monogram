@@ -35,10 +35,20 @@ Built (the interpreter's lexer, `src/interpreter/lexer.ts`):
 - A lex error inside an undecided type-parameter signature is the signature's rewind verdict in
   every lexing mode (strict and recovering), so both passes lex one stream.
 
-Not built, in this order (each its own change with its gate):
-1. **Root region**: `html.ts` re-expressed as a file that starts inside a children frame that
-   never pops, only if every `html.ts` artifact and `conformance/html` stay byte-identical;
-   otherwise markup mode stays and the blocking difference is recorded here.
+- **Root region** (`entry: 'root'`): the file is the children of a frame that never pops
+  (`html.ts`). Its own facts: a tag-name position (`tagName`: the ordinary scan lexes the name, tag
+  tokens are not tried there, further `closeMarker`s keep the position), `voidTags` (an open tag's
+  void name is retagged), tag tokens tried only after a literal (`tagTokens` entry `{ token, after }`:
+  HTML's unquoted value after `=`), `rawText[].ignoreSelfClose` (`<script/>` opens script data); a
+  root region may omit `closeTag` (two literal tokens), `selfClose` and `hole`. Its tags are not
+  code (a `tagOpen` in one is lexed by the ordinary scan), and its non-skip text tokens are lexed
+  only in the children. TRANSITION: only the interpreter's lexer runs it; the portable lexers and
+  the markup-mode generators read the markup view derived from the same declaration (`markupOf`,
+  `src/grammar/markup-view.ts`). Exit: landing 2b (portable lexers on frames, `MarkupPlan` deleted),
+  then landing 7 (the region generators render a root region). Until 2b the portable lexers end an
+  unquoted value at JS whitespace (the corpus and `conformance/html` list those rows).
+
+Not built: nothing of the list that stood here.
 
 The portable lexers (TypeScript, Go, Rust) carry the same frames (below, "The portable lexers"):
 JSX, TSX and both dialect fixtures have portable parsers, checked against the interpreter by
@@ -58,7 +68,7 @@ closer.
 | raw text | ONE raw token up to `tagOpen + closeMarker + name` | none | none | after the raw token (the close tag is lexed outside) |
 | directive head (code) | ordinary scan | none | a hole (deeper than its own paren depth) | the body opener at its own paren depth |
 | directive body | `text` | `textTokens` | as children; a tag opens its own frame | its closer at count 0, unless a continuation follows (then a head again) |
-| root (planned; whole-file markup) | the children state | as children | as children | never |
+| root (whole-file markup) | the children state | as children | as children | never |
 
 Common to every state: a frame is pushed before its opener token and popped after its closer
 token, the token kinds come from the grammar's token declarations, and no state is
@@ -370,10 +380,10 @@ Per state: a frame is pushed before its opener and popped after its closer, so t
 everything inside record depth > 0 and the token after the closer may record 0. Raw text:
 the raw token is inside its frame, the close tag outside; the raw token's end is decided by the
 text after it (the first close tag), and it lies inside its element frame, so it is never an
-anchor. Root region (planned):
-depth is counted excluding the root frame, so a markup file gets depth-0 anchors (the state
-"root children, no open frame" is the default) and the "stateful grammar restarts at the file
-head" rule goes away for markup once HTML runs on the model.
+anchor. Root region: the interpreter's lexer keeps the root frame on the stack, so every token of
+a markup file records depth > 0 (no restart anchor), as markup mode's relex restarts at the file
+head. Planned with landing 2b (the portable relex): depth counted excluding the root frame, so a
+markup file gets depth-0 anchors (the state "root children, no open frame" is the default).
 
 `test/incremental-grammars.ts` has the exhaustive frame class: every one-character insertion of
 the characters that open, close or change a frame, and every deletion, at every offset of
@@ -479,8 +489,8 @@ Differences from the interpreter, none visible in the token stream:
   text pattern also covers a `tagOpen` not followed by it.
 - `unlessBodyStarts`: the raw-text `begin` requires the body not to start with the pattern (a
   negative lookahead after the open tag), and the element otherwise takes the children patterns.
-- Root region: today's markup TextMate output is that case; nothing changes unless `html.ts`
-  moves.
+- Root region: today's markup TextMate output is that case: the markup-mode generators read the
+  markup view derived from the root region (`markupOf`) until landing 7.
 
 **TextMate: built** (`src/editor/gen-textmate.ts`, from `regionView` / `operandEntry` in `src/editor/region-view.ts`
 and `directivesOf`): every item above except the root region, gated by `test/textmate-dialect.ts` on
@@ -563,5 +573,11 @@ Directive openers and continuations are derived from the grammar ("Directives").
   `lexElTagStart`, `lexElTextStop`, `lexElTrivia`, `lexElDirOpen` / `lexElDirCont`); a raw-text grammar that also declares a type-parameter signature is
   refused (the signature's rewind does not restore the raw-text tag records), and so is a
   grammar that declares both elements and `newline` mode.
-- The root region: the build order above.
+- The root region in the portable lexers and relex (landing 2b; the rows listed in
+  `test/portable-corpus.ts` and `test/html-conformance.ts` section 5 are its witnesses).
+- A tag name's and a void / raw-text name's case fold is JS `toLowerCase` in the interpreter
+  (`<lin\u212a>`, a Kelvin sign, is the void `link`) and whitespace in a tag is the ordinary scan's
+  (JS whitespace: a no-break space before an attribute name is skipped); WHATWG folds ASCII only
+  and skips ASCII whitespace only. Unchanged by the root region (the old markup lexer did the same);
+  trigger: landing 2b, which moves both sides at once.
 - Re-measuring the five undecidable JSX shapes on a larger TSX corpus.
