@@ -936,7 +936,7 @@ export interface Injection {
   contribute: (string | { embed: string })[];
   selector: InjectClause[];     // the foreign host scopes it is injected into, with their excludes
   // What delimits an attribute in the hosts besides whitespace and the tag delimiters: a fact of a
-  // host (pug's attribute list `div(a="x", b)`: `(`, `,`, `)`), not of this grammar.
+  // host (a host whose attribute list is `div(a="x", b)`: `(`, `,`, `)`), not of this grammar.
   host?: { attributeDelimiters?: string[] };
   injectTo: string[];           // the host grammars that load it (VS Code `injectTo`)
 }

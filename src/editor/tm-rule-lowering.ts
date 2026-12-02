@@ -283,7 +283,7 @@ class Lowering {
     const items = arm.type === 'seq' ? arm.items : [arm];
     if (items.length === 0 || items[0].type === 'adjacent') fail(who, `an arm of rule ${rule} starts with \`adjacent\`: an attribute starts after white space or the tag's name`);
     let split = 1;
-    while (split < items.length && Lowering.glued(items[split])) split++;
+    while (split < items.length && (items[split - 1].type === 'adjacent' || Lowering.glued(items[split]))) split++;
     const head = this.lowerSeq(items.slice(0, split), ctx, true, false);
     const tail = items.slice(split);
     const delims = host.map(cc).join('');
@@ -392,7 +392,7 @@ const $schema = 'https://raw.githubusercontent.com/martinring/tmlanguage/master/
 
 // One injectionSelector from the host clauses; every clause excludes the scopes of the embeds the
 // injection itself opens, so it cannot fire again inside a value it embedded (a `:` of a ternary in
-// an embedded expression is no attribute: vuejs/language-tools#5722).
+// an embedded expression, preceded by a space, is no attribute).
 function selectorOf(clauses: InjectClause[], guards: Iterable<string>): string {
   const g = [...guards].map(s => ` -${s}`).join('');
   return clauses.map(cl => `L:${cl.scope}${(cl.excludes ?? []).map(e => ` -${e}`).join('')}${g}`).join(', ');
