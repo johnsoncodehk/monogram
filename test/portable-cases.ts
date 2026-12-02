@@ -625,7 +625,7 @@ export const CASES: Case[] = [
     ],
     // an unclosed markup template; a `<` in a markup template's text that opens a tag; a nested
     // template that is not closed
-    reject: ['<template>', '<template><div>', '<template><template></template>', '<template lang="html">a <b c</template>', '<docs>a</docsx></docs>'],
+    reject: ['<template>', '<template><div>', '<template><template></template>', '<template lang="html">a <b c</template>', '<docs>a</docsx></docs>', '<template><a></b></template>'],
   },
   {
     // capBelow (assignment-level) arrow functions: a NUD parsed only when minBp < the

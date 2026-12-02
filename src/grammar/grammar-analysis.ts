@@ -340,14 +340,15 @@ export function markupAttributeNameToken(grammar: Grammar, who: string): TokenDe
 }
 
 /** The markup CONTAINER arm — `tagOpen Name … tagClose content* tagOpen closeMarker Name tagClose`
- *  (an HTML element with children) — and the data its two rules read:
- *    • the end tag's name is the start tag's (compared ASCII-case-insensitively);
+ *  (an element with children) of a ROOT region — and the data its two rules read:
+ *    • the end tag's name is the start tag's (compared ASCII-case-insensitively), in every markup
+ *      grammar (a root region with a close marker), whatever else it declares;
  *    • an element named in `optionalEnd` stops its content at a start tag whose name is one of
- *      its triggers, and its end tag may be omitted (MarkupConfig.optionalEndTags).
+ *      its triggers, and its end tag may be omitted (markup.optionalEndTags; empty without it).
  *  Recognised STRUCTURALLY, from the markup delimiters and the name token — no tag name is
  *  known here. A pure function of the grammar: both engines match this arm with their own
- *  control, over this one description of it. null → the grammar has no such arm (no markup
- *  config, no closeMarker, or no optionalEndTags) and every arm is a plain sequence. */
+ *  control, over this one description of it. null → the grammar has no such arm (no root
+ *  region, or no arm of that shape) and every arm is a plain sequence. */
 export interface MarkupContainer {
   arm: RuleExpr;            // the container alternative (a `seq`)
   items: RuleExpr[];        // its sequence items
@@ -362,13 +363,11 @@ export interface MarkupContainer {
 export function markupContainerOf(grammar: Grammar): MarkupContainer | null {
   // the parser facts of a markup file: its root region's delimiters and its optional end tags
   const el = grammar.elements;
-  const optionalEndTags = el?.entry === 'root' ? grammar.markup?.optionalEndTags : undefined;
-  if (!el || !optionalEndTags) return null;
+  if (el?.entry !== 'root' || el.closeMarker === undefined) return null;
   const optionalEnd = new Map<string, Set<string>>();
-  for (const [name, triggers] of Object.entries(optionalEndTags)) {
+  for (const [name, triggers] of Object.entries(grammar.markup?.optionalEndTags ?? {})) {
     optionalEnd.set(name.toLowerCase(), new Set(triggers.map(t => t.toLowerCase())));
   }
-  if (optionalEnd.size === 0) return null;
   const open = el.tagOpen, close = el.tagClose, cm = el.closeMarker;
   const tokenNames = new Set(grammar.tokens.map(t => t.name));
   const isLit = (e: RuleExpr | undefined, v: string) => !!e && e.type === 'literal' && e.value === v;

@@ -1371,7 +1371,7 @@ function containerFns(c: NonNullable<ParserIR['container']>): Fn[] {
     name: MK_SAME_FN, doc: 'Whether the end tag name s[c, d) is the start tag name s[a, b), whatever their case.',
     params: [str, int('a'), int('b'), int('c'), int('d')], ret: ['bool'],
     body: [boolRet(eq({ k: 'call', fn: MK_FOLD_FN, args: [x('s'), x('a'), x('b'), x('c')] }, 'd'))],
-  }, {
+  }, ...(c.optionalEnd.length === 0 ? [] : [{
     name: MK_OPTIONAL_FN, doc: 'Whether the element named s[a, b) may omit its end tag.',
     params: [str, int('a'), int('b')], ret: ['bool'],
     body: [boolRet(isAny('a', 'b', c.optionalEnd.map(([k]) => k)))],
@@ -1379,7 +1379,7 @@ function containerFns(c: NonNullable<ParserIR['container']>): Fn[] {
     name: MK_TRIGGER_FN, doc: 'Whether a start tag named s[c, d) ends the element named s[a, b) (its optional end).',
     params: [str, int('a'), int('b'), int('c'), int('d')], ret: ['bool'],
     body: [...c.optionalEnd.map(([k, ts]) => if_(isName('a', 'b', k), [boolRet(isAny('c', 'd', ts))])), boolRet(F)],
-  }];
+  }] as Fn[])];
 }
 
 // Whether some identifier-like token has a prefix (`#name`): its scanner falls back to the prefix
