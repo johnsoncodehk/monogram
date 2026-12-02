@@ -324,7 +324,7 @@ export function entryDerivesEmpty(nullableRules: ReadonlySet<string>, entry: str
 /** The token a markup grammar's attribute NAME is (`markup.attributeNameToken`): the one pattern the
  *  Monarch and tree-sitter markup renderers draw an attribute from. Without it a tag's attributes are
  *  the grammar's rules over the ordinary scan (several tokens and literals, as
- *  `test/fixtures/tplattr.ts` writes them), which only the TextMate grammar derives (through the rule
+ *  `test/fixtures/vuetpl.ts` writes them), which only the TextMate grammar derives (through the rule
  *  lowering): `who` refuses the grammar here, by name, instead of drawing its attributes with a
  *  pattern the grammar never states; likewise text tokens besides the comment. */
 export function markupAttributeNameToken(grammar: Grammar, who: string): TokenDecl {

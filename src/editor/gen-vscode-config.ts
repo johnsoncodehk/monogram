@@ -180,6 +180,8 @@ export function generateLanguageConfig(grammar: Grammar): LanguageConfig {
     // elements whose body is a PROGRAMMING language (`source.*`, its own grammar owns indentation).
     // A raw-text block embedding MARKUP (Vue `<template>` → text.html.*) is excluded, so it indents.
     const codeRawTags = (mk.rawText?.tags ?? []).filter(t => !!rawTextEmbed(grammar, mk.rawText!.token, t)?.language?.startsWith('source.'));
+    // (its patterns fold case: `flags: 'i'` below)
+    if (mk.voidTagsExact) throw new Error(`language configuration: grammar ${grammar.name} compares its void names exactly (elements.voidTags.ignoreCase false), which the indentation patterns, folded, cannot`);
     const voidAlt = [...new Set([...(mk.voidTags ?? []), ...codeRawTags])].map(escRe).join('|');
 
     // ── Brackets ── the comment pair, plus the embedded language's `{}` `()`.

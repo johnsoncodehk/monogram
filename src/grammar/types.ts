@@ -428,6 +428,9 @@ export interface MarkupConfig {
   // Keeps the generic parser name-blind: the void set is pure data, applied in the lexer.
   voidTags?: string[];
   voidNameToken?: string;
+  // The void names are compared exactly (ElementRegion.voidTags.ignoreCase false: Vue's `<Input>` is
+  // no `<input>`); absent, case-insensitively. A consumer that draws void names folded refuses it.
+  voidTagsExact?: true;
   // Elements whose END tag is OPTIONAL (HTML's omittable end tags: `<li>` closes at the
   // next `<li>`, `<p>` at the next block element, `<tr>`/`<td>` at the next row/cell, …).
   // Each entry maps an element NAME → the set of sibling START-tag names that implicitly

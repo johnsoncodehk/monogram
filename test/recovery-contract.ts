@@ -20,6 +20,10 @@
 //   the layout tokens' after the `$missing`: written before the substitute it would move it to the
 //   next line); a zero-width leaf (a layout token the tree puts before the `$missing`), or none: the
 //   substitute goes at the offset, after the line's indentation, with no white space before it.
+//   Where the tokens around the `$missing` touch (no gap between them in the input), the substitute
+//   is written touching both, as the input had them (a grammar's `adjacent` reads that gap:
+//   `<a v-:/>` repaired with a name after `:` is `<a v-:href/>`), unless the lexer would then join it
+//   to a neighbour (`(1)2` with `in` supplied): then between blanks, as everywhere else.
 export type Tok = { off: number; end: number; kind: string; text: string };
 /** The P10 substitute of a missing operand (`expected <Rule>`, a Pratt rule's NUD repair), added to
  *  `samples` (a sample token per kind) by rule name: a minimal operand of the rule, the grammar's
@@ -50,7 +54,8 @@ export type ContractRow = {
 const at = (src: string) => JSON.stringify(src.length > 90 ? src.slice(0, 90) + '…' : src);
 
 export function checkContract(src: string, toks: Tok[], root: Node | null, errors: [number, number, string][], steps: number, attempts: number, strictSteps: number,
-  samples: Map<string, string>, accepts: (s: string) => boolean, lineBreak: RegExp, bad: string[], p10Gate: (k: ContractRow['p10']) => boolean = () => true, whole = false): ContractRow | null {
+  samples: Map<string, string>, accepts: (s: string) => boolean, lineBreak: RegExp, bad: string[], p10Gate: (k: ContractRow['p10']) => boolean = () => true, whole = false,
+  lex: (s: string) => { off: number; end: number }[] | null = () => null): ContractRow | null {
   if (root === null) { bad.push(`P1: no root — ${at(src)}`); return null; }
   const leaves: Node[] = [], reps: Node[] = [];
   // The leaf before each repair node in tree order (undefined: none).
@@ -115,6 +120,11 @@ export function checkContract(src: string, toks: Tok[], root: Node | null, error
     }
     const prev = toks.filter((t) => t.end <= r.offset).pop();
     const at0 = prev ? prev.end : 0;
+    if (prev && at0 === r.offset && r.offset < src.length) {
+      // the tokens around it touch: written touching both where it lexes as a token of its own there
+      const glued = `${text.slice(0, at0)}${ins}${text.slice(at0)}`, ts = lex(glued);
+      if (ts && ts.some((t) => t.end === at0) && ts.some((t) => t.off === at0 && t.end === at0 + ins.length) && ts.some((t) => t.off === at0 + ins.length)) { text = glued; continue; }
+    }
     const nl = lineBreak.test(src.slice(at0, r.offset)) ? '\n' : ' ';
     text = `${text.slice(0, at0)}${nl}${ins} ${text.slice(at0)}`;
   }

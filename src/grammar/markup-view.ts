@@ -93,7 +93,6 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
   if ((el.rawText ?? []).length > 1) no('more than one raw-text declaration');
   const raw = el.rawText?.[0];
   if (raw && (!raw.ignoreCase || !raw.ignoreSelfClose || raw.unlessBodyStarts !== undefined)) no('a raw-text declaration that is not ignoreCase + ignoreSelfClose without unlessBodyStarts');
-  if (el.voidTags && !el.voidTags.ignoreCase) no('case-sensitive void tags');
   // the root's own raw list: the markup TextMate grammar renders a '*' body only through a
   // `tag: '*'` embed's `lang` (a block whose `lang` selects none is highlighted as markup: owed to
   // landing 7, the region generators); a named or conditional entry it cannot render
@@ -120,7 +119,7 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
     ...(comment ? { comment: { ...delimiters(commentTok!.pattern, comment.token), token: comment.token } } : {}),
     ...(more.length ? { textTokens: more } : {}),
     ...(facts.entity ? { entity: facts.entity } : {}),
-    ...(el.voidTags ? { voidTags: el.voidTags.tags, voidNameToken: el.voidTags.token } : {}),
+    ...(el.voidTags ? { voidTags: el.voidTags.tags, voidNameToken: el.voidTags.token, ...(el.voidTags.ignoreCase ? {} : { voidTagsExact: true as const }) } : {}),
     ...(facts.optionalEndTags ? { optionalEndTags: facts.optionalEndTags } : {}),
   };
   return out;
