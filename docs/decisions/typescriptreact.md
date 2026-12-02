@@ -1278,15 +1278,15 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 ### JSXAttrValue
 
-- JSXAttrValue (2 alternatives):
+- JSXAttrValue (3 alternatives):
   - one token: a switch on each alternative's FIRST set (no two share a token)
 
 ### JSXAttr
 
 - JSXAttr (2 alternatives):
   - one token: a switch on each alternative's FIRST set (no two share a token)
-- JSXAttr / ident: `many(alt('.' Ident \| ':' Ident \| sameLine '-' Ident))`: by attempt
-- JSXAttr / ident: `alt('.' Ident \| ':' Ident \| sameLine '-' Ident)`: by attempt; takes a mark: branch 0: it can fail after `'.'`; branch 1: it can fail after `':'`; branch 2: it can fail after `'-'`
+- JSXAttr / ident: `many(alt(':' Ident \| sameLine '-' Ident))`: by attempt
+- JSXAttr / ident: `alt(':' Ident \| sameLine '-' Ident)`: by attempt; takes a mark: branch 0: it can fail after `':'`; branch 1: it can fail after `'-'`
 - JSXAttr / ident: `opt('=' JSXAttrValue)`: one token; takes a mark: it can fail after `'='`
 
 ### JSXContainer
