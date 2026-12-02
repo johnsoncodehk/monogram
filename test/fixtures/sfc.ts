@@ -5,7 +5,7 @@
 // pattern list, a directive syntax stated as attribute rules (drawn in the grammar's own tags, the `tpl` body's included, and
 // injected into a foreign host's tags), and a `contributes` manifest. It states every kind of embed
 // that `vue.monogram.ts` states. Read by test/raw-text-case-sites.ts.
-import { tokens as H, elements, embeds, markup, scopes } from '../../html.ts';
+import { tokens as H, elements, embeds, markup, markupRules, scopes } from '../../html.ts';
 import type { MarkupFacts } from '../../src/grammar/types.ts';
 import { type EmbedDecl, adjacent, alt, defineGrammar, many, noneOf, oneOf, opt, plus, range, rule, seq, star, token } from '../../src/api.ts';
 
@@ -22,18 +22,13 @@ const Arg = rule(() => [[Part, many(adjacent, ':', adjacent, Part)]]);
 const DirHead = rule(() => [['v-if'], [DirName, opt(adjacent, ':', adjacent, Arg)], ['@', adjacent, Arg]]);
 const Directive = rule(() => [[DirHead, many(adjacent, '.', adjacent, Part), opt(Value)]]);
 const Attr = rule(() => [Directive, [Part, many(adjacent, ':', adjacent, Part), opt(Value)], [Other, opt(Value)]]);
-const Node = rule(() => [Element, Comment, RawText, Text]);
-const Element = rule(() => [
-  ['<', VoidName, many(Attr), opt('/'), '>'],
-  ['<', Name, many(Attr), '/', '>'],
-  ['<', Name, many(Attr), '>', many(Node), '<', '/', Name, '>'],
-  ['<', Name, many(Attr), '>', RawText],
-]);
-const Document = rule(() => [[many(alt(Element, Comment, Text))]]);
+// a top-level block's body: the root's own raw list lexes it (a raw-text element's body in the `tpl` markup is RawText)
+const BlockText = token(plus(noneOf('<')), { scope: 'source.embedded' });
+const { Element, Node, Document } = markupRules({ TagName: Name, Attr, rawText: [RawText, BlockText] });
 
 export default defineGrammar({
   name: 'sfc', scopeName: 'text.sfc',
-  tokens: { Name, VoidName, DirName, Part, Other, AttrValue, UnquotedValue, Text, RawText, Comment },
+  tokens: { Name, VoidName, DirName, Part, Other, AttrValue, UnquotedValue, Text, RawText, BlockText, Comment },
   rules: { Value, Arg, DirHead, Directive, Attr, Node, Element, Document },
   entry: Document,
   scopes: { ...scopes, 'keyword.control.dir': ['v-if'] },
@@ -50,7 +45,7 @@ export default defineGrammar({
     rawText: [{ tags: ['scr', 'sty'], token: 'RawText', ignoreCase: true, ignoreSelfClose: true }],
     // every top-level block is raw text (the custom blocks the `tag: '*'` embed selects a language for), but a `tpl`
     // without `lang` (or `lang=""` / `lang="html"`): its body is markup, ending at its MATCHING `</tpl>`
-    root: { rawText: [{ tags: ['tpl'], token: 'RawText', unlessAttribute: { name: 'lang', values: [null, '', 'html'] } }, { tags: '*', token: 'RawText' }] } },
+    root: { rawText: [{ tags: ['tpl'], token: 'BlockText', unlessAttribute: { name: 'lang', values: [null, '', 'html'] } }, { tags: '*', token: 'BlockText' }] } },
   embeds: [
     // the `on*` / `style` attribute embeds of html.ts, on this grammar's attribute name
     ...embeds.flatMap((e): EmbedDecl[] => e.when ? [{ ...e, when: { ...e.when, sibling: Part } }] : []),
@@ -60,13 +55,16 @@ export default defineGrammar({
     // an attribute value in the injected tags whose value is CSS
     { token: AttrValue, when: { sibling: Part, text: 'css' }, language: 'source.cssish' },
     // the `tpl` body's scope when it is markup (drawn by this grammar), its language when raw (an unlisted `lang`)
-    { token: RawText, tag: ['tpl'], language: 'text.html.basic', lang: { raw: 'source.raw', pugish: 'text.pugish', gone: 'source.gone' } },
+    { token: BlockText, tag: ['tpl'], language: 'text.html.basic', lang: { raw: 'source.raw', pugish: 'text.pugish', gone: 'source.gone' } },
     // a force-close block (begin/while body) whose default is `source.expr`; `gone` is a declared dialect whose grammar is absent
-    { token: RawText, tag: ['scr'], language: 'source.expr', lang: { gone: 'source.gone' }, forceClose: true },
+    { token: BlockText, tag: ['scr'], language: 'source.expr', lang: { gone: 'source.gone' }, forceClose: true },
     // a lookahead-end block with dialects (Vue's `<style lang="scss">`)
-    { token: RawText, tag: ['sty'], language: 'source.cssish', lang: { scssish: 'source.scssish' } },
+    { token: BlockText, tag: ['sty'], language: 'source.cssish', lang: { scssish: 'source.scssish' } },
+    // in the `tpl` markup, `scr` / `sty` are raw-text elements: no `lang` selects their language (Vue reads a block's)
+    { token: RawText, tag: ['scr'], language: 'source.expr', forceClose: true },
+    { token: RawText, tag: ['sty'], language: 'source.cssish' },
     // custom blocks: any tag whose `lang` selects one; `cgone`: a dialect whose grammar is absent
-    { token: RawText, tag: '*', lang: { cgone: 'source.cgone', yamlish: 'source.yamlish' } },
+    { token: BlockText, tag: '*', lang: { cgone: 'source.cgone', yamlish: 'source.yamlish' } },
     // a directive's value is an expression
     { token: AttrValue, within: Directive, language: 'source.expr', scope: 'source.expr.embedded' },
   ],

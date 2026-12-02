@@ -62,7 +62,8 @@ const Comment = token(seq('<!--', star(seq(notFollowedBy('-->'), anyChar()), { g
 // rule: html's own grammar is built from them (below), and so is a template language on HTML (its
 // attributes and text tokens are its own: test/fixtures/vuetpl.ts). `text`: the region's text tokens
 // besides the comment that are nodes of their own (a template's `{{ … }}`), in the order given, after
-// the comment.
+// the comment. `rawText`: the raw-body tokens (html's RawText when absent); a dialect whose root list lexes a
+// body of its own kind (an SFC's top-level block: `elements.root.rawText` with its own token) lists both.
 //   Node: a child node inside an element. RawText only ever appears as the sole child of a raw-text
 //   element (the lexer guarantees this), but listing it here keeps the rule uniform — `many(Node)` over
 //   a <script> body is exactly one RawText token.
@@ -81,14 +82,14 @@ const Comment = token(seq('<!--', star(seq(notFollowedBy('-->'), anyChar()), { g
 //   siblings + a mismatched close tag.
 //   Document: a sequence of top-level nodes (elements, comments, text). The DOCTYPE is not modelled
 //   (kept out of the minimal corpus).
-export function markupRules(o: { TagName: TokenRef; Attr: RuleRef; text?: TokenRef[] }): { Element: RuleRef; Node: RuleRef; Document: RuleRef } {
-  const { TagName, Attr } = o, text = o.text ?? [];
-  const Node = rule(() => [Element, Comment, ...text, RawText, Text]);
+export function markupRules(o: { TagName: TokenRef; Attr: RuleRef; text?: TokenRef[]; rawText?: [TokenRef, ...TokenRef[]] }): { Element: RuleRef; Node: RuleRef; Document: RuleRef } {
+  const { TagName, Attr } = o, text = o.text ?? [], raw = o.rawText ?? [RawText];
+  const Node = rule(() => [Element, Comment, ...text, ...raw, Text]);
   const Element = rule(() => [
     ['<', VoidName, many(Attr), opt('/'), '>'],
     ['<', TagName, many(Attr), '/', '>'],
     ['<', TagName, many(Attr), '>', many(Node), '<', '/', TagName, '>'],
-    ['<', TagName, many(Attr), '>', RawText],
+    ['<', TagName, many(Attr), '>', raw.length === 1 ? raw[0] : alt(...raw)],
   ]);
   const Document = rule(() => [[many(alt(Element, Comment, ...text, Text))]]);
   return { Element, Node, Document };

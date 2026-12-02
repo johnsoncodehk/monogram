@@ -265,6 +265,13 @@ const sfcScopes = (src: string, text: string, nth = 0) => { let i = -1; for (let
 // An attribute whose value embeds a language, in the markup body's tags.
 embedCheck('attribute embed: `css="color: red"` in the template body embeds its language',
   sfcScopes('<tpl>\n<div css="color: red"></div>\n</tpl>', 'color').includes('source.cssish'));
+// A raw-text element in the markup body has its own token's embeds: a block's `lang` dialects do not follow it there.
+{
+  const src = '<tpl>\n<sty lang="scssish">\nqa\n</sty>\n<sty lang="scssish">qb</sty>\n</tpl>\n<sty lang="scssish">\nqc\n</sty>';
+  embedCheck('raw-text element in the markup body: `lang` selects no dialect (the default language, over lines and on one line)',
+    ['qa', 'qb'].every(t => sfcScopes(src, t).includes('source.cssish') && !sfcScopes(src, t).includes('source.scssish')));
+  embedCheck('a root block: `lang` selects its dialect', sfcScopes(src, 'qc').includes('source.scssish'));
+}
 // The block tag's attributes are the inherited markup's (attributeLanguage: html.ts declares 'html').
 embedCheck('attributeLanguage: a block tag\'s attribute value is `string.quoted.double.html` in the dialect',
   sfcScopes('<tpl lang="raw">\n</tpl>', 'raw').includes('string.quoted.double.html'));
