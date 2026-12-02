@@ -575,9 +575,8 @@ Directive openers and continuations are derived from the grammar ("Directives").
   grammar that declares both elements and `newline` mode.
 - The root region in the portable lexers and relex (landing 2b; the rows listed in
   `test/portable-corpus.ts` and `test/html-conformance.ts` section 5 are its witnesses).
-- A tag name's and a void / raw-text name's case fold is JS `toLowerCase` in the interpreter
-  (`<lin\u212a>`, a Kelvin sign, is the void `link`) and whitespace in a tag is the ordinary scan's
-  (JS whitespace: a no-break space before an attribute name is skipped); WHATWG folds ASCII only
-  and skips ASCII whitespace only. Unchanged by the root region (the old markup lexer did the same);
-  trigger: landing 2b, which moves both sides at once.
+- Whitespace in a root region's tag is the ordinary scan's (JS whitespace: `<p \u00a0a=b>` skips
+  the no-break space and lexes the attribute name `a`); WHATWG's before-attribute-name state skips
+  ASCII whitespace only (the name is `\u00a0a`). Unchanged by the root region (markup mode did the
+  same); trigger: landing 2b, which moves the interpreter and the portable lexers at once.
 - Re-measuring the five undecidable JSX shapes on a larger TSX corpus.
