@@ -630,6 +630,8 @@ export const CASES: Case[] = [
       '<a ::a :.a .:a ##a @@a></a>', '<a [k]></a>', '<a [k]="v" ] a[b :a.[b v-x[b :a.b[c]></a>', '<a :[]></a>', '<a #[k]></a>', '<a a.b a@b !x ?y></a>',
       '<a .prop.x="y" :$x.y v-Foo v-my_dir:A.B v-if.x:y v-@x v-[x]></a>', '<a :v-if v-else-if:a :a[b]c :a.[b]></a>', '<a v-></a>', '<a v-="x"></a>',
       '<a a`b `c :[a`b] v-x`y :a.`m></a>',
+      // after a dynamic argument's `]` the argument goes on to the next `.` (Vue: one directive, no error)
+      '<a :[k]x :[k][j] :[k]:x.y :[k].m #[a]b="v"></a>',
     ],
     // Vue's error code on each: a dynamic argument with no `]` before a blank, `/`, `>` or `=` (27); an end tag of another name (23, 24);
     // an unclosed element (24).

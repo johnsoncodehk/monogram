@@ -52,10 +52,10 @@ const Interpolation = token(seq('{{', star(anyChar(), { greedy: false }), '}}'))
 // `=` and a value (Vue reads `v-if=` with no value as the empty value: not written here, because
 // TextMate's attribute lowering refuses a tail item that can be empty).
 const Value = rule(() => [['=', alt(AttrValue, UnquotedValue)]]);
-// A directive's argument: a dynamic `[expr]`, or a run of pieces up to a `.`, a `[` opening a closed `[…]` (`update:show`, `:a` in `::a`,
-// `v-if` in `:v-if`).
+// A directive's argument: a run of pieces up to a `.`, a `[` opening a closed `[…]` (`update:show`, `:a`
+// in `::a`, `v-if` in `:v-if`); Vue reads it as dynamic when it begins `[` (`:[k]x` is one directive).
 const Arg = rule(() => [
-  [DynArg],
+  [DynArg, many(adjacent, alt(Part, DirName, Generic, DynArg, ':', '@', '#'))],
   [alt(Part, DirName, Generic, ':', '@', '#'), many(adjacent, alt(Part, DirName, Generic, DynArg, ':', '@', '#'))],
 ]);
 const Shorthand = rule(() => [':', '@', '.']);
@@ -65,8 +65,9 @@ const DirHead = rule(() => [
   [Shorthand, opt(adjacent, Arg)],
   ['#', opt(adjacent, Arg)],
 ]);
-// modifiers: each `.` and the pieces up to the next `.` (none: an empty modifier)
-const Directive = rule(() => [[DirHead, many(adjacent, '.', many(adjacent, alt(Part, DirName, Generic, DynArg, BracketName, ':', '@', '#'))), opt(Value)]]);
+// modifiers: a `.` touching the head, then a run of touching pieces; each `.` begins one, empty when
+// another `.` or the name's end follows (one run, not a list of lists: recovery repairs a run's piece)
+const Directive = rule(() => [[DirHead, opt(adjacent, '.', many(adjacent, alt('.', Part, DirName, Generic, DynArg, BracketName, ':', '@', '#'))), opt(Value)]]);
 const Attr = rule(() => [
   Directive,
   [Part, many(adjacent, alt(Part, DirName, Generic, DynArg, BracketName, ':', '.', '@', '#')), opt(Value)],
