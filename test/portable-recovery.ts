@@ -115,9 +115,11 @@ const RECOVERY_FARTHEST_FLOOR: Record<string, number> = { javascript: 5329, type
 // draws share, five lost their one-token repair: `</. a>`, `</ /p>`, `<// p>` (a close tag without a
 // name, WHATWG's bogus comment), `<v-if a …>` (`v-if` now a tag name, not the keyword) and
 // `<a … z="true"true</a>` (tplattr; not traced).
+// tplattr -> vuetpl 8/25, vuesfc 2/10 (land/template-grammars: the template language's fixtures replace
+// tplattr, first measured there).
 const RECOVERY_SINGLE_RECORD: Record<string, [number, number]> = {
   javascript: [339, 557], typescript: [723, 1229], calc: [25, 29], cappedcalc: [18, 20], envspec: [11, 15], envtpl: [4, 6],
-  html: [16, 33], wholeentry: [10, 11], prattentry: [4, 6], emptyentry: [2, 3], indentframe: [7, 10], yaml: [4, 22], nestedentry: [9, 14], tplattr: [11, 18],
+  html: [16, 33], wholeentry: [10, 11], prattentry: [4, 6], emptyentry: [2, 3], indentframe: [7, 10], yaml: [4, 22], nestedentry: [9, 14], vuetpl: [8, 25], vuesfc: [2, 10],
 };
 const FARTHEST_HINT = / \[farthest: offset (\d+) near [\s\S]*\]$/;
 // P10 EXPECTED-FAIL on `$missing`-only repairs, by class. GREEDY CAPTURE: the repair is right by
@@ -179,15 +181,7 @@ const P10_LOOKAHEAD_BYPASS: Record<string, string[]> = {};
 // (Classified, land/recovery-guard-1: `export await using from x = y;` and `export await using meta
 // x = y;`, once expected-fail with no reason, hold on both grammars: typescript repairs them to
 // `… from ; x = y;`, javascript to `export * from "s"; await: using: from: x = y;`, each accepted.)
-// ADJACENT INSERTION: the repair supplies a token where the grammar needs it to touch the one before
-// (`adjacent`), and P10's substitution writes every supplied token between blanks, so the substituted
-// text separates them (`<a v-:>` -> `<a v-: update  / >`). The check's rendering, not the repair, is
-// wrong here. Owed: P10 writes a supplied token with no blank where its position is `adjacent`;
-// trigger: test/fixtures/vuetpl.ts (land/template-parsing step 3) meets the same class.
-const P10_ADJACENT_INSERTION: Record<string, string[]> = {
-  tplattr: ['<a v-:>', '<aA a:>'],
-};
-const P10_EXPECTED: [string, Record<string, string[]>][] = [['greedy captures', P10_GREEDY_CAPTURE], ['lookahead bypasses', P10_LOOKAHEAD_BYPASS], ['adjacent insertions', P10_ADJACENT_INSERTION]];
+const P10_EXPECTED: [string, Record<string, string[]>][] = [['greedy captures', P10_GREEDY_CAPTURE], ['lookahead bypasses', P10_LOOKAHEAD_BYPASS]];
 // EXPECTED-FAIL, still run and counted: mutants on which the portable parsers' verdict (parse and
 // parseTotal alike) is not the oracle's. Not total parsing's property (parseTotal's verdict is its
 // own parse()'s, checked below); found by the mutation corpus, each owed as its own fix. When one
@@ -346,7 +340,7 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
         const toks = (r.lexTotal ?? r.lexToks)(srcs[i]!)!;
         const strict = r.interp([srcs[i]!], 1 << 30)[0]!.steps;
         const row = checkContract(srcs[i]!, toks, JSON.parse(g.cst), repairs.map((e) => [e[0], e[1], e[2]]), g.steps, g.attempts, strict, samples,
-          (s) => oracleOut(s).ok, grammar.newline ? /[\n\r]/ : /[\n\r\u2028\u2029]/, bad, (k) => lexed && k === 'missing-only' && !greedy.includes(srcs[i]!), whole);
+          (s) => oracleOut(s).ok, grammar.newline ? /[\n\r]/ : /[\n\r\u2028\u2029]/, bad, (k) => lexed && k === 'missing-only' && !greedy.includes(srcs[i]!), whole, r.lexToks);
         if (greedy.includes(srcs[i]!)) { if (row && row.p10 === 'missing-only' && !row.p10ok) p10Failing.add(srcs[i]!), p10Lists.forEach(([, l], j) => { if (l.includes(srcs[i]!)) p10Hits[j]!++; }); }
         const m = editOf.get(srcs[i]!), o = m && got[index.get(m.orig) ?? -1];
         if (row && m && o?.ok && o.cst !== undefined) Object.assign(row, damage(JSON.parse(g.cst), JSON.parse(o.cst), toks, m.at, m.del, srcs[i]!.length - m.orig.length));
@@ -435,31 +429,23 @@ async function verifyMeasure(c: Case, grammar: Grammar, srcs: string[]): Promise
 // are reported, not compared). The targets interpret alike: two targets whose parse plans are one
 // (the same PortableFacts, so the same table) take the same step count on every input (a plan with
 // more guards takes fewer steps). Termination (recovery-1/DESIGN.md): the steps of a run are at most
-// INTERP_K × (tokens + 1) × rules, with k recorded here from the measurement; a grammar whose
-// measured k is above it has its own entry in INTERP_K_RECORD, with the reason.
+// INTERP_K × (tokens + 1) × rules, with k recorded here from the measurement, for every grammar.
 const INTERP_ALL = 1 << 30, INTERP_MIXED = 2;
 const INTERP_K = 3;
-// tplattr (land/markup-attribute-tokens): linear, k tending to 45 steps per directive / 7 rules =
-// 6.4 (`<a` + n × ` v-if` + `> < a`: n 3 / 12 / 24 / 48 take 172 / 577 / 1117 / 2197 steps, k 3.07 /
-// 4.85 / 5.50 / 5.92). Two factors, measured at n = 48:
-// - x3, the start tag's attributes parsed again in each Element arm that reaches them (void, self-
-//   closing, container, raw text to EOF; the void arm stops at the name): with the container arm
-//   alone k is 2.00. The interpreter's behaviour for arms that share a prefix (each arm runs from
-//   its first item; nothing of `'<' Name many(Attr)` is kept across arms), and html.ts has it too.
-//   html sits at 2.556 with 48 attributes because its attribute is one token and one arm (about 3
-//   steps per attribute per Element arm, over 4 rules); here one is about 15 (Attr's three arms
-//   tried for the longest match, Directive's three, their opt / many / adjacent tests, over 7 rules).
-// - Directive's three arms, each with its own modifiers and value tail: the fixture's shape. With the
-//   tail written once after a head rule (`[Head, many(adjacent, '.', adjacent, Name), opt(Value)]`) k
-//   is 4.50 over 8 rules; Attr's three arms remain, also the fixture's.
-// OWED: neither is fixed here; trigger: landing 3's real template grammar measured against INTERP_K.
-const INTERP_K_RECORD: Record<string, number> = { tplattr: 6.5 };
+// The template language (land/template-grammars, test/fixtures/vuetpl.ts, vuesfc.ts) measures 2.000 /
+// 2.056 (`<a v-if v-if v-if/>` 144 steps over 8 tokens x 9 rules); tplattr, which it replaces, was 3.071
+// (`<a v-if v-if v-if> < a`, 172 steps over 8 x 7: two rules fewer, and its container read optional end
+// tags). The steps a directive costs are still about 15 per Element arm that reaches the attributes
+// (self-closing, container, raw text to EOF each run `'<' Name many(Attr)` again: the native frames do
+// the same, and the interpreter mirrors them). OWED (performance, not the bound): candidates of a
+// longest match that share a prefix keep the prefix's result, in the native frames and the
+// interpreter alike (scratch tpl3/NOTES.md "B: EXPECTATION"); trigger: a grammar measured over INTERP_K
+// for that reason, or a profile input where the re-parse shows.
 const interpRef = new Map<string, number[]>();
 const FACTS_OF: Record<string, PortableFacts> = { typescript: TS_FACTS, go: GO_FACTS, rust: RS_FACTS };
 function interpCheck(c: Case, grammar: Grammar, r: Runner, srcs: string[], own: Outcome[], tokenize: (s: string) => Tok[], bad: string[]): void {
   const at = (i: number) => JSON.stringify(srcs[i]!.length > 90 ? srcs[i]!.slice(0, 90) + '…' : srcs[i]);
   const nRules = portableIR(grammar).rules.length;
-  const kBound = INTERP_K_RECORD[c.grammar] ?? INTERP_K;
   for (const depth of [INTERP_ALL, INTERP_MIXED]) {
     const got = r.interp(srcs, depth);
     const key = `${c.grammar}/${depth}/${JSON.stringify(FACTS_OF[r.label])}`;
@@ -477,9 +463,9 @@ function interpCheck(c: Case, grammar: Grammar, r: Runner, srcs: string[], own: 
       try { nTok = tokenize(srcs[i]!).length; } catch { /* a lexer error: the interpreter takes no step */ }
       const bound = (nTok + 1) * nRules;
       maxK = Math.max(maxK, g.steps / bound);
-      if (g.steps > kBound * bound) bad.push(`interpreter (depth ${depth}): ${g.steps} steps, over the bound ${kBound} × (tokens + 1) × ${nRules} rules — ${at(i)}`);
+      if (g.steps > INTERP_K * bound) bad.push(`interpreter (depth ${depth}): ${g.steps} steps, over the bound ${INTERP_K} × (tokens + 1) × ${nRules} rules — ${at(i)}`);
     });
-    console.log(`  ${c.grammar}/${r.label}: interpreter ${depth === INTERP_ALL ? 'forced (every level)' : `${depth} levels`} ≡ native: ${ok} accepted, ${rej} rejected${r.label === 'typescript' ? `, leaves equal on ${leafEq}` : (ref ? ', steps ≡ the target of the same plan' : ', the first of its plan')}; steps ≤ ${maxK.toFixed(3)} × (tokens + 1) × rules (bound ${kBound})`);
+    console.log(`  ${c.grammar}/${r.label}: interpreter ${depth === INTERP_ALL ? 'forced (every level)' : `${depth} levels`} ≡ native: ${ok} accepted, ${rej} rejected${r.label === 'typescript' ? `, leaves equal on ${leafEq}` : (ref ? ', steps ≡ the target of the same plan' : ', the first of its plan')}; steps ≤ ${maxK.toFixed(3)} × (tokens + 1) × rules (bound ${INTERP_K})`);
   }
 }
 
@@ -710,7 +696,7 @@ function lexTotalClass(c: Case, runners: Runner[], tokenize: (s: string) => Tok[
 // whose whole-scope entry needs a token (an rd and a Pratt rule: the entry's node holds an extra
 // token before it), and indentframe / yaml (an indent lexer: zero-width layout tokens, token flags
 // (REC_S_FLAG), state kinds never supplied), and nestedentry (measure, then build), on their lists.
-const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envtpl', 'envspec', 'html', 'wholeentry', 'prattentry', 'emptyentry', 'indentframe', 'yaml', 'nestedentry', 'tplattr']);
+const RECOVERY_GRAMMARS = new Set([...ECMASCRIPT, 'cappedcalc', 'calc', 'envtpl', 'envspec', 'html', 'wholeentry', 'prattentry', 'emptyentry', 'indentframe', 'yaml', 'nestedentry', 'vuetpl', 'vuesfc']);
 for (const p of await prepareAll(selectedCases().filter((c) => RECOVERY_GRAMMARS.has(c.grammar)))) {
   if (!RECOVERY_GRAMMARS.has(p.c.grammar)) continue;
   const { c, grammar, runners, oracleOut, tokenize } = p;

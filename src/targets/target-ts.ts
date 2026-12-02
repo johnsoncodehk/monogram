@@ -7,7 +7,7 @@
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ReusePlan, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { MK_OPS, elementReadsEq, elementTagAt, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, regionKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, mkOpsOf, elementReadsEq, elementTagAt, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, regionKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -2223,7 +2223,7 @@ function markupRuntimeTs(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms)
   const m = ir.container!, tagOpen = ir.elements!.tagOpen;
   return `let _mk = 0;
 function _mkOpen(): boolean { _mk = pos - 1; return true; }
-function _mkMore(): boolean {
+${m.optionalEnd.length ? `function _mkMore(): boolean {
   const t = peek();
   if (t === null || t.lid !== ${lidOf(ids, tagOpen)}) return true;
   maxLook = Math.max(maxLook, pos + 2);
@@ -2231,9 +2231,9 @@ function _mkMore(): boolean {
   const u = toks[pos + 1]!, o = toks[_mk]!;
   return !((${m.nameKinds.map((k) => `u.kid === ${kidOf(ids, k)}`).join(' || ') || 'false'}) && ${shared.markupFn('trigger')}(_src, o.off, o.end, u.off, u.end));
 }
-function _mkSame(): boolean { const o = toks[_mk]!, t = toks[pos - 1]!; return ${shared.markupFn('same')}(_src, o.off, o.end, t.off, t.end); }
-function _mkOptional(): boolean { const o = toks[_mk]!; return ${shared.markupFn('optional')}(_src, o.off, o.end); }
-`;
+` : ''}function _mkSame(): boolean { const o = toks[_mk]!, t = toks[pos - 1]!; return ${shared.markupFn('same')}(_src, o.off, o.end, t.off, t.end); }
+${m.optionalEnd.length ? `function _mkOptional(): boolean { const o = toks[_mk]!; return ${shared.markupFn('optional')}(_src, o.off, o.end); }
+` : ''}`;
 }
 
 // One parse at a time (the emitted `_busy` / `_enter`, uncommented there to keep every module
@@ -2439,7 +2439,7 @@ function enLeafKid(): void { const t = peek()!; leafSlotW(tok_kind(t), t); pos++
 function enHeadLid(sb: number): number { return sb < _n ? lid_of(headLeafTextW(sb)) : 0; }
 function enSt(k: number): number { return ${ir.container ? `k === ${ST_MK} ? _mk : ` : ''}k === ${ST_CAPPED} ? (_capped ? 1 : 0) : k === ${ST_FORM} ? _form : k === ${ST_TAIL} ? (_tail ? 1 : 0) : _ctx; }
 function enSetSt(k: number, v: number): void { ${ir.container ? `if (k === ${ST_MK}) _mk = v; else ` : ''}if (k === ${ST_CAPPED}) _capped = v !== 0; else if (k === ${ST_FORM}) _form = v; else if (k === ${ST_TAIL}) _tail = v !== 0; else _ctx = v; }
-${ir.container ? `function enMk(op: number): boolean { return ${MK_OPS.map((o, i) => `${i < MK_OPS.length - 1 ? `op === ${i} ? ` : ''}_mk${o[0]!.toUpperCase()}${o.slice(1)}()`).join(' : ')}; }\n` : ''}function enTick(): void { _rsteps++; }
+${ir.container ? `function enMk(op: number): boolean { return ${mkOpsOf(ir.container).map((o, i, ops) => `${i < ops.length - 1 ? `op === ${MK_OPS.indexOf(o)} ? ` : ''}_mk${o[0]!.toUpperCase()}${o.slice(1)}()`).join(' : ')}; }\n` : ''}function enTick(): void { _rsteps++; }
 ${hasRebind(ir) ? '// The re-bind\'s capped operand, interpreted (rebind-family.ts; the marks are the native forms\'): the cap is `toks` sliced for the call.\nfunction riRbCapped(led: number, i: number, d: number): boolean { const full = toks; toks = full.slice(0, i); const ok = riRbStep(led, 1, d); toks = full; return ok; }\n' : ''}/**
  * parseInterpreted: the strict interpreter of the parse plan (the recovery family) from the entry
  * rule, \`depth\` rule levels interpreted and the native functions below: parseWith's root and

@@ -1,0 +1,129 @@
+// A template language on HTML (Vue's template syntax, @vue/compiler-core 3.5): html.ts's element rules
+// (markupRules), tokens and region, with its own attribute syntax and text syntax as tokens and rules:
+// - directives: `v-if` / `v-else-if` / `v-else` / `v-for` (keyword literals), the long form `v-bind:href`,
+//   `v-on:[dyn].mod`, the shorthands `:prop` `@event` `.prop` (an argument required), `#slot` (`#` alone
+//   too), modifiers `.a.b`, a value quoted, unquoted (`:id=id`) or absent (the same-name shorthand `:id`);
+//   the parts of a directive touch (`adjacent`): `@ click` is no directive;
+// - plain attributes: a name of parts joined by `:` (`xlink:href`), or any other attribute name (`(e)`,
+//   `$x`, `*ngIf`, `é`): the Generic token;
+// - `{{ expr }}` in text: one token, ended at the first `}}` (Vue reads no expression to end it); an
+//   unterminated `{{` is text;
+// - a tag's name is html's tag-name token (`svg:rect`, `template:foo` are one name); void names are
+//   case-sensitive (`<Input>` is a component with children, `<input>` void), as Vue's isVoidTag.
+// The raw-text declaration is html's (folded, a self-close ignored): Vue's template folds all but the
+// first letter and a self-close ends raw text (vuesfc.ts states that list); the markup TextMate grammar
+// renders only html's form (markup-view.ts markupOf), and this grammar's highlighting is under test
+// (test/textmate-dialect.ts section 5). The scopes are the ones the Vue extension's injections give.
+// test/fixtures/vuesfc.ts builds a single-file component on these pieces.
+import { type EmbedDecl, token, rule, defineGrammar, many, opt, alt, seq, oneOf, noneOf, range, star, plus, anyChar, adjacent } from '../../src/api.ts';
+import type { ElementRegion, MarkupFacts } from '../../src/grammar/types.ts';
+import { tokens as H, markup as htmlMarkup, elements as htmlElements, markupRules } from '../../html.ts';
+
+const word = oneOf(range('A', 'Z'), range('a', 'z'), range('0', '9'), '_');
+const space = oneOf('\t', '\n', '\f', '\r', ' ');
+const { Name, VoidName, AttrValue, UnquotedValue, Text, RawText, Comment } = H;
+
+// A long-form directive's name `v-…` (declared before Part: it wins the tie on `v-model`).
+const DirName = token(seq('v-', plus(oneOf(range('a', 'z'), range('0', '9'), '-'))));
+// A part of an attribute's name: a plain name, a directive's argument part or modifier (no `:` or `.`:
+// those separate the parts).
+const Part = token(seq(oneOf(range('a', 'z'), range('A', 'Z'), '_'), star(oneOf(word, '-'))));
+// An attribute name that begins with no part's or directive punctuation's character.
+const Generic = token(seq(
+  noneOf(space, '/', '>', '=', '"', "'", '<', '`', range('a', 'z'), range('A', 'Z'), '_', ':', '.', '@', '#', '[', '!', '?'),
+  star(noneOf(space, '/', '>', '=', '"', "'", '<', '`')),
+));
+// A dynamic argument `[expr]`: ended at the first `]`, as Vue's InDirDynamicArg state.
+const DynArg = token(seq('[', star(noneOf(']', '"', "'", '>')), ']'));
+// Vue ends an interpolation at the first `}}` without reading the expression.
+const Interpolation = token(seq('{{', star(anyChar(), { greedy: false }), '}}'));
+
+const Value = rule(() => [['=', alt(AttrValue, UnquotedValue)]]);
+// An argument's part is any name: one that begins `v-` lexes as a DirName (`:v-if`, `:v-model`).
+const Arg = rule(() => [[alt(Part, DirName), many(adjacent, ':', adjacent, alt(Part, DirName))], [DynArg]]);
+const Shorthand = rule(() => [':', '@', '.']);
+const DirHead = rule(() => [
+  [alt('v-if', 'v-else-if', 'v-else', 'v-for')],
+  [DirName, opt(adjacent, ':', adjacent, Arg)],
+  [Shorthand, adjacent, Arg],
+  ['#', opt(adjacent, Arg)],
+]);
+const Directive = rule(() => [[DirHead, many(adjacent, '.', adjacent, Part), opt(Value)]]);
+const Attr = rule(() => [
+  Directive,
+  [Part, many(adjacent, ':', adjacent, Part), opt(Value)],
+  [Generic, opt(Value)],
+]);
+const { Element, Node, Document } = markupRules({ TagName: Name, Attr, text: [Interpolation] });
+
+export const tokens = { DirName, Part, Name, VoidName, Generic, DynArg, Interpolation, AttrValue, UnquotedValue, Text, RawText, Comment };
+export const rules = { Value, Arg, Shorthand, DirHead, Directive, Attr, Node, Element, Document };
+// html's root region: the attribute names are the rules' tokens (no attribute-name tag token), `{{ }}` a
+// text token, void names case-sensitive.
+export const elements: ElementRegion = {
+  ...htmlElements,
+  tagTokens: [{ token: 'UnquotedValue', after: '=' }],
+  textTokens: [...(htmlElements.textTokens ?? []), { token: 'Interpolation' }],
+  voidTags: { ...htmlElements.voidTags!, ignoreCase: false },
+};
+// html's highlight facts without its optional end tags (a Vue template has none).
+const { optionalEndTags: _, ...facts } = htmlMarkup;
+export const markup: MarkupFacts = facts;
+
+const name = 'entity.other.attribute-name.html.vue', sep = 'punctuation.separator.key-value.html.vue';
+const ts = { language: 'source.ts', include: 'source.ts#expression', scope: 'source.ts.embedded.html.vue' };
+export const scopes: Record<string, string[]> = {
+  'punctuation.definition.tag': ['<', '>', '/'],
+  'keyword.control.loop.vue': ['v-for'],
+  'keyword.control.conditional.vue': ['v-if', 'v-else-if', 'v-else'],
+  'punctuation.definition.interpolation.begin.html.vue': ['{{'],
+  'punctuation.definition.interpolation.end.html.vue': ['}}'],
+  [sep]: ['[', ']'],
+};
+export const contextualScopes = [
+  { literal: ':', within: Shorthand, scope: 'punctuation.attribute-shorthand.bind.html.vue' },
+  { literal: '.', within: Shorthand, scope: 'punctuation.attribute-shorthand.bind.html.vue' },
+  { literal: '@', within: Shorthand, scope: 'punctuation.attribute-shorthand.event.html.vue' },
+  { literal: '#', within: DirHead, scope: 'punctuation.attribute-shorthand.slot.html.vue' },
+  { literal: ':', within: [DirHead, Arg], scope: sep },
+  { literal: '.', within: Directive, scope: sep },
+  { token: DirName, within: [DirHead, Arg], scope: name },
+  { token: Part, within: [Arg, Directive], scope: name },
+];
+export const embeds: EmbedDecl[] = [
+  { token: AttrValue, within: Directive, ...ts },
+  { token: UnquotedValue, within: Directive, ...ts },
+  { token: DynArg, within: Arg, ...ts },
+  { token: Interpolation, ...ts },
+  { token: AttrValue, when: { sibling: Part, text: 'style' }, language: 'source.css', include: 'source.css#rule-list-innards' },
+];
+const tagScopes = [
+  { scope: 'meta.tag', excludes: ['meta.attribute', 'meta.ng-binding', 'entity.name.tag.pug', 'attribute_value', 'source.tsx', 'source.js.jsx'] },
+  { scope: 'meta.element', excludes: ['meta.attribute'] },
+];
+const injectTo = ['text.html.vue', 'text.html.markdown', 'text.html.derivative', 'text.pug'];
+
+export default defineGrammar({
+  name: 'vuetpl',
+  scopeName: 'text.html.vue',
+  tokens,
+  rules,
+  entry: Document,
+  scopes,
+  contextualScopes,
+  embeds,
+  manifest: {
+    injections: [
+      { scopeName: 'vue.interpolations', repoKey: 'vue-interpolations', contribute: ['Interpolation'], injectTo,
+        selector: [
+          { scope: 'text.html.derivative', excludes: ['comment.block'] },
+          { scope: 'text.html.markdown', excludes: ['comment.block'] },
+          { scope: 'text.pug', excludes: ['comment', 'string.comment'] },
+        ] },
+      { scopeName: 'vue.directives', repoKey: 'vue-directives', contribute: [{ embed: 'style' }, 'Directive'], injectTo,
+        selector: tagScopes, host: { attributeDelimiters: ['(', ',', ')'] } },
+    ],
+  },
+  elements,
+  markup,
+});

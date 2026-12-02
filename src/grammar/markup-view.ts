@@ -86,7 +86,6 @@ export function refuseTemplateFacts(m: MarkupConfig, generator: string): void {
     ...((m.rootRawText ?? []).some((r) => r.tags !== '*' || r.unlessAttribute) ? ['a named or conditional `elements.root.rawText` entry'] : []),
     ...(m.rawText?.ignoreCase === false ? ['case-sensitive raw-text names'] : []),
     ...(m.rawText?.ignoreSelfClose === false ? ['a raw-text tag that may self-close'] : []),
-    ...(m.voidTagsExact ? ['case-sensitive void names'] : []),
   ];
   if (what.length) throw new Error(`${generator}: ${what.join(', ')}: only the TextMate grammar renders it so far (the root region's generators, landing 7)`);
 }

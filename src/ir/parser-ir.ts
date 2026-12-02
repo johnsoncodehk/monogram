@@ -1048,7 +1048,8 @@ export type ContainerPlan = {
 };
 /** The container arm's steps: its start tag with the name kept in the register, its content while no
  *  trigger start tag follows, then its end tag with the same name or, for an optional end, nothing
- *  (the interpreter's matchMarkupContainer: an ordered choice, the end tag first). */
+ *  (the interpreter's matchMarkupContainer: an ordered choice, the end tag first). A grammar with no
+ *  optional end tags has neither test: its content runs while it matches and its end tag is required. */
 function markupArmSteps(c: MarkupContainer, stepOf: (e: RuleExpr) => Step, named: (e: RuleExpr, s: Step) => Step): Step[] {
   if (c.items.some((it) => it.type === 'op' || it.type === 'prefix' || it.type === 'postfix')) throw new Error('portable: markup mode: an operator in the container arm');
   const at = (i: number): Step => stepOf(c.items[i]!);
@@ -1058,10 +1059,11 @@ function markupArmSteps(c: MarkupContainer, stepOf: (e: RuleExpr) => Step, named
   for (let i = 0; i < c.contentIdx; i++) { open.push(at(i)); if (i === c.openNameIdx) break; }
   const inside: Step[] = [test('open')];
   for (let i = c.openNameIdx + 1; i < c.contentIdx; i++) inside.push(at(i));
-  inside.push(named(content, { t: 'star', step: { t: 'seq', steps: [test('more'), stepOf(content.body)] } }));
+  const optional = c.optionalEnd.size > 0;
+  inside.push(named(content, { t: 'star', step: optional ? { t: 'seq', steps: [test('more'), stepOf(content.body)] } : stepOf(content.body) }));
   const close: Step[] = [];
   for (let i = c.closeStart; i < c.items.length; i++) { close.push(at(i)); if (i === c.closeNameIdx) close.push(test('same')); }
-  inside.push({ t: 'alt', branches: [close, [test('optional')]] });
+  if (optional) inside.push({ t: 'alt', branches: [close, [test('optional')]] }); else inside.push(...close);
   return [...open, { t: 'mk', steps: inside }];
 }
 
@@ -3747,6 +3749,8 @@ export const REC_S_LIT = 0, REC_S_COMP = 1, REC_S_TOK = 2, REC_S_TPLTOK = 3, REC
   REC_S_CTX = 16, REC_S_SHARED = 17, REC_S_WHEN = 18, REC_S_MK = 19, REC_S_MKTEST = 20, REC_S_FLAG = 21, REC_S_ADJ = 22;
 // A markup container's test (REC_S_MKTEST's operand), by MkOp.
 export const MK_OPS: readonly MkOp[] = ['open', 'more', 'same', 'optional'];
+/** The container tests a plan has (markupArmSteps): `more` and `optional` only with optional end tags. */
+export const mkOpsOf = (c: ContainerPlan): readonly MkOp[] => (c.optionalEnd.length ? MK_OPS : MK_OPS.filter((o) => o === 'open' || o === 'same'));
 // A Pratt rule's NUD arms (PrattRule.nudOrder), by tag.
 export const REC_N_TOK = 0, REC_N_BRACKET = 1, REC_N_SEQ = 2, REC_N_CAPPED = 3, REC_N_PREFIX = 4;
 // whole: the scope of an attempt is the whole input (no top-level element: the trailer's el is -1).

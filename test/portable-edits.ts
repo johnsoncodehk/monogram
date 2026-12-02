@@ -144,9 +144,10 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
   // An `adjacent` test reads the gap before a token: edits that open and close the gaps of a dotted
   // name and of a top-level entry glued to the one before (test/fixtures/adjjs.ts).
   adjjs: [{ doc: 'a.b;.c;x;', ins: [' ', '.', 'a'] }],
-  // A markup grammar whose attributes are tokens (test/fixtures/tplattr.ts): edits that split and
-  // join a directive's glued parts, open and close a tag, and make text of a keyword (`v-if`).
-  tplattr: [{ doc: '<a @u:s.o="x" v-if>v-if</a>', ins: [' ', '.', ':', '@', '<', '>', '/', '=', '"', 'v'] }],
+  // A template language whose attributes are tokens and rules (test/fixtures/vuetpl.ts): edits that
+  // split and join a directive's glued parts, open and close a tag, make text of a keyword (`v-if`),
+  // and open and close an interpolation.
+  vuetpl: [{ doc: '<a @u:s.o="x" v-if :id #d>{{ v }}v-if<Input/></a>', ins: [' ', '.', ':', '@', '#', '<', '>', '/', '=', '"', 'v', '{', '}'] }],
   // A root region (html.ts): edits that open and close tags, comments and raw-text bodies, make and
   // break an unquoted value, a void name, a self-close a raw-text tag ignores, and a tag's
   // whitespace (the relex depth does not count the root frame: the root's children anchor). ASCII
@@ -154,7 +155,7 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
   // A Vue SFC (test/fixtures/vuesfc.ts): edits that move a block in and out of the root (the root
   // frame's element count), make a template raw by its `lang` and back, and touch a raw block's
   // close tag.
-  vuesfc: [{ doc: '<template lang=""><template v-if><Input></Input><input/></template></template>\n<docs>a < b</docs><x/>', ins: [' ', '<', '>', '/', '=', '"', 'x', 'l'] }],
+  vuesfc: [{ doc: '<template lang=""><template v-if><Input :a></Input><input/></template>{{ b }}</template>\n<docs>a < b</docs><x/>', ins: [' ', '<', '>', '/', '=', '"', 'x', 'l', '{', ':'] }],
   html: [{ doc: '<p a=b c="d">x <br> y</p><!-- c --><script/>a</b></script><ul><li>z</ul>', ins: [' ', '<', '>', '/', '!', '-', '=', '"', 'x', '\n', '\t'] }],
   yaml: [
     { doc: 'a: 1\nb:\n  - c\n  - d # n\ne: [f, {g: h}]\n', ins: INDENT_INS },

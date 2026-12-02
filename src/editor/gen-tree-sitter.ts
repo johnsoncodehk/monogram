@@ -3105,6 +3105,7 @@ function buildMarkupTreeSitter(grammar: Grammar, grammarName: string): Omit<Tree
   const namePat = idTok ? tokenPatternSource(idTok) : '[a-zA-Z][\\w:.-]*';
   const attrNamePat = tokenPatternSource(markupAttributeNameToken(grammar, 'tree-sitter'));
   const o = m.tagOpen, c = m.tagClose, sl = m.closeMarker ?? '/';
+  if (m.voidTagsExact) throw new Error(`tree-sitter: grammar ${grammarName} compares its void names exactly (elements.voidTags.ignoreCase false), which the markup scanner, folded, does not`);
   const voidAlt = (m.voidTags ?? []).join('|');
   const cOpen = m.comment?.open ?? '<!--', cClose = m.comment?.close ?? '-->';
   const rawTags = (m.rawText?.tags ?? []).map(t => t.toLowerCase());
