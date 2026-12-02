@@ -118,7 +118,7 @@ function classBody(p: TokenPattern): string {
 
 // A delimited token `open … close` whose body is a lazy repeat and whose close may be the end of
 // the text (`seq('<!--', lazy any, altPattern('-->', end()))`): its two delimiters.
-function delimiters(p: TokenPattern, name: string): { open: string; close: string } {
+export function delimiters(p: TokenPattern, name: string): { open: string; close: string } {
   if (typeof p !== 'string' && p.type === 'seq' && p.items.length === 3) {
     const [o, body, c] = p.items;
     const close = typeof c === 'string' ? c
