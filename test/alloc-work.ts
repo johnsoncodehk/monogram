@@ -35,6 +35,7 @@ import { goTarget } from '../src/targets/target-go.ts';
 import { instrument, type SiteInfo } from './alloc-instrument.ts';
 import { scratchDir } from './scratch.ts';
 import { cachedGoBuild } from './build-cache.ts';
+import { htmlInputs } from './bench-rust-profile/html-inputs.ts';
 
 const WRITE = process.argv.includes('--write');
 const HEAP_CHILD = process.argv.indexOf('--heap-child');
@@ -51,10 +52,14 @@ const INPUTS: Record<string, string> = {
   'lib.es5.d.ts': nm('tsc-oracle/lib/lib.es5.d.ts'),
   '_tsserver.js': TSSERVER,
   '_tsserver.js ×4': (TSSERVER + '\n').repeat(4),
+  // Pages generated from this repository's pinned docs and sources (the profile's HTML inputs): text and
+  // attributes, raw-text elements, small elements.
+  ...htmlInputs(),
 };
 const GRAMMAR_INPUTS: Record<string, string[]> = {
   typescript: ['acorn.js', 'lib.es5.d.ts', '_tsserver.js', '_tsserver.js ×4'],
   javascript: ['acorn.js', '_tsserver.js', '_tsserver.js ×4'],
+  html: ['html-text.html', 'html-raw.html', 'html-dense.html'],
 };
 const LINEAR: [string, string][] = [['_tsserver.js', '_tsserver.js ×4']];
 const SITES_FOR = 'acorn.js'; // the input whose per-site table is recorded
@@ -244,6 +249,7 @@ const dir = scratchDir('alloc-work');
 const grammars: Record<string, any> = {
   typescript: (await import('../typescript.ts')).default,
   javascript: (await import('../javascript.ts')).default,
+  html: (await import('../html.ts')).default,
 };
 const measures: Measure[] = [];
 const notRun: string[] = [];
@@ -406,7 +412,8 @@ say(`Go rows measured with ${goVersion}. Which function an allocation is attribu
 say('commit: a 16 B slice growth in `(*engine).matchLit` under go1.27.4, in `(*engine).finish` under go1.26.11), so the');
 say('rows hold for this toolchain only.');
 say();
-say(`Inputs (locked npm packages): \`acorn@${pkgVersion('acorn')}\` \`dist/acorn.js\`, \`typescript@${pkgVersion('tsc-oracle')}\` \`lib/lib.es5.d.ts\` and \`lib/_tsserver.js\` (also repeated 4×: per-token counts must not grow with size).`);
+say(`Inputs (locked npm packages): \`acorn@${pkgVersion('acorn')}\` \`dist/acorn.js\`, \`typescript@${pkgVersion('tsc-oracle')}\` \`lib/lib.es5.d.ts\` and \`lib/_tsserver.js\` (also repeated 4×: per-token counts must not grow with size).`
+  + ' The html grammar\'s inputs are generated from this repository\'s docs and sources at a pinned commit (test/bench-rust-profile/html-inputs.ts): text and attributes, raw-text elements, small elements.');
 say();
 say('Modes. TS target: `parse(src)` and `parseWith(src, cstBuilder)`: one engine, run with the CST builder; `parse` adds no step of its own.');
 say('Go: `fresh` = a new');

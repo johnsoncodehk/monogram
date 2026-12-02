@@ -53,10 +53,12 @@ A_SHA=$(git rev-parse "${PROFILE_A:-cbb58a0}")
 M_SHA=$(git rev-parse "${PROFILE_M:-fa2ac4b}")
 VARIANTS="A:$A_SHA M:$M_SHA"
 # Each input is parsed by its own grammar's parser: .tsx by typescriptreact, .jsx by
-# javascriptreact, the rest by typescript. A build of another grammar than typescript lives beside
+# javascriptreact, .html by html, the rest by typescript. A build of another grammar than typescript lives beside
 # typescript's with the grammar as a suffix (mono-prof-M-typescriptreact, targets-M-javascriptreact).
-GRAMMARS="typescript typescriptreact javascriptreact"
-grammar_of() { case $1 in *.tsx) echo typescriptreact;; *.jsx) echo javascriptreact;; *) echo typescript;; esac; }
+GRAMMARS="typescript typescriptreact javascriptreact html"
+grammar_of() { case $1 in *.tsx) echo typescriptreact;; *.jsx) echo javascriptreact;; *.html) echo html;; *) echo typescript;; esac; }
+# oxc parses JavaScript and TypeScript only: the HTML inputs have no oxc row.
+not_html() { case $1 in *.html) return 1;; esac; }
 sfx() { [ "$1" = typescript ] || echo "-$1"; }
 mono() { echo "$W/mono-$1-$2$(sfx "$3")/target/release/mono-$1-$2$(sfx "$3")"; } # <prof|count> <variant> <grammar>
 
@@ -132,18 +134,22 @@ node "$H/element-inputs.ts" "${TS_CASES:-/tmp/ts-repo/tests/cases}" "$W/inputs" 
 # The control: gen-tm.ts (plain TypeScript, no element) through the typescriptreact parser. Against
 # gen-tm.ts through the typescript one it is what the element machinery costs code outside elements.
 cp "$W/inputs/gen-tm.ts" "$W/inputs/gen-tm.tsx"
+# The HTML inputs (html-inputs.ts says where each comes from and why three): text and attributes,
+# raw-text elements, small elements. They are generated from this repository's own pinned text.
+node "$H/html-inputs.ts" "$W/inputs"
+HTMLS="html-text.html html-raw.html html-dense.html"
 MAIN="checker.ts gen-tm.ts typescript.d.ts dense-semi.ts"
 ELEMENTS="jsx-corpus.tsx jsx-corpus.jsx gen-tm.tsx"
-INPUTS="$MAIN typescript.js parser.ts synth2mb.ts typescript.ts nonascii.ts dense-plus.ts $ELEMENTS"
+INPUTS="$MAIN typescript.js parser.ts synth2mb.ts typescript.ts nonascii.ts dense-plus.ts $ELEMENTS $HTMLS"
 (cd "$W/inputs" && wc -c $INPUTS && sha256sum $INPUTS)
 cd "$W/inputs"
 
 phase counts "acceptance and work counts (count builds; not profiled)"
 for f in $INPUTS; do
-  [ $HAVE_OXC = 1 ] && { lim "$OXC/oxc-once" --once "$f" || echo "CRASH $f oxc-once (exit $?)"; } | sed 's/^/C /' | tee -a "$R"
+  [ $HAVE_OXC = 1 ] && not_html "$f" && { lim "$OXC/oxc-once" --once "$f" || echo "CRASH $f oxc-once (exit $?)"; } | sed 's/^/C /' | tee -a "$R"
   # oxc-count overflows its stack on dense-plus.ts (a 1 MB left-deep `a+a+…`): that is a fact about
   # the reference, not a reason to lose the whole profile, so a crash here is recorded and the run goes on.
-  [ $HAVE_OXCCOUNT = 1 ] && { lim "$OXC/oxc-count" "$f" || echo "OXCCOUNT $f crashed (exit $?)"; } | tee -a "$R"
+  [ $HAVE_OXCCOUNT = 1 ] && not_html "$f" && { lim "$OXC/oxc-count" "$f" || echo "OXCCOUNT $f crashed (exit $?)"; } | tee -a "$R"
   for v in A M; do
     lim "$(mono prof $v "$(grammar_of "$f")")" --once "$f" | sed "s/^/$v /" | tee -a "$R" || echo "$v CRASH $f" | tee -a "$R"
     lim "$(mono count $v "$(grammar_of "$f")")" "$f" | sed "s/^/$v /" | tee -a "$R" || echo "$v COUNTCRASH $f" | tee -a "$R"
@@ -168,7 +174,7 @@ for f in $INPUTS; do
   done
   # oxc in both modes (fresh Allocator per parse; one Allocator reset between parses). A crash of the
   # reference on a pathological input is recorded, never fatal.
-  if [ $HAVE_OXCCOUNT = 1 ]; then
+  if [ $HAVE_OXCCOUNT = 1 ] && not_html "$f"; then
     for m in fresh reuse; do
       { lim "$OXC/oxc-count" --faults $m "$f" || echo "OXCFAULTSCRASH $m $f (exit $?)"; } | tee -a "$R"
     done
@@ -200,11 +206,11 @@ cg_run() { # <tag> <toggle> <cmd...>
   fi
 }
 for f in $INPUTS; do
-  if [ $HAVE_OXC = 1 ]; then
+  if [ $HAVE_OXC = 1 ] && not_html "$f"; then
     cg_run "C.parse.$f" '*oxc_prof_parse*' "$OXC/oxc-once" --once "$f"
     cg_run "C.parse-reuse.$f" '*oxc_prof_parse_reuse*' "$OXC/oxc-once" --once-reuse "$f"
   fi
-  [ $HAVE_LEX = 1 ] && cg_run "C.lex.$f" '*oxc_prof_lex*' "$OXC/oxc-lex" --once "$f" && cat "$OUT/cg/C.lex.$f.stdout" | tee -a "$R"
+  [ $HAVE_LEX = 1 ] && not_html "$f" && cg_run "C.lex.$f" '*oxc_prof_lex*' "$OXC/oxc-lex" --once "$f" && cat "$OUT/cg/C.lex.$f.stdout" | tee -a "$R"
   for v in A M; do
     if crashed $v "$f"; then skipped $v "$f"; continue; fi
     b=$(mono prof $v "$(grammar_of "$f")")
@@ -275,8 +281,8 @@ for v in A M; do
   done
 done
 TVARIANTS="A M"; [ "${PROFILE_TARGETS_REPEAT:-1}" = 1 ] && TVARIANTS="A M M2"
-# The main inputs and the element inputs only: under Callgrind the Go parse costs about 3x the Rust one.
-TINPUTS="$MAIN $ELEMENTS"
+# The main inputs, the element inputs and the HTML inputs only: under Callgrind the Go parse costs about 3x the Rust one.
+TINPUTS="$MAIN $ELEMENTS $HTMLS"
 for f in $TINPUTS; do
   for v in $TVARIANTS; do
     if crashed $v "$f"; then skipped $v "$f"; continue; fi
