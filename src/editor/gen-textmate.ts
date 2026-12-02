@@ -1,5 +1,5 @@
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
-import { markupInjectMoved, markupOf } from '../grammar/markup-view.ts';
+import { markupOf } from '../grammar/markup-view.ts';
 import { generateInjections, loweredRules, markupRulePatterns } from './tm-rule-lowering.ts';
 import type { ContextualScope, Grammar, RuleExpr, TokenDecl, TemplateBody, TokenPattern } from '../grammar/types.ts';
 import { anyTagEmbeds, attributeEmbeds, rawTextEmbed } from '../grammar/embeds.ts';
@@ -2456,7 +2456,6 @@ interface ContributesSnippet {
 export function generateContributes(grammar: Grammar): ContributesSnippet | null {
   const man = grammar.manifest;
   if (!man) return null;
-  if ('injectTo' in man) throw new Error(markupInjectMoved);
   const grammarName = nameOf(grammar);
   const scopeName = grammar.scopeName ?? `source.${grammarName}`;
   const grammars: ContributesSnippet['grammars'] = [
