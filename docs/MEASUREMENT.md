@@ -148,6 +148,16 @@ conformance cases, parsed by typescriptreact and javascriptreact; and `gen-textm
 through typescript, so its difference is what the element machinery costs code outside any
 element.
 
+Three HTML inputs ([`test/bench-rust-profile/html-inputs.ts`](../test/bench-rust-profile/html-inputs.ts)),
+parsed by the html grammar, generated from files of the locked npm packages (READMEs and changelogs as
+documents; `acorn`, `lib.es5.d.ts`, `_tsserver.js` as scripts; nothing fetched, nothing added to the
+repository): `html-text.html` (text and attributes: sections, paragraphs, lists, links),
+`html-raw.html` (raw-text elements: `<script>` bodies, a stylesheet per document as `<style>`,
+documents as `<textarea>` and `<title>`) and `html-dense.html` (small elements: tables, one cell per
+word). The three differ in where a markup lexer spends its work, which is why there are three. They
+have no oxc row (oxc does not parse HTML). `test/alloc-work.ts` records the same three for the TS and
+Go targets.
+
 ## Recorded result: Rust against oxc
 
 What is compared: monogram's Rust parser builds a **CST** (every token is a leaf) with the

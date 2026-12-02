@@ -37,6 +37,8 @@ const M = (x: number) => (Number.isFinite(x) ? (x / 1e6).toFixed(1) + 'M' : '-')
 // panicked, oxc-once's ACCEPT; monogram: ACCEPT): a rejection is a different amount of work (oxc
 // stops or recovers early), so its ratio is not a comparison. Otherwise the cell says which parser
 // rejected it (a missing verdict, a crash, counts as not accepted).
+// oxc parses JavaScript and TypeScript only: an HTML input has no oxc row anywhere.
+const noOxc = (f: string, v: string) => v === 'C' && f.endsWith('.html');
 const NAME: Record<string, string> = { C: 'oxc', A: 'A', M: 'M' };
 const rejectedBy = (f: string, ...vs: string[]): string | undefined => {
   const r = vs.filter((v) => acc[`${v}.${f}`] !== 'ACCEPT').map((v) => NAME[v]);
@@ -52,6 +54,7 @@ for (const f of files) {
   const otok = +(oxc[f]?.tokens ?? NaN);
   const cIr = ir[`C.parse.${f}`];
   for (const v of ['C', 'A', 'M']) {
+    if (noOxc(f, v)) continue;
     const t = v === 'C' ? otok : +(count[`${v}.${f}`]?.tokens ?? NaN);
     const p = ir[`${v}.parse.${f}`], l = ir[`${v}.lex.${f}`];
     const rej = rejectedBy(f, v, 'C');
@@ -65,6 +68,7 @@ console.log('tokenize (public, lex + Token mapping) Ir:', files.flatMap((f) => [
 console.log('\n## Native time (profiled build, one bench loop each; indicative) and instructions per ns');
 row(['input', 'p', 'ms', 'lex ms', 'Ir/ns'], [16, 4, 9, 9, 7]);
 for (const f of files) for (const v of ['C', 'A', 'M']) {
+  if (noOxc(f, v)) continue;
   const ms = time[`${v}.parse.${f}`]; if (!ms) continue;
   if (v === 'C' && rejectedBy(f, 'C')) { row([f, v, rejectedBy(f, 'C')], [16, 4, 9, 9, 7]); continue; }
   row([f, v, f2(ms), f2(time[`${v}.lex.${f}`]), f2(ir[`${v}.parse.${f}`] / (ms * 1e6))], [16, 4, 9, 9, 7]);
@@ -87,7 +91,8 @@ const W3 = [16, 3, 9, 9, 9, 12, 9, 12, 10, 12];
 row(['input', 'p', 'malloc', 'realloc', 'free', 'alloc B', 'B/byte', 'peak live B', 'peak/byte', 'arena/out B'], W3);
 for (const f of files) {
   const o = oxc[f];
-  if (o && rejectedBy(f, 'C')) row([f, 'C', rejectedBy(f, 'C')], W3);
+  if (noOxc(f, 'C')) { /* no oxc row */ }
+  else if (o && rejectedBy(f, 'C')) row([f, 'C', rejectedBy(f, 'C')], W3);
   else if (o) row([f, 'C', o.malloc, o.realloc, o.free, o.alloc_bytes, f1(+o.alloc_bytes / bytes[f]), o.peak_live_bytes, f1(+o.peak_live_bytes / bytes[f]), o.arena_used_bytes], W3);
   for (const v of ['A', 'M']) {
     const c = count[`${v}.${f}`]; if (!c) continue;
@@ -105,6 +110,7 @@ for (const mode of ['fresh', 'reuse']) {
   console.log(`\n### mode ${mode}`);
   row(['input', 'mode', 'p', 'Ir', 'flt/parse', 'allocs', 'alloc B', 'peak'], W4);
   for (const f of files) for (const v of ['A', 'M', 'C']) {
+    if (noOxc(f, v)) continue;
     const fl = faults[`${v}.${mode === 'fresh' ? 'warm' : 'reuse'}.${f}`];
     const irv = ir[`${v}.${mode === 'fresh' ? 'parse' : 'parse-reuse'}.${f}`];
     let allocs: string | undefined, ab: string | undefined, peak: string | undefined;
@@ -120,7 +126,7 @@ for (const mode of ['fresh', 'reuse']) {
 console.log('\n## monogram ÷ oxc: Callgrind instructions per parse (only inputs both parsers accept)');
 const W5 = [16, 6, 14, 14, 9, 14, 9];
 row(['input', 'mode', 'oxc Ir', 'M Ir', 'M ÷ oxc', 'A Ir', 'A ÷ oxc'], W5);
-for (const mode of ['reuse', 'fresh']) for (const f of files) {
+for (const mode of ['reuse', 'fresh']) for (const f of files.filter((f) => !f.endsWith('.html'))) {
   const k = (v: string) => ir[`${v}.${mode === 'fresh' ? 'parse' : 'parse-reuse'}.${f}`];
   const c = k('C');
   const cell = (v: string) => rejectedBy(f, v, 'C') ?? (Number.isFinite(k(v) / c) ? (k(v) / c).toFixed(3) : '-');
