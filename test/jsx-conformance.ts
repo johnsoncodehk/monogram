@@ -50,6 +50,11 @@ const validJsx: string[] = [
   `let a = <a b='\\' c='it"s' d="it's" />;`,
   `let a = <a b="x\ny" />;`,
   `let a = <a b={"\\\"" + 'q'} />;`,
+  // JSXAttributeValue: a JSXElement or a JSXFragment (nested, with attributes, and followed by more attributes or children)
+  `x = <a b=<c/>/>;`,
+  `x = <a b=<></>/>;`,
+  `x = <a b=<c d="1">t{e}</c> f={g} />;`,
+  `x = <a b=<c d=<e/>/>>y</a>;`,
 ];
 
 // ── Corpus 2: plain JavaScript still parses under the .jsx grammar ──
@@ -107,7 +112,7 @@ for (const c of par_fail) console.log('    DIVERGED from base (withJsx changed t
 const unsupported: [string, string][] = [
 ];
 // Invalid JSX the element region must reject.
-const invalidJsx: string[] = [`const a = <p>a > b</p>;`, `const b = <p>a } b</p>;`, `const c = <a>x;`, `x = a </ b;`, `let a = <a b="x />;`];
+const invalidJsx: string[] = [`const a = <p>a > b</p>;`, `const b = <p>a } b</p>;`, `const c = <a>x;`, `x = a </ b;`, `let a = <a b="x />;`, `x = <a b.c="1" />;`, `x = <a b= />;`, `x = <a b=<c />;`, `x = <a b=</>/>;`,];
 const overAccepted = invalidJsx.filter(weAccept);
 console.log(`\n── Corpus 5: invalid JSX must be rejected ── ${invalidJsx.length - overAccepted.length}/${invalidJsx.length}`);
 for (const c of invalidJsx.filter(jsxAccepts)) console.log('    WARNING — tsc accepts this invalid snippet: ' + JSON.stringify(c));
