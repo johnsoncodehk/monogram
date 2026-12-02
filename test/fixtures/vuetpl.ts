@@ -40,11 +40,15 @@ const DynArg = token(seq('[', star(noneOf(']', space, '/', '>', '=', '"', "'", '
 // (`a[b`, `:a.[b`), never the first, never in an argument (Vue: `:a[b` is error 27). Vue reads `<a [k>` as a plain attribute but `:[k` as error 27 (a dynamic argument with no end);
 // telling them apart needs `not(adjacent)` before a first BracketName, which TextMate's attribute
 // lowering has no pattern for, so both are rejected.
-const BracketName = token(seq('[', star(noneOf(space, '/', '>', '=', '"', "'", '<'))));
-// A name run that begins with no other piece's unit (`(e)`, `$x`, `*ngIf`, `é`, `!x`).
+// Outside a dynamic argument's `[…]` a name run stops at `.`: Vue ends an argument and each modifier
+// at every `.` (`:$x.y` is argument `$x`, modifier `y`; `:a.[b.c` modifiers `[b`, `c`).
+const BracketName = token(seq('[', star(noneOf(space, '/', '>', '=', '"', "'", '<', '.'))));
+// A name run that begins with no other piece's unit (`(e)`, `$x`, `*ngIf`, `é`, `!x`); it stops at `.`
+// and at `[`, which in an argument opens a dynamic `[…]` (`:$x[a.b]` is argument `$x[a.b]`, `:$x[b`
+// error 27).
 const Generic = token(seq(
   noneOf(space, '/', '>', '=', '"', "'", '<', range('a', 'z'), range('A', 'Z'), '_', ':', '.', '@', '#', '['),
-  star(noneOf(space, '/', '>', '=', '"', "'", '<')),
+  star(noneOf(space, '/', '>', '=', '"', "'", '<', '.', '[')),
 ));
 // Vue ends an interpolation at the first `}}` without reading the expression.
 const Interpolation = token(seq('{{', star(anyChar(), { greedy: false }), '}}'));
