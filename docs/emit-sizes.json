@@ -32,11 +32,11 @@
   "rust+recovery": 394464
  },
  "textdialect": {
-  "ts": 96505,
-  "ts+recovery": 156712,
+  "ts": 96496,
+  "ts+recovery": 156703,
   "go": 136508,
   "go+recovery": 192743,
-  "rust": 153239,
-  "rust+recovery": 234541
+  "rust": 153180,
+  "rust+recovery": 234482
  }
 }
