@@ -70,11 +70,15 @@ const Arg = rule(() => [
   [alt(Part, DirName, Generic, ':', '@', '#'), many(adjacent, alt(Part, DirName, Generic, DynArg, ':', '@', '#'))],
 ]);
 const Shorthand = rule(() => [':', '@', '.']);
+// Vue's slot directive has no modifiers: what follows a `.` of its name is part of its argument (`#a.b` is the slot
+// `a.b`, compiler-core's ondirmodifier), so the head holds it.
+const SlotRest = rule(() => [['.', many(adjacent, alt('.', Modifier))]]);
 const DirHead = rule(() => [
   [alt('v-if', 'v-else-if', 'v-else', 'v-for'), opt(adjacent, ':', opt(adjacent, Arg))],
+  ['v-slot', opt(adjacent, ':', opt(adjacent, Arg)), opt(adjacent, SlotRest)],
   [DirName, opt(adjacent, ':', opt(adjacent, Arg))],
   [Shorthand, opt(adjacent, Arg)],
-  ['#', opt(adjacent, Arg)],
+  ['#', opt(adjacent, Arg), opt(adjacent, SlotRest)],
 ]);
 // modifiers: a `.` touching the head, then a run of touching pieces; each `.` begins one, empty when
 // another `.` or the name's end follows (one run, not a list of lists: recovery repairs a run's piece)
@@ -88,7 +92,7 @@ const Attr = rule(() => [
 const { Element, Node, Document } = markupRules({ TagName: Name, Attr, text: [Interpolation, Doctype] });
 
 export const tokens = { DirName, Part, Name, VoidName, DynArg, BracketName, Generic, Modifier, Interpolation, AttrValue, UnquotedValue, Text, RawText, Comment, Doctype };
-export const rules = { Value, DynamicArg, Arg, Shorthand, DirHead, Directive, Attr, Node, Element, Document };
+export const rules = { Value, DynamicArg, Arg, Shorthand, SlotRest, DirHead, Directive, Attr, Node, Element, Document };
 // html's root region: the attribute names are the rules' tokens (no attribute-name tag token), `{{ }}` a
 // text token, void names case-sensitive.
 export const elements: ElementRegion = {

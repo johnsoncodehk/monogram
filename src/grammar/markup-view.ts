@@ -111,7 +111,8 @@ export function refuseTemplateFacts(m: MarkupConfig, generator: string): void {
     ...(m.rawText?.ignoreSelfClose === false ? ['a raw-text tag that may self-close'] : []),
     ...(m.tagNames || m.rootTagNames ? ['tag-name scopes (`highlight.tagName`)'] : []),
     ...(m.inert ? ['inert elements (`elements.inert`)'] : []),
-    ...(m.innerTagTokens ? ['a tag token tried inside a name (`elements.tagTokens` `inner`)'] : []),
+    // (a grammar whose attributes are rules is refused as that, by its own message: an inner tag token is read from them)
+    ...(m.innerTagTokens && m.attributeNameToken !== undefined ? ['a tag token tried inside a name (`elements.tagTokens` `inner`)'] : []),
   ];
   if (what.length) throw new Error(`${generator}: ${what.join(', ')}: only the TextMate grammar renders it so far (the root region's generators, landing 7)`);
 }
