@@ -200,6 +200,7 @@ const stubs: Record<string, object> = {
   'source.cssish': { scopeName: 'source.cssish', patterns: [{ begin: '\\{', end: '\\}', name: 'meta.block.cssish' }] },
   'source.scssish': { scopeName: 'source.scssish', patterns: [{ begin: '\\{', end: '\\}', name: 'meta.block.cssish' }] },
   'text.pugish': { scopeName: 'text.pugish', patterns: [{ begin: '^\\s*(\\w+)(\\()', end: '\\)', name: 'meta.tag.other.pugish' }] },
+  'source.yamlish': { scopeName: 'source.yamlish', patterns: [{ begin: '\\{', end: '\\}', name: 'meta.flow.yamlish' }] },
 };
 const injections = generateInjections(sfc).files;
 const sfcTm = await new Registry({
@@ -378,6 +379,20 @@ embedCheck('attributeLanguage: a block tag\'s attribute value is `string.quoted.
   // lookahead-end default: the element ends at the close's line though the dialect's region is open there
   embedCheck('a force-close dialect of a lookahead-end tag ends at the close (start tag on one line, across lines)',
     ['<tpl lang="pugish">', '<tpl\n lang="pugish">'].every(open => outside(`${open}\ndiv(\nqq</tpl>\nafter`)));
+  // a block of any tag (the '*' entry) ends at its own close: on one line though its language opens a construct before the
+  // close; with the start tag across lines in its `lang`'s language (the close line in the state earlier lines left, a
+  // close on the `>` line), or raw in the '*' default (a tag-looking line in it is no tag)
+  const yaml = (src: string, text: string) => sfcScopes(src, text).includes('source.yamlish');
+  embedCheck('custom block on one line: a construct its language opens before the close does not hold the close', outside('<cb lang="yamlish">{ qa</cb>\nafter'));
+  embedCheck('custom block, start tag across lines: the body is its `lang`\'s language and keeps state to the close line, which ends it',
+    yaml('<cb\n lang="yamlish">\n{ qa\nqb }</cb>\nafter', 'qb') && sfcScopes('<cb\n lang="yamlish">\n{ qa\nqb }</cb>\nafter', 'qb').includes('meta.flow.yamlish')
+    && outside('<cb\n lang="yamlish">\n{ qa\nqb }</cb>\nafter') && yaml('<cb\n lang="yamlish">{ qa</cb>\nafter', 'qa') && outside('<cb\n lang="yamlish">{ qa</cb>\nafter'));
+  embedCheck('custom block without a listed `lang`, start tag across lines: the body is raw (the \'*\' default), the block ends at its close',
+    sfcScopes('<blk\n a="1">\n<qq lang="x">\n</blk>\nafter', 'qq').includes('source.raw') && !sfcScopes('<blk\n a="1">\n<qq lang="x">\n</blk>\nafter', 'qq').some(x => x.startsWith('entity.name.tag'))
+    && outside('<blk\n a="1">\n<qq lang="x">\n</blk>\nafter'));
+  // a self-closed start tag at the root opens no block, whatever line its `/>` is on
+  embedCheck('a self-closed start tag across lines at the root opens no block (a custom block, a raw block)',
+    ['<blk\n a="1" />\n<qq>', '<scr\n a="1" />\n<qq>', '<cb\n lang="yamlish"\n/>\n<qq>'].every(src => sfcScopes(src, 'qq').some(x => x.startsWith('entity.name.tag'))));
 }
 
 // An unquoted `lang` value is a value: it selects the dialect like a quoted one (and the default does not take it), in a

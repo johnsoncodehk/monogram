@@ -2216,10 +2216,17 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // then the body, bounded as the single-line path bounds it (`bodyBound`). Mirrors the
   // official grammar's #multi-line-script-tag-stuff. Mutually exclusive with the single-line
   // begin (this requires NO `>` on the opening line), so the single-line path is untouched.
-  const emitRawMultiline = (R: RawSet, tag: string, defaultEmbed: string, langs: Dialect[], claimed: string, forceClose: boolean, markup?: MarkupBody) => {
-    const { sOpen, sClose, sName, sfx } = tagScopes(R.sfx, entryOf(R.names, tag, R.fold));
-    const tagRe = R.fold ? caseFoldLiteralSource(tag) : escapeRegex(tag);   // the tag-name pattern (see emitRaw)
-    const closeAhead = `${o}${slash}${tagRe}(?:[\\s${ccClose}]|$)`;      // `</tag` then ws / `>` / EOL (a DEFERRED `>` on a later line, tmbundle#97)
+  // `el`: the element the rule draws: its repository key and scope, its tag scopes, the start of its begin (`<` and the name,
+  // groups 1 and 2), the name its close tag repeats (`close`: the literal, or `\\2` for an element of any name) and the name
+  // pattern the arms inside bound their body at (`inner`: the arms are sub-rules, which cannot read the begin's captures).
+  interface MlElement { key: string; name: string; scopes: TagScopes; open: string; close: string; inner: string }
+  const emitRawMultiline = (R: RawSet, el: MlElement, defaultEmbed: string, langs: Dialect[], claimed: string, forceClose: boolean, markup?: MarkupBody) => {
+    const { sOpen, sClose, sName } = el.scopes;
+    const closeAhead = `${o}${slash}${el.inner}(?:[\\s${ccClose}]|$)`;   // `</tag` then ws / `>` / EOL (a DEFERRED `>` on a later line, tmbundle#97)
+    // a start tag that closes itself (`/>`) opens no body where the set says so (the root's blocks): the attr phase takes the
+    // `/`, and the element (and a dialect's region) ends right after it. Not at a close tag that follows a `/>`: the element
+    // is innermost there when a body of any name ended at another element's close (`<br/></p>`), which is not its end
+    const tagEnd = R.selfCloses ? `(${slash}?${c})` : `(${c})`, selfClosed = R.selfCloses ? `|(?<=${slash}${c})(?!${o}${slash})` : '';
     // The body after `>`, bounded at `</tag`. Content on the `>` line that shares it with the close is CAPTURED and run
     // through the embed in isolation (the `-inline` twin), so a construct the embed leaves open there cannot reach across
     // the close: a region's lookahead `end` is not tried while the embed's own region is innermost. A body over lines is
@@ -2236,32 +2243,32 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const stop = [claimed, markup?.rawLang ?? ''].filter(Boolean).join('|');
     const pats: TmPattern[] = [
       // attr phase: consume the start tag until a recognised `lang=` (left for a lang region) or `>`
-      { name: `meta.tag.${sfx}`, begin: `\\G${stop ? `(?!${stop})` : ''}`, end: stop ? `(?=${stop})|(${c})` : `(${c})`, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] },
+      { name: `meta.tag.${el.scopes.sfx}`, begin: `\\G${stop ? `(?!${stop})` : ''}`, end: stop ? `(?=${stop})|${tagEnd}` : tagEnd, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] },
     ];
     for (const d of langs) {            // per-lang: lookahead-selected (works across lines)
       pats.push({
         begin: `(?=${d.sel})`,
-        end: `(?=${closeAhead})`,
-        patterns: [{ begin: `\\G`, end: `(${c})`, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] }, ...content(d.language, d.forceClose, d.drawn)],
+        end: `(?=${closeAhead})${selfClosed}`,
+        patterns: [{ begin: `\\G`, end: tagEnd, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] }, ...content(d.language, d.forceClose, d.drawn)],
       });
     }
     // default (no recognised lang). For a MARKUP body's tag: a `lang` the condition refuses is the raw default, drawn by the
     // markup body's patterns; the start tag's `>` reached without one opens the markup body (one lookahead-`end` region:
     // its nested regions of the tag's own name hold their close tags, so the first close the region meets is its own).
     if (markup) {
-      pats.push({ begin: `(?=${markup.rawLang})`, end: `(?=${closeAhead})`, patterns: [{ begin: '\\G', end: `(${c})`, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] }, ...content(defaultEmbed, forceClose, [{ include: `#${markup.body}` }])] });
+      pats.push({ begin: `(?=${markup.rawLang})`, end: `(?=${closeAhead})${selfClosed}`, patterns: [{ begin: '\\G', end: tagEnd, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] }, ...content(defaultEmbed, forceClose, [{ include: `#${markup.body}` }])] });
       pats.push({ begin: `(?<=${c})`, end: `(?=${closeAhead})`, ...(markup.scope ? { contentName: markup.scope } : {}), patterns: [{ include: `#${markup.body}` }] });
     } else pats.push(...content(defaultEmbed, forceClose));
-    repository[`${R.kp}raw-${tag}-ml`] = {
-      name: `meta.${tag}.${sfx}`,
-      begin: `(${o})(${tagRe})\\b(?!${attrRun}${c})`,                    // `<tag` with NO `>` (outside quotes) on this line
+    repository[el.key] = {
+      name: el.name,
+      begin: `${el.open}\\b(?!${attrRun}${c})`,                    // `<tag` with NO `>` (outside quotes) on this line
       beginCaptures: { '1': { name: sOpen }, '2': { name: sName(2) } },
       // the close tag; one whose `>` is not on its line ends the element before it, and the host's tag rule draws it
-      end: `(${o}${slash})(${tagRe})\\s*(${c})|(?=${closeAhead})`,
+      end: `(${o}${slash})(${el.close})\\s*(${c})|(?=${o}${slash}${el.close}(?:[\\s${ccClose}]|$))${selfClosed}`,
       endCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': { name: sClose } },
       patterns: pats,
     };
-    R.out.push({ include: `#${R.kp}raw-${tag}-ml` });
+    R.out.push({ include: `#${el.key}` });
   };
   // The raw-text elements: at the top level the root's own list decides (when declared: Vue's blocks), inside a root
   // tag's markup body the region's list (`rawText`); without a root list the region's list decides everywhere (HTML).
@@ -2278,14 +2285,32 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       name: `meta.block.${L}`,
       begin: `(${o})${ahead}${voids}(${namePat})\\b${lang === undefined ? '' : `(?=${attrRun}${langAttr([lang])})`}(${attrRun})(?<!${slash})(${c})`,
       beginCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': { patterns: [{ include: '#attribute' }] }, '4': { name: sClose } },
-      // the close tag; one whose `>` is not on its line ends the block before it, and the host's tag rule draws it
-      end: `(${o}${slash})(\\2)\\s*(${c})|(?=${o}${slash}\\2(?:[\\s${ccClose}]|$))`,
-      endCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': { name: sClose } },
+      // the close tag, with the content before it on its line (capture 1, the embed); one whose `>` is not on its line
+      // ends the block before it, and the host's tag rule draws it. The end is tried only where the block is the innermost
+      // region (the embed at its top level, the state a fresh read of the capture starts in), so the content is drawn as
+      // the region would draw it, except that a construct the embed opens before the close on that line (a `{`, a
+      // string) cannot reach across it: the block ends at its own close, as the raw text does.
+      end: `(.*?)(?:(${o}${slash})(\\2)\\s*(${c})|(?=${o}${slash}\\2(?:[\\s${ccClose}]|$)))`,
+      endCaptures: { '1': { name: scope, patterns: [{ include: scope }] }, '2': { name: sOpen }, '3': { name: sName(3) }, '4': { name: sClose } },
       contentName: scope,
       patterns: embedPatterns(scope),
     };
     return { include: `#${key}` };
   });
+  // A root block of ANY tag whose start tag is across lines (its `>` on a later line), one rule per root name entry: the
+  // multi-line rule with the name captured; the element ends at its own close (`\2`), and its `lang` dialects are the '*'
+  // embeds'. The arms inside (a dialect's region, the body) are sub-rules, which cannot read the name: they end at the
+  // first close tag their embed leaves to them (`</` and a name), and the element's own end decides whether that is its
+  // close. A body in a language with no close tag at its top level (JSON, YAML, text) is drawn whole; one in a markup
+  // language that meets another element's close at its top level is plain from there to the block's close.
+  const anyBlockMultiline = () => {
+    const dialects: Dialect[] = anyTagEmbeds(grammar).flatMap(e => Object.entries(e.lang ?? {}).map(([value, language]) => ({ key: value, sel: langAttr([value]), language, forceClose: !!e.forceClose })));
+    const forceClose = !!anyTagEmbeds(grammar).find(e => e.language !== undefined)?.forceClose;
+    const claimed = dialects.length ? langAttr(dialects.map(d => d.key)) : '';
+    nameLooks(rootNames).forEach(({ ahead, e }, i) => emitRawMultiline(topSet,
+      { key: lookKey('any-block-ml', i), name: `meta.block.${L}`, scopes: tagScopes(L, e), open: `(${o})${ahead}${voids}(${namePat})`, close: '\\2', inner: namePat },
+      rawBody(any!.token), dialects, claimed, forceClose));
+  };
   const topSet: RawSet = rootList.length ? { sfx: L, kp: '', out: top, fold: false, selfCloses: true, region: false, names: rootNames } : { sfx: L, kp: '', out: top, ...regionShape, region: true, names: rootNames };
   // The body of a raw tag no embed of its own gives a language: a root block of any tag (the root's '*' entry) has the
   // '*' embed's `language`; else (and without one) the raw token's own scope, in the `begin/while` force-close shape.
@@ -2319,7 +2344,10 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     // dialect regions FIRST (they require their attribute value), default LAST.
     for (const d of dialects) emitRaw(R, `${R.kp}raw-${tag}-${d.key}`, tag, d.language, d.sel, d.forceClose, '', d.drawn);
     emitRaw(R, `${R.kp}raw-${tag}`, tag, language, undefined, forceClose, notDefault, markup && [{ include: `#${markup.body}` }]);
-    emitRawMultiline(R, tag, language, dialects, notDefault, forceClose, markup);   // multi-line start-tag variant (one per tag, all langs inside)
+    const tagRe = R.fold ? caseFoldLiteralSource(tag) : escapeRegex(tag);   // the tag-name pattern (see emitRaw)
+    const scopes = tagScopes(R.sfx, entryOf(R.names, tag, R.fold));
+    const el: MlElement = { key: `${R.kp}raw-${tag}-ml`, name: `meta.${tag}.${scopes.sfx}`, scopes, open: `(${o})(${tagRe})`, close: tagRe, inner: tagRe };
+    emitRawMultiline(R, el, language, dialects, notDefault, forceClose, markup);   // multi-line start-tag variant (one per tag, all langs inside)
   };
   // A root tag whose body is MARKUP when its attribute condition holds (`root.rawText` with `unlessAttribute`, Vue's
   // `<template>` without `lang`): a region whose content is the BODY patterns below, under the embed's `language` as its
@@ -2386,7 +2414,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     : (regionRaw?.tags ?? []).map(tag => ({ tag, token: regionRaw!.token }));
   const seen = new Set(markupTags.map(t => t.tag));
   for (const { tag, token } of topRaw) if (!seen.has(tag)) { seen.add(tag); emitRawTag(topSet, tag, token); }
-  if (any) top.push(...anyBlock('any-block', undefined, rawBody(any.token)));
+  if (any) { top.push(...anyBlock('any-block', undefined, rawBody(any.token))); anyBlockMultiline(); }
   // inside a markup body: the region's raw tags
   if (markupTags.length) for (const tag of regionRaw?.tags ?? []) emitRawTag(bodySet, tag, regionRaw!.token);
 
