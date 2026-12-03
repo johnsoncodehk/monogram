@@ -168,8 +168,8 @@ embedCheck('<script>: `</div>` inside a JS string does not end the embed',
   const tshapes = (attr: string) => shapes(attr).map(s => s.replaceAll('const a = 1', '<b>x</b>'));
   embedCheck('<script type>: a template type (`text/x-template`, `TEXT/HTML`, `text/ng-template`) is this document\'s markup and ends at its close',
     ["type='text/x-template'", 'type=TEXT/HTML', 'type="text/ng-template"'].every(a => tshapes(a).every(src => tag(src) && ends(src))));
-  embedCheck('<script type>: none, empty, a JavaScript MIME type or `module`, in any case, is JS',
-    ['data-a="1"', 'type=""', 'type="Module"', 'type=text/javascript', "type='APPLICATION/X-JAVASCRIPT'"].every(a => shapes(a).every(js)));
+  embedCheck('<script type>: none, empty, a JavaScript MIME type, `module` or `text/babel`, in any case, is JS',
+    ['data-a="1"', 'type=""', 'type="Module"', 'type=text/javascript', "type='APPLICATION/X-JAVASCRIPT'", 'type="Text/Babel"'].every(a => shapes(a).every(js)));
 }
 if (official) {
   const off = (await loadEmbedding(officialPath))!;
