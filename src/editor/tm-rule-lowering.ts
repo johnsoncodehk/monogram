@@ -46,7 +46,7 @@ import { attributeEmbeds, contentEmbeds, rawTextEmbed } from '../grammar/embeds.
 
 import { tokenPatternFirstCharSet, tokenPatternToRegex } from '../grammar/token-pattern.ts';
 import { escapeRegex } from '../grammar/grammar-utils.ts';
-import { markupOf } from '../grammar/markup-view.ts';
+import { attributeAssignOf, markupOf } from '../grammar/markup-view.ts';
 import { quoteScope } from './highlight-roles.ts';
 
 // What an embed tells the lowering: the language, what tokenizes the content, the scope over it.
@@ -95,7 +95,7 @@ class Lowering {
     this.g = g;
     this.suffix = suffix;
     this.valuePatterns = valuePatterns;
-    this.assign = (g.elements?.tagTokens ?? []).find((t): t is { token: string; after: string } => typeof t !== 'string')?.after;
+    this.assign = g.elements ? attributeAssignOf(g.elements) : undefined;
   }
 
   token(name: string): TokenDecl | undefined { return this.g.tokens.find(t => t.name === name); }

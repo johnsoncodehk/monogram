@@ -36,8 +36,8 @@ const Part = token(seq(oneOf(range('a', 'z'), range('A', 'Z'), '_'), star(oneOf(
 // A dynamic argument `[expr]`: ended at the first `]`, as Vue's InDirDynamicArg state, which a blank, `/`,
 // `>` or `=` ends with error 27 (declared before BracketName: it wins the tie on `[k]`).
 const DynArg = token(seq('[', star(noneOf(']', space, '/', '>', '=', '"', "'", '<')), ']'));
-// A name run that begins with `[` and is no closed `[…]`: a later piece of a plain name or a modifier
-// (`a[b`, `:a.[b`), never the first, never in an argument (Vue: `:a[b` is error 27). Vue reads `<a [k>` as a plain attribute but `:[k` as error 27 (a dynamic argument with no end);
+// A name run that begins with `[` and is no closed `[…]`: a later piece of a plain name
+// (`a[b`), never the first, never in an argument (Vue: `:a[b` is error 27). Vue reads `<a [k>` as a plain attribute but `:[k` as error 27 (a dynamic argument with no end);
 // telling them apart needs `not(adjacent)` before a first BracketName, which TextMate's attribute
 // lowering has no pattern for, so both are rejected.
 // Outside a dynamic argument's `[…]` a name run stops at `.`: Vue ends an argument and each modifier
@@ -50,6 +50,11 @@ const Generic = token(seq(
   noneOf(space, '/', '>', '=', '"', "'", '<', range('a', 'z'), range('A', 'Z'), '_', ':', '.', '@', '#', '['),
   star(noneOf(space, '/', '>', '=', '"', "'", '<', '.', '[')),
 ));
+// A modifier: after a `.` inside a name, the text up to the next `.` or the name's end, whatever it holds (Vue's
+// InDirModifier state: `[`, `]`, `:`, `@` are its characters: `:a.[b.c]` has the modifiers `[b` and `c]`). Whether a `[`
+// opens an argument's `[…]` or is a modifier's character is decided by the `.` before it, so this token is read only
+// there (`elements.tagTokens`, `inner`: a `.` at a name's start is the prop shorthand, and what follows it an argument).
+const Modifier = token(plus(noneOf(space, '/', '>', '=', '"', "'", '<', '.')));
 // Vue ends an interpolation at the first `}}` without reading the expression.
 const Interpolation = token(seq('{{', star(anyChar(), { greedy: false }), '}}'));
 
@@ -65,30 +70,34 @@ const Arg = rule(() => [
   [alt(Part, DirName, Generic, ':', '@', '#'), many(adjacent, alt(Part, DirName, Generic, DynArg, ':', '@', '#'))],
 ]);
 const Shorthand = rule(() => [':', '@', '.']);
+// Vue's slot directive has no modifiers: what follows a `.` of its name is part of its argument (`#a.b` is the slot
+// `a.b`, compiler-core's ondirmodifier), so the head holds it.
+const SlotRest = rule(() => [['.', many(adjacent, alt('.', Modifier))]]);
 const DirHead = rule(() => [
   [alt('v-if', 'v-else-if', 'v-else', 'v-for'), opt(adjacent, ':', opt(adjacent, Arg))],
+  ['v-slot', opt(adjacent, ':', opt(adjacent, Arg)), opt(adjacent, SlotRest)],
   [DirName, opt(adjacent, ':', opt(adjacent, Arg))],
   [Shorthand, opt(adjacent, Arg)],
-  ['#', opt(adjacent, Arg)],
+  ['#', opt(adjacent, Arg), opt(adjacent, SlotRest)],
 ]);
 // modifiers: a `.` touching the head, then a run of touching pieces; each `.` begins one, empty when
 // another `.` or the name's end follows (one run, not a list of lists: recovery repairs a run's piece)
-const Directive = rule(() => [[DirHead, opt(adjacent, '.', many(adjacent, alt('.', Part, DirName, Generic, DynArg, BracketName, ':', '@', '#'))), opt(Value)]]);
+const Directive = rule(() => [[DirHead, opt(adjacent, '.', many(adjacent, alt('.', Modifier))), opt(Value)]]);
 const Attr = rule(() => [
   Directive,
-  [Part, many(adjacent, alt(Part, DirName, Generic, DynArg, BracketName, ':', '.', '@', '#')), opt(Value)],
-  [alt(Generic, DynArg), many(adjacent, alt(Part, DirName, Generic, DynArg, BracketName, ':', '.', '@', '#')), opt(Value)],
+  [Part, many(adjacent, alt(Part, DirName, Generic, DynArg, BracketName, Modifier, ':', '.', '@', '#')), opt(Value)],
+  [alt(Generic, DynArg), many(adjacent, alt(Part, DirName, Generic, DynArg, BracketName, Modifier, ':', '.', '@', '#')), opt(Value)],
 ]);
 // `{{ }}` and a DOCTYPE (html's text token: Vue drops one anywhere without an error) are nodes of their own
 const { Element, Node, Document } = markupRules({ TagName: Name, Attr, text: [Interpolation, Doctype] });
 
-export const tokens = { DirName, Part, Name, VoidName, DynArg, BracketName, Generic, Interpolation, AttrValue, UnquotedValue, Text, RawText, Comment, Doctype };
-export const rules = { Value, DynamicArg, Arg, Shorthand, DirHead, Directive, Attr, Node, Element, Document };
+export const tokens = { DirName, Part, Name, VoidName, DynArg, BracketName, Generic, Modifier, Interpolation, AttrValue, UnquotedValue, Text, RawText, Comment, Doctype };
+export const rules = { Value, DynamicArg, Arg, Shorthand, SlotRest, DirHead, Directive, Attr, Node, Element, Document };
 // html's root region: the attribute names are the rules' tokens (no attribute-name tag token), `{{ }}` a
 // text token, void names case-sensitive.
 export const elements: ElementRegion = {
   ...htmlElements,
-  tagTokens: [{ token: 'UnquotedValue', after: '=' }],
+  tagTokens: [{ token: 'UnquotedValue', after: '=' }, { token: 'Modifier', after: '.', inner: true }],
   textTokens: [...(htmlElements.textTokens ?? []), { token: 'Interpolation' }],
   voidTags: { ...htmlElements.voidTags!, ignoreCase: false },
 };
@@ -116,7 +125,8 @@ export const contextualScopes = [
   { literal: ':', within: [DirHead, Arg, DynamicArg], scope: sep },
   { literal: '.', within: Directive, scope: sep },
   { token: DirName, within: [DirHead, Arg, DynamicArg], scope: name },
-  { token: Part, within: [Arg, DynamicArg, Directive], scope: name },
+  { token: Part, within: [Arg, DynamicArg], scope: name },
+  { token: Modifier, within: Directive, scope: name },
 ];
 export const embeds: EmbedDecl[] = [
   { token: AttrValue, within: Directive, ...ts },

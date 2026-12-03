@@ -27,7 +27,7 @@ export default defineGrammar({
   name: 'vuetpl-inert',
   scopeName: 'text.html.vue',
   tokens: { ...V, AttrName: H.AttrName },
-  rules: { Value: R.Value, DynamicArg: R.DynamicArg, Arg: R.Arg, Shorthand: R.Shorthand, DirHead: R.DirHead, Directive: R.Directive, VueAttr: R.Attr, PlainAttr: htmlRules.Attr, Attr, Node, Element, Document },
+  rules: { Value: R.Value, DynamicArg: R.DynamicArg, Arg: R.Arg, Shorthand: R.Shorthand, SlotRest: R.SlotRest, DirHead: R.DirHead, Directive: R.Directive, VueAttr: R.Attr, PlainAttr: htmlRules.Attr, Attr, Node, Element, Document },
   entry: Document,
   scopes,
   contextualScopes,
@@ -44,7 +44,7 @@ export const sfc = defineGrammar({
   name: 'vuesfc-inert',
   scopeName: 'source.vuesfc',
   tokens: { ...V, AttrName: H.AttrName, BlockText },
-  rules: { Value: R.Value, DynamicArg: R.DynamicArg, Arg: R.Arg, Shorthand: R.Shorthand, DirHead: R.DirHead, Directive: R.Directive, VueAttr: R.Attr, PlainAttr: htmlRules.Attr, Attr, Node: S.Node, Element: S.Element, Document: S.Document },
+  rules: { Value: R.Value, DynamicArg: R.DynamicArg, Arg: R.Arg, Shorthand: R.Shorthand, SlotRest: R.SlotRest, DirHead: R.DirHead, Directive: R.Directive, VueAttr: R.Attr, PlainAttr: htmlRules.Attr, Attr, Node: S.Node, Element: S.Element, Document: S.Document },
   entry: S.Document,
   scopes: { 'punctuation.definition.tag': ['<', '>', '/'] },
   elements: {

@@ -31,7 +31,23 @@ export function codeRegionOf(grammar: Pick<Grammar, 'elements'>): CodeElementReg
 
 /** The attribute assign of a region: the literal its `tagTokens` entry with `after` is tried after. */
 export const attributeAssignOf = (el: Pick<ElementRegion, 'tagTokens'>): string | undefined =>
-  (el.tagTokens ?? []).find((t): t is { token: string; after: string } => typeof t !== 'string')?.after;
+  (el.tagTokens ?? []).find((t): t is { token: string; after: string } => typeof t !== 'string' && !t.inner)?.after;
+
+/** The tag tokens of a region tried only after a literal inside a name (`tagTokens` entries with `inner`). */
+export const innerTagTokensOf = (el: Pick<ElementRegion, 'tagTokens'>): { token: string; after: string }[] =>
+  (el.tagTokens ?? []).filter((t): t is { token: string; after: string; inner: true } => typeof t !== 'string' && !!t.inner);
+
+/** An `inner` tag token's test, as units: the literal it follows, and the units that are not inside a name when they
+ *  stand before that literal (the attribute quotes, the tag open, the close marker, the attribute assign), besides the ASCII blanks. One-unit literals only. */
+export function innerTagTokenPlan(el: Pick<ElementRegion, 'tagTokens' | 'attributeQuotes' | 'tagOpen' | 'closeMarker'>, e: { token: string; after: string }): { after: number; outside: number[] } {
+  const one = (what: string, s: string): number => {
+    if (s.length !== 1 || s.charCodeAt(0) > 127) throw new Error(`elements.tagTokens: '${e.token}' (inner): ${what} '${s}' must be one ASCII unit`);
+    return s.charCodeAt(0);
+  };
+  const assign = attributeAssignOf(el);
+  const outside = [...(el.attributeQuotes ?? []).map((q) => one('the attribute quote', q)), one('tagOpen', el.tagOpen), one('closeMarker', el.closeMarker), ...(assign !== undefined ? [one('the attribute assign', assign)] : [])];
+  return { after: one('after', e.after), outside: [...new Set(outside)] };
+}
 
 /** The value texts under which a root raw-text entry's attribute condition holds: each value as
  *  written, and inside each pair of the region's `attributeQuotes` (a quoted value means its text
@@ -145,6 +161,8 @@ export function refuseTemplateFacts(m: MarkupConfig, generator: string): void {
     ...(m.rawText?.ignoreSelfClose === false ? ['a raw-text tag that may self-close'] : []),
     ...(m.tagNames || m.rootTagNames ? ['tag-name scopes (`highlight.tagName`)'] : []),
     ...(m.inert ? ['inert elements (`elements.inert`)'] : []),
+    // (a grammar whose attributes are rules is refused as that, by its own message: an inner tag token is read from them)
+    ...(m.innerTagTokens && m.attributeNameToken !== undefined ? ['a tag token tried inside a name (`elements.tagTokens` `inner`)'] : []),
   ];
   if (what.length) throw new Error(`${generator}: ${what.join(', ')}: only the TextMate grammar renders it so far (the root region's generators, landing 7)`);
 }
@@ -168,7 +186,7 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
   for (const h of [el.highlight, el.root?.highlight]) for (const k of Object.keys(h ?? {})) if (k !== 'tagName') no(`highlight.${k}`);
   // tag tokens: at most one plain entry (the attribute name) and one `after` entry (the unquoted value)
   const plain = (el.tagTokens ?? []).filter((t): t is string => typeof t === 'string');
-  const after = (el.tagTokens ?? []).filter((t): t is { token: string; after: string } => typeof t !== 'string');
+  const after = (el.tagTokens ?? []).filter((t): t is { token: string; after: string } => typeof t !== 'string' && !t.inner);
   if (plain.length > 1 || after.length > 1) no('more than one tag token of a kind');
   if ((el.textTokens ?? []).some((t) => t.after !== undefined)) no('a text token with `after`');
   if ((el.rawText ?? []).length > 1) no('more than one raw-text declaration');
@@ -211,6 +229,7 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
     ...(el.voidTags ? { voidTags: el.voidTags.tags, voidNameToken: el.voidTags.token, ...(el.voidTags.ignoreCase ? {} : { voidTagsExact: true as const }) } : {}),
     ...(facts.optionalEndTags ? { optionalEndTags: facts.optionalEndTags } : {}),
     ...(el.inert ? { inert: el.inert } : {}),
+    ...(innerTagTokensOf(el).length ? { innerTagTokens: innerTagTokensOf(el).map((t) => t.token) } : {}),
   };
   return out;
 }

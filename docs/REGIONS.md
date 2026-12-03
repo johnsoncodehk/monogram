@@ -42,7 +42,9 @@ Built (the interpreter's lexer, `src/interpreter/lexer.ts`):
   attribute name parts can exclude `:` `.` while `svg:rect` is one tag name, and `</ p>` is no close
   tag of `p`), `voidTags` (an open tag's
   void name is retagged), tag tokens tried only after a literal (`tagTokens` entry `{ token, after }`:
-  HTML's unquoted value after `=`), `rawText[].ignoreSelfClose` (`<script/>` opens script data),
+  HTML's unquoted value after `=`; with `inner`, only after a literal that stands inside a name: Vue's
+  modifier, the text after each inner `.` of a directive's name, so `:a.[b.c]` has the modifiers `[b` and
+  `c]` while `.a` at a name's start is an argument), `rawText[].ignoreSelfClose` (`<script/>` opens script data),
   the root's own raw list (`root.rawText`, below "Raw text": a Vue SFC's top-level blocks); a
   root region may omit `closeTag` (two literal tokens), `selfClose` and `hole`. Its tags are not
   code where its grammar puts no `tagOpen` in a tag (below, "A tag's content"), and its non-skip text

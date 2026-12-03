@@ -638,10 +638,13 @@ export const CASES: Case[] = [
       // an argument is dynamic only when it begins `[`: a closed `[…]` later in it is part of a static name (Vue:
       // `:a[b.c]d` is the static argument `a[b.c]d`)
       '<a :a[b.c]d v-on:a[b]c.d="x"></a>',
-      // not yet as Vue: `:a.[b.c]` (Vue: modifiers `[b` `c]`; ours one modifier: the lexer reads `[b.c]` as a dynamic
-      // argument's token wherever it stands, and `:a[b.c]` keeps the `.` where `:x.a[b.c]` splits at it, so no token
-      // without left context tells them apart; owed until the lexer reads an attribute name's pieces in context)
-      '<a :a.[b.c]></a>',
+      // a modifier is the text after an inner `.` up to the next one, a `[` in it a character (Vue: `:a.[b.c]` has the
+      // modifiers `[b` `c]`, `:a.b[c.d]` `b[c` `d]`); a `.` at a name's start, or after a quoted value, is the prop
+      // shorthand and what follows it an argument
+      '<a :a.[b.c]></a>', '<a :a.b[c.d] :a.b:[c.d] v-x.[a.b] :[a].[b.c] :a.[b.c].d></a>', '<a .[x].[y.z] :a.[.] :a.]b.[c.d]e v-if.[a.b]="x"></a>',
+      '<a a="1".[x] .a[b.c]d :.a :a..b a.b[c.d]></a>',
+      // the slot directive has no modifiers: a `.x` is part of its argument (Vue: `#a.b` is the slot `a.b`)
+      '<a #a.[b.c] #[a].b v-slot:a.b v-slot.x #.a v-slotx:a.b></a>',
     ],
     // Vue's error code on each: a dynamic argument with no `]` before a blank, `/`, `>` or `=` (27); an end tag of another name (23, 24);
     // an unclosed element (24).

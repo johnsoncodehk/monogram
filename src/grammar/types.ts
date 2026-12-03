@@ -297,8 +297,11 @@ export interface ElementRegion {
   // Token TYPES lexed only inside a tag (open or close tag, outside its holes), tried in order
   // before the ordinary scan there (after its whitespace) and nowhere else: e.g. an attribute
   // string with no escapes (`b="\"`). An entry `{ token, after }` is tried only right after the
-  // literal `after` (HTML's unquoted attribute value after `=`).
-  tagTokens?: (string | { token: string; after: string })[];
+  // literal `after` (HTML's unquoted attribute value after `=`). With `inner` it is tried only right
+  // after a one-unit literal that is INSIDE a name: the unit before the literal is no blank, quote
+  // (`attributeQuotes`), tagOpen, closeMarker or attribute assign (Vue's modifier: in `:a.b[c.d]` the
+  // text after each inner `.` up to the next one, where `.a` at a name's start is an argument).
+  tagTokens?: (string | { token: string; after: string; inner?: true })[];
   // RAW-TEXT elements (`<style>`, `<script>`): when an open tag whose NAME is one of `tags` ends,
   // its whole body up to `tagOpen + closeMarker + name` is ONE `token` (none when the body is
   // empty; to the end of the file when no close tag follows), and the close tag is lexed as
@@ -525,6 +528,8 @@ export interface MarkupConfig {
   optionalEndTags?: Record<string, string[]>;
   // The root region's inert elements (`ElementRegion.inert`).
   inert?: InertElement;
+  innerTagTokens?: string[];   // the tag tokens tried only after a literal inside a name (ElementRegion.tagTokens `inner`): read by the lexers and the rule lowering
+
   // Character entities in text (HTML: `&amp;`, `&#169;`, `&#xAB;`). When declared, a run
   // of text is no longer one opaque blob in the highlighter: an entity is lifted out and
   // scoped on its own (the official HTML grammar does the same — see textmate/html.tmbundle#81).

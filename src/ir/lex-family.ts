@@ -1057,7 +1057,10 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     tag.push(if_(blank('p'), [let_('w', add('p', I(1))), while_(blank('w'), [set('w', add('w', I(1)))]), retN('w', I(EL_SKIP), I(0), tf, I(0), 'angle', 'look')]));
   }
   // (one of tagAfterEq only right after the attribute assign)
-  e.tagTokens.forEach((name, i) => tag.push(if_([eq('angle', I(0)), ...(e.tagAfterEq.includes(name) ? [x('afterEq')] : [])].reduce((a, b) => and(a, b)), [
+  // (one of tagInner only right after its unit, when the unit before that is inside a name)
+  const innerAt = (name: string): Expr[] => e.tagInner.filter((t) => t.token === name).map((t) => and(and(gt('p', I(1)), eq(code(sub('p', I(1))), I(t.after))),
+    not(inRanges(code(sub('p', I(2))), [[9, 13], [32, 32], ...t.outside.map((u): CodeRange => [u, u])]))));
+  e.tagTokens.forEach((name, i) => tag.push(if_([eq('angle', I(0)), ...(e.tagAfterEq.includes(name) ? [x('afterEq')] : []), ...innerAt(name)].reduce((a, b) => and(a, b)), [
     let_(`g${i}`, call(scannerName(name), 'p')),
     if_(gt(`g${i}`, 'p'), [e.tagKw.includes(name)
       ? retN(`g${i}`, I(kidE(name)), { k: 'call', fn: EL_KW_FN, args: [x('s'), x('p'), x(`g${i}`)] }, tf, I(0), 'angle', 'look')
