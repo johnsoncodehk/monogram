@@ -899,6 +899,11 @@ function tsSteps(ids: LexIdPlan, m: Mode): StepLowering {
     branch: (cond, clean) => (clean ? `{ if (${cond}) return true; }` : branchTs(cond, m)),
     guarded: (first, branch) => `if (_ft !== null && ${firstCond(first, '_ft', ids)}) ${branch}`,
     choice: (peek, tries, total) => `${peek ? 'const _ft = peek(); ' : ''}${tries.join(' ')}${total ? '' : ' return false;'}`,
+    // A shared prefix's suffixes (parser-ir.ts AltShare): the best's children stay at c; a branch
+    // that beats it is moved down over them, one that does not is dropped.
+    longest: (branches) => m === 'w'
+      ? `const p = pos, c = _n; let e = -1; ${branches.map((b) => `{ const d = _n; if (${b} && pos > e) { if (d !== c) { _hs.copyWithin(c, d, _n); _sp.copyWithin(c * _SW, d * _SW, _n * _SW); _n = c + _n - d; } e = pos; } else _n = d; back(p); }`).join(' ')} if (e < 0) return false; pos = e; return true;`
+      : `const p = pos; let e = -1; ${branches.map((b) => `if (${b} && pos > e) e = pos; back(p);`).join(' ')} if (e < 0) return false; pos = e; return true;`,
     predictive: (arms) => `const t = peek(); if (t === null) return false; ${arms.map((a) => `if (${firstCond(a.first, 't', ids)}) ${a.branch}`).join(' else ')} return false;`,
     // A shape's step: its slot tagged; a marked body's slots preceded by the iteration marker.
     // A call of an rd rule that reads inherited attributes sets each (restored after the call); a

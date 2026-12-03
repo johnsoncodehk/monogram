@@ -1897,6 +1897,11 @@ export type StepLowering = {
   guarded(first: NonNullable<FirstSig>, branch: string): string;   // the branch, tried only when the next token is in first
   choice(peek: boolean, tries: string[], total: boolean): string;  // the tries in order, then false (total: the last try returns, nothing follows it); peek: a guard reads the next token
   predictive(arms: { first: NonNullable<FirstSig>; branch: string }[]): string;   // the one arm the next token selects, else false
+  // Statements: the LONGEST of the branches (conditions), each tried from where the position is:
+  // the one ending farthest is kept (its children; the earliest on a tie, an empty match included)
+  // and the position left at its end, true; none matched: false (AltShare; absent: the target
+  // form prints no shared prefix and a rule that has one fails loudly).
+  longest?(branches: string[]): string;
   // A shape plan's step (Step.tag / Step.mark; only a shape-building form has it): `body`, the
   // step printed, and then its slot's tag set / its children preceded by the iteration marker.
   shaped?(s: Step, body: string): string;
@@ -2076,6 +2081,94 @@ export function ruleShell(r: RdRule, ids: LexIdPlan, L: RuleLowering): string {
   const empty = [L.open(r.clean), `${L.ind}${L.ifThen(accCond(r.altForm?.[k], armConj(r.alts[k]!, L.steps), L.steps), L.accept(k))}`, L.fail(r.clean)];
   return L.fn([`${L.ind}${L.ifThen(L.noTokens, `{\n${empty.join('\n')}\n${L.ind}}`)} else {\n${ruleBody(r, ids, L).join('\n')}\n${L.ind}}`]);
 }
+// ── A LONGEST list's alternatives that begin alike: the common prefix parsed once ──
+// Alternatives a..b of a LONGEST list whose steps begin with the same prefix P are, tried in turn
+// from `save`, P then S_a, P then S_b, ...: P is parsed again for each. Printed instead as ONE
+// candidate at a's place, P then the LONGEST of the suffixes S_a..S_b (StepLowering.longest: each
+// suffix tried from where P ended, the one ending farthest kept, the earliest on a tie). It is the
+// same parse (the same node, end, examined extent and failure) where all of these hold, checked
+// here for every group (altShares), else the alternatives are printed as before:
+// - one P: the members' steps after their (equal) guards begin with steps of equal stepKey. P is a
+//   function of the parser's state (position, context word, element-name register): every member
+//   tries it from the same state (each candidate's undo restores the position and the child stack;
+//   a `ctx` or `mk` step restores what it set), so it matches, ends and examines the same tokens
+//   each time, and once is enough. An extent is a maximum over the tokens examined, so examining
+//   P's tokens once instead of n times leaves it unchanged; each suffix is tried exactly where and
+//   when it was before (after P, when the members' guard admitted the token), so it examines the
+//   same tokens and fails or ends at the same place.
+// - P consumes a token whenever it matches (its first step is a literal or a token): a member wins
+//   only by advancing, and every suffix after P advances the candidate, so `longest` may keep a
+//   suffix that matched nothing and the member still advanced, as before.
+// - one finish: the members are consecutive in declaration order and in the Dispatch walk (one
+//   section and key), none `ranked` or `marked` (no tie is compared by index: every candidate
+//   between a and a winning member j is a member), with equal guards and equal forms (altForm);
+//   every member's node is the rule's node over P's children and its suffix's, so finishing at a's
+//   place builds the same node. A shape's building form (StepLowering.shaped) finishes each arm as
+//   its own construction: it prints the alternatives as before.
+// - a markup container's register: a member whose remaining steps are its container (`mk`, which
+//   sets the register to the name just matched and restores it after) shares its container's
+//   steps with members whose remaining steps never read the register (no `mkTest` outside a nested
+//   `mk` that begins with `open`, as markupArmSteps makes every one): those run inside the
+//   container instead, with the register set and restored around them, which they cannot observe.
+// The interpreter (src/interpreter, the reference) keeps trying each alternative: it is the oracle
+// the gates compare these parsers with.
+export type AltShare = { arms: number[]; pre: Step[]; mk: Step[] | null; rests: Step[][] };
+const readsMk = (steps: readonly Step[]): boolean => steps.some((s) => s.t === 'mkTest'
+  || (s.t === 'mk' ? s.steps[0]?.t !== 'mkTest' || s.steps[0].op !== 'open' : readsMk(stepKids(s))));
+const commonPrefix = (lists: Step[][]): number => {
+  let n = 0;
+  while (lists.every((l) => n < l.length && stepKey(l[n]!) === stepKey(lists[0]![n]!))) n++;
+  return n;
+};
+// The factoring of members' step lists, or null where the conditions above do not hold.
+function factorAlts(lists: Step[][]): Omit<AltShare, 'arms'> | null {
+  const n = commonPrefix(lists);
+  if (n === 0 || (lists[0]![0]!.t !== 'lit' && lists[0]![0]!.t !== 'tok')) return null;
+  const pre = lists[0]!.slice(0, n), rests = lists.map((l) => l.slice(n));
+  let mk: Step[] | null = null, tails = rests;
+  const isMk = (r: Step[]) => r.length === 1 && r[0]!.t === 'mk' && !readsMk(r);
+  if (rests.some(isMk) && rests.every((r) => isMk(r) || (r.length > 0 && !readsMk(r)))) {
+    const inner = rests.map((r) => (isMk(r) ? (r[0] as Step & { t: 'mk' }).steps : [{ t: 'mkTest', op: 'open' } as Step, ...r]));
+    const k = commonPrefix(inner);
+    mk = inner[0]!.slice(0, k); tails = inner.map((l) => l.slice(k));
+  }
+  // Worth printing: P holds more than one-token tests (a rule call, a repetition, ...).
+  const cheap = (s: Step) => s.t === 'lit' || s.t === 'tok' || s.t === 'mkTest' || s.t === 'adjacent' || s.t === 'ahead' || s.t === 'sameLine';
+  if ([...pre, ...(mk ?? [])].every(cheap)) return null;
+  return { pre, mk, rests: tails };
+}
+/** The groups of rule r's LONGEST list printed with their common prefix once (see AltShare). */
+export function altShares(r: RdRule): AltShare[] {
+  if (r.predictive || r.alts.length < 2) return [];
+  const d = r.altDispatch, out: AltShare[] = [];
+  const runs = d.sections.flatMap((sec) => (sec.by === 'rest' ? [sec.arms] : sec.groups.map((g) => g.arms)));
+  const ok = (i: number) => i !== r.emptyAlt && !d.ranked.includes(i) && !d.marked.includes(i);
+  const same = (i: number, j: number) => JSON.stringify(r.altGuard[i]) === JSON.stringify(r.altGuard[j]) && JSON.stringify(r.altForm?.[i] ?? null) === JSON.stringify(r.altForm?.[j] ?? null);
+  for (const arms of runs) {
+    for (let s = 0; s < arms.length; s++) {
+      if (!ok(arms[s]!)) continue;
+      let e = s;
+      while (e + 1 < arms.length && arms[e + 1] === arms[e]! + 1 && ok(arms[e + 1]!) && same(arms[s]!, arms[e + 1]!)) e++;
+      for (; e > s; e--) {
+        const members = arms.slice(s, e + 1);
+        const f = factorAlts(members.map((i) => guardedSteps(r.altGuard[i]!, r.alts[i]!)));
+        if (f) { out.push({ arms: members, ...f }); s = e; break; }
+      }
+    }
+  }
+  return out;
+}
+function needLongest(S: StepLowering): NonNullable<StepLowering['longest']> {
+  if (S.longest === undefined) throw new Error('portable: this target form does not print a shared prefix\'s longest match (StepLowering.longest)');
+  return S.longest;
+}
+// A group's candidate condition: P, then the longest of the suffixes (inside the container when P ends in one).
+function shareCond(g: AltShare, S: StepLowering): string {
+  const I = S.inner();
+  const longest = S.inPlace('alt', needLongest(I)(g.rests.map((b) => conjOf(b, I))));
+  const tail = g.mk === null ? longest : S.inPlace('ctx', needMk(S.mk)([...g.mk.map((x) => stepExpr(x, S)), longest].join(' && ')));
+  return [...g.pre.map((x) => stepExpr(x, S)), tail].join(' && ');
+}
 function ruleBody(r: RdRule, ids: LexIdPlan, L: RuleLowering): string[] {
   // A container arm of a target context (RdRule.altForm) runs its steps inside its accumulator.
   const condAt = (i: number, steps: Step[], S = L.steps) => accCond(r.altForm?.[i], armConj(steps, S), S);
@@ -2084,17 +2177,26 @@ function ruleBody(r: RdRule, ids: LexIdPlan, L: RuleLowering): string[] {
     return [L.open(r.clean), L.peekOrFail, r.alts.map(arm).join(L.armJoin), L.fail(r.clean)];
   }
   if (r.alts.length === 1) return [L.open(r.clean), `${L.ind}${L.ifThen(condAt(0, r.alts[0]!), L.accept(0))}`, L.fail(r.clean)];
-  const arm = (i: number, keyed: boolean) => L.guard(r.altGuard[i]!, keyed, L.cand(r.altDispatch, i, condAt(i, guardedSteps(r.altGuard[i]!, r.alts[i]!))));
+  // The groups sharing a prefix (AltShare): one candidate at the first member's place, the other
+  // members left out of the walk (the Dispatch of what is left: the same order, ranks and ends).
+  const shares = L.steps.shaped ? [] : altShares(r);
+  const shareAt = new Map(shares.map((g) => [g.arms[0]!, g]));
+  const gone = new Set(shares.flatMap((g) => g.arms.slice(1)));
+  const d = gone.size === 0 ? r.altDispatch : dispatchFrom(r.altDispatch.sections.flatMap((sec): DispatchSection[] => (sec.by === 'rest'
+    ? [{ by: 'rest', arms: sec.arms.filter((i) => !gone.has(i)) }]
+    : [{ by: sec.by, groups: sec.groups.map((g) => ({ key: g.key, arms: g.arms.filter((i) => !gone.has(i)) })) }])));
+  const armCond = (i: number) => { const g = shareAt.get(i); return g ? accCond(r.altForm?.[i], shareCond(g, L.steps), L.steps) : condAt(i, guardedSteps(r.altGuard[i]!, r.alts[i]!)); };
+  const arm = (i: number, keyed: boolean) => L.guard(r.altGuard[i]!, keyed, L.cand(d, i, armCond(i)));
   const needPeek = r.altGuard.some((g) => g !== null);
-  const walk = dispatchWalk(r.altDispatch, ids, arm, L.dispatch, true);
+  const walk = dispatchWalk(d, ids, arm, L.dispatch, true);
   const frame = [r.pick !== undefined && L.pick !== null ? pickFrame(r, L, walk) : walk, L.closeBest];
-  if (r.altCommit === undefined) return [L.openBest(r.altDispatch), ...(needPeek ? [L.peekOpt] : []), ...frame];
+  if (r.altCommit === undefined) return [L.openBest(d), ...(needPeek ? [L.peekOpt] : []), ...frame];
   const S = L.commitSteps ?? L.steps;
   const tests = (t: CommitTest) => L.guardConds(commitGuard(r.altGuard[t.arm]!, t));
   const act = (a: CommitAct | null) => (a === null ? L.commitFail
     : L.commit(a.arm, tests(a), condAt(a.arm, guardedSteps(r.altGuard[a.arm]!, r.alts[a.arm]!), S), !a.clean || a.nullable, a.nullable));
   // A frame left with no candidate (the switch decides every key it could reach) matches nothing.
-  const rest = dispatchArms(r.altDispatch).size === 0 ? [`${L.ind}${L.commitFail}`] : [L.openBest(r.altDispatch), ...frame];
+  const rest = dispatchArms(d).size === 0 ? [`${L.ind}${L.commitFail}`] : [L.openBest(d), ...frame];
   return [L.commitPeek, L.dispatch.nil(commitWalk(r.altCommit, ids, act, tests, L.commitSw)), ...rest];
 }
 
