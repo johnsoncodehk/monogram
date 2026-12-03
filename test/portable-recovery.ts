@@ -128,7 +128,9 @@ const RECOVERY_FARTHEST_FLOOR: Record<string, number> = { javascript: 5329, type
 // rows `:a[b.c]d …` and `:a.[b.c]` redraw the mutants: two more one-token mutants, one more SINGLE (typescript and go alike).
 const RECOVERY_SINGLE_RECORD: Record<string, [number, number]> = {
   javascript: [339, 557], typescript: [723, 1229], calc: [25, 29], cappedcalc: [18, 20], envspec: [11, 15], envtpl: [4, 6],
-  html: [16, 33], wholeentry: [10, 11], prattentry: [4, 6], emptyentry: [2, 3], indentframe: [7, 10], yaml: [4, 22], nestedentry: [9, 14], vuetpl: [10, 34], vuesfc: [2, 10],
+// vuetpl 10/34 -> 10/35 (land/directive-modifier-bracket: a modifier is one token after an inner `.`): the new accept
+// rows redraw the mutants: one more one-token mutant, the SINGLE count the same (typescript, go and rust alike).
+  html: [16, 33], wholeentry: [10, 11], prattentry: [4, 6], emptyentry: [2, 3], indentframe: [7, 10], yaml: [4, 22], nestedentry: [9, 14], vuetpl: [10, 35], vuesfc: [2, 10],
 };
 const FARTHEST_HINT = / \[farthest: offset (\d+) near [\s\S]*\]$/;
 // P10 EXPECTED-FAIL on `$missing`-only repairs, by class. GREEDY CAPTURE: the repair is right by
