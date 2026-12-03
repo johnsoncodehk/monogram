@@ -7,7 +7,6 @@ import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/gramm
 import { analyzeGrammar, directivesOf, findEntryRule } from '../grammar/grammar-analysis.ts';
 import { regionView, expandArms, operandEntry, tagNameContextualScope, type RegionView } from './region-view.ts';
 import {
-  caseFoldLiteralSource,
   tokenEscapePatternSource,
   tokenBlockPatternSource,
   tokenPatternBlockDelimiterSources,
@@ -38,6 +37,27 @@ interface TmPattern {
   endCaptures?: Record<string, TmCapture>;
   patterns?: (TmPattern | { include: string })[];
   include?: string;
+}
+
+// A literal matched in any ASCII case, as an Oniguruma pattern: runs of it in `(?i:…)`, which is shorter than a class per
+// letter (`(?i:text/html)` for `[Tt][Ee][Xx][Tt]/[Hh][Tt][Mm][Ll]`). Oniguruma's `(?i)` also folds characters beyond ASCII
+// onto ASCII text: U+212A KELVIN SIGN onto `k`, U+017F LONG S onto `s` (no other letter: checked over the BMP), and the
+// one-character ligatures onto `ss` (ß, ẞ), `st` (ﬅ, ﬆ), `ff` `fi` `fl` `ffi` `ffl` (ﬀ-ﬄ), which no `[Xx]` sequence
+// matches. So `s` and `k` keep their class, and an `f` before `f`, `i` or `l` too: no run holds a sequence a
+// non-ASCII character folds onto.
+function caseFoldOnigSource(s: string): string {
+  const cls = (ch: string) => { const lo = ch.toLowerCase(), up = ch.toUpperCase(); return lo !== up ? `[${up}${lo}]` : escapeRegex(ch); };
+  const out: string[] = [];
+  let run = '';
+  const flush = () => { if ([...run].filter(ch => ch.toLowerCase() !== ch.toUpperCase()).length >= 2) out.push(`(?i:${escapeRegex(run)})`); else out.push(...[...run].map(cls)); run = ''; };
+  const chars = [...s];
+  chars.forEach((ch, i) => {
+    const lo = ch.toLowerCase(), next = chars[i + 1]?.toLowerCase();
+    if (!/^[\x00-\x7f]$/.test(ch) || lo === 's' || lo === 'k' || (lo === 'f' && next !== undefined && 'fil'.includes(next))) { flush(); out.push(cls(ch)); return; }
+    run += ch;
+  });
+  flush();
+  return out.join('');
 }
 
 // A capture is itself a rule (vscode-textmate maps IRawCaptures → IRawRule): besides
@@ -1038,7 +1058,7 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   for (const decl of region.rawText ?? []) {
     const tok = grammar.tokens.find(t => t.name === decl.token);
     for (const tag of decl.tags) {
-      const tagRe = decl.ignoreCase ? caseFoldLiteralSource(tag) : escapeRegex(tag);
+      const tagRe = decl.ignoreCase ? caseFoldOnigSource(tag) : escapeRegex(tag);
       const embedScope = rawTextEmbed(grammar, decl.token, tag)?.language;
       const nameScope = scopeOfName(tag);
       const key = K(`raw-element-${tag}`);
@@ -2096,7 +2116,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // A value that is one of `vals` in any quote or none, written once (a value list too long to repeat per quote form): the
   // quotes are not paired, which only a malformed tag (`type="module'`) tells apart.
   const listed = (vals: string[], fold = false) => {
-    const q = `[${quoteCc}]`, alt = alternation(vals.filter(Boolean), fold ? caseFoldLiteralSource : escapeRegex);
+    const q = `[${quoteCc}]`, alt = alternation(vals.filter(Boolean), fold ? caseFoldOnigSource : escapeRegex);
     return `(?:${vals.includes('') ? `${q}${q}|` : ''}${q}?(?:${alt})(?=${q}|[\\s${ccClose}]|$))`;
   };
   const valueIs = (vals: string[]) => {
@@ -2172,9 +2192,9 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     // HTML tag names are CASE-INSENSITIVE; the lexer folds case (`.toLowerCase()`), so the
     // raw-text open/close PATTERNS must match `<SCRIPT>`/`<Script>` too — else the body falls
     // through to the generic #tag rule and the highlighter invents tags inside it (bug). We
-    // case-fold the tag literal per-character (`script`→`[Ss][Cc]…`, Onigmo-portable, no `(?i)`)
+    // case-fold the tag literal (`script`→`[Ss](?i:cript)`, `caseFoldOnigSource`: ASCII case only)
     // for every MATCH; repository keys and meta `name`s stay the canonical lowercase `tag`.
-    const tagRe = R.fold ? caseFoldLiteralSource(tag) : escapeRegex(tag);
+    const tagRe = R.fold ? caseFoldOnigSource(tag) : escapeRegex(tag);
     // The `lang` value matcher (`langAttr`) takes each quote on both sides, so a malformed `lang="ts'` is NOT a match,
     // and the unquoted value.
     // The DEFAULT region (no `sel`) must not take a start tag a dialect region claims (`claimed`: every dialect's
@@ -2335,7 +2355,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // every other start tag, the default (its body: `rawBody`). The tag NAME is captured (group 2) and the close is
   // its BACKREFERENCE (`</\2>`), so a rule is tag-agnostic. Like the lexer, a void name and a self-closed start tag
   // open no block. The start-tag attrs re-tokenize via #attribute; the body is the language's grammar.
-  const voids = m.voidTags?.length ? `(?!(?:${m.voidTags.map(v => m.voidTagsExact ? escapeRegex(v) : caseFoldLiteralSource(v)).join('|')})(?:[\\s${ccSlash}${ccClose}]|$))` : '';
+  const voids = m.voidTags?.length ? `(?!(?:${m.voidTags.map(v => m.voidTagsExact ? escapeRegex(v) : caseFoldOnigSource(v)).join('|')})(?:[\\s${ccSlash}${ccClose}]|$))` : '';
   const anyBlock = (k: string, lang: string | undefined, scope: string) => nameLooks(rootNames).map(({ ahead, e }, i) => {
     const key = lookKey(k, i), { sOpen, sClose, sName } = tagScopes(L, e);
     repository[key] = {
@@ -2398,7 +2418,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     // this document's own markup (drawn by the place's own rules, `R.own`; a lookahead-end body, as a markup body is)
     const w = embed?.languageWhen, ownKey = `${R.kp}own-markup-${tag}`;
     if (w) {
-      const attr = `(?<![^\\s])${w.ignoreCase ? caseFoldLiteralSource(w.attribute) : escapeRegex(w.attribute)}\\s*${assign}(?>\\s*)`;
+      const attr = `(?<![^\\s])${w.ignoreCase ? caseFoldOnigSource(w.attribute) : escapeRegex(w.attribute)}\\s*${assign}(?>\\s*)`;
       (w.select ?? []).forEach((s, i) => dialects.push(s.markup
         ? { key: `${w.attribute}-markup`, sel: `${attr}(?=${listed(s.values, w.ignoreCase)})`, language: '', forceClose: false, drawn: [{ include: `#${ownKey}` }] }
         : { key: `${w.attribute}-${i + 1}`, sel: `${attr}(?=${listed(s.values, w.ignoreCase)})`, language: s.language, forceClose }));
@@ -2410,7 +2430,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const first = R.out.length;
     for (const d of dialects) emitRaw(R, `${R.kp}raw-${tag}-${d.key}`, tag, d.language, d.sel, d.forceClose, '', d.drawn);
     emitRaw(R, `${R.kp}raw-${tag}`, tag, language, undefined, forceClose, notDefault, markup && [{ include: `#${markup.body}` }]);
-    const tagRe = R.fold ? caseFoldLiteralSource(tag) : escapeRegex(tag);   // the tag-name pattern (see emitRaw)
+    const tagRe = R.fold ? caseFoldOnigSource(tag) : escapeRegex(tag);   // the tag-name pattern (see emitRaw)
     const scopes = tagScopes(R.sfx, entryOf(R.names, tag, R.fold));
     const el: MlElement = { key: `${R.kp}raw-${tag}-ml`, name: `meta.${tag}.${scopes.sfx}`, scopes, open: `(${o})(${tagRe})`, close: tagRe, inner: tagRe };
     emitRawMultiline(R, el, language, dialects, notDefault, forceClose, markup);   // multi-line start-tag variant (one per tag, all langs inside)
