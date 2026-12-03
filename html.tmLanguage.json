@@ -7,6 +7,9 @@
       "include": "#comment"
     },
     {
+      "include": "#declaration-1"
+    },
+    {
       "include": "#entities"
     },
     {
@@ -113,6 +116,38 @@
           "name": "punctuation.definition.comment.html"
         }
       }
+    },
+    "declaration-1": {
+      "name": "meta.tag.metadata.doctype.html",
+      "begin": "(<!)([dD][oO][cC][tT][yY][pP][eE])",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.html"
+        },
+        "2": {
+          "name": "entity.name.tag.html"
+        }
+      },
+      "end": "(>)",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.end.html"
+        }
+      },
+      "patterns": [
+        {
+          "match": "\"[^\">]*\"",
+          "name": "string.quoted.double.html"
+        },
+        {
+          "match": "'[^'>]*'",
+          "name": "string.quoted.single.html"
+        },
+        {
+          "match": "[^\\s>\"']+",
+          "name": "entity.other.attribute-name.html"
+        }
+      ]
     },
     "entity-numeric": {
       "match": "(&)#(?:[xX][0-9a-fA-F]+|[0-9]+)(;)",
@@ -1458,6 +1493,9 @@
       "patterns": [
         {
           "include": "#comment"
+        },
+        {
+          "include": "#declaration-1"
         },
         {
           "include": "#entities"

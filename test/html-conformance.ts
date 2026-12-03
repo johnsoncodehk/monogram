@@ -7,7 +7,7 @@
 //       parse5's. This is the real conformance signal: same structure, not just "no throw".
 //  parse5 recovers from anything (HTML has no invalid input), so a parse5-vs-Monogram
 //  TREE match — not parse5 acceptance — is the bar. The `unsupported` list documents the
-//  known B-lite gaps (DOCTYPE, full-document head/body insertion).
+//  known B-lite gaps (full-document head/body insertion).
 //    3. REJECTION — the `malformed` list: input outside the well-formed language (an end tag
 //       that closes no open element) must be REJECTED. parse5 cannot be the oracle for a
 //       verdict (it recovers from anything); the rule is the WHATWG syntax itself — §13.1.2.2:
@@ -74,7 +74,7 @@ import { monoTree, p5Tree } from './html-tree.ts';
 // Known B-lite gaps (documented, not gated): things parse5 handles via error-recovery
 // or full-document construction that a well-formed CFG doesn't.
 const unsupported: [string, string][] = [
-  ['DOCTYPE', '<!DOCTYPE html><html><body>x</body></html>'],
+  ['full-document head/body insertion', '<!DOCTYPE html><html><body>x</body></html>'],
 ];
 
 let accepted = 0, treeMatch = 0, emittedSame = 0;

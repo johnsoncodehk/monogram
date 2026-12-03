@@ -381,6 +381,13 @@ for (const [name, file, g] of [['jsx', 'javascriptreact.monarch.json', jsx], ['t
   has('tag name `script`', '<script>var a = 1 < 2;</script>', 'script', 'tag');
   has('the `<` of `1 < 2` in a `<script>` body is source.js, not a tag delimiter', '<script>var a = 1 < 2;</script>', '<', 'source.js');
   has('a `<style>` body is source.css', '<style>a > b{}</style>', 'a > b{}', 'source.css');
+  // a DOCTYPE is drawn as a tag (`declaration`), as VS Code's HTML TextMate grammar draws it
+  const dt = '<!DocType html PUBLIC "-//W3C//DTD HTML 4.01//EN"><p>x</p>';
+  has('`<!` of a doctype is a delimiter', dt, '<!', 'delimiter');
+  has('`DocType` is a tag name', dt, 'DocType', 'tag');
+  has('a doctype word is an attribute name', dt, 'PUBLIC', 'attribute.name');
+  has('a doctype identifier is a string', dt, '"-//W3C//DTD HTML 4.01//EN"', 'string');
+  has('the tag after a doctype is a tag', dt, 'p', 'tag');
 }
 
 // ── 3. Monaco's compiler: the static checks its Monarch compiler (`monarchCompile.ts`) makes,

@@ -68,6 +68,8 @@ interface TokenOptions {
     postfixAfterValueTexts?: string[];
   };
   string?: boolean;
+  // Highlight-only: a markup text token drawn as a tag (`<!DOCTYPE html>`). See TokenDecl.declaration.
+  declaration?: true;
   // Block-context (flowDepth===0) pattern variant for indentation grammars — see TokenDecl.blockPattern.
   blockPattern?: TokenPattern;
   // Block-context ONLY (indentation grammars): match this token only outside flow — see TokenDecl.blockOnly.
@@ -784,6 +786,7 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
         postfixAfterValueTexts: tok.opts.regexContext.postfixAfterValueTexts ?? [],
       },
       string: tok.opts.string,
+      ...(tok.opts.declaration ? { declaration: true as const } : {}),
     };
   });
 

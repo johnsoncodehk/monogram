@@ -2019,6 +2019,23 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     top.push({ include: '#comment' });
   }
 
+  // Markup declarations (`<!DOCTYPE html>`, TokenDecl.declaration) — drawn as a tag, as VS Code's HTML grammar draws the
+  // doctype: under the token's scope, `open` / `close` the tag punctuation, the name the tag name, and in the body a
+  // quoted run (the attribute quotes) a string, any other run of non-blank characters an attribute name. A region: the
+  // body may span lines, and it ends at `close` (or runs to the end of the file, as the token).
+  const ccTagClose = escapeForCharClass(m.tagClose);
+  const declarationRule = (d: NonNullable<MarkupConfig['declarations']>[number], sfx: string): TmPattern => ({
+    ...(d.scope !== undefined ? { name: suffixed(d.scope, sfx, grammar) } : {}),
+    begin: `(${escapeRegex(d.open)})(${tokenPatternToRegex(d.name)})`,
+    beginCaptures: { '1': { name: `${tagPunct}.begin.${sfx}` }, '2': { name: `entity.name.tag.${sfx}` } },
+    end: `(${escapeRegex(d.close)})`, endCaptures: { '1': { name: `${tagPunct}.end.${sfx}` } },
+    patterns: [
+      ...attrQuotes.map(q => ({ match: `${escapeRegex(q)}[^${escapeForCharClass(q)}${ccTagClose}]*${escapeRegex(q)}`, name: `${quoteScope(q) ?? 'string.quoted.other'}.${sfx}` })),
+      { match: `[^\\s${ccTagClose}${quoteCc}]+`, name: `entity.other.attribute-name.${sfx}` },
+    ],
+  });
+  (m.declarations ?? []).forEach((d, i) => { repository[`declaration-${i + 1}`] = declarationRule(d, L); top.push({ include: `#declaration-${i + 1}` }); });
+
   // Character entities (`&amp;` / `&#169;` / `&#xAB;`) in text and quoted attribute values. Driven by
   // `markup.entity` DATA (prefix / terminator / numeric+hex markers / the name table / scopes) — nothing
   // HTML-specific is baked in. NUMERIC (`#` then digits, or `#x` then hex) → numericScope; NAMED (a name of the
@@ -2469,7 +2486,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   if (markupTags.length) for (const tag of regionRaw?.tags ?? []) emitRawTag(bodySet, tag, regionRaw!.token);
 
   // Text tokens of the root text besides the comment (a template's `{{ … }}`): the rule lowering's.
-  const ruleParts = markupRulePatterns(grammar, AL, m.comment ? [m.comment.token] : [], m.entity ? [{ include: m.entity.unterminated ? '#value-entities' : '#entities' }] : undefined);
+  const ruleParts = markupRulePatterns(grammar, AL, [...(m.comment ? [m.comment.token] : []), ...(m.declarations ?? []).map(d => d.token)], m.entity ? [{ include: m.entity.unterminated ? '#value-entities' : '#entities' }] : undefined);
   ruleParts.text.forEach((p, i) => { repository[`text-token-${i + 1}`] = p as TmPattern; top.push({ include: `#text-token-${i + 1}` }); });
 
   // A tag — open `<div …`, close `</div>`, self-close `<br/>`, or void `<br>`, all the
@@ -2498,6 +2515,12 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const bodyTags = AL !== L || m.rootTagNames ? tagRules('body-tag', regionNames, AL) : topTags;
     repository['markup-body'] = { patterns: [
       ...(m.comment ? [{ include: repository['body-comment'] ? '#body-comment' : '#comment' }] : []),
+      ...(m.declarations ?? []).map((d, i) => {
+        // the body's declaration: the top level's rule unless its scopes end with another language
+        if (AL === L) return { include: `#declaration-${i + 1}` };
+        repository[`body-declaration-${i + 1}`] = declarationRule(d, AL);
+        return { include: `#body-declaration-${i + 1}` };
+      }),
       ...(m.entity ? [{ include: '#entities' }] : []),
       ...ruleParts.text.map((_, i) => ({ include: `#text-token-${i + 1}` })),
       ...bodySet.out,

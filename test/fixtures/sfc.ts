@@ -10,7 +10,7 @@ import type { MarkupFacts } from '../../src/grammar/types.ts';
 import { type EmbedDecl, adjacent, alt, defineGrammar, followedBy, many, noneOf, notFollowedBy, oneOf, opt, plus, range, rule, seq, star, token } from '../../src/api.ts';
 
 export const directiveScope = 'entity.other.attribute-name.dir', dirPunct = 'punctuation.separator.dir';
-const { Name, VoidName, AttrValue, UnquotedValue, Text, RawText, Comment } = H;
+const { Name, VoidName, AttrValue, UnquotedValue, Text, RawText, Comment, Doctype } = H;
 const space = oneOf('\t', '\n', '\f', '\r', ' ');
 // The parts of an attribute's name (`:` and `.` separate a directive's argument parts and modifiers).
 const Part = token(seq(oneOf(range('a', 'z'), range('A', 'Z'), '_'), star(oneOf(range('a', 'z'), range('A', 'Z'), range('0', '9'), '_', '-'))));
@@ -24,11 +24,12 @@ const Directive = rule(() => [[DirHead, many(adjacent, '.', adjacent, Part), opt
 const Attr = rule(() => [Directive, [Part, many(adjacent, ':', adjacent, Part), opt(Value)], [Other, opt(Value)]]);
 // a top-level block's body: the root's own raw list lexes it (a raw-text element's body in the `tpl` markup is RawText)
 const BlockText = token(plus(noneOf('<')), { scope: 'source.embedded' });
-const { Element, Node, Document } = markupRules({ TagName: Name, Attr, rawText: [RawText, BlockText] });
+// html's text tokens (its `elements`); a DOCTYPE is a node anywhere, as Vue drops one anywhere without an error
+const { Element, Node, Document } = markupRules({ TagName: Name, Attr, text: [Doctype], rawText: [RawText, BlockText] });
 
 export default defineGrammar({
   name: 'sfc', scopeName: 'text.sfc',
-  tokens: { Name, VoidName, DirName, Part, Other, AttrValue, UnquotedValue, Text, RawText, BlockText, Comment },
+  tokens: { Name, VoidName, DirName, Part, Other, AttrValue, UnquotedValue, Text, RawText, BlockText, Comment, Doctype },
   rules: { Value, Arg, DirHead, Directive, Attr, Node, Element, Document },
   entry: Document,
   scopes: { ...scopes, 'keyword.control.dir': ['v-if'] },

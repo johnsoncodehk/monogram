@@ -13,6 +13,13 @@
         }
       ],
       [
+        "<!(?=[dD][oO][cC][tT][yY][pP][eE])",
+        {
+          "token": "delimiter",
+          "next": "@declaration1"
+        }
+      ],
+      [
         "</",
         {
           "token": "delimiter",
@@ -149,6 +156,40 @@
           "token": "string",
           "next": "@pop"
         }
+      ]
+    ],
+    "declaration1": [
+      [
+        "[dD][oO][cC][tT][yY][pP][eE]",
+        {
+          "token": "tag",
+          "switchTo": "@declaration1_body"
+        }
+      ]
+    ],
+    "declaration1_body": [
+      [
+        "\"[^\">]*\"",
+        "string"
+      ],
+      [
+        "'[^'>]*'",
+        "string"
+      ],
+      [
+        "[^\\s>\"']+",
+        "attribute.name"
+      ],
+      [
+        ">",
+        {
+          "token": "delimiter",
+          "next": "@pop"
+        }
+      ],
+      [
+        "\\s+",
+        ""
       ]
     ],
     "comment": [
