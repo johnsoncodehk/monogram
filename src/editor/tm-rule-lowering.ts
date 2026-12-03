@@ -658,6 +658,8 @@ class Lowering {
       // the markup grammar's own inert element (generateMarkupTm), opened in the host's markup
       const who = `injection ${inj.scopeName}, { inert }`, m = markupOf(this.g), I = m?.inert;
       if (!I?.highlight?.scope) return fail(who, 'needs elements.inert with highlight.scope (the scope the injections are off in)');
+      // in a host's start tags: the attribute on a later line of the tag (generateMarkupTm's `inert-continued`)
+      if (c.inert === 'start-tag') return [{ include: '#inert-continued' }];
       const ind = inj.host?.indentedElements;
       if (!ind) return [{ include: `#${INERT_ELEMENT_KEY}` }];
       // a host whose element is a line (`host.indentedElements`): from the element's line, while the lines are indented

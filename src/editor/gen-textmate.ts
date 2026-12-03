@@ -2511,6 +2511,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   });
   const topTags = tagRules('tag', rootNames, L);
   top.push(...topTags);
+  let placeTags = topTags; // the tag rules where the region's elements are drawn (the inert element's continued start tags)
   // The BODY patterns of a root tag's markup body: the markup's own text constructs and tags, under the
   // attribute language's scopes (the body is the inherited markup's elements: Vue's `<template>` holds HTML's).
   if (markupTags.length) {
@@ -2518,7 +2519,8 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const bodyComment = m.comment && commentRule(commentScope!, AL);
     if (bodyComment && JSON.stringify(bodyComment) !== JSON.stringify(repository['comment'])) repository['body-comment'] = bodyComment;
     // the body's tags: the top level's rules unless they differ (another suffix, the root's own tag names)
-    const bodyTags = AL !== L || m.rootTagNames ? tagRules('body-tag', regionNames, AL) : topTags;
+    const bodyTags = AL !== L || m.rootTagNames || m.inert ? tagRules('body-tag', regionNames, AL) : topTags;
+    placeTags = bodyTags;
     repository['markup-body'] = { patterns: [
       ...(m.comment ? [{ include: repository['body-comment'] ? '#body-comment' : '#comment' }] : []),
       ...(m.declarations ?? []).map((d, i) => {
@@ -2538,7 +2540,8 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // plain markup up to the element's own close tag: its tags are the markup's (`entity.name.tag`, in the attribute
   // language, whatever `highlight.tagName` says), their attributes `inert.attributeRule`'s, its text tokens `inert.textTokens`.
   // Every non-void element inside is a region of the same shape, so a close tag ends the element it closes (nested
-  // elements of the same name included). The begin reads one line: the attribute must be on the line of the tag's name.
+  // elements of the same name included). The begin reads one line: it finds the attribute on the line of the tag's name;
+  // an attribute on a later line of the start tag is found by `inert-continued` below.
   if (m.inert) {
     const I = m.inert;
     const place = markupTags.length ? repository['markup-body'].patterns! : rootList.length ? null : top;
@@ -2579,6 +2582,29 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     repository['inert-children'] = { patterns: [...text, ...(m.entity ? [{ include: '#entities' }] : []), ...regionRawRules, ...(voidAlt ? [voidEl('')] : []), element('')] };
     repository['inert-attribute'] = { patterns: ruleParts.inertAttribute as TmPattern[] };
     place.unshift({ include: `#${INERT_ELEMENT_KEY}` });
+    // The attribute on a LATER line of a start tag (`<div⏎  v-pre⏎>`): inside the tag's region, a region from the start of
+    // that line holds the rest of the start tag (plain attributes), then its tagClose and children, and ends at a
+    // self-closing `/>` or at the first close tag no child took, the element's own: `</name` drawn as a close tag, its
+    // tagClose left to the tag's region, which ends there. The attributes on the lines before stay as drawn. A void
+    // element's tag (its own rule, the same scopes) holds only the rest of its start tag. An injection that contributes
+    // `{ inert: 'start-tag' }` includes `inert-continued` in a host's start tags.
+    const lineCarries = `^(?=${attrUnit}*?${attr})`;
+    repository['inert-continued'] = { ...scope, begin: lineCarries,
+      end: `(?=${slash}${c})|(${o})(${slash})(${namePat})(\\s*)(?=${c})`, endCaptures: { '1': { name: S.sOpen }, '2': { name: S.sOpen }, '3': { name: S.sName(3) } },
+      patterns: [{ begin: `(${c})`, beginCaptures: { '1': { name: S.sClose } }, end: closeAhead, patterns: [{ include: '#inert-children' }] }, { include: '#inert-attribute' }] };
+    repository['inert-continued-void'] = { ...scope, begin: lineCarries, end: `(?=${slash}?${c})`, patterns: [{ include: '#inert-attribute' }] };
+    for (const { include } of placeTags) {
+      const k = include.slice(1), t = repository[k], name = `(${namePat})`;
+      // the void twin goes right before its rule: a void name the rule would take gets the same scopes
+      // (none for a rule whose name lookahead no void name passes: `(?=[A-Z])` and exact void names)
+      const ahead = t.begin!.slice(`(${o})(${slash}?)`.length, -name.length);
+      const takesVoid = (() => { try { return m.voidTags!.some(v => new RegExp(`^${ahead}`, m.voidTagsExact ? '' : 'i').test(v)); } catch { return true; } })();
+      if (voidAlt && t.begin!.endsWith(name) && takesVoid) {
+        repository[`${k}-void`] = { ...t, begin: `${t.begin!.slice(0, -name.length)}(?=(?:${voidAlt})${nameStop})${name}`, patterns: [{ include: '#inert-continued-void' }, ...t.patterns!] };
+        place.splice(place.findIndex(p => 'include' in p && p.include === include), 0, { include: `#${k}-void` });
+      }
+      t.patterns = [{ include: '#inert-continued' }, ...t.patterns!];
+    }
   }
 
   for (const { key, R, mine } of ownMarkups) repository[key] = { patterns: R.own().filter(p => !('include' in p && mine.has(p.include!))) };
