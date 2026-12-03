@@ -598,6 +598,32 @@ Monarch cannot express, each an expected-fail row of that gate:
 
 Directive openers and continuations are derived from the grammar ("Directives").
 
+## Inert elements
+
+`elements.inert` (a root region only; Vue's `v-pre`) declares that an element whose start tag carries an attribute
+named by `attributeName` is not the grammar's construct but the plain markup it is written in:
+
+- every attribute of that start tag, the ones before the attribute too, and of every tag in its subtree is read by
+  `attributeRule`;
+- its children hold only `inert.textTokens` of the region's text tokens (no `{{ }}`);
+- it ends at its own close tag: the open elements of the subtree are counted (a named open tag that is neither void
+  nor self-closed adds one, a named close tag removes one). A void or self-closed one is its start tag alone. A
+  raw-text one has its raw body as always.
+
+One derivation serves every lexer (`markup-view.ts` `inertPlanOf`): the tokens a tag of an inert element is lexed
+with are the region's `tagTokens` that `attributeRule` reaches, then the tokens only `attributeRule` reaches (HTML's
+attribute name). Such a token is lexed nowhere else, so in a parser the token kinds choose `attributeRule` among the
+attribute rule's alternatives and the parser keeps no inert state; `attributeRule` must be one of those alternatives.
+
+The lexer decides at the tag's `tagOpen`, by reading the start tag as text (a name runs to a blank, the closeMarker,
+the tagClose or the assign; a value is quoted or runs to a blank or the tagClose) for a name `attributeName` matches
+whole. The root frame keeps the state above its element count: one bit while that start tag is lexed, then the count
+of open elements of the subtree.
+
+Checked against `@vue/compiler-dom` 3.5.40 (`test/inert-elements.ts`, `test/vuetpl-inert.staged.ts`). An element
+left open inside an inert one (`<div v-pre><p></div>`) keeps the subtree open past the outer close tag: Vue reports
+a missing end tag there, and the parse here is rejected.
+
 ## Owed
 
 - In the portable lexers every region feature is carried (`ElementPlan`, the root region included:
@@ -616,9 +642,12 @@ Directive openers and continuations are derived from the grammar ("Directives").
   alternatives with disjoint first units) broke edited = fresh on 100 of 875 html edits and is not
   shipped; trigger: the next change to the relex look plan.
 - Re-measuring the five undecidable JSX shapes on a larger TSX corpus.
-- An inert element (`elements.inert`, Vue's `v-pre`: an element whose start tag carries the attribute, and its
-  subtree, read as plain markup: every attribute by `inert.attributeRule`, only `inert.textTokens` in its text,
-  up to its own close tag counted by name) is drawn by the TextMate grammar only; the JS and portable lexers
-  refuse the declaration (`refuseInert`). Owed: a frame bit set when a start tag's attribute matches, read by
-  the attribute and text-token arms, cleared when the element's frame pops. Trigger: the Vue grammar moving
-  into the repository with a parser, or any grammar that parses with `elements.inert`.
+- An inert element (`elements.inert`, below) is read by the interpreter's lexer and drawn by the TextMate grammar; the
+  portable lexers (`refuseInert`), Monarch and tree-sitter (`refuseTemplateFacts`) refuse the declaration. Owed, in
+  this order: the portable lexers (`ElementPlan` carries `inertPlanOf`'s plan; the root frame's inert bits and the
+  start-tag lookahead as shared routines beside `lexElTagStart`; the relex anchor rule must count the lookahead's
+  read, which runs to the tag's end), then `test/vuetpl-inert.staged.ts` folds into `vuetpl.ts`; Monarch (a state
+  pair for the inert subtree); tree-sitter (the external scanner's frame). The TextMate generator must then leave out
+  the `attributeRule` alternative where it draws a tag's attributes outside an inert element (it draws that rule only
+  inside one). Trigger: any grammar in the repository, or language-tools' definition, parsing with `elements.inert`
+  on a portable target.
