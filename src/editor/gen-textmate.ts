@@ -1,7 +1,7 @@
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { markupOf } from '../grammar/markup-view.ts';
 import { generateInjections, INERT_ELEMENT_KEY, languageOf, loweredRules, markupRulePatterns, rootBlockScope, scopeLanguage, suffixed } from './tm-rule-lowering.ts';
-import type { ContextualScope, Grammar, MarkupConfig, RuleExpr, TokenDecl } from '../grammar/types.ts';
+import type { ContextualScope, Grammar, MarkupConfig, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { anyTagEmbeds, contentEmbeds, embedsOf, rawTextDialects, rawTextEmbed } from '../grammar/embeds.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { analyzeGrammar, directivesOf, findEntryRule } from '../grammar/grammar-analysis.ts';
@@ -1956,6 +1956,29 @@ function generateJsdocPatterns(langName: string): Record<string, TmPattern> {
 //  just over markup roles. Nothing here hardcodes HTML: delimiters, raw-text tag
 //  names, and comment delimiters are all grammar DATA.
 // ─────────────────────────────────────────────────────────────────────────────
+// A repository key says what its rule is, and no key holds a position in a list: a rule added to the definition renames
+// no other rule. `keyWord`: a declared name (a token, a scope, an include target) as a key part; `keyHash`: letters
+// standing for a text that has no name (a pattern), the same for the same text.
+const keyWord = (s: string): string => s.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+const keyHash = (s: string, letters = 4): string => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0;
+  let out = '';
+  for (let i = 0; i < letters; i++) { out += String.fromCharCode(97 + h % 26); h = Math.floor(h / 26); }
+  return out;
+};
+// What a token pattern looks for, as a key part, when it says so itself: a literal (`template`), a character class of
+// letters and digits (`A-Z`), the first item of a sequence.
+const patternKeyWord = (p: TokenPattern): string | undefined => {
+  if (typeof p === 'string') return /^[A-Za-z0-9_-]+$/.test(p) ? p : undefined;
+  if (p.type === 'seq') return p.items.length ? patternKeyWord(p.items[0]) : undefined;
+  if (p.type === 'charClass' && !p.negate) {
+    const parts = p.items.map(i => i.type === 'char' ? i.value : `${i.from}-${i.to}`);
+    return parts.every(x => /^[A-Za-z0-9]([-][A-Za-z0-9])?$/.test(x)) ? parts.join('') : undefined;
+  }
+  return undefined;
+};
+
 function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: string): TmGrammar {
   const m = markupOf(grammar)!;
   const L = scopeLanguage(grammar);                        // scope suffix, e.g. 'html'
@@ -2003,7 +2026,9 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     for (const e of entries) { out.push({ ahead: e.match ? `(?=${tokenPatternToRegex(e.match)})` : '', e }); if (!e.match) return out; }
     return [...out, { ahead: '' }];
   };
-  const lookKey = (k: string, i: number) => (i ? `${k}-${i + 1}` : k);
+  // The key of the rule of one tag-name entry: the bare key for the default (an entry with no `match`), the key and what
+  // the entry's `match` looks for otherwise (`body-tag-template`, `body-tag-A-Z`).
+  const lookKey = (k: string, e?: TagNameEntry) => (e?.match ? `${k}-${patternKeyWord(e.match) ?? keyHash(tokenPatternToRegex(e.match))}` : k);
   const o = escapeRegex(m.tagOpen), c = escapeRegex(m.tagClose), slash = escapeRegex(m.closeMarker ?? '/');
   // Attribute syntax from config (DATA, like the tag delimiters above) — no HTML literal is
   // baked into the emitter; defaults mirror closeMarker's `?? '/'` convention.
@@ -2054,7 +2079,8 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       { match: `[^\\s${ccTagClose}${quoteCc}]+`, name: `entity.other.attribute-name.${sfx}` },
     ],
   });
-  (m.declarations ?? []).forEach((d, i) => { repository[`declaration-${i + 1}`] = declarationRule(d, L); top.push({ include: `#declaration-${i + 1}` }); });
+  const declarationKey = (d: NonNullable<MarkupConfig['declarations']>[number]) => `declaration-${keyWord(d.token)}`;
+  for (const d of m.declarations ?? []) { repository[declarationKey(d)] = declarationRule(d, L); top.push({ include: `#${declarationKey(d)}` }); }
 
   // Character entities (`&amp;` / `&#169;` / `&#xAB;`) in text and quoted attribute values. Driven by
   // `markup.entity` DATA (prefix / terminator / numeric+hex markers / the name table / scopes) — nothing
@@ -2148,7 +2174,11 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const id = JSON.stringify(patterns);
     let key = capturedBodies.get(id);
     if (!key) {
-      key = `captured-body-${capturedBodies.size + 1}`;
+      // named by what draws the body: the one grammar or rule it includes (`captured-source-css`), nothing
+      // (`captured-plain`), or its patterns
+      const only = patterns.length === 1 && Object.keys(patterns[0]).length === 1 ? (patterns[0] as { include?: string }).include : undefined;
+      key = `captured-${only !== undefined ? keyWord(only) : patterns.length ? keyHash(id) : 'plain'}`;
+      if (key in repository) throw new Error(`TextMate repository key '${key}' is taken: a captured body cannot be named`);
       capturedBodies.set(id, key);
       repository[key] = { begin: '(?=[\\s\\S])', end: '$', patterns };
     }
@@ -2335,8 +2365,8 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // its BACKREFERENCE (`</\2>`), so a rule is tag-agnostic. Like the lexer, a void name and a self-closed start tag
   // open no block. The start-tag attrs re-tokenize via #attribute; the body is the language's grammar.
   const voids = m.voidTags?.length ? `(?!(?:${m.voidTags.map(v => m.voidTagsExact ? escapeRegex(v) : caseFoldOnigSource(v)).join('|')})(?:[\\s${ccSlash}${ccClose}]|$))` : '';
-  const anyBlock = (k: string, lang: string | undefined, scope: string) => nameLooks(rootNames).map(({ ahead, e }, i) => {
-    const key = lookKey(k, i), { sOpen, sClose, sName } = tagScopes(L, e);
+  const anyBlock = (k: string, lang: string | undefined, scope: string) => nameLooks(rootNames).map(({ ahead, e }) => {
+    const key = lookKey(k, e), { sOpen, sClose, sName } = tagScopes(L, e);
     repository[key] = {
       name: `meta.block.${L}`,
       begin: `(${o})${ahead}${voids}(${namePat})\\b${lang === undefined ? '' : `(?=${attrRun}${langAttr([lang])})`}(${attrRun})(?<!${slash})(${c})`,
@@ -2363,8 +2393,8 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const dialects: Dialect[] = anyTagEmbeds(grammar).flatMap(e => Object.entries(e.lang ?? {}).map(([value, language]) => ({ key: value, sel: langAttr([value]), language, forceClose: !!e.forceClose })));
     const forceClose = !!anyTagEmbeds(grammar).find(e => e.language !== undefined)?.forceClose;
     const claimed = dialects.length ? langAttr(dialects.map(d => d.key)) : '';
-    nameLooks(rootNames).forEach(({ ahead, e }, i) => emitRawMultiline(topSet,
-      { key: lookKey('any-block-ml', i), name: `meta.block.${L}`, scopes: tagScopes(L, e), open: `(${o})${ahead}${voids}(${namePat})`, close: '\\2', inner: namePat },
+    nameLooks(rootNames).forEach(({ ahead, e }) => emitRawMultiline(topSet,
+      { key: lookKey('any-block-ml', e), name: `meta.block.${L}`, scopes: tagScopes(L, e), open: `(${o})${ahead}${voids}(${namePat})`, close: '\\2', inner: namePat },
       rawBody(any!.token), dialects, claimed, forceClose));
   };
   const topSet: RawSet = rootList.length ? { sfx: L, kp: '', out: top, fold: false, selfCloses: true, region: false, names: rootNames, own: () => top } : { sfx: L, kp: '', out: top, ...regionShape, region: true, names: rootNames, own: () => top };
@@ -2493,12 +2523,13 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
 
   // Text tokens of the root text besides the comment (a template's `{{ … }}`): the rule lowering's.
   const ruleParts = markupRulePatterns(grammar, AL, [...(m.comment ? [m.comment.token] : []), ...(m.declarations ?? []).map(d => d.token)], m.entity ? [{ include: m.entity.unterminated ? '#value-entities' : '#entities' }] : undefined);
-  ruleParts.text.forEach((p, i) => { repository[`text-token-${i + 1}`] = p as TmPattern; top.push({ include: `#text-token-${i + 1}` }); });
+  const textKey = (token: string) => `text-token-${keyWord(token)}`;
+  for (const t of ruleParts.text) { repository[textKey(t.token)] = t.rule as TmPattern; top.push({ include: `#${textKey(t.token)}` }); }
 
   // A tag — open `<div …`, close `</div>`, self-close `<br/>`, or void `<br>`, all the
   // same shape: `<` + optional `/` + name, attributes, then optional `/` + `>`. One rule per tag-name entry of the place.
-  const tagRules = (key: string, names: TagNameEntry[], sfx: string): { include: string }[] => nameLooks(names).map(({ ahead, e }, i) => {
-    const S = tagScopes(sfx, e), k = lookKey(key, i);
+  const tagRules = (key: string, names: TagNameEntry[], sfx: string): { include: string }[] => nameLooks(names).map(({ ahead, e }) => {
+    const S = tagScopes(sfx, e), k = lookKey(key, e);
     repository[k] = {
       name: `meta.tag.${S.sfx}`,
       begin: `(${o})(${slash}?)${ahead}(${namePat})`,
@@ -2523,14 +2554,14 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     placeTags = bodyTags;
     repository['markup-body'] = { patterns: [
       ...(m.comment ? [{ include: repository['body-comment'] ? '#body-comment' : '#comment' }] : []),
-      ...(m.declarations ?? []).map((d, i) => {
+      ...(m.declarations ?? []).map(d => {
         // the body's declaration: the top level's rule unless its scopes end with another language
-        if (AL === L) return { include: `#declaration-${i + 1}` };
-        repository[`body-declaration-${i + 1}`] = declarationRule(d, AL);
-        return { include: `#body-declaration-${i + 1}` };
+        if (AL === L) return { include: `#${declarationKey(d)}` };
+        repository[`body-${declarationKey(d)}`] = declarationRule(d, AL);
+        return { include: `#body-${declarationKey(d)}` };
       }),
       ...(m.entity ? [{ include: '#entities' }] : []),
-      ...ruleParts.text.map((_, i) => ({ include: `#text-token-${i + 1}` })),
+      ...ruleParts.text.map(t => ({ include: `#${textKey(t.token)}` })),
       ...bodySet.out,
       ...bodyTags,
     ] };
@@ -2573,11 +2604,10 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const text = I.textTokens.map(t => {
       if (t.token === m.comment?.token) return { include: repository['body-comment'] && place !== top ? '#body-comment' : '#comment' };
       // a declaration (`<!DOCTYPE html>`): the rule the place draws it with
-      const d = (m.declarations ?? []).findIndex(x => x.token === t.token);
-      if (d >= 0) return { include: `#${repository[`body-declaration-${d + 1}`] && place !== top ? 'body-' : ''}declaration-${d + 1}` };
-      const i = (m.textTokens ?? []).indexOf(t.token);
-      if (i < 0) throw new Error(`elements.inert.textTokens: '${t.token}' is not a text token of the region (elements.textTokens), which the TextMate grammar draws`);
-      return { include: `#text-token-${i + 1}` };
+      const d = (m.declarations ?? []).find(x => x.token === t.token);
+      if (d) return { include: `#${repository[`body-${declarationKey(d)}`] && place !== top ? 'body-' : ''}${declarationKey(d)}` };
+      if (!ruleParts.text.some(x => x.token === t.token)) throw new Error(`elements.inert.textTokens: '${t.token}' is not a text token of the region (elements.textTokens), which the TextMate grammar draws`);
+      return { include: `#${textKey(t.token)}` };
     });
     repository['inert-children'] = { patterns: [...text, ...(m.entity ? [{ include: '#entities' }] : []), ...regionRawRules, ...(voidAlt ? [voidEl('')] : []), element('')] };
     repository['inert-attribute'] = { patterns: ruleParts.inertAttribute as TmPattern[] };
@@ -2623,7 +2653,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
 
   return {
     $schema: 'https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json',
-    name: grammarName,
+    name: grammar.displayName ?? grammarName,
     scopeName,
     patterns: top,
     repository,
@@ -2662,7 +2692,7 @@ export function generateContributes(grammar: Grammar): ContributesSnippet | null
     ...(grammar.aliasScopes ?? []).map(a => ({ scopeName: a.scope, path: `./${a.file}.tmLanguage.json` })),
   ];
   return {
-    languages: [{ id: grammarName, extensions: man.extensions ?? [`.${grammarName}`], configuration: `./${grammarName}.language-configuration.json` }],
+    languages: [{ id: grammarName, ...(grammar.displayName !== undefined ? { aliases: [grammar.displayName] } : {}), extensions: man.extensions ?? [`.${grammarName}`], configuration: `./${grammarName}.language-configuration.json` }],
     grammars,
   };
 }
@@ -2817,8 +2847,9 @@ function applyCanonicalRepoNames(
 }
 
 // Each rule once: a rule, or a pattern list of two or more rules, that the grammar has in two or more places goes into
-// the repository once (`<key>-shared-<n>`, after the top-level key it is first met in) and every place includes it; a
-// place equal to a repository entry includes that entry. An include of a repository rule is that rule in its place, so
+// the repository once and every place includes it; a place equal to a repository entry includes that entry. Its key is
+// what the rule itself says and nothing else (`sharedKey`): the scope it gives, or the rule it includes, and letters for
+// its whole text, so that the key of a rule does not depend on which other rules the grammar has. An include of a repository rule is that rule in its place, so
 // tokenization is unchanged. Largest saving first, while a repeat's include makes the file smaller (in lines and in
 // bytes): a short rule stays written where it is when its include would be as long.
 function shareRepeatedRules(tm: TmGrammar): TmGrammar {
@@ -2828,49 +2859,85 @@ function shareRepeatedRules(tm: TmGrammar): TmGrammar {
   const lines = (x: unknown) => JSON.stringify(x, null, 1).split('\n').length;
   const bytes = (x: unknown) => JSON.stringify(x).length;
   const includeOf = (key: string) => ({ include: `#${key}` });
-  const newKey = (top: string) => { let n = 1; while (`${top}-shared-${n}` in repo) n++; return `${top}-shared-${n}`; };
+  // The text of a rule or list with every shared rule written out again (what it was before any sharing), and its key.
+  const whole = new Map<string, Rule[]>();
+  const expand = (x: unknown): unknown => {
+    if (Array.isArray(x)) return x.map(expand);
+    if (!x || typeof x !== 'object') return x;
+    return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, k === 'patterns' && Array.isArray(v) ? (v as Rule[]).flatMap(r => {
+      const inc = Object.keys(r).length === 1 ? (r as { include?: string }).include : undefined;
+      const w = inc?.startsWith('#') ? whole.get(inc.slice(1)) : undefined;
+      return w === undefined ? [expand(r)] : w;
+    }) : expand(v)]));
+  };
+  const own = tm.scopeName.split('.');
+  // a scope as a key part: without the grammar's own ending, the filler words and, of three or more parts, the first
+  // (`punctuation.definition.tag.end.html` in text.html.vue: `tag-end-html`; `entity.other.attribute-name.html.vue`:
+  // `attribute-name`; `source.js`: `source-js`)
+  const scopeWord = (scope: string): string => {
+    const parts = scope.split(' ').pop()!.split('.');
+    for (let n = own.length - 1; n > 0; n--) if (parts.length > n && own.slice(-n).every((o, i) => parts[parts.length - n + i] === o)) { parts.length -= n; break; }
+    const words = parts.filter(x => x !== 'definition' && x !== 'other');
+    return keyWord((words.length > 2 ? words.slice(1) : words).join('-'));
+  };
+  const firstOf = (x: unknown, pick: (o: Record<string, unknown>) => string | undefined): string | undefined => {
+    if (Array.isArray(x)) { for (const v of x) { const r = firstOf(v, pick); if (r !== undefined) return r; } return undefined; }
+    if (!x || typeof x !== 'object') return undefined;
+    return pick(x as Record<string, unknown>) ?? firstOf(Object.values(x), pick);
+  };
+  const sharedKey = (x: Rule | Rule[]): { key: string; whole: Rule | Rule[] } => {
+    const w = (Array.isArray(x) ? (expand({ patterns: x }) as { patterns: Rule[] }).patterns : expand(x)) as Rule | Rule[], text = JSON.stringify(w);
+    const scope = firstOf(w, o => (typeof o.name === 'string' ? o.name : typeof o.contentName === 'string' ? o.contentName : undefined));
+    const include = scope === undefined ? firstOf(w, o => (typeof o.include === 'string' ? o.include : undefined)) : undefined;
+    const says = `${scope !== undefined ? scopeWord(scope) : include !== undefined ? keyWord(include) : 'rule'}${Array.isArray(x) ? '-list' : ''}`;
+    for (let n = 4; ; n++) {
+      const key = `${says}-${keyHash(text, n)}`;
+      if (!(key in repo)) return { key, whole: w };
+      if (n > 6) throw new Error(`TextMate repository key '${key}' is taken: a shared rule cannot be named`);
+    }
+  };
   for (;;) {
     // every rule of a pattern list (a bare include excepted) and every pattern list of two or more rules, by its text
-    const rules = new Map<string, { at: [Rule[], number][]; top: string }>();
-    const lists = new Map<string, { at: { patterns?: Rule[] }[]; top: string }>();
-    const walk = (x: unknown, top: string): void => {
-      if (Array.isArray(x)) { for (const v of x) walk(v, top); return; }
+    const rules = new Map<string, { at: [Rule[], number][] }>();
+    const lists = new Map<string, { at: { patterns?: Rule[] }[] }>();
+    const walk = (x: unknown): void => {
+      if (Array.isArray(x)) { for (const v of x) walk(v); return; }
       if (!x || typeof x !== 'object') return;
       const o = x as { patterns?: Rule[] };
       if (Array.isArray(o.patterns)) {
         o.patterns.forEach((r, i) => {
           if (Object.keys(r).length === 1 && 'include' in r) return;
-          const k = JSON.stringify(r), e = rules.get(k) ?? { at: [], top };
+          const k = JSON.stringify(r), e = rules.get(k) ?? { at: [] };
           e.at.push([o.patterns!, i]); rules.set(k, e);
         });
-        if (o.patterns.length > 1) { const k = JSON.stringify(o.patterns), e = lists.get(k) ?? { at: [], top }; e.at.push(o); lists.set(k, e); }
+        if (o.patterns.length > 1) { const k = JSON.stringify(o.patterns), e = lists.get(k) ?? { at: [] }; e.at.push(o); lists.set(k, e); }
       }
-      for (const v of Object.values(o)) walk(v, top);
+      for (const v of Object.values(o)) walk(v);
     };
-    walk(out.patterns, 'patterns');
-    for (const [k, v] of Object.entries(repo)) walk(v, k);
+    walk(out.patterns);
+    for (const v of Object.values(repo)) walk(v);
     const entries = new Map(Object.entries(repo).map(([k, v]) => [JSON.stringify(v), k]));
     let best: { lines: number; bytes: number; apply: () => void } | undefined;
     const consider = (dl: number, db: number, apply: () => void) => {
       if (dl > 0 && db > 0 && (!best || dl > best.lines || (dl === best.lines && db > best.bytes))) best = { lines: dl, bytes: db, apply };
     };
-    for (const [k, { at, top }] of rules) {
+    for (const [k, { at }] of rules) {
       const existing = entries.get(k), rule = JSON.parse(k) as TmPattern, l = lines(rule), b = bytes(rule);
       if (existing) {
         // a repository entry already is this rule: every place includes it
         const inc = includeOf(existing);
         consider(at.length * (l - lines(inc)), at.length * (b - bytes(inc)), () => at.forEach(([list, i]) => list[i] = inc));
       } else if (at.length > 1) {
-        const key = newKey(top), inc = includeOf(key);
+        const { key, whole: w } = sharedKey(rule), inc = includeOf(key);
         consider(at.length * (l - lines(inc)) - l, at.length * (b - bytes(inc)) - b - key.length - 3,
-          () => { repo[key] = rule; at.forEach(([list, i]) => list[i] = inc); });
+          () => { repo[key] = rule; whole.set(key, [w as Rule]); at.forEach(([list, i]) => list[i] = inc); });
       }
     }
-    for (const [k, { at, top }] of lists) {
+    for (const [k, { at }] of lists) {
       if (at.length < 2) continue;
-      const list = JSON.parse(k) as Rule[], entry = { patterns: list }, key = newKey(top), inc = [includeOf(key)];
+      const list = JSON.parse(k) as Rule[], entry = { patterns: list }, { key, whole: w } = sharedKey(list), inc = [includeOf(key)];
       consider(at.length * (lines(list) - lines(inc)) - lines(entry), at.length * (bytes(list) - bytes(inc)) - bytes(entry) - key.length - 3,
-        () => { repo[key] = entry; at.forEach(o => o.patterns = inc.map(x => ({ ...x }))); });
+        () => { repo[key] = entry; whole.set(key, w as Rule[]); at.forEach(o => o.patterns = inc.map(x => ({ ...x }))); });
     }
     if (!best) return out;
     best.apply();
@@ -5812,12 +5879,11 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
           if (!propGroups.has(scope)) propGroups.set(scope, []);
           propGroups.get(scope)!.push(propName);
         }
-        let propGroupIdx = 0;
         for (const [scope, props] of propGroups) {
           const propAlt = props.map(escapeRegex).join('|');
           const entryKey = propGroups.size === 1
             ? 'known-property-access'
-            : `known-property-access-${propGroupIdx}`;
+            : `known-property-access-${keyWord(scope)}`;
           repository[entryKey] = {
             match: `${propLookbehind}(\\.)\\s*(${propAlt})\\b`,
             captures: {
@@ -5826,7 +5892,6 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
             },
           };
           topPatterns.push({ include: `#${entryKey}` });
-          propGroupIdx++;
         }
       }
 
@@ -6862,7 +6927,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
 
   const tm: TmGrammar = {
     $schema: 'https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json',
-    name: grammarName,
+    name: grammar.displayName ?? grammarName,
     scopeName,
     patterns: finalPatterns,
     repository,

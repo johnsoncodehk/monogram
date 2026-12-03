@@ -1489,13 +1489,7 @@
       "end": "(?=[{;]|=>)",
       "patterns": [
         {
-          "begin": "(?<=[:|&])(?=\\s*\\{)",
-          "end": "(?<=\\})",
-          "patterns": [
-            {
-              "include": "#type-object"
-            }
-          ]
+          "include": "#type-object-jhvy"
         },
         {
           "include": "#type"
@@ -1550,7 +1544,7 @@
       },
       "patterns": [
         {
-          "include": "#arrow-type-parameters-shared-1"
+          "include": "#storage-type-list-ckye"
         }
       ]
     },
@@ -1582,7 +1576,7 @@
       },
       "patterns": [
         {
-          "include": "#function-declaration-shared-1"
+          "include": "#type-parameters-list-qbur"
         }
       ],
       "end": "(?<=\\})|(?=;)"
@@ -1601,7 +1595,7 @@
       "end": "(?<=\\})",
       "patterns": [
         {
-          "include": "#function-declaration-shared-1"
+          "include": "#type-parameters-list-qbur"
         }
       ]
     },
@@ -1808,7 +1802,7 @@
       "end": "(?<=\\})|(?=[;\\}])",
       "patterns": [
         {
-          "include": "#function-declaration-shared-1"
+          "include": "#type-parameters-list-qbur"
         }
       ]
     },
@@ -1897,7 +1891,7 @@
           "name": "keyword.operator.rest.ts"
         },
         {
-          "include": "#const-bind-prop-shared-1"
+          "include": "#object-property-xuxr"
         },
         {
           "include": "#bind-default"
@@ -1986,7 +1980,7 @@
           "name": "keyword.operator.rest.ts"
         },
         {
-          "include": "#const-bind-prop-shared-1"
+          "include": "#object-property-xuxr"
         },
         {
           "include": "#bind-default"
@@ -2435,7 +2429,7 @@
       },
       "patterns": [
         {
-          "include": "#arrow-function-params-shared-1"
+          "include": "#operator-spread-list-xtup"
         }
       ]
     },
@@ -2455,7 +2449,7 @@
       },
       "patterns": [
         {
-          "include": "#arrow-function-params-shared-1"
+          "include": "#operator-spread-list-xtup"
         }
       ]
     },
@@ -2604,13 +2598,7 @@
       "end": "(?=[{;]|=>)",
       "patterns": [
         {
-          "begin": "(?<=[:|&])(?=\\s*\\{)",
-          "end": "(?<=\\})",
-          "patterns": [
-            {
-              "include": "#type-object"
-            }
-          ]
+          "include": "#type-object-jhvy"
         },
         {
           "include": "#type"
@@ -3438,7 +3426,7 @@
       },
       "patterns": [
         {
-          "include": "#arrow-type-parameters-shared-1"
+          "include": "#storage-type-list-ckye"
         }
       ]
     },
@@ -3623,7 +3611,7 @@
         }
       ]
     },
-    "arrow-type-parameters-shared-1": {
+    "storage-type-list-ckye": {
       "patterns": [
         {
           "include": "#type-parameters"
@@ -3668,7 +3656,7 @@
         }
       ]
     },
-    "function-declaration-shared-1": {
+    "type-parameters-list-qbur": {
       "patterns": [
         {
           "include": "#type-parameters"
@@ -3687,7 +3675,7 @@
         }
       ]
     },
-    "arrow-function-params-shared-1": {
+    "operator-spread-list-xtup": {
       "patterns": [
         {
           "include": "#parameter-type-annotation"
@@ -3714,7 +3702,7 @@
         }
       ]
     },
-    "const-bind-prop-shared-1": {
+    "object-property-xuxr": {
       "match": "((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\s*)(:)",
       "captures": {
         "1": {
@@ -3724,6 +3712,15 @@
           "name": "punctuation.destructuring.ts"
         }
       }
+    },
+    "type-object-jhvy": {
+      "begin": "(?<=[:|&])(?=\\s*\\{)",
+      "end": "(?<=\\})",
+      "patterns": [
+        {
+          "include": "#type-object"
+        }
+      ]
     }
   }
 }

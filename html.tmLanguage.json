@@ -7,7 +7,7 @@
       "include": "#comment"
     },
     {
-      "include": "#declaration-1"
+      "include": "#declaration-doctype"
     },
     {
       "include": "#entities"
@@ -87,7 +87,7 @@
         }
       }
     },
-    "declaration-1": {
+    "declaration-doctype": {
       "name": "meta.tag.metadata.doctype.html",
       "begin": "(<!)([dD][oO][cC][tT][yY][pP][eE])",
       "beginCaptures": {
@@ -181,7 +181,7 @@
         }
       ]
     },
-    "captured-body-1": {
+    "captured-own-markup-script": {
       "begin": "(?=[\\s\\S])",
       "end": "$",
       "patterns": [
@@ -214,7 +214,7 @@
           "name": "meta.embedded.block.html",
           "patterns": [
             {
-              "include": "#captured-body-1"
+              "include": "#captured-own-markup-script"
             }
           ]
         },
@@ -261,7 +261,7 @@
         }
       ]
     },
-    "captured-body-2": {
+    "captured-plain": {
       "begin": "(?=[\\s\\S])",
       "end": "$",
       "patterns": []
@@ -290,7 +290,7 @@
           "name": "meta.embedded.block.html source.embedded",
           "patterns": [
             {
-              "include": "#captured-body-2"
+              "include": "#captured-plain"
             }
           ]
         },
@@ -333,7 +333,7 @@
       "contentName": "meta.embedded.block.html source.embedded",
       "patterns": []
     },
-    "captured-body-3": {
+    "captured-source-js": {
       "begin": "(?=[\\s\\S])",
       "end": "$",
       "patterns": [
@@ -366,7 +366,7 @@
           "name": "meta.embedded.block.html source.js",
           "patterns": [
             {
-              "include": "#captured-body-3"
+              "include": "#captured-source-js"
             }
           ]
         },
@@ -424,7 +424,7 @@
           "name": "meta.embedded.block.html source.js",
           "patterns": [
             {
-              "include": "#captured-body-3"
+              "include": "#captured-source-js"
             }
           ]
         },
@@ -486,7 +486,7 @@
           "end": "(?=</[Ss](?i:cript)(?:[\\s>]|$))",
           "patterns": [
             {
-              "include": "#raw-script-ml-shared-1"
+              "include": "#tag-end-html-wgvc"
             },
             {
               "match": "(?<=>)(.+?)(?=</[Ss](?i:cript)(?:[\\s>]|$))",
@@ -495,7 +495,7 @@
                   "name": "meta.embedded.block.html",
                   "patterns": [
                     {
-                      "include": "#captured-body-1"
+                      "include": "#captured-own-markup-script"
                     }
                   ]
                 }
@@ -518,7 +518,7 @@
           "end": "(?=</[Ss](?i:cript)(?:[\\s>]|$))",
           "patterns": [
             {
-              "include": "#raw-script-ml-shared-1"
+              "include": "#tag-end-html-wgvc"
             },
             {
               "match": "(?<=>)(.+?)(?=</[Ss](?i:cript)(?:[\\s>]|$))",
@@ -527,7 +527,7 @@
                   "name": "meta.embedded.block.html source.embedded",
                   "patterns": [
                     {
-                      "include": "#captured-body-2"
+                      "include": "#captured-plain"
                     }
                   ]
                 }
@@ -548,7 +548,7 @@
               "name": "meta.embedded.block.html source.js",
               "patterns": [
                 {
-                  "include": "#captured-body-3"
+                  "include": "#captured-source-js"
                 }
               ]
             }
@@ -574,7 +574,7 @@
               "name": "meta.embedded.block.html source.js",
               "patterns": [
                 {
-                  "include": "#captured-body-3"
+                  "include": "#captured-source-js"
                 }
               ]
             }
@@ -582,7 +582,7 @@
         }
       ]
     },
-    "captured-body-4": {
+    "captured-source-css": {
       "begin": "(?=[\\s\\S])",
       "end": "$",
       "patterns": [
@@ -615,7 +615,7 @@
           "name": "meta.embedded.block.html source.css",
           "patterns": [
             {
-              "include": "#captured-body-4"
+              "include": "#captured-source-css"
             }
           ]
         },
@@ -673,7 +673,7 @@
           "name": "meta.embedded.block.html source.css",
           "patterns": [
             {
-              "include": "#captured-body-4"
+              "include": "#captured-source-css"
             }
           ]
         },
@@ -716,7 +716,7 @@
       },
       "patterns": [
         {
-          "include": "#raw-style-ml-shared-1"
+          "include": "#tag-html-jzmd"
         },
         {
           "match": "(?<=>)(.+?)(?=</[Ss](?i:tyle)(?:[\\s>]|$))",
@@ -725,7 +725,7 @@
               "name": "meta.embedded.block.html source.css",
               "patterns": [
                 {
-                  "include": "#captured-body-4"
+                  "include": "#captured-source-css"
                 }
               ]
             }
@@ -751,7 +751,7 @@
               "name": "meta.embedded.block.html source.css",
               "patterns": [
                 {
-                  "include": "#captured-body-4"
+                  "include": "#captured-source-css"
                 }
               ]
             }
@@ -759,7 +759,7 @@
         }
       ]
     },
-    "captured-body-5": {
+    "captured-source-embedded": {
       "begin": "(?=[\\s\\S])",
       "end": "$",
       "patterns": [
@@ -792,7 +792,7 @@
           "name": "source.embedded",
           "patterns": [
             {
-              "include": "#captured-body-5"
+              "include": "#captured-source-embedded"
             }
           ]
         },
@@ -850,7 +850,7 @@
           "name": "source.embedded",
           "patterns": [
             {
-              "include": "#captured-body-5"
+              "include": "#captured-source-embedded"
             }
           ]
         },
@@ -893,7 +893,7 @@
       },
       "patterns": [
         {
-          "include": "#raw-style-ml-shared-1"
+          "include": "#tag-html-jzmd"
         },
         {
           "match": "(?<=>)(.+?)(?=</(?i:textarea)(?:[\\s>]|$))",
@@ -902,7 +902,7 @@
               "name": "source.embedded",
               "patterns": [
                 {
-                  "include": "#captured-body-5"
+                  "include": "#captured-source-embedded"
                 }
               ]
             }
@@ -928,7 +928,7 @@
               "name": "source.embedded",
               "patterns": [
                 {
-                  "include": "#captured-body-5"
+                  "include": "#captured-source-embedded"
                 }
               ]
             }
@@ -960,7 +960,7 @@
           "name": "source.embedded",
           "patterns": [
             {
-              "include": "#captured-body-5"
+              "include": "#captured-source-embedded"
             }
           ]
         },
@@ -1018,7 +1018,7 @@
           "name": "source.embedded",
           "patterns": [
             {
-              "include": "#captured-body-5"
+              "include": "#captured-source-embedded"
             }
           ]
         },
@@ -1061,7 +1061,7 @@
       },
       "patterns": [
         {
-          "include": "#raw-style-ml-shared-1"
+          "include": "#tag-html-jzmd"
         },
         {
           "match": "(?<=>)(.+?)(?=</(?i:title)(?:[\\s>]|$))",
@@ -1070,7 +1070,7 @@
               "name": "source.embedded",
               "patterns": [
                 {
-                  "include": "#captured-body-5"
+                  "include": "#captured-source-embedded"
                 }
               ]
             }
@@ -1096,7 +1096,7 @@
               "name": "source.embedded",
               "patterns": [
                 {
-                  "include": "#captured-body-5"
+                  "include": "#captured-source-embedded"
                 }
               ]
             }
@@ -1139,7 +1139,7 @@
           "include": "#comment"
         },
         {
-          "include": "#declaration-1"
+          "include": "#declaration-doctype"
         },
         {
           "include": "#entities"
@@ -1266,7 +1266,10 @@
               "contentName": "string.quoted.double.html source.js",
               "patterns": [
                 {
-                  "include": "#attribute-shared-5"
+                  "include": "#source-js-vqvk"
+                },
+                {
+                  "include": "source.js"
                 }
               ]
             },
@@ -1295,7 +1298,10 @@
               "contentName": "string.quoted.single.html source.js",
               "patterns": [
                 {
-                  "include": "#attribute-shared-6"
+                  "include": "#source-js-ztow"
+                },
+                {
+                  "include": "source.js"
                 }
               ]
             },
@@ -1372,7 +1378,10 @@
                   "contentName": "string.quoted.double.html source.js",
                   "patterns": [
                     {
-                      "include": "#attribute-shared-5"
+                      "include": "#source-js-vqvk"
+                    },
+                    {
+                      "include": "source.js"
                     }
                   ]
                 },
@@ -1398,7 +1407,10 @@
                   "contentName": "string.quoted.single.html source.js",
                   "patterns": [
                     {
-                      "include": "#attribute-shared-6"
+                      "include": "#source-js-ztow"
+                    },
+                    {
+                      "include": "source.js"
                     }
                   ]
                 }
@@ -1429,7 +1441,7 @@
                   "name": "source.css",
                   "patterns": [
                     {
-                      "include": "#attribute-shared-1"
+                      "include": "#property-value-css-lvoy"
                     },
                     {
                       "include": "source.css#rule-list-innards"
@@ -1446,7 +1458,7 @@
                   "name": "source.css",
                   "patterns": [
                     {
-                      "include": "#attribute-shared-2"
+                      "include": "#property-value-css-iarh"
                     },
                     {
                       "include": "source.css#rule-list-innards"
@@ -1480,7 +1492,7 @@
               "contentName": "source.css",
               "patterns": [
                 {
-                  "include": "#attribute-shared-3"
+                  "include": "#property-value-css-list-fltq"
                 }
               ]
             },
@@ -1503,7 +1515,7 @@
               "contentName": "source.css",
               "patterns": [
                 {
-                  "include": "#attribute-shared-4"
+                  "include": "#property-value-css-list-vulq"
                 }
               ]
             },
@@ -1526,7 +1538,7 @@
                       "name": "source.css",
                       "patterns": [
                         {
-                          "include": "#attribute-shared-1"
+                          "include": "#property-value-css-lvoy"
                         },
                         {
                           "include": "source.css#rule-list-innards"
@@ -1543,7 +1555,7 @@
                       "name": "source.css",
                       "patterns": [
                         {
-                          "include": "#attribute-shared-2"
+                          "include": "#property-value-css-iarh"
                         },
                         {
                           "include": "source.css#rule-list-innards"
@@ -1574,7 +1586,7 @@
                   "contentName": "source.css",
                   "patterns": [
                     {
-                      "include": "#attribute-shared-3"
+                      "include": "#property-value-css-list-fltq"
                     }
                   ]
                 },
@@ -1594,7 +1606,7 @@
                   "contentName": "source.css",
                   "patterns": [
                     {
-                      "include": "#attribute-shared-4"
+                      "include": "#property-value-css-list-vulq"
                     }
                   ]
                 }
@@ -1823,7 +1835,7 @@
         }
       ]
     },
-    "attribute-shared-1": {
+    "property-value-css-lvoy": {
       "begin": "(:)\\s*",
       "beginCaptures": {
         "1": {
@@ -1861,7 +1873,7 @@
         }
       ]
     },
-    "attribute-shared-2": {
+    "property-value-css-iarh": {
       "begin": "(:)\\s*",
       "beginCaptures": {
         "1": {
@@ -1899,7 +1911,7 @@
         }
       ]
     },
-    "raw-style-ml-shared-1": {
+    "tag-html-jzmd": {
       "name": "meta.tag.html",
       "begin": "\\G",
       "end": "(>)",
@@ -1914,7 +1926,7 @@
         }
       ]
     },
-    "attribute-shared-3": {
+    "property-value-css-list-fltq": {
       "patterns": [
         {
           "match": "([^\"]*)(?=\")",
@@ -1922,7 +1934,7 @@
             "1": {
               "patterns": [
                 {
-                  "include": "#attribute-shared-1"
+                  "include": "#property-value-css-lvoy"
                 },
                 {
                   "include": "source.css#rule-list-innards"
@@ -1932,14 +1944,14 @@
           }
         },
         {
-          "include": "#attribute-shared-1"
+          "include": "#property-value-css-lvoy"
         },
         {
           "include": "source.css#rule-list-innards"
         }
       ]
     },
-    "attribute-shared-4": {
+    "property-value-css-list-vulq": {
       "patterns": [
         {
           "match": "([^']*)(?=')",
@@ -1947,7 +1959,7 @@
             "1": {
               "patterns": [
                 {
-                  "include": "#attribute-shared-2"
+                  "include": "#property-value-css-iarh"
                 },
                 {
                   "include": "source.css#rule-list-innards"
@@ -1957,14 +1969,14 @@
           }
         },
         {
-          "include": "#attribute-shared-2"
+          "include": "#property-value-css-iarh"
         },
         {
           "include": "source.css#rule-list-innards"
         }
       ]
     },
-    "raw-script-ml-shared-1": {
+    "tag-end-html-wgvc": {
       "begin": "\\G",
       "end": "(>)",
       "endCaptures": {
@@ -1978,43 +1990,29 @@
         }
       ]
     },
-    "attribute-shared-5": {
-      "patterns": [
-        {
-          "match": "([^\"]*)(?=\")",
-          "captures": {
-            "1": {
-              "patterns": [
-                {
-                  "include": "source.js"
-                }
-              ]
+    "source-js-vqvk": {
+      "match": "([^\"]*)(?=\")",
+      "captures": {
+        "1": {
+          "patterns": [
+            {
+              "include": "source.js"
             }
-          }
-        },
-        {
-          "include": "source.js"
+          ]
         }
-      ]
+      }
     },
-    "attribute-shared-6": {
-      "patterns": [
-        {
-          "match": "([^']*)(?=')",
-          "captures": {
-            "1": {
-              "patterns": [
-                {
-                  "include": "source.js"
-                }
-              ]
+    "source-js-ztow": {
+      "match": "([^']*)(?=')",
+      "captures": {
+        "1": {
+          "patterns": [
+            {
+              "include": "source.js"
             }
-          }
-        },
-        {
-          "include": "source.js"
+          ]
         }
-      ]
+      }
     }
   }
 }
