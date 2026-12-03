@@ -284,6 +284,21 @@ class Lowering {
     return items.map(i => rank(i) >= 0 ? tokens.shift()! : i);
   }
 
+  // Whether a lowered item is one capture group and nothing else: `(…)` whose open parenthesis closes at the end.
+  static oneGroup(l: Lowered): boolean {
+    if (l.caps.length !== 1 || !l.re.startsWith('(') || l.re.startsWith('(?')) return false;
+    let depth = 0, inClass = false;
+    for (let i = 0; i < l.re.length; i++) {
+      const c = l.re[i];
+      if (c === '\\') { i++; continue; }
+      if (inClass) { if (c === ']') inClass = false; continue; }
+      if (c === '[') { inClass = true; if (l.re[i + 1] === '^') i++; if (l.re[i + 1] === ']') i++; continue; }
+      if (c === '(') depth++;
+      else if (c === ')' && --depth === 0) return i === l.re.length - 1;
+    }
+    return false;
+  }
+
   // Whether an item begins with `adjacent` (it touches what precedes it).
   static glued(x: RuleExpr): boolean {
     switch (x.type) {
@@ -300,7 +315,15 @@ class Lowering {
     switch (x.type) {
       case 'seq': return this.lowerSeq(x.items, ctx, capture, spaced);
       case 'alt': {
-        const ls = this.lexerOrder(x.items).map(i => this.lower(i, ctx, capture, spaced));
+        // Adjacent alternatives that are each one capture drawn alike are one capture over their alternation, in the same
+        // order: `(v-if|v-else)` matches what `(?:(v-if)|(v-else))` matches and draws it the same.
+        const ls: Lowered[] = [];
+        for (const l of this.lexerOrder(x.items).map(i => this.lower(i, ctx, capture, spaced))) {
+          const prev = ls[ls.length - 1];
+          if (prev && Lowering.oneGroup(prev) && Lowering.oneGroup(l) && JSON.stringify(prev.caps[0]) === JSON.stringify(l.caps[0]))
+            ls[ls.length - 1] = { re: `(${prev.re.slice(1, -1)}|${l.re.slice(1, -1)})`, caps: prev.caps };
+          else ls.push(l);
+        }
         return { re: `(?:${ls.map(l => l.re).join('|')})`, caps: ls.flatMap(l => l.caps) };
       }
       case 'group': return this.lower(x.body, ctx, capture, spaced);
