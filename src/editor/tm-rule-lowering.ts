@@ -229,11 +229,16 @@ class Lowering {
   // The multi-line form of a delimited token whose content may span lines (an embedded token, or an
   // undeclared quoted value): per alternative, a region from its open delimiter (after `lead`) to its
   // close delimiter. A quoted value's string scope is over its delimiters too, as in its one-line form.
-  // An embedded content is drawn by the embed's patterns, and on a line that holds the close by those patterns CONFINED to
-  // the text before it (a capture: what they open there cannot read past it), so a region the embedded grammar opens
-  // there (CSS's property value, a TS string) cannot take the close as its content. TextMate consults that pattern only
-  // when no embedded region is open: a region opened on an EARLIER line keeps its state and its end, and a close it does
-  // not end is still read as its content (`style="color:\n red"`); no pattern of the value can end a foreign region.
+  // An embedded content is drawn by the embed's patterns in a region of its own inside the value's, begun at the open
+  // delimiter and CONTINUED (`while`) on each later line that does not hold the close: the token's body up to its close
+  // delimiter cannot be read from that line's start. A `while` that fails ends its region and every region open inside
+  // it, the one way TextMate ends a foreign region from outside: whatever the embedded grammar left open (a parenthesis,
+  // a type after `as`, a comment, CSS's property value) is closed at the start of the line that holds the close. That
+  // line is drawn by the embed's patterns CONFINED to the text before the close (a capture: what they open there cannot
+  // read past it) and then the value's end takes the close. The cost is that line's state: it is read as the start of
+  // the content, not as the continuation of the lines before (TextMate keeps the state or guarantees the end, not both).
+  // The embedded grammar reads a continued line as it would in a region: \G holds at column 0 after a `while`, which
+  // changed no line of 100,000 of TypeScript or of CSS declarations split over lines.
   // Adjacent alternatives whose regions differ only by the delimiter (`"…"` and `'…'` under one scope) are one region:
   // its begin matches either open delimiter, its end is the backreference to the one it matched. An embedded value's
   // regions name their close in the confined pattern (a pattern inside a region cannot refer to the begin's match), so
@@ -244,8 +249,10 @@ class Lowering {
     // the region of alternative `p` with its delimiters written `open` / `close`; `at`: the begin group of the open one
     const region = (p: { open: string; body: TokenPattern; close: string }, open: string, close: string): { rule: TmRule; at: number } => {
       const frame = e && this.frame(e, p.open);
-      const content = e && [{ match: `(${tokenPatternToRegex(p.body)})(?=${escapeRegex(p.close)})`, captures: { '1': { patterns: Lowering.contentPatterns(e, p.close) } } },
-        ...Lowering.contentPatterns(e, p.close)];
+      const [body, shut] = [tokenPatternToRegex(p.body), escapeRegex(p.close)];
+      // the confined pattern first: a value that opens and closes on one line (after a line break at its `=`) is that
+      const content = e && [{ match: `(${body})(?=${shut})`, captures: { '1': { patterns: Lowering.contentPatterns(e, p.close) } } },
+        { begin: '\\G', while: `^(?!${body}${shut})`, patterns: Lowering.contentPatterns(e, p.close) }];
       if (e && frame) return { at: lead.caps.length + 2, rule: {
         begin: `${lead.re}((${open}))`, beginCaptures: captureObject([...lead.caps, { name: frame }, this.delimScope(t, p.open, 'begin')]),
         end: `((${close}))`, endCaptures: captureObject([{ name: frame }, this.delimScope(t, p.close, 'end')]),
