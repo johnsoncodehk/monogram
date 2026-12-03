@@ -268,6 +268,15 @@ function goSteps(ids: LexIdPlan, f: GoForm, recv: string, e: GoEngine, ar?: Aren
     branch: (cond, clean) => (clean ? `{ if ${cond} { return true } }` : f === 'R' ? branchGoR(cond) : f === 'W' ? branchGoW(cond, recv) : branchGo(cond)),
     guarded: (first, branch) => `if _ft != nil && ${firstCond(first, '_ft', ids)} ${branch}`,
     choice: (peek, tries, total) => `${peek ? `_ft := p.${e.peek}(); ` : ''}${tries.join('; ')}${total ? '' : '; return false'}`,
+    // A shared prefix's suffixes (parser-ir.ts AltShare): the best's children stay at c; a branch
+    // that beats it is moved down over them, one that does not is undone to its mark.
+    longest: (branches) => {
+      const win = 'won = true; e = p.pos';
+      const tries = branches.map((b) => (f === 'R'
+        ? `if ${b} && (!won || p.pos > e) { ${win} }; p.back(p0)`
+        : `{ ${f === 'W' ? `${ckptGoW(recv)};` : ckptGo} if ${b} && (!won || p.pos > e) { if m.sb != c { p.scratch = append(p.scratch[:c], p.scratch[m.sb:]...) }; ${win} } else { ${f === 'W' ? undoGoW(recv) : undoGo()} }; p.back(p0) }`));
+      return `p0 := p.pos;${f === 'R' ? '' : ' c := len(p.scratch);'} won := false; e := p0; ${tries.join('; ')}; if !won { return false }; p.pos = e; return true`;
+    },
     // Same-line `} else if`: newlines break Go ASI.
     predictive: (arms) => `t := p.${e.peek}(); if t == nil { return false }; ${arms.map((a) => `if ${firstCond(a.first, 't', ids)} ${a.branch}`).join(' else ')}; return false`,
   };

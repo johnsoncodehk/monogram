@@ -1455,6 +1455,16 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true):
     mk: (cond) => `{ let _m = ${recv}.mk; let _r = (${cond}); ${recv}.mk = _m; _r }`,
     mkTest: (op) => `${recv}.${rsLib(`mk_${op}`)}()`,
     branch: (cond, clean) => branchRs(cond, r, clean),
+    // A shared prefix's suffixes (parser-ir.ts AltShare), in the choice's closure over `p`: the
+    // best's children stay at c; a branch that beats it is moved down over them (the best's
+    // drained), one that does not is reset to its mark.
+    longest: (branches) => {
+      const win = 'won = true; e = p.pos;';
+      const tries = branches.map((b) => (r
+        ? `if ${b} && (!won || p.pos > e) { ${win} } p.back(p0);`
+        : `{ let m = p.${rsLib('mark')}(); if ${b} && (!won || p.pos > e) { if m.sb != c { p.scratch.drain(c..m.sb); } ${win} } else { p.reset(m); } p.back(p0); }`));
+      return `let p0 = p.pos;${r ? '' : ' let c = p.scratch.len();'} let mut won = false; let mut e = p0; ${tries.join(' ')} if won { p.pos = e; } won`;
+    },
     guarded: (first, branch) => `if let Some(t) = _ft { if ${firstCond(first, 't', ids)} ${branch} }`,
     choice: (peek, tries, total) => `${peek ? `let _ft = ${recv}.peek(); ` : ''}${tries.join(' ')}${total ? '' : ' false'}`,
     // FIRST dispatch; restore pos/scratch/builder on arm half-failure (like a choice).
