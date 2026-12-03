@@ -15,7 +15,7 @@ import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, mkOpsOf, elementReadsEq, elementTagAt, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, regionKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, mkOpsOf, elementReadsEq, elementTagAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, regionKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -592,7 +592,7 @@ ${operand ? `    /// Where an operand may start (an operand element entry): not 
 ${root ? `        // a root region: the token at a tag's name position (the root frame's EL_NAME_AT bit) ends
         // it, unless it is a closeMarker; in an open tag a void name is of the void kind
         let rf = self.template_stack[0];
-        if ${root.raw ? `rf & ${EL_NAME_AT} != 0` : `rf >= ${EL_NAME_AT}`} && (kid != 0 || lid != _LID_EL_MARK) {
+        if ${root.raw || root.inert ? `rf & ${EL_NAME_AT} != 0` : `rf >= ${EL_NAME_AT}`} && (kid != 0 || lid != _LID_EL_MARK) {
             self.template_stack[0] = rf - ${EL_NAME_AT};
 ${root.voids ? `            if kid == ${kidOf(ids, root.tagName)} && (rf >> 2) & 3 == 1 && ${shared.elementFn('void')}(self.src, off as isize, end as isize) { kid = ${kidOf(ids, root.voids.token)}; }
 ` : ''}        }
@@ -707,17 +707,24 @@ ${raw ? `                // each element frame's current tag: the index of its t
                 if fl as u16 == _LID_EL_OPEN { let at = st.acc.len() as i64 - 1; if fp == 6 { st.tag_at.push(at); } else if (fr >> 2) & 3 == 0 { *st.tag_at.last_mut().unwrap() = at; } }
 ${dirs ? '                if fp == 10 { st.tag_at.push(-1); }\n' : ''}` : ''}                if ft < 0 { st.template_stack.pop();${raw ? ' st.tag_at.pop();' : ''}${dirs ? ' if ft == -1 { st.el_end_at = st.acc.len() as isize; }' : ' st.el_end_at = st.acc.len() as isize;'} } else { *st.template_stack.last_mut().unwrap() = ft as i64; }
                 if fp != 0 { st.template_stack.push(fp as i64); }
-${root?.raw ? `                // a root tag ended: the root's element count and the raw body it opens (lexElRoot); the
+${root?.inert && !root.raw ? `                // a tag of an inert element ended (the root word holds inert state): the open elements of the inert
+                // subtree, from the tag's name token and the token before its tagClose (lexElInertEnd)
+                if fl as u16 == _LID_EL_CLOSE && fr >= ${EL_INERT} && (fr >> 2) & 3 != 0 {
+                    let sb = (fr >> 2) & 3; let i = (st.tag_at[0] + sb) as usize; let last = st.acc.len() - 1;
+                    let k = if i < last { st.acc[i].kid as isize } else { 0 };
+                    st.template_stack[0] = ${shared.elementFn('inertEnd')}(st.template_stack[0] as isize, sb as isize, k, st.acc[last - 1].lid as isize) as i64;
+                }
+` : ''}${root?.raw ? `                // a root tag ended: the root's element count and the raw body it opens (lexElRoot); the
                 // attribute condition walks the tag's tokens (lexElAttr)
                 if fl as u16 == _LID_EL_CLOSE && (fr >> 2) & 3 != 0 {
                     let sb = (fr >> 2) & 3; let i = (st.tag_at[0] + sb) as usize; let last = st.acc.len() - 1;
                     let (k, na, nb) = if i < last { let t = st.acc[i]; (t.kid as isize, t.off as isize, t.end as isize) } else { (0, 0, 0) };
 ${root.raw.some((r) => r.unless) ? `                    let mut cs = 0isize;
-                    if i < last && sb == 1 && fr < ${EL_ROOT_STEP} { for j in i + 1..=last { let t = st.acc[j]; cs = ${shared.elementFn('attr')}(src, cs, t.off as isize, t.end as isize, st.acc[j - 1].end as isize, t.lid as isize); } }
+                    if i < last && sb == 1 && ${root.inert ? `fr & ${EL_INERT - 1}` : 'fr'} < ${EL_ROOT_STEP} { for j in i + 1..=last { let t = st.acc[j]; cs = ${shared.elementFn('attr')}(src, cs, t.off as isize, t.end as isize, st.acc[j - 1].end as isize, t.lid as isize); } }
 ` : '                    let cs = 0isize;\n'}                    let (rw, rp) = ${shared.elementFn('root')}(src, st.template_stack[0] as isize, sb as isize, k, na, nb, st.acc[last - 1].lid as isize, cs, fe);
                     st.template_stack[0] = rw as i64; if rp != 0 { st.template_stack.push(rp as i64); }
                 }
-` : raw ? `                // an open tag ended: a raw-text name gives its body to a raw frame (kind 3), lexed next
+` : el.rawText.length ? `                // an open tag ended: a raw-text name gives its body to a raw frame (kind 3), lexed next
                 if fl as u16 == _LID_EL_CLOSE && (fr >> 2) & 3 == 1 && st.tag_angle == 0 {
                     let i = (*st.tag_at.last().unwrap() + 1) as usize;
                     if i + 1 < st.acc.len() { let t = st.acc[i]; let (re, rk) = ${shared.elementFn('raw')}(src, t.off as isize, t.end as isize, fe); if rk != 0 && re > fe { st.template_stack.push(3); } }
@@ -730,7 +737,7 @@ ${root?.noSelf.length ? `            // in a raw-text open tag that ignores a se
                 if i < st.acc.len() { let t = st.acc[i]; let ne = ${shared.elementFn('noSelf')}(src, t.off as isize, t.end as isize, pos as isize); if ne >= 0 { st.pending_nl = false; pos = ne as usize; continue; } }
             }
 ` : ''}        } }
-${raw ? `        if st.template_stack.last() == Some(&3) {
+${el.rawText.length ? `        if st.template_stack.last() == Some(&3) {
             let t = st.acc[(*st.tag_at.last().unwrap() + 1) as usize];
             let (re, rk) = ${shared.elementFn('raw')}(src, t.off as isize, t.end as isize, pos as isize);
             st.emit(pos, re as usize, rk as u16, 0); st.template_stack.pop(); st.refresh(); pos = re as usize; continue;

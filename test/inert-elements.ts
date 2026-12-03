@@ -1,5 +1,5 @@
 // inert-elements.ts: an element one of its attributes makes inert (`elements.inert`, Vue's `v-pre`), read by the
-// interpreter (test/vuetpl-inert.staged.ts: a template, and a file of blocks).
+// interpreter (test/fixtures/vuetpl.ts, a template; test/fixtures/vuesfc.ts, a file of blocks).
 //
 // THE FAILURE IT CATCHES: a lexer that reads an inert element as the grammar's own: `{{ }}` inside it an
 // interpolation, `:a="b"` a directive (before the attribute that makes it inert too), or the inert reading running
@@ -15,7 +15,8 @@
 // Run: node test/inert-elements.ts
 import { createParser } from '../src/interpreter/interpreter.ts';
 import type { Grammar } from '../src/grammar/types.ts';
-import template, { sfc } from './vuetpl-inert.staged.ts';
+import template from './fixtures/vuetpl.ts';
+import sfc from './fixtures/vuesfc.ts';
 
 type Cst = { rule?: string; tokenType?: string; offset: number; end: number; children?: Cst[] };
 const parsers = new Map<Grammar, ReturnType<typeof createParser>>();

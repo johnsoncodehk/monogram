@@ -14,14 +14,17 @@
 // first letter and a self-close ends raw text (vuesfc.ts states that list); the markup TextMate grammar
 // renders only html's form (markup-view.ts markupOf), and this grammar's highlighting is under test
 // (test/textmate-dialect.ts section 5). The scopes are the ones the Vue extension's injections give.
+// - `v-pre` (`elements.inert`): an element whose start tag carries it is not compiled, nor is its subtree: every
+//   attribute of its tags is HTML's (one name token and a value: `:a="b"` is an attribute named `:a`), `{{ }}` is
+//   text. Each row of test/inert-elements.ts was checked against @vue/compiler-dom 3.5.40.
 // test/fixtures/vuesfc.ts builds a single-file component on these pieces.
-import { type EmbedDecl, token, rule, defineGrammar, many, opt, alt, seq, oneOf, noneOf, range, star, plus, anyChar, adjacent } from '../../src/api.ts';
+import { type EmbedDecl, token, rule, defineGrammar, many, opt, optPattern, alt, seq, oneOf, noneOf, range, star, plus, anyChar, adjacent } from '../../src/api.ts';
 import type { ElementRegion, MarkupFacts } from '../../src/grammar/types.ts';
-import { tokens as H, markup as htmlMarkup, elements as htmlElements, markupRules } from '../../html.ts';
+import { tokens as H, rules as htmlRules, markup as htmlMarkup, elements as htmlElements, markupRules } from '../../html.ts';
 
 const word = oneOf(range('A', 'Z'), range('a', 'z'), range('0', '9'), '_');
 const space = oneOf('\t', '\n', '\f', '\r', ' ');
-const { Name, VoidName, AttrValue, UnquotedValue, Text, RawText, Comment, Doctype } = H;
+const { Name, VoidName, AttrName, AttrValue, UnquotedValue, Text, RawText, Comment, Doctype } = H;
 
 // An attribute's name runs, as in Vue's tokenizer, to a blank, `/`, `>` or `=`; it is read in pieces that
 // touch (`adjacent`): name runs (DirName, Part, Generic), bracket runs (DynArg, BracketName) and the
@@ -83,7 +86,12 @@ const DirHead = rule(() => [
 // modifiers: a `.` touching the head, then a run of touching pieces; each `.` begins one, empty when
 // another `.` or the name's end follows (one run, not a list of lists: recovery repairs a run's piece)
 const Directive = rule(() => [[DirHead, opt(adjacent, '.', many(adjacent, alt('.', Modifier))), opt(Value)]]);
+// HTML's attribute (one name token, a value): the only one a tag of an inert element holds (`elements.inert`); its
+// name token is lexed nowhere else. It is the first alternative: a name token whose text is a keyword of the
+// template's (`v-if`) is a name.
+const PlainAttr = htmlRules.Attr;
 const Attr = rule(() => [
+  PlainAttr,
   Directive,
   [Part, many(adjacent, alt(Part, DirName, Generic, DynArg, BracketName, Modifier, ':', '.', '@', '#')), opt(Value)],
   [alt(Generic, DynArg), many(adjacent, alt(Part, DirName, Generic, DynArg, BracketName, Modifier, ':', '.', '@', '#')), opt(Value)],
@@ -91,8 +99,8 @@ const Attr = rule(() => [
 // `{{ }}` and a DOCTYPE (html's text token: Vue drops one anywhere without an error) are nodes of their own
 const { Element, Node, Document } = markupRules({ TagName: Name, Attr, text: [Interpolation, Doctype] });
 
-export const tokens = { DirName, Part, Name, VoidName, DynArg, BracketName, Generic, Modifier, Interpolation, AttrValue, UnquotedValue, Text, RawText, Comment, Doctype };
-export const rules = { Value, DynamicArg, Arg, Shorthand, SlotRest, DirHead, Directive, Attr, Node, Element, Document };
+export const tokens = { DirName, Part, Name, VoidName, DynArg, BracketName, Generic, Modifier, Interpolation, AttrName, AttrValue, UnquotedValue, Text, RawText, Comment, Doctype };
+export const rules = { Value, DynamicArg, Arg, Shorthand, SlotRest, DirHead, Directive, PlainAttr, Attr, Node, Element, Document };
 // html's root region: the attribute names are the rules' tokens (no attribute-name tag token), `{{ }}` a
 // text token, void names case-sensitive.
 export const elements: ElementRegion = {
@@ -100,6 +108,12 @@ export const elements: ElementRegion = {
   tagTokens: [{ token: 'UnquotedValue', after: '=' }, { token: 'Modifier', after: '.', inner: true }],
   textTokens: [...(htmlElements.textTokens ?? []), { token: 'Interpolation' }],
   voidTags: { ...htmlElements.voidTags!, ignoreCase: false },
+  // `v-pre`, with an argument or modifiers too (Vue matches the directive's name)
+  inert: {
+    attributeName: seq('v-pre', optPattern(oneOf(':', '.'), star(noneOf(space, '/', '>', '=')))),
+    attributeRule: 'PlainAttr',
+    textTokens: [{ token: 'Comment' }, { token: 'Doctype' }],
+  },
 };
 // html's highlight facts without its optional end tags (a Vue template has none).
 const { optionalEndTags: _, ...facts } = htmlMarkup;

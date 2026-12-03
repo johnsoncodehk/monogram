@@ -2021,7 +2021,9 @@ function emitElementFrame(emit: (s?: string) => void, el: ElementRegion, c: Elem
     c.inert.tagTokens.forEach((e, i) => {
       const cond = e.after === undefined ? '' : `if (tokN > 0 && ${c.punctIs!('tokN - 1', [e.after])}) `;
       emit(`          ${cond}{ LX_EL_INERT_${i}.lastIndex = pos; const gm = LX_EL_INERT_${i}.exec(source);`);
-      emit(`            if (gm !== null && gm[0].length > 0) { const _e = pos + gm[0].length; tkPush(${c.kOf(e.token)}, 0, pos, _e); pos = _e; continue; } }`);
+      // (one of the region's own tag tokens carries the literal id it carries in any tag)
+      const kw = c.tagKw![(el.tagTokens ?? []).findIndex((t) => (typeof t === 'string' ? t : t.token) === e.token)];
+      emit(`            if (gm !== null && gm[0].length > 0) { const _e = pos + gm[0].length; tkPush(${c.kOf(e.token)}, ${kw ? 'lexKwT(source, pos, _e)' : '0'}, pos, _e); pos = _e; continue; } }`);
     });
     emit(`        }`);
   }
