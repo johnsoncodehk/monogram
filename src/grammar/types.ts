@@ -45,6 +45,12 @@ export interface TokenDecl {
   };
   escapeValidPattern?: TokenPattern; // one well-formed escape: a piece of a template matched at a `cooked` reference fails where a `\` begins none (the lexer never checks it)
   embed?: string;         // @embed(lang) — embedded language scope name
+  // Highlight-only, on a text token of a markup grammar's root region (`elements.textTokens`): the token is a markup
+  // DECLARATION `open name body close` (HTML's `<!DOCTYPE html>`: `<!`, `doctype` in any case, up to `>` or the end),
+  // drawn as a tag: `open` and `close` the tag punctuation, `name` the tag name, and in the body each quoted run (the
+  // region's attribute quotes) a string and each other run of non-blank characters an attribute name, all under the
+  // token's scope. The markup view reads the pieces from the token's pattern (src/grammar/markup-view.ts).
+  declaration?: true;
   // ── Lexer hints (keep the engine language-agnostic; all optional) ──
   identifier?: boolean;          // THE identifier token: engine uses its name for the
                                  // Unicode-identifier fallback and regex division-after context.
@@ -485,6 +491,8 @@ export interface MarkupConfig {
   tagNames?: NonNullable<ElementHighlight['tagName']>;
   rootTagNames?: NonNullable<ElementHighlight['tagName']>;
   comment?: { open: string; close: string; token: string }; // e.g. `<!--` … `-->`
+  // The text tokens that are markup declarations (TokenDecl.declaration), with their pieces: `<!` + `doctype` … `>`.
+  declarations?: { token: string; open: string; name: TokenPattern; close: string; scope?: string }[];
   // Void elements (`<br>`, `<img>`, `<meta>`, …) — no children, no close tag. The
   // lexer RETAGS an OPEN void-tag name from the identifier token to `voidNameToken`,
   // so the parser's void-element branch matches it by token type and never tries to

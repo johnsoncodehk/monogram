@@ -9,7 +9,7 @@
 // region and `markup.optionalEndTags` (grammar-analysis.ts markupContainerOf); the markup-mode
 // generators and tests read this view. Exit: landing 7 (the region generators render a root
 // region, and the view is deleted with the markup-mode generators).
-import type { ElementRegion, Grammar, MarkupConfig, RootRawText, TokenPattern } from './types.ts';
+import type { ElementRegion, Grammar, MarkupConfig, RootRawText, TokenDecl, TokenPattern } from './types.ts';
 
 /** A region entered from code, as every consumer other than the interpreter's lexer reads it:
  *  a root region is not one (those consumers read `markupOf`). */
@@ -128,11 +128,14 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
   // through its embed; a block whose `lang` selects none is highlighted as markup: owed to landing 7,
   // the region generators)
   const rootRaw = rootRawTextOf(grammar);
-  // the first text token is the comment; the others are drawn through the rule lowering (TextMate only)
+  // the first text token is the comment; of the others, a declaration (TokenDecl.declaration) is drawn as a tag, and
+  // the rest through the rule lowering (TextMate only)
   const comment = el.textTokens?.[0];
-  const more = (el.textTokens ?? []).slice(1).map((t) => t.token);
   const commentTok = comment && grammar.tokens.find((t) => t.name === comment.token);
   if (comment && !commentTok) no(`no token named '${comment.token}'`);
+  const others = (el.textTokens ?? []).slice(1).map((t) => grammar.tokens.find((d) => d.name === t.token) ?? no(`no token named '${t.token}'`));
+  const declarations = others.filter((t) => t.declaration).map(declarationPieces);
+  const more = others.filter((t) => !t.declaration).map((t) => t.name);
   for (const t of el.inert?.textTokens ?? []) if (!grammar.tokens.some((x) => x.name === t.token)) no(`inert.textTokens: no token named '${t.token}'`);
   // the key order is the one the markup declarations had: the generators print in it
   const out: MarkupConfig = {
@@ -152,6 +155,7 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
     ...(el.highlight?.tagName ? { tagNames: el.highlight.tagName } : {}),
     ...(el.root?.highlight?.tagName ? { rootTagNames: el.root.highlight.tagName } : {}),
     ...(comment ? { comment: { ...delimiters(commentTok!.pattern, comment.token), token: comment.token } } : {}),
+    ...(declarations.length ? { declarations } : {}),
     ...(more.length ? { textTokens: more } : {}),
     ...(facts.entity ? { entity: facts.entity } : {}),
     ...(el.voidTags ? { voidTags: el.voidTags.tags, voidNameToken: el.voidTags.token, ...(el.voidTags.ignoreCase ? {} : { voidTagsExact: true as const }) } : {}),
@@ -170,14 +174,34 @@ function classBody(p: TokenPattern): string {
   throw new Error('elements (root): tagStart must be a non-negated character class for the markup view');
 }
 
+// A token's last piece that is a literal close, or that close or the end of the text: the close.
+function closeOrEnd(c: TokenPattern): string | undefined {
+  return typeof c === 'string' ? c
+    : c.type === 'alt' && c.items.length === 2 && typeof c.items[0] === 'string'
+      && typeof c.items[1] !== 'string' && c.items[1].type === 'anchor' && c.items[1].kind === 'end' ? c.items[0] : undefined;
+}
+
+// A declaration token `open name body close`: a literal, the name's pattern (one item or several), a repeat (the
+// body) and a literal close, or the close or the end of the text (`seq('<!', [dD]…, star(noneOf('>')), altPattern('>',
+// end()))`): its pieces.
+function declarationPieces(t: TokenDecl): NonNullable<MarkupConfig['declarations']>[number] {
+  const p = t.pattern;
+  if (typeof p !== 'string' && p.type === 'seq' && p.items.length >= 4) {
+    const items = p.items, open = items[0], body = items[items.length - 2], c = items[items.length - 1];
+    const close = closeOrEnd(c);
+    const name = items.slice(1, -2);
+    if (typeof open === 'string' && typeof body !== 'string' && body.type === 'repeat' && close !== undefined)
+      return { token: t.name, open, name: name.length === 1 ? name[0] : { type: 'seq', items: name }, close, ...(t.scope !== undefined ? { scope: t.scope } : {}) };
+  }
+  throw new Error(`elements (root): the declaration token '${t.name}' is not \`open, name, a repeat, close or the end\`: the markup view needs its pieces`);
+}
+
 // A delimited token `open … close` whose body is a lazy repeat and whose close may be the end of
 // the text (`seq('<!--', lazy any, altPattern('-->', end()))`): its two delimiters.
 export function delimiters(p: TokenPattern, name: string): { open: string; close: string } {
   if (typeof p !== 'string' && p.type === 'seq' && p.items.length === 3) {
     const [o, body, c] = p.items;
-    const close = typeof c === 'string' ? c
-      : typeof c !== 'string' && c.type === 'alt' && c.items.length === 2 && typeof c.items[0] === 'string'
-        && typeof c.items[1] !== 'string' && c.items[1].type === 'anchor' && c.items[1].kind === 'end' ? c.items[0] : undefined;
+    const close = closeOrEnd(c);
     if (typeof o === 'string' && typeof body !== 'string' && body.type === 'repeat' && !body.greedy && close !== undefined) return { open: o, close };
   }
   throw new Error(`elements (root): the text token '${name}' is not \`open, a lazy repeat, close or the end\`: the markup view's comment needs its delimiters`);

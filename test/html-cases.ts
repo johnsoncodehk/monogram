@@ -3,7 +3,7 @@
 // portable parsers' accept / reject lists: verdict, CST and tokens against the interpreter).
 
 // Curated WELL-FORMED HTML fragments (B-lite scope: proper nesting, explicit or
-// self-closed/void tags). No DOCTYPE — that is in html-conformance.ts's `unsupported`.
+// self-closed/void tags), with a DOCTYPE only before the first element.
 export const HTML_WELL_FORMED: string[] = [
   '<div></div>',
   '<div>hello</div>',
@@ -90,6 +90,11 @@ export const HTML_WELL_FORMED: string[] = [
   '<x\u00e9>t</x\u00e9>',
   '<svg:rect></svg:rect>',
   '<p>t</p\t>',
+  // A DOCTYPE (§13.2.5.53): `<!` and `doctype` in any case up to `>`, before the first element, after comments and
+  // white space; its public and system identifiers quoted. parse5 keeps no node for it in a fragment.
+  '<!DOCTYPE html><p>x</p>',
+  '<!doctype html>\n<!-- c -->\n<div></div>',
+  ' <!-- c --> <!DocType html PUBLIC "-//W3C//DTD HTML 4.01//EN" "http://www.w3.org/TR/html4/strict.dtd">\n<p>x</p>',
 ];
 
 // MALFORMED: an end tag whose name is not its element's. Not in the well-formed language —
@@ -132,4 +137,7 @@ export const HTML_MALFORMED: string[] = [
   '<p>t</ p>',
   '<p>t</\u00a0p>',
   '<p\u00a0a>t</p>',
+  // A DOCTYPE after the first element or inside one is a parse error (§13.2.6.4.7, "in body": ignored).
+  '<p>x</p><!DOCTYPE html>',
+  '<div><!DOCTYPE html></div>',
 ];

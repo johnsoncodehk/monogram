@@ -424,7 +424,7 @@ const textSrc = [
   { const vInert = defineGrammar({
       name: 'vuetpl', scopeName: 'text.html.vue', tokens: { ...V.tokens, AttrName: htmlTokens.AttrName }, rules: { ...V.rules, PlainAttr: htmlRules.Attr },
       entry: V.rules.Document, scopes: V.scopes, contextualScopes: V.contextualScopes, embeds: V.embeds, markup: V.markup,
-      elements: { ...V.elements, inert: { attributeName: 'v-pre', attributeRule: 'PlainAttr', textTokens: [{ token: 'Comment' }], highlight: { scope: 'meta.inert' } } },
+      elements: { ...V.elements, inert: { attributeName: 'v-pre', attributeRule: 'PlainAttr', textTokens: [{ token: 'Comment' }, { token: 'Doctype' }], highlight: { scope: 'meta.inert' } } },
       manifest: { injections: [
         { scopeName: 'vue.interpolations', repoKey: 'vue-interpolations', contribute: [{ inert: true }, 'Interpolation'], injectTo: ['text.host'], selector: [{ scope: 'text.host' }] },
         { scopeName: 'vue.directives', repoKey: 'vue-directives', contribute: ['Directive'], injectTo: ['text.host'], selector: [{ scope: 'meta.tag' }] },
@@ -450,6 +450,9 @@ const textSrc = [
     scopeRow('inert element: a directive of its start tag is a plain attribute', 'pass', undefined, own, src, ':a', 0, x => x.includes(I) && inner(x) === 'entity.other.attribute-name.html');
     scopeRow('inert element: `{{ }}` after a nested element of the same name is text (that close ends the nested one)', 'pass', undefined, own, src, '{{ z', 0, x => x.includes(I) && !x.includes(IB));
     scopeRow('inert element: `{{ }}` after its own close is the grammar\'s again', 'pass', undefined, own, src, '{{ w', 0, x => !x.includes(I) && inner(x) === IB);
+    // Vue reads a DOCTYPE and character references inside the element as anywhere (`inert.textTokens`, the entities)
+    scopeRow('inert element: a DOCTYPE inside is the declaration', 'pass', undefined, own, '<div v-pre><!DOCTYPE html>{{ x }}</div>', 'DOCTYPE', 0, x => x.includes(I) && inner(x).startsWith('entity.name.tag'));
+    scopeRow('inert element: a character reference inside is one', 'pass', undefined, own, '<div v-pre>&amp; {{ x }}</div>', 'amp', 0, x => x.includes(I) && x.some(s => s.startsWith('constant.character.entity')));
     // an element left open inside (Vue: error 24, the parent's close closes it) ends where its parent does
     scopeRow('inert element: an element left open inside ends at the inert element\'s close', 'pass', undefined, own, '<div v-pre><p>{{ x }}</div>{{ w }}', '{{ w', 0, x => !x.includes(I) && inner(x) === IB);
     scopeRow('inert element in a host: no directive and no `{{ }}` inside, the injection opens it', 'pass', undefined, h, src, ':a', 0, x => x.includes(I) && !x.some(s => s.startsWith('meta.attribute.directive')));

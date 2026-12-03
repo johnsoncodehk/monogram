@@ -185,6 +185,8 @@ function generateMarkupMonarch(grammar: Grammar): MonarchLanguage {
   const tokenizer: Record<string, MonarchRule[]> = {
     root: [
       ...(m.comment ? [[escapeRegex(m.comment.open), { token: 'comment', next: '@comment' }] as MonarchRule] : []),
+      // a declaration (`<!DOCTYPE html>`): drawn as a tag, its body in a state of its own
+      ...(m.declarations ?? []).map((d, i) => [`${escapeRegex(d.open)}(?=${tokenPatternToRegex(d.name)})`, { token: 'delimiter', next: `@declaration${i + 1}` }] as MonarchRule),
       [`${o}${sl}`, { token: 'delimiter', next: '@closetag' }],
       [`${o}`, { token: 'delimiter', next: '@opentag' }],
       [`[^${oc}]+`, ''],                                   // text content (the uncoloured root)
@@ -208,6 +210,17 @@ function generateMarkupMonarch(grammar: Grammar): MonarchLanguage {
     dq: [['[^"]+', 'string'], ['"', { token: 'string', next: '@pop' }]],
     sq: [["[^']+", 'string'], ["'", { token: 'string', next: '@pop' }]],
   };
+  // a declaration's body: a quoted run a string, another run of non-blank characters an attribute name, up to its close
+  const quotes = m.attributeQuotes ?? ['"', "'"], qcc = quotes.map(q => escapeRegex(q)).join('');
+  (m.declarations ?? []).forEach((d, i) => {
+    tokenizer[`declaration${i + 1}`] = [[tokenPatternToRegex(d.name), { token: 'tag', switchTo: `@declaration${i + 1}_body` }]];
+    tokenizer[`declaration${i + 1}_body`] = [
+      ...quotes.map(q => [`${escapeRegex(q)}[^${escapeRegex(q)}${escapeRegex(d.close)}]*${escapeRegex(q)}`, 'string'] as MonarchRule),
+      [`[^\\s${escapeRegex(d.close)}${qcc}]+`, 'attribute.name'],
+      [escapeRegex(d.close), { token: 'delimiter', next: '@pop' }],
+      ['\\s+', ''],
+    ];
+  });
   if (m.comment) {
     const close = escapeRegex(m.comment.close);
     tokenizer.comment = [

@@ -8,7 +8,7 @@ module.exports = grammar({
   extras: $ => [/\s+/],
   rules: {
     document: $ => repeat($._node),
-    _node: $ => choice($.element, $.comment, $.text),
+    _node: $ => choice($.element, $.comment, $.doctype, $.text),
     element: $ => choice(
       $.raw_element,
       $.void_element,
@@ -29,5 +29,9 @@ module.exports = grammar({
     _raw_name: $ => token(prec(2, /(script|style|textarea|title)/i)),
     text: $ => /[^<]+/,
     comment: $ => token(seq('<!--', /[\s\S]*?/, '-->')),
+    doctype: $ => seq('<!', alias($._doctype_name, $.tag_name), repeat(choice(alias($._doctype_word, $.attribute_name), alias($._doctype_string, $.quoted_attribute_value))), '>'),
+    _doctype_name: $ => /[dD][oO][cC][tT][yY][pP][eE]/,
+    _doctype_word: $ => /[^\s>"']+/,
+    _doctype_string: $ => choice(/"[^">]*"/, /'[^'>]*'/),
   }
 });
