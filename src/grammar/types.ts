@@ -323,6 +323,9 @@ export interface ElementRegion {
   //   TextMate grammar tells a root tag from a nested one only when every root tag opens a block: it needs a
   //   `rawText` entry with `tags: '*'`.
   root?: { rawText?: RootRawText[]; highlight?: Pick<ElementHighlight, 'tagName'> };
+  // INERT elements (a root region only): an element whose start tag carries the attribute `inert.attributeName` is
+  // the plain markup the region is written in, not this grammar's (Vue's `v-pre`). See `InertElement`.
+  inert?: InertElement;
   // The characters that quote an attribute value (`"`, `'`): a quoted value means its text without
   // them (the root's attribute condition; the markup highlighters' value strings).
   attributeQuotes?: string[];
@@ -355,6 +358,29 @@ export interface RootRawText {
   tags: string[] | '*';
   token: string;
   unlessAttribute?: { name: string; values: (string | null)[] };
+}
+
+/** An element made inert by one of its attributes (`ElementRegion.inert`; Vue's `v-pre`, @vue/compiler-core 3.5):
+ *  the element is not this grammar's construct but the plain markup it is written in. Every attribute of its start tag
+ *  (before the one that makes it inert too) and of every tag in its subtree is an attribute of `attributeRule`, and
+ *  the children of its subtree hold `textTokens` instead of the region's (no `{{ }}`). Every element in it is a plain
+ *  element (a component's name is a tag name). It ends at its own close tag: the open elements are counted, nested
+ *  ones of the same name included. A void or self-closed one is its start tag alone; a raw-text one is not made inert
+ *  (its body is raw text anyway). Outside it the region is read as before.
+ *  The lexers do not run it yet (docs/REGIONS.md "Owed"): they refuse it by name, so no grammar parses an inert element
+ *  one way and highlights it another; the TextMate generator renders it. */
+export interface InertElement {
+  // The attribute: one whose whole NAME this pattern matches (`v-pre`, `v-pre.x`); an attribute name runs to the
+  // region's blank, close marker, tag close or attribute assign.
+  attributeName: TokenPattern;
+  // The rule (its name in the grammar's `rules`) that reads one attribute of an inert element's tags.
+  attributeRule: string;
+  // The region's text tokens inside an inert element (`ElementRegion.textTokens` there).
+  textTokens: { token: string }[];
+  // HIGHLIGHTER DATA (the lexer does not read it): `scope` is drawn over the element, start tag to close tag. An
+  // injection grammar that contributes `{ inert: true }` opens the element in its hosts, and every injection grammar
+  // of the grammar is off inside it (its selector excludes the scope).
+  highlight?: { scope: string };
 }
 
 /** Scopes of an element region's highlighting (docs/REGIONS.md, "What the generators need").
@@ -482,6 +508,8 @@ export interface MarkupConfig {
   // model element containment, so the derived TextMate/Monarch/tree-sitter output is unchanged);
   // it is purely a PARSER concern. ABSENT → every element requires an explicit close (B-lite).
   optionalEndTags?: Record<string, string[]>;
+  // The root region's inert elements (`ElementRegion.inert`).
+  inert?: InertElement;
   // Character entities in text (HTML: `&amp;`, `&#169;`, `&#xAB;`). When declared, a run
   // of text is no longer one opaque blob in the highlighter: an entity is lifted out and
   // scoped on its own (the official HTML grammar does the same — see textmate/html.tmbundle#81).
@@ -983,8 +1011,10 @@ export interface Injection {
   repoKey: string;              // the key of its rules in this grammar's repository
   // What is contributed: a RULE name (an attribute: a rule referenced in an element's tag, or an arm
   // of one), a TOKEN name (a text token of the root region's `textTokens`), or `{ embed }`: the arms
-  // carrying the `when` embed whose `when.text` is this string (an attribute `style` whose value is CSS).
-  contribute: (string | { embed: string })[];
+  // carrying the `when` embed whose `when.text` is this string (an attribute `style` whose value is CSS), or `{ inert: true }`:
+  // an element of the hosts' markup that `elements.inert` makes inert, drawn as the plain markup from its start tag to its
+  // close tag (the injections of this grammar off inside it).
+  contribute: (string | { embed: string } | { inert: true })[];
   selector: InjectClause[];     // the foreign host scopes it is injected into, with their excludes
   // What delimits an attribute in the hosts besides whitespace and the tag delimiters: a fact of a
   // host (a host whose attribute list is `div(a="x", b)`: `(`, `,`, `)`), not of this grammar.

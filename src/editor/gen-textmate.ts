@@ -1,6 +1,6 @@
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { markupOf } from '../grammar/markup-view.ts';
-import { generateInjections, languageOf, loweredRules, markupRulePatterns, rootBlockScope, scopeLanguage, suffixed } from './tm-rule-lowering.ts';
+import { generateInjections, INERT_ELEMENT_KEY, languageOf, loweredRules, markupRulePatterns, rootBlockScope, scopeLanguage, suffixed } from './tm-rule-lowering.ts';
 import type { ContextualScope, Grammar, MarkupConfig, RuleExpr, TokenDecl } from '../grammar/types.ts';
 import { anyTagEmbeds, contentEmbeds, embedsOf, rawTextDialects, rawTextEmbed } from '../grammar/embeds.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
@@ -2056,7 +2056,8 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // Record<K, V>"`, `data-x="a>b"`) does not end the tag (WHATWG: the attribute-value states consume
   // `>`). An unterminated quote does not match (the tag then has no `>` on this line: the multi-line
   // start-tag rule takes it). Built from `attributeQuotes` (DATA).
-  const attrRun = `(?:[^${ccClose}${quoteCc}]${attrQuotes.map(q => { const e = escapeRegex(q), cc = escapeForCharClass(q); return `|${e}[^${cc}]*${e}`; }).join('')})*`;
+  const attrUnit = `(?:[^${ccClose}${quoteCc}]${attrQuotes.map(q => { const e = escapeRegex(q), cc = escapeForCharClass(q); return `|${e}[^${cc}]*${e}`; }).join('')})`;
+  const attrRun = `${attrUnit}*`;
   // Capture-embed: the start-tag attributes (`lang="ts"`, …) are re-tokenized by #attribute
   // instead of being lumped; the body is re-tokenized by the embedded grammar.
   const attrCap = { patterns: [{ include: '#attribute' }] };
@@ -2463,10 +2464,17 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
        ...(any ? [...embedsOf(grammar).flatMap(e => e.token === any.token && Array.isArray(e.tag) ? e.tag : []), ...(regionRaw?.tags ?? [])].map(tag => ({ tag, token: any.token })) : [])]
     : (regionRaw?.tags ?? []).map(tag => ({ tag, token: regionRaw!.token }));
   const seen = new Set(markupTags.map(t => t.tag));
+  const topRawFrom = top.length;
   for (const { tag, token } of topRaw) if (!seen.has(tag)) { seen.add(tag); emitRawTag(topSet, tag, token); }
+  // the region's raw-text elements where its elements are drawn: a markup body's, else (no root list) the top level's
+  let regionRawRules = rootList.length ? [] : top.slice(topRawFrom);
   if (any) { top.push(...anyBlock('any-block', undefined, rawBody(any.token))); anyBlockMultiline(); }
   // inside a markup body: the region's raw tags
-  if (markupTags.length) for (const tag of regionRaw?.tags ?? []) emitRawTag(bodySet, tag, regionRaw!.token);
+  if (markupTags.length) {
+    const from = bodySet.out.length;
+    for (const tag of regionRaw?.tags ?? []) emitRawTag(bodySet, tag, regionRaw!.token);
+    regionRawRules = bodySet.out.slice(from);
+  }
 
   // Text tokens of the root text besides the comment (a template's `{{ … }}`): the rule lowering's.
   const ruleParts = markupRulePatterns(grammar, AL, m.comment ? [m.comment.token] : [], m.entity ? [{ include: m.entity.unterminated ? '#value-entities' : '#entities' }] : undefined);
@@ -2503,6 +2511,50 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       ...bodySet.out,
       ...bodyTags,
     ] };
+  }
+
+  // An INERT element (`elements.inert`, Vue's `v-pre`): a start tag that carries the attribute opens a region that is the
+  // plain markup up to the element's own close tag: its tags are the markup's (`entity.name.tag`, in the attribute
+  // language, whatever `highlight.tagName` says), their attributes `inert.attributeRule`'s, its text tokens `inert.textTokens`.
+  // Every non-void element inside is a region of the same shape, so a close tag ends the element it closes (nested
+  // elements of the same name included). The begin reads one line: the attribute must be on the line of the tag's name.
+  if (m.inert) {
+    const I = m.inert;
+    const place = markupTags.length ? repository['markup-body'].patterns! : rootList.length ? null : top;
+    if (!place) throw new Error('elements.inert: the TextMate grammar draws an inert element where the region\'s elements are drawn: a root tag\'s markup body, or the top level of a grammar without a root raw-text list');
+    const S = tagScopes(AL), T = `meta.tag.${S.sfx}`, two = (s: string) => ({ name: `${T} ${s}` });
+    const nameStop = `(?=[\\s${ccSlash}${ccClose}]|$)`;
+    const attr = `(?<![^\\s])(?:${tokenPatternToRegex(I.attributeName)})(?=[\\s${ccSlash}${ccClose}${escapeForCharClass(m.attributeAssign ?? '=')}]|$)`;
+    // the attribute anywhere in the rest of the start tag's line (a quoted value is skipped whole)
+    const carries = `(?=${attrUnit}*?${attr})`;
+    const alts = (tags: string[], fold: boolean) => tags.map(t => (fold ? caseFoldLiteralSource(t) : escapeRegex(t))).join('|');
+    const voidAlt = m.voidTags?.length ? alts(m.voidTags, !m.voidTagsExact) : '';
+    const notRaw = regionRaw ? `(?!(?:${alts(regionRaw.tags, regionShape.fold)})${nameStop})` : '';
+    const notVoid = voidAlt ? `(?!(?:${voidAlt})${nameStop})` : '';
+    const closeAhead = `(?=${o}${slash}(?:${namePat}))`;
+    const startTag: TmPattern = { name: T, begin: `\\G(?!${slash}?${c})`, end: `(?=${slash}?${c})`, patterns: [{ include: '#inert-attribute' }] };
+    const opens = { '1': two(S.sOpen), '2': two(S.sName(2)) };
+    // a void element: its start tag; another: its start tag, then (after its tagClose) its children up to a close tag,
+    // which ends it when it is its own (`\2`) and also when it is another's (an element left open ends where its parent does)
+    const voidEl = (ahead: string): TmPattern => ({ begin: `(${o})(${voidAlt})${nameStop}${ahead}`, beginCaptures: opens, end: `(${slash}?)(${c})`, endCaptures: { '1': two(S.sClose), '2': two(S.sClose) }, patterns: [startTag] });
+    const element = (ahead: string): TmPattern => ({
+      begin: `(${o})(${notVoid}${notRaw}${namePat})${ahead}`, beginCaptures: opens,
+      end: `(${slash})(${c})|(${o})(${slash})(\\2)(\\s*)(${c})|${closeAhead}`,
+      endCaptures: { '1': two(S.sClose), '2': two(S.sClose), '3': two(S.sOpen), '4': two(S.sOpen), '5': two(S.sName(5)), '6': { name: T }, '7': two(S.sClose) },
+      patterns: [startTag, { begin: `(${c})`, beginCaptures: { '1': two(S.sClose) }, end: closeAhead, patterns: [{ include: '#inert-children' }] }],
+    });
+    const scope = I.highlight?.scope !== undefined ? { name: suffixed(I.highlight.scope, L, grammar) } : {};
+    repository[INERT_ELEMENT_KEY] = { patterns: [...(voidAlt ? [{ ...scope, ...voidEl(carries) }] : []), { ...scope, ...element(carries) }] };
+    // the children: the comment and the text tokens the inert element keeps, entities, the raw-text elements, elements
+    const text = I.textTokens.map(t => {
+      if (t.token === m.comment?.token) return { include: repository['body-comment'] && place !== top ? '#body-comment' : '#comment' };
+      const i = (m.textTokens ?? []).indexOf(t.token);
+      if (i < 0) throw new Error(`elements.inert.textTokens: '${t.token}' is not a text token of the region (elements.textTokens), which the TextMate grammar draws`);
+      return { include: `#text-token-${i + 1}` };
+    });
+    repository['inert-children'] = { patterns: [...text, ...(m.entity ? [{ include: '#entities' }] : []), ...regionRawRules, ...(voidAlt ? [voidEl('')] : []), element('')] };
+    repository['inert-attribute'] = { patterns: ruleParts.inertAttribute as TmPattern[] };
+    place.unshift({ include: `#${INERT_ELEMENT_KEY}` });
   }
 
   for (const { key, R, mine } of ownMarkups) repository[key] = { patterns: R.own().filter(p => !('include' in p && mine.has(p.include!))) };
