@@ -161,10 +161,15 @@ embedCheck('<script>: `</div>` inside a JS string does not end the embed',
   const js = (src: string) => embedToks(src).some(t => t.scopes.includes('source.js'));
   const shapes = (attr: string) => [`<script ${attr}>const a = 1</script>`, `<script ${attr}>\nconst a = 1\n</script>`, `<script\n ${attr}>\nconst a = 1\n</script>`, `<script\n ${attr}>const a = 1</script>`];
   const ends = (src: string) => !!findTok(embedToks(`${src}\n<p>y</p>`), 'p', s => s.includes('entity.name.tag') && !s.includes('source.js'));
-  embedCheck('<script type>: a data block (`application/json`, `text/x-template`, `x`) is in no language and ends at its close',
-    ['type="application/json"', "type='text/x-template'", 'type=x'].every(a => shapes(a).every(src => !js(src) && ends(src))));
-  embedCheck('<script type>: none, empty, a JavaScript MIME type or `module`, in any case, is JS',
-    ['data-a="1"', 'type=""', 'type="Module"', 'type=text/javascript', "type='APPLICATION/X-JAVASCRIPT'"].every(a => shapes(a).every(js)));
+  embedCheck('<script type>: a data block (`application/json`, `text/plain`, `x`) is in no language and ends at its close',
+    ['type="application/json"', "type='text/plain'", 'type=x'].every(a => shapes(a).every(src => !js(src) && ends(src))));
+  // a client-side template's type (`languageWhen.select` with `markup`): the body is this document's markup
+  const tag = (src: string) => !!findTok(embedToks(src), 'b', s => s.includes('entity.name.tag') && s.includes('meta.embedded.block.html') && !s.includes('source.js'));
+  const tshapes = (attr: string) => shapes(attr).map(s => s.replaceAll('const a = 1', '<b>x</b>'));
+  embedCheck('<script type>: a template type (`text/x-template`, `TEXT/HTML`, `text/ng-template`) is this document\'s markup and ends at its close',
+    ["type='text/x-template'", 'type=TEXT/HTML', 'type="text/ng-template"'].every(a => tshapes(a).every(src => tag(src) && ends(src))));
+  embedCheck('<script type>: none, empty, a JavaScript MIME type, `module` or `text/babel`, in any case, is JS',
+    ['data-a="1"', 'type=""', 'type="Module"', 'type=text/javascript', "type='APPLICATION/X-JAVASCRIPT'", 'type="Text/Babel"'].every(a => shapes(a).every(js)));
 }
 if (official) {
   const off = (await loadEmbedding(officialPath))!;
@@ -200,6 +205,7 @@ const stubs: Record<string, object> = {
   'source.cssish': { scopeName: 'source.cssish', patterns: [{ begin: '\\{', end: '\\}', name: 'meta.block.cssish' }] },
   'source.scssish': { scopeName: 'source.scssish', patterns: [{ begin: '\\{', end: '\\}', name: 'meta.block.cssish' }] },
   'text.pugish': { scopeName: 'text.pugish', patterns: [{ begin: '^\\s*(\\w+)(\\()', end: '\\)', name: 'meta.tag.other.pugish' }] },
+  'source.yamlish': { scopeName: 'source.yamlish', patterns: [{ begin: '\\{', end: '\\}', name: 'meta.flow.yamlish' }] },
 };
 const injections = generateInjections(sfc).files;
 const sfcTm = await new Registry({
@@ -301,6 +307,13 @@ embedCheck('attribute embed: `css="color: red"` in the template body embeds its 
   embedCheck('raw-text element in the markup body: `lang` selects no dialect (the default language, over lines and on one line)',
     ['qa', 'qb'].every(t => sfcScopes(src, t).includes('source.cssish') && !sfcScopes(src, t).includes('source.scssish')));
   embedCheck('a root block: `lang` selects its dialect', sfcScopes(src, 'qc').includes('source.scssish'));
+  // a `type` value that selects this document's own markup: the markup body's rules draw it (its directives, once), on one
+  // line, over lines and with the start tag across lines; its close ends it and the markup body goes on after it
+  const own = (open: string, body: string) => `<tpl>\n${open}${body}</scr>\n<p>{{ y }}</p>\n</tpl>`;
+  const dir = (src: string) => sfcScopes(src, '@').filter(x => x === 'punctuation.shorthand.dir.sfc').length === 1 && sfcScopes(src, '@').includes('meta.embedded.block.html');
+  embedCheck('raw-text element in the markup body: a `type` selecting the own markup is drawn by the body\'s rules and ends at its close',
+    [['<scr type="tmpl">', '<i @go="a"></i>'], ['<scr type="tmpl">', '\n<i @go="a"></i>\n'], ['<scr\n type="tmpl">', '\n<i @go="a"></i>\n']]
+      .every(([open, body]) => dir(own(open, body)) && sfcScopes(own(open, body), '<p>').includes('text.html.basic') && !sfcScopes(own(open, body), '<p>').includes('meta.embedded.block.html')));
 }
 // The block tag's attributes are the inherited markup's (attributeLanguage: html.ts declares 'html').
 embedCheck('attributeLanguage: a block tag\'s attribute value is `string.quoted.double.html` in the dialect',
@@ -386,6 +399,20 @@ embedCheck('attributeLanguage: a block tag\'s attribute value is `string.quoted.
   // lookahead-end default: the element ends at the close's line though the dialect's region is open there
   embedCheck('a force-close dialect of a lookahead-end tag ends at the close (start tag on one line, across lines)',
     ['<tpl lang="pugish">', '<tpl\n lang="pugish">'].every(open => outside(`${open}\ndiv(\nqq</tpl>\nafter`)));
+  // a block of any tag (the '*' entry) ends at its own close: on one line though its language opens a construct before the
+  // close; with the start tag across lines in its `lang`'s language (the close line in the state earlier lines left, a
+  // close on the `>` line), or raw in the '*' default (a tag-looking line in it is no tag)
+  const yaml = (src: string, text: string) => sfcScopes(src, text).includes('source.yamlish');
+  embedCheck('custom block on one line: a construct its language opens before the close does not hold the close', outside('<cb lang="yamlish">{ qa</cb>\nafter'));
+  embedCheck('custom block, start tag across lines: the body is its `lang`\'s language and keeps state to the close line, which ends it',
+    yaml('<cb\n lang="yamlish">\n{ qa\nqb }</cb>\nafter', 'qb') && sfcScopes('<cb\n lang="yamlish">\n{ qa\nqb }</cb>\nafter', 'qb').includes('meta.flow.yamlish')
+    && outside('<cb\n lang="yamlish">\n{ qa\nqb }</cb>\nafter') && yaml('<cb\n lang="yamlish">{ qa</cb>\nafter', 'qa') && outside('<cb\n lang="yamlish">{ qa</cb>\nafter'));
+  embedCheck('custom block without a listed `lang`, start tag across lines: the body is raw (the \'*\' default), the block ends at its close',
+    sfcScopes('<blk\n a="1">\n<qq lang="x">\n</blk>\nafter', 'qq').includes('source.raw') && !sfcScopes('<blk\n a="1">\n<qq lang="x">\n</blk>\nafter', 'qq').some(x => x.startsWith('entity.name.tag'))
+    && outside('<blk\n a="1">\n<qq lang="x">\n</blk>\nafter'));
+  // a self-closed start tag at the root opens no block, whatever line its `/>` is on
+  embedCheck('a self-closed start tag across lines at the root opens no block (a custom block, a raw block)',
+    ['<blk\n a="1" />\n<qq>', '<scr\n a="1" />\n<qq>', '<cb\n lang="yamlish"\n/>\n<qq>'].every(src => sfcScopes(src, 'qq').some(x => x.startsWith('entity.name.tag'))));
 }
 
 // An unquoted `lang` value is a value: it selects the dialect like a quoted one (and the default does not take it), in a

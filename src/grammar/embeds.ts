@@ -22,6 +22,14 @@ export function embedsOf(grammar: EmbedSource): readonly Embed[] {
     if (!tokens.has(e.token)) no('names no declared token');
     if (!root && (e.when !== undefined || e.tag === '*' || e.lang !== undefined || e.forceClose !== undefined || e.languageWhen !== undefined)) no("has `when`, `tag: '*'`, `lang`, `forceClose` or `languageWhen`, which only a root element region (a markup file) renders so far");
     if (e.languageWhen !== undefined && (!Array.isArray(e.tag) || e.language === undefined)) no('has `languageWhen` without a named `tag` and its `language`');
+    if (e.languageWhen !== undefined) {
+      // a value selects one body: listed once across `values` and the `select` lists (compared as the attribute compares)
+      const key = (v: string) => (e.languageWhen!.ignoreCase ? v.toLowerCase() : v), seenValue = new Set<string>();
+      for (const v of [...e.languageWhen.values, ...(e.languageWhen.select ?? []).flatMap((s) => s.values)]) {
+        if (seenValue.has(key(v))) no(`has \`languageWhen\` value '${v}' in two lists (a value selects one body)`);
+        seenValue.add(key(v));
+      }
+    }
     if (e.tag !== undefined) {
       const decls = raw.filter((r) => r.token === e.token);
       // a tag the root's own list makes raw (named, or any name by '*') is lexed raw at the top level

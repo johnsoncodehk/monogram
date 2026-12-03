@@ -168,17 +168,22 @@ export const styleValuePatterns: ValuePattern[] = [
   },
   { include: 'source.css#rule-list-innards' },
 ];
-// A script's language is its `type` (HTML, the script element): no `type`, an empty one, a JavaScript MIME type essence
-// (MIME Sniffing, "JavaScript MIME type") or `module`, compared ASCII case-insensitively, is JavaScript; any other value
-// makes the element a data block, which no language reads. Exported for a grammar whose markup holds HTML's <script>
-// (Vue's template body).
+// A script's language is its `type` (HTML, the script element), compared ASCII case-insensitively: no `type`, an empty one,
+// or one of the JavaScript MIME types plus the types editors draw as JavaScript is JavaScript. The list answers which
+// language reads the body for highlighting, not whether the browser runs it: the JavaScript MIME type essences (MIME
+// Sniffing), `module`, and `text/babel` (JS/JSX compiled in the page; VS Code's HTML grammar draws it as JavaScript). Any
+// other value makes the element a data block, which no language reads. A data block of a client-side template's type (`text/x-template`,
+// `text/html`, Handlebars', Angular's: a template the page's script reads later) is drawn as this document's markup, as
+// VS Code's HTML grammar draws it. Exported for a grammar whose markup holds HTML's <script> (Vue's template body: there
+// the template is Vue's markup).
 export const scriptEmbed: EmbedDecl = {
   token: RawText, tag: ['script'], language: 'source.js', forceClose: true,
   languageWhen: {
     attribute: 'type', ignoreCase: true,
     values: ['', 'module', 'application/ecmascript', 'application/javascript', 'application/x-ecmascript', 'application/x-javascript',
       'text/ecmascript', 'text/javascript', 'text/javascript1.0', 'text/javascript1.1', 'text/javascript1.2', 'text/javascript1.3',
-      'text/javascript1.4', 'text/javascript1.5', 'text/jscript', 'text/livescript', 'text/x-ecmascript', 'text/x-javascript'],
+      'text/javascript1.4', 'text/javascript1.5', 'text/jscript', 'text/livescript', 'text/x-ecmascript', 'text/x-javascript', 'text/babel'],
+    select: [{ values: ['text/html', 'text/template', 'text/x-template', 'text/x-handlebars', 'text/x-handlebars-template', 'text/ng-template'], markup: true }],
   },
 };
 export const embeds: EmbedDecl[] = [
