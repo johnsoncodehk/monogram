@@ -287,7 +287,7 @@
           "name": "punctuation.definition.tag.end.html"
         },
         "5": {
-          "name": "meta.embedded.block.html source.embedded",
+          "name": "meta.embedded.block.html source.unknown",
           "patterns": [
             {
               "include": "#captured-plain"
@@ -330,7 +330,7 @@
         }
       },
       "end": "(?=</[Ss](?i:cript)(?:[\\s>]|$))",
-      "contentName": "meta.embedded.block.html source.embedded",
+      "contentName": "meta.embedded.block.html source.unknown",
       "patterns": []
     },
     "captured-source-js": {
@@ -486,7 +486,7 @@
           "end": "(?=</[Ss](?i:cript)(?:[\\s>]|$))",
           "patterns": [
             {
-              "include": "#tag-end-html-wgvc"
+              "include": "#start-tag-rest-html"
             },
             {
               "match": "(?<=>)(.+?)(?=</[Ss](?i:cript)(?:[\\s>]|$))",
@@ -518,13 +518,13 @@
           "end": "(?=</[Ss](?i:cript)(?:[\\s>]|$))",
           "patterns": [
             {
-              "include": "#tag-end-html-wgvc"
+              "include": "#start-tag-rest-html"
             },
             {
               "match": "(?<=>)(.+?)(?=</[Ss](?i:cript)(?:[\\s>]|$))",
               "captures": {
                 "1": {
-                  "name": "meta.embedded.block.html source.embedded",
+                  "name": "meta.embedded.block.html source.unknown",
                   "patterns": [
                     {
                       "include": "#captured-plain"
@@ -536,7 +536,7 @@
             {
               "begin": "(?<=>)(?!</[Ss](?i:cript)(?:[\\s>]|$))",
               "end": "(?=</[Ss](?i:cript)(?:[\\s>]|$))",
-              "contentName": "meta.embedded.block.html source.embedded",
+              "contentName": "meta.embedded.block.html source.unknown",
               "patterns": []
             }
           ]
@@ -716,7 +716,7 @@
       },
       "patterns": [
         {
-          "include": "#tag-html-jzmd"
+          "include": "#start-tag-attributes-html"
         },
         {
           "match": "(?<=>)(.+?)(?=</[Ss](?i:tyle)(?:[\\s>]|$))",
@@ -759,15 +759,6 @@
         }
       ]
     },
-    "captured-source-embedded": {
-      "begin": "(?=[\\s\\S])",
-      "end": "$",
-      "patterns": [
-        {
-          "include": "source.embedded"
-        }
-      ]
-    },
     "raw-textarea-inline": {
       "name": "meta.textarea.html",
       "begin": "(<)((?i:textarea))\\b((?:[^>\"']|\"[^\"]*\"|'[^']*')*)(>)(.*?)(</)((?i:textarea))(?=\\s*(?:>|$))",
@@ -789,10 +780,9 @@
           "name": "punctuation.definition.tag.end.html"
         },
         "5": {
-          "name": "source.embedded",
           "patterns": [
             {
-              "include": "#captured-source-embedded"
+              "include": "#captured-plain"
             }
           ]
         },
@@ -832,25 +822,16 @@
         }
       },
       "while": "^(?!.*</(?i:textarea)(?:[\\s>]|$))",
-      "contentName": "source.embedded",
-      "patterns": [
-        {
-          "include": "source.embedded"
-        },
-        {
-          "match": "(?!)"
-        }
-      ]
+      "patterns": []
     },
     "raw-textarea-close": {
       "name": "meta.textarea.html",
       "begin": "^(\\s*(?:(?!<(?i:textarea)\\b).)+?)(</)((?i:textarea))(?=\\s*(?:>|$))",
       "beginCaptures": {
         "1": {
-          "name": "source.embedded",
           "patterns": [
             {
-              "include": "#captured-source-embedded"
+              "include": "#captured-plain"
             }
           ]
         },
@@ -893,16 +874,15 @@
       },
       "patterns": [
         {
-          "include": "#tag-html-jzmd"
+          "include": "#start-tag-attributes-html"
         },
         {
           "match": "(?<=>)(.+?)(?=</(?i:textarea)(?:[\\s>]|$))",
           "captures": {
             "1": {
-              "name": "source.embedded",
               "patterns": [
                 {
-                  "include": "#captured-source-embedded"
+                  "include": "#captured-plain"
                 }
               ]
             }
@@ -911,24 +891,15 @@
         {
           "begin": "(?<=>)(?!</(?i:textarea)(?:[\\s>]|$))",
           "while": "^(?!.*</(?i:textarea)(?:[\\s>]|$))",
-          "contentName": "source.embedded",
-          "patterns": [
-            {
-              "include": "source.embedded"
-            },
-            {
-              "match": "(?!)"
-            }
-          ]
+          "patterns": []
         },
         {
           "match": "^(\\s*\\S.*?)(?=</(?i:textarea)(?:[\\s>]|$))",
           "captures": {
             "1": {
-              "name": "source.embedded",
               "patterns": [
                 {
-                  "include": "#captured-source-embedded"
+                  "include": "#captured-plain"
                 }
               ]
             }
@@ -957,10 +928,9 @@
           "name": "punctuation.definition.tag.end.html"
         },
         "5": {
-          "name": "source.embedded",
           "patterns": [
             {
-              "include": "#captured-source-embedded"
+              "include": "#captured-plain"
             }
           ]
         },
@@ -1000,25 +970,16 @@
         }
       },
       "while": "^(?!.*</(?i:title)(?:[\\s>]|$))",
-      "contentName": "source.embedded",
-      "patterns": [
-        {
-          "include": "source.embedded"
-        },
-        {
-          "match": "(?!)"
-        }
-      ]
+      "patterns": []
     },
     "raw-title-close": {
       "name": "meta.title.html",
       "begin": "^(\\s*(?:(?!<(?i:title)\\b).)+?)(</)((?i:title))(?=\\s*(?:>|$))",
       "beginCaptures": {
         "1": {
-          "name": "source.embedded",
           "patterns": [
             {
-              "include": "#captured-source-embedded"
+              "include": "#captured-plain"
             }
           ]
         },
@@ -1061,16 +1022,15 @@
       },
       "patterns": [
         {
-          "include": "#tag-html-jzmd"
+          "include": "#start-tag-attributes-html"
         },
         {
           "match": "(?<=>)(.+?)(?=</(?i:title)(?:[\\s>]|$))",
           "captures": {
             "1": {
-              "name": "source.embedded",
               "patterns": [
                 {
-                  "include": "#captured-source-embedded"
+                  "include": "#captured-plain"
                 }
               ]
             }
@@ -1079,24 +1039,15 @@
         {
           "begin": "(?<=>)(?!</(?i:title)(?:[\\s>]|$))",
           "while": "^(?!.*</(?i:title)(?:[\\s>]|$))",
-          "contentName": "source.embedded",
-          "patterns": [
-            {
-              "include": "source.embedded"
-            },
-            {
-              "match": "(?!)"
-            }
-          ]
+          "patterns": []
         },
         {
           "match": "^(\\s*\\S.*?)(?=</(?i:title)(?:[\\s>]|$))",
           "captures": {
             "1": {
-              "name": "source.embedded",
               "patterns": [
                 {
-                  "include": "#captured-source-embedded"
+                  "include": "#captured-plain"
                 }
               ]
             }
@@ -1266,7 +1217,16 @@
               "contentName": "string.quoted.double.html source.js",
               "patterns": [
                 {
-                  "include": "#source-js-vqvk"
+                  "match": "([^\"]*)(?=\")",
+                  "captures": {
+                    "1": {
+                      "patterns": [
+                        {
+                          "include": "source.js"
+                        }
+                      ]
+                    }
+                  }
                 },
                 {
                   "include": "source.js"
@@ -1298,7 +1258,16 @@
               "contentName": "string.quoted.single.html source.js",
               "patterns": [
                 {
-                  "include": "#source-js-ztow"
+                  "match": "([^']*)(?=')",
+                  "captures": {
+                    "1": {
+                      "patterns": [
+                        {
+                          "include": "source.js"
+                        }
+                      ]
+                    }
+                  }
                 },
                 {
                   "include": "source.js"
@@ -1378,7 +1347,16 @@
                   "contentName": "string.quoted.double.html source.js",
                   "patterns": [
                     {
-                      "include": "#source-js-vqvk"
+                      "match": "([^\"]*)(?=\")",
+                      "captures": {
+                        "1": {
+                          "patterns": [
+                            {
+                              "include": "source.js"
+                            }
+                          ]
+                        }
+                      }
                     },
                     {
                       "include": "source.js"
@@ -1407,7 +1385,16 @@
                   "contentName": "string.quoted.single.html source.js",
                   "patterns": [
                     {
-                      "include": "#source-js-ztow"
+                      "match": "([^']*)(?=')",
+                      "captures": {
+                        "1": {
+                          "patterns": [
+                            {
+                              "include": "source.js"
+                            }
+                          ]
+                        }
+                      }
                     },
                     {
                       "include": "source.js"
@@ -1441,7 +1428,7 @@
                   "name": "source.css",
                   "patterns": [
                     {
-                      "include": "#property-value-css-lvoy"
+                      "include": "#meta-property-value-css-ending-with-the-value-double"
                     },
                     {
                       "include": "source.css#rule-list-innards"
@@ -1458,7 +1445,7 @@
                   "name": "source.css",
                   "patterns": [
                     {
-                      "include": "#property-value-css-iarh"
+                      "include": "#meta-property-value-css-ending-with-the-value-single"
                     },
                     {
                       "include": "source.css#rule-list-innards"
@@ -1492,7 +1479,7 @@
               "contentName": "source.css",
               "patterns": [
                 {
-                  "include": "#property-value-css-list-fltq"
+                  "include": "#style-value-double-lines-content"
                 }
               ]
             },
@@ -1515,7 +1502,7 @@
               "contentName": "source.css",
               "patterns": [
                 {
-                  "include": "#property-value-css-list-vulq"
+                  "include": "#style-value-single-lines-content"
                 }
               ]
             },
@@ -1538,7 +1525,7 @@
                       "name": "source.css",
                       "patterns": [
                         {
-                          "include": "#property-value-css-lvoy"
+                          "include": "#meta-property-value-css-ending-with-the-value-double"
                         },
                         {
                           "include": "source.css#rule-list-innards"
@@ -1555,7 +1542,7 @@
                       "name": "source.css",
                       "patterns": [
                         {
-                          "include": "#property-value-css-iarh"
+                          "include": "#meta-property-value-css-ending-with-the-value-single"
                         },
                         {
                           "include": "source.css#rule-list-innards"
@@ -1586,7 +1573,7 @@
                   "contentName": "source.css",
                   "patterns": [
                     {
-                      "include": "#property-value-css-list-fltq"
+                      "include": "#style-value-double-lines-content"
                     }
                   ]
                 },
@@ -1606,7 +1593,7 @@
                   "contentName": "source.css",
                   "patterns": [
                     {
-                      "include": "#property-value-css-list-vulq"
+                      "include": "#style-value-single-lines-content"
                     }
                   ]
                 }
@@ -1835,7 +1822,7 @@
         }
       ]
     },
-    "property-value-css-lvoy": {
+    "meta-property-value-css-ending-with-the-value-double": {
       "begin": "(:)\\s*",
       "beginCaptures": {
         "1": {
@@ -1873,7 +1860,7 @@
         }
       ]
     },
-    "property-value-css-iarh": {
+    "meta-property-value-css-ending-with-the-value-single": {
       "begin": "(:)\\s*",
       "beginCaptures": {
         "1": {
@@ -1911,7 +1898,7 @@
         }
       ]
     },
-    "tag-html-jzmd": {
+    "start-tag-attributes-html": {
       "name": "meta.tag.html",
       "begin": "\\G",
       "end": "(>)",
@@ -1926,7 +1913,7 @@
         }
       ]
     },
-    "property-value-css-list-fltq": {
+    "style-value-double-lines-content": {
       "patterns": [
         {
           "match": "([^\"]*)(?=\")",
@@ -1934,7 +1921,7 @@
             "1": {
               "patterns": [
                 {
-                  "include": "#property-value-css-lvoy"
+                  "include": "#meta-property-value-css-ending-with-the-value-double"
                 },
                 {
                   "include": "source.css#rule-list-innards"
@@ -1944,14 +1931,14 @@
           }
         },
         {
-          "include": "#property-value-css-lvoy"
+          "include": "#meta-property-value-css-ending-with-the-value-double"
         },
         {
           "include": "source.css#rule-list-innards"
         }
       ]
     },
-    "property-value-css-list-vulq": {
+    "style-value-single-lines-content": {
       "patterns": [
         {
           "match": "([^']*)(?=')",
@@ -1959,7 +1946,7 @@
             "1": {
               "patterns": [
                 {
-                  "include": "#property-value-css-iarh"
+                  "include": "#meta-property-value-css-ending-with-the-value-single"
                 },
                 {
                   "include": "source.css#rule-list-innards"
@@ -1969,14 +1956,14 @@
           }
         },
         {
-          "include": "#property-value-css-iarh"
+          "include": "#meta-property-value-css-ending-with-the-value-single"
         },
         {
           "include": "source.css#rule-list-innards"
         }
       ]
     },
-    "tag-end-html-wgvc": {
+    "start-tag-rest-html": {
       "begin": "\\G",
       "end": "(>)",
       "endCaptures": {
@@ -1989,30 +1976,6 @@
           "include": "#attribute"
         }
       ]
-    },
-    "source-js-vqvk": {
-      "match": "([^\"]*)(?=\")",
-      "captures": {
-        "1": {
-          "patterns": [
-            {
-              "include": "source.js"
-            }
-          ]
-        }
-      }
-    },
-    "source-js-ztow": {
-      "match": "([^']*)(?=')",
-      "captures": {
-        "1": {
-          "patterns": [
-            {
-              "include": "source.js"
-            }
-          ]
-        }
-      }
     }
   }
 }

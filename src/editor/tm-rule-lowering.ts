@@ -52,11 +52,14 @@ import { quoteScope } from './highlight-roles.ts';
 // What an embed tells the lowering: the language, what tokenizes the content, the scope over it.
 type EmbedOf = ContentEmbed | AttributeEmbed;
 
-interface TmCapture { name?: string; patterns?: TmRule[] }
+// `role` / `patternsRole`: what a rule, or the pattern list an object holds, IS, said by the producer that builds it (the
+// words of its repository key when gen-textmate's sharing pass puts it in the repository; never part of the grammar
+// written out: the pass removes both).
+interface TmCapture { name?: string; patterns?: TmRule[]; patternsRole?: string }
 interface TmRule {
   name?: string; contentName?: string; match?: string; begin?: string; end?: string; while?: string; include?: string;
   captures?: Record<string, TmCapture>; beginCaptures?: Record<string, TmCapture>; endCaptures?: Record<string, TmCapture>;
-  patterns?: TmRule[];
+  patterns?: TmRule[]; role?: string; patternsRole?: string;
 }
 export interface InjectionGrammar {
   $schema: string;
@@ -179,10 +182,20 @@ class Lowering {
   // The scope over an embed's content: a content embed's `scope`, else its language (an attribute embed's `scope` is over
   // the whole attribute: attributeArm's).
   static contentScope(e: EmbedOf): string { return 'when' in e && e.when ? e.language : e.scope ?? e.language; }
+  // An embed in a rule's role: the attribute it is the value of when that is one name (`style`), else what reads it.
+  static embedWord(e: EmbedOf): string { return 'when' in e && e.when && typeof e.when.text === 'string' ? e.when.text : e.include ?? e.language; }
+  // The host's attribute delimiters in a role: the same rule lowered for a host whose attribute list has delimiters.
+  private get hosted(): string { return this.hostOut.length ? ' in a list' : ''; }
+  // The role of an embed's pattern list: it names the close delimiter where the list depends on it (a region that
+  // `endsWithValue`).
+  static listRole(e: EmbedOf, close?: string): string {
+    const same = close === undefined || JSON.stringify(Lowering.contentPatterns(e, close)) === JSON.stringify(Lowering.contentPatterns(e, undefined));
+    return `${Lowering.embedWord(e)} value patterns${same ? '' : ` ${quoteWord(close!)}`}`;
+  }
   contentCapture(e: EmbedOf, close?: string): TmCapture {
     const scope = Lowering.contentScope(e);
     this.embedScopes.add(scope);
-    return { name: scope, patterns: Lowering.contentPatterns(e, close) };
+    return { name: scope, patterns: Lowering.contentPatterns(e, close), patternsRole: Lowering.listRole(e, close) };
   }
   // The scopes over an attribute embed's value, its quotes and its embedded content: its declared `valueScope`, then
   // the quoted-string scope of an unembedded value when it keeps its string frame (`AttributeEmbed.string`; `open`: the
@@ -233,7 +246,9 @@ class Lowering {
   // the text before it (a capture: what they open there cannot read past it), so a region the embedded grammar opens
   // there (CSS's property value, a TS string) cannot take the close as its content. TextMate consults that pattern only
   // when no embedded region is open: a region opened on an EARLIER line keeps its state and its end, and a close it does
-  // not end is still read as its content (`style="color:\n red"`); no pattern of the value can end a foreign region.
+  // not end is still read as its content (`onclick="go(\n"`); no pattern of the value can end a foreign region, and a
+  // `while` region around the content, which can, cannot be left at the close on a line it continues on: it would give
+  // the close's line a fresh state (measured: valid code drawn worse) or take the close.
   // Adjacent alternatives whose regions differ only by the delimiter (`"…"` and `'…'` under one scope) are one region:
   // its begin matches either open delimiter, its end is the backreference to the one it matched. An embedded value's
   // regions name their close in the confined pattern (a pattern inside a region cannot refer to the begin's match), so
@@ -244,14 +259,19 @@ class Lowering {
     // the region of alternative `p` with its delimiters written `open` / `close`; `at`: the begin group of the open one
     const region = (p: { open: string; body: TokenPattern; close: string }, open: string, close: string): { rule: TmRule; at: number } => {
       const frame = e && this.frame(e, p.open);
-      const content = e && [{ match: `(${tokenPatternToRegex(p.body)})(?=${escapeRegex(p.close)})`, captures: { '1': { patterns: Lowering.contentPatterns(e, p.close) } } },
+      const what = e && `${Lowering.embedWord(e)} value ${quoteScope(p.open)?.split('.').pop() ?? p.open}`;
+      const content = e && [{ role: `${what} closing line`, match: `(${tokenPatternToRegex(p.body)})(?=${escapeRegex(p.close)})`, captures: { '1': { patterns: Lowering.contentPatterns(e, p.close), patternsRole: Lowering.listRole(e, p.close) } } },
         ...Lowering.contentPatterns(e, p.close)];
+      // the region after the item's other parts on its line, or (`continued`) the item's last part alone on a later line
+      const roles = e && { role: `${what} lines${lead.re === '\\s*' ? ' continued' : ''}`, patternsRole: `${what} lines content` };
       if (e && frame) return { at: lead.caps.length + 2, rule: {
+        ...roles,
         begin: `${lead.re}((${open}))`, beginCaptures: captureObject([...lead.caps, { name: frame }, this.delimScope(t, p.open, 'begin')]),
         end: `((${close}))`, endCaptures: captureObject([{ name: frame }, this.delimScope(t, p.close, 'end')]),
         contentName: Lowering.inFrame(frame, Lowering.contentScope(e)), patterns: content,
       } };
       if (e) return { at: lead.caps.length + 1, rule: {
+        ...roles,
         begin: `${lead.re}(${open})`, beginCaptures: captureObject([...lead.caps, this.delimScope(t, p.open, 'begin')]),
         end: `(${close})`, endCaptures: { '1': this.delimScope(t, p.close, 'end') },
         contentName: Lowering.contentScope(e), patterns: content,
@@ -336,7 +356,7 @@ class Lowering {
         const re = `(?:${lead}${flat.re})${x.kind}`;
         if (!capture) return { re, caps: [] };
         const one = this.lower(x.body, ctx, true, spaced);
-        return { re: `(${re})`, caps: [{ patterns: [{ match: `${lead}${one.re}`, captures: captureObject(one.caps) }] }] };
+        return { re: `(${re})`, caps: [{ patterns: [{ match: `${lead}${one.re}`, captures: captureObject(one.caps), role: `${ctx.path[ctx.path.length - 1]} repeated part${this.hosted}` }] }] };
       }
       case 'literal': {
         const s = this.literalScope(x.value, ctx);
@@ -560,7 +580,7 @@ class Lowering {
     return {
       begin: `${before}${head.re}${boundary}`, ...name, beginCaptures: captureObject(head.caps),
       end: `(?=\\s*[^${F}\\s])${after}`,
-      patterns: this.tailItem(tail[0], ctx),
+      patterns: this.tailItem(tail[0], ctx), patternsRole: `${rule} tail${this.hosted}`,
     };
   }
 
@@ -611,7 +631,7 @@ class Lowering {
       out.push({
         begin: `${a.re}(?=\\s*$)`, beginCaptures: captureObject(a.caps),
         end: `(?=\\s*\\S)(?!\\s*(?:${[...firsts].join('|')}))|${this.afterItem(rest, c)}`,
-        patterns: this.tailItem(rest, c),
+        patterns: this.tailItem(rest, c), patternsRole: `${c.path.join(' ')} tail after part ${k}${this.hosted}`,
       });
     }
     return out;
@@ -738,6 +758,7 @@ class Lowering {
 // there too, and on the line that holds the close its text up to the close is drawn by its patterns confined to that
 // text (a capture), unless its own end comes first on the line: so what it opens there (a CSS string) cannot take the
 // close as content. In a value without a close delimiter (one line, one capture) the field changes nothing.
+const quoteWord = (close: string): string => quoteScope(close)?.split('.').pop() ?? close;
 function valueRule(p: ValuePattern, close: string | undefined): TmRule {
   if (!('begin' in p)) return { ...p };
   const { endsWithValue, patterns, ...rest } = p;
@@ -747,6 +768,7 @@ function valueRule(p: ValuePattern, close: string | undefined): TmRule {
   if (/(?<!\\)\\[1-9]/.test(rest.end)) throw new Error(`tm: a value region that endsWithValue has an end referring to its begin (${rest.end}): a pattern inside the region cannot read that reference`);
   const c = escapeRegex(close);
   return {
+    role: `${rest.name ?? rest.contentName ?? 'region'} ending with the value ${quoteWord(close)}`,
     ...rest, end: `(?:${rest.end})|(?=${c})`,
     patterns: [{ match: `((?:(?!(?:${rest.end}))(?!${c}).)*)(?=${c})`, captures: { '1': { patterns: inner ?? [] } } }, ...(inner ?? [])],
   };

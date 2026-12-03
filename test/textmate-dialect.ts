@@ -413,7 +413,11 @@ const textSrc = [
     for (const q of ['"', "'"]) scopeRow(`a ${q}…${q} style value whose last declaration spans lines closes at its quote: <a style=${q}a:\\n  b${q} title="t">`, 'pass', undefined, h,
       `<a style=${q}a:\n  b${q} title="t">`, 'title', 0, x => inner(x).startsWith('entity.other.attribute-name') && !has('source.css')(x));
     for (const [q, o, str] of [['"', "'", 'string.quoted.single.css'], ["'", '"', 'string.quoted.double.css']]) scopeRow(`in a ${q}…${q} style value, ${o}q${o} on the closing line is a CSS string: <a style=${q}a:\\n  ${o}q${o}${q} title="t">`, 'pass', undefined, h,
-      `<a style=${q}a:\n  ${o}q${o}${q} title="t">`, 'q', 0, x => inner(x) === str); }
+      `<a style=${q}a:\n  ${o}q${o}${q} title="t">`, 'q', 0, x => inner(x) === str);
+    // A raw body no language reads: a <script> of a type no list names is `source.unknown` (VS Code's HTML grammar's name
+    // for it), a <textarea> body has no `source.*` scope.
+    scopeRow('the body of <script type="x"> is source.unknown', 'pass', undefined, h, '<script type="x">abc</script>', 'abc', 0, has('source.unknown'));
+    scopeRow('the body of <textarea> has no source scope', 'pass', undefined, h, '<textarea>abc</textarea>', 'abc', 0, x => !x.some(s => s.startsWith('source.'))); }
   rows.push({ section, id: 'the selector excludes the scopes the injection embeds (no directive inside its own expression)', status: 'pass',
     check: () => { const d = files.find(f => f.scopeName === 'vue.directives')!.injectionSelector; return { ok: d.split(', ').every(c => c.endsWith(' -source.css -source.ts.embedded.html.vue')) && d.includes('L:meta.tag -meta.attribute'), saw: d }; } });
 

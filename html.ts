@@ -55,7 +55,7 @@ const UnquotedValue = token(plus(noneOf(whitespace, '"', "'", '<', '>', '=', '`'
 // placeholder) and a comment. A comment left open runs to the end of the file (WHATWG: an EOF in a
 // comment emits the comment), so its close may be the end of the text.
 const Text = token(plus(noneOf('<')), { scope: 'text.html' });
-const RawText = token(plus(noneOf('<')), { scope: 'source.embedded' });
+const RawText = token(plus(noneOf('<')));
 const Comment = token(seq('<!--', star(seq(notFollowedBy('-->'), anyChar()), { greedy: false }), altPattern('-->', end())), { scope: 'comment.block.html' });
 // The DOCTYPE (WHATWG §13.2.5.53–: `<!` and `doctype` in any case, then everything up to `>`; an end of file in it
 // emits it, as a comment's), a text token of the root region drawn as a tag (`declaration`): `<!` and `>` the tag
@@ -149,7 +149,7 @@ export const elements: ElementRegion = {
 // Raw-text bodies: the HIGHLIGHTER delegates `<script>`/`<style>` to the platform's real JS/CSS
 // grammars (exactly as the official HTML grammar embeds source.js / source.css — Monogram has no
 // own CSS grammar), in the force-close body shape. `textarea`/`title` have no embed → their body
-// stays scoped by the raw token (source.embedded), matching the official's plain raw-text content.
+// has no scope of its own, as in the official grammar; a <script> of a type no list names is `source.unknown`, its name there.
 // Attribute values: `on*` event-handler attributes carry JS, and `style` carries CSS — embed the
 // platform's source.js / source.css, capture-bounded to the quoted value. The JS embed also beats the
 // official, whose inline-JS value rule hand-rolls a `//` splitter that mis-reads `//` inside a
@@ -193,6 +193,7 @@ export const scriptEmbed: EmbedDecl = {
       'text/ecmascript', 'text/javascript', 'text/javascript1.0', 'text/javascript1.1', 'text/javascript1.2', 'text/javascript1.3',
       'text/javascript1.4', 'text/javascript1.5', 'text/jscript', 'text/livescript', 'text/x-ecmascript', 'text/x-javascript', 'text/babel'],
     select: [{ values: ['text/html', 'text/template', 'text/x-template', 'text/x-handlebars', 'text/x-handlebars-template', 'text/ng-template'], markup: true }],
+    other: 'source.unknown',
   },
 };
 export const embeds: EmbedDecl[] = [
