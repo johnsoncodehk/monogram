@@ -950,6 +950,9 @@ export interface Grammar<R extends string = string> {
   // name and records a refusal for each entry it does not render.
   contextualScopes?: ContextualScope[];
   name: string;
+  // The language's name as people read it (`Vue`, where `name` is the id `vue`): the generated TextMate grammar's `name`
+  // and the first alias of the contributed language. Absent: `name`.
+  displayName?: string;
   scopeName?: string;  // declared TextMate scope name (e.g. source.ts); its suffix drives every scope's language tag
   markup?: MarkupFacts;  // a markup file's highlight and parser facts; its lexing facts are its root region's (`elements`, entry 'root')
   elements?: ElementRegion;  // opt-in element regions entered from code (JSX); absent → byte-identical lexer

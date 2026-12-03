@@ -9,7 +9,7 @@
       "name": "meta.stream.yaml",
       "patterns": [
         {
-          "include": "#patterns-shared-1"
+          "include": "#comment-list-yldn"
         }
       ]
     },
@@ -19,7 +19,7 @@
       "name": "meta.stream.yaml",
       "patterns": [
         {
-          "include": "#patterns-shared-1"
+          "include": "#comment-list-yldn"
         }
       ]
     }
@@ -152,7 +152,7 @@
       "while": "\\G(?=\\1[ \\t]|[ \\t]*$)",
       "patterns": [
         {
-          "include": "#blockscalar-shared-1"
+          "include": "#control-flow-block-scalar-list-mgav"
         }
       ]
     },
@@ -189,7 +189,7 @@
       "while": "\\G(?!(?:---|\\.\\.\\.)(?=[\\t ]|$))",
       "patterns": [
         {
-          "include": "#blockscalar-shared-1"
+          "include": "#control-flow-block-scalar-list-mgav"
         }
       ]
     },
@@ -222,7 +222,7 @@
           "while": "\\G(?> {1}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "include": "#blockscalar-seq-shared-2"
+              "include": "#unquoted-block-mizi"
             }
           ]
         },
@@ -243,7 +243,7 @@
           "while": "\\G(?> {2}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "include": "#blockscalar-seq-shared-2"
+              "include": "#unquoted-block-mizi"
             }
           ]
         },
@@ -264,7 +264,7 @@
           "while": "\\G(?> {3}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "include": "#blockscalar-seq-shared-2"
+              "include": "#unquoted-block-mizi"
             }
           ]
         },
@@ -285,7 +285,7 @@
           "while": "\\G(?> {4}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "include": "#blockscalar-seq-shared-2"
+              "include": "#unquoted-block-mizi"
             }
           ]
         },
@@ -306,7 +306,7 @@
           "while": "\\G(?> {5}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "include": "#blockscalar-seq-shared-2"
+              "include": "#unquoted-block-mizi"
             }
           ]
         },
@@ -327,7 +327,7 @@
           "while": "\\G(?> {6}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "include": "#blockscalar-seq-shared-2"
+              "include": "#unquoted-block-mizi"
             }
           ]
         },
@@ -348,7 +348,7 @@
           "while": "\\G(?> {7}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "include": "#blockscalar-seq-shared-2"
+              "include": "#unquoted-block-mizi"
             }
           ]
         },
@@ -369,7 +369,7 @@
           "while": "\\G(?> {8}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "include": "#blockscalar-seq-shared-2"
+              "include": "#unquoted-block-mizi"
             }
           ]
         },
@@ -390,12 +390,12 @@
           "while": "\\G(?> {9}(?=[\\t ]|[\\t ]*#?)|[\\t ]*$)",
           "patterns": [
             {
-              "include": "#blockscalar-seq-shared-2"
+              "include": "#unquoted-block-mizi"
             }
           ]
         },
         {
-          "include": "#blockscalar-seq-shared-1"
+          "include": "#control-flow-block-scalar-gogl"
         },
         {
           "include": "#docstart"
@@ -1424,7 +1424,7 @@
       "while": "\\G(?=\\1[ \\t]|[ \\t]*$)",
       "patterns": [
         {
-          "include": "#blockscalar-shared-1"
+          "include": "#control-flow-block-scalar-list-mgav"
         }
       ]
     },
@@ -1599,14 +1599,14 @@
     "flow-sequence-map-key": {
       "patterns": [
         {
-          "include": "#flow-sequence-map-key-shared-1"
+          "include": "#punctuation-key-value-jdtd"
         },
         {
           "begin": "(?=(?:\"(?:\\\\(?:[0abtnvfre\"/\\\\N_LP \\t]|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|\\r?\\n)|[^\"\\\\])*\"|'(?:''|[^'])*')[\\t ]*:)",
           "end": "(?=[\\[\\],{}])",
           "patterns": [
             {
-              "include": "#flow-sequence-map-key-shared-2"
+              "include": "#comment-list-xoah"
             }
           ]
         },
@@ -1666,14 +1666,14 @@
     "flow-mapping-map-key": {
       "patterns": [
         {
-          "include": "#flow-sequence-map-key-shared-1"
+          "include": "#punctuation-key-value-jdtd"
         },
         {
           "begin": "(?=[\"'])",
           "end": "(?=[\\[\\],{}])",
           "patterns": [
             {
-              "include": "#flow-sequence-map-key-shared-2"
+              "include": "#comment-list-xoah"
             }
           ]
         },
@@ -1698,10 +1698,10 @@
       "match": ":|\\?|-|\\{|,|\\}|\\[|\\]",
       "name": "punctuation.yaml"
     },
-    "blockscalar-shared-1": {
+    "control-flow-block-scalar-list-mgav": {
       "patterns": [
         {
-          "include": "#blockscalar-seq-shared-1"
+          "include": "#control-flow-block-scalar-gogl"
         },
         {
           "include": "#docstart"
@@ -1735,7 +1735,7 @@
         }
       ]
     },
-    "patterns-shared-1": {
+    "comment-list-yldn": {
       "patterns": [
         {
           "include": "#comment"
@@ -1865,7 +1865,7 @@
         }
       ]
     },
-    "blockscalar-seq-shared-1": {
+    "control-flow-block-scalar-gogl": {
       "begin": "[\\t ]*([|>](?:[1-9][-+]?|[-+][1-9]?|[-+])?)(?=[\\t ]*(?:#|$))([\\t ]*.*)",
       "beginCaptures": {
         "1": {
@@ -1914,7 +1914,7 @@
         }
       ]
     },
-    "flow-sequence-map-key-shared-1": {
+    "punctuation-key-value-jdtd": {
       "begin": "\\?(?=[\\s\\[\\],{}]|$)",
       "beginCaptures": {
         "0": {
@@ -1937,12 +1937,12 @@
         }
       ]
     },
-    "blockscalar-seq-shared-2": {
+    "unquoted-block-mizi": {
       "begin": "$",
       "while": "\\G",
       "contentName": "string.unquoted.block.yaml"
     },
-    "flow-sequence-map-key-shared-2": {
+    "comment-list-xoah": {
       "patterns": [
         {
           "include": "#comment"

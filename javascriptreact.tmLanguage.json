@@ -398,7 +398,7 @@
         "4": {
           "patterns": [
             {
-              "include": "#jsx-self-closing-element-shared-1"
+              "include": "#variable-object-list-rwst"
             }
           ]
         },
@@ -441,7 +441,7 @@
         "5": {
           "patterns": [
             {
-              "include": "#jsx-self-closing-element-shared-1"
+              "include": "#variable-object-list-rwst"
             }
           ]
         },
@@ -471,7 +471,7 @@
             "4": {
               "patterns": [
                 {
-                  "include": "#jsx-self-closing-element-shared-1"
+                  "include": "#variable-object-list-rwst"
                 }
               ]
             },
@@ -531,7 +531,7 @@
         "5": {
           "patterns": [
             {
-              "include": "#jsx-self-closing-element-shared-1"
+              "include": "#variable-object-list-rwst"
             }
           ]
         },
@@ -568,7 +568,7 @@
             "3": {
               "patterns": [
                 {
-                  "include": "#jsx-self-closing-element-shared-1"
+                  "include": "#variable-object-list-rwst"
                 }
               ]
             },
@@ -1608,7 +1608,7 @@
       },
       "patterns": [
         {
-          "include": "#function-declaration-shared-1"
+          "include": "#declaration-params-list-xwez"
         }
       ],
       "end": "(?<=\\})"
@@ -1627,7 +1627,7 @@
       "end": "(?<=\\})",
       "patterns": [
         {
-          "include": "#function-declaration-shared-1"
+          "include": "#declaration-params-list-xwez"
         }
       ]
     },
@@ -1663,7 +1663,7 @@
       "end": "(?<=\\})|(?=[;}])",
       "patterns": [
         {
-          "include": "#function-declaration-shared-1"
+          "include": "#declaration-params-list-xwez"
         }
       ]
     },
@@ -1681,7 +1681,7 @@
       "end": "(?<=\\})|(?=[;\\}])",
       "patterns": [
         {
-          "include": "#function-declaration-shared-1"
+          "include": "#declaration-params-list-xwez"
         }
       ]
     },
@@ -1717,7 +1717,7 @@
           "name": "keyword.operator.rest.js.jsx"
         },
         {
-          "include": "#const-bind-prop-shared-1"
+          "include": "#object-property-dyow"
         },
         {
           "include": "#bind-default"
@@ -1806,7 +1806,7 @@
           "name": "keyword.operator.rest.js.jsx"
         },
         {
-          "include": "#const-bind-prop-shared-1"
+          "include": "#object-property-dyow"
         },
         {
           "include": "#bind-default"
@@ -2937,7 +2937,7 @@
         }
       ]
     },
-    "jsx-self-closing-element-shared-1": {
+    "variable-object-list-rwst": {
       "patterns": [
         {
           "match": "(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?=\\s*\\.)",
@@ -2952,7 +2952,7 @@
         }
       ]
     },
-    "function-declaration-shared-1": {
+    "declaration-params-list-xwez": {
       "patterns": [
         {
           "include": "#declaration-params"
@@ -2965,7 +2965,7 @@
         }
       ]
     },
-    "const-bind-prop-shared-1": {
+    "object-property-dyow": {
       "match": "((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\s*)(:)",
       "captures": {
         "1": {

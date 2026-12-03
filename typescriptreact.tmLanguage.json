@@ -631,7 +631,7 @@
         "4": {
           "patterns": [
             {
-              "include": "#jsx-self-closing-element-shared-1"
+              "include": "#variable-object-list-mugs"
             }
           ]
         },
@@ -677,7 +677,7 @@
         "5": {
           "patterns": [
             {
-              "include": "#jsx-self-closing-element-shared-1"
+              "include": "#variable-object-list-mugs"
             }
           ]
         },
@@ -707,7 +707,7 @@
             "4": {
               "patterns": [
                 {
-                  "include": "#jsx-self-closing-element-shared-1"
+                  "include": "#variable-object-list-mugs"
                 }
               ]
             },
@@ -770,7 +770,7 @@
         "5": {
           "patterns": [
             {
-              "include": "#jsx-self-closing-element-shared-1"
+              "include": "#variable-object-list-mugs"
             }
           ]
         },
@@ -807,7 +807,7 @@
             "3": {
               "patterns": [
                 {
-                  "include": "#jsx-self-closing-element-shared-1"
+                  "include": "#variable-object-list-mugs"
                 }
               ]
             },
@@ -1952,13 +1952,7 @@
       "end": "(?=[{;]|=>)",
       "patterns": [
         {
-          "begin": "(?<=[:|&])(?=\\s*\\{)",
-          "end": "(?<=\\})",
-          "patterns": [
-            {
-              "include": "#type-object"
-            }
-          ]
+          "include": "#type-object-jhvy"
         },
         {
           "include": "#type"
@@ -2013,7 +2007,7 @@
       },
       "patterns": [
         {
-          "include": "#arrow-type-parameters-shared-1"
+          "include": "#storage-type-list-ilok"
         }
       ]
     },
@@ -2045,7 +2039,7 @@
       },
       "patterns": [
         {
-          "include": "#function-declaration-shared-1"
+          "include": "#type-parameters-list-qbur"
         }
       ],
       "end": "(?<=\\})|(?=;)"
@@ -2064,7 +2058,7 @@
       "end": "(?<=\\})",
       "patterns": [
         {
-          "include": "#function-declaration-shared-1"
+          "include": "#type-parameters-list-qbur"
         }
       ]
     },
@@ -2271,7 +2265,7 @@
       "end": "(?<=\\})|(?=[;\\}])",
       "patterns": [
         {
-          "include": "#function-declaration-shared-1"
+          "include": "#type-parameters-list-qbur"
         }
       ]
     },
@@ -2360,7 +2354,7 @@
           "name": "keyword.operator.rest.tsx"
         },
         {
-          "include": "#const-bind-prop-shared-1"
+          "include": "#object-property-dwlc"
         },
         {
           "include": "#bind-default"
@@ -2449,7 +2443,7 @@
           "name": "keyword.operator.rest.tsx"
         },
         {
-          "include": "#const-bind-prop-shared-1"
+          "include": "#object-property-dwlc"
         },
         {
           "include": "#bind-default"
@@ -2898,7 +2892,7 @@
       },
       "patterns": [
         {
-          "include": "#arrow-function-params-shared-1"
+          "include": "#operator-spread-list-bdcf"
         }
       ]
     },
@@ -2918,7 +2912,7 @@
       },
       "patterns": [
         {
-          "include": "#arrow-function-params-shared-1"
+          "include": "#operator-spread-list-bdcf"
         }
       ]
     },
@@ -3067,13 +3061,7 @@
       "end": "(?=[{;]|=>)",
       "patterns": [
         {
-          "begin": "(?<=[:|&])(?=\\s*\\{)",
-          "end": "(?<=\\})",
-          "patterns": [
-            {
-              "include": "#type-object"
-            }
-          ]
+          "include": "#type-object-jhvy"
         },
         {
           "include": "#type"
@@ -3907,7 +3895,7 @@
       },
       "patterns": [
         {
-          "include": "#arrow-type-parameters-shared-1"
+          "include": "#storage-type-list-ilok"
         }
       ]
     },
@@ -4086,7 +4074,7 @@
         }
       ]
     },
-    "arrow-type-parameters-shared-1": {
+    "storage-type-list-ilok": {
       "patterns": [
         {
           "include": "#type-parameters"
@@ -4131,7 +4119,7 @@
         }
       ]
     },
-    "jsx-self-closing-element-shared-1": {
+    "variable-object-list-mugs": {
       "patterns": [
         {
           "match": "(?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*(?=\\s*\\.)",
@@ -4146,7 +4134,7 @@
         }
       ]
     },
-    "function-declaration-shared-1": {
+    "type-parameters-list-qbur": {
       "patterns": [
         {
           "include": "#type-parameters"
@@ -4165,7 +4153,7 @@
         }
       ]
     },
-    "arrow-function-params-shared-1": {
+    "operator-spread-list-bdcf": {
       "patterns": [
         {
           "include": "#parameter-type-annotation"
@@ -4192,7 +4180,7 @@
         }
       ]
     },
-    "const-bind-prop-shared-1": {
+    "object-property-dwlc": {
       "match": "((?:[a-zA-Z_$$_\\p{ID_Start}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$$\\u200c\\u200d\\p{ID_Continue}]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*)(\\s*)(:)",
       "captures": {
         "1": {
@@ -4202,6 +4190,15 @@
           "name": "punctuation.destructuring.tsx"
         }
       }
+    },
+    "type-object-jhvy": {
+      "begin": "(?<=[:|&])(?=\\s*\\{)",
+      "end": "(?<=\\})",
+      "patterns": [
+        {
+          "include": "#type-object"
+        }
+      ]
     }
   }
 }

@@ -712,9 +712,9 @@ class Lowering {
     return this.attributeArms(name, who).map(({ arm, rule, scopes }) => this.attributeArm(arm, rule, [], who, scopes));
   }
   // The text tokens of the grammar's root text (besides `skip`), as top-level patterns.
-  textTokens(except: string[], shared: Contributed): TmRule[] {
+  textTokens(except: string[], shared: Contributed): { token: string; rule: TmRule }[] {
     return (this.g.elements?.textTokens ?? []).filter(x => !except.includes(x.token))
-      .map(x => (shared.parts.has(x.token) ? shared.l : this).textToken(this.token(x.token)!, { path: [], who: `the markup grammar's text token ${x.token}` }));
+      .map(x => ({ token: x.token, rule: (shared.parts.has(x.token) ? shared.l : this).textToken(this.token(x.token)!, { path: [], who: `the markup grammar's text token ${x.token}` }) }));
   }
 
   textToken(t: TokenDecl, ctx: Ctx): TmRule {
@@ -847,7 +847,7 @@ export function generateInjections(grammar: Grammar): { files: InjectionGrammar[
  * injection's suffix (the grammar's scope language), so it carries one set of scopes in a host and in these tags.
  * `valuePatterns`: drawn inside a plain quoted value (the markup's character references).
  */
-export function markupRulePatterns(grammar: Grammar, suffix: string, except: string[], valuePatterns?: TmRule[]): { attribute: TmRule[]; text: TmRule[]; inertAttribute: TmRule[] } {
+export function markupRulePatterns(grammar: Grammar, suffix: string, except: string[], valuePatterns?: TmRule[]): { attribute: TmRule[]; text: { token: string; rule: TmRule }[]; inertAttribute: TmRule[] } {
   const l = new Lowering(grammar, suffix, valuePatterns), shared = contributed(grammar);
   return { attribute: l.tagAttributes(shared), text: l.textTokens(except, shared), inertAttribute: l.inertAttributes() };
 }
