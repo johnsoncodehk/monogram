@@ -633,10 +633,15 @@ export const CASES: Case[] = [
       // after a dynamic argument's `]` the argument goes on to the next `.` (Vue: one directive, no error)
       '<a :[k]x :[k][j] :[k]:x.y :[k].m #[a]b="v"></a>',
       // a `.` ends an argument and each modifier whatever piece it follows, and a `[` in an argument opens a
-      // dynamic `[…]` (Vue: `:$x.y` is argument `$x`, modifier `y`; `:a.$b.c` modifiers `$b` `c`). Not yet
-      // as Vue: `:a.[b.c]` (Vue: modifiers `[b` `c]`; ours one modifier: the lexer reads `[b.c]` as a
-      // dynamic argument's token wherever it stands)
+      // dynamic `[…]` (Vue: `:$x.y` is argument `$x`, modifier `y`; `:a.$b.c` modifiers `$b` `c`)
       '<a :$x[a.b] :a.$b.c :a.[b.c></a>',
+      // an argument is dynamic only when it begins `[`: a closed `[…]` later in it is part of a static name (Vue:
+      // `:a[b.c]d` is the static argument `a[b.c]d`)
+      '<a :a[b.c]d v-on:a[b]c.d="x"></a>',
+      // not yet as Vue: `:a.[b.c]` (Vue: modifiers `[b` `c]`; ours one modifier: the lexer reads `[b.c]` as a dynamic
+      // argument's token wherever it stands, and `:a[b.c]` keeps the `.` where `:x.a[b.c]` splits at it, so no token
+      // without left context tells them apart; owed until the lexer reads an attribute name's pieces in context)
+      '<a :a.[b.c]></a>',
     ],
     // Vue's error code on each: a dynamic argument with no `]` before a blank, `/`, `>` or `=` (27); an end tag of another name (23, 24);
     // an unclosed element (24).

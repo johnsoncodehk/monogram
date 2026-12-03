@@ -124,9 +124,11 @@ const RECOVERY_FARTHEST_FLOOR: Record<string, number> = { javascript: 5329, type
 // vuetpl 9/30 -> 9/32 (land/vuetpl-argument-ends-at-modifier: a `.` ends a name run): the new accept row
 // adds one one-token mutant (9/31 on the old tokens), and `<a .prop.x"y" :$x.y …>` (the `=` deleted) is
 // now one, neither SINGLE; the 31 both draws share keep their verdicts (typescript).
+// vuetpl 9/32 -> 10/34 (land/template-pieces-clean: an argument is dynamic only when it begins `[`): the two accept
+// rows `:a[b.c]d …` and `:a.[b.c]` redraw the mutants: two more one-token mutants, one more SINGLE (typescript and go alike).
 const RECOVERY_SINGLE_RECORD: Record<string, [number, number]> = {
   javascript: [339, 557], typescript: [723, 1229], calc: [25, 29], cappedcalc: [18, 20], envspec: [11, 15], envtpl: [4, 6],
-  html: [16, 33], wholeentry: [10, 11], prattentry: [4, 6], emptyentry: [2, 3], indentframe: [7, 10], yaml: [4, 22], nestedentry: [9, 14], vuetpl: [9, 32], vuesfc: [2, 10],
+  html: [16, 33], wholeentry: [10, 11], prattentry: [4, 6], emptyentry: [2, 3], indentframe: [7, 10], yaml: [4, 22], nestedentry: [9, 14], vuetpl: [10, 34], vuesfc: [2, 10],
 };
 const FARTHEST_HINT = / \[farthest: offset (\d+) near [\s\S]*\]$/;
 // P10 EXPECTED-FAIL on `$missing`-only repairs, by class. GREEDY CAPTURE: the repair is right by

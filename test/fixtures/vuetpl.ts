@@ -57,9 +57,11 @@ const Interpolation = token(seq('{{', star(anyChar(), { greedy: false }), '}}'))
 // TextMate's attribute lowering refuses a tail item that can be empty).
 const Value = rule(() => [['=', alt(AttrValue, UnquotedValue)]]);
 // A directive's argument: a run of pieces up to a `.`, a `[` opening a closed `[…]` (`update:show`, `:a`
-// in `::a`, `v-if` in `:v-if`); Vue reads it as dynamic when it begins `[` (`:[k]x` is one directive).
+// in `::a`, `v-if` in `:v-if`). Vue reads it as dynamic when it begins `[` (`:[k]x` is one directive), and
+// as static otherwise, a closed `[…]` inside it included (`:a[b.c]d` is the static argument `a[b.c]d`).
+const DynamicArg = rule(() => [[DynArg, many(adjacent, alt(Part, DirName, Generic, DynArg, ':', '@', '#'))]]);
 const Arg = rule(() => [
-  [DynArg, many(adjacent, alt(Part, DirName, Generic, DynArg, ':', '@', '#'))],
+  DynamicArg,
   [alt(Part, DirName, Generic, ':', '@', '#'), many(adjacent, alt(Part, DirName, Generic, DynArg, ':', '@', '#'))],
 ]);
 const Shorthand = rule(() => [':', '@', '.']);
@@ -80,7 +82,7 @@ const Attr = rule(() => [
 const { Element, Node, Document } = markupRules({ TagName: Name, Attr, text: [Interpolation] });
 
 export const tokens = { DirName, Part, Name, VoidName, DynArg, BracketName, Generic, Interpolation, AttrValue, UnquotedValue, Text, RawText, Comment };
-export const rules = { Value, Arg, Shorthand, DirHead, Directive, Attr, Node, Element, Document };
+export const rules = { Value, DynamicArg, Arg, Shorthand, DirHead, Directive, Attr, Node, Element, Document };
 // html's root region: the attribute names are the rules' tokens (no attribute-name tag token), `{{ }}` a
 // text token, void names case-sensitive.
 export const elements: ElementRegion = {
@@ -110,15 +112,15 @@ export const contextualScopes = [
   { literal: '.', within: Shorthand, scope: 'punctuation.attribute-shorthand.bind' },
   { literal: '@', within: Shorthand, scope: 'punctuation.attribute-shorthand.event' },
   { literal: '#', within: DirHead, scope: 'punctuation.attribute-shorthand.slot' },
-  { literal: ':', within: [DirHead, Arg], scope: sep },
+  { literal: ':', within: [DirHead, Arg, DynamicArg], scope: sep },
   { literal: '.', within: Directive, scope: sep },
-  { token: DirName, within: [DirHead, Arg], scope: name },
-  { token: Part, within: [Arg, Directive], scope: name },
+  { token: DirName, within: [DirHead, Arg, DynamicArg], scope: name },
+  { token: Part, within: [Arg, DynamicArg, Directive], scope: name },
 ];
 export const embeds: EmbedDecl[] = [
   { token: AttrValue, within: Directive, ...ts },
   { token: UnquotedValue, within: Directive, ...ts },
-  { token: DynArg, within: Arg, ...ts },
+  { token: DynArg, within: DynamicArg, ...ts },
   { token: Interpolation, ...ts },
   { token: AttrValue, when: { sibling: Part, text: 'style' }, language: 'source.css', include: 'source.css#rule-list-innards' },
 ];
