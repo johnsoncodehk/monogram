@@ -154,7 +154,9 @@ export interface RawTextEmbed {
   // such a tag whose `lang` value no dialect lists (the region reads it raw, up to the first close tag).
   language?: string;
   // The start tag's `lang="…"` attribute value → the embedded grammar's scope (`{ ts: 'source.ts' }`).
-  // The dialects are tried before the default; an unlisted value takes the default.
+  // The dialects are tried before the default; an unlisted value takes the default. A named tag's dialects may also be
+  // listed by a further entry without `language` (`lang` only): its dialects take that entry's `forceClose` (an embedded
+  // language that can hold the close mid-line, Vue's `<template lang="pug">`, beside a tag default that must not).
   lang?: Record<string, string>;
   // Raw text, TextMate only: whether the embedded language can swallow the close tag mid-line or
   // leave an open construct at the close that misreads it, i.e. whether the body must FORCE-CLOSE
@@ -164,7 +166,8 @@ export interface RawTextEmbed {
   // whose `.*` drops at the first line CONTAINING the close, plus separate close-LINE rules. That
   // `while` drop is what makes a non-first DIALECT's close-line content land on a lang-INDEPENDENT
   // close rule (only the first fires), so a multi-dialect `forceClose` embed cannot keep
-  // per-dialect close lines; script accepts this (mid-line force-close is the priority for JS).
+  // per-dialect close lines; script accepts this (mid-line force-close is the priority for JS). The verdict is the same
+  // whatever the start tag's shape (on one line or across lines). It applies to the entry's `language` and `lang` values.
   // ABSENT is for a well-behaved embed like CSS (no greedy line comment swallows `</style>`,
   // nothing leaves an open construct): the body is a lookahead-`end` region (as the official Vue
   // grammar does), the embed stays active up to `</tag`, so a WITH-CONTENT close line keeps its
