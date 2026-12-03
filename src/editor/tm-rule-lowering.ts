@@ -52,11 +52,14 @@ import { quoteScope } from './highlight-roles.ts';
 // What an embed tells the lowering: the language, what tokenizes the content, the scope over it.
 type EmbedOf = ContentEmbed | AttributeEmbed;
 
-interface TmCapture { name?: string; patterns?: TmRule[] }
+// `role` / `patternsRole`: what a rule, or the pattern list an object holds, IS, said by the producer that builds it (the
+// words of its repository key when gen-textmate's sharing pass puts it in the repository; never part of the grammar
+// written out: the pass removes both).
+interface TmCapture { name?: string; patterns?: TmRule[]; patternsRole?: string }
 interface TmRule {
   name?: string; contentName?: string; match?: string; begin?: string; end?: string; while?: string; include?: string;
   captures?: Record<string, TmCapture>; beginCaptures?: Record<string, TmCapture>; endCaptures?: Record<string, TmCapture>;
-  patterns?: TmRule[];
+  patterns?: TmRule[]; role?: string; patternsRole?: string;
 }
 export interface InjectionGrammar {
   $schema: string;
@@ -178,10 +181,14 @@ class Lowering {
   // The scope over an embed's content: a content embed's `scope`, else its language (an attribute embed's `scope` is over
   // the whole attribute: attributeArm's).
   static contentScope(e: EmbedOf): string { return 'when' in e && e.when ? e.language : e.scope ?? e.language; }
+  // An embed in a rule's role: the attribute it is the value of when that is one name (`style`), else what reads it.
+  static embedWord(e: EmbedOf): string { return 'when' in e && e.when && typeof e.when.text === 'string' ? e.when.text : e.include ?? e.language; }
+  // The host's attribute delimiters in a role: the same rule lowered for a host whose attribute list has delimiters.
+  private get hosted(): string { return this.hostOut.length ? ' in a list' : ''; }
   contentCapture(e: EmbedOf): TmCapture {
     const scope = Lowering.contentScope(e);
     this.embedScopes.add(scope);
-    return { name: scope, patterns: Lowering.contentPatterns(e) };
+    return { name: scope, patterns: Lowering.contentPatterns(e), patternsRole: `${Lowering.embedWord(e)} value patterns` };
   }
   // The scopes over an attribute embed's value, its quotes and its embedded content: its declared `valueScope`, then
   // the quoted-string scope of an unembedded value when it keeps its string frame (`AttributeEmbed.string`; `open`: the
@@ -250,14 +257,19 @@ class Lowering {
       const frame = e && this.frame(e, p.open);
       const [body, shut] = [tokenPatternToRegex(p.body), escapeRegex(p.close)];
       // the confined pattern first: a value that opens and closes on one line (after a line break at its `=`) is that
-      const content = e && [{ match: `(${body})(?=${shut})`, captures: { '1': { patterns: Lowering.contentPatterns(e) } } },
-        { begin: '\\G', while: `^(?!${body}${shut})`, patterns: Lowering.contentPatterns(e) }];
+      const what = e && `${Lowering.embedWord(e)} value ${quoteScope(p.open)?.split('.').pop() ?? p.open}`, listRole = e && { patternsRole: `${Lowering.embedWord(e)} value patterns` };
+      const content = e && [{ role: `${what} closing line`, match: `(${body})(?=${shut})`, captures: { '1': { patterns: Lowering.contentPatterns(e), ...listRole } } },
+        { role: `${what} lines before the close`, begin: '\\G', while: `^(?!${body}${shut})`, patterns: Lowering.contentPatterns(e), ...listRole }];
+      // the region after the item's other parts on its line, or (`continued`) the item's last part alone on a later line
+      const roles = e && { role: `${what} lines${lead.re === '\\s*' ? ' continued' : ''}`, patternsRole: `${what} lines content` };
       if (e && frame) return { at: lead.caps.length + 2, rule: {
+        ...roles,
         begin: `${lead.re}((${open}))`, beginCaptures: captureObject([...lead.caps, { name: frame }, this.delimScope(t, p.open, 'begin')]),
         end: `((${close}))`, endCaptures: captureObject([{ name: frame }, this.delimScope(t, p.close, 'end')]),
         contentName: Lowering.inFrame(frame, Lowering.contentScope(e)), patterns: content,
       } };
       if (e) return { at: lead.caps.length + 1, rule: {
+        ...roles,
         begin: `${lead.re}(${open})`, beginCaptures: captureObject([...lead.caps, this.delimScope(t, p.open, 'begin')]),
         end: `(${close})`, endCaptures: { '1': this.delimScope(t, p.close, 'end') },
         contentName: Lowering.contentScope(e), patterns: content,
@@ -342,7 +354,7 @@ class Lowering {
         const re = `(?:${lead}${flat.re})${x.kind}`;
         if (!capture) return { re, caps: [] };
         const one = this.lower(x.body, ctx, true, spaced);
-        return { re: `(${re})`, caps: [{ patterns: [{ match: `${lead}${one.re}`, captures: captureObject(one.caps) }] }] };
+        return { re: `(${re})`, caps: [{ patterns: [{ match: `${lead}${one.re}`, captures: captureObject(one.caps), role: `${ctx.path[ctx.path.length - 1]} repeated part${this.hosted}` }] }] };
       }
       case 'literal': {
         const s = this.literalScope(x.value, ctx);
@@ -566,7 +578,7 @@ class Lowering {
     return {
       begin: `${before}${head.re}${boundary}`, ...name, beginCaptures: captureObject(head.caps),
       end: `(?=\\s*[^${F}\\s])${after}`,
-      patterns: this.tailItem(tail[0], ctx),
+      patterns: this.tailItem(tail[0], ctx), patternsRole: `${rule} tail${this.hosted}`,
     };
   }
 
@@ -617,7 +629,7 @@ class Lowering {
       out.push({
         begin: `${a.re}(?=\\s*$)`, beginCaptures: captureObject(a.caps),
         end: `(?=\\s*\\S)(?!\\s*(?:${[...firsts].join('|')}))|${this.afterItem(rest, c)}`,
-        patterns: this.tailItem(rest, c),
+        patterns: this.tailItem(rest, c), patternsRole: `${c.path.join(' ')} tail after part ${k}${this.hosted}`,
       });
     }
     return out;

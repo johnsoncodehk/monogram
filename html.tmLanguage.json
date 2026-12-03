@@ -486,7 +486,7 @@
           "end": "(?=</[Ss](?i:cript)(?:[\\s>]|$))",
           "patterns": [
             {
-              "include": "#tag-end-html-wgvc"
+              "include": "#start-tag-rest-html"
             },
             {
               "match": "(?<=>)(.+?)(?=</[Ss](?i:cript)(?:[\\s>]|$))",
@@ -518,7 +518,7 @@
           "end": "(?=</[Ss](?i:cript)(?:[\\s>]|$))",
           "patterns": [
             {
-              "include": "#tag-end-html-wgvc"
+              "include": "#start-tag-rest-html"
             },
             {
               "match": "(?<=>)(.+?)(?=</[Ss](?i:cript)(?:[\\s>]|$))",
@@ -716,7 +716,7 @@
       },
       "patterns": [
         {
-          "include": "#tag-html-jzmd"
+          "include": "#start-tag-attributes-html"
         },
         {
           "match": "(?<=>)(.+?)(?=</[Ss](?i:tyle)(?:[\\s>]|$))",
@@ -893,7 +893,7 @@
       },
       "patterns": [
         {
-          "include": "#tag-html-jzmd"
+          "include": "#start-tag-attributes-html"
         },
         {
           "match": "(?<=>)(.+?)(?=</(?i:textarea)(?:[\\s>]|$))",
@@ -1061,7 +1061,7 @@
       },
       "patterns": [
         {
-          "include": "#tag-html-jzmd"
+          "include": "#start-tag-attributes-html"
         },
         {
           "match": "(?<=>)(.+?)(?=</(?i:title)(?:[\\s>]|$))",
@@ -1266,7 +1266,7 @@
               "contentName": "string.quoted.double.html source.js",
               "patterns": [
                 {
-                  "include": "#source-js-list-cjap"
+                  "include": "#source-js-value-double-lines-content"
                 }
               ]
             },
@@ -1295,7 +1295,25 @@
               "contentName": "string.quoted.single.html source.js",
               "patterns": [
                 {
-                  "include": "#source-js-list-geas"
+                  "match": "([^']*)(?=')",
+                  "captures": {
+                    "1": {
+                      "patterns": [
+                        {
+                          "include": "source.js"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "begin": "\\G",
+                  "while": "^(?![^']*')",
+                  "patterns": [
+                    {
+                      "include": "source.js"
+                    }
+                  ]
                 }
               ]
             },
@@ -1372,7 +1390,7 @@
                   "contentName": "string.quoted.double.html source.js",
                   "patterns": [
                     {
-                      "include": "#source-js-list-cjap"
+                      "include": "#source-js-value-double-lines-content"
                     }
                   ]
                 },
@@ -1398,7 +1416,25 @@
                   "contentName": "string.quoted.single.html source.js",
                   "patterns": [
                     {
-                      "include": "#source-js-list-geas"
+                      "match": "([^']*)(?=')",
+                      "captures": {
+                        "1": {
+                          "patterns": [
+                            {
+                              "include": "source.js"
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "begin": "\\G",
+                      "while": "^(?![^']*')",
+                      "patterns": [
+                        {
+                          "include": "source.js"
+                        }
+                      ]
                     }
                   ]
                 }
@@ -1474,7 +1510,7 @@
               "contentName": "source.css",
               "patterns": [
                 {
-                  "include": "#source-css-rule-list-innards-list-qjrh"
+                  "include": "#style-value-double-lines-content"
                 }
               ]
             },
@@ -1497,7 +1533,7 @@
               "contentName": "source.css",
               "patterns": [
                 {
-                  "include": "#source-css-rule-list-innards-list-uafl"
+                  "include": "#style-value-single-lines-content"
                 }
               ]
             },
@@ -1562,7 +1598,7 @@
                   "contentName": "source.css",
                   "patterns": [
                     {
-                      "include": "#source-css-rule-list-innards-list-qjrh"
+                      "include": "#style-value-double-lines-content"
                     }
                   ]
                 },
@@ -1582,7 +1618,7 @@
                   "contentName": "source.css",
                   "patterns": [
                     {
-                      "include": "#source-css-rule-list-innards-list-uafl"
+                      "include": "#style-value-single-lines-content"
                     }
                   ]
                 }
@@ -1811,7 +1847,7 @@
         }
       ]
     },
-    "tag-html-jzmd": {
+    "start-tag-attributes-html": {
       "name": "meta.tag.html",
       "begin": "\\G",
       "end": "(>)",
@@ -1826,57 +1862,7 @@
         }
       ]
     },
-    "source-js-list-cjap": {
-      "patterns": [
-        {
-          "match": "([^\"]*)(?=\")",
-          "captures": {
-            "1": {
-              "patterns": [
-                {
-                  "include": "source.js"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "begin": "\\G",
-          "while": "^(?![^\"]*\")",
-          "patterns": [
-            {
-              "include": "source.js"
-            }
-          ]
-        }
-      ]
-    },
-    "source-js-list-geas": {
-      "patterns": [
-        {
-          "match": "([^']*)(?=')",
-          "captures": {
-            "1": {
-              "patterns": [
-                {
-                  "include": "source.js"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "begin": "\\G",
-          "while": "^(?![^']*')",
-          "patterns": [
-            {
-              "include": "source.js"
-            }
-          ]
-        }
-      ]
-    },
-    "source-css-rule-list-innards-list-qjrh": {
+    "style-value-double-lines-content": {
       "patterns": [
         {
           "match": "([^\"]*)(?=\")",
@@ -1901,7 +1887,7 @@
         }
       ]
     },
-    "source-css-rule-list-innards-list-uafl": {
+    "style-value-single-lines-content": {
       "patterns": [
         {
           "match": "([^']*)(?=')",
@@ -1926,7 +1912,32 @@
         }
       ]
     },
-    "tag-end-html-wgvc": {
+    "source-js-value-double-lines-content": {
+      "patterns": [
+        {
+          "match": "([^\"]*)(?=\")",
+          "captures": {
+            "1": {
+              "patterns": [
+                {
+                  "include": "source.js"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "begin": "\\G",
+          "while": "^(?![^\"]*\")",
+          "patterns": [
+            {
+              "include": "source.js"
+            }
+          ]
+        }
+      ]
+    },
+    "start-tag-rest-html": {
       "begin": "\\G",
       "end": "(>)",
       "endCaptures": {

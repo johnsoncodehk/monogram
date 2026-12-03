@@ -37,6 +37,10 @@ interface TmPattern {
   endCaptures?: Record<string, TmCapture>;
   patterns?: (TmPattern | { include: string })[];
   include?: string;
+  // What the rule, or the pattern list it holds, IS, said by the code that builds it: the words of its repository key
+  // when `shareRepeatedRules` puts it in the repository. Never written out: that pass removes both.
+  role?: string;
+  patternsRole?: string;
 }
 
 // A literal matched in any ASCII case, as an Oniguruma pattern: runs of it in `(?i:…)`, which is shorter than a class per
@@ -2327,22 +2331,24 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     // the attr phase stops at a dialect's attribute (`claimed`); for a MARKUP body's tag also at a `lang` whose value makes
     // the body raw (the default embed)
     const stop = [claimed, markup?.rawLang ?? ''].filter(Boolean).join('|');
+    // the rest of a start tag from where a region began in it: its attributes up to its close
+    const startTagRest = (): TmPattern => ({ role: `start tag rest ${el.scopes.sfx}`, begin: '\\G', end: tagEnd, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] });
     const pats: TmPattern[] = [
       // attr phase: consume the start tag until a recognised `lang=` (left for a lang region) or `>`
-      { name: `meta.tag.${el.scopes.sfx}`, begin: `\\G${stop ? `(?!${stop})` : ''}`, end: stop ? `(?=${stop})|${tagEnd}` : tagEnd, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] },
+      { role: `start tag attributes ${el.scopes.sfx}`, name: `meta.tag.${el.scopes.sfx}`, begin: `\\G${stop ? `(?!${stop})` : ''}`, end: stop ? `(?=${stop})|${tagEnd}` : tagEnd, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] },
     ];
     for (const d of langs) {            // per-lang: lookahead-selected (works across lines)
       pats.push({
         begin: `(?=${d.sel})`,
         end: `(?=${closeAhead})${selfClosed}`,
-        patterns: [{ begin: `\\G`, end: tagEnd, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] }, ...content(d.language, d.forceClose, d.drawn)],
+        patterns: [startTagRest(), ...content(d.language, d.forceClose, d.drawn)], patternsRole: `start tag and body ${d.language}`,
       });
     }
     // default (no recognised lang). For a MARKUP body's tag: a `lang` the condition refuses is the raw default, drawn by the
     // markup body's patterns; the start tag's `>` reached without one opens the markup body (one lookahead-`end` region:
     // its nested regions of the tag's own name hold their close tags, so the first close the region meets is its own).
     if (markup) {
-      pats.push({ begin: `(?=${markup.rawLang})`, end: `(?=${closeAhead})${selfClosed}`, patterns: [{ begin: '\\G', end: tagEnd, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] }, ...content(defaultEmbed, forceClose, [{ include: `#${markup.body}` }])] });
+      pats.push({ begin: `(?=${markup.rawLang})`, end: `(?=${closeAhead})${selfClosed}`, patterns: [startTagRest(), ...content(defaultEmbed, forceClose, [{ include: `#${markup.body}` }])] });
       pats.push({ begin: `(?<=${c})`, end: `(?=${closeAhead})`, ...(markup.scope ? { contentName: markup.scope } : {}), patterns: [{ include: `#${markup.body}` }] });
     } else pats.push(...content(defaultEmbed, forceClose));
     repository[el.key] = {
@@ -2587,7 +2593,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const notRaw = regionRaw ? `(?!(?:${alts(regionRaw.tags, regionShape.fold)})${nameStop})` : '';
     const notVoid = voidAlt ? `(?!(?:${voidAlt})${nameStop})` : '';
     const closeAhead = `(?=${o}${slash}(?:${namePat}))`;
-    const startTag: TmPattern = { name: T, begin: `\\G(?!${slash}?${c})`, end: `(?=${slash}?${c})`, patterns: [{ include: '#inert-attribute' }] };
+    const startTag: TmPattern = { role: 'inert start tag', name: T, begin: `\\G(?!${slash}?${c})`, end: `(?=${slash}?${c})`, patterns: [{ include: '#inert-attribute' }] };
     const opens = { '1': two(S.sOpen), '2': two(S.sName(2)) };
     // a void element: its start tag; another: its start tag, then (after its tagClose) its children up to a close tag,
     // which ends it when it is its own (`\2`) and also when it is another's (an element left open ends where its parent does)
@@ -2596,7 +2602,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       begin: `(${o})(${notVoid}${notRaw}${namePat})${ahead}`, beginCaptures: opens,
       end: `(${slash})(${c})|(${o})(${slash})(\\2)(\\s*)(${c})|${closeAhead}`,
       endCaptures: { '1': two(S.sClose), '2': two(S.sClose), '3': two(S.sOpen), '4': two(S.sOpen), '5': two(S.sName(5)), '6': { name: T }, '7': two(S.sClose) },
-      patterns: [startTag, { begin: `(${c})`, beginCaptures: { '1': two(S.sClose) }, end: closeAhead, patterns: [{ include: '#inert-children' }] }],
+      patterns: [startTag, { role: 'inert element content', begin: `(${c})`, beginCaptures: { '1': two(S.sClose) }, end: closeAhead, patterns: [{ include: '#inert-children' }] }],
     });
     const scope = I.highlight?.scope !== undefined ? { name: suffixed(I.highlight.scope, L, grammar) } : {};
     repository[INERT_ELEMENT_KEY] = { patterns: [...(voidAlt ? [{ ...scope, ...voidEl(carries) }] : []), { ...scope, ...element(carries) }] };
@@ -2870,6 +2876,21 @@ function shareRepeatedRules(tm: TmGrammar): TmGrammar {
       return w === undefined ? [expand(r)] : w;
     }) : expand(v)]));
   };
+  // The roles the producers gave (`role` on a rule, `patternsRole` on the holder of a pattern list), by the text of the
+  // rule or list without them, and taken out of the grammar: of several roles for one text, the first in order.
+  const roles = new Map<string, string>();
+  const takeRoles = (x: unknown): void => {
+    if (Array.isArray(x)) { x.forEach(takeRoles); return; }
+    if (!x || typeof x !== 'object') return;
+    const o = x as { role?: string; patternsRole?: string; patterns?: unknown };
+    Object.values(o).forEach(takeRoles);
+    const { role, patternsRole } = o;
+    delete o.role; delete o.patternsRole;
+    const say = (text: string, r: string | undefined) => { if (r !== undefined && (roles.get(text) ?? r) >= r) roles.set(text, r); };
+    say(JSON.stringify(o), role);
+    if (Array.isArray(o.patterns)) say(JSON.stringify(o.patterns), patternsRole);
+  };
+  takeRoles(out);
   const own = tm.scopeName.split('.');
   // a scope as a key part: without the grammar's own ending, the filler words and, of three or more parts, the first
   // (`punctuation.definition.tag.end.html` in text.html.vue: `tag-end-html`; `entity.other.attribute-name.html.vue`:
@@ -2887,9 +2908,12 @@ function shareRepeatedRules(tm: TmGrammar): TmGrammar {
   };
   const sharedKey = (x: Rule | Rule[]): { key: string; whole: Rule | Rule[] } => {
     const w = (Array.isArray(x) ? (expand({ patterns: x }) as { patterns: Rule[] }).patterns : expand(x)) as Rule | Rule[], text = JSON.stringify(w);
+    // what its producer said it is: the key, with letters only when another rule was said to be the same thing
+    const role = roles.get(text);
+    if (role !== undefined && !(keyWord(role) in repo)) return { key: keyWord(role), whole: w };
     const scope = firstOf(w, o => (typeof o.name === 'string' ? o.name : typeof o.contentName === 'string' ? o.contentName : undefined));
     const include = scope === undefined ? firstOf(w, o => (typeof o.include === 'string' ? o.include : undefined)) : undefined;
-    const says = `${scope !== undefined ? scopeWord(scope) : include !== undefined ? keyWord(include) : 'rule'}${Array.isArray(x) ? '-list' : ''}`;
+    const says = role !== undefined ? keyWord(role) : `${scope !== undefined ? scopeWord(scope) : include !== undefined ? keyWord(include) : 'rule'}${Array.isArray(x) ? '-list' : ''}`;
     for (let n = 4; ; n++) {
       const key = `${says}-${keyHash(text, n)}`;
       if (!(key in repo)) return { key, whole: w };
