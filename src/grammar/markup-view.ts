@@ -96,11 +96,61 @@ export const templateBodyMoved = 'markup.templateBody: a root tag whose body is 
   + '`nests` has nothing left to state, and `componentName` neither (a capitalised tag is an ordinary tag of the body; '
   + 'declare `elements.voidTags.ignoreCase: false` and leave `rawText.ignoreCase` out for Vue\'s case-sensitive names)';
 
-/** The refusal of `elements.inert` by a lexer: the lexers do not run it yet (owed, docs/REGIONS.md "Owed"), and a lexer
- *  that ignored it would read an inert element's `{{ }}` and attributes as the grammar's own while the highlighter draws
- *  them plain. `who`: the lexer. */
+/** The refusal of `elements.inert` by a lexer that does not run it yet (the portable lexers: owed, docs/REGIONS.md
+ *  "Owed"; the interpreter's reads inertPlanOf): a lexer that ignored it would read an inert element's `{{ }}` and
+ *  attributes as the grammar's own while the highlighter draws them plain. `who`: the lexer. */
 export function refuseInert(el: Pick<ElementRegion, 'inert'> | undefined, who: string): void {
-  if (el?.inert) throw new Error(`${who}: elements.inert is not run by the lexers yet (an inert element's start tag and subtree read with its own attribute rule and text tokens): only the TextMate grammar renders it`);
+  if (el?.inert) throw new Error(`${who}: elements.inert is not run by this lexer yet (an inert element's start tag and subtree read with its own attribute rule and text tokens): the interpreter's lexer and the TextMate grammar read it`);
+}
+
+/** What a lexer reads of `elements.inert` (docs/REGIONS.md "Inert elements"), derived once for every lexer:
+ *  - `tagTokens`: the tokens a tag of an inert element is lexed with, in the order they are tried: the region's own
+ *    `tagTokens` that `attributeRule` reaches (HTML's unquoted value after the assign), then the tokens ONLY
+ *    `attributeRule` reaches (`only`; HTML's attribute name). A token of `only` is lexed nowhere else: outside an
+ *    inert element no rule but `attributeRule` could read it, and inside one it is tried before the ordinary scan,
+ *    so the pieces the grammar's own attribute rules are written in are not lexed there.
+ *  - `textTokens`: the region's text tokens that stay text tokens inside an inert element.
+ *  `attributeRule` must be reachable from the entry (an alternative of the rule that reads a tag's attribute): the
+ *  parser needs no inert state of its own, the token kinds decide the alternative. */
+export interface InertPlan { attributeName: TokenPattern; tagTokens: { token: string; after?: string }[]; only: string[]; textTokens: string[] }
+export function inertPlanOf(grammar: Pick<Grammar, 'elements' | 'rules' | 'tokens' | 'entryRule'>): InertPlan | undefined {
+  const el = grammar.elements, I = el?.inert;
+  if (!el || !I) return undefined;
+  const no = (m: string): never => { throw new Error(`elements.inert: ${m}`); };
+  if (el.entry !== 'root') no('only a root region has inert elements');
+  if (el.tagName === undefined) no('needs elements.tagName (a tag\'s name is skipped to reach its attributes)');
+  if (attributeAssignOf(el) === undefined) no('needs the region\'s attribute assign');
+  const rules = new Map(grammar.rules.map((r) => [r.name, r.body]));
+  if (!rules.has(I.attributeRule)) no(`attributeRule: no rule named '${I.attributeRule}'`);
+  const tokenNames = new Set(grammar.tokens.map((t) => t.name));
+  // the token names a walk from `from` reaches, not entering `skip`; `met`: whether it met `skip`
+  const reach = (from: string, skip: string | null) => {
+    const toks = new Set<string>(), seen = new Set<string>(); let met = false;
+    const walk = (e: unknown): void => {
+      if (Array.isArray(e)) { e.forEach(walk); return; }
+      if (e === null || typeof e !== 'object') return;
+      const x = e as { type?: string; name?: string };
+      if (x.type === 'ref' && typeof x.name === 'string') {
+        if (tokenNames.has(x.name)) toks.add(x.name);
+        else if (x.name === skip) met = true;
+        else if (!seen.has(x.name) && rules.has(x.name)) { seen.add(x.name); walk(rules.get(x.name)); }
+        return;
+      }
+      for (const v of Object.values(e)) walk(v);
+    };
+    seen.add(from); walk(rules.get(from));
+    return { toks, met };
+  };
+  const entry = grammar.entryRule ?? grammar.rules[grammar.rules.length - 1].name;
+  const inside = reach(I.attributeRule, null).toks, outside = reach(entry, I.attributeRule);
+  if (!outside.met) no(`attributeRule '${I.attributeRule}' is reached by no rule: write it as an alternative of the rule that reads a tag's attribute`);
+  const regionOwn = new Set([el.text, el.tagName, el.voidTags?.token, ...(el.rawText ?? []).map((r) => r.token), ...(el.root?.rawText ?? []).map((r) => r.token), ...(el.textTokens ?? []).map((t) => t.token)]);
+  const own = (el.tagTokens ?? []).map((e) => (typeof e === 'string' ? { token: e } : { token: e.token, after: e.after }));
+  const only = [...inside].filter((t) => !outside.toks.has(t) && !regionOwn.has(t) && !own.some((o) => o.token === t));
+  if (!only.length) no(`attributeRule '${I.attributeRule}' reads no token of its own: a tag of an inert element would be lexed as any other tag`);
+  const regionText = new Set((el.textTokens ?? []).map((t) => t.token));
+  for (const t of I.textTokens) if (!regionText.has(t.token)) no(`textTokens: '${t.token}' is not one of the region's text tokens`);
+  return { attributeName: I.attributeName, tagTokens: [...own.filter((o) => inside.has(o.token)), ...only.map((token) => ({ token }))], only, textTokens: I.textTokens.map((t) => t.token) };
 }
 
 /** What only the markup TextMate grammar renders of the view, refused by name for another generator. */

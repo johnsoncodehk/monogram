@@ -15,7 +15,7 @@
 // a newline-mode NEWLINE spans its line break).
 // Flag bits: 1 newlineBefore, 2 commentBefore, 4 multilineFlowBefore, 8 '(' heads a control
 // group. test/lexer-verify.ts gates the output against the golden token streams.
-import { markupOf, codeRegionOf, rootRawTextOf, attributeAssignOf, attributeValueTexts, innerTagTokenPlan, refuseInert, type CodeElementRegion } from '../grammar/markup-view.ts';
+import { markupOf, codeRegionOf, rootRawTextOf, attributeAssignOf, attributeValueTexts, innerTagTokenPlan, inertPlanOf, type CodeElementRegion, type InertPlan } from '../grammar/markup-view.ts';
 import type { Grammar, ElementRegion, IndentConfig, NewlineConfig, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { collectLiterals, gtComposites, isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { type Directives, directivesOf, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
@@ -23,7 +23,7 @@ import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { type CSet, info as patternInfo, oneChar, union } from '../grammar/lex-match-plan.ts';
 import {
   tokenBlockPatternFirstCharSet, tokenBlockPatternSource, tokenPatternCharLoop,
-  tokenPatternAnchorKinds, tokenPatternFirstCharSet, tokenPatternSource,
+  tokenPatternAnchorKinds, tokenPatternFirstCharSet, tokenPatternSource, tokenPatternToRegex,
 } from '../grammar/token-pattern.ts';
 
 // The public token model: fresh objects owned by the caller.
@@ -60,6 +60,8 @@ export interface LexSpec {
   elementTextStopInRun?: true;
   // The region's directives (derived: grammar-analysis.ts directivesOf); ABSENT when it has none.
   elementDirectives?: Directives;
+  // What the lexer reads of the root region's inert elements (derived: markup-view.ts inertPlanOf); ABSENT without `elements.inert`.
+  elementInert?: InertPlan;
   indent?: IndentConfig | null;
   newline?: NewlineConfig | null;
 }
@@ -79,6 +81,7 @@ export function lexSpecOf(grammar: Grammar): LexSpec {
     ...(grammar.elements && tagBlankOf(grammar, grammar.elements) ? { elementTagBlank: tagBlankOf(grammar, grammar.elements)! } : {}),
     ...(grammar.elements && textStopInRun(grammar, grammar.elements) ? { elementTextStopInRun: true as const } : {}),
     ...(root ? { elements: root } : {}),
+    ...(root && inertPlanOf(grammar) ? { elementInert: inertPlanOf(grammar)! } : {}),
     ...(region ? { elements: region, ...(tagOpenOnlyOpensTags(grammar, region) ? { elementEntry: 'always' as const } : {}), ...directivesSpec(grammar, region) } : {}), indent: grammar.indent, newline: grammar.newline };
 }
 // The derived directives, or a loud refusal of every arm the lexer could not find in text.
@@ -230,7 +233,11 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
   if (root && (el!.typeParameters || spec.elementDirectives)) throw new Error('elements (root): type parameters and directives are read only in a region entered from code');
   if (el && !root && (el.closeTag === undefined || el.selfClose === undefined || el.hole === undefined)) throw new Error('elements: a region entered from code needs closeTag, selfClose and hole');
   if (el?.voidTags && el.tagName === undefined) throw new Error('elements.voidTags: needs elements.tagName (the void test reads the tag name)');
-  refuseInert(el, 'lexer');
+  // The root region's inert elements (LexSpec.elementInert). The root text frame then keeps, above bit 18: bit 18 = the
+  // open tag being lexed carries the attribute (its attributes are the inert ones, before the attribute too), and from
+  // bit 19 the count of open elements of the inert subtree, the inert element included (0 outside one). The element
+  // count of the root's own raw list stays below (bits 4 to 17).
+  const inert = root ? spec.elementInert : undefined;
   // a tag token's name; an entry with \`after\` is tried only right after that literal
   const tagTokName = (e: string | { token: string; after: string; inner?: true }) => (typeof e === 'string' ? e : e.token);
   // a lexer that speculating on a type-parameter signature: inside it, an error is the verdict,
@@ -279,7 +286,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
 
   // ── Mode configuration (all dormant unless declared) ──
   // Region tokens: lexed only inside their element region, never by the ordinary scan (a root list's raw token included).
-  const elTokenNames = new Set<string>(el ? [el.text, el.closeTag, el.selfClose, ...(el.tagTokens ?? []).map(tagTokName), ...(el.rawText ?? []).map(r => r.token), ...rootRaw.map(r => r.token), el.voidTags?.token, el.tagName].filter((x): x is string => !!x) : []);
+  const elTokenNames = new Set<string>(el ? [el.text, el.closeTag, el.selfClose, ...(el.tagTokens ?? []).map(tagTokName), ...(el.rawText ?? []).map(r => r.token), ...rootRaw.map(r => r.token), el.voidTags?.token, el.tagName, ...(inert?.only ?? [])].filter((x): x is string => !!x) : []);
   const lineTokenNames = new Set<string>(
     indent ? [indent.indentToken, indent.dedentToken, indent.newlineToken].filter(Boolean)
            : newline ? [newline.token] : [],
@@ -422,6 +429,14 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
       if (!d) throw new Error(`elements.tagTokens: no token named '${name}'`);
       emit(`const LX_EL_TAG_${i} = new RegExp(${J(`(?:${tokenPatternSource(d)})`)}, 'y');`);
     });
+    if (inert) {
+      inert.tagTokens.forEach(({ token }, i) => {
+        const d = spec.tokens.find(t => t.name === token);
+        if (!d) throw new Error(`elements.inert: no token named '${token}'`);
+        emit(`const LX_EL_INERT_${i} = new RegExp(${J(`(?:${tokenPatternSource(d)})`)}, 'y');`);
+      });
+      emit(`const LX_INERT_ATTR = new RegExp(${J(`^(?:${tokenPatternToRegex(inert.attributeName)})$`)});`);
+    }
     if (el.rawText?.length) {
       // raw-text tag names → the raw token's kind: exact names, and ASCII-case-folded ones
       const exact: [string, number][] = [], fold: [string, number][] = [];
@@ -630,7 +645,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
   }
   if (el) {
     emit(`  let tagAngle = 0;               // type-argument depth inside the current tag (\`<List<string>>\`)`);
-    if (el.rawText?.length || rootRaw.length) emit(`  let lxTagAt = [];     // per element frame: the index of its current tag's tagOpen token`);
+    if (el.rawText?.length || rootRaw.length || inert) emit(`  let lxTagAt = [];     // per element frame: the index of its current tag's tagOpen token`);
     if (el.tagName !== undefined) emit(`  let lxNameAt = -1;    // the index the tag's name takes (the tag-name position), or -1`);
     emit(`  // A type-parameter signature being decided (\`<T>(x: T) => T\`): the group is lexed as code;`);
     emit(`  // the token after its closer keeps it (one of the signature's \`then\`) or rewinds to an element.`);
@@ -772,7 +787,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     idCont: patternInfo(spec.tokens.find(t => t.identifier)?.pattern ?? '').chars,
     skips: matchers.filter(m => m.skip).map(m => ({ re: m.re, first: patternInfo(m.tokenPattern).first })),
   } : null;
-  if (el) emitElementHelpers(emit, el, enterAlways, { kOf, puT, startsWithExpr, J, punctIs, textTokens, dirs, dirCtx });
+  if (el) emitElementHelpers(emit, el, enterAlways, { kOf, puT, startsWithExpr, J, punctIs, textTokens, dirs, dirCtx, inert });
   const CONT = `continue;`;
   if (speculating) {
     // a lex error while deciding a type-parameter signature decides it: the head was an element
@@ -785,7 +800,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     emit(`    if (pos >= n) break;`);
   }
   emit(`    const cc = source.charCodeAt(pos);`);
-  if (el) emitElementFrame(emit, el, { kOf, puT, tOf, startsWithExpr, punctIs, textTokens, dirs,
+  if (el) emitElementFrame(emit, el, { kOf, puT, tOf, startsWithExpr, punctIs, textTokens, dirs, inert,
     textStopInRun: !!spec.elementTextStopInRun,
     // a tag token whose first units hold a keyword's carries the keyword's literal id, as the
     // ordinary scan's tokens do (an unquoted attribute value \`true\`)
@@ -1551,11 +1566,67 @@ type ElementCtx = {
   tagBlank?: [number, number][] | null;
   tagKw?: boolean[];  // per tag token: whether it carries a keyword literal id
   dirs?: Directives | null; dirCtx?: { idCont: CSet; skips: { re: string; first: CSet }[] } | null;
+  inert?: InertPlan;  // the root region's inert elements (LexSpec.elementInert)
 };
 // The first units of a region's directive openers and code block openers.
 const dirFirst = (d: Directives): CSet => union([], [...d.openers.map(o => o.lit), ...d.blocks].map((l): [number, number] => [l.charCodeAt(0), l.charCodeAt(0)]));
 // A failed attempt of a text token at `at`: its read, past the end + 1 of the token it decides,
 // is recorded (the relex anchor rule; the read bound is the scan matcher's own).
+
+// The root region's inert elements (LexSpec.elementInert; docs/REGIONS.md "Inert elements").
+// lxInertTag(p): whether the open tag whose name begins at p carries the inert attribute. It reads the tag as text: a
+// name runs to a blank, the closeMarker, the tagClose or the assign; a value after the assign is quoted (one of
+// attributeQuotes, to the same quote) or runs to a blank or the tagClose.
+// lxTagEnd: the tag's end as without inert elements (lxTagEnd0), then the inert bits of the root frame: the tag that
+// carries the attribute opens the inert subtree unless it is void or self-closed; inside one a named open tag that is
+// neither adds an open element and a named close tag removes one, and at none the subtree has ended.
+function emitInertHelpers(emit: (s?: string) => void, el: ElementRegion, c: ElementCtx) {
+  const J = c.J!, ws = (v: string) => `(${v} === 32 || (${v} >= 9 && ${v} <= 13))`;
+  const assign = attributeAssignOf(el)!, quotes = el.attributeQuotes ?? [];
+  const at = (lit: string) => `source.startsWith(${J(lit)}, p)`;
+  emit(`  function lxInertTag(p) {`);
+  emit(`    LX_EL_NAME.lastIndex = p; const nm = LX_EL_NAME.exec(source);`);
+  emit(`    if (nm === null || nm[0].length === 0) return false;`);
+  emit(`    p += nm[0].length;`);
+  emit(`    for (;;) {`);
+  emit(`      let c = source.charCodeAt(p);`);
+  emit(`      while (${ws('c')}) c = source.charCodeAt(++p);`);
+  emit(`      if (p >= n || ${at(el.tagClose)}) return false;`);
+  emit(`      if (${at(el.closeMarker)}) { p += ${el.closeMarker.length}; continue; }`);
+  emit(`      const s = p;`);
+  emit(`      while (p < n) { c = source.charCodeAt(p); if (${ws('c')} || ${at(el.tagClose)} || ${at(el.closeMarker)} || ${at(assign)}) break; p++; }`);
+  emit(`      if (p === s) p++;`);
+  emit(`      if (LX_INERT_ATTR.test(source.slice(s, p))) return true;`);
+  emit(`      c = source.charCodeAt(p);`);
+  emit(`      while (${ws('c')}) c = source.charCodeAt(++p);`);
+  emit(`      if (!(${at(assign)})) continue;`);
+  emit(`      p += ${assign.length}; c = source.charCodeAt(p);`);
+  emit(`      while (${ws('c')}) c = source.charCodeAt(++p);`);
+  emit(`      if (p >= n) return false;`);
+  emit(`      if (${J(quotes)}.includes(source[p])) { const e = source.indexOf(source[p], p + 1); p = e < 0 ? n : e + 1; continue; }`);
+  emit(`      while (p < n) { c = source.charCodeAt(p); if (${ws('c')} || ${at(el.tagClose)}) break; p++; }`);
+  emit(`    }`);
+  emit(`  }`);
+  const named = el.voidTags ? `(tkK[at] === ${c.kOf(el.tagName!)} || tkK[at] === ${c.kOf(el.voidTags.token)})` : `tkK[at] === ${c.kOf(el.tagName!)}`;
+  const noSelf = el.rawText?.some(r => r.ignoreSelfClose);
+  const fold = !!el.rawText?.some(r => r.ignoreSelfClose && r.ignoreCase);
+  emit(`  function lxTagEnd(selfClosed) {`);
+  emit(`    const top = templateStack.length - 1, fr = templateStack[top], hi = fr >>> 18;`);
+  emit(`    if (hi === 0) { lxTagEnd0(selfClosed); return; }`);
+  emit(`    const sub = (fr >> 2) & 3, at = lxTagAt[top] + sub;`);
+  emit(`    const named = at < tokN - 1 && ${named};`);
+  emit(`    let self = selfClosed || ${c.punctIs!('tokN - 2', [el.closeMarker])};`);
+  if (noSelf) emit(`    if (self && named && LX_RAW_NO_SELF.has(source.slice(tkOff[at] - lexSrcBase, tkEnd[at] - lexSrcBase)${fold ? '.toLowerCase()' : ''})) self = false;`);
+  emit(`    const opens = sub === 1 && named && !self${el.voidTags ? ` && tkK[at] !== ${c.kOf(el.voidTags.token)}` : ''};`);
+  emit(`    templateStack[top] = fr & 262143;`);
+  emit(`    lxTagEnd0(selfClosed);`);
+  emit(`    let depth = hi >>> 1;`);
+  emit(`    if ((hi & 1) !== 0) depth = opens ? 1 : 0;`);
+  emit(`    else if (opens) depth++;`);
+  emit(`    else if (sub === 2 && named && depth > 0) depth--;`);
+  emit(`    templateStack[top] = (templateStack[top] & 262143) | (depth << 19);`);
+  emit(`  }`);
+}
 
 // Element-region helpers inside lexCore: whether a tagOpen at an operand position opens an
 // element (the type-parameter vetoes), the rewind of an undecided signature, and a tag's end.
@@ -1605,7 +1676,8 @@ function emitElementHelpers(emit: (s?: string) => void, el: ElementRegion, enter
     emit(`  function lxTextStopAt(q) {`);
     emit(`    const c = source.charCodeAt(q);`);
     for (const t of c.textTokens) {
-      const cond = [unitIn('c', t.first), ...(t.after ? [`((b) => ${unitIn('b', t.after)})(source.charCodeAt(q - 1))`] : [])].join(' && ');
+      // (inside an inert element only its own text tokens stop a run)
+      const cond = [...(c.inert && !c.inert.textTokens.includes(t.name) ? [`(templateStack[templateStack.length - 1] >>> 18) === 0`] : []), unitIn('c', t.first), ...(t.after ? [`((b) => ${unitIn('b', t.after)})(source.charCodeAt(q - 1))`] : [])].join(' && ');
       emit(`    if (${cond}) { ${t.re}.lastIndex = q; if (${t.re}.test(source)) return true; }`);
     }
     if (c.dirs) emit(`    if (${unitIn('c', dirFirst(c.dirs))} && lxDirAt(q, LX_DIR_OPEN, false) >= 0) return true;`);
@@ -1661,7 +1733,8 @@ function emitElementHelpers(emit: (s?: string) => void, el: ElementRegion, enter
   }
   // A tag ended (its tagClose or self-close token was just pushed): an open tag adds an open
   // element, a close tag removes one; at none the frame pops and that token is a value.
-  emit(`  function lxTagEnd(selfClosed) {`);
+  if (c.inert) emitInertHelpers(emit, el, c);
+  emit(`  function ${c.inert ? 'lxTagEnd0' : 'lxTagEnd'}(selfClosed) {`);
   emit(`    const top = templateStack.length - 1, fr = templateStack[top];`);
   if (el.entry !== 'root') emit(`    let count = fr >> 4;`);
   if (el.rawText?.length) emit(`    const opened = !selfClosed && ((fr >> 2) & 3) === 1;`);
@@ -1804,7 +1877,7 @@ function emitElementFrame(emit: (s?: string) => void, el: ElementRegion, c: Elem
     // a text token at the run's start (after a tag, a hole, another text token or a text run
     // that stopped before it): tried before the tag test, since one may begin with the tagOpen
     // (HTML's `<!--`)
-    emit(`        if (${unitIn('cc', t.first)}) {`);
+    emit(`        if (${c.inert && !c.inert.textTokens.includes(t.name) ? '(fr >>> 18) === 0 && ' : ''}${unitIn('cc', t.first)}) {`);
     emit(`          ${t.re}.lastIndex = pos;`);
     emit(`          const xm = ${t.re}.exec(source);`);
     emit(`          if (xm !== null && xm[0].length > 0) {`);
@@ -1834,14 +1907,15 @@ function emitElementFrame(emit: (s?: string) => void, el: ElementRegion, c: Elem
   }
   emit(`          if (${c.startsWithExpr('source', `pos + ${L}`, el.closeMarker)}) {`);
   // (the root's own raw list counts a close tag's element: its name follows the closeMarker)
-  if (rootRaw) emit(`            lxTagAt[top] = tokN;`);
+  if (rootRaw || c.inert) emit(`            lxTagAt[top] = tokN;`);
   emit(`            ${pushClose}`);
   emit(`            pos += ${LC}; templateStack[top] = fr | 8; tagAngle = 0;${nameAt}`);
   emit(`            continue;`);
   emit(`          }`);
-  if (el.rawText?.length || rootRaw) emit(`          lxTagAt[top] = tokN;`);
+  if (el.rawText?.length || rootRaw || c.inert) emit(`          lxTagAt[top] = tokN;`);
   emit(`          tkPush(K_PUNCT, ${c.puT(el.tagOpen)}, pos, pos + ${L});`);
-  emit(`          pos += ${L}; templateStack[top] = fr | 4; tagAngle = 0;${nameAt}`);
+  // (an open tag outside an inert element that carries the inert attribute: its attributes are the inert ones)
+  emit(`          pos += ${L}; templateStack[top] = fr | 4${c.inert ? ' | ((fr >>> 18) === 0 && lxInertTag(pos) ? 262144 : 0)' : ''}; tagAngle = 0;${nameAt}`);
   emit(`          continue;`);
   emit(`        }`);
   if (el.hole) {
@@ -1937,6 +2011,18 @@ function emitElementFrame(emit: (s?: string) => void, el: ElementRegion, c: Elem
     emit(`          let wc = cc;`);
     emit(`          do { if (wc === 10 || wc === 13) pendingNl = true; pos++; wc = source.charCodeAt(pos); } while (${blank('wc')});`);
     emit(`          continue;`);
+    emit(`        }`);
+  }
+  if (c.inert) {
+    // a tag of an inert element: its attributes are read with the inert attribute rule's tokens (InertPlan.tagTokens),
+    // tried before the region's tag tokens and the ordinary scan
+    const guard = [`(fr >>> 18) !== 0`, `tagAngle === 0`, ...(c.tagBlank ? [] : [`!(cc === 32 || (cc >= 9 && cc <= 13) || (cc > 127 && lxNonAsciiWs(cc)))`]), ...(el.tagName !== undefined ? [`lxNameAt !== tokN`] : [])];
+    emit(`        if (${guard.join(' && ')}) {`);
+    c.inert.tagTokens.forEach((e, i) => {
+      const cond = e.after === undefined ? '' : `if (tokN > 0 && ${c.punctIs!('tokN - 1', [e.after])}) `;
+      emit(`          ${cond}{ LX_EL_INERT_${i}.lastIndex = pos; const gm = LX_EL_INERT_${i}.exec(source);`);
+      emit(`            if (gm !== null && gm[0].length > 0) { const _e = pos + gm[0].length; tkPush(${c.kOf(e.token)}, 0, pos, _e); pos = _e; continue; } }`);
+    });
     emit(`        }`);
   }
   // a tag's own tokens (outside type arguments, after whitespace, not at the tag-name position):
