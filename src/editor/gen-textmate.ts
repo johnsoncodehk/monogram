@@ -82,6 +82,21 @@ function keywordAlternation(lits: string[]): string {
     : `(${lits.map(boundedKeyword).join('|')})`;
 }
 
+/** One regex matching exactly the given words, as a trie: words sharing a prefix share its text (`a(?:b|c(?:d)?)`),
+ *  and a word that is a prefix of another makes the rest optional (greedy: the longest is tried first). */
+function wordsRegex(words: string[]): string {
+  type Node = Map<string, Node> & { end?: true };
+  const root: Node = new Map();
+  for (const w of words) { let n = root; for (const ch of w) { if (!n.has(ch)) n.set(ch, new Map()); n = n.get(ch)!; } n.end = true; }
+  const re = (n: Node): string => {
+    const alts = [...n.keys()].sort().map(ch => escapeRegex(ch) + re(n.get(ch)!));
+    if (!alts.length) return '';
+    const body = alts.length === 1 ? alts[0] : `(?:${alts.join('|')})`;
+    return n.end ? `(?:${body})?` : body;
+  };
+  return re(root);
+}
+
 /** Escape a character for use inside a regex character class `[...]`.
  *  Inside `[...]`, the special chars are `[` (nested class in Oniguruma), `]`, `\\`, `^` (at start), and `-` (as range). */
 function escapeForCharClass(s: string): string {
@@ -2004,27 +2019,28 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     top.push({ include: '#comment' });
   }
 
-  // Character entities (`&amp;` / `&#169;` / `&#xAB;`) in text. Driven by `markup.entity`
-  // DATA (prefix / terminator / numeric+hex markers / scopes) — nothing HTML-specific is
-  // baked in. Two captured forms: NAMED (a letter then name chars) → namedScope, or NUMERIC
-  // (`#` then digits, or `#x` then hex) → numericScope; the prefix and terminator are the
-  // entity punctuation, inside the reference's scope (the whole `&amp;` is the constant, as in VS Code's HTML grammar,
-  // whose themes colour the `&` and `;` by it). A lone prefix (no `name;` tail) matches nothing → stays plain text,
-  // matching the official. Highlight-only: the lexer/parser still see one text token.
+  // Character entities (`&amp;` / `&#169;` / `&#xAB;`) in text and quoted attribute values. Driven by
+  // `markup.entity` DATA (prefix / terminator / numeric+hex markers / the name table / scopes) — nothing
+  // HTML-specific is baked in. NUMERIC (`#` then digits, or `#x` then hex) → numericScope; NAMED (a name of the
+  // table, then the terminator; else the longest name of `unterminated`, without it) → namedScope. The prefix and
+  // terminator are the entity punctuation, inside the reference's scope (the whole `&amp;` is the constant, as in VS
+  // Code's HTML grammar, whose themes colour the `&` and `;` by it). Anything else (`&bogus;`, a lone `&`) matches
+  // nothing → stays plain text. The table is one regex (a trie: shared prefixes written once), in one repository
+  // entry that text (`#entities`) and attribute values (`#value-entities`, where `unterminated` has its own
+  // follow condition) include. Highlight-only: the lexer/parser still see one text token.
   if (m.entity) {
     const e = m.entity;
     const pfx = escapeRegex(e.prefix), term = escapeRegex(e.terminator);
     const numM = escapeRegex(e.numericMarker), hexM = escapeForCharClass(e.hexMarker);
-    repository['entities'] = {
-      patterns: [
-        // Numeric / hex reference: `#` digits, or `#` `x`/`X` hex digits.
-        { match: `(${pfx})${numM}(?:[${hexM}${hexM.toUpperCase()}][0-9a-fA-F]+|[0-9]+)(${term})`, name: e.numericScope,
-          captures: { '1': { name: e.punctuationScope }, '2': { name: e.punctuationScope } } },
-        // Named reference: a letter, then name chars (letters/digits).
-        { match: `(${pfx})[a-zA-Z][a-zA-Z0-9]*(${term})`, name: e.namedScope,
-          captures: { '1': { name: e.punctuationScope }, '2': { name: e.punctuationScope } } },
-      ],
-    };
+    const punct = { '1': { name: e.punctuationScope }, '2': { name: e.punctuationScope } };
+    repository['entity-numeric'] = { match: `(${pfx})${numM}(?:[${hexM}${hexM.toUpperCase()}][0-9a-fA-F]+|[0-9]+)(${term})`, name: e.numericScope, captures: punct };
+    repository['entity-named'] = { match: `(${pfx})${wordsRegex(e.names)}(${term})`, name: e.namedScope, captures: punct };
+    const shared = [{ include: '#entity-numeric' }, { include: '#entity-named' }];
+    const u = e.unterminated;
+    // The longest unterminated name is the reference (atomic: a failed follow condition does not retry a shorter one).
+    const bare = (follow: string): TmPattern => ({ match: `(${pfx})(?>${wordsRegex(u!.names)})${follow}`, name: e.namedScope, captures: { '1': punct['1'] } });
+    repository['entities'] = { patterns: [...shared, ...(u ? [bare('')] : [])] };
+    if (u) repository['value-entities'] = { patterns: [...shared, bare(`(?!${tokenPatternToRegex(u.notBeforeInValue)})`)] };
     top.push({ include: '#entities' });
   }
 
@@ -2435,7 +2451,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   if (markupTags.length) for (const tag of regionRaw?.tags ?? []) emitRawTag(bodySet, tag, regionRaw!.token);
 
   // Text tokens of the root text besides the comment (a template's `{{ … }}`): the rule lowering's.
-  const ruleParts = markupRulePatterns(grammar, AL, m.comment ? [m.comment.token] : [], m.entity ? [{ include: '#entities' }] : undefined);
+  const ruleParts = markupRulePatterns(grammar, AL, m.comment ? [m.comment.token] : [], m.entity ? [{ include: m.entity.unterminated ? '#value-entities' : '#entities' }] : undefined);
   ruleParts.text.forEach((p, i) => { repository[`text-token-${i + 1}`] = p as TmPattern; top.push({ include: `#text-token-${i + 1}` }); });
 
   // A tag — open `<div …`, close `</div>`, self-close `<br/>`, or void `<br>`, all the

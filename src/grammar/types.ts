@@ -508,6 +508,14 @@ export type MarkupFacts = Pick<MarkupConfig, 'language' | 'attributeLanguage' | 
 export interface MarkupEntity {
   prefix: string;            // starts an entity reference (e.g. '&')
   terminator: string;        // ends it (e.g. ';')
+  // The language's table of names: `prefix name terminator` is a reference only for a name listed here (HTML's
+  // 2,231-entry table); any other `&word;` is text. Several references may share a prefix: a match is the longest.
+  names: string[];
+  // Names that are references without the terminator too (HTML's 106 legacy names: `&amp`, `&not` in `&noti;`), the
+  // longest such name at the prefix; in an attribute value not when the next text matches `notBeforeInValue` (HTML:
+  // `=` or an ASCII alphanumeric, so `href="?a=1&copy=2"` keeps `&copy` as text). ABSENT → every reference ends with
+  // the terminator.
+  unterminated?: { names: string[]; notBeforeInValue: TokenPattern };
   numericMarker: string;     // marks a numeric reference after the prefix (e.g. '#' → `&#169;`)
   hexMarker: string;         // marks a hex numeric reference after numericMarker (e.g. 'x' → `&#xAB;`); case-insensitive
   namedScope: string;        // scope for a named entity body, e.g. constant.character.entity.named.html
