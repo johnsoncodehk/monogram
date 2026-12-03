@@ -602,8 +602,10 @@ class Lowering {
     // A line break at a boundary between parts: a region from the parts before it (at the line's
     // end) over the REST, which is again a tail item (its own line breaks, its multi-line value),
     // ending right after the rest or at a character it cannot start with.
+    const boundaries: number[] = [];
     for (let k = 1; k < parts.length; k++) {
       if (Lowering.glued(parts[k])) continue;
+      boundaries.push(k);
       const a = this.lowerSeq(parts.slice(0, k), c, true, true);
       const rest: RuleExpr = { type: 'seq', items: parts.slice(k) } as RuleExpr;
       const firsts = new Set<string>();
@@ -613,6 +615,37 @@ class Lowering {
         end: `(?=\\s*\\S)(?!\\s*(?:${[...firsts].join('|')}))|${this.afterItem(rest, c)}`,
         patterns: this.tailItem(rest, c),
       });
+    }
+    // An item with ONE boundary (`=` then a value): on one line, the whole item and the multi-line value regions above are
+    // the parts before the boundary, white space, then one of the REST's own patterns (the same list the line-end region
+    // holds). So they are written once as a region: its begin takes the parts before the boundary where a pattern of the
+    // rest follows, and it ends right after the rest (`(?<=…)` its last characters). This draws what they drew when
+    //  - the rest does not begin with a repetition (its own leading white space) nor with white space, so the rest's
+    //    patterns start where the whole item's rest started, after the white space;
+    //  - no last character of the rest can be the last of the parts before it, so the region cannot end before the rest;
+    //  - the rest's patterns have no backreference (in the begin's lookahead they would refer to other groups).
+    // The end needs no `(?!\G)`: an anchor left from an earlier line (a value region closed there) must not keep it open.
+    if (boundaries.length === 1) {
+      const k = boundaries[0], rest: RuleExpr = { type: 'seq', items: parts.slice(k) } as RuleExpr;
+      const inner = this.tailItem(rest, c), heads = inner.map(r => r.match ?? r.begin!);
+      const restFirst = new Set<string>(), restLast = new Set<string>(), leadLast = new Set<string>();
+      this.last(rest, c, restFirst, [], true);
+      this.last(rest, c, restLast);
+      this.last({ type: 'seq', items: parts.slice(0, k) } as RuleExpr, c, leadLast);
+      const matches = (atom: string, ch: string) => { try { return new RegExp(`^(?:${atom})$`).test(ch); } catch { return true; } };
+      const literal = (atom: string) => atom.replace(/^\\(?=.)/, '');
+      const exact = parts[k].type !== 'quantifier'
+        && ![...restFirst].some(a => [' ', '\t'].some(w => matches(a, w)))
+        && [...leadLast].every(a => [...literal(a)].length === 1 && ![...restLast].some(r => matches(r, literal(a))))
+        && !heads.some(h => /\\[1-9]/.test(h));
+      if (exact) {
+        const a = this.lowerSeq(parts.slice(0, k), c, true, true);
+        out.splice(0, out.length - boundaries.length, {
+          begin: `${a.re}(?=\\s*(?:${heads.join('|')}))`, beginCaptures: captureObject(a.caps),
+          end: `(?<=${[...restLast].join('|')})`,
+          patterns: inner,
+        });
+      }
     }
     return out;
   }
