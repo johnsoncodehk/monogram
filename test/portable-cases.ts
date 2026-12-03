@@ -14,6 +14,10 @@
 
 import { CTX_CASES } from './context-cases.ts';
 import { HTML_MALFORMED, HTML_WELL_FORMED } from './html-cases.ts';
+import { INERT_SFC, INERT_TEMPLATE } from './inert-cases.ts';
+
+// the sources of test/inert-cases.ts a grammar accepts, or rejects
+const inertRows = (rows: [string, string][], accepted: boolean): string[] => rows.filter(([, reading]) => (reading !== 'reject') === accepted).map(([src]) => src);
 
 // `parts`: the module's `textDialect(parts)` builds the grammar (a stage of the text dialect)
 // instead of its default export.
@@ -645,13 +649,17 @@ export const CASES: Case[] = [
       '<a a="1".[x] .a[b.c]d :.a :a..b a.b[c.d]></a>',
       // the slot directive has no modifiers: a `.x` is part of its argument (Vue: `#a.b` is the slot `a.b`)
       '<a #a.[b.c] #[a].b v-slot:a.b v-slot.x #.a v-slotx:a.b></a>',
+      // `v-pre` (test/inert-cases.ts): an inert element's tags hold HTML's attributes, its text no `{{ }}`
+      ...inertRows(INERT_TEMPLATE, true),
     ],
     // Vue's error code on each: a dynamic argument with no `]` before a blank, `/`, `>` or `=` (27); an end tag of another name (23, 24);
     // an unclosed element (24).
     reject: ['<a :[k></a>' /* 27 */, '<a :[k="x"></a>' /* 27 */, '<a v-bind:[k></a>' /* 27 */, '<a :[a b]></a>' /* 27 */, '<a :[a=b]></a>' /* 27 */, '<a :a[b></a>' /* 27 */, '<a :$x[b></a>' /* 27 */, '<a #a[b></a>' /* 27 */, '<a></é>' /* 24 */, '<scripté>x</a>' /* 23, 24 */,
       '<a></b>' /* 23, 24 */, '<Input>' /* 24 */, '<template v-if="a"><template></template>' /* 24 */,
       // Vue: no error (see above)
-      '<a v-if=></a>', '<a :a=></a>', '<a [k></a>', '<a [></a>'],
+      '<a v-if=></a>', '<a :a=></a>', '<a [k></a>', '<a [></a>',
+      // `v-pre` (test/inert-cases.ts): an inert element left open, a close tag with no element
+      ...inertRows(INERT_TEMPLATE, false)],
   },
   {
     // A Vue SFC's lexing (fixtures/vuesfc.ts; each row checked against @vue/compiler-sfc 3.5): a
@@ -671,10 +679,12 @@ export const CASES: Case[] = [
       '<template><Input><a></a></Input></template>', '<template><div></div></template>\n<script>if (a < b) x()</script>\n<style>a{}</style>',
       // the template body is the template language: directives, `{{ }}`
       '<template><a v-if="ok" :b.c="d" @e="f">{{ g }}</a></template>\n<docs>{{ raw }}</docs>', '<template><template #x="{ y }">{{ y }}</template></template>',
+      // `v-pre` in a block's markup, on a block (test/inert-cases.ts)
+      ...inertRows(INERT_SFC, true),
     ],
     // an unclosed markup template; a `<` in a markup template's text that opens a tag; a nested
     // template that is not closed
-    reject: ['<template>', '<template><div>', '<template><template></template>', '<template lang="html">a <b c</template>', '<docs>a</docsx></docs>', '<template><a></b></template>'],
+    reject: ['<template>', '<template><div>', '<template><template></template>', '<template lang="html">a <b c</template>', '<docs>a</docsx></docs>', '<template><a></b></template>', ...inertRows(INERT_SFC, false)],
   },
   {
     // capBelow (assignment-level) arrow functions: a NUD parsed only when minBp < the

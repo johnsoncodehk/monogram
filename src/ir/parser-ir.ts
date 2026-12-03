@@ -21,7 +21,7 @@
 // bracket NUDs (grouping, array), and mixfix LEDs (call / member / index) tried before
 // operators. buildIR THROWS on a construct outside this set rather than emit a wrong
 // parser. This is enough to derive a real JavaScript-subset parser (test/fixtures/minijs.ts).
-import { attributeAssignOf, attributeValueTexts, codeRegionOf, innerTagTokenPlan, refuseInert, rootRawTextOf, type CodeElementRegion } from '../grammar/markup-view.ts';
+import { attributeAssignOf, attributeValueTexts, codeRegionOf, inertPlanOf, innerTagTokenPlan, rootRawTextOf, type CodeElementRegion } from '../grammar/markup-view.ts';
 import type { ElementRegion, Grammar, IdentifierClasses, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
@@ -830,7 +830,13 @@ export type ElementPlan = {
   // counts the open elements (above EL_NAME_AT, step EL_ROOT_STEP) and an open tag at count 0 is
   // decided by these entries, in order (`tags` null: every name); `unless`: the attribute condition.
   root: { tagName: string; voids: { tags: string[]; token: string; ignoreCase: boolean } | null; noSelf: string[];
-    raw: { tags: string[] | null; token: string; unless: { name: string; values: (string | null)[]; texts: string[]; assign: string } | null }[] | null } | null;
+    raw: { tags: string[] | null; token: string; unless: { name: string; values: (string | null)[]; texts: string[]; assign: string } | null }[] | null;
+    // The root's inert elements (ElementRegion.inert, markup-view.ts inertPlanOf; null: none). `name`: the pattern
+    // an attribute's name matches whole; `tagTokens`: what a tag of an inert element is lexed with, in order, before
+    // the region's own (`afterEq`: only right after the attribute assign); `only`: of those, the tokens no other tag
+    // lexes (region tokens); `textTokens`: the region's text tokens that stay ones inside an inert element; `assign`
+    // and `quotes` (units): how the start tag is read as text for the attribute.
+    inert: { name: TokenPattern; tagTokens: { token: string; afterEq: boolean }[]; only: string[]; textTokens: string[]; assign: string; quotes: number[] } | null } | null;
   // An open tag whose name is one of `tags` (ASCII case folded under `ignoreCase`) has a raw body:
   // one `token` up to tagOpen + closeMarker + name (or the end), lexed in a raw frame (kind 3).
   // `unless`: a pattern tested at the body's first unit; when it matches the body is ordinary
@@ -867,13 +873,18 @@ export type ElementPlan = {
 // A root region's frame (kind 2, children, no count: it never pops); bit 4 of it marks a tag's name
 // position (the next token is the tag's name; a closeMarker there keeps it).
 export const EL_ROOT_FRAME = 2, EL_NAME_AT = 16;
+// With inert elements (ElementPlan.root.inert) the root frame keeps their state above its low EL_INERT_SHIFT bits
+// (the interpreter's layout): one bit while a start tag that carries the attribute is lexed, then the count of open
+// elements of the inert subtree (0 outside one).
+export const EL_INERT_SHIFT = 18, EL_INERT = 1 << EL_INERT_SHIFT;
 // With the root's own raw list (ElementPlan.root.raw) the root frame counts the open elements in
 // the bits above EL_NAME_AT: one element is this step. A raw body from that list is lexed in frame
 // EL_ROOT_RAW (a raw frame, kind 3, marked apart from the region's).
 export const EL_ROOT_STEP = 32, EL_ROOT_RAW = 7;
 // Whether the lexers keep each element frame's current tag (its tagOpen token's index): a raw-text
-// test reads the tag's name (and the root's attribute condition its tokens).
-export const elementTagAt = (e: ElementPlan): boolean => e.rawText.length > 0 || !!e.root?.raw;
+// test reads the tag's name (and the root's attribute condition its tokens), and the end of a tag of an
+// inert element its name token and the token before its tagClose.
+export const elementTagAt = (e: ElementPlan): boolean => e.rawText.length > 0 || !!e.root?.raw || !!e.root?.inert;
 
 export type ElDirRow = { lit: string; word: boolean; block: boolean; nexts: { lit: string; word: boolean }[][] };
 
@@ -901,7 +912,6 @@ function elementPlanOf(grammar: Grammar, region: ElementRegion, identToken: stri
     return name;
   };
   if (grammar.newline) throw new Error('portable: elements with newline mode are out of scope');
-  refuseInert(region, 'portable');
   if (isRoot && (region.typeParameters || region.hole || region.closeTag !== undefined || region.selfClose !== undefined)) throw new Error('portable: a root region with type parameters, holes, a close-tag or a self-close token is out of scope');
   const always = !isRoot && tagOpenOnlyOpensTags(grammar, el);
   const tp = el.typeParameters;
@@ -967,7 +977,18 @@ function elementPlanOf(grammar: Grammar, region: ElementRegion, identToken: stri
         .some((n) => { const f = info(grammar.tokens.find((t) => t.name === n)!.pattern).first; return f.some(([a, b]) => a <= 128 && b >= 0xffff); });
       if (!wide) throw new Error('portable: a root region with an identifier token needs a tag token that may begin with every unit beyond ASCII (the interpreter extends an identifier only where none matched)');
     }
+    // the root's inert elements: the one derivation (inertPlanOf); the start tag is read as text unit by unit
+    const ip = inertPlanOf(grammar);
+    let inert: NonNullable<ElementPlan['root']>['inert'] = null;
+    if (ip) {
+      const assign = attributeAssignOf(region)!;
+      const quotes = region.attributeQuotes ?? [];
+      if (quotes.some((q) => q.length !== 1 || q.charCodeAt(0) > 127)) throw new Error('portable: elements.inert: an attribute quote must be one ASCII unit');
+      for (const t of ip.tagTokens) if (t.after !== undefined && t.after !== assign) throw new Error(`portable: elements.inert: tag token '${t.token}' is tried after '${t.after}': only the attribute assign is carried`);
+      inert = { name: ip.attributeName, tagTokens: ip.tagTokens.map((t) => ({ token: tok(t.token, 'inert'), afterEq: t.after !== undefined })), only: [...ip.only], textTokens: [...ip.textTokens], assign, quotes: quotes.map((q) => q.charCodeAt(0)) };
+    }
     root = {
+      inert,
       tagName: tok(region.tagName, 'tagName'),
       voids: v ? { tags: v.tags.map((t) => (v.ignoreCase ? t.toLowerCase() : t)), token: tok(v.token, 'voidTags.token'), ignoreCase: !!v.ignoreCase } : null,
       noSelf: (region.rawText ?? []).filter((r) => r.ignoreSelfClose).flatMap((r) => r.tags.map((t) => t.toLowerCase())),
@@ -1043,7 +1064,7 @@ export function elementBraceSteps(ir: ParserIR): Map<string, { delta: number; ki
 // A text token that is no skip token is a children item, lexed only in the children (the
 // interpreter's childrenOnly); a root region's void kind is given by its frames.
 export const elementTokens = (e: ElementPlan | null): string[] => (e ? [...(e.text ? [e.text] : []), ...(e.closeTag ? [e.closeTag] : []), ...(e.selfClose ? [e.selfClose] : []), ...e.tagTokens, ...e.rawText.map((r) => r.token),
-  ...e.textItems, ...(e.root ? [e.root.tagName] : []), ...(e.root?.voids ? [e.root.voids.token] : []), ...(e.root?.raw ?? []).map((r) => r.token)] : []);
+  ...e.textItems, ...(e.root ? [e.root.tagName] : []), ...(e.root?.voids ? [e.root.voids.token] : []), ...(e.root?.raw ?? []).map((r) => r.token), ...(e.root?.inert?.only ?? [])] : []);
 
 // ── The markup container (an element with children whose end tag may be optional) ──
 // The parser's one special arm (grammar-analysis.ts markupContainerOf, shared with the interpreter):

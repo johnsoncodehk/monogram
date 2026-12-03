@@ -333,8 +333,17 @@ const textSrc = [
     const a = JSON.stringify(generateTmLanguage(vuetpl).repository.attribute);
     return { ok: a.includes('"begin":"(?<=[') && a.includes('entity.other.attribute-name'), saw: a.slice(0, 200) };
   } });
-  rows.push({ section, id: 'Monarch refuses a markup grammar whose attributes are rules (vuetpl)', status: 'pass', check: refuses('monarch', () => generateMonarch(vuetpl)) });
-  rows.push({ section, id: 'tree-sitter refuses a markup grammar whose attributes are rules (vuetpl)', status: 'pass', check: refuses('tree-sitter', () => generateTreeSitter(vuetpl, 'vuetpl')) });
+  // (without its inert elements, which these two generators refuse by their own message: the next rows)
+  const { inert: _inert, ...noInert } = vuetpl.elements!;
+  const plain = { ...vuetpl, elements: noInert } as Grammar;
+  rows.push({ section, id: 'Monarch refuses a markup grammar whose attributes are rules (vuetpl)', status: 'pass', check: refuses('monarch', () => generateMonarch(plain)) });
+  rows.push({ section, id: 'tree-sitter refuses a markup grammar whose attributes are rules (vuetpl)', status: 'pass', check: refuses('tree-sitter', () => generateTreeSitter(plain, 'vuetpl')) });
+  const refusesInert = (who: string, render: () => unknown) => (): { ok: boolean; saw: string } => {
+    try { render(); return { ok: false, saw: 'rendered without refusing' }; }
+    catch (e) { const m = (e as Error).message; return { ok: m.startsWith(`${who}: `) && m.includes('elements.inert'), saw: m }; }
+  };
+  rows.push({ section, id: 'Monarch refuses inert elements (vuetpl)', status: 'pass', check: refusesInert('monarch', () => generateMonarch(vuetpl)) });
+  rows.push({ section, id: 'tree-sitter refuses inert elements (vuetpl)', status: 'pass', check: refusesInert('tree-sitter', () => generateTreeSitter(vuetpl, 'vuetpl')) });
 }
 
 // ── 5. injection grammars derived from attribute and text rules (src/editor/tm-rule-lowering.ts) ──
@@ -431,7 +440,7 @@ const textSrc = [
   // An inert element (`elements.inert`, Vue's `v-pre`): vuetpl with the declaration, its own markup and an injection that
   // opens the element in the stub host. Rows: `{{ }}` and a directive inside are plain; a nested element of the same name
   // ends at its own close (not the inert one's); text after the element is the grammar's again; the injections are off
-  // inside; the lexers refuse the declaration.
+  // inside. (What the lexers read of it: test/inert-elements.ts.)
   { const vInert = defineGrammar({
       name: 'vuetpl', scopeName: 'text.html.vue', tokens: { ...V.tokens, AttrName: htmlTokens.AttrName }, rules: { ...V.rules, PlainAttr: htmlRules.Attr },
       entry: V.rules.Document, scopes: V.scopes, contextualScopes: V.contextualScopes, embeds: V.embeds, markup: V.markup,
@@ -480,9 +489,7 @@ const textSrc = [
     scopeRow('inert element in a host: no directive and no `{{ }}` inside, the injection opens it', 'pass', undefined, h, src, ':a', 0, x => x.includes(I) && !x.some(s => s.startsWith('meta.attribute.directive')));
     scopeRow('inert element in a host: `{{ }}` inside is text', 'pass', undefined, h, src, '{{ z', 0, x => x.includes(I) && !x.includes(IB));
     scopeRow('inert element in a host: `{{ }}` after it is the injection\'s again', 'pass', undefined, h, src, '{{ w', 0, x => !x.includes(I) && inner(x) === IB);
-    rows.push({ section, id: 'inert element: the lexers refuse it (they do not run it yet)', status: 'pass', check: () => {
-      try { createParser(vInert); return { ok: false, saw: 'no error' }; } catch (e) { const m = (e as Error).message; return { ok: m.includes('elements.inert'), saw: m }; }
-    } }); }
+  }
 
   // Refusals: a part the lowering cannot render is an error naming it, never a wrong pattern.
   const throwsRow = (id: string, f: () => unknown, want: RegExp) => rows.push({ section, id, status: 'pass', check: () => { try { f(); return { ok: false, saw: 'did not throw' }; } catch (e) { const m = (e as Error).message; return { ok: want.test(m), saw: m }; } } });

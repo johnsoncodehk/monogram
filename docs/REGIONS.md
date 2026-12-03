@@ -622,9 +622,31 @@ the tagClose or the assign; a value is quoted or runs to a blank or the tagClose
 whole. The root frame keeps the state above its element count: one bit while that start tag is lexed, then the count
 of open elements of the subtree.
 
-Checked against `@vue/compiler-dom` 3.5.40 (`test/inert-elements.ts`, `test/vuetpl-inert.staged.ts`). An element
-left open inside an inert one (`<div v-pre><p></div>`) keeps the subtree open past the outer close tag: Vue reports
-a missing end tag there, and the parse here is rejected.
+The generated TypeScript, Go and Rust lexers read it the same way (`ElementPlan.root.inert`; lex-family.ts
+`lexElInert`, the text read, and `lexElInertEnd`, the tag's end; the root word's bit 18 and the count above it, as the
+interpreter's). A tag's name token and the token before its `tagClose` are read from the tokens of the tag, which the
+lexer holds (`tagAt`, as the root's own raw list reads them). In a relex:
+
+- no token of a tag restarts one (the root word is not the children's plain value), so an edit in a start tag relexes
+  from its `tagOpen`; the text read's end is recorded as the lexer's look end, so a token before that end restarts
+  none either;
+- inside an inert element the root word holds the count, so nothing in it restarts or rejoins a relex: an edit there
+  relexes from the token before the element's `tagOpen` to the first token after the edit, outside the element, that
+  matches. The cost grows with the inert element's size.
+
+Limits: the count is 12 bits (4095 open elements inside one inert element), and with the root's own raw list its
+element count keeps 13 bits (8191) in a grammar that declares inert elements; neither is checked. The text read's
+name test is the attribute pattern on the name's own text.
+
+Where `attributeRule` is an alternative of the grammar's attribute rule (a parser needs it there), the TextMate
+grammar draws that alternative only inside an inert element (`tm-rule-lowering.ts` `attributeRules`): outside one no
+tag holds it.
+
+Checked against `@vue/compiler-dom` 3.5.40 (`test/inert-elements.ts`, rows in `test/inert-cases.ts`, fixtures
+`test/fixtures/vuetpl.ts` and `vuesfc.ts`); the generated parsers give the interpreter's tree on the same rows
+(`test/portable-cases.ts`). An element left open inside an inert one (`<div v-pre><p></div>`) keeps the subtree open
+past the outer close tag: Vue reports a missing end tag there, and the parse here is rejected; a recovering parse
+(`parseTotal`) therefore repairs it otherwise than Vue does (the count is by named open and close tags, not by name).
 
 ## Owed
 
@@ -644,12 +666,9 @@ a missing end tag there, and the parse here is rejected.
   alternatives with disjoint first units) broke edited = fresh on 100 of 875 html edits and is not
   shipped; trigger: the next change to the relex look plan.
 - Re-measuring the five undecidable JSX shapes on a larger TSX corpus.
-- An inert element (`elements.inert`, below) is read by the interpreter's lexer and drawn by the TextMate grammar; the
-  portable lexers (`refuseInert`), Monarch and tree-sitter (`refuseTemplateFacts`) refuse the declaration. Owed, in
-  this order: the portable lexers (`ElementPlan` carries `inertPlanOf`'s plan; the root frame's inert bits and the
-  start-tag lookahead as shared routines beside `lexElTagStart`; the relex anchor rule must count the lookahead's
-  read, which runs to the tag's end), then `test/vuetpl-inert.staged.ts` folds into `vuetpl.ts`; Monarch (a state
-  pair for the inert subtree); tree-sitter (the external scanner's frame). The TextMate generator must then leave out
-  the `attributeRule` alternative where it draws a tag's attributes outside an inert element (it draws that rule only
-  inside one). Trigger: any grammar in the repository, or language-tools' definition, parsing with `elements.inert`
-  on a portable target.
+- An inert element (`elements.inert`, below) is read by the interpreter's lexer and the generated TypeScript, Go and
+  Rust lexers, and drawn by the TextMate grammar; Monarch and tree-sitter (`refuseTemplateFacts`) refuse the
+  declaration. Owed: Monarch (a state pair for the inert subtree); tree-sitter (the external scanner's frame).
+  Trigger: a grammar in the repository that declares `elements.inert` and generates Monarch or tree-sitter.
+- An inert element's two counts in the root word are bounded and unchecked (below, "Limits"); trigger: a report of a
+  template nested that deep, or the root word widening for another reason.

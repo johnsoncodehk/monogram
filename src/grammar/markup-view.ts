@@ -96,13 +96,6 @@ export const templateBodyMoved = 'markup.templateBody: a root tag whose body is 
   + '`nests` has nothing left to state, and `componentName` neither (a capitalised tag is an ordinary tag of the body; '
   + 'declare `elements.voidTags.ignoreCase: false` and leave `rawText.ignoreCase` out for Vue\'s case-sensitive names)';
 
-/** The refusal of `elements.inert` by a lexer that does not run it yet (the portable lexers: owed, docs/REGIONS.md
- *  "Owed"; the interpreter's reads inertPlanOf): a lexer that ignored it would read an inert element's `{{ }}` and
- *  attributes as the grammar's own while the highlighter draws them plain. `who`: the lexer. */
-export function refuseInert(el: Pick<ElementRegion, 'inert'> | undefined, who: string): void {
-  if (el?.inert) throw new Error(`${who}: elements.inert is not run by this lexer yet (an inert element's start tag and subtree read with its own attribute rule and text tokens): the interpreter's lexer and the TextMate grammar read it`);
-}
-
 /** What a lexer reads of `elements.inert` (docs/REGIONS.md "Inert elements"), derived once for every lexer:
  *  - `tagTokens`: the tokens a tag of an inert element is lexed with, in the order they are tried: the region's own
  *    `tagTokens` that `attributeRule` reaches (HTML's unquoted value after the assign), then the tokens ONLY
