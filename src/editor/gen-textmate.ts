@@ -2548,7 +2548,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const attr = `(?<![^\\s])(?:${tokenPatternToRegex(I.attributeName)})(?=[\\s${ccSlash}${ccClose}${escapeForCharClass(m.attributeAssign ?? '=')}]|$)`;
     // the attribute anywhere in the rest of the start tag's line (a quoted value is skipped whole)
     const carries = `(?=${attrUnit}*?${attr})`;
-    const alts = (tags: string[], fold: boolean) => tags.map(t => (fold ? caseFoldLiteralSource(t) : escapeRegex(t))).join('|');
+    const alts = (tags: string[], fold: boolean) => tags.map(t => (fold ? caseFoldOnigSource(t) : escapeRegex(t))).join('|');
     const voidAlt = m.voidTags?.length ? alts(m.voidTags, !m.voidTagsExact) : '';
     const notRaw = regionRaw ? `(?!(?:${alts(regionRaw.tags, regionShape.fold)})${nameStop})` : '';
     const notVoid = voidAlt ? `(?!(?:${voidAlt})${nameStop})` : '';
