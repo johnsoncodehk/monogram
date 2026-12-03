@@ -2086,8 +2086,13 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // A set of raw-text rules: `sfx` ends their scopes, `kp` prefixes their repository keys, `out` receives their
   // includes; `fold`: the tag name matches case-insensitively; `selfCloses`: a self-closed start tag opens no body.
   // `region`: the set draws the region's raw-text elements (not the root's own list); `meta`: the scope around an embedded
-  // body (set per tag, below).
-  interface RawSet { sfx: string; kp: string; out: { include: string }[]; fold: boolean; selfCloses: boolean; region: boolean; names: TagNameEntry[]; meta?: string }
+  // body (set per tag, below); `own`: the patterns of this document's own markup where the set's elements sit (read once
+  // every rule is emitted).
+  interface RawSet { sfx: string; kp: string; out: { include: string }[]; fold: boolean; selfCloses: boolean; region: boolean; names: TagNameEntry[]; own: () => TmPattern[]; meta?: string }
+  // A raw tag's body in this document's own markup (`languageWhen.select` with `markup`): its repository key, the place's
+  // markup and the tag's own rules, which that body leaves out (its raw text ends at the first close: no element of the
+  // tag is in it, and the tag's close-line rules would take that close). Filled last.
+  const ownMarkups: { key: string; R: RawSet; mine: Set<string> }[] = [];
   // A root tag's markup body, for its raw forms: the region's key, the body patterns' key, the lookahead of a
   // `lang` value that makes the body raw, the body's scope. The raw body of such a tag that no dialect selects is in the
   // same language (the embed's `language`), so it is drawn by the same body patterns.
@@ -2096,8 +2101,9 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   const embedPatterns = (embed: string, before: TmPattern[] = []): TmPattern[] => [...before, { include: embed }, keepRegion];
   // The scope of a raw body: its embed's language, inside `meta.embedded.block.<sfx>` for a region element whose body
   // is another language (HTML's <script>/<style>, as VS Code's HTML grammar scopes them; themes colour plain embedded
-  // text by it). The root's own blocks (Vue's SFC blocks) are not region elements.
-  const bodyScope = (R: RawSet, embed: string) => R.meta ? `${R.meta} ${embed}` : embed;
+  // text by it). The root's own blocks (Vue's SFC blocks) are not region elements. A body in this document's own markup
+  // (no `embed`: the language of where it sits) has the meta scope only.
+  const bodyScope = (R: RawSet, embed: string) => [R.meta, embed].filter(Boolean).join(' ');
   // How a raw body over lines is bounded, whatever the start tag's shape: by the embed's verdict. A well-behaved embed
   // (no construct of it can hold the close: CSS) is a region with a lookahead `end` at `</tag`, so the close's line is
   // drawn by the same embed, in the state the earlier lines left. An embed that can swallow the close mid-line
@@ -2311,7 +2317,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       { key: lookKey('any-block-ml', i), name: `meta.block.${L}`, scopes: tagScopes(L, e), open: `(${o})${ahead}${voids}(${namePat})`, close: '\\2', inner: namePat },
       rawBody(any!.token), dialects, claimed, forceClose));
   };
-  const topSet: RawSet = rootList.length ? { sfx: L, kp: '', out: top, fold: false, selfCloses: true, region: false, names: rootNames } : { sfx: L, kp: '', out: top, ...regionShape, region: true, names: rootNames };
+  const topSet: RawSet = rootList.length ? { sfx: L, kp: '', out: top, fold: false, selfCloses: true, region: false, names: rootNames, own: () => top } : { sfx: L, kp: '', out: top, ...regionShape, region: true, names: rootNames, own: () => top };
   // The body of a raw tag no embed of its own gives a language: a root block of any tag (the root's '*' entry) has the
   // '*' embed's `language`; else (and without one) the raw token's own scope, in the `begin/while` force-close shape.
   const any = rootList.find(r => r.tags === '*');
@@ -2334,27 +2340,37 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     // The dialects: each `lang` value (selected by `lang="<value>"`); with `languageWhen`, the body in no language (the
     // attribute with a value not listed: HTML's data block; nothing in it can hold the close, and no grammar draws it).
     const dialects: Dialect[] = rawTextDialects(grammar, token, tag).map(d => ({ key: d.value, sel: langAttr([d.value]), language: d.language, forceClose: d.forceClose }));
-    // what the default's start tag must not carry: any listed `lang` value (one pattern), or the attribute with a value
-    // `languageWhen` does not list
+    // what the default's start tag must not carry: any listed `lang` value (one pattern), or (below) a selector of a
+    // `languageWhen` dialect
     const claimed = dialects.length ? langAttr(dialects.map(d => d.key)) : '';
-    const w = embed?.languageWhen;
-    if (w) dialects.push({ key: `${w.attribute}-other`, language: rawBody(token), forceClose: false, drawn: [],
-      sel: `(?<![^\\s])${w.ignoreCase ? caseFoldLiteralSource(w.attribute) : escapeRegex(w.attribute)}\\s*${assign}(?>\\s*)(?!${listed(w.values, w.ignoreCase)}|${c}|$)` });
-    const notDefault = w ? dialects.at(-1)!.sel : claimed;   // a tag has `lang` dialects or `languageWhen`, not both
+    // `languageWhen.select`: the bodies its value lists select, each a dialect: a named language (the entry's verdict), or
+    // this document's own markup (drawn by the place's own rules, `R.own`; a lookahead-end body, as a markup body is)
+    const w = embed?.languageWhen, ownKey = `${R.kp}own-markup-${tag}`;
+    if (w) {
+      const attr = `(?<![^\\s])${w.ignoreCase ? caseFoldLiteralSource(w.attribute) : escapeRegex(w.attribute)}\\s*${assign}(?>\\s*)`;
+      (w.select ?? []).forEach((s, i) => dialects.push(s.markup
+        ? { key: `${w.attribute}-markup`, sel: `${attr}(?=${listed(s.values, w.ignoreCase)})`, language: '', forceClose: false, drawn: [{ include: `#${ownKey}` }] }
+        : { key: `${w.attribute}-${i + 1}`, sel: `${attr}(?=${listed(s.values, w.ignoreCase)})`, language: s.language, forceClose }));
+      const named = [...w.values, ...(w.select ?? []).flatMap(s => s.values)];
+      dialects.push({ key: `${w.attribute}-other`, language: rawBody(token), forceClose: false, drawn: [], sel: `${attr}(?!${listed(named, w.ignoreCase)}|${c}|$)` });
+    }
+    const notDefault = w ? dialects.map(d => d.sel).join('|') : claimed;   // a tag has `lang` dialects or `languageWhen`, not both
     // dialect regions FIRST (they require their attribute value), default LAST.
+    const first = R.out.length;
     for (const d of dialects) emitRaw(R, `${R.kp}raw-${tag}-${d.key}`, tag, d.language, d.sel, d.forceClose, '', d.drawn);
     emitRaw(R, `${R.kp}raw-${tag}`, tag, language, undefined, forceClose, notDefault, markup && [{ include: `#${markup.body}` }]);
     const tagRe = R.fold ? caseFoldLiteralSource(tag) : escapeRegex(tag);   // the tag-name pattern (see emitRaw)
     const scopes = tagScopes(R.sfx, entryOf(R.names, tag, R.fold));
     const el: MlElement = { key: `${R.kp}raw-${tag}-ml`, name: `meta.${tag}.${scopes.sfx}`, scopes, open: `(${o})(${tagRe})`, close: tagRe, inner: tagRe };
     emitRawMultiline(R, el, language, dialects, notDefault, forceClose, markup);   // multi-line start-tag variant (one per tag, all langs inside)
+    if (w?.select?.some(s => s.markup)) ownMarkups.push({ key: ownKey, R, mine: new Set(R.out.slice(first).map(p => p.include)) });
   };
   // A root tag whose body is MARKUP when its attribute condition holds (`root.rawText` with `unlessAttribute`, Vue's
   // `<template>` without `lang`): a region whose content is the BODY patterns below, under the embed's `language` as its
   // scope; it ends at its own close, which nested regions of the same tag name (the tag may occur in the body: the
   // children take any tag) keep from ending it early.
   const markupTags = rootList.flatMap(r => r.unlessAttribute && r.tags !== '*' ? r.tags.map(tag => ({ tag, r })) : []);
-  const bodySet: RawSet = { sfx: AL, kp: markupTags.length ? 'body-' : '', out: [], ...regionShape, region: true, names: regionNames };
+  const bodySet: RawSet = { sfx: AL, kp: markupTags.length ? 'body-' : '', out: [], ...regionShape, region: true, names: regionNames, own: () => repository['markup-body'].patterns! };
   const markupRaw: { tag: string; token: string; markup: MarkupBody }[] = [];
   for (const { tag, r } of markupTags) {
     const u = r.unlessAttribute!;
@@ -2454,6 +2470,8 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       ...bodyTags,
     ] };
   }
+
+  for (const { key, R, mine } of ownMarkups) repository[key] = { patterns: R.own().filter(p => !('include' in p && mine.has(p.include!))) };
 
   // Attributes inside a tag: the grammar's attribute rules, lowered (tm-rule-lowering).
   repository['attribute'] = { patterns: ruleParts.attribute as TmPattern[] };

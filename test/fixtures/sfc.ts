@@ -71,7 +71,8 @@ export default defineGrammar({
     // a lookahead-end block with dialects (Vue's `<style lang="scss">`)
     { token: BlockText, tag: ['sty'], language: 'source.cssish', lang: { scssish: 'source.scssish' } },
     // in the `tpl` markup, `scr` / `sty` are raw-text elements: no `lang` selects their language (Vue reads a block's)
-    { token: RawText, tag: ['scr'], language: 'source.expr', forceClose: true },
+    // (its `type` selects: none or `expr` the expression language, `tmpl` this grammar's own markup, another value nothing)
+    { token: RawText, tag: ['scr'], language: 'source.expr', forceClose: true, languageWhen: { attribute: 'type', values: ['', 'expr'], select: [{ values: ['tmpl'], markup: true }] } },
     { token: RawText, tag: ['sty'], language: 'source.cssish' },
     // custom blocks: any tag whose `lang` selects one (`html`: the value a `tpl` with a markup body may carry);
     // `cgone`: a dialect whose grammar is absent; another block's body is `source.raw`

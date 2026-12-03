@@ -139,6 +139,8 @@ export interface RegexContext {
  *  Readers go through src/grammar/embeds.ts. */
 export type Embed = RawTextEmbed | AttributeEmbed | ContentEmbed;
 /** A raw-text body's embed (`tag`). */
+// A value list of `languageWhen.select`: the body a start tag carrying one of `values` has.
+export type LanguageSelect = { values: string[]; language: string; markup?: never } | { values: string[]; markup: true; language?: never };
 export interface RawTextEmbed {
   token: string;                    // the raw-text token (a token NAME here; a TokenRef in `defineGrammar`)
   // Raw text: the element tag names whose body this is, or '*': ANY element the root's '*' entry
@@ -178,8 +180,11 @@ export interface RawTextEmbed {
   // attribute, or with a value in `values`, the body is `language`; with any other value it is in NO language (raw text
   // drawn by no grammar: HTML's data block). `ignoreCase`: the attribute's name and values compare ASCII
   // case-insensitively. The opposite reading of a value not listed from `lang`'s (which selects among languages and gives
-  // the default): a tag has one or the other.
-  languageWhen?: { attribute: string; values: string[]; ignoreCase?: boolean };
+  // the default): a tag has one or the other. `select`: further value lists, each selecting another body: `language`, a
+  // named language (with the entry's `forceClose`), or `markup: true`, this document's own markup where the element sits
+  // (drawn by this grammar's own rules: a template the page reads later, `<script type="text/x-template">`); a value no
+  // list names is still the data block.
+  languageWhen?: { attribute: string; values: string[]; ignoreCase?: boolean; select?: LanguageSelect[] };
   when?: never; within?: never; include?: never; scope?: never; valuePatterns?: never; valueScope?: never; head?: never;
 }
 /** An attribute value's embed (`when`). */
