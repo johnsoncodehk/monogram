@@ -266,6 +266,17 @@ class Lowering {
       : region(p, escapeRegex(p.open), escapeRegex(p.close)).rule);
   }
 
+  // An alt's items in the order the lowered alternation must try them. The parser reads TOKENS, and which token the text
+  // is was decided by the lexer: the first token in declaration order that matches. A TextMate alternation takes its
+  // first alternative that matches, so the token alternatives go in declaration order (`alt(Part, DirName)` with DirName
+  // declared first is tried DirName first: `v-a$b` is one DirName, as the lexer reads it, not Part `v-a`); they take the
+  // places the token items hold, every other item (a literal, a rule, a sequence) keeps its own.
+  private lexerOrder(items: RuleExpr[]): RuleExpr[] {
+    const rank = (i: RuleExpr) => i.type === 'ref' && !this.rule(i.name) ? this.g.tokens.findIndex(t => t.name === i.name) : -1;
+    const tokens = items.filter(i => rank(i) >= 0).sort((a, b) => rank(a) - rank(b));
+    return items.map(i => rank(i) >= 0 ? tokens.shift()! : i);
+  }
+
   // Whether an item begins with `adjacent` (it touches what precedes it).
   static glued(x: RuleExpr): boolean {
     switch (x.type) {
@@ -282,7 +293,7 @@ class Lowering {
     switch (x.type) {
       case 'seq': return this.lowerSeq(x.items, ctx, capture, spaced);
       case 'alt': {
-        const ls = x.items.map(i => this.lower(i, ctx, capture, spaced));
+        const ls = this.lexerOrder(x.items).map(i => this.lower(i, ctx, capture, spaced));
         return { re: `(?:${ls.map(l => l.re).join('|')})`, caps: ls.flatMap(l => l.caps) };
       }
       case 'group': return this.lower(x.body, ctx, capture, spaced);
