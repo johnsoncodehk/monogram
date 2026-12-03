@@ -185,12 +185,19 @@ class Lowering {
   }
   // The scopes over an attribute embed's value, its quotes and its embedded content: its declared `valueScope`, then
   // the quoted-string scope of an unembedded value when it keeps its string frame (`AttributeEmbed.string`; `open`: the
-  // value's open quote, absent for an undelimited value).
+  // value's open quote, absent for an undelimited value). A `valueScope` that is the content's own scope (its language)
+  // is that scope as written, a language's scope taking no suffix: the quotes are in it too.
   private frame(e: EmbedOf, open?: string): string | undefined {
     if (!('when' in e && e.when)) return undefined;
     const string = e.string && open !== undefined ? quoteScope(open) : undefined;
-    const names = [e.valueScope, string].filter((x): x is string => x !== undefined).map(x => this.scoped(x));
+    const names = [e.valueScope, string].filter((x): x is string => x !== undefined)
+      .map(x => x === Lowering.contentScope(e) ? x : this.scoped(x));
     return names.length ? names.join(' ') : undefined;
+  }
+  // The scopes of an embed's content inside its value's frame: the frame, then the content's own scope unless the frame
+  // already states it (a `valueScope` that is the content's scope: the content is in it once).
+  static inFrame(frame: string | undefined, scope: string): string {
+    return frame === undefined ? scope : frame.split(' ').includes(scope) ? frame : `${frame} ${scope}`;
   }
   // A token's regex in an attribute: an undelimited token stops at the host's attribute delimiters (an `open … close`
   // token keeps its body: `(` `)` inside a quoted value are the value's).
@@ -203,7 +210,7 @@ class Lowering {
       const re = this.tokenRe(t);
       if (!capture) return { re: `(?:${re})`, caps: [] };
       const frame = this.frame(e), content = this.contentCapture(e);
-      return { re: `(${re})`, caps: [frame ? { ...content, name: `${frame} ${content.name}` } : content] };
+      return { re: `(${re})`, caps: [{ ...content, name: Lowering.inFrame(frame, content.name!) }] };
     }
     const res: string[] = [], caps: TmCapture[] = [];
     for (const p of parts) {
@@ -214,7 +221,7 @@ class Lowering {
       // the content's capture names the frame again: vscode-textmate re-tokenizes a capture with patterns under the rule's
       // scopes, not the enclosing capture's
       const content = this.contentCapture(e, p.close);
-      caps.push(...(frame ? [{ name: frame }] : []), this.delimScope(t, p.open, 'begin'), frame ? { ...content, name: `${frame} ${content.name}` } : content, this.delimScope(t, p.close, 'end'));
+      caps.push(...(frame ? [{ name: frame }] : []), this.delimScope(t, p.open, 'begin'), { ...content, name: Lowering.inFrame(frame, content.name!) }, this.delimScope(t, p.close, 'end'));
     }
     return { re: `(?:${res.join('|')})`, caps };
   }
@@ -241,7 +248,7 @@ class Lowering {
       if (e && frame) return { at: lead.caps.length + 2, rule: {
         begin: `${lead.re}((${open}))`, beginCaptures: captureObject([...lead.caps, { name: frame }, this.delimScope(t, p.open, 'begin')]),
         end: `((${close}))`, endCaptures: captureObject([{ name: frame }, this.delimScope(t, p.close, 'end')]),
-        contentName: `${frame} ${Lowering.contentScope(e)}`, patterns: content,
+        contentName: Lowering.inFrame(frame, Lowering.contentScope(e)), patterns: content,
       } };
       if (e) return { at: lead.caps.length + 1, rule: {
         begin: `${lead.re}(${open})`, beginCaptures: captureObject([...lead.caps, this.delimScope(t, p.open, 'begin')]),

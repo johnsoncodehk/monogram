@@ -334,6 +334,14 @@ embedCheck('attributeLanguage: a block tag\'s attribute value is `string.quoted.
   embedCheck('attribute embed valueScope: over the quotes and the content of a one-line and a multi-line value',
     value('"T') && value('T e') && value('U"') && value('"', 1) && value('"T,') && value('U"', 1) && value('"', 3) && !value('generic'));
 }
+// A `valueScope` that is the content's own scope (`css`: `source.cssish`) is over the quotes too, and in the content's stack
+// once, on one line and over lines.
+{
+  const src = '<tpl>\n<div css="color: red"></div>\n<div css="color:\n red"></div>\n</tpl>';
+  const n = (text: string, nth = 0) => sfcScopes(src, text, nth).filter(x => x === 'source.cssish').length;
+  embedCheck('attribute embed valueScope equal to its language: the quotes are in it, the content in it once',
+    n('"c') === 1 && n('"></') === 1 && n('color') === 1 && n('"', 2) === 1 && n('color', 1) === 1 && n('red', 1) === 1 && n('"', 3) === 1);
+}
 // A comment's scope at the top level is the entry rule's contextual one (`comment.block.sfc`), its delimiters in that
 // language; in the `tpl` body it is the comment token's, html's.
 {

@@ -60,7 +60,7 @@ export default defineGrammar({
     { token: AttrValue, when: { sibling: Part, text: 'generic' }, language: 'source.expr', valueScope: 'meta.type.parameters',
       valuePatterns: [{ include: 'source.expr#comment' }, { name: 'storage.modifier.expr', match: '\\b(extends|in|out)\\b' }, { include: 'source.expr' }] },
     // an attribute value in the injected tags whose value is CSS
-    { token: AttrValue, when: { sibling: Part, text: 'css' }, language: 'source.cssish' },
+    { token: AttrValue, when: { sibling: Part, text: 'css' }, language: 'source.cssish', valueScope: 'source.cssish' },
     // the `tpl` body's scope: drawn by this grammar when markup and when raw with a `lang` no dialect lists
     { token: BlockText, tag: ['tpl'], language: 'text.html.basic', lang: { raw: 'source.raw', gone: 'source.gone' } },
     // a dialect whose language can hold the close mid-line (its `(` region reads past `</tpl>`), so it is a force-close

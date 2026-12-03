@@ -204,7 +204,8 @@ export interface AttributeEmbed {
   string?: true;
   // Attribute value, TextMate only: the scope over the VALUE, its quotes and its content, as `scope` is over the whole
   // attribute and `language` over the content: Vue's `generic="…"` is `meta.type.parameters.vue`. Beside `string`, it
-  // is the outer of the two. ABSENT: the value has no scope of its own.
+  // is the outer of the two. Equal to `language`, it puts the content's scope over the quotes too, drawn once (Vue's
+  // `style="…"`: `source.css.embedded.html.vue` over the quotes and the CSS). ABSENT: the value has no scope of its own.
   valueScope?: string;
   // The scope over the whole attribute this embed draws (its name, `=` and value), as a rule's `scope` is over the
   // rule's match: html.ts's `style` is `meta.attribute.style` (VS Code's HTML `meta.attribute.style.html`). Declaring
