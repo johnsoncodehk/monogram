@@ -2216,7 +2216,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // the embed left open), and that line's content before the close is drawn by a capture of its own.
   const bodyBound = (R: RawSet, closeAhead: string, embed: string, forceClose: boolean, drawn?: TmPattern[]): TmPattern => ({
     ...(forceClose ? { while: `^(?!.*${closeAhead})` } : { end: `(?=${closeAhead})` }),
-    contentName: bodyScope(R, embed),
+    ...(bodyScope(R, embed) ? { contentName: bodyScope(R, embed) } : {}),   // a body no language reads and no scope names has none
     patterns: drawn ?? embedPatterns(embed),
   });
   // `drawn`: the patterns that draw the body when this grammar draws its language itself (a markup body), not the
@@ -2310,7 +2310,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // groups 1 and 2), the name its close tag repeats (`close`: the literal, or `\\2` for an element of any name) and the name
   // pattern the arms inside bound their body at (`inner`: the arms are sub-rules, which cannot read the begin's captures).
   interface MlElement { key: string; name: string; scopes: TagScopes; open: string; close: string; inner: string }
-  const emitRawMultiline = (R: RawSet, el: MlElement, defaultEmbed: string, langs: Dialect[], claimed: string, forceClose: boolean, markup?: MarkupBody) => {
+  const emitRawMultiline = (R: RawSet, el: MlElement, defaultEmbed: string, langs: Dialect[], claimed: string, forceClose: boolean, markup?: MarkupBody, defaultDrawn?: TmPattern[]) => {
     const { sOpen, sClose, sName } = el.scopes;
     const closeAhead = `${o}${slash}${el.inner}(?:[\\s${ccClose}]|$)`;   // `</tag` then ws / `>` / EOL (a DEFERRED `>` on a later line, tmbundle#97)
     // a start tag that closes itself (`/>`) opens no body where the set says so (the root's blocks): the attr phase takes the
@@ -2350,7 +2350,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     if (markup) {
       pats.push({ begin: `(?=${markup.rawLang})`, end: `(?=${closeAhead})${selfClosed}`, patterns: [startTagRest(), ...content(defaultEmbed, forceClose, [{ include: `#${markup.body}` }])] });
       pats.push({ begin: `(?<=${c})`, end: `(?=${closeAhead})`, ...(markup.scope ? { contentName: markup.scope } : {}), patterns: [{ include: `#${markup.body}` }] });
-    } else pats.push(...content(defaultEmbed, forceClose));
+    } else pats.push(...content(defaultEmbed, forceClose, defaultDrawn));
     repository[el.key] = {
       name: el.name,
       begin: `${el.open}\\b(?!${attrRun}${c})`,                    // `<tag` with NO `>` (outside quotes) on this line
@@ -2401,14 +2401,16 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const claimed = dialects.length ? langAttr(dialects.map(d => d.key)) : '';
     nameLooks(rootNames).forEach(({ ahead, e }) => emitRawMultiline(topSet,
       { key: lookKey('any-block-ml', e), name: `meta.block.${L}`, scopes: tagScopes(L, e), open: `(${o})${ahead}${voids}(${namePat})`, close: '\\2', inner: namePat },
-      rawBody(any!.token), dialects, claimed, forceClose));
+      rawBody(any!.token), dialects, claimed, forceClose, undefined, rawDrawn(any!.token)));
   };
   const topSet: RawSet = rootList.length ? { sfx: L, kp: '', out: top, fold: false, selfCloses: true, region: false, names: rootNames, own: () => top } : { sfx: L, kp: '', out: top, ...regionShape, region: true, names: rootNames, own: () => top };
   // The body of a raw tag no embed of its own gives a language: a root block of any tag (the root's '*' entry) has the
   // '*' embed's `language`; else (and without one) the raw token's own scope, in the `begin/while` force-close shape.
   const any = rootList.find(r => r.tags === '*');
   const anyLanguage = anyTagEmbeds(grammar).find(e => e.language !== undefined)?.language;
-  const rawBody = (token: string) => (token === any?.token ? anyLanguage : undefined) ?? tokScope(token) ?? `source.${L}`;
+  const rawBody = (token: string) => (token === any?.token ? anyLanguage : undefined) ?? tokScope(token) ?? '';
+  // What draws such a body: the '*' embed's grammar; else nothing (the raw token's scope names no grammar to include).
+  const rawDrawn = (token: string): TmPattern[] | undefined => (token === any?.token && anyLanguage !== undefined ? undefined : []);
   // One raw tag's rules in a set: its `lang` dialects first, then the default (`markup`: the tag's markup body, whose
   // rule the caller lists first: it takes the start tag when the root's attribute condition holds; the raw default, a
   // `lang` no dialect selects, is read raw up to the first close but its language is the markup body's: drawn by the body
@@ -2417,7 +2419,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   const emitRawTag = (R0: RawSet, tag: string, token: string, markup?: MarkupBody) => {
     const embed = rawTextEmbed(grammar, token, tag);
     const R: RawSet = { ...R0, meta: R0.region && embed?.language ? `meta.embedded.block.${R0.sfx}` : undefined };
-    const language = embed?.language ?? rawBody(token);
+    const language = embed?.language ?? rawBody(token), plain = embed?.language === undefined ? rawDrawn(token) : undefined;
     // Whether a body can swallow the close mid-line (script) or is well-behaved (style): the verdict of the entry that
     // gives the body (`forceClose`; a dialect may be listed by an entry with a verdict of its own). Absent = a
     // lookahead-`end` body whose close line keeps its dialect (issue #43); script opts in to the `while`.
@@ -2438,17 +2440,17 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
         ? { key: `${w.attribute}-markup`, sel: `${attr}(?=${listed(s.values, w.ignoreCase)})`, language: '', forceClose: false, drawn: [{ include: `#${ownKey}` }] }
         : { key: `${w.attribute}-${i + 1}`, sel: `${attr}(?=${listed(s.values, w.ignoreCase)})`, language: s.language, forceClose }));
       const named = [...w.values, ...(w.select ?? []).flatMap(s => s.values)];
-      dialects.push({ key: `${w.attribute}-other`, language: rawBody(token), forceClose: false, drawn: [], sel: `${attr}(?!${listed(named, w.ignoreCase)}|${c}|$)` });
+      dialects.push({ key: `${w.attribute}-other`, language: w.other ?? rawBody(token), forceClose: false, drawn: [], sel: `${attr}(?!${listed(named, w.ignoreCase)}|${c}|$)` });
     }
     const notDefault = w ? dialects.map(d => d.sel).join('|') : claimed;   // a tag has `lang` dialects or `languageWhen`, not both
     // dialect regions FIRST (they require their attribute value), default LAST.
     const first = R.out.length;
     for (const d of dialects) emitRaw(R, `${R.kp}raw-${tag}-${d.key}`, tag, d.language, d.sel, d.forceClose, '', d.drawn);
-    emitRaw(R, `${R.kp}raw-${tag}`, tag, language, undefined, forceClose, notDefault, markup && [{ include: `#${markup.body}` }]);
+    emitRaw(R, `${R.kp}raw-${tag}`, tag, language, undefined, forceClose, notDefault, markup ? [{ include: `#${markup.body}` }] : plain);
     const tagRe = R.fold ? caseFoldOnigSource(tag) : escapeRegex(tag);   // the tag-name pattern (see emitRaw)
     const scopes = tagScopes(R.sfx, entryOf(R.names, tag, R.fold));
     const el: MlElement = { key: `${R.kp}raw-${tag}-ml`, name: `meta.${tag}.${scopes.sfx}`, scopes, open: `(${o})(${tagRe})`, close: tagRe, inner: tagRe };
-    emitRawMultiline(R, el, language, dialects, notDefault, forceClose, markup);   // multi-line start-tag variant (one per tag, all langs inside)
+    emitRawMultiline(R, el, language, dialects, notDefault, forceClose, markup, plain);   // multi-line start-tag variant (one per tag, all langs inside)
     if (w?.select?.some(s => s.markup)) ownMarkups.push({ key: ownKey, R, mine: new Set(R.out.slice(first).map(p => p.include)) });
   };
   // A root tag whose body is MARKUP when its attribute condition holds (`root.rawText` with `unlessAttribute`, Vue's

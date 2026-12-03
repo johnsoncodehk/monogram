@@ -287,7 +287,7 @@
           "name": "punctuation.definition.tag.end.html"
         },
         "5": {
-          "name": "meta.embedded.block.html source.embedded",
+          "name": "meta.embedded.block.html source.unknown",
           "patterns": [
             {
               "include": "#captured-plain"
@@ -330,7 +330,7 @@
         }
       },
       "end": "(?=</[Ss](?i:cript)(?:[\\s>]|$))",
-      "contentName": "meta.embedded.block.html source.embedded",
+      "contentName": "meta.embedded.block.html source.unknown",
       "patterns": []
     },
     "captured-source-js": {
@@ -524,7 +524,7 @@
               "match": "(?<=>)(.+?)(?=</[Ss](?i:cript)(?:[\\s>]|$))",
               "captures": {
                 "1": {
-                  "name": "meta.embedded.block.html source.embedded",
+                  "name": "meta.embedded.block.html source.unknown",
                   "patterns": [
                     {
                       "include": "#captured-plain"
@@ -536,7 +536,7 @@
             {
               "begin": "(?<=>)(?!</[Ss](?i:cript)(?:[\\s>]|$))",
               "end": "(?=</[Ss](?i:cript)(?:[\\s>]|$))",
-              "contentName": "meta.embedded.block.html source.embedded",
+              "contentName": "meta.embedded.block.html source.unknown",
               "patterns": []
             }
           ]
@@ -759,15 +759,6 @@
         }
       ]
     },
-    "captured-source-embedded": {
-      "begin": "(?=[\\s\\S])",
-      "end": "$",
-      "patterns": [
-        {
-          "include": "source.embedded"
-        }
-      ]
-    },
     "raw-textarea-inline": {
       "name": "meta.textarea.html",
       "begin": "(<)((?i:textarea))\\b((?:[^>\"']|\"[^\"]*\"|'[^']*')*)(>)(.*?)(</)((?i:textarea))(?=\\s*(?:>|$))",
@@ -789,10 +780,9 @@
           "name": "punctuation.definition.tag.end.html"
         },
         "5": {
-          "name": "source.embedded",
           "patterns": [
             {
-              "include": "#captured-source-embedded"
+              "include": "#captured-plain"
             }
           ]
         },
@@ -832,25 +822,16 @@
         }
       },
       "while": "^(?!.*</(?i:textarea)(?:[\\s>]|$))",
-      "contentName": "source.embedded",
-      "patterns": [
-        {
-          "include": "source.embedded"
-        },
-        {
-          "match": "(?!)"
-        }
-      ]
+      "patterns": []
     },
     "raw-textarea-close": {
       "name": "meta.textarea.html",
       "begin": "^(\\s*(?:(?!<(?i:textarea)\\b).)+?)(</)((?i:textarea))(?=\\s*(?:>|$))",
       "beginCaptures": {
         "1": {
-          "name": "source.embedded",
           "patterns": [
             {
-              "include": "#captured-source-embedded"
+              "include": "#captured-plain"
             }
           ]
         },
@@ -899,10 +880,9 @@
           "match": "(?<=>)(.+?)(?=</(?i:textarea)(?:[\\s>]|$))",
           "captures": {
             "1": {
-              "name": "source.embedded",
               "patterns": [
                 {
-                  "include": "#captured-source-embedded"
+                  "include": "#captured-plain"
                 }
               ]
             }
@@ -911,24 +891,15 @@
         {
           "begin": "(?<=>)(?!</(?i:textarea)(?:[\\s>]|$))",
           "while": "^(?!.*</(?i:textarea)(?:[\\s>]|$))",
-          "contentName": "source.embedded",
-          "patterns": [
-            {
-              "include": "source.embedded"
-            },
-            {
-              "match": "(?!)"
-            }
-          ]
+          "patterns": []
         },
         {
           "match": "^(\\s*\\S.*?)(?=</(?i:textarea)(?:[\\s>]|$))",
           "captures": {
             "1": {
-              "name": "source.embedded",
               "patterns": [
                 {
-                  "include": "#captured-source-embedded"
+                  "include": "#captured-plain"
                 }
               ]
             }
@@ -957,10 +928,9 @@
           "name": "punctuation.definition.tag.end.html"
         },
         "5": {
-          "name": "source.embedded",
           "patterns": [
             {
-              "include": "#captured-source-embedded"
+              "include": "#captured-plain"
             }
           ]
         },
@@ -1000,25 +970,16 @@
         }
       },
       "while": "^(?!.*</(?i:title)(?:[\\s>]|$))",
-      "contentName": "source.embedded",
-      "patterns": [
-        {
-          "include": "source.embedded"
-        },
-        {
-          "match": "(?!)"
-        }
-      ]
+      "patterns": []
     },
     "raw-title-close": {
       "name": "meta.title.html",
       "begin": "^(\\s*(?:(?!<(?i:title)\\b).)+?)(</)((?i:title))(?=\\s*(?:>|$))",
       "beginCaptures": {
         "1": {
-          "name": "source.embedded",
           "patterns": [
             {
-              "include": "#captured-source-embedded"
+              "include": "#captured-plain"
             }
           ]
         },
@@ -1067,10 +1028,9 @@
           "match": "(?<=>)(.+?)(?=</(?i:title)(?:[\\s>]|$))",
           "captures": {
             "1": {
-              "name": "source.embedded",
               "patterns": [
                 {
-                  "include": "#captured-source-embedded"
+                  "include": "#captured-plain"
                 }
               ]
             }
@@ -1079,24 +1039,15 @@
         {
           "begin": "(?<=>)(?!</(?i:title)(?:[\\s>]|$))",
           "while": "^(?!.*</(?i:title)(?:[\\s>]|$))",
-          "contentName": "source.embedded",
-          "patterns": [
-            {
-              "include": "source.embedded"
-            },
-            {
-              "match": "(?!)"
-            }
-          ]
+          "patterns": []
         },
         {
           "match": "^(\\s*\\S.*?)(?=</(?i:title)(?:[\\s>]|$))",
           "captures": {
             "1": {
-              "name": "source.embedded",
               "patterns": [
                 {
-                  "include": "#captured-source-embedded"
+                  "include": "#captured-plain"
                 }
               ]
             }

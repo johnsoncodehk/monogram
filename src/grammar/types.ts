@@ -190,7 +190,9 @@ export interface RawTextEmbed {
   // named language (with the entry's `forceClose`), or `markup: true`, this document's own markup where the element sits
   // (drawn by this grammar's own rules: a template the page reads later, `<script type="text/x-template">`); a value no
   // list names is still the data block.
-  languageWhen?: { attribute: string; values: string[]; ignoreCase?: boolean; select?: LanguageSelect[] };
+  // `other`: the scope of the data block (a value no list names), which no grammar reads: HTML's `source.unknown`, as VS
+  // Code's HTML grammar names it. ABSENT: the raw token's own scope, or none.
+  languageWhen?: { attribute: string; values: string[]; ignoreCase?: boolean; select?: LanguageSelect[]; other?: string };
   when?: never; within?: never; include?: never; scope?: never; valuePatterns?: never; valueScope?: never; head?: never;
 }
 /** An attribute value's embed (`when`). */

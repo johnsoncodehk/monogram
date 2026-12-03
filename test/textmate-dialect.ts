@@ -415,7 +415,11 @@ const textSrc = [
       closes(`a ${q}…${q} style value whose last declaration spans lines closes at its quote`, `<a style=${q}a:\n  b${q} title="t">`);
       closes(`a ${q}…${q} style value with a CSS comment open at its quote closes there`, `<a style=${q}a: b; /* c\n  d${q} title="t">`);
       closes(`a ${q}…${q} handler with a parenthesis open at its quote closes there`, `<a onclick=${q}go(\n  1${q} title="t">`);
-    } }
+    }
+    // A raw body no language reads: a <script> of a type no list names is `source.unknown` (VS Code's HTML grammar's name
+    // for it), a <textarea> body has no `source.*` scope.
+    scopeRow('the body of <script type="x"> is source.unknown', 'pass', undefined, h, '<script type="x">abc</script>', 'abc', 0, has('source.unknown'));
+    scopeRow('the body of <textarea> has no source scope', 'pass', undefined, h, '<textarea>abc</textarea>', 'abc', 0, x => !x.some(s => s.startsWith('source.'))); }
   rows.push({ section, id: 'the selector excludes the scopes the injection embeds (no directive inside its own expression)', status: 'pass',
     check: () => { const d = files.find(f => f.scopeName === 'vue.directives')!.injectionSelector; return { ok: d.split(', ').every(c => c.endsWith(' -source.css -source.ts.embedded.html.vue')) && d.includes('L:meta.tag -meta.attribute'), saw: d }; } });
 
