@@ -7,7 +7,6 @@ import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/gramm
 import { analyzeGrammar, directivesOf, findEntryRule } from '../grammar/grammar-analysis.ts';
 import { regionView, expandArms, operandEntry, tagNameContextualScope, type RegionView } from './region-view.ts';
 import {
-  caseFoldLiteralSource,
   tokenEscapePatternSource,
   tokenBlockPatternSource,
   tokenPatternBlockDelimiterSources,
@@ -38,6 +37,27 @@ interface TmPattern {
   endCaptures?: Record<string, TmCapture>;
   patterns?: (TmPattern | { include: string })[];
   include?: string;
+}
+
+// A literal matched in any ASCII case, as an Oniguruma pattern: runs of it in `(?i:…)`, which is shorter than a class per
+// letter (`(?i:text/html)` for `[Tt][Ee][Xx][Tt]/[Hh][Tt][Mm][Ll]`). Oniguruma's `(?i)` also folds characters beyond ASCII
+// onto ASCII text: U+212A KELVIN SIGN onto `k`, U+017F LONG S onto `s` (no other letter: checked over the BMP), and the
+// one-character ligatures onto `ss` (ß, ẞ), `st` (ﬅ, ﬆ), `ff` `fi` `fl` `ffi` `ffl` (ﬀ-ﬄ), which no `[Xx]` sequence
+// matches. So `s` and `k` keep their class, and an `f` before `f`, `i` or `l` too: no run holds a sequence a
+// non-ASCII character folds onto.
+function caseFoldOnigSource(s: string): string {
+  const cls = (ch: string) => { const lo = ch.toLowerCase(), up = ch.toUpperCase(); return lo !== up ? `[${up}${lo}]` : escapeRegex(ch); };
+  const out: string[] = [];
+  let run = '';
+  const flush = () => { if ([...run].filter(ch => ch.toLowerCase() !== ch.toUpperCase()).length >= 2) out.push(`(?i:${escapeRegex(run)})`); else out.push(...[...run].map(cls)); run = ''; };
+  const chars = [...s];
+  chars.forEach((ch, i) => {
+    const lo = ch.toLowerCase(), next = chars[i + 1]?.toLowerCase();
+    if (!/^[\x00-\x7f]$/.test(ch) || lo === 's' || lo === 'k' || (lo === 'f' && next !== undefined && 'fil'.includes(next))) { flush(); out.push(cls(ch)); return; }
+    run += ch;
+  });
+  flush();
+  return out.join('');
 }
 
 // A capture is itself a rule (vscode-textmate maps IRawCaptures → IRawRule): besides
@@ -1038,7 +1058,7 @@ function generateElementPatterns(langName: string, identRegex: string, view: Reg
   for (const decl of region.rawText ?? []) {
     const tok = grammar.tokens.find(t => t.name === decl.token);
     for (const tag of decl.tags) {
-      const tagRe = decl.ignoreCase ? caseFoldLiteralSource(tag) : escapeRegex(tag);
+      const tagRe = decl.ignoreCase ? caseFoldOnigSource(tag) : escapeRegex(tag);
       const embedScope = rawTextEmbed(grammar, decl.token, tag)?.language;
       const nameScope = scopeOfName(tag);
       const key = K(`raw-element-${tag}`);
@@ -2097,7 +2117,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // A value that is one of `vals` in any quote or none, written once (a value list too long to repeat per quote form): the
   // quotes are not paired, which only a malformed tag (`type="module'`) tells apart.
   const listed = (vals: string[], fold = false) => {
-    const q = `[${quoteCc}]`, alt = alternation(vals.filter(Boolean), fold ? caseFoldLiteralSource : escapeRegex);
+    const q = `[${quoteCc}]`, alt = alternation(vals.filter(Boolean), fold ? caseFoldOnigSource : escapeRegex);
     return `(?:${vals.includes('') ? `${q}${q}|` : ''}${q}?(?:${alt})(?=${q}|[\\s${ccClose}]|$))`;
   };
   const valueIs = (vals: string[]) => {
@@ -2173,9 +2193,9 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     // HTML tag names are CASE-INSENSITIVE; the lexer folds case (`.toLowerCase()`), so the
     // raw-text open/close PATTERNS must match `<SCRIPT>`/`<Script>` too — else the body falls
     // through to the generic #tag rule and the highlighter invents tags inside it (bug). We
-    // case-fold the tag literal per-character (`script`→`[Ss][Cc]…`, Onigmo-portable, no `(?i)`)
+    // case-fold the tag literal (`script`→`[Ss](?i:cript)`, `caseFoldOnigSource`: ASCII case only)
     // for every MATCH; repository keys and meta `name`s stay the canonical lowercase `tag`.
-    const tagRe = R.fold ? caseFoldLiteralSource(tag) : escapeRegex(tag);
+    const tagRe = R.fold ? caseFoldOnigSource(tag) : escapeRegex(tag);
     // The `lang` value matcher (`langAttr`) takes each quote on both sides, so a malformed `lang="ts'` is NOT a match,
     // and the unquoted value.
     // The DEFAULT region (no `sel`) must not take a start tag a dialect region claims (`claimed`: every dialect's
@@ -2188,39 +2208,24 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       ? `(${attrRun}${sel}${attrRun})`                           // the start tag carries the dialect's attribute value
       : `${claimed ? `(?!${attrRun}${claimed})` : ''}(${attrRun})`;
     const bodyCap = bodyCapture(bodyScope(R, embed), drawn ?? [{ include: embed }]); // capture re-tokenized as the embed
-    // (1) single-line `<tag …>BODY</tag>` — one regex bounds the body at `</tag>` (so even
-    //     a mid-construct embed can't escape), body + attrs re-tokenized via capture-embed.
+    // (1) single-line `<tag …>BODY</tag` — the start tag, the body and the close's `</tag` on one line; one regex bounds the
+    //     body at the first `</tag` the close's `>` follows (so even a mid-construct embed can't escape), body + attrs
+    //     re-tokenized via capture-embed. The `>` is on that line or DEFERRED to a later one (HTML allows white space,
+    //     line feeds too, between an end tag's name and `>`: textmate/html.tmbundle#97); the region ends at it either way.
+    //     A close whose `>` is on its line comes before one whose `>` is deferred (only white space follows that one), so
+    //     the first close the lookahead accepts is the first with `>` when there is one. The close must be on the start
+    //     tag's line (the `begin/while` (2) owns the open-then-later-lines case). Agnostic: keys on the tag +
+    //     `<`/`/`/`>` delimiters only, like every other raw-text rule.
     repository[`${key}-inline`] = {
       name: `meta.${tag}.${sfx}`,
-      match: `(${o})(${tagRe})\\b${attrs}${cEnd}(.*?)(${o}${slash})(${tagRe})\\s*(${c})`,
-      captures: {
-        '1': { name: sOpen }, '2': { name: sName(2) }, '3': attrCap, '4': { name: sClose },
-        '5': bodyCap,
-        '6': { name: sOpen }, '7': { name: sName(7) }, '8': { name: sClose },
-      },
-    };
-    // (1b) single-line OPEN+BODY then `</tag` whose `>` is DEFERRED to a later line — the whole
-    //     `<tag …>BODY</tag` sits on ONE line but the close `>` (HTML allows whitespace, incl. line
-    //     feeds, between the tag name and `>` of an END tag) lands on a subsequent line. The `(1)`
-    //     `-inline` match needs `>` on the line, and the `begin/while` `(2)` below only re-checks at
-    //     the NEXT line's start — so neither closes here and the trailing `</tag` would leak into the
-    //     embed (textmate/html.tmbundle#97). This bounded `begin/end` claims the open tag + body +
-    //     `</tag` (capture-embedding BODY so the close stays clean), then `end`s at the deferred `>`.
-    //     The close must be on the SAME line as the open (so it doesn't collide with the `begin/while`,
-    //     which owns the open-then-later-lines case); `(?=\s*$)` requires only whitespace after `</tag`
-    //     to end-of-line, i.e. the `>` really is deferred. Agnostic: keys on the tag + `<`/`/`/`>`
-    //     delimiters only, like every other raw-text rule.
-    repository[`${key}-inline-ml`] = {
-      name: `meta.${tag}.${sfx}`,
-      begin: `(${o})(${tagRe})\\b${attrs}${cEnd}(.*?)(${o}${slash})(${tagRe})(?=\\s*$)`,
+      begin: `(${o})(${tagRe})\\b${attrs}${cEnd}(.*?)(${o}${slash})(${tagRe})(?=\\s*(?:${c}|$))`,
       beginCaptures: {
         '1': { name: sOpen }, '2': { name: sName(2) }, '3': attrCap, '4': { name: sClose },
         '5': bodyCap, '6': { name: sOpen }, '7': { name: sName(7) },
       },
       end: `(${c})`, endCaptures: { '1': { name: sClose } },
     };
-    R.out.push({ include: `#${key}-inline` });      // single-line first, then multi-line
-    R.out.push({ include: `#${key}-inline-ml` });   // single-line open+body+</tag with a DEFERRED `>` (#97)
+    R.out.push({ include: `#${key}-inline` });
     const closeAhead = `${o}${slash}${tagRe}(?:[\\s${ccClose}]|$)`;       // `</tag` then ws / `>` / EOL (a DEFERRED `>` on a later line, tmbundle#97)
     // (2) the body over lines, bounded by the embed's verdict (`bodyBound`). A `forceClose` body is a `begin/while`: the
     //     `while` re-checks each line and DROPS the region (popping any open embedded region) at the first line CONTAINING
@@ -2247,23 +2252,16 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     //     BODY needs >= 1 char (a bare close line stays on the force-unwind path) and is a tempered run `(?:(?!<tag\b).)+?`
     //     so the rule cannot fire on a one-line `<tag>…</tag>` nor swallow a following block's start tag. The close-line
     //     rules key on the TAG only (a close line carries no `lang=`): emitted ONCE, on the lang-less call, with the default
-    //     embed (monogram#43: per-dialect copies would be dead). A well-behaved body draws its close line itself.
+    //     embed (monogram#43: per-dialect copies would be dead). A well-behaved body draws its close line itself. The
+    //     close's `>` is on the line or DEFERRED to a later one (tmbundle#97), as in (1).
     if (forceClose && sel === undefined) {
       repository[`${key}-close`] = {
         name: `meta.${tag}.${sfx}`,
-        match: `^(\\s*(?:(?!${o}${tagRe}\\b).)+?)(${o}${slash})(${tagRe})\\s*(${c})`,
-        captures: { '1': bodyCap, '2': { name: sOpen }, '3': { name: sName(3) }, '4': { name: sClose } },
-      };
-      // (3b) the same with the close's `>` DEFERRED to a later line (tmbundle#97): `begin` at `</tag` with only whitespace
-      //      after it, `end` at the deferred `>`.
-      repository[`${key}-close-ml`] = {
-        name: `meta.${tag}.${sfx}`,
-        begin: `^(\\s*(?:(?!${o}${tagRe}\\b).)+?)(${o}${slash})(${tagRe})(?=\\s*$)`,
+        begin: `^(\\s*(?:(?!${o}${tagRe}\\b).)+?)(${o}${slash})(${tagRe})(?=\\s*(?:${c}|$))`,
         beginCaptures: { '1': bodyCap, '2': { name: sOpen }, '3': { name: sName(3) } },
         end: `(${c})`, endCaptures: { '1': { name: sClose } },
       };
       R.out.push({ include: `#${key}-close` });
-      R.out.push({ include: `#${key}-close-ml` });
     }
   };
   // Multi-line START TAG variant — `<script\n  lang="ts"\n>` (force-expand-multiline
@@ -2336,7 +2334,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // every other start tag, the default (its body: `rawBody`). The tag NAME is captured (group 2) and the close is
   // its BACKREFERENCE (`</\2>`), so a rule is tag-agnostic. Like the lexer, a void name and a self-closed start tag
   // open no block. The start-tag attrs re-tokenize via #attribute; the body is the language's grammar.
-  const voids = m.voidTags?.length ? `(?!(?:${m.voidTags.map(v => m.voidTagsExact ? escapeRegex(v) : caseFoldLiteralSource(v)).join('|')})(?:[\\s${ccSlash}${ccClose}]|$))` : '';
+  const voids = m.voidTags?.length ? `(?!(?:${m.voidTags.map(v => m.voidTagsExact ? escapeRegex(v) : caseFoldOnigSource(v)).join('|')})(?:[\\s${ccSlash}${ccClose}]|$))` : '';
   const anyBlock = (k: string, lang: string | undefined, scope: string) => nameLooks(rootNames).map(({ ahead, e }, i) => {
     const key = lookKey(k, i), { sOpen, sClose, sName } = tagScopes(L, e);
     repository[key] = {
@@ -2399,7 +2397,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     // this document's own markup (drawn by the place's own rules, `R.own`; a lookahead-end body, as a markup body is)
     const w = embed?.languageWhen, ownKey = `${R.kp}own-markup-${tag}`;
     if (w) {
-      const attr = `(?<![^\\s])${w.ignoreCase ? caseFoldLiteralSource(w.attribute) : escapeRegex(w.attribute)}\\s*${assign}(?>\\s*)`;
+      const attr = `(?<![^\\s])${w.ignoreCase ? caseFoldOnigSource(w.attribute) : escapeRegex(w.attribute)}\\s*${assign}(?>\\s*)`;
       (w.select ?? []).forEach((s, i) => dialects.push(s.markup
         ? { key: `${w.attribute}-markup`, sel: `${attr}(?=${listed(s.values, w.ignoreCase)})`, language: '', forceClose: false, drawn: [{ include: `#${ownKey}` }] }
         : { key: `${w.attribute}-${i + 1}`, sel: `${attr}(?=${listed(s.values, w.ignoreCase)})`, language: s.language, forceClose }));
@@ -2411,7 +2409,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const first = R.out.length;
     for (const d of dialects) emitRaw(R, `${R.kp}raw-${tag}-${d.key}`, tag, d.language, d.sel, d.forceClose, '', d.drawn);
     emitRaw(R, `${R.kp}raw-${tag}`, tag, language, undefined, forceClose, notDefault, markup && [{ include: `#${markup.body}` }]);
-    const tagRe = R.fold ? caseFoldLiteralSource(tag) : escapeRegex(tag);   // the tag-name pattern (see emitRaw)
+    const tagRe = R.fold ? caseFoldOnigSource(tag) : escapeRegex(tag);   // the tag-name pattern (see emitRaw)
     const scopes = tagScopes(R.sfx, entryOf(R.names, tag, R.fold));
     const el: MlElement = { key: `${R.kp}raw-${tag}-ml`, name: `meta.${tag}.${scopes.sfx}`, scopes, open: `(${o})(${tagRe})`, close: tagRe, inner: tagRe };
     emitRawMultiline(R, el, language, dialects, notDefault, forceClose, markup);   // multi-line start-tag variant (one per tag, all langs inside)
@@ -2553,7 +2551,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const attr = `(?<![^\\s])(?:${tokenPatternToRegex(I.attributeName)})(?=[\\s${ccSlash}${ccClose}${escapeForCharClass(m.attributeAssign ?? '=')}]|$)`;
     // the attribute anywhere in the rest of the start tag's line (a quoted value is skipped whole)
     const carries = `(?=${attrUnit}*?${attr})`;
-    const alts = (tags: string[], fold: boolean) => tags.map(t => (fold ? caseFoldLiteralSource(t) : escapeRegex(t))).join('|');
+    const alts = (tags: string[], fold: boolean) => tags.map(t => (fold ? caseFoldOnigSource(t) : escapeRegex(t))).join('|');
     const voidAlt = m.voidTags?.length ? alts(m.voidTags, !m.voidTagsExact) : '';
     const notRaw = regionRaw ? `(?!(?:${alts(regionRaw.tags, regionShape.fold)})${nameStop})` : '';
     const notVoid = voidAlt ? `(?!(?:${voidAlt})${nameStop})` : '';
