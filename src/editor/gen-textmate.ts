@@ -2207,39 +2207,24 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       ? `(${attrRun}${sel}${attrRun})`                           // the start tag carries the dialect's attribute value
       : `${claimed ? `(?!${attrRun}${claimed})` : ''}(${attrRun})`;
     const bodyCap = bodyCapture(bodyScope(R, embed), drawn ?? [{ include: embed }]); // capture re-tokenized as the embed
-    // (1) single-line `<tag …>BODY</tag>` — one regex bounds the body at `</tag>` (so even
-    //     a mid-construct embed can't escape), body + attrs re-tokenized via capture-embed.
+    // (1) single-line `<tag …>BODY</tag` — the start tag, the body and the close's `</tag` on one line; one regex bounds the
+    //     body at the first `</tag` the close's `>` follows (so even a mid-construct embed can't escape), body + attrs
+    //     re-tokenized via capture-embed. The `>` is on that line or DEFERRED to a later one (HTML allows white space,
+    //     line feeds too, between an end tag's name and `>`: textmate/html.tmbundle#97); the region ends at it either way.
+    //     A close whose `>` is on its line comes before one whose `>` is deferred (only white space follows that one), so
+    //     the first close the lookahead accepts is the first with `>` when there is one. The close must be on the start
+    //     tag's line (the `begin/while` (2) owns the open-then-later-lines case). Agnostic: keys on the tag +
+    //     `<`/`/`/`>` delimiters only, like every other raw-text rule.
     repository[`${key}-inline`] = {
       name: `meta.${tag}.${sfx}`,
-      match: `(${o})(${tagRe})\\b${attrs}${cEnd}(.*?)(${o}${slash})(${tagRe})\\s*(${c})`,
-      captures: {
-        '1': { name: sOpen }, '2': { name: sName(2) }, '3': attrCap, '4': { name: sClose },
-        '5': bodyCap,
-        '6': { name: sOpen }, '7': { name: sName(7) }, '8': { name: sClose },
-      },
-    };
-    // (1b) single-line OPEN+BODY then `</tag` whose `>` is DEFERRED to a later line — the whole
-    //     `<tag …>BODY</tag` sits on ONE line but the close `>` (HTML allows whitespace, incl. line
-    //     feeds, between the tag name and `>` of an END tag) lands on a subsequent line. The `(1)`
-    //     `-inline` match needs `>` on the line, and the `begin/while` `(2)` below only re-checks at
-    //     the NEXT line's start — so neither closes here and the trailing `</tag` would leak into the
-    //     embed (textmate/html.tmbundle#97). This bounded `begin/end` claims the open tag + body +
-    //     `</tag` (capture-embedding BODY so the close stays clean), then `end`s at the deferred `>`.
-    //     The close must be on the SAME line as the open (so it doesn't collide with the `begin/while`,
-    //     which owns the open-then-later-lines case); `(?=\s*$)` requires only whitespace after `</tag`
-    //     to end-of-line, i.e. the `>` really is deferred. Agnostic: keys on the tag + `<`/`/`/`>`
-    //     delimiters only, like every other raw-text rule.
-    repository[`${key}-inline-ml`] = {
-      name: `meta.${tag}.${sfx}`,
-      begin: `(${o})(${tagRe})\\b${attrs}${cEnd}(.*?)(${o}${slash})(${tagRe})(?=\\s*$)`,
+      begin: `(${o})(${tagRe})\\b${attrs}${cEnd}(.*?)(${o}${slash})(${tagRe})(?=\\s*(?:${c}|$))`,
       beginCaptures: {
         '1': { name: sOpen }, '2': { name: sName(2) }, '3': attrCap, '4': { name: sClose },
         '5': bodyCap, '6': { name: sOpen }, '7': { name: sName(7) },
       },
       end: `(${c})`, endCaptures: { '1': { name: sClose } },
     };
-    R.out.push({ include: `#${key}-inline` });      // single-line first, then multi-line
-    R.out.push({ include: `#${key}-inline-ml` });   // single-line open+body+</tag with a DEFERRED `>` (#97)
+    R.out.push({ include: `#${key}-inline` });
     const closeAhead = `${o}${slash}${tagRe}(?:[\\s${ccClose}]|$)`;       // `</tag` then ws / `>` / EOL (a DEFERRED `>` on a later line, tmbundle#97)
     // (2) the body over lines, bounded by the embed's verdict (`bodyBound`). A `forceClose` body is a `begin/while`: the
     //     `while` re-checks each line and DROPS the region (popping any open embedded region) at the first line CONTAINING
@@ -2266,23 +2251,16 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     //     BODY needs >= 1 char (a bare close line stays on the force-unwind path) and is a tempered run `(?:(?!<tag\b).)+?`
     //     so the rule cannot fire on a one-line `<tag>…</tag>` nor swallow a following block's start tag. The close-line
     //     rules key on the TAG only (a close line carries no `lang=`): emitted ONCE, on the lang-less call, with the default
-    //     embed (monogram#43: per-dialect copies would be dead). A well-behaved body draws its close line itself.
+    //     embed (monogram#43: per-dialect copies would be dead). A well-behaved body draws its close line itself. The
+    //     close's `>` is on the line or DEFERRED to a later one (tmbundle#97), as in (1).
     if (forceClose && sel === undefined) {
       repository[`${key}-close`] = {
         name: `meta.${tag}.${sfx}`,
-        match: `^(\\s*(?:(?!${o}${tagRe}\\b).)+?)(${o}${slash})(${tagRe})\\s*(${c})`,
-        captures: { '1': bodyCap, '2': { name: sOpen }, '3': { name: sName(3) }, '4': { name: sClose } },
-      };
-      // (3b) the same with the close's `>` DEFERRED to a later line (tmbundle#97): `begin` at `</tag` with only whitespace
-      //      after it, `end` at the deferred `>`.
-      repository[`${key}-close-ml`] = {
-        name: `meta.${tag}.${sfx}`,
-        begin: `^(\\s*(?:(?!${o}${tagRe}\\b).)+?)(${o}${slash})(${tagRe})(?=\\s*$)`,
+        begin: `^(\\s*(?:(?!${o}${tagRe}\\b).)+?)(${o}${slash})(${tagRe})(?=\\s*(?:${c}|$))`,
         beginCaptures: { '1': bodyCap, '2': { name: sOpen }, '3': { name: sName(3) } },
         end: `(${c})`, endCaptures: { '1': { name: sClose } },
       };
       R.out.push({ include: `#${key}-close` });
-      R.out.push({ include: `#${key}-close-ml` });
     }
   };
   // Multi-line START TAG variant — `<script\n  lang="ts"\n>` (force-expand-multiline
