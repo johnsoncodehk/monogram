@@ -392,6 +392,12 @@ embedCheck('attributeLanguage: a block tag\'s attribute value is `string.quoted.
     has('<cb lang=yamlish>\nqe\n</cb>', 'qe', 'source.yamlish') && has('<tpl lang=raw>\nqf\n</tpl>', 'qf', 'source.raw'));
   embedCheck('unquoted `lang`: a dialect without a grammar is not the default embed; a longer value is the default',
     !has('<scr lang=gone>\nfoo\n</scr>', 'foo', 'variable.expr') && has('<sty lang=scssishx>\nqa\n</sty>', 'qa', 'source.cssish'));
+  // only an attribute whose whole name is `lang` selects (Vue reads no other): a name ending in `-lang` / `:lang` keeps the
+  // default, in a block over lines, on one line, with the start tag across lines, and a custom block
+  embedCheck('a longer attribute name ending in `lang` (`data-lang`, `:lang`, `v-bind:lang`, `xml:lang`) selects no dialect',
+    ['data-lang', ':lang', 'v-bind:lang', 'xml:lang'].every(n => has(`<sty ${n}="scssish">\nqa\n</sty>`, 'qa', 'source.cssish')
+      && has(`<sty ${n}="scssish">qa</sty>`, 'qa', 'source.cssish') && has(`<sty\n ${n}="scssish">\nqa\n</sty>`, 'qa', 'source.cssish')
+      && has(`<cb ${n}="yamlish">\nqa\n</cb>`, 'qa', 'source.raw')));
 }
 
 // Where a markup tag's raw default (an unlisted `lang`, drawn by the body patterns) meets the two above: an unquoted

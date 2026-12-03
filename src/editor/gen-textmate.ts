@@ -2070,7 +2070,9 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const alt = vals.map(escapeRegex).join('|'), bare = vals.filter(Boolean).map(escapeRegex).join('|');
     return `(?:${[...attrQuotes.map(q => `${escapeRegex(q)}(?:${alt})${escapeRegex(q)}`), ...(bare ? [`(?:${bare})(?=[\\s${ccClose}]|$)`] : [])].join('|')})`;
   };
-  const langAttr = (vals: string[]) => `\\blang\\s*${assign}\\s*${valueIs(vals)}`;
+  // The attribute's whole name is `lang`: after white space or the line start, as every attribute-name match here (a word
+  // boundary would also hold after `-` or `:`, taking `data-lang` / `:lang` / `xml:lang`).
+  const langAttr = (vals: string[]) => `(?<![^\\s])lang\\s*${assign}\\s*${valueIs(vals)}`;
   // A raw tag's DIALECT: a body selected by a start-tag attribute (`sel`, a pattern matched after an attribute run), its
   // language and verdict; `drawn`: its patterns when not the language's grammar (none: a body in no language).
   interface Dialect { key: string; sel: string; language: string; forceClose: boolean; drawn?: TmPattern[] }
