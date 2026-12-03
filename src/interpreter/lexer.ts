@@ -15,7 +15,7 @@
 // a newline-mode NEWLINE spans its line break).
 // Flag bits: 1 newlineBefore, 2 commentBefore, 4 multilineFlowBefore, 8 '(' heads a control
 // group. test/lexer-verify.ts gates the output against the golden token streams.
-import { markupOf, codeRegionOf, rootRawTextOf, attributeAssignOf, attributeValueTexts, refuseInert, type CodeElementRegion } from '../grammar/markup-view.ts';
+import { markupOf, codeRegionOf, rootRawTextOf, attributeAssignOf, attributeValueTexts, innerTagTokenPlan, refuseInert, type CodeElementRegion } from '../grammar/markup-view.ts';
 import type { Grammar, ElementRegion, IndentConfig, NewlineConfig, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { collectLiterals, gtComposites, isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { type Directives, directivesOf, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
@@ -232,7 +232,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
   if (el?.voidTags && el.tagName === undefined) throw new Error('elements.voidTags: needs elements.tagName (the void test reads the tag name)');
   refuseInert(el, 'lexer');
   // a tag token's name; an entry with \`after\` is tried only right after that literal
-  const tagTokName = (e: string | { token: string; after: string }) => (typeof e === 'string' ? e : e.token);
+  const tagTokName = (e: string | { token: string; after: string; inner?: true }) => (typeof e === 'string' ? e : e.token);
   // a lexer that speculating on a type-parameter signature: inside it, an error is the verdict,
   // never a recovered token (\`specTok\` below)
   const speculating = !!el?.typeParameters?.signature;
@@ -1946,7 +1946,10 @@ function emitElementFrame(emit: (s?: string) => void, el: ElementRegion, c: Elem
     emit(`        if (${guard.join(' && ')}) {`);
     el.tagTokens.forEach((e, i) => {
       const name = typeof e === 'string' ? e : e.token;
-      const cond = typeof e === 'string' ? '' : `if (tokN > 0 && ${c.punctIs!('tokN - 1', [e.after])}) `;
+      // an \`inner\` entry: the unit before the literal is inside a name (innerTagTokenPlan)
+      const cond = typeof e === 'string' ? '' : e.inner
+        ? (({ after, outside }) => `if (pos >= 2 && source.charCodeAt(pos - 1) === ${after} && ((b) => !(b === 32 || (b >= 9 && b <= 13) || ${outside.map(u => `b === ${u}`).join(' || ')}))(source.charCodeAt(pos - 2))) `)(innerTagTokenPlan(el, e))
+        : `if (tokN > 0 && ${c.punctIs!('tokN - 1', [e.after])}) `;
       emit(`          ${cond}{ LX_EL_TAG_${i}.lastIndex = pos; const gm = LX_EL_TAG_${i}.exec(source);`);
       emit(`            if (gm !== null && gm[0].length > 0) { const _e = pos + gm[0].length; tkPush(${c.kOf(name)}, ${c.tagKw![i] ? 'lexKwT(source, pos, _e)' : '0'}, pos, _e); pos = _e; continue; } }`);
     });
