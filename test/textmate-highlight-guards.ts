@@ -19,6 +19,7 @@ const grammarFiles: Record<string, string> = {
   'source.ts': 'typescript.tmLanguage.json',
   'source.tsx': 'typescriptreact.tmLanguage.json',
   'source.js.jsx': 'javascriptreact.tmLanguage.json',
+  'text.html.basic': 'html.tmLanguage.json',
 };
 
 function makeRegistry(): InstanceType<typeof Registry> {
@@ -159,6 +160,20 @@ const cases: Case[] = [
     { label: `${scope}: \`renew <b/>\` is no element (a word, not \`new\`)`, scope, lines: ['y = renew <b> c;'],
       checks: [{ line: 0, text: 'b', scope: 'entity.name.tag', absent: true }] },
   ]),
+
+  // ── HTML named character references: only a name of HTML's table (html-character-references.json) is one, the
+  // legacy names also without `;` (the longest: `&noti;` is `&not` + `i;`), in an attribute value not before `=` or an
+  // alphanumeric. The table is one trie regex: a wrong trie or follow condition still compiles.
+  { label: 'html: `&bogus;` is text, `&amp;` a reference', scope: 'text.html.basic', lines: ['<p>&bogus; &amp;</p>'],
+    checks: [{ line: 0, text: '&bogus; ', scope: 'constant.character.entity', absent: true },
+             { line: 0, text: 'amp', scope: 'constant.character.entity.named' }] },
+  { label: 'html: `&noti;` is `&not` then text; `&amp` without `;` a reference', scope: 'text.html.basic', lines: ['<p>&noti; &amp x</p>'],
+    checks: [{ line: 0, text: 'not', scope: 'constant.character.entity.named' },
+             { line: 0, text: 'i; ', scope: 'constant.character.entity', absent: true },
+             { line: 0, text: 'amp', scope: 'constant.character.entity.named' }] },
+  { label: 'html: in a value `&ampx` / `&copy=` are text, `&amp,` a reference', scope: 'text.html.basic', lines: ['<a title="&ampx &copy=1 &amp,">'],
+    checks: [{ line: 0, text: '&ampx &copy=1 ', scope: 'constant.character.entity', absent: true },
+             { line: 0, text: 'amp', scope: 'constant.character.entity.named' }] },
 ];
 
 let passed = 0;
