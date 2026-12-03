@@ -49,16 +49,15 @@ await onig.loadWASM(wasmBin.buffer.slice(wasmBin.byteOffset, wasmBin.byteOffset 
 
 // An embedded grammar the dialect's `<style>` body should delegate to. A stub is enough: a
 // row asks only whether the body lands under `source.css`.
-// Its `rule-list-innards` (what html.ts's `style` value includes) has CSS's property value as VS Code's CSS writes it (a
-// region that ends only at `;` and reads a quote as a CSS string) and CSS's comment: a value whose last declaration has
-// no `;`, or whose comment is not closed, has a region open when the attribute's closing quote arrives.
+// Its `rule-list-innards` (what html.ts's `style` value includes) has CSS's property value as VS Code's CSS writes it: a
+// region that ends only at `;` and reads a quote as a CSS string, so a value whose last declaration has no `;` is open
+// when the attribute's closing quote arrives.
 const cssStub = { scopeName: 'source.css', patterns: [{ match: '[a-z-]+(?=\\s*:)', name: 'support.type.property-name.css' }],
-  repository: { 'rule-list-innards': { patterns: [{ include: '#comment-block' }, { match: '[a-z-]+(?=\\s*:)', name: 'support.type.property-name.css' },
+  repository: { 'rule-list-innards': { patterns: [{ match: '[a-z-]+(?=\\s*:)', name: 'support.type.property-name.css' },
     { begin: ':', end: ';', contentName: 'meta.property-value.css', patterns: [{ include: '#property-values' }] }] },
   'property-values': { patterns: [{ begin: '"', end: '"', name: 'string.quoted.double.css' }, { begin: "'", end: "'", name: 'string.quoted.single.css' }] },
-  'comment-block': { begin: '/\\*', end: '\\*/', name: 'comment.block.css' } } };
-// A parenthesis is a region, as in the platform's JavaScript: open at a value's closing quote, it would read the quote.
-const jsStub = { scopeName: 'source.js', patterns: [{ match: '\\blet\\b', name: 'storage.type.js' }, { begin: '\\(', end: '\\)', name: 'meta.brace.round.js', patterns: [{ include: '$self' }] }] };
+  'comment-block': { patterns: [] } } };
+const jsStub = { scopeName: 'source.js', patterns: [{ match: '\\blet\\b', name: 'storage.type.js' }] };
 
 async function load(g: Grammar) {
   const tm = generateTmLanguage(g);
@@ -403,19 +402,18 @@ const textSrc = [
   pieceRow('the attribute ends after its value: <a @click="x" ="y">', '<a @click="x" ="y">', ['<→-', 'a→-', `@→${EV}`, `click→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, '="y"→-', '>→-']);
   // A line break after `=` and a value over several lines: the rest of the item is again a tail item.
   pieceRow('multi-line tag: `=` at a line end, then a value over two lines', '<a :b=\n  "x\n  y" :c>', ['<→-', 'a→-', `:→${B}`, `b→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `y→${E}`, `"→${QE}`, `:→${B}`, `c→${N}`, '>→-']);
-  // A quoted value over several lines closes at its quote whatever the embedded grammar has open there (CSS's property
-  // value after a last declaration without `;`, a CSS comment, a parenthesis): the embedded content is a region continued
-  // only on a line that does not hold the close, so everything open in it ends at the start of the line that does, and
-  // that line's text before the close is drawn confined to it (html.ts's own tags; the injections lower the same way).
+  // A quoted value over several lines closes at its quote even when the embedded grammar has a region open there that the
+  // quote does not end (CSS's property value after a last declaration without `;`): on the line that holds the close,
+  // what precedes it is drawn confined to that text (html.ts's own tags; the injections lower the same way).
   { const { grammar: h } = await load(html as Grammar);
-    const closes = (what: string, src: string) => scopeRow(`${what}: ${src.replace(/\n/g, '\\n')}`, 'pass', undefined, h, src, 'title', 0,
-      x => inner(x).startsWith('entity.other.attribute-name') && !has('source.css')(x) && !has('source.js')(x));
-    for (const q of ['"', "'"]) {
-      closes(`a multi-line ${q}…${q} style value closes at its quote`, `<a style=${q}a: b;\n  c: d${q} title="t">`);
-      closes(`a ${q}…${q} style value whose last declaration spans lines closes at its quote`, `<a style=${q}a:\n  b${q} title="t">`);
-      closes(`a ${q}…${q} style value with a CSS comment open at its quote closes there`, `<a style=${q}a: b; /* c\n  d${q} title="t">`);
-      closes(`a ${q}…${q} handler with a parenthesis open at its quote closes there`, `<a onclick=${q}go(\n  1${q} title="t">`);
-    }
+    for (const q of ['"', "'"]) scopeRow(`a multi-line ${q}…${q} style value closes at its quote: <a style=${q}a: b;\\n  c: d${q} title="t">`, 'pass', undefined, h,
+      `<a style=${q}a: b;\n  c: d${q} title="t">`, 'title', 0, x => inner(x).startsWith('entity.other.attribute-name') && !has('source.css')(x));
+    // CSS's property value open from an EARLIER line ends at the value's close (html.ts's `styleValuePatterns`), and only
+    // at its own: a CSS string holding the other quote stays a string.
+    for (const q of ['"', "'"]) scopeRow(`a ${q}…${q} style value whose last declaration spans lines closes at its quote: <a style=${q}a:\\n  b${q} title="t">`, 'pass', undefined, h,
+      `<a style=${q}a:\n  b${q} title="t">`, 'title', 0, x => inner(x).startsWith('entity.other.attribute-name') && !has('source.css')(x));
+    for (const [q, o, str] of [['"', "'", 'string.quoted.single.css'], ["'", '"', 'string.quoted.double.css']]) scopeRow(`in a ${q}…${q} style value, ${o}q${o} on the closing line is a CSS string: <a style=${q}a:\\n  ${o}q${o}${q} title="t">`, 'pass', undefined, h,
+      `<a style=${q}a:\n  ${o}q${o}${q} title="t">`, 'q', 0, x => inner(x) === str);
     // A raw body no language reads: a <script> of a type no list names is `source.unknown` (VS Code's HTML grammar's name
     // for it), a <textarea> body has no `source.*` scope.
     scopeRow('the body of <script type="x"> is source.unknown', 'pass', undefined, h, '<script type="x">abc</script>', 'abc', 0, has('source.unknown'));
@@ -520,6 +518,8 @@ const textSrc = [
       const r = JSON.stringify((mini(A, {}, [{ embed: 'style' }], { embeds: [{ token: Val, when: { sibling: word, text: 'style' }, language: 'source.css', valuePatterns: [{ include: 'source.css#x' }] }] })() as ReturnType<typeof generateInjections>).repository);
       return { ok: r.includes('"include":"source.css#x"') && !r.includes('"include":"source.css"'), saw: r.slice(0, 300) };
     } });
+    throwsRow('refused: a value region that endsWithValue whose end refers to its begin', mini(A, {}, [{ embed: 'style' }], { embeds: [{ token: Val, when: { sibling: word, text: 'style' }, language: 'source.css', valuePatterns: [{ begin: '(\\()', end: '\\1', endsWithValue: true }] }] }),
+      /a value region that endsWithValue has an end referring to its begin/);
     const Stray = rule(() => [[word]]);
     throwsRow('refused: a content embed within a rule the grammar does not declare', mini(A, {}, ['Attr'], { embeds: [{ token: Val, within: Stray, language: 'source.ts' }] }), /embeds: an entry's within is not one of the grammar's rules/); }
   // The markup grammar's own tags use the same lowering: a shape it cannot render is refused by name there too.

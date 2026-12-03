@@ -1217,7 +1217,19 @@
               "contentName": "string.quoted.double.html source.js",
               "patterns": [
                 {
-                  "include": "#source-js-value-double-lines-content"
+                  "match": "([^\"]*)(?=\")",
+                  "captures": {
+                    "1": {
+                      "patterns": [
+                        {
+                          "include": "source.js"
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "include": "source.js"
                 }
               ]
             },
@@ -1258,13 +1270,7 @@
                   }
                 },
                 {
-                  "begin": "\\G",
-                  "while": "^(?![^']*')",
-                  "patterns": [
-                    {
-                      "include": "source.js"
-                    }
-                  ]
+                  "include": "source.js"
                 }
               ]
             },
@@ -1341,7 +1347,19 @@
                   "contentName": "string.quoted.double.html source.js",
                   "patterns": [
                     {
-                      "include": "#source-js-value-double-lines-content"
+                      "match": "([^\"]*)(?=\")",
+                      "captures": {
+                        "1": {
+                          "patterns": [
+                            {
+                              "include": "source.js"
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "include": "source.js"
                     }
                   ]
                 },
@@ -1379,13 +1397,7 @@
                       }
                     },
                     {
-                      "begin": "\\G",
-                      "while": "^(?![^']*')",
-                      "patterns": [
-                        {
-                          "include": "source.js"
-                        }
-                      ]
+                      "include": "source.js"
                     }
                   ]
                 }
@@ -1416,6 +1428,9 @@
                   "name": "source.css",
                   "patterns": [
                     {
+                      "include": "#meta-property-value-css-ending-with-the-value-double"
+                    },
+                    {
                       "include": "source.css#rule-list-innards"
                     }
                   ]
@@ -1429,6 +1444,9 @@
                 "6": {
                   "name": "source.css",
                   "patterns": [
+                    {
+                      "include": "#meta-property-value-css-ending-with-the-value-single"
+                    },
                     {
                       "include": "source.css#rule-list-innards"
                     }
@@ -1507,6 +1525,9 @@
                       "name": "source.css",
                       "patterns": [
                         {
+                          "include": "#meta-property-value-css-ending-with-the-value-double"
+                        },
+                        {
                           "include": "source.css#rule-list-innards"
                         }
                       ]
@@ -1520,6 +1541,9 @@
                     "5": {
                       "name": "source.css",
                       "patterns": [
+                        {
+                          "include": "#meta-property-value-css-ending-with-the-value-single"
+                        },
                         {
                           "include": "source.css#rule-list-innards"
                         }
@@ -1798,6 +1822,82 @@
         }
       ]
     },
+    "meta-property-value-css-ending-with-the-value-double": {
+      "begin": "(:)\\s*",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.separator.key-value.css"
+        }
+      },
+      "end": "(?:\\s*(;)|\\s*(?=}|\\)))|(?=\")",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.terminator.rule.css"
+        }
+      },
+      "contentName": "meta.property-value.css",
+      "patterns": [
+        {
+          "match": "((?:(?!(?:\\s*(;)|\\s*(?=}|\\))))(?!\").)*)(?=\")",
+          "captures": {
+            "1": {
+              "patterns": [
+                {
+                  "include": "source.css#comment-block"
+                },
+                {
+                  "include": "source.css#property-values"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "include": "source.css#comment-block"
+        },
+        {
+          "include": "source.css#property-values"
+        }
+      ]
+    },
+    "meta-property-value-css-ending-with-the-value-single": {
+      "begin": "(:)\\s*",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.separator.key-value.css"
+        }
+      },
+      "end": "(?:\\s*(;)|\\s*(?=}|\\)))|(?=')",
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.terminator.rule.css"
+        }
+      },
+      "contentName": "meta.property-value.css",
+      "patterns": [
+        {
+          "match": "((?:(?!(?:\\s*(;)|\\s*(?=}|\\))))(?!').)*)(?=')",
+          "captures": {
+            "1": {
+              "patterns": [
+                {
+                  "include": "source.css#comment-block"
+                },
+                {
+                  "include": "source.css#property-values"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "include": "source.css#comment-block"
+        },
+        {
+          "include": "source.css#property-values"
+        }
+      ]
+    },
     "start-tag-attributes-html": {
       "name": "meta.tag.html",
       "begin": "\\G",
@@ -1821,6 +1921,9 @@
             "1": {
               "patterns": [
                 {
+                  "include": "#meta-property-value-css-ending-with-the-value-double"
+                },
+                {
                   "include": "source.css#rule-list-innards"
                 }
               ]
@@ -1828,13 +1931,10 @@
           }
         },
         {
-          "begin": "\\G",
-          "while": "^(?![^\"]*\")",
-          "patterns": [
-            {
-              "include": "source.css#rule-list-innards"
-            }
-          ]
+          "include": "#meta-property-value-css-ending-with-the-value-double"
+        },
+        {
+          "include": "source.css#rule-list-innards"
         }
       ]
     },
@@ -1846,6 +1946,9 @@
             "1": {
               "patterns": [
                 {
+                  "include": "#meta-property-value-css-ending-with-the-value-single"
+                },
+                {
                   "include": "source.css#rule-list-innards"
                 }
               ]
@@ -1853,38 +1956,10 @@
           }
         },
         {
-          "begin": "\\G",
-          "while": "^(?![^']*')",
-          "patterns": [
-            {
-              "include": "source.css#rule-list-innards"
-            }
-          ]
-        }
-      ]
-    },
-    "source-js-value-double-lines-content": {
-      "patterns": [
-        {
-          "match": "([^\"]*)(?=\")",
-          "captures": {
-            "1": {
-              "patterns": [
-                {
-                  "include": "source.js"
-                }
-              ]
-            }
-          }
+          "include": "#meta-property-value-css-ending-with-the-value-single"
         },
         {
-          "begin": "\\G",
-          "while": "^(?![^\"]*\")",
-          "patterns": [
-            {
-              "include": "source.js"
-            }
-          ]
+          "include": "source.css#rule-list-innards"
         }
       ]
     },

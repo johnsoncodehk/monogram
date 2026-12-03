@@ -9,7 +9,7 @@
 // tags). It does not implement the WHATWG error-recovery tree-construction
 // algorithm (that is not a context-free grammar); conformance is measured against
 // `parse5` on well-formed input. See memory: html-vue-markup.
-import { type EmbedDecl, type RuleRef, type TokenRef, token, rule, defineGrammar, many, opt, alt, altPattern, seq, oneOf, noneOf, range, anyChar, star, plus, notFollowedBy, end } from './src/api.ts';
+import { type EmbedDecl, type RuleRef, type ValuePattern, type TokenRef, token, rule, defineGrammar, many, opt, alt, altPattern, seq, oneOf, noneOf, range, anyChar, star, plus, notFollowedBy, end } from './src/api.ts';
 import type { ElementRegion, MarkupFacts } from './src/grammar/types.ts';
 import { readFileSync } from 'node:fs';
 
@@ -161,6 +161,22 @@ export const elements: ElementRegion = {
 // of the stylesheet root (which mis-reads `color:red` as a selector). This is GRANULAR, beating
 // VS Code's own HTML grammar (a flat source.css blob there) and matching the hand-written Vue
 // grammar's `#vue-directives-style-attr` (its "Copy from source.css#rule-list-innards").
+// One fact about CSS in an attribute is restated: CSS's property value (VS Code's css.tmLanguage.json, the `(:)\s*`
+// region of `rule-list-innards`) ends only at `;` `}` `)` and reads a quote as a CSS string, so a value whose last
+// declaration has no `;` and spans lines would take the attribute's closing quote (`style="color:⏎ red"`). The region
+// is CSS's own, listed before `rule-list-innards` so it is the one that opens at `:`, and it `endsWithValue`.
+// Depends on source.css's keys `rule-list-innards`, `comment-block`, `property-values`. Exported for a grammar that
+// declares its own `style` embed (Vue's).
+export const styleValuePatterns: ValuePattern[] = [
+  {
+    begin: '(:)\\s*', beginCaptures: { 1: { name: 'punctuation.separator.key-value.css' } },
+    end: '\\s*(;)|\\s*(?=}|\\))', endCaptures: { 1: { name: 'punctuation.terminator.rule.css' } },
+    contentName: 'meta.property-value.css',
+    patterns: [{ include: 'source.css#comment-block' }, { include: 'source.css#property-values' }],
+    endsWithValue: true,
+  },
+  { include: 'source.css#rule-list-innards' },
+];
 // A script's language is its `type` (HTML, the script element), compared ASCII case-insensitively: no `type`, an empty one,
 // or one of the JavaScript MIME types plus the types editors draw as JavaScript is JavaScript. The list answers which
 // language reads the body for highlighting, not whether the browser runs it: the JavaScript MIME type essences (MIME
@@ -184,7 +200,7 @@ export const embeds: EmbedDecl[] = [
   scriptEmbed,
   { token: RawText, tag: ['style'], language: 'source.css', forceClose: true },
   { token: AttrValue, when: { sibling: AttrName, text: seq('on', plus(word)) }, language: 'source.js', string: true },
-  { token: AttrValue, when: { sibling: AttrName, text: 'style' }, language: 'source.css', include: 'source.css#rule-list-innards', scope: 'meta.attribute.style' },
+  { token: AttrValue, when: { sibling: AttrName, text: 'style' }, language: 'source.css', valuePatterns: styleValuePatterns, scope: 'meta.attribute.style' },
 ];
 // HTML's named character references: the table, as data (its `source` names where it comes from).
 const references: { names: string[]; legacy: string[] } = JSON.parse(readFileSync(new URL('./html-character-references.json', import.meta.url), 'utf8'));
