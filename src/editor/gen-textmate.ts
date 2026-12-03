@@ -2,7 +2,7 @@ import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { markupOf } from '../grammar/markup-view.ts';
 import { generateInjections, languageOf, loweredRules, markupRulePatterns, rootBlockScope, scopeLanguage, suffixed } from './tm-rule-lowering.ts';
 import type { ContextualScope, Grammar, MarkupConfig, RuleExpr, TokenDecl } from '../grammar/types.ts';
-import { anyTagEmbeds, contentEmbeds, embedsOf, rawTextEmbed } from '../grammar/embeds.ts';
+import { anyTagEmbeds, contentEmbeds, embedsOf, rawTextDialects, rawTextEmbed } from '../grammar/embeds.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { analyzeGrammar, directivesOf, findEntryRule } from '../grammar/grammar-analysis.ts';
 import { regionView, expandArms, operandEntry, tagNameContextualScope, type RegionView } from './region-view.ts';
@@ -2073,6 +2073,16 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // is another language (HTML's <script>/<style>, as VS Code's HTML grammar scopes them; themes colour plain embedded
   // text by it). The root's own blocks (Vue's SFC blocks) are not region elements.
   const bodyScope = (R: RawSet, embed: string) => R.meta ? `${R.meta} ${embed}` : embed;
+  // How a raw body over lines is bounded, whatever the start tag's shape: by the embed's verdict. A well-behaved embed
+  // (no construct of it can hold the close: CSS) is a region with a lookahead `end` at `</tag`, so the close's line is
+  // drawn by the same embed, in the state the earlier lines left. An embed that can swallow the close mid-line
+  // (`forceClose`: JS) is a `begin/while` region: the `while` drops it at a line holding the close (popping any region
+  // the embed left open), and that line's content before the close is drawn by a capture of its own.
+  const bodyBound = (R: RawSet, closeAhead: string, embed: string, forceClose: boolean, drawn?: TmPattern[]): TmPattern => ({
+    ...(forceClose ? { while: `^(?!.*${closeAhead})` } : { end: `(?=${closeAhead})` }),
+    contentName: bodyScope(R, embed),
+    patterns: drawn ?? embedPatterns(embed),
+  });
   // `drawn`: the patterns that draw the body when this grammar draws its language itself (a markup body), not the
   // embedded grammar.
   const emitRaw = (R: RawSet, key: string, tag: string, embed: string, langVal: string | undefined, forceClose: boolean, lang: Record<string, string> = {}, drawn?: TmPattern[]) => {
@@ -2134,99 +2144,47 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     R.out.push({ include: `#${key}-inline` });      // single-line first, then multi-line
     R.out.push({ include: `#${key}-inline-ml` });   // single-line open+body+</tag with a DEFERRED `>` (#97)
     const closeAhead = `${o}${slash}${tagRe}(?:[\\s${ccClose}]|$)`;       // `</tag` then ws / `>` / EOL (a DEFERRED `>` on a later line, tmbundle#97)
-    if (forceClose) {
-      // (2) multi-line `begin/while` — the `while` re-checks each line and DROPS the region
-      //     (popping any open embedded region) at the first line CONTAINING `</tag>` (the `.*`
-      //     reaches it anywhere on the line, not just `^\s*` at the start). So the close wins even
-      //     MID-LINE: a `</script>` after a JS `//` comment (tmbundle#85) — or inside a JS string —
-      //     still closes the element, matching parse5 / the HTML tokenizer, which close at the FIRST
-      //     `</script>` regardless of embedded-language context. The embed stays ONE continuous
-      //     region across lines (the `while` only TESTS, never re-anchors), so a multi-line template
-      //     literal / block comment in the body is unbroken; only a line that actually contains the
-      //     close tag drops. The close-tag test is `</tag` then ws / `>` / END-OF-LINE (`$`): the EOL
-      //     alternative drops a line whose `</tag` has its `>` DEFERRED to a later line (tmbundle#97),
-      //     so that line leaves the embed and the sibling `#<key>-close-ml` re-embeds its pre-close
-      //     content. CRUCIALLY the line-start drop FORCE-UNWINDS a still-open embedded region
-      //     (e.g. a trailing unterminated `type T =` whose body would otherwise read `</script>` as
-      //     `< script >` type-args) — an `end:(?=</tag)` lookahead can NOT do this (the innermost open
-      //     embed region's patterns are evaluated before any outer `end`), so the `while` is load-
-      //     bearing here (#5538/#2060, #65/#74). The dropped close LINE's pre-close content is then
-      //     re-embedded by the sibling `#<key>-close` rule below. The close tag is matched by host #tag.
-      //     This is the `forceClose` shape — for a body that can swallow the close mid-line (JS): it
-      //     CANNOT keep a non-first DIALECT's close-line content in its own dialect (the dropped line
-      //     leaves the region and lands on a lang-INDEPENDENT close rule — only the first fires). That
-      //     is the dual of #85: mid-line force-close OR dialect-correct close lines, not both. Script
-      //     takes force-close; a well-behaved embed (CSS) takes the `else` branch (dialect-correct).
-      repository[key] = {
-        name: `meta.${tag}.${sfx}`,
-        begin: `(${o})(${tagRe})\\b${attrs}${cEnd}`,
-        beginCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': attrCap, '4': { name: sClose } },
-        while: `^(?!.*${closeAhead})`,
-        contentName: bodyScope(R, embed),
-        patterns: drawn ?? embedPatterns(embed),
-      };
-      // (3) CLOSE LINE with leading content — `BODY</tag>` where BODY shares the close's line (the
-      //     open tag was on an earlier line, so this is NOT the `-inline` single-line shape; and the
-      //     `begin/while` above DROPS this line because it contains the close). Without this, that
-      //     pre-close BODY falls to plain host text (the #2060 / #5538 same-line-close gap). Here it is
-      //     re-tokenized as a BOUNDED capture-embed: BODY is captured up to the close and run through
-      //     the embed in ISOLATION, so the embed's own greedy line-comment / regex / unterminated
-      //     construct physically cannot reach across the close — the close stays clean tag punctuation
-      //     AND its preceding code is highlighted. The BODY needs ≥1 char before the close, so a BARE
-      //     close line (just `</tag>`) does NOT match here — it stays on the `begin/while` force-unwind
-      //     path (preserving #5538's open-type unwind). The BODY is a tempered-greedy run
-      //     `(?:(?!<tag\b).)+?` — any char that does NOT begin a `<tag` OPEN, so the rule cannot fire on
-      //     a single-line `<tag>…</tag>` (that whole line is the `-inline` shape, claimed earlier) nor
-      //     swallow a following block's open tag, yet a bare `<` in the body (`a < b`) is fine. Agnostic:
-      //     keys only on the tag + `<`/`/`/`>` delimiters (DATA), never on the embed's syntax.
-      R.out.push({ include: `#${key}` });
-      // The close-line rules (3)/(3b) key on the TAG ONLY (a close line carries no `lang=`), so emitting
-      // them per dialect yields byte-identical regex where only the first-included fires and the rest are
-      // dead (monogram#43 "will never match" / "all raw embedded languages"). Emit them ONCE — on the
-      // lang-less call (`langVal === undefined`), with the default embed — and skip them for every dialect.
-      if (langVal === undefined) {
+    // (2) the body over lines, bounded by the embed's verdict (`bodyBound`). A `forceClose` body is a `begin/while`: the
+    //     `while` re-checks each line and DROPS the region (popping any open embedded region) at the first line CONTAINING
+    //     `</tag` (anywhere on the line), so the close wins even MID-LINE: after a JS `//` comment (tmbundle#85) or inside a
+    //     string, as parse5 / the HTML tokenizer close at the first `</script>` whatever the embedded context; a still-open
+    //     region (a trailing `type T =` that would read `</script>` as type arguments) is force-unwound, which a lookahead
+    //     `end` cannot do (the innermost open region's patterns are tried before an outer `end`: #5538/#2060, #65/#74). The
+    //     `$` alternative of the close test drops a line whose `</tag` has its `>` DEFERRED to a later line (tmbundle#97).
+    //     A WELL-BEHAVED body (CSS) is a region with a LOOKAHEAD end: the embed stays active up to `</tag`, so a close line
+    //     with content is drawn by THIS region's embed, in its dialect (issue #43) and in the state the earlier lines left;
+    //     the `</tag` is left for the host `#tag` rule (the lookahead's ws / `$` alternatives cover a deferred `>`). This is
+    //     the hand-written Vue grammar's `multi-line-style-tag-stuff` body shape.
+    repository[key] = {
+      name: `meta.${tag}.${sfx}`,
+      begin: `(${o})(${tagRe})\\b${attrs}${cEnd}`,
+      beginCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': attrCap, '4': { name: sClose } },
+      ...bodyBound(R, closeAhead, embed, forceClose, drawn),
+    };
+    R.out.push({ include: `#${key}` });
+    // (3) a forceClose body's CLOSE LINE with leading content: `BODY</tag>`, the start tag on an earlier line (so not the
+    //     `-inline` shape), the line the `while` dropped. BODY is captured up to the close and run through the embed in
+    //     ISOLATION, so the embed's greedy line comment / regex / unterminated construct cannot reach across the close.
+    //     BODY needs >= 1 char (a bare close line stays on the force-unwind path) and is a tempered run `(?:(?!<tag\b).)+?`
+    //     so the rule cannot fire on a one-line `<tag>…</tag>` nor swallow a following block's start tag. The close-line
+    //     rules key on the TAG only (a close line carries no `lang=`): emitted ONCE, on the lang-less call, with the default
+    //     embed (monogram#43: per-dialect copies would be dead). A well-behaved body draws its close line itself.
+    if (forceClose && langVal === undefined) {
       repository[`${key}-close`] = {
         name: `meta.${tag}.${sfx}`,
         match: `^(\\s*)((?:(?!${o}${tagRe}\\b).)+?)(${o}${slash})(${tagRe})\\s*(${c})`,
         captures: { '2': bodyCap, '3': { name: sOpen }, '4': { name: sName(4) }, '5': { name: sClose } },
       };
-      // (3b) ORPHAN CLOSE LINE whose `>` is DEFERRED — `BODY</tag` ending the line, the `>` on a later
-      //     one (the case-(3) sibling but with the close `>` split off, the tmbundle#97 deferred-`>`
-      //     shape after the body sits on its own line). The widened `begin/while` (2) drops this line
-      //     (its `</tag` is at end-of-line), so it lands here: a bounded `begin/end` that capture-embeds
-      //     BODY (so the embed can't reach the close), opens at `</tag` with only whitespace after it
-      //     (`(?=\s*$)` → the `>` is deferred), and `end`s at the deferred `>`. Same tempered-greedy
-      //     BODY run as (3) so it can't swallow a following block's `<tag` OPEN; agnostic to the embed.
+      // (3b) the same with the close's `>` DEFERRED to a later line (tmbundle#97): `begin` at `</tag` with only whitespace
+      //      after it, `end` at the deferred `>`.
       repository[`${key}-close-ml`] = {
         name: `meta.${tag}.${sfx}`,
         begin: `^(\\s*)((?:(?!${o}${tagRe}\\b).)+?)(${o}${slash})(${tagRe})(?=\\s*$)`,
         beginCaptures: { '2': bodyCap, '3': { name: sOpen }, '4': { name: sName(4) } },
         end: `(${c})`, endCaptures: { '1': { name: sClose } },
       };
-      R.out.push({ include: `#${key}-close` });        // orphan close line (BODY</tag>) — once per tag, lang-independent
-      R.out.push({ include: `#${key}-close-ml` });     // orphan close line with a DEFERRED `>` (#97)
-      }
-    } else {
-      // (2′) WELL-BEHAVED embed (no greedy construct can swallow the close, e.g. CSS) — a single
-      //     `begin/end` region with a LOOKAHEAD `end` that never CONSUMES the close tag. Because the
-      //     embed (`contentName`/`patterns`) stays active right up to `</tag`, a WITH-CONTENT close
-      //     line (`BODY</tag>`, the open tag on an earlier line) is tokenised by THIS region's embed —
-      //     so it keeps its own DIALECT (issue #43); the lang-independent top-level close rules of the
-      //     `forceClose` path (which only the first-listed dialect could win) are GONE. The `</tag`
-      //     punctuation is left for the host `#tag` rule. The lookahead `(?:[\s>]|$)` after `</tag`
-      //     also covers the deferred-`>` (#97) shape (the `$`/ws alternatives), so no separate close-ml
-      //     rule is needed. This is the official Vue grammar's `multi-line-style-tag-stuff` body shape,
-      //     generalised to the config delimiters. Safe ONLY for embeds that cannot force-close mid-line
-      //     (see `forceClose` doc on Embed) — script keeps the `if` branch.
-      repository[key] = {
-        name: `meta.${tag}.${sfx}`,
-        begin: `(${o})(${tagRe})\\b${attrs}${cEnd}`,
-        beginCaptures: { '1': { name: sOpen }, '2': { name: sName(2) }, '3': attrCap, '4': { name: sClose } },
-        end: `(?=${closeAhead})`,
-        contentName: bodyScope(R, embed),
-        patterns: drawn ?? embedPatterns(embed),
-      };
-      R.out.push({ include: `#${key}` });
+      R.out.push({ include: `#${key}-close` });
+      R.out.push({ include: `#${key}-close-ml` });
     }
   };
   // Multi-line START TAG variant — `<script\n  lang="ts"\n>` (force-expand-multiline
@@ -2234,46 +2192,45 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // above (which need `>` on the line) can't open a tag whose `>` is on a later line. This is
   // ONE region for the whole element; inside, an attr phase consumes the start tag until a
   // known `lang=` (handed to a per-lang region selected by a line-agnostic LOOKAHEAD) or `>`,
-  // then the body embeds via the same begin/while bound as the single-line path. Mirrors the
+  // then the body, bounded as the single-line path bounds it (`bodyBound`). Mirrors the
   // official grammar's #multi-line-script-tag-stuff. Mutually exclusive with the single-line
   // begin (this requires NO `>` on the opening line), so the single-line path is untouched.
-  const emitRawMultiline = (R: RawSet, tag: string, defaultEmbed: string, lang: Record<string, string>, markup?: MarkupBody) => {
+  const emitRawMultiline = (R: RawSet, tag: string, defaultEmbed: string, langs: { value: string; language: string; forceClose: boolean }[], forceClose: boolean, markup?: MarkupBody) => {
     const { sOpen, sClose, sName, sfx } = tagScopes(R.sfx, entryOf(R.names, tag, R.fold));
-    const langs = Object.entries(lang);
     const tagRe = R.fold ? caseFoldLiteralSource(tag) : escapeRegex(tag);   // the tag-name pattern (see emitRaw)
     const closeAhead = `${o}${slash}${tagRe}(?:[\\s${ccClose}]|$)`;      // `</tag` then ws / `>` / EOL (a DEFERRED `>` on a later line, tmbundle#97)
-    // The body after `>`, bounded at `</tag`. Content that shares a line with the close is CAPTURED and run through the embed
-    // in isolation (as `-inline` / `-close` do), so a construct the embed leaves open there cannot reach across the close:
-    // a region's lookahead `end` is not tried while the embed's own region is innermost. On the `>` line; and on the close's
-    // line after a body over lines (the `while` drops that line; its leading whitespace stays outside, as in `-close`).
-    // A body over lines is the `begin/while` region; an empty body (`></tag`) opens nothing. `drawn`: the patterns that
-    // draw the body when they are not the embed's grammar.
-    const content = (embed: string, drawn?: TmPattern[]): TmPattern[] => [
+    // The body after `>`, bounded at `</tag`. Content on the `>` line that shares it with the close is CAPTURED and run
+    // through the embed in isolation (the `-inline` twin), so a construct the embed leaves open there cannot reach across
+    // the close: a region's lookahead `end` is not tried while the embed's own region is innermost. A body over lines is
+    // the region `bodyBound` gives (an empty body, `></tag`, opens nothing); a forceClose body's `while` drops the close's
+    // line, whose content before the close is then captured (the `-close` twin; its leading whitespace stays outside).
+    // `drawn`: the patterns that draw the body when they are not the embed's grammar.
+    const content = (embed: string, fc: boolean, drawn?: TmPattern[]): TmPattern[] => [
       { match: `(?<=${c})(.+?)(?=${closeAhead})`, captures: { '1': { name: bodyScope(R, embed), patterns: drawn ?? [{ include: embed }] } } },
-      { begin: `(?<=${c})(?!${closeAhead})`, while: `^(?!.*${closeAhead})`, contentName: bodyScope(R, embed), patterns: drawn ?? embedPatterns(embed) },
-      { match: `^(\\s*)(\\S.*?)(?=${closeAhead})`, captures: { '2': { name: bodyScope(R, embed), patterns: drawn ?? [{ include: embed }] } } },
+      { begin: `(?<=${c})(?!${closeAhead})`, ...bodyBound(R, closeAhead, embed, fc, drawn) },
+      ...(fc ? [{ match: `^(\\s*)(\\S.*?)(?=${closeAhead})`, captures: { '2': { name: bodyScope(R, embed), patterns: drawn ?? [{ include: embed }] } } }] : []),
     ];
-    const langLA = langs.length ? langAttr(langs.map(([v]) => v)) : '';
+    const langLA = langs.length ? langAttr(langs.map(d => d.value)) : '';
     // a MARKUP body's tag: the attr phase also stops at a `lang` whose value makes the body raw (the default embed)
     const stop = [langLA, markup?.rawLang ?? ''].filter(Boolean).join('|');
     const pats: TmPattern[] = [
       // attr phase: consume the start tag until a recognised `lang=` (left for a lang region) or `>`
       { name: `meta.tag.${sfx}`, begin: `\\G${stop ? `(?!${stop})` : ''}`, end: stop ? `(?=${stop})|(${c})` : `(${c})`, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] },
     ];
-    for (const [val, embed] of langs) {            // per-lang: lookahead-selected (works across lines)
+    for (const d of langs) {            // per-lang: lookahead-selected (works across lines)
       pats.push({
-        begin: `(?=${langAttr([val])})`,
+        begin: `(?=${langAttr([d.value])})`,
         end: `(?=${closeAhead})`,
-        patterns: [{ begin: `\\G`, end: `(${c})`, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] }, ...content(embed)],
+        patterns: [{ begin: `\\G`, end: `(${c})`, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] }, ...content(d.language, d.forceClose)],
       });
     }
     // default (no recognised lang). For a MARKUP body's tag: a `lang` the condition refuses is the raw default, drawn by the
     // markup body's patterns; the start tag's `>` reached without one opens the markup body (one lookahead-`end` region:
     // its nested regions of the tag's own name hold their close tags, so the first close the region meets is its own).
     if (markup) {
-      pats.push({ begin: `(?=${markup.rawLang})`, end: `(?=${closeAhead})`, patterns: [{ begin: '\\G', end: `(${c})`, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] }, ...content(defaultEmbed, [{ include: `#${markup.body}` }])] });
+      pats.push({ begin: `(?=${markup.rawLang})`, end: `(?=${closeAhead})`, patterns: [{ begin: '\\G', end: `(${c})`, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] }, ...content(defaultEmbed, forceClose, [{ include: `#${markup.body}` }])] });
       pats.push({ begin: `(?<=${c})`, end: `(?=${closeAhead})`, ...(markup.scope ? { contentName: markup.scope } : {}), patterns: [{ include: `#${markup.body}` }] });
-    } else pats.push(...content(defaultEmbed));
+    } else pats.push(...content(defaultEmbed, forceClose));
     repository[`${R.kp}raw-${tag}-ml`] = {
       name: `meta.${tag}.${sfx}`,
       begin: `(${o})(${tagRe})\\b(?!${attrRun}${c})`,                    // `<tag` with NO `>` (outside quotes) on this line
@@ -2323,17 +2280,17 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const embed = rawTextEmbed(grammar, token, tag);
     const R: RawSet = { ...R0, meta: R0.region && embed?.language ? `meta.embedded.block.${R0.sfx}` : undefined };
     const language = embed?.language ?? rawBody(token);
-    // Whether the embed can swallow the close mid-line (script) or is well-behaved (style). All of
-    // a tag's dialects share one verdict (the lang on the open tag selects scope, not close shape),
-    // so it is read ONCE and passed to every dialect's emit. Absent = dialect-correct close lines via
-    // lookahead-`end` (issue #43); script opts in to the `while` (Embed.forceClose).
+    // Whether a body can swallow the close mid-line (script) or is well-behaved (style): the verdict of the entry that
+    // gives the body (`forceClose`; a dialect may be listed by an entry with a verdict of its own). Absent = a
+    // lookahead-`end` body whose close line keeps its dialect (issue #43); script opts in to the `while`.
     const forceClose = embed ? !!embed.forceClose : true;
     if (markup && forceClose) throw new Error(`elements.root.rawText: the markup body of <${tag}> needs a lookahead-end raw form for its other \`lang\` values: its embed must not be \`forceClose\` (the force-close drops the body at a line holding ANY close tag)`);
-    const lang = embed?.lang ?? {};
+    const dialects = rawTextDialects(grammar, token, tag);
+    const lang = Object.fromEntries(dialects.map(d => [d.value, d.language]));
     // lang-specific regions FIRST (they require the matching lang= attr), default LAST.
-    for (const [langVal, langEmbed] of Object.entries(lang)) emitRaw(R, `${R.kp}raw-${tag}-${langVal}`, tag, langEmbed, langVal, forceClose);
+    for (const d of dialects) emitRaw(R, `${R.kp}raw-${tag}-${d.value}`, tag, d.language, d.value, d.forceClose);
     emitRaw(R, `${R.kp}raw-${tag}`, tag, language, undefined, forceClose, lang, markup && [{ include: `#${markup.body}` }]);
-    emitRawMultiline(R, tag, language, lang, markup);   // multi-line start-tag variant (one per tag, all langs inside)
+    emitRawMultiline(R, tag, language, dialects, forceClose, markup);   // multi-line start-tag variant (one per tag, all langs inside)
   };
   // A root tag whose body is MARKUP when its attribute condition holds (`root.rawText` with `unlessAttribute`, Vue's
   // `<template>` without `lang`): a region whose content is the BODY patterns below, under the embed's `language` as its

@@ -62,7 +62,10 @@ export default defineGrammar({
     // an attribute value in the injected tags whose value is CSS
     { token: AttrValue, when: { sibling: Part, text: 'css' }, language: 'source.cssish' },
     // the `tpl` body's scope: drawn by this grammar when markup and when raw with a `lang` no dialect lists
-    { token: BlockText, tag: ['tpl'], language: 'text.html.basic', lang: { raw: 'source.raw', pugish: 'text.pugish', gone: 'source.gone' } },
+    { token: BlockText, tag: ['tpl'], language: 'text.html.basic', lang: { raw: 'source.raw', gone: 'source.gone' } },
+    // a dialect whose language can hold the close mid-line (its `(` region reads past `</tpl>`), so it is a force-close
+    // body beside the lookahead-end bodies of its tag (Vue's `<template lang="pug">`)
+    { token: BlockText, tag: ['tpl'], lang: { pugish: 'text.pugish' }, forceClose: true },
     // a force-close block (begin/while body) whose default is `source.expr`; `gone` is a declared dialect whose grammar is absent
     { token: BlockText, tag: ['scr'], language: 'source.expr', lang: { gone: 'source.gone' }, forceClose: true },
     // a lookahead-end block with dialects (Vue's `<style lang="scss">`)

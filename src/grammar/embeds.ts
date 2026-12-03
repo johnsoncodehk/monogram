@@ -36,23 +36,40 @@ export function embedsOf(grammar: EmbedSource): readonly Embed[] {
           seen.add(`${e.token} * ${v}`);
         }
       } else {
-        if (e.language === undefined) no("has no `language` (the body's language when no `lang` value selects one)");
+        // A tag's entries: the one with `language` (its default body), and any further entries of `lang` values only, each
+        // a set of bodies with its own `forceClose` verdict (an embedded language that can swallow the close mid-line beside
+        // one that cannot: Vue's `<template lang="pug">` beside its markup body).
+        if (e.language === undefined && !e.lang) no("has no `language` (the body's language when no `lang` value selects one) and no `lang`");
         for (const tag of e.tag) {
           if (!decls.some((r) => r.tags.includes(tag)) && !rootDecls.some((r) => r.tags === '*' || r.tags.includes(tag))) no(`names tag '${tag}', which no \`elements.rawText\` (or \`elements.root.rawText\`) declaration of token '${e.token}' lists`);
-          if (seen.has(`${e.token} ${tag}`)) no(`names tag '${tag}', which an earlier entry for the same token names`);
-          seen.add(`${e.token} ${tag}`);
+          if (e.language !== undefined && seen.has(`${e.token} ${tag}`)) no(`names tag '${tag}' with a \`language\`, which an earlier entry for the same token has (a tag has one default body)`);
+          if (e.language !== undefined) seen.add(`${e.token} ${tag}`);
+          for (const v of Object.keys(e.lang ?? {})) {
+            if (seen.has(`${e.token} ${tag} ${v}`)) no(`names tag '${tag}' with \`lang\` value '${v}', which an earlier entry for the same token lists`);
+            seen.add(`${e.token} ${tag} ${v}`);
+          }
         }
       }
     } else if (e.when !== undefined) {
       if (!tokens.has(e.when.sibling)) no(`has \`when.sibling\` '${e.when.sibling}', which names no declared token`);
     }
   }
+  for (const e of embeds) {
+    if (Array.isArray(e.tag) && e.language === undefined) for (const tag of e.tag) if (!seen.has(`${e.token} ${tag}`)) throw new Error(`embeds: the entry for token '${e.token}' names tag '${tag}' with \`lang\` values only, but no entry gives the tag's \`language\` (its default body)`);
+  }
   return embeds;
 }
 
-/** The embed of a raw-text body: the entry for `token` naming `tag`, if any. */
+/** The embed of a raw-text body: the entry for `token` naming `tag` that gives its default body (`language`), if any. */
 export function rawTextEmbed(grammar: EmbedSource, token: string, tag: string): Embed | undefined {
-  return embedsOf(grammar).find((e) => e.token === token && Array.isArray(e.tag) && e.tag.includes(tag));
+  return embedsOf(grammar).find((e) => e.token === token && Array.isArray(e.tag) && e.tag.includes(tag) && e.language !== undefined);
+}
+
+/** A raw-text body's dialects in declaration order: each `lang` value of the entries for `token` naming `tag`, with its
+ *  language and the verdict of the entry that lists it. */
+export function rawTextDialects(grammar: EmbedSource, token: string, tag: string): { value: string; language: string; forceClose: boolean }[] {
+  return embedsOf(grammar).filter((e) => e.token === token && Array.isArray(e.tag) && e.tag.includes(tag))
+    .flatMap((e) => Object.entries(e.lang ?? {}).map(([value, language]) => ({ value, language, forceClose: !!e.forceClose })));
 }
 
 /** The raw-text embeds of any tag (`tag: '*'`), in declaration order. */

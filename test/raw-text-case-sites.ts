@@ -186,7 +186,8 @@ if (official) {
 const stubs: Record<string, object> = {
   'source.raw': { scopeName: 'source.raw', patterns: [] },
   'source.expr': { scopeName: 'source.expr', patterns: [{ match: '\\w+', name: 'variable.expr' }] },
-  'source.cssish': { scopeName: 'source.cssish', patterns: [] },
+  'source.cssish': { scopeName: 'source.cssish', patterns: [{ begin: '\\{', end: '\\}', name: 'meta.block.cssish' }] },
+  'source.scssish': { scopeName: 'source.scssish', patterns: [{ begin: '\\{', end: '\\}', name: 'meta.block.cssish' }] },
   'text.pugish': { scopeName: 'text.pugish', patterns: [{ begin: '^\\s*(\\w+)(\\()', end: '\\)', name: 'meta.tag.other.pugish' }] },
 };
 const injections = generateInjections(sfc).files;
@@ -357,6 +358,15 @@ embedCheck('attributeLanguage: a block tag\'s attribute value is `string.quoted.
   // the content before the close on its line, after a body over lines, is the body's language
   embedCheck('start tag across lines: the content before the close on its line is the body\'s language',
     sfcScopes('<sty\n a="1">\nqa\nqb</sty>', 'qb').includes('source.cssish') && sfcScopes('<scr\n a="1">\nqa\nqb</scr>', 'qb').includes('variable.expr'));
+  // a body bounded by a lookahead end (an embed that cannot hold the close) draws the close's line in the state the earlier
+  // lines left, whatever the start tag's shape: a `{` opened on a line before is still open there
+  embedCheck('a lookahead-end body: the close line keeps the state of earlier lines (start tag on one line, across lines, a dialect)',
+    ['<sty a="1">', '<sty\n a="1">', '<sty\n lang="scssish">'].every(open => sfcScopes(`${open}\n.b {\nqa }</sty>\nafter`, 'qa').includes('meta.block.cssish')
+      && outside(`${open}\n.b {\nqa }</sty>\nafter`)));
+  // a dialect whose language can hold the close mid-line is a force-close body (its entry's verdict), beside its tag's
+  // lookahead-end default: the element ends at the close's line though the dialect's region is open there
+  embedCheck('a force-close dialect of a lookahead-end tag ends at the close (start tag on one line, across lines)',
+    ['<tpl lang="pugish">', '<tpl\n lang="pugish">'].every(open => outside(`${open}\ndiv(\nqq</tpl>\nafter`)));
 }
 
 // An unquoted `lang` value is a value: it selects the dialect like a quoted one (and the default does not take it), in a
