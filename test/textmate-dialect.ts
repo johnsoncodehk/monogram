@@ -387,6 +387,13 @@ const textSrc = [
   pieceRow('a dynamic argument is an embedded expression: <a :[key]="v">', '<a :[key]="v">', ['<→-', 'a→-', `:→${B}`, `[→${S}`, `key→${E}`, `]→${S}`, `=→${S}`, `"→${QB}`, `v→${E}`, `"→${QE}`, '>→-']);
   pieceRow('the `.prop` shorthand: <a .prop="p">', '<a .prop="p">', ['<→-', 'a→-', `.→${B}`, `prop→${N}`, `=→${S}`, `"→${QB}`, `p→${E}`, `"→${QE}`, '>→-']);
   pieceRow('a modifier chain: <a @click.stop.prevent="go()">', '<a @click.stop.prevent="go()">', ['<→-', 'a→-', `@→${EV}`, `click→${N}`, `.→${S}`, `stop→${N}`, `.→${S}`, `prevent→${N}`, `=→${S}`, `"→${QB}`, `go()→${E}`, `"→${QE}`, '>→-']);
+  // A modifier is the text after an inner `.` up to the next one (Vue 3.5: `:a.[b.c]` has the modifiers `[b` and `c]`), in the
+  // grammar and in the parser: what fails here is a `[b.c]` read as one piece (a dynamic argument's token) in a modifier.
+  pieceRow('a `[` in a modifier is its character: <a :a.[b.c]="x" :m[b.c].d>', '<a :a.[b.c]="x" :m[b.c].d>', ['<→-', 'a→-', `:→${B}`, `a→${N}`, `.→${S}`, `[b→${N}`, `.→${S}`, `c]→${N}`, `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, `:→${B}`, `m→${N}`, `[b.c]→${N}`, `.→${S}`, `d→${N}`, '>→-']);
+  rows.push({ section, id: 'the parser reads the same modifier pieces: <a :a.[b.c]="x" :m[b.c].d></a>', status: 'pass', check: () => {
+    const saw = createParser(vuetpl).tokenize('<a :a.[b.c]="x" :m[b.c].d></a>').map((t: { text: string }) => t.text).join(' ');
+    return { ok: saw === '< a : a . [b . c] = "x" : m [b.c] . d > < / a >', saw };
+  } });
   pieceRow('a same-name shorthand without a value: <a :id>', '<a :id>', ['<→-', 'a→-', `:→${B}`, `id→${N}`, '>→-']);
   pieceRow('the long form with a dynamic argument and a modifier: <a v-on:[ev].once="h">', '<a v-on:[ev].once="h">', ['<→-', 'a→-', `v-on→${N}`, `:→${S}`, `[→${S}`, `ev→${E}`, `]→${S}`, `.→${S}`, `once→${N}`, `=→${S}`, `"→${QB}`, `h→${E}`, `"→${QE}`, '>→-']);
   pieceRow('a control directive is its keyword; a longer name is a directive name: <a v-if="x" v-iffy>', '<a v-if="x" v-iffy>', ['<→-', 'a→-', 'v-if→keyword.control.conditional.html.vue', `=→${S}`, `"→${QB}`, `x→${E}`, `"→${QE}`, `v-iffy→${N}`, '>→-']);
