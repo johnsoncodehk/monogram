@@ -428,6 +428,7 @@ const textSrc = [
       manifest: { injections: [
         { scopeName: 'vue.interpolations', repoKey: 'vue-interpolations', contribute: [{ inert: true }, 'Interpolation'], injectTo: ['text.host'], selector: [{ scope: 'text.host' }] },
         { scopeName: 'vue.directives', repoKey: 'vue-directives', contribute: ['Directive'], injectTo: ['text.host'], selector: [{ scope: 'meta.tag' }] },
+        { scopeName: 'vue.inert-tags', repoKey: 'vue-inert-tags', contribute: [{ inert: 'start-tag' }], injectTo: ['text.host'], selector: [{ scope: 'meta.tag' }] },
         // a host whose element is a line and its children the lines indented deeper (`div(v-pre)`, Pug)
         { scopeName: 'vue.interpolations-ind', repoKey: 'vue-interpolations-ind', contribute: [{ inert: true }, 'Interpolation'], injectTo: ['text.ind'], selector: [{ scope: 'text.ind' }],
           host: { attributeDelimiters: ['(', ',', ')'], indentedElements: { head: plus(oneOf(range('a', 'z'))) } } },
@@ -455,6 +456,16 @@ const textSrc = [
     scopeRow('inert element: a character reference inside is one', 'pass', undefined, own, '<div v-pre>&amp; {{ x }}</div>', 'amp', 0, x => x.includes(I) && x.some(s => s.startsWith('constant.character.entity')));
     // an element left open inside (Vue: error 24, the parent's close closes it) ends where its parent does
     scopeRow('inert element: an element left open inside ends at the inert element\'s close', 'pass', undefined, own, '<div v-pre><p>{{ x }}</div>{{ w }}', '{{ w', 0, x => !x.includes(I) && inner(x) === IB);
+    // the attribute on a later line of the start tag (Prettier's `<div⏎  v-pre⏎>`): the rest of the tag and the element
+    const ml = '<div\n  :a="b"\n  v-pre :c="d"\n>{{ x }}<div>{{ y }}</div>{{ z }}</div>{{ w }}';
+    scopeRow('inert element, attribute on a later line: an attribute on an earlier line stays as drawn', 'pass', undefined, own, ml, 'a=', 0, x => !x.includes(I));
+    scopeRow('inert element, attribute on a later line: an attribute on its line is plain', 'pass', undefined, own, ml, ':c', 0, x => x.includes(I) && inner(x) === 'entity.other.attribute-name.html');
+    scopeRow('inert element, attribute on a later line: `{{ }}` after a nested element of the same name is text', 'pass', undefined, own, ml, '{{ z', 0, x => x.includes(I) && !x.includes(IB));
+    scopeRow('inert element, attribute on a later line: its close tag is a close tag, `{{ }}` after it the grammar\'s', 'pass', undefined, own, ml, '{{ w', 0, x => !x.includes(I) && inner(x) === IB);
+    scopeRow('inert element, attribute on a later line: a void element is its tag alone', 'pass', undefined, own, '<img\n  v-pre :a="b"\n>{{ w }}', '{{ w', 0, x => !x.includes(I) && inner(x) === IB);
+    scopeRow('inert element, attribute on a later line: a self-closed one is its tag alone', 'pass', undefined, own, '<div\n  v-pre\n/>{{ w }}', '{{ w', 0, x => !x.includes(I) && inner(x) === IB);
+    scopeRow('inert element, attribute on a later line, in a host: `{{ }}` inside is text', 'pass', undefined, h, ml, '{{ z', 0, x => x.includes(I) && !x.includes(IB));
+    scopeRow('inert element, attribute on a later line, in a host: `{{ }}` after it is the injection\'s again', 'pass', undefined, h, ml, '{{ w', 0, x => !x.includes(I) && inner(x) === IB);
     scopeRow('inert element in a host: no directive and no `{{ }}` inside, the injection opens it', 'pass', undefined, h, src, ':a', 0, x => x.includes(I) && !x.some(s => s.startsWith('meta.attribute.directive')));
     scopeRow('inert element in a host: `{{ }}` inside is text', 'pass', undefined, h, src, '{{ z', 0, x => x.includes(I) && !x.includes(IB));
     scopeRow('inert element in a host: `{{ }}` after it is the injection\'s again', 'pass', undefined, h, src, '{{ w', 0, x => !x.includes(I) && inner(x) === IB);

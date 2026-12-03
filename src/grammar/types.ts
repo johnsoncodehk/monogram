@@ -1021,8 +1021,10 @@ export interface Injection {
   // of one), a TOKEN name (a text token of the root region's `textTokens`), or `{ embed }`: the arms
   // carrying the `when` embed whose `when.text` is this string (an attribute `style` whose value is CSS), or `{ inert: true }`:
   // an element of the hosts' markup that `elements.inert` makes inert, drawn as the plain markup from its start tag to its
-  // close tag (the injections of this grammar off inside it).
-  contribute: (string | { embed: string } | { inert: true })[];
+  // close tag (the injections of this grammar off inside it). `{ inert: 'start-tag' }`: the same element when the
+  // attribute is on a later line of its start tag (`<div⏎  v-pre⏎>`), for an injection whose selector is the hosts' start
+  // tags; the selector must leave out the tags of void and raw-text elements (they have no children to make inert).
+  contribute: (string | { embed: string } | { inert: true | 'start-tag' })[];
   selector: InjectClause[];     // the foreign host scopes it is injected into, with their excludes
   // What delimits an attribute in the hosts besides whitespace and the tag delimiters: a fact of a
   // host (a host whose attribute list is `div(a="x", b)`: `(`, `,`, `)`), not of this grammar.
