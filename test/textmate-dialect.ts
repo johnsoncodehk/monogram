@@ -428,17 +428,24 @@ const textSrc = [
       manifest: { injections: [
         { scopeName: 'vue.interpolations', repoKey: 'vue-interpolations', contribute: [{ inert: true }, 'Interpolation'], injectTo: ['text.host'], selector: [{ scope: 'text.host' }] },
         { scopeName: 'vue.directives', repoKey: 'vue-directives', contribute: ['Directive'], injectTo: ['text.host'], selector: [{ scope: 'meta.tag' }] },
+        // a host whose element is a line and its children the lines indented deeper (`div(v-pre)`, Pug)
+        { scopeName: 'vue.interpolations-ind', repoKey: 'vue-interpolations-ind', contribute: [{ inert: true }, 'Interpolation'], injectTo: ['text.ind'], selector: [{ scope: 'text.ind' }],
+          host: { attributeDelimiters: ['(', ',', ')'], indentedElements: { head: plus(oneOf(range('a', 'z'))) } } },
       ] },
     }) as Grammar;
     const src = '<div v-pre :a="b">{{ x }}<div>{{ y }}</div>{{ z }}</div>{{ w }}';
     const I = 'meta.inert.html.vue', IB = 'punctuation.definition.interpolation.begin.html.vue';
     const inj = generateInjections(vInert).files;
-    const st: Record<string, object> = { 'text.host': hostStub, 'text.html.vue': generateTmLanguage(vInert), 'source.ts': stubs['source.ts'], ...Object.fromEntries(inj.map(f => [f.scopeName, f])) };
+    const indStub = { scopeName: 'text.ind', patterns: [{ match: '^[ \\t]*[a-z]+\\([^)]*\\)', name: 'meta.tag.ind' }] };
+    const st: Record<string, object> = { 'text.host': hostStub, 'text.ind': indStub, 'text.html.vue': generateTmLanguage(vInert), 'source.ts': stubs['source.ts'], ...Object.fromEntries(inj.map(f => [f.scopeName, f])) };
     const hreg = new Registry({
       onigLib: Promise.resolve({ createOnigScanner: (p: string[]) => new onig.OnigScanner(p), createOnigString: (s: string) => new onig.OnigString(s) }),
       loadGrammar: async (sc: string) => st[sc] ? parseRawGrammar(JSON.stringify(st[sc]), `${sc}.json`) : null,
-      getInjections: (sc: string) => sc === 'text.host' ? inj.map(f => f.scopeName) : undefined,
+      getInjections: (sc: string) => sc === 'text.host' || sc === 'text.ind' ? inj.map(f => f.scopeName) : undefined,
     });
+    const ind = (await hreg.loadGrammar('text.ind'))!, isrc = 'a(x, v-pre)\n  b {{ y }}\n\n  c {{ z }}\nd(title="v-pre") {{ w }}';
+    scopeRow('inert element in an indented host: `{{ }}` on a line indented under it (a blank line between) is text', 'pass', undefined, ind, isrc, '{{ z', 0, x => x.includes(I) && !x.includes(IB));
+    scopeRow('inert element in an indented host: it ends at the next line not indented deeper; `v-pre` in a value is no attribute', 'pass', undefined, ind, isrc, '{{ w', 0, x => !x.includes(I) && inner(x) === IB);
     const own = (await hreg.loadGrammar('text.html.vue'))!, h = (await hreg.loadGrammar('text.host'))!;
     scopeRow('inert element: a directive of its start tag is a plain attribute', 'pass', undefined, own, src, ':a', 0, x => x.includes(I) && inner(x) === 'entity.other.attribute-name.html');
     scopeRow('inert element: `{{ }}` after a nested element of the same name is text (that close ends the nested one)', 'pass', undefined, own, src, '{{ z', 0, x => x.includes(I) && !x.includes(IB));

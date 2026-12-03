@@ -1018,7 +1018,12 @@ export interface Injection {
   selector: InjectClause[];     // the foreign host scopes it is injected into, with their excludes
   // What delimits an attribute in the hosts besides whitespace and the tag delimiters: a fact of a
   // host (a host whose attribute list is `div(a="x", b)`: `(`, `,`, `)`), not of this grammar.
-  host?: { attributeDelimiters?: string[] };
+  // `indentedElements`: the host writes an element as ONE LINE, `head` (its name and shorthands, `div.a#b`) then its
+  // attribute list between the first and last `attributeDelimiters`, and its children as the lines indented deeper
+  // (Pug). An `{ inert: true }` contribution then opens an inert element at such a line whose list carries
+  // `elements.inert.attributeName`, and draws it and its deeper lines as the host's own grammar (the selector's one
+  // scope), the injections off. The list must be on the head's line.
+  host?: { attributeDelimiters?: string[]; indentedElements?: { head: TokenPattern } };
   injectTo: string[];           // the host grammars that load it (VS Code `injectTo`)
 }
 

@@ -54,7 +54,7 @@ type EmbedOf = ContentEmbed | AttributeEmbed;
 
 interface TmCapture { name?: string; patterns?: TmRule[] }
 interface TmRule {
-  name?: string; contentName?: string; match?: string; begin?: string; end?: string; include?: string;
+  name?: string; contentName?: string; match?: string; begin?: string; end?: string; while?: string; include?: string;
   captures?: Record<string, TmCapture>; beginCaptures?: Record<string, TmCapture>; endCaptures?: Record<string, TmCapture>;
   patterns?: TmRule[];
 }
@@ -633,8 +633,21 @@ class Lowering {
     const host = inj.host?.attributeDelimiters ?? [];
     if (typeof c !== 'string' && 'inert' in c) {
       // the markup grammar's own inert element (generateMarkupTm), opened in the host's markup
-      if (!markupOf(this.g)?.inert?.highlight?.scope) fail(`injection ${inj.scopeName}, { inert }`, 'needs elements.inert with highlight.scope (the scope the injections are off in)');
-      return [{ include: `#${INERT_ELEMENT_KEY}` }];
+      const who = `injection ${inj.scopeName}, { inert }`, m = markupOf(this.g), I = m?.inert;
+      if (!I?.highlight?.scope) return fail(who, 'needs elements.inert with highlight.scope (the scope the injections are off in)');
+      const ind = inj.host?.indentedElements;
+      if (!ind) return [{ include: `#${INERT_ELEMENT_KEY}` }];
+      // a host whose element is a line (`host.indentedElements`): from the element's line, while the lines are indented
+      // deeper (or blank), the host grammar itself draws them
+      const scopes = [...new Set(inj.selector.map(s => s.scope))];
+      if (scopes.length !== 1) fail(who, `host.indentedElements draws the inert element with the host's grammar: the selector must name one host scope, not ${scopes.join(', ')}`);
+      if (host.length < 2) fail(who, 'host.indentedElements needs host.attributeDelimiters (the attribute list\'s open, separators, close)');
+      const ccs = (xs: string[]) => xs.map(cc).join('');
+      const open = escapeRegex(host[0]), close = host[host.length - 1], seps = host.slice(1, -1);
+      const quotes = m!.attributeQuotes ?? ['"', "'"];
+      const item = `(?:[^${ccs([close, ...quotes])}]${quotes.map(q => `|${escapeRegex(q)}[^${cc(q)}]*${escapeRegex(q)}`).join('')})`;
+      const attr = `(?<![^\\s${ccs([host[0], ...seps])}])(?:${tokenPatternToRegex(I.attributeName)})(?=[\\s${ccs([...seps, close, m!.attributeAssign ?? '='])}]|$)`;
+      return [{ name: suffixed(I.highlight.scope, this.suffix, this.g), begin: `^(?=([ \\t]*)(?:${tokenPatternToRegex(ind.head)})${open}${item}*?${attr})`, while: '^(?=\\1[ \\t]+\\S|[ \\t]*$)', patterns: [{ include: scopes[0] }] }];
     }
     if (typeof c !== 'string') {
       const who = `injection ${inj.scopeName}, embed '${c.embed}'`;
