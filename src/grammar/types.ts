@@ -174,6 +174,12 @@ export interface RawTextEmbed {
   // DIALECT (issue #43). A fact about the embedded language's TextMate grammar, stated where the
   // embed is; the element-region TextMate path does not carry it (refused there).
   forceClose?: boolean;
+  // The start-tag attribute that says whether the body is in `language` at all (HTML's `<script type>`): with no such
+  // attribute, or with a value in `values`, the body is `language`; with any other value it is in NO language (raw text
+  // drawn by no grammar: HTML's data block). `ignoreCase`: the attribute's name and values compare ASCII
+  // case-insensitively. The opposite reading of a value not listed from `lang`'s (which selects among languages and gives
+  // the default): a tag has one or the other.
+  languageWhen?: { attribute: string; values: string[]; ignoreCase?: boolean };
   when?: never; within?: never; include?: never; scope?: never; valuePatterns?: never; valueScope?: never; head?: never;
 }
 /** An attribute value's embed (`when`). */
@@ -205,7 +211,7 @@ export interface AttributeEmbed {
   // it makes the attribute this grammar's own: its name, `=` and quotes end with `markup.language`, not with the
   // inherited `attributeLanguage` (an undeclared one is the markup's ordinary attribute with an embedded value).
   scope?: string;
-  tag?: never; lang?: never; forceClose?: never; within?: never; head?: never;
+  tag?: never; lang?: never; forceClose?: never; languageWhen?: never; within?: never; head?: never;
 }
 /** A token's content embedded where the token is read (a template directive's value, the inside of a
  *  text token such as `{{ … }}`). The TextMate rule lowering (src/editor/tm-rule-lowering.ts) renders
@@ -225,7 +231,7 @@ export interface ContentEmbed {
   // `<!-- @strictTemplates true -->`: `@`, a name, a JSON value). TextMate only, on a markup grammar's top-level
   // comment (its comment token `within` the entry rule); refused elsewhere.
   head?: { pattern: TokenPattern; scope?: string }[];
-  tag?: never; when?: never; lang?: never; forceClose?: never; valuePatterns?: never; valueScope?: never;
+  tag?: never; when?: never; lang?: never; forceClose?: never; languageWhen?: never; valuePatterns?: never; valueScope?: never;
 }
 
 /**

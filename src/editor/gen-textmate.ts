@@ -2046,11 +2046,34 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   const attrCap = { patterns: [{ include: '#attribute' }] };
   // An attribute value that is one of `vals`, in every form the attribute syntax gives a value: quoted (the same quote both
   // sides) or unquoted (non-empty, ending at whitespace, the tag close or the line end); `langAttr`: a `lang` attribute's.
+  // `alternation`: the values as one alternation whose values sharing a first character share its branch
+  // (`text/(?:javascript|jscript)`), so a long list of values stays a short pattern; in the values' order otherwise.
+  const alternation = (vals: string[], lit: (s: string) => string): string => {
+    const groups = new Map<string, string[]>();
+    for (const v of vals) { const k = v.slice(0, 1); groups.set(k, [...groups.get(k) ?? [], v]); }
+    return [...groups].map(([k, vs]) => {
+      if (!k || vs.length === 1) return vs.map(lit).join('|');
+      let n = 1;
+      while (vs.every(v => v.length > n && v[n] === vs[0][n])) n++;
+      const rest = vs.map(v => v.slice(n)), opt = rest.includes('');
+      const inner = alternation(rest.filter(Boolean), lit);
+      return `${lit(vs[0].slice(0, n))}${opt ? `(?:${inner})?` : `(?:${inner})`}`;
+    }).join('|');
+  };
+  // A value that is one of `vals` in any quote or none, written once (a value list too long to repeat per quote form): the
+  // quotes are not paired, which only a malformed tag (`type="module'`) tells apart.
+  const listed = (vals: string[], fold = false) => {
+    const q = `[${quoteCc}]`, alt = alternation(vals.filter(Boolean), fold ? caseFoldLiteralSource : escapeRegex);
+    return `(?:${vals.includes('') ? `${q}${q}|` : ''}${q}?(?:${alt})(?=${q}|[\\s${ccClose}]|$))`;
+  };
   const valueIs = (vals: string[]) => {
     const alt = vals.map(escapeRegex).join('|'), bare = vals.filter(Boolean).map(escapeRegex).join('|');
     return `(?:${[...attrQuotes.map(q => `${escapeRegex(q)}(?:${alt})${escapeRegex(q)}`), ...(bare ? [`(?:${bare})(?=[\\s${ccClose}]|$)`] : [])].join('|')})`;
   };
   const langAttr = (vals: string[]) => `\\blang\\s*${assign}\\s*${valueIs(vals)}`;
+  // A raw tag's DIALECT: a body selected by a start-tag attribute (`sel`, a pattern matched after an attribute run), its
+  // language and verdict; `drawn`: its patterns when not the language's grammar (none: a body in no language).
+  interface Dialect { key: string; sel: string; language: string; forceClose: boolean; drawn?: TmPattern[] }
   // The body patterns of an EMBEDDING region: the embed, then a pattern that never matches. TextMate drops a
   // begin/end (begin/while) rule whose ONLY pattern is an include it cannot resolve (an editor without the
   // embedded grammar), and then the region does not exist: its start tag falls to a sibling rule (the default
@@ -2085,7 +2108,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   });
   // `drawn`: the patterns that draw the body when this grammar draws its language itself (a markup body), not the
   // embedded grammar.
-  const emitRaw = (R: RawSet, key: string, tag: string, embed: string, langVal: string | undefined, forceClose: boolean, lang: Record<string, string> = {}, drawn?: TmPattern[]) => {
+  const emitRaw = (R: RawSet, key: string, tag: string, embed: string, sel: string | undefined, forceClose: boolean, claimed = '', drawn?: TmPattern[]) => {
     const { sOpen, sClose, sName, sfx } = tagScopes(R.sfx, entryOf(R.names, tag, R.fold));
     const cEnd = startTagEnd(R);
     // HTML tag names are CASE-INSENSITIVE; the lexer folds case (`.toLowerCase()`), so the
@@ -2096,19 +2119,15 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const tagRe = R.fold ? caseFoldLiteralSource(tag) : escapeRegex(tag);
     // The `lang` value matcher (`langAttr`) takes each quote on both sides, so a malformed `lang="ts'` is NOT a match,
     // and the unquoted value.
-    // The DEFAULT region (no `langVal`) must not take a start tag a dialect region claims: a dialect region
-    // whose grammar the editor lacks is DROPPED by TextMate (its only pattern is an unresolvable include),
-    // and the default, whose attribute run accepts anything, would draw that body as the default language.
-    // So the default's start tag is guarded by a lookahead for exactly the `lang="<val>"` shapes the dialect
-    // regions match (listed values only: no `lang`, an unlisted value or a value naming the default itself
-    // keep the default); with no grammar the body is then left plain, like the hand-written Vue grammar's.
-    const claimed = langVal === undefined ? Object.keys(lang) : [];
-    const notClaimed = claimed.length
-      ? `(?!${attrRun}${langAttr(claimed)})`
-      : '';
-    const attrs = langVal
-      ? `(${attrRun}${langAttr([langVal])}${attrRun})`                           // start tag carries lang="<val>"
-      : `${notClaimed}(${attrRun})`;
+    // The DEFAULT region (no `sel`) must not take a start tag a dialect region claims (`claimed`: every dialect's
+    // selector): a dialect region whose grammar the editor lacks is DROPPED by TextMate (its only pattern is an
+    // unresolvable include), and the default, whose attribute run accepts anything, would draw that body as the default
+    // language. So the default's start tag is guarded by a lookahead for exactly the shapes the dialect regions match
+    // (for `lang`: listed values only: no `lang`, an unlisted value or a value naming the default itself keep the
+    // default); with no grammar the body is then left plain, like the hand-written Vue grammar's.
+    const attrs = sel
+      ? `(${attrRun}${sel}${attrRun})`                           // the start tag carries the dialect's attribute value
+      : `${claimed ? `(?!${attrRun}${claimed})` : ''}(${attrRun})`;
     const bodyCap = { name: bodyScope(R, embed), patterns: drawn ?? [{ include: embed }] }; // capture re-tokenized as the embed
     // (1) single-line `<tag …>BODY</tag>` — one regex bounds the body at `</tag>` (so even
     //     a mid-construct embed can't escape), body + attrs re-tokenized via capture-embed.
@@ -2169,7 +2188,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     //     so the rule cannot fire on a one-line `<tag>…</tag>` nor swallow a following block's start tag. The close-line
     //     rules key on the TAG only (a close line carries no `lang=`): emitted ONCE, on the lang-less call, with the default
     //     embed (monogram#43: per-dialect copies would be dead). A well-behaved body draws its close line itself.
-    if (forceClose && langVal === undefined) {
+    if (forceClose && sel === undefined) {
       repository[`${key}-close`] = {
         name: `meta.${tag}.${sfx}`,
         match: `^(\\s*)((?:(?!${o}${tagRe}\\b).)+?)(${o}${slash})(${tagRe})\\s*(${c})`,
@@ -2195,7 +2214,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // then the body, bounded as the single-line path bounds it (`bodyBound`). Mirrors the
   // official grammar's #multi-line-script-tag-stuff. Mutually exclusive with the single-line
   // begin (this requires NO `>` on the opening line), so the single-line path is untouched.
-  const emitRawMultiline = (R: RawSet, tag: string, defaultEmbed: string, langs: { value: string; language: string; forceClose: boolean }[], forceClose: boolean, markup?: MarkupBody) => {
+  const emitRawMultiline = (R: RawSet, tag: string, defaultEmbed: string, langs: Dialect[], claimed: string, forceClose: boolean, markup?: MarkupBody) => {
     const { sOpen, sClose, sName, sfx } = tagScopes(R.sfx, entryOf(R.names, tag, R.fold));
     const tagRe = R.fold ? caseFoldLiteralSource(tag) : escapeRegex(tag);   // the tag-name pattern (see emitRaw)
     const closeAhead = `${o}${slash}${tagRe}(?:[\\s${ccClose}]|$)`;      // `</tag` then ws / `>` / EOL (a DEFERRED `>` on a later line, tmbundle#97)
@@ -2210,18 +2229,18 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       { begin: `(?<=${c})(?!${closeAhead})`, ...bodyBound(R, closeAhead, embed, fc, drawn) },
       ...(fc ? [{ match: `^(\\s*)(\\S.*?)(?=${closeAhead})`, captures: { '2': { name: bodyScope(R, embed), patterns: drawn ?? [{ include: embed }] } } }] : []),
     ];
-    const langLA = langs.length ? langAttr(langs.map(d => d.value)) : '';
-    // a MARKUP body's tag: the attr phase also stops at a `lang` whose value makes the body raw (the default embed)
-    const stop = [langLA, markup?.rawLang ?? ''].filter(Boolean).join('|');
+    // the attr phase stops at a dialect's attribute (`claimed`); for a MARKUP body's tag also at a `lang` whose value makes
+    // the body raw (the default embed)
+    const stop = [claimed, markup?.rawLang ?? ''].filter(Boolean).join('|');
     const pats: TmPattern[] = [
       // attr phase: consume the start tag until a recognised `lang=` (left for a lang region) or `>`
       { name: `meta.tag.${sfx}`, begin: `\\G${stop ? `(?!${stop})` : ''}`, end: stop ? `(?=${stop})|(${c})` : `(${c})`, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] },
     ];
     for (const d of langs) {            // per-lang: lookahead-selected (works across lines)
       pats.push({
-        begin: `(?=${langAttr([d.value])})`,
+        begin: `(?=${d.sel})`,
         end: `(?=${closeAhead})`,
-        patterns: [{ begin: `\\G`, end: `(${c})`, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] }, ...content(d.language, d.forceClose)],
+        patterns: [{ begin: `\\G`, end: `(${c})`, endCaptures: { '1': { name: sClose } }, patterns: [{ include: '#attribute' }] }, ...content(d.language, d.forceClose, d.drawn)],
       });
     }
     // default (no recognised lang). For a MARKUP body's tag: a `lang` the condition refuses is the raw default, drawn by the
@@ -2285,12 +2304,20 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     // lookahead-`end` body whose close line keeps its dialect (issue #43); script opts in to the `while`.
     const forceClose = embed ? !!embed.forceClose : true;
     if (markup && forceClose) throw new Error(`elements.root.rawText: the markup body of <${tag}> needs a lookahead-end raw form for its other \`lang\` values: its embed must not be \`forceClose\` (the force-close drops the body at a line holding ANY close tag)`);
-    const dialects = rawTextDialects(grammar, token, tag);
-    const lang = Object.fromEntries(dialects.map(d => [d.value, d.language]));
-    // lang-specific regions FIRST (they require the matching lang= attr), default LAST.
-    for (const d of dialects) emitRaw(R, `${R.kp}raw-${tag}-${d.value}`, tag, d.language, d.value, d.forceClose);
-    emitRaw(R, `${R.kp}raw-${tag}`, tag, language, undefined, forceClose, lang, markup && [{ include: `#${markup.body}` }]);
-    emitRawMultiline(R, tag, language, dialects, forceClose, markup);   // multi-line start-tag variant (one per tag, all langs inside)
+    // The dialects: each `lang` value (selected by `lang="<value>"`); with `languageWhen`, the body in no language (the
+    // attribute with a value not listed: HTML's data block; nothing in it can hold the close, and no grammar draws it).
+    const dialects: Dialect[] = rawTextDialects(grammar, token, tag).map(d => ({ key: d.value, sel: langAttr([d.value]), language: d.language, forceClose: d.forceClose }));
+    // what the default's start tag must not carry: any listed `lang` value (one pattern), or the attribute with a value
+    // `languageWhen` does not list
+    const claimed = dialects.length ? langAttr(dialects.map(d => d.key)) : '';
+    const w = embed?.languageWhen;
+    if (w) dialects.push({ key: `${w.attribute}-other`, language: rawBody(token), forceClose: false, drawn: [],
+      sel: `(?<![^\\s])${w.ignoreCase ? caseFoldLiteralSource(w.attribute) : escapeRegex(w.attribute)}\\s*${assign}(?>\\s*)(?!${listed(w.values, w.ignoreCase)}|${c}|$)` });
+    const notDefault = w ? dialects.at(-1)!.sel : claimed;   // a tag has `lang` dialects or `languageWhen`, not both
+    // dialect regions FIRST (they require their attribute value), default LAST.
+    for (const d of dialects) emitRaw(R, `${R.kp}raw-${tag}-${d.key}`, tag, d.language, d.sel, d.forceClose, '', d.drawn);
+    emitRaw(R, `${R.kp}raw-${tag}`, tag, language, undefined, forceClose, notDefault, markup && [{ include: `#${markup.body}` }]);
+    emitRawMultiline(R, tag, language, dialects, notDefault, forceClose, markup);   // multi-line start-tag variant (one per tag, all langs inside)
   };
   // A root tag whose body is MARKUP when its attribute condition holds (`root.rawText` with `unlessAttribute`, Vue's
   // `<template>` without `lang`): a region whose content is the BODY patterns below, under the embed's `language` as its
