@@ -21,7 +21,7 @@
 // bracket NUDs (grouping, array), and mixfix LEDs (call / member / index) tried before
 // operators. buildIR THROWS on a construct outside this set rather than emit a wrong
 // parser. This is enough to derive a real JavaScript-subset parser (test/fixtures/minijs.ts).
-import { attributeAssignOf, attributeValueTexts, codeRegionOf, refuseInert, rootRawTextOf, type CodeElementRegion } from '../grammar/markup-view.ts';
+import { attributeAssignOf, attributeValueTexts, codeRegionOf, innerTagTokenPlan, refuseInert, rootRawTextOf, type CodeElementRegion } from '../grammar/markup-view.ts';
 import type { ElementRegion, Grammar, IdentifierClasses, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
@@ -812,6 +812,9 @@ export type ElementPlan = {
   tagOpenInTag: boolean;      // a tagOpen can stand in a tag (grammar-analysis.ts tagOpenInTag): code there
   tagTokens: string[];        // tried in a tag (outside type arguments) before the ordinary scan
   tagAfterEq: string[];       // of tagTokens: tried only right after the attribute assign `=` (ElementRegion.tagTokens `after`)
+  // of tagTokens: tried only right after the unit `after` when the unit before it is inside a name: no ASCII blank and
+  // none of `outside` (ElementRegion.tagTokens `inner`, markup-view.ts innerTagTokenPlan)
+  tagInner: { token: string; after: number; outside: number[] }[];
   textItems: string[];        // the text tokens that are no skip token: children items, never the ordinary scan's
   tagKw: string[];            // of tagTokens: a token that carries the literal id of the keyword its text is (its first units hold a keyword's)
   // A tag's whitespace when its own tokens take some of the engine's (grammar-analysis.ts tagBlankOf);
@@ -941,10 +944,13 @@ function elementPlanOf(grammar: Grammar, region: ElementRegion, identToken: stri
   const ascii = (x: string) => [...x].every((c) => c.charCodeAt(0) < 128);
   let root: ElementPlan['root'] = null;
   const afterEq: string[] = [];
+  const tagInner: ElementPlan['tagInner'] = [];
   if (isRoot) {
     if (region.tagName === undefined) throw new Error('portable: a root region needs elements.tagName (its tag-name position)');
     const rootRaw = rootRawTextOf(grammar);
     for (const t of region.tagTokens ?? []) if (typeof t !== 'string') {
+      // an inner tag token is tested on the two units before it (the frame step reads the source)
+      if (t.inner) { tagInner.push({ token: t.token, ...innerTagTokenPlan(region, t) }); continue; }
       // the frame step reads `=` before a tag token (the printers' test of the last token's literal)
       if (t.after !== '=') throw new Error(`portable: elements.tagTokens '${t.token}'.after: only the attribute assign '=' is carried`);
       afterEq.push(t.token);
@@ -979,7 +985,7 @@ function elementPlanOf(grammar: Grammar, region: ElementRegion, identToken: stri
     text: el.text === undefined ? null : tok(el.text, 'text'),
     closeTag: isRoot ? '' : tok(el.closeTag, 'closeTag'), selfClose: isRoot ? '' : tok(el.selfClose, 'selfClose'),
     tagOpenInTag: tagOpenInTag(grammar, region),
-    tagTokens, tagAfterEq: afterEq, tagKw,
+    tagTokens, tagAfterEq: afterEq, tagInner, tagKw,
     textItems: (el.textTokens ?? []).filter((t) => !grammar.tokens.find((x) => x.name === t.token)?.flags.includes('skip')).map((t) => t.token),
     tagBlank: tagBlankOf(grammar, region),
     textStopInRun: textStopInRun(grammar, region),
