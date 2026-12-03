@@ -46,6 +46,7 @@ import { attributeEmbeds, contentEmbeds, rawTextEmbed } from '../grammar/embeds.
 
 import { tokenPatternFirstCharSet, tokenPatternToRegex } from '../grammar/token-pattern.ts';
 import { escapeRegex } from '../grammar/grammar-utils.ts';
+import { markupOf } from '../grammar/markup-view.ts';
 import { quoteScope } from './highlight-roles.ts';
 
 // What an embed tells the lowering: the language, what tokenizes the content, the scope over it.
@@ -53,7 +54,7 @@ type EmbedOf = ContentEmbed | AttributeEmbed;
 
 interface TmCapture { name?: string; patterns?: TmRule[] }
 interface TmRule {
-  name?: string; contentName?: string; match?: string; begin?: string; end?: string; include?: string;
+  name?: string; contentName?: string; match?: string; begin?: string; end?: string; while?: string; include?: string;
   captures?: Record<string, TmCapture>; beginCaptures?: Record<string, TmCapture>; endCaptures?: Record<string, TmCapture>;
   patterns?: TmRule[];
 }
@@ -651,8 +652,26 @@ class Lowering {
     } finally { this.spec = undefined; this.specText.clear(); }
   }
 
-  contribution(c: string | { embed: string }, inj: Injection): TmRule[] {
+  contribution(c: Injection['contribute'][number], inj: Injection): TmRule[] {
     const host = inj.host?.attributeDelimiters ?? [];
+    if (typeof c !== 'string' && 'inert' in c) {
+      // the markup grammar's own inert element (generateMarkupTm), opened in the host's markup
+      const who = `injection ${inj.scopeName}, { inert }`, m = markupOf(this.g), I = m?.inert;
+      if (!I?.highlight?.scope) return fail(who, 'needs elements.inert with highlight.scope (the scope the injections are off in)');
+      const ind = inj.host?.indentedElements;
+      if (!ind) return [{ include: `#${INERT_ELEMENT_KEY}` }];
+      // a host whose element is a line (`host.indentedElements`): from the element's line, while the lines are indented
+      // deeper (or blank), the host grammar itself draws them
+      const scopes = [...new Set(inj.selector.map(s => s.scope))];
+      if (scopes.length !== 1) fail(who, `host.indentedElements draws the inert element with the host's grammar: the selector must name one host scope, not ${scopes.join(', ')}`);
+      if (host.length < 2) fail(who, 'host.indentedElements needs host.attributeDelimiters (the attribute list\'s open, separators, close)');
+      const ccs = (xs: string[]) => xs.map(cc).join('');
+      const open = escapeRegex(host[0]), close = host[host.length - 1], seps = host.slice(1, -1);
+      const quotes = m!.attributeQuotes ?? ['"', "'"];
+      const item = `(?:[^${ccs([close, ...quotes])}]${quotes.map(q => `|${escapeRegex(q)}[^${cc(q)}]*${escapeRegex(q)}`).join('')})`;
+      const attr = `(?<![^\\s${ccs([host[0], ...seps])}])(?:${tokenPatternToRegex(I.attributeName)})(?=[\\s${ccs([...seps, close, m!.attributeAssign ?? '='])}]|$)`;
+      return [{ name: suffixed(I.highlight.scope, this.suffix, this.g), begin: `^(?=([ \\t]*)(?:${tokenPatternToRegex(ind.head)})${open}${item}*?${attr})`, while: '^(?=\\1[ \\t]+\\S|[ \\t]*$)', patterns: [{ include: scopes[0] }] }];
+    }
     if (typeof c !== 'string') {
       const who = `injection ${inj.scopeName}, embed '${c.embed}'`;
       const e = attributeEmbeds(this.g).find(x => x.when.text === c.embed) ?? fail(who, `no attribute-value embed has \`when.text\` '${c.embed}'`);
@@ -681,6 +700,14 @@ class Lowering {
       ...attributeEmbeds(this.g).flatMap(e => (e.scope !== undefined || shared.embeds.has(e.when.text) ? shared.l : this).embedArms(e, [], `${who}, the embed of '${tokenPatternToRegex(e.when.text)}'`)),
       ...[...this.attributeRules(true)].flatMap(r => this.attributeArms(r, `${who}, rule ${r}`).map(({ arm, rule, scopes }) => (shared.parts.has(rule) ? shared.l : this).attributeArm(arm, rule, [], `${who}, rule ${r}`, scopes))),
     ];
+  }
+  // The attributes of an inert element's tags (`elements.inert.attributeRule`): the rule's arms, as the markup's own.
+  inertAttributes(): TmRule[] {
+    const name = this.g.elements?.inert?.attributeRule;
+    if (name === undefined) return [];
+    const who = `elements.inert.attributeRule ${name}`;
+    if (!this.rule(name)) fail(who, 'names no rule of the grammar');
+    return this.attributeArms(name, who).map(({ arm, rule, scopes }) => this.attributeArm(arm, rule, [], who, scopes));
   }
   // The text tokens of the grammar's root text (besides `skip`), as top-level patterns.
   textTokens(except: string[], shared: Contributed): TmRule[] {
@@ -782,8 +809,12 @@ interface Contributed { l: Lowering; parts: Set<string>; embeds: Set<TokenPatter
 function contributed(grammar: Grammar): Contributed {
   const cs = (grammar.manifest?.injections ?? []).flatMap(i => i.contribute);
   return { l: new Lowering(grammar, scopeLanguage(grammar)), parts: new Set(cs.filter((c): c is string => typeof c === 'string')),
-    embeds: new Set(attributeEmbeds(grammar).filter(e => cs.some(c => typeof c !== 'string' && c.embed === e.when.text)).map(e => e.when.text)) };
+    embeds: new Set(attributeEmbeds(grammar).filter(e => cs.some(c => typeof c !== 'string' && 'embed' in c && c.embed === e.when.text)).map(e => e.when.text)) };
 }
+
+/** The repository key of a markup grammar's inert element (`elements.inert`): generateMarkupTm writes it, an injection
+ *  that contributes `{ inert: true }` includes it. */
+export const INERT_ELEMENT_KEY = 'inert-element';
 
 export function generateInjections(grammar: Grammar): { files: InjectionGrammar[]; repository: Record<string, { patterns: TmRule[] }> } {
   const files: InjectionGrammar[] = [], repository: Record<string, { patterns: TmRule[] }> = {};
@@ -797,10 +828,13 @@ export function generateInjections(grammar: Grammar): { files: InjectionGrammar[
     if (scope === undefined && grammar.manifest?.injections?.length) throw new Error(`manifest.injections: the markup body of <${tag}> (elements.root.rawText) has no scope to exclude the injections from: declare its language (an embeds entry { token: '${r.token}', tag: ['${tag}'], language })`);
     return `${main} ${rootBlockScope(tag, grammar)} ${scope}`;
   }) : []);
+  // An inert element an injection opens in a host: every injection is off inside it (it draws the plain markup itself).
+  const inert = grammar.elements?.inert?.highlight?.scope;
+  const inertOff = inert !== undefined && (grammar.manifest?.injections ?? []).some(i => i.contribute.some(c => typeof c !== 'string' && 'inert' in c)) ? [suffixed(inert, suffix, grammar)] : [];
   for (const inj of grammar.manifest?.injections ?? []) {
     const l = new Lowering(grammar, suffix);
     repository[inj.repoKey] = { patterns: inj.contribute.flatMap(c => l.contribution(c, inj)) };
-    files.push({ $schema, scopeName: inj.scopeName, injectionSelector: selectorOf(inj.selector, [...l.embedScopes, ...own]), patterns: [{ include: `${main}#${inj.repoKey}` }] });
+    files.push({ $schema, scopeName: inj.scopeName, injectionSelector: selectorOf(inj.selector, [...l.embedScopes, ...own, ...inertOff]), patterns: [{ include: `${main}#${inj.repoKey}` }] });
   }
   return { files, repository };
 }
@@ -811,9 +845,9 @@ export function generateInjections(grammar: Grammar): { files: InjectionGrammar[
  * injection's suffix (the grammar's scope language), so it carries one set of scopes in a host and in these tags.
  * `valuePatterns`: drawn inside a plain quoted value (the markup's character references).
  */
-export function markupRulePatterns(grammar: Grammar, suffix: string, except: string[], valuePatterns?: TmRule[]): { attribute: TmRule[]; text: TmRule[] } {
+export function markupRulePatterns(grammar: Grammar, suffix: string, except: string[], valuePatterns?: TmRule[]): { attribute: TmRule[]; text: TmRule[]; inertAttribute: TmRule[] } {
   const l = new Lowering(grammar, suffix, valuePatterns), shared = contributed(grammar);
-  return { attribute: l.tagAttributes(shared), text: l.textTokens(except, shared) };
+  return { attribute: l.tagAttributes(shared), text: l.textTokens(except, shared), inertAttribute: l.inertAttributes() };
 }
 
 /** The rules whose context (`contextualScopes` `within`) the lowering reads: every rule reached from
