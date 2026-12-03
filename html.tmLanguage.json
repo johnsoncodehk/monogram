@@ -297,7 +297,7 @@
           "name": "entity.name.tag.html"
         }
       },
-      "end": "(</)([Ss][Cc][Rr][Ii][Pp][Tt])\\s*(>)",
+      "end": "(</)([Ss][Cc][Rr][Ii][Pp][Tt])\\s*(>)|(?=</[Ss][Cc][Rr][Ii][Pp][Tt](?:[\\s>]|$))",
       "endCaptures": {
         "1": {
           "name": "punctuation.definition.tag.begin.html"
@@ -314,8 +314,21 @@
           "include": "#raw-script-ml-shared-1"
         },
         {
-          "begin": "(?<=>)(?=[^\\n]*</[Ss][Cc][Rr][Ii][Pp][Tt](?:[\\s>]|$))",
-          "end": "(?=</[Ss][Cc][Rr][Ii][Pp][Tt](?:[\\s>]|$))",
+          "match": "(?<=>)(.+?)(?=</[Ss][Cc][Rr][Ii][Pp][Tt](?:[\\s>]|$))",
+          "captures": {
+            "1": {
+              "name": "meta.embedded.block.html source.js",
+              "patterns": [
+                {
+                  "include": "source.js"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "begin": "(?<=>)(?!</[Ss][Cc][Rr][Ii][Pp][Tt](?:[\\s>]|$))",
+          "while": "^(?!.*</[Ss][Cc][Rr][Ii][Pp][Tt](?:[\\s>]|$))",
           "contentName": "meta.embedded.block.html source.js",
           "patterns": [
             {
@@ -327,17 +340,17 @@
           ]
         },
         {
-          "begin": "(?<=>)",
-          "while": "^(?!.*</[Ss][Cc][Rr][Ii][Pp][Tt](?:[\\s>]|$))",
-          "contentName": "meta.embedded.block.html source.js",
-          "patterns": [
-            {
-              "include": "source.js"
-            },
-            {
-              "match": "(?!)"
+          "match": "^(\\s*)(\\S.*?)(?=</[Ss][Cc][Rr][Ii][Pp][Tt](?:[\\s>]|$))",
+          "captures": {
+            "2": {
+              "name": "meta.embedded.block.html source.js",
+              "patterns": [
+                {
+                  "include": "source.js"
+                }
+              ]
             }
-          ]
+          }
         }
       ]
     },
@@ -514,7 +527,7 @@
           "name": "entity.name.tag.html"
         }
       },
-      "end": "(</)([Ss][Tt][Yy][Ll][Ee])\\s*(>)",
+      "end": "(</)([Ss][Tt][Yy][Ll][Ee])\\s*(>)|(?=</[Ss][Tt][Yy][Ll][Ee](?:[\\s>]|$))",
       "endCaptures": {
         "1": {
           "name": "punctuation.definition.tag.begin.html"
@@ -531,8 +544,21 @@
           "include": "#raw-script-ml-shared-1"
         },
         {
-          "begin": "(?<=>)(?=[^\\n]*</[Ss][Tt][Yy][Ll][Ee](?:[\\s>]|$))",
-          "end": "(?=</[Ss][Tt][Yy][Ll][Ee](?:[\\s>]|$))",
+          "match": "(?<=>)(.+?)(?=</[Ss][Tt][Yy][Ll][Ee](?:[\\s>]|$))",
+          "captures": {
+            "1": {
+              "name": "meta.embedded.block.html source.css",
+              "patterns": [
+                {
+                  "include": "source.css"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "begin": "(?<=>)(?!</[Ss][Tt][Yy][Ll][Ee](?:[\\s>]|$))",
+          "while": "^(?!.*</[Ss][Tt][Yy][Ll][Ee](?:[\\s>]|$))",
           "contentName": "meta.embedded.block.html source.css",
           "patterns": [
             {
@@ -544,17 +570,17 @@
           ]
         },
         {
-          "begin": "(?<=>)",
-          "while": "^(?!.*</[Ss][Tt][Yy][Ll][Ee](?:[\\s>]|$))",
-          "contentName": "meta.embedded.block.html source.css",
-          "patterns": [
-            {
-              "include": "source.css"
-            },
-            {
-              "match": "(?!)"
+          "match": "^(\\s*)(\\S.*?)(?=</[Ss][Tt][Yy][Ll][Ee](?:[\\s>]|$))",
+          "captures": {
+            "2": {
+              "name": "meta.embedded.block.html source.css",
+              "patterns": [
+                {
+                  "include": "source.css"
+                }
+              ]
             }
-          ]
+          }
         }
       ]
     },
@@ -731,7 +757,7 @@
           "name": "entity.name.tag.html"
         }
       },
-      "end": "(</)([Tt][Ee][Xx][Tt][Aa][Rr][Ee][Aa])\\s*(>)",
+      "end": "(</)([Tt][Ee][Xx][Tt][Aa][Rr][Ee][Aa])\\s*(>)|(?=</[Tt][Ee][Xx][Tt][Aa][Rr][Ee][Aa](?:[\\s>]|$))",
       "endCaptures": {
         "1": {
           "name": "punctuation.definition.tag.begin.html"
@@ -748,8 +774,21 @@
           "include": "#raw-script-ml-shared-1"
         },
         {
-          "begin": "(?<=>)(?=[^\\n]*</[Tt][Ee][Xx][Tt][Aa][Rr][Ee][Aa](?:[\\s>]|$))",
-          "end": "(?=</[Tt][Ee][Xx][Tt][Aa][Rr][Ee][Aa](?:[\\s>]|$))",
+          "match": "(?<=>)(.+?)(?=</[Tt][Ee][Xx][Tt][Aa][Rr][Ee][Aa](?:[\\s>]|$))",
+          "captures": {
+            "1": {
+              "name": "source.embedded",
+              "patterns": [
+                {
+                  "include": "source.embedded"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "begin": "(?<=>)(?!</[Tt][Ee][Xx][Tt][Aa][Rr][Ee][Aa](?:[\\s>]|$))",
+          "while": "^(?!.*</[Tt][Ee][Xx][Tt][Aa][Rr][Ee][Aa](?:[\\s>]|$))",
           "contentName": "source.embedded",
           "patterns": [
             {
@@ -761,17 +800,17 @@
           ]
         },
         {
-          "begin": "(?<=>)",
-          "while": "^(?!.*</[Tt][Ee][Xx][Tt][Aa][Rr][Ee][Aa](?:[\\s>]|$))",
-          "contentName": "source.embedded",
-          "patterns": [
-            {
-              "include": "source.embedded"
-            },
-            {
-              "match": "(?!)"
+          "match": "^(\\s*)(\\S.*?)(?=</[Tt][Ee][Xx][Tt][Aa][Rr][Ee][Aa](?:[\\s>]|$))",
+          "captures": {
+            "2": {
+              "name": "source.embedded",
+              "patterns": [
+                {
+                  "include": "source.embedded"
+                }
+              ]
             }
-          ]
+          }
         }
       ]
     },
@@ -948,7 +987,7 @@
           "name": "entity.name.tag.html"
         }
       },
-      "end": "(</)([Tt][Ii][Tt][Ll][Ee])\\s*(>)",
+      "end": "(</)([Tt][Ii][Tt][Ll][Ee])\\s*(>)|(?=</[Tt][Ii][Tt][Ll][Ee](?:[\\s>]|$))",
       "endCaptures": {
         "1": {
           "name": "punctuation.definition.tag.begin.html"
@@ -965,8 +1004,21 @@
           "include": "#raw-script-ml-shared-1"
         },
         {
-          "begin": "(?<=>)(?=[^\\n]*</[Tt][Ii][Tt][Ll][Ee](?:[\\s>]|$))",
-          "end": "(?=</[Tt][Ii][Tt][Ll][Ee](?:[\\s>]|$))",
+          "match": "(?<=>)(.+?)(?=</[Tt][Ii][Tt][Ll][Ee](?:[\\s>]|$))",
+          "captures": {
+            "1": {
+              "name": "source.embedded",
+              "patterns": [
+                {
+                  "include": "source.embedded"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "begin": "(?<=>)(?!</[Tt][Ii][Tt][Ll][Ee](?:[\\s>]|$))",
+          "while": "^(?!.*</[Tt][Ii][Tt][Ll][Ee](?:[\\s>]|$))",
           "contentName": "source.embedded",
           "patterns": [
             {
@@ -978,17 +1030,17 @@
           ]
         },
         {
-          "begin": "(?<=>)",
-          "while": "^(?!.*</[Tt][Ii][Tt][Ll][Ee](?:[\\s>]|$))",
-          "contentName": "source.embedded",
-          "patterns": [
-            {
-              "include": "source.embedded"
-            },
-            {
-              "match": "(?!)"
+          "match": "^(\\s*)(\\S.*?)(?=</[Tt][Ii][Tt][Ll][Ee](?:[\\s>]|$))",
+          "captures": {
+            "2": {
+              "name": "source.embedded",
+              "patterns": [
+                {
+                  "include": "source.embedded"
+                }
+              ]
             }
-          ]
+          }
         }
       ]
     },

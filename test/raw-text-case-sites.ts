@@ -339,6 +339,52 @@ embedCheck('attributeLanguage: a block tag\'s attribute value is `string.quoted.
   embedCheck('modifier: the `.` of a modifier is the separator', sfcScopes(src, '.').includes(dirPunct));
 }
 
+// The pieces of an element on different lines: each element ends at its own end tag (as the parser reads it), and what
+// follows is the host's.
+{
+  // a start tag across lines with the body and the close on the `>` line: the body is bounded at the close even when the
+  // embedded language leaves a construct open there (a JS block comment; the raw text ends at `</script` all the same)
+  const toks = embedToks('<script\n type="module">a /* c</script>\n<p>y</p>');
+  embedCheck('start tag across lines, body and close on the `>` line: the close and the next tag are HTML, outside source.js',
+    !!findTok(toks, 'p', s => s.includes('entity.name.tag') && !s.includes('source.js')));
+  const outside = (src: string) => !sfcScopes(src, 'after').some(x => x.startsWith('meta.') || x === 'text.html.basic');
+  // a close tag whose `>` is on a later line ends its element: a raw block with a start tag across lines, a custom block, a
+  // nested markup tag of the block's own name (the enclosing block still ends at its own close)
+  embedCheck('close tag `>` on the next line: a raw block whose start tag is across lines ends', outside('<sty\n a="1">\nqa\n</sty\n>\nafter'));
+  embedCheck('close tag `>` on the next line: a custom block ends', outside('<blk a="1">\nqq\n</blk\n>\nafter'));
+  embedCheck('close tag `>` on the next line: a nested `<tpl>` ends, and the block after it',
+    outside('<tpl>\n<tpl a="1">x</tpl\n>\n</tpl>\nafter') && outside('<tpl>\n<tpl a="1">\n<i />\n</tpl\n  >\n<tpl />\n</tpl>\nafter'));
+  // the content before the close on its line, after a body over lines, is the body's language
+  embedCheck('start tag across lines: the content before the close on its line is the body\'s language',
+    sfcScopes('<sty\n a="1">\nqa\nqb</sty>', 'qb').includes('source.cssish') && sfcScopes('<scr\n a="1">\nqa\nqb</scr>', 'qb').includes('variable.expr'));
+}
+
+// An unquoted `lang` value is a value: it selects the dialect like a quoted one (and the default does not take it), in a
+// block on one line, over lines, with the start tag across lines, a custom block and a markup tag's raw body; a longer
+// value does not.
+{
+  const has = (src: string, text: string, scope: string) => sfcScopes(src, text).includes(scope);
+  embedCheck('unquoted `lang`: selects the dialect (block over lines, on one line, start tag across lines)',
+    has('<sty lang=scssish>\nqa\n</sty>', 'qa', 'source.scssish') && has('<sty lang=scssish>qb</sty>', 'qb', 'source.scssish')
+    && has('<sty\n lang=scssish>\nqc\n</sty>', 'qc', 'source.scssish') && has('<sty\n lang=scssish>qd</sty>', 'qd', 'source.scssish'));
+  embedCheck('unquoted `lang`: selects a custom block\'s language and a markup tag\'s raw dialect',
+    has('<cb lang=yamlish>\nqe\n</cb>', 'qe', 'source.yamlish') && has('<tpl lang=raw>\nqf\n</tpl>', 'qf', 'source.raw'));
+  embedCheck('unquoted `lang`: a dialect without a grammar is not the default embed; a longer value is the default',
+    !has('<scr lang=gone>\nfoo\n</scr>', 'foo', 'variable.expr') && has('<sty lang=scssishx>\nqa\n</sty>', 'qa', 'source.cssish'));
+}
+
+// Where a markup tag's raw default (an unlisted `lang`, drawn by the body patterns) meets the two above: an unquoted
+// unlisted value is the raw default, an unquoted listed one its dialect; over lines its close-line content is the body's,
+// and a close whose `>` is on the next line ends it.
+{
+  const dir = (src: string) => sfcScopes(src, '@').filter(x => x === 'punctuation.shorthand.dir.sfc').length === 1;
+  embedCheck('markup tag, unquoted `lang`: an unlisted value is drawn by the body patterns, a listed one is its dialect',
+    dir('<tpl lang=zzz>\n<Div @go="a" />\n</tpl>') && dir('<tpl\n lang=zzz><Div @go="a" /></tpl>') && sfcScopes('<tpl lang=pugish>\nqa\n</tpl>', 'qa').includes('text.pugish'));
+  const src = '<tpl\n lang="zzz">\n<i />\n<Div @go="a" /></tpl\n>\nafter';
+  embedCheck('markup tag, unlisted `lang`, start tag across lines: the close line\'s content is the body, a deferred `>` ends it',
+    dir(src) && !sfcScopes(src, 'after').some(x => x.startsWith('meta.') || x === 'text.html.basic'));
+}
+
 console.log(`  ${embedChecks} <script>-embed / block checks · ${embedChecks - embedFails.length} ok`);
 
 if (wrong || embedFails.length) {
