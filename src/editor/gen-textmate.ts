@@ -2060,9 +2060,14 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       return `${lit(vs[0].slice(0, n))}${opt ? `(?:${inner})?` : `(?:${inner})`}`;
     }).join('|');
   };
-  const valueIs = (vals: string[], fold = false) => {
-    const lit = fold ? caseFoldLiteralSource : escapeRegex;
-    const alt = fold ? alternation(vals, lit) : vals.map(lit).join('|'), bare = fold ? alternation(vals.filter(Boolean), lit) : vals.filter(Boolean).map(lit).join('|');
+  // A value that is one of `vals` in any quote or none, written once (a value list too long to repeat per quote form): the
+  // quotes are not paired, which only a malformed tag (`type="module'`) tells apart.
+  const listed = (vals: string[], fold = false) => {
+    const q = `[${quoteCc}]`, alt = alternation(vals.filter(Boolean), fold ? caseFoldLiteralSource : escapeRegex);
+    return `(?:${vals.includes('') ? `${q}${q}|` : ''}${q}?(?:${alt})(?=${q}|[\\s${ccClose}]|$))`;
+  };
+  const valueIs = (vals: string[]) => {
+    const alt = vals.map(escapeRegex).join('|'), bare = vals.filter(Boolean).map(escapeRegex).join('|');
     return `(?:${[...attrQuotes.map(q => `${escapeRegex(q)}(?:${alt})${escapeRegex(q)}`), ...(bare ? [`(?:${bare})(?=[\\s${ccClose}]|$)`] : [])].join('|')})`;
   };
   const langAttr = (vals: string[]) => `\\blang\\s*${assign}\\s*${valueIs(vals)}`;
@@ -2307,7 +2312,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const claimed = dialects.length ? langAttr(dialects.map(d => d.key)) : '';
     const w = embed?.languageWhen;
     if (w) dialects.push({ key: `${w.attribute}-other`, language: rawBody(token), forceClose: false, drawn: [],
-      sel: `(?<![^\\s])${w.ignoreCase ? caseFoldLiteralSource(w.attribute) : escapeRegex(w.attribute)}\\s*${assign}(?>\\s*)(?!${valueIs(w.values, w.ignoreCase)}|${c}|$)` });
+      sel: `(?<![^\\s])${w.ignoreCase ? caseFoldLiteralSource(w.attribute) : escapeRegex(w.attribute)}\\s*${assign}(?>\\s*)(?!${listed(w.values, w.ignoreCase)}|${c}|$)` });
     const notDefault = w ? dialects.at(-1)!.sel : claimed;   // a tag has `lang` dialects or `languageWhen`, not both
     // dialect regions FIRST (they require their attribute value), default LAST.
     for (const d of dialects) emitRaw(R, `${R.kp}raw-${tag}-${d.key}`, tag, d.language, d.sel, d.forceClose, '', d.drawn);

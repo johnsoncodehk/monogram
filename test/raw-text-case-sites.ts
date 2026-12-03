@@ -155,6 +155,17 @@ embedCheck('<script>: `</div>` inside a JS string does not end the embed',
   embedCheck('<script data-x="a>b">: the quoted `>` stays in the attribute value', toks.some(t => t.text.includes('b') && t.scopes.includes('string') && !t.scopes.includes('source.js')));
   embedCheck('<script data-x="a>b">: the body after the real `>` is JS (`let` storage.type, not a string)', !!findTok(toks, 'let', s => s.includes('source.js') && s.includes('storage.type') && !s.includes('string')));
 }
+// HTML: a <script>'s language is its `type`: none, empty, a JavaScript MIME type or `module` (any case) is JS; another
+// value is a data block in no language, whatever the element's shape; the element still ends at its close.
+{
+  const js = (src: string) => embedToks(src).some(t => t.scopes.includes('source.js'));
+  const shapes = (attr: string) => [`<script ${attr}>const a = 1</script>`, `<script ${attr}>\nconst a = 1\n</script>`, `<script\n ${attr}>\nconst a = 1\n</script>`, `<script\n ${attr}>const a = 1</script>`];
+  const ends = (src: string) => !!findTok(embedToks(`${src}\n<p>y</p>`), 'p', s => s.includes('entity.name.tag') && !s.includes('source.js'));
+  embedCheck('<script type>: a data block (`application/json`, `text/x-template`, `x`) is in no language and ends at its close',
+    ['type="application/json"', "type='text/x-template'", 'type=x'].every(a => shapes(a).every(src => !js(src) && ends(src))));
+  embedCheck('<script type>: none, empty, a JavaScript MIME type or `module`, in any case, is JS',
+    ['data-a="1"', 'type=""', 'type="Module"', 'type=text/javascript', "type='APPLICATION/X-JAVASCRIPT'"].every(a => shapes(a).every(js)));
+}
 if (official) {
   const off = (await loadEmbedding(officialPath))!;
   // per-character mask: is this offset inside an embedded source.js region (robust to the two
