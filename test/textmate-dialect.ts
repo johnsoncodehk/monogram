@@ -37,8 +37,8 @@ import { createParser } from '../src/interpreter/interpreter.ts';
 import type { Grammar, MarkupFacts } from '../src/grammar/types.ts';
 import dialect from './fixtures/elementdialect.ts';
 import textDialect from './fixtures/textdialect.ts';
-import vuetpl from './fixtures/vuetpl.ts';
-import html from '../html.ts';
+import vuetpl, * as V from './fixtures/vuetpl.ts';
+import html, { tokens as htmlTokens, rules as htmlRules } from '../html.ts';
 import { generateMonarch } from '../src/editor/gen-monarch.ts';
 import { generateTreeSitter } from '../src/editor/gen-tree-sitter.ts';
 
@@ -416,6 +416,51 @@ const textSrc = [
       `<a style=${q}a:\n  ${o}q${o}${q} title="t">`, 'q', 0, x => inner(x) === str); }
   rows.push({ section, id: 'the selector excludes the scopes the injection embeds (no directive inside its own expression)', status: 'pass',
     check: () => { const d = files.find(f => f.scopeName === 'vue.directives')!.injectionSelector; return { ok: d.split(', ').every(c => c.endsWith(' -source.css -source.ts.embedded.html.vue')) && d.includes('L:meta.tag -meta.attribute'), saw: d }; } });
+
+  // An inert element (`elements.inert`, Vue's `v-pre`): vuetpl with the declaration, its own markup and an injection that
+  // opens the element in the stub host. Rows: `{{ }}` and a directive inside are plain; a nested element of the same name
+  // ends at its own close (not the inert one's); text after the element is the grammar's again; the injections are off
+  // inside; the lexers refuse the declaration.
+  { const vInert = defineGrammar({
+      name: 'vuetpl', scopeName: 'text.html.vue', tokens: { ...V.tokens, AttrName: htmlTokens.AttrName }, rules: { ...V.rules, PlainAttr: htmlRules.Attr },
+      entry: V.rules.Document, scopes: V.scopes, contextualScopes: V.contextualScopes, embeds: V.embeds, markup: V.markup,
+      elements: { ...V.elements, inert: { attributeName: 'v-pre', attributeRule: 'PlainAttr', textTokens: [{ token: 'Comment' }, { token: 'Doctype' }], highlight: { scope: 'meta.inert' } } },
+      manifest: { injections: [
+        { scopeName: 'vue.interpolations', repoKey: 'vue-interpolations', contribute: [{ inert: true }, 'Interpolation'], injectTo: ['text.host'], selector: [{ scope: 'text.host' }] },
+        { scopeName: 'vue.directives', repoKey: 'vue-directives', contribute: ['Directive'], injectTo: ['text.host'], selector: [{ scope: 'meta.tag' }] },
+        // a host whose element is a line and its children the lines indented deeper (`div(v-pre)`, Pug)
+        { scopeName: 'vue.interpolations-ind', repoKey: 'vue-interpolations-ind', contribute: [{ inert: true }, 'Interpolation'], injectTo: ['text.ind'], selector: [{ scope: 'text.ind' }],
+          host: { attributeDelimiters: ['(', ',', ')'], indentedElements: { head: plus(oneOf(range('a', 'z'))) } } },
+      ] },
+    }) as Grammar;
+    const src = '<div v-pre :a="b">{{ x }}<div>{{ y }}</div>{{ z }}</div>{{ w }}';
+    const I = 'meta.inert.html.vue', IB = 'punctuation.definition.interpolation.begin.html.vue';
+    const inj = generateInjections(vInert).files;
+    const indStub = { scopeName: 'text.ind', patterns: [{ match: '^[ \\t]*[a-z]+\\([^)]*\\)', name: 'meta.tag.ind' }] };
+    const st: Record<string, object> = { 'text.host': hostStub, 'text.ind': indStub, 'text.html.vue': generateTmLanguage(vInert), 'source.ts': stubs['source.ts'], ...Object.fromEntries(inj.map(f => [f.scopeName, f])) };
+    const hreg = new Registry({
+      onigLib: Promise.resolve({ createOnigScanner: (p: string[]) => new onig.OnigScanner(p), createOnigString: (s: string) => new onig.OnigString(s) }),
+      loadGrammar: async (sc: string) => st[sc] ? parseRawGrammar(JSON.stringify(st[sc]), `${sc}.json`) : null,
+      getInjections: (sc: string) => sc === 'text.host' || sc === 'text.ind' ? inj.map(f => f.scopeName) : undefined,
+    });
+    const ind = (await hreg.loadGrammar('text.ind'))!, isrc = 'a(x, v-pre)\n  b {{ y }}\n\n  c {{ z }}\nd(title="v-pre") {{ w }}';
+    scopeRow('inert element in an indented host: `{{ }}` on a line indented under it (a blank line between) is text', 'pass', undefined, ind, isrc, '{{ z', 0, x => x.includes(I) && !x.includes(IB));
+    scopeRow('inert element in an indented host: it ends at the next line not indented deeper; `v-pre` in a value is no attribute', 'pass', undefined, ind, isrc, '{{ w', 0, x => !x.includes(I) && inner(x) === IB);
+    const own = (await hreg.loadGrammar('text.html.vue'))!, h = (await hreg.loadGrammar('text.host'))!;
+    scopeRow('inert element: a directive of its start tag is a plain attribute', 'pass', undefined, own, src, ':a', 0, x => x.includes(I) && inner(x) === 'entity.other.attribute-name.html');
+    scopeRow('inert element: `{{ }}` after a nested element of the same name is text (that close ends the nested one)', 'pass', undefined, own, src, '{{ z', 0, x => x.includes(I) && !x.includes(IB));
+    scopeRow('inert element: `{{ }}` after its own close is the grammar\'s again', 'pass', undefined, own, src, '{{ w', 0, x => !x.includes(I) && inner(x) === IB);
+    // Vue reads a DOCTYPE and character references inside the element as anywhere (`inert.textTokens`, the entities)
+    scopeRow('inert element: a DOCTYPE inside is the declaration', 'pass', undefined, own, '<div v-pre><!DOCTYPE html>{{ x }}</div>', 'DOCTYPE', 0, x => x.includes(I) && inner(x).startsWith('entity.name.tag'));
+    scopeRow('inert element: a character reference inside is one', 'pass', undefined, own, '<div v-pre>&amp; {{ x }}</div>', 'amp', 0, x => x.includes(I) && x.some(s => s.startsWith('constant.character.entity')));
+    // an element left open inside (Vue: error 24, the parent's close closes it) ends where its parent does
+    scopeRow('inert element: an element left open inside ends at the inert element\'s close', 'pass', undefined, own, '<div v-pre><p>{{ x }}</div>{{ w }}', '{{ w', 0, x => !x.includes(I) && inner(x) === IB);
+    scopeRow('inert element in a host: no directive and no `{{ }}` inside, the injection opens it', 'pass', undefined, h, src, ':a', 0, x => x.includes(I) && !x.some(s => s.startsWith('meta.attribute.directive')));
+    scopeRow('inert element in a host: `{{ }}` inside is text', 'pass', undefined, h, src, '{{ z', 0, x => x.includes(I) && !x.includes(IB));
+    scopeRow('inert element in a host: `{{ }}` after it is the injection\'s again', 'pass', undefined, h, src, '{{ w', 0, x => !x.includes(I) && inner(x) === IB);
+    rows.push({ section, id: 'inert element: the lexers refuse it (they do not run it yet)', status: 'pass', check: () => {
+      try { createParser(vInert); return { ok: false, saw: 'no error' }; } catch (e) { const m = (e as Error).message; return { ok: m.includes('elements.inert'), saw: m }; }
+    } }); }
 
   // Refusals: a part the lowering cannot render is an error naming it, never a wrong pattern.
   const throwsRow = (id: string, f: () => unknown, want: RegExp) => rows.push({ section, id, status: 'pass', check: () => { try { f(); return { ok: false, saw: 'did not throw' }; } catch (e) { const m = (e as Error).message; return { ok: want.test(m), saw: m }; } } });

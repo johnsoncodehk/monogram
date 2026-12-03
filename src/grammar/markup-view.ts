@@ -80,6 +80,13 @@ export const templateBodyMoved = 'markup.templateBody: a root tag whose body is 
   + '`nests` has nothing left to state, and `componentName` neither (a capitalised tag is an ordinary tag of the body; '
   + 'declare `elements.voidTags.ignoreCase: false` and leave `rawText.ignoreCase` out for Vue\'s case-sensitive names)';
 
+/** The refusal of `elements.inert` by a lexer: the lexers do not run it yet (owed, docs/REGIONS.md "Owed"), and a lexer
+ *  that ignored it would read an inert element's `{{ }}` and attributes as the grammar's own while the highlighter draws
+ *  them plain. `who`: the lexer. */
+export function refuseInert(el: Pick<ElementRegion, 'inert'> | undefined, who: string): void {
+  if (el?.inert) throw new Error(`${who}: elements.inert is not run by the lexers yet (an inert element's start tag and subtree read with its own attribute rule and text tokens): only the TextMate grammar renders it`);
+}
+
 /** What only the markup TextMate grammar renders of the view, refused by name for another generator. */
 export function refuseTemplateFacts(m: MarkupConfig, generator: string): void {
   const what = [
@@ -87,6 +94,7 @@ export function refuseTemplateFacts(m: MarkupConfig, generator: string): void {
     ...(m.rawText?.ignoreCase === false ? ['case-sensitive raw-text names'] : []),
     ...(m.rawText?.ignoreSelfClose === false ? ['a raw-text tag that may self-close'] : []),
     ...(m.tagNames || m.rootTagNames ? ['tag-name scopes (`highlight.tagName`)'] : []),
+    ...(m.inert ? ['inert elements (`elements.inert`)'] : []),
   ];
   if (what.length) throw new Error(`${generator}: ${what.join(', ')}: only the TextMate grammar renders it so far (the root region's generators, landing 7)`);
 }
@@ -128,6 +136,7 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
   const others = (el.textTokens ?? []).slice(1).map((t) => grammar.tokens.find((d) => d.name === t.token) ?? no(`no token named '${t.token}'`));
   const declarations = others.filter((t) => t.declaration).map(declarationPieces);
   const more = others.filter((t) => !t.declaration).map((t) => t.name);
+  for (const t of el.inert?.textTokens ?? []) if (!grammar.tokens.some((x) => x.name === t.token)) no(`inert.textTokens: no token named '${t.token}'`);
   // the key order is the one the markup declarations had: the generators print in it
   const out: MarkupConfig = {
     textToken: el.text!,
@@ -151,6 +160,7 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
     ...(facts.entity ? { entity: facts.entity } : {}),
     ...(el.voidTags ? { voidTags: el.voidTags.tags, voidNameToken: el.voidTags.token, ...(el.voidTags.ignoreCase ? {} : { voidTagsExact: true as const }) } : {}),
     ...(facts.optionalEndTags ? { optionalEndTags: facts.optionalEndTags } : {}),
+    ...(el.inert ? { inert: el.inert } : {}),
   };
   return out;
 }

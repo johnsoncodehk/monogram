@@ -21,7 +21,7 @@
 // bracket NUDs (grouping, array), and mixfix LEDs (call / member / index) tried before
 // operators. buildIR THROWS on a construct outside this set rather than emit a wrong
 // parser. This is enough to derive a real JavaScript-subset parser (test/fixtures/minijs.ts).
-import { attributeAssignOf, attributeValueTexts, codeRegionOf, rootRawTextOf, type CodeElementRegion } from '../grammar/markup-view.ts';
+import { attributeAssignOf, attributeValueTexts, codeRegionOf, refuseInert, rootRawTextOf, type CodeElementRegion } from '../grammar/markup-view.ts';
 import type { ElementRegion, Grammar, IdentifierClasses, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
@@ -898,6 +898,7 @@ function elementPlanOf(grammar: Grammar, region: ElementRegion, identToken: stri
     return name;
   };
   if (grammar.newline) throw new Error('portable: elements with newline mode are out of scope');
+  refuseInert(region, 'portable');
   if (isRoot && (region.typeParameters || region.hole || region.closeTag !== undefined || region.selfClose !== undefined)) throw new Error('portable: a root region with type parameters, holes, a close-tag or a self-close token is out of scope');
   const always = !isRoot && tagOpenOnlyOpensTags(grammar, el);
   const tp = el.typeParameters;

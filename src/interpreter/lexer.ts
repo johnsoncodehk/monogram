@@ -15,7 +15,7 @@
 // a newline-mode NEWLINE spans its line break).
 // Flag bits: 1 newlineBefore, 2 commentBefore, 4 multilineFlowBefore, 8 '(' heads a control
 // group. test/lexer-verify.ts gates the output against the golden token streams.
-import { markupOf, codeRegionOf, rootRawTextOf, attributeAssignOf, attributeValueTexts, type CodeElementRegion } from '../grammar/markup-view.ts';
+import { markupOf, codeRegionOf, rootRawTextOf, attributeAssignOf, attributeValueTexts, refuseInert, type CodeElementRegion } from '../grammar/markup-view.ts';
 import type { Grammar, ElementRegion, IndentConfig, NewlineConfig, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { collectLiterals, gtComposites, isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { type Directives, directivesOf, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
@@ -230,6 +230,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
   if (root && (el!.typeParameters || spec.elementDirectives)) throw new Error('elements (root): type parameters and directives are read only in a region entered from code');
   if (el && !root && (el.closeTag === undefined || el.selfClose === undefined || el.hole === undefined)) throw new Error('elements: a region entered from code needs closeTag, selfClose and hole');
   if (el?.voidTags && el.tagName === undefined) throw new Error('elements.voidTags: needs elements.tagName (the void test reads the tag name)');
+  refuseInert(el, 'lexer');
   // a tag token's name; an entry with \`after\` is tried only right after that literal
   const tagTokName = (e: string | { token: string; after: string }) => (typeof e === 'string' ? e : e.token);
   // a lexer that speculating on a type-parameter signature: inside it, an error is the verdict,

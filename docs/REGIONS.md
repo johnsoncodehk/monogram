@@ -616,3 +616,9 @@ Directive openers and continuations are derived from the grammar ("Directives").
   alternatives with disjoint first units) broke edited = fresh on 100 of 875 html edits and is not
   shipped; trigger: the next change to the relex look plan.
 - Re-measuring the five undecidable JSX shapes on a larger TSX corpus.
+- An inert element (`elements.inert`, Vue's `v-pre`: an element whose start tag carries the attribute, and its
+  subtree, read as plain markup: every attribute by `inert.attributeRule`, only `inert.textTokens` in its text,
+  up to its own close tag counted by name) is drawn by the TextMate grammar only; the JS and portable lexers
+  refuse the declaration (`refuseInert`). Owed: a frame bit set when a start tag's attribute matches, read by
+  the attribute and text-token arms, cleared when the element's frame pops. Trigger: the Vue grammar moving
+  into the repository with a parser, or any grammar that parses with `elements.inert`.
