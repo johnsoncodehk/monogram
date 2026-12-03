@@ -1429,7 +1429,7 @@
                   "name": "source.css",
                   "patterns": [
                     {
-                      "include": "#property-value-css-list-fpff"
+                      "include": "source.css#rule-list-innards"
                     }
                   ]
                 },
@@ -1443,7 +1443,7 @@
                   "name": "source.css",
                   "patterns": [
                     {
-                      "include": "#property-value-css-list-emyw"
+                      "include": "source.css#rule-list-innards"
                     }
                   ]
                 },
@@ -1474,7 +1474,7 @@
               "contentName": "source.css",
               "patterns": [
                 {
-                  "include": "#property-value-css-list-irtx"
+                  "include": "#source-css-rule-list-innards-list-qjrh"
                 }
               ]
             },
@@ -1497,7 +1497,7 @@
               "contentName": "source.css",
               "patterns": [
                 {
-                  "include": "#property-value-css-list-aoeb"
+                  "include": "#source-css-rule-list-innards-list-uafl"
                 }
               ]
             },
@@ -1520,7 +1520,7 @@
                       "name": "source.css",
                       "patterns": [
                         {
-                          "include": "#property-value-css-list-fpff"
+                          "include": "source.css#rule-list-innards"
                         }
                       ]
                     },
@@ -1534,7 +1534,7 @@
                       "name": "source.css",
                       "patterns": [
                         {
-                          "include": "#property-value-css-list-emyw"
+                          "include": "source.css#rule-list-innards"
                         }
                       ]
                     },
@@ -1562,7 +1562,7 @@
                   "contentName": "source.css",
                   "patterns": [
                     {
-                      "include": "#property-value-css-list-irtx"
+                      "include": "#source-css-rule-list-innards-list-qjrh"
                     }
                   ]
                 },
@@ -1582,7 +1582,7 @@
                   "contentName": "source.css",
                   "patterns": [
                     {
-                      "include": "#property-value-css-list-aoeb"
+                      "include": "#source-css-rule-list-innards-list-uafl"
                     }
                   ]
                 }
@@ -1811,96 +1811,6 @@
         }
       ]
     },
-    "property-value-css-list-fpff": {
-      "patterns": [
-        {
-          "begin": "(:)\\s*",
-          "beginCaptures": {
-            "1": {
-              "name": "punctuation.separator.key-value.css"
-            }
-          },
-          "end": "(?:\\s*(;)|\\s*(?=}|\\)))|(?=\")",
-          "endCaptures": {
-            "1": {
-              "name": "punctuation.terminator.rule.css"
-            }
-          },
-          "contentName": "meta.property-value.css",
-          "patterns": [
-            {
-              "match": "((?:(?!(?:\\s*(;)|\\s*(?=}|\\))))(?!\").)*)(?=\")",
-              "captures": {
-                "1": {
-                  "patterns": [
-                    {
-                      "include": "source.css#comment-block"
-                    },
-                    {
-                      "include": "source.css#property-values"
-                    }
-                  ]
-                }
-              }
-            },
-            {
-              "include": "source.css#comment-block"
-            },
-            {
-              "include": "source.css#property-values"
-            }
-          ]
-        },
-        {
-          "include": "source.css#rule-list-innards"
-        }
-      ]
-    },
-    "property-value-css-list-emyw": {
-      "patterns": [
-        {
-          "begin": "(:)\\s*",
-          "beginCaptures": {
-            "1": {
-              "name": "punctuation.separator.key-value.css"
-            }
-          },
-          "end": "(?:\\s*(;)|\\s*(?=}|\\)))|(?=')",
-          "endCaptures": {
-            "1": {
-              "name": "punctuation.terminator.rule.css"
-            }
-          },
-          "contentName": "meta.property-value.css",
-          "patterns": [
-            {
-              "match": "((?:(?!(?:\\s*(;)|\\s*(?=}|\\))))(?!').)*)(?=')",
-              "captures": {
-                "1": {
-                  "patterns": [
-                    {
-                      "include": "source.css#comment-block"
-                    },
-                    {
-                      "include": "source.css#property-values"
-                    }
-                  ]
-                }
-              }
-            },
-            {
-              "include": "source.css#comment-block"
-            },
-            {
-              "include": "source.css#property-values"
-            }
-          ]
-        },
-        {
-          "include": "source.css#rule-list-innards"
-        }
-      ]
-    },
     "tag-html-jzmd": {
       "name": "meta.tag.html",
       "begin": "\\G",
@@ -1913,56 +1823,6 @@
       "patterns": [
         {
           "include": "#attribute"
-        }
-      ]
-    },
-    "property-value-css-list-irtx": {
-      "patterns": [
-        {
-          "match": "([^\"]*)(?=\")",
-          "captures": {
-            "1": {
-              "patterns": [
-                {
-                  "include": "#property-value-css-list-fpff"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "begin": "\\G",
-          "while": "^(?![^\"]*\")",
-          "patterns": [
-            {
-              "include": "#property-value-css-list-fpff"
-            }
-          ]
-        }
-      ]
-    },
-    "property-value-css-list-aoeb": {
-      "patterns": [
-        {
-          "match": "([^']*)(?=')",
-          "captures": {
-            "1": {
-              "patterns": [
-                {
-                  "include": "#property-value-css-list-emyw"
-                }
-              ]
-            }
-          }
-        },
-        {
-          "begin": "\\G",
-          "while": "^(?![^']*')",
-          "patterns": [
-            {
-              "include": "#property-value-css-list-emyw"
-            }
-          ]
         }
       ]
     },
@@ -2011,6 +1871,56 @@
           "patterns": [
             {
               "include": "source.js"
+            }
+          ]
+        }
+      ]
+    },
+    "source-css-rule-list-innards-list-qjrh": {
+      "patterns": [
+        {
+          "match": "([^\"]*)(?=\")",
+          "captures": {
+            "1": {
+              "patterns": [
+                {
+                  "include": "source.css#rule-list-innards"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "begin": "\\G",
+          "while": "^(?![^\"]*\")",
+          "patterns": [
+            {
+              "include": "source.css#rule-list-innards"
+            }
+          ]
+        }
+      ]
+    },
+    "source-css-rule-list-innards-list-uafl": {
+      "patterns": [
+        {
+          "match": "([^']*)(?=')",
+          "captures": {
+            "1": {
+              "patterns": [
+                {
+                  "include": "source.css#rule-list-innards"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "begin": "\\G",
+          "while": "^(?![^']*')",
+          "patterns": [
+            {
+              "include": "source.css#rule-list-innards"
             }
           ]
         }

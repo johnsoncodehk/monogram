@@ -516,8 +516,6 @@ const textSrc = [
       const r = JSON.stringify((mini(A, {}, [{ embed: 'style' }], { embeds: [{ token: Val, when: { sibling: word, text: 'style' }, language: 'source.css', valuePatterns: [{ include: 'source.css#x' }] }] })() as ReturnType<typeof generateInjections>).repository);
       return { ok: r.includes('"include":"source.css#x"') && !r.includes('"include":"source.css"'), saw: r.slice(0, 300) };
     } });
-    throwsRow('refused: a value region that endsWithValue whose end refers to its begin', mini(A, {}, [{ embed: 'style' }], { embeds: [{ token: Val, when: { sibling: word, text: 'style' }, language: 'source.css', valuePatterns: [{ begin: '(\\()', end: '\\1', endsWithValue: true }] }] }),
-      /a value region that endsWithValue has an end referring to its begin/);
     const Stray = rule(() => [[word]]);
     throwsRow('refused: a content embed within a rule the grammar does not declare', mini(A, {}, ['Attr'], { embeds: [{ token: Val, within: Stray, language: 'source.ts' }] }), /embeds: an entry's within is not one of the grammar's rules/); }
   // The markup grammar's own tags use the same lowering: a shape it cannot render is refused by name there too.

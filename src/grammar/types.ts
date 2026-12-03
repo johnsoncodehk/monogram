@@ -206,8 +206,7 @@ export interface AttributeEmbed {
   // EXPLICIT list of TextMate patterns that REPLACES `include` inside the value span (the quote
   // bounding is unchanged), for a value that is a small grammar of its own (Vue `generic="…"`: a TS
   // type-PARAMETER list, comments + a variance keyword + types + commas + `=` defaults, mirroring
-  // the hand-written `vue-directives-generic-attr` through `source.ts#comment` / `#type` / ...). An entry may be a region
-  // (`ValueRegion`): a foreign region restated so that it ends where the value ends (html.ts's `styleValuePatterns`).
+  // the hand-written `vue-directives-generic-attr` through `source.ts#comment` / `#type` / ...).
   valuePatterns?: ValuePattern[];
   // Attribute value, TextMate only: the quoted value keeps the string scope an unembedded value has
   // (`string.quoted.double.<suffix>`) over its quotes and the embedded content, as VS Code's HTML draws an
@@ -575,23 +574,8 @@ export interface RepoAlias {
   match?: string;     // inline pattern
 }
 
-/** An attribute value's pattern (`AttributeEmbed.valuePatterns`): a reuse / inline match, or a region. */
-export type ValuePattern = RepoAlias | ValueRegion;
-/** A TextMate begin / end region inside an attribute value, passed through as data. `endsWithValue`: the region ends,
- *  at the latest, where the value ends (its close delimiter), whatever its own `end` says: the fact that an embedded
- *  language's construct does not outlive the attribute that holds it, though its own grammar would read the value's
- *  close as its content (CSS's property value reads `"` as a CSS string). The lowering ends it there and, on the line
- *  that holds the close, draws its text up to the close confined to that text, unless its own `end` comes first. */
-export interface ValueRegion {
-  begin: string;
-  end: string;
-  beginCaptures?: Record<string, { name: string }>;
-  endCaptures?: Record<string, { name: string }>;
-  name?: string;
-  contentName?: string;
-  patterns?: ValuePattern[];
-  endsWithValue?: true;
-}
+/** An attribute value's pattern (`AttributeEmbed.valuePatterns`): a reuse / inline match. */
+export type ValuePattern = RepoAlias;
 
 /**
  * Opt-in indentation-sensitive tokenization (YAML / Python-like). When a grammar declares
