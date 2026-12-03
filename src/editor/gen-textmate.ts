@@ -2116,6 +2116,23 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
   // pattern the region stays, ends where its `end`/`while` says, and the body is plain text inside it. The
   // region's own `begin` decides what it claims; whether the embedded grammar loads does not.
   const keepRegion: TmPattern = { match: '(?!)' };
+  // A raw body CAPTURED up to its close (a body that shares its line with the close: the embed cannot reach across it),
+  // drawn by `patterns`. TextMate re-reads a capture from the capture's start with no anchor, so a construct of the embed
+  // anchored at the body's start (`\G`, as a region begun after `>` has it: markdown's `(?:^|\G)` heading) would never
+  // match. The capture is therefore read through a zero-width region begun at its start: inside it `\G` holds there, and
+  // the region and the embed stop at the capture's end, the end of the text the capture is re-read in (`$`). One
+  // repository rule per body (the captures of one embed share it).
+  const capturedBodies = new Map<string, string>();
+  const bodyCapture = (name: string | undefined, patterns: TmPattern[]) => {
+    const id = JSON.stringify(patterns);
+    let key = capturedBodies.get(id);
+    if (!key) {
+      key = `captured-body-${capturedBodies.size + 1}`;
+      capturedBodies.set(id, key);
+      repository[key] = { begin: '(?=[\\s\\S])', end: '$', patterns };
+    }
+    return { ...(name ? { name } : {}), patterns: [{ include: `#${key}` }] };
+  };
   // A set of raw-text rules: `sfx` ends their scopes, `kp` prefixes their repository keys, `out` receives their
   // includes; `fold`: the tag name matches case-insensitively; `selfCloses`: a self-closed start tag opens no body.
   // `region`: the set draws the region's raw-text elements (not the root's own list); `meta`: the scope around an embedded
@@ -2169,7 +2186,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     const attrs = sel
       ? `(${attrRun}${sel}${attrRun})`                           // the start tag carries the dialect's attribute value
       : `${claimed ? `(?!${attrRun}${claimed})` : ''}(${attrRun})`;
-    const bodyCap = { name: bodyScope(R, embed), patterns: drawn ?? [{ include: embed }] }; // capture re-tokenized as the embed
+    const bodyCap = bodyCapture(bodyScope(R, embed), drawn ?? [{ include: embed }]); // capture re-tokenized as the embed
     // (1) single-line `<tag …>BODY</tag>` — one regex bounds the body at `</tag>` (so even
     //     a mid-construct embed can't escape), body + attrs re-tokenized via capture-embed.
     repository[`${key}-inline`] = {
@@ -2225,6 +2242,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     // (3) a forceClose body's CLOSE LINE with leading content: `BODY</tag>`, the start tag on an earlier line (so not the
     //     `-inline` shape), the line the `while` dropped. BODY is captured up to the close and run through the embed in
     //     ISOLATION, so the embed's greedy line comment / regex / unterminated construct cannot reach across the close.
+    //     BODY is taken from the line start, its indentation included, so the embed's line-start constructs (`^`) hold.
     //     BODY needs >= 1 char (a bare close line stays on the force-unwind path) and is a tempered run `(?:(?!<tag\b).)+?`
     //     so the rule cannot fire on a one-line `<tag>…</tag>` nor swallow a following block's start tag. The close-line
     //     rules key on the TAG only (a close line carries no `lang=`): emitted ONCE, on the lang-less call, with the default
@@ -2232,15 +2250,15 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     if (forceClose && sel === undefined) {
       repository[`${key}-close`] = {
         name: `meta.${tag}.${sfx}`,
-        match: `^(\\s*)((?:(?!${o}${tagRe}\\b).)+?)(${o}${slash})(${tagRe})\\s*(${c})`,
-        captures: { '2': bodyCap, '3': { name: sOpen }, '4': { name: sName(4) }, '5': { name: sClose } },
+        match: `^(\\s*(?:(?!${o}${tagRe}\\b).)+?)(${o}${slash})(${tagRe})\\s*(${c})`,
+        captures: { '1': bodyCap, '2': { name: sOpen }, '3': { name: sName(3) }, '4': { name: sClose } },
       };
       // (3b) the same with the close's `>` DEFERRED to a later line (tmbundle#97): `begin` at `</tag` with only whitespace
       //      after it, `end` at the deferred `>`.
       repository[`${key}-close-ml`] = {
         name: `meta.${tag}.${sfx}`,
-        begin: `^(\\s*)((?:(?!${o}${tagRe}\\b).)+?)(${o}${slash})(${tagRe})(?=\\s*$)`,
-        beginCaptures: { '2': bodyCap, '3': { name: sOpen }, '4': { name: sName(4) } },
+        begin: `^(\\s*(?:(?!${o}${tagRe}\\b).)+?)(${o}${slash})(${tagRe})(?=\\s*$)`,
+        beginCaptures: { '1': bodyCap, '2': { name: sOpen }, '3': { name: sName(3) } },
         end: `(${c})`, endCaptures: { '1': { name: sClose } },
       };
       R.out.push({ include: `#${key}-close` });
@@ -2270,12 +2288,12 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
     // through the embed in isolation (the `-inline` twin), so a construct the embed leaves open there cannot reach across
     // the close: a region's lookahead `end` is not tried while the embed's own region is innermost. A body over lines is
     // the region `bodyBound` gives (an empty body, `></tag`, opens nothing); a forceClose body's `while` drops the close's
-    // line, whose content before the close is then captured (the `-close` twin; its leading whitespace stays outside).
+    // line, whose content before the close is then captured (the `-close` twin; from the line start, so the embed's `^` holds).
     // `drawn`: the patterns that draw the body when they are not the embed's grammar.
     const content = (embed: string, fc: boolean, drawn?: TmPattern[]): TmPattern[] => [
-      { match: `(?<=${c})(.+?)(?=${closeAhead})`, captures: { '1': { name: bodyScope(R, embed), patterns: drawn ?? [{ include: embed }] } } },
+      { match: `(?<=${c})(.+?)(?=${closeAhead})`, captures: { '1': bodyCapture(bodyScope(R, embed), drawn ?? [{ include: embed }]) } },
       { begin: `(?<=${c})(?!${closeAhead})`, ...bodyBound(R, closeAhead, embed, fc, drawn) },
-      ...(fc ? [{ match: `^(\\s*)(\\S.*?)(?=${closeAhead})`, captures: { '2': { name: bodyScope(R, embed), patterns: drawn ?? [{ include: embed }] } } }] : []),
+      ...(fc ? [{ match: `^(\\s*\\S.*?)(?=${closeAhead})`, captures: { '1': bodyCapture(bodyScope(R, embed), drawn ?? [{ include: embed }]) } }] : []),
     ];
     // the attr phase stops at a dialect's attribute (`claimed`); for a MARKUP body's tag also at a `lang` whose value makes
     // the body raw (the default embed)
@@ -2330,7 +2348,7 @@ function generateMarkupTm(grammar: Grammar, grammarName: string, scopeName: stri
       // the region would draw it, except that a construct the embed opens before the close on that line (a `{`, a
       // string) cannot reach across it: the block ends at its own close, as the raw text does.
       end: `(.*?)(?:(${o}${slash})(\\2)\\s*(${c})|(?=${o}${slash}\\2(?:[\\s${ccClose}]|$)))`,
-      endCaptures: { '1': { name: scope, patterns: [{ include: scope }] }, '2': { name: sOpen }, '3': { name: sName(3) }, '4': { name: sClose } },
+      endCaptures: { '1': bodyCapture(scope, [{ include: scope }]), '2': { name: sOpen }, '3': { name: sName(3) }, '4': { name: sClose } },
       contentName: scope,
       patterns: embedPatterns(scope),
     };
