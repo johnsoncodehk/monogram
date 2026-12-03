@@ -11,6 +11,7 @@
 // `parse5` on well-formed input. See memory: html-vue-markup.
 import { type EmbedDecl, type RuleRef, type ValuePattern, type TokenRef, token, rule, defineGrammar, many, opt, alt, altPattern, seq, oneOf, noneOf, range, anyChar, star, plus, notFollowedBy, end } from './src/api.ts';
 import type { ElementRegion, MarkupFacts } from './src/grammar/types.ts';
+import { readFileSync } from 'node:fs';
 
 // ── Tokens ──
 // ASCII word chars [A-Za-z0-9_] — NOT `\w` (Oniguruma treats `\w` as Unicode-aware); tag
@@ -200,13 +201,20 @@ export const embeds: EmbedDecl[] = [
   { token: AttrValue, when: { sibling: AttrName, text: seq('on', plus(word)) }, language: 'source.js', string: true },
   { token: AttrValue, when: { sibling: AttrName, text: 'style' }, language: 'source.css', valuePatterns: styleValuePatterns, scope: 'meta.attribute.style' },
 ];
+// HTML's named character references: the table, as data (its `source` names where it comes from).
+const references: { names: string[]; legacy: string[] } = JSON.parse(readFileSync(new URL('./html-character-references.json', import.meta.url), 'utf8'));
 // The highlight and parser facts of HTML markup (the markup view, `markupOf`, adds the lexing facts above).
 export const markup: MarkupFacts = {
   attributeLanguage: 'html',     // attribute scopes end `.html` — also in a dialect built on this config (Vue's block tags)
-  // Character entities (`&amp;`, `&#169;`, `&#xAB;`) in text — lifted out of the text blob and
-  // scoped individually, like the official grammar (textmate/html.tmbundle#81). Highlight-only.
+  // Character references (`&amp;`, `&#169;`, `&#xAB;`) in text and attribute values — lifted out of the text blob and
+  // scoped individually, like the official grammar (textmate/html.tmbundle#81). Highlight-only. A named reference is
+  // one of HTML's table (html-character-references.json, WHATWG's named character references): `&bogus;` is text.
+  // The legacy names are references without `;` too (WHATWG §13.2.5.73), in an attribute value not before `=` or an
+  // ASCII alphanumeric.
   entity: {
     prefix: '&', terminator: ';', numericMarker: '#', hexMarker: 'x',
+    names: references.names,
+    unterminated: { names: references.legacy, notBeforeInValue: oneOf('=', range('a', 'z'), range('A', 'Z'), range('0', '9')) },
     namedScope: 'constant.character.entity.named.html',
     numericScope: 'constant.character.entity.html',
     punctuationScope: 'punctuation.definition.entity.html',
