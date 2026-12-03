@@ -17,6 +17,7 @@ import { createParser } from '../src/interpreter/interpreter.ts';
 import type { Grammar } from '../src/grammar/types.ts';
 import template from './fixtures/vuetpl.ts';
 import sfc from './fixtures/vuesfc.ts';
+import { INERT_TEMPLATE as TEMPLATE, INERT_SFC as SFC } from './inert-cases.ts';
 
 type Cst = { rule?: string; tokenType?: string; offset: number; end: number; children?: Cst[] };
 const parsers = new Map<Grammar, ReturnType<typeof createParser>>();
@@ -52,48 +53,6 @@ export function summary(grammar: Grammar, src: string): string {
   for (const c of tree.children!) if (c.rule === 'Element') el(c);
   return out.join(' ');
 }
-
-const TEMPLATE: [string, string][] = [
-  ["<div v-pre>{{ a }}</div><p>{{ b }}</p>", "{ee} div[a:v-pre]{t} p[]{i}"],
-  ["<div v-pre><div>{{ a }}</div>{{ b }}</div><p :x=\"y\">{{ c }}</p>", "{ee} div[a:v-pre]{et} div[]{t} p[d::x=y]{i}"],
-  ["<div v-pre><div><div :a=\"b\"></div></div><i @c=\"d\"></i></div><b :e=\"f\"></b>", "{ee} div[a:v-pre]{ee} div[]{e} div[a::a=b]{} i[a:@c=d]{} b[d::e=f]{}"],
-  ["<div :a=\"b\" @c=\"d\" v-pre #s v-if=\"x\">{{ a }}</div>", "{e} div[a::a=b a:@c=d a:v-pre a:#s a:v-if=x]{t}"],
-  ["<div v-pre=\"x\" :a=\"b\">{{ a }}</div><i :a=\"b\"></i>", "{ee} div[a:v-pre=x a::a=b]{t} i[d::a=b]{}"],
-  ["<div v-pre.mod :a=\"b\">{{ a }}</div><i :a=\"b\"></i>", "{ee} div[a:v-pre.mod a::a=b]{t} i[d::a=b]{}"],
-  ["<div v-pre:arg :a=\"b\">{{ a }}</div><i :a=\"b\"></i>", "{ee} div[a:v-pre:arg a::a=b]{t} i[d::a=b]{}"],
-  ["<div v-prefix :a=\"b\">{{ a }}</div>", "{e} div[d:v-prefix d::a=b]{i}"],
-  ["<div data-v-pre :a=\"b\">{{ a }}</div>", "{e} div[a:data-v-pre d::a=b]{i}"],
-  ["<div a=\"v-pre\" :a=\"b\">{{ a }}</div>", "{e} div[a:a=v-pre d::a=b]{i}"],
-  ["<div a=v-pre :b=\"c\">{{ a }}</div>", "{e} div[a:a=v-pre d::b=c]{i}"],
-  ["<div a = 'x>' v-pre :b=\"c\">{{ a }}</div><i :a=\"b\">{{ z }}</i>", "{ee} div[a:a=x> a:v-pre a::b=c]{t} i[d::a=b]{i}"],
-  ["<br v-pre :a=\"b\"><i :a=\"b\">{{ z }}</i>", "{ee} br[a:v-pre a::a=b]{} i[d::a=b]{i}"],
-  ["<img v-pre :src=\"raw\">{{ z }}<i :a=\"b\"></i>", "{eie} img[a:v-pre a::src=raw]{} i[d::a=b]{}"],
-  ["<div v-pre :a=\"b\"/>{{ z }}<i :a=\"b\"></i>", "{eie} div[a:v-pre a::a=b]{} i[d::a=b]{}"],
-  ["<div v-pre><br :a=\"b\"><img :c=\"d\"/><hr>{{ a }}</div><i :a=\"b\">{{ z }}</i>", "{ee} div[a:v-pre]{eeet} br[a::a=b]{} img[a::c=d]{} hr[]{} i[d::a=b]{i}"],
-  ["<div v-pre><i :a=\"b\"/>{{ a }}</div><i :a=\"b\">{{ z }}</i>", "{ee} div[a:v-pre]{et} i[a::a=b]{} i[d::a=b]{i}"],
-  ["<div\n  :a=\"b\"\n  v-pre\n  @c=\"d\"\n>{{ a }}</div>\n<i :a=\"b\">{{ z }}</i>", "{ee} div[a::a=b a:v-pre a:@c=d]{t} i[d::a=b]{i}"],
-  ["<div v-pre><!-- c {{ x }} --><span :a=\"b\">t &amp; u</span></div>", "{e} div[a:v-pre]{ce} span[a::a=b]{t}"],
-  ["<div v-pre><MyComp v-if=\"x\" :a=\"b\">{{ a }}</MyComp><template #s>{{ b }}</template></div><MyComp :a=\"b\"/>", "{ee} div[a:v-pre]{ee} MyComp[a:v-if=x a::a=b]{t} template[a:#s]{t} MyComp[d::a=b]{}"],
-  ["<div v-pre><script>a < b {{ c }}</script><style>.a{}</style></div><i :a=\"b\">{{ z }}</i>", "{ee} div[a:v-pre]{ee} script[]{t} style[]{t} i[d::a=b]{i}"],
-  ["<div v-pre><div v-pre>{{ a }}</div>{{ b }}</div>{{ c }}", "{ei} div[a:v-pre]{et} div[a:v-pre]{t}"],
-  ["<p>{{ a }}<span v-pre>{{ b }}</span>{{ c }}</p>", "{e} p[]{iei} span[a:v-pre]{t}"],
-  ["<div v-pre><a :href=x @click=y>t</a></div><a :href=x>t</a>", "{ee} div[a:v-pre]{e} a[a::href=x a:@click=y]{t} a[d::href=x]{t}"],
-  ["<div v-pre :a.b:c=\"d\" [e]=\"f\" (g)=\"h\">{{ a }}</div>", "{e} div[a:v-pre a::a.b:c=d a:[e]=f a:(g)=h]{t}"],
-  ["<div v-pre>{{ a }}", "reject"],
-  ["<div v-pre><p>{{ a }}</div><i :a=\"b\">{{ z }}</i>", "reject"],
-  ["<div v-pre>{{ a }}</div></div><i :a=\"b\">{{ z }}</i>", "reject"],
-  ["<div v-Pre :a=\"b\">{{ a }}</div>", "{e} div[d:v-Pre d::a=b]{i}"],
-  ["<template v-pre><div :a=\"b\">{{ a }}</div></template><i :a=\"b\">{{ z }}</i>", "{ee} template[a:v-pre]{e} div[a::a=b]{t} i[d::a=b]{i}"],
-  ["<div v-pre\n>{{ a }}</div>", "{e} div[a:v-pre]{t}"],
-  ["<div v-pre v-pre :a=\"b\">{{ a }}</div><i>{{ z }}</i>", "{ee} div[a:v-pre a:v-pre a::a=b]{t} i[]{i}"],
-  ["<script v-pre>{{ a }}</script><i :a=\"b\">{{ z }}</i>", "{ee} script[a:v-pre]{t} i[d::a=b]{i}"],
-  ["<div v-pre><textarea :a=\"b\">{{ a }}</textarea></div><i :a=\"b\">{{ z }}</i>", "{ee} div[a:v-pre]{e} textarea[a::a=b]{t} i[d::a=b]{i}"],
-];
-const SFC: [string, string][] = [
-  ["<template><div v-pre :a=\"b\">{{ x }}<p @c>t</p></div><i :e=\"f\">{{ z }}</i></template><script>a<b</script>", "{ee} template[]{ee} div[a:v-pre a::a=b]{te} p[a:@c]{t} i[d::e=f]{i} script[]{t}"],
-  ["<template v-pre><b :a=\"1\">{{ y }}</b></template><template><u :a=\"1\">{{ w }}</u></template>", "{ee} template[a:v-pre]{e} b[a::a=1]{t} template[]{e} u[d::a=1]{i}"],
-  ["<template><div v-pre><template #s>{{ a }}</template></div><template #t>{{ b }}</template></template><style>{{ c }}</style>", "{ee} template[]{ee} div[a:v-pre]{e} template[a:#s]{t} template[d:#t]{i} style[]{t}"],
-];
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   let failed = 0;

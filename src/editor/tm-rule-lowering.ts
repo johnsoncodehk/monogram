@@ -489,6 +489,9 @@ class Lowering {
   // The rules an element's tag holds as attributes: references between the region's `tagOpen` and
   // `tagClose` literals of an arm, and (transitively) the rules that are a whole arm of one.
   // `direct`: only the rules a tag references, in the order met.
+  // An arm that is `elements.inert.attributeRule` is not followed: a parser's definition writes that rule as an
+  // alternative of its attribute rule (markup-view.ts inertPlanOf), and outside an inert element no tag holds it (its
+  // name token is lexed only there). It is drawn by inertAttributes, inside one.
   attributeRules(direct = false): Set<string> {
     const el = this.g.elements;
     const out = new Set<string>();
@@ -514,7 +517,7 @@ class Lowering {
     for (let grew = true; grew;) {
       grew = false;
       for (const name of [...out]) for (const a of arms(this.rule(name)!.body)) {
-        if (a.type === 'ref' && this.rule(a.name) && !out.has(a.name)) { out.add(a.name); grew = true; }
+        if (a.type === 'ref' && this.rule(a.name) && !out.has(a.name) && a.name !== el.inert?.attributeRule) { out.add(a.name); grew = true; }
       }
     }
     return out;
@@ -644,7 +647,9 @@ class Lowering {
     if (seen.includes(rule)) fail(who, `rule ${rule} is recursive (${[...seen, rule].join(' → ')}): a TextMate pattern is one regex per line; write it as a token, or put the recursion behind a region`);
     const arms = r.body.type === 'alt' ? r.body.items : [r.body];
     const own = r.scope !== undefined ? [...outer, r.scope] : outer;
-    return arms.flatMap(a => a.type === 'ref' && this.rule(a.name) ? this.attributeArms(a.name, who, [...seen, rule], own) : [{ arm: a, rule, scopes: own }]);
+    // (an arm that is the inert attribute rule is no arm outside an inert element: attributeRules)
+    const inert = this.g.elements?.inert?.attributeRule;
+    return arms.filter(a => !(a.type === 'ref' && a.name === inert)).flatMap(a => a.type === 'ref' && this.rule(a.name) ? this.attributeArms(a.name, who, [...seen, rule], own) : [{ arm: a, rule, scopes: own }]);
   }
 
   // ── what is rendered ──

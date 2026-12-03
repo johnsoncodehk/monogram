@@ -881,12 +881,10 @@ export const EL_INERT_SHIFT = 18, EL_INERT = 1 << EL_INERT_SHIFT;
 // the bits above EL_NAME_AT: one element is this step. A raw body from that list is lexed in frame
 // EL_ROOT_RAW (a raw frame, kind 3, marked apart from the region's).
 export const EL_ROOT_STEP = 32, EL_ROOT_RAW = 7;
-// Whether a tag's end may open a raw body (the region's raw-text names, the root's own raw list).
-export const elementRawBody = (e: ElementPlan): boolean => e.rawText.length > 0 || !!e.root?.raw;
 // Whether the lexers keep each element frame's current tag (its tagOpen token's index): a raw-text
 // test reads the tag's name (and the root's attribute condition its tokens), and the end of a tag of an
 // inert element its name token and the token before its tagClose.
-export const elementTagAt = (e: ElementPlan): boolean => elementRawBody(e) || !!e.root?.inert;
+export const elementTagAt = (e: ElementPlan): boolean => e.rawText.length > 0 || !!e.root?.raw || !!e.root?.inert;
 
 export type ElDirRow = { lit: string; word: boolean; block: boolean; nexts: { lit: string; word: boolean }[][] };
 
