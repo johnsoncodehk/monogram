@@ -176,6 +176,15 @@
         }
       ]
     },
+    "captured-body-1": {
+      "begin": "(?=[\\s\\S])",
+      "end": "$",
+      "patterns": [
+        {
+          "include": "#own-markup-script"
+        }
+      ]
+    },
     "raw-script-type-markup-inline": {
       "name": "meta.script.html",
       "match": "(<)([Ss][Cc][Rr][Ii][Pp][Tt])\\b((?:[^>\"']|\"[^\"]*\"|'[^']*')*(?<![^\\s])[Tt][Yy][Pp][Ee]\\s*=(?>\\s*)(?=(?:[\"']?(?:[Tt][Ee][Xx][Tt]/(?:[Hh][Tt][Mm][Ll]|[Tt][Ee][Mm][Pp][Ll][Aa][Tt][Ee]|[Xx]-(?:[Tt][Ee][Mm][Pp][Ll][Aa][Tt][Ee]|[Hh][Aa][Nn][Dd][Ll][Ee][Bb][Aa][Rr][Ss](?:-[Tt][Ee][Mm][Pp][Ll][Aa][Tt][Ee])?)|[Nn][Gg]-[Tt][Ee][Mm][Pp][Ll][Aa][Tt][Ee]))(?=[\"']|[\\s>]|$)))(?:[^>\"']|\"[^\"]*\"|'[^']*')*)(>)(.*?)(</)([Ss][Cc][Rr][Ii][Pp][Tt])\\s*(>)",
@@ -200,7 +209,7 @@
           "name": "meta.embedded.block.html",
           "patterns": [
             {
-              "include": "#own-markup-script"
+              "include": "#captured-body-1"
             }
           ]
         },
@@ -239,7 +248,7 @@
           "name": "meta.embedded.block.html",
           "patterns": [
             {
-              "include": "#own-markup-script"
+              "include": "#captured-body-1"
             }
           ]
         },
@@ -286,6 +295,11 @@
         }
       ]
     },
+    "captured-body-2": {
+      "begin": "(?=[\\s\\S])",
+      "end": "$",
+      "patterns": []
+    },
     "raw-script-type-other-inline": {
       "name": "meta.script.html",
       "match": "(<)([Ss][Cc][Rr][Ii][Pp][Tt])\\b((?:[^>\"']|\"[^\"]*\"|'[^']*')*(?<![^\\s])[Tt][Yy][Pp][Ee]\\s*=(?>\\s*)(?!(?:[\"'][\"']|[\"']?(?:[Mm][Oo][Dd][Uu][Ll][Ee]|[Aa][Pp][Pp][Ll][Ii][Cc][Aa][Tt][Ii][Oo][Nn]/(?:[Ee][Cc][Mm][Aa][Ss][Cc][Rr][Ii][Pp][Tt]|[Jj][Aa][Vv][Aa][Ss][Cc][Rr][Ii][Pp][Tt]|[Xx]-(?:[Ee][Cc][Mm][Aa][Ss][Cc][Rr][Ii][Pp][Tt]|[Jj][Aa][Vv][Aa][Ss][Cc][Rr][Ii][Pp][Tt]))|[Tt][Ee][Xx][Tt]/(?:[Ee][Cc][Mm][Aa][Ss][Cc][Rr][Ii][Pp][Tt]|[Jj](?:[Aa][Vv][Aa][Ss][Cc][Rr][Ii][Pp][Tt](?:1\\.(?:0|1|2|3|4|5))?|[Ss][Cc][Rr][Ii][Pp][Tt])|[Ll][Ii][Vv][Ee][Ss][Cc][Rr][Ii][Pp][Tt]|[Xx]-(?:[Ee][Cc][Mm][Aa][Ss][Cc][Rr][Ii][Pp][Tt]|[Jj][Aa][Vv][Aa][Ss][Cc][Rr][Ii][Pp][Tt]|[Tt][Ee][Mm][Pp][Ll][Aa][Tt][Ee]|[Hh][Aa][Nn][Dd][Ll][Ee][Bb][Aa][Rr][Ss](?:-[Tt][Ee][Mm][Pp][Ll][Aa][Tt][Ee])?)|[Bb][Aa][Bb][Ee][Ll]|[Hh][Tt][Mm][Ll]|[Tt][Ee][Mm][Pp][Ll][Aa][Tt][Ee]|[Nn][Gg]-[Tt][Ee][Mm][Pp][Ll][Aa][Tt][Ee]))(?=[\"']|[\\s>]|$))|>|$)(?:[^>\"']|\"[^\"]*\"|'[^']*')*)(>)(.*?)(</)([Ss][Cc][Rr][Ii][Pp][Tt])\\s*(>)",
@@ -308,7 +322,11 @@
         },
         "5": {
           "name": "meta.embedded.block.html source.embedded",
-          "patterns": []
+          "patterns": [
+            {
+              "include": "#captured-body-2"
+            }
+          ]
         },
         "6": {
           "name": "punctuation.definition.tag.begin.html"
@@ -343,7 +361,11 @@
         },
         "5": {
           "name": "meta.embedded.block.html source.embedded",
-          "patterns": []
+          "patterns": [
+            {
+              "include": "#captured-body-2"
+            }
+          ]
         },
         "6": {
           "name": "punctuation.definition.tag.begin.html"
@@ -384,6 +406,15 @@
       "contentName": "meta.embedded.block.html source.embedded",
       "patterns": []
     },
+    "captured-body-3": {
+      "begin": "(?=[\\s\\S])",
+      "end": "$",
+      "patterns": [
+        {
+          "include": "source.js"
+        }
+      ]
+    },
     "raw-script-inline": {
       "name": "meta.script.html",
       "match": "(<)([Ss][Cc][Rr][Ii][Pp][Tt])\\b(?!(?:[^>\"']|\"[^\"]*\"|'[^']*')*(?<![^\\s])[Tt][Yy][Pp][Ee]\\s*=(?>\\s*)(?=(?:[\"']?(?:[Tt][Ee][Xx][Tt]/(?:[Hh][Tt][Mm][Ll]|[Tt][Ee][Mm][Pp][Ll][Aa][Tt][Ee]|[Xx]-(?:[Tt][Ee][Mm][Pp][Ll][Aa][Tt][Ee]|[Hh][Aa][Nn][Dd][Ll][Ee][Bb][Aa][Rr][Ss](?:-[Tt][Ee][Mm][Pp][Ll][Aa][Tt][Ee])?)|[Nn][Gg]-[Tt][Ee][Mm][Pp][Ll][Aa][Tt][Ee]))(?=[\"']|[\\s>]|$)))|(?<![^\\s])[Tt][Yy][Pp][Ee]\\s*=(?>\\s*)(?!(?:[\"'][\"']|[\"']?(?:[Mm][Oo][Dd][Uu][Ll][Ee]|[Aa][Pp][Pp][Ll][Ii][Cc][Aa][Tt][Ii][Oo][Nn]/(?:[Ee][Cc][Mm][Aa][Ss][Cc][Rr][Ii][Pp][Tt]|[Jj][Aa][Vv][Aa][Ss][Cc][Rr][Ii][Pp][Tt]|[Xx]-(?:[Ee][Cc][Mm][Aa][Ss][Cc][Rr][Ii][Pp][Tt]|[Jj][Aa][Vv][Aa][Ss][Cc][Rr][Ii][Pp][Tt]))|[Tt][Ee][Xx][Tt]/(?:[Ee][Cc][Mm][Aa][Ss][Cc][Rr][Ii][Pp][Tt]|[Jj](?:[Aa][Vv][Aa][Ss][Cc][Rr][Ii][Pp][Tt](?:1\\.(?:0|1|2|3|4|5))?|[Ss][Cc][Rr][Ii][Pp][Tt])|[Ll][Ii][Vv][Ee][Ss][Cc][Rr][Ii][Pp][Tt]|[Xx]-(?:[Ee][Cc][Mm][Aa][Ss][Cc][Rr][Ii][Pp][Tt]|[Jj][Aa][Vv][Aa][Ss][Cc][Rr][Ii][Pp][Tt]|[Tt][Ee][Mm][Pp][Ll][Aa][Tt][Ee]|[Hh][Aa][Nn][Dd][Ll][Ee][Bb][Aa][Rr][Ss](?:-[Tt][Ee][Mm][Pp][Ll][Aa][Tt][Ee])?)|[Bb][Aa][Bb][Ee][Ll]|[Hh][Tt][Mm][Ll]|[Tt][Ee][Mm][Pp][Ll][Aa][Tt][Ee]|[Nn][Gg]-[Tt][Ee][Mm][Pp][Ll][Aa][Tt][Ee]))(?=[\"']|[\\s>]|$))|>|$))((?:[^>\"']|\"[^\"]*\"|'[^']*')*)(>)(.*?)(</)([Ss][Cc][Rr][Ii][Pp][Tt])\\s*(>)",
@@ -408,7 +439,7 @@
           "name": "meta.embedded.block.html source.js",
           "patterns": [
             {
-              "include": "source.js"
+              "include": "#captured-body-3"
             }
           ]
         },
@@ -447,7 +478,7 @@
           "name": "meta.embedded.block.html source.js",
           "patterns": [
             {
-              "include": "source.js"
+              "include": "#captured-body-3"
             }
           ]
         },
@@ -499,43 +530,43 @@
     },
     "raw-script-close": {
       "name": "meta.script.html",
-      "match": "^(\\s*)((?:(?!<[Ss][Cc][Rr][Ii][Pp][Tt]\\b).)+?)(</)([Ss][Cc][Rr][Ii][Pp][Tt])\\s*(>)",
+      "match": "^(\\s*(?:(?!<[Ss][Cc][Rr][Ii][Pp][Tt]\\b).)+?)(</)([Ss][Cc][Rr][Ii][Pp][Tt])\\s*(>)",
       "captures": {
-        "2": {
+        "1": {
           "name": "meta.embedded.block.html source.js",
           "patterns": [
             {
-              "include": "source.js"
+              "include": "#captured-body-3"
             }
           ]
         },
-        "3": {
+        "2": {
           "name": "punctuation.definition.tag.begin.html"
         },
-        "4": {
+        "3": {
           "name": "entity.name.tag.html"
         },
-        "5": {
+        "4": {
           "name": "punctuation.definition.tag.end.html"
         }
       }
     },
     "raw-script-close-ml": {
       "name": "meta.script.html",
-      "begin": "^(\\s*)((?:(?!<[Ss][Cc][Rr][Ii][Pp][Tt]\\b).)+?)(</)([Ss][Cc][Rr][Ii][Pp][Tt])(?=\\s*$)",
+      "begin": "^(\\s*(?:(?!<[Ss][Cc][Rr][Ii][Pp][Tt]\\b).)+?)(</)([Ss][Cc][Rr][Ii][Pp][Tt])(?=\\s*$)",
       "beginCaptures": {
-        "2": {
+        "1": {
           "name": "meta.embedded.block.html source.js",
           "patterns": [
             {
-              "include": "source.js"
+              "include": "#captured-body-3"
             }
           ]
         },
-        "3": {
+        "2": {
           "name": "punctuation.definition.tag.begin.html"
         },
-        "4": {
+        "3": {
           "name": "entity.name.tag.html"
         }
       },
@@ -599,7 +630,7 @@
                   "name": "meta.embedded.block.html",
                   "patterns": [
                     {
-                      "include": "#own-markup-script"
+                      "include": "#captured-body-1"
                     }
                   ]
                 }
@@ -629,7 +660,11 @@
               "captures": {
                 "1": {
                   "name": "meta.embedded.block.html source.embedded",
-                  "patterns": []
+                  "patterns": [
+                    {
+                      "include": "#captured-body-2"
+                    }
+                  ]
                 }
               }
             },
@@ -648,7 +683,7 @@
               "name": "meta.embedded.block.html source.js",
               "patterns": [
                 {
-                  "include": "source.js"
+                  "include": "#captured-body-3"
                 }
               ]
             }
@@ -668,17 +703,26 @@
           ]
         },
         {
-          "match": "^(\\s*)(\\S.*?)(?=</[Ss][Cc][Rr][Ii][Pp][Tt](?:[\\s>]|$))",
+          "match": "^(\\s*\\S.*?)(?=</[Ss][Cc][Rr][Ii][Pp][Tt](?:[\\s>]|$))",
           "captures": {
-            "2": {
+            "1": {
               "name": "meta.embedded.block.html source.js",
               "patterns": [
                 {
-                  "include": "source.js"
+                  "include": "#captured-body-3"
                 }
               ]
             }
           }
+        }
+      ]
+    },
+    "captured-body-4": {
+      "begin": "(?=[\\s\\S])",
+      "end": "$",
+      "patterns": [
+        {
+          "include": "source.css"
         }
       ]
     },
@@ -706,7 +750,7 @@
           "name": "meta.embedded.block.html source.css",
           "patterns": [
             {
-              "include": "source.css"
+              "include": "#captured-body-4"
             }
           ]
         },
@@ -745,7 +789,7 @@
           "name": "meta.embedded.block.html source.css",
           "patterns": [
             {
-              "include": "source.css"
+              "include": "#captured-body-4"
             }
           ]
         },
@@ -797,43 +841,43 @@
     },
     "raw-style-close": {
       "name": "meta.style.html",
-      "match": "^(\\s*)((?:(?!<[Ss][Tt][Yy][Ll][Ee]\\b).)+?)(</)([Ss][Tt][Yy][Ll][Ee])\\s*(>)",
+      "match": "^(\\s*(?:(?!<[Ss][Tt][Yy][Ll][Ee]\\b).)+?)(</)([Ss][Tt][Yy][Ll][Ee])\\s*(>)",
       "captures": {
-        "2": {
+        "1": {
           "name": "meta.embedded.block.html source.css",
           "patterns": [
             {
-              "include": "source.css"
+              "include": "#captured-body-4"
             }
           ]
         },
-        "3": {
+        "2": {
           "name": "punctuation.definition.tag.begin.html"
         },
-        "4": {
+        "3": {
           "name": "entity.name.tag.html"
         },
-        "5": {
+        "4": {
           "name": "punctuation.definition.tag.end.html"
         }
       }
     },
     "raw-style-close-ml": {
       "name": "meta.style.html",
-      "begin": "^(\\s*)((?:(?!<[Ss][Tt][Yy][Ll][Ee]\\b).)+?)(</)([Ss][Tt][Yy][Ll][Ee])(?=\\s*$)",
+      "begin": "^(\\s*(?:(?!<[Ss][Tt][Yy][Ll][Ee]\\b).)+?)(</)([Ss][Tt][Yy][Ll][Ee])(?=\\s*$)",
       "beginCaptures": {
-        "2": {
+        "1": {
           "name": "meta.embedded.block.html source.css",
           "patterns": [
             {
-              "include": "source.css"
+              "include": "#captured-body-4"
             }
           ]
         },
-        "3": {
+        "2": {
           "name": "punctuation.definition.tag.begin.html"
         },
-        "4": {
+        "3": {
           "name": "entity.name.tag.html"
         }
       },
@@ -878,7 +922,7 @@
               "name": "meta.embedded.block.html source.css",
               "patterns": [
                 {
-                  "include": "source.css"
+                  "include": "#captured-body-4"
                 }
               ]
             }
@@ -898,17 +942,26 @@
           ]
         },
         {
-          "match": "^(\\s*)(\\S.*?)(?=</[Ss][Tt][Yy][Ll][Ee](?:[\\s>]|$))",
+          "match": "^(\\s*\\S.*?)(?=</[Ss][Tt][Yy][Ll][Ee](?:[\\s>]|$))",
           "captures": {
-            "2": {
+            "1": {
               "name": "meta.embedded.block.html source.css",
               "patterns": [
                 {
-                  "include": "source.css"
+                  "include": "#captured-body-4"
                 }
               ]
             }
           }
+        }
+      ]
+    },
+    "captured-body-5": {
+      "begin": "(?=[\\s\\S])",
+      "end": "$",
+      "patterns": [
+        {
+          "include": "source.embedded"
         }
       ]
     },
@@ -936,7 +989,7 @@
           "name": "source.embedded",
           "patterns": [
             {
-              "include": "source.embedded"
+              "include": "#captured-body-5"
             }
           ]
         },
@@ -975,7 +1028,7 @@
           "name": "source.embedded",
           "patterns": [
             {
-              "include": "source.embedded"
+              "include": "#captured-body-5"
             }
           ]
         },
@@ -1027,43 +1080,43 @@
     },
     "raw-textarea-close": {
       "name": "meta.textarea.html",
-      "match": "^(\\s*)((?:(?!<[Tt][Ee][Xx][Tt][Aa][Rr][Ee][Aa]\\b).)+?)(</)([Tt][Ee][Xx][Tt][Aa][Rr][Ee][Aa])\\s*(>)",
+      "match": "^(\\s*(?:(?!<[Tt][Ee][Xx][Tt][Aa][Rr][Ee][Aa]\\b).)+?)(</)([Tt][Ee][Xx][Tt][Aa][Rr][Ee][Aa])\\s*(>)",
       "captures": {
-        "2": {
+        "1": {
           "name": "source.embedded",
           "patterns": [
             {
-              "include": "source.embedded"
+              "include": "#captured-body-5"
             }
           ]
         },
-        "3": {
+        "2": {
           "name": "punctuation.definition.tag.begin.html"
         },
-        "4": {
+        "3": {
           "name": "entity.name.tag.html"
         },
-        "5": {
+        "4": {
           "name": "punctuation.definition.tag.end.html"
         }
       }
     },
     "raw-textarea-close-ml": {
       "name": "meta.textarea.html",
-      "begin": "^(\\s*)((?:(?!<[Tt][Ee][Xx][Tt][Aa][Rr][Ee][Aa]\\b).)+?)(</)([Tt][Ee][Xx][Tt][Aa][Rr][Ee][Aa])(?=\\s*$)",
+      "begin": "^(\\s*(?:(?!<[Tt][Ee][Xx][Tt][Aa][Rr][Ee][Aa]\\b).)+?)(</)([Tt][Ee][Xx][Tt][Aa][Rr][Ee][Aa])(?=\\s*$)",
       "beginCaptures": {
-        "2": {
+        "1": {
           "name": "source.embedded",
           "patterns": [
             {
-              "include": "source.embedded"
+              "include": "#captured-body-5"
             }
           ]
         },
-        "3": {
+        "2": {
           "name": "punctuation.definition.tag.begin.html"
         },
-        "4": {
+        "3": {
           "name": "entity.name.tag.html"
         }
       },
@@ -1108,7 +1161,7 @@
               "name": "source.embedded",
               "patterns": [
                 {
-                  "include": "source.embedded"
+                  "include": "#captured-body-5"
                 }
               ]
             }
@@ -1128,13 +1181,13 @@
           ]
         },
         {
-          "match": "^(\\s*)(\\S.*?)(?=</[Tt][Ee][Xx][Tt][Aa][Rr][Ee][Aa](?:[\\s>]|$))",
+          "match": "^(\\s*\\S.*?)(?=</[Tt][Ee][Xx][Tt][Aa][Rr][Ee][Aa](?:[\\s>]|$))",
           "captures": {
-            "2": {
+            "1": {
               "name": "source.embedded",
               "patterns": [
                 {
-                  "include": "source.embedded"
+                  "include": "#captured-body-5"
                 }
               ]
             }
@@ -1166,7 +1219,7 @@
           "name": "source.embedded",
           "patterns": [
             {
-              "include": "source.embedded"
+              "include": "#captured-body-5"
             }
           ]
         },
@@ -1205,7 +1258,7 @@
           "name": "source.embedded",
           "patterns": [
             {
-              "include": "source.embedded"
+              "include": "#captured-body-5"
             }
           ]
         },
@@ -1257,43 +1310,43 @@
     },
     "raw-title-close": {
       "name": "meta.title.html",
-      "match": "^(\\s*)((?:(?!<[Tt][Ii][Tt][Ll][Ee]\\b).)+?)(</)([Tt][Ii][Tt][Ll][Ee])\\s*(>)",
+      "match": "^(\\s*(?:(?!<[Tt][Ii][Tt][Ll][Ee]\\b).)+?)(</)([Tt][Ii][Tt][Ll][Ee])\\s*(>)",
       "captures": {
-        "2": {
+        "1": {
           "name": "source.embedded",
           "patterns": [
             {
-              "include": "source.embedded"
+              "include": "#captured-body-5"
             }
           ]
         },
-        "3": {
+        "2": {
           "name": "punctuation.definition.tag.begin.html"
         },
-        "4": {
+        "3": {
           "name": "entity.name.tag.html"
         },
-        "5": {
+        "4": {
           "name": "punctuation.definition.tag.end.html"
         }
       }
     },
     "raw-title-close-ml": {
       "name": "meta.title.html",
-      "begin": "^(\\s*)((?:(?!<[Tt][Ii][Tt][Ll][Ee]\\b).)+?)(</)([Tt][Ii][Tt][Ll][Ee])(?=\\s*$)",
+      "begin": "^(\\s*(?:(?!<[Tt][Ii][Tt][Ll][Ee]\\b).)+?)(</)([Tt][Ii][Tt][Ll][Ee])(?=\\s*$)",
       "beginCaptures": {
-        "2": {
+        "1": {
           "name": "source.embedded",
           "patterns": [
             {
-              "include": "source.embedded"
+              "include": "#captured-body-5"
             }
           ]
         },
-        "3": {
+        "2": {
           "name": "punctuation.definition.tag.begin.html"
         },
-        "4": {
+        "3": {
           "name": "entity.name.tag.html"
         }
       },
@@ -1338,7 +1391,7 @@
               "name": "source.embedded",
               "patterns": [
                 {
-                  "include": "source.embedded"
+                  "include": "#captured-body-5"
                 }
               ]
             }
@@ -1358,13 +1411,13 @@
           ]
         },
         {
-          "match": "^(\\s*)(\\S.*?)(?=</[Tt][Ii][Tt][Ll][Ee](?:[\\s>]|$))",
+          "match": "^(\\s*\\S.*?)(?=</[Tt][Ii][Tt][Ll][Ee](?:[\\s>]|$))",
           "captures": {
-            "2": {
+            "1": {
               "name": "source.embedded",
               "patterns": [
                 {
-                  "include": "source.embedded"
+                  "include": "#captured-body-5"
                 }
               ]
             }

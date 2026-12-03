@@ -199,13 +199,15 @@ if (official) {
 }
 
 // The SFC-shaped markup (test/fixtures/sfc.ts): the raw-block facts and injections no repository grammar declares.
+// (`heading`: a construct anchored at the body's start or a line start, running to the line's end: markdown's heading)
+const heading = (l: string) => ({ match: '(?:^|\\G)#\\s+(\\w+)\\s*$', captures: { 1: { name: `entity.name.section.${l}` } } });
 const stubs: Record<string, object> = {
   'source.raw': { scopeName: 'source.raw', patterns: [] },
-  'source.expr': { scopeName: 'source.expr', patterns: [{ match: '\\w+', name: 'variable.expr' }] },
+  'source.expr': { scopeName: 'source.expr', patterns: [{ match: '^\\s*(::)', captures: { 1: { name: 'keyword.line.expr' } } }, { match: '\\w+', name: 'variable.expr' }] },
   'source.cssish': { scopeName: 'source.cssish', patterns: [{ begin: '\\{', end: '\\}', name: 'meta.block.cssish' }] },
-  'source.scssish': { scopeName: 'source.scssish', patterns: [{ begin: '\\{', end: '\\}', name: 'meta.block.cssish' }] },
+  'source.scssish': { scopeName: 'source.scssish', patterns: [heading('scssish'), { begin: '\\{', end: '\\}', name: 'meta.block.cssish' }] },
   'text.pugish': { scopeName: 'text.pugish', patterns: [{ begin: '^\\s*(\\w+)(\\()', end: '\\)', name: 'meta.tag.other.pugish' }] },
-  'source.yamlish': { scopeName: 'source.yamlish', patterns: [{ begin: '\\{', end: '\\}', name: 'meta.flow.yamlish' }] },
+  'source.yamlish': { scopeName: 'source.yamlish', patterns: [heading('yamlish'), { begin: '\\{', end: '\\}', name: 'meta.flow.yamlish' }] },
 };
 const injections = generateInjections(sfc).files;
 const sfcTm = await new Registry({
@@ -410,6 +412,15 @@ embedCheck('attributeLanguage: a block tag\'s attribute value is `string.quoted.
   embedCheck('custom block without a listed `lang`, start tag across lines: the body is raw (the \'*\' default), the block ends at its close',
     sfcScopes('<blk\n a="1">\n<qq lang="x">\n</blk>\nafter', 'qq').includes('source.raw') && !sfcScopes('<blk\n a="1">\n<qq lang="x">\n</blk>\nafter', 'qq').some(x => x.startsWith('entity.name.tag'))
     && outside('<blk\n a="1">\n<qq lang="x">\n</blk>\nafter'));
+  // a body that shares its line with the close is captured (the close bounds it), and read as a body begun there: a
+  // construct anchored at the body's start (`\G`) holds on the start tag's line, and one anchored at the line start (`^`)
+  // on a close line, indentation included
+  const sect = (src: string, l: string) => sfcScopes(src, 'qh').includes(`entity.name.section.${l}`) && outside(src);
+  embedCheck('a body on its start tag\'s line, up to the close: a construct anchored at its start holds (custom block, start tag across lines, named block)',
+    sect('<cb lang="yamlish"># qh</cb>\nafter', 'yamlish') && sect('<cb\n lang="yamlish"># qh</cb>\nafter', 'yamlish') && sect('<sty lang="scssish"># qh</sty>\nafter', 'scssish'));
+  embedCheck('a force-close body\'s close line: a construct anchored at the line start holds, indentation included (start tag on one line, across lines)',
+    sfcScopes('<scr>\na\n  :: b</scr>\nafter', '::').includes('keyword.line.expr') && outside('<scr>\na\n  :: b</scr>\nafter')
+    && sfcScopes('<tpl\n lang="pugish">\nqa(x)\n  qb(y)</tpl>\nafter', 'qb').includes('meta.tag.other.pugish') && outside('<tpl\n lang="pugish">\nqa(x)\n  qb(y)</tpl>\nafter'));
   // a self-closed start tag at the root opens no block, whatever line its `/>` is on
   embedCheck('a self-closed start tag across lines at the root opens no block (a custom block, a raw block)',
     ['<blk\n a="1" />\n<qq>', '<scr\n a="1" />\n<qq>', '<cb\n lang="yamlish"\n/>\n<qq>'].every(src => sfcScopes(src, 'qq').some(x => x.startsWith('entity.name.tag'))));
