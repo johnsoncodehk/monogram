@@ -56,6 +56,11 @@ const UnquotedValue = token(plus(noneOf(whitespace, '"', "'", '<', '>', '=', '`'
 const Text = token(plus(noneOf('<')), { scope: 'text.html' });
 const RawText = token(plus(noneOf('<')), { scope: 'source.embedded' });
 const Comment = token(seq('<!--', star(seq(notFollowedBy('-->'), anyChar()), { greedy: false }), altPattern('-->', end())), { scope: 'comment.block.html' });
+// The DOCTYPE (WHATWG §13.2.5.53–: `<!` and `doctype` in any case, then everything up to `>`; an end of file in it
+// emits it, as a comment's), a text token of the root region drawn as a tag (`declaration`): `<!` and `>` the tag
+// punctuation, `DOCTYPE` the tag name, `html` / `PUBLIC` attribute names, a quoted identifier a string.
+const Doctype = token(seq('<!', ...[...'doctype'].map(ch => oneOf(ch, ch.toUpperCase())), star(noneOf('>')), altPattern('>', end())),
+  { scope: 'meta.tag.metadata.doctype', declaration: true });
 
 // ── Rules ──
 // The ELEMENT rules of a markup language on html's tokens, given its tag-name token and its attribute
@@ -80,10 +85,11 @@ const Comment = token(seq('<!--', star(seq(notFollowedBy('-->'), anyChar()), { g
 //        the body as raw-text — matching parse5 (`<script src=… />…</…>` is NOT self-closed).
 //   Void comes first so a `<br>` never enters the container branch and swallows its following
 //   siblings + a mismatched close tag.
-//   Document: a sequence of top-level nodes (elements, comments, text). The DOCTYPE is not modelled
-//   (kept out of the minimal corpus).
-export function markupRules(o: { TagName: TokenRef; Attr: RuleRef; text?: TokenRef[]; rawText?: [TokenRef, ...TokenRef[]] }): { Element: RuleRef; Node: RuleRef; Document: RuleRef } {
-  const { TagName, Attr } = o, text = o.text ?? [], raw = o.rawText ?? [RawText];
+//   Document: a sequence of top-level nodes (elements, comments, text). With `doctype` (html's own): comments and
+//   text, then optionally a doctype or an element first, then the rest without a doctype (WHATWG: a DOCTYPE after the
+//   first element, or inside one, is a parse error and ignored; a dialect that drops one anywhere lists it in `text`).
+export function markupRules(o: { TagName: TokenRef; Attr: RuleRef; text?: TokenRef[]; rawText?: [TokenRef, ...TokenRef[]]; doctype?: TokenRef }): { Element: RuleRef; Node: RuleRef; Document: RuleRef } {
+  const { TagName, Attr, doctype } = o, text = o.text ?? [], raw = o.rawText ?? [RawText];
   const Node = rule(() => [Element, Comment, ...text, ...raw, Text]);
   const Element = rule(() => [
     ['<', VoidName, many(Attr), opt('/'), '>'],
@@ -91,7 +97,9 @@ export function markupRules(o: { TagName: TokenRef; Attr: RuleRef; text?: TokenR
     ['<', TagName, many(Attr), '>', many(Node), '<', '/', TagName, '>'],
     ['<', TagName, many(Attr), '>', raw.length === 1 ? raw[0] : alt(...raw)],
   ]);
-  const Document = rule(() => [[many(alt(Element, Comment, ...text, Text))]]);
+  const Document = rule(() => [doctype
+    ? [many(alt(Comment, ...text, Text)), opt(alt(doctype, Element), many(alt(Element, Comment, ...text, Text)))]
+    : [many(alt(Element, Comment, ...text, Text))]]);
   return { Element, Node, Document };
 }
 
@@ -99,13 +107,13 @@ export function markupRules(o: { TagName: TokenRef; Attr: RuleRef; text?: TokenR
 const Attr = rule(() => [
   [AttrName, opt('=', alt(AttrValue, UnquotedValue))],
 ]);
-const { Element, Node, Document } = markupRules({ TagName: Name, Attr });
+const { Element, Node, Document } = markupRules({ TagName: Name, Attr, doctype: Doctype });
 
 // The reusable pieces. Exported so a DIALECT (e.g. vuejs/language-tools' vue.monogram.ts) can build a sibling grammar from
 // the SAME tokens/rules/scopes via its OWN `defineGrammar` call — rather than spreading
 // html.ts's already-built grammar (which bypasses the API). Calling `defineGrammar` twice
 // with these shared refs is safe: it only reads them (no mutation).
-export const tokens = { Name, TagWord, VoidName, AttrName, AttrValue, UnquotedValue, Text, RawText, Comment };
+export const tokens = { Name, TagWord, VoidName, AttrName, AttrValue, UnquotedValue, Text, RawText, Comment, Doctype };
 export const rules = { Element, Attr, Node, Document };
 export const scopes: Record<string, string[]> = {
   'entity.name.tag': [],            // tag names — refined by the highlighter from rule shape
@@ -125,7 +133,7 @@ export const elements: ElementRegion = {
   // are text, matching parse5, instead of throwing. (`<p>a<b</p>` — `<`+letter — still opens a
   // tag and is rejected as malformed, exactly as before; that is a different branch.)
   tagStart: oneOf(range('a', 'z'), range('A', 'Z'), '/', '!', '?'),
-  textTokens: [{ token: 'Comment' }],
+  textTokens: [{ token: 'Comment' }, { token: 'Doctype' }],
   tagName: 'Name',
   // In a tag: an unquoted value right after `=` (so `/` in a URL/path stays in the value, not a
   // self-close), and an attribute name anywhere but the tag-name position.

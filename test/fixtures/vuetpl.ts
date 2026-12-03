@@ -21,7 +21,7 @@ import { tokens as H, markup as htmlMarkup, elements as htmlElements, markupRule
 
 const word = oneOf(range('A', 'Z'), range('a', 'z'), range('0', '9'), '_');
 const space = oneOf('\t', '\n', '\f', '\r', ' ');
-const { Name, VoidName, AttrValue, UnquotedValue, Text, RawText, Comment } = H;
+const { Name, VoidName, AttrValue, UnquotedValue, Text, RawText, Comment, Doctype } = H;
 
 // An attribute's name runs, as in Vue's tokenizer, to a blank, `/`, `>` or `=`; it is read in pieces that
 // touch (`adjacent`): name runs (DirName, Part, Generic), bracket runs (DynArg, BracketName) and the
@@ -79,9 +79,10 @@ const Attr = rule(() => [
   [Part, many(adjacent, alt(Part, DirName, Generic, DynArg, BracketName, ':', '.', '@', '#')), opt(Value)],
   [alt(Generic, DynArg), many(adjacent, alt(Part, DirName, Generic, DynArg, BracketName, ':', '.', '@', '#')), opt(Value)],
 ]);
-const { Element, Node, Document } = markupRules({ TagName: Name, Attr, text: [Interpolation] });
+// `{{ }}` and a DOCTYPE (html's text token: Vue drops one anywhere without an error) are nodes of their own
+const { Element, Node, Document } = markupRules({ TagName: Name, Attr, text: [Interpolation, Doctype] });
 
-export const tokens = { DirName, Part, Name, VoidName, DynArg, BracketName, Generic, Interpolation, AttrValue, UnquotedValue, Text, RawText, Comment };
+export const tokens = { DirName, Part, Name, VoidName, DynArg, BracketName, Generic, Interpolation, AttrValue, UnquotedValue, Text, RawText, Comment, Doctype };
 export const rules = { Value, DynamicArg, Arg, Shorthand, DirHead, Directive, Attr, Node, Element, Document };
 // html's root region: the attribute names are the rules' tokens (no attribute-name tag token), `{{ }}` a
 // text token, void names case-sensitive.

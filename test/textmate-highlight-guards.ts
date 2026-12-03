@@ -19,6 +19,7 @@ const grammarFiles: Record<string, string> = {
   'source.ts': 'typescript.tmLanguage.json',
   'source.tsx': 'typescriptreact.tmLanguage.json',
   'source.js.jsx': 'javascriptreact.tmLanguage.json',
+  'text.html.basic': 'html.tmLanguage.json',
 };
 
 function makeRegistry(): InstanceType<typeof Registry> {
@@ -159,6 +160,16 @@ const cases: Case[] = [
     { label: `${scope}: \`renew <b/>\` is no element (a word, not \`new\`)`, scope, lines: ['y = renew <b> c;'],
       checks: [{ line: 0, text: 'b', scope: 'entity.name.tag', absent: true }] },
   ]),
+
+  // ── HTML: a DOCTYPE is drawn as a tag, as VS Code's HTML grammar draws it (a text token of the root region that is a
+  // `declaration`), over lines too.
+  { label: 'html: a doctype is drawn as a tag', scope: 'text.html.basic', lines: ['<!doctype html PUBLIC', '  "-//W3C//DTD HTML 4.01//EN">', '<p>x</p>'],
+    checks: [{ line: 0, text: '<!', scope: 'punctuation.definition.tag.begin.html' },
+             { line: 0, text: 'doctype', scope: 'entity.name.tag.html' },
+             { line: 0, text: 'PUBLIC', scope: 'entity.other.attribute-name.html' },
+             { line: 1, text: '"-//W3C//DTD HTML 4.01//EN"', scope: 'meta.tag.metadata.doctype.html string.quoted.double.html' },
+             { line: 1, text: '>', scope: 'punctuation.definition.tag.end.html' },
+             { line: 2, text: 'p', scope: 'entity.name.tag.html' }] },
 ];
 
 let passed = 0;
