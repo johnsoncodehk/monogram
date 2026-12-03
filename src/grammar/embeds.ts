@@ -20,7 +20,8 @@ export function embedsOf(grammar: EmbedSource): readonly Embed[] {
     const at = `embeds: the entry for token '${e.token}'`;
     const no = (what: string): never => { throw new Error(`${at} ${what}`); };
     if (!tokens.has(e.token)) no('names no declared token');
-    if (!root && (e.when !== undefined || e.tag === '*' || e.lang !== undefined || e.forceClose !== undefined)) no("has `when`, `tag: '*'`, `lang` or `forceClose`, which only a root element region (a markup file) renders so far");
+    if (!root && (e.when !== undefined || e.tag === '*' || e.lang !== undefined || e.forceClose !== undefined || e.languageWhen !== undefined)) no("has `when`, `tag: '*'`, `lang`, `forceClose` or `languageWhen`, which only a root element region (a markup file) renders so far");
+    if (e.languageWhen !== undefined && (!Array.isArray(e.tag) || e.language === undefined)) no('has `languageWhen` without a named `tag` and its `language`');
     if (e.tag !== undefined) {
       const decls = raw.filter((r) => r.token === e.token);
       // a tag the root's own list makes raw (named, or any name by '*') is lexed raw at the top level
@@ -55,6 +56,7 @@ export function embedsOf(grammar: EmbedSource): readonly Embed[] {
     }
   }
   for (const e of embeds) {
+    if (e.languageWhen !== undefined) for (const tag of e.tag as string[]) if (embeds.some((d) => d.token === e.token && Array.isArray(d.tag) && d.tag.includes(tag) && d.lang)) throw new Error(`embeds: the entry for token '${e.token}' names tag '${tag}' with \`languageWhen\`, and an entry lists \`lang\` values for it (a value not listed means "not this language" for one and "the default" for the other: a tag has one or the other)`);
     if (Array.isArray(e.tag) && e.language === undefined) for (const tag of e.tag) if (!seen.has(`${e.token} ${tag}`)) throw new Error(`embeds: the entry for token '${e.token}' names tag '${tag}' with \`lang\` values only, but no entry gives the tag's \`language\` (its default body)`);
   }
   return embeds;

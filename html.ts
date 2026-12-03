@@ -168,8 +168,21 @@ export const styleValuePatterns: ValuePattern[] = [
   },
   { include: 'source.css#rule-list-innards' },
 ];
+// A script's language is its `type` (HTML, the script element): no `type`, an empty one, a JavaScript MIME type essence
+// (MIME Sniffing, "JavaScript MIME type") or `module`, compared ASCII case-insensitively, is JavaScript; any other value
+// makes the element a data block, which no language reads. Exported for a grammar whose markup holds HTML's <script>
+// (Vue's template body).
+export const scriptEmbed: EmbedDecl = {
+  token: RawText, tag: ['script'], language: 'source.js', forceClose: true,
+  languageWhen: {
+    attribute: 'type', ignoreCase: true,
+    values: ['', 'module', 'application/ecmascript', 'application/javascript', 'application/x-ecmascript', 'application/x-javascript',
+      'text/ecmascript', 'text/javascript', 'text/javascript1.0', 'text/javascript1.1', 'text/javascript1.2', 'text/javascript1.3',
+      'text/javascript1.4', 'text/javascript1.5', 'text/jscript', 'text/livescript', 'text/x-ecmascript', 'text/x-javascript'],
+  },
+};
 export const embeds: EmbedDecl[] = [
-  { token: RawText, tag: ['script'], language: 'source.js', forceClose: true },
+  scriptEmbed,
   { token: RawText, tag: ['style'], language: 'source.css', forceClose: true },
   { token: AttrValue, when: { sibling: AttrName, text: seq('on', plus(word)) }, language: 'source.js', string: true },
   { token: AttrValue, when: { sibling: AttrName, text: 'style' }, language: 'source.css', valuePatterns: styleValuePatterns, scope: 'meta.attribute.style' },
