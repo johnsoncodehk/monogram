@@ -375,13 +375,18 @@ export interface RootRawText {
  *  element (a component's name is a tag name). It ends at its own close tag: the open elements are counted, nested
  *  ones of the same name included. A void or self-closed one is its start tag alone; a raw-text one is not made inert
  *  (its body is raw text anyway). Outside it the region is read as before.
- *  The lexers do not run it yet (docs/REGIONS.md "Owed"): they refuse it by name, so no grammar parses an inert element
- *  one way and highlights it another; the TextMate generator renders it. */
+ *  The interpreter's lexer runs it (markup-view.ts inertPlanOf; docs/REGIONS.md "Inert elements") and the TextMate
+ *  generator renders it; the portable lexers, Monarch and tree-sitter still refuse it by name (docs/REGIONS.md "Owed"),
+ *  so no target reads an inert element as the grammar's own. */
 export interface InertElement {
   // The attribute: one whose whole NAME this pattern matches (`v-pre`, `v-pre.x`); an attribute name runs to the
   // region's blank, close marker, tag close or attribute assign.
   attributeName: TokenPattern;
-  // The rule (its name in the grammar's `rules`) that reads one attribute of an inert element's tags.
+  // The rule (its name in the grammar's `rules`) that reads one attribute of an inert element's tags. For a parser
+  // it must be an alternative of the rule that reads a tag's attribute, and read at least one token no other rule
+  // reads (its attribute-name token): that token is lexed in a tag of an inert element and nowhere else, so the
+  // token kinds choose the alternative and the parser keeps no inert state. Written FIRST among the alternatives
+  // when a name of its token can be a keyword of the others (`v-if`).
   attributeRule: string;
   // The region's text tokens inside an inert element (`ElementRegion.textTokens` there).
   textTokens: { token: string }[];
