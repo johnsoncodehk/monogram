@@ -401,7 +401,10 @@ divergence (`if (q)` edited to `ifx (q)`: a control head in one, not in the othe
 as shared.
 
 Reads of the region's own decisions: a tag start reads the unit after the `tagOpen` (within the
-`tagOpen` token's end + 1, or inside the text token that goes on over it); a raw-text body
+`tagOpen` token's end + 1, or inside the text token that goes on over it), except where a text run
+stops at a `tagOpen`: it stopped because the unit after it starts a tag, a read one unit past the
+text token's end + 1, so the frame step widens the look end over it (`<p><br>x y</p>` with a space
+inserted after the `<`: the text token is lexed again); a raw-text body
 condition reads the body's leading blanks and one unit after them, all inside the element frame
 (the element's close tag, or the end of the file, comes after them): neither is recorded. A text
 token's attempt is a scan matcher's attempt and is checked as one (its read end, its over-read):
@@ -676,6 +679,11 @@ past the outer close tag: Vue reports a missing end tag there, and the parse her
   5 with the bound tightened). A first attempt at the tighter bound (lex-match-plan.ts `ovr`,
   alternatives with disjoint first units) broke edited = fresh on 100 of 875 html edits and is not
   shipped; trigger: the next change to the relex look plan.
+- An indent grammar (yaml) has no windowed relex and no reuse plan: every edit of a Doc relexes and reparses the whole
+  text (measured at 271 KB: an edit 237 ms, a fresh parse 213 ms). Trigger: a report of editing cost on a large YAML
+  file, or the relex window gaining indent state.
+- A markup Doc reuses no subtree (no reuse plan for `Document`, no nested element reuse): with a bounded relex an edit
+  still costs a whole parse. Trigger: the decision to build nested element reuse, or a report of editing cost on a large template.
 - Re-measuring the five undecidable JSX shapes on a larger TSX corpus.
 - An inert element (`elements.inert`, below) is read by the interpreter's lexer and the generated TypeScript, Go and
   Rust lexers, and drawn by the TextMate grammar; Monarch and tree-sitter (`refuseTemplateFacts`) refuse the
