@@ -161,7 +161,9 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
     { doc: '<p v-pre>{{ a }}</p><i :b>{{ c }}</i>{{ d }}<u :e v-pr>{{ f }}</u>{{ g }}<s :h v-pre>{{ k }}</s>{{ m }}', ins: [' ', 'e', 'x'] },
     { doc: '<p v-pre>{{ a }}</p><i :b>{{ c }}</i>{{ d }}<u :e v-pr>{{ f }}</u>{{ g }}', ins: [' ', 'e', 'x'] },
     // A text run that stops at a `<` read the unit after it: an edit there must relex the text token.
-    { doc: '<p><br>x y</p>', ins: [' ', 'x'] }],
+    { doc: '<p><br>x y</p>', ins: [' ', 'x'] },
+    // Finding a raw-text body's close tag read through its name: an edit inside `</script>` or `</title>` must relex.
+    { doc: '<p>a</p><script>x</script>y<title></title>z', ins: [' ', '/', 'x'] }],
   // A root region (html.ts): edits that open and close tags, comments and raw-text bodies, make and
   // break an unquoted value, a void name, a self-close a raw-text tag ignores, and a tag's
   // whitespace (the relex depth does not count the root frame: the root's children anchor). ASCII
@@ -173,7 +175,10 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
   html: [{ doc: '<p a=b c="d">x <br> y</p><!-- c --><script/>a</b></script><ul><li>z</ul>', ins: [' ', '<', '>', '/', '!', '-', '=', '"', 'x', '\n', '\t'] },
     // A text run that stops at a `<` read the unit after it (it starts a tag): an edit there (`x y< /p>`) must relex
     // the text token, which no attribute value before it keeps from being an anchor here.
-    { doc: '<p><br>x y</p>', ins: [' ', 'x'] }],
+    { doc: '<p><br>x y</p>', ins: [' ', 'x'] },
+    // Finding a raw-text body's close tag read through its name: an edit inside `</script>` or `</title>` (a body
+    // and an empty one, outside every element) must relex the body token and the tag before it.
+    { doc: '<p>a</p><script>x</script>y<title></title>z', ins: [' ', '/', 'x'] }],
   yaml: [
     { doc: 'a: 1\nb:\n  - c\n  - d # n\ne: [f, {g: h}]\n', ins: INDENT_INS },
     { doc: 'k: |\n  t\nj: "q\n  r"\n# c\nm: n  \n  o\n', ins: INDENT_INS },

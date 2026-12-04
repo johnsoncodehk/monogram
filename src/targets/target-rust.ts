@@ -723,13 +723,13 @@ ${root?.inert && !root.raw ? `                // a tag of an inert element ended
                     let (k, na, nb) = if i < last { let t = st.acc[i]; (t.kid as isize, t.off as isize, t.end as isize) } else { (0, 0, 0) };
 ${root.raw.some((r) => r.unless) ? `                    let mut cs = 0isize;
                     if i < last && sb == 1 && ${root.inert ? `fr & ${EL_INERT - 1}` : 'fr'} < ${EL_ROOT_STEP} { for j in i + 1..=last { let t = st.acc[j]; cs = ${shared.elementFn('attr')}(src, cs, t.off as isize, t.end as isize, st.acc[j - 1].end as isize, t.lid as isize); } }
-` : '                    let cs = 0isize;\n'}                    let (rw, rp) = ${shared.elementFn('root')}(src, st.template_stack[0] as isize, sb as isize, k, na, nb, st.acc[last - 1].lid as isize, cs, fe);
-                    st.template_stack[0] = rw as i64; if rp != 0 { st.template_stack.push(rp as i64); }
+` : '                    let cs = 0isize;\n'}                    let (rw, rp, rl) = ${shared.elementFn('root')}(src, st.template_stack[0] as isize, sb as isize, k, na, nb, st.acc[last - 1].lid as isize, cs, fe, st.la_end);
+                    st.template_stack[0] = rw as i64; st.la_end = rl; if rp != 0 { st.template_stack.push(rp as i64); }
                 }
 ` : el.rawText.length ? `                // an open tag ended: a raw-text name gives its body to a raw frame (kind 3), lexed next
                 if fl as u16 == _LID_EL_CLOSE && (fr >> 2) & 3 == 1 && st.tag_angle == 0 {
                     let i = (*st.tag_at.last().unwrap() + 1) as usize;
-                    if i + 1 < st.acc.len() { let t = st.acc[i]; let (re, rk) = ${shared.elementFn('raw')}(src, t.off as isize, t.end as isize, fe); if rk != 0 && re > fe { st.template_stack.push(3); } }
+                    if i + 1 < st.acc.len() { let t = st.acc[i]; let (re, rk, rl) = ${shared.elementFn('raw')}(src, t.off as isize, t.end as isize, fe, st.la_end); st.la_end = rl; if rk != 0 && re > fe { st.template_stack.push(3); } }
                 }
 ` : ''}                st.refresh(); st.tag_angle = fa; pos = fe as usize; continue;
             }
@@ -741,12 +741,12 @@ ${root?.noSelf.length ? `            // in a raw-text open tag that ignores a se
 ` : ''}        } }
 ${el.rawText.length ? `        if st.template_stack.last() == Some(&3) {
             let t = st.acc[(*st.tag_at.last().unwrap() + 1) as usize];
-            let (re, rk) = ${shared.elementFn('raw')}(src, t.off as isize, t.end as isize, pos as isize);
+            let (re, rk, rl) = ${shared.elementFn('raw')}(src, t.off as isize, t.end as isize, pos as isize, st.la_end); st.la_end = rl;
             st.emit(pos, re as usize, rk as u16, 0); st.template_stack.pop(); st.refresh(); pos = re as usize; continue;
         }
 ` : ''}${root?.raw ? `        if st.template_stack.last() == Some(&${EL_ROOT_RAW}) {
             let t = st.acc[(st.tag_at[0] + 1) as usize];
-            let (re, rk) = ${shared.elementFn('rootRaw')}(src, t.off as isize, t.end as isize, pos as isize);
+            let (re, rk, rl) = ${shared.elementFn('rootRaw')}(src, t.off as isize, t.end as isize, pos as isize, st.la_end); st.la_end = rl;
             st.emit(pos, re as usize, rk as u16, 0); st.template_stack.pop(); st.refresh(); pos = re as usize; continue;
         }
 ` : ''}`;
