@@ -85,6 +85,8 @@ type EditScenario = {
   /** Long arena session: assert treeEq after every cumulative batch prefix. */
   longSession?: boolean;
 };
+const htmlLargeInit = '<div class="a" id=\'x\' onclick="f(1)"><p hidden>some text</p><img src="a.png"></div>\n'.repeat(60);
+const htmlLargeEdit = htmlLargeInit.length / 2 + htmlLargeInit.indexOf('some') + 2;
 const calcLargeInit = '1+2*3+'.repeat(199) + '1+2*3';
 const calcReuseInit = Array.from({ length: 40 }, (_, i) => `let x${i}=${i};`).join('\n');
 const calcReuseMid = calcReuseInit.indexOf('let x20=') + 'let x20='.length;
@@ -485,6 +487,9 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     // Edit at the head of a large doc: resume right after it.
     { init: regexjsLargeInit, batches: [[[4, 5, 's']]], maxRelexed: 15 },
   ],
+  // A character typed into the text of the middle line of a page whose tags carry quoted attribute values: the relex
+  // starts a few tokens before the edit, not at the head (a quoted value's failed `"…"` attempt at a `'` read one unit).
+  html: [{ init: htmlLargeInit, batches: [[[htmlLargeEdit, htmlLargeEdit, 'x']]], large: true, maxRelexed: 15 }],
 };
 
 for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases().filter((c) => HOLE_EDIT_GRAMMARS.has(c.grammar) || FRAME_EDIT_DOCS[c.grammar] || EDIT_SCENARIOS[c.grammar]))) {
