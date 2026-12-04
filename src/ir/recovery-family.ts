@@ -469,12 +469,14 @@ const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: 
   // them all (riSkip with no element), the candidate's last child, as the extra token before its first
   // token is its first. Only when the attempt recorded no failure past them (riTailOk): a failure
   // farther on is where the next bar goes, a repair inside the tokens left (`a: (b`: the missing ')').
+  // The candidate's steps: alternative a's, or (shares) lst, a group's where riRdIn's loop set it.
+  const lst = shares < 0 ? atR(v('a'), 1) : v('lst');
   const tail: Stmt[] = whole ? [if_(and(v('ok'), ge(v('own'), n(1)), call('riTailOk')), [run('riSkip', n(-1), n(-1))])] : [];
   // (the empty alternative taken alone is unguarded, as the native rule's SINGLE form)
   const cand: Stmt = if_(emptyEntry ? or(v('e0'), call('riGuard', atR(v('a'), 0))) : call('riGuard', atR(v('a'), 0)), [
     let_('c', call('enSh')),
     let_('k', call('enMark')),
-    let_('ok', call('riList', v('lst'), v('d')), 'bool'),
+    let_('ok', call('riList', lst, v('d')), 'bool'),
     ...tail,
     run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), n(0), n(0), n(0), v('best')),
     if_(v('one'), [brk]),
@@ -484,7 +486,7 @@ const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: 
     let_('k', call('enMark')),
     let_('adm', fls, 'bool'),
     let_('ok', fls, 'bool'),
-    if_(call('riErrTok', v('save')), [if_(call('riGuard', atR(v('a'), 0)), [set('adm', tru), set('ok', call('riList', v('lst'), v('d'))), ...tail])]),
+    if_(call('riErrTok', v('save')), [if_(call('riGuard', atR(v('a'), 0)), [set('adm', tru), set('ok', call('riList', lst, v('d'))), ...tail])]),
     run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), n(0), n(0), n(0), v('best')),
     if_(and(v('one'), v('adm')), [brk]),
   ];
@@ -533,9 +535,7 @@ const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: 
     while_(lt(v('i'), v('na')), [
       let_('a', add(add(v('rec'), n(3)), add(v('i'), v('i')))),
       // The candidate's steps, and the last alternative it stands for (a group's: its suffixes').
-      let_('lst', atR(v('a'), 1)),
-      let_('last', v('i')),
-      ...(shares < 0 ? [] : [if_(v('sh'), [
+      ...(shares < 0 ? [] : [let_('lst', atR(v('a'), 1)), let_('last', v('i')), if_(v('sh'), [
         let_('j', n(0)),
         while_(lt(v('j'), T(v('gs'))), [
           let_('x', add(add(v('gs'), n(1)), bin('shl', v('j'), n(2)))),
@@ -544,7 +544,7 @@ const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: 
         ]),
       ])]),
       ...(picks ? [if_(or(lt(v('pk'), n(-1)), eq(v('i'), v('pk'))), whole ? [if_(eq(v('own'), n(2)), candOwn, [cand])] : [cand])] : whole ? [if_(eq(v('own'), n(2)), candOwn, [cand])] : [cand]),
-      set('i', add(v('last'), n(1))),
+      shares < 0 ? inc('i') : set('i', add(v('last'), n(1))),
     ]),
     ...(picks ? [if_(measure ? and(eq(rm(RM_REC), n(0)), gt(v('pk'), n(-2))) : gt(v('pk'), n(-2)), [run('enPickOut')])] : []),
     // Recovering, a rule no candidate matched where a repair fires (riRep) may follow an extra token:
