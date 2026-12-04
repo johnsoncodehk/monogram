@@ -12,7 +12,7 @@
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, mkOpsOf, elementReadsEq, elementTagAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, regionKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, mkOpsOf, elementReadsEq, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, regionKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -597,7 +597,7 @@ function elementLexerGo(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, 
   head: string; scans: string; rxStateFrom: string; nlWs: string; lexCodes: string[]; lexFirsts: (LexFirstBytes | null)[];
   tplCloseTest: string; tplOpenTest: string; uniIdentFallbackGo: string; loopPanicGo: string; goBoolArr: (name: string, flags: boolean[]) => string; tplEof: string;
 }): string {
-  const el = ir.elements!, rx = ir.regexCtx, tpl = ir.tpl, sig = el.signature, raw = elementTagAt(el), dirs = !!el.directives;
+  const el = ir.elements!, rx = ir.regexCtx, tpl = ir.tpl, sig = el.signature, raw = elementTagAt(el), ia = elementInertAt(el), dirs = !!el.directives;
   const operand = el.entry === 'operand', root = el.root;
   if (operand && !rx) throw new Error('portable: an operand element entry needs the regex context (prevIsValue)');
   const L = tlen(el.tagOpen);
@@ -735,8 +735,8 @@ ${sig ? `\t\t\tif op == 2 {
   const cascade = renderLexByteDispatchGo(p.lexCodes, p.lexFirsts, '\t', heads);
   const frameStep = `\t\tif len(templateStack) > 0 && templateStack[len(templateStack)-1]&3 == 2 {
 \t\t\tfr := templateStack[len(templateStack)-1]
-\t\t\tfe, fk, fl, ft, fp, fa, fla := ${shared.elementFn('frame')}(src, pos, fr, tagAngle, ${elementReadsEq(el) ? `len(*acc) > 0 && (*acc)[len(*acc)-1].Lid == lidEq, ` : ''}laEnd${dirs ? ', len(parenHead)' : ''})
-\t\t\tlaEnd = fla
+\t\t\tfe, fk, fl, ft, fp, fa, fla${ia ? ', fia' : ''} := ${shared.elementFn('frame')}(src, pos, fr, tagAngle, ${elementReadsEq(el) ? `len(*acc) > 0 && (*acc)[len(*acc)-1].Lid == lidEq, ` : ''}laEnd${ia ? ', inertAt' : ''}${dirs ? ', len(parenHead)' : ''})
+\t\t\tlaEnd = fla${ia ? '; inertAt = fia' : ''}
 \t\t\tif fe >= 0 {
 ${dirs ? `\t\t\t\t// a directive opener: its frame (or a code block's hole) is pushed before its token
 \t\t\t\tif fe == pos { templateStack = append(templateStack, fp);${raw ? ' if fp&3 == 2 { tagAt = append(tagAt, -1) };' : ''} refresh(); continue }
@@ -815,14 +815,14 @@ ${p.uniIdentFallbackGo}${p.loopPanicGo}
 \t}
 \t}
 `;
-  return `${p.head}${consts}${p.scans}func lexFrom(src string, pos int, pendingNl bool, ${rxParams}templateStack []int, elEnded bool, tagAngle, laEnd, specUntil int, ${raw ? 'tagAt []int, ' : ''}acc *[]Tok, limit int) (int, bool, ${rxRet}[]int, bool, int, int, int${raw ? ', []int' : ''}, *lexErr) {
+  return `${p.head}${consts}${p.scans}func lexFrom(src string, pos int, pendingNl bool, ${rxParams}templateStack []int, elEnded bool, tagAngle, laEnd, specUntil int, ${raw ? 'tagAt []int, ' : ''}${ia ? 'inertAt int, ' : ''}acc *[]Tok, limit int) (int, bool, ${rxRet}[]int, bool, int, int, int${raw ? ', []int' : ''}${ia ? ', int' : ''}, *lexErr) {
 \tn := len(src)
 \tvar err *lexErr
 ${root ? `\t// the root frame, at the bottom of the stack: the file is its children
 \tif len(templateStack) == 0 { templateStack = append(templateStack, ${EL_ROOT_FRAME});${raw ? ' tagAt = append(tagAt, -1);' : ''} }
 ` : ''}${hotState}${prevIsValue}${operandStarts}${sig ? '' : refreshFn}${specState}${emitFn}\tbase := len(*acc)
 ${loop}${p.tplEof}lexFail:
-${sig ? '\tif specTok >= 0 { specStep(); pos = specRewind(err != nil); err = svErr; goto lexLoop }\n' : ''}\treturn pos, pendingNl, ${rxNames}templateStack, len(*acc) == elEndAt, tagAngle, laEnd, specUntil${raw ? ', tagAt' : ''}, err
+${sig ? '\tif specTok >= 0 { specStep(); pos = specRewind(err != nil); err = svErr; goto lexLoop }\n' : ''}\treturn pos, pendingNl, ${rxNames}templateStack, len(*acc) == elEndAt, tagAngle, laEnd, specUntil${raw ? ', tagAt' : ''}${ia ? ', inertAt' : ''}, err
 }
 func lexAll(src string) ([]Tok, *lexErr) { return lexInto(src, nil, &lexStacks{}) }
 // lexInto lexes src into buf[:0], reusing its capacity (a reused builder's token buffer), and
@@ -830,7 +830,7 @@ func lexAll(src string) ([]Tok, *lexErr) { return lexInto(src, nil, &lexStacks{}
 func lexInto(src string, buf []Tok, stk *lexStacks) ([]Tok, *lexErr) {
 \tout := buf[:0]
 \tvar err *lexErr
-\t_, _, ${rxBlank}stk.templateStack, _, _, _, _${raw ? (root ? ', stk.tagAt' : ', _') : ''}, err = lexFrom(src, 0, false, ${rxInit}stk.templateStack[:0], false, 0, 0, 0, ${raw ? (root ? 'stk.tagAt[:0], ' : 'nil, ') : ''}&out, 0)
+\t_, _, ${rxBlank}stk.templateStack, _, _, _, _${raw ? (root ? ', stk.tagAt' : ', _') : ''}${ia ? ', _' : ''}, err = lexFrom(src, 0, false, ${rxInit}stk.templateStack[:0], false, 0, 0, 0, ${raw ? (root ? 'stk.tagAt[:0], ' : 'nil, ') : ''}${ia ? '-1, ' : ''}&out, 0)
 \treturn out, err
 }`;
 }

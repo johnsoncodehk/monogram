@@ -152,7 +152,12 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
   // `v-pre`, complete `v-pr`, glue a unit to it, put it in a value or after the tag's end), on the tag's first line and
   // on a later one, and edits inside the inert element (its nested tags, its text, its close tag): the lexer decides a
   // tag at its `<` by reading to the tag's end, and nothing inside an inert element restarts a relex.
-    { doc: '<p :a="b">{{ c }}</p><div :a v-pre @b=c>{{ d }}<i :e/><b :f>{{ g }}</b><br :h></div>{{ k }}<u v-pr :l>{{ m }}</u><s\n :n\n v-pre>{{ o }}</s>{{ q }}', ins: [' ', 'e', 'x', '<', '>', '/', '=', '"', '{', ':', '\n'] }],
+    { doc: '<p :a="b">{{ c }}</p><div :a v-pre @b=c>{{ d }}<i :e/><b :f>{{ g }}</b><br :h></div>{{ k }}<u v-pr :l>{{ m }}</u><s\n :n\n v-pre>{{ o }}</s>{{ q }}', ins: [' ', 'e', 'x', '<', '>', '/', '=', '"', '{', ':', '\n'] },
+    // A tag is read for the attribute only when `v-pre` occurs after it: edits that make the first occurrence after
+    // the tags before them (`v-pr` completed) or remove the last one (a unit of the last `v-pre` deleted), with tags
+    // before them that a relex keeps (outside every element): their choice flips, so the relex lexes them again.
+    { doc: '<p v-pre>{{ a }}</p><i :b>{{ c }}</i>{{ d }}<u :e v-pr>{{ f }}</u>{{ g }}<s :h v-pre>{{ k }}</s>{{ m }}', ins: [' ', 'e', 'x'] },
+    { doc: '<p v-pre>{{ a }}</p><i :b>{{ c }}</i>{{ d }}<u :e v-pr>{{ f }}</u>{{ g }}', ins: [' ', 'e', 'x'] }],
   // A root region (html.ts): edits that open and close tags, comments and raw-text bodies, make and
   // break an unquoted value, a void name, a self-close a raw-text tag ignores, and a tag's
   // whitespace (the relex depth does not count the root frame: the root's children anchor). ASCII

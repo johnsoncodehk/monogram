@@ -10,6 +10,7 @@
 // generators and tests read this view. Exit: landing 7 (the region generators render a root
 // region, and the view is deleted with the markup-mode generators).
 import type { ElementRegion, Grammar, MarkupConfig, RootRawText, TokenDecl, TokenPattern } from './types.ts';
+import { tokenPatternLiteralRuns } from './token-pattern.ts';
 
 /** A region entered from code, as every consumer other than the interpreter's lexer reads it:
  *  a root region is not one (those consumers read `markupOf`). */
@@ -103,9 +104,12 @@ export const templateBodyMoved = 'markup.templateBody: a root tag whose body is 
  *    inert element no rule but `attributeRule` could read it, and inside one it is tried before the ordinary scan,
  *    so the pieces the grammar's own attribute rules are written in are not lexed there.
  *  - `textTokens`: the region's text tokens that stay text tokens inside an inert element.
+ *  - `prefix`: the units every name `attributeName` matches begins with ('' when a match may begin otherwise). A tag
+ *    has the attribute only where the prefix occurs at or after its name, so a lexer may decide "no" for a tag with no
+ *    occurrence after it without reading the tag (docs/REGIONS.md "Inert elements").
  *  `attributeRule` must be reachable from the entry (an alternative of the rule that reads a tag's attribute): the
  *  parser needs no inert state of its own, the token kinds decide the alternative. */
-export interface InertPlan { attributeName: TokenPattern; tagTokens: { token: string; after?: string }[]; only: string[]; textTokens: string[] }
+export interface InertPlan { attributeName: TokenPattern; tagTokens: { token: string; after?: string }[]; only: string[]; textTokens: string[]; prefix: string }
 export function inertPlanOf(grammar: Pick<Grammar, 'elements' | 'rules' | 'tokens' | 'entryRule'>): InertPlan | undefined {
   const el = grammar.elements, I = el?.inert;
   if (!el || !I) return undefined;
@@ -143,7 +147,12 @@ export function inertPlanOf(grammar: Pick<Grammar, 'elements' | 'rules' | 'token
   if (!only.length) no(`attributeRule '${I.attributeRule}' reads no token of its own: a tag of an inert element would be lexed as any other tag`);
   const regionText = new Set((el.textTokens ?? []).map((t) => t.token));
   for (const t of I.textTokens) if (!regionText.has(t.token)) no(`textTokens: '${t.token}' is not one of the region's text tokens`);
-  return { attributeName: I.attributeName, tagTokens: [...own.filter((o) => inside.has(o.token)), ...only.map((token) => ({ token }))], only, textTokens: I.textTokens.map((t) => t.token) };
+  // a name is matched whole from its own first unit: every match begins with one of the literal runs, so with their
+  // common prefix ('' among the runs: none)
+  const runs = tokenPatternLiteralRuns(I.attributeName);
+  let prefix = runs[0] ?? '';
+  for (const r of runs) while (!r.startsWith(prefix)) prefix = prefix.slice(0, -1);
+  return { attributeName: I.attributeName, tagTokens: [...own.filter((o) => inside.has(o.token)), ...only.map((token) => ({ token }))], only, textTokens: I.textTokens.map((t) => t.token), prefix };
 }
 
 /** What only the markup TextMate grammar renders of the view, refused by name for another generator. */

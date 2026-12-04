@@ -51,6 +51,8 @@ const call4 = (fn: string, ...args: Ex[]): Expr => ({ k: 'call', fn, args: args.
 const let_ = (name: string, init: Ex): Stmt => ({ k: 'let', name, ty: 'int', init: x(init) });
 const set = (name: string, e: Ex): Stmt => ({ k: 'set', name, e: x(e) });
 const if_ = (c: Ex, then: Stmt[], els?: Stmt[]): Stmt => ({ k: 'if', c: x(c), then, else: els });
+// body under c, or body itself when there is no condition
+const wrapIf = (c: Expr | null, body: Stmt[]): Stmt[] => (c ? [if_(c, body)] : body);
 const while_ = (c: Ex, body: Stmt[]): Stmt => ({ k: 'while', c: x(c), body });
 const ret = (e: Ex): Stmt => ({ k: 'return', es: [x(e)] });
 const BREAK: Stmt = { k: 'break' };
@@ -945,19 +947,23 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     body.push(retN(I(0), 'look'));
     fns.push({ name: EL_TEXT_STOP_FN, doc: `Whether a text token starts at q inside a text run (1), and the look end${N ? '; fr: the root word' : ''}.`, params: [{ name: 's', ty: 'str' }, { name: 'q', ty: 'int' }, { name: 'look0', ty: 'int' }, ...(N ? [{ name: 'fr', ty: 'int' as const }] : [])], ret: ['int', 'int'], body });
   }
+  // with an inert prefix the frame also keeps where the prefix next occurs (`ia`, the lexer's inertAt: -1 not searched;
+  // n none), returned after the look end
+  const IA = !!N?.prefix;
+  const LK: Ex[] = IA ? ['look', 'ia'] : ['look'];
   const stopAt = (at: Ex): Stmt => ({ k: 'setCall', names: ['hit', 'look'], call: { k: 'call', fn: EL_TEXT_STOP_FN, args: [x('s'), x(at), x('look'), ...(N ? [x('fr')] : [])] } });
   // The frame step (the frame fr on top is an element frame): what the frame lexes at p, before
   // the ordinary scan. Returns (end, kid, lid, frame, push, angle, look): end -1 when the frame
   // lexes nothing there (the ordinary scan lexes p); else the token [p, end) of kind kid and
   // literal lid, the top frame's new value (-1: pop it, after the token), a frame to push after
   // it (0: none), the new type-argument depth in the tag, and the look end.
-  const NO = retN(I(-1), I(0), I(0), 'fr', I(0), 'angle', 'look');
+  const NO = retN(I(-1), I(0), I(0), 'fr', I(0), 'angle', ...LK);
   const tagEnd = (self: boolean): Stmt[] => [
     let_('count', shr('fr', I(4))),
     ...(self ? [] : [if_(eq('sb', I(1)), [set('count', add('count', I(1)))], [set('count', sub('count', I(1)))])]),
     if_(le('count', I(0)), [set('top', I(-1))], [set('top', add(shl('count', I(4)), I(2)))]),
   ];
-  const tok = (end: Ex, kid: number, lid: number, top: Ex, push: number, angle: Ex): Stmt => retN(end, I(kid), I(lid), top, I(push), angle, 'look');
+  const tok = (end: Ex, kid: number, lid: number, top: Ex, push: number, angle: Ex): Stmt => retN(end, I(kid), I(lid), top, I(push), angle, ...LK);
   const kidE = (n: string) => kidOf(ids, n), lidE = (l: string) => lidOf(ids, l);
   // a directive frame for the head beginning here (its paren depth + 1 in the count)
   const headFrame = add(shl(add('depth', I(1)), I(4)), I(14));
@@ -970,7 +976,7 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   // (inside an inert element only its own text tokens are tried)
   const ttTry = (t: (typeof tts)[number], i: number): Stmt => if_(N && !N.textTokens.includes(t.token) ? and(notInert('fr'), t.begin('p')) : t.begin('p'), [
     let_(`x${i}`, call(t.name, 'p')),
-    if_(gt(`x${i}`, 'p'), [t.skip ? retN(`x${i}`, I(EL_SKIP), I(0), 'fr', I(0), 'angle', 'look') : tok(`x${i}`, t.kid, 0, 'fr', 0, 'angle')]),
+    if_(gt(`x${i}`, 'p'), [t.skip ? retN(`x${i}`, I(EL_SKIP), I(0), 'fr', I(0), 'angle', ...LK) : tok(`x${i}`, t.kid, 0, 'fr', 0, 'angle')]),
     ...ttFail(t, 'p', `y${i}`),
   ]);
   // a text token that may begin with the tagOpen (HTML's `<!--`) is tried before the tag test
@@ -983,11 +989,16 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     ...(R ? [if_(opensTag('p'), [
       if_(hasAt(add('p', L), e.closeMarker), [tok(add('p', L), 0, lidE(e.tagOpen), rootAt(8 + EL_NAME_AT), 0, I(0))]),
       // an open tag outside an inert element that carries the inert attribute: its attributes are the inert ones;
-      // what decided that was read to `il`
+      // what decided that was read to `il`. A name the attribute's pattern matches begins with the prefix, so with no
+      // occurrence of it at or after the tag's name the tag carries none: it is not read (and records no read end;
+      // the relex checks that decision at relex time: relex-family.ts relexInertStart)
       ...(N ? [if_(notInert('fr'), [
-        { k: 'letCall', names: ['ih', 'il'], call: { k: 'call', fn: EL_INERT_FN, args: [x('s'), add('p', L)] } } as Stmt,
-        if_(gt('il', 'look'), [set('look', 'il')]),
-        if_(ne('ih', I(0)), [tok(add('p', L), 0, lidE(e.tagOpen), add(rootAt(4 + EL_NAME_AT), I(EL_INERT)), 0, I(0))]),
+        ...(IA ? [if_(lt('ia', add('p', L)), [set('ia', b.find(add('p', L), N.prefix))])] : []),
+        ...wrapIf(IA ? lt('ia', len('s')) : null, [
+          { k: 'letCall', names: ['ih', 'il'], call: { k: 'call', fn: EL_INERT_FN, args: [x('s'), add('p', L)] } } as Stmt,
+          if_(gt('il', 'look'), [set('look', 'il')]),
+          if_(ne('ih', I(0)), [tok(add('p', L), 0, lidE(e.tagOpen), add(rootAt(4 + EL_NAME_AT), I(EL_INERT)), 0, I(0))]),
+        ]),
       ])] : []),
       tok(add('p', L), 0, lidE(e.tagOpen), rootAt(4 + EL_NAME_AT), 0, I(0)),
     ])] : [if_(opensTag('p'), [
@@ -1007,8 +1018,8 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     children.push(if_(and(eq('sb', I(3)), hasAt('p', e.holeClose)), [
       let_('c', I(-1)),
       ...(D.cont.length ? [callLook(['c', 'look'], EL_DIR_CONT_FN, add('p', LC))] : []),
-      if_(ge('c', I(0)), [retN(add('p', LC), I(0), I(lidE(e.holeClose)), headFrame, I(0), 'angle', 'look')]),
-      retN(add('p', LC), I(0), I(lidE(e.holeClose)), I(-2), I(0), 'angle', 'look'),
+      if_(ge('c', I(0)), [retN(add('p', LC), I(0), I(lidE(e.holeClose)), headFrame, I(0), 'angle', ...LK)]),
+      retN(add('p', LC), I(0), I(lidE(e.holeClose)), I(-2), I(0), 'angle', ...LK),
     ]));
     // an opener: its frame is pushed before its token (end p: no token), which the ordinary scan
     // then lexes inside it; a code block opener pushes an element hole
@@ -1016,8 +1027,8 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     children.push(if_(dirBegin('p'), [
       let_('o', I(0)), callLook(['o', 'look'], EL_DIR_OPEN_FN, 'p'),
       if_(ge('o', I(0)), [
-        ...(nOpen < D.open.length ? [if_(ge('o', I(nOpen)), [retN('p', I(0), I(0), 'fr', I(1), 'angle', 'look')])] : []),
-        retN('p', I(0), I(0), 'fr', headFrame, 'angle', 'look'),
+        ...(nOpen < D.open.length ? [if_(ge('o', I(nOpen)), [retN('p', I(0), I(0), 'fr', I(1), 'angle', ...LK)])] : []),
+        retN('p', I(0), I(0), 'fr', headFrame, 'angle', ...LK),
       ]),
     ]));
   }
@@ -1075,7 +1086,7 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   if (e.tagBlank) {
     // a tag's whitespace (grammar-analysis.ts tagBlankOf): skipped, no token
     const blank = (at: Ex) => and(lt(at, len('s')), inRanges(code(at), e.tagBlank!));
-    tag.push(if_(blank('p'), [let_('w', add('p', I(1))), while_(blank('w'), [set('w', add('w', I(1)))]), retN('w', I(EL_SKIP), I(0), tf, I(0), 'angle', 'look')]));
+    tag.push(if_(blank('p'), [let_('w', add('p', I(1))), while_(blank('w'), [set('w', add('w', I(1)))]), retN('w', I(EL_SKIP), I(0), tf, I(0), 'angle', ...LK)]));
   }
   // (one of tagAfterEq only right after the attribute assign)
   // (one of tagInner only right after its unit, when the unit before that is inside a name)
@@ -1087,7 +1098,7 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     const tryIt: Stmt[] = [
       let_(`n${i}`, call(scannerName(token), 'p')),
       if_(gt(`n${i}`, 'p'), [e.tagKw.includes(token)
-        ? retN(`n${i}`, I(kidE(token)), { k: 'call', fn: EL_KW_FN, args: [x('s'), x('p'), x(`n${i}`)] }, tf, I(0), 'angle', 'look')
+        ? retN(`n${i}`, I(kidE(token)), { k: 'call', fn: EL_KW_FN, args: [x('s'), x('p'), x(`n${i}`)] }, tf, I(0), 'angle', ...LK)
         : tok(`n${i}`, kidE(token), 0, tf, 0, 'angle')]),
       ...(inertLooks[i] ? [if_(mayBegin(token), [let_(`m${i}`, call(readEndName(token), 'p')), if_(gt(`m${i}`, 'look'), [set('look', `m${i}`)])])] : []),
     ];
@@ -1096,7 +1107,7 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   e.tagTokens.forEach((name, i) => tag.push(if_([eq('angle', I(0)), ...(e.tagAfterEq.includes(name) ? [x('afterEq')] : []), ...innerAt(name)].reduce((a, b) => and(a, b)), [
     let_(`g${i}`, call(scannerName(name), 'p')),
     if_(gt(`g${i}`, 'p'), [e.tagKw.includes(name)
-      ? retN(`g${i}`, I(kidE(name)), { k: 'call', fn: EL_KW_FN, args: [x('s'), x('p'), x(`g${i}`)] }, tf, I(0), 'angle', 'look')
+      ? retN(`g${i}`, I(kidE(name)), { k: 'call', fn: EL_KW_FN, args: [x('s'), x('p'), x(`g${i}`)] }, tf, I(0), 'angle', ...LK)
       : tok(`g${i}`, kidE(name), 0, tf, 0, 'angle')]),
     ...(tagLooks[i] ? [if_(mayBegin(name), [let_(`r${i}`, call(readEndName(name), 'p')), if_(gt(`r${i}`, 'look'), [set('look', `r${i}`)])])] : []),
   ])));
@@ -1121,11 +1132,12 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   );
   fns.push({
     name: EL_FRAME_FN,
-    doc: 'The element frame fr on top of the frame stack lexes at p: (end, kid, lid, frame, push, angle, look).',
-    params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }, { name: 'fr', ty: 'int' }, { name: 'angle', ty: 'int' }, ...(elementReadsEq(e) ? [{ name: 'afterEq', ty: 'bool' as const }] : []), { name: 'look0', ty: 'int' }, ...(D ? [{ name: 'depth', ty: 'int' as const }] : [])],
-    ret: ['int', 'int', 'int', 'int', 'int', 'int', 'int'],
+    doc: `The element frame fr on top of the frame stack lexes at p: (end, kid, lid, frame, push, angle, look${IA ? ', where the inert prefix next occurs' : ''}).`,
+    params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }, { name: 'fr', ty: 'int' }, { name: 'angle', ty: 'int' }, ...(elementReadsEq(e) ? [{ name: 'afterEq', ty: 'bool' as const }] : []), { name: 'look0', ty: 'int' }, ...(IA ? [{ name: 'ia0', ty: 'int' as const }] : []), ...(D ? [{ name: 'depth', ty: 'int' as const }] : [])],
+    ret: ['int', 'int', 'int', 'int', 'int', 'int', 'int', ...(IA ? ['int' as const] : [])],
     body: [
       let_('look', 'look0'),
+      ...(IA ? [let_('ia', 'ia0')] : []),
       ...(R ? [] : [let_('top', 'fr')]),   // (a root region's tag ends in the root's children: no count)
       let_('sb', sub(shr('fr', I(2)), shl(shr('fr', I(4)), I(2)))),
       ...(D ? [
@@ -1135,7 +1147,7 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
         // at that depth opens the body, a deeper one an element hole
         if_(eq('sb', I(3)), [
           if_(hasAt('p', e.holeOpen), [
-            if_(eq('depth', sub(shr('fr', I(4)), I(1))), [retN(add('p', litLen(e.holeOpen)), I(0), I(lidE(e.holeOpen)), I(14), I(0), 'angle', 'look')]),
+            if_(eq('depth', sub(shr('fr', I(4)), I(1))), [retN(add('p', litLen(e.holeOpen)), I(0), I(lidE(e.holeOpen)), I(14), I(0), 'angle', ...LK)]),
             tok(add('p', litLen(e.holeOpen)), 0, lidE(e.holeOpen), 'fr', 1, 'angle'),
           ]),
           NO,
