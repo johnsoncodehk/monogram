@@ -87,6 +87,8 @@ type EditScenario = {
 };
 const htmlLargeInit = '<div class="a" id=\'x\' onclick="f(1)"><p hidden>some text</p><img src="a.png"></div>\n'.repeat(60);
 const htmlLargeEdit = htmlLargeInit.length / 2 + htmlLargeInit.indexOf('some') + 2;
+const vuesfcLargeInit = `<template>\n${'<div class="a" :id="x"><p v-if="ok">{{ msg }} some text</p><img src="a.png"></div>\n'.repeat(60)}</template>\n`;
+const vuesfcLargeEdit = vuesfcLargeInit.indexOf('some', vuesfcLargeInit.length / 2) + 2;
 const calcLargeInit = '1+2*3+'.repeat(199) + '1+2*3';
 const calcReuseInit = Array.from({ length: 40 }, (_, i) => `let x${i}=${i};`).join('\n');
 const calcReuseMid = calcReuseInit.indexOf('let x20=') + 'let x20='.length;
@@ -171,7 +173,12 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
   // A Vue SFC (test/fixtures/vuesfc.ts): edits that move a block in and out of the root (the root
   // frame's element count), make a template raw by its `lang` and back, and touch a raw block's
   // close tag.
-  vuesfc: [{ doc: '<template lang=""><template v-if><Input :a></Input><input/></template>{{ b }}</template>\n<docs>a < b</docs><x/>', ins: [' ', '<', '>', '/', '=', '"', 'x', 'l', '{', ':'] }],
+  vuesfc: [{ doc: '<template lang=""><template v-if><Input :a></Input><input/></template>{{ b }}</template>\n<docs>a < b</docs><x/>', ins: [' ', '<', '>', '/', '=', '"', 'x', 'l', '{', ':'] },
+    // Inside a template block the root word holds the block's element count (and an inert element's state): its
+    // children restart a relex with that word restored. Edits that make and unmake `v-pre` (the word's inert state
+    // flips for what follows), open and close elements (the count), and touch a raw element's close tag.
+    { doc: '<template><p v-pre>{{ a }}<i>x</i></p>{{ b }}<u v-pr>{{ c }}</u><b>d</b></template>\n<script>x</script>\n', ins: [' ', 'e', 'x', '<', '>', '/', '{'] },
+    { doc: '<template><p>a</p><script>x</script>y<title></title>z</template>', ins: [' ', '/', 'x'] }],
   html: [{ doc: '<p a=b c="d">x <br> y</p><!-- c --><script/>a</b></script><ul><li>z</ul>', ins: [' ', '<', '>', '/', '!', '-', '=', '"', 'x', '\n', '\t'] },
     // A text run that stops at a `<` read the unit after it (it starts a tag): an edit there (`x y< /p>`) must relex
     // the text token, which no attribute value before it keeps from being an anchor here.
@@ -500,6 +507,8 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
   // A character typed into the text of the middle line of a page whose tags carry quoted attribute values: the relex
   // starts a few tokens before the edit, not at the head (a quoted value's failed `"…"` attempt at a `'` read one unit).
   html: [{ init: htmlLargeInit, batches: [[[htmlLargeEdit, htmlLargeEdit, 'x']]], large: true, maxRelexed: 15 }],
+  // The same inside a Vue SFC's template block (the root word holds the block's element count there).
+  vuesfc: [{ init: vuesfcLargeInit, batches: [[[vuesfcLargeEdit, vuesfcLargeEdit, 'x']]], large: true, maxRelexed: 15 }],
 };
 
 for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases().filter((c) => HOLE_EDIT_GRAMMARS.has(c.grammar) || FRAME_EDIT_DOCS[c.grammar] || EDIT_SCENARIOS[c.grammar]))) {
