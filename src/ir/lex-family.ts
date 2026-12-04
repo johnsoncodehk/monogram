@@ -822,6 +822,14 @@ export const EL_NOT = 0, EL_OPEN = 1, EL_SPECULATE = 2;
 
 const shr = (a: Ex, b: Ex): Expr => ({ k: 'bin', op: 'shr', a: x(a), b: x(b) });
 const retN = (...es: Ex[]): Stmt => ({ k: 'return', es: es.map(x) });
+// A raw body ends at q, where tagOpen + closeMarker (`close`) and the open tag's name s[a, b) were found (or at the end
+// of the text, read to there): (q, kid, look) with look widened over that read.
+const rawRet = (close: string, kid: Ex): Stmt[] => [
+  let_('r', 'q'),
+  if_(lt('q', len('s')), [set('r', add(add('q', litLen(close)), sub('b', 'a')))]),
+  if_(gt('r', 'look'), [set('look', 'r')]),
+  retN('q', kid, 'look'),
+];
 
 function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   const ids = buildLexIdPlan(ir);
@@ -1182,10 +1190,14 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     fns.push({ name: EL_OPENS_FN, doc: 'Whether a tagOpen at p where an operand may start opens an element, and how far that was read.', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int', 'int'], body });
   }
   if (e.rawText.length) {
-    // An open tag whose name token is s[a, b) ended at p: its raw body (end, kid), kid 0 when the
-    // name is no raw-text name. The body runs to tagOpen + closeMarker + name, or to the end.
+    // An open tag whose name token is s[a, b) ended at p: its raw body (end, kid, look), kid 0 when the
+    // name is no raw-text name. The body runs to tagOpen + closeMarker + name, or to the end; finding
+    // that close read through its name, past the body token's end + 1: `look` (from look0) records it.
     const close = e.tagOpen + e.closeMarker;
-    const body: Stmt[] = [];
+    const body: Stmt[] = [let_('look', 'look0')];
+    // a root region keeps no element frame over a raw element, so its tokens are restart points: a read
+    // of the body condition (which may end where no token does) is not recorded
+    if (e.root && e.rawText.some((r) => r.unless !== null)) throw new Error('portable: elements.rawText unlessBodyStarts in a root region: the body condition\'s read is not recorded for the relex');
     const lower = (c: string) => c.toLowerCase(), upper = (c: string) => c.toUpperCase();
     const foldAt = (at: Ex, lit: string): Expr => and(le(add(at, litLen(lit)), len('s')), [...lit].reduce<Expr>((acc, ch, i) => {
       const c = code(add(at, I(i)));
@@ -1198,17 +1210,17 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
         const kid = I(kidOf(ids, r.token));
         const named = and(eq(sub('b', 'a'), litLen(tag)), r.ignoreCase ? foldAt('a', tag) : hasAt('a', tag));
         // the body condition: when it matches at the body's start the children are ordinary
-        const unless = r.unless === null ? [] : [if_(ge(call(b.exact(r.unless), 'p'), I(0)), [retN(I(-1), I(0))])];
+        const unless = r.unless === null ? [] : [if_(ge(call(b.exact(r.unless), 'p'), I(0)), [retN(I(-1), I(0), 'look')])];
         body.push(if_(named, [...unless, ...(r.ignoreCase ? [
           // the target's find routine walks to each tagOpen + closeMarker; only there the name is folded
           let_('q', b.find('p', close)),
           while_(and(lt('q', len('s')), not(foldAt(add('q', litLen(close)), tag))), [set('q', b.find(add('q', I(1)), close))]),
-          retN('q', kid),
-        ] : [retN(b.find('p', close + tag), kid)])]));
+          ...rawRet(close, kid),
+        ] : [let_('q', b.find('p', close + tag)), ...rawRet(close, kid)])]));
       }
     }
-    body.push(retN(I(-1), I(0)));
-    fns.push({ name: EL_RAW_FN, doc: 'The raw body after an open tag named s[a, b) that ended at p: (end, kid), kid 0 when it has none.', params: [{ name: 's', ty: 'str' }, { name: 'a', ty: 'int' }, { name: 'b', ty: 'int' }, { name: 'p', ty: 'int' }], ret: ['int', 'int'], body });
+    body.push(retN(I(-1), I(0), 'look'));
+    fns.push({ name: EL_RAW_FN, doc: 'The raw body after an open tag named s[a, b) that ended at p: (end, kid, look), kid 0 when it has none.', params: [{ name: 's', ty: 'str' }, { name: 'a', ty: 'int' }, { name: 'b', ty: 'int' }, { name: 'p', ty: 'int' }, { name: 'look0', ty: 'int' }], ret: ['int', 'int', 'int'], body });
   }
   if (e.signature) {
     // A signature decided by the token ending at q was read through q + 1, and further by any
@@ -1249,12 +1261,13 @@ function rootRawFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   const textIs = (a: Ex, bb: Ex, t: string): Expr => and(eq(sub(bb, a), litLen(t)), hasAt(a, t));
   const unless = raw.find((r) => r.unless)?.unless ?? null;
   const nullIn = !!unless?.values.includes(null);
-  // The body of the first entry holding the name s[a, b), opened at p: (end, kid); (-1, 0) for none.
-  const body: Stmt[] = [];
+  // The body of the first entry holding the name s[a, b), opened at p: (end, kid, look); (-1, 0, look) for none.
+  // Finding the close read through its name (`rawRet`).
+  const body: Stmt[] = [let_('look', 'look0')];
   for (const r of raw) {
     const kid = I(kidE(r.token));
     if (r.tags) {
-      for (const tag of r.tags) body.push(if_(textIs('a', 'b', tag), [retN(b.find('p', close + tag), kid)]));
+      for (const tag of r.tags) body.push(if_(textIs('a', 'b', tag), [let_('q', b.find('p', close + tag)), ...rawRet(close, kid)]));
       continue;
     }
     // every name: the first tagOpen + closeMarker followed by the name's own units
@@ -1266,12 +1279,12 @@ function rootRawFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
         if_(eq('i', 'b'), [BREAK]),
         set('q', b.find(add('q', I(1)), close)),
       ]),
-      retN('q', kid),
+      ...rawRet(close, kid),
     );
     break;
   }
-  if (raw.every((r) => r.tags)) body.push(retN(I(-1), I(0)));
-  fns.push({ name: EL_ROOT_RAW_FN, doc: 'The root\'s raw body after an open tag named s[a, b) that ended at p: (end, kid), kid 0 when no entry holds the name.', params: [str, int('a'), int('b'), int('p')], ret: ['int', 'int'], body });
+  if (raw.every((r) => r.tags)) body.push(retN(I(-1), I(0), 'look'));
+  fns.push({ name: EL_ROOT_RAW_FN, doc: 'The root\'s raw body after an open tag named s[a, b) that ended at p: (end, kid, look), kid 0 when no entry holds the name.', params: [str, int('a'), int('b'), int('p'), int('look0')], ret: ['int', 'int', 'int'], body });
   // The condition over the tag's tokens, one token s[a, b) (literal id l, the one before it ending
   // at pe) at a time: st = state (0, 1 a candidate name, 2 after its assign) + 8 when an
   // attribute was found + 16 when one had a value outside the list.
@@ -1298,20 +1311,21 @@ function rootRawFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   // A root tag ended: its frame word was fr (the children's, count kept) and its sub-state sb (1
   // open, 2 close); k: the kind of its name token s[a, b) (0: none); ml: the literal id of the
   // token before its tagClose; st: the attribute condition; p: where the body would begin.
-  // (frame, push): the root word, and the raw frame to push (0 none).
+  // (frame, push, look): the root word, the raw frame to push (0 none), and look0 widened over what finding a raw
+  // body's close read (an empty body pushes no frame, so only the look end keeps the tag from being a restart point).
   const named = R.voids ? or(eq('k', I(kidE(R.tagName))), eq('k', I(kidE(R.voids.token)))) : eq('k', I(kidE(R.tagName)));
   const regionRaw: Stmt[] = e.rawText.length ? [
-    callLook2(['re', 'rk'], EL_RAW_FN, ['s', 'a', 'b', 'p']),
-    if_(and(ne('rk', I(0)), gt('re', 'p')), [retN(add('fr', I(S)), I(3))]),
+    callLook2(['re', 'rk', 'lk'], EL_RAW_FN, ['s', 'a', 'b', 'p', 'look']), set('look', 'lk'),
+    if_(and(ne('rk', I(0)), gt('re', 'p')), [retN(add('fr', I(S)), I(3), 'look')]),
   ] : [];
   const rootBody: Stmt[] = [];
   for (const r of raw) {
     const holds = r.tags ? any(r.tags.map((t) => textIs('a', 'b', t))) : T;
     rootBody.push(if_(holds, [
-      ...(r.unless ? [if_(ge('st', I(8)), [if_(lt('st', I(16)), [retN(add('fr', I(S)), I(0))])], nullIn ? [retN(add('fr', I(S)), I(0))] : [])] : []),
-      callLook2(['re', 'rk'], EL_ROOT_RAW_FN, ['s', 'a', 'b', 'p']),
-      if_(and(ne('rk', I(0)), gt('re', 'p')), [retN(add('fr', I(S)), I(EL_ROOT_RAW))]),
-      retN(add('fr', I(S)), I(0)),
+      ...(r.unless ? [if_(ge('st', I(8)), [if_(lt('st', I(16)), [retN(add('fr', I(S)), I(0), 'look')])], nullIn ? [retN(add('fr', I(S)), I(0), 'look')] : [])] : []),
+      callLook2(['re', 'rk', 'lk'], EL_ROOT_RAW_FN, ['s', 'a', 'b', 'p', 'look']), set('look', 'lk'),
+      if_(and(ne('rk', I(0)), gt('re', 'p')), [retN(add('fr', I(S)), I(EL_ROOT_RAW), 'look')]),
+      retN(add('fr', I(S)), I(0), 'look'),
     ]));
     if (!r.tags) break;
   }
@@ -1320,25 +1334,26 @@ function rootRawFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   const rootName = R.inert ? `${EL_ROOT_FN}0` : EL_ROOT_FN;
   if (R.inert) fns.push({
     name: EL_ROOT_FN, doc: 'A root tag ended, as lexElRoot0, with the inert state the root word holds (lexElInertEnd).',
-    params: [str, int('fr'), int('sb'), int('k'), int('a'), int('b'), int('ml'), int('st'), int('p')], ret: ['int', 'int'],
+    params: [str, int('fr'), int('sb'), int('k'), int('a'), int('b'), int('ml'), int('st'), int('p'), int('look0')], ret: ['int', 'int', 'int'],
     body: [
       let_('hi', shr('fr', I(EL_INERT_SHIFT))),
       let_('lo_', sub('fr', shl('hi', I(EL_INERT_SHIFT)))),
-      callLook2(['w', 'push'], rootName, ['s', 'lo_', 'sb', 'k', 'a', 'b', 'ml', 'st', 'p']),
-      retN({ k: 'call', fn: EL_INERT_END_FN, args: [add('w', shl('hi', I(EL_INERT_SHIFT))), x('sb'), x('k'), x('ml')] }, 'push'),
+      callLook2(['w', 'push', 'look'], rootName, ['s', 'lo_', 'sb', 'k', 'a', 'b', 'ml', 'st', 'p', 'look0']),
+      retN({ k: 'call', fn: EL_INERT_END_FN, args: [add('w', shl('hi', I(EL_INERT_SHIFT))), x('sb'), x('k'), x('ml')] }, 'push', 'look'),
     ],
   });
   fns.push({
-    name: rootName, doc: 'A root tag ended (the root word fr, sub-state sb, its name s[a, b) of kind k, the literal id ml before its tagClose, the attribute condition st, the body at p): (the root word, the raw frame to push or 0).',
-    params: [str, int('fr'), int('sb'), int('k'), int('a'), int('b'), int('ml'), int('st'), int('p')], ret: ['int', 'int'],
+    name: rootName, doc: 'A root tag ended (the root word fr, sub-state sb, its name s[a, b) of kind k, the literal id ml before its tagClose, the attribute condition st, the body at p, the look end look0): (the root word, the raw frame to push or 0, the look end).',
+    params: [str, int('fr'), int('sb'), int('k'), int('a'), int('b'), int('ml'), int('st'), int('p'), int('look0')], ret: ['int', 'int', 'int'],
     body: [
-      if_(not(named), [retN('fr', I(0))]),
-      if_(eq('sb', I(2)), [if_(ge('fr', I(S)), [retN(sub('fr', I(S)), I(0))]), retN('fr', I(0))]),
-      ...(R.voids ? [if_(eq('k', I(kidE(R.voids.token))), [retN('fr', I(0))])] : []),
-      if_(eq('ml', I(lidOr(e.closeMarker))), [retN('fr', I(0))]),
-      if_(ge('fr', I(S)), [...regionRaw, retN(add('fr', I(S)), I(0))]),
+      let_('look', 'look0'),
+      if_(not(named), [retN('fr', I(0), 'look')]),
+      if_(eq('sb', I(2)), [if_(ge('fr', I(S)), [retN(sub('fr', I(S)), I(0), 'look')]), retN('fr', I(0), 'look')]),
+      ...(R.voids ? [if_(eq('k', I(kidE(R.voids.token))), [retN('fr', I(0), 'look')])] : []),
+      if_(eq('ml', I(lidOr(e.closeMarker))), [retN('fr', I(0), 'look')]),
+      if_(ge('fr', I(S)), [...regionRaw, retN(add('fr', I(S)), I(0), 'look')]),
       ...rootBody,
-      retN(add('fr', I(S)), I(0)),
+      retN(add('fr', I(S)), I(0), 'look'),
     ],
   });
   return fns;

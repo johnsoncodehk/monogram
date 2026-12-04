@@ -762,13 +762,14 @@ ${root?.inert && !root.raw ? `\t\t\t\t// a tag of an inert element ended (the ro
 \t\t\t\t\tk, na, nb := 0, 0, 0
 \t\t\t\t\tif i < last { k = int((*acc)[i].Kid); na = int((*acc)[i].Off); nb = int((*acc)[i].End) }
 ${root.raw.some((r) => r.unless) ? `\t\t\t\t\tif i < last && sb == 1 && ${root.inert ? `fr&${EL_INERT - 1}` : 'fr'} < ${EL_ROOT_STEP} { for j := i + 1; j <= last; j++ { cs = ${shared.elementFn('attr')}(src, cs, int((*acc)[j].Off), int((*acc)[j].End), int((*acc)[j-1].End), int((*acc)[j].Lid)) } }
-` : ''}\t\t\t\t\trw, rp := ${shared.elementFn('root')}(src, templateStack[0], sb, k, na, nb, int((*acc)[last-1].Lid), cs, fe)
-\t\t\t\t\ttemplateStack[0] = rw; if rp != 0 { templateStack = append(templateStack, rp) }
+` : ''}\t\t\t\t\trw, rp, rl := ${shared.elementFn('root')}(src, templateStack[0], sb, k, na, nb, int((*acc)[last-1].Lid), cs, fe, laEnd)
+\t\t\t\t\ttemplateStack[0] = rw; laEnd = rl; if rp != 0 { templateStack = append(templateStack, rp) }
 \t\t\t\t}
 ` : el.rawText.length ? `\t\t\t\t// an open tag ended: a raw-text name gives its body to a raw frame (kind 3), lexed next
 \t\t\t\tif uint16(fl) == lidElClose && (fr>>2)&3 == 1 && tagAngle == 0 {
 \t\t\t\t\tif i := tagAt[len(tagAt)-1] + 1; i < len(*acc)-1 {
-\t\t\t\t\t\tif re, rk := ${shared.elementFn('raw')}(src, int((*acc)[i].Off), int((*acc)[i].End), fe); rk != 0 && re > fe { templateStack = append(templateStack, 3) }
+\t\t\t\t\t\tre, rk, rl := ${shared.elementFn('raw')}(src, int((*acc)[i].Off), int((*acc)[i].End), fe, laEnd); laEnd = rl
+\t\t\t\t\t\tif rk != 0 && re > fe { templateStack = append(templateStack, 3) }
 \t\t\t\t\t}
 \t\t\t\t}
 ` : ''}\t\t\t\trefresh(); tagAngle = fa; pos = fe; continue
@@ -782,12 +783,12 @@ ${root?.noSelf.length ? `\t\t\t// in a raw-text open tag that ignores a self-clo
 ` : ''}\t\t}
 ${el.rawText.length ? `\t\tif len(templateStack) > 0 && templateStack[len(templateStack)-1] == 3 {
 \t\t\ti := tagAt[len(tagAt)-1] + 1
-\t\t\tre, rk := ${shared.elementFn('raw')}(src, int((*acc)[i].Off), int((*acc)[i].End), pos)
+\t\t\tre, rk, rl := ${shared.elementFn('raw')}(src, int((*acc)[i].Off), int((*acc)[i].End), pos, laEnd); laEnd = rl
 \t\t\temit(pos, re, uint16(rk), 0); templateStack = templateStack[:len(templateStack)-1]; refresh(); pos = re; continue
 \t\t}
 ` : ''}${root?.raw ? `\t\tif len(templateStack) > 0 && templateStack[len(templateStack)-1] == ${EL_ROOT_RAW} {
 \t\t\ti := tagAt[0] + 1
-\t\t\tre, rk := ${shared.elementFn('rootRaw')}(src, int((*acc)[i].Off), int((*acc)[i].End), pos)
+\t\t\tre, rk, rl := ${shared.elementFn('rootRaw')}(src, int((*acc)[i].Off), int((*acc)[i].End), pos, laEnd); laEnd = rl
 \t\t\temit(pos, re, uint16(rk), 0); templateStack = templateStack[:len(templateStack)-1]; refresh(); pos = re; continue
 \t\t}
 ` : ''}`;

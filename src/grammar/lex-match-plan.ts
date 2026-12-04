@@ -263,6 +263,25 @@ export function overRead(p: TokenPattern): number {
   return Math.max(0, ovr(p, []));
 }
 
+// What the failed attempt of alternative `tried` read, from the alternation's start, when `chosen` (a later item)
+// is the one that matched: one unit when the first unit tells them apart (the attempt began with the unit `chosen`
+// consumed first, outside `tried`'s first units, and failed there), else the most any failed attempt reads.
+function triedRead(tried: TokenPattern, chosen: TokenPattern): number {
+  if (leadClean(tried) && leadClean(chosen) && isEmpty(intersect(info(tried).first, info(chosen).first))) return 1;
+  return failRead(tried);
+}
+
+// What the attempts of items[0..k) read at or after the end of the alternation when items[k] matched (it consumed at
+// least its fewest units past the start where those attempts began); negative: none. An item that matches only at the
+// end of the text (an end anchor) leaves no unit for the attempts before it to have read.
+const atEnd = (it: TokenPattern): boolean => typeof it !== 'string' && it.type === 'anchor' && it.kind === 'end';
+function triedOver(items: TokenPattern[], k: number): number {
+  if (atEnd(items[k]!)) return -Infinity;
+  let most = -1;
+  for (let j = 0; j < k; j++) most = Math.max(most, triedRead(items[j]!, items[k]!));
+  return most < 0 ? -Infinity : most - minUnits(items[k]!);
+}
+
 // The units node p, followed in its match by `rest`, reads at or after the end of the whole
 // match (the match is committed: every attempt is one of the shape's own). Negative: none.
 function ovr(p: TokenPattern, rest: TokenPattern[]): number {
@@ -274,17 +293,8 @@ function ovr(p: TokenPattern, rest: TokenPattern[]): number {
     case 'lookahead': return reach(p.body) - after;
     case 'seq': return p.items.reduce((a, it, k) => Math.max(a, ovr(it, [...p.items.slice(k + 1), ...rest])), -after);
     case 'alt': {
-      // The chosen item's own reads, and the attempts of the items before it, which began where
-      // the alternative begins: the alternative consumed at least its fewest units past there.
-      // An item that matches only at the end of the text (an end anchor) leaves no unit for the
-      // attempts before it to have read: they count only where a later item can match elsewhere.
-      // An item that matches only at the end of the text (an end anchor) leaves no unit for the
-      // attempts before it to have read: they count only where a later item can match elsewhere.
-      const own = p.items.reduce((a, it) => Math.max(a, ovr(it, rest)), -Infinity);
-      const atEnd = (it: TokenPattern) => typeof it !== 'string' && it.type === 'anchor' && it.kind === 'end';
-      const last = p.items.length - 1 - [...p.items].reverse().findIndex((it) => !atEnd(it));
-      const tried = p.items.slice(0, Math.min(last, p.items.length - 1)).reduce((a, it) => Math.max(a, failRead(it)), -1);
-      return Math.max(own, tried < 0 ? -Infinity : tried - minUnits(p) - after);
+      // The chosen item's own reads, and the failed attempts of the items before it (`triedOver`).
+      return p.items.reduce((a, it, k) => Math.max(a, ovr(it, rest), triedOver(p.items, k) - after), -Infinity);
     }
     case 'repeat': {
       // Each iteration's own reads, then the attempt that ended the repeat (none once it reached
@@ -392,7 +402,10 @@ function trig(p: TokenPattern, rest: TokenPattern[]): CSet {
     case 'seq': return p.items.reduce((a, it, k) => union(a, trig(it, [...p.items.slice(k + 1), ...rest])), NONE);
     case 'alt': {
       let s = p.items.reduce((a, it) => union(a, trig(it, rest)), NONE);
-      for (const it of p.items.slice(0, -1)) if (failRead(it) - minUnits(p) - after > 1) s = union(s, examinedUnits(it));
+      // The failed attempts before the chosen item, as `triedOver` charges them.
+      p.items.forEach((it, k) => {
+        if (!atEnd(it)) for (let j = 0; j < k; j++) if (triedRead(p.items[j]!, it) - minUnits(it) - after > 1) s = union(s, examinedUnits(p.items[j]!));
+      });
       return s;
     }
     case 'repeat': {

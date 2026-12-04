@@ -415,13 +415,13 @@ ${root?.inert && !root.raw ? `        // a tag of an inert element ended (the ro
           const sb = (fr >> 2) & 3, i = tagAt[0] + sb, last = toks.length - 1, nm = i < last;
           let st = 0;
 ${root.raw.some((r) => r.unless) ? `          if (nm && sb === 1 && ${root.inert ? `(fr & ${EL_INERT - 1})` : 'fr'} < ${EL_ROOT_STEP}) for (let j = i + 1; j <= last; j++) st = ${shared.elementFn('attr')}(src, st, toks[j].off, toks[j].end, toks[j - 1].end, toks[j].lid);
-` : ''}          ${tsTake(['rw', 'rp'], shared.elementFn('root'), `src, templateStack[0], sb, nm ? toks[i].kid : 0, nm ? toks[i].off : 0, nm ? toks[i].end : 0, toks[last - 1].lid, st, fe`)}
-          templateStack[0] = rw; if (rp !== 0) templateStack.push(rp);
+` : ''}          ${tsTake(['rw', 'rp', 'rl'], shared.elementFn('root'), `src, templateStack[0], sb, nm ? toks[i].kid : 0, nm ? toks[i].off : 0, nm ? toks[i].end : 0, toks[last - 1].lid, st, fe, laEnd`)}
+          templateStack[0] = rw; laEnd = rl; if (rp !== 0) templateStack.push(rp);
         }
 ` : el.rawText.length ? `        // an open tag ended: a raw-text name gives its body to a raw frame (kind 3), lexed next
         if (fl === LID_EL_CLOSE && ((fr >> 2) & 3) === 1 && tagAngle === 0) {
           const i = tagAt[tagAt.length - 1] + 1;
-          if (i < toks.length - 1) { ${tsTake(['re', 'rk'], shared.elementFn('raw'), 'src, toks[i].off, toks[i].end, fe')} if (rk !== 0 && re > fe) templateStack.push(3); }
+          if (i < toks.length - 1) { ${tsTake(['re', 'rk', 'rl'], shared.elementFn('raw'), 'src, toks[i].off, toks[i].end, fe, laEnd')} laEnd = rl; if (rk !== 0 && re > fe) templateStack.push(3); }
         }
 ` : ''}        refresh(); tagAngle = fa; pos = fe; continue;
       }
@@ -433,13 +433,13 @@ ${root?.noSelf.length ? `      // in a raw-text open tag that ignores a self-clo
 ` : ''}    }
 ${el.rawText.length ? `    if (templateStack.length > 0 && templateStack[templateStack.length - 1] === 3) {
       const i = tagAt[tagAt.length - 1] + 1;
-      ${tsTake(['re', 'rk'], shared.elementFn('raw'), 'src, toks[i].off, toks[i].end, pos')}
-      emit(pos, re, rk, 0); templateStack.pop(); refresh(); pos = re; continue;
+      ${tsTake(['re', 'rk', 'rl'], shared.elementFn('raw'), 'src, toks[i].off, toks[i].end, pos, laEnd')}
+      laEnd = rl; emit(pos, re, rk, 0); templateStack.pop(); refresh(); pos = re; continue;
     }
 ` : ''}${root?.raw ? `    if (templateStack.length > 0 && templateStack[templateStack.length - 1] === ${EL_ROOT_RAW}) {
       const i = tagAt[0] + 1;
-      ${tsTake(['re', 'rk'], shared.elementFn('rootRaw'), 'src, toks[i].off, toks[i].end, pos')}
-      emit(pos, re, rk, 0); templateStack.pop(); refresh(); pos = re; continue;
+      ${tsTake(['re', 'rk', 'rl'], shared.elementFn('rootRaw'), 'src, toks[i].off, toks[i].end, pos, laEnd')}
+      laEnd = rl; emit(pos, re, rk, 0); templateStack.pop(); refresh(); pos = re; continue;
     }
 ` : ''}`;
   // The plain rounds (code outside element frames) are the inner loop, whose only bound is
