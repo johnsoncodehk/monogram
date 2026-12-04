@@ -28,9 +28,9 @@ const { Name, VoidName, AttrValue, UnquotedValue, Text, RawText, Comment, Doctyp
 
 // An attribute's name runs, as in Vue's tokenizer, to a blank, `/`, `>` or `=`, a quote one of its units (Vue begins a
 // value at a quote only right after `=`: `@['click']`, `:a'b`, `'a` are names); it is read in pieces that touch
-// (`adjacent`): name runs (DirName, Part, Generic), bracket runs (DynArg, BracketName) and the punctuation `:` `.` `@` `#`. A name that begins `v-` + a name unit, `:`, `.`, `@` or `#` is a directive:
-// its name, then its argument (after the first `:`, or after the shorthand) up to a `.`, then its
-// modifiers, each up to the next `.`; any of them may be empty (`@`, `v-on:`, `:a.`), as Vue reads them.
+// (`adjacent`): name runs (DirName, Part, Generic), bracket runs (DynArg, BracketName) and the punctuation `:` `.` `@`
+// `#`. A name that begins `v-` + a name unit, `:`, `.`, `@` or `#` is a directive: its name, then its argument (after
+// the first `:`, or after the shorthand) up to a `.`, then its modifiers, each up to the next `.`; any of them may be empty (`@`, `v-on:`, `:a.`), as Vue reads them.
 // A long-form directive's name `v-…` (declared before Part: it wins the tie on `v-model`).
 // Vue reads any name unit after `v-` as the directive's name, up to `:` or `.` (`v-Foo`, `v-my_dir`).
 const DirName = token(seq('v-', plus(noneOf(space, '/', '>', '=', '<', ':', '.'))));
