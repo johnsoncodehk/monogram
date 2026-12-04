@@ -841,7 +841,11 @@ class Printer implements Cx {
         const val = isNum(elem) ? this.coerce(r, this.nat(elem)) : r.c;
         return this.rx().stmt.setAt(this.id(s.list), this.coerce(i, this.rx().index), val);
       }
-      case 'push': return this.rx().stmt.push(this, this.id(s.list), this.expr(s.e));
+      case 'push': {
+        // a numeric element is coerced to the list's element type, as setAt does
+        const elem = elemOf(this.env.get(s.list)!.ty as ListTy), r = this.expr(s.e);
+        return this.rx().stmt.push(this, this.id(s.list), isNum(elem) ? { ...r, c: this.coerce(r, this.nat(elem)), nat: this.nat(elem) } : r);
+      }
       case 'vPush': {
         if (!isValList(this.env.get(s.list)?.ty ?? 'int')) throw new Error(`algo-ir: vPush onto ${s.list}, not a value list`);
         return this.shapeL().vPush(this, this.id(s.list), this.valR(s.e));
