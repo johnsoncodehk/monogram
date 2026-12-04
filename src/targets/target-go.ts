@@ -12,7 +12,7 @@
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, mkOpsOf, elementReadsEq, elementTagAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, regionKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, mkOpsOf, elementReadsEq, elementTagAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, regionKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -268,6 +268,15 @@ function goSteps(ids: LexIdPlan, f: GoForm, recv: string, e: GoEngine, ar?: Aren
     branch: (cond, clean) => (clean ? `{ if ${cond} { return true } }` : f === 'R' ? branchGoR(cond) : f === 'W' ? branchGoW(cond, recv) : branchGo(cond)),
     guarded: (first, branch) => `if _ft != nil && ${firstCond(first, '_ft', ids)} ${branch}`,
     choice: (peek, tries, total) => `${peek ? `_ft := p.${e.peek}(); ` : ''}${tries.join('; ')}${total ? '' : '; return false'}`,
+    // A shared prefix's suffixes (parser-ir.ts AltShare): the best's children stay at c; a branch
+    // that beats it is moved down over them, one that does not is undone to its mark.
+    longest: (branches) => {
+      const win = 'won = true; e = p.pos';
+      const tries = branches.map((b) => (f === 'R'
+        ? `if ${b} && (!won || p.pos > e) { ${win} }; p.back(p0)`
+        : `{ ${f === 'W' ? `${ckptGoW(recv)};` : ckptGo} if ${b} && (!won || p.pos > e) { if m.sb != c { p.scratch = append(p.scratch[:c], p.scratch[m.sb:]...) }; ${win} } else { ${f === 'W' ? undoGoW(recv) : undoGo()} }; p.back(p0) }`));
+      return `p0 := p.pos;${f === 'R' ? '' : ' c := len(p.scratch);'} won := false; e := p0; ${tries.join('; ')}; if !won { return false }; p.pos = e; return true`;
+    },
     // Same-line `} else if`: newlines break Go ASI.
     predictive: (arms) => `t := p.${e.peek}(); if t == nil { return false }; ${arms.map((a) => `if ${firstCond(a.first, 't', ids)} ${a.branch}`).join(' else ')}; return false`,
   };
@@ -3752,7 +3761,7 @@ func (rv *recov) enRmSet(i, v int) { rv.rm[i] = v }
 func (rv *recov) enRmLen() int { return len(rv.rm) }
 func (rv *recov) enRmPush(v int) { rv.rm = append(rv.rm, v) }
 func (rv *recov) enRmCut(n int) { rv.rm = rv.rm[:n] }
-${measureOn(ir) ? `func (rv *recov) enMo(i int) int { return rv.mo[i] }
+${hasAltShares(ir) ? 'func (rv *recov) enDrop(c, d int) { rv.p.scratch = append(rv.p.scratch[:c], rv.p.scratch[d:]...) }\n' : ''}${measureOn(ir) ? `func (rv *recov) enMo(i int) int { return rv.mo[i] }
 func (rv *recov) enMoSet(i, v int) { if i == len(rv.mo) { rv.mo = append(rv.mo, v) } else { rv.mo[i] = v } }
 func (rv *recov) enMoLen() int { return len(rv.mo) }
 func (rv *recov) enMoCut(n int) { rv.mo = rv.mo[:n] }
