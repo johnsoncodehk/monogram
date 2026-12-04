@@ -93,6 +93,8 @@ export function relexMode(ir: ParserIR): RelexMode {
   const ids = buildLexIdPlan(ir);
   const newline = window && !!ir.newlineCfg;
   const regex = window && !!ir.regexCtx;
+  // a root region's word goes in the meta's pd and fd (metaOf): they must be idle
+  if (window && ir.elements?.root && (newline || regex)) throw new Error('portable: a root region with a regex context or a newline config: the relex meta has no room for the root word');
   return {
     window,
     newline,
@@ -130,7 +132,7 @@ const T: Expr = { k: 'bool', v: true };
 const F: Expr = { k: 'bool', v: false };
 const S = (v: string): Expr => ({ k: 'str', v });
 const bin = (op: Extract<Expr, { k: 'bin' }>['op']) => (a: Ex, b: Ex): Expr => ({ k: 'bin', op, a: x(a), b: x(b) });
-const add = bin('add'), sub = bin('sub'), shr = bin('shr');
+const add = bin('add'), sub = bin('sub'), shr = bin('shr'), shl = bin('shl');
 const lt = bin('lt'), le = bin('le'), gt = bin('gt'), ge = bin('ge'), eq = bin('eq'), ne = bin('ne');
 const and = (...es: Ex[]): Expr => es.map(x).reduce((a, b) => ({ k: 'bin', op: 'and', a, b }));
 const len = (e: Ex): Expr => ({ k: 'len', e: x(e) });
@@ -222,13 +224,19 @@ function stepToks(m: RelexMode, list: string, each: Stmt[]): Stmt[] {
 // The template depth right after the step's token t (a total step counts the tails after t).
 const depthNow = (m: RelexMode): Expr => (m.total && m.kidTpl.length ? add(len('templateStack'), 'rem') : m.root ? call('relexRootDepth', 'templateStack') : len('templateStack'));
 
+// A root region's word (the root frame, templateStack[0]) in the meta: its high 16 bits in pd and its low 16 in fd, both
+// idle in a root region (no regex context, no newline: relexMode refuses one with either). relexRootDepth makes a token a
+// restart point only where the word fits (below 2^31), so the anchor's word is restored whole (restoreFromAnchor).
+const rootWord = (): Expr => at('templateStack', I(0));
+const wordLo = (w: Ex): Expr => sub(w, shl(shr(w, I(16)), I(16)));
+
 // Meta for a freshly lexed token: the token plus the lexer state right after it.
 function metaOf(m: RelexMode, t: string): Expr {
   return {
     k: 'mkMeta',
     off: ti(t, 'off'), end: ti(t, 'end'), kid: ti(t, 'kid'), nl: tnl(t),
-    fd: m.newline ? x('flowDepth') : I(0),
-    pd: m.regex ? len('parenHead') : I(0),
+    fd: m.newline ? x('flowDepth') : m.root ? wordLo(rootWord()) : I(0),
+    pd: m.regex ? len('parenHead') : m.root ? shr(rootWord(), I(16)) : I(0),
     lc: m.regex ? x('lastClose') : F,
     lb: m.regex ? x('lastBang') : F,
     hd: m.regex ? and(eq(ti(t, 'lid'), I(m.lidLParen)), gt(len('parenHead'), I(0)), last('parenHead')) : F,
@@ -254,13 +262,19 @@ const relexDepthFn = (): Fn => ({
 });
 
 // A root region's frames open: the stack less the root frame, which counts only while it holds a
-// tag's state (in the root's children, its plain value, the token is at depth 0).
+// tag's state (bits 2-4: a tag's sub-state, its name position). In the root's children the token is at depth 0
+// whatever else the word holds (an element count, inert state): the meta records the word (rootWord) and an anchor
+// restores it. A word of 31 bits or more is not recorded whole: it counts as a depth.
 const rootDepthFn = (): Fn => ({
   name: 'relexRootDepth',
   doc: 'The frames open in a root region: the stack less the root frame unless it holds a tag\'s state.',
   params: [{ name: 'stack', ty: 'depths' }],
   ret: ['int'],
-  body: [if_(eq(at('stack', I(0)), I(2)), [ret(sub(len('stack'), I(1)))]), ret(len('stack'))],
+  body: [
+    let_('w', 'int', at('stack', I(0))),
+    if_(and(eq(sub(shr('w', I(2)), shl(shr('w', I(5)), I(3))), I(0)), lt(shr('w', I(16)), I(32768))), [ret(sub(len('stack'), I(1)))]),
+    ret(len('stack')),
+  ],
 });
 
 // Lexer state at the resume point, recovered from the anchor token `anchor` = oldToks[rb].
@@ -285,7 +299,9 @@ function restoreFromAnchor(m: RelexMode): Stmt[] {
       set('parenHead', call('reconstructParens', 'oldToks', 'oldText', 'rb')),
     );
   }
-  // Template depth is not restorable from meta: the anchor search only accepts td == 0.
+  // Template depth is not restorable from meta: the anchor search only accepts td == 0. A root region's one frame
+  // is: its word (the lexer pushes the root frame itself only on an empty stack).
+  if (m.root) s.push(let_('rootHi', 'int', mi('anchor', 'pd')), push('templateStack', add(shl('rootHi', I(16)), mi('anchor', 'fd'))), ...(m.raw ? [push('tagAt', I(-1))] : []));
   return s;
 }
 
@@ -658,6 +674,7 @@ function windowRelexStepFn(m: RelexMode): Fn {
     eq(mtext('oldText', 'o'), { k: 'substr', s: x('newText'), a: ti('t', 'off'), b: ti('t', 'end') }),
   ];
   if (m.newline) same.push(eq(mi('o', 'fd'), 'flowDepth'));
+  if (m.root) same.push(eq(mi('o', 'fd'), wordLo(rootWord())), eq(mi('o', 'pd'), shr(rootWord(), I(16))));
   if (m.elements) same.push(eq(mi('o', 'td'), I(0)), eq(tdOf('t', depthNow(m)), I(0)));
   else if (m.template) same.push(eq(mi('o', 'td'), I(0)), eq(depthNow(m), I(0)));
   const pre: Stmt[] = [];
