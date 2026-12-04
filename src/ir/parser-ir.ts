@@ -3876,7 +3876,7 @@ export function formatFirstBytes(fb: LexFirstBytes | null): string {
 export const REC_RD = 0, REC_PRATT = 1;
 export const REC_S_LIT = 0, REC_S_COMP = 1, REC_S_TOK = 2, REC_S_TPLTOK = 3, REC_S_RULE = 4, REC_S_RULEBP = 5, REC_S_STAR = 6, REC_S_OPT = 7,
   REC_S_SEP = 8, REC_S_ALTLIT = 9, REC_S_ALT = 10, REC_S_LOOK = 11, REC_S_AHEAD = 12, REC_S_AHEADCTX = 13, REC_S_SEQ = 14, REC_S_SAMELINE = 15,
-  REC_S_CTX = 16, REC_S_SHARED = 17, REC_S_WHEN = 18, REC_S_MK = 19, REC_S_MKTEST = 20, REC_S_FLAG = 21, REC_S_ADJ = 22;
+  REC_S_CTX = 16, REC_S_SHARED = 17, REC_S_WHEN = 18, REC_S_MK = 19, REC_S_MKTEST = 20, REC_S_FLAG = 21, REC_S_ADJ = 22, REC_S_LONGEST = 23;
 // A markup container's test (REC_S_MKTEST's operand), by MkOp.
 export const MK_OPS: readonly MkOp[] = ['open', 'more', 'same', 'optional'];
 /** The container tests a plan has (markupArmSteps): `more` and `optional` only with optional end tags. */
@@ -3890,7 +3890,14 @@ export const REC_N_TOK = 0, REC_N_BRACKET = 1, REC_N_SEQ = 2, REC_N_CAPPED = 3, 
 // measure: picks, and the recovering interpreter measures, then builds (recovery-family.ts riMeasure;
 // measureBlocked names what keeps it off); each rule of ParserIR.memo then has 4 added to its
 // record's predictive cell (the interpreter keeps its outcome inside a measure pass: riMemo).
-export type RecoveryTables = { data: number[]; ruleAt: number[]; whole: boolean; emptyEntry: boolean; stateKinds: boolean; picks: boolean; measure: boolean };
+// shares: the trailer cell of the groups a longest match tries with their common prefix once (AltShare,
+// the native parser's: altShares), or -1 where no rule has one. The cell refers to [nG (rid a b list)*]:
+// rule rid's alternatives a..b are one candidate, a's guard and then `list` = P, then LONGEST of the
+// suffixes [REC_S_LONGEST n list*] (inside the container's REC_S_MK when P ends in one), as
+// shareCond prints it; the interpreter takes it where its frame is strict (recovery-family.ts riRdIn).
+export type RecoveryTables = { data: number[]; ruleAt: number[]; whole: boolean; emptyEntry: boolean; stateKinds: boolean; picks: boolean; measure: boolean; shares: number };
+/** Whether a rule's longest match has a group sharing its prefix (altShares): the recovery interpreter then reads the groups. */
+export const hasAltShares = (ir: ParserIR): boolean => ir.rules.some((r) => r.kind === 'rd' && altShares(r).length > 0);
 // The reads inside a kept rule (ParserIR.memo) that the measure memo's key does not cover
 // (recovery-family.ts riMoFind), per rule with RdRule.pick: where one is in the grammar, the
 // recovering interpreter does not measure (its marked frames try every candidate, as an unmarked
@@ -3994,8 +4001,15 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
     // signature; a longest-match list each candidate after the lead tests its guard took over.
     const alts = r.alts.map((a, i) => (r.predictive ? [guard(null, r.altFirst[i]!), list(a)] : r.alts.length === 1 ? [-1, list(a)] : [guard(r.altGuard[i]!), list(skip(r.altGuard[i]!, a))]).map(ref));
     // (RdRule.emptyAlt, the entry's: its index after the alternatives; RecoveryTables.emptyEntry)
-    return emit([REC_RD, (r.predictive ? 1 : r.pick !== undefined ? 2 : 0) + (measure && memo.has(r.name) ? 4 : 0), r.alts.length, ...alts.flat(), ...(r.emptyAlt !== undefined ? [r.emptyAlt] : [])]);
+    const at = emit([REC_RD, (r.predictive ? 1 : r.pick !== undefined ? 2 : 0) + (measure && memo.has(r.name) ? 4 : 0), r.alts.length, ...alts.flat(), ...(r.emptyAlt !== undefined ? [r.emptyAlt] : [])]);
+    for (const g of altShares(r)) {
+      const longest = emit([REC_S_LONGEST, g.rests.length, ...g.rests.map((b) => ref(list(b)))]);
+      const tail = g.mk === null ? longest : emit([REC_S_MK, ref(emit([g.mk.length + 1, ...g.mk.map(step).map(ref), ref(longest)]))]);
+      groups.push(rid(r.name), g.arms[0]!, g.arms[g.arms.length - 1]!, ref(emit([g.pre.length + 1, ...g.pre.map(step).map(ref), ref(tail)])));
+    }
+    return at;
   }
+  const groups: Cell[] = [];
   // A Pratt rule: [PRATT nudTplHole postfixTplHole postfixSameLine, then the offsets from the
   //   record's start of its six sections:
   //   nArms (tag operand*)*      NUD arms in declaration order: TOK kid isTemplateToken | BRACKET
@@ -4099,6 +4113,8 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   const lits = (xs: string[]) => ref(emit([xs.length, ...xs.map((x) => lidOf(ids, x))]));
   const kinds = (xs: string[]) => ref(emit([xs.length, ...xs.map((x) => kidOf(ids, x))]));
   const relex = ir.indent ? [lits([ir.indent.keyValueSep]), lits([...ir.indent.flowOpen, ...ir.indent.flowClose]), kinds(ir.indent.keyBefore), kinds(ir.indent.keyKinds)] : [];
-  data[2 + n] = emit([errId, missId, rid(ir.entry), ref(el), ref(sync), ref(litFirst), ref(ctxWords), ir.ctxWords.length, ...states, ...relex]);
-  return { data, ruleAt, whole: el < 0, emptyEntry: ir.rules.some((r) => r.kind === 'rd' && r.emptyAlt !== undefined), stateKinds: stateKinds.length > 0, picks, measure };
+  const shares = groups.length ? [ref(emit([groups.length / 4, ...groups]))] : [];
+  const head = [errId, missId, rid(ir.entry), ref(el), ref(sync), ref(litFirst), ref(ctxWords), ir.ctxWords.length, ...states, ...relex];
+  data[2 + n] = emit([...head, ...shares]);
+  return { data, ruleAt, whole: el < 0, emptyEntry: ir.rules.some((r) => r.kind === 'rd' && r.emptyAlt !== undefined), stateKinds: stateKinds.length > 0, picks, measure, shares: shares.length ? head.length : -1 };
 }
