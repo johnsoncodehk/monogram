@@ -1033,6 +1033,12 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     ]));
   }
   tts.forEach((t, i) => { if (!ttFirst(t)) children.push(ttTry(t, i)); });
+  // A run that ends at a tagOpen ended there because the unit after it starts a tag (or a text token
+  // starts there, whose attempt recorded its own read): that unit, past the text token's end + 1, was
+  // read, so the look end covers it (the anchor rule: a token whose decision read the edit is not kept).
+  const readsTagStart: Stmt[] = e.tagStart ? [if_(and(gt('te', 'p'), hasAt('te', e.tagOpen)), [
+    if_(gt(add(add('te', L), I(1)), 'look'), [set('look', add(add('te', L), I(1)))]),
+  ])] : [];
   if (e.text && (tts.length || D)) {
     // the run: the text token's class runs (joined by every tagOpen that opens no tag), up to the
     // first unit past its first where a text token starts (the interpreter's lxTextStopAt)
@@ -1055,14 +1061,14 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
         if_(lt('q', 'tr'), [set('te', 'q')], [set('te', 'tr'), ...join]),
       ] : [set('te', 'tr'), ...join]),
     ]));
-    children.push(if_(gt('te', 'p'), [tok('te', kidE(e.text), 0, 'fr', 0, 'angle')]));
+    children.push(...readsTagStart, if_(gt('te', 'p'), [tok('te', kidE(e.text), 0, 'fr', 0, 'angle')]));
   } else if (e.text) {
     children.push(let_('te', call(scannerName(e.text), 'p')));
     // with tagStart the run goes on over every tagOpen that opens no tag
     if (e.tagStart) children.push(if_(lt('te', 'p'), [set('te', 'p')]), while_(and(hasAt('te', e.tagOpen), not(opensTag('te'))), [
       set('te', add('te', L)), let_('tm', call(scannerName(e.text), 'te')), if_(gt('tm', 'te'), [set('te', 'tm')]),
     ]));
-    children.push(if_(gt('te', 'p'), [tok('te', kidE(e.text), 0, 'fr', 0, 'angle')]));
+    children.push(...readsTagStart, if_(gt('te', 'p'), [tok('te', kidE(e.text), 0, 'fr', 0, 'angle')]));
   }
   const tag: Stmt[] = [];
   // a root region's tag: its frame after the name position (tf: the frame without the position's
