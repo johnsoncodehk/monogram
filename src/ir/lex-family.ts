@@ -1089,9 +1089,8 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     tag.push(if_(blank('p'), [let_('w', add('p', I(1))), while_(blank('w'), [set('w', add('w', I(1)))]), retN('w', I(EL_SKIP), I(0), tf, I(0), 'angle', ...LK)]));
   }
   // (one of tagAfterEq only right after the attribute assign)
-  // (one of tagInner only right after its unit, when the unit before that is inside a name)
-  const innerAt = (name: string): Expr[] => e.tagInner.filter((t) => t.token === name).map((t) => and(and(gt('p', I(1)), eq(code(sub('p', I(1))), I(t.after))),
-    not(inRanges(code(sub('p', I(2))), [[9, 13], [32, 32], ...t.outside.map((u): CodeRange => [u, u])]))));
+  // (one of tagInner only right after its unit, when that stands inside a name: the caller's inName, elementInnerName)
+  const innerAt = (name: string): Expr[] => e.tagInner.filter((t) => t.token === name).map((t) => and(and(gt('p', I(0)), eq(code(sub('p', I(1))), I(t.after))), x('inName')));
   // a tag of an inert element (the pending bit or the count: the word is past EL_INERT): the inert attribute rule's
   // tokens, tried before the region's own
   if (N) tag.push(if_(and(not(notInert(tf)), eq('angle', I(0))), N.tagTokens.flatMap(({ token, afterEq }, i): Stmt[] => {
@@ -1133,7 +1132,7 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   fns.push({
     name: EL_FRAME_FN,
     doc: `The element frame fr on top of the frame stack lexes at p: (end, kid, lid, frame, push, angle, look${IA ? ', where the inert prefix next occurs' : ''}).`,
-    params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }, { name: 'fr', ty: 'int' }, { name: 'angle', ty: 'int' }, ...(elementReadsEq(e) ? [{ name: 'afterEq', ty: 'bool' as const }] : []), { name: 'look0', ty: 'int' }, ...(IA ? [{ name: 'ia0', ty: 'int' as const }] : []), ...(D ? [{ name: 'depth', ty: 'int' as const }] : [])],
+    params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }, { name: 'fr', ty: 'int' }, { name: 'angle', ty: 'int' }, ...(elementReadsEq(e) ? [{ name: 'afterEq', ty: 'bool' as const }] : []), ...(e.tagInner.length ? [{ name: 'inName', ty: 'bool' as const }] : []), { name: 'look0', ty: 'int' }, ...(IA ? [{ name: 'ia0', ty: 'int' as const }] : []), ...(D ? [{ name: 'depth', ty: 'int' as const }] : [])],
     ret: ['int', 'int', 'int', 'int', 'int', 'int', 'int', ...(IA ? ['int' as const] : [])],
     body: [
       let_('look', 'look0'),

@@ -132,7 +132,12 @@ const RECOVERY_SINGLE_RECORD: Record<string, [number, number]> = {
 // rows redraw the mutants: one more one-token mutant, the SINGLE count the same (typescript, go and rust alike).
 // vuetpl 10/35 -> 16/56, vuesfc 2/10 -> 4/15 (land/inert-portable: the fixtures declare `v-pre`, test/inert-cases.ts): the
 // new accept rows redraw the mutants (typescript, go and rust alike).
-  html: [16, 33], wholeentry: [10, 11], prattentry: [4, 6], emptyentry: [2, 3], indentframe: [7, 10], yaml: [4, 22], nestedentry: [9, 14], vuetpl: [16, 56], vuesfc: [4, 15],
+// vuetpl 16/56 -> 10/52, vuesfc 4/15 -> 3/14 (land/vuetpl-quoted-dynarg: a quote is a name's unit, a quoted value only
+// after `=`): the lexer change and the new accept rows redraw the mutants (the draw reads the oracle's tokens). Of the
+// mutants both draws hold, 32 (vuetpl) and 14 (vuesfc) stay in the denominator with the same verdicts (7 and 3 SINGLE);
+// 4 leave it because they are accepted now: `<a #default"p">`, `<a @="x" :"x" …>`, `<template :lang"x">` (Vue: no
+// error, the same reading), `<a @ click=/ "x">` (Vue: error 17, the name `"x"` its reading too); typescript, go, rust alike.
+  html: [16, 33], wholeentry: [10, 11], prattentry: [4, 6], emptyentry: [2, 3], indentframe: [7, 10], yaml: [4, 22], nestedentry: [9, 14], vuetpl: [10, 52], vuesfc: [3, 14],
 };
 const FARTHEST_HINT = / \[farthest: offset (\d+) near [\s\S]*\]$/;
 // P10 EXPECTED-FAIL on `$missing`-only repairs, by class. GREEDY CAPTURE: the repair is right by

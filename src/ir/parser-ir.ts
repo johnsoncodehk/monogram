@@ -812,9 +812,10 @@ export type ElementPlan = {
   tagOpenInTag: boolean;      // a tagOpen can stand in a tag (grammar-analysis.ts tagOpenInTag): code there
   tagTokens: string[];        // tried in a tag (outside type arguments) before the ordinary scan
   tagAfterEq: string[];       // of tagTokens: tried only right after the attribute assign `=` (ElementRegion.tagTokens `after`)
-  // of tagTokens: tried only right after the unit `after` when the unit before it is inside a name: no ASCII blank and
-  // none of `outside` (ElementRegion.tagTokens `inner`, markup-view.ts innerTagTokenPlan)
-  tagInner: { token: string; after: number; outside: number[] }[];
+  // of tagTokens: tried only right after the unit `after` when it stands inside a name: the token before it touches it
+  // and is none of the literals `notAfter` and none of the tokens `values` (ElementRegion.tagTokens `inner`,
+  // markup-view.ts innerTagTokenPlan); the frame step reads that as `inName` (elementInnerName)
+  tagInner: { token: string; after: number; notAfter: string[]; values: string[] }[];
   textItems: string[];        // the text tokens that are no skip token: children items, never the ordinary scan's
   tagKw: string[];            // of tagTokens: a token that carries the literal id of the keyword its text is (its first units hold a keyword's)
   // A tag's whitespace when its own tokens take some of the engine's (grammar-analysis.ts tagBlankOf);
@@ -963,8 +964,8 @@ function elementPlanOf(grammar: Grammar, region: ElementRegion, identToken: stri
     if (region.tagName === undefined) throw new Error('portable: a root region needs elements.tagName (its tag-name position)');
     const rootRaw = rootRawTextOf(grammar);
     for (const t of region.tagTokens ?? []) if (typeof t !== 'string') {
-      // an inner tag token is tested on the two units before it (the frame step reads the source)
-      if (t.inner) { tagInner.push({ token: t.token, ...innerTagTokenPlan(region, t) }); continue; }
+      // an inner tag token: the unit before it (the frame step reads the source) and the token before that (inName)
+      if (t.inner) { tagInner.push({ token: t.token, ...innerTagTokenPlan(region, grammar.tokens, t) }); continue; }
       // the frame step reads `=` before a tag token (the printers' test of the last token's literal)
       if (t.after !== '=') throw new Error(`portable: elements.tagTokens '${t.token}'.after: only the attribute assign '=' is carried`);
       afterEq.push(t.token);
@@ -1034,6 +1035,16 @@ function elementPlanOf(grammar: Grammar, region: ElementRegion, identToken: stri
 // Whether the frame step reads that the last token is the attribute assign `=` (a nested element
 // after it, a tag token tried only after it).
 export const elementReadsEq = (e: ElementPlan): boolean => e.tagOpenInTag || e.tagAfterEq.length > 0;
+/** The frame step's `inName` argument (ElementPlan.tagInner): whether the token before the last one touches it and is a
+ *  name's piece, as one boolean expression over the token list; `tok(i, field)` spells field `off` / `end` / `kid` /
+ *  `lid` of the i-th token from the end (1: the last), `count` the list's length. null: the region has no inner tag
+ *  token (no argument). One expression for every inner entry: they share the region's notAfter and values. */
+export function elementInnerName(e: ElementPlan, ids: LexIdPlan, count: string, tok: (i: number, field: 'off' | 'end' | 'kid' | 'lid') => string): string | null {
+  if (!e.tagInner.length) return null;
+  const { notAfter, values } = e.tagInner[0]!;
+  if (e.tagInner.some((t) => t.notAfter.join() !== notAfter.join() || t.values.join() !== values.join())) throw new Error('portable: inner tag tokens with different tests');
+  return [`${count} >= 2`, `${tok(2, 'end')} == ${tok(1, 'off')}`, ...notAfter.map((l) => `${tok(2, 'lid')} != ${lidOf(ids, l)}`), ...values.map((v) => `${tok(2, 'kid')} != ${kidOf(ids, v)}`)].join(' && ');
+}
 export const elementSkipsText = (ir: ParserIR): boolean => !!ir.elements?.textTokens.some((t) => ir.tokens.find((x) => x.name === t.token)?.skip);
 // The kinds of a template literal that end at its closing delimiter: the whole literal and its
 // tail (none without templates).
