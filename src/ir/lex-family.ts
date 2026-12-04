@@ -1210,7 +1210,7 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
         const kid = I(kidOf(ids, r.token));
         const named = and(eq(sub('b', 'a'), litLen(tag)), r.ignoreCase ? foldAt('a', tag) : hasAt('a', tag));
         // the body condition: when it matches at the body's start the children are ordinary
-        const unless = r.unless === null ? [] : [if_(ge(call(b.exact(r.unless), 'p'), I(0)), [retN(I(-1), I(0))])];
+        const unless = r.unless === null ? [] : [if_(ge(call(b.exact(r.unless), 'p'), I(0)), [retN(I(-1), I(0), 'look')])];
         body.push(if_(named, [...unless, ...(r.ignoreCase ? [
           // the target's find routine walks to each tagOpen + closeMarker; only there the name is folded
           let_('q', b.find('p', close)),
