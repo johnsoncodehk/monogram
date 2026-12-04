@@ -599,12 +599,12 @@ export const CASES: Case[] = [
     // same attributes (a directive's name, argument, modifiers, value); every reject row carries Vue's
     // error code. In a tag, after its name, the ordinary scan lexes; the machine's own tokens (text, an
     // unquoted value) carry a keyword's literal id as the interpreter gives it (`v-if` as text, as an
-    // unquoted value). Two rows Vue reports and we accept: `<p>{{ a </p>` (25: Vue reads text to the
-    // end; ours: text up to `</p>`, which closes the p) and `<a v->` (26: no directive name; ours a
-    // plain attribute `v-`, Vue's reading too). Rows Vue reads with no error and we reject: a `"`, `'` or
-    // `<` in a directive's piece (`:a"b`, `:[a<b]`) or as a plain name's first unit (`<a "b>`, `<a <b>`):
-    // a name token holding them would take the place of a quoted value or a tag's `<` (owed: the trigger
-    // is a lexer token admitted only after another name piece, or a report of such a template). Rows
+    // unquoted value). Rows Vue reports and we accept: `<p>{{ a </p>` (25: Vue reads text to the
+    // end; ours: text up to `</p>`, which closes the p), `<a v->` (26: no directive name; ours a
+    // plain attribute `v-`, Vue's reading too) and a quote after a plain name's first unit (`<a a'b>`, 17: ours
+    // the name `a'b`, Vue's reading too). Rows Vue reads with no error and we reject: a `<` in a directive's
+    // piece (`:[a<b]`) or as a plain name's first unit (`<a <b>`): a name token holding it would take the place of
+    // a tag's `<` (owed: the trigger is a report of such a template). Rows
     // Vue reads with no error and we reject because TextMate's attribute lowering has no shape for them
     // (owed, trigger: the lowering drawing an attribute tail that can be empty, and `not(adjacent)`):
     // an empty value (`v-if=`), and a name beginning `[` with no closing `]` (`<a [k>`; `:[k`, error 27,
@@ -649,6 +649,19 @@ export const CASES: Case[] = [
       '<a a="1".[x] .a[b.c]d :.a :a..b a.b[c.d]></a>',
       // the slot directive has no modifiers: a `.x` is part of its argument (Vue: `#a.b` is the slot `a.b`)
       '<a #a.[b.c] #[a].b v-slot:a.b v-slot.x #.a v-slotx:a.b></a>',
+      // a quote is a unit of a name (Vue begins a value at a quote only right after `=`): in a dynamic argument
+      // (`@['click']`), a static argument, a modifier, a directive's name, a slot's argument, an inert element's
+      // attribute, a plain name's first unit; a `.` after a name's quote is a modifier's, after a value's the prop shorthand
+      "<div @['click']=\"x\" :[\"a\"]x=\"y\" :['a]'=\"x\" .['a']=\"x\" :[a?'b':'c']=\"x\" v-on:['click'] @['a'].stop=\"x\"></div>",
+      "<div :a'b=\"x\" @'click'=\"x\" :\"a\"=\"x\" :c'=\"x\" :d' b=\"y\" @' :'=\"x\" ::'a :[a]'b :e'[b] :f[b']c v-on:click'=\"x\"></div>",
+      "<div @click.'a'=\"x\" @click.a'b :a.b\"=\"x\" :a.'[b.c]'=\"x\" @click.' :[a].'b'></div>",
+      "<div :a'.b=\"x\" @click.a'.b'=\"x\" @click.'.'=\"x\" @'.b :a\".b.c'd v-on:click\".stop.prevent=\"x\" v-a'.b=\"x\"></div>",
+      "<div v-a'b=\"x\" v-'a v-a\"=\"x\" v-a':b v-if'x=\"y\" v-if.a'b v-'></div>",
+      "<div 'a=\"x\" ' \"a=b 'c b='c' 'a.b '[a] 'v-if d='1''e 'a:b@c#d></div>",
+      "<template #'a' #a.'b' v-slot:['a'] #['a']=\"p\" v-slot:a'b #a'.b></template>",
+      "<div v-pre :['a']=\"x\" @'a'=\"x\" 'a=\"x\" :a'b v-a\"b #['a']><p :['a']=\"x\" 'b></p></div>",
+      "<div a=\"1\".x c=\"1\".[x] b='2'.y></div>",
+      '<div @[\'click\']="{\n\tisActive = false;\n\tframe = 0;\n}" />',
       // `v-pre` (test/inert-cases.ts): an inert element's tags hold HTML's attributes, its text no `{{ }}`
       ...inertRows(INERT_TEMPLATE, true),
     ],
@@ -656,6 +669,8 @@ export const CASES: Case[] = [
     // an unclosed element (24).
     reject: ['<a :[k></a>' /* 27 */, '<a :[k="x"></a>' /* 27 */, '<a v-bind:[k></a>' /* 27 */, '<a :[a b]></a>' /* 27 */, '<a :[a=b]></a>' /* 27 */, '<a :a[b></a>' /* 27 */, '<a :$x[b></a>' /* 27 */, '<a #a[b></a>' /* 27 */, '<a></é>' /* 24 */, '<scripté>x</a>' /* 23, 24 */,
       '<a></b>' /* 23, 24 */, '<Input>' /* 24 */, '<template v-if="a"><template></template>' /* 24 */,
+      // a quote in a dynamic argument does not carry it over a blank, `>` or `=`; an unterminated value
+      "<a :['a b']></a>" /* 27, 17 */, "<a :[\"a></a>" /* 27 */, "<a b=\"x></a>" /* 9 */, "<a :a'[b></a>" /* 27 */,
       // Vue: no error (see above)
       '<a v-if=></a>', '<a :a=></a>', '<a [k></a>', '<a [></a>',
       // `v-pre` (test/inert-cases.ts): an inert element left open, a close tag with no element
