@@ -226,10 +226,9 @@ const depthNow = (m: RelexMode): Expr => (m.total && m.kidTpl.length ? add(len('
 
 // A root region's word (the root frame, templateStack[0]) in the meta: its high 16 bits in pd and its low 16 in fd, both
 // idle in a root region (no regex context, no newline: relexMode refuses one with either). relexRootDepth makes a token a
-// restart point only where the word fits (below 2^31), so the anchor's word is restored whole.
+// restart point only where the word fits (below 2^31), so the anchor's word is restored whole (restoreFromAnchor).
 const rootWord = (): Expr => at('templateStack', I(0));
 const wordLo = (w: Ex): Expr => sub(w, shl(shr(w, I(16)), I(16)));
-const metaWord = (m: Ex): Expr => add(shl(mi(m, 'pd'), I(16)), mi(m, 'fd'));
 
 // Meta for a freshly lexed token: the token plus the lexer state right after it.
 function metaOf(m: RelexMode, t: string): Expr {
@@ -302,7 +301,7 @@ function restoreFromAnchor(m: RelexMode): Stmt[] {
   }
   // Template depth is not restorable from meta: the anchor search only accepts td == 0. A root region's one frame
   // is: its word (the lexer pushes the root frame itself only on an empty stack).
-  if (m.root) s.push(push('templateStack', metaWord('anchor')), ...(m.raw ? [push('tagAt', I(-1))] : []));
+  if (m.root) s.push(let_('rootHi', 'int', mi('anchor', 'pd')), push('templateStack', add(shl('rootHi', I(16)), mi('anchor', 'fd'))), ...(m.raw ? [push('tagAt', I(-1))] : []));
   return s;
 }
 
