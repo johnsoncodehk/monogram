@@ -622,6 +622,13 @@ the tagClose or the assign; a value is quoted or runs to a blank or the tagClose
 whole. The root frame keeps the state above its element count: one bit while that start tag is lexed, then the count
 of open elements of the subtree.
 
+A name the pattern matches begins with the literal units every match begins with (`InertPlan.prefix`, `v-pre` for
+Vue; none when a match may begin otherwise). The generated lexers read a start tag only when the prefix occurs at or
+after the tag's name; elsewhere the tag carries no such attribute and is not read (the interpreter reads every tag:
+the tokens are the same). They keep where the prefix next occurs (lexer state `inertAt`, searched again only when a tag
+passes it: one search per occurrence, one pass over the text in all), so a text without the attribute pays one search,
+and a tag before the last occurrence is read as before.
+
 The generated TypeScript, Go and Rust lexers read it the same way (`ElementPlan.root.inert`; lex-family.ts
 `lexElInert`, the text read, and `lexElInertEnd`, the tag's end; the root word's bit 18 and the count above it, as the
 interpreter's). A tag's name token and the token before its `tagClose` are read from the tokens of the tag, which the
@@ -630,6 +637,10 @@ lexer holds (`tagAt`, as the root's own raw list reads them). In a relex:
 - no token of a tag restarts one (the root word is not the children's plain value), so an edit in a start tag relexes
   from its `tagOpen`; the text read's end is recorded as the lexer's look end, so a token before that end restarts
   none either;
+- a tag that was not read records no look end: its choice depends on whether the prefix occurs anywhere after it, which
+  the relex checks at relex time (`relexInertStart`): an edit that makes the first occurrence after the tags before it,
+  or removes the last one, is relexed from the last occurrence before it (the file head when none), so those tags are
+  lexed again and their tokens and depths are a fresh scan's; any other edit leaves every kept tag's choice as it was;
 - inside an inert element the root word holds the count, so nothing in it restarts or rejoins a relex: an edit there
   relexes from the token before the element's `tagOpen` to the first token after the edit, outside the element, that
   matches. The cost grows with the inert element's size.
