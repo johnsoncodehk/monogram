@@ -800,7 +800,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     emit(`    if (pos >= n) break;`);
   }
   emit(`    const cc = source.charCodeAt(pos);`);
-  if (el) emitElementFrame(emit, el, { kOf, puT, tOf, startsWithExpr, punctIs, textTokens, dirs, inert,
+  if (el) emitElementFrame(emit, el, { kOf, puT, tOf, startsWithExpr, punctIs, textTokens, dirs, inert, tokens: spec.tokens,
     textStopInRun: !!spec.elementTextStopInRun,
     // a tag token whose first units hold a keyword's carries the keyword's literal id, as the
     // ordinary scan's tokens do (an unquoted attribute value \`true\`)
@@ -1567,6 +1567,7 @@ type ElementCtx = {
   tagKw?: boolean[];  // per tag token: whether it carries a keyword literal id
   dirs?: Directives | null; dirCtx?: { idCont: CSet; skips: { re: string; first: CSet }[] } | null;
   inert?: InertPlan;  // the root region's inert elements (LexSpec.elementInert)
+  tokens?: LexSpec['tokens'];  // the grammar's tokens (an inner tag token's test reads the value tokens' quotes)
 };
 // The first units of a region's directive openers and code block openers.
 const dirFirst = (d: Directives): CSet => union([], [...d.openers.map(o => o.lit), ...d.blocks].map((l): [number, number] => [l.charCodeAt(0), l.charCodeAt(0)]));
@@ -2034,9 +2035,10 @@ function emitElementFrame(emit: (s?: string) => void, el: ElementRegion, c: Elem
     emit(`        if (${guard.join(' && ')}) {`);
     el.tagTokens.forEach((e, i) => {
       const name = typeof e === 'string' ? e : e.token;
-      // an \`inner\` entry: the unit before the literal is inside a name (innerTagTokenPlan)
+      // an \`inner\` entry: the literal is the last token, and the token before it touches it and is a name's piece
+      // (innerTagTokenPlan)
       const cond = typeof e === 'string' ? '' : e.inner
-        ? (({ after, outside }) => `if (pos >= 2 && source.charCodeAt(pos - 1) === ${after} && ((b) => !(b === 32 || (b >= 9 && b <= 13) || ${outside.map(u => `b === ${u}`).join(' || ')}))(source.charCodeAt(pos - 2))) `)(innerTagTokenPlan(el, e))
+        ? (({ notAfter, values }) => `if (tokN >= 2 && ${c.punctIs!('tokN - 1', [e.after])} && tkEnd[tokN - 1] === pos && tkEnd[tokN - 2] === tkOff[tokN - 1] && !${c.punctIs!('tokN - 2', notAfter)}${values.map((v) => ` && tkK[tokN - 2] !== ${c.kOf(v)}`).join('')}) `)(innerTagTokenPlan(el, c.tokens!, e))
         : `if (tokN > 0 && ${c.punctIs!('tokN - 1', [e.after])}) `;
       emit(`          ${cond}{ LX_EL_TAG_${i}.lastIndex = pos; const gm = LX_EL_TAG_${i}.exec(source);`);
       emit(`            if (gm !== null && gm[0].length > 0) { const _e = pos + gm[0].length; tkPush(${c.kOf(name)}, ${c.tagKw![i] ? 'lexKwT(source, pos, _e)' : '0'}, pos, _e); pos = _e; continue; } }`);

@@ -10,7 +10,7 @@
 // generators and tests read this view. Exit: landing 7 (the region generators render a root
 // region, and the view is deleted with the markup-mode generators).
 import type { ElementRegion, Grammar, MarkupConfig, RootRawText, TokenDecl, TokenPattern } from './types.ts';
-import { tokenPatternLiteralRuns } from './token-pattern.ts';
+import { tokenPatternLiteralRuns, tokenPatternStringDelimiters } from './token-pattern.ts';
 
 /** A region entered from code, as every consumer other than the interpreter's lexer reads it:
  *  a root region is not one (those consumers read `markupOf`). */
@@ -38,16 +38,23 @@ export const attributeAssignOf = (el: Pick<ElementRegion, 'tagTokens'>): string 
 export const innerTagTokensOf = (el: Pick<ElementRegion, 'tagTokens'>): { token: string; after: string }[] =>
   (el.tagTokens ?? []).filter((t): t is { token: string; after: string; inner: true } => typeof t !== 'string' && !!t.inner);
 
-/** An `inner` tag token's test, as units: the literal it follows, and the units that are not inside a name when they
- *  stand before that literal (the attribute quotes, the tag open, the close marker, the attribute assign), besides the ASCII blanks. One-unit literals only. */
-export function innerTagTokenPlan(el: Pick<ElementRegion, 'tagTokens' | 'attributeQuotes' | 'tagOpen' | 'closeMarker'>, e: { token: string; after: string }): { after: number; outside: number[] } {
-  const one = (what: string, s: string): number => {
-    if (s.length !== 1 || s.charCodeAt(0) > 127) throw new Error(`elements.tagTokens: '${e.token}' (inner): ${what} '${s}' must be one ASCII unit`);
-    return s.charCodeAt(0);
-  };
+/** An `inner` tag token's test: the one-unit literal it follows, and what the token before that literal is when the
+ *  literal is NOT inside a name: no token touching it (a blank or nothing before it), one of the literals `notAfter`
+ *  (the tag open, the close marker, the attribute assign), or one of the tokens `values` (the tag tokens tried after the
+ *  assign: a value ends there, `a="1".x`). The test reads tokens, not units, because a name may hold a quote (`:a'.b`).
+ *  Refused when an attribute quote delimits a token that is not tried after the assign: a quoted value of it would
+ *  end right before the literal unseen. */
+export function innerTagTokenPlan(el: Pick<ElementRegion, 'tagTokens' | 'attributeQuotes' | 'tagOpen' | 'closeMarker'>, tokens: readonly Pick<TokenDecl, 'name' | 'pattern'>[], e: { token: string; after: string }): { after: number; notAfter: string[]; values: string[] } {
+  const no = (m: string): never => { throw new Error(`elements.tagTokens: '${e.token}' (inner): ${m}`); };
+  if (e.after.length !== 1 || e.after.charCodeAt(0) > 127) no(`after '${e.after}' must be one ASCII unit`);
   const assign = attributeAssignOf(el);
-  const outside = [...(el.attributeQuotes ?? []).map((q) => one('the attribute quote', q)), one('tagOpen', el.tagOpen), one('closeMarker', el.closeMarker), ...(assign !== undefined ? [one('the attribute assign', assign)] : [])];
-  return { after: one('after', e.after), outside: [...new Set(outside)] };
+  const values = (el.tagTokens ?? []).filter((t): t is { token: string; after: string } => typeof t !== 'string' && !t.inner && t.after === assign).map((t) => t.token);
+  for (const q of el.attributeQuotes ?? []) {
+    const by = tokens.filter((t) => tokenPatternStringDelimiters(t).includes(q)).map((t) => t.name);
+    const loose = by.filter((n) => !values.includes(n));
+    if (loose.length) no(`the attribute quote ${q} delimits ${loose.join(', ')}, which is not a tag token tried after the attribute assign: a value of it could end right before '${e.after}'`);
+  }
+  return { after: e.after.charCodeAt(0), notAfter: [...new Set([el.tagOpen, el.closeMarker, ...(assign !== undefined ? [assign] : [])])], values };
 }
 
 /** The value texts under which a root raw-text entry's attribute condition holds: each value as
@@ -186,9 +193,12 @@ export function markupOf(grammar: Pick<Grammar, 'elements' | 'markup' | 'tokens'
   if (el.typeParameters || el.name) no('typeParameters or name');
   // of the highlighter data, the tag-name scopes (the markup generators draw entities and the children from `markup`)
   for (const h of [el.highlight, el.root?.highlight]) for (const k of Object.keys(h ?? {})) if (k !== 'tagName') no(`highlight.${k}`);
-  // tag tokens: at most one plain entry (the attribute name) and one `after` entry (the unquoted value)
+  // tag tokens: at most one plain entry (the attribute name) and one `after` entry (the unquoted value); an `after` entry
+  // delimited by the attribute quotes is the quoted value, which the view draws from `attributeQuotes` (a value only
+  // after the assign: its generators draw it there)
+  const quoted = (name: string) => { const t = grammar.tokens.find((x) => x.name === name), d = t ? tokenPatternStringDelimiters(t) : []; return d.length > 0 && d.every((q) => (el.attributeQuotes ?? []).includes(q)); };
   const plain = (el.tagTokens ?? []).filter((t): t is string => typeof t === 'string');
-  const after = (el.tagTokens ?? []).filter((t): t is { token: string; after: string } => typeof t !== 'string' && !t.inner);
+  const after = (el.tagTokens ?? []).filter((t): t is { token: string; after: string } => typeof t !== 'string' && !t.inner && !quoted(t.token));
   if (plain.length > 1 || after.length > 1) no('more than one tag token of a kind');
   if ((el.textTokens ?? []).some((t) => t.after !== undefined)) no('a text token with `after`');
   if ((el.rawText ?? []).length > 1) no('more than one raw-text declaration');

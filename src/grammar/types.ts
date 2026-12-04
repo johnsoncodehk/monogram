@@ -298,9 +298,11 @@ export interface ElementRegion {
   // before the ordinary scan there (after its whitespace) and nowhere else: e.g. an attribute
   // string with no escapes (`b="\"`). An entry `{ token, after }` is tried only right after the
   // literal `after` (HTML's unquoted attribute value after `=`). With `inner` it is tried only right
-  // after a one-unit literal that is INSIDE a name: the unit before the literal is no blank, quote
-  // (`attributeQuotes`), tagOpen, closeMarker or attribute assign (Vue's modifier: in `:a.b[c.d]` the
-  // text after each inner `.` up to the next one, where `.a` at a name's start is an argument).
+  // after a one-unit literal that is INSIDE a name: the token before the literal touches it and is no
+  // tagOpen, closeMarker or attribute assign, nor a value (a tag token tried after the assign: `a="1".x`)
+  // (Vue's modifier: in `:a.b[c.d]` and `:a'.b` the text after each inner `.` up to the next one, where
+  // `.a` at a name's start or after a value is an argument). A region whose attribute quotes delimit a
+  // token that is not tried after the assign is refused with it.
   tagTokens?: (string | { token: string; after: string; inner?: true })[];
   // RAW-TEXT elements (`<style>`, `<script>`): when an open tag whose NAME is one of `tags` ends,
   // its whole body up to `tagOpen + closeMarker + name` is ONE `token` (none when the body is

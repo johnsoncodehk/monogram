@@ -38,7 +38,7 @@ import type { Grammar, MarkupFacts } from '../src/grammar/types.ts';
 import dialect from './fixtures/elementdialect.ts';
 import textDialect from './fixtures/textdialect.ts';
 import vuetpl, * as V from './fixtures/vuetpl.ts';
-import html, { tokens as htmlTokens, rules as htmlRules } from '../html.ts';
+import html from '../html.ts';
 import { generateMonarch } from '../src/editor/gen-monarch.ts';
 import { generateTreeSitter } from '../src/editor/gen-tree-sitter.ts';
 
@@ -442,7 +442,7 @@ const textSrc = [
   // ends at its own close (not the inert one's); text after the element is the grammar's again; the injections are off
   // inside. (What the lexers read of it: test/inert-elements.ts.)
   { const vInert = defineGrammar({
-      name: 'vuetpl', scopeName: 'text.html.vue', tokens: { ...V.tokens, AttrName: htmlTokens.AttrName }, rules: { ...V.rules, PlainAttr: htmlRules.Attr },
+      name: 'vuetpl', scopeName: 'text.html.vue', tokens: V.tokens, rules: V.rules,
       entry: V.rules.Document, scopes: V.scopes, contextualScopes: V.contextualScopes, embeds: V.embeds, markup: V.markup,
       elements: { ...V.elements, inert: { attributeName: 'v-pre', attributeRule: 'PlainAttr', textTokens: [{ token: 'Comment' }, { token: 'Doctype' }], highlight: { scope: 'meta.inert' } } },
       manifest: { injections: [
