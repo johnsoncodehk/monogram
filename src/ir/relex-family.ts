@@ -35,7 +35,7 @@
 // only the unchanged text after them, so resync needs only the lexer state to match. Nothing of
 // this is recorded by the lexer: the lexers pay nothing for it.
 
-import { type ParserIR, buildLexIdPlan, elementTagAt, kidOf, lidOf, regionKids, tplEndKids } from './parser-ir.ts';
+import { type ParserIR, buildLexIdPlan, elementInertAt, elementTagAt, kidOf, lidOf, regionKids, tplEndKids } from './parser-ir.ts';
 import { hardLexKinds } from './indent-family.ts';
 import { type LookPlan, lexLookPlan } from './lex-family.ts';
 import type { CSet } from '../grammar/lex-match-plan.ts';
@@ -58,6 +58,9 @@ export interface RelexMode {
   elements: boolean;
   // Raw-text elements: the lexer keeps each element frame's tagOpen token index (tagAt).
   raw: boolean;
+  // The inert attribute's prefix ('' none): the lexer keeps where it next occurs (inertAt) and reads a tag for the
+  // attribute only when it occurs at or after the tag's name; relexInertStart checks that decision at relex time.
+  inert: string;
   // A root region: its frame stays at the bottom of the stack (the lexer pushes it on an empty one),
   // and a token's depth does not count it: the root's children are depth 0, as code outside frames.
   root: boolean;
@@ -97,6 +100,7 @@ export function relexMode(ir: ParserIR): RelexMode {
     template: window && !!ir.tpl,
     elements: window && !!ir.elements,
     raw: window && !!ir.elements && elementTagAt(ir.elements),
+    inert: window && !!ir.elements && elementInertAt(ir.elements) ? ir.elements.root!.inert!.prefix : '',
     root: window && !!ir.elements?.root,
     regionKids: regionKids(ir, ids),
     tokFl: !!ir.indent,
@@ -181,6 +185,8 @@ export function lexState(m: RelexMode): StateField[] {
       { name: 'specUntil', ty: 'int', init: I(0) },
     );
     if (m.raw) f.push({ name: 'tagAt', ty: 'depths', init: newList('depths') });
+    // where the inert prefix next occurs: -1 not searched (a relex searches again from where it starts)
+    if (m.inert) f.push({ name: 'inertAt', ty: 'int', init: I(-1) });
   }
   return f;
 }
@@ -286,7 +292,7 @@ function restoreFromAnchor(m: RelexMode): Stmt[] {
 // ---- functions ----
 
 function toMetaFn(tokFl: boolean): Fn {
-  const zero: RelexMode = { window: false, newline: false, regex: false, template: false, elements: false, raw: false, root: false, regionKids: [], tokFl, kidNl: -1, kidTpl: [], lidLParen: -1, look: { arms: [], over: [], reach: [] }, kidOf: () => -1, hard: [] };
+  const zero: RelexMode = { window: false, newline: false, regex: false, template: false, elements: false, raw: false, inert: '', root: false, regionKids: [], tokFl, kidNl: -1, kidTpl: [], lidLParen: -1, look: { arms: [], over: [], reach: [] }, kidOf: () => -1, hard: [] };
   return {
     name: 'toMeta',
     doc: 'Stateless meta for tokens of a lexer whose meta carries no lexer state.',
@@ -547,11 +553,45 @@ const inReachFn = (m: RelexMode, u: UnitSets): Fn => ({
   body: [ret(u.test('c', m.look.reach))],
 });
 
+// The inert attribute (RelexMode.inert): the lexer reads an open tag for it only when its prefix P occurs at or after the
+// tag's name, and a tag it does not read records no read end. So a kept tag's choice depends on the whole text after it:
+// whether P occurs there. Text before r0 = start - |P| + 1 is common to both texts, and so is every occurrence starting at
+// or after the edit's end (shifted); the choice of a tag before the edit flips only when an occurrence starting in
+// [r0, end) of the old text and one starting in [r0, editEnd) of the new one are not both present or both absent, and no
+// occurrence follows the edit; the tags it flips are those after the last occurrence starting before r0. The edit is
+// then taken as starting there (the text before it is common: an earlier start only relexes more), so every flipped tag
+// is lexed again: its tokens and its read end are a fresh scan's. The unbounded searches run only on a flip.
+function inertStartFn(m: RelexMode): Fn {
+  const P = m.inert, has = (s: string, i: Ex): Expr => ({ k: 'hasAt', s: x(s), i: x(i), lit: P });
+  return {
+    name: 'relexInertStart',
+    doc: 'Where the anchor search takes the edit [start, end) (newText: [start, editEnd)) to start: start, or earlier when it\nflips whether the inert prefix occurs after the tags before it.',
+    params: [{ name: 'oldText', ty: 'str' }, { name: 'newText', ty: 'str' }, { name: 'start', ty: 'int' }, { name: 'end', ty: 'int' }, { name: 'editEnd', ty: 'int' }],
+    ret: ['int'],
+    body: [
+      let_('r0', 'int', sub('start', I(P.length - 1))),
+      if_(lt('r0', I(0)), [set('r0', I(0))]),
+      let_('was', 'bool', F),
+      for_('i', 'r0', 'end', [if_(has('oldText', 'i'), [set('was', T), BREAK])]),
+      let_('now', 'bool', F),
+      for_('i', 'r0', 'editEnd', [if_(has('newText', 'i'), [set('now', T), BREAK])]),
+      if_(eq('was', 'now'), [ret('start')]),
+      for_('i', 'end', len('oldText'), [if_(has('oldText', 'i'), [ret('start')])]),
+      let_('l', 'int', sub('r0', I(1))),
+      while_(and(ge('l', I(0)), { k: 'not', e: has('oldText', 'l') }), [set('l', sub('l', I(1)))]),
+      if_(lt('l', I(0)), [ret(I(0))]),
+      ret('l'),
+    ],
+  };
+}
+
 function windowRelexStepFn(m: RelexMode): Fn {
+  // the edit start the anchor search reads: an inert decision the edit flips moves it back (relexInertStart)
+  const ST = m.inert ? 'from' : 'start';
   const anchorSearch: Stmt[] = [
     let_('maxIdx', 'int', I(-1)),
     for_('i', I(0), len('oldToks'), [
-      if_(lt(mi(at('oldToks', 'i'), 'end'), 'start'), [set('maxIdx', 'i')], [BREAK]),
+      if_(lt(mi(at('oldToks', 'i'), 'end'), ST), [set('maxIdx', 'i')], [BREAK]),
     ]),
     let_('rb', 'int', I(-1)),
     if_(ge('maxIdx', I(0)), [set('rb', sub('maxIdx', I(1)))]),
@@ -565,14 +605,14 @@ function windowRelexStepFn(m: RelexMode): Fn {
         for_('i', 'rb0', len('oldToks'), [
           // a token ending at the edit start was decided by reading the unit there (its end + 1),
           // unless it is a template piece (it ends at its delimiter)
-          if_(gt(mi(at('oldToks', 'i'), 'end'), 'start'), [BREAK]),
+          if_(gt(mi(at('oldToks', 'i'), 'end'), ST), [BREAK]),
           // (in a total lex a piece ending at the end of input may be unterminated, or a zero-width
           // tail: it read to the end, so it anchors no edit there)
           ...(m.kidTpl.length && m.total
-            ? [if_(and(eq(mi(at('oldToks', 'i'), 'end'), 'start'), or(ge('start', len('oldText')), and(...m.kidTpl.map((k) => ne(mi(at('oldToks', 'i'), 'kid'), I(k)))))), [BREAK])]
+            ? [if_(and(eq(mi(at('oldToks', 'i'), 'end'), ST), or(ge(ST, len('oldText')), and(...m.kidTpl.map((k) => ne(mi(at('oldToks', 'i'), 'kid'), I(k)))))), [BREAK])]
             : m.kidTpl.length
-            ? [if_(and(eq(mi(at('oldToks', 'i'), 'end'), 'start'), ...m.kidTpl.map((k) => ne(mi(at('oldToks', 'i'), 'kid'), I(k)))), [BREAK])]
-            : [if_(eq(mi(at('oldToks', 'i'), 'end'), 'start'), [BREAK])]),
+            ? [if_(and(eq(mi(at('oldToks', 'i'), 'end'), ST), ...m.kidTpl.map((k) => ne(mi(at('oldToks', 'i'), 'kid'), I(k)))), [BREAK])]
+            : [if_(eq(mi(at('oldToks', 'i'), 'end'), ST), [BREAK])]),
           if_(eq(mi(at('oldToks', 'i'), 'td'), I(0)), [set('rb', 'i'), BREAK]),
         ]),
         // A root region: none of those is at depth 0 (a tag's tokens are, its text after it is):
@@ -587,17 +627,17 @@ function windowRelexStepFn(m: RelexMode): Fn {
   if (looks(m)) {
     anchorSearch.push(
       { k: 'comment', text: 'Anchor rule (ii): no token at or before the anchor read the edit; only tokens after z can.' },
-      let_('z', 'int', sub('start', I(1))),
+      let_('z', 'int', sub(ST, I(1))),
       while_(and(ge('z', I(0)), call('relexInReach', code('oldText', 'z'))), [set('z', sub('z', I(1)))]),
       let_('w', 'int', 'rb'),
       while_(and(ge('w', I(0)), gt(mi(at('oldToks', 'w'), 'off'), 'z')), [
         let_('wt', 'meta', at('oldToks', 'w')),
         // relexOverEnd exists only for a mode with a token whose match can read past its end + 1
         // ... and relexReadsBefore only for one with a noted failed attempt (a dispatch arm of the look plan)
-        if_(m.look.arms.length === 0 ? gt(call('relexOverEnd', 'oldText', mi('wt', 'end'), mi('wt', 'kid')), 'start') : m.look.over.length ? or(
-          gt(call('relexReadsBefore', 'oldText', mi('wt', 'off'), mi('wt', 'kid')), 'start'),
-          gt(call('relexOverEnd', 'oldText', mi('wt', 'end'), mi('wt', 'kid')), 'start'),
-        ) : gt(call('relexReadsBefore', 'oldText', mi('wt', 'off'), mi('wt', 'kid')), 'start'), [set('rb', sub('w', I(1)))]),
+        if_(m.look.arms.length === 0 ? gt(call('relexOverEnd', 'oldText', mi('wt', 'end'), mi('wt', 'kid')), ST) : m.look.over.length ? or(
+          gt(call('relexReadsBefore', 'oldText', mi('wt', 'off'), mi('wt', 'kid')), ST),
+          gt(call('relexOverEnd', 'oldText', mi('wt', 'end'), mi('wt', 'kid')), ST),
+        ) : gt(call('relexReadsBefore', 'oldText', mi('wt', 'off'), mi('wt', 'kid')), ST), [set('rb', sub('w', I(1)))]),
         set('w', sub('w', I(1))),
       ]),
     );
@@ -651,6 +691,7 @@ function windowRelexStepFn(m: RelexMode): Fn {
     body: [
       let_('delta', 'int', sub(len('ins'), sub('end', 'start'))),
       let_('editEnd', 'int', add('start', len('ins'))),
+      ...(m.inert ? [let_('from', 'int', call('relexInertStart', 'oldText', 'newText', 'start', 'end', 'editEnd'))] : []),
       ...anchorSearch,
       { k: 'comment', text: 'Growth estimate: old length plus the len/2 token density of the inserted text.' },
       let_('out', 'metas', { k: 'prefix', list: x('oldToks'), n: add('rb', I(1)), estimate: add(add(len('oldToks'), shr(len('ins'), I(1))), I(2)) }),
@@ -745,6 +786,7 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
       }
       fns.push(...(m.look.arms.length ? [readsBeforeFn(m)] : []), ...(m.look.over.length ? [overEndFn(m, u)] : []), inReachFn(m, u));
     }
+    if (m.inert) fns.push(inertStartFn(m));
     fns.push(windowRelexStepFn(m));
   }
   fns.push(relexEditsFn(m));

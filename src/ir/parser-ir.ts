@@ -835,8 +835,9 @@ export type ElementPlan = {
     // an attribute's name matches whole; `tagTokens`: what a tag of an inert element is lexed with, in order, before
     // the region's own (`afterEq`: only right after the attribute assign); `only`: of those, the tokens no other tag
     // lexes (region tokens); `textTokens`: the region's text tokens that stay ones inside an inert element; `assign`
-    // and `quotes` (units): how the start tag is read as text for the attribute.
-    inert: { name: TokenPattern; tagTokens: { token: string; afterEq: boolean }[]; only: string[]; textTokens: string[]; assign: string; quotes: number[] } | null } | null;
+    // and `quotes` (units): how the start tag is read as text for the attribute; `prefix`: what every name the
+    // pattern matches begins with ('' none): a tag with no occurrence at or after its name is not read.
+    inert: { name: TokenPattern; tagTokens: { token: string; afterEq: boolean }[]; only: string[]; textTokens: string[]; assign: string; quotes: number[]; prefix: string } | null } | null;
   // An open tag whose name is one of `tags` (ASCII case folded under `ignoreCase`) has a raw body:
   // one `token` up to tagOpen + closeMarker + name (or the end), lexed in a raw frame (kind 3).
   // `unless`: a pattern tested at the body's first unit; when it matches the body is ordinary
@@ -885,6 +886,9 @@ export const EL_ROOT_STEP = 32, EL_ROOT_RAW = 7;
 // test reads the tag's name (and the root's attribute condition its tokens), and the end of a tag of an
 // inert element its name token and the token before its tagClose.
 export const elementTagAt = (e: ElementPlan): boolean => e.rawText.length > 0 || !!e.root?.raw || !!e.root?.inert;
+// The lexer keeps where the inert attribute's prefix next occurs (lexer state `inertAt`: lex-family.ts's frame function
+// reads a tag only when it occurs at or after the tag's name; relex-family.ts relexInertStart checks that at relex time).
+export const elementInertAt = (e: ElementPlan): boolean => !!e.root?.inert?.prefix;
 
 export type ElDirRow = { lit: string; word: boolean; block: boolean; nexts: { lit: string; word: boolean }[][] };
 
@@ -985,7 +989,7 @@ function elementPlanOf(grammar: Grammar, region: ElementRegion, identToken: stri
       const quotes = region.attributeQuotes ?? [];
       if (quotes.some((q) => q.length !== 1 || q.charCodeAt(0) > 127)) throw new Error('portable: elements.inert: an attribute quote must be one ASCII unit');
       for (const t of ip.tagTokens) if (t.after !== undefined && t.after !== assign) throw new Error(`portable: elements.inert: tag token '${t.token}' is tried after '${t.after}': only the attribute assign is carried`);
-      inert = { name: ip.attributeName, tagTokens: ip.tagTokens.map((t) => ({ token: tok(t.token, 'inert'), afterEq: t.after !== undefined })), only: [...ip.only], textTokens: [...ip.textTokens], assign, quotes: quotes.map((q) => q.charCodeAt(0)) };
+      inert = { name: ip.attributeName, tagTokens: ip.tagTokens.map((t) => ({ token: tok(t.token, 'inert'), afterEq: t.after !== undefined })), only: [...ip.only], textTokens: [...ip.textTokens], assign, quotes: quotes.map((q) => q.charCodeAt(0)), prefix: ip.prefix };
     }
     root = {
       inert,
