@@ -607,7 +607,7 @@ function inertStartFn(m: RelexMode): Fn {
 // steps read them; a comment that replaces white space of its length changes only a flag).
 // With an `adjacent` step the parse of a token reads the gap before it, so an unchanged suffix token
 // keeps its gap too (whether token i begins where token i - 1 ends).
-// ONE function (relexAlign) for both uses: over two whole lists from nothing (computeAlignCore), and
+// ONE function (relexAlign) for both uses: over two whole lists from nothing (alignOf), and
 // inside a windowed relex step from what the window already gives (relexSplice), where the new list
 // does not exist yet: its token i is read through relexNewAt (a kept token, one of the window's, or
 // an old token after the resync point moved by the edit's length change).
@@ -675,27 +675,17 @@ function relexAlignFn(m: RelexMode): Fn {
   };
 }
 
-export const COMPUTE_ALIGN = 'computeAlignCore';
-const computeAlignFn = (): Fn => ({
-  name: COMPUTE_ALIGN,
-  doc: 'The alignment of two token streams: (old count, new count, tokens equal at the start, at the end).',
-  params: [{ name: 'oldText', ty: 'str' }, { name: 'oldToks', ty: 'metas' }, { name: 'newText', ty: 'str' }, { name: 'newToks', ty: 'metas' }],
-  ret: ['idx', 'idx', 'idx', 'idx'],
-  body: [
-    let_('oldN', 'idx', len('oldToks')),
-    let_('newN', 'idx', len('newToks')),
-    // the new stream is the list itself: a window from the first token to the last
-    { k: 'letCall', names: ['prefix', 'suffix'], call: call('relexAlign', 'oldText', 'oldToks', 'newText', 'newToks', I(-1), 'newN', 'newN', I(0), I(0), I(0)) },
-    ret('oldN', 'newN', 'prefix', 'suffix'),
-  ],
-});
+// The alignment computed over two whole lists: the new stream is the list itself (a window from the
+// first token to the last), nothing known at either end.
+const alignOf = (oldText: Ex, oldToks: Ex, newText: Ex, newToks: Ex) =>
+  call('relexAlign', oldText, oldToks, newText, newToks, I(-1), len(newToks), len(newToks), I(0), I(0), I(0));
 
 // The end of a windowed step: the document's two lists changed IN PLACE (the old tokens (rb, oIdx]
 // replaced by the window's, every token after them moved by delta in one pass over both lists), and
 // the step's alignment, taken from the window instead of computed over the file: the tokens up to
 // rb are kept and the ones after oIdx are the old ones moved, so relexAlign starts there and goes
 // on over the window's own tokens (an edit that leaves a token of the window as it was). It runs
-// before the lists change, and its result is computeAlignCore's over the old and the new list
+// before the lists change, and its result is the one computed over the old and the new list
 // (relexEdits checks that when asked).
 function relexSpliceFn(): Fn {
   return {
@@ -920,7 +910,7 @@ function relexEditsFn(m: RelexMode): Fn {
         { k: 'letCall', names: ['meta', 'fresh', 'err'], call: call(nm(m, 'scanMetaToks'), 'next') },
         if_(failed('err'), [ret('next', 'meta', 'fresh', I(0), I(0), I(0), T, 'err')]),
         let_('n', 'int', len('meta')),
-        { k: 'letCall', names: ['_', '_', 'prefix', 'suffix'], call: call(COMPUTE_ALIGN, 'text', 'toks', 'next', 'meta') },
+        { k: 'letCall', names: ['prefix', 'suffix'], call: alignOf('text', 'toks', 'next', 'meta') },
         ret('next', 'meta', 'fresh', 'n', 'prefix', 'suffix', T, 'err'),
       ],
     };
@@ -948,9 +938,9 @@ function relexEditsFn(m: RelexMode): Fn {
         if_(failed('err'), [ret('next', 'stepToks', 'stepTk', 'relexed', I(0), I(0), 'ok', 'err')]),
         set('toks', 'stepToks'),
         set('tk', 'stepTk'),
-        // each step's alignment is computeAlignCore's over the step's two lists
+        // each step's alignment is the one computed over the step's two lists
         if_('check', [
-          { k: 'letCall', names: ['_', '_', 'cp', 'cs'], call: call(COMPUTE_ALIGN, 'curText', 'before', 'next', 'toks') },
+          { k: 'letCall', names: ['cp', 'cs'], call: alignOf('curText', 'before', 'next', 'toks') },
           if_(or(ne('cp', 'p'), ne('cs', 's')), [set('ok', F)]),
         ]),
         if_(lt('p', 'prefix'), [set('prefix', 'p')]),
@@ -964,7 +954,7 @@ function relexEditsFn(m: RelexMode): Fn {
       // ... and the call's is within the computed one over the document's old and new list (several
       // edits may leave more tokens equal than any step kept: an edit and its undo)
       if_('check', [
-        { k: 'letCall', names: ['_', '_', 'cp', 'cs'], call: call(COMPUTE_ALIGN, 'text', 'orig', 'curText', 'toks') },
+        { k: 'letCall', names: ['cp', 'cs'], call: alignOf('text', 'orig', 'curText', 'toks') },
         if_(or(gt('prefix', 'cp'), gt('suffix', 'cs')), [set('ok', F)]),
       ]),
       ret('curText', 'toks', 'tk', 'relexed', 'prefix', 'suffix', 'ok', NO_ERR),
@@ -983,7 +973,7 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
   if (!perToken(m)) fns.push(toMetaFn(m.tokFl));
   if (m.elements) fns.push(relexDepthFn());
   if (m.root) fns.push(rootDepthFn());
-  fns.push(scanMetaToksFn(m), checkStreamEqFn(m), ...editExterns(), editRangeFn(), applyEditsFn(), newAtFn(), relexAlignFn(m), computeAlignFn());
+  fns.push(scanMetaToksFn(m), checkStreamEqFn(m), ...editExterns(), editRangeFn(), applyEditsFn(), newAtFn(), relexAlignFn(m));
   if (m.window) {
     fns.push(findTokAtOffKindFn());
     if (m.regex) fns.push(reconstructParensFn(), parenStacksEqFn());

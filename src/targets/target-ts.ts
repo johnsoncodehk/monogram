@@ -2832,7 +2832,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
       if (_busy) _enter();
       const oldText = text, oldN = meta.length;
       // a malformed edit throws (checkEdits) before anything changes; the relex changes the lists in place
-      const [nextText, nextMeta, nextTs, nextRelexed, prefix, suffix, alignOk, nextErr] = ${shared.relexEditsTotal(ir, { text: 'oldText', toks: 'meta', toksRead: 'meta', tk: 'ts', edits: 'edits', check: 'validate' })};
+      const [nextText, nextMeta, nextTs, nextRelexed, ${ir.reuse || SITES ? 'prefix, suffix' : ', '}, alignOk, nextErr] = ${shared.relexEditsTotal(ir, { text: 'oldText', toks: 'meta', toksRead: 'meta', tk: 'ts', edits: 'edits', check: 'validate' })};
       // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
       text = nextErr === null ? nextText : applyEdits(oldText, edits);
       meta = nextErr === null ? nextMeta : [];

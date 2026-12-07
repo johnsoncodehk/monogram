@@ -682,14 +682,14 @@ a token or a metadata entry read from a document is valid only until its next ed
 The edit's ALIGNMENT (how many tokens at the start and at the end of the old stream are in the new
 one: what tree reuse may adopt) comes from the same step, not from a comparison of the two streams
 over the file: the tokens up to the anchor are kept and the ones after the resync point are the old
-ones moved, so the comparison (`relexAlign`, the one function `computeAlignCore` runs over two whole
+ones moved, so the comparison (`relexAlign`, the one function that also aligns two whole
 lists) starts there and reads only the window's own tokens, before the lists change. For one edit
-the result is `computeAlignCore`'s; for several edits in one call it is the least of the steps'
+the result is the one computed over both lists; for several edits in one call it is the least of the steps'
 (a token every step kept), which may be less than a comparison of the first and the last stream
 finds (an edit and its undo in one call). With validation on, `relexEdits` copies the old list and
 checks both statements after every step and call; a document reports a failure as `streamEq` false.
 A lexer mode without a windowed relex (an indent grammar; a regex context or a template together
-with a newline token) lexes the whole text again and computes its alignment with `computeAlignCore`.
+with a newline token) lexes the whole text again and computes its alignment with `relexAlign` over both lists.
 
 The arena of a Go or Rust document is reclaimed (the edit parses afresh) by one rule, stated at
 `shouldReclaim` in `src/targets/target-go.ts`: a list of the arena longer than four times what the

@@ -17,7 +17,7 @@ const QUICK_EDIT_STRIDE = 3;
 
 
 // fl: the flags beyond nl an indent grammar's tokens carry (comment 2, multi-line flow 4), which its
-// parser reads: the alignment compares them as the engine's does (reuse-family.ts computeAlignCore).
+// parser reads: the alignment compares them as the engine's does (relex-family.ts relexAlign).
 type AlignMeta = { kind: string; off: number; end: number; nl: boolean; fl: number };
 // The oracle lexer is compiled once per grammar, and the oracle's alignment of an edit is computed
 // once for all the runners that are compared with it (a lexer error is cached and thrown again).
@@ -29,7 +29,7 @@ const oracleToks = (g: Grammar, src: string): AlignMeta[] => {
 };
 const aligns = new WeakMap<Grammar, Map<string, { align: Align } | { error: unknown }>>();
 // adj: the grammar has an `adjacent` test, which reads the gap before a token: an unchanged suffix
-// token keeps that gap too (reuse-family.ts computeAlignCore).
+// token keeps that gap too (relex-family.ts relexAlign).
 const glued = (toks: AlignMeta[], i: number): boolean => i > 0 && toks[i].off === toks[i - 1].end;
 const computeAlign = (oldText: string, oldToks: AlignMeta[], newText: string, newToks: AlignMeta[], adj: boolean): Align => {
   const oldN = oldToks.length, newN = newToks.length;
