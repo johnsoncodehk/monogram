@@ -65,7 +65,6 @@ export type Expr =
   | ({ k: 'mkMeta' } & MkMeta)
   | { k: 'shiftMeta'; m: Expr; delta: Expr }
   | { k: 'metaEq'; a: Expr; b: Expr }
-  | { k: 'shiftTok'; t: Expr; delta: Expr }   // the token moved by delta units (its other fields kept)
   | { k: 'tokEq'; a: Expr; b: Expr }          // every field of two tokens equal
   | { k: 'call'; fn: string; args: Expr[] }
   | { k: 'splice'; s: Expr; a: Expr; b: Expr; ins: Expr }
@@ -73,7 +72,8 @@ export type Expr =
   // `cap` is an exact final length; a list without one grows as it is pushed to.
   | { k: 'newList'; ty: ListTy; cap?: Expr }
   | { k: 'falses'; n: Expr }
-  | { k: 'prefix'; list: Expr; n: Expr; estimate: Expr }
+  // A new list of n ints, each 0.
+  | { k: 'zeros'; n: Expr }
   // The code unit of s at i, 0 <= i < len(s), in the target's native string units.
   | { k: 'code'; s: Expr; i: Expr }
   // Whether the literal occurs in s at i, 0 <= i <= len(s).
@@ -132,6 +132,10 @@ export type Stmt =
   | { k: 'vPush'; list: string; e: Expr }
   // Every element of a list (of the same type) pushed onto a local list, in order.
   | { k: 'extend'; list: string; from: Expr }
+  // A local list (metas or toks) changed in place: its elements [a, b) replaced by the first n of `from` (a list of the
+  // same type; the elements after b move); element i moved by delta units (its off and end; its other fields kept).
+  | { k: 'spliceIn'; list: string; a: Expr; b: Expr; from: Expr; n: Expr }
+  | { k: 'shiftAt'; list: string; i: Expr; delta: Expr }
   // A field of a local record (a copy the function owns) or of a by-reference record parameter.
   | { k: 'setField'; name: string; f: string; e: Expr }
   // A field of the engine (`EngineField`) written, in a method.
@@ -159,7 +163,9 @@ export type Stmt =
   | { k: 'switch'; on: Expr; cases: { v: string; body: Stmt[] }[]; else: Stmt[] };
 
 // `ref`: a record the function writes, passed by reference (the caller's local is changed).
-export interface Param { name: string; ty: Ty; ref?: boolean }
+// `take`: a list the function takes from its caller (the caller passes a list it owns and does not read it again): the
+// function may change it in place and return it.
+export interface Param { name: string; ty: Ty; ref?: boolean; take?: boolean }
 // `inline`: called once per token from a lexer's dispatch loop, or a parser cursor's token test
 // (cursor.algo.ts). A lowering may ask its compiler to inline it, or splice it into its call sites at generation time (`spliceInline`).
 // `cold`: called only on a path normal input does not take (an error); a lowering keeps it out of
@@ -372,7 +378,7 @@ export interface Lowering {
     // value calls a family function (for a lowering whose language has no multiple return values
     // and stores them where a nested call could overwrite them). Go and Rust ignore it.
     return(vals: string[], fn: { name: string; ret: Ty[]; calls: boolean }): Lines;
-    fn(s: { name: string; params: { name: string; type: string }[]; rets: string[]; retTys: Ty[]; doc: string[]; body: Lines; inline: boolean; cold: boolean; method: boolean; reads: boolean }): string;
+    fn(s: { name: string; params: { name: string; type: string; mut?: boolean }[]; rets: string[]; retTys: Ty[]; doc: string[]; body: Lines; inline: boolean; cold: boolean; method: boolean; reads: boolean }): string;
   };
   // A local int or bool may be declared without its type where the target infers the one it
   // would print: a bool, or an int whose value is no literal (a literal's type is the target's
@@ -453,16 +459,18 @@ export interface RelexLowering {
     mkMeta(cx: Cx, fields: [keyof MkMeta, R][]): R;
     shiftMeta(cx: Cx, m: R, delta: R): R;
     metaEq(cx: Cx, a: R, b: R): R;
-    shiftTok(cx: Cx, t: R, delta: R): R;
     tokEq(cx: Cx, a: R, b: R): R;
     splice(cx: Cx, s: R, a: R, b: R, ins: R): R;
     newList(cx: Cx, ty: ListTy, cap?: R): R;
     falses(cx: Cx, n: R): R;
-    prefix(cx: Cx, list: R, n: R, estimate: R): R;
+    zeros(cx: Cx, n: R): R;
   };
   stmt: {
     setAt(id: string, i: string, val: string): Lines;
     push(cx: Cx, list: string, r: R): Lines;
+    // list = list with [a, b) replaced by from[0, n) (in place where the target can); list[i] moved by delta.
+    spliceIn(cx: Cx, list: string, ty: ListTy, a: R, b: R, from: R, n: R): Lines;
+    shiftAt(cx: Cx, list: string, ty: ListTy, i: R, delta: R): Lines;
     for(cx: Cx, v: string, from: R, to: R, body: Lines): Lines;
     forEach(v: string, list: string, body: Lines): Lines;
     // `callee`: the called function's printed name and return types.
@@ -639,7 +647,6 @@ class Printer implements Cx {
       case 'mkMeta': return RX().mkMeta(this, MK_META_ORDER.filter((f) => e[f] !== undefined).map((f) => [f, this.expr(e[f]!)]));
       case 'shiftMeta': return RX().shiftMeta(this, this.expr(e.m), this.expr(e.delta));
       case 'metaEq': return RX().metaEq(this, this.expr(e.a), this.expr(e.b));
-      case 'shiftTok': return RX().shiftTok(this, this.expr(e.t), this.expr(e.delta));
       case 'tokEq': return RX().tokEq(this, this.expr(e.a), this.expr(e.b));
       case 'call': {
         const fn = this.sigs.get(e.fn);
@@ -651,11 +658,7 @@ class Printer implements Cx {
       case 'own': return this.own(this.expr(e.e));
       case 'newList': return RX().newList(this, e.ty, e.cap && this.expr(e.cap));
       case 'falses': return RX().falses(this, this.expr(e.n));
-      case 'prefix': {
-        const l = this.expr(e.list);
-        if (!isList(l.ty)) throw new Error('algo-ir: prefix() on non-list');
-        return RX().prefix(this, l, this.expr(e.n), this.expr(e.estimate));
-      }
+      case 'zeros': return RX().zeros(this, this.expr(e.n));
       case 'code': return X.code(this, this.expr(e.s), this.expr(e.i));
       case 'hasAt': return X.hasAt(this, this.expr(e.s), this.expr(e.i), e.lit);
       case 'litLen': return this.expr({ k: 'int', v: unitLen(e.lit, this.L.units) });
@@ -751,6 +754,10 @@ class Printer implements Cx {
       const r = this.expr(a), pt = fn.params[i].ty;
       if (isNum(pt)) return this.coerce(r, this.nat(pt));
       if (pt === 'str') return this.str(r);
+      if (isList(pt) && fn.params[i].take) {
+        if (a.k !== 'var' || !this.env.get(a.name)?.owned) throw new Error(`algo-ir: ${e.fn} takes ${fn.params[i].name}: pass a list the function owns`);
+        return r.c;
+      }
       if (isList(pt)) return this.list(r);
       if (fn.params[i].ref) {
         if (a.k !== 'var') throw new Error(`algo-ir: ${e.fn} takes ${fn.params[i].name} by reference: pass a variable`);
@@ -777,7 +784,8 @@ class Printer implements Cx {
       switch (s.k) {
         case 'set': mutable.add(s.name); reassigned.add(s.name); break;
         case 'setCall': for (const n of s.names) { mutable.add(n); reassigned.add(n); } break;
-        case 'setAt': case 'push': case 'extend': mutable.add(s.list); break;
+        case 'setAt': case 'push': case 'extend': case 'shiftAt': mutable.add(s.list); break;
+        case 'spliceIn': mutable.add(s.list); reassigned.add(s.list); break;
         case 'setField': mutable.add(s.name); break;
         case 'run': {
           const fn = this.sigs.get(s.call.fn);
@@ -858,6 +866,14 @@ class Printer implements Cx {
         const v = this.env.get(s.list), r = this.expr(s.from);
         if (!v || !isList(v.ty) || r.ty !== v.ty) throw new Error(`algo-ir: extend ${s.list} by ${r.ty}`);
         return this.recL().extend(this, this.id(s.list), r);
+      }
+      case 'spliceIn': case 'shiftAt': {
+        const v = this.env.get(s.list);
+        if (!v || !v.owned || (v.ty !== 'metas' && v.ty !== 'toks')) throw new Error(`algo-ir: ${s.k} of ${s.list}: an owned list of metas or toks`);
+        if (s.k === 'shiftAt') return this.rx().stmt.shiftAt(this, this.id(s.list), v.ty, this.expr(s.i), this.expr(s.delta));
+        const from = this.expr(s.from);
+        if (from.ty !== v.ty) throw new Error(`algo-ir: spliceIn ${s.list} from ${from.ty}`);
+        return this.rx().stmt.spliceIn(this, this.id(s.list), v.ty, this.expr(s.a), this.expr(s.b), from, this.expr(s.n));
       }
       case 'setField': {
         const ty = this.fieldOf(s.name, s.f);
@@ -957,14 +973,18 @@ class Printer implements Cx {
     this.reassigned = new Set();
     this.cur = f;
     this.scan(f.body);
-    for (const p of f.params) { this.checkTy(p.ty); this.env.set(p.name, { ty: p.ty, owned: false }); }
+    for (const p of f.params) {
+      this.checkTy(p.ty);
+      if (p.take && !isList(p.ty)) throw new Error(`algo-ir: ${f.name}: only a list is taken`);
+      this.env.set(p.name, { ty: p.ty, owned: p.take === true });
+    }
     f.ret.forEach((t) => this.checkTy(t));
     return this.L.stmt.fn({
       name: this.id(f.name),
       retTys: f.ret,
       params: f.params.map((p) => {
         if (p.ref && !isRec(p.ty)) throw new Error(`algo-ir: ${f.name}: only a record is passed by reference`);
-        return { name: this.id(p.name), type: p.ref ? this.recL().refType(recName(p.ty as RecTy)) : this.type(p.ty, 'param') };
+        return { name: this.id(p.name), type: p.ref ? this.recL().refType(recName(p.ty as RecTy)) : this.type(p.ty, p.take ? 'local' : 'param'), mut: p.take === true && this.mutable.has(p.name) };
       }),
       rets: f.ret.map((t) => this.type(t, 'ret')),
       // An empty doc prints no comment.

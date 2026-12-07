@@ -215,16 +215,17 @@ const sexpr: Lowering = {
       mkMeta: (cx, fs) => cx.atom(form('make-meta', ...fs.map(([f, r]) => `#:${f} ${r.c}`)), 'meta', 'meta'),
       shiftMeta: (cx, m, d) => cx.atom(form('shift-meta', m.c, d.c), 'meta', 'meta'),
       metaEq: (cx, a, b) => cx.atom(form('meta=?', a.c, b.c), 'bool', 'bool'),
-      shiftTok: (cx, t, d) => cx.atom(form('shift-tok', t.c, d.c), 'tok', 'tok'),
       tokEq: (cx, a, b) => cx.atom(form('tok=?', a.c, b.c), 'bool', 'bool'),
       splice: (cx, s, a, b, ins) => cx.atom(form('string-splice', s.c, a.c, b.c, ins.c), 'str', 'str'),
       newList: (cx, ty, cap) => cx.atom(form('make-list', ...(cap ? ['#:capacity', cap.c] : [])), ty, ty, { owned: true }),
       falses: (cx, n) => cx.atom(form('make-flags', n.c), 'bools', 'bools', { owned: true }),
-      prefix: (cx, l, n, estimate) => cx.atom(form('take', l.c, n.c, '#:estimate', estimate.c), l.ty, l.ty, { owned: true }),
+      zeros: (cx, n) => cx.atom(form('make-zeros', n.c), 'ints', 'ints', { owned: true }),
     },
     stmt: {
       setAt: (id, i, val) => [form('set-nth!', id, i, val)],
       push: (_cx, l, r) => [form('push!', l, r.c)],
+      spliceIn: (_cx, l, _ty, a, b, from, n) => [form('splice!', l, a.c, b.c, from.c, n.c)],
+      shiftAt: (_cx, l, _ty, i, d) => [form('shift-nth!', l, i.c, d.c)],
       for: (_cx, v, from, to, body) => [`(for (${v} ${from.c} ${to.c})`, ...nest(body), ')'],
       forEach: (v, l, body) => [`(for-each (${v} ${l})`, ...nest(body), ')'],
       destructure: (_cx, s) => [form(s.declare ? 'define-values' : 'set-values!', form(...s.ids), s.call)],
@@ -279,6 +280,7 @@ const HEAD: Partial<Record<Stmt['k'], string[]>> = {
   let: ['define'], set: ['set!'], setAt: ['set-nth!'], push: ['push!'], if: ['if', 'when'], while: ['while'], for: ['for'],
   forEach: ['for-each'], break: ['break'], return: ['return'], letCall: ['define-values'], setCall: ['set-values!'],
   lexStep: ['lex-step!'], lexAll: ['lex-all!'], extend: ['extend!'], setField: ['set-field!'], vPush: ['value-push!'],
+  spliceIn: ['splice!'], shiftAt: ['shift-nth!'],
 };
 function census(fns: Fn[]): Map<string, number> {
   const sigs = new Map(fns.map((f) => [f.name, f]));

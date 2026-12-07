@@ -9,7 +9,7 @@ import type { EmitOptions, Target } from './target.ts';
 import { type LexTok, type ParserIR, buildArenaIdPlan, buildLexIdPlan, hasAdjacentSteps, hasCappedSeq, hasRebind, hasUnaryNud, recoveryTables, tplCookedKids } from '../ir/parser-ir.ts';
 import type { Grammar, TokenPattern } from '../grammar/types.ts';
 import { lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_OPENS_FN, EL_RAW_FN, EL_REACH_FN, EL_TAG_START_FN, EL_VOID_FN, EL_NO_SELF_FN, EL_KW_FN, EL_ROOT_FN, EL_ROOT_RAW_FN, EL_ATTR_FN, EL_INERT_END_FN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals } from '../ir/lex-family.ts';
-import { RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs } from '../ir/relex-family.ts';
+import { RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs, relexTakes } from '../ir/relex-family.ts';
 import { emitReuseFamily, emitSiteFamily } from '../ir/reuse-family.ts';
 import { DK_BADESC, DK_UNTERM, diagLabels, emitRecoveryFamily } from '../ir/recovery-family.ts';
 import { emitRebindFamily } from '../ir/rebind-family.ts';
@@ -18,16 +18,18 @@ import { printFns } from '../ir/algo-ir.ts';
 import { planShape, type ShapePlan } from '../shape/shape-plan.ts';
 import type { Shape } from '../shape/shape2-eval.ts';
 
+type RelexArgs = Parameters<typeof relexEditsArgs>[1];
 // The shared algorithm families, printed for the defining target.
 export interface SharedAlgorithms {
   relexFamily(ir: ParserIR): string;
-  // A call of the relex family's relexEdits over (text, meta, tokens, edits): the old meta and tokens
-  // are passed only where the family's relex reads them (relex-family.ts relexEditsArgs).
-  relexEdits(ir: ParserIR, text: string, toks: string, tk: string, edits: string): string;
+  // A call of the relex family's relexEdits (relex-family.ts relexEditsArgs: which arguments the grammar's relex takes).
+  relexEdits(ir: ParserIR, a: RelexArgs): string;
+  // Whether that call takes the document's lists (a target that moves a list out of its document checks the edits first).
+  relexTakes(ir: ParserIR): boolean;
   // The total relex (the recovery module's total document), printed after relexFamily, and a call
   // of its relexEdits (arguments as relexEdits').
   relexTotal(ir: ParserIR): string;
-  relexEditsTotal(ir: ParserIR, text: string, toks: string, tk: string, edits: string): string;
+  relexEditsTotal(ir: ParserIR, a: RelexArgs): string;
   // The incremental reuse decisions over recorded top-level entries (empty without `ir.reuse`).
   reuseFamily(ir: ParserIR): string;
   // The row table of a grammar with reuse sites (parser-ir.ts SitePlan), as methods of the engine L names.
@@ -120,9 +122,10 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
       if (!lowering().relex) throw new Error(`defineParserTarget: target ${def.name} supplies no token-stream Lowering for the relex family`);
       return emitRelexFamily(ir, lowering());
     },
-    relexEdits: (ir, text, toks, tk, edits) => lowering().expr.call(lowering().ident(RELEX_EDITS), relexEditsArgs(ir, text, toks, tk, edits)),
+    relexTakes,
+    relexEdits: (ir, a) => lowering().expr.call(lowering().ident(RELEX_EDITS), relexEditsArgs(ir, a)),
     relexTotal: (ir) => emitRelexTotal(ir, lowering()),
-    relexEditsTotal: (ir, text, toks, tk, edits) => lowering().expr.call(lowering().ident(RELEX_EDITS_TOTAL), relexEditsArgs(ir, text, toks, tk, edits)),
+    relexEditsTotal: (ir, a) => lowering().expr.call(lowering().ident(RELEX_EDITS_TOTAL), relexEditsArgs(ir, a)),
     reuseFamily: (ir) => {
       if (!lowering().record) throw new Error(`defineParserTarget: target ${def.name} supplies no record Lowering for the reuse family`);
       return emitReuseFamily(ir, lowering());

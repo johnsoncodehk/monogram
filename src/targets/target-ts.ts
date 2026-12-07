@@ -1907,10 +1907,11 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
     lexError(): { off: number; message: string } | null { return lexErr === null ? null : { off: lexErr.off, message: lexError(text, lexErr).message }; },
     edit(edits: Edit[]): H | null {
       _enter(); try {
-      const oldText = text, oldToks = prevToks;
+      const oldText = text, oldN = prevToks.length;
       // A lexer error (the generator's docRuntime): the text's own. A malformed edit throws
-      // (editRange) before any state is assigned.
-      const [nextText, nextToks, nextTk, relexed, nextErr] = ${tsTarget.shared.relexEdits(ir, 'oldText', 'oldToks', 'tk', 'edits')};
+      // (checkEdits) before anything changes; the relex then changes the two lists in place, and
+      // gives the alignment (alignOk: with validate, that it is the computed one).
+      const [nextText, nextToks, nextTk, relexed, prefix, suffix, alignOk, nextErr] = ${tsTarget.shared.relexEdits(ir, { text: 'oldText', toks: 'prevToks', toksRead: 'prevToks', tk: 'tk', edits: 'edits', check: 'validate' })};
       text = nextErr === null ? nextText : applyEdits(oldText, edits);
       prevToks = nextToks;
       tk = nextTk;
@@ -1922,11 +1923,11 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
         entries = [];
         entryHs = [];` : ''}${sites ? `
         st.tb = null; st.th = []; st.ti = [];` : ''}
-        const lexReject = { oldN: oldToks.length, newN: 0, prefix: 0, suffix: 0, relexed: 0, reused: 0 };
+        const lexReject = { oldN, newN: 0, prefix: 0, suffix: 0, relexed: 0, reused: 0 };
         align = validate ? { ...lexReject, streamEq: true, treeEq: isCst ? true : null } : lexReject;
         return null;
       }
-      ${tsTake(['oldN', 'newN', 'prefix', 'suffix'], 'computeAlignCore', 'oldText, oldToks, text, prevToks')}
+      const newN = prevToks.length;
       const core = { oldN, newN, prefix, suffix, relexed };
       _src = text;${topReuse ? `
       const byteDelta = text.length - oldText.length;` : ''}
@@ -1952,7 +1953,8 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
       if (validate) {
         _busy = false;
         let streamEq = false;
-        try { streamEq = checkStreamEq(text, prevToks, tk); } catch { streamEq = false; }
+        // (streamEq also holds the alignment's check: the relex's own against the computed one)
+        try { streamEq = alignOk && checkStreamEq(text, prevToks, tk); } catch { streamEq = false; }
         // treeEq: the tree against a fresh parse's, with cstBuilder only; any other builder's
         // handles are opaque, so it reports null (rust SUPPORTS_TREE_EQ=false).
         align = { ...core, reused, streamEq, treeEq: isCst ? checkTreeEq(text, root as unknown as Node | null) : null };
@@ -2036,7 +2038,12 @@ function shift_align(m: AlignMeta, delta: number): AlignMeta {
   return { off: m.off + delta, end: m.end + delta, kid: m.kid, pd: m.pd, fd: m.fd, flags: m.flags, td: m.td };
 }
 // A document's token moved by delta (mk_tok's field order: one object shape for every Tok), and token equality.
-function shift_tok(t: Tok, delta: number): Tok { return { off: t.off + delta, end: t.end + delta, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} }; }
+// list with [a, b) replaced by from[0, n): in place, unless n is large (a splice passes one argument per element).
+function list_splice<T>(list: T[], a: number, b: number, from: T[], n: number): T[] {
+  if (n === b - a) { for (let i = 0; i < n; i++) list[a + i] = from[i]; return list; }
+  if (n <= 4096) { list.splice(a, b - a, ...(n === from.length ? from : from.slice(0, n))); return list; }
+  return list.slice(0, a).concat(from.slice(0, n), list.slice(b));
+}
 function tok_eq(a: Tok, b: Tok): boolean { return a.off === b.off && a.end === b.end && a.nl === b.nl && a.kid === b.kid && a.lid === b.lid${ir.indent ? ' && a.fl === b.fl' : ''}; }
 type Align = { oldN: number; newN: number; prefix: number; suffix: number; relexed: number; reused: number; streamEq?: boolean; treeEq?: boolean | null };
 // relex-family.ts editRange: a position (not inside a surrogate pair); a malformed edit.
@@ -2204,7 +2211,6 @@ function ${findAnyName(stops)}(s: string, i: number): number {
       lidOf: (cx, s) => cx.atom(`lid_of(${s.c})`, 'lid', cx.nat('lid')),
       mkMeta: (cx, fs) => cx.atom(`mk_align(${fs.map(([, r]) => r.c).join(', ')})`, 'meta', 'meta'),
       shiftMeta: (cx, m, d) => cx.atom(`shift_align(${m.c}, ${d.c})`, 'meta', 'meta'),
-      shiftTok: (cx, t, d) => cx.atom(`shift_tok(${t.c}, ${d.c})`, 'tok', 'tok'),
       tokEq: (_cx, a, b) => ({ c: `tok_eq(${a.c}, ${b.c})`, ty: 'bool', nat: 'bool', prec: ATOM }),
       metaEq: (_cx, a, b) => ({
         c: ['off', 'end', 'kid', 'pd', 'fd', 'flags', 'td'].map((f) => `${a.c}.${f} === ${b.c}.${f}`).join(' && '),
@@ -2213,11 +2219,14 @@ function ${findAnyName(stops)}(s: string, i: number): number {
       splice: (_cx, s, a, b, ins) => ({ c: `${tsWrap(s, ATOM)}.slice(0, ${a.c}) + ${ins.c} + ${tsWrap(s, ATOM)}.slice(${b.c})`, ty: 'str', nat: 'str', prec: TS_OPS.add[1] }),
       newList: (cx, ty) => cx.atom('[]', ty, ty, { owned: true }),
       falses: (cx, n) => cx.atom(`new Array<boolean>(${n.c}).fill(false)`, 'bools', 'bools', { owned: true }),
-      prefix: (cx, l, n) => cx.atom(`${tsWrap(l, ATOM)}.slice(0, ${n.c})`, l.ty, l.ty, { owned: true }),
+      zeros: (cx, n) => cx.atom(`new Array<number>(${n.c}).fill(0)`, 'ints', 'ints', { owned: true }),
     },
     stmt: {
       setAt: (id, i, val) => [`${id}[${i}] = ${val};`],
       push: (_cx, l, r) => [`${l}.push(${r.c});`],
+      spliceIn: (_cx, l, _ty, a, b, from, n) => [`${l} = list_splice(${l}, ${a.c}, ${b.c}, ${from.c}, ${n.c});`],
+      // (a Tok and a meta are objects the list holds: moved where they are)
+      shiftAt: (_cx, l, _ty, i, d) => [`${l}[${i.c}].off += ${d.c}; ${l}[${i.c}].end += ${d.c};`],
       for: (_cx, v, from, to, body) => [`for (let ${v} = ${from.c}; ${v} < ${to.c}; ${v}++) {`, ...tsBlock(body), '}'],
       forEach: (v, l, body) => [`for (const ${v} of ${l}) {`, ...tsBlock(body), '}'],
       destructure: (_cx, s) => {
@@ -2767,7 +2776,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
   // Reuse sites: the table of the strict tree (st.tb null: the tree is not a strict parse's).
   const st: SiteDoc = { tb: null, th: [], ti: [] };` : ''}
   // Parse the document's tokens after the text oldText (oldToks) changed into text: the entries reused.
-  const reparse = (${ir.reuse || SITES ? 'oldText: string | null, oldToks: AlignMeta[]' : ''}): number => { _enter(); try {${ir.reuse ? `
+  const reparse = (${ir.reuse || SITES ? 'oldText: string | null, oldN: number, prefix: number, suffix: number' : ''}): number => { _enter(); try {${ir.reuse ? `
     const reusable = strictTree;
     strictTree = false;` : ''}
     strictOfSoft = null;
@@ -2782,14 +2791,14 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
     const lexd = lexDiagnostics(text, ts);
     soft = lexd.length > 0 || hasUnknownTok(ts);${ir.reuse ? `
     if (reusable && !soft && oldText !== null${ir.reuse.kind === 'B' ? ' && entries.length > 0' : ''}) {
-      ${tsTake(['oldN', 'newN', 'prefix', 'suffix'], 'computeAlignCore', 'oldText, oldToks, text, meta')}
+      const newN = meta.length;
       _src = text;
       const got = tryReuseW(cstBuilder, cstBuilder.shift!, entryHs, entries, ts, text.length - oldText.length, oldN, newN, prefix, suffix);
       if (got) { tree = { root: got.root, errors: [] }; entries = got.entries; entryHs = got.entryHs; strictTree = true; return got.reused; }
     }` : ''}
     ${SITES ? `if (soft) { st.tb = null; st.th = []; st.ti = []; }
     else if (st.tb !== null && oldText !== null) {
-      ${tsTake(['oldN', 'newN', 'prefix', 'suffix'], 'computeAlignCore', 'oldText, oldToks, text, meta')}
+      const newN = meta.length;
       siteBegin(st, true, prefix, newN - suffix, newN - oldN, text.length - oldText.length);
     } else siteBegin(st, false, 0, 0, 0, 0);
     ` : ''}tree = parseTotalToks(text, ts, soft, lexd, cstBuilder);${SITES ? `
@@ -2800,7 +2809,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
     return 0;
     } finally { _busy = false; }
   };
-  reparse(${ir.reuse || SITES ? 'null, []' : ''});
+  reparse(${ir.reuse || SITES ? 'null, 0, 0, 0' : ''});
   return {
     text(): string { return text; },
     tokens(): Token[] { return ts.map((t) => ({ kind: tok_kind(t), text: tok_text(text, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} })); },
@@ -2817,18 +2826,18 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
     align(): TotalAlign | null { return align; },
     edit(edits: Edit[]): void {
       if (_busy) _enter();
-      const oldText = text, oldToks = meta;
-      // a malformed edit throws (editRange) before any state is assigned
-      const [nextText, nextMeta, nextTs, nextRelexed, nextErr] = ${shared.relexEditsTotal(ir, 'oldText', 'oldToks', 'ts', 'edits')};
+      const oldText = text, oldN = meta.length;
+      // a malformed edit throws (checkEdits) before anything changes; the relex changes the lists in place
+      const [nextText, nextMeta, nextTs, nextRelexed, ${ir.reuse || SITES ? 'prefix, suffix' : ', '}, alignOk, nextErr] = ${shared.relexEditsTotal(ir, { text: 'oldText', toks: 'meta', toksRead: 'meta', tk: 'ts', edits: 'edits', check: 'validate' })};
       // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
       text = nextErr === null ? nextText : applyEdits(oldText, edits);
       meta = nextErr === null ? nextMeta : [];
       ts = nextErr === null ? nextTs : [];
       err = nextErr;
       const relexed = nextErr === null ? nextRelexed : 0;
-      const reused = reparse(${ir.reuse || SITES ? 'oldText, oldToks' : ''});
-      align = { oldN: oldToks.length, newN: meta.length, relexed, reused };
-      if (validate) align.streamEq = err !== null ? scanMetaToksTotal(text)[2] !== null : checkStreamEqTotal(text, meta, ts);
+      const reused = reparse(${ir.reuse || SITES ? 'oldText, oldN, prefix, suffix' : ''});
+      align = { oldN, newN: meta.length, relexed, reused };
+      if (validate) align.streamEq = err !== null ? scanMetaToksTotal(text)[2] !== null : alignOk && checkStreamEqTotal(text, meta, ts);
     },
   };
 }

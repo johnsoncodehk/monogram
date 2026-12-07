@@ -1893,9 +1893,9 @@ var pre_${r.name} = [${ops.size}]preOp{${pre}}`;
 // The relex of an edit (both Docs). A lexer error in the relex is the text's own (the relexed
 // stream equals a fresh lex: relex-family.ts): the text is rejected with no token stream, after
 // `clear` empties what the Doc keeps of its tree.
-// A malformed edit panics (editRange) before the Doc changes: its state is assigned only after
-// every edit applied.
-const goEditBody = (relexCall: string, clear: string, treeEq: boolean) => `\ttext, toks, tk, relexed, lerr := ${relexCall}
+// A malformed edit panics (checkEdits) before the Doc changes; the relex then changes the two lists in
+// place and gives the alignment (alignOk: with validation on, that it is the computed one).
+const goEditBody = (relexCall: string, clear: string, treeEq: boolean) => `\ttext, toks, tk, relexed, prefix, suffix, alignOk, lerr := ${relexCall}
 \tif lerr != nil { text = applyEdits(oldText, edits) }
 \td.text = text
 \td.lexErr = nil
@@ -1903,12 +1903,13 @@ const goEditBody = (relexCall: string, clear: string, treeEq: boolean) => `\ttex
 \t\td.lexErr = lexError(d.text, lerr)
 ${clear}
 \t\td.toks, d.tk = nil, nil
-\t\ta := &Align{OldN: len(oldToks)}
+\t\ta := &Align{OldN: oldN}
 \t\tif d.validate { t := true; a.StreamEq = &t${treeEq ? '; a.TreeEq = &t' : ''} }
 \t\td.align = a
 \t\treturn -1
 \t}
-\td.toks, d.tk = toks, tk`;
+\td.toks, d.tk = toks, tk
+\tnewN := len(d.toks)`;
 
 function docEditBlockGo(ir: ParserIR, shared: SharedAlgorithms): string {
   const topReuse = ir.reuse;
@@ -1917,7 +1918,7 @@ function docEditBlockGo(ir: ParserIR, shared: SharedAlgorithms): string {
   const hasHeadB = !!(shapeB && topReuse.kind === 'B' && topReuse.hasHead);
   const relexFamily = `\n// ---- relex family: generated from src/ir/relex-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.relexFamily(ir)}\n`;
   const reuseFamily = `\n// ---- reuse family: generated from src/ir/reuse-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.reuseFamily(ir)}\n`;
-  const editBody = goEditBody(shared.relexEdits(ir, 'oldText', 'oldToks', 'd.tk', 'edits'), '\t\td.root = -1', true);
+  const editBody = goEditBody(shared.relexEdits(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', edits: 'edits', check: 'd.validate' }), '\t\td.root = -1', true);
   const parseFresh = `\td.root = p.parse(d.text, d.tk)`;
   // Whether the arena holds too much garbage to adopt from it again (the edit then parses afresh):
   // THE RULE, the Rust target's too (should_reclaim_arena). Each of the arena's two lists is measured
@@ -2246,10 +2247,23 @@ func mkAlign(off, end int32, kid uint16, nl bool, fd, pd uint16, lc, lb, hd bool
 ${goLibFn('shiftAlign', `func shiftAlign(m alignMeta, delta int) alignMeta {
 	return alignMeta{Off: m.Off + int32(delta), End: m.End + int32(delta), Kid: m.Kid, Pd: m.Pd, Fd: m.Fd, Flags: m.Flags, Td: m.Td}
 }
-`)}${goLibFn('shiftTok', `// A document's token moved by delta.
-func shiftTok(t Tok, delta int) Tok {
-	t.Off, t.End = uint32(int(t.Off)+delta), uint32(int(t.End)+delta)
-	return t
+`)}${goLibFn('listSplice', `// list with its elements [a, b) replaced by from: in place where its capacity allows (the elements after b move once).
+func listSplice[T any](list []T, a, b int, from []T) []T {
+	n := len(list) + len(from) - (b - a)
+	if len(from) != b-a {
+		if n > cap(list) {
+			out := make([]T, n, n+n/8+16)
+			copy(out, list[:a])
+			copy(out[a+len(from):], list[b:])
+			copy(out[a:], from)
+			return out
+		}
+		tail := list[b:]
+		list = list[:n]
+		copy(list[a+len(from):], tail)
+	}
+	copy(list[a:], from)
+	return list
 }
 `)}type Align struct {
 	OldN     int   \`json:"oldN"\`
@@ -2306,13 +2320,13 @@ func (d *Doc) LexError() *LexError { return d.lexErr }
 func (d *Doc) Edit(edits []Edit) (ret int32) {
 	p := &d.e
 	defer d.publish()
-	oldText, oldToks := d.text, d.toks
+	oldText, oldN := d.text, len(d.toks)
 ${editBody}
-	oldN, newN, prefix, suffix := computeAlignCore(oldText, oldToks, d.text, d.toks)
 ${editParse}
 	a := &Align{OldN: oldN, NewN: newN, Prefix: prefix, Suffix: suffix, Relexed: relexed, Reused: reused}
 	if d.validate {
-		v := checkStreamEq(d.text, d.toks, d.tk); a.StreamEq = &v
+		// (StreamEq also holds the alignment's check: the relex's own against the computed one)
+		v := alignOk && checkStreamEq(d.text, d.toks, d.tk); a.StreamEq = &v
 		t := p.checkTreeEq(d.text, d.root); a.TreeEq = &t
 	}
 	d.align = a
@@ -3075,7 +3089,7 @@ func tryReuseW(b Builder, sh Shifter, oldRootHs []int32, oldEntries []EntryMeta,
   const lexClear = (topReuse
     ? ['d.root = -1', 'd.entries = nil', 'd.entryHs = nil']
     : ['d.root = -1']).map((l) => `\t\t${l}`).join('\n');
-  const editBody = goEditBody(goTarget.shared.relexEdits(ir, 'oldText', 'oldToks', 'd.tk', 'edits'), lexClear, false);
+  const editBody = goEditBody(goTarget.shared.relexEdits(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', edits: 'edits', check: 'd.validate' }), lexClear, false);
 
   const initAssign = topReuse
     ? `\t\td.root = h
@@ -3138,13 +3152,12 @@ func (d *DocWith) Align() *Align      { return d.align }
 func (d *DocWith) LexError() *LexError { return d.lexErr }
 
 func (d *DocWith) Edit(edits []Edit) (ret int32) {
-	oldText, oldToks := d.text, d.toks
+	oldText, oldN := d.text, len(d.toks)
 ${editBody}
-	oldN, newN, prefix, suffix := computeAlignCore(oldText, oldToks, d.text, d.toks)
 ${editReuse}
 	a := &Align{OldN: oldN, NewN: newN, Prefix: prefix, Suffix: suffix, Relexed: relexed, Reused: reused}
 	if d.validate {
-		v := checkStreamEq(d.text, d.toks, d.tk)
+		v := alignOk && checkStreamEq(d.text, d.toks, d.tk)
 		a.StreamEq = &v
 		// Non-CST builders: treeEq reports nil (rust SUPPORTS_TREE_EQ=false).
 	}
@@ -3677,17 +3690,19 @@ ${[...ones, ...wides].join('\n')}
       lidOf: (cx, s) => cx.atom(`lidOf(${s.c})`, 'lid', cx.nat('lid')),
       mkMeta: (cx, fs) => cx.atom(`mkAlign(${fs.map(([f, r]) => cx.coerce(r, GO_MK[f])).join(', ')})`, 'meta', 'meta'),
       shiftMeta: (cx, m, d) => cx.atom(`${goLib('shiftAlign')}(${m.c}, ${cx.coerce(d, 'int')})`, 'meta', 'meta'),
-      shiftTok: (cx, t, d) => cx.atom(`${goLib('shiftTok')}(${t.c}, ${cx.coerce(d, 'int')})`, 'tok', 'tok'),
       tokEq: (_cx, a, b) => ({ c: `${a.c} == ${b.c}`, ty: 'bool', nat: 'bool', prec: GO_OPS.eq[1] }),
       metaEq: (_cx, a, b) => ({ c: `${a.c} == ${b.c}`, ty: 'bool', nat: 'bool', prec: GO_OPS.eq[1] }),
       splice: (cx, s, a, b, ins) => ({ c: `${goWrap(s, ATOM)}[:${cx.coerce(a, 'int')}] + ${ins.c} + ${goWrap(s, ATOM)}[${cx.coerce(b, 'int')}:]`, ty: 'str', nat: 'str', prec: GO_OPS.add[1] }),
       newList: (cx, ty, cap) => cx.atom(cap ? `make(${goType(ty)}, 0, ${cx.coerce(cap, 'int')})` : 'nil', ty, ty, { owned: true }),
       falses: (cx, n) => cx.atom(`make([]bool, ${cx.coerce(n, 'int')})`, 'bools', 'bools', { owned: true }),
-      prefix: (cx, l, n, estimate) => cx.atom(`append(make(${goType(l.ty)}, 0, ${cx.coerce(estimate, 'int')}), ${goWrap(l, ATOM)}[:${cx.coerce(n, 'int')}]...)`, l.ty, l.ty, { owned: true }),
+      zeros: (cx, n) => cx.atom(`make([]int, ${cx.coerce(n, 'int')})`, 'ints', 'ints', { owned: true }),
     },
     stmt: {
       setAt: (id, i, val) => [`${id}[${i}] = ${val}`],
       push: (_cx, l, r) => [`${l} = append(${l}, ${r.c})`],
+      spliceIn: (cx, l, _ty, a, b, from, n) => [`${l} = ${goLib('listSplice')}(${l}, ${cx.coerce(a, 'int')}, ${cx.coerce(b, 'int')}, ${goWrap(from, ATOM)}[:${cx.coerce(n, 'int')}])`],
+      // (a meta's and a token's positions are stored in their own widths)
+      shiftAt: (cx, l, ty, i, d) => { const at = `${l}[${cx.coerce(i, 'int')}]`, by = cx.coerce(d, 'int'); return ty === 'metas' ? [`${at}.Off += int32(${by})`, `${at}.End += int32(${by})`] : [`${at}.Off = uint32(int(${at}.Off) + ${by})`, `${at}.End = uint32(int(${at}.End) + ${by})`]; },
       for: (cx, v, from, to, body) => [`for ${v} := ${cx.coerce(from, 'int')}; ${v} < ${cx.coerce(to, 'int')}; ${v}++ {`, ...goBlock(body), '}'],
       forEach: (v, l, body) => [`for _, ${v} := range ${l} {`, ...goBlock(body), '}'],
       destructure: (_cx, s) => [`${s.ids.join(', ')} ${s.declare ? ':=' : '='} ${s.call}`],
@@ -4126,7 +4141,7 @@ func NewTotalDoc(src string) *TotalDoc {
 	var err *lexErr
 	d.toks, d.tk, err = scanMetaToksTotal(src)
 	if err != nil { d.toks, d.tk = nil, nil; d.hard = err; d.lexErr = lexError(src, err) }
-	d.reparse("", nil, false)
+	d.reparse("", 0, 0, 0, false)
 	return d
 }
 func (d *TotalDoc) SetValidate(v bool) { d.validate = v }
@@ -4165,26 +4180,25 @@ func (d *TotalDoc) Strict() *Diagnostic {
 	return d.softStrict
 }
 func (d *TotalDoc) Edit(edits []Edit) {
-	oldText, oldToks := d.text, d.toks
-	text, toks, tk, relexed, err := ${shared.relexEditsTotal(ir, 'oldText', 'oldToks', 'd.tk', 'edits')}
-	// a malformed edit panics (editRange) before the document changes: its state is assigned only
-	// after every edit applied
+	oldText, oldN := d.text, len(d.toks)
+	text, toks, tk, relexed, prefix, suffix, alignOk, err := ${shared.relexEditsTotal(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', edits: 'edits', check: 'd.validate' })}
+	// a malformed edit panics (checkEdits) before the document changes; the relex changes the lists in place
 	if err != nil { text = applyEdits(oldText, edits) }
 	d.text, d.toks, d.tk, d.lexErr, d.hard = text, toks, tk, nil, nil
 	// the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
 	if err != nil { d.toks, d.tk = nil, nil; relexed = 0; d.hard = err; d.lexErr = lexError(d.text, err) }
-	reused := d.reparse(oldText, oldToks, true)
-	a := &TotalAlign{OldN: len(oldToks), NewN: len(d.toks), Relexed: relexed, Reused: reused}
+	reused := d.reparse(oldText, oldN, prefix, suffix, true)
+	a := &TotalAlign{OldN: oldN, NewN: len(d.toks), Relexed: relexed, Reused: reused}
 	if d.validate {
 		var v bool
-		if err != nil { _, _, e := scanMetaToksTotal(d.text); v = e != nil } else { v = checkStreamEqTotal(d.text, d.toks, d.tk) }
+		if err != nil { _, _, e := scanMetaToksTotal(d.text); v = e != nil } else { v = alignOk && checkStreamEqTotal(d.text, d.toks, d.tk) }
 		a.StreamEq = &v
 	}
 	d.align = a
 }
-// reparse parses the document's tokens after the text oldText (oldToks) changed into its text
-// (hasOld: an edit): the top-level entries it reused.
-func (d *TotalDoc) reparse(oldText string, oldToks []alignMeta, hasOld bool) int {
+// reparse parses the document's tokens after the text oldText (oldN tokens, of which prefix at the start
+// and suffix at the end are kept) changed into its text (hasOld: an edit): the top-level entries it reused.
+func (d *TotalDoc) reparse(oldText string, oldN, prefix, suffix int, hasOld bool) int {
 ${ir.reuse || SITES ? '\toldRoot := d.root\n' : ''}	d.root, d.rtree, d.errs, d.strict, d.soft, d.softStrict = -1, false, nil, nil, false, nil
 	if d.hard != nil {
 		// ParseTotal's: no root, and parse()'s error (the strict lex's)
@@ -4202,7 +4216,6 @@ ${ir.reuse || SITES ? '\toldRoot := d.root\n' : ''}	d.root, d.rtree, d.errs, d.s
 		// the strict parse as Doc.Edit runs it: the old tree's entries reused, or a fresh parse
 		p := &d.e${ir.reuse ? `
 		if oldRoot >= 0 && hasOld && !p.shouldReclaim(oldRoot) {
-			oldN, _, prefix, suffix := computeAlignCore(oldText, oldToks, d.text, d.toks)
 			if got, n := p.tryReuse(oldRoot, append([]EntryMeta(nil), d.entries...), d.text, d.tk, len(d.text)-len(oldText), oldN, prefix, suffix, d.validate); got >= 0 {
 				d.root = got
 				d.entries = append([]EntryMeta(nil), p.entries...)
@@ -4211,7 +4224,7 @@ ${ir.reuse || SITES ? '\toldRoot := d.root\n' : ''}	d.root, d.rtree, d.errs, d.s
 		}` : ''}
 ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before the edit adopted from
 		if oldRoot >= 0 && hasOld && !p.shouldReclaim(oldRoot) {
-			oldN, newN, prefix, suffix := computeAlignCore(oldText, oldToks, d.text, d.toks)
+			newN := len(d.toks)
 			p.siteBegin(&d.st, true, prefix, newN-suffix, newN-oldN, len(d.text)-len(oldText))
 		} else { p.siteBegin(&d.st, false, 0, 0, 0, 0) }
 		d.root = p.parse(d.text, toks)

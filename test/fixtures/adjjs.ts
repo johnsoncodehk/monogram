@@ -5,7 +5,7 @@
 // and no statement takes it). The `let` arm puts a name after a token it is not adjacent to. The
 // last arm, a statement glued to the one before (`a;.b;`), begins with the test: a top-level entry
 // whose parse reads the gap BEFORE its first token, which incremental reuse must not adopt across
-// an edit of that gap (`a; .b;` rejects; reuse-family.ts computeAlignCore).
+// an edit of that gap (`a; .b;` rejects; relex-family.ts relexAlign).
 import { token, rule, defineGrammar, seq, oneOf, range, star, many, noneOf, altPattern, adjacent } from '../../src/api.ts';
 
 const Ident = token(seq(oneOf(range('a', 'z'), '_'), star(oneOf(range('a', 'z'), range('0', '9'), '_'))), { identifier: true, scope: 'variable' });

@@ -2,7 +2,7 @@
 // items an edit leaves alone) and whose items read a token flag beyond nl: an item's nested block
 // is refused after a comment (`noCommentBefore` on its Indent). A comment that replaces white space
 // of its own length changes that flag and no token's kind, span or text: the document's alignment
-// must see the flag (reuse-family.ts computeAlignCore), else it reuses the item the flag changed.
+// must see the flag (relex-family.ts relexAlign), else it reuses the item the flag changed.
 import { token, rule, defineGrammar, many, opt, plus, range, never, noCommentBefore, seq, star, noneOf } from '../../src/api.ts';
 
 const Indent = token(never(), {});
