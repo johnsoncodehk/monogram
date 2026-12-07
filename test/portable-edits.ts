@@ -80,6 +80,10 @@ type EditScenario = {
   minReused?: number;
   /** Exact reused count — all targets. */
   reused?: number;
+  // TRANSITION: the exact count in a target that prints the entry group of reuse sites (TypeScript),
+  // where it differs from the old top-level mechanism's `reused` (Go, Rust). Exit: Go / Rust move in
+  // the next step of land/tree-reuse-unify; then this value becomes `reused` and the field goes.
+  reusedSites?: number;
   /** Reused must be strictly less than this (lookahead / ext gate) — all targets. */
   maxReused?: number;
   /** Long arena session: assert treeEq after every cumulative batch prefix. */
@@ -430,8 +434,10 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: calcReuseInit, batches: [[[calcReuseMid, calcReuseMid + 1, '9']], [[calcReuseMid, calcReuseMid + 1, '8']]], minReused: 30 },
     // Boundary-hit must be exact (===): merging b;c via `;`→`+` lands on `d`; a `>=` mutant would adopt too early.
     { init: 'a;\nb;\nc;\nd;', batches: [[[4, 5, '+']]] },
-    // Mid overshoot past suffix candidates → tryReuse fails, full-parse fallback (reused:0) still ≡ fresh.
-    { init: 'a;\nb;\nc;\nd;', batches: [[[7, 8, '+']]], reused: 0 },
+    // Mid overshoot past the suffix candidates (`c;` and `d;` merge into the last entry). The old
+    // top-level mechanism gives up and parses afresh (reused 0); the entry group keeps the two prefix
+    // rows `a;` `b;` (reused 2). Either way ≡ fresh.
+    { init: 'a;\nb;\nc;\nd;', batches: [[[7, 8, '+']]], reused: 0, reusedSites: 2 },
     // S7c long arena session: ≥20 continuous edits; each cumulative prefix treeEq + final ≡ fresh.
     { init: calcLongInit, batches: calcLongBatches, longSession: true, minReused: 1 },
     // Reject-then-edit: batch 1 breaks the doc; batch 2 must not resurrect a partial old
@@ -756,9 +762,10 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
             gate.failures++;
             console.log(`  ${c.grammar}/${r.label}: reused field missing got=${JSON.stringify(a.align)}`);
           }
-          if (sc.reused !== undefined && a.align.reused !== sc.reused) {
+          const wantReused = r.label === 'typescript' && sc.reusedSites !== undefined ? sc.reusedSites : sc.reused;
+          if (wantReused !== undefined && a.align.reused !== wantReused) {
             gate.failures++;
-            console.log(`  ${c.grammar}/${r.label}: reused want=${sc.reused} got=${JSON.stringify(a.align.reused)}`);
+            console.log(`  ${c.grammar}/${r.label}: reused want=${wantReused} got=${JSON.stringify(a.align.reused)}`);
           }
           if (sc.minReused !== undefined && (a.align.reused === undefined || a.align.reused < sc.minReused)) {
             gate.failures++;
