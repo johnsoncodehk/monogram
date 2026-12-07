@@ -741,24 +741,15 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   `opt(alt(Doctype, Element), …)`), nor is a callee that holds no site itself (an attribute) or that
   reaches a Pratt rule; `ParserIR.sites.refused` names each with its reason. Trigger: landing 4
   (the entry repetition's rules are of the second kind).
-- A grammar with a Pratt rule or a template has no reuse site at all (`planSites`): in Go and Rust the
-  row table's length follows the arena checkpoint, which is proven for the frames of rd rules only
-  (not a Pratt frame's nud / led, the operand re-bind, a template's frame). Trigger: landing 4, or
+- A grammar with a Pratt rule or a template has no reuse site at all (`planSites`): the row table's
+  length is put back by the frames of the rules' recording form (`Forms.siteRules`), which exists and
+  is proven for the frames of rd rules only (not a Pratt frame's nud / led, the operand re-bind, a
+  template's frame). Trigger: landing 4, or
   the first grammar without a top-level plan that has both a Pratt rule and a repetition of nodes.
 - Go: reuse sites are in the direct engine only (`NewDoc`, `NewDocWith(*CstBuilder)`, the total
   document's strict parse). `DocWith` over another `Builder` (the `parserW` engine) adopts nothing
   in a site grammar and parses afresh on every edit, as before sites. Trigger: a Go consumer edits
   a markup document through its own builder.
-- A plain parse of a site grammar (no document) pays for the sites, in every target. The profile job on
-  `land/tree-reuse-sites` (run 47832180854, the merge base against the head, html-text / html-dense / html-raw):
-  Rust instructions +3.9% / +4.1% / +0.5%, Go instructions +2.1% / +2.5% / +1.4%, TypeScript blocks +2.2% / +2.3% /
-  +2.2%. Go wall-clock on a development machine: html (go_spec.html) +3.9%, the Vue template +3.0% (one root) and
-  +2.2% (real templates). In Go about half of it is the row table's length carried in every checkpoint (an
-  experiment without it: html +1.3%), the rest the site call; testing the recording flag at the call site instead
-  of in the site gained nothing. Accepted for the four markup grammars (html, sfc, vuesfc, vuetpl). Exit: removed,
-  or shown under the noise, before reuse sites replace the top-level plans of the code grammars (landing 4,
-  `land/tree-reuse-unify`), where the CI profile gate measures typescript; the candidate: a second set of rule
-  functions for the document, the plain ones unchanged.
 - Rust: a node the builder drops (`present` false) makes no site row and cuts the rows under it; no printed builder
   drops nodes, so that path is reached by none and untested. Exit: the first printed builder that drops nodes tests
   it, or the path is removed.
