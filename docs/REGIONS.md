@@ -684,6 +684,18 @@ past the outer close tag: Vue reports a missing end tag there, and the parse her
   `opt(alt(Doctype, Element), …)`), nor is a callee that holds no site itself (an attribute) or that
   reaches a Pratt rule; `ParserIR.sites.refused` names each with its reason. Trigger: landing 4
   (the entry repetition's rules are of the second kind).
+- A grammar with a Pratt rule or a template has no reuse site at all (`planSites`): in Go and Rust the
+  row table's length follows the arena checkpoint, which is proven for the frames of rd rules only
+  (not a Pratt frame's nud / led, the operand re-bind, a template's frame). Trigger: landing 4, or
+  the first grammar without a top-level plan that has both a Pratt rule and a repetition of nodes.
+- Go: reuse sites are in the direct engine only (`NewDoc`, `NewDocWith(*CstBuilder)`, the total
+  document's strict parse). `DocWith` over another `Builder` (the `parserW` engine) adopts nothing
+  in a site grammar and parses afresh on every edit, as before sites. Trigger: a Go consumer edits
+  a markup document through its own builder.
+- Go: with a top-level plan the Doc decides to parse afresh by its node count alone
+  (`shouldReclaim`), while every reusing edit appends the root's whole kid range to the kid list
+  again; with sites the kid list is measured too. Not measured for plan grammars. Trigger: memory of
+  a long Go edit session on a large JavaScript file is looked at.
 - In the portable lexers every region feature is carried (`ElementPlan`, the root region included:
   `tagStart`, `rawText[].unless`, `textTokens`, `directives`; the shared routines
   `lexElTagStart`, `lexElTextStop`, `lexElTrivia`, `lexElDirOpen` / `lexElDirCont`); a raw-text grammar that also declares a type-parameter signature is
