@@ -1438,7 +1438,8 @@ const riAttemptsOf = (measure: boolean): Fn => method('riAttempts', [['el', 'int
   run('enRmSet', n(RM_B0), v('nb0')),
   let_('na', n(0)),
   let_('ok', fls, 'bool'),
-  if_(and(ge(v('f'), n(0)), lt(v('nb0'), n(RM_MAX_BARS))), [run('enRmSet', add(n(RM_BARS), v('nb0')), v('f')), run('enRmSet', n(RM_NB), add(v('nb0'), n(1)))]),
+  // (the try that gave f was this scope's attempt 0)
+  if_(and(ge(v('f'), n(0)), lt(v('nb0'), n(RM_MAX_BARS))), [run('enRmSet', add(n(RM_BARS), v('nb0')), v('f')), run('enRmSet', n(RM_NB), add(v('nb0'), n(1))), run('enRmSet', n(RM_ATT), add(rm(RM_ATT), n(1))), set('na', n(1))]),
   while_(tru, [
     run('enRmSet', n(RM_FAIL), n(-1)), run('enRmSet', n(RM_PROBE), n(-1)),
     run('enRmSet', n(RM_ATT), add(rm(RM_ATT), n(1))),
@@ -1544,7 +1545,9 @@ const riLocal = method('riLocal', [['el', 'int'], ['stop', 'int'], ['sync', 'int
 // token is in the stop set, or the input ends, the loop ends, nothing skipped: the token belongs to
 // what encloses the repetition, whose scope repairs there (`{ b(); case 2:`: the `}` is missing).
 // Otherwise, where a bar of the scope in force lies in the element's reach (from its first token to
-// two past its farthest failure: the failure that scope is repairing is in this element), the element
+// its farthest failure: the failure that scope is repairing is in this element; a bar past its
+// failure is another reading's, which got farther: `</p` at the end of input is the end tag, not a
+// child that failed at its `/`), the element
 // is a scope of its own (riLocal), and the loop goes on after it; unless the attempt recorded a
 // failure farther on before it reached the element (another reading of these tokens got past the
 // element's reach: `const o = { … a y` leaves `= …` to the declarator list, whose element fails at
@@ -1586,7 +1589,7 @@ const riLoop = method('riLoop', [['el', 'int'], ['g', 'int'], ['stop', 'int'], [
         // (the stop rule)
         let_('hi', v('p0')),
         if_(gt(v('fe'), v('p0')), [set('hi', v('fe'))]),
-        if_(or(lt(call('enPeekKid'), n(0)), and(not(v('top')), or(v('ok'), and(bin('le', v('fe'), v('p0')), ge(v('stop'), n(0)), call('riSig', v('stop'))), gt(v('f0'), v('hi')), not(call('riBarIn', v('p0'), add(v('hi'), n(2))))))), [
+        if_(or(lt(call('enPeekKid'), n(0)), and(not(v('top')), or(v('ok'), and(bin('le', v('fe'), v('p0')), ge(v('stop'), n(0)), call('riSig', v('stop'))), gt(v('f0'), v('hi')), not(call('riBarIn', v('p0'), v('hi')))))), [
           if_(ge(v('kp'), n(0)), [run('enUnmark', v('kp'))], [run('enUnmark', v('k'))]),
           brk,
         ]),
@@ -1628,7 +1631,7 @@ const riSepEl = method('riSepEl', [['el', 'int'], ['stop', 'int'], ['sync', 'int
   run('riFail', v('f0')),
   let_('hi', v('p0')),
   if_(gt(v('fe'), v('p0')), [set('hi', v('fe'))]),
-  if_(or(v('ok'), lt(call('enPeekKid'), n(0)), and(bin('le', v('fe'), v('p0')), ge(v('stop'), n(0)), call('riSig', v('stop'))), gt(v('f0'), v('hi')), not(call('riBarIn', v('p0'), add(v('hi'), n(2))))), [ret(v('ok'))]),
+  if_(or(v('ok'), lt(call('enPeekKid'), n(0)), and(bin('le', v('fe'), v('p0')), ge(v('stop'), n(0)), call('riSig', v('stop'))), gt(v('f0'), v('hi')), not(call('riBarIn', v('p0'), v('hi')))), [ret(v('ok'))]),
   if_(not(call('riLocal', v('el'), v('stop'), v('sync'), v('fe'), n(-1), n(-1), n(-1), v('d'))), []),
   run('enRmSet', n(RM_FAIL), v('f0')),
   ret(tru),
