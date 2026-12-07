@@ -9,6 +9,10 @@
 // one had from the entry's start: `oldN - tokStart == newN - pos` (tokens left, read in place; no
 // per-edit array, 25f7e51).
 //
+// TRANSITION: this top-level mechanism (EntryMeta, REUSE_FNS, each target's tryReuseW) serves the
+// grammars with a ReusePlan; a grammar without one uses reuse sites (SITE_FNS below). Exit: landing
+// 4, `land/tree-reuse-unify`, expresses the plans as sites and deletes it (parser-ir.ts SitePlan).
+//
 // Boundary: the parse of one entry, the shifting of adopted handles and the building of the new
 // root are each target's engine and builder; this family decides which entries are kept, where
 // the re-parse starts, and when an entry is adopted or none can be any more.

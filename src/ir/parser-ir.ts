@@ -692,6 +692,8 @@ function reuseLoopSeq(step: Step): { loopTok: string; loopRule: string } | null 
   return { loopTok: a.name, loopRule: (b.steps[0] as { t: 'rule'; name: string }).name };
 }
 
+// TRANSITION: the top-level mechanism stays for the grammars this plan fits until landing 4
+// (`land/tree-reuse-unify`) expresses it as reuse sites (SitePlan below, docs/REGIONS.md "Owed").
 function reusePlanOf(rules: RuleIR[], entryName: string): ReusePlan | null {
   const entry = rules.find((r) => r.name === entryName);
   if (!entry || entry.kind !== 'rd' || entry.alts.length !== 1) return null;

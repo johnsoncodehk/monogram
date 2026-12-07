@@ -1440,9 +1440,9 @@ ${ck ? `    if (ck && (next.kid === ${kidOf(ids, '$templateMiddle')} || next.kid
 export type Builder<H> = {
   leaf(tokenType: string, kid: number, lid: number, off: number, end: number): H | null;
   node(rule: string, children: H[], off: number, end: number): H | H[] | null;
-  /** Optional incremental shift. Missing → Doc.edit degenerates to fresh parseWith. It moves h's
-   *  subtree IN PLACE: every node handle the builder returned inside it denotes the moved node
-   *  afterwards; the handle it returns replaces h. */
+  /** Optional incremental shift. Missing → Doc.edit degenerates to fresh parseWith. */${SITES ? `
+  // With reuse sites it moves h's subtree IN PLACE: every node handle the builder returned inside it
+  // denotes the moved node afterwards; the handle it returns replaces h.` : ''}
   shift?(h: H, byteDelta: number, tokDelta: number): H;
 };
 let _builder: Builder<any> = null!;

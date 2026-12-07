@@ -664,6 +664,26 @@ past the outer close tag: Vue reports a missing end tag there, and the parse her
 
 ## Owed
 
+- Incremental tree reuse has two mechanisms, one per grammar, never both: reuse SITES (a row per node
+  made at a rule call in a repetition; `planSites` in `src/ir/parser-ir.ts`, the table in
+  `src/ir/reuse-family.ts`) for a grammar without a top-level plan (html, the Vue fixtures), and the
+  older top-level entry reuse (`reusePlanOf`, `entryShell`, `EntryMeta`, each target's `tryReuseW`)
+  for a grammar whose entry rule is a repetition of rules. Exit: landing 4 (`land/tree-reuse-unify`)
+  expresses the top-level plans as sites in the entry repetition and deletes the older mechanism;
+  trigger: landings 1 to 3 of the tree-reuse lane are on master.
+- Tree reuse works only between two texts that both parse strictly. An edit that passes through a
+  rejected text (a tag half typed) parses the next accepted text afresh, each time; through
+  `createTotalDoc` a recovered tree is never reused, and neither is one whose text has a lexer
+  diagnostic. Trigger: a consumer edits through `createTotalDoc` in an editor.
+- No CI job measures a markup edit (nodes reused, builder calls, edit time) for the TypeScript and Go
+  targets: `test/bench-targets` has whole-parse modes only (`parse`, `parseWith`, `count-*`), so one
+  edit input needs a new mode in `time.ts`, `go-main.go`, `run.sh` and the summary. Trigger: landing
+  2 of the tree-reuse lane (`land/tree-reuse-toks`), whose expectation is stated against landing 1's
+  numbers.
+- A rule call outside a repetition is not a reuse site (a page's first element, html's
+  `opt(alt(Doctype, Element), …)`), nor is a callee that holds no site itself (an attribute) or that
+  reaches a Pratt rule; `ParserIR.sites.refused` names each with its reason. Trigger: landing 4
+  (the entry repetition's rules are of the second kind).
 - In the portable lexers every region feature is carried (`ElementPlan`, the root region included:
   `tagStart`, `rawText[].unless`, `textTokens`, `directives`; the shared routines
   `lexElTagStart`, `lexElTextStop`, `lexElTrivia`, `lexElDirOpen` / `lexElDirCont`); a raw-text grammar that also declares a type-parameter signature is
