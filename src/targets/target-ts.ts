@@ -1719,7 +1719,7 @@ export const cstBuilder: Builder<Cst> = {
 // createDoc().edit: a lexer error in the relex is the text's own (the relexed stream equals a fresh
 // lex: relex-family.ts), so the text is rejected and the Doc keeps no token stream (the next edit
 // relexes it all).
-function docRuntime(ir: ParserIR): string {
+function docRuntime(ir: ParserIR, recovery: boolean): string {
   const reuse = ir.reuse;
   const topReuse = reuse !== null;
   const shapeA = reuse?.kind === 'A';
@@ -1755,14 +1755,15 @@ function siteEnd(st: SiteDoc, accepted: boolean, nToks: number): number {
   _rec = false; _ob = null; _oh = []; _oi = []; _tb = new Int32Array(0); _th = [];
   return reused;
 }
+` : ''}${recovery ? `let _eok = false;   // the last runW: its entry rule matched (rejectOf)
 ` : ''}function runW<H>(builder: Builder<H>): H | null {
   pos = 0;
-  lookReset();
+  lookReset();${recovery && tplCookedUsed(ir) ? '\n  _tf = -1;' : ''}
   _builder = builder;
   _n = 0;
   ${sites ? `_tn = 0;
   // A document's strict parse (_rec) runs the recording forms; parse / parseWith the building ones.
-  const ok = (_rec ? parse${ir.entry}S() : parse${ir.entry}W()) && pos === toks.length;` : `const ok = parse${ir.entry}W() && pos === toks.length;`}
+  const ok = (${recovery ? '_eok = ' : ''}_rec ? parse${ir.entry}S() : parse${ir.entry}W()) && pos === toks.length;` : `const ok = ${recovery ? `(_eok = parse${ir.entry}W())` : `parse${ir.entry}W()`} && pos === toks.length;`}
   const sole = ok && _soleOk(0);
   const root = sole ? _sole(0) as H : null;${sites ? `
   _rowsKept = root !== null && _rec ? _tn : 0;` : ''}
@@ -2482,7 +2483,7 @@ function parseTokens(tokens: Tok[]): Cst | null {
 }
 `}
 ${docEditBlock(ir, shared)}
-${docRuntime(ir)}
+${docRuntime(ir, recovery)}
 // The lifted steps (lift), printed after every site that names one.
 ${liftedFns(ids)}`;
 }
@@ -2639,17 +2640,12 @@ function diagnosticOf(src: string, d: Diag): Diagnostic {
   if (d.relOff >= 0) out.related = { offset: d.relOff, end: d.relEnd, message: diagRelated() };
   return out;
 }
-// The strict parse's error over toks: the entry rule run as runW runs it, and its diagnostic. The
-// examined extent is the furthest of every top-level entry's (lookEnd() holds the last one's).
-function rejectRun<H>(builder: Builder<H>): Diag {
-  pos = 0;
-  lookReset();${tplCookedUsed(ir) ? '\n  _tf = -1;' : ''}
-  _builder = builder;
-  _n = 0;
-  const ok = parse${ir.entry}W();
+// The strict parse's error, read from the state the runW that rejected toks left (a run that adopted
+// leaves the same). The examined extent is the furthest of every top-level entry's (lookEnd() holds
+// the last one's).
+function rejectOf(): Diag {
   let look = lookEnd();${ext}
-  _hs.fill(null);
-  return rejectDiag(toks, pos, ok, look${tplCookedUsed(ir) ? ', _tf, _tq' : ''});
+  return rejectDiag(toks, pos, _eok, look${tplCookedUsed(ir) ? ', _tf, _tq' : ''});
 }
 // The work of the last parseTotal (the gate's measurement): interpreted steps, attempts, the most
 // attempts one scope took.
@@ -2658,14 +2654,14 @@ let _rwork = [0, 0, 0];
 export function lastTotalWork(): { steps: number; attempts: number; maxAttempts: number } { return { steps: _rwork[0]!, attempts: _rwork[1]!, maxAttempts: _rwork[2]! }; }
 // The strict error of a text a total lex found errors in: where parse() stops, the lexer's error
 // or, where the strict lex succeeds, the strict parse's over its tokens (run before the total
-// parse, which then starts afresh). A strict parse that accepts it would be a total lex that
+// parse). A strict parse that accepts it would be a total lex that
 // changed a valid text's tokens: loud.
 function strictOf<H>(src: string, builder: Builder<H>): Diagnostic {
   const [st, se] = lexAll(src);
   if (se !== null) return { offset: se.off, end: Math.max(se.off, se.end), message: lexError(src, se).message };
   toks = st;
   if (runW(builder) !== null) throw new Error('parseTotal: a total lex found an error in a text the strict parse accepts');
-  return diagnosticOf(src, rejectRun(builder));
+  return diagnosticOf(src, rejectOf());
 }
 /** The tokens of src as total parsing reads them (a total lex): a text no strict lex accepts still
  *  has them, an unterminated token delivered as its kind (where it ends: lex-family.ts openForm). */
@@ -2712,7 +2708,7 @@ function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnost
   const root = runW(builder);${SITES ? `
   _rec = false; _ob = null;   // the strict parse alone records and adopts` : ''}
   if (root !== null) return { root, errors: lexd };
-  const strict = soft ? undefined : diagnosticOf(src, rejectRun(builder));
+  const strict = soft ? undefined : diagnosticOf(src, rejectOf());
   if (_tab_rt.length === 0) _tab_rt = unpackInts(_TABS_rt);
   pos = 0;
   lookReset();

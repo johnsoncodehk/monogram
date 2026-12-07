@@ -4086,13 +4086,16 @@ type TotalAlign struct {
 	Reused   int   \`json:"reused"\`
 	StreamEq *bool \`json:"streamEq,omitempty"\`
 }
+// begin readies the workspace p for toks with b.
+func (p *parserW) begin(src string, toks []Tok, b Builder) {
+	*p = parserW{cursor: cursor{toks: toks}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]${ir.reuse ? ', entries: p.entries[:0], entryHs: p.entryHs[:0]' : ''}}
+	recordToks(b, p.toks)
+}
 // runToks: the entry rule over toks with b, in the workspace p: runW's parse after its lex (the
 // recovery region follows the default module unchanged, so runW cannot call it).
 func (p *parserW) runToks(src string, toks []Tok, b Builder) (spanned, bool) {
-	*p = parserW{cursor: cursor{toks: toks}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]${ir.reuse ? ', entries: p.entries[:0], entryHs: p.entryHs[:0]' : ''}}
-	fr, ok := p.parse${ir.entry}W()
-	recordToks(b, p.toks)
-	return fr, ok
+	p.begin(src, toks, b)
+	return p.parse${ir.entry}W()
 }
 // hasUnknownTok: a token of no kind and no literal, a character no token begins with (a total lex's own token).
 func hasUnknownTok(toks []Tok) bool {
@@ -4214,13 +4217,19 @@ ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before th
 		d.root = p.parse(d.text, toks)
 		if n := p.siteEnd(&d.st, d.root >= 0, len(toks)); d.root >= 0 { return n }` : `		d.root = p.parse(d.text, toks)${ir.reuse ? '\n\t\td.entries = append([]EntryMeta(nil), p.entries...)' : ''}
 		if d.root >= 0 { return 0 }`}
+		d.strict = rejected(d.text, &p.cursor, ${ir.reuse ? 'p.entries, ' : ''}p.eok)
 	}
-	// the total parse of the document's tokens, in rb
+	// the recovery, in rb (a soft text's strict run is here: it may accept)
 	b := &d.rb
 	b.Restore(0, 0)
 	pw := &b.ws.w
-	fr, ok := pw.runToks(d.text, toks, b)
-	d.rroot, d.errs, d.strict, _ = pw.totalFrom(d.text, b, fr, ok, d.soft, lexd)
+	if d.soft {
+		fr, ok := pw.runToks(d.text, toks, b)
+		d.rroot, d.errs, _, _ = pw.totalFrom(d.text, b, fr, ok, true, lexd)
+	} else {
+		pw.begin(d.text, toks, b)
+		d.rroot, d.errs, _ = pw.recoverFrom(d.text, b, lexd)
+	}
 	d.rtree = true
 	return 0
 }
@@ -4242,11 +4251,12 @@ func ParseTotal(src string, b Builder) (h int32, ok bool, errs []Diagnostic, str
 	return
 }
 
-// examined is a run's examined extent: the furthest of every top-level entry's (lookEnd holds the
-// last one's).
-func (p *parserW) examined() int {
-	look := p.lookEnd()${ir.reuse ? '\n\tfor _, m := range p.entries { if m.Ext > look { look = m.Ext } }' : ''}
-	return look
+// rejected is the strict error of src, from the cursor of the run that rejected it (either engine's).
+// The examined extent is the furthest of every top-level entry's (lookEnd holds the last one's).
+func rejected(src string, p *cursor, ${ir.reuse ? 'entries []EntryMeta, ' : ''}entryOk bool) *Diagnostic {
+	look := p.lookEnd()${ir.reuse ? '\n\tfor _, m := range entries { if m.Ext > look { look = m.Ext } }' : ''}
+	sd := diagnosticOf(src, rejectDiag(p.toks, p.pos, entryOk, look${tplCookedUsed(ir) ? ', p.tfEnd - 1, p.tq' : ''}))
+	return &sd
 }
 // strictOfW is parse()'s error of a text a total lex found an error in: the strict lex's, or the
 // strict parse's over its tokens (a strict parse that accepts would be a total lex that changed a
@@ -4259,8 +4269,7 @@ func strictOfW(src string, b Builder) *Diagnostic {
 		return &Diagnostic{Off: se.Off, End: end, Message: lexError(src, se).Msg}
 	}
 	if okS && ps.pos == len(ps.toks) { panic("parseTotal: a total lex found an error in a text the strict parse accepts") }
-	sd := diagnosticOf(src, rejectDiag(ps.toks, ps.pos, okS, ps.examined()${tplCookedUsed(ir) ? ', ps.tfEnd - 1, ps.tq' : ''}))
-	return &sd
+	return rejected(src, &ps.cursor, ${ir.reuse ? 'ps.entries, ' : ''}okS)
 }
 // ParseTotalWork is ParseTotal and the work its recovery took (zero for an accepted text).
 func ParseTotalWork(src string, b Builder) (h int32, ok bool, errs []Diagnostic, strict *Diagnostic, w TotalWork) {
@@ -4294,10 +4303,12 @@ func (p *parserW) totalFrom(src string, b Builder, fr spanned, entryOk, soft boo
 		if !fr.present { panic(errNoRoot) }
 		return fr.h, lexd, nil, w
 	}
-	if !soft {
-		sd := diagnosticOf(src, rejectDiag(p.toks, p.pos, entryOk, p.examined()${tplCookedUsed(ir) ? ', p.tfEnd - 1, p.tq' : ''}))
-		strict = &sd
-	}
+	if !soft { strict = rejected(src, &p.cursor, ${ir.reuse ? 'p.entries, ' : ''}entryOk) }
+	h, errs, w = p.recoverFrom(src, b, lexd)
+	return
+}
+// recoverFrom is the recovering parse of p's tokens (after begin or a strict run).
+func (p *parserW) recoverFrom(src string, b Builder, lexd []Diagnostic) (h int32, errs []Diagnostic, w TotalWork) {
 	b.Restore(0, 0)
 	p.pos = 0
 	p.scratch = p.scratch[:0]
@@ -4318,7 +4329,7 @@ func (p *parserW) totalFrom(src string, b Builder, fr spanned, entryOk, soft boo
 	}
 	w = TotalWork{Steps: rv.steps, Attempts: rv.rm[${RM_ATT}], MaxAttempts: rv.rm[${RM_AMAX}]}
 	p.cursor.toks, p.src, p.b = nil, "", nil
-	return h, errs, strict, w
+	return h, errs, w
 }
 `;
 }
@@ -4453,7 +4464,7 @@ type engine struct {
 \tkids []int32
 \tscratch []int32
 \tarenaBaseline int
-${reuse ? '\tentries []EntryMeta\n' : ''}${SITES ? `\t// Reuse sites (parser-ir.ts SitePlan): the row table of the parse running (tb: ${SITE_W} ints per row, th:
+${opts.recovery ? '\teok bool // whether the last parse matched its entry rule\n' : ''}${reuse ? '\tentries []EntryMeta\n' : ''}${SITES ? `\t// Reuse sites (parser-ir.ts SitePlan): the row table of the parse running (tb: ${SITE_W} ints per row, th:
 \t// the rows' nodes; tn rows are alive), recorded while rec; the document's table before the edit
 \t// (ob nil: nothing to adopt), its nodes, its start index, and the edit (the tokens kept before it, the
 \t// first new token after it, the token and text deltas).
@@ -4688,7 +4699,7 @@ func (p *engine) parse(src string, t []Tok) int32 {
 \tp.toks = t
 \tp.pos = 0
 \tp.lookReset()
-${SITES ? `\t// A parse that adopts (reuse sites: p.ob) keeps the arena: the old tree's nodes are adopted where they
+${opts.recovery && tplCookedUsed(ir) ? '\tp.tfEnd, p.tq = 0, 0\n' : ''}${SITES ? `\t// A parse that adopts (reuse sites: p.ob) keeps the arena: the old tree's nodes are adopted where they
 \t// are, and the baseline stays that of the last parse afresh.
 \tif p.ob == nil { p.nodes = p.nodes[:0]; p.kids = p.kids[:0] }; p.scratch = p.scratch[:0]; p.tn = 0
 \t// A document's parse (rec) runs the recording forms; Parse / ParseWith the plain ones.
@@ -4698,7 +4709,7 @@ ${SITES ? `\t// A parse that adopts (reuse sites: p.ob) keeps the arena: the old
 ` : `\tp.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.scratch = p.scratch[:0]
 \troot := p.parse${ir.entry}()
 \tp.arenaBaseline = len(p.nodes)
-`}\t// Full-consumption guard (mirrors the TS wrapper): a partial parse is a reject, not a
+`}${opts.recovery ? '\tp.eok = root >= 0\n' : ''}\t// Full-consumption guard (mirrors the TS wrapper): a partial parse is a reject, not a
 \t// tree. Without this, Doc keeps a partial root after a rejecting edit and the next
 \t// edit's reuse path resurrects it as if it were a valid old tree.
 \tif root >= 0 && p.pos != len(p.toks) { return -1 }
