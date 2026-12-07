@@ -10,14 +10,17 @@
 // per-edit array, 25f7e51).
 //
 // TRANSITION: this top-level mechanism (EntryMeta, REUSE_FNS, each target's tryReuseW) serves the
-// grammars with a ReusePlan; a grammar without one uses reuse sites (SITE_FNS below). Exit: landing
-// 4, `land/tree-reuse-unify`, expresses the plans as sites and deletes it (parser-ir.ts SitePlan).
+// grammars with a ReusePlan in the Go and Rust targets, and plan B in the TypeScript target; the
+// TypeScript target prints plan A as an entry group of reuse sites (ENTRY_SITE_FNS below), and a
+// grammar without a plan uses nested reuse sites (SITE_FNS). Exit: Go / Rust move in the next step
+// of land/tree-reuse-unify, plan B with them; then everything above "REUSE SITES" is deleted
+// (parser-ir.ts reusePlanOf).
 //
 // Boundary: the parse of one entry, the shifting of adopted handles and the building of the new
 // root are each target's engine and builder; this family decides which entries are kept, where
 // the re-parse starts, and when an entry is adopted or none can be any more.
 
-import { type ParserIR, hasSites, SITE_W } from './parser-ir.ts';
+import { type ParserIR, hasSites, hasEntrySites, SITE_W } from './parser-ir.ts';
 import { type Expr, type Fn, type Lowering, type RecordDecl, type Stmt, printFns } from './algo-ir.ts';
 
 export const ENTRY_META: RecordDecl = {
@@ -323,7 +326,65 @@ const siteIndex: Fn = {
   ],
 };
 
+// ── The entry group's front end (parser-ir.ts SitePlan.entry) ──
+// Its rows are the iterations of the entry repetition: none nests, they partition the tokens in
+// order, so both a row's start and its end ascend with the row. The old row a site at token `pos`
+// may adopt, or -1: the same tests as siteFind (before the edit: the row at the same token whose
+// parse read only unchanged tokens; after it: the row at the token the edit moved here), the row
+// found by a binary search on token end over the `rows` old rows (the first row that ends past the
+// token holds it) instead of a per-token index.
+const siteSeek: Fn = {
+  name: 'siteSeek',
+  doc: '',
+  method: true,
+  params: [{ name: 'rows', ty: 'int' }, { name: 'pos', ty: 'int' }, { name: 'rid', ty: 'int' }, { name: 'prefix', ty: 'int' }, { name: 'sufStart', ty: 'int' }, { name: 'tokDelta', ty: 'int' }],
+  ret: ['int'],
+  body: [
+    { k: 'let', name: 'i', ty: 'int', init: v('pos') },
+    { k: 'if', c: bin('ge', v('pos'), v('prefix')), then: [
+      { k: 'if', c: bin('lt', v('pos'), v('sufStart')), then: [ret(n(-1))] },
+      { k: 'set', name: 'i', e: bin('sub', v('pos'), v('tokDelta')) },
+    ] },
+    { k: 'let', name: 'lo', ty: 'int', init: n(0) },
+    { k: 'let', name: 'hi', ty: 'int', init: v('rows') },
+    { k: 'while', c: bin('lt', v('lo'), v('hi')), body: [
+      { k: 'let', name: 'mid', ty: 'int', init: bin('shr', bin('add', v('lo'), v('hi')), n(1)) },
+      { k: 'if', c: bin('gt', cell('old', rowAt(v('mid')), T.end), v('i')), then: [{ k: 'set', name: 'hi', e: v('mid') }], else: [{ k: 'set', name: 'lo', e: bin('add', v('mid'), n(1)) }] },
+    ] },
+    { k: 'if', c: bin('ge', v('lo'), v('rows')), then: [ret(n(-1))] },
+    { k: 'let', name: 'o', ty: 'int', init: rowAt(v('lo')) },
+    { k: 'if', c: bin('or', bin('ne', cell('old', v('o'), T.start), v('i')), bin('ne', cell('old', v('o'), T.rid), v('rid'))), then: [ret(n(-1))] },
+    { k: 'if', c: bin('and', bin('lt', v('pos'), v('prefix')), bin('gt', cell('old', v('o'), T.ext), v('prefix'))), then: [ret(n(-1))] },
+    ret(v('lo')),
+  ],
+};
+
+// An accepted parse's table becomes the document's: the adopted marks cleared, and how many rows
+// the edit adopted (siteIndex without the index).
+const siteMarks: Fn = {
+  name: 'siteMarks',
+  doc: '',
+  method: true,
+  params: [{ name: 'rows', ty: 'int' }],
+  ret: ['int'],
+  body: [
+    { k: 'let', name: 'adopted', ty: 'int', init: n(0) },
+    { k: 'let', name: 'o', ty: 'int', init: n(T.flags) },
+    { k: 'for', v: '_r', from: n(0), to: v('rows'), body: [
+      { k: 'let', name: 'f', ty: 'int', init: call('siteNew', v('o')) },
+      { k: 'if', c: bin('ge', v('f'), n(16)), then: [
+        { k: 'run', call: call('siteNewSet', v('o'), bin('sub', v('f'), n(16))) },
+        { k: 'set', name: 'adopted', e: bin('add', v('adopted'), n(1)) },
+      ] },
+      { k: 'set', name: 'o', e: bin('add', v('o'), W) },
+    ] },
+    ret(v('adopted')),
+  ],
+};
+
 export const SITE_FNS: Fn[] = [...SITE_EXTERNS, siteRow, siteFind, siteShift, siteCopy, siteMove, siteIndex];
+// An entry group's rows are never moved by a longest match (the entry rule has one alternative) and have no index.
+export const ENTRY_SITE_FNS: Fn[] = [...SITE_EXTERNS, siteRow, siteSeek, siteShift, siteCopy, siteMarks];
 
 export const REUSE_FNS: Fn[] = [reuseBounds, reuseAdoptAt, reuseGaveUp, shiftEntryMeta, reuseEntries, reuseKids, reuseSpan];
 
@@ -336,9 +397,10 @@ export function emitReuseFamily(ir: ParserIR, lowering: Lowering): string {
   return printFns(lowering, reuseFamilyFns(ir), [], [ENTRY_META]);
 }
 
-// The row-table functions of a grammar with reuse sites, as methods of the engine `lowering` names
-// (the engine prints the five externs).
+// The row-table functions of a grammar with reuse sites (nested ones, or an entry group: one or the
+// other), as methods of the engine `lowering` names (the engine prints the five externs).
 export function emitSiteFamily(ir: ParserIR, lowering: Lowering): string {
+  if (hasEntrySites(ir)) return printFns(lowering, ENTRY_SITE_FNS, [], []);
   if (!hasSites(ir)) throw new Error(`reuse sites: grammar ${ir.grammarName} has none`);
   return printFns(lowering, SITE_FNS, [], []);
 }
