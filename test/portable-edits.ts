@@ -89,6 +89,8 @@ const htmlLargeInit = '<div class="a" id=\'x\' onclick="f(1)"><p hidden>some tex
 const htmlLargeEdit = htmlLargeInit.length / 2 + htmlLargeInit.indexOf('some') + 2;
 const vuesfcLargeInit = `<template>\n${'<div class="a" :id="x"><p v-if="ok">{{ msg }} some text</p><img src="a.png"></div>\n'.repeat(60)}</template>\n`;
 const vuesfcLargeEdit = vuesfcLargeInit.indexOf('some', vuesfcLargeInit.length / 2) + 2;
+const sfcLargeInit = `<tpl>\n${'<div class="a" v-bind:id="x"><p v-if="ok">some text</p><img src="a.png"></div>\n'.repeat(60)}</tpl>\n`;
+const sfcLargeEdit = sfcLargeInit.indexOf('some', sfcLargeInit.length / 2) + 2;
 const vuetplLargeInit = `<div id="app">\n${'<div class="a" :id="x"><p v-if="ok">{{ msg }} some text</p><img src="a.png"></div>\n'.repeat(60)}</div>\n`;
 const vuetplLargeEdit = vuetplLargeInit.indexOf('some', vuetplLargeInit.length / 2) + 2;
 // The large documents above have 60 lines of at least four site nodes each (reuse sites: an element in a
@@ -185,6 +187,10 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
     // flips for what follows), open and close elements (the count), and touch a raw element's close tag.
     { doc: '<template><p v-pre>{{ a }}<i>x</i></p>{{ b }}<u v-pr>{{ c }}</u><b>d</b></template>\n<script>x</script>\n', ins: [' ', 'e', 'x', '<', '>', '/', '{'] },
     { doc: '<template><p>a</p><script>x</script>y<title></title>z</template>', ins: [' ', '/', 'x'] }],
+  // The SFC-shaped markup (test/fixtures/sfc.ts): the same edits as vuesfc's over its blocks (a `tpl` raw by its
+  // `lang` and back, a block in and out of the root), and edits inside a raw-text element's close tag in a `tpl` body.
+  sfc: [{ doc: '<tpl lang=""><tpl v-if><In a:b></In><input/></tpl>{{ b }}</tpl>\n<docs>a < b</docs><x/>', ins: [' ', '<', '>', '/', '=', '"', 'x', 'l', '{', ':'] },
+    { doc: '<tpl><p>a</p><scr>x</scr>y<sty></sty>z</tpl>', ins: [' ', '/', 'x'] }],
   // Reuse sites under longest match (fixtures/sitemoves.ts): edits that make and unmake the longer alternative.
   sitemoves: [{ doc: 'x ; (a : b c)! ; {a : b}! [t a : (b : c)! d]! <t a : b>! ; y', ins: ['!', ':', ' ', 'a', '(', ')', '[', ']', ';'] }],
   html: [{ doc: '<p a=b c="d">x <br> y</p><!-- c --><script/>a</b></script><ul><li>z</ul>', ins: [' ', '<', '>', '/', '!', '-', '=', '"', 'x', '\n', '\t'] },
@@ -554,6 +560,13 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: '<template><div><b>a</b><i>c</i></div><u>d</u></template>\n<script>x</script>\n', batches: [[[19, 23, '']]], reused: 0 },
     { init: '<template><div><b>a</b><i>c</i></div><u>d</u></template>\n<script>x</script>\n', batches: [[[15, 15, '<script>']], [[15, 23, '']]] },
     { init: '<template><p>{{ a }}<i :b>x</i></p>{{ c }}<u>{{ d }}</u></template>\n', batches: [[[12, 12, ' v-pre']], [[12, 18, '']]] },
+  ],
+  sfc: [
+    { init: sfcLargeInit, batches: [[[sfcLargeEdit, sfcLargeEdit, 'x']]], large: true, maxRelexed: 15, minReused: SITE_ROW_MIN },
+    // A deleted close tag rejects the document (no optional end tags): nothing is reused, and the edit that puts it
+    // back parses afresh.
+    { init: '<tpl><div><b>a</b><i>c</i></div><u>d</u></tpl>\n<scr>x</scr>\n', batches: [[[14, 18, '']]], reused: 0 },
+    { init: '<tpl><div><b>a</b><i>c</i></div><u>d</u></tpl>\n<scr>x</scr>\n', batches: [[[14, 18, '']], [[14, 14, '</b>']]], reused: 0 },
   ],
   vuetpl: [
     { init: vuetplLargeInit, batches: [[[vuetplLargeEdit, vuetplLargeEdit, 'x']]], large: true, maxRelexed: 15, minReused: SITE_ROW_MIN },

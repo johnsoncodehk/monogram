@@ -692,6 +692,22 @@ past the outer close tag: Vue reports a missing end tag there, and the parse her
   document's strict parse). `DocWith` over another `Builder` (the `parserW` engine) adopts nothing
   in a site grammar and parses afresh on every edit, as before sites. Trigger: a Go consumer edits
   a markup document through its own builder.
+- Go: a plain `Parse` of a site grammar (no document) pays for the sites: measured against master, html (go_spec.html)
+  +3.9% (min of 15 x 30 parses; master against itself 0.0%), the Vue template +3.0% (one root) and +2.2% (real
+  templates). About half of it is the row table's length carried in every checkpoint (an experiment without it: html
+  +1.3%), the rest the site call; testing the recording flag at the call site instead of in the site gained nothing.
+  Accepted for the four markup grammars (html, sfc, vuesfc, vuetpl). Exit: removed, or shown under the noise, before
+  reuse sites replace the top-level plans of the code grammars (landing 4, `land/tree-reuse-unify`), where the CI
+  profile gate measures typescript; the candidate: a second set of rule functions for the Doc, the plain ones
+  unchanged.
+- Rust: the plain parse cost of a site grammar is unmeasured: no measure workflow has an html or Vue input, and Rust
+  is not timed outside CI. Exit: the markup measure input added with landing 2 (`land/tree-reuse-toks`).
+- The arena reclaim measures the kid list differently in Go (against the kid count of the last fresh parse,
+  `kidsBaseline`) and in Rust (against the live kid count of the same walk: the Rust `Builder` trait carries one
+  baseline). Exit: one rule for both targets, in landing 2 (`land/tree-reuse-toks`).
+- Rust: a node the builder drops (`present` false) makes no site row and cuts the rows under it; no printed builder
+  drops nodes, so that path is reached by none and untested. Exit: the first printed builder that drops nodes tests
+  it, or the path is removed.
 - Go: with a top-level plan the Doc decides to parse afresh by its node count alone
   (`shouldReclaim`), while every reusing edit appends the root's whole kid range to the kid list
   again; with sites the kid list is measured too. Not measured for plan grammars. Trigger: memory of
@@ -714,8 +730,10 @@ past the outer close tag: Vue reports a missing end tag there, and the parse her
 - An indent grammar (yaml) has no windowed relex and no reuse plan: every edit of a Doc relexes and reparses the whole
   text (measured at 271 KB: an edit 237 ms, a fresh parse 213 ms). Trigger: a report of editing cost on a large YAML
   file, or the relex window gaining indent state.
-- A markup Doc reuses no subtree (no reuse plan for `Document`, no nested element reuse): with a bounded relex an edit
-  still costs a whole parse. Trigger: the decision to build nested element reuse, or a report of editing cost on a large template.
+- A markup Doc reuses nested elements (reuse sites), but an edit still does work linear in the file outside the
+  parse (rebuilding the token list, aligning, indexing the row table, counting live nodes): measured in Go, an edit
+  of a 271 KB Vue template that builds 27 nodes costs 5.35 ms against 9.06 ms for a fresh parse. Trigger: landing 2
+  (`land/tree-reuse-toks`).
 - Re-measuring the five undecidable JSX shapes on a larger TSX corpus.
 - An inert element (`elements.inert`, below) is read by the interpreter's lexer and the generated TypeScript, Go and
   Rust lexers, and drawn by the TextMate grammar; Monarch and tree-sitter (`refuseTemplateFacts`) refuse the

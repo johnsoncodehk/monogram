@@ -1503,6 +1503,16 @@ export const CASES: Case[] = [
     reject: ['[', '[a', 'a:', '[a b]', '[[a]', '[a: b: c]', '[[[[[[a]]]]]', '[,]', '[[[[[[[a', '[ [ [ [ [ [ [ a :'],
   },
   {
+    // An SFC-shaped markup (fixtures/sfc.ts): top-level blocks whose body is raw text, but a `tpl` without `lang` (or
+    // `lang=""` / `lang="html"`) whose body is markup ending at its matching `</tpl>` (portable-edits.ts has the edits).
+    grammar: 'sfc', path: './fixtures/sfc.ts',
+    accept: ['', '<tpl><div><b>a</b><i>c</i></div><u>d</u></tpl>', '<tpl><p v-if="ok" v-bind:a.b="c" @d="e">x</p><img src="a.png"></tpl>',
+      '<tpl lang=""><tpl v-if><In a:b></In><input/></tpl>{{ b }}</tpl>\n<docs>a < b</docs><x/>', '<tpl lang="pugish">a < b</tpl>',
+      '<sty>a{}</sty>', '<!-- c --><tpl><x/></tpl>', '<tpl><scr>a<b</scr></tpl>', '<tpl><!DOCTYPE html><p></p></tpl>'],
+    // no optional end tags; an unclosed markup `tpl`; a mismatched close; `:` alone is no directive here
+    reject: ['<tpl><p>a</tpl>', '<tpl>', '<tpl><a></b></tpl>', '<tpl><div><b>a</b><i>c</i></div><u>d</u>', '<tpl><a :x></a></tpl>'],
+  },
+  {
     // Reuse sites under longest match (fixtures/sitemoves.ts): a candidate that holds site rows is beaten
     // by a longer one, in a rule's longest match and in a shared prefix's (portable-edits.ts has the edits).
     grammar: 'sitemoves', path: './fixtures/sitemoves.ts',
