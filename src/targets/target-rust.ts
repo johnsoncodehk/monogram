@@ -2205,8 +2205,8 @@ fn should_reclaim_arena(nodes: &[Node], kids: &[i32], root: i32, baseline: usize
     let live = count_live(nodes, kids, root);
     let lim = baseline.max(live);
     nodes.len() > ARENA_COMPACT_K * lim${sitesRs() ? ' || kids.len() > ARENA_COMPACT_K * live_kids(nodes, kids, root)' : ''}
-}
-${sitesRs() ? `// The kid slots of the tree under id. With sites the kid list is measured too: an edit near the root
+}${sitesRs() ? `
+// The kid slots of the tree under id. With sites the kid list is measured too: an edit near the root
 // appends the root's whole kid range again, while it builds only a few nodes.
 fn live_kids(nodes: &[Node], kids: &[i32], id: i32) -> usize {
     let nd = &nodes[id as usize];
@@ -2216,8 +2216,7 @@ fn live_kids(nodes: &[Node], kids: &[i32], id: i32) -> usize {
         if cid >= 0 { n += live_kids(nodes, kids, cid); }
     }
     n
-}
-` : ''}
+}` : ''}
 fn shift_subtree(nodes: &mut [Node], kids: &mut [i32], id: i32, byte_delta: isize, tok_delta: isize) {
     assert!(id >= 0);
     {
