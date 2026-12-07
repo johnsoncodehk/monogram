@@ -682,7 +682,10 @@ tree holds of it now; the node list also allows the last fresh parse's count.
 - A document's two token lists repeat four fields (offset, end, kind, newline flag), and an edit
   still builds both anew: the kept prefix is copied, every suffix entry is written again moved (in
   TypeScript one object per suffix token and one per suffix metadata entry; in Rust the parser also
-  gets a copy of the token list, which it owns). Exit: landing 3 of the tree-reuse lane
+  gets a copy of the token list, which it owns). The kept token list is memory a document did not
+  hold before in TypeScript (measured: 73 B per token, 244 -> 317 B per token for a 271 KB Vue
+  template under Node) and in Rust (16 B per token, the token's size; Go's engine already held the
+  list). Exit: landing 3 of the tree-reuse lane
   (`land/tree-reuse-align`) moves the suffix in place, which needs the edits of one call checked
   before the first is applied (a malformed edit must leave the document as it was).
 - Go and Rust walk the whole tree once per edit to count its nodes and kid slots for the arena
