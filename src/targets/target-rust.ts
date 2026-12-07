@@ -4248,7 +4248,9 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
             let mut p = Parser { toks: toks.clone(), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: if edit.is_some() { std::mem::take(&mut self.b) } else { CstBuilder::default() }, scratch: Vec::new() };
             std::mem::swap(&mut p.st, &mut self.st);
             match edit { Some((prefix, suf, td, bd)) => p.st.begin(true, prefix, suf, td, bd), None => p.st.begin(false, 0, 0, 0, 0) }
-            let root = match p.sparse_${ir.entry}() { Some(fr) if p.pos == p.toks.len() => Some(fr.root()), _ => None };
+            let fr = p.sparse_${ir.entry}();
+            let entry_ok = fr.is_some();
+            let root = match fr { Some(fr) if p.pos == p.toks.len() => Some(fr.root()), _ => None };
             let n = p.st.end(root.is_some(), p.toks.len());
             std::mem::swap(&mut p.st, &mut self.st);
             if root.is_some() {
@@ -4256,17 +4258,21 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
                 self.keep(p.b, p.toks);
                 return n;
             }
+            self.strict = Some(rejected(&p, &text, entry_ok));
 ` : `            let mut p = Parser { toks: toks.clone(), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: CstBuilder::default(), scratch: Vec::new()${ir.reuse ? ', entries: Vec::new()' : ''} };
-            if let Some(fr) = p.parse_${ir.entry}() { if p.pos == p.toks.len() {
+            let fr = p.parse_${ir.entry}();
+            let entry_ok = fr.is_some();
+            if let Some(fr) = fr { if p.pos == p.toks.len() {
                 self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.scratch = p.scratch;${ir.reuse ? ' self.entries = p.entries;' : ''}
                 self.keep(p.b, p.toks);
                 return 0;
             } }
+            self.strict = Some(rejected(&p, &text, entry_ok));
 `}        }
-        // the total parse of the document's tokens
+        // the recovery (a soft text's strict run is here: it may accept)
         let mut p = Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: CstBuilder::default(), scratch: Vec::new()${ir.reuse ? ', entries: Vec::new()' : ''} };
-        let (h, errs, strict, _) = total_toks(&mut p, &text, self.soft, lexd);
-        self.rtree = h; self.errs = errs; self.strict = strict; self.scratch = p.scratch;
+        let (h, errs) = if self.soft { let (h, errs, _, _) = total_toks(&mut p, &text, true, lexd); (h, errs) } else { let (h, errs, _) = recover_toks(&mut p, &text, lexd); (h, errs) };
+        self.rtree = h; self.errs = errs; self.scratch = p.scratch;
         self.keep(p.b, p.toks);
         0
     }
@@ -4284,6 +4290,12 @@ pub fn parse_total<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (Option
     let (h, errs, strict, _) = parse_total_work(src, b);
     (h, errs, strict)
 }
+/// The strict error of src, from the parser of the run that rejected it. The examined extent is the
+/// furthest of every top-level entry's (look_end holds the last one's).
+fn rejected<'a, B: Builder>(p: &Parser<'a, B>, src: &str, entry_ok: bool) -> Diagnostic {
+    let ${ir.reuse ? 'mut ' : ''}look = p.look_end();${ir.reuse ? '\n    for m in &p.entries { if m.ext as usize > look { look = m.ext as usize; } }' : ''}
+    diagnostic_of(src, reject_diag(&p.toks, p.pos, entry_ok, look${tplCookedUsed(ir) ? ', p.tf, p.tq' : ''}))
+}
 /// parse()'s error of a text a total lex found an error in: the strict lex's, or the strict parse's
 /// over its tokens (a strict parse that accepts would be a total lex that changed a valid text's
 /// tokens: loud), run in p (its tokens are the strict lex's after it; the parse state is reset).
@@ -4297,8 +4309,7 @@ fn strict_in<'a, B: Builder>(p: &mut Parser<'a, B>, lex: &mut LexStacks, src: &s
     let ck = p.b.checkpoint();
 ${tplCookedUsed(ir) ? '    p.tf = -1;\n' : ''}    let fr = p.parse_${ir.entry}();
     if fr.is_some() && p.pos == p.toks.len() { panic!("parseTotal: a total lex found an error in a text the strict parse accepts"); }
-    let ${ir.reuse ? 'mut ' : ''}look = p.look_end();${ir.reuse ? '\n    for m in &p.entries { if m.ext as usize > look { look = m.ext as usize; } }' : ''}
-    let d = diagnostic_of(src, reject_diag(&p.toks, p.pos, fr.is_some(), look${tplCookedUsed(ir) ? ', p.tf, p.tq' : ''}));
+    let d = rejected(p, src, fr.is_some());
     p.b.restore(ck);
     p.scratch.clear();
     p.pos = 0;
@@ -4339,10 +4350,13 @@ fn total_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, soft: bool, lexd
     let ck = p.b.checkpoint();
 ${tplCookedUsed(ir) ? '    p.tf = -1;\n' : ''}    let fr = p.parse_${ir.entry}();
     if let Some(fr) = &fr { if p.pos == p.toks.len() { return (Some(fr.root()), lexd, None, (0, 0, 0)); } }
-    // The examined extent: the furthest of every top-level entry's (look_end holds the last one's).
-    let ${ir.reuse ? 'mut ' : ''}look = p.look_end();${ir.reuse ? '\n    for m in &p.entries { if m.ext as usize > look { look = m.ext as usize; } }' : ''}
-    let strict = if soft { None } else { Some(diagnostic_of(src, reject_diag(&p.toks, p.pos, fr.is_some(), look${tplCookedUsed(ir) ? ', p.tf, p.tq' : ''}))) };
+    let strict = if soft { None } else { Some(rejected(p, src, fr.is_some())) };
     p.b.restore(ck);
+    let (h, errs, w) = recover_toks(p, src, lexd);
+    (h, errs, strict, w)
+}
+/// The recovering parse of p's tokens (a new parser, or after a strict run, its builder restored).
+fn recover_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, lexd: Vec<Diagnostic>) -> (Option<B::H>, Vec<Diagnostic>, (usize, usize, usize)) {
     p.scratch.clear();
     p.pos = 0;
     p.look_reset();
@@ -4357,7 +4371,7 @@ ${tplCookedUsed(ir) ? '    p.tf = -1;\n' : ''}    let fr = p.parse_${ir.entry}()
     while i + 2 < rv.rm.len() { errs.push(diagnostic_of(src, repair_diag(&rv.p.toks, rv.rm[i], rv.rm[i + 1] as usize, rv.rm[i + 2] as usize))); i += 3; }
     // in offset order, the lexer's first where both begin at one offset
     for d in lexd { let k = errs.iter().position(|x| x.off >= d.off).unwrap_or(errs.len()); errs.insert(k, d); }
-    (Some(root), errs, strict, (rv.steps, rv.rm[${RM_ATT}] as usize, rv.rm[${RM_AMAX}] as usize))
+    (Some(root), errs, (rv.steps, rv.rm[${RM_ATT}] as usize, rv.rm[${RM_AMAX}] as usize))
 }
 `;
 }

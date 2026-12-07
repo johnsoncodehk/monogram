@@ -343,6 +343,24 @@ function totalCheck(r: Runner, sessions: { init: string; batches: EditBatch[] }[
 }
 // Parsed strictly: a tree and no diagnostic at all.
 const strictTree = (q: TotalState): boolean => q.x !== null && q.g.length === 0 && q.p === null;
+// The total document of a grammar with reuse sites, edited from a text that parses strictly into
+// one that does not, the damage after (or inside) nodes the strict run of the edit adopts from the
+// old tree. The strict error is read from that run (there is no second, fresh strict run): this
+// row fails when an adopting run leaves another position or examined extent than a fresh one (the
+// error's offset, its message, its related span: totalCheck compares them with parseTotal's).
+// Each session: the breaking edit, one more character in the broken text, then the break undone.
+const adoptBreak = (init: string, at: number): { init: string; batches: EditBatch[] }[] => [
+  // `<` in a text in the middle; a close tag's `>` deleted near the end; a stray close tag at the end
+  [at, '<'], [init.lastIndexOf('</div>') + 5, ''], [init.length - 1, '</p>'],
+].map(([o, ins]): { init: string; batches: EditBatch[] } => ({ init, batches: [
+  [ins === '' ? [o as number, o as number + 1, ''] : [o as number, o as number, ins as string]], [[at, at, 'y']], [[at, at + 1, '']],
+  [ins === '' ? [o as number, o as number, '>'] : [o as number, o as number + (ins as string).length, '']],
+] }));
+const ADOPT_BREAK: Record<string, { init: string; batches: EditBatch[] }[]> = {
+  html: adoptBreak(htmlLargeInit, htmlLargeEdit),
+  vuetpl: adoptBreak(vuetplLargeInit, vuetplLargeEdit),
+  vuesfc: adoptBreak(vuesfcLargeInit, vuesfcLargeEdit),
+};
 // The same sessions in two targets: equal states (every text here is ASCII: equal offsets). Not the
 // entries reused: each target's equal its own strict Doc's (checked per runner), and the Go and Rust
 // Docs re-parse afresh when their arena holds too much garbage (shouldReclaim), the TS one never.
@@ -684,6 +702,22 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
       const rs = states.map((st) => st.r), n = states.map((st) => st.t.length / 5);
       const invalid = states.filter((st) => st.d.length > 0 || unknownChar(st)).length;
       console.log(`  ${c.grammar}/${r.label}: total document: ${kinds.length} edits (introduce / remove / inside each unterminated kind and an unknown character) and a ${states.length}-edit typing trace ≡ a fresh total lex${tb.length ? ` (${tb.length} MISMATCH)` : ''}; trace: tokens relexed per edit median ${median(rs)}, max ${Math.max(...rs)}, a fresh total lex ${median(n)} (median); ${toEnd}/${states.length} edits relex to the end of input; ${invalid} texts hold an unterminated token; tree and diagnostics ≡ parseTotal, ${vvu.length} edits that parse strictly before and after reuse the strict Doc's entries (median reused ${vvu.length ? median(vvu) : 0})`);
+      for (const smp of tb.slice(0, 6)) console.log(`      ${smp}`);
+      gate.failures += tb.length;
+    }
+
+    // The total document: a breaking edit after nodes its strict run adopts (ADOPT_BREAK).
+    const adoptBreaks = ADOPT_BREAK[c.grammar];
+    if (adoptBreaks) {
+      const tb: string[] = [];
+      const got = totalCheck(r, adoptBreaks, tb, (i, k) => `breaking edit after adopted nodes, session ${i}, batch ${k}`);
+      got.forEach((st, i) => {
+        if (st.length !== 5) return;
+        if (!strictTree(st[0]!) || !strictTree(st[4]!)) tb.push(`breaking edit, session ${i}: the text before the break or after its undoing does not parse strictly`);
+        if (st[1]!.p === null || st[2]!.p === null || st[3]!.p === null) tb.push(`breaking edit, session ${i}: the edited text parses strictly (the row tests nothing)`);
+      });
+      totalStates.push({ label: r.label, kind: 'breaking edits after adopted nodes', states: got, name: (i) => `breaking edit, session ${i}` });
+      console.log(`  ${c.grammar}/${r.label}: total document: ${adoptBreaks.length} sessions that break a text after nodes the strict run adopts, type on and undo the break: strict error, tree and diagnostics ≡ parseTotal${tb.length ? ` (${tb.length} MISMATCH)` : ''}`);
       for (const smp of tb.slice(0, 6)) console.log(`      ${smp}`);
       gate.failures += tb.length;
     }
