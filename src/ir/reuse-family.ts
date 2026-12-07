@@ -17,9 +17,8 @@
 // root are each target's engine and builder; this family decides which entries are kept, where
 // the re-parse starts, and when an entry is adopted or none can be any more.
 
-import { type ParserIR, hasAdjacentSteps, hasSites, SITE_W } from './parser-ir.ts';
-import { type Expr, type Fn, type Lowering, type MetaFlag, type RecordDecl, type Stmt, printFns } from './algo-ir.ts';
-import { relexMode } from './relex-family.ts';
+import { type ParserIR, hasSites, SITE_W } from './parser-ir.ts';
+import { type Expr, type Fn, type Lowering, type RecordDecl, type Stmt, printFns } from './algo-ir.ts';
 
 export const ENTRY_META: RecordDecl = {
   name: 'EntryMeta',
@@ -157,59 +156,6 @@ const reuseSpan: Fn = {
     ret(fld('entries', n(0), 'off'), fld('entries', bin('sub', v('c'), n(1)), 'end'), fld('entries', n(0), 'tokStart'), fld('entries', bin('sub', v('c'), n(1)), 'tokEnd')),
   ],
 };
-
-// The edit's alignment of the old and new token streams: the tokens equal at the start (same kind,
-// span, flags and text) and at the end (same kind, flags and text, the span moved by the text's
-// length change), never overlapping. The flags are every flag the parser reads of a token: the
-// newline flag, and an indent grammar's comment / multi-line-flow flags (`tokFl`: its sameLine
-// steps read them; a comment that replaces white space of its length changes only a flag).
-const mi = (m: string, f: 'kid' | 'off' | 'end'): Expr => ({ k: 'metaInt', m: v(m), f });
-const mfl = (m: string, f: MetaFlag): Expr => ({ k: 'metaFlag', m: v(m), f });
-const flagsNe = (tokFl: boolean): Expr => or(...(tokFl ? ['nl', 'cmt', 'flw'] as const : ['nl'] as const).map((f) => bin('ne', mfl('o', f), mfl('m', f))));
-const text = (t: string, m: string): Expr => ({ k: 'metaText', text: v(t), m: v(m) });
-const or = (...es: Expr[]): Expr => es.reduce((a, b) => bin('or', a, b));
-const brk = (c: Expr): Stmt => ({ k: 'if', c, then: [{ k: 'break' }] });
-// Whether token i of a stream begins where token i - 1 ends (an `adjacent` step's test): with such a
-// step the parse of a token reads the gap before it, so an unchanged suffix token keeps its gap too.
-const glued = (toks: string, i: string, t: string): Expr => bin('and', bin('gt', v(i), n(0)), bin('eq', mi(t, 'off'), { k: 'metaInt', m: { k: 'at', list: v(toks), i: bin('sub', v(i), n(1)) }, f: 'end' }));
-const computeAlignCore = (tokFl: boolean, adj: boolean): Fn => ({
-  name: 'computeAlignCore',
-  doc: '',
-  params: [{ name: 'oldText', ty: 'str' }, { name: 'oldToks', ty: 'metas' }, { name: 'newText', ty: 'str' }, { name: 'newToks', ty: 'metas' }],
-  ret: ['idx', 'idx', 'idx', 'idx'],
-  body: [
-    { k: 'let', name: 'oldN', ty: 'idx', init: len(v('oldToks')) },
-    { k: 'let', name: 'newN', ty: 'idx', init: len(v('newToks')) },
-    { k: 'let', name: 'prefix', ty: 'idx', init: n(0) },
-    { k: 'while', c: bin('and', bin('lt', v('prefix'), v('oldN')), bin('lt', v('prefix'), v('newN'))), body: [
-      { k: 'let', name: 'o', ty: 'meta', init: { k: 'at', list: v('oldToks'), i: v('prefix') } },
-      { k: 'let', name: 'm', ty: 'meta', init: { k: 'at', list: v('newToks'), i: v('prefix') } },
-      brk(or(bin('ne', mi('o', 'kid'), mi('m', 'kid')), bin('ne', mi('o', 'off'), mi('m', 'off')), bin('ne', mi('o', 'end'), mi('m', 'end')), flagsNe(tokFl))),
-      brk(bin('ne', text('oldText', 'o'), text('newText', 'm'))),
-      { k: 'set', name: 'prefix', e: bin('add', v('prefix'), n(1)) },
-    ] },
-    // The length change is signed: both lengths are taken as int before the subtraction.
-    { k: 'let', name: 'newLen', ty: 'int', init: len(v('newText')) },
-    { k: 'let', name: 'delta', ty: 'int', init: bin('sub', v('newLen'), len(v('oldText'))) },
-    { k: 'let', name: 'minN', ty: 'idx', init: v('oldN') },
-    { k: 'if', c: bin('lt', v('newN'), v('minN')), then: [{ k: 'set', name: 'minN', e: v('newN') }] },
-    { k: 'let', name: 'suffix', ty: 'idx', init: n(0) },
-    { k: 'while', c: bin('lt', bin('add', v('prefix'), v('suffix')), v('minN')), body: [
-      { k: 'let', name: 'o', ty: 'meta', init: { k: 'at', list: v('oldToks'), i: bin('sub', bin('sub', v('oldN'), n(1)), v('suffix')) } },
-      { k: 'let', name: 'm', ty: 'meta', init: { k: 'at', list: v('newToks'), i: bin('sub', bin('sub', v('newN'), n(1)), v('suffix')) } },
-      brk(or(bin('ne', mi('o', 'kid'), mi('m', 'kid')), flagsNe(tokFl))),
-      ...(adj ? [
-        { k: 'let', name: 'oi', ty: 'idx', init: bin('sub', bin('sub', v('oldN'), n(1)), v('suffix')) },
-        { k: 'let', name: 'ni', ty: 'idx', init: bin('sub', bin('sub', v('newN'), n(1)), v('suffix')) },
-        brk(bin('ne', glued('oldToks', 'oi', 'o'), glued('newToks', 'ni', 'm'))),
-      ] as Stmt[] : []),
-      brk(or(bin('ne', mi('m', 'off'), bin('add', mi('o', 'off'), v('delta'))), bin('ne', mi('m', 'end'), bin('add', mi('o', 'end'), v('delta'))))),
-      brk(bin('ne', text('oldText', 'o'), text('newText', 'm'))),
-      { k: 'set', name: 'suffix', e: bin('add', v('suffix'), n(1)) },
-    ] },
-    ret(v('oldN'), v('newN'), v('prefix'), v('suffix')),
-  ],
-});
 
 // ── REUSE SITES (parser-ir.ts SitePlan): the row table ──
 // A row is SITE_W ints: the node's tokens [tokStart, tokEnd), ext (one past the furthest token its
@@ -382,11 +328,9 @@ export const SITE_FNS: Fn[] = [...SITE_EXTERNS, siteRow, siteFind, siteShift, si
 
 export const REUSE_FNS: Fn[] = [reuseBounds, reuseAdoptAt, reuseGaveUp, shiftEntryMeta, reuseEntries, reuseKids, reuseSpan];
 
-// The functions a grammar's Doc uses: every Doc aligns the streams (computeAlignCore); the reuse
-// functions only with a reuse plan.
+// The functions of a grammar's top-level reuse plan (none without one; the streams' alignment is the relex family's).
 export function reuseFamilyFns(ir: ParserIR): Fn[] {
-  const align = computeAlignCore(relexMode(ir).tokFl, hasAdjacentSteps(ir));
-  return ir.reuse ? [align, ...REUSE_FNS] : [align];
+  return ir.reuse ? REUSE_FNS : [];
 }
 
 export function emitReuseFamily(ir: ParserIR, lowering: Lowering): string {

@@ -215,7 +215,6 @@ const sexpr: Lowering = {
       mkMeta: (cx, fs) => cx.atom(form('make-meta', ...fs.map(([f, r]) => `#:${f} ${r.c}`)), 'meta', 'meta'),
       shiftMeta: (cx, m, d) => cx.atom(form('shift-meta', m.c, d.c), 'meta', 'meta'),
       metaEq: (cx, a, b) => cx.atom(form('meta=?', a.c, b.c), 'bool', 'bool'),
-      shiftTok: (cx, t, d) => cx.atom(form('shift-tok', t.c, d.c), 'tok', 'tok'),
       tokEq: (cx, a, b) => cx.atom(form('tok=?', a.c, b.c), 'bool', 'bool'),
       splice: (cx, s, a, b, ins) => cx.atom(form('string-splice', s.c, a.c, b.c, ins.c), 'str', 'str'),
       newList: (cx, ty, cap) => cx.atom(form('make-list', ...(cap ? ['#:capacity', cap.c] : [])), ty, ty, { owned: true }),
@@ -225,6 +224,8 @@ const sexpr: Lowering = {
     stmt: {
       setAt: (id, i, val) => [form('set-nth!', id, i, val)],
       push: (_cx, l, r) => [form('push!', l, r.c)],
+      spliceIn: (_cx, l, _ty, a, b, from, n) => [form('splice!', l, a.c, b.c, from.c, n.c)],
+      shiftAt: (_cx, l, _ty, i, d) => [form('shift-nth!', l, i.c, d.c)],
       for: (_cx, v, from, to, body) => [`(for (${v} ${from.c} ${to.c})`, ...nest(body), ')'],
       forEach: (v, l, body) => [`(for-each (${v} ${l})`, ...nest(body), ')'],
       destructure: (_cx, s) => [form(s.declare ? 'define-values' : 'set-values!', form(...s.ids), s.call)],

@@ -2429,7 +2429,8 @@ ${rsNeed('src') ? '        let text = self.text.clone();\n' : ''}        if !for
             }
             reused = 0;
         }
-        let stream_eq = if self.validate { Some(check_stream_eq(&self.text, &self.toks, &self.tk)) } else { None };
+        // (stream_eq also holds the alignment's check: the relex's own against the computed one)
+        let stream_eq = if self.validate { Some(align_ok && check_stream_eq(&self.text, &self.toks, &self.tk)) } else { None };
         let tree_eq = if self.validate && B::SUPPORTS_TREE_EQ {
             Some(self.b.check_tree_eq(&self.text, self.root))
         } else { None };
@@ -2471,7 +2472,8 @@ ${sitesRs() ? `        // Reuse sites: the parse that adopts is the parse (what 
             }
         }
         let reused = 0usize;
-`}        let stream_eq = if self.validate { Some(check_stream_eq(&self.text, &self.toks, &self.tk)) } else { None };
+`}        // (stream_eq also holds the alignment's check: the relex's own against the computed one)
+        let stream_eq = if self.validate { Some(align_ok && check_stream_eq(&self.text, &self.toks, &self.tk)) } else { None };
         let tree_eq = if self.validate && B::SUPPORTS_TREE_EQ {
             Some(self.b.check_tree_eq(&self.text, self.root))
         } else { None };
@@ -2496,8 +2498,6 @@ ${ir.indent ? `// An indent grammar's token flags beyond nl (Tok.fl: comment 2, 
 #[inline(always)] fn mk_align(off: u32, end: u32, kid: u16, nl: bool, fd: u16, pd: u16, lc: bool, lb: bool, hd: bool, td: u8${ir.indent ? ', fl: u8' : ''}) -> AlignMeta {
     AlignMeta { off, end, kid, pd, fd, td, flags: (nl as u8) | ((lc as u8) << 1) | ((lb as u8) << 2) | ((hd as u8) << 3)${ir.indent ? ' | (fl << 3)' : ''} }
 }
-// A document's token moved by delta.
-#[inline(always)] fn shift_tok(t: &Tok, delta: isize) -> Tok { Tok { off: (t.off as isize + delta) as u32, end: (t.end as isize + delta) as u32, ..*t } }
 #[inline(always)] fn shift_align(m: &AlignMeta, delta: isize) -> AlignMeta {
     AlignMeta { off: (m.off as isize + delta) as u32, end: (m.end as isize + delta) as u32, kid: m.kid, pd: m.pd, fd: m.fd, flags: m.flags, td: m.td }
 }
@@ -2574,26 +2574,29 @@ ${sitesRs() ? `        let n = p.toks.len();
     pub fn lex_error(&self) -> Option<&LexError> { self.lex_err.as_ref() }
     pub fn edit(&mut self, edits: &[Edit]) {
         let old_text = self.text.clone();
-        let old_toks = self.toks.clone();
+        let old_n = self.toks.len();
         // A lexer error in the relex is the text's own (the relexed stream equals a fresh lex:
         // relex-family.ts): the text is rejected and the Doc keeps no token stream (the next edit
         // relexes it all).
-        // (a malformed edit panics in the call, before anything of the document is assigned)
-        let stepped = ${shared.relexEdits(ir, '&old_text', '&old_toks', '&self.tk', 'edits')};
-        let relexed = match stepped {
-            (text, toks, tk, n, None) => { self.text = text; self.toks = toks; self.tk = tk; self.lex_err = None; n as usize }
-            (_, _, _, _, Some(e)) => {
+${shared.relexTakes(ir) ? `        // The relex takes the document's two lists and changes them in place: a malformed edit panics
+        // here, while the document still holds them (the call checks again: its rule for every caller).
+        check_edits(&old_text, edits);
+` : ''}        let stepped = ${shared.relexEdits(ir, RS_RELEX_ARGS)};
+        let (relexed, prefix, suffix, align_ok) = match stepped {
+            (text, toks, tk, n, p, s, ok, None) => { self.text = text; self.toks = toks; self.tk = tk; self.lex_err = None; (n as usize, p, s, ok) }
+            (_, _, _, _, _, _, _, Some(e)) => {
                 self.text = apply_edits(&old_text, edits);
                 self.lex_err = Some(lex_error(&self.text, e));
                 self.toks = Vec::new();
+                self.tk = Vec::new();
                 self.root = None;
                 self.keep_toks(Vec::new());
                 let v = if self.validate { Some(true) } else { None };
-                self.align = Some(Align { old_n: old_toks.len(), new_n: 0, prefix: 0, suffix: 0, relexed: 0, reused: 0, stream_eq: v, tree_eq: if B::SUPPORTS_TREE_EQ { v } else { None } });
+                self.align = Some(Align { old_n, new_n: 0, prefix: 0, suffix: 0, relexed: 0, reused: 0, stream_eq: v, tree_eq: if B::SUPPORTS_TREE_EQ { v } else { None } });
                 return;
             }
         };
-        let (old_n, new_n, prefix, suffix) = compute_align_core(&old_text, &old_toks, &self.text, &self.toks);
+        let new_n = self.toks.len();
 ${editParse}
     }
 }
@@ -2618,6 +2621,10 @@ impl Doc<CstBuilder> {
 }
 
 
+
+// A document's relexEdits call (relex-family.ts relexEditsArgs): a windowed relex takes the two lists out of the
+// document (it changes them in place and returns them); a mode without one reads the old meta where it is.
+const RS_RELEX_ARGS = { text: '&old_text', toks: 'std::mem::take(&mut self.toks)', toksRead: '&self.toks', tk: 'std::mem::take(&mut self.tk)', edits: 'edits', check: 'self.validate' };
 
 /** Emit Builder trait, CstBuilder/SlimBuilder, sole Parser machine, and parse_with helpers. */
 // The `ahead` test's table: whether a token is in tokenSets[k] (see tokenSetBits).
@@ -3689,7 +3696,7 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
       // Out of line only: `#[cold]` on the identifier escape scanners moved lex_from's register layout
       // (+0.2% to +0.4% lexer instructions on real inputs, profile runs 45034540295 / 45035043707).
       ...(f.cold ? ['#[inline(never)]'] : []),
-      `fn ${f.name}(${[...(f.method ? [f.reads ? '&self' : '&mut self'] : []), ...(SHAPE_RS && rsIsPlanFn(f.name) ? ['s: &[Slot]'] : []), ...f.params.map((p) => `${p.name}: ${p.type}`)].join(', ')})${f.rets.length === 0 ? '' : ` -> ${f.rets.length === 1 ? f.rets[0] : `(${f.rets.join(', ')})`}`} {`,
+      `fn ${f.name}(${[...(f.method ? [f.reads ? '&self' : '&mut self'] : []), ...(SHAPE_RS && rsIsPlanFn(f.name) ? ['s: &[Slot]'] : []), ...f.params.map((p) => `${p.mut ? 'mut ' : ''}${p.name}: ${p.type}`)].join(', ')})${f.rets.length === 0 ? '' : ` -> ${f.rets.length === 1 ? f.rets[0] : `(${f.rets.join(', ')})`}`} {`,
       ...rsBlock(f.body),
       '}',
     ].join('\n'),
@@ -3710,7 +3717,6 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
       lidOf: (cx, s) => cx.atom(`lid_of(${cx.str(s)}.as_bytes())`, 'lid', cx.nat('lid')),
       mkMeta: (cx, fs) => cx.atom(`mk_align(${fs.map(([f, r]) => cx.coerce(r, RS_MK[f])).join(', ')})`, 'meta', 'meta'),
       shiftMeta: (cx, m, d) => cx.atom(`shift_align(${cx.ref(m)}, ${cx.coerce(d, 'isize')})`, 'meta', 'meta'),
-      shiftTok: (cx, t, d) => cx.atom(`shift_tok(${cx.ref(t)}, ${cx.coerce(d, 'isize')})`, 'tok', 'tok'),
       tokEq: (_cx, a, b) => ({ c: `${a.c} == ${b.c}`, ty: 'bool', nat: 'bool', prec: RS_OPS.eq[1] }),
       metaEq: (_cx, a, b) => ({ c: `${a.c} == ${b.c}`, ty: 'bool', nat: 'bool', prec: RS_OPS.eq[1] }),
       splice: (cx, s, a, b, ins) => cx.atom(`format!("{}{}{}", &${rsWrap(s, ATOM)}[..${cx.coerce(a, 'usize')}], ${cx.str(ins)}, &${rsWrap(s, ATOM)}[${cx.coerce(b, 'usize')}..])`, 'str', 'str', { owned: true }),
@@ -3721,6 +3727,8 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
     stmt: {
       setAt: (id, i, val) => [`${id}[${i}] = ${val};`],
       push: (_cx, l, r) => [`${l}.push(${r.c});`],
+      spliceIn: (cx, l, _ty, a, b, from, n) => [`drop(${l}.splice(${cx.coerce(a, 'usize')}..${cx.coerce(b, 'usize')}, ${rsWrap(from, ATOM)}[..${cx.coerce(n, 'usize')}].iter().cloned()));`],
+      shiftAt: (cx, l, _ty, i, d) => [`{ let e = &mut ${l}[${cx.coerce(i, 'usize')}]; e.off = (e.off as isize + ${cx.coerce(d, 'isize')}) as u32; e.end = (e.end as isize + ${cx.coerce(d, 'isize')}) as u32; }`],
       for: (cx, v, from, to, body) => [`for ${v} in ${cx.coerce(from, 'isize')}..${cx.coerce(to, 'isize')} {`, ...rsBlock(body), '}'],
       forEach: (v, l, body) => [`for ${v} in ${l} {`, ...rsBlock(body), '}'],
       destructure: (_cx, s) => {
@@ -4161,25 +4169,25 @@ impl TotalDoc {
     pub fn edit(&mut self, edits: &[Edit]) {
         let old_n = self.toks.len();
         let old_text = self.text.clone();
-        // a malformed edit panics (edit_range) before the document changes: its tokens are taken
-        // only after every edit applied
-        let (text, toks, tk, n, err) = ${shared.relexEditsTotal(ir, '&old_text', '&self.toks', '&self.tk', 'edits')};
+${shared.relexTakes(ir) ? `        // a malformed edit panics here, while the document still holds its lists (the relex takes them)
+        check_edits(&old_text, edits);
+` : ''}        let (text, toks, tk, n, prefix, suffix, align_ok, err) = ${shared.relexEditsTotal(ir, RS_RELEX_ARGS)};
         // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
         let text = if err.is_some() { apply_edits(&old_text, edits) } else { text };
-        let old_toks = std::mem::replace(&mut self.toks, if err.is_some() { Vec::new() } else { toks });
+        self.toks = if err.is_some() { Vec::new() } else { toks };
         self.tk = if err.is_some() { Vec::new() } else { tk };
         self.lex_err = err.map(|e| lex_error(&text, e));
         self.hard = err;
         self.text = text;
         let relexed = if err.is_some() { 0 } else { n as usize };
-        let reused = self.reparse(Some((&old_text, &old_toks)));
-        let stream_eq = if !self.validate { None } else if self.lex_err.is_some() { Some(scan_meta_toks_total(&self.text).2.is_some()) } else { Some(check_stream_eq_total(&self.text, &self.toks, &self.tk)) };
+        let reused = self.reparse(Some((&old_text, old_n, prefix, suffix)));
+        let stream_eq = if !self.validate { None } else if self.lex_err.is_some() { Some(scan_meta_toks_total(&self.text).2.is_some()) } else { Some(align_ok && check_stream_eq_total(&self.text, &self.toks, &self.tk)) };
         self.align = Some(TotalAlign { old_n, new_n: self.toks.len(), relexed, reused, stream_eq });
     }
     fn keep(&mut self, b: CstBuilder, toks: Vec<Tok>) { self.b = b; if let Some(s) = self.b.toks_mut() { *s = toks; } }
-    /// Parses the document's tokens after the text old (its tokens) changed into its text: the
-    /// top-level entries it reused.
-    fn reparse(&mut self, ${ir.reuse || sitesRs() ? 'old' : '_old'}: Option<(&str, &[AlignMeta])>) -> usize {
+    /// Parses the document's tokens after the text old (its token count, the tokens kept at its start
+    /// and at its end) changed into its text: the top-level entries it reused.
+    fn reparse(&mut self, ${ir.reuse || sitesRs() ? 'old' : '_old'}: Option<(&str, usize, usize, usize)>) -> usize {
         ${ir.reuse || sitesRs() ? 'let old_root = self.root.take();' : 'self.root = None;'}
         self.rtree = None; self.errs = Vec::new(); self.strict = None; self.soft = false; self.soft_strict = None;
         if let Some(e) = self.hard {
@@ -4196,9 +4204,8 @@ impl TotalDoc {
         self.soft = !lexd.is_empty() || toks.iter().any(|t| t.kid == 0 && t.lid == 0);
         if !self.soft {
             // the strict parse as Doc::edit runs it: the old tree's entries reused, or a fresh parse${ir.reuse ? `
-            if let (Some(r), Some((old_text, old_toks))) = (old_root, old) {
+            if let (Some(r), Some((old_text, old_n, prefix, suffix))) = (old_root, old) {
                 if !self.b.should_reclaim(r, self.baseline) {
-                    let (old_n, _, prefix, suffix) = compute_align_core(old_text, old_toks, &text, &self.toks);
                     let byte_delta = text.len() as isize - old_text.len() as isize;
                     let b = std::mem::take(&mut self.b);
                     let scratch = std::mem::take(&mut self.scratch);
@@ -4213,9 +4220,9 @@ impl TotalDoc {
             }` : ''}
 ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before the edit adopted from, in its builder
             let mut edit: Option<(usize, usize, isize, isize)> = None;
-            if let (Some(r), Some((old_text, old_toks))) = (old_root, old) {
+            if let (Some(r), Some((old_text, old_n, prefix, suffix))) = (old_root, old) {
                 if !self.b.should_reclaim(r, self.baseline) {
-                    let (old_n, new_n, prefix, suffix) = compute_align_core(old_text, old_toks, &text, &self.toks);
+                    let new_n = self.toks.len();
                     edit = Some((prefix, new_n - suffix, new_n as isize - old_n as isize, text.len() as isize - old_text.len() as isize));
                 }
             }
