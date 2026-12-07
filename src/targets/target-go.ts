@@ -3680,7 +3680,7 @@ ${[...ones, ...wides].join('\n')}
       splice: (cx, s, a, b, ins) => ({ c: `${goWrap(s, ATOM)}[:${cx.coerce(a, 'int')}] + ${ins.c} + ${goWrap(s, ATOM)}[${cx.coerce(b, 'int')}:]`, ty: 'str', nat: 'str', prec: GO_OPS.add[1] }),
       newList: (cx, ty, cap) => cx.atom(cap ? `make(${goType(ty)}, 0, ${cx.coerce(cap, 'int')})` : 'nil', ty, ty, { owned: true }),
       falses: (cx, n) => cx.atom(`make([]bool, ${cx.coerce(n, 'int')})`, 'bools', 'bools', { owned: true }),
-      prefix: (cx, l, n, estimate) => cx.atom(`append(make(${goType(l.ty)}, 0, ${cx.coerce(estimate, 'int')}), ${goWrap(l, ATOM)}[:${cx.coerce(n, 'int')}]...)`, l.ty, l.ty, { owned: true }),
+      zeros: (cx, n) => cx.atom(`make([]int, ${cx.coerce(n, 'int')})`, 'ints', 'ints', { owned: true }),
     },
     stmt: {
       setAt: (id, i, val) => [`${id}[${i}] = ${val}`],

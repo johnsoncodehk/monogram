@@ -3722,7 +3722,7 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
       splice: (cx, s, a, b, ins) => cx.atom(`format!("{}{}{}", &${rsWrap(s, ATOM)}[..${cx.coerce(a, 'usize')}], ${cx.str(ins)}, &${rsWrap(s, ATOM)}[${cx.coerce(b, 'usize')}..])`, 'str', 'str', { owned: true }),
       newList: (cx, ty, cap) => cx.atom(cap ? `Vec::with_capacity(${cx.coerce(cap, 'usize')})` : 'Vec::new()', ty, ty, { owned: true }),
       falses: (cx, n) => cx.atom(`vec![false; ${cx.coerce(n, 'usize')}]`, 'bools', 'bools', { owned: true }),
-      prefix: (cx, l, n) => cx.atom(`${rsWrap(l, ATOM)}[..${cx.coerce(n, 'usize')}].to_vec()`, l.ty, l.ty, { owned: true }),
+      zeros: (cx, n) => cx.atom(`vec![0; ${cx.coerce(n, 'usize')}]`, 'ints', 'ints', { owned: true }),
     },
     stmt: {
       setAt: (id, i, val) => [`${id}[${i}] = ${val};`],

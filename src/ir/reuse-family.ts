@@ -307,8 +307,7 @@ const siteIndex: Fn = {
   params: [{ name: 'rows', ty: 'int' }, { name: 'toks', ty: 'int' }],
   ret: ['ints', 'int'],
   body: [
-    { k: 'let', name: 'idx', ty: 'ints', init: { k: 'newList', ty: 'ints', cap: bin('add', v('toks'), n(1)) } },
-    { k: 'for', v: '_i', from: n(0), to: bin('add', v('toks'), n(1)), body: [{ k: 'push', list: 'idx', e: n(0) }] },
+    { k: 'let', name: 'idx', ty: 'ints', init: { k: 'zeros', n: bin('add', v('toks'), n(1)) } },
     { k: 'let', name: 'adopted', ty: 'int', init: n(0) },
     { k: 'let', name: 'o', ty: 'int', init: n(0) },
     { k: 'for', v: 'r', from: n(0), to: v('rows'), body: [

@@ -219,7 +219,7 @@ const sexpr: Lowering = {
       splice: (cx, s, a, b, ins) => cx.atom(form('string-splice', s.c, a.c, b.c, ins.c), 'str', 'str'),
       newList: (cx, ty, cap) => cx.atom(form('make-list', ...(cap ? ['#:capacity', cap.c] : [])), ty, ty, { owned: true }),
       falses: (cx, n) => cx.atom(form('make-flags', n.c), 'bools', 'bools', { owned: true }),
-      prefix: (cx, l, n, estimate) => cx.atom(form('take', l.c, n.c, '#:estimate', estimate.c), l.ty, l.ty, { owned: true }),
+      zeros: (cx, n) => cx.atom(form('make-zeros', n.c), 'ints', 'ints', { owned: true }),
     },
     stmt: {
       setAt: (id, i, val) => [form('set-nth!', id, i, val)],

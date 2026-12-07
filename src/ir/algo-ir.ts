@@ -72,7 +72,8 @@ export type Expr =
   // `cap` is an exact final length; a list without one grows as it is pushed to.
   | { k: 'newList'; ty: ListTy; cap?: Expr }
   | { k: 'falses'; n: Expr }
-  | { k: 'prefix'; list: Expr; n: Expr; estimate: Expr }
+  // A new list of n ints, each 0.
+  | { k: 'zeros'; n: Expr }
   // The code unit of s at i, 0 <= i < len(s), in the target's native string units.
   | { k: 'code'; s: Expr; i: Expr }
   // Whether the literal occurs in s at i, 0 <= i <= len(s).
@@ -462,7 +463,7 @@ export interface RelexLowering {
     splice(cx: Cx, s: R, a: R, b: R, ins: R): R;
     newList(cx: Cx, ty: ListTy, cap?: R): R;
     falses(cx: Cx, n: R): R;
-    prefix(cx: Cx, list: R, n: R, estimate: R): R;
+    zeros(cx: Cx, n: R): R;
   };
   stmt: {
     setAt(id: string, i: string, val: string): Lines;
@@ -657,11 +658,7 @@ class Printer implements Cx {
       case 'own': return this.own(this.expr(e.e));
       case 'newList': return RX().newList(this, e.ty, e.cap && this.expr(e.cap));
       case 'falses': return RX().falses(this, this.expr(e.n));
-      case 'prefix': {
-        const l = this.expr(e.list);
-        if (!isList(l.ty)) throw new Error('algo-ir: prefix() on non-list');
-        return RX().prefix(this, l, this.expr(e.n), this.expr(e.estimate));
-      }
+      case 'zeros': return RX().zeros(this, this.expr(e.n));
       case 'code': return X.code(this, this.expr(e.s), this.expr(e.i));
       case 'hasAt': return X.hasAt(this, this.expr(e.s), this.expr(e.i), e.lit);
       case 'litLen': return this.expr({ k: 'int', v: unitLen(e.lit, this.L.units) });

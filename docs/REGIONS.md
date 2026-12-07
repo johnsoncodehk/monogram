@@ -673,21 +673,49 @@ just made, the suffix is the old one moved by the edit's length. A token is neve
 metadata and the text again, so its literal id has one source, the lexer. With validation on, a
 document compares both lists with a fresh scan's after every edit (`checkStreamEq`), every field.
 
+An edit changes the two lists IN PLACE (`relexSplice`): the window's entries replace the old ones
+between the anchor and the resync point, and every entry after them is moved by the edit's length
+in one pass over both lists; nothing before the anchor is touched or copied. So the edits of one
+call are all range-checked first (`checkEdits`: a malformed edit leaves the document as it was), and
+a token or a metadata entry read from a document is valid only until its next edit, as its tree is.
+
+The edit's ALIGNMENT (how many tokens at the start and at the end of the old stream are in the new
+one: what tree reuse may adopt) comes from the same step, not from a comparison of the two streams
+over the file: the tokens up to the anchor are kept and the ones after the resync point are the old
+ones moved, so the comparison (`alignLoops`, the loops `computeAlignCore` runs over two whole
+lists) starts there and reads only the window's own tokens, before the lists change. For one edit
+the result is `computeAlignCore`'s; for several edits in one call it is the least of the steps'
+(a token every step kept), which may be less than a comparison of the first and the last stream
+finds (an edit and its undo in one call). With validation on, `relexEdits` copies the old list and
+checks both statements after every step and call; a document reports a failure as `streamEq` false.
+A lexer mode without a windowed relex (an indent grammar; a regex context or a template together
+with a newline token) lexes the whole text again and computes its alignment with `computeAlignCore`.
+
 The arena of a Go or Rust document is reclaimed (the edit parses afresh) by one rule, stated at
 `shouldReclaim` in `src/targets/target-go.ts`: a list of the arena longer than four times what the
 tree holds of it now; the node list also allows the last fresh parse's count.
 
 ## Owed
 
-- A document's two token lists repeat four fields (offset, end, kind, newline flag), and an edit
-  still builds both anew: the kept prefix is copied, every suffix entry is written again moved (in
-  TypeScript one object per suffix token and one per suffix metadata entry; in Rust the parser also
-  gets a copy of the token list, which it owns). The kept token list is memory a document did not
-  hold before in TypeScript (measured: 73 B per token, 244 -> 317 B per token for a 271 KB Vue
-  template under Node) and in Rust (16 B per token, the token's size; Go's engine already held the
-  list). Exit: landing 3 of the tree-reuse lane
-  (`land/tree-reuse-align`) moves the suffix in place, which needs the edits of one call checked
-  before the first is applied (a malformed edit must leave the document as it was).
+- A document's two token lists repeat four fields (offset, end, kind, newline flag), so an edit
+  moves every entry after it in BOTH lists (one pass, in place), and a document holds the positions
+  twice (TypeScript: 317 B per token for a 271 KB Vue template under Node, of which 73 B are the kept
+  token objects; Rust: the token list twice more, in the document and in its builder, 16 B per
+  token each, and the parser is given a copy of it per edit). Exit: the metadata without positions
+  (pd, fd, flags, td only: every read of off / end / kind / nl in `relex-family.ts` goes to the token
+  list), so the suffix pass moves one list and the metadata's suffix is not touched; in Rust the
+  document lends its list to the parser instead of copying it. Trigger: the next landing of the
+  tree-reuse lane whose profile ranks the suffix pass or the token memory first (see the item on
+  what an edit still does over the whole file, below).
+- TypeScript's anchor search walks every token before the edit: its lexer's reads past a token's
+  end can pass any unit (a regex attempt that falls back to division reads to the end of its line, an
+  unterminated comment to the end of the file: `LookPlan.reach` is every unit, so `relexInReach` is
+  always true and z = -1), and the anchor rule (ii) loop then asks `relexReadsBefore` /
+  `relexOverEnd` of each token back to the start of the file. Measured before this landing at about
+  15% (TypeScript target) and 20% (Go) of a one-character edit of a 271 KB typescript text; it is a
+  larger share now. Exit: the furthest read end recorded per token (or per line) so the loop stops
+  at the first token no earlier read can pass. Trigger: the tree-reuse lane's next profile of a
+  typescript edit.
 - Go and Rust walk the whole tree once per edit to count its nodes and kid slots for the arena
   reclaim rule: measured in Go at 8 to 14% of a one-character edit of a 270 to 330 KB document;
   not measured in Rust. Exit: the counts kept with the tree (a site row's and an entry's subtree
@@ -752,10 +780,12 @@ tree holds of it now; the node list also allows the last fresh parse's count.
 - An indent grammar (yaml) has no windowed relex and no reuse plan: every edit of a Doc relexes and reparses the whole
   text (measured at 271 KB: an edit 237 ms, a fresh parse 213 ms). Trigger: a report of editing cost on a large YAML
   file, or the relex window gaining indent state.
-- A markup Doc reuses nested elements (reuse sites), but an edit still does work linear in the file outside the
-  parse (rebuilding the token list, aligning, indexing the row table, counting live nodes): measured in Go, an edit
-  of a 271 KB Vue template that builds 27 nodes costs 5.35 ms against 9.06 ms for a fresh parse. Trigger: landing 2
-  (`land/tree-reuse-toks`).
+- A markup Doc reuses nested elements (reuse sites), but an edit still does work linear in the file: moving
+  the entries after the edit in both token lists, copying the adopted rows and moving the adopted nodes of the
+  tree (inside the parse), indexing the row table, and in Go and Rust counting the live nodes. A suffix that needs
+  no pass at all means positions relative to a moving base, in the tokens, the rows and the nodes together.
+  Trigger: the tree-reuse lane's next landing (the profile after `land/tree-reuse-align`, in
+  `docs/MEASUREMENT.md` or that landing's message, says which is largest).
 - Re-measuring the five undecidable JSX shapes on a larger TSX corpus.
 - An inert element (`elements.inert`, below) is read by the interpreter's lexer and the generated TypeScript, Go and
   Rust lexers, and drawn by the TextMate grammar; Monarch and tree-sitter (`refuseTemplateFacts`) refuse the

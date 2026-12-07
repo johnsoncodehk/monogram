@@ -859,7 +859,9 @@ function windowRelexStepFn(m: RelexMode): Fn {
         ]),
       ]),
       { k: 'comment', text: 'No resync: the window ran to the end of the text, and replaces every old token after the anchor.' },
-      let_('lastOld', 'int', sub(len('oldToks'), I(1))),
+      // (signed: -1 for a document without tokens, a text that did not lex)
+      let_('oldLen', 'int', len('oldToks')),
+      let_('lastOld', 'int', sub('oldLen', I(1))),
       ...splice('lastOld', 'err'),
     ],
   };
