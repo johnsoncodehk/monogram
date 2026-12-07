@@ -10,7 +10,7 @@
 // slices to saved lengths; the slices keep their capacity across parses (reset to len 0), so a
 // warmed parser allocates ~nothing per parse.
 import { emitCursorFamily } from '../ir/cursor-family.ts';
-import { type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { hasSites, SITE_W, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, regionKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
@@ -70,6 +70,10 @@ const commitSwGo = (t: string): CommitLowering => ({
 // budget); the builder engine's mark is not inlined around the builder's Checkpoint, so its
 // checkpoint and undo stay printed in place (measured: +0.27% builder instructions with mark()).
 type GoUndo = { take: string; undo: string; sb: string; save: string };
+// Whether the library being printed has reuse sites (parser-ir.ts SitePlan): the direct engine then
+// keeps the row table, whose length `p.tn` is part of the arena checkpoint: saved where the arena's
+// lengths are saved and put back where they are put back (mark / reset, an rd rule's frame).
+let SITES = false;
 const UNDO_GO: GoUndo = { take: 'm := p.mark()', get undo() { return undoGo(); }, sb: 'm.sb', save: 'm.pos' };
 const undoGoWc = (recv: string): GoUndo => ({ take: `save := p.pos; sb := len(p.scratch); ${arenaCkpt()}`, undo: `p.back(save); ${lostGoW(recv)}`, sb: 'sb', save: 'save' });
 // The direct engine's node over a commit's extent (finish is not inlined: a helper around it
@@ -104,7 +108,7 @@ const branchGoW = (cond: string, recv: string) => `{ ${ckptGoW(recv)}; if ${cond
 // CANDIDATE frame: one candidate of a longest-match list tried from `save`: when it matched and
 // beats the best so far it becomes the best (`win` records it and moves the arena checkpoint past
 // its node), else `lost` drops what it built; either way the position goes back to `save`.
-const lostGo = 'p.scratch = p.scratch[:sb]; p.nodes = p.nodes[:nb]; p.kids = p.kids[:kb]';
+const lostGo = () => `p.scratch = p.scratch[:sb]; p.nodes = p.nodes[:nb]; p.kids = p.kids[:kb]${SITES ? '; p.tn = tn' : ''}`;
 const lostGoW = (_recv: string) => `p.scratch = p.scratch[:sb]; ${arenaRestore()}`;
 const candGo = (d: Dispatch, i: number, cond: string, win: string, lost: string) =>
   `{ if ${cond} && ${beatsGo(d, 'p.pos', i)} { ${win} } else { ${lost} }; p.back(save) }`;
@@ -222,6 +226,8 @@ function goSteps(ids: LexIdPlan, f: GoForm, recv: string, e: GoEngine, ar?: Aren
     tok: (name) => (f === 'W' ? `p.${goLib('tokW')}(${kidOf(ids, name)}) && p.takeW(${kidOf(ids, name)})` : `p.${goLib(f === 'R' ? 'matchTokR' : 'matchTok')}(${kidOf(ids, name)})`),
     template: (name, hole) => `(${f === 'W' ? `(${L.tok(name)})` : L.tok(name)} || ${f === 'R' ? e.template(hole) : f === 'W' ? `p.${goLib('callRuleW')}(p.matchTemplateW_${hole}())` : `p.${goLib('callRule')}(p.matchTemplate_${hole}())`})`,
     rule: (name) => (f === 'R' ? `p.rec${name}()` : f === 'W' ? `p.${goLib('callRuleW')}(p.parse${name}W())` : `p.${goLib('callRule')}(p.parse${name}())`),
+    // A reuse site (the direct engine's building form): the rule's site function (siteFnsGo).
+    ...(f === '' && SITES ? { site: (name: string) => `p.${goLib('callRule')}(p.site${name}())` } : {}),
     // Recognized, a Pratt rule runs its building form and its node is dropped (ParserIR.forms).
     ruleBp: (name, bp) => (f === 'R' ? e.bpFound(name, bp) : f === 'W' ? `p.${goLib('callRuleW')}(p.bpW_${name}(${bp}))` : `p.${goLib('callRule')}(p.bp_${name}(${bp}))`),
     // Declared target contexts (assign-targets.ts): computed only in the building forms (a
@@ -272,10 +278,13 @@ function goSteps(ids: LexIdPlan, f: GoForm, recv: string, e: GoEngine, ar?: Aren
     // that beats it is moved down over them, one that does not is undone to its mark.
     longest: (branches) => {
       const win = 'won = true; e = p.pos';
+      // With sites (the direct engine): the winner's rows move down over the rows of the suffix it
+      // beat, as its children do (by rows, not by slots: the test is the table's own lengths).
+      const rows = f === '' && SITES ? 'p.rowsDown(ct, m.tn); ' : '';
       const tries = branches.map((b) => (f === 'R'
         ? `if ${b} && (!won || p.pos > e) { ${win} }; p.back(p0)`
-        : `{ ${f === 'W' ? `${ckptGoW(recv)};` : ckptGo} if ${b} && (!won || p.pos > e) { if m.sb != c { p.scratch = append(p.scratch[:c], p.scratch[m.sb:]...) }; ${win} } else { ${f === 'W' ? undoGoW(recv) : undoGo()} }; p.back(p0) }`));
-      return `p0 := p.pos;${f === 'R' ? '' : ' c := len(p.scratch);'} won := false; e := p0; ${tries.join('; ')}; if !won { return false }; p.pos = e; return true`;
+        : `{ ${f === 'W' ? `${ckptGoW(recv)};` : ckptGo} if ${b} && (!won || p.pos > e) { if m.sb != c { p.scratch = append(p.scratch[:c], p.scratch[m.sb:]...) }; ${rows}${win} } else { ${f === 'W' ? undoGoW(recv) : undoGo()} }; p.back(p0) }`));
+      return `p0 := p.pos;${f === 'R' ? '' : ` c := len(p.scratch);${f === '' && SITES ? ' ct := p.tn;' : ''}`} won := false; e := p0; ${tries.join('; ')}; if !won { return false }; p.pos = e; return true`;
     },
     // Same-line `} else if`: newlines break Go ASI.
     predictive: (arms) => `t := p.${e.peek}(); if t == nil { return false }; ${arms.map((a) => `if ${firstCond(a.first, 't', ids)} ${a.branch}`).join(' else ')}; return false`,
@@ -1311,7 +1320,7 @@ func (p *cursor) peek() *Tok {
 \tif p.pos < len(p.toks) { return &p.toks[p.pos] }
 \treturn nil
 }
-${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => f === 'back' || f === 'lookReset' || (f === 'lookEnd' && (!!ir.reuse || recovery)) || (f === 'adjacent' && goNeed(f)))}
+${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => f === 'back' || f === 'lookReset' || (f === 'lookEnd' && (!!ir.reuse || recovery || hasSites(ir))) || (f === 'adjacent' && goNeed(f)))}
 ${goLibFn('ahead', `func (p *cursor) ahead(k int, is bool) bool { t := p.peek(); return (t != nil && inTokenSet(k, t)) == is }
 `)}${goLibFn('ctxWord', `// ctxWord: whether the next token is a word the context in force reserves; outside every context it reads nothing.
 func (p *cursor) ctxWord() bool { if p.ctx&${ctxWordBits(ir)} == 0 { return false }; t := p.peek(); return t != nil && inCtxWords(p.ctx, t) }
@@ -1394,9 +1403,9 @@ function pickFnGo(r: RdRule, ids: LexIdPlan): string {
 function engineMarkGo(recv: string): string {
   return `// mark: where a construct that may have to undo what it tries starts; ${recv === 'engine' ? 'reset undoes everything since (the position as back does, the scratch list and the arena).' : 'undoGoW undoes everything since.'}
 ${recv === 'engine'
-  ? `func (p *engine) mark() mark { return mark{p.pos, len(p.scratch), len(p.nodes), len(p.kids)} }
+  ? `func (p *engine) mark() mark { return mark{p.pos, len(p.scratch), len(p.nodes), len(p.kids)${SITES ? ', p.tn' : ''}} }
 ${goLibFn('reset', `
-func (p *engine) reset(m mark) { p.back(m.pos); p.scratch = p.scratch[:m.sb]; p.nodes = p.nodes[:m.nb]; p.kids = p.kids[:m.kb] }`)}${goLibFn('nudNone', `
+func (p *engine) reset(m mark) { p.back(m.pos); p.scratch = p.scratch[:m.sb]; p.nodes = p.nodes[:m.nb]; p.kids = p.kids[:m.kb]${SITES ? '; p.tn = m.tn' : ''} }`)}${goLibFn('nudNone', `
 // nudNone: a NUD that matched nothing, from its commit switch: the state its frame leaves then.
 func (p *engine) nudNone() int32 { p.capped = false; p.form = 0; p.tail = false; return -1 }`)}${goLibFn('nudOk', `
 // nudOk: a committed NUD arm's node n, with the state its frame leaves for it (inlined).
@@ -1508,7 +1517,7 @@ function rdFormGo(r: RdRule) {
 function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan): string {
   const fin = `p.finish(${ruleIdOf(ar, r.twinOf ?? r.name)}, sb, p.offAt(save), save)`;
   const F = rdFormGo(r);
-  const open = '\tsave := p.pos; sb := len(p.scratch); nb := len(p.nodes); kb := len(p.kids)';
+  const open = `\tsave := p.pos; sb := len(p.scratch); nb := len(p.nodes); kb := len(p.kids)${SITES ? '; tn := p.tn' : ''}`;
   return ruleShell(r, ids, {
     ...goRuleBase(ids),
     steps: goSteps(ids, '', 'engine', ENGINE_GO),
@@ -1516,10 +1525,12 @@ function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan): string {
     accept: (i) => `{ ${F.set(i)}return ${fin} }`,
     open: (clean) => (clean ? '\tsave := p.pos; sb := len(p.scratch)' : open),
     peekOrFail: '\tt := p.peek(); if t == nil { return -1 }',
-    fail: (clean) => (clean ? '\treturn -1' : '\tp.back(save); p.scratch = p.scratch[:sb]; p.nodes = p.nodes[:nb]; p.kids = p.kids[:kb]\n\treturn -1'),
-    openBest: (d) => `${open}\n\tbest := int32(-1); bestPos := save${biGo(d)}${F.best}`,
+    fail: (clean) => (clean ? '\treturn -1' : `\tp.back(save); p.scratch = p.scratch[:sb]; p.nodes = p.nodes[:nb]; p.kids = p.kids[:kb]${SITES ? '; p.tn = tn' : ''}\n\treturn -1`),
+    // With sites: t0 is the table's length at the frame's open; a winner's rows move down over the
+    // rows of the best it beat (whose nodes stay in the arena, dropped from the child stack).
+    openBest: (d) => `${open}${SITES ? '; t0 := tn' : ''}\n\tbest := int32(-1); bestPos := save${biGo(d)}${F.best}`,
     peekOpt: '\t_ft := p.peek()',
-    cand: (d, i, cond) => candGo(d, i, cond, `best = ${fin}; bestPos = p.pos;${markGo(d, i)}${F.keep(i)} nb = len(p.nodes); kb = len(p.kids)`, lostGo),
+    cand: (d, i, cond) => candGo(d, i, cond, `best = ${fin}; bestPos = p.pos;${markGo(d, i)}${F.keep(i)} nb = len(p.nodes); kb = len(p.kids)${SITES ? '; p.rowsDown(t0, tn); tn = p.tn' : ''}`, lostGo()),
     closeBest: `\tp.pos = bestPos${F.close}\n\treturn best`,
     commitPeek: '\t_ft := p.peek()',
     commit: (i, conds, cond, undo, nullable) => commitGo(conds, commitBodyGo(cond, undo ? UNDO_GO : null, nullable, finGo(ruleIdOf(ar, r.twinOf ?? r.name)), (n) => `${F.set(i)}return ${n}`), 'return -1'),
@@ -1695,7 +1706,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
   const T = prattFormGo(r, ir, ids);
   const won = (i: number, form: string, tail: boolean, capped: string) =>
     `bestPos = p.pos;${markGo(d, i)} bf, bt, bc = ${form}, ${tail}, ${capped}; nb = len(p.nodes); kb = len(p.kids)`;
-  const lost = lostGo;
+  const lost = lostGo();
   const fin = `p.finish(${rid}, sb, int(p.nodes[left].Offset), int(p.nodes[left].TokStart))`;
   const B = goPrattBase(r, ids, (ws) => `!${goLib('_inW')}(${ws}, p.${goLib('headLeafText')}(left))`);
   const fail = () => `{ return p.${goLib('nudNone')}() }`;
@@ -1874,7 +1885,10 @@ function docEditBlockGo(ir: ParserIR, shared: SharedAlgorithms): string {
   const reuseFamily = `\n// ---- reuse family: generated from src/ir/reuse-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.reuseFamily(ir)}\n`;
   const editBody = goEditBody(shared.relexEdits(ir, 'oldText', 'oldToks', 'edits'), '\t\td.root = -1', true);
   const parseFresh = `\td.root = p.parse(d.text, toksFromMeta(d.text, d.toks))`;
-  const reuseFns = topReuse ? `
+  // Whether the arena holds too much garbage to adopt from it again (the edit then parses afresh).
+  // With sites the kid list is measured too: an edit near the root appends the root's whole kid
+  // range again, while it builds only a few nodes.
+  const reclaimFns = `
 func (p *engine) countLive(id int32) int {
 	if id < 0 { return 0 }
 	n := 1
@@ -1886,13 +1900,118 @@ func (p *engine) countLive(id int32) int {
 	return n
 }
 func (p *engine) shouldReclaim(root int32) bool {
-	if root < 0 || p.arenaBaseline == 0 { return false }
+	if root < 0 || p.arenaBaseline == 0 { return false }${SITES ? `
+	if len(p.kids) > arenaCompactK*p.kidsBaseline { return true }` : ''}
 	live := p.countLive(root)
 	lim := p.arenaBaseline
 	if live > lim { lim = live }
 	return len(p.nodes) > arenaCompactK*lim
 }
-func (p *engine) shiftSubtree(id int32, byteDelta, tokDelta int) {
+`;
+  const E = goLoweringFor('p', 'engine');
+  const siteFns = SITES ? `${reclaimFns}
+// ── Reuse sites (parser-ir.ts SitePlan): the row table (reuse-family.ts), the direct engine's side ──
+// A node a site made has a row: its tokens, the tokens its parse read, its span, its node. Rows are
+// made only while rec (a Doc's parses): Parse and ParseWith record none. The table's length tn is
+// part of the arena checkpoint (mark / reset, an rd rule's frame), so the rows are those of the site
+// nodes alive in the arena; where a longest match drops a beaten candidate from the child stack and
+// leaves its nodes in the arena, the winner's rows move down over its rows (rowsDown).
+func (p *engine) siteRoom(rows int) {
+	if n := rows*${SITE_W} - len(p.tb); n > 0 { p.tb = append(p.tb, make([]int32, n+len(p.tb)/2+${SITE_W * 64})...) }
+	if n := rows - len(p.th); n > 0 { p.th = append(p.th, make([]int32, n+len(p.th)/2+64)...) }
+}
+func (p *engine) siteNew(i int) int { return int(p.tb[i]) }
+func (p *engine) siteNewSet(i int, x int) { p.tb[i] = int32(x) }
+func (p *engine) siteOld(i int) int { return int(p.ob[i]) }
+func (p *engine) siteOldSet(i int, x int) { p.ob[i] = int32(x) }
+${shared.siteFamily(ir, E)}
+// Rows mid.. (to the table's end) move down to lo, over the rows lo..mid-1 of a candidate they beat.
+func (p *engine) rowsDown(lo, mid int) {
+	if mid == lo { return }
+	hi := p.tn
+	if hi > mid { p.siteMove(lo, mid, hi); copy(p.th[lo:], p.th[mid:hi]) }
+	p.tn = lo + hi - mid
+}
+// Old row r taken as the node at the position: its rows copied, the position after it; its node,
+// or -1 when it cannot be taken. After the edit its node is moved in place (siteShift: once per edit).
+func (p *engine) siteAdopt(r int) int32 {
+	h := p.oh[r]
+	td, bd := 0, 0
+	if p.pos >= p.rSuf && (p.rTd != 0 || p.rBd != 0) {
+		how := p.siteShift(r)
+		if how < 0 { return -1 }
+		if how > 0 { shiftHandle(p.nodes, &p.kids, h, p.rBd, p.rTd) }
+		td, bd = p.rTd, p.rBd
+	}
+	size := p.siteCopy(r, p.tn, td, bd)
+	copy(p.th[p.tn:p.tn+size], p.oh[r-size+1:r+1])
+	q := (p.tn + size - 1) * ${SITE_W}
+	if e := int(p.tb[q+2]); e > p.maxLook { p.maxLook = e }
+	p.tn += size
+	p.pos = int(p.tb[q+1])
+	return h
+}
+// After a site's call of rule rid from token s0 (the table then t0 rows; svM / svP the look extent
+// before it): the row of its node h (an empty node has none: nothing of it could be adopted), and
+// the look extent folded back.
+func (p *engine) siteDone(h int32, rid, s0, t0, svM, svP int) {
+	ext := p.pos
+	if l := p.lookEnd(); l > ext { ext = l }
+	if h >= 0 && p.pos > s0 {
+		nd := &p.nodes[h]
+		p.siteRow(p.tn, s0, p.pos, ext, p.tn-t0+1, int(nd.Offset), int(nd.End), 0, 0, rid, 1)
+		p.th[p.tn] = h
+		p.tn++
+	}
+	if svP > svM { svM = svP }
+	if ext > svM { svM = ext }
+	p.maxLook = svM
+}
+// A site's call of a rule: not recording, the call; else the old row that starts here adopted, or the
+// call and its node's row.
+${ir.sites!.rules.map((name, i) => `func (p *engine) site${name}() int32 {
+	if !p.rec { return p.parse${name}() }
+	if p.ob != nil {
+		if r := p.siteFind(p.oi, p.pos, ${i + 1}, p.rPrefix, p.rSuf, p.rTd); r >= 0 { if h := p.siteAdopt(r); h >= 0 { return h } }
+	}
+	s0, t0, svM, svP := p.pos, p.tn, p.maxLook, p.peekEnd
+	p.lookReset()
+	h := p.parse${name}()
+	p.siteDone(h, ${i + 1}, s0, t0, svM, svP)
+	return h
+}`).join('\n')}
+// A document's table: its rows, their nodes and its start index (ok false: no tree to adopt from),
+// and the buffers of the table before it, for the next parse.
+type siteDoc struct { tb, th []int32; ti []int; ok bool; freeTb, freeTh []int32 }
+// Before a document's parse: it records a table, and adopts from the document's (old) for the edit
+// given by the tokens kept before it, the first new token after it and its deltas.
+func (p *engine) siteBegin(st *siteDoc, old bool, prefix, sufStart, tokDelta, byteDelta int) {
+	p.rec = true
+	p.ob, p.oh, p.oi = nil, nil, nil
+	if old && st.ok { p.ob, p.oh, p.oi = st.tb, st.th, st.ti }
+	p.rPrefix, p.rSuf, p.rTd, p.rBd = prefix, sufStart, tokDelta, byteDelta
+	p.tb, p.th, p.tn = st.freeTb[:cap(st.freeTb)], st.freeTh[:cap(st.freeTh)], 0
+	st.freeTb, st.freeTh = nil, nil
+}
+// After it: an accepted parse's table becomes the document's (the nodes the edit reused are
+// returned); a rejected one leaves the document none.
+func (p *engine) siteEnd(st *siteDoc, accepted bool, nToks int) int {
+	reused := 0
+	if accepted {
+		idx, adopted := p.siteIndex(p.tn, nToks)
+		st.freeTb, st.freeTh = st.tb, st.th
+		st.tb, st.th, st.ti, st.ok = p.tb, p.th, idx, true
+		reused = adopted
+	} else {
+		st.freeTb, st.freeTh = p.tb, p.th
+		st.tb, st.th, st.ti, st.ok = nil, nil, nil, false
+	}
+	p.rec = false
+	p.ob, p.oh, p.oi, p.tb, p.th, p.tn = nil, nil, nil, nil, nil, 0
+	return reused
+}
+` : '';
+  const reuseFns = topReuse ? `${reclaimFns}func (p *engine) shiftSubtree(id int32, byteDelta, tokDelta int) {
 	if id < 0 { panic("shiftSubtree on leaf") }
 	nd := &p.nodes[id]
 	nd.Offset = uint32(int32(nd.Offset) + int32(byteDelta))
@@ -2041,6 +2160,12 @@ ${parseFresh}
 \t\td.entries = append([]EntryMeta(nil), p.entries...)
 \t\treused = 0
 \t}`
+    : SITES
+    // The parse that adopts is the parse: what it rejects is rejected (no second parse). Nothing is
+    // adopted from a document without a tree, or whose arena is due for a reclaim (a parse afresh).
+    ? `\tp.siteBegin(&d.st, d.root >= 0 && !p.shouldReclaim(d.root), prefix, newN-suffix, newN-oldN, len(d.text)-len(oldText))
+${parseFresh}
+\treused := p.siteEnd(&d.st, d.root >= 0, newN)`
     : `\treused := 0
 ${parseFresh}`;
   const treeEqFn = `
@@ -2109,10 +2234,10 @@ ${ir.indent ? `		t[i].Fl = (m.Flags >> 3) & ${TOK_COMMENT | TOK_FLOW}
 ` : ''}	}
 	return t
 }
-${treeEqFn}${reuseFns}
+${treeEqFn}${reuseFns}${siteFns}
 // A Doc owns its tree: its engine (e) keeps the arena, parse stream and reuse metadata across
 // edits, and b (the caller's CstBuilder under NewDocWith) is pointed at that tree after each call.
-type Doc struct { text string; root int32; toks []alignMeta; lexErr *LexError; align *Align; validate bool; b *CstBuilder; e engine${topReuse ? '; entries []EntryMeta' : ''} }
+type Doc struct { text string; root int32; toks []alignMeta; lexErr *LexError; align *Align; validate bool; b *CstBuilder; e engine${topReuse ? '; entries []EntryMeta' : ''}${SITES ? '; st siteDoc' : ''} }
 func (d *Doc) publish() { d.b.Nodes, d.b.Kids, d.b.Toks = d.e.nodes, d.e.kids, d.e.toks }
 func NewDoc(src string) *Doc { return newDocCst(src, &CstBuilder{}) }
 func newDocCst(src string, b *CstBuilder) *Doc {
@@ -2127,8 +2252,8 @@ func newDocCst(src string, b *CstBuilder) *Doc {
 	// The arena grows as the parse fills it, as in ParseWith and in every target: a node or kid count
 	// estimated from the token count is neither a fit nor a bound (6183a29, PR #126).
 	d.e.nodes, d.e.kids = b.Nodes[:0], b.Kids[:0]
-	d.root = d.e.parse(src, toks)
-${topReuse ? '\td.entries = append([]EntryMeta(nil), d.e.entries...)\n' : ''}\treturn d
+${SITES ? '\td.e.siteBegin(&d.st, false, 0, 0, 0, 0)\n' : ''}	d.root = d.e.parse(src, toks)
+${SITES ? '\td.e.siteEnd(&d.st, d.root >= 0, len(toks))\n' : ''}${topReuse ? '\td.entries = append([]EntryMeta(nil), d.e.entries...)\n' : ''}\treturn d
 }
 // CstJSON renders the Doc's current tree ("" when its text does not parse).
 func (d *Doc) CstJSON() string {
@@ -3948,7 +4073,7 @@ type TotalDoc struct {
 	text string; toks []alignMeta; lexErr *LexError; hard *lexErr; align *TotalAlign; validate bool
 	// the tree: the strict parse's in e (root >= 0; no diagnostic, so the next edit may reuse it, as
 	// Doc's), or else the total parse's in rb (rroot, when rtree)
-	e engine; root int32${ir.reuse ? '; entries []EntryMeta' : ''}
+	e engine; root int32${ir.reuse ? '; entries []EntryMeta' : ''}${SITES ? '; st siteDoc' : ''}
 	rb CstBuilder; rroot int32; rtree bool
 	errs []Diagnostic; strict *Diagnostic
 	// soft: the total lex found an error it continued past; its strict error (strictOfW) is computed when asked
@@ -4018,7 +4143,7 @@ func (d *TotalDoc) Edit(edits []Edit) {
 // reparse parses the document's tokens after the text oldText (oldToks) changed into its text
 // (hasOld: an edit): the top-level entries it reused.
 func (d *TotalDoc) reparse(oldText string, oldToks []alignMeta, hasOld bool) int {
-${ir.reuse ? '\toldRoot := d.root\n' : ''}	d.root, d.rtree, d.errs, d.strict, d.soft, d.softStrict = -1, false, nil, nil, false, nil
+${ir.reuse || SITES ? '\toldRoot := d.root\n' : ''}	d.root, d.rtree, d.errs, d.strict, d.soft, d.softStrict = -1, false, nil, nil, false, nil
 	if d.hard != nil {
 		// ParseTotal's: no root, and parse()'s error (the strict lex's)
 		e := d.hard
@@ -4042,8 +4167,14 @@ ${ir.reuse ? '\toldRoot := d.root\n' : ''}	d.root, d.rtree, d.errs, d.strict, d.
 				return n
 			}
 		}` : ''}
-		d.root = p.parse(d.text, toks)${ir.reuse ? '\n\t\td.entries = append([]EntryMeta(nil), p.entries...)' : ''}
-		if d.root >= 0 { return 0 }
+${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before the edit adopted from
+		if oldRoot >= 0 && hasOld && !p.shouldReclaim(oldRoot) {
+			oldN, newN, prefix, suffix := computeAlignCore(oldText, oldToks, d.text, d.toks)
+			p.siteBegin(&d.st, true, prefix, newN-suffix, newN-oldN, len(d.text)-len(oldText))
+		} else { p.siteBegin(&d.st, false, 0, 0, 0, 0) }
+		d.root = p.parse(d.text, toks)
+		if n := p.siteEnd(&d.st, d.root >= 0, len(toks)); d.root >= 0 { return n }` : `		d.root = p.parse(d.text, toks)${ir.reuse ? '\n\t\td.entries = append([]EntryMeta(nil), p.entries...)' : ''}
+		if d.root >= 0 { return 0 }`}
 	}
 	// the total parse of the document's tokens, in rb
 	b := &d.rb
@@ -4181,6 +4312,7 @@ export const goTarget = defineParserTarget({
     const lexText = opts.recovery ? goTotalParam(lexer(ir, ids, shared, true)) : lexer(ir, ids, shared, false);
     const ar = buildArenaIdPlan(ir, ids);
     const reuse = ir.reuse;
+    SITES = hasSites(ir);
     const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
       if (r.kind === 'pratt') return prattRule(r, ir, ids, ar);
       if (reuse && r.name === ir.entry) return rdEntryWithReuse(r, reuse, ids, ar);
@@ -4270,7 +4402,7 @@ type postOp struct{ lbp int; tgt bool; ok bool }
 // independent (and safe from concurrent goroutines); a single Doc is not safe for concurrent use.
 // mark: the position, scratch length and arena (or builder checkpoint) lengths a construct that
 // may have to undo what it tries starts from (engine.mark / reset, parserW.mark / reset).
-type mark struct{ pos, sb, nb, kb int }
+type mark struct{ pos, sb, nb, kb${SITES ? ', tn' : ''} int }
 type engine struct {
 \tcursor
 \tcapped bool
@@ -4281,7 +4413,18 @@ type engine struct {
 \tkids []int32
 \tscratch []int32
 \tarenaBaseline int
-${reuse ? '\tentries []EntryMeta\n' : ''}}
+${reuse ? '\tentries []EntryMeta\n' : ''}${SITES ? `\t// Reuse sites (parser-ir.ts SitePlan): the row table of the parse running (tb: ${SITE_W} ints per row, th:
+\t// the rows' nodes; tn rows are alive), recorded while rec; the document's table before the edit
+\t// (ob nil: nothing to adopt), its nodes, its start index, and the edit (the tokens kept before it, the
+\t// first new token after it, the token and text deltas).
+\trec bool
+\tkidsBaseline int
+\ttb, th []int32
+\ttn int
+\tob, oh []int32
+\toi []int
+\trPrefix, rSuf, rTd, rBd int
+` : ''}}
 const arenaCompactK = 4
 
 ${renderArenaTablesGo(opts.recovery ? withReservedRules(ar) : ar, ids)}
@@ -4506,10 +4649,15 @@ func (p *engine) parse(src string, t []Tok) int32 {
 \tp.toks = t
 \tp.pos = 0
 \tp.lookReset()
-\tp.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.scratch = p.scratch[:0]
+${SITES ? `\t// A parse that adopts (reuse sites: p.ob) keeps the arena: the old tree's nodes are adopted where they
+\t// are, and the baseline stays that of the last parse afresh.
+\tif p.ob == nil { p.nodes = p.nodes[:0]; p.kids = p.kids[:0] }; p.scratch = p.scratch[:0]; p.tn = 0
+\troot := p.parse${ir.entry}()
+\tif p.ob == nil { p.arenaBaseline = len(p.nodes); p.kidsBaseline = len(p.kids) }
+` : `\tp.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.scratch = p.scratch[:0]
 \troot := p.parse${ir.entry}()
 \tp.arenaBaseline = len(p.nodes)
-\t// Full-consumption guard (mirrors the TS wrapper): a partial parse is a reject, not a
+`}\t// Full-consumption guard (mirrors the TS wrapper): a partial parse is a reject, not a
 \t// tree. Without this, Doc keeps a partial root after a rejecting edit and the next
 \t// edit's reuse path resurrects it as if it were a valid old tree.
 \tif root >= 0 && p.pos != len(p.toks) { return -1 }

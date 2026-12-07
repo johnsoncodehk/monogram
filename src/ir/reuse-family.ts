@@ -9,11 +9,15 @@
 // one had from the entry's start: `oldN - tokStart == newN - pos` (tokens left, read in place; no
 // per-edit array, 25f7e51).
 //
+// TRANSITION: this top-level mechanism (EntryMeta, REUSE_FNS, each target's tryReuseW) serves the
+// grammars with a ReusePlan; a grammar without one uses reuse sites (SITE_FNS below). Exit: landing
+// 4, `land/tree-reuse-unify`, expresses the plans as sites and deletes it (parser-ir.ts SitePlan).
+//
 // Boundary: the parse of one entry, the shifting of adopted handles and the building of the new
 // root are each target's engine and builder; this family decides which entries are kept, where
 // the re-parse starts, and when an entry is adopted or none can be any more.
 
-import { type ParserIR, hasAdjacentSteps } from './parser-ir.ts';
+import { type ParserIR, hasAdjacentSteps, hasSites, SITE_W } from './parser-ir.ts';
 import { type Expr, type Fn, type Lowering, type MetaFlag, type RecordDecl, type Stmt, printFns } from './algo-ir.ts';
 import { relexMode } from './relex-family.ts';
 
@@ -28,6 +32,7 @@ const bin = (op: (Expr & { k: 'bin' })['op'], a: Expr, b: Expr): Expr => ({ k: '
 const len = (e: Expr): Expr => ({ k: 'len', e });
 const fld = (list: string, i: Expr, f: string): Expr => ({ k: 'field', e: { k: 'at', list: v(list), i }, f });
 const ret = (...es: Expr[]): Stmt => ({ k: 'return', es });
+const call = (fn: string, ...args: Expr[]): Expr & { k: 'call' } => ({ k: 'call', fn, args });
 
 // The entries kept before the edit, [0, prefixLen): those whose parse read only the unchanged
 // prefix tokens (ext <= prefix); and where the suffix candidates start, [suffixStart, len): the
@@ -87,7 +92,6 @@ const reuseGaveUp: Fn = {
 };
 
 const ENTRY = 'rec_EntryMeta' as const;
-const call = (fn: string, ...args: Expr[]): Expr & { k: 'call' } => ({ k: 'call', fn, args });
 const recField = (e: Expr, f: string): Expr => ({ k: 'field', e, f });
 
 // An adopted entry moved by the edit: its tokens by tokDelta, its text by byteDelta.
@@ -207,6 +211,175 @@ const computeAlignCore = (tokFl: boolean, adj: boolean): Fn => ({
   ],
 });
 
+// ── REUSE SITES (parser-ir.ts SitePlan): the row table ──
+// A row is SITE_W ints: the node's tokens [tokStart, tokEnd), ext (one past the furthest token its
+// parse read), size (the rows of its subtree, itself included: rows are post-order, so they are the
+// size - 1 rows before it), the slot's span (off, end, headOff, headEnd), the site rule's row id,
+// and flags: the slot's kind (0: the builder dropped the node, 1: one handle, 2: several) plus
+// 4 x the edit mark of an OLD row (1: this edit shifted its handle, 2: an ancestor's shift moved
+// it) plus 16 on a NEW row an edit adopted. The handles are a parallel list each target keeps.
+// Sub-rows exist only under a one-handle row: the builder's shift moves that subtree in place.
+const T = { start: 0, end: 1, ext: 2, size: 3, off: 4, endOff: 5, headOff: 6, headEnd: 7, rid: 8, flags: 9 } as const;
+const W = n(SITE_W);
+// A row's first int: 10 r as two shifts (the algorithm IR has no multiplication).
+const rowAt = (r: Expr): Expr => bin('add', bin('shl', r, n(3)), bin('shl', r, n(1)));
+// The tables are the engine's (each target's own ints: a typed array, a slice, a Vec): `tb` the table
+// of the parse running, `old` the document's before the edit. The family reads and writes them
+// through these externs only.
+const SITE_EXTERNS: Fn[] = [
+  { name: 'siteRoom', doc: '', params: [{ name: 'rows', ty: 'int' }], ret: [], body: [], extern: true, method: true },
+  { name: 'siteNew', doc: '', params: [{ name: 'i', ty: 'int' }], ret: ['int'], body: [], extern: true, method: true, reads: true },
+  { name: 'siteNewSet', doc: '', params: [{ name: 'i', ty: 'int' }, { name: 'x', ty: 'int' }], ret: [], body: [], extern: true, method: true },
+  { name: 'siteOld', doc: '', params: [{ name: 'i', ty: 'int' }], ret: ['int'], body: [], extern: true, method: true, reads: true },
+  { name: 'siteOldSet', doc: '', params: [{ name: 'i', ty: 'int' }, { name: 'x', ty: 'int' }], ret: [], body: [], extern: true, method: true },
+];
+const TABLE = { tb: ['siteNew', 'siteNewSet'], old: ['siteOld', 'siteOldSet'] } as const;
+const cell = (list: 'tb' | 'old', o: Expr, f: number): Expr => call(TABLE[list][0], f === 0 ? o : bin('add', o, n(f)));
+const setCell = (list: 'tb' | 'old', o: Expr, f: number, e: Expr): Stmt => ({ k: 'run', call: call(TABLE[list][1], f === 0 ? o : bin('add', o, n(f)), e) });
+
+// Row `at` of the table: a node a site made.
+const siteRow: Fn = {
+  name: 'siteRow',
+  doc: '',
+  method: true,
+  params: [{ name: 'at', ty: 'int' }, ...['tokStart', 'tokEnd', 'ext', 'size', 'off', 'end', 'headOff', 'headEnd', 'rid', 'kind'].map((name) => ({ name, ty: 'int' as const }))],
+  ret: [],
+  body: [
+    { k: 'run', call: call('siteRoom', bin('add', v('at'), n(1))) },
+    { k: 'let', name: 'o', ty: 'int', init: rowAt(v('at')) },
+    ...['tokStart', 'tokEnd', 'ext', 'size', 'off', 'end', 'headOff', 'headEnd', 'rid', 'kind'].map((name, f): Stmt => setCell('tb', v('o'), f, v(name))),
+  ],
+};
+
+// The old row a site at token `pos` may adopt for rule `rid`, or -1. Before the edit (pos < prefix)
+// the old row at the same token, when its parse read only unchanged tokens (ext <= prefix: a node's
+// end can be decided by tokens after it, so its own tokens are not enough); after it
+// (pos >= sufStart) the old row at the token the edit moved here. `idx` (siteIndex) gives the
+// outermost row that starts at an old token.
+const siteFind: Fn = {
+  name: 'siteFind',
+  doc: '',
+  method: true,
+  params: [{ name: 'idx', ty: 'ints' }, { name: 'pos', ty: 'int' }, { name: 'rid', ty: 'int' }, { name: 'prefix', ty: 'int' }, { name: 'sufStart', ty: 'int' }, { name: 'tokDelta', ty: 'int' }],
+  ret: ['int'],
+  body: [
+    { k: 'let', name: 'i', ty: 'int', init: v('pos') },
+    { k: 'if', c: bin('ge', v('pos'), v('prefix')), then: [
+      { k: 'if', c: bin('lt', v('pos'), v('sufStart')), then: [ret(n(-1))] },
+      { k: 'set', name: 'i', e: bin('sub', v('pos'), v('tokDelta')) },
+    ] },
+    { k: 'if', c: bin('or', bin('lt', v('i'), n(0)), bin('ge', v('i'), len(v('idx')))), then: [ret(n(-1))] },
+    { k: 'let', name: 'r', ty: 'int', init: bin('sub', { k: 'at', list: v('idx'), i: v('i') }, n(1)) },
+    { k: 'if', c: bin('lt', v('r'), n(0)), then: [ret(n(-1))] },
+    { k: 'let', name: 'o', ty: 'int', init: rowAt(v('r')) },
+    { k: 'if', c: bin('ne', cell('old', v('o'), T.rid), v('rid')), then: [ret(n(-1))] },
+    { k: 'if', c: bin('and', bin('lt', v('pos'), v('prefix')), bin('gt', cell('old', v('o'), T.ext), v('prefix'))), then: [ret(n(-1))] },
+    ret(v('r')),
+  ],
+};
+
+// An old row about to be adopted after the edit, its handle to be moved by the edit's deltas:
+// 1: shift its handle now (it and its sub-rows are marked); 0: it is moved already (shifted before
+// in this edit: its handle was replaced then; or inside a subtree shifted before); -1: do not adopt
+// it (a sub-row was shifted on its own, so shifting this one would move that node twice; or a
+// several-handle row inside a shifted subtree, whose leaf handles the shift may have replaced).
+const siteShift: Fn = {
+  name: 'siteShift',
+  doc: '',
+  method: true,
+  params: [{ name: 'r', ty: 'int' }],
+  ret: ['int'],
+  body: [
+    { k: 'let', name: 'o', ty: 'int', init: rowAt(v('r')) },
+    { k: 'let', name: 'f', ty: 'int', init: cell('old', v('o'), T.flags) },
+    { k: 'let', name: 'mark', ty: 'int', init: bin('shr', v('f'), n(2)) },
+    { k: 'if', c: bin('eq', v('mark'), n(1)), then: [ret(n(0))] },
+    { k: 'if', c: bin('eq', v('mark'), n(2)), then: [{ k: 'if', c: bin('eq', v('f'), n(10)), then: [ret(n(-1))] }, ret(n(0))] },
+    { k: 'let', name: 'from', ty: 'int', init: bin('add', bin('sub', v('r'), cell('old', v('o'), T.size)), n(1)) },
+    { k: 'for', v: 'q', from: v('from'), to: v('r'), body: [
+      { k: 'if', c: bin('eq', bin('shr', cell('old', rowAt(v('q')), T.flags), n(2)), n(1)), then: [ret(n(-1))] },
+    ] },
+    { k: 'for', v: 'q', from: v('from'), to: v('r'), body: [
+      { k: 'let', name: 'fo', ty: 'int', init: bin('add', rowAt(v('q')), n(T.flags)) },
+      { k: 'if', c: bin('lt', call('siteOld', v('fo')), n(4)), then: [{ k: 'run', call: call('siteOldSet', v('fo'), bin('add', call('siteOld', v('fo')), n(8))) }] },
+    ] },
+    setCell('old', v('o'), T.flags, bin('add', v('f'), n(4))),
+    ret(n(1)),
+  ],
+};
+
+// Old row r and its sub-rows become rows at.. of the new table, moved by the edit's deltas (0 before
+// the edit) and marked adopted; the rows copied.
+const siteCopy: Fn = {
+  name: 'siteCopy',
+  doc: '',
+  method: true,
+  params: [{ name: 'r', ty: 'int' }, { name: 'at', ty: 'int' }, { name: 'tokDelta', ty: 'int' }, { name: 'byteDelta', ty: 'int' }],
+  ret: ['int'],
+  body: [
+    { k: 'let', name: 'size', ty: 'int', init: cell('old', rowAt(v('r')), T.size) },
+    { k: 'run', call: call('siteRoom', bin('add', v('at'), v('size'))) },
+    { k: 'let', name: 'a', ty: 'int', init: rowAt(bin('add', bin('sub', v('r'), v('size')), n(1))) },
+    { k: 'let', name: 'b', ty: 'int', init: rowAt(v('at')) },
+    { k: 'for', v: '_k', from: n(0), to: v('size'), body: [
+      ...[T.start, T.end, T.ext].map((f): Stmt => setCell('tb', v('b'), f, bin('add', cell('old', v('a'), f), v('tokDelta')))),
+      setCell('tb', v('b'), T.size, cell('old', v('a'), T.size)),
+      ...[T.off, T.endOff, T.headOff, T.headEnd].map((f): Stmt => setCell('tb', v('b'), f, bin('add', cell('old', v('a'), f), v('byteDelta')))),
+      setCell('tb', v('b'), T.rid, cell('old', v('a'), T.rid)),
+      { k: 'let', name: 'f', ty: 'int', init: cell('old', v('a'), T.flags) },
+      setCell('tb', v('b'), T.flags, bin('add', bin('sub', v('f'), bin('shl', bin('shr', v('f'), n(2)), n(2))), n(16))),
+      { k: 'set', name: 'a', e: bin('add', v('a'), W) },
+      { k: 'set', name: 'b', e: bin('add', v('b'), W) },
+    ] },
+    ret(v('size')),
+  ],
+};
+
+// Rows [mid, hi) move down to lo: a longest-match winner's rows over the rows of the candidate it
+// beat (the child stack's slots move the same way).
+const siteMove: Fn = {
+  name: 'siteMove',
+  doc: '',
+  method: true,
+  params: [{ name: 'lo', ty: 'int' }, { name: 'mid', ty: 'int' }, { name: 'hi', ty: 'int' }],
+  ret: [],
+  body: [
+    { k: 'let', name: 'd', ty: 'int', init: rowAt(bin('sub', v('mid'), v('lo'))) },
+    { k: 'for', v: 'i', from: rowAt(v('mid')), to: rowAt(v('hi')), body: [
+      { k: 'run', call: call('siteNewSet', bin('sub', v('i'), v('d')), call('siteNew', v('i'))) },
+    ] },
+  ],
+};
+
+// An accepted parse's table becomes the document's: for each token the outermost live row that
+// starts there (its index + 1; rows are post-order, so the last one), the adopted marks cleared;
+// with it how many rows the edit adopted.
+const siteIndex: Fn = {
+  name: 'siteIndex',
+  doc: '',
+  method: true,
+  params: [{ name: 'rows', ty: 'int' }, { name: 'toks', ty: 'int' }],
+  ret: ['ints', 'int'],
+  body: [
+    { k: 'let', name: 'idx', ty: 'ints', init: { k: 'newList', ty: 'ints', cap: bin('add', v('toks'), n(1)) } },
+    { k: 'for', v: '_i', from: n(0), to: bin('add', v('toks'), n(1)), body: [{ k: 'push', list: 'idx', e: n(0) }] },
+    { k: 'let', name: 'adopted', ty: 'int', init: n(0) },
+    { k: 'let', name: 'o', ty: 'int', init: n(0) },
+    { k: 'for', v: 'r', from: n(0), to: v('rows'), body: [
+      { k: 'setAt', list: 'idx', i: cell('tb', v('o'), T.start), e: bin('add', v('r'), n(1)) },
+      { k: 'let', name: 'f', ty: 'int', init: cell('tb', v('o'), T.flags) },
+      { k: 'if', c: bin('ge', v('f'), n(16)), then: [
+        setCell('tb', v('o'), T.flags, bin('sub', v('f'), n(16))),
+        { k: 'set', name: 'adopted', e: bin('add', v('adopted'), n(1)) },
+      ] },
+      { k: 'set', name: 'o', e: bin('add', v('o'), W) },
+    ] },
+    ret(v('idx'), v('adopted')),
+  ],
+};
+
+export const SITE_FNS: Fn[] = [...SITE_EXTERNS, siteRow, siteFind, siteShift, siteCopy, siteMove, siteIndex];
+
 export const REUSE_FNS: Fn[] = [reuseBounds, reuseAdoptAt, reuseGaveUp, shiftEntryMeta, reuseEntries, reuseKids, reuseSpan];
 
 // The functions a grammar's Doc uses: every Doc aligns the streams (computeAlignCore); the reuse
@@ -218,4 +391,11 @@ export function reuseFamilyFns(ir: ParserIR): Fn[] {
 
 export function emitReuseFamily(ir: ParserIR, lowering: Lowering): string {
   return printFns(lowering, reuseFamilyFns(ir), [], [ENTRY_META]);
+}
+
+// The row-table functions of a grammar with reuse sites, as methods of the engine `lowering` names
+// (the engine prints the five externs).
+export function emitSiteFamily(ir: ParserIR, lowering: Lowering): string {
+  if (!hasSites(ir)) throw new Error(`reuse sites: grammar ${ir.grammarName} has none`);
+  return printFns(lowering, SITE_FNS, [], []);
 }
