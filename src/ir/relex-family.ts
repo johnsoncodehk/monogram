@@ -606,92 +606,101 @@ function inertStartFn(m: RelexMode): Fn {
 // newline flag, and an indent grammar's comment / multi-line-flow flags (`tokFl`: its sameLine
 // steps read them; a comment that replaces white space of its length changes only a flag).
 // With an `adjacent` step the parse of a token reads the gap before it, so an unchanged suffix token
-// keeps its gap too (`glued`: whether token i begins where token i - 1 ends).
-// ONE pair of loops, used twice: over two whole lists from nothing (computeAlignCore), and inside a
-// windowed relex step from what the window already gives (relexSplice): there the new list does not
-// exist yet, and its token i is read through `newAt`. The locals oldN, newN, prefix, suffix (of type
-// `ty`), oldText and newText are the caller's; prefix and suffix hold where the loops start.
-function alignLoops(m: { tokFl: boolean; adjacent: boolean }, ty: 'idx' | 'int', old: string, newAt: (i: Expr) => Expr): Stmt[] {
+// keeps its gap too (whether token i begins where token i - 1 ends).
+// ONE function (relexAlign) for both uses: over two whole lists from nothing (computeAlignCore), and
+// inside a windowed relex step from what the window already gives (relexSplice), where the new list
+// does not exist yet: its token i is read through relexNewAt (a kept token, one of the window's, or
+// an old token after the resync point moved by the edit's length change).
+const newAtFn = (): Fn => ({
+  name: 'relexNewAt',
+  doc: 'Token i of the new stream: toks up to rb, then win, then toks[i - tokDelta] moved by delta.',
+  params: [{ name: 'toks', ty: 'metas' }, { name: 'win', ty: 'metas' }, { name: 'rb', ty: 'int' }, { name: 'wn', ty: 'int' }, { name: 'tokDelta', ty: 'int' }, { name: 'delta', ty: 'int' }, { name: 'i', ty: 'int' }],
+  ret: ['meta'],
+  body: [
+    if_(le('i', 'rb'), [ret(at('toks', 'i'))]),
+    if_(le('i', add('rb', 'wn')), [ret(at('win', sub(sub('i', 'rb'), I(1))))]),
+    ret({ k: 'shiftMeta', m: at('toks', sub('i', 'tokDelta')), delta: x('delta') }),
+  ],
+});
+function relexAlignFn(m: RelexMode): Fn {
   const flagsNe: Expr = or(...(m.tokFl ? ['nl', 'cmt', 'flw'] as const : ['nl'] as const).map((fl) => ne(mf('o', fl), mf('m', fl))));
   const brk = (c: Expr): Stmt => if_(c, [BREAK]);
-  const oi = sub(sub('oldN', I(1)), 'suffix'), ni = sub(sub('newN', I(1)), 'suffix');
-  return [
-    while_(and(lt('prefix', 'oldN'), lt('prefix', 'newN')), [
-      let_('o', 'meta', at(old, 'prefix')),
-      let_('m', 'meta', newAt(x('prefix'))),
-      brk(or(ne(mi('o', 'kid'), mi('m', 'kid')), ne(mi('o', 'off'), mi('m', 'off')), ne(mi('o', 'end'), mi('m', 'end')), flagsNe)),
-      brk(ne(mtext('oldText', 'o'), mtext('newText', 'm'))),
-      set('prefix', add('prefix', I(1))),
-    ]),
-    // The length change is signed: both lengths are taken as int before the subtraction.
-    let_('newLen', 'int', len('newText')),
-    let_('lenDelta', 'int', sub('newLen', len('oldText'))),
-    let_('minN', ty, 'oldN'),
-    if_(lt('newN', 'minN'), [set('minN', 'newN')]),
-    // (a start past what the prefix leaves: the streams' ends overlap the prefix)
-    if_(gt(add('prefix', 'suffix'), 'minN'), [set('suffix', sub('minN', 'prefix'))]),
-    while_(lt(add('prefix', 'suffix'), 'minN'), [
-      let_('o', 'meta', at(old, oi)),
-      let_('m', 'meta', newAt(ni)),
-      brk(or(ne(mi('o', 'kid'), mi('m', 'kid')), flagsNe)),
-      ...(m.adjacent ? [
-        let_('oi', ty, oi),
-        let_('ni', ty, ni),
-        let_('og', 'bool', F),
-        if_(gt('oi', I(0)), [set('og', eq(mi('o', 'off'), mi(at(old, sub('oi', I(1))), 'end')))]),
-        let_('ng', 'bool', F),
-        if_(gt('ni', I(0)), [let_('mp', 'meta', newAt(sub('ni', I(1)))), set('ng', eq(mi('m', 'off'), mi('mp', 'end')))]),
-        brk(ne('og', 'ng')),
-      ] : []),
-      brk(or(ne(mi('m', 'off'), add(mi('o', 'off'), 'lenDelta')), ne(mi('m', 'end'), add(mi('o', 'end'), 'lenDelta')))),
-      brk(ne(mtext('oldText', 'o'), mtext('newText', 'm'))),
-      set('suffix', add('suffix', I(1))),
-    ]),
-  ];
+  const newAt = (i: Ex): Expr => call('relexNewAt', 'toks', 'win', 'rb', 'wn', 'tokDelta', 'delta', i);
+  return {
+    name: 'relexAlign',
+    doc: 'The tokens of toks the new stream (relexNewAt) has at its start and at its end, counted on from p0 and s0.',
+    params: [
+      { name: 'oldText', ty: 'str' }, { name: 'toks', ty: 'metas' }, { name: 'newText', ty: 'str' }, { name: 'win', ty: 'metas' },
+      { name: 'rb', ty: 'int' }, { name: 'wn', ty: 'int' }, { name: 'newN', ty: 'int' }, { name: 'delta', ty: 'int' }, { name: 'p0', ty: 'int' }, { name: 's0', ty: 'int' },
+    ],
+    ret: ['int', 'int'],
+    body: [
+      let_('oldN', 'int', len('toks')),
+      let_('tokDelta', 'int', sub('newN', 'oldN')),
+      let_('prefix', 'int', 'p0'),
+      while_(and(lt('prefix', 'oldN'), lt('prefix', 'newN')), [
+        let_('o', 'meta', at('toks', 'prefix')),
+        let_('m', 'meta', newAt('prefix')),
+        brk(or(ne(mi('o', 'kid'), mi('m', 'kid')), ne(mi('o', 'off'), mi('m', 'off')), ne(mi('o', 'end'), mi('m', 'end')), flagsNe)),
+        brk(ne(mtext('oldText', 'o'), mtext('newText', 'm'))),
+        set('prefix', add('prefix', I(1))),
+      ]),
+      // The length change is signed: both lengths are taken as int before the subtraction.
+      let_('newLen', 'int', len('newText')),
+      let_('lenDelta', 'int', sub('newLen', len('oldText'))),
+      let_('minN', 'int', 'oldN'),
+      if_(lt('newN', 'minN'), [set('minN', 'newN')]),
+      // (a start past what the prefix leaves: the streams' ends overlap the prefix)
+      let_('suffix', 'int', 's0'),
+      if_(gt(add('prefix', 'suffix'), 'minN'), [set('suffix', sub('minN', 'prefix'))]),
+      while_(lt(add('prefix', 'suffix'), 'minN'), [
+        let_('oi', 'int', sub(sub('oldN', I(1)), 'suffix')),
+        let_('ni', 'int', sub(sub('newN', I(1)), 'suffix')),
+        let_('o', 'meta', at('toks', 'oi')),
+        let_('m', 'meta', newAt('ni')),
+        brk(or(ne(mi('o', 'kid'), mi('m', 'kid')), flagsNe)),
+        ...(m.adjacent ? [
+          let_('og', 'bool', F),
+          if_(gt('oi', I(0)), [set('og', eq(mi('o', 'off'), mi(at('toks', sub('oi', I(1))), 'end')))]),
+          let_('ng', 'bool', F),
+          if_(gt('ni', I(0)), [let_('mp', 'meta', newAt(sub('ni', I(1)))), set('ng', eq(mi('m', 'off'), mi('mp', 'end')))]),
+          brk(ne('og', 'ng')),
+        ] : []),
+        brk(or(ne(mi('m', 'off'), add(mi('o', 'off'), 'lenDelta')), ne(mi('m', 'end'), add(mi('o', 'end'), 'lenDelta')))),
+        brk(ne(mtext('oldText', 'o'), mtext('newText', 'm'))),
+        set('suffix', add('suffix', I(1))),
+      ]),
+      ret('prefix', 'suffix'),
+    ],
+  };
 }
 
 export const COMPUTE_ALIGN = 'computeAlignCore';
-const computeAlignFn = (m: RelexMode): Fn => ({
+const computeAlignFn = (): Fn => ({
   name: COMPUTE_ALIGN,
-  doc: 'The alignment of two token streams, computed over both: (old count, new count, tokens equal at the start, tokens equal at the end).\nA windowed relex derives the same two numbers from its window (relexSplice): this is what a document with validation on checks them against.',
+  doc: 'The alignment of two token streams: (old count, new count, tokens equal at the start, at the end).',
   params: [{ name: 'oldText', ty: 'str' }, { name: 'oldToks', ty: 'metas' }, { name: 'newText', ty: 'str' }, { name: 'newToks', ty: 'metas' }],
   ret: ['idx', 'idx', 'idx', 'idx'],
   body: [
     let_('oldN', 'idx', len('oldToks')),
     let_('newN', 'idx', len('newToks')),
-    let_('prefix', 'idx', I(0)),
-    let_('suffix', 'idx', I(0)),
-    ...alignLoops(m, 'idx', 'oldToks', (i) => at('newToks', i)),
+    // the new stream is the list itself: a window from the first token to the last
+    { k: 'letCall', names: ['prefix', 'suffix'], call: call('relexAlign', 'oldText', 'oldToks', 'newText', 'newToks', I(-1), 'newN', 'newN', I(0), I(0), I(0)) },
     ret('oldN', 'newN', 'prefix', 'suffix'),
-  ],
-});
-
-// Token i of the list a windowed step is about to make, read before it exists: a kept token, one of
-// the window's, or an old token after the resync point moved by the edit's length change.
-const newAtFn = (): Fn => ({
-  name: 'relexNewAt',
-  doc: 'Token i of the stream a relex step makes of toks: kept up to rb, then the wn tokens of win, then toks[i - tokDelta] moved by delta.',
-  params: [{ name: 'toks', ty: 'metas' }, { name: 'win', ty: 'metas' }, { name: 'rb', ty: 'int' }, { name: 'wn', ty: 'int' }, { name: 'tokDelta', ty: 'int' }, { name: 'delta', ty: 'int' }, { name: 'i', ty: 'int' }],
-  ret: ['meta'],
-  body: [
-    if_(le('i', 'rb'), [ret({ k: 'shiftMeta', m: at('toks', 'i'), delta: I(0) })]),
-    if_(le('i', add('rb', 'wn')), [ret({ k: 'shiftMeta', m: at('win', sub(sub('i', 'rb'), I(1))), delta: I(0) })]),
-    ret({ k: 'shiftMeta', m: at('toks', sub('i', 'tokDelta')), delta: x('delta') }),
   ],
 });
 
 // The end of a windowed step: the document's two lists changed IN PLACE (the old tokens (rb, oIdx]
 // replaced by the window's, every token after them moved by delta in one pass over both lists), and
 // the step's alignment, taken from the window instead of computed over the file: the tokens up to
-// rb are kept and the ones after oIdx are the old ones moved, so the loops of computeAlignCore
-// start there and go on over the window's own tokens (an edit that leaves a token of the window as
-// it was). It is computed before the lists change, the new stream read through relexNewAt, and
-// equals computeAlignCore's over the old and the new list (relexEdits checks that when asked).
-function relexSpliceFn(m: RelexMode): Fn {
-  const newAt = (i: Expr): Expr => call('relexNewAt', 'toks', 'win', 'rb', 'wn', 'tokDelta', 'delta', i);
+// rb are kept and the ones after oIdx are the old ones moved, so relexAlign starts there and goes
+// on over the window's own tokens (an edit that leaves a token of the window as it was). It runs
+// before the lists change, and its result is computeAlignCore's over the old and the new list
+// (relexEdits checks that when asked).
+function relexSpliceFn(): Fn {
   return {
     name: 'relexSplice',
-    doc: 'The end of a relex step: the window (win, and its tokens: the first of scratch) put in place of the old tokens (rb, oIdx] of both lists,\nthe tokens after it moved by delta. Returns the lists and the step\'s alignment (tokens equal at the start, at the end), as computeAlignCore would compute it.',
+    doc: 'A relex step\'s end: the window replaces the old tokens (rb, oIdx] of both lists in place, the tokens after it move by delta.\nReturns the lists and the step\'s alignment.',
     params: [
       { name: 'oldText', ty: 'str' }, { name: 'toks', ty: 'metas', take: true }, { name: 'tk', ty: 'toks', take: true }, { name: 'newText', ty: 'str' },
       { name: 'win', ty: 'metas' }, { name: 'scratch', ty: 'toks' }, { name: 'rb', ty: 'int' }, { name: 'oIdx', ty: 'int' }, { name: 'delta', ty: 'int' },
@@ -701,10 +710,7 @@ function relexSpliceFn(m: RelexMode): Fn {
       let_('oldN', 'int', len('toks')),
       let_('wn', 'int', len('win')),
       let_('newN', 'int', sub(add(add('rb', 'wn'), 'oldN'), 'oIdx')),
-      let_('tokDelta', 'int', sub('newN', 'oldN')),
-      let_('prefix', 'int', add('rb', I(1))),
-      let_('suffix', 'int', sub(sub('oldN', 'oIdx'), I(1))),
-      ...alignLoops(m, 'int', 'toks', newAt),
+      { k: 'letCall', names: ['prefix', 'suffix'], call: call('relexAlign', 'oldText', 'toks', 'newText', 'win', 'rb', 'wn', 'newN', 'delta', add('rb', I(1)), sub(sub('oldN', 'oIdx'), I(1))) },
       { k: 'spliceIn', list: 'toks', a: add('rb', I(1)), b: add('oIdx', I(1)), from: x('win'), n: x('wn') },
       { k: 'spliceIn', list: 'tk', a: add('rb', I(1)), b: add('oIdx', I(1)), from: x('scratch'), n: x('wn') },
       if_(ne('delta', I(0)), [
@@ -822,9 +828,8 @@ function windowRelexStepFn(m: RelexMode): Fn {
   return {
     name: nm(m, 'windowRelexStep'),
     doc: 'One edit: keep tokens before the anchor, relex from the anchor with restored lexer state,\n' +
-      'and adopt the old suffix, moved, at the first token past the edit whose state matches.\n' +
-      'The document\'s two lists (oldToks, and oldTk: one token per meta) are taken and changed in place (relexSplice).\n' +
-      'Returns (meta, tokens, tokens relexed, tokens equal at the start, at the end, the lexer error or none); with an error the lists are as they were.',
+      'and adopt the old suffix, moved, at the first token past the edit whose state matches (relexSplice: in place).\n' +
+      'Returns (meta, tokens, tokens relexed, the alignment, the lexer error or none).',
     params: [
       { name: 'oldText', ty: 'str' }, { name: 'oldToks', ty: 'metas', take: true }, { name: 'oldTk', ty: 'toks', take: true }, { name: 'newText', ty: 'str' },
       { name: 'start', ty: 'int' }, { name: 'end', ty: 'int' }, { name: 'ins', ty: 'str' },
@@ -884,7 +889,7 @@ export const RELEX_EDITS_TOTAL = 'relexEditsTotal';
 // The last edit's text is not built (one edit: no text at all).
 const checkEditsFn = (): Fn => ({
   name: 'checkEdits',
-  doc: 'Rejects a malformed edit of the list (editRange, each edit against the text the ones before it leave) before anything is changed.',
+  doc: 'Rejects a malformed edit (editRange) before anything changes.',
   params: [{ name: 'text', ty: 'str' }, { name: 'edits', ty: 'edits' }],
   ret: [],
   body: [
@@ -902,7 +907,7 @@ const checkEditsFn = (): Fn => ({
 const copyMetas = (name: string, from: string): Stmt[] => [for_('j', I(0), len(from), [push(name, { k: 'shiftMeta', m: at(from, 'j'), delta: I(0) })])];
 
 function relexEditsFn(m: RelexMode): Fn {
-  const doc = 'Apply edits to a document\'s (text, meta, tokens): returns (new text, meta, tokens, tokens relexed, tokens equal at the start, at the end,\nwhether the alignment is the computed one (true unless check found otherwise), the lexer error or none).\nThe tokens are the lexer\'s, one per meta. A malformed edit is rejected before anything changes. With a lexer error the lists are unspecified.';
+  const doc = 'Apply edits to a document\'s (text, meta, tokens): returns (new text, meta, tokens, tokens relexed, the alignment\'s prefix and suffix,\nwhether check found it to be the computed one, the lexer error or none). With a lexer error the lists are unspecified.';
   const params: Fn['params'] = [{ name: 'text', ty: 'str' }, { name: 'toks', ty: 'metas', take: true }, { name: 'tk', ty: 'toks', take: true }, { name: 'edits', ty: 'edits' }, { name: 'check', ty: 'bool' }];
   const retTy: Ty[] = ['str', 'metas', 'toks', 'int', 'idx', 'idx', 'bool', ERR];
   if (!m.window) {
@@ -978,7 +983,7 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
   if (!perToken(m)) fns.push(toMetaFn(m.tokFl));
   if (m.elements) fns.push(relexDepthFn());
   if (m.root) fns.push(rootDepthFn());
-  fns.push(scanMetaToksFn(m), checkStreamEqFn(m), ...editExterns(), editRangeFn(), applyEditsFn(), computeAlignFn(m));
+  fns.push(scanMetaToksFn(m), checkStreamEqFn(m), ...editExterns(), editRangeFn(), applyEditsFn(), newAtFn(), relexAlignFn(m), computeAlignFn());
   if (m.window) {
     fns.push(findTokAtOffKindFn());
     if (m.regex) fns.push(reconstructParensFn(), parenStacksEqFn());
@@ -990,7 +995,7 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
       fns.push(...(m.look.arms.length ? [readsBeforeFn(m)] : []), ...(m.look.over.length ? [overEndFn(m, u)] : []), inReachFn(m, u));
     }
     if (m.inert) fns.push(inertStartFn(m));
-    fns.push(newAtFn(), relexSpliceFn(m), windowRelexStepFn(m), checkEditsFn());
+    fns.push(relexSpliceFn(), windowRelexStepFn(m), checkEditsFn());
   }
   fns.push(relexEditsFn(m));
   return { fns, sets: u.sets };

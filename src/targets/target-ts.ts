@@ -2037,8 +2037,7 @@ function shift_align(m: AlignMeta, delta: number): AlignMeta {
   return { off: m.off + delta, end: m.end + delta, kid: m.kid, pd: m.pd, fd: m.fd, flags: m.flags, td: m.td };
 }
 // A document's token moved by delta (mk_tok's field order: one object shape for every Tok), and token equality.
-// list with its elements [a, b) replaced by the first n of from: in place (the elements after b move once) unless the
-// window is large (a splice passes one argument per element: a window to the end of a large text is joined instead).
+// list with [a, b) replaced by from[0, n): in place, unless n is large (a splice passes one argument per element).
 function list_splice<T>(list: T[], a: number, b: number, from: T[], n: number): T[] {
   if (n === b - a) { for (let i = 0; i < n; i++) list[a + i] = from[i]; return list; }
   if (n <= 4096) { list.splice(a, b - a, ...(n === from.length ? from : from.slice(0, n))); return list; }

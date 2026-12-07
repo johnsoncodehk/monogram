@@ -682,7 +682,7 @@ a token or a metadata entry read from a document is valid only until its next ed
 The edit's ALIGNMENT (how many tokens at the start and at the end of the old stream are in the new
 one: what tree reuse may adopt) comes from the same step, not from a comparison of the two streams
 over the file: the tokens up to the anchor are kept and the ones after the resync point are the old
-ones moved, so the comparison (`alignLoops`, the loops `computeAlignCore` runs over two whole
+ones moved, so the comparison (`relexAlign`, the one function `computeAlignCore` runs over two whole
 lists) starts there and reads only the window's own tokens, before the lists change. For one edit
 the result is `computeAlignCore`'s; for several edits in one call it is the least of the steps'
 (a token every step kept), which may be less than a comparison of the first and the last stream
@@ -735,8 +735,10 @@ tree holds of it now; the node list also allows the last fresh parse's count.
 - The Rust target's edit is timed by no CI job: `measure-targets` times one markup edit for the
   TypeScript and Go targets (`gh workflow run measure-targets.yml -f commit=<sha> -f grammar=html`:
   plain parse and one edit of `html-text.html`, with the edit's counts), and the profile job counts
-  the plain parse of three html pages in all three targets. Trigger: landing 3 of the tree-reuse
-  lane, whose expectation for Rust would otherwise rest on Go's numbers.
+  the plain parse of three html pages in all three targets. Landing 3 (`land/tree-reuse-align`: the
+  lists changed in place, the alignment from the window) did rest on Go's numbers for Rust. Trigger:
+  the first change made for the Rust document alone (lending its token list to the parser instead
+  of copying it, the item above): it cannot be judged without this job.
 - A rule call outside a repetition is not a reuse site (a page's first element, html's
   `opt(alt(Doctype, Element), …)`), nor is a callee that holds no site itself (an attribute) or that
   reaches a Pratt rule; `ParserIR.sites.refused` names each with its reason. Trigger: landing 4
