@@ -17,7 +17,7 @@
 // root are each target's engine and builder; this family decides which entries are kept, where
 // the re-parse starts, and when an entry is adopted or none can be any more.
 
-import { type ParserIR, hasAdjacentSteps, hasSites } from './parser-ir.ts';
+import { type ParserIR, hasAdjacentSteps, hasSites, SITE_W } from './parser-ir.ts';
 import { type Expr, type Fn, type Lowering, type MetaFlag, type RecordDecl, type Stmt, printFns } from './algo-ir.ts';
 import { relexMode } from './relex-family.ts';
 
@@ -219,7 +219,6 @@ const computeAlignCore = (tokFl: boolean, adj: boolean): Fn => ({
 // 4 x the edit mark of an OLD row (1: this edit shifted its handle, 2: an ancestor's shift moved
 // it) plus 16 on a NEW row an edit adopted. The handles are a parallel list each target keeps.
 // Sub-rows exist only under a one-handle row: the builder's shift moves that subtree in place.
-export const SITE_W = 10;
 const T = { start: 0, end: 1, ext: 2, size: 3, off: 4, endOff: 5, headOff: 6, headEnd: 7, rid: 8, flags: 9 } as const;
 const W = n(SITE_W);
 // A row's first int: 10 r as two shifts (the algorithm IR has no multiplication).

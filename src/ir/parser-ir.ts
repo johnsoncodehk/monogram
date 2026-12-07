@@ -831,6 +831,8 @@ function planSites(rules: RuleIR[], off: string | null): SitePlan | null {
   }
   return plan.rules.length > 0 || plan.refused.length > 0 ? plan : null;
 }
+/** The ints of one row of the site table (reuse-family.ts lays them out; a target's engine sizes its table by it). */
+export const SITE_W = 10;
 /** Whether the grammar has reuse sites (SitePlan with at least one rule). */
 export const hasSites = (ir: ParserIR): boolean => ir.sites !== null && ir.sites.rules.length > 0;
 
