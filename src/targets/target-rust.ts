@@ -4262,7 +4262,7 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
             } }
             self.strict = Some(rejected(&p, &text, entry_ok));
 `}        }
-        // the recovery, after the strict run that rejected (a soft text's is run here: it may accept)
+        // the recovery (a soft text's strict run is here: it may accept)
         let mut p = Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: CstBuilder::default(), scratch: Vec::new()${ir.reuse ? ', entries: Vec::new()' : ''} };
         let (h, errs) = if self.soft { let (h, errs, _, _) = total_toks(&mut p, &text, true, lexd); (h, errs) } else { let (h, errs, _) = recover_toks(&mut p, &text, lexd); (h, errs) };
         self.rtree = h; self.errs = errs; self.scratch = p.scratch;
@@ -4283,9 +4283,8 @@ pub fn parse_total<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (Option
     let (h, errs, strict, _) = parse_total_work(src, b);
     (h, errs, strict)
 }
-/// The strict error of src, read from the parser of the run that rejected it (a run that adopted
-/// leaves the same). The examined extent is the furthest of every top-level entry's (look_end holds
-/// the last one's).
+/// The strict error of src, from the parser of the run that rejected it. The examined extent is the
+/// furthest of every top-level entry's (look_end holds the last one's).
 fn rejected<'a, B: Builder>(p: &Parser<'a, B>, src: &str, entry_ok: bool) -> Diagnostic {
     let ${ir.reuse ? 'mut ' : ''}look = p.look_end();${ir.reuse ? '\n    for m in &p.entries { if m.ext as usize > look { look = m.ext as usize; } }' : ''}
     diagnostic_of(src, reject_diag(&p.toks, p.pos, entry_ok, look${tplCookedUsed(ir) ? ', p.tf, p.tq' : ''}))
@@ -4349,7 +4348,7 @@ ${tplCookedUsed(ir) ? '    p.tf = -1;\n' : ''}    let fr = p.parse_${ir.entry}()
     let (h, errs, w) = recover_toks(p, src, lexd);
     (h, errs, strict, w)
 }
-/// The recovering parse of the tokens in p (a new parser, or after a strict run, its builder restored).
+/// The recovering parse of p's tokens (a new parser, or after a strict run, its builder restored).
 fn recover_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, lexd: Vec<Diagnostic>) -> (Option<B::H>, Vec<Diagnostic>, (usize, usize, usize)) {
     p.scratch.clear();
     p.pos = 0;

@@ -4086,7 +4086,7 @@ type TotalAlign struct {
 	Reused   int   \`json:"reused"\`
 	StreamEq *bool \`json:"streamEq,omitempty"\`
 }
-// begin: the workspace p ready for a parse of toks with b.
+// begin readies the workspace p for toks with b.
 func (p *parserW) begin(src string, toks []Tok, b Builder) {
 	*p = parserW{cursor: cursor{toks: toks}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]${ir.reuse ? ', entries: p.entries[:0], entryHs: p.entryHs[:0]' : ''}}
 	recordToks(b, p.toks)
@@ -4219,7 +4219,7 @@ ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before th
 		if d.root >= 0 { return 0 }`}
 		d.strict = rejected(d.text, &p.cursor, ${ir.reuse ? 'p.entries, ' : ''}p.eok)
 	}
-	// the recovery, in rb, after the strict run that rejected (a soft text's is run here: it may accept)
+	// the recovery, in rb (a soft text's strict run is here: it may accept)
 	b := &d.rb
 	b.Restore(0, 0)
 	pw := &b.ws.w
@@ -4251,9 +4251,8 @@ func ParseTotal(src string, b Builder) (h int32, ok bool, errs []Diagnostic, str
 	return
 }
 
-// rejected is the strict error of src, read from the cursor of the run that rejected it (either
-// engine's; a run that adopted leaves the same). The examined extent is the furthest of every
-// top-level entry's (lookEnd holds the last one's).
+// rejected is the strict error of src, from the cursor of the run that rejected it (either engine's).
+// The examined extent is the furthest of every top-level entry's (lookEnd holds the last one's).
 func rejected(src string, p *cursor, ${ir.reuse ? 'entries []EntryMeta, ' : ''}entryOk bool) *Diagnostic {
 	look := p.lookEnd()${ir.reuse ? '\n\tfor _, m := range entries { if m.Ext > look { look = m.Ext } }' : ''}
 	sd := diagnosticOf(src, rejectDiag(p.toks, p.pos, entryOk, look${tplCookedUsed(ir) ? ', p.tfEnd - 1, p.tq' : ''}))
@@ -4306,9 +4305,9 @@ func (p *parserW) totalFrom(src string, b Builder, fr spanned, entryOk, soft boo
 	}
 	if !soft { strict = rejected(src, &p.cursor, ${ir.reuse ? 'p.entries, ' : ''}entryOk) }
 	h, errs, w = p.recoverFrom(src, b, lexd)
-	return h, errs, strict, w
+	return
 }
-// recoverFrom is the recovering parse of the tokens in p (after begin or a strict run).
+// recoverFrom is the recovering parse of p's tokens (after begin or a strict run).
 func (p *parserW) recoverFrom(src string, b Builder, lexd []Diagnostic) (h int32, errs []Diagnostic, w TotalWork) {
 	b.Restore(0, 0)
 	p.pos = 0
@@ -4465,7 +4464,7 @@ type engine struct {
 \tkids []int32
 \tscratch []int32
 \tarenaBaseline int
-${opts.recovery ? '\teok bool // the last parse: its entry rule matched (rejected)\n' : ''}${reuse ? '\tentries []EntryMeta\n' : ''}${SITES ? `\t// Reuse sites (parser-ir.ts SitePlan): the row table of the parse running (tb: ${SITE_W} ints per row, th:
+${opts.recovery ? '\teok bool // whether the last parse matched its entry rule\n' : ''}${reuse ? '\tentries []EntryMeta\n' : ''}${SITES ? `\t// Reuse sites (parser-ir.ts SitePlan): the row table of the parse running (tb: ${SITE_W} ints per row, th:
 \t// the rows' nodes; tn rows are alive), recorded while rec; the document's table before the edit
 \t// (ob nil: nothing to adopt), its nodes, its start index, and the edit (the tokens kept before it, the
 \t// first new token after it, the token and text deltas).
