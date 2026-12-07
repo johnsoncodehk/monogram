@@ -450,6 +450,10 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     // top-level mechanism gives up and parses afresh (reused 0); the entry group keeps the two prefix
     // rows `a;` `b;` (reused 2). Either way ≡ fresh.
     { init: 'a;\nb;\nc;\nd;', batches: [[[7, 8, '+']]], reused: 0, reusedSites: 2 },
+    // A rejected text between accepted ones, then an edit that makes one statement two: the
+    // document's reuse state after a rejection is no state of an earlier tree (a row table that
+    // the next parse both read and filled lost `d;` and `f;` here: reused 2).
+    { init: 'a;\nb;\nc+e;\nd;\nf;', batches: [[[3, 4, 'x']], [[3, 4, '+']], [[3, 4, 'b']], [[7, 8, ';']]], reused: 4 },
     // S7c long arena session: ≥20 continuous edits; each cumulative prefix treeEq + final ≡ fresh.
     { init: calcLongInit, batches: calcLongBatches, longSession: true, minReused: 1 },
     // Reject-then-edit: batch 1 breaks the doc; batch 2 must not resurrect a partial old
