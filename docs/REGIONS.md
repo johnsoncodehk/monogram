@@ -684,24 +684,15 @@ past the outer close tag: Vue reports a missing end tag there, and the parse her
   `opt(alt(Doctype, Element), …)`), nor is a callee that holds no site itself (an attribute) or that
   reaches a Pratt rule; `ParserIR.sites.refused` names each with its reason. Trigger: landing 4
   (the entry repetition's rules are of the second kind).
-- A grammar with a Pratt rule or a template has no reuse site at all (`planSites`): in Go and Rust the
-  row table's length follows the arena checkpoint, which is proven for the frames of rd rules only
-  (not a Pratt frame's nud / led, the operand re-bind, a template's frame). Trigger: landing 4, or
+- A grammar with a Pratt rule or a template has no reuse site at all (`planSites`): the row table's
+  length is put back by the frames of the rules' recording form (`Forms.siteRules`), which exists and
+  is proven for the frames of rd rules only (not a Pratt frame's nud / led, the operand re-bind, a
+  template's frame). Trigger: landing 4, or
   the first grammar without a top-level plan that has both a Pratt rule and a repetition of nodes.
 - Go: reuse sites are in the direct engine only (`NewDoc`, `NewDocWith(*CstBuilder)`, the total
   document's strict parse). `DocWith` over another `Builder` (the `parserW` engine) adopts nothing
   in a site grammar and parses afresh on every edit, as before sites. Trigger: a Go consumer edits
   a markup document through its own builder.
-- Go: a plain `Parse` of a site grammar (no document) pays for the sites: measured against master, html (go_spec.html)
-  +3.9% (min of 15 x 30 parses; master against itself 0.0%), the Vue template +3.0% (one root) and +2.2% (real
-  templates). About half of it is the row table's length carried in every checkpoint (an experiment without it: html
-  +1.3%), the rest the site call; testing the recording flag at the call site instead of in the site gained nothing.
-  Accepted for the four markup grammars (html, sfc, vuesfc, vuetpl). Exit: removed, or shown under the noise, before
-  reuse sites replace the top-level plans of the code grammars (landing 4, `land/tree-reuse-unify`), where the CI
-  profile gate measures typescript; the candidate: a second set of rule functions for the Doc, the plain ones
-  unchanged.
-- Rust: the plain parse cost of a site grammar is unmeasured: no measure workflow has an html or Vue input, and Rust
-  is not timed outside CI. Exit: the markup measure input added with landing 2 (`land/tree-reuse-toks`).
 - The arena reclaim measures the kid list differently in Go (against the kid count of the last fresh parse,
   `kidsBaseline`) and in Rust (against the live kid count of the same walk: the Rust `Builder` trait carries one
   baseline). Exit: one rule for both targets, in landing 2 (`land/tree-reuse-toks`).

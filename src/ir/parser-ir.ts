@@ -738,10 +738,16 @@ function reusePlanOf(rules: RuleIR[], entryName: string): ReusePlan | null {
 // the alignment keeps each suffix token's gap: reuse-family.ts `glued`).
 // Grammar-level: no site in an indent grammar (the indent state is inherited) or with a measure
 // memo, and none in a grammar with a top-level plan (ReusePlan).
-// LIMIT (owed, docs/REGIONS.md): none in a grammar with a Pratt rule or a template either. In Go and
-// Rust the table's length follows the arena checkpoint, and that is proven for the frames of rd
-// rules only (a Pratt frame's nud / led, the operand re-bind and a template's frame are not); the
-// three targets keep one plan. Exit: landing 4, which needs sites in such grammars.
+// What a parse without a document pays for the sites: nothing. The rules that can make a row
+// (Forms.siteRules, formsOf) have a second, RECORDING form, which only a document's parse runs: a
+// site step adopts or records there, and each of its frames that undoes puts the table's length
+// back to what it was when the frame opened (a local of the frame: no checkpoint carries it). The
+// plain form of every rule, and the checkpoint, are those of a grammar without sites.
+// LIMIT (owed, docs/REGIONS.md): none in a grammar with a Pratt rule or a template either. The
+// recording form's frames are those of rd rules, and only for them is it proven that the table's
+// length is put back wherever the nodes are undone (a Pratt frame's nud / led, the operand re-bind
+// and a template's frame are not); the three targets keep one plan. Exit: landing 4, which needs
+// sites in such grammars.
 // TRANSITION (ref-exceptions: callers move in more than one change): the top-level mechanism
 // (reusePlanOf, entryShell, EntryMeta, the reuse family's entry functions, each target's
 // tryReuseW) decides for every grammar with a ReusePlan, sites for every grammar without one;
