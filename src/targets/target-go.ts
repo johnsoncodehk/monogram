@@ -1885,27 +1885,32 @@ function docEditBlockGo(ir: ParserIR, shared: SharedAlgorithms): string {
   const reuseFamily = `\n// ---- reuse family: generated from src/ir/reuse-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.reuseFamily(ir)}\n`;
   const editBody = goEditBody(shared.relexEdits(ir, 'oldText', 'oldToks', 'd.tk', 'edits'), '\t\td.root = -1', true);
   const parseFresh = `\td.root = p.parse(d.text, d.tk)`;
-  // Whether the arena holds too much garbage to adopt from it again (the edit then parses afresh).
-  // With sites the kid list is measured too: an edit near the root appends the root's whole kid
-  // range again, while it builds only a few nodes.
+  // Whether the arena holds too much garbage to adopt from it again (the edit then parses afresh):
+  // THE RULE, the Rust target's too (should_reclaim_arena). Each of the arena's two lists is measured
+  // against what the tree holds of it NOW (one walk counts both): the node list against the live
+  // nodes (or the last fresh parse's count, when that is larger), the kid list against the live kid
+  // slots. The kid list needs its own measure: an edit near the root (a reuse site's parent, the
+  // entry rule of a top-level plan) appends the root's whole kid range again while it builds only a
+  // few nodes. A count taken at the last fresh parse is not the bound: the document it measured may
+  // be gone (grown, the reclaim fires with no garbage; shrunk, the garbage of a larger text stays).
   const reclaimFns = `
-func (p *engine) countLive(id int32) int {
-	if id < 0 { return 0 }
-	n := 1
+// The tree under id: its nodes and its kid slots.
+func (p *engine) countLive(id int32) (int, int) {
+	if id < 0 { return 0, 0 }
 	nd := &p.nodes[id]
+	n, k := 1, int(nd.KidCount)
 	for i := uint32(0); i < nd.KidCount; i++ {
 		cid := p.kids[nd.KidStart+i]
-		if cid >= 0 { n += p.countLive(cid) }
+		if cid >= 0 { cn, ck := p.countLive(cid); n += cn; k += ck }
 	}
-	return n
+	return n, k
 }
 func (p *engine) shouldReclaim(root int32) bool {
-	if root < 0 || p.arenaBaseline == 0 { return false }${SITES ? `
-	if len(p.kids) > arenaCompactK*p.kidsBaseline { return true }` : ''}
-	live := p.countLive(root)
+	if root < 0 || p.arenaBaseline == 0 { return false }
+	live, liveKids := p.countLive(root)
 	lim := p.arenaBaseline
 	if live > lim { lim = live }
-	return len(p.nodes) > arenaCompactK*lim
+	return len(p.nodes) > arenaCompactK*lim || len(p.kids) > arenaCompactK*liveKids
 }
 `;
   const E = goLoweringFor('p', 'engine');
@@ -4419,7 +4424,6 @@ ${reuse ? '\tentries []EntryMeta\n' : ''}${SITES ? `\t// Reuse sites (parser-ir.
 \t// (ob nil: nothing to adopt), its nodes, its start index, and the edit (the tokens kept before it, the
 \t// first new token after it, the token and text deltas).
 \trec bool
-\tkidsBaseline int
 \ttb, th []int32
 \ttn int
 \tob, oh []int32
@@ -4654,7 +4658,7 @@ ${SITES ? `\t// A parse that adopts (reuse sites: p.ob) keeps the arena: the old
 \t// are, and the baseline stays that of the last parse afresh.
 \tif p.ob == nil { p.nodes = p.nodes[:0]; p.kids = p.kids[:0] }; p.scratch = p.scratch[:0]; p.tn = 0
 \troot := p.parse${ir.entry}()
-\tif p.ob == nil { p.arenaBaseline = len(p.nodes); p.kidsBaseline = len(p.kids) }
+\tif p.ob == nil { p.arenaBaseline = len(p.nodes) }
 ` : `\tp.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.scratch = p.scratch[:0]
 \troot := p.parse${ir.entry}()
 \tp.arenaBaseline = len(p.nodes)

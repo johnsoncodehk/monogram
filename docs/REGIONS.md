@@ -467,8 +467,8 @@ Differences from the interpreter, none visible in the token stream:
   lookahead read (the vetoes' patterns, a signature's group and the token deciding it, a tag
   token's failed attempt). Anchors and resync need depth 0, as for templates.
 - A region's own tokens carry no literal id (0), as in the interpreter: the parser matches a
-  literal by its id alone, so a text `if` must never be the keyword. A Doc rebuilding ids from
-  text applies the same class test.
+  literal by its id alone, so a text `if` must never be the keyword. A Doc keeps the lexer's own
+  tokens across edits (below, "A document's tokens"), so it never derives an id from text.
 
 ## What the portable lexers need
 
@@ -662,7 +662,33 @@ Checked against `@vue/compiler-dom` 3.5.40 (`test/inert-elements.ts`, rows in `t
 past the outer close tag: Vue reports a missing end tag there, and the parse here is rejected; a recovering parse
 (`parseTotal`) therefore repairs it otherwise than Vue does (the count is by named open and close tags, not by name).
 
+## A document's tokens
+
+An incremental document (`createDoc` / `NewDoc` / `Doc::new`, the builder and total documents too)
+keeps its tokens twice, one entry per token in each list: the relex metadata (the lexer state after
+the token: depths, flags) and the lexer's own token, which the parser reads. Both lists are made in
+one place, the scan of a new document (`scanMetaToks`) and the relex of an edit (`windowRelexStep`,
+`src/ir/relex-family.ts`): the tokens before the anchor are kept, the window's are the ones the lexer
+just made, the suffix is the old one moved by the edit's length. A token is never derived from its
+metadata and the text again, so its literal id has one source, the lexer. With validation on, a
+document compares both lists with a fresh scan's after every edit (`checkStreamEq`), every field.
+
+The arena of a Go or Rust document is reclaimed (the edit parses afresh) by one rule, stated at
+`shouldReclaim` in `src/targets/target-go.ts`: a list of the arena longer than four times what the
+tree holds of it now; the node list also allows the last fresh parse's count.
+
 ## Owed
+
+- A document's two token lists repeat four fields (offset, end, kind, newline flag), and an edit
+  still builds both anew: the kept prefix is copied, every suffix entry is written again moved (in
+  TypeScript one object per suffix token and one per suffix metadata entry; in Rust the parser also
+  gets a copy of the token list, which it owns). Exit: landing 3 of the tree-reuse lane
+  (`land/tree-reuse-align`) moves the suffix in place, which needs the edits of one call checked
+  before the first is applied (a malformed edit must leave the document as it was).
+- Go and Rust walk the whole tree once per edit to count its nodes and kid slots for the arena
+  reclaim rule: measured in Go at 8 to 14% of a one-character edit of a 270 to 330 KB document;
+  not measured in Rust. Exit: the counts kept with the tree (a site row's and an entry's subtree
+  counts), when landing 3's profile shows the walk among the largest passes.
 
 - Incremental tree reuse has two mechanisms, one per grammar, never both: reuse SITES (a row per node
   made at a rule call in a repetition; `planSites` in `src/ir/parser-ir.ts`, the table in
@@ -675,11 +701,11 @@ past the outer close tag: Vue reports a missing end tag there, and the parse her
   rejected text (a tag half typed) parses the next accepted text afresh, each time; through
   `createTotalDoc` a recovered tree is never reused, and neither is one whose text has a lexer
   diagnostic. Trigger: a consumer edits through `createTotalDoc` in an editor.
-- No CI job measures a markup edit (nodes reused, builder calls, edit time) for the TypeScript and Go
-  targets: `test/bench-targets` has whole-parse modes only (`parse`, `parseWith`, `count-*`), so one
-  edit input needs a new mode in `time.ts`, `go-main.go`, `run.sh` and the summary. Trigger: landing
-  2 of the tree-reuse lane (`land/tree-reuse-toks`), whose expectation is stated against landing 1's
-  numbers.
+- The Rust target's edit is timed by no CI job: `measure-targets` times one markup edit for the
+  TypeScript and Go targets (`gh workflow run measure-targets.yml -f commit=<sha> -f grammar=html`:
+  plain parse and one edit of `html-text.html`, with the edit's counts), and the profile job counts
+  the plain parse of three html pages in all three targets. Trigger: landing 3 of the tree-reuse
+  lane, whose expectation for Rust would otherwise rest on Go's numbers.
 - A rule call outside a repetition is not a reuse site (a page's first element, html's
   `opt(alt(Doctype, Element), …)`), nor is a callee that holds no site itself (an attribute) or that
   reaches a Pratt rule; `ParserIR.sites.refused` names each with its reason. Trigger: landing 4
@@ -692,26 +718,19 @@ past the outer close tag: Vue reports a missing end tag there, and the parse her
   document's strict parse). `DocWith` over another `Builder` (the `parserW` engine) adopts nothing
   in a site grammar and parses afresh on every edit, as before sites. Trigger: a Go consumer edits
   a markup document through its own builder.
-- Go: a plain `Parse` of a site grammar (no document) pays for the sites: measured against master, html (go_spec.html)
-  +3.9% (min of 15 x 30 parses; master against itself 0.0%), the Vue template +3.0% (one root) and +2.2% (real
-  templates). About half of it is the row table's length carried in every checkpoint (an experiment without it: html
-  +1.3%), the rest the site call; testing the recording flag at the call site instead of in the site gained nothing.
-  Accepted for the four markup grammars (html, sfc, vuesfc, vuetpl). Exit: removed, or shown under the noise, before
-  reuse sites replace the top-level plans of the code grammars (landing 4, `land/tree-reuse-unify`), where the CI
-  profile gate measures typescript; the candidate: a second set of rule functions for the Doc, the plain ones
-  unchanged.
-- Rust: the plain parse cost of a site grammar is unmeasured: no measure workflow has an html or Vue input, and Rust
-  is not timed outside CI. Exit: the markup measure input added with landing 2 (`land/tree-reuse-toks`).
-- The arena reclaim measures the kid list differently in Go (against the kid count of the last fresh parse,
-  `kidsBaseline`) and in Rust (against the live kid count of the same walk: the Rust `Builder` trait carries one
-  baseline). Exit: one rule for both targets, in landing 2 (`land/tree-reuse-toks`).
+- A plain parse of a site grammar (no document) pays for the sites, in every target. The profile job on
+  `land/tree-reuse-sites` (run 47832180854, the merge base against the head, html-text / html-dense / html-raw):
+  Rust instructions +3.9% / +4.1% / +0.5%, Go instructions +2.1% / +2.5% / +1.4%, TypeScript blocks +2.2% / +2.3% /
+  +2.2%. Go wall-clock on a development machine: html (go_spec.html) +3.9%, the Vue template +3.0% (one root) and
+  +2.2% (real templates). In Go about half of it is the row table's length carried in every checkpoint (an
+  experiment without it: html +1.3%), the rest the site call; testing the recording flag at the call site instead
+  of in the site gained nothing. Accepted for the four markup grammars (html, sfc, vuesfc, vuetpl). Exit: removed,
+  or shown under the noise, before reuse sites replace the top-level plans of the code grammars (landing 4,
+  `land/tree-reuse-unify`), where the CI profile gate measures typescript; the candidate: a second set of rule
+  functions for the document, the plain ones unchanged.
 - Rust: a node the builder drops (`present` false) makes no site row and cuts the rows under it; no printed builder
   drops nodes, so that path is reached by none and untested. Exit: the first printed builder that drops nodes tests
   it, or the path is removed.
-- Go: with a top-level plan the Doc decides to parse afresh by its node count alone
-  (`shouldReclaim`), while every reusing edit appends the root's whole kid range to the kid list
-  again; with sites the kid list is measured too. Not measured for plan grammars. Trigger: memory of
-  a long Go edit session on a large JavaScript file is looked at.
 - In the portable lexers every region feature is carried (`ElementPlan`, the root region included:
   `tagStart`, `rawText[].unless`, `textTokens`, `directives`; the shared routines
   `lexElTagStart`, `lexElTextStop`, `lexElTrivia`, `lexElDirOpen` / `lexElDirCont`); a raw-text grammar that also declares a type-parameter signature is

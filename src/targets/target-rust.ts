@@ -2189,34 +2189,25 @@ function docEditBlockRust(ir: ParserIR, shared: SharedAlgorithms): string {
   const reuseFamily = `\n// ---- reuse family: generated from src/ir/reuse-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.reuseFamily(ir)}\n`;
   const initToks = 'scan_meta_toks(&text)';
   // Whether the arena holds too much garbage to adopt from it again (the edit then parses afresh), and
-  // the in-place move of an adopted subtree.
+  // the in-place move of an adopted subtree. The reclaim rule is the Go target's (shouldReclaim, where
+  // it is stated): each of the arena's two lists against what the tree holds of it now, one walk.
   const arenaFns = topReuse || sitesRs() ? `
-fn count_live(nodes: &[Node], kids: &[i32], id: i32) -> usize {
-    let mut n = 1usize;
+// The tree under id: its nodes and its kid slots.
+fn count_live(nodes: &[Node], kids: &[i32], id: i32) -> (usize, usize) {
     let nd = &nodes[id as usize];
+    let (mut n, mut k) = (1usize, nd.kid_count as usize);
     for i in 0..nd.kid_count {
         let cid = kids[nd.kid_start as usize + i as usize];
-        if cid >= 0 { n += count_live(nodes, kids, cid); }
+        if cid >= 0 { let (cn, ck) = count_live(nodes, kids, cid); n += cn; k += ck; }
     }
-    n
+    (n, k)
 }
 fn should_reclaim_arena(nodes: &[Node], kids: &[i32], root: i32, baseline: usize) -> bool {
     if root < 0 || baseline == 0 { return false; }
-    let live = count_live(nodes, kids, root);
+    let (live, live_kids) = count_live(nodes, kids, root);
     let lim = baseline.max(live);
-    nodes.len() > ARENA_COMPACT_K * lim${sitesRs() ? ' || kids.len() > ARENA_COMPACT_K * live_kids(nodes, kids, root)' : ''}
-}${sitesRs() ? `
-// The kid slots of the tree under id. With sites the kid list is measured too: an edit near the root
-// appends the root's whole kid range again, while it builds only a few nodes.
-fn live_kids(nodes: &[Node], kids: &[i32], id: i32) -> usize {
-    let nd = &nodes[id as usize];
-    let mut n = nd.kid_count as usize;
-    for i in 0..nd.kid_count {
-        let cid = kids[nd.kid_start as usize + i as usize];
-        if cid >= 0 { n += live_kids(nodes, kids, cid); }
-    }
-    n
-}` : ''}
+    nodes.len() > ARENA_COMPACT_K * lim || kids.len() > ARENA_COMPACT_K * live_kids
+}
 fn shift_subtree(nodes: &mut [Node], kids: &mut [i32], id: i32, byte_delta: isize, tok_delta: isize) {
     assert!(id >= 0);
     {
