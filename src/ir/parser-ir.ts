@@ -1924,7 +1924,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     ...lookaheads,
   ]);
   const entry = findEntryRule(grammar);
-  const forms = formsOf(rules, lookaheads, shared.length, entry);
+  const forms = formsOf(rules, lookaheads, shared.length, entry, sites);
   const identPrefix = Object.fromEntries(identLike.map((n) => [n, grammar.tokens.find((t) => t.name === n)?.identifierPrefix ?? '']));
   const reuse = reusePlanOf(rules, entry);
   // The reuse plan's entry (entryShell) does not print RdRule.emptyAlt: refused, not mis-parsed.
@@ -1986,6 +1986,15 @@ export type Forms = {
   buildShared: boolean[];      // parallel to ParserIR.shared: printed in building form
   recognizeShared: boolean[];  // parallel to ParserIR.shared: printed in recognize form
   lookBuilds: boolean[];       // parallel to ParserIR.lookaheads: its body runs a Pratt rule's building form
+  /** Reuse sites (SitePlan): the building-form rules whose parse can make a row (a site step is
+   *  reachable from them), and the shared steps likewise. A target prints these a second time in
+   *  RECORDING form, which a document's parse runs: a site step adopts or records there, the row
+   *  table's length is put back by each frame that undoes, and a call of one of these rules goes to
+   *  its recording form. The plain building form has no trace of sites (what `parse` runs costs what
+   *  it costs in a grammar without sites); every other rule makes no row and is printed once, for
+   *  both. Empty without sites. */
+  siteRules: string[];
+  siteShared: boolean[];
   /** The recognize-form functions that run no building form, directly or through anything they
    *  call: they read and move the token cursor alone (position, tokens, look extent, context word,
    *  context), so a target with several engine types may print them once, on the cursor. */
@@ -2750,7 +2759,7 @@ export const hasCtxSteps = (ir: ParserIR): boolean => {
   return ir.tpl?.holeCtx !== undefined || ir.rules.some((r) => ruleBodies(r).some((b) => b.some(has))) || ir.lookaheads.some((b) => b.some(has)) || ir.shared.some(has);
 };
 
-function formsOf(rules: RuleIR[], lookaheads: Alt[], nShared: number, entry: string): Forms {
+function formsOf(rules: RuleIR[], lookaheads: Alt[], nShared: number, entry: string, sites: SitePlan | null): Forms {
   const byName = new Map(rules.map((r) => [r.name, r]));
   const build = new Set<string>(), recognize = new Set<string>();
   const buildShared = new Array<boolean>(nShared).fill(false), recognizeShared = new Array<boolean>(nShared).fill(false);
@@ -2819,10 +2828,28 @@ function formsOf(rules: RuleIR[], lookaheads: Alt[], nShared: number, entry: str
   };
   for (const r of rules) for (const body of ruleBodies(r)) body.forEach(markShared);
   lookaheads.forEach((body) => body.forEach(markShared));
+  // The recording form (Forms.siteRules): a fixed point over the building-form rd rules.
+  const siteRules = new Set<string>();
+  const rows = (s: Step): boolean => (s.t === 'rule' && (s.site !== undefined || siteRules.has(s.name))) || stepKids(s).some(rows);
+  if (sites !== null && sites.rules.length > 0) {
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const r of rules) if (r.kind === 'rd' && build.has(r.name) && !siteRules.has(r.name) && r.alts.some((alt) => alt.some(rows))) { siteRules.add(r.name); changed = true; }
+    }
+    // A document's parse enters the entry rule's recording form; a site no parse reaches would be a plan that does nothing.
+    if (!siteRules.has(entry)) throw new Error(`reuse sites: no site is reachable from the entry rule ${entry}`);
+  }
+  const siteShared = new Array<boolean>(nShared).fill(false);
+  const markSite = (s: Step): void => {
+    if ('share' in s && s.share !== undefined && buildShared[s.share] && rows(s)) siteShared[s.share] = true;
+    stepKids(s).forEach(markSite);
+  };
+  if (siteRules.size > 0) for (const r of rules) if (siteRules.has(r.name)) for (const body of ruleBodies(r)) body.forEach(markSite);
   return {
     buildRules: rules.filter((r) => build.has(r.name)).map((r) => r.name),
     recognizeRules: rules.filter((r) => recognize.has(r.name)).map((r) => r.name),
     buildShared, recognizeShared,
+    siteRules: rules.filter((r) => siteRules.has(r.name)).map((r) => r.name), siteShared,
     lookBuilds: lookaheads.map((body) => body.some(builds)),
     cursorOnly: {
       rules: rules.filter((r) => recognize.has(r.name) && !ruleCalls.has(r.name)).map((r) => r.name),
