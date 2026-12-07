@@ -2389,8 +2389,7 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
         let force_fresh = self.root.is_none()
             || !B::SUPPORTS_SHIFT
             || self.root.map(|r| self.b.should_reclaim(r, self.baseline)).unwrap_or(true);
-        let text = self.text.clone();
-        if !force_fresh {
+${rsNeed('src') ? '        let text = self.text.clone();\n' : ''}        if !force_fresh {
             let b = std::mem::take(&mut self.b);
             let scratch = std::mem::take(&mut self.scratch);
             let old_entries = std::mem::take(&mut self.entries);
@@ -2441,8 +2440,7 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
     : '';
   const editParse = topReuse
     ? editParseReuse
-    : `        let text = self.text.clone();
-        let ntoks = self.tk.clone();
+    : `${rsNeed('src') ? '        let text = self.text.clone();\n' : ''}        let ntoks = self.tk.clone();
 ${sitesRs() ? `        // Reuse sites: the parse that adopts is the parse (what it rejects is rejected: no second
         // parse). It keeps the document's builder: the old tree's nodes are adopted where they are, and
         // the baseline stays the last fresh parse's. Nothing is adopted from a document without a
@@ -2544,8 +2542,7 @@ impl<B: Builder + Default> Doc<B> {
         Doc::new_with(text, B::default())
     }
     fn reparse_fresh(&mut self) {
-        let text = self.text.clone();
-        let ntoks = self.tk.clone();
+${rsNeed('src') ? '        let text = self.text.clone();\n' : ''}        let ntoks = self.tk.clone();
         let b = std::mem::take(&mut self.b);
         let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b, scratch: Vec::new()${reuseInit} };
 ${sitesRs() ? `        let n = p.toks.len();
@@ -4688,14 +4685,6 @@ ${opts.recovery ? RS_BATCH_TOTAL + RS_BATCH_TOTAL_EDIT + RS_BATCH_INTERP : ''}${
             match line { Ok(Some(l)) => out.push_str(&l), _ => out.push('-') }
             out.push('\\n');
         }
-        print!("{}", out);
-        return;
-    }
-    // lid-of: NUL-separated texts in, one line per text out — lid_of(text), the literal id the Doc
-    // gives a token of that text when it rebuilds the token from its metadata.
-    if args.get(1).map(|a| a.as_str()) == Some("lid-of") {
-        let mut out = String::new();
-        for s in src.split('\\0') { out.push_str(&lid_of(s.as_bytes()).to_string()); out.push('\\n'); }
         print!("{}", out);
         return;
     }

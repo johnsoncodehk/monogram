@@ -73,21 +73,18 @@ for (const p of await prepareAll()) {
       for (const smp of samples) console.log(`      ${smp}`);
       gate.failures += bad;
 
-      // One literal id per text: the id the lexer gives a token, and the one lid_of gives the
-      // same text when a Doc rebuilds that token from its metadata, are both the text's index in
-      // the grammar's literal table (0: no literal) — for every token of the corpus and for
-      // every literal of the table. A token of an element region's own (text, raw text, tag
-      // tokens, close / self-close) carries 0 whatever its text: it is never a literal, except a tag
-      // token of ElementPlan.tagKw, which carries a keyword's id when its text is one (the
+      // One literal id per text: the id the lexer gives a token is the text's index in the grammar's
+      // literal table (0: no literal), for every token of the corpus (a document keeps the lexer's
+      // tokens: no id is derived from text a second time). A token of an element region's own (text,
+      // raw text, tag tokens, close / self-close) carries 0 whatever its text: it is never a literal,
+      // except a tag token of ElementPlan.tagKw, which carries a keyword's id when its text is one (the
       // interpreter's lexKwT), as any named token does.
       const pir = portableIR(grammar);
       const regionTok = new Set(elementTokens(pir.elements).filter((n) => !pir.elements!.tagKw.includes(n)));
       const lidBad: string[] = [];
-      const texts = new Set<string>(lids.slice(1));
       inputs.forEach((input, i) => {
         if (gotToks[i] === null || gotToks[i] === 'NUL') return;
         for (const [kind, text, , lid] of JSON.parse(gotToks[i]!) as [string, string, boolean, number][]) {
-          texts.add(text);
           // ... and a token of a NAMED kind is a literal only as a keyword (the interpreter's
           // matchLiteral: a punctuation literal matches a punctuation token alone), so a named
           // token whose text is a punctuation literal's (yaml: a plain scalar `-`) carries 0.
@@ -95,9 +92,7 @@ for (const p of await prepareAll()) {
           if (lid !== want) lidBad.push(`lexer gives ${kind} ${JSON.stringify(text)} lid ${lid}, its id ${want} — in ${JSON.stringify(input.src.slice(0, 80))}`);
         }
       });
-      const textList = [...texts].filter((t) => !t.includes('\0'));
-      r.lidOf(textList).forEach((got, j) => { if (got !== lidOfText(textList[j]!)) lidBad.push(`lid_of(${JSON.stringify(textList[j])}) = ${got}, the table ${lidOfText(textList[j]!)}`); });
-      console.log(`  ${c.grammar}/${r.label}: literal ids ${lidBad.length ? `${lidBad.length} MISMATCH` : `≡ the table`} (the lexer's on every corpus token, lid_of's on ${textList.length} texts: every token text and every literal)`);
+      console.log(`  ${c.grammar}/${r.label}: literal ids ${lidBad.length ? `${lidBad.length} MISMATCH` : `≡ the table`} (the lexer's on every corpus token)`);
       for (const smp of [...new Set(lidBad)].slice(0, 8)) console.log(`      ${smp}`);
       gate.failures += lidBad.length;
 

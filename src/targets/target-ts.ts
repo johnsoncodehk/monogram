@@ -1771,9 +1771,8 @@ export function parseWith<H>(src: string, builder: Builder<H>): H | null {
   } finally { _busy = false; }
 }
 
-/** Parse with builder over a document's own tokens (the lexer's, kept across edits: relex-family.ts). */
-function parseWithToks<H>(text: string, tk: Tok[], builder: Builder<H>): { root: H | null; entries: any[]; entryHs: any[] } {
-  _src = text;
+/** Parse with builder over a document's own tokens (the lexer's, kept across edits: relex-family.ts); the caller sets _src. */
+function parseWithToks<H>(tk: Tok[], builder: Builder<H>): { root: H | null; entries: any[]; entryHs: any[] } {
   toks = tk;
   const root = runW(builder);
   if (root === null) return { root: null, entries: [], entryHs: [] };
@@ -1784,13 +1783,12 @@ function parseWithToks<H>(text: string, tk: Tok[], builder: Builder<H>): { root:
   };
 }
 ${topReuse ? `
-function tryReuseW<H>(builder: Builder<H>, shift: (h: H, bd: number, td: number) => H, oldRootHs: H[], oldEntries: EntryMeta[], newText: string, newTk: Tok[], byteDelta: number, oldN: number, newN: number, prefix: number, suffix: number): { root: H; entries: EntryMeta[]; entryHs: H[]; reused: number } | null {
+function tryReuseW<H>(builder: Builder<H>, shift: (h: H, bd: number, td: number) => H, oldRootHs: H[], oldEntries: EntryMeta[], newTk: Tok[], byteDelta: number, oldN: number, newN: number, prefix: number, suffix: number): { root: H; entries: EntryMeta[]; entryHs: H[]; reused: number } | null {
   ${tsTake(['prefixLen', 'suffixStart', 'prefixEnd'], 'reuseBounds', 'oldEntries, prefix, oldN, suffix')}
   const prefixMeta = oldEntries.slice(0, prefixLen);
   const suffixMeta = oldEntries.slice(suffixStart);
   const prefixKids = oldRootHs.slice(0, prefixEnd);
   const tokDelta = newN - oldN;
-  _src = newText;
   toks = newTk;
   pos = prefixLen > 0 ? prefixMeta[prefixLen - 1]!.tokEnd : 0;
   _builder = builder;
@@ -1877,7 +1875,8 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
   else {
     _enter(); try {${sites ? `
     if (recording) siteBegin(st, false, 0, 0, 0, 0);` : ''}
-    const got = parseWithToks(src, tk, builder);
+    _src = src;
+    const got = parseWithToks(tk, builder);
     root = got.root;${sites ? `
     if (recording) siteEnd(st, root !== null, prevToks.length);` : ''}${topReuse ? `
     entries = got.entries;
@@ -1912,21 +1911,22 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
         return null;
       }
       ${tsTake(['oldN', 'newN', 'prefix', 'suffix'], 'computeAlignCore', 'oldText, oldToks, text, prevToks')}
-      const core = { oldN, newN, prefix, suffix, relexed };${topReuse ? `
+      const core = { oldN, newN, prefix, suffix, relexed };
+      _src = text;${topReuse ? `
       const byteDelta = text.length - oldText.length;` : ''}
       let reused = 0;
       let next: H | null = null;${topReuse ? `
       const forceFresh = !supportsShift || root === null;
       if (!forceFresh${shapeB ? ' && entries.length > 0' : ''}) {
         if (validate && isCst) assertEntriesVs${shapeA ? 'Nodes' : 'Kids'}(entries, root as unknown as Node);
-        const got = tryReuseW(builder, shift!, entryHs, entries, text, tk, byteDelta, core.oldN, core.newN, core.prefix, core.suffix);
+        const got = tryReuseW(builder, shift!, entryHs, entries, tk, byteDelta, core.oldN, core.newN, core.prefix, core.suffix);
         if (got) { next = got.root; entries = got.entries; entryHs = got.entryHs; reused = got.reused; }
       }` : ''}
       ${sites ? `// The parse that adopts is the parse: what it rejects is rejected (no second parse).
       if (recording) siteBegin(st, root !== null, prefix, newN - suffix, newN - oldN, text.length - oldText.length);
-      next = parseWithToks(text, tk, builder).root;
+      next = parseWithToks(tk, builder).root;
       if (recording) reused = siteEnd(st, next !== null, newN);` : `if (next === null) {
-        const got = parseWithToks(text, tk, builder);
+        const got = parseWithToks(tk, builder);
         next = got.root;${topReuse ? `
         entries = got.entries;
         entryHs = got.entryHs as H[];` : ''}
@@ -2771,7 +2771,8 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
     soft = lexd.length > 0 || hasUnknownTok(ts);${ir.reuse ? `
     if (reusable && !soft && oldText !== null${ir.reuse.kind === 'B' ? ' && entries.length > 0' : ''}) {
       ${tsTake(['oldN', 'newN', 'prefix', 'suffix'], 'computeAlignCore', 'oldText, oldToks, text, meta')}
-      const got = tryReuseW(cstBuilder, cstBuilder.shift!, entryHs, entries, text, ts, text.length - oldText.length, oldN, newN, prefix, suffix);
+      _src = text;
+      const got = tryReuseW(cstBuilder, cstBuilder.shift!, entryHs, entries, ts, text.length - oldText.length, oldN, newN, prefix, suffix);
       if (got) { tree = { root: got.root, errors: [] }; entries = got.entries; entryHs = got.entryHs; strictTree = true; return got.reused; }
     }` : ''}
     ${SITES ? `if (soft) { st.tb = null; st.th = []; st.ti = []; }

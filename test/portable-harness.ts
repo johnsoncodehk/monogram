@@ -192,8 +192,6 @@ export type TsLib = {
   tokenizeTotal?(src: string): { kind: string; text: string; nl: boolean; lid: number; off: number; end: number }[];
   trivia(src: string, a: number, b: number): number[]; TRIVIA_KINDS: readonly string[];
   createDoc(src: string, opts?: { validate?: boolean; builder?: unknown }): TsDoc;
-  /** The library's lid_of, exported by the gate (TS_LID_OF) — the id a Doc gives a rebuilt token. */
-  __lid_of(text: string): number;
   /** tok-spans in process (TS_TOK_SPANS). */
   __tok_spans(src: string): string | null;
   parseTotal(src: string, builder: unknown): TsTotal;
@@ -240,9 +238,6 @@ export function totalEditBatch(cmd: string, jsons: string[]): TotalState[][] {
   if (r.status !== 0 || lines.length !== jsons.length + 1) throw new Error(`${cmd} batch-total-edit: exit ${r.status}, ${lines.length - 1} lines for ${jsons.length} sessions\n${(r.stderr ?? '').slice(0, 2000)}`);
   return lines.slice(0, -1).map((l) => (JSON.parse(l) as TotalState[]).map((st) => ({ ...st, x: st.x === null || st.x === '' ? null : canon(JSON.parse(st.x)), p: st.p ?? null })));
 }
-// The gate's one addition to the imported ts library: its lid_of, which the runners' lid-of mode
-// exposes for go / rust.
-export const TS_LID_OF = '\nexport const __lid_of = lid_of;\n';
 // tok-spans in process: the same builder as the TS runner's `tok-spans` mode (reading the parser
 // cursor, pos, from inside the module), returning what that mode prints, or null where it
 // fails; so the TypeScript target needs no node process per input.
@@ -324,12 +319,6 @@ export function docBatch(cmd: string, mode: string, srcs: string[]): (string | n
 }
 export const docOutcomes = (lines: (string | null)[]): Outcome[] => lines.map((l) => (l === '-' || l === null ? { ok: false } : l === 'NUL' ? { ok: false, err: 'NUL' } : { ok: true, cst: canon(JSON.parse(l)) }));
 export const verdicts = (lines: (string | null)[]): (boolean | null)[] => lines.map((l) => (l === 'NUL' ? null : l === '+'));
-export function lidBatch(cmd: string, texts: string[]): number[] {
-  const r = spawnSync(cmd, ['lid-of'], { input: texts.join('\0'), encoding: 'utf8', maxBuffer: 1 << 30 });
-  const lines = (r.stdout ?? '').split('\n');
-  if (r.status !== 0 || lines.length !== texts.length + 1) throw new Error(`${cmd} lid-of: exit ${r.status}, ${lines.length - 1} lines for ${texts.length} texts\n${(r.stderr ?? '').slice(0, 2000)}`);
-  return lines.slice(0, -1).map(Number);
-}
 export function tsDoc(lib: TsLib, src: string, builder: boolean): { ok: boolean; cst?: string } {
   try {
     const doc = builder ? lib.createDoc('', { builder: TS_PROBE_BUILDER }) : lib.createDoc('');
@@ -352,8 +341,6 @@ export type Runner = {
   doc: (srcs: string[]) => Outcome[];
   /** The same through the builder Doc, where the target has one apart from the CST Doc: accepted or not. */
   docBuilder?: (srcs: string[]) => (boolean | null)[];
-  /** The target's lid_of over texts. */
-  lidOf: (texts: string[]) => number[];
   edit: (json: string, fast: boolean) => EditOutcome;
   /** `edit` over many sessions: one outcome per payload, in order (Go / Rust: one process for all). */
   editBatch: (jsons: string[], fast: boolean) => EditOutcome[];
@@ -641,11 +628,11 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
     const emitted: Prepared['emitted'] = [{ label: 'typescript', def: () => emit(tsTarget), rec: tsLibSrc }];
     const tsFile = `${dir}/p.ts`;
     writeFileSync(tsFile, tsLibSrc + (tsTarget.emitRunner?.() ?? ''));
-    writeFileSync(`${dir}/lib.ts`, tsLibSrc + TS_LID_OF + TS_TOK_SPANS);
+    writeFileSync(`${dir}/lib.ts`, tsLibSrc + TS_TOK_SPANS);
     const tsLib = await import(`${dir}/lib.ts`) as TsLib;
     const runners: Runner[] = [{
       label: 'typescript', run: (src) => tsRun(tsLib, src), demandRestarts: () => (tsLib as { demandRestarts?: () => { restarts: number; overBound: number } }).demandRestarts?.(), batch: (srcs) => srcs.map((src) => tsRun(tsLib, src)), tokens: (srcs) => srcs.map((src) => tsTokens(tsLib, src)),
-      doc: (srcs) => srcs.map((src) => tsDoc(tsLib, src, false) as Outcome), docBuilder: (srcs) => srcs.map((src) => tsDoc(tsLib, src, true).ok), lidOf: (texts) => texts.map((t) => tsLib.__lid_of(t)),
+      doc: (srcs) => srcs.map((src) => tsDoc(tsLib, src, false) as Outcome), docBuilder: (srcs) => srcs.map((src) => tsDoc(tsLib, src, true).ok),
       edit: (json, fast) => tsEditSession(tsLib, json, fast), editBatch: (jsons, fast) => jsons.map((json) => tsEditSession(tsLib, json, fast)),
       spans: { cmd: 'node', args: [tsFile, 'tok-spans'], run: (src) => tsLib.__tok_spans(src) }, utf8Edits: false, total: (srcs) => srcs.map((src) => tsTotal(tsLib, src)), totalEdit: (jsons) => jsons.map((json) => tsTotalEdit(tsLib, json)), ...(trivia ? { trivia: (srcs: string[]) => srcs.map((src) => tsTrivia(tsLib, src)) } : {}),
     interp: (srcs, depth) => srcs.map((src) => tsInterp(tsLib, src, depth)),
@@ -692,12 +679,12 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
       const bin = n.label === 'go' ? `${out}/p` : `${out}/pr`;
       p.runners.push(n.label === 'go' ? {
         label: 'go', run: (src) => runProc(bin, [], src), batch: (srcs) => runBatch(bin, srcs), tokens: (srcs) => tokBatch(bin, srcs),
-        doc: (srcs) => docOutcomes(docBatch(bin, 'batch-doc', srcs)), docBuilder: (srcs) => verdicts(docBatch(bin, 'batch-doc-builder', srcs)), lidOf: (texts) => lidBatch(bin, texts),
+        doc: (srcs) => docOutcomes(docBatch(bin, 'batch-doc', srcs)), docBuilder: (srcs) => verdicts(docBatch(bin, 'batch-doc-builder', srcs)),
         edit: (json, fast) => runEditSession(bin, [fast ? 'edit-session-fast' : 'edit-session'], json), editBatch: (jsons, fast) => editSessionBatch(bin, jsons, fast),
         spans: { cmd: bin, args: ['tok-spans'] }, utf8Edits: true, total: (srcs) => totalBatch(bin, srcs), totalEdit: (jsons) => totalEditBatch(bin, jsons), ...(p.runners[0]!.trivia ? { trivia: (srcs: string[]) => triviaBatch(bin, srcs) } : {}), interp: (srcs, depth) => interpBatch(bin, srcs, depth),
       } : {
         label: 'rust', run: (src) => runProc(bin, [], src), batch: (srcs) => runBatch(bin, srcs), tokens: (srcs) => tokBatch(bin, srcs),
-        doc: (srcs) => docOutcomes(docBatch(bin, 'batch-doc', srcs)), lidOf: (texts) => lidBatch(bin, texts),
+        doc: (srcs) => docOutcomes(docBatch(bin, 'batch-doc', srcs)),
         edit: (json, fast) => runEditSession(bin, [fast ? 'edit-session-fast' : 'edit-session'], json), editBatch: (jsons, fast) => editSessionBatch(bin, jsons, fast),
         spans: { cmd: bin, args: ['tok-spans'] }, utf8Edits: true, total: (srcs) => totalBatch(bin, srcs), totalEdit: (jsons) => totalEditBatch(bin, jsons), ...(p.runners[0]!.trivia ? { trivia: (srcs: string[]) => triviaBatch(bin, srcs) } : {}), interp: (srcs, depth) => interpBatch(bin, srcs, depth),
       });

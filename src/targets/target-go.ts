@@ -4818,14 +4818,6 @@ ${opts.recovery ? GO_BATCH_TOTAL + GO_BATCH_TOTAL_EDIT + GO_BATCH_INTERP : ''}${
 \t\tos.Stdout.WriteString(b.String())
 \t\treturn
 \t}
-\t// lid-of: NUL-separated texts in, one line per text out — lidOf(text), the literal id the Doc
-\t// gives a token of that text when it rebuilds the token from its metadata.
-\tif len(os.Args) > 1 && os.Args[1] == "lid-of" {
-\t\tvar b strings.Builder
-\t\tfor _, s := range strings.Split(src, "\\x00") { b.WriteString(strconv.Itoa(int(lidOf(s)))); b.WriteByte('\\n') }
-\t\tos.Stdout.WriteString(b.String())
-\t\treturn
-\t}
 \t// batch-tokens: NUL-separated inputs in, one line per input out — the token stream as a JSON
 \t// array of [kind, text, newline-before, lid], or "!" and the message for a lexer error.
 \tif len(os.Args) > 1 && os.Args[1] == "batch-tokens" {
