@@ -33,6 +33,7 @@ import { type TextUnits, firstUnit, oneUnit, unitLen } from '../grammar/text-uni
 import { scannedTokens, templateLiterals, tokenLiterals } from './lex-family.ts';
 import { info, oneChar } from '../grammar/lex-match-plan.ts';
 import type { CodeRange } from './algo-ir.ts';
+import { repetitionSets, repTermIsLit, repTermText } from './recovery-stop.ts';
 
 // ── Intermediate representation (plain data; every Target renders THIS) ──
 
@@ -4132,6 +4133,10 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
       (gg.pairs ?? []).length, ...(gg.pairs ?? []).flatMap((p) => [p.when.id, p.second.id]), ref(fs)]);
   };
   const shared = new Map<number, number>();
+  // A repetition's stop and sync signatures (recovery-stop.ts; -1: an empty stop set, an element that can match nothing).
+  const repSets = repetitionSets(ir, ids);
+  const termSig = (ts: Set<string> | null): number => (ts === null || ts.size === 0 ? -1 : firstSig({ lits: [...ts].filter((t) => repTermIsLit(t) && lidOf(ids, repTermText(t)) > 0).map(repTermText), toks: [...ts].filter((t) => !repTermIsLit(t)).map(repTermText) }));
+  const repCells = (s: Step): Cell[] => { const z = repSets(s); return [ref(termSig(z.stop)), ref(termSig(z.sync))]; };
   const list = (steps: Step[]): number => { const offs = steps.map(step); return emit([offs.length, ...offs.map(ref)]); };
   function step(s: Step): number {
     const sh = 'share' in s ? s.share : undefined;
@@ -4145,9 +4150,9 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
       case 'tok': return s.hole === undefined ? emit([REC_S_TOK, kidOf(ids, s.name)]) : emit([REC_S_TPLTOK, kidOf(ids, s.name), rid(s.hole)]);
       case 'rule': return emit([REC_S_RULE, rid(s.name)]);
       case 'ruleBp': return emit([REC_S_RULEBP, rid(s.name), s.bp]);
-      case 'star': { const b = step(s.step); return emit([REC_S_STAR, s.guard ?? -1, ref(b)]); }
+      case 'star': { const b = step(s.step); return emit([REC_S_STAR, s.guard ?? -1, ref(b), ...repCells(s)]); }
       case 'opt': { const b = list(s.steps); return emit([REC_S_OPT, s.guard ?? -1, ref(b)]); }
-      case 'sep': { const b = step(s.elem); return emit([REC_S_SEP, s.guard ?? -1, ref(b), sepDelimLid(ids, s.delim)]); }
+      case 'sep': { const b = step(s.elem); return emit([REC_S_SEP, s.guard ?? -1, ref(b), sepDelimLid(ids, s.delim), ...repCells(s)]); }
       case 'altlit': return emit([REC_S_ALTLIT, s.opts.length, ...s.opts.map((o) => lid(o.value))]);
       case 'alt': {
         const n = s.branches.length, fs = s.firsts ?? [];
