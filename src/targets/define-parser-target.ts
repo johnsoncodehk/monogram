@@ -29,7 +29,7 @@ export interface SharedAlgorithms {
   relexTotal(ir: ParserIR): string;
   relexEditsTotal(ir: ParserIR, text: string, toks: string, edits: string): string;
   // The incremental reuse decisions over recorded top-level entries (empty without `ir.reuse`).
-  reuseFamily(ir: ParserIR): string;
+  reuseFamily(ir: ParserIR, sites?: boolean): string;
   // Total parsing's diagnostics and their one formatter (src/ir/recovery-family.ts), for the emit
   // option `recovery`.
   // With the strict interpreter over the parse plan's table (parser-ir recoveryTables);
@@ -121,9 +121,9 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     relexEdits: (ir, text, toks, edits) => lowering().expr.call(lowering().ident(RELEX_EDITS), relexEditsArgs(ir, text, toks, edits)),
     relexTotal: (ir) => emitRelexTotal(ir, lowering()),
     relexEditsTotal: (ir, text, toks, edits) => lowering().expr.call(lowering().ident(RELEX_EDITS_TOTAL), relexEditsArgs(ir, text, toks, edits)),
-    reuseFamily: (ir) => {
+    reuseFamily: (ir, sites) => {
       if (!lowering().record) throw new Error(`defineParserTarget: target ${def.name} supplies no record Lowering for the reuse family`);
-      return emitReuseFamily(ir, lowering());
+      return emitReuseFamily(ir, lowering(), sites);
     },
     rebindFamily: (ir, part, L) => emitRebindFamily(L ?? lowering(), buildLexIdPlan(ir), part),
     reparseFamily: (L) => emitReparseFamily(L ?? lowering()),
