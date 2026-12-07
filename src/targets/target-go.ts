@@ -4073,7 +4073,7 @@ type TotalDoc struct {
 	text string; toks []alignMeta; lexErr *LexError; hard *lexErr; align *TotalAlign; validate bool
 	// the tree: the strict parse's in e (root >= 0; no diagnostic, so the next edit may reuse it, as
 	// Doc's), or else the total parse's in rb (rroot, when rtree)
-	e engine; root int32${ir.reuse ? '; entries []EntryMeta' : ''}
+	e engine; root int32${ir.reuse ? '; entries []EntryMeta' : ''}${SITES ? '; st siteDoc' : ''}
 	rb CstBuilder; rroot int32; rtree bool
 	errs []Diagnostic; strict *Diagnostic
 	// soft: the total lex found an error it continued past; its strict error (strictOfW) is computed when asked
@@ -4143,7 +4143,7 @@ func (d *TotalDoc) Edit(edits []Edit) {
 // reparse parses the document's tokens after the text oldText (oldToks) changed into its text
 // (hasOld: an edit): the top-level entries it reused.
 func (d *TotalDoc) reparse(oldText string, oldToks []alignMeta, hasOld bool) int {
-${ir.reuse ? '\toldRoot := d.root\n' : ''}	d.root, d.rtree, d.errs, d.strict, d.soft, d.softStrict = -1, false, nil, nil, false, nil
+${ir.reuse || SITES ? '\toldRoot := d.root\n' : ''}	d.root, d.rtree, d.errs, d.strict, d.soft, d.softStrict = -1, false, nil, nil, false, nil
 	if d.hard != nil {
 		// ParseTotal's: no root, and parse()'s error (the strict lex's)
 		e := d.hard
@@ -4167,8 +4167,14 @@ ${ir.reuse ? '\toldRoot := d.root\n' : ''}	d.root, d.rtree, d.errs, d.strict, d.
 				return n
 			}
 		}` : ''}
-		d.root = p.parse(d.text, toks)${ir.reuse ? '\n\t\td.entries = append([]EntryMeta(nil), p.entries...)' : ''}
-		if d.root >= 0 { return 0 }
+${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before the edit adopted from
+		if oldRoot >= 0 && hasOld && !p.shouldReclaim(oldRoot) {
+			oldN, newN, prefix, suffix := computeAlignCore(oldText, oldToks, d.text, d.toks)
+			p.siteBegin(&d.st, true, prefix, newN-suffix, newN-oldN, len(d.text)-len(oldText))
+		} else { p.siteBegin(&d.st, false, 0, 0, 0, 0) }
+		d.root = p.parse(d.text, toks)
+		if n := p.siteEnd(&d.st, d.root >= 0, len(toks)); d.root >= 0 { return n }` : `		d.root = p.parse(d.text, toks)${ir.reuse ? '\n\t\td.entries = append([]EntryMeta(nil), p.entries...)' : ''}
+		if d.root >= 0 { return 0 }`}
 	}
 	// the total parse of the document's tokens, in rb
 	b := &d.rb
