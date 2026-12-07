@@ -12,7 +12,7 @@
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { hasSites, SITE_W, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, regionKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -2193,13 +2193,12 @@ func amNl(m alignMeta) bool { return m.Flags&1 != 0 }
 ${goLibFn('amLc', `func amLc(m alignMeta) bool { return m.Flags&2 != 0 }
 `)}${goLibFn('amLb', `func amLb(m alignMeta) bool { return m.Flags&4 != 0 }
 `)}${goLibFn('amHd', `func amHd(m alignMeta) bool { return m.Flags&8 != 0 }
-`)}${ir.indent ? `// An indent grammar's token flags beyond Nl (Tok.Fl: comment 2, multi-line flow 4) in bits 16 / 32;
-// bit 64: the lexer gave the token no literal id (algo-ir.ts MkMeta.l0).
+`)}${ir.indent ? `// An indent grammar's token flags beyond Nl (Tok.Fl: comment 2, multi-line flow 4) in bits 16 / 32.
 ${goLibFn('amCmt', `func amCmt(m alignMeta) bool { return m.Flags&16 != 0 }
 `)}${goLibFn('amFlw', `func amFlw(m alignMeta) bool { return m.Flags&32 != 0 }
 `)}` : ''}func amText(src string, m alignMeta) string { return src[m.Off:m.End] }
-func mkAlign(off, end int32, kid uint16, nl bool, fd, pd uint16, lc, lb, hd bool, td uint8${ir.indent ? ', fl uint8, l0 bool' : ''}) alignMeta {
-	${ir.indent ? 'flags := fl << 3\n\tif l0 { flags |= 64 }' : 'var flags uint8'}
+func mkAlign(off, end int32, kid uint16, nl bool, fd, pd uint16, lc, lb, hd bool, td uint8${ir.indent ? ', fl uint8' : ''}) alignMeta {
+	${ir.indent ? 'flags := fl << 3' : 'var flags uint8'}
 	if nl { flags |= 1 }
 	if lc { flags |= 2 }
 	if lb { flags |= 4 }
@@ -3479,7 +3478,7 @@ const GO_TYPES: Record<Ty, string> = {
 };
 const GO_META: Record<MetaInt, string> = { off: 'int32', end: 'int32', kid: 'uint16', pd: 'uint16', fd: 'uint16', td: 'uint8' };
 const GO_TOK: Record<TokInt, string> = { off: 'uint32', end: 'uint32', kid: 'uint16', lid: 'uint16', fl: 'uint8' };
-const GO_MK: Record<keyof MkMeta, string> = { off: 'int32', end: 'int32', kid: 'uint16', nl: 'bool', fd: 'uint16', pd: 'uint16', lc: 'bool', lb: 'bool', hd: 'bool', td: 'uint8', fl: 'uint8', l0: 'bool' };
+const GO_MK: Record<keyof MkMeta, string> = { off: 'int32', end: 'int32', kid: 'uint16', nl: 'bool', fd: 'uint16', pd: 'uint16', lc: 'bool', lb: 'bool', hd: 'bool', td: 'uint8', fl: 'uint8' };
 // Operator spelling and binding strength; unary is 90, a negative literal 7.
 const GO_OPS: Record<BinOp, [string, number]> = {
   or: ['||', 1], and: ['&&', 2], eq: ['==', 3], ne: ['!=', 3], lt: ['<', 4], le: ['<=', 4], gt: ['>', 4], ge: ['>=', 4], shr: ['>>', 5], shl: ['<<', 5], add: ['+', 6], sub: ['-', 6],
@@ -4137,7 +4136,7 @@ func (d *TotalDoc) Edit(edits []Edit) {
 	a := &TotalAlign{OldN: len(oldToks), NewN: len(d.toks), Relexed: relexed, Reused: reused}
 	if d.validate {
 		var v bool
-		if err != nil { _, e := scanMetaTotal(d.text); v = e != nil } else { v = checkStreamEqTotal(d.text, d.toks, d.tk) }
+		if err != nil { _, _, e := scanMetaToksTotal(d.text); v = e != nil } else { v = checkStreamEqTotal(d.text, d.toks, d.tk) }
 		a.StreamEq = &v
 	}
 	d.align = a

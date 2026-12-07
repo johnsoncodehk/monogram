@@ -66,8 +66,8 @@ export interface RelexMode {
   root: boolean;
   // The kinds of the region's own tokens: they carry no literal id (parser-ir.ts regionKids).
   regionKids: number[];
-  // The tokens carry flags beyond nl (an indent grammar's Tok.fl): the meta keeps them, so the Doc's
-  // tokens rebuilt from it (toksFromMeta) are the lexer's, and the alignment compares them.
+  // The tokens carry flags beyond nl (an indent grammar's Tok.fl): the meta keeps them, and the
+  // alignment compares them.
   tokFl: boolean;
   kidNl: number;
   // The kinds of a template literal that ends at its closing delimiter (the whole literal and its
@@ -241,7 +241,7 @@ function metaOf(m: RelexMode, t: string): Expr {
     lb: m.regex ? x('lastBang') : F,
     hd: m.regex ? and(eq(ti(t, 'lid'), I(m.lidLParen)), gt(len('parenHead'), I(0)), last('parenHead')) : F,
     td: m.elements ? tdOf(t, depthNow(m)) : m.template ? depthNow(m) : I(0),
-    ...(m.tokFl ? { fl: ti(t, 'fl'), l0: eq(ti(t, 'lid'), I(0)) } : {}),
+    ...(m.tokFl ? { fl: ti(t, 'fl') } : {}),
   };
 }
 
@@ -353,14 +353,6 @@ function scanMetaToksFn(m: RelexMode): Fn {
     ],
   };
 }
-
-const scanMetaFn = (m: RelexMode): Fn => ({
-  name: nm(m, 'scanMeta'),
-  doc: 'Fresh meta stream of src, and the lexer error (none when src lexes).',
-  params: [{ name: 'src', ty: 'str' }],
-  ret: ['metas', ERR],
-  body: [{ k: 'letCall', names: ['meta', '_', 'err'], call: call(nm(m, 'scanMetaToks'), 'src') }, ret('meta', 'err')],
-});
 
 const checkStreamEqFn = (m: RelexMode): Fn => ({
   name: nm(m, 'checkStreamEq'),
@@ -710,7 +702,7 @@ function windowRelexStepFn(m: RelexMode): Fn {
     name: nm(m, 'windowRelexStep'),
     doc: 'One edit: keep tokens before the anchor, relex from the anchor with restored lexer state,\n' +
       'and adopt the shifted old suffix at the first token past the edit whose state matches.\n' +
-      'The tokens (oldTk, one per meta) go the same way: kept, the lexer\'s own, shifted.\nReturns (new meta, new tokens, tokens relexed, the lexer error or none).',
+      'The tokens (oldTk, one per meta) are treated alike: kept, the lexer\'s own, shifted.\nReturns (new meta, new tokens, tokens relexed, the lexer error or none).',
     params: [
       { name: 'oldText', ty: 'str' }, { name: 'oldToks', ty: 'metas' }, { name: 'oldTk', ty: 'toks' }, { name: 'newText', ty: 'str' },
       { name: 'start', ty: 'int' }, { name: 'end', ty: 'int' }, { name: 'ins', ty: 'str' },
@@ -807,7 +799,7 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
   if (!perToken(m)) fns.push(toMetaFn(m.tokFl));
   if (m.elements) fns.push(relexDepthFn());
   if (m.root) fns.push(rootDepthFn());
-  fns.push(scanMetaToksFn(m), scanMetaFn(m), checkStreamEqFn(m), ...editExterns(), editRangeFn(), applyEditsFn());
+  fns.push(scanMetaToksFn(m), checkStreamEqFn(m), ...editExterns(), editRangeFn(), applyEditsFn());
   if (m.window) {
     fns.push(findTokAtOffKindFn());
     if (m.regex) fns.push(reconstructParensFn(), parenStacksEqFn());
@@ -834,7 +826,7 @@ export function emitRelexFamily(ir: ParserIR, lowering: Lowering): string {
 // ranges, the anchor rule's reads, paren stacks) are the strict family's.
 export function relexTotalFns(m: RelexMode): Fn[] {
   const t: RelexMode = { ...m, total: true };
-  return [scanMetaToksFn(t), scanMetaFn(t), checkStreamEqFn(t), ...(t.window ? [windowRelexStepFn(t)] : []), relexEditsFn(t)];
+  return [scanMetaToksFn(t), checkStreamEqFn(t), ...(t.window ? [windowRelexStepFn(t)] : []), relexEditsFn(t)];
 }
 /** The total relex (the recovery module's total document), printed after the strict family (emitRelexFamily), whose helpers it calls. */
 export function emitRelexTotal(ir: ParserIR, lowering: Lowering): string {

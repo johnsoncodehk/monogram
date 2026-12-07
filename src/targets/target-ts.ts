@@ -7,7 +7,7 @@
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ReusePlan, hasSites, SITE_W, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, regionKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -2009,13 +2009,12 @@ function am_nl(m: AlignMeta): boolean { return (m.flags & 1) !== 0; }
 function am_lc(m: AlignMeta): boolean { return (m.flags & 2) !== 0; }
 function am_lb(m: AlignMeta): boolean { return (m.flags & 4) !== 0; }
 function am_hd(m: AlignMeta): boolean { return (m.flags & 8) !== 0; }
-${ir.indent ? `// An indent grammar's token flags beyond nl (Tok.fl: comment 2, multi-line flow 4) in bits 16 / 32;
-// bit 64: the lexer gave the token no literal id (algo-ir.ts MkMeta.l0).
+${ir.indent ? `// An indent grammar's token flags beyond nl (Tok.fl: comment 2, multi-line flow 4) in bits 16 / 32.
 function am_cmt(m: AlignMeta): boolean { return (m.flags & 16) !== 0; }
 function am_flw(m: AlignMeta): boolean { return (m.flags & 32) !== 0; }
 ` : ''}function am_text(src: string, m: AlignMeta): string { return src.slice(m.off, m.end); }
-function mk_align(off: number, end: number, kid: number, nl: boolean, fd: number, pd: number, lc: boolean, lb: boolean, hd: boolean, td: number${ir.indent ? ', fl: number, l0: boolean' : ''}): AlignMeta {
-  return { off, end, kid, pd, fd, flags: (nl ? 1 : 0) | (lc ? 2 : 0) | (lb ? 4 : 0) | (hd ? 8 : 0)${ir.indent ? ' | (fl << 3) | (l0 ? 64 : 0)' : ''}, td };
+function mk_align(off: number, end: number, kid: number, nl: boolean, fd: number, pd: number, lc: boolean, lb: boolean, hd: boolean, td: number${ir.indent ? ', fl: number' : ''}): AlignMeta {
+  return { off, end, kid, pd, fd, flags: (nl ? 1 : 0) | (lc ? 2 : 0) | (lb ? 4 : 0) | (hd ? 8 : 0)${ir.indent ? ' | (fl << 3)' : ''}, td };
 }
 function shift_align(m: AlignMeta, delta: number): AlignMeta {
   return { off: m.off + delta, end: m.end + delta, kid: m.kid, pd: m.pd, fd: m.fd, flags: m.flags, td: m.td };
@@ -2816,7 +2815,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
       const relexed = nextErr === null ? nextRelexed : 0;
       const reused = reparse(${ir.reuse || SITES ? 'oldText, oldToks' : ''});
       align = { oldN: oldToks.length, newN: meta.length, relexed, reused };
-      if (validate) align.streamEq = err !== null ? scanMetaTotal(text)[1] !== null : checkStreamEqTotal(text, meta, ts);
+      if (validate) align.streamEq = err !== null ? scanMetaToksTotal(text)[2] !== null : checkStreamEqTotal(text, meta, ts);
     },
   };
 }

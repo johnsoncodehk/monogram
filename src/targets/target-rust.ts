@@ -15,7 +15,7 @@ import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { hasSites, SITE_W, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, regionKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { hasSites, SITE_W, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -2187,7 +2187,7 @@ function docEditBlockRust(ir: ParserIR, shared: SharedAlgorithms): string {
   const reuseInit = entriesInit;
   const relexFamily = `\n// ---- relex family: generated from src/ir/relex-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.relexFamily(ir)}\n`;
   const reuseFamily = `\n// ---- reuse family: generated from src/ir/reuse-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.reuseFamily(ir)}\n`;
-  const initToks = 'scan_meta(&text)';
+  const initToks = 'scan_meta_toks(&text)';
   // Whether the arena holds too much garbage to adopt from it again (the edit then parses afresh), and
   // the in-place move of an adopted subtree.
   const arenaFns = topReuse || sitesRs() ? `
@@ -2399,20 +2399,19 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
             || !B::SUPPORTS_SHIFT
             || self.root.map(|r| self.b.should_reclaim(r, self.baseline)).unwrap_or(true);
         let text = self.text.clone();
-        let meta = self.toks.clone();
         if !force_fresh {
             let b = std::mem::take(&mut self.b);
             let scratch = std::mem::take(&mut self.scratch);
             let old_entries = std::mem::take(&mut self.entries);
             let old_root = self.root.take().unwrap();
             let mut p = Parser { toks: Vec::new(), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b, scratch, entries: Vec::new() };
-            if let Some((root, n)) = p.try_reuse(old_root, &old_entries, toks_from_meta(&text, &meta), byte_delta, old_n, prefix, suffix, self.validate) {
+            if let Some((root, n)) = p.try_reuse(old_root, &old_entries, self.tk.clone(), byte_delta, old_n, prefix, suffix, self.validate) {
                 self.root = Some(root);
                 reused = n;
                 self.last_pos = p.pos;
                 self.b = p.b; self.scratch = p.scratch; self.keep_toks(p.toks); self.entries = p.entries;
             } else {
-                let ntoks = toks_from_meta(&text, &meta);
+                let ntoks = self.tk.clone();
                 let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: B::default(), scratch: Vec::new(), entries: Vec::new() };
                 match p.${rsRootCall(ir)}() {
                     Some(fr) if p.pos == p.toks.len() => {
@@ -2426,7 +2425,7 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
                 }
             }
         } else {
-            let ntoks = toks_from_meta(&text, &meta);
+            let ntoks = self.tk.clone();
             let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: B::default(), scratch: Vec::new(), entries: Vec::new() };
             match p.${rsRootCall(ir)}() {
                 Some(fr) if p.pos == p.toks.len() => {
@@ -2440,7 +2439,7 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
             }
             reused = 0;
         }
-        let stream_eq = if self.validate { Some(check_stream_eq(&self.text, &self.toks)) } else { None };
+        let stream_eq = if self.validate { Some(check_stream_eq(&self.text, &self.toks, &self.tk)) } else { None };
         let tree_eq = if self.validate && B::SUPPORTS_TREE_EQ {
             Some(self.b.check_tree_eq(&self.text, self.root))
         } else { None };
@@ -2452,8 +2451,7 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
   const editParse = topReuse
     ? editParseReuse
     : `        let text = self.text.clone();
-        let meta = self.toks.clone();
-        let ntoks = toks_from_meta(&text, &meta);
+        let ntoks = self.tk.clone();
 ${sitesRs() ? `        // Reuse sites: the parse that adopts is the parse (what it rejects is rejected: no second
         // parse). It keeps the document's builder: the old tree's nodes are adopted where they are, and
         // the baseline stays the last fresh parse's. Nothing is adopted from a document without a
@@ -2484,7 +2482,7 @@ ${sitesRs() ? `        // Reuse sites: the parse that adopts is the parse (what 
             }
         }
         let reused = 0usize;
-`}        let stream_eq = if self.validate { Some(check_stream_eq(&self.text, &self.toks)) } else { None };
+`}        let stream_eq = if self.validate { Some(check_stream_eq(&self.text, &self.toks, &self.tk)) } else { None };
         let tree_eq = if self.validate && B::SUPPORTS_TREE_EQ {
             Some(self.b.check_tree_eq(&self.text, self.root))
         } else { None };
@@ -2502,14 +2500,15 @@ struct AlignMeta { off: u32, end: u32, kid: u16, pd: u16, fd: u16, flags: u8, td
 #[inline(always)] fn am_lc(m: &AlignMeta) -> bool { m.flags & 2 != 0 }
 #[inline(always)] fn am_lb(m: &AlignMeta) -> bool { m.flags & 4 != 0 }
 #[inline(always)] fn am_hd(m: &AlignMeta) -> bool { m.flags & 8 != 0 }
-${ir.indent ? `// An indent grammar's token flags beyond nl (Tok.fl: comment 2, multi-line flow 4) in bits 16 / 32;
-// bit 64: the lexer gave the token no literal id (algo-ir.ts MkMeta.l0).
+${ir.indent ? `// An indent grammar's token flags beyond nl (Tok.fl: comment 2, multi-line flow 4) in bits 16 / 32.
 #[inline(always)] fn am_cmt(m: &AlignMeta) -> bool { m.flags & 16 != 0 }
 #[inline(always)] fn am_flw(m: &AlignMeta) -> bool { m.flags & 32 != 0 }
 ` : ''}#[inline(always)] fn am_text<'a>(src: &'a str, m: &AlignMeta) -> &'a str { &src[m.off as usize..m.end as usize] }
-#[inline(always)] fn mk_align(off: u32, end: u32, kid: u16, nl: bool, fd: u16, pd: u16, lc: bool, lb: bool, hd: bool, td: u8${ir.indent ? ', fl: u8, l0: bool' : ''}) -> AlignMeta {
-    AlignMeta { off, end, kid, pd, fd, td, flags: (nl as u8) | ((lc as u8) << 1) | ((lb as u8) << 2) | ((hd as u8) << 3)${ir.indent ? ' | (fl << 3) | ((l0 as u8) << 6)' : ''} }
+#[inline(always)] fn mk_align(off: u32, end: u32, kid: u16, nl: bool, fd: u16, pd: u16, lc: bool, lb: bool, hd: bool, td: u8${ir.indent ? ', fl: u8' : ''}) -> AlignMeta {
+    AlignMeta { off, end, kid, pd, fd, td, flags: (nl as u8) | ((lc as u8) << 1) | ((lb as u8) << 2) | ((hd as u8) << 3)${ir.indent ? ' | (fl << 3)' : ''} }
 }
+// A document's token moved by delta.
+#[inline(always)] fn shift_tok(t: &Tok, delta: isize) -> Tok { Tok { off: (t.off as isize + delta) as u32, end: (t.end as isize + delta) as u32, ..*t } }
 #[inline(always)] fn shift_align(m: &AlignMeta, delta: isize) -> AlignMeta {
     AlignMeta { off: (m.off as isize + delta) as u32, end: (m.end as isize + delta) as u32, kid: m.kid, pd: m.pd, fd: m.fd, flags: m.flags, td: m.td }
 }
@@ -2521,12 +2520,13 @@ fn edit_pos(s: &str, p: isize) -> bool { p >= 0 && s.is_char_boundary(p as usize
     panic!("edit: start {}, end {} is not a range of the text (length {})", start, end, n);
 }
 ${relexFamily}${reuseFamily}
-fn toks_from_meta(text: &str, meta: &[AlignMeta]) -> Vec<Tok> {
-    meta.iter().map(|m| { let tx = am_text(text, m); ${ir.indent ? 'let mut t = ' : ''}mk_tok(m.off as usize, m.end as usize, am_nl(m), m.kid, ${ir.indent ? 'if m.flags & 64 != 0 { 0 } else { lid_of(tx.as_bytes()) }' : regionKids(ir, buildLexIdPlan(ir)).length || regionKwKids(ir, buildLexIdPlan(ir)).length ? `${regionKids(ir, buildLexIdPlan(ir)).length ? `if ${regionKids(ir, buildLexIdPlan(ir)).map((k) => `m.kid == ${k}`).join(' || ')} { 0 } else ` : ''}${regionKwKids(ir, buildLexIdPlan(ir)).length ? `if ${regionKwKids(ir, buildLexIdPlan(ir)).map((k) => `m.kid == ${k}`).join(' || ')} { ${shared.elementFn('kw')}(text, m.off as isize, m.end as isize) as u16 } else ` : ''}{ lid_of(tx.as_bytes()) }` : 'lid_of(tx.as_bytes())'})${ir.indent ? `; t.fl = (m.flags >> 3) & ${TOK_COMMENT | TOK_FLOW}; t` : ''} }).collect()
-}
 ${treeEqFn}${reuseFns}${topReuse ? '' : arenaFns}pub struct Doc<B: Builder = CstBuilder> {
     text: String,
+    // The tokens twice, one tk per toks: the relex metadata (toks) and the lexer's tokens (tk), both
+    // made by the scan and by the relex of an edit (relex-family.ts). A parse reads a copy of tk: the
+    // Parser owns its token list and hands it to the builder (keep_toks).
     toks: Vec<AlignMeta>,
+    tk: Vec<Tok>,
     lex_err: Option<LexError>,
     align: Option<Align>,
     validate: bool,
@@ -2541,10 +2541,10 @@ impl<B: Builder + Default> Doc<B> {
     pub fn new_with(text: String, b: B) -> Doc<B> {
         // A text that does not lex: the state an edit to it leaves (no tokens, no tree; the next
         // edit relexes it all), so the Doc reaches every later text an edit makes (edited ≡ fresh).
-        let (toks, err) = ${initToks};
+        let (toks, tk, err) = ${initToks};
         let lexes = err.is_none();
         let lex_err = err.map(|e| lex_error(&text, e));
-        let mut d = Doc { text, toks: if lexes { toks } else { Vec::new() }, lex_err, align: None, validate: false, b, scratch: Vec::new()${docExtraInit}, root: None, baseline: 0, last_pos: 0 };
+        let mut d = Doc { text, toks: if lexes { toks } else { Vec::new() }, tk: if lexes { tk } else { Vec::new() }, lex_err, align: None, validate: false, b, scratch: Vec::new()${docExtraInit}, root: None, baseline: 0, last_pos: 0 };
         if lexes { d.reparse_fresh(); }
         d
     }
@@ -2554,8 +2554,7 @@ impl<B: Builder + Default> Doc<B> {
     }
     fn reparse_fresh(&mut self) {
         let text = self.text.clone();
-        let meta = self.toks.clone();
-        let ntoks = toks_from_meta(&text, &meta);
+        let ntoks = self.tk.clone();
         let b = std::mem::take(&mut self.b);
         let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b, scratch: Vec::new()${reuseInit} };
 ${sitesRs() ? `        let n = p.toks.len();
@@ -2591,9 +2590,11 @@ ${sitesRs() ? `        let n = p.toks.len();
         // A lexer error in the relex is the text's own (the relexed stream equals a fresh lex:
         // relex-family.ts): the text is rejected and the Doc keeps no token stream (the next edit
         // relexes it all).
-        let relexed = match ${shared.relexEdits(ir, '&old_text', '&old_toks', 'edits')} {
-            (text, toks, n, None) => { self.text = text; self.toks = toks; self.lex_err = None; n as usize }
-            (_, _, _, Some(e)) => {
+        // (a malformed edit panics in the call, before anything of the document is assigned)
+        let stepped = ${shared.relexEdits(ir, '&old_text', '&old_toks', '&self.tk', 'edits')};
+        let relexed = match stepped {
+            (text, toks, tk, n, None) => { self.text = text; self.toks = toks; self.tk = tk; self.lex_err = None; n as usize }
+            (_, _, _, _, Some(e)) => {
                 self.text = apply_edits(&old_text, edits);
                 self.lex_err = Some(lex_error(&self.text, e));
                 self.toks = Vec::new();
@@ -2618,7 +2619,7 @@ impl Doc<CstBuilder> {
     }
     pub fn parse(&self) -> Option<(Parser, i32)> {
         // Fresh independent parse (does not touch Doc arena) — used by non-edit callers.
-        let toks = toks_from_meta(&self.text, &self.toks);
+        let toks = self.tk.clone();
         let mut p = Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text')} b: CstBuilder::default(), scratch: Vec::new()${reuseInit} };
         match p.${rsRootCall(ir)}() {
             Some(fr) if p.pos == p.toks.len() => Some((p, fr.root())),
@@ -3522,7 +3523,7 @@ const RS_ELEM: Record<Exclude<ListTy, `recs_${string}`>, string> = { metas: 'Ali
 const RS_SCALAR: Record<string, string> = { int: 'isize', lid: 'u16', depth: 'i64', pos: 'u32', idx: 'usize', bool: 'bool', meta: 'AlignMeta', tok: 'Tok' };
 const RS_META: Record<MetaInt, string> = { off: 'u32', end: 'u32', kid: 'u16', pd: 'u16', fd: 'u16', td: 'u8' };
 const RS_TOK: Record<TokInt, string> = { off: 'u32', end: 'u32', kid: 'u16', lid: 'u16', fl: 'u8' };
-const RS_MK: Record<keyof MkMeta, string> = { off: 'u32', end: 'u32', kid: 'u16', nl: 'bool', fd: 'u16', pd: 'u16', lc: 'bool', lb: 'bool', hd: 'bool', td: 'u8', fl: 'u8', l0: 'bool' };
+const RS_MK: Record<keyof MkMeta, string> = { off: 'u32', end: 'u32', kid: 'u16', nl: 'bool', fd: 'u16', pd: 'u16', lc: 'bool', lb: 'bool', hd: 'bool', td: 'u8', fl: 'u8' };
 // Operator spelling and binding strength; unary is 90, a negative literal 7, an `as` cast 8
 // (bare as an argument or index, parenthesized as an operand, where `x as T < y` reads as generics).
 const RS_OPS: Record<BinOp, [string, number]> = {
@@ -3721,6 +3722,8 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
       lidOf: (cx, s) => cx.atom(`lid_of(${cx.str(s)}.as_bytes())`, 'lid', cx.nat('lid')),
       mkMeta: (cx, fs) => cx.atom(`mk_align(${fs.map(([f, r]) => cx.coerce(r, RS_MK[f])).join(', ')})`, 'meta', 'meta'),
       shiftMeta: (cx, m, d) => cx.atom(`shift_align(${cx.ref(m)}, ${cx.coerce(d, 'isize')})`, 'meta', 'meta'),
+      shiftTok: (cx, t, d) => cx.atom(`shift_tok(${cx.ref(t)}, ${cx.coerce(d, 'isize')})`, 'tok', 'tok'),
+      tokEq: (_cx, a, b) => ({ c: `${a.c} == ${b.c}`, ty: 'bool', nat: 'bool', prec: RS_OPS.eq[1] }),
       metaEq: (_cx, a, b) => ({ c: `${a.c} == ${b.c}`, ty: 'bool', nat: 'bool', prec: RS_OPS.eq[1] }),
       splice: (cx, s, a, b, ins) => cx.atom(`format!("{}{}{}", &${rsWrap(s, ATOM)}[..${cx.coerce(a, 'usize')}], ${cx.str(ins)}, &${rsWrap(s, ATOM)}[${cx.coerce(b, 'usize')}..])`, 'str', 'str', { owned: true }),
       newList: (cx, ty, cap) => cx.atom(cap ? `Vec::with_capacity(${cx.coerce(cap, 'usize')})` : 'Vec::new()', ty, ty, { owned: true }),
@@ -3825,7 +3828,7 @@ function emitRustLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms,
 
 // Slim hot-path token (16B): kind/text reconstructed via KIND_STR / src[off..end].
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Tok { off: u32, end: u32, kid: u16, lid: u16, nl: bool${ir.indent ? ', fl: u8' : ''} }
 const _: () = assert!(std::mem::size_of::<Tok>() == 16);
 
@@ -4121,7 +4124,8 @@ pub struct TotalAlign { pub old_n: usize, pub new_n: usize, pub relexed: usize, 
 /// only at an invalid escape in a template: the document then holds no tokens and no tree, that
 /// error (lex_error), and the next edit relexes the whole text.
 pub struct TotalDoc {
-    text: String, toks: Vec<AlignMeta>, lex_err: Option<LexError>, hard: Option<LexErr>, align: Option<TotalAlign>, validate: bool,
+    // the tokens twice, as Doc's: the relex metadata (toks) and the total lex's tokens (tk)
+    text: String, toks: Vec<AlignMeta>, tk: Vec<Tok>, lex_err: Option<LexError>, hard: Option<LexErr>, align: Option<TotalAlign>, validate: bool,
     // the tree in b: the strict parse's (root; no diagnostic, so the next edit may reuse it, as
     // Doc's), or else the total parse's (rtree)
     b: CstBuilder, scratch: Vec<i32>,${ir.reuse ? ' entries: Vec<EntryMeta>,' : ''}${sitesRs() ? ' st: Sites<i32>,' : ''} root: Option<i32>, baseline: usize, rtree: Option<i32>,
@@ -4131,10 +4135,10 @@ pub struct TotalDoc {
 }
 impl TotalDoc {
     pub fn new(text: String) -> TotalDoc {
-        let (toks, err) = scan_meta_total(&text);
+        let (toks, tk, err) = scan_meta_toks_total(&text);
         let lex_err = err.map(|e| lex_error(&text, e));
-        let toks = if lex_err.is_some() { Vec::new() } else { toks };
-        let mut d = TotalDoc { text, toks, lex_err, hard: err, align: None, validate: false, b: CstBuilder::default(), scratch: Vec::new(),${ir.reuse ? ' entries: Vec::new(),' : ''}${sitesRs() ? ' st: Sites::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, soft: false, soft_strict: None };
+        let (toks, tk) = if lex_err.is_some() { (Vec::new(), Vec::new()) } else { (toks, tk) };
+        let mut d = TotalDoc { text, toks, tk, lex_err, hard: err, align: None, validate: false, b: CstBuilder::default(), scratch: Vec::new(),${ir.reuse ? ' entries: Vec::new(),' : ''}${sitesRs() ? ' st: Sites::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, soft: false, soft_strict: None };
         d.reparse(None);
         d
     }
@@ -4145,9 +4149,9 @@ impl TotalDoc {
     pub fn lex_error(&self) -> Option<&LexError> { self.lex_err.as_ref() }
     /// The document's tokens: a fresh Vec the caller owns.
     pub fn tokens(&self) -> Vec<Token<'_>> {
-        toks_from_meta(&self.text, &self.toks).into_iter().map(|t| Token { kind: tok_kind(&t), text: tok_text(&self.text, &t), off: t.off as usize, end: t.end as usize, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} }).collect()
+        self.tk.iter().map(|t| Token { kind: tok_kind(t), text: tok_text(&self.text, t), off: t.off as usize, end: t.end as usize, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} }).collect()
     }
-    pub fn lex_diagnostics(&self) -> Vec<Diagnostic> { lex_diagnostics(&self.text, &toks_from_meta(&self.text, &self.toks)) }
+    pub fn lex_diagnostics(&self) -> Vec<Diagnostic> { lex_diagnostics(&self.text, &self.tk) }
     /// The document's tree: the builder that holds it and its root (None: no tree).
     pub fn tree(&self) -> Option<(&CstBuilder, i32)> { self.root.or(self.rtree).map(|h| (&self.b, h)) }
     /// The document's tree as CST JSON (None: no tree).
@@ -4171,16 +4175,17 @@ impl TotalDoc {
         let old_text = self.text.clone();
         // a malformed edit panics (edit_range) before the document changes: its tokens are taken
         // only after every edit applied
-        let (text, toks, n, err) = ${shared.relexEditsTotal(ir, '&old_text', '&self.toks', 'edits')};
+        let (text, toks, tk, n, err) = ${shared.relexEditsTotal(ir, '&old_text', '&self.toks', '&self.tk', 'edits')};
         // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
         let text = if err.is_some() { apply_edits(&old_text, edits) } else { text };
         let old_toks = std::mem::replace(&mut self.toks, if err.is_some() { Vec::new() } else { toks });
+        self.tk = if err.is_some() { Vec::new() } else { tk };
         self.lex_err = err.map(|e| lex_error(&text, e));
         self.hard = err;
         self.text = text;
         let relexed = if err.is_some() { 0 } else { n as usize };
         let reused = self.reparse(Some((&old_text, &old_toks)));
-        let stream_eq = if !self.validate { None } else if self.lex_err.is_some() { Some(scan_meta_total(&self.text).1.is_some()) } else { Some(check_stream_eq_total(&self.text, &self.toks)) };
+        let stream_eq = if !self.validate { None } else if self.lex_err.is_some() { Some(scan_meta_toks_total(&self.text).2.is_some()) } else { Some(check_stream_eq_total(&self.text, &self.toks, &self.tk)) };
         self.align = Some(TotalAlign { old_n, new_n: self.toks.len(), relexed, reused, stream_eq });
     }
     fn keep(&mut self, b: CstBuilder, toks: Vec<Tok>) { self.b = b; if let Some(s) = self.b.toks_mut() { *s = toks; } }
@@ -4198,7 +4203,7 @@ impl TotalDoc {
             return 0;
         }
         let text = self.text.clone();
-        let toks = toks_from_meta(&text, &self.toks);
+        let toks = self.tk.clone();
         let lexd = lex_diagnostics(&text, &toks);
         self.soft = !lexd.is_empty() || toks.iter().any(|t| t.kid == 0 && t.lid == 0);
         if !self.soft {

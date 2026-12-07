@@ -683,7 +683,7 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
     { host: 'go', target: goTarget, def: (n) => new RegExp(`^func ${n}\\(`, 'gm') },
     { host: 'rust', target: rustTarget, def: (n) => new RegExp(`^fn ${n.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase())}\\(`, 'gm') },
   ];
-  const FAMILY_NAMES = ['toMeta', 'scanMetaToks', 'scanMeta', 'checkStreamEq', 'editRange', 'applyEdits', 'applyEdit',
+  const FAMILY_NAMES = ['toMeta', 'scanMetaToks', 'checkStreamEq', 'editRange', 'applyEdits', 'applyEdit',
     'findTokAtOff', 'findTokAtOffKind', 'reconstructParens', 'parenStacksEq', 'windowRelexStep', 'relexEdits'];
   const seen = new Set<string>();
   for (const f of FIXTURES) {
