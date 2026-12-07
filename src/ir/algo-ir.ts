@@ -67,6 +67,8 @@ export type Expr =
   | ({ k: 'mkMeta' } & MkMeta)
   | { k: 'shiftMeta'; m: Expr; delta: Expr }
   | { k: 'metaEq'; a: Expr; b: Expr }
+  | { k: 'shiftTok'; t: Expr; delta: Expr }   // the token moved by delta units (its other fields kept)
+  | { k: 'tokEq'; a: Expr; b: Expr }          // every field of two tokens equal
   | { k: 'call'; fn: string; args: Expr[] }
   | { k: 'splice'; s: Expr; a: Expr; b: Expr; ins: Expr }
   | { k: 'own'; e: Expr }
@@ -453,6 +455,8 @@ export interface RelexLowering {
     mkMeta(cx: Cx, fields: [keyof MkMeta, R][]): R;
     shiftMeta(cx: Cx, m: R, delta: R): R;
     metaEq(cx: Cx, a: R, b: R): R;
+    shiftTok(cx: Cx, t: R, delta: R): R;
+    tokEq(cx: Cx, a: R, b: R): R;
     splice(cx: Cx, s: R, a: R, b: R, ins: R): R;
     newList(cx: Cx, ty: ListTy, cap?: R): R;
     falses(cx: Cx, n: R): R;
@@ -637,6 +641,8 @@ class Printer implements Cx {
       case 'mkMeta': return RX().mkMeta(this, MK_META_ORDER.filter((f) => e[f] !== undefined).map((f) => [f, this.expr(e[f]!)]));
       case 'shiftMeta': return RX().shiftMeta(this, this.expr(e.m), this.expr(e.delta));
       case 'metaEq': return RX().metaEq(this, this.expr(e.a), this.expr(e.b));
+      case 'shiftTok': return RX().shiftTok(this, this.expr(e.t), this.expr(e.delta));
+      case 'tokEq': return RX().tokEq(this, this.expr(e.a), this.expr(e.b));
       case 'call': {
         const fn = this.sigs.get(e.fn);
         if (!fn) throw new Error(`algo-ir: unknown function ${e.fn}`);
