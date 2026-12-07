@@ -332,12 +332,14 @@ const siteIndex: Fn = {
 // may adopt, or -1: the same tests as siteFind (before the edit: the row at the same token whose
 // parse read only unchanged tokens; after it: the row at the token the edit moved here), the row
 // found by a binary search on token end over the `rows` old rows (the first row that ends past the
-// token holds it) instead of a per-token index.
+// token holds it) instead of a per-token index. `hint` is a row to try first: an edit's parse
+// adopts runs of consecutive rows, so the engine passes the row after the one it just adopted, and
+// the search runs only where a run starts (hint 0).
 const siteSeek: Fn = {
   name: 'siteSeek',
   doc: '',
   method: true,
-  params: [{ name: 'rows', ty: 'int' }, { name: 'pos', ty: 'int' }, { name: 'rid', ty: 'int' }, { name: 'prefix', ty: 'int' }, { name: 'sufStart', ty: 'int' }, { name: 'tokDelta', ty: 'int' }],
+  params: [{ name: 'rows', ty: 'int' }, { name: 'hint', ty: 'int' }, { name: 'pos', ty: 'int' }, { name: 'rid', ty: 'int' }, { name: 'prefix', ty: 'int' }, { name: 'sufStart', ty: 'int' }, { name: 'tokDelta', ty: 'int' }],
   ret: ['int'],
   body: [
     { k: 'let', name: 'i', ty: 'int', init: v('pos') },
@@ -345,11 +347,14 @@ const siteSeek: Fn = {
       { k: 'if', c: bin('lt', v('pos'), v('sufStart')), then: [ret(n(-1))] },
       { k: 'set', name: 'i', e: bin('sub', v('pos'), v('tokDelta')) },
     ] },
-    { k: 'let', name: 'lo', ty: 'int', init: n(0) },
-    { k: 'let', name: 'hi', ty: 'int', init: v('rows') },
-    { k: 'while', c: bin('lt', v('lo'), v('hi')), body: [
-      { k: 'let', name: 'mid', ty: 'int', init: bin('shr', bin('add', v('lo'), v('hi')), n(1)) },
-      { k: 'if', c: bin('gt', cell('old', rowAt(v('mid')), T.end), v('i')), then: [{ k: 'set', name: 'hi', e: v('mid') }], else: [{ k: 'set', name: 'lo', e: bin('add', v('mid'), n(1)) }] },
+    { k: 'let', name: 'lo', ty: 'int', init: v('hint') },
+    { k: 'if', c: bin('or', bin('ge', v('lo'), v('rows')), bin('ne', cell('old', rowAt(v('lo')), T.start), v('i'))), then: [
+      { k: 'set', name: 'lo', e: n(0) },
+      { k: 'let', name: 'hi', ty: 'int', init: v('rows') },
+      { k: 'while', c: bin('lt', v('lo'), v('hi')), body: [
+        { k: 'let', name: 'mid', ty: 'int', init: bin('shr', bin('add', v('lo'), v('hi')), n(1)) },
+        { k: 'if', c: bin('gt', cell('old', rowAt(v('mid')), T.end), v('i')), then: [{ k: 'set', name: 'hi', e: v('mid') }], else: [{ k: 'set', name: 'lo', e: bin('add', v('mid'), n(1)) }] },
+      ] },
     ] },
     { k: 'if', c: bin('ge', v('lo'), v('rows')), then: [ret(n(-1))] },
     { k: 'let', name: 'o', ty: 'int', init: rowAt(v('lo')) },
@@ -383,8 +388,10 @@ const siteMarks: Fn = {
 };
 
 export const SITE_FNS: Fn[] = [...SITE_EXTERNS, siteRow, siteFind, siteShift, siteCopy, siteMove, siteIndex];
-// An entry group's rows are never moved by a longest match (the entry rule has one alternative) and have no index.
-export const ENTRY_SITE_FNS: Fn[] = [...SITE_EXTERNS, siteRow, siteSeek, siteShift, siteCopy, siteMarks];
+// An entry group's rows are never moved by a longest match (the entry rule has one alternative), have no
+// index, and need no moved marks (siteShift): a row is adopted at most once in an edit, the entry
+// repetition never going back over an iteration.
+export const ENTRY_SITE_FNS: Fn[] = [...SITE_EXTERNS, siteRow, siteSeek, siteCopy, siteMarks];
 
 export const REUSE_FNS: Fn[] = [reuseBounds, reuseAdoptAt, reuseGaveUp, shiftEntryMeta, reuseEntries, reuseKids, reuseSpan];
 

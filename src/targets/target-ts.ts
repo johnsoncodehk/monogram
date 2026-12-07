@@ -1575,7 +1575,23 @@ function _rowsDown(lo: number, mid: number): void {
   if (hi > mid) { siteMove(lo, mid, hi); _th.copyWithin(lo, mid, hi); }
   _tn = lo + hi - mid;
 }
-`}// Old row r taken as the node at the position: its rows copied, its slot pushed, the position after
+`}${ENTRY_SITES ? `// Old row r taken as the iteration at the position: the row copied, its slot pushed, the position
+// after it. After the edit the builder moves its handle. An entry row has no sub-rows and is adopted
+// at most once in an edit (the entry repetition never goes back over an iteration), so no row is
+// marked as moved (siteShift is for nested rows).
+function _adopt(r: number): void {
+  const moved = pos >= _rSuf && (_rTd !== 0 || _rBd !== 0), tn = _tn;
+  siteCopy(r, tn, moved ? _rTd : 0, moved ? _rBd : 0);
+  const q = tn * ${SITE_W}, kind = _tb[q + 9]! & 3;
+  let h = _oh[r];
+  if (moved && kind !== 0) h = kind === 1 ? _builder.shift!(h, _rBd, _rTd) : (h as any[]).map((x) => _builder.shift!(x, _rBd, _rTd));
+  _th[tn] = h;
+  if (_tb[q + 2]! > maxLook) maxLook = _tb[q + 2]!;
+  _slot(h, kind, _tb[q + 4]!, _tb[q + 5]!, pos, _tb[q + 6]!, _tb[q + 7]!);
+  _tn = tn + 1;
+  pos = _tb[q + 1]!;
+}
+` : `// Old row r taken as the node at the position: its rows copied, its slot pushed, the position after
 // it. After the edit the builder moves its handle (siteShift: once per edit).
 function _adopt(r: number): boolean {
   const o = r * ${SITE_W}, moved = pos >= _rSuf && (_rTd !== 0 || _rBd !== 0);
@@ -1596,12 +1612,19 @@ function _adopt(r: number): boolean {
   pos = _tb[q + 1]!;
   return true;
 }
-// A site's call F of row id rid (a rule's recording form; in an entry group one iteration of the
+`}// A site's call F of row id rid (a rule's recording form; in an entry group one iteration of the
 // entry repetition): the old row that starts here adopted, else the call, its node's row made.
 function _site(F: () => boolean, rid: number): boolean {
-  if (_ob !== null) {
-    const r = ${ENTRY_SITES ? 'siteSeek(_oh.length, pos, rid, _rPrefix, _rSuf, _rTd)' : 'siteFind(_oi, pos, rid, _rPrefix, _rSuf, _rTd)'};
-    if (r >= 0 && _adopt(r)) return true;
+  if (_ob !== null) {${ENTRY_SITES ? `
+    // A run of consecutive old rows is adopted here, each an iteration of the entry repetition: the
+    // search finds the run's first row, each next one is the row after it (siteSeek's hint).
+    let r = siteSeek(_oh.length, 0, pos, rid, _rPrefix, _rSuf, _rTd);
+    if (r >= 0) {
+      do { _adopt(r); r = siteSeek(_oh.length, r + 1, pos, rid, _rPrefix, _rSuf, _rTd); } while (r >= 0);
+      return true;
+    }` : `
+    const r = siteFind(_oi, pos, rid, _rPrefix, _rSuf, _rTd);
+    if (r >= 0 && _adopt(r)) return true;`}
   }
   const s0 = pos, n0 = _n, tn0 = _tn, svM = maxLook, svP = peekEnd;
   lookReset();
