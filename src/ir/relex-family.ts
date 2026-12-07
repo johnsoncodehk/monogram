@@ -66,8 +66,8 @@ export interface RelexMode {
   root: boolean;
   // The kinds of the region's own tokens: they carry no literal id (parser-ir.ts regionKids).
   regionKids: number[];
-  // The tokens carry flags beyond nl (an indent grammar's Tok.fl): the meta keeps them, so the Doc's
-  // tokens rebuilt from it (toksFromMeta) are the lexer's, and the alignment compares them.
+  // The tokens carry flags beyond nl (an indent grammar's Tok.fl): the meta keeps them, and the
+  // alignment compares them.
   tokFl: boolean;
   kidNl: number;
   // The kinds of a template literal that ends at its closing delimiter (the whole literal and its
@@ -241,7 +241,7 @@ function metaOf(m: RelexMode, t: string): Expr {
     lb: m.regex ? x('lastBang') : F,
     hd: m.regex ? and(eq(ti(t, 'lid'), I(m.lidLParen)), gt(len('parenHead'), I(0)), last('parenHead')) : F,
     td: m.elements ? tdOf(t, depthNow(m)) : m.template ? depthNow(m) : I(0),
-    ...(m.tokFl ? { fl: ti(t, 'fl'), l0: eq(ti(t, 'lid'), I(0)) } : {}),
+    ...(m.tokFl ? { fl: ti(t, 'fl') } : {}),
   };
 }
 
@@ -354,28 +354,23 @@ function scanMetaToksFn(m: RelexMode): Fn {
   };
 }
 
-const scanMetaFn = (m: RelexMode): Fn => ({
-  name: nm(m, 'scanMeta'),
-  doc: 'Fresh meta stream of src, and the lexer error (none when src lexes).',
-  params: [{ name: 'src', ty: 'str' }],
-  ret: ['metas', ERR],
-  body: [{ k: 'letCall', names: ['meta', '_', 'err'], call: call(nm(m, 'scanMetaToks'), 'src') }, ret('meta', 'err')],
-});
-
 const checkStreamEqFn = (m: RelexMode): Fn => ({
   name: nm(m, 'checkStreamEq'),
-  doc: 'Incremental meta == fresh scan (every field, plus token text).',
-  params: [{ name: 'text', ty: 'str' }, { name: 'meta', ty: 'metas' }],
+  doc: 'A document\'s meta and tokens == a fresh scan\'s (every field of both, plus token text).',
+  params: [{ name: 'text', ty: 'str' }, { name: 'meta', ty: 'metas' }, { name: 'tk', ty: 'toks' }],
   ret: ['bool'],
   body: [
-    { k: 'letCall', names: ['fresh', 'err'], call: call(nm(m, 'scanMeta'), 'text') },
+    { k: 'letCall', names: ['fresh', 'freshTk', 'err'], call: call(nm(m, 'scanMetaToks'), 'text') },
     if_(failed('err'), [ret(F)]),
-    if_(ne(len('fresh'), len('meta')), [ret(F)]),
+    if_(or(ne(len('fresh'), len('meta')), ne(len('freshTk'), len('tk'))), [ret(F)]),
     for_('i', I(0), len('fresh'), [
       let_('f', 'meta', at('fresh', 'i')),
       let_('g', 'meta', at('meta', 'i')),
       if_({ k: 'not', e: { k: 'metaEq', a: x('f'), b: x('g') } }, [ret(F)]),
       if_(ne(mtext('text', 'f'), mtext('text', 'g')), [ret(F)]),
+    ]),
+    for_('i', I(0), len('freshTk'), [
+      if_({ k: 'not', e: { k: 'tokEq', a: at('freshTk', 'i'), b: at('tk', 'i') } }, [ret(F)]),
     ]),
     ret(T),
   ],
@@ -605,10 +600,14 @@ function windowRelexStepFn(m: RelexMode): Fn {
   // the edit start the anchor search reads: an inert decision the edit flips moves it back (relexInertStart)
   const ST = m.inert ? 'from' : 'start';
   const anchorSearch: Stmt[] = [
-    let_('maxIdx', 'int', I(-1)),
-    for_('i', I(0), len('oldToks'), [
-      if_(lt(mi(at('oldToks', 'i'), 'end'), ST), [set('maxIdx', 'i')], [BREAK]),
+    // the last token that ends before the edit start (token ends never decrease: a binary search)
+    let_('lo', 'int', I(0)),
+    let_('hi', 'int', len('oldToks')),
+    while_(lt('lo', 'hi'), [
+      let_('mid', 'int', shr(add('lo', 'hi'), I(1))),
+      if_(lt(mi(at('oldToks', 'mid'), 'end'), ST), [set('lo', add('mid', I(1)))], [set('hi', 'mid')]),
     ]),
+    let_('maxIdx', 'int', sub('lo', I(1))),
     let_('rb', 'int', I(-1)),
     if_(ge('maxIdx', I(0)), [set('rb', sub('maxIdx', I(1)))]),
   ];
@@ -689,8 +688,11 @@ function windowRelexStepFn(m: RelexMode): Fn {
     same.push(eq('newPrev', 'oldPrev'));
   }
   const adopt: Stmt[] = [
-    for_('j', add('oIdx', I(1)), len('oldToks'), [push('out', { k: 'shiftMeta', m: at('oldToks', 'j'), delta: x('delta') })]),
-    ret('out', 'relexed', NO_ERR),
+    for_('j', add('oIdx', I(1)), len('oldToks'), [
+      push('out', { k: 'shiftMeta', m: at('oldToks', 'j'), delta: x('delta') }),
+      push('outT', { k: 'shiftTok', t: at('oldTk', 'j'), delta: x('delta') }),
+    ]),
+    ret('out', 'outT', 'relexed', NO_ERR),
   ];
   const onCandidate: Stmt[] = m.regex
     ? [if_(and(...same), [let_('oldStack', 'bools', call('reconstructParens', 'oldToks', 'oldText', 'oIdx')), if_(call('parenStacksEq', 'oldStack', 'parenHead'), adopt)])]
@@ -699,12 +701,13 @@ function windowRelexStepFn(m: RelexMode): Fn {
   return {
     name: nm(m, 'windowRelexStep'),
     doc: 'One edit: keep tokens before the anchor, relex from the anchor with restored lexer state,\n' +
-      'and adopt the shifted old suffix at the first token past the edit whose state matches.\nReturns (new meta, tokens relexed, the lexer error or none).',
+      'and adopt the shifted old suffix at the first token past the edit whose state matches.\n' +
+      'The tokens (oldTk, one per meta) are treated alike: kept, the lexer\'s own, shifted.\nReturns (new meta, new tokens, tokens relexed, the lexer error or none).',
     params: [
-      { name: 'oldText', ty: 'str' }, { name: 'oldToks', ty: 'metas' }, { name: 'newText', ty: 'str' },
+      { name: 'oldText', ty: 'str' }, { name: 'oldToks', ty: 'metas' }, { name: 'oldTk', ty: 'toks' }, { name: 'newText', ty: 'str' },
       { name: 'start', ty: 'int' }, { name: 'end', ty: 'int' }, { name: 'ins', ty: 'str' },
     ],
-    ret: ['metas', 'int', ERR],
+    ret: ['metas', 'toks', 'int', ERR],
     body: [
       let_('delta', 'int', sub(len('ins'), sub('end', 'start'))),
       let_('editEnd', 'int', add('start', len('ins'))),
@@ -712,6 +715,7 @@ function windowRelexStepFn(m: RelexMode): Fn {
       ...anchorSearch,
       { k: 'comment', text: 'Growth estimate: old length plus the len/2 token density of the inserted text.' },
       let_('out', 'metas', { k: 'prefix', list: x('oldToks'), n: add('rb', I(1)), estimate: add(add(len('oldToks'), shr(len('ins'), I(1))), I(2)) }),
+      let_('outT', 'toks', { k: 'prefix', list: x('oldTk'), n: add('rb', I(1)), estimate: add(add(len('oldTk'), shr(len('ins'), I(1))), I(2)) }),
       let_('scanOff', 'int', I(0)),
       ...stateLets(m),
       if_(ge('rb', I(0)), [let_('anchor', 'meta', at('oldToks', 'rb')), ...restoreFromAnchor(m)]),
@@ -722,10 +726,11 @@ function windowRelexStepFn(m: RelexMode): Fn {
         let_('before', 'int', len('scratch')),
         lexStep(m, 'newText', 'scanOff', 'scratch'),
         ...softErr(m),
-        if_(failed('err'), [ret('out', 'relexed', 'err')]),
+        if_(failed('err'), [ret('out', 'outT', 'relexed', 'err')]),
         if_(eq(len('scratch'), 'before'), [BREAK]),
         ...stepToks(m, 'scratch', [
           push('out', metaOf(m, 't')),
+          push('outT', 't'),
           set('relexed', add('relexed', I(1))),
           if_(ge(ti('t', 'off'), 'editEnd'), [
             let_('oIdx', 'int', call('findTokAtOffKind', 'oldToks', sub(ti('t', 'off'), 'delta'), ti('t', 'kid'))),
@@ -733,50 +738,52 @@ function windowRelexStepFn(m: RelexMode): Fn {
           ]),
         ]),
       ]),
-      ret('out', 'relexed', 'err'),
+      ret('out', 'outT', 'relexed', 'err'),
     ],
   };
 }
 
 /** The arguments of a relexEdits call: the old tokens only in a mode with a windowed relex (the one that reads them). */
-export const relexEditsArgs = (ir: ParserIR, text: string, toks: string, edits: string): string[] => (relexMode(ir).window ? [text, toks, edits] : [text, edits]);
+export const relexEditsArgs = (ir: ParserIR, text: string, toks: string, tk: string, edits: string): string[] => (relexMode(ir).window ? [text, toks, tk, edits] : [text, edits]);
 
 export const RELEX_EDITS = 'relexEdits';
 /** The total document's relexEdits (emitRelexTotal); its call takes relexEditsArgs's arguments. */
 export const RELEX_EDITS_TOTAL = 'relexEditsTotal';
 function relexEditsFn(m: RelexMode): Fn {
-  const doc = 'Apply edits to (text, meta): returns (new text, new meta, tokens relexed, the lexer error or none).\nWith a lexer error the text and meta are unspecified.';
-  const params = [{ name: 'text', ty: 'str' as Ty }, { name: 'toks', ty: 'metas' as Ty }, { name: 'edits', ty: 'edits' as Ty }];
+  const doc = 'Apply edits to (text, meta, tokens): returns (new text, new meta, new tokens, tokens relexed, the lexer error or none).\nThe tokens are the lexer\'s, one per meta: a document keeps both. With a lexer error the three are unspecified.';
+  const params = [{ name: 'text', ty: 'str' as Ty }, { name: 'toks', ty: 'metas' as Ty }, { name: 'tk', ty: 'toks' as Ty }, { name: 'edits', ty: 'edits' as Ty }];
   if (!m.window) {
     // the old tokens are not read: the call passes none (relexEditsArgs)
-    params.splice(1, 1);
+    params.splice(1, 2);
     return {
-      name: nm(m, RELEX_EDITS), doc: `${doc}\nThis lexer mode has no windowed relex: the whole text is re-lexed.`, params, ret: ['str', 'metas', 'int', ERR],
+      name: nm(m, RELEX_EDITS), doc: `${doc}\nThis lexer mode has no windowed relex: the whole text is re-lexed.`, params, ret: ['str', 'metas', 'toks', 'int', ERR],
       body: [
         let_('next', 'str', call('applyEdits', 'text', 'edits')),
-        { k: 'letCall', names: ['meta', 'err'], call: call(nm(m, 'scanMeta'), 'next') },
+        { k: 'letCall', names: ['meta', 'fresh', 'err'], call: call(nm(m, 'scanMetaToks'), 'next') },
         let_('n', 'int', len('meta')),
-        ret('next', 'meta', 'n', 'err'),
+        ret('next', 'meta', 'fresh', 'n', 'err'),
       ],
     };
   }
   return {
-    name: nm(m, RELEX_EDITS), doc, params, ret: ['str', 'metas', 'int', ERR],
+    name: nm(m, RELEX_EDITS), doc, params, ret: ['str', 'metas', 'toks', 'int', ERR],
     body: [
       let_('curText', 'str', { k: 'own', e: x('text') }),
       let_('curToks', 'metas', { k: 'own', e: x('toks') }),
+      let_('curTk', 'toks', { k: 'own', e: x('tk') }),
       let_('relexed', 'int', I(0)),
       { k: 'forEach', v: 'e', list: x('edits'), body: [
         { k: 'letCall', names: ['start', 'end'], call: call('editRange', 'curText', 'e') },
         let_('ins', 'str', { k: 'editText', e: x('e') }),
         let_('next', 'str', { k: 'splice', s: x('curText'), a: x('start'), b: x('end'), ins: x('ins') }),
-        { k: 'letCall', names: ['stepToks', 'stepRelexed', 'err'], call: call(nm(m, 'windowRelexStep'), 'curText', 'curToks', 'next', 'start', 'end', 'ins') },
-        if_(failed('err'), [ret('next', 'stepToks', 'relexed', 'err')]),
+        { k: 'letCall', names: ['stepToks', 'stepTk', 'stepRelexed', 'err'], call: call(nm(m, 'windowRelexStep'), 'curText', 'curToks', 'curTk', 'next', 'start', 'end', 'ins') },
+        if_(failed('err'), [ret('next', 'stepToks', 'stepTk', 'relexed', 'err')]),
         set('curText', 'next'),
         set('curToks', 'stepToks'),
+        set('curTk', 'stepTk'),
         set('relexed', add('relexed', 'stepRelexed')),
       ] },
-      ret('curText', 'curToks', 'relexed', NO_ERR),
+      ret('curText', 'curToks', 'curTk', 'relexed', NO_ERR),
     ],
   };
 }
@@ -792,7 +799,7 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
   if (!perToken(m)) fns.push(toMetaFn(m.tokFl));
   if (m.elements) fns.push(relexDepthFn());
   if (m.root) fns.push(rootDepthFn());
-  fns.push(scanMetaToksFn(m), scanMetaFn(m), checkStreamEqFn(m), ...editExterns(), editRangeFn(), applyEditsFn());
+  fns.push(scanMetaToksFn(m), checkStreamEqFn(m), ...editExterns(), editRangeFn(), applyEditsFn());
   if (m.window) {
     fns.push(findTokAtOffKindFn());
     if (m.regex) fns.push(reconstructParensFn(), parenStacksEqFn());
@@ -819,7 +826,7 @@ export function emitRelexFamily(ir: ParserIR, lowering: Lowering): string {
 // ranges, the anchor rule's reads, paren stacks) are the strict family's.
 export function relexTotalFns(m: RelexMode): Fn[] {
   const t: RelexMode = { ...m, total: true };
-  return [scanMetaToksFn(t), scanMetaFn(t), checkStreamEqFn(t), ...(t.window ? [windowRelexStepFn(t)] : []), relexEditsFn(t)];
+  return [scanMetaToksFn(t), checkStreamEqFn(t), ...(t.window ? [windowRelexStepFn(t)] : []), relexEditsFn(t)];
 }
 /** The total relex (the recovery module's total document), printed after the strict family (emitRelexFamily), whose helpers it calls. */
 export function emitRelexTotal(ir: ParserIR, lowering: Lowering): string {

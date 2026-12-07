@@ -30,12 +30,10 @@ export const COMPARISON = new Set<BinOp>(['lt', 'le', 'gt', 'ge', 'eq', 'ne']);
 
 // Given for an indent grammar alone (relex-family.ts RelexMode.tokFl): `fl`, the token's flags beyond
 // nl (Tok.fl, indent-family.ts TOK_COMMENT / TOK_FLOW; its tokens are the only ones that carry them),
-// kept in flags' bits 16 / 32 and read back as the meta flags `cmt` / `flw`; `l0`, the lexer gave the
-// token no literal id (bit 64): its unknown character's text can be a literal the lexer never scans
-// (the indent plan's `:` in a grammar without one), so the id is not a function of kind and text.
-export type MkMeta = { off: Expr; end: Expr; kid: Expr; nl: Expr; fd: Expr; pd: Expr; lc: Expr; lb: Expr; hd: Expr; td: Expr; fl?: Expr; l0?: Expr };
+// kept in flags' bits 16 / 32 and read back as the meta flags `cmt` / `flw`.
+export type MkMeta = { off: Expr; end: Expr; kid: Expr; nl: Expr; fd: Expr; pd: Expr; lc: Expr; lb: Expr; hd: Expr; td: Expr; fl?: Expr };
 // Argument order of the target runtime's meta constructor (a field not given is not passed).
-export const MK_META_ORDER: (keyof MkMeta)[] = ['off', 'end', 'kid', 'nl', 'fd', 'pd', 'lc', 'lb', 'hd', 'td', 'fl', 'l0'];
+export const MK_META_ORDER: (keyof MkMeta)[] = ['off', 'end', 'kid', 'nl', 'fd', 'pd', 'lc', 'lb', 'hd', 'td', 'fl'];
 
 export type Expr =
   | { k: 'int'; v: number }
@@ -67,6 +65,8 @@ export type Expr =
   | ({ k: 'mkMeta' } & MkMeta)
   | { k: 'shiftMeta'; m: Expr; delta: Expr }
   | { k: 'metaEq'; a: Expr; b: Expr }
+  | { k: 'shiftTok'; t: Expr; delta: Expr }   // the token moved by delta units (its other fields kept)
+  | { k: 'tokEq'; a: Expr; b: Expr }          // every field of two tokens equal
   | { k: 'call'; fn: string; args: Expr[] }
   | { k: 'splice'; s: Expr; a: Expr; b: Expr; ins: Expr }
   | { k: 'own'; e: Expr }
@@ -453,6 +453,8 @@ export interface RelexLowering {
     mkMeta(cx: Cx, fields: [keyof MkMeta, R][]): R;
     shiftMeta(cx: Cx, m: R, delta: R): R;
     metaEq(cx: Cx, a: R, b: R): R;
+    shiftTok(cx: Cx, t: R, delta: R): R;
+    tokEq(cx: Cx, a: R, b: R): R;
     splice(cx: Cx, s: R, a: R, b: R, ins: R): R;
     newList(cx: Cx, ty: ListTy, cap?: R): R;
     falses(cx: Cx, n: R): R;
@@ -637,6 +639,8 @@ class Printer implements Cx {
       case 'mkMeta': return RX().mkMeta(this, MK_META_ORDER.filter((f) => e[f] !== undefined).map((f) => [f, this.expr(e[f]!)]));
       case 'shiftMeta': return RX().shiftMeta(this, this.expr(e.m), this.expr(e.delta));
       case 'metaEq': return RX().metaEq(this, this.expr(e.a), this.expr(e.b));
+      case 'shiftTok': return RX().shiftTok(this, this.expr(e.t), this.expr(e.delta));
+      case 'tokEq': return RX().tokEq(this, this.expr(e.a), this.expr(e.b));
       case 'call': {
         const fn = this.sigs.get(e.fn);
         if (!fn) throw new Error(`algo-ir: unknown function ${e.fn}`);

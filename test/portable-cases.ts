@@ -800,8 +800,8 @@ export const CASES: Case[] = [
     reject: ['if x: 1;', 'if x:: 1;', 'on x:1;', 'on x::y;', 'do 1;', 'do (x);', 'do x.;', 'go a = ;', 'at [a];', 'at [a]', 'in a in b;', 'x 1;', 'set a = x;', 'set a.b. = x;', 'set a.b.c = ;'],
   },
   {
-    // Literals of every shape lid_of looks a text up by (see the fixture): a token of each must
-    // get its literal id from the lexer and from lid_of alike, on a fresh parse and in a Doc.
+    // Literals of every shape a text is looked up by (see the fixture): a token of each must get
+    // its literal id from the lexer, on a fresh parse and in a Doc (which keeps the lexer's tokens).
     grammar: 'lidshapes', path: './fixtures/lidshapes.ts',
     accept: [
       '', '@ a;', '@@ a;', 'café a;', '$x a;', '_ a;', 'at a;', 'ate atom;', 'at ate;', '@ café;',

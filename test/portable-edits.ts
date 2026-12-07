@@ -425,6 +425,10 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: '12+34+56', batches: [[[2, 3, '']]] },
   ],
   javascript: [
+    // The document's kept tokens across edits (relex-family.ts: kept, lexed, shifted): an identifier made a
+    // keyword by one edit is in the shifted suffix of the next, in the kept prefix of the one after, and an
+    // identifier again at the end; every state's tokens and tree ≡ a fresh document's.
+    { init: "a = b\nfoo;\nc = d;\ne = f;\n", batches: [[[4, 5, 'void']], [[0, 0, 'q;\n']], [[28, 29, 'g']], [[7, 11, 'b']]], longSession: true },
     { init: 'let a = 1;\nf(a);', batches: [[[8, 9, '42']]] },
     { init: 'let a = 1;\nf(a);', batches: [[[11, 16, '']]] },
     { init: 'let a = 1;\nf(a);', batches: [[[4, 5, 'b'], [12, 13, 'b']]] },

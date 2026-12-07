@@ -21,11 +21,11 @@ on:
         default: ''
       grammar:
         type: choice
-        options: [typescript, javascript, typescriptreact, javascriptreact]
+        options: [typescript, javascript, typescriptreact, javascriptreact, html]
         default: typescript
       only:
-        description: 'target modes, space-separated subset of: ts-parse ts-parseWith go-fresh go-reuse'
-        default: 'ts-parse ts-parseWith go-fresh go-reuse'
+        description: 'target modes, space-separated subset of: ts-parse ts-parseWith go-fresh go-reuse ts-edit go-edit (the edit modes need grammar html); empty = the grammar''s default (test/bench-targets/run.sh)'
+        default: ''
       rounds:
         default: '9'
   pull_request:
@@ -75,7 +75,7 @@ jobs:
             grammar=$IN_GRAMMAR; rounds=$IN_ROUNDS; only=$IN_ONLY
           fi
           case $rounds in ''|*[!0-9]*) echo "rounds must be a number"; exit 1;; esac
-          for m in $only; do case $m in ts-parse|ts-parseWith|go-fresh|go-reuse) ;; *) echo "unknown target mode $m"; exit 1;; esac; done
+          for m in $only; do case $m in ts-parse|ts-parseWith|go-fresh|go-reuse|ts-edit|go-edit) ;; *) echo "unknown target mode $m"; exit 1;; esac; done
           { echo "D=$D"; echo "E=$E"; echo "grammar=$grammar"; echo "rounds=$rounds"; echo "only=$only"; } >> "$GITHUB_OUTPUT"
 
       - run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
@@ -124,6 +124,7 @@ jobs:
             echo
             echo '```'
             sed -n '/^### per-round time ratios/,$p' "$L"
+            grep '^EDIT ' "$L" || true
             echo '```'
             echo
             echo '<details><summary>per-round tables (ms/parse, MB/s)</summary>'
