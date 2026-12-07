@@ -599,7 +599,7 @@ const riStepOf = (markup: boolean, flags: boolean, adjacent: boolean, shares: bo
   // iteration: termination T1); the native loop never meets one on input it accepts.
   // Recovering, an element that fails where a repair fires (riRep) may follow an extra token: the
   // token becomes an `$error` node and the element is tried after it (the extra token in a list).
-  op(REC_S_STAR, [run('riLoop', S2R, S1, S3R, atR(v('s'), 4), v('d')), ret(tru)]),
+  op(REC_S_STAR, [run('riLoop', S2R, S1, S3R, atR(v('s'), 4), v('d'), fls), ret(tru)]),
   op(REC_S_OPT, [guarded([ret(tru)]), ret(or(call('riTry', S2R, v('d'), tru, tru), tru))]),
   // elem (delim elem)*: a trailing delimiter stays matched. Recovering, where the delimiter is not
   // there and a repair fires (riRep): the token there is extra when the delimiter follows it (an
@@ -1553,11 +1553,11 @@ const riLocal = method('riLocal', [['el', 'int'], ['stop', 'int'], ['sync', 'int
 // repairs (a wrong reading of the text, which must not be kept by repairing it), or it holds a later
 // failure, where that scope's next attempt puts its next bar. So the scopes nest along the path to
 // the failure, the innermost repetition element that holds it repaired first.
-// The outermost repetition (stop < 0: nothing encloses it but the end of input) has no scope around
-// it: every failing element is a scope, and an element that matched nothing counts as failed (every
-// token belongs to the repetition).
+// The outermost repetition (top: riTotal's, the entry rule's) has no scope around it: every
+// failing element is a scope, and an element that matched nothing counts as failed (every token
+// belongs to the repetition).
 // A mark is kept before the last element (kp; while pp >= 0) for the look-back.
-const riLoop = method('riLoop', [['el', 'int'], ['g', 'int'], ['stop', 'int'], ['sync', 'int'], ['d', 'int']], [], [
+const riLoop = method('riLoop', [['el', 'int'], ['g', 'int'], ['stop', 'int'], ['sync', 'int'], ['d', 'int'], ['top', 'bool']], [], [
   let_('rec', and(eq(rm(RM_REC), n(1)), gt(v('d'), n(0))), 'bool'),
   let_('pp', n(-1)),
   let_('pf', n(-1)),
@@ -1586,7 +1586,7 @@ const riLoop = method('riLoop', [['el', 'int'], ['g', 'int'], ['stop', 'int'], [
         // (the stop rule)
         let_('hi', v('p0')),
         if_(gt(v('fe'), v('p0')), [set('hi', v('fe'))]),
-        if_(or(lt(call('enPeekKid'), n(0)), and(ge(v('stop'), n(0)), or(v('ok'), and(bin('le', v('fe'), v('p0')), call('riSig', v('stop'))), gt(v('f0'), v('hi')), not(call('riBarIn', v('p0'), add(v('hi'), n(2))))))), [
+        if_(or(lt(call('enPeekKid'), n(0)), and(not(v('top')), or(v('ok'), and(bin('le', v('fe'), v('p0')), ge(v('stop'), n(0)), call('riSig', v('stop'))), gt(v('f0'), v('hi')), not(call('riBarIn', v('p0'), add(v('hi'), n(2))))))), [
           if_(ge(v('kp'), n(0)), [run('enUnmark', v('kp'))], [run('enUnmark', v('k'))]),
           brk,
         ]),
@@ -1628,7 +1628,7 @@ const riSepEl = method('riSepEl', [['el', 'int'], ['stop', 'int'], ['sync', 'int
   run('riFail', v('f0')),
   let_('hi', v('p0')),
   if_(gt(v('fe'), v('p0')), [set('hi', v('fe'))]),
-  if_(or(v('ok'), lt(call('enPeekKid'), n(0)), and(ge(v('stop'), n(0)), or(and(bin('le', v('fe'), v('p0')), call('riSig', v('stop'))), gt(v('f0'), v('hi')), not(call('riBarIn', v('p0'), add(v('hi'), n(2))))))), [ret(v('ok'))]),
+  if_(or(v('ok'), lt(call('enPeekKid'), n(0)), and(bin('le', v('fe'), v('p0')), ge(v('stop'), n(0)), call('riSig', v('stop'))), gt(v('f0'), v('hi')), not(call('riBarIn', v('p0'), add(v('hi'), n(2))))), [ret(v('ok'))]),
   if_(not(call('riLocal', v('el'), v('stop'), v('sync'), v('fe'), n(-1), n(-1), n(-1), v('d'))), []),
   run('enRmSet', n(RM_FAIL), v('f0')),
   ret(tru),
@@ -1647,7 +1647,7 @@ const riTotal = method('riTotal', [], [], [
   if_(lt(v('el'), n(0)), [
     if_(not(call('riAttempts', n(-1), n(0), n(-1))), [run('riSkip', n(-1), n(-1), n(-1)), run('enWin', v('entry'), v('sb'), n(0), v('sb'))]),
   ], [
-    run('riLoop', v('el'), n(-1), n(-1), v('sync'), n(INF)),
+    run('riLoop', v('el'), n(-1), n(-1), v('sync'), n(INF), tru),
     run('enWin', v('entry'), v('sb'), n(0), v('sb')),
   ]),
   run('riWinDrop'),
