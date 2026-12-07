@@ -321,7 +321,7 @@ const siteCopy: Fn = {
     { k: 'run', call: call('siteRoom', bin('add', v('at'), v('size'))) },
     { k: 'let', name: 'a', ty: 'int', init: rowAt(bin('add', bin('sub', v('r'), v('size')), n(1))) },
     { k: 'let', name: 'b', ty: 'int', init: rowAt(v('at')) },
-    { k: 'for', v: 'k', from: n(0), to: v('size'), body: [
+    { k: 'for', v: '_k', from: n(0), to: v('size'), body: [
       ...[T.start, T.end, T.ext].map((f): Stmt => setCell('tb', v('b'), f, bin('add', cell('old', v('a'), f), v('tokDelta')))),
       setCell('tb', v('b'), T.size, cell('old', v('a'), T.size)),
       ...[T.off, T.endOff, T.headOff, T.headEnd].map((f): Stmt => setCell('tb', v('b'), f, bin('add', cell('old', v('a'), f), v('byteDelta')))),
@@ -362,7 +362,7 @@ const siteIndex: Fn = {
   ret: ['ints', 'int'],
   body: [
     { k: 'let', name: 'idx', ty: 'ints', init: { k: 'newList', ty: 'ints', cap: bin('add', v('toks'), n(1)) } },
-    { k: 'for', v: 'i', from: n(0), to: bin('add', v('toks'), n(1)), body: [{ k: 'push', list: 'idx', e: n(0) }] },
+    { k: 'for', v: '_i', from: n(0), to: bin('add', v('toks'), n(1)), body: [{ k: 'push', list: 'idx', e: n(0) }] },
     { k: 'let', name: 'adopted', ty: 'int', init: n(0) },
     { k: 'let', name: 'o', ty: 'int', init: n(0) },
     { k: 'for', v: 'r', from: n(0), to: v('rows'), body: [
