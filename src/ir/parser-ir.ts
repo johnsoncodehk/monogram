@@ -738,6 +738,10 @@ function reusePlanOf(rules: RuleIR[], entryName: string): ReusePlan | null {
 // the alignment keeps each suffix token's gap: reuse-family.ts `glued`).
 // Grammar-level: no site in an indent grammar (the indent state is inherited) or with a measure
 // memo, and none in a grammar with a top-level plan (ReusePlan).
+// LIMIT (owed, docs/REGIONS.md): none in a grammar with a Pratt rule or a template either. In Go and
+// Rust the table's length follows the arena checkpoint, and that is proven for the frames of rd
+// rules only (a Pratt frame's nud / led, the operand re-bind and a template's frame are not); the
+// three targets keep one plan. Exit: landing 4, which needs sites in such grammars.
 // TRANSITION (ref-exceptions: callers move in more than one change): the top-level mechanism
 // (reusePlanOf, entryShell, EntryMeta, the reuse family's entry functions, each target's
 // tryReuseW) decides for every grammar with a ReusePlan, sites for every grammar without one;
@@ -1914,7 +1918,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   // Declared target contexts mark their steps before steps are shared (a marked step is another step).
   const assignTargets = planAssignTargets(grammar, rules);
   // Reuse sites mark their steps before steps are shared too. Never both mechanisms in one grammar.
-  const sites = planSites(rules, reusePlanOf(rules, findEntryRule(grammar)) !== null ? 'a top-level plan' : indent ? 'an indent grammar' : memo.length ? 'a measure memo' : null);
+  const sites = planSites(rules, reusePlanOf(rules, findEntryRule(grammar)) !== null ? 'a top-level plan' : indent ? 'an indent grammar' : memo.length ? 'a measure memo' : rules.some((r) => r.kind !== 'rd') ? 'a Pratt rule' : tpl ? 'a template' : null);
   const shared = shareSteps([
     ...rules.flatMap(printedBodies),
     ...lookaheads,

@@ -300,8 +300,8 @@ const siteShift: Fn = {
       { k: 'if', c: bin('eq', bin('shr', cell('old', rowAt(v('q')), T.flags), n(2)), n(1)), then: [ret(n(-1))] },
     ] },
     { k: 'for', v: 'q', from: v('from'), to: v('r'), body: [
-      { k: 'let', name: 'p', ty: 'int', init: bin('add', rowAt(v('q')), n(T.flags)) },
-      { k: 'if', c: bin('lt', call('siteOld', v('p')), n(4)), then: [{ k: 'run', call: call('siteOldSet', v('p'), bin('add', call('siteOld', v('p')), n(8))) }] },
+      { k: 'let', name: 'fo', ty: 'int', init: bin('add', rowAt(v('q')), n(T.flags)) },
+      { k: 'if', c: bin('lt', call('siteOld', v('fo')), n(4)), then: [{ k: 'run', call: call('siteOldSet', v('fo'), bin('add', call('siteOld', v('fo')), n(8))) }] },
     ] },
     setCell('old', v('o'), T.flags, bin('add', v('f'), n(4))),
     ret(n(1)),
@@ -384,13 +384,18 @@ export const REUSE_FNS: Fn[] = [reuseBounds, reuseAdoptAt, reuseGaveUp, shiftEnt
 
 // The functions a grammar's Doc uses: every Doc aligns the streams (computeAlignCore); the reuse
 // functions only with a reuse plan.
-// `sites`: the target prints the site runtime (WIP of land/tree-reuse-sites: TS only so far; the
-// parameter goes when Go and Rust print it too).
-export function reuseFamilyFns(ir: ParserIR, sites = false): Fn[] {
+export function reuseFamilyFns(ir: ParserIR): Fn[] {
   const align = computeAlignCore(relexMode(ir).tokFl, hasAdjacentSteps(ir));
-  return ir.reuse ? [align, ...REUSE_FNS] : sites && hasSites(ir) ? [align, ...SITE_FNS] : [align];
+  return ir.reuse ? [align, ...REUSE_FNS] : [align];
 }
 
-export function emitReuseFamily(ir: ParserIR, lowering: Lowering, sites = false): string {
-  return printFns(lowering, reuseFamilyFns(ir, sites), [], [ENTRY_META]);
+export function emitReuseFamily(ir: ParserIR, lowering: Lowering): string {
+  return printFns(lowering, reuseFamilyFns(ir), [], [ENTRY_META]);
+}
+
+// The row-table functions of a grammar with reuse sites, as methods of the engine `lowering` names
+// (the engine prints the five externs).
+export function emitSiteFamily(ir: ParserIR, lowering: Lowering): string {
+  if (!hasSites(ir)) throw new Error(`reuse sites: grammar ${ir.grammarName} has none`);
+  return printFns(lowering, SITE_FNS, [], []);
 }
