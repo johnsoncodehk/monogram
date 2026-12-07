@@ -1503,6 +1503,13 @@ export const CASES: Case[] = [
     reject: ['[', '[a', 'a:', '[a b]', '[[a]', '[a: b: c]', '[[[[[[a]]]]]', '[,]', '[[[[[[[a', '[ [ [ [ [ [ [ a :'],
   },
   {
+    // Reuse sites under longest match (fixtures/sitemoves.ts): a candidate that holds site rows is beaten
+    // by a longer one, in a rule's longest match and in a shared prefix's (portable-edits.ts has the edits).
+    grammar: 'sitemoves', path: './fixtures/sitemoves.ts',
+    accept: ['', 'a', 'a ; b', '(a : b c)', '(a : b c)!', '#(a)', '{a : b c}!', '{a b}', '[t a : b c]', '[t a : b c]!', '<t a : b c>!', '<t>', '((a : b)! : [t c : (d)]!)', 'x ; {a : (b)} ; [t <u>]'],
+    reject: ['(', '(a', '(a)!', '{a : (b)}!', '[a : b]!', '[]', '<>', '#[t]', 'a : b', '(a : b c)!!'],
+  },
+  {
     grammar: 'prattentry', path: './fixtures/prattentry.ts',
     accept: ['1', '1+2', '1*2+3', '(1)', '((1+2))*3'],
     reject: [')1', ')1+2', '+1', '1 2', ')(1)', '(1', '1+'],

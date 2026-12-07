@@ -89,6 +89,12 @@ const htmlLargeInit = '<div class="a" id=\'x\' onclick="f(1)"><p hidden>some tex
 const htmlLargeEdit = htmlLargeInit.length / 2 + htmlLargeInit.indexOf('some') + 2;
 const vuesfcLargeInit = `<template>\n${'<div class="a" :id="x"><p v-if="ok">{{ msg }} some text</p><img src="a.png"></div>\n'.repeat(60)}</template>\n`;
 const vuesfcLargeEdit = vuesfcLargeInit.indexOf('some', vuesfcLargeInit.length / 2) + 2;
+const vuetplLargeInit = `<div id="app">\n${'<div class="a" :id="x"><p v-if="ok">{{ msg }} some text</p><img src="a.png"></div>\n'.repeat(60)}</div>\n`;
+const vuetplLargeEdit = vuetplLargeInit.indexOf('some', vuetplLargeInit.length / 2) + 2;
+// The large documents above have 60 lines of at least four site nodes each (reuse sites: an element in a
+// repetition, the node around an element or a text): an edit inside one line reuses the nodes of the other 59. On a
+// parser without sites the count is 0.
+const SITE_ROW_MIN = 59 * 4;
 const calcLargeInit = '1+2*3+'.repeat(199) + '1+2*3';
 const calcReuseInit = Array.from({ length: 40 }, (_, i) => `let x${i}=${i};`).join('\n');
 const calcReuseMid = calcReuseInit.indexOf('let x20=') + 'let x20='.length;
@@ -179,6 +185,8 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
     // flips for what follows), open and close elements (the count), and touch a raw element's close tag.
     { doc: '<template><p v-pre>{{ a }}<i>x</i></p>{{ b }}<u v-pr>{{ c }}</u><b>d</b></template>\n<script>x</script>\n', ins: [' ', 'e', 'x', '<', '>', '/', '{'] },
     { doc: '<template><p>a</p><script>x</script>y<title></title>z</template>', ins: [' ', '/', 'x'] }],
+  // Reuse sites under longest match (fixtures/sitemoves.ts): edits that make and unmake the longer alternative.
+  sitemoves: [{ doc: 'x ; (a : b c)! ; {a : b}! [t a : (b : c)! d]! <t a : b>! ; y', ins: ['!', ':', ' ', 'a', '(', ')', '[', ']', ';'] }],
   html: [{ doc: '<p a=b c="d">x <br> y</p><!-- c --><script/>a</b></script><ul><li>z</ul>', ins: [' ', '<', '>', '/', '!', '-', '=', '"', 'x', '\n', '\t'] },
     // A text run that stops at a `<` read the unit after it (it starts a tag): an edit there (`x y< /p>`) must relex
     // the text token, which no attribute value before it keeps from being an anchor here.
@@ -506,9 +514,59 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
   ],
   // A character typed into the text of the middle line of a page whose tags carry quoted attribute values: the relex
   // starts a few tokens before the edit, not at the head (a quoted value's failed `"…"` attempt at a `'` read one unit).
-  html: [{ init: htmlLargeInit, batches: [[[htmlLargeEdit, htmlLargeEdit, 'x']]], large: true, maxRelexed: 15 }],
+  // Reuse sites under longest match (fixtures/sitemoves.ts): `…!` is the second alternative, longer than the first
+  // that matched the same tokens and made rows for `a`, `b`, `c`. The first edit moves everything (the rows and, in
+  // place, the tree's nodes); the second deletes the `!`, so the first alternative is parsed again and asks for `a`,
+  // `b`, `c` at its sites. A row left by the beaten candidate would give a node that is not the tree's and was not
+  // moved (seen: treeEq false on each of the four with the row move taken out).
+  sitemoves: [
+    { init: 'x ; {a : b c}! ; y', batches: [[[0, 0, 'z ']], [[15, 16, '']]], reused: 3 },      // a rule's longest match, the winner without rows
+    { init: 'x ; (a : b c)! ; y', batches: [[[0, 0, 'z ']], [[15, 16, '']]], reused: 5 },      // the winner with rows (`b`, `c`), moved down
+    { init: 'x ; <t a : b c>! ; y', batches: [[[0, 0, 'z ']], [[17, 18, '']]], reused: 3 },    // a shared prefix's suffixes, the winner without rows
+    { init: 'x ; [t a : b c]! ; y', batches: [[[0, 0, 'z ']], [[17, 18, '']]], reused: 5 },    // the winner with rows
+    { init: 'x ; (a : b c)! ; y', batches: [[[0, 0, 'z ']]], reused: 5 },
+    { init: 'x ; [t a : (b : c d)! e]! ; y', batches: [[[0, 0, 'z ']], [[26, 27, '']], [[22, 23, '']]], longSession: true, reused: 7 },
+  ],
+  // Reuse sites (parser-ir.ts SitePlan; Node and Element): the nodes an edit reuses, and edits that must not reuse one.
+  html: [
+    // The typed character re-parses the elements around it; every other element of the page is reused.
+    { init: htmlLargeInit, batches: [[[htmlLargeEdit, htmlLargeEdit, 'x']]], large: true, maxRelexed: 15, minReused: SITE_ROW_MIN },
+    // A node's end decided by the tokens after it: `<p>` ends at `<ul` (an omitted end tag) and not at `<xl`. Its own
+    // tokens are unchanged by the edit; the tokens its parse read are not (a row is adopted by ext, not by tokEnd).
+    // Reused: the text node `a` alone (with `tokEnd <= prefix` the `<p>` element and its node too, and the tree differs).
+    { init: '<div><p>a<ul>b</ul></div>', batches: [[[10, 11, 'x'], [16, 17, 'x']]], reused: 1 },
+    // The same with elements before and after: the text nodes `1` and `a`, the element `<b>` and its text node (the
+    // page's first element is not in a repetition: no site).
+    { init: '<i>1</i><div><p>a<ul>b</ul></div><b>2</b>', batches: [[[18, 19, 'x'], [24, 25, 'x']]], reused: 4 },
+    // A deleted close tag rejects the page: nothing is reused, and the edit that puts it back parses afresh.
+    { init: '<div><b>a</b><i>c</i></div><u>d</u>', batches: [[[9, 13, '']]], reused: 0 },
+    { init: '<div><b>a</b><i>c</i></div><u>d</u>', batches: [[[21, 27, '']], [[21, 21, '</div>']]], reused: 0 },
+    // An omitted end tag deleted and typed: `<li>` ends at the next `<li>` either way; the elements around are reused.
+    { init: '<ul><li>a</li><li>b<i>c</i></li><li>d</li></ul>', batches: [[[9, 14, '']]], reused: 6 },
+    // An opened raw-text element: what follows is its body, no element of it is a node any more.
+    { init: '<div><b>a</b><i>c</i></div><u>d</u>', batches: [[[5, 5, '<script>']], [[5, 13, '']]], reused: 0 },
+    // A typing session inside one element: each edit adopts from the table the edit before it left.
+    { init: htmlLargeInit, batches: [[[htmlLargeEdit, htmlLargeEdit, 'x']], [[htmlLargeEdit + 1, htmlLargeEdit + 1, 'y']], [[htmlLargeEdit, htmlLargeEdit + 2, '']], [[htmlLargeInit.length - 1, htmlLargeInit.length - 1, '<a>k</a>']]], longSession: true, minReused: SITE_ROW_MIN },
+  ],
   // The same inside a Vue SFC's template block (the root word holds the block's element count there).
-  vuesfc: [{ init: vuesfcLargeInit, batches: [[[vuesfcLargeEdit, vuesfcLargeEdit, 'x']]], large: true, maxRelexed: 15 }],
+  vuesfc: [
+    { init: vuesfcLargeInit, batches: [[[vuesfcLargeEdit, vuesfcLargeEdit, 'x']]], large: true, maxRelexed: 15, minReused: SITE_ROW_MIN },
+    { init: '<template><div><b>a</b><i>c</i></div><u>d</u></template>\n<script>x</script>\n', batches: [[[19, 23, '']]], reused: 0 },
+    { init: '<template><div><b>a</b><i>c</i></div><u>d</u></template>\n<script>x</script>\n', batches: [[[15, 15, '<script>']], [[15, 23, '']]] },
+    { init: '<template><p>{{ a }}<i :b>x</i></p>{{ c }}<u>{{ d }}</u></template>\n', batches: [[[12, 12, ' v-pre']], [[12, 18, '']]] },
+  ],
+  vuetpl: [
+    { init: vuetplLargeInit, batches: [[[vuetplLargeEdit, vuetplLargeEdit, 'x']]], large: true, maxRelexed: 15, minReused: SITE_ROW_MIN },
+    // A deleted close tag rejects the template: nothing is reused, and the edit that puts it back parses afresh.
+    { init: '<div><b>a</b><i>c</i></div><u>d</u>', batches: [[[9, 13, '']]], reused: 0 },
+    { init: '<div><b>a</b><i>c</i></div><u>d</u>', batches: [[[9, 13, '']], [[9, 9, '</b>']]], reused: 0 },
+    { init: '<div><b>a</b><i>c</i></div><u>d</u>', batches: [[[5, 5, '<script>']], [[5, 13, '']]], reused: 0 },
+    // `v-pre` typed and deleted: the element's content changes from Vue's syntax to text and back; no node of it is
+    // reused, the element after it is (`<u>`, its node and its interpolation's).
+    { init: '<p>{{ a }}<i :b>x</i></p>{{ c }}<u>{{ d }}</u>', batches: [[[2, 2, ' v-pre']], [[2, 8, '']]], reused: 3 },
+    { init: '<p>{{ a }}<i :b>x</i></p>{{ c }}<u>{{ d }}</u>', batches: [[[2, 2, ' v-pre']]], reused: 3 },
+    { init: vuetplLargeInit, batches: [[[vuetplLargeEdit, vuetplLargeEdit, 'x']], [[vuetplLargeEdit + 1, vuetplLargeEdit + 1, 'y']], [[vuetplLargeEdit, vuetplLargeEdit + 2, '']], [[vuetplLargeInit.length - 7, vuetplLargeInit.length - 7, '<a>k</a>']]], longSession: true, minReused: SITE_ROW_MIN },
+  ],
 };
 
 for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases().filter((c) => HOLE_EDIT_GRAMMARS.has(c.grammar) || FRAME_EDIT_DOCS[c.grammar] || EDIT_SCENARIOS[c.grammar]))) {

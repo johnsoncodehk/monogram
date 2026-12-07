@@ -1721,6 +1721,28 @@ function _sole(i: number): any { return _sp[i * _SW + 5] === 1 ? _hs[i] : (_hs[i
 // The entry rule over toks from token 0 with builder: its root handle, or null (no match, input
 // left over, or a root the builder dropped or spliced into several handles).
 ${sites ? `let _rowsKept = 0;   // the live rows of the last accepted recording parse (the root slot's)
+// A document's table: its rows (null: no tree to adopt from), their handles, its start index.
+type SiteDoc = { tb: Int32Array | null; th: any[]; ti: number[] };
+// Before a document's strict parse: it records a table, and adopts from the document's (old) for
+// the edit given by the tokens kept before it, the first new token after it and its deltas.
+function siteBegin(st: SiteDoc, old: boolean, prefix: number, sufStart: number, tokDelta: number, byteDelta: number): void {
+  _rec = true;
+  _ob = old ? st.tb : null; _oh = st.th; _oi = st.ti;
+  _rPrefix = prefix; _rSuf = sufStart; _rTd = tokDelta; _rBd = byteDelta;
+  _tb = new Int32Array(st.tb === null ? 0 : st.tb.length); _th = [];
+}
+// After it: an accepted parse's table becomes the document's (the nodes the edit reused are
+// returned); a rejected one leaves the document none.
+function siteEnd(st: SiteDoc, accepted: boolean, nToks: number): number {
+  let reused = 0;
+  if (accepted) {
+    ${tsTake(['idx', 'adopted'], 'siteIndex', '_rowsKept, nToks')}
+    _th.length = _rowsKept;
+    st.tb = _tb; st.th = _th; st.ti = idx; reused = adopted;
+  } else { st.tb = null; st.th = []; st.ti = []; }
+  _rec = false; _ob = null; _oh = []; _oi = []; _tb = new Int32Array(0); _th = [];
+  return reused;
+}
 ` : ''}function runW<H>(builder: Builder<H>): H | null {
   pos = 0;
   lookReset();
@@ -1839,26 +1861,9 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
   const validate = opts?.validate === true;${topReuse ? `
   const supportsShift = typeof builder.shift === 'function';
   const shift = supportsShift ? builder.shift!.bind(builder) : null;` : ''}${sites ? `
-  // Reuse sites: the table of the document's tree (rows, their handles, the start index), kept
-  // while the text parses and the builder can shift. site(old) parses the document's tokens
-  // recording a table, adopting from the old one when given; the reused nodes are counted.
+  // Reuse sites: the document's table, kept while the text parses and the builder can shift.
   const recording = typeof builder.shift === 'function';
-  let tb: Int32Array | null = null;
-  let th: any[] = [];
-  let ti: number[] = [];
-  const site = (old: boolean, prefix: number, sufStart: number, tokDelta: number, byteDelta: number): [H | null, number] => {
-    _rec = recording;
-    _ob = old ? tb : null; _oh = th; _oi = ti;
-    _rPrefix = prefix; _rSuf = sufStart; _rTd = tokDelta; _rBd = byteDelta;
-    try {
-      const got = parseWithMeta(text, prevToks, builder).root;
-      if (got === null || !recording) { tb = null; th = []; ti = []; return [got, 0]; }
-      ${tsTake(['idx', 'adopted'], 'siteIndex', '_rowsKept, prevToks.length')}
-      tb = _tb; th = _th; ti = idx;
-      th.length = _rowsKept;
-      return [got, adopted];
-    } finally { _rec = false; _ob = null; _oh = []; _oi = []; _tb = new Int32Array(0); _th = []; }
-  };` : ''}
+  const st: SiteDoc = { tb: null, th: [], ti: [] };` : ''}
   let text = src;
   let [prevToks, lexErr] = scanMeta(src);
   let align: Align | null = null;${topReuse ? `
@@ -1870,9 +1875,10 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
   if (lexErr !== null) prevToks = [];
   else {
     _enter(); try {${sites ? `
-    root = site(false, 0, 0, 0, 0)[0];` : `
+    if (recording) siteBegin(st, false, 0, 0, 0, 0);` : ''}
     const got = parseWithMeta(src, prevToks, builder);
-    root = got.root;`}${topReuse ? `
+    root = got.root;${sites ? `
+    if (recording) siteEnd(st, root !== null, prevToks.length);` : ''}${topReuse ? `
     entries = got.entries;
     entryHs = got.entryHs as H[];` : ''}
     } finally { _busy = false; }
@@ -1897,7 +1903,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
         root = null;${topReuse ? `
         entries = [];
         entryHs = [];` : ''}${sites ? `
-        tb = null; th = []; ti = [];` : ''}
+        st.tb = null; st.th = []; st.ti = [];` : ''}
         const lexReject = { oldN: oldToks.length, newN: 0, prefix: 0, suffix: 0, relexed: 0, reused: 0 };
         align = validate ? { ...lexReject, streamEq: true, treeEq: isCst ? true : null } : lexReject;
         return null;
@@ -1913,8 +1919,10 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
         const got = tryReuseW(builder, shift!, entryHs, entries, text, prevToks, byteDelta, core.oldN, core.newN, core.prefix, core.suffix);
         if (got) { next = got.root; entries = got.entries; entryHs = got.entryHs; reused = got.reused; }
       }` : ''}
-      ${sites ? `// The reuse parse is the parse: what it rejects is rejected (no second parse).
-      [next, reused] = site(root !== null && tb !== null, prefix, newN - suffix, newN - oldN, text.length - oldText.length);` : `if (next === null) {
+      ${sites ? `// The parse that adopts is the parse: what it rejects is rejected (no second parse).
+      if (recording) siteBegin(st, root !== null, prefix, newN - suffix, newN - oldN, text.length - oldText.length);
+      next = parseWithMeta(text, prevToks, builder).root;
+      if (recording) reused = siteEnd(st, next !== null, newN);` : `if (next === null) {
         const got = parseWithMeta(text, prevToks, builder);
         next = got.root;${topReuse ? `
         entries = got.entries;
@@ -2407,7 +2415,7 @@ function nudNone(): boolean { _capped = false; _form = 0; _tail = false; return 
 let _ctx = 0;
 let _src = '';
 let _busy = false;
-function _enter(): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time'); _busy = true; }
+function _enter(): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time'); _busy = true;${SITES ? ' _rec = false; _ob = null;' : ''} }
 function peek(): Tok | null { peekEnd = pos + 1; return pos < toks.length ? toks[pos] : null; }
 ${emitCursorFamily(tsLowering, () => true)}
 ${tplCookedUsed(ir) ? `${recovery ? `// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and the
@@ -2686,7 +2694,8 @@ function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnost
   _src = src;
   _rwork = [0, 0, 0];
   toks = ts;
-  const root = runW(builder);
+  const root = runW(builder);${SITES ? `
+  _rec = false; _ob = null;   // the strict parse alone records and adopts` : ''}
   if (root !== null) return { root, errors: lexd };
   const strict = soft ? undefined : diagnosticOf(src, rejectRun(builder));
   if (_tab_rt.length === 0) _tab_rt = unpackInts(_TABS_rt);
@@ -2742,14 +2751,17 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
   let soft = false${ir.reuse ? ', strictTree = false' : ''};
   let strictOfSoft: { d: Diagnostic } | null = null;${ir.reuse ? `
   let entries: EntryMeta[] = [];
-  let entryHs: Cst[] = [];` : ''}
+  let entryHs: Cst[] = [];` : ''}${SITES ? `
+  // Reuse sites: the table of the strict tree (st.tb null: the tree is not a strict parse's).
+  const st: SiteDoc = { tb: null, th: [], ti: [] };` : ''}
   // Parse the document's tokens after the text oldText (oldToks) changed into text: the entries reused.
-  const reparse = (${ir.reuse ? 'oldText: string | null, oldToks: AlignMeta[]' : ''}): number => { _enter(); try {${ir.reuse ? `
+  const reparse = (${ir.reuse || SITES ? 'oldText: string | null, oldToks: AlignMeta[]' : ''}): number => { _enter(); try {${ir.reuse ? `
     const reusable = strictTree;
     strictTree = false;` : ''}
     strictOfSoft = null;
     soft = false;
-    if (err !== null) {
+    if (err !== null) {${SITES ? `
+      st.tb = null; st.th = []; st.ti = [];` : ''}
       // parseTotal's: no root, and parse()'s error (the strict lex's)
       const e = lexAll(text)[1] ?? err;
       tree = { root: null, errors: [{ offset: e.off, end: Math.max(e.off, e.end), message: lexError(text, e).message }] };
@@ -2763,14 +2775,20 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
       const got = tryReuseW(cstBuilder, cstBuilder.shift!, entryHs, entries, text, meta, text.length - oldText.length, oldN, newN, prefix, suffix);
       if (got) { tree = { root: got.root, errors: [] }; entries = got.entries; entryHs = got.entryHs; strictTree = true; return got.reused; }
     }` : ''}
-    tree = parseTotalToks(text, ts, soft, lexd, cstBuilder);${ir.reuse ? `
+    ${SITES ? `if (soft) { st.tb = null; st.th = []; st.ti = []; }
+    else if (st.tb !== null && oldText !== null) {
+      ${tsTake(['oldN', 'newN', 'prefix', 'suffix'], 'computeAlignCore', 'oldText, oldToks, text, meta')}
+      siteBegin(st, true, prefix, newN - suffix, newN - oldN, text.length - oldText.length);
+    } else siteBegin(st, false, 0, 0, 0, 0);
+    ` : ''}tree = parseTotalToks(text, ts, soft, lexd, cstBuilder);${SITES ? `
+    if (!soft) return siteEnd(st, tree.strict === undefined, ts.length);` : ''}${ir.reuse ? `
     strictTree = !soft && tree.strict === undefined;
     entries = strictTree ? _entries.slice() : [];
     entryHs = strictTree ? _entryHs.slice() as Cst[] : [];` : ''}
     return 0;
     } finally { _busy = false; }
   };
-  reparse(${ir.reuse ? 'null, []' : ''});
+  reparse(${ir.reuse || SITES ? 'null, []' : ''});
   return {
     text(): string { return text; },
     tokens(): Token[] { return toksFromMeta(text, meta).map((t) => ({ kind: tok_kind(t), text: tok_text(text, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} })); },
@@ -2795,7 +2813,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
       meta = nextErr === null ? nextMeta : [];
       err = nextErr;
       const relexed = nextErr === null ? nextRelexed : 0;
-      const reused = reparse(${ir.reuse ? 'oldText, oldToks' : ''});
+      const reused = reparse(${ir.reuse || SITES ? 'oldText, oldToks' : ''});
       align = { oldN: oldToks.length, newN: meta.length, relexed, reused };
       if (validate) align.streamEq = err !== null ? scanMetaTotal(text)[1] !== null : checkStreamEqTotal(text, meta);
     },
