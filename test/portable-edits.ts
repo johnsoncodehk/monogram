@@ -360,7 +360,19 @@ const adoptBreak = (init: string, at: number): { init: string; batches: EditBatc
   [ins === '' ? [o as number, o as number + 1, ''] : [o as number, o as number, ins as string]], [[at, at, 'y']], [[at, at + 1, '']],
   [ins === '' ? [o as number, o as number, '>'] : [o as number, o as number + (ins as string).length, '']],
 ] }));
+// The entry group (javascript, typescript: the statements are the rows). The first statement holds
+// a tagged template with an invalid escape (a piece a cooked reading refuses: the register a
+// rejected run's diagnostic reads, recovery-family.ts rejectDiag) and is adopted before each break:
+// a stray `)` in a statement in the middle, an unclosed `(` there (the error is at the end of the
+// text, past every statement after the edit), a stray `}` at the end.
+const stmtBreak = (first: string): { init: string; batches: EditBatch[] }[] => {
+  const init = first + Array.from({ length: 12 }, (_, i) => `let v${i} = f(${i});\n`).join('') + 'done();\n';
+  const mid = init.indexOf('f(6)') + 3, at = init.indexOf('v3') + 1;
+  return ([[mid, ')'], [mid, '('], [init.length - 1, '}']] as [number, string][]).map(([o, ins]) => ({ init, batches: [[[o, o, ins]], [[at, at, 'y']], [[at, at + 1, '']], [[o, o + 1, '']]] }));
+};
 const ADOPT_BREAK: Record<string, { init: string; batches: EditBatch[] }[]> = {
+  javascript: stmtBreak('const t = tag`a\\xg${1}b`;\n'),
+  typescript: stmtBreak('const t: T<string> = tag`a\\xg${1}b`;\n'),
   html: adoptBreak(htmlLargeInit, htmlLargeEdit),
   vuetpl: adoptBreak(vuetplLargeInit, vuetplLargeEdit),
   vuesfc: adoptBreak(vuesfcLargeInit, vuesfcLargeEdit),

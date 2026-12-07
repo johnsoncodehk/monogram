@@ -1557,7 +1557,7 @@ let _tb = new Int32Array(0);         // the table of the parse running, ${SITE_W
 let _th: any[] = [];                 // its rows' handles
 let _ob: Int32Array | null = null;   // the document's table before the edit (null: nothing to adopt)
 let _oh: any[] = [];                 // its handles
-let _oi: number[] = [];              // its start index (siteIndex; an entry group has none)
+${ENTRY_SITES ? '' : 'let _oi: number[] = [];              // its start index (siteIndex)'}
 let _rPrefix = 0, _rSuf = 0, _rTd = 0, _rBd = 0;   // the edit: the tokens kept before it, the first new token after it, the token and text deltas
 function siteRoom(rows: number): void {
   const need = rows * ${SITE_W};
@@ -1749,26 +1749,26 @@ function _sole(i: number): any { return _sp[i * _SW + 5] === 1 ? _hs[i] : (_hs[i
 // The entry rule over toks from token 0 with builder: its root handle, or null (no match, input
 // left over, or a root the builder dropped or spliced into several handles).
 ${sites ? `let _rowsKept = 0;   // the live rows of the last accepted recording parse (the root slot's)
-// A document's table: its rows (null: no tree to adopt from), their handles, its start index.
+// A document's table: its rows (null: no tree to adopt from), their handles, its start index (empty in an entry group: its rows are searched).
 type SiteDoc = { tb: Int32Array | null; th: any[]; ti: number[] };
 // Before a document's strict parse: it records a table, and adopts from the document's (old) for
 // the edit given by the tokens kept before it, the first new token after it and its deltas.
 function siteBegin(st: SiteDoc, old: boolean, prefix: number, sufStart: number, tokDelta: number, byteDelta: number): void {
   _rec = true;
-  _ob = old ? st.tb : null; _oh = st.th; _oi = st.ti;
+  _ob = old ? st.tb : null; _oh = st.th;${ENTRY_SITES ? '' : ' _oi = st.ti;'}
   _rPrefix = prefix; _rSuf = sufStart; _rTd = tokDelta; _rBd = byteDelta;
   _tb = new Int32Array(st.tb === null ? 0 : st.tb.length); _th = [];
 }
 // After it: an accepted parse's table becomes the document's (the nodes the edit reused are
 // returned); a rejected one leaves the document none.
-function siteEnd(st: SiteDoc, accepted: boolean, nToks: number): number {
+function siteEnd(st: SiteDoc, accepted: boolean, ${ENTRY_SITES ? '_nToks' : 'nToks'}: number): number {
   let reused = 0;
   if (accepted) {
     ${ENTRY_SITES ? 'const idx: number[] = [], adopted = siteMarks(_rowsKept);' : tsTake(['idx', 'adopted'], 'siteIndex', '_rowsKept, nToks')}
     _th.length = _rowsKept;
     st.tb = _tb; st.th = _th; st.ti = idx; reused = adopted;
   } else { st.tb = null; st.th = []; st.ti = []; }
-  _rec = false; _ob = null; _oh = []; _oi = []; _tb = new Int32Array(0); _th = [];
+  _rec = false; _ob = null; _oh = [];${ENTRY_SITES ? '' : ' _oi = [];'} _tb = new Int32Array(0); _th = [];
   return reused;
 }
 ` : ''}${recovery ? `let _eok = false;   // the last runW: its entry rule matched (rejectOf)
