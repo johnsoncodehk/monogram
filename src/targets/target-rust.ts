@@ -2208,7 +2208,7 @@ function docEditBlockRust(ir: ParserIR, shared: SharedAlgorithms): string {
   // the in-place move of an adopted subtree. The reclaim rule is the Go target's (shouldReclaim, where
   // it is stated): each of the arena's two lists against what the tree holds of it now, one walk.
   const arenaFns = topReuse || sitesRs() ? `
-// The tree under id: its nodes and its kid slots.
+// The tree under id: its nodes and its kid slots (the whole walk: a tree's first count, and the check of a kept one).
 fn count_live(nodes: &[Node], kids: &[i32], id: i32) -> (usize, usize) {
     let nd = &nodes[id as usize];
     let (mut n, mut k) = (1usize, nd.kid_count as usize);
@@ -2218,11 +2218,57 @@ fn count_live(nodes: &[Node], kids: &[i32], id: i32) -> (usize, usize) {
     }
     (n, k)
 }
-fn should_reclaim_arena(nodes: &[Node], kids: &[i32], root: i32, baseline: usize) -> bool {
+/// The reclaim rule's counts, kept from edit to edit in the builder that holds the arena (a parse afresh
+/// starts a new builder: none kept): the nodes and kid slots of the tree at of - 1 (0: none), and live_after's marks.
+#[derive(Default)]
+pub struct Live { n: usize, k: usize, of: i32, mark: Vec<u64> }
+fn should_reclaim_arena(nodes: &[Node], kids: &[i32], live: &mut Live, root: i32, baseline: usize) -> bool {
     if root < 0 || baseline == 0 { return false; }
-    let (live, live_kids) = count_live(nodes, kids, root);
-    let lim = baseline.max(live);
-    nodes.len() > ARENA_COMPACT_K * lim || kids.len() > ARENA_COMPACT_K * live_kids
+    if live.of != root + 1 { let (n, k) = count_live(nodes, kids, root); live.n = n; live.k = k; live.of = root + 1; }
+    let lim = baseline.max(live.n);
+    nodes.len() > ARENA_COMPACT_K * lim || kids.len() > ARENA_COMPACT_K * live.k
+}
+// The new tree's part above the old nodes it holds (ids below nb), which are marked in m.
+fn live_new(nodes: &[Node], kids: &[i32], id: i32, nb: usize, m: &mut [u64]) -> (usize, usize) {
+    let nd = &nodes[id as usize];
+    let (mut n, mut k) = (1usize, nd.kid_count as usize);
+    for i in 0..nd.kid_count {
+        let cid = kids[nd.kid_start as usize + i as usize];
+        if cid < 0 { continue; }
+        if (cid as usize) < nb { m[cid as usize >> 6] |= 1u64 << (cid as usize & 63); continue; }
+        let (cn, ck) = live_new(nodes, kids, cid, nb, m); n += cn; k += ck;
+    }
+    (n, k)
+}
+// The old tree's part outside the marked subtrees.
+fn live_old(nodes: &[Node], kids: &[i32], id: i32, m: &[u64]) -> (usize, usize) {
+    if m[id as usize >> 6] >> (id as usize & 63) & 1 != 0 { return (0, 0); }
+    let nd = &nodes[id as usize];
+    let (mut n, mut k) = (1usize, nd.kid_count as usize);
+    for i in 0..nd.kid_count {
+        let cid = kids[nd.kid_start as usize + i as usize];
+        if cid >= 0 { let (cn, ck) = live_old(nodes, kids, cid, m); n += cn; k += ck; }
+    }
+    (n, k)
+}
+// After an edit that kept the arena made the tree at root from the one at old_root (nb nodes in the list before
+// it): the kept counts become root's (the Go target's liveAfter, where the argument is stated). Counts kept for
+// another tree, or none, stay as they are (the next decision walks). check: whether they equal the walk's.
+fn live_after_arena(nodes: &[Node], kids: &[i32], live: &mut Live, old_root: i32, root: i32, nb: usize, check: bool) -> bool {
+    if root < 0 || old_root < 0 || live.of != old_root + 1 { return true; }
+    if (root as usize) < nb {
+        // the new tree is a node of the old one: its count is not kept
+        live.of = 0;
+        return true;
+    }
+    let words = (nb + 63) >> 6;
+    if live.mark.len() < words { live.mark.resize(words, 0); }
+    let (n, k) = live_new(nodes, kids, root, nb, &mut live.mark[..words]);
+    let (dn, dk) = live_old(nodes, kids, old_root, &live.mark[..words]);
+    for w in live.mark[..words].iter_mut() { *w = 0; }
+    live.n = live.n + n - dn; live.k = live.k + k - dk; live.of = root + 1;
+    if check { return count_live(nodes, kids, root) == (live.n, live.k); }
+    true
 }
 fn shift_subtree(nodes: &mut [Node], kids: &mut [i32], id: i32, byte_delta: isize, tok_delta: isize) {
     assert!(id >= 0);
@@ -2402,16 +2448,17 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
   const editParseReuse = topReuse
     ? `        let byte_delta = self.text.len() as isize - old_text.len() as isize;
         let reused: usize;
-        let force_fresh = self.root.is_none()
-            || !B::SUPPORTS_SHIFT
-            || self.root.map(|r| self.b.should_reclaim(r, self.baseline)).unwrap_or(true);
+        let mut live_ok = true;
+        let force_fresh = !B::SUPPORTS_SHIFT || match self.root { Some(r) => self.b.should_reclaim(r, self.baseline), None => true };
 ${rsNeed('src') ? '        let text = self.text.clone();\n' : ''}        if !force_fresh {
             let b = std::mem::take(&mut self.b);
             let scratch = std::mem::take(&mut self.scratch);
             let old_entries = std::mem::take(&mut self.entries);
             let old_root = self.root.take().unwrap();
+            let nb = b.arena_len();
             let mut p = Parser { toks: Vec::new(), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b, scratch, entries: Vec::new() };
             if let Some((root, n)) = p.try_reuse(old_root, &old_entries, self.tk.clone(), byte_delta, old_n, prefix, suffix, self.validate) {
+                live_ok = p.b.live_after(old_root, root, nb, self.validate);
                 self.root = Some(root);
                 reused = n;
                 self.last_pos = p.pos;
@@ -2447,8 +2494,9 @@ ${rsNeed('src') ? '        let text = self.text.clone();\n' : ''}        if !for
         }
         // (stream_eq also holds the alignment's check: the relex's own against the computed one)
         let stream_eq = if self.validate { Some(align_ok && check_stream_eq(&self.text, &self.toks, &self.tk)) } else { None };
+        // (tree_eq also holds the check of the reclaim rule's kept counts against the walk's)
         let tree_eq = if self.validate && B::SUPPORTS_TREE_EQ {
-            Some(self.b.check_tree_eq(&self.text, self.root))
+            Some(live_ok && self.b.check_tree_eq(&self.text, self.root))
         } else { None };
         self.align = Some(Align { old_n, new_n, prefix, suffix, relexed, reused, stream_eq, tree_eq });`
     : '';
@@ -2463,8 +2511,10 @@ ${sitesRs() ? `        // Reuse sites: the parse that adopts is the parse (what 
         // the baseline stays the last fresh parse's. Nothing is adopted from a document without a
         // tree, over a builder that cannot move a subtree, or whose arena is due for a reclaim: a
         // fresh builder then, as before.
-        let adopt = B::SUPPORTS_SHIFT && self.root.map(|r| !self.b.should_reclaim(r, self.baseline)).unwrap_or(false);
+        let old_root = self.root;
+        let adopt = B::SUPPORTS_SHIFT && match old_root { Some(r) => !self.b.should_reclaim(r, self.baseline), None => false };
         let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: if adopt { std::mem::take(&mut self.b) } else { B::default() }, scratch: Vec::new() };
+        let nb = p.b.arena_len();
         std::mem::swap(&mut p.st, &mut self.st);
         if B::SUPPORTS_SHIFT { p.st.begin(adopt, prefix, new_n - suffix, new_n as isize - old_n as isize, self.text.len() as isize - old_text.len() as isize); }
         // (a builder that cannot move a subtree keeps no table: the plain form)
@@ -2472,6 +2522,7 @@ ${sitesRs() ? `        // Reuse sites: the parse that adopts is the parse (what 
             Some(fr) if p.pos == p.toks.len() => { self.root = Some(fr.root()); }
             _ => { self.root = None; }
         }
+        let live_ok = match (adopt, old_root, self.root) { (true, Some(o), Some(r)) => p.b.live_after(o, r, nb, self.validate), _ => true };
         let reused = if B::SUPPORTS_SHIFT { p.st.end(self.root.is_some(), new_n) } else { 0 };
         std::mem::swap(&mut p.st, &mut self.st);
         if !adopt { self.baseline = p.b.arena_len(); }
@@ -2491,8 +2542,9 @@ ${sitesRs() ? `        // Reuse sites: the parse that adopts is the parse (what 
         let reused = 0usize;
 `}        // (stream_eq also holds the alignment's check: the relex's own against the computed one)
         let stream_eq = if self.validate { Some(align_ok && check_stream_eq(&self.text, &self.toks, &self.tk)) } else { None };
+        // (tree_eq also holds the check of the reclaim rule's kept counts against the walk's)
         let tree_eq = if self.validate && B::SUPPORTS_TREE_EQ {
-            Some(self.b.check_tree_eq(&self.text, self.root))
+            Some(${sitesRs() ? 'live_ok && ' : ''}self.b.check_tree_eq(&self.text, self.root))
         } else { None };
         self.align = Some(Align { old_n, new_n, prefix, suffix, relexed, reused, stream_eq, tree_eq });`;
   const docEntriesField = topReuse ? '\n    entries: Vec<EntryMeta>,' : '';
@@ -2737,7 +2789,11 @@ pub trait Builder {
     fn shift(&mut self, h: Self::H, _byte_delta: isize, _tok_delta: isize) -> Self::H { h }
     /// Arena reclaim probe (CstBuilder). Default: never reclaim.
     #[inline(always)]
-    fn should_reclaim(&self, _root: Self::H, _baseline: usize) -> bool { false }
+    fn should_reclaim(&mut self, _root: Self::H, _baseline: usize) -> bool { false }
+    /// After an edit that kept the arena made the tree at root from the one at old_root (nb: arena_len
+    /// before it): the reclaim probe's kept counts follow; check: whether they equal a walk's. Default: none kept.
+    #[inline(always)]
+    fn live_after(&mut self, _old_root: Self::H, _root: Self::H, _nb: usize, _check: bool) -> bool { true }
     /// Arena node count for baseline after fresh parse. Default 0.
     #[inline(always)]
     fn arena_len(&self) -> usize { 0 }
@@ -2876,7 +2932,7 @@ pub struct CstBuilder {
     pub nodes: Vec<Node>,
     pub kids: Vec<i32>,
     toks: Vec<Tok>,
-    ws: Workspace<i32>,
+    ws: Workspace<i32>,${ir.reuse || sitesRs() ? '\n    live: Live,' : ''}
 }
 impl CstBuilder {
     pub fn new() -> Self { Self::default() }
@@ -2904,8 +2960,12 @@ ${reuse ? `    #[inline(always)]
         }
     }
     #[inline(always)]
-    fn should_reclaim(&self, root: i32, baseline: usize) -> bool {
-        should_reclaim_arena(&self.nodes, &self.kids, root, baseline)
+    fn should_reclaim(&mut self, root: i32, baseline: usize) -> bool {
+        should_reclaim_arena(&self.nodes, &self.kids, &mut self.live, root, baseline)
+    }
+    #[inline(always)]
+    fn live_after(&mut self, old_root: i32, root: i32, nb: usize, check: bool) -> bool {
+        live_after_arena(&self.nodes, &self.kids, &mut self.live, old_root, root, nb, check)
     }
     #[inline(always)]
     fn arena_len(&self) -> usize { self.nodes.len() }
@@ -2931,8 +2991,12 @@ ${reuse ? `    #[inline(always)]
         h
     }
     #[inline(always)]
-    fn should_reclaim(&self, root: i32, baseline: usize) -> bool {
-        should_reclaim_arena(&self.nodes, &self.kids, root, baseline)
+    fn should_reclaim(&mut self, root: i32, baseline: usize) -> bool {
+        should_reclaim_arena(&self.nodes, &self.kids, &mut self.live, root, baseline)
+    }
+    #[inline(always)]
+    fn live_after(&mut self, old_root: i32, root: i32, nb: usize, check: bool) -> bool {
+        live_after_arena(&self.nodes, &self.kids, &mut self.live, old_root, root, nb, check)
     }
 ` : ''}    #[inline(always)]
     fn arena_len(&self) -> usize { self.nodes.len() }
@@ -4146,14 +4210,16 @@ pub struct TotalDoc {
     b: CstBuilder, scratch: Vec<i32>,${ir.reuse ? ' entries: Vec<EntryMeta>,' : ''}${sitesRs() ? ' st: Sites<i32>,' : ''} root: Option<i32>, baseline: usize, rtree: Option<i32>,
     errs: Vec<Diagnostic>, strict: Option<Diagnostic>,
     // soft: the total lex found an error it continued past; its strict error (strict_of) is computed when asked
-    soft: bool, soft_strict: Option<Diagnostic>,
+    soft: bool, soft_strict: Option<Diagnostic>,${ir.reuse || sitesRs() ? `
+    // whether the reclaim rule's kept counts equalled the walk's at the last edit that moved them (validate)
+    live_ok: bool,` : ''}
 }
 impl TotalDoc {
     pub fn new(text: String) -> TotalDoc {
         let (toks, tk, err) = scan_meta_toks_total(&text);
         let lex_err = err.map(|e| lex_error(&text, e));
         let (toks, tk) = if lex_err.is_some() { (Vec::new(), Vec::new()) } else { (toks, tk) };
-        let mut d = TotalDoc { text, toks, tk, lex_err, hard: err, align: None, validate: false, b: CstBuilder::default(), scratch: Vec::new(),${ir.reuse ? ' entries: Vec::new(),' : ''}${sitesRs() ? ' st: Sites::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, soft: false, soft_strict: None };
+        let mut d = TotalDoc { text, toks, tk, lex_err, hard: err, align: None, validate: false, b: CstBuilder::default(), scratch: Vec::new(),${ir.reuse ? ' entries: Vec::new(),' : ''}${sitesRs() ? ' st: Sites::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, soft: false, soft_strict: None${ir.reuse || sitesRs() ? ', live_ok: true' : ''} };
         d.reparse(None);
         d
     }
@@ -4200,14 +4266,14 @@ ${shared.relexTakes(ir) ? `        // a malformed edit panics here, while the do
         self.text = text;
         let relexed = if err.is_some() { 0 } else { n as usize };
         let reused = self.reparse(Some((&old_text, old_n, prefix, suffix)));
-        let stream_eq = if !self.validate { None } else if self.lex_err.is_some() { Some(scan_meta_toks_total(&self.text).2.is_some()) } else { Some(align_ok && check_stream_eq_total(&self.text, &self.toks, &self.tk)) };
+        let stream_eq = if !self.validate { None } else if self.lex_err.is_some() { Some(scan_meta_toks_total(&self.text).2.is_some()) } else { Some(align_ok${ir.reuse || sitesRs() ? ' && self.live_ok' : ''} && check_stream_eq_total(&self.text, &self.toks, &self.tk)) };
         self.align = Some(TotalAlign { old_n, new_n: self.toks.len(), relexed, reused, stream_eq });
     }
     fn keep(&mut self, b: CstBuilder, toks: Vec<Tok>) { self.b = b; if let Some(s) = self.b.toks_mut() { *s = toks; } }
     /// Parses the document's tokens after the text old (its token count, the tokens kept at its start
     /// and at its end) changed into its text: the top-level entries it reused.
     fn reparse(&mut self, ${ir.reuse || sitesRs() ? 'old' : '_old'}: Option<(&str, usize, usize, usize)>) -> usize {
-        ${ir.reuse || sitesRs() ? 'let old_root = self.root.take();' : 'self.root = None;'}
+        ${ir.reuse || sitesRs() ? 'let old_root = self.root.take();\n        self.live_ok = true;' : 'self.root = None;'}
         self.rtree = None; self.errs = Vec::new(); self.strict = None; self.soft = false; self.soft_strict = None;
         if let Some(e) = self.hard {
             // parse_total's: no root, and parse()'s error (the strict lex's)
@@ -4229,8 +4295,10 @@ ${shared.relexTakes(ir) ? `        // a malformed edit panics here, while the do
                     let b = std::mem::take(&mut self.b);
                     let scratch = std::mem::take(&mut self.scratch);
                     let old_entries = std::mem::take(&mut self.entries);
+                    let nb = b.arena_len();
                     let mut p = Parser { toks: Vec::new(), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b, scratch, entries: Vec::new() };
                     if let Some((root, n)) = p.try_reuse(r, &old_entries, toks.clone(), byte_delta, old_n, prefix, suffix, self.validate) {
+                        self.live_ok = p.b.live_after(r, root, nb, self.validate);
                         self.root = Some(root); self.scratch = p.scratch; self.entries = p.entries;
                         self.keep(p.b, p.toks);
                         return n;
@@ -4246,11 +4314,13 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
                 }
             }
             let mut p = Parser { toks: toks.clone(), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: if edit.is_some() { std::mem::take(&mut self.b) } else { CstBuilder::default() }, scratch: Vec::new() };
+            let nb = p.b.arena_len();
             std::mem::swap(&mut p.st, &mut self.st);
             match edit { Some((prefix, suf, td, bd)) => p.st.begin(true, prefix, suf, td, bd), None => p.st.begin(false, 0, 0, 0, 0) }
             let fr = p.sparse_${ir.entry}();
             let entry_ok = fr.is_some();
             let root = match fr { Some(fr) if p.pos == p.toks.len() => Some(fr.root()), _ => None };
+            if let (Some(_), Some(o), Some(r)) = (edit, old_root, root) { self.live_ok = p.b.live_after(o, r, nb, self.validate); }
             let n = p.st.end(root.is_some(), p.toks.len());
             std::mem::swap(&mut p.st, &mut self.st);
             if root.is_some() {
