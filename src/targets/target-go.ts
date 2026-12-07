@@ -71,10 +71,16 @@ const commitSwGo = (t: string): CommitLowering => ({
 // checkpoint and undo stay printed in place (measured: +0.27% builder instructions with mark()).
 type GoUndo = { take: string; undo: string; sb: string; save: string };
 // Whether the library being printed has reuse sites (parser-ir.ts SitePlan): the direct engine then
-// keeps the row table, whose length `p.tn` is part of the arena checkpoint: saved where the arena's
-// lengths are saved and put back where they are put back (mark / reset, an rd rule's frame).
+// keeps the row table, and the rules that can make a row (Forms.siteRules, SITE_FORMS) are printed a
+// second time in RECORDING form ('S': `sparse<Rule>`, `sub<id>S`), which a document's parse runs. Only
+// there the table's length `p.tn` exists for the frames: each recording-form frame that undoes keeps
+// it in a local and puts it back where it undoes (an rd rule's frame `tn`; a mark's frame `tm`: a
+// branch, a commit, a full-mark body, a longest suffix). mark / reset and every plain-form function
+// are those of a grammar without sites: Parse pays nothing for the sites.
 let SITES = false;
+let SITE_FORMS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(), shared: [] };
 const UNDO_GO: GoUndo = { take: 'm := p.mark()', get undo() { return undoGo(); }, sb: 'm.sb', save: 'm.pos' };
+const UNDO_GO_S: GoUndo = { take: 'm := p.mark(); tm := p.tn', get undo() { return `${undoGo()}; p.tn = tm`; }, sb: 'm.sb', save: 'm.pos' };
 const undoGoWc = (recv: string): GoUndo => ({ take: `save := p.pos; sb := len(p.scratch); ${arenaCkpt()}`, undo: `p.back(save); ${lostGoW(recv)}`, sb: 'sb', save: 'save' });
 // The direct engine's node over a commit's extent (finish is not inlined: a helper around it
 // would add a call, measured by -gcflags=-m: over Go's inlining budget).
@@ -104,11 +110,12 @@ const undoGoW = (_recv: string) => 'p.back(m.pos); p.scratch = p.scratch[:m.sb];
 // BRANCH frame: one branch of an ordered choice (`alt`): it returns true from the choice when the
 // branch matched, and undoes it when it did not.
 const branchGo = (cond: string) => `{ ${ckptGo} if ${cond} { return true }; ${undoGo()} }`;
+const branchGoS = (cond: string) => `{ ${ckptGo} tm := p.tn; if ${cond} { return true }; ${undoGo()}; p.tn = tm }`;
 const branchGoW = (cond: string, recv: string) => `{ ${ckptGoW(recv)}; if ${cond} { return true }; ${undoGoW(recv)} }`;
 // CANDIDATE frame: one candidate of a longest-match list tried from `save`: when it matched and
 // beats the best so far it becomes the best (`win` records it and moves the arena checkpoint past
 // its node), else `lost` drops what it built; either way the position goes back to `save`.
-const lostGo = () => `p.scratch = p.scratch[:sb]; p.nodes = p.nodes[:nb]; p.kids = p.kids[:kb]${SITES ? '; p.tn = tn' : ''}`;
+const lostGo = (rec = false) => `p.scratch = p.scratch[:sb]; p.nodes = p.nodes[:nb]; p.kids = p.kids[:kb]${rec ? '; p.tn = tn' : ''}`;
 const lostGoW = (_recv: string) => `p.scratch = p.scratch[:sb]; ${arenaRestore()}`;
 const candGo = (d: Dispatch, i: number, cond: string, win: string, lost: string) =>
   `{ if ${cond} && ${beatsGo(d, 'p.pos', i)} { ${win} } else { ${lost} }; p.back(save) }`;
@@ -164,8 +171,10 @@ const branchGoR = (cond: string) => `{ sp := p.pos; if ${cond} { return true }; 
 // The step walk's Go spelling (parser-ir.ts, StepLowering) for one engine: the native engine
 // building ('', receiver `engine`), the builder engine building ('W', receiver `recv`), or either
 // one recognizing ('R', ParserIR.forms; e: whose recognizers). Go: a body or a step's statements
-// are a func literal called in place.
-type GoForm = '' | 'W' | 'R';
+// are a func literal called in place. 'S': the native engine's recording form (SITES above): the
+// native building form but for the calls of rules and shared steps that have a recording form, the
+// site calls, and the table's length in the frames that undo.
+type GoForm = '' | 'W' | 'R' | 'S';
 const markSuffixGo = (mk: MarkForm, f: GoForm): string => (mk === 'none' ? 'C' : mk === 'leaves' && f !== 'R' ? 'L' : '');
 // An arm's form when it won (assign-targets.ts ArmForm): a Pratt arm keeps its own low bits over a unit arm's.
 const armFormGo = (af: ArmForm, pratt: boolean): string => (af.k === 'const' ? `${af.v}` : af.k === 'acc' ? 'p.accF' : pratt ? '(p.form &^ 3)' : 'p.form');
@@ -215,19 +224,23 @@ const goNeed = (name: string): boolean => goLibUses.has(name);
 const goLibAs = (key: string, name: string): string => (goLib(key), name);
 // A helper's text when the plan calls it.
 const goLibFn = (name: string, text: string): string => (goNeed(name) ? text : '');
-function goSteps(ids: LexIdPlan, f: GoForm, recv: string, e: GoEngine, ar?: ArenaIdPlan): StepLowering {
+function goSteps(ids: LexIdPlan, f0: GoForm, recv: string, e: GoEngine, ar?: ArenaIdPlan): StepLowering {
+  const rec = f0 === 'S', f: '' | 'W' | 'R' = rec ? '' : f0;
   // A literal's leaf type (litTt, decided here): a word is a $keyword leaf, anything else $punct.
   const litTt = (lid: number) => (lid >= ids.kwLid ? ttIdOf(ar!, '$keyword') : ttIdOf(ar!, '$punct'));
   const fn = (cond: string) => `func() bool { return ${cond} }`;
+  // A full-mark body in recording form: the combinator undoes the arena to its mark when the body
+  // fails; the body itself puts the table's length back (the combinators are the plain form's).
+  const fnM = (cond: string, mk: MarkForm) => (rec && markSuffixGo(mk, '') === '' ? `func() bool { tm := p.tn; if ${cond} { return true }; p.tn = tm; return false }` : fn(cond));
   const L: StepLowering = {
     inner: () => L,
-    shared: (id) => `p.${f === 'R' ? `sub${id}R` : goLib(`sub${id}${f}`)}()`,
+    shared: (id) => `p.${f === 'R' ? `sub${id}R` : goLib(`sub${id}${rec && SITE_FORMS.shared[id] ? 'S' : f}`)}()`,
     lit: (s) => (gtCompLit(ids, s) ? `p.${goLib(e.matchComp)}(${lidOf(ids, s.value)})` : f === 'W' ? `p.${goLib('litW')}(${lidOf(ids, s.value)}) && p.takeW(${litTt(lidOf(ids, s.value))})` : `p.${goLib(f === 'R' ? 'matchLitR' : 'matchLit')}(${lidOf(ids, s.value)})`),
     tok: (name) => (f === 'W' ? `p.${goLib('tokW')}(${kidOf(ids, name)}) && p.takeW(${kidOf(ids, name)})` : `p.${goLib(f === 'R' ? 'matchTokR' : 'matchTok')}(${kidOf(ids, name)})`),
     template: (name, hole) => `(${f === 'W' ? `(${L.tok(name)})` : L.tok(name)} || ${f === 'R' ? e.template(hole) : f === 'W' ? `p.${goLib('callRuleW')}(p.matchTemplateW_${hole}())` : `p.${goLib('callRule')}(p.matchTemplate_${hole}())`})`,
-    rule: (name) => (f === 'R' ? `p.rec${name}()` : f === 'W' ? `p.${goLib('callRuleW')}(p.parse${name}W())` : `p.${goLib('callRule')}(p.parse${name}())`),
-    // A reuse site (the direct engine's building form): the rule's site function (siteFnsGo).
-    ...(f === '' && SITES ? { site: (name: string) => `p.${goLib('callRule')}(p.site${name}())` } : {}),
+    rule: (name) => (f === 'R' ? `p.rec${name}()` : f === 'W' ? `p.${goLib('callRuleW')}(p.parse${name}W())` : `p.${goLib('callRule')}(p.${rec && SITE_FORMS.rules.has(name) ? 's' : ''}parse${name}())`),
+    // A reuse site (the direct engine's recording form): the rule's site function (siteFnsGo).
+    ...(rec ? { site: (name: string) => `p.${goLib('callRule')}(p.site${name}())` } : {}),
     // Recognized, a Pratt rule runs its building form and its node is dropped (ParserIR.forms).
     ruleBp: (name, bp) => (f === 'R' ? e.bpFound(name, bp) : f === 'W' ? `p.${goLib('callRuleW')}(p.bpW_${name}(${bp}))` : `p.${goLib('callRule')}(p.bp_${name}(${bp}))`),
     // Declared target contexts (assign-targets.ts): computed only in the building forms (a
@@ -247,13 +260,13 @@ function goSteps(ids: LexIdPlan, f: GoForm, recv: string, e: GoEngine, ar?: Aren
     // attempted without a mark (starC / optC / sepByC). A body that fails with leaves only
     // (MarkForm 'leaves') takes the L forms when building: the position and the scratch list, no
     // arena or builder checkpoint; recognizing, every mark is the position alone already.
-    star: (body, g, mk) => { const c = markSuffixGo(mk, f); return g === null ? `p.${goLib(`star${c}${f}`)}(${fn(body)})` : `p.${goLib(`starIn${c}${f}`)}(${g}, ${fn(body)})`; },
+    star: (body, g, mk) => { const c = markSuffixGo(mk, f); return g === null ? `p.${goLib(`star${c}${f}`)}(${fnM(body, mk)})` : `p.${goLib(`starIn${c}${f}`)}(${g}, ${fnM(body, mk)})`; },
     opt: (body, g, mk) => {
-      const attempt = `p.${goLib(`opt${markSuffixGo(mk, f)}${f}`)}(${fn(body)})`;
+      const attempt = `p.${goLib(`opt${markSuffixGo(mk, f)}${f}`)}(${fnM(body, mk)})`;
       return g === null ? attempt : `(!p.${goLib(e.ahead)}(${g}, true) || ${attempt})`;
     },
     sep: (elem, delim, g, mk) => {
-      const call = `p.${goLib(`sepBy${markSuffixGo(mk, f)}${f}`)}(${fn(elem)}, ${sepDelimLid(ids, delim)})`;
+      const call = `p.${goLib(`sepBy${markSuffixGo(mk, f)}${f}`)}(${fnM(elem, mk)}, ${sepDelimLid(ids, delim)})`;
       return g === null ? call : `(!p.${goLib(e.ahead)}(${g}, true) || ${call})`;
     },
     altlit: (values) => `p.${goLib(`altLit${f}`)}([]uint16{${values.map((v) => lidOf(ids, v)).join(', ')}})`,
@@ -271,20 +284,20 @@ function goSteps(ids: LexIdPlan, f: GoForm, recv: string, e: GoEngine, ar?: Aren
     mk: (cond) => `_m := p.mk; _r := (${cond}); p.mk = _m; return _r`,
     mkTest: (op) => { const n = `mk${op[0]!.toUpperCase()}${op.slice(1)}`; return `p.${goLibAs(`${n}@${recv}`, n)}()`; },
     // A branch that fails clean (Step.clean) has nothing to undo: no frame.
-    branch: (cond, clean) => (clean ? `{ if ${cond} { return true } }` : f === 'R' ? branchGoR(cond) : f === 'W' ? branchGoW(cond, recv) : branchGo(cond)),
+    branch: (cond, clean) => (clean ? `{ if ${cond} { return true } }` : f === 'R' ? branchGoR(cond) : f === 'W' ? branchGoW(cond, recv) : rec ? branchGoS(cond) : branchGo(cond)),
     guarded: (first, branch) => `if _ft != nil && ${firstCond(first, '_ft', ids)} ${branch}`,
     choice: (peek, tries, total) => `${peek ? `_ft := p.${e.peek}(); ` : ''}${tries.join('; ')}${total ? '' : '; return false'}`,
     // A shared prefix's suffixes (parser-ir.ts AltShare): the best's children stay at c; a branch
     // that beats it is moved down over them, one that does not is undone to its mark.
     longest: (branches) => {
       const win = 'won = true; e = p.pos';
-      // With sites (the direct engine): the winner's rows move down over the rows of the suffix it
+      // Recording (the direct engine): the winner's rows move down over the rows of the suffix it
       // beat, as its children do (by rows, not by slots: the test is the table's own lengths).
-      const rows = f === '' && SITES ? 'p.rowsDown(ct, m.tn); ' : '';
+      const rows = rec ? 'p.rowsDown(ct, tm); ' : '';
       const tries = branches.map((b) => (f === 'R'
         ? `if ${b} && (!won || p.pos > e) { ${win} }; p.back(p0)`
-        : `{ ${f === 'W' ? `${ckptGoW(recv)};` : ckptGo} if ${b} && (!won || p.pos > e) { if m.sb != c { p.scratch = append(p.scratch[:c], p.scratch[m.sb:]...) }; ${rows}${win} } else { ${f === 'W' ? undoGoW(recv) : undoGo()} }; p.back(p0) }`));
-      return `p0 := p.pos;${f === 'R' ? '' : ` c := len(p.scratch);${f === '' && SITES ? ' ct := p.tn;' : ''}`} won := false; e := p0; ${tries.join('; ')}; if !won { return false }; p.pos = e; return true`;
+        : `{ ${f === 'W' ? `${ckptGoW(recv)};` : ckptGo}${rec ? ' tm := p.tn;' : ''} if ${b} && (!won || p.pos > e) { if m.sb != c { p.scratch = append(p.scratch[:c], p.scratch[m.sb:]...) }; ${rows}${win} } else { ${f === 'W' ? undoGoW(recv) : undoGo()}${rec ? '; p.tn = tm' : ''} }; p.back(p0) }`));
+      return `p0 := p.pos;${f === 'R' ? '' : ` c := len(p.scratch);${rec ? ' ct := p.tn;' : ''}`} won := false; e := p0; ${tries.join('; ')}; if !won { return false }; p.pos = e; return true`;
     },
     // Same-line `} else if`: newlines break Go ASI.
     predictive: (arms) => `t := p.${e.peek}(); if t == nil { return false }; ${arms.map((a) => `if ${firstCond(a.first, 't', ids)} ${a.branch}`).join(' else ')}; return false`,
@@ -1421,9 +1434,9 @@ function pickFnGo(r: RdRule, ids: LexIdPlan): string {
 function engineMarkGo(recv: string): string {
   return `// mark: where a construct that may have to undo what it tries starts; ${recv === 'engine' ? 'reset undoes everything since (the position as back does, the scratch list and the arena).' : 'undoGoW undoes everything since.'}
 ${recv === 'engine'
-  ? `func (p *engine) mark() mark { return mark{p.pos, len(p.scratch), len(p.nodes), len(p.kids)${SITES ? ', p.tn' : ''}} }
+  ? `func (p *engine) mark() mark { return mark{p.pos, len(p.scratch), len(p.nodes), len(p.kids)} }
 ${goLibFn('reset', `
-func (p *engine) reset(m mark) { p.back(m.pos); p.scratch = p.scratch[:m.sb]; p.nodes = p.nodes[:m.nb]; p.kids = p.kids[:m.kb]${SITES ? '; p.tn = m.tn' : ''} }`)}${goLibFn('nudNone', `
+func (p *engine) reset(m mark) { p.back(m.pos); p.scratch = p.scratch[:m.sb]; p.nodes = p.nodes[:m.nb]; p.kids = p.kids[:m.kb] }`)}${goLibFn('nudNone', `
 // nudNone: a NUD that matched nothing, from its commit switch: the state its frame leaves then.
 func (p *engine) nudNone() int32 { p.capped = false; p.form = 0; p.tail = false; return -1 }`)}${goLibFn('nudOk', `
 // nudOk: a committed NUD arm's node n, with the state its frame leaves for it (inlined).
@@ -1511,9 +1524,11 @@ func leafEnd(ts []Tok, ti uint32, tt uint8) uint32 {
 // nothing: a failed step leaves what it advanced and appended for the construct around its site.
 // Printed by need (goLib), after every caller: a shared step may call another, so until none is added.
 function sharedFns(ir: ParserIR, ids: LexIdPlan): string {
-  return sharedByNeed(ir, '', (s, id) => `func (p *engine) sub${id}() bool { ${walkStmts(s, goSteps(ids, '', 'engine', ENGINE_GO))} }\n`);
+  // The recording forms first: one may call a plain form, never the other way.
+  const rec = sharedByNeed(ir, 'S', (s, id) => `func (p *engine) sub${id}S() bool { ${walkStmts(s, goSteps(ids, 'S', 'engine', ENGINE_GO))} }\n`);
+  return sharedByNeed(ir, '', (s, id) => `func (p *engine) sub${id}() bool { ${walkStmts(s, goSteps(ids, '', 'engine', ENGINE_GO))} }\n`) + rec;
 }
-function sharedByNeed(ir: ParserIR, f: '' | 'W', print: (s: Step, id: number) => string): string {
+function sharedByNeed(ir: ParserIR, f: '' | 'W' | 'S', print: (s: Step, id: number) => string): string {
   const fns: string[] = [];
   for (let added = true; added;) {
     added = false;
@@ -1532,26 +1547,27 @@ function rdFormGo(r: RdRule) {
   const set = (i: number) => (tf && tf[i]!.k !== 'unit' ? `p.form = ${armFormGo(tf[i]!, false)}; ` : '');
   return { set, best: tf ? '; bfm := uint8(0)' : '', keep: (i: number) => (tf ? ` bfm = ${armFormGo(tf[i]!, false)};` : ''), close: tf ? '\n\tp.form = bfm' : '' };
 }
-function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan): string {
+// rec: the rule's recording form (SITES above; Forms.siteRules).
+function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, rec = false): string {
   const fin = `p.finish(${ruleIdOf(ar, r.twinOf ?? r.name)}, sb, p.offAt(save), save)`;
   const F = rdFormGo(r);
-  const open = `\tsave := p.pos; sb := len(p.scratch); nb := len(p.nodes); kb := len(p.kids)${SITES ? '; tn := p.tn' : ''}`;
+  const open = `\tsave := p.pos; sb := len(p.scratch); nb := len(p.nodes); kb := len(p.kids)${rec ? '; tn := p.tn' : ''}`;
   return ruleShell(r, ids, {
     ...goRuleBase(ids),
-    steps: goSteps(ids, '', 'engine', ENGINE_GO),
-    fn: (lines) => `func (p *engine) parse${r.name}() int32 {\n${lines.join('\n')}\n}`,
+    steps: goSteps(ids, rec ? 'S' : '', 'engine', ENGINE_GO),
+    fn: (lines) => `func (p *engine) ${rec ? 's' : ''}parse${r.name}() int32 {\n${lines.join('\n')}\n}`,
     accept: (i) => `{ ${F.set(i)}return ${fin} }`,
     open: (clean) => (clean ? '\tsave := p.pos; sb := len(p.scratch)' : open),
     peekOrFail: '\tt := p.peek(); if t == nil { return -1 }',
-    fail: (clean) => (clean ? '\treturn -1' : `\tp.back(save); p.scratch = p.scratch[:sb]; p.nodes = p.nodes[:nb]; p.kids = p.kids[:kb]${SITES ? '; p.tn = tn' : ''}\n\treturn -1`),
-    // With sites: t0 is the table's length at the frame's open; a winner's rows move down over the
+    fail: (clean) => (clean ? '\treturn -1' : `\tp.back(save); p.scratch = p.scratch[:sb]; p.nodes = p.nodes[:nb]; p.kids = p.kids[:kb]${rec ? '; p.tn = tn' : ''}\n\treturn -1`),
+    // Recording: t0 is the table's length at the frame's open; a winner's rows move down over the
     // rows of the best it beat (whose nodes stay in the arena, dropped from the child stack).
-    openBest: (d) => `${open}${SITES ? '; t0 := tn' : ''}\n\tbest := int32(-1); bestPos := save${biGo(d)}${F.best}`,
+    openBest: (d) => `${open}${rec ? '; t0 := tn' : ''}\n\tbest := int32(-1); bestPos := save${biGo(d)}${F.best}`,
     peekOpt: '\t_ft := p.peek()',
-    cand: (d, i, cond) => candGo(d, i, cond, `best = ${fin}; bestPos = p.pos;${markGo(d, i)}${F.keep(i)} nb = len(p.nodes); kb = len(p.kids)${SITES ? '; p.rowsDown(t0, tn); tn = p.tn' : ''}`, lostGo()),
+    cand: (d, i, cond) => candGo(d, i, cond, `best = ${fin}; bestPos = p.pos;${markGo(d, i)}${F.keep(i)} nb = len(p.nodes); kb = len(p.kids)${rec ? '; p.rowsDown(t0, tn); tn = p.tn' : ''}`, lostGo(rec)),
     closeBest: `\tp.pos = bestPos${F.close}\n\treturn best`,
     commitPeek: '\t_ft := p.peek()',
-    commit: (i, conds, cond, undo, nullable) => commitGo(conds, commitBodyGo(cond, undo ? UNDO_GO : null, nullable, finGo(ruleIdOf(ar, r.twinOf ?? r.name)), (n) => `${F.set(i)}return ${n}`), 'return -1'),
+    commit: (i, conds, cond, undo, nullable) => commitGo(conds, commitBodyGo(cond, undo ? (rec ? UNDO_GO_S : UNDO_GO) : null, nullable, finGo(ruleIdOf(ar, r.twinOf ?? r.name)), (n) => `${F.set(i)}return ${n}`), 'return -1'),
     commitFail: '{ return -1 }',
     pick: pickGo(r),
   });
@@ -1935,8 +1951,8 @@ func (p *engine) shouldReclaim(root int32) bool {
   const siteFns = SITES ? `${reclaimFns}
 // ── Reuse sites (parser-ir.ts SitePlan): the row table (reuse-family.ts), the direct engine's side ──
 // A node a site made has a row: its tokens, the tokens its parse read, its span, its node. Rows are
-// made only while rec (a Doc's parses): Parse and ParseWith record none. The table's length tn is
-// part of the arena checkpoint (mark / reset, an rd rule's frame), so the rows are those of the site
+// made only by the recording forms (a Doc's parses, rec): Parse and ParseWith run the plain forms.
+// A recording-form frame that undoes puts the table's length tn back, so the rows are those of the site
 // nodes alive in the arena; where a longest match drops a beaten candidate from the child stack and
 // leaves its nodes in the arena, the winner's rows move down over its rows (rowsDown).
 func (p *engine) siteRoom(rows int) {
@@ -1990,16 +2006,15 @@ func (p *engine) siteDone(h int32, rid, s0, t0, svM, svP int) {
 	if ext > svM { svM = ext }
 	p.maxLook = svM
 }
-// A site's call of a rule: not recording, the call; else the old row that starts here adopted, or the
-// call and its node's row.
+// A site's call of a rule (from a recording form): the old row that starts here adopted, or the
+// call of the rule's recording form and its node's row.
 ${ir.sites!.rules.map((name, i) => `func (p *engine) site${name}() int32 {
-	if !p.rec { return p.parse${name}() }
 	if p.ob != nil {
 		if r := p.siteFind(p.oi, p.pos, ${i + 1}, p.rPrefix, p.rSuf, p.rTd); r >= 0 { if h := p.siteAdopt(r); h >= 0 { return h } }
 	}
 	s0, t0, svM, svP := p.pos, p.tn, p.maxLook, p.peekEnd
 	p.lookReset()
-	h := p.parse${name}()
+	h := p.sparse${name}()
 	p.siteDone(h, ${i + 1}, s0, t0, svM, svP)
 	return h
 }`).join('\n')}
@@ -4337,11 +4352,12 @@ export const goTarget = defineParserTarget({
     const ar = buildArenaIdPlan(ir, ids);
     const reuse = ir.reuse;
     SITES = hasSites(ir);
+    SITE_FORMS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
     const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
       if (r.kind === 'pratt') return prattRule(r, ir, ids, ar);
       if (reuse && r.name === ir.entry) return rdEntryWithReuse(r, reuse, ids, ar);
       return rdRule(r, ids, ar);
-    }), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name) && !ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r, ids, ENGINE_GO, ir))].join('\n\n');
+    }), ...ir.rules.filter((r): r is RdRule => SITES && r.kind === 'rd' && SITE_FORMS.rules.has(r.name)).map((r) => rdRule(r, ids, ar, true)), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name) && !ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r, ids, ENGINE_GO, ir))].join('\n\n');
     // One template matcher per hole rule (tplHoleRules): the hole is parsed by the rule the
     // matching reference declares, called directly.
     const matchTemplate = [...tplHoleRules(ir, true).map((h) => [h, false] as const), ...tplCookedHoles(ir).map((h) => [h, true] as const)].map(([hole, ck]) => `func (p *engine) matchTemplate${ck ? 'Ck' : ''}_${hole}() int32 {
@@ -4426,7 +4442,7 @@ type postOp struct{ lbp int; tgt bool; ok bool }
 // independent (and safe from concurrent goroutines); a single Doc is not safe for concurrent use.
 // mark: the position, scratch length and arena (or builder checkpoint) lengths a construct that
 // may have to undo what it tries starts from (engine.mark / reset, parserW.mark / reset).
-type mark struct{ pos, sb, nb, kb${SITES ? ', tn' : ''} int }
+type mark struct{ pos, sb, nb, kb int }
 type engine struct {
 \tcursor
 \tcapped bool
@@ -4675,7 +4691,9 @@ func (p *engine) parse(src string, t []Tok) int32 {
 ${SITES ? `\t// A parse that adopts (reuse sites: p.ob) keeps the arena: the old tree's nodes are adopted where they
 \t// are, and the baseline stays that of the last parse afresh.
 \tif p.ob == nil { p.nodes = p.nodes[:0]; p.kids = p.kids[:0] }; p.scratch = p.scratch[:0]; p.tn = 0
-\troot := p.parse${ir.entry}()
+\t// A document's parse (rec) runs the recording forms; Parse / ParseWith the plain ones.
+\tvar root int32
+\tif p.rec { root = p.sparse${ir.entry}() } else { root = p.parse${ir.entry}() }
 \tif p.ob == nil { p.arenaBaseline = len(p.nodes) }
 ` : `\tp.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.scratch = p.scratch[:0]
 \troot := p.parse${ir.entry}()

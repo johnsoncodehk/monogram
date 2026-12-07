@@ -6,7 +6,7 @@
 // portable logic surfaces here before Go/Rust are compiled.
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { emitCursorFamily } from '../ir/cursor-family.ts';
-import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ReusePlan, hasSites, SITE_W, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ReusePlan, type MarkForm, hasSites, SITE_W, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
@@ -65,12 +65,17 @@ const markTs = (d: Dispatch, i: number) => (d.marked.includes(i) ? ` bi = ${i};`
 const biTs = (d: Dispatch) => (d.ranked.length ? ', bi = -1' : '');
 // How a step is printed: 'w' builds through the builder (onto the engine's child stack, see
 // engineRuntime), 'r' only recognizes (ParserIR.forms: advances, builds nothing).
-type Mode = 'w' | 'r';
+// 's': the RECORDING form of a rule that can make a row (reuse sites, Forms.siteRules): the building
+// form but for the site calls, the calls of rules and shared steps that have a recording form, and the
+// row table's length `_tn`, which each frame that undoes keeps in a local and puts back (a rule's
+// frame `tn`; a branch, a commit, a full-mark body, a longest suffix `tm`). A document's parse runs
+// it; the 'w' form and the engine's slots have no trace of sites.
+type Mode = 'w' | 'r' | 's';
 // ── The two frames of a construct that may have to undo what it tried ──
 // Every one is printed by one of these, so what a frame costs in the output is decided here. The
 // checkpoint (position; when building, the child stack's height) and the undo back to it.
-const ckptTs = (m: Mode) => `const sp = pos;${m === 'w' ? ' const bk = _n;' : ''}`;
-const undoTs = (m: Mode) => `back(sp);${m === 'w' ? ' _n = bk;' : ''}`;
+const ckptTs = (m: Mode) => `const sp = pos;${m !== 'r' ? ' const bk = _n;' : ''}${m === 's' ? ' const tm = _tn;' : ''}`;
+const undoTs = (m: Mode) => `back(sp);${m !== 'r' ? ' _n = bk;' : ''}${m === 's' ? ' _tn = tm;' : ''}`;
 // BRANCH frame: one branch of an ordered choice (`alt`): it returns true from the choice when the
 // branch matched, and undoes it when it did not.
 const branchTs = (cond: string, m: Mode) => `{ ${ckptTs(m)} if (${cond}) return true; ${undoTs(m)} }`;
@@ -82,6 +87,8 @@ const branchTs = (cond: string, m: Mode) => `{ ${ckptTs(m)} if (${cond}) return 
 // loses drops back to `c`.
 const candTs = (d: Dispatch, i: number, m: Mode, cond: string, win: string) => m === 'r'
   ? `{ if (${cond} && pos > bestPos) bestPos = pos; back(save); }`
+  : m === 's'
+  ? `{ const c = _n, tn = _tn; if (${cond} && ${beatsTs(d, 'pos', i)}) { _rowsDown(t0, tn); ${win} } else { _n = c; _tn = tn; } back(save); }`
   : `{ const c = _n; if (${cond} && ${beatsTs(d, 'pos', i)}) { ${win} } else _n = c; back(save); }`;
 
 /** Emit kid/lid lookup tables into generated lexer source. */
@@ -819,7 +826,7 @@ function liftConst(ids: LexIdPlan, lit: string): string {
 // The step walk's TS spelling (parser-ir.ts, StepLowering), building ('w': children onto the
 // child stack) or recognizing ('r': nothing built). TS: a body or a step's statements are a lifted
 // module-level function (lift), so no closure is allocated where it runs.
-const SUFFIX: Record<Mode, string> = { w: 'W', r: 'R' };
+const SUFFIX: Record<Mode, string> = { w: 'W', r: 'R', s: 'S' };
 // The shape being emitted (emit option `shape`, src/shape/shape-plan.ts), for the length of one
 // emitParser call; null: the CST builder, and every printed byte as without the option.
 let SHAPE: ShapePlan | null = null;
@@ -827,6 +834,7 @@ let SHAPE: ShapePlan | null = null;
 // none: a row holds a slot's span and handle, not its tag, arity and synthesized attributes, and
 // _iter inserts a slot under the ones above it.
 let SITES = false;
+let SITE_FORMS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(), shared: [] };
 // Where the engine accepts engine arm `key` of `rule`: the CST builder's node, or with a shape the
 // arm's construct plan (finS / finPS: the value over the arm's slots, src/shape/shape-plan.ts).
 // Re-parse on demand (shape-plan.ts Restart): a Pratt rule's spine attribute set around its
@@ -851,19 +859,24 @@ const rsCheck = (rule: string, val: string, stop: string): string => {
 const recsTs = (id: number): string => SHAPE!.recs[id]!.map((k) => `var _q${k}!: number; _Q${k} = _q${k}; `).join('');
 const finRTs = (rule: string, key: string, b: string, save: string): string => (SHAPE ? `${recsTs(SHAPE.armId(rule, key))}finS(${SHAPE.armId(rule, key)}, ${b}, ${save})` : `finR(${J(rule)}, ${b}, ${save})`);
 const finPTs = (rule: string, key: string, b: string): string => (SHAPE ? `${recsTs(SHAPE.armId(rule, key))}finPS(${SHAPE.armId(rule, key)}, ${b})` : `finP(${J(rule)}, ${b})`);
-function tsSteps(ids: LexIdPlan, m: Mode): StepLowering {
+function tsSteps(ids: LexIdPlan, m0: Mode): StepLowering {
+  // Recording ('s') is the building form 'w' in everything but what `rec` selects below.
+  const rec = m0 === 's', m: 'w' | 'r' = rec ? 'w' : m0;
   const S = SUFFIX[m];
   const fn = (cond: string) => lift(ids, `return ${cond};`);
+  // A marked body in recording form: the combinator undoes the child stack when the body fails; the
+  // body itself puts the table's length back (the combinators are the building form's).
+  const fnM = (cond: string, mk: MarkForm) => (rec && mk === 'full' ? lift(ids, `const tm = _tn; if (${cond}) return true; _tn = tm; return false;`) : fn(cond));
   const L: StepLowering = {
     inner: () => L,
-    shared: (id) => `sub${id}${S}()`,
+    shared: (id) => `sub${id}${rec && SITE_FORMS.shared[id] ? 'S' : S}()`,
     lit: (s) => (gtCompLit(ids, s) ? `_matchComp(${lidOf(ids, s.value)})` : `matchLit${S}(${lidOf(ids, s.value)})`),
     tok: (name) => `matchTok${S}(${kidOf(ids, name)})`,
     // Recognized, an interpolated template runs its building matcher and its node is dropped.
     template: (name, hole) => `(matchTok${S}(${kidOf(ids, name)}) || ${m === 'r' ? `_drop(_n, matchTemplateW(parse${hole}W))` : `matchTemplateW(parse${hole}W)`})`,
-    rule: (name) => `parse${name}${S}()`,
-    // A reuse site: with a table being recorded (_rec), the row's adoption or its recording around the call.
-    ...(m === 'w' && SITES ? { site: (name: string, rid: number) => `(_rec ? _site(parse${name}W, ${rid}) : parse${name}W())` } : {}),
+    rule: (name) => `parse${name}${rec && SITE_FORMS.rules.has(name) ? 'S' : S}()`,
+    // A reuse site (the recording form): the old row adopted, or the rule's recording form called and its node's row made.
+    ...(rec ? { site: (name: string, rid: number) => `_site(parse${name}S, ${rid})` } : {}),
     // Declared target contexts: built only in the building form (a recognized rd rule computes no form).
     acc: (call, mask) => (m === 'w' ? `(${call} && _accK(${mask}))` : call),
     accSep: () => (m === 'w' ? '_accS()' : 'true'),
@@ -879,15 +892,15 @@ function tsSteps(ids: LexIdPlan, m: Mode): StepLowering {
     // attempted without a mark (starC / sepByC; an opt's attempt is the body itself). A body that
     // fails with leaves only (MarkForm 'leaves') takes the full mark: this target's mark is already
     // the position and the stack height (`_n`, its scratch list); it has no builder checkpoint.
-    star: (body, g, mk) => { const c = mk === 'none'; return g === null ? `star${c ? 'C' : S}(${fn(body)})` : `starIn${c ? 'C' : S}(${g}, ${fn(body)})`; },
+    star: (body, g, mk) => { const c = mk === 'none'; return g === null ? `star${c ? 'C' : S}(${fnM(body, mk)})` : `starIn${c ? 'C' : S}(${g}, ${fnM(body, mk)})`; },
     opt: (body, g, mk) => {
       const c = mk === 'none';
-      const attempt = c ? `${body} || true` : `opt${S}(${fn(body)})`;
+      const attempt = c ? `${body} || true` : `opt${S}(${fnM(body, mk)})`;
       return g === null ? (c ? `(${attempt})` : attempt) : `(!ahead(${g}, true) || ${attempt})`;
     },
     sep: (elem, delim, g, mk) => {
       const c = mk === 'none';
-      const call = `sepBy${c ? 'C' : ''}${S}(${fn(elem)}, ${sepDelimLid(ids, delim)})`;
+      const call = `sepBy${c ? 'C' : ''}${S}(${fnM(elem, mk)}, ${sepDelimLid(ids, delim)})`;
       return g === null ? call : `(!ahead(${g}, true) || ${call})`;
     },
     altlit: (values) => `altLit${S}(${liftConst(ids, `[${values.map((v) => lidOf(ids, v)).join(', ')}]`)})`,
@@ -903,13 +916,16 @@ function tsSteps(ids: LexIdPlan, m: Mode): StepLowering {
     ret: (cond) => `return ${cond};`,
     ctx: (keep, set, cond) => `const _c = _ctx; _ctx = ${ctxWord(keep, set, '_c')}; const _r = (${cond}); _ctx = _c; return _r;`,
     // A branch that fails clean (Step.clean) has nothing to undo: no frame.
-    branch: (cond, clean) => (clean ? `{ if (${cond}) return true; }` : branchTs(cond, m)),
+    branch: (cond, clean) => (clean ? `{ if (${cond}) return true; }` : branchTs(cond, m0)),
     guarded: (first, branch) => `if (_ft !== null && ${firstCond(first, '_ft', ids)}) ${branch}`,
     choice: (peek, tries, total) => `${peek ? 'const _ft = peek(); ' : ''}${tries.join(' ')}${total ? '' : ' return false;'}`,
     // A shared prefix's suffixes (parser-ir.ts AltShare): the best's children stay at c; a branch
     // that beats it is moved down over them, one that does not is dropped.
     longest: (branches) => m === 'w'
-      ? `const p = pos, c = _n; let e = -1; ${branches.map((b) => `{ const d = _n; if (${b} && pos > e) { if (d !== c) { ${SITES ? '_rowsDown(c, d); ' : ''}_hs.copyWithin(c, d, _n); _sp.copyWithin(c * _SW, d * _SW, _n * _SW); _n = c + _n - d; } e = pos; } else _n = d; back(p); }`).join(' ')} if (e < 0) return false; pos = e; return true;`
+      ? rec
+      // Recording: the winner's rows move down over the rows of the suffix it beat, as its slots do (tested on the rows themselves).
+      ? `const p = pos, c = _n, ct = _tn; let e = -1; ${branches.map((b) => `{ const d = _n, tm = _tn; if (${b} && pos > e) { if (d !== c) { _hs.copyWithin(c, d, _n); _sp.copyWithin(c * _SW, d * _SW, _n * _SW); _n = c + _n - d; } _rowsDown(ct, tm); e = pos; } else { _n = d; _tn = tm; } back(p); }`).join(' ')} if (e < 0) return false; pos = e; return true;`
+      : `const p = pos, c = _n; let e = -1; ${branches.map((b) => `{ const d = _n; if (${b} && pos > e) { if (d !== c) { _hs.copyWithin(c, d, _n); _sp.copyWithin(c * _SW, d * _SW, _n * _SW); _n = c + _n - d; } e = pos; } else _n = d; back(p); }`).join(' ')} if (e < 0) return false; pos = e; return true;`
       : `const p = pos; let e = -1; ${branches.map((b) => `if (${b} && pos > e) e = pos; back(p);`).join(' ')} if (e < 0) return false; pos = e; return true;`,
     predictive: (arms) => `const t = peek(); if (t === null) return false; ${arms.map((a) => `if (${firstCond(a.first, 't', ids)}) ${a.branch}`).join(' else ')} return false;`,
     // A shape's step: its slot tagged; a marked body's slots preceded by the iteration marker.
@@ -946,8 +962,8 @@ function lookFns(ir: ParserIR, ids: LexIdPlan): string {
 // step leaves what it advanced and appended for the construct around its site to undo, as the
 // inlined step did.
 function sharedFns(ir: ParserIR, ids: LexIdPlan, m: Mode): string {
-  const has = m === 'r' ? ir.forms.recognizeShared : ir.forms.buildShared;
-  return ir.shared.map((s, id) => (has[id] ? `function sub${id}${SUFFIX[m]}(): boolean { ${stepStmts(s, tsSteps(ids, m))} }\n` : '')).join('');
+  const has = m === 'r' ? ir.forms.recognizeShared : ir.forms.buildShared;   // 's': the building ones that have a recording form
+  return ir.shared.map((s, id) => (has[id] && (m !== 's' || SITE_FORMS.shared[id]) ? `function sub${id}${SUFFIX[m]}(): boolean { ${stepStmts(s, tsSteps(ids, m))} }\n` : '')).join('');
 }
 
 // A rule in recognize form (ParserIR.forms): whether it matches here, advancing past it. An rd
@@ -1009,15 +1025,15 @@ function _memo(k: number, run: () => boolean): boolean {
 /** An rd rule in building form, over the child stack. It returns whether it matched;
  *  matched, its node is the one slot it left on the stack (at the height `b` it found), else the
  *  stack is back at `b`. */
-function rdRuleW(r: RdRule, ids: LexIdPlan): string {
-  return ruleShell(r, ids, tsRules(r, ids, 'w'));
+function rdRuleW(r: RdRule, ids: LexIdPlan, m: 'w' | 's' = 'w'): string {
+  return ruleShell(r, ids, tsRules(r, ids, m));
 }
 
 // The TS spelling of an rd rule's shell (parser-ir.ts, ruleShell) in form m: building ('w')
 // keeps the child stack's height `b` beside the position and finishes the node (finR); a candidate
 // that wins is moved down to `b` over the best it beat (candTs).
-function tsRules(r: RdRule, ids: LexIdPlan, m: Mode, fnName = `parse${r.name}${m === 'w' ? 'W' : 'R'}`): RuleLowering {
-  const w = m === 'w';
+function tsRules(r: RdRule, ids: LexIdPlan, m: Mode, fnName = `parse${r.name}${SUFFIX[m]}`): RuleLowering {
+  const w = m !== 'r', rec = m === 's';
   // A rule of the target closure (RdRule.altForm) returns its winning arm's form in _form.
   const tf = w ? r.altForm : undefined;
   const setForm = (i: number) => (tf && tf[i]!.k !== 'unit' ? ` _form = ${armFormTs(tf[i]!, false)};` : '');
@@ -1029,11 +1045,12 @@ function tsRules(r: RdRule, ids: LexIdPlan, m: Mode, fnName = `parse${r.name}${m
     ifThen: (test, then) => `if (${test}) ${then}`,
     first: (f) => firstCond(f, 't', ids),
     accept: (i) => (w ? `{ ${finRTs(r.twinOf ?? r.name, `alt${i}`, 'b', 'save')};${setForm(i)} return true; }` : 'return true;'),
-    open: () => (w ? '  const save = pos, b = _n;' : '  const save = pos;'),
+    open: (clean) => (w ? `  const save = pos, b = _n${rec && !clean ? ', tn = _tn' : ''};` : '  const save = pos;'),
     peekOrFail: '  const t = peek(); if (t === null) return false;',
     armJoin: ' ',
-    fail: (clean) => (w ? (clean ? '  return false;' : '  back(save); _n = b;\n  return false;') : '  back(save);\n  return false;'),
-    openBest: (d) => (w ? `  const save = pos, b = _n;\n  let bestPos = save${biTs(d)}${tf ? ', bfm = 0' : ''};` : '  const save = pos;\n  let bestPos = save;'),
+    fail: (clean) => (w ? (clean ? '  return false;' : `  back(save); _n = b;${rec ? ' _tn = tn;' : ''}\n  return false;`) : '  back(save);\n  return false;'),
+    // Recording: t0 is the table's length at the frame's open; a winner's rows move down over the rows of the best it beat (candTs).
+    openBest: (d) => (w ? `  const save = pos, b = _n${rec ? ', t0 = _tn' : ''};\n  let bestPos = save${biTs(d)}${tf ? ', bfm = 0' : ''};` : '  const save = pos;\n  let bestPos = save;'),
     peekOpt: '  const _ft = peek();',
     cand: (d, i, cond) => candTs(d, i, m, cond, `${finRTs(r.twinOf ?? r.name, `alt${i}`, 'c', 'save')}; _keep(b, c); bestPos = pos;${markTs(d, i)}${tf ? ` bfm = ${armFormTs(tf[i]!, false)};` : ''}`),
     guard: (g, keyed, stmt) => { const c = guardCond(g, '_ft', keyed); return ifTs(c.length && !keyed ? ['_ft !== null', ...c] : c, stmt); },
@@ -1042,7 +1059,7 @@ function tsRules(r: RdRule, ids: LexIdPlan, m: Mode, fnName = `parse${r.name}${m
     commitPeek: '  const _ft = peek();',
     guardConds: (g) => guardCond(g, '_ft', false),
     commit: (i, conds, cond, undo, nullable) => commitTs(conds, w
-      ? `{ const s = pos, b = _n; if (${cond}${nullable ? ' && pos > s' : ''}) { ${finRTs(r.twinOf ?? r.name, `alt${i}`, 'b', 's')};${setForm(i)} return true; }${undo ? ' back(s); _n = b;' : ''} }`
+      ? `{ const s = pos, b = _n${rec && undo ? ', tm = _tn' : ''}; if (${cond}${nullable ? ' && pos > s' : ''}) { ${finRTs(r.twinOf ?? r.name, `alt${i}`, 'b', 's')};${setForm(i)} return true; }${undo ? ` back(s); _n = b;${rec ? ' _tn = tm;' : ''}` : ''} }`
       : `{ ${undo ? 'const s = pos; ' : ''}if (${cond}${nullable ? ' && pos > s' : ''}) return true;${undo ? ' back(s);' : ''} }`, 'return false;'),
     commitFail: '{ return false; }',
     commitSw: commitSwTs('_ft'),
@@ -1406,7 +1423,8 @@ function engineRuntime(ir: ParserIR, ids: LexIdPlan): string {
     if (r.kind === 'pratt') return prattRuleW(r, ir, ids);
     if (reuse && r.name === ir.entry) return rdEntryWithReuseW(r, reuse, ids);
     return rdRuleW(r, ids);
-  }), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir.memo ?? [])),
+  }), ...ir.rules.filter((r): r is RdRule => SITES && r.kind === 'rd' && SITE_FORMS.rules.has(r.name)).map((r) => rdRuleW(r, ids, 's')),
+    ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir.memo ?? [])),
     ...ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickTs(r, ids))].join('\n\n');
   const ck = tplCookedUsed(ir);
   const matchTemplateW = ir.tpl ? `// interp: the rule that parses each \`\${…}\` hole — the one the matching reference declares.${ck ? `
@@ -1452,11 +1470,8 @@ let _builder: Builder<any> = null!;
 // is the height _n (with the position); undoing an attempt sets _n back and allocates nothing.
 // Finishing a node replaces its children's slots with the node's own slot; its children array is
 // allocated there, once, at its exact size (_kids), so an attempt that does not finish never has
-// one. Both buffers are kept across parses (parseWith clears what _hs still references).${SITES ? `
-// A grammar with reuse sites: a slot's 7th int is the row table's length after the slot (the rows of
-// the nodes at and under slots 0..i are rows 0.. of it), so the table's length is the top slot's and
-// follows every mark without a step of its own; a new slot has the one before it, a node its children's.` : ''}
-const _SW = ${SITES ? 7 : 6};
+// one. Both buffers are kept across parses (parseWith clears what _hs still references).
+const _SW = 6;
 let _hs: any[] = [];
 let _sp = new Int32Array(_SW * 256);
 let _n = 0;
@@ -1465,8 +1480,7 @@ function _slot(h: any, kind: number, off: number, end: number, tokStart: number,
   if (s === _sp.length) { const a = new Int32Array(s * 2); a.set(_sp); _sp = a; }${SHAPE ? `
   _tg[_n] = -1;` : ''}
   _hs[_n++] = h;
-  _sp[s] = off; _sp[s + 1] = end; _sp[s + 2] = tokStart; _sp[s + 3] = headOff; _sp[s + 4] = headEnd; _sp[s + 5] = kind;${SITES ? `
-  _sp[s + 6] = s > 0 ? _sp[s - 1]! : 0;` : ''}
+  _sp[s] = off; _sp[s + 1] = end; _sp[s + 2] = tokStart; _sp[s + 3] = headOff; _sp[s + 4] = headEnd; _sp[s + 5] = kind;
 }
 // The handles of slots b.._n-1 (spliced arrays flattened, dropped children left out), as a new array of exactly their count.
 function _kids(b: number): any[] {
@@ -1492,11 +1506,9 @@ function _count(c: number): number {
 // The node over slots b.._n-1 replaces them as one slot at b: the builder's node, with the span
 // from the first child to the last and the first child's head.
 function _put(rule: string, b: number, off: number, end: number, tokStart: number, headOff: number, headEnd: number): void {
-  const r = _builder.node(rule, _kids(b), off, end);${SITES ? `
-  const tn = _n > 0 ? _sp[_n * _SW - 1]! : 0;` : ''}
+  const r = _builder.node(rule, _kids(b), off, end);
   _n = b;
-  _slot(r, r === null ? 0 : Array.isArray(r) ? 2 : 1, off, end, tokStart, headOff, headEnd);${SITES ? `
-  _sp[b * _SW + 6] = tn;` : ''}
+  _slot(r, r === null ? 0 : Array.isArray(r) ? 2 : 1, off, end, tokStart, headOff, headEnd);
 }
 // An rd rule's node (and a template's), tried from token save: with no child, its span is empty at that token.
 function finR(rule: string, b: number, save: number): void {
@@ -1512,8 +1524,7 @@ function finP(rule: string, b: number): void {
 // A longest-match candidate's node, just finished at slot c, becomes the list's best at slot b,
 // over the best it beat (if any: slot b, with c = b + 1).
 function _keep(b: number, c: number): void {
-  if (c === b) return;${SITES ? `
-  _rowsDown(b, c);` : ''}
+  if (c === b) return;
   _hs[b] = _hs[c];${SHAPE ? `
   _tg[b] = _tg[c]; _ar[b] = _ar[c];${shapeKeepTs(SHAPE)}` : ''}
   _sp.copyWithin(b * _SW, c * _SW, c * _SW + _SW);
@@ -1521,9 +1532,12 @@ function _keep(b: number, c: number): void {
 }
 ${SITES ? `// ── Reuse sites (parser-ir.ts SitePlan): the row table (reuse-family.ts), the engine's side ──
 // A node a site made has a row: its tokens, the tokens its parse read, its slot's span, its handle.
-// The table's length is the top slot's 7th int. Rows are made only while _rec (the Doc's strict
-// parses): parse / parseWith and the recovering engine record none.
+// Rows are made only by the recording forms ('s'), which the Doc's strict parses run (_rec): parse /
+// parseWith and the recovering engine run the building forms. _tn is the table's length: a
+// recording-form frame that undoes puts it back, so the rows are those of the site nodes on the
+// child stack and under it.
 let _rec = false;
+let _tn = 0;
 let _tb = new Int32Array(0);         // the table of the parse running, ${SITE_W} ints per row
 let _th: any[] = [];                 // its rows' handles
 let _ob: Int32Array | null = null;   // the document's table before the edit (null: nothing to adopt)
@@ -1538,13 +1552,13 @@ function siteNew(i: number): number { return _tb[i]!; }
 function siteNewSet(i: number, x: number): void { _tb[i] = x; }
 function siteOld(i: number): number { return _ob![i]!; }
 function siteOldSet(i: number, x: number): void { _ob![i] = x; }
-// Slots d.._n-1 are about to move down to c, over the slots c..d-1 of a candidate they beat: their
-// rows move down over its rows (the table stays the rows of the live slots, in order).
-function _rowsDown(c: number, d: number): void {
-  const lo = c > 0 ? _sp[c * _SW - 1]! : 0, mid = _sp[d * _SW - 1]!, hi = _sp[_n * _SW - 1]!;
+// Rows mid.. (to the table's end) move down to lo, over the rows lo..mid-1 of a candidate they beat
+// (a longest match drops the beaten candidate's slots; the table stays the rows of the live slots).
+function _rowsDown(lo: number, mid: number): void {
   if (mid === lo) return;
+  const hi = _tn;
   if (hi > mid) { siteMove(lo, mid, hi); _th.copyWithin(lo, mid, hi); }
-  for (let i = d; i < _n; i++) _sp[i * _SW + 6] -= mid - lo;
+  _tn = lo + hi - mid;
 }
 // Old row r taken as the node at the position: its rows copied, its slot pushed, the position after
 // it. After the edit the builder moves its handle (siteShift: once per edit).
@@ -1557,23 +1571,23 @@ function _adopt(r: number): boolean {
     if (how < 0) return false;
     if (how > 0 && kind !== 0) { h = kind === 1 ? _builder.shift!(h, _rBd, _rTd) : (h as any[]).map((x) => _builder.shift!(x, _rBd, _rTd)); _oh[r] = h; }
   }
-  const tn = _n > 0 ? _sp[_n * _SW - 1]! : 0;
+  const tn = _tn;
   const size = siteCopy(r, tn, moved ? _rTd : 0, moved ? _rBd : 0);
   for (let k = 0, from = r - size + 1; k < size; k++) _th[tn + k] = _oh[from + k];
   const q = (tn + size - 1) * ${SITE_W};
   if (_tb[q + 2]! > maxLook) maxLook = _tb[q + 2]!;
   _slot(h, kind, _tb[q + 4]!, _tb[q + 5]!, pos, _tb[q + 6]!, _tb[q + 7]!);
-  _sp[_n * _SW - 1] = tn + size;
+  _tn = tn + size;
   pos = _tb[q + 1]!;
   return true;
 }
-// A site's call F of rule rid: the old row that starts here adopted, else the call, its node's row made.
+// A site's call F (the recording form) of rule rid: the old row that starts here adopted, else the call, its node's row made.
 function _site(F: () => boolean, rid: number): boolean {
   if (_ob !== null) {
     const r = siteFind(_oi, pos, rid, _rPrefix, _rSuf, _rTd);
     if (r >= 0 && _adopt(r)) return true;
   }
-  const s0 = pos, n0 = _n, svM = maxLook, svP = peekEnd;
+  const s0 = pos, n0 = _n, tn0 = _tn, svM = maxLook, svP = peekEnd;
   lookReset();
   const ok = F();
   const ext = Math.max(pos, lookEnd());
@@ -1581,13 +1595,12 @@ function _site(F: () => boolean, rid: number): boolean {
   if (ok && pos > s0) {
     if (_n !== n0 + 1) throw new Error('reuse site: the rule left ' + (_n - n0) + ' slots, not one');
     const sl = n0 * _SW, kind = _sp[sl + 5]!;
-    const tn0 = n0 > 0 ? _sp[sl - 1]! : 0;
     // A node the builder dropped or spliced keeps no sub-rows: its row is adopted whole (the
     // builder's shift moves a one-handle subtree in place, nothing else).
-    const tn = kind === 1 ? _sp[sl + 6]! : tn0;
+    const tn = kind === 1 ? _tn : tn0;
     siteRow(tn, s0, pos, ext, tn - tn0 + 1, _sp[sl]!, _sp[sl + 1]!, _sp[sl + 3]!, _sp[sl + 4]!, rid, kind);
     _th[tn] = _hs[n0];
-    _sp[sl + 6] = tn + 1;
+    _tn = tn + 1;
   }
   maxLook = Math.max(svM, svP, ext);
   return ok;
@@ -1684,7 +1697,7 @@ function altLitR(lids: number[]): boolean {
   for (const lid of lids) if (matchLitR(lid)) return true;
   return false;
 }
-${matchTemplateW}${lookFns(ir, ids)}${sharedFns(ir, ids, 'w')}${sharedFns(ir, ids, 'r')}${ruleFns}
+${matchTemplateW}${lookFns(ir, ids)}${sharedFns(ir, ids, 'w')}${sharedFns(ir, ids, 'r')}${SITES ? sharedFns(ir, ids, 's') : ''}${ruleFns}
 
 /** The default builder: the CST (plain Node / Leaf objects); parse() is parseWith(src, cstBuilder). */
 export const cstBuilder: Builder<Cst> = {
@@ -1747,10 +1760,12 @@ function siteEnd(st: SiteDoc, accepted: boolean, nToks: number): number {
   lookReset();
   _builder = builder;
   _n = 0;
-  const ok = parse${ir.entry}W() && pos === toks.length;
+  ${sites ? `_tn = 0;
+  // A document's strict parse (_rec) runs the recording forms; parse / parseWith the building ones.
+  const ok = (_rec ? parse${ir.entry}S() : parse${ir.entry}W()) && pos === toks.length;` : `const ok = parse${ir.entry}W() && pos === toks.length;`}
   const sole = ok && _soleOk(0);
   const root = sole ? _sole(0) as H : null;${sites ? `
-  _rowsKept = root !== null && _rec ? _sp[_SW - 1]! : 0;` : ''}
+  _rowsKept = root !== null && _rec ? _tn : 0;` : ''}
   _hs.fill(null);   // the stack keeps no handle of this parse alive
   // Accepting or rejecting is the parser's verdict, never the builder's: an accepted parse whose
   // builder kept no single node for the root (the entry rule) breaks the builder contract.
@@ -2379,6 +2394,7 @@ ${m.optionalEnd.length ? `function _mkOptional(): boolean { const o = toks[_mk]!
 // tokens; its reparse takes the flag (a refused nested edit leaves the document as it was).
 function emitTsLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery = false): string {
     SITES = hasSites(ir) && SHAPE === null;
+    SITE_FORMS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
     return `// GENERATED by parser-ir.ts (tsTarget) — parser LIBRARY for grammar "${ir.grammarName}" (exports \`tokenize\` + \`parse\`).
 // The CLI runner (stdin → CST JSON) is a SEPARATE piece — tsTarget.emitRunner(), appended by the harness.
 
