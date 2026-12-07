@@ -6,8 +6,10 @@
 # per-round E/D ratios by test/bench-rust-oxc/summarize.ts. Only ratios inside one job compare.
 # Usage (repo root, full history):
 #   TARGETS_BASE=<commit> TARGETS_COMMIT=<commit> test/bench-targets/run.sh [rounds=9]
-# TARGETS_GRAMMAR = typescript (default) | javascript | typescriptreact | javascriptreact. TARGETS_ONLY = a space-separated subset of
-# "ts-parse ts-parseWith go-fresh go-reuse" (default all).
+# TARGETS_GRAMMAR = typescript (default) | javascript | typescriptreact | javascriptreact | html. TARGETS_ONLY = a space-separated subset of
+# "ts-parse ts-parseWith go-fresh go-reuse ts-edit go-edit" (default the first four; html: ts-parse go-reuse ts-edit go-edit).
+# ts-edit / go-edit: one character typed into a text run of the incremental document and deleted again
+# (time.ts / go-main.go mode `edit`: a markup grammar's input only), ms per edit; their counts are printed once.
 set -euo pipefail
 ROUNDS=${1:-9}
 REPO=$(pwd)
@@ -15,7 +17,7 @@ H=$REPO/test/bench-targets
 W=${TARGETS_WORK:-$REPO/../targets-work}
 TS_REPO_SHA=${TS_REPO_SHA:-6fbce89821d93a5b761581d9ac540455f38e9acb}
 GRAMMAR=${TARGETS_GRAMMAR:-typescript}
-ONLY=${TARGETS_ONLY:-ts-parse ts-parseWith go-fresh go-reuse}
+if [ "$GRAMMAR" = html ]; then ONLY=${TARGETS_ONLY:-ts-parse go-reuse ts-edit go-edit}; else ONLY=${TARGETS_ONLY:-ts-parse ts-parseWith go-fresh go-reuse}; fi
 [ -n "${TARGETS_BASE:-}" ] && [ -n "${TARGETS_COMMIT:-}" ] || { echo "TARGETS_BASE and TARGETS_COMMIT are required"; exit 1; }
 rm -rf "$W"; mkdir -p "$W/inputs" "$W/logs"
 D_SHA=$(git rev-parse "$TARGETS_BASE^{commit}"); E_SHA=$(git rev-parse "$TARGETS_COMMIT^{commit}")
@@ -49,7 +51,9 @@ case $GRAMMAR in
   typescriptreact|javascriptreact)
     node "$REPO/test/bench-rust-profile/element-inputs.ts" "${TS_CASES:-/tmp/ts-repo/tests/cases}" "$W/inputs"
     if [ "$GRAMMAR" = typescriptreact ]; then INPUTS="jsx-corpus.tsx acorn.js"; else INPUTS="jsx-corpus.jsx acorn.js"; fi;;
-  *) echo "TARGETS_GRAMMAR must be typescript, javascript, typescriptreact or javascriptreact, not $GRAMMAR"; exit 1;;
+  # One page (text and attributes: test/bench-rust-profile/html-inputs.ts), so the job stays under two minutes of timing.
+  html) node "$REPO/test/bench-rust-profile/html-inputs.ts" "$W/inputs"; INPUTS="html-text.html";;
+  *) echo "TARGETS_GRAMMAR must be typescript, javascript, typescriptreact, javascriptreact or html, not $GRAMMAR"; exit 1;;
 esac
 (cd "$W/inputs" && wc -c $INPUTS)
 
@@ -67,6 +71,13 @@ for v in D E; do for f in $INPUTS; do for t in ts go; do
   echo "$v $t $r $f"
 done; done; done | tee "$W/logs/check.txt"
 accepted() { grep -qF "$1 $2 ACCEPT $3" "$W/logs/check.txt"; }
+case " $ONLY " in *-edit\ *)
+  echo "=== edit counts (the edit the edit modes time, validated once per target per input per variant)"
+  for v in D E; do for f in $INPUTS; do
+    echo "EDIT $v ts $f $(node "$H/time.ts" "$W/out-$v/ts.mts" edit-counts "$W/inputs/$f")"
+    echo "EDIT $v go $f $("$W/out-$v/go/bench" edit-counts "$W/inputs/$f")"
+  done; done;;
+esac
 
 echo "=== timing: $ROUNDS rounds; variant order alternates per round"
 for r in $(seq 1 "$ROUNDS"); do

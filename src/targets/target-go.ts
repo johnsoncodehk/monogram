@@ -12,7 +12,7 @@
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { hasSites, SITE_W, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, regionKids, regionKwKids, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -393,6 +393,24 @@ func (p *${recv}) sepByCR(elem func() bool, delim uint16) bool {
 `)}`;
 
 /** Emit kid/lid lookup tables into generated lexer source. */
+// The token constructor and the text-to-literal-id functions are called by some lexers and not by
+// others (an indentation lexer builds its tokens elsewhere; a Doc keeps its tokens and looks no id
+// up): the ones a module calls nowhere are not printed, to a fixpoint (lidOf is the only caller of
+// lidOfPunct in some modules).
+const GO_OPTIONAL_FNS = ['mkTok', 'lidOf', 'lidOfWord', 'lidOfKw', 'lidOfPunct', 'lidKeyIsLiteral'];
+function goDropUncalled(src: string): string {
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const name of GO_OPTIONAL_FNS) {
+      const def = new RegExp(`(?:^//.*\\n)*^func ${name}\\(.*(?:\\{\\n(?:.*\\n)*?\\}|\\})\\n`, 'm').exec(src);
+      if (!def) continue;
+      const rest = src.slice(0, def.index) + src.slice(def.index + def[0].length);
+      if (new RegExp(`\\b${name}\\(`).test(rest)) continue;
+      src = rest; changed = true;
+    }
+  }
+  return src;
+}
 function renderIdTablesGo(ids: LexIdPlan): string {
   const kidsLit = ids.kids.map(J).join(', ');
   const lidsLit = ids.lids.map(J).join(', ');
@@ -1861,20 +1879,20 @@ var pre_${r.name} = [${ops.size}]preOp{${pre}}`;
 // `clear` empties what the Doc keeps of its tree.
 // A malformed edit panics (editRange) before the Doc changes: its state is assigned only after
 // every edit applied.
-const goEditBody = (relexCall: string, clear: string, treeEq: boolean) => `\ttext, toks, relexed, lerr := ${relexCall}
+const goEditBody = (relexCall: string, clear: string, treeEq: boolean) => `\ttext, toks, tk, relexed, lerr := ${relexCall}
 \tif lerr != nil { text = applyEdits(oldText, edits) }
 \td.text = text
 \td.lexErr = nil
 \tif lerr != nil {
 \t\td.lexErr = lexError(d.text, lerr)
 ${clear}
-\t\td.toks = nil
+\t\td.toks, d.tk = nil, nil
 \t\ta := &Align{OldN: len(oldToks)}
 \t\tif d.validate { t := true; a.StreamEq = &t${treeEq ? '; a.TreeEq = &t' : ''} }
 \t\td.align = a
 \t\treturn -1
 \t}
-\td.toks = toks`;
+\td.toks, d.tk = toks, tk`;
 
 function docEditBlockGo(ir: ParserIR, shared: SharedAlgorithms): string {
   const topReuse = ir.reuse;
@@ -1883,29 +1901,34 @@ function docEditBlockGo(ir: ParserIR, shared: SharedAlgorithms): string {
   const hasHeadB = !!(shapeB && topReuse.kind === 'B' && topReuse.hasHead);
   const relexFamily = `\n// ---- relex family: generated from src/ir/relex-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.relexFamily(ir)}\n`;
   const reuseFamily = `\n// ---- reuse family: generated from src/ir/reuse-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.reuseFamily(ir)}\n`;
-  const editBody = goEditBody(shared.relexEdits(ir, 'oldText', 'oldToks', 'edits'), '\t\td.root = -1', true);
-  const parseFresh = `\td.root = p.parse(d.text, toksFromMeta(d.text, d.toks))`;
-  // Whether the arena holds too much garbage to adopt from it again (the edit then parses afresh).
-  // With sites the kid list is measured too: an edit near the root appends the root's whole kid
-  // range again, while it builds only a few nodes.
+  const editBody = goEditBody(shared.relexEdits(ir, 'oldText', 'oldToks', 'd.tk', 'edits'), '\t\td.root = -1', true);
+  const parseFresh = `\td.root = p.parse(d.text, d.tk)`;
+  // Whether the arena holds too much garbage to adopt from it again (the edit then parses afresh):
+  // THE RULE, the Rust target's too (should_reclaim_arena). Each of the arena's two lists is measured
+  // against what the tree holds of it NOW (one walk counts both): the node list against the live
+  // nodes (or the last fresh parse's count, when that is larger), the kid list against the live kid
+  // slots. The kid list needs its own measure: an edit near the root (a reuse site's parent, the
+  // entry rule of a top-level plan) appends the root's whole kid range again while it builds only a
+  // few nodes. A count taken at the last fresh parse is not the bound: the document it measured may
+  // be gone (grown, the reclaim fires with no garbage; shrunk, the garbage of a larger text stays).
   const reclaimFns = `
-func (p *engine) countLive(id int32) int {
-	if id < 0 { return 0 }
-	n := 1
+// The tree under id: its nodes and its kid slots.
+func (p *engine) countLive(id int32) (int, int) {
+	if id < 0 { return 0, 0 }
 	nd := &p.nodes[id]
+	n, k := 1, int(nd.KidCount)
 	for i := uint32(0); i < nd.KidCount; i++ {
 		cid := p.kids[nd.KidStart+i]
-		if cid >= 0 { n += p.countLive(cid) }
+		if cid >= 0 { cn, ck := p.countLive(cid); n += cn; k += ck }
 	}
-	return n
+	return n, k
 }
 func (p *engine) shouldReclaim(root int32) bool {
-	if root < 0 || p.arenaBaseline == 0 { return false }${SITES ? `
-	if len(p.kids) > arenaCompactK*p.kidsBaseline { return true }` : ''}
-	live := p.countLive(root)
+	if root < 0 || p.arenaBaseline == 0 { return false }
+	live, liveKids := p.countLive(root)
 	lim := p.arenaBaseline
 	if live > lim { lim = live }
-	return len(p.nodes) > arenaCompactK*lim
+	return len(p.nodes) > arenaCompactK*lim || len(p.kids) > arenaCompactK*liveKids
 }
 `;
   const E = goLoweringFor('p', 'engine');
@@ -2059,7 +2082,7 @@ ${shapeA ? `func (p *engine) assertEntriesVsNodes(oldEntries []EntryMeta, oldRoo
 		}
 	}
 }
-` : ''}func (p *engine) tryReuse(oldRoot int32, oldEntries []EntryMeta, newText string, newMeta []alignMeta, byteDelta, oldN, prefix, suffix int, validate bool) (int32, int) {
+` : ''}func (p *engine) tryReuse(oldRoot int32, oldEntries []EntryMeta, newText string, newTk []Tok, byteDelta, oldN, prefix, suffix int, validate bool) (int32, int) {
 	if oldRoot < 0${shapeB ? ' || len(oldEntries) == 0' : ''} { return -1, 0 }
 	if validate { p.assertEntriesVs${shapeA ? 'Nodes' : 'Kids'}(oldEntries, oldRoot) }
 	old := p.nodes[oldRoot]
@@ -2068,7 +2091,7 @@ ${shapeA ? `func (p *engine) assertEntriesVsNodes(oldEntries []EntryMeta, oldRoo
 	suffixMeta := append([]EntryMeta(nil), oldEntries[suffixStart:]...)
 	prefixKids := append([]int32(nil), p.kids[old.KidStart:old.KidStart+uint32(prefixEnd)]...)
 	p.src = newText
-	p.toks = toksFromMeta(newText, newMeta)
+	p.toks = newTk
 	if prefixLen > 0 { p.pos = prefixMeta[prefixLen-1].TokEnd } else { p.pos = 0 }
 	p.scratch = p.scratch[:0]
 	midKids := make([]int32, 0)
@@ -2146,7 +2169,7 @@ ${shapeA ? `func (p *engine) assertEntriesVsNodes(oldEntries []EntryMeta, oldRoo
 \tforceFresh := d.root < 0 || p.shouldReclaim(d.root)
 \tif !forceFresh {
 \t\toldEntries := append([]EntryMeta(nil), d.entries...)
-\t\tif got, n := p.tryReuse(d.root, oldEntries, d.text, d.toks, byteDelta, oldN, prefix, suffix, d.validate); got >= 0 {
+\t\tif got, n := p.tryReuse(d.root, oldEntries, d.text, d.tk, byteDelta, oldN, prefix, suffix, d.validate); got >= 0 {
 \t\t\td.root = got
 \t\t\td.entries = append([]EntryMeta(nil), p.entries...)
 \t\t\treused = n
@@ -2193,13 +2216,12 @@ func amNl(m alignMeta) bool { return m.Flags&1 != 0 }
 ${goLibFn('amLc', `func amLc(m alignMeta) bool { return m.Flags&2 != 0 }
 `)}${goLibFn('amLb', `func amLb(m alignMeta) bool { return m.Flags&4 != 0 }
 `)}${goLibFn('amHd', `func amHd(m alignMeta) bool { return m.Flags&8 != 0 }
-`)}${ir.indent ? `// An indent grammar's token flags beyond Nl (Tok.Fl: comment 2, multi-line flow 4) in bits 16 / 32;
-// bit 64: the lexer gave the token no literal id (algo-ir.ts MkMeta.l0).
+`)}${ir.indent ? `// An indent grammar's token flags beyond Nl (Tok.Fl: comment 2, multi-line flow 4) in bits 16 / 32.
 ${goLibFn('amCmt', `func amCmt(m alignMeta) bool { return m.Flags&16 != 0 }
 `)}${goLibFn('amFlw', `func amFlw(m alignMeta) bool { return m.Flags&32 != 0 }
 `)}` : ''}func amText(src string, m alignMeta) string { return src[m.Off:m.End] }
-func mkAlign(off, end int32, kid uint16, nl bool, fd, pd uint16, lc, lb, hd bool, td uint8${ir.indent ? ', fl uint8, l0 bool' : ''}) alignMeta {
-	${ir.indent ? 'flags := fl << 3\n\tif l0 { flags |= 64 }' : 'var flags uint8'}
+func mkAlign(off, end int32, kid uint16, nl bool, fd, pd uint16, lc, lb, hd bool, td uint8${ir.indent ? ', fl uint8' : ''}) alignMeta {
+	${ir.indent ? 'flags := fl << 3' : 'var flags uint8'}
 	if nl { flags |= 1 }
 	if lc { flags |= 2 }
 	if lb { flags |= 4 }
@@ -2208,6 +2230,11 @@ func mkAlign(off, end int32, kid uint16, nl bool, fd, pd uint16, lc, lb, hd bool
 }
 ${goLibFn('shiftAlign', `func shiftAlign(m alignMeta, delta int) alignMeta {
 	return alignMeta{Off: m.Off + int32(delta), End: m.End + int32(delta), Kid: m.Kid, Pd: m.Pd, Fd: m.Fd, Flags: m.Flags, Td: m.Td}
+}
+`)}${goLibFn('shiftTok', `// A document's token moved by delta.
+func shiftTok(t Tok, delta int) Tok {
+	t.Off, t.End = uint32(int(t.Off)+delta), uint32(int(t.End)+delta)
+	return t
 }
 `)}type Align struct {
 	OldN     int   \`json:"oldN"\`
@@ -2225,30 +2252,23 @@ func editReject(start, end, n int) {
 	panic(fmt.Sprintf("edit: start %d, end %d is not a range of the text (length %d)", start, end, n))
 }
 ${relexFamily}${reuseFamily}
-func toksFromMeta(text string, meta []alignMeta) []Tok {
-	t := make([]Tok, len(meta))
-	for i, m := range meta {
-		tx := amText(text, m)
-		t[i] = mkTok(int(m.Off), int(m.End), amNl(m), m.Kid, ${ir.indent ? 'func() uint16 { if m.Flags&64 != 0 { return 0 }; return lidOf(tx) }()' : regionKids(ir, buildLexIdPlan(ir)).length || regionKwKids(ir, buildLexIdPlan(ir)).length ? `func() uint16 { ${regionKids(ir, buildLexIdPlan(ir)).length ? `if ${regionKids(ir, buildLexIdPlan(ir)).map((k) => `m.Kid == ${k}`).join(' || ')} { return 0 }; ` : ''}${regionKwKids(ir, buildLexIdPlan(ir)).length ? `if ${regionKwKids(ir, buildLexIdPlan(ir)).map((k) => `m.Kid == ${k}`).join(' || ')} { return uint16(${shared.elementFn('kw')}(text, int(m.Off), int(m.End))) }; ` : ''}return lidOf(tx) }()` : 'lidOf(tx)'})
-${ir.indent ? `		t[i].Fl = (m.Flags >> 3) & ${TOK_COMMENT | TOK_FLOW}
-` : ''}	}
-	return t
-}
 ${treeEqFn}${reuseFns}${siteFns}
 // A Doc owns its tree: its engine (e) keeps the arena, parse stream and reuse metadata across
 // edits, and b (the caller's CstBuilder under NewDocWith) is pointed at that tree after each call.
-type Doc struct { text string; root int32; toks []alignMeta; lexErr *LexError; align *Align; validate bool; b *CstBuilder; e engine${topReuse ? '; entries []EntryMeta' : ''}${SITES ? '; st siteDoc' : ''} }
+// Its tokens are kept twice, one tk per toks: the relex metadata (toks) and the lexer's tokens the
+// parser reads (tk), both made by the scan and by the relex of an edit (relex-family.ts).
+type Doc struct { text string; root int32; toks []alignMeta; tk []Tok; lexErr *LexError; align *Align; validate bool; b *CstBuilder; e engine${topReuse ? '; entries []EntryMeta' : ''}${SITES ? '; st siteDoc' : ''} }
 func (d *Doc) publish() { d.b.Nodes, d.b.Kids, d.b.Toks = d.e.nodes, d.e.kids, d.e.toks }
 func NewDoc(src string) *Doc { return newDocCst(src, &CstBuilder{}) }
 func newDocCst(src string, b *CstBuilder) *Doc {
 	d := &Doc{text: src, b: b}
 	defer d.publish()
-	var toks []Tok
 	var err *lexErr
-	d.toks, toks, err = scanMetaToks(src)
+	d.toks, d.tk, err = scanMetaToks(src)
+	toks := d.tk
 	// A text that does not lex: the state an edit to it leaves (no tokens, no tree; the next edit
 	// relexes it all), so the Doc reaches every later text an edit makes (edited ≡ fresh).
-	if err != nil { d.toks = nil; d.root = -1; d.lexErr = lexError(src, err); return d }
+	if err != nil { d.toks, d.tk = nil, nil; d.root = -1; d.lexErr = lexError(src, err); return d }
 	// The arena grows as the parse fills it, as in ParseWith and in every target: a node or kid count
 	// estimated from the token count is neither a fit nor a bound (6183a29, PR #126).
 	d.e.nodes, d.e.kids = b.Nodes[:0], b.Kids[:0]
@@ -2277,7 +2297,7 @@ ${editBody}
 ${editParse}
 	a := &Align{OldN: oldN, NewN: newN, Prefix: prefix, Suffix: suffix, Relexed: relexed, Reused: reused}
 	if d.validate {
-		v := checkStreamEq(d.text, d.toks); a.StreamEq = &v
+		v := checkStreamEq(d.text, d.toks, d.tk); a.StreamEq = &v
 		t := p.checkTreeEq(d.text, d.root); a.TreeEq = &t
 	}
 	d.align = a
@@ -2417,7 +2437,7 @@ function rdRuleW(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, recv: string): stri
  *  EntryMeta (R2): consumer handles are never mutated; a span comes from spanned + SpanOf. */
 function rdEntryWithReuseW(r: RdRule, plan: ReusePlan, ids: LexIdPlan, ar: ArenaIdPlan, recv: string): string {
   const rid = ruleIdOf(ar, r.name);
-  const close = `\tp.entryHs = append(p.entryHs[:0], p.scratch[sb:]...) // DocWith copies it out (parseWithMetaW)
+  const close = `\tp.entryHs = append(p.entryHs[:0], p.scratch[sb:]...) // DocWith copies it out (parseWithToksW)
 \tp.entries = localE
 \treturn p.finishW(${rid}, sb, p.offAt(save), save), true
 }`;
@@ -2871,14 +2891,14 @@ func (b *CstBuilder) Shift(h int32, byteDelta, tokDelta int) int32 {
 }
 `;
 
-  // EntryMeta is part of parseWithMetaW's signature always; reuse paths define it via
+  // EntryMeta is part of parseWithToksW's signature always; reuse paths define it via
   // rdEntryWithReuse{A,B}. Non-reuse grammars (e.g. toy) still emit DocWith and need the type.
   const entryMetaType = topReuse ? '' : `type EntryMeta struct { TokStart, TokEnd, Ext, Off, End, KidCount int }
 `;
 
-  const parseWithMetaW = `
-${entryMetaType}func parseWithMetaW(text string, meta []alignMeta, b Builder) (h int32, entries []EntryMeta, entryHs []int32, ok bool) {
-	p := &parserW{cursor: cursor{toks: toksFromMeta(text, meta)}, src: text, b: b, drops: dropsOf(b), scratch: nil}
+  const parseWithToksW = `
+${entryMetaType}func parseWithToksW(text string, tk []Tok, b Builder) (h int32, entries []EntryMeta, entryHs []int32, ok bool) {
+	p := &parserW{cursor: cursor{toks: tk}, src: text, b: b, drops: dropsOf(b), scratch: nil}
 	fr, pok := p.parse${entry}W()
 	recordToks(b, p.toks)
 	if !pok || p.pos != len(p.toks) {
@@ -2893,12 +2913,12 @@ ${topReuse
 
   const tryReuseW = topReuse
     ? `
-func tryReuseW(b Builder, sh Shifter, oldRootHs []int32, oldEntries []EntryMeta, newText string, newMeta []alignMeta, byteDelta, oldN, prefix, suffix int) (root int32, newEntries []EntryMeta, newHs []int32, reused int, ok bool) {
+func tryReuseW(b Builder, sh Shifter, oldRootHs []int32, oldEntries []EntryMeta, newText string, newTk []Tok, byteDelta, oldN, prefix, suffix int) (root int32, newEntries []EntryMeta, newHs []int32, reused int, ok bool) {
 	prefixLen, suffixStart, prefixEnd := reuseBounds(oldEntries, prefix, oldN, suffix)
 	prefixMeta := append([]EntryMeta(nil), oldEntries[:prefixLen]...)
 	suffixMeta := append([]EntryMeta(nil), oldEntries[suffixStart:]...)
 	prefixKids := append([]int32(nil), oldRootHs[:prefixEnd]...)
-	p := &parserW{cursor: cursor{toks: toksFromMeta(newText, newMeta)}, src: newText, b: b, drops: dropsOf(b), scratch: nil}
+	p := &parserW{cursor: cursor{toks: newTk}, src: newText, b: b, drops: dropsOf(b), scratch: nil}
 	if prefixLen > 0 {
 		p.pos = prefixMeta[prefixLen-1].TokEnd
 	} else {
@@ -2997,13 +3017,13 @@ func tryReuseW(b Builder, sh Shifter, oldRootHs []int32, oldEntries []EntryMeta,
 \tforceFresh := !hasShift || d.root < 0${shapeB ? ' || len(d.entries) == 0' : ''}
 \tif !forceFresh {
 \t\tsh := d.b.(Shifter)
-\t\tif got, ne, nhs, n, hit := tryReuseW(d.b, sh, d.entryHs, d.entries, d.text, d.toks, byteDelta, oldN, prefix, suffix); hit {
+\t\tif got, ne, nhs, n, hit := tryReuseW(d.b, sh, d.entryHs, d.entries, d.text, d.tk, byteDelta, oldN, prefix, suffix); hit {
 \t\t\td.root = got
 \t\t\td.entries = ne
 \t\t\td.entryHs = nhs
 \t\t\treused = n
 \t\t} else {
-\t\t\th, ne, nhs, ok := parseWithMetaW(d.text, d.toks, d.b)
+\t\t\th, ne, nhs, ok := parseWithToksW(d.text, d.tk, d.b)
 \t\t\tif ok {
 \t\t\t\td.root = h
 \t\t\t\td.entries = ne
@@ -3016,7 +3036,7 @@ func tryReuseW(b Builder, sh Shifter, oldRootHs []int32, oldEntries []EntryMeta,
 \t\t\treused = 0
 \t\t}
 \t} else {
-\t\th, ne, nhs, ok := parseWithMetaW(d.text, d.toks, d.b)
+\t\th, ne, nhs, ok := parseWithToksW(d.text, d.tk, d.b)
 \t\tif ok {
 \t\t\td.root = h
 \t\t\td.entries = ne
@@ -3029,7 +3049,7 @@ func tryReuseW(b Builder, sh Shifter, oldRootHs []int32, oldEntries []EntryMeta,
 \t\treused = 0
 \t}`
     : `\treused := 0
-\th, _, _, ok := parseWithMetaW(d.text, d.toks, d.b)
+\th, _, _, ok := parseWithToksW(d.text, d.tk, d.b)
 \tif ok {
 \t\td.root = h
 \t} else {
@@ -3040,7 +3060,7 @@ func tryReuseW(b Builder, sh Shifter, oldRootHs []int32, oldEntries []EntryMeta,
   const lexClear = (topReuse
     ? ['d.root = -1', 'd.entries = nil', 'd.entryHs = nil']
     : ['d.root = -1']).map((l) => `\t\t${l}`).join('\n');
-  const editBody = goEditBody(goTarget.shared.relexEdits(ir, 'oldText', 'oldToks', 'edits'), lexClear, false);
+  const editBody = goEditBody(goTarget.shared.relexEdits(ir, 'oldText', 'oldToks', 'd.tk', 'edits'), lexClear, false);
 
   const initAssign = topReuse
     ? `\t\td.root = h
@@ -3048,7 +3068,7 @@ func tryReuseW(b Builder, sh Shifter, oldRootHs []int32, oldEntries []EntryMeta,
 \t\td.entryHs = entryHs`
     : `\t\td.root = h`;
 
-  return `${shiftHandleFn}${parseWithMetaW}${tryReuseW}
+  return `${shiftHandleFn}${parseWithToksW}${tryReuseW}
 // Document is the shared surface of NewDoc (*Doc) and NewDocWith (*DocWith).
 type Document interface {
 	SetValidate(v bool)
@@ -3065,6 +3085,7 @@ type DocWith struct {
 	text     string
 	root     int32
 	toks     []alignMeta
+	tk       []Tok // the lexer's tokens, one per toks (as Doc's)
 	lexErr   *LexError
 	align    *Align
 	validate bool
@@ -3083,10 +3104,10 @@ func NewDocWith(src string, b Builder) Document {
 func newDocWith(src string, b Builder) *DocWith {
 	d := &DocWith{text: src, b: b}
 	var err *lexErr
-	d.toks, err = ${initToks}
+	d.toks, d.tk, err = ${initToks}
 	// A text that does not lex: the state an edit to it leaves (as newDocCst).
-	if err != nil { d.toks = nil; d.root = -1; d.lexErr = lexError(src, err); return d }
-	${topReuse ? 'h, entries, entryHs, ok' : 'h, _, _, ok'} := parseWithMetaW(src, d.toks, b)
+	if err != nil { d.toks, d.tk = nil, nil; d.root = -1; d.lexErr = lexError(src, err); return d }
+	${topReuse ? 'h, entries, entryHs, ok' : 'h, _, _, ok'} := parseWithToksW(src, d.tk, b)
 	if ok {
 ${initAssign}
 	} else {
@@ -3108,7 +3129,7 @@ ${editBody}
 ${editReuse}
 	a := &Align{OldN: oldN, NewN: newN, Prefix: prefix, Suffix: suffix, Relexed: relexed, Reused: reused}
 	if d.validate {
-		v := checkStreamEq(d.text, d.toks)
+		v := checkStreamEq(d.text, d.toks, d.tk)
 		a.StreamEq = &v
 		// Non-CST builders: treeEq reports nil (rust SUPPORTS_TREE_EQ=false).
 	}
@@ -3157,7 +3178,7 @@ function emitBuilderAddonGo(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, share
   const shapeA = topReuse?.kind === 'A';
   const shapeB = topReuse?.kind === 'B';
   const hasHeadB = !!(shapeB && topReuse && topReuse.kind === 'B' && topReuse.hasHead);
-  const initToks = 'scanMeta(src)';
+  const initToks = 'scanMetaToks(src)';
   const entryCst = ir.entry;
   const entryRid = ruleIdOf(ar, entryCst);
   const docWithBlock = emitDocWithGo(ir, entryRid, shapeA, shapeB, hasHeadB, !!topReuse, initToks);
@@ -3480,7 +3501,7 @@ const GO_TYPES: Record<Ty, string> = {
 };
 const GO_META: Record<MetaInt, string> = { off: 'int32', end: 'int32', kid: 'uint16', pd: 'uint16', fd: 'uint16', td: 'uint8' };
 const GO_TOK: Record<TokInt, string> = { off: 'uint32', end: 'uint32', kid: 'uint16', lid: 'uint16', fl: 'uint8' };
-const GO_MK: Record<keyof MkMeta, string> = { off: 'int32', end: 'int32', kid: 'uint16', nl: 'bool', fd: 'uint16', pd: 'uint16', lc: 'bool', lb: 'bool', hd: 'bool', td: 'uint8', fl: 'uint8', l0: 'bool' };
+const GO_MK: Record<keyof MkMeta, string> = { off: 'int32', end: 'int32', kid: 'uint16', nl: 'bool', fd: 'uint16', pd: 'uint16', lc: 'bool', lb: 'bool', hd: 'bool', td: 'uint8', fl: 'uint8' };
 // Operator spelling and binding strength; unary is 90, a negative literal 7.
 const GO_OPS: Record<BinOp, [string, number]> = {
   or: ['||', 1], and: ['&&', 2], eq: ['==', 3], ne: ['!=', 3], lt: ['<', 4], le: ['<=', 4], gt: ['>', 4], ge: ['>=', 4], shr: ['>>', 5], shl: ['<<', 5], add: ['+', 6], sub: ['-', 6],
@@ -3641,6 +3662,8 @@ ${[...ones, ...wides].join('\n')}
       lidOf: (cx, s) => cx.atom(`lidOf(${s.c})`, 'lid', cx.nat('lid')),
       mkMeta: (cx, fs) => cx.atom(`mkAlign(${fs.map(([f, r]) => cx.coerce(r, GO_MK[f])).join(', ')})`, 'meta', 'meta'),
       shiftMeta: (cx, m, d) => cx.atom(`${goLib('shiftAlign')}(${m.c}, ${cx.coerce(d, 'int')})`, 'meta', 'meta'),
+      shiftTok: (cx, t, d) => cx.atom(`${goLib('shiftTok')}(${t.c}, ${cx.coerce(d, 'int')})`, 'tok', 'tok'),
+      tokEq: (_cx, a, b) => ({ c: `${a.c} == ${b.c}`, ty: 'bool', nat: 'bool', prec: GO_OPS.eq[1] }),
       metaEq: (_cx, a, b) => ({ c: `${a.c} == ${b.c}`, ty: 'bool', nat: 'bool', prec: GO_OPS.eq[1] }),
       splice: (cx, s, a, b, ins) => ({ c: `${goWrap(s, ATOM)}[:${cx.coerce(a, 'int')}] + ${ins.c} + ${goWrap(s, ATOM)}[${cx.coerce(b, 'int')}:]`, ty: 'str', nat: 'str', prec: GO_OPS.add[1] }),
       newList: (cx, ty, cap) => cx.atom(cap ? `make(${goType(ty)}, 0, ${cx.coerce(cap, 'int')})` : 'nil', ty, ty, { owned: true }),
@@ -4070,7 +4093,8 @@ func hasUnknownTok(toks []Tok) bool {
 // totally. A total lex stops only at an invalid escape in a template: the document then holds no
 // tokens and no tree, that error (LexError), and the next edit relexes the whole text.
 type TotalDoc struct {
-	text string; toks []alignMeta; lexErr *LexError; hard *lexErr; align *TotalAlign; validate bool
+	// the tokens twice, as Doc's: the relex metadata (toks) and the total lex's tokens (tk)
+	text string; toks []alignMeta; tk []Tok; lexErr *LexError; hard *lexErr; align *TotalAlign; validate bool
 	// the tree: the strict parse's in e (root >= 0; no diagnostic, so the next edit may reuse it, as
 	// Doc's), or else the total parse's in rb (rroot, when rtree)
 	e engine; root int32${ir.reuse ? '; entries []EntryMeta' : ''}${SITES ? '; st siteDoc' : ''}
@@ -4082,8 +4106,8 @@ type TotalDoc struct {
 func NewTotalDoc(src string) *TotalDoc {
 	d := &TotalDoc{text: src, root: -1}
 	var err *lexErr
-	d.toks, err = scanMetaTotal(src)
-	if err != nil { d.toks = nil; d.hard = err; d.lexErr = lexError(src, err) }
+	d.toks, d.tk, err = scanMetaToksTotal(src)
+	if err != nil { d.toks, d.tk = nil, nil; d.hard = err; d.lexErr = lexError(src, err) }
 	d.reparse("", nil, false)
 	return d
 }
@@ -4094,7 +4118,7 @@ func (d *TotalDoc) Align() *TotalAlign { return d.align }
 func (d *TotalDoc) LexError() *LexError { return d.lexErr }
 // Tokens is the document's tokens: a fresh slice the caller owns.
 func (d *TotalDoc) Tokens() []Token {
-	toks := toksFromMeta(d.text, d.toks)
+	toks := d.tk
 	out := make([]Token, len(toks))
 	for i := range toks {
 		t := &toks[i]
@@ -4102,7 +4126,7 @@ func (d *TotalDoc) Tokens() []Token {
 	}
 	return out
 }
-func (d *TotalDoc) LexDiagnostics() []Diagnostic { return lexDiagnostics(d.text, toksFromMeta(d.text, d.toks)) }
+func (d *TotalDoc) LexDiagnostics() []Diagnostic { return lexDiagnostics(d.text, d.tk) }
 // Tree is the document's tree: a CstBuilder view of the arena that holds it, and its root (ok=false: none).
 func (d *TotalDoc) Tree() (*CstBuilder, int32, bool) {
 	if d.root >= 0 { return &CstBuilder{Nodes: d.e.nodes, Kids: d.e.kids, Toks: d.e.toks}, d.root, true }
@@ -4124,18 +4148,18 @@ func (d *TotalDoc) Strict() *Diagnostic {
 }
 func (d *TotalDoc) Edit(edits []Edit) {
 	oldText, oldToks := d.text, d.toks
-	text, toks, relexed, err := ${shared.relexEditsTotal(ir, 'oldText', 'oldToks', 'edits')}
+	text, toks, tk, relexed, err := ${shared.relexEditsTotal(ir, 'oldText', 'oldToks', 'd.tk', 'edits')}
 	// a malformed edit panics (editRange) before the document changes: its state is assigned only
 	// after every edit applied
 	if err != nil { text = applyEdits(oldText, edits) }
-	d.text, d.toks, d.lexErr, d.hard = text, toks, nil, nil
+	d.text, d.toks, d.tk, d.lexErr, d.hard = text, toks, tk, nil, nil
 	// the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
-	if err != nil { d.toks = nil; relexed = 0; d.hard = err; d.lexErr = lexError(d.text, err) }
+	if err != nil { d.toks, d.tk = nil, nil; relexed = 0; d.hard = err; d.lexErr = lexError(d.text, err) }
 	reused := d.reparse(oldText, oldToks, true)
 	a := &TotalAlign{OldN: len(oldToks), NewN: len(d.toks), Relexed: relexed, Reused: reused}
 	if d.validate {
 		var v bool
-		if err != nil { _, e := scanMetaTotal(d.text); v = e != nil } else { v = checkStreamEqTotal(d.text, d.toks) }
+		if err != nil { _, _, e := scanMetaToksTotal(d.text); v = e != nil } else { v = checkStreamEqTotal(d.text, d.toks, d.tk) }
 		a.StreamEq = &v
 	}
 	d.align = a
@@ -4153,7 +4177,7 @@ ${ir.reuse || SITES ? '\toldRoot := d.root\n' : ''}	d.root, d.rtree, d.errs, d.s
 		d.errs = []Diagnostic{{Off: e.Off, End: end, Message: lexError(d.text, e).Msg}}
 		return 0
 	}
-	toks := toksFromMeta(d.text, d.toks)
+	toks := d.tk
 	lexd := lexDiagnostics(d.text, toks)
 	d.soft = len(lexd) > 0 || hasUnknownTok(toks)
 	if !d.soft {
@@ -4161,7 +4185,7 @@ ${ir.reuse || SITES ? '\toldRoot := d.root\n' : ''}	d.root, d.rtree, d.errs, d.s
 		p := &d.e${ir.reuse ? `
 		if oldRoot >= 0 && hasOld && !p.shouldReclaim(oldRoot) {
 			oldN, _, prefix, suffix := computeAlignCore(oldText, oldToks, d.text, d.toks)
-			if got, n := p.tryReuse(oldRoot, append([]EntryMeta(nil), d.entries...), d.text, d.toks, len(d.text)-len(oldText), oldN, prefix, suffix, d.validate); got >= 0 {
+			if got, n := p.tryReuse(oldRoot, append([]EntryMeta(nil), d.entries...), d.text, d.tk, len(d.text)-len(oldText), oldN, prefix, suffix, d.validate); got >= 0 {
 				d.root = got
 				d.entries = append([]EntryMeta(nil), p.entries...)
 				return n
@@ -4368,7 +4392,7 @@ ${opts.recovery ? '\tif q >= 0 && p.pos >= p.tfEnd { p.tfEnd = p.pos + 1; p.tq =
     const engineRuntime = `${engineMarkGo('engine')}${targetRuntimeGo(ir, 'engine', 'int32')}${engineRest}`;
     const cursor = cursorGo(ir, ids, !!opts.recovery);
     const markupRuntime = ir.container ? markupRuntimeGo(ir, ids, shared) : '';
-    return `// GENERATED by parser-ir.ts (goTarget) — parser LIBRARY (package parser) for grammar "${ir.grammarName}".
+    return goDropUncalled(`// GENERATED by parser-ir.ts (goTarget) — parser LIBRARY (package parser) for grammar "${ir.grammarName}".
 // Public API: Tokenize(src) []Token (the lexer alone, a fresh slice the caller owns), ParseWith /
 // NewDoc / NewDocWith (CST). The CLI runner (stdin → CST JSON) is goTarget.emitRunner(): the
 // verification gates compile it with this file as one \`package main\`.
@@ -4418,7 +4442,6 @@ ${reuse ? '\tentries []EntryMeta\n' : ''}${SITES ? `\t// Reuse sites (parser-ir.
 \t// (ob nil: nothing to adopt), its nodes, its start index, and the edit (the tokens kept before it, the
 \t// first new token after it, the token and text deltas).
 \trec bool
-\tkidsBaseline int
 \ttb, th []int32
 \ttn int
 \tob, oh []int32
@@ -4653,7 +4676,7 @@ ${SITES ? `\t// A parse that adopts (reuse sites: p.ob) keeps the arena: the old
 \t// are, and the baseline stays that of the last parse afresh.
 \tif p.ob == nil { p.nodes = p.nodes[:0]; p.kids = p.kids[:0] }; p.scratch = p.scratch[:0]; p.tn = 0
 \troot := p.parse${ir.entry}()
-\tif p.ob == nil { p.arenaBaseline = len(p.nodes); p.kidsBaseline = len(p.kids) }
+\tif p.ob == nil { p.arenaBaseline = len(p.nodes) }
 ` : `\tp.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.scratch = p.scratch[:0]
 \troot := p.parse${ir.entry}()
 \tp.arenaBaseline = len(p.nodes)
@@ -4666,7 +4689,7 @@ ${SITES ? `\t// A parse that adopts (reuse sites: p.ob) keeps the arena: the old
 
 ${docEdit}
 ${builderAddon}
-${recovery}${opts.trivia ? triviaRegionGo(ir, shared, !!opts.recovery) : ''}`;
+${recovery}${opts.trivia ? triviaRegionGo(ir, shared, !!opts.recovery) : ''}`);
   },
   emitRunner(opts: EmitOptions = {}): string {
     return `// CLI runner (harness only): stdin -> CST JSON + a self-bench mode. A SEPARATE file; the
@@ -4810,14 +4833,6 @@ ${opts.recovery ? GO_BATCH_TOTAL + GO_BATCH_TOTAL_EDIT + GO_BATCH_INTERP : ''}${
 \t\t\t\tif d.Root() < 0 { b.WriteString("-\\n") } else { b.WriteString("+\\n") }
 \t\t\t}
 \t\t}
-\t\tos.Stdout.WriteString(b.String())
-\t\treturn
-\t}
-\t// lid-of: NUL-separated texts in, one line per text out — lidOf(text), the literal id the Doc
-\t// gives a token of that text when it rebuilds the token from its metadata.
-\tif len(os.Args) > 1 && os.Args[1] == "lid-of" {
-\t\tvar b strings.Builder
-\t\tfor _, s := range strings.Split(src, "\\x00") { b.WriteString(strconv.Itoa(int(lidOf(s)))); b.WriteByte('\\n') }
 \t\tos.Stdout.WriteString(b.String())
 \t\treturn
 \t}

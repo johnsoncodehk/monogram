@@ -1177,12 +1177,10 @@ export const elementSkipsText = (ir: ParserIR): boolean => !!ir.elements?.textTo
 export const tplEndKids = (ir: ParserIR, ids: LexIdPlan): number[] => (ir.tpl ? [kidOf(ids, ir.tpl.token), kidOf(ids, '$templateTail')] : []);
 // The kinds of an element region's own tokens. They carry no literal id (0), whatever their text:
 // the parser matches a literal by its id alone, and a region token is never a literal (the
-// interpreter's lexer records 0 for them too). A Doc that rebuilds ids from text tests this class.
-// A tag token of ElementPlan.tagKw carries a keyword's id when its text is one: it is not in this
-// class but in regionKwKids.
+// interpreter's lexer records 0 for them too). The relex's paren stacks, which read an id from a
+// token's text, test this class. A tag token of ElementPlan.tagKw carries a keyword's id when its
+// text is one: it is not in this class.
 export const regionKids = (ir: ParserIR, ids: LexIdPlan): number[] => elementTokens(ir.elements).filter((n) => !ir.elements!.tagKw.includes(n)).map((n) => kidOf(ids, n));
-/** The region tokens whose literal id a Doc rebuilds by the keyword lookup alone (EL_KW_FN). */
-export const regionKwKids = (ir: ParserIR, ids: LexIdPlan): number[] => (ir.elements?.tagKw ?? []).map((n) => kidOf(ids, n));
 // The token names an element region lexes itself (never the ordinary scan).
 // The brace counting of an element lexer's holes (frame kinds 0 template hole, 1 element hole):
 // per punctuation literal, the frame kinds whose count it changes and by how much (a count sits

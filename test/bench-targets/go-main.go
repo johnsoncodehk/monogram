@@ -5,6 +5,9 @@ package main
 // have run; prints "<ms per parse> <parses>". fresh = a new CstBuilder per parse; reuse = one kept
 // (ParseWith empties and reuses its buffers). The collector runs as it would in a program: its cost
 // is part of the parse's. check = one parse, prints ACCEPT or REJECT.
+// edit (a markup grammar's input) = the incremental document (NewDoc): one character typed into a
+// text run and deleted again, ms per edit; edit-counts = that edit once, validated: its counts
+// (time.ts states the rule that picks the text run, and the fields).
 //
 // count: one parse under Callgrind (test/bench-rust-profile/run.sh), the second parse into the
 // builder of a first, collection toggled on and off around it by a client request (vg_amd64.s).
@@ -22,6 +25,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"time"
 
 	"consumer/parser"
@@ -48,6 +52,24 @@ func verdict(ok bool) {
 	}
 }
 
+// editDoc is time.ts's editDoc: the document, the edit that types the character and the one that deletes it.
+func editDoc(src string, validate bool) (*parser.Doc, []parser.Edit, []parser.Edit) {
+	toks, err := parser.Tokenize(src)
+	if err != nil {
+		panic(err)
+	}
+	lead := regexp.MustCompile(`^[ \t\r\n]*\w\w\w`)
+	for _, t := range toks {
+		if t.Off >= (len(src)+1)/2 && t.Kind == "Text" && lead.MatchString(t.Text) {
+			p := t.Off + regexp.MustCompile(`\w`).FindStringIndex(t.Text)[0] + 1
+			d := parser.NewDoc(src)
+			d.SetValidate(validate)
+			return d, []parser.Edit{{Start: p, End: p, Text: "x"}}, []parser.Edit{{Start: p, End: p + 1, Text: ""}}
+		}
+	}
+	panic("edit: no Text token that starts with three word characters at or after the middle of the file")
+}
+
 func main() {
 	mode, path := os.Args[1], os.Args[2]
 	b, err := os.ReadFile(path)
@@ -56,6 +78,36 @@ func main() {
 	}
 	src := string(b)
 	kept := &parser.CstBuilder{}
+	if mode == "edit-counts" {
+		d, ins, _ := editDoc(src, true)
+		d.Edit(ins)
+		a := d.Align()
+		fmt.Printf("tokens=%d relexed=%d reused=%d streamEq=%v treeEq=%v\n", a.NewN, a.Relexed, a.Reused, *a.StreamEq, *a.TreeEq)
+		return
+	}
+	if mode == "edit" {
+		d, ins, del := editDoc(src, false)
+		round := func() { // two edits
+			if d.Edit(ins) < 0 {
+				panic("edit: the edited text does not parse")
+			}
+			d.Edit(del)
+		}
+		for i := 0; i < 3; i++ {
+			round()
+		}
+		n := 0
+		start := time.Now()
+		for {
+			round()
+			n++
+			if n >= 5 && time.Since(start) >= time.Second {
+				break
+			}
+		}
+		fmt.Printf("%.3f %d\n", float64(time.Since(start).Microseconds())/1000/float64(2*n), n)
+		return
+	}
 	if mode == "count" || mode == "count-builder" {
 		var kb parser.Builder = kept
 		if mode == "count-builder" {
