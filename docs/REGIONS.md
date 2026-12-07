@@ -717,9 +717,15 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   at the first token no earlier read can pass. Trigger: the tree-reuse lane's next profile of a
   typescript edit.
 - Go and Rust walk the whole tree once per edit to count its nodes and kid slots for the arena
-  reclaim rule: measured in Go at 8 to 14% of a one-character edit of a 270 to 330 KB document;
-  not measured in Rust. Exit: the counts kept with the tree (a site row's and an entry's subtree
-  counts), when landing 3's profile shows the walk among the largest passes.
+  reclaim rule: measured in Go at 6 to 17% of a one-character edit of a 270 to 330 KB document
+  before the lists were changed in place, so about twice that share now (WALKSHARE); not measured in Rust. The
+  document knows no lower bound of the live kid slots that would let it skip the walk (the token
+  count is about half of them). Exit, exact: the counts kept from edit to edit (the new tree's
+  count = the old one's, less the old nodes outside every adopted subtree, plus the nodes the edit
+  built: both found by walking the old and the new tree together from their roots, skipping the
+  kids the two have in common), checked against the walk with validation on; or the counts kept in
+  the site rows. Trigger: the next landing of the tree-reuse lane (it is the largest pass outside
+  the parse in Go).
 
 - Incremental tree reuse has two mechanisms, one per grammar, never both: reuse SITES (a row per node
   made at a rule call in a repetition; `planSites` in `src/ir/parser-ir.ts`, the table in
