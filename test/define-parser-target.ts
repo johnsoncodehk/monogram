@@ -280,6 +280,7 @@ const HEAD: Partial<Record<Stmt['k'], string[]>> = {
   let: ['define'], set: ['set!'], setAt: ['set-nth!'], push: ['push!'], if: ['if', 'when'], while: ['while'], for: ['for'],
   forEach: ['for-each'], break: ['break'], return: ['return'], letCall: ['define-values'], setCall: ['set-values!'],
   lexStep: ['lex-step!'], lexAll: ['lex-all!'], extend: ['extend!'], setField: ['set-field!'], vPush: ['value-push!'],
+  spliceIn: ['splice!'], shiftAt: ['shift-nth!'],
 };
 function census(fns: Fn[]): Map<string, number> {
   const sigs = new Map(fns.map((f) => [f.name, f]));
