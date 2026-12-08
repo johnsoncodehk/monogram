@@ -2148,19 +2148,35 @@ func (p *engine) site(F func() bool, rid int, run bool) bool {${SITE_WORD ? `
 // body), so it is marked (16) and counted where final (siteCount); an entry-group row is final when taken,
 // and so is every row before it: there the marked rows since rFinal are counted, the run is counted
 // without marks, and rFinal moves past it.
-// rest: an entry row after the edit when no old row from r on was shifted in this edit (rMarked): the new
-// tokens from here are the old ones from row r and an iteration's parse depends on nothing before its
-// first token, so every row from r on is taken untested.` : ''}
+// An entry run needs no test per iteration where no row of it was shifted:
+//  before the edit, it ends at the first row (sub-rows included) whose parse read past the prefix: a
+//  sub-row's look lies inside its row's (validate: assertRowsVsNodes), so that row is an iteration's;
+//  the iterations follow one another and share the key (the context word is the entry rule's in every
+//  iteration: a context change is scoped to the call that makes it);
+//  rest: after the edit, when no old row from r on was shifted in this edit (rMarked): the new tokens
+//  from here are the old ones from row r and an iteration's parse depends on nothing before its first
+//  token, so every row from r on is taken.
+// A run none of whose rows has sub-rows (nest 0) pushes its nodes as one block.` : `
+// A run none of whose rows has sub-rows (nest 0) pushes its nodes as one block.`}
 func (p *engine) siteAdopt(r, rid int, run bool) bool {
 	// (the tables and the edit as locals: Go reloads a field after every call and store in a loop)
-	ob, rows, suf, prefix := p.ob, len(p.oh), p.pos >= p.rSuf, p.rPrefix
+	ob, oh, rows, suf, prefix := p.ob, p.oh, len(p.oh), p.pos >= p.rSuf, p.rPrefix
 	moved := suf && (p.rTd != 0 || p.rBd != 0)${ENTRY_SITES ? `
 	rest := suf && rid == ${ENTRY_GID} && p.rMarked <= r` : ''}
-	// (a row as a subslice: one bounds check for its fields)
-	e := r
-	${ENTRY_SITES ? 'if !rest {' : '{'}
-		// (every row visited, the next block's first one tested: no load decides the loop's step)
-		end := int32(0)
+	// (end: the last iteration's end; ext: the furthest look; nest: some row has sub-rows; old coordinates)
+	e, end, ext, nest := r, int32(0), int32(-1), int32(0)
+	${ENTRY_SITES ? `if rid == ${ENTRY_GID} && !suf {
+		for ; e < rows; e++ {
+			row := ob[e*${W} : e*${W}+${W}]
+			if e != r && int(row[2]) > prefix { break }
+			if row[2] > ext { ext = row[2] }
+			nest |= row[3] - 1
+		}
+	} else if rest {
+		e = rows
+	} else ` : ''}{
+		// (every row visited, the next block's first one tested: no load decides the loop's step; a row as
+		// a subslice: one bounds check for its fields)
 		for q := r; q < rows; q++ {
 			if q != e { continue }
 			row := ob[e*${W} : e*${W}+${W}]
@@ -2169,45 +2185,55 @@ func (p *engine) siteAdopt(r, rid int, run bool) bool {
 				how := p.siteShift(e)
 				if how < 0 { break }
 				if how > 0 {
-					shiftHandle(p.nodes, &p.kids, p.oh[e], p.rBd, p.rTd)${ENTRY_SITES ? `
+					shiftHandle(p.nodes, &p.kids, oh[e], p.rBd, p.rTd)${ENTRY_SITES ? `
 					if x := e + int(row[3]); x > p.rMarked { p.rMarked = x }` : ''}
 				}
 			}
+			if row[2] > ext { ext = row[2] }
+			nest |= row[3] - 1
 			end = row[1]
 			e += int(row[3])
 			if !run { break }
 		}
-	}${ENTRY_SITES ? ' else { e = rows }' : ''}
+	}
 	if e == r { return false }
 	tn, count, td, bd := p.tn, e-r, 0, 0
 	if moved { td, bd = p.rTd, p.rBd }${ENTRY_SITES ? `
 	top := rid == ${ENTRY_GID}
 	mark := 16
 	if top { p.ra += p.siteCount(p.rFinal, tn) + count; p.rFinal = tn + count; mark = 0 }
-	p.siteTakeRows(r, tn, count, td, bd, mark)` : `
-	p.siteTakeRows(r, tn, count, td, bd, 16)`}
-	copy(p.th[tn:tn+count], p.oh[r:r+count])
-	// (a node for each row that is not a sub-row: the next one is size rows on)
-	look, last := p.maxLook, p.pos${ENTRY_SITES ? `
-	shiftTop := rest && moved` : ''}
-	// (room for a node per row first: at most count)
-	tb, th, sc := p.tb, p.th, p.scratch
-	k := len(sc)
-	if cap(sc) < k+count { ns := make([]int32, k, 2*(k+count)); copy(ns, sc); sc = ns }
-	sc = sc[:k+count]
-	// (every row visited, a node pushed for the next one that is not a sub-row: no load decides the loop's step)
-	for i, next := tn, tn; i < tn+count; i++ {
-		if i != next { continue }
-		row := tb[i*${W} : i*${W}+${W}]
-		if x := int(row[2]); x > look { look = x }
-		sc[k] = th[i]
-		k++
-		last = int(row[1])
-		next = i + int(row[3])
+	p.siteTakeRows(r, tn, count, td, bd, mark, !moved || rest)` : `
+	p.siteTakeRows(r, tn, count, td, bd, 16, !moved)`}
+	th := p.th[tn : tn+count]
+	copy(th, oh[r:r+count])
+	tb := p.tb[tn*${W} : (tn+count)*${W}]
+	look := int(ext) + td${ENTRY_SITES ? `
+	if rest {
+		// (the rest's look and sub-rows read from the rows taken: a pass over rows just written)
+		for o := 0; o < len(tb); o += ${W} {
+			if x := int(tb[o+2]); x > look { look = x }
+			nest |= tb[o+3] - 1
+		}
+	}` : ''}
+	${ENTRY_SITES ? 'k0 := len(p.scratch)\n\t' : ''}last := 0
+	if nest == 0 {
+		p.scratch = append(p.scratch, th...)
+		last = int(tb[len(tb)-${W - 1}])
+	} else {
+		// (every row visited, a node pushed for the next one that is not a sub-row)
+		sc := p.scratch
+		for i, next := 0, 0; i < count; i++ {
+			if i != next { continue }
+			sc = append(sc, th[i])
+			last = int(tb[i*${W}+1])
+			next = i + int(tb[i*${W}+3])
+		}
+		p.scratch = sc
 	}${ENTRY_SITES ? `
-	// (moved after the loop: a call in it keeps nothing in registers)
-	if shiftTop { for _, h := range sc[len(p.scratch):k] { shiftHandle(p.nodes, &p.kids, h, bd, td) } }` : ''}
-	p.scratch, p.maxLook, p.pos, p.tn = sc[:k], look, last, tn+count
+	// (moved after the push: a call in its loop keeps nothing in registers)
+	if rest && moved { for _, h := range p.scratch[k0:] { shiftHandle(p.nodes, &p.kids, h, bd, td) } }` : ''}
+	if look > p.maxLook { p.maxLook = look }
+	p.pos, p.tn = last, tn+count
 	return true
 }
 // validate: the rows against the old tree. Every row: its tokens and look, its sub-rows (the rows after
@@ -2697,7 +2723,7 @@ func (p *${recv}) siteAdoptRunW(r, rid int) {${FLAT_SITES ? `
 \tfor e < rows && (e == r || (ob[e*${SITE_W}] == end && int(ob[e*${SITE_W}+8]) == rid && (suf || int(ob[e*${SITE_W}+2]) <= p.rPrefix))) { end = ob[e*${SITE_W}+1]; e++ }
 \tcount, tn, td, bd := e-r, p.tn, 0, 0
 \tif suf { td, bd = p.rTd, p.rBd }
-\tp.siteTakeRows(r, tn, count, td, bd, 0)`}
+\tp.siteTakeRows(r, tn, count, td, bd, 0, true)`}
 \ths := p.th[tn : tn+count]
 \tcopy(hs, p.oh[r:r+count])
 \tvar sh Shifter

@@ -350,23 +350,27 @@ const SITE_TAKE: Fn = { name: 'siteTake', doc: '', params: [{ name: 'from', ty: 
 // rows at.. of the new table: one block (siteTake), then, when there is anything to write, one pass
 // that drops the edit marks they carry, adds `mark` (16: adopted by a site below the entry group's,
 // counted by siteCount; 0: the engine counted them) and, after the edit, moves them by its deltas.
-// A block with no mark to add and no delta carries no edit mark either (only a shifted row has one,
-// and a shifted row is taken with the deltas): the copy is all.
+// clean: no row of the block was shifted in this edit (only a shifted row carries an edit mark: siteShift
+// marks it and its sub-rows): with no mark to add the flags are left as they are (an entry run taken
+// before the edit, or the rest of the table after it: the delta pass, if any, is all).
 const siteTakeRows: Fn = {
   name: 'siteTakeRows',
   doc: '',
   method: true,
-  params: [{ name: 'r', ty: 'int' }, { name: 'at', ty: 'int' }, { name: 'rows', ty: 'int' }, { name: 'tokDelta', ty: 'int' }, { name: 'byteDelta', ty: 'int' }, { name: 'mark', ty: 'int' }],
+  params: [{ name: 'r', ty: 'int' }, { name: 'at', ty: 'int' }, { name: 'rows', ty: 'int' }, { name: 'tokDelta', ty: 'int' }, { name: 'byteDelta', ty: 'int' }, { name: 'mark', ty: 'int' }, { name: 'clean', ty: 'bool' }],
   ret: [],
   body: [
     { k: 'run', call: call('siteRoom', bin('add', v('at'), v('rows'))) },
     { k: 'run', call: call('siteTake', v('r'), v('at'), v('rows')) },
     { k: 'let', name: 'moved', ty: 'bool', init: bin('or', bin('ne', v('tokDelta'), n(0)), bin('ne', v('byteDelta'), n(0))) },
-    { k: 'if', c: bin('and', bin('eq', v('mark'), n(0)), { k: 'not', e: v('moved') }), then: [{ k: 'return', es: [] }] },
+    { k: 'let', name: 'flags', ty: 'bool', init: bin('or', bin('ne', v('mark'), n(0)), { k: 'not', e: v('clean') }) },
+    { k: 'if', c: bin('and', { k: 'not', e: v('flags') }, { k: 'not', e: v('moved') }), then: [{ k: 'return', es: [] }] },
     { k: 'let', name: 'b', ty: 'int', init: rowAt(v('at')) },
     { k: 'for', v: '_k', from: n(0), to: v('rows'), body: [
-      { k: 'let', name: 'f', ty: 'int', init: cell('tb', v('b'), T.flags) },
-      setCell('tb', v('b'), T.flags, bin('add', bin('sub', v('f'), bin('shl', bin('shr', v('f'), n(2)), n(2))), v('mark'))),
+      { k: 'if', c: v('flags'), then: [
+        { k: 'let', name: 'f', ty: 'int', init: cell('tb', v('b'), T.flags) },
+        setCell('tb', v('b'), T.flags, bin('add', bin('sub', v('f'), bin('shl', bin('shr', v('f'), n(2)), n(2))), v('mark'))),
+      ] },
       { k: 'if', c: v('moved'), then: [
         ...[T.start, T.end, T.ext].map((f): Stmt => setCell('tb', v('b'), f, bin('add', cell('tb', v('b'), f), v('tokDelta')))),
         ...[T.off, T.endOff, T.headOff, T.headEnd].map((f): Stmt => setCell('tb', v('b'), f, bin('add', cell('tb', v('b'), f), v('byteDelta')))),

@@ -1542,14 +1542,16 @@ function _adopt(r: number, rid: number): void {
 // position after the last. After the edit the builder moves each handle (siteShift: once per edit;
 // a row it refuses ends the run, and is parsed when it is the first).
 // _ra: the adopted rows before _rFinal (final); a row taken below the entry group is marked (siteCount).${ENTRY_SITES ? `
-// rest: an entry row after the edit, no old row from r on shifted (_rMarked): all rows from r taken.
+// An entry run needs no test per iteration where no row of it was shifted (the Go target's siteAdopt says
+// why): before the edit it ends at the first row whose parse read past the prefix; rest: an entry row
+// after the edit, no old row from r on shifted (_rMarked): all rows from r taken.
 let _rMarked = 0;` : ''}
 let _ra = 0, _rFinal = 0;
 function _adopt(r: number, rid: number, run: boolean): boolean {
   const ob = _ob!, rows = _oh.length, suf = pos >= _rSuf, moved = suf && (_rTd !== 0 || _rBd !== 0);${ENTRY_SITES ? `
   const rest = suf && rid === ${ENTRY_GID} && _rMarked <= r;` : ''}
   let e = r, end = 0;
-  ${ENTRY_SITES ? 'if (rest) e = rows; else ' : ''}for (;;) {
+  ${ENTRY_SITES ? `if (rid === ${ENTRY_GID} && !suf) { do e++; while (e < rows && ob[e * ${SITE_W} + 2]! <= _rPrefix); } else if (rest) e = rows; else ` : ''}for (;;) {
     const o = e * ${SITE_W};
     if (e !== r && (e >= rows || ob[o] !== end || ob[o + 8] !== rid || (!suf && ob[o + 2]! > _rPrefix))) break;
     if (moved) {
@@ -1565,7 +1567,7 @@ function _adopt(r: number, rid: number, run: boolean): boolean {
   if (e === r) return false;
   const tn = _tn, count = e - r, tb0 = tn * ${SITE_W}${ENTRY_SITES ? `, top = rid === ${ENTRY_GID};
   if (top) { _ra += siteCount(_rFinal, tn) + count; _rFinal = tn + count; }` : ';'}
-  siteTakeRows(r, tn, count, moved ? _rTd : 0, moved ? _rBd : 0, ${ENTRY_SITES ? 'top ? 0 : 16' : '16'});
+  siteTakeRows(r, tn, count, moved ? _rTd : 0, moved ? _rBd : 0, ${ENTRY_SITES ? 'top ? 0 : 16, !moved || rest' : '16, !moved'});
   // (the tables as locals; a slot for each row that is not a sub-row: next is the next one)
   let look = maxLook, n = _n, sl = n * _SW, last = pos;${ENTRY_SITES ? `
   const shiftTop = rest && moved;` : ''}
