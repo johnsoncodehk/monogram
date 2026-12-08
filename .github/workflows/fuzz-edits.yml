@@ -11,6 +11,16 @@ name: fuzz edits
 # grammars, 2 generators: at most 46 minutes of fuzzing; the log says how many edits each got).
 # Measured (run 48047257429, 4 cores): 10,000 edits of each took 6 min 16 s in all, the slowest
 # 53 s (vuesfc, raw); so a nightly run is about 20 minutes, a few generators stopped by the bound.
+#
+# The Go and Rust targets: the scheduled run also replays sessions through their total documents
+# (--targets=go,rust), on a rotating subset of the grammars, one subset per weekday (UTC), so that
+# every grammar is covered once a week (step "Fuzz Go and Rust"; its own bound, 40 s per grammar and
+# generator, keeps it under the job's limit beside the TypeScript step's 46 minutes):
+#   Sun sfc yaml textdialect-dir            Thu javascriptreact templatejs textdialect
+#   Mon javascript calc regexjs             Fri html envspec textdialect-tagstart indententries
+#   Tue typescript adjjs tagtokdialect      Sat vuetpl vuesfc envtpl textdialect-text
+#   Wed typescriptreact sitemoves elementdialect
+# On demand the input `native_day` (0 = Sunday ... 6) runs that day's subset the same way.
 on:
   schedule:
     - cron: '30 3 * * *'
@@ -37,6 +47,9 @@ on:
         type: choice
         options: [none, go, rust, 'go,rust']
         default: none
+      native_day:
+        description: 'also run the scheduled Go / Rust step of this weekday (0 = Sunday ... 6; empty: none)'
+        default: ''
 
 permissions:
   contents: read
@@ -53,7 +66,7 @@ jobs:
           node-version: 24
 
       # the same pinned Go as ci.yml, only when a run asks for the Go target (rustc is on the image)
-      - if: contains(inputs.targets, 'go')
+      - if: contains(inputs.targets, 'go') || github.event_name == 'schedule' || inputs.native_day != ''
         uses: actions/setup-go@v5
         with:
           go-version: '1.27.4'
@@ -89,6 +102,39 @@ jobs:
               echo '#### mismatches (replay each with the command after it)'
               echo '```'
               grep -E '^(MISMATCH|  REPRO|  replay:)' /tmp/fuzz.log
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+      # The scheduled Go / Rust replay over the weekday's grammars (see the top of this file).
+      - name: Fuzz Go and Rust
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.native_day != '') }}
+        env:
+          IN_SEED: ${{ inputs.seed }}
+          IN_DAY: ${{ inputs.native_day }}
+        run: |
+          set -o pipefail
+          seed=${IN_SEED:-$(date -u +%Y%m%d)}
+          day=${IN_DAY:-$(date -u +%w)}
+          case "$seed" in ''|*[!0-9]*) echo "not a number: $seed"; exit 1;; esac
+          case "$day" in 0) g=sfc,yaml,textdialect-dir;; 1) g=javascript,calc,regexjs;; 2) g=typescript,adjjs,tagtokdialect;;
+            3) g=typescriptreact,sitemoves,elementdialect;; 4) g=javascriptreact,templatejs,textdialect;;
+            5) g=html,envspec,textdialect-tagstart,indententries;; 6) g=vuetpl,vuesfc,envtpl,textdialect-text;;
+            *) echo "native_day: 0 to 6"; exit 1;; esac
+          args=(--seed="$seed" --edits=40000 --seconds=40 --mode=both --grammars="$g" --targets=go,rust)
+          echo "day $day; node test/fuzz-edits.ts ${args[*]}"
+          status=0; t0=$SECONDS
+          node test/fuzz-edits.ts "${args[@]}" 2>&1 | tee /tmp/fuzz-native.log || status=$?
+          {
+            echo "### edit fuzzer, Go and Rust, day $day ($g), seed $seed, $((SECONDS - t0)) s"
+            echo '```'
+            grep -E '^(\S+ +(raw|valid) +seed|  \S+/(go|rust):|✓|✗)' /tmp/fuzz-native.log || true
+            echo '```'
+            if grep -q '^  REPRO ' /tmp/fuzz-native.log; then
+              echo '#### mismatches (replay each with the command after it)'
+              echo '```'
+              grep -E '^(MISMATCH|  REPRO|  replay:)' /tmp/fuzz-native.log
               echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
