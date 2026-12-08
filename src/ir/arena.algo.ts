@@ -1,0 +1,114 @@
+/* Arena family (algo-TS: the subset is described in src/algo-ts.ts): the reclaim of a document's arena
+   (Go and Rust: the nodes and their kid lists, which an edit that adopts only appends to), authored once
+   and printed over each target's arena. Compiled by `npm run gen` into arena.algo.gen.ts;
+   arena-family.ts instantiates it.
+
+   When the reclaim rule fires (`shouldReclaim`, src/targets/target-go.ts), the live tree is slid down to
+   the front of the arena in place, its ids kept in order, and the document's row table and root follow:
+   the edit then adopts from the compacted tree as from any other, where it used to parse afresh.
+   Two facts of the arena make one pass enough: a node's children are made before it (a kid's id is below
+   its parent's), and a node's kid range is appended just before the node (kid ranges ascend with the node
+   id). The live nodes are found by one pass down from the root, the slide is one pass up.
+
+   Boundary: the arena (its lists, a node's kid range, the move of a node), the forwarding list (an int
+   per node, made for the pass and dropped after it), the document's old rows, and a loud stop when a fact
+   above does not hold, are each target's externs. */
+import { type bool, type int } from './algo-ts-prelude.ts';
+
+/* The arena: node i's kid range, kid slot s read and written, kids [from, from + n)
+   copied down to `to` (to <= from), node `from` moved to id `to` with its kid range starting at ks, and
+   the lists cut to n nodes and k kid slots (the reclaim rule's counts and baseline become theirs). */
+// @method @reads
+export declare function arKidStart(i: int): int;
+// @method @reads
+export declare function arKidCount(i: int): int;
+// @method @reads
+export declare function arKid(s: int): int;
+// @method
+export declare function arKidSet(s: int, x: int): void;
+// @method
+export declare function arKidsDown(from: int, to: int, n: int): void;
+// @method
+export declare function arMove(from: int, to: int, ks: int): void;
+// @method
+export declare function arCut(n: int, k: int): void;
+/* The forwarding list: n zeros made; entry i read and written (0: not in the tree; else the new id + 1,
+   or 1 while the node is found and not yet moved). arCut drops it. */
+// @method
+export declare function fwdOpen(n: int): void;
+// @method @reads
+export declare function fwdAt(i: int): int;
+// @method
+export declare function fwdSet(i: int, x: int): void;
+/* The document's rows before the edit: their count, row r's kind (1: one node), its node read and written. */
+// @method @reads
+export declare function rowCount(): int;
+// @method @reads
+export declare function rowKind(r: int): int;
+// @method @reads
+export declare function rowNode(r: int): int;
+// @method
+export declare function rowNodeSet(r: int, x: int): void;
+/* A stop (a panic) when ok does not hold: an arena whose facts above are broken would lose a node. */
+// @method
+export declare function arCheck(ok: bool, what: int): void;
+
+// The tree at root slid to the front of the arena, the rows' nodes moved with it: the root's new id.
+// @method @cold
+export function arCompact(root: int): int {
+  fwdOpen(root + 1);
+  fwdSet(root, 1);
+  // (down from the root: a node is found before its kids are read; nothing above the root is in the tree)
+  let i: int = root;
+  while (i >= 0) {
+    if (fwdAt(i) !== 0) {
+      let s: int = arKidStart(i);
+      let e: int = s + arKidCount(i);
+      while (s < e) {
+        let c: int = arKid(s);
+        if (c >= 0) {
+          arCheck(c < i, 1);
+          fwdSet(c, 1);
+        }
+        s = s + 1;
+      }
+    }
+    i = i - 1;
+  }
+  // (up: each node found moves to the next id, its kid range to the next slots, its kids to their new ids)
+  let j: int = 0;
+  let k: int = 0;
+  i = 0;
+  while (i <= root) {
+    if (fwdAt(i) !== 0) {
+      let s: int = arKidStart(i);
+      let n: int = arKidCount(i);
+      arCheck(k <= s, 2);
+      arKidsDown(s, k, n);
+      let q: int = k;
+      while (q < k + n) {
+        let c: int = arKid(q);
+        if (c >= 0) arKidSet(q, fwdAt(c) - 1);
+        q = q + 1;
+      }
+      arMove(i, j, k);
+      j = j + 1;
+      fwdSet(i, j);
+      k = k + n;
+    }
+    i = i + 1;
+  }
+  let r: int = 0;
+  let rows: int = rowCount();
+  while (r < rows) {
+    if (rowKind(r) === 1) {
+      let h: int = rowNode(r);
+      arCheck(h >= 0 && h <= root && fwdAt(h) !== 0, 3);
+      rowNodeSet(r, fwdAt(h) - 1);
+    }
+    r = r + 1;
+  }
+  let nr: int = fwdAt(root) - 1;
+  arCut(j, k);
+  return nr;
+}

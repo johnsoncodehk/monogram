@@ -2512,6 +2512,32 @@ fn live_after_arena(nodes: &[Node], kids: &[i32], live: &mut Live, old_root: i32
     if check { return count_live(nodes, kids, root) == (live.n, live.k); }
     true
 }
+/// The compaction (src/ir/arena-family.ts) when the reclaim rule fires: a builder's arena, the document's rows
+/// before the edit (tb: their ints, th: their nodes), and the forwarding list (made by the pass, dropped after it).
+struct Compact<'a> { nodes: &'a mut Vec<Node>, kids: &'a mut Vec<i32>, live: &'a mut Live, tb: &'a [i32], th: &'a mut [i32], fwd: Vec<i32> }
+impl Compact<'_> {
+${shared.arenaFamily().split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
+    // Its externs over the builder's arena, the forwarding list and the rows.
+    #[inline(always)] fn ar_kid_start(&self, i: isize) -> isize { self.nodes[i as usize].kid_start as isize }
+    #[inline(always)] fn ar_kid_count(&self, i: isize) -> isize { self.nodes[i as usize].kid_count as isize }
+    #[inline(always)] fn ar_kid(&self, s: isize) -> isize { self.kids[s as usize] as isize }
+    #[inline(always)] fn ar_kid_set(&mut self, s: isize, x: isize) { self.kids[s as usize] = x as i32; }
+    #[inline(always)] fn ar_kids_down(&mut self, from: isize, to: isize, n: isize) { self.kids.copy_within(from as usize..(from + n) as usize, to as usize); }
+    #[inline(always)] fn ar_move(&mut self, from: isize, to: isize, ks: isize) { let mut nd = self.nodes[from as usize]; nd.kid_start = ks as u32; self.nodes[to as usize] = nd; }
+    // (the arena is now the tree, its root the last node: the rule's counts are the arena's)
+    fn ar_cut(&mut self, n: isize, k: isize) {
+        self.nodes.truncate(n as usize); self.kids.truncate(k as usize); self.fwd = Vec::new();
+        self.live.n = n as usize; self.live.k = k as usize; self.live.of = n as i32;
+    }
+    fn fwd_open(&mut self, n: isize) { self.fwd = vec![0; n as usize]; }
+    #[inline(always)] fn fwd_at(&self, i: isize) -> isize { self.fwd[i as usize] as isize }
+    #[inline(always)] fn fwd_set(&mut self, i: isize, x: isize) { self.fwd[i as usize] = x as i32; }
+    #[inline(always)] fn row_count(&self) -> isize { self.th.len() as isize }
+    #[inline(always)] fn row_kind(&self, r: isize) -> isize { (self.tb[r as usize * ${SITE_W} + 9] & 3) as isize }
+    #[inline(always)] fn row_node(&self, r: isize) -> isize { self.th[r as usize] as isize }
+    #[inline(always)] fn row_node_set(&mut self, r: isize, x: isize) { self.th[r as usize] = x as i32; }
+    fn ar_check(&self, ok: bool, what: isize) { if !ok { panic!("arena compaction: {}", ["", "a kid above its parent", "kid ranges out of order", "a row's node is not in the tree"][what as usize]); } }
+}
 fn shift_subtree(nodes: &mut [Node], kids: &mut [i32], id: i32, byte_delta: isize, tok_delta: isize) {
     assert!(id >= 0);
     {
@@ -2629,9 +2655,16 @@ ${sitesRs() ? `        // Reuse sites: the parse that adopts is the parse (what 
         // the baseline stays the last fresh parse's. Nothing is adopted from a document without a
         // tree, over a builder that cannot move a subtree, or whose arena is due for a reclaim: a
         // fresh builder then, as before.
+        // (an arena due for a reclaim is compacted, its tree and table kept; over a builder that does not compact, the
+        // edit parses afresh in a new builder)
+        let mut reclaim = false;
+        if let Some(r) = self.root { if B::SUPPORTS_SHIFT && self.b.should_reclaim(r, self.baseline) {
+            let th: &mut [B::H] = if self.st.ok { &mut self.st.th } else { &mut [] };
+            match self.b.compact(r, &self.st.tb, th) { Some(nr) => { self.root = Some(nr); self.baseline = self.b.arena_len(); } None => reclaim = true }
+        } }
         let old_root = self.root;
         ${rowCheckRs('self.b')}
-        let adopt = B::SUPPORTS_SHIFT && match old_root { Some(r) => !self.b.should_reclaim(r, self.baseline), None => false };
+        let adopt = B::SUPPORTS_SHIFT && old_root.is_some() && !reclaim;
         let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: if adopt { std::mem::take(&mut self.b) } else { B::default() }, scratch: Vec::new() };
         let nb = p.b.arena_len();
         std::mem::swap(&mut p.st, &mut self.st);
@@ -2913,6 +2946,11 @@ pub trait Builder {
     /// before it): the reclaim probe's kept counts follow; check: whether they equal a walk's. Default: none kept.
     #[inline(always)]
     fn live_after(&mut self, _old_root: Self::H, _root: Self::H, _nb: usize, _check: bool) -> bool { true }
+    /// When the reclaim probe fires: the tree at root moved to the front of the arena, the document's rows (tb: their
+    /// ints, th: their handles) moved with it, and the root's new handle; None: not done (the edit then parses
+    /// afresh, in a new builder). Default: None.
+    #[inline(always)]
+    fn compact(&mut self, _root: Self::H, _tb: &[i32], _th: &mut [Self::H]) -> Option<Self::H> { None }
     /// Arena node count for baseline after fresh parse. Default 0.
     #[inline(always)]
     fn arena_len(&self) -> usize { 0 }
@@ -3086,6 +3124,9 @@ ${api ? `    #[inline(always)]
     fn live_after(&mut self, old_root: i32, root: i32, nb: usize, check: bool) -> bool {
         live_after_arena(&self.nodes, &self.kids, &mut self.live, old_root, root, nb, check)
     }
+    fn compact(&mut self, root: i32, tb: &[i32], th: &mut [i32]) -> Option<i32> {
+        Some(Compact { nodes: &mut self.nodes, kids: &mut self.kids, live: &mut self.live, tb, th, fwd: Vec::new() }.ar_compact(root as isize) as i32)
+    }
     #[inline(always)]
     fn arena_len(&self) -> usize { self.nodes.len() }
     #[inline(always)]
@@ -3116,6 +3157,9 @@ ${api ? `    #[inline(always)]
     #[inline(always)]
     fn live_after(&mut self, old_root: i32, root: i32, nb: usize, check: bool) -> bool {
         live_after_arena(&self.nodes, &self.kids, &mut self.live, old_root, root, nb, check)
+    }
+    fn compact(&mut self, root: i32, tb: &[i32], th: &mut [i32]) -> Option<i32> {
+        Some(Compact { nodes: &mut self.nodes, kids: &mut self.kids, live: &mut self.live, tb, th, fwd: Vec::new() }.ar_compact(root as isize) as i32)
     }
 ` : ''}    #[inline(always)]
     fn arena_len(&self) -> usize { self.nodes.len() }
@@ -4539,14 +4583,20 @@ ${REC_ROWS_RS ? `        // (the tree an edit reused rows for against a fresh pa
         if !self.soft {
             // the strict parse as Doc::edit runs it: the old tree's entries reused, or a fresh parse
 ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before the edit adopted from, in its builder
-            ${REC_ROWS_RS ? `if !self.st.rec_tree { ${rowCheckRs('self.b')} }` : rowCheckRs('self.b')}
+            // (an arena due for a reclaim is compacted first, its tree and table kept: Doc::edit's)
+            let mut old_root = old_root;
             let mut edit: Option<(usize, usize, isize, isize)> = None;
             if let (Some(r), Some((old_text, old_n, prefix, suffix))) = (old_root, old) {
-                if !self.b.should_reclaim(r, self.baseline) {
+                let keep = if self.b.should_reclaim(r, self.baseline) {
+                    let th: &mut [i32] = if self.st.ok { &mut self.st.th } else { &mut [] };
+                    match self.b.compact(r, &self.st.tb, th) { Some(nr) => { old_root = Some(nr); self.baseline = self.b.arena_len(); true } None => false }
+                } else { true };
+                if keep {
                     let new_n = self.toks.len();
                     edit = Some((prefix, new_n - suffix, new_n as isize - old_n as isize, text.len() as isize - old_text.len() as isize));
                 }
             }
+            ${REC_ROWS_RS ? `if !self.st.rec_tree { ${rowCheckRs('self.b')} }` : rowCheckRs('self.b')}
             let mut p = Parser { toks: toks.clone(), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: if edit.is_some() { std::mem::take(&mut self.b) } else { CstBuilder::default() }, scratch: Vec::new() };
             let nb = p.b.arena_len();
             std::mem::swap(&mut p.st, &mut self.st);

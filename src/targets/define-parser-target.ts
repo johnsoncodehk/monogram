@@ -13,6 +13,7 @@ import { RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexE
 import { emitSiteFamily } from '../ir/reuse-family.ts';
 import { DK_BADESC, DK_UNTERM, diagLabels, emitRecoveryFamily } from '../ir/recovery-family.ts';
 import { emitRebindFamily } from '../ir/rebind-family.ts';
+import { emitArenaFamily } from '../ir/arena-family.ts';
 import { emitReparseFamily } from '../ir/reparse-family.ts';
 import { printFns } from '../ir/algo-ir.ts';
 import { planShape, type ShapePlan } from '../shape/shape-plan.ts';
@@ -45,6 +46,9 @@ export interface SharedAlgorithms {
   rebindFamily(ir: ParserIR, part: 'free' | 'methods', L?: Lowering): string;
   // The demand form's re-parse (src/ir/reparse-family.ts): its method for one engine form.
   reparseFamily(L?: Lowering): string;
+  // The compaction of a document's arena when its reclaim rule fires (src/ir/arena-family.ts): its
+  // method arCompact over the receiver L names (Go and Rust; the externs are the target's).
+  arenaFamily(L?: Lowering): string;
   // The token scanners, the tokens they cover, and the printed name of the scanner a dispatch
   // site calls for a token. A lowering with `spliceInline` gets the scanner's statements for its
   // dispatch site instead (`out` declared and holding the scanner's result).
@@ -128,6 +132,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     siteFamily: (ir, L, omit) => emitSiteFamily(ir, L ?? lowering(), omit),
     rebindFamily: (ir, part, L) => emitRebindFamily(L ?? lowering(), buildLexIdPlan(ir), part),
     reparseFamily: (L) => emitReparseFamily(L ?? lowering()),
+    arenaFamily: (L) => emitArenaFamily(L ?? lowering()),
     recoveryFamily: (ir, methods, verify = false, L) => {
       if (!lowering().record || !lowering().relex) throw new Error(`defineParserTarget: target ${def.name} supplies no record and token-stream Lowering for the recovery family`);
       const ids = buildLexIdPlan(ir);
