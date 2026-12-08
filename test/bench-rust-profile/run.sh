@@ -341,25 +341,29 @@ phase edit-sessions "edit sessions: every keystroke of test/bench-targets/edit-s
 # thread when another process ran beside it (optimized code does not count every block, and when a
 # function is optimized depends on more than the code), and without them they repeat exactly, also
 # under load. The allocation counts are calls the instrumented code makes: exact in every tier.
-# Every count is a pure function of the code and the session, so M is measured twice (M2) as above.
+# Every count is a pure function of the code and the session, so M is measured twice (M2) as above,
+# Rust excepted (below). Go's instructions leave out the runtime's memory management (go-ir.ts
+# --memory-apart says why), whose allocations are counted beside them.
 # The measurements are independent processes and run $(nproc) at a time (instruction and allocation
 # counts do not depend on the load).
 mkdir -p "$OUT/edit"
 T0=$SECONDS
 node "$REPO/test/bench-targets/edit-sessions.ts" "$W/inputs" "$W/sessions.tsv" | tee "$OUT/edit/sessions.txt"
 EGRAMMARS=$(cut -f2 "$W/sessions.tsv" | sort -u)
-for v in A M; do
-  for g in $EGRAMMARS; do
-    d=$W/edit-$v-$g
-    if node "$REPO/test/bench-targets/edit-emit.ts" "$W/src-$v" "$d" "$g" \
-      && (cd "$d/go" && go build -trimpath -tags faketime -o edit .) \
-      && (cd "$d/rs" && RUSTFLAGS="-A warnings" cargo build --release -q); then
-      sha256sum "$d/ts.mts" "$d/go/parser/parser.go" "$d/rs/src/main.rs"
-    else
-      echo "EDITBUILD $v $g FAILED" | tee -a "$R"
-    fi
-  done
-done
+edit_build() { # <variant> <grammar>
+  local d=$W/edit-$1-$2
+  if node "$REPO/test/bench-targets/edit-emit.ts" "$W/src-$1" "$d" "$2" \
+    && (cd "$d/go" && go build -trimpath -tags faketime -o edit .) \
+    && (cd "$d/rs" && RUSTFLAGS="-A warnings" cargo build --release -q); then
+    sha256sum "$d/ts.mts" "$d/go/parser/parser.go" "$d/rs/src/main.rs"
+  else
+    echo "EDITBUILD $1 $2 FAILED"
+  fi
+}
+# the four builds at once (each cargo build uses every core only part of the time)
+for v in A M; do for g in $EGRAMMARS; do edit_build "$v" "$g" > "$OUT/edit/build-$v-$g.txt" 2>&1 & done; done
+wait
+cat "$OUT"/edit/build-*.txt; grep -h '^EDITBUILD' "$OUT"/edit/build-*.txt >> "$R" || true
 edit_job() { # <variant: A, M or M2> <rs|go> <line of sessions.tsv> <open|keys>
   local v=$1 t=$2 i=$3 m=$4 name g input kind at8 at16 rounds typed
   IFS=$'\t' read -r name g input kind at8 at16 rounds typed < <(sed -n "${i}p" "$W/sessions.tsv")
@@ -373,8 +377,9 @@ edit_job() { # <variant: A, M or M2> <rs|go> <line of sessions.tsv> <open|keys>
     else echo "EDIT $tag FAILED" > "$o.res"; fi
   else
     if lim env GOGC=off GOMAXPROCS=1 GODEBUG=asyncpreemptoff=1 "${CG[@]}" --callgrind-out-file="$o.cg" "$d/go/edit" "${args[@]}" > "$o.stdout" 2> "$o.log" \
-      && ir=$(node "$REPO/test/bench-targets/go-ir.ts" "$o.cg"); then
-      echo "EDIT $tag $(head -1 "$o.stdout") $ir" > "$o.res"
+      && ir=$(node "$REPO/test/bench-targets/go-ir.ts" "$o.cg" --memory-apart); then
+      # (-tags faketime frames what the program writes: the line is taken from its verdict on)
+      echo "EDIT $tag $(grep -aoE '(ACCEPT|REJECT) .*' "$o.stdout" | head -1) $ir" > "$o.res"
     else echo "EDIT $tag FAILED" > "$o.res"; fi
   fi
 }
@@ -389,11 +394,18 @@ export -f edit_job edit_ts_job lim
 export W OUT REPO CMD_TIMEOUT
 nsess=$(wc -l < "$W/sessions.tsv")
 {
-  for v in A M M2; do
-    if grep -qE "^EDITBUILD ${v%2} " "$R"; then continue; fi
-    for i in $(seq 1 "$nsess"); do for t in rs go; do for m in keys open; do echo "edit_job $v $t $i $m"; done; done; done
-    for g in $EGRAMMARS; do for ms in blocks allocs; do echo "edit_ts_job $v $g $ms"; done; done
-  done
+  # the longest first (the TS processes, keys before open, the markup sessions before the code ones), so that the last
+  # ones to start are short; Rust once per variant: its counts repeat exactly (no runtime between the
+  # code and the count; run 48115729437 measured M twice and A, identical code: equal to the instruction)
+  for v in A M M2; do for g in $EGRAMMARS; do
+    grep -qE "^EDITBUILD ${v%2} $g " "$R" && continue
+    for ms in blocks allocs; do echo "edit_ts_job $v $g $ms"; done
+  done; done
+  for m in keys open; do for i in $(seq "$nsess" -1 1); do for v in A M M2; do for t in rs go; do
+    [ "$v$t" = M2rs ] && continue
+    grep -qE "^EDITBUILD ${v%2} $(sed -n "${i}p" "$W/sessions.tsv" | cut -f2) " "$R" && continue
+    echo "edit_job $v $t $i $m"
+  done; done; done; done
 } > "$OUT/edit/jobs.txt"
 xargs -P "$(nproc)" -L 1 -a "$OUT/edit/jobs.txt" bash -c '"$@"' _ || echo "an edit job exited non-zero (its cells are NOT RUN)"
 cat "$OUT"/edit/*.res | sort | tee -a "$R"

@@ -199,8 +199,10 @@ const grammarChanged = process.env.GRAMMAR_CHANGED === '1';
 // ---- edit sessions (run.sh phase edit-sessions; test/bench-targets/edit-sessions.ts): per session and
 // target the counts of every keystroke (`keys`) and of opening a document of the same kind (`open`).
 const EDIT_TARGETS = [
+  // Rust is measured once per variant (its counts repeat exactly); Go's `ir` leaves out the runtime's
+  // memory management (go-ir.ts --memory-apart), and repeats within the STILL bound, not exactly.
   { key: 'rs', head: 'Rust Ir', count: 'total', alloc: true },
-  { key: 'go', head: 'Go Ir', count: 'total', alloc: true },
+  { key: 'go', head: 'Go Ir', count: 'ir', alloc: true },
   { key: 'ts-blocks', head: 'TS blocks', count: 'blocks', alloc: false },
   { key: 'ts-allocs', head: 'TS allocs', count: 'allocs', alloc: false },
 ] as const;
@@ -215,13 +217,14 @@ const ecount = (v: string, t: (typeof EDIT_TARGETS)[number], s: string, m: strin
 const editUntrusted = new Set<string>();
 let editRepeatMax = 0;
 for (const s of editSessions) for (const t of EDIT_TARGETS) for (const m of ['keys', 'open']) {
-  for (const v of editRepeated ? ['A', 'M', 'M2'] : ['A', 'M']) need(`edit session ${v} ${t.head} ${s} ${m}`, ecell(v, t.key, s, m));
-  if (!editRepeated) continue;
+  const twice = editRepeated && t.key !== 'rs';
+  for (const v of twice ? ['A', 'M', 'M2'] : ['A', 'M']) need(`edit session ${v} ${t.head} ${s} ${m}`, ecell(v, t.key, s, m));
+  if (!twice) continue;
   for (const field of [t.count, ...(t.alloc ? ['mallocs', 'bytes'] : t.key === 'ts-allocs' ? ['bytes'] : [])]) {
     const a = ecount('M', t, s, m, field), b = ecount('M2', t, s, m, field);
     const d = Math.abs(pct(a, b));
     if (Number.isFinite(d)) editRepeatMax = Math.max(editRepeatMax, d);
-    if (Number.isFinite(a) && Number.isFinite(b) && a !== b) {
+    if (Number.isFinite(a) && Number.isFinite(b) && (t.key === 'go' && field === t.count ? d > STILL : a !== b)) {
       const mc = t.key === 'go' ? ecell('M', t.key, s, m)?.mapcalls : undefined;
       untrusted.push(`edit session ${s}, ${t.head} ${field}, ${m}: M measured twice differs by ${fpct(d)} (${num(a)} / ${num(b)})` +
         (mc && mc !== '0' ? `: ${num(mc)} calls into the Go map runtime` : ''));
@@ -300,7 +303,8 @@ say('Every keystroke of a fixed typing session through each target\'s document (
   'Per keystroke: the session\'s count divided by its keystrokes. Open: a document of the same kind opened on the text half way through the session (for a broken session, a total parse of a broken text): the work a keystroke stands in for. ' +
   'Rust / Go: Callgrind instructions, allocator calls (Rust: alloc + realloc; Go: heap objects) and bytes; TS: V8 block executions (control flow, no direction: see above) and exact allocations. ' +
   'Each session includes at least one arena compaction in Go and Rust. ' +
-  (editRepeated ? `M was measured twice: the largest difference was ${fpct(editRepeatMax)}.` : 'M was measured once.'));
+  'Go Ir leaves out the Go runtime\'s memory management (malloc\'s paths, the page allocator, stack growth: test/bench-targets/go-ir.ts --memory-apart), whose instructions depend on the address layout of the process; its allocations are the next columns. ' +
+  (editRepeated ? `Go and TS were measured twice for M (Rust once: its counts repeat exactly): the largest difference was ${fpct(editRepeatMax)} (a Go Ir cell differing by more than ${STILL}%, any other by anything, is NOT RUN).` : 'M was measured once.'));
 say();
 const ek = (t: (typeof EDIT_TARGETS)[number], s: string, m: string) => editUntrusted.has(`${t.key}.${s}.${m}`);
 table(['session', 'keystrokes', ...EDIT_TARGETS.map((t) => t.head + ' per keystroke Δ'), ...EDIT_TARGETS.map((t) => t.head + ' open Δ')], editSessions.map((s) => [s,

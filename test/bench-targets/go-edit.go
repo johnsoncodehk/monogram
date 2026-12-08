@@ -74,7 +74,23 @@ func measuredKeys(d doc, at, rounds int, typed string) int {
 	return n
 }
 
+// growStack grows this goroutine's stack to about 16 MB before anything is measured: a stack that grows
+// inside the measured part is copied (runtime.newstack / copystack, walking the frames), and Callgrind,
+// which tracks calls by the stack pointer, attributes the instructions around that switch differently
+// from run to run (measured: about 1,000 instructions of a parse moved between functions and in or out
+// of the count). With GOGC=off the stack is never shrunk again.
+//
+//go:noinline
+func growStack(n int) byte {
+	var buf [64 << 10]byte
+	if n > 0 {
+		buf[n%len(buf)] = growStack(n - 1)
+	}
+	return buf[0]
+}
+
 func main() {
+	sink = growStack(256)
 	if len(os.Args) != 7 {
 		fmt.Fprintln(os.Stderr, "usage: go-edit <open|keys> <doc|total> <file> <at> <rounds> <typed>")
 		os.Exit(2)
