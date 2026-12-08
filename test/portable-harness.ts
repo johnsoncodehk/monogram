@@ -73,7 +73,9 @@ export const sortKeys = (o: unknown): unknown =>
   Array.isArray(o) ? o.map(sortKeys)
   : (o && typeof o === 'object') ? Object.fromEntries(Object.keys(o as object).sort().map((k) => [k, sortKeys((o as Record<string, unknown>)[k])]))
   : o;
-export const canon = (o: unknown) => JSON.stringify(sortKeys(o));
+// PROTOTYPE (proto/position-storage): a document's nodes carry offset / end as getters, so the own keys sortKeys
+// enumerates are not the node's public fields: through toJSON first.
+export const canon = (o: unknown) => JSON.stringify(sortKeys(JSON.parse(JSON.stringify(o))));
 
 // Each UTF-8 byte offset of src (and its end) -> its UTF-16 unit offset.
 export function utf16Offsets(src: string): number[] {

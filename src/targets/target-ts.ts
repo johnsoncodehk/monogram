@@ -2058,7 +2058,9 @@ function gapSplice(family: string): string {
       tk[j].off += delta; tk[j].end += delta;
     }
   }`;
-  if (family.split(old).length !== 2) throw new Error('gapSplice: relexSplice changed');
+  // (a family without a window relex has no relexSplice: its lists are a fresh lex's every edit, all absolute)
+  if (!family.includes('function relexSplice')) return family;
+  if (family.split(old).length !== 2) { const i = family.indexOf('function relexSplice'); throw new Error('gapSplice: relexSplice changed: ' + (i < 0 ? 'no relexSplice; family ' + family.length + ' chars' : family.slice(i, i + 1100))); }
   return family.replace(old, `  {
     const old1 = oldText.length + 1, j0 = rb + 1 + wn;
     for (let j = _gT; j <= rb; j++) { const a = toks[j]!, b = tk[j]!; if (a._o < 0) a._o += old1; if (a._e < 0) a._e += old1; if (b._o < 0) b._o += old1; if (b._e < 0) b._e += old1; }
