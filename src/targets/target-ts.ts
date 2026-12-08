@@ -1590,11 +1590,13 @@ function _adopt(r: number, rid: number, run: boolean${REC_ROWS ? ', lim = 0x7fff
       if (ob[o + 2]! + dl + 2 >= lim) break;
       if (set >= 0) { const t = toks[ob[o]! + dl]!; if (!enInSet(set, t.lid, t.kid)) break; }
     }` : ''}
-    if (moved) {
+    // (PROTOTYPE: with the gap protocol nothing is shifted in place, so no row is marked and none refused: a flip is
+    // per field and does nothing twice)
+    if (moved && _gp === null) {
       const how = siteShift(e);
       if (how < 0) break;
       const kind = ob[o + 9]! & 3;
-      if (_gp === null && how > 0 && kind !== 0) _oh[e] = kind === 1 ? _builder.shift!(_oh[e], _rBd, _rTd) : (_oh[e] as any[]).map((x) => _builder.shift!(x, _rBd, _rTd));${ENTRY_SITES ? `
+      if (how > 0 && kind !== 0) _oh[e] = kind === 1 ? _builder.shift!(_oh[e], _rBd, _rTd) : (_oh[e] as any[]).map((x) => _builder.shift!(x, _rBd, _rTd));${ENTRY_SITES ? `
       if (how > 0 && e + ob[o + 3]! > _rMarked) _rMarked = e + ob[o + 3]!;` : ''}
     }
     end = ob[o + 1]!; e += ob[o + 3]!;
@@ -1957,7 +1959,7 @@ function parseWithToks<H>(tk: Tok[], builder: Builder<H>): H | null {
  * a fresh parse's, and with cstBuilder the recorded entries are checked against the old tree.
  */
 export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; builder?: Builder<H> }): { text(): string; root(): H | null; align(): Align | null; lexError(): { off: number; message: string } | null; edit(edits: Edit[]): H | null } {
-  const builder = opts?.builder ?? (${SITES ? 'gapBuilder()' : 'cstBuilder'} as unknown as Builder<H>);
+  const builder = opts?.builder ?? (${SITES && process.env.PROTO_NODES !== 'plain' ? 'gapBuilder()' : 'cstBuilder'} as unknown as Builder<H>);
   const isCst = opts?.builder === undefined;
   const validate = opts?.validate === true;${sites ? `
   // Reuse sites: the document's table, kept while the text parses and the builder can shift.
@@ -2994,7 +2996,7 @@ function hasUnknownTok(ts: Tok[]): boolean { for (const t of ts) if (t.kid === 0
  */
 export function createTotalDoc(src: string, opts?: { validate?: boolean }): { text(): string; tokens(): Token[]; lexDiagnostics(): Diagnostic[]; lexError(): { off: number; message: string } | null; root(): Cst | null; errors(): Diagnostic[]; strict(): Diagnostic | undefined; align(): TotalAlign | null; edit(edits: Edit[]): void } {
   const validate = opts?.validate === true;
-  const builder: Builder<Cst> = ${SITES ? 'gapBuilder()' : 'cstBuilder'};
+  const builder: Builder<Cst> = ${SITES && process.env.PROTO_NODES !== 'plain' ? 'gapBuilder()' : 'cstBuilder'};
   let text = src;
   // the tokens twice, as in createDoc: the relex metadata and the total lex's tokens (ts)
   let [meta, ts, err] = scanMetaToksTotal(src);
