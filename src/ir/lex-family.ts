@@ -1841,11 +1841,12 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
       if_(eq(moved, I(0)), [set(p, add(p, I(1)))]),
     ]),
   ];
-  // (a grammar with nothing to diagnose (no unterminated token, template or escape) reads no text)
+  // (a grammar with nothing to diagnose (no unterminated token, template or escape) has no lexDiagOf and reads no text)
   const any = checks.length > 0;
   const diagOf: Fn = {
     name: LEX_DIAG_OF_FN, doc: 'The lexer diagnostic of the token of kind ld_kid at [ld_a, ld_b) of s, lexed totally: (its diagnostic kind, the kind it names), (-1, 0) when it has none.',
-    params: [{ name: any ? 's' : '_s', ty: 'str' }, { name: any ? 'ld_a' : '_ld_a', ty: 'int' }, { name: any ? 'ld_b' : '_ld_b', ty: 'int' }, { name: any ? 'ld_kid' : '_ld_kid', ty: 'int' }],
+    // (only an unterminated token's check reads its end)
+    params: [{ name: 's', ty: 'str' }, { name: 'ld_a', ty: 'int' }, { name: openTokens(ir).some((t) => !t.skip) ? 'ld_b' : '_ld_b', ty: 'int' }, { name: 'ld_kid', ty: 'int' }],
     ret: ['int', 'int'], body: [...checks, { k: 'return', es: [I(-1), I(0)] }],
   };
   const flagged: Fn = {
@@ -1883,6 +1884,7 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
     name: LEX_DIAGS_FN, doc: 'The lexer diagnostics of s, lexed totally as toks, whose flagged tokens are flags (lexFlags): its unterminated tokens and its identifiers with an invalid escape, (start, end, kid, diagnostic kind) quads, in order.',
     params: [{ name: any || gap.length ? 's' : '_s', ty: 'str' }, { name: any || gap.length ? 'toks' : '_toks', ty: 'toks' }, { name: any ? 'flags' : '_flags', ty: 'ints' }], ret: ['ints'], body,
   };
-  const own = [diagOf, flagged, flags, fn];
+  // (nothing to diagnose: nothing calls lexDiagOf)
+  const own = [...(any ? [diagOf] : []), flagged, flags, fn];
   return printFns(lowering, [...fns, ...own], sets, [], [], (g) => own.includes(g), false);
 }

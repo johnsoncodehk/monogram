@@ -1146,7 +1146,9 @@ const checkEditsFn = (): Fn => ({
 const copyMetas = (name: string, from: string): Stmt[] => [for_('j', I(0), len(from), [push(name, { k: 'shiftMeta', m: at(from, 'j'), delta: I(0) })])];
 
 function relexEditsFn(m: RelexMode): Fn {
-  const doc = 'Apply edits to a document\'s (text, meta, tokens): returns (new text, meta, tokens, (a windowed relex) its long readers, (a total relex) its flagged tokens, tokens relexed, the alignment\'s prefix and suffix,\nwhether check found it to be the computed one (and the flagged tokens a fresh count\'s), the lexer error or none). With a lexer error the lists are unspecified.';
+  const doc = m.total
+    ? 'Apply edits to a document\'s (text, meta, tokens): returns (new text, meta, tokens, (a windowed relex) its long readers, its flagged tokens, tokens relexed, the alignment\'s prefix and suffix,\nwhether check found it to be the computed one and the flagged tokens a fresh count\'s, the lexer error or none). With a lexer error the lists are unspecified.'
+    : 'Apply edits to a document\'s (text, meta, tokens): returns (new text, meta, tokens, (a windowed relex) its long readers, tokens relexed, the alignment\'s prefix and suffix,\nwhether check found it to be the computed one, the lexer error or none). With a lexer error the lists are unspecified.';
   // a total relex: the document's flagged tokens (lex-family.ts lexFlags), taken and returned (empty with a lexer error)
   const FL = m.total ? ['flags'] : [];
   const params: Fn['params'] = [{ name: 'text', ty: 'str' }, { name: 'toks', ty: 'metas', take: true }, { name: 'tk', ty: 'toks', take: true }, { name: 'look', ty: 'ints', take: true }, ...(m.total ? [{ name: 'flags', ty: 'ints' as const, take: true }] : []), { name: 'edits', ty: 'edits' }, { name: 'check', ty: 'bool' }];
