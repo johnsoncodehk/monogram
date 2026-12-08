@@ -33,7 +33,8 @@
 // insertion right after z): the anchor then ends at or before z, and every token that could read
 // the edit is relexed. A resync token is past the edit, and the old tokens adopted after it read
 // only the unchanged text after them, so resync needs only the lexer state to match. Nothing of
-// this is recorded by the lexer: the lexers pay nothing for it.
+// this is recorded by the lexer: the lexers pay nothing for it. Clause (ii) is asked of the tokens whose
+// read passes their next token's end + 1, which a document keeps (relexLookSplice), not of every token.
 
 import { type ParserIR, buildLexIdPlan, elementInertAt, elementTagAt, hasAdjacentSteps, kidOf, lidOf, regionKids, tplEndKids } from './parser-ir.ts';
 import { hardLexKinds } from './indent-family.ts';
@@ -734,7 +735,8 @@ const readToFn = (m: RelexMode): Fn => {
   return {
     name: 'relexReadTo',
     doc: 'Where the lexer read to (exclusive) to decide the token of kind kid at [off, end), where that can be past end + 1: its failed\nattempts\' reads and its own match\'s; at most end + 1 otherwise.',
-    params: [{ name: 'text', ty: 'str' }, { name: 'off', ty: 'int' }, { name: 'end', ty: 'int' }, { name: 'kid', ty: 'int' }],
+    // (a position the mode's reads do not start from is not read: named as unused)
+    params: [{ name: 'text', ty: 'str' }, { name: m.look.arms.length ? 'off' : '_off', ty: 'int' }, { name: m.look.over.length ? 'end' : '_end', ty: 'int' }, { name: 'kid', ty: 'int' }],
     ret: ['int'],
     body,
   };

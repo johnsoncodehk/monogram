@@ -691,6 +691,20 @@ checks both statements after every step and call; a document reports a failure a
 A lexer mode without a windowed relex (an indent grammar; a regex context or a template together
 with a newline token) lexes the whole text again and computes its alignment with `relexAlign` over both lists.
 
+The anchor rule's reads (clause (ii)) are asked of a document's LONG READERS, not of every token before
+the edit: a token whose read passes the end of the token after it by more than one unit (a regex attempt
+that falls back to division reads to the end of its line, an unterminated comment attempt to the end of
+the file). A short reader before the anchor cannot reach the edit unless its next token ends at the edit
+start, so the first token that read the edit is the first long reader whose read passes it, or one of the
+tokens next to the anchor, asked directly. The document keeps the long readers in a list beside its token
+lists (`relexLookSplice`, `src/ir/relex-family.ts`): each one's token index and how far it read, valid
+below a frontier that starts at 0 in a new document; an edit's search asks the tokens from the frontier
+on and records them, so a first edit asks what the walk over every token asked, and a later one only
+what is new. After the splice only the anchor and the window's tokens are asked again, and the entries
+after the window move by the token delta. A one-character edit of a 271 KB typescript text asks one token
+instead of 56442. With validation on, the step also runs the walk (`relexWalkReads`) and compares the
+anchor, and compares the list with a fresh one; a difference is `streamEq` false.
+
 The arena of a Go or Rust document is reclaimed (the edit parses afresh) by one rule, stated at
 `shouldReclaim` in `src/targets/target-go.ts`: a list of the arena longer than four times what the
 tree holds of it now; the node list also allows the last fresh parse's count.
@@ -707,18 +721,6 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   document lends its list to the parser instead of copying it. Trigger: the next landing of the
   tree-reuse lane whose profile ranks the suffix pass or the token memory first (see the item on
   what an edit still does over the whole file, below).
-- TypeScript's anchor search walks every token before the edit: its lexer's reads past a token's
-  end can pass any unit (a regex attempt that falls back to division reads to the end of its line, an
-  unterminated comment to the end of the file: `LookPlan.reach` is every unit, so `relexInReach` is
-  always true and z = -1), and the anchor rule (ii) loop then asks `relexReadsBefore` /
-  `relexOverEnd` of each token back to the start of the file. Measured in Go at about a third of a
-  one-character edit of a 271 KB typescript text before `land/edit-linear-rest` (a larger share since:
-  that landing removed the reclaim walk, not this one). Exit: the read ends recorded where they pass
-  the next token's end (a sparse list in the document, with a running maximum: the first token whose
-  read passes the edit is then a binary search), built at a document's first edit and kept by the
-  relex; checked against this loop with validation on. Trigger: the next landing that profiles a
-  typescript edit (it is the largest pass of one in Go).
-
 - Incremental tree reuse has two mechanisms, one per grammar and target, never both: reuse SITES (a
   row per node made at a site; `planSites` in `src/ir/parser-ir.ts`, the table in
   `src/ir/reuse-family.ts`) and the older top-level entry reuse (`reusePlanOf`, `entryShell`,
