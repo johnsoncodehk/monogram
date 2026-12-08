@@ -835,6 +835,73 @@ const lookOkFn = (): Fn => ({
   ],
 });
 
+const readsAnchorFn = (): Fn => ({
+  name: 'relexReadsAnchor',
+  doc: 'Anchor rule (ii): the anchor before the first token in (z, rb] whose read passes st (rb if none): the first long reader listed\n(relexLookSplice) that does, or else the first asked of those the list does not cover (from its frontier F on: recorded) and of\nthose a short read can pass (next token ending at st or after: d on). Returns it, the list, and whether check found the walk\'s.',
+  params: [{ name: 'oldText', ty: 'str' }, { name: 'oldToks', ty: 'metas' }, { name: 'look', ty: 'ints', take: true }, { name: 'rb', ty: 'int' }, { name: 'st', ty: 'int' }, { name: 'check', ty: 'bool' }],
+  ret: ['int', 'ints', 'bool'],
+  body: [
+    let_('stepOk', 'bool', T),
+    let_('out', 'int', 'rb'),
+    if_(eq(len('look'), I(0)), [push('look', I(0))]),
+    let_('z', 'int', sub('st', I(1))),
+    while_(and(ge('z', I(0)), call('relexInReach', code('oldText', 'z'))), [set('z', sub('z', I(1)))]),
+    if_(ge('rb', I(0)), [
+      // lo: the first token after z (offsets never decrease)
+      let_('lo', 'int', I(0)),
+      let_('lh', 'int', add('rb', I(1))),
+      while_(lt('lo', 'lh'), [
+        let_('lm', 'int', shr(add('lo', 'lh'), I(1))),
+        if_(gt(mi(at('oldToks', 'lm'), 'off'), 'z'), [set('lh', 'lm')], [set('lo', add('lm', I(1)))]),
+      ]),
+      let_('d', 'int', 'rb'),
+      while_(and(gt('d', I(0)), ge(mi(at('oldToks', 'd'), 'end'), 'st')), [set('d', sub('d', I(1)))]),
+      let_('fr', 'int', at('look', I(0))),
+      let_('e', 'int', 'fr'),
+      if_(lt('d', 'e'), [set('e', 'd')]),
+      let_('hit', 'int', I(-1)),
+      // the list's entries for tokens in [lo, e), from the first at or after lo
+      let_('ne', 'int', shr(sub(len('look'), I(1)), I(1))),
+      let_('j', 'int', I(0)),
+      let_('jh', 'int', 'ne'),
+      while_(lt('j', 'jh'), [
+        let_('jm', 'int', shr(add('j', 'jh'), I(1))),
+        if_(lt(at('look', add(shl('jm', I(1)), I(1))), 'lo'), [set('j', add('jm', I(1)))], [set('jh', 'jm')]),
+      ]),
+      while_(and(lt('j', 'ne'), lt(at('look', add(shl('j', I(1)), I(1))), 'e')), [
+        let_('wi', 'int', at('look', add(shl('j', I(1)), I(1)))),
+        if_(gt(add(mi(at('oldToks', 'wi'), 'off'), at('look', add(shl('j', I(1)), I(2)))), 'st'), [set('hit', 'wi'), BREAK]),
+        set('j', add('j', I(1))),
+      ]),
+      // the tokens from max(lo, e) to rb, asked; one at the frontier is recorded and moves it
+      if_(lt('hit', I(0)), [
+        let_('w', 'int', 'e'),
+        if_(lt('w', 'lo'), [set('w', 'lo')]),
+        while_(le('w', 'rb'), [
+          let_('wt', 'meta', at('oldToks', 'w')),
+          let_('r', 'int', call('relexReadTo', 'oldText', mi('wt', 'off'), mi('wt', 'end'), mi('wt', 'kid'))),
+          if_(eq('w', 'fr'), [
+            if_(and(lt(add('w', I(1)), len('oldToks')), gt('r', add(mi(at('oldToks', add('w', I(1))), 'end'), I(1)))), [
+              push('look', 'w'),
+              push('look', sub('r', mi('wt', 'off'))),
+            ]),
+            set('fr', add('w', I(1))),
+          ]),
+          if_(gt('r', 'st'), [set('hit', 'w'), BREAK]),
+          set('w', add('w', I(1))),
+        ]),
+      ]),
+      { k: 'setAt', list: 'look', i: I(0), e: x('fr') },
+      let_('rbr', 'int', 'rb'),
+      if_(ge('hit', I(0)), [set('rbr', sub('hit', I(1)))]),
+      // with validation, the walk over every token in (z, rb] must find the same anchor
+      if_(and('check', ne(call('relexWalkReads', 'oldText', 'oldToks', 'rb', 'z', 'st'), 'rbr')), [set('stepOk', F)]),
+      set('out', 'rbr'),
+    ]),
+    ret('out', 'look', 'stepOk'),
+  ],
+});
+
 function windowRelexStepFn(m: RelexMode): Fn {
   // the edit start the anchor search reads: an inert decision the edit flips moves it back (relexInertStart)
   const ST = m.inert ? 'from' : 'start';
@@ -880,63 +947,10 @@ function windowRelexStepFn(m: RelexMode): Fn {
   }
   if (looks(m)) {
     anchorSearch.push(
-      { k: 'comment', text: 'Anchor rule (ii): the anchor is before the first token in (z, rb] that read the edit (relexWalkReads); only tokens after z can.' },
-      { k: 'comment', text: 'It is the first long reader of the list (relexLookSplice) that read past ST, or else the first such token asked: the ones' },
-      { k: 'comment', text: 'the list does not cover (from its frontier on), and the ones a short read can still pass (their next token ends at ST or after).' },
-      let_('z', 'int', sub(ST, I(1))),
-      while_(and(ge('z', I(0)), call('relexInReach', code('oldText', 'z'))), [set('z', sub('z', I(1)))]),
-      if_(ge('rb', I(0)), [
-        // lo: the first token after z (offsets never decrease)
-        let_('lo', 'int', I(0)),
-        let_('lh', 'int', add('rb', I(1))),
-        while_(lt('lo', 'lh'), [
-          let_('lm', 'int', shr(add('lo', 'lh'), I(1))),
-          if_(gt(mi(at('oldToks', 'lm'), 'off'), 'z'), [set('lh', 'lm')], [set('lo', add('lm', I(1)))]),
-        ]),
-        let_('d', 'int', 'rb'),
-        while_(and(gt('d', I(0)), ge(mi(at('oldToks', 'd'), 'end'), ST)), [set('d', sub('d', I(1)))]),
-        let_('fr', 'int', at('look', I(0))),
-        let_('e', 'int', 'fr'),
-        if_(lt('d', 'e'), [set('e', 'd')]),
-        let_('hit', 'int', I(-1)),
-        // the list's entries for tokens in [lo, e), from the first at or after lo
-        let_('ne', 'int', shr(sub(len('look'), I(1)), I(1))),
-        let_('j', 'int', I(0)),
-        let_('jh', 'int', 'ne'),
-        while_(lt('j', 'jh'), [
-          let_('jm', 'int', shr(add('j', 'jh'), I(1))),
-          if_(lt(at('look', add(shl('jm', I(1)), I(1))), 'lo'), [set('j', add('jm', I(1)))], [set('jh', 'jm')]),
-        ]),
-        while_(and(lt('j', 'ne'), lt(at('look', add(shl('j', I(1)), I(1))), 'e')), [
-          let_('wi', 'int', at('look', add(shl('j', I(1)), I(1)))),
-          if_(gt(add(mi(at('oldToks', 'wi'), 'off'), at('look', add(shl('j', I(1)), I(2)))), ST), [set('hit', 'wi'), BREAK]),
-          set('j', add('j', I(1))),
-        ]),
-        // the tokens from max(lo, e) to rb, asked; one at the frontier is recorded and moves it
-        if_(lt('hit', I(0)), [
-          let_('w', 'int', 'e'),
-          if_(lt('w', 'lo'), [set('w', 'lo')]),
-          while_(le('w', 'rb'), [
-            let_('wt', 'meta', at('oldToks', 'w')),
-            let_('r', 'int', call('relexReadTo', 'oldText', mi('wt', 'off'), mi('wt', 'end'), mi('wt', 'kid'))),
-            if_(eq('w', 'fr'), [
-              if_(and(lt(add('w', I(1)), len('oldToks')), gt('r', add(mi(at('oldToks', add('w', I(1))), 'end'), I(1)))), [
-                push('look', 'w'),
-                push('look', sub('r', mi('wt', 'off'))),
-              ]),
-              set('fr', add('w', I(1))),
-            ]),
-            if_(gt('r', ST), [set('hit', 'w'), BREAK]),
-            set('w', add('w', I(1))),
-          ]),
-        ]),
-        { k: 'setAt', list: 'look', i: I(0), e: x('fr') },
-        let_('rbr', 'int', 'rb'),
-        if_(ge('hit', I(0)), [set('rbr', sub('hit', I(1)))]),
-        // with validation, the walk over every token in (z, rb] must find the same anchor
-        if_(and('check', ne(call('relexWalkReads', 'oldText', 'oldToks', 'rb', 'z', ST), 'rbr')), [set('stepOk', F)]),
-        set('rb', 'rbr'),
-      ]),
+      { k: 'comment', text: 'Anchor rule (ii): no token at or before the anchor read the edit (relexReadsAnchor).' },
+      { k: 'letCall', names: ['rbr', 'look1', 'anchorOk'], call: call('relexReadsAnchor', 'oldText', 'oldToks', 'look', 'rb', ST, 'check') },
+      set('rb', 'rbr'),
+      let_('stepOk', 'bool', 'anchorOk'),
     );
     if (frames(m)) {
       anchorSearch.push(
@@ -975,7 +989,7 @@ function windowRelexStepFn(m: RelexMode): Fn {
   const splice = (oIdx: Ex, err: Ex): Stmt[] => [
     { k: 'letCall', names: ['newToks', 'newTk', 'prefix', 'suffix'], call: call('relexSplice', 'oldText', 'oldToks', 'oldTk', 'newText', 'win', 'scratch', 'rb', oIdx, 'delta') },
     ...(L ? [
-      let_('newLook', 'ints', call('relexLookSplice', 'newText', 'newToks', 'look', 'rb', oIdx, len('win'))),
+      let_('newLook', 'ints', call('relexLookSplice', 'newText', 'newToks', 'look1', 'rb', oIdx, len('win'))),
       if_(and('check', { k: 'not', e: call('relexLookOk', 'newText', 'newToks', 'newLook') }), [set('stepOk', F)]),
       ret('newToks', 'newTk', 'newLook', 'relexed', 'prefix', 'suffix', 'stepOk', err),
     ] : [ret('newToks', 'newTk', 'relexed', 'prefix', 'suffix', err)]),
@@ -997,7 +1011,6 @@ function windowRelexStepFn(m: RelexMode): Fn {
     ],
     ret: L ? ['metas', 'toks', 'ints', 'int', 'idx', 'idx', 'bool', ERR] : ['metas', 'toks', 'int', 'idx', 'idx', ERR],
     body: [
-      ...(L ? [let_('stepOk', 'bool', T), if_(eq(len('look'), I(0)), [push('look', I(0))])] : []),
       let_('delta', 'int', sub(len('ins'), sub('end', 'start'))),
       let_('editEnd', 'int', add('start', len('ins'))),
       ...(m.inert ? [let_('from', 'int', call('relexInertStart', 'oldText', 'newText', 'start', 'end', 'editEnd'))] : []),
@@ -1014,7 +1027,7 @@ function windowRelexStepFn(m: RelexMode): Fn {
         let_('before', 'int', len('scratch')),
         lexStep(m, 'newText', 'scanOff', 'scratch'),
         ...softErr(m),
-        if_(failed('err'), [L ? ret('oldToks', 'oldTk', 'look', 'relexed', I(0), I(0), 'stepOk', 'err') : ret('oldToks', 'oldTk', 'relexed', I(0), I(0), 'err')]),
+        if_(failed('err'), [L ? ret('oldToks', 'oldTk', 'look1', 'relexed', I(0), I(0), 'stepOk', 'err') : ret('oldToks', 'oldTk', 'relexed', I(0), I(0), 'err')]),
         if_(eq(len('scratch'), 'before'), [BREAK]),
         ...stepToks(m, 'scratch', [
           push('win', metaOf(m, 't')),
@@ -1163,7 +1176,7 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
         fns.push({ name, doc: '', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int'], body: [], extern: true });
       }
       fns.push(...(m.look.arms.length ? [readsBeforeFn(m)] : []), ...(m.look.over.length ? [overEndFn(m, u)] : []), inReachFn(m, u));
-      fns.push(readToFn(m), walkReadsFn(), lookSpliceFn(), lookOkFn());
+      fns.push(readToFn(m), walkReadsFn(), readsAnchorFn(), lookSpliceFn(), lookOkFn());
     }
     if (m.inert) fns.push(inertStartFn(m));
     fns.push(relexSpliceFn(), windowRelexStepFn(m), checkEditsFn());
