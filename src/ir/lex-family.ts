@@ -685,40 +685,66 @@ export const readEndName = (tok: string): string => `lexReadEnd${ident(tok)}`;
  *  another candidate: its candidates in order up to the last such one (`tok` null for
  *  punctuation), that one with the name of its read-end routine, of the source and a position, (the exclusive
  *  end of what its failed attempt at p read). `over`: the tokens whose match can read past their
- *  end + 1. `reach`: every unit any of those reads can go past. */
+ *  end + 1. `reach`: every unit any of those reads can go past.
+ *  With `total`, the plan of the total lexer (the emit option `recovery`): its arms are tried in its own
+ *  order, the scanned tokens, then the unterminated forms (`open`: a token of the kind `tok`, flagged, made
+ *  where that kind's own scan failed), then the punctuation; and every arm ends in a token (the character
+ *  no token begins with), so a failed attempt decides a token wherever it is in its arm. */
 export type LookPlan = {
-  arms: { units: number[] | null; cands: { tok: string | null; readEnd: string | null }[] }[];
+  arms: { units: number[] | null; cands: { tok: string | null; open: boolean; readEnd: string | null }[] }[];
   over: { tok: string; trig: CSet; examined: CSet }[];
   reach: CSet;
+  // (total) the kinds with an unterminated form
+  opens: string[];
 };
+// An unterminated form's scan (lexScanFamily(ir, true)), as a token whose read bounds tokLook and readEnd take.
+const openTok = (t: LexTok): LexTok => ({ kind: 'pattern', name: `${t.name}_open`, pattern: openForm(t)!, skip: t.skip });
 const lookPlans = new WeakMap<ParserIR, LookPlan>();
-export function lexLookPlan(ir: ParserIR): LookPlan {
-  const known = lookPlans.get(ir);
+const totalLookPlans = new WeakMap<ParserIR, LookPlan>();
+export function lexLookPlan(ir: ParserIR, total = false): LookPlan {
+  const cache = total ? totalLookPlans : lookPlans;
+  const known = cache.get(ir);
   if (known) return known;
-  const plan: LookPlan = { arms: [], over: [], reach: [] };
-  lookPlans.set(ir, plan);
+  const plan: LookPlan = { arms: [], over: [], reach: [], opens: [] };
+  cache.set(ir, plan);
   // Only the windowed relex keeps tokens before an edit.
   if (!relexMode(ir).window) return plan;
   const toks = scannedTokens(ir);
-  const looks = toks.map(tokLook);
-  // The candidate order of every target's dispatch: the scanned tokens, then the punctuation.
-  const firsts = [...toks.map(lexTokFirstBytes), ...ir.puncts.map(punctFirstBytes)];
+  const opens = total ? openTokens(ir) : [];
+  plan.opens = opens.map((t) => t.name);
+  // The candidate order of every target's dispatch: the scanned tokens, (a total lex) the unterminated forms,
+  // then the punctuation (target-*.ts buildLexCandidates).
+  const cands: LexTok[] = [...toks, ...opens.map(openTok)];
+  const looks = cands.map(tokLook);
+  const firsts = [...cands.map(lexTokFirstBytes), ...ir.puncts.map(punctFirstBytes)];
   const { arms, fallbackIndices } = buildLexDispatchPlan(firsts);
   let reachSet: CSet = [];
   // A failed candidate decides a token only if another one may still match after it: a later
-  // candidate of the arm, or, for a non-ASCII unit, the Unicode identifier fallback.
+  // candidate of the arm, or, for a non-ASCII unit, the Unicode identifier fallback; in a total lex
+  // always (the character no token begins with is a token).
   const armOf = (units: number[] | null, idx: number[], after: boolean): void => {
-    const noted = idx.map((i, k) => i < toks.length && looks[i]!.failRead > FREE_FAIL && (k < idx.length - 1 || after));
+    const noted = idx.map((i, k) => i < cands.length && looks[i]!.failRead > FREE_FAIL && (k < idx.length - 1 || after || total));
     const lastNoted = noted.lastIndexOf(true);
     if (lastNoted < 0) return;
     plan.arms.push({
       units,
-      cands: idx.slice(0, lastNoted + 1).map((i, k) => ({ tok: i < toks.length ? toks[i]!.name : null, readEnd: noted[k] ? readEndName(toks[i]!.name) : null })),
+      cands: idx.slice(0, lastNoted + 1).map((i, k) => (i < toks.length ? { tok: toks[i]!.name, open: false, readEnd: noted[k] ? readEndName(toks[i]!.name) : null }
+        : i < cands.length ? { tok: opens[i - toks.length]!.name, open: true, readEnd: noted[k] ? readEndName(cands[i]!.name) : null }
+        : { tok: null, open: false, readEnd: null })),
     });
     for (let k = 0; k <= lastNoted; k++) if (noted[k]) reachSet = union(reachSet, looks[idx[k]!]!.examined);
   };
   for (const a of arms) armOf(a.bytes, a.indices, false);
   armOf(null, fallbackIndices, !!ir.identToken);
+  // An unterminated token's own match is not checked (plan.over holds the scanned tokens' matches): its form
+  // is its kind's pattern without the closer (openForm), so its scan reads nothing that its kind's failed
+  // scan before it, checked in the same arm, does not read. Proved here for the reads that may pass its end + 1.
+  for (const t of opens) {
+    const o = tokLook(openTok(t)), k = tokLook(t);
+    if (o.over > FREE_OVER && o.trig.length > 0 && (k.failRead <= FREE_FAIL || intersect(o.examined, complement(k.examined)).length > 0)) {
+      throw new Error(`lex-family: ${t.name}'s unterminated form can read past its end + 1 where ${t.name}'s failed scan does not; the total relex does not check that read`);
+    }
+  }
   toks.forEach((t, i) => {
     const l = looks[i]!;
     if (l.over > FREE_OVER && l.trig.length > 0) { plan.over.push({ tok: t.name, trig: l.trig, examined: l.examined }); reachSet = union(reachSet, l.examined); }
@@ -1685,6 +1711,12 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
     const noted = new Set(lexLookPlan(ir).arms.flatMap((a) => a.cands.filter((c) => c.readEnd).map((c) => c.tok!)));
     // (a text token's read-end routine may be the frame step's already)
     for (const t of scannedTokens(ir)) if (noted.has(t.name) && !b.fns.some((f) => f.name === readEndName(t.name))) b.fns.push(b.readEnd(t));
+    // the total relex's (relex-family.ts relexTotalFns): its plan notes more failed scans, the unterminated forms' too
+    if (open) {
+      const tot = lexLookPlan(ir, true).arms.flatMap((a) => a.cands.filter((c) => c.readEnd));
+      for (const t of scannedTokens(ir)) if (tot.some((c) => !c.open && c.tok === t.name) && !b.fns.some((f) => f.name === readEndName(t.name))) b.fns.push(b.readEnd(t));
+      for (const t of openTokens(ir)) if (tot.some((c) => c.open && c.tok === t.name)) b.fns.push(b.readEnd(openTok(t)));
+    }
     if (open) for (const t of openTokens(ir)) {
       const doc = `${t.name} without its closer (an unterminated ${t.name}): where it ends.`;
       // A form that runs to the end of input needs only its opener (and guard) matched.
