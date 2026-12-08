@@ -723,13 +723,14 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   row per node made at a site; `planSites` in `src/ir/parser-ir.ts`, the table in
   `src/ir/reuse-family.ts`) and the older top-level entry reuse (`reusePlanOf`, `entryShell`,
   `EntryMeta`, each target's `tryReuseW`). Sites decide for a grammar without a top-level plan in
-  every target (html, the Vue fixtures: nested sites) and, in the TypeScript and Go targets, for a
-  grammar whose entry rule is one repetition of rule calls (plan A: javascript, typescript, …: the
-  entry group, one row per iteration, adopted in runs; in Go in both engines). The older mechanism
-  still decides plan A in Rust, and plan B (a head and token-led segments: envspec, envtpl) in all
-  three. Exit: `land/tree-reuse-unify` moves Rust and plan B to sites and deletes the older
-  mechanism; until then a pinned reuse count that differs between the two is written twice
-  (`reusedSites` in `test/portable-edits.ts`).
+  every target (html, the Vue fixtures: nested sites) and, in every target, for a grammar whose
+  entry rule is one repetition of rule calls (plan A: javascript, typescript, …: the entry group,
+  one row per iteration, adopted in runs; in Go in both engines, in Rust over any Builder with
+  `SUPPORTS_SHIFT`). The older mechanism still decides plan B (a head and token-led segments:
+  envspec, envtpl) in all three. Exit: `land/tree-reuse-unify` moves plan B to sites and deletes the
+  older mechanism. The Rust Builder trait keeps `validate_entries` / `entry_meta` and `EntryMeta`
+  (a third-party builder implements them); the document validates the entry group's rows through
+  `validate_entries`; `entry_meta` and `note_look` are no longer called by the engine.
 - Tree reuse works only between two texts that both parse strictly. An edit that passes through a
   rejected text (a tag half typed) parses the next accepted text afresh, each time; through
   `createTotalDoc` a recovered tree is never reused, and neither is one whose text has a lexer
@@ -762,6 +763,9 @@ tree holds of it now; the node list also allows the last fresh parse's count.
 - Rust: a node the builder drops (`present` false) makes no site row and cuts the rows under it; no printed builder
   drops nodes, so that path is reached by none and untested. Exit: the first printed builder that drops nodes tests
   it, or the path is removed.
+- Rust: in an entry group an iteration whose node the builder dropped makes a row of kind 0 (its tokens, no
+  slot; adopted, it pushes nothing); no Builder with `SUPPORTS_SHIFT` in the gates drops nodes, so that path is
+  untested in Rust (Go's is reached through its builder engine). Trigger: as the line above.
 - In the portable lexers every region feature is carried (`ElementPlan`, the root region included:
   `tagStart`, `rawText[].unless`, `textTokens`, `directives`; the shared routines
   `lexElTagStart`, `lexElTextStop`, `lexElTrivia`, `lexElDirOpen` / `lexElDirCont`); a raw-text grammar that also declares a type-parameter signature is

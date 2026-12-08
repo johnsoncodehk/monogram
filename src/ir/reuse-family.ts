@@ -10,11 +10,10 @@
 // per-edit array, 25f7e51).
 //
 // TRANSITION: this top-level mechanism (EntryMeta, REUSE_FNS, each target's tryReuseW) serves the
-// grammars with a ReusePlan in the Rust target, and plan B in the TypeScript and Go targets; those
-// two print plan A as an entry group of reuse sites (ENTRY_SITE_FNS below), and a grammar without a
-// plan uses nested reuse sites (SITE_FNS). Exit: Rust moves in the next step of
-// land/tree-reuse-unify, plan B with it; then everything above "REUSE SITES" is deleted
-// (parser-ir.ts reusePlanOf).
+// grammars with plan B in the three targets; they print plan A as an entry group of reuse sites
+// (ENTRY_SITE_FNS below), and a grammar without a plan uses nested reuse sites (SITE_FNS). Exit:
+// plan B moves in the next step of land/tree-reuse-unify; then everything above "REUSE SITES" is
+// deleted (parser-ir.ts reusePlanOf).
 //
 // Boundary: the parse of one entry, the shifting of adopted handles and the building of the new
 // root are each target's engine and builder; this family decides which entries are kept, where

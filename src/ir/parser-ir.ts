@@ -692,12 +692,11 @@ function reuseLoopSeq(step: Step): { loopTok: string; loopRule: string } | null 
   return { loopTok: a.name, loopRule: (b.steps[0] as { t: 'rule'; name: string }).name };
 }
 
-// TRANSITION (ref-exceptions: callers move in more than one change): the TypeScript and Go targets
-// print plan A as an entry group of reuse sites (SitePlan.entry below, made from this same shape
-// test); the Rust target still prints the top-level mechanism from this plan, for A and B, and the
-// TypeScript and Go targets for B. One mechanism decides per grammar and target. Exit: Rust moves in
-// the next step of land/tree-reuse-unify, plan B with it; then this function's result is only
-// SitePlan.entry and ParserIR.reuse is deleted (docs/REGIONS.md "Owed").
+// TRANSITION (ref-exceptions: callers move in more than one change): the three targets print plan A
+// as an entry group of reuse sites (SitePlan.entry below, made from this same shape test); plan B
+// is still printed with the top-level mechanism from this plan in all three. One mechanism decides
+// per grammar and target. Exit: plan B moves in the next step of land/tree-reuse-unify; then this
+// function's result is only SitePlan.entry and ParserIR.reuse is deleted (docs/REGIONS.md "Owed").
 function reusePlanOf(rules: RuleIR[], entryName: string): ReusePlan | null {
   const entry = rules.find((r) => r.name === entryName);
   if (!entry || entry.kind !== 'rd' || entry.alts.length !== 1) return null;
@@ -773,9 +772,9 @@ function reusePlanOf(rules: RuleIR[], entryName: string): ReusePlan | null {
 // sites in such grammars.
 // TRANSITION (ref-exceptions: callers move in more than one change): the top-level mechanism
 // (reusePlanOf, entryShell, EntryMeta, the reuse family's entry functions, each target's
-// tryReuseW) decides for every grammar with a ReusePlan, sites for every grammar without one;
-// never both in one grammar. Exit: landing 4, `land/tree-reuse-unify`, expresses plans A and B as
-// sites in the entry repetition and deletes the top-level mechanism (docs/REGIONS.md "Owed").
+// tryReuseW) decides for every grammar with plan B, sites (an entry group, or nested sites) for
+// every other grammar; never both in one grammar. Exit: `land/tree-reuse-unify` expresses plan B
+// as sites in the entry repetition and deletes the top-level mechanism (docs/REGIONS.md "Owed").
 export type SitePlan = { rules: string[]; refused: { rule: string; why: string }[]; entry: { gid: number; rules: string[] } | null };
 const subSteps = (s: Step): Step[][] => {
   switch (s.t) {
