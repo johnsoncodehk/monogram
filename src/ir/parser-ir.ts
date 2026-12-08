@@ -722,11 +722,16 @@ export type IndentPlan = {
 // site step adopts or records there, and each of its frames that undoes puts the table's length
 // back to what it was when the frame opened (a local of the frame: no checkpoint carries it). The
 // plain form of every rule, and the checkpoint, are those of a grammar without sites.
-// LIMIT (owed, docs/REGIONS.md): none in a grammar with a Pratt rule or a template either. The
-// recording form's frames are those of rd rules, and only for them is it proven that the table's
-// length is put back wherever the nodes are undone (a Pratt frame's nud / led, the operand re-bind
-// and a template's frame are not); the three targets keep one plan. Exit: landing 4, which needs
-// sites in such grammars.
+// STATEMENT-LEVEL SITES (every target): the conditions on a callee are that it is an rd rule and
+// nothing else. "Reaches a Pratt rule" is no refusal: a recording form is never called from a
+// Pratt frame, a template's frame, a lookahead or a re-bind (they call the plain forms), so the
+// rows stop at a Pratt call and the frames that must put the table back are rd frames. "Reads the
+// inherited context word" is no refusal: the word is part of a row's key (SitePlan.word; key =
+// row id | word << SITE_WORD_SHIFT), so a node is reused only under the word it was parsed under.
+// A grammar with an entry group then has nested sites below it (javascript: statements in a
+// block, class members, switch cases), their ids after the group's (SitePlan.base), and the same
+// in-repetition calls in Pratt rules' bodies carry the mark too (inert there: a mark makes a step
+// "another step" to shareSteps, and without it one shared plain function would be printed twice).
 // An entry group: `gid` the row id of the repetition's iterations (ENTRY_GID); `rules` the rules an
 // iteration is one call of (plan A), empty when an iteration is a token-led segment (plan B); `head`
 // the row id of plan B's head (`opt(headRule)` before the repetition: a site outside a repetition,
@@ -735,7 +740,9 @@ export type IndentPlan = {
 // when it follows), so its row can be a HEAD row (kind 3) after its slot rows (reuse-family.ts).
 export type EntryGroup = { gid: number; rules: string[]; head: number | null; multi: boolean };
 export const ENTRY_GID = 1, ENTRY_HEAD_GID = 2;
-export type SitePlan = { rules: string[]; refused: { rule: string; why: string }[]; entry: EntryGroup | null };
+export type SitePlan = { rules: string[]; refused: { rule: string; why: string }[]; entry: EntryGroup | null; base: number; word: boolean };
+/** A row's key (its rid cell): the row id plus, in a plan whose rows are keyed by the context word (SitePlan.word), the word shifted by this. */
+export const SITE_WORD_SHIFT = 8;
 const subSteps = (s: Step): Step[][] => {
   switch (s.t) {
     case 'star': return [[s.step]];
@@ -771,9 +778,10 @@ function entryGroupOf(rules: RuleIR[], entryName: string): EntryGroup | null {
   for (const c of calls) if (c.t === 'rule' && (c.acc !== undefined || c.dfix !== undefined)) throw new Error(`reuse sites: the entry rule ${entryName} calls ${c.name} as a target-context child or a demand twin`);
   return group;
 }
-function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null): SitePlan | null {
-  if (entry !== null) return { rules: [], refused: [], entry };
-  if (off !== null) return null;
+function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null, entryName: string): SitePlan | null {
+  // Nested row ids follow the entry group's (ENTRY_GID, ENTRY_HEAD_GID).
+  const base = entry !== null ? ENTRY_HEAD_GID : 0;
+  if (off !== null) return entry !== null ? { rules: [], refused: [], entry, base, word: false } : null;
   const byName = new Map(rules.map((r) => [r.name, r]));
   const rds = rules.filter((r): r is RdRule => r.kind === 'rd');
   // The rules a rule calls (a template token's hole rule included).
@@ -785,8 +793,6 @@ function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null
     for (let more = true; more;) { more = false; for (const r of rds) if (!set.has(r.name) && seed(r, (n) => set.has(n) || !byName.has(n))) { set.add(r.name); more = true; } }
     return set;
   };
-  // Reaches a Pratt rule (the seed set: every rule that is not rd).
-  const pratt = fix((r, has) => [...calls.get(r.name)!].some(has));
   // Reads the inherited context word.
   const ctxIn = (steps: Step[], has: (n: string) => boolean): boolean => steps.some((s) => s.t === 'when' || s.t === 'aheadCtx' || ((s.t === 'rule' || s.t === 'ruleBp') && has(s.name)) || (s.t === 'tok' && s.hole !== undefined && has(s.hole)) || (!(s.t === 'ctx' && s.keep === 0) && subSteps(s).some((b) => ctxIn(b, has))));
   const ctx = fix((r, has) => r.alts.some((a) => ctxIn(a, has)));
@@ -802,7 +808,9 @@ function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null
     }
     return false;
   };
-  const mk = fix((r, has) => r.alts.some((a) => mkIn(a, has, false, false)));
+  // (a grammar without a `mkTest` step has no register to read; with one, a Pratt rule is taken to read it)
+  const hasMk = (st: Step): boolean => st.t === 'mkTest' || stepKids(st).some(hasMk);
+  const mk = rules.some((r) => ruleBodies(r).some((body) => body.some(hasMk))) ? fix((r, has) => r.alts.some((a) => mkIn(a, has, false, false))) : new Set<string>();
   const why = (name: string): string | null => {
     const r = byName.get(name);
     if (!r || r.kind !== 'rd') return 'a Pratt rule';
@@ -810,13 +818,11 @@ function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null
     if (r.altForm !== undefined) return 'carries an assignment-target form';
     if (r.pick !== undefined) return 'a pick rule';
     if (r.emptyAlt !== undefined) return 'has the entry\'s empty alternative';
-    if (pratt.has(name)) return 'reaches a Pratt rule';
-    if (ctx.has(name)) return 'reads the inherited context word';
     if (mk.has(name)) return 'reads the inherited element-name register';
     return null;
   };
   // The candidates: each rule step in a repetition's body, with the rule whose body holds it.
-  const plan: SitePlan = { rules: [], refused: [], entry: null };
+  const plan: SitePlan = { rules: [], refused: [], entry, base, word: false };
   const cands: { step: Step & { t: 'rule' }; inRule: string }[] = [];
   const refuse = (rule: string, w: string): void => { if (!plan.refused.some((x) => x.rule === rule)) plan.refused.push({ rule, why: w }); };
   const find = (steps: Step[], inStar: boolean, inRule: string): void => {
@@ -830,7 +836,8 @@ function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null
       else for (const b of subSteps(s)) find(b, false, inRule);
     }
   };
-  for (const r of rds) for (const a of r.alts) find(a, false, r.name);
+  // (the entry group's repetition is one site per iteration already: its calls are not sites of their own)
+  for (const r of rds) if (entry === null || r.name !== entryName) for (const a of r.alts) find(a, false, r.name);
   // Granularity: a row is kept for a CONTAINER only, a callee whose own parse can reach a site (the
   // reuse tree's inner nodes: an element, not an attribute). A callee that holds none is re-parsed
   // with the node around it, reading only its own tokens; a row per such node would cost every
@@ -846,9 +853,22 @@ function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null
   for (const c of cands) {
     if (!kept.has(c.step.name)) { refuse(c.step.name, 'holds no site itself (not a container)'); continue; }
     if (!plan.rules.includes(c.step.name)) plan.rules.push(c.step.name);
-    c.step.site = plan.rules.indexOf(c.step.name) + 1;
+    c.step.site = base + plan.rules.indexOf(c.step.name) + 1;
   }
-  return plan.rules.length > 0 || plan.refused.length > 0 ? plan : null;
+  // The same call in a Pratt rule's repetition carries the mark too, though no recording form runs
+  // there (a Pratt frame calls the plain forms): a marked step is another step to shareSteps, and
+  // the plain forms of a grammar must not depend on which of its repetitions record.
+  const markOnly = (steps: Step[], inStar: boolean): void => {
+    for (const s of steps) {
+      if (s.t === 'rule' && inStar && s.acc === undefined && s.dfix === undefined && plan.rules.includes(s.name)) s.site = base + plan.rules.indexOf(s.name) + 1;
+      if (s.t === 'star') markOnly([s.step], true);
+      else if (s.t === 'seq' || s.t === 'alt') for (const b of subSteps(s)) markOnly(b, inStar);
+      else for (const b of subSteps(s)) markOnly(b, false);
+    }
+  };
+  for (const r of rules) if (r.kind !== 'rd') for (const body of ruleBodies(r)) markOnly(body, false);
+  plan.word = plan.rules.some((n) => ctx.has(n));
+  return plan.rules.length > 0 || plan.refused.length > 0 || entry !== null ? plan : null;
 }
 /** The ints of one row of the site table (reuse-family.ts lays them out; a target's engine sizes its table by it). */
 export const SITE_W = 10;
@@ -1933,7 +1953,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   const assignTargets = planAssignTargets(grammar, rules);
   // Reuse sites mark their steps before steps are shared too. Never both mechanisms in one grammar.
   const group0 = entryGroupOf(rules, findEntryRule(grammar));
-  const sites = planSites(rules, group0 !== null ? 'an entry group' : indent ? 'an indent grammar' : memo.length ? 'a measure memo' : rules.some((r) => r.kind !== 'rd') ? 'a Pratt rule' : tpl ? 'a template' : null, group0);
+  const sites = planSites(rules, indent ? 'an indent grammar' : memo.length ? 'a measure memo' : group0 !== null && group0.multi ? 'a multi-slot entry group' : null, group0, findEntryRule(grammar));
   const shared = shareSteps([
     ...rules.flatMap(printedBodies),
     ...lookaheads,
@@ -2037,7 +2057,7 @@ export type StepLowering = {
   // form: that rule's own repetition and head are the group's (printed in place even when the step
   // is shared), and its inner() has none, so everything inside a site is the plain form.
   iter?(body: string, gid: number): string;
-  site?(name: string, rid: number): string;       // a reuse site's call of rule `name` (Step.site: row id rid); absent: the form records no row (a recognizing form, a shape build) and prints the plain call
+  site?(name: string, rid: number, run?: boolean): string;   // run: the call is a repetition's whole body (its iterations follow one another with nothing between: a site may take a run of them)       // a reuse site's call of rule `name` (Step.site: row id rid); absent: the form records no row (a recognizing form, a shape build) and prints the plain call
   ruleBp(name: string, bp: number): string;      // only a Pratt rule is called at a binding power
   // Declared target contexts (assign-targets.ts; absent: the target does not print them): a
   // container's child call `call` whose form must have the pass bits `mask`; the call that clears a
@@ -2120,7 +2140,11 @@ export function stepBody(s: Step, L: StepLowering): string {
       const c = s.dfix !== undefined ? need(L.dfix, 'dfix')(c0, s.dfix) : c0;
       return s.acc !== undefined ? need(L.acc, 'acc')(c, s.acc) : c;
     }
-    case 'star': { const b = stepExpr(s.step, L.inner()); return L.star(L.iter ? L.iter(b, ENTRY_GID) : b, s.guard ?? null, markOf(s)); }
+    case 'star': {
+      const I = L.inner(), st = s.step;
+      const b = st.t === 'rule' && st.site !== undefined && I.site ? I.site(st.name, st.site, true) : stepExpr(st, I);
+      return L.star(L.iter ? L.iter(b, ENTRY_GID) : b, s.guard ?? null, markOf(s));
+    }
     // On the entry rule's recording form (L.iter) an `opt` is plan B's head: a site of its own row id.
     case 'opt': { const I = L.inner(), b = s.steps.map((x) => stepExpr(x, I)).join(' && '); return L.opt(L.iter ? L.iter(b, ENTRY_HEAD_GID) : b, s.guard ?? null, markOf(s)); }
     case 'sep': { const I = L.inner(); return L.sep(`${s.accSep ? `${need(I.accSep, 'accSep')()} && ` : ''}${stepExpr(s.elem, I)}`, s.delim, s.guard ?? null, markOf(s)); }
@@ -2839,6 +2863,17 @@ function formsOf(rules: RuleIR[], lookaheads: Alt[], nShared: number, entry: str
     }
     // A document's parse enters the entry rule's recording form; a site no parse reaches would be a plan that does nothing.
     if (!siteRules.has(entry)) throw new Error(`reuse sites: no site is reachable from the entry rule ${entry}`);
+    // A recording form is called from a recording form only (a Pratt rule, a template hole and a lookahead call the plain
+    // one): the rules the entry's recording form reaches through rd rules' calls; no other is printed.
+    const live = new Set<string>();
+    const reachS = (name: string): void => {
+      if (live.has(name) || !siteRules.has(name)) return;
+      live.add(name);
+      const walk = (st: Step): void => { if (st.t === 'rule') reachS(st.name); stepKids(st).forEach(walk); };
+      for (const alt of (byName.get(name) as RdRule).alts) alt.forEach(walk);
+    };
+    reachS(entry);
+    for (const n of [...siteRules]) if (!live.has(n)) siteRules.delete(n);
   }
   const siteShared = new Array<boolean>(nShared).fill(false);
   const markSite = (s: Step): void => {

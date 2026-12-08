@@ -10,7 +10,7 @@ import type { Grammar } from '../src/grammar/types.ts';
 import { compileTokenizer, lexSpecOf } from '../src/interpreter/lexer.ts';
 import { HOLE_EDIT_DOCS, LOOK_EDIT_DOCS } from './relex-edit-docs.ts';
 import { CTX_DOCS, ctxEdits } from './context-cases.ts';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { applyEdits, finish, gate, prepareAll, selectedCases, type Align, type EditBatch, type Runner, type Total, type TotalState } from './portable-harness.ts';
 import { QUICK } from './check-targets.ts';
 const QUICK_EDIT_STRIDE = 3;
@@ -85,6 +85,46 @@ type EditScenario = {
   /** Long arena session: assert treeEq after every cumulative batch prefix. */
   longSession?: boolean;
 };
+// Statements nested in one function: an edit in one of them re-parses that one (and the nodes around it).
+const nestLets = (n: number): string => Array.from({ length: n }, (_, i) => `  let v${i} = g(${i});\n`).join('');
+const nestFnInit = `function f() {\n${nestLets(30)}}\nh();\n`;
+const nestClassInit = `class C {\n${Array.from({ length: 20 }, (_, i) => `  m${i}() { a; b; }\n`).join('')}}\nh();\n`;
+const nestSwitchInit = `switch (k) {\n${Array.from({ length: 20 }, (_, i) => `  case ${i}: p(${i}); break;\n`).join('')}}\nh();\n`;
+const NEST_SCENARIOS: EditScenario[] = [
+  // An edit inside one nested statement / class member / switch case: the others are reused.
+  { init: nestFnInit, batches: [[[nestFnInit.indexOf('g(15)') + 2, nestFnInit.indexOf('g(15)') + 4, '7']]], minReused: 29 },
+  { init: nestClassInit, batches: [[[nestClassInit.indexOf('m10() { a') + 8, nestClassInit.indexOf('m10() { a') + 9, 'x']]], minReused: 19 },
+  { init: nestSwitchInit, batches: [[[nestSwitchInit.indexOf('p(10)') + 2, nestSwitchInit.indexOf('p(10)') + 4, '7']]], minReused: 19 },
+  // MUST NOT REUSE. `*` / `async` typed on or deleted from the enclosing function: its body's
+  // statements were parsed under another context word (`yield (a)` / `await (a)` is a call or an
+  // operator), so none of them is reused; `d;` outside is.
+  { init: 'function f() {\n  yield\n  (a);\n  b;\n  c;\n}\nd;\n', batches: [[[8, 8, '*']]], reused: 1 },
+  { init: 'function* f() {\n  yield\n  (a);\n  b;\n  c;\n}\nd;\n', batches: [[[8, 9, '']]], reused: 1 },
+  { init: 'function f() {\n  await\n  (a);\n  b;\n  c;\n}\nd;\n', batches: [[[0, 0, 'async ']]], reused: 1 },
+  { init: 'async function f() {\n  await\n  (a);\n  b;\n  c;\n}\nd;\n', batches: [[[0, 6, '']]], reused: 1 },
+  // A statement that ends by reading the token after it (no `;`: `a = b` then `c` on the next
+  // line): an edit of that token makes it part of the statement, so the row before the edit is
+  // not reused although its tokens are unchanged; `d;` `e;` after it and `h();` are.
+  { init: 'function f() {\n  a = b\n  c;\n  d;\n  e;\n}\nh();\n', batches: [[[25, 25, '+']]], reused: 3 },
+];
+// Small nested documents for the exhaustive one-character edits (blocks, class bodies, switch
+// cases, bodies of async / generator functions whose statements read differently under another
+// context word, a statement that ends by reading the next one's first token): every `}` deleted,
+// every `*` / `async ` / `{` / `}` typed at every offset.
+const NEST_INS = ['{', '}', ';', '*', 'async ', '(', ')', '+', 'x', ' ', '\n', ':'];
+const NEST_EDIT_DOCS: { doc: string; ins: string[] }[] = [
+  'function f() { yield (a); { await (b); c } d }\nasync function* g() { e; { yield (h) } }\nk;',
+  'class C { m() { x; y } static { z } n = 1; *o() { yield (p); q } }\nr;',
+  'switch (k) { case 1: p; { q } break; default: r; s }\nfor (;;) { if (a) { b } else { c = d\ne; g } }\nh;',
+].map((doc) => ({ doc, ins: NEST_INS }));
+// (types: members of an interface and of an object type, a class and a function in a namespace)
+const NEST_EDIT_DOCS_TS: { doc: string; ins: string[] }[] = [
+  { doc: 'interface I { m(): void; get a(): T }\nnamespace N { class D<T> { private x: T; f(): void { let y: { k: 1; l(): T }; y } } }\nz;', ins: NEST_INS },
+];
+// (JSX: elements in nested statements, a block in an attribute's and a child's expression)
+const NEST_EDIT_DOCS_JSX: { doc: string; ins: string[] }[] = [
+  { doc: 'function f() { a; return <p q={() => { b; c }}>{g(() => { d; e })}<i/></p>; }\nh;', ins: [...NEST_INS, '<', '>', '/'] },
+];
 const htmlLargeInit = '<div class="a" id=\'x\' onclick="f(1)"><p hidden>some text</p><img src="a.png"></div>\n'.repeat(60);
 const htmlLargeEdit = htmlLargeInit.length / 2 + htmlLargeInit.indexOf('some') + 2;
 const vuesfcLargeInit = `<template>\n${'<div class="a" :id="x"><p v-if="ok">{{ msg }} some text</p><img src="a.png"></div>\n'.repeat(60)}</template>\n`;
@@ -205,7 +245,7 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
     { doc: 'k: |\n  t\nj: "q\n  r"\n# c\nm: n  \n  o\n', ins: INDENT_INS },
     { doc: '? a\n: [b,\n c]\n--- x\n...\n', ins: INDENT_INS },
   ],
-  typescriptreact: [
+  typescriptreact: [...NEST_EDIT_DOCS, ...NEST_EDIT_DOCS_TS, ...NEST_EDIT_DOCS_JSX,
     "let a = <p>It's {x} 50%</p>;\nlet b = 1;",
     'f(<a b={c > d}><i/>t</a>, `x${<b>y</b>}`);',
     'type F = <T>(x: T) => T;\nlet g = <T,>(y: T) => <q>{y}</q>;',
@@ -398,6 +438,13 @@ function oneCharEdits(doc: string, ins: string[] = ['x', ' ', '}', '{', '`', '$'
   }
   return out;
 }
+// The reuse an edit keeps, as a total that may only rise: per grammar and target, the rows reused
+// (the Doc's `reused`) summed over the grammar's edit sessions (EDIT_SCENARIOS, the validated run).
+// A change that makes a document re-parse more than before lowers a total and fails here; a gain
+// is recorded (ADOPT_COVERAGE_RECORD=1 writes the totals of the targets and grammars that ran).
+const COVERAGE_FILE = new URL('./adopt-coverage.json', import.meta.url);
+const ADOPT_COVERAGE = JSON.parse(readFileSync(COVERAGE_FILE, 'utf8')) as Record<string, Record<string, number>>;
+const RECORD_COVERAGE = process.env.ADOPT_COVERAGE_RECORD === '1';
 const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
   // An indent grammar with a reuse plan (test/fixtures/indententries.ts): a comment that replaces
   // white space of its length changes only the Indent's comment flag, which the item's
@@ -489,11 +536,14 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: 'x = a;\n`\\u`;\ny = 2;', batches: [[[5, 6, '']]] },
     ...CTX_EDITS,
     ...MALFORMED_EDITS,
+    ...NEST_SCENARIOS,
   ],
   // The same edits of the [Await]/[Yield] context (test/context-cases.ts) on the typescript grammar.
   typescript: [
     ...CTX_EDITS,
+    ...NEST_SCENARIOS,
   ],
+  typescriptreact: NEST_SCENARIOS,
   templatejs: [
     { init: '`a${x}b`;', batches: [[[4, 5, 'y']]] },
     { init: '`a${ {x} }b`;', batches: [[[6, 7, 'y']]] },
@@ -638,7 +688,7 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
     // against a fresh lex and parse) holds. Exhaustive, not random: a random edit rarely lands
     // inside a hole, where the relex window must not restart.
     if (HOLE_EDIT_GRAMMARS.has(c.grammar) || FRAME_EDIT_DOCS[c.grammar]) {
-      const sessions = (HOLE_EDIT_GRAMMARS.has(c.grammar) ? [...HOLE_EDIT_DOCS.map((doc) => ({ doc, ins: undefined as string[] | undefined })), ...LOOK_EDIT_DOCS] : FRAME_EDIT_DOCS[c.grammar]!.map((d) => (typeof d === 'string' ? { doc: d, ins: FRAME_INS } : d)))
+      const sessions = (HOLE_EDIT_GRAMMARS.has(c.grammar) ? [...HOLE_EDIT_DOCS.map((doc) => ({ doc, ins: undefined as string[] | undefined })), ...LOOK_EDIT_DOCS, ...NEST_EDIT_DOCS, ...(c.grammar === 'typescript' ? NEST_EDIT_DOCS_TS : [])] : FRAME_EDIT_DOCS[c.grammar]!.map((d) => (typeof d === 'string' ? { doc: d, ins: FRAME_INS } : d)))
         .flatMap(({ doc: init, ins }) => oneCharEdits(init, ins).map((e) => ({ init, e, final: init.slice(0, e[0]) + e[2] + init.slice(e[1]) })))
         // the quick tier's sample (CHECK_QUICK=1): one edit in QUICK_EDIT_STRIDE of the list, which runs
         // offset by offset, so the sample moves across offsets and inserted characters alike
@@ -748,7 +798,7 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
 
     const editScenarios = EDIT_SCENARIOS[c.grammar];
     if (editScenarios) {
-      let editOk = 0, alignOk = 0, fastOk = 0;
+      let editOk = 0, alignOk = 0, fastOk = 0, coverage = 0;
       const runEdit = (json: string) => r.edit(json, false);
       const runFast = (json: string) => r.edit(json, true);
       for (const sc of editScenarios) {
@@ -789,6 +839,7 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
             gate.failures++;
             console.log(`  ${c.grammar}/${r.label}: reused want>=${sc.minReused} got=${JSON.stringify(a.align.reused)}`);
           }
+          coverage += a.align.reused ?? 0;
           if (sc.maxReused !== undefined && (a.align.reused === undefined || a.align.reused > sc.maxReused)) {
             gate.failures++;
             console.log(`  ${c.grammar}/${r.label}: reused want<=${sc.maxReused} got=${JSON.stringify(a.align.reused)}`);
@@ -831,6 +882,16 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
       console.log(`  ${c.grammar}/${r.label}: ${editOk}/${editScenarios.length} edit-sessions ≡ fresh`);
       console.log(`  ${c.grammar}/${r.label}: ${alignOk}/${editScenarios.length} token-alignments ≡ oracle`);
       console.log(`  ${c.grammar}/${r.label}: ${fastOk}/${editScenarios.length} fast ≡ validated`);
+      // The rows the sessions above reused, in total: it may only rise (test/adopt-coverage.json).
+      const have = ADOPT_COVERAGE[c.grammar]?.[r.label];
+      if (RECORD_COVERAGE) (ADOPT_COVERAGE[c.grammar] ??= {})[r.label] = coverage;
+      else if (have === undefined || coverage < have) {
+        gate.failures++;
+        console.log(`  ${c.grammar}/${r.label}: the edit sessions reused ${coverage} rows in total, recorded ${have ?? 'nothing'}: reuse was lost (or the sessions changed: ADOPT_COVERAGE_RECORD=1 records the target that ran)`);
+      } else if (coverage > have) {
+        gate.failures++;
+        console.log(`  ${c.grammar}/${r.label}: the edit sessions reused ${coverage} rows in total, recorded ${have}: record the gain (ADOPT_COVERAGE_RECORD=1), so that losing it fails`);
+      } else console.log(`  ${c.grammar}/${r.label}: ${coverage} rows reused over the edit sessions = the recorded total`);
     }
   }
   for (const kind of new Set(totalStates.map((t) => t.kind))) {
@@ -846,4 +907,5 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
 }
 
 console.log(`  total document: ${treeless} edited states hold no tree, each where the total lex stops (an invalid escape in a template, an indent grammar's hard lexer error)`);
+if (RECORD_COVERAGE) writeFileSync(COVERAGE_FILE, `${JSON.stringify(Object.fromEntries(Object.keys(ADOPT_COVERAGE).sort().map((g) => [g, ADOPT_COVERAGE[g]])), null, 1)}\n`);
 finish('edited ≡ fresh (one-character edits, edit sessions)');

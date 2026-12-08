@@ -1,0 +1,77 @@
+{
+ "calc": {
+  "typescript": 282,
+  "go": 282,
+  "rust": 282
+ },
+ "envspec": {
+  "typescript": 779,
+  "go": 779,
+  "rust": 779
+ },
+ "envtpl": {
+  "typescript": 2,
+  "go": 2,
+  "rust": 2
+ },
+ "html": {
+  "typescript": 488,
+  "go": 488,
+  "rust": 488
+ },
+ "indententries": {
+  "typescript": 38,
+  "go": 38,
+  "rust": 38
+ },
+ "javascript": {
+  "typescript": 457,
+  "go": 457,
+  "rust": 457
+ },
+ "regexjs": {
+  "typescript": 121,
+  "go": 121,
+  "rust": 121
+ },
+ "sfc": {
+  "typescript": 298,
+  "go": 298,
+  "rust": 298
+ },
+ "sitemoves": {
+  "typescript": 28,
+  "go": 28,
+  "rust": 28
+ },
+ "templatejs": {
+  "typescript": 101,
+  "go": 101,
+  "rust": 101
+ },
+ "typescript": {
+  "typescript": 173,
+  "go": 171,
+  "rust": 171
+ },
+ "typescriptreact": {
+  "typescript": 156,
+  "go": 156,
+  "rust": 156
+ },
+ "vuesfc": {
+  "typescript": 362,
+  "go": 362,
+  "rust": 362
+ },
+ "vuetpl": {
+  "typescript": 725,
+  "go": 725,
+  "rust": 725
+ },
+ "yaml": {
+  "typescript": 0,
+  "go": 0,
+  "rust": 0
+ }
+}

@@ -15,7 +15,7 @@ import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { hasSites, hasEntrySites, SITE_W, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -91,7 +91,7 @@ const beatsRs = (d: Dispatch, pos: string, i: number) => d.ranked.includes(i) ? 
 const markRs = (d: Dispatch, i: number) => (d.marked.includes(i) ? ` bi = ${i};` : '');
 const biRs = (d: Dispatch) => (d.ranked.length ? ' let mut bi: i32 = -1;' : '');
 // Reuse sites (parser-ir.ts SitePlan): the row table (reuse-family.ts) and what a document keeps of it.
-const sitesRuntimeRs = (ir: ParserIR, shared: SharedAlgorithms): string => (ENTRY_SITES_RS ? entrySitesRuntimeRs(ir, shared) : nestedSitesRuntimeRs(ir, shared));
+const sitesRuntimeRs = (ir: ParserIR, shared: SharedAlgorithms): string => (FLAT_RS ? entrySitesRuntimeRs(ir, shared) : preSitesRuntimeRs(ir, shared));
 // An entry group's table: rows made by site_iter (one per iteration of the entry repetition), found
 // by a search on token end (site_seek: no start index) and adopted in runs (site_run); the rows this
 // parse adopted counted (ra). The table a parse fills (tb / th) and the one it reads (ob / oh) are
@@ -137,7 +137,7 @@ ${shared.siteFamily(ir).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
     }
     /// After it: an accepted parse's table is the document's (th cut to its rows: site_seek searches
     /// oh.len() rows; the nodes the edit reused are returned); a rejected one leaves the document none.
-    fn end(&mut self, accepted: bool, _toks: usize) -> usize {
+    fn end(&mut self, accepted: bool) -> usize {
         self.adopt = false;
         if !accepted { return 0; }
         self.th.truncate(self.tn); self.ok = true;
@@ -165,22 +165,31 @@ ${shared.siteFamily(ir).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
     }
 }
 `;
-const nestedSitesRuntimeRs = (ir: ParserIR, shared: SharedAlgorithms): string => `/// Reuse sites: a node a site made has a row (${SITE_W} ints: its tokens, the tokens its parse read, its
-/// span, its rule) and its handle. Rows are made only by the recording forms of the rules (sparse_<Rule>:
-/// a document's parse, begin .. end); the plain forms, which every other parse runs, make none.
-/// tn rows are alive: a recording-form frame that undoes puts tn back to what it was when the frame
-/// opened, so the rows are those of the site nodes built and not undone; where a longest match drops
-/// a beaten candidate and leaves its nodes in the builder, the winner's rows move down over its rows
-/// (rows_down).
-/// Between parses tb / th / ti are the document's table (ok: its text has a tree); during a parse
-/// ob / oh / oi are the table before the edit (adopt: nodes may be taken from it) and prefix / suf
-/// / td / bd the edit: the tokens kept before it, the first token after it, the token and text deltas.
+// Nested sites (rows in PRE-order, reuse-family.ts SITE_FNS), with or without an
+// entry group above them. The table a parse fills (tb / th) and the one it reads (ob / oh) are two
+// buffers: begin swaps them, so the table being filled is never the table being read.
+const preSitesRuntimeRs = (ir: ParserIR, shared: SharedAlgorithms): string => `/// Reuse sites: a node a site made has a row (${SITE_W} ints: its tokens, the tokens its parse read, its
+/// span, its key, its slot) and its handle. Rows are made only by the recording forms of the rules
+/// (sparse_<Rule>: a document's parse, begin .. end); the plain forms, which every other parse runs,
+/// make none. Rows are in PRE-order: a row's slot is taken when its site opens and filled when it
+/// closes, its sub-rows are the size - 1 rows after it, and token start ascends with the row
+/// (site_seek: one search finds the outermost row at a token). tn rows are alive: a recording-form
+/// frame that undoes puts tn back to what it was when the frame opened, so the rows are those of the
+/// site nodes built and not undone; where a longest match drops a beaten candidate and leaves its
+/// nodes in the builder, the winner's rows move down over its rows (rows_down).
+/// Between parses tb / th are the document's table (ok: its text has a tree); during a parse ob / oh
+/// are the table before the edit (adopt: nodes may be taken from it) and prefix / suf / td / bd the
+/// edit: the tokens kept before it, the first token after it, the token and text deltas. ra: the rows
+/// adopted before r_final (final; a row taken below the entry group is marked 16: site_count);
+/// r_hint: the old row after the last block adopted (site_seek starts there).${ENTRY_SITES_RS ? `
+/// r_marked: the end of the furthest old block site_shift marked in this edit (site_adopt's rest).` : ''}
 struct Sites<H> {
-    tb: Vec<i32>, th: Vec<H>, tn: usize, ti: Vec<isize>, ok: bool,
-    adopt: bool, ob: Vec<i32>, oh: Vec<H>, oi: Vec<isize>, prefix: isize, suf: isize, td: isize, bd: isize,
+    tb: Vec<i32>, th: Vec<H>, tn: usize, ok: bool,
+    adopt: bool, ob: Vec<i32>, oh: Vec<H>, prefix: isize, suf: isize, td: isize, bd: isize,
+    ra: usize, r_final: usize, r_hint: usize,${ENTRY_SITES_RS ? ' r_marked: usize,' : ''}
 }
 impl<H: Copy> Sites<H> {
-    fn new() -> Self { Sites { tb: Vec::new(), th: Vec::new(), tn: 0, ti: Vec::new(), ok: false, adopt: false, ob: Vec::new(), oh: Vec::new(), oi: Vec::new(), prefix: 0, suf: 0, td: 0, bd: 0 } }
+    fn new() -> Self { Sites { tb: Vec::new(), th: Vec::new(), tn: 0, ok: false, adopt: false, ob: Vec::new(), oh: Vec::new(), prefix: 0, suf: 0, td: 0, bd: 0, ra: 0, r_final: 0, r_hint: 0${ENTRY_SITES_RS ? ', r_marked: 0' : ''} } }
     fn site_room(&mut self, rows: isize) {
         let n = rows as usize * ${SITE_W};
         if n > self.tb.len() { let m = n + self.tb.len() / 2 + ${SITE_W * 64}; self.tb.resize(m, 0); }
@@ -193,56 +202,82 @@ impl<H: Copy> Sites<H> {
     fn site_old(&self, i: isize) -> isize { self.ob[i as usize] as isize }
     #[inline(always)]
     fn site_old_set(&mut self, i: isize, x: isize) { self.ob[i as usize] = x as i32; }
-${shared.siteFamily(ir).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
-    /// Rows mid.. (to the table's end) move down to lo, over the rows lo..mid of a candidate they beat.
+    /// Old rows from.. (rows of them) copied to rows at.. of the table as one block (room made before).
+    fn site_take(&mut self, from: isize, at: isize, rows: isize) {
+        let (f, a, n) = (from as usize * ${SITE_W}, at as usize * ${SITE_W}, rows as usize * ${SITE_W});
+        self.tb[a..a + n].copy_from_slice(&self.ob[f..f + n]);
+    }
+${shared.siteFamily(ir, undefined, rsNeed('rows_down') ? [] : ['siteMove']).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}${rsNeed('rows_down') ? `
+    /// Rows mid.. (to the table's end) move down to lo, over the rows lo..mid of a candidate they beat
+    /// (a recording longest match).
     fn rows_down(&mut self, lo: usize, mid: usize) {
         if mid == lo { return; }
         let hi = self.tn;
         if hi > mid { self.site_move(lo as isize, mid as isize, hi as isize); self.th.copy_within(mid..hi, lo); }
         self.tn = lo + hi - mid;
-    }
-    /// The row of node h, which a site's call of rule rid made over the tokens s0..pos (ext: one past
-    /// the furthest token it read; t0: the table's length before the call).
-    fn row(&mut self, h: H, rid: isize, s0: usize, pos: usize, ext: usize, t0: usize, off: u32, end: u32) {
-        let at = self.tn;
-        self.site_row(at as isize, s0 as isize, pos as isize, ext as isize, (at - t0 + 1) as isize, off as isize, end as isize, 0, 0, rid, 1);
-        self.th.truncate(at); self.th.push(h);
-        self.tn = at + 1;
-    }
-    /// Old row r and its sub-rows become the table's next rows, moved by the deltas: where the last
-    /// of them (r's own) starts in tb.
-    fn take(&mut self, r: isize, td: isize, bd: isize) -> usize {
-        let at = self.tn;
-        let size = self.site_copy(r, at as isize, td, bd) as usize;
-        let ru = r as usize;
-        self.th.truncate(at); self.th.extend_from_slice(&self.oh[ru + 1 - size..=ru]);
-        self.tn = at + size;
-        (at + size - 1) * ${SITE_W}
-    }
+    }` : ''}
     /// Before a document's parse: it records a table, and (adopt, and the document has one) takes
     /// nodes from the document's for the edit given.
     fn begin(&mut self, adopt: bool, prefix: usize, suf: usize, td: isize, bd: isize) {
         std::mem::swap(&mut self.tb, &mut self.ob);
         std::mem::swap(&mut self.th, &mut self.oh);
-        self.oi = std::mem::take(&mut self.ti);
         self.adopt = adopt && self.ok;
         self.ok = false;
         self.prefix = prefix as isize; self.suf = suf as isize; self.td = td; self.bd = bd;
-        self.tn = 0;
+        self.tn = 0; self.ra = 0; self.r_final = 0; self.r_hint = 0;${ENTRY_SITES_RS ? ' self.r_marked = 0;' : ''}
     }
-    /// After it: an accepted parse's table is the document's (the nodes the edit reused are
-    /// returned); a rejected one leaves the document none.
-    fn end(&mut self, accepted: bool, toks: usize) -> usize {
+    /// After it: an accepted parse's table is the document's (th cut to its rows: site_seek searches
+    /// oh.len() rows; the nodes the edit reused are returned); a rejected one leaves the document none.
+    fn end(&mut self, accepted: bool) -> usize {
         self.adopt = false;
         if !accepted { return 0; }
-        let (ti, adopted) = self.site_index(self.tn as isize, toks as isize);
-        self.ti = ti; self.ok = true;
-        adopted as usize
+        self.th.truncate(self.tn); self.ok = true;
+        self.ra + self.site_count(self.r_final as isize, self.tn as isize) as usize
     }
 }
+/// validate: the document's rows against its tree, before an edit's parse. Every row: its tokens and
+/// look, its size, its sub-rows (the rows after it) inside the row around them; a row with a node
+/// (kind 1): the node's tokens and span the row's (through the builder). The outermost rows: ${ENTRY_SITES_RS ? `the entry
+/// group's (row id ${ENTRY_GID}), partitioning the tokens in order, handed to the builder as the entry
+/// list (Builder::validate_entries: CstBuilder checks them against the root's children).` : 'in token order.'}
+fn assert_rows_vs_nodes<B: Builder>(b: &B, tb: &[i32], th: &[B::H]${ENTRY_SITES_RS ? ', root: B::H' : ''}) {
+    let toks: &[Tok] = match b.toks() { Some(t) => t, None => &[] };
+    let rows = th.len();
+    let mut open: Vec<usize> = Vec::new();
+    let mut prev_end = 0i32;${ENTRY_SITES_RS ? `
+    // (not named entries: test/bench-rust-profile/patch-count.ts reads that name as the old Parser field)
+    let mut ents: Vec<EntryMeta> = Vec::new();` : ''}
+    for i in 0..rows {
+        let o = i * ${SITE_W};
+        let t = &tb[o..o + ${SITE_W}];
+        let size = t[3] as usize;
+        while let Some(&q) = open.last() { if i >= q + tb[q * ${SITE_W} + 3] as usize { open.pop(); } else { break; } }
+        assert!(t[0] < t[1] && t[2] >= t[1], "tok span row {}", i);
+        assert!(size >= 1 && i + size <= rows && t[9] & 3 <= 1 && (t[9] & 3 == 1 || size == 1) && t[9] >> 2 == 0, "size row {}", i);
+        if t[9] & 3 == 1 {
+            let (ts, te) = b.tok_range(th[i]);
+            let (off, end) = b.span_of(th[i], toks);
+            assert!(ts as i32 == t[0] && te as i32 == t[1] && off as i32 == t[4] && end as i32 == t[5], "span row {}", i);
+        }
+        if let Some(&q) = open.last() {
+            let p = &tb[q * ${SITE_W}..q * ${SITE_W} + ${SITE_W}];
+            assert!(t[0] >= p[0] && t[1] <= p[1] && t[2] <= p[2] && i + size <= q + p[3] as usize${ENTRY_SITES_RS ? ` && t[8] & ${(1 << SITE_WORD_SHIFT) - 1} != ${ENTRY_GID}` : ''}, "sub-row {} outside row {}", i, q);
+        } else {${ENTRY_SITES_RS ? `
+            assert!(t[8] & ${(1 << SITE_WORD_SHIFT) - 1} == ${ENTRY_GID} && t[0] == prev_end, "entry row {}", i);
+            ents.push(EntryMeta { tok_start: t[0] as u32, tok_end: t[1] as u32, ext: t[2] as u32, off: t[4] as u32, end: t[5] as u32, kid_count: (t[9] & 3) as u32 });` : `
+            assert!(t[0] >= prev_end, "row {} before the row ahead of it", i);`}
+            prev_end = t[1];
+        }
+        open.push(i);
+    }${ENTRY_SITES_RS ? `
+    b.validate_entries(&ents, root);` : ''}
+}
 `;
+// validate: the document's rows against its tree before an edit's parse (a flat entry table: its
+// entries, Builder::validate_entries; nested rows: assert_rows_vs_nodes).
+const rowCheckRs = (b: string): string => `if self.validate && self.st.ok { if let Some(${FLAT_RS || ENTRY_SITES_RS ? 'r' : '_'}) = old_root { ${FLAT_RS ? `${b}.validate_entries(&self.st.entry_metas(), r);` : `assert_rows_vs_nodes(&${b}, &self.st.tb, &self.st.th${ENTRY_SITES_RS ? ', r' : ''});`} } }`;
 // The parser's side: a site's call of a rule (from a recording form), or an entry group's iteration.
-const siteFnsRs = (ir: ParserIR): string => (ENTRY_SITES_RS ? entrySiteFnsRs() : nestedSiteFnsRs(ir));
+const siteFnsRs = (): string => (FLAT_RS ? entrySiteFnsRs() : preSiteFnsRs());
 // A row's slot is what the iteration left on the child list: one handle (kind 1), or none when the
 // builder dropped the node (kind 0: the row adopts nothing but its tokens); its span the builder's
 // (span_of). After the edit an adopted handle is the builder's shift of it (a document records only
@@ -318,50 +353,150 @@ ${ENTRY_MULTI_RS ? `                // n slot rows (row id 0; the builder's hand
         self.st.ra += count;`}
         self.pos = self.st.tb[(tn + count) * ${SITE_W} - ${SITE_W - 1}] as usize;
     }`;
-const nestedSiteFnsRs = (ir: ParserIR): string => `
-    /// Old row r taken as the node at the position: its rows copied, the position after it. After
-    /// the edit its node is moved in place by the builder (site_shift: once per edit); None when
-    /// it cannot be taken.
-    fn site_adopt(&mut self, r: isize) -> Option<Spanned<B::H>> {
-        let ru = r as usize;
-        let (mut td, mut bd) = (0isize, 0isize);
-        if self.pos as isize >= self.st.suf && (self.st.td != 0 || self.st.bd != 0) {
-            let how = self.st.site_shift(r);
-            if how < 0 { return None; }
-            td = self.st.td; bd = self.st.bd;
-            if how > 0 { let h = self.b.shift(self.st.oh[ru], bd, td); self.st.oh[ru] = h; }
-        }
-        let q = self.st.take(r, td, bd);
-        let e = self.st.tb[q + 2] as usize;
-        if e > self.max_look { self.max_look = e; }
-        self.pos = self.st.tb[q + 1] as usize;
-        let h = self.st.oh[ru];
-        Some(${rsSpanned('h', 'self.st.tb[q + 4] as u32', 'self.st.tb[q] as u32', 'true')})
-    }
-    /// A site's call of rule rid (f: its recording form): the old row that starts here adopted, or the
-    /// call and its node's row (an empty node has none: nothing of it could be adopted; a node the
-    /// builder dropped has none, nor have the nodes under it), the look extent folded back.
-    fn site(&mut self, rid: isize, f: fn(&mut Self) -> Option<Spanned<B::H>>) -> Option<Spanned<B::H>> {
+// Nested sites in PRE-order (the parser's side of preSitesRuntimeRs): one site function for a rule's
+// call at a site and, in an entry group, for an iteration of the entry repetition (row id ENTRY_GID).
+// A slot is what the call left on the child list: one handle (kind 1), or none when the builder
+// dropped the node (kind 0: the row keeps its tokens, adopted it pushes nothing; the rows under it
+// are cut). After the edit an adopted handle is the builder's shift of it (a document records only
+// over a builder that shifts: B::SUPPORTS_SHIFT).
+const preSiteFnsRs = (): string => `
+    /// A site's call f of row id rid (a rule's recording form; in an entry group one iteration of the
+    /// entry repetition): the old row that starts here adopted (run: the site is a repetition's whole
+    /// body, and the rows of the iterations after it with it), else the call, its node's row made (an
+    /// empty node has none: nothing of it could be adopted); the look extent folded back.
+    fn site(&mut self, f: fn(&mut Self) -> bool, rid: isize, run: bool) -> bool {${SITE_WORD_RS ? `
+        // (the row's key: the row id and the context word the node is parsed under: its parse reads it)
+        let rid = rid | (self.ctx as isize) << ${SITE_WORD_SHIFT};` : ''}
         if self.st.adopt {
-            let oi = std::mem::take(&mut self.st.oi);
-            let (prefix, suf, td) = (self.st.prefix, self.st.suf, self.st.td);
-            let r = self.st.site_find(&oi, self.pos as isize, rid, prefix, suf, td);
-            self.st.oi = oi;
-            if r >= 0 { if let Some(fr) = self.site_adopt(r) { return Some(fr); } }
+            let (rows, prefix, suf, td, hint) = (self.st.oh.len() as isize, self.st.prefix, self.st.suf, self.st.td, self.st.r_hint as isize);
+            let r = self.st.site_seek(rows, self.pos as isize, rid, prefix, suf, td, hint);
+            if r >= 0 && self.site_adopt(r as usize, rid, run) { return true; }
         }
-        let s0 = self.pos; let t0 = self.st.tn;
+        let s0 = self.pos; let sb = self.scratch.len(); let tn0 = self.st.tn;
         let mut sv = self.max_look; if self.peek_end > sv { sv = self.peek_end; }
         self.look_reset();
-        let fr = f(self);
-        let mut ext = self.look_end(); if self.pos > ext { ext = self.pos; }
-        if let Some(n) = &fr { if self.pos > s0 {
-            if n.present { let (off, end) = self.b.span_of(n.h, &self.toks); self.st.row(n.h, rid, s0, self.pos, ext, t0, off, end); } else { self.st.tn = t0; }
-        } }
+        // (the node's row is slot tn0: taken now, filled below; the rows its parse makes follow it)
+        self.st.th.truncate(tn0); self.st.th.push(B::dummy_h());
+        self.st.tn = tn0 + 1;
+        let ok = f(self);
+        let mut ext = self.look_end(); if self.pos > ext { ext = self.pos; }${SITE_TF_RS ? `
+        // Nor has a node while the refused-piece register (tf) is at or past its first token: a row
+        // stands for its parse's tree, end and look, not for a piece the parse refused (reject_diag
+        // reads the register; a run that adopted the row would not have written it). It only rises.` : ''}
+        if ok && self.pos > s0${SITE_TF_RS ? ' && self.tf < s0 as isize' : ''} {
+            let (h, kind, off, end) = match self.scratch.len() - sb {
+                0 => { self.st.tn = tn0 + 1; (B::dummy_h(), 0, self.toks[s0].off, self.toks[self.pos - 1].end) }
+                1 => { let h = self.scratch[sb]; let (off, end) = self.b.span_of(h, &self.toks); (h, 1, off, end) }
+                n => panic!("reuse site: the call left {} children, not one node", n),
+            };
+            let size = self.st.tn - tn0;
+            self.st.site_row(tn0 as isize, s0 as isize, self.pos as isize, ext as isize, size as isize, off as isize, end as isize, 0, 0, rid, kind);
+            self.st.th[tn0] = h;
+        } else { self.st.tn = tn0; }
         self.max_look = if ext > sv { ext } else { sv };
-        fr
+        ok
     }
-${ir.sites!.rules.map((name, i) => `    /// A site's call of ${name}.
-    fn site_${name}(&mut self) -> Option<Spanned<B::H>> { self.site(${i + 1}, Parser::sparse_${name}) }`).join('\n')}`;
+    /// Old row r taken as the node at the position, and with it (run) the rows of the iterations after
+    /// it for as long as the site would adopt each: the next row (the row after r's sub-rows) starts
+    /// where the one before ends, has the site's key and passes site_seek's tests. Their rows are
+    /// copied as one block, each one's node pushed, the position after the last. After the edit each
+    /// node is moved in place (site_shift: once per edit; a row it refuses ends the run, and is parsed
+    /// when it is the first).${ENTRY_SITES_RS ? `
+    /// The counting: a row taken below the entry group may still be dropped (a longest match's loser,
+    /// a failed body), so it is marked (16) and counted where final (site_count); an entry-group row is
+    /// final when taken, and so is every row before it: there the marked rows since r_final are
+    /// counted, the run is counted without marks, and r_final moves past it.
+    /// An entry run needs no test per iteration where no row of it was shifted:
+    ///  before the edit, it ends at the first row (sub-rows included) whose parse read past the prefix:
+    ///  a sub-row's look lies inside its row's (validate: assert_rows_vs_nodes), so that row is an
+    ///  iteration's; the iterations follow one another and share the key (the context word is the
+    ///  entry rule's in every iteration: a context change is scoped to the call that makes it);
+    ///  rest: after the edit, when no old row from r on was shifted in this edit (r_marked): the new
+    ///  tokens from here are the old ones from row r and an iteration's parse depends on nothing
+    ///  before its first token, so every row from r on is taken.` : ''}
+    /// A run none of whose rows has sub-rows or a dropped node (nest 0) pushes its nodes as one block.
+    fn site_adopt(&mut self, r: usize, rid: isize, run: bool) -> bool {
+        let (rows, prefix) = (self.st.oh.len(), self.st.prefix);
+        let suf = self.pos as isize >= self.st.suf;
+        let moved = suf && (self.st.td != 0 || self.st.bd != 0);
+        let (td, bd) = if moved { (self.st.td, self.st.bd) } else { (0, 0) };${ENTRY_SITES_RS ? `
+        let rest = suf && rid == ${ENTRY_GID} && self.st.r_marked <= r;` : ''}
+        // (end: the last iteration's end; ext: the furthest look; nest: some row has sub-rows or no
+        // node; old coordinates)
+        let (mut e, mut end, mut ext, mut nest) = (r, 0i32, -1i32, 0i32);
+        ${ENTRY_SITES_RS ? `if rid == ${ENTRY_GID} && !suf {
+            while e < rows {
+                let o = e * ${SITE_W};
+                let (x, size, f) = (self.st.ob[o + 2], self.st.ob[o + 3], self.st.ob[o + 9]);
+                if e != r && x as isize > prefix { break; }
+                if x > ext { ext = x; }
+                nest |= (size - 1) | ((f & 3) ^ 1);
+                e += 1;
+            }
+        } else if rest {
+            e = rows;
+        } else ` : ''}{
+            while e < rows {
+                let o = e * ${SITE_W};
+                let (s, en, x, size, key) = (self.st.ob[o], self.st.ob[o + 1], self.st.ob[o + 2], self.st.ob[o + 3], self.st.ob[o + 8]);
+                if e != r && (s != end || key as isize != rid || (!suf && x as isize > prefix)) { break; }
+                if moved {
+                    let how = self.st.site_shift(e as isize);
+                    if how < 0 { break; }
+                    if how > 0 {
+                        if self.st.ob[o + 9] & 3 == 1 { let h = self.b.shift(self.st.oh[e], bd, td); self.st.oh[e] = h; }${ENTRY_SITES_RS ? `
+                        if e + size as usize > self.st.r_marked { self.st.r_marked = e + size as usize; }` : ''}
+                    }
+                }
+                if x > ext { ext = x; }
+                nest |= (size - 1) | ((self.st.ob[o + 9] & 3) ^ 1);
+                end = en;
+                e += size as usize;
+                if !run { break; }
+            }
+        }
+        if e == r { return false; }
+        let (tn, count) = (self.st.tn, e - r);${ENTRY_SITES_RS ? `
+        let mut mark = 16;
+        if rid == ${ENTRY_GID} {
+            self.st.ra += self.st.site_count(self.st.r_final as isize, tn as isize) as usize + count;
+            self.st.r_final = tn + count; mark = 0;
+        }
+        self.st.site_take_rows(r as isize, tn as isize, count as isize, td, bd, mark, !moved || rest);` : `
+        self.st.site_take_rows(r as isize, tn as isize, count as isize, td, bd, 16, !moved);`}
+        self.st.th.truncate(tn); self.st.th.extend_from_slice(&self.st.oh[r..e]);
+        let ${ENTRY_SITES_RS ? 'mut ' : ''}look = ext as isize + td;${ENTRY_SITES_RS ? `
+        if rest {
+            // (the rest's look and sub-rows read from the rows taken: a pass over rows just written)
+            for o in (tn * ${SITE_W}..(tn + count) * ${SITE_W}).step_by(${SITE_W}) {
+                let x = self.st.tb[o + 2] as isize; if x > look { look = x; }
+                nest |= (self.st.tb[o + 3] - 1) | ((self.st.tb[o + 9] & 3) ^ 1);
+            }
+            if moved { nest = 1; }
+        }` : ''}
+        let last;
+        if nest == 0 {
+            self.scratch.extend_from_slice(&self.st.th[tn..tn + count]);
+            last = self.st.tb[(tn + count) * ${SITE_W} - ${SITE_W - 1}];
+        } else {
+            // (a node pushed for each row that is not a sub-row${ENTRY_SITES_RS ? '; the rest after the edit: each moved now' : ''})
+            let (mut i, mut l) = (0usize, 0i32);
+            while i < count {
+                let o = (tn + i) * ${SITE_W};
+                if self.st.tb[o + 9] & 3 == 1 {
+                    let h = self.st.th[tn + i];${ENTRY_SITES_RS ? `
+                    let h = if rest && moved { let h = self.b.shift(h, bd, td); self.st.th[tn + i] = h; h } else { h };` : ''}
+                    self.scratch.push(h);
+                }
+                l = self.st.tb[o + 1];
+                i += self.st.tb[o + 3] as usize;
+            }
+            last = l;
+        }
+        if look > self.max_look as isize { self.max_look = look as usize; }
+        self.pos = last as usize; self.st.tn = tn + count; self.st.r_hint = e;
+        true
+    }`;
 // ── The two frames of a construct that may have to undo what it tried ──
 // Every one is printed by one of these, so what a frame costs in the output is decided here.
 // The checkpoint (position, scratch length, builder checkpoint) taken over the parser `p`, and the
@@ -382,6 +517,12 @@ let SITES_RS = false;
 let ENTRY_SITES_RS = false;
 // An entry group whose iteration can leave other than one child (EntryGroup.multi: plan B): head rows and slot rows.
 let ENTRY_MULTI_RS = false;
+// An entry group without nested sites (plan B, or no rule qualifies): its flat table (entrySitesRuntimeRs).
+let FLAT_RS = false;
+// Rows are keyed by the context word (SitePlan.word): key = row id | ctx << SITE_WORD_SHIFT.
+let SITE_WORD_RS = false;
+// A total parser of a grammar with a `cooked` template and nested sites: no row while the refused-piece register is past the row's first token.
+let SITE_TF_RS = false;
 let SITE_FORMS_RS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(), shared: [] };
 const sitesRs = (): boolean => SITES_RS && !SHAPE_RS;
 const entrySitesRs = (): boolean => ENTRY_SITES_RS && sitesRs();
@@ -412,6 +553,7 @@ let rsMacroUses = new Set<string>();
 const rsMacro = (form: 'cand' | 'cand_last' | 'cand_s' | 'cand_last_s' | 'undo' | 'undo_ne' | 'undo_s' | 'undo_ne_s' | 'clean' | 'nud'): string => {
   rsMacroUses.add(form);
   if (form.startsWith('undo')) rsLib('mark');
+  if (form === 'cand_s' || form === 'cand_last_s') rsLib('rows_down');
   return form === 'cand' ? '' : form === 'cand_last' ? 'last ' : form === 'cand_s' ? 'rec ' : form === 'cand_last_s' ? 'rec last ' : form;
 };
 // The Parser library's methods that a grammar may not need (the star / opt / sep_by forms, the
@@ -1709,7 +1851,7 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, 
     template: (name, hole) => `(${recv}.${rsLib(`match_tok${R}`)}(${kidOf(ids, name)}) || ${r ? rsDropRs(recv, `p.match_template(Parser::parse_${hole})`, `${recv}.match_template(Parser::parse_${hole})`) : `${recv}.${rsLib('call_rule')}(|p| p.match_template(Parser::parse_${hole}))`})`,
     rule: (name) => (r ? `${recv}.rec_${name}()` : `${recv}.${rsLib('call_rule')}(Parser::${rec && SITE_FORMS_RS.rules.has(name) ? 's' : ''}parse_${name})`),
     // A reuse site (the recording form): the rule's site function (siteFnsRs).
-    ...(rec ? { site: (name: string) => `${recv}.${rsLib('call_rule')}(Parser::site_${name})` } : {}),
+    ...(rec ? { site: (name: string, rid: number, run?: boolean) => `${recv}.site(|p| p.${rsLib('call_rule')}(Parser::sparse_${name}), ${rid}, ${run === true})` } : {}),
     // Recognized, a Pratt rule runs its building form and its node is dropped (ParserIR.forms).
     ruleBp: (name, bp) => (r ? rsDropRs(recv, `p.${name}_bp(${bp})`, `${recv}.${name}_bp(${bp})`) : `${recv}.${rsLib('call_rule')}(|p| p.${name}_bp(${bp}))`),
     // Declared target contexts (assign-targets.ts): computed only in the building form (a
@@ -1772,7 +1914,7 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, 
       const win = 'won = true; e = p.pos;';
       // Recording: the winner's rows move down over the rows of the suffix it beat, as its children
       // do (by rows, not by slots: the test is the table's own lengths).
-      const rows = rec ? 'p.st.rows_down(ct, tm); ' : '';
+      const rows = rec ? `p.st.${rsLib('rows_down')}(ct, tm); ` : '';
       const tries = branches.map((b) => (r
         ? `if ${b} && (!won || p.pos > e) { ${win} } p.back(p0);`
         : `{ let m = p.${rsLib('mark')}();${rec ? ' let tm = p.st.tn;' : ''} if ${b} && (!won || p.pos > e) { if m.sb != c { p.scratch.drain(c..m.sb); } ${rows}${win} } else { p.reset(m);${rec ? ' p.st.tn = tm;' : ''} } p.back(p0); }`));
@@ -1983,14 +2125,14 @@ function pickFnRs(r: RdRule, ids: LexIdPlan): string {
 // rec: the rule's recording form (SITES_RS above; Forms.siteRules). entry: the entry rule's recording
 // form of an entry group: the plain form, its own repetition's body a site (site_iter, inside the
 // repetition's closure: receiver `p`); nothing below it records.
-const entryStepsRs = (P: StepLowering): StepLowering => ({ ...P, iter: (body, gid) => `p.site_iter(|p| ${body}, ${gid})` });
+const entryStepsRs = (P: StepLowering): StepLowering => ({ ...P, iter: (body, gid) => (FLAT_RS ? `p.site_iter(|p| ${body}, ${gid})` : `p.site(|p| ${body}, ${gid}, true)`) });
 function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, rec = false, entry = false): string {
   const rid = ruleIdOf(ar, r.twinOf ?? r.name);
   const F = rdFormRs(r);
   const sig = `    fn ${rec ? 's' : ''}parse_${r.name}(&mut self) -> ${rsRuleTy()} {`;
   return ruleShell(r, ids, {
     ...rsRuleBase(ids, 'self'),
-    steps: entry ? entryStepsRs(rsSteps(ids, 'self', false, true, false)) : rsSteps(ids, 'self', false, true, rec),
+    steps: entry ? entryStepsRs(rsSteps(ids, 'self', false, true, !FLAT_RS)) : rsSteps(ids, 'self', false, true, rec),
     fn: (lines) => `${sig}\n${lines.join('\n')}\n    }`,
     accept: (i) => `{ ${rsAcceptRs(aid(r.name, `alt${i}`, rid), 'sb, self.off_at(save), save', F.set(i))} }`,
     open: (clean) => `        let save = self.pos; let sb = self.scratch.len();${clean ? '' : ` let ck = self.b.checkpoint();${rec ? ' let tn = self.st.tn;' : ''}`}`,
@@ -2449,8 +2591,8 @@ ${sitesRs() ? `        // Reuse sites: the parse that adopts is the parse (what 
         // the baseline stays the last fresh parse's. Nothing is adopted from a document without a
         // tree, over a builder that cannot move a subtree, or whose arena is due for a reclaim: a
         // fresh builder then, as before.
-        let old_root = self.root;${entrySitesRs() ? `
-        if self.validate && self.st.ok { if let Some(r) = old_root { self.b.validate_entries(&self.st.entry_metas(), r); } }` : ''}
+        let old_root = self.root;
+        ${rowCheckRs('self.b')}
         let adopt = B::SUPPORTS_SHIFT && match old_root { Some(r) => !self.b.should_reclaim(r, self.baseline), None => false };
         let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: if adopt { std::mem::take(&mut self.b) } else { B::default() }, scratch: Vec::new() };
         let nb = p.b.arena_len();
@@ -2462,7 +2604,7 @@ ${sitesRs() ? `        // Reuse sites: the parse that adopts is the parse (what 
             _ => { self.root = None; }
         }
         let live_ok = match (adopt, old_root, self.root) { (true, Some(o), Some(r)) => p.b.live_after(o, r, nb, self.validate), _ => true };
-        let reused = if B::SUPPORTS_SHIFT { p.st.end(self.root.is_some(), new_n) } else { 0 };
+        let reused = if B::SUPPORTS_SHIFT { p.st.end(self.root.is_some()) } else { 0 };
         std::mem::swap(&mut p.st, &mut self.st);
         if !adopt { self.baseline = p.b.arena_len(); }
         self.last_pos = p.pos;
@@ -2557,7 +2699,7 @@ ${sitesRs() ? `        let n = p.toks.len();
         std::mem::swap(&mut p.st, &mut self.st);
         if B::SUPPORTS_SHIFT { p.st.begin(false, 0, 0, 0, 0); }
         let ok = match if B::SUPPORTS_SHIFT { p.sparse_${ir.entry}() } else { p.parse_${ir.entry}() } { Some(fr) if p.pos == n => { self.root = Some(fr.root()); true } _ => { self.root = None; false } };
-        if B::SUPPORTS_SHIFT { p.st.end(ok, n); }
+        if B::SUPPORTS_SHIFT { p.st.end(ok); }
         std::mem::swap(&mut p.st, &mut self.st);
         self.baseline = p.b.arena_len(); self.last_pos = p.pos;
         self.b = p.b; self.scratch = p.scratch; self.keep_toks(p.toks);
@@ -2676,7 +2818,7 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
   const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
     if (r.kind === 'pratt') return prattRule(r, ir, ids, ar);
     return rdRule(r, ids, ar);
-  }), ...ir.rules.filter((r): r is RdRule => sitesRs() && r.kind === 'rd' && (ENTRY_SITES_RS ? r.name === ir.entry : SITE_FORMS_RS.rules.has(r.name))).map((r) => rdRule(r, ids, ar, true, ENTRY_SITES_RS)),
+  }), ...ir.rules.filter((r): r is RdRule => sitesRs() && r.kind === 'rd' && (FLAT_RS ? r.name === ir.entry : SITE_FORMS_RS.rules.has(r.name))).map((r) => rdRule(r, ids, ar, true, ENTRY_SITES_RS && r.name === ir.entry)),
     ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir)),
     ...ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickFnRs(r, ids))].join('\n\n');
   // before the library: their steps record the combinators they call (rsLib)
@@ -2684,6 +2826,8 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
   // printed inside the library below, but their steps record what they call too: before it
   const rebindFns = rebindRuntimeRs(ir, ids, shared), demandFns = demandFnsRs(ir, ids, ar, shared);
   if (rsNeed('ctx_word') && ctxWordLids(ir, ids).length) rsLib('ctx');
+  // a row's key holds the context word (the site function, printed with the library: siteFnsRs)
+  if (SITE_WORD_RS && sitesRs()) rsLib('ctx');
   // ck: the `cooked` references' matcher (tplCookedUsed): each piece must have a cooked value.
   const matchTemplateOf = (ck: boolean): string => `    // interp: the rule that parses each \`\${…}\` hole — the one the matching reference declares
     // (the grammar's expression rule, or the rule a withHoles reference names).${ck ? ' Each piece must\n    // have a cooked value (a `cooked` reference).' : ''}
@@ -3172,7 +3316,7 @@ ${rsNeed('tpl_far') ? `    #[cold]
     fn mark(&self) -> Mark { Mark { pos: self.pos, sb: self.scratch.len(), ck: self.b.checkpoint() } }
     /// Undo everything since m: the position (as back), the scratch list and the builder.
     #[inline(always)]
-    fn reset(&mut self, m: Mark) { self.back(m.pos); self.scratch.truncate(m.sb); self.b.restore(m.ck); }` : ''}${sitesRs() ? siteFnsRs(ir) : ''}
+    fn reset(&mut self, m: Mark) { self.back(m.pos); self.scratch.truncate(m.sb); self.b.restore(m.ck); }` : ''}${sitesRs() ? siteFnsRs() : ''}
 ${rsNeed('ahead') ? `    #[inline(always)]
     fn ahead(&mut self, k: usize, is: bool) -> bool { match self.peek() { Some(t) => in_token_set(k, &t) == is, None => !is } }
 ` : ''}${rsNeed('ctx_word') ? `    #[inline(always)]
@@ -3793,6 +3937,9 @@ export const rustTarget = defineParserTarget({
     ENTRY_SITES_RS = hasEntrySites(ir);
     ENTRY_MULTI_RS = ENTRY_SITES_RS && ir.sites!.entry!.multi;
     SITES_RS = hasSites(ir) || ENTRY_SITES_RS;
+    FLAT_RS = ENTRY_SITES_RS && !hasSites(ir);
+    SITE_WORD_RS = ir.sites !== null && ir.sites.word;
+    SITE_TF_RS = !!opts.recovery && hasSites(ir) && tplCookedUsed(ir);
     SITE_FORMS_RS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
     if (opts.shape) {
       if (opts.recovery) throw new Error('rustTarget: a shape-building parser has no total parsing yet (emit options `shape` and `recovery` together)');
@@ -4240,6 +4387,7 @@ ${shared.relexTakes(ir) ? `        // a malformed edit panics here, while the do
         if !self.soft {
             // the strict parse as Doc::edit runs it: the old tree's entries reused, or a fresh parse
 ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before the edit adopted from, in its builder
+            ${rowCheckRs('self.b')}
             let mut edit: Option<(usize, usize, isize, isize)> = None;
             if let (Some(r), Some((old_text, old_n, prefix, suffix))) = (old_root, old) {
                 if !self.b.should_reclaim(r, self.baseline) {
@@ -4255,7 +4403,7 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
             let entry_ok = fr.is_some();
             let root = match fr { Some(fr) if p.pos == p.toks.len() => Some(fr.root()), _ => None };
             if let (Some(_), Some(o), Some(r)) = (edit, old_root, root) { self.live_ok = p.b.live_after(o, r, nb, self.validate); }
-            let n = p.st.end(root.is_some(), p.toks.len());
+            let n = p.st.end(root.is_some());
             std::mem::swap(&mut p.st, &mut self.st);
             if root.is_some() {
                 self.root = root; if edit.is_none() { self.baseline = p.b.arena_len(); } self.scratch = p.scratch;

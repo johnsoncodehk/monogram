@@ -31,7 +31,7 @@ export interface SharedAlgorithms {
   relexTotal(ir: ParserIR): string;
   relexEditsTotal(ir: ParserIR, a: RelexArgs): string;
   // The row table of a grammar with reuse sites (parser-ir.ts SitePlan), as methods of the engine L names.
-  siteFamily(ir: ParserIR, L?: Lowering): string;
+  siteFamily(ir: ParserIR, L?: Lowering, omit?: string[]): string;
   // Total parsing's diagnostics and their one formatter (src/ir/recovery-family.ts), for the emit
   // option `recovery`.
   // With the strict interpreter over the parse plan's table (parser-ir recoveryTables);
@@ -124,7 +124,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     relexEdits: (ir, a) => lowering().expr.call(lowering().ident(RELEX_EDITS), relexEditsArgs(ir, a)),
     relexTotal: (ir) => emitRelexTotal(ir, lowering()),
     relexEditsTotal: (ir, a) => lowering().expr.call(lowering().ident(RELEX_EDITS_TOTAL), relexEditsArgs(ir, a)),
-    siteFamily: (ir, L) => emitSiteFamily(ir, L ?? lowering()),
+    siteFamily: (ir, L, omit) => emitSiteFamily(ir, L ?? lowering(), omit),
     rebindFamily: (ir, part, L) => emitRebindFamily(L ?? lowering(), buildLexIdPlan(ir), part),
     reparseFamily: (L) => emitReparseFamily(L ?? lowering()),
     recoveryFamily: (ir, methods, verify = false) => {

@@ -731,7 +731,8 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   deleted (`land/tree-reuse-plan-b`). Owed: the Rust `Builder` trait keeps `validate_entries` /
   `entry_meta` and `EntryMeta` (a third-party builder implements them; removing them breaks it):
   the document validates the entry group's rows through `validate_entries` (one `EntryMeta` per
-  site row, `kid_count` its slots), and `entry_meta` / `note_look` are no longer called by the
+  entry row, `kid_count` its slots; with nested sites the outermost rows, the nested ones checked
+  beside it through `tok_range` / `span_of`), and `entry_meta` / `note_look` are no longer called by the
   engine. Trigger: the next breaking change of the Rust `Builder` trait, which removes the two
   uncalled methods and gives `validate_entries` the rows themselves.
 - Tree reuse works only between two texts that both parse strictly. An edit that passes through a
@@ -742,33 +743,99 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   TypeScript and Go targets (`gh workflow run measure-targets.yml -f commit=<sha> -f grammar=html`:
   plain parse and one edit of `html-text.html`, with the edit's counts), and the profile job counts
   the plain parse of three html pages in all three targets. Landing 3 (`land/tree-reuse-align`: the
-  lists changed in place, the alignment from the window) did rest on Go's numbers for Rust. Trigger:
+  lists changed in place, the alignment from the window) did rest on Go's numbers for Rust, and so
+  does the Rust part of `land/tree-reuse-nested-stmt` (statement-level rows: an edit inside a
+  function or class; Rust's plain parse is counted by the profile job, its edit is not). Trigger:
   the first change made for the Rust document alone (lending its token list to the parser instead
   of copying it, the item above): it cannot be judged without this job.
 - A rule call outside a repetition is not a reuse site (a page's first element, html's
-  `opt(alt(Doctype, Element), …)`; the one exception is plan B's head in an entry group), nor is a callee that holds no site itself (an attribute) or that
-  reaches a Pratt rule; `ParserIR.sites.refused` names each with its reason. Trigger: landing 4
-  (the entry repetition's rules are of the second kind).
+  `opt(alt(Doctype, Element), …)`; the one exception is plan B's head in an entry group), nor is a
+  call whose callee is a Pratt rule; `ParserIR.sites.refused` names each refused call with its
+  reason. Trigger: a measured edit whose re-parsed part is such a call's node (a long call's
+  arguments, an array's elements: the oracle found the Pratt entry calls `Expr` / `Type` to depend
+  on the frame around them, so they need their own proof).
+- STATEMENT-LEVEL reuse sites in code grammars are in every target (`land/tree-reuse-nested-stmt`;
+  in Go the direct engine's documents: `NewDoc`, `NewDocWith(*CstBuilder)`, the total document; in
+  Rust every `Doc<B>` over a builder with `SUPPORTS_SHIFT` and the total document: Rust has one
+  engine, generic over the builder, so its recording forms serve every builder). There a rule
+  call in a repetition is a site when its callee is a rule-descent rule (javascript / typescript /
+  the JSX grammars: `Stmt` in a block, `ClassMember` in a class body, `SwitchCase` in a switch,
+  typescript's `TypeMember`), a row's key is its site and the inherited context word it was parsed
+  under (`[Await]`, `[Yield]`, …: a statement of a body is not reused when `async` or `*` is typed
+  on its function), and rows stop at a Pratt call (a statement inside an arrow function's block in
+  an expression is a row; the expression is not). Two row tables remain, by the grammar's plan,
+  not by the target: the PRE-order table (`SITE_FNS` in `src/ir/reuse-family.ts`: a row before its
+  sub-rows, the outermost row at a token by a hinted binary search, runs of sibling rows taken as
+  one block, no per-token index) for every grammar with nested sites, markup included; and the
+  entry group's flat table (`entrySiteFns`: a search on token end, rows adopted in runs) for a
+  grammar whose entry group has no nested site below it: plan B (envspec, envtpl: an iteration
+  that leaves other than one slot, `EntryGroup.multi`, is refused nested sites by `planSites`) and
+  every grammar none of whose rules qualifies (calc and most test fixtures). The flat table is the
+  pre-order table of a tree of depth one; reading it through the pre-order engine would print one
+  family fewer, at the cost of the pre-order engine's per-row work on a flat text (measured in Go:
+  +8 to 11% per edit on a 4,703-statement text). Trigger: a measurement that the pre-order engine
+  costs a flat text nothing, or a change to either front end that would have to be made twice.
+- The edit gate's reuse total (`test/adopt-coverage.json`, per grammar and target, may only rise)
+  counts ROWS reused over the gate's edit sessions (the documents' `reused`), not tokens: a row
+  count is what every target's document reports. A count of tokens under reused nodes would say
+  how much of a text an edit keeps; it needs one more number from the three documents. The Go part
+  of `land/tree-reuse-nested-stmt` kept rows: a token count is not free in the emission (a row taken
+  by a nested site may still be dropped, so its tokens would be counted where it becomes final, as
+  its rows are by `siteCount`, but outermost rows only: a second walk of the final stretch, in the
+  shared family and every target's document and `Align`). Trigger: a consumer or a gate that needs
+  how much of a text an edit keeps (not the row count).
+- The rule that keeps a rejected run's diagnostic equal to a fresh run's when rows are nested ("a
+  node whose parse a refused template piece was written under makes no row", `SITE_TF` in
+  `src/targets/target-ts.ts`) is exhibited by no grammar: in javascript and typescript every
+  statement reads the token after its last one, which already keeps such a row from being
+  reused. Trigger: the first grammar with a `cooked` template whose site callee can end at the
+  template token.
+- `test/look-extent.ts` holds a TypeScript, a Go and a Rust document's nested rows to the oracle
+  of an entry row (the site's rule parsed alone from the row's first token under the row's context
+  word: same end, same look extent, same node; Go's and Rust's rows also equal to the TypeScript
+  document's).
+- The row validator (a document made with `validate`) checks the pre-order table in Go
+  (`assertRowsVsNodes`) and Rust (`assert_rows_vs_nodes`) for every grammar with nested sites (code
+  and markup: the outermost rows in token order), and in TypeScript for a grammar with an entry
+  group only (a TypeScript markup document's rows are checked by the edit gates' trees alone).
+  Rust checks through the `Builder` trait, which it may not change: every row's tokens and span
+  against its node (`tok_range`, `span_of`), the nesting, and the entry rows as the entry list
+  (`validate_entries`: CstBuilder checks them against the root's children); that a NESTED row's node
+  is in the tree (Go walks the tree for it) the trait cannot say. Trigger for both: the next
+  breaking change of the Rust `Builder` trait (it gives `validate_entries` the rows themselves, the
+  item above), and for TypeScript's markup case a TypeScript markup document edited with
+  validation in a gate that its trees do not cover.
+- Every emitted parser carries its document: there is no emission without `createDoc`, and since
+  this landing the rules that hold sites exist twice in a code grammar's TypeScript parser (a
+  plain form and a recording form). A consumer who only calls `parse` ships the whole file
+  (`docs/emit-sizes.json`: typescript 335,045 B in TypeScript). Estimated on that file by a
+  name-based call graph from `parse`: about 40 KB (12%: the document, the relex family, the
+  validators) is unreachable and a bundler can drop it; the recording forms (about 33 KB more, 10%)
+  it cannot, because one driver (`runW`) picks the form by a flag at run time. Leaving the document out needs an
+  emission option that prints neither the recording forms (`formsOf`) nor the document and its
+  relex / reuse families, and a gate that the option's parser equals the full one's plain parse.
+  Trigger: a consumer that ships a generated parser unbundled, or a report on the size.
 - A shape build (`emitParser(…, { shape })`) has no document reuse: a shape plan carries no reuse
   plan (`planShape`) and no reuse site is printed for it, for an entry group or for nested
   elements, so every edit of its `createDoc` parses afresh (the shape gate pins `reused: 0`).
   Trigger: a shape that declares incrementality (the shape contract's reuse item).
-- A grammar with a Pratt rule or a template has no reuse site at all (`planSites`): the row table's
-  length is put back by the frames of the rules' recording form (`Forms.siteRules`), which exists and
-  is proven for the frames of rd rules only (not a Pratt frame's nud / led, the operand re-bind, a
-  template's frame). Trigger: landing 4, or
-  the first grammar without an entry group that has both a Pratt rule and a repetition of nodes.
-- Go: NESTED reuse sites (markup) are in the direct engine only (`NewDoc`, `NewDocWith(*CstBuilder)`,
-  the total document's strict parse). `DocWith` over another `Builder` (the `parserW` engine) adopts
-  nothing in a markup grammar and parses afresh on every edit, as before sites; an entry group
-  (plan A) it records and adopts over a Builder that shifts. Trigger: a Go consumer edits a markup
-  document through its own builder.
-- Rust: a node the builder drops (`present` false) makes no site row and cuts the rows under it; no printed builder
-  drops nodes, so that path is reached by none and untested. Exit: the first printed builder that drops nodes tests
-  it, or the path is removed.
-- Rust: in an entry group an iteration whose node the builder dropped makes a row of kind 0 (its tokens, no
-  slot; adopted, it pushes nothing); no Builder with `SUPPORTS_SHIFT` in the gates drops nodes, so that path is
-  untested in Rust (Go's is reached through its builder engine). Trigger: as the line above.
+- The row table's length is put back by the frames of the rules' recording form
+  (`Forms.siteRules`), which exists and is proven for the frames of rd rules only (not a Pratt
+  frame's nud / led, the operand re-bind, a template's frame): a recording form is never called
+  from one of those (they call the plain forms), so no row is made under them.
+- Go: NESTED reuse sites (markup, and statements in code grammars) are in the direct engine only
+  (`NewDoc`, `NewDocWith(*CstBuilder)`, the total document's strict parse). `DocWith` over another
+  `Builder` (the `parserW` engine) adopts nothing in a markup grammar and parses afresh on every
+  edit, as before sites; an entry group (code grammars) it records and adopts over a Builder that
+  shifts, its top-level rows only (in the pre-order table: rows none below another), so an edit
+  inside a function re-parses the whole top-level statement there. The builder engine would need a
+  recording form of its own for every site rule (the direct engine's adds about 8 to 9% to a code
+  grammar's Go parser). Trigger: a Go consumer edits a document through its own builder.
+- Rust: a node the builder drops (`present` false) at a site, an entry iteration's included, makes a
+  row of kind 0 (its tokens, no node; the rows under it are cut; adopted, it pushes nothing); no
+  Builder with `SUPPORTS_SHIFT` in the gates drops nodes, so that path is reached by none and
+  untested in Rust (Go's is reached through its builder engine). Exit: the first printed builder
+  that drops nodes tests it, or the path is removed.
 - In the portable lexers every region feature is carried (`ElementPlan`, the root region included:
   `tagStart`, `rawText[].unless`, `textTokens`, `directives`; the shared routines
   `lexElTagStart`, `lexElTextStop`, `lexElTrivia`, `lexElDirOpen` / `lexElDirCont`); a raw-text grammar that also declares a type-parameter signature is
