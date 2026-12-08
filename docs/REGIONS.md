@@ -912,8 +912,8 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   from one of those (they call the plain forms), so no row is made under them.
 - Reuse in a broken text, Go: the recovering interpreter is printed twice in a recovery build of a grammar
   with nested sites, once over the builder engine (`recov`: `ParseTotal`, over any `Builder`) and once over
-  the direct engine (`recovE`: the total document, which records and adopts rows): about 34 KB of the
-  emitted parser (typescript 663,897 -> 706,795 B, javascript 475,501 -> 518,353, html 205,448 -> 243,026),
+  the direct engine (`recovE`: the total document, which records and adopts rows): about 40 KB of the
+  emitted parser (typescript 663,897 -> 707,686 B, javascript 475,501 -> 516,793, html 205,448 -> 243,112),
   where Rust has one engine generic over the builder. Exit: one interpreter, over the direct engine, when
   `ParseTotal` over a custom `Builder` is narrowed to the `CstBuilder` or the builder engine is rebuilt on
   the direct engine's steps (the maintainer's decision on the public `ParseTotal(src, b Builder)`).

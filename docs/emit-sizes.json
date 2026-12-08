@@ -3,7 +3,7 @@
   "ts": 336371,
   "ts+recovery": 438656,
   "go": 571341,
-  "go+recovery": 663897,
+  "go+recovery": 707686,
   "rust": 436113,
   "rust+recovery": 570815
  },
@@ -11,7 +11,7 @@
   "ts": 246290,
   "ts+recovery": 343088,
   "go": 390077,
-  "go+recovery": 475501,
+  "go+recovery": 516793,
   "rust": 333195,
   "rust+recovery": 462173
  },
@@ -19,7 +19,7 @@
   "ts": 369815,
   "ts+recovery": 474811,
   "go": 607774,
-  "go+recovery": 702613,
+  "go+recovery": 747534,
   "rust": 473440,
   "rust+recovery": 611597
  },
@@ -27,7 +27,7 @@
   "ts": 262070,
   "ts+recovery": 361547,
   "go": 411351,
-  "go+recovery": 499113,
+  "go+recovery": 541596,
   "rust": 349091,
   "rust+recovery": 481600
  },
@@ -35,7 +35,7 @@
   "ts": 122026,
   "ts+recovery": 203051,
   "go": 162712,
-  "go+recovery": 233122,
+  "go+recovery": 270414,
   "rust": 191310,
   "rust+recovery": 300386
  }
