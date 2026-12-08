@@ -1797,27 +1797,27 @@ var pre_${r.name} = [${ops.size}]preOp{${pre}}`;
 // `clear` empties what the Doc keeps of its tree.
 // A malformed edit panics (checkEdits) before the Doc changes; the relex then changes the two lists in
 // place and gives the alignment (alignOk: with validation on, that it is the computed one).
-const goEditBody = (relexCall: string, clear: string, treeEq: boolean) => `\ttext, toks, tk, relexed, prefix, suffix, alignOk, lerr := ${relexCall}
+const goEditBody = (relexCall: string, clear: string, treeEq: boolean, takes: boolean) => `\ttext, toks, tk, ${takes ? 'look, ' : ''}relexed, prefix, suffix, alignOk, lerr := ${relexCall}
 \tif lerr != nil { text = applyEdits(oldText, edits) }
 \td.text = text
 \td.lexErr = nil
 \tif lerr != nil {
 \t\td.lexErr = lexError(d.text, lerr)
 ${clear}
-\t\td.toks, d.tk = nil, nil
+\t\td.toks, d.tk${takes ? ', d.look' : ''} = nil, nil${takes ? ', nil' : ''}
 \t\ta := &Align{OldN: oldN}
 \t\tif d.validate { t := true; a.StreamEq = &t${treeEq ? '; a.TreeEq = &t' : ''} }
 \t\td.align = a
 \t\treturn -1
 \t}
-\td.toks, d.tk = toks, tk
+\td.toks, d.tk${takes ? ', d.look' : ''} = toks, tk${takes ? ', look' : ''}
 \tnewN := len(d.toks)`;
 
 function docEditBlockGo(ir: ParserIR, shared: SharedAlgorithms): string {
   const relexFamily = `\n// ---- relex family: generated from src/ir/relex-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.relexFamily(ir)}\n`;
   // (the reuse family has no functions: its header stays printed for a grammar without an entry group)
   const reuseFamily = ENTRY_SITES ? '' : `\n// ---- reuse family: generated from src/ir/reuse-family.ts (shared by the TS / Go / Rust targets) ----\n\n`;
-  const editBody = goEditBody(shared.relexEdits(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', edits: 'edits', check: 'd.validate' }), '\t\td.root = -1', true);
+  const editBody = goEditBody(shared.relexEdits(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', look: 'd.look', edits: 'edits', check: 'd.validate' }), '\t\td.root = -1', true, shared.relexTakes(ir));
   const parseFresh = `\td.root = p.parse(d.text, d.tk)`;
   // Whether the arena holds too much garbage to adopt from it again (the edit then parses afresh):
   // THE RULE, the Rust target's too (should_reclaim_arena). Each of the arena's two lists is measured
@@ -2236,7 +2236,7 @@ ${treeEqFn}${siteFns}
 // edits, and b (the caller's CstBuilder under NewDocWith) is pointed at that tree after each call.
 // Its tokens are kept twice, one tk per toks: the relex metadata (toks) and the lexer's tokens the
 // parser reads (tk), both made by the scan and by the relex of an edit (relex-family.ts).
-type Doc struct { text string; root int32; toks []alignMeta; tk []Tok; lexErr *LexError; align *Align; validate bool; b *CstBuilder; e engine${SITES ? '; st siteDoc' : ''} }
+type Doc struct { text string; root int32; toks []alignMeta; tk []Tok;${shared.relexTakes(ir) ? ' look []int;' : ''} lexErr *LexError; align *Align; validate bool; b *CstBuilder; e engine${SITES ? '; st siteDoc' : ''} }
 func (d *Doc) publish() { d.b.Nodes, d.b.Kids, d.b.Toks = d.e.nodes, d.e.kids, d.e.toks }
 func NewDoc(src string) *Doc { return newDocCst(src, &CstBuilder{}) }
 func newDocCst(src string, b *CstBuilder) *Doc {
@@ -2883,7 +2883,7 @@ func parseWithToksW(text string, tk []Tok, b Builder) (h int32, ok bool) {
 
   // A text that does not lex: no tree, no entries (the next edit parses afresh).
   const lexClear = '\t\td.root = -1';
-  const editBody = goEditBody(goTarget.shared.relexEdits(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', edits: 'edits', check: 'd.validate' }), lexClear, false);
+  const editBody = goEditBody(goTarget.shared.relexEdits(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', look: 'd.look', edits: 'edits', check: 'd.validate' }), lexClear, false, goTarget.shared.relexTakes(ir));
 
   return `${shiftHandleFn}${ENTRY_SITES ? '' : parseWithToksW}${parseDocW}
 // Document is the shared surface of NewDoc (*Doc) and NewDocWith (*DocWith).
@@ -2902,7 +2902,8 @@ type DocWith struct {
 	text     string
 	root     int32
 	toks     []alignMeta
-	tk       []Tok // the lexer's tokens, one per toks (as Doc's)
+	tk       []Tok // the lexer's tokens, one per toks (as Doc's)${goTarget.shared.relexTakes(ir) ? `
+	look     []int // the relex's long readers (as Doc's)` : ''}
 	lexErr   *LexError
 	align    *Align
 	validate bool
@@ -3907,7 +3908,7 @@ func hasUnknownTok(toks []Tok) bool {
 // tokens and no tree, that error (LexError), and the next edit relexes the whole text.
 type TotalDoc struct {
 	// the tokens twice, as Doc's: the relex metadata (toks) and the total lex's tokens (tk)
-	text string; toks []alignMeta; tk []Tok; lexErr *LexError; hard *lexErr; align *TotalAlign; validate bool
+	text string; toks []alignMeta; tk []Tok;${shared.relexTakes(ir) ? ' look []int;' : ''} lexErr *LexError; hard *lexErr; align *TotalAlign; validate bool
 	// the tree: the strict parse's in e (root >= 0; no diagnostic, so the next edit may reuse it, as
 	// Doc's), or else the total parse's in rb (rroot, when rtree)
 	e engine; root int32${SITES ? '; st siteDoc' : ''}
@@ -3963,12 +3964,12 @@ func (d *TotalDoc) Strict() *Diagnostic {
 }
 func (d *TotalDoc) Edit(edits []Edit) {
 	oldText, oldN := d.text, len(d.toks)
-	text, toks, tk, relexed, prefix, suffix, alignOk, err := ${shared.relexEditsTotal(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', edits: 'edits', check: 'd.validate' })}
+	text, toks, tk, ${shared.relexTakes(ir) ? 'look, ' : ''}relexed, prefix, suffix, alignOk, err := ${shared.relexEditsTotal(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', look: 'd.look', edits: 'edits', check: 'd.validate' })}
 	// a malformed edit panics (checkEdits) before the document changes; the relex changes the lists in place
 	if err != nil { text = applyEdits(oldText, edits) }
-	d.text, d.toks, d.tk, d.lexErr, d.hard = text, toks, tk, nil, nil
+	d.text, d.toks, d.tk, d.lexErr, d.hard = text, toks, tk, nil, nil${shared.relexTakes(ir) ? '\n\td.look = look' : ''}
 	// the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
-	if err != nil { d.toks, d.tk = nil, nil; relexed = 0; d.hard = err; d.lexErr = lexError(d.text, err) }
+	if err != nil { d.toks, d.tk = nil, nil;${shared.relexTakes(ir) ? ' d.look = nil;' : ''} relexed = 0; d.hard = err; d.lexErr = lexError(d.text, err) }
 	reused := d.reparse(oldText, oldN, prefix, suffix, true)
 	a := &TotalAlign{OldN: oldN, NewN: len(d.toks), Relexed: relexed, Reused: reused}
 	if d.validate {

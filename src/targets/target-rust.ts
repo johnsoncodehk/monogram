@@ -2521,7 +2521,9 @@ ${treeEqFn}${arenaFns}${entrySitesRs() ? entryAssertRs : ''}pub struct Doc<B: Bu
     // made by the scan and by the relex of an edit (relex-family.ts). A parse reads a copy of tk: the
     // Parser owns its token list and hands it to the builder (keep_toks).
     toks: Vec<AlignMeta>,
-    tk: Vec<Tok>,
+    tk: Vec<Tok>,${shared.relexTakes(ir) ? `
+    // the relex's long readers (relex-family.ts relexLookSplice), kept with the token lists
+    look: Vec<isize>,` : ''}
     lex_err: Option<LexError>,
     align: Option<Align>,
     validate: bool,
@@ -2539,7 +2541,7 @@ impl<B: Builder + Default> Doc<B> {
         let (toks, tk, err) = ${initToks};
         let lexes = err.is_none();
         let lex_err = err.map(|e| lex_error(&text, e));
-        let mut d = Doc { text, toks: if lexes { toks } else { Vec::new() }, tk: if lexes { tk } else { Vec::new() }, lex_err, align: None, validate: false, b, scratch: Vec::new()${docExtraInit}, root: None, baseline: 0, last_pos: 0 };
+        let mut d = Doc { text, toks: if lexes { toks } else { Vec::new() }, tk: if lexes { tk } else { Vec::new() },${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} lex_err, align: None, validate: false, b, scratch: Vec::new()${docExtraInit}, root: None, baseline: 0, last_pos: 0 };
         if lexes { d.reparse_fresh(); }
         d
     }
@@ -2589,12 +2591,13 @@ ${shared.relexTakes(ir) ? `        // The relex takes the document's two lists a
         check_edits(&old_text, edits);
 ` : ''}        let stepped = ${shared.relexEdits(ir, RS_RELEX_ARGS)};
         let (relexed, prefix, suffix, align_ok) = match stepped {
-            (text, toks, tk, n, p, s, ok, None) => { self.text = text; self.toks = toks; self.tk = tk; self.lex_err = None; (n as usize, p, s, ok) }
-            (_, _, _, _, _, _, _, Some(e)) => {
+            ${shared.relexTakes(ir) ? '(text, toks, tk, look, n, p, s, ok, None) => { self.text = text; self.toks = toks; self.tk = tk; self.look = look;' : '(text, toks, tk, n, p, s, ok, None) => { self.text = text; self.toks = toks; self.tk = tk;'} self.lex_err = None; (n as usize, p, s, ok) }
+            (${shared.relexTakes(ir) ? '_, ' : ''}_, _, _, _, _, _, _, Some(e)) => {
                 self.text = apply_edits(&old_text, edits);
                 self.lex_err = Some(lex_error(&self.text, e));
                 self.toks = Vec::new();
-                self.tk = Vec::new();
+                self.tk = Vec::new();${shared.relexTakes(ir) ? `
+                self.look = Vec::new();` : ''}
                 self.root = None;
                 self.keep_toks(Vec::new());
                 let v = if self.validate { Some(true) } else { None };
@@ -2630,7 +2633,7 @@ impl Doc<CstBuilder> {
 
 // A document's relexEdits call (relex-family.ts relexEditsArgs): a windowed relex takes the two lists out of the
 // document (it changes them in place and returns them); a mode without one reads the old meta where it is.
-const RS_RELEX_ARGS = { text: '&old_text', toks: 'std::mem::take(&mut self.toks)', toksRead: '&self.toks', tk: 'std::mem::take(&mut self.tk)', edits: 'edits', check: 'self.validate' };
+const RS_RELEX_ARGS = { text: '&old_text', toks: 'std::mem::take(&mut self.toks)', toksRead: '&self.toks', tk: 'std::mem::take(&mut self.tk)', look: 'std::mem::take(&mut self.look)', edits: 'edits', check: 'self.validate' };
 
 /** Emit Builder trait, CstBuilder/SlimBuilder, sole Parser machine, and parse_with helpers. */
 // The `ahead` test's table: whether a token is in tokenSets[k] (see tokenSetBits).
@@ -4150,7 +4153,7 @@ pub struct TotalAlign { pub old_n: usize, pub new_n: usize, pub relexed: usize, 
 /// error (lex_error), and the next edit relexes the whole text.
 pub struct TotalDoc {
     // the tokens twice, as Doc's: the relex metadata (toks) and the total lex's tokens (tk)
-    text: String, toks: Vec<AlignMeta>, tk: Vec<Tok>, lex_err: Option<LexError>, hard: Option<LexErr>, align: Option<TotalAlign>, validate: bool,
+    text: String, toks: Vec<AlignMeta>, tk: Vec<Tok>,${shared.relexTakes(ir) ? ' look: Vec<isize>,' : ''} lex_err: Option<LexError>, hard: Option<LexErr>, align: Option<TotalAlign>, validate: bool,
     // the tree in b: the strict parse's (root; no diagnostic, so the next edit may reuse it, as
     // Doc's), or else the total parse's (rtree)
     b: CstBuilder, scratch: Vec<i32>,${sitesRs() ? ' st: Sites<i32>,' : ''} root: Option<i32>, baseline: usize, rtree: Option<i32>,
@@ -4165,7 +4168,7 @@ impl TotalDoc {
         let (toks, tk, err) = scan_meta_toks_total(&text);
         let lex_err = err.map(|e| lex_error(&text, e));
         let (toks, tk) = if lex_err.is_some() { (Vec::new(), Vec::new()) } else { (toks, tk) };
-        let mut d = TotalDoc { text, toks, tk, lex_err, hard: err, align: None, validate: false, b: CstBuilder::default(), scratch: Vec::new(),${sitesRs() ? ' st: Sites::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, soft: false, soft_strict: None${sitesRs() ? ', live_ok: true' : ''} };
+        let mut d = TotalDoc { text, toks, tk,${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} lex_err, hard: err, align: None, validate: false, b: CstBuilder::default(), scratch: Vec::new(),${sitesRs() ? ' st: Sites::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, soft: false, soft_strict: None${sitesRs() ? ', live_ok: true' : ''} };
         d.reparse(None);
         d
     }
@@ -4202,11 +4205,12 @@ impl TotalDoc {
         let old_text = self.text.clone();
 ${shared.relexTakes(ir) ? `        // a malformed edit panics here, while the document still holds its lists (the relex takes them)
         check_edits(&old_text, edits);
-` : ''}        let (text, toks, tk, n, prefix, suffix, align_ok, err) = ${shared.relexEditsTotal(ir, RS_RELEX_ARGS)};
+` : ''}        let (text, toks, tk, ${shared.relexTakes(ir) ? 'look, ' : ''}n, prefix, suffix, align_ok, err) = ${shared.relexEditsTotal(ir, RS_RELEX_ARGS)};
         // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
         let text = if err.is_some() { apply_edits(&old_text, edits) } else { text };
         self.toks = if err.is_some() { Vec::new() } else { toks };
-        self.tk = if err.is_some() { Vec::new() } else { tk };
+        self.tk = if err.is_some() { Vec::new() } else { tk };${shared.relexTakes(ir) ? `
+        self.look = if err.is_some() { Vec::new() } else { look };` : ''}
         self.lex_err = err.map(|e| lex_error(&text, e));
         self.hard = err;
         self.text = text;
