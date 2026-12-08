@@ -309,7 +309,16 @@ function nativeCheck(r: Runner, sessions: Session[]): string[] {
     const batches = S.log.map(([s, e, t]) => { const b = [[bytes(text, s), bytes(text, e), t]]; text = text.slice(0, s) + t + text.slice(e); texts.push(text); return b; });
     return JSON.stringify({ init: S.t0, batches });
   });
-  const got = r.totalEdit(jsons), total = r.total(texts), bad: string[] = [];
+  // The runner is called per chunk of sessions: one call's output (a tree per edit) for a 40,000-edit run
+  // passed Node's largest string (fuzz-edits.yml run 48116025137, tagtokdialect).
+  const got: ReturnType<Runner['totalEdit']> = [], total: ReturnType<Runner['total']> = [], bad: string[] = [];
+  for (let i = 0, j = 0; i < sessions.length;) {
+    let n = 0, k = i;
+    while (k < sessions.length && (k === i || n + sessions[k]!.log.length <= 2000)) n += sessions[k++]!.log.length;
+    got.push(...r.totalEdit(jsons.slice(i, k)));
+    total.push(...r.total(texts.slice(j, j + n)));
+    i = k; j += n;
+  }
   let j = 0;
   sessions.forEach((S, i) => S.log.forEach((_, k) => {
     const a = got[i]![k + 1], t = total[j++]!;
