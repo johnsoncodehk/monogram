@@ -732,9 +732,9 @@ any other; on a text without flagged tokens the list is the strict plan's.
 
 ### Reuse in a broken text
 
-TRANSITION: the TypeScript target only. Exit: the Go and Rust engines print the same externs (`enIter`,
-`enRun`, `enRowsDown` / `enTn` / `enMarkTn`, `enRb`; today they answer nothing there, so those targets
-parse a broken text as before), listed under Owed.
+TRANSITION: the TypeScript and Rust targets. Exit: the Go engine prints the same externs (`enIter`,
+`enRun`, `enRowsDown` / `enTn` / `enMarkTn`, `enRb`; today they answer nothing there, so `NewTotalDoc`
+parses a broken text as before), listed under Owed.
 
 A total document of a grammar with nested reuse sites keeps recording and adopting after its strict run
 rejected the text: the recovering parse (`riTotal`, `src/ir/recovery-family.ts`) makes the table of the
@@ -763,7 +763,11 @@ keystroke in a text that parses does. What makes that equal to a fresh `parseTot
 
 With validation the document checks the table it keeps (`assertRows`: pre-order, sub-rows inside their
 row, each node in the tree once, no mark left) and compares its tree, diagnostics and strict error with a
-fresh `parseTotal` (`align().treeEq`). The edit gate holds one shrunk fuzz session per way a row was once
+fresh `parseTotal` (`align().treeEq`; Rust: `assert_rows`, `TotalAlign::tree_eq`, which the runner's
+`batch-total-edit` folds into its validation flag). In Rust the recovering parse runs in the parser of the
+strict run (one builder: an adopted row's node is in the old tree's arena; the strict run's nodes are cut
+back first), and its marks hold the table's length beside the builder checkpoint (the native `Mark` holds
+none: the recording forms keep it in their frames). The edit gate holds one shrunk fuzz session per way a row was once
 kept or adopted wrongly, and keystroke sessions with their reuse counts (`BROKEN_REUSE`,
 `test/portable-edits.ts`).
 
@@ -896,12 +900,12 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   (`Forms.siteRules`), which exists and is proven for the frames of rd rules only (not a Pratt
   frame's nud / led, the operand re-bind, a template's frame): a recording form is never called
   from one of those (they call the plain forms), so no row is made under them.
-- Reuse in a broken text, Go and Rust: their recovering parse keeps no rows (the externs of "Reuse in a
-  broken text" answer nothing). Go needs the recovering interpreter over the direct engine's recording
-  forms and ONE arena for the strict run and the recovering parse (it runs in the builder engine over
-  another arena today), then the table length in its marks, `enRowsDown`, the counting after the parse and
-  the general row check; Rust the same list in its one engine (its `assert_rows_vs_nodes` asserts that
-  every top row is an entry row). Trigger: the next step of `land/broken-text-reuse`'s work.
+- Reuse in a broken text, Go: its recovering parse keeps no rows (the externs of "Reuse in a broken
+  text" answer nothing). Go needs the recovering interpreter over the direct engine's recording forms and
+  ONE arena for the strict run and the recovering parse (it runs in the builder engine over another arena
+  today), then the table length in its marks, `enRowsDown`, the counting after the parse and the general
+  row check (the Rust engine's list, `land/broken-text-reuse-rust`). Trigger: the next step of
+  `land/broken-text-reuse`'s work.
 - Reuse in a broken text, what it does not reach (each is which repairs the recovery ATTEMPTS, not a gap
   in the reuse; no machinery is owed for them here):
   (1) an unclosed element takes the rest of the text as its children in every attempt, and the old tree
