@@ -184,10 +184,15 @@ function pools(lib: TsLib, accept: string[]): Pools {
   }
   return { units, ins: [...texts], byKind: new Map([...byKind].filter(([, s]) => s.size > 1).map(([k, s]) => [k, [...s]])) };
 }
-function rawEdit(rnd: (n: number) => number, P: Pools, text: string, log: Edit[], undo: Edit[]): Edit {
+function rawEdit(rnd: (n: number) => number, P: Pools, lib: TsLib, text: string, log: Edit[], undo: Edit[]): Edit {
   const kind = rnd(10);
   if (kind === 9 && log.length) return undo[undo.length - 1]!;
-  const start = whole(text, rnd(text.length + 1));
+  // half the edits start at an offset of the text, half at or inside one of its tokens (the total
+  // lex's): a short token (`{{`, `${`, `</`) is then as likely a place as a long one
+  let toks: ReturnType<TsLib['tokenize']> = [];
+  if (rnd(2)) try { toks = (lib.tokenizeTotal ?? lib.tokenize)(text); } catch { /* the offsets of the text only */ }
+  const t = toks.length ? pick(rnd, toks) : undefined;
+  const start = whole(text, t ? t.off + rnd(t.end - t.off + 1) : rnd(text.length + 1));
   if (kind < 5) return [start, start, pick(rnd, P.ins)];
   const end = whole(text, Math.min(text.length, start + 1 + rnd(kind < 8 ? 3 : 2)));
   return [start, end, kind < 8 ? '' : pick(rnd, P.ins)];
@@ -256,7 +261,7 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
     let ok = freshOf(lib, t0) !== null;
     for (let k = 0; k < perSession && S.edits < edits; k++) {
       let e: Edit, fresh: unknown;
-      if (mode === 'raw') e = rawEdit(rnd, P, docs.text, log, undo);
+      if (mode === 'raw') e = rawEdit(rnd, P, lib, docs.text, log, undo);
       else {
         // up to 8 candidates: the first whose text a fresh parse accepts
         for (let c = 0; ; c++) {
