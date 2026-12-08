@@ -722,11 +722,18 @@ export type IndentPlan = {
 // site step adopts or records there, and each of its frames that undoes puts the table's length
 // back to what it was when the frame opened (a local of the frame: no checkpoint carries it). The
 // plain form of every rule, and the checkpoint, are those of a grammar without sites.
-// LIMIT (owed, docs/REGIONS.md): none in a grammar with a Pratt rule or a template either. The
-// recording form's frames are those of rd rules, and only for them is it proven that the table's
-// length is put back wherever the nodes are undone (a Pratt frame's nud / led, the operand re-bind
-// and a template's frame are not); the three targets keep one plan. Exit: landing 4, which needs
-// sites in such grammars.
+// STATEMENT-LEVEL SITES (TRANSITION: PortableFacts.nestedSites, the TypeScript target; owed for Go
+// and Rust, docs/REGIONS.md): with the fact, the conditions on a callee are that it is an rd rule
+// and nothing else. "Reaches a Pratt rule" is no refusal: a recording form is never called from a
+// Pratt frame, a template's frame, a lookahead or a re-bind (they call the plain forms), so the
+// rows stop at a Pratt call and the frames that must put the table back are rd frames. "Reads the
+// inherited context word" is no refusal: the word is part of a row's key (SitePlan.word; key =
+// row id | word << SITE_WORD_SHIFT), so a node is reused only under the word it was parsed under.
+// A grammar with an entry group then has nested sites below it (javascript: statements in a
+// block, class members, switch cases), their ids after the group's (SitePlan.base), and the same
+// in-repetition calls in Pratt rules' bodies carry the mark too (inert there: a mark makes a step
+// "another step" to shareSteps, and without it one shared plain function would be printed twice).
+// Without the fact (Go, Rust): none in a grammar with a Pratt rule or a template, as before.
 // An entry group: `gid` the row id of the repetition's iterations (ENTRY_GID); `rules` the rules an
 // iteration is one call of (plan A), empty when an iteration is a token-led segment (plan B); `head`
 // the row id of plan B's head (`opt(headRule)` before the repetition: a site outside a repetition,

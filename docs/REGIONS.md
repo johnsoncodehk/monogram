@@ -746,18 +746,64 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   the first change made for the Rust document alone (lending its token list to the parser instead
   of copying it, the item above): it cannot be judged without this job.
 - A rule call outside a repetition is not a reuse site (a page's first element, html's
-  `opt(alt(Doctype, Element), …)`; the one exception is plan B's head in an entry group), nor is a callee that holds no site itself (an attribute) or that
-  reaches a Pratt rule; `ParserIR.sites.refused` names each with its reason. Trigger: landing 4
-  (the entry repetition's rules are of the second kind).
+  `opt(alt(Doctype, Element), …)`; the one exception is plan B's head in an entry group), nor is a
+  call whose callee is a Pratt rule; `ParserIR.sites.refused` names each refused call with its
+  reason. Trigger: a measured edit whose re-parsed part is such a call's node (a long call's
+  arguments, an array's elements: the oracle found the Pratt entry calls `Expr` / `Type` to depend
+  on the frame around them, so they need their own proof).
+- STATEMENT-LEVEL reuse sites in code grammars are in the TypeScript target only
+  (`land/tree-reuse-nested-stmt`, its first part). There a rule call in a repetition is a site when
+  its callee is a rule-descent rule (javascript / typescript / the JSX grammars: `Stmt` in a
+  block, `ClassMember` in a class body, `SwitchCase` in a switch, typescript's `TypeMember`), a
+  row's key is its site and the inherited context word it was parsed under (`[Await]`, `[Yield]`,
+  …: a statement of a body is not reused when `async` or `*` is typed on its function), and rows
+  stop at a Pratt call (a statement inside an arrow function's block in an expression is a row;
+  the expression is not). Go and Rust reuse top-level statements only. TRANSITION, three things
+  that exist twice until Go and Rust print the same:
+  - `PortableFacts.nestedSites` (`src/ir/parser-ir.ts`): set by the TypeScript target; unset, the
+    plan is the one before (a callee that reaches a Pratt rule or reads the context word is
+    refused, and a grammar with an entry group has no nested site).
+  - the row table in PRE-order (`SITE_FNS_PRE` in `src/ir/reuse-family.ts`: a row before its
+    sub-rows, the outermost row at a token by one binary search, runs of sibling rows taken as one
+    block, no per-token index) beside the post-order table with its index (`SITE_FNS`: markup in
+    all targets) and the entry group's flat table (the entry functions of `siteFamilyFns`: Go, Rust, and TypeScript for a
+    grammar without nested sites). The flat table is the pre-order table of a tree of depth one.
+  - `test/portable-edits.ts` `NESTED_TARGETS`: the rows a target reuses inside a top-level
+    statement are pinned for the targets in it only (`nestedMin`, `nestedReused`).
+  Exit: the Go part and the Rust part of the same landing (the next agents of that lane; their
+  briefs name these three). When both print the pre-order table, markup and the entry group move to
+  it and the other two families and the fact are deleted.
+- The edit gate's reuse total (`test/adopt-coverage.json`, per grammar and target, may only rise)
+  counts ROWS reused over the gate's edit sessions (the documents' `reused`), not tokens: a row
+  count is what every target's document reports. A count of tokens under reused nodes would say
+  how much of a text an edit keeps; it needs one more number from the three documents. Trigger:
+  the Go part of `land/tree-reuse-nested-stmt` (it changes Go's document anyway).
+- The rule that keeps a rejected run's diagnostic equal to a fresh run's when rows are nested ("a
+  node whose parse a refused template piece was written under makes no row", `SITE_TF` in
+  `src/targets/target-ts.ts`) is exhibited by no grammar: in javascript and typescript every
+  statement reads the token after its last one, which already keeps such a row from being
+  reused. Trigger: the first grammar with a `cooked` template whose site callee can end at the
+  template token.
+- The row validator (`assertRowsVsNodes`, a document made with `validate`) checks the pre-order
+  table only (code grammars in TypeScript); a markup document's rows are checked by the edit gates'
+  trees alone. Exit: markup moves to the pre-order table (above).
+- Every emitted parser carries its document: there is no emission without `createDoc`, and since
+  this landing the rules that hold sites exist twice in a code grammar's TypeScript parser (a
+  plain form and a recording form). What a consumer who only calls `parse` ships is in
+  `docs/emit-sizes.json` (the whole file; a bundler that drops unused top-level functions removes
+  most of it: see the landing message for the measured sizes). Leaving the document out needs an
+  emission option that prints neither the recording forms (`formsOf`) nor the document and its
+  relex / reuse families, and a gate that the option's parser equals the full one's plain parse.
+  Trigger: a consumer that ships a generated parser unbundled, or a report on the size.
 - A shape build (`emitParser(…, { shape })`) has no document reuse: a shape plan carries no reuse
   plan (`planShape`) and no reuse site is printed for it, for an entry group or for nested
   elements, so every edit of its `createDoc` parses afresh (the shape gate pins `reused: 0`).
   Trigger: a shape that declares incrementality (the shape contract's reuse item).
-- A grammar with a Pratt rule or a template has no reuse site at all (`planSites`): the row table's
-  length is put back by the frames of the rules' recording form (`Forms.siteRules`), which exists and
-  is proven for the frames of rd rules only (not a Pratt frame's nud / led, the operand re-bind, a
-  template's frame). Trigger: landing 4, or
-  the first grammar without an entry group that has both a Pratt rule and a repetition of nodes.
+- The row table's length is put back by the frames of the rules' recording form
+  (`Forms.siteRules`), which exists and is proven for the frames of rd rules only (not a Pratt
+  frame's nud / led, the operand re-bind, a template's frame): a recording form is never called
+  from one of those (they call the plain forms), so no row is made under them. In Go and Rust a
+  grammar with a Pratt rule or a template still has no nested site at all (the item above).
 - Go: NESTED reuse sites (markup) are in the direct engine only (`NewDoc`, `NewDocWith(*CstBuilder)`,
   the total document's strict parse). `DocWith` over another `Builder` (the `parserW` engine) adopts
   nothing in a markup grammar and parses afresh on every edit, as before sites; an entry group
