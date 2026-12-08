@@ -3870,8 +3870,7 @@ func (rv *recov) enMarkDrop(k int) { rv.marks = append(rv.marks[:k], rv.marks[k+
 func (rv *recov) enTn() int { return 0 }
 func (rv *recov) enMarkTn(k int) int { return 0 }
 func (rv *recov) enRowsDown(lo, mid int) {}
-func (rv *recov) enRb(d int) {}
-func (rv *recov) enIter(p int) bool { return false }
+${hasRebind(ir) ? 'func (rv *recov) enRb(d int) {}\n' : ''}func (rv *recov) enIter(p int) bool { return false }
 func (rv *recov) enRun(r, set, lim int) {}
 func (rv *recov) enRm(i int) int { return rv.rm[i] }
 func (rv *recov) enRmSet(i, v int) { rv.rm[i] = v }

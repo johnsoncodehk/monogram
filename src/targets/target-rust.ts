@@ -4185,8 +4185,7 @@ ${tplCookedUsed(ir) ? `    fn en_tpl_ck(&mut self, hole: isize) -> bool {
     fn en_tn(&self) -> isize { 0 }
     fn en_mark_tn(&self, _k: isize) -> isize { 0 }
     fn en_rows_down(&mut self, _lo: isize, _mid: isize) {}
-    fn en_rb(&mut self, _d: isize) {}
-    fn en_iter(&mut self, _p: isize) -> bool { false }
+${hasRebind(ir) ? '    fn en_rb(&mut self, _d: isize) {}\n' : ''}    fn en_iter(&mut self, _p: isize) -> bool { false }
     fn en_run(&mut self, _r: isize, _set: isize, _lim: isize) {}
     fn en_rm(&self, i: isize) -> isize { self.rm[i as usize] }
     fn en_rm_set(&mut self, i: isize, v: isize) { self.rm[i as usize] = v; }

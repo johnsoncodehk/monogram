@@ -198,9 +198,6 @@ export const ENGINE_EXTERNS: Fn[] = [
   // One iteration of the entry repetition from token p, natively in its recording form (the old row
   // there adopted, else parsed and its row made): whether it consumed; else nothing changed.
   ext('enIter', [['p', 'int']], ['bool']),
-  // A re-bind opens (1) / closes (-1): while one is open the native calls are the plain forms (no
-  // row made, none adopted: its marks hold no table length and its capped operand reads a cut stream).
-  ext('enRb', [['d', 'int']]),
   // After a matched iteration of a repetition whose body is one call of rule r (set: the tokens an
   // iteration may begin with, -1 none): the old rows of r's iterations from the position adopted as
   // one block, each only while its look ends more than 2 tokens before lim (riNat's keep test).
@@ -284,6 +281,9 @@ const MARKUP_EXTERNS: Fn[] = [ext('enMk', [['op', 'int']], ['bool'])];
 // dropped, those after them moved down to c (a suffix that beat the best so far: the native
 // parser's StepLowering.longest).
 const SHARE_EXTERNS: Fn[] = [ext('enDrop', [['c', 'int'], ['d', 'int']])];
+// (a grammar with a re-bind) A re-bind opens (1) / closes (-1): while one is open the native calls are the
+// plain forms (no row made, none adopted: its marks hold no table length and its capped operand reads a cut stream).
+const RB_ROW_EXTERNS: Fn[] = [ext('enRb', [['d', 'int']])];
 
 const T = (i: Expr): Expr => ({ k: 'tab', t: 'rt', i });
 // The trailer of the plan's table ([2 + N] holds its index): the rule ids of `$error`, `$missing`
@@ -1816,7 +1816,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1): Fn[] {
   return [rejectDiagOf(cooked !== null), repairDiagOf(cooked !== null), diagMessageOf(labels, cooked !== null), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole, measure), ...(measure ? [riRuleInOf(whole, 'riRuleIn'), riMoOpen, riMeasure, riMoWin, riMoFind, riMoKeep, riMoReplay, riMemoOf(verify), ...(verify ? [riMoCheck] : [])] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
-    riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...(measure ? MEMO_EXTERNS : []), ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
+    riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...(measure ? MEMO_EXTERNS : []), ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 
