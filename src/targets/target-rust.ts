@@ -165,7 +165,7 @@ ${shared.siteFamily(ir).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
     }
 }
 `;
-// Nested sites (SitePlan.pre: rows in PRE-order, reuse-family.ts SITE_FNS_PRE), with or without an
+// Nested sites (rows in PRE-order, reuse-family.ts SITE_FNS), with or without an
 // entry group above them. The table a parse fills (tb / th) and the one it reads (ob / oh) are two
 // buffers: begin swaps them, so the table being filled is never the table being read.
 const preSitesRuntimeRs = (ir: ParserIR, shared: SharedAlgorithms): string => `/// Reuse sites: a node a site made has a row (${SITE_W} ints: its tokens, the tokens its parse read, its
@@ -3925,7 +3925,7 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
 
 // Callee-FIRST body guards: a Rust rd call runs its prologue before the dispatch that refuses (40-48
 // instructions per refused call, PR #184), more than the guard's test on each iteration.
-export const FACTS: PortableFacts = { calleeFirstGuards: true, nestedSites: true };
+export const FACTS: PortableFacts = { calleeFirstGuards: true };
 
 export const rustTarget = defineParserTarget({
   name: 'rust',
@@ -3937,7 +3937,6 @@ export const rustTarget = defineParserTarget({
     ENTRY_MULTI_RS = ENTRY_SITES_RS && ir.sites!.entry!.multi;
     SITES_RS = hasSites(ir) || ENTRY_SITES_RS;
     FLAT_RS = ENTRY_SITES_RS && !hasSites(ir);
-    if (hasSites(ir) && !ir.sites!.pre) throw new Error('rustTarget: nested reuse sites are printed in pre-order only (FACTS.nestedSites)');
     SITE_WORD_RS = ir.sites !== null && ir.sites.word;
     SITE_TF_RS = !!opts.recovery && hasSites(ir) && tplCookedUsed(ir);
     SITE_FORMS_RS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };

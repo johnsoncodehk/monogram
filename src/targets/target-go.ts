@@ -87,7 +87,7 @@ let ENTRY_SITES = false;
 // An entry group whose iteration can leave other than one child (EntryGroup.multi: plan B): head rows and slot rows.
 let ENTRY_MULTI = false;
 // The entry group's rows are the table's only rows (no nested site: plan B): the flat front end (a search
-// on token end, rows adopted in runs). Otherwise the rows are NESTED and kept in PRE-order (SitePlan.pre:
+// on token end, rows adopted in runs). Otherwise the rows are NESTED and kept in PRE-order (reuse-family.ts:
 // a row's slot taken when its site opens, its sub-rows the rows after it), an entry group's rows the
 // outermost ones, and one site function (site) serves an entry iteration and a nested call alike.
 let FLAT_SITES = false;
@@ -3655,7 +3655,7 @@ const goLowering: Lowering = goLoweringFor('rv', 'recov');
 
 // No callee-FIRST body guards: a Go rd call refused at its dispatch costs less than the guard's test
 // on every iteration (measured: starInC 35 -> 48 instructions per call, typescript.d.ts +0.46% reuse).
-export const FACTS: PortableFacts = { calleeFirstGuards: false, nestedSites: true };
+export const FACTS: PortableFacts = { calleeFirstGuards: false };
 
 // The runner's batch-total mode (emit option `recovery`): NUL-separated inputs in, one line per
 // input out: [accepted, [[off, end, message, relOff, relEnd, relMessage], ...]] (relOff -1: none).
@@ -4302,7 +4302,6 @@ export const goTarget = defineParserTarget({
     ENTRY_MULTI = ENTRY_SITES && ir.sites!.entry!.multi;
     SITES = hasSites(ir) || ENTRY_SITES;
     FLAT_SITES = ENTRY_SITES && !hasSites(ir);
-    if (hasSites(ir) && !ir.sites!.pre) throw new Error('goTarget: nested reuse sites are printed in pre-order only (FACTS.nestedSites)');
     SITE_WORD = ir.sites !== null && ir.sites.word;
     SITE_TF = !!opts.recovery && hasSites(ir) && tplCookedUsed(ir);
     SITE_FORMS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };

@@ -722,9 +722,8 @@ export type IndentPlan = {
 // site step adopts or records there, and each of its frames that undoes puts the table's length
 // back to what it was when the frame opened (a local of the frame: no checkpoint carries it). The
 // plain form of every rule, and the checkpoint, are those of a grammar without sites.
-// STATEMENT-LEVEL SITES (TRANSITION: PortableFacts.nestedSites, the TypeScript and Go targets; owed for
-// Rust, docs/REGIONS.md): with the fact, the conditions on a callee are that it is an rd rule
-// and nothing else. "Reaches a Pratt rule" is no refusal: a recording form is never called from a
+// STATEMENT-LEVEL SITES (every target): the conditions on a callee are that it is an rd rule and
+// nothing else. "Reaches a Pratt rule" is no refusal: a recording form is never called from a
 // Pratt frame, a template's frame, a lookahead or a re-bind (they call the plain forms), so the
 // rows stop at a Pratt call and the frames that must put the table back are rd frames. "Reads the
 // inherited context word" is no refusal: the word is part of a row's key (SitePlan.word; key =
@@ -733,7 +732,6 @@ export type IndentPlan = {
 // block, class members, switch cases), their ids after the group's (SitePlan.base), and the same
 // in-repetition calls in Pratt rules' bodies carry the mark too (inert there: a mark makes a step
 // "another step" to shareSteps, and without it one shared plain function would be printed twice).
-// Without the fact (Rust): none in a grammar with a Pratt rule or a template, as before.
 // An entry group: `gid` the row id of the repetition's iterations (ENTRY_GID); `rules` the rules an
 // iteration is one call of (plan A), empty when an iteration is a token-led segment (plan B); `head`
 // the row id of plan B's head (`opt(headRule)` before the repetition: a site outside a repetition,
@@ -742,9 +740,7 @@ export type IndentPlan = {
 // when it follows), so its row can be a HEAD row (kind 3) after its slot rows (reuse-family.ts).
 export type EntryGroup = { gid: number; rules: string[]; head: number | null; multi: boolean };
 export const ENTRY_GID = 1, ENTRY_HEAD_GID = 2;
-export type SitePlan = { rules: string[]; refused: { rule: string; why: string }[]; entry: EntryGroup | null; base: number; word: boolean;
-  /** TRANSITION (PortableFacts.nestedSites): the nested rows are kept in pre-order (reuse-family.ts). */
-  pre: boolean };
+export type SitePlan = { rules: string[]; refused: { rule: string; why: string }[]; entry: EntryGroup | null; base: number; word: boolean };
 /** A row's key (its rid cell): the row id plus, in a plan whose rows are keyed by the context word (SitePlan.word), the word shifted by this. */
 export const SITE_WORD_SHIFT = 8;
 const subSteps = (s: Step): Step[][] => {
@@ -782,10 +778,10 @@ function entryGroupOf(rules: RuleIR[], entryName: string): EntryGroup | null {
   for (const c of calls) if (c.t === 'rule' && (c.acc !== undefined || c.dfix !== undefined)) throw new Error(`reuse sites: the entry rule ${entryName} calls ${c.name} as a target-context child or a demand twin`);
   return group;
 }
-function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null, entryName: string, keyed: boolean): SitePlan | null {
+function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null, entryName: string): SitePlan | null {
   // Nested row ids follow the entry group's (ENTRY_GID, ENTRY_HEAD_GID).
   const base = entry !== null ? ENTRY_HEAD_GID : 0;
-  if (off !== null) return entry !== null ? { rules: [], refused: [], entry, base, word: false, pre: keyed } : null;
+  if (off !== null) return entry !== null ? { rules: [], refused: [], entry, base, word: false } : null;
   const byName = new Map(rules.map((r) => [r.name, r]));
   const rds = rules.filter((r): r is RdRule => r.kind === 'rd');
   // The rules a rule calls (a template token's hole rule included).
@@ -797,8 +793,6 @@ function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null
     for (let more = true; more;) { more = false; for (const r of rds) if (!set.has(r.name) && seed(r, (n) => set.has(n) || !byName.has(n))) { set.add(r.name); more = true; } }
     return set;
   };
-  // Reaches a Pratt rule (the seed set: every rule that is not rd).
-  const pratt = fix((r, has) => [...calls.get(r.name)!].some(has));
   // Reads the inherited context word.
   const ctxIn = (steps: Step[], has: (n: string) => boolean): boolean => steps.some((s) => s.t === 'when' || s.t === 'aheadCtx' || ((s.t === 'rule' || s.t === 'ruleBp') && has(s.name)) || (s.t === 'tok' && s.hole !== undefined && has(s.hole)) || (!(s.t === 'ctx' && s.keep === 0) && subSteps(s).some((b) => ctxIn(b, has))));
   const ctx = fix((r, has) => r.alts.some((a) => ctxIn(a, has)));
@@ -824,13 +818,11 @@ function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null
     if (r.altForm !== undefined) return 'carries an assignment-target form';
     if (r.pick !== undefined) return 'a pick rule';
     if (r.emptyAlt !== undefined) return 'has the entry\'s empty alternative';
-    if (!keyed && pratt.has(name)) return 'reaches a Pratt rule';
-    if (!keyed && ctx.has(name)) return 'reads the inherited context word';
     if (mk.has(name)) return 'reads the inherited element-name register';
     return null;
   };
   // The candidates: each rule step in a repetition's body, with the rule whose body holds it.
-  const plan: SitePlan = { rules: [], refused: [], entry, base, word: false, pre: keyed };
+  const plan: SitePlan = { rules: [], refused: [], entry, base, word: false };
   const cands: { step: Step & { t: 'rule' }; inRule: string }[] = [];
   const refuse = (rule: string, w: string): void => { if (!plan.refused.some((x) => x.rule === rule)) plan.refused.push({ rule, why: w }); };
   const find = (steps: Step[], inStar: boolean, inRule: string): void => {
@@ -967,9 +959,7 @@ export function portableIR(grammar: Grammar, facts: PortableFacts = { calleeFirs
  * iteration to save the one call that refuses at the loop's exit, so it pays only where a refused
  * call costs more than that test: a target whose function entry runs before the callee's dispatch.
  */
-export type PortableFacts = { calleeFirstGuards: boolean;
-  /** TRANSITION (land/tree-reuse-nested-stmt): the target prints nested reuse sites keyed by the context word, beside an entry group and in a grammar with Pratt rules / templates (planSites). Exit: the Rust engine prints them (TypeScript and Go do); then this fact is deleted and the plan is the keyed one for every target. */
-  nestedSites?: boolean };
+export type PortableFacts = { calleeFirstGuards: boolean };
 
 // An element region (ElementRegion, docs/REGIONS.md) as the portable lexers read it: the frame
 // stack's delimiters, its region tokens (scanned only inside the region, never by the ordinary
@@ -1963,10 +1953,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   const assignTargets = planAssignTargets(grammar, rules);
   // Reuse sites mark their steps before steps are shared too. Never both mechanisms in one grammar.
   const group0 = entryGroupOf(rules, findEntryRule(grammar));
-  const keyed = facts.nestedSites === true;
-  const sites = planSites(rules, keyed
-    ? (indent ? 'an indent grammar' : memo.length ? 'a measure memo' : group0 !== null && group0.multi ? 'a multi-slot entry group' : null)
-    : (group0 !== null ? 'an entry group' : indent ? 'an indent grammar' : memo.length ? 'a measure memo' : rules.some((r) => r.kind !== 'rd') ? 'a Pratt rule' : tpl ? 'a template' : null), group0, findEntryRule(grammar), keyed);
+  const sites = planSites(rules, indent ? 'an indent grammar' : memo.length ? 'a measure memo' : group0 !== null && group0.multi ? 'a multi-slot entry group' : null, group0, findEntryRule(grammar));
   const shared = shareSteps([
     ...rules.flatMap(printedBodies),
     ...lookaheads,
