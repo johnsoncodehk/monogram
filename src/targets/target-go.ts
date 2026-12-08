@@ -3993,7 +3993,7 @@ function recoveryRegionGo(ir: ParserIR, shared: SharedAlgorithms, verify: boolea
 // ---- recovery: the emit option { recovery: true }; generated from src/ir/recovery-family.ts (shared by the TS / Go / Rust targets) ----
 type diag struct{ Kind, Off, End, RelOff, RelEnd, Arg int }
 // The recovery interpreter's best longest-match candidate so far (recovery-family.ts BEST).
-type bestCand struct{ Pos, Off, Won, Form, Tail, Capped, H0, Hb int }
+type bestCand struct{ Pos, Off, Won, Form, Tail, Capped, H0, Hb, T0 int }
 // The words of a repair's message: a literal's text (by lid), a token kind's name, a rule's name.
 // (the lexer's literal table _lids)
 func litText(x int) string { return _lids[x] }

@@ -4270,7 +4270,7 @@ function recoveryRegionRust(ir: ParserIR, shared: SharedAlgorithms, verify: bool
 #[derive(Clone, Copy)]
 struct Diag { kind: isize, off: isize, end: isize, rel_off: isize, rel_end: isize, arg: isize }
 // The recovery interpreter's best longest-match candidate so far (recovery-family.ts BEST).
-struct BestCand { pos: isize, off: isize, won: isize, form: isize, tail: isize, capped: isize, h0: isize, hb: isize }
+struct BestCand { pos: isize, off: isize, won: isize, form: isize, tail: isize, capped: isize, h0: isize, hb: isize, t0: isize }
 // The words of a repair's message: a literal's text (by lid), a token kind's name, a rule's name.
 // (the lexer's literal table _LIDS)
 fn lit_text(x: isize) -> &'static str { _LIDS[x as usize] }
