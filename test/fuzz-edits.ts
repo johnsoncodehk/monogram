@@ -302,20 +302,41 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
 // The same sessions through a Go / Rust runner's total document: each state's validation holds and its
 // tree, diagnostics and strict error ≡ that runner's own parseTotal of the text (as portable-edits.ts's
 // totalCheck). The edits' offsets are converted to UTF-8 bytes.
-function nativeCheck(r: Runner, sessions: Session[]): string[] {
+// A session as a runner's batch-total-edit payload (offsets in UTF-8 bytes); each edited text is pushed on texts.
+function nativeJson(S: Session, texts: string[] = []): string {
   const bytes = (s: string, o: number) => Buffer.byteLength(s.slice(0, o));
-  const texts: string[] = [], jsons = sessions.map((S) => {
-    let text = S.t0;
-    const batches = S.log.map(([s, e, t]) => { const b = [[bytes(text, s), bytes(text, e), t]]; text = text.slice(0, s) + t + text.slice(e); texts.push(text); return b; });
-    return JSON.stringify({ init: S.t0, batches });
-  });
+  let text = S.t0;
+  const batches = S.log.map(([s, e, t]) => { const b = [[bytes(text, s), bytes(text, e), t]]; text = text.slice(0, s) + t + text.slice(e); texts.push(text); return b; });
+  return JSON.stringify({ init: S.t0, batches });
+}
+function nativeCheck(r: Runner, sessions: Session[]): string[] {
+  const texts: string[] = [], jsons = sessions.map((S) => nativeJson(S, texts));
   // The runner is called per chunk of sessions: one call's output (a tree per edit) for a 40,000-edit run
   // passed Node's largest string (fuzz-edits.yml run 48116025137, tagtokdialect).
   const got: ReturnType<Runner['totalEdit']> = [], total: ReturnType<Runner['total']> = [], bad: string[] = [];
   for (let i = 0, j = 0; i < sessions.length;) {
     let n = 0, k = i;
     while (k < sessions.length && (k === i || n + sessions[k]!.log.length <= 2000)) n += sessions[k++]!.log.length;
-    got.push(...r.totalEdit(jsons.slice(i, k)));
+    try {
+      got.push(...r.totalEdit(jsons.slice(i, k)));
+    } catch (e) {
+      // The runner failed on the chunk (a panic in the document): each session alone, and for one that
+      // fails (the first two) the shortest prefix of its edits that does, printed as a REPRO; its states count as
+      // missing.
+      for (let x = i; x < k; x++) {
+        try { got.push(...r.totalEdit([jsons[x]!])); continue; } catch { /* below */ }
+        const S = sessions[x]!;
+        bad.push(`session ${x}: the ${r.label} runner failed`);
+        got.push([]);
+        if (bad.filter((b) => b.endsWith('runner failed')).length > 2) continue; // the first two are shrunk and printed
+        let m = 1;
+        for (; m < S.log.length; m++) {
+          try { r.totalEdit([nativeJson({ t0: S.t0, log: S.log.slice(0, m) })]); } catch { break; }
+        }
+        console.log(`  ${r.label} runner failed on session ${x} at edit ${m - 1}: ${String((e as Error).message).split('\n').find((l) => /panic/.test(l)) ?? 'see above'}`);
+        console.log(`  REPRO ${JSON.stringify({ t0: S.t0, log: S.log.slice(0, m) })}`);
+      }
+    }
     total.push(...r.total(texts.slice(j, j + n)));
     i = k; j += n;
   }

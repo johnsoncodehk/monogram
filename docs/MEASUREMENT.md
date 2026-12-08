@@ -116,6 +116,7 @@ out of line so the hot loop stays small whatever the grammar declares.
 |---|---|---|
 | Rust: instructions (Callgrind) per parse in both modes, lexer alone, work counters, allocator calls / bytes, page faults, peak; emitted sizes of every target | `test/bench-rust-profile/run.sh` (`PROFILE_SCOPE=pr`), `test/emit-sizes.ts`, report `test/bench-rust-profile/pr-summary.ts`; workflow `measure-profile` | every pull request touching `src/**`, a grammar file or the harness; A = merge base, M = head; the job summary shows the tables |
 | Go target: Callgrind instructions per parse (reuse), through the direct engine (`CstBuilder`) and the builder engine (`SlimBuilder`); TS target: V8 block executions per parse; side by side with Rust per input, single-target changes listed | the same `run.sh` (section "Go and TS targets"), `test/bench-targets/go-main.go` (`count-*` modes), `test/bench-targets/blocks.ts`; on the main inputs | in the same `measure-profile` job |
+| Edit sessions, all three targets: per keystroke and per document opened, Rust and Go Callgrind instructions, allocator calls and bytes, TS block executions and allocations (section "Edit sessions" below) | the same `run.sh` (phase `edit-sessions`), `test/bench-targets/edit-sessions.ts` (the sessions), `edit-emit.ts`, `go-edit.go`, `test/bench-rust-profile/edit-tail.rs`, `test/bench-targets/edit-session.ts` | in the same `measure-profile` job |
 | The same plus oxc beside A and M, native timings, phase regions, cache / branch simulation | the same `run.sh` with `PROFILE_SCOPE=full` | on demand: the `measure-profile-full` label on a pull request, or `measure-profile` workflow_dispatch with scope `full` |
 | Rust wall-clock vs oxc: alternating rounds in one job, medians and per-round ratios, one job per mode | `test/bench-rust-oxc/run.sh` (`BENCH_BASE`, `BENCH_EXTRA`, `BENCH_GRAMMAR`, `BENCH_MODE`); workflow `measure-bench` | on demand: workflow_dispatch, or the `measure-bench` label on a pull request |
 | TS target, Go: allocations and bytes per token and per node, by site, result vs overhead, reported in `docs/ALLOCATIONS.md` | `test/alloc-work.ts --write` (`test/alloc-instrument.ts`); the gate `alloc-work` checks only linearity and Go reuse = 0 | the report: the README auto-regen workflow on every master push that touches `src/**` or a grammar; the gate: every CI run |
@@ -157,6 +158,61 @@ documents as `<textarea>` and `<title>`) and `html-dense.html` (small elements: 
 word). The three differ in where a markup lexer spends its work, which is why there are three. They
 have no oxc row (oxc does not parse HTML). `test/alloc-work.ts` records the same three for the TS and
 Go targets.
+
+### Edit sessions
+
+Four fixed typing sessions ([`test/bench-targets/edit-sessions.ts`](../test/bench-targets/edit-sessions.ts)),
+each replayed by the three targets through their public documents (strict: `createDoc` / `NewDoc` /
+`Doc::new`; total: `createTotalDoc` / `NewTotalDoc` / `TotalDoc::new`) of parsers emitted with total
+parsing: a string typed one character per edit at one place past the middle of the text and deleted
+again one character per edit.
+
+| session | text | document | typed | keystrokes | Go arena compactions (at keystroke) |
+|---|---|---|---|---:|---|
+| `ts-strict` | `typescript.ts` (75 KB), after a statement's `;` | strict | `helloWorldFoo`, 10 rounds | 260 | 1 (169) |
+| `ts-broken` | the same place | total | ` if (ok) { foo(a.b); }`, 1 round | 44 | 2 (23, 36) |
+| `html-strict` | `html-text.html` (374 KB), inside a word of element text | strict | `hello world`, 16 rounds | 352 | 1 (249) |
+| `html-broken` | the same place | total | `<p>hi</p>`, 1 round | 18 | 3 (7, 11, 17) |
+
+The compactions were counted on master fc54e0f4 with a build of the Go parser whose `arCompact` counts its
+calls (not part of the job); Rust's rule and constant are the same over the same tree. They are why the
+sessions are as long as they are: the compaction is paid on the keystroke where the reclaim rule fires,
+so a session without one would not count it. `parser.ts` was not taken: its first compaction comes after
+about 520 strict keystrokes, several times the job's budget under Callgrind.
+
+Per session and target two measurements: `keys`, every keystroke (the document opened before it is not
+counted), and `open`, a document of the same kind opened on the text half way through the session (for
+a broken session, a total parse of a broken text): the summary's share column is keystroke / open.
+Determinism: Rust's counts repeat exactly (A, M and a second M on identical code, run 48115729437), so
+Rust is measured once per variant. Go's instruction count leaves out the runtime's memory management
+(`go-ir.ts --memory-apart`): the page allocator's search depends on the address layout (two runs of one
+binary differed by up to 1.5% of opening a document), and the goroutine stack is grown before measuring
+(a stack copy inside the measured part moved about 1,000 instructions between functions); what remains
+repeats within 0.01% (Callgrind attributing instructions around the runtime's switch to the system
+stack: run 48118736277, `ts-broken` open, 1,224 of 15.0 M); its allocations are counted exactly beside
+it. TS block counts are taken with V8's optimizing tiers off (`--no-opt --no-maglev
+--single-threaded`): with them the count of a session varied by up to 1.7% between runs. Go and TS are
+measured twice for M; a cell that does not repeat is NOT RUN.
+
+Seen catching a change: a throwaway commit adding one pass over the token list to the Go strict
+document's `Edit` (18753c55, not landed) moved Go `ts-strict` +31.3% and `html-strict` +20.1% per
+keystroke (about 13 instructions per token per keystroke), both listed as regressions; no other cell moved.
+
+First reading (master fc54e0f4, run 48118737087): instructions (TS: block executions) per keystroke, and
+that as a share of opening the document.
+
+| session | Rust | Go | TS blocks |
+|---|---:|---:|---:|
+| `ts-strict` | 867,307 (21.96%) | 310,064 (5.86%) | 18,545 (2.24%) |
+| `ts-broken` | 3,821,225 (37.12%) | 4,767,747 (31.78%) | 489,393 (25.99%) |
+| `html-strict` | 6,793,721 (15.93%) | 4,198,304 (7.00%) | 238,124 (4.51%) |
+| `html-broken` | 39,142,325 (82.87%) | 52,539,370 (78.21%) | 5,360,137 (92.93%) |
+
+On the two strict sessions Rust's share is 3.7x and 2.3x Go's: `memcpy` is 69% of the Rust `ts-strict`
+session and 55% of `html-strict` (Go: `memmove` 3% and 3.5%), and a Rust keystroke allocates 581 KB
+(`ts-strict`) and 3.3 MB (`html-strict`) where Go's allocates 90 KB and 404 KB: the copies the Rust
+document makes per edit (docs/REGIONS.md, Owed, the token lists). The compaction costs about the same in
+both: Rust `ar_compact` 0.30% of the `ts-strict` session, Go `arCompact` 1.4%.
 
 ## Recorded result: Rust against oxc
 
