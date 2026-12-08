@@ -37,7 +37,8 @@ export interface SharedAlgorithms {
   // With the strict interpreter over the parse plan's table (parser-ir recoveryTables);
   // `methods`: only its engine methods (true) or only the free functions (false), for a target
   // that prints its engine's methods inside the receiver's declaration.
-  recoveryFamily(ir: ParserIR, methods?: boolean, verify?: boolean): string;
+  // L: another lowering (a target printing the interpreter's methods a second time, over another engine type)
+  recoveryFamily(ir: ParserIR, methods?: boolean, verify?: boolean, L?: Lowering): string;
   // The mixfix operand re-bind (src/ir/rebind-family.ts) for one engine form: its free function
   // (`free`, once per module) or its method; `L`: the engine form's lowering, where the target
   // spells a method's receiver per form (default: the target's lowering).
@@ -127,12 +128,12 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     siteFamily: (ir, L, omit) => emitSiteFamily(ir, L ?? lowering(), omit),
     rebindFamily: (ir, part, L) => emitRebindFamily(L ?? lowering(), buildLexIdPlan(ir), part),
     reparseFamily: (L) => emitReparseFamily(L ?? lowering()),
-    recoveryFamily: (ir, methods, verify = false) => {
+    recoveryFamily: (ir, methods, verify = false, L) => {
       if (!lowering().record || !lowering().relex) throw new Error(`defineParserTarget: target ${def.name} supplies no record and token-stream Lowering for the recovery family`);
       const ids = buildLexIdPlan(ir);
       const ar = buildArenaIdPlan(ir, ids);
       const rt = recoveryTables(ir, ids, ar);
-      return emitRecoveryFamily(lowering(), rt.data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), ir.container !== null, rt.whole, rt.emptyEntry, rt.stateKinds, ir.indent !== undefined, rt.picks, rt.measure, verify && rt.measure, tplCookedKids(ir, ids), hasAdjacentSteps(ir), rt.shares);
+      return emitRecoveryFamily(L ?? lowering(), rt.data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), ir.container !== null, rt.whole, rt.emptyEntry, rt.stateKinds, ir.indent !== undefined, rt.picks, rt.measure, verify && rt.measure, tplCookedKids(ir, ids), hasAdjacentSteps(ir), rt.shares);
     },
     lexScan: (ir, open) => emitLexScan(ir, lowering(), open),
     scannedTokens,

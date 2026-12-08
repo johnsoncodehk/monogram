@@ -732,10 +732,6 @@ any other; on a text without flagged tokens the list is the strict plan's.
 
 ### Reuse in a broken text
 
-TRANSITION: the TypeScript and Rust targets. Exit: the Go engine prints the same externs (`enIter`,
-`enRun`, `enRowsDown` / `enTn` / `enMarkTn`, `enRb`; today they answer nothing there, so `NewTotalDoc`
-parses a broken text as before), listed under Owed.
-
 A total document of a grammar with nested reuse sites keeps recording and adopting after its strict run
 rejected the text: the recovering parse (`riTotal`, `src/ir/recovery-family.ts`) makes the table of the
 tree it returns, and the next edit adopts from it, whether that edit's text parses or not. So a keystroke
@@ -764,10 +760,15 @@ keystroke in a text that parses does. What makes that equal to a fresh `parseTot
 With validation the document checks the table it keeps (`assertRows`: pre-order, sub-rows inside their
 row, each node in the tree once, no mark left) and compares its tree, diagnostics and strict error with a
 fresh `parseTotal` (`align().treeEq`; Rust: `assert_rows`, `TotalAlign::tree_eq`, which the runner's
-`batch-total-edit` folds into its validation flag). In Rust the recovering parse runs in the parser of the
-strict run (one builder: an adopted row's node is in the old tree's arena; the strict run's nodes are cut
-back first), and its marks hold the table's length beside the builder checkpoint (the native `Mark` holds
-none: the recording forms keep it in their frames). The edit gate holds one shrunk fuzz session per way a row was once
+`batch-total-edit` folds into its validation flag; Go: `assertRows`, `TotalAlign.TreeEq`, likewise). In Rust
+the recovering parse runs in the parser of the strict run (one builder: an adopted row's node is in the old
+tree's arena; the strict run's nodes are cut back first), and its marks hold the table's length beside the
+builder checkpoint (the native `Mark` holds none: the recording forms keep it in their frames). In Go it
+runs in the direct engine of the strict run (`recovE`: the shared interpreter printed a second time, over
+that engine, whose arena holds the old tree and whose recording forms and table make the rows; the strict
+run's nodes are cut back first), while `ParseTotal`, over any `Builder`, keeps the interpreter over the
+builder engine (`recov`), which has no table. In both an undone attempt leaves no node in the arena (the
+undo cuts it back to the mark). The edit gate holds one shrunk fuzz session per way a row was once
 kept or adopted wrongly, and keystroke sessions with their reuse counts (`BROKEN_REUSE`,
 `test/portable-edits.ts`).
 
@@ -909,12 +910,25 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   (`Forms.siteRules`), which exists and is proven for the frames of rd rules only (not a Pratt
   frame's nud / led, the operand re-bind, a template's frame): a recording form is never called
   from one of those (they call the plain forms), so no row is made under them.
-- Reuse in a broken text, Go: its recovering parse keeps no rows (the externs of "Reuse in a broken
-  text" answer nothing). Go needs the recovering interpreter over the direct engine's recording forms and
-  ONE arena for the strict run and the recovering parse (it runs in the builder engine over another arena
-  today), then the table length in its marks, `enRowsDown`, the counting after the parse and the general
-  row check (the Rust engine's list, `land/broken-text-reuse-rust`). Trigger: the next step of
-  `land/broken-text-reuse`'s work.
+- Reuse in a broken text, Go: the recovering interpreter is printed twice in a recovery build of a grammar
+  with nested sites, once over the builder engine (`recov`: `ParseTotal`, over any `Builder`) and once over
+  the direct engine (`recovE`: the total document, which records and adopts rows): about 40 KB of the
+  emitted parser (typescript 663,897 -> 707,686 B, javascript 475,501 -> 516,793, html 205,448 -> 243,112),
+  where Rust has one engine generic over the builder. Exit: one interpreter, over the direct engine, when
+  `ParseTotal` over a custom `Builder` is narrowed to the `CstBuilder` or the builder engine is rebuilt on
+  the direct engine's steps (the maintainer's decision on the public `ParseTotal(src, b Builder)`).
+  Trigger: the next change to Go's builder engine or to `ParseTotal`'s signature.
+- Reuse in a broken text, Go and Rust: the arena reclaim (`shouldReclaim`) parses afresh, so a keystroke where it fires
+  pays a fresh strict parse and a recovery with no row to adopt. In a broken text its garbage is not the recovery's
+  attempts (an undone attempt leaves no node: the undo cuts the arena to its mark; measured in Go, 0 or 1 node per
+  keystroke) but the old nodes each keystroke REPLACES: the nodes above the adopted rows and their kid lists (Go,
+  per broken-to-broken keystroke: 251 to 407 nodes and 1.4k to 1.9k kid slots of 39.5k / 102k live in `parser.ts`;
+  7.5k to 9.2k nodes and 30k to 34k slots of 70.5k / 183k in one 271 KB function; 561 nodes and 13.5k slots of 13.8k
+  / 51k in `go_spec.html`, whose root's kid list is made again). The rule then fires every 12 (`go_spec.html`) to 30
+  (the one function) keystrokes: 16% to 30% of those sessions' time, 3% in `parser.ts` (2 of 440 keystrokes); Rust
+  has the same rule and the same counts (the keystroke sessions' reuse counts are equal). Exit: a reclaim that copies
+  the tree's live nodes to a new arena and keeps the table (handles remapped) instead of parsing afresh. Trigger: the
+  next landing of the tree-reuse lane that measures a keystroke session's mean rather than its median.
 - Reuse in a broken text, what it does not reach (each is which repairs the recovery ATTEMPTS, not a gap
   in the reuse; no machinery is owed for them here):
   (1) an unclosed element takes the rest of the text as its children in every attempt, and the old tree
