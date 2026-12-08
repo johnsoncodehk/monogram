@@ -766,16 +766,12 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   the Vue fixtures: an element at the top level and the same element as a `Node` child) is reused
   where the callee is the same. Two limits. (1) The row searched at a token is the OUTERMOST row
   there (`siteSeek`): where a wrapper's row and its callee's start at one token (`Node` around
-  `Element`), a site of the callee alone does not find the callee's row under the wrapper's, so
-  that row is made, copied with every adoption and counted, and never read: measured on a 289 KB
-  html page, 26% more rows per edit (10,180 -> 12,838), on 327 KB of Vue templates 9%, and the
-  edit gate's row totals of the markup grammars rise by half for this reason alone; in
-  typescript's `parser.ts` a third of the added rows are such rows (3,532 -> 4,396 per edit, 4,096
-  without them). No edit was measurably slower (the timing harness differs by 5% between two
-  copies of one build). Exit: a site makes no row at the token where the open site call around it
-  started (the three targets' `site`; measured on a patched TypeScript emission: the markup rows
-  per edit are the former ones again, trees equal); then the markup totals in
-  `test/adopt-coverage.json` come back down. Trigger: before `land/broken-text-reuse` lands. (2) A call outside a repetition whose callee no repetition calls is still no site (html's
+  `Element`), a site of the callee alone does not find the callee's row under the wrapper's. So a
+  site makes NO row at the token where the open site call around it started (each target's
+  `site`: the row slot before it, written with its first token when it is reserved, starts there);
+  its call still adopts where the callee's row is the outermost at the token (html's edit
+  sessions reuse 491 rows, 488 without such sites; the code grammars' totals are unchanged by them
+  but for typescript's 174 against 173). (2) A call outside a repetition whose callee no repetition calls is still no site (html's
   `opt(alt(Doctype, Element), …)` head when `Element` were not a child callee; plan B's head in an
   entry group is one), nor is a call whose callee is a Pratt rule; `ParserIR.sites.refused` names
   each refused call with its reason. Trigger: a measured edit whose re-parsed part is such a call's

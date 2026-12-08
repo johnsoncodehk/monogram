@@ -2120,10 +2120,8 @@ func (p *engine) site(F func() bool, rid int, run bool) bool {${SITE_WORD ? `
 	}
 	s0, sb, tn0, svM, svP := p.pos, len(p.scratch), p.tn, p.maxLook, p.peekEnd
 	p.lookReset()
-	// (the node's row is slot tn0: taken now with its first token, filled below; the rows its parse
-	// makes follow it. dup: the open site call around this one started at this token, its row slot is
-	// the one before: siteSeek finds the outermost row at a token, so a row here could never be
-	// adopted and none is made; the rows of the parse are the outer row's sub-rows)
+	// (the node's row is slot tn0: taken now, filled below; the rows its parse makes follow it.
+	// dup: the site call around this one started at this token: no row, siteSeek could not find it)
 	dup := tn0 > 0 && int(p.tb[(tn0-1)*${SITE_W}]) == s0
 	if !dup { p.siteRoom(tn0 + 1); p.tb[tn0*${SITE_W}] = int32(s0); p.tn = tn0 + 1 }
 	ok := F()

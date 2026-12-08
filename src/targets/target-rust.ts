@@ -375,10 +375,8 @@ const preSiteFnsRs = (): string => `
         let s0 = self.pos; let sb = self.scratch.len(); let tn0 = self.st.tn;
         let mut sv = self.max_look; if self.peek_end > sv { sv = self.peek_end; }
         self.look_reset();
-        // (the node's row is slot tn0: taken now with its first token, filled below; the rows its parse
-        // makes follow it. dup: the open site call around this one started at this token, its row slot
-        // is the one before: site_seek finds the outermost row at a token, so a row here could never be
-        // adopted and none is made; the rows of the parse are the outer row's sub-rows)
+        // (the node's row is slot tn0: taken now, filled below; the rows its parse makes follow it.
+        // dup: the site call around this one started at this token: no row, site_seek could not find it)
         let dup = tn0 > 0 && self.st.tb[(tn0 - 1) * ${SITE_W}] as usize == s0;
         if !dup {
             self.st.th.truncate(tn0); self.st.th.push(B::dummy_h());

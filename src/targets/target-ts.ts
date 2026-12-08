@@ -1609,10 +1609,8 @@ function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number${FLAT_SIT
   }
   const s0 = pos, n0 = _n, tn0 = _tn, svM = maxLook, svP = peekEnd;
   lookReset();${FLAT_SITES ? '' : `
-  // (the node's row is slot tn0: taken now with its first token, filled below; the rows its parse
-  // makes follow it. dup: the open site call around this one started at this token, its row slot is
-  // the one before: siteSeek finds the outermost row at a token, so a row here could never be
-  // adopted and none is made; the rows of the parse are the outer row's sub-rows)
+  // (the node's row is slot tn0: taken now, filled below; the rows its parse makes follow it.
+  // dup: the site call around this one started at this token: no row, siteSeek could not find it)
   const dup = tn0 > 0 && _tb[(tn0 - 1) * ${SITE_W}] === s0;
   if (!dup) { siteRoom(tn0 + 1); _tb[tn0 * ${SITE_W}] = s0; _tn = tn0 + 1; }`}
   const ok = F();
