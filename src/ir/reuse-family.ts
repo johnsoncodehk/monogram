@@ -293,9 +293,9 @@ export const entrySiteFns = (multi: boolean): Fn[] => [...SITE_EXTERNS, SITE_TAK
 // The row-table functions of a grammar with reuse sites (nested ones, or an entry group: one or the
 // other), as methods of the engine `lowering` names (the engine prints the five externs).
 export function siteFamilyFns(ir: ParserIR): Fn[] {
-  if (hasEntrySites(ir)) return entrySiteFns(ir.sites!.entry!.multi);
-  if (!hasSites(ir)) throw new Error(`reuse sites: grammar ${ir.grammarName} has none`);
-  return SITE_FNS;
+  if (hasSites(ir)) return SITE_FNS;
+  if (!hasEntrySites(ir)) throw new Error(`reuse sites: grammar ${ir.grammarName} has none`);
+  return entrySiteFns(ir.sites!.entry!.multi);
 }
 export function emitSiteFamily(ir: ParserIR, lowering: Lowering): string {
   return printFns(lowering, siteFamilyFns(ir), [], []);

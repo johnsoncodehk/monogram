@@ -6,7 +6,7 @@
 // portable logic surfaces here before Go/Rust are compiled.
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { emitCursorFamily } from '../ir/cursor-family.ts';
-import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, SITE_W, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, SITE_W, SITE_WORD_SHIFT, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
@@ -839,6 +839,10 @@ let SITES = false;
 let ENTRY_SITES = false;
 // An entry group whose iteration can leave other than one slot (EntryGroup.multi: plan B): head rows and slot rows.
 let ENTRY_MULTI = false;
+// The entry group's rows are the table's only rows (no nested site): the flat front end (a search on token end, rows adopted in runs).
+let FLAT_SITES = false;
+// Rows are keyed by the context word (SitePlan.word).
+let SITE_WORD = false;
 let ENTRY_RULE = '';
 let SITE_FORMS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(), shared: [] };
 // Where the engine accepts engine arm `key` of `rule`: the CST builder's node, or with a shape the
@@ -868,7 +872,8 @@ const finPTs = (rule: string, key: string, b: string): string => (SHAPE ? `${rec
 function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
   // The entry rule's recording form of an entry group: the building form, its own repetition's body a site.
   if (entry) {
-    const W = tsSteps(ids, 'w');
+    // (with nested sites the iteration's own calls are the recording forms: its rows hold theirs)
+    const W = tsSteps(ids, FLAT_SITES ? 'w' : 's');
     return { ...W, inner: () => W, iter: (body, gid) => `_site(${/^([A-Za-z_$][\w$]*)\(\)$/.exec(body)?.[1] ?? lift(ids, `return ${body};`)}, ${gid})` };
   }
   // Recording ('s') is the building form 'w' in everything but what `rec` selects below.
@@ -1345,7 +1350,7 @@ ${ir.rules.filter((r): r is PrattRule => r.kind === 'pratt' && demandLids(r, ids
 }`).join('\n')}`;
 }
 function engineRuntime(ir: ParserIR, ids: LexIdPlan): string {
-  const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => (r.kind === 'pratt' ? prattRuleW(r, ir, ids) : rdRuleW(r, ids))), ...ir.rules.filter((r): r is RdRule => SITES && r.kind === 'rd' && (ENTRY_SITES ? r.name === ENTRY_RULE : SITE_FORMS.rules.has(r.name))).map((r) => rdRuleW(r, ids, 's')),
+  const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => (r.kind === 'pratt' ? prattRuleW(r, ir, ids) : rdRuleW(r, ids))), ...ir.rules.filter((r): r is RdRule => SITES && r.kind === 'rd' && (FLAT_SITES ? r.name === ENTRY_RULE : SITE_FORMS.rules.has(r.name))).map((r) => rdRuleW(r, ids, 's')),
     ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir.memo ?? [])),
     ...ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickTs(r, ids))].join('\n\n');
   const ck = tplCookedUsed(ir);
@@ -1465,14 +1470,14 @@ let _tb = _NOROWS;                   // the table of the parse running, ${SITE_W
 let _th: any[] = [];                 // its rows' handles
 let _ob: Int32Array | null = null;   // the document's table before the edit (null: nothing to adopt)
 let _oh: any[] = [];                 // its handles
-${ENTRY_SITES ? '' : 'let _oi: number[] = [];              // its start index (siteIndex)'}
+${FLAT_SITES ? '' : 'let _oi: number[] = [];              // its start index (siteIndex)'}
 let _rPrefix = 0, _rSuf = 0, _rTd = 0, _rBd = 0;   // the edit: the tokens kept before it, the first new token after it, the token and text deltas
 function siteRoom(rows: number): void {
   const need = rows * ${SITE_W};
   if (need > _tb.length) { const a = new Int32Array(Math.max(need, _tb.length * 2, 1024)); a.set(_tb); _tb = a; }
 }
-${ENTRY_SITES ? `function siteTake(from: number, at: number, rows: number): void { _tb.set(_ob!.subarray(from * ${SITE_W}, (from + rows) * ${SITE_W}), at * ${SITE_W}); }
-` : ''}${ENTRY_SITES ? '' : `// Rows mid.. (to the table's end) move down to lo, over the rows lo..mid-1 of a candidate they beat
+${FLAT_SITES ? `function siteTake(from: number, at: number, rows: number): void { _tb.set(_ob!.subarray(from * ${SITE_W}, (from + rows) * ${SITE_W}), at * ${SITE_W}); }
+` : ''}${FLAT_SITES ? '' : `// Rows mid.. (to the table's end) move down to lo, over the rows lo..mid-1 of a candidate they beat
 // (a longest match drops the beaten candidate's slots; the table stays the rows of the live slots).
 function _rowsDown(lo: number, mid: number): void {
   if (mid === lo) return;
@@ -1480,7 +1485,7 @@ function _rowsDown(lo: number, mid: number): void {
   if (hi > mid) { siteMove(lo, mid, hi); _th.copyWithin(lo, mid, hi); }
   _tn = lo + hi - mid;
 }
-`}${ENTRY_SITES ? `// A run of old rows from r taken as the iterations from the position (siteRun: how many): the
+`}${FLAT_SITES ? `// A run of old rows from r taken as the iterations from the position (siteRun: how many): the
 // rows copied as one block, their slots pushed, the position after the last. After the edit the
 // builder moves each handle, and the run is the rest of the text (it ends at the last token). An entry row has no sub-rows, is
 // adopted at most once in an edit and is never dropped again (the entry repetition never goes
@@ -1536,8 +1541,10 @@ function _adopt(r: number): boolean {
 }
 `}// A site's call F of row id rid (a rule's recording form; in an entry group one iteration of the
 // entry repetition): the old row that starts here adopted, else the call, its node's row made.
-function _site(F: () => boolean, rid: number): boolean {
-  if (_ob !== null) {${ENTRY_SITES ? `
+function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number): boolean {${SITE_WORD ? `
+  // The row's key: the row id and the context word the node is parsed under (its parse reads it).
+  const rid = rid0 | _ctx << ${SITE_WORD_SHIFT};` : ''}
+  if (_ob !== null) {${FLAT_SITES ? `
     // The old row that starts here is adopted with the run of rows after it (siteRun).
     const r = siteSeek(_oh.length, pos, rid, _rPrefix, _rSuf, _rTd);
     if (r >= 0) { _adopt(r, rid); return true; }` : `
@@ -1702,23 +1709,23 @@ type SiteDoc = { tb: Int32Array | null; th: any[]; ti: number[]; spare: Int32Arr
 // the edit given by the tokens kept before it, the first new token after it and its deltas.
 function siteBegin(st: SiteDoc, old: boolean, prefix: number, sufStart: number, tokDelta: number, byteDelta: number): void {
   _rec = true;
-  _ob = old ? st.tb : null; _oh = st.th;${ENTRY_SITES ? '' : ' _oi = st.ti;'}
+  _ob = old ? st.tb : null; _oh = st.th;${FLAT_SITES ? '' : ' _oi = st.ti;'}
   _rPrefix = prefix; _rSuf = sufStart; _rTd = tokDelta; _rBd = byteDelta;
   // (the parse fills the document's spare table: an edit allocates none; siteEnd gives one back)
-  _tb = st.spare; st.spare = _NOROWS; _th = [];${ENTRY_SITES ? ' _ra = 0;' : ''}
+  _tb = st.spare; st.spare = _NOROWS; _th = [];${FLAT_SITES ? ' _ra = 0;' : ''}
 }
 // After it: an accepted parse's table becomes the document's (the nodes the edit reused are
 // returned); a rejected one leaves the document none.
-function siteEnd(st: SiteDoc, accepted: boolean, ${ENTRY_SITES ? '_nToks' : 'nToks'}: number): number {
+function siteEnd(st: SiteDoc, accepted: boolean, ${FLAT_SITES ? '_nToks' : 'nToks'}: number): number {
   let reused = 0;
   if (accepted) {
-    ${ENTRY_SITES ? 'const idx: number[] = [], adopted = _ra;' : tsTake(['idx', 'adopted'], 'siteIndex', '_rowsKept, nToks')}
+    ${FLAT_SITES ? 'const idx: number[] = [], adopted = _ra;' : tsTake(['idx', 'adopted'], 'siteIndex', '_rowsKept, nToks')}
     _th.length = _rowsKept;
     // (the table it replaces is the next parse's to fill)
     if (st.tb !== null) st.spare = st.tb;
     st.tb = _tb; st.th = _th; st.ti = idx; reused = adopted;
   } else { st.spare = _tb; st.tb = null; st.th = []; st.ti = []; }
-  _rec = false; _ob = null; _oh = [];${ENTRY_SITES ? '' : ' _oi = [];'} _tb = _NOROWS; _th = [];
+  _rec = false; _ob = null; _oh = [];${FLAT_SITES ? '' : ' _oi = [];'} _tb = _NOROWS; _th = [];
   return reused;
 }
 ` : ''}${recovery ? `let _eok = false;   // the last runW: its entry rule matched (rejectOf)
@@ -1818,7 +1825,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
       const core = { oldN, newN, prefix, suffix, relexed };
       _src = text;
       let reused = 0;
-      ${sites ? `${ENTRY_SITES ? `if (validate && isCst && recording && st.tb !== null && root !== null) assertEntriesVsNodes(st, root as unknown as Node);
+      ${sites ? `${FLAT_SITES ? `if (validate && isCst && recording && st.tb !== null && root !== null) assertEntriesVsNodes(st, root as unknown as Node);
       ` : ''}// The parse that adopts is the parse: what it rejects is rejected (no second parse).
       if (recording) siteBegin(st, root !== null, prefix, newN - suffix, newN - oldN, text.length - oldText.length);
       ` : ''}const next = parseWithToks(tk, builder);${sites ? `
@@ -1865,7 +1872,7 @@ ${SITES ? `function shiftSubtree(n: Cst, byteDelta: number, tokDelta: number): v
   n.end += byteDelta;
   if ('children' in n) for (const c of n.children) shiftSubtree(c, byteDelta, tokDelta);
 }
-` : ''}${ENTRY_SITES ? `// validate: the entry group's rows against the old tree: one row per root child, in order, the
+` : ''}${FLAT_SITES ? `// validate: the entry group's rows against the old tree: one row per root child, in order, the
 // rows partitioning the tokens, each row's handle and span its child's.
 function assertEntriesVsNodes(st: SiteDoc, oldRoot: Node): void {
   const tb = st.tb!, rows = st.th.length, oldKids = oldRoot.children as Node[];${ENTRY_MULTI ? `
@@ -2160,7 +2167,7 @@ const tsTake = (names: string[], fn: string, args: string): string =>
 
 // No callee-FIRST body guards: a JS rd call refused at its dispatch costs less than the guard's test
 // on every iteration (measured: TS blocks +0.19% to +0.53% on the real inputs with them).
-export const FACTS: PortableFacts = { calleeFirstGuards: false };
+export const FACTS: PortableFacts = { calleeFirstGuards: false, nestedSites: true };
 
 // The trivia region (EmitOptions.trivia): the skip tokens of a gap between two tokens, from the
 // shared trivia walk (lex-family.ts TRIVIA_FN).
@@ -2292,6 +2299,8 @@ ${m.optionalEnd.length ? `function _mkOptional(): boolean { const o = toks[_mk]!
 function emitTsLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery = false): string {
     ENTRY_SITES = hasEntrySites(ir) && SHAPE === null;
     ENTRY_MULTI = ENTRY_SITES && ir.sites!.entry!.multi;
+    FLAT_SITES = ENTRY_SITES && !hasSites(ir);
+    SITE_WORD = SHAPE === null && ir.sites !== null && ir.sites.word;
     ENTRY_RULE = ir.entry;
     SITES = (hasSites(ir) || ENTRY_SITES) && SHAPE === null;
     SITE_FORMS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
