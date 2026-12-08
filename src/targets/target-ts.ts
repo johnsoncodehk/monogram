@@ -114,7 +114,7 @@ function lid_of(text: string): number {
 }
 function tok_kind(t: Tok): string { return KIND_STR[t.kid]!; }
 function tok_text(src: string, t: Tok): string { return src.slice(t.off, t.end); }
-function mk_tok(off: number, end: number, nl: boolean, kid: number, lid: number): Tok { return { off, end, nl, kid, lid${indent ? ', fl: 0' : ''} }; }
+function mk_tok(off: number, end: number, nl: boolean, kid: number, lid: number): Tok { return new Tok(off, end, nl, kid, lid${indent ? ', 0' : ''}); }
 `;
 }
 
@@ -499,7 +499,7 @@ function indentLexerTS(ids: LexIdPlan, scans: string, recovery: boolean): string
   return `${renderIdTablesTS(ids, true)}${scans}function lexAll(src: string${recovery ? ', total = false' : ''}): [Tok[], LexErr | null] {
   const r = ${INDENT_LEX_FN}(src${recovery ? ', total' : ''}), n = r[r.length - 1]!;
   const toks: Tok[] = new Array(n);
-  for (let i = 0; i < n; i++) { const kf = r[4 * i + 2]!; toks[i] = { off: r[4 * i]!, end: r[4 * i + 1]!, nl: (kf & 1) !== 0, kid: kf >> 3, lid: r[4 * i + 3]!, fl: kf & ${TOK_COMMENT | TOK_FLOW} }; }
+  for (let i = 0; i < n; i++) { const kf = r[4 * i + 2]!; toks[i] = new Tok(r[4 * i]!, r[4 * i + 1]!, (kf & 1) !== 0, kf >> 3, r[4 * i + 3]!, kf & ${TOK_COMMENT | TOK_FLOW}); }
   const kind = r[r.length - 4]!;
   return [toks, kind < 0 ? null : { kind, off: r[r.length - 3]!, end: r[r.length - 2]! }];
 }`;
@@ -1800,18 +1800,21 @@ ${SITES ? `// PROTOTYPE (proto/position-storage): a document's CST. A node's off
 // below 0 is a position counted from the end of the text (raw + the text's length + 1), so the nodes after an edit are
 // not touched by it. One base per document (its text's length); toJSON gives the plain shape of a parse() node.
 class GapBase { len1 = 1; old1 = 1; gap = 0x7fffffff; g0 = 0x7fffffff; seen = false; }
-class GapNode {
-  rule: string; children: Cst[]; _o: number; _e: number; _b: GapBase;
-  constructor(rule: string, children: Cst[], o: number, e: number, b: GapBase) { this.rule = rule; this.children = children; this._o = o; this._e = e; this._b = b; }
+// (the getters and the raw fields are one class's: a reader of both kinds of node runs one getter over one layout)
+class GapPos {
+  _o: number; _e: number; _b: GapBase;
+  constructor(o: number, e: number, b: GapBase) { this._o = o; this._e = e; this._b = b; }
   get offset(): number { const o = this._o; return o < 0 ? o + this._b.len1 : o; }
   get end(): number { const e = this._e; return e < 0 ? e + this._b.len1 : e; }
+}
+class GapNode extends GapPos {
+  rule: string; children: Cst[];
+  constructor(rule: string, children: Cst[], o: number, e: number, b: GapBase) { super(o, e, b); this.rule = rule; this.children = children; }
   toJSON(): unknown { return { rule: this.rule, children: this.children, offset: this.offset, end: this.end }; }
 }
-class GapLeaf {
-  tokenType: string; _o: number; _e: number; _b: GapBase;
-  constructor(tokenType: string, o: number, e: number, b: GapBase) { this.tokenType = tokenType; this._o = o; this._e = e; this._b = b; }
-  get offset(): number { const o = this._o; return o < 0 ? o + this._b.len1 : o; }
-  get end(): number { const e = this._e; return e < 0 ? e + this._b.len1 : e; }
+class GapLeaf extends GapPos {
+  tokenType: string;
+  constructor(tokenType: string, o: number, e: number, b: GapBase) { super(o, e, b); this.tokenType = tokenType; }
   toJSON(): unknown { return { tokenType: this.tokenType, offset: this.offset, end: this.end }; }
 }
 type GapCst = GapNode | GapLeaf;
@@ -1834,26 +1837,31 @@ function gapAbs(n: GapCst, b: GapBase): void {
   if (n._o < 0) n._o += b.old1;
   if (n instanceof GapNode) { const ch = n.children as unknown as GapCst[]; for (let i = ch.length - 1; i >= 0; i--) { const c = ch[i]!, ce = c._e; if ((ce < 0 ? ce + b.old1 : ce) < b.g0) break; gapAbs(c, b); } }
 }
-function gapBuilder(): Builder<Cst> {
-  const b = new GapBase();
-  return {
-    leaf(tokenType, _kid, _lid, off, end) {
-      return off >= b.gap ? new GapLeaf(tokenType, off - b.len1, end - b.len1, b) : new GapLeaf(tokenType, off, end, b);
-    },
-    node(rule, children, off, end) {
-      // (the span is the children's: their raw positions are taken as they are; an empty node's by the gap)
-      const n = children.length;
-      let o = off >= b.gap ? off - b.len1 : off, e = end >= b.gap ? end - b.len1 : end;
-      if (n > 0) { const f = children[0] as unknown as GapCst, l = children[n - 1] as unknown as GapCst; if (f.offset === off) o = f._o; if (l.end === end) e = l._e; }
-      return new GapNode(rule, children, o, e, b);
-    },
-    gap: {
+// (one class for every document's builder: the engine's calls of leaf / node see one function each)
+class GapBuilder {
+  b = new GapBase();
+  gap: NonNullable<Builder<Cst>['gap']>;
+  constructor() {
+    const b = this.b;
+    this.gap = {
       begin(oldLen, newLen, gap) { b.old1 = oldLen + 1; b.len1 = newLen + 1; b.g0 = b.gap; b.gap = gap; },
       abs(h) { gapAbs(h as unknown as GapCst, b); },
       rel(h) { b.seen = false; gapRel(h as unknown as GapCst, b); },
-    },
-  };
+    };
+  }
+  leaf(tokenType: string, _kid: number, _lid: number, off: number, end: number): Cst {
+    const b = this.b;
+    return (off >= b.gap ? new GapLeaf(tokenType, off - b.len1, end - b.len1, b) : new GapLeaf(tokenType, off, end, b)) as unknown as Cst;
+  }
+  node(rule: string, children: Cst[], off: number, end: number): Cst {
+    // (the span is the children's: their raw positions are taken as they are; an empty node's by the gap)
+    const b = this.b, n = children.length;
+    let o = off >= b.gap ? off - b.len1 : off, e = end >= b.gap ? end - b.len1 : end;
+    if (n > 0) { const f = children[0] as unknown as GapCst, l = children[n - 1] as unknown as GapCst; if (f.offset === off) o = f._o; if (l.end === end) e = l._e; }
+    return new GapNode(rule, children, o, e, b) as unknown as Cst;
+  }
 }
+function gapBuilder(): Builder<Cst> { return new GapBuilder(); }
 ` : ''}`;
 }
 
@@ -1958,7 +1966,8 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
   let text = src;
   // The document's tokens, twice: the relex metadata (prevToks) and the lexer's tokens the parser reads (tk),
   // one per meta, both made by the scan and by the relex of an edit (relex-family.ts).
-  let [prevToks, tk, lexErr] = scanMetaToks(src);${tsTarget.shared.relexTakes(ir) ? `
+  let [prevToks, tk, lexErr] = scanMetaToks(src);
+  let gapTok = 0x7fffffff;   // the first end-relative token (PROTOTYPE)${tsTarget.shared.relexTakes(ir) ? `
   // the long readers of the relex (relex-family.ts relexLookSplice), kept with the token lists
   let look: number[] = [];` : ''}
   let align: Align | null = null;
@@ -1984,6 +1993,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
     edit(edits: Edit[]): H | null {
       _enter(); try {
       const oldText = text, oldN = prevToks.length;
+      _gl1 = oldText.length + 1; _gT = gapTok;
       // A lexer error (the generator's docRuntime): the text's own. A malformed edit throws
       // (checkEdits) before anything changes; the relex then changes the two lists in place, and
       // gives the alignment (alignOk: with validate, that it is the computed one).
@@ -1993,6 +2003,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
       tk = nextTk;${tsTarget.shared.relexTakes(ir) ? `
       look = nextLook;` : ''}
       lexErr = nextErr;
+      gapTok = lexErr === null ? _gT : 0x7fffffff; _gl1 = text.length + 1;
       if (lexErr !== null) {
         prevToks = [];
         tk = [];${tsTarget.shared.relexTakes(ir) ? `
@@ -2034,9 +2045,28 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
 `;
 }
 
+// PROTOTYPE (proto/position-storage): relexSplice's pass over every token after the window (both lists moved by
+// delta) replaced, in the printed text, by the flip of the tokens between the old gap and the new one: the kept
+// tokens before the window made absolute from the old gap on, those after it end-relative up to the old gap.
+// (In a landing this is the shared family's statement, printed by each target.)
+function gapSplice(family: string): string {
+  const old = `  if (delta !== 0) {
+    for (let j = rb + 1 + wn; j < toks.length; j++) {
+      toks[j].off += delta; toks[j].end += delta;
+      tk[j].off += delta; tk[j].end += delta;
+    }
+  }`;
+  if (family.split(old).length !== 2) throw new Error('gapSplice: relexSplice changed');
+  return family.replace(old, `  {
+    const old1 = oldText.length + 1, j0 = rb + 1 + wn;
+    for (let j = _gT; j <= rb; j++) { const a = toks[j]!, b = tk[j]!; if (a._o < 0) a._o += old1; if (a._e < 0) a._e += old1; if (b._o < 0) b._o += old1; if (b._e < 0) b._e += old1; }
+    for (let j = j0, e = Math.min(_gT + j0 - oIdx - 1, toks.length); j < e; j++) { const a = toks[j]!, b = tk[j]!; if (a._o >= 0) a._o -= old1; if (a._e >= 0) a._e -= old1; if (b._o >= 0) b._o -= old1; if (b._e >= 0) b._e -= old1; }
+    _gT = j0; _gl1 = newText.length + 1;
+  }`);
+}
 // The Doc's token metadata, the relex family and the edit-time checks.
 function docEditBlock(ir: ParserIR, shared: SharedAlgorithms): string {
-  const relexFamily = `\n// ---- relex family: generated from src/ir/relex-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.relexFamily(ir)}\n`;
+  const relexFamily = `\n// ---- relex family: generated from src/ir/relex-family.ts (shared by the TS / Go / Rust targets) ----\n${gapSplice(shared.relexFamily(ir))}\n`;
   const reuseFamily = `\n// ---- reuse family: generated from src/ir/reuse-family.ts (shared by the TS / Go / Rust targets) ----\n${SITES ? `\n${shared.siteFamily(ir)}` : ''}\n`;
   // validate with cstBuilder: the tree against a fresh parse's, and (reusing entries) the recorded
   // entries against the old tree.
@@ -2148,7 +2178,12 @@ function assertEntriesVsNodes(st: SiteDoc, oldRoot: Node): void {
 // Packed Doc-state token. kind → kid+KIND_STR; text → src.slice(off,end);
 // nl/lc/lb/hd packed in flags; pd/fd/td are narrow depths (paren/flow/template).
 // All constructions go through mk_align/shift_align for V8 hidden-class monomorphism.
-type AlignMeta = { off: number; end: number; kid: number; pd: number; fd: number; flags: number; td: number };
+class AlignMeta {
+  _o: number; _e: number; kid: number; pd: number; fd: number; flags: number; td: number;
+  constructor(off: number, end: number, kid: number, pd: number, fd: number, flags: number, td: number) { this._o = off; this._e = end; this.kid = kid; this.pd = pd; this.fd = fd; this.flags = flags; this.td = td; }
+  get off(): number { const o = this._o; return o < 0 ? o + _gl1 : o; }
+  get end(): number { const e = this._e; return e < 0 ? e + _gl1 : e; }
+}
 function am_nl(m: AlignMeta): boolean { return (m.flags & 1) !== 0; }
 function am_lc(m: AlignMeta): boolean { return (m.flags & 2) !== 0; }
 function am_lb(m: AlignMeta): boolean { return (m.flags & 4) !== 0; }
@@ -2158,10 +2193,10 @@ function am_cmt(m: AlignMeta): boolean { return (m.flags & 16) !== 0; }
 function am_flw(m: AlignMeta): boolean { return (m.flags & 32) !== 0; }
 ` : ''}function am_text(src: string, m: AlignMeta): string { return src.slice(m.off, m.end); }
 function mk_align(off: number, end: number, kid: number, nl: boolean, fd: number, pd: number, lc: boolean, lb: boolean, hd: boolean, td: number${ir.indent ? ', fl: number' : ''}): AlignMeta {
-  return { off, end, kid, pd, fd, flags: (nl ? 1 : 0) | (lc ? 2 : 0) | (lb ? 4 : 0) | (hd ? 8 : 0)${ir.indent ? ' | (fl << 3)' : ''}, td };
+  return new AlignMeta(off, end, kid, pd, fd, (nl ? 1 : 0) | (lc ? 2 : 0) | (lb ? 4 : 0) | (hd ? 8 : 0)${ir.indent ? ' | (fl << 3)' : ''}, td);
 }
 function shift_align(m: AlignMeta, delta: number): AlignMeta {
-  return { off: m.off + delta, end: m.end + delta, kid: m.kid, pd: m.pd, fd: m.fd, flags: m.flags, td: m.td };
+  return new AlignMeta(m.off + delta, m.end + delta, m.kid, m.pd, m.fd, m.flags, m.td);
 }
 // A document's token moved by delta (mk_tok's field order: one object shape for every Tok), and token equality.
 // list with [a, b) replaced by from[0, n): in place, unless n is large (a splice passes one argument per element).
@@ -2551,7 +2586,16 @@ function emitTsLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, r
     return `// GENERATED by parser-ir.ts (tsTarget) — parser LIBRARY for grammar "${ir.grammarName}" (exports \`tokenize\` + \`parse\`).
 // The CLI runner (stdin → CST JSON) is a SEPARATE piece — tsTarget.emitRunner(), appended by the harness.
 
-type Tok = { off: number; end: number; nl: boolean; kid: number; lid: number${ir.indent ? '; fl: number' : ''} };
+// PROTOTYPE (proto/position-storage): a token's off / end are getters over raw fields; a raw value below 0 is counted
+// from the end of the text of the document being read (_gl1: its length + 1, set by every document call that reads
+// its tokens; _gT: the document's first end-relative token, kept by relexSplice). A lexer's tokens are absolute.
+let _gl1 = 1, _gT = 0x7fffffff;
+class Tok {
+  _o: number; _e: number; nl: boolean; kid: number; lid: number;${ir.indent ? ' fl: number;' : ''}
+  constructor(off: number, end: number, nl: boolean, kid: number, lid: number${ir.indent ? ', fl: number' : ''}) { this._o = off; this._e = end; this.nl = nl; this.kid = kid; this.lid = lid;${ir.indent ? ' this.fl = fl;' : ''} }
+  get off(): number { const o = this._o; return o < 0 ? o + _gl1 : o; }
+  get end(): number { const e = this._e; return e < 0 ? e + _gl1 : e; }
+}
 export type Token = { kind: string; text: string; off: number; end: number; nl: boolean; kid: number; lid: number${ir.indent ? '; fl: number /* the flags beyond nl: comment 2, multi-line flow 4 */' : ''} };
 // The CST is spans over the source: a leaf's text is src.slice(offset, end). Token indices are
 // parse bookkeeping (a composed '>'-led operator spans several tokens, and incremental reuse
@@ -2954,6 +2998,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
   let text = src;
   // the tokens twice, as in createDoc: the relex metadata and the total lex's tokens (ts)
   let [meta, ts, err] = scanMetaToksTotal(src);
+  let gapTok = 0x7fffffff;   // the first end-relative token (PROTOTYPE)
   if (err !== null) { meta = []; ts = []; }${shared.relexTakes(ir) ? `
   // the long readers of the relex (relex-family.ts relexLookSplice), kept with the token lists
   let look: number[] = [];` : ''}
@@ -2999,8 +3044,8 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
   reparse(${SITES ? 'null, 0, 0, 0' : ''});
   return {
     text(): string { return text; },
-    tokens(): Token[] { return ts.map((t) => ({ kind: tok_kind(t), text: tok_text(text, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} })); },
-    lexDiagnostics(): Diagnostic[] { return lexDiagnostics(text, ts, flags); },
+    tokens(): Token[] { _gl1 = text.length + 1; return ts.map((t) => ({ kind: tok_kind(t), text: tok_text(text, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} })); },
+    lexDiagnostics(): Diagnostic[] { _gl1 = text.length + 1; return lexDiagnostics(text, ts, flags); },
     lexError(): { off: number; message: string } | null { return err === null ? null : { off: err.off, message: lexError(text, err).message }; },
     root(): Cst | null { return tree.root; },
     errors(): Diagnostic[] { return tree.errors; },
@@ -3014,6 +3059,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
     edit(edits: Edit[]): void {
       if (_busy) _enter();
       const oldText = text, oldN = meta.length;
+      _gl1 = oldText.length + 1; _gT = gapTok;
       // a malformed edit throws (checkEdits) before anything changes; the relex changes the lists in place
       const [nextText, nextMeta, nextTs, ${shared.relexTakes(ir) ? 'nextLook, ' : ''}nextFlags, nextRelexed, ${SITES ? 'prefix, suffix' : ', '}, alignOk, nextErr] = ${shared.relexEditsTotal(ir, { text: 'oldText', toks: 'meta', toksRead: 'meta', tk: 'ts', look: 'look', flags: 'flags', edits: 'edits', check: 'validate' })};
       // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
@@ -3023,6 +3069,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
       look = nextErr === null ? nextLook : [];` : ''}
       flags = nextErr === null ? nextFlags : [];
       err = nextErr;
+      gapTok = err === null ? _gT : 0x7fffffff; _gl1 = text.length + 1;
       const relexed = nextErr === null ? nextRelexed : 0;
       const reused = reparse(${SITES ? 'oldText, oldN, prefix, suffix' : ''});
       align = { oldN, newN: meta.length, relexed, reused };
