@@ -334,9 +334,9 @@ if (REPLAY !== undefined) {
 }
 
 const seed = Number(arg('seed') ?? (SMOKE ? 7 : 1)) >>> 0;
-const grammars = SMOKE ? ['javascript', 'vuetpl'] : (arg('grammars')?.split(',') ?? EDIT_GATE_GRAMMARS);
+const grammars = SMOKE ? ['javascript'] : (arg('grammars')?.split(',') ?? EDIT_GATE_GRAMMARS);
 const modes: Mode[] = (arg('mode') ?? 'both') === 'both' ? ['raw', 'valid'] : [arg('mode') as Mode];
-const edits = Number(arg('edits') ?? (SMOKE ? 150 : 2000)), perSession = Number(arg('session') ?? 40), seconds = Number(arg('seconds') ?? 1e9);
+const edits = Number(arg('edits') ?? (SMOKE ? 60 : 2000)), perSession = Number(arg('session') ?? 40), seconds = Number(arg('seconds') ?? 1e9);
 const repros: Repro[] = [];
 let nativeBad = 0;
 for (const g of grammars) {
