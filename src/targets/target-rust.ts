@@ -395,12 +395,12 @@ const preSiteFnsRs = (): string => `
         }
         let ok = f(self);
         let mut ext = self.look_end(); if self.pos > ext { ext = self.pos; }${SITE_TF_RS ? `
-        // Nor has a node while the refused-piece register (tf) is at or past its first token: a row
-        // stands for its parse's tree, end and look, not for a piece the parse refused (reject_diag
-        // reads the register; a run that adopted the row would not have written it). It only rises.` : ''}
+        // Nor has a node whose parse noted a refused template piece (tf at or past its first token)
+        // that is the farthest token it examined (ext <= tf + 1): only then can the register decide
+        // reject_diag, which an adopting run would miss (docs/REGIONS.md, the refused-piece rule).` : ''}
         if dup {
-            if !(ok && self.pos > s0${SITE_TF_RS ? ' && self.tf < s0 as isize' : ''} && self.scratch.len() - sb == 1) { self.st.tn = tn0; self.st.th.truncate(tn0); }
-        } else if ok && self.pos > s0${SITE_TF_RS ? ' && self.tf < s0 as isize' : ''} {
+            if !(ok && self.pos > s0${SITE_TF_RS ? ' && (self.tf < s0 as isize || self.tf + 1 < ext as isize)' : ''} && self.scratch.len() - sb == 1) { self.st.tn = tn0; self.st.th.truncate(tn0); }
+        } else if ok && self.pos > s0${SITE_TF_RS ? ' && (self.tf < s0 as isize || self.tf + 1 < ext as isize)' : ''} {
             let (h, kind, off, end) = match self.scratch.len() - sb {
                 0 => { self.st.tn = tn0 + 1; (B::dummy_h(), 0, self.toks[s0].off, self.toks[self.pos - 1].end) }
                 1 => { let h = self.scratch[sb]; let (off, end) = self.b.span_of(h, &self.toks); (h, 1, off, end) }

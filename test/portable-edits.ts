@@ -107,6 +107,21 @@ const NEST_SCENARIOS: EditScenario[] = [
   // not reused although its tokens are unchanged; `d;` `e;` after it and `h();` are.
   { init: 'function f() {\n  a = b\n  c;\n  d;\n  e;\n}\nh();\n', batches: [[[25, 25, '+']]], reused: 3 },
 ];
+// ── A statement whose parse refused a template piece in an attempt it undid ──
+// `await` / `declare` tried as a keyword over a template with an invalid escape (refused: an untagged
+// template needs a cooked value), then the statement parsed with the word as the template's tag. The
+// refused piece stays noted (a farthest-failure record, never undone), but the statement examined the
+// token after it, so the note can decide no diagnostic and the statement keeps its row. Each failed in
+// the three targets while a row was withheld for any noted piece: the validator's "entry rows vs root
+// kids" at the edit (the nested one withheld the enclosing function's row as well). Edit: `b` -> `x`.
+const refusedPiece = (init: string, reused: number): EditScenario => {
+  const at = init.lastIndexOf('b;');
+  return { init, batches: [[[at, at + 1, 'x']]], reused };
+};
+const REFUSED_PIECE_ROWS: Record<string, EditScenario[]> = {
+  javascript: [refusedPiece('await`\\u`;\nb;', 1)],
+  typescript: [refusedPiece('declare`\\1`>c;\nb;', 1), refusedPiece('function f() { declare`\\1`>c; b; }\nd;', 2)],
+};
 // Small nested documents for the exhaustive one-character edits (blocks, class bodies, switch
 // cases, bodies of async / generator functions whose statements read differently under another
 // context word, a statement that ends by reading the next one's first token): every `}` deleted,
@@ -599,11 +614,13 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     ...CTX_EDITS,
     ...MALFORMED_EDITS,
     ...NEST_SCENARIOS,
+    ...REFUSED_PIECE_ROWS.javascript!,
   ],
   // The same edits of the [Await]/[Yield] context (test/context-cases.ts) on the typescript grammar.
   typescript: [
     ...CTX_EDITS,
     ...NEST_SCENARIOS,
+    ...REFUSED_PIECE_ROWS.typescript!,
   ],
   typescriptreact: NEST_SCENARIOS,
   templatejs: [

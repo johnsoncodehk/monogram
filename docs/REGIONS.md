@@ -861,12 +861,21 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   its rows are by `siteCount`, but outermost rows only: a second walk of the final stretch, in the
   shared family and every target's document and `Align`). Trigger: a consumer or a gate that needs
   how much of a text an edit keeps (not the row count).
-- The rule that keeps a rejected run's diagnostic equal to a fresh run's when rows are nested ("a
-  node whose parse a refused template piece was written under makes no row", `SITE_TF` in
-  `src/targets/target-ts.ts`) is exhibited by no grammar: in javascript and typescript every
-  statement reads the token after its last one, which already keeps such a row from being
-  reused. Trigger: the first grammar with a `cooked` template whose site callee can end at the
-  template token.
+- The refused-piece rule keeps a rejected run's diagnostic equal to a fresh run's: the register of
+  the farthest template piece a `cooked` reference refused (`_tf` / `tfEnd` / `tf`) is a
+  farthest-failure record, never undone (an attempt that refused a piece and was undone leaves it
+  noted, as the interpreter's hint), and `rejectDiag` reads it only where nothing past the piece was
+  examined (`tf + 1 >= look`). A run that adopts a row writes no register but takes the row's look,
+  so a node makes no row only when its parse noted a piece at or after its first token AND the piece
+  is the farthest token it examined (`ext <= tf + 1`, `SITE_TF` in each target's `_site`); where the
+  node examined past the piece, the note can decide no diagnostic (the adopting run's look is past
+  it already, and a later piece raises the register alike in both runs). Until
+  `land/entry-row-refused-piece` the rule withheld the row for any noted piece: `await` / `declare`
+  tried as a keyword over an invalid-escape template, then the statement parsed with the word as the
+  tag, left its statement (and every row around it) without a row, and a validating document threw
+  "entry rows vs root kids". The narrowed case is exhibited by no grammar: in javascript and
+  typescript every statement reads the token after its last one. Trigger: the first grammar with a
+  `cooked` template whose site callee can end at the template token.
 - `test/look-extent.ts` holds a TypeScript, a Go and a Rust document's nested rows to the oracle
   of an entry row (the site's rule parsed alone from the row's first token under the row's context
   word: same end, same look extent, same node; Go's and Rust's rows also equal to the TypeScript
