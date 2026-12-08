@@ -310,7 +310,7 @@ function goSteps(ids: LexIdPlan, f0: GoForm, recv: string, e: GoEngine, ar?: Are
       const win = 'won = true; e = p.pos';
       // Recording (the direct engine): the winner's rows move down over the rows of the suffix it
       // beat, as its children do (by rows, not by slots: the test is the table's own lengths).
-      const rows = rec ? 'p.rowsDown(ct, tm); ' : '';
+      const rows = rec ? `p.${goLib('rowsDown')}(ct, tm); ` : '';
       const tries = branches.map((b) => (f === 'R'
         ? `if ${b} && (!won || p.pos > e) { ${win} }; p.back(p0)`
         : `{ ${f === 'W' ? `${ckptGoW(recv)};` : ckptGo}${rec ? ' tm := p.tn;' : ''} if ${b} && (!won || p.pos > e) { if m.sb != c { p.scratch = append(p.scratch[:c], p.scratch[m.sb:]...) }; ${rows}${win} } else { ${f === 'W' ? undoGoW(recv) : undoGo()}${rec ? '; p.tn = tm' : ''} }; p.back(p0) }`));
@@ -1586,7 +1586,7 @@ function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, rec = false, entry =
     // rows of the best it beat (whose nodes stay in the arena, dropped from the child stack).
     openBest: (d) => `${open}${rec ? '; t0 := tn' : ''}\n\tbest := int32(-1); bestPos := save${biGo(d)}${F.best}`,
     peekOpt: '\t_ft := p.peek()',
-    cand: (d, i, cond) => candGo(d, i, cond, `best = ${fin}; bestPos = p.pos;${markGo(d, i)}${F.keep(i)} nb = len(p.nodes); kb = len(p.kids)${rec ? '; p.rowsDown(t0, tn); tn = p.tn' : ''}`, lostGo(rec)),
+    cand: (d, i, cond) => candGo(d, i, cond, `best = ${fin}; bestPos = p.pos;${markGo(d, i)}${F.keep(i)} nb = len(p.nodes); kb = len(p.kids)${rec ? `; p.${goLib('rowsDown')}(t0, tn); tn = p.tn` : ''}`, lostGo(rec)),
     closeBest: `\tp.pos = bestPos${F.close}\n\treturn best`,
     commitPeek: '\t_ft := p.peek()',
     commit: (i, conds, cond, undo, nullable) => commitGo(conds, commitBodyGo(cond, undo ? (rec ? UNDO_GO_S : UNDO_GO) : null, nullable, finGo(ruleIdOf(ar, r.twinOf ?? r.name)), (n) => `${F.set(i)}return ${n}`), 'return -1'),
@@ -1954,7 +1954,7 @@ func (t *siteTab) siteNew(i int) int { return int(t.tb[i]) }
 func (t *siteTab) siteNewSet(i int, x int) { t.tb[i] = int32(x) }
 func (t *siteTab) siteOld(i int) int { return int(t.ob[i]) }
 ${FLAT_SITES ? '' : 'func (t *siteTab) siteOldSet(i int, x int) { t.ob[i] = int32(x) }\n'}func (t *siteTab) siteTake(from, at, rows int) { copy(t.tb[at*${W}:(at+rows)*${W}], t.ob[from*${W}:(from+rows)*${W}]) }
-${shared.siteFamily(ir, T)}
+${shared.siteFamily(ir, T, goNeed('rowsDown') ? [] : ['siteMove'])}
 // A document's table: its rows, their nodes (ok false: no tree to adopt from), and the buffers of the
 // table before it, for the next parse (never the table the parse reads).
 type siteDoc struct { tb, th []int32; ok bool; freeTb, freeTh []int32 }
@@ -2107,14 +2107,7 @@ func (p *engine) assertEntriesVsNodes(st *siteDoc, oldRoot int32) {
 		if uint32(tb[o]) != nd.TokStart || uint32(tb[o+1]) != nd.TokEnd { panic("tokens entry " + fmt.Sprint(i)) }
 	}`}
 }
-` : `// Rows mid.. (to the table's end) move down to lo, over the rows lo..mid-1 of a candidate they beat.
-func (p *engine) rowsDown(lo, mid int) {
-	if mid == lo { return }
-	hi := p.tn
-	if hi > mid { p.siteMove(lo, mid, hi); copy(p.th[lo:], p.th[mid:hi]) }
-	p.tn = lo + hi - mid
-}
-// A site's call F of row id rid (a rule's recording form; in an entry group one iteration of the entry
+` : `// A site's call F of row id rid (a rule's recording form; in an entry group one iteration of the entry
 // repetition): the old row that starts here adopted (run: the site is a repetition's whole body, and the
 // rows of the iterations after it with it), else the call, its node's row made (an empty node has none:
 // nothing of it could be adopted); the look extent folded back.
@@ -4316,7 +4309,6 @@ ${ir.tpl?.holeCtx ? `\t\t_hc := p.ctx; p.ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir
     // engine's rules and the runtime pieces; then the cursor (whose recognizers every engine calls).
     const recovery = opts.recovery ? recoveryRegionGo(ir, shared, opts.recovery === 'verify') : '';
     const builderAddon = emitBuilderAddonGo(ir, ids, ar, shared, !!opts.recovery);
-    const docEdit = docEditBlockGo(ir, shared);
     const engineRest = `${rebindRuntimeGo('engine', ir, ids, shared)}${demandFnsGo('engine', ir, ids, ar, shared)}${rebindCursorGo(ir, shared)}`;
     // Whether the template piece t, its lead delimiter lead bytes, has a cooked value (the span
     // scanner, strict: lex-family.ts tplSpan); a piece without one is recorded (rejectDiag).
@@ -4335,6 +4327,8 @@ ${opts.recovery ? '\tif q >= 0 && p.pos >= p.tfEnd { p.tfEnd = p.pos + 1; p.tq =
     const engineTail = `${matchTemplate}${tplCooked}${lookFnsR(ir, ids, ENGINE_GO, false)}`;
     const engineTailR = `${sharedFnsR(ir, ids, ENGINE_GO, false)}${ruleFns}`;
     const engineSubs = sharedFns(ir, ids);
+    // (after every recording form: the row table prints siteMove only where a longest match records, goNeed('rowsDown'))
+    const docEdit = docEditBlockGo(ir, shared);
     // The mark / NUD-state / target-context helpers after all that may call them.
     const engineRuntime = `${engineMarkGo('engine')}${targetRuntimeGo(ir, 'engine', 'int32')}${engineRest}`;
     const cursor = cursorGo(ir, ids, !!opts.recovery, !ENTRY_SITES || [engineTail, engineTailR, engineSubs, engineRuntime, docEdit, builderAddon, recovery, lexText].some((t) => /\.back\(/.test(t)));
@@ -4503,6 +4497,14 @@ func (p *engine) matchTok(kid uint16) bool {
 \tp.scratch = append(p.scratch, encodeLeaf(uint32(i), uint8(kid)))
 \tp.pos = i + 1
 \treturn true
+}
+`)}${goLibFn('rowsDown', `// Rows mid.. (to the table's end) move down to lo, over the rows lo..mid-1 of a candidate they beat
+// (reuse sites; printed when a recording form has a longest match).
+func (p *engine) rowsDown(lo, mid int) {
+\tif mid == lo { return }
+\thi := p.tn
+\tif hi > mid { p.siteMove(lo, mid, hi); copy(p.th[lo:], p.th[mid:hi]) }
+\tp.tn = lo + hi - mid
 }
 `)}${goLibFn('callRule', `// callRule pushes the node a rule call returned (id < 0: the rule did not match).
 func (p *engine) callRule(id int32) bool {

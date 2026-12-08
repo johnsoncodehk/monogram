@@ -392,6 +392,8 @@ export function siteFamilyFns(ir: ParserIR): Fn[] {
   if (!hasEntrySites(ir)) throw new Error(`reuse sites: grammar ${ir.grammarName} has none`);
   return entrySiteFns(ir.sites!.entry!.multi);
 }
-export function emitSiteFamily(ir: ParserIR, lowering: Lowering): string {
-  return printFns(lowering, siteFamilyFns(ir), [], []);
+// omit: functions the engine never calls (a target whose library is printed by need: Go's siteMove
+// without a recording longest match).
+export function emitSiteFamily(ir: ParserIR, lowering: Lowering, omit: string[] = []): string {
+  return printFns(lowering, siteFamilyFns(ir).filter((f) => !omit.includes(f.name)), [], []);
 }
