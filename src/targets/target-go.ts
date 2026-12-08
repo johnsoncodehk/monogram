@@ -2159,25 +2159,32 @@ func (p *engine) site(F func() bool, rid int, run bool) bool {${SITE_WORD ? `
 // tokens from here are the old ones from row r and an iteration's parse depends on nothing before its
 // first token, so every row from r on is taken untested.` : ''}
 func (p *engine) siteAdopt(r, rid int, run bool) bool {
-	ob, rows, suf := p.ob, len(p.oh), p.pos >= p.rSuf
+	// (the tables and the edit as locals: Go reloads a field after every call and store in a loop)
+	ob, rows, suf, prefix := p.ob, len(p.oh), p.pos >= p.rSuf, p.rPrefix
 	moved := suf && (p.rTd != 0 || p.rBd != 0)${ENTRY_SITES ? `
 	rest := suf && rid == ${ENTRY_GID} && p.rMarked <= r` : ''}
-	e, end := r, int32(0)
-	${ENTRY_SITES ? 'if rest { e = rows }\n\tfor !rest {' : 'for {'}
-		o := e * ${W}
-		if e != r && (e >= rows || ob[o] != end || int(ob[o+8]) != rid || (!suf && int(ob[o+2]) > p.rPrefix)) { break }
-		if moved {
-			how := p.siteShift(e)
-			if how < 0 { break }
-			if how > 0 {
-				shiftHandle(p.nodes, &p.kids, p.oh[e], p.rBd, p.rTd)${ENTRY_SITES ? `
-				if x := e + int(ob[o+3]); x > p.rMarked { p.rMarked = x }` : ''}
+	// (a row as a subslice: one bounds check for its fields)
+	e := r
+	${ENTRY_SITES ? 'if !rest {' : '{'}
+		// (every row visited, the next block's first one tested: no load decides the loop's step)
+		end := int32(0)
+		for q := r; q < rows; q++ {
+			if q != e { continue }
+			row := ob[e*${W} : e*${W}+${W}]
+			if e != r && (row[0] != end || int(row[8]) != rid || (!suf && int(row[2]) > prefix)) { break }
+			if moved {
+				how := p.siteShift(e)
+				if how < 0 { break }
+				if how > 0 {
+					shiftHandle(p.nodes, &p.kids, p.oh[e], p.rBd, p.rTd)${ENTRY_SITES ? `
+					if x := e + int(row[3]); x > p.rMarked { p.rMarked = x }` : ''}
+				}
 			}
+			end = row[1]
+			e += int(row[3])
+			if !run { break }
 		}
-		end = ob[o+1]
-		e += int(ob[o+3])
-		if !run { break }
-	}
+	}${ENTRY_SITES ? ' else { e = rows }' : ''}
 	if e == r { return false }
 	tn, count, td, bd := p.tn, e-r, 0, 0
 	if moved { td, bd = p.rTd, p.rBd }${ENTRY_SITES ? `
@@ -2190,14 +2197,24 @@ func (p *engine) siteAdopt(r, rid int, run bool) bool {
 	// (a node for each row that is not a sub-row: the next one is size rows on)
 	look, last := p.maxLook, p.pos${ENTRY_SITES ? `
 	shiftTop := rest && moved` : ''}
-	for i := tn; i < tn+count; i += int(p.tb[i*${W}+3]) {
-		q := i * ${W}${ENTRY_SITES ? `
-		if shiftTop { shiftHandle(p.nodes, &p.kids, p.th[i], bd, td) }` : ''}
-		if x := int(p.tb[q+2]); x > look { look = x }
-		p.scratch = append(p.scratch, p.th[i])
-		last = int(p.tb[q+1])
-	}
-	p.maxLook, p.pos, p.tn = look, last, tn+count
+	// (room for a node per row first: at most count)
+	tb, th, sc := p.tb, p.th, p.scratch
+	k := len(sc)
+	if cap(sc) < k+count { ns := make([]int32, k, 2*(k+count)); copy(ns, sc); sc = ns }
+	sc = sc[:k+count]
+	// (every row visited, a node pushed for the next one that is not a sub-row: no load decides the loop's step)
+	for i, next := tn, tn; i < tn+count; i++ {
+		if i != next { continue }
+		row := tb[i*${W} : i*${W}+${W}]
+		if x := int(row[2]); x > look { look = x }
+		sc[k] = th[i]
+		k++
+		last = int(row[1])
+		next = i + int(row[3])
+	}${ENTRY_SITES ? `
+	// (moved after the loop: a call in it keeps nothing in registers)
+	if shiftTop { for _, h := range sc[len(p.scratch):k] { shiftHandle(p.nodes, &p.kids, h, bd, td) } }` : ''}
+	p.scratch, p.maxLook, p.pos, p.tn = sc[:k], look, last, tn+count
 	return true
 }
 // validate: the rows against the old tree. Every row: its tokens and look, its sub-rows (the rows after
