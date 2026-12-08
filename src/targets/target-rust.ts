@@ -4277,10 +4277,10 @@ fn diagnostic_of(src: &str, d: Diag) -> Diagnostic {
     let related = if d.rel_off >= 0 { Some(Related { off: d.rel_off as usize, end: d.rel_end as usize, message: diag_related() }) } else { None };
     Diagnostic { off: d.off as usize, end: d.end as usize, message: diag_message(src, d), related }
 }
-/// The lexer diagnostics of src lexed totally as toks: its unterminated tokens and identifiers with
-/// an invalid escape (lex_diags).
-fn lex_diagnostics(src: &str, toks: &[Tok]) -> Vec<Diagnostic> {
-    let u = lex_diags(src, toks);
+/// The lexer diagnostics of src lexed totally as toks, whose flagged tokens are flags (lex_flags): its
+/// unterminated tokens and identifiers with an invalid escape (lex_diags).
+fn lex_diagnostics(src: &str, toks: &[Tok], flags: &[isize]) -> Vec<Diagnostic> {
+    let u = lex_diags(src, toks, flags);
     let mut out = Vec::new();
     let mut i = 0;
     while i + 3 < u.len() { out.push(diagnostic_of(src, Diag { kind: u[i + 3], off: u[i], end: u[i + 1], rel_off: -1, rel_end: -1, arg: u[i + 2] })); i += 4; }
@@ -4300,7 +4300,10 @@ pub struct TotalAlign { pub old_n: usize, pub new_n: usize, pub relexed: usize, 
 /// error (lex_error), and the next edit relexes the whole text.
 pub struct TotalDoc {
     // the tokens twice, as Doc's: the relex metadata (toks) and the total lex's tokens (tk)
-    text: String, toks: Vec<AlignMeta>, tk: Vec<Tok>,${shared.relexTakes(ir) ? ' look: Vec<isize>,' : ''} lex_err: Option<LexError>, hard: Option<LexErr>, align: Option<TotalAlign>, validate: bool,
+    text: String, toks: Vec<AlignMeta>, tk: Vec<Tok>,${shared.relexTakes(ir) ? ' look: Vec<isize>,' : ''}
+    // the flagged tokens (lex_flags: an unknown character, or a token with a lexer diagnostic), kept by the relex
+    flags: Vec<isize>,
+    lex_err: Option<LexError>, hard: Option<LexErr>, align: Option<TotalAlign>, validate: bool,
     // the tree in b: the strict parse's (root; no diagnostic, so the next edit may reuse it, as
     // Doc's), or else the total parse's (rtree)
     b: CstBuilder, scratch: Vec<i32>,${sitesRs() ? ' st: Sites<i32>,' : ''} root: Option<i32>, baseline: usize, rtree: Option<i32>,
@@ -4315,7 +4318,8 @@ impl TotalDoc {
         let (toks, tk, err) = scan_meta_toks_total(&text);
         let lex_err = err.map(|e| lex_error(&text, e));
         let (toks, tk) = if lex_err.is_some() { (Vec::new(), Vec::new()) } else { (toks, tk) };
-        let mut d = TotalDoc { text, toks, tk,${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} lex_err, hard: err, align: None, validate: false, b: CstBuilder::default(), scratch: Vec::new(),${sitesRs() ? ' st: Sites::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, soft: false, soft_strict: None${sitesRs() ? ', live_ok: true' : ''} };
+        let flags = lex_flags(&text, &tk);
+        let mut d = TotalDoc { text, toks, tk,${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} flags, lex_err, hard: err, align: None, validate: false, b: CstBuilder::default(), scratch: Vec::new(),${sitesRs() ? ' st: Sites::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, soft: false, soft_strict: None${sitesRs() ? ', live_ok: true' : ''} };
         d.reparse(None);
         d
     }
@@ -4328,7 +4332,7 @@ impl TotalDoc {
     pub fn tokens(&self) -> Vec<Token<'_>> {
         self.tk.iter().map(|t| Token { kind: tok_kind(t), text: tok_text(&self.text, t), off: t.off as usize, end: t.end as usize, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} }).collect()
     }
-    pub fn lex_diagnostics(&self) -> Vec<Diagnostic> { lex_diagnostics(&self.text, &self.tk) }
+    pub fn lex_diagnostics(&self) -> Vec<Diagnostic> { lex_diagnostics(&self.text, &self.tk, &self.flags) }
     /// The document's tree: the builder that holds it and its root (None: no tree).
     pub fn tree(&self) -> Option<(&CstBuilder, i32)> { self.root.or(self.rtree).map(|h| (&self.b, h)) }
     /// The document's tree as CST JSON (None: no tree).
@@ -4352,18 +4356,21 @@ impl TotalDoc {
         let old_text = self.text.clone();
 ${shared.relexTakes(ir) ? `        // a malformed edit panics here, while the document still holds its lists (the relex takes them)
         check_edits(&old_text, edits);
-` : ''}        let (text, toks, tk, ${shared.relexTakes(ir) ? 'look, ' : ''}n, prefix, suffix, align_ok, err) = ${shared.relexEditsTotal(ir, RS_RELEX_ARGS)};
+` : ''}        let (text, toks, tk, ${shared.relexTakes(ir) ? 'look, ' : ''}flags, n, prefix, suffix, align_ok, err) = ${shared.relexEditsTotal(ir, { ...RS_RELEX_ARGS, flags: 'std::mem::take(&mut self.flags)' })};
         // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
         let text = if err.is_some() { apply_edits(&old_text, edits) } else { text };
         self.toks = if err.is_some() { Vec::new() } else { toks };
         self.tk = if err.is_some() { Vec::new() } else { tk };${shared.relexTakes(ir) ? `
         self.look = if err.is_some() { Vec::new() } else { look };` : ''}
+        self.flags = if err.is_some() { Vec::new() } else { flags };
         self.lex_err = err.map(|e| lex_error(&text, e));
         self.hard = err;
         self.text = text;
         let relexed = if err.is_some() { 0 } else { n as usize };
         let reused = self.reparse(Some((&old_text, old_n, prefix, suffix)));
-        let stream_eq = if !self.validate { None } else if self.lex_err.is_some() { Some(scan_meta_toks_total(&self.text).2.is_some()) } else { Some(align_ok${sitesRs() ? ' && self.live_ok' : ''} && check_stream_eq_total(&self.text, &self.toks, &self.tk)) };
+        let stream_eq = if !self.validate { None } else if self.lex_err.is_some() { Some(scan_meta_toks_total(&self.text).2.is_some()) } else { Some(align_ok${sitesRs() ? ' && self.live_ok' : ''} && check_stream_eq_total(&self.text, &self.toks, &self.tk)
+            // (align_ok also holds the kept flagged tokens' check against a fresh count; soft against the walks over every token)
+            && self.soft == (self.tk.iter().any(|t| t.kid == 0 && t.lid == 0) || !lex_diagnostics(&self.text, &self.tk, &lex_flags(&self.text, &self.tk)).is_empty())) };
         self.align = Some(TotalAlign { old_n, new_n: self.toks.len(), relexed, reused, stream_eq });
     }
     fn keep(&mut self, b: CstBuilder, toks: Vec<Tok>) { self.b = b; if let Some(s) = self.b.toks_mut() { *s = toks; } }
@@ -4382,8 +4389,8 @@ ${shared.relexTakes(ir) ? `        // a malformed edit panics here, while the do
         }
         let text = self.text.clone();
         let toks = self.tk.clone();
-        let lexd = lex_diagnostics(&text, &toks);
-        self.soft = !lexd.is_empty() || toks.iter().any(|t| t.kid == 0 && t.lid == 0);
+        let lexd = lex_diagnostics(&text, &toks, &self.flags);
+        self.soft = !self.flags.is_empty() || !lexd.is_empty();
         if !self.soft {
             // the strict parse as Doc::edit runs it: the old tree's entries reused, or a fresh parse
 ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before the edit adopted from, in its builder
@@ -4487,7 +4494,7 @@ ${hardLexTest(!!ir.indent, 'e.kind', '==') === null ? '' : `    if let Some(e) =
     let mut lexd: Vec<Diagnostic> = Vec::new();
     let mut strict_lex: Option<Diagnostic> = None;
     if lex_err.is_some() {
-        lexd = lex_diagnostics(src, &p.toks);
+        lexd = lex_diagnostics(src, &p.toks, &lex_flags(src, &p.toks));
         strict_lex = Some(strict_in(p, &mut g.lex, src));
         lex_into_t(src, &mut p.toks, &mut g.lex);
     }

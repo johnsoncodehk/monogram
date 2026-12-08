@@ -4009,10 +4009,10 @@ func diagnosticOf(src string, d diag) Diagnostic {
 	if d.RelOff >= 0 { out.Related = &Related{Off: d.RelOff, End: d.RelEnd, Message: diagRelated()} }
 	return out
 }
-// lexDiagnostics is the lexer diagnostics of src lexed totally as toks: its unterminated tokens and
-// identifiers with an invalid escape (lexDiags).
-func lexDiagnostics(src string, toks []Tok) []Diagnostic {
-	u := lexDiags(src, toks)
+// lexDiagnostics is the lexer diagnostics of src lexed totally as toks, whose flagged tokens are flags
+// (lexFlags): its unterminated tokens and identifiers with an invalid escape (lexDiags).
+func lexDiagnostics(src string, toks []Tok, flags []int) []Diagnostic {
+	u := lexDiags(src, toks, flags)
 	out := []Diagnostic{}
 	for i := 0; i+3 < len(u); i += 4 { out = append(out, diagnosticOf(src, diag{Kind: u[i+3], Off: u[i], End: u[i+1], RelOff: -1, RelEnd: -1, Arg: u[i+2]})) }
 	return out
@@ -4039,6 +4039,7 @@ func (p *parserW) runToks(src string, toks []Tok, b Builder) (spanned, bool) {
 	return p.parse${ir.entry}W()
 }
 // hasUnknownTok: a token of no kind and no literal, a character no token begins with (a total lex's own token).
+// (The total document's validation: its kept flagged tokens (lexFlags) say the same.)
 func hasUnknownTok(toks []Tok) bool {
 	for i := range toks { if toks[i].Kid == 0 && toks[i].Lid == 0 { return true } }
 	return false
@@ -4053,7 +4054,10 @@ func hasUnknownTok(toks []Tok) bool {
 // tokens and no tree, that error (LexError), and the next edit relexes the whole text.
 type TotalDoc struct {
 	// the tokens twice, as Doc's: the relex metadata (toks) and the total lex's tokens (tk)
-	text string; toks []alignMeta; tk []Tok;${shared.relexTakes(ir) ? ' look []int;' : ''} lexErr *LexError; hard *lexErr; align *TotalAlign; validate bool
+	text string; toks []alignMeta; tk []Tok;${shared.relexTakes(ir) ? ' look []int;' : ''}
+	// the flagged tokens (lexFlags: an unknown character, or a token with a lexer diagnostic), kept by the relex
+	flags []int
+	lexErr *LexError; hard *lexErr; align *TotalAlign; validate bool
 	// the tree: the strict parse's in e (root >= 0; no diagnostic, so the next edit may reuse it, as
 	// Doc's), or else the total parse's in rb (rroot, when rtree)
 	e engine; root int32${SITES ? '; st siteDoc' : ''}
@@ -4069,6 +4073,7 @@ func NewTotalDoc(src string) *TotalDoc {
 	var err *lexErr
 	d.toks, d.tk, err = scanMetaToksTotal(src)
 	if err != nil { d.toks, d.tk = nil, nil; d.hard = err; d.lexErr = lexError(src, err) }
+	d.flags = lexFlags(src, d.tk)
 	d.reparse("", 0, 0, 0, false)
 	return d
 }
@@ -4087,7 +4092,7 @@ func (d *TotalDoc) Tokens() []Token {
 	}
 	return out
 }
-func (d *TotalDoc) LexDiagnostics() []Diagnostic { return lexDiagnostics(d.text, d.tk) }
+func (d *TotalDoc) LexDiagnostics() []Diagnostic { return lexDiagnostics(d.text, d.tk, d.flags) }
 // Tree is the document's tree: a CstBuilder view of the arena that holds it, and its root (ok=false: none).
 func (d *TotalDoc) Tree() (*CstBuilder, int32, bool) {
 	if d.root >= 0 { return &CstBuilder{Nodes: d.e.nodes, Kids: d.e.kids, Toks: d.e.toks}, d.root, true }
@@ -4109,17 +4114,18 @@ func (d *TotalDoc) Strict() *Diagnostic {
 }
 func (d *TotalDoc) Edit(edits []Edit) {
 	oldText, oldN := d.text, len(d.toks)
-	text, toks, tk, ${shared.relexTakes(ir) ? 'look, ' : ''}relexed, prefix, suffix, alignOk, err := ${shared.relexEditsTotal(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', look: 'd.look', edits: 'edits', check: 'd.validate' })}
+	text, toks, tk, ${shared.relexTakes(ir) ? 'look, ' : ''}flags, relexed, prefix, suffix, alignOk, err := ${shared.relexEditsTotal(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', look: 'd.look', flags: 'd.flags', edits: 'edits', check: 'd.validate' })}
 	// a malformed edit panics (checkEdits) before the document changes; the relex changes the lists in place
 	if err != nil { text = applyEdits(oldText, edits) }
-	d.text, d.toks, d.tk, d.lexErr, d.hard = text, toks, tk, nil, nil${shared.relexTakes(ir) ? '\n\td.look = look' : ''}
+	d.text, d.toks, d.tk, d.flags, d.lexErr, d.hard = text, toks, tk, flags, nil, nil${shared.relexTakes(ir) ? '\n\td.look = look' : ''}
 	// the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
-	if err != nil { d.toks, d.tk = nil, nil;${shared.relexTakes(ir) ? ' d.look = nil;' : ''} relexed = 0; d.hard = err; d.lexErr = lexError(d.text, err) }
+	if err != nil { d.toks, d.tk, d.flags = nil, nil, nil;${shared.relexTakes(ir) ? ' d.look = nil;' : ''} relexed = 0; d.hard = err; d.lexErr = lexError(d.text, err) }
 	reused := d.reparse(oldText, oldN, prefix, suffix, true)
 	a := &TotalAlign{OldN: oldN, NewN: len(d.toks), Relexed: relexed, Reused: reused}
 	if d.validate {
 		var v bool
-		if err != nil { _, _, e := scanMetaToksTotal(d.text); v = e != nil } else { v = alignOk && checkStreamEqTotal(d.text, d.toks, d.tk) }
+		// (alignOk also holds the kept flagged tokens' check against a fresh count; soft against the walks over every token)
+		if err != nil { _, _, e := scanMetaToksTotal(d.text); v = e != nil } else { v = alignOk && checkStreamEqTotal(d.text, d.toks, d.tk) && d.soft == (hasUnknownTok(d.tk) || len(lexDiagnostics(d.text, d.tk, lexFlags(d.text, d.tk))) > 0) }
 		// (StreamEq also holds the alignment's check${SITES ? " and the check of the reclaim rule's kept counts against the walk's" : ''})
 		${SITES ? 'v = v && d.liveOk\n\t\t' : ''}a.StreamEq = &v
 	}
@@ -4139,8 +4145,8 @@ ${SITES ? '\toldRoot := d.root\n\td.liveOk = true\n' : ''}	d.root, d.rtree, d.er
 		return 0
 	}
 	toks := d.tk
-	lexd := lexDiagnostics(d.text, toks)
-	d.soft = len(lexd) > 0 || hasUnknownTok(toks)
+	lexd := lexDiagnostics(d.text, toks, d.flags)
+	d.soft = len(d.flags) > 0 || len(lexd) > 0
 	if !d.soft {
 		// the strict parse as Doc.Edit runs it: the old tree's entries reused, or a fresh parse
 		p := &d.e
@@ -4225,7 +4231,7 @@ ${hardLexTest(!!ir.indent, 'err.Kind', '==') === null ? '' : `	if err != nil && 
 		// parse()'s error, then the total parse again, in the workspace the strict run took
 		strict = strictOfW(src, b)
 		p, fr, entryOk, _ = runW(src, b, true)
-		lexd = lexDiagnostics(src, p.toks)
+		lexd = lexDiagnostics(src, p.toks, lexFlags(src, p.toks))
 	}
 	h, errs, s, w := p.totalFrom(src, b, fr, entryOk, err != nil, lexd)
 	if strict == nil { strict = s }
