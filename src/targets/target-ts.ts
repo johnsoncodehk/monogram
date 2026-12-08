@@ -1575,7 +1575,7 @@ function _rowsDown(lo: number, mid: number): void {
 }
 `}${ENTRY_SITES ? `// A run of old rows from r taken as the iterations from the position (siteRun: how many): the
 // rows copied as one block, their slots pushed, the position after the last. After the edit the
-// builder moves each handle, and the run is the rest of the text. An entry row has no sub-rows, is
+// builder moves each handle, and the run is the rest of the text (it ends at the last token). An entry row has no sub-rows, is
 // adopted at most once in an edit and is never dropped again (the entry repetition never goes
 // back over an iteration), so no row is marked: _ra counts the adopted ones.
 let _ra = 0;
@@ -1600,7 +1600,6 @@ function _adopt(r: number, rid: number): void {
   maxLook = look;
   _tn = end; _ra += count;
   pos = _tb[end * ${SITE_W} - ${SITE_W - 1}]!;
-  if (suf && pos !== toks.length) throw new Error('reuse sites: the rows after the edit end at token ' + pos + ' of ' + toks.length);
 }
 ` : `// Old row r taken as the node at the position: its rows copied, its slot pushed, the position after
 // it. After the edit the builder moves its handle (siteShift: once per edit).

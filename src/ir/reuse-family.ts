@@ -364,7 +364,8 @@ const siteSeek: Fn = {
 // tokens (they follow one another in the text, and the iteration after an adopted one starts where
 // the next row starts). After the edit, every row from r on: the new tokens from here are the old
 // ones from row r, and an iteration's parse depends on nothing before its first token, so the rest
-// of the parse repeats the old one (the engine checks that the run ends at the last token).
+// of the parse repeats the old one (the old parse was accepted, so its last row ends at the old
+// text's last token and the run at the new one's).
 const siteRun: Fn = {
   name: 'siteRun',
   doc: '',
