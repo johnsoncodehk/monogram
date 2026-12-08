@@ -212,6 +212,9 @@ const FRAME_EDIT_DOCS: Record<string, (string | { doc: string; ins: string[] })[
     { doc: '<p v-pre>{{ a }}</p><i :b>{{ c }}</i>{{ d }}<u :e v-pr>{{ f }}</u>{{ g }}', ins: [' ', 'e', 'x'] },
     // A text run that stops at a `<` read the unit after it: an edit there must relex the text token.
     { doc: '<p><br>x y</p>', ins: [' ', 'x'] },
+    // A text run that stops where an interpolation starts read that interpolation's match: an edit inside it (`{={`)
+    // must relex the text token before it (an anchor after a close tag, at the root's depth 0).
+    { doc: '<b></b>x{{ a }}', ins: ['='] },
     // Finding a raw-text body's close tag read through its name: an edit inside `</script>` or `</title>` must relex.
     { doc: '<p>a</p><script>x</script>y<title></title>z', ins: [' ', '/', 'x'] }],
   // A root region (html.ts): edits that open and close tags, comments and raw-text bodies, make and

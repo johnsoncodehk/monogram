@@ -945,11 +945,16 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
   if (tts.length || D) {
     // Inside a run (q past its first unit): whether a text token starts at q (its `after` class
     // permitting), or a directive opener does, so the run stops before it; its match is lexed at
-    // the next run's start.
+    // the next run's start. The run's end is decided by that match: the text token before it read
+    // what the match read (its text and the unit at its end: a text token reads no further,
+    // scanCopy), so the look end covers it (`x{{ a }}` with `=` typed inside the `{{`: the run
+    // goes on, so the text token before it is lexed again).
     const body: Stmt[] = [let_('look', 'look0')];
     // (inside an inert element only its own text tokens stop a run)
     tts.forEach((t, i) => body.push(if_([...(N && !N.textTokens.includes(t.token) ? [notInert('fr')] : []), t.after ? and(t.begin('q'), inRanges(code(sub('q', I(1))), t.after)) : t.begin('q')].reduce((a, c) => and(a, c)), [
-      if_(gt(call(t.name, 'q'), 'q'), [retN(I(1), 'look')]), ...ttFail(t, 'q', `r${i}`),
+      let_(`m${i}`, call(t.name, 'q')),
+      if_(gt(`m${i}`, 'q'), [if_(gt(add(`m${i}`, I(1)), 'look'), [set('look', add(`m${i}`, I(1)))]), retN(I(1), 'look')]),
+      ...ttFail(t, 'q', `r${i}`),
     ])));
     if (D) body.push(if_(dirBegin('q'), [let_('d', I(0)), callLook(['d', 'look'], EL_DIR_OPEN_FN, 'q'), if_(ge('d', I(0)), [retN(I(1), 'look')])]));
     body.push(retN(I(0), 'look'));
