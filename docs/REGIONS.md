@@ -732,12 +732,12 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   row per node made at a site; `planSites` in `src/ir/parser-ir.ts`, the table in
   `src/ir/reuse-family.ts`) and the older top-level entry reuse (`reusePlanOf`, `entryShell`,
   `EntryMeta`, each target's `tryReuseW`). Sites decide for a grammar without a top-level plan in
-  every target (html, the Vue fixtures: nested sites) and, in the TypeScript target, for a grammar
-  whose entry rule is one repetition of rule calls (plan A: javascript, typescript, …: the entry
-  group, one row per iteration, adopted in runs). The older mechanism still decides plan A in Go
-  and Rust, and plan B (a head and token-led segments: envspec, envtpl) in all three. Exit:
-  `land/tree-reuse-unify` moves Go, Rust and plan B to sites and deletes the older mechanism;
-  until then a pinned reuse count that differs between the two is written twice
+  every target (html, the Vue fixtures: nested sites) and, in the TypeScript and Go targets, for a
+  grammar whose entry rule is one repetition of rule calls (plan A: javascript, typescript, …: the
+  entry group, one row per iteration, adopted in runs; in Go in both engines). The older mechanism
+  still decides plan A in Rust, and plan B (a head and token-led segments: envspec, envtpl) in all
+  three. Exit: `land/tree-reuse-unify` moves Rust and plan B to sites and deletes the older
+  mechanism; until then a pinned reuse count that differs between the two is written twice
   (`reusedSites` in `test/portable-edits.ts`).
 - Tree reuse works only between two texts that both parse strictly. An edit that passes through a
   rejected text (a tag half typed) parses the next accepted text afresh, each time; through
@@ -763,10 +763,11 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   is proven for the frames of rd rules only (not a Pratt frame's nud / led, the operand re-bind, a
   template's frame). Trigger: landing 4, or
   the first grammar without a top-level plan that has both a Pratt rule and a repetition of nodes.
-- Go: reuse sites are in the direct engine only (`NewDoc`, `NewDocWith(*CstBuilder)`, the total
-  document's strict parse). `DocWith` over another `Builder` (the `parserW` engine) adopts nothing
-  in a site grammar and parses afresh on every edit, as before sites. Trigger: a Go consumer edits
-  a markup document through its own builder.
+- Go: NESTED reuse sites (markup) are in the direct engine only (`NewDoc`, `NewDocWith(*CstBuilder)`,
+  the total document's strict parse). `DocWith` over another `Builder` (the `parserW` engine) adopts
+  nothing in a markup grammar and parses afresh on every edit, as before sites; an entry group
+  (plan A) it records and adopts over a Builder that shifts. Trigger: a Go consumer edits a markup
+  document through its own builder.
 - Rust: a node the builder drops (`present` false) makes no site row and cuts the rows under it; no printed builder
   drops nodes, so that path is reached by none and untested. Exit: the first printed builder that drops nodes tests
   it, or the path is removed.

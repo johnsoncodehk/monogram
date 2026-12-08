@@ -692,11 +692,11 @@ function reuseLoopSeq(step: Step): { loopTok: string; loopRule: string } | null 
   return { loopTok: a.name, loopRule: (b.steps[0] as { t: 'rule'; name: string }).name };
 }
 
-// TRANSITION (ref-exceptions: callers move in more than one change): the TypeScript target prints
-// plan A as an entry group of reuse sites (SitePlan.entry below, made from this same shape test);
-// the Go and Rust targets still print the top-level mechanism from this plan, for A and B, and the
-// TypeScript target for B. One mechanism decides per grammar and target. Exit: Go / Rust move in
-// the next step of land/tree-reuse-unify, plan B with them; then this function's result is only
+// TRANSITION (ref-exceptions: callers move in more than one change): the TypeScript and Go targets
+// print plan A as an entry group of reuse sites (SitePlan.entry below, made from this same shape
+// test); the Rust target still prints the top-level mechanism from this plan, for A and B, and the
+// TypeScript and Go targets for B. One mechanism decides per grammar and target. Exit: Rust moves in
+// the next step of land/tree-reuse-unify, plan B with it; then this function's result is only
 // SitePlan.entry and ParserIR.reuse is deleted (docs/REGIONS.md "Owed").
 function reusePlanOf(rules: RuleIR[], entryName: string): ReusePlan | null {
   const entry = rules.find((r) => r.name === entryName);
