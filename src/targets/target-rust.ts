@@ -245,7 +245,8 @@ fn assert_rows_vs_nodes<B: Builder>(b: &B, tb: &[i32], th: &[B::H]${ENTRY_SITES_
     let rows = th.len();
     let mut open: Vec<usize> = Vec::new();
     let mut prev_end = 0i32;${ENTRY_SITES_RS ? `
-    let mut entries: Vec<EntryMeta> = Vec::new();` : ''}
+    // (not named entries: test/bench-rust-profile/patch-count.ts reads that name as the old Parser field)
+    let mut ents: Vec<EntryMeta> = Vec::new();` : ''}
     for i in 0..rows {
         let o = i * ${SITE_W};
         let t = &tb[o..o + ${SITE_W}];
@@ -263,13 +264,13 @@ fn assert_rows_vs_nodes<B: Builder>(b: &B, tb: &[i32], th: &[B::H]${ENTRY_SITES_
             assert!(t[0] >= p[0] && t[1] <= p[1] && t[2] <= p[2] && i + size <= q + p[3] as usize${ENTRY_SITES_RS ? ` && t[8] & ${(1 << SITE_WORD_SHIFT) - 1} != ${ENTRY_GID}` : ''}, "sub-row {} outside row {}", i, q);
         } else {${ENTRY_SITES_RS ? `
             assert!(t[8] & ${(1 << SITE_WORD_SHIFT) - 1} == ${ENTRY_GID} && t[0] == prev_end, "entry row {}", i);
-            entries.push(EntryMeta { tok_start: t[0] as u32, tok_end: t[1] as u32, ext: t[2] as u32, off: t[4] as u32, end: t[5] as u32, kid_count: (t[9] & 3) as u32 });` : `
+            ents.push(EntryMeta { tok_start: t[0] as u32, tok_end: t[1] as u32, ext: t[2] as u32, off: t[4] as u32, end: t[5] as u32, kid_count: (t[9] & 3) as u32 });` : `
             assert!(t[0] >= prev_end, "row {} before the row ahead of it", i);`}
             prev_end = t[1];
         }
         open.push(i);
     }${ENTRY_SITES_RS ? `
-    b.validate_entries(&entries, root);` : ''}
+    b.validate_entries(&ents, root);` : ''}
 }
 `;
 // validate: the document's rows against its tree before an edit's parse (a flat entry table: its
