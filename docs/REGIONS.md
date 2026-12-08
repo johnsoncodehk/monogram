@@ -894,11 +894,15 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   (1) an unclosed element takes the rest of the text as its children in every attempt, and the old tree
   holds those nodes as top-level entries (a bare `Element` or text token there, a `Node` around it
   below): no row has the `Node` key, so every child is one native `Node` call that adopts an `Element`
-  row or reads a token (MEASURED_REAL). Exit: the recovery not trying the whole suffix as children of an
+  row or reads a token (measured on 327 KB of Vue templates, an element typed in the
+  middle: 36,308 native calls and 20,129 adoptions per keystroke, no block run, 66 ms at the median
+  where a fresh strict parse takes 38 and the keystroke took 122 before). Exit: the recovery not trying the whole suffix as children of an
   element opened by the edit, or the fixture's `Document` being `star(Node)`.
   (2) a keystroke whose fallback re-parents statements (a function's body becomes top-level statements,
   or the reverse) finds no row: the key of an entry iteration (`Decl | Stmt`, context word 0) is not the
-  key of `Stmt` under the body's word (MEASURED_REPARENT). Exit: the recovery keeping the function when
+  key of `Stmt` under the body's word (measured in one 271 KB function, typing
+  ` if (ok) { … }`: the keystrokes ` if (o` and ` if (ok` match 1.95 M tokens natively, 17 per token, under
+  105,864 adoptions, and take about 1 s as before; the other keystrokes of that session 26 ms at the median). Exit: the recovery keeping the function when
   one statement in it is damaged.
   (3) html's children repetition is `more Node` (a sequence), so no block run: one adoption per child.
   (4) a grammar with an entry group and no nested site (a flat table: the small fixtures) records
