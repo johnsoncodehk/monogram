@@ -2702,7 +2702,7 @@ ${hardLexTest(!!ir.indent, 'err.kind', '===') === null ? '' : `  // A lexer erro
 `}  if (err === null) return parseTotalToks(src, ts, false, [], builder);
   // A lexer error the total lex continued past: parse()'s error is the strict lex's (or the strict parse's).
   const strict = strictOf(src, builder);
-  return { ...parseTotalToks(src, ts, true, lexDiagnostics(src, ts), builder), strict };
+  return { ...parseTotalToks(src, ts, true, lexDiagnostics(src, ts, lexFlags(src, ts)), builder), strict };
   } finally { _busy = false; }
 }
 // parseTotal from a total lex's tokens: soft, whether the lex found an error it continued past
@@ -2737,15 +2737,16 @@ function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnost
   const all = lexd.length === 0 ? errors : [...lexd, ...errors].sort((a, b) => a.offset - b.offset);
   return strict === undefined ? { root: rec, errors: all } : { root: rec, errors: all, strict };
 }
-/** The lexer diagnostics of src lexed totally as toks: its unterminated tokens and identifiers with an invalid escape (lexDiags). */
-function lexDiagnostics(src: string, toks: Tok[]): Diagnostic[] {
-  const u = lexDiags(src, toks), out: Diagnostic[] = [];
+/** The lexer diagnostics of src lexed totally as toks, whose flagged tokens are flags (lexFlags): its unterminated tokens and identifiers with an invalid escape (lexDiags). */
+function lexDiagnostics(src: string, toks: Tok[], flags: number[]): Diagnostic[] {
+  const u = lexDiags(src, toks, flags), out: Diagnostic[] = [];
   for (let i = 0; i + 3 < u.length; i += 4) out.push(diagnosticOf(src, { kind: u[i + 3]!, off: u[i]!, end: u[i + 1]!, relOff: -1, relEnd: -1, arg: u[i + 2]! }));
   return out;
 }
 /** A total document's alignment after an edit: tokens before and after, tokens relexed, top-level entries reused, and with validate whether the tokens equal a fresh total lex's. */
 export type TotalAlign = { oldN: number; newN: number; relexed: number; reused: number; streamEq?: boolean };
 // A token of no kind and no literal: a character no token begins with (a total lex's own token).
+// (The total document's validation: its kept flagged tokens (lexFlags) say the same.)
 function hasUnknownTok(ts: Tok[]): boolean { for (const t of ts) if (t.kid === 0 && t.lid === 0) return true; return false; }
 /**
  * createTotalDoc: an incremental document of any text, lexed totally (tokenizeTotal) and parsed
@@ -2766,6 +2767,8 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
   if (err !== null) { meta = []; ts = []; }${shared.relexTakes(ir) ? `
   // the long readers of the relex (relex-family.ts relexLookSplice), kept with the token lists
   let look: number[] = [];` : ''}
+  // the flagged tokens (lexFlags: an unknown character, or a token with a lexer diagnostic), kept by the relex
+  let flags: number[] = err === null ? lexFlags(src, ts) : [];
   let align: TotalAlign | null = null;
   // The tree and its diagnostics; soft: the text's total lex found an error it continued past;
   let tree: { root: Cst | null; errors: Diagnostic[]; strict?: Diagnostic } = { root: null, errors: [] };
@@ -2784,8 +2787,8 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
       tree = { root: null, errors: [{ offset: e.off, end: Math.max(e.off, e.end), message: lexError(text, e).message }] };
       return 0;
     }
-    const lexd = lexDiagnostics(text, ts);
-    soft = lexd.length > 0 || hasUnknownTok(ts);
+    const lexd = lexDiagnostics(text, ts, flags);
+    soft = flags.length > 0 || lexd.length > 0;
     ${SITES ? `if (soft) { st.tb = null; st.th = []; }
     else if (st.tb !== null && oldText !== null) {
       const newN = meta.length;
@@ -2800,7 +2803,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
   return {
     text(): string { return text; },
     tokens(): Token[] { return ts.map((t) => ({ kind: tok_kind(t), text: tok_text(text, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} })); },
-    lexDiagnostics(): Diagnostic[] { return lexDiagnostics(text, ts); },
+    lexDiagnostics(): Diagnostic[] { return lexDiagnostics(text, ts, flags); },
     lexError(): { off: number; message: string } | null { return err === null ? null : { off: err.off, message: lexError(text, err).message }; },
     root(): Cst | null { return tree.root; },
     errors(): Diagnostic[] { return tree.errors; },
@@ -2815,17 +2818,19 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
       if (_busy) _enter();
       const oldText = text, oldN = meta.length;
       // a malformed edit throws (checkEdits) before anything changes; the relex changes the lists in place
-      const [nextText, nextMeta, nextTs, ${shared.relexTakes(ir) ? 'nextLook, ' : ''}nextRelexed, ${SITES ? 'prefix, suffix' : ', '}, alignOk, nextErr] = ${shared.relexEditsTotal(ir, { text: 'oldText', toks: 'meta', toksRead: 'meta', tk: 'ts', look: 'look', edits: 'edits', check: 'validate' })};
+      const [nextText, nextMeta, nextTs, ${shared.relexTakes(ir) ? 'nextLook, ' : ''}nextFlags, nextRelexed, ${SITES ? 'prefix, suffix' : ', '}, alignOk, nextErr] = ${shared.relexEditsTotal(ir, { text: 'oldText', toks: 'meta', toksRead: 'meta', tk: 'ts', look: 'look', flags: 'flags', edits: 'edits', check: 'validate' })};
       // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
       text = nextErr === null ? nextText : applyEdits(oldText, edits);
       meta = nextErr === null ? nextMeta : [];
       ts = nextErr === null ? nextTs : [];${shared.relexTakes(ir) ? `
       look = nextErr === null ? nextLook : [];` : ''}
+      flags = nextErr === null ? nextFlags : [];
       err = nextErr;
       const relexed = nextErr === null ? nextRelexed : 0;
       const reused = reparse(${SITES ? 'oldText, oldN, prefix, suffix' : ''});
       align = { oldN, newN: meta.length, relexed, reused };
-      if (validate) align.streamEq = err !== null ? scanMetaToksTotal(text)[2] !== null : alignOk && checkStreamEqTotal(text, meta, ts);
+      // (alignOk also holds the kept flagged tokens' check against a fresh count; soft against the walks over every token)
+      if (validate) align.streamEq = err !== null ? scanMetaToksTotal(text)[2] !== null : alignOk && checkStreamEqTotal(text, meta, ts) && soft === (hasUnknownTok(ts) || lexDiagnostics(text, ts, lexFlags(text, ts)).length > 0);
     },
   };
 }
