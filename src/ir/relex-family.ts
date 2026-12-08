@@ -560,6 +560,21 @@ const overEndFn = (m: RelexMode, u: UnitSets): Fn => ({
   ],
 });
 
+// Whether the reach test (relexInReach, as UnitSets / inUnits print it) holds for every code unit: the reach covers every ASCII
+// unit and has a member beyond ASCII (then every unit >= 128 is taken as one). Then the walk back from the edit start in
+// relexReadsAnchor passes every unit and ends at -1 whatever the text: z is printed as -1, with no walk (and no test).
+// (javascript, typescript and their JSX dialects: a regex attempt and an unterminated comment or string read every unit.)
+export const reachIsEveryUnit = (reach: CSet): boolean => {
+  if (!reach.some(([, b]) => b >= 128)) return false;
+  let next = 0;
+  for (const [a, b] of [...reach].sort((p, q) => p[0] - q[0])) {
+    if (a > next) return false;
+    if (b + 1 > next) next = b + 1;
+    if (next > 127) return true;
+  }
+  return false;
+};
+
 const inReachFn = (m: RelexMode, u: UnitSets): Fn => ({
   name: 'relexInReach',
   doc: 'Whether a read past a token\'s end + 1 can pass code unit c.',
@@ -835,7 +850,7 @@ const lookOkFn = (): Fn => ({
   ],
 });
 
-const readsAnchorFn = (): Fn => ({
+const readsAnchorFn = (m: RelexMode): Fn => ({
   name: 'relexReadsAnchor',
   doc: 'Anchor rule (ii): the anchor before the first token in (z, rb] whose read passes st (rb if none): the first long reader listed\n(relexLookSplice) that does, or else the first asked of those the list does not cover (from its frontier F on: recorded) and of\nthose a short read can pass (next token ending at st or after: d on). Returns it, the list, and whether check found the walk\'s.',
   params: [{ name: 'oldText', ty: 'str' }, { name: 'oldToks', ty: 'metas' }, { name: 'look', ty: 'ints', take: true }, { name: 'rb', ty: 'int' }, { name: 'st', ty: 'int' }, { name: 'check', ty: 'bool' }],
@@ -844,8 +859,11 @@ const readsAnchorFn = (): Fn => ({
     let_('stepOk', 'bool', T),
     let_('out', 'int', 'rb'),
     if_(eq(len('look'), I(0)), [push('look', I(0))]),
-    let_('z', 'int', sub('st', I(1))),
-    while_(and(ge('z', I(0)), call('relexInReach', code('oldText', 'z'))), [set('z', sub('z', I(1)))]),
+    // z: the last unit before st that no read past a token's end + 1 can pass (-1: none; reachIsEveryUnit)
+    ...(reachIsEveryUnit(m.look.reach) ? [let_('z', 'int', I(-1))] : [
+      let_('z', 'int', sub('st', I(1))),
+      while_(and(ge('z', I(0)), call('relexInReach', code('oldText', 'z'))), [set('z', sub('z', I(1)))]),
+    ]),
     if_(ge('rb', I(0)), [
       // lo: the first token after z (offsets never decrease)
       let_('lo', 'int', I(0)),
@@ -1250,8 +1268,8 @@ export function relexFamily(m: RelexMode): { fns: Fn[]; sets: CharSet[] } {
       for (const name of new Set(m.look.arms.flatMap((a) => a.cands.flatMap((c) => (c.readEnd ? [c.readEnd] : []))))) {
         fns.push({ name, doc: '', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int'], body: [], extern: true });
       }
-      fns.push(...(m.look.arms.length ? [readsBeforeFn(m)] : []), ...(m.look.over.length ? [overEndFn(m, u)] : []), inReachFn(m, u));
-      fns.push(readToFn(m), walkReadsFn(), readsAnchorFn(), lookSpliceFn(), lookOkFn());
+      fns.push(...(m.look.arms.length ? [readsBeforeFn(m)] : []), ...(m.look.over.length ? [overEndFn(m, u)] : []), ...(reachIsEveryUnit(m.look.reach) ? [] : [inReachFn(m, u)]));
+      fns.push(readToFn(m), walkReadsFn(), readsAnchorFn(m), lookSpliceFn(), lookOkFn());
     }
     if (m.inert) fns.push(inertStartFn(m));
     fns.push(relexSpliceFn(), windowRelexStepFn(m), checkEditsFn());
