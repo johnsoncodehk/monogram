@@ -1351,6 +1351,21 @@ ${ir.rules.filter((r): r is PrattRule => r.kind === 'pratt' && demandLids(r, ids
   return ok;
 }`).join('\n')}`;
 }
+// The nested engine's _adopt (reuse sites in PRE-order; the long form of its emitted comments):
+// COUNTING (siteEnd: how many rows the edit adopted). A row taken by a site below the entry group may
+// still be dropped (a longest match's loser, a failed body), so it is marked (16) and counted where it
+// is final: rows before _rFinal are final and counted in _ra. An entry-group row is final when taken
+// (the entry repetition never goes back over an iteration), and so is every row before it (the
+// iterations before it): at an entry-group adoption the marked rows since _rFinal are counted
+// (siteCount), the run taken is counted without marks, and _rFinal moves past it; siteEnd counts the
+// rows after the last one. A flat document's edit so marks and scans none of the rows it adopts.
+// THE REST OF THE TEXT (rest): an entry-group row after the edit when no old row from r on was
+// shifted in this edit (siteShift marked rows only below _rMarked, the end of the furthest shifted
+// block). The new tokens from here are the old ones from row r and an iteration's parse depends on
+// nothing before its first token, so the rest of the parse repeats the old one: every row from r on
+// is taken untested, none carrying an edit mark. (It was "no row shifted yet in this edit": a nested
+// row after the edit inside the edited statement, shifted first, sent every later statement through
+// siteShift one by one.)
 function engineRuntime(ir: ParserIR, ids: LexIdPlan): string {
   const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => (r.kind === 'pratt' ? prattRuleW(r, ir, ids) : rdRuleW(r, ids))), ...ir.rules.filter((r): r is RdRule => SITES && r.kind === 'rd' && (FLAT_SITES ? r.name === ENTRY_RULE : SITE_FORMS.rules.has(r.name))).map((r) => rdRuleW(r, ids, 's')),
     ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir.memo ?? [])),
@@ -1526,17 +1541,8 @@ function _adopt(r: number, rid: number): void {
 // passes the tests of siteSeek. Their rows are copied as one block, each one's slot pushed, the
 // position after the last. After the edit the builder moves each handle (siteShift: once per edit;
 // a row it refuses ends the run, and is parsed when it is the first).
-// COUNTING (siteEnd: how many rows the edit adopted). A row taken by a site below the entry group's
-// may still be dropped (a longest match's loser, a failed body), so it is marked (16) and counted
-// where it is final; rows before _rFinal are final and counted (_ra).${ENTRY_SITES ? ` An entry-group
-// row is final when taken (the entry repetition never goes back over an iteration), and so is every
-// row before it (the iterations before it): the rows since _rFinal are counted then, the run taken
-// counted without marks, and _rFinal moves past it.
-// THE REST OF THE TEXT (rest): an entry-group row after the edit when no old row from r on has been
-// shifted in this edit (the shifted rows' blocks end at or before _rMarked). The new tokens from here
-// are the old ones from row r and an iteration's parse depends on nothing before its first token, so
-// the rest of the parse repeats the old one: every row from r on is taken untested, none carrying an
-// edit mark.
+// _ra: the adopted rows before _rFinal (final); a row taken below the entry group is marked (siteCount).${ENTRY_SITES ? `
+// rest: an entry row after the edit, no old row from r on shifted (_rMarked): all rows from r taken.
 let _rMarked = 0;` : ''}
 let _ra = 0, _rFinal = 0;
 function _adopt(r: number, rid: number, run: boolean): boolean {
@@ -1557,25 +1563,24 @@ function _adopt(r: number, rid: number, run: boolean): boolean {
     if (!run) break;
   }
   if (e === r) return false;
-  const tn = _tn, count = e - r, tb0 = tn * ${SITE_W};${ENTRY_SITES ? `
-  if (rid === ${ENTRY_GID}) { _ra += siteCount(_rFinal, tn) + count; _rFinal = tn + count; siteTakeRows(r, tn, count, moved ? _rTd : 0, moved ? _rBd : 0, 0); }
-  else` : ''} siteTakeRows(r, tn, count, moved ? _rTd : 0, moved ? _rBd : 0, 16);
-  // (the tables as locals: one loop over the run's rows, no call in it but the builder's shift;
-  // a slot for each row that is not a sub-row: top is the next one)
+  const tn = _tn, count = e - r, tb0 = tn * ${SITE_W}${ENTRY_SITES ? `, top = rid === ${ENTRY_GID};
+  if (top) { _ra += siteCount(_rFinal, tn) + count; _rFinal = tn + count; }` : ';'}
+  siteTakeRows(r, tn, count, moved ? _rTd : 0, moved ? _rBd : 0, ${ENTRY_SITES ? 'top ? 0 : 16' : '16'});
+  // (the tables as locals; a slot for each row that is not a sub-row: next is the next one)
   let look = maxLook, n = _n, sl = n * _SW, last = pos;${ENTRY_SITES ? `
   const shiftTop = rest && moved;` : ''}
   if (sl + count * _SW > _sp.length) { const a = new Int32Array(Math.max(sl + count * _SW, _sp.length * 2)); a.set(_sp); _sp = a; }
   const tb = _tb, th = _th, oh = _oh, sp = _sp, hs = _hs;
-  for (let k = 0, i = tn, q = tb0, top = tn; k < count; k++, i++, q += ${SITE_W}) {
+  for (let k = 0, i = tn, q = tb0, next = tn; k < count; k++, i++, q += ${SITE_W}) {
     let h = oh[r + k];
-    if (i === top) {
+    if (i === next) {
       const kind = tb[q + 9]! & 3;${ENTRY_SITES ? `
       if (shiftTop && kind !== 0) h = kind === 1 ? _builder.shift!(h, _rBd, _rTd) : (h as any[]).map((x) => _builder.shift!(x, _rBd, _rTd));` : ''}
       if (tb[q + 2]! > look) look = tb[q + 2]!;
       hs[n++] = h;
       sp[sl] = tb[q + 4]!; sp[sl + 1] = tb[q + 5]!; sp[sl + 2] = tb[q]!; sp[sl + 3] = tb[q + 6]!; sp[sl + 4] = tb[q + 7]!; sp[sl + 5] = kind;
       sl += _SW;
-      top = i + tb[q + 3]!;
+      next = i + tb[q + 3]!;
       last = tb[q + 1]!;
     }
     th[i] = h;
