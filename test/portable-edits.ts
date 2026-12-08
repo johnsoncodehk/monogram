@@ -406,7 +406,7 @@ function totalCheck(r: Runner, sessions: { init: string; batches: EditBatch[] }[
     for (let k = 1; k <= s.batches.length; k++, j++) {
       const a = got[i]![k]!, f = fresh[j];
       if (a.x === null) { if (a.e < 0) bad.push(`${label(i, k)}: no tree, and the total lex did not stop`); else treeless++; }
-      if (!a.s) bad.push(`${label(i, k)}: its validation fails (tokens ≡ a fresh total lex; in the TypeScript document also tree, diagnostics and strict error ≡ a fresh parseTotal)`);
+      if (!a.s) bad.push(`${label(i, k)}: its validation fails (tokens ≡ a fresh total lex; where the recovering parse reuses rows also tree, diagnostics and strict error ≡ a fresh parseTotal)`);
       else if (!sameTotal(a, total[j]!)) bad.push(`${label(i, k)}: edited tree / diagnostics ≢ parseTotal: ${JSON.stringify([a.x, a.g, a.p]).slice(0, 300)} vs ${JSON.stringify([total[j]!.cst ?? null, total[j]!.errors, total[j]!.strict]).slice(0, 300)}`);
       else if (f && !sameState(a, f)) bad.push(`${label(i, k)}: edited ≢ fresh total document: ${JSON.stringify(a).slice(0, 300)} vs ${JSON.stringify(f).slice(0, 300)}`);
     }
@@ -446,11 +446,10 @@ const ADOPT_BREAK: Record<string, { init: string; batches: EditBatch[] }[]> = {
   vuesfc: adoptBreak(vuesfcLargeInit, vuesfcLargeEdit),
 };
 // The total document's recovering parse records and adopts rows too (docs/REGIONS.md "Reuse in a broken
-// text"; the TypeScript target, the others when their engines are ported: their sessions here check
-// edited ≡ fresh only). Each UNSOUND row below is a session a fuzzer found and shrank (createTotalDoc with
+// text"; in every target). Each UNSOUND row below is a session a fuzzer found and shrank (createTotalDoc with
 // validation: after every edit tree, diagnostics and strict error ≡ a fresh parseTotal, and the document's
 // own row check), one per way a row was once kept or adopted wrongly; each fails when its fix is removed
-// from the TypeScript engine:
+// from the TypeScript engine, and each fails when its fix is removed from the Go engine:
 //  entry run: an entry run taken natively with the look-back mark at its start (the entries after the
 //    first are not parsed again by the look-back): enIter takes ONE iteration;
 //  entry shortcuts: `_adopt`'s prefix run and `rest` taken while recovering;
@@ -460,9 +459,10 @@ const ADOPT_BREAK: Record<string, { init: string; batches: EditBatch[] }[]> = {
 //    operand reads a cut token stream).
 // The KEYSTROKE sessions type a statement, a block or an element one character at a time into a text
 // that parses, through every broken state, and delete it again the same way; `reused`: the rows the
-// TypeScript and the Rust document reused over the session (a recovering parse that adopts nothing reuses
-// fewer; the Rust document re-parses afresh where its arena holds too much garbage: shouldReclaim, the
-// TypeScript one never, so the Rust count is lower by those edits' rows).
+// TypeScript, the Rust and the Go document reused over the session (a recovering parse that adopts nothing
+// reuses fewer; the Rust and the Go document re-parse afresh where their arena holds too much garbage, by
+// one rule: shouldReclaim, the TypeScript one never, so their count is lower by those edits' rows, and
+// equal to each other).
 const typedAndBack = (name: string, init: string, at: number, typed: string, reused: [number, number, number]): BrokenReuse => ({ name, init, reused, batches: [
   ...[...typed].map((ch, i): EditBatch => [[at + i, at + i, ch]]),
   ...[...typed].map((_, i): EditBatch => [[at + typed.length - 1 - i, at + typed.length - i, '']]),
