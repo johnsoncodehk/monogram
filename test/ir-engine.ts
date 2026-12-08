@@ -479,10 +479,11 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
     pos = bestPos;
     return best;
   }
-  // The entry rule under its reuse plan A: each top-level entry the first of plan.rules that matches.
+  // The entry rule of an entry group whose iteration is one rule call (parser-ir.ts EntryGroup, plan
+  // A): each top-level entry the first of its rules that matches.
   function parseEntry(rule: RdRule): Sp | null {
-    const plan = ir.reuse;
-    if (plan === null || plan.kind !== 'A') throw new Error(`guard-refused: entry rule ${rule.name} has no reuse plan A; this engine does not run it`);
+    const plan = ir.sites?.entry ?? null;
+    if (plan === null || plan.rules.length === 0) throw new Error(`guard-refused: entry rule ${rule.name} is no entry group of rule calls; this engine does not run it`);
     const sb = scratch.length;
     for (;;) {
       const sp = pos;

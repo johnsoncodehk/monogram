@@ -721,18 +721,19 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   document lends its list to the parser instead of copying it. Trigger: the next landing of the
   tree-reuse lane whose profile ranks the suffix pass or the token memory first (see the item on
   what an edit still does over the whole file, below).
-- Incremental tree reuse has two mechanisms, one per grammar and target, never both: reuse SITES (a
-  row per node made at a site; `planSites` in `src/ir/parser-ir.ts`, the table in
-  `src/ir/reuse-family.ts`) and the older top-level entry reuse (`reusePlanOf`, `entryShell`,
-  `EntryMeta`, each target's `tryReuseW`). Sites decide for a grammar without a top-level plan in
-  every target (html, the Vue fixtures: nested sites) and, in every target, for a grammar whose
-  entry rule is one repetition of rule calls (plan A: javascript, typescript, …: the entry group,
-  one row per iteration, adopted in runs; in Go in both engines, in Rust over any Builder with
-  `SUPPORTS_SHIFT`). The older mechanism still decides plan B (a head and token-led segments:
-  envspec, envtpl) in all three. Exit: `land/tree-reuse-plan-b` moves plan B to sites and deletes the
-  older mechanism. The Rust Builder trait keeps `validate_entries` / `entry_meta` and `EntryMeta`
-  (a third-party builder implements them); the document validates the entry group's rows through
-  `validate_entries`; `entry_meta` and `note_look` are no longer called by the engine.
+- Incremental tree reuse has one mechanism in every grammar and target: reuse SITES (a row per node
+  made at a site; `planSites` in `src/ir/parser-ir.ts`, the table in `src/ir/reuse-family.ts`):
+  nested sites (html, the Vue fixtures) or an entry group (the entry rule's repetition: plan A, an
+  iteration one rule call: javascript, typescript, …; plan B, a head rule then token-led segments:
+  envspec, envtpl, where an iteration that leaves other than one child is a head row after its slot
+  rows and the head before the repetition is a site of its own). The older top-level entry driver
+  (`reusePlanOf`, `entryShell`, the engines' `EntryMeta` records, each target's `tryReuseW`) is
+  deleted (`land/tree-reuse-plan-b`). Owed: the Rust `Builder` trait keeps `validate_entries` /
+  `entry_meta` and `EntryMeta` (a third-party builder implements them; removing them breaks it):
+  the document validates the entry group's rows through `validate_entries` (one `EntryMeta` per
+  site row, `kid_count` its slots), and `entry_meta` / `note_look` are no longer called by the
+  engine. Trigger: the next breaking change of the Rust `Builder` trait, which removes the two
+  uncalled methods and gives `validate_entries` the rows themselves.
 - Tree reuse works only between two texts that both parse strictly. An edit that passes through a
   rejected text (a tag half typed) parses the next accepted text afresh, each time; through
   `createTotalDoc` a recovered tree is never reused, and neither is one whose text has a lexer
@@ -745,7 +746,7 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   the first change made for the Rust document alone (lending its token list to the parser instead
   of copying it, the item above): it cannot be judged without this job.
 - A rule call outside a repetition is not a reuse site (a page's first element, html's
-  `opt(alt(Doctype, Element), …)`), nor is a callee that holds no site itself (an attribute) or that
+  `opt(alt(Doctype, Element), …)`; the one exception is plan B's head in an entry group), nor is a callee that holds no site itself (an attribute) or that
   reaches a Pratt rule; `ParserIR.sites.refused` names each with its reason. Trigger: landing 4
   (the entry repetition's rules are of the second kind).
 - A shape build (`emitParser(…, { shape })`) has no document reuse: a shape plan carries no reuse
@@ -756,7 +757,7 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   length is put back by the frames of the rules' recording form (`Forms.siteRules`), which exists and
   is proven for the frames of rd rules only (not a Pratt frame's nud / led, the operand re-bind, a
   template's frame). Trigger: landing 4, or
-  the first grammar without a top-level plan that has both a Pratt rule and a repetition of nodes.
+  the first grammar without an entry group that has both a Pratt rule and a repetition of nodes.
 - Go: NESTED reuse sites (markup) are in the direct engine only (`NewDoc`, `NewDocWith(*CstBuilder)`,
   the total document's strict parse). `DocWith` over another `Builder` (the `parserW` engine) adopts
   nothing in a markup grammar and parses afresh on every edit, as before sites; an entry group

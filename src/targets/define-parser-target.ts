@@ -10,7 +10,7 @@ import { type LexTok, type ParserIR, buildArenaIdPlan, buildLexIdPlan, hasAdjace
 import type { Grammar, TokenPattern } from '../grammar/types.ts';
 import { lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_OPENS_FN, EL_RAW_FN, EL_REACH_FN, EL_TAG_START_FN, EL_VOID_FN, EL_NO_SELF_FN, EL_KW_FN, EL_ROOT_FN, EL_ROOT_RAW_FN, EL_ATTR_FN, EL_INERT_END_FN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals } from '../ir/lex-family.ts';
 import { RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs, relexTakes } from '../ir/relex-family.ts';
-import { emitReuseFamily, emitSiteFamily } from '../ir/reuse-family.ts';
+import { emitSiteFamily } from '../ir/reuse-family.ts';
 import { DK_BADESC, DK_UNTERM, diagLabels, emitRecoveryFamily } from '../ir/recovery-family.ts';
 import { emitRebindFamily } from '../ir/rebind-family.ts';
 import { emitReparseFamily } from '../ir/reparse-family.ts';
@@ -30,8 +30,6 @@ export interface SharedAlgorithms {
   // of its relexEdits (arguments as relexEdits').
   relexTotal(ir: ParserIR): string;
   relexEditsTotal(ir: ParserIR, a: RelexArgs): string;
-  // The incremental reuse decisions over recorded top-level entries (empty without `ir.reuse`).
-  reuseFamily(ir: ParserIR): string;
   // The row table of a grammar with reuse sites (parser-ir.ts SitePlan), as methods of the engine L names.
   siteFamily(ir: ParserIR, L?: Lowering): string;
   // Total parsing's diagnostics and their one formatter (src/ir/recovery-family.ts), for the emit
@@ -126,10 +124,6 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     relexEdits: (ir, a) => lowering().expr.call(lowering().ident(RELEX_EDITS), relexEditsArgs(ir, a)),
     relexTotal: (ir) => emitRelexTotal(ir, lowering()),
     relexEditsTotal: (ir, a) => lowering().expr.call(lowering().ident(RELEX_EDITS_TOTAL), relexEditsArgs(ir, a)),
-    reuseFamily: (ir) => {
-      if (!lowering().record) throw new Error(`defineParserTarget: target ${def.name} supplies no record Lowering for the reuse family`);
-      return emitReuseFamily(ir, lowering());
-    },
     siteFamily: (ir, L) => emitSiteFamily(ir, L ?? lowering()),
     rebindFamily: (ir, part, L) => emitRebindFamily(L ?? lowering(), buildLexIdPlan(ir), part),
     reparseFamily: (L) => emitReparseFamily(L ?? lowering()),
