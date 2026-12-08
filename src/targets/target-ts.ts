@@ -1960,7 +1960,8 @@ function parseWithToks<H>(tk: Tok[], builder: Builder<H>): H | null {
  */
 export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; builder?: Builder<H> }): { text(): string; root(): H | null; align(): Align | null; lexError(): { off: number; message: string } | null; edit(edits: Edit[]): H | null } {
   const builder = opts?.builder ?? (${SITES && process.env.PROTO_NODES !== 'plain' ? 'gapBuilder()' : 'cstBuilder'} as unknown as Builder<H>);
-  const isCst = opts?.builder === undefined;
+  // (the default CST, or cstBuilder passed by name: plain nodes moved by its shift, as before)
+  const isCst = opts?.builder === undefined || opts.builder === (cstBuilder as unknown as Builder<H>);
   const validate = opts?.validate === true;${sites ? `
   // Reuse sites: the document's table, kept while the text parses and the builder can shift.
   const recording = typeof builder.shift === 'function' || builder.gap !== undefined;
