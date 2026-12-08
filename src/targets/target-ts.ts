@@ -6,8 +6,8 @@
 // portable logic surfaces here before Go/Rust are compiled.
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { emitCursorFamily } from '../ir/cursor-family.ts';
-import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ReusePlan, type MarkForm, hasEntrySites, hasSites, SITE_W, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, SITE_W, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -840,9 +840,6 @@ let ENTRY_SITES = false;
 // An entry group whose iteration can leave other than one slot (EntryGroup.multi: plan B): head rows and slot rows.
 let ENTRY_MULTI = false;
 let ENTRY_RULE = '';
-// TRANSITION: the top-level plan this target still prints with the old mechanism (plan B; none for a
-// grammar with an entry group). Exit: plan B becomes an entry group in land/tree-reuse-plan-b.
-const oldPlan = (ir: ParserIR): ReusePlan | null => (ENTRY_SITES ? null : ir.reuse);
 let SITE_FORMS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(), shared: [] };
 // Where the engine accepts engine arm `key` of `rule`: the CST builder's node, or with a shape the
 // arm's construct plan (finS / finPS: the value over the arm's slots, src/shape/shape-plan.ts).
@@ -1084,93 +1081,6 @@ function tsRules(r: RdRule, ids: LexIdPlan, m: Mode, fnName = `parse${r.name}${S
       frame: (cases, walk) => `  const pi = pick${r.name}();\n  if (pi !== -2) {\n  switch (pi) {\n${cases.map((c) => `  case ${c.i}: ${c.stmt} break;`).join('\n')}\n  }\n  _pkDepth--;\n  } else {\n${walk}\n  }`,
     } : null,
   };
-}
-
-// The entry rule in builder form (parser-ir entryShell), recording what incremental reuse
-// needs: shape A one EntryMeta per top-level entry, shape B one EntryMeta per segment (kidCount:
-// its root kids, in handles). Engine-side metadata only (R2): consumer handles are never read or
-// mutated; _entryHs is a copy of the root's children.
-const ENTRY_META_TS = `type EntryMeta = { tokStart: number; tokEnd: number; ext: number; off: number; end: number; kidCount: number };
-let _entries: EntryMeta[] = [];
-let _entryHs: any[] = [];
-`;
-function rdEntryWithReuseW(r: RdRule, plan: ReusePlan, ids: LexIdPlan): string {
-  return entryShell(plan, ids, {
-    topCall: (n) => `  return parse${n}W();`,
-    topTry: (n) => `  { const sp = pos; if (parse${n}W()) return true; back(sp); }`,
-    topFail: '  return false;',
-    // Shape A's segment for the reuse driver: one top-level entry. The fresh loop keeps it inline:
-    // a call per entry measured +9% TS blocks on dense-semi.ts (1325b4d).
-    entryA: (topOne) => `${ENTRY_META_TS}function parseTopOneW(): boolean {
-${topOne}
-}
-function parseTopEntryW(): EntryMeta | null {
-  const sp = pos, c = _n;
-  lookReset();
-  if (!parseTopOneW()) { back(sp); _n = c; return null; }
-  const s = c * _SW, tokStart = _sp[s + 2]!;
-  return { tokStart, tokEnd: pos, ext: Math.max(pos, lookEnd()), off: _sp[s]!, end: _sp[s + 1]!, kidCount: _count(c) };
-}
-function parse${r.name}W(): boolean {
-  const save = pos, b = _n;
-  const localE: EntryMeta[] = [];
-  for (;;) {
-    const sp = pos, c = _n;
-    lookReset();
-    if (!parseTopOneW()) { back(sp); _n = c; break; }
-    const s = c * _SW;
-    localE.push({ tokStart: _sp[s + 2]!, tokEnd: pos, ext: Math.max(pos, lookEnd()), off: _sp[s]!, end: _sp[s + 1]!, kidCount: 1 });
-  }
-  _entries = localE;
-  _entryHs = _kids(b);
-  finR(${J(r.name)}, b, save);
-  return true;
-}`,
-    // A segment's head: the head rule's node, when it matched and the builder kept a handle of it.
-    headSeg: (rule) => `function parseHeadSegW(): EntryMeta | null {
-  lookReset();
-  const c = _n;
-  optW(parse${rule}W);
-  if (_count(c) === 0) return null;
-  const s = c * _SW;
-  const tokStart = _sp[s + 2]!, tokEnd = pos;
-  const ext = Math.max(tokEnd, lookEnd());
-  return { tokStart, tokEnd, ext, off: _sp[s]!, end: _sp[(_n - 1) * _SW + 1]!, kidCount: 1 };
-}
-`,
-    headUse: `  {
-    const meta = parseHeadSegW();
-    if (meta) localE.push(meta);
-  }
-`,
-    // A loop segment: its leading token, then the loop rule when it follows; its span runs from
-    // that token to the last child it left (the token itself when the builder dropped every child).
-    loopSeg: (kid, rule) => `function parseLoopSegW(): EntryMeta | null {
-  const sp = pos, c = _n;
-  lookReset();
-  const t = peek();
-  if (t === null || !matchTokW(${kid})) { back(sp); _n = c; return null; }
-  optW(parse${rule}W);
-  const tokStart = sp, tokEnd = pos;
-  const end = _n > c ? _sp[(_n - 1) * _SW + 1]! : t.end;
-  const ext = Math.max(tokEnd, lookEnd());
-  return { tokStart, tokEnd, ext, off: t.off, end, kidCount: _count(c) };
-}`,
-    entryB: (headSeg, headUse, loopSeg) => `${ENTRY_META_TS}${headSeg}${loopSeg}
-function parse${r.name}W(): boolean {
-  const save = pos, b = _n;
-  const localE: EntryMeta[] = [];
-${headUse}  for (;;) {
-    const meta = parseLoopSegW();
-    if (meta === null) break;
-    localE.push(meta);
-  }
-  _entries = localE;
-  _entryHs = _kids(b);
-  finR(${J(r.name)}, b, save);
-  return true;
-}`,
-  });
 }
 
 /** A Pratt rule's operator tables: the operator row (parser-ir prattOpRow) as a Uint32Array
@@ -1435,12 +1345,7 @@ ${ir.rules.filter((r): r is PrattRule => r.kind === 'pratt' && demandLids(r, ids
 }`).join('\n')}`;
 }
 function engineRuntime(ir: ParserIR, ids: LexIdPlan): string {
-  const reuse = oldPlan(ir);
-  const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
-    if (r.kind === 'pratt') return prattRuleW(r, ir, ids);
-    if (reuse && r.name === ir.entry) return rdEntryWithReuseW(r, reuse, ids);
-    return rdRuleW(r, ids);
-  }), ...ir.rules.filter((r): r is RdRule => SITES && r.kind === 'rd' && (ENTRY_SITES ? r.name === ENTRY_RULE : SITE_FORMS.rules.has(r.name))).map((r) => rdRuleW(r, ids, 's')),
+  const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => (r.kind === 'pratt' ? prattRuleW(r, ir, ids) : rdRuleW(r, ids))), ...ir.rules.filter((r): r is RdRule => SITES && r.kind === 'rd' && (ENTRY_SITES ? r.name === ENTRY_RULE : SITE_FORMS.rules.has(r.name))).map((r) => rdRuleW(r, ids, 's')),
     ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir.memo ?? [])),
     ...ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickTs(r, ids))].join('\n\n');
   const ck = tplCookedUsed(ir);
@@ -1770,7 +1675,7 @@ export const cstBuilder: Builder<Cst> = {
   },
   node(rule, children, off, end) {
     return { rule, children, offset: off, end };
-  },${reuse || SITES ? `
+  },${SITES ? `
   shift(h, byteDelta, tokDelta) {
     shiftSubtree(h, byteDelta, tokDelta);
     return h;
@@ -1784,12 +1689,6 @@ export const cstBuilder: Builder<Cst> = {
 // lex: relex-family.ts), so the text is rejected and the Doc keeps no token stream (the next edit
 // relexes it all).
 function docRuntime(ir: ParserIR, recovery: boolean): string {
-  const reuse = oldPlan(ir);
-  const topReuse = reuse !== null;
-  const shapeA = reuse?.kind === 'A';
-  const shapeB = reuse?.kind === 'B';
-  const hasHeadB = reuse?.kind === 'B' && reuse.hasHead;
-  const entryCst = ir.entry;
   const sites = SITES;
   return `// The one handle slot i holds, when it holds exactly one (a root; a reused top-level entry).
 function _soleOk(i: number): boolean { const k = _sp[i * _SW + 5]; return k === 1 || k === 2 && (_hs[i] as any[]).length === 1; }
@@ -1855,80 +1754,10 @@ export function parseWith<H>(src: string, builder: Builder<H>): H | null {
 }
 
 /** Parse with builder over a document's own tokens (the lexer's, kept across edits: relex-family.ts); the caller sets _src. */
-function parseWithToks<H>(tk: Tok[], builder: Builder<H>): { root: H | null; entries: any[]; entryHs: any[] } {
+function parseWithToks<H>(tk: Tok[], builder: Builder<H>): H | null {
   toks = tk;
-  const root = runW(builder);
-  if (root === null) return { root: null, entries: [], entryHs: [] };
-  return {
-    root,
-    entries: ${topReuse ? '_entries.slice()' : '[] as any[]'},
-    entryHs: ${topReuse ? '_entryHs.slice()' : '[] as any[]'},
-  };
+  return runW(builder);
 }
-${topReuse ? `
-function tryReuseW<H>(builder: Builder<H>, shift: (h: H, bd: number, td: number) => H, oldRootHs: H[], oldEntries: EntryMeta[], newTk: Tok[], byteDelta: number, oldN: number, newN: number, prefix: number, suffix: number): { root: H; entries: EntryMeta[]; entryHs: H[]; reused: number } | null {
-  ${tsTake(['prefixLen', 'suffixStart', 'prefixEnd'], 'reuseBounds', 'oldEntries, prefix, oldN, suffix')}
-  const prefixMeta = oldEntries.slice(0, prefixLen);
-  const suffixMeta = oldEntries.slice(suffixStart);
-  const prefixKids = oldRootHs.slice(0, prefixEnd);
-  const tokDelta = newN - oldN;
-  toks = newTk;
-  pos = prefixLen > 0 ? prefixMeta[prefixLen - 1]!.tokEnd : 0;
-  _builder = builder;
-  const midKids: H[] = [];
-  const midMeta: EntryMeta[] = [];
-  const finish = (adoptFrom: number): { root: H; entries: EntryMeta[]; entryHs: H[]; reused: number } | null => {
-    ${tsTake(['newEntries', 'adopted'], 'reuseEntries', 'prefixMeta, midMeta, suffixMeta, adoptFrom, byteDelta, tokDelta')}
-    const ka = reuseKids(oldEntries, prefixLen, prefixEnd, suffixStart + adoptFrom);
-    const adoptedKids = oldRootHs.slice(ka, ka + adopted).map((h) => shift(h, byteDelta, tokDelta));
-    const children: H[] = [...prefixKids, ...midKids, ...adoptedKids];
-    ${tsTake(['offset', 'end', '', 'tokEnd'], 'reuseSpan', 'newEntries')}
-    const savePos = pos;
-    pos = tokEnd;
-    const r = builder.node(${J(entryCst)}, children, offset, end);
-    pos = savePos;
-    if (r === null || Array.isArray(r)) return null;
-    return { root: r as H, entries: newEntries, entryHs: children, reused: prefixLen + suffixMeta.length - adoptFrom };
-  };
-  const tryHit = (): { root: H; entries: EntryMeta[]; entryHs: H[]; reused: number } | null => {
-    const at = reuseAdoptAt(suffixMeta, oldN, suffix, newN - pos);
-    return at >= 0 ? finish(at) : null;
-  };
-  {
-    const early = tryHit();
-    if (early) return early;
-    if (reuseGaveUp(suffixMeta, oldN, newN - pos)) return null;
-  }
-  ${hasHeadB ? `if (prefixLen === 0) {
-    _n = 0;
-    const meta = parseHeadSegW();
-    for (const h of _kids(0)) midKids.push(h);
-    _hs.fill(null);
-    if (meta) {
-      midMeta.push(meta);
-      const hit = tryHit();
-      if (hit) return hit;
-      if (reuseGaveUp(suffixMeta, oldN, newN - pos)) return null;
-    }
-  }
-  ` : ''}for (;;) {
-    if (pos >= toks.length) {
-      return tryHit();
-    }
-    _n = 0;
-    const meta = ${shapeA ? 'parseTopEntryW' : 'parseLoopSegW'}();
-    for (const h of _kids(0)) midKids.push(h);
-    _hs.fill(null);
-    if (meta === null) {
-      return tryHit();
-    }
-    midMeta.push(meta);
-    const hit = tryHit();
-    if (hit) return hit;
-    if (reuseGaveUp(suffixMeta, oldN, newN - pos)) return null;
-  }
-}
-` : ''}
 /**
  * createDoc: an incremental document parsed with \`builder\` (default cstBuilder). An edit relexes
  * a window and, when the builder can shift, reuses the ${sites ? 'nodes made at reuse sites' : 'top-level entries'} the edit cannot affect.
@@ -1938,9 +1767,7 @@ function tryReuseW<H>(builder: Builder<H>, shift: (h: H, bd: number, td: number)
 export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; builder?: Builder<H> }): { text(): string; root(): H | null; align(): Align | null; lexError(): { off: number; message: string } | null; edit(edits: Edit[]): H | null } {
   const builder = opts?.builder ?? (cstBuilder as unknown as Builder<H>);
   const isCst = builder === (cstBuilder as unknown as Builder<H>);
-  const validate = opts?.validate === true;${topReuse ? `
-  const supportsShift = typeof builder.shift === 'function';
-  const shift = supportsShift ? builder.shift!.bind(builder) : null;` : ''}${sites ? `
+  const validate = opts?.validate === true;${sites ? `
   // Reuse sites: the document's table, kept while the text parses and the builder can shift.
   const recording = typeof builder.shift === 'function';
   const st: SiteDoc = { tb: null, th: [], ti: [], spare: _NOROWS };` : ''}
@@ -1948,9 +1775,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
   // The document's tokens, twice: the relex metadata (prevToks) and the lexer's tokens the parser reads (tk),
   // one per meta, both made by the scan and by the relex of an edit (relex-family.ts).
   let [prevToks, tk, lexErr] = scanMetaToks(src);
-  let align: Align | null = null;${topReuse ? `
-  let entries: EntryMeta[] = [];
-  let entryHs: H[] = [];` : ''}
+  let align: Align | null = null;
   let root: H | null = null;
   // A text that does not lex: the state an edit to it leaves (no tokens, no tree; the next edit
   // relexes it all), so the Doc reaches every later text an edit makes (edited ≡ fresh).
@@ -1959,11 +1784,8 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
     _enter(); try {${sites ? `
     if (recording) siteBegin(st, false, 0, 0, 0, 0);` : ''}
     _src = src;
-    const got = parseWithToks(tk, builder);
-    root = got.root;${sites ? `
-    if (recording) siteEnd(st, root !== null, prevToks.length);` : ''}${topReuse ? `
-    entries = got.entries;
-    entryHs = got.entryHs as H[];` : ''}
+    root = parseWithToks(tk, builder);${sites ? `
+    if (recording) siteEnd(st, root !== null, prevToks.length);` : ''}
     } finally { _busy = false; }
   }
   return {
@@ -1986,9 +1808,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
       if (lexErr !== null) {
         prevToks = [];
         tk = [];
-        root = null;${topReuse ? `
-        entries = [];
-        entryHs = [];` : ''}${sites ? `
+        root = null;${sites ? `
         st.tb = null; st.th = []; st.ti = [];` : ''}
         const lexReject = { oldN, newN: 0, prefix: 0, suffix: 0, relexed: 0, reused: 0 };
         align = validate ? { ...lexReject, streamEq: true, treeEq: isCst ? true : null } : lexReject;
@@ -1996,27 +1816,13 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
       }
       const newN = prevToks.length;
       const core = { oldN, newN, prefix, suffix, relexed };
-      _src = text;${topReuse ? `
-      const byteDelta = text.length - oldText.length;` : ''}
+      _src = text;
       let reused = 0;
-      let next: H | null = null;${topReuse ? `
-      const forceFresh = !supportsShift || root === null;
-      if (!forceFresh${shapeB ? ' && entries.length > 0' : ''}) {
-        if (validate && isCst) assertEntriesVs${shapeA ? 'Nodes' : 'Kids'}(entries, root as unknown as Node);
-        const got = tryReuseW(builder, shift!, entryHs, entries, tk, byteDelta, core.oldN, core.newN, core.prefix, core.suffix);
-        if (got) { next = got.root; entries = got.entries; entryHs = got.entryHs; reused = got.reused; }
-      }` : ''}
       ${sites ? `${ENTRY_SITES ? `if (validate && isCst && recording && st.tb !== null && root !== null) assertEntriesVsNodes(st, root as unknown as Node);
       ` : ''}// The parse that adopts is the parse: what it rejects is rejected (no second parse).
       if (recording) siteBegin(st, root !== null, prefix, newN - suffix, newN - oldN, text.length - oldText.length);
-      next = parseWithToks(tk, builder).root;
-      if (recording) reused = siteEnd(st, next !== null, newN);` : `if (next === null) {
-        const got = parseWithToks(tk, builder);
-        next = got.root;${topReuse ? `
-        entries = got.entries;
-        entryHs = got.entryHs as H[];` : ''}
-        reused = 0;
-      }`}
+      ` : ''}const next = parseWithToks(tk, builder);${sites ? `
+      if (recording) reused = siteEnd(st, next !== null, newN);` : ''}
       root = next;
       if (validate) {
         _busy = false;
@@ -2039,11 +1845,8 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
 
 // The Doc's token metadata, the relex family and the edit-time checks.
 function docEditBlock(ir: ParserIR, shared: SharedAlgorithms): string {
-  const topReuse = oldPlan(ir);
-  const shapeA = topReuse?.kind === 'A';
-  const shapeB = topReuse?.kind === 'B';
   const relexFamily = `\n// ---- relex family: generated from src/ir/relex-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.relexFamily(ir)}\n`;
-  const reuseFamily = `\n// ---- reuse family: generated from src/ir/reuse-family.ts (shared by the TS / Go / Rust targets) ----\n${topReuse ? shared.reuseFamily(ir) : ''}${SITES ? `\n${shared.siteFamily(ir)}` : ''}\n`;
+  const reuseFamily = `\n// ---- reuse family: generated from src/ir/reuse-family.ts (shared by the TS / Go / Rust targets) ----\n${SITES ? `\n${shared.siteFamily(ir)}` : ''}\n`;
   // validate with cstBuilder: the tree against a fresh parse's, and (reusing entries) the recorded
   // entries against the old tree.
   const reuseFns = `
@@ -2057,7 +1860,7 @@ function checkTreeEq(text: string, root: Node | null): boolean {
     return cstJSON(root) === cstJSON(fresh as Cst);
   } catch { return root === null; }
 }
-${topReuse || SITES ? `function shiftSubtree(n: Cst, byteDelta: number, tokDelta: number): void {
+${SITES ? `function shiftSubtree(n: Cst, byteDelta: number, tokDelta: number): void {
   n.offset += byteDelta;
   n.end += byteDelta;
   if ('children' in n) for (const c of n.children) shiftSubtree(c, byteDelta, tokDelta);
@@ -2092,30 +1895,7 @@ function assertEntriesVsNodes(st: SiteDoc, oldRoot: Node): void {
     if (tb[o + 5] !== nd.end) throw new Error('end entry ' + i);
   }`}
 }
-` : ''}${topReuse ? `${shapeA ? `function assertEntriesVsNodes(entries: EntryMeta[], oldRoot: Node): void {
-  const oldKids = oldRoot.children as Node[];
-  if (entries.length !== oldKids.length) throw new Error('entry count vs root kids: ' + entries.length + ' vs ' + oldKids.length);
-  for (let i = 0; i < entries.length; i++) {
-    const nd = oldKids[i]!;
-    const e = entries[i]!;
-    if (e.tokStart > e.tokEnd || e.ext < e.tokEnd || (i > 0 && entries[i - 1]!.tokEnd !== e.tokStart)) throw new Error('tok span entry ' + i);
-    if (e.off !== nd.offset) throw new Error('off entry ' + i);
-    if (e.end !== nd.end) throw new Error('end entry ' + i);
-  }
-}
-` : ''}${shapeB ? `function assertEntriesVsKids(entries: EntryMeta[], oldRoot: Node): void {
-  const oldKids = oldRoot.children;
-  let k = 0;
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i]!;
-    const first = oldKids[k]!;
-    k += e.kidCount;
-    const last = oldKids[k - 1]!;
-    if ('rule' in first && e.off !== first.offset) throw new Error('off entry ' + i);
-    if ('rule' in last && e.end !== last.end) throw new Error('end entry ' + i);
-  }
-}
-` : ''}` : ''}`;
+` : ''}`;
   const code = `export type Edit = { start: number; end: number; text: string };
 // Packed Doc-state token. kind → kid+KIND_STR; text → src.slice(off,end);
 // nl/lc/lb/hd packed in flags; pd/fd/td are narrow depths (paren/flow/template).
@@ -2531,7 +2311,7 @@ ${tsLexErr(ir)}${recovery ? tsTotalParam(lexer(ir, ids, shared, true)) : lexer(i
 
 let toks: Tok[] = [];
 let pos = 0;
-// An entry's extent (EntryMeta.ext): one past the furthest token its parse examined. A read past
+// An entry's extent (a reuse site row's ext): one past the furthest token its parse examined. A read past
 // the current token (secondIn, a composed '>') records into maxLook at once; a peek records only
 // peekEnd, one past its token. Between two moves back the position only grows, so the latest peek
 // is the furthest since the last move back: back() folds it into maxLook before the position
@@ -2741,7 +2521,6 @@ export function parseInterpreted<H>(src: string, builder: Builder<H>, depth: num
 }
 
 function recoveryRegionTs(ir: ParserIR, shared: SharedAlgorithms, verify: boolean): string {
-  const ext = oldPlan(ir) ? '\n  for (const m of _entries) if (m.ext > look) look = m.ext;' : '';
   return `
 // ---- recovery: the emit option { recovery: true }; generated from src/ir/recovery-family.ts (shared by the TS / Go / Rust targets) ----
 type Diag = { kind: number; off: number; end: number; relOff: number; relEnd: number; arg: number };
@@ -2763,7 +2542,7 @@ function diagnosticOf(src: string, d: Diag): Diagnostic {
 // leaves the same). The examined extent is the furthest of every top-level entry's (lookEnd() holds
 // the last one's).
 function rejectOf(): Diag {
-  let look = lookEnd();${ext}
+  let look = lookEnd();
   return rejectDiag(toks, pos, _eok, look${tplCookedUsed(ir) ? ', _tf, _tq' : ''});
 }
 // The work of the last parseTotal (the gate's measurement): interpreted steps, attempts, the most
@@ -2876,19 +2655,14 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
   let [meta, ts, err] = scanMetaToksTotal(src);
   if (err !== null) { meta = []; ts = []; }
   let align: TotalAlign | null = null;
-  // The tree and its diagnostics; soft: the text's total lex found an error it continued past;${oldPlan(ir) ? `
-  // strictTree: the tree is the strict parse's (no diagnostic), so the next edit may reuse it.` : ''}
+  // The tree and its diagnostics; soft: the text's total lex found an error it continued past;
   let tree: { root: Cst | null; errors: Diagnostic[]; strict?: Diagnostic } = { root: null, errors: [] };
-  let soft = false${oldPlan(ir) ? ', strictTree = false' : ''};
-  let strictOfSoft: { d: Diagnostic } | null = null;${oldPlan(ir) ? `
-  let entries: EntryMeta[] = [];
-  let entryHs: Cst[] = [];` : ''}${SITES ? `
+  let soft = false;
+  let strictOfSoft: { d: Diagnostic } | null = null;${SITES ? `
   // Reuse sites: the table of the strict tree (st.tb null: the tree is not a strict parse's).
   const st: SiteDoc = { tb: null, th: [], ti: [], spare: _NOROWS };` : ''}
   // Parse the document's tokens after the text oldText (oldToks) changed into text: the entries reused.
-  const reparse = (${oldPlan(ir) || SITES ? 'oldText: string | null, oldN: number, prefix: number, suffix: number' : ''}): number => { _enter(); try {${oldPlan(ir) ? `
-    const reusable = strictTree;
-    strictTree = false;` : ''}
+  const reparse = (${SITES ? 'oldText: string | null, oldN: number, prefix: number, suffix: number' : ''}): number => { _enter(); try {
     strictOfSoft = null;
     soft = false;
     if (err !== null) {${SITES ? `
@@ -2899,27 +2673,18 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
       return 0;
     }
     const lexd = lexDiagnostics(text, ts);
-    soft = lexd.length > 0 || hasUnknownTok(ts);${oldPlan(ir) ? `
-    if (reusable && !soft && oldText !== null${oldPlan(ir)!.kind === 'B' ? ' && entries.length > 0' : ''}) {
-      const newN = meta.length;
-      _src = text;
-      const got = tryReuseW(cstBuilder, cstBuilder.shift!, entryHs, entries, ts, text.length - oldText.length, oldN, newN, prefix, suffix);
-      if (got) { tree = { root: got.root, errors: [] }; entries = got.entries; entryHs = got.entryHs; strictTree = true; return got.reused; }
-    }` : ''}
+    soft = lexd.length > 0 || hasUnknownTok(ts);
     ${SITES ? `if (soft) { st.tb = null; st.th = []; st.ti = []; }
     else if (st.tb !== null && oldText !== null) {
       const newN = meta.length;
       siteBegin(st, true, prefix, newN - suffix, newN - oldN, text.length - oldText.length);
     } else siteBegin(st, false, 0, 0, 0, 0);
     ` : ''}tree = parseTotalToks(text, ts, soft, lexd, cstBuilder);${SITES ? `
-    if (!soft) return siteEnd(st, tree.strict === undefined, ts.length);` : ''}${oldPlan(ir) ? `
-    strictTree = !soft && tree.strict === undefined;
-    entries = strictTree ? _entries.slice() : [];
-    entryHs = strictTree ? _entryHs.slice() as Cst[] : [];` : ''}
+    if (!soft) return siteEnd(st, tree.strict === undefined, ts.length);` : ''}
     return 0;
     } finally { _busy = false; }
   };
-  reparse(${oldPlan(ir) || SITES ? 'null, 0, 0, 0' : ''});
+  reparse(${SITES ? 'null, 0, 0, 0' : ''});
   return {
     text(): string { return text; },
     tokens(): Token[] { return ts.map((t) => ({ kind: tok_kind(t), text: tok_text(text, t), off: t.off, end: t.end, nl: t.nl, kid: t.kid, lid: t.lid${ir.indent ? ', fl: t.fl' : ''} })); },
@@ -2938,14 +2703,14 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
       if (_busy) _enter();
       const oldText = text, oldN = meta.length;
       // a malformed edit throws (checkEdits) before anything changes; the relex changes the lists in place
-      const [nextText, nextMeta, nextTs, nextRelexed, ${oldPlan(ir) || SITES ? 'prefix, suffix' : ', '}, alignOk, nextErr] = ${shared.relexEditsTotal(ir, { text: 'oldText', toks: 'meta', toksRead: 'meta', tk: 'ts', edits: 'edits', check: 'validate' })};
+      const [nextText, nextMeta, nextTs, nextRelexed, ${SITES ? 'prefix, suffix' : ', '}, alignOk, nextErr] = ${shared.relexEditsTotal(ir, { text: 'oldText', toks: 'meta', toksRead: 'meta', tk: 'ts', edits: 'edits', check: 'validate' })};
       // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
       text = nextErr === null ? nextText : applyEdits(oldText, edits);
       meta = nextErr === null ? nextMeta : [];
       ts = nextErr === null ? nextTs : [];
       err = nextErr;
       const relexed = nextErr === null ? nextRelexed : 0;
-      const reused = reparse(${oldPlan(ir) || SITES ? 'oldText, oldN, prefix, suffix' : ''});
+      const reused = reparse(${SITES ? 'oldText, oldN, prefix, suffix' : ''});
       align = { oldN, newN: meta.length, relexed, reused };
       if (validate) align.streamEq = err !== null ? scanMetaToksTotal(text)[2] !== null : alignOk && checkStreamEqTotal(text, meta, ts);
     },
