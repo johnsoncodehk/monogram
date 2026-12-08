@@ -1870,7 +1870,8 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
   };
   const body: Stmt[] = [
     { k: 'let', name: out, ty: 'ints', init: { k: 'newList', ty: 'ints' } },
-    ...(any ? [{ k: 'forEach', v: 'ld_i', list: x('flags'), body: [
+    ...(any ? [{ k: 'for', v: 'ld_j', from: I(0), to: len('flags'), body: [
+      let_('ld_i', { k: 'at', list: x('flags'), i: x('ld_j') }),
       let_('ld_a', tok('ld_i', 'off')), let_('ld_b', tok('ld_i', 'end')),
       { k: 'letCall', names: ['ld_d', 'ld_k'], call: call4(LEX_DIAG_OF_FN, 's', 'ld_a', 'ld_b', tok('ld_i', 'kid')) },
       if_(ge('ld_d', I(0)), push('ld_a', 'ld_b', 'ld_k', 'ld_d')),

@@ -338,6 +338,20 @@ const MALFORMED_EDITS: EditScenario[] = ([
   [[3, 99, '']], [[4, 3, 'b']], [[20, 20, 'x']], [[0, 0, 'var x;'], [2, 40, '']], [[0, 0, '"'], [3, 99, '']],
 ] as EditBatch[]).map((bad) => ({ init: 'let a = 1;\nf(a);', batches: [[[8, 9, '42']], bad, [[0, 3, 'var']]] }));
 
+// The total document keeps its flagged tokens (a character no token begins with, or a token with a lexer
+// diagnostic) beside its token lists, changed by each edit's relex window (relex-family.ts relexFlagSplice).
+// Sessions of several edits, so the list one edit left is what the next one changes: each kind typed and
+// then deleted (an entry the second edit must drop), and edits before, between and after flagged tokens (an
+// entry after the window moved by the token delta; an entry before the anchor kept and asked again).
+const TOTAL_FLAG_SESSIONS: { name: string; init: string; batches: EditBatch[] }[] = [
+  { name: 'unknown character typed and deleted', init: 'a + b;\nc;', batches: [[[2, 2, '#']], [[2, 3, '']]] },
+  { name: 'string typed and deleted', init: 'let a = 1;\nf(a);\ng();', batches: [[[8, 8, '"']], [[8, 9, '']]] },
+  { name: 'block comment typed and deleted', init: 'a; b; c;\nd;', batches: [[[3, 3, '/*']], [[3, 5, '']]] },
+  { name: 'template typed and deleted', init: 'x = 1;\ny = 2;\nz;', batches: [[[4, 4, '`']], [[4, 5, '']]] },
+  { name: 'edits after, before and between unknown characters', init: 'a # b;\nc;\nd # e;\nf;', batches: [[[17, 17, 'x']], [[0, 0, 'y;\n']], [[10, 10, 'zz;\n']], [[10, 14, '']]] },
+  { name: 'edits after and before an unterminated string', init: 'let a = "1;\nf(a);\ng();\nh();', batches: [[[20, 20, 'q']], [[0, 0, 'v;\n']], [[0, 3, '']], [[19, 22, '']]] },
+];
+
 // The typing trace: a 60-character statement (a newline, then a line with a string, a template with
 // a hole, a block comment) typed one character at a time at the end of a line in the middle of
 // src/editor/region-view.ts (its non-ASCII characters made ASCII, so every target's offsets agree).
@@ -757,6 +771,13 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
       });
       const malformed = [...MALFORMED_EDITS, { init: 'x = `a`;\ny;', batches: [[[6, 6, '!']], [[5, 5, '\\u{'], [3, 99, '']], [[9, 10, 'z']]] as EditBatch[] }];
       const ms = totalCheck(r, malformed, tb, (i, k) => `malformed edit, session ${i}, batch ${k}`);
+      const fl = totalCheck(r, TOTAL_FLAG_SESSIONS, tb, (i, k) => `${TOTAL_FLAG_SESSIONS[i]!.name}, edit ${k}`);
+      // each session's edits leave a flagged token, and the typed-and-deleted ones end with none
+      TOTAL_FLAG_SESSIONS.forEach((f, i) => fl[i]!.slice(1).forEach((st, k) => {
+        const open = st.d.length > 0 || unknownChar(st), want = !(f.name.endsWith('deleted') && k === f.batches.length - 1);
+        if (open !== want) tb.push(`${f.name}, edit ${k + 1}: the edited text ${open ? 'still holds' : 'holds no'} unterminated token or unknown character`);
+      }));
+      totalStates.push({ label: r.label, kind: 'sessions over flagged tokens', states: fl, name: (i) => TOTAL_FLAG_SESSIONS[i]!.name });
       const trace = typingTrace();
       const ts = totalCheck(r, [trace], tb, (_, k) => `typing trace, character ${k}`);
       totalStates.push({ label: r.label, kind: 'the kinds and the typing trace', states: [...ks, ...ts, ...ms], name: (i) => TOTAL_KIND_EDITS[i]?.kind ?? (i === ks.length ? 'typing trace' : `malformed edit, session ${i - ks.length - 1}`) });
