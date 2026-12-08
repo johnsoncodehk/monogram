@@ -38,9 +38,10 @@ for (const name of ['match_lit_r', 'match_tok_r']) {
 // Buffer lengths and capacities left in the Parser by parse_with (scratch, top-level entries).
 // Two shapes of parse_with: the Parser's buffers moved back into the builder by hand (`*b = p.b;`),
 // or by a drop guard after `root` (a builder carrying a Workspace); the stores go right before either.
-// A parser without top-level entries (the html grammar: no `entries` field, no EntryMeta) reports 0
-// for them, and gets the `EntryMeta` the count tail sizes as an empty type.
-const hasEntries = src.includes('struct EntryMeta') || src.includes('enum EntryMeta');
+// A parser without top-level entries (the html grammar: no `entries` field, no EntryMeta; an entry
+// group of reuse sites: EntryMeta kept for the Builder trait, no `entries` field) reports 0 for them,
+// and where EntryMeta is absent gets the `EntryMeta` the count tail sizes as an empty type.
+const hasEntries = src.includes('entries: Vec<EntryMeta>');
 const ent = hasEntries ? ['p.entries.len() as u64', 'p.entries.capacity() as u64'] : ['0u64', '0u64'];
 const pbStore = `    PB[0].store(p.scratch.len() as u64, Relaxed); PB[1].store(p.scratch.capacity() as u64, Relaxed); PB[2].store(${ent[0]}, Relaxed); PB[3].store(${ent[1]}, Relaxed);\n`;
 if (!hasEntries && !src.includes('EntryMeta')) src += '\n#[allow(dead_code)] type EntryMeta = ();\n';
