@@ -746,18 +746,21 @@ function reusePlanOf(rules: RuleIR[], entryName: string): ReusePlan | null {
 // ENTRY GROUP (SitePlan.entry): a grammar whose entry rule is one repetition of rule calls
 // (ReusePlan A: `star(rule)` / `star(alt(rule, ...))`) has ONE site instead, the body of that
 // repetition: each iteration that consumed makes a row (so the rows partition the token stream, in
-// order, and none nests), its ext the tokens read by every branch the iteration tried. The unit is
-// the whole iteration because nothing in it reads state from outside: the context word at the entry
-// is the constant 0 and the entry rule's frame holds nothing the body reads; so the callee
-// conditions above do not apply (a Pratt rule, a template, an indent grammar, a measure memo are
+// order, and none nests), its ext the tokens read by every branch the iteration tried.
+// THE UNIT, one rule for both kinds of group: the largest part of an iteration whose result does
+// not read state of the frame around it. In the entry group that is the whole iteration: the
+// context word at the entry is the constant 0 and the entry rule's frame holds nothing the body
+// reads. In a nested group it is the callee's call: the steps before it in its iteration may read
+// the frame around them (html's `mkTest more` reads the parent's element name: whether this start
+// tag ends the parent) and must run before the lookup; adopting before them gives a wrong tree
+// (test/portable-edits.ts, html: `<dd>` renamed `<p>` over a `<div>` child).
+// So in the entry group the callee conditions above do not apply (a Pratt rule, a template, an indent grammar, a measure memo are
 // all fine), the callees run in their PLAIN form (nothing below makes a row, so no frame below has
 // to put the table back), and only the entry rule has a recording form. The row at a token is found
 // by a binary search on token end (reuse-family.ts siteSeek): no per-token index is built.
 // No step is marked for it (a mark would change which steps are shared): the entry rule's single
 // alternative is the repetition, and a target prints that rule's recording form through a
 // StepLowering with `iter`.
-// A nested site's unit stays the callee's call: the steps before it in its iteration (html's
-// `mkTest more`, an earlier branch) may read the frame around them, and run before the lookup.
 // What a parse without a document pays for the sites: nothing. The rules that can make a row
 // (Forms.siteRules, formsOf) have a second, RECORDING form, which only a document's parse runs: a
 // site step adopts or records there, and each of its frames that undoes puts the table's length

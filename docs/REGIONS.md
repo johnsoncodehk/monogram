@@ -728,13 +728,17 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   the site rows. Trigger: the next landing of the tree-reuse lane (it is the largest pass outside
   the parse in Go).
 
-- Incremental tree reuse has two mechanisms, one per grammar, never both: reuse SITES (a row per node
-  made at a rule call in a repetition; `planSites` in `src/ir/parser-ir.ts`, the table in
-  `src/ir/reuse-family.ts`) for a grammar without a top-level plan (html, the Vue fixtures), and the
-  older top-level entry reuse (`reusePlanOf`, `entryShell`, `EntryMeta`, each target's `tryReuseW`)
-  for a grammar whose entry rule is a repetition of rules. Exit: landing 4 (`land/tree-reuse-unify`)
-  expresses the top-level plans as sites in the entry repetition and deletes the older mechanism;
-  trigger: landings 1 to 3 of the tree-reuse lane are on master.
+- Incremental tree reuse has two mechanisms, one per grammar and target, never both: reuse SITES (a
+  row per node made at a site; `planSites` in `src/ir/parser-ir.ts`, the table in
+  `src/ir/reuse-family.ts`) and the older top-level entry reuse (`reusePlanOf`, `entryShell`,
+  `EntryMeta`, each target's `tryReuseW`). Sites decide for a grammar without a top-level plan in
+  every target (html, the Vue fixtures: nested sites) and, in the TypeScript target, for a grammar
+  whose entry rule is one repetition of rule calls (plan A: javascript, typescript, …: the entry
+  group, one row per iteration, adopted in runs). The older mechanism still decides plan A in Go
+  and Rust, and plan B (a head and token-led segments: envspec, envtpl) in all three. Exit:
+  `land/tree-reuse-unify` moves Go, Rust and plan B to sites and deletes the older mechanism;
+  until then a pinned reuse count that differs between the two is written twice
+  (`reusedSites` in `test/portable-edits.ts`).
 - Tree reuse works only between two texts that both parse strictly. An edit that passes through a
   rejected text (a tag half typed) parses the next accepted text afresh, each time; through
   `createTotalDoc` a recovered tree is never reused, and neither is one whose text has a lexer
@@ -750,6 +754,10 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   `opt(alt(Doctype, Element), …)`), nor is a callee that holds no site itself (an attribute) or that
   reaches a Pratt rule; `ParserIR.sites.refused` names each with its reason. Trigger: landing 4
   (the entry repetition's rules are of the second kind).
+- A shape build (`emitParser(…, { shape })`) has no document reuse: a shape plan carries no reuse
+  plan (`planShape`) and no reuse site is printed for it, for an entry group or for nested
+  elements, so every edit of its `createDoc` parses afresh (the shape gate pins `reused: 0`).
+  Trigger: a shape that declares incrementality (the shape contract's reuse item).
 - A grammar with a Pratt rule or a template has no reuse site at all (`planSites`): the row table's
   length is put back by the frames of the rules' recording form (`Forms.siteRules`), which exists and
   is proven for the frames of rd rules only (not a Pratt frame's nud / led, the operand re-bind, a
