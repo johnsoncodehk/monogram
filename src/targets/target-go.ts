@@ -3624,7 +3624,6 @@ ${[...ones, ...wides].join('\n')}
     runEnd: (cx, set, s, i) => cx.atom(`lexRunEnd(${s.c}, ${i.c}, &${set})`, 'int', 'int'),
     find: (cx, s, i, lit) => cx.atom(`lexFind(${s.c}, ${i.c}, ${JSON.stringify(lit)})`, 'int', 'int'),
     findAny: (cx, s, i, stops) => cx.atom(`${findAnyName(stops)}(${s.c}, ${i.c})`, 'int', 'int'),
-    own: (_cx, r) => r,
     cat: (cx, parts) => ({ ...cx.atom(parts.map((r) => goWrap(r, 7)).join(' + '), 'str', 'str'), prec: 6 }),
     // The decoded table is a field of the recovery engine, decoded when a run starts: a package-level
     // table decoded on first use would need sync.Once, and the default module imports no "sync".
