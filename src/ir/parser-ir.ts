@@ -775,7 +775,15 @@ function reusePlanOf(rules: RuleIR[], entryName: string): ReusePlan | null {
 // tryReuseW) decides for every grammar with plan B, sites (an entry group, or nested sites) for
 // every other grammar; never both in one grammar. Exit: `land/tree-reuse-plan-b` expresses plan B
 // as sites in the entry repetition and deletes the top-level mechanism (docs/REGIONS.md "Owed").
-export type SitePlan = { rules: string[]; refused: { rule: string; why: string }[]; entry: { gid: number; rules: string[] } | null };
+// An entry group: `gid` the row id of the repetition's iterations (ENTRY_GID); `rules` the rules an
+// iteration is one call of (plan A), empty when an iteration is a token-led segment (plan B); `head`
+// the row id of plan B's head (`opt(headRule)` before the repetition: a site outside a repetition,
+// allowed for the entry rule only; ENTRY_HEAD_GID), null without one; `multi`: an iteration can leave
+// other than one slot (plan B: the loop token's leaf when the builder keeps it, the loop rule's node
+// when it follows), so its row can be a HEAD row (kind 3) after its slot rows (reuse-family.ts).
+export type EntryGroup = { gid: number; rules: string[]; head: number | null; multi: boolean };
+export const ENTRY_GID = 1, ENTRY_HEAD_GID = 2;
+export type SitePlan = { rules: string[]; refused: { rule: string; why: string }[]; entry: EntryGroup | null };
 const subSteps = (s: Step): Step[][] => {
   switch (s.t) {
     case 'star': return [[s.step]];
@@ -787,13 +795,18 @@ const subSteps = (s: Step): Step[][] => {
 };
 function planSites(rules: RuleIR[], off: string | null, top: { entry: string; plan: ReusePlan } | null): SitePlan | null {
   if (top !== null) {
-    // Plan B (a head and token-led segments: several slots per iteration) is not an entry group yet: see reusePlanOf.
-    if (top.plan.kind !== 'A') return null;
-    const star = (rules.find((r) => r.name === top.entry) as RdRule).alts[0]![0] as Step & { t: 'star' };
-    const calls = star.step.t === 'alt' ? star.step.branches.map((br) => br[0]!) : [star.step];
+    const alt = (rules.find((r) => r.name === top.entry) as RdRule).alts[0]!;
+    const star = alt[alt.length - 1] as Step & { t: 'star' };
+    // The calls an iteration (or plan B's head) makes: plan A's rule, or one of its alternatives; plan B's loop rule and head rule.
+    const calls: Step[] = top.plan.kind === 'A'
+      ? (star.step.t === 'alt' ? star.step.branches.map((br) => br[0]!) : [star.step])
+      : [...((star.step as Step & { t: 'seq' }).steps[1] as Step & { t: 'opt' }).steps, ...(alt.length === 2 ? (alt[0] as Step & { t: 'opt' }).steps : [])];
     // A target-context child or a demand twin's call reads what the call before it left: not proven for a row.
-    for (const c of calls) if (c.t === 'rule' && (c.acc !== undefined || c.dfix !== undefined)) throw new Error(`reuse sites: the entry repetition of ${top.entry} calls ${c.name} as a target-context child or a demand twin`);
-    return { rules: [], refused: [], entry: { gid: 1, rules: top.plan.rules } };
+    for (const c of calls) if (c.t === 'rule' && (c.acc !== undefined || c.dfix !== undefined)) throw new Error(`reuse sites: the entry rule ${top.entry} calls ${c.name} as a target-context child or a demand twin`);
+    const entry: EntryGroup = top.plan.kind === 'A'
+      ? { gid: ENTRY_GID, rules: top.plan.rules, head: null, multi: false }
+      : { gid: ENTRY_GID, rules: [], head: top.plan.hasHead ? ENTRY_HEAD_GID : null, multi: true };
+    return { rules: [], refused: [], entry };
   }
   if (off !== null) return null;
   const byName = new Map(rules.map((r) => [r.name, r]));
@@ -1970,7 +1983,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   // Recovery's entry scope: where an entry of the entry group can start (derived from the group).
   let entrySync: FirstSig = null;
   const group = sites?.entry ?? null;
-  if (group !== null && !group.rules.some((r) => a.nullableRules.has(r))) {
+  if (group !== null && group.rules.length > 0 && !group.rules.some((r) => a.nullableRules.has(r))) {
     const f = new Set(group.rules.flatMap((r) => [...concrete.first1({ type: 'ref', name: r })]));
     entrySync = { lits: [...f].filter((x) => !x.startsWith(KIND)), toks: [...f].filter((x) => x.startsWith(KIND)).map((x) => x.slice(KIND.length)) };
   }
@@ -2055,10 +2068,11 @@ export type StepLowering = {
   tok(name: string): string;
   template(name: string, hole: string): string;  // the template kind `name`: its token, or an interpolated template whose holes `hole` parses (a building form, recognized or not: its node is dropped when recognizing)
   rule(name: string): string;
-  // An entry group's iteration (SitePlan.entry): `body` (one iteration of the entry repetition, in
-  // the plain building form) as a reuse site of the group. Present only on the lowering of the entry
-  // rule's recording form: that rule's own repetition is the group's (printed in place even when the
-  // step is shared), and its inner() has none, so everything inside the iteration is the plain form.
+  // An entry group's site (SitePlan.entry): `body` (one iteration of the entry repetition, row id
+  // ENTRY_GID; or plan B's head, the body of the `opt` before it, ENTRY_HEAD_GID; in the plain building
+  // form) as a reuse site of the group. Present only on the lowering of the entry rule's recording
+  // form: that rule's own repetition and head are the group's (printed in place even when the step
+  // is shared), and its inner() has none, so everything inside a site is the plain form.
   iter?(body: string, gid: number): string;
   site?(name: string, rid: number): string;       // a reuse site's call of rule `name` (Step.site: row id rid); absent: the form records no row (a recognizing form, a shape build) and prints the plain call
   ruleBp(name: string, bp: number): string;      // only a Pratt rule is called at a binding power
@@ -2120,7 +2134,7 @@ const armConj = (steps: Step[], L: StepLowering): string => {
 };
 /** A step as a boolean expression: a shared step's call, else the step itself (stepBody). */
 export function stepExpr(s: Step, L: StepLowering): string {
-  if ('share' in s && s.share !== undefined && !(s.t === 'star' && L.iter)) return L.shared(s.share);
+  if ('share' in s && s.share !== undefined && !((s.t === 'star' || s.t === 'opt') && L.iter)) return L.shared(s.share);
   if ((s.tag !== undefined || s.mark !== undefined || s.inh !== undefined || s.threadInit !== undefined || s.rec !== undefined) && L.shaped) return L.shaped(s, stepBody(s, L));
   return stepBody(s, L);
 }
@@ -2143,8 +2157,9 @@ export function stepBody(s: Step, L: StepLowering): string {
       const c = s.dfix !== undefined ? need(L.dfix, 'dfix')(c0, s.dfix) : c0;
       return s.acc !== undefined ? need(L.acc, 'acc')(c, s.acc) : c;
     }
-    case 'star': { const b = stepExpr(s.step, L.inner()); return L.star(L.iter ? L.iter(b, 1) : b, s.guard ?? null, markOf(s)); }
-    case 'opt': { const I = L.inner(); return L.opt(s.steps.map((x) => stepExpr(x, I)).join(' && '), s.guard ?? null, markOf(s)); }
+    case 'star': { const b = stepExpr(s.step, L.inner()); return L.star(L.iter ? L.iter(b, ENTRY_GID) : b, s.guard ?? null, markOf(s)); }
+    // On the entry rule's recording form (L.iter) an `opt` is plan B's head: a site of its own row id.
+    case 'opt': { const I = L.inner(), b = s.steps.map((x) => stepExpr(x, I)).join(' && '); return L.opt(L.iter ? L.iter(b, ENTRY_HEAD_GID) : b, s.guard ?? null, markOf(s)); }
     case 'sep': { const I = L.inner(); return L.sep(`${s.accSep ? `${need(I.accSep, 'accSep')()} && ` : ''}${stepExpr(s.elem, I)}`, s.delim, s.guard ?? null, markOf(s)); }
     case 'altlit': return L.altlit(s.opts.map((o) => o.value));
     case 'alt': return L.inPlace('alt', stepStmts(s, L.inner()));

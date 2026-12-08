@@ -4630,7 +4630,8 @@ export const goTarget = defineParserTarget({
     goLibUses = new Set();
     const lexText = opts.recovery ? goTotalParam(lexer(ir, ids, shared, true)) : lexer(ir, ids, shared, false);
     const ar = buildArenaIdPlan(ir, ids);
-    ENTRY_SITES = hasEntrySites(ir);
+    // TRANSITION (this landing): plan B (EntryGroup.multi) keeps the old mechanism here until this target prints multi-slot rows.
+    ENTRY_SITES = hasEntrySites(ir) && !ir.sites!.entry!.multi;
     SITES = hasSites(ir) || ENTRY_SITES;
     const reuse = oldPlan(ir);
     SITE_FORMS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };

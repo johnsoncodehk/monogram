@@ -4012,7 +4012,8 @@ export const rustTarget = defineParserTarget({
   lowering: rustLowering,
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
     const ir = portableIR(grammar, FACTS);
-    ENTRY_SITES_RS = hasEntrySites(ir);
+    // TRANSITION (this landing): plan B (EntryGroup.multi) keeps the old mechanism here until this target prints multi-slot rows.
+    ENTRY_SITES_RS = hasEntrySites(ir) && !ir.sites!.entry!.multi;
     SITES_RS = hasSites(ir) || ENTRY_SITES_RS;
     SITE_FORMS_RS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
     if (opts.shape) {

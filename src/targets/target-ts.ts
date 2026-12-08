@@ -837,6 +837,8 @@ let SITES = false;
 // An entry group (SitePlan.entry): the sites are the iterations of the entry repetition, and the
 // entry rule alone has a recording form. Nested sites or an entry group, never both.
 let ENTRY_SITES = false;
+// An entry group whose iteration can leave other than one slot (EntryGroup.multi: plan B): head rows and slot rows.
+let ENTRY_MULTI = false;
 let ENTRY_RULE = '';
 // TRANSITION: the top-level plan this target still prints with the old mechanism (plan B; none for a
 // grammar with an entry group). Exit: plan B becomes an entry group in land/tree-reuse-plan-b.
@@ -1583,22 +1585,27 @@ function _adopt(r: number, rid: number): void {
   const count = siteRun(_oh.length, r, pos, rid, _rPrefix), suf = pos >= _rPrefix, tn = _tn, end = tn + count;
   const moved = suf && (_rTd !== 0 || _rBd !== 0);
   siteTakeRun(r, tn, count, suf ? _rTd : 0, suf ? _rBd : 0);
-  let look = maxLook, n = _n, s = n * _SW;
+  let look = maxLook, n = _n, s = n * _SW${ENTRY_MULTI ? ', ra = _ra' : ''};
   if (s + count * _SW > _sp.length) { const a = new Int32Array(Math.max(s + count * _SW, _sp.length * 2)); a.set(_sp); _sp = a; }
   // (the tables as locals: one loop over the run, no call in it but the builder's shift)
   const tb = _tb, sp = _sp, hs = _hs, th = _th, oh = _oh;
-  for (let i = tn, q = tn * ${SITE_W}, o = r; i < end; i++, q += ${SITE_W}, o++, s += _SW) {
-    const kind = tb[q + 9]! & 3;
+  for (let i = tn, q = tn * ${SITE_W}, o = r; i < end; i++, q += ${SITE_W}, o++${ENTRY_MULTI ? '' : ', s += _SW'}) {
+    const kind = tb[q + 9]! & 3;${ENTRY_MULTI ? `
+    if (tb[q + 2]! > look) look = tb[q + 2]!;
+    // (a head row: its slots are the slot rows before it; a slot row is no node of the count)
+    if (tb[q + 8] !== 0) ra++;
+    if (kind === 3) { th[i] = null; continue; }` : ''}
     let h = oh[o];
     if (moved && kind !== 0) h = kind === 1 ? _builder.shift!(h, _rBd, _rTd) : (h as any[]).map((x) => _builder.shift!(x, _rBd, _rTd));
-    th[i] = h;
-    if (tb[q + 2]! > look) look = tb[q + 2]!;
+    th[i] = h;${ENTRY_MULTI ? '' : `
+    if (tb[q + 2]! > look) look = tb[q + 2]!;`}
     hs[n++] = h;
-    sp[s] = tb[q + 4]!; sp[s + 1] = tb[q + 5]!; sp[s + 2] = tb[q]!; sp[s + 3] = tb[q + 6]!; sp[s + 4] = tb[q + 7]!; sp[s + 5] = kind;
+    sp[s] = tb[q + 4]!; sp[s + 1] = tb[q + 5]!; sp[s + 2] = tb[q]!; sp[s + 3] = tb[q + 6]!; sp[s + 4] = tb[q + 7]!; sp[s + 5] = kind;${ENTRY_MULTI ? `
+    s += _SW;` : ''}
   }
   _n = n;
   maxLook = look;
-  _tn = end; _ra += count;
+  _tn = end; _ra ${ENTRY_MULTI ? '= ra' : '+= count'};
   pos = _tb[end * ${SITE_W} - ${SITE_W - 1}]!;
 }
 ` : `// Old row r taken as the node at the position: its rows copied, its slot pushed, the position after
@@ -1637,8 +1644,20 @@ function _site(F: () => boolean, rid: number): boolean {
   const ok = F();
   const ext = Math.max(pos, lookEnd());
   // An empty node has no row: nothing of it could be adopted.
-  if (ok && pos > s0) {
-    if (_n !== n0 + 1) throw new Error('reuse site: the rule left ' + (_n - n0) + ' slots, not one');
+  if (ok && pos > s0) {${ENTRY_MULTI ? `
+    const k = _n - n0;
+    // An iteration that left k != 1 slots: k slot rows (row id 0), then its head row (kind 3, size k + 1).
+    if (k !== 1) {
+      for (let j = 0; j < k; j++) { const sj = (n0 + j) * _SW; siteRow(tn0 + j, _sp[sj + 2]!, pos, ext, 1, _sp[sj]!, _sp[sj + 1]!, _sp[sj + 3]!, _sp[sj + 4]!, 0, _sp[sj + 5]!); _th[tn0 + j] = _hs[n0 + j]; }
+      // (its span: its slots'; none without one: nothing reads a head row's span)
+      const off = k > 0 ? _sp[n0 * _SW]! : 0, end = k > 0 ? _sp[(_n - 1) * _SW + 1]! : 0;
+      siteRow(tn0 + k, s0, pos, ext, k + 1, off, end, off, end, rid, 3);
+      _th[tn0 + k] = null;
+      _tn = tn0 + k + 1;
+      maxLook = Math.max(svM, svP, ext);
+      return ok;
+    }` : `
+    if (_n !== n0 + 1) throw new Error('reuse site: the rule left ' + (_n - n0) + ' slots, not one');`}
     const sl = n0 * _SW, kind = _sp[sl + 5]!;
     // A node the builder dropped or spliced keeps no sub-rows: its row is adopted whole (the
     // builder's shift moves a one-handle subtree in place, nothing else).
@@ -2046,7 +2065,24 @@ ${topReuse || SITES ? `function shiftSubtree(n: Cst, byteDelta: number, tokDelta
 ` : ''}${ENTRY_SITES ? `// validate: the entry group's rows against the old tree: one row per root child, in order, the
 // rows partitioning the tokens, each row's handle and span its child's.
 function assertEntriesVsNodes(st: SiteDoc, oldRoot: Node): void {
-  const tb = st.tb!, rows = st.th.length, oldKids = oldRoot.children as Node[];
+  const tb = st.tb!, rows = st.th.length, oldKids = oldRoot.children as Node[];${ENTRY_MULTI ? `
+  // (head rows and slot rows: the root's children are the slots' handles in order; each head's
+  // tokens follow the one before, its slot rows end where it ends, its size counts them)
+  let kid = 0, prevEnd = 0, sub = 0;
+  for (let i = 0, o = 0; i < rows; i++, o += ${SITE_W}) {
+    const kind = tb[o + 9]! & 3, head = tb[o + 8] !== 0;
+    if (head) {
+      if (tb[o]! >= tb[o + 1]! || tb[o + 2]! < tb[o + 1]! || (i > 0 && tb[o] !== prevEnd)) throw new Error('tok span entry ' + i);
+      if (tb[o + 3] !== (kind === 3 ? sub + 1 : 1) || (kind !== 3 && sub !== 0)) throw new Error('size entry ' + i);
+      for (let q = o - sub * ${SITE_W}; q < o; q += ${SITE_W}) if (tb[q + 1] !== tb[o + 1] || tb[q + 2] !== tb[o + 2] || tb[q]! < tb[o]!) throw new Error('slot row of entry ' + i);
+      prevEnd = tb[o + 1]!; sub = 0;
+      if (kind === 3) { if (st.th[i] !== null) throw new Error('head entry ' + i); continue; }
+    } else { if (kind === 3) throw new Error('slot entry ' + i); sub++; }
+    const hs = kind === 0 ? [] : kind === 1 ? [st.th[i]] : st.th[i] as any[];
+    for (const h of hs) { if (oldKids[kid] !== h) throw new Error('slot entry ' + i); kid++; }
+    if (kind === 1 && (tb[o + 4] !== (st.th[i] as Node).offset || tb[o + 5] !== (st.th[i] as Node).end)) throw new Error('span entry ' + i);
+  }
+  if (sub !== 0 || kid !== oldKids.length) throw new Error('entry count vs root kids: ' + kid + ' vs ' + oldKids.length);` : `
   if (rows !== oldKids.length) throw new Error('entry count vs root kids: ' + rows + ' vs ' + oldKids.length);
   for (let i = 0, o = 0; i < rows; i++, o += ${SITE_W}) {
     const nd = oldKids[i]!;
@@ -2054,7 +2090,7 @@ function assertEntriesVsNodes(st: SiteDoc, oldRoot: Node): void {
     if (tb[o + 3] !== 1 || (tb[o + 9]! & 3) !== 1 || st.th[i] !== nd) throw new Error('slot entry ' + i);
     if (tb[o + 4] !== nd.offset) throw new Error('off entry ' + i);
     if (tb[o + 5] !== nd.end) throw new Error('end entry ' + i);
-  }
+  }`}
 }
 ` : ''}${topReuse ? `${shapeA ? `function assertEntriesVsNodes(entries: EntryMeta[], oldRoot: Node): void {
   const oldKids = oldRoot.children as Node[];
@@ -2475,6 +2511,7 @@ ${m.optionalEnd.length ? `function _mkOptional(): boolean { const o = toks[_mk]!
 // tokens; its reparse takes the flag (a refused nested edit leaves the document as it was).
 function emitTsLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery = false): string {
     ENTRY_SITES = hasEntrySites(ir) && SHAPE === null;
+    ENTRY_MULTI = ENTRY_SITES && ir.sites!.entry!.multi;
     ENTRY_RULE = ir.entry;
     SITES = (hasSites(ir) || ENTRY_SITES) && SHAPE === null;
     SITE_FORMS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
