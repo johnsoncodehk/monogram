@@ -83,6 +83,8 @@ let SITE_FORMS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(), 
 // entry rule alone has a recording form, in both engines (`sparse<Entry>`, `sparse<Entry>W`); its
 // callees are called in their plain form. Nested sites or an entry group, never both.
 let ENTRY_SITES = false;
+// An entry group whose iteration can leave other than one child (EntryGroup.multi: plan B): head rows and slot rows.
+let ENTRY_MULTI = false;
 // TRANSITION: the top-level plan this target still prints with the old mechanism (plan B; none for a
 // grammar with an entry group). Exit: plan B becomes an entry group in land/tree-reuse-plan-b.
 const oldPlan = (ir: ParserIR): ReusePlan | null => (ENTRY_SITES ? null : ir.reuse);
@@ -2095,13 +2097,35 @@ func (p *engine) siteIter(F func() bool, rid int) bool {
 	ok := F()
 	ext := p.pos
 	if l := p.lookEnd(); l > ext { ext = l }
-	if ok && p.pos > s0 {
+	if ok && p.pos > s0 {${ENTRY_MULTI ? `
+		// k children: one row (row id rid) for one, else k slot rows (row id 0) and the iteration's head
+		// row (kind 3, size k + 1); a slot row: its child's first token and span, the head's end and ext.
+		k, tn := len(p.scratch)-sb, p.tn
+		for j := 0; j < k; j++ {
+			h := p.scratch[sb+j]
+			ts, id := s0, rid
+			if k != 1 {
+				id = 0
+				if h < 0 { ti, _ := decodeLeaf(h); ts = int(ti) } else { ts = int(p.nodes[h].TokStart) }
+			}
+			off, end := cstKidOffEnd(p.nodes, p.toks, h)
+			p.siteRow(tn+j, ts, p.pos, ext, 1, int(off), int(end), 0, 0, id, 1)
+			p.th[tn+j] = h
+		}
+		if k != 1 {
+			off, end := 0, 0 // (no span without a child: nothing reads a head row's span)
+			if k > 0 { o, _ := cstKidOffEnd(p.nodes, p.toks, p.scratch[sb]); _, e := cstKidOffEnd(p.nodes, p.toks, p.scratch[sb+k-1]); off, end = int(o), int(e) }
+			p.siteRow(tn+k, s0, p.pos, ext, k+1, off, end, 0, 0, rid, 3)
+			p.th[tn+k] = 0
+			k++
+		}
+		p.tn = tn + k` : `
 		if len(p.scratch) != sb+1 || p.scratch[sb] < 0 { panic("reuse site: an iteration of the entry repetition left " + fmt.Sprint(len(p.scratch)-sb) + " children, not one node") }
 		h := p.scratch[sb]
 		nd := &p.nodes[h]
 		p.siteRow(p.tn, s0, p.pos, ext, 1, int(nd.Offset), int(nd.End), 0, 0, rid, 1)
 		p.th[p.tn] = h
-		p.tn++
+		p.tn++`}
 	}
 	if svP > svM { svM = svP }
 	if ext > svM { svM = ext }
@@ -2118,21 +2142,58 @@ func (p *engine) siteAdoptRun(r, rid int) {
 	if p.pos >= p.rPrefix { td, bd = p.rTd, p.rBd }
 	p.siteTakeRun(r, tn, count, td, bd)
 	hs := p.th[tn : tn+count]
-	copy(hs, p.oh[r:r+count])
+	copy(hs, p.oh[r:r+count])${ENTRY_MULTI ? `
+	// (a head row's children are the slot rows before it; a slot row is no node of the count; a
+	// moved leaf is a new handle)
+	look := p.maxLook
+	for i, q := 0, tn*${W}; i < count; i, q = i+1, q+${W} {
+		if e := int(p.tb[q+2]); e > look { look = e }
+		if p.tb[q+8] != 0 { p.ra++ }
+		if p.tb[q+9]&3 == 3 { continue }
+		if td != 0 || bd != 0 { hs[i] = shiftHandle(p.nodes, &p.kids, hs[i], bd, td) }
+		p.scratch = append(p.scratch, hs[i])
+	}
+	p.maxLook = look
+	p.tn = tn + count` : `
 	if td != 0 || bd != 0 { for _, h := range hs { shiftHandle(p.nodes, &p.kids, h, bd, td) } }
 	p.scratch = append(p.scratch, hs...)
 	look := p.maxLook
 	for q := tn*${W} + 2; q < (tn+count)*${W}; q += ${W} { if e := int(p.tb[q]); e > look { look = e } }
 	p.maxLook = look
 	p.tn = tn + count
-	p.ra += count
+	p.ra += count`}
 	p.pos = int(p.tb[(tn+count)*${W}-${W - 1}])
 }
 // validate: the entry group's rows against the old tree: one row per root child, in order, the
 // rows partitioning the tokens, each row's node and span its child's.
 func (p *engine) assertEntriesVsNodes(st *siteDoc, oldRoot int32) {
 	old := &p.nodes[oldRoot]
-	rows := len(st.th)
+	rows := len(st.th)${ENTRY_MULTI ? `
+	// (head rows and slot rows: the root's children are the slots' nodes in order; each head's tokens
+	// follow the one before, its slot rows end where it ends, its size counts them)
+	tb, kid, prevEnd, sub := st.tb, uint32(0), int32(0), 0
+	for i, o := 0, 0; i < rows; i, o = i+1, o+${W} {
+		kind := tb[o+9] & 3
+		if tb[o+8] != 0 {
+			if tb[o] >= tb[o+1] || tb[o+2] < tb[o+1] || (i > 0 && tb[o] != prevEnd) { panic("tok span entry " + fmt.Sprint(i)) }
+			if (kind == 3 && int(tb[o+3]) != sub+1) || (kind != 3 && (tb[o+3] != 1 || sub != 0)) { panic("size entry " + fmt.Sprint(i)) }
+			for q := o - sub*${W}; q < o; q += ${W} { if tb[q+1] != tb[o+1] || tb[q+2] != tb[o+2] || tb[q] < tb[o] { panic("slot row of entry " + fmt.Sprint(i)) } }
+			prevEnd, sub = tb[o+1], 0
+			if kind == 3 { continue }
+		} else {
+			if kind == 3 { panic("slot entry " + fmt.Sprint(i)) }
+			sub++
+		}
+		if kind != 1 || kid >= old.KidCount { panic("slot entry " + fmt.Sprint(i)) }
+		h := p.kids[old.KidStart+kid]
+		kid++
+		if st.th[i] != h { panic("slot entry " + fmt.Sprint(i)) }
+		// (a leaf's span is its token's, and the edit has relexed the tokens: its token index is checked)
+		ts := uint32(0)
+		if h < 0 { ti, _ := decodeLeaf(h); ts = uint32(ti) } else if nd := &p.nodes[h]; uint32(tb[o+4]) != nd.Offset || uint32(tb[o+5]) != nd.End { panic("span entry " + fmt.Sprint(i)) } else { ts = nd.TokStart }
+		if uint32(tb[o]) != ts { panic("tokens entry " + fmt.Sprint(i)) }
+	}
+	if sub != 0 || kid != old.KidCount { panic("entry count vs root kids: " + fmt.Sprint(kid) + " vs " + fmt.Sprint(old.KidCount)) }` : `
 	if rows != int(old.KidCount) { panic("entry count vs root kids: " + fmt.Sprint(rows) + " vs " + fmt.Sprint(old.KidCount)) }
 	for i, o := 0, 0; i < rows; i, o = i+1, o+${W} {
 		h := p.kids[old.KidStart+uint32(i)]
@@ -2143,7 +2204,7 @@ func (p *engine) assertEntriesVsNodes(st *siteDoc, oldRoot int32) {
 		if uint32(tb[o+4]) != nd.Offset { panic("off entry " + fmt.Sprint(i)) }
 		if uint32(tb[o+5]) != nd.End { panic("end entry " + fmt.Sprint(i)) }
 		if uint32(tb[o]) != nd.TokStart || uint32(tb[o+1]) != nd.TokEnd { panic("tokens entry " + fmt.Sprint(i)) }
-	}
+	}`}
 }
 ` : `// Rows mid.. (to the table's end) move down to lo, over the rows lo..mid-1 of a candidate they beat.
 func (p *engine) rowsDown(lo, mid int) {
@@ -2855,13 +2916,22 @@ func (p *${recv}) siteIterW(F func() bool, rid int) bool {
 \text := p.pos
 \tif l := p.lookEnd(); l > ext { ext = l }
 \tif ok && p.pos > s0 {
-\t\th, kind, off, end := int32(0), 0, p.toks[s0].Off, p.toks[p.pos-1].End
+\t\th, kind, off, end${ENTRY_MULTI ? ', size' : ''} := int32(0), 0, p.toks[s0].Off, p.toks[p.pos-1].End${ENTRY_MULTI ? ', 1' : ''}
 \t\tswitch len(p.scratch) - sb {
 \t\tcase 0:
 \t\tcase 1: h, kind = p.scratch[sb], 1; off, end = p.b.SpanOf(h, p.toks)
-\t\tdefault: panic("reuse site: an iteration of the entry repetition left " + fmt.Sprint(len(p.scratch)-sb) + " children, not one")
+\t\tdefault:${ENTRY_MULTI ? `
+\t\t\t// k slot rows (row id 0; the builder's handles are opaque: a slot row starts where its head
+\t\t\t// does), then the iteration's head row (kind 3, size k + 1)
+\t\t\tfor j := sb; j < len(p.scratch); j++ {
+\t\t\t\to, e := p.b.SpanOf(p.scratch[j], p.toks)
+\t\t\t\tp.siteRow(p.tn, s0, p.pos, ext, 1, int(o), int(e), 0, 0, 0, 1)
+\t\t\t\tp.th[p.tn] = p.scratch[j]
+\t\t\t\tp.tn++
+\t\t\t}
+\t\t\th, kind, size = 0, 3, len(p.scratch)-sb+1` : ` panic("reuse site: an iteration of the entry repetition left " + fmt.Sprint(len(p.scratch)-sb) + " children, not one")`}
 \t\t}
-\t\tp.siteRow(p.tn, s0, p.pos, ext, 1, int(off), int(end), 0, 0, rid, kind)
+\t\tp.siteRow(p.tn, s0, p.pos, ext, ${ENTRY_MULTI ? 'size' : '1'}, int(off), int(end), 0, 0, rid, kind)
 \t\tp.th[p.tn] = h
 \t\tp.tn++
 \t}
@@ -2884,14 +2954,15 @@ func (p *${recv}) siteAdoptRunW(r, rid int) {
 \tif td != 0 || bd != 0 { sh = p.b.(Shifter) }
 \tlook := p.maxLook
 \tfor i, q := 0, tn*${SITE_W}; i < count; i, q = i+1, q+${SITE_W} {
-\t\tif e := int(p.tb[q+2]); e > look { look = e }
-\t\tif p.tb[q+9]&3 == 0 { continue }
+\t\tif e := int(p.tb[q+2]); e > look { look = e }${ENTRY_MULTI ? `
+\t\tif p.tb[q+8] != 0 { p.ra++ }
+\t\tif k := p.tb[q+9] & 3; k == 0 || k == 3 { continue }` : `
+\t\tif p.tb[q+9]&3 == 0 { continue }`}
 \t\tif sh != nil { hs[i] = sh.Shift(hs[i], bd, td) }
 \t\tp.scratch = append(p.scratch, hs[i])
 \t}
 \tp.maxLook = look
-\tp.tn = tn + count
-\tp.ra += count
+\tp.tn = tn + count${ENTRY_MULTI ? '' : '\n\tp.ra += count'}
 \tp.pos = int(p.tb[(tn+count)*${SITE_W}-${SITE_W - 1}])
 }
 `;
@@ -4630,8 +4701,8 @@ export const goTarget = defineParserTarget({
     goLibUses = new Set();
     const lexText = opts.recovery ? goTotalParam(lexer(ir, ids, shared, true)) : lexer(ir, ids, shared, false);
     const ar = buildArenaIdPlan(ir, ids);
-    // TRANSITION (this landing): plan B (EntryGroup.multi) keeps the old mechanism here until this target prints multi-slot rows.
-    ENTRY_SITES = hasEntrySites(ir) && !ir.sites!.entry!.multi;
+    ENTRY_SITES = hasEntrySites(ir);
+    ENTRY_MULTI = ENTRY_SITES && ir.sites!.entry!.multi;
     SITES = hasSites(ir) || ENTRY_SITES;
     const reuse = oldPlan(ir);
     SITE_FORMS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };

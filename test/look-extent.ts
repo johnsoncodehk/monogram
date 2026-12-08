@@ -215,14 +215,14 @@ func main() {
 	os.Stdout.WriteString(out.String())
 }
 `;
-// An entry group of reuse sites (Go: siteIter): the extents are the rows of the document's table
-// (siteDoc; ext is a row's third int), the builder Doc's too (wrapCst shifts, so it records).
+// An entry group of reuse sites (Go: siteIter): the extents are the site rows of the document's table
+// (siteDoc; ext is a row's third int, the row id its ninth: a slot row, id 0, is not a site's), the builder Doc's too (wrapCst shifts, so it records).
 const goProbe = (src: string): string => (src.includes('\nfunc (p *engine) siteIter(')
   ? GO_PROBE.replace('ENTS_D', 'rowsOf(&d.st, d.Root() >= 0)').replace('ENTS_W', 'rowsOf(&w.st, cst != "-")') + `
 func rowsOf(st *siteDoc, ok bool) string {
 	if !ok { return "-" }
-	parts := make([]string, len(st.th))
-	for r := range st.th { o := r * ${SITE_W}; parts[r] = fmt.Sprintf("%d,%d,%d", st.tb[o], st.tb[o+1], st.tb[o+2]) }
+	parts := []string{}
+	for r := range st.th { o := r * ${SITE_W}; if st.tb[o+8] != 0 { parts = append(parts, fmt.Sprintf("%d,%d,%d", st.tb[o], st.tb[o+1], st.tb[o+2])) } }
 	return strings.Join(parts, ";")
 }
 `
@@ -260,7 +260,7 @@ const rustProbe = (src: string): string => (src.includes('\n    fn site_iter(')
   ? RUST_PROBE.replace(/\nfn ents\([\s\S]*?\n}\n/, '\n').replace('ENTS_D', 'rows_of(&d.st, d.root.is_some())') + `
 fn rows_of<H>(st: &Sites<H>, ok: bool) -> String {
     if !ok { return "-".to_string(); }
-    (0..st.th.len()).map(|r| { let o = r * ${SITE_W}; format!("{},{},{}", st.tb[o], st.tb[o + 1], st.tb[o + 2]) }).collect::<Vec<_>>().join(";")
+    (0..st.th.len()).map(|r| r * ${SITE_W}).filter(|&o| st.tb[o + 8] != 0).map(|o| format!("{},{},{}", st.tb[o], st.tb[o + 1], st.tb[o + 2])).collect::<Vec<_>>().join(";")
 }
 `
   : RUST_PROBE.replace('ENTS_D', 'ents(&d.entries, d.root.is_some())'));
