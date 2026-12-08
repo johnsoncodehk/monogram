@@ -977,7 +977,7 @@ func (b *MirrorBuilder) Finish(scratch *[]int32, sb int, ruleId uint16, fallback
 	}
 	b.Kids = append(b.Kids, (*scratch)[sb:nn]...)
 	*scratch = (*scratch)[:sb]
-	b.Nodes = append(b.Nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd, Ext: 0})
+	b.Nodes = append(b.Nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd})
 	return int32(len(b.Nodes) - 1), off, true
 }
 func (b *MirrorBuilder) Node(scratch *[]int32, sb int, ruleId uint16, off, end, tokStart, tokEnd uint32) {
@@ -985,7 +985,7 @@ func (b *MirrorBuilder) Node(scratch *[]int32, sb int, ruleId uint16, off, end, 
 	kidStart := len(b.Kids)
 	b.Kids = append(b.Kids, (*scratch)[sb:nn]...)
 	*scratch = (*scratch)[:sb]
-	b.Nodes = append(b.Nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd, Ext: 0})
+	b.Nodes = append(b.Nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd})
 	*scratch = append(*scratch, int32(len(b.Nodes)-1))
 }
 func (b *MirrorBuilder) SpanOf(h int32, toks []Tok) (uint32, uint32) {

@@ -569,7 +569,7 @@ export function planShape(shape: Shape, ir: ParserIR): ShapePlan {
     arms, fns, cooks: [...cooks], identCookTokens: [...cx.identCook], unsupported, syn, inh: scalarInh, variantBit, variantDefault, tops, topDefault, restarts, tagStats, reads: readStats, needs, mayMiss, nodeKeys: nodeKeysOf(spec),
     recs: arms.map((a) => recs[a.id] ?? []),
     armId: (rule, key) => { const id = ids.get(`${rule}|${key}`); if (id === undefined) throw new Error(`planShape: no engine arm ${rule} ${key}`); return id; },
-    ir: { ...ir, rules: newRules, reuse: null },
+    ir: { ...ir, rules: newRules },
   };
 }
 

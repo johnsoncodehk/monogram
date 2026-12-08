@@ -10,9 +10,9 @@
 // slices to saved lengths; the slices keep their capacity across parses (reset to len 0), so a
 // warmed parser allocates ~nothing per parse.
 import { emitCursorFamily } from '../ir/cursor-family.ts';
-import { hasSites, hasEntrySites, SITE_W, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { hasSites, hasEntrySites, SITE_W, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -83,9 +83,8 @@ let SITE_FORMS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(), 
 // entry rule alone has a recording form, in both engines (`sparse<Entry>`, `sparse<Entry>W`); its
 // callees are called in their plain form. Nested sites or an entry group, never both.
 let ENTRY_SITES = false;
-// TRANSITION: the top-level plan this target still prints with the old mechanism (plan B; none for a
-// grammar with an entry group). Exit: plan B becomes an entry group in land/tree-reuse-plan-b.
-const oldPlan = (ir: ParserIR): ReusePlan | null => (ENTRY_SITES ? null : ir.reuse);
+// An entry group whose iteration can leave other than one child (EntryGroup.multi: plan B): head rows and slot rows.
+let ENTRY_MULTI = false;
 const UNDO_GO: GoUndo = { take: 'm := p.mark()', get undo() { return undoGo(); }, sb: 'm.sb', save: 'm.pos' };
 const UNDO_GO_S: GoUndo = { take: 'm := p.mark(); tm := p.tn', get undo() { return `${undoGo()}; p.tn = tm`; }, sb: 'm.sb', save: 'm.pos' };
 const undoGoWc = (recv: string): GoUndo => ({ take: `save := p.pos; sb := len(p.scratch); ${arenaCkpt()}`, undo: `p.back(save); ${lostGoW(recv)}`, sb: 'sb', save: 'save' });
@@ -1332,7 +1331,7 @@ function goRowOpRead(r: PrattRule, ids: LexIdPlan, withEnd: boolean, formLid: bo
 \t\tif lbp <= minBp { break }
 \t\tinfoTgt, infoNoUnary, infoRbp := row&${OP_ROW.test} != 0, row&${OP_ROW.noUnary} != 0, int((row >> ${OP_ROW.rbpShift}) & ${OP_ROW.bpMask})`;
 }
-// An entry's extent (EntryMeta.Ext): one past the furthest token its parse examined. A read past
+// A parse's look extent: one past the furthest token its parse examined. A read past
 // the current token (secondIn, a composed '>') records into maxLook at once; a peek records only
 // peekEnd, one past its token. Between two moves back the position only grows, so the latest peek
 // is the furthest since the last move back: back() folds it into maxLook before the position
@@ -1360,7 +1359,7 @@ func (p *cursor) peek() *Tok {
 \tif p.pos < len(p.toks) { return &p.toks[p.pos] }
 \treturn nil
 }
-${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (!!ir.reuse || recovery || SITES)) || (f === 'adjacent' && goNeed(f)))}
+${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES)) || (f === 'adjacent' && goNeed(f)))}
 ${goLibFn('ahead', `func (p *cursor) ahead(k int, is bool) bool { t := p.peek(); return (t != nil && inTokenSet(k, t)) == is }
 `)}${goLibFn('ctxWord', `// ctxWord: whether the next token is a word the context in force reserves; outside every context it reads nothing.
 func (p *cursor) ctxWord() bool { if p.ctx&${ctxWordBits(ir)} == 0 { return false }; t := p.peek(); return t != nil && inCtxWords(p.ctx, t) }
@@ -1581,114 +1580,6 @@ function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, rec = false, entry =
     commit: (i, conds, cond, undo, nullable) => commitGo(conds, commitBodyGo(cond, undo ? (rec ? UNDO_GO_S : UNDO_GO) : null, nullable, finGo(ruleIdOf(ar, r.twinOf ?? r.name)), (n) => `${F.set(i)}return ${n}`), 'return -1'),
     commitFail: '{ return -1 }',
     pick: pickGo(r),
-  });
-}
-
-/** The entry rule with reuse recording (parser-ir entryShell), native engine: EntryMeta per
- *  top-level entry (+ the Node.ext oracle) via parseTopOne (shape A), or per segment (shape B). */
-function rdEntryWithReuse(r: RdRule, plan: ReusePlan, ids: LexIdPlan, ar: ArenaIdPlan): string {
-  const rid = ruleIdOf(ar, r.name);
-  return entryShell(plan, ids, {
-    topCall: (n) => `\treturn p.parse${n}()`,
-    topTry: (n) => `\t{ sp := p.pos; n := p.parse${n}(); if n >= 0 { return n }; p.back(sp) }`,
-    topFail: '\treturn -1',
-    // Shape A's segment for the reuse driver: one top-level entry. The fresh loop keeps it inline:
-    // a call per entry measured +11% Go instructions on dense-semi.ts (1325b4d).
-    entryA: (topOne) => `type EntryMeta struct { TokStart, TokEnd, Ext, Off, End, KidCount int }
-func (p *engine) parseTopOne() int32 {
-${topOne}
-}
-func (p *engine) parseTopEntry() (EntryMeta, bool) {
-\tsp := p.pos
-\tp.lookReset()
-\tn := p.parseTopOne()
-\tif n < 0 { p.back(sp); return EntryMeta{}, false }
-\text := p.nodes[n].TokEnd
-\tif l := uint32(p.lookEnd()); l > ext { ext = l }
-\tp.nodes[n].Ext = ext // CST oracle for validate assert; reuse decisions read p.entries
-\tp.scratch = append(p.scratch, n)
-\treturn EntryMeta{int(p.nodes[n].TokStart), int(p.nodes[n].TokEnd), int(ext), int(p.nodes[n].Offset), int(p.nodes[n].End), 1}, true
-}
-func (p *engine) parse${r.name}() int32 {
-\tsave := p.pos; sb := len(p.scratch)
-\tlocalE := p.entries[:0]
-\tfor {
-\t\tsp := p.pos
-\t\tp.lookReset()
-\t\tn := p.parseTopOne()
-\t\tif n < 0 { p.back(sp); break }
-\t\text := p.nodes[n].TokEnd
-\t\tif l := uint32(p.lookEnd()); l > ext { ext = l }
-\t\tp.nodes[n].Ext = ext // CST oracle for validate assert; reuse decisions read p.entries
-\t\tlocalE = append(localE, EntryMeta{int(p.nodes[n].TokStart), int(p.nodes[n].TokEnd), int(ext), int(p.nodes[n].Offset), int(p.nodes[n].End), 1})
-\t\tp.scratch = append(p.scratch, n)
-\t}
-\tp.entries = localE
-\treturn p.finish(${rid}, sb, p.offAt(save), save)
-}`,
-    headSeg: (rule) => `func (p *engine) parseHeadSeg() (EntryMeta, bool) {
-\tp.lookReset()
-\tbefore := len(p.scratch)
-\tp.${goLib('opt')}(func() bool { return p.${goLib('callRule')}(p.parse${rule}()) })
-\tif len(p.scratch) == before { return EntryMeta{}, false }
-\tn := p.scratch[before]
-\text := p.nodes[n].TokEnd
-\tif l := uint32(p.lookEnd()); l > ext { ext = l }
-\treturn EntryMeta{int(p.nodes[n].TokStart), int(p.nodes[n].TokEnd), int(ext), int(p.nodes[n].Offset), int(p.nodes[n].End), 1}, true
-}
-`,
-    headUse: `\tif m, ok := p.parseHeadSeg(); ok { localE = append(localE, m) }
-`,
-    loopSeg: (kid, rule) => `func (p *engine) parseLoopSeg() (EntryMeta, bool) {
-\tsp := p.pos; before := len(p.scratch); nb := len(p.nodes); kb := len(p.kids)
-\tp.lookReset()
-\tif !p.${goLib('matchTok')}(${kid}) {
-\t\tp.back(sp); p.scratch = p.scratch[:before]; p.nodes = p.nodes[:nb]; p.kids = p.kids[:kb]
-\t\treturn EntryMeta{}, false
-\t}
-\tp.${goLib('opt')}(func() bool { return p.${goLib('callRule')}(p.parse${rule}()) })
-\tleaf := p.scratch[before]
-\tvar tokStart, tokEnd uint32
-\tvar off, end uint32
-\tif leaf < 0 {
-\t\tti, _ := decodeLeaf(leaf)
-\t\ttokStart = ti
-\t\ttokEnd = ti + 1
-\t\toff = p.toks[ti].Off
-\t\tend = p.toks[ti].End
-\t} else {
-\t\ttokStart = p.nodes[leaf].TokStart
-\t\ttokEnd = p.nodes[leaf].TokEnd
-\t\toff = p.nodes[leaf].Offset
-\t\tend = p.nodes[leaf].End
-\t}
-\tcount := len(p.scratch) - before
-\tif count > 1 {
-\t\tsecond := p.scratch[before+1]
-\t\tif second < 0 {
-\t\t\tti, _ := decodeLeaf(second)
-\t\t\ttokEnd = ti + 1
-\t\t\tend = p.toks[ti].End
-\t\t} else {
-\t\t\ttokEnd = p.nodes[second].TokEnd
-\t\t\tend = p.nodes[second].End
-\t\t}
-\t}
-\text := tokEnd
-\tif l := uint32(p.lookEnd()); l > ext { ext = l }
-\treturn EntryMeta{int(tokStart), int(tokEnd), int(ext), int(off), int(end), count}, true
-}`,
-    entryB: (headSeg, headUse, loopSeg) => `type EntryMeta struct { TokStart, TokEnd, Ext, Off, End, KidCount int }
-${headSeg}${loopSeg}
-func (p *engine) parse${r.name}() int32 {
-\tsave := p.pos; sb := len(p.scratch)
-\tlocalE := p.entries[:0]
-${headUse}\tfor {
-\t\tif m, ok := p.parseLoopSeg(); ok { localE = append(localE, m) } else { break }
-\t}
-\tp.entries = localE
-\treturn p.finish(${rid}, sb, p.offAt(save), save)
-}`,
   });
 }
 
@@ -1923,12 +1814,9 @@ ${clear}
 \tnewN := len(d.toks)`;
 
 function docEditBlockGo(ir: ParserIR, shared: SharedAlgorithms): string {
-  const topReuse = oldPlan(ir);
-  const shapeA = topReuse?.kind === 'A';
-  const shapeB = topReuse?.kind === 'B';
-  const hasHeadB = !!(shapeB && topReuse.kind === 'B' && topReuse.hasHead);
   const relexFamily = `\n// ---- relex family: generated from src/ir/relex-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.relexFamily(ir)}\n`;
-  const reuseFamily = ENTRY_SITES ? '' : `\n// ---- reuse family: generated from src/ir/reuse-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.reuseFamily(ir)}\n`;
+  // (the reuse family has no functions: its header stays printed for a grammar without an entry group)
+  const reuseFamily = ENTRY_SITES ? '' : `\n// ---- reuse family: generated from src/ir/reuse-family.ts (shared by the TS / Go / Rust targets) ----\n\n`;
   const editBody = goEditBody(shared.relexEdits(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', edits: 'edits', check: 'd.validate' }), '\t\td.root = -1', true);
   const parseFresh = `\td.root = p.parse(d.text, d.tk)`;
   // Whether the arena holds too much garbage to adopt from it again (the edit then parses afresh):
@@ -2095,13 +1983,35 @@ func (p *engine) siteIter(F func() bool, rid int) bool {
 	ok := F()
 	ext := p.pos
 	if l := p.lookEnd(); l > ext { ext = l }
-	if ok && p.pos > s0 {
+	if ok && p.pos > s0 {${ENTRY_MULTI ? `
+		// k children: one row (row id rid) for one, else k slot rows (row id 0) and the iteration's head
+		// row (kind 3, size k + 1); a slot row: its child's first token and span, the head's end and ext.
+		k, tn := len(p.scratch)-sb, p.tn
+		for j := 0; j < k; j++ {
+			h := p.scratch[sb+j]
+			ts, id := s0, rid
+			if k != 1 {
+				id = 0
+				if h < 0 { ti, _ := decodeLeaf(h); ts = int(ti) } else { ts = int(p.nodes[h].TokStart) }
+			}
+			off, end := cstKidOffEnd(p.nodes, p.toks, h)
+			p.siteRow(tn+j, ts, p.pos, ext, 1, int(off), int(end), 0, 0, id, 1)
+			p.th[tn+j] = h
+		}
+		if k != 1 {
+			off, end := 0, 0 // (no span without a child: nothing reads a head row's span)
+			if k > 0 { o, _ := cstKidOffEnd(p.nodes, p.toks, p.scratch[sb]); _, e := cstKidOffEnd(p.nodes, p.toks, p.scratch[sb+k-1]); off, end = int(o), int(e) }
+			p.siteRow(tn+k, s0, p.pos, ext, k+1, off, end, 0, 0, rid, 3)
+			p.th[tn+k] = 0
+			k++
+		}
+		p.tn = tn + k` : `
 		if len(p.scratch) != sb+1 || p.scratch[sb] < 0 { panic("reuse site: an iteration of the entry repetition left " + fmt.Sprint(len(p.scratch)-sb) + " children, not one node") }
 		h := p.scratch[sb]
 		nd := &p.nodes[h]
 		p.siteRow(p.tn, s0, p.pos, ext, 1, int(nd.Offset), int(nd.End), 0, 0, rid, 1)
 		p.th[p.tn] = h
-		p.tn++
+		p.tn++`}
 	}
 	if svP > svM { svM = svP }
 	if ext > svM { svM = ext }
@@ -2118,21 +2028,58 @@ func (p *engine) siteAdoptRun(r, rid int) {
 	if p.pos >= p.rPrefix { td, bd = p.rTd, p.rBd }
 	p.siteTakeRun(r, tn, count, td, bd)
 	hs := p.th[tn : tn+count]
-	copy(hs, p.oh[r:r+count])
+	copy(hs, p.oh[r:r+count])${ENTRY_MULTI ? `
+	// (a head row's children are the slot rows before it; a slot row is no node of the count; a
+	// moved leaf is a new handle)
+	look := p.maxLook
+	for i, q := 0, tn*${W}; i < count; i, q = i+1, q+${W} {
+		if e := int(p.tb[q+2]); e > look { look = e }
+		if p.tb[q+8] != 0 { p.ra++ }
+		if p.tb[q+9]&3 == 3 { continue }
+		if td != 0 || bd != 0 { hs[i] = shiftHandle(p.nodes, &p.kids, hs[i], bd, td) }
+		p.scratch = append(p.scratch, hs[i])
+	}
+	p.maxLook = look
+	p.tn = tn + count` : `
 	if td != 0 || bd != 0 { for _, h := range hs { shiftHandle(p.nodes, &p.kids, h, bd, td) } }
 	p.scratch = append(p.scratch, hs...)
 	look := p.maxLook
 	for q := tn*${W} + 2; q < (tn+count)*${W}; q += ${W} { if e := int(p.tb[q]); e > look { look = e } }
 	p.maxLook = look
 	p.tn = tn + count
-	p.ra += count
+	p.ra += count`}
 	p.pos = int(p.tb[(tn+count)*${W}-${W - 1}])
 }
 // validate: the entry group's rows against the old tree: one row per root child, in order, the
 // rows partitioning the tokens, each row's node and span its child's.
 func (p *engine) assertEntriesVsNodes(st *siteDoc, oldRoot int32) {
 	old := &p.nodes[oldRoot]
-	rows := len(st.th)
+	rows := len(st.th)${ENTRY_MULTI ? `
+	// (head rows and slot rows: the root's children are the slots' nodes in order; each head's tokens
+	// follow the one before, its slot rows end where it ends, its size counts them)
+	tb, kid, prevEnd, sub := st.tb, uint32(0), int32(0), 0
+	for i, o := 0, 0; i < rows; i, o = i+1, o+${W} {
+		kind := tb[o+9] & 3
+		if tb[o+8] != 0 {
+			if tb[o] >= tb[o+1] || tb[o+2] < tb[o+1] || (i > 0 && tb[o] != prevEnd) { panic("tok span entry " + fmt.Sprint(i)) }
+			if (kind == 3 && int(tb[o+3]) != sub+1) || (kind != 3 && (tb[o+3] != 1 || sub != 0)) { panic("size entry " + fmt.Sprint(i)) }
+			for q := o - sub*${W}; q < o; q += ${W} { if tb[q+1] != tb[o+1] || tb[q+2] != tb[o+2] || tb[q] < tb[o] { panic("slot row of entry " + fmt.Sprint(i)) } }
+			prevEnd, sub = tb[o+1], 0
+			if kind == 3 { continue }
+		} else {
+			if kind == 3 { panic("slot entry " + fmt.Sprint(i)) }
+			sub++
+		}
+		if kind != 1 || kid >= old.KidCount { panic("slot entry " + fmt.Sprint(i)) }
+		h := p.kids[old.KidStart+kid]
+		kid++
+		if st.th[i] != h { panic("slot entry " + fmt.Sprint(i)) }
+		// (a leaf's span is its token's, and the edit has relexed the tokens: its token index is checked)
+		ts := uint32(0)
+		if h < 0 { ti, _ := decodeLeaf(h); ts = uint32(ti) } else if nd := &p.nodes[h]; uint32(tb[o+4]) != nd.Offset || uint32(tb[o+5]) != nd.End { panic("span entry " + fmt.Sprint(i)) } else { ts = nd.TokStart }
+		if uint32(tb[o]) != ts { panic("tokens entry " + fmt.Sprint(i)) }
+	}
+	if sub != 0 || kid != old.KidCount { panic("entry count vs root kids: " + fmt.Sprint(kid) + " vs " + fmt.Sprint(old.KidCount)) }` : `
 	if rows != int(old.KidCount) { panic("entry count vs root kids: " + fmt.Sprint(rows) + " vs " + fmt.Sprint(old.KidCount)) }
 	for i, o := 0, 0; i < rows; i, o = i+1, o+${W} {
 		h := p.kids[old.KidStart+uint32(i)]
@@ -2143,7 +2090,7 @@ func (p *engine) assertEntriesVsNodes(st *siteDoc, oldRoot int32) {
 		if uint32(tb[o+4]) != nd.Offset { panic("off entry " + fmt.Sprint(i)) }
 		if uint32(tb[o+5]) != nd.End { panic("end entry " + fmt.Sprint(i)) }
 		if uint32(tb[o]) != nd.TokStart || uint32(tb[o+1]) != nd.TokEnd { panic("tokens entry " + fmt.Sprint(i)) }
-	}
+	}`}
 }
 ` : `// Rows mid.. (to the table's end) move down to lo, over the rows lo..mid-1 of a candidate they beat.
 func (p *engine) rowsDown(lo, mid int) {
@@ -2200,159 +2147,7 @@ ${ir.sites!.rules.map((name, i) => `func (p *engine) site${name}() int32 {
 	return h
 }`).join('\n')}
 `}` : '';
-  const reuseFns = topReuse ? `${reclaimFns}func (p *engine) shiftSubtree(id int32, byteDelta, tokDelta int) {
-	if id < 0 { panic("shiftSubtree on leaf") }
-	nd := &p.nodes[id]
-	nd.Offset = uint32(int32(nd.Offset) + int32(byteDelta))
-	nd.End = uint32(int32(nd.End) + int32(byteDelta))
-	nd.TokStart = uint32(int32(nd.TokStart) + int32(tokDelta))
-	nd.TokEnd = uint32(int32(nd.TokEnd) + int32(tokDelta))
-	nd.Ext = uint32(int32(nd.Ext) + int32(tokDelta))
-	for i := uint32(0); i < nd.KidCount; i++ {
-		slot := nd.KidStart + i
-		cid := p.kids[slot]
-		if cid < 0 {
-			ti, tt := decodeLeaf(cid)
-			p.kids[slot] = encodeLeaf(uint32(int32(ti)+int32(tokDelta)), tt)
-		} else {
-			p.shiftSubtree(cid, byteDelta, tokDelta)
-		}
-	}
-}
-${shapeA ? `func (p *engine) assertEntriesVsNodes(oldEntries []EntryMeta, oldRoot int32) {
-	old := p.nodes[oldRoot]
-	if len(oldEntries) != int(old.KidCount) {
-		panic("entry count vs root kids: " + fmt.Sprintf("%d", len(oldEntries)) + " vs " + fmt.Sprintf("%d", int(old.KidCount)))
-	}
-	for i, e := range oldEntries {
-		nd := p.nodes[p.kids[old.KidStart+uint32(i)]]
-		if e.TokStart != int(nd.TokStart) { panic("tok_start entry " + fmt.Sprintf("%d", i)) }
-		if e.TokEnd != int(nd.TokEnd) { panic("tok_end entry " + fmt.Sprintf("%d", i)) }
-		if e.Ext != int(nd.Ext) { panic("ext entry " + fmt.Sprintf("%d", i)) }
-		if e.Off != int(nd.Offset) { panic("off entry " + fmt.Sprintf("%d", i)) }
-		if e.End != int(nd.End) { panic("end entry " + fmt.Sprintf("%d", i)) }
-	}
-}
-` : ''}${shapeB ? `func (p *engine) assertEntriesVsKids(oldEntries []EntryMeta, oldRoot int32) {
-	old := p.nodes[oldRoot]
-	k := old.KidStart
-	for i, e := range oldEntries {
-		first := p.kids[k]
-		k += uint32(e.KidCount)
-		last := p.kids[k-1]
-		if first >= 0 {
-			if e.Off != int(p.nodes[first].Offset) { panic("off entry " + fmt.Sprintf("%d", i)) }
-		}
-		if last >= 0 {
-			if e.End != int(p.nodes[last].End) { panic("end entry " + fmt.Sprintf("%d", i)) }
-		}
-	}
-}
-` : ''}func (p *engine) tryReuse(oldRoot int32, oldEntries []EntryMeta, newText string, newTk []Tok, byteDelta, oldN, prefix, suffix int, validate bool) (int32, int) {
-	if oldRoot < 0${shapeB ? ' || len(oldEntries) == 0' : ''} { return -1, 0 }
-	if validate { p.assertEntriesVs${shapeA ? 'Nodes' : 'Kids'}(oldEntries, oldRoot) }
-	old := p.nodes[oldRoot]
-	prefixLen, suffixStart, prefixEnd := reuseBounds(oldEntries, prefix, oldN, suffix)
-	prefixMeta := append([]EntryMeta(nil), oldEntries[:prefixLen]...)
-	suffixMeta := append([]EntryMeta(nil), oldEntries[suffixStart:]...)
-	prefixKids := append([]int32(nil), p.kids[old.KidStart:old.KidStart+uint32(prefixEnd)]...)
-	p.src = newText
-	p.toks = newTk
-	if prefixLen > 0 { p.pos = prefixMeta[prefixLen-1].TokEnd } else { p.pos = 0 }
-	p.scratch = p.scratch[:0]
-	midKids := make([]int32, 0)
-	midMeta := make([]EntryMeta, 0)
-	finishHit := func(adoptFrom int) (int32, int) {
-		adoptedSegs := suffixMeta[adoptFrom:]
-		tokDelta := 0
-		if len(adoptedSegs) > 0 {
-			s := suffixMeta[adoptFrom].TokStart
-			tokDelta = p.pos - s
-		}
-		newEntries, adopted := reuseEntries(prefixMeta, midMeta, suffixMeta, adoptFrom, byteDelta, tokDelta)
-		ka := reuseKids(oldEntries, prefixLen, prefixEnd, suffixStart+adoptFrom)
-		adoptedKids := make([]int32, 0, adopted)
-		for _, id := range p.kids[old.KidStart+uint32(ka) : old.KidStart+uint32(ka+adopted)] {
-			if id < 0 {
-				ti, tt := decodeLeaf(id)
-				id = encodeLeaf(uint32(int32(ti)+int32(tokDelta)), tt)
-			} else {
-				p.shiftSubtree(id, byteDelta, tokDelta)
-			}
-			adoptedKids = append(adoptedKids, id)
-		}
-		children := make([]int32, 0, len(prefixKids)+len(midKids)+len(adoptedKids))
-		children = append(children, prefixKids...)
-		children = append(children, midKids...)
-		children = append(children, adoptedKids...)
-		off, end, tokStart, tokEnd := reuseSpan(newEntries)
-		kidStart := len(p.kids)
-		p.kids = append(p.kids, children...)
-		p.nodes = append(p.nodes, Node{RuleId: old.RuleId, KidStart: uint32(kidStart), KidCount: uint32(len(children)), Offset: uint32(off), End: uint32(end), TokStart: uint32(tokStart), TokEnd: uint32(tokEnd)})
-		p.entries = newEntries
-		p.pos = len(p.toks)
-		return int32(len(p.nodes) - 1), prefixLen + len(adoptedSegs)
-	}
-	tryHit := func() (int32, int, bool) {
-		if at := reuseAdoptAt(suffixMeta, oldN, suffix, len(p.toks)-p.pos); at >= 0 { r, n := finishHit(at); return r, n, true }
-		return -1, 0, false
-	}
-	passed := func() bool { return reuseGaveUp(suffixMeta, oldN, len(p.toks)-p.pos) }
-	if r, n, ok := tryHit(); ok { return r, n }
-	if passed() { return -1, 0 }
-	${hasHeadB ? `if prefixLen == 0 {
-		sb := len(p.scratch)
-		if m, ok := p.parseHeadSeg(); ok {
-			midKids = append(midKids, p.scratch[sb:]...)
-			p.scratch = p.scratch[:sb]
-			midMeta = append(midMeta, m)
-			if r, rn, ok := tryHit(); ok { return r, rn }
-			if passed() { return -1, 0 }
-		}
-	}
-	` : ''}for {
-		if p.pos >= len(p.toks) {
-			if r, n, ok := tryHit(); ok { return r, n }
-			return -1, 0
-		}
-		sb := len(p.scratch)
-		m, ok := p.${shapeA ? 'parseTopEntry' : 'parseLoopSeg'}()
-		if !ok {
-			if r, n, hit := tryHit(); hit { return r, n }
-			return -1, 0
-		}
-		midKids = append(midKids, p.scratch[sb:]...)
-		p.scratch = p.scratch[:sb]
-		midMeta = append(midMeta, m)
-		if r, rn, hit := tryHit(); hit { return r, rn }
-		if passed() { return -1, 0 }
-	}
-}
-` : '';
-  const editParse = topReuse
-    ? `\tbyteDelta := len(d.text) - len(oldText)
-\treused := 0
-\tliveOk := true
-\tforceFresh := d.root < 0 || p.shouldReclaim(d.root)
-\tif !forceFresh {
-\t\toldEntries := append([]EntryMeta(nil), d.entries...)
-\t\tnb := len(p.nodes)
-\t\tif got, n := p.tryReuse(d.root, oldEntries, d.text, d.tk, byteDelta, oldN, prefix, suffix, d.validate); got >= 0 {
-\t\t\tliveOk = p.liveAfter(d.root, got, nb, d.validate)
-\t\t\td.root = got
-\t\t\td.entries = append([]EntryMeta(nil), p.entries...)
-\t\t\treused = n
-\t\t} else {
-${parseFresh}
-\t\t\td.entries = append([]EntryMeta(nil), p.entries...)
-\t\t\treused = 0
-\t\t}
-\t} else {
-${parseFresh}
-\t\td.entries = append([]EntryMeta(nil), p.entries...)
-\t\treused = 0
-\t}`
-    : SITES
+  const editParse = SITES
     // The parse that adopts is the parse: what it rejects is rejected (no second parse). Nothing is
     // adopted from a document without a tree, or whose arena is due for a reclaim (a parse afresh).
     ? `${ENTRY_SITES ? '\tif d.validate && d.root >= 0 && d.st.ok { p.assertEntriesVsNodes(&d.st, d.root) }\n' : ''}\tp.siteBegin(&d.st, d.root >= 0 && !p.shouldReclaim(d.root), prefix, newN-suffix, newN-oldN, len(d.text)-len(oldText))
@@ -2436,12 +2231,12 @@ func editReject(start, end, n int) {
 	panic(fmt.Sprintf("edit: start %d, end %d is not a range of the text (length %d)", start, end, n))
 }
 ${relexFamily}${reuseFamily}
-${treeEqFn}${reuseFns}${siteFns}
+${treeEqFn}${siteFns}
 // A Doc owns its tree: its engine (e) keeps the arena, parse stream and reuse metadata across
 // edits, and b (the caller's CstBuilder under NewDocWith) is pointed at that tree after each call.
 // Its tokens are kept twice, one tk per toks: the relex metadata (toks) and the lexer's tokens the
 // parser reads (tk), both made by the scan and by the relex of an edit (relex-family.ts).
-type Doc struct { text string; root int32; toks []alignMeta; tk []Tok; lexErr *LexError; align *Align; validate bool; b *CstBuilder; e engine${topReuse ? '; entries []EntryMeta' : ''}${SITES ? '; st siteDoc' : ''} }
+type Doc struct { text string; root int32; toks []alignMeta; tk []Tok; lexErr *LexError; align *Align; validate bool; b *CstBuilder; e engine${SITES ? '; st siteDoc' : ''} }
 func (d *Doc) publish() { d.b.Nodes, d.b.Kids, d.b.Toks = d.e.nodes, d.e.kids, d.e.toks }
 func NewDoc(src string) *Doc { return newDocCst(src, &CstBuilder{}) }
 func newDocCst(src string, b *CstBuilder) *Doc {
@@ -2457,7 +2252,7 @@ func newDocCst(src string, b *CstBuilder) *Doc {
 	// estimated from the token count is neither a fit nor a bound (6183a29, PR #126).
 	d.e.nodes, d.e.kids = b.Nodes[:0], b.Kids[:0]
 ${SITES ? '\td.e.siteBegin(&d.st, false, 0, 0, 0, 0)\n' : ''}	d.root = d.e.parse(src, toks)
-${SITES ? '\td.e.siteEnd(&d.st, d.root >= 0, len(toks))\n' : ''}${topReuse ? '\td.entries = append([]EntryMeta(nil), d.e.entries...)\n' : ''}\treturn d
+${SITES ? '\td.e.siteEnd(&d.st, d.root >= 0, len(toks))\n' : ''}\treturn d
 }
 // CstJSON renders the Doc's current tree ("" when its text does not parse).
 func (d *Doc) CstJSON() string {
@@ -2483,7 +2278,7 @@ ${editParse}
 		// (StreamEq also holds the alignment's check: the relex's own against the computed one)
 		v := alignOk && checkStreamEq(d.text, d.toks, d.tk); a.StreamEq = &v
 		// (TreeEq also holds the check of the reclaim rule's kept counts against the walk's)
-		t := ${topReuse || SITES ? 'liveOk && ' : ''}p.checkTreeEq(d.text, d.root); a.TreeEq = &t
+		t := ${SITES ? 'liveOk && ' : ''}p.checkTreeEq(d.text, d.root); a.TreeEq = &t
 	}
 	d.align = a
 	ret = d.root
@@ -2622,107 +2417,6 @@ function rdRuleW(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, recv: string, rec =
   });
 }
 
-/** The entry rule with reuse recording (parser-ir entryShell), builder engine. Engine-side
- *  EntryMeta (R2): consumer handles are never mutated; a span comes from spanned + SpanOf. */
-function rdEntryWithReuseW(r: RdRule, plan: ReusePlan, ids: LexIdPlan, ar: ArenaIdPlan, recv: string): string {
-  const rid = ruleIdOf(ar, r.name);
-  const close = `\tp.entryHs = append(p.entryHs[:0], p.scratch[sb:]...) // DocWith copies it out (parseWithToksW)
-\tp.entries = localE
-\treturn p.finishW(${rid}, sb, p.offAt(save), save), true
-}`;
-  return entryShell(plan, ids, {
-    topCall: (n) => `\treturn p.parse${n}W()`,
-    topTry: (n) => `\t{ sp := p.pos; fr, ok := p.parse${n}W(); if ok { return fr, true }; p.back(sp) }`,
-    topFail: '\treturn spanned{}, false',
-    // The fresh loop keeps shape A's segment inline, as in the native engine (+11% Go instructions
-    // on dense-semi.ts through the call, 1325b4d).
-    entryA: (topOne) => `func (p *${recv}) parseTopOneW() (spanned, bool) {
-${topOne}
-}
-func (p *${recv}) parseTopEntryW() (EntryMeta, bool) {
-\tsp := p.pos
-\tp.lookReset()
-\tfr, ok := p.parseTopOneW()
-\tif !ok || !fr.present { p.back(sp); return EntryMeta{}, false }
-\ttokEnd := p.pos
-\text := tokEnd
-\tif l := p.lookEnd(); l > ext { ext = l }
-\t_, end := p.b.SpanOf(fr.h, p.toks)
-\tp.scratch = append(p.scratch, fr.h)
-\treturn EntryMeta{int(fr.tokStart), tokEnd, ext, int(fr.off), int(end), 1}, true
-}
-func (p *${recv}) parse${r.name}W() (spanned, bool) {
-\tsave := p.pos; sb := len(p.scratch)
-\tlocalE := p.entries[:0] // a reused builder's Workspace list (ParseWith), else nil
-\tfor {
-\t\tsp := p.pos
-\t\tp.lookReset()
-\t\tfr, ok := p.parseTopOneW()
-\t\tif !ok { p.back(sp); break }
-\t\ttokEnd := p.pos
-\t\text := tokEnd
-\t\tif l := p.lookEnd(); l > ext { ext = l }
-\t\tend := int(fr.off)
-\t\tif fr.present {
-\t\t\t_, e1 := p.b.SpanOf(fr.h, p.toks)
-\t\t\tend = int(e1)
-\t\t\tlocalE = append(localE, EntryMeta{int(fr.tokStart), tokEnd, ext, int(fr.off), end, 1})
-\t\t\tp.scratch = append(p.scratch, fr.h)
-\t\t}
-\t}
-${close}`,
-    headSeg: (rule) => `func (p *${recv}) parseHeadSegW() (EntryMeta, bool) {
-\tp.lookReset()
-\tbefore := len(p.scratch)
-\ttokStart := p.pos
-\tp.${goLib('optW')}(func() bool { return p.${goLib('callRuleW')}(p.parse${rule}W()) })
-\tif len(p.scratch) == before { return EntryMeta{}, false }
-\th := p.scratch[before]
-\to0, e1 := p.b.SpanOf(h, p.toks)
-\ttokEnd := p.pos
-\text := tokEnd
-\tif l := p.lookEnd(); l > ext { ext = l }
-\treturn EntryMeta{tokStart, tokEnd, ext, int(o0), int(e1), 1}, true
-}
-`,
-    headUse: `\tif m, ok := p.parseHeadSegW(); ok { localE = append(localE, m) }
-`,
-    loopSeg: (kid, rule) => `func (p *${recv}) parseLoopSegW() (EntryMeta, bool) {
-\tsp := p.pos; before := len(p.scratch); ${arenaCkpt()}
-\tp.lookReset()
-\tif !(p.${goLib('tokW')}(${kid}) && p.takeW(${kid})) {
-\t\tp.back(sp); p.scratch = p.scratch[:before]; ${arenaRestore()}
-\t\treturn EntryMeta{}, false
-\t}
-\tp.${goLib('optW')}(func() bool { return p.${goLib('callRuleW')}(p.parse${rule}W()) })
-\tcount := len(p.scratch) - before
-\tif count == 0 { return EntryMeta{}, false }
-\tleaf := p.scratch[before]
-\to0, e1 := p.b.SpanOf(leaf, p.toks)
-\tend := e1
-\tif count > 1 {
-\t\t_, e2 := p.b.SpanOf(p.scratch[before+1], p.toks)
-\t\tend = e2
-\t}
-\ttokStart := sp
-\ttokEnd := p.pos
-\text := tokEnd
-\tif l := p.lookEnd(); l > ext { ext = l }
-\treturn EntryMeta{tokStart, tokEnd, ext, int(o0), int(end), count}, true
-}`,
-    entryB: (headSeg, headUse, loopSeg) => `${headSeg}${loopSeg}
-func (p *${recv}) parse${r.name}W() (spanned, bool) {
-\tsave := p.pos; sb := len(p.scratch)
-\tlocalE := p.entries[:0] // a reused builder's Workspace list (ParseWith), else nil
-${headUse}\tfor {
-\t\tm, ok := p.parseLoopSegW()
-\t\tif !ok { break }
-\t\tlocalE = append(localE, m)
-\t}
-${close}`,
-  });
-}
-
 function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, recv: string): string {
   // The builder engine: as prattRule, over spanned handles and the builder's checkpoint.
   const rid = ruleIdOf(ar, r.name);
@@ -2855,13 +2549,22 @@ func (p *${recv}) siteIterW(F func() bool, rid int) bool {
 \text := p.pos
 \tif l := p.lookEnd(); l > ext { ext = l }
 \tif ok && p.pos > s0 {
-\t\th, kind, off, end := int32(0), 0, p.toks[s0].Off, p.toks[p.pos-1].End
+\t\th, kind, off, end${ENTRY_MULTI ? ', size' : ''} := int32(0), 0, p.toks[s0].Off, p.toks[p.pos-1].End${ENTRY_MULTI ? ', 1' : ''}
 \t\tswitch len(p.scratch) - sb {
 \t\tcase 0:
 \t\tcase 1: h, kind = p.scratch[sb], 1; off, end = p.b.SpanOf(h, p.toks)
-\t\tdefault: panic("reuse site: an iteration of the entry repetition left " + fmt.Sprint(len(p.scratch)-sb) + " children, not one")
+\t\tdefault:${ENTRY_MULTI ? `
+\t\t\t// k slot rows (row id 0; the builder's handles are opaque: a slot row starts where its head
+\t\t\t// does), then the iteration's head row (kind 3, size k + 1)
+\t\t\tfor j := sb; j < len(p.scratch); j++ {
+\t\t\t\to, e := p.b.SpanOf(p.scratch[j], p.toks)
+\t\t\t\tp.siteRow(p.tn, s0, p.pos, ext, 1, int(o), int(e), 0, 0, 0, 1)
+\t\t\t\tp.th[p.tn] = p.scratch[j]
+\t\t\t\tp.tn++
+\t\t\t}
+\t\t\th, kind, size = 0, 3, len(p.scratch)-sb+1` : ` panic("reuse site: an iteration of the entry repetition left " + fmt.Sprint(len(p.scratch)-sb) + " children, not one")`}
 \t\t}
-\t\tp.siteRow(p.tn, s0, p.pos, ext, 1, int(off), int(end), 0, 0, rid, kind)
+\t\tp.siteRow(p.tn, s0, p.pos, ext, ${ENTRY_MULTI ? 'size' : '1'}, int(off), int(end), 0, 0, rid, kind)
 \t\tp.th[p.tn] = h
 \t\tp.tn++
 \t}
@@ -2884,27 +2587,23 @@ func (p *${recv}) siteAdoptRunW(r, rid int) {
 \tif td != 0 || bd != 0 { sh = p.b.(Shifter) }
 \tlook := p.maxLook
 \tfor i, q := 0, tn*${SITE_W}; i < count; i, q = i+1, q+${SITE_W} {
-\t\tif e := int(p.tb[q+2]); e > look { look = e }
-\t\tif p.tb[q+9]&3 == 0 { continue }
+\t\tif e := int(p.tb[q+2]); e > look { look = e }${ENTRY_MULTI ? `
+\t\tif p.tb[q+8] != 0 { p.ra++ }
+\t\tif k := p.tb[q+9] & 3; k == 0 || k == 3 { continue }` : `
+\t\tif p.tb[q+9]&3 == 0 { continue }`}
 \t\tif sh != nil { hs[i] = sh.Shift(hs[i], bd, td) }
 \t\tp.scratch = append(p.scratch, hs[i])
 \t}
 \tp.maxLook = look
-\tp.tn = tn + count
-\tp.ra += count
+\tp.tn = tn + count${ENTRY_MULTI ? '' : '\n\tp.ra += count'}
 \tp.pos = int(p.tb[(tn+count)*${SITE_W}-${SITE_W - 1}])
 }
 `;
 
 function emitParserMethodsW(recv: string, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shared: SharedAlgorithms, recovery: boolean): string {
-  const reuse = oldPlan(ir);
-  // entryHs: flat entry-level handles (shape-A kids / shape-B root kids), snapshotted
-  // before finishW consumes scratch — DocWith reuse reads this, never Builder.Nodes.
-  const entriesField = reuse ? '\n\tentries []EntryMeta\n\tentryHs []int32' : '';
   if (recv !== ENGINE_GO_W.recv) throw new Error(`goTarget: the builder engine is ${ENGINE_GO_W.recv}`);
   const ruleFnsW = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
     if (r.kind === 'pratt') return prattRuleW(r, ir, ids, ar, recv);
-    if (reuse && r.name === ir.entry) return rdEntryWithReuseW(r, reuse, ids, ar, recv);
     return rdRuleW(r, ids, ar, recv);
   }), ...ir.rules.filter((r): r is RdRule => ENTRY_SITES && r.kind === 'rd' && r.name === ir.entry).map((r) => rdRuleW(r, ids, ar, recv, true)), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name) && !ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r, ids, ENGINE_GO_W, ir))].join('\n\n');
   // One template matcher per hole rule (tplHoleRules): the hole is parsed by the rule the
@@ -2951,7 +2650,7 @@ ${ir.tpl?.holeCtx ? `\t\t_hc := p.ctx; p.ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir
 \tsrc string
 \tb Builder
 \tdrops [256]bool // the leaf types b never keeps (dropsOf): such a leaf is not offered
-\tscratch []int32${entriesField}${ENTRY_SITES ? '\n\tsiteTab // an entry group\'s row table (a DocWith over a Builder that shifts records and adopts)' : ''}`;
+\tscratch []int32${ENTRY_SITES ? '\n\tsiteTab // an entry group\'s row table (a DocWith over a Builder that shifts records and adopts)' : ''}`;
   // Everything that may call a library helper first (goLib), the library after.
   const runtimeRest = `${rebindRuntimeGo(recv, ir, ids, shared)}${demandFnsGo(recv, ir, ids, ar, shared)}`;
   const tail = `${matchTemplateW}${lookFnsR(ir, ids, ENGINE_GO_W, false)}`;
@@ -3095,17 +2794,10 @@ ${tail}${subs}${tailR}
 
 function emitDocWithGo(
   ir: ParserIR,
-  entryRid: number,
-  shapeA: boolean,
-  shapeB: boolean,
-  hasHeadB: boolean,
-  topReuse: boolean,
   initToks: string,
 ): string {
   const entry = ir.entry;
-  const entriesFields = topReuse
-    ? `\n\tentries []EntryMeta\n\tentryHs []int32`
-    : ENTRY_SITES ? '\n\tst       siteDoc // the entry group\'s rows of the tree (recorded over a Builder that shifts)' : '';
+  const entriesFields = ENTRY_SITES ? '\n\tst       siteDoc // the entry group\'s rows of the tree (recorded over a Builder that shifts)' : '';
   // An entry group: the document's parse (parseW) records and adopts over a Builder that shifts.
   const parseDocW = ENTRY_SITES ? `
 // parseW: the document's parse over its builder. Over a Builder that shifts it records the entry
@@ -3143,7 +2835,6 @@ func shiftHandle(nodes []Node, kids *[]int32, h int32, byteDelta, tokDelta int) 
 	nd.End = uint32(int32(nd.End) + int32(byteDelta))
 	nd.TokStart = uint32(int32(nd.TokStart) + int32(tokDelta))
 	nd.TokEnd = uint32(int32(nd.TokEnd) + int32(tokDelta))
-	nd.Ext = uint32(int32(nd.Ext) + int32(tokDelta))
 	for i := uint32(0); i < nd.KidCount; i++ {
 		slot := nd.KidStart + i
 		cid := (*kids)[slot]
@@ -3161,124 +2852,18 @@ func (b *CstBuilder) Shift(h int32, byteDelta, tokDelta int) int32 {
 }
 `;
 
-  // EntryMeta is part of parseWithToksW's signature always; reuse paths define it via
-  // rdEntryWithReuse{A,B}. Non-reuse grammars (e.g. toy) still emit DocWith and need the type.
-  const entryMetaType = topReuse ? '' : `type EntryMeta struct { TokStart, TokEnd, Ext, Off, End, KidCount int }
-`;
-
   const parseWithToksW = `
-${entryMetaType}func parseWithToksW(text string, tk []Tok, b Builder) (h int32, entries []EntryMeta, entryHs []int32, ok bool) {
+func parseWithToksW(text string, tk []Tok, b Builder) (h int32, ok bool) {
 	p := &parserW{cursor: cursor{toks: tk}, src: text, b: b, drops: dropsOf(b), scratch: nil}
 	fr, pok := p.parse${entry}W()
 	recordToks(b, p.toks)
 	if !pok || p.pos != len(p.toks) {
-		return 0, nil, nil, false
+		return 0, false
 	}
 	if !fr.present { panic(errNoRoot) }
-${topReuse
-    ? `\treturn fr.h, append([]EntryMeta(nil), p.entries...), append([]int32(nil), p.entryHs...), true`
-    : `\treturn fr.h, nil, nil, true`}
+	return fr.h, true
 }
 `;
-
-  const tryReuseW = topReuse
-    ? `
-func tryReuseW(b Builder, sh Shifter, oldRootHs []int32, oldEntries []EntryMeta, newText string, newTk []Tok, byteDelta, oldN, prefix, suffix int) (root int32, newEntries []EntryMeta, newHs []int32, reused int, ok bool) {
-	prefixLen, suffixStart, prefixEnd := reuseBounds(oldEntries, prefix, oldN, suffix)
-	prefixMeta := append([]EntryMeta(nil), oldEntries[:prefixLen]...)
-	suffixMeta := append([]EntryMeta(nil), oldEntries[suffixStart:]...)
-	prefixKids := append([]int32(nil), oldRootHs[:prefixEnd]...)
-	p := &parserW{cursor: cursor{toks: newTk}, src: newText, b: b, drops: dropsOf(b), scratch: nil}
-	if prefixLen > 0 {
-		p.pos = prefixMeta[prefixLen-1].TokEnd
-	} else {
-		p.pos = 0
-	}
-	midKids := make([]int32, 0)
-	midMeta := make([]EntryMeta, 0)
-	finishHit := func(adoptFrom int) (int32, []EntryMeta, []int32, int, bool) {
-		adoptedSegs := suffixMeta[adoptFrom:]
-		tokDelta := 0
-		if len(adoptedSegs) > 0 {
-			s := suffixMeta[adoptFrom].TokStart
-			tokDelta = p.pos - s
-		}
-		outE, adopted := reuseEntries(prefixMeta, midMeta, suffixMeta, adoptFrom, byteDelta, tokDelta)
-		ka := reuseKids(oldEntries, prefixLen, prefixEnd, suffixStart+adoptFrom)
-		adoptedKids := make([]int32, 0, adopted)
-		for _, s := range oldRootHs[ka : ka+adopted] {
-			adoptedKids = append(adoptedKids, sh.Shift(s, byteDelta, tokDelta))
-		}
-		children := make([]int32, 0, len(prefixKids)+len(midKids)+len(adoptedKids))
-		children = append(children, prefixKids...)
-		children = append(children, midKids...)
-		children = append(children, adoptedKids...)
-		off, end, tokStart, tokEnd := reuseSpan(outE)
-		scratch := append([]int32(nil), children...)
-		b.Node(&scratch, 0, ${entryRid}, uint32(off), uint32(end), uint32(tokStart), uint32(tokEnd))
-		if len(scratch) != 1 {
-			return 0, nil, nil, 0, false
-		}
-		recordToks(b, p.toks)
-		return scratch[0], outE, children, prefixLen + len(adoptedSegs), true
-	}
-	tryHit := func() (int32, []EntryMeta, []int32, int, bool) {
-		if at := reuseAdoptAt(suffixMeta, oldN, suffix, len(p.toks)-p.pos); at >= 0 {
-			return finishHit(at)
-		}
-		return 0, nil, nil, 0, false
-	}
-	if r, e, hs, n, hit := tryHit(); hit {
-		return r, e, hs, n, true
-	}
-	if reuseGaveUp(suffixMeta, oldN, len(p.toks)-p.pos) {
-		return 0, nil, nil, 0, false
-	}
-	${hasHeadB
-    ? `if prefixLen == 0 {
-		sb := len(p.scratch)
-		if m, pok := p.parseHeadSegW(); pok {
-			midKids = append(midKids, p.scratch[sb:]...)
-			p.scratch = p.scratch[:sb]
-			m.KidCount = len(midKids)
-			midMeta = append(midMeta, m)
-			if r, e, hs, n, hit := tryHit(); hit {
-				return r, e, hs, n, true
-			}
-			if reuseGaveUp(suffixMeta, oldN, len(p.toks)-p.pos) {
-				return 0, nil, nil, 0, false
-			}
-		}
-	}
-`
-    : ''}for {
-		if p.pos >= len(p.toks) {
-			if r, e, hs, n, hit := tryHit(); hit {
-				return r, e, hs, n, true
-			}
-			return 0, nil, nil, 0, false
-		}
-		sb := len(p.scratch)
-		m, pok := p.${shapeA ? 'parseTopEntryW' : 'parseLoopSegW'}()
-		if !pok {
-			if r, e, hs, n, hit := tryHit(); hit {
-				return r, e, hs, n, true
-			}
-			return 0, nil, nil, 0, false
-		}
-		midKids = append(midKids, p.scratch[sb:]...)
-		p.scratch = p.scratch[:sb]
-		midMeta = append(midMeta, m)
-		if r, e, hs, n, hit := tryHit(); hit {
-			return r, e, hs, n, true
-		}
-		if reuseGaveUp(suffixMeta, oldN, len(p.toks)-p.pos) {
-			return 0, nil, nil, 0, false
-		}
-	}
-}
-`
-    : '';
 
   const editReuse = ENTRY_SITES
     ? `\t_, hasShift := d.b.(Shifter)
@@ -3288,46 +2873,8 @@ func tryReuseW(b Builder, sh Shifter, oldRootHs []int32, oldEntries []EntryMeta,
 \t} else {
 \t\td.root = -1
 \t}`
-    : topReuse
-    ? `\tbyteDelta := len(d.text) - len(oldText)
-\treused := 0
-\t_, hasShift := d.b.(Shifter)
-\tforceFresh := !hasShift || d.root < 0${shapeB ? ' || len(d.entries) == 0' : ''}
-\tif !forceFresh {
-\t\tsh := d.b.(Shifter)
-\t\tif got, ne, nhs, n, hit := tryReuseW(d.b, sh, d.entryHs, d.entries, d.text, d.tk, byteDelta, oldN, prefix, suffix); hit {
-\t\t\td.root = got
-\t\t\td.entries = ne
-\t\t\td.entryHs = nhs
-\t\t\treused = n
-\t\t} else {
-\t\t\th, ne, nhs, ok := parseWithToksW(d.text, d.tk, d.b)
-\t\t\tif ok {
-\t\t\t\td.root = h
-\t\t\t\td.entries = ne
-\t\t\t\td.entryHs = nhs
-\t\t\t} else {
-\t\t\t\td.root = -1
-\t\t\t\td.entries = nil
-\t\t\t\td.entryHs = nil
-\t\t\t}
-\t\t\treused = 0
-\t\t}
-\t} else {
-\t\th, ne, nhs, ok := parseWithToksW(d.text, d.tk, d.b)
-\t\tif ok {
-\t\t\td.root = h
-\t\t\td.entries = ne
-\t\t\td.entryHs = nhs
-\t\t} else {
-\t\t\td.root = -1
-\t\t\td.entries = nil
-\t\t\td.entryHs = nil
-\t\t}
-\t\treused = 0
-\t}`
     : `\treused := 0
-\th, _, _, ok := parseWithToksW(d.text, d.tk, d.b)
+\th, ok := parseWithToksW(d.text, d.tk, d.b)
 \tif ok {
 \t\td.root = h
 \t} else {
@@ -3335,18 +2882,10 @@ func tryReuseW(b Builder, sh Shifter, oldRootHs []int32, oldEntries []EntryMeta,
 \t}`;
 
   // A text that does not lex: no tree, no entries (the next edit parses afresh).
-  const lexClear = (topReuse
-    ? ['d.root = -1', 'd.entries = nil', 'd.entryHs = nil']
-    : ['d.root = -1']).map((l) => `\t\t${l}`).join('\n');
+  const lexClear = '\t\td.root = -1';
   const editBody = goEditBody(goTarget.shared.relexEdits(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', edits: 'edits', check: 'd.validate' }), lexClear, false);
 
-  const initAssign = topReuse
-    ? `\t\td.root = h
-\t\td.entries = entries
-\t\td.entryHs = entryHs`
-    : `\t\td.root = h`;
-
-  return `${shiftHandleFn}${ENTRY_SITES ? entryMetaType : parseWithToksW}${tryReuseW}${parseDocW}
+  return `${shiftHandleFn}${ENTRY_SITES ? '' : parseWithToksW}${parseDocW}
 // Document is the shared surface of NewDoc (*Doc) and NewDocWith (*DocWith).
 type Document interface {
 	SetValidate(v bool)
@@ -3358,7 +2897,7 @@ type Document interface {
 	Edit(edits []Edit) int32
 }
 
-// DocWith holds a consumer Builder + optional EntryMeta reuse (W path).
+// DocWith holds a consumer Builder (W path).
 type DocWith struct {
 	text     string
 	root     int32
@@ -3385,9 +2924,9 @@ func newDocWith(src string, b Builder) *DocWith {
 	d.toks, d.tk, err = ${initToks}
 	// A text that does not lex: the state an edit to it leaves (as newDocCst).
 	if err != nil { d.toks, d.tk = nil, nil; d.root = -1; d.lexErr = lexError(src, err); return d }
-	${ENTRY_SITES ? 'h, ok, _ := d.parseW(false, 0, 0, 0, 0)' : `${topReuse ? 'h, entries, entryHs, ok' : 'h, _, _, ok'} := parseWithToksW(src, d.tk, b)`}
+	${ENTRY_SITES ? 'h, ok, _ := d.parseW(false, 0, 0, 0, 0)' : 'h, ok := parseWithToksW(src, d.tk, b)'}
 	if ok {
-${initAssign}
+		d.root = h
 	} else {
 		d.root = -1
 	}
@@ -3434,7 +2973,6 @@ ${goLibFn('inCtxWords', `func inCtxWords(ctx uint8, t *Tok) bool { return false$
 }
 
 function emitBuilderAddonGo(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shared: SharedAlgorithms, recovery = false): string {
-  const reuse = oldPlan(ir);
   // The leaf types SlimBuilder never keeps: its Leaf's switch and its drop table (dropsLeaves).
   const slimDropIdList = ['$punct', '$keyword', '$operator'].map((n) => ttIdOf(ar, n));
   const slimDropIds = slimDropIdList.join(', ');
@@ -3451,14 +2989,9 @@ function emitBuilderAddonGo(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, share
   // spanned return of every rule, a builder checkpoint per mark): one engine is not taken until
   // parserW is rebuilt on the direct engine's steps and the interface's ~9% is measured again.
   const wMethods = emitParserMethodsW('parserW', ir, ids, ar, shared, recovery);
-  const topReuse = oldPlan(ir);
-  const shapeA = topReuse?.kind === 'A';
-  const shapeB = topReuse?.kind === 'B';
-  const hasHeadB = !!(shapeB && topReuse && topReuse.kind === 'B' && topReuse.hasHead);
   const initToks = 'scanMetaToks(src)';
-  const entryCst = ir.entry;
-  const entryRid = ruleIdOf(ar, entryCst);
-  const docWithBlock = emitDocWithGo(ir, entryRid, shapeA, shapeB, hasHeadB, !!topReuse, initToks);
+  const entryRid = ruleIdOf(ar, ir.entry);
+  const docWithBlock = emitDocWithGo(ir, initToks);
   // The span of a built-in builder's node (an arena of Nodes) from its first and last children,
   // read in place as SpanOf of each would read it; only an operator leaf at a '>' (leafEnd) needs a call.
   const gtLeaf = ids.gtComps.length ? `; if tt == ${ttIdOf(ar, '$operator')} && ${goLeadIs(ids, 't.Lid', true)} { end = leafEnd(toks, ti, tt) }` : '';
@@ -3506,13 +3039,13 @@ type CstBuilder struct {
 }
 func (b *CstBuilder) Workspace() *Workspace { return &b.ws }
 
-// Workspace holds the engine's transient buffers between parses: the child scratch list${reuse ? ', the\n// top-level entry records' : ''}${reuse?.kind === 'B' ? ' and segments' : ''} and the lexer's stacks. ParseWith empties and reuses the
+// Workspace holds the engine's transient buffers between parses: the child scratch list and the lexer's stacks. ParseWith empties and reuses the
 // Workspace of a builder that has one (WorkspaceOwner), so a builder kept across parses does not
 // allocate them again: the Rust target's Builder::workspace_mut. Its fields are the engine's.
 type Workspace struct {
 \tscratch []int32
-${reuse ? '\tentries []EntryMeta\n' : ''}\tlex     lexStacks
-\t// The builder engine's state, with its own scratch${reuse ? ' and entry lists' : ''}: kept here because Go's escape analysis
+\tlex     lexStacks
+\t// The builder engine's state, with its own scratch: kept here because Go's escape analysis
 \t// moves a parserW to the heap (one allocation per parse otherwise); emptied after each parse.
 \tw parserW
 }
@@ -3535,7 +3068,7 @@ func (b *CstBuilder) Finish(scratch *[]int32, sb int, ruleId uint16, fallbackOff
 \toff, end := fallbackOff, fallbackOff
 ${kidsSpanGo}\tb.Kids = append(b.Kids, s[sb:nn]...)
 \t*scratch = s[:sb]
-\tb.Nodes = append(b.Nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd, Ext: 0})
+\tb.Nodes = append(b.Nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd})
 \treturn int32(len(b.Nodes) - 1), off, true
 }
 
@@ -3544,7 +3077,7 @@ func (b *CstBuilder) Node(scratch *[]int32, sb int, ruleId uint16, off, end, tok
 \tkidStart := len(b.Kids)
 \tb.Kids = append(b.Kids, (*scratch)[sb:nn]...)
 \t*scratch = (*scratch)[:sb]
-\tb.Nodes = append(b.Nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd, Ext: 0})
+\tb.Nodes = append(b.Nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd})
 \t*scratch = append(*scratch, int32(len(b.Nodes)-1))
 }
 func (b *CstBuilder) SpanOf(h int32, toks []Tok) (uint32, uint32) {
@@ -3621,7 +3154,7 @@ func (b *SlimBuilder) Finish(scratch *[]int32, sb int, ruleId uint16, fallbackOf
 ${kidsSpanGo}\tkidStart := len(b.Kids)
 \tb.Kids = append(b.Kids, s[sb:nn]...)
 \t*scratch = s[:sb]
-\tb.Nodes = append(b.Nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd, Ext: 0})
+\tb.Nodes = append(b.Nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd})
 \treturn int32(len(b.Nodes) - 1), off, true
 }
 func (b *SlimBuilder) Node(scratch *[]int32, sb int, ruleId uint16, off, end, tokStart, tokEnd uint32) {
@@ -3633,7 +3166,7 @@ func (b *SlimBuilder) Node(scratch *[]int32, sb int, ruleId uint16, off, end, to
 \tkidStart := len(b.Kids)
 \tb.Kids = append(b.Kids, (*scratch)[sb:nn]...)
 \t*scratch = (*scratch)[:sb]
-\tb.Nodes = append(b.Nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(count), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd, Ext: 0})
+\tb.Nodes = append(b.Nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(count), Offset: off, End: end, TokStart: tokStart, TokEnd: tokEnd})
 \t*scratch = append(*scratch, int32(len(b.Nodes)-1))
 }
 func (b *SlimBuilder) SpanOf(h int32, toks []Tok) (uint32, uint32) {
@@ -3663,11 +3196,11 @@ ${wMethods}
 // without paying for a second method-instantiation (Go GC-shape stenciling tax).
 func parseWithCst(src string, b *CstBuilder) (int32, bool) {
 \tw := &b.ws
-\tp := &engine{nodes: b.Nodes[:0], kids: b.Kids[:0], scratch: w.scratch[:0]${reuse ? ', entries: w.entries[:0]' : ''}}
+\tp := &engine{nodes: b.Nodes[:0], kids: b.Kids[:0], scratch: w.scratch[:0]}
 \ttoks, err := lexInto(src, b.Toks, &w.lex)
 \tif err != nil { panic(lexError(src, err)) }
 \th := p.parse(src, toks)
-\tb.Nodes, b.Kids, b.Toks, w.scratch = p.nodes, p.kids, p.toks, p.scratch${reuse ? '\n\tw.entries = p.entries' : ''}
+\tb.Nodes, b.Kids, b.Toks, w.scratch = p.nodes, p.kids, p.toks, p.scratch
 \tif h < 0 { return 0, false }
 \treturn h, true
 }
@@ -3700,7 +3233,7 @@ func runW(src string, b Builder${recovery ? ', total bool' : ''}) (*parserW, spa
 \tp := &w.w
 \ttoks, err := lexInto(src, toksOf(b), &w.lex${recovery ? ', total' : ''})
 \tif err != nil${recovery ? ` && ${hardLexTest(!!ir.indent, 'err.Kind', '==') === null ? '!total' : `(!total || ${hardLexTest(!!ir.indent, 'err.Kind', '==')})`}` : ''} { return p, spanned{}, false, err }
-\t*p = parserW{cursor: cursor{toks: toks}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]${reuse ? ', entries: p.entries[:0], entryHs: p.entryHs[:0]' : ''}}
+\t*p = parserW{cursor: cursor{toks: toks}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}
 \tfr, ok := p.parse${ir.entry}W()
 \trecordToks(b, p.toks)
 ${recovery ? '\tif err != nil { return p, fr, ok, err }\n' : ''}\treturn p, fr, ok, nil
@@ -3790,10 +3323,8 @@ const goBlock = (lines: string[]): string[] => lines.map((l) => GO_IND + l);
 
 // Shared-algorithm lowering: explicit conversions, slices; a list with an exact final length is
 // made with that capacity, any other list grows by append (no estimate is reserved: 6183a29).
-// Go: a type's export is its spelling, so a record outside the package API (the Doc's EntryMeta
-// is in it) is spelled unexported.
-const GO_API_RECORDS = new Set(['EntryMeta']);
-const goRec = (r: string): string => (GO_API_RECORDS.has(r) ? r : r[0]!.toLowerCase() + r.slice(1));
+// Go: a type's export is its spelling, so a record (none is in the package API) is spelled unexported.
+const goRec = (r: string): string => r[0]!.toLowerCase() + r.slice(1);
 const goType = (t: Ty): string => (isRecList(t) ? `[]${goRec(recName(t))}` : isRec(t) ? goRec(recName(t)) : isOpt(t) ? `*${goRec(recName(t))}` : GO_TYPES[t]);
 // A Go string literal; Go rejects a byte order mark inside a source file, so it is an escape.
 const goLit = (v: string): string => JSON.stringify(v).replace(/\ufeff/g, '\\uFEFF');
@@ -4352,7 +3883,7 @@ type TotalAlign struct {
 }
 // begin readies the workspace p for toks with b.
 func (p *parserW) begin(src string, toks []Tok, b Builder) {
-	*p = parserW{cursor: cursor{toks: toks}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]${oldPlan(ir) ? ', entries: p.entries[:0], entryHs: p.entryHs[:0]' : ''}}
+	*p = parserW{cursor: cursor{toks: toks}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}
 	recordToks(b, p.toks)
 }
 // runToks: the entry rule over toks with b, in the workspace p: runW's parse after its lex (the
@@ -4379,8 +3910,8 @@ type TotalDoc struct {
 	text string; toks []alignMeta; tk []Tok; lexErr *LexError; hard *lexErr; align *TotalAlign; validate bool
 	// the tree: the strict parse's in e (root >= 0; no diagnostic, so the next edit may reuse it, as
 	// Doc's), or else the total parse's in rb (rroot, when rtree)
-	e engine; root int32${oldPlan(ir) ? '; entries []EntryMeta' : ''}${SITES ? '; st siteDoc' : ''}
-	rb CstBuilder; rroot int32; rtree bool${oldPlan(ir) || SITES ? `
+	e engine; root int32${SITES ? '; st siteDoc' : ''}
+	rb CstBuilder; rroot int32; rtree bool${SITES ? `
 	// whether the reclaim rule's kept counts equalled the walk's at the last edit that moved them (validate)
 	liveOk bool` : ''}
 	errs []Diagnostic; strict *Diagnostic
@@ -4443,15 +3974,15 @@ func (d *TotalDoc) Edit(edits []Edit) {
 	if d.validate {
 		var v bool
 		if err != nil { _, _, e := scanMetaToksTotal(d.text); v = e != nil } else { v = alignOk && checkStreamEqTotal(d.text, d.toks, d.tk) }
-		// (StreamEq also holds the alignment's check${ir.reuse || SITES ? " and the check of the reclaim rule's kept counts against the walk's" : ''})
-		${ir.reuse || SITES ? 'v = v && d.liveOk\n\t\t' : ''}a.StreamEq = &v
+		// (StreamEq also holds the alignment's check${SITES ? " and the check of the reclaim rule's kept counts against the walk's" : ''})
+		${SITES ? 'v = v && d.liveOk\n\t\t' : ''}a.StreamEq = &v
 	}
 	d.align = a
 }
 // reparse parses the document's tokens after the text oldText (oldN tokens, of which prefix at the start
 // and suffix at the end are kept) changed into its text (hasOld: an edit): the top-level entries it reused.
 func (d *TotalDoc) reparse(oldText string, oldN, prefix, suffix int, hasOld bool) int {
-${oldPlan(ir) || SITES ? '\toldRoot := d.root\n\td.liveOk = true\n' : ''}	d.root, d.rtree, d.errs, d.strict, d.soft, d.softStrict = -1, false, nil, nil, false, nil
+${SITES ? '\toldRoot := d.root\n\td.liveOk = true\n' : ''}	d.root, d.rtree, d.errs, d.strict, d.soft, d.softStrict = -1, false, nil, nil, false, nil
 	if d.hard != nil {
 		// ParseTotal's: no root, and parse()'s error (the strict lex's)
 		e := d.hard
@@ -4466,16 +3997,7 @@ ${oldPlan(ir) || SITES ? '\toldRoot := d.root\n\td.liveOk = true\n' : ''}	d.root
 	d.soft = len(lexd) > 0 || hasUnknownTok(toks)
 	if !d.soft {
 		// the strict parse as Doc.Edit runs it: the old tree's entries reused, or a fresh parse
-		p := &d.e${oldPlan(ir) ? `
-		if oldRoot >= 0 && hasOld && !p.shouldReclaim(oldRoot) {
-			nb := len(p.nodes)
-			if got, n := p.tryReuse(oldRoot, append([]EntryMeta(nil), d.entries...), d.text, d.tk, len(d.text)-len(oldText), oldN, prefix, suffix, d.validate); got >= 0 {
-				d.liveOk = p.liveAfter(oldRoot, got, nb, d.validate)
-				d.root = got
-				d.entries = append([]EntryMeta(nil), p.entries...)
-				return n
-			}
-		}` : ''}
+		p := &d.e
 ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before the edit adopted from
 		if oldRoot >= 0 && hasOld && !p.shouldReclaim(oldRoot) {
 			newN := len(d.toks)
@@ -4484,9 +4006,9 @@ ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before th
 		nb := len(p.nodes)
 		d.root = p.parse(d.text, toks)
 		d.liveOk = p.liveAfter(oldRoot, d.root, nb, d.validate)
-		if n := p.siteEnd(&d.st, d.root >= 0, len(toks)); d.root >= 0 { return n }` : `		d.root = p.parse(d.text, toks)${oldPlan(ir) ? '\n\t\td.entries = append([]EntryMeta(nil), p.entries...)' : ''}
+		if n := p.siteEnd(&d.st, d.root >= 0, len(toks)); d.root >= 0 { return n }` : `		d.root = p.parse(d.text, toks)
 		if d.root >= 0 { return 0 }`}
-		d.strict = rejected(d.text, &p.cursor, ${oldPlan(ir) ? 'p.entries, ' : ''}p.eok)
+		d.strict = rejected(d.text, &p.cursor, p.eok)
 	}
 	// the recovery, in rb (a soft text's strict run is here: it may accept)
 	b := &d.rb
@@ -4522,8 +4044,8 @@ func ParseTotal(src string, b Builder) (h int32, ok bool, errs []Diagnostic, str
 
 // rejected is the strict error of src, from the cursor of the run that rejected it (either engine's).
 // The examined extent is the furthest of every top-level entry's (lookEnd holds the last one's).
-func rejected(src string, p *cursor, ${oldPlan(ir) ? 'entries []EntryMeta, ' : ''}entryOk bool) *Diagnostic {
-	look := p.lookEnd()${oldPlan(ir) ? '\n\tfor _, m := range entries { if m.Ext > look { look = m.Ext } }' : ''}
+func rejected(src string, p *cursor, entryOk bool) *Diagnostic {
+	look := p.lookEnd()
 	sd := diagnosticOf(src, rejectDiag(p.toks, p.pos, entryOk, look${tplCookedUsed(ir) ? ', p.tfEnd - 1, p.tq' : ''}))
 	return &sd
 }
@@ -4538,7 +4060,7 @@ func strictOfW(src string, b Builder) *Diagnostic {
 		return &Diagnostic{Off: se.Off, End: end, Message: lexError(src, se).Msg}
 	}
 	if okS && ps.pos == len(ps.toks) { panic("parseTotal: a total lex found an error in a text the strict parse accepts") }
-	return rejected(src, &ps.cursor, ${oldPlan(ir) ? 'ps.entries, ' : ''}okS)
+	return rejected(src, &ps.cursor, okS)
 }
 // ParseTotalWork is ParseTotal and the work its recovery took (zero for an accepted text).
 func ParseTotalWork(src string, b Builder) (h int32, ok bool, errs []Diagnostic, strict *Diagnostic, w TotalWork) {
@@ -4572,7 +4094,7 @@ func (p *parserW) totalFrom(src string, b Builder, fr spanned, entryOk, soft boo
 		if !fr.present { panic(errNoRoot) }
 		return fr.h, lexd, nil, w
 	}
-	if !soft { strict = rejected(src, &p.cursor, ${oldPlan(ir) ? 'p.entries, ' : ''}entryOk) }
+	if !soft { strict = rejected(src, &p.cursor, entryOk) }
 	h, errs, w = p.recoverFrom(src, b, lexd)
 	return
 }
@@ -4631,12 +4153,11 @@ export const goTarget = defineParserTarget({
     const lexText = opts.recovery ? goTotalParam(lexer(ir, ids, shared, true)) : lexer(ir, ids, shared, false);
     const ar = buildArenaIdPlan(ir, ids);
     ENTRY_SITES = hasEntrySites(ir);
+    ENTRY_MULTI = ENTRY_SITES && ir.sites!.entry!.multi;
     SITES = hasSites(ir) || ENTRY_SITES;
-    const reuse = oldPlan(ir);
     SITE_FORMS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
     const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
       if (r.kind === 'pratt') return prattRule(r, ir, ids, ar);
-      if (reuse && r.name === ir.entry) return rdEntryWithReuse(r, reuse, ids, ar);
       return rdRule(r, ids, ar);
     }), ...ir.rules.filter((r): r is RdRule => SITES && r.kind === 'rd' && (ENTRY_SITES ? r.name === ir.entry : SITE_FORMS.rules.has(r.name))).map((r) => rdRule(r, ids, ar, true, ENTRY_SITES)), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name) && !ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r, ids, ENGINE_GO, ir))].join('\n\n');
     // One template matcher per hole rule (tplHoleRules): the hole is parsed by the rule the
@@ -4708,10 +4229,9 @@ type Tok struct {
 \tNl       bool
 ${ir.indent ? '\tFl       uint8 // an indent grammar\'s token flags beyond Nl (indent-family.ts TOK_COMMENT / TOK_FLOW)\n' : ''}}
 // Arena node: an int32 index into nodes; children are a flat range in kids (node indices or encoded leaf refs).
-// Ext is lookahead watermark for top-level reuse (not emitted in JSON).
 type Node struct {
 \tRuleId uint16
-\tKidStart, KidCount, Offset, End, TokStart, TokEnd, Ext uint32
+\tKidStart, KidCount, Offset, End, TokStart, TokEnd uint32
 }
 type bp struct{ lbp, rbp int; tgt, noUnary, ok bool }
 type preOp struct{ rbp int; tgt bool; form uint8; ok bool }
@@ -4734,12 +4254,12 @@ type engine struct {
 \tkids []int32
 \tscratch []int32
 \tarenaBaseline int
-${reuse || SITES ? `\t// the reclaim rule's counts, kept from edit to edit (shouldReclaim): the nodes and kid slots of the tree at
+${SITES ? `\t// the reclaim rule's counts, kept from edit to edit (shouldReclaim): the nodes and kid slots of the tree at
 \t// liveFor - 1 (0: none kept), and the marks of liveAfter
 \tliveN, liveK int
 \tliveFor int32
 \tliveMark []uint64
-` : ''}${opts.recovery ? '\teok bool // whether the last parse matched its entry rule\n' : ''}${reuse ? '\tentries []EntryMeta\n' : ''}${SITES ? '\tsiteTab // reuse sites (parser-ir.ts SitePlan): the row table\n' : ''}}
+` : ''}${opts.recovery ? '\teok bool // whether the last parse matched its entry rule\n' : ''}${SITES ? '\tsiteTab // reuse sites (parser-ir.ts SitePlan): the row table\n' : ''}}
 const arenaCompactK = 4
 
 ${renderArenaTablesGo(opts.recovery ? withReservedRules(ar) : ar, ids)}
@@ -4835,7 +4355,7 @@ func (p *engine) finish(ruleId uint16, sb, fallbackOff, tokStart int) int32 {
 \t}
 \tp.kids = append(p.kids, p.scratch[sb:nn]...)
 \tp.scratch = p.scratch[:sb]
-\tp.nodes = append(p.nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: uint32(tokStart), TokEnd: uint32(p.pos), Ext: 0})
+\tp.nodes = append(p.nodes, Node{RuleId: ruleId, KidStart: uint32(kidStart), KidCount: uint32(nn - sb), Offset: off, End: end, TokStart: uint32(tokStart), TokEnd: uint32(p.pos)})
 \treturn int32(len(p.nodes) - 1)
 }
 ${goLibFn('matchLit', `func (p *engine) matchLit(lid uint16) bool {
@@ -4971,7 +4491,7 @@ ${opts.recovery && tplCookedUsed(ir) ? '\tp.tfEnd, p.tq = 0, 0\n' : ''}${SITES ?
 \tvar root int32
 \tif p.rec { root = p.sparse${ir.entry}() } else { root = p.parse${ir.entry}() }
 \tif p.ob == nil { p.arenaBaseline = len(p.nodes) }
-` : `\tp.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.scratch = p.scratch[:0]${reuse ? '; p.liveFor = 0' : ''}
+` : `\tp.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.scratch = p.scratch[:0]
 \troot := p.parse${ir.entry}()
 \tp.arenaBaseline = len(p.nodes)
 `}${opts.recovery ? '\tp.eok = root >= 0\n' : ''}\t// Full-consumption guard (mirrors the TS wrapper): a partial parse is a reject, not a

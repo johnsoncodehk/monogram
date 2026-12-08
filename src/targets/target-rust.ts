@@ -13,9 +13,9 @@
 // `Parser.b` (CstBuilder by default); rule fns return `Option<Spanned<B::H>>`.
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
-import { type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type ReusePlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { hasSites, hasEntrySites, SITE_W, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, entryShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { hasSites, hasEntrySites, SITE_W, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -144,8 +144,24 @@ ${shared.siteFamily(ir).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
         self.ra
     }
     /// The document's rows as the entries Builder::validate_entries checks against the tree.
-    fn entry_metas(&self) -> Vec<EntryMeta> {
-        (0..self.th.len()).map(|i| { let o = i * ${SITE_W}; let t = &self.tb[o..o + ${SITE_W}]; EntryMeta { tok_start: t[0] as u32, tok_end: t[1] as u32, ext: t[2] as u32, off: t[4] as u32, end: t[5] as u32, kid_count: (t[9] & 3) as u32 } }).collect()
+    fn entry_metas(&self) -> Vec<EntryMeta> {${ENTRY_MULTI_RS ? `
+        // One per site row: a head row (kind 3) with its slot rows' count and span (first to last).
+        let (mut out, mut sub) = (Vec::new(), 0usize);
+        for i in 0..self.th.len() {
+            let o = i * ${SITE_W}; let t = &self.tb[o..o + ${SITE_W}];
+            if t[8] == 0 { assert!(t[9] & 3 == 1 && t[3] == 1, "slot row {}", i); sub += 1; continue; }
+            let (kids, off, end) = if t[9] & 3 == 3 {
+                assert!(t[3] as usize == sub + 1, "size of head row {}", i);
+                let (a, b) = ((i - sub) * ${SITE_W}, (i - 1) * ${SITE_W});
+                for q in (a..o).step_by(${SITE_W}) { assert!(self.tb[q + 1] == t[1] && self.tb[q + 2] == t[2], "slot row of head row {}", i); }
+                if sub == 0 { (0, 0, 0) } else { (sub as u32, self.tb[a + 4] as u32, self.tb[b + 5] as u32) }
+            } else { assert!(sub == 0, "slot rows before row {}", i); ((t[9] & 3) as u32, t[4] as u32, t[5] as u32) };
+            out.push(EntryMeta { tok_start: t[0] as u32, tok_end: t[1] as u32, ext: t[2] as u32, off, end, kid_count: kids });
+            sub = 0;
+        }
+        assert!(sub == 0, "slot rows after the last head row");
+        out` : `
+        (0..self.th.len()).map(|i| { let o = i * ${SITE_W}; let t = &self.tb[o..o + ${SITE_W}]; EntryMeta { tok_start: t[0] as u32, tok_end: t[1] as u32, ext: t[2] as u32, off: t[4] as u32, end: t[5] as u32, kid_count: (t[9] & 3) as u32 } }).collect()`}
     }
 }
 `;
@@ -250,10 +266,21 @@ const entrySiteFnsRs = (): string => `
             let (h, kind, off, end) = match self.scratch.len() - sb {
                 0 => (B::dummy_h(), 0, self.toks[s0].off, self.toks[self.pos - 1].end),
                 1 => { let h = self.scratch[sb]; let (off, end) = self.b.span_of(h, &self.toks); (h, 1, off, end) }
-                n => panic!("reuse site: an iteration of the entry repetition left {} children, not one", n),
+${ENTRY_MULTI_RS ? `                // n slot rows (row id 0; the builder's handles are opaque: a slot row starts where its
+                // head does), then the iteration's head row (kind 3, size n + 1)
+                n => {
+                    for j in sb..sb + n {
+                        let h = self.scratch[j]; let (off, end) = self.b.span_of(h, &self.toks);
+                        let at = self.st.tn;
+                        self.st.site_row(at as isize, s0 as isize, self.pos as isize, ext as isize, 1, off as isize, end as isize, 0, 0, 0, 1);
+                        self.st.th.truncate(at); self.st.th.push(h);
+                        self.st.tn = at + 1;
+                    }
+                    (B::dummy_h(), 3, 0, 0)
+                }` : `                n => panic!("reuse site: an iteration of the entry repetition left {} children, not one", n),`}
             };
             let at = self.st.tn;
-            self.st.site_row(at as isize, s0 as isize, self.pos as isize, ext as isize, 1, off as isize, end as isize, 0, 0, rid, kind);
+            self.st.site_row(at as isize, s0 as isize, self.pos as isize, ext as isize, ${ENTRY_MULTI_RS ? `if kind == 3 { (self.scratch.len() - sb + 1) as isize } else { 1 }` : '1'}, off as isize, end as isize, 0, 0, rid, kind);
             self.st.th.truncate(at); self.st.th.push(h);
             self.st.tn = at + 1;
         }
@@ -276,16 +303,19 @@ const entrySiteFnsRs = (): string => `
         for i in 0..count {
             let q = (tn + i) * ${SITE_W};
             let e = self.st.tb[q + 2] as usize; if e > look { look = e; }
-            let mut h = self.st.oh[r as usize + i];
-            if self.st.tb[q + 9] & 3 != 0 {
+            let mut h = self.st.oh[r as usize + i];${ENTRY_MULTI_RS ? `
+            // (a head row's children are the slot rows before it; a slot row is no node of the count)
+            if self.st.tb[q + 8] != 0 { self.st.ra += 1; }
+            if self.st.tb[q + 9] & 3 == 1 {` : `
+            if self.st.tb[q + 9] & 3 != 0 {`}
                 if td != 0 || bd != 0 { h = self.b.shift(h, bd, td); }
                 self.scratch.push(h);
             }
             self.st.th.push(h);
         }
         self.max_look = look;
-        self.st.tn = tn + count;
-        self.st.ra += count;
+        self.st.tn = tn + count;${ENTRY_MULTI_RS ? '' : `
+        self.st.ra += count;`}
         self.pos = self.st.tb[(tn + count) * ${SITE_W} - ${SITE_W - 1}] as usize;
     }`;
 const nestedSiteFnsRs = (ir: ParserIR): string => `
@@ -350,9 +380,8 @@ let SITES_RS = false;
 // entry rule alone has a recording form (`sparse_<Entry>`, its repetition's body a site: site_iter);
 // its callees are called in their plain form. Nested sites or an entry group, never both.
 let ENTRY_SITES_RS = false;
-// TRANSITION: the top-level plan this target still prints with the old mechanism (plan B; none for a
-// grammar with an entry group). Exit: plan B becomes an entry group in land/tree-reuse-plan-b.
-const oldPlanRs = (ir: ParserIR): ReusePlan | null => (ENTRY_SITES_RS ? null : ir.reuse);
+// An entry group whose iteration can leave other than one child (EntryGroup.multi: plan B): head rows and slot rows.
+let ENTRY_MULTI_RS = false;
 let SITE_FORMS_RS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(), shared: [] };
 const sitesRs = (): boolean => SITES_RS && !SHAPE_RS;
 const entrySitesRs = (): boolean => ENTRY_SITES_RS && sitesRs();
@@ -1977,100 +2006,6 @@ function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, rec = false, entry =
     pick: pickRs(r),
   });
 }
-
-/** The entry rule with reuse recording (parser-ir entryShell): per-top-kid lookahead ext via
- *  parse_top_one (shape A), or an EntryMeta per segment (shape B). */
-function rdEntryWithReuse(r: RdRule, plan: ReusePlan, ids: LexIdPlan, ar: ArenaIdPlan): string {
-  const rid = ruleIdOf(ar, r.name);
-  return entryShell(plan, ids, {
-    topCall: (n) => `        return self.parse_${n}();`,
-    topTry: (n) => `        { let sp = self.pos; if let Some(n) = self.parse_${n}() { return Some(n); } self.back(sp); }`,
-    topFail: '        None',
-    entryA: (topOne) => `    fn parse_top_one(&mut self) -> Option<Spanned<B::H>> {
-${topOne}
-    }
-    #[inline(always)]
-    fn push_entry_from_h(&mut self, h: B::H) {
-        let look = self.look_end() as u32;
-        self.entries.push(self.b.entry_meta(h, look, &self.toks));
-    }
-    fn parse_top_entry(&mut self) -> Option<EntryMeta> {
-        self.look_reset();
-        let sp = self.pos;
-        let fr = match self.parse_top_one() { Some(fr) if fr.present => fr, _ => { self.back(sp); return None; } };
-        let look = self.look_end() as u32;
-        self.scratch.push(fr.h);
-        Some(self.b.entry_meta(fr.h, look, &self.toks))
-    }
-    fn parse_${r.name}(&mut self) -> Option<Spanned<B::H>> {
-        let save = self.pos; let sb = self.scratch.len();
-        self.entries.clear();
-        loop {
-            let sp = self.pos;
-            self.look_reset();
-            match self.parse_top_one() {
-                None => { self.back(sp); break; }
-                Some(fr) => {
-                    if fr.present {
-                        // Engine-side side table (decision input). CstBuilder.entry_meta also stamps Node.ext.
-                        self.push_entry_from_h(fr.h);
-                        self.scratch.push(fr.h);
-                    }
-                }
-            }
-        }
-        Some(self.finish(${rid}, sb, self.off_at(save), save))
-    }`,
-    headSeg: (rule) => `    fn parse_head_seg(&mut self) -> Option<EntryMeta> {
-        self.look_reset();
-        let before = self.scratch.len();
-        self.${rsLib('opt')}(|p| p.${rsLib('call_rule')}(Parser::parse_${rule}));
-        if self.scratch.len() == before { return None; }
-        let n = self.scratch[before];
-        let (tok_start, tok_end) = self.b.tok_range(n);
-        let mut ext = tok_end;
-        let look = self.look_end() as u32;
-        if look > ext { ext = look; }
-        let (off, end) = self.b.span_of(n, &self.toks);
-        Some(EntryMeta { tok_start: tok_start as u32, tok_end: tok_end as u32, ext: ext as u32, off, end, kid_count: 1 })
-    }
-`,
-    headUse: `        if let Some(m) = self.parse_head_seg() { local_e.push(m); }
-`,
-    loopSeg: (kid, rule) => `    fn parse_loop_seg(&mut self) -> Option<EntryMeta> {
-        let sp = self.pos; let before = self.scratch.len(); let ck = self.b.checkpoint();
-        self.look_reset();
-        if !self.${rsLib('match_tok')}(${kid}) {
-            self.back(sp); self.scratch.truncate(before); self.b.restore(ck);
-            return None;
-        }
-        self.${rsLib('opt')}(|p| p.${rsLib('call_rule')}(Parser::parse_${rule}));
-        let leaf = self.scratch[before];
-        let (tok_start, mut tok_end) = self.b.tok_range(leaf);
-        let count = self.scratch.len() - before;
-        if count > 1 { tok_end = self.b.tok_range(self.scratch[before + 1]).1; }
-        let mut ext = tok_end;
-        let look = self.look_end() as u32;
-        if look > ext { ext = look; }
-        let (off, mut end) = self.b.span_of(leaf, &self.toks);
-        if count > 1 { end = self.b.span_of(self.scratch[before + 1], &self.toks).1; }
-        Some(EntryMeta { tok_start: tok_start as u32, tok_end: tok_end as u32, ext: ext as u32, off, end, kid_count: count as u32 })
-    }`,
-    entryB: (headSeg, headUse, loopSeg) => `${headSeg}${loopSeg}
-    fn parse_${r.name}(&mut self) -> Option<Spanned<B::H>> {
-        let save = self.pos; let sb = self.scratch.len();
-        let mut local_e = std::mem::take(&mut self.entries); local_e.clear();
-${headUse}        loop {
-            match self.parse_loop_seg() {
-                Some(meta) => local_e.push(meta),
-                None => break,
-            }
-        }
-        self.entries = local_e;
-        Some(self.finish(${rid}, sb, self.off_at(save), save))
-    }`,
-  });
-}
 // A NUD that matched nothing: the state its frame leaves when no arm won (prattRule's nudClose).
 const nudFailRs = (): string => `return self.${rsLib('nud_none')}();`;
 // The mixfix operand re-bind (rebind-family.ts, the one `rb_scan`): each led that has one is a site,
@@ -2326,19 +2261,12 @@ ${preArms ? `    fn ${r.name}_pre(op: u16${preGated ? ', ctx: u8' : ''}) -> Opti
 
 
 function docEditBlockRust(ir: ParserIR, shared: SharedAlgorithms): string {
-  const topReuse = oldPlanRs(ir);
-  const shapeA = topReuse?.kind === 'A';
-  const shapeB = topReuse?.kind === 'B';
-  const hasHeadB = !!(shapeB && topReuse.kind === 'B' && topReuse.hasHead);
-  const entriesInit = topReuse ? ', entries: Vec::new()' : '';
-  const reuseInit = entriesInit;
   const relexFamily = `\n// ---- relex family: generated from src/ir/relex-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.relexFamily(ir)}\n`;
-  const reuseFamily = topReuse ? `\n// ---- reuse family: generated from src/ir/reuse-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.reuseFamily(ir)}\n` : '';
   const initToks = 'scan_meta_toks(&text)';
   // Whether the arena holds too much garbage to adopt from it again (the edit then parses afresh), and
   // the in-place move of an adopted subtree. The reclaim rule is the Go target's (shouldReclaim, where
   // it is stated): each of the arena's two lists against what the tree holds of it now, one walk.
-  const arenaFns = topReuse || sitesRs() ? `
+  const arenaFns = sitesRs() ? `
 // The tree under id: its nodes and its kid slots (the whole walk: a tree's first count, and the check of a kept one).
 fn count_live(nodes: &[Node], kids: &[i32], id: i32) -> (usize, usize) {
     let nd = &nodes[id as usize];
@@ -2431,7 +2359,32 @@ fn shift_subtree(nodes: &mut [Node], kids: &mut [i32], id: i32, byte_delta: isiz
   // validate (CstBuilder::validate_entries): the entry group's rows against the old tree: one row
   // per root child, in order, the rows partitioning the tokens, each row's node, span and tokens its
   // child's, its ext past its tokens.
-  const entryAssertRs = `fn assert_entries_vs_nodes(entries: &[EntryMeta], nodes: &[Node], kids: &[i32], old_root: i32) {
+  // Multi-slot rows (EntryGroup.multi): one entry per site row, kid_count its slots; the entries
+  // partition the tokens, take the root's children in order, every child inside its entry's tokens, a
+  // first / last child that is a node at its entry's start / span (a leaf's span is its token's, and
+  // the edit has relexed the tokens: its token index is checked).
+  const entryAssertRs = ENTRY_MULTI_RS ? `fn assert_entries_vs_kids(entries: &[EntryMeta], nodes: &[Node], kids: &[i32], old_root: i32) {
+    let old = &nodes[old_root as usize];
+    let (mut k, kend) = (old.kid_start as usize, (old.kid_start + old.kid_count) as usize);
+    for i in 0..entries.len() {
+        let e = &entries[i];
+        assert!(e.tok_start < e.tok_end && e.ext >= e.tok_end && (i == 0 || entries[i - 1].tok_end == e.tok_start), "tok span entry {}", i);
+        let n = e.kid_count as usize;
+        assert!(k + n <= kend, "kid count entry {}", i);
+        for j in k..k + n {
+            let kid = kids[j];
+            let (ts, te) = if kid < 0 { let (ti, _) = decode_leaf(kid); (ti, ti + 1) } else { (nodes[kid as usize].tok_start, nodes[kid as usize].tok_end) };
+            assert!(ts >= e.tok_start && te <= e.tok_end && (j > k || ts == e.tok_start), "kid {} of entry {}", j - k, i);
+        }
+        if n > 0 {
+            if kids[k] >= 0 { assert_eq!(e.off, nodes[kids[k] as usize].offset, "off entry {}", i); }
+            if kids[k + n - 1] >= 0 { assert_eq!(e.end, nodes[kids[k + n - 1] as usize].end, "end entry {}", i); }
+        }
+        k += n;
+    }
+    assert_eq!(k, kend, "entry count vs root kids");
+}
+` : `fn assert_entries_vs_nodes(entries: &[EntryMeta], nodes: &[Node], kids: &[i32], old_root: i32) {
     let old = &nodes[old_root as usize];
     assert_eq!(entries.len(), old.kid_count as usize, "entry count vs root kids");
     for i in 0..entries.len() {
@@ -2448,115 +2401,6 @@ fn shift_subtree(nodes: &mut [Node], kids: &mut [i32], id: i32, byte_delta: isiz
     }
 }
 `;
-  const reuseShared = topReuse ? `${arenaFns}${shapeA ? `fn assert_entries_vs_nodes(entries: &[EntryMeta], nodes: &[Node], kids: &[i32], old_root: i32) {
-    let old = &nodes[old_root as usize];
-    assert_eq!(entries.len(), old.kid_count as usize, "entry count vs root kids");
-    for i in 0..entries.len() {
-        let kid = kids[old.kid_start as usize + i];
-        assert!(kid >= 0, "entry {} expected rule node kid", i);
-        let nd = &nodes[kid as usize];
-        let e = &entries[i];
-        assert_eq!(e.tok_start, nd.tok_start, "tok_start entry {}", i);
-        assert_eq!(e.tok_end, nd.tok_end, "tok_end entry {}", i);
-        assert_eq!(e.ext, nd.ext, "ext entry {}", i);
-        assert_eq!(e.off, nd.offset, "off entry {}", i);
-        assert_eq!(e.end, nd.end, "end entry {}", i);
-    }
-}
-` : ''}` : '';
-  const reuseFns = topReuse ? `${reuseShared}${shapeB ? `fn assert_entries_vs_kids(entries: &[EntryMeta], nodes: &[Node], kids: &[i32], old_root: i32) {
-    let old = &nodes[old_root as usize];
-    let mut k = old.kid_start as usize;
-    for i in 0..entries.len() {
-        let e = &entries[i];
-        // off/end vs rule-node kids only — leaf endpoints need the old tok stream, which
-        // the edit Parser no longer holds (self.toks is the new stream).
-        let first = kids[k];
-        k += e.kid_count as usize;
-        let last = kids[k - 1];
-        if first >= 0 {
-            assert_eq!(e.off, nodes[first as usize].offset, "off entry {}", i);
-        }
-        if last >= 0 {
-            assert_eq!(e.end, nodes[last as usize].end, "end entry {}", i);
-        }
-    }
-}
-` : ''}impl<${rsLt()}B: Builder> Parser<${rsLt()}B> {
-    fn finish_reuse(&mut self, rule_id: u16, prefix_kids: &[B::H], mid_kids: &[B::H], prefix_meta: &[EntryMeta], mid_meta: &[EntryMeta], suffix_meta: &[EntryMeta], old_root: B::H, adopt_from: usize, ka: usize, byte_delta: isize) -> (B::H, usize) {
-        let adopted_segs = &suffix_meta[adopt_from..];
-        let mut tok_delta = 0isize;
-        if !adopted_segs.is_empty() {
-            let s = suffix_meta[adopt_from].tok_start as usize;
-            tok_delta = self.pos as isize - s as isize;
-        }
-        let (new_entries, adopted) = reuse_entries(prefix_meta, mid_meta, suffix_meta, adopt_from, byte_delta, tok_delta);
-        let mut adopted_kids: Vec<B::H> = Vec::with_capacity(adopted);
-        for i in ka..ka + adopted {
-            let id = self.b.root_kid_at(old_root, i);
-            adopted_kids.push(self.b.shift(id, byte_delta, tok_delta));
-        }
-        let mut children: Vec<B::H> = Vec::with_capacity(prefix_kids.len() + mid_kids.len() + adopted_kids.len());
-        children.extend_from_slice(prefix_kids);
-        children.extend_from_slice(mid_kids);
-        children.extend_from_slice(&adopted_kids);
-        let (off, end, tok_start, tok_end) = reuse_span(&new_entries);
-        let sb = self.scratch.len();
-        self.scratch.extend_from_slice(&children);
-        self.b.node(&mut self.scratch, sb, rule_id, off, end, tok_start, tok_end);
-        let root = self.scratch.pop().expect("finish_reuse root");
-        self.entries = new_entries;
-        self.pos = self.toks.len();
-        (root, prefix_meta.len() + adopted_segs.len())
-    }
-    fn try_reuse(&mut self, old_root: B::H, old_entries: &[EntryMeta], new_toks: Vec<Tok>, byte_delta: isize, old_n: usize, prefix: usize, suffix: usize, validate: bool) -> Option<(B::H, usize)> {
-        ${shapeB ? 'if old_entries.is_empty() { return None; }\n        ' : ''}if validate { self.b.validate_entries(old_entries, old_root); }
-        let (prefix_len, suffix_start, prefix_end) = reuse_bounds(old_entries, prefix, old_n, suffix);
-        let prefix_meta = &old_entries[..prefix_len];
-        let suffix_meta = &old_entries[suffix_start..];
-        let prefix_kids: Vec<B::H> = (0..prefix_end).map(|i| self.b.root_kid_at(old_root, i)).collect();
-        self.toks = new_toks;
-        self.pos = if prefix_len > 0 { prefix_meta[prefix_len - 1].tok_end as usize } else { 0 };
-        self.scratch.clear();
-        let mut mid_kids: Vec<B::H> = Vec::new();
-        let mut mid_meta: Vec<EntryMeta> = Vec::new();
-        let rule_id = self.b.rule_id_of(old_root);
-        let try_hit = |p: &mut Self, mid_kids: &[B::H], mid_meta: &[EntryMeta]| -> Option<(B::H, usize)> {
-            let at = reuse_adopt_at(suffix_meta, old_n, suffix, p.toks.len() - p.pos);
-            if at < 0 { return None; }
-            Some(p.finish_reuse(rule_id, &prefix_kids, mid_kids, prefix_meta, mid_meta, suffix_meta, old_root, at as usize, reuse_kids(old_entries, prefix_len, prefix_end, suffix_start + at as usize), byte_delta))
-        };
-        let passed = |p: &Self| reuse_gave_up(suffix_meta, old_n, p.toks.len() - p.pos);
-        if let Some(hit) = try_hit(self, &mid_kids, &mid_meta) { return Some(hit); }
-        if passed(self) { return None; }
-        ${hasHeadB ? `if prefix_len == 0 {
-            let sb = self.scratch.len();
-            if let Some(m) = self.parse_head_seg() {
-                mid_kids.extend_from_slice(&self.scratch[sb..]);
-                self.scratch.truncate(sb);
-                mid_meta.push(m);
-                if let Some(hit) = try_hit(self, &mid_kids, &mid_meta) { return Some(hit); }
-                if passed(self) { return None; }
-            }
-        }
-        ` : ''}loop {
-            if self.pos >= self.toks.len() {
-                return try_hit(self, &mid_kids, &mid_meta);
-            }
-            let sb = self.scratch.len();
-            let meta = match self.parse_${shapeA ? 'top_entry' : 'loop_seg'}() {
-                Some(meta) => meta,
-                None => return try_hit(self, &mid_kids, &mid_meta),
-            };
-            mid_meta.push(EntryMeta { kid_count: (self.scratch.len() - sb) as u32, ..meta });
-            mid_kids.extend_from_slice(&self.scratch[sb..]);
-            self.scratch.truncate(sb);
-            if let Some(hit) = try_hit(self, &mid_kids, &mid_meta) { return Some(hit); }
-            if passed(self) { return None; }
-        }
-    }
-}
-` : '';
   const treeEqFn = `
 fn cmp_kid(nodes_a: &[Node], kids_a: &[i32], toks_a: &[Tok], kid_a: i32, nodes_b: &[Node], kids_b: &[i32], toks_b: &[Tok], kid_b: i32) -> bool {
     if (kid_a < 0) != (kid_b < 0) { return false; }
@@ -2599,67 +2443,7 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
     }
 }
 `;
-  const editParseReuse = topReuse
-    ? `        let byte_delta = self.text.len() as isize - old_text.len() as isize;
-        let reused: usize;
-        let mut live_ok = true;
-        let force_fresh = !B::SUPPORTS_SHIFT || match self.root { Some(r) => self.b.should_reclaim(r, self.baseline), None => true };
-${rsNeed('src') ? '        let text = self.text.clone();\n' : ''}        if !force_fresh {
-            let b = std::mem::take(&mut self.b);
-            let scratch = std::mem::take(&mut self.scratch);
-            let old_entries = std::mem::take(&mut self.entries);
-            let old_root = self.root.take().unwrap();
-            let nb = b.arena_len();
-            let mut p = Parser { toks: Vec::new(), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b, scratch, entries: Vec::new() };
-            if let Some((root, n)) = p.try_reuse(old_root, &old_entries, self.tk.clone(), byte_delta, old_n, prefix, suffix, self.validate) {
-                live_ok = p.b.live_after(old_root, root, nb, self.validate);
-                self.root = Some(root);
-                reused = n;
-                self.last_pos = p.pos;
-                self.b = p.b; self.scratch = p.scratch; self.keep_toks(p.toks); self.entries = p.entries;
-            } else {
-                let ntoks = self.tk.clone();
-                let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: B::default(), scratch: Vec::new(), entries: Vec::new() };
-                match p.${rsRootCall(ir)}() {
-                    Some(fr) if p.pos == p.toks.len() => {
-                        self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-                        self.b = p.b; self.scratch = p.scratch; self.keep_toks(p.toks); self.entries = p.entries; reused = 0;
-                    }
-                    _ => {
-                        self.root = None; self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-                        self.b = p.b; self.scratch = p.scratch; self.keep_toks(p.toks); self.entries = p.entries; reused = 0;
-                    }
-                }
-            }
-        } else {
-            let ntoks = self.tk.clone();
-            let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: B::default(), scratch: Vec::new(), entries: Vec::new() };
-            match p.${rsRootCall(ir)}() {
-                Some(fr) if p.pos == p.toks.len() => {
-                    self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-                    self.b = p.b; self.scratch = p.scratch; self.keep_toks(p.toks); self.entries = p.entries;
-                }
-                _ => {
-                    self.root = None; self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-                    self.b = p.b; self.scratch = p.scratch; self.keep_toks(p.toks); self.entries = p.entries;
-                }
-            }
-            reused = 0;
-        }
-        // (stream_eq also holds the alignment's check: the relex's own against the computed one)
-        let stream_eq = if self.validate { Some(align_ok && check_stream_eq(&self.text, &self.toks, &self.tk)) } else { None };
-        // (tree_eq also holds the check of the reclaim rule's kept counts against the walk's)
-        let tree_eq = if self.validate && B::SUPPORTS_TREE_EQ {
-            Some(live_ok && self.b.check_tree_eq(&self.text, self.root))
-        } else { None };
-        self.align = Some(Align { old_n, new_n, prefix, suffix, relexed, reused, stream_eq, tree_eq });`
-    : '';
-  const docTakeReuse = topReuse
-    ? ' self.entries = p.entries;'
-    : '';
-  const editParse = topReuse
-    ? editParseReuse
-    : `${rsNeed('src') ? '        let text = self.text.clone();\n' : ''}        let ntoks = self.tk.clone();
+  const editParse = `${rsNeed('src') ? '        let text = self.text.clone();\n' : ''}        let ntoks = self.tk.clone();
 ${sitesRs() ? `        // Reuse sites: the parse that adopts is the parse (what it rejects is rejected: no second
         // parse). It keeps the document's builder: the old tree's nodes are adopted where they are, and
         // the baseline stays the last fresh parse's. Nothing is adopted from a document without a
@@ -2683,15 +2467,15 @@ ${sitesRs() ? `        // Reuse sites: the parse that adopts is the parse (what 
         if !adopt { self.baseline = p.b.arena_len(); }
         self.last_pos = p.pos;
         self.b = p.b; self.scratch = p.scratch; self.keep_toks(p.toks);
-` : `        let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: B::default(), scratch: Vec::new()${reuseInit} };
+` : `        let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: B::default(), scratch: Vec::new() };
         match p.${rsRootCall(ir)}() {
             Some(fr) if p.pos == p.toks.len() => {
                 self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-                self.b = p.b; self.scratch = p.scratch; self.keep_toks(p.toks);${docTakeReuse}
+                self.b = p.b; self.scratch = p.scratch; self.keep_toks(p.toks);
             }
             _ => {
                 self.root = None; self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-                self.b = p.b; self.scratch = p.scratch; self.keep_toks(p.toks);${docTakeReuse}
+                self.b = p.b; self.scratch = p.scratch; self.keep_toks(p.toks);
             }
         }
         let reused = 0usize;
@@ -2702,10 +2486,8 @@ ${sitesRs() ? `        // Reuse sites: the parse that adopts is the parse (what 
             Some(${sitesRs() ? 'live_ok && ' : ''}self.b.check_tree_eq(&self.text, self.root))
         } else { None };
         self.align = Some(Align { old_n, new_n, prefix, suffix, relexed, reused, stream_eq, tree_eq });`;
-  const docEntriesField = topReuse ? '\n    entries: Vec<EntryMeta>,' : '';
-  const docEntriesInit = topReuse ? ', entries: Vec::new()' : '';
-  const docExtraField = `${docEntriesField}${sitesRs() ? '\n    st: Sites<B::H>,' : ''}`;
-  const docExtraInit = `${docEntriesInit}${sitesRs() ? ', st: Sites::new()' : ''}`;
+  const docExtraField = `${sitesRs() ? '\n    st: Sites<B::H>,' : ''}`;
+  const docExtraInit = `${sitesRs() ? ', st: Sites::new()' : ''}`;
   return `pub struct Edit { pub start: usize, pub end: usize, pub text: String }
 /// Packed Doc-state token (16B). kind → kid+KIND_STR; text → src[off..end];
 /// nl/lc/lb/hd packed in flags; pd/fd/td are narrow depths (paren/flow/template).
@@ -2732,8 +2514,8 @@ fn edit_pos(s: &str, p: isize) -> bool { p >= 0 && s.is_char_boundary(p as usize
 #[cold] fn edit_reject(start: isize, end: isize, n: isize) {
     panic!("edit: start {}, end {} is not a range of the text (length {})", start, end, n);
 }
-${relexFamily}${reuseFamily}
-${treeEqFn}${reuseFns}${topReuse ? '' : arenaFns}${entrySitesRs() ? entryAssertRs : ''}pub struct Doc<B: Builder = CstBuilder> {
+${relexFamily}
+${treeEqFn}${arenaFns}${entrySitesRs() ? entryAssertRs : ''}pub struct Doc<B: Builder = CstBuilder> {
     text: String,
     // The tokens twice, one tk per toks: the relex metadata (toks) and the lexer's tokens (tk), both
     // made by the scan and by the relex of an edit (relex-family.ts). A parse reads a copy of tk: the
@@ -2768,7 +2550,7 @@ impl<B: Builder + Default> Doc<B> {
     fn reparse_fresh(&mut self) {
 ${rsNeed('src') ? '        let text = self.text.clone();\n' : ''}        let ntoks = self.tk.clone();
         let b = std::mem::take(&mut self.b);
-        let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b, scratch: Vec::new()${reuseInit} };
+        let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b, scratch: Vec::new() };
 ${sitesRs() ? `        let n = p.toks.len();
         std::mem::swap(&mut p.st, &mut self.st);
         if B::SUPPORTS_SHIFT { p.st.begin(false, 0, 0, 0, 0); }
@@ -2780,11 +2562,11 @@ ${sitesRs() ? `        let n = p.toks.len();
     }` : `        match p.${rsRootCall(ir)}() {
             Some(fr) if p.pos == p.toks.len() => {
                 self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-                self.b = p.b; self.scratch = p.scratch; self.keep_toks(p.toks);${docTakeReuse}
+                self.b = p.b; self.scratch = p.scratch; self.keep_toks(p.toks);
             }
             _ => {
                 self.root = None; self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-                self.b = p.b; self.scratch = p.scratch; self.keep_toks(p.toks);${docTakeReuse}
+                self.b = p.b; self.scratch = p.scratch; self.keep_toks(p.toks);
             }
         }
     }`}
@@ -2835,7 +2617,7 @@ impl Doc<CstBuilder> {
     pub fn parse(&self) -> Option<(Parser, i32)> {
         // Fresh independent parse (does not touch Doc arena) — used by non-edit callers.
         let toks = self.tk.clone();
-        let mut p = Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text')} b: CstBuilder::default(), scratch: Vec::new()${reuseInit} };
+        let mut p = Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text')} b: CstBuilder::default(), scratch: Vec::new() };
         match p.${rsRootCall(ir)}() {
             Some(fr) if p.pos == p.toks.len() => Some((p, fr.root())),
             _ => None,
@@ -2877,11 +2659,9 @@ fn in_ctx_words(ctx: u8, t: &Tok) -> bool { ${words.map((w) => `(ctx & ${w.bit} 
 // calls among those printed by need.
 const RECOV_LIB_USES = ['ahead', 'ctx_word', 'second_in', 'match_comp', 'head_leaf_text', 'ctx', 'span_off', 'match_lit', 'match_tok', 'mark', 'call_rule', 'op_read'];
 function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB: boolean, shared: SharedAlgorithms, recovery: boolean): string {
-  const reuse = oldPlanRs(ir);
   // The Builder trait's entry methods (validate_entries, entry_meta) and CstBuilder's side of them:
-  // the public surface of a grammar with a top-level plan, printed for an entry group too.
-  const api = ir.reuse;
-  const entriesField = reuse ? '\n    entries: Vec<EntryMeta>,' : '';
+  // the public surface of a grammar with an entry group.
+  const api = entrySitesRs();
   rsMacroUses = new Set();
   rsLibUses = new Set();
   if (ir.memo?.length) rsLib('memo');
@@ -2892,10 +2672,6 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
   if (recovery) { for (const m of RECOV_LIB_USES) rsLib(m); ir.forms.buildShared.forEach((b, id) => { if (b) rsLib(`sub_${id}`); }); }
   const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
     if (r.kind === 'pratt') return prattRule(r, ir, ids, ar);
-    if (reuse && r.name === ir.entry) {
-      if (SHAPE_RS) throw new Error('rustTarget: a shape-building parser has no reuse entry (its rule functions push their nodes: rsRuleTy)');
-      return rdEntryWithReuse(r, reuse, ids, ar);
-    }
     return rdRule(r, ids, ar);
   }), ...ir.rules.filter((r): r is RdRule => sitesRs() && r.kind === 'rd' && (ENTRY_SITES_RS ? r.name === ir.entry : SITE_FORMS_RS.rules.has(r.name))).map((r) => rdRule(r, ids, ar, true, ENTRY_SITES_RS)),
     ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir)),
@@ -3050,11 +2826,11 @@ ${api ? `    /// Build EntryMeta for an entry handle; CstBuilder also stamps Nod
 /// previous parse (accepted, rejected or panicking) left in it is never observed. Generic over the
 /// builder's handle type because the scratch stack holds handles.
 pub struct Workspace<H> {
-    scratch: Vec<H>,${reuse ? '\n    entries: Vec<EntryMeta>,' : ''}
+    scratch: Vec<H>,
     lex: LexStacks,
 }
 impl<H> Default for Workspace<H> {
-    fn default() -> Self { Workspace { scratch: Vec::new(),${reuse ? ' entries: Vec::new(),' : ''} lex: LexStacks::default() } }
+    fn default() -> Self { Workspace { scratch: Vec::new(), lex: LexStacks::default() } }
 }
 
 /// Parser-side span+handle frame. Span fields are independent of H (Pratt never reads H for spans).
@@ -3090,7 +2866,7 @@ pub struct CstBuilder {
     pub nodes: Vec<Node>,
     pub kids: Vec<i32>,
     toks: Vec<Tok>,
-    ws: Workspace<i32>,${oldPlanRs(ir) || sitesRs() ? '\n    live: Live,' : ''}
+    ws: Workspace<i32>,${sitesRs() ? '\n    live: Live,' : ''}
 }
 impl CstBuilder {
     pub fn new() -> Self { Self::default() }
@@ -3103,7 +2879,7 @@ impl Builder for CstBuilder {
     fn toks_mut(&mut self) -> Option<&mut Vec<Tok>> { Some(&mut self.toks) }
     #[inline(always)]
     fn workspace_mut(&mut self) -> Option<&mut Workspace<i32>> { Some(&mut self.ws) }
-    const SUPPORTS_SHIFT: bool = ${reuse || sitesRs() ? 'true' : 'false'};
+    const SUPPORTS_SHIFT: bool = ${sitesRs() ? 'true' : 'false'};
     const SUPPORTS_TREE_EQ: bool = true;
     #[inline(always)]
     fn dummy_h() -> i32 { 0 }
@@ -3360,7 +3136,7 @@ ${SHAPE_RS ? 'pub ' : '' /* the public Doc::parse returns a Parser (rustc privat
     pk_epoch: i32,
     pk_depth: i32,` : ''}
     b: B,
-    scratch: Vec<B::H>,${entriesField}${sitesRs() ? `
+    scratch: Vec<B::H>,${sitesRs() ? `
     /// Reuse sites (parser-ir.ts SitePlan): the row table, which the recording forms write (a document's parse).
     st: Sites<B::H>,` : ''}
 }
@@ -3373,7 +3149,7 @@ impl<${rsLt()}B: Builder> Parser<${rsLt()}B> {
         if self.pos < self.toks.len() { Some(self.toks[self.pos]) } else { None }
     }
 ${rsCursorFns((f) => f === 'back')}
-${memoMethodsRs(ir)}${reuse || recovery || sitesRs() ? rsCursorFns((f) => f === 'lookEnd' || f === 'lookReset') : ''}${rsNeed('tpl_cooked') ? `
+${memoMethodsRs(ir)}${recovery || sitesRs() ? rsCursorFns((f) => f === 'lookEnd' || f === 'lookReset') : ''}${rsNeed('tpl_cooked') ? `
     /// Whether the template piece at off, its lead delimiter lead bytes, has a cooked value (the
     /// span scanner, strict: lex-family.ts tplSpan); a piece without one is recorded.
     /// The offset of the first backslash in the piece's text from off + lead that begins no escape, or -1.
@@ -3697,7 +3473,6 @@ ${matchTemplate}${lookSharedFns}${ruleFns}
 }
 
 function emitParseWithHelpers(ir: ParserIR): string {
-  const reuse = !!oldPlanRs(ir);
   return `
 // Inlined: built in the caller's frame, so the parser is never moved.
 #[inline(always)]
@@ -3711,7 +3486,7 @@ fn parse_begin<'x, ${rsLt()}B: Builder + Default>(${rsLt() ? "src: &'a str, " : 
     let ws = b.workspace_mut().map(std::mem::take).unwrap_or_default();
     b.restore((0, 0));
     let owned = std::mem::take(b);
-    ParseGuard { home: b, lex: ws.lex, p: Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('src')} b: owned, scratch: ws.scratch${reuse ? ', entries: ws.entries' : ''} } }
+    ParseGuard { home: b, lex: ws.lex, p: Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('src')} b: owned, scratch: ws.scratch } }
 }
 
 pub fn parse_with<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> Option<B::H> {
@@ -3734,7 +3509,7 @@ impl<'x, ${rsLt()}B: Builder + Default> Drop for ParseGuard<'x, ${rsLt()}B> {
         *self.home = std::mem::take(&mut self.p.b);
         if let Some(t) = self.home.toks_mut() { *t = std::mem::take(&mut self.p.toks); }
         if let Some(w) = self.home.workspace_mut() {
-            w.scratch = std::mem::take(&mut self.p.scratch);${reuse ? '\n            w.entries = std::mem::take(&mut self.p.entries);' : ''}
+            w.scratch = std::mem::take(&mut self.p.scratch);
             w.lex = std::mem::take(&mut self.lex);
         }
     }
@@ -4013,6 +3788,7 @@ export const rustTarget = defineParserTarget({
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
     const ir = portableIR(grammar, FACTS);
     ENTRY_SITES_RS = hasEntrySites(ir);
+    ENTRY_MULTI_RS = ENTRY_SITES_RS && ir.sites!.entry!.multi;
     SITES_RS = hasSites(ir) || ENTRY_SITES_RS;
     SITE_FORMS_RS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
     if (opts.shape) {
@@ -4063,14 +3839,12 @@ pub fn trivia(src: &str, a: usize, b: usize) -> Vec<isize> { lex_trivia(src, a a
 
 function emitRustLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery: boolean): string {
     const ar = buildArenaIdPlan(ir, ids);
-    const reuse = oldPlanRs(ir);
-    const shapeB = ir.reuse?.kind === 'B';
-    const reuseInit = reuse ? ', entries: Vec::new()' : '';
-    // EntryMeta: what Builder::entry_meta returns, for a grammar with entry reuse (ReusePlan); nothing
-    // reads it in a grammar without one. Kept for an entry group too: the Builder trait's
-    // validate_entries / entry_meta are part of the public surface a third-party builder implements
-    // (the document validates the entry group's rows through validate_entries).
-    const entryMetaStruct = ir.reuse ? `\n#[derive(Clone, Copy)]\nstruct EntryMeta { tok_start: u32, tok_end: u32, ext: u32, off: u32, end: u32, kid_count: u32 }\n` : '';
+    const shapeB = ir.sites?.entry?.multi === true;
+    // EntryMeta: what Builder::entry_meta returns, for a grammar with an entry group; nothing reads it
+    // in a grammar without one. The Builder trait's validate_entries / entry_meta are part of the
+    // public surface a third-party builder implements (the document validates the entry group's rows
+    // through validate_entries).
+    const entryMetaStruct = entrySitesRs() ? `\n#[derive(Clone, Copy)]\nstruct EntryMeta { tok_start: u32, tok_end: u32, ext: u32, off: u32, end: u32, kid_count: u32 }\n` : '';
     const arenaIdTables = renderArenaIdTablesRust(recovery ? withReservedRules(ar) : ar);
     return `// GENERATED by parser-ir.ts (rustTarget) — parser library for grammar "${ir.grammarName}".
 // Public API: tokenize(src) -> Result<Vec<Token>, LexError> (the lexer alone; tokens borrow only src), parse_with /
@@ -4152,7 +3926,7 @@ pub fn tokenize<'a>(src: &'a str) -> Result<Vec<Token<'a>>, LexError> {
 // The CST over a fresh arena that lives in the returned Parser (serialize with write_json).
 // Library callers use parse_with / Doc.
 fn parse(src: &str) -> Option<(Parser, i32)> {
-    let mut p = Parser { toks: lex(src), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('src')} b: CstBuilder::default(), scratch: Vec::new()${reuseInit} };
+    let mut p = Parser { toks: lex(src), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('src')} b: CstBuilder::default(), scratch: Vec::new() };
     match p.${rsRootCall(ir)}() {
         Some(fr) if p.pos == p.toks.len() => Some((p, fr.root())),
         _ => None,
@@ -4379,10 +4153,10 @@ pub struct TotalDoc {
     text: String, toks: Vec<AlignMeta>, tk: Vec<Tok>, lex_err: Option<LexError>, hard: Option<LexErr>, align: Option<TotalAlign>, validate: bool,
     // the tree in b: the strict parse's (root; no diagnostic, so the next edit may reuse it, as
     // Doc's), or else the total parse's (rtree)
-    b: CstBuilder, scratch: Vec<i32>,${oldPlanRs(ir) ? ' entries: Vec<EntryMeta>,' : ''}${sitesRs() ? ' st: Sites<i32>,' : ''} root: Option<i32>, baseline: usize, rtree: Option<i32>,
+    b: CstBuilder, scratch: Vec<i32>,${sitesRs() ? ' st: Sites<i32>,' : ''} root: Option<i32>, baseline: usize, rtree: Option<i32>,
     errs: Vec<Diagnostic>, strict: Option<Diagnostic>,
     // soft: the total lex found an error it continued past; its strict error (strict_of) is computed when asked
-    soft: bool, soft_strict: Option<Diagnostic>,${oldPlanRs(ir) || sitesRs() ? `
+    soft: bool, soft_strict: Option<Diagnostic>,${sitesRs() ? `
     // whether the reclaim rule's kept counts equalled the walk's at the last edit that moved them (validate)
     live_ok: bool,` : ''}
 }
@@ -4391,7 +4165,7 @@ impl TotalDoc {
         let (toks, tk, err) = scan_meta_toks_total(&text);
         let lex_err = err.map(|e| lex_error(&text, e));
         let (toks, tk) = if lex_err.is_some() { (Vec::new(), Vec::new()) } else { (toks, tk) };
-        let mut d = TotalDoc { text, toks, tk, lex_err, hard: err, align: None, validate: false, b: CstBuilder::default(), scratch: Vec::new(),${oldPlanRs(ir) ? ' entries: Vec::new(),' : ''}${sitesRs() ? ' st: Sites::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, soft: false, soft_strict: None${oldPlanRs(ir) || sitesRs() ? ', live_ok: true' : ''} };
+        let mut d = TotalDoc { text, toks, tk, lex_err, hard: err, align: None, validate: false, b: CstBuilder::default(), scratch: Vec::new(),${sitesRs() ? ' st: Sites::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, soft: false, soft_strict: None${sitesRs() ? ', live_ok: true' : ''} };
         d.reparse(None);
         d
     }
@@ -4438,14 +4212,14 @@ ${shared.relexTakes(ir) ? `        // a malformed edit panics here, while the do
         self.text = text;
         let relexed = if err.is_some() { 0 } else { n as usize };
         let reused = self.reparse(Some((&old_text, old_n, prefix, suffix)));
-        let stream_eq = if !self.validate { None } else if self.lex_err.is_some() { Some(scan_meta_toks_total(&self.text).2.is_some()) } else { Some(align_ok${oldPlanRs(ir) || sitesRs() ? ' && self.live_ok' : ''} && check_stream_eq_total(&self.text, &self.toks, &self.tk)) };
+        let stream_eq = if !self.validate { None } else if self.lex_err.is_some() { Some(scan_meta_toks_total(&self.text).2.is_some()) } else { Some(align_ok${sitesRs() ? ' && self.live_ok' : ''} && check_stream_eq_total(&self.text, &self.toks, &self.tk)) };
         self.align = Some(TotalAlign { old_n, new_n: self.toks.len(), relexed, reused, stream_eq });
     }
     fn keep(&mut self, b: CstBuilder, toks: Vec<Tok>) { self.b = b; if let Some(s) = self.b.toks_mut() { *s = toks; } }
     /// Parses the document's tokens after the text old (its token count, the tokens kept at its start
     /// and at its end) changed into its text: the top-level entries it reused.
-    fn reparse(&mut self, ${oldPlanRs(ir) || sitesRs() ? 'old' : '_old'}: Option<(&str, usize, usize, usize)>) -> usize {
-        ${oldPlanRs(ir) || sitesRs() ? 'let old_root = self.root.take();\n        self.live_ok = true;' : 'self.root = None;'}
+    fn reparse(&mut self, ${sitesRs() ? 'old' : '_old'}: Option<(&str, usize, usize, usize)>) -> usize {
+        ${sitesRs() ? 'let old_root = self.root.take();\n        self.live_ok = true;' : 'self.root = None;'}
         self.rtree = None; self.errs = Vec::new(); self.strict = None; self.soft = false; self.soft_strict = None;
         if let Some(e) = self.hard {
             // parse_total's: no root, and parse()'s error (the strict lex's)
@@ -4460,23 +4234,7 @@ ${shared.relexTakes(ir) ? `        // a malformed edit panics here, while the do
         let lexd = lex_diagnostics(&text, &toks);
         self.soft = !lexd.is_empty() || toks.iter().any(|t| t.kid == 0 && t.lid == 0);
         if !self.soft {
-            // the strict parse as Doc::edit runs it: the old tree's entries reused, or a fresh parse${oldPlanRs(ir) ? `
-            if let (Some(r), Some((old_text, old_n, prefix, suffix))) = (old_root, old) {
-                if !self.b.should_reclaim(r, self.baseline) {
-                    let byte_delta = text.len() as isize - old_text.len() as isize;
-                    let b = std::mem::take(&mut self.b);
-                    let scratch = std::mem::take(&mut self.scratch);
-                    let old_entries = std::mem::take(&mut self.entries);
-                    let nb = b.arena_len();
-                    let mut p = Parser { toks: Vec::new(), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b, scratch, entries: Vec::new() };
-                    if let Some((root, n)) = p.try_reuse(r, &old_entries, toks.clone(), byte_delta, old_n, prefix, suffix, self.validate) {
-                        self.live_ok = p.b.live_after(r, root, nb, self.validate);
-                        self.root = Some(root); self.scratch = p.scratch; self.entries = p.entries;
-                        self.keep(p.b, p.toks);
-                        return n;
-                    }
-                }
-            }` : ''}
+            // the strict parse as Doc::edit runs it: the old tree's entries reused, or a fresh parse
 ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before the edit adopted from, in its builder
             let mut edit: Option<(usize, usize, isize, isize)> = None;
             if let (Some(r), Some((old_text, old_n, prefix, suffix))) = (old_root, old) {
@@ -4501,18 +4259,18 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
                 return n;
             }
             self.strict = Some(rejected(&p, &text, entry_ok));
-` : `            let mut p = Parser { toks: toks.clone(), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: CstBuilder::default(), scratch: Vec::new()${oldPlanRs(ir) ? ', entries: Vec::new()' : ''} };
+` : `            let mut p = Parser { toks: toks.clone(), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: CstBuilder::default(), scratch: Vec::new() };
             let fr = p.parse_${ir.entry}();
             let entry_ok = fr.is_some();
             if let Some(fr) = fr { if p.pos == p.toks.len() {
-                self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.scratch = p.scratch;${oldPlanRs(ir) ? ' self.entries = p.entries;' : ''}
+                self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.scratch = p.scratch;
                 self.keep(p.b, p.toks);
                 return 0;
             } }
             self.strict = Some(rejected(&p, &text, entry_ok));
 `}        }
         // the recovery (a soft text's strict run is here: it may accept)
-        let mut p = Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: CstBuilder::default(), scratch: Vec::new()${oldPlanRs(ir) ? ', entries: Vec::new()' : ''} };
+        let mut p = Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&text')} b: CstBuilder::default(), scratch: Vec::new() };
         let (h, errs) = if self.soft { let (h, errs, _, _) = total_toks(&mut p, &text, true, lexd); (h, errs) } else { let (h, errs, _) = recover_toks(&mut p, &text, lexd); (h, errs) };
         self.rtree = h; self.errs = errs; self.scratch = p.scratch;
         self.keep(p.b, p.toks);
@@ -4535,7 +4293,7 @@ pub fn parse_total<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (Option
 /// The strict error of src, from the parser of the run that rejected it. The examined extent is the
 /// furthest of every top-level entry's (look_end holds the last one's).
 fn rejected<'a, B: Builder>(p: &Parser<'a, B>, src: &str, entry_ok: bool) -> Diagnostic {
-    let ${oldPlanRs(ir) ? 'mut ' : ''}look = p.look_end();${oldPlanRs(ir) ? '\n    for m in &p.entries { if m.ext as usize > look { look = m.ext as usize; } }' : ''}
+    let look = p.look_end();
     diagnostic_of(src, reject_diag(&p.toks, p.pos, entry_ok, look${tplCookedUsed(ir) ? ', p.tf, p.tq' : ''}))
 }
 /// parse()'s error of a text a total lex found an error in: the strict lex's, or the strict parse's
@@ -4556,7 +4314,7 @@ ${tplCookedUsed(ir) ? '    p.tf = -1;\n' : ''}    let fr = p.parse_${ir.entry}()
     p.scratch.clear();
     p.pos = 0;
     p.look_reset();
-    p.capped = false; p.form = 0; p.tail = false; p.ctx = 0;${oldPlanRs(ir) ? '\n    p.entries.clear();' : ''}
+    p.capped = false; p.form = 0; p.tail = false; p.ctx = 0;
     d
 }
 /// parse_total and the work its recovery took: the steps it interpreted, the attempts it made, the

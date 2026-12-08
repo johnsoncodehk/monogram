@@ -1,6 +1,6 @@
 // Gate: LOOKAHEAD EXTENT. An incremental Doc keeps an old top-level entry (a statement, an
 // envspec line) only when the edit starts at or after the entry's recorded extent `ext`
-// (the reuse driver, tryReuse: `ext <= prefix`). So `ext` must be at least one past the furthest
+// (reuse-family.ts siteSeek / siteRun: `ext <= prefix`). So `ext` must be at least one past the furthest
 // token the parse of that entry examined: an extent that is too small keeps a stale entry (the
 // tree then differs from a fresh parse only on the inputs where that token mattered), and one
 // that is too large throws away an entry the edit cannot affect.
@@ -49,8 +49,8 @@ const HAS_RUST = have('rustc', ['--version']);
 if (!HAS_GO) console.log('  go: (toolchain absent — skipped)');
 if (!HAS_RUST) console.log('  rust: (toolchain absent — skipped)');
 
-// Grammars whose entry rule the portable targets split into reusable entries (topReusePlan:
-// shape A `star(rule | alt(rule…))`, shape B newline-led segments).
+// Grammars with an entry group of reuse sites (parser-ir.ts EntryGroup: plan A `star(rule | alt(rule…))`,
+// plan B a head and newline-led segments).
 // `files`: more inputs than the parity corpus (whose envspec inputs are mostly one line).
 const ENV = ['A=1\nB=2\nC=3', 'A=fn(1,\n2)\nB=3\nC=4', 'A=1\n# note\nB=2\n\n\nC=3', 'X\nA=1\nB=fn(a,\nb)\nC=3', Array.from({ length: 12 }, (_, i) => `K${i}=${i}`).join('\n')];
 const ENVTPL = ['A=`x${B}y`\nC=2', 'A=fn(`a`,\nb)\nB=`q${r}s`\nC=1', 'A=1\nB=`z`\nC=`a${b}c${d}e`'];
@@ -82,10 +82,12 @@ const GUARDS: { test: string; index: string; past?: true }[] = [
 // which that operand consumed: within the extent already, so it needs no note; and the token
 // tests' read, after their guard (noted above).
 const READS = new Set(['toks[pos]', 'toks[pos + 1]', 'toks[j]', 'toks[save]', 'toks[i]']);
-// The iteration of the entry repetition in a TS parser with an entry group: the function its site calls.
-const entryGroupIter = (lib: string): string | null => (lib.includes('\nfunction siteSeek(') ? /\b_site\((\w+), 1\)/.exec(lib)![1]! : null);
-function oracleSource(lib: string, shapeB: boolean): string {
-  const iter = entryGroupIter(lib);
+// The iteration of the entry repetition in a TS parser's entry group, and plan B's head (null
+// without one): the functions their sites call (parser-ir.ts ENTRY_GID, ENTRY_HEAD_GID).
+const entryGroupIter = (lib: string): string => /\b_site\((\w+), 1\)/.exec(lib)?.[1] ?? (() => { throw new Error('oracle: no entry group in the TS parser'); })();
+const entryGroupHead = (lib: string): string | null => /\b_site\((\w+), 2\)/.exec(lib)?.[1] ?? null;
+function oracleSource(lib: string): string {
+  const iter = entryGroupIter(lib), head = entryGroupHead(lib);
   // The parse engine the oracle runs: from the parser state to the library entry (the engine
   // and its builder protocol, run with the CST builder). A grammar without '>' composites has no
   // `j` guard; peek's guard is always there.
@@ -97,34 +99,30 @@ function oracleSource(lib: string, shapeB: boolean): string {
   const left = engine.match(/\btoks(\.length|\[[^\]]*\])/g) ?? [];
   const stray = left.filter((x) => !READS.has(x));
   if (stray.length) throw new Error(`oracle: unguarded token-array access in the parse engine: ${[...new Set(stray)].join(', ')}`);
-  const reruns = shapeB
-    ? `const n = (e === ents[0] && __isHead() ? parseHeadSegW() : parseLoopSegW()) !== null;`
-    : `const n = ${iter ?? 'parseTopOneW'}();`;
-  // The entries of an accepted parse. Entry group: the root's children, one per iteration; they
-  // partition the tokens, so an entry runs from its first token to the next one's.
-  const entsOf = iter === null
-    ? `if (parseTokens(all) === null) return null;
-  const ents = _entries.map((e) => ({ ...e }));`
-    : `const root = parseTokens(all) as any;
+  const reruns = `const n = ${head === null ? `${iter}()` : `(e.head ? ${head} : ${iter})()`};`;
+  // The entries of an accepted parse, read off the root's children: they partition the tokens, so an
+  // entry runs from its first token to the next one's. Plan A: one child per iteration. Plan B: an
+  // iteration starts at its loop token, a root leaf (the CST keeps it), and a first child that is a
+  // node is the head.
+  const entsOf = `const root = parseTokens(all) as any;
   if (root === null) return null;
-  const ents: { tokStart: number; tokEnd: number }[] = [];
+  const starts: number[] = [];
+  let headFirst = false;
   for (let i = 0, k = 0; i < root.children.length; i++) {
-    const tokStart = k;
-    if (i + 1 < root.children.length) while (all[k]!.off < root.children[i + 1].offset) k++; else k = all.length;
-    ents.push({ tokStart, tokEnd: k });
-  }`;
+    const c = root.children[i];${head === null ? '' : `
+    if ('rule' in c) { if (i === 0) headFirst = true; else continue; }`}
+    while (all[k]!.off < c.offset) k++;
+    starts.push(k);
+  }
+  const ents = starts.map((tokStart, j) => ({ tokStart, tokEnd: j + 1 < starts.length ? starts[j + 1]! : all.length, head: j === 0 && headFirst }));`;
   return `${lib.slice(0, a)}
 let _seen = 0;
 function _saw(i: number): boolean { if (i + 1 > _seen) _seen = i + 1; return i < toks.length; }
 ${engine}${lib.slice(b)}
-// Shape B: entry 0 is the head segment when the source does not start with the loop token.
-let __headFirst = false;
-function __isHead(): boolean { return __headFirst; }
 export function __oracle(src: string): [number, number, number][] | null {
   ${/\nlet _src\b/.test(lib) ? '_src = src;' : '// (no rule of this grammar reads the source text: the module has no _src)'}
   const all = lex(src);
   ${entsOf}
-  ${shapeB ? `__headFirst = ents.length > 0 && !(all.length > 0 && all[0]!.kid === ${'__LOOP_KID__'});` : ''}
   const out: [number, number, number][] = [];
   for (const e of ents) {
     toks = all; pos = e.tokStart; _seen = 0; _n = 0;
@@ -139,18 +137,8 @@ export function __oracle(src: string): [number, number, number][] | null {
 }
 
 // ── What each target records ──
-const TS_PROBE = `
-const __id = { leaf: () => 1, node: () => 1, shift: (h: number) => h };
-const __ents = (es: EntryMeta[]) => es.map((e) => [e.tokStart, e.tokEnd, e.ext] as [number, number, number]);
-export function __fresh(src: string) { return parse(src) === null ? null : __ents(_entries); }
-export function __freshW(src: string) { return parseWith(src, __id) === null ? null : __ents(_entries); }
-export function __edit(s: { init: string; batches: [number, number, string][][] }, w: boolean) {
-  const doc = w ? createDoc(s.init, { builder: __id as any }) : createDoc(s.init);
-  for (const b of s.batches) doc.edit(b.map(([start, end, text]) => ({ start, end, text })));
-  return doc.root() === null ? null : __ents((doc as any).__entries());
-}
-`;
-// Entry group: the rows of the document's table (reuse-family.ts: tokStart, tokEnd, ext are a row's first three ints).
+// The rows of the document's table that are a site's (reuse-family.ts: tokStart, tokEnd, ext are a
+// row's first three ints, the row id its ninth; a slot row, id 0, is part of the head row after it).
 const TS_PROBE_ROWS = `
 const __id = { leaf: () => 1, node: () => 1, shift: (h: number) => h };
 const __doc = (src: string, w: boolean) => (w ? createDoc(src, { builder: __id as any }) : createDoc(src));
@@ -166,8 +154,7 @@ function tsProbeSource(lib: string): string {
   const hook = '    align(): Align | null { return align; },';
   const n = lib.split(hook).length - 1;
   if (n !== 1) throw new Error(`probe: expected the Doc object (1 hook), found ${n}`);
-  if (entryGroupIter(lib) !== null) return lib.split(hook).join(`${hook}\n    __entries(): [number, number, number][] { const out: [number, number, number][] = []; if (st.tb !== null) for (let r = 0, o = 0; r < st.th.length; r++, o += ${SITE_W}) out.push([st.tb[o]!, st.tb[o + 1]!, st.tb[o + 2]!]); return out; },`) + TS_PROBE_ROWS;
-  return lib.split(hook).join(`${hook}\n    __entries(): EntryMeta[] { return entries; },`) + TS_PROBE;
+  return lib.split(hook).join(`${hook}\n    __entries(): [number, number, number][] { const out: [number, number, number][] = []; if (st.tb !== null) for (let r = 0, o = 0; r < st.th.length; r++, o += ${SITE_W}) if (st.tb[o + 8] !== 0) out.push([st.tb[o]!, st.tb[o + 1]!, st.tb[o + 2]!]); return out; },`) + TS_PROBE_ROWS;
 }
 const GO_PROBE = `package main
 
@@ -182,14 +169,6 @@ import (
 // The builder (parserW) engine, driven by a builder that shifts (so a Doc edit reuses entries)
 // and keeps every node (so its entries are the CST's): the CST builder behind another type.
 type wrapCst struct{ *CstBuilder }
-
-
-func ents(es []EntryMeta, ok bool) string {
-	if !ok { return "-" }
-	parts := make([]string, len(es))
-	for i, e := range es { parts[i] = fmt.Sprintf("%d,%d,%d", e.TokStart, e.TokEnd, e.Ext) }
-	return strings.Join(parts, ";")
-}
 
 // A lexer error panics: that input has no entries.
 func guarded(f func() string) (r string) {
@@ -228,23 +207,20 @@ func main() {
 	os.Stdout.WriteString(out.String())
 }
 `;
-// An entry group of reuse sites (Go: siteIter): the extents are the rows of the document's table
-// (siteDoc; ext is a row's third int), the builder Doc's too (wrapCst shifts, so it records).
-const goProbe = (src: string): string => (src.includes('\nfunc (p *engine) siteIter(')
-  ? GO_PROBE.replace('ENTS_D', 'rowsOf(&d.st, d.Root() >= 0)').replace('ENTS_W', 'rowsOf(&w.st, cst != "-")') + `
+// An entry group of reuse sites (Go: siteIter): the extents are the site rows of the document's table
+// (siteDoc; ext is a row's third int, the row id its ninth: a slot row, id 0, is not a site's), the builder Doc's too (wrapCst shifts, so it records).
+const goProbe = (src: string): string => {
+  if (!src.includes('\nfunc (p *engine) siteIter(')) throw new Error('probe: the Go parser has no entry group (siteIter)');
+  return GO_PROBE.replace('ENTS_D', 'rowsOf(&d.st, d.Root() >= 0)').replace('ENTS_W', 'rowsOf(&w.st, cst != "-")') + `
 func rowsOf(st *siteDoc, ok bool) string {
 	if !ok { return "-" }
-	parts := make([]string, len(st.th))
-	for r := range st.th { o := r * ${SITE_W}; parts[r] = fmt.Sprintf("%d,%d,%d", st.tb[o], st.tb[o+1], st.tb[o+2]) }
+	parts := []string{}
+	for r := range st.th { o := r * ${SITE_W}; if st.tb[o+8] != 0 { parts = append(parts, fmt.Sprintf("%d,%d,%d", st.tb[o], st.tb[o+1], st.tb[o+2])) } }
 	return strings.Join(parts, ";")
 }
-`
-  : GO_PROBE.replace('ENTS_D', 'ents(d.entries, d.Root() >= 0)').replace('ENTS_W', 'ents(w.entries, cst != "-")'));
+`;
+};
 const RUST_PROBE = `
-fn ents(es: &[EntryMeta], ok: bool) -> String {
-    if !ok { return "-".to_string(); }
-    es.iter().map(|e| format!("{},{},{}", e.tok_start, e.tok_end, e.ext)).collect::<Vec<_>>().join(";")
-}
 fn main() {
     use std::io::Read;
     let mut src = String::new();
@@ -269,14 +245,15 @@ fn main() {
 
 // An entry group of reuse sites (Rust: site_iter): the extents are the rows of the document's table
 // (Sites; ext is a row's third int).
-const rustProbe = (src: string): string => (src.includes('\n    fn site_iter(')
-  ? RUST_PROBE.replace(/\nfn ents\([\s\S]*?\n}\n/, '\n').replace('ENTS_D', 'rows_of(&d.st, d.root.is_some())') + `
+const rustProbe = (src: string): string => {
+  if (!src.includes('\n    fn site_iter(')) throw new Error('probe: the Rust parser has no entry group (site_iter)');
+  return RUST_PROBE.replace('ENTS_D', 'rows_of(&d.st, d.root.is_some())') + `
 fn rows_of<H>(st: &Sites<H>, ok: bool) -> String {
     if !ok { return "-".to_string(); }
-    (0..st.th.len()).map(|r| { let o = r * ${SITE_W}; format!("{},{},{}", st.tb[o], st.tb[o + 1], st.tb[o + 2]) }).collect::<Vec<_>>().join(";")
+    (0..st.th.len()).map(|r| r * ${SITE_W}).filter(|&o| st.tb[o + 8] != 0).map(|o| format!("{},{},{}", st.tb[o], st.tb[o + 1], st.tb[o + 2])).collect::<Vec<_>>().join(";")
 }
-`
-  : RUST_PROBE.replace('ENTS_D', 'ents(&d.entries, d.root.is_some())'));
+`;
+};
 /** UTF-16 edit batches → the UTF-8 byte offsets go/rust Doc.edit takes. */
 function toUtf8(s: Session): Session {
   const u8 = (t: string, i: number) => Buffer.byteLength(t.slice(0, i), 'utf8');
@@ -340,14 +317,7 @@ for (const g of GRAMMARS) {
   const dir = `${TMP}/${g.name}`;
   mkdirSync(dir, { recursive: true });
   const lib = emitParser(grammar, tsTarget);
-  const shapeB = /\nfunction parseLoopSegW\(/.test(lib);
-  let oracleSrc = oracleSource(lib, shapeB);
-  if (shapeB) {
-    const m = lib.match(/function parseLoopSegW\(\)[^]*?!matchTokW\((\d+)\)/);
-    if (!m) throw new Error('oracle: shape-B loop token not found');
-    oracleSrc = oracleSrc.replace('__LOOP_KID__', m[1]!);
-  }
-  writeFileSync(`${dir}/oracle.ts`, oracleSrc);
+  writeFileSync(`${dir}/oracle.ts`, oracleSource(lib));
   writeFileSync(`${dir}/probe.ts`, tsProbeSource(lib));
   const oracle = await import(`${dir}/oracle.ts`) as { __oracle(src: string): Ent[] | null };
   const probe = await import(`${dir}/probe.ts`) as {
