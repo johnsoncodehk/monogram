@@ -198,6 +198,9 @@ function rawEdit(rnd: (n: number) => number, P: Pools, lib: TsLib, text: string,
   return [start, end, kind < 8 ? '' : pick(rnd, P.ins)];
 }
 const PAIRS: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
+// the kind of the last edit unitEdit made (the run counts the kinds it applied)
+let unitKind = '';
+const as = (kind: string, e: Edit): Edit => { unitKind = kind; return e; };
 function unitEdit(rnd: (n: number) => number, P: Pools, lib: TsLib, text: string, log: Edit[], undo: Edit[]): Edit {
   const lines = [0];
   for (let i = text.indexOf('\n'); i >= 0 && i + 1 < text.length; i = text.indexOf('\n', i + 1)) lines.push(i + 1);
@@ -205,16 +208,16 @@ function unitEdit(rnd: (n: number) => number, P: Pools, lib: TsLib, text: string
   let toks: ReturnType<TsLib['tokenize']> = [];
   try { toks = lib.tokenize(text); } catch { /* a text that does not lex: the line edits only */ }
   const kind = rnd(log.length ? 7 : 6);
-  if (kind === 6) return undo[undo.length - 1]!;
+  if (kind === 6) return as('undo', undo[undo.length - 1]!);
   if (kind <= 2 || toks.length === 0) {
     const i = rnd(lines.length);
-    if (kind === 0 || lines.length < 2) return [lines[i]!, lines[i]!, pick(rnd, P.units)];
+    if (kind === 0 || lines.length < 2) return as('unit insert', [lines[i]!, lines[i]!, pick(rnd, P.units)]);
     const a = Math.min(i, lines.length - 2), b = Math.min(lines.length - 1, a + 1 + rnd(2));
-    return [lines[a]!, lines[b]!, kind === 1 ? '' : pick(rnd, P.units)];
+    return as(kind === 1 ? 'unit delete' : 'unit replace', [lines[a]!, lines[b]!, kind === 1 ? '' : pick(rnd, P.units)]);
   }
   if (kind === 3) {
     const cand = toks.filter((t) => P.byKind.has(t.kind));
-    if (cand.length) { const t = pick(rnd, cand); return [t.off, t.end, pick(rnd, P.byKind.get(t.kind)!)]; }
+    if (cand.length) { const t = pick(rnd, cand); return as('token', [t.off, t.end, pick(rnd, P.byKind.get(t.kind)!)]); }
   }
   if (kind === 5) {
     const opens = toks.map((t, i) => i).filter((i) => PAIRS[toks[i]!.text]);
@@ -224,27 +227,27 @@ function unitEdit(rnd: (n: number) => number, P: Pools, lib: TsLib, text: string
       for (; j < toks.length; j++) { const x = toks[j]!.text; if (x === o) depth++; else if (x === PAIRS[o]) { if (--depth === 0) break; } }
       if (j < toks.length) {
         const a = toks[i]!, z = toks[j]!, w = rnd(3);
-        return w === 0 ? [z.end, z.end, text.slice(a.off, z.end)] : w === 1 ? [a.off, z.end, ''] : [a.end, z.off, ''];
+        return as('pair', w === 0 ? [z.end, z.end, text.slice(a.off, z.end)] : w === 1 ? [a.off, z.end, ''] : [a.end, z.off, '']);
       }
     }
   }
   // whitespace: insert a space or a newline at a token's edge, or delete one whitespace character between tokens
   const i = rnd(toks.length), t = toks[i]!;
-  if (rnd(2) === 0) { const at = rnd(2) ? t.off : t.end; return [at, at, rnd(2) ? ' ' : '\n']; }
+  if (rnd(2) === 0) { const at = rnd(2) ? t.off : t.end; return as('space', [at, at, rnd(2) ? ' ' : '\n']); }
   const gapEnd = i + 1 < toks.length ? toks[i + 1]!.off : text.length;
   const ws = [];
   for (let k = t.end; k < gapEnd; k++) if (/\s/.test(text[k]!)) ws.push(k);
-  if (ws.length) { const k = pick(rnd, ws); return [k, k + 1, '']; }
-  return [t.end, t.end, ' '];
+  if (ws.length) { const k = pick(rnd, ws); return as('space', [k, k + 1, '']); }
+  return as('space', [t.end, t.end, ' ']);
 }
 
 // ── the run ──
-type Stats = { sessions: number; edits: number; valid: number; vv: number; reused: number; reusedVv: number; totalReused: number; ms: number; mismatch?: Repro };
+type Stats = { kinds: Record<string, number>; sessions: number; edits: number; valid: number; vv: number; reused: number; reusedVv: number; totalReused: number; ms: number; mismatch?: Repro };
 function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: number, perSession: number, seconds: number, sessions: Session[]): Stats {
   // one stream per grammar and mode, from the seed
   let st = (seed ^ [...`${g}/${mode}`].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), 2166136261)) >>> 0;
   const rnd = (n: number) => { st = (Math.imul(st, 1664525) + 1013904223) >>> 0; return Math.floor(st / 4294967296 * n); };
-  const S: Stats = { sessions: 0, edits: 0, valid: 0, vv: 0, reused: 0, reusedVv: 0, totalReused: 0, ms: 0 };
+  const S: Stats = { kinds: {}, sessions: 0, edits: 0, valid: 0, vv: 0, reused: 0, reusedVv: 0, totalReused: 0, ms: 0 };
   const t0ms = Date.now();
   while (S.edits < edits && Date.now() - t0ms < seconds * 1000) {
     S.sessions++;
@@ -263,13 +266,16 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
       let e: Edit, fresh: unknown;
       if (mode === 'raw') e = rawEdit(rnd, P, lib, docs.text, log, undo);
       else {
-        // up to 8 candidates: the first whose text a fresh parse accepts
+        // up to 8 candidates: the first whose text a fresh parse accepts; one edit in ten is the first
+        // candidate as it comes, so a session also passes through broken texts and back
+        const tries = rnd(10) === 0 ? 1 : 8;
         for (let c = 0; ; c++) {
           e = unitEdit(rnd, P, lib, docs.text, log, undo);
           const next = docs.text.slice(0, e[0]) + e[2] + docs.text.slice(e[1]);
           fresh = freshOf(lib, next);
-          if (fresh !== null || c === 7) break;
+          if (fresh !== null || c === tries - 1) break;
         }
+        S.kinds[unitKind] = (S.kinds[unitKind] ?? 0) + 1;
       }
       log.push(e!);
       undo.push([e![0], e![0] + e![2].length, docs.text.slice(e![0], e![1])]);
@@ -341,7 +347,7 @@ for (const g of grammars) {
   for (const mode of modes) {
     const s = fuzz(g, lib, P, mode, seed, edits, perSession, seconds, sessions);
     const per = (n: number, d: number) => (d ? (n / d).toFixed(2) : '-');
-    console.log(`${g.padEnd(20)} ${mode.padEnd(5)} seed ${seed}: ${s.sessions} sessions, ${s.edits} edits in ${(s.ms / 1000).toFixed(1)} s; valid after ${(100 * s.valid / Math.max(1, s.edits)).toFixed(1)}%, valid→valid ${s.vv}; reused per edit strict ${per(s.reused, s.edits)} (valid→valid ${per(s.reusedVv, s.vv)}), total ${per(s.totalReused, s.edits)}${s.mismatch ? '  MISMATCH' : ''}`);
+    console.log(`${g.padEnd(20)} ${mode.padEnd(5)} seed ${seed}: ${s.sessions} sessions, ${s.edits} edits in ${(s.ms / 1000).toFixed(1)} s; valid after ${(100 * s.valid / Math.max(1, s.edits)).toFixed(1)}%, valid→valid ${s.vv}; reused per edit strict ${per(s.reused, s.edits)} (valid→valid ${per(s.reusedVv, s.vv)}), total ${per(s.totalReused, s.edits)}${mode === 'valid' ? `; kinds ${Object.entries(s.kinds).sort().map(([k, n]) => `${k} ${n}`).join(', ')}` : ''}${s.mismatch ? '  MISMATCH' : ''}`);
     if (s.mismatch) {
       repros.push(s.mismatch);
       console.log(`  REPRO ${JSON.stringify(s.mismatch)}`);
