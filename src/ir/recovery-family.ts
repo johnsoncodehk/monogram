@@ -257,8 +257,9 @@ export const TEXT_EXTERNS: Fn[] = [textExt('litText'), textExt('kindText'), text
 // shifted left by the context bits, plus the context in force: riWinSet).
 // RM_B0: where the bars of the scope in force begin (a scope inside another keeps the outer one's
 // below its own: riAttempts); RM_CUR: the attempt in force (the measure memo holds one attempt's outcomes);
-// RM_D0: the scope in force is in its descent (riAttempts), its descent bars begin at index RM_D0 - 1 (0: it is not).
-export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_B0 = 8, RM_CUR = 9, RM_D0 = 10, RM_BARS = 11, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
+// RM_D0: the scope in force is in its descent (riAttempts), its descent bars begin at index RM_D0 - 1 (0: it is not);
+// RM_BF: the bars below this token are spent in the attempt in force (riLoop: an element that held them was taken as a scope).
+export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_B0 = 8, RM_CUR = 9, RM_D0 = 10, RM_BF = 11, RM_BARS = 12, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
 export const ST_CAPPED = 0, ST_FORM = 1, ST_TAIL = 2, ST_CTX = 3;
 // A markup grammar's element-name register (ContainerPlan; the index of the element's name token).
 export const ST_MK = 4;
@@ -1103,9 +1104,10 @@ const riRmDrop = method('riRmDrop', [['a', 'int'], ['b', 'int']], [], [
   while_(lt(v('i'), v('ln')), [run('enRmSet', sub(add(v('a'), v('i')), v('b')), call('enRm', v('i'))), inc('i')]),
   run('enRmCut', sub(v('ln'), sub(v('b'), v('a')))),
 ]);
-// Whether a bar lies in [lo, hi].
+// Whether a bar lies in [lo, hi] (one not spent: RM_BF).
 const riBarIn = method('riBarIn', [['lo', 'int'], ['hi', 'int']], ['bool'], [
   let_('nb', rm(RM_NB)),
+  if_(lt(v('lo'), rm(RM_BF)), [set('lo', rm(RM_BF))]),
   let_('i', rm(RM_B0)),
   while_(lt(v('i'), v('nb')), [
     let_('b', call('enRm', add(n(RM_BARS), v('i')))),
@@ -1445,6 +1447,7 @@ const riAttemptsOf = (measure: boolean, whole: boolean): Fn => method('riAttempt
   let_('pr0', rm(RM_PROBE)),
   let_('cur0', rm(RM_CUR)),
   let_('dz0', rm(RM_D0)),
+  let_('bf0', rm(RM_BF)),
   // (the measure memo holds one attempt's outcomes: a pass open in the outer attempt reads none of this scope's)
   ...(measure ? [let_('md', n(0)), if_(gt(call('enMoLen'), n(0)), [set('md', mo(n(MO_DEPTH))), run('enMoSet', n(MO_DEPTH), n(0))])] : []),
   run('enRmSet', n(RM_B0), v('nb0')), run('enRmSet', n(RM_D0), n(0)),
@@ -1453,7 +1456,7 @@ const riAttemptsOf = (measure: boolean, whole: boolean): Fn => method('riAttempt
   // (the try that gave f was this scope's attempt 0)
   if_(and(ge(v('f'), n(0)), lt(v('nb0'), n(RM_MAX_BARS))), [run('enRmSet', add(n(RM_BARS), v('nb0')), v('f')), run('enRmSet', n(RM_NB), add(v('nb0'), n(1))), run('enRmSet', n(RM_ATT), add(rm(RM_ATT), n(1))), set('na', n(1))]),
   while_(tru, [
-    run('enRmSet', n(RM_FAIL), n(-1)), run('enRmSet', n(RM_PROBE), n(-1)),
+    run('enRmSet', n(RM_FAIL), n(-1)), run('enRmSet', n(RM_PROBE), n(-1)), run('enRmSet', n(RM_BF), n(0)),
     run('enRmSet', n(RM_ATT), add(rm(RM_ATT), n(1))),
     run('enRmSet', n(RM_CUR), rm(RM_ATT)),
     inc('na'),
@@ -1473,7 +1476,7 @@ const riAttemptsOf = (measure: boolean, whole: boolean): Fn => method('riAttempt
       run('enRmSet', n(RM_NB), add(v('nb'), n(1))),
     ]),
   ]),
-  run('enRmSet', n(RM_NB), v('nb0')), run('enRmSet', n(RM_B0), v('b0')), run('enRmSet', n(RM_FAIL), v('f0')), run('enRmSet', n(RM_PROBE), v('pr0')), run('enRmSet', n(RM_CUR), v('cur0')), run('enRmSet', n(RM_D0), v('dz0')),
+  run('enRmSet', n(RM_NB), v('nb0')), run('enRmSet', n(RM_B0), v('b0')), run('enRmSet', n(RM_FAIL), v('f0')), run('enRmSet', n(RM_PROBE), v('pr0')), run('enRmSet', n(RM_CUR), v('cur0')), run('enRmSet', n(RM_D0), v('dz0')), run('enRmSet', n(RM_BF), v('bf0')),
   ...(measure ? [if_(gt(v('md'), n(0)), [run('riMoFor', v('cur0')), run('enMoSet', n(MO_DEPTH), v('md'))])] : []),
   ret(v('ok')),
 ]);
@@ -1516,9 +1519,11 @@ const riSkip = method('riSkip', [['el', 'int'], ['sync', 'int'], ['stop', 'int']
   let_('p0', call('enPos')),
   let_('c', call('enSh')),
   if_(lt(call('enPeekKid'), n(0)), [run('riRepNode', T(TR(0)), n(DK_SKIP), n(0)), ret()]),
+  // (an `$error` is over text: it goes on until it holds a token with a width)
+  let_('wd', call('enPeekWide'), 'bool'),
   run('enLeafKid'),
   while_(ge(call('enPeekKid'), n(0)), [
-    if_(ge(v('el'), n(0)), [
+    if_(and(v('wd'), ge(v('el'), n(0))), [
       let_('p1', call('enPos')),
       let_('beg', or(lt(v('sync'), n(0)), call('riSig', v('sync'))), 'bool'),
       if_(v('beg'), [
@@ -1535,6 +1540,7 @@ const riSkip = method('riSkip', [['el', 'int'], ['sync', 'int'], ['stop', 'int']
         if_(bin('le', v('far'), v('p1')), [brk]),
       ]),
     ]),
+    if_(call('enPeekWide'), [set('wd', tru)]),
     run('enLeafKid'),
   ]),
   run('riErrNode', v('c'), v('p0')),
@@ -1617,6 +1623,8 @@ const riLoop = method('riLoop', [['el', 'int'], ['g', 'int'], ['stop', 'int'], [
         if_(and(v('top'), v('ok')), [run('enReset', v('k'))]),
         set('adv', call('riLocal', v('el'), v('stop'), v('sync'), v('fe'), v('kp'), v('pp'), v('pf'), v('d'))),
         run('enRmSet', n(RM_FAIL), v('f0')),
+        // (the bars up to the element's failure were that element's: spent)
+        if_(and(not(v('top')), bin('le', rm(RM_BF), v('hi'))), [run('enRmSet', n(RM_BF), add(v('hi'), n(1)))]),
         set('lf', v('fe')),
         if_(lt(v('fe'), n(0)), [set('lf', n(-2))]),
         if_(and(v('top'), not(v('adv'))), [
@@ -1655,6 +1663,7 @@ const riSepEl = method('riSepEl', [['el', 'int'], ['stop', 'int'], ['sync', 'int
   if_(or(v('ok'), lt(call('enPeekKid'), n(0)), and(bin('le', v('fe'), v('p0')), ge(v('stop'), n(0)), call('riSig', v('stop'))), gt(v('f0'), v('hi')), not(call('riDesc', v('hi')))), [ret(v('ok'))]),
   if_(not(call('riLocal', v('el'), v('stop'), v('sync'), v('fe'), n(-1), n(-1), n(-1), v('d'))), []),
   run('enRmSet', n(RM_FAIL), v('f0')),
+  if_(bin('le', rm(RM_BF), v('hi')), [run('enRmSet', n(RM_BF), add(v('hi'), n(1)))]),
   ret(tru),
 ]);
 // The total parse from the first token: the entry rule's node over its repetition, the outermost
