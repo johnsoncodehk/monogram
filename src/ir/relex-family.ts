@@ -535,6 +535,11 @@ const ownCand = (m: RelexMode, c: { tok: string; open: boolean }): Expr => {
 };
 const readsBeforeFn = (m: RelexMode): Fn => {
   const body: Stmt[] = m.look.arms.length ? [let_('r', 'int', I(0)), if_(ge('off', len('text')), [ret('r')]), let_('u', 'int', code('text', 'off'))] : [let_('r', 'int', I(0))];
+  // A region's own token (a tag's, a text run's) is made by its frame step, not by a dispatch arm: its reads are the
+  // frame step's (its look end). (The total lexer's plan notes failed scans of an arm a region's unit has: a `"` in
+  // HTML text is not after an attribute value's failed scan.) The strict family keeps its printed form.
+  const own = [...new Set(m.regionKids)];
+  if (m.total && own.length && m.look.arms.length) body.unshift(if_(or(...own.map((k) => eq('kid', I(k)))), [ret(I(0))]));
   m.look.arms.forEach((arm, ai) => {
     const steps: Stmt[] = [];
     arm.cands.forEach((c, k) => {
