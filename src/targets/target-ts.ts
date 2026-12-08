@@ -1411,6 +1411,12 @@ export type Builder<H> = {
   // With reuse sites it moves h's subtree IN PLACE: every node handle the builder returned inside it
   // denotes the moved node afterwards; the handle it returns replaces h.` : ''}
   shift?(h: H, byteDelta: number, tokDelta: number): H;
+  // PROTOTYPE (proto/position-storage): a builder that stores a position after the last edit point from the END of
+  // the text. The document then never asks for a shift: before an edit's parse begin(oldLen, newLen, gap) (gap: the
+  // new text's offset of the first token after the edit; positions the builder is given at or past it move with the
+  // rest of the text from now on); an adopted block that the previous edit point separates from the current one is
+  // flipped whole: abs(h) (now before the edit), rel(h) (now after it). Both do nothing on a block already so.
+  gap?: { begin(oldLen: number, newLen: number, gap: number): void; abs(h: H): void; rel(h: H): void };
 };
 let _builder: Builder<any> = null!;
 // The child stack: the children of every node under construction, one SLOT per child, slots 0.._n-1.
@@ -1493,6 +1499,8 @@ let _tb = _NOROWS;                   // the table of the parse running, ${SITE_W
 let _th: any[] = [];                 // its rows' handles
 let _ob: Int32Array | null = null;   // the document's table before the edit (null: nothing to adopt)
 let _oh: any[] = [];                 // its handles
+let _gp: { begin(oldLen: number, newLen: number, gap: number): void; abs(h: any): void; rel(h: any): void } | null = null;   // the gap builder's protocol (null: the builder shifts)
+let _rG0 = 0x7fffffff;               // the previous edit's gap, in the old text
 let _rPrefix = 0, _rSuf = 0, _rTd = 0, _rBd = 0;   // the edit: the tokens kept before it, the first new token after it, the token and text deltas
 ${REC_ROWS ? `// _rb: the re-binds open in a document's recovering parse (no recording form is called under one).
 let _rb = 0;
@@ -1501,7 +1509,13 @@ ${ENTRY_SITES ? `// The recovering parse of a document runs (_rcv), and the old 
 // rows that partition the tokens: an entry run then needs every test, and no row is final where it is
 // adopted (the final table is counted once, after the parse).
 let _rcv = false, _obRec = false;
-` : ''}` : ''}function siteRoom(rows: number): void {
+` : ''}` : ''}// An adopted block's handle(s) h, its span off..end in the OLD text: flipped when the previous gap separates it from
+// the side it is adopted on (the builder's abs / rel do nothing otherwise; the test saves the call).
+function _gapFlip(h: any, kind: number, suf: boolean, off: number, end: number): void {
+  if (suf) { if (off < _rG0) { if (kind === 1) _gp!.rel(h); else for (const x of h as any[]) _gp!.rel(x); } }
+  else if (end >= _rG0) { if (kind === 1) _gp!.abs(h); else for (const x of h as any[]) _gp!.abs(x); }
+}
+function siteRoom(rows: number): void {
   const need = rows * ${SITE_W};
   if (need > _tb.length) { const a = new Int32Array(Math.max(need, _tb.length * 2, 1024)); a.set(_tb); _tb = a; }
 }
@@ -1535,7 +1549,8 @@ function _adopt(r: number, rid: number): void {
     if (tb[q + 8] !== 0) ra++;
     if (kind === 3) { th[i] = null; continue; }` : ''}
     let h = oh[o];
-    if (moved && kind !== 0) h = kind === 1 ? _builder.shift!(h, _rBd, _rTd) : (h as any[]).map((x) => _builder.shift!(x, _rBd, _rTd));
+    if (_gp !== null) { if (kind !== 0) _gapFlip(h, kind, suf, tb[q + 4]! - (moved ? _rBd : 0), tb[q + 5]! - (moved ? _rBd : 0)); }
+    else if (moved && kind !== 0) h = kind === 1 ? _builder.shift!(h, _rBd, _rTd) : (h as any[]).map((x) => _builder.shift!(x, _rBd, _rTd));
     th[i] = h;${ENTRY_MULTI ? '' : `
     if (tb[q + 2]! > look) look = tb[q + 2]!;`}
     hs[n++] = h;
@@ -1579,7 +1594,7 @@ function _adopt(r: number, rid: number, run: boolean${REC_ROWS ? ', lim = 0x7fff
       const how = siteShift(e);
       if (how < 0) break;
       const kind = ob[o + 9]! & 3;
-      if (how > 0 && kind !== 0) _oh[e] = kind === 1 ? _builder.shift!(_oh[e], _rBd, _rTd) : (_oh[e] as any[]).map((x) => _builder.shift!(x, _rBd, _rTd));${ENTRY_SITES ? `
+      if (_gp === null && how > 0 && kind !== 0) _oh[e] = kind === 1 ? _builder.shift!(_oh[e], _rBd, _rTd) : (_oh[e] as any[]).map((x) => _builder.shift!(x, _rBd, _rTd));${ENTRY_SITES ? `
       if (how > 0 && e + ob[o + 3]! > _rMarked) _rMarked = e + ob[o + 3]!;` : ''}
     }
     end = ob[o + 1]!; e += ob[o + 3]!;
@@ -1598,7 +1613,8 @@ function _adopt(r: number, rid: number, run: boolean${REC_ROWS ? ', lim = 0x7fff
     let h = oh[r + k];
     if (i === next) {
       const kind = tb[q + 9]! & 3;${ENTRY_SITES ? `
-      if (shiftTop && kind !== 0) h = kind === 1 ? _builder.shift!(h, _rBd, _rTd) : (h as any[]).map((x) => _builder.shift!(x, _rBd, _rTd));` : ''}
+      if (_gp === null && shiftTop && kind !== 0) h = kind === 1 ? _builder.shift!(h, _rBd, _rTd) : (h as any[]).map((x) => _builder.shift!(x, _rBd, _rTd));` : ''}
+      if (_gp !== null && kind !== 0) _gapFlip(h, kind, suf, tb[q + 4]! - (moved ? _rBd : 0), tb[q + 5]! - (moved ? _rBd : 0));
       if (tb[q + 2]! > look) look = tb[q + 2]!;
       hs[n++] = h;
       sp[sl] = tb[q + 4]!; sp[sl + 1] = tb[q + 5]!; sp[sl + 2] = tb[q]!; sp[sl + 3] = tb[q + 6]!; sp[sl + 4] = tb[q + 7]!; sp[sl + 5] = kind;
@@ -1780,7 +1796,65 @@ export const cstBuilder: Builder<Cst> = {
     return h;
   },` : ''}
 };
-`;
+${SITES ? `// PROTOTYPE (proto/position-storage): a document's CST. A node's offset / end are getters over raw fields: a raw value
+// below 0 is a position counted from the end of the text (raw + the text's length + 1), so the nodes after an edit are
+// not touched by it. One base per document (its text's length); toJSON gives the plain shape of a parse() node.
+class GapBase { len1 = 1; old1 = 1; gap = 0x7fffffff; g0 = 0x7fffffff; seen = false; }
+class GapNode {
+  rule: string; children: Cst[]; _o: number; _e: number; _b: GapBase;
+  constructor(rule: string, children: Cst[], o: number, e: number, b: GapBase) { this.rule = rule; this.children = children; this._o = o; this._e = e; this._b = b; }
+  get offset(): number { const o = this._o; return o < 0 ? o + this._b.len1 : o; }
+  get end(): number { const e = this._e; return e < 0 ? e + this._b.len1 : e; }
+  toJSON(): unknown { return { rule: this.rule, children: this.children, offset: this.offset, end: this.end }; }
+}
+class GapLeaf {
+  tokenType: string; _o: number; _e: number; _b: GapBase;
+  constructor(tokenType: string, o: number, e: number, b: GapBase) { this.tokenType = tokenType; this._o = o; this._e = e; this._b = b; }
+  get offset(): number { const o = this._o; return o < 0 ? o + this._b.len1 : o; }
+  get end(): number { const e = this._e; return e < 0 ? e + this._b.len1 : e; }
+  toJSON(): unknown { return { tokenType: this.tokenType, offset: this.offset, end: this.end }; }
+}
+type GapCst = GapNode | GapLeaf;
+// Every position of n's subtree counted from the end (n is now after the edit). Before this edit the positions below
+// the old gap g0 were absolute and those above it end-relative (at g0 itself: either), so the walk leaves out a child
+// that starts above g0. A block may have been flipped in part already in this edit (a block adopted inside it first):
+// each field is tested by itself. (seen: a position above 0 was met in this flip; a later 0 is an empty node's at the
+// end of the text, which stays 0.)
+function gapRel(n: GapCst, b: GapBase): void {
+  const o = n._o;
+  if (o > 0) { b.seen = true; n._o = o - b.old1; } else if (o === 0 && !b.seen) n._o = o - b.old1;
+  if (n instanceof GapNode) { const ch = n.children as unknown as GapCst[]; for (let i = 0; i < ch.length; i++) { const c = ch[i]!, co = c._o; if ((co < 0 ? co + b.old1 : co) > b.g0) break; gapRel(c, b); } }
+  const e = n._e;
+  if (e > 0) { b.seen = true; n._e = e - b.old1; } else if (e === 0 && !b.seen) n._e = e - b.old1;
+}
+// Every position of n's subtree absolute (n is now before the edit): the walk goes from the last child back and
+// leaves out a child that ends below g0.
+function gapAbs(n: GapCst, b: GapBase): void {
+  if (n._e < 0) n._e += b.old1;
+  if (n._o < 0) n._o += b.old1;
+  if (n instanceof GapNode) { const ch = n.children as unknown as GapCst[]; for (let i = ch.length - 1; i >= 0; i--) { const c = ch[i]!, ce = c._e; if ((ce < 0 ? ce + b.old1 : ce) < b.g0) break; gapAbs(c, b); } }
+}
+function gapBuilder(): Builder<Cst> {
+  const b = new GapBase();
+  return {
+    leaf(tokenType, _kid, _lid, off, end) {
+      return off >= b.gap ? new GapLeaf(tokenType, off - b.len1, end - b.len1, b) : new GapLeaf(tokenType, off, end, b);
+    },
+    node(rule, children, off, end) {
+      // (the span is the children's: their raw positions are taken as they are; an empty node's by the gap)
+      const n = children.length;
+      let o = off >= b.gap ? off - b.len1 : off, e = end >= b.gap ? end - b.len1 : end;
+      if (n > 0) { const f = children[0] as unknown as GapCst, l = children[n - 1] as unknown as GapCst; if (f.offset === off) o = f._o; if (l.end === end) e = l._e; }
+      return new GapNode(rule, children, o, e, b);
+    },
+    gap: {
+      begin(oldLen, newLen, gap) { b.old1 = oldLen + 1; b.len1 = newLen + 1; b.g0 = b.gap; b.gap = gap; },
+      abs(h) { gapAbs(h as unknown as GapCst, b); },
+      rel(h) { b.seen = false; gapRel(h as unknown as GapCst, b); },
+    },
+  };
+}
+` : ''}`;
 }
 
 /** The library's entry points over the engine: parse, parseWith, and the incremental Doc. */
@@ -1796,14 +1870,23 @@ function _sole(i: number): any { return _sp[i * _SW + 5] === 1 ? _hs[i] : (_hs[i
 // left over, or a root the builder dropped or spliced into several handles).
 ${sites ? `let _rowsKept = 0;   // the live rows of the last accepted recording parse (the root slot's)
 // A document's table: its rows (null: no tree to adopt from) and their handles.
-type SiteDoc = { tb: Int32Array | null; th: any[]; spare: Int32Array${REC_ROWS && ENTRY_SITES ? '; rec: boolean' : ''} };${REC_ROWS && ENTRY_SITES ? `
+type SiteDoc = { g: NonNullable<Builder<any>['gap']> | null; gap: number; g0: number; tb: Int32Array | null; th: any[]; spare: Int32Array${REC_ROWS && ENTRY_SITES ? '; rec: boolean' : ''} };${REC_ROWS && ENTRY_SITES ? `
 // (rec: the table is a recovered tree's, a total document's: _obRec)` : ''}
+// Before a parse of a document whose builder has the gap protocol (adopt: it adopts from the old tree for an edit
+// whose first token after it is tk[sufStart]): the builder told the lengths and the new gap, the old gap kept for the flips.
+function gapBegin(st: SiteDoc, adopt: boolean, tk: Tok[], sufStart: number, newLen: number, byteDelta: number): void {
+  if (st.g === null) return;
+  const gap = adopt && sufStart < tk.length ? tk[sufStart]!.off : 0x7fffffff;
+  st.g.begin(newLen - byteDelta, newLen, gap);
+  st.g0 = st.gap; st.gap = gap;
+}
 // Before a document's strict parse: it records a table, and adopts from the document's (old) for
 // the edit given by the tokens kept before it, the first new token after it and its deltas.
 function siteBegin(st: SiteDoc, old: boolean, prefix: number, sufStart: number, tokDelta: number, byteDelta: number): void {
   _rec = true;
   _ob = old ? st.tb : null; _oh = st.th;
   _rPrefix = prefix; _rSuf = sufStart; _rTd = tokDelta; _rBd = byteDelta;
+  _gp = st.g; _rG0 = st.g0;
   // (the parse fills the document's spare table: an edit allocates none; siteEnd gives one back)
   _tb = st.spare; st.spare = _NOROWS; _th = []; _ra = 0;${FLAT_SITES ? '' : ` _rFinal = 0; _rHint = 0;${ENTRY_SITES ? ' _rMarked = 0;' : ''}`}${REC_ROWS ? `
   _rb = 0;${ENTRY_SITES ? ' _rcv = false; _obRec = st.rec;' : ''}` : ''}
@@ -1866,12 +1949,12 @@ function parseWithToks<H>(tk: Tok[], builder: Builder<H>): H | null {
  * a fresh parse's, and with cstBuilder the recorded entries are checked against the old tree.
  */
 export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; builder?: Builder<H> }): { text(): string; root(): H | null; align(): Align | null; lexError(): { off: number; message: string } | null; edit(edits: Edit[]): H | null } {
-  const builder = opts?.builder ?? (cstBuilder as unknown as Builder<H>);
-  const isCst = builder === (cstBuilder as unknown as Builder<H>);
+  const builder = opts?.builder ?? (${SITES ? 'gapBuilder()' : 'cstBuilder'} as unknown as Builder<H>);
+  const isCst = opts?.builder === undefined;
   const validate = opts?.validate === true;${sites ? `
   // Reuse sites: the document's table, kept while the text parses and the builder can shift.
-  const recording = typeof builder.shift === 'function';
-  const st: SiteDoc = { tb: null, th: [], spare: _NOROWS${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
+  const recording = typeof builder.shift === 'function' || builder.gap !== undefined;
+  const st: SiteDoc = { g: builder.gap ?? null, gap: 0x7fffffff, g0: 0x7fffffff, tb: null, th: [], spare: _NOROWS${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
   let text = src;
   // The document's tokens, twice: the relex metadata (prevToks) and the lexer's tokens the parser reads (tk),
   // one per meta, both made by the scan and by the relex of an edit (relex-family.ts).
@@ -1885,6 +1968,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
   if (lexErr !== null) { prevToks = []; tk = []; }
   else {
     _enter(); try {${sites ? `
+    gapBegin(st, false, tk, 0, src.length, 0);
     if (recording) siteBegin(st, false, 0, 0, 0, 0);` : ''}
     _src = src;
     root = parseWithToks(tk, builder);${sites ? `
@@ -1926,6 +2010,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
       ${sites ? `${FLAT_SITES ? `if (validate && isCst && recording && st.tb !== null && root !== null) assertEntriesVsNodes(st, root as unknown as Node);
       ` : ENTRY_SITES ? `if (validate && isCst && recording && st.tb !== null && root !== null) assertRowsVsNodes(st, root as unknown as Node);
       ` : ''}// The parse that adopts is the parse: what it rejects is rejected (no second parse).
+      gapBegin(st, recording && root !== null && st.tb !== null, tk, newN - suffix, text.length, text.length - oldText.length);
       if (recording) siteBegin(st, root !== null, prefix, newN - suffix, newN - oldN, text.length - oldText.length);
       ` : ''}const next = parseWithToks(tk, builder);${sites ? `
       if (recording) reused = siteEnd(st, next !== null);` : ''}
@@ -2865,6 +2950,7 @@ function hasUnknownTok(ts: Tok[]): boolean { for (const t of ts) if (t.kid === 0
  */
 export function createTotalDoc(src: string, opts?: { validate?: boolean }): { text(): string; tokens(): Token[]; lexDiagnostics(): Diagnostic[]; lexError(): { off: number; message: string } | null; root(): Cst | null; errors(): Diagnostic[]; strict(): Diagnostic | undefined; align(): TotalAlign | null; edit(edits: Edit[]): void } {
   const validate = opts?.validate === true;
+  const builder: Builder<Cst> = ${SITES ? 'gapBuilder()' : 'cstBuilder'};
   let text = src;
   // the tokens twice, as in createDoc: the relex metadata and the total lex's tokens (ts)
   let [meta, ts, err] = scanMetaToksTotal(src);
@@ -2879,7 +2965,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
   let soft = false;
   let strictOfSoft: { d: Diagnostic } | null = null;${SITES ? `
   // Reuse sites: the table of the strict tree (st.tb null: the tree is not a strict parse's).
-  const st: SiteDoc = { tb: null, th: [], spare: _NOROWS${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
+  const st: SiteDoc = { g: builder.gap ?? null, gap: 0x7fffffff, g0: 0x7fffffff, tb: null, th: [], spare: _NOROWS${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
   // Parse the document's tokens after the text oldText (oldToks) changed into text: the entries reused.
   const reparse = (${SITES ? 'oldText: string | null, oldN: number, prefix: number, suffix: number' : ''}): number => { _enter(); try {
     strictOfSoft = null;
@@ -2893,12 +2979,13 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
     }
     const lexd = lexDiagnostics(text, ts, flags);
     soft = flags.length > 0 || lexd.length > 0;
-    ${SITES ? `if (soft) { st.tb = null; st.th = []; }
+    ${SITES ? `if (soft) { st.tb = null; st.th = []; gapBegin(st, false, ts, 0, text.length, 0); }
     else if (st.tb !== null && oldText !== null) {
       const newN = meta.length;
+      gapBegin(st, true, ts, newN - suffix, text.length, text.length - oldText.length);
       siteBegin(st, true, prefix, newN - suffix, newN - oldN, text.length - oldText.length);
-    } else siteBegin(st, false, 0, 0, 0, 0);
-    ` : ''}tree = parseTotalToks(text, ts, soft, lexd, cstBuilder);${SITES ? `
+    } else { gapBegin(st, false, ts, 0, text.length, 0); siteBegin(st, false, 0, 0, 0, 0); }
+    ` : ''}tree = parseTotalToks(text, ts, soft, lexd, builder);${SITES ? `
     ${REC_ROWS ? `if (!soft) {
       // (a recovered tree's table is kept too: its rows are native parses of their tokens)
       const reused = siteEnd(st, true);${ENTRY_SITES ? `
