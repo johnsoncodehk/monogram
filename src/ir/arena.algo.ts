@@ -40,7 +40,9 @@ export declare function fwdOpen(n: int): void;
 export declare function fwdAt(i: int): int;
 // @method
 export declare function fwdSet(i: int, x: int): void;
-/* The document's rows before the edit: their count, row r's kind (1: one node), its node read and written. */
+/* The document's rows before the edit: their count, row r's kind (1: one handle), its handle read and written. A
+   one-handle row's handle is a node or a leaf (below 0, as in a kid list: an entry group's slot row, or a one-slot
+   iteration, whose iteration left a token): a leaf names a token, which the compaction does not move. */
 // @method @reads
 export declare function rowCount(): int;
 // @method @reads
@@ -101,10 +103,13 @@ export function arCompact(root: int): int {
   let r: int = 0;
   let rows: int = rowCount();
   while (r < rows) {
+    // (a leaf handle, below 0 as in a kid list, names a token: not moved)
     if (rowKind(r) === 1) {
       let h: int = rowNode(r);
-      arCheck(h >= 0 && h <= root && fwdAt(h) !== 0, 3);
-      rowNodeSet(r, fwdAt(h) - 1);
+      if (h >= 0) {
+        arCheck(h <= root && fwdAt(h) !== 0, 3);
+        rowNodeSet(r, fwdAt(h) - 1);
+      }
     }
     r = r + 1;
   }
