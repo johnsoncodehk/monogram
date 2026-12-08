@@ -4417,9 +4417,11 @@ fn assert_rows(b: &CstBuilder, tb: &[i32], th: &[i32], root: i32) {
     }
 }
 ` : ''}/// A total document's alignment after an edit: tokens before and after, tokens relexed, top-level
-/// entries reused, and (with set_validate) whether the tokens equal a fresh total lex's${REC_ROWS_RS ? ' (stream_eq) and the tree, diagnostics and strict error a fresh parse_total\'s (tree_eq)' : ''}.
+/// entries reused, and (with set_validate) whether the tokens equal a fresh total lex's (stream_eq) and, where the recovering parse
+/// reuses rows (a grammar with nested sites), the tree, diagnostics and strict error a fresh parse_total's (tree_eq;
+/// None otherwise).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TotalAlign { pub old_n: usize, pub new_n: usize, pub relexed: usize, pub reused: usize, pub stream_eq: Option<bool>${REC_ROWS_RS ? ', pub tree_eq: Option<bool>' : ''} }
+pub struct TotalAlign { pub old_n: usize, pub new_n: usize, pub relexed: usize, pub reused: usize, pub stream_eq: Option<bool>, pub tree_eq: Option<bool> }
 /// An incremental document of any text, lexed totally (total parsing's lex) and parsed totally
 /// (parse_total). Created from or edited into any text, its tokens and lexer diagnostics are a fresh
 /// total lex's, and its tree (tree, cst_json), diagnostics (errors) and strict error (strict) are
@@ -4508,7 +4510,7 @@ ${REC_ROWS_RS ? `        // (the tree an edit reused rows for against a fresh pa
             let (fh, ferrs, fstrict) = parse_total(&self.text, &mut fb);
             Some(fh.map(|h| cst_json_with(&fb, h)) == self.cst_json() && ferrs == self.errs && (self.soft || fstrict == self.strict))
         };
-` : ''}        self.align = Some(TotalAlign { old_n, new_n: self.toks.len(), relexed, reused, stream_eq${REC_ROWS_RS ? ', tree_eq' : ''} });
+` : ''}        self.align = Some(TotalAlign { old_n, new_n: self.toks.len(), relexed, reused, stream_eq, tree_eq${REC_ROWS_RS ? '' : ': None'} });
     }
     fn keep(&mut self, b: CstBuilder, toks: Vec<Tok>) { self.b = b; if let Some(s) = self.b.toks_mut() { *s = toks; } }
     /// Parses the document's tokens after the text old (its token count, the tokens kept at its start
@@ -4748,7 +4750,7 @@ const RS_BATCH_TRIVIA = `    if args.get(1).map(|a| a.as_str()) == Some("batch-t
 // out: the TotalDoc's state after creation and after each batch, a JSON array of {r: tokens relexed
 // (-1 at creation), e: the offset of the error the total lex stops at (-1: none), t: the tokens as
 // flat (off, end, kid, lid, nl 0/1) runs, d: the lexer diagnostics as [off, end, message], s: validation}.
-const RS_BATCH_TOTAL_EDIT = (): string => `    if args.get(1).map(|a| a.as_str()) == Some("batch-total-edit") {
+const RS_BATCH_TOTAL_EDIT = `    if args.get(1).map(|a| a.as_str()) == Some("batch-total-edit") {
         fn js(s: &str, out: &mut String) {
             out.push('"');
             for c in s.chars() { match c { '"' => out.push_str("\\\\\\""), '\\\\' => out.push_str("\\\\\\\\"), c if (c as u32) < 0x20 => out.push_str(&format!("\\\\u{:04x}", c as u32)), c => out.push(c) } }
@@ -4785,7 +4787,7 @@ const RS_BATCH_TOTAL_EDIT = (): string => `    if args.get(1).map(|a| a.as_str()
                 try_edit(|| d.edit(&edits));
                 let a = *d.alignment().unwrap();
                 out.push(',');
-                state(&mut d, a.relexed as isize, a.stream_eq.unwrap()${REC_ROWS_RS ? ' && a.tree_eq != Some(false)' : ''}, a.reused as isize, &mut out);
+                state(&mut d, a.relexed as isize, a.stream_eq.unwrap() && a.tree_eq != Some(false), a.reused as isize, &mut out);
             }
             out.push_str("]\\n");
         }
@@ -5005,7 +5007,7 @@ fn main() {
         println!("{:.4}", t.elapsed().as_secs_f64() * 1000.0 / iters as f64);
         return;
     }
-${opts.recovery ? RS_BATCH_TOTAL + RS_BATCH_TOTAL_EDIT() + RS_BATCH_INTERP : ''}${opts.trivia ? RS_BATCH_TRIVIA : ''}    // batch: NUL-separated inputs in, one line per input out — the CST JSON, "-" for an input
+${opts.recovery ? RS_BATCH_TOTAL + RS_BATCH_TOTAL_EDIT + RS_BATCH_INTERP : ''}${opts.trivia ? RS_BATCH_TRIVIA : ''}    // batch: NUL-separated inputs in, one line per input out — the CST JSON, "-" for an input
     // the parser rejects, or "!" and the message for one that panicked (a lexer error panics).
     // One process start for a whole corpus.
     if args.get(1).map(|a| a.as_str()) == Some("batch") {
