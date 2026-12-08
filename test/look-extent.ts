@@ -1,6 +1,6 @@
 // Gate: LOOKAHEAD EXTENT. An incremental Doc keeps an old top-level entry (a statement, an
 // envspec line) only when the edit starts at or after the entry's recorded extent `ext`
-// (the reuse driver, tryReuse: `ext <= prefix`). So `ext` must be at least one past the furthest
+// (reuse-family.ts siteSeek / siteRun: `ext <= prefix`). So `ext` must be at least one past the furthest
 // token the parse of that entry examined: an extent that is too small keeps a stale entry (the
 // tree then differs from a fresh parse only on the inputs where that token mattered), and one
 // that is too large throws away an entry the edit cannot affect.
@@ -49,8 +49,8 @@ const HAS_RUST = have('rustc', ['--version']);
 if (!HAS_GO) console.log('  go: (toolchain absent — skipped)');
 if (!HAS_RUST) console.log('  rust: (toolchain absent — skipped)');
 
-// Grammars whose entry rule the portable targets split into reusable entries (topReusePlan:
-// shape A `star(rule | alt(rule…))`, shape B newline-led segments).
+// Grammars with an entry group of reuse sites (parser-ir.ts EntryGroup: plan A `star(rule | alt(rule…))`,
+// plan B a head and newline-led segments).
 // `files`: more inputs than the parity corpus (whose envspec inputs are mostly one line).
 const ENV = ['A=1\nB=2\nC=3', 'A=fn(1,\n2)\nB=3\nC=4', 'A=1\n# note\nB=2\n\n\nC=3', 'X\nA=1\nB=fn(a,\nb)\nC=3', Array.from({ length: 12 }, (_, i) => `K${i}=${i}`).join('\n')];
 const ENVTPL = ['A=`x${B}y`\nC=2', 'A=fn(`a`,\nb)\nB=`q${r}s`\nC=1', 'A=1\nB=`z`\nC=`a${b}c${d}e`'];
@@ -170,14 +170,6 @@ import (
 // and keeps every node (so its entries are the CST's): the CST builder behind another type.
 type wrapCst struct{ *CstBuilder }
 
-
-func ents(es []EntryMeta, ok bool) string {
-	if !ok { return "-" }
-	parts := make([]string, len(es))
-	for i, e := range es { parts[i] = fmt.Sprintf("%d,%d,%d", e.TokStart, e.TokEnd, e.Ext) }
-	return strings.Join(parts, ";")
-}
-
 // A lexer error panics: that input has no entries.
 func guarded(f func() string) (r string) {
 	defer func() { if recover() != nil { r = "-" } }()
@@ -217,21 +209,18 @@ func main() {
 `;
 // An entry group of reuse sites (Go: siteIter): the extents are the site rows of the document's table
 // (siteDoc; ext is a row's third int, the row id its ninth: a slot row, id 0, is not a site's), the builder Doc's too (wrapCst shifts, so it records).
-const goProbe = (src: string): string => (src.includes('\nfunc (p *engine) siteIter(')
-  ? GO_PROBE.replace('ENTS_D', 'rowsOf(&d.st, d.Root() >= 0)').replace('ENTS_W', 'rowsOf(&w.st, cst != "-")') + `
+const goProbe = (src: string): string => {
+  if (!src.includes('\nfunc (p *engine) siteIter(')) throw new Error('probe: the Go parser has no entry group (siteIter)');
+  return GO_PROBE.replace('ENTS_D', 'rowsOf(&d.st, d.Root() >= 0)').replace('ENTS_W', 'rowsOf(&w.st, cst != "-")') + `
 func rowsOf(st *siteDoc, ok bool) string {
 	if !ok { return "-" }
 	parts := []string{}
 	for r := range st.th { o := r * ${SITE_W}; if st.tb[o+8] != 0 { parts = append(parts, fmt.Sprintf("%d,%d,%d", st.tb[o], st.tb[o+1], st.tb[o+2])) } }
 	return strings.Join(parts, ";")
 }
-`
-  : GO_PROBE.replace('ENTS_D', 'ents(d.entries, d.Root() >= 0)').replace('ENTS_W', 'ents(w.entries, cst != "-")'));
+`;
+};
 const RUST_PROBE = `
-fn ents(es: &[EntryMeta], ok: bool) -> String {
-    if !ok { return "-".to_string(); }
-    es.iter().map(|e| format!("{},{},{}", e.tok_start, e.tok_end, e.ext)).collect::<Vec<_>>().join(";")
-}
 fn main() {
     use std::io::Read;
     let mut src = String::new();
@@ -256,14 +245,15 @@ fn main() {
 
 // An entry group of reuse sites (Rust: site_iter): the extents are the rows of the document's table
 // (Sites; ext is a row's third int).
-const rustProbe = (src: string): string => (src.includes('\n    fn site_iter(')
-  ? RUST_PROBE.replace(/\nfn ents\([\s\S]*?\n}\n/, '\n').replace('ENTS_D', 'rows_of(&d.st, d.root.is_some())') + `
+const rustProbe = (src: string): string => {
+  if (!src.includes('\n    fn site_iter(')) throw new Error('probe: the Rust parser has no entry group (site_iter)');
+  return RUST_PROBE.replace('ENTS_D', 'rows_of(&d.st, d.root.is_some())') + `
 fn rows_of<H>(st: &Sites<H>, ok: bool) -> String {
     if !ok { return "-".to_string(); }
     (0..st.th.len()).map(|r| r * ${SITE_W}).filter(|&o| st.tb[o + 8] != 0).map(|o| format!("{},{},{}", st.tb[o], st.tb[o + 1], st.tb[o + 2])).collect::<Vec<_>>().join(";")
 }
-`
-  : RUST_PROBE.replace('ENTS_D', 'ents(&d.entries, d.root.is_some())'));
+`;
+};
 /** UTF-16 edit batches → the UTF-8 byte offsets go/rust Doc.edit takes. */
 function toUtf8(s: Session): Session {
   const u8 = (t: string, i: number) => Buffer.byteLength(t.slice(0, i), 'utf8');

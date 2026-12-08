@@ -1,163 +1,16 @@
-// Incremental reuse family: the Doc's top-level entry reuse, authored once and printed for each
-// target through its `Lowering`. An edit keeps the old top-level entries before it (the prefix)
-// and adopts, shifted, the old entries after it (the suffix) once the re-parse of the middle
-// reaches one of them.
-//
-// Entries partition the token stream in order (`EntryMeta`: an entry's tokens [tokStart, tokEnd),
-// the tokens its parse read, ext, and its text span). So tokStart ascends, and an old suffix entry
-// can be adopted at a new position exactly when the new stream has as many tokens left as the old
-// one had from the entry's start: `oldN - tokStart == newN - pos` (tokens left, read in place; no
-// per-edit array, 25f7e51).
-//
-// TRANSITION: this top-level mechanism (EntryMeta, REUSE_FNS, each target's tryReuseW) serves the
-// grammars with plan B in the three targets; they print plan A as an entry group of reuse sites
-// (ENTRY_SITE_FNS below), and a grammar without a plan uses nested reuse sites (SITE_FNS). Exit:
-// plan B moves in land/tree-reuse-plan-b; then everything above "REUSE SITES" is
-// deleted (parser-ir.ts reusePlanOf).
-//
-// Boundary: the parse of one entry, the shifting of adopted handles and the building of the new
-// root are each target's engine and builder; this family decides which entries are kept, where
-// the re-parse starts, and when an entry is adopted or none can be any more.
+// Incremental reuse family: the row table of the reuse sites (parser-ir.ts SitePlan), authored once
+// and printed for each target through its `Lowering`. Each target's engine and builder parse a site,
+// shift adopted handles and build the new root; this family records, finds, copies and moves rows.
 
 import { type ParserIR, hasSites, hasEntrySites, SITE_W } from './parser-ir.ts';
-import { type Expr, type Fn, type Lowering, type RecordDecl, type Stmt, printFns } from './algo-ir.ts';
+import { type Expr, type Fn, type Lowering, type Stmt, printFns } from './algo-ir.ts';
 
-export const ENTRY_META: RecordDecl = {
-  name: 'EntryMeta',
-  fields: ['tokStart', 'tokEnd', 'ext', 'off', 'end', 'kidCount'].map((name) => ({ name, ty: 'pos' as const })),
-};
-const ENTRIES = 'recs_EntryMeta' as const;
 const v = (name: string): Expr => ({ k: 'var', name });
 const n = (k: number): Expr => ({ k: 'int', v: k });
 const bin = (op: (Expr & { k: 'bin' })['op'], a: Expr, b: Expr): Expr => ({ k: 'bin', op, a, b });
 const len = (e: Expr): Expr => ({ k: 'len', e });
-const fld = (list: string, i: Expr, f: string): Expr => ({ k: 'field', e: { k: 'at', list: v(list), i }, f });
 const ret = (...es: Expr[]): Stmt => ({ k: 'return', es });
 const call = (fn: string, ...args: Expr[]): Expr & { k: 'call' } => ({ k: 'call', fn, args });
-
-// The entries kept before the edit, [0, prefixLen): those whose parse read only the unchanged
-// prefix tokens (ext <= prefix); and where the suffix candidates start, [suffixStart, len): the
-// trailing entries (after the prefix) that start in the unchanged suffix tokens. With them the
-// prefix's root kids: an entry's kids follow the ones before it (EntryMeta records only its
-// kidCount), summed over the entries the edit keeps.
-const reuseBounds: Fn = {
-  name: 'reuseBounds',
-  doc: '',
-  params: [{ name: 'entries', ty: ENTRIES }, { name: 'prefix', ty: 'idx' }, { name: 'oldN', ty: 'idx' }, { name: 'suffix', ty: 'idx' }],
-  ret: ['idx', 'idx', 'idx'],
-  body: [
-    { k: 'let', name: 'prefixLen', ty: 'idx', init: n(0) },
-    { k: 'let', name: 'prefixKids', ty: 'idx', init: n(0) },
-    { k: 'while', c: bin('and', bin('lt', v('prefixLen'), len(v('entries'))), bin('le', fld('entries', v('prefixLen'), 'ext'), v('prefix'))), body: [
-      { k: 'set', name: 'prefixKids', e: bin('add', v('prefixKids'), fld('entries', v('prefixLen'), 'kidCount')) },
-      { k: 'set', name: 'prefixLen', e: bin('add', v('prefixLen'), n(1)) },
-    ] },
-    { k: 'let', name: 'suffixStart', ty: 'idx', init: len(v('entries')) },
-    { k: 'while', c: bin('and', bin('gt', v('suffixStart'), v('prefixLen')), bin('ge', fld('entries', bin('sub', v('suffixStart'), n(1)), 'tokStart'), bin('sub', v('oldN'), v('suffix')))), body: [
-      { k: 'set', name: 'suffixStart', e: bin('sub', v('suffixStart'), n(1)) },
-    ] },
-    ret(v('prefixLen'), v('suffixStart'), v('prefixKids')),
-  ],
-};
-
-// The hit test: with `left` tokens of the new stream left, the suffix candidate to adopt from (its
-// index in suffixMeta), or -1. Only the unchanged suffix tokens can be adopted (left <= suffix);
-// with no candidate, the end of the stream adopts nothing (index 0).
-const reuseAdoptAt: Fn = {
-  name: 'reuseAdoptAt',
-  doc: '',
-  params: [{ name: 'suffixMeta', ty: ENTRIES }, { name: 'oldN', ty: 'idx' }, { name: 'suffix', ty: 'idx' }, { name: 'left', ty: 'idx' }],
-  ret: ['int'],
-  body: [
-    { k: 'if', c: bin('gt', v('left'), v('suffix')), then: [ret(n(-1))] },
-    { k: 'if', c: bin('and', bin('eq', len(v('suffixMeta')), n(0)), bin('eq', v('left'), n(0))), then: [ret(n(0))] },
-    { k: 'for', v: 'i', from: n(0), to: len(v('suffixMeta')), body: [
-      { k: 'if', c: bin('eq', bin('sub', v('oldN'), fld('suffixMeta', v('i'), 'tokStart')), v('left')), then: [ret(v('i'))] },
-    ] },
-    ret(n(-1)),
-  ],
-};
-
-// Whether no candidate can be adopted any more: fewer tokens are left than from the last
-// candidate's start to the old end (candidates ascend, so the fewest of any), and the re-parse
-// only consumes tokens.
-const reuseGaveUp: Fn = {
-  name: 'reuseGaveUp',
-  doc: '',
-  params: [{ name: 'suffixMeta', ty: ENTRIES }, { name: 'oldN', ty: 'idx' }, { name: 'left', ty: 'idx' }],
-  ret: ['bool'],
-  body: [
-    { k: 'let', name: 'c', ty: 'idx', init: len(v('suffixMeta')) },
-    ret(bin('and', bin('gt', v('c'), n(0)), bin('lt', v('left'), bin('sub', v('oldN'), fld('suffixMeta', bin('sub', v('c'), n(1)), 'tokStart'))))),
-  ],
-};
-
-const ENTRY = 'rec_EntryMeta' as const;
-const recField = (e: Expr, f: string): Expr => ({ k: 'field', e, f });
-
-// An adopted entry moved by the edit: its tokens by tokDelta, its text by byteDelta.
-const shiftEntryMeta: Fn = {
-  name: 'shiftEntryMeta',
-  doc: '',
-  params: [{ name: 'm', ty: ENTRY, ref: true }, { name: 'byteDelta', ty: 'int' }, { name: 'tokDelta', ty: 'int' }],
-  ret: [],
-  body: [
-    ...['tokStart', 'tokEnd', 'ext'].map((f): Stmt => ({ k: 'setField', name: 'm', f, e: bin('add', recField(v('m'), f), v('tokDelta')) })),
-    ...['off', 'end'].map((f): Stmt => ({ k: 'setField', name: 'm', f, e: bin('add', recField(v('m'), f), v('byteDelta')) })),
-  ],
-};
-
-// The new root's entries: the kept prefix, the re-parsed middle, and the adopted suffix from
-// adoptFrom, moved by the edit; and the adopted entries' root kids, counted as they are moved.
-const reuseEntries: Fn = {
-  name: 'reuseEntries',
-  doc: '',
-  params: [{ name: 'prefixMeta', ty: ENTRIES }, { name: 'midMeta', ty: ENTRIES }, { name: 'suffixMeta', ty: ENTRIES }, { name: 'adoptFrom', ty: 'idx' }, { name: 'byteDelta', ty: 'int' }, { name: 'tokDelta', ty: 'int' }],
-  ret: [ENTRIES, 'idx'],
-  body: [
-    { k: 'let', name: 'out', ty: ENTRIES, init: { k: 'newList', ty: ENTRIES, cap: bin('sub', bin('add', bin('add', len(v('prefixMeta')), len(v('midMeta'))), len(v('suffixMeta'))), v('adoptFrom')) } },
-    { k: 'extend', list: 'out', from: v('prefixMeta') },
-    { k: 'extend', list: 'out', from: v('midMeta') },
-    { k: 'let', name: 'kids', ty: 'idx', init: n(0) },
-    { k: 'for', v: 'i', from: v('adoptFrom'), to: len(v('suffixMeta')), body: [
-      { k: 'let', name: 'em', ty: ENTRY, init: { k: 'at', list: v('suffixMeta'), i: v('i') } },
-      { k: 'run', call: call('shiftEntryMeta', v('em'), v('byteDelta'), v('tokDelta')) },
-      { k: 'push', list: 'out', e: v('em') },
-      { k: 'set', name: 'kids', e: bin('add', v('kids'), recField(v('em'), 'kidCount')) },
-    ] },
-    ret(v('out'), v('kids')),
-  ],
-};
-
-// The old root kid of entry `at`, given the prefix's prefixLen entries and their prefixKids kids:
-// summed over the edited middle [prefixLen, at) only.
-const reuseKids: Fn = {
-  name: 'reuseKids',
-  doc: '',
-  params: [{ name: 'entries', ty: ENTRIES }, { name: 'prefixLen', ty: 'idx' }, { name: 'prefixKids', ty: 'idx' }, { name: 'at', ty: 'idx' }],
-  ret: ['idx'],
-  body: [
-    { k: 'let', name: 'k', ty: 'idx', init: v('prefixKids') },
-    { k: 'for', v: 'i', from: v('prefixLen'), to: v('at'), body: [
-      { k: 'set', name: 'k', e: bin('add', v('k'), fld('entries', v('i'), 'kidCount')) },
-    ] },
-    ret(v('k')),
-  ],
-};
-
-// The root's span over its entries: the first one's start, the last one's end (all zero without
-// entries).
-const reuseSpan: Fn = {
-  name: 'reuseSpan',
-  doc: '',
-  params: [{ name: 'entries', ty: ENTRIES }],
-  ret: ['pos', 'pos', 'pos', 'pos'],
-  body: [
-    { k: 'let', name: 'c', ty: 'idx', init: len(v('entries')) },
-    { k: 'if', c: bin('eq', v('c'), n(0)), then: [ret(n(0), n(0), n(0), n(0))] },
-    ret(fld('entries', n(0), 'off'), fld('entries', bin('sub', v('c'), n(1)), 'end'), fld('entries', n(0), 'tokStart'), fld('entries', bin('sub', v('c'), n(1)), 'tokEnd')),
-  ],
-};
 
 // ── REUSE SITES (parser-ir.ts SitePlan): the row table ──
 // A row is SITE_W ints: the node's tokens [tokStart, tokEnd), ext (one past the furthest token its
@@ -437,21 +290,13 @@ export const SITE_FNS: Fn[] = [...SITE_EXTERNS, siteRow, siteFind, siteShift, si
 const SITE_TAKE: Fn = { name: 'siteTake', doc: '', params: [{ name: 'from', ty: 'int' }, { name: 'at', ty: 'int' }, { name: 'rows', ty: 'int' }], ret: [], body: [], extern: true, method: true };
 export const entrySiteFns = (multi: boolean): Fn[] => [...SITE_EXTERNS, SITE_TAKE, siteRow, seekFn(multi), runFn(multi), siteTakeRun];
 
-export const REUSE_FNS: Fn[] = [reuseBounds, reuseAdoptAt, reuseGaveUp, shiftEntryMeta, reuseEntries, reuseKids, reuseSpan];
-
-// The functions of a grammar's top-level reuse plan (none without one; the streams' alignment is the relex family's).
-export function reuseFamilyFns(ir: ParserIR): Fn[] {
-  return ir.reuse ? REUSE_FNS : [];
-}
-
-export function emitReuseFamily(ir: ParserIR, lowering: Lowering): string {
-  return printFns(lowering, reuseFamilyFns(ir), [], [ENTRY_META]);
-}
-
 // The row-table functions of a grammar with reuse sites (nested ones, or an entry group: one or the
 // other), as methods of the engine `lowering` names (the engine prints the five externs).
-export function emitSiteFamily(ir: ParserIR, lowering: Lowering): string {
-  if (hasEntrySites(ir)) return printFns(lowering, entrySiteFns(ir.sites!.entry!.multi), [], []);
+export function siteFamilyFns(ir: ParserIR): Fn[] {
+  if (hasEntrySites(ir)) return entrySiteFns(ir.sites!.entry!.multi);
   if (!hasSites(ir)) throw new Error(`reuse sites: grammar ${ir.grammarName} has none`);
-  return printFns(lowering, SITE_FNS, [], []);
+  return SITE_FNS;
+}
+export function emitSiteFamily(ir: ParserIR, lowering: Lowering): string {
+  return printFns(lowering, siteFamilyFns(ir), [], []);
 }

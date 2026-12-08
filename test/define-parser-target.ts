@@ -23,13 +23,13 @@ import { tsTarget } from '../src/targets/target-ts.ts';
 import { goTarget } from '../src/targets/target-go.ts';
 import { rustTarget } from '../src/targets/target-rust.ts';
 import { defineParserTarget, registeredTargets } from '../src/targets/define-parser-target.ts';
-import { buildArenaIdPlan, buildLexIdPlan, hasCappedSeq, hasRebind, hasUnaryNud, portableIR, recoveryTables, tplCookedKids } from '../src/ir/parser-ir.ts';
+import { buildArenaIdPlan, buildLexIdPlan, hasCappedSeq, hasEntrySites, hasRebind, hasSites, hasUnaryNud, portableIR, recoveryTables, tplCookedKids } from '../src/ir/parser-ir.ts';
 import { planShape } from '../src/shape/shape-plan.ts';
 import namedcalcShape from './fixtures/shape-namedcalc.ts';
 import { estreeExprShape } from './fixtures/shape-v2-estree-expr.ts';
 import { relexFamily, relexFamilyFns, relexMode } from '../src/ir/relex-family.ts';
 import { lexScanFamily } from '../src/ir/lex-family.ts';
-import { reuseFamilyFns } from '../src/ir/reuse-family.ts';
+import { siteFamilyFns } from '../src/ir/reuse-family.ts';
 import { diagLabels, recoveryFamilyFns } from '../src/ir/recovery-family.ts';
 import { ATOM, type BinOp, type Expr, type Fn, type Lowering, type Stmt, UNPACK_INTS, packInts, printFns } from '../src/ir/algo-ir.ts';
 
@@ -272,7 +272,7 @@ const target = defineParserTarget({
   name: 'sexpr-syntax-probe',
   ext: 'scm',
   lowering: sexpr,
-  emitParser: (grammar, shared) => { const ir = irOf(grammar); return shared.lexScan(ir) + '\n' + shared.relexFamily(ir) + '\n' + shared.reuseFamily(ir) + '\n' + shared.recoveryFamily(ir); },
+  emitParser: (grammar, shared) => { const ir = irOf(grammar); return shared.lexScan(ir) + '\n' + shared.relexFamily(ir) + '\n' + (hasSites(ir) || hasEntrySites(ir) ? shared.siteFamily(ir) : '') + '\n' + shared.recoveryFamily(ir); },
 });
 
 // IR census: what the printed forms must account for.
@@ -369,7 +369,7 @@ for (const path of FIXTURES) {
   const ids = buildLexIdPlan(ir);
   const ar = buildArenaIdPlan(ir, ids);
   const rt = recoveryTables(ir, ids, ar);
-  const fns = [...lex.fns, ...relexFamilyFns(relexMode(ir)), ...reuseFamilyFns(ir), ...recoveryFamilyFns(hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), ir.container !== null, rt.whole, rt.emptyEntry, rt.stateKinds, ir.indent !== undefined, rt.picks, false, false, tplCookedKids(ir, ids)).filter((f) => f.name !== 'rbBracket'), UNPACK_INTS];
+  const fns = [...lex.fns, ...relexFamilyFns(relexMode(ir)), ...(hasSites(ir) || hasEntrySites(ir) ? siteFamilyFns(ir) : []), ...recoveryFamilyFns(hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), ir.container !== null, rt.whole, rt.emptyEntry, rt.stateKinds, ir.indent !== undefined, rt.picks, false, false, tplCookedKids(ir, ids)).filter((f) => f.name !== 'rbBracket'), UNPACK_INTS];
   const out = target.emitParser(grammar);
   const code = out.split('\n').filter((l) => !/^\s*;;/.test(l)).join('\n').replace(/"(?:[^"\\]|\\.)*"/g, '""');
   const bad = code.match(C_SURFACE);
