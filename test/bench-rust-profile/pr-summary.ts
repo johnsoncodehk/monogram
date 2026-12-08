@@ -36,6 +36,7 @@ const files: string[] = [];
 const work: Record<string, number> = {};
 const workVerdict: Record<string, string> = {};
 const goMap: Record<string, Record<string, string>> = {};
+const edit: Record<string, Record<string, string>> = {};
 for (const line of readFileSync(resultsFile, 'utf8').split('\n')) {
   const p = line.trim().split(/\s+/);
   if (p[0] === 'IR') { if (p[2] === 'FAILED' || !/^\d+$/.test(p[2] ?? '')) irFailed.push(p[1]); else ir[p[1]] = +p[2]; continue; }
@@ -55,6 +56,13 @@ for (const line of readFileSync(resultsFile, 'utf8').split('\n')) {
     if (p[0] === 'GOIR') goMap[key] = f;
     if (/^\d+$/.test(n ?? '') && (verdict === 'ACCEPT' || verdict === 'REJECT')) { work[key] = +n!; workVerdict[key] = verdict; }
     else irFailed.push(`${p[0]} ${p[1]}`);
+    continue;
+  }
+  if (p[0] === 'EDIT' || p[0] === 'EDITBUILD') {
+    // run.sh phase edit-sessions: `EDIT <v>.<rs|go|ts-blocks|ts-allocs>.<session>.<keys|open> <verdict>
+    // keys=<n> <counts>` or `EDIT <tag> FAILED`; `EDITBUILD <v> <grammar> FAILED`.
+    if (p[0] === 'EDITBUILD' || p[2] === 'FAILED') { irFailed.push(`edit session ${p.slice(1).join(' ')}`); continue; }
+    edit[p[1]] = { verdict: p[2], ...kv(line) };
     continue;
   }
   if (p[0] !== 'A' && p[0] !== 'M') continue;
@@ -188,6 +196,53 @@ for (const f of tfiles) {
 }
 const grammarChanged = process.env.GRAMMAR_CHANGED === '1';
 
+// ---- edit sessions (run.sh phase edit-sessions; test/bench-targets/edit-sessions.ts): per session and
+// target the counts of every keystroke (`keys`) and of opening a document of the same kind (`open`).
+const EDIT_TARGETS = [
+  { key: 'rs', head: 'Rust Ir', count: 'total', alloc: true },
+  { key: 'go', head: 'Go Ir', count: 'total', alloc: true },
+  { key: 'ts-blocks', head: 'TS blocks', count: 'blocks', alloc: false },
+  { key: 'ts-allocs', head: 'TS allocs', count: 'allocs', alloc: false },
+] as const;
+const editSessions = [...new Set(Object.keys(edit).map((k) => k.split('.')[2]!))].sort();
+const editRepeated = Object.keys(edit).some((k) => k.startsWith('M2.'));
+const ecell = (v: string, t: string, s: string, m: string) => edit[`${v}.${t}.${s}.${m}`];
+const ecount = (v: string, t: (typeof EDIT_TARGETS)[number], s: string, m: string, field: string = t.count): number => {
+  const c = ecell(v, t.key, s, m);
+  if (!c || !/^\d+$/.test(c[field] ?? '')) return NaN;
+  return m === 'keys' ? +c[field]! / +c.keys! : +c[field]!;
+};
+const editUntrusted = new Set<string>();
+let editRepeatMax = 0;
+for (const s of editSessions) for (const t of EDIT_TARGETS) for (const m of ['keys', 'open']) {
+  for (const v of editRepeated ? ['A', 'M', 'M2'] : ['A', 'M']) need(`edit session ${v} ${t.head} ${s} ${m}`, ecell(v, t.key, s, m));
+  if (!editRepeated) continue;
+  for (const field of [t.count, ...(t.alloc ? ['mallocs', 'bytes'] : t.key === 'ts-allocs' ? ['bytes'] : [])]) {
+    const a = ecount('M', t, s, m, field), b = ecount('M2', t, s, m, field);
+    const d = Math.abs(pct(a, b));
+    if (Number.isFinite(d)) editRepeatMax = Math.max(editRepeatMax, d);
+    if (Number.isFinite(a) && Number.isFinite(b) && a !== b) {
+      const mc = t.key === 'go' ? ecell('M', t.key, s, m)?.mapcalls : undefined;
+      untrusted.push(`edit session ${s}, ${t.head} ${field}, ${m}: M measured twice differs by ${fpct(d)} (${num(a)} / ${num(b)})` +
+        (mc && mc !== '0' ? `: ${num(mc)} calls into the Go map runtime` : ''));
+      editUntrusted.add(`${t.key}.${s}.${m}`);
+    }
+  }
+}
+for (const s of editSessions) for (const t of EDIT_TARGETS) for (const m of ['keys', 'open']) {
+  if (editUntrusted.has(`${t.key}.${s}.${m}`)) continue;
+  const what = m === 'keys' ? 'per keystroke' : 'opening the document';
+  if (t.key === 'rs' || t.key === 'go') {
+    const d = pct(ecount('A', t, s, m), ecount('M', t, s, m));
+    if (d > IR_LIMIT) regress.push(`edit session ${s}, ${t.head} ${what}: ${fpct(d)} (${num(ecount('A', t, s, m))} → ${num(ecount('M', t, s, m))})`);
+  }
+  const af = t.alloc ? 'mallocs' : t.key === 'ts-allocs' ? 'allocs' : '';
+  if (af) {
+    const a = ecount('A', t, s, m, af), b = ecount('M', t, s, m, af);
+    if (b > a) regress.push(`edit session ${s}, ${t.key === 'ts-allocs' ? 'TS' : t.head.split(' ')[0]} allocations ${what}: ${num(a)} → ${num(b)}`);
+  }
+}
+
 // ---- the report
 const A = process.env.PROFILE_A_LABEL ?? 'A', M = process.env.PROFILE_M_LABEL ?? 'M';
 say('## Rust parser profile: A = ' + A + ', M = ' + M);
@@ -211,9 +266,9 @@ if (untrusted.length) {
 }
 if (regress.length) {
   say(`### Regressions (reported, not failing): ${regress.length}`);
-  say(`Thresholds: instructions +${IR_LIMIT}%, any rise in reuse-mode allocator calls per parse, emitted size +${SIZE_LIMIT}% against A${rec ? ` and beyond ±${RECORD_TOLERANCE}% against the record` : ""}.`);
+  say(`Thresholds: instructions +${IR_LIMIT}%, any rise in reuse-mode allocator calls per parse or edit-session allocator calls, emitted size +${SIZE_LIMIT}% against A${rec ? ` and beyond ±${RECORD_TOLERANCE}% against the record` : ""}.`);
   for (const x of regress) say('- **' + x + '**');
-} else say('### Regressions: none (instructions within +0.5%, reuse-mode allocator calls not up, emitted sizes within +1% of A and ±0.25% of the record)');
+} else say('### Regressions: none (instructions within +0.5%, reuse-mode and edit-session allocator calls not up, emitted sizes within +1% of A and ±0.25% of the record)');
 say();
 say('### Every target, A → M');
 if (singleTarget.length) {
@@ -239,6 +294,28 @@ table(['input', 'calls A / M', 'map Ir A / M'], tfiles.map((f) => [f,
   ...['mapcalls', 'mapir'].map((k) => num(goMap[`A.go-reuse.${f}`]?.[k]) + ' / ' + num(goMap[`M.go-reuse.${f}`]?.[k]))]));
 say();
 say('</details>');
+say();
+say('### Edit sessions, A → M');
+say('Every keystroke of a fixed typing session through each target\'s document (test/bench-targets/edit-sessions.ts: a string typed one character per edit and deleted again; `strict` sessions keep the text parsing, through the strict document; `broken` ones leave it broken, through the total document; the parsers emitted with total parsing). ' +
+  'Per keystroke: the session\'s count divided by its keystrokes. Open: a document of the same kind opened on the text half way through the session (for a broken session, a total parse of a broken text): the work a keystroke stands in for. ' +
+  'Rust / Go: Callgrind instructions, allocator calls (Rust: alloc + realloc; Go: heap objects) and bytes; TS: V8 block executions (control flow, no direction: see above) and exact allocations. ' +
+  'Each session includes at least one arena compaction in Go and Rust. ' +
+  (editRepeated ? `M was measured twice: the largest difference was ${fpct(editRepeatMax)}.` : 'M was measured once.'));
+say();
+const ek = (t: (typeof EDIT_TARGETS)[number], s: string, m: string) => editUntrusted.has(`${t.key}.${s}.${m}`);
+table(['session', 'keystrokes', ...EDIT_TARGETS.map((t) => t.head + ' per keystroke Δ'), ...EDIT_TARGETS.map((t) => t.head + ' open Δ')], editSessions.map((s) => [s,
+  num(ecell('M', 'rs', s, 'keys')?.keys),
+  ...['keys', 'open'].flatMap((m) => EDIT_TARGETS.map((t) => ek(t, s, m) ? 'NOT RUN' : fpct(pct(ecount('A', t, s, m), ecount('M', t, s, m)))))]));
+say();
+table(['session', 'target', 'per keystroke A / M', 'open A / M', 'keystroke / open (M)', 'allocations per keystroke A / M', 'bytes per keystroke A / M'],
+  editSessions.flatMap((s) => EDIT_TARGETS.map((t) => {
+    const ab = (f: string) => num(ecount('A', t, s, 'keys', f)) + ' / ' + num(ecount('M', t, s, 'keys', f));
+    const k = ecount('M', t, s, 'keys'), o = ecount('M', t, s, 'open');
+    return [s + (ecell('M', t.key, s, 'keys')?.verdict === 'REJECT' ? ' (ends rejected)' : ''), t.head,
+      num(ecount('A', t, s, 'keys')) + ' / ' + num(k), num(ecount('A', t, s, 'open')) + ' / ' + num(o),
+      t.key === 'ts-allocs' ? '-' : Number.isFinite(k / o) ? (100 * k / o).toFixed(2) + '%' : '-',
+      t.alloc ? ab('mallocs') : t.key === 'ts-allocs' ? ab('allocs') : '-', t.alloc || t.key === 'ts-allocs' ? ab('bytes') : '-'];
+  })));
 say();
 say('### Work counters');
 if (!workChanged) say('Identical on every input.');
