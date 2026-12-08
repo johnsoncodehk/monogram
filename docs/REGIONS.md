@@ -765,8 +765,9 @@ tree holds of it now; the node list also allows the last fresh parse's count.
     refused, and a grammar with an entry group has no nested site).
   - the row table in PRE-order (`SITE_FNS_PRE` in `src/ir/reuse-family.ts`: a row before its
     sub-rows, the outermost row at a token by one binary search, runs of sibling rows taken as one
-    block, no per-token index) beside the post-order table with its index (`SITE_FNS`: markup in
-    all targets) and the entry group's flat table (the entry functions of `siteFamilyFns`: Go, Rust, and TypeScript for a
+    block, no per-token index; in TypeScript every grammar with nested sites, markup included)
+    beside the post-order table with its index (`SITE_FNS`: markup in Go and Rust) and the entry
+    group's flat table (the entry functions of `siteFamilyFns`: Go, Rust, and TypeScript for a
     grammar without nested sites). The flat table is the pre-order table of a tree of depth one.
   - `test/portable-edits.ts` `NESTED_TARGETS`: the rows a target reuses inside a top-level
     statement are pinned for the targets in it only (`nestedMin`, `nestedReused`).
@@ -784,14 +785,21 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   statement reads the token after its last one, which already keeps such a row from being
   reused. Trigger: the first grammar with a `cooked` template whose site callee can end at the
   template token.
+- `test/look-extent.ts` compares the extents of the entry group's rows with an oracle that parses
+  each top-level entry alone; the rows of nested statements have no such oracle (their extents are
+  held by edited = fresh in `test/portable-edits.ts`; an extent too LARGE, which only loses reuse,
+  is seen by the reuse total alone). Trigger: the Go part of `land/tree-reuse-nested-stmt`.
 - The row validator (`assertRowsVsNodes`, a document made with `validate`) checks the pre-order
-  table only (code grammars in TypeScript); a markup document's rows are checked by the edit gates'
-  trees alone. Exit: markup moves to the pre-order table (above).
+  table of a grammar with an entry group only (code grammars in TypeScript); a markup document's
+  rows are checked by the edit gates' trees alone. Trigger: the Go part of
+  `land/tree-reuse-nested-stmt` (it ports the validator and can give it markup's root).
 - Every emitted parser carries its document: there is no emission without `createDoc`, and since
   this landing the rules that hold sites exist twice in a code grammar's TypeScript parser (a
-  plain form and a recording form). What a consumer who only calls `parse` ships is in
-  `docs/emit-sizes.json` (the whole file; a bundler that drops unused top-level functions removes
-  most of it: see the landing message for the measured sizes). Leaving the document out needs an
+  plain form and a recording form). A consumer who only calls `parse` ships the whole file
+  (`docs/emit-sizes.json`: typescript 335,045 B in TypeScript). Estimated on that file by a
+  name-based call graph from `parse`: about 40 KB (12%: the document, the relex family, the
+  validators) is unreachable and a bundler can drop it; the recording forms (about 33 KB more, 10%)
+  it cannot, because one driver (`runW`) picks the form by a flag at run time. Leaving the document out needs an
   emission option that prints neither the recording forms (`formsOf`) nor the document and its
   relex / reuse families, and a gate that the option's parser equals the full one's plain parse.
   Trigger: a consumer that ships a generated parser unbundled, or a report on the size.

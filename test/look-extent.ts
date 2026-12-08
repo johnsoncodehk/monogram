@@ -31,7 +31,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
 import { emitParser } from '../src/targets/target.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
-import { SITE_W } from '../src/ir/parser-ir.ts';
+import { ENTRY_GID, ENTRY_HEAD_GID, SITE_W } from '../src/ir/parser-ir.ts';
 import { goTarget } from '../src/targets/target-go.ts';
 import { rustTarget } from '../src/targets/target-rust.ts';
 import { compileTokenizer, lexSpecOf } from '../src/interpreter/lexer.ts';
@@ -84,7 +84,7 @@ const GUARDS: { test: string; index: string; past?: true }[] = [
 const READS = new Set(['toks[pos]', 'toks[pos + 1]', 'toks[j]', 'toks[save]', 'toks[i]']);
 // The iteration of the entry repetition in a TS parser's entry group, and plan B's head (null
 // without one): the functions their sites call (parser-ir.ts ENTRY_GID, ENTRY_HEAD_GID).
-const entryGroupIter = (lib: string): string => /\b_site\((\w+), 1\)/.exec(lib)?.[1] ?? (() => { throw new Error('oracle: no entry group in the TS parser'); })();
+const entryGroupIter = (lib: string): string => /\b_site\((\w+), 1(?:, true)?\)/.exec(lib)?.[1] ?? (() => { throw new Error('oracle: no entry group in the TS parser'); })();
 const entryGroupHead = (lib: string): string | null => /\b_site\((\w+), 2\)/.exec(lib)?.[1] ?? null;
 function oracleSource(lib: string): string {
   const iter = entryGroupIter(lib), head = entryGroupHead(lib);
@@ -139,6 +139,9 @@ export function __oracle(src: string): [number, number, number][] | null {
 // ── What each target records ──
 // The rows of the document's table that are a site's (reuse-family.ts: tokStart, tokEnd, ext are a
 // row's first three ints, the row id its ninth; a slot row, id 0, is part of the head row after it).
+// The ENTRY GROUP's rows only (ids ENTRY_GID, ENTRY_HEAD_GID): the oracle parses a top-level entry
+// alone. The rows of statements nested in one (TypeScript: docs/REGIONS.md, Owed) have no oracle
+// here: their extents are held by the edit gates (an extent too small gives edited ≢ fresh).
 const TS_PROBE_ROWS = `
 const __id = { leaf: () => 1, node: () => 1, shift: (h: number) => h };
 const __doc = (src: string, w: boolean) => (w ? createDoc(src, { builder: __id as any }) : createDoc(src));
@@ -154,7 +157,7 @@ function tsProbeSource(lib: string): string {
   const hook = '    align(): Align | null { return align; },';
   const n = lib.split(hook).length - 1;
   if (n !== 1) throw new Error(`probe: expected the Doc object (1 hook), found ${n}`);
-  return lib.split(hook).join(`${hook}\n    __entries(): [number, number, number][] { const out: [number, number, number][] = []; if (st.tb !== null) for (let r = 0, o = 0; r < st.th.length; r++, o += ${SITE_W}) if (st.tb[o + 8] !== 0) out.push([st.tb[o]!, st.tb[o + 1]!, st.tb[o + 2]!]); return out; },`) + TS_PROBE_ROWS;
+  return lib.split(hook).join(`${hook}\n    __entries(): [number, number, number][] { const out: [number, number, number][] = []; if (st.tb !== null) for (let r = 0, o = 0; r < st.th.length; r++, o += ${SITE_W}) if (st.tb[o + 8] === ${ENTRY_GID} || st.tb[o + 8] === ${ENTRY_HEAD_GID}) out.push([st.tb[o]!, st.tb[o + 1]!, st.tb[o + 2]!]); return out; },`) + TS_PROBE_ROWS;
 }
 const GO_PROBE = `package main
 
