@@ -26,7 +26,7 @@
 //   node test/fuzz-edits.ts --smoke                 a fixed seed, a few hundred edits (seconds)
 //   node test/fuzz-edits.ts --replay='<REPRO JSON>' (or --replay=<file>): replay one session and
 //       print the first edit whose documents differ from a fresh parse.
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import type { Runner, TsLib } from './portable-harness.ts';
 
 type Edit = [number, number, string];
@@ -220,7 +220,7 @@ function unitEdit(rnd: (n: number) => number, P: Pools, lib: TsLib, text: string
     if (cand.length) { const t = pick(rnd, cand); return as('token', [t.off, t.end, pick(rnd, P.byKind.get(t.kind)!)]); }
   }
   if (kind === 5) {
-    const opens = toks.map((t, i) => i).filter((i) => PAIRS[toks[i]!.text]);
+    const opens = toks.map((_, i) => i).filter((i) => PAIRS[toks[i]!.text]);
     if (opens.length) {
       const i = pick(rnd, opens), o = toks[i]!.text;
       let depth = 0, j = i;
