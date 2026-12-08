@@ -356,7 +356,19 @@ const adoptBreak = (init: string, at: number): { init: string; batches: EditBatc
   [ins === '' ? [o as number, o as number + 1, ''] : [o as number, o as number, ins as string]], [[at, at, 'y']], [[at, at + 1, '']],
   [ins === '' ? [o as number, o as number, '>'] : [o as number, o as number + (ins as string).length, '']],
 ] }));
+// The entry group (javascript, typescript: the statements are the rows). The first statement holds
+// a tagged template with an invalid escape (a piece a cooked reading refuses: the register a
+// rejected run's diagnostic reads, recovery-family.ts rejectDiag) and is adopted before each break:
+// a stray `)` in a statement in the middle, an unclosed `(` there (the error is at the end of the
+// text, past every statement after the edit), a stray `}` at the end.
+const stmtBreak = (first: string): { init: string; batches: EditBatch[] }[] => {
+  const init = first + Array.from({ length: 12 }, (_, i) => `let v${i} = f(${i});\n`).join('') + 'done();\n';
+  const mid = init.indexOf('f(6)') + 3, at = init.indexOf('v3') + 1;
+  return ([[mid, ')'], [mid, '('], [init.length - 1, '}']] as [number, string][]).map(([o, ins]) => ({ init, batches: [[[o, o, ins]], [[at, at, 'y']], [[at, at + 1, '']], [[o, o + 1, '']]] }));
+};
 const ADOPT_BREAK: Record<string, { init: string; batches: EditBatch[] }[]> = {
+  javascript: stmtBreak('const t = tag`a\\xg${1}b`;\n'),
+  typescript: stmtBreak('const t: T<string> = tag`a\\xg${1}b`;\n'),
   html: adoptBreak(htmlLargeInit, htmlLargeEdit),
   vuetpl: adoptBreak(vuetplLargeInit, vuetplLargeEdit),
   vuesfc: adoptBreak(vuesfcLargeInit, vuesfcLargeEdit),
@@ -430,8 +442,14 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: calcReuseInit, batches: [[[calcReuseMid, calcReuseMid + 1, '9']], [[calcReuseMid, calcReuseMid + 1, '8']]], minReused: 30 },
     // Boundary-hit must be exact (===): merging b;c via `;`→`+` lands on `d`; a `>=` mutant would adopt too early.
     { init: 'a;\nb;\nc;\nd;', batches: [[[4, 5, '+']]] },
-    // Mid overshoot past suffix candidates → tryReuse fails, full-parse fallback (reused:0) still ≡ fresh.
-    { init: 'a;\nb;\nc;\nd;', batches: [[[7, 8, '+']]], reused: 0 },
+    // Mid overshoot past the suffix candidates (`c;` and `d;` merge into the last entry): the entry
+    // group keeps the two prefix rows `a;` `b;` (reused 2; the old top-level mechanism gave up and
+    // parsed afresh, reused 0). ≡ fresh.
+    { init: 'a;\nb;\nc;\nd;', batches: [[[7, 8, '+']]], reused: 2 },
+    // A rejected text between accepted ones, then an edit that makes one statement two: the
+    // document's reuse state after a rejection is no state of an earlier tree (a row table that
+    // the next parse both read and filled lost `d;` and `f;` here: reused 2).
+    { init: 'a;\nb;\nc+e;\nd;\nf;', batches: [[[3, 4, 'x']], [[3, 4, '+']], [[3, 4, 'b']], [[7, 8, ';']]], reused: 4 },
     // S7c long arena session: ≥20 continuous edits; each cumulative prefix treeEq + final ≡ fresh.
     { init: calcLongInit, batches: calcLongBatches, longSession: true, minReused: 1 },
     // Reject-then-edit: batch 1 breaks the doc; batch 2 must not resurrect a partial old
@@ -571,6 +589,12 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: '<div><b>a</b><i>c</i></div><u>d</u>', batches: [[[21, 27, '']], [[21, 21, '</div>']]], reused: 0 },
     // An omitted end tag deleted and typed: `<li>` ends at the next `<li>` either way; the elements around are reused.
     { init: '<ul><li>a</li><li>b<i>c</i></li><li>d</li></ul>', batches: [[[9, 14, '']]], reused: 6 },
+    // A site's unit is the part of an iteration that reads nothing of the frame around it: the
+    // child `<div>` was parsed under `<dd>`; under `<p>` its start tag ends the parent (the test
+    // before the child's call reads the parent's name). Adopting the old row before that test
+    // keeps the div inside the p (seen in a copy of the parser with the lookup moved before the
+    // test: treeEq false).
+    { init: '<dl><dd><div>x</div></dl>', batches: [[[5, 7, 'p']]], reused: 2 },
     // An opened raw-text element: what follows is its body, no element of it is a node any more.
     { init: '<div><b>a</b><i>c</i></div><u>d</u>', batches: [[[5, 5, '<script>']], [[5, 13, '']]], reused: 0 },
     // A typing session inside one element: each edit adopts from the table the edit before it left.
@@ -756,9 +780,10 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
             gate.failures++;
             console.log(`  ${c.grammar}/${r.label}: reused field missing got=${JSON.stringify(a.align)}`);
           }
-          if (sc.reused !== undefined && a.align.reused !== sc.reused) {
+          const wantReused = sc.reused;
+          if (wantReused !== undefined && a.align.reused !== wantReused) {
             gate.failures++;
-            console.log(`  ${c.grammar}/${r.label}: reused want=${sc.reused} got=${JSON.stringify(a.align.reused)}`);
+            console.log(`  ${c.grammar}/${r.label}: reused want=${wantReused} got=${JSON.stringify(a.align.reused)}`);
           }
           if (sc.minReused !== undefined && (a.align.reused === undefined || a.align.reused < sc.minReused)) {
             gate.failures++;

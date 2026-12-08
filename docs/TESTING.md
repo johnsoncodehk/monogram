@@ -29,7 +29,8 @@ Gates that need an external corpus (the TypeScript conformance corpus at `/tmp/t
 - `docs/ALLOCATIONS.md` (what one parse allocates per target, by site) is a REPORT: `node
   test/alloc-work.ts --write` writes it, and the README auto-regen workflow (`readme-bench.yml`)
   rewrites it on master. The gate `alloc-work` checks only its invariants: per-token counts do not
-  grow with the input, and a reused Go builder allocates nothing.
+  grow with the input, a Go parse allocates at most 5% more bytes than growing its result's
+  slices by append costs, and a reused Go builder allocates nothing.
 - `docs/emit-sizes.json` (emitted parser bytes) is compared by the `measure profile` job, which
   lists a size more than ±0.25% from the record as a regression. A landing that changes a size on
   purpose re-records it (`node test/emit-size-record.ts --write`).

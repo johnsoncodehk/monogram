@@ -13,8 +13,16 @@
 //     runtime.MemProfile at MemProfileRate = 1; the result is the final capacity of the builder's
 //     Nodes / Kids / Toks, everything else (growth copies, scratch, entries) is overhead.
 //   • Linearity: allocations per token on an input repeated 4× may not exceed the single copy's by
-//     more than LINEAR_TOL (TS) — work per token must not grow with the input. Go bytes per token
-//     may vary within GEOMETRIC_TOL (slices grow geometrically).
+//     more than LINEAR_TOL (TS) — work per token must not grow with the input. Go: the allocation
+//     COUNT per token may not rise, and the BYTES of a parse may exceed by at most GROWTH_TOL what
+//     the runtime allocates to grow, by append from empty, slices of the result's final lengths
+//     (Nodes, Kids, Toks: measured by replaying those appends in the same process, `replay`). Why not
+//     bytes per token on ×4 vs ×1: append growth alone makes that ratio move with where each length
+//     falls in the runtime's growth steps (+50% from _tsserver.js to ×4 with the parse's bytes equal
+//     to the replay's within 0.2% on both), and a ratio to the small input fails a change that lowers
+//     the small input's bytes more than the big one's. Bytes beyond the replay are what is not the
+//     result's own growth (scratch, lexer stacks, side tables): a list that grows superlinearly lands
+//     there and, on the big input, exceeds the tolerance. Checked on the linearity pairs' inputs.
 //   • The report: `--write` rewrites docs/ALLOCATIONS.md. The gate does NOT compare against it: an
 //     exact record made every landing that moved one allocation re-record (21 landings did, none
 //     of them on purpose), while a change in what a parse allocates is judged from the profile
@@ -40,9 +48,8 @@ import { htmlInputs } from './bench-rust-profile/html-inputs.ts';
 const WRITE = process.argv.includes('--write');
 const HEAP_CHILD = process.argv.indexOf('--heap-child');
 const RECORD = new URL('../docs/ALLOCATIONS.md', import.meta.url);
-// Bytes of an arena-backed parse (Go) grow geometrically, so its bytes per
-// token move with where the input falls between two growths: GEOMETRIC_TOL. Counts stay within LINEAR_TOL.
-const LINEAR_TOL = 0.01, GEOMETRIC_TOL = 0.5;
+// GROWTH_TOL: Go bytes beyond the append growth of the result (see the header).
+const LINEAR_TOL = 0.01, GROWTH_TOL = 0.05;
 const TOP_SITES = 15;
 
 const nm = (p: string) => readFileSync(new URL('../node_modules/' + p, import.meta.url), 'utf8');
@@ -67,7 +74,8 @@ const pkgVersion = (p: string) => JSON.parse(nm(p + '/package.json')).version as
 
 type SiteRow = { kind: string; type: string; text: string; fns: number; n: number; bytes: number; inResult: number };
 type Measure = { target: string; grammar: string; input: string; mode: string; bytes: number; tokens: number; nodes: number;
-  allocs: number; allocBytes: number; resultAllocs: number | null; resultBytes: number | null; sites: SiteRow[] };
+  allocs: number; allocBytes: number; resultAllocs: number | null; resultBytes: number | null; sites: SiteRow[];
+  growth?: number }; // Go fresh: bytes of append-growing the result's final lengths (the replay)
 
 // ── the heap cross-check child: one uninstrumented parse per input, used_heap_size delta ──
 if (HEAP_CHILD >= 0) {
@@ -119,8 +127,14 @@ type AllocOut struct {
 	Mallocs     uint64
 	TotalAlloc  uint64
 	ResultBytes uint64
+	Growth      uint64
 	Sites       map[string][2]int64
 }
+
+// Package-level so the replay's appends escape to the heap as the parse's do.
+var replayNodes []Node
+var replayKids []int32
+var replayToks []Tok
 
 func profileBySite() map[string][2]int64 {
 	runtime.GC()
@@ -202,8 +216,23 @@ func MeasureAllocs(src string, mode string) AllocOut {
 	case *SlimBuilder:
 		nodes, kids, toks = x.Nodes, x.Kids, x.Toks
 	}
+	// The replay: what append growth from empty to the result's final lengths costs in this runtime.
+	var r0, r1 runtime.MemStats
+	runtime.ReadMemStats(&r0)
+	replayNodes, replayKids, replayToks = nil, nil, nil
+	for range nodes {
+		replayNodes = append(replayNodes, Node{})
+	}
+	for range kids {
+		replayKids = append(replayKids, 0)
+	}
+	for range toks {
+		replayToks = append(replayToks, Tok{})
+	}
+	runtime.ReadMemStats(&r1)
+	replayNodes, replayKids, replayToks = nil, nil, nil
 	res := uint64(cap(nodes))*uint64(unsafe.Sizeof(Node{})) + uint64(cap(kids))*4 + uint64(cap(toks))*uint64(unsafe.Sizeof(Tok{}))
-	return AllocOut{ok, len(toks), len(nodes), m1.Mallocs - m0.Mallocs, m1.TotalAlloc - m0.TotalAlloc, res, sites}
+	return AllocOut{ok, len(toks), len(nodes), m1.Mallocs - m0.Mallocs, m1.TotalAlloc - m0.TotalAlloc, res, r1.TotalAlloc - r0.TotalAlloc, sites}
 }
 `;
 const GO_MAIN = `package main
@@ -238,7 +267,7 @@ func main() {
 			}
 			sort.Slice(ss, func(a, b int) bool { return ss[a].Fn < ss[b].Fn })
 			line, _ := json.Marshal(map[string]any{"file": i, "mode": mode, "ok": o.Ok, "tokens": o.Tokens, "nodes": o.Nodes,
-				"mallocs": o.Mallocs, "totalAlloc": o.TotalAlloc, "resultBytes": o.ResultBytes, "sites": ss})
+				"mallocs": o.Mallocs, "totalAlloc": o.TotalAlloc, "resultBytes": o.ResultBytes, "growth": o.Growth, "sites": ss})
 			fmt.Println(string(line))
 		}
 	}
@@ -361,7 +390,8 @@ else {
         const allocs = sites.reduce((a, s) => a + s.n, 0), allocBytes = sites.reduce((a, s) => a + s.bytes, 0);
         if (allocs !== o.mallocs || allocBytes !== o.totalAlloc) crossCheck.push(`go ${gname} ${input} ${mode}: MemStats ${o.mallocs} allocations / ${o.totalAlloc} B, the parser's own (heap profile) ${allocs} / ${allocBytes} B`);
         measures.push({ target: 'go', grammar: gname, input, mode, bytes: Buffer.byteLength(INPUTS[input]!), tokens: o.tokens, nodes: o.nodes,
-          allocs, allocBytes, resultAllocs: mode === 'fresh' ? 3 : 0, resultBytes: result, sites });
+          allocs, allocBytes, resultAllocs: mode === 'fresh' ? 3 : 0, resultBytes: result, sites,
+          growth: mode === 'fresh' ? o.growth : undefined });
       }
     });
   }
@@ -377,8 +407,6 @@ for (const [small, big] of LINEAR) for (const a of measures.filter((x) => x.inpu
   const b = measures.find((x) => x.target === a.target && x.grammar === a.grammar && x.mode === a.mode && x.input === big)!;
   const label = `${a.target} ${a.grammar} ${a.mode}: per token on ${big} vs ${small}`;
   if (a.target === 'go') {
-    const ra = a.allocBytes / a.tokens, rb = b.allocBytes / b.tokens;
-    check(`${label}: bytes within ${GEOMETRIC_TOL * 100}%`, a.allocBytes === 0 ? b.allocBytes === 0 : rb <= ra * (1 + GEOMETRIC_TOL), `${ra.toFixed(1)} → ${rb.toFixed(1)} B per token`);
     check(`${label}: allocations not up`, b.allocs / b.tokens <= a.allocs / a.tokens || b.allocs === a.allocs, `${a.allocs} → ${b.allocs}`);
   } else {
     const ra = a.allocs / a.tokens, rb = b.allocs / b.tokens;
@@ -387,6 +415,12 @@ for (const [small, big] of LINEAR) for (const a of measures.filter((x) => x.inpu
     check(`${label}: modeled bytes within ${LINEAR_TOL * 100}%`, bb <= ba * (1 + LINEAR_TOL), `${ba.toFixed(1)} → ${bb.toFixed(1)} B per token`);
   }
 }
+// On the inputs of the linearity pairs (as the per-token bytes check it replaces): a small input's
+// constant overhead (lexer stacks, scratch) is not the result's growth (html-raw.html: 6.9% of 96 KB).
+const linearInputs = new Set(LINEAR.flat());
+for (const x of measures.filter((x) => x.growth !== undefined && linearInputs.has(x.input)))
+  check(`go ${x.grammar} ${x.input} ${x.mode}: bytes within ${GROWTH_TOL * 100}% of the result's append growth`, x.allocBytes <= x.growth! * (1 + GROWTH_TOL),
+    `${fmt(x.allocBytes)} B, append growth of the result ${fmt(x.growth!)} B (${((x.allocBytes / x.growth! - 1) * 100).toFixed(2)}%)`);
 for (const x of measures.filter((x) => x.target === 'go' && (x.mode === 'reuse' || x.mode === 'slim-reuse')))
   check(`go ${x.grammar} ${x.input} ${x.mode}: a reused builder allocates nothing`, x.allocs === 0 && x.allocBytes === 0, `${x.allocs} allocations, ${x.allocBytes} B`);
 

@@ -719,13 +719,18 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   relex; checked against this loop with validation on. Trigger: the next landing that profiles a
   typescript edit (it is the largest pass of one in Go).
 
-- Incremental tree reuse has two mechanisms, one per grammar, never both: reuse SITES (a row per node
-  made at a rule call in a repetition; `planSites` in `src/ir/parser-ir.ts`, the table in
-  `src/ir/reuse-family.ts`) for a grammar without a top-level plan (html, the Vue fixtures), and the
-  older top-level entry reuse (`reusePlanOf`, `entryShell`, `EntryMeta`, each target's `tryReuseW`)
-  for a grammar whose entry rule is a repetition of rules. Exit: landing 4 (`land/tree-reuse-unify`)
-  expresses the top-level plans as sites in the entry repetition and deletes the older mechanism;
-  trigger: landings 1 to 3 of the tree-reuse lane are on master.
+- Incremental tree reuse has two mechanisms, one per grammar and target, never both: reuse SITES (a
+  row per node made at a site; `planSites` in `src/ir/parser-ir.ts`, the table in
+  `src/ir/reuse-family.ts`) and the older top-level entry reuse (`reusePlanOf`, `entryShell`,
+  `EntryMeta`, each target's `tryReuseW`). Sites decide for a grammar without a top-level plan in
+  every target (html, the Vue fixtures: nested sites) and, in every target, for a grammar whose
+  entry rule is one repetition of rule calls (plan A: javascript, typescript, …: the entry group,
+  one row per iteration, adopted in runs; in Go in both engines, in Rust over any Builder with
+  `SUPPORTS_SHIFT`). The older mechanism still decides plan B (a head and token-led segments:
+  envspec, envtpl) in all three. Exit: `land/tree-reuse-plan-b` moves plan B to sites and deletes the
+  older mechanism. The Rust Builder trait keeps `validate_entries` / `entry_meta` and `EntryMeta`
+  (a third-party builder implements them); the document validates the entry group's rows through
+  `validate_entries`; `entry_meta` and `note_look` are no longer called by the engine.
 - Tree reuse works only between two texts that both parse strictly. An edit that passes through a
   rejected text (a tag half typed) parses the next accepted text afresh, each time; through
   `createTotalDoc` a recovered tree is never reused, and neither is one whose text has a lexer
@@ -741,18 +746,26 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   `opt(alt(Doctype, Element), …)`), nor is a callee that holds no site itself (an attribute) or that
   reaches a Pratt rule; `ParserIR.sites.refused` names each with its reason. Trigger: landing 4
   (the entry repetition's rules are of the second kind).
+- A shape build (`emitParser(…, { shape })`) has no document reuse: a shape plan carries no reuse
+  plan (`planShape`) and no reuse site is printed for it, for an entry group or for nested
+  elements, so every edit of its `createDoc` parses afresh (the shape gate pins `reused: 0`).
+  Trigger: a shape that declares incrementality (the shape contract's reuse item).
 - A grammar with a Pratt rule or a template has no reuse site at all (`planSites`): the row table's
   length is put back by the frames of the rules' recording form (`Forms.siteRules`), which exists and
   is proven for the frames of rd rules only (not a Pratt frame's nud / led, the operand re-bind, a
   template's frame). Trigger: landing 4, or
   the first grammar without a top-level plan that has both a Pratt rule and a repetition of nodes.
-- Go: reuse sites are in the direct engine only (`NewDoc`, `NewDocWith(*CstBuilder)`, the total
-  document's strict parse). `DocWith` over another `Builder` (the `parserW` engine) adopts nothing
-  in a site grammar and parses afresh on every edit, as before sites. Trigger: a Go consumer edits
-  a markup document through its own builder.
+- Go: NESTED reuse sites (markup) are in the direct engine only (`NewDoc`, `NewDocWith(*CstBuilder)`,
+  the total document's strict parse). `DocWith` over another `Builder` (the `parserW` engine) adopts
+  nothing in a markup grammar and parses afresh on every edit, as before sites; an entry group
+  (plan A) it records and adopts over a Builder that shifts. Trigger: a Go consumer edits a markup
+  document through its own builder.
 - Rust: a node the builder drops (`present` false) makes no site row and cuts the rows under it; no printed builder
   drops nodes, so that path is reached by none and untested. Exit: the first printed builder that drops nodes tests
   it, or the path is removed.
+- Rust: in an entry group an iteration whose node the builder dropped makes a row of kind 0 (its tokens, no
+  slot; adopted, it pushes nothing); no Builder with `SUPPORTS_SHIFT` in the gates drops nodes, so that path is
+  untested in Rust (Go's is reached through its builder engine). Trigger: as the line above.
 - In the portable lexers every region feature is carried (`ElementPlan`, the root region included:
   `tagStart`, `rawText[].unless`, `textTokens`, `directives`; the shared routines
   `lexElTagStart`, `lexElTextStop`, `lexElTrivia`, `lexElDirOpen` / `lexElDirCont`); a raw-text grammar that also declares a type-parameter signature is

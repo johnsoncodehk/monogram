@@ -773,6 +773,16 @@ check('skeleton: every arm of calc / javascript / typescript maps to a term that
   for (const src of ['let x = 1 + 2 * y;', '-3; (a - b) / c;', 'x;', '', 'let a = -(1); b * -c - d;', '(((n)));', 'a + ;', 'let = 1;']) {
     assert.ok(same(calcM, calcExample, src), `emitted calc shape parser ≡ evaluateShape on ${JSON.stringify(src)}`); passed++;
   }
+  // The document of a shape build (createDoc: the CST, in the same module): an edit ≡ a fresh
+  // parse, and it adopts nothing: a shape plan carries no reuse (shape-plan.ts planShape) and the
+  // printer prints no reuse site for it (the grammar's CST build has an entry group of them).
+  assert.ok(emitParser(calcExample.source, tsTarget, {}).includes('function siteBegin'), 'the calc grammar has reuse sites in its CST build'); passed++;
+  {
+    const d = calcM.createDoc('let x = 1;\ny;\nz + 2;\n', { validate: true });
+    d.edit([{ start: 11, end: 12, text: 'w' }]);
+    const a = d.align();
+    assert.deepEqual({ reused: a.reused, streamEq: a.streamEq, treeEq: a.treeEq }, { reused: 0, streamEq: true, treeEq: true }, 'a shape build\'s document: edited ≡ fresh, nothing adopted'); passed++;
+  }
   const ID = token(plus(oneOf(range('a', 'z'))), { identifier: true });
   const WS = token(plus(oneOf(' ')), { skip: true });
   const A = rule(() => [arm('a', ID)]);

@@ -10,14 +10,16 @@
 // per-edit array, 25f7e51).
 //
 // TRANSITION: this top-level mechanism (EntryMeta, REUSE_FNS, each target's tryReuseW) serves the
-// grammars with a ReusePlan; a grammar without one uses reuse sites (SITE_FNS below). Exit: landing
-// 4, `land/tree-reuse-unify`, expresses the plans as sites and deletes it (parser-ir.ts SitePlan).
+// grammars with plan B in the three targets; they print plan A as an entry group of reuse sites
+// (ENTRY_SITE_FNS below), and a grammar without a plan uses nested reuse sites (SITE_FNS). Exit:
+// plan B moves in land/tree-reuse-plan-b; then everything above "REUSE SITES" is
+// deleted (parser-ir.ts reusePlanOf).
 //
 // Boundary: the parse of one entry, the shifting of adopted handles and the building of the new
 // root are each target's engine and builder; this family decides which entries are kept, where
 // the re-parse starts, and when an entry is adopted or none can be any more.
 
-import { type ParserIR, hasSites, SITE_W } from './parser-ir.ts';
+import { type ParserIR, hasSites, hasEntrySites, SITE_W } from './parser-ir.ts';
 import { type Expr, type Fn, type Lowering, type RecordDecl, type Stmt, printFns } from './algo-ir.ts';
 
 export const ENTRY_META: RecordDecl = {
@@ -323,7 +325,94 @@ const siteIndex: Fn = {
   ],
 };
 
+// ── The entry group's front end (parser-ir.ts SitePlan.entry) ──
+// Its rows are the iterations of the entry repetition: none nests, they partition the tokens in
+// order, so both a row's start and its end ascend with the row. The old row a site at token `pos`
+// may adopt, or -1: the same tests as siteFind (before the edit: the row at the same token whose
+// parse read only unchanged tokens; after it: the row at the token the edit moved here), the row
+// found by a binary search on token end over the `rows` old rows (the first row that ends past the
+// token holds it) instead of a per-token index.
+const siteSeek: Fn = {
+  name: 'siteSeek',
+  doc: '',
+  method: true,
+  params: [{ name: 'rows', ty: 'int' }, { name: 'pos', ty: 'int' }, { name: 'rid', ty: 'int' }, { name: 'prefix', ty: 'int' }, { name: 'sufStart', ty: 'int' }, { name: 'tokDelta', ty: 'int' }],
+  ret: ['int'],
+  body: [
+    { k: 'let', name: 'i', ty: 'int', init: v('pos') },
+    { k: 'if', c: bin('ge', v('pos'), v('prefix')), then: [
+      { k: 'if', c: bin('lt', v('pos'), v('sufStart')), then: [ret(n(-1))] },
+      { k: 'set', name: 'i', e: bin('sub', v('pos'), v('tokDelta')) },
+    ] },
+    { k: 'let', name: 'lo', ty: 'int', init: n(0) },
+    { k: 'let', name: 'hi', ty: 'int', init: v('rows') },
+    { k: 'while', c: bin('lt', v('lo'), v('hi')), body: [
+      { k: 'let', name: 'mid', ty: 'int', init: bin('shr', bin('add', v('lo'), v('hi')), n(1)) },
+      { k: 'if', c: bin('gt', cell('old', rowAt(v('mid')), T.end), v('i')), then: [{ k: 'set', name: 'hi', e: v('mid') }], else: [{ k: 'set', name: 'lo', e: bin('add', v('mid'), n(1)) }] },
+    ] },
+    { k: 'if', c: bin('ge', v('lo'), v('rows')), then: [ret(n(-1))] },
+    { k: 'let', name: 'o', ty: 'int', init: rowAt(v('lo')) },
+    { k: 'if', c: bin('or', bin('ne', cell('old', v('o'), T.start), v('i')), bin('ne', cell('old', v('o'), T.rid), v('rid'))), then: [ret(n(-1))] },
+    { k: 'if', c: bin('and', bin('lt', v('pos'), v('prefix')), bin('gt', cell('old', v('o'), T.ext), v('prefix'))), then: [ret(n(-1))] },
+    ret(v('lo')),
+  ],
+};
+
+// The run of old rows adopted with row r (siteSeek found it for a site at token `pos`): how many.
+// Before the edit, r and the rows after it for as long as each one's parse read only unchanged
+// tokens (they follow one another in the text, and the iteration after an adopted one starts where
+// the next row starts). After the edit, every row from r on: the new tokens from here are the old
+// ones from row r, and an iteration's parse depends on nothing before its first token, so the rest
+// of the parse repeats the old one (the old parse was accepted, so its last row ends at the old
+// text's last token and the run at the new one's).
+const siteRun: Fn = {
+  name: 'siteRun',
+  doc: '',
+  method: true,
+  params: [{ name: 'rows', ty: 'int' }, { name: 'r', ty: 'int' }, { name: 'pos', ty: 'int' }, { name: 'rid', ty: 'int' }, { name: 'prefix', ty: 'int' }],
+  ret: ['int'],
+  body: [
+    { k: 'if', c: bin('ge', v('pos'), v('prefix')), then: [ret(bin('sub', v('rows'), v('r')))] },
+    { k: 'let', name: 'q', ty: 'int', init: bin('add', v('r'), n(1)) },
+    { k: 'let', name: 'o', ty: 'int', init: bin('add', rowAt(v('r')), W) },
+    { k: 'while', c: bin('and', bin('lt', v('q'), v('rows')), bin('and', bin('le', cell('old', v('o'), T.ext), v('prefix')), bin('eq', cell('old', v('o'), T.rid), v('rid')))), body: [
+      { k: 'set', name: 'q', e: bin('add', v('q'), n(1)) },
+      { k: 'set', name: 'o', e: bin('add', v('o'), W) },
+    ] },
+    ret(bin('sub', v('q'), v('r'))),
+  ],
+};
+
+// Old rows r.. (`count` of them: a run) become rows at.. of the new table: one block (siteTake),
+// then, after the edit, one pass that moves them by its deltas.
+const siteTakeRun: Fn = {
+  name: 'siteTakeRun',
+  doc: '',
+  method: true,
+  params: [{ name: 'r', ty: 'int' }, { name: 'at', ty: 'int' }, { name: 'count', ty: 'int' }, { name: 'tokDelta', ty: 'int' }, { name: 'byteDelta', ty: 'int' }],
+  ret: [],
+  body: [
+    { k: 'run', call: call('siteRoom', bin('add', v('at'), v('count'))) },
+    { k: 'run', call: call('siteTake', v('r'), v('at'), v('count')) },
+    { k: 'if', c: bin('or', bin('ne', v('tokDelta'), n(0)), bin('ne', v('byteDelta'), n(0))), then: [
+      { k: 'let', name: 'b', ty: 'int', init: rowAt(v('at')) },
+      { k: 'for', v: '_k', from: n(0), to: v('count'), body: [
+        ...[T.start, T.end, T.ext].map((f): Stmt => setCell('tb', v('b'), f, bin('add', cell('tb', v('b'), f), v('tokDelta')))),
+        ...[T.off, T.endOff, T.headOff, T.headEnd].map((f): Stmt => setCell('tb', v('b'), f, bin('add', cell('tb', v('b'), f), v('byteDelta')))),
+        { k: 'set', name: 'b', e: bin('add', v('b'), W) },
+      ] },
+    ] },
+  ],
+};
+
 export const SITE_FNS: Fn[] = [...SITE_EXTERNS, siteRow, siteFind, siteShift, siteCopy, siteMove, siteIndex];
+// An entry group's rows are never moved by a longest match (the entry rule has one alternative), have no
+// index, and need no marks (siteShift's, siteCopy's): a row is adopted at most once in an edit and
+// never dropped again, the entry repetition never going back over an iteration, so the engine
+// counts the rows it adopts. `siteTake`: old rows from.. (`rows` of them) copied to rows at.. of the
+// new table as one block (room made before).
+const SITE_TAKE: Fn = { name: 'siteTake', doc: '', params: [{ name: 'from', ty: 'int' }, { name: 'at', ty: 'int' }, { name: 'rows', ty: 'int' }], ret: [], body: [], extern: true, method: true };
+export const ENTRY_SITE_FNS: Fn[] = [...SITE_EXTERNS, SITE_TAKE, siteRow, siteSeek, siteRun, siteTakeRun];
 
 export const REUSE_FNS: Fn[] = [reuseBounds, reuseAdoptAt, reuseGaveUp, shiftEntryMeta, reuseEntries, reuseKids, reuseSpan];
 
@@ -336,9 +425,10 @@ export function emitReuseFamily(ir: ParserIR, lowering: Lowering): string {
   return printFns(lowering, reuseFamilyFns(ir), [], [ENTRY_META]);
 }
 
-// The row-table functions of a grammar with reuse sites, as methods of the engine `lowering` names
-// (the engine prints the five externs).
+// The row-table functions of a grammar with reuse sites (nested ones, or an entry group: one or the
+// other), as methods of the engine `lowering` names (the engine prints the five externs).
 export function emitSiteFamily(ir: ParserIR, lowering: Lowering): string {
+  if (hasEntrySites(ir)) return printFns(lowering, ENTRY_SITE_FNS, [], []);
   if (!hasSites(ir)) throw new Error(`reuse sites: grammar ${ir.grammarName} has none`);
   return printFns(lowering, SITE_FNS, [], []);
 }
