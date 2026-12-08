@@ -813,15 +813,17 @@ compaction renumbers the same way.
   rejected text (a tag half typed) parses the next accepted text afresh, each time; through
   `createTotalDoc` a recovered tree is never reused, and neither is one whose text has a lexer
   diagnostic. Trigger: a consumer edits through `createTotalDoc` in an editor.
-- The Rust target's edit is timed by no CI job: `measure-targets` times one markup edit for the
-  TypeScript and Go targets (`gh workflow run measure-targets.yml -f commit=<sha> -f grammar=html`:
-  plain parse and one edit of `html-text.html`, with the edit's counts), and the profile job counts
-  the plain parse of three html pages in all three targets. Landing 3 (`land/tree-reuse-align`: the
-  lists changed in place, the alignment from the window) did rest on Go's numbers for Rust, and so
-  does the Rust part of `land/tree-reuse-nested-stmt` (statement-level rows: an edit inside a
-  function or class; Rust's plain parse is counted by the profile job, its edit is not). Trigger:
-  the first change made for the Rust document alone (lending its token list to the parser instead
-  of copying it, the item above): it cannot be judged without this job.
+- The Rust target's edit is now counted by the profile job (`land/ci-edit-counts`): its section "Edit
+  sessions" (docs/MEASUREMENT.md) counts four typing sessions, a strict and a broken one on
+  `typescript.ts` and `html-text.html`, through each target's document, A against M: Rust and Go
+  instructions and allocations per keystroke and per document opened, TS block executions and
+  allocations. Its first reading: a strict keystroke costs Rust 22% (`ts-strict`) and 16%
+  (`html-strict`) of opening the document, Go 5.9% and 7.0%; `memcpy` is 69% and 55% of those Rust
+  sessions, and a Rust keystroke allocates 581 KB and 3.3 MB where Go's allocates 90 KB and 404 KB (the
+  copies of the item above). What stays owed: Landing 3 (`land/tree-reuse-align`) and the Rust part of
+  `land/tree-reuse-nested-stmt` rested on Go's numbers for Rust and were not re-measured; the Rust
+  document's own copies (the item above). Trigger: the first change made for the Rust document alone
+  (lending its token list to the parser instead of copying it): it is judged by those rows.
 - A rule call outside a repetition is a reuse site when its callee is a site callee already (a rule
   some repetition calls: `planSites`, the `cross` pass): the row stands for the callee's parse at its
   token under its key, whoever calls it, so a node that changes level between two parses (html /
@@ -1012,11 +1014,10 @@ compaction renumbers the same way.
 - An inert element's two counts in the root word are bounded and unchecked (below, "Limits"); trigger: a report of a
   template nested that deep, or the root word widening for another reason.
 - The edit fuzzer (`test/fuzz-edits.ts`, docs/TESTING.md) drives the TypeScript target's documents
-  nightly; Go and Rust are not in the nightly. `--targets=go,rust` (and the workflow's `targets`
-  input) replays every session through those targets' TOTAL document, each state against that
-  target's own `parseTotal` (one `batch-total-edit` and one `batch-total` per grammar: seconds); what
-  it costs is the native builds of 23 grammars in a job without the build cache, not measured. Their
-  STRICT document is not driven: the runners' `batch-edit-session` reports only the last edit's
-  state, so a per-edit check needs a runner mode that prints a state per batch, in the three
-  printers' `emitRunner`. Trigger: the first `gh workflow run fuzz-edits.yml -f targets=go,rust`
-  after this lands measures the build cost; under 15 minutes more, the nightly takes the input.
+  nightly, and since `land/ci-edit-counts` the nightly also replays its sessions through the Go and
+  Rust TOTAL documents, each state against that target's own `parseTotal`, on a weekday's subset of the
+  23 grammars (`.github/workflows/fuzz-edits.yml` lists them; every grammar once a week; measured: the
+  Tuesday subset, typescript adjjs tagtokdialect, 9 min with builds). Their STRICT document is still not
+  driven: the runners' `batch-edit-session` reports only the last edit's state, so a per-edit check needs
+  a runner mode that prints a state per batch, in the three printers' `emitRunner`. Trigger: the first
+  mismatch the nightly finds in a Go or Rust document that a strict-document check would have found first.

@@ -59,6 +59,14 @@ export function instrument(source: string, fileName: string): { code: string; si
   const insideFunction = (n: ts.Node) => { for (let p = n.parent; p; p = p.parent) if (ts.isFunctionLike(p)) return true; return false; };
   const simpleTarget = (e: ts.Expression): boolean => ts.isIdentifier(e) || e.kind === ts.SyntaxKind.ThisKeyword || (ts.isPropertyAccessExpression(e) && simpleTarget(e.expression));
 
+  const destructuringTarget = (n: ts.Node): boolean => {
+    let c: ts.Node = n;
+    while (ts.isParenthesizedExpression(c.parent)) c = c.parent;
+    const p = c.parent;
+    return (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.EqualsToken && p.left === c) ||
+      ((ts.isForOfStatement(p) || ts.isForInStatement(p)) && p.initializer === c);
+  };
+
   const transformer: ts.TransformerFactory<ts.SourceFile> = (ctx) => {
     const visit = (n: ts.Node): ts.Node => {
       // Types and declarations without values allocate nothing at run time.
@@ -80,6 +88,9 @@ export function instrument(source: string, fileName: string): { code: string; si
         if (ts.isMethodDeclaration(out)) return f.updateMethodDeclaration(out, out.modifiers, out.asteriskToken, out.name, out.questionToken, out.typeParameters, out.parameters, out.type, nb);
         return out;
       }
+      // A destructuring assignment's target (`({ a, b } = f())`) is a pattern, not a value: it allocates
+      // nothing, and wrapping it would make the assignment invalid (the documents' relex has one).
+      if ((ts.isObjectLiteralExpression(n) || ts.isArrayLiteralExpression(n)) && destructuringTarget(n)) return n;
       if (ts.isObjectLiteralExpression(n)) return call('__A', [num(site(n, 'object')), ts.visitEachChild(n, visit, ctx) as ts.Expression]);
       if (ts.isArrayLiteralExpression(n)) return call('__A', [num(site(n, 'array')), ts.visitEachChild(n, visit, ctx) as ts.Expression]);
       if (ts.isArrowFunction(n) || ts.isFunctionExpression(n)) return wrapClosure(n, ts.visitEachChild(n, visit, ctx) as ts.Expression);

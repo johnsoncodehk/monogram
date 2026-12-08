@@ -327,6 +327,90 @@ for v in A M; do
 done
 echo "Go and TS targets: $((SECONDS - T0)) s (emit, build and measure)"
 
+phase edit-sessions "edit sessions: every keystroke of test/bench-targets/edit-sessions.ts through each target's document (Rust and Go: Callgrind instructions and allocations; TS: V8 block executions and allocations)"
+# The parsers of the sessions' grammars emitted with total parsing (test/bench-targets/edit-emit.ts:
+# the three targets each with its strict and its total document), built once per variant. Per
+# session and target two measurements: `keys`, every keystroke of the session (the document opened
+# before, not counted), and `open`, a document of the same kind opened on the text half way through
+# the session (what a keystroke stands in for: the share column of the summary). Rust: Callgrind
+# collecting exactly mono_edit_keys / mono_edit_open (edit-tail.rs); Go: go-edit.go, collection
+# toggled around the measured part, built and run as the Go rows above; both print their allocator
+# calls and bytes. TS: edit-session.ts, one process per module and measure; the block counts with
+# V8's optimizing tiers off (--no-opt --no-maglev, and --single-threaded): with them, the block counts
+# of a session varied by up to 1.7% between runs of one module, also with compilation on the main
+# thread when another process ran beside it (optimized code does not count every block, and when a
+# function is optimized depends on more than the code), and without them they repeat exactly, also
+# under load. The allocation counts are calls the instrumented code makes: exact in every tier.
+# Every count is a pure function of the code and the session, so M is measured twice (M2) as above,
+# Rust excepted (below). Go's instructions leave out the runtime's memory management (go-ir.ts
+# --memory-apart says why), whose allocations are counted beside them.
+# The measurements are independent processes and run $(nproc) at a time (instruction and allocation
+# counts do not depend on the load).
+mkdir -p "$OUT/edit"
+T0=$SECONDS
+node "$REPO/test/bench-targets/edit-sessions.ts" "$W/inputs" "$W/sessions.tsv" | tee "$OUT/edit/sessions.txt"
+EGRAMMARS=$(cut -f2 "$W/sessions.tsv" | sort -u)
+edit_build() { # <variant> <grammar>
+  local d=$W/edit-$1-$2
+  if node "$REPO/test/bench-targets/edit-emit.ts" "$W/src-$1" "$d" "$2" \
+    && (cd "$d/go" && go build -trimpath -tags faketime -o edit .) \
+    && (cd "$d/rs" && RUSTFLAGS="-A warnings" cargo build --release -q); then
+    sha256sum "$d/ts.mts" "$d/go/parser/parser.go" "$d/rs/src/main.rs"
+  else
+    echo "EDITBUILD $1 $2 FAILED"
+  fi
+}
+# the four builds at once (each cargo build uses every core only part of the time)
+for v in A M; do for g in $EGRAMMARS; do edit_build "$v" "$g" > "$OUT/edit/build-$v-$g.txt" 2>&1 & done; done
+wait
+cat "$OUT"/edit/build-*.txt; grep -h '^EDITBUILD' "$OUT"/edit/build-*.txt >> "$R" || true
+edit_job() { # <variant: A, M or M2> <rs|go> <line of sessions.tsv> <open|keys>
+  local v=$1 t=$2 i=$3 m=$4 name g input kind at8 at16 rounds typed
+  IFS=$'\t' read -r name g input kind at8 at16 rounds typed < <(sed -n "${i}p" "$W/sessions.tsv")
+  local d=$W/edit-${v%2}-$g o=$OUT/edit/$v.$t.$name.$m tag=$v.$t.$name.$m
+  local CG=(valgrind --tool=callgrind --dump-instr=no --collect-jumps=no --cache-sim=no --compress-strings=no --compress-pos=no --collect-atstart=no)
+  local args=("$m" "$kind" "$W/inputs/$input" "$at8" "$rounds" "$typed") ir
+  if [ "$t" = rs ]; then
+    if lim "${CG[@]}" --toggle-collect="*mono_edit_$m*" --callgrind-out-file="$o.cg" "$d/rs/target/release/mono-edit-$g" "${args[@]}" > "$o.stdout" 2> "$o.log" \
+      && ir=$(grep -E '^(totals|summary):' "$o.cg" | head -1 | awk '{print $2}') && [ -n "$ir" ]; then
+      echo "EDIT $tag $(head -1 "$o.stdout") total=$ir" > "$o.res"
+    else echo "EDIT $tag FAILED" > "$o.res"; fi
+  else
+    if lim env GOGC=off GOMAXPROCS=1 GODEBUG=asyncpreemptoff=1 "${CG[@]}" --callgrind-out-file="$o.cg" "$d/go/edit" "${args[@]}" > "$o.stdout" 2> "$o.log" \
+      && ir=$(node "$REPO/test/bench-targets/go-ir.ts" "$o.cg" --memory-apart); then
+      # (-tags faketime frames what the program writes: the line is taken from its verdict on)
+      echo "EDIT $tag $(grep -aoE '(ACCEPT|REJECT) .*' "$o.stdout" | head -1) $ir" > "$o.res"
+    else echo "EDIT $tag FAILED" > "$o.res"; fi
+  fi
+}
+edit_ts_job() { # <variant> <grammar> <blocks|allocs>
+  local v=$1 g=$2 ms=$3 o=$OUT/edit/$1.ts-$3.$2
+  local fl=(); [ "$ms" = blocks ] && fl=(--single-threaded --no-opt --no-maglev)
+  if lim node "${fl[@]}" "$REPO/test/bench-targets/edit-session.ts" "$W/edit-${v%2}-$g/ts.mts" "$ms" "$W/sessions.tsv" "$g" "$W/inputs" > "$o.stdout" 2> "$o.log"; then
+    awk -v p="$v.ts-$ms" '{ s = $1; m = $2; $1 = ""; $2 = ""; sub(/^ +/, ""); print "EDIT " p "." s "." m " " $0 }' "$o.stdout" > "$o.res"
+  else echo "EDIT $v.ts-$ms.$g FAILED" > "$o.res"; fi
+}
+export -f edit_job edit_ts_job lim
+export W OUT REPO CMD_TIMEOUT
+nsess=$(wc -l < "$W/sessions.tsv")
+{
+  # the longest first (the TS processes, keys before open, the markup sessions before the code ones), so that the last
+  # ones to start are short; Rust once per variant: its counts repeat exactly (no runtime between the
+  # code and the count; run 48115729437 measured M twice and A, identical code: equal to the instruction)
+  for v in A M M2; do for g in $EGRAMMARS; do
+    grep -qE "^EDITBUILD ${v%2} $g " "$R" && continue
+    for ms in blocks allocs; do echo "edit_ts_job $v $g $ms"; done
+  done; done
+  for m in keys open; do for i in $(seq "$nsess" -1 1); do for v in A M M2; do for t in rs go; do
+    [ "$v$t" = M2rs ] && continue
+    grep -qE "^EDITBUILD ${v%2} $(sed -n "${i}p" "$W/sessions.tsv" | cut -f2) " "$R" && continue
+    echo "edit_job $v $t $i $m"
+  done; done; done; done
+} > "$OUT/edit/jobs.txt"
+xargs -P "$(nproc)" -L 1 -a "$OUT/edit/jobs.txt" bash -c '"$@"' _ || echo "an edit job exited non-zero (its cells are NOT RUN)"
+cat "$OUT"/edit/*.res | sort | tee -a "$R"
+echo "edit sessions: $((SECONDS - T0)) s (emit, build and measure)"
+
 if [ "$SCOPE" = pr ]; then
   phase end
   echo "=== summary"

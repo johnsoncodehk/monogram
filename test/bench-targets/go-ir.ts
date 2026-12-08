@@ -14,6 +14,14 @@
 import { readFileSync } from 'node:fs';
 
 const [file, flag] = process.argv.slice(2);
+// --memory-apart (the edit sessions, run.sh phase edit-sessions): `ir` is the total minus the own
+// instructions of the Go runtime's memory management (MEMORY below: malloc's paths, the page
+// allocator, spans, stack growth, the OS mappings), printed apart as `memir`. A session allocates as it
+// goes (GOGC=off: nothing is reused), and how many instructions the page allocator's search takes
+// depends on the address layout of the process, not on the code: measured on one binary, two runs of
+// a session differed by up to 1.5% of opening a document, all of it in these functions. The
+// allocations themselves are counted exactly beside it (go-edit.go: heap objects and bytes).
+const MEMORY = /^runtime\.(\(\*(pageAlloc|pallocBits|pageBits|pallocData|scavengeIndex|scavChunkData|pageCache|mheap|mcache|mcentral|mspan|addrRanges|fixalloc|linearAlloc|moduledata|sysMemStat|unwinder|stackScanState|consistentHeapStats|limiterEvent|spanInlineMarkBits|spanSet|timeHistogram)\)\.|mallocgc|nextFreeFast|persistentalloc|mergeSummaries|step$|pcvalue|adjust|addrRange\.|makeAddrRange|memclrNoHeapPointers|sys[A-Z]|setVMAName|mmap|lock2|unlock2|lockWithRank|copystack|newstack|morestack|findfunc|funcInfo|gentraceback|stackalloc|stackfree|stackcache|systemstack|publicationBarrier|heapSetType|deductAssistCredit|nextSample|profilealloc|casgstatus|clone)/;
 if (!file) throw new Error('usage: go-ir.ts <callgrind.out> [--functions]');
 const MAP_RUNTIME = /^(internal\/runtime\/maps\.|runtime\.(mapaccess|mapassign|mapiter|memhash|strhash|aeshash|typehash)|aeshashbody)/;
 const self = new Map<string, number>();
@@ -49,4 +57,8 @@ for (const n of self.values()) sum += n;
 if (sum !== total) throw new Error(`${file}: own costs sum to ${sum}, totals say ${total}`);
 if (flag === '--map-callers') for (const [f, n] of [...callers].sort((a, b) => b[1] - a[1])) console.log(n, f);
 else if (flag === '--functions') for (const [f, n] of [...self].sort((a, b) => b[1] - a[1])) console.log(n, f);
-else console.log(`ir=${total - mapir} total=${total} mapir=${mapir} mapcalls=${mapcalls}`);
+else if (flag === '--memory-apart') {
+  let memir = 0;
+  for (const [f, n] of self) if (MEMORY.test(f.replace(/'\d+$/, ''))) memir += n;
+  console.log(`ir=${total - memir} total=${total} memir=${memir} mapcalls=${mapcalls}`);
+} else console.log(`ir=${total - mapir} total=${total} mapir=${mapir} mapcalls=${mapcalls}`);
