@@ -785,10 +785,11 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   statement reads the token after its last one, which already keeps such a row from being
   reused. Trigger: the first grammar with a `cooked` template whose site callee can end at the
   template token.
-- `test/look-extent.ts` compares the extents of the entry group's rows with an oracle that parses
-  each top-level entry alone; the rows of nested statements have no such oracle (their extents are
-  held by edited = fresh in `test/portable-edits.ts`; an extent too LARGE, which only loses reuse,
-  is seen by the reuse total alone). Trigger: the Go part of `land/tree-reuse-nested-stmt`.
+- `test/look-extent.ts` holds a TypeScript document's nested rows to the oracle of an entry row
+  (the site's rule parsed alone from the row's first token under the row's context word: same end,
+  same look extent, same node), but its Go and Rust probes read every row as an entry row: once Go
+  or Rust records nested rows, their probes fail (the rows do not match the entry list) until they
+  split the rows as the TypeScript probe does. Trigger: the Go part of `land/tree-reuse-nested-stmt`.
 - The row validator (`assertRowsVsNodes`, a document made with `validate`) checks the pre-order
   table of a grammar with an entry group only (code grammars in TypeScript); a markup document's
   rows are checked by the edit gates' trees alone. Trigger: the Go part of

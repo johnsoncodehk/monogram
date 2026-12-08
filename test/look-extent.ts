@@ -23,6 +23,11 @@
 //   - after edit sessions (one or two batches at token boundaries: a token deleted, doubled,
 //     extended, a space inserted before it) — the Doc's entries, prefix kept, middle reparsed
 //     and suffix adopted, against the oracle on the final text.
+// NESTED ROWS (a TS parser whose table also has rows below the entry group: a statement in a block,
+// a class member; parser-ir.ts SitePlan, the context word in the row key): each such row of a fresh
+// or edited document is held to the same oracle as an entry: the site's rule parsed again alone from
+// the row's first token under the row's context word must succeed, end at the row's end, examine
+// tokens up to exactly its ext, and (CST document) build the node the document holds for the row.
 // Corpus: the parity corpus of every grammar the portable targets reuse entries for, plus real
 // files for javascript and typescript. Go / Rust are skipped when their toolchain is absent.
 //
@@ -31,7 +36,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
 import { emitParser } from '../src/targets/target.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
-import { ENTRY_GID, ENTRY_HEAD_GID, SITE_W } from '../src/ir/parser-ir.ts';
+import { ENTRY_GID, ENTRY_HEAD_GID, SITE_W, SITE_WORD_SHIFT } from '../src/ir/parser-ir.ts';
 import { goTarget } from '../src/targets/target-go.ts';
 import { rustTarget } from '../src/targets/target-rust.ts';
 import { compileTokenizer, lexSpecOf } from '../src/interpreter/lexer.ts';
@@ -40,6 +45,7 @@ import { parityInputs, type Tok } from './parity-corpus.ts';
 import { scratchDir } from './scratch.ts';
 import type { Grammar } from '../src/grammar/types.ts';
 import { cachedGoBuild, cachedRustc, RUSTC_LINTS } from './build-cache.ts';
+import { stripTypeScriptTypes } from 'node:module';
 
 const TMP = scratchDir('look-extent');
 const ROOT = new URL('..', import.meta.url).pathname;
@@ -57,12 +63,16 @@ const ENVTPL = ['A=`x${B}y`\nC=2', 'A=fn(`a`,\nb)\nB=`q${r}s`\nC=1', 'A=1\nB=`z`
 const GRAMMARS: { name: string; path: string; files?: () => string[] }[] = [
   ...['calc', 'minijs', 'richtokens', 'regexjs', 'templatejs', 'envspec', 'envtpl', 'altjs', 'nudjs', 'postjs', 'seqjs', 'sljs', 'arrowjs', 'ledjs', 'noinjs', 'longestjs', 'guardjs', 'lookrec']
     .map((name) => ({ name, path: `./fixtures/${name}.ts`, files: name === 'envspec' ? () => ENV : name === 'envtpl' ? () => ENVTPL : undefined })),
-  { name: 'javascript', path: '../javascript.ts', files: () => ['javascript', 'typescript'].map((g) => readFileSync(`${ROOT}tree-sitter/${g}/grammar.js`, 'utf8')) },
-  { name: 'typescript', path: '../typescript.ts', files: () => (readdirSync(`${ROOT}src`, { recursive: true }) as string[]).filter((f) => f.endsWith('.ts')).sort().slice(0, 12).map((f) => readFileSync(`${ROOT}src/${f}`, 'utf8')) },
+  // (javascript: also real code with statements nested in functions, for its nested rows: the first
+  // source files below, their types removed by Node's type stripping)
+  { name: 'javascript', path: '../javascript.ts', files: () => [...['javascript', 'typescript'].map((g) => readFileSync(`${ROOT}tree-sitter/${g}/grammar.js`, 'utf8')), ...srcFiles(4).map((t) => stripTypeScriptTypes(t))] },
+  { name: 'typescript', path: '../typescript.ts', files: () => srcFiles(12) },
 ];
+function srcFiles(n: number): string[] { return (readdirSync(`${ROOT}src`, { recursive: true }) as string[]).filter((f) => f.endsWith('.ts')).sort().slice(0, n).map((f) => readFileSync(`${ROOT}src/${f}`, 'utf8')); }
 const MAX_EDIT_INPUTS = 120;   // accepted corpus inputs (≥ 2 entries) that seed edit sessions, per grammar
 
 type Ent = [number, number, number];   // tokStart, tokEnd, ext
+type NRow = [number, number, number, number, string];   // a nested row: tokStart, tokEnd, ext, key, node JSON ('' on a builder)
 const fmt = (es: Ent[] | null) => (es === null ? '-' : es.map((e) => e.join(',')).join(';'));
 type Batch = [number, number, string][];
 type Session = { init: string; batches: Batch[] };
@@ -100,6 +110,9 @@ function oracleSource(lib: string): string {
   const stray = left.filter((x) => !READS.has(x));
   if (stray.length) throw new Error(`oracle: unguarded token-array access in the parse engine: ${[...new Set(stray)].join(', ')}`);
   const reruns = `const n = ${head === null ? `${iter}()` : `(e.head ? ${head} : ${iter})()`};`;
+  // The functions the sites call, by row id (the key's low bits; the context word above them).
+  const siteFns = [...lib.matchAll(/\b_site\((\w+), (\d+)(?:, (?:true|false))?\)/g)].map((m) => `${m[2]}: ${m[1]}`).join(', ');
+  const resets = [['_capped', 'false'], ['_form', '0'], ['_tail', 'false'], ['_suppressNext', 'null'], ['_suppressCur', 'null']].filter(([v]) => new RegExp(`\\nlet ${v}\\b`).test(lib)).map(([v, x]) => `${v} = ${x};`).join(' ');
   // The entries of an accepted parse, read off the root's children: they partition the tokens, so an
   // entry runs from its first token to the next one's. Plan A: one child per iteration. Plan B: an
   // iteration starts at its loop token, a root leaf (the CST keeps it), and a first child that is a
@@ -126,22 +139,34 @@ export function __oracle(src: string): [number, number, number][] | null {
   const out: [number, number, number][] = [];
   for (const e of ents) {
     toks = all; pos = e.tokStart; _seen = 0; _n = 0;
-    ${[['_capped', 'false'], ['_form', '0'], ['_tail', 'false'], ['_suppressNext', 'null'], ['_suppressCur', 'null']].filter(([v]) => new RegExp(`\\nlet ${v}\\b`).test(lib)).map(([v, x]) => `${v} = ${x};`).join(' ')}
+    ${resets}
     ${reruns}
     if (!n || pos !== e.tokEnd) throw new Error('oracle: entry at token ' + e.tokStart + ' did not parse alone to token ' + e.tokEnd);
     out.push([e.tokStart, e.tokEnd, Math.max(e.tokEnd, _seen)]);
   }
   return out;
-}
+}${/\nlet _tn\b/.test(lib) && /\nlet _ctx\b/.test(lib) ? `
+// A nested row (key: row id | word << ${SITE_WORD_SHIFT}) at token tokStart of src: its site's rule parsed
+// alone there under the word: [end, ext, the node as JSON], or null when it does not parse.
+const _siteFn: Record<number, () => boolean> = { ${siteFns} };
+let _rowSrc: string | null = null, _rowToks: Tok[] = [];
+export function __oracleRow(src: string, tokStart: number, key: number): [number, number, string] | null {
+  if (_rowSrc !== src) { ${/\nlet _src\b/.test(lib) ? '_src = src; ' : ''}_rowToks = lex(src); _rowSrc = src; }
+  const F = _siteFn[key & ${(1 << SITE_WORD_SHIFT) - 1}];
+  if (F === undefined) throw new Error('oracle: no site of row id ' + (key & ${(1 << SITE_WORD_SHIFT) - 1}));
+  toks = _rowToks; pos = tokStart; _seen = 0; _n = 0; _tn = 0; _ctx = key >> ${SITE_WORD_SHIFT};
+  ${resets}
+  if (!F() || _n !== 1) return null;
+  return [pos, Math.max(pos, _seen), JSON.stringify(_hs[0])];
+}` : ''}
 `;
 }
 
 // ── What each target records ──
 // The rows of the document's table that are a site's (reuse-family.ts: tokStart, tokEnd, ext are a
 // row's first three ints, the row id its ninth; a slot row, id 0, is part of the head row after it).
-// The ENTRY GROUP's rows only (ids ENTRY_GID, ENTRY_HEAD_GID): the oracle parses a top-level entry
-// alone. The rows of statements nested in one (TypeScript: docs/REGIONS.md, Owed) have no oracle
-// here: their extents are held by the edit gates (an extent too small gives edited ≢ fresh).
+// The ENTRY GROUP's rows (ids ENTRY_GID, ENTRY_HEAD_GID) are compared as the entry list; the rows
+// below it (TS nested sites) come apart, each with its key and (CST) its node as JSON.
 const TS_PROBE_ROWS = `
 const __id = { leaf: () => 1, node: () => 1, shift: (h: number) => h };
 const __doc = (src: string, w: boolean) => (w ? createDoc(src, { builder: __id as any }) : createDoc(src));
@@ -152,12 +177,21 @@ export function __edit(s: { init: string; batches: [number, number, string][][] 
   for (const b of s.batches) doc.edit(b.map(([start, end, text]) => ({ start, end, text })));
   return doc.root() === null ? null : (doc as any).__entries();
 }
+// The same documents' nested rows (fresh: no batch): [tokStart, tokEnd, ext, key, node JSON ('' on a builder)].
+export function __nested(s: { init: string; batches: [number, number, string][][] }, w: boolean) {
+  const doc = __doc(s.init, w);
+  for (const b of s.batches) doc.edit(b.map(([start, end, text]) => ({ start, end, text })));
+  return doc.root() === null ? null : (doc as any).__nested(w);
+}
 `;
 function tsProbeSource(lib: string): string {
   const hook = '    align(): Align | null { return align; },';
   const n = lib.split(hook).length - 1;
   if (n !== 1) throw new Error(`probe: expected the Doc object (1 hook), found ${n}`);
-  return lib.split(hook).join(`${hook}\n    __entries(): [number, number, number][] { const out: [number, number, number][] = []; if (st.tb !== null) for (let r = 0, o = 0; r < st.th.length; r++, o += ${SITE_W}) if (st.tb[o + 8] === ${ENTRY_GID} || st.tb[o + 8] === ${ENTRY_HEAD_GID}) out.push([st.tb[o]!, st.tb[o + 1]!, st.tb[o + 2]!]); return out; },`) + TS_PROBE_ROWS;
+  const id = (o: string) => `(st.tb[${o} + 8]! & ${(1 << SITE_WORD_SHIFT) - 1})`;
+  return lib.split(hook).join(`${hook}
+    __entries(): [number, number, number][] { const out: [number, number, number][] = []; if (st.tb !== null) for (let r = 0, o = 0; r < st.th.length; r++, o += ${SITE_W}) if (${id('o')} === ${ENTRY_GID} || ${id('o')} === ${ENTRY_HEAD_GID}) out.push([st.tb[o]!, st.tb[o + 1]!, st.tb[o + 2]!]); return out; },
+    __nested(w: boolean): [number, number, number, number, string][] { const out: [number, number, number, number, string][] = []; if (st.tb !== null) for (let r = 0, o = 0; r < st.th.length; r++, o += ${SITE_W}) if (${id('o')} !== 0 && ${id('o')} !== ${ENTRY_GID} && ${id('o')} !== ${ENTRY_HEAD_GID}) out.push([st.tb[o]!, st.tb[o + 1]!, st.tb[o + 2]!, st.tb[o + 8]!, w ? '' : JSON.stringify(st.th[r])]); return out; },`) + TS_PROBE_ROWS;
 }
 const GO_PROBE = `package main
 
@@ -290,7 +324,7 @@ function editsAt(toks: Tok[], k: number): Batch[] {
 type Runner = { label: string; extOnly: boolean; out: (i: number) => string };
 const extsOf = (s: string) => (s === '-' ? '-' : s.split(';').map((e) => e.split(',')[2]).join(','));
 const same = (r: Runner, want: string, got: string) => (r.extOnly ? extsOf(want) === extsOf(got) : want === got);
-let failures = 0, compared = 0, entriesCompared = 0;
+let failures = 0, compared = 0, entriesCompared = 0, nestedCompared = 0;
 const shown = new Map<string, number>();
 const report = (r: Runner, label: string, src: string, want: string, got: string) => {
   if (same(r, want, got)) return;
@@ -322,11 +356,13 @@ for (const g of GRAMMARS) {
   const lib = emitParser(grammar, tsTarget);
   writeFileSync(`${dir}/oracle.ts`, oracleSource(lib));
   writeFileSync(`${dir}/probe.ts`, tsProbeSource(lib));
-  const oracle = await import(`${dir}/oracle.ts`) as { __oracle(src: string): Ent[] | null };
+  const oracle = await import(`${dir}/oracle.ts`) as { __oracle(src: string): Ent[] | null; __oracleRow?(src: string, tokStart: number, key: number): [number, number, string] | null };
   const probe = await import(`${dir}/probe.ts`) as {
     __fresh(src: string): Ent[] | null; __freshW(src: string): Ent[] | null;
     __edit(s: Session, w: boolean): Ent[] | null;
+    __nested(s: Session, w: boolean): NRow[] | null;
   };
+  const nestedOf = (s: Session, w: boolean): NRow[] => { try { return probe.__nested(s, w) ?? []; } catch { return []; } };
   const oracleOf = (src: string): string => { try { return fmt(oracle.__oracle(src)); } catch (e) { if (String(e).includes('oracle:')) throw e; return '-'; } };
   const guard = (f: () => Ent[] | null): string => { try { return fmt(f()); } catch { return '-'; } };
 
@@ -345,10 +381,12 @@ for (const g of GRAMMARS) {
     if (toks.length < 2) continue;
     seeds++;
     // Token boundaries at, just before and just after each entry's recorded end.
-    const ks = new Set<number>();
+    const ks = new Set<number>(), kn = new Set<number>();
     for (const e of want.split(';').map((x) => x.split(',').map(Number))) for (const k of [e[1]! - 1, e[1]!, e[2]!, e[2]! - 1]) if (k >= 0 && k < toks.length) ks.add(k);
-    const picks = [...ks].sort((a, b) => a - b).filter((_, i, a) => a.length <= 6 || i % Math.ceil(a.length / 6) === 0);
-    picks.forEach((k, i) => {
+    // (and, apart, at the nested rows' ends and extents: the edits a nested row's extent decides)
+    for (const e of nestedOf({ init: src, batches: [] }, false)) for (const k of [e[1] - 1, e[1], e[2], e[2] - 1]) if (k >= 0 && k < toks.length && !ks.has(k)) kn.add(k);
+    const spread = (set: Set<number>) => [...set].sort((a, b) => a - b).filter((_, i, a) => a.length <= 6 || i % Math.ceil(a.length / 6) === 0);
+    [...spread(ks), ...spread(kn)].forEach((k, i) => {
       const es = editsAt(toks, k);
       sessions.push({ init: src, batches: [es[i % es.length]!] });
     });
@@ -395,6 +433,25 @@ for (const g of GRAMMARS) {
   }
 
   const before = failures;
+  // The nested rows (TS): each against the row oracle on the final text.
+  let nestedRows = 0;
+  if (oracle.__oracleRow) {
+    for (let i = 0; i < sessions.length; i++) {
+      const text = finalText(sessions[i]!), how = sessions[i]!.batches.length ? 'edit' : 'fresh';
+      for (const w of [false, true]) {
+        const label = `${g.name}/ts${w ? '/builder' : ''}/nested/${how}`;
+        for (const [s0, end, ext, key, node] of nestedOf(sessions[i]!, w)) {
+          nestedRows++;
+          let o: [number, number, string] | null;
+          try { o = oracle.__oracleRow(text, s0, key); } catch (e) { if (String(e).includes('oracle:')) throw e; o = null; }
+          const want = o === null ? 'no parse' : `${s0},${o[0]},${o[1]}${w ? '' : ` ${o[2]}`}`;
+          const got = `${s0},${end},${ext}${w ? '' : ` ${node}`}`;
+          report({ label: '', extOnly: false, out: () => '' }, label, `${text}${how === 'edit' ? `» after ${JSON.stringify(sessions[i]!.batches)}` : ''} (row key ${key})`, want, got);
+        }
+      }
+    }
+  }
+
   const xfail = EXPECTED_FAIL.filter((x) => x.grammar === g.name);
   let ents = 0, past = 0, known = 0;
   for (let i = 0; i < sessions.length; i++) {
@@ -416,8 +473,9 @@ for (const g of GRAMMARS) {
   }
   compared += sessions.length * runners.length;
   entriesCompared += ents * runners.length;
-  console.log(`  ${failures === before ? '✓' : '✗'} ${g.name}: ${sessions.length} inputs (${sessions.length - srcs.length} edit sessions), ${ents} entries (${past} look past their last token) × ${runners.map((r) => r.label).join(', ')}${failures === before ? ' — every extent ≡ oracle' : ` — ${failures - before} mismatches`}`);
+  nestedCompared += nestedRows;
+  console.log(`  ${failures === before ? '✓' : '✗'} ${g.name}: ${sessions.length} inputs (${sessions.length - srcs.length} edit sessions), ${ents} entries (${past} look past their last token) × ${runners.map((r) => r.label).join(', ')}${nestedRows ? `, ${nestedRows} nested rows (ts, ts/builder)` : ''}${failures === before ? ' — every extent ≡ oracle' : ` — ${failures - before} mismatches`}`);
 }
 
-console.log(`\nlook-extent: ${compared} parses compared, ${entriesCompared} entry extents${failures ? `, ${failures} MISMATCH` : ', all ≡ the oracle'}`);
+console.log(`\nlook-extent: ${compared} parses compared, ${entriesCompared} entry extents, ${nestedCompared} nested rows${failures ? `, ${failures} MISMATCH` : ', all ≡ the oracle'}`);
 process.exit(failures ? 1 : 0);

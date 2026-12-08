@@ -18,7 +18,8 @@ const call = (fn: string, ...args: Expr[]): Expr & { k: 'call' } => ({ k: 'call'
 // size - 1 rows before it), the slot's span (off, end, headOff, headEnd), the site rule's row id,
 // and flags: the slot's kind (0: the builder dropped the node, 1: one handle, 2: several) plus
 // 4 x the edit mark of an OLD row (1: this edit shifted its handle, 2: an ancestor's shift moved
-// it) plus 16 on a NEW row an edit adopted. The handles are a parallel list each target keeps.
+// it) plus 16 on a NEW row an edit adopted where it may still be dropped (pre-order: a site below the
+// entry group's; siteCount clears it). The handles are a parallel list each target keeps.
 // Sub-rows exist only under a one-handle row: the builder's shift moves that subtree in place.
 // TWO ROW ORDERS (TRANSITION, land/tree-reuse-nested-stmt; SitePlan.pre). POST-order (the Go and Rust
 // engines' nested tables): a row is written when its site closes, its sub-rows are the size - 1 rows
@@ -174,18 +175,19 @@ const siteSeekPre: Fn = {
     ret(v('lo')),
   ],
 };
-// PRE-order: an accepted parse's table becomes the document's: the adopted marks cleared; how many
-// rows the edit adopted (siteIndex without the index).
+// PRE-order: how many of rows from..to-1 an edit adopted one by one (flag 16: a site below the entry
+// group's), the marks cleared. Rows become final there (rows the engine counts as it takes them carry
+// no mark): the engine counts each final stretch once.
 const siteCount: Fn = {
   name: 'siteCount',
   doc: '',
   method: true,
-  params: [{ name: 'rows', ty: 'int' }],
+  params: [{ name: 'from', ty: 'int' }, { name: 'to', ty: 'int' }],
   ret: ['int'],
   body: [
     { k: 'let', name: 'adopted', ty: 'int', init: n(0) },
-    { k: 'let', name: 'o', ty: 'int', init: n(T.flags) },
-    { k: 'for', v: '_r', from: n(0), to: v('rows'), body: [
+    { k: 'let', name: 'o', ty: 'int', init: bin('add', rowAt(v('from')), n(T.flags)) },
+    { k: 'for', v: '_r', from: v('from'), to: v('to'), body: [
       { k: 'let', name: 'f', ty: 'int', init: call('siteNew', v('o')) },
       { k: 'if', c: bin('ge', v('f'), n(16)), then: [
         { k: 'run', call: call('siteNewSet', v('o'), bin('sub', v('f'), n(16))) },
@@ -344,22 +346,26 @@ const siteTakeRun: Fn = {
 
 const SITE_TAKE: Fn = { name: 'siteTake', doc: '', params: [{ name: 'from', ty: 'int' }, { name: 'at', ty: 'int' }, { name: 'rows', ty: 'int' }], ret: [], body: [], extern: true, method: true };
 // PRE-order: old rows r.. (`rows` of them: one row with its sub-rows, or a run of such blocks) become
-// rows at.. of the new table: one block (siteTake), then one pass that marks them adopted, drops the
-// edit marks they carry and, after the edit, moves them by its deltas.
+// rows at.. of the new table: one block (siteTake), then, when there is anything to write, one pass
+// that drops the edit marks they carry, adds `mark` (16: adopted by a site below the entry group's,
+// counted by siteCount; 0: the engine counted them) and, after the edit, moves them by its deltas.
+// A block with no mark to add and no delta carries no edit mark either (only a shifted row has one,
+// and a shifted row is taken with the deltas): the copy is all.
 const siteTakeRows: Fn = {
   name: 'siteTakeRows',
   doc: '',
   method: true,
-  params: [{ name: 'r', ty: 'int' }, { name: 'at', ty: 'int' }, { name: 'rows', ty: 'int' }, { name: 'tokDelta', ty: 'int' }, { name: 'byteDelta', ty: 'int' }],
+  params: [{ name: 'r', ty: 'int' }, { name: 'at', ty: 'int' }, { name: 'rows', ty: 'int' }, { name: 'tokDelta', ty: 'int' }, { name: 'byteDelta', ty: 'int' }, { name: 'mark', ty: 'int' }],
   ret: [],
   body: [
     { k: 'run', call: call('siteRoom', bin('add', v('at'), v('rows'))) },
     { k: 'run', call: call('siteTake', v('r'), v('at'), v('rows')) },
-    { k: 'let', name: 'b', ty: 'int', init: rowAt(v('at')) },
     { k: 'let', name: 'moved', ty: 'bool', init: bin('or', bin('ne', v('tokDelta'), n(0)), bin('ne', v('byteDelta'), n(0))) },
+    { k: 'if', c: bin('and', bin('eq', v('mark'), n(0)), { k: 'not', e: v('moved') }), then: [{ k: 'return', es: [] }] },
+    { k: 'let', name: 'b', ty: 'int', init: rowAt(v('at')) },
     { k: 'for', v: '_k', from: n(0), to: v('rows'), body: [
       { k: 'let', name: 'f', ty: 'int', init: cell('tb', v('b'), T.flags) },
-      setCell('tb', v('b'), T.flags, bin('add', bin('sub', v('f'), bin('shl', bin('shr', v('f'), n(2)), n(2))), n(16))),
+      setCell('tb', v('b'), T.flags, bin('add', bin('sub', v('f'), bin('shl', bin('shr', v('f'), n(2)), n(2))), v('mark'))),
       { k: 'if', c: v('moved'), then: [
         ...[T.start, T.end, T.ext].map((f): Stmt => setCell('tb', v('b'), f, bin('add', cell('tb', v('b'), f), v('tokDelta')))),
         ...[T.off, T.endOff, T.headOff, T.headEnd].map((f): Stmt => setCell('tb', v('b'), f, bin('add', cell('tb', v('b'), f), v('byteDelta')))),

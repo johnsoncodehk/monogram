@@ -1525,43 +1525,52 @@ function _adopt(r: number, rid: number): void {
 // (pre-order: the row after r's sub-rows) starts where the one before ends, has the site's key and
 // passes the tests of siteSeek. Their rows are copied as one block, each one's slot pushed, the
 // position after the last. After the edit the builder moves each handle (siteShift: once per edit;
-// a row it refuses ends the run, and is parsed when it is the first).${ENTRY_SITES ? `
-// THE REST OF THE TEXT (rest): an entry-group row after the edit, when this edit has moved no row
-// yet (_siteMoved). The new tokens from here are the old ones from row r and an iteration's parse depends
-// on nothing before its first token, so the rest of the parse repeats the old one: every row from r
-// on is taken untested; and nothing is adopted after them (the entry repetition is the last thing a
-// parse runs and never goes back), so no row is marked.
-let _siteMoved = 0;` : ''}
+// a row it refuses ends the run, and is parsed when it is the first).
+// COUNTING (siteEnd: how many rows the edit adopted). A row taken by a site below the entry group's
+// may still be dropped (a longest match's loser, a failed body), so it is marked (16) and counted
+// where it is final; rows before _rFinal are final and counted (_ra).${ENTRY_SITES ? ` An entry-group
+// row is final when taken (the entry repetition never goes back over an iteration), and so is every
+// row before it (the iterations before it): the rows since _rFinal are counted then, the run taken
+// counted without marks, and _rFinal moves past it.
+// THE REST OF THE TEXT (rest): an entry-group row after the edit when no old row from r on has been
+// shifted in this edit (the shifted rows' blocks end at or before _rMarked). The new tokens from here
+// are the old ones from row r and an iteration's parse depends on nothing before its first token, so
+// the rest of the parse repeats the old one: every row from r on is taken untested, none carrying an
+// edit mark.
+let _rMarked = 0;` : ''}
+let _ra = 0, _rFinal = 0;
 function _adopt(r: number, rid: number, run: boolean): boolean {
   const ob = _ob!, rows = _oh.length, suf = pos >= _rSuf, moved = suf && (_rTd !== 0 || _rBd !== 0);${ENTRY_SITES ? `
-  const rest = suf && rid === ${ENTRY_GID} && _siteMoved === 0;` : ''}
+  const rest = suf && rid === ${ENTRY_GID} && _rMarked <= r;` : ''}
   let e = r, end = 0;
   ${ENTRY_SITES ? 'if (rest) e = rows; else ' : ''}for (;;) {
     const o = e * ${SITE_W};
-    if (e !== r && (e >= rows || ob[o] !== end || ob[o + 8] !== rid || (!suf && (end >= _rPrefix || ob[o + 2]! > _rPrefix)))) break;
+    if (e !== r && (e >= rows || ob[o] !== end || ob[o + 8] !== rid || (!suf && ob[o + 2]! > _rPrefix))) break;
     if (moved) {
       const how = siteShift(e);
       if (how < 0) break;
       const kind = ob[o + 9]! & 3;
       if (how > 0 && kind !== 0) _oh[e] = kind === 1 ? _builder.shift!(_oh[e], _rBd, _rTd) : (_oh[e] as any[]).map((x) => _builder.shift!(x, _rBd, _rTd));${ENTRY_SITES ? `
-      _siteMoved += how;` : ''}
+      if (how > 0 && e + ob[o + 3]! > _rMarked) _rMarked = e + ob[o + 3]!;` : ''}
     }
     end = ob[o + 1]!; e += ob[o + 3]!;
     if (!run) break;
   }
   if (e === r) return false;
-  const tn = _tn, count = e - r, tb0 = tn * ${SITE_W};
-  siteTakeRows(r, tn, count, moved ? _rTd : 0, moved ? _rBd : 0);
+  const tn = _tn, count = e - r, tb0 = tn * ${SITE_W};${ENTRY_SITES ? `
+  if (rid === ${ENTRY_GID}) { _ra += siteCount(_rFinal, tn) + count; _rFinal = tn + count; siteTakeRows(r, tn, count, moved ? _rTd : 0, moved ? _rBd : 0, 0); }
+  else` : ''} siteTakeRows(r, tn, count, moved ? _rTd : 0, moved ? _rBd : 0, 16);
   // (the tables as locals: one loop over the run's rows, no call in it but the builder's shift;
   // a slot for each row that is not a sub-row: top is the next one)
-  let look = maxLook, n = _n, sl = n * _SW, last = pos;
+  let look = maxLook, n = _n, sl = n * _SW, last = pos;${ENTRY_SITES ? `
+  const shiftTop = rest && moved;` : ''}
   if (sl + count * _SW > _sp.length) { const a = new Int32Array(Math.max(sl + count * _SW, _sp.length * 2)); a.set(_sp); _sp = a; }
   const tb = _tb, th = _th, oh = _oh, sp = _sp, hs = _hs;
   for (let k = 0, i = tn, q = tb0, top = tn; k < count; k++, i++, q += ${SITE_W}) {
     let h = oh[r + k];
     if (i === top) {
       const kind = tb[q + 9]! & 3;${ENTRY_SITES ? `
-      if (rest && moved && kind !== 0) h = kind === 1 ? _builder.shift!(h, _rBd, _rTd) : (h as any[]).map((x) => _builder.shift!(x, _rBd, _rTd));` : ''}
+      if (shiftTop && kind !== 0) h = kind === 1 ? _builder.shift!(h, _rBd, _rTd) : (h as any[]).map((x) => _builder.shift!(x, _rBd, _rTd));` : ''}
       if (tb[q + 2]! > look) look = tb[q + 2]!;
       hs[n++] = h;
       sp[sl] = tb[q + 4]!; sp[sl + 1] = tb[q + 5]!; sp[sl + 2] = tb[q]!; sp[sl + 3] = tb[q + 6]!; sp[sl + 4] = tb[q + 7]!; sp[sl + 5] = kind;
@@ -1762,14 +1771,14 @@ function siteBegin(st: SiteDoc, old: boolean, prefix: number, sufStart: number, 
   _ob = old ? st.tb : null; _oh = st.th;
   _rPrefix = prefix; _rSuf = sufStart; _rTd = tokDelta; _rBd = byteDelta;
   // (the parse fills the document's spare table: an edit allocates none; siteEnd gives one back)
-  _tb = st.spare; st.spare = _NOROWS; _th = [];${FLAT_SITES ? ' _ra = 0;' : ENTRY_SITES ? ' _siteMoved = 0;' : ''}
+  _tb = st.spare; st.spare = _NOROWS; _th = []; _ra = 0;${FLAT_SITES ? '' : ` _rFinal = 0;${ENTRY_SITES ? ' _rMarked = 0;' : ''}`}
 }
 // After it: an accepted parse's table becomes the document's (the nodes the edit reused are
 // returned); a rejected one leaves the document none.
 function siteEnd(st: SiteDoc, accepted: boolean): number {
   let reused = 0;
   if (accepted) {
-    const adopted = ${FLAT_SITES ? '_ra' : 'siteCount(_rowsKept)'};
+    const adopted = ${FLAT_SITES ? '_ra' : '_ra + siteCount(_rFinal, _rowsKept)'};
     _th.length = _rowsKept;
     // (the table it replaces is the next parse's to fill)
     if (st.tb !== null) st.spare = st.tb;
