@@ -890,3 +890,13 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   state, so a per-edit check needs a runner mode that prints a state per batch, in the three
   printers' `emitRunner`. Trigger: the first `gh workflow run fuzz-edits.yml -f targets=go,rust`
   after this lands measures the build cost; under 15 minutes more, the nightly takes the input.
+- DEFECT found by the edit fuzzer (relex class, total document only; TypeScript and Go, Rust not run):
+  the total relex keeps as its anchor a token that a total lex made after a longer scan from the
+  same place failed, although that scan read up to the edit: `\u{` edited into `\u{a}` (the
+  unknown character `\` is kept; a fresh total lex gives one identifier with an invalid escape,
+  0-5) and `"\x1` edited into `"\x1E` (the one-character unterminated `"` is kept; fresh: an
+  unterminated string, 0-5). Replay: `node test/fuzz-edits.ts --replay='{"grammar":"javascript",
+  "t0":"\\u{","log":[[3,3,"a}"]]}'` (and `"t0":"\"\\x1","log":[[4,4,"E"]]`). The fix records, for
+  such a token, how far the failed scans read (the relex's long readers, `look`), in the shared
+  relex; the nightly fuzz run fails on javascript and typescript until it lands. Trigger: now (the
+  relex lane's next item).

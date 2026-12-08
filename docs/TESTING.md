@@ -265,7 +265,7 @@ leave a valid text and the rows reused per edit.
   edit whose documents differ, both alignments and the first differing node.
 - `--targets=go,rust` also replays every session through that target's total document (each state's
   tokens ≡ a fresh total lex, its tree and diagnostics ≡ that target's own `parseTotal`).
-- The workflow `fuzz-edits.yml` runs it nightly (seed = the date, 10,000 edits per grammar and
+- The workflow `fuzz-edits.yml` runs it nightly (seed = the date, 40,000 edits per grammar and
   generator, at most 60 s each, TypeScript target) and on demand (`gh workflow run fuzz-edits.yml
   -f seed=… -f edits=… -f grammars=…`); a failed run's summary holds the repro and its replay
   command. Per push, `emit-parity/fuzz-edits-smoke` (`--smoke`: javascript, 60 edits of each
