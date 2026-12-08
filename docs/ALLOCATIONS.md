@@ -26,45 +26,45 @@ returns. Tokens: each target's own `tokenize` count. Nodes: rule nodes of the re
 
 | target | grammar | input | mode | tokens | nodes | allocations | per token | per node | bytes | B per token | B per node | result allocs | result bytes | overhead bytes |
 |:--|:--|:--|:--|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
-| ts | typescript | acorn.js | parse | 42,251 | 28,638 | 159,870 | 3.78 | 5.58 | 5,263,936 | 124.6 | 183.8 | 99,327 | 2,948,317 | 2,315,619 |
-| ts | typescript | acorn.js | parseWith | 42,251 | 28,638 | 159,870 | 3.78 | 5.58 | 5,263,936 | 124.6 | 183.8 | 99,327 | 2,948,317 | 2,315,619 |
-| ts | typescript | lib.es5.d.ts | parse | 13,659 | 7,182 | 52,393 | 3.84 | 7.30 | 1,712,924 | 125.4 | 238.5 | 28,023 | 836,284 | 876,640 |
-| ts | typescript | lib.es5.d.ts | parseWith | 13,659 | 7,182 | 52,393 | 3.84 | 7.30 | 1,712,924 | 125.4 | 238.5 | 28,023 | 836,284 | 876,640 |
-| ts | typescript | _tsserver.js | parse | 4,932 | 3,139 | 18,563 | 3.76 | 5.91 | 621,168 | 125.9 | 197.9 | 11,206 | 333,261 | 287,907 |
-| ts | typescript | _tsserver.js | parseWith | 4,932 | 3,139 | 18,563 | 3.76 | 5.91 | 621,168 | 125.9 | 197.9 | 11,206 | 333,261 | 287,907 |
-| ts | typescript | _tsserver.js ×4 | parse | 19,728 | 12,553 | 74,173 | 3.76 | 5.91 | 2,439,120 | 123.6 | 194.3 | 44,818 | 1,332,916 | 1,106,204 |
-| ts | typescript | _tsserver.js ×4 | parseWith | 19,728 | 12,553 | 74,173 | 3.76 | 5.91 | 2,439,120 | 123.6 | 194.3 | 44,818 | 1,332,916 | 1,106,204 |
-| ts | javascript | acorn.js | parse | 42,051 | 32,239 | 166,694 | 3.96 | 5.17 | 5,457,020 | 129.8 | 169.3 | 106,529 | 3,149,490 | 2,307,530 |
-| ts | javascript | acorn.js | parseWith | 42,051 | 32,239 | 166,694 | 3.96 | 5.17 | 5,457,020 | 129.8 | 169.3 | 106,529 | 3,149,490 | 2,307,530 |
-| ts | javascript | _tsserver.js | parse | 4,928 | 3,411 | 19,197 | 3.90 | 5.63 | 638,752 | 129.6 | 187.3 | 11,750 | 348,191 | 290,561 |
-| ts | javascript | _tsserver.js | parseWith | 4,928 | 3,411 | 19,197 | 3.90 | 5.63 | 638,752 | 129.6 | 187.3 | 11,750 | 348,191 | 290,561 |
-| ts | javascript | _tsserver.js ×4 | parse | 19,712 | 13,641 | 76,709 | 3.89 | 5.62 | 2,509,456 | 127.3 | 184.0 | 46,994 | 1,392,635 | 1,116,821 |
-| ts | javascript | _tsserver.js ×4 | parseWith | 19,712 | 13,641 | 76,709 | 3.89 | 5.62 | 2,509,456 | 127.3 | 184.0 | 46,994 | 1,392,635 | 1,116,821 |
+| ts | typescript | acorn.js | parse | 42,251 | 28,638 | 159,866 | 3.78 | 5.58 | 5,263,780 | 124.6 | 183.8 | 99,327 | 2,948,323 | 2,315,457 |
+| ts | typescript | acorn.js | parseWith | 42,251 | 28,638 | 159,866 | 3.78 | 5.58 | 5,263,780 | 124.6 | 183.8 | 99,327 | 2,948,323 | 2,315,457 |
+| ts | typescript | lib.es5.d.ts | parse | 13,659 | 7,182 | 52,239 | 3.82 | 7.27 | 1,704,928 | 124.8 | 237.4 | 28,023 | 835,771 | 869,157 |
+| ts | typescript | lib.es5.d.ts | parseWith | 13,659 | 7,182 | 52,239 | 3.82 | 7.27 | 1,704,928 | 124.8 | 237.4 | 28,023 | 835,771 | 869,157 |
+| ts | typescript | _tsserver.js | parse | 4,932 | 3,139 | 18,529 | 3.76 | 5.90 | 619,672 | 125.6 | 197.4 | 11,206 | 333,155 | 286,517 |
+| ts | typescript | _tsserver.js | parseWith | 4,932 | 3,139 | 18,529 | 3.76 | 5.90 | 619,672 | 125.6 | 197.4 | 11,206 | 333,155 | 286,517 |
+| ts | typescript | _tsserver.js ×4 | parse | 19,728 | 12,553 | 74,047 | 3.75 | 5.90 | 2,433,120 | 123.3 | 193.8 | 44,818 | 1,332,462 | 1,100,658 |
+| ts | typescript | _tsserver.js ×4 | parseWith | 19,728 | 12,553 | 74,047 | 3.75 | 5.90 | 2,433,120 | 123.3 | 193.8 | 44,818 | 1,332,462 | 1,100,658 |
+| ts | javascript | acorn.js | parse | 42,051 | 32,239 | 166,690 | 3.96 | 5.17 | 5,456,864 | 129.8 | 169.3 | 106,529 | 3,149,495 | 2,307,369 |
+| ts | javascript | acorn.js | parseWith | 42,051 | 32,239 | 166,690 | 3.96 | 5.17 | 5,456,864 | 129.8 | 169.3 | 106,529 | 3,149,495 | 2,307,369 |
+| ts | javascript | _tsserver.js | parse | 4,928 | 3,411 | 19,163 | 3.89 | 5.62 | 637,256 | 129.3 | 186.8 | 11,750 | 348,085 | 289,171 |
+| ts | javascript | _tsserver.js | parseWith | 4,928 | 3,411 | 19,163 | 3.89 | 5.62 | 637,256 | 129.3 | 186.8 | 11,750 | 348,085 | 289,171 |
+| ts | javascript | _tsserver.js ×4 | parse | 19,712 | 13,641 | 76,583 | 3.89 | 5.61 | 2,503,456 | 127.0 | 183.5 | 46,994 | 1,392,182 | 1,111,274 |
+| ts | javascript | _tsserver.js ×4 | parseWith | 19,712 | 13,641 | 76,583 | 3.89 | 5.61 | 2,503,456 | 127.0 | 183.5 | 46,994 | 1,392,182 | 1,111,274 |
 | ts | html | html-text.html | parse | 64,920 | 25,853 | 186,024 | 2.87 | 7.20 | 6,640,720 | 102.3 | 256.9 | 116,626 | 3,525,204 | 3,115,516 |
 | ts | html | html-text.html | parseWith | 64,920 | 25,853 | 186,024 | 2.87 | 7.20 | 6,640,720 | 102.3 | 256.9 | 116,626 | 3,525,204 | 3,115,516 |
 | ts | html | html-raw.html | parse | 971 | 271 | 2,628 | 2.71 | 9.70 | 95,492 | 98.3 | 352.4 | 1,513 | 46,244 | 49,248 |
 | ts | html | html-raw.html | parseWith | 971 | 271 | 2,628 | 2.71 | 9.70 | 95,492 | 98.3 | 352.4 | 1,513 | 46,244 | 49,248 |
 | ts | html | html-dense.html | parse | 155,595 | 54,925 | 434,322 | 2.79 | 7.91 | 15,463,164 | 99.4 | 281.5 | 265,445 | 8,054,836 | 7,408,328 |
 | ts | html | html-dense.html | parseWith | 155,595 | 54,925 | 434,322 | 2.79 | 7.91 | 15,463,164 | 99.4 | 281.5 | 265,445 | 8,054,836 | 7,408,328 |
-| go | typescript | acorn.js | fresh | 42,251 | 28,638 | 85 | 0.00 | 0.00 | 9,671,168 | 228.9 | 337.7 | 3 | 2,154,496 | 7,516,672 |
+| go | typescript | acorn.js | fresh | 42,251 | 28,638 | 84 | 0.00 | 0.00 | 9,671,120 | 228.9 | 337.7 | 3 | 2,154,496 | 7,516,624 |
 | go | typescript | acorn.js | reuse | 42,251 | 28,638 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | typescript | acorn.js | slim-reuse | 42,251 | 11,491 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | typescript | lib.es5.d.ts | fresh | 13,659 | 7,233 | 75 | 0.01 | 0.01 | 2,289,312 | 167.6 | 316.5 | 3 | 589,824 | 1,699,488 |
+| go | typescript | lib.es5.d.ts | fresh | 13,659 | 7,233 | 66 | 0.00 | 0.01 | 2,264,784 | 165.8 | 313.1 | 3 | 589,824 | 1,674,960 |
 | go | typescript | lib.es5.d.ts | reuse | 13,659 | 7,233 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | typescript | lib.es5.d.ts | slim-reuse | 13,659 | 3,112 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | typescript | _tsserver.js | fresh | 4,932 | 3,185 | 61 | 0.01 | 0.02 | 759,456 | 154.0 | 238.4 | 3 | 237,568 | 521,888 |
+| go | typescript | _tsserver.js | fresh | 4,932 | 3,185 | 55 | 0.01 | 0.02 | 756,432 | 153.4 | 237.5 | 3 | 237,568 | 518,864 |
 | go | typescript | _tsserver.js | reuse | 4,932 | 3,185 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | typescript | _tsserver.js | slim-reuse | 4,932 | 1,372 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | typescript | _tsserver.js ×4 | fresh | 19,728 | 12,737 | 79 | 0.00 | 0.01 | 3,841,696 | 194.7 | 301.6 | 3 | 933,888 | 2,907,808 |
+| go | typescript | _tsserver.js ×4 | fresh | 19,728 | 12,737 | 71 | 0.00 | 0.01 | 3,829,456 | 194.1 | 300.7 | 3 | 933,888 | 2,895,568 |
 | go | typescript | _tsserver.js ×4 | reuse | 19,728 | 12,737 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | typescript | _tsserver.js ×4 | slim-reuse | 19,728 | 5,485 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | javascript | acorn.js | fresh | 42,051 | 32,239 | 85 | 0.00 | 0.00 | 9,671,168 | 230.0 | 300.0 | 3 | 2,154,496 | 7,516,672 |
+| go | javascript | acorn.js | fresh | 42,051 | 32,239 | 84 | 0.00 | 0.00 | 9,671,120 | 230.0 | 300.0 | 3 | 2,154,496 | 7,516,624 |
 | go | javascript | acorn.js | reuse | 42,051 | 32,239 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | javascript | acorn.js | slim-reuse | 42,051 | 11,491 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | javascript | _tsserver.js | fresh | 4,928 | 3,411 | 61 | 0.01 | 0.02 | 759,456 | 154.1 | 222.6 | 3 | 237,568 | 521,888 |
+| go | javascript | _tsserver.js | fresh | 4,928 | 3,411 | 55 | 0.01 | 0.02 | 756,432 | 153.5 | 221.8 | 3 | 237,568 | 518,864 |
 | go | javascript | _tsserver.js | reuse | 4,928 | 3,411 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | javascript | _tsserver.js | slim-reuse | 4,928 | 1,367 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | javascript | _tsserver.js ×4 | fresh | 19,712 | 13,641 | 81 | 0.00 | 0.01 | 4,554,400 | 231.0 | 333.9 | 3 | 1,089,536 | 3,464,864 |
+| go | javascript | _tsserver.js ×4 | fresh | 19,712 | 13,641 | 73 | 0.00 | 0.01 | 4,542,160 | 230.4 | 333.0 | 3 | 1,089,536 | 3,452,624 |
 | go | javascript | _tsserver.js ×4 | reuse | 19,712 | 13,641 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | javascript | _tsserver.js ×4 | slim-reuse | 19,712 | 5,465 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | html | html-text.html | fresh | 64,920 | 25,853 | 87 | 0.00 | 0.00 | 11,376,976 | 175.2 | 440.1 | 3 | 2,506,752 | 8,870,224 |
@@ -77,47 +77,45 @@ returns. Tokens: each target's own `tokenize` count. Nodes: rule nodes of the re
 | go | html | html-dense.html | reuse | 155,595 | 54,925 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | html | html-dense.html | slim-reuse | 155,595 | 30,186 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 
-## Where: ts target, parse, typescript grammar, acorn.js (top 15 of 16 sites by bytes)
+## Where: ts target, parse, typescript grammar, acorn.js (top 14 of 14 sites by bytes)
 
 | kind | site (literals folded) | in functions | allocations | per token | modeled bytes | share | in result |
 |:--|:--|--:|--:|--:|--:|--:|--:|
 | object | `{ off, end, nl, kid, lid }` | 1 | 42,251 | 1.00 | 1,352,032 | 25.7% | 0 |
 | object | `{ tokenType, offset: off, end }` | 1 | 43,236 | 1.02 | 1,210,608 | 23.0% | 42,051 |
-| .slice() → array | `_hs.slice(b, _n)` | 1 | 28,916 | 0.68 | 978,432 | 18.6% | 28,638 |
+| .slice() → array | `_hs.slice(b, _n)` | 1 | 28,915 | 0.68 | 978,404 | 18.6% | 28,638 |
 | object | `{ rule, children, offset: off, end }` | 1 | 28,915 | 0.68 | 809,620 | 15.4% | 28,638 |
 | array growth | `toks.push(mk_tok(off, end, pendingNl, kid, lid))` | 1 | 18 | 0.00 | 607,924 | 11.5% | 0 |
 | .slice() → string | `src.slice(pos, e)` | 1 | 16,248 | 0.38 | 300,424 | 5.7% | 0 |
 | .slice() → string | `_src.slice(t.off, u.end)` | 1 | 203 | 0.00 | 3,248 | 0.1% | 0 |
 | .slice() → string | `_src.slice(_sp[b * _SW + N], _sp[b * _SW + N])` | 1 | 72 | 0.00 | 1,240 | 0.0% | 0 |
-| array growth | `localE.push({ tokStart: _sp[s + N]!, tokEnd: pos, ext: Math.max(pos...` | 1 | 1 | 0.00 | 76 | 0.0% | 0 |
 | array growth | `parenHead.push(!isMember && prevKid === KID_IDENT && !!_phK[prevLid])` | 1 | 1 | 0.00 | 76 | 0.0% | 0 |
-| array | `[]` | 11 | 4 | 0.00 | 64 | 0.0% | 0 |
 | object | `{ pos, pendingNl, prevLid, prevKid, hasPrev, bpLid, hasPrev2, paren...` | 1 | 1 | 0.00 | 60 | 0.0% | 0 |
-| object | `{ tokStart: _sp[s + N]!, tokEnd: pos, ext: Math.max(pos, lookEnd())...` | 1 | 1 | 0.00 | 36 | 0.0% | 0 |
+| array | `[]` | 10 | 3 | 0.00 | 48 | 0.0% | 0 |
 | array | `[toks, lexFrom(src, N, false, N, N, N, false, false, [], false, fal...` | 1 | 1 | 0.00 | 32 | 0.0% | 0 |
 | closure | `emit` | 1 | 1 | 0.00 | 32 | 0.0% | 0 |
+| closure | `prevIsValue` | 1 | 1 | 0.00 | 32 | 0.0% | 0 |
 
-## Where: ts target, parseWith, typescript grammar, acorn.js (top 15 of 16 sites by bytes)
+## Where: ts target, parseWith, typescript grammar, acorn.js (top 14 of 14 sites by bytes)
 
 | kind | site (literals folded) | in functions | allocations | per token | modeled bytes | share | in result |
 |:--|:--|--:|--:|--:|--:|--:|--:|
 | object | `{ off, end, nl, kid, lid }` | 1 | 42,251 | 1.00 | 1,352,032 | 25.7% | 0 |
 | object | `{ tokenType, offset: off, end }` | 1 | 43,236 | 1.02 | 1,210,608 | 23.0% | 42,051 |
-| .slice() → array | `_hs.slice(b, _n)` | 1 | 28,916 | 0.68 | 978,432 | 18.6% | 28,638 |
+| .slice() → array | `_hs.slice(b, _n)` | 1 | 28,915 | 0.68 | 978,404 | 18.6% | 28,638 |
 | object | `{ rule, children, offset: off, end }` | 1 | 28,915 | 0.68 | 809,620 | 15.4% | 28,638 |
 | array growth | `toks.push(mk_tok(off, end, pendingNl, kid, lid))` | 1 | 18 | 0.00 | 607,924 | 11.5% | 0 |
 | .slice() → string | `src.slice(pos, e)` | 1 | 16,248 | 0.38 | 300,424 | 5.7% | 0 |
 | .slice() → string | `_src.slice(t.off, u.end)` | 1 | 203 | 0.00 | 3,248 | 0.1% | 0 |
 | .slice() → string | `_src.slice(_sp[b * _SW + N], _sp[b * _SW + N])` | 1 | 72 | 0.00 | 1,240 | 0.0% | 0 |
-| array growth | `localE.push({ tokStart: _sp[s + N]!, tokEnd: pos, ext: Math.max(pos...` | 1 | 1 | 0.00 | 76 | 0.0% | 0 |
 | array growth | `parenHead.push(!isMember && prevKid === KID_IDENT && !!_phK[prevLid])` | 1 | 1 | 0.00 | 76 | 0.0% | 0 |
-| array | `[]` | 11 | 4 | 0.00 | 64 | 0.0% | 0 |
 | object | `{ pos, pendingNl, prevLid, prevKid, hasPrev, bpLid, hasPrev2, paren...` | 1 | 1 | 0.00 | 60 | 0.0% | 0 |
-| object | `{ tokStart: _sp[s + N]!, tokEnd: pos, ext: Math.max(pos, lookEnd())...` | 1 | 1 | 0.00 | 36 | 0.0% | 0 |
+| array | `[]` | 10 | 3 | 0.00 | 48 | 0.0% | 0 |
 | array | `[toks, lexFrom(src, N, false, N, N, N, false, false, [], false, fal...` | 1 | 1 | 0.00 | 32 | 0.0% | 0 |
 | closure | `emit` | 1 | 1 | 0.00 | 32 | 0.0% | 0 |
+| closure | `prevIsValue` | 1 | 1 | 0.00 | 32 | 0.0% | 0 |
 
-## Where: go target, fresh, typescript grammar, acorn.js (top 6 of 6 sites by bytes)
+## Where: go target, fresh, typescript grammar, acorn.js (top 5 of 5 sites by bytes)
 
 | site (innermost function in the parser package) | allocations | bytes | share |
 |:--|--:|--:|--:|
@@ -126,7 +124,6 @@ returns. Tokens: each target's own `tokenize` count. Nodes: rule nodes of the re
 | `(*engine).matchLit` | 7 | 7,344 | 0.1% |
 | `(*engine).pushLeaf` | 2 | 5,440 | 0.1% |
 | `(*engine).matchTok` | 1 | 128 | 0.0% |
-| `(*engine).parseProgram` | 1 | 48 | 0.0% |
 
 ## Where: go target, reuse, typescript grammar, acorn.js (top 0 of 0 sites by bytes)
 
