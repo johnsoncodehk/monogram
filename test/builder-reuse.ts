@@ -813,7 +813,33 @@ fn main() {
             println!("fail mirror≠fresh");
             std::process::exit(1);
         }
-        println!("ok mirror-shift reused={}", a.reused);
+        // The arena's reclaim, over both builders: one digit retyped until the rule fires several times. The
+        // CstBuilder compacts its arena (the arena shrinks, the edit still reuses); MirrorBuilder does not
+        // override Builder::compact, so its edit parses afresh in a new builder, as before compaction existed
+        // (the arena shrinks, nothing reused). Every state ≡ a fresh parse.
+        let init: String = (0..40).map(|i| format!("{}+{};\\n", i, i + 1)).collect();
+        let at = init.len() / 2;
+        let mut cst: Doc<CstBuilder> = Doc::new(init.clone());
+        cst.set_validate(true);
+        let mut mir = Doc::new_with(init, MirrorBuilder::default());
+        let (mut compacted, mut afresh) = (0, 0);
+        for k in 0..80 {
+            let e = || [Edit { start: at, end: at + 1, text: if k % 2 == 0 { "7".into() } else { "8".into() } }];
+            let (lc, lm) = (cst.builder().arena_len(), mir.builder().arena_len());
+            cst.edit(&e());
+            mir.edit(&e());
+            let (ac, am) = (cst.alignment().expect("align"), mir.alignment().expect("align"));
+            if ac.tree_eq != Some(true) { println!("fail cst reclaim session treeEq at {}", k); std::process::exit(1); }
+            if cst.builder().arena_len() < lc { if ac.reused == 0 { println!("fail cst reclaim reused nothing at {}", k); std::process::exit(1); } compacted += 1; }
+            if mir.builder().arena_len() < lm { if am.reused != 0 { println!("fail mirror reclaim reused at {}", k); std::process::exit(1); } afresh += 1; }
+            let got = cst_json_with(&mir.builder().inner, mir.root_handle().expect("root"));
+            let fresh = parse(mir.text()).expect("fresh");
+            let mut want = String::new();
+            write_json(&fresh.0, fresh.1, &mut want);
+            if got != want { println!("fail mirror reclaim session≠fresh at {}", k); std::process::exit(1); }
+        }
+        if compacted == 0 || afresh == 0 { println!("fail reclaim session: compacted {} afresh {}", compacted, afresh); std::process::exit(1); }
+        println!("ok mirror-shift reused={} reclaims compacted={} afresh={}", a.reused, compacted, afresh);
         return;
     }
     let mut raw = String::new();

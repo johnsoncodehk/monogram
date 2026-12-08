@@ -1924,6 +1924,29 @@ func (p *engine) liveAfter(oldRoot, root int32, nb int, check bool) bool {
 	}
 	return true
 }
+// ── The compaction (src/ir/arena-family.ts): when the rule fires, the live tree slid to the front of the arena ──
+${shared.arenaFamily(goLoweringFor('p', 'engine'))}
+// Its externs over this engine's arena, its forwarding list (cfwd, dropped by arCut) and the old rows (ob / oh: the
+// document's table, which siteBegin gave the edit).
+func (p *engine) arKidStart(i int) int { return int(p.nodes[i].KidStart) }
+func (p *engine) arKidCount(i int) int { return int(p.nodes[i].KidCount) }
+func (p *engine) arKid(s int) int { return int(p.kids[s]) }
+func (p *engine) arKidSet(s, x int) { p.kids[s] = int32(x) }
+func (p *engine) arKidsDown(from, to, n int) { copy(p.kids[to:to+n], p.kids[from:from+n]) }
+func (p *engine) arMove(from, to, ks int) { nd := p.nodes[from]; nd.KidStart = uint32(ks); p.nodes[to] = nd }
+// (the arena is now the tree, its root the last node: the rule's counts and baseline are the arena's)
+func (p *engine) arCut(n, k int) {
+	p.nodes, p.kids, p.cfwd = p.nodes[:n], p.kids[:k], nil
+	p.arenaBaseline, p.liveN, p.liveK, p.liveFor = n, n, k, int32(n)
+}
+func (p *engine) fwdOpen(n int) { p.cfwd = make([]int32, n) }
+func (p *engine) fwdAt(i int) int { return int(p.cfwd[i]) }
+func (p *engine) fwdSet(i, x int) { p.cfwd[i] = int32(x) }
+func (p *engine) rowCount() int { return len(p.oh) }
+func (p *engine) rowKind(r int) int { return int(p.ob[r*${SITE_W}+9]) & 3 }
+func (p *engine) rowNode(r int) int { return int(p.oh[r]) }
+func (p *engine) rowNodeSet(r, x int) { p.oh[r] = int32(x) }
+func (p *engine) arCheck(ok bool, what int) { if !ok { panic("arena compaction: " + [...]string{"", "a kid above its parent", "kid ranges out of order", "a row's node is not in the tree"}[what]) } }
 `;
   // The row table (one struct, embedded in the direct engine, and for an entry group in the builder
   // engine too, which share its family and its document's table handling).
@@ -2315,9 +2338,11 @@ func (p *engine) assertRowsVsNodes(st *siteDoc, oldRoot int32) {
 `}` : '';
   const editParse = SITES
     // The parse that adopts is the parse: what it rejects is rejected (no second parse). Nothing is
-    // adopted from a document without a tree, or whose arena is due for a reclaim (a parse afresh).
-    ? `${ENTRY_SITES || !FLAT_SITES ? `\tif d.validate && d.root >= 0 && d.st.ok { p.${FLAT_SITES ? 'assertEntriesVsNodes' : 'assertRowsVsNodes'}(&d.st, d.root) }\n` : ''}\tp.siteBegin(&d.st, d.root >= 0 && !p.shouldReclaim(d.root), prefix, newN-suffix, newN-oldN, len(d.text)-len(oldText))
-\toldRoot, nb := d.root, len(p.nodes)
+    // adopted from a document without a tree.
+    // An arena due for a reclaim is compacted first (arCompact: the tree and the table kept); the table is checked after.
+    ? `\tp.siteBegin(&d.st, d.root >= 0, prefix, newN-suffix, newN-oldN, len(d.text)-len(oldText))
+\tif d.root >= 0 && p.shouldReclaim(d.root) { d.root = int32(p.arCompact(int(d.root))) }
+${ENTRY_SITES || !FLAT_SITES ? `\tif d.validate && d.root >= 0 && d.st.ok { p.${FLAT_SITES ? 'assertEntriesVsNodes' : 'assertRowsVsNodes'}(&d.st, d.root) }\n` : ''}\toldRoot, nb := d.root, len(p.nodes)
 ${parseFresh}
 \tliveOk := p.liveAfter(oldRoot, d.root, nb, d.validate)
 \treused := p.siteEnd(&d.st, d.root >= 0)`
@@ -4343,9 +4368,10 @@ ${SITES ? `\toldRoot := d.root${REC_ROWS_GO ? `
 		// the strict parse as Doc.Edit runs it: the old tree's entries reused, or a fresh parse
 		p := &d.e
 ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before the edit adopted from
-		if oldRoot >= 0 && hasOld && !p.shouldReclaim(oldRoot) {
+		if oldRoot >= 0 && hasOld {
 			newN := len(d.toks)
 			p.siteBegin(&d.st, true, prefix, newN-suffix, newN-oldN, len(d.text)-len(oldText))
+			if p.shouldReclaim(oldRoot) { oldRoot = int32(p.arCompact(int(oldRoot))) }
 		} else { p.siteBegin(&d.st, false, 0, 0, 0, 0) }
 		nb := len(p.nodes)${REC_ROWS_GO ? `
 		kb, fresh := len(p.kids), p.ob == nil` : ''}
@@ -4633,6 +4659,7 @@ ${SITES ? `\t// the reclaim rule's counts, kept from edit to edit (shouldReclaim
 \tliveN, liveK int
 \tliveFor int32
 \tliveMark []uint64
+\tcfwd []int32 // the compaction's forwarding list (arCompact), nil between compactions
 ` : ''}${opts.recovery ? '\teok bool // whether the last parse matched its entry rule\n' : ''}${SITES ? '\tsiteTab // reuse sites (parser-ir.ts SitePlan): the row table\n' : ''}}
 const arenaCompactK = 4
 

@@ -772,9 +772,16 @@ undo cuts it back to the mark). The edit gate holds one shrunk fuzz session per 
 kept or adopted wrongly, and keystroke sessions with their reuse counts (`BROKEN_REUSE`,
 `test/portable-edits.ts`).
 
-The arena of a Go or Rust document is reclaimed (the edit parses afresh) by one rule, stated at
-`shouldReclaim` in `src/targets/target-go.ts`: a list of the arena longer than four times what the
-tree holds of it now; the node list also allows the last fresh parse's count.
+The arena of a Go or Rust document is reclaimed by one rule, stated at `shouldReclaim` in
+`src/targets/target-go.ts`: a list of the arena longer than four times what the tree holds of it now; the
+node list also allows the last fresh parse's count. The reclaim compacts the arena (`arCompact`,
+`src/ir/arena.algo.ts`, authored once for both targets): the live tree is slid to the front in one pass
+down (the live nodes found from the root: a kid's id is below its parent's) and one pass up (each live
+node and its kid range moved to the next free id and slots: kid ranges ascend with the node id), the
+document's row table and root follow, and the edit adopts as any other. A Rust builder that does not
+override `Builder::compact` (default: none) keeps the old reclaim: the edit parses afresh in a new
+builder. A handle held across a reclaim edit was never kept (a parse afresh renumbers every node); a
+compaction renumbers the same way.
 
 ## Owed
 
@@ -918,17 +925,21 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   `ParseTotal` over a custom `Builder` is narrowed to the `CstBuilder` or the builder engine is rebuilt on
   the direct engine's steps (the maintainer's decision on the public `ParseTotal(src, b Builder)`).
   Trigger: the next change to Go's builder engine or to `ParseTotal`'s signature.
-- Reuse in a broken text, Go and Rust: the arena reclaim (`shouldReclaim`) parses afresh, so a keystroke where it fires
-  pays a fresh strict parse and a recovery with no row to adopt. In a broken text its garbage is not the recovery's
-  attempts (an undone attempt leaves no node: the undo cuts the arena to its mark; measured in Go, 0 or 1 node per
-  keystroke) but the old nodes each keystroke REPLACES: the nodes above the adopted rows and their kid lists (Go,
-  per broken-to-broken keystroke: 251 to 407 nodes and 1.4k to 1.9k kid slots of 39.5k / 102k live in `parser.ts`;
-  7.5k to 9.2k nodes and 30k to 34k slots of 70.5k / 183k in one 271 KB function; 561 nodes and 13.5k slots of 13.8k
-  / 51k in `go_spec.html`, whose root's kid list is made again). The rule then fires every 12 (`go_spec.html`) to 30
-  (the one function) keystrokes: 16% to 30% of those sessions' time, 3% in `parser.ts` (2 of 440 keystrokes); Rust
-  has the same rule and the same counts (the keystroke sessions' reuse counts are equal). Exit: a reclaim that copies
-  the tree's live nodes to a new arena and keeps the table (handles remapped) instead of parsing afresh. Trigger: the
-  next landing of the tree-reuse lane that measures a keystroke session's mean rather than its median.
+- What a keystroke still leaves in a Go or Rust arena (the compaction above clears it; these make it fire):
+  (a) every ancestor of the edit is a new node whose kid list is copied anew from the child stack, adopted
+  kids included: measured in Go per keystroke (`$SHARED/scratch/reclaim/NOTES.md`), 584 kid slots in
+  `parser.ts` (valid text), 9,415 in one 271 KB function, 2,332 in `go_spec.html`, 11,675 in a 334 KB Vue
+  template, 1,313 to 17,314 in the broken sessions; the new list fits the old one's length for 93 to 100% of
+  those slots and differs from it in 2 to 5 slots for valid text. Writing it in place needs each finished
+  node to know the old node it replaces (nothing links them). Exit: that link, or a parent's list kept and
+  spliced; trigger: a profile that ranks the copy (the arena's growth costs a compaction every 7 to 30
+  keystrokes now: 0.2 to 1.7 ms each).
+  (b) in `go_spec.html` with an element typed in the middle, a `$error` node over about 17.3k skipped tokens
+  is made again on every keystroke where the recovery skips the rest of the text: 93% of that session's
+  garbage. It belongs to what the recovery attempts, below ("what it does not reach", (1)), not to the arena.
+  (c) the reclaim rule's walks (`countLive`, `liveNew`, `liveOld`) are still printed per target (Go,
+  Rust), beside the shared compaction. Exit: moved into `arena.algo.ts` over the same externs; trigger: the
+  next change to the rule.
 - Reuse in a broken text, what it does not reach (each is which repairs the recovery ATTEMPTS, not a gap
   in the reuse; no machinery is owed for them here):
   (1) an unclosed element takes the rest of the text as its children in every attempt, and the old tree
