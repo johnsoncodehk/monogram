@@ -738,6 +738,22 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
   ],
 };
 
+// ── (land/total-relex-failed-scan) A total lex's token made after a failed scan: its reads ──
+// A total lex delivers a token where the strict lex would stop: a character no token begins with, after every
+// candidate of its dispatch arm failed, and an unterminated token, after its own kind's strict scan failed. Those
+// failed scans may read far past the token (to the end of the line or the text); an edit there must relex the
+// token. Each row failed before the total relex's look plan noted them (lex-family.ts lexLookPlan, total):
+// - an unknown `\` whose identifier-escape scan read to the end: `\u{` typed into `\u{a}` (one identifier);
+// - an unterminated `"` of one character whose strict string scan read to the end of its line: `"\x1` typed
+//   into `"\x1E` (an unterminated string of five);
+// - the same, the second edit of a session: the first recorded the `"` in the document's long readers.
+const TOTAL_FAILED_SCAN_SESSIONS: { name: string; init: string; batches: EditBatch[] }[] = [
+  { name: 'unknown character after a failed identifier-escape scan', init: '\\u{', batches: [[[3, 3, 'a}']]] },
+  { name: 'unterminated string after a failed string scan', init: '"\\x1', batches: [[[4, 4, 'E']]] },
+  { name: 'unterminated string, a long reader the first edit recorded', init: '"\\x1\nb;', batches: [[[7, 7, 'c']], [[4, 4, 'E']]] },
+];
+// ── (end land/total-relex-failed-scan) ──
+
 for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases().filter((c) => HOLE_EDIT_GRAMMARS.has(c.grammar) || FRAME_EDIT_DOCS[c.grammar] || EDIT_SCENARIOS[c.grammar]))) {
   // The total document's states per runner, compared across the targets after the runners ran.
   const totalStates: { label: string; kind: string; states: TotalState[][]; name: (i: number) => string }[] = [];
@@ -824,6 +840,9 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
         if (open !== want) tb.push(`${f.name}, edit ${k + 1}: the edited text ${open ? 'still holds' : 'holds no'} unterminated token or unknown character`);
       }));
       totalStates.push({ label: r.label, kind: 'sessions over flagged tokens', states: fl, name: (i) => TOTAL_FLAG_SESSIONS[i]!.name });
+      // (land/total-relex-failed-scan) tokens made after a failed scan
+      const fs = totalCheck(r, TOTAL_FAILED_SCAN_SESSIONS, tb, (i, k) => `${TOTAL_FAILED_SCAN_SESSIONS[i]!.name}, edit ${k}`);
+      totalStates.push({ label: r.label, kind: 'tokens made after a failed scan', states: fs, name: (i) => TOTAL_FAILED_SCAN_SESSIONS[i]!.name });
       const trace = typingTrace();
       const ts = totalCheck(r, [trace], tb, (_, k) => `typing trace, character ${k}`);
       totalStates.push({ label: r.label, kind: 'the kinds and the typing trace', states: [...ks, ...ts, ...ms], name: (i) => TOTAL_KIND_EDITS[i]?.kind ?? (i === ks.length ? 'typing trace' : `malformed edit, session ${i - ks.length - 1}`) });

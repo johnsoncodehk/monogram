@@ -617,24 +617,29 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
     const g = (await import(path)).default as Grammar;
     const gir = portableIR(g);
     const toks = tsTarget.shared.scannedTokens(gir);
-    const plan = lexLookPlan(gir);
-    const withEnd = new Set(plan.arms.flatMap((a) => a.cands.filter((c) => c.readEnd).map((c) => c.tok!)));
+    // the read-end routines of the strict lexer's plan and of the total lexer's (lexLookPlan(ir, true): every
+    // failed scan decides a token there, an unterminated form's too), printed with the total lexer's scanners
+    const plans = [lexLookPlan(gir), lexLookPlan(gir, true)];
+    const withEnd = new Set(plans.flatMap((plan) => plan.arms.flatMap((a) => a.cands.filter((c) => c.readEnd && !c.open).map((c) => c.tok!))));
+    const opensWithEnd = new Set(lexLookPlan(gir, true).arms.flatMap((a) => a.cands.filter((c) => c.readEnd && c.open).map((c) => c.tok!)));
     const f = join(dir, `reads${mod++}.ts`);
     const stubs = (tsTarget.shared.uniClass(gir) ? `function ${tsTarget.shared.uniClass(gir)}(cp: number): number { return 2; }\n` : '') + (tsTarget.shared.uniIdent(gir) ? `function ${tsTarget.shared.uniIdent(gir)}(s: string, p: number): number { return -1; }\n` : '');
-    const exps = [...toks.map((t) => tsTarget.shared.scanner(t.name)), ...[...withEnd].map(readEndName)];
-    writeFileSync(f, `${tsTarget.shared.lexScan(gir)}\n${stubs}export { ${exps.join(', ')} };\n`);
+    const exps = [...toks.map((t) => tsTarget.shared.scanner(t.name)), ...[...withEnd].map(readEndName), ...[...opensWithEnd].flatMap((n) => [tsTarget.shared.openScanner(n), readEndName(`${n}_open`)])];
+    writeFileSync(f, `${tsTarget.shared.lexScan(gir, true)}\n${stubs}export { ${exps.join(', ')} };\n`);
     const scan = await import(pathToFileURL(f).href) as Record<string, (s: string, p: number) => number>;
-    for (const t of toks) {
+    // (an unterminated form: its scanner, checked as a token of its own, read-end routine `<name>_open`)
+    for (const [t, isOpen] of [...toks.map((t) => [t, false] as const), ...toks.filter((t) => opensWithEnd.has(t.name)).map((t) => [t, true] as const)]) {
       const decl = g.tokens.find((d) => d.name === t.name)!;
       const look = tokLook(t);
-      const fn = scan[tsTarget.shared.scanner(t.name)]!;
+      const fn = scan[isOpen ? tsTarget.shared.openScanner(t.name) : tsTarget.shared.scanner(t.name)]!;
       let bad = 0;
       for (const base of tokenEdgeTexts(decl)) {
         for (const src of TAILS.map((tl) => base + tl)) {
           const e = fn(src, 0);
           let bound: number;
           if (e < 0) {
-            if (look.failRead <= 3) bound = Math.max(0, look.failRead);
+            if (isOpen) bound = scan[readEndName(`${t.name}_open`)]!(src, 0);
+            else if (look.failRead <= 3) bound = Math.max(0, look.failRead);
             else if (withEnd.has(t.name)) bound = scan[readEndName(t.name)]!(src, 0);
             else { unbounded++; continue; }
           } else if (e < src.length && inC(src.charCodeAt(e), look.trig)) {

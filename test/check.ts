@@ -62,6 +62,9 @@ const GATES: Gate[] = [
   ...PORTABLE_EDIT_SHARDS.map((gs, i): Gate => ({ group: 'emit-parity', name: `portable-targets/edits-${i + 1}`, args: ['test/portable-edits.ts', `--grammars=${gs}`], tier: 'ci', targets: true })),
   // the grammars of no shard: their edit sessions (calc, envspec, …: a few seconds)
   { group: 'emit-parity', name: 'portable-targets/edits-small', args: ['test/portable-edits.ts', `--grammars-except=${[...EDIT_GRAMMARS].join(',')}`], targets: true },
+  // the edit fuzzer (test/fuzz-edits.ts; its long runs are the nightly workflow fuzz-edits.yml): a fixed
+  // seed, 60 edits of each generator on javascript, so a change that stops the fuzzer running fails here
+  { group: 'emit-parity', name: 'fuzz-edits-smoke', args: ['test/fuzz-edits.ts', '--smoke'] },
   { group: 'emit-parity', name: 'portable-targets/corpus', args: ['test/portable-corpus.ts'], tier: 'ci', targets: true },
   { group: 'emit-parity', name: 'portable-targets/recovery', args: ['test/portable-recovery.ts'], tier: 'ci', targets: true },
   // every file of the tsc conformance corpus and test262 (the pinned corpora at /tmp): about a minute

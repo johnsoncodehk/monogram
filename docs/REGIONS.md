@@ -710,12 +710,25 @@ token lists (`relexFlagSplice`, `src/ir/relex-family.ts`): the indices of the ch
 tokens with a lexer diagnostic (an unterminated token, an identifier with an invalid escape; `lexFlags`,
 `src/ir/lex-family.ts`). Whether the text lexed softly is whether the list (or the gap after the last token) holds one,
 and its lexer diagnostics are those of the listed tokens, so an edit of a text without them asks no token outside its
-window. An edit keeps the entries up to the anchor, asks again the listed ones among them and asks the window's tokens,
-and moves the entries after the window by the token delta. A kept unflagged token stays unflagged: its diagnostic's
-re-match is its own match, whose reads the anchor rule proves did not reach the edit; a kept flagged token is asked
-again, because its re-match is its kind's failed attempt before the unterminated form, which the look plan does not
-record. With validation on, the list is compared with a fresh count and the soft flag with the walks over every token
-(`hasUnknownTok`, the lexer diagnostics of every token); a difference is `streamEq` false.
+window. An edit keeps the entries up to the anchor, asks the window's tokens, and moves the entries after the window by
+the token delta. A kept token keeps its flag: its diagnostic's re-match is a read the lexer made when it took the token
+(an unflagged one's own match; a flagged one's failed scan of its kind before the unterminated form, or the scan whose
+match had the invalid escape), and the anchor rule proves none of them reached the edit. With validation on, the list
+is compared with a fresh count and the soft flag with the walks over every token (`hasUnknownTok`, the lexer
+diagnostics of every token); a difference is `streamEq` false.
+
+A total document's anchor rule reads the TOTAL lexer's plan (`lexLookPlan(ir, true)`), not the strict one's: a total
+lex makes a token where the strict lex stops, after failed scans the strict plan never notes (it notes a failed attempt
+only where a later candidate of its arm may still match, and in the strict lexer the last candidate's failure is the
+lexer error). Its arms are the total lexer's (the scanned tokens, the unterminated forms, the punctuation), and every
+candidate's failed scan is noted, the last one's too, since the arm always ends in a token: a character no token begins
+with (all of its arm failed: `\u{`, whose identifier scan read to the end of the text, typed into `\u{a}`), or an
+unterminated token of kind K (K's own scan failed: `"\x1`, whose string scan read to the end of the line, typed into
+`"\x1E`). The kind does not say which candidate made a token of a kind with an unterminated form, so a token's read
+also takes whether it is flagged: the document's list (`relexIsFlagged`; for validation, `lexFlagged`). An unterminated
+form's own match reads nothing its kind's failed scan before it does not (it is that pattern without its closer;
+`lexLookPlan` refuses a grammar where that does not hold). The long readers so found are kept in the document's list as
+any other; on a text without flagged tokens the list is the strict plan's.
 
 ### Reuse in a broken text
 
@@ -960,3 +973,12 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   Trigger: a grammar in the repository that declares `elements.inert` and generates Monarch or tree-sitter.
 - An inert element's two counts in the root word are bounded and unchecked (below, "Limits"); trigger: a report of a
   template nested that deep, or the root word widening for another reason.
+- The edit fuzzer (`test/fuzz-edits.ts`, docs/TESTING.md) drives the TypeScript target's documents
+  nightly; Go and Rust are not in the nightly. `--targets=go,rust` (and the workflow's `targets`
+  input) replays every session through those targets' TOTAL document, each state against that
+  target's own `parseTotal` (one `batch-total-edit` and one `batch-total` per grammar: seconds); what
+  it costs is the native builds of 23 grammars in a job without the build cache, not measured. Their
+  STRICT document is not driven: the runners' `batch-edit-session` reports only the last edit's
+  state, so a per-edit check needs a runner mode that prints a state per batch, in the three
+  printers' `emitRunner`. Trigger: the first `gh workflow run fuzz-edits.yml -f targets=go,rust`
+  after this lands measures the build cost; under 15 minutes more, the nightly takes the input.
