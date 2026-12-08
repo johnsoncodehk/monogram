@@ -881,3 +881,22 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   Trigger: a grammar in the repository that declares `elements.inert` and generates Monarch or tree-sitter.
 - An inert element's two counts in the root word are bounded and unchecked (below, "Limits"); trigger: a report of a
   template nested that deep, or the root word widening for another reason.
+- The edit fuzzer (`test/fuzz-edits.ts`, docs/TESTING.md) drives the TypeScript target's documents
+  nightly; Go and Rust are not in the nightly. `--targets=go,rust` (and the workflow's `targets`
+  input) replays every session through those targets' TOTAL document, each state against that
+  target's own `parseTotal` (one `batch-total-edit` and one `batch-total` per grammar: seconds); what
+  it costs is the native builds of 23 grammars in a job without the build cache, not measured. Their
+  STRICT document is not driven: the runners' `batch-edit-session` reports only the last edit's
+  state, so a per-edit check needs a runner mode that prints a state per batch, in the three
+  printers' `emitRunner`. Trigger: the first `gh workflow run fuzz-edits.yml -f targets=go,rust`
+  after this lands measures the build cost; under 15 minutes more, the nightly takes the input.
+- DEFECT found by the edit fuzzer (relex class, total document only; TypeScript and Go, Rust not run):
+  the total relex keeps as its anchor a token that a total lex made after a longer scan from the
+  same place failed, although that scan read up to the edit: `\u{` edited into `\u{a}` (the
+  unknown character `\` is kept; a fresh total lex gives one identifier with an invalid escape,
+  0-5) and `"\x1` edited into `"\x1E` (the one-character unterminated `"` is kept; fresh: an
+  unterminated string, 0-5). Replay: `node test/fuzz-edits.ts --replay='{"grammar":"javascript",
+  "t0":"\\u{","log":[[3,3,"a}"]]}'` (and `"t0":"\"\\x1","log":[[4,4,"E"]]`). The fix records, for
+  such a token, how far the failed scans read (the relex's long readers, `look`), in the shared
+  relex; the nightly fuzz run fails on javascript and typescript until it lands. Trigger: now (the
+  relex lane's next item).
