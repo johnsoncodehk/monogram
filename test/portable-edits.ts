@@ -459,15 +459,14 @@ const ADOPT_BREAK: Record<string, { init: string; batches: EditBatch[] }[]> = {
 //    operand reads a cut token stream).
 // The KEYSTROKE sessions type a statement, a block or an element one character at a time into a text
 // that parses, through every broken state, and delete it again the same way; `reused`: the rows the
-// TypeScript, the Rust and the Go document reused over the session (a recovering parse that adopts nothing
-// reuses fewer; the Rust and the Go document re-parse afresh where their arena holds too much garbage, by
-// one rule: shouldReclaim, the TypeScript one never, so their count is lower by those edits' rows, and
-// equal to each other).
-const typedAndBack = (name: string, init: string, at: number, typed: string, reused: [number, number, number]): BrokenReuse => ({ name, init, reused, batches: [
+// TypeScript, the Rust and the Go document each reused over the session (a recovering parse that adopts
+// nothing reuses fewer; where the Rust or the Go document's arena holds too much garbage, by one rule:
+// shouldReclaim, it is compacted and the edit adopts as before, so the three counts are one).
+const typedAndBack = (name: string, init: string, at: number, typed: string, reused: number): BrokenReuse => ({ name, init, reused, batches: [
   ...[...typed].map((ch, i): EditBatch => [[at + i, at + i, ch]]),
   ...[...typed].map((_, i): EditBatch => [[at + typed.length - 1 - i, at + typed.length - i, '']]),
 ] });
-type BrokenReuse = { name: string; init: string; batches: EditBatch[]; reused?: [number, number, number] };
+type BrokenReuse = { name: string; init: string; batches: EditBatch[]; reused?: number };
 const UNSOUND_TS: BrokenReuse[] = [
   { name: "entry run", init: "catch (e) { }\n;\nit(\"n\", function () { a(); const q = k ? 1 : () => { r(); }; });\n", batches: [[[15, 15, "function"]]] },
   { name: "entry shortcuts", init: "x = c ? (y) => { g(); h(); } : z;\nr (const v of xs) { if (v) continue; h(v); }\nasync function* q() { yield await z; }\n", batches: [[[99, 99, "function"]]] },
@@ -480,19 +479,18 @@ const UNSOUND_JS: BrokenReuse[] = [
 const codeKeysInit = 'import { a, b } from "m";\nfunction big(xs) {\n' + Array.from({ length: 12 }, (_, i) => `  let v${i} = f(${i}, xs[${i}]);\n`).join('') + '  return v0;\n}\n'
   + Array.from({ length: 8 }, (_, i) => `const w${i} = () => { g(${i}); };\n`).join('') + 'class K { m() { return 1; } }\ndone();\n';
 const codeKeysAt = codeKeysInit.indexOf('  let v6');
-const codeKeys = (stmt: [number, number, number], block: [number, number, number]): BrokenReuse[] => [
+const codeKeys = (stmt: number, block: number): BrokenReuse[] => [
   typedAndBack('a statement typed in a function and deleted', codeKeysInit, codeKeysAt, '  foo(a, [b, 1]).then((r) => r ? 1 : 2);\n', stmt),
   typedAndBack('a block typed in a function and deleted', codeKeysInit, codeKeysAt, '  if (ok) { while (n) { n--; } } else { h(); }\n', block),
 ];
 const htmlKeysInit = '<div class="a" id=\'x\'><p hidden>some text</p><img src="a.png"><ul><li>one<li>two</ul></div>\n'.repeat(12);
 const BROKEN_REUSE: Record<string, BrokenReuse[]> = {
-  typescript: [...UNSOUND_TS, ...codeKeys([1982, 1882, 1882], [2280, 2152, 2152])],
-  javascript: [...UNSOUND_JS, ...codeKeys([1982, 1883, 1883], [2212, 2112, 2112])],
-  html: [typedAndBack('an element typed between elements and deleted', htmlKeysInit, htmlKeysInit.length / 2, '<section id="s"><p>new <b>text</b></p><br></section>\n', [5532, 4949, 4949])],
+  typescript: [...UNSOUND_TS, ...codeKeys(1982, 2280)],
+  javascript: [...UNSOUND_JS, ...codeKeys(1982, 2212)],
+  html: [typedAndBack('an element typed between elements and deleted', htmlKeysInit, htmlKeysInit.length / 2, '<section id="s"><p>new <b>text</b></p><br></section>\n', 5532)],
 };
 // The same sessions in two targets: equal states (every text here is ASCII: equal offsets). Not the
-// entries reused: each target's equal its own strict Doc's (checked per runner), and the Go and Rust
-// Docs re-parse afresh when their arena holds too much garbage (shouldReclaim), the TS one never.
+// entries reused: each target's equal its own strict Doc's (checked per runner).
 function crossCheck(a: TotalState[][], b: TotalState[][], who: string, name: (i: number) => string, bad: string[]): void {
   a.forEach((s, i) => {
     const diff = s.findIndex((x, k) => { const y = b[i]?.[k]; return !y || !sameState(x, y) || x.r !== y.r; });
@@ -915,7 +913,7 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
         if (b.reused === undefined || at < 0) return;
         const have = st.slice(1).reduce((n, q) => n + Math.max(0, q.u), 0);
         rows += have;
-        const want = b.reused[at];
+        const want = b.reused;
         if (have !== want) tb.push(`broken-text reuse, ${b.name}: the session reused ${have} rows, recorded ${want}`);
       });
       totalStates.push({ label: r.label, kind: 'broken-text reuse', states: got, name: (i) => `broken-text reuse, ${brokenReuse[i]!.name}` });
