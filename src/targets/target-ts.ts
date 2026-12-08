@@ -1609,8 +1609,12 @@ function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number${FLAT_SIT
   }
   const s0 = pos, n0 = _n, tn0 = _tn, svM = maxLook, svP = peekEnd;
   lookReset();${FLAT_SITES ? '' : `
-  // (the node's row is slot tn0: taken now, filled below; the rows its parse makes follow it)
-  _tn = tn0 + 1;`}
+  // (the node's row is slot tn0: taken now with its first token, filled below; the rows its parse
+  // makes follow it. dup: the open site call around this one started at this token, its row slot is
+  // the one before: siteSeek finds the outermost row at a token, so a row here could never be
+  // adopted and none is made; the rows of the parse are the outer row's sub-rows)
+  const dup = tn0 > 0 && _tb[(tn0 - 1) * ${SITE_W}] === s0;
+  if (!dup) { siteRoom(tn0 + 1); _tb[tn0 * ${SITE_W}] = s0; _tn = tn0 + 1; }`}
   const ok = F();
   const ext = Math.max(pos, lookEnd());
   // An empty node has no row: nothing of it could be adopted.${SITE_TF ? `
@@ -1618,7 +1622,7 @@ function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number${FLAT_SIT
   // for its parse's tree, end and look, not for a piece the parse refused (rejectDiag reads the
   // register; a run that adopted the row would not have written it). The register only rises, so
   // below the node's start means no piece of the node was refused, in this parse or before it.` : ''}
-  if (ok && pos > s0${SITE_TF ? ' && _tf < s0' : ''}) {${ENTRY_MULTI ? `
+  ${FLAT_SITES ? '' : `if (dup) { if (!(ok && pos > s0${SITE_TF ? ' && _tf < s0' : ''} && _n === n0 + 1 && _sp[n0 * _SW + 5] === 1)) _tn = tn0; } else `}if (ok && pos > s0${SITE_TF ? ' && _tf < s0' : ''}) {${ENTRY_MULTI ? `
     const k = _n - n0;
     // An iteration that left k != 1 slots: k slot rows (row id 0), then its head row (kind 3, size k + 1).
     if (k !== 1) {

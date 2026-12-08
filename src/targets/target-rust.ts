@@ -375,15 +375,24 @@ const preSiteFnsRs = (): string => `
         let s0 = self.pos; let sb = self.scratch.len(); let tn0 = self.st.tn;
         let mut sv = self.max_look; if self.peek_end > sv { sv = self.peek_end; }
         self.look_reset();
-        // (the node's row is slot tn0: taken now, filled below; the rows its parse makes follow it)
-        self.st.th.truncate(tn0); self.st.th.push(B::dummy_h());
-        self.st.tn = tn0 + 1;
+        // (the node's row is slot tn0: taken now with its first token, filled below; the rows its parse
+        // makes follow it. dup: the open site call around this one started at this token, its row slot
+        // is the one before: site_seek finds the outermost row at a token, so a row here could never be
+        // adopted and none is made; the rows of the parse are the outer row's sub-rows)
+        let dup = tn0 > 0 && self.st.tb[(tn0 - 1) * ${SITE_W}] as usize == s0;
+        if !dup {
+            self.st.th.truncate(tn0); self.st.th.push(B::dummy_h());
+            self.st.site_room(tn0 as isize + 1); self.st.tb[tn0 * ${SITE_W}] = s0 as i32;
+            self.st.tn = tn0 + 1;
+        }
         let ok = f(self);
         let mut ext = self.look_end(); if self.pos > ext { ext = self.pos; }${SITE_TF_RS ? `
         // Nor has a node while the refused-piece register (tf) is at or past its first token: a row
         // stands for its parse's tree, end and look, not for a piece the parse refused (reject_diag
         // reads the register; a run that adopted the row would not have written it). It only rises.` : ''}
-        if ok && self.pos > s0${SITE_TF_RS ? ' && self.tf < s0 as isize' : ''} {
+        if dup {
+            if !(ok && self.pos > s0${SITE_TF_RS ? ' && self.tf < s0 as isize' : ''} && self.scratch.len() - sb == 1) { self.st.tn = tn0; self.st.th.truncate(tn0); }
+        } else if ok && self.pos > s0${SITE_TF_RS ? ' && self.tf < s0 as isize' : ''} {
             let (h, kind, off, end) = match self.scratch.len() - sb {
                 0 => { self.st.tn = tn0 + 1; (B::dummy_h(), 0, self.toks[s0].off, self.toks[self.pos - 1].end) }
                 1 => { let h = self.scratch[sb]; let (off, end) = self.b.span_of(h, &self.toks); (h, 1, off, end) }

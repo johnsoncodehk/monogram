@@ -15,9 +15,9 @@
   "rust": 2
  },
  "html": {
-  "typescript": 733,
-  "go": 733,
-  "rust": 733
+  "typescript": 491,
+  "go": 491,
+  "rust": 491
  },
  "indententries": {
   "typescript": 38,
@@ -25,9 +25,9 @@
   "rust": 38
  },
  "javascript": {
-  "typescript": 496,
-  "go": 496,
-  "rust": 496
+  "typescript": 457,
+  "go": 457,
+  "rust": 457
  },
  "regexjs": {
   "typescript": 122,
@@ -35,9 +35,9 @@
   "rust": 122
  },
  "sfc": {
-  "typescript": 476,
-  "go": 476,
-  "rust": 476
+  "typescript": 298,
+  "go": 298,
+  "rust": 298
  },
  "sitemoves": {
   "typescript": 28,
@@ -50,24 +50,24 @@
   "rust": 101
  },
  "typescript": {
-  "typescript": 213,
-  "go": 210,
-  "rust": 210
+  "typescript": 174,
+  "go": 171,
+  "rust": 171
  },
  "typescriptreact": {
-  "typescript": 195,
-  "go": 195,
-  "rust": 195
+  "typescript": 156,
+  "go": 156,
+  "rust": 156
  },
  "vuesfc": {
-  "typescript": 541,
-  "go": 541,
-  "rust": 541
+  "typescript": 362,
+  "go": 362,
+  "rust": 362
  },
  "vuetpl": {
-  "typescript": 1083,
-  "go": 1083,
-  "rust": 1083
+  "typescript": 725,
+  "go": 725,
+  "rust": 725
  },
  "yaml": {
   "typescript": 0,
