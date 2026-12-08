@@ -214,6 +214,11 @@ session and 55% of `html-strict` (Go: `memmove` 3% and 3.5%), and a Rust keystro
 document makes per edit (docs/REGIONS.md, Owed, the token lists). The compaction costs about the same in
 both: Rust `ar_compact` 0.30% of the `ts-strict` session, Go `arCompact` 1.4%.
 
+After `land/rust-edit-copies` deleted those copies (run 48130613539, A = ca412e70), Rust per keystroke:
+`ts-strict` 347,979 (9.27%), `ts-broken` 3,174,946 (31.82%), `html-strict` 3,840,213 (9.31%),
+`html-broken` 35,039,506 (78.25%); 77 KB and 387 KB allocated per strict keystroke. What a strict
+keystroke still copies is in docs/REGIONS.md, Owed.
+
 ## Recorded result: Rust against oxc
 
 What is compared: monogram's Rust parser builds a **CST** (every token is a leaf) with the

@@ -815,17 +815,26 @@ compaction renumbers the same way.
   rejected text (a tag half typed) parses the next accepted text afresh, each time; through
   `createTotalDoc` a recovered tree is never reused, and neither is one whose text has a lexer
   diagnostic. Trigger: a consumer edits through `createTotalDoc` in an editor.
-- The Rust target's edit is now counted by the profile job (`land/ci-edit-counts`): its section "Edit
+- The Rust target's edit is counted by the profile job (`land/ci-edit-counts`): its section "Edit
   sessions" (docs/MEASUREMENT.md) counts four typing sessions, a strict and a broken one on
-  `typescript.ts` and `html-text.html`, through each target's document, A against M: Rust and Go
-  instructions and allocations per keystroke and per document opened, TS block executions and
-  allocations. Its first reading: a strict keystroke costs Rust 22% (`ts-strict`) and 16%
-  (`html-strict`) of opening the document, Go 5.9% and 7.0%; `memcpy` is 69% and 55% of those Rust
-  sessions, and a Rust keystroke allocates 581 KB and 3.3 MB where Go's allocates 90 KB and 404 KB (the
-  copies of the item above). What stays owed: Landing 3 (`land/tree-reuse-align`) and the Rust part of
-  `land/tree-reuse-nested-stmt` rested on Go's numbers for Rust and were not re-measured; the Rust
-  document's own copies (the item above). Trigger: the first change made for the Rust document alone
-  (lending its token list to the parser instead of copying it): it is judged by those rows.
+  `typescript.ts` and `html-text.html`, through each target's document, A against M. Its first reading
+  put a strict Rust keystroke at 22% / 16% of opening the document (Go 5.9% / 7.0%), with `memcpy` at
+  69% / 55% of the instructions: six copies per edit of the text or the token list that Go does not
+  make. `land/rust-edit-copies` deleted them (the relex lends the text, `lend` in
+  `src/ir/algo-ir.ts`; the parse borrows it and takes the tokens, kept once): per keystroke Rust
+  `ts-strict` 867,307 -> 347,979 instructions (9.3% of open), `html-strict` 6,793,795 -> 3,840,213
+  (9.3%), 581 KB -> 77 KB and 3.3 MB -> 387 KB allocated (Go: 90 KB, 404 KB). Still owed: Landing 3
+  (`land/tree-reuse-align`) and the Rust part of `land/tree-reuse-nested-stmt` rested on Go's numbers
+  for Rust and were not re-measured. Trigger: the next landing on the tree-reuse lane re-reads them in
+  the edit rows.
+- What a strict keystroke still copies (html-strict, per keystroke, Callgrind of master d715cc5c): (1)
+  the new text, made whole by the relex's `splice` (`src/ir/relex-family.ts`): Rust about 0.37 M
+  instructions (glibc's `rep movsb`, which Callgrind counts per byte), Go about 0.035 M for the same
+  374 KB; exit: a relex that lexes a text edited in place (the old text read only before the edit and
+  as the moved suffix). (2) The site-row take (`siteTakeRows` / `site_adopt`: the adopted rows copied
+  from the old table into the new one): Rust 0.77 M + 0.44 M `memcpy`, Go 1.34 M; exit: a table whose
+  kept rows are adopted where they are. Both are shared-layer changes, measured by the edit rows of the
+  profile. Trigger: the next edit-path lane.
 - A rule call outside a repetition is a reuse site when its callee is a site callee already (a rule
   some repetition calls: `planSites`, the `cross` pass): the row stands for the callee's parse at its
   token under its key, whoever calls it, so a node that changes level between two parses (html /
