@@ -10,9 +10,6 @@ name: fuzz edits
 # Default bound: 10,000 edits per grammar and generator, and at most 60 s for each of them (23
 # grammars, 2 generators: at most 46 minutes of fuzzing; the log says how many edits each got).
 on:
-  # TEMPORARY (removed before landing): workflow_dispatch reaches only a workflow on the default branch
-  push:
-    branches: [land/edit-fuzz]
   schedule:
     - cron: '30 3 * * *'
   workflow_dispatch:
