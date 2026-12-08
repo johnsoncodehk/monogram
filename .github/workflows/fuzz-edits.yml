@@ -1,0 +1,95 @@
+name: fuzz edits
+
+# Nightly and on demand: the edit fuzzer (test/fuzz-edits.ts) over the grammars of the edit gates,
+# TypeScript target (on demand also Go / Rust), both generators (raw and valid-keeping), with a seed derived from the date (or
+# the one given). After every edit of every session the incremental and the total document are
+# compared with a fresh parse; a mismatch fails the run, and its shrunk repro (grammar, text, edits,
+# seed) is in the log and the job summary, with the command that replays it. Not a per-push gate:
+# per push, test/check.ts runs only the fuzzer's smoke run (emit-parity/fuzz-edits-smoke).
+#
+# Default bound: 40,000 edits per grammar and generator, and at most 60 s for each of them (23
+# grammars, 2 generators: at most 46 minutes of fuzzing; the log says how many edits each got).
+# Measured (run 48047257429, 4 cores): 10,000 edits of each took 6 min 16 s in all, the slowest
+# 53 s (vuesfc, raw); so a nightly run is about 20 minutes, a few generators stopped by the bound.
+on:
+  schedule:
+    - cron: '30 3 * * *'
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: 'seed (default: the date, yyyymmdd)'
+        default: ''
+      edits:
+        description: 'edits per grammar and generator'
+        default: '40000'
+      seconds:
+        description: 'at most this many seconds per grammar and generator'
+        default: '60'
+      grammars:
+        description: 'comma-separated grammars of test/portable-cases.ts (default: the edit-gate grammars)'
+        default: ''
+      mode:
+        type: choice
+        options: [both, raw, valid]
+        default: both
+      targets:
+        description: 'also replay every session through these targets'' total documents (builds their parsers)'
+        type: choice
+        options: [none, go, rust, 'go,rust']
+        default: none
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      # the same pinned Go as ci.yml, only when a run asks for the Go target (rustc is on the image)
+      - if: contains(inputs.targets, 'go')
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+
+      - run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
+
+      - name: Fuzz
+        env:
+          IN_SEED: ${{ inputs.seed }}
+          IN_EDITS: ${{ inputs.edits }}
+          IN_SECONDS: ${{ inputs.seconds }}
+          IN_GRAMMARS: ${{ inputs.grammars }}
+          IN_MODE: ${{ inputs.mode }}
+          IN_TARGETS: ${{ inputs.targets }}
+        run: |
+          set -o pipefail
+          seed=${IN_SEED:-$(date -u +%Y%m%d)}
+          for v in "$seed" "${IN_EDITS:-40000}" "${IN_SECONDS:-60}"; do case $v in ''|*[!0-9]*) echo "not a number: $v"; exit 1;; esac; done
+          case "$IN_GRAMMARS" in *[!a-z0-9,-]*) echo "grammars: letters, digits, - and , only"; exit 1;; esac
+          args=(--seed="$seed" --edits="${IN_EDITS:-40000}" --seconds="${IN_SECONDS:-60}" --mode="${IN_MODE:-both}")
+          [ -n "$IN_GRAMMARS" ] && args+=(--grammars="$IN_GRAMMARS")
+          case "${IN_TARGETS:-none}" in none) ;; go|rust|go,rust) args+=(--targets="$IN_TARGETS");; *) echo "targets: none, go, rust or go,rust"; exit 1;; esac
+          echo "cores: $(nproc); node test/fuzz-edits.ts ${args[*]}"
+          status=0
+          node test/fuzz-edits.ts "${args[@]}" 2>&1 | tee /tmp/fuzz.log || status=$?
+          {
+            echo "### edit fuzzer, seed $seed"
+            echo '```'
+            grep -E '^(\S+ +(raw|valid) +seed|  \S+/(go|rust):|✓|✗)' /tmp/fuzz.log || true
+            echo '```'
+            if grep -q '^  REPRO ' /tmp/fuzz.log; then
+              echo '#### mismatches (replay each with the command after it)'
+              echo '```'
+              grep -E '^(MISMATCH|  REPRO|  replay:)' /tmp/fuzz.log
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
