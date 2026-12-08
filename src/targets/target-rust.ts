@@ -2220,13 +2220,15 @@ fn count_live(nodes: &[Node], kids: &[i32], id: i32) -> (usize, usize) {
 }
 /// The reclaim rule's counts, kept from edit to edit in the builder that holds the arena (a parse afresh
 /// starts a new builder: none kept): the nodes and kid slots of the tree at of - 1 (0: none), and live_after's marks.
+/// The probe (Builder::should_reclaim, &self) reads them and walks when they are not this tree's; they are
+/// written after an edit that adopted (Builder::live_after), so one more walk follows each parse afresh.
 #[derive(Default)]
 pub struct Live { n: usize, k: usize, of: i32, mark: Vec<u64> }
-fn should_reclaim_arena(nodes: &[Node], kids: &[i32], live: &mut Live, root: i32, baseline: usize) -> bool {
+fn should_reclaim_arena(nodes: &[Node], kids: &[i32], live: &Live, root: i32, baseline: usize) -> bool {
     if root < 0 || baseline == 0 { return false; }
-    if live.of != root + 1 { let (n, k) = count_live(nodes, kids, root); live.n = n; live.k = k; live.of = root + 1; }
-    let lim = baseline.max(live.n);
-    nodes.len() > ARENA_COMPACT_K * lim || kids.len() > ARENA_COMPACT_K * live.k
+    let (n, k) = if live.of == root + 1 { (live.n, live.k) } else { count_live(nodes, kids, root) };
+    let lim = baseline.max(n);
+    nodes.len() > ARENA_COMPACT_K * lim || kids.len() > ARENA_COMPACT_K * k
 }
 // The new tree's part above the old nodes it holds (ids below nb), which are marked in m.
 fn live_new(nodes: &[Node], kids: &[i32], id: i32, nb: usize, m: &mut [u64]) -> (usize, usize) {
@@ -2253,12 +2255,13 @@ fn live_old(nodes: &[Node], kids: &[i32], id: i32, m: &[u64]) -> (usize, usize) 
 }
 // After an edit that kept the arena made the tree at root from the one at old_root (nb nodes in the list before
 // it): the kept counts become root's (the Go target's liveAfter, where the argument is stated). Counts kept for
-// another tree, or none, stay as they are (the next decision walks). check: whether they equal the walk's.
+// another tree, or none (the first edit after a parse afresh), or a new tree that is a node of the old one: root
+// is walked. check: whether the moved counts equal the walk's.
 fn live_after_arena(nodes: &[Node], kids: &[i32], live: &mut Live, old_root: i32, root: i32, nb: usize, check: bool) -> bool {
-    if root < 0 || old_root < 0 || live.of != old_root + 1 { return true; }
-    if (root as usize) < nb {
-        // the new tree is a node of the old one: its count is not kept
-        live.of = 0;
+    if root < 0 { return true; }
+    if old_root < 0 || live.of != old_root + 1 || (root as usize) < nb {
+        let (n, k) = count_live(nodes, kids, root);
+        live.n = n; live.k = k; live.of = root + 1;
         return true;
     }
     let words = (nb + 63) >> 6;
@@ -2789,7 +2792,7 @@ pub trait Builder {
     fn shift(&mut self, h: Self::H, _byte_delta: isize, _tok_delta: isize) -> Self::H { h }
     /// Arena reclaim probe (CstBuilder). Default: never reclaim.
     #[inline(always)]
-    fn should_reclaim(&mut self, _root: Self::H, _baseline: usize) -> bool { false }
+    fn should_reclaim(&self, _root: Self::H, _baseline: usize) -> bool { false }
     /// After an edit that kept the arena made the tree at root from the one at old_root (nb: arena_len
     /// before it): the reclaim probe's kept counts follow; check: whether they equal a walk's. Default: none kept.
     #[inline(always)]
@@ -2960,8 +2963,8 @@ ${reuse ? `    #[inline(always)]
         }
     }
     #[inline(always)]
-    fn should_reclaim(&mut self, root: i32, baseline: usize) -> bool {
-        should_reclaim_arena(&self.nodes, &self.kids, &mut self.live, root, baseline)
+    fn should_reclaim(&self, root: i32, baseline: usize) -> bool {
+        should_reclaim_arena(&self.nodes, &self.kids, &self.live, root, baseline)
     }
     #[inline(always)]
     fn live_after(&mut self, old_root: i32, root: i32, nb: usize, check: bool) -> bool {
@@ -2991,8 +2994,8 @@ ${reuse ? `    #[inline(always)]
         h
     }
     #[inline(always)]
-    fn should_reclaim(&mut self, root: i32, baseline: usize) -> bool {
-        should_reclaim_arena(&self.nodes, &self.kids, &mut self.live, root, baseline)
+    fn should_reclaim(&self, root: i32, baseline: usize) -> bool {
+        should_reclaim_arena(&self.nodes, &self.kids, &self.live, root, baseline)
     }
     #[inline(always)]
     fn live_after(&mut self, old_root: i32, root: i32, nb: usize, check: bool) -> bool {
