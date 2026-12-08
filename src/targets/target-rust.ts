@@ -207,14 +207,15 @@ impl<H: Copy> Sites<H> {
         let (f, a, n) = (from as usize * ${SITE_W}, at as usize * ${SITE_W}, rows as usize * ${SITE_W});
         self.tb[a..a + n].copy_from_slice(&self.ob[f..f + n]);
     }
-${shared.siteFamily(ir).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
-    /// Rows mid.. (to the table's end) move down to lo, over the rows lo..mid of a candidate they beat.
+${shared.siteFamily(ir, undefined, rsNeed('rows_down') ? [] : ['siteMove']).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}${rsNeed('rows_down') ? `
+    /// Rows mid.. (to the table's end) move down to lo, over the rows lo..mid of a candidate they beat
+    /// (a recording longest match).
     fn rows_down(&mut self, lo: usize, mid: usize) {
         if mid == lo { return; }
         let hi = self.tn;
         if hi > mid { self.site_move(lo as isize, mid as isize, hi as isize); self.th.copy_within(mid..hi, lo); }
         self.tn = lo + hi - mid;
-    }
+    }` : ''}
     /// Before a document's parse: it records a table, and (adopt, and the document has one) takes
     /// nodes from the document's for the edit given.
     fn begin(&mut self, adopt: bool, prefix: usize, suf: usize, td: isize, bd: isize) {
@@ -551,6 +552,7 @@ let rsMacroUses = new Set<string>();
 const rsMacro = (form: 'cand' | 'cand_last' | 'cand_s' | 'cand_last_s' | 'undo' | 'undo_ne' | 'undo_s' | 'undo_ne_s' | 'clean' | 'nud'): string => {
   rsMacroUses.add(form);
   if (form.startsWith('undo')) rsLib('mark');
+  if (form === 'cand_s' || form === 'cand_last_s') rsLib('rows_down');
   return form === 'cand' ? '' : form === 'cand_last' ? 'last ' : form === 'cand_s' ? 'rec ' : form === 'cand_last_s' ? 'rec last ' : form;
 };
 // The Parser library's methods that a grammar may not need (the star / opt / sep_by forms, the
@@ -1911,7 +1913,7 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, 
       const win = 'won = true; e = p.pos;';
       // Recording: the winner's rows move down over the rows of the suffix it beat, as its children
       // do (by rows, not by slots: the test is the table's own lengths).
-      const rows = rec ? 'p.st.rows_down(ct, tm); ' : '';
+      const rows = rec ? `p.st.${rsLib('rows_down')}(ct, tm); ` : '';
       const tries = branches.map((b) => (r
         ? `if ${b} && (!won || p.pos > e) { ${win} } p.back(p0);`
         : `{ let m = p.${rsLib('mark')}();${rec ? ' let tm = p.st.tn;' : ''} if ${b} && (!won || p.pos > e) { if m.sb != c { p.scratch.drain(c..m.sb); } ${rows}${win} } else { p.reset(m);${rec ? ' p.st.tn = tm;' : ''} } p.back(p0); }`));
@@ -2823,6 +2825,8 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
   // printed inside the library below, but their steps record what they call too: before it
   const rebindFns = rebindRuntimeRs(ir, ids, shared), demandFns = demandFnsRs(ir, ids, ar, shared);
   if (rsNeed('ctx_word') && ctxWordLids(ir, ids).length) rsLib('ctx');
+  // a row's key holds the context word (the site function, printed with the library: siteFnsRs)
+  if (SITE_WORD_RS && sitesRs()) rsLib('ctx');
   // ck: the `cooked` references' matcher (tplCookedUsed): each piece must have a cooked value.
   const matchTemplateOf = (ck: boolean): string => `    // interp: the rule that parses each \`\${…}\` hole — the one the matching reference declares
     // (the grammar's expression rule, or the rule a withHoles reference names).${ck ? ' Each piece must\n    // have a cooked value (a `cooked` reference).' : ''}
