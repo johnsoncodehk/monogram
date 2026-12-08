@@ -1536,7 +1536,8 @@ const riSkip = method('riSkip', [['el', 'int'], ['sync', 'int'], ['stop', 'int']
       if_(and(ge(v('stop'), n(0)), call('riSig', v('stop'))), [
         // (a stop token that begins an element which fails farther on stays inside the `$error`)
         let_('far', n(-1)),
-        if_(v('beg'), [{ k: 'letCall', names: ['ok2', 'fa'], call: call('riStrict', v('el')) }, set('far', v('fa'))]),
+        // (strict ≡ native: the native try above did not match, so neither does this one)
+        if_(v('beg'), [{ k: 'letCall', names: ['ok2', 'fa'], call: call('riStrict', v('el')) }, if_(not(v('ok2')), [set('far', v('fa'))])]),
         if_(bin('le', v('far'), v('p1')), [brk]),
       ]),
     ]),
