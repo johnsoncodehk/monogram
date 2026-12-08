@@ -235,6 +235,51 @@ corpus: verdict, CST byte for byte, tokens, literal ids, Doc; sharded by grammar
 `portable-recovery.ts` (total parsing). `--grammars=a,b` (or `PORTABLE_GRAMMARS`) and
 `PORTABLE_TARGETS=go,rust` narrow a run.
 
+### The edit fuzzer — `test/fuzz-edits.ts` (nightly, not a gate)
+
+The edit gates replay fixed matrices (every one-character edit of a few documents, hand-written
+sessions); the fuzzer draws random edit sessions instead, and found a relex defect those matrices
+missed (a Vue text token directly before a `{{ }}`, fixed in d85403bc). A session is a small text
+of 2 to 11 of the grammar's accepted snippets (`test/portable-cases.ts`) and up to 40 edits; after
+EVERY edit it compares, in the TypeScript target:
+
+- the total document (`createTotalDoc`, validating): its relexed tokens ≡ a fresh total lex's, and
+  its tree, diagnostics and strict error ≡ a fresh `parseTotal`'s;
+- the strict document (`createDoc`, validating): its relexed stream and tree ≡ a fresh parse's, and
+  its root ≡ a fresh `parse`'s (none where that rejects).
+
+Two generators: `raw` (1 to 3 characters inserted, deleted or replaced at an offset of the text or
+inside one of its tokens, the inserted text a token or a character of the snippets, or the last edit
+undone: most of these edits leave a broken text, so they exercise relex and recovery) and `valid`
+(a whole line replaced, inserted or deleted with a snippet, a token replaced by another of its kind,
+whitespace inserted or deleted between tokens, a `()` `[]` `{}` group duplicated, deleted or
+emptied, an undo; the first of up to 8 such candidates that a fresh parse accepts is applied, and
+one edit in ten as it comes, so most of these edits go from a valid text to a valid one, where the
+strict document reuses its rows). A mismatch is shrunk and printed as `REPRO {grammar, mode, seed,
+t0, log}`; the run then exits 1. Each run prints, per grammar and generator, the share of edits that
+leave a valid text and the rows reused per edit.
+
+- `node test/fuzz-edits.ts --grammars=vuetpl --seed=3 --edits=20000` (defaults: the 23 grammars of
+  the edit gates, both generators, 2,000 edits each; `--seconds=S` bounds each grammar's generator).
+- `node test/fuzz-edits.ts --replay='<the REPRO JSON>'` replays one session and prints the first
+  edit whose documents differ, both alignments and the first differing node.
+- `--targets=go,rust` also replays every session through that target's total document (each state's
+  tokens ≡ a fresh total lex, its tree and diagnostics ≡ that target's own `parseTotal`).
+- The workflow `fuzz-edits.yml` runs it nightly (seed = the date, 10,000 edits per grammar and
+  generator, at most 60 s each, TypeScript target) and on demand (`gh workflow run fuzz-edits.yml
+  -f seed=… -f edits=… -f grammars=…`); a failed run's summary holds the repro and its replay
+  command. Per push, `emit-parity/fuzz-edits-smoke` (`--smoke`: javascript, 60 edits of each
+  generator, about 3 s) only proves that the fuzzer still runs.
+
+What it does not cover: texts of a few hundred characters at most (tens of tokens; a relex window or
+a reuse table over thousands of tokens is the edit gates' `large` scenarios); characters beyond those
+of the snippets (Unicode only as far as the accept lists hold it); soft texts (an unterminated token
+the total lex reports) only as far as raw edits make them; a builder other than the CST; the strict
+document of Go and Rust (their total document only with `--targets`, not nightly). Every grammar of
+`test/portable-cases.ts` with a total document can be driven (`--grammars=`); a grammar that
+declares target contexts (python's, the pattern fixtures) has none and is skipped with a line saying
+so. yaml's documents reuse no rows, so on yaml it checks the relex and the re-parse only.
+
 ## 2. Metrics — `npm run coverage:table`
 
 The COMPARATIVE numbers (Monogram **vs the official** grammar / parser) the README publishes:
