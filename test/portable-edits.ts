@@ -80,8 +80,8 @@ type EditScenario = {
   minReused?: number;
   /** Exact reused count — all targets. */
   reused?: number;
-  // TRANSITION: the exact count in a target that prints the entry group of reuse sites (TypeScript),
-  // where it differs from the old top-level mechanism's `reused` (Go, Rust). Exit: Go / Rust move in
+  // TRANSITION: the exact count in a target that prints the entry group of reuse sites (TypeScript,
+  // Go), where it differs from the old top-level mechanism's `reused` (Rust). Exit: Rust moves in
   // the next step of land/tree-reuse-unify; then this value becomes `reused` and the field goes.
   reusedSites?: number;
   /** Reused must be strictly less than this (lookahead / ext gate) — all targets. */
@@ -784,7 +784,7 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
             gate.failures++;
             console.log(`  ${c.grammar}/${r.label}: reused field missing got=${JSON.stringify(a.align)}`);
           }
-          const wantReused = r.label === 'typescript' && sc.reusedSites !== undefined ? sc.reusedSites : sc.reused;
+          const wantReused = (r.label === 'typescript' || r.label === 'go') && sc.reusedSites !== undefined ? sc.reusedSites : sc.reused;
           if (wantReused !== undefined && a.align.reused !== wantReused) {
             gate.failures++;
             console.log(`  ${c.grammar}/${r.label}: reused want=${wantReused} got=${JSON.stringify(a.align.reused)}`);

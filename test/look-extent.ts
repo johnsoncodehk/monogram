@@ -16,7 +16,7 @@
 //
 // Every target and every parse path must record exactly that extent, per entry:
 //   - a fresh parse (TS CST and builder paths, Go engine and builder paths, the Rust Doc: Rust
-//     has one parser, generic over the builder). In a TS parser whose entries are an entry group of
+//     has one parser, generic over the builder). In a TS or Go parser whose entries are an entry group of
 //     reuse sites (parser-ir.ts SitePlan.entry) the extents are the rows of a document's table
 //     (ext, the third int of a row), so the fresh parse there is a new document's: a parse
 //     without a document records nothing;
@@ -213,7 +213,7 @@ func main() {
 		cst := guarded(func() string {
 			d := NewDoc(s.Init)
 			for _, b := range batches { d.Edit(b) }
-			return ents(d.entries, d.Root() >= 0)
+			return ENTS_D
 		})
 		out.WriteString(cst)
 		out.WriteString("\\t")
@@ -221,13 +221,25 @@ func main() {
 		out.WriteString(guarded(func() string {
 			w := newDocWith(s.Init, wrapCst{&CstBuilder{}})
 			for _, b := range batches { w.Edit(b) }
-			return ents(w.entries, cst != "-")
+			return ENTS_W
 		}))
 		out.WriteString("\\n")
 	}
 	os.Stdout.WriteString(out.String())
 }
 `;
+// An entry group of reuse sites (Go: siteIter): the extents are the rows of the document's table
+// (siteDoc; ext is a row's third int), the builder Doc's too (wrapCst shifts, so it records).
+const goProbe = (src: string): string => (src.includes('\nfunc (p *engine) siteIter(')
+  ? GO_PROBE.replace('ENTS_D', 'rowsOf(&d.st, d.Root() >= 0)').replace('ENTS_W', 'rowsOf(&w.st, cst != "-")') + `
+func rowsOf(st *siteDoc, ok bool) string {
+	if !ok { return "-" }
+	parts := make([]string, len(st.th))
+	for r := range st.th { o := r * ${SITE_W}; parts[r] = fmt.Sprintf("%d,%d,%d", st.tb[o], st.tb[o+1], st.tb[o+2]) }
+	return strings.Join(parts, ";")
+}
+`
+  : GO_PROBE.replace('ENTS_D', 'ents(d.entries, d.Root() >= 0)').replace('ENTS_W', 'ents(w.entries, cst != "-")'));
 const RUST_PROBE = `
 fn ents(es: &[EntryMeta], ok: bool) -> String {
     if !ok { return "-".to_string(); }
@@ -381,8 +393,9 @@ for (const g of GRAMMARS) {
   };
   if (HAS_GO) {
     const gdir = `${dir}/go`; mkdirSync(gdir, { recursive: true });
-    writeFileSync(`${gdir}/parser.go`, asGoMain(emitParser(grammar, goTarget)));
-    writeFileSync(`${gdir}/probe.go`, GO_PROBE);
+    const goSrc = emitParser(grammar, goTarget);
+    writeFileSync(`${gdir}/parser.go`, asGoMain(goSrc));
+    writeFileSync(`${gdir}/probe.go`, goProbe(goSrc));
     writeFileSync(`${gdir}/go.mod`, 'module p\n\ngo 1.21\n');
     cachedGoBuild(['-o', `${gdir}/p`, '.'], { cwd: gdir });
     const out = lines(`${gdir}/p`, goPayload).map((l) => l.split('\t'));
