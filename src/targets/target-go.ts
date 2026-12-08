@@ -2120,15 +2120,17 @@ func (p *engine) site(F func() bool, rid int, run bool) bool {${SITE_WORD ? `
 	}
 	s0, sb, tn0, svM, svP := p.pos, len(p.scratch), p.tn, p.maxLook, p.peekEnd
 	p.lookReset()
-	// (the node's row is slot tn0: taken now, filled below; the rows its parse makes follow it)
-	p.tn = tn0 + 1
+	// (the node's row is slot tn0: taken now, filled below; the rows its parse makes follow it.
+	// dup: the site call around this one started at this token: no row, siteSeek could not find it)
+	dup := tn0 > 0 && int(p.tb[(tn0-1)*${SITE_W}]) == s0
+	if !dup { p.siteRoom(tn0 + 1); p.tb[tn0*${SITE_W}] = int32(s0); p.tn = tn0 + 1 }
 	ok := F()
 	ext := p.pos
 	if l := p.lookEnd(); l > ext { ext = l }${SITE_TF ? `
 	// Nor has a node while the refused-piece register (tfEnd) is past its first token: a row stands for
 	// its parse's tree, end and look, not for a piece the parse refused (rejectDiag reads the register; a
 	// run that adopted the row would not have written it). The register only rises.` : ''}
-	if ok && p.pos > s0${SITE_TF ? ' && p.tfEnd <= s0' : ''} {
+	if dup { if !(ok && p.pos > s0${SITE_TF ? ' && p.tfEnd <= s0' : ''}) { p.tn = tn0 } } else if ok && p.pos > s0${SITE_TF ? ' && p.tfEnd <= s0' : ''} {
 		if len(p.scratch) != sb+1 || p.scratch[sb] < 0 { panic("reuse site: the rule left " + fmt.Sprint(len(p.scratch)-sb) + " children, not one node") }
 		h := p.scratch[sb]
 		nd := &p.nodes[h]
@@ -3862,6 +3864,14 @@ func (rv *recov) enMark() int { rv.marks = append(rv.marks, rv.p.mark()); rv.rmh
 func (rv *recov) enReset(k int) { m := rv.marks[k]; rv.p.back(m.pos); rv.p.scratch = rv.p.scratch[:m.sb]; rv.p.b.Restore(m.nb, m.kb); rv.rm = rv.rm[:rv.rmh[k]] }
 func (rv *recov) enUnmark(k int) { rv.marks = rv.marks[:k]; rv.rmh = rv.rmh[:k] }
 func (rv *recov) enMarkDrop(k int) { rv.marks = append(rv.marks[:k], rv.marks[k+1:]...); rv.rmh = append(rv.rmh[:k], rv.rmh[k+1:]...) }
+// The reuse table under the interpreter (recovery-family.ts ENGINE_EXTERNS): none in this target yet (the
+// recovering parse runs in the builder engine over another arena than the strict tree and keeps no rows;
+// docs/REGIONS.md "Reuse in a broken text", owed for Go).
+func (rv *recov) enTn() int { return 0 }
+func (rv *recov) enMarkTn(k int) int { return 0 }
+func (rv *recov) enRowsDown(lo, mid int) {}
+${hasRebind(ir) ? 'func (rv *recov) enRb(d int) {}\n' : ''}func (rv *recov) enIter(p int) bool { return false }
+func (rv *recov) enRun(r, set, lim int) {}
 func (rv *recov) enRm(i int) int { return rv.rm[i] }
 func (rv *recov) enRmSet(i, v int) { rv.rm[i] = v }
 func (rv *recov) enRmLen() int { return len(rv.rm) }
@@ -3982,7 +3992,7 @@ function recoveryRegionGo(ir: ParserIR, shared: SharedAlgorithms, verify: boolea
 // ---- recovery: the emit option { recovery: true }; generated from src/ir/recovery-family.ts (shared by the TS / Go / Rust targets) ----
 type diag struct{ Kind, Off, End, RelOff, RelEnd, Arg int }
 // The recovery interpreter's best longest-match candidate so far (recovery-family.ts BEST).
-type bestCand struct{ Pos, Off, Won, Form, Tail, Capped, H0, Hb int }
+type bestCand struct{ Pos, Off, Won, Form, Tail, Capped, H0, Hb, T0 int }
 // The words of a repair's message: a literal's text (by lid), a token kind's name, a rule's name.
 // (the lexer's literal table _lids)
 func litText(x int) string { return _lids[x] }

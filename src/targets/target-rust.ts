@@ -375,15 +375,22 @@ const preSiteFnsRs = (): string => `
         let s0 = self.pos; let sb = self.scratch.len(); let tn0 = self.st.tn;
         let mut sv = self.max_look; if self.peek_end > sv { sv = self.peek_end; }
         self.look_reset();
-        // (the node's row is slot tn0: taken now, filled below; the rows its parse makes follow it)
-        self.st.th.truncate(tn0); self.st.th.push(B::dummy_h());
-        self.st.tn = tn0 + 1;
+        // (the node's row is slot tn0: taken now, filled below; the rows its parse makes follow it.
+        // dup: the site call around this one started at this token: no row, site_seek could not find it)
+        let dup = tn0 > 0 && self.st.tb[(tn0 - 1) * ${SITE_W}] as usize == s0;
+        if !dup {
+            self.st.th.truncate(tn0); self.st.th.push(B::dummy_h());
+            self.st.site_room(tn0 as isize + 1); self.st.tb[tn0 * ${SITE_W}] = s0 as i32;
+            self.st.tn = tn0 + 1;
+        }
         let ok = f(self);
         let mut ext = self.look_end(); if self.pos > ext { ext = self.pos; }${SITE_TF_RS ? `
         // Nor has a node while the refused-piece register (tf) is at or past its first token: a row
         // stands for its parse's tree, end and look, not for a piece the parse refused (reject_diag
         // reads the register; a run that adopted the row would not have written it). It only rises.` : ''}
-        if ok && self.pos > s0${SITE_TF_RS ? ' && self.tf < s0 as isize' : ''} {
+        if dup {
+            if !(ok && self.pos > s0${SITE_TF_RS ? ' && self.tf < s0 as isize' : ''} && self.scratch.len() - sb == 1) { self.st.tn = tn0; self.st.th.truncate(tn0); }
+        } else if ok && self.pos > s0${SITE_TF_RS ? ' && self.tf < s0 as isize' : ''} {
             let (h, kind, off, end) = match self.scratch.len() - sb {
                 0 => { self.st.tn = tn0 + 1; (B::dummy_h(), 0, self.toks[s0].off, self.toks[self.pos - 1].end) }
                 1 => { let h = self.scratch[sb]; let (off, end) = self.b.span_of(h, &self.toks); (h, 1, off, end) }
@@ -4173,6 +4180,13 @@ ${tplCookedUsed(ir) ? `    fn en_tpl_ck(&mut self, hole: isize) -> bool {
     fn en_reset(&mut self, k: isize) { let (m, h) = self.marks[k as usize]; self.p.reset(m); self.rm.truncate(h); }
     fn en_unmark(&mut self, k: isize) { self.marks.truncate(k as usize); }
     fn en_mark_drop(&mut self, k: isize) { self.marks.remove(k as usize); }
+    // The reuse table under the interpreter (recovery-family.ts ENGINE_EXTERNS): none in this target
+    // yet (the recovering parse keeps no rows; docs/REGIONS.md "Reuse in a broken text", owed for Rust).
+    fn en_tn(&self) -> isize { 0 }
+    fn en_mark_tn(&self, _k: isize) -> isize { 0 }
+    fn en_rows_down(&mut self, _lo: isize, _mid: isize) {}
+${hasRebind(ir) ? '    fn en_rb(&mut self, _d: isize) {}\n' : ''}    fn en_iter(&mut self, _p: isize) -> bool { false }
+    fn en_run(&mut self, _r: isize, _set: isize, _lim: isize) {}
     fn en_rm(&self, i: isize) -> isize { self.rm[i as usize] }
     fn en_rm_set(&mut self, i: isize, v: isize) { self.rm[i as usize] = v; }
     fn en_rm_len(&self) -> isize { self.rm.len() as isize }
@@ -4255,7 +4269,7 @@ function recoveryRegionRust(ir: ParserIR, shared: SharedAlgorithms, verify: bool
 #[derive(Clone, Copy)]
 struct Diag { kind: isize, off: isize, end: isize, rel_off: isize, rel_end: isize, arg: isize }
 // The recovery interpreter's best longest-match candidate so far (recovery-family.ts BEST).
-struct BestCand { pos: isize, off: isize, won: isize, form: isize, tail: isize, capped: isize, h0: isize, hb: isize }
+struct BestCand { pos: isize, off: isize, won: isize, form: isize, tail: isize, capped: isize, h0: isize, hb: isize, t0: isize }
 // The words of a repair's message: a literal's text (by lid), a token kind's name, a rule's name.
 // (the lexer's literal table _LIDS)
 fn lit_text(x: isize) -> &'static str { _LIDS[x as usize] }

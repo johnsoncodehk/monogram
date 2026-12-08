@@ -845,6 +845,12 @@ let FLAT_SITES = false;
 let SITE_WORD = false;
 // The engine keeps the refused-template-piece register (a total parser of a grammar with a `cooked` template) and rows nest.
 let SITE_TF = false;
+// The recovering parse of a total document records and adopts too (docs/REGIONS.md "Reuse in a broken text"): a recovery
+// build of a grammar with nested sites. (A grammar with an entry group alone keeps a flat table: its recovering parse
+// records nothing, as before: owed there.)
+let REC_ROWS = false;
+// The function of the entry repetition's body in its recording form (the entry group's site calls it; so does enIter).
+let ENTRY_ITER = '';
 let ENTRY_RULE = '';
 let SITE_FORMS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(), shared: [] };
 // Where the engine accepts engine arm `key` of `rule`: the CST builder's node, or with a shape the
@@ -876,7 +882,7 @@ function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
   if (entry) {
     // (with nested sites the iteration's own calls are the recording forms: its rows hold theirs)
     const W = tsSteps(ids, FLAT_SITES ? 'w' : 's');
-    return { ...W, inner: () => W, iter: (body, gid) => `_site(${/^([A-Za-z_$][\w$]*)\(\)$/.exec(body)?.[1] ?? lift(ids, `return ${body};`)}, ${gid}${FLAT_SITES ? '' : ', true'})` };
+    return { ...W, inner: () => W, iter: (body, gid) => `_site(${ENTRY_ITER = /^([A-Za-z_$][\w$]*)\(\)$/.exec(body)?.[1] ?? lift(ids, `return ${body};`)}, ${gid}${FLAT_SITES ? '' : ', true'})` };
   }
   // Recording ('s') is the building form 'w' in everything but what `rec` selects below.
   const rec = m0 === 's', m: 'w' | 'r' = rec ? 'w' : m0;
@@ -1488,7 +1494,14 @@ let _th: any[] = [];                 // its rows' handles
 let _ob: Int32Array | null = null;   // the document's table before the edit (null: nothing to adopt)
 let _oh: any[] = [];                 // its handles
 let _rPrefix = 0, _rSuf = 0, _rTd = 0, _rBd = 0;   // the edit: the tokens kept before it, the first new token after it, the token and text deltas
-function siteRoom(rows: number): void {
+${REC_ROWS ? `// _rb: the re-binds open in a document's recovering parse (no recording form is called under one).
+let _rb = 0;
+${ENTRY_SITES ? `// The recovering parse of a document runs (_rcv), and the old table is a recovered tree's (_obRec). An
+// attempt may be undone and its rows adopted again, and a recovered tree's top rows are not all entry
+// rows that partition the tokens: an entry run then needs every test, and no row is final where it is
+// adopted (the final table is counted once, after the parse).
+let _rcv = false, _obRec = false;
+` : ''}` : ''}function siteRoom(rows: number): void {
   const need = rows * ${SITE_W};
   if (need > _tb.length) { const a = new Int32Array(Math.max(need, _tb.length * 2, 1024)); a.set(_tb); _tb = a; }
 }
@@ -1548,13 +1561,20 @@ function _adopt(r: number, rid: number): void {
 let _rMarked = 0;` : ''}
 // _rHint: the old row after the last block adopted (siteSeek starts there).
 let _ra = 0, _rFinal = 0, _rHint = 0;
-function _adopt(r: number, rid: number, run: boolean): boolean {
+function _adopt(r: number, rid: number, run: boolean${REC_ROWS ? ', lim = 0x7fffffff, set = -1' : ''}): boolean {
   const ob = _ob!, rows = _oh.length, suf = pos >= _rSuf, moved = suf && (_rTd !== 0 || _rBd !== 0);${ENTRY_SITES ? `
-  const rest = suf && rid === ${ENTRY_GID} && _rMarked <= r;` : ''}
+  ${REC_ROWS ? 'const plain = !_rcv && !_obRec;\n  ' : ''}const rest = ${REC_ROWS ? 'plain && ' : ''}suf && rid === ${ENTRY_GID} && _rMarked <= r;` : ''}
   let e = r, end = 0;
-  ${ENTRY_SITES ? `if (rid === ${ENTRY_GID} && !suf) { do e++; while (e < rows && ob[e * ${SITE_W} + 2]! <= _rPrefix); } else if (rest) e = rows; else ` : ''}for (;;) {
+  ${ENTRY_SITES ? `if (${REC_ROWS ? 'plain && ' : ''}rid === ${ENTRY_GID} && !suf) { do e++; while (e < rows && ob[e * ${SITE_W} + 2]! <= _rPrefix); } else if (rest) e = rows; else ` : ''}for (;;) {
     const o = e * ${SITE_W};
-    if (e !== r && (e >= rows || ob[o] !== end || ob[o + 8] !== rid || (!suf && ob[o + 2]! > _rPrefix))) break;
+    if (e !== r && (e >= rows || ob[o] !== end || ob[o + 8] !== rid || (!suf && ob[o + 2]! > _rPrefix))) break;${REC_ROWS ? `
+    // (a block run of the recovering parse, enRun: the row's look ends more than 2 tokens before the
+    // bar lim, and its first token is in the repetition's guard set)
+    if (lim !== 0x7fffffff || set >= 0) {
+      const dl = suf ? _rTd : 0;
+      if (ob[o + 2]! + dl + 2 >= lim) break;
+      if (set >= 0) { const t = toks[ob[o]! + dl]!; if (!enInSet(set, t.lid, t.kid)) break; }
+    }` : ''}
     if (moved) {
       const how = siteShift(e);
       if (how < 0) break;
@@ -1566,7 +1586,7 @@ function _adopt(r: number, rid: number, run: boolean): boolean {
     if (!run) break;
   }
   if (e === r) return false;
-  const tn = _tn, count = e - r, tb0 = tn * ${SITE_W}${ENTRY_SITES ? `, top = rid === ${ENTRY_GID};
+  const tn = _tn, count = e - r, tb0 = tn * ${SITE_W}${ENTRY_SITES ? `, top = rid === ${ENTRY_GID}${REC_ROWS ? ' && !_rcv' : ''};
   if (top) { _ra += siteCount(_rFinal, tn) + count; _rFinal = tn + count; }` : ';'}
   siteTakeRows(r, tn, count, moved ? _rTd : 0, moved ? _rBd : 0, ${ENTRY_SITES ? 'top ? 0 : 16, !moved || rest' : '16, !moved'});
   // (the tables as locals; a slot for each row that is not a sub-row: next is the next one)
@@ -1609,8 +1629,10 @@ function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number${FLAT_SIT
   }
   const s0 = pos, n0 = _n, tn0 = _tn, svM = maxLook, svP = peekEnd;
   lookReset();${FLAT_SITES ? '' : `
-  // (the node's row is slot tn0: taken now, filled below; the rows its parse makes follow it)
-  _tn = tn0 + 1;`}
+  // (the node's row is slot tn0: taken now, filled below; the rows its parse makes follow it.
+  // dup: the site call around this one started at this token: no row, siteSeek could not find it)
+  const dup = tn0 > 0 && _tb[(tn0 - 1) * ${SITE_W}] === s0;
+  if (!dup) { siteRoom(tn0 + 1); _tb[tn0 * ${SITE_W}] = s0; _tn = tn0 + 1; }`}
   const ok = F();
   const ext = Math.max(pos, lookEnd());
   // An empty node has no row: nothing of it could be adopted.${SITE_TF ? `
@@ -1618,7 +1640,7 @@ function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number${FLAT_SIT
   // for its parse's tree, end and look, not for a piece the parse refused (rejectDiag reads the
   // register; a run that adopted the row would not have written it). The register only rises, so
   // below the node's start means no piece of the node was refused, in this parse or before it.` : ''}
-  if (ok && pos > s0${SITE_TF ? ' && _tf < s0' : ''}) {${ENTRY_MULTI ? `
+  ${FLAT_SITES ? '' : `if (dup) { if (!(ok && pos > s0${SITE_TF ? ' && _tf < s0' : ''} && _n === n0 + 1 && _sp[n0 * _SW + 5] === 1)) _tn = tn0; } else `}if (ok && pos > s0${SITE_TF ? ' && _tf < s0' : ''}) {${ENTRY_MULTI ? `
     const k = _n - n0;
     // An iteration that left k != 1 slots: k slot rows (row id 0), then its head row (kind 3, size k + 1).
     if (k !== 1) {
@@ -1772,7 +1794,8 @@ function _sole(i: number): any { return _sp[i * _SW + 5] === 1 ? _hs[i] : (_hs[i
 // left over, or a root the builder dropped or spliced into several handles).
 ${sites ? `let _rowsKept = 0;   // the live rows of the last accepted recording parse (the root slot's)
 // A document's table: its rows (null: no tree to adopt from) and their handles.
-type SiteDoc = { tb: Int32Array | null; th: any[]; spare: Int32Array };
+type SiteDoc = { tb: Int32Array | null; th: any[]; spare: Int32Array${REC_ROWS && ENTRY_SITES ? '; rec: boolean' : ''} };${REC_ROWS && ENTRY_SITES ? `
+// (rec: the table is a recovered tree's, a total document's: _obRec)` : ''}
 // Before a document's strict parse: it records a table, and adopts from the document's (old) for
 // the edit given by the tokens kept before it, the first new token after it and its deltas.
 function siteBegin(st: SiteDoc, old: boolean, prefix: number, sufStart: number, tokDelta: number, byteDelta: number): void {
@@ -1780,7 +1803,8 @@ function siteBegin(st: SiteDoc, old: boolean, prefix: number, sufStart: number, 
   _ob = old ? st.tb : null; _oh = st.th;
   _rPrefix = prefix; _rSuf = sufStart; _rTd = tokDelta; _rBd = byteDelta;
   // (the parse fills the document's spare table: an edit allocates none; siteEnd gives one back)
-  _tb = st.spare; st.spare = _NOROWS; _th = []; _ra = 0;${FLAT_SITES ? '' : ` _rFinal = 0; _rHint = 0;${ENTRY_SITES ? ' _rMarked = 0;' : ''}`}
+  _tb = st.spare; st.spare = _NOROWS; _th = []; _ra = 0;${FLAT_SITES ? '' : ` _rFinal = 0; _rHint = 0;${ENTRY_SITES ? ' _rMarked = 0;' : ''}`}${REC_ROWS ? `
+  _rb = 0;${ENTRY_SITES ? ' _rcv = false; _obRec = st.rec;' : ''}` : ''}
 }
 // After it: an accepted parse's table becomes the document's (the nodes the edit reused are
 // returned); a rejected one leaves the document none.
@@ -1791,7 +1815,7 @@ function siteEnd(st: SiteDoc, accepted: boolean): number {
     _th.length = _rowsKept;
     // (the table it replaces is the next parse's to fill)
     if (st.tb !== null) st.spare = st.tb;
-    st.tb = _tb; st.th = _th; reused = adopted;
+    st.tb = _tb; st.th = _th; reused = adopted;${REC_ROWS && ENTRY_SITES ? ' st.rec = false;' : ''}
   } else { st.spare = _tb; st.tb = null; st.th = []; }
   _rec = false; _ob = null; _oh = []; _tb = _NOROWS; _th = [];
   return reused;
@@ -1845,7 +1869,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
   const validate = opts?.validate === true;${sites ? `
   // Reuse sites: the document's table, kept while the text parses and the builder can shift.
   const recording = typeof builder.shift === 'function';
-  const st: SiteDoc = { tb: null, th: [], spare: _NOROWS };` : ''}
+  const st: SiteDoc = { tb: null, th: [], spare: _NOROWS${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
   let text = src;
   // The document's tokens, twice: the relex metadata (prevToks) and the lexer's tokens the parser reads (tk),
   // one per meta, both made by the scan and by the relex of an edit (relex-family.ts).
@@ -1944,6 +1968,36 @@ ${SITES ? `function shiftSubtree(n: Cst, byteDelta: number, tokDelta: number): v
   n.offset += byteDelta;
   n.end += byteDelta;
   if ('children' in n) for (const c of n.children) shiftSubtree(c, byteDelta, tokDelta);
+}
+` : ''}${REC_ROWS ? `// validate, any table (a recovered tree's, a grammar's without an entry group): the rows in pre-order, a top row not
+// before the end of the one before it, a row's sub-rows (the rows after it) inside it, a one-handle row's node in the
+// tree with the row's span, no mark left on a row (siteCount clears them), and a node under one row only unless the
+// other row is open around it.
+function assertRows(st: SiteDoc, root: Node): void {
+  const tb = st.tb!, rows = st.th.length;
+  const inTree = new Set<unknown>(), stack: Cst[] = [root];
+  while (stack.length > 0) { const x = stack.pop()!; inTree.add(x); if ('children' in x) for (const c of x.children) stack.push(c); }
+  const seen = new Map<unknown, number>(), open: number[] = [];
+  let prevEnd = 0;
+  for (let i = 0, o = 0; i < rows; i++, o += ${SITE_W}) {
+    const kind = tb[o + 9]! & 3, size = tb[o + 3]!;
+    if (tb[o + 9]! >> 2 !== 0) throw new Error('row ' + i + ': a mark left on a kept row');
+    while (open.length > 0 && i >= open[open.length - 1]! + tb[open[open.length - 1]! * ${SITE_W} + 3]!) open.pop();
+    if (tb[o]! >= tb[o + 1]! || tb[o + 2]! < tb[o + 1]!) throw new Error('tokens row ' + i);
+    if (size < 1 || i + size > rows || (kind !== 1 && size !== 1)) throw new Error('size row ' + i);
+    if (kind === 1) {
+      const nd = st.th[i] as Node;
+      if (!inTree.has(nd)) throw new Error('row ' + i + ': its node is not in the tree');
+      if (tb[o + 4] !== nd.offset || tb[o + 5] !== nd.end) throw new Error('span row ' + i);
+      if (seen.has(nd) && !open.includes(seen.get(nd)!)) throw new Error('row ' + i + ': its node has a row already, not around it');
+      seen.set(nd, i);
+    }
+    if (open.length > 0) {
+      const q = open[open.length - 1]!, qo = q * ${SITE_W};
+      if (tb[o]! < tb[qo]! || tb[o + 1]! > tb[qo + 1]! || tb[o + 2]! > tb[qo + 2]! || i + size > q + tb[qo + 3]!) throw new Error('sub-row ' + i + ' outside row ' + q);
+    } else { if (tb[o]! < prevEnd) throw new Error('top row ' + i + ' before the end of the one before it'); prevEnd = tb[o + 1]!; }
+    open.push(i);
+  }
 }
 ` : ''}${ENTRY_SITES && !FLAT_SITES ? `// validate: the rows against the old tree. The entry group's rows (row id ${ENTRY_GID}): one per root child,
 // in order, partitioning the tokens, each one's handle its child. Every row: its tokens, its look and its
@@ -2402,6 +2456,8 @@ function emitTsLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, r
     FLAT_SITES = ENTRY_SITES && !hasSites(ir);
     SITE_WORD = SHAPE === null && ir.sites !== null && ir.sites.word;
     SITE_TF = recovery && SHAPE === null && hasSites(ir) && tplCookedUsed(ir);
+    REC_ROWS = recovery && SHAPE === null && hasSites(ir) && !ENTRY_MULTI;
+    ENTRY_ITER = '';
     ENTRY_RULE = ir.entry;
     SITES = (hasSites(ir) || ENTRY_SITES) && SHAPE === null;
     SITE_FORMS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
@@ -2514,8 +2570,17 @@ function recoveryEngineTs(ir: ParserIR, verify: boolean): string {
     return shorterDispatch(cases, fn, (cs) => `switch (${on}) {${cs.map(([k, c]) => ` case ${k}: return ${use(c)};`).join('')} }${none}`,
       (slots) => ({ body: `const f = [${slots.map((x) => x ?? '').join(', ')}][${on}];\n  if (f !== undefined) return ${use('f')};${none}` })).body;
   };
+  const MW = REC_ROWS ? 4 : 3;
+  // (the recording forms the recovering parse of a document calls: by rule id)
+  const recN = REC_ROWS ? Math.max(0, ...nc.rule.map(([k]) => k + 1)) : 0;
+  const recf = Array.from({ length: recN }, () => 'undefined'), recrid = Array.from({ length: recN }, () => 0);
+  if (REC_ROWS) for (const [k, name] of nc.rule) if (SITE_FORMS.rules.has(name)) { recf[k] = `parse${name}S`; const i = ir.sites!.rules.indexOf(name); recrid[k] = i < 0 ? 0 : ir.sites!.base + i + 1; }
+  // (enIter: an entry group whose iteration is one call leaving one slot)
+  const eg = ir.sites?.entry ?? null;
+  const iterFn = REC_ROWS && ENTRY_SITES && eg !== null && eg.rules.length > 0 && eg.head === null ? ENTRY_ITER : '';
+  if (REC_ROWS && ENTRY_SITES && eg !== null && eg.rules.length > 0 && eg.head === null && iterFn === '') throw new Error('recovery: the entry repetition\'s recording form was not printed before the interpreter\'s engine');
   return `const _RNAMES: string[] = ${J(withReservedRules(ar).ruleNames)};
-// The marks (position, children height, repair memory length) the interpreter takes, in triples;
+// The marks (position, children height, repair memory length${REC_ROWS ? ', reuse table length' : ''}) the interpreter takes, ${REC_ROWS ? 4 : 3} ints each;
 // the repair memory (recovery-family.ts RM_*); the offset of the node last finished; the
 // interpreted steps of the run.
 let _rmarks: number[] = [];
@@ -2540,7 +2605,10 @@ function enInSet(k: number, lid: number, kid: number): boolean { const w = k >>>
 function enLook(id: number): boolean {
   ${disp('id', nc.look, (i) => `look${i}`, (f) => `${f}()`)}
 }
-function enRule(r: number): boolean {
+function enRule(r: number): boolean {${REC_ROWS ? `
+  // A document's recovering parse: the rule's recording form (a site callee's through its site: the
+  // old row there adopted, or its row made), unless a re-bind is open.
+  if (_rec && _rb === 0) { const f = _RECF[r]; if (f !== undefined) { const rid = _RECRID[r]!; return rid > 0 ? _site(f, rid, false) : f(); } }` : ''}
   ${disp('r', nc.rule, (r) => `parse${r}W`, (f) => `${f}()`)}
 }
 function enBp(r: number, bp: number): boolean {
@@ -2567,10 +2635,40 @@ function enTplEsc(): number {
 }
 function enPickOut(): void { _pkDepth--; }
 ` : ''}function enSh(): number { return _n; }
-function enMark(): number { _rmarks.push(pos, _n, _rm.length); return _rmarks.length / 3 - 1; }
-function enReset(k: number): void { back(_rmarks[3 * k]!); _n = _rmarks[3 * k + 1]!; _rm.length = _rmarks[3 * k + 2]!; }
-function enUnmark(k: number): void { _rmarks.length = 3 * k; }
-function enMarkDrop(k: number): void { _rmarks.splice(3 * k, 3); }
+function enMark(): number { _rmarks.push(pos, _n, _rm.length${REC_ROWS ? ', _tn' : ''}); return _rmarks.length / ${MW} - 1; }
+function enReset(k: number): void { back(_rmarks[${MW} * k]!); _n = _rmarks[${MW} * k + 1]!; _rm.length = _rmarks[${MW} * k + 2]!;${REC_ROWS ? ' _tn = _rmarks[4 * k + 3]!;' : ''} }
+function enUnmark(k: number): void { _rmarks.length = ${MW} * k; }
+function enMarkDrop(k: number): void { _rmarks.splice(${MW} * k, ${MW}); }
+${REC_ROWS ? `// The reuse table under the interpreter (a document's recovering parse; recovery-family.ts ENGINE_EXTERNS).
+function enTn(): number { return _tn; }
+function enMarkTn(k: number): number { return _rmarks[4 * k + 3]!; }
+function enRowsDown(lo: number, mid: number): void { if (_rec) _rowsDown(lo, mid); }
+function enRb(d: number): void { _rb += d; }
+function enIter(${iterFn === '' ? '_p' : 'p'}: number): boolean {${iterFn === '' ? '' : `
+  if (!_rec) return false;
+  const n0 = _n, tn0 = _tn;
+  lookReset();
+  if (_site(${iterFn}, ${ENTRY_GID}, false) && pos > p) return true;
+  back(p); _n = n0; _tn = tn0;`}
+  return false;
+}
+function enRun(r: number, set: number, lim: number): void {
+  if (!_rec || _ob === null || _rb !== 0 || pos >= toks.length) return;
+  const rid0 = _RECRID[r];
+  if (!rid0) return;
+  const key = rid0${SITE_WORD ? ` | _ctx << ${SITE_WORD_SHIFT}` : ''};
+  const q = siteSeek(_oh.length, pos, key, _rPrefix, _rSuf, _rTd, _rHint);
+  if (q >= 0) _adopt(q, key, true, lim, set);
+}
+// A rule's recording form, and its row id when it is a site callee (0: none), by the rule's id.
+const _RECF: ((() => boolean) | undefined)[] = [${recf.join(', ')}];
+const _RECRID: number[] = [${recrid.join(', ')}];` : `// (no reuse table under the interpreter: recovery-family.ts ENGINE_EXTERNS)
+function enTn(): number { return 0; }
+function enMarkTn(_k: number): number { return 0; }
+function enRowsDown(_lo: number, _mid: number): void {}
+function enRb(_d: number): void {}
+function enIter(_p: number): boolean { return false; }
+function enRun(_r: number, _set: number, _lim: number): void {}`}
 function enRm(i: number): number { return _rm[i]!; }
 function enRmSet(i: number, v: number): void { _rm[i] = v; }
 function enRmLen(): number { return _rm.length; }
@@ -2635,7 +2733,7 @@ function recoveryRegionTs(ir: ParserIR, shared: SharedAlgorithms, verify: boolea
 // ---- recovery: the emit option { recovery: true }; generated from src/ir/recovery-family.ts (shared by the TS / Go / Rust targets) ----
 type Diag = { kind: number; off: number; end: number; relOff: number; relEnd: number; arg: number };
 // The recovery interpreter's best longest-match candidate so far (recovery-family.ts BEST).
-type BestCand = { pos: number; off: number; won: number; form: number; tail: number; capped: number; h0: number; hb: number };
+type BestCand = { pos: number; off: number; won: number; form: number; tail: number; capped: number; h0: number; hb: number; t0: number };
 ${shared.recoveryFamily(ir, undefined, verify)}
 ${shared.lexDiags(ir)}
 // ---- the total relex (the total document's): generated from src/ir/relex-family.ts ----
@@ -2713,7 +2811,7 @@ function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnost
   _src = src;
   _rwork = [0, 0, 0];
   toks = ts;
-  const root = runW(builder);${SITES ? `
+  const root = runW(builder);${SITES && !REC_ROWS ? `
   _rec = false; _ob = null;   // the strict parse alone records and adopts` : ''}
   if (root !== null) return { root, errors: lexd };
   const strict = soft ? undefined : diagnosticOf(src, rejectOf());
@@ -2725,8 +2823,12 @@ function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnost
   _capped = false; _form = 0; _tail = false; _ctx = 0;
   _rmarks = [];
   _rmFresh();
-  _rsteps = 0;
-  riTotal();
+  _rsteps = 0;${REC_ROWS ? `
+  // A document's recovering parse records and adopts too: its table starts again (the strict run's rows are not the tree's).
+  if (_rec) { _tn = 0; _ra = 0; _rFinal = 0; _rHint = 0; _rb = 0;${ENTRY_SITES ? ' _rcv = true;' : ''} }` : ''}
+  riTotal();${REC_ROWS ? `
+  // (the table is the rows of the tree; no row was counted where it was adopted: siteEnd counts them)
+  if (_rec) { _rowsKept = _tn; _ra = 0; _rFinal = 0;${ENTRY_SITES ? ' _rcv = false;' : ''} }` : ''}
   const sole = _soleOk(0);
   const rec = sole ? _sole(0) as H : null;
   _hs.fill(null);
@@ -2743,8 +2845,8 @@ function lexDiagnostics(src: string, toks: Tok[], flags: number[]): Diagnostic[]
   for (let i = 0; i + 3 < u.length; i += 4) out.push(diagnosticOf(src, { kind: u[i + 3]!, off: u[i]!, end: u[i + 1]!, relOff: -1, relEnd: -1, arg: u[i + 2]! }));
   return out;
 }
-/** A total document's alignment after an edit: tokens before and after, tokens relexed, top-level entries reused, and with validate whether the tokens equal a fresh total lex's. */
-export type TotalAlign = { oldN: number; newN: number; relexed: number; reused: number; streamEq?: boolean };
+/** A total document's alignment after an edit: tokens before and after, tokens relexed, top-level entries reused, and with validate whether the tokens equal a fresh total lex's${REC_ROWS ? ' (streamEq) and the tree, diagnostics and strict error a fresh parseTotal\'s (treeEq)' : ''}. */
+export type TotalAlign = { oldN: number; newN: number; relexed: number; reused: number; streamEq?: boolean${REC_ROWS ? '; treeEq?: boolean' : ''} };
 // A token of no kind and no literal: a character no token begins with (a total lex's own token).
 // (The total document's validation: its kept flagged tokens (lexFlags) say the same.)
 function hasUnknownTok(ts: Tok[]): boolean { for (const t of ts) if (t.kid === 0 && t.lid === 0) return true; return false; }
@@ -2775,7 +2877,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
   let soft = false;
   let strictOfSoft: { d: Diagnostic } | null = null;${SITES ? `
   // Reuse sites: the table of the strict tree (st.tb null: the tree is not a strict parse's).
-  const st: SiteDoc = { tb: null, th: [], spare: _NOROWS };` : ''}
+  const st: SiteDoc = { tb: null, th: [], spare: _NOROWS${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
   // Parse the document's tokens after the text oldText (oldToks) changed into text: the entries reused.
   const reparse = (${SITES ? 'oldText: string | null, oldN: number, prefix: number, suffix: number' : ''}): number => { _enter(); try {
     strictOfSoft = null;
@@ -2795,7 +2897,13 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
       siteBegin(st, true, prefix, newN - suffix, newN - oldN, text.length - oldText.length);
     } else siteBegin(st, false, 0, 0, 0, 0);
     ` : ''}tree = parseTotalToks(text, ts, soft, lexd, cstBuilder);${SITES ? `
-    if (!soft) return siteEnd(st, tree.strict === undefined);` : ''}
+    ${REC_ROWS ? `if (!soft) {
+      // (a recovered tree's table is kept too: its rows are native parses of their tokens)
+      const reused = siteEnd(st, true);${ENTRY_SITES ? `
+      st.rec = tree.strict !== undefined;` : ''}
+      if (validate && st.tb !== null && tree.root !== null) { assertRows(st, tree.root as Node);${ENTRY_SITES ? ' if (!st.rec) assertRowsVsNodes(st, tree.root as Node);' : ''} }
+      return reused;
+    }` : 'if (!soft) return siteEnd(st, tree.strict === undefined);'}` : ''}
     return 0;
     } finally { _busy = false; }
   };
@@ -2830,7 +2938,12 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
       const reused = reparse(${SITES ? 'oldText, oldN, prefix, suffix' : ''});
       align = { oldN, newN: meta.length, relexed, reused };
       // (alignOk also holds the kept flagged tokens' check against a fresh count; soft against the walks over every token)
-      if (validate) align.streamEq = err !== null ? scanMetaToksTotal(text)[2] !== null : alignOk && checkStreamEqTotal(text, meta, ts) && soft === (hasUnknownTok(ts) || lexDiagnostics(text, ts, lexFlags(text, ts)).length > 0);
+      if (validate) align.streamEq = err !== null ? scanMetaToksTotal(text)[2] !== null : alignOk && checkStreamEqTotal(text, meta, ts) && soft === (hasUnknownTok(ts) || lexDiagnostics(text, ts, lexFlags(text, ts)).length > 0);${REC_ROWS ? `
+      // (the tree an edit reused rows for against a fresh parse's: the strict error of a soft text is computed when asked, from the text alone)
+      if (validate && err === null) {
+        const fresh = parseTotal(text, cstBuilder);
+        align.treeEq = cstJSON(tree.root as Cst) === cstJSON(fresh.root as Cst) && JSON.stringify(tree.errors) === JSON.stringify(fresh.errors) && (soft || JSON.stringify(tree.strict ?? null) === JSON.stringify(fresh.strict ?? null));
+      }` : ''}
     },
   };
 }

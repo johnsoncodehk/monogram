@@ -730,6 +730,43 @@ form's own match reads nothing its kind's failed scan before it does not (it is 
 `lexLookPlan` refuses a grammar where that does not hold). The long readers so found are kept in the document's list as
 any other; on a text without flagged tokens the list is the strict plan's.
 
+### Reuse in a broken text
+
+TRANSITION: the TypeScript target only. Exit: the Go and Rust engines print the same externs (`enIter`,
+`enRun`, `enRowsDown` / `enTn` / `enMarkTn`, `enRb`; today they answer nothing there, so those targets
+parse a broken text as before), listed under Owed.
+
+A total document of a grammar with nested reuse sites keeps recording and adopting after its strict run
+rejected the text: the recovering parse (`riTotal`, `src/ir/recovery-family.ts`) makes the table of the
+tree it returns, and the next edit adopts from it, whether that edit's text parses or not. So a keystroke
+in a text that does not parse re-parses the damaged statements or elements and reuses the rest, as a
+keystroke in a text that parses does. What makes that equal to a fresh `parseTotal`:
+
+- A row is made and adopted only by a NATIVE call of a rule's recording form (`enRule` under `riNat`, and
+  `enIter`), never by an interpreted frame: a row stands for a strict parse of its tokens under its key,
+  and `riNat` keeps a native call only when no bar lies in what it read plus two tokens, which a row's
+  look extent answers for an adopted one.
+- An entry is tried as ONE native iteration before its attempts (`riIter`): that is attempt 0 of
+  `riAttempts` when it matches (no bar is set, so no repair fires). An entry RUN is not taken there: the
+  look-back of `riTotal` re-parses "the previous entry", which a run would make several of.
+- The interpreter's marks hold the table's length (`enMark` / `enReset`), and rows move with the slots a
+  longest match drops (`riCand`, `REC_S_LONGEST`: `enRowsDown`), so the table is always the rows of the
+  live slots, as in the native recording forms.
+- While recovering, and over a recovered tree's table, `_adopt` takes no entry shortcut (the prefix run
+  and `rest` assume a strict tree's entry rows and an adoption that is never undone), and no row is final
+  where it is adopted: the adopted rows of the final table are counted once, after the parse.
+- No recording form is called while a re-bind is open (`enRb`): its marks hold no table length and its
+  capped operand reads a cut token stream.
+- A repetition the interpreter runs whose body is one rule call takes the old rows of the following
+  iterations as one block (`enRun`), each row under the test `riNat` would apply to it (one comparison
+  against the least bar from the position) and the repetition's own guard set.
+
+With validation the document checks the table it keeps (`assertRows`: pre-order, sub-rows inside their
+row, each node in the tree once, no mark left) and compares its tree, diagnostics and strict error with a
+fresh `parseTotal` (`align().treeEq`). The edit gate holds one shrunk fuzz session per way a row was once
+kept or adopted wrongly, and keystroke sessions with their reuse counts (`BROKEN_REUSE`,
+`test/portable-edits.ts`).
+
 The arena of a Go or Rust document is reclaimed (the edit parses afresh) by one rule, stated at
 `shouldReclaim` in `src/targets/target-go.ts`: a list of the arena longer than four times what the
 tree holds of it now; the node list also allows the last fresh parse's count.
@@ -773,12 +810,23 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   function or class; Rust's plain parse is counted by the profile job, its edit is not). Trigger:
   the first change made for the Rust document alone (lending its token list to the parser instead
   of copying it, the item above): it cannot be judged without this job.
-- A rule call outside a repetition is not a reuse site (a page's first element, html's
-  `opt(alt(Doctype, Element), …)`; the one exception is plan B's head in an entry group), nor is a
-  call whose callee is a Pratt rule; `ParserIR.sites.refused` names each refused call with its
-  reason. Trigger: a measured edit whose re-parsed part is such a call's node (a long call's
-  arguments, an array's elements: the oracle found the Pratt entry calls `Expr` / `Type` to depend
-  on the frame around them, so they need their own proof).
+- A rule call outside a repetition is a reuse site when its callee is a site callee already (a rule
+  some repetition calls: `planSites`, the `cross` pass): the row stands for the callee's parse at its
+  token under its key, whoever calls it, so a node that changes level between two parses (html /
+  the Vue fixtures: an element at the top level and the same element as a `Node` child) is reused
+  where the callee is the same. Two limits. (1) The row searched at a token is the OUTERMOST row
+  there (`siteSeek`): where a wrapper's row and its callee's start at one token (`Node` around
+  `Element`), a site of the callee alone does not find the callee's row under the wrapper's. So a
+  site makes NO row at the token where the open site call around it started (each target's
+  `site`: the row slot before it, written with its first token when it is reserved, starts there);
+  its call still adopts where the callee's row is the outermost at the token (html's edit
+  sessions reuse 491 rows, 488 without such sites; the code grammars' totals are unchanged by them
+  but for typescript's 174 against 173). (2) A call outside a repetition whose callee no repetition calls is still no site (html's
+  `opt(alt(Doctype, Element), …)` head when `Element` were not a child callee; plan B's head in an
+  entry group is one), nor is a call whose callee is a Pratt rule; `ParserIR.sites.refused` names
+  each refused call with its reason. Trigger: a measured edit whose re-parsed part is such a call's
+  node (a long call's arguments, an array's elements: the oracle found the Pratt entry calls `Expr`
+  / `Type` to depend on the frame around them, so they need their own proof).
 - STATEMENT-LEVEL reuse sites in code grammars are in every target (`land/tree-reuse-nested-stmt`;
   in Go the direct engine's documents: `NewDoc`, `NewDocWith(*CstBuilder)`, the total document; in
   Rust every `Doc<B>` over a builder with `SUPPORTS_SHIFT` and the total document: Rust has one
@@ -848,6 +896,37 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   (`Forms.siteRules`), which exists and is proven for the frames of rd rules only (not a Pratt
   frame's nud / led, the operand re-bind, a template's frame): a recording form is never called
   from one of those (they call the plain forms), so no row is made under them.
+- Reuse in a broken text, Go and Rust: their recovering parse keeps no rows (the externs of "Reuse in a
+  broken text" answer nothing). Go needs the recovering interpreter over the direct engine's recording
+  forms and ONE arena for the strict run and the recovering parse (it runs in the builder engine over
+  another arena today), then the table length in its marks, `enRowsDown`, the counting after the parse and
+  the general row check; Rust the same list in its one engine (its `assert_rows_vs_nodes` asserts that
+  every top row is an entry row). Trigger: the next step of `land/broken-text-reuse`'s work.
+- Reuse in a broken text, what it does not reach (each is which repairs the recovery ATTEMPTS, not a gap
+  in the reuse; no machinery is owed for them here):
+  (1) an unclosed element takes the rest of the text as its children in every attempt, and the old tree
+  holds those nodes as top-level entries (a bare `Element` or text token there, a `Node` around it
+  below): no row has the `Node` key, so every child is one native `Node` call that adopts an `Element`
+  row or reads a token (measured on 327 KB of Vue templates, an element typed in the
+  middle: 36,308 native calls and 20,129 adoptions per keystroke, no block run, 66 ms at the median
+  where a fresh strict parse takes 38 and the keystroke took 122 before). Exit: the recovery not trying the whole suffix as children of an
+  element opened by the edit, or the fixture's `Document` being `star(Node)`.
+  (2) a keystroke whose fallback re-parents statements (a function's body becomes top-level statements,
+  or the reverse) finds no row: the key of an entry iteration (`Decl | Stmt`, context word 0) is not the
+  key of `Stmt` under the body's word (measured in one 271 KB function, typing
+  ` if (ok) { … }`: the keystrokes ` if (o` and ` if (ok` match 1.95 M tokens natively, 17 per token, under
+  105,864 adoptions, and take about 1 s as before; the other keystrokes of that session 26 ms at the median). Exit: the recovery keeping the function when
+  one statement in it is damaged.
+  (3) html's children repetition is `more Node` (a sequence), so no block run: one adoption per child.
+  (4) a grammar with an entry group and no nested site (a flat table: the small fixtures) records
+  nothing in its recovering parse, and a grammar whose entry iterations leave several slots (plan B)
+  neither. Trigger: such a grammar with texts large enough to measure.
+  (5) the entry loop adopts one row per undamaged entry and keystroke (no entry run with the look-back
+  mark moved to its last row: that form had mismatches whose cause was not found). Trigger: a measured
+  keystroke where the entry walk ranks first (a flat text of many small statements).
+  (6) the re-bind's own marks carrying the table length, and adoption refused past a cap, instead of no
+  recording form under a re-bind. Trigger: a measured keystroke inside a ternary's operand.
+  (7) soft texts (a lexer diagnostic or an unknown character) keep no table, as before.
 - Go: NESTED reuse sites (markup, and statements in code grammars) are in the direct engine only
   (`NewDoc`, `NewDocWith(*CstBuilder)`, the total document's strict parse). `DocWith` over another
   `Builder` (the `parserW` engine) adopts nothing in a markup grammar and parses afresh on every

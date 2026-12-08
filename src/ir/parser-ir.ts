@@ -678,7 +678,7 @@ export type IndentPlan = {
 
 // ── REUSE SITES: nested subtree reuse for the incremental document ──
 // A SITE is a call of an rd rule from a repetition's body (a `rule` step under a `star`, through
-// `seq` / `alt`) whose callee's parse is a function of the tokens from its start alone: it reads no
+// `seq` / `alt`; and every other call of a rule that is such a callee) whose callee's parse is a function of the tokens from its start alone: it reads no
 // state it inherits from its caller. A node made at a site gets a ROW (reuse-family.ts: its tokens,
 // the tokens its parse read, its slot's span, its handle), and at a site an edit adopts the old row
 // that starts at the same token instead of parsing. `planSites` proves the condition per callee
@@ -867,6 +867,19 @@ function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null
     }
   };
   for (const r of rules) if (r.kind !== 'rd') for (const body of ruleBodies(r)) markOnly(body, false);
+  // A call of a site callee OUTSIDE a repetition is a site too (not a candidate: it adds no callee, so
+  // the plan's rules are the repetitions'). A row stands for the callee's parse at its token under its
+  // key, whoever calls it, so such a call adopts the row a repetition's iteration made, and the other
+  // way round: a node that changes level between two parses (vuetpl / html: an element at the top
+  // level and the same element as a `Node` child; a statement that is a body of its own) is reused
+  // where the callee is the same. In Pratt rules' bodies the mark is inert, as above.
+  const cross = (steps: Step[]): void => {
+    for (const s of steps) {
+      if (s.t === 'rule' && s.site === undefined && s.acc === undefined && s.dfix === undefined && plan.rules.includes(s.name)) s.site = base + plan.rules.indexOf(s.name) + 1;
+      for (const b of subSteps(s)) cross(b);
+    }
+  };
+  for (const r of rules) if (entry === null || r.name !== entryName) for (const body of ruleBodies(r)) cross(body);
   plan.word = plan.rules.some((n) => ctx.has(n));
   return plan.rules.length > 0 || plan.refused.length > 0 || entry !== null ? plan : null;
 }

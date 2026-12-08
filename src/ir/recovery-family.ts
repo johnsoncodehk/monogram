@@ -58,10 +58,11 @@ export const { DK_MISS_LIT, DK_MISS_TOK, DK_SKIP, DK_UNEXPECTED, DK_EOF, DK_LEFT
 }
 // The best candidate of a longest match so far (riCand): where it ended, its node's offset, whether
 // one won, the node's form, tail and capped flag, and where the repair memory stood when the
-// match began (h0) and where the best's repairs end (hb).
+// match began (h0) and where the best's repairs end (hb); t0: the reuse table's length when the
+// match began (the best's rows are from there).
 const BEST: RecordDecl = {
   name: 'BestCand',
-  fields: ['pos', 'off', 'won', 'form', 'tail', 'capped', 'h0', 'hb'].map((name) => ({ name, ty: 'int' as const })),
+  fields: ['pos', 'off', 'won', 'form', 'tail', 'capped', 'h0', 'hb', 't0'].map((name) => ({ name, ty: 'int' as const })),
 };
 
 const v = (name: string): Expr => ({ k: 'var', name });
@@ -189,6 +190,18 @@ export const ENGINE_EXTERNS: Fn[] = [
   ext('enSh', [], ['int']), ext('enMark', [], ['int']), ext('enReset', [['k', 'int']]), ext('enUnmark', [['k', 'int']]),
   // Mark k dropped alone (the later ones keep their order, one index lower).
   ext('enMarkDrop', [['k', 'int']]),
+  // The reuse table of a recording parse (a total document's recovering parse: docs/REGIONS.md
+  // "Reuse in a broken text"; an engine whose recovering parse keeps no rows answers 0 / false and
+  // does nothing). Its length, and its length at mark k (a mark holds it: enReset cuts the table
+  // back); rows mid.. moved down over rows lo..mid-1 (of slots a longest match dropped).
+  extR('enTn', [], ['int']), extR('enMarkTn', [['k', 'int']], ['int']), ext('enRowsDown', [['lo', 'int'], ['mid', 'int']]),
+  // One iteration of the entry repetition from token p, natively in its recording form (the old row
+  // there adopted, else parsed and its row made): whether it consumed; else nothing changed.
+  ext('enIter', [['p', 'int']], ['bool']),
+  // After a matched iteration of a repetition whose body is one call of rule r (set: the tokens an
+  // iteration may begin with, -1 none): the old rows of r's iterations from the position adopted as
+  // one block, each only while its look ends more than 2 tokens before lim (riNat's keep test).
+  ext('enRun', [['r', 'int'], ['set', 'int'], ['lim', 'int']]),
   // A candidate tried from token `save`, its children from height c, won: its node replaces the
   // list from height sb. A Pratt continuation's node over the left operand from height sb, the
   // left's offset and first token its span's fallback and first token. The offset of the node either finished.
@@ -268,6 +281,9 @@ const MARKUP_EXTERNS: Fn[] = [ext('enMk', [['op', 'int']], ['bool'])];
 // dropped, those after them moved down to c (a suffix that beat the best so far: the native
 // parser's StepLowering.longest).
 const SHARE_EXTERNS: Fn[] = [ext('enDrop', [['c', 'int'], ['d', 'int']])];
+// (a grammar with a re-bind) A re-bind opens (1) / closes (-1): while one is open the native calls are the
+// plain forms (no row made, none adopted: its marks hold no table length and its capped operand reads a cut stream).
+const RB_ROW_EXTERNS: Fn[] = [ext('enRb', [['d', 'int']])];
 
 const T = (i: Expr): Expr => ({ k: 'tab', t: 'rt', i });
 // The trailer of the plan's table ([2 + N] holds its index): the rule ids of `$error`, `$missing`
@@ -400,7 +416,7 @@ const riBestSet = method('riBestSet', [['pos', 'int'], ['off', 'int'], ['form', 
   { k: 'setField', name: 'best', f: 'capped', e: v('capped') },
 ]);
 riBestSet.params.push({ name: 'best', ty: 'rec_BestCand', ref: true });
-const newBest = (pos: Expr): Expr =>({ k: 'mkRec', rec: 'BestCand', fields: { pos, off: n(0), won: n(0), form: n(0), tail: n(0), capped: n(0), h0: call('enRmLen'), hb: call('enRmLen') } });
+const newBest = (pos: Expr): Expr =>({ k: 'mkRec', rec: 'BestCand', fields: { pos, off: n(0), won: n(0), form: n(0), tail: n(0), capped: n(0), h0: call('enRmLen'), hb: call('enRmLen'), t0: call('enTn') } });
 // The position after a longest match: where its best candidate ended (each candidate went back to save).
 const wonPos: Stmt[] = [if_(gt(fld(v('best'), 'won'), n(0)), [run('enSetPos', fld(v('best'), 'pos'))])];
 // A candidate of rule r's longest match tried from token `save` (the list from height sb), its
@@ -409,7 +425,8 @@ const wonPos: Stmt[] = [if_(gt(fld(v('best'), 'won'), n(0)), [run('enSetPos', fl
 // else it is undone. The position goes back to save either way. A repaired candidate (stage 3)
 // competes by its end too; at an equal end the one with fewer repairs wins (never in a strict
 // parse, which has none). The repairs of a best it beat are dropped from the repair memory (the
-// best's are [h0, hb), this candidate's from hb).
+// best's are [h0, hb), this candidate's from hb), and so are its rows of the reuse table (from t0
+// to the table's length at mark k: the winner's rows move down over them, as its slots do).
 const riCand = method('riCand', [['r', 'int'], ['sb', 'int'], ['save', 'int'], ['c', 'int'], ['k', 'int'], ['ok', 'bool'], ['form', 'int'], ['tail', 'int'], ['capped', 'int']], [], [
   let_('x', fld(v('best'), 'hb')),
   let_('win', fls, 'bool'),
@@ -418,6 +435,7 @@ const riCand = method('riCand', [['r', 'int'], ['sb', 'int'], ['save', 'int'], [
     set('win', or(gt(v('e'), fld(v('best'), 'pos')), and(eq(v('e'), fld(v('best'), 'pos')), gt(fld(v('best'), 'won'), n(0)), lt(call('riRepN', v('x'), call('enRmLen')), call('riRepN', fld(v('best'), 'h0'), v('x')))))),
   ]),
   if_(v('win'), [
+    run('enRowsDown', fld(v('best'), 't0'), call('enMarkTn', v('k'))),
     run('enUnmark', v('k')),
     run('enWin', v('r'), v('c'), v('save'), v('sb')),
     if_(gt(v('x'), fld(v('best'), 'h0')), [run('riRmDrop', fld(v('best'), 'h0'), v('x'))]),
@@ -597,12 +615,25 @@ const riStepOf = (markup: boolean, flags: boolean, adjacent: boolean, shares: bo
   // iteration: termination T1); the native loop never meets one on input it accepts.
   // Recovering, an element that fails where a repair fires (riRep) may follow an extra token: the
   // token becomes an `$error` node and the element is tried after it (the extra token in a list).
+  // A body that is one rule call (d > 0: each call goes through riNat's keep test), after an
+  // iteration that matched: the engine may take the old rows of the iterations that follow as one
+  // block (enRun), every row of it one riNat would keep (no bar in [its start, its look + 2]: the
+  // rows follow one another, so one comparison each against the least bar from the position).
   op(REC_S_STAR, [
     while_(tru, [
       let_('p0', call('enPos')),
       let_('ok', fls, 'bool'),
       if_(and(ge(S1, n(0)), not(call('enAhead', S1, tru))), [run('riFail', v('p0'))], [
         set('ok', call('riTry', S2R, v('d'), fls, tru)),
+        if_(and(v('ok'), gt(v('d'), n(0))), [
+          let_('rs', S2R),
+          if_(eq(T(v('rs')), n(REC_S_RULE)), [
+            let_('rr', at(v('rs'), 1)),
+            let_('rg', S1),
+            let_('rl', call('riBarMin', call('enPos'))),
+            run('enRun', v('rr'), v('rg'), v('rl')),
+          ]),
+        ]),
       ]),
       if_(and(not(v('ok')), ge(call('enPeekKid'), n(0)), call('riRep', v('p0'))), [
         let_('ke', call('enMark')),
@@ -734,11 +765,13 @@ const riStepOf = (markup: boolean, flags: boolean, adjacent: boolean, shares: bo
   ]),
   // The longest of a group's suffixes (RecoveryTables.shares; only in a strict frame: riRdIn), each
   // tried from the position: the one ending farthest keeps its children (the earliest on a tie, an
-  // empty match too), one that beats it is moved down over them (enDrop), any other is undone; the
-  // position is left at the winner's end. None matched: false.
+  // empty match too), one that beats it is moved down over them (enDrop; its rows of the reuse
+  // table over theirs, which are from the table's length at the step's start), any other is undone;
+  // the position is left at the winner's end. None matched: false.
   ...(shares ? [op(REC_S_LONGEST, [
     let_('gp', call('enPos')),
     let_('gc', call('enSh')),
+    let_('gt', call('enTn')),
     let_('ge', n(-1)),
     let_('gj', n(0)),
     while_(lt(v('gj'), S1), [
@@ -746,8 +779,8 @@ const riStepOf = (markup: boolean, flags: boolean, adjacent: boolean, shares: bo
       let_('gk', call('enMark')),
       let_('gok', call('riList', R(add(add(v('s'), n(2)), v('gj'))), v('d')), 'bool'),
       if_(and(v('gok'), gt(call('enPos'), v('ge'))), [
+        if_(ne(v('gh'), v('gc')), [run('enRowsDown', v('gt'), call('enMarkTn', v('gk'))), run('enDrop', v('gc'), v('gh'))]),
         run('enUnmark', v('gk')),
-        if_(ne(v('gh'), v('gc')), [run('enDrop', v('gc'), v('gh'))]),
         set('ge', call('enPos')),
       ], [undo('gk')]),
       run('enBack', v('gp')),
@@ -1045,7 +1078,7 @@ const riBpOf = (rebind: boolean, whole: boolean): Fn => method('riBpIn', [['r', 
         let_('won', call('riList', atR(v('x'), 1), v('d')), 'bool'),
         if_(v('won'), [run('enUnmark', v('k'))], [
           undo('k'),
-          ...(rebind ? [if_(ge(at(v('x'), 9), n(0)), [set('won', call('riRbScan', v('x'), at(v('x'), 9), v('d')))])] : []),
+          ...(rebind ? [if_(ge(at(v('x'), 9), n(0)), [run('enRb', n(1)), set('won', call('riRbScan', v('x'), at(v('x'), 9), v('d'))), run('enRb', n(-1))])] : []),
         ]),
         if_(v('won'), ledWon),
       ]),
@@ -1122,6 +1155,18 @@ const riBarIn = method('riBarIn', [['lo', 'int'], ['hi', 'int']], ['bool'], [
     inc('i'),
   ]),
   ret(fls),
+]);
+// The least bar at or after token p (INF: none).
+const riBarMin = method('riBarMin', [['p', 'int']], ['int'], [
+  let_('nb', rm(RM_NB)),
+  let_('m', n(INF)),
+  let_('i', n(0)),
+  while_(lt(v('i'), v('nb')), [
+    let_('b', call('enRm', add(n(RM_BARS), v('i')))),
+    if_(and(ge(v('b'), v('p')), lt(v('b'), v('m'))), [set('m', v('b'))]),
+    inc('i'),
+  ]),
+  ret(v('m')),
 ]);
 // A required match failed at token p: the attempt's farthest failure.
 const riFail = method('riFail', [['p', 'int']], [], [if_(gt(v('p'), rm(RM_FAIL)), [run('enRmSet', n(RM_FAIL), v('p'))])]);
@@ -1481,6 +1526,15 @@ const riSkip = method('riSkip', [['el', 'int'], ['sync', 'int']], [], [
 // fallback the attempts run again from the previous entry's start (kept by the mark kp), over the
 // entries up to past the failing one; if those fail too, the previous entry is parsed again as it
 // was (its attempt 0) and the fallback skips from the failing one.
+// An entry is first tried as ONE native iteration in its recording form (enIter: a document's
+// parse; it adopts the entry's old row or makes its row): that is attempt 0 of riAttempts when it
+// matches (no bar: no repair fires, the interpreter is the strict one, which builds what the
+// native rule builds), counted as one attempt; when it does not, riAttempts runs as it would have.
+const riIter = method('riIter', [['p', 'int']], ['bool'], [
+  if_(not(call('enIter', v('p'))), [ret(fls)]),
+  run('enRmSet', n(RM_ATT), add(rm(RM_ATT), n(1))),
+  ret(tru),
+]);
 const riTotal = method('riTotal', [], [], [
   run('enRmSet', n(RM_REC), n(1)),
   run('enRmSet', n(RM_ATT), n(0)),
@@ -1495,7 +1549,7 @@ const riTotal = method('riTotal', [], [], [
     while_(ge(call('enPeekKid'), n(0)), [
       let_('p', call('enPos')),
       let_('k', call('enMark')),
-      if_(call('riAttempts', v('el'), v('p')), [
+      if_(or(call('riIter', v('p')), call('riAttempts', v('el'), v('p'))), [
         if_(ge(v('pp'), n(0)), [run('enMarkDrop', n(0))]),
         set('pp', v('p')),
       ], [
@@ -1762,7 +1816,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1): Fn[] {
   return [rejectDiagOf(cooked !== null), repairDiagOf(cooked !== null), diagMessageOf(labels, cooked !== null), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole, measure), ...(measure ? [riRuleInOf(whole, 'riRuleIn'), riMoOpen, riMeasure, riMoWin, riMoFind, riMoKeep, riMoReplay, riMemoOf(verify), ...(verify ? [riMoCheck] : [])] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
-    riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riNat, riUnitOf(whole), riAttempts, riSkip, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...(measure ? MEMO_EXTERNS : []), ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
+    riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...(measure ? MEMO_EXTERNS : []), ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 

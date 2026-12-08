@@ -15,9 +15,9 @@
   "rust": 2
  },
  "html": {
-  "typescript": 488,
-  "go": 488,
-  "rust": 488
+  "typescript": 491,
+  "go": 491,
+  "rust": 491
  },
  "indententries": {
   "typescript": 38,
@@ -30,9 +30,9 @@
   "rust": 457
  },
  "regexjs": {
-  "typescript": 121,
-  "go": 121,
-  "rust": 121
+  "typescript": 122,
+  "go": 122,
+  "rust": 122
  },
  "sfc": {
   "typescript": 298,
@@ -50,7 +50,7 @@
   "rust": 101
  },
  "typescript": {
-  "typescript": 173,
+  "typescript": 174,
   "go": 171,
   "rust": 171
  },

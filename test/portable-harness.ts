@@ -204,7 +204,7 @@ export type TsLib = {
 export type TsTotalDoc = {
   edit(edits: { start: number; end: number; text: string }[]): void; text(): string;
   tokens(): { off: number; end: number; kid: number; lid: number; nl: boolean }[]; lexDiagnostics(): { offset: number; end: number; message: string }[];
-  lexError(): { off: number } | null; align(): { relexed: number; reused: number; streamEq?: boolean } | null;
+  lexError(): { off: number } | null; align(): { relexed: number; reused: number; streamEq?: boolean; treeEq?: boolean } | null;
   root(): unknown; errors(): TsTotal['errors']; strict(): TsTotal['errors'][number] | undefined;
 };
 // A total document's state (the emit option `recovery`: createTotalDoc / NewTotalDoc / TotalDoc),
@@ -226,7 +226,8 @@ export function tsTotalEdit(lib: TsLib, json: string): TotalState[] {
   for (const b of batches) {
     try { d.edit(b.map(([start, end, text]) => ({ start, end, text }))); } catch (e) { if (!editRejected(e)) throw e; }
     const a = d.align()!;
-    out.push(tsTotalState(d, a.relexed, a.streamEq === true, a.reused));
+    // (treeEq: the TypeScript document's own comparison of its tree, diagnostics and strict error with a fresh parseTotal)
+    out.push(tsTotalState(d, a.relexed, a.streamEq === true && a.treeEq !== false, a.reused));
   }
   return out;
 }
