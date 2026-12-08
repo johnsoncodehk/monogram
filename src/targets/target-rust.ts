@@ -4031,12 +4031,23 @@ export const rustTarget = defineParserTarget({
     RS_TOTAL = !!opts.recovery;
     try {
       const lib = emitRustLibrary(ir, buildLexIdPlan(ir), shared, !!opts.recovery);
-      return dropUnreferencedRs(lib + (opts.recovery ? rsLexIntoTotal(lib) + recoveryRegionRust(ir, shared, opts.recovery === 'verify') : '') + (opts.trivia ? triviaRegionRust(ir, shared, !!opts.recovery) : ''));
+      return dropUnreferencedRs(dropUncalledBackRs(lib + (opts.recovery ? rsLexIntoTotal(lib) + recoveryRegionRust(ir, shared, opts.recovery === 'verify') : '') + (opts.trivia ? triviaRegionRust(ir, shared, !!opts.recovery) : '')));
     } finally { RS_TOTAL = false; }
   },
   emitRunner: (opts) => emitRunner(opts),
 });
 
+// The cursor family's `back` is called from many printers (an rd rule's failure path, the longest-match
+// macro, mark's reset, the recognizers, the recovery region): it is kept when the assembled module
+// calls it, as cursorGo decides it in the Go target. A grammar whose rules never undo calls it
+// nowhere (richtokens: the old entry driver was its one caller there, and an uncalled method fails
+// the gates' `-D unused`).
+function dropUncalledBackRs(src: string): string {
+  const def = /\n    \/\/ Move the position back to sp[^\n]*\n    #\[inline\(always\)\]\n    fn back\(&mut self, sp: usize\) \{\n[\s\S]*?\n    \}\n/.exec(src);
+  if (!def) throw new Error('rustTarget: the cursor family\'s back is not printed where expected');
+  const rest = src.slice(0, def.index) + '\n' + src.slice(def.index + def[0].length);
+  return /\.back\(/.test(rest) ? src : rest;
+}
 // The trivia region (EmitOptions.trivia): the skip tokens of a gap between two tokens, from the
 // shared trivia walk (lex-family.ts TRIVIA_FN).
 function triviaRegionRust(ir: ParserIR, shared: SharedAlgorithms, recovery = false): string {
