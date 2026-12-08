@@ -1527,14 +1527,14 @@ function _adopt(r: number, rid: number): void {
 // position after the last. After the edit the builder moves each handle (siteShift: once per edit;
 // a row it refuses ends the run, and is parsed when it is the first).${ENTRY_SITES ? `
 // THE REST OF THE TEXT (rest): an entry-group row after the edit, when this edit has moved no row
-// yet (_rm). The new tokens from here are the old ones from row r and an iteration's parse depends
+// yet (_siteMoved). The new tokens from here are the old ones from row r and an iteration's parse depends
 // on nothing before its first token, so the rest of the parse repeats the old one: every row from r
 // on is taken untested; and nothing is adopted after them (the entry repetition is the last thing a
 // parse runs and never goes back), so no row is marked.
-let _rm = 0;` : ''}
+let _siteMoved = 0;` : ''}
 function _adopt(r: number, rid: number, run: boolean): boolean {
   const ob = _ob!, rows = _oh.length, suf = pos >= _rSuf, moved = suf && (_rTd !== 0 || _rBd !== 0);${ENTRY_SITES ? `
-  const rest = suf && rid === ${ENTRY_GID} && _rm === 0;` : ''}
+  const rest = suf && rid === ${ENTRY_GID} && _siteMoved === 0;` : ''}
   let e = r, end = 0;
   ${ENTRY_SITES ? 'if (rest) e = rows; else ' : ''}for (;;) {
     const o = e * ${SITE_W};
@@ -1544,7 +1544,7 @@ function _adopt(r: number, rid: number, run: boolean): boolean {
       if (how < 0) break;
       const kind = ob[o + 9]! & 3;
       if (how > 0 && kind !== 0) _oh[e] = kind === 1 ? _builder.shift!(_oh[e], _rBd, _rTd) : (_oh[e] as any[]).map((x) => _builder.shift!(x, _rBd, _rTd));${ENTRY_SITES ? `
-      _rm += how;` : ''}
+      _siteMoved += how;` : ''}
     }
     end = ob[o + 1]!; e += ob[o + 3]!;
     if (!run) break;
@@ -1762,7 +1762,7 @@ function siteBegin(st: SiteDoc, old: boolean, prefix: number, sufStart: number, 
   _ob = old ? st.tb : null; _oh = st.th;
   _rPrefix = prefix; _rSuf = sufStart; _rTd = tokDelta; _rBd = byteDelta;
   // (the parse fills the document's spare table: an edit allocates none; siteEnd gives one back)
-  _tb = st.spare; st.spare = _NOROWS; _th = [];${FLAT_SITES ? ' _ra = 0;' : ENTRY_SITES ? ' _rm = 0;' : ''}
+  _tb = st.spare; st.spare = _NOROWS; _th = [];${FLAT_SITES ? ' _ra = 0;' : ENTRY_SITES ? ' _siteMoved = 0;' : ''}
 }
 // After it: an accepted parse's table becomes the document's (the nodes the edit reused are
 // returned); a rejected one leaves the document none.
