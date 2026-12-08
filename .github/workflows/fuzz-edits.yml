@@ -1,7 +1,7 @@
 name: fuzz edits
 
 # Nightly and on demand: the edit fuzzer (test/fuzz-edits.ts) over the grammars of the edit gates,
-# TypeScript target, both generators (raw and valid-keeping), with a seed derived from the date (or
+# TypeScript target (on demand also Go / Rust), both generators (raw and valid-keeping), with a seed derived from the date (or
 # the one given). After every edit of every session the incremental and the total document are
 # compared with a fresh parse; a mismatch fails the run, and its shrunk repro (grammar, text, edits,
 # seed) is in the log and the job summary, with the command that replays it. Not a per-push gate:
@@ -30,6 +30,11 @@ on:
         type: choice
         options: [both, raw, valid]
         default: both
+      targets:
+        description: 'also replay every session through these targets'' total documents (builds their parsers)'
+        type: choice
+        options: [none, go, rust, 'go,rust']
+        default: none
 
 permissions:
   contents: read
@@ -45,6 +50,13 @@ jobs:
         with:
           node-version: 24
 
+      # the same pinned Go as ci.yml, only when a run asks for the Go target (rustc is on the image)
+      - if: contains(inputs.targets, 'go')
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+
       - run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
 
       - name: Fuzz
@@ -54,6 +66,7 @@ jobs:
           IN_SECONDS: ${{ inputs.seconds }}
           IN_GRAMMARS: ${{ inputs.grammars }}
           IN_MODE: ${{ inputs.mode }}
+          IN_TARGETS: ${{ inputs.targets }}
         run: |
           set -o pipefail
           seed=${IN_SEED:-$(date -u +%Y%m%d)}
@@ -61,6 +74,7 @@ jobs:
           case "$IN_GRAMMARS" in *[!a-z0-9,-]*) echo "grammars: letters, digits, - and , only"; exit 1;; esac
           args=(--seed="$seed" --edits="${IN_EDITS:-10000}" --seconds="${IN_SECONDS:-60}" --mode="${IN_MODE:-both}")
           [ -n "$IN_GRAMMARS" ] && args+=(--grammars="$IN_GRAMMARS")
+          case "${IN_TARGETS:-none}" in none) ;; go|rust|go,rust) args+=(--targets="$IN_TARGETS");; *) echo "targets: none, go, rust or go,rust"; exit 1;; esac
           echo "cores: $(nproc); node test/fuzz-edits.ts ${args[*]}"
           status=0
           node test/fuzz-edits.ts "${args[@]}" 2>&1 | tee /tmp/fuzz.log || status=$?
