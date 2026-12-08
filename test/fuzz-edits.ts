@@ -16,7 +16,8 @@
 //          the first whose result a fresh parse accepts is applied (else the last): most edits go
 //          from a valid text to a valid text, where the strict document reuses what it has.
 // A mismatch is shrunk (edits dropped, the first edit folded into the text, chunks of the text
-// removed, while the same kind of mismatch remains) and printed as a REPRO line; the run then exits 1.
+// removed, while the same kind of mismatch remains) and printed as a REPRO line (the first two of a
+// grammar's generator; the run goes on with the next session and counts them all); the run then exits 1.
 //
 //   node test/fuzz-edits.ts [--grammars=a,b] [--mode=raw|valid|both] [--seed=N] [--edits=N]
 //                           [--seconds=S] [--session=N] [--targets=go,rust]
@@ -242,12 +243,12 @@ function unitEdit(rnd: (n: number) => number, P: Pools, lib: TsLib, text: string
 }
 
 // ── the run ──
-type Stats = { kinds: Record<string, number>; sessions: number; edits: number; valid: number; vv: number; reused: number; reusedVv: number; totalReused: number; ms: number; mismatch?: Repro };
+type Stats = { kinds: Record<string, number>; sessions: number; edits: number; valid: number; vv: number; reused: number; reusedVv: number; totalReused: number; ms: number; bad: number; repros: Repro[] };
 function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: number, perSession: number, seconds: number, sessions: Session[]): Stats {
   // one stream per grammar and mode, from the seed
   let st = (seed ^ [...`${g}/${mode}`].reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), 2166136261)) >>> 0;
   const rnd = (n: number) => { st = (Math.imul(st, 1664525) + 1013904223) >>> 0; return Math.floor(st / 4294967296 * n); };
-  const S: Stats = { kinds: {}, sessions: 0, edits: 0, valid: 0, vv: 0, reused: 0, reusedVv: 0, totalReused: 0, ms: 0 };
+  const S: Stats = { kinds: {}, sessions: 0, edits: 0, valid: 0, vv: 0, reused: 0, reusedVv: 0, totalReused: 0, ms: 0, bad: 0, repros: [] };
   const t0ms = Date.now();
   while (S.edits < edits && Date.now() - t0ms < seconds * 1000) {
     S.sessions++;
@@ -260,7 +261,7 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
     }
     const log: Edit[] = [], undo: Edit[] = [];
     let docs: Docs;
-    try { docs = new Docs(lib, t0); } catch (e) { S.mismatch = { grammar: g, mode, seed, t0, log }; console.log(`create THROW ${String(e).slice(0, 300)}`); break; }
+    try { docs = new Docs(lib, t0); } catch (e) { S.bad++; if (S.repros.length < 2) S.repros.push({ grammar: g, mode, seed, t0, log }); console.log(`create THROW ${String(e).slice(0, 300)}`); continue; }
     let ok = freshOf(lib, t0) !== null;
     for (let k = 0; k < perSession && S.edits < edits; k++) {
       let e: Edit, fresh: unknown;
@@ -287,13 +288,13 @@ function fuzz(g: string, lib: TsLib, P: Pools, mode: Mode, seed: number, edits: 
       ok = r.ok;
       if (r.why) {
         console.log(`MISMATCH ${g} ${mode} seed ${seed} session ${S.sessions} edit ${k}: ${r.why}`);
-        const small = shrink(lib, { t0, log }, whyClass(r.why));
-        S.mismatch = { grammar: g, mode, seed, ...small };
+        S.bad++;
+        // the first two mismatching sessions are shrunk and printed; the run goes on with the next session
+        if (S.repros.length < 2) S.repros.push({ grammar: g, mode, seed, ...shrink(lib, { t0, log }, whyClass(r.why)) });
         break;
       }
     }
     sessions.push({ t0, log });
-    if (S.mismatch) break;
   }
   S.ms = Date.now() - t0ms;
   return S;
@@ -337,7 +338,7 @@ const seed = Number(arg('seed') ?? (SMOKE ? 7 : 1)) >>> 0;
 const grammars = SMOKE ? ['javascript'] : (arg('grammars')?.split(',') ?? EDIT_GATE_GRAMMARS);
 const modes: Mode[] = (arg('mode') ?? 'both') === 'both' ? ['raw', 'valid'] : [arg('mode') as Mode];
 const edits = Number(arg('edits') ?? (SMOKE ? 60 : 2000)), perSession = Number(arg('session') ?? 40), seconds = Number(arg('seconds') ?? 1e9);
-const repros: Repro[] = [];
+let bad = 0;
 let nativeBad = 0;
 for (const g of grammars) {
   const { c, p, lib } = await libOf(g);
@@ -347,12 +348,12 @@ for (const g of grammars) {
   for (const mode of modes) {
     const s = fuzz(g, lib, P, mode, seed, edits, perSession, seconds, sessions);
     const per = (n: number, d: number) => (d ? (n / d).toFixed(2) : '-');
-    console.log(`${g.padEnd(20)} ${mode.padEnd(5)} seed ${seed}: ${s.sessions} sessions, ${s.edits} edits in ${(s.ms / 1000).toFixed(1)} s; valid after ${(100 * s.valid / Math.max(1, s.edits)).toFixed(1)}%, valid→valid ${s.vv}; reused per edit strict ${per(s.reused, s.edits)} (valid→valid ${per(s.reusedVv, s.vv)}), total ${per(s.totalReused, s.edits)}${mode === 'valid' ? `; kinds ${Object.entries(s.kinds).sort().map(([k, n]) => `${k} ${n}`).join(', ')}` : ''}${s.mismatch ? '  MISMATCH' : ''}`);
-    if (s.mismatch) {
-      repros.push(s.mismatch);
-      console.log(`  REPRO ${JSON.stringify(s.mismatch)}`);
-      show(lib, s.mismatch);
-      console.log(`  replay: node test/fuzz-edits.ts --replay='${JSON.stringify(s.mismatch).replace(/'/g, "'\\''")}'`);
+    console.log(`${g.padEnd(20)} ${mode.padEnd(5)} seed ${seed}: ${s.sessions} sessions, ${s.edits} edits in ${(s.ms / 1000).toFixed(1)} s; valid after ${(100 * s.valid / Math.max(1, s.edits)).toFixed(1)}%, valid→valid ${s.vv}; reused per edit strict ${per(s.reused, s.edits)} (valid→valid ${per(s.reusedVv, s.vv)}), total ${per(s.totalReused, s.edits)}${mode === 'valid' ? `; kinds ${Object.entries(s.kinds).sort().map(([k, n]) => `${k} ${n}`).join(', ')}` : ''}${s.bad ? `: ${s.bad} MISMATCHING SESSION(S)` : ''}`);
+    bad += s.bad;
+    for (const m of s.repros) {
+      console.log(`  REPRO ${JSON.stringify(m)}`);
+      show(lib, m);
+      console.log(`  replay: node test/fuzz-edits.ts --replay='${JSON.stringify(m).replace(/'/g, "'\\''")}'`);
     }
   }
   for (const r of p.runners.slice(1)) {
@@ -361,5 +362,5 @@ for (const g of grammars) {
     console.log(`  ${g}/${r.label}: ${sessions.reduce((n, S) => n + S.log.length, 0)} edits of the same sessions through the total document in ${((Date.now() - t) / 1000).toFixed(1)} s${bad.length ? `: ${bad.length} MISMATCH\n    ${bad.slice(0, 4).join('\n    ')}` : ''}`);
   }
 }
-if (repros.length || nativeBad) { console.error(`\n✗ edit fuzzer: ${repros.length} mismatching session(s) in TypeScript, ${nativeBad} native mismatch(es)`); process.exit(1); }
+if (bad || nativeBad) { console.error(`\n✗ edit fuzzer: ${bad} mismatching session(s) in TypeScript, ${nativeBad} native mismatch(es)`); process.exit(1); }
 console.log(`\n✓ edit fuzzer: every edited document ≡ a fresh parse (${grammars.length} grammar(s), seed ${seed})`);
