@@ -778,7 +778,9 @@ node list also allows the last fresh parse's count. The reclaim compacts the are
 `src/ir/arena.algo.ts`, authored once for both targets): the live tree is slid to the front in one pass
 down (the live nodes found from the root: a kid's id is below its parent's) and one pass up (each live
 node and its kid range moved to the next free id and slots: kid ranges ascend with the node id), the
-document's row table and root follow, and the edit adopts as any other. A Rust builder that does not
+document's row table and root follow (a row whose handle is a leaf, as an entry group's slot row can be, names a
+token and stays as it is), and the edit adopts as any other; an envtpl session of the edit gate reaches it in Go and
+Rust. A Rust builder that does not
 override `Builder::compact` (default: none) keeps the old reclaim: the edit parses afresh in a new
 builder. A handle held across a reclaim edit was never kept (a parse afresh renumbers every node); a
 compaction renumbers the same way.

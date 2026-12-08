@@ -165,6 +165,8 @@ const calcLongBatches: EditBatch[] = Array.from({ length: 24 }, (_, i) => {
   return [[at, at + 1, String((i * 7 + 3) % 10)]] as EditBatch;
 });
 const envspecLargeInit = 'A=1\n'.repeat(300);
+const envtplRetypeInit = 'A=`x${b}y`\nB=1\n'.repeat(4);
+const envtplRetypeAt = envtplRetypeInit.indexOf('B=1') + 2;
 const envReuseInit = Array.from({ length: 40 }, (_, i) => `K${i}=${i}`).join('\n');
 const envReuseMid = envReuseInit.indexOf('K20=') + 'K20='.length;
 const envReuseFirstEq = envReuseInit.indexOf('=') + 1;
@@ -670,6 +672,10 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: 'A=`x${B}y`\nC=2', batches: [[[6, 7, 'Q']]], fullRelex: true },
     { init: 'A=fn(`a`,\nb)\nB=`q${r}s`', batches: [[[4, 5, '']]], fullRelex: true },
     { init: 'A=1\nB=2', batches: [[[3, 3, '\nC=`z`']]], fullRelex: true },
+    // A digit retyped 24 times: the Go and Rust documents' arena reaches the reclaim rule about every 12 edits and is
+    // compacted (arCompact); every iteration's line break is a slot row whose handle is a leaf, which the compaction
+    // must leave as it is (it panicked on a leaf handle: fc54e0f4).
+    { init: envtplRetypeInit, batches: Array.from({ length: 24 }, (_, i): EditBatch => [[envtplRetypeAt, envtplRetypeAt + 1, String((i + 2) % 10)]]) },
   ],
   regexjs: [
     { init: 'var re = /[a-z]+/i; x / y;', batches: [[[11, 12, '0']]] },

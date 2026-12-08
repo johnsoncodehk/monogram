@@ -10,9 +10,9 @@
   "rust": 779
  },
  "envtpl": {
-  "typescript": 2,
-  "go": 2,
-  "rust": 2
+  "typescript": 10,
+  "go": 10,
+  "rust": 10
  },
  "html": {
   "typescript": 491,
