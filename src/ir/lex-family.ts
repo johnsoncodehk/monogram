@@ -1785,7 +1785,14 @@ export function emitLexTrivia(ir: ParserIR, lowering: Lowering, open = false): s
 // token, and the trivia walk of that gap (gapTries, with the unterminated forms) finds it as the
 // lexer did. So the diagnostics follow the tokens, with nothing stored beside them: an incremental
 // document whose tokens equal a fresh total lex's has its diagnostics too.
+// A token is FLAGGED when it is a character no token begins with (kind and literal 0) or carries a
+// diagnostic (lexDiagOf): a total document keeps the indices of its flagged tokens (lexFlags; the
+// total relex keeps the list, relex-family.ts relexFlagSplice), and its diagnostics are those of the
+// listed tokens and of the gap after the last token (lexDiags), so an edit does not ask every token.
 export const LEX_DIAGS_FN = 'lexDiags';
+export const LEX_FLAGS_FN = 'lexFlags';
+export const LEX_DIAG_OF_FN = 'lexDiagOf';
+export const LEX_FLAGGED_FN = 'lexFlagged';
 // `dk`: the diagnostic kinds (recovery-family.ts DK_*) of an unterminated token and of an invalid escape.
 export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: number; badEscape: number }): string {
   const { sets, fns } = lexScanFamily(ir, true);
@@ -1796,11 +1803,14 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
     if (!f) throw new Error(`lex-family: no scanner ${name}`);
     return f;
   };
-  const tok = (i: Ex, f: 'off' | 'end' | 'kid'): Expr => ({ k: 'tokInt', t: { k: 'at', list: x('toks'), i: x(i) }, f });
-  const push = (a: Ex, b: Ex, kid: Ex, kind: number): Stmt[] => [...pushTriple(out, a, b, kid), { k: 'push', list: out, e: I(kind) }];
+  const tok = (i: Ex, f: 'off' | 'end' | 'kid' | 'lid'): Expr => ({ k: 'tokInt', t: { k: 'at', list: x('toks'), i: x(i) }, f });
+  const push = (a: Ex, b: Ex, kid: Ex, kind: Ex): Stmt[] => [...pushTriple(out, a, b, kid), { k: 'push', list: out, e: x(kind) }];
+  const diag = (kind: number, kid: Ex): Stmt => ({ k: 'return', es: [I(kind), x(kid)] });
+  // What a diagnostic reads: the scanner of its own kind at the token's start (or the template
+  // span after its lead), forward from there; nothing before the start, no other token.
   const checks: Stmt[] = openTokens(ir).filter((t) => !t.skip).map((t, j) => if_(eq('ld_kid', I(kidOf(ids, t.name))), [
     ...inlineFn(fnOf(scannerName(t.name)), ['s', 'ld_a'], `ld_m${j}`, UNSET),
-    if_(ne(`ld_m${j}`, 'ld_b'), push('ld_a', 'ld_b', 'ld_kid', dk.unterm)),
+    if_(ne(`ld_m${j}`, 'ld_b'), [diag(dk.unterm, 'ld_kid')]),
   ]));
   // A template piece that ends the input without its closer (the whole template, or the tail after
   // a hole; a zero-width tail closes a hole still open at the end of input): its span has no end.
@@ -1810,13 +1820,13 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
     const [whole, tail] = tplEndKids(ir, ids);
     for (const [kid, lead] of [[whole!, tpl.open], [tail!, tpl.interpClose]] as const) {
       const span: Expr = call4(TPL_SPAN, 's', add('ld_a', litLen(lead)), ...(tplSpanStrict(tpl) ? [F] : []));
-      checks.push(if_(eq('ld_kid', I(kid)), [if_(lt(span, I(0)), push('ld_a', 'ld_b', I(whole!), dk.unterm))]));
+      checks.push(if_(eq('ld_kid', I(kid)), [if_(lt(span, I(0)), [diag(dk.unterm, I(whole!))])]));
     }
   }
   // An identifier whose escapes spell no IdentifierName (its scanner's lexer error).
   scannedTokens(ir).filter((t) => ir.identLike.includes(t.name)).forEach((t, j) => checks.push(if_(eq('ld_kid', I(kidOf(ids, t.name))), [
     ...inlineFn(fnOf(scannerName(t.name)), ['s', 'ld_a'], `ld_e${j}`, UNSET),
-    if_(lt(`ld_e${j}`, I(-1)), push('ld_a', 'ld_b', 'ld_kid', dk.badEscape)),
+    if_(lt(`ld_e${j}`, I(-1)), [diag(dk.badEscape, 'ld_kid')]),
   ])));
   // The gap after the last token: whitespace and skip tokens, and an unterminated one where it ends.
   const skipKinds = triviaKinds(ir);
@@ -1827,23 +1837,54 @@ export function emitLexDiags(ir: ParserIR, lowering: Lowering, dk: { unterm: num
     while_(lt(p, len('s')), [
       let_(moved, I(0)),
       // (an unterminated one runs to the end of input: the walk ends there)
-      ...gapTries(ir, fns, true, p, moved, 'ld_g', (i, m, opened) => (opened ? push(p, m, I(kidOf(ids, skipKinds[i]!)), dk.unterm) : [])),
+      ...gapTries(ir, fns, true, p, moved, 'ld_g', (i, m, opened) => (opened ? push(p, m, I(kidOf(ids, skipKinds[i]!)), I(dk.unterm)) : [])),
       if_(eq(moved, I(0)), [set(p, add(p, I(1)))]),
     ]),
   ];
+  // (a grammar with nothing to diagnose (no unterminated token, template or escape) has no lexDiagOf and reads no text)
+  const any = checks.length > 0;
+  const diagOf: Fn = {
+    name: LEX_DIAG_OF_FN, doc: 'The lexer diagnostic of the token of kind ld_kid at [ld_a, ld_b) of s, lexed totally: (its diagnostic kind, the kind it names), (-1, 0) when it has none.',
+    // (only an unterminated token's check reads its end)
+    params: [{ name: 's', ty: 'str' }, { name: 'ld_a', ty: 'int' }, { name: openTokens(ir).some((t) => !t.skip) ? 'ld_b' : '_ld_b', ty: 'int' }, { name: 'ld_kid', ty: 'int' }],
+    ret: ['int', 'int'], body: [...checks, { k: 'return', es: [I(-1), I(0)] }],
+  };
+  const flagged: Fn = {
+    name: LEX_FLAGGED_FN, doc: 'Whether token i of s, lexed totally as toks, is flagged: a character no token begins with, or a token with a diagnostic (lexDiagOf).',
+    params: [{ name: any ? 's' : '_s', ty: 'str' }, { name: 'toks', ty: 'toks' }, { name: 'i', ty: 'int' }], ret: ['bool'],
+    body: [
+      if_(and(eq(tok('i', 'kid'), I(0)), eq(tok('i', 'lid'), I(0))), [ret(T)]),
+      ...(any ? [
+        { k: 'letCall', names: ['ld_d', '_'], call: call4(LEX_DIAG_OF_FN, 's', tok('i', 'off'), tok('i', 'end'), tok('i', 'kid')) } as Stmt,
+        ret(ge('ld_d', I(0))),
+      ] : [ret(F)]),
+    ],
+  };
+  const flags: Fn = {
+    name: LEX_FLAGS_FN, doc: 'The flagged tokens of s, lexed totally as toks (lexFlagged): their indices, in order.',
+    params: [{ name: 's', ty: 'str' }, { name: 'toks', ty: 'toks' }], ret: ['ints'],
+    body: [
+      { k: 'let', name: out, ty: 'ints', init: { k: 'newList', ty: 'ints' } },
+      { k: 'for', v: 'i', from: I(0), to: len('toks'), body: [if_(call4(LEX_FLAGGED_FN, 's', 'toks', 'i'), [{ k: 'push', list: out, e: x('i') }])] },
+      ret(out),
+    ],
+  };
   const body: Stmt[] = [
     { k: 'let', name: out, ty: 'ints', init: { k: 'newList', ty: 'ints' } },
-    ...(checks.length ? [{ k: 'for', v: 'i', from: I(0), to: len('toks'), body: [
-      let_('ld_a', tok('i', 'off')), let_('ld_b', tok('i', 'end')), let_('ld_kid', tok('i', 'kid')),
-      ...checks,
+    ...(any ? [{ k: 'for', v: 'ld_j', from: I(0), to: len('flags'), body: [
+      let_('ld_i', { k: 'at', list: x('flags'), i: x('ld_j') }),
+      let_('ld_a', tok('ld_i', 'off')), let_('ld_b', tok('ld_i', 'end')),
+      { k: 'letCall', names: ['ld_d', 'ld_k'], call: call4(LEX_DIAG_OF_FN, 's', 'ld_a', 'ld_b', tok('ld_i', 'kid')) },
+      if_(ge('ld_d', I(0)), push('ld_a', 'ld_b', 'ld_k', 'ld_d')),
     ] } as Stmt] : []),
     ...gap,
     ret(out),
   ];
   const fn: Fn = {
-    name: LEX_DIAGS_FN, doc: 'The lexer diagnostics of s, lexed totally as toks: its unterminated tokens and its identifiers with an invalid escape, (start, end, kid, diagnostic kind) quads, in order.',
-    // A grammar with nothing to diagnose (no unterminated token, template or escape) reads neither.
-    params: [{ name: checks.length || gap.length ? 's' : '_s', ty: 'str' }, { name: checks.length || gap.length ? 'toks' : '_toks', ty: 'toks' }], ret: ['ints'], body,
+    name: LEX_DIAGS_FN, doc: 'The lexer diagnostics of s, lexed totally as toks, whose flagged tokens are flags (lexFlags): its unterminated tokens and its identifiers with an invalid escape, (start, end, kid, diagnostic kind) quads, in order.',
+    params: [{ name: any || gap.length ? 's' : '_s', ty: 'str' }, { name: any || gap.length ? 'toks' : '_toks', ty: 'toks' }, { name: any ? 'flags' : '_flags', ty: 'ints' }], ret: ['ints'], body,
   };
-  return printFns(lowering, [...fns, fn], sets, [], [], (g) => g === fn, false);
+  // (nothing to diagnose: nothing calls lexDiagOf)
+  const own = [...(any ? [diagOf] : []), flagged, flags, fn];
+  return printFns(lowering, [...fns, ...own], sets, [], [], (g) => own.includes(g), false);
 }

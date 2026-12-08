@@ -705,6 +705,18 @@ after the window move by the token delta. A one-character edit of a 271 KB types
 instead of 56442. With validation on, the step also runs the walk (`relexWalkReads`) and compares the
 anchor, and compares the list with a fresh one; a difference is `streamEq` false.
 
+A total document (`createTotalDoc` / `NewTotalDoc` / `TotalDoc::new`) also keeps its FLAGGED tokens in a list beside the
+token lists (`relexFlagSplice`, `src/ir/relex-family.ts`): the indices of the characters no token begins with and of the
+tokens with a lexer diagnostic (an unterminated token, an identifier with an invalid escape; `lexFlags`,
+`src/ir/lex-family.ts`). Whether the text lexed softly is whether the list (or the gap after the last token) holds one,
+and its lexer diagnostics are those of the listed tokens, so an edit of a text without them asks no token outside its
+window. An edit keeps the entries up to the anchor, asks again the listed ones among them and asks the window's tokens,
+and moves the entries after the window by the token delta. A kept unflagged token stays unflagged: its diagnostic's
+re-match is its own match, whose reads the anchor rule proves did not reach the edit; a kept flagged token is asked
+again, because its re-match is its kind's failed attempt before the unterminated form, which the look plan does not
+record. With validation on, the list is compared with a fresh count and the soft flag with the walks over every token
+(`hasUnknownTok`, the lexer diagnostics of every token); a difference is `streamEq` false.
+
 The arena of a Go or Rust document is reclaimed (the edit parses afresh) by one rule, stated at
 `shouldReclaim` in `src/targets/target-go.ts`: a list of the arena longer than four times what the
 tree holds of it now; the node list also allows the last fresh parse's count.
