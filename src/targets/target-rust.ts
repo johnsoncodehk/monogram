@@ -4180,6 +4180,14 @@ ${tplCookedUsed(ir) ? `    fn en_tpl_ck(&mut self, hole: isize) -> bool {
     fn en_reset(&mut self, k: isize) { let (m, h) = self.marks[k as usize]; self.p.reset(m); self.rm.truncate(h); }
     fn en_unmark(&mut self, k: isize) { self.marks.truncate(k as usize); }
     fn en_mark_drop(&mut self, k: isize) { self.marks.remove(k as usize); }
+    // The reuse table under the interpreter (recovery-family.ts ENGINE_EXTERNS): none in this target
+    // yet (the recovering parse keeps no rows; docs/REGIONS.md "Reuse in a broken text", owed for Rust).
+    fn en_tn(&self) -> isize { 0 }
+    fn en_mark_tn(&self, _k: isize) -> isize { 0 }
+    fn en_rows_down(&mut self, _lo: isize, _mid: isize) {}
+    fn en_rb(&mut self, _d: isize) {}
+    fn en_iter(&mut self, _p: isize) -> bool { false }
+    fn en_run(&mut self, _r: isize, _set: isize, _lim: isize) {}
     fn en_rm(&self, i: isize) -> isize { self.rm[i as usize] }
     fn en_rm_set(&mut self, i: isize, v: isize) { self.rm[i as usize] = v; }
     fn en_rm_len(&self) -> isize { self.rm.len() as isize }

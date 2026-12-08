@@ -3864,6 +3864,15 @@ func (rv *recov) enMark() int { rv.marks = append(rv.marks, rv.p.mark()); rv.rmh
 func (rv *recov) enReset(k int) { m := rv.marks[k]; rv.p.back(m.pos); rv.p.scratch = rv.p.scratch[:m.sb]; rv.p.b.Restore(m.nb, m.kb); rv.rm = rv.rm[:rv.rmh[k]] }
 func (rv *recov) enUnmark(k int) { rv.marks = rv.marks[:k]; rv.rmh = rv.rmh[:k] }
 func (rv *recov) enMarkDrop(k int) { rv.marks = append(rv.marks[:k], rv.marks[k+1:]...); rv.rmh = append(rv.rmh[:k], rv.rmh[k+1:]...) }
+// The reuse table under the interpreter (recovery-family.ts ENGINE_EXTERNS): none in this target yet (the
+// recovering parse runs in the builder engine over another arena than the strict tree and keeps no rows;
+// docs/REGIONS.md "Reuse in a broken text", owed for Go).
+func (rv *recov) enTn() int { return 0 }
+func (rv *recov) enMarkTn(k int) int { return 0 }
+func (rv *recov) enRowsDown(lo, mid int) {}
+func (rv *recov) enRb(d int) {}
+func (rv *recov) enIter(p int) bool { return false }
+func (rv *recov) enRun(r, set, lim int) {}
 func (rv *recov) enRm(i int) int { return rv.rm[i] }
 func (rv *recov) enRmSet(i, v int) { rv.rm[i] = v }
 func (rv *recov) enRmLen() int { return len(rv.rm) }
