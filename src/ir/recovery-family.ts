@@ -256,8 +256,9 @@ export const TEXT_EXTERNS: Fn[] = [textExt('litText'), textExt('kindText'), text
 // (RK_WIN, lo, hi: riWin), a token-set test's one token (RK_SET, p, set * 2 + is; RK_SETCTX, p, that
 // shifted left by the context bits, plus the context in force: riWinSet).
 // RM_B0: where the bars of the scope in force begin (a scope inside another keeps the outer one's
-// below its own: riAttempts); RM_CUR: the attempt in force (the measure memo holds one attempt's outcomes).
-export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_B0 = 8, RM_CUR = 9, RM_BARS = 10, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
+// below its own: riAttempts); RM_CUR: the attempt in force (the measure memo holds one attempt's outcomes);
+// RM_D0: the scope in force is in its descent (riAttempts), its descent bars begin at index RM_D0 - 1 (0: it is not).
+export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_B0 = 8, RM_CUR = 9, RM_D0 = 10, RM_BARS = 11, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
 export const ST_CAPPED = 0, ST_FORM = 1, ST_TAIL = 2, ST_CTX = 3;
 // A markup grammar's element-name register (ContainerPlan; the index of the element's name token).
 export const ST_MK = 4;
@@ -1245,6 +1246,8 @@ const riTailOk = method('riTailOk', [], ['bool'], [
   let_('p', call('enPos')),
   let_('f', rm(RM_FAIL)),
   let_('nb', rm(RM_NB)),
+  // (the scope's last resort: in its descent, riAttempts, or its last attempt, which has none)
+  if_(and(eq(rm(RM_D0), n(0)), lt(v('nb'), n(RM_MAX_BARS))), [ret(fls)]),
   ret(and(ge(call('enPeekKid'), n(0)), call('riNear', v('p')), or(bin('le', v('f'), v('p')), and(gt(v('nb'), rm(RM_B0)), bin('le', v('f'), call('enRm', add(n(RM_BARS - 1), v('nb')))))))),
 ]);
 // Whether a repair can fire at token p (riRep, nothing recorded).
@@ -1424,18 +1427,27 @@ const riUnitOf = (whole: boolean): Fn => method('riUnit', [['el', 'int'], ['upto
 // The attempts at one scope: attempt 0 strict, each next one with one more bar; whether one matched
 // (its nodes and repairs kept; a failed one undone). f >= 0: the scope's strict try was made already
 // and failed farthest at f (riLoop, riSepEl): attempt 0 is not run again, the first bar is f.
-// A scope may open inside another's attempt (a repetition's element inside an entry's): its bars are
-// its own (RM_B0: the outer scope's lie below them and fire no repair while it runs; together at most
-// RM_MAX_BARS), and the outer attempt's farthest failure and probe are put back when it ends.
-const riAttemptsOf = (measure: boolean): Fn => method('riAttempts', [['el', 'int'], ['upto', 'int'], ['f', 'int']], ['bool'], [
+// THE DESCENT (ds): when no further bar can be placed (the last attempt failed at its last bar: no
+// repair of this scope gets past that token), the attempts go on with that bar, and every bar after
+// it, a DESCENT bar (RM_D0): a repetition's element that fails exactly at one is a scope of its own
+// inside this one (riLoop, riSepEl: its own attempts, their descent, then that element alone skipped),
+// innermost first, since the element's own repetitions meet the failure before it does. An attempt
+// that fails farther on places the next bar as before, so the repairs of this scope are tried at a
+// token before anything is skipped there. With no such element the attempts end and the caller skips
+// (the outermost instance: a top-level entry).
+// A scope may open inside another's attempt: its bars are its own (RM_B0: the outer scope's lie
+// below them and fire no repair while it runs; together at most RM_MAX_BARS), and the outer
+// attempt's farthest failure, probe and descent are put back when it ends.
+const riAttemptsOf = (measure: boolean, whole: boolean): Fn => method('riAttempts', [['el', 'int'], ['upto', 'int'], ['f', 'int'], ['ds', 'bool']], ['bool'], [
   let_('b0', rm(RM_B0)),
   let_('nb0', rm(RM_NB)),
   let_('f0', rm(RM_FAIL)),
   let_('pr0', rm(RM_PROBE)),
   let_('cur0', rm(RM_CUR)),
+  let_('dz0', rm(RM_D0)),
   // (the measure memo holds one attempt's outcomes: a pass open in the outer attempt reads none of this scope's)
   ...(measure ? [let_('md', n(0)), if_(gt(call('enMoLen'), n(0)), [set('md', mo(n(MO_DEPTH))), run('enMoSet', n(MO_DEPTH), n(0))])] : []),
-  run('enRmSet', n(RM_B0), v('nb0')),
+  run('enRmSet', n(RM_B0), v('nb0')), run('enRmSet', n(RM_D0), n(0)),
   let_('na', n(0)),
   let_('ok', fls, 'bool'),
   // (the try that gave f was this scope's attempt 0)
@@ -1452,13 +1464,29 @@ const riAttemptsOf = (measure: boolean): Fn => method('riAttempts', [['el', 'int
     let_('fa', rm(RM_FAIL)),
     let_('nb', rm(RM_NB)),
     if_(or(lt(v('fa'), n(0)), ge(v('nb'), n(RM_MAX_BARS))), [brk]),
-    if_(and(gt(v('nb'), v('nb0')), bin('le', v('fa'), call('enRm', add(n(RM_BARS - 1), v('nb'))))), [brk]),
-    run('enRmSet', add(n(RM_BARS), v('nb')), v('fa')),
-    run('enRmSet', n(RM_NB), add(v('nb'), n(1))),
+    if_(and(gt(v('nb'), v('nb0')), bin('le', v('fa'), call('enRm', add(n(RM_BARS - 1), v('nb'))))), [
+      // (no further bar: the descent begins, once, at the bar this attempt failed at)
+      if_(or(not(v('ds')), gt(rm(RM_D0), n(0))), [brk]),
+      if_(eq(v('fa'), call('enRm', add(n(RM_BARS - 1), v('nb')))), [run('enRmSet', n(RM_D0), v('nb'))], whole ? [if_(ge(v('el'), n(0)), [brk]), run('enRmSet', n(RM_D0), add(v('nb'), n(1)))] : [brk]),
+    ], [
+      run('enRmSet', add(n(RM_BARS), v('nb')), v('fa')),
+      run('enRmSet', n(RM_NB), add(v('nb'), n(1))),
+    ]),
   ]),
-  run('enRmSet', n(RM_NB), v('nb0')), run('enRmSet', n(RM_B0), v('b0')), run('enRmSet', n(RM_FAIL), v('f0')), run('enRmSet', n(RM_PROBE), v('pr0')), run('enRmSet', n(RM_CUR), v('cur0')),
+  run('enRmSet', n(RM_NB), v('nb0')), run('enRmSet', n(RM_B0), v('b0')), run('enRmSet', n(RM_FAIL), v('f0')), run('enRmSet', n(RM_PROBE), v('pr0')), run('enRmSet', n(RM_CUR), v('cur0')), run('enRmSet', n(RM_D0), v('dz0')),
   ...(measure ? [if_(gt(v('md'), n(0)), [run('riMoFor', v('cur0')), run('enMoSet', n(MO_DEPTH), v('md'))])] : []),
   ret(v('ok')),
+]);
+// Whether token p is a descent bar of the scope in force (riAttempts).
+const riDesc = method('riDesc', [['p', 'int']], ['bool'], [
+  let_('i', sub(rm(RM_D0), n(1))),
+  if_(lt(v('i'), n(0)), [ret(fls)]),
+  let_('nb', rm(RM_NB)),
+  while_(lt(v('i'), v('nb')), [
+    if_(eq(call('enRm', add(n(RM_BARS), v('i'))), v('p')), [ret(tru)]),
+    inc('i'),
+  ]),
+  ret(fls),
 ]);
 // The element step el tried at the position with nothing of the scopes in force: no bar (so no
 // repair), no repetition inside it a scope (RM_REC 2). Whether it matched and consumed; `far`: the
@@ -1484,7 +1512,7 @@ const riStrict = method('riStrict', [['el', 'int']], ['bool', 'int'], [
 // nothing encloses it, the outermost) that begins no element (the strict try does not get past it).
 // el < 0 (the scope is the whole input): every token left. At the end of input: an `$error` node
 // with no children.
-const riSkipOf = (noInner: boolean): Fn => method('riSkip', [['el', 'int'], ['sync', 'int'], ['stop', 'int']], [], [
+const riSkip = method('riSkip', [['el', 'int'], ['sync', 'int'], ['stop', 'int']], [], [
   let_('p0', call('enPos')),
   let_('c', call('enSh')),
   if_(lt(call('enPeekKid'), n(0)), [run('riRepNode', T(TR(0)), n(DK_SKIP), n(0)), ret()]),
@@ -1492,44 +1520,44 @@ const riSkipOf = (noInner: boolean): Fn => method('riSkip', [['el', 'int'], ['sy
   while_(ge(call('enPeekKid'), n(0)), [
     if_(ge(v('el'), n(0)), [
       let_('p1', call('enPos')),
-      let_('far', n(-1)),
-      if_(or(lt(v('sync'), n(0)), call('riSig', v('sync'))), [
-        if_(lt(v('stop'), n(0)), [
-          let_('k', call('enMark')),
-          let_('ok', call('riStep', v('el'), n(0)), 'bool'),
-          let_('p2', call('enPos')),
-          undo('k'),
-          if_(and(v('ok'), gt(v('p2'), v('p1'))), [brk]),
-        ], noInner ? [] : [
-          { k: 'letCall', names: ['ok', 'fa'], call: call('riStrict', v('el')) },
-          if_(v('ok'), [brk]),
-          set('far', v('fa')),
-        ]),
+      let_('beg', or(lt(v('sync'), n(0)), call('riSig', v('sync'))), 'bool'),
+      if_(v('beg'), [
+        let_('k', call('enMark')),
+        let_('ok', call('riStep', v('el'), n(0)), 'bool'),
+        let_('p2', call('enPos')),
+        undo('k'),
+        if_(and(v('ok'), gt(v('p2'), v('p1'))), [brk]),
       ]),
-      if_(and(ge(v('stop'), n(0)), bin('le', v('far'), v('p1')), call('riSig', v('stop'))), [brk]),
+      if_(and(ge(v('stop'), n(0)), call('riSig', v('stop'))), [
+        // (a stop token that begins an element which fails farther on stays inside the `$error`)
+        let_('far', n(-1)),
+        if_(v('beg'), [{ k: 'letCall', names: ['ok2', 'fa'], call: call('riStrict', v('el')) }, set('far', v('fa'))]),
+        if_(bin('le', v('far'), v('p1')), [brk]),
+      ]),
     ]),
     run('enLeafKid'),
   ]),
   run('riErrNode', v('c'), v('p0')),
 ]);
-// The element el of a repetition failed at the position (its try undone; its farthest failure fe),
-// recovering: the repetition is a recovery scope, as the entry rule's is the outermost. The attempts
-// at the element (riAttempts); when none matches and an element came before it (kp >= 0: the mark
-// before it, at token pp, made as pf says: by its try, -1, or by attempts from the failure pf), the
-// look-back: an element may fail because the one before it ended early (an optional part of it failed
-// where the error is: `try {} catch (e) { … finally {}`), so the attempts run again from that
-// element's start over the elements up to past the failing one; if those fail too it is parsed again
-// as it was, and the fallback skips from the failing one (riSkip). The position always advances.
-// Whether the element was repaired (false: skipped, or by the look-back: no element to look back to).
+// The element el of a repetition failed at the position (its try undone; its farthest failure fe)
+// and is a recovery scope: its attempts (riAttempts), then the fallback, the element skipped
+// (riSkip). The outermost repetition's (the only one with kp >= 0) has the look-back between them:
+// an entry may fail because the one before it ended early (an optional part of it failed where the
+// error is: `try {} catch (e) { … finally {}`), so the attempts, and after them their descent, run
+// again from that entry's start (the mark kp, at token pp, the entry made as pf says: by its try,
+// -1, or by attempts from the failure pf) over the entries up to past the failing one; if those
+// fail too it is parsed again as it was. With no entry to look back to the descent follows the
+// element's own attempts. The position always advances.
+// Whether the element's own attempts repaired it (false: skipped, or by the look-back).
 const riLocal = method('riLocal', [['el', 'int'], ['stop', 'int'], ['sync', 'int'], ['fe', 'int'], ['kp', 'int'], ['pp', 'int'], ['pf', 'int'], ['d', 'int']], ['bool'], [
   let_('p0', call('enPos')),
-  if_(call('riAttempts', v('el'), v('p0'), v('fe')), [ret(tru)]),
+  if_(call('riAttempts', v('el'), v('p0'), v('fe'), lt(v('kp'), n(0))), [ret(tru)]),
   let_('ok', fls, 'bool'),
   if_(ge(v('kp'), n(0)), [
     run('enReset', v('kp')),
-    set('ok', call('riAttempts', v('el'), v('p0'), v('fe'))),
+    set('ok', call('riAttempts', v('el'), v('p0'), n(-1), tru)),
     if_(not(v('ok')), [
-      if_(eq(v('pf'), n(-1)), [if_(not(call('riTry', v('el'), v('d'), fls, tru)), [])], [if_(not(call('riAttempts', v('el'), v('pp'), v('pf'))), [])]),
+      if_(eq(v('pf'), n(-1)), [if_(not(call('riTry', v('el'), v('d'), fls, tru)), [])], [if_(not(call('riAttempts', v('el'), v('pp'), v('pf'), tru)), [])]),
     ]),
   ]),
   if_(not(v('ok')), [run('riSkip', v('el'), v('sync'), v('stop'))]),
@@ -1540,49 +1568,36 @@ const riLocal = method('riLocal', [['el', 'int'], ['stop', 'int'], ['sync', 'int
 // termination T1); the native loop never meets one on input it accepts.
 // Recovering, an element that fails where a repair of the scope in force fires (riRep) may follow an
 // extra token: the token becomes an `$error` node and the element is tried after it.
-// Recovering (rec), the repetition is a recovery scope for its elements. THE STOP RULE: where the
-// element fails without getting past its first token (its farthest failure is that token) and the
-// token is in the stop set, or the input ends, the loop ends, nothing skipped: the token belongs to
-// what encloses the repetition, whose scope repairs there (`{ b(); case 2:`: the `}` is missing).
-// Otherwise, where a bar of the scope in force lies AT the element's farthest failure (the failure
-// that scope is repairing is this element's; a bar past it is another reading's, which got farther,
-// and one before it a failure that scope's repairs have passed: `</p` at the end of input is the
-// end tag, not a child that failed at its `/`), the element
-// is a scope of its own (riLocal), and the loop goes on after it; unless the attempt recorded a
-// failure farther on before it reached the element (another reading of these tokens got past the
-// element's reach: `const o = { … a y` leaves `= …` to the declarator list, whose element fails at
-// the `=` the initializer read past). With no bar there the loop ends as
-// a strict one does: the element is a candidate that failed before the failure the scope in force
-// repairs (a wrong reading of the text, which must not be kept by repairing it), or it holds a later
-// failure, where that scope's next attempt puts its next bar. So the scopes nest along the path to
-// the failure, the innermost repetition element that holds it repaired first.
-// The outermost repetition (top: riTotal's, the entry rule's) has no scope around it: every
-// failing element is a scope, and an element that matched nothing counts as failed (every token
-// belongs to the repetition).
-// A mark is kept before the last element (kp; while pp >= 0) for the look-back.
-// noInner (an indent grammar): only the outermost repetition is a scope, as before repetitions were
-// scopes. A repair is a text edit, and in an indent grammar the layout tokens around it (indent,
-// dedent, line break: made by the lexer's indent stack) are the lexer's answer to the text as it
-// was; riLexOk checks that for the repairs of one scope's bars, and with scopes inside scopes the
-// repaired text of 10 yaml inputs no longer lexed to the stream the repairs claim (P10; a skip of
-// layout tokens alone was an `$error` over no text, P4, on 21). OWED: the layout rule for a scope
-// inside another, then this exemption goes.
-const riLoopOf = (noInner: boolean): Fn => method('riLoop', [['el', 'int'], ['g', 'int'], ['stop', 'int'], ['sync', 'int'], ['d', 'int'], ['top', 'bool']], [], [
-  let_('rec', noInner ? and(eq(rm(RM_REC), n(1)), gt(v('d'), n(0)), v('top')) : and(eq(rm(RM_REC), n(1)), gt(v('d'), n(0))), 'bool'),
+// The outermost repetition (top: riTotal's, the entry rule's) has no scope around it: every failing
+// element is a scope (riLocal), and an element that matched nothing counts as failed (every token
+// belongs to the repetition). A mark is kept before the last element (kp; while pp >= 0) for the
+// look-back.
+// Any other repetition ends at an element that fails, as a strict one does, in every attempt: the
+// failure is the attempt's, and where it is the farthest the scope in force puts its next bar there.
+// Only in that scope's DESCENT (riAttempts: its attempts placed their last bar) an element that fails
+// exactly at a descent bar is a scope of its own, and the loop goes on after it. Not where THE STOP
+// RULE ends the loop: the element did not get past its first token and that token is in the stop set
+// (it belongs to what encloses the repetition: `{ b(); case 2:`), or the input ends; and not where
+// the attempt recorded a failure farther on before it reached the element (another reading of these
+// tokens got past the element's reach).
+const riLoop = method('riLoop', [['el', 'int'], ['g', 'int'], ['stop', 'int'], ['sync', 'int'], ['d', 'int'], ['top', 'bool']], [], [
+  let_('rec', and(eq(rm(RM_REC), n(1)), gt(v('d'), n(0))), 'bool'),
   let_('pp', n(-1)),
   let_('pf', n(-1)),
   let_('kp', n(-1)),
   while_(tru, [
     let_('p0', call('enPos')),
     let_('ok', fls, 'bool'),
+    let_('sc', or(v('top'), and(v('rec'), gt(rm(RM_D0), n(0)))), 'bool'),
     let_('f0', rm(RM_FAIL)),
     let_('k', n(-1)),
-    if_(v('rec'), [run('enRmSet', n(RM_FAIL), n(-1)), set('k', call('enMark'))]),
+    if_(v('sc'), [run('enRmSet', n(RM_FAIL), n(-1))]),
+    if_(v('top'), [set('k', call('enMark'))]),
     if_(and(ge(v('g'), n(0)), not(call('enAhead', v('g'), tru))), [run('riFail', v('p0'))], [
       set('ok', call('riTry', v('el'), v('d'), fls, tru)),
     ]),
     let_('fe', rm(RM_FAIL)),
-    run('riFail', v('f0')),
+    if_(v('sc'), [run('riFail', v('f0'))]),
     let_('ex', fls, 'bool'),
     if_(and(not(v('ok')), ge(call('enPeekKid'), n(0)), call('riRep', v('p0'))), [
       let_('ke', call('enMark')),
@@ -1590,27 +1605,26 @@ const riLoopOf = (noInner: boolean): Fn => method('riLoop', [['el', 'int'], ['g'
       if_(v('ok'), [run('enUnmark', v('ke')), set('ex', tru)], [undo('ke')]),
     ]),
     let_('adv', and(v('ok'), gt(call('enPos'), v('p0'))), 'bool'),
-    if_(not(v('rec')), [if_(not(v('adv')), [brk])], [
+    if_(not(v('sc')), [if_(not(v('adv')), [brk])], [
       let_('lf', n(-1)),
       if_(not(v('adv')), [
-        // (the stop rule)
         let_('hi', v('p0')),
         if_(gt(v('fe'), v('p0')), [set('hi', v('fe'))]),
-        if_(or(lt(call('enPeekKid'), n(0)), and(not(v('top')), or(v('ok'), and(bin('le', v('fe'), v('p0')), ge(v('stop'), n(0)), call('riSig', v('stop'))), gt(v('f0'), v('hi')), not(call('riBarIn', v('hi'), v('hi')))))), [
-          if_(ge(v('kp'), n(0)), [run('enUnmark', v('kp'))], [run('enUnmark', v('k'))]),
+        if_(or(lt(call('enPeekKid'), n(0)), and(not(v('top')), or(v('ok'), and(bin('le', v('fe'), v('p0')), ge(v('stop'), n(0)), call('riSig', v('stop'))), gt(v('f0'), v('hi')), not(call('riDesc', v('hi')))))), [
+          if_(v('top'), [if_(ge(v('kp'), n(0)), [run('enUnmark', v('kp'))], [run('enUnmark', v('k'))])]),
           brk,
         ]),
-        if_(v('ok'), [run('enReset', v('k'))]),
+        if_(and(v('top'), v('ok')), [run('enReset', v('k'))]),
         set('adv', call('riLocal', v('el'), v('stop'), v('sync'), v('fe'), v('kp'), v('pp'), v('pf'), v('d'))),
         run('enRmSet', n(RM_FAIL), v('f0')),
         set('lf', v('fe')),
         if_(lt(v('fe'), n(0)), [set('lf', n(-2))]),
-        if_(not(v('adv')), [
+        if_(and(v('top'), not(v('adv'))), [
           if_(ge(v('kp'), n(0)), [run('enUnmark', v('kp'))], [run('enUnmark', v('k'))]),
           set('kp', n(-1)), set('pp', n(-1)),
         ]),
       ]),
-      if_(v('adv'), [
+      if_(and(v('top'), v('adv')), [
         // (the mark before this element is the one kept: the one before it is dropped; none is kept
         // before an element after an extra token, which the look-back could not make again)
         if_(v('ex'), [
@@ -1625,11 +1639,11 @@ const riLoopOf = (noInner: boolean): Fn => method('riLoop', [['el', 'int'], ['g'
   ]),
 ]);
 // An element of a `sep` list (el, the list's stop and sync signatures), as riLoop takes a
-// repetition's: tried; recovering, where it fails past its first token, or at a token outside the
-// stop set, it is a scope of its own (no look-back: the delimiter stands between two elements, so
-// one that ended early leaves a missing delimiter, not a failing element). Whether an element stands.
-const riSepElOf = (noInner: boolean): Fn => method('riSepEl', [['el', 'int'], ['stop', 'int'], ['sync', 'int'], ['d', 'int']], ['bool'], noInner ? [ret(call('riTry', v('el'), v('d'), fls, tru))] : [
-  if_(not(and(eq(rm(RM_REC), n(1)), gt(v('d'), n(0)))), [ret(call('riTry', v('el'), v('d'), fls, tru))]),
+// repetition's: tried; in the descent of the scope in force, where it fails exactly at a descent
+// bar (and neither the stop rule nor a farther failure says otherwise), it is a scope of its own.
+// Whether an element stands.
+const riSepEl = method('riSepEl', [['el', 'int'], ['stop', 'int'], ['sync', 'int'], ['d', 'int']], ['bool'], [
+  if_(not(and(eq(rm(RM_REC), n(1)), gt(v('d'), n(0)), gt(rm(RM_D0), n(0)))), [ret(call('riTry', v('el'), v('d'), fls, tru))]),
   let_('p0', call('enPos')),
   let_('f0', rm(RM_FAIL)),
   run('enRmSet', n(RM_FAIL), n(-1)),
@@ -1638,7 +1652,7 @@ const riSepElOf = (noInner: boolean): Fn => method('riSepEl', [['el', 'int'], ['
   run('riFail', v('f0')),
   let_('hi', v('p0')),
   if_(gt(v('fe'), v('p0')), [set('hi', v('fe'))]),
-  if_(or(v('ok'), lt(call('enPeekKid'), n(0)), and(bin('le', v('fe'), v('p0')), ge(v('stop'), n(0)), call('riSig', v('stop'))), gt(v('f0'), v('hi')), not(call('riBarIn', v('hi'), v('hi')))), [ret(v('ok'))]),
+  if_(or(v('ok'), lt(call('enPeekKid'), n(0)), and(bin('le', v('fe'), v('p0')), ge(v('stop'), n(0)), call('riSig', v('stop'))), gt(v('f0'), v('hi')), not(call('riDesc', v('hi')))), [ret(v('ok'))]),
   if_(not(call('riLocal', v('el'), v('stop'), v('sync'), v('fe'), n(-1), n(-1), n(-1), v('d'))), []),
   run('enRmSet', n(RM_FAIL), v('f0')),
   ret(tru),
@@ -1655,7 +1669,7 @@ const riTotal = method('riTotal', [], [], [
   let_('sync', R(TR(4))),
   let_('sb', call('enSh')),
   if_(lt(v('el'), n(0)), [
-    if_(not(call('riAttempts', n(-1), n(0), n(-1))), [run('riSkip', n(-1), n(-1), n(-1)), run('enWin', v('entry'), v('sb'), n(0), v('sb'))]),
+    if_(not(call('riAttempts', n(-1), n(0), n(-1), tru)), [run('riSkip', n(-1), n(-1), n(-1)), run('enWin', v('entry'), v('sb'), n(0), v('sb'))]),
   ], [
     run('riLoop', v('el'), n(-1), n(-1), v('sync'), n(INF), tru),
     run('enWin', v('entry'), v('sb'), n(0), v('sb')),
@@ -1909,7 +1923,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup = false, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1): Fn[] {
   return [rejectDiagOf(cooked !== null), repairDiagOf(cooked !== null), diagMessageOf(labels, cooked !== null), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole, measure), ...(measure ? [riRuleInOf(whole, 'riRuleIn'), riMoFor, riMoOpen, riMeasure, riMoWin, riMoFind, riMoKeep, riMoReplay, riMemoOf(verify), ...(verify ? [riMoCheck] : [])] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
-    riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riNat, riUnitOf(whole), riAttemptsOf(measure), ...(flags ? [] : [riStrict]), riSkipOf(flags), riLocal, riLoopOf(flags), riSepElOf(flags), riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...(measure ? MEMO_EXTERNS : []), ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
+    riRmDrop, riBarIn, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riNat, riUnitOf(whole), riAttemptsOf(measure, whole), riDesc, riStrict, riSkip, riLocal, riLoop, riSepEl, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...(measure ? MEMO_EXTERNS : []), ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 
