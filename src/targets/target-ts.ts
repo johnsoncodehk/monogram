@@ -6,7 +6,7 @@
 // portable logic surfaces here before Go/Rust are compiled.
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { emitCursorFamily } from '../ir/cursor-family.ts';
-import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, SITE_W, SITE_WORD_SHIFT, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
@@ -843,6 +843,8 @@ let ENTRY_MULTI = false;
 let FLAT_SITES = false;
 // Rows are keyed by the context word (SitePlan.word).
 let SITE_WORD = false;
+// The engine keeps the refused-template-piece register (a total parser of a grammar with a `cooked` template) and rows nest.
+let SITE_TF = false;
 let ENTRY_RULE = '';
 let SITE_FORMS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(), shared: [] };
 // Where the engine accepts engine arm `key` of `rule`: the CST builder's node, or with a shape the
@@ -1470,7 +1472,6 @@ let _tb = _NOROWS;                   // the table of the parse running, ${SITE_W
 let _th: any[] = [];                 // its rows' handles
 let _ob: Int32Array | null = null;   // the document's table before the edit (null: nothing to adopt)
 let _oh: any[] = [];                 // its handles
-${FLAT_SITES ? '' : 'let _oi: number[] = [];              // its start index (siteIndex)'}
 let _rPrefix = 0, _rSuf = 0, _rTd = 0, _rBd = 0;   // the edit: the tokens kept before it, the first new token after it, the token and text deltas
 function siteRoom(rows: number): void {
   const need = rows * ${SITE_W};
@@ -1518,8 +1519,9 @@ function _adopt(r: number, rid: number): void {
   _tn = end; _ra ${ENTRY_MULTI ? '= ra' : '+= count'};
   pos = _tb[end * ${SITE_W} - ${SITE_W - 1}]!;
 }
-` : `// Old row r taken as the node at the position: its rows copied, its slot pushed, the position after
-// it. After the edit the builder moves its handle (siteShift: once per edit).
+` : `// Old row r taken as the node at the position: its rows copied (it and its sub-rows, the rows after
+// it: pre-order), its slot pushed, the position after it. After the edit the builder moves its handle
+// (siteShift: once per edit).
 function _adopt(r: number): boolean {
   const o = r * ${SITE_W}, moved = pos >= _rSuf && (_rTd !== 0 || _rBd !== 0);
   const kind = _ob![o + 9]! & 3;
@@ -1531,8 +1533,8 @@ function _adopt(r: number): boolean {
   }
   const tn = _tn;
   const size = siteCopy(r, tn, moved ? _rTd : 0, moved ? _rBd : 0);
-  for (let k = 0, from = r - size + 1; k < size; k++) _th[tn + k] = _oh[from + k];
-  const q = (tn + size - 1) * ${SITE_W};
+  for (let k = 0; k < size; k++) _th[tn + k] = _oh[r + k];
+  const q = tn * ${SITE_W};
   if (_tb[q + 2]! > maxLook) maxLook = _tb[q + 2]!;
   _slot(h, kind, _tb[q + 4]!, _tb[q + 5]!, pos, _tb[q + 6]!, _tb[q + 7]!);
   _tn = tn + size;
@@ -1548,15 +1550,21 @@ function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number): boolean
     // The old row that starts here is adopted with the run of rows after it (siteRun).
     const r = siteSeek(_oh.length, pos, rid, _rPrefix, _rSuf, _rTd);
     if (r >= 0) { _adopt(r, rid); return true; }` : `
-    const r = siteFind(_oi, pos, rid, _rPrefix, _rSuf, _rTd);
+    const r = siteSeek(_oh.length, pos, rid, _rPrefix, _rSuf, _rTd);
     if (r >= 0 && _adopt(r)) return true;`}
   }
   const s0 = pos, n0 = _n, tn0 = _tn, svM = maxLook, svP = peekEnd;
-  lookReset();
+  lookReset();${FLAT_SITES ? '' : `
+  // (the node's row is slot tn0: taken now, filled below; the rows its parse makes follow it)
+  _tn = tn0 + 1;`}
   const ok = F();
   const ext = Math.max(pos, lookEnd());
-  // An empty node has no row: nothing of it could be adopted.
-  if (ok && pos > s0) {${ENTRY_MULTI ? `
+  // An empty node has no row: nothing of it could be adopted.${SITE_TF ? `
+  // Nor has a node while the refused-piece register (_tf) is at or past its first token: a row stands
+  // for its parse's tree, end and look, not for a piece the parse refused (rejectDiag reads the
+  // register; a run that adopted the row would not have written it). The register only rises, so
+  // below the node's start means no piece of the node was refused, in this parse or before it.` : ''}
+  if (ok && pos > s0${SITE_TF ? ' && _tf < s0' : ''}) {${ENTRY_MULTI ? `
     const k = _n - n0;
     // An iteration that left k != 1 slots: k slot rows (row id 0), then its head row (kind 3, size k + 1).
     if (k !== 1) {
@@ -1570,14 +1578,20 @@ function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number): boolean
       return ok;
     }` : `
     if (_n !== n0 + 1) throw new Error('reuse site: the rule left ' + (_n - n0) + ' slots, not one');`}
-    const sl = n0 * _SW, kind = _sp[sl + 5]!;
+    const sl = n0 * _SW, kind = _sp[sl + 5]!;${FLAT_SITES ? `
     // A node the builder dropped or spliced keeps no sub-rows: its row is adopted whole (the
     // builder's shift moves a one-handle subtree in place, nothing else).
     const tn = kind === 1 ? _tn : tn0;
     siteRow(tn, s0, pos, ext, tn - tn0 + 1, _sp[sl]!, _sp[sl + 1]!, _sp[sl + 3]!, _sp[sl + 4]!, rid, kind);
     _th[tn] = _hs[n0];
     _tn = tn + 1;
-  }
+  }` : `
+    // A node the builder dropped or spliced keeps no sub-rows: its row is adopted whole (the
+    // builder's shift moves a one-handle subtree in place, nothing else).
+    if (kind !== 1) _tn = tn0 + 1;
+    siteRow(tn0, s0, pos, ext, _tn - tn0, _sp[sl]!, _sp[sl + 1]!, _sp[sl + 3]!, _sp[sl + 4]!, rid, kind);
+    _th[tn0] = _hs[n0];
+  } else _tn = tn0;`}
   maxLook = Math.max(svM, svP, ext);
   return ok;
 }
@@ -1703,29 +1717,29 @@ function _sole(i: number): any { return _sp[i * _SW + 5] === 1 ? _hs[i] : (_hs[i
 // The entry rule over toks from token 0 with builder: its root handle, or null (no match, input
 // left over, or a root the builder dropped or spliced into several handles).
 ${sites ? `let _rowsKept = 0;   // the live rows of the last accepted recording parse (the root slot's)
-// A document's table: its rows (null: no tree to adopt from), their handles, its start index (empty in an entry group: its rows are searched).
-type SiteDoc = { tb: Int32Array | null; th: any[]; ti: number[]; spare: Int32Array };
+// A document's table: its rows (null: no tree to adopt from) and their handles.
+type SiteDoc = { tb: Int32Array | null; th: any[]; spare: Int32Array };
 // Before a document's strict parse: it records a table, and adopts from the document's (old) for
 // the edit given by the tokens kept before it, the first new token after it and its deltas.
 function siteBegin(st: SiteDoc, old: boolean, prefix: number, sufStart: number, tokDelta: number, byteDelta: number): void {
   _rec = true;
-  _ob = old ? st.tb : null; _oh = st.th;${FLAT_SITES ? '' : ' _oi = st.ti;'}
+  _ob = old ? st.tb : null; _oh = st.th;
   _rPrefix = prefix; _rSuf = sufStart; _rTd = tokDelta; _rBd = byteDelta;
   // (the parse fills the document's spare table: an edit allocates none; siteEnd gives one back)
   _tb = st.spare; st.spare = _NOROWS; _th = [];${FLAT_SITES ? ' _ra = 0;' : ''}
 }
 // After it: an accepted parse's table becomes the document's (the nodes the edit reused are
 // returned); a rejected one leaves the document none.
-function siteEnd(st: SiteDoc, accepted: boolean, ${FLAT_SITES ? '_nToks' : 'nToks'}: number): number {
+function siteEnd(st: SiteDoc, accepted: boolean): number {
   let reused = 0;
   if (accepted) {
-    ${FLAT_SITES ? 'const idx: number[] = [], adopted = _ra;' : tsTake(['idx', 'adopted'], 'siteIndex', '_rowsKept, nToks')}
+    const adopted = ${FLAT_SITES ? '_ra' : 'siteCount(_rowsKept)'};
     _th.length = _rowsKept;
     // (the table it replaces is the next parse's to fill)
     if (st.tb !== null) st.spare = st.tb;
-    st.tb = _tb; st.th = _th; st.ti = idx; reused = adopted;
-  } else { st.spare = _tb; st.tb = null; st.th = []; st.ti = []; }
-  _rec = false; _ob = null; _oh = [];${FLAT_SITES ? '' : ' _oi = [];'} _tb = _NOROWS; _th = [];
+    st.tb = _tb; st.th = _th; reused = adopted;
+  } else { st.spare = _tb; st.tb = null; st.th = []; }
+  _rec = false; _ob = null; _oh = []; _tb = _NOROWS; _th = [];
   return reused;
 }
 ` : ''}${recovery ? `let _eok = false;   // the last runW: its entry rule matched (rejectOf)
@@ -1777,7 +1791,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
   const validate = opts?.validate === true;${sites ? `
   // Reuse sites: the document's table, kept while the text parses and the builder can shift.
   const recording = typeof builder.shift === 'function';
-  const st: SiteDoc = { tb: null, th: [], ti: [], spare: _NOROWS };` : ''}
+  const st: SiteDoc = { tb: null, th: [], spare: _NOROWS };` : ''}
   let text = src;
   // The document's tokens, twice: the relex metadata (prevToks) and the lexer's tokens the parser reads (tk),
   // one per meta, both made by the scan and by the relex of an edit (relex-family.ts).
@@ -1792,7 +1806,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
     if (recording) siteBegin(st, false, 0, 0, 0, 0);` : ''}
     _src = src;
     root = parseWithToks(tk, builder);${sites ? `
-    if (recording) siteEnd(st, root !== null, prevToks.length);` : ''}
+    if (recording) siteEnd(st, root !== null);` : ''}
     } finally { _busy = false; }
   }
   return {
@@ -1816,7 +1830,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
         prevToks = [];
         tk = [];
         root = null;${sites ? `
-        st.tb = null; st.th = []; st.ti = [];` : ''}
+        st.tb = null; st.th = [];` : ''}
         const lexReject = { oldN, newN: 0, prefix: 0, suffix: 0, relexed: 0, reused: 0 };
         align = validate ? { ...lexReject, streamEq: true, treeEq: isCst ? true : null } : lexReject;
         return null;
@@ -1826,10 +1840,11 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
       _src = text;
       let reused = 0;
       ${sites ? `${FLAT_SITES ? `if (validate && isCst && recording && st.tb !== null && root !== null) assertEntriesVsNodes(st, root as unknown as Node);
+      ` : ENTRY_SITES ? `if (validate && isCst && recording && st.tb !== null && root !== null) assertRowsVsNodes(st, root as unknown as Node);
       ` : ''}// The parse that adopts is the parse: what it rejects is rejected (no second parse).
       if (recording) siteBegin(st, root !== null, prefix, newN - suffix, newN - oldN, text.length - oldText.length);
       ` : ''}const next = parseWithToks(tk, builder);${sites ? `
-      if (recording) reused = siteEnd(st, next !== null, newN);` : ''}
+      if (recording) reused = siteEnd(st, next !== null);` : ''}
       root = next;
       if (validate) {
         _busy = false;
@@ -1871,6 +1886,33 @@ ${SITES ? `function shiftSubtree(n: Cst, byteDelta: number, tokDelta: number): v
   n.offset += byteDelta;
   n.end += byteDelta;
   if ('children' in n) for (const c of n.children) shiftSubtree(c, byteDelta, tokDelta);
+}
+` : ''}${ENTRY_SITES && !FLAT_SITES ? `// validate: the rows against the old tree. The entry group's rows (row id ${ENTRY_GID}): one per root child,
+// in order, partitioning the tokens, each one's handle its child. Every row: its tokens, its look and its
+// sub-rows (the rows after it) inside the row's around it, a one-handle row's span its node's, its node in the tree.
+function assertRowsVsNodes(st: SiteDoc, oldRoot: Node): void {
+  const tb = st.tb!, rows = st.th.length, oldKids = oldRoot.children as Node[];
+  const inTree = new Set<unknown>(), stack: Cst[] = [oldRoot];
+  while (stack.length > 0) { const x = stack.pop()!; inTree.add(x); if ('children' in x) for (const c of x.children) stack.push(c); }
+  let kid = 0, prevEnd = 0;
+  // (the open rows: a row's sub-rows are the size - 1 rows after it)
+  const open: number[] = [];
+  for (let i = 0, o = 0; i < rows; i++, o += ${SITE_W}) {
+    const kind = tb[o + 9]! & 3, size = tb[o + 3]!;
+    while (open.length > 0 && i >= open[open.length - 1]! + tb[open[open.length - 1]! * ${SITE_W} + 3]!) open.pop();
+    if (tb[o]! >= tb[o + 1]! || tb[o + 2]! < tb[o + 1]!) throw new Error('tok span row ' + i);
+    if (size < 1 || i + size > rows || (kind !== 1 && size !== 1)) throw new Error('size row ' + i);
+    if (kind === 1) { const nd = st.th[i] as Node; if (!inTree.has(nd)) throw new Error('row ' + i + ': its node is not in the tree'); if (tb[o + 4] !== nd.offset || tb[o + 5] !== nd.end) throw new Error('span row ' + i); }
+    if (open.length > 0) {
+      const q = open[open.length - 1]!, qo = q * ${SITE_W};
+      if (tb[o]! < tb[qo]! || tb[o + 1]! > tb[qo + 1]! || tb[o + 2]! > tb[qo + 2]! || i + size > q + tb[qo + 3]! || tb[o + 8] === ${ENTRY_GID}) throw new Error('sub-row ' + i + ' outside row ' + q);
+    } else {
+      if (tb[o + 8] !== ${ENTRY_GID} || tb[o] !== prevEnd || kind !== 1 || st.th[i] !== oldKids[kid]) throw new Error('entry row ' + i + ' vs root kid ' + kid);
+      prevEnd = tb[o + 1]!; kid++;
+    }
+    open.push(i);
+  }
+  if (kid !== oldKids.length) throw new Error('entry rows vs root kids: ' + kid + ' vs ' + oldKids.length);
 }
 ` : ''}${FLAT_SITES ? `// validate: the entry group's rows against the old tree: one row per root child, in order, the
 // rows partitioning the tokens, each row's handle and span its child's.
@@ -2301,6 +2343,7 @@ function emitTsLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, r
     ENTRY_MULTI = ENTRY_SITES && ir.sites!.entry!.multi;
     FLAT_SITES = ENTRY_SITES && !hasSites(ir);
     SITE_WORD = SHAPE === null && ir.sites !== null && ir.sites.word;
+    SITE_TF = recovery && SHAPE === null && hasSites(ir) && tplCookedUsed(ir);
     ENTRY_RULE = ir.entry;
     SITES = (hasSites(ir) || ENTRY_SITES) && SHAPE === null;
     SITE_FORMS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
@@ -2669,13 +2712,13 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
   let soft = false;
   let strictOfSoft: { d: Diagnostic } | null = null;${SITES ? `
   // Reuse sites: the table of the strict tree (st.tb null: the tree is not a strict parse's).
-  const st: SiteDoc = { tb: null, th: [], ti: [], spare: _NOROWS };` : ''}
+  const st: SiteDoc = { tb: null, th: [], spare: _NOROWS };` : ''}
   // Parse the document's tokens after the text oldText (oldToks) changed into text: the entries reused.
   const reparse = (${SITES ? 'oldText: string | null, oldN: number, prefix: number, suffix: number' : ''}): number => { _enter(); try {
     strictOfSoft = null;
     soft = false;
     if (err !== null) {${SITES ? `
-      st.tb = null; st.th = []; st.ti = [];` : ''}
+      st.tb = null; st.th = [];` : ''}
       // parseTotal's: no root, and parse()'s error (the strict lex's)
       const e = lexAll(text)[1] ?? err;
       tree = { root: null, errors: [{ offset: e.off, end: Math.max(e.off, e.end), message: lexError(text, e).message }] };
@@ -2683,13 +2726,13 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
     }
     const lexd = lexDiagnostics(text, ts);
     soft = lexd.length > 0 || hasUnknownTok(ts);
-    ${SITES ? `if (soft) { st.tb = null; st.th = []; st.ti = []; }
+    ${SITES ? `if (soft) { st.tb = null; st.th = []; }
     else if (st.tb !== null && oldText !== null) {
       const newN = meta.length;
       siteBegin(st, true, prefix, newN - suffix, newN - oldN, text.length - oldText.length);
     } else siteBegin(st, false, 0, 0, 0, 0);
     ` : ''}tree = parseTotalToks(text, ts, soft, lexd, cstBuilder);${SITES ? `
-    if (!soft) return siteEnd(st, tree.strict === undefined, ts.length);` : ''}
+    if (!soft) return siteEnd(st, tree.strict === undefined);` : ''}
     return 0;
     } finally { _busy = false; }
   };

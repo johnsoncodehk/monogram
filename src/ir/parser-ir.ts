@@ -735,7 +735,9 @@ export type IndentPlan = {
 // when it follows), so its row can be a HEAD row (kind 3) after its slot rows (reuse-family.ts).
 export type EntryGroup = { gid: number; rules: string[]; head: number | null; multi: boolean };
 export const ENTRY_GID = 1, ENTRY_HEAD_GID = 2;
-export type SitePlan = { rules: string[]; refused: { rule: string; why: string }[]; entry: EntryGroup | null; base: number; word: boolean };
+export type SitePlan = { rules: string[]; refused: { rule: string; why: string }[]; entry: EntryGroup | null; base: number; word: boolean;
+  /** TRANSITION (PortableFacts.nestedSites): the nested rows are kept in pre-order (reuse-family.ts). */
+  pre: boolean };
 /** A row's key (its rid cell): the row id plus, in a plan whose rows are keyed by the context word (SitePlan.word), the word shifted by this. */
 export const SITE_WORD_SHIFT = 8;
 const subSteps = (s: Step): Step[][] => {
@@ -776,7 +778,7 @@ function entryGroupOf(rules: RuleIR[], entryName: string): EntryGroup | null {
 function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null, entryName: string, keyed: boolean): SitePlan | null {
   // Nested row ids follow the entry group's (ENTRY_GID, ENTRY_HEAD_GID).
   const base = entry !== null ? ENTRY_HEAD_GID : 0;
-  if (off !== null) return entry !== null ? { rules: [], refused: [], entry, base, word: false } : null;
+  if (off !== null) return entry !== null ? { rules: [], refused: [], entry, base, word: false, pre: keyed } : null;
   const byName = new Map(rules.map((r) => [r.name, r]));
   const rds = rules.filter((r): r is RdRule => r.kind === 'rd');
   // The rules a rule calls (a template token's hole rule included).
@@ -821,7 +823,7 @@ function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null
     return null;
   };
   // The candidates: each rule step in a repetition's body, with the rule whose body holds it.
-  const plan: SitePlan = { rules: [], refused: [], entry, base, word: false };
+  const plan: SitePlan = { rules: [], refused: [], entry, base, word: false, pre: keyed };
   const cands: { step: Step & { t: 'rule' }; inRule: string }[] = [];
   const refuse = (rule: string, w: string): void => { if (!plan.refused.some((x) => x.rule === rule)) plan.refused.push({ rule, why: w }); };
   const find = (steps: Step[], inStar: boolean, inRule: string): void => {
@@ -854,6 +856,18 @@ function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null
     if (!plan.rules.includes(c.step.name)) plan.rules.push(c.step.name);
     c.step.site = base + plan.rules.indexOf(c.step.name) + 1;
   }
+  // The same call in a Pratt rule's repetition carries the mark too, though no recording form runs
+  // there (a Pratt frame calls the plain forms): a marked step is another step to shareSteps, and
+  // the plain forms of a grammar must not depend on which of its repetitions record.
+  const markOnly = (steps: Step[], inStar: boolean): void => {
+    for (const s of steps) {
+      if (s.t === 'rule' && inStar && s.acc === undefined && s.dfix === undefined && plan.rules.includes(s.name)) s.site = base + plan.rules.indexOf(s.name) + 1;
+      if (s.t === 'star') markOnly([s.step], true);
+      else if (s.t === 'seq' || s.t === 'alt') for (const b of subSteps(s)) markOnly(b, inStar);
+      else for (const b of subSteps(s)) markOnly(b, false);
+    }
+  };
+  for (const r of rules) if (r.kind !== 'rd') for (const body of ruleBodies(r)) markOnly(body, false);
   plan.word = plan.rules.some((n) => ctx.has(n));
   return plan.rules.length > 0 || plan.refused.length > 0 || entry !== null ? plan : null;
 }

@@ -20,6 +20,15 @@ const call = (fn: string, ...args: Expr[]): Expr & { k: 'call' } => ({ k: 'call'
 // 4 x the edit mark of an OLD row (1: this edit shifted its handle, 2: an ancestor's shift moved
 // it) plus 16 on a NEW row an edit adopted. The handles are a parallel list each target keeps.
 // Sub-rows exist only under a one-handle row: the builder's shift moves that subtree in place.
+// TWO ROW ORDERS (TRANSITION, land/tree-reuse-nested-stmt; SitePlan.pre). POST-order (the Go and Rust
+// engines' nested tables): a row is written when its site closes, its sub-rows are the size - 1 rows
+// BEFORE it, token end ascends with the row, and the outermost row that starts at a token is found
+// through a per-token index (siteIndex). PRE-order (the TypeScript engine's nested tables): a row's
+// slot is taken when its site opens and filled when it closes, its sub-rows are the size - 1 rows
+// AFTER it, token START ascends with the row, so the outermost row that starts at a token is the
+// first row with start >= the token: one binary search, no index. Exit: every engine in pre-order
+// (an entry group's flat table is in both already); then the post-order functions, the index and
+// this note go, and the flat front end below reads the same table by start.
 const T = { start: 0, end: 1, ext: 2, size: 3, off: 4, endOff: 5, headOff: 6, headEnd: 7, rid: 8, flags: 9 } as const;
 const W = n(SITE_W);
 // A row's first int: 10 r as two shifts (the algorithm IR has no multiplication).
@@ -84,7 +93,7 @@ const siteFind: Fn = {
 // in this edit: its handle was replaced then; or inside a subtree shifted before); -1: do not adopt
 // it (a sub-row was shifted on its own, so shifting this one would move that node twice; or a
 // several-handle row inside a shifted subtree, whose leaf handles the shift may have replaced).
-const siteShift: Fn = {
+const siteShiftOf = (pre: boolean): Fn => ({
   name: 'siteShift',
   doc: '',
   method: true,
@@ -96,22 +105,24 @@ const siteShift: Fn = {
     { k: 'let', name: 'mark', ty: 'int', init: bin('shr', v('f'), n(2)) },
     { k: 'if', c: bin('eq', v('mark'), n(1)), then: [ret(n(0))] },
     { k: 'if', c: bin('eq', v('mark'), n(2)), then: [{ k: 'if', c: bin('eq', v('f'), n(10)), then: [ret(n(-1))] }, ret(n(0))] },
-    { k: 'let', name: 'from', ty: 'int', init: bin('add', bin('sub', v('r'), cell('old', v('o'), T.size)), n(1)) },
-    { k: 'for', v: 'q', from: v('from'), to: v('r'), body: [
+    // (its sub-rows: the rows before it, or in pre-order after it)
+    { k: 'let', name: 'from', ty: 'int', init: pre ? bin('add', v('r'), n(1)) : bin('add', bin('sub', v('r'), cell('old', v('o'), T.size)), n(1)) },
+    { k: 'let', name: 'to', ty: 'int', init: pre ? bin('add', v('r'), cell('old', v('o'), T.size)) : v('r') },
+    { k: 'for', v: 'q', from: v('from'), to: v('to'), body: [
       { k: 'if', c: bin('eq', bin('shr', cell('old', rowAt(v('q')), T.flags), n(2)), n(1)), then: [ret(n(-1))] },
     ] },
-    { k: 'for', v: 'q', from: v('from'), to: v('r'), body: [
+    { k: 'for', v: 'q', from: v('from'), to: v('to'), body: [
       { k: 'let', name: 'fo', ty: 'int', init: bin('add', rowAt(v('q')), n(T.flags)) },
       { k: 'if', c: bin('lt', call('siteOld', v('fo')), n(4)), then: [{ k: 'run', call: call('siteOldSet', v('fo'), bin('add', call('siteOld', v('fo')), n(8))) }] },
     ] },
     setCell('old', v('o'), T.flags, bin('add', v('f'), n(4))),
     ret(n(1)),
   ],
-};
+});
 
 // Old row r and its sub-rows become rows at.. of the new table, moved by the edit's deltas (0 before
 // the edit) and marked adopted; the rows copied.
-const siteCopy: Fn = {
+const siteCopyOf = (pre: boolean): Fn => ({
   name: 'siteCopy',
   doc: '',
   method: true,
@@ -120,7 +131,7 @@ const siteCopy: Fn = {
   body: [
     { k: 'let', name: 'size', ty: 'int', init: cell('old', rowAt(v('r')), T.size) },
     { k: 'run', call: call('siteRoom', bin('add', v('at'), v('size'))) },
-    { k: 'let', name: 'a', ty: 'int', init: rowAt(bin('add', bin('sub', v('r'), v('size')), n(1))) },
+    { k: 'let', name: 'a', ty: 'int', init: rowAt(pre ? v('r') : bin('add', bin('sub', v('r'), v('size')), n(1))) },
     { k: 'let', name: 'b', ty: 'int', init: rowAt(v('at')) },
     { k: 'for', v: '_k', from: n(0), to: v('size'), body: [
       ...[T.start, T.end, T.ext].map((f): Stmt => setCell('tb', v('b'), f, bin('add', cell('old', v('a'), f), v('tokDelta')))),
@@ -133,6 +144,56 @@ const siteCopy: Fn = {
       { k: 'set', name: 'b', e: bin('add', v('b'), W) },
     ] },
     ret(v('size')),
+  ],
+});
+// PRE-order: the old row a site at token `pos` may adopt for row key `rid`, or -1: siteFind's tests,
+// the row found by a binary search on token start over the `rows` old rows (the first row that
+// starts at or after the token: of the rows that start at it, the outermost).
+const siteSeekPre: Fn = {
+  name: 'siteSeek',
+  doc: '',
+  method: true,
+  params: [{ name: 'rows', ty: 'int' }, { name: 'pos', ty: 'int' }, { name: 'rid', ty: 'int' }, { name: 'prefix', ty: 'int' }, { name: 'sufStart', ty: 'int' }, { name: 'tokDelta', ty: 'int' }],
+  ret: ['int'],
+  body: [
+    { k: 'let', name: 'i', ty: 'int', init: v('pos') },
+    { k: 'if', c: bin('ge', v('pos'), v('prefix')), then: [
+      { k: 'if', c: bin('lt', v('pos'), v('sufStart')), then: [ret(n(-1))] },
+      { k: 'set', name: 'i', e: bin('sub', v('pos'), v('tokDelta')) },
+    ] },
+    { k: 'let', name: 'lo', ty: 'int', init: n(0) },
+    { k: 'let', name: 'hi', ty: 'int', init: v('rows') },
+    { k: 'while', c: bin('lt', v('lo'), v('hi')), body: [
+      { k: 'let', name: 'mid', ty: 'int', init: bin('shr', bin('add', v('lo'), v('hi')), n(1)) },
+      { k: 'if', c: bin('lt', cell('old', rowAt(v('mid')), T.start), v('i')), then: [{ k: 'set', name: 'lo', e: bin('add', v('mid'), n(1)) }], else: [{ k: 'set', name: 'hi', e: v('mid') }] },
+    ] },
+    { k: 'if', c: bin('ge', v('lo'), v('rows')), then: [ret(n(-1))] },
+    { k: 'let', name: 'o', ty: 'int', init: rowAt(v('lo')) },
+    { k: 'if', c: bin('or', bin('ne', cell('old', v('o'), T.start), v('i')), bin('ne', cell('old', v('o'), T.rid), v('rid'))), then: [ret(n(-1))] },
+    { k: 'if', c: bin('and', bin('lt', v('pos'), v('prefix')), bin('gt', cell('old', v('o'), T.ext), v('prefix'))), then: [ret(n(-1))] },
+    ret(v('lo')),
+  ],
+};
+// PRE-order: an accepted parse's table becomes the document's: the adopted marks cleared; how many
+// rows the edit adopted (siteIndex without the index).
+const siteCount: Fn = {
+  name: 'siteCount',
+  doc: '',
+  method: true,
+  params: [{ name: 'rows', ty: 'int' }],
+  ret: ['int'],
+  body: [
+    { k: 'let', name: 'adopted', ty: 'int', init: n(0) },
+    { k: 'let', name: 'o', ty: 'int', init: n(T.flags) },
+    { k: 'for', v: '_r', from: n(0), to: v('rows'), body: [
+      { k: 'let', name: 'f', ty: 'int', init: call('siteNew', v('o')) },
+      { k: 'if', c: bin('ge', v('f'), n(16)), then: [
+        { k: 'run', call: call('siteNewSet', v('o'), bin('sub', v('f'), n(16))) },
+        { k: 'set', name: 'adopted', e: bin('add', v('adopted'), n(1)) },
+      ] },
+      { k: 'set', name: 'o', e: bin('add', v('o'), W) },
+    ] },
+    ret(v('adopted')),
   ],
 };
 
@@ -281,7 +342,9 @@ const siteTakeRun: Fn = {
   ],
 };
 
-export const SITE_FNS: Fn[] = [...SITE_EXTERNS, siteRow, siteFind, siteShift, siteCopy, siteMove, siteIndex];
+export const SITE_FNS: Fn[] = [...SITE_EXTERNS, siteRow, siteFind, siteShiftOf(false), siteCopyOf(false), siteMove, siteIndex];
+/** The nested tables' functions in PRE-order (SitePlan.pre). */
+export const SITE_FNS_PRE: Fn[] = [...SITE_EXTERNS, siteRow, siteSeekPre, siteShiftOf(true), siteCopyOf(true), siteMove, siteCount];
 // An entry group's rows are never moved by a longest match (the entry rule has one alternative), have no
 // index, and need no marks (siteShift's, siteCopy's): a row is adopted at most once in an edit and
 // never dropped again, the entry repetition never going back over an iteration, so the engine
@@ -293,7 +356,7 @@ export const entrySiteFns = (multi: boolean): Fn[] => [...SITE_EXTERNS, SITE_TAK
 // The row-table functions of a grammar with reuse sites (nested ones, or an entry group: one or the
 // other), as methods of the engine `lowering` names (the engine prints the five externs).
 export function siteFamilyFns(ir: ParserIR): Fn[] {
-  if (hasSites(ir)) return SITE_FNS;
+  if (hasSites(ir)) return ir.sites!.pre ? SITE_FNS_PRE : SITE_FNS;
   if (!hasEntrySites(ir)) throw new Error(`reuse sites: grammar ${ir.grammarName} has none`);
   return entrySiteFns(ir.sites!.entry!.multi);
 }
