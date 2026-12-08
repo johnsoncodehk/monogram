@@ -1107,11 +1107,12 @@ const riRmDrop = method('riRmDrop', [['a', 'int'], ['b', 'int']], [], [
 // Whether a bar lies in [lo, hi] (one not spent: RM_BF).
 const riBarIn = method('riBarIn', [['lo', 'int'], ['hi', 'int']], ['bool'], [
   let_('nb', rm(RM_NB)),
-  if_(lt(v('lo'), rm(RM_BF)), [set('lo', rm(RM_BF))]),
+  let_('l0', v('lo')),
+  if_(lt(v('l0'), rm(RM_BF)), [set('l0', rm(RM_BF))]),
   let_('i', rm(RM_B0)),
   while_(lt(v('i'), v('nb')), [
     let_('b', call('enRm', add(n(RM_BARS), v('i')))),
-    if_(and(ge(v('b'), v('lo')), bin('le', v('b'), v('hi'))), [ret(tru)]),
+    if_(and(ge(v('b'), v('l0')), bin('le', v('b'), v('hi'))), [ret(tru)]),
     inc('i'),
   ]),
   ret(fls),
