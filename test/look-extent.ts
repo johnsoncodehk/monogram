@@ -23,7 +23,7 @@
 //   - after edit sessions (one or two batches at token boundaries: a token deleted, doubled,
 //     extended, a space inserted before it) — the Doc's entries, prefix kept, middle reparsed
 //     and suffix adopted, against the oracle on the final text.
-// NESTED ROWS (a TS parser whose table also has rows below the entry group: a statement in a block,
+// NESTED ROWS (a TS, Go or Rust document whose table also has rows below the entry group: a statement in a block,
 // a class member; parser-ir.ts SitePlan, the context word in the row key): each such row of a fresh
 // or edited document is held to the same oracle as an entry: the site's rule parsed again alone from
 // the row's first token under the row's context word must succeed, end at the row's end, examine
@@ -290,20 +290,38 @@ fn main() {
             for b in &edits { d.edit(b); }
             ENTS_D
         }));
+        out.push('\\t');
+        out.push_str(&guarded(&|| {
+            let mut d = Doc::<CstBuilder>::new(init.clone());
+            for b in &edits { d.edit(b); }
+            nested_of(&d)
+        }));
         out.push('\\n');
     }
     print!("{}", out);
 }
 `;
 
-// An entry group of reuse sites (Rust: site_iter): the extents are the rows of the document's table
-// (Sites; ext is a row's third int).
+// The Rust document's table (Sites, as Go's siteDoc): the entry group's rows are the entry list; the rows
+// below it (nested sites, pre-order) come apart, each with its key and its node as CST JSON (US / RS
+// separated, as Go's). The two lists come from two runs of the session (a lexer error panics: "-").
 const rustProbe = (src: string): string => {
-  if (!src.includes('\n    fn site_iter(')) throw new Error('probe: the Rust parser has no entry group (site_iter)');
+  if (!src.includes('\n    fn site_iter(') && !src.includes('\n    fn site(')) throw new Error('probe: the Rust parser has no reuse site (site_iter / site)');
+  const id = (o: string) => `(st.tb[${o} + 8] & ${(1 << SITE_WORD_SHIFT) - 1})`;
   return RUST_PROBE.replace('ENTS_D', 'rows_of(&d.st, d.root.is_some())') + `
 fn rows_of<H>(st: &Sites<H>, ok: bool) -> String {
     if !ok { return "-".to_string(); }
-    (0..st.th.len()).map(|r| r * ${SITE_W}).filter(|&o| st.tb[o + 8] != 0).map(|o| format!("{},{},{}", st.tb[o], st.tb[o + 1], st.tb[o + 2])).collect::<Vec<_>>().join(";")
+    (0..st.th.len()).map(|r| r * ${SITE_W}).filter(|&o| { let id = ${id('o')}; id == ${ENTRY_GID} || id == ${ENTRY_HEAD_GID} }).map(|o| format!("{},{},{}", st.tb[o], st.tb[o + 1], st.tb[o + 2])).collect::<Vec<_>>().join(";")
+}
+fn nested_of(d: &Doc<CstBuilder>) -> String {
+    let st = &d.st;
+    if d.root.is_none() || !st.ok { return String::new(); }
+    (0..st.th.len()).filter(|&r| { let o = r * ${SITE_W}; let id = ${id('o')}; id != 0 && id != ${ENTRY_GID} && id != ${ENTRY_HEAD_GID} }).map(|r| {
+        let o = r * ${SITE_W};
+        let mut j = String::new();
+        write_json_arena(&d.b.nodes, &d.b.kids, &d.b.toks, st.th[r], &mut j);
+        format!("{},{},{},{}\\x1f{}", st.tb[o], st.tb[o + 1], st.tb[o + 2], st.tb[o + 8], j)
+    }).collect::<Vec<_>>().join("\\x1e")
 }
 `;
 };
@@ -428,7 +446,9 @@ for (const g of GRAMMARS) {
     if (r.status !== 0 || out.length !== sessions.length + 1) throw new Error(`${bin}: exit ${r.status}, ${out.length - 1} lines for ${sessions.length}\n${(r.stderr ?? '').slice(0, 2000)}`);
     return out;
   };
-  let goNested: ((i: number) => NRow[]) | null = null;
+  // The nested rows of a compiled target's CST document (Go, Rust): per input, US / RS separated.
+  const nativeNested: { label: string; rows: (i: number) => NRow[] }[] = [];
+  const splitRows = (s: string | undefined): NRow[] => (s ?? '') === '' || s === '-' ? [] : s!.split('\x1e').map((r) => { const [h, node] = r.split('\x1f'); const [a, b, c, k] = h!.split(',').map(Number); return [a!, b!, c!, k!, node!] as NRow; });
   if (HAS_GO) {
     const gdir = `${dir}/go`; mkdirSync(gdir, { recursive: true });
     const goSrc = emitParser(grammar, goTarget);
@@ -438,7 +458,7 @@ for (const g of GRAMMARS) {
     cachedGoBuild(['-o', `${gdir}/p`, '.'], { cwd: gdir });
     const out = lines(`${gdir}/p`, goPayload).map((l) => l.split('\t'));
     runners.push({ label: 'go', extOnly: false, out: (i) => out[i]![0]! }, { label: 'go/builder', extOnly: true, out: (i) => out[i]![1]! });
-    goNested = (i) => (out[i]![2] ?? '') === '' ? [] : out[i]![2]!.split('\x1e').map((r) => { const [h, node] = r.split('\x1f'); const [a, b, c, k] = h!.split(',').map(Number); return [a!, b!, c!, k!, node!] as NRow; });
+    nativeNested.push({ label: 'go', rows: (i) => splitRows(out[i]![2]) });
   }
   if (HAS_RUST) {
     const runner = rustTarget.emitRunner?.() ?? '';
@@ -446,13 +466,14 @@ for (const g of GRAMMARS) {
     const rsSrc = emitParser(grammar, rustTarget);
     writeFileSync(`${dir}/main.rs`, rsSrc + runner.replace('\nfn main() {', '\n#[allow(dead_code)]\nfn runner_main() {') + rustProbe(rsSrc));
     cachedRustc([...RUSTC_LINTS, `${dir}/main.rs`, '-o', `${dir}/pr`], { stdio: 'pipe' });
-    const out = lines(`${dir}/pr`, rustPayload);
-    runners.push({ label: 'rust', extOnly: false, out: (i) => out[i]! });
+    const out = lines(`${dir}/pr`, rustPayload).map((l) => l.split('\t'));
+    runners.push({ label: 'rust', extOnly: false, out: (i) => out[i]![0]! });
+    nativeNested.push({ label: 'rust', rows: (i) => splitRows(out[i]![1]) });
   }
 
   const before = failures;
   // The nested rows (TS): each against the row oracle on the final text.
-  let nestedRows = 0, goNestedRows = 0;
+  let nestedRows = 0, nativeRows = 0;
   if (oracle.__oracleRow) {
     for (let i = 0; i < sessions.length; i++) {
       const text = finalText(sessions[i]!), how = sessions[i]!.batches.length ? 'edit' : 'fresh';
@@ -467,27 +488,27 @@ for (const g of GRAMMARS) {
           report({ label: '', extOnly: false, out: () => '' }, label, `${text}${how === 'edit' ? `» after ${JSON.stringify(sessions[i]!.batches)}` : ''} (row key ${key})`, want, got);
         }
       }
-      // Go's nested rows (the direct engine's Doc): the same rows as the TypeScript Doc's, each against the row
-      // oracle, its node compared as a value (two JSON spellings of one CST).
-      if (goNested !== null) {
-        const label = `${g.name}/go/nested/${how}`, at = `${text}${how === 'edit' ? `» after ${JSON.stringify(sessions[i]!.batches)}` : ''}`;
-        // (Go's node spans are UTF-8 byte offsets, the oracle's UTF-16 ones: Go's are mapped)
+      // Go's and Rust's nested rows (Go: the direct engine's Doc; Rust: Doc<CstBuilder>): the same rows as the
+      // TypeScript Doc's, each against the row oracle, its node compared as a value (two JSON spellings of one CST).
+      for (const nt of nativeNested) {
+        const label = `${g.name}/${nt.label}/nested/${how}`, at = `${text}${how === 'edit' ? `» after ${JSON.stringify(sessions[i]!.batches)}` : ''}`;
+        // (their node spans are UTF-8 byte offsets, the oracle's UTF-16 ones: theirs are mapped)
         const u16 = new Map<number, number>();
         for (let k = 0, b = 0; k <= text.length; k++) { u16.set(b, k); const c = text.codePointAt(k); if (c === undefined) break; b += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; if (c >= 0x10000) { k++; } }
         const toU16 = (x: unknown): unknown => (Array.isArray(x) ? x.map(toU16) : x !== null && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, y]) => [k, (k === 'offset' || k === 'end') && typeof y === 'number' ? (u16.get(y) ?? -1) : toU16(y)])) : x);
-        const gr = goNested(i), canon = (j: string, go = false): string => JSON.stringify(sortKeys(go ? toU16(JSON.parse(j)) : JSON.parse(j)));
+        const gr = nt.rows(i), canon = (j: string, go = false): string => JSON.stringify(sortKeys(go ? toU16(JSON.parse(j)) : JSON.parse(j)));
         report({ label: '', extOnly: false, out: () => '' }, `${label}/rows`, at, nestedOf(sessions[i]!, false).map((r) => r.slice(0, 4).join(',')).join(';'), gr.map((r) => r.slice(0, 4).join(',')).join(';'));
         for (const [s0, end, ext, key, node] of gr) {
-          goNestedRows++;
+          nativeRows++;
           let o: [number, number, string] | null;
           try { o = oracle.__oracleRow(text, s0, key); } catch (e) { if (String(e).includes('oracle:')) throw e; o = null; }
           report({ label: '', extOnly: false, out: () => '' }, label, `${at} (row key ${key})`, o === null ? 'no parse' : `${s0},${o[0]},${o[1]} ${canon(o[2])}`, `${s0},${end},${ext} ${canon(node, true)}`);
         }
       }
     }
-  } else if (goNested !== null) {
-    // (a grammar without the row oracle has no nested rows: Go must record none either)
-    for (let i = 0; i < sessions.length; i++) if (goNested(i).length > 0) report({ label: '', extOnly: false, out: () => '' }, `${g.name}/go/nested`, finalText(sessions[i]!), 'no nested row', `${goNested(i).length} nested rows`);
+  } else {
+    // (a grammar without the row oracle has no nested rows: Go and Rust must record none either)
+    for (const nt of nativeNested) for (let i = 0; i < sessions.length; i++) if (nt.rows(i).length > 0) report({ label: '', extOnly: false, out: () => '' }, `${g.name}/${nt.label}/nested`, finalText(sessions[i]!), 'no nested row', `${nt.rows(i).length} nested rows`);
   }
 
   const xfail = EXPECTED_FAIL.filter((x) => x.grammar === g.name);
@@ -511,8 +532,8 @@ for (const g of GRAMMARS) {
   }
   compared += sessions.length * runners.length;
   entriesCompared += ents * runners.length;
-  nestedCompared += nestedRows + goNestedRows;
-  console.log(`  ${failures === before ? '✓' : '✗'} ${g.name}: ${sessions.length} inputs (${sessions.length - srcs.length} edit sessions), ${ents} entries (${past} look past their last token) × ${runners.map((r) => r.label).join(', ')}${nestedRows ? `, ${nestedRows} nested rows (ts, ts/builder)${goNestedRows ? `, ${goNestedRows} (go)` : ''}` : ''}${failures === before ? ' — every extent ≡ oracle' : ` — ${failures - before} mismatches`}`);
+  nestedCompared += nestedRows + nativeRows;
+  console.log(`  ${failures === before ? '✓' : '✗'} ${g.name}: ${sessions.length} inputs (${sessions.length - srcs.length} edit sessions), ${ents} entries (${past} look past their last token) × ${runners.map((r) => r.label).join(', ')}${nestedRows ? `, ${nestedRows} nested rows (ts, ts/builder)${nativeRows ? `, ${nativeRows} (${nativeNested.map((n) => n.label).join(' + ')})` : ''}` : ''}${failures === before ? ' — every extent ≡ oracle' : ` — ${failures - before} mismatches`}`);
 }
 
 console.log(`\nlook-extent: ${compared} parses compared, ${entriesCompared} entry extents, ${nestedCompared} nested rows${failures ? `, ${failures} MISMATCH` : ', all ≡ the oracle'}`);

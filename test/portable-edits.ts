@@ -84,27 +84,17 @@ type EditScenario = {
   maxReused?: number;
   /** Long arena session: assert treeEq after every cumulative batch prefix. */
   longSession?: boolean;
-  /** Rows reused by a target whose code grammars have statement-level reuse sites (NESTED_TARGETS): at least / exactly. */
-  nestedMin?: number;
-  nestedReused?: number;
 };
-// TRANSITION (statement-level reuse sites: docs/REGIONS.md "Reuse sites", Owed): the targets whose
-// javascript / typescript documents reuse statements, class members and switch cases inside an
-// edited top-level statement. The others reuse top-level statements only, so a count of rows
-// reused inside one cannot be one number for all targets. Exit: Go and Rust print the same sites;
-// then `nestedMin` / `nestedReused` become `minReused` / `reused` and this set goes.
-const NESTED_TARGETS = new Set(['typescript', 'go']);
 // Statements nested in one function: an edit in one of them re-parses that one (and the nodes around it).
 const nestLets = (n: number): string => Array.from({ length: n }, (_, i) => `  let v${i} = g(${i});\n`).join('');
 const nestFnInit = `function f() {\n${nestLets(30)}}\nh();\n`;
 const nestClassInit = `class C {\n${Array.from({ length: 20 }, (_, i) => `  m${i}() { a; b; }\n`).join('')}}\nh();\n`;
 const nestSwitchInit = `switch (k) {\n${Array.from({ length: 20 }, (_, i) => `  case ${i}: p(${i}); break;\n`).join('')}}\nh();\n`;
 const NEST_SCENARIOS: EditScenario[] = [
-  // An edit inside one nested statement / class member / switch case: the others are reused (an
-  // engine with top-level rows only reuses `h();`).
-  { init: nestFnInit, batches: [[[nestFnInit.indexOf('g(15)') + 2, nestFnInit.indexOf('g(15)') + 4, '7']]], minReused: 1, nestedMin: 29 },
-  { init: nestClassInit, batches: [[[nestClassInit.indexOf('m10() { a') + 8, nestClassInit.indexOf('m10() { a') + 9, 'x']]], minReused: 1, nestedMin: 19 },
-  { init: nestSwitchInit, batches: [[[nestSwitchInit.indexOf('p(10)') + 2, nestSwitchInit.indexOf('p(10)') + 4, '7']]], minReused: 1, nestedMin: 19 },
+  // An edit inside one nested statement / class member / switch case: the others are reused.
+  { init: nestFnInit, batches: [[[nestFnInit.indexOf('g(15)') + 2, nestFnInit.indexOf('g(15)') + 4, '7']]], minReused: 29 },
+  { init: nestClassInit, batches: [[[nestClassInit.indexOf('m10() { a') + 8, nestClassInit.indexOf('m10() { a') + 9, 'x']]], minReused: 19 },
+  { init: nestSwitchInit, batches: [[[nestSwitchInit.indexOf('p(10)') + 2, nestSwitchInit.indexOf('p(10)') + 4, '7']]], minReused: 19 },
   // MUST NOT REUSE. `*` / `async` typed on or deleted from the enclosing function: its body's
   // statements were parsed under another context word (`yield (a)` / `await (a)` is a call or an
   // operator), so none of them is reused; `d;` outside is.
@@ -115,7 +105,7 @@ const NEST_SCENARIOS: EditScenario[] = [
   // A statement that ends by reading the token after it (no `;`: `a = b` then `c` on the next
   // line): an edit of that token makes it part of the statement, so the row before the edit is
   // not reused although its tokens are unchanged; `d;` `e;` after it and `h();` are.
-  { init: 'function f() {\n  a = b\n  c;\n  d;\n  e;\n}\nh();\n', batches: [[[25, 25, '+']]], minReused: 1, nestedReused: 3 },
+  { init: 'function f() {\n  a = b\n  c;\n  d;\n  e;\n}\nh();\n', batches: [[[25, 25, '+']]], reused: 3 },
 ];
 // Small nested documents for the exhaustive one-character edits (blocks, class bodies, switch
 // cases, bodies of async / generator functions whose statements read differently under another
@@ -848,15 +838,6 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
           if (sc.minReused !== undefined && (a.align.reused === undefined || a.align.reused < sc.minReused)) {
             gate.failures++;
             console.log(`  ${c.grammar}/${r.label}: reused want>=${sc.minReused} got=${JSON.stringify(a.align.reused)}`);
-          }
-          const nested = NESTED_TARGETS.has(r.label);
-          if (nested && sc.nestedMin !== undefined && (a.align.reused ?? -1) < sc.nestedMin) {
-            gate.failures++;
-            console.log(`  ${c.grammar}/${r.label}: reused (nested rows) want>=${sc.nestedMin} got=${JSON.stringify(a.align.reused)}`);
-          }
-          if (nested && sc.nestedReused !== undefined && a.align.reused !== sc.nestedReused) {
-            gate.failures++;
-            console.log(`  ${c.grammar}/${r.label}: reused (nested rows) want=${sc.nestedReused} got=${JSON.stringify(a.align.reused)}`);
           }
           coverage += a.align.reused ?? 0;
           if (sc.maxReused !== undefined && (a.align.reused === undefined || a.align.reused > sc.maxReused)) {
