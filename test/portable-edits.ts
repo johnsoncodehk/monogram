@@ -445,12 +445,14 @@ const ADOPT_BREAK: Record<string, { init: string; batches: EditBatch[] }[]> = {
 //    operand reads a cut token stream).
 // The KEYSTROKE sessions type a statement, a block or an element one character at a time into a text
 // that parses, through every broken state, and delete it again the same way; `reused`: the rows the
-// TypeScript document reused over the session (a recovering parse that adopts nothing reuses fewer).
-const typedAndBack = (name: string, init: string, at: number, typed: string, reused: number): BrokenReuse => ({ name, init, reused, batches: [
+// TypeScript and the Rust document reused over the session (a recovering parse that adopts nothing reuses
+// fewer; the Rust document re-parses afresh where its arena holds too much garbage: shouldReclaim, the
+// TypeScript one never, so the Rust count is lower by those edits' rows).
+const typedAndBack = (name: string, init: string, at: number, typed: string, reused: [number, number]): BrokenReuse => ({ name, init, reused, batches: [
   ...[...typed].map((ch, i): EditBatch => [[at + i, at + i, ch]]),
   ...[...typed].map((_, i): EditBatch => [[at + typed.length - 1 - i, at + typed.length - i, '']]),
 ] });
-type BrokenReuse = { name: string; init: string; batches: EditBatch[]; reused?: number };
+type BrokenReuse = { name: string; init: string; batches: EditBatch[]; reused?: [number, number] };
 const UNSOUND_TS: BrokenReuse[] = [
   { name: "entry run", init: "catch (e) { }\n;\nit(\"n\", function () { a(); const q = k ? 1 : () => { r(); }; });\n", batches: [[[15, 15, "function"]]] },
   { name: "entry shortcuts", init: "x = c ? (y) => { g(); h(); } : z;\nr (const v of xs) { if (v) continue; h(v); }\nasync function* q() { yield await z; }\n", batches: [[[99, 99, "function"]]] },
@@ -463,15 +465,15 @@ const UNSOUND_JS: BrokenReuse[] = [
 const codeKeysInit = 'import { a, b } from "m";\nfunction big(xs) {\n' + Array.from({ length: 12 }, (_, i) => `  let v${i} = f(${i}, xs[${i}]);\n`).join('') + '  return v0;\n}\n'
   + Array.from({ length: 8 }, (_, i) => `const w${i} = () => { g(${i}); };\n`).join('') + 'class K { m() { return 1; } }\ndone();\n';
 const codeKeysAt = codeKeysInit.indexOf('  let v6');
-const codeKeys = (stmt: number, block: number): BrokenReuse[] => [
+const codeKeys = (stmt: [number, number], block: [number, number]): BrokenReuse[] => [
   typedAndBack('a statement typed in a function and deleted', codeKeysInit, codeKeysAt, '  foo(a, [b, 1]).then((r) => r ? 1 : 2);\n', stmt),
   typedAndBack('a block typed in a function and deleted', codeKeysInit, codeKeysAt, '  if (ok) { while (n) { n--; } } else { h(); }\n', block),
 ];
 const htmlKeysInit = '<div class="a" id=\'x\'><p hidden>some text</p><img src="a.png"><ul><li>one<li>two</ul></div>\n'.repeat(12);
 const BROKEN_REUSE: Record<string, BrokenReuse[]> = {
-  typescript: [...UNSOUND_TS, ...codeKeys(1982, 2280)],
-  javascript: [...UNSOUND_JS, ...codeKeys(1982, 2212)],
-  html: [typedAndBack('an element typed between elements and deleted', htmlKeysInit, htmlKeysInit.length / 2, '<section id="s"><p>new <b>text</b></p><br></section>\n', 5532)],
+  typescript: [...UNSOUND_TS, ...codeKeys([1982, 1882], [2280, 2152])],
+  javascript: [...UNSOUND_JS, ...codeKeys([1982, 1883], [2212, 2112])],
+  html: [typedAndBack('an element typed between elements and deleted', htmlKeysInit, htmlKeysInit.length / 2, '<section id="s"><p>new <b>text</b></p><br></section>\n', [5532, 4949])],
 };
 // The same sessions in two targets: equal states (every text here is ASCII: equal offsets). Not the
 // entries reused: each target's equal its own strict Doc's (checked per runner), and the Go and Rust
@@ -891,13 +893,15 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
       got.forEach((st, i) => {
         const b = brokenReuse[i]!;
         if (!st.some((q) => q.p !== null || q.g.length > 0)) tb.push(`broken-text reuse, ${b.name}: no state of the session is a broken text (the row tests nothing)`);
-        if (b.reused === undefined || r.label !== 'typescript') return;
+        // (pinned for the TypeScript and Rust runners; Go's recovering parse keeps no rows yet: docs/REGIONS.md, Owed)
+        if (b.reused === undefined || (r.label !== 'typescript' && r.label !== 'rust')) return;
         const have = st.slice(1).reduce((n, q) => n + Math.max(0, q.u), 0);
         rows += have;
-        if (have !== b.reused) tb.push(`broken-text reuse, ${b.name}: the session reused ${have} rows, recorded ${b.reused}`);
+        const want = b.reused[r.label === 'rust' ? 1 : 0];
+        if (have !== want) tb.push(`broken-text reuse, ${b.name}: the session reused ${have} rows, recorded ${want}`);
       });
       totalStates.push({ label: r.label, kind: 'broken-text reuse', states: got, name: (i) => `broken-text reuse, ${brokenReuse[i]!.name}` });
-      console.log(`  ${c.grammar}/${r.label}: total document: ${brokenReuse.length} sessions through broken texts (one per way a row was once reused wrongly; a statement, a block, an element typed and deleted) ≡ parseTotal after every edit${r.label === 'typescript' ? `, ${rows} rows reused` : ''}${tb.length ? ` (${tb.length} MISMATCH)` : ''}`);
+      console.log(`  ${c.grammar}/${r.label}: total document: ${brokenReuse.length} sessions through broken texts (one per way a row was once reused wrongly; a statement, a block, an element typed and deleted) ≡ parseTotal after every edit${r.label === 'typescript' || r.label === 'rust' ? `, ${rows} rows reused` : ''}${tb.length ? ` (${tb.length} MISMATCH)` : ''}`);
       for (const smp of tb.slice(0, 6)) console.log(`      ${smp}`);
       gate.failures += tb.length;
     }

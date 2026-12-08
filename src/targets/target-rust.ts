@@ -4240,7 +4240,7 @@ ${hasRebind(ir) ? '    fn en_rb(&mut self, d: isize) { self.p.st.rb += d; }\n' :
         if !self.p.st.rec { return false; }
         let (m, tn0) = (self.p.mark(), self.p.st.tn);
         self.p.look_reset();
-        if self.p.site(|p| ${iterBody}, ${ENTRY_GID}, false) && self.p.pos as isize > p { return true; }
+        if self.p.site(|p| ${iterBody.replace(/&mut Self\b/g, "&mut Parser<'a, B>")}, ${ENTRY_GID}, false) && self.p.pos as isize > p { return true; }
         self.p.reset(m); self.p.st.tn = tn0;`}
         false
     }
