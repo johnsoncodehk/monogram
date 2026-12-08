@@ -748,12 +748,20 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   function or class; Rust's plain parse is counted by the profile job, its edit is not). Trigger:
   the first change made for the Rust document alone (lending its token list to the parser instead
   of copying it, the item above): it cannot be judged without this job.
-- A rule call outside a repetition is not a reuse site (a page's first element, html's
-  `opt(alt(Doctype, Element), …)`; the one exception is plan B's head in an entry group), nor is a
-  call whose callee is a Pratt rule; `ParserIR.sites.refused` names each refused call with its
-  reason. Trigger: a measured edit whose re-parsed part is such a call's node (a long call's
-  arguments, an array's elements: the oracle found the Pratt entry calls `Expr` / `Type` to depend
-  on the frame around them, so they need their own proof).
+- A rule call outside a repetition is a reuse site when its callee is a site callee already (a rule
+  some repetition calls: `planSites`, the `cross` pass): the row stands for the callee's parse at its
+  token under its key, whoever calls it, so a node that changes level between two parses (html /
+  the Vue fixtures: an element at the top level and the same element as a `Node` child) is reused
+  where the callee is the same. Two limits. (1) The row searched at a token is the OUTERMOST row
+  there (`siteSeek`): where a wrapper's row and its callee's start at one token (`Node` around
+  `Element`), a site of the callee alone does not find the callee's row under the wrapper's.
+  Trigger: a measured edit that re-parses such a callee (an element moved from a child to the top
+  level). (2) A call outside a repetition whose callee no repetition calls is still no site (html's
+  `opt(alt(Doctype, Element), …)` head when `Element` were not a child callee; plan B's head in an
+  entry group is one), nor is a call whose callee is a Pratt rule; `ParserIR.sites.refused` names
+  each refused call with its reason. Trigger: a measured edit whose re-parsed part is such a call's
+  node (a long call's arguments, an array's elements: the oracle found the Pratt entry calls `Expr`
+  / `Type` to depend on the frame around them, so they need their own proof).
 - STATEMENT-LEVEL reuse sites in code grammars are in every target (`land/tree-reuse-nested-stmt`;
   in Go the direct engine's documents: `NewDoc`, `NewDocWith(*CstBuilder)`, the total document; in
   Rust every `Doc<B>` over a builder with `SUPPORTS_SHIFT` and the total document: Rust has one
