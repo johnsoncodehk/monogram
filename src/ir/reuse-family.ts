@@ -149,13 +149,16 @@ const siteCopyOf = (pre: boolean): Fn => ({
   ],
 });
 // PRE-order: the old row a site at token `pos` may adopt for row key `rid`, or -1: siteFind's tests,
-// the row found by a binary search on token start over the `rows` old rows (the first row that
-// starts at or after the token: of the rows that start at it, the outermost).
+// the row found by a search on token start over the `rows` old rows (the first row that starts at or
+// after the token: of the rows that start at it, the outermost). The parse moves forward, so the search
+// starts at `hint` (the row after the last block adopted): the rows from there are probed 1, 2, 4, ...
+// ahead until one starts at or after the token, and the binary search runs inside the last step; a
+// token before the hint (the parse went back) searches the rows before it.
 const siteSeekPre: Fn = {
   name: 'siteSeek',
   doc: '',
   method: true,
-  params: [{ name: 'rows', ty: 'int' }, { name: 'pos', ty: 'int' }, { name: 'rid', ty: 'int' }, { name: 'prefix', ty: 'int' }, { name: 'sufStart', ty: 'int' }, { name: 'tokDelta', ty: 'int' }],
+  params: [{ name: 'rows', ty: 'int' }, { name: 'pos', ty: 'int' }, { name: 'rid', ty: 'int' }, { name: 'prefix', ty: 'int' }, { name: 'sufStart', ty: 'int' }, { name: 'tokDelta', ty: 'int' }, { name: 'hint', ty: 'int' }],
   ret: ['int'],
   body: [
     { k: 'let', name: 'i', ty: 'int', init: v('pos') },
@@ -165,6 +168,23 @@ const siteSeekPre: Fn = {
     ] },
     { k: 'let', name: 'lo', ty: 'int', init: n(0) },
     { k: 'let', name: 'hi', ty: 'int', init: v('rows') },
+    { k: 'if', c: bin('and', bin('gt', v('hint'), n(0)), bin('ge', cell('old', rowAt(bin('sub', v('hint'), n(1))), T.start), v('i'))), then: [
+      { k: 'set', name: 'hi', e: v('hint') },
+    ], else: [
+      { k: 'set', name: 'lo', e: v('hint') },
+      { k: 'let', name: 'step', ty: 'int', init: n(1) },
+      { k: 'while', c: bin('lt', v('lo'), v('hi')), body: [
+        { k: 'let', name: 'q', ty: 'int', init: bin('sub', bin('add', v('lo'), v('step')), n(1)) },
+        { k: 'if', c: bin('ge', v('q'), v('hi')), then: [{ k: 'break' }] },
+        { k: 'if', c: bin('lt', cell('old', rowAt(v('q')), T.start), v('i')), then: [
+          { k: 'set', name: 'lo', e: bin('add', v('q'), n(1)) },
+          { k: 'set', name: 'step', e: bin('shl', v('step'), n(1)) },
+        ], else: [
+          { k: 'set', name: 'hi', e: v('q') },
+          { k: 'break' },
+        ] },
+      ] },
+    ] },
     { k: 'while', c: bin('lt', v('lo'), v('hi')), body: [
       { k: 'let', name: 'mid', ty: 'int', init: bin('shr', bin('add', v('lo'), v('hi')), n(1)) },
       { k: 'if', c: bin('lt', cell('old', rowAt(v('mid')), T.start), v('i')), then: [{ k: 'set', name: 'lo', e: bin('add', v('mid'), n(1)) }], else: [{ k: 'set', name: 'hi', e: v('mid') }] },

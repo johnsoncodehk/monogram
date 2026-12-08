@@ -1546,7 +1546,8 @@ function _adopt(r: number, rid: number): void {
 // why): before the edit it ends at the first row whose parse read past the prefix; rest: an entry row
 // after the edit, no old row from r on shifted (_rMarked): all rows from r taken.
 let _rMarked = 0;` : ''}
-let _ra = 0, _rFinal = 0;
+// _rHint: the old row after the last block adopted (siteSeek starts there).
+let _ra = 0, _rFinal = 0, _rHint = 0;
 function _adopt(r: number, rid: number, run: boolean): boolean {
   const ob = _ob!, rows = _oh.length, suf = pos >= _rSuf, moved = suf && (_rTd !== 0 || _rBd !== 0);${ENTRY_SITES ? `
   const rest = suf && rid === ${ENTRY_GID} && _rMarked <= r;` : ''}
@@ -1591,6 +1592,7 @@ function _adopt(r: number, rid: number, run: boolean): boolean {
   pos = last;
   maxLook = look;
   _tn = tn + count;
+  _rHint = e;
   return true;
 }
 `}// A site's call F of row id rid (a rule's recording form; in an entry group one iteration of the
@@ -1602,7 +1604,7 @@ function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number${FLAT_SIT
     // The old row that starts here is adopted with the run of rows after it (siteRun).
     const r = siteSeek(_oh.length, pos, rid, _rPrefix, _rSuf, _rTd);
     if (r >= 0) { _adopt(r, rid); return true; }` : `
-    const r = siteSeek(_oh.length, pos, rid, _rPrefix, _rSuf, _rTd);
+    const r = siteSeek(_oh.length, pos, rid, _rPrefix, _rSuf, _rTd, _rHint);
     if (r >= 0 && _adopt(r, rid, run)) return true;`}
   }
   const s0 = pos, n0 = _n, tn0 = _tn, svM = maxLook, svP = peekEnd;
@@ -1778,7 +1780,7 @@ function siteBegin(st: SiteDoc, old: boolean, prefix: number, sufStart: number, 
   _ob = old ? st.tb : null; _oh = st.th;
   _rPrefix = prefix; _rSuf = sufStart; _rTd = tokDelta; _rBd = byteDelta;
   // (the parse fills the document's spare table: an edit allocates none; siteEnd gives one back)
-  _tb = st.spare; st.spare = _NOROWS; _th = []; _ra = 0;${FLAT_SITES ? '' : ` _rFinal = 0;${ENTRY_SITES ? ' _rMarked = 0;' : ''}`}
+  _tb = st.spare; st.spare = _NOROWS; _th = []; _ra = 0;${FLAT_SITES ? '' : ` _rFinal = 0; _rHint = 0;${ENTRY_SITES ? ' _rMarked = 0;' : ''}`}
 }
 // After it: an accepted parse's table becomes the document's (the nodes the edit reused are
 // returned); a rejected one leaves the document none.

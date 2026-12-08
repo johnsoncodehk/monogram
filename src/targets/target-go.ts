@@ -1943,7 +1943,8 @@ type siteTab struct {
 	tn int
 	ob, oh []int32
 	ra int${FLAT_SITES ? '' : `
-	rFinal int${ENTRY_SITES ? '\n\trMarked int // the end of the furthest old block siteShift marked in this edit (siteAdopt\'s rest)' : ''}`}
+	rFinal int${ENTRY_SITES ? '\n\trMarked int // the end of the furthest old block siteShift marked in this edit (siteAdopt\'s rest)' : ''}
+	rHint int // the old row after the last block adopted (siteSeek starts there)`}
 	rPrefix, rSuf, rTd, rBd int
 }
 func (t *siteTab) siteRoom(rows int) {
@@ -1966,7 +1967,7 @@ func (t *siteTab) siteBegin(st *siteDoc, old bool, prefix, sufStart, tokDelta, b
 	if old && st.ok { t.ob, t.oh = st.tb, st.th }
 	t.rPrefix, t.rSuf, t.rTd, t.rBd = prefix, sufStart, tokDelta, byteDelta
 	t.tb, t.th, t.tn = st.freeTb[:cap(st.freeTb)], st.freeTh[:cap(st.freeTh)], 0
-	t.ra = 0${FLAT_SITES ? '' : `; t.rFinal = 0${ENTRY_SITES ? '; t.rMarked = 0' : ''}`}
+	t.ra = 0${FLAT_SITES ? '' : `; t.rFinal, t.rHint = 0, 0${ENTRY_SITES ? '; t.rMarked = 0' : ''}`}
 	st.freeTb, st.freeTh = nil, nil
 }
 // After it: an accepted parse's table becomes the document's (the nodes the edit reused are
@@ -2115,7 +2116,7 @@ func (p *engine) site(F func() bool, rid int, run bool) bool {${SITE_WORD ? `
 	// (the row's key: the row id and the context word the node is parsed under: its parse reads it)
 	rid |= int(p.ctx) << ${SITE_WORD_SHIFT}` : ''}
 	if p.ob != nil {
-		if r := p.siteSeek(len(p.oh), p.pos, rid, p.rPrefix, p.rSuf, p.rTd); r >= 0 && p.siteAdopt(r, rid, run) { return true }
+		if r := p.siteSeek(len(p.oh), p.pos, rid, p.rPrefix, p.rSuf, p.rTd, p.rHint); r >= 0 && p.siteAdopt(r, rid, run) { return true }
 	}
 	s0, sb, tn0, svM, svP := p.pos, len(p.scratch), p.tn, p.maxLook, p.peekEnd
 	p.lookReset()
@@ -2233,7 +2234,7 @@ func (p *engine) siteAdopt(r, rid int, run bool) bool {
 	// (moved after the push: a call in its loop keeps nothing in registers)
 	if rest && moved { for _, h := range p.scratch[k0:] { shiftHandle(p.nodes, &p.kids, h, bd, td) } }` : ''}
 	if look > p.maxLook { p.maxLook = look }
-	p.pos, p.tn = last, tn+count
+	p.pos, p.tn, p.rHint = last, tn+count, e
 	return true
 }
 // validate: the rows against the old tree. Every row: its tokens and look, its sub-rows (the rows after
@@ -2675,7 +2676,7 @@ const siteIterGoW = (recv: string): string => `// One iteration of the entry rep
 // that starts here adopted with the run of rows after it, or the iteration parsed and its row made.
 func (p *${recv}) siteIterW(F func() bool, rid int) bool {
 \tif p.ob != nil {
-\t\tif r := p.siteSeek(len(p.oh), p.pos, rid, p.rPrefix, p.rSuf, p.rTd); r >= 0 { p.siteAdoptRunW(r, rid); return true }
+\t\tif r := p.siteSeek(len(p.oh), p.pos, rid, p.rPrefix, p.rSuf, p.rTd${FLAT_SITES ? '' : ', p.rHint'}); r >= 0 { p.siteAdoptRunW(r, rid); return true }
 \t}
 \ts0, sb, svM, svP := p.pos, len(p.scratch), p.maxLook, p.peekEnd
 \tp.lookReset()
@@ -2723,7 +2724,8 @@ func (p *${recv}) siteAdoptRunW(r, rid int) {${FLAT_SITES ? `
 \tfor e < rows && (e == r || (ob[e*${SITE_W}] == end && int(ob[e*${SITE_W}+8]) == rid && (suf || int(ob[e*${SITE_W}+2]) <= p.rPrefix))) { end = ob[e*${SITE_W}+1]; e++ }
 \tcount, tn, td, bd := e-r, p.tn, 0, 0
 \tif suf { td, bd = p.rTd, p.rBd }
-\tp.siteTakeRows(r, tn, count, td, bd, 0, true)`}
+\tp.siteTakeRows(r, tn, count, td, bd, 0, true)
+\tp.rHint = e`}
 \ths := p.th[tn : tn+count]
 \tcopy(hs, p.oh[r:r+count])
 \tvar sh Shifter
