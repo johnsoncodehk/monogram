@@ -259,7 +259,7 @@ fn main() {
         out.push_str(&guarded(&|| {
             let mut d = Doc::<CstBuilder>::new(init.clone());
             for b in &edits { d.edit(b); }
-            ents(&d.entries, d.root.is_some())
+            ENTS_D
         }));
         out.push('\\n');
     }
@@ -267,6 +267,16 @@ fn main() {
 }
 `;
 
+// An entry group of reuse sites (Rust: site_iter): the extents are the rows of the document's table
+// (Sites; ext is a row's third int).
+const rustProbe = (src: string): string => (src.includes('\n    fn site_iter(')
+  ? RUST_PROBE.replace(/\nfn ents\([\s\S]*?\n}\n/, '\n').replace('ENTS_D', 'rows_of(&d.st, d.root.is_some())') + `
+fn rows_of<H>(st: &Sites<H>, ok: bool) -> String {
+    if !ok { return "-".to_string(); }
+    (0..st.th.len()).map(|r| { let o = r * ${SITE_W}; format!("{},{},{}", st.tb[o], st.tb[o + 1], st.tb[o + 2]) }).collect::<Vec<_>>().join(";")
+}
+`
+  : RUST_PROBE.replace('ENTS_D', 'ents(&d.entries, d.root.is_some())'));
 /** UTF-16 edit batches → the UTF-8 byte offsets go/rust Doc.edit takes. */
 function toUtf8(s: Session): Session {
   const u8 = (t: string, i: number) => Buffer.byteLength(t.slice(0, i), 'utf8');
@@ -404,7 +414,8 @@ for (const g of GRAMMARS) {
   if (HAS_RUST) {
     const runner = rustTarget.emitRunner?.() ?? '';
     if (!runner.includes('\nfn main() {')) throw new Error('rust runner: no main to replace');
-    writeFileSync(`${dir}/main.rs`, emitParser(grammar, rustTarget) + runner.replace('\nfn main() {', '\n#[allow(dead_code)]\nfn runner_main() {') + RUST_PROBE);
+    const rsSrc = emitParser(grammar, rustTarget);
+    writeFileSync(`${dir}/main.rs`, rsSrc + runner.replace('\nfn main() {', '\n#[allow(dead_code)]\nfn runner_main() {') + rustProbe(rsSrc));
     cachedRustc([...RUSTC_LINTS, `${dir}/main.rs`, '-o', `${dir}/pr`], { stdio: 'pipe' });
     const out = lines(`${dir}/pr`, rustPayload);
     runners.push({ label: 'rust', extOnly: false, out: (i) => out[i]! });

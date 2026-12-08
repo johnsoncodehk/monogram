@@ -80,10 +80,6 @@ type EditScenario = {
   minReused?: number;
   /** Exact reused count — all targets. */
   reused?: number;
-  // TRANSITION: the exact count in a target that prints the entry group of reuse sites (TypeScript,
-  // Go), where it differs from the old top-level mechanism's `reused` (Rust). Exit: Rust moves in
-  // the next step of land/tree-reuse-unify; then this value becomes `reused` and the field goes.
-  reusedSites?: number;
   /** Reused must be strictly less than this (lookahead / ext gate) — all targets. */
   maxReused?: number;
   /** Long arena session: assert treeEq after every cumulative batch prefix. */
@@ -446,10 +442,10 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     { init: calcReuseInit, batches: [[[calcReuseMid, calcReuseMid + 1, '9']], [[calcReuseMid, calcReuseMid + 1, '8']]], minReused: 30 },
     // Boundary-hit must be exact (===): merging b;c via `;`→`+` lands on `d`; a `>=` mutant would adopt too early.
     { init: 'a;\nb;\nc;\nd;', batches: [[[4, 5, '+']]] },
-    // Mid overshoot past the suffix candidates (`c;` and `d;` merge into the last entry). The old
-    // top-level mechanism gives up and parses afresh (reused 0); the entry group keeps the two prefix
-    // rows `a;` `b;` (reused 2). Either way ≡ fresh.
-    { init: 'a;\nb;\nc;\nd;', batches: [[[7, 8, '+']]], reused: 0, reusedSites: 2 },
+    // Mid overshoot past the suffix candidates (`c;` and `d;` merge into the last entry): the entry
+    // group keeps the two prefix rows `a;` `b;` (reused 2; the old top-level mechanism gave up and
+    // parsed afresh, reused 0). ≡ fresh.
+    { init: 'a;\nb;\nc;\nd;', batches: [[[7, 8, '+']]], reused: 2 },
     // A rejected text between accepted ones, then an edit that makes one statement two: the
     // document's reuse state after a rejection is no state of an earlier tree (a row table that
     // the next parse both read and filled lost `d;` and `f;` here: reused 2).
@@ -784,7 +780,7 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
             gate.failures++;
             console.log(`  ${c.grammar}/${r.label}: reused field missing got=${JSON.stringify(a.align)}`);
           }
-          const wantReused = (r.label === 'typescript' || r.label === 'go') && sc.reusedSites !== undefined ? sc.reusedSites : sc.reused;
+          const wantReused = sc.reused;
           if (wantReused !== undefined && a.align.reused !== wantReused) {
             gate.failures++;
             console.log(`  ${c.grammar}/${r.label}: reused want=${wantReused} got=${JSON.stringify(a.align.reused)}`);
