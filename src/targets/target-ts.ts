@@ -1831,7 +1831,9 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
   let text = src;
   // The document's tokens, twice: the relex metadata (prevToks) and the lexer's tokens the parser reads (tk),
   // one per meta, both made by the scan and by the relex of an edit (relex-family.ts).
-  let [prevToks, tk, lexErr] = scanMetaToks(src);
+  let [prevToks, tk, lexErr] = scanMetaToks(src);${tsTarget.shared.relexTakes(ir) ? `
+  // the long readers of the relex (relex-family.ts relexLookSplice), kept with the token lists
+  let look: number[] = [];` : ''}
   let align: Align | null = null;
   let root: H | null = null;
   // A text that does not lex: the state an edit to it leaves (no tokens, no tree; the next edit
@@ -1857,14 +1859,16 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
       // A lexer error (the generator's docRuntime): the text's own. A malformed edit throws
       // (checkEdits) before anything changes; the relex then changes the two lists in place, and
       // gives the alignment (alignOk: with validate, that it is the computed one).
-      const [nextText, nextToks, nextTk, relexed, prefix, suffix, alignOk, nextErr] = ${tsTarget.shared.relexEdits(ir, { text: 'oldText', toks: 'prevToks', toksRead: 'prevToks', tk: 'tk', edits: 'edits', check: 'validate' })};
+      const [nextText, nextToks, nextTk, ${tsTarget.shared.relexTakes(ir) ? 'nextLook, ' : ''}relexed, prefix, suffix, alignOk, nextErr] = ${tsTarget.shared.relexEdits(ir, { text: 'oldText', toks: 'prevToks', toksRead: 'prevToks', tk: 'tk', look: 'look', edits: 'edits', check: 'validate' })};
       text = nextErr === null ? nextText : applyEdits(oldText, edits);
       prevToks = nextToks;
-      tk = nextTk;
+      tk = nextTk;${tsTarget.shared.relexTakes(ir) ? `
+      look = nextLook;` : ''}
       lexErr = nextErr;
       if (lexErr !== null) {
         prevToks = [];
-        tk = [];
+        tk = [];${tsTarget.shared.relexTakes(ir) ? `
+        look = [];` : ''}
         root = null;${sites ? `
         st.tb = null; st.th = [];` : ''}
         const lexReject = { oldN, newN: 0, prefix: 0, suffix: 0, relexed: 0, reused: 0 };
@@ -2741,7 +2745,9 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
   let text = src;
   // the tokens twice, as in createDoc: the relex metadata and the total lex's tokens (ts)
   let [meta, ts, err] = scanMetaToksTotal(src);
-  if (err !== null) { meta = []; ts = []; }
+  if (err !== null) { meta = []; ts = []; }${shared.relexTakes(ir) ? `
+  // the long readers of the relex (relex-family.ts relexLookSplice), kept with the token lists
+  let look: number[] = [];` : ''}
   let align: TotalAlign | null = null;
   // The tree and its diagnostics; soft: the text's total lex found an error it continued past;
   let tree: { root: Cst | null; errors: Diagnostic[]; strict?: Diagnostic } = { root: null, errors: [] };
@@ -2791,11 +2797,12 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
       if (_busy) _enter();
       const oldText = text, oldN = meta.length;
       // a malformed edit throws (checkEdits) before anything changes; the relex changes the lists in place
-      const [nextText, nextMeta, nextTs, nextRelexed, ${SITES ? 'prefix, suffix' : ', '}, alignOk, nextErr] = ${shared.relexEditsTotal(ir, { text: 'oldText', toks: 'meta', toksRead: 'meta', tk: 'ts', edits: 'edits', check: 'validate' })};
+      const [nextText, nextMeta, nextTs, ${shared.relexTakes(ir) ? 'nextLook, ' : ''}nextRelexed, ${SITES ? 'prefix, suffix' : ', '}, alignOk, nextErr] = ${shared.relexEditsTotal(ir, { text: 'oldText', toks: 'meta', toksRead: 'meta', tk: 'ts', look: 'look', edits: 'edits', check: 'validate' })};
       // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
       text = nextErr === null ? nextText : applyEdits(oldText, edits);
       meta = nextErr === null ? nextMeta : [];
-      ts = nextErr === null ? nextTs : [];
+      ts = nextErr === null ? nextTs : [];${shared.relexTakes(ir) ? `
+      look = nextErr === null ? nextLook : [];` : ''}
       err = nextErr;
       const relexed = nextErr === null ? nextRelexed : 0;
       const reused = reparse(${SITES ? 'oldText, oldN, prefix, suffix' : ''});

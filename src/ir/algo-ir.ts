@@ -869,7 +869,8 @@ class Printer implements Cx {
       }
       case 'spliceIn': case 'shiftAt': {
         const v = this.env.get(s.list);
-        if (!v || !v.owned || (v.ty !== 'metas' && v.ty !== 'toks')) throw new Error(`algo-ir: ${s.k} of ${s.list}: an owned list of metas or toks`);
+        // (spliceIn also of ints: every target's splice is its list's own; shiftAt moves a meta's or a token's positions)
+        if (!v || !v.owned || (v.ty !== 'metas' && v.ty !== 'toks' && !(s.k === 'spliceIn' && v.ty === 'ints'))) throw new Error(`algo-ir: ${s.k} of ${s.list}: an owned list of metas or toks (spliceIn: or ints)`);
         if (s.k === 'shiftAt') return this.rx().stmt.shiftAt(this, this.id(s.list), v.ty, this.expr(s.i), this.expr(s.delta));
         const from = this.expr(s.from);
         if (from.ty !== v.ty) throw new Error(`algo-ir: spliceIn ${s.list} from ${from.ty}`);
