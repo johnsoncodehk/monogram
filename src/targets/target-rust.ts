@@ -144,8 +144,24 @@ ${shared.siteFamily(ir).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
         self.ra
     }
     /// The document's rows as the entries Builder::validate_entries checks against the tree.
-    fn entry_metas(&self) -> Vec<EntryMeta> {
-        (0..self.th.len()).map(|i| { let o = i * ${SITE_W}; let t = &self.tb[o..o + ${SITE_W}]; EntryMeta { tok_start: t[0] as u32, tok_end: t[1] as u32, ext: t[2] as u32, off: t[4] as u32, end: t[5] as u32, kid_count: (t[9] & 3) as u32 } }).collect()
+    fn entry_metas(&self) -> Vec<EntryMeta> {${ENTRY_MULTI_RS ? `
+        // One per site row: a head row (kind 3) with its slot rows' count and span (first to last).
+        let (mut out, mut sub) = (Vec::new(), 0usize);
+        for i in 0..self.th.len() {
+            let o = i * ${SITE_W}; let t = &self.tb[o..o + ${SITE_W}];
+            if t[8] == 0 { assert!(t[9] & 3 == 1 && t[3] == 1, "slot row {}", i); sub += 1; continue; }
+            let (kids, off, end) = if t[9] & 3 == 3 {
+                assert!(t[3] as usize == sub + 1, "size of head row {}", i);
+                let (a, b) = ((i - sub) * ${SITE_W}, (i - 1) * ${SITE_W});
+                for q in (a..o).step_by(${SITE_W}) { assert!(self.tb[q + 1] == t[1] && self.tb[q + 2] == t[2], "slot row of head row {}", i); }
+                if sub == 0 { (0, 0, 0) } else { (sub as u32, self.tb[a + 4] as u32, self.tb[b + 5] as u32) }
+            } else { assert!(sub == 0, "slot rows before row {}", i); ((t[9] & 3) as u32, t[4] as u32, t[5] as u32) };
+            out.push(EntryMeta { tok_start: t[0] as u32, tok_end: t[1] as u32, ext: t[2] as u32, off, end, kid_count: kids });
+            sub = 0;
+        }
+        assert!(sub == 0, "slot rows after the last head row");
+        out` : `
+        (0..self.th.len()).map(|i| { let o = i * ${SITE_W}; let t = &self.tb[o..o + ${SITE_W}]; EntryMeta { tok_start: t[0] as u32, tok_end: t[1] as u32, ext: t[2] as u32, off: t[4] as u32, end: t[5] as u32, kid_count: (t[9] & 3) as u32 } }).collect()`}
     }
 }
 `;
@@ -250,10 +266,21 @@ const entrySiteFnsRs = (): string => `
             let (h, kind, off, end) = match self.scratch.len() - sb {
                 0 => (B::dummy_h(), 0, self.toks[s0].off, self.toks[self.pos - 1].end),
                 1 => { let h = self.scratch[sb]; let (off, end) = self.b.span_of(h, &self.toks); (h, 1, off, end) }
-                n => panic!("reuse site: an iteration of the entry repetition left {} children, not one", n),
+${ENTRY_MULTI_RS ? `                // n slot rows (row id 0; the builder's handles are opaque: a slot row starts where its
+                // head does), then the iteration's head row (kind 3, size n + 1)
+                n => {
+                    for j in sb..sb + n {
+                        let h = self.scratch[j]; let (off, end) = self.b.span_of(h, &self.toks);
+                        let at = self.st.tn;
+                        self.st.site_row(at as isize, s0 as isize, self.pos as isize, ext as isize, 1, off as isize, end as isize, 0, 0, 0, 1);
+                        self.st.th.truncate(at); self.st.th.push(h);
+                        self.st.tn = at + 1;
+                    }
+                    (B::dummy_h(), 3, 0, 0)
+                }` : `                n => panic!("reuse site: an iteration of the entry repetition left {} children, not one", n),`}
             };
             let at = self.st.tn;
-            self.st.site_row(at as isize, s0 as isize, self.pos as isize, ext as isize, 1, off as isize, end as isize, 0, 0, rid, kind);
+            self.st.site_row(at as isize, s0 as isize, self.pos as isize, ext as isize, ${ENTRY_MULTI_RS ? `if kind == 3 { (self.scratch.len() - sb + 1) as isize } else { 1 }` : '1'}, off as isize, end as isize, 0, 0, rid, kind);
             self.st.th.truncate(at); self.st.th.push(h);
             self.st.tn = at + 1;
         }
@@ -276,16 +303,19 @@ const entrySiteFnsRs = (): string => `
         for i in 0..count {
             let q = (tn + i) * ${SITE_W};
             let e = self.st.tb[q + 2] as usize; if e > look { look = e; }
-            let mut h = self.st.oh[r as usize + i];
-            if self.st.tb[q + 9] & 3 != 0 {
+            let mut h = self.st.oh[r as usize + i];${ENTRY_MULTI_RS ? `
+            // (a head row's children are the slot rows before it; a slot row is no node of the count)
+            if self.st.tb[q + 8] != 0 { self.st.ra += 1; }
+            if self.st.tb[q + 9] & 3 == 1 {` : `
+            if self.st.tb[q + 9] & 3 != 0 {`}
                 if td != 0 || bd != 0 { h = self.b.shift(h, bd, td); }
                 self.scratch.push(h);
             }
             self.st.th.push(h);
         }
         self.max_look = look;
-        self.st.tn = tn + count;
-        self.st.ra += count;
+        self.st.tn = tn + count;${ENTRY_MULTI_RS ? '' : `
+        self.st.ra += count;`}
         self.pos = self.st.tb[(tn + count) * ${SITE_W} - ${SITE_W - 1}] as usize;
     }`;
 const nestedSiteFnsRs = (ir: ParserIR): string => `
@@ -350,6 +380,8 @@ let SITES_RS = false;
 // entry rule alone has a recording form (`sparse_<Entry>`, its repetition's body a site: site_iter);
 // its callees are called in their plain form. Nested sites or an entry group, never both.
 let ENTRY_SITES_RS = false;
+// An entry group whose iteration can leave other than one child (EntryGroup.multi: plan B): head rows and slot rows.
+let ENTRY_MULTI_RS = false;
 // TRANSITION: the top-level plan this target still prints with the old mechanism (plan B; none for a
 // grammar with an entry group). Exit: plan B becomes an entry group in land/tree-reuse-plan-b.
 const oldPlanRs = (ir: ParserIR): ReusePlan | null => (ENTRY_SITES_RS ? null : ir.reuse);
@@ -2431,7 +2463,32 @@ fn shift_subtree(nodes: &mut [Node], kids: &mut [i32], id: i32, byte_delta: isiz
   // validate (CstBuilder::validate_entries): the entry group's rows against the old tree: one row
   // per root child, in order, the rows partitioning the tokens, each row's node, span and tokens its
   // child's, its ext past its tokens.
-  const entryAssertRs = `fn assert_entries_vs_nodes(entries: &[EntryMeta], nodes: &[Node], kids: &[i32], old_root: i32) {
+  // Multi-slot rows (EntryGroup.multi): one entry per site row, kid_count its slots; the entries
+  // partition the tokens, take the root's children in order, every child inside its entry's tokens, a
+  // first / last child that is a node at its entry's start / span (a leaf's span is its token's, and
+  // the edit has relexed the tokens: its token index is checked).
+  const entryAssertRs = ENTRY_MULTI_RS ? `fn assert_entries_vs_kids(entries: &[EntryMeta], nodes: &[Node], kids: &[i32], old_root: i32) {
+    let old = &nodes[old_root as usize];
+    let (mut k, kend) = (old.kid_start as usize, (old.kid_start + old.kid_count) as usize);
+    for i in 0..entries.len() {
+        let e = &entries[i];
+        assert!(e.tok_start < e.tok_end && e.ext >= e.tok_end && (i == 0 || entries[i - 1].tok_end == e.tok_start), "tok span entry {}", i);
+        let n = e.kid_count as usize;
+        assert!(k + n <= kend, "kid count entry {}", i);
+        for j in k..k + n {
+            let kid = kids[j];
+            let (ts, te) = if kid < 0 { let (ti, _) = decode_leaf(kid); (ti, ti + 1) } else { (nodes[kid as usize].tok_start, nodes[kid as usize].tok_end) };
+            assert!(ts >= e.tok_start && te <= e.tok_end && (j > k || ts == e.tok_start), "kid {} of entry {}", j - k, i);
+        }
+        if n > 0 {
+            if kids[k] >= 0 { assert_eq!(e.off, nodes[kids[k] as usize].offset, "off entry {}", i); }
+            if kids[k + n - 1] >= 0 { assert_eq!(e.end, nodes[kids[k + n - 1] as usize].end, "end entry {}", i); }
+        }
+        k += n;
+    }
+    assert_eq!(k, kend, "entry count vs root kids");
+}
+` : `fn assert_entries_vs_nodes(entries: &[EntryMeta], nodes: &[Node], kids: &[i32], old_root: i32) {
     let old = &nodes[old_root as usize];
     assert_eq!(entries.len(), old.kid_count as usize, "entry count vs root kids");
     for i in 0..entries.len() {
@@ -4012,8 +4069,8 @@ export const rustTarget = defineParserTarget({
   lowering: rustLowering,
   emitParser(grammar: Grammar, shared: SharedAlgorithms, opts: EmitOptions): string {
     const ir = portableIR(grammar, FACTS);
-    // TRANSITION (this landing): plan B (EntryGroup.multi) keeps the old mechanism here until this target prints multi-slot rows.
-    ENTRY_SITES_RS = hasEntrySites(ir) && !ir.sites!.entry!.multi;
+    ENTRY_SITES_RS = hasEntrySites(ir);
+    ENTRY_MULTI_RS = ENTRY_SITES_RS && ir.sites!.entry!.multi;
     SITES_RS = hasSites(ir) || ENTRY_SITES_RS;
     SITE_FORMS_RS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
     if (opts.shape) {
@@ -4065,7 +4122,7 @@ pub fn trivia(src: &str, a: usize, b: usize) -> Vec<isize> { lex_trivia(src, a a
 function emitRustLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery: boolean): string {
     const ar = buildArenaIdPlan(ir, ids);
     const reuse = oldPlanRs(ir);
-    const shapeB = ir.reuse?.kind === 'B';
+    const shapeB = ir.sites?.entry?.multi === true;
     const reuseInit = reuse ? ', entries: Vec::new()' : '';
     // EntryMeta: what Builder::entry_meta returns, for a grammar with entry reuse (ReusePlan); nothing
     // reads it in a grammar without one. Kept for an entry group too: the Builder trait's
