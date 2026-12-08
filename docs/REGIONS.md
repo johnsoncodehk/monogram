@@ -710,12 +710,25 @@ token lists (`relexFlagSplice`, `src/ir/relex-family.ts`): the indices of the ch
 tokens with a lexer diagnostic (an unterminated token, an identifier with an invalid escape; `lexFlags`,
 `src/ir/lex-family.ts`). Whether the text lexed softly is whether the list (or the gap after the last token) holds one,
 and its lexer diagnostics are those of the listed tokens, so an edit of a text without them asks no token outside its
-window. An edit keeps the entries up to the anchor, asks again the listed ones among them and asks the window's tokens,
-and moves the entries after the window by the token delta. A kept unflagged token stays unflagged: its diagnostic's
-re-match is its own match, whose reads the anchor rule proves did not reach the edit; a kept flagged token is asked
-again, because its re-match is its kind's failed attempt before the unterminated form, which the look plan does not
-record. With validation on, the list is compared with a fresh count and the soft flag with the walks over every token
-(`hasUnknownTok`, the lexer diagnostics of every token); a difference is `streamEq` false.
+window. An edit keeps the entries up to the anchor, asks the window's tokens, and moves the entries after the window by
+the token delta. A kept token keeps its flag: its diagnostic's re-match is a read the lexer made when it took the token
+(an unflagged one's own match; a flagged one's failed scan of its kind before the unterminated form, or the scan whose
+match had the invalid escape), and the anchor rule proves none of them reached the edit. With validation on, the list
+is compared with a fresh count and the soft flag with the walks over every token (`hasUnknownTok`, the lexer
+diagnostics of every token); a difference is `streamEq` false.
+
+A total document's anchor rule reads the TOTAL lexer's plan (`lexLookPlan(ir, true)`), not the strict one's: a total
+lex makes a token where the strict lex stops, after failed scans the strict plan never notes (it notes a failed attempt
+only where a later candidate of its arm may still match, and in the strict lexer the last candidate's failure is the
+lexer error). Its arms are the total lexer's (the scanned tokens, the unterminated forms, the punctuation), and every
+candidate's failed scan is noted, the last one's too, since the arm always ends in a token: a character no token begins
+with (all of its arm failed: `\u{`, whose identifier scan read to the end of the text, typed into `\u{a}`), or an
+unterminated token of kind K (K's own scan failed: `"\x1`, whose string scan read to the end of the line, typed into
+`"\x1E`). The kind does not say which candidate made a token of a kind with an unterminated form, so a token's read
+also takes whether it is flagged: the document's list (`relexIsFlagged`; for validation, `lexFlagged`). An unterminated
+form's own match reads nothing its kind's failed scan before it does not (it is that pattern without its closer;
+`lexLookPlan` refuses a grammar where that does not hold). The long readers so found are kept in the document's list as
+any other; on a text without flagged tokens the list is the strict plan's.
 
 The arena of a Go or Rust document is reclaimed (the edit parses afresh) by one rule, stated at
 `shouldReclaim` in `src/targets/target-go.ts`: a list of the arena longer than four times what the
@@ -890,13 +903,3 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   state, so a per-edit check needs a runner mode that prints a state per batch, in the three
   printers' `emitRunner`. Trigger: the first `gh workflow run fuzz-edits.yml -f targets=go,rust`
   after this lands measures the build cost; under 15 minutes more, the nightly takes the input.
-- DEFECT found by the edit fuzzer (relex class, total document only; TypeScript and Go, Rust not run):
-  the total relex keeps as its anchor a token that a total lex made after a longer scan from the
-  same place failed, although that scan read up to the edit: `\u{` edited into `\u{a}` (the
-  unknown character `\` is kept; a fresh total lex gives one identifier with an invalid escape,
-  0-5) and `"\x1` edited into `"\x1E` (the one-character unterminated `"` is kept; fresh: an
-  unterminated string, 0-5). Replay: `node test/fuzz-edits.ts --replay='{"grammar":"javascript",
-  "t0":"\\u{","log":[[3,3,"a}"]]}'` (and `"t0":"\"\\x1","log":[[4,4,"E"]]`). The fix records, for
-  such a token, how far the failed scans read (the relex's long readers, `look`), in the shared
-  relex; the nightly fuzz run fails on javascript and typescript until it lands. Trigger: now (the
-  relex lane's next item).
