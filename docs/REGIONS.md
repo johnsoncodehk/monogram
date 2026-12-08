@@ -918,6 +918,17 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   `ParseTotal` over a custom `Builder` is narrowed to the `CstBuilder` or the builder engine is rebuilt on
   the direct engine's steps (the maintainer's decision on the public `ParseTotal(src, b Builder)`).
   Trigger: the next change to Go's builder engine or to `ParseTotal`'s signature.
+- Reuse in a broken text, Go and Rust: the arena reclaim (`shouldReclaim`) parses afresh, so a keystroke where it fires
+  pays a fresh strict parse and a recovery with no row to adopt. In a broken text its garbage is not the recovery's
+  attempts (an undone attempt leaves no node: the undo cuts the arena to its mark; measured in Go, 0 or 1 node per
+  keystroke) but the old nodes each keystroke REPLACES: the nodes above the adopted rows and their kid lists (Go,
+  per broken-to-broken keystroke: 251 to 407 nodes and 1.4k to 1.9k kid slots of 39.5k / 102k live in `parser.ts`;
+  7.5k to 9.2k nodes and 30k to 34k slots of 70.5k / 183k in one 271 KB function; 561 nodes and 13.5k slots of 13.8k
+  / 51k in `go_spec.html`, whose root's kid list is made again). The rule then fires every 12 (`go_spec.html`) to 30
+  (the one function) keystrokes: 16% to 30% of those sessions' time, 3% in `parser.ts` (2 of 440 keystrokes); Rust
+  has the same rule and the same counts (the keystroke sessions' reuse counts are equal). Exit: a reclaim that copies
+  the tree's live nodes to a new arena and keeps the table (handles remapped) instead of parsing afresh. Trigger: the
+  next landing of the tree-reuse lane that measures a keystroke session's mean rather than its median.
 - Reuse in a broken text, what it does not reach (each is which repairs the recovery ATTEMPTS, not a gap
   in the reuse; no machinery is owed for them here):
   (1) an unclosed element takes the rest of the text as its children in every attempt, and the old tree
