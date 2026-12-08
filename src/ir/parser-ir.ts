@@ -695,7 +695,7 @@ function reuseLoopSeq(step: Step): { loopTok: string; loopRule: string } | null 
 // TRANSITION (ref-exceptions: callers move in more than one change): the three targets print plan A
 // as an entry group of reuse sites (SitePlan.entry below, made from this same shape test); plan B
 // is still printed with the top-level mechanism from this plan in all three. One mechanism decides
-// per grammar and target. Exit: plan B moves in the next step of land/tree-reuse-unify; then this
+// per grammar and target. Exit: plan B moves in land/tree-reuse-plan-b; then this
 // function's result is only SitePlan.entry and ParserIR.reuse is deleted (docs/REGIONS.md "Owed").
 function reusePlanOf(rules: RuleIR[], entryName: string): ReusePlan | null {
   const entry = rules.find((r) => r.name === entryName);
@@ -773,7 +773,7 @@ function reusePlanOf(rules: RuleIR[], entryName: string): ReusePlan | null {
 // TRANSITION (ref-exceptions: callers move in more than one change): the top-level mechanism
 // (reusePlanOf, entryShell, EntryMeta, the reuse family's entry functions, each target's
 // tryReuseW) decides for every grammar with plan B, sites (an entry group, or nested sites) for
-// every other grammar; never both in one grammar. Exit: `land/tree-reuse-unify` expresses plan B
+// every other grammar; never both in one grammar. Exit: `land/tree-reuse-plan-b` expresses plan B
 // as sites in the entry repetition and deletes the top-level mechanism (docs/REGIONS.md "Owed").
 export type SitePlan = { rules: string[]; refused: { rule: string; why: string }[]; entry: { gid: number; rules: string[] } | null };
 const subSteps = (s: Step): Step[][] => {

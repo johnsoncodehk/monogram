@@ -839,7 +839,7 @@ let SITES = false;
 let ENTRY_SITES = false;
 let ENTRY_RULE = '';
 // TRANSITION: the top-level plan this target still prints with the old mechanism (plan B; none for a
-// grammar with an entry group). Exit: plan B becomes an entry group in the next step of land/tree-reuse-unify.
+// grammar with an entry group). Exit: plan B becomes an entry group in land/tree-reuse-plan-b.
 const oldPlan = (ir: ParserIR): ReusePlan | null => (ENTRY_SITES ? null : ir.reuse);
 let SITE_FORMS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(), shared: [] };
 // Where the engine accepts engine arm `key` of `rule`: the CST builder's node, or with a shape the

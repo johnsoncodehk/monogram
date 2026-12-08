@@ -351,7 +351,7 @@ let SITES_RS = false;
 // its callees are called in their plain form. Nested sites or an entry group, never both.
 let ENTRY_SITES_RS = false;
 // TRANSITION: the top-level plan this target still prints with the old mechanism (plan B; none for a
-// grammar with an entry group). Exit: plan B becomes an entry group in the next step of land/tree-reuse-unify.
+// grammar with an entry group). Exit: plan B becomes an entry group in land/tree-reuse-plan-b.
 const oldPlanRs = (ir: ParserIR): ReusePlan | null => (ENTRY_SITES_RS ? null : ir.reuse);
 let SITE_FORMS_RS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(), shared: [] };
 const sitesRs = (): boolean => SITES_RS && !SHAPE_RS;

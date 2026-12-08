@@ -84,7 +84,7 @@ let SITE_FORMS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(), 
 // callees are called in their plain form. Nested sites or an entry group, never both.
 let ENTRY_SITES = false;
 // TRANSITION: the top-level plan this target still prints with the old mechanism (plan B; none for a
-// grammar with an entry group). Exit: plan B becomes an entry group in the next step of land/tree-reuse-unify.
+// grammar with an entry group). Exit: plan B becomes an entry group in land/tree-reuse-plan-b.
 const oldPlan = (ir: ParserIR): ReusePlan | null => (ENTRY_SITES ? null : ir.reuse);
 const UNDO_GO: GoUndo = { take: 'm := p.mark()', get undo() { return undoGo(); }, sb: 'm.sb', save: 'm.pos' };
 const UNDO_GO_S: GoUndo = { take: 'm := p.mark(); tm := p.tn', get undo() { return `${undoGo()}; p.tn = tm`; }, sb: 'm.sb', save: 'm.pos' };

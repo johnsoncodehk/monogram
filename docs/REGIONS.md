@@ -727,7 +727,7 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   entry rule is one repetition of rule calls (plan A: javascript, typescript, …: the entry group,
   one row per iteration, adopted in runs; in Go in both engines, in Rust over any Builder with
   `SUPPORTS_SHIFT`). The older mechanism still decides plan B (a head and token-led segments:
-  envspec, envtpl) in all three. Exit: `land/tree-reuse-unify` moves plan B to sites and deletes the
+  envspec, envtpl) in all three. Exit: `land/tree-reuse-plan-b` moves plan B to sites and deletes the
   older mechanism. The Rust Builder trait keeps `validate_entries` / `entry_meta` and `EntryMeta`
   (a third-party builder implements them); the document validates the entry group's rows through
   `validate_entries`; `entry_meta` and `note_look` are no longer called by the engine.
