@@ -107,11 +107,11 @@ const siteShiftOf = (pre: boolean): Fn => ({
     { k: 'if', c: bin('eq', v('mark'), n(2)), then: [{ k: 'if', c: bin('eq', v('f'), n(10)), then: [ret(n(-1))] }, ret(n(0))] },
     // (its sub-rows: the rows before it, or in pre-order after it)
     { k: 'let', name: 'from', ty: 'int', init: pre ? bin('add', v('r'), n(1)) : bin('add', bin('sub', v('r'), cell('old', v('o'), T.size)), n(1)) },
-    { k: 'let', name: 'to', ty: 'int', init: pre ? bin('add', v('r'), cell('old', v('o'), T.size)) : v('r') },
-    { k: 'for', v: 'q', from: v('from'), to: v('to'), body: [
+    ...(pre ? [{ k: 'let', name: 'to', ty: 'int', init: bin('add', v('r'), cell('old', v('o'), T.size)) } as Stmt] : []),
+    { k: 'for', v: 'q', from: v('from'), to: v(pre ? 'to' : 'r'), body: [
       { k: 'if', c: bin('eq', bin('shr', cell('old', rowAt(v('q')), T.flags), n(2)), n(1)), then: [ret(n(-1))] },
     ] },
-    { k: 'for', v: 'q', from: v('from'), to: v('to'), body: [
+    { k: 'for', v: 'q', from: v('from'), to: v(pre ? 'to' : 'r'), body: [
       { k: 'let', name: 'fo', ty: 'int', init: bin('add', rowAt(v('q')), n(T.flags)) },
       { k: 'if', c: bin('lt', call('siteOld', v('fo')), n(4)), then: [{ k: 'run', call: call('siteOldSet', v('fo'), bin('add', call('siteOld', v('fo')), n(8))) }] },
     ] },
@@ -342,15 +342,40 @@ const siteTakeRun: Fn = {
   ],
 };
 
+const SITE_TAKE: Fn = { name: 'siteTake', doc: '', params: [{ name: 'from', ty: 'int' }, { name: 'at', ty: 'int' }, { name: 'rows', ty: 'int' }], ret: [], body: [], extern: true, method: true };
+// PRE-order: old rows r.. (`rows` of them: one row with its sub-rows, or a run of such blocks) become
+// rows at.. of the new table: one block (siteTake), then one pass that marks them adopted, drops the
+// edit marks they carry and, after the edit, moves them by its deltas.
+const siteTakeRows: Fn = {
+  name: 'siteTakeRows',
+  doc: '',
+  method: true,
+  params: [{ name: 'r', ty: 'int' }, { name: 'at', ty: 'int' }, { name: 'rows', ty: 'int' }, { name: 'tokDelta', ty: 'int' }, { name: 'byteDelta', ty: 'int' }],
+  ret: [],
+  body: [
+    { k: 'run', call: call('siteRoom', bin('add', v('at'), v('rows'))) },
+    { k: 'run', call: call('siteTake', v('r'), v('at'), v('rows')) },
+    { k: 'let', name: 'b', ty: 'int', init: rowAt(v('at')) },
+    { k: 'let', name: 'moved', ty: 'bool', init: bin('or', bin('ne', v('tokDelta'), n(0)), bin('ne', v('byteDelta'), n(0))) },
+    { k: 'for', v: '_k', from: n(0), to: v('rows'), body: [
+      { k: 'let', name: 'f', ty: 'int', init: cell('tb', v('b'), T.flags) },
+      setCell('tb', v('b'), T.flags, bin('add', bin('sub', v('f'), bin('shl', bin('shr', v('f'), n(2)), n(2))), n(16))),
+      { k: 'if', c: v('moved'), then: [
+        ...[T.start, T.end, T.ext].map((f): Stmt => setCell('tb', v('b'), f, bin('add', cell('tb', v('b'), f), v('tokDelta')))),
+        ...[T.off, T.endOff, T.headOff, T.headEnd].map((f): Stmt => setCell('tb', v('b'), f, bin('add', cell('tb', v('b'), f), v('byteDelta')))),
+      ] },
+      { k: 'set', name: 'b', e: bin('add', v('b'), W) },
+    ] },
+  ],
+};
 export const SITE_FNS: Fn[] = [...SITE_EXTERNS, siteRow, siteFind, siteShiftOf(false), siteCopyOf(false), siteMove, siteIndex];
 /** The nested tables' functions in PRE-order (SitePlan.pre). */
-export const SITE_FNS_PRE: Fn[] = [...SITE_EXTERNS, siteRow, siteSeekPre, siteShiftOf(true), siteCopyOf(true), siteMove, siteCount];
+export const SITE_FNS_PRE: Fn[] = [...SITE_EXTERNS, SITE_TAKE, siteRow, siteSeekPre, siteShiftOf(true), siteTakeRows, siteMove, siteCount];
 // An entry group's rows are never moved by a longest match (the entry rule has one alternative), have no
 // index, and need no marks (siteShift's, siteCopy's): a row is adopted at most once in an edit and
 // never dropped again, the entry repetition never going back over an iteration, so the engine
 // counts the rows it adopts. `siteTake`: old rows from.. (`rows` of them) copied to rows at.. of the
 // new table as one block (room made before).
-const SITE_TAKE: Fn = { name: 'siteTake', doc: '', params: [{ name: 'from', ty: 'int' }, { name: 'at', ty: 'int' }, { name: 'rows', ty: 'int' }], ret: [], body: [], extern: true, method: true };
 export const entrySiteFns = (multi: boolean): Fn[] => [...SITE_EXTERNS, SITE_TAKE, siteRow, seekFn(multi), runFn(multi), siteTakeRun];
 
 // The row-table functions of a grammar with reuse sites (nested ones, or an entry group: one or the

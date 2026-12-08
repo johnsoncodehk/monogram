@@ -876,7 +876,7 @@ function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
   if (entry) {
     // (with nested sites the iteration's own calls are the recording forms: its rows hold theirs)
     const W = tsSteps(ids, FLAT_SITES ? 'w' : 's');
-    return { ...W, inner: () => W, iter: (body, gid) => `_site(${/^([A-Za-z_$][\w$]*)\(\)$/.exec(body)?.[1] ?? lift(ids, `return ${body};`)}, ${gid})` };
+    return { ...W, inner: () => W, iter: (body, gid) => `_site(${/^([A-Za-z_$][\w$]*)\(\)$/.exec(body)?.[1] ?? lift(ids, `return ${body};`)}, ${gid}${FLAT_SITES ? '' : ', true'})` };
   }
   // Recording ('s') is the building form 'w' in everything but what `rec` selects below.
   const rec = m0 === 's', m: 'w' | 'r' = rec ? 'w' : m0;
@@ -897,7 +897,7 @@ function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
     template: (name, hole) => `(matchTok${S}(${kidOf(ids, name)}) || ${m === 'r' ? `_drop(_n, matchTemplateW(parse${hole}W))` : `matchTemplateW(parse${hole}W)`})`,
     rule: (name) => `parse${name}${rec && SITE_FORMS.rules.has(name) ? 'S' : S}()`,
     // A reuse site (the recording form): the old row adopted, or the rule's recording form called and its node's row made.
-    ...(rec ? { site: (name: string, rid: number) => `_site(parse${name}S, ${rid})` } : {}),
+    ...(rec ? { site: (name: string, rid: number, run?: boolean) => `_site(parse${name}S, ${rid}, ${run === true})` } : {}),
     // Declared target contexts: built only in the building form (a recognized rd rule computes no form).
     acc: (call, mask) => (m === 'w' ? `(${call} && _accK(${mask}))` : call),
     accSep: () => (m === 'w' ? '_accS()' : 'true'),
@@ -1519,31 +1519,67 @@ function _adopt(r: number, rid: number): void {
   _tn = end; _ra ${ENTRY_MULTI ? '= ra' : '+= count'};
   pos = _tb[end * ${SITE_W} - ${SITE_W - 1}]!;
 }
-` : `// Old row r taken as the node at the position: its rows copied (it and its sub-rows, the rows after
-// it: pre-order), its slot pushed, the position after it. After the edit the builder moves its handle
-// (siteShift: once per edit).
-function _adopt(r: number): boolean {
-  const o = r * ${SITE_W}, moved = pos >= _rSuf && (_rTd !== 0 || _rBd !== 0);
-  const kind = _ob![o + 9]! & 3;
-  let h = _oh[r];
-  if (moved) {
-    const how = siteShift(r);
-    if (how < 0) return false;
-    if (how > 0 && kind !== 0) { h = kind === 1 ? _builder.shift!(h, _rBd, _rTd) : (h as any[]).map((x) => _builder.shift!(x, _rBd, _rTd)); _oh[r] = h; }
+` : `function siteTake(from: number, at: number, rows: number): void { _tb.set(_ob!.subarray(from * ${SITE_W}, (from + rows) * ${SITE_W}), at * ${SITE_W}); }
+// Old row r taken as the node at the position, and with it (run: the site is a repetition's whole
+// body) the rows of the iterations after it for as long as the site would adopt each: the next row
+// (pre-order: the row after r's sub-rows) starts where the one before ends, has the site's key and
+// passes the tests of siteSeek. Their rows are copied as one block, each one's slot pushed, the
+// position after the last. After the edit the builder moves each handle (siteShift: once per edit;
+// a row it refuses ends the run, and is parsed when it is the first).${ENTRY_SITES ? `
+// THE REST OF THE TEXT (rest): an entry-group row after the edit, when this edit has moved no row
+// yet (_rm). The new tokens from here are the old ones from row r and an iteration's parse depends
+// on nothing before its first token, so the rest of the parse repeats the old one: every row from r
+// on is taken untested; and nothing is adopted after them (the entry repetition is the last thing a
+// parse runs and never goes back), so no row is marked.
+let _rm = 0;` : ''}
+function _adopt(r: number, rid: number, run: boolean): boolean {
+  const ob = _ob!, rows = _oh.length, suf = pos >= _rSuf, moved = suf && (_rTd !== 0 || _rBd !== 0);${ENTRY_SITES ? `
+  const rest = suf && rid === ${ENTRY_GID} && _rm === 0;` : ''}
+  let e = r, end = 0;
+  ${ENTRY_SITES ? 'if (rest) e = rows; else ' : ''}for (;;) {
+    const o = e * ${SITE_W};
+    if (e !== r && (e >= rows || ob[o] !== end || ob[o + 8] !== rid || (!suf && (end >= _rPrefix || ob[o + 2]! > _rPrefix)))) break;
+    if (moved) {
+      const how = siteShift(e);
+      if (how < 0) break;
+      const kind = ob[o + 9]! & 3;
+      if (how > 0 && kind !== 0) _oh[e] = kind === 1 ? _builder.shift!(_oh[e], _rBd, _rTd) : (_oh[e] as any[]).map((x) => _builder.shift!(x, _rBd, _rTd));${ENTRY_SITES ? `
+      _rm += how;` : ''}
+    }
+    end = ob[o + 1]!; e += ob[o + 3]!;
+    if (!run) break;
   }
-  const tn = _tn;
-  const size = siteCopy(r, tn, moved ? _rTd : 0, moved ? _rBd : 0);
-  for (let k = 0; k < size; k++) _th[tn + k] = _oh[r + k];
-  const q = tn * ${SITE_W};
-  if (_tb[q + 2]! > maxLook) maxLook = _tb[q + 2]!;
-  _slot(h, kind, _tb[q + 4]!, _tb[q + 5]!, pos, _tb[q + 6]!, _tb[q + 7]!);
-  _tn = tn + size;
-  pos = _tb[q + 1]!;
+  if (e === r) return false;
+  const tn = _tn, count = e - r, tb0 = tn * ${SITE_W};
+  siteTakeRows(r, tn, count, moved ? _rTd : 0, moved ? _rBd : 0);
+  // (the tables as locals: one loop over the run's rows, no call in it but the builder's shift;
+  // a slot for each row that is not a sub-row: top is the next one)
+  let look = maxLook, n = _n, sl = n * _SW, last = pos;
+  if (sl + count * _SW > _sp.length) { const a = new Int32Array(Math.max(sl + count * _SW, _sp.length * 2)); a.set(_sp); _sp = a; }
+  const tb = _tb, th = _th, oh = _oh, sp = _sp, hs = _hs;
+  for (let k = 0, i = tn, q = tb0, top = tn; k < count; k++, i++, q += ${SITE_W}) {
+    let h = oh[r + k];
+    if (i === top) {
+      const kind = tb[q + 9]! & 3;${ENTRY_SITES ? `
+      if (rest && moved && kind !== 0) h = kind === 1 ? _builder.shift!(h, _rBd, _rTd) : (h as any[]).map((x) => _builder.shift!(x, _rBd, _rTd));` : ''}
+      if (tb[q + 2]! > look) look = tb[q + 2]!;
+      hs[n++] = h;
+      sp[sl] = tb[q + 4]!; sp[sl + 1] = tb[q + 5]!; sp[sl + 2] = tb[q]!; sp[sl + 3] = tb[q + 6]!; sp[sl + 4] = tb[q + 7]!; sp[sl + 5] = kind;
+      sl += _SW;
+      top = i + tb[q + 3]!;
+      last = tb[q + 1]!;
+    }
+    th[i] = h;
+  }
+  _n = n;
+  pos = last;
+  maxLook = look;
+  _tn = tn + count;
   return true;
 }
 `}// A site's call F of row id rid (a rule's recording form; in an entry group one iteration of the
 // entry repetition): the old row that starts here adopted, else the call, its node's row made.
-function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number): boolean {${SITE_WORD ? `
+function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number${FLAT_SITES ? '' : ', run: boolean'}): boolean {${SITE_WORD ? `
   // The row's key: the row id and the context word the node is parsed under (its parse reads it).
   const rid = rid0 | _ctx << ${SITE_WORD_SHIFT};` : ''}
   if (_ob !== null) {${FLAT_SITES ? `
@@ -1551,7 +1587,7 @@ function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number): boolean
     const r = siteSeek(_oh.length, pos, rid, _rPrefix, _rSuf, _rTd);
     if (r >= 0) { _adopt(r, rid); return true; }` : `
     const r = siteSeek(_oh.length, pos, rid, _rPrefix, _rSuf, _rTd);
-    if (r >= 0 && _adopt(r)) return true;`}
+    if (r >= 0 && _adopt(r, rid, run)) return true;`}
   }
   const s0 = pos, n0 = _n, tn0 = _tn, svM = maxLook, svP = peekEnd;
   lookReset();${FLAT_SITES ? '' : `
@@ -1726,7 +1762,7 @@ function siteBegin(st: SiteDoc, old: boolean, prefix: number, sufStart: number, 
   _ob = old ? st.tb : null; _oh = st.th;
   _rPrefix = prefix; _rSuf = sufStart; _rTd = tokDelta; _rBd = byteDelta;
   // (the parse fills the document's spare table: an edit allocates none; siteEnd gives one back)
-  _tb = st.spare; st.spare = _NOROWS; _th = [];${FLAT_SITES ? ' _ra = 0;' : ''}
+  _tb = st.spare; st.spare = _NOROWS; _th = [];${FLAT_SITES ? ' _ra = 0;' : ENTRY_SITES ? ' _rm = 0;' : ''}
 }
 // After it: an accepted parse's table becomes the document's (the nodes the edit reused are
 // returned); a rejected one leaves the document none.

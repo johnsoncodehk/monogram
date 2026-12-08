@@ -2063,7 +2063,7 @@ export type StepLowering = {
   // form: that rule's own repetition and head are the group's (printed in place even when the step
   // is shared), and its inner() has none, so everything inside a site is the plain form.
   iter?(body: string, gid: number): string;
-  site?(name: string, rid: number): string;       // a reuse site's call of rule `name` (Step.site: row id rid); absent: the form records no row (a recognizing form, a shape build) and prints the plain call
+  site?(name: string, rid: number, run?: boolean): string;   // run: the call is a repetition's whole body (its iterations follow one another with nothing between: a site may take a run of them)       // a reuse site's call of rule `name` (Step.site: row id rid); absent: the form records no row (a recognizing form, a shape build) and prints the plain call
   ruleBp(name: string, bp: number): string;      // only a Pratt rule is called at a binding power
   // Declared target contexts (assign-targets.ts; absent: the target does not print them): a
   // container's child call `call` whose form must have the pass bits `mask`; the call that clears a
@@ -2146,7 +2146,11 @@ export function stepBody(s: Step, L: StepLowering): string {
       const c = s.dfix !== undefined ? need(L.dfix, 'dfix')(c0, s.dfix) : c0;
       return s.acc !== undefined ? need(L.acc, 'acc')(c, s.acc) : c;
     }
-    case 'star': { const b = stepExpr(s.step, L.inner()); return L.star(L.iter ? L.iter(b, ENTRY_GID) : b, s.guard ?? null, markOf(s)); }
+    case 'star': {
+      const I = L.inner(), st = s.step;
+      const b = st.t === 'rule' && st.site !== undefined && I.site ? I.site(st.name, st.site, true) : stepExpr(st, I);
+      return L.star(L.iter ? L.iter(b, ENTRY_GID) : b, s.guard ?? null, markOf(s));
+    }
     // On the entry rule's recording form (L.iter) an `opt` is plan B's head: a site of its own row id.
     case 'opt': { const I = L.inner(), b = s.steps.map((x) => stepExpr(x, I)).join(' && '); return L.opt(L.iter ? L.iter(b, ENTRY_HEAD_GID) : b, s.guard ?? null, markOf(s)); }
     case 'sep': { const I = L.inner(); return L.sep(`${s.accSep ? `${need(I.accSep, 'accSep')()} && ` : ''}${stepExpr(s.elem, I)}`, s.delim, s.guard ?? null, markOf(s)); }
