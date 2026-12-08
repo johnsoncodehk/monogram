@@ -2127,10 +2127,11 @@ func (p *engine) site(F func() bool, rid int, run bool) bool {${SITE_WORD ? `
 	ok := F()
 	ext := p.pos
 	if l := p.lookEnd(); l > ext { ext = l }${SITE_TF ? `
-	// Nor has a node while the refused-piece register (tfEnd) is past its first token: a row stands for
-	// its parse's tree, end and look, not for a piece the parse refused (rejectDiag reads the register; a
-	// run that adopted the row would not have written it). The register only rises.` : ''}
-	if dup { if !(ok && p.pos > s0${SITE_TF ? ' && p.tfEnd <= s0' : ''}) { p.tn = tn0 } } else if ok && p.pos > s0${SITE_TF ? ' && p.tfEnd <= s0' : ''} {
+	// Nor has a node whose parse noted a refused template piece (tfEnd past its first token) that is the
+	// farthest token it examined (ext <= tfEnd): only then can the register its parse wrote decide
+	// rejectDiag, which an adopting run (no register written, the row's look taken) would miss
+	// (docs/REGIONS.md, the refused-piece rule).` : ''}
+	if dup { if !(ok && p.pos > s0${SITE_TF ? ' && (p.tfEnd <= s0 || p.tfEnd < ext)' : ''}) { p.tn = tn0 } } else if ok && p.pos > s0${SITE_TF ? ' && (p.tfEnd <= s0 || p.tfEnd < ext)' : ''} {
 		if len(p.scratch) != sb+1 || p.scratch[sb] < 0 { panic("reuse site: the rule left " + fmt.Sprint(len(p.scratch)-sb) + " children, not one node") }
 		h := p.scratch[sb]
 		nd := &p.nodes[h]

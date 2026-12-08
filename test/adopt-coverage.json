@@ -25,9 +25,9 @@
   "rust": 38
  },
  "javascript": {
-  "typescript": 457,
-  "go": 457,
-  "rust": 457
+  "typescript": 458,
+  "go": 458,
+  "rust": 458
  },
  "regexjs": {
   "typescript": 122,
@@ -50,9 +50,9 @@
   "rust": 101
  },
  "typescript": {
-  "typescript": 174,
-  "go": 171,
-  "rust": 171
+  "typescript": 177,
+  "go": 174,
+  "rust": 174
  },
  "typescriptreact": {
   "typescript": 156,

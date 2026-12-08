@@ -1636,11 +1636,13 @@ function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number${FLAT_SIT
   const ok = F();
   const ext = Math.max(pos, lookEnd());
   // An empty node has no row: nothing of it could be adopted.${SITE_TF ? `
-  // Nor has a node while the refused-piece register (_tf) is at or past its first token: a row stands
-  // for its parse's tree, end and look, not for a piece the parse refused (rejectDiag reads the
-  // register; a run that adopted the row would not have written it). The register only rises, so
-  // below the node's start means no piece of the node was refused, in this parse or before it.` : ''}
-  ${FLAT_SITES ? '' : `if (dup) { if (!(ok && pos > s0${SITE_TF ? ' && _tf < s0' : ''} && _n === n0 + 1 && _sp[n0 * _SW + 5] === 1)) _tn = tn0; } else `}if (ok && pos > s0${SITE_TF ? ' && _tf < s0' : ''}) {${ENTRY_MULTI ? `
+  // Nor has a node whose parse noted a refused template piece (the register _tf at or past its first
+  // token) that is the farthest token it examined (ext <= _tf + 1). The register is a farthest-failure
+  // record (an undone attempt's piece stays noted; it only rises) that rejectDiag reads only where
+  // nothing past the piece was examined; a run that adopts the row writes no register but takes the
+  // row's look, so where the node examined past the piece, the register the row's parse wrote can
+  // never decide a diagnostic and the row stands (docs/REGIONS.md, the refused-piece rule).` : ''}
+  ${FLAT_SITES ? '' : `if (dup) { if (!(ok && pos > s0${SITE_TF ? ' && (_tf < s0 || _tf + 1 < ext)' : ''} && _n === n0 + 1 && _sp[n0 * _SW + 5] === 1)) _tn = tn0; } else `}if (ok && pos > s0${SITE_TF ? ' && (_tf < s0 || _tf + 1 < ext)' : ''}) {${ENTRY_MULTI ? `
     const k = _n - n0;
     // An iteration that left k != 1 slots: k slot rows (row id 0), then its head row (kind 3, size k + 1).
     if (k !== 1) {
