@@ -788,11 +788,11 @@ compaction renumbers the same way.
 - A document's two token lists repeat four fields (offset, end, kind, newline flag), so an edit
   moves every entry after it in BOTH lists (one pass, in place), and a document holds the positions
   twice (TypeScript: 317 B per token for a 271 KB Vue template under Node, of which 73 B are the kept
-  token objects; Rust: the token list twice more, in the document and in its builder, 16 B per
-  token each, and the parser is given a copy of it per edit). Exit: the metadata without positions
+  token objects; Rust: the token list once more, 16 B per token, kept in the builder where it keeps
+  the parse stream, else in the document: `land/rust-edit-copies` removed the second list and the copy
+  given to the parser per edit). Exit: the metadata without positions
   (pd, fd, flags, td only: every read of off / end / kind / nl in `relex-family.ts` goes to the token
-  list), so the suffix pass moves one list and the metadata's suffix is not touched; in Rust the
-  document lends its list to the parser instead of copying it. Trigger: the next landing of the
+  list), so the suffix pass moves one list and the metadata's suffix is not touched. Trigger: the next landing of the
   tree-reuse lane whose profile ranks the suffix pass or the token memory first (see the item on
   what an edit still does over the whole file, below).
 - Incremental tree reuse has one mechanism in every grammar and target: reuse SITES (a row per node

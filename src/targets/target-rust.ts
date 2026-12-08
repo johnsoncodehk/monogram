@@ -2725,7 +2725,7 @@ ${ir.indent ? `// An indent grammar's token flags beyond nl (Tok.fl: comment 2, 
 pub struct Align { pub old_n: usize, pub new_n: usize, pub prefix: usize, pub suffix: usize, pub relexed: usize, pub reused: usize, pub stream_eq: Option<bool>, pub tree_eq: Option<bool> }
 // A position of s (relex-family.ts editRange): 0 <= p <= len(s), on a character boundary.
 fn edit_pos(s: &str, p: isize) -> bool { p >= 0 && s.is_char_boundary(p as usize) }
-// s with [a, b) replaced by ins (relex-family.ts \`splice\`), allocated once at its length (format! grows from empty).
+// relex-family.ts \`splice\`, allocated once (format! grows from empty)
 fn str_splice(s: &str, a: usize, b: usize, ins: &str) -> String {
     let mut o = String::with_capacity(s.len() - (b - a) + ins.len());
     o.push_str(&s[..a]); o.push_str(ins); o.push_str(&s[b..]);
@@ -2735,17 +2735,14 @@ fn str_splice(s: &str, a: usize, b: usize, ins: &str) -> String {
     panic!("edit: start {}, end {} is not a range of the text (length {})", start, end, n);
 }
 ${relexFamily}
-// A document's lexer tokens are kept once: in its builder where the builder keeps the parse stream its leaves
-// index (Builder::toks), else in the document's own tk. A parse takes them (doc_take_tk) and gives them back (doc_keep_tk).
+// A document's lexer tokens, kept once: in its builder if it keeps them (Builder::toks), else in the document's tk
 fn doc_tk<'a, B: Builder>(b: &'a B, tk: &'a Vec<Tok>) -> &'a Vec<Tok> { b.toks().unwrap_or(tk) }
 fn doc_take_tk<B: Builder>(b: &mut B, tk: &mut Vec<Tok>) -> Vec<Tok> { std::mem::take(b.toks_mut().unwrap_or(tk)) }
 fn doc_keep_tk<B: Builder>(b: &mut B, tk: &mut Vec<Tok>, t: Vec<Tok>) { *b.toks_mut().unwrap_or(tk) = t; }
 ${treeEqFn}${arenaFns}${entrySitesRs() ? entryAssertRs : ''}pub struct Doc<B: Builder = CstBuilder> {
     text: String,
     // The tokens twice, one tk per toks: the relex metadata (toks) and the lexer's tokens (tk), both
-    // made by the scan and by the relex of an edit (relex-family.ts). The lexer's tokens are kept once
-    // (doc_tk): in the builder where it keeps the parse stream its leaves index (Builder::toks), else
-    // here; a parse takes them and the builder (or tk) gets them back.
+    // made by the scan and by the relex of an edit (relex-family.ts); the lexer's are kept once (doc_tk).
     toks: Vec<AlignMeta>,
     tk: Vec<Tok>,${shared.relexTakes(ir) ? `
     // the relex's long readers (relex-family.ts relexLookSplice), kept with the token lists
@@ -2814,11 +2811,10 @@ ${sitesRs() ? `        let n = p.toks.len();
 ${shared.relexTakes(ir) ? `        // The relex takes the document's two lists and changes them in place: a malformed edit panics
         // here, while the document still holds them (the call checks again: its rule for every caller).
         check_edits(&self.text, edits);
-` : ''}${rowToksRs() ? `        // (validate: the rows are checked against the tree before the edit, over its tokens: the relex changes them)
+` : ''}${rowToksRs() ? `        // (validate: the rows are checked over the tokens before the edit)
         let old_tk: Vec<Tok> = if self.validate { doc_tk(&self.b, &self.tk).clone() } else { Vec::new() };
 ` : ''}        let stepped = ${shared.relexEdits(ir, RS_RELEX_ARGS)};
-        // (the text before the edit, read until the parse has begun: the relex returned the new one)
-        let (old_text, ntoks, relexed, prefix, suffix, align_ok) = match stepped {
+        let (${sitesRs() ? 'old_text' : '_'}, ntoks, relexed, prefix, suffix, align_ok) = match stepped {
             ${shared.relexTakes(ir) ? '(text, toks, tk, look, n, p, s, ok, None) => { self.toks = toks; self.look = look;' : '(text, toks, tk, n, p, s, ok, None) => { self.toks = toks;'} self.lex_err = None; (std::mem::replace(&mut self.text, text), tk, n as usize, p, s, ok) }
             (${shared.relexTakes(ir) ? '_, ' : ''}_, _, _, _, _, _, _, Some(e)) => {
                 self.text = apply_edits(&self.text, edits);
@@ -4497,7 +4493,7 @@ pub struct TotalAlign { pub old_n: usize, pub new_n: usize, pub relexed: usize, 
 /// error (lex_error), and the next edit relexes the whole text.
 pub struct TotalDoc {
     // the tokens twice, as Doc's: the relex metadata (toks) and the total lex's tokens (tk)
-    // (the lexer's tokens are kept once, in the builder: b.toks, the stream its leaves index)
+    // (the lexer's tokens are kept once, in b.toks)
     text: String, toks: Vec<AlignMeta>,${shared.relexTakes(ir) ? ' look: Vec<isize>,' : ''}
     // the flagged tokens (lex_flags: an unknown character, or a token with a lexer diagnostic), kept by the relex
     flags: Vec<isize>,
@@ -4553,7 +4549,7 @@ impl TotalDoc {
         let old_n = self.toks.len();
 ${shared.relexTakes(ir) ? `        // a malformed edit panics here, while the document still holds its lists (the relex takes them)
         check_edits(&self.text, edits);
-` : ''}${rowToksRs() ? `        // (validate: the rows are checked against the tree before the edit, over its tokens: the relex changes them)
+` : ''}${rowToksRs() ? `        // (validate: the rows are checked over the tokens before the edit)
         let old_tk: Vec<Tok> = if self.validate { self.b.toks.clone() } else { Vec::new() };
 ` : ''}        let (text, toks, tk, ${shared.relexTakes(ir) ? 'look, ' : ''}flags, n, prefix, suffix, align_ok, err) = ${shared.relexEditsTotal(ir, { ...RS_RELEX_ARGS, tk: 'std::mem::take(&mut self.b.toks)', flags: 'std::mem::take(&mut self.flags)' })};
         // the error a total lex stops at: no tokens (the text and tokens the relex returns are unspecified)
@@ -4562,7 +4558,6 @@ ${shared.relexTakes(ir) ? `        // a malformed edit panics here, while the do
         self.b.toks = if err.is_some() { Vec::new() } else { tk };${shared.relexTakes(ir) ? `
         self.look = if err.is_some() { Vec::new() } else { look };` : ''}
         self.flags = if err.is_some() { Vec::new() } else { flags };
-        // (the text before the edit, read by the parse: the relex returned the new one)
         let old_text = std::mem::replace(&mut self.text, text);
         self.lex_err = err.map(|e| lex_error(&self.text, e));
         self.hard = err;
@@ -4597,7 +4592,6 @@ ${REC_ROWS_RS ? `        // (the tree an edit reused rows for against a fresh pa
             self.errs = vec![Diagnostic { off: le.off, end, message: le.msg, related: None }];
             return 0;
         }
-        // (the parse takes the tokens from the builder, which gets them back with its tree)
         let mut toks = std::mem::take(&mut self.b.toks);
         let lexd = lex_diagnostics(&self.text, &toks, &self.flags);
         self.soft = !self.flags.is_empty() || !lexd.is_empty();${REC_ROWS_RS ? `
