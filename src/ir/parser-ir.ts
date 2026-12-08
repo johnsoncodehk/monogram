@@ -722,8 +722,8 @@ export type IndentPlan = {
 // site step adopts or records there, and each of its frames that undoes puts the table's length
 // back to what it was when the frame opened (a local of the frame: no checkpoint carries it). The
 // plain form of every rule, and the checkpoint, are those of a grammar without sites.
-// STATEMENT-LEVEL SITES (TRANSITION: PortableFacts.nestedSites, the TypeScript target; owed for Go
-// and Rust, docs/REGIONS.md): with the fact, the conditions on a callee are that it is an rd rule
+// STATEMENT-LEVEL SITES (TRANSITION: PortableFacts.nestedSites, the TypeScript and Go targets; owed for
+// Rust, docs/REGIONS.md): with the fact, the conditions on a callee are that it is an rd rule
 // and nothing else. "Reaches a Pratt rule" is no refusal: a recording form is never called from a
 // Pratt frame, a template's frame, a lookahead or a re-bind (they call the plain forms), so the
 // rows stop at a Pratt call and the frames that must put the table back are rd frames. "Reads the
@@ -733,7 +733,7 @@ export type IndentPlan = {
 // block, class members, switch cases), their ids after the group's (SitePlan.base), and the same
 // in-repetition calls in Pratt rules' bodies carry the mark too (inert there: a mark makes a step
 // "another step" to shareSteps, and without it one shared plain function would be printed twice).
-// Without the fact (Go, Rust): none in a grammar with a Pratt rule or a template, as before.
+// Without the fact (Rust): none in a grammar with a Pratt rule or a template, as before.
 // An entry group: `gid` the row id of the repetition's iterations (ENTRY_GID); `rules` the rules an
 // iteration is one call of (plan A), empty when an iteration is a token-led segment (plan B); `head`
 // the row id of plan B's head (`opt(headRule)` before the repetition: a site outside a repetition,
@@ -968,7 +968,7 @@ export function portableIR(grammar: Grammar, facts: PortableFacts = { calleeFirs
  * call costs more than that test: a target whose function entry runs before the callee's dispatch.
  */
 export type PortableFacts = { calleeFirstGuards: boolean;
-  /** TRANSITION (land/tree-reuse-nested-stmt): the target prints nested reuse sites keyed by the context word, beside an entry group and in a grammar with Pratt rules / templates (planSites). Exit: the Go and Rust engines print them; then this fact is deleted and the plan is the keyed one for every target. */
+  /** TRANSITION (land/tree-reuse-nested-stmt): the target prints nested reuse sites keyed by the context word, beside an entry group and in a grammar with Pratt rules / templates (planSites). Exit: the Rust engine prints them (TypeScript and Go do); then this fact is deleted and the plan is the keyed one for every target. */
   nestedSites?: boolean };
 
 // An element region (ElementRegion, docs/REGIONS.md) as the portable lexers read it: the frame

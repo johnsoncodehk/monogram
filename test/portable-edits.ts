@@ -93,7 +93,7 @@ type EditScenario = {
 // edited top-level statement. The others reuse top-level statements only, so a count of rows
 // reused inside one cannot be one number for all targets. Exit: Go and Rust print the same sites;
 // then `nestedMin` / `nestedReused` become `minReused` / `reused` and this set goes.
-const NESTED_TARGETS = new Set(['typescript']);
+const NESTED_TARGETS = new Set(['typescript', 'go']);
 // Statements nested in one function: an edit in one of them re-parses that one (and the nodes around it).
 const nestLets = (n: number): string => Array.from({ length: n }, (_, i) => `  let v${i} = g(${i});\n`).join('');
 const nestFnInit = `function f() {\n${nestLets(30)}}\nh();\n`;

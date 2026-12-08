@@ -10,7 +10,7 @@
 // slices to saved lengths; the slices keep their capacity across parses (reset to len 0), so a
 // warmed parser allocates ~nothing per parse.
 import { emitCursorFamily } from '../ir/cursor-family.ts';
-import { hasSites, hasEntrySites, SITE_W, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
@@ -79,12 +79,23 @@ type GoUndo = { take: string; undo: string; sb: string; save: string };
 // are those of a grammar without sites: Parse pays nothing for the sites.
 let SITES = false;
 let SITE_FORMS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(), shared: [] };
-// An entry group (SitePlan.entry): the sites are the iterations of the entry repetition and the
-// entry rule alone has a recording form, in both engines (`sparse<Entry>`, `sparse<Entry>W`); its
-// callees are called in their plain form. Nested sites or an entry group, never both.
+// An entry group (SitePlan.entry): the sites are the iterations of the entry repetition, in both
+// engines (`sparse<Entry>`, `sparse<Entry>W`). With nested sites below it (code grammars: statements,
+// class members, switch cases) only the direct engine records those: the builder engine's recording
+// form is the entry rule's alone, its callees called in their plain form (docs/REGIONS.md, Owed).
 let ENTRY_SITES = false;
 // An entry group whose iteration can leave other than one child (EntryGroup.multi: plan B): head rows and slot rows.
 let ENTRY_MULTI = false;
+// The entry group's rows are the table's only rows (no nested site: plan B): the flat front end (a search
+// on token end, rows adopted in runs). Otherwise the rows are NESTED and kept in PRE-order (SitePlan.pre:
+// a row's slot taken when its site opens, its sub-rows the rows after it), an entry group's rows the
+// outermost ones, and one site function (site) serves an entry iteration and a nested call alike.
+let FLAT_SITES = false;
+// Rows are keyed by the context word (SitePlan.word): key = row id | ctx << SITE_WORD_SHIFT.
+let SITE_WORD = false;
+// The engine keeps the refused-template-piece register (tfEnd: a total parser of a grammar with a
+// `cooked` template) and rows nest: a node makes no row while the register is past its first token.
+let SITE_TF = false;
 const UNDO_GO: GoUndo = { take: 'm := p.mark()', get undo() { return undoGo(); }, sb: 'm.sb', save: 'm.pos' };
 const UNDO_GO_S: GoUndo = { take: 'm := p.mark(); tm := p.tn', get undo() { return `${undoGo()}; p.tn = tm`; }, sb: 'm.sb', save: 'm.pos' };
 const undoGoWc = (recv: string): GoUndo => ({ take: `save := p.pos; sb := len(p.scratch); ${arenaCkpt()}`, undo: `p.back(save); ${lostGoW(recv)}`, sb: 'sb', save: 'save' });
@@ -246,7 +257,7 @@ function goSteps(ids: LexIdPlan, f0: GoForm, recv: string, e: GoEngine, ar?: Are
     template: (name, hole) => `(${f === 'W' ? `(${L.tok(name)})` : L.tok(name)} || ${f === 'R' ? e.template(hole) : f === 'W' ? `p.${goLib('callRuleW')}(p.matchTemplateW_${hole}())` : `p.${goLib('callRule')}(p.matchTemplate_${hole}())`})`,
     rule: (name) => (f === 'R' ? `p.rec${name}()` : f === 'W' ? `p.${goLib('callRuleW')}(p.parse${name}W())` : `p.${goLib('callRule')}(p.${rec && SITE_FORMS.rules.has(name) ? 's' : ''}parse${name}())`),
     // A reuse site (the direct engine's recording form): the rule's site function (siteFnsGo).
-    ...(rec ? { site: (name: string) => `p.${goLib('callRule')}(p.site${name}())` } : {}),
+    ...(rec ? { site: (name: string, rid: number, run?: boolean) => `p.site(func() bool { return p.${goLib('callRule')}(p.sparse${name}()) }, ${rid}, ${run === true})` } : {}),
     // Recognized, a Pratt rule runs its building form and its node is dropped (ParserIR.forms).
     ruleBp: (name, bp) => (f === 'R' ? e.bpFound(name, bp) : f === 'W' ? `p.${goLib('callRuleW')}(p.bpW_${name}(${bp}))` : `p.${goLib('callRule')}(p.bp_${name}(${bp}))`),
     // Declared target contexts (assign-targets.ts): computed only in the building forms (a
@@ -1564,7 +1575,8 @@ function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, rec = false, entry =
   const open = `\tsave := p.pos; sb := len(p.scratch); nb := len(p.nodes); kb := len(p.kids)${rec ? '; tn := p.tn' : ''}`;
   return ruleShell(r, ids, {
     ...goRuleBase(ids),
-    steps: entry ? entrySteps(goSteps(ids, '', 'engine', ENGINE_GO), 'siteIter') : goSteps(ids, rec ? 'S' : '', 'engine', ENGINE_GO),
+    // (with nested sites the iteration's own calls are the recording forms: its rows hold theirs)
+    steps: entry ? (FLAT_SITES ? entrySteps(goSteps(ids, '', 'engine', ENGINE_GO), 'siteIter') : entrySteps(goSteps(ids, 'S', 'engine', ENGINE_GO), 'site', true)) : goSteps(ids, rec ? 'S' : '', 'engine', ENGINE_GO),
     fn: (lines) => `func (p *engine) ${rec ? 's' : ''}parse${r.name}() int32 {\n${lines.join('\n')}\n}`,
     accept: (i) => `{ ${F.set(i)}return ${fin} }`,
     open: (clean) => (clean ? '\tsave := p.pos; sb := len(p.scratch)' : open),
@@ -1816,7 +1828,7 @@ ${clear}
 function docEditBlockGo(ir: ParserIR, shared: SharedAlgorithms): string {
   const relexFamily = `\n// ---- relex family: generated from src/ir/relex-family.ts (shared by the TS / Go / Rust targets) ----\n${shared.relexFamily(ir)}\n`;
   // (the reuse family has no functions: its header stays printed for a grammar without an entry group)
-  const reuseFamily = ENTRY_SITES ? '' : `\n// ---- reuse family: generated from src/ir/reuse-family.ts (shared by the TS / Go / Rust targets) ----\n\n`;
+  const reuseFamily = SITES ? '' : `\n// ---- reuse family: generated from src/ir/reuse-family.ts (shared by the TS / Go / Rust targets) ----\n\n`;
   const editBody = goEditBody(shared.relexEdits(ir, { text: 'oldText', toks: 'd.toks', toksRead: 'd.toks', tk: 'd.tk', look: 'd.look', edits: 'edits', check: 'd.validate' }), '\t\td.root = -1', true, shared.relexTakes(ir));
   const parseFresh = `\td.root = p.parse(d.text, d.tk)`;
   // Whether the arena holds too much garbage to adopt from it again (the edit then parses afresh):
@@ -1912,21 +1924,26 @@ func (p *engine) liveAfter(oldRoot, root int32, nb int, check bool) bool {
   const siteFns = SITES ? `${reclaimFns}
 // ── Reuse sites (parser-ir.ts SitePlan): the row table (reuse-family.ts) ──
 // A node a site made has a row: its tokens, the tokens its parse read, its span, its node. Rows are
-// made only by the recording forms (a Doc's parses, rec): Parse and ParseWith run the plain forms.${ENTRY_SITES ? `
+// made only by the recording forms (a Doc's parses, rec): Parse and ParseWith run the plain forms.${FLAT_SITES ? `
 // An entry group: a row per iteration of the entry repetition (siteIter); its rows partition the
 // tokens in order, are found by a search on token end (siteSeek) and adopted in runs (siteRun).` : `
+// Rows in PRE-order (reuse-family.ts): a row's slot is taken when its site opens and filled when it
+// closes, its sub-rows are the size - 1 rows after it, token start ascends with the row (siteSeek: one
+// binary search finds the outermost row at a token), and runs of sibling rows are taken as one block.
 // A recording-form frame that undoes puts the table's length tn back, so the rows are those of the site
 // nodes alive in the arena; where a longest match drops a beaten candidate from the child stack and
 // leaves its nodes in the arena, the winner's rows move down over its rows (rowsDown).`}
 // The table of the parse running (tb: ${W} ints per row, th: the rows' nodes; tn rows are alive),
-// recorded while rec; the document's table before the edit (ob nil: nothing to adopt), its nodes${ENTRY_SITES ? '' : ', its\n// start index'}, and the edit (the tokens kept before it, the first new token after it, the token and
-// text deltas)${ENTRY_SITES ? '; ra: the rows this parse adopted' : ''}.
+// recorded while rec; the document's table before the edit (ob nil: nothing to adopt), its nodes, and
+// the edit (the tokens kept before it, the first new token after it, the token and text deltas); ra:
+// the rows this parse adopted${FLAT_SITES ? '' : ' before rFinal (final; a row taken below the entry group is marked: siteCount)'}.
 type siteTab struct {
 	rec bool
 	tb, th []int32
 	tn int
 	ob, oh []int32
-	${ENTRY_SITES ? 'ra int' : 'oi []int'}
+	ra int${FLAT_SITES ? '' : `
+	rFinal int${ENTRY_SITES ? '\n\trMarked int // the end of the furthest old block siteShift marked in this edit (siteAdopt\'s rest)' : ''}`}
 	rPrefix, rSuf, rTd, rBd int
 }
 func (t *siteTab) siteRoom(rows int) {
@@ -1936,42 +1953,40 @@ func (t *siteTab) siteRoom(rows int) {
 func (t *siteTab) siteNew(i int) int { return int(t.tb[i]) }
 func (t *siteTab) siteNewSet(i int, x int) { t.tb[i] = int32(x) }
 func (t *siteTab) siteOld(i int) int { return int(t.ob[i]) }
-${ENTRY_SITES ? '' : 'func (t *siteTab) siteOldSet(i int, x int) { t.ob[i] = int32(x) }\n'}${ENTRY_SITES ? `func (t *siteTab) siteTake(from, at, rows int) { copy(t.tb[at*${W}:(at+rows)*${W}], t.ob[from*${W}:(from+rows)*${W}]) }
-` : ''}${shared.siteFamily(ir, T)}
-// A document's table: its rows, their nodes${ENTRY_SITES ? '' : ' and its start index'} (ok false: no tree to adopt from),
-// and the buffers of the table before it, for the next parse (never the table the parse reads).
-type siteDoc struct { tb, th []int32; ti []int; ok bool; freeTb, freeTh []int32 }
+${FLAT_SITES ? '' : 'func (t *siteTab) siteOldSet(i int, x int) { t.ob[i] = int32(x) }\n'}func (t *siteTab) siteTake(from, at, rows int) { copy(t.tb[at*${W}:(at+rows)*${W}], t.ob[from*${W}:(from+rows)*${W}]) }
+${shared.siteFamily(ir, T)}
+// A document's table: its rows, their nodes (ok false: no tree to adopt from), and the buffers of the
+// table before it, for the next parse (never the table the parse reads).
+type siteDoc struct { tb, th []int32; ok bool; freeTb, freeTh []int32 }
 // Before a document's parse: it records a table, and adopts from the document's (old) for the edit
 // given by the tokens kept before it, the first new token after it and its deltas.
 func (t *siteTab) siteBegin(st *siteDoc, old bool, prefix, sufStart, tokDelta, byteDelta int) {
 	t.rec = true
-	t.ob, t.oh${ENTRY_SITES ? '' : ', t.oi'} = nil, nil${ENTRY_SITES ? '' : ', nil'}
-	if old && st.ok { t.ob, t.oh${ENTRY_SITES ? '' : ', t.oi'} = st.tb, st.th${ENTRY_SITES ? '' : ', st.ti'} }
+	t.ob, t.oh = nil, nil
+	if old && st.ok { t.ob, t.oh = st.tb, st.th }
 	t.rPrefix, t.rSuf, t.rTd, t.rBd = prefix, sufStart, tokDelta, byteDelta
-	t.tb, t.th, t.tn = st.freeTb[:cap(st.freeTb)], st.freeTh[:cap(st.freeTh)], 0${ENTRY_SITES ? '\n\tt.ra = 0' : ''}
+	t.tb, t.th, t.tn = st.freeTb[:cap(st.freeTb)], st.freeTh[:cap(st.freeTh)], 0
+	t.ra = 0${FLAT_SITES ? '' : `; t.rFinal = 0${ENTRY_SITES ? '; t.rMarked = 0' : ''}`}
 	st.freeTb, st.freeTh = nil, nil
 }
 // After it: an accepted parse's table becomes the document's (the nodes the edit reused are
 // returned); a rejected one leaves the document none.
-func (t *siteTab) siteEnd(st *siteDoc, accepted bool, nToks int) int {
+func (t *siteTab) siteEnd(st *siteDoc, accepted bool) int {
 	reused := 0
 	if accepted {
-${ENTRY_SITES ? `		// (th cut to the rows: siteSeek searches len(oh) rows)
+		// (th cut to the rows: siteSeek searches len(oh) rows)
+		reused = t.ra${FLAT_SITES ? '' : ' + t.siteCount(t.rFinal, t.tn)'}
 		st.freeTb, st.freeTh = st.tb, st.th
 		st.tb, st.th, st.ok = t.tb, t.th[:t.tn], true
-		reused = t.ra` : `		idx, adopted := t.siteIndex(t.tn, nToks)
-		st.freeTb, st.freeTh = st.tb, st.th
-		st.tb, st.th, st.ti, st.ok = t.tb, t.th, idx, true
-		reused = adopted`}
 	} else {
 		st.freeTb, st.freeTh = t.tb, t.th
-		st.tb, st.th, st.ti, st.ok = nil, nil, nil, false
+		st.tb, st.th, st.ok = nil, nil, false
 	}
 	t.rec = false
-	t.ob, t.oh, t.tb, t.th, t.tn = nil, nil, nil, nil, 0${ENTRY_SITES ? '' : '\n\tt.oi = nil'}
+	t.ob, t.oh, t.tb, t.th, t.tn = nil, nil, nil, nil, 0
 	return reused
 }
-${ENTRY_SITES ? `// One iteration of the entry repetition (F) from the position, in a document's parse: the old row
+${FLAT_SITES ? `// One iteration of the entry repetition (F) from the position, in a document's parse: the old row
 // that starts here adopted with the run of rows after it, or the iteration parsed and its row made
 // (an iteration that consumed nothing has none); the look extent folded back.
 func (p *engine) siteIter(F func() bool, rid int) bool {
@@ -2099,62 +2114,144 @@ func (p *engine) rowsDown(lo, mid int) {
 	if hi > mid { p.siteMove(lo, mid, hi); copy(p.th[lo:], p.th[mid:hi]) }
 	p.tn = lo + hi - mid
 }
-// Old row r taken as the node at the position: its rows copied, the position after it; its node,
-// or -1 when it cannot be taken. After the edit its node is moved in place (siteShift: once per edit).
-func (p *engine) siteAdopt(r int) int32 {
-	h := p.oh[r]
-	td, bd := 0, 0
-	if p.pos >= p.rSuf && (p.rTd != 0 || p.rBd != 0) {
-		how := p.siteShift(r)
-		if how < 0 { return -1 }
-		if how > 0 { shiftHandle(p.nodes, &p.kids, h, p.rBd, p.rTd) }
-		td, bd = p.rTd, p.rBd
+// A site's call F of row id rid (a rule's recording form; in an entry group one iteration of the entry
+// repetition): the old row that starts here adopted (run: the site is a repetition's whole body, and the
+// rows of the iterations after it with it), else the call, its node's row made (an empty node has none:
+// nothing of it could be adopted); the look extent folded back.
+func (p *engine) site(F func() bool, rid int, run bool) bool {${SITE_WORD ? `
+	// (the row's key: the row id and the context word the node is parsed under: its parse reads it)
+	rid |= int(p.ctx) << ${SITE_WORD_SHIFT}` : ''}
+	if p.ob != nil {
+		if r := p.siteSeek(len(p.oh), p.pos, rid, p.rPrefix, p.rSuf, p.rTd); r >= 0 && p.siteAdopt(r, rid, run) { return true }
 	}
-	size := p.siteCopy(r, p.tn, td, bd)
-	copy(p.th[p.tn:p.tn+size], p.oh[r-size+1:r+1])
-	q := (p.tn + size - 1) * ${W}
-	if e := int(p.tb[q+2]); e > p.maxLook { p.maxLook = e }
-	p.tn += size
-	p.pos = int(p.tb[q+1])
-	return h
-}
-// After a site's call of rule rid from token s0 (the table then t0 rows; svM / svP the look extent
-// before it): the row of its node h (an empty node has none: nothing of it could be adopted), and
-// the look extent folded back.
-func (p *engine) siteDone(h int32, rid, s0, t0, svM, svP int) {
+	s0, sb, tn0, svM, svP := p.pos, len(p.scratch), p.tn, p.maxLook, p.peekEnd
+	p.lookReset()
+	// (the node's row is slot tn0: taken now, filled below; the rows its parse makes follow it)
+	p.tn = tn0 + 1
+	ok := F()
 	ext := p.pos
-	if l := p.lookEnd(); l > ext { ext = l }
-	if h >= 0 && p.pos > s0 {
+	if l := p.lookEnd(); l > ext { ext = l }${SITE_TF ? `
+	// Nor has a node while the refused-piece register (tfEnd) is past its first token: a row stands for
+	// its parse's tree, end and look, not for a piece the parse refused (rejectDiag reads the register; a
+	// run that adopted the row would not have written it). The register only rises.` : ''}
+	if ok && p.pos > s0${SITE_TF ? ' && p.tfEnd <= s0' : ''} {
+		if len(p.scratch) != sb+1 || p.scratch[sb] < 0 { panic("reuse site: the rule left " + fmt.Sprint(len(p.scratch)-sb) + " children, not one node") }
+		h := p.scratch[sb]
 		nd := &p.nodes[h]
-		p.siteRow(p.tn, s0, p.pos, ext, p.tn-t0+1, int(nd.Offset), int(nd.End), 0, 0, rid, 1)
-		p.th[p.tn] = h
-		p.tn++
-	}
+		p.siteRow(tn0, s0, p.pos, ext, p.tn-tn0, int(nd.Offset), int(nd.End), 0, 0, rid, 1)
+		p.th[tn0] = h
+	} else { p.tn = tn0 }
 	if svP > svM { svM = svP }
 	if ext > svM { svM = ext }
 	p.maxLook = svM
+	return ok
 }
-// A site's call of a rule (from a recording form): the old row that starts here adopted, or the
-// call of the rule's recording form and its node's row.
-${ir.sites!.rules.map((name, i) => `func (p *engine) site${name}() int32 {
-	if p.ob != nil {
-		if r := p.siteFind(p.oi, p.pos, ${i + 1}, p.rPrefix, p.rSuf, p.rTd); r >= 0 { if h := p.siteAdopt(r); h >= 0 { return h } }
+// Old row r taken as the node at the position, and with it (run) the rows of the iterations after it for
+// as long as the site would adopt each: the next row (the row after r's sub-rows) starts where the one
+// before ends, has the site's key and passes siteSeek's tests. Their rows are copied as one block, each
+// one's node pushed, the position after the last. After the edit each node is moved in place (siteShift:
+// once per edit; a row it refuses ends the run, and is parsed when it is the first).${ENTRY_SITES ? `
+// The counting: a row taken below the entry group may still be dropped (a longest match's loser, a failed
+// body), so it is marked (16) and counted where final (siteCount); an entry-group row is final when taken,
+// and so is every row before it: there the marked rows since rFinal are counted, the run is counted
+// without marks, and rFinal moves past it.
+// rest: an entry row after the edit when no old row from r on was shifted in this edit (rMarked): the new
+// tokens from here are the old ones from row r and an iteration's parse depends on nothing before its
+// first token, so every row from r on is taken untested.` : ''}
+func (p *engine) siteAdopt(r, rid int, run bool) bool {
+	ob, rows, suf := p.ob, len(p.oh), p.pos >= p.rSuf
+	moved := suf && (p.rTd != 0 || p.rBd != 0)${ENTRY_SITES ? `
+	rest := suf && rid == ${ENTRY_GID} && p.rMarked <= r` : ''}
+	e, end := r, int32(0)
+	${ENTRY_SITES ? 'if rest { e = rows }\n\tfor !rest {' : 'for {'}
+		o := e * ${W}
+		if e != r && (e >= rows || ob[o] != end || int(ob[o+8]) != rid || (!suf && int(ob[o+2]) > p.rPrefix)) { break }
+		if moved {
+			how := p.siteShift(e)
+			if how < 0 { break }
+			if how > 0 {
+				shiftHandle(p.nodes, &p.kids, p.oh[e], p.rBd, p.rTd)${ENTRY_SITES ? `
+				if x := e + int(ob[o+3]); x > p.rMarked { p.rMarked = x }` : ''}
+			}
+		}
+		end = ob[o+1]
+		e += int(ob[o+3])
+		if !run { break }
 	}
-	s0, t0, svM, svP := p.pos, p.tn, p.maxLook, p.peekEnd
-	p.lookReset()
-	h := p.sparse${name}()
-	p.siteDone(h, ${i + 1}, s0, t0, svM, svP)
-	return h
-}`).join('\n')}
+	if e == r { return false }
+	tn, count, td, bd := p.tn, e-r, 0, 0
+	if moved { td, bd = p.rTd, p.rBd }${ENTRY_SITES ? `
+	top := rid == ${ENTRY_GID}
+	mark := 16
+	if top { p.ra += p.siteCount(p.rFinal, tn) + count; p.rFinal = tn + count; mark = 0 }
+	p.siteTakeRows(r, tn, count, td, bd, mark)` : `
+	p.siteTakeRows(r, tn, count, td, bd, 16)`}
+	copy(p.th[tn:tn+count], p.oh[r:r+count])
+	// (a node for each row that is not a sub-row: the next one is size rows on)
+	look, last := p.maxLook, p.pos${ENTRY_SITES ? `
+	shiftTop := rest && moved` : ''}
+	for i := tn; i < tn+count; i += int(p.tb[i*${W}+3]) {
+		q := i * ${W}${ENTRY_SITES ? `
+		if shiftTop { shiftHandle(p.nodes, &p.kids, p.th[i], bd, td) }` : ''}
+		if x := int(p.tb[q+2]); x > look { look = x }
+		p.scratch = append(p.scratch, p.th[i])
+		last = int(p.tb[q+1])
+	}
+	p.maxLook, p.pos, p.tn = look, last, tn+count
+	return true
+}
+// validate: the rows against the old tree. Every row: its tokens and look, its sub-rows (the rows after
+// it) inside the row's around it, its node in the tree with the row's span and tokens.${ENTRY_SITES ? `
+// The entry group's rows (row id ${ENTRY_GID}): one per root child, in order, partitioning the tokens.` : `
+// The outermost rows: in token order.`}
+func (p *engine) assertRowsVsNodes(st *siteDoc, oldRoot int32) {
+	tb, rows := st.tb, len(st.th)
+	in := make([]bool, len(p.nodes))
+	stack := []int32{oldRoot}
+	for len(stack) > 0 {
+		x := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		in[x] = true
+		nd := &p.nodes[x]
+		for i := uint32(0); i < nd.KidCount; i++ { if c := p.kids[nd.KidStart+i]; c >= 0 { stack = append(stack, c) } }
+	}
+	old := &p.nodes[oldRoot]
+	kid, prevEnd := uint32(0), int32(0)
+	_ = old
+	open := []int{}
+	for i, o := 0, 0; i < rows; i, o = i+1, o+${W} {
+		size := int(tb[o+3])
+		for len(open) > 0 && i >= open[len(open)-1]+int(tb[open[len(open)-1]*${W}+3]) { open = open[:len(open)-1] }
+		if tb[o] >= tb[o+1] || tb[o+2] < tb[o+1] { panic("tok span row " + fmt.Sprint(i)) }
+		if size < 1 || i+size > rows || tb[o+9]&3 != 1 { panic("size row " + fmt.Sprint(i)) }
+		h := st.th[i]
+		if h < 0 || int(h) >= len(in) || !in[h] { panic("row " + fmt.Sprint(i) + ": its node is not in the tree") }
+		nd := &p.nodes[h]
+		if uint32(tb[o+4]) != nd.Offset || uint32(tb[o+5]) != nd.End || uint32(tb[o]) != nd.TokStart || uint32(tb[o+1]) != nd.TokEnd { panic("span row " + fmt.Sprint(i)) }
+		if len(open) > 0 {
+			q := open[len(open)-1]
+			qo := q * ${W}
+			if tb[o] < tb[qo] || tb[o+1] > tb[qo+1] || tb[o+2] > tb[qo+2] || i+size > q+int(tb[qo+3])${ENTRY_SITES ? ` || tb[o+8]&${(1 << SITE_WORD_SHIFT) - 1} == ${ENTRY_GID}` : ''} { panic("sub-row " + fmt.Sprint(i) + " outside row " + fmt.Sprint(q)) }
+		} else {${ENTRY_SITES ? `
+			if tb[o+8]&${(1 << SITE_WORD_SHIFT) - 1} != ${ENTRY_GID} || tb[o] != prevEnd || kid >= old.KidCount || h != p.kids[old.KidStart+kid] { panic("entry row " + fmt.Sprint(i) + " vs root kid " + fmt.Sprint(kid)) }
+			kid++` : `
+			if tb[o] < prevEnd { panic("row " + fmt.Sprint(i) + " before the row ahead of it") }`}
+			prevEnd = tb[o+1]
+		}
+		open = append(open, i)
+	}${ENTRY_SITES ? `
+	if kid != old.KidCount { panic("entry rows vs root kids: " + fmt.Sprint(kid) + " vs " + fmt.Sprint(old.KidCount)) }` : `
+	_ = kid`}
+}
 `}` : '';
   const editParse = SITES
     // The parse that adopts is the parse: what it rejects is rejected (no second parse). Nothing is
     // adopted from a document without a tree, or whose arena is due for a reclaim (a parse afresh).
-    ? `${ENTRY_SITES ? '\tif d.validate && d.root >= 0 && d.st.ok { p.assertEntriesVsNodes(&d.st, d.root) }\n' : ''}\tp.siteBegin(&d.st, d.root >= 0 && !p.shouldReclaim(d.root), prefix, newN-suffix, newN-oldN, len(d.text)-len(oldText))
+    ? `${ENTRY_SITES || !FLAT_SITES ? `\tif d.validate && d.root >= 0 && d.st.ok { p.${FLAT_SITES ? 'assertEntriesVsNodes' : 'assertRowsVsNodes'}(&d.st, d.root) }\n` : ''}\tp.siteBegin(&d.st, d.root >= 0 && !p.shouldReclaim(d.root), prefix, newN-suffix, newN-oldN, len(d.text)-len(oldText))
 \toldRoot, nb := d.root, len(p.nodes)
 ${parseFresh}
 \tliveOk := p.liveAfter(oldRoot, d.root, nb, d.validate)
-\treused := p.siteEnd(&d.st, d.root >= 0, newN)`
+\treused := p.siteEnd(&d.st, d.root >= 0)`
     : `\treused := 0
 ${parseFresh}`;
   const treeEqFn = `
@@ -2252,7 +2349,7 @@ func newDocCst(src string, b *CstBuilder) *Doc {
 	// estimated from the token count is neither a fit nor a bound (6183a29, PR #126).
 	d.e.nodes, d.e.kids = b.Nodes[:0], b.Kids[:0]
 ${SITES ? '\td.e.siteBegin(&d.st, false, 0, 0, 0, 0)\n' : ''}	d.root = d.e.parse(src, toks)
-${SITES ? '\td.e.siteEnd(&d.st, d.root >= 0, len(toks))\n' : ''}\treturn d
+${SITES ? '\td.e.siteEnd(&d.st, d.root >= 0)\n' : ''}\treturn d
 }
 // CstJSON renders the Doc's current tree ("" when its text does not parse).
 func (d *Doc) CstJSON() string {
@@ -2392,7 +2489,8 @@ function sharedFnsW(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, recv: string)
 
 // The entry rule's recording form of an entry group (both engines): the plain lowering `P`, its own
 // repetition's body one site (`fn`: siteIter / siteIterW, the row id), every inner step plain.
-const entrySteps = (P: StepLowering, fn: string): StepLowering => ({ ...P, inner: () => P, iter: (body, gid) => `p.${fn}(func() bool { return ${body} }, ${gid})` });
+// (nested rows: the iteration is a site of the one site function, a run of its rows adopted at once)
+const entrySteps = (P: StepLowering, fn: string, run = false): StepLowering => ({ ...P, inner: () => P, iter: (body, gid) => `p.${fn}(func() bool { return ${body} }, ${gid}${run ? ', true' : ''})` });
 // rec: the entry rule's recording form of an entry group (sparse<Entry>W).
 function rdRuleW(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, recv: string, rec = false): string {
   const fin = `p.finishW(${ruleIdOf(ar, r.twinOf ?? r.name)}, sb, p.offAt(save), save)`;
@@ -2576,11 +2674,20 @@ func (p *${recv}) siteIterW(F func() bool, rid int) bool {
 // The run of old rows from r (siteRun) taken as the iterations from the position: the rows copied as
 // one block, their handles pushed, the position after the last; after the edit each handle is the
 // builder's Shift of it (the document records only over a Builder that shifts).
-func (p *${recv}) siteAdoptRunW(r, rid int) {
+func (p *${recv}) siteAdoptRunW(r, rid int) {${FLAT_SITES ? `
 \tcount := p.siteRun(len(p.oh), r, p.pos, rid, p.rPrefix)
 \ttn, td, bd := p.tn, 0, 0
 \tif p.pos >= p.rPrefix { td, bd = p.rTd, p.rBd }
-\tp.siteTakeRun(r, tn, count, td, bd)
+\tp.siteTakeRun(r, tn, count, td, bd)` : `
+\t// (the table is in pre-order, but this engine records the entry group's rows only: rows of one
+\t// slot each, none below another; the run: rows that start where the one before ends, with the key,
+\t// before the edit read nothing past it)
+\tob, rows, suf := p.ob, len(p.oh), p.pos >= p.rSuf
+\te, end := r, int32(0)
+\tfor e < rows && (e == r || (ob[e*${SITE_W}] == end && int(ob[e*${SITE_W}+8]) == rid && (suf || int(ob[e*${SITE_W}+2]) <= p.rPrefix))) { end = ob[e*${SITE_W}+1]; e++ }
+\tcount, tn, td, bd := e-r, p.tn, 0, 0
+\tif suf { td, bd = p.rTd, p.rBd }
+\tp.siteTakeRows(r, tn, count, td, bd, 0)`}
 \ths := p.th[tn : tn+count]
 \tcopy(hs, p.oh[r:r+count])
 \tvar sh Shifter
@@ -2595,7 +2702,7 @@ func (p *${recv}) siteAdoptRunW(r, rid int) {
 \t\tp.scratch = append(p.scratch, hs[i])
 \t}
 \tp.maxLook = look
-\tp.tn = tn + count${ENTRY_MULTI ? '' : '\n\tp.ra += count'}
+\tp.tn = tn + count${ENTRY_MULTI ? '' : '\n\tp.ra += count'}${FLAT_SITES ? '' : '\n\tp.rFinal = p.tn // (rows not marked: siteEnd scans none before)'}
 \tp.pos = int(p.tb[(tn+count)*${SITE_W}-${SITE_W - 1}])
 }
 `;
@@ -2817,7 +2924,7 @@ func (d *DocWith) parseW(old bool, prefix, sufStart, tokDelta, byteDelta int) (i
 \trecordToks(d.b, p.toks)
 \tok := pok && p.pos == len(p.toks)
 \treused := 0
-\tif rec { reused = p.siteEnd(&d.st, ok, len(p.toks)) }
+\tif rec { reused = p.siteEnd(&d.st, ok) }
 \tif ok && !fr.present { panic(errNoRoot) }
 \treturn fr.h, ok, reused
 }
@@ -3510,7 +3617,7 @@ const goLowering: Lowering = goLoweringFor('rv', 'recov');
 
 // No callee-FIRST body guards: a Go rd call refused at its dispatch costs less than the guard's test
 // on every iteration (measured: starInC 35 -> 48 instructions per call, typescript.d.ts +0.46% reuse).
-export const FACTS: PortableFacts = { calleeFirstGuards: false };
+export const FACTS: PortableFacts = { calleeFirstGuards: false, nestedSites: true };
 
 // The runner's batch-total mode (emit option `recovery`): NUL-separated inputs in, one line per
 // input out: [accepted, [[off, end, message, relOff, relEnd, relMessage], ...]] (relOff -1: none).
@@ -4007,7 +4114,7 @@ ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before th
 		nb := len(p.nodes)
 		d.root = p.parse(d.text, toks)
 		d.liveOk = p.liveAfter(oldRoot, d.root, nb, d.validate)
-		if n := p.siteEnd(&d.st, d.root >= 0, len(toks)); d.root >= 0 { return n }` : `		d.root = p.parse(d.text, toks)
+		if n := p.siteEnd(&d.st, d.root >= 0); d.root >= 0 { return n }` : `		d.root = p.parse(d.text, toks)
 		if d.root >= 0 { return 0 }`}
 		d.strict = rejected(d.text, &p.cursor, p.eok)
 	}
@@ -4156,11 +4263,15 @@ export const goTarget = defineParserTarget({
     ENTRY_SITES = hasEntrySites(ir);
     ENTRY_MULTI = ENTRY_SITES && ir.sites!.entry!.multi;
     SITES = hasSites(ir) || ENTRY_SITES;
+    FLAT_SITES = ENTRY_SITES && !hasSites(ir);
+    if (hasSites(ir) && !ir.sites!.pre) throw new Error('goTarget: nested reuse sites are printed in pre-order only (FACTS.nestedSites)');
+    SITE_WORD = ir.sites !== null && ir.sites.word;
+    SITE_TF = !!opts.recovery && hasSites(ir) && tplCookedUsed(ir);
     SITE_FORMS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
     const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
       if (r.kind === 'pratt') return prattRule(r, ir, ids, ar);
       return rdRule(r, ids, ar);
-    }), ...ir.rules.filter((r): r is RdRule => SITES && r.kind === 'rd' && (ENTRY_SITES ? r.name === ir.entry : SITE_FORMS.rules.has(r.name))).map((r) => rdRule(r, ids, ar, true, ENTRY_SITES)), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name) && !ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r, ids, ENGINE_GO, ir))].join('\n\n');
+    }), ...ir.rules.filter((r): r is RdRule => SITES && r.kind === 'rd' && (FLAT_SITES ? r.name === ir.entry : SITE_FORMS.rules.has(r.name))).map((r) => rdRule(r, ids, ar, true, ENTRY_SITES && r.name === ir.entry)), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name) && !ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r, ids, ENGINE_GO, ir))].join('\n\n');
     // One template matcher per hole rule (tplHoleRules): the hole is parsed by the rule the
     // matching reference declares, called directly.
     const matchTemplate = [...tplHoleRules(ir, true).map((h) => [h, false] as const), ...tplCookedHoles(ir).map((h) => [h, true] as const)].map(([hole, ck]) => `func (p *engine) matchTemplate${ck ? 'Ck' : ''}_${hole}() int32 {

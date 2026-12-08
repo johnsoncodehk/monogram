@@ -21,10 +21,11 @@ const call = (fn: string, ...args: Expr[]): Expr & { k: 'call' } => ({ k: 'call'
 // it) plus 16 on a NEW row an edit adopted where it may still be dropped (pre-order: a site below the
 // entry group's; siteCount clears it). The handles are a parallel list each target keeps.
 // Sub-rows exist only under a one-handle row: the builder's shift moves that subtree in place.
-// TWO ROW ORDERS (TRANSITION, land/tree-reuse-nested-stmt; SitePlan.pre). POST-order (the Go and Rust
-// engines' nested tables): a row is written when its site closes, its sub-rows are the size - 1 rows
+// TWO ROW ORDERS (TRANSITION, land/tree-reuse-nested-stmt; SitePlan.pre). POST-order (the Rust engine's
+// nested tables): a row is written when its site closes, its sub-rows are the size - 1 rows
 // BEFORE it, token end ascends with the row, and the outermost row that starts at a token is found
-// through a per-token index (siteIndex). PRE-order (the TypeScript engine's nested tables): a row's
+// through a per-token index (siteIndex). PRE-order (the TypeScript and Go engines'
+// nested tables): a row's
 // slot is taken when its site opens and filled when it closes, its sub-rows are the size - 1 rows
 // AFTER it, token START ascends with the row, so the outermost row that starts at a token is the
 // first row with start >= the token: one binary search, no index. Exit: every engine in pre-order

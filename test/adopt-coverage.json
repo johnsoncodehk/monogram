@@ -26,7 +26,7 @@
  },
  "javascript": {
   "typescript": 457,
-  "go": 305,
+  "go": 457,
   "rust": 305
  },
  "regexjs": {
@@ -51,12 +51,12 @@
  },
  "typescript": {
   "typescript": 173,
-  "go": 12,
+  "go": 171,
   "rust": 12
  },
  "typescriptreact": {
   "typescript": 156,
-  "go": 8,
+  "go": 156,
   "rust": 8
  },
  "vuesfc": {
