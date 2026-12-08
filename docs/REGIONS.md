@@ -711,22 +711,13 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   end can pass any unit (a regex attempt that falls back to division reads to the end of its line, an
   unterminated comment to the end of the file: `LookPlan.reach` is every unit, so `relexInReach` is
   always true and z = -1), and the anchor rule (ii) loop then asks `relexReadsBefore` /
-  `relexOverEnd` of each token back to the start of the file. Measured before this landing at about
-  15% (TypeScript target) and 20% (Go) of a one-character edit of a 271 KB typescript text; it is a
-  larger share now. Exit: the furthest read end recorded per token (or per line) so the loop stops
-  at the first token no earlier read can pass. Trigger: the tree-reuse lane's next profile of a
-  typescript edit.
-- Go and Rust walk the whole tree once per edit to count its nodes and kid slots for the arena
-  reclaim rule: measured in Go at 6 to 17% of a one-character edit of a 270 to 330 KB document
-  before the lists were changed in place and at 24 to 33% since (it is the largest single function
-  of the edit in a CPU profile of each of the four texts); not measured in Rust. The
-  document knows no lower bound of the live kid slots that would let it skip the walk (the token
-  count is about half of them). Exit, exact: the counts kept from edit to edit (the new tree's
-  count = the old one's, less the old nodes outside every adopted subtree, plus the nodes the edit
-  built: both found by walking the old and the new tree together from their roots, skipping the
-  kids the two have in common), checked against the walk with validation on; or the counts kept in
-  the site rows. Trigger: the next landing of the tree-reuse lane (it is the largest pass outside
-  the parse in Go).
+  `relexOverEnd` of each token back to the start of the file. Measured in Go at about a third of a
+  one-character edit of a 271 KB typescript text before `land/edit-linear-rest` (a larger share since:
+  that landing removed the reclaim walk, not this one). Exit: the read ends recorded where they pass
+  the next token's end (a sparse list in the document, with a running maximum: the first token whose
+  read passes the edit is then a binary search), built at a document's first edit and kept by the
+  relex; checked against this loop with validation on. Trigger: the next landing that profiles a
+  typescript edit (it is the largest pass of one in Go).
 
 - Incremental tree reuse has two mechanisms, one per grammar, never both: reuse SITES (a row per node
   made at a rule call in a repetition; `planSites` in `src/ir/parser-ir.ts`, the table in
@@ -782,7 +773,9 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   file, or the relex window gaining indent state.
 - A markup Doc reuses nested elements (reuse sites), but an edit still does work linear in the file: moving
   the entries after the edit in both token lists, copying the adopted rows and moving the adopted nodes of the
-  tree (inside the parse), indexing the row table, and in Go and Rust counting the live nodes. A suffix that needs
+  tree (inside the parse), and indexing the row table. (Go and Rust no longer count the live nodes per edit: the
+  arena reclaim rule's counts are kept from edit to edit, `shouldReclaim` / `liveAfter` in `src/targets/target-go.ts`,
+  and walked once after each parse afresh.) A suffix that needs
   no pass at all means positions relative to a moving base, in the tokens, the rows and the nodes together.
   Trigger: the tree-reuse lane's next landing (the profile after `land/tree-reuse-align`, in
   `docs/MEASUREMENT.md` or that landing's message, says which is largest).

@@ -1928,8 +1928,19 @@ function docEditBlockGo(ir: ParserIR, shared: SharedAlgorithms): string {
   // entry rule of a top-level plan) appends the root's whole kid range again while it builds only a
   // few nodes. A count taken at the last fresh parse is not the bound: the document it measured may
   // be gone (grown, the reclaim fires with no garbage; shrunk, the garbage of a larger text stays).
+  // The counts are KEPT from edit to edit, not walked per edit (engine.liveFor): the first decision after a parse
+  // afresh walks the tree once (countLive); an edit that adopted then moves them by exactly what it changed
+  // (liveAfter): the nodes it built are added, the old tree's nodes it did not take are subtracted. Both are found
+  // without the adopted subtrees being entered: the new tree is walked down to its first old nodes (ids below nb,
+  // the node list's length before the edit: the arena only grows between two parses afresh), which are marked; the
+  // old tree is walked down to the marked ones. An old node the new tree holds is under a marked one with its whole
+  // subtree (adopting moves a subtree in place and never changes a node's kid list), so
+  // new = old - (old tree outside the marked subtrees) + (new tree above them), for nodes and for kid slots alike.
+  // With validation on, every moved count is compared with the walk's (the document's treeEq).
+  // (Printed here and in target-rust.ts, not shared: the arena and its Node are each target's own, and the TS
+  // target has no arena to reclaim.)
   const reclaimFns = `
-// The tree under id: its nodes and its kid slots.
+// The tree under id: its nodes and its kid slots (the whole walk: a tree's first count, and the check of a kept one).
 func (p *engine) countLive(id int32) (int, int) {
 	if id < 0 { return 0, 0 }
 	nd := &p.nodes[id]
@@ -1942,10 +1953,57 @@ func (p *engine) countLive(id int32) (int, int) {
 }
 func (p *engine) shouldReclaim(root int32) bool {
 	if root < 0 || p.arenaBaseline == 0 { return false }
-	live, liveKids := p.countLive(root)
+	if p.liveFor != root+1 { p.liveN, p.liveK = p.countLive(root); p.liveFor = root + 1 }
+	live, liveKids := p.liveN, p.liveK
 	lim := p.arenaBaseline
 	if live > lim { lim = live }
 	return len(p.nodes) > arenaCompactK*lim || len(p.kids) > arenaCompactK*liveKids
+}
+// The new tree's part above the old nodes it holds (ids below nb), which are marked in m.
+func (p *engine) liveNew(id int32, nb int, m []uint64) (int, int) {
+	nd := &p.nodes[id]
+	n, k := 1, int(nd.KidCount)
+	for i := uint32(0); i < nd.KidCount; i++ {
+		cid := p.kids[nd.KidStart+i]
+		if cid < 0 { continue }
+		if int(cid) < nb { m[cid>>6] |= 1 << (uint32(cid) & 63); continue }
+		cn, ck := p.liveNew(cid, nb, m); n += cn; k += ck
+	}
+	return n, k
+}
+// The old tree's part outside the marked subtrees.
+func (p *engine) liveOld(id int32, m []uint64) (int, int) {
+	if m[id>>6]>>(uint32(id)&63)&1 != 0 { return 0, 0 }
+	nd := &p.nodes[id]
+	n, k := 1, int(nd.KidCount)
+	for i := uint32(0); i < nd.KidCount; i++ {
+		cid := p.kids[nd.KidStart+i]
+		if cid >= 0 { cn, ck := p.liveOld(cid, m); n += cn; k += ck }
+	}
+	return n, k
+}
+// After an edit that kept the arena made the tree at root from the one at oldRoot (nb nodes in the list before it):
+// the kept counts become root's. Counts kept for another tree, or none, stay as they are (the next decision
+// walks). check: whether they equal the walk's.
+func (p *engine) liveAfter(oldRoot, root int32, nb int, check bool) bool {
+	if root < 0 || oldRoot < 0 || p.liveFor != oldRoot+1 { return true }
+	if int(root) < nb {
+		// the new tree is a node of the old one: its count is not kept
+		p.liveFor = 0
+		return true
+	}
+	words := (nb + 63) >> 6
+	if cap(p.liveMark) < words { p.liveMark = make([]uint64, words) }
+	m := p.liveMark[:words]
+	n, k := p.liveNew(root, nb, m)
+	dn, dk := p.liveOld(oldRoot, m)
+	for i := range m { m[i] = 0 }
+	p.liveN, p.liveK, p.liveFor = p.liveN+n-dn, p.liveK+k-dk, root+1
+	if check {
+		cn, ck := p.countLive(root)
+		return cn == p.liveN && ck == p.liveK
+	}
+	return true
 }
 `;
   const E = goLoweringFor('p', 'engine');
@@ -2182,10 +2240,13 @@ ${shapeA ? `func (p *engine) assertEntriesVsNodes(oldEntries []EntryMeta, oldRoo
   const editParse = topReuse
     ? `\tbyteDelta := len(d.text) - len(oldText)
 \treused := 0
+\tliveOk := true
 \tforceFresh := d.root < 0 || p.shouldReclaim(d.root)
 \tif !forceFresh {
 \t\toldEntries := append([]EntryMeta(nil), d.entries...)
+\t\tnb := len(p.nodes)
 \t\tif got, n := p.tryReuse(d.root, oldEntries, d.text, d.tk, byteDelta, oldN, prefix, suffix, d.validate); got >= 0 {
+\t\t\tliveOk = p.liveAfter(d.root, got, nb, d.validate)
 \t\t\td.root = got
 \t\t\td.entries = append([]EntryMeta(nil), p.entries...)
 \t\t\treused = n
@@ -2203,7 +2264,9 @@ ${parseFresh}
     // The parse that adopts is the parse: what it rejects is rejected (no second parse). Nothing is
     // adopted from a document without a tree, or whose arena is due for a reclaim (a parse afresh).
     ? `\tp.siteBegin(&d.st, d.root >= 0 && !p.shouldReclaim(d.root), prefix, newN-suffix, newN-oldN, len(d.text)-len(oldText))
+\toldRoot, nb := d.root, len(p.nodes)
 ${parseFresh}
+\tliveOk := p.liveAfter(oldRoot, d.root, nb, d.validate)
 \treused := p.siteEnd(&d.st, d.root >= 0, newN)`
     : `\treused := 0
 ${parseFresh}`;
@@ -2327,7 +2390,8 @@ ${editParse}
 	if d.validate {
 		// (StreamEq also holds the alignment's check: the relex's own against the computed one)
 		v := alignOk && checkStreamEq(d.text, d.toks, d.tk); a.StreamEq = &v
-		t := p.checkTreeEq(d.text, d.root); a.TreeEq = &t
+		// (TreeEq also holds the check of the reclaim rule's kept counts against the walk's)
+		t := ${topReuse || SITES ? 'liveOk && ' : ''}p.checkTreeEq(d.text, d.root); a.TreeEq = &t
 	}
 	d.align = a
 	ret = d.root
@@ -4131,7 +4195,9 @@ type TotalDoc struct {
 	// the tree: the strict parse's in e (root >= 0; no diagnostic, so the next edit may reuse it, as
 	// Doc's), or else the total parse's in rb (rroot, when rtree)
 	e engine; root int32${ir.reuse ? '; entries []EntryMeta' : ''}${SITES ? '; st siteDoc' : ''}
-	rb CstBuilder; rroot int32; rtree bool
+	rb CstBuilder; rroot int32; rtree bool${ir.reuse || SITES ? `
+	// whether the reclaim rule's kept counts equalled the walk's at the last edit that moved them (validate)
+	liveOk bool` : ''}
 	errs []Diagnostic; strict *Diagnostic
 	// soft: the total lex found an error it continued past; its strict error (strictOfW) is computed when asked
 	soft bool; softStrict *Diagnostic
@@ -4192,14 +4258,15 @@ func (d *TotalDoc) Edit(edits []Edit) {
 	if d.validate {
 		var v bool
 		if err != nil { _, _, e := scanMetaToksTotal(d.text); v = e != nil } else { v = alignOk && checkStreamEqTotal(d.text, d.toks, d.tk) }
-		a.StreamEq = &v
+		// (StreamEq also holds the alignment's check${ir.reuse || SITES ? " and the check of the reclaim rule's kept counts against the walk's" : ''})
+		${ir.reuse || SITES ? 'v = v && d.liveOk\n\t\t' : ''}a.StreamEq = &v
 	}
 	d.align = a
 }
 // reparse parses the document's tokens after the text oldText (oldN tokens, of which prefix at the start
 // and suffix at the end are kept) changed into its text (hasOld: an edit): the top-level entries it reused.
 func (d *TotalDoc) reparse(oldText string, oldN, prefix, suffix int, hasOld bool) int {
-${ir.reuse || SITES ? '\toldRoot := d.root\n' : ''}	d.root, d.rtree, d.errs, d.strict, d.soft, d.softStrict = -1, false, nil, nil, false, nil
+${ir.reuse || SITES ? '\toldRoot := d.root\n\td.liveOk = true\n' : ''}	d.root, d.rtree, d.errs, d.strict, d.soft, d.softStrict = -1, false, nil, nil, false, nil
 	if d.hard != nil {
 		// ParseTotal's: no root, and parse()'s error (the strict lex's)
 		e := d.hard
@@ -4216,7 +4283,9 @@ ${ir.reuse || SITES ? '\toldRoot := d.root\n' : ''}	d.root, d.rtree, d.errs, d.s
 		// the strict parse as Doc.Edit runs it: the old tree's entries reused, or a fresh parse
 		p := &d.e${ir.reuse ? `
 		if oldRoot >= 0 && hasOld && !p.shouldReclaim(oldRoot) {
+			nb := len(p.nodes)
 			if got, n := p.tryReuse(oldRoot, append([]EntryMeta(nil), d.entries...), d.text, d.tk, len(d.text)-len(oldText), oldN, prefix, suffix, d.validate); got >= 0 {
+				d.liveOk = p.liveAfter(oldRoot, got, nb, d.validate)
 				d.root = got
 				d.entries = append([]EntryMeta(nil), p.entries...)
 				return n
@@ -4227,7 +4296,9 @@ ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before th
 			newN := len(d.toks)
 			p.siteBegin(&d.st, true, prefix, newN-suffix, newN-oldN, len(d.text)-len(oldText))
 		} else { p.siteBegin(&d.st, false, 0, 0, 0, 0) }
+		nb := len(p.nodes)
 		d.root = p.parse(d.text, toks)
+		d.liveOk = p.liveAfter(oldRoot, d.root, nb, d.validate)
 		if n := p.siteEnd(&d.st, d.root >= 0, len(toks)); d.root >= 0 { return n }` : `		d.root = p.parse(d.text, toks)${ir.reuse ? '\n\t\td.entries = append([]EntryMeta(nil), p.entries...)' : ''}
 		if d.root >= 0 { return 0 }`}
 		d.strict = rejected(d.text, &p.cursor, ${ir.reuse ? 'p.entries, ' : ''}p.eok)
@@ -4477,7 +4548,12 @@ type engine struct {
 \tkids []int32
 \tscratch []int32
 \tarenaBaseline int
-${opts.recovery ? '\teok bool // whether the last parse matched its entry rule\n' : ''}${reuse ? '\tentries []EntryMeta\n' : ''}${SITES ? `\t// Reuse sites (parser-ir.ts SitePlan): the row table of the parse running (tb: ${SITE_W} ints per row, th:
+${reuse || SITES ? `\t// the reclaim rule's counts, kept from edit to edit (shouldReclaim): the nodes and kid slots of the tree at
+\t// liveFor - 1 (0: none kept), and the marks of liveAfter
+\tliveN, liveK int
+\tliveFor int32
+\tliveMark []uint64
+` : ''}${opts.recovery ? '\teok bool // whether the last parse matched its entry rule\n' : ''}${reuse ? '\tentries []EntryMeta\n' : ''}${SITES ? `\t// Reuse sites (parser-ir.ts SitePlan): the row table of the parse running (tb: ${SITE_W} ints per row, th:
 \t// the rows' nodes; tn rows are alive), recorded while rec; the document's table before the edit
 \t// (ob nil: nothing to adopt), its nodes, its start index, and the edit (the tokens kept before it, the
 \t// first new token after it, the token and text deltas).
@@ -4714,12 +4790,12 @@ func (p *engine) parse(src string, t []Tok) int32 {
 \tp.lookReset()
 ${opts.recovery && tplCookedUsed(ir) ? '\tp.tfEnd, p.tq = 0, 0\n' : ''}${SITES ? `\t// A parse that adopts (reuse sites: p.ob) keeps the arena: the old tree's nodes are adopted where they
 \t// are, and the baseline stays that of the last parse afresh.
-\tif p.ob == nil { p.nodes = p.nodes[:0]; p.kids = p.kids[:0] }; p.scratch = p.scratch[:0]; p.tn = 0
+\tif p.ob == nil { p.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.liveFor = 0 }; p.scratch = p.scratch[:0]; p.tn = 0
 \t// A document's parse (rec) runs the recording forms; Parse / ParseWith the plain ones.
 \tvar root int32
 \tif p.rec { root = p.sparse${ir.entry}() } else { root = p.parse${ir.entry}() }
 \tif p.ob == nil { p.arenaBaseline = len(p.nodes) }
-` : `\tp.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.scratch = p.scratch[:0]
+` : `\tp.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.scratch = p.scratch[:0]${reuse ? '; p.liveFor = 0' : ''}
 \troot := p.parse${ir.entry}()
 \tp.arenaBaseline = len(p.nodes)
 `}${opts.recovery ? '\tp.eok = root >= 0\n' : ''}\t// Full-consumption guard (mirrors the TS wrapper): a partial parse is a reject, not a
