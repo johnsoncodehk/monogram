@@ -717,6 +717,43 @@ again, because its re-match is its kind's failed attempt before the unterminated
 record. With validation on, the list is compared with a fresh count and the soft flag with the walks over every token
 (`hasUnknownTok`, the lexer diagnostics of every token); a difference is `streamEq` false.
 
+### Reuse in a broken text
+
+TRANSITION: the TypeScript target only. Exit: the Go and Rust engines print the same externs (`enIter`,
+`enRun`, `enRowsDown` / `enTn` / `enMarkTn`, `enRb`; today they answer nothing there, so those targets
+parse a broken text as before), listed under Owed.
+
+A total document of a grammar with nested reuse sites keeps recording and adopting after its strict run
+rejected the text: the recovering parse (`riTotal`, `src/ir/recovery-family.ts`) makes the table of the
+tree it returns, and the next edit adopts from it, whether that edit's text parses or not. So a keystroke
+in a text that does not parse re-parses the damaged statements or elements and reuses the rest, as a
+keystroke in a text that parses does. What makes that equal to a fresh `parseTotal`:
+
+- A row is made and adopted only by a NATIVE call of a rule's recording form (`enRule` under `riNat`, and
+  `enIter`), never by an interpreted frame: a row stands for a strict parse of its tokens under its key,
+  and `riNat` keeps a native call only when no bar lies in what it read plus two tokens, which a row's
+  look extent answers for an adopted one.
+- An entry is tried as ONE native iteration before its attempts (`riIter`): that is attempt 0 of
+  `riAttempts` when it matches (no bar is set, so no repair fires). An entry RUN is not taken there: the
+  look-back of `riTotal` re-parses "the previous entry", which a run would make several of.
+- The interpreter's marks hold the table's length (`enMark` / `enReset`), and rows move with the slots a
+  longest match drops (`riCand`, `REC_S_LONGEST`: `enRowsDown`), so the table is always the rows of the
+  live slots, as in the native recording forms.
+- While recovering, and over a recovered tree's table, `_adopt` takes no entry shortcut (the prefix run
+  and `rest` assume a strict tree's entry rows and an adoption that is never undone), and no row is final
+  where it is adopted: the adopted rows of the final table are counted once, after the parse.
+- No recording form is called while a re-bind is open (`enRb`): its marks hold no table length and its
+  capped operand reads a cut token stream.
+- A repetition the interpreter runs whose body is one rule call takes the old rows of the following
+  iterations as one block (`enRun`), each row under the test `riNat` would apply to it (one comparison
+  against the least bar from the position) and the repetition's own guard set.
+
+With validation the document checks the table it keeps (`assertRows`: pre-order, sub-rows inside their
+row, each node in the tree once, no mark left) and compares its tree, diagnostics and strict error with a
+fresh `parseTotal` (`align().treeEq`). The edit gate holds one shrunk fuzz session per way a row was once
+kept or adopted wrongly, and keystroke sessions with their reuse counts (`BROKEN_REUSE`,
+`test/portable-edits.ts`).
+
 The arena of a Go or Rust document is reclaimed (the edit parses afresh) by one rule, stated at
 `shouldReclaim` in `src/targets/target-go.ts`: a list of the arena longer than four times what the
 tree holds of it now; the node list also allows the last fresh parse's count.
@@ -846,6 +883,33 @@ tree holds of it now; the node list also allows the last fresh parse's count.
   (`Forms.siteRules`), which exists and is proven for the frames of rd rules only (not a Pratt
   frame's nud / led, the operand re-bind, a template's frame): a recording form is never called
   from one of those (they call the plain forms), so no row is made under them.
+- Reuse in a broken text, Go and Rust: their recovering parse keeps no rows (the externs of "Reuse in a
+  broken text" answer nothing). Go needs the recovering interpreter over the direct engine's recording
+  forms and ONE arena for the strict run and the recovering parse (it runs in the builder engine over
+  another arena today), then the table length in its marks, `enRowsDown`, the counting after the parse and
+  the general row check; Rust the same list in its one engine (its `assert_rows_vs_nodes` asserts that
+  every top row is an entry row). Trigger: the next step of `land/broken-text-reuse`'s work.
+- Reuse in a broken text, what it does not reach (each is which repairs the recovery ATTEMPTS, not a gap
+  in the reuse; no machinery is owed for them here):
+  (1) an unclosed element takes the rest of the text as its children in every attempt, and the old tree
+  holds those nodes as top-level entries (a bare `Element` or text token there, a `Node` around it
+  below): no row has the `Node` key, so every child is one native `Node` call that adopts an `Element`
+  row or reads a token (MEASURED_REAL). Exit: the recovery not trying the whole suffix as children of an
+  element opened by the edit, or the fixture's `Document` being `star(Node)`.
+  (2) a keystroke whose fallback re-parents statements (a function's body becomes top-level statements,
+  or the reverse) finds no row: the key of an entry iteration (`Decl | Stmt`, context word 0) is not the
+  key of `Stmt` under the body's word (MEASURED_REPARENT). Exit: the recovery keeping the function when
+  one statement in it is damaged.
+  (3) html's children repetition is `more Node` (a sequence), so no block run: one adoption per child.
+  (4) a grammar with an entry group and no nested site (a flat table: the small fixtures) records
+  nothing in its recovering parse, and a grammar whose entry iterations leave several slots (plan B)
+  neither. Trigger: such a grammar with texts large enough to measure.
+  (5) the entry loop adopts one row per undamaged entry and keystroke (no entry run with the look-back
+  mark moved to its last row: that form had mismatches whose cause was not found). Trigger: a measured
+  keystroke where the entry walk ranks first (a flat text of many small statements).
+  (6) the re-bind's own marks carrying the table length, and adoption refused past a cap, instead of no
+  recording form under a re-bind. Trigger: a measured keystroke inside a ternary's operand.
+  (7) soft texts (a lexer diagnostic or an unknown character) keep no table, as before.
 - Go: NESTED reuse sites (markup, and statements in code grammars) are in the direct engine only
   (`NewDoc`, `NewDocWith(*CstBuilder)`, the total document's strict parse). `DocWith` over another
   `Builder` (the `parserW` engine) adopts nothing in a markup grammar and parses afresh on every
