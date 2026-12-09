@@ -1638,9 +1638,11 @@ function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number${FLAT_SIT
   lookReset();${FLAT_SITES ? '' : `
   // (the node's row is slot tn0: taken now, filled below; the rows its parse makes follow it.
   // dup: the site call around this one started at this token: no row, siteSeek could not find it.
-  // An open slot holds s0 absolute (siteRow writes the row as the table holds it at close); a closed
-  // row before it never holds s0: it holds a token before s0, or is relative to the end, < 0)
-  const dup = tn0 > 0 && _tb[(tn0 - 1) * ${SITE_W}] === s0;
+  // An open slot holds s0 absolute (siteRow writes the row as the table holds it at close), a closed
+  // row its start as the table holds it: the row before is read as a start (a relative one, < 0, plus
+  // the token count))
+  const z = tn0 > 0 ? _tb[(tn0 - 1) * ${SITE_W}]! : -1;
+  const dup = tn0 > 0 && (z === s0 || (z < 0 && z + _rSd === s0));
   if (!dup) { siteRoom(tn0 + 1); _tb[tn0 * ${SITE_W}] = s0; _tn = tn0 + 1; }`}
   const ok = F();
   const ext = Math.max(pos, lookEnd());
