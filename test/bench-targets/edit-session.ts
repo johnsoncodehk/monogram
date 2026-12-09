@@ -7,7 +7,8 @@
 //       blocks.ts counts a parse: the counters are reset right before the measured part)
 //   "<session> <open|keys> <ACCEPT|REJECT> keys=<n> allocs=<n> bytes=<modeled bytes>"   (allocs: the
 //       exact allocations of test/alloc-instrument.ts, armed around the measured part only)
-// ACCEPT when the document's last text has a tree and no diagnostic.
+// ACCEPT when the document's last text has a tree and no diagnostic. An `open` of the other kind than its session's
+// (ACCEPT for a broken session, REJECT for a strict one) is refused: the process fails (edit-sessions.ts).
 import { Session } from 'node:inspector/promises';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -58,7 +59,7 @@ const end = async (): Promise<string> => {
 
 for (const line of readFileSync(tsv, 'utf8').split('\n')) {
   if (!line) continue;
-  const [name, g, input, kind, , at16s, roundsS, typed] = line.split('\t') as string[];
+  const [name, g, input, kind, , at16s, roundsS, openS, typed] = line.split('\t') as string[];
   if (g !== grammar) continue;
   const text = readFileSync(join(dir, input!), 'utf8');
   const at = +at16s!, rounds = +roundsS!;
@@ -74,12 +75,13 @@ for (const line of readFileSync(tsv, 'utf8').split('\n')) {
     const r = await end();
     console.log(`${name} keys ${ok(d) ? 'ACCEPT' : 'REJECT'} keys=${n} ${r}`);
   }
-  // open: a document of the same kind on the text half way through the first round.
+  // open: a document of the same kind on the session's open state (its first `open` characters typed).
   {
-    const half = text.slice(0, at) + typed!.slice(0, typed!.length >> 1) + text.slice(at);
+    const state = text.slice(0, at) + typed!.slice(0, +openS!) + text.slice(at);
     await begin();
-    const d = open(kind!, half);
+    const d = open(kind!, state);
     const r = await end();
+    if (ok(d) !== (kind === 'doc')) throw new Error(`${name}: the open state is ${ok(d) ? 'accepted' : 'rejected'}, which is not a ${kind === 'doc' ? 'strict' : 'broken'} session's state`);
     console.log(`${name} open ${ok(d) ? 'ACCEPT' : 'REJECT'} keys=0 ${r}`);
   }
 }

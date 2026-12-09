@@ -331,8 +331,9 @@ phase edit-sessions "edit sessions: every keystroke of test/bench-targets/edit-s
 # The parsers of the sessions' grammars emitted with total parsing (test/bench-targets/edit-emit.ts:
 # the three targets each with its strict and its total document), built once per variant. Per
 # session and target two measurements: `keys`, every keystroke of the session (the document opened
-# before, not counted), and `open`, a document of the same kind opened on the text half way through
-# the session (what a keystroke stands in for: the share column of the summary). Rust: Callgrind
+# before, not counted), and `open`, a document of the same kind opened on the session's open state (a
+# strict text for a strict session, a broken one for a broken session: edit-sessions.ts; the drivers
+# refuse the other kind), what a keystroke stands in for: the share column of the summary. Rust: Callgrind
 # collecting exactly mono_edit_keys / mono_edit_open (edit-tail.rs); Go: go-edit.go, collection
 # toggled around the measured part, built and run as the Go rows above; both print their allocator
 # calls and bytes. TS: edit-session.ts, one process per module and measure; the block counts with
@@ -365,11 +366,11 @@ for v in A M; do for g in $EGRAMMARS; do edit_build "$v" "$g" > "$OUT/edit/build
 wait
 cat "$OUT"/edit/build-*.txt; grep -h '^EDITBUILD' "$OUT"/edit/build-*.txt >> "$R" || true
 edit_job() { # <variant: A, M or M2> <rs|go> <line of sessions.tsv> <open|keys>
-  local v=$1 t=$2 i=$3 m=$4 name g input kind at8 at16 rounds typed
-  IFS=$'\t' read -r name g input kind at8 at16 rounds typed < <(sed -n "${i}p" "$W/sessions.tsv")
+  local v=$1 t=$2 i=$3 m=$4 name g input kind at8 at16 rounds open typed
+  IFS=$'\t' read -r name g input kind at8 at16 rounds open typed < <(sed -n "${i}p" "$W/sessions.tsv")
   local d=$W/edit-${v%2}-$g o=$OUT/edit/$v.$t.$name.$m tag=$v.$t.$name.$m
   local CG=(valgrind --tool=callgrind --dump-instr=no --collect-jumps=no --cache-sim=no --compress-strings=no --compress-pos=no --collect-atstart=no)
-  local args=("$m" "$kind" "$W/inputs/$input" "$at8" "$rounds" "$typed") ir
+  local args=("$m" "$kind" "$W/inputs/$input" "$at8" "$rounds" "$open" "$typed") ir
   if [ "$t" = rs ]; then
     if lim "${CG[@]}" --toggle-collect="*mono_edit_$m*" --callgrind-out-file="$o.cg" "$d/rs/target/release/mono-edit-$g" "${args[@]}" > "$o.stdout" 2> "$o.log" \
       && ir=$(grep -E '^(totals|summary):' "$o.cg" | head -1 | awk '{print $2}') && [ -n "$ir" ]; then

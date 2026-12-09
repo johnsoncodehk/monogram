@@ -300,7 +300,7 @@ say('</details>');
 say();
 say('### Edit sessions, A → M');
 say('Every keystroke of a fixed typing session through each target\'s document (test/bench-targets/edit-sessions.ts: a string typed one character per edit and deleted again; `strict` sessions keep the text parsing, through the strict document; `broken` ones leave it broken, through the total document; the parsers emitted with total parsing). ' +
-  'Per keystroke: the session\'s count divided by its keystrokes. Open: a document of the same kind opened on the text half way through the session (for a broken session, a total parse of a broken text): the work a keystroke stands in for. ' +
+  'Per keystroke: the session\'s count divided by its keystrokes. Open: a document of the same kind opened on the session\'s open state (edit-sessions.ts `open`: a strict text for a strict session; for a broken session a broken text, so a total parse of a broken text): the work a keystroke stands in for. ' +
   'Rust / Go: Callgrind instructions, allocator calls (Rust: alloc + realloc; Go: heap objects) and bytes; TS: V8 block executions (control flow, no direction: see above) and exact allocations. ' +
   'Each session includes at least one arena compaction in Go and Rust. ' +
   'Go Ir leaves out the Go runtime\'s memory management (malloc\'s paths, the page allocator, stack growth: test/bench-targets/go-ir.ts --memory-apart), whose instructions depend on the address layout of the process; its allocations are the next columns. ' +

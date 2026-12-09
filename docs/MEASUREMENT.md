@@ -181,8 +181,12 @@ so a session without one would not count it. `parser.ts` was not taken: its firs
 about 520 strict keystrokes, several times the job's budget under Callgrind.
 
 Per session and target two measurements: `keys`, every keystroke (the document opened before it is not
-counted), and `open`, a document of the same kind opened on the text half way through the session (for
-a broken session, a total parse of a broken text): the summary's share column is keystroke / open.
+counted), and `open`, a document of the same kind opened on the session's open state, the text with the first
+`open` characters of the typed string inserted (`edit-sessions.ts`): a text the strict document parses for a
+strict session, a BROKEN text for a broken session, so there `open` is a total parse of a broken text; every
+driver fails the job when the state is of the other kind. The summary's share column is keystroke / open.
+(Before 2026-12-09 the open state was the first half of the typed string, which for `html-broken` is `<p>h`:
+a strict text, so its share was against a strict open, not a total parse of a broken text.)
 Determinism: Rust's counts repeat exactly (A, M and a second M on identical code, run 48115729437), so
 Rust is measured once per variant. Go's instruction count leaves out the runtime's memory management
 (`go-ir.ts --memory-apart`): the page allocator's search depends on the address layout (two runs of one
