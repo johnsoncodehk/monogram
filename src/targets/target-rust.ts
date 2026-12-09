@@ -218,9 +218,9 @@ impl<H: Copy> Sites<H> {
     #[inline(always)]
     fn site_iv(&self, i: isize) -> isize { self.iv[i as usize] as isize }
     fn site_iv_ins(&mut self, i: isize, lo: isize, hi: isize) { let i = 2 * i as usize; self.iv.splice(i..i, [lo as i32, hi as i32]); }
-    #[inline(always)]
+${rsNeed('rows_down') || REC_ROWS_RS ? `    #[inline(always)]
     fn site_new(&self, i: isize) -> isize { self.tb[i as usize] as isize }
-    #[inline(always)]
+` : ''}    #[inline(always)]
     fn site_new_set(&mut self, i: isize, x: isize) { self.tb[i as usize] = x as i32; }
     #[inline(always)]
     fn site_old(&self, i: isize) -> isize { self.ob[i as usize] as isize }

@@ -1569,7 +1569,7 @@ function _adopt(r: number, rid: number): void {
 // after the edit, no old row from r on shifted (_rMarked): all rows from r taken.
 let _rMarked = 0;` : ''}
 // _rHint: the old row after the last block adopted (siteSeek starts there).
-let _ra = 0, _rHint = 0;
+let _rHint = 0;
 function _adopt(r: number, rid: number, run: boolean${REC_ROWS ? ', lim = 0x7fffffff, set = -1' : ''}): boolean {
   // (a run before the edit stays in the rows that start before it, _rGa; after it the rows are relative to the end)
   const ob = _ob!, suf = pos >= _rSuf, rows = suf ? _oh.length : _rGa, moved = suf && (_rTd !== 0 || _rBd !== 0);
@@ -1812,7 +1812,7 @@ type SiteDoc = { tb: Int32Array | null; th: any[]; spare: Int32Array; n: number;
 // (rec: the table is a recovered tree's, a total document's: _obRec)` : ''}
 // Before a document's strict parse: it records a table, and adopts from the document's (old) for
 // the edit given by the tokens kept before it, the first new token after it and its deltas.
-function siteBegin(st: SiteDoc, old: boolean, prefix: number, sufStart: number, tokDelta: number, byteDelta: number, newN: number, newLen: number): void {
+function siteBegin(st: SiteDoc, old: boolean, prefix: number, sufStart: number, tokDelta: number, byteDelta: number, ${FLAT_SITES ? '_newN: number, _newLen: number' : 'newN: number, newLen: number'}): void {
   _rec = true;
   _ob = old ? st.tb : null; _oh = st.th;
   _rPrefix = prefix; _rSuf = sufStart; _rTd = tokDelta; _rBd = byteDelta;${FLAT_SITES ? '' : `
@@ -1823,7 +1823,7 @@ function siteBegin(st: SiteDoc, old: boolean, prefix: number, sufStart: number, 
     _rGa = siteAt(rows, prefix, oldN); _rGr = siteAt(rows, sufStart - tokDelta, oldN); _rSufTok = sufStart;
   }`}
   // (the parse fills the document's spare table: an edit allocates none; siteEnd gives one back)
-  _tb = st.spare; st.spare = _NOROWS; _th = []; _ra = 0;${FLAT_SITES ? '' : ` _rHint = 0; _ca[0] = 0;${ENTRY_SITES ? ' _rMarked = 0;' : ''}`}${REC_ROWS ? `
+  _tb = st.spare; st.spare = _NOROWS; _th = [];${FLAT_SITES ? ' _ra = 0;' : ` _rHint = 0; _ca[0] = 0;${ENTRY_SITES ? ' _rMarked = 0;' : ''}`}${REC_ROWS ? `
   _rb = 0;${ENTRY_SITES ? ' _rcv = false; _obRec = st.rec;' : ''}` : ''}
 }
 // After it: an accepted parse's table becomes the document's (the nodes the edit reused are
@@ -1984,7 +1984,14 @@ function checkTreeEq(text: string, root: Node | null): boolean {
     return cstJSON(root) === cstJSON(fresh as Cst);
   } catch { return root === null; }
 }
-${SITES ? `function shiftSubtree(n: Cst, byteDelta: number, tokDelta: number): void {
+${SITES && !FLAT_SITES && (REC_ROWS || ENTRY_SITES) ? `// rowsAbs: a copy of a table's rows with every position absolute (validate; reuse-family.ts: a row whose
+// start is negative holds its positions relative to the end, n tokens and ln bytes).
+function rowsAbs(tb: Int32Array, rows: number, n: number, ln: number): Int32Array {
+  const out = tb.slice(0, rows * ${SITE_W});
+  for (let o = 0; o < out.length; o += ${SITE_W}) if (out[o]! < 0) { out[o] += n; out[o + 1] += n; out[o + 2] += n; for (let f = 4; f < 8; f++) out[o + f] += ln; }
+  return out;
+}
+` : ''}${SITES ? `function shiftSubtree(n: Cst, byteDelta: number, tokDelta: number): void {
   n.offset += byteDelta;
   n.end += byteDelta;
   if ('children' in n) for (const c of n.children) shiftSubtree(c, byteDelta, tokDelta);
@@ -1993,13 +2000,6 @@ ${SITES ? `function shiftSubtree(n: Cst, byteDelta: number, tokDelta: number): v
 // before the end of the one before it, a row's sub-rows (the rows after it) inside it, a one-handle row's node in the
 // tree with the row's span, and a node under one row only unless the
 // other row is open around it.
-// rowsAbs: a copy of a table's rows with every position absolute (validate; reuse-family.ts: a row whose
-// start is negative holds its positions relative to the end, n tokens and ln bytes).
-function rowsAbs(tb: Int32Array, rows: number, n: number, ln: number): Int32Array {
-  const out = tb.slice(0, rows * ${SITE_W});
-  for (let o = 0; o < out.length; o += ${SITE_W}) if (out[o]! < 0) { out[o] += n; out[o + 1] += n; out[o + 2] += n; for (let f = 4; f < 8; f++) out[o + f] += ln; }
-  return out;
-}
 function assertRows(st: SiteDoc, root: Node): void {
   const rows = st.th.length, tb = rowsAbs(st.tb!, rows, st.n, st.ln);
   const inTree = new Set<unknown>(), stack: Cst[] = [root];

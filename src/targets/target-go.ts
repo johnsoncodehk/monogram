@@ -1993,8 +1993,7 @@ func (t *siteTab) siteRoom(rows int) {
 	if n := rows - len(t.th); n > 0 { t.th = append(t.th, make([]int32, n+len(t.th)/2+64)...) }${FLAT_SITES ? '' : `
 	if n := rows + 1 - len(t.ca); n > 0 { t.ca = append(t.ca, make([]int32, n+len(t.ca)/2+64)...) }`}
 }
-func (t *siteTab) siteNew(i int) int { return int(t.tb[i]) }
-func (t *siteTab) siteNewSet(i int, x int) { t.tb[i] = int32(x) }
+${FLAT_SITES || goNeed('rowsDown') ? 'func (t *siteTab) siteNew(i int) int { return int(t.tb[i]) }\n' : ''}func (t *siteTab) siteNewSet(i int, x int) { t.tb[i] = int32(x) }
 func (t *siteTab) siteOld(i int) int { return int(t.ob[i]) }
 ${FLAT_SITES ? '' : 'func (t *siteTab) siteOldSet(i int, x int) { t.ob[i] = int32(x) }\nfunc (t *siteTab) siteSuf() int { return t.rSufTok }\nfunc (t *siteTab) siteSd() int { return t.rSd }\nfunc (t *siteTab) siteSb() int { return t.rSb }\nfunc (t *siteTab) siteIvLen() int { return len(t.iv) >> 1 }\nfunc (t *siteTab) siteIv(i int) int { return int(t.iv[i]) }\nfunc (t *siteTab) siteIvIns(i, lo, hi int) { t.iv = append(t.iv, 0, 0); copy(t.iv[2*i+2:], t.iv[2*i:]); t.iv[2*i], t.iv[2*i+1] = int32(lo), int32(hi) }\n'}func (t *siteTab) siteTake(from, at, rows int) { copy(t.tb[at*${W}:(at+rows)*${W}], t.ob[from*${W}:(from+rows)*${W}]) }
 ${shared.siteFamily(ir, T, goNeed('rowsDown') ? [] : ['siteMove'])}
