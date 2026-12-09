@@ -437,7 +437,8 @@ const preSiteFnsRs = (): string => `
         // An open slot holds s0 absolute (site_row writes the row as the table holds it at close), a closed
         // row its start as the table holds it: the row before is read as a start (a relative one, < 0, plus
         // the token count))
-        let dup = tn0 > 0 && { let z = self.st.tb[(tn0 - 1) * ${SITE_W}] as isize; z == s0 as isize || (z < 0 && z + self.st.r_sd == s0 as isize) };
+        // (z >> 31 is -1 for a relative start, 0 for an absolute one: no branch on the zone)
+        let dup = tn0 > 0 && { let z = self.st.tb[(tn0 - 1) * ${SITE_W}]; z as isize + (self.st.r_sd & (z >> 31) as isize) == s0 as isize };
         if !dup {
             self.st.th.truncate(tn0); self.st.th.push(B::dummy_h());
             self.st.site_room(tn0 as isize + 1); self.st.tb[tn0 * ${SITE_W}] = s0 as i32;

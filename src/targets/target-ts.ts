@@ -1641,8 +1641,9 @@ function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number${FLAT_SIT
   // An open slot holds s0 absolute (siteRow writes the row as the table holds it at close), a closed
   // row its start as the table holds it: the row before is read as a start (a relative one, < 0, plus
   // the token count))
-  const z = tn0 > 0 ? _tb[(tn0 - 1) * ${SITE_W}]! : -1;
-  const dup = tn0 > 0 && (z === s0 || (z < 0 && z + _rSd === s0));
+  // (z >> 31 is -1 for a relative start, 0 for an absolute one: no branch on the zone)
+  let z = 0;
+  const dup = tn0 > 0 && (z = _tb[(tn0 - 1) * ${SITE_W}]!) + (_rSd & (z >> 31)) === s0;
   if (!dup) { siteRoom(tn0 + 1); _tb[tn0 * ${SITE_W}] = s0; _tn = tn0 + 1; }`}
   const ok = F();
   const ext = Math.max(pos, lookEnd());

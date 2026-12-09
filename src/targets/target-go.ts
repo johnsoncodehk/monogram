@@ -2182,10 +2182,11 @@ func (p *engine) site(F func() bool, rid int, run bool) bool {${SITE_WORD ? `
 	// An open slot holds s0 absolute (siteRow writes the row as the table holds it at close), a closed
 	// row its start as the table holds it: the row before is read as a start (a relative one, < 0, plus
 	// the token count))
+	// (z >> 31 is -1 for a relative start, 0 for an absolute one: no branch on the zone)
 	dup := false
 	if tn0 > 0 {
-		z := int(p.tb[(tn0-1)*${SITE_W}])
-		dup = z == s0 || (z < 0 && z+p.rSd == s0)
+		z := p.tb[(tn0-1)*${SITE_W}]
+		dup = int(z)+(p.rSd&int(z>>31)) == s0
 	}
 	if !dup { p.siteRoom(tn0 + 1); p.tb[tn0*${SITE_W}] = int32(s0); p.tn = tn0 + 1 }
 	ok := F()
