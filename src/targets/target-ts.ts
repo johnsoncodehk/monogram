@@ -1493,10 +1493,20 @@ let _oh: any[] = [];                 // its handles
 let _rPrefix = 0, _rSuf = 0, _rTd = 0, _rBd = 0;   // the edit: the tokens kept before it, the first new token after it, the token and text deltas
 ${FLAT_SITES ? '' : `// The old table's zones (reuse-family.ts siteZone: rows [0, _rGa) start before the edit, rows [_rGr, ..)
 // after it, relative to the end), what a row the parse makes from _rSufTok on is relative to (_rSd tokens,
-// _rSb bytes), the blocks of old rows this edit shifted (_iv, siteShift), the blocks it adopted (_ad) and
+// _rSb bytes), the blocks of old rows this edit shifted (_sIv, siteShift), the blocks it adopted (_ad) and
 // the stamp before its first (_rBase, reuse-family.ts siteAdopted).
 let _rGa = 0, _rGr = 0, _rSufTok = 1 << 30, _rSd = 0, _rSb = 0, _rBase = 0;
-let _iv: number[] = [], _ad: number[] = [];
+// (typed lists with their lengths: no allocation per edit; grown, rarely, by _grow)
+let _sIv = new Int32Array(256), _sIvN = 0, _ad = new Int32Array(1536), _adN = 0;
+function _grow(a: Int32Array, need: number): Int32Array { const b = new Int32Array(Math.max(need, a.length * 2)); b.set(a); return b; }
+function _ivIns(i: number, lo: number, hi: number): void {
+  if (_sIvN + 2 > _sIv.length) _sIv = _grow(_sIv, _sIvN + 2);
+  _sIv.copyWithin(2 * i + 2, 2 * i, _sIvN); _sIv[2 * i] = lo; _sIv[2 * i + 1] = hi; _sIvN += 2;
+}
+function _adPush(at: number, rows: number, c: number): void {
+  if (_adN + 3 > _ad.length) _ad = _grow(_ad, _adN + 3);
+  _ad[_adN] = at; _ad[_adN + 1] = rows; _ad[_adN + 2] = c; _adN += 3;
+}
 `}${REC_ROWS ? `// _rb: the re-binds open in a document's recovering parse (no recording form is called under one).
 let _rb = 0;
 ${ENTRY_SITES ? `// The recovering parse of a document runs (_rcv), and the old table is a recovered tree's (_obRec). An
@@ -1813,7 +1823,7 @@ function siteBegin(st: SiteDoc, old: boolean, prefix: number, sufStart: number, 
   _rec = true;
   _ob = old ? st.tb : null; _oh = st.th;
   _rPrefix = prefix; _rSuf = sufStart; _rTd = tokDelta; _rBd = byteDelta;${FLAT_SITES ? '' : `
-  _rSufTok = 1 << 30; _rSd = newN; _rSb = newLen; _iv.length = 0; _ad.length = 0;
+  _rSufTok = 1 << 30; _rSd = newN; _rSb = newLen; _sIvN = 0; _adN = 0;
   if (st.ep >= 1 << 28) {
     // (stamps past 2^28: the old rows' cleared, numbering again)
     const t = st.tb;
@@ -1841,7 +1851,7 @@ function siteEnd(st: SiteDoc, accepted: boolean): number {
     if (st.tb !== null) st.spare = st.tb;
     st.tb = _tb; st.th = _th; reused = adopted;${REC_ROWS && ENTRY_SITES ? ' st.rec = false;' : ''}
   } else { st.spare = _tb; st.tb = null; st.th = []; }
-  _rec = false; _ob = null; _oh = []; _tb = _NOROWS; _th = [];${FLAT_SITES ? '' : ' st.ep = _rBase + _ad.length / 3;'}
+  _rec = false; _ob = null; _oh = []; _tb = _NOROWS; _th = [];${FLAT_SITES ? '' : ' st.ep = _rBase + _adN / 3;'}
   return reused;
 }
 ` : ''}${recovery ? `let _eok = false;   // the last runW: its entry rule matched (rejectOf)
@@ -2151,8 +2161,8 @@ const SITE_CELL_TS: Record<string, (a: string[]) => string> = {
   siteOld: ([i]) => `_ob![${i}]!`,
   siteOldSet: ([i, x]) => `_ob![${i}] = ${x}`,
   siteSuf: () => '_rSufTok', siteSd: () => '_rSd', siteSb: () => '_rSb', siteGa: () => '_rGa', siteGr: () => '_rGr',
-  siteAdN: () => '(_ad.length / 3)', siteBase: () => '_rBase', siteAd: ([i]) => `_ad[${i}]!`, siteAdSet: ([i, x]) => `_ad[${i}] = ${x}`, siteAdPush: ([a, r, c]) => `_ad.push(${a}, ${r}, ${c})`,
-  siteIvLen: () => '(_iv.length >> 1)', siteIv: ([i]) => `_iv[${i}]!`, siteIvIns: ([i, lo, hi]) => `_iv.splice(2 * (${i}), 0, ${lo}, ${hi})`,
+  siteAdN: () => '(_adN / 3)', siteBase: () => '_rBase', siteAd: ([i]) => `_ad[${i}]!`, siteAdSet: ([i, x]) => `_ad[${i}] = ${x}`, siteAdPush: ([a, r, c]) => `_adPush(${a}, ${r}, ${c})`,
+  siteIvLen: () => '(_sIvN >> 1)', siteIv: ([i]) => `_sIv[${i}]!`, siteIvIns: ([i, lo, hi]) => `_ivIns(${i}, ${lo}, ${hi})`,
 };
 const SHAPE_SLOT_TS: Record<string, (a: string[]) => string> = {
   slotVal: ([i]) => `_hs[${i}]`, slotTag: ([i]) => `_tg[${i}]!`, slotTop: () => '_n', slotRec: ([k]) => `_Q${k}`,

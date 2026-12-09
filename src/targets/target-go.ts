@@ -1979,6 +1979,9 @@ type siteTab struct {
 	ob, oh []int32
 	ra int${FLAT_SITES ? '' : `
 	iv, ad []int32
+	// (their first storage, in the engine: no allocation per edit until a list outgrows it)
+	ivBuf [256]int32
+	adBuf [1536]int32
 	rGa, rGr, rSufTok, rSd, rSb, rBase int${ENTRY_SITES ? '\n\trMarked int // the end of the furthest old block siteShift marked in this edit (siteAdopt\'s rest)' : ''}
 	rHint int // the old row after the last block adopted (siteSeek starts there)`}
 	rPrefix, rSuf, rTd, rBd int${REC_ROWS_GO ? `
@@ -2013,6 +2016,7 @@ func (t *siteTab) siteBegin(st *siteDoc, old bool, prefix, sufStart, tokDelta, b
 	t.rec = true
 	t.ob, t.oh = nil, nil
 	if old && st.ok { t.ob, t.oh = st.tb, st.th }${FLAT_SITES ? '' : `
+	if t.ad == nil { t.iv, t.ad = t.ivBuf[:0], t.adBuf[:0] }
 	t.rSufTok, t.rSd, t.rSb, t.iv, t.ad = 1<<30, newN, newLen, t.iv[:0], t.ad[:0]
 	if st.ep >= 1<<28 {
 		// (stamps past 2^28: the old rows' cleared, numbering again)
