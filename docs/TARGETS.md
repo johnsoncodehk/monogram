@@ -60,7 +60,8 @@ supplied as ONE `$missing` and one diagnostic `expected '</a>'`; an end tag nami
 an `$error`, never read as an element. `<a>x</b>` gives `Element(<a> x Node($error(</b>)) $missing)`
 with `unexpected '<'` at 4-8 and `expected '</a>'` at 8 (it was `$error(<a>x</b>)`, the whole text).
 After an attempt's first bar, the last two need no bar of their own, so one attempt makes every such
-repair (34 stray end tags: 2 attempts, not 33). `trivia` needs a skip token, which html has none of.
+repair (34 stray end tags: 2 attempts, not 33); on a scope's last attempt (32 bars placed) the first needs
+none either, so more than 32 malformed tags still end in a tree (docs/REGIONS.md, Owed). `trivia` needs a skip token, which html has none of.
 html recovers one top-level entry at a time (its entry is `many(alt(Element, Comment, Text))`).
 Measured on a synthetic page of 5031 tokens with one error near its end (a mismatched end tag, a
 deleted end tag, a deleted `>`): 724-1377 interpreted steps over 239-253 attempts (one per
