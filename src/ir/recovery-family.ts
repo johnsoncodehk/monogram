@@ -652,7 +652,7 @@ const tagCall = (mk: MkIds): Stmt[] => [
   let_('fe', rm(RM_FAIL)),
   let_('ee', n(-1)),
   let_('lb', call('enRm', add(n(RM_BARS - 1), rm(RM_NB)))),
-  if_(and(v('ok'), ge(call('riRepN', v('th'), call('enRmLen')), n(2)), bin('le', v('fe'), v('lb'))), [set('ee', call('enPos'))]),
+  if_(and(v('ok'), ge(call('riRepN', v('th'), call('enRmLen')), n(2)), or(bin('le', v('fe'), v('lb')), call('riMkLast', v('pt')))), [set('ee', call('enPos'))]),
   let_('tc', n(0)),
   if_(or(ge(v('ee'), n(0)), and(not(v('ok')), gt(v('fe'), v('pt')))), [set('tc', call('riMkTagOk', v('pt'), v('fe'), v('ee')))]),
   if_(gt(v('tc'), n(0)), [run('enReset', v('kt'))]),
@@ -1581,6 +1581,12 @@ const riMkExtOf = (mk: MkIds): Fn => method('riMkExt', [['p0', 'int']], ['int'],
 const riMkPast = method('riMkPast', [['p', 'int']], ['bool'], [
   ret(and(gt(rm(RM_NB), n(0)), lt(rm(RM_BARS), v('p')))),
 ]);
+// The attempt cap reached (the last attempt: RM_MAX_BARS bars) and p after the first bar: rule (a) fires there without a
+// bar of its own, as (b) and (c) do after the first bar (riMkPast). More malformed tags than bars then end in a tree
+// with each tag one `$error`, at one attempt's cost, where the attempts would end in the totality fallback.
+const riMkLast = method('riMkLast', [['p', 'int']], ['bool'], [
+  ret(and(eq(rm(RM_NB), n(RM_MAX_BARS)), call('riMkPast', v('p')))),
+]);
 // An end tag at token p0 where an element is called (rule (c)): 1 it is one `$error` in the element's place (it names
 // no open container), 2 the call fails (it names one: the list ends and that container's end tag follows), 0 neither
 // (before the first bar: the strict reading).
@@ -1601,7 +1607,7 @@ const riMkTagOk = method('riMkTagOk', [['p0', 'int'], ['fe', 'int'], ['ee', 'int
   let_('xe', call('riMkExt', v('p0'))),
   let_('x', bin('shr', v('xe'), n(1))),
   if_(lt(v('ee'), n(0)), [if_(gt(v('fe'), v('x')), [ret(n(0))])], [if_(gt(v('ee'), sub(v('xe'), v('x'))), [ret(n(0))])]),
-  if_(not(call('riBarIn', add(v('p0'), n(1)), v('x'))), [ret(n(0))]),
+  if_(not(or(call('riBarIn', add(v('p0'), n(1)), v('x')), call('riMkLast', v('p0')))), [ret(n(0))]),
   let_('q', call('riMkName', v('p0'))),
   if_(and(ge(v('q'), n(0)), call('riMkOpenIs', v('q'), n(0))), [ret(n(2))]),
   ret(n(1)),
@@ -2023,7 +2029,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // `measure` (RecoveryTables.measure): measure, then build, with its memo; `verify`: every kept outcome
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1): Fn[] {
-  return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole, measure), ...(measure ? [riRuleInOf(whole, 'riRuleIn'), riMoOpen, riMeasure, riMoWin, riMoFind, riMoKeep, riMoReplay, riMemoOf(verify), ...(verify ? [riMoCheck] : [])] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
+  return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole, measure), ...(measure ? [riRuleInOf(whole, 'riRuleIn'), riMoOpen, riMeasure, riMoWin, riMoFind, riMoKeep, riMoReplay, riMemoOf(verify), ...(verify ? [riMoCheck] : [])] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
     riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...(measure ? MEMO_EXTERNS : []), ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
