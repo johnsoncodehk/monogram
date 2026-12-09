@@ -202,7 +202,13 @@ struct Sites<H> {
 }
 impl<H: Copy> Sites<H> {
     fn new() -> Self { Sites { tb: Vec::new(), th: Vec::new(), tn: 0, ok: false, adopt: false, ob: Vec::new(), oh: Vec::new(), prefix: 0, suf: 0, td: 0, bd: 0, ca: Vec::new(), r_hint: 0, r_ga: 0, r_gr: 0, r_suf_tok: 1 << 30, r_sd: 0, r_sb: 0, iv: Vec::new(), n: 0, ln: 0${ENTRY_SITES_RS ? ', r_marked: 0' : ''}${REC_ROWS_RS ? ', rec: false, rcv: false, ob_rec: false, rec_tree: false, rb: 0' : ''} } }
+    #[inline(always)]
     fn site_room(&mut self, rows: isize) {
+        // (the test inlined, the growth not: ca grows with the rows)
+        if rows as usize * ${SITE_W} > self.tb.len() || rows as usize >= self.ca.len() { self.site_grow(rows); }
+    }
+    #[cold]
+    fn site_grow(&mut self, rows: isize) {
         let n = rows as usize * ${SITE_W};
         if n > self.tb.len() { let m = n + self.tb.len() / 2 + ${SITE_W * 64}; self.tb.resize(m, 0); }
         if rows as usize >= self.ca.len() { let m = rows as usize + 1 + self.ca.len() / 2 + 64; self.ca.resize(m, 0); }
@@ -213,6 +219,10 @@ impl<H: Copy> Sites<H> {
     fn site_sd(&self) -> isize { self.r_sd }
     #[inline(always)]
     fn site_sb(&self) -> isize { self.r_sb }
+    #[inline(always)]
+    fn site_ga(&self) -> isize { self.r_ga }
+    #[inline(always)]
+    fn site_gr(&self) -> isize { self.r_gr }
     #[inline(always)]
     fn site_iv_len(&self) -> isize { (self.iv.len() >> 1) as isize }
     #[inline(always)]
@@ -416,8 +426,8 @@ const preSiteFnsRs = (): string => `
         // (the row's key: the row id and the context word the node is parsed under: its parse reads it)
         let rid = rid | (self.ctx as isize) << ${SITE_WORD_SHIFT};` : ''}
         if self.st.adopt {
-            let (rows, prefix, suf, sd, hint) = (self.st.oh.len() as isize, self.st.prefix, self.st.suf, self.st.r_sd, self.st.r_hint as isize);
-            let r = self.st.site_seek(rows, self.pos as isize, rid, prefix, suf, sd, hint, self.st.r_ga, self.st.r_gr);
+            let (rows, prefix, suf, hint) = (self.st.oh.len() as isize, self.st.prefix, self.st.suf, self.st.r_hint as isize);
+            let r = self.st.site_seek(rows, self.pos as isize, rid, prefix, suf, hint);
             if r >= 0 && self.site_adopt(r as usize, rid, run${REC_ROWS_RS ? ', isize::MAX, -1' : ''}) { return true; }
         }
         let s0 = self.pos; let sb = self.scratch.len(); let tn0 = self.st.tn;
@@ -4327,8 +4337,8 @@ ${hasRebind(ir) ? '    fn en_rb(&mut self, d: isize) { self.p.st.rb += d; }\n' :
         let rid0: isize = match r { ${recRid.map(([k, rid]) => `${k} => ${rid}, `).join('')}_ => 0 };
         if rid0 == 0 { return; }
         let key = rid0${SITE_WORD_RS ? ` | (p.ctx as isize) << ${SITE_WORD_SHIFT}` : ''};
-        let (rows, prefix, suf, sd, hint) = (p.st.oh.len() as isize, p.st.prefix, p.st.suf, p.st.r_sd, p.st.r_hint as isize);
-        let q = p.st.site_seek(rows, p.pos as isize, key, prefix, suf, sd, hint, p.st.r_ga, p.st.r_gr);
+        let (rows, prefix, suf, hint) = (p.st.oh.len() as isize, p.st.prefix, p.st.suf, p.st.r_hint as isize);
+        let q = p.st.site_seek(rows, p.pos as isize, key, prefix, suf, hint);
         if q >= 0 { p.site_adopt(q as usize, key, true, lim, set); }
     }
 ` : `    // (no reuse table under the interpreter: recovery-family.ts ENGINE_EXTERNS)

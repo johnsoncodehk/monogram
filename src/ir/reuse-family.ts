@@ -47,7 +47,7 @@ const SITE_EXTERNS: Fn[] = [
   { name: 'siteOldSet', doc: '', params: [{ name: 'i', ty: 'int' }, { name: 'x', ty: 'int' }], ret: [], body: [], extern: true, method: true },
 ];
 const ZONE_EXTERNS: Fn[] = [
-  ...['siteSuf', 'siteSd', 'siteSb', 'siteIvLen'].map((name): Fn => ({ name, doc: '', params: [], ret: ['int'], body: [], extern: true, method: true, reads: true })),
+  ...['siteSuf', 'siteSd', 'siteSb', 'siteGa', 'siteGr', 'siteIvLen'].map((name): Fn => ({ name, doc: '', params: [], ret: ['int'], body: [], extern: true, method: true, reads: true })),
   { name: 'siteIv', doc: '', params: [{ name: 'i', ty: 'int' }], ret: ['int'], body: [], extern: true, method: true, reads: true },
   { name: 'siteIvIns', doc: '', params: [{ name: 'i', ty: 'int' }, { name: 'lo', ty: 'int' }, { name: 'hi', ty: 'int' }], ret: [], body: [], extern: true, method: true },
 ];
@@ -111,9 +111,9 @@ const siteShift: Fn = {
 // The old row a site at token `pos` may adopt for row key `rid`, or -1. Before the edit (pos < prefix)
 // the old row at the same token, when its parse read only unchanged tokens (ext <= prefix: a node's
 // end can be decided by tokens after it, so its own tokens are not enough), searched among rows
-// [0, ga) (siteZone: the rows that start before the edit, absolute); after it (pos >= sufStart) the
-// old row at the token the edit moved here, among rows [gr, rows) (the rows that start after it,
-// relative to the end: the token is pos - sd, sd the new token count). The row found by a search on
+// [0, siteGa) (siteZone: the rows that start before the edit, absolute); after it (pos >= sufStart) the
+// old row at the token the edit moved here, among rows [siteGr, rows) (the rows that start after it,
+// relative to the end: the token is pos - siteSd, the new token count). The row found by a search on
 // token start (the first row that starts at or after the token: of the rows that start at it, the
 // outermost). The parse moves forward, so the search starts at `hint` (the row after the last block
 // adopted): the rows from there are probed 1, 2, 4, ... ahead until one starts at or after the token,
@@ -123,16 +123,16 @@ const siteSeek: Fn = {
   name: 'siteSeek',
   doc: '',
   method: true,
-  params: [{ name: 'rows', ty: 'int' }, { name: 'pos', ty: 'int' }, { name: 'rid', ty: 'int' }, { name: 'prefix', ty: 'int' }, { name: 'sufStart', ty: 'int' }, { name: 'sd', ty: 'int' }, { name: 'hint', ty: 'int' }, { name: 'ga', ty: 'int' }, { name: 'gr', ty: 'int' }],
+  params: [{ name: 'rows', ty: 'int' }, { name: 'pos', ty: 'int' }, { name: 'rid', ty: 'int' }, { name: 'prefix', ty: 'int' }, { name: 'sufStart', ty: 'int' }, { name: 'hint', ty: 'int' }],
   ret: ['int'],
   body: [
     { k: 'let', name: 'i', ty: 'int', init: v('pos') },
     { k: 'let', name: 'z0', ty: 'int', init: n(0) },
-    { k: 'let', name: 'z1', ty: 'int', init: v('ga') },
+    { k: 'let', name: 'z1', ty: 'int', init: call('siteGa') },
     { k: 'if', c: bin('ge', v('pos'), v('prefix')), then: [
       { k: 'if', c: bin('lt', v('pos'), v('sufStart')), then: [ret(n(-1))] },
-      { k: 'set', name: 'i', e: bin('sub', v('pos'), v('sd')) },
-      { k: 'set', name: 'z0', e: v('gr') },
+      { k: 'set', name: 'i', e: bin('sub', v('pos'), call('siteSd')) },
+      { k: 'set', name: 'z0', e: call('siteGr') },
       { k: 'set', name: 'z1', e: v('rows') },
     ] },
     { k: 'let', name: 'h', ty: 'int', init: v('hint') },

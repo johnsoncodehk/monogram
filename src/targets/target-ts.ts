@@ -1633,7 +1633,7 @@ function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number${FLAT_SIT
     // The old row that starts here is adopted with the run of rows after it (siteRun).
     const r = siteSeek(_oh.length, pos, rid, _rPrefix, _rSuf, _rTd);
     if (r >= 0) { _adopt(r, rid); return true; }` : `
-    const r = siteSeek(_oh.length, pos, rid, _rPrefix, _rSuf, _rSd, _rHint, _rGa, _rGr);
+    const r = siteSeek(_oh.length, pos, rid, _rPrefix, _rSuf, _rHint);
     if (r >= 0 && _adopt(r, rid, run)) return true;`}
   }
   const s0 = pos, n0 = _n, tn0 = _tn, svM = maxLook, svP = peekEnd;
@@ -2146,7 +2146,7 @@ const SITE_CELL_TS: Record<string, (a: string[]) => string> = {
   siteNewSet: ([i, x]) => `_tb[${i}] = ${x}`,
   siteOld: ([i]) => `_ob![${i}]!`,
   siteOldSet: ([i, x]) => `_ob![${i}] = ${x}`,
-  siteSuf: () => '_rSufTok', siteSd: () => '_rSd', siteSb: () => '_rSb',
+  siteSuf: () => '_rSufTok', siteSd: () => '_rSd', siteSb: () => '_rSb', siteGa: () => '_rGa', siteGr: () => '_rGr',
   siteIvLen: () => '(_iv.length >> 1)', siteIv: ([i]) => `_iv[${i}]!`, siteIvIns: ([i, lo, hi]) => `_iv.splice(2 * (${i}), 0, ${lo}, ${hi})`,
 };
 const SHAPE_SLOT_TS: Record<string, (a: string[]) => string> = {
@@ -2684,7 +2684,7 @@ function enRun(r: number, set: number, lim: number): void {
   const rid0 = _RECRID[r];
   if (!rid0) return;
   const key = rid0${SITE_WORD ? ` | _ctx << ${SITE_WORD_SHIFT}` : ''};
-  const q = siteSeek(_oh.length, pos, key, _rPrefix, _rSuf, _rSd, _rHint, _rGa, _rGr);
+  const q = siteSeek(_oh.length, pos, key, _rPrefix, _rSuf, _rHint);
   if (q >= 0) _adopt(q, key, true, lim, set);
 }
 // A rule's recording form, and its row id when it is a site callee (0: none), by the rule's id.
