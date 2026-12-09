@@ -470,7 +470,7 @@ const preSiteFnsRs = (): string => `
     ///  rest: after the edit, when no old row from r on was shifted in this edit (r_marked): the new
     ///  tokens from here are the old ones from row r and an iteration's parse depends on nothing
     ///  before its first token, so every row from r on is taken.` : ''}
-    /// A run none of whose rows has sub-rows or a dropped node (nest 0) pushes its nodes as one block.
+    /// Each block's node is pushed as the run passes it (a block without one, kind 0, pushes none).
     fn site_adopt(&mut self, r: usize, rid: isize, run: bool${REC_ROWS_RS ? ', lim: isize, set: isize' : ''}) -> bool {
         // (a run before the edit stays in the rows that start before it, r_ga; after it the rows are relative
         // to the end: sd added)
@@ -483,20 +483,32 @@ const preSiteFnsRs = (): string => `
         // an entry run then needs every test, and no row is final where it is adopted: end counts the table)
         let plain = !self.st.rcv && !self.st.ob_rec;` : ''}
         let rest = ${REC_ROWS_RS ? 'plain && ' : ''}suf && rid == ${ENTRY_GID} && self.st.r_marked <= r;` : ''}
-        // (end: the last iteration's end; ext: the furthest look; nest: some row has sub-rows or no
-        // node; the rows' coordinates)
-        let (mut e, mut end, mut ext, mut nest) = (r, 0i32, i32::MIN, 0i32);
+        // (end: the last iteration's end; ext: the furthest look; the rows' coordinates; each block's node
+        // pushed as it passes: a block without one (kind 0) pushes none)
+        let (mut e, mut end, mut ext) = (r, 0i32, i32::MIN);
         ${ENTRY_SITES_RS ? `if ${REC_ROWS_RS ? 'plain && ' : ''}rid == ${ENTRY_GID} && !suf {
             while e < rows {
                 let o = e * ${SITE_W};
                 let (x, size, f) = (self.st.ob[o + 2], self.st.ob[o + 3], self.st.ob[o + 9]);
                 if e != r && x as isize > prefix { break; }
                 if x > ext { ext = x; }
-                nest |= (size - 1) | ((f & 3) ^ 1);
+                if f & 3 == 1 { self.scratch.push(self.st.oh[e]); }
+                end = self.st.ob[o + 1];
                 e += size as usize;
             }
         } else if rest {
-            e = rows;
+            // (the rest: its look read from the blocks' first rows, a sub-row's look inside its row's)
+            while e < rows {
+                let o = e * ${SITE_W};
+                let (x, size, f) = (self.st.ob[o + 2], self.st.ob[o + 3], self.st.ob[o + 9]);
+                if x > ext { ext = x; }
+                if f & 3 == 1 {
+                    let h = if moved { let h = self.b.shift(self.st.oh[e], bd, td); self.st.oh[e] = h; h } else { self.st.oh[e] };
+                    self.scratch.push(h);
+                }
+                end = self.st.ob[o + 1];
+                e += size as usize;
+            }
         } else ` : ''}{
             while e < rows {
                 let o = e * ${SITE_W};
@@ -522,7 +534,7 @@ const preSiteFnsRs = (): string => `
                     }
                 }
                 if x > ext { ext = x; }
-                nest |= (size - 1) | ((self.st.ob[o + 9] & 3) ^ 1);
+                if self.st.ob[o + 9] & 3 == 1 { self.scratch.push(self.st.oh[e]); }
                 end = en;
                 e += size as usize;
                 if !run { break; }
@@ -532,30 +544,8 @@ const preSiteFnsRs = (): string => `
         let (tn, count) = (self.st.tn, e - r);
         self.st.site_take_rows(r as isize, tn as isize, count as isize);
         self.st.ca[tn + count] = self.st.ca[tn] + count as i32;
-        self.st.th.truncate(tn); self.st.th.extend_from_slice(&self.st.oh[r..e]);${ENTRY_SITES_RS ? `
-        // (the rest: its look read from the blocks' first rows, a sub-row's look inside its row's)
-        if rest { nest = 1; }` : ''}
-        let last;
-        if nest == 0 {
-            self.scratch.extend_from_slice(&self.st.th[tn..tn + count]);
-            last = self.st.tb[(tn + count) * ${SITE_W} - ${SITE_W - 1}];
-        } else {
-            // (a node pushed for each row that is not a sub-row${ENTRY_SITES_RS ? '; the rest after the edit: each moved now' : ''})
-            let (mut i, mut l) = (0usize, 0i32);
-            while i < count {
-                let o = (tn + i) * ${SITE_W};
-                if self.st.tb[o + 9] & 3 == 1 {
-                    let h = self.st.th[tn + i];${ENTRY_SITES_RS ? `
-                    let h = if rest && moved { let h = self.b.shift(h, bd, td); self.st.th[tn + i] = h; h } else { h };` : ''}
-                    self.scratch.push(h);
-                }
-                l = self.st.tb[o + 1];${ENTRY_SITES_RS ? `
-                if rest && self.st.tb[o + 2] > ext { ext = self.st.tb[o + 2]; }` : ''}
-                i += self.st.tb[o + 3] as usize;
-            }
-            last = l;
-        }
-        let (look, last) = (ext as isize + sd, last as isize + sd);
+        self.st.th.truncate(tn); self.st.th.extend_from_slice(&self.st.oh[r..e]);
+        let (look, last) = (ext as isize + sd, end as isize + sd);
         if look > self.max_look as isize { self.max_look = look as usize; }
         self.pos = last as usize; self.st.tn = tn + count; self.st.r_hint = e;
         true

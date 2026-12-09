@@ -2217,8 +2217,8 @@ func (p *engine) site(F func() bool, rid int, run bool) bool {${SITE_WORD ? `
 //  rest: after the edit, when no old row from r on was shifted in this edit (rMarked): the new tokens
 //  from here are the old ones from row r and an iteration's parse depends on nothing before its first
 //  token, so every row from r on is taken.
-// A run none of whose rows has sub-rows (nest 0) pushes its nodes as one block.` : `
-// A run none of whose rows has sub-rows (nest 0) pushes its nodes as one block.`}
+// Each block's node is pushed as the run passes it.` : `
+// Each block's node is pushed as the run passes it.`}
 func (p *engine) siteAdopt(r, rid int, run bool${REC_ROWS_GO ? ', lim, set int' : ''}) bool {
 	// (the tables and the edit as locals: Go reloads a field after every call and store in a loop)
 	ob, oh, rows, suf, prefix := p.ob, p.oh, len(p.oh), p.pos >= p.rSuf, p.rPrefix
@@ -2231,18 +2231,28 @@ func (p *engine) siteAdopt(r, rid int, run bool${REC_ROWS_GO ? ', lim, set int' 
 	// (end: the last iteration's end; ext: the furthest look; nest: some row has sub-rows; the rows'
 	// coordinates: absolute before the edit, relative to the end after it (sd: what to add); a run
 	// before the edit stays in the rows that start before it (rGa))
-	e, end, ext, nest, sd := r, int32(0), int32(-1 << 31), int32(0), 0
+	// (each block's node pushed as it passes, sc: the scratch until the run is known)
+	e, end, ext, sd, sc := r, int32(0), int32(-1 << 31), 0, p.scratch
 	if suf { sd = p.rSd } else { rows = p.rGa }
 	${ENTRY_SITES ? `if ${REC_ROWS_GO ? 'plain && ' : ''}rid == ${ENTRY_GID} && !suf {
 		for e < rows {
 			row := ob[e*${W} : e*${W}+${W}]
 			if e != r && int(row[2]) > prefix { break }
 			if row[2] > ext { ext = row[2] }
-			nest |= row[3] - 1
+			sc = append(sc, oh[e])
+			end = row[1]
 			e += int(row[3])
 		}
 	} else if rest {
-		e = rows
+		// (the rest: its look read from the blocks' first rows, a sub-row's look inside its row's)
+		for e < rows {
+			row := ob[e*${W} : e*${W}+${W}]
+			if row[2] > ext { ext = row[2] }
+			if moved { shiftHandle(p.nodes, &p.kids, oh[e], p.rBd, p.rTd) }
+			sc = append(sc, oh[e])
+			end = row[1]
+			e += int(row[3])
+		}
 	} else ` : ''}{
 		// (the blocks' first rows visited, a row as a subslice: one bounds check for its fields)
 		for e < rows {
@@ -2267,38 +2277,20 @@ func (p *engine) siteAdopt(r, rid int, run bool${REC_ROWS_GO ? ', lim, set int' 
 				}
 			}
 			if row[2] > ext { ext = row[2] }
-			nest |= row[3] - 1
+			sc = append(sc, oh[e])
 			end = row[1]
 			e += int(row[3])
 			if !run { break }
 		}
 	}
 	if e == r { return false }
+	p.scratch = sc
 	tn, count := p.tn, e-r
 	p.siteTakeRows(r, tn, count)
 	p.ca[tn+count] = p.ca[tn] + int32(count)
-	th := p.th[tn : tn+count]
-	copy(th, oh[r:r+count])
-	tb := p.tb[tn*${W} : (tn+count)*${W}]
-	${ENTRY_SITES ? 'k0 := len(p.scratch)\n\t' : ''}last := 0
-	if nest == 0${ENTRY_SITES ? ' && !rest' : ''} {
-		p.scratch = append(p.scratch, th...)
-		last = int(tb[len(tb)-${W - 1}])
-	} else {
-		// (the blocks' first rows visited, a node pushed for each${ENTRY_SITES ? "; the rest's look read from them: a sub-row's look lies inside its row's" : ''})
-		sc := p.scratch
-		for i := 0; i < count; i += int(tb[i*${W}+3]) {
-			sc = append(sc, th[i])
-			last = int(tb[i*${W}+1])${ENTRY_SITES ? `
-			if rest && tb[i*${W}+2] > ext { ext = tb[i*${W}+2] }` : ''}
-		}
-		p.scratch = sc
-	}
-	look := int(ext) + sd
-	last += sd${ENTRY_SITES ? `
-	// (moved after the push: a call in its loop keeps nothing in registers)
-	if rest && moved { for _, h := range p.scratch[k0:] { shiftHandle(p.nodes, &p.kids, h, p.rBd, p.rTd) } }` : ''}
-	if look > p.maxLook { p.maxLook = look }
+	copy(p.th[tn:tn+count], oh[r:e])
+	if look := int(ext) + sd; look > p.maxLook { p.maxLook = look }
+	last := int(end) + sd
 	p.pos, p.tn, p.rHint = last, tn+count, e
 	return true
 }
