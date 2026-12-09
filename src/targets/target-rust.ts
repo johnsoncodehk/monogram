@@ -181,9 +181,9 @@ const preSitesRuntimeRs = (ir: ParserIR, shared: SharedAlgorithms): string => `/
 /// nodes in the builder, the winner's rows move down over its rows (rows_down).
 /// Between parses tb / th are the document's table (ok: its text has a tree); during a parse ob / oh
 /// are the table before the edit (adopt: nodes may be taken from it) and prefix / suf / td / bd the
-/// edit: the tokens kept before it, the first token after it, the token and text deltas. ca[k]: of the
-/// first k rows of the table, the adopted ones, for every length k the table has had (an undo puts tn
-/// back to such a length, so ca[tn] counts the rows kept); r_ga / r_gr: the old table's zones
+/// edit: the tokens kept before it, the first token after it, the token and text deltas. ad: the blocks
+/// this parse adopted, r_base: the stamp before its first, ep: the stamps the document's parses have used
+/// (reuse-family.ts site_adopted); r_ga / r_gr: the old table's zones
 /// (reuse-family.ts site_zone: rows [0, r_ga) start before the edit, rows [r_gr, ..) after it, relative
 /// to the end); a row the parse makes from r_suf_tok on is relative to r_sd tokens and r_sb bytes; iv: the
 /// blocks of old rows this edit shifted (site_shift), in order; n / ln: what the table's rows after its
@@ -193,7 +193,7 @@ const preSitesRuntimeRs = (ir: ParserIR, shared: SharedAlgorithms): string => `/
 struct Sites<H> {
     tb: Vec<i32>, th: Vec<H>, tn: usize, ok: bool,
     adopt: bool, ob: Vec<i32>, oh: Vec<H>, prefix: isize, suf: isize, td: isize, bd: isize,
-    ca: Vec<i32>, r_hint: usize, r_ga: isize, r_gr: isize, r_suf_tok: isize, r_sd: isize, r_sb: isize, iv: Vec<i32>, n: isize, ln: isize,${ENTRY_SITES_RS ? ' r_marked: usize,' : ''}${REC_ROWS_RS ? `
+    ad: Vec<i32>, r_base: isize, ep: isize, r_hint: usize, r_ga: isize, r_gr: isize, r_suf_tok: isize, r_sd: isize, r_sb: isize, iv: Vec<i32>, n: isize, ln: isize,${ENTRY_SITES_RS ? ' r_marked: usize,' : ''}${REC_ROWS_RS ? `
     // (a recovery build: a total document's recovering parse records and adopts too) rec: a document's parse
     // runs (begin .. end: the recovering parse's en_rule calls the recording forms); rcv: its recovering parse
     // runs; ob_rec: the table read is a recovered tree's; rec_tree: the document's table is a recovered tree's;
@@ -201,17 +201,16 @@ struct Sites<H> {
     rec: bool, rcv: bool, ob_rec: bool, rec_tree: bool, rb: isize,` : ''}
 }
 impl<H: Copy> Sites<H> {
-    fn new() -> Self { Sites { tb: Vec::new(), th: Vec::new(), tn: 0, ok: false, adopt: false, ob: Vec::new(), oh: Vec::new(), prefix: 0, suf: 0, td: 0, bd: 0, ca: Vec::new(), r_hint: 0, r_ga: 0, r_gr: 0, r_suf_tok: 1 << 30, r_sd: 0, r_sb: 0, iv: Vec::new(), n: 0, ln: 0${ENTRY_SITES_RS ? ', r_marked: 0' : ''}${REC_ROWS_RS ? ', rec: false, rcv: false, ob_rec: false, rec_tree: false, rb: 0' : ''} } }
+    fn new() -> Self { Sites { tb: Vec::new(), th: Vec::new(), tn: 0, ok: false, adopt: false, ob: Vec::new(), oh: Vec::new(), prefix: 0, suf: 0, td: 0, bd: 0, ad: Vec::new(), r_base: 0, ep: 0, r_hint: 0, r_ga: 0, r_gr: 0, r_suf_tok: 1 << 30, r_sd: 0, r_sb: 0, iv: Vec::new(), n: 0, ln: 0${ENTRY_SITES_RS ? ', r_marked: 0' : ''}${REC_ROWS_RS ? ', rec: false, rcv: false, ob_rec: false, rec_tree: false, rb: 0' : ''} } }
     #[inline(always)]
     fn site_room(&mut self, rows: isize) {
-        // (the test inlined, the growth not: ca grows with the rows)
-        if rows as usize * ${SITE_W} > self.tb.len() || rows as usize >= self.ca.len() { self.site_grow(rows); }
+        // (the test inlined, the growth not)
+        if rows as usize * ${SITE_W} > self.tb.len() { self.site_grow(rows); }
     }
     #[cold]
     fn site_grow(&mut self, rows: isize) {
         let n = rows as usize * ${SITE_W};
         if n > self.tb.len() { let m = n + self.tb.len() / 2 + ${SITE_W * 64}; self.tb.resize(m, 0); }
-        if rows as usize >= self.ca.len() { let m = rows as usize + 1 + self.ca.len() / 2 + 64; self.ca.resize(m, 0); }
     }
     #[inline(always)]
     fn site_suf(&self) -> isize { self.r_suf_tok }
@@ -228,9 +227,19 @@ impl<H: Copy> Sites<H> {
     #[inline(always)]
     fn site_iv(&self, i: isize) -> isize { self.iv[i as usize] as isize }
     fn site_iv_ins(&mut self, i: isize, lo: isize, hi: isize) { let i = 2 * i as usize; self.iv.splice(i..i, [lo as i32, hi as i32]); }
+    #[inline(always)]
+    fn site_ad_n(&self) -> isize { (self.ad.len() / 3) as isize }
+    #[inline(always)]
+    fn site_base(&self) -> isize { self.r_base }
+    #[inline(always)]
+    fn site_ad(&self, i: isize) -> isize { self.ad[i as usize] as isize }
 ${rsNeed('rows_down') || REC_ROWS_RS ? `    #[inline(always)]
-    fn site_new(&self, i: isize) -> isize { self.tb[i as usize] as isize }
+    fn site_ad_set(&mut self, i: isize, x: isize) { self.ad[i as usize] = x as i32; }
 ` : ''}    #[inline(always)]
+    fn site_ad_push(&mut self, at: isize, rows: isize, c: isize) { self.ad.extend_from_slice(&[at as i32, rows as i32, c as i32]); }
+    #[inline(always)]
+    fn site_new(&self, i: isize) -> isize { self.tb[i as usize] as isize }
+    #[inline(always)]
     fn site_new_set(&mut self, i: isize, x: isize) { self.tb[i as usize] = x as i32; }
     #[inline(always)]
     fn site_old(&self, i: isize) -> isize { self.ob[i as usize] as isize }
@@ -241,7 +250,7 @@ ${rsNeed('rows_down') || REC_ROWS_RS ? `    #[inline(always)]
         let (f, a, n) = (from as usize * ${SITE_W}, at as usize * ${SITE_W}, rows as usize * ${SITE_W});
         self.tb[a..a + n].copy_from_slice(&self.ob[f..f + n]);
     }
-${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['siteMove']).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}${rsNeed('rows_down') || REC_ROWS_RS ? `
+${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['siteMove', 'siteAdDown']).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}${rsNeed('rows_down') || REC_ROWS_RS ? `
     /// Rows mid.. (to the table's end) move down to lo, over the rows lo..mid of a candidate they beat
     /// (a recording longest match).
     fn rows_down(&mut self, lo: usize, mid: usize) {
@@ -249,7 +258,7 @@ ${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['s
         let hi = self.tn;
         if hi > mid { self.site_move(lo as isize, mid as isize, hi as isize); self.th.copy_within(mid..hi, lo); }
         self.tn = lo + hi - mid;
-        self.ca[self.tn] = self.ca[lo] + self.ca[hi] - self.ca[mid];
+        self.site_ad_down(lo as isize, mid as isize);
     }` : ''}
     /// Before a document's parse: it records a table, and (adopt, and the document has one) takes
     /// nodes from the document's for the edit given.
@@ -260,13 +269,19 @@ ${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['s
         self.ok = false;
         self.prefix = prefix as isize; self.suf = suf as isize; self.td = td; self.bd = bd;
         self.r_suf_tok = 1 << 30; self.r_sd = new_n as isize; self.r_sb = new_len as isize;
-        self.iv.clear();
+        self.iv.clear(); self.ad.clear();
+        if self.ep >= 1 << 28 {
+            // (stamps past 2^28: the old rows' cleared, numbering again)
+            for o in (${SITE_W - 1}..self.oh.len() * ${SITE_W}).step_by(${SITE_W}) { self.ob[o] &= 3; }
+            self.ep = 0;
+        }
+        self.r_base = self.ep;
         if self.adopt {
             let (rows, old_n, old_suf) = (self.oh.len() as isize, new_n as isize - td, suf as isize - td);
             self.site_zone(rows, prefix as isize, old_suf, old_n, new_len as isize - bd);
             self.r_ga = self.site_at(rows, prefix as isize, old_n); self.r_gr = self.site_at(rows, old_suf, old_n); self.r_suf_tok = suf as isize;
         }
-        self.tn = 0; self.r_hint = 0; self.site_room(1); self.ca[0] = 0;${ENTRY_SITES_RS ? ' self.r_marked = 0;' : ''}${REC_ROWS_RS ? `
+        self.tn = 0; self.r_hint = 0;${ENTRY_SITES_RS ? ' self.r_marked = 0;' : ''}${REC_ROWS_RS ? `
         self.rec = true; self.rcv = false; self.ob_rec = self.rec_tree; self.rb = 0;` : ''}
     }
     /// After it: an accepted parse's table is the document's (th cut to its rows: site_seek searches
@@ -275,10 +290,11 @@ ${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['s
         self.adopt = false;${REC_ROWS_RS ? `
         // (the caller marks a recovered tree's table: rec_tree)
         self.rec = false; self.rec_tree = false;` : ''}
+        self.ep = self.r_base + (self.ad.len() / 3) as isize;
         if !accepted { return 0; }
         self.th.truncate(self.tn); self.ok = true;
         self.n = self.r_sd; self.ln = self.r_sb;
-        self.ca[self.tn] as usize
+        self.site_reused(self.tn as isize) as usize
     }
 }
 /// validate: the document's rows against its tree, before an edit's parse. Every row: its tokens and
@@ -441,7 +457,7 @@ const preSiteFnsRs = (): string => `
         if !dup {
             self.st.th.truncate(tn0); self.st.th.push(B::dummy_h());
             self.st.site_room(tn0 as isize + 1); self.st.tb[tn0 * ${SITE_W}] = z0;
-            self.st.tn = tn0 + 1; self.st.ca[tn0 + 1] = self.st.ca[tn0];
+            self.st.tn = tn0 + 1;
         }
         let ok = f(self);
         let mut ext = self.look_end(); if self.pos > ext { ext = self.pos; }${SITE_TF_RS ? `
@@ -550,7 +566,7 @@ const preSiteFnsRs = (): string => `
         if e == r { return false; }
         let (tn, count) = (self.st.tn, e - r);
         self.st.site_take_rows(r as isize, tn as isize, count as isize);
-        self.st.ca[tn + count] = self.st.ca[tn] + count as i32;
+        self.st.site_adopted(tn as isize, count as isize, count as isize);
         self.st.th.truncate(tn); self.st.th.extend_from_slice(&self.st.oh[r..e]);
         let (look, last) = (ext as isize + sd, end as isize + sd);
         if look > self.max_look as isize { self.max_look = look as usize; }

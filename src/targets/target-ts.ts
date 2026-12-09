@@ -1359,11 +1359,9 @@ ${ir.rules.filter((r): r is PrattRule => r.kind === 'pratt' && demandLids(r, ids
 }
 // The nested engine's _adopt (reuse sites in PRE-order; the long form of its emitted comments):
 // COUNTING (siteEnd: how many rows the edit adopted). A row taken may still be dropped (a longest
-// match's loser, a failed body: an undo puts _tn back), so the count is kept per table length: _ca[k],
-// the adopted rows among the first k, written wherever _tn grows (a slot taken: + 0; a block adopted:
-// + its rows; rows moved down over a beaten candidate's: _rowsDown). An undo returns _tn to a length it
-// had, whose _ca nothing has overwritten since (writes go only past the current length), so siteEnd reads
-// _ca[_rowsKept]: no row is marked or scanned for it.
+// match's loser, a failed body: an undo puts _tn back), so each block adopted is listed and its first
+// row stamped (reuse-family.ts siteAdopted, _ad); siteEnd counts the listed blocks whose stamp the
+// table still holds (siteReused): no row is marked or scanned for it.
 // THE REST OF THE TEXT (rest): an entry-group row after the edit when no old row from r on was
 // shifted in this edit (siteShift marked rows only below _rMarked, the end of the furthest shifted
 // block). The new tokens from here are the old ones from row r and an iteration's parse depends on
@@ -1495,11 +1493,10 @@ let _oh: any[] = [];                 // its handles
 let _rPrefix = 0, _rSuf = 0, _rTd = 0, _rBd = 0;   // the edit: the tokens kept before it, the first new token after it, the token and text deltas
 ${FLAT_SITES ? '' : `// The old table's zones (reuse-family.ts siteZone: rows [0, _rGa) start before the edit, rows [_rGr, ..)
 // after it, relative to the end), what a row the parse makes from _rSufTok on is relative to (_rSd tokens,
-// _rSb bytes), the blocks of old rows this edit shifted (_iv, siteShift), and _ca[k]: of the first k rows of the
-// table, the adopted ones, for every length k the table has had (an undo puts _tn back to such a length).
-let _rGa = 0, _rGr = 0, _rSufTok = 1 << 30, _rSd = 0, _rSb = 0;
-let _iv: number[] = [];
-let _ca = new Int32Array(1024);
+// _rSb bytes), the blocks of old rows this edit shifted (_iv, siteShift), the blocks it adopted (_ad) and
+// the stamp before its first (_rBase, reuse-family.ts siteAdopted).
+let _rGa = 0, _rGr = 0, _rSufTok = 1 << 30, _rSd = 0, _rSb = 0, _rBase = 0;
+let _iv: number[] = [], _ad: number[] = [];
 `}${REC_ROWS ? `// _rb: the re-binds open in a document's recovering parse (no recording form is called under one).
 let _rb = 0;
 ${ENTRY_SITES ? `// The recovering parse of a document runs (_rcv), and the old table is a recovered tree's (_obRec). An
@@ -1509,8 +1506,7 @@ ${ENTRY_SITES ? `// The recovering parse of a document runs (_rcv), and the old 
 let _rcv = false, _obRec = false;
 ` : ''}` : ''}function siteRoom(rows: number): void {
   const need = rows * ${SITE_W};
-  if (need > _tb.length) { const a = new Int32Array(Math.max(need, _tb.length * 2, 1024)); a.set(_tb); _tb = a; }${FLAT_SITES ? '' : `
-  if (rows >= _ca.length) { const a = new Int32Array(Math.max(rows + 1, _ca.length * 2)); a.set(_ca); _ca = a; }`}
+  if (need > _tb.length) { const a = new Int32Array(Math.max(need, _tb.length * 2, 1024)); a.set(_tb); _tb = a; }
 }
 ${FLAT_SITES ? `function siteTake(from: number, at: number, rows: number): void { _tb.set(_ob!.subarray(from * ${SITE_W}, (from + rows) * ${SITE_W}), at * ${SITE_W}); }
 ` : ''}${FLAT_SITES ? '' : `// Rows mid.. (to the table's end) move down to lo, over the rows lo..mid-1 of a candidate they beat
@@ -1520,7 +1516,7 @@ function _rowsDown(lo: number, mid: number): void {
   const hi = _tn;
   if (hi > mid) { siteMove(lo, mid, hi); _th.copyWithin(lo, mid, hi); }
   _tn = lo + hi - mid;
-  _ca[_tn] = _ca[lo]! + _ca[hi]! - _ca[mid]!;
+  siteAdDown(lo, mid);
 }
 `}${FLAT_SITES ? `// A run of old rows from r taken as the iterations from the position (siteRun: how many): the
 // rows copied as one block, their slots pushed, the position after the last. After the edit the
@@ -1563,7 +1559,7 @@ function _adopt(r: number, rid: number): void {
 // position after the last. After the edit the builder moves each handle (siteShift: once per edit;
 // a row it refuses ends the run, and is parsed when it is the first).
 // The rows are copied as they are (reuse-family.ts, positions: after the edit relative to the end, so a
-// span read from one adds _rSd / _rSb) and counted in _ca.${ENTRY_SITES ? `
+// span read from one adds _rSd / _rSb) and listed (siteAdopted).${ENTRY_SITES ? `
 // An entry run needs no test per iteration where no row of it was shifted (the Go target's siteAdopt says
 // why): before the edit it ends at the first iteration whose parse read past the prefix; rest: an entry row
 // after the edit, no old row from r on shifted (_rMarked): all rows from r taken.
@@ -1599,7 +1595,7 @@ function _adopt(r: number, rid: number, run: boolean${REC_ROWS ? ', lim = 0x7fff
   if (e === r) return false;
   const tn = _tn, count = e - r, tb0 = tn * ${SITE_W};
   siteTakeRows(r, tn, count);
-  _ca[tn + count] = _ca[tn]! + count;
+  siteAdopted(tn, count, count);
   // (the tables as locals; the handles copied, a slot for each row that is not a sub-row)
   let look = maxLook, n = _n, sl = n * _SW, last = pos;${ENTRY_SITES ? `
   const shiftTop = rest && moved;` : ''}
@@ -1643,7 +1639,7 @@ function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number${FLAT_SIT
   // z0: s0 as the row holds it, relative to the end from _rSufTok on)
   const z0 = s0 >= _rSufTok ? s0 - _rSd : s0;
   const dup = tn0 > 0 && _tb[(tn0 - 1) * ${SITE_W}] === z0;
-  if (!dup) { siteRoom(tn0 + 1); _tb[tn0 * ${SITE_W}] = z0; _tn = tn0 + 1; _ca[_tn] = _ca[tn0]!; }`}
+  if (!dup) { siteRoom(tn0 + 1); _tb[tn0 * ${SITE_W}] = z0; _tn = tn0 + 1; }`}
   const ok = F();
   const ext = Math.max(pos, lookEnd());
   // An empty node has no row: nothing of it could be adopted.${SITE_TF ? `
@@ -1807,8 +1803,9 @@ function _sole(i: number): any { return _sp[i * _SW + 5] === 1 ? _hs[i] : (_hs[i
 // left over, or a root the builder dropped or spliced into several handles).
 ${sites ? `let _rowsKept = 0;   // the live rows of the last accepted recording parse (the root slot's)
 // A document's table: its rows (null: no tree to adopt from) and their handles.
-// n, ln: the token count and text length its rows after its edit are relative to.
-type SiteDoc = { tb: Int32Array | null; th: any[]; spare: Int32Array; n: number; ln: number${REC_ROWS && ENTRY_SITES ? '; rec: boolean' : ''} };${REC_ROWS && ENTRY_SITES ? `
+// n, ln: the token count and text length its rows after its edit are relative to; ep: the stamps its
+// parses have used (reuse-family.ts siteAdopted).
+type SiteDoc = { tb: Int32Array | null; th: any[]; spare: Int32Array; n: number; ln: number; ep: number${REC_ROWS && ENTRY_SITES ? '; rec: boolean' : ''} };${REC_ROWS && ENTRY_SITES ? `
 // (rec: the table is a recovered tree's, a total document's: _obRec)` : ''}
 // Before a document's strict parse: it records a table, and adopts from the document's (old) for
 // the edit given by the tokens kept before it, the first new token after it and its deltas.
@@ -1816,14 +1813,21 @@ function siteBegin(st: SiteDoc, old: boolean, prefix: number, sufStart: number, 
   _rec = true;
   _ob = old ? st.tb : null; _oh = st.th;
   _rPrefix = prefix; _rSuf = sufStart; _rTd = tokDelta; _rBd = byteDelta;${FLAT_SITES ? '' : `
-  _rSufTok = 1 << 30; _rSd = newN; _rSb = newLen; _iv.length = 0;
+  _rSufTok = 1 << 30; _rSd = newN; _rSb = newLen; _iv.length = 0; _ad.length = 0;
+  if (st.ep >= 1 << 28) {
+    // (stamps past 2^28: the old rows' cleared, numbering again)
+    const t = st.tb;
+    if (t !== null) for (let o = ${SITE_W - 1}; o < st.th.length * ${SITE_W}; o += ${SITE_W}) t[o] = t[o]! & 3;
+    st.ep = 0;
+  }
+  _rBase = st.ep;
   if (_ob !== null) {
     const rows = _oh.length, oldN = newN - tokDelta;
     siteZone(rows, prefix, sufStart - tokDelta, oldN, newLen - byteDelta);
     _rGa = siteAt(rows, prefix, oldN); _rGr = siteAt(rows, sufStart - tokDelta, oldN); _rSufTok = sufStart;
   }`}
   // (the parse fills the document's spare table: an edit allocates none; siteEnd gives one back)
-  _tb = st.spare; st.spare = _NOROWS; _th = [];${FLAT_SITES ? ' _ra = 0;' : ` _rHint = 0; _ca[0] = 0;${ENTRY_SITES ? ' _rMarked = 0;' : ''}`}${REC_ROWS ? `
+  _tb = st.spare; st.spare = _NOROWS; _th = [];${FLAT_SITES ? ' _ra = 0;' : ` _rHint = 0;${ENTRY_SITES ? ' _rMarked = 0;' : ''}`}${REC_ROWS ? `
   _rb = 0;${ENTRY_SITES ? ' _rcv = false; _obRec = st.rec;' : ''}` : ''}
 }
 // After it: an accepted parse's table becomes the document's (the nodes the edit reused are
@@ -1831,13 +1835,13 @@ function siteBegin(st: SiteDoc, old: boolean, prefix: number, sufStart: number, 
 function siteEnd(st: SiteDoc, accepted: boolean): number {
   let reused = 0;
   if (accepted) {
-    const adopted = ${FLAT_SITES ? '_ra' : '_ca[_rowsKept]!'};${FLAT_SITES ? '' : '\n    st.n = _rSd; st.ln = _rSb;'}
+    const adopted = ${FLAT_SITES ? '_ra' : 'siteReused(_rowsKept)'};${FLAT_SITES ? '' : '\n    st.n = _rSd; st.ln = _rSb;'}
     _th.length = _rowsKept;
     // (the table it replaces is the next parse's to fill)
     if (st.tb !== null) st.spare = st.tb;
     st.tb = _tb; st.th = _th; reused = adopted;${REC_ROWS && ENTRY_SITES ? ' st.rec = false;' : ''}
   } else { st.spare = _tb; st.tb = null; st.th = []; }
-  _rec = false; _ob = null; _oh = []; _tb = _NOROWS; _th = [];
+  _rec = false; _ob = null; _oh = []; _tb = _NOROWS; _th = [];${FLAT_SITES ? '' : ' st.ep = _rBase + _ad.length / 3;'}
   return reused;
 }
 ` : ''}${recovery ? `let _eok = false;   // the last runW: its entry rule matched (rejectOf)
@@ -1889,7 +1893,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
   const validate = opts?.validate === true;${sites ? `
   // Reuse sites: the document's table, kept while the text parses and the builder can shift.
   const recording = typeof builder.shift === 'function';
-  const st: SiteDoc = { tb: null, th: [], spare: _NOROWS, n: 0, ln: 0${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
+  const st: SiteDoc = { tb: null, th: [], spare: _NOROWS, n: 0, ln: 0, ep: 0${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
   let text = src;
   // The document's tokens, twice: the relex metadata (prevToks) and the lexer's tokens the parser reads (tk),
   // one per meta, both made by the scan and by the relex of an edit (relex-family.ts).
@@ -2147,6 +2151,7 @@ const SITE_CELL_TS: Record<string, (a: string[]) => string> = {
   siteOld: ([i]) => `_ob![${i}]!`,
   siteOldSet: ([i, x]) => `_ob![${i}] = ${x}`,
   siteSuf: () => '_rSufTok', siteSd: () => '_rSd', siteSb: () => '_rSb', siteGa: () => '_rGa', siteGr: () => '_rGr',
+  siteAdN: () => '(_ad.length / 3)', siteBase: () => '_rBase', siteAd: ([i]) => `_ad[${i}]!`, siteAdSet: ([i, x]) => `_ad[${i}] = ${x}`, siteAdPush: ([a, r, c]) => `_ad.push(${a}, ${r}, ${c})`,
   siteIvLen: () => '(_iv.length >> 1)', siteIv: ([i]) => `_iv[${i}]!`, siteIvIns: ([i, lo, hi]) => `_iv.splice(2 * (${i}), 0, ${lo}, ${hi})`,
 };
 const SHAPE_SLOT_TS: Record<string, (a: string[]) => string> = {
@@ -2903,7 +2908,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
   let soft = false;
   let strictOfSoft: { d: Diagnostic } | null = null;${SITES ? `
   // Reuse sites: the table of the strict tree (st.tb null: the tree is not a strict parse's).
-  const st: SiteDoc = { tb: null, th: [], spare: _NOROWS, n: 0, ln: 0${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
+  const st: SiteDoc = { tb: null, th: [], spare: _NOROWS, n: 0, ln: 0, ep: 0${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
   // Parse the document's tokens after the text oldText (oldToks) changed into text: the entries reused.
   const reparse = (${SITES ? 'oldText: string | null, oldN: number, prefix: number, suffix: number' : ''}): number => { _enter(); try {
     strictOfSoft = null;

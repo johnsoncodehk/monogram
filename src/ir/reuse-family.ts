@@ -15,7 +15,8 @@ const call = (fn: string, ...args: Expr[]): Expr & { k: 'call' } => ({ k: 'call'
 // A row is SITE_W ints: the node's tokens [tokStart, tokEnd), ext (one past the furthest token its
 // parse read), size (the rows of its subtree, itself included), the slot's span (off, end, headOff,
 // headEnd), the site rule's row key, and flags: the slot's kind (0: the builder dropped the node, 1:
-// one handle, 2: several). The handles are a parallel list each target keeps. Sub-rows exist only
+// one handle, 2: several) plus 4 x a stamp (siteAdopted: the first row of a block a parse adopted;
+// other rows hold an earlier parse's stamp or none, read by no one). The handles are a parallel list each target keeps. Sub-rows exist only
 // under a one-handle row: the builder's shift moves that subtree in place.
 // Rows are in PRE-order: a row's slot is taken when its site opens and filled when it closes, its
 // sub-rows are the size - 1 rows AFTER it, token START ascends with the row, so the outermost row that
@@ -30,6 +31,9 @@ const T = { start: 0, end: 1, ext: 2, size: 3, off: 4, endOff: 5, headOff: 6, he
 const TOK_F: number[] = [T.start, T.end, T.ext];
 const BYTE_F: number[] = [T.off, T.endOff, T.headOff, T.headEnd];
 const W = n(SITE_W);
+// A flags int's kind (the stamp above it dropped) and stamp.
+const kindOf = (f: Expr): Expr => bin('sub', f, bin('shl', bin('shr', f, n(2)), n(2)));
+const stampOf = (f: Expr): Expr => bin('shr', f, n(2));
 // A row's first int: 10 r as two shifts (the algorithm IR has no multiplication).
 const rowAt = (r: Expr): Expr => bin('add', bin('shl', r, n(3)), bin('shl', r, n(1)));
 // The tables are the engine's (each target's own ints: a typed array, a slice, a Vec): `tb` the table
@@ -50,6 +54,12 @@ const ZONE_EXTERNS: Fn[] = [
   ...['siteSuf', 'siteSd', 'siteSb', 'siteGa', 'siteGr', 'siteIvLen'].map((name): Fn => ({ name, doc: '', params: [], ret: ['int'], body: [], extern: true, method: true, reads: true })),
   { name: 'siteIv', doc: '', params: [{ name: 'i', ty: 'int' }], ret: ['int'], body: [], extern: true, method: true, reads: true },
   { name: 'siteIvIns', doc: '', params: [{ name: 'i', ty: 'int' }, { name: 'lo', ty: 'int' }, { name: 'hi', ty: 'int' }], ret: [], body: [], extern: true, method: true },
+  // (the adopted blocks: siteAdN of them, block k the ints siteAd(3 k ..): its first row, rows, adopted
+  // count; siteBase: the stamp before this parse's first)
+  ...['siteAdN', 'siteBase'].map((name): Fn => ({ name, doc: '', params: [], ret: ['int'], body: [], extern: true, method: true, reads: true })),
+  { name: 'siteAd', doc: '', params: [{ name: 'i', ty: 'int' }], ret: ['int'], body: [], extern: true, method: true, reads: true },
+  { name: 'siteAdSet', doc: '', params: [{ name: 'i', ty: 'int' }, { name: 'x', ty: 'int' }], ret: [], body: [], extern: true, method: true },
+  { name: 'siteAdPush', doc: '', params: [{ name: 'at', ty: 'int' }, { name: 'rows', ty: 'int' }, { name: 'c', ty: 'int' }], ret: [], body: [], extern: true, method: true },
 ];
 const TABLE = { tb: ['siteNew', 'siteNewSet'], old: ['siteOld', 'siteOldSet'] } as const;
 const cell = (list: 'tb' | 'old', o: Expr, f: number): Expr => call(TABLE[list][0], f === 0 ? o : bin('add', o, n(f)));
@@ -98,7 +108,7 @@ const siteShift: Fn = {
     ] },
     { k: 'if', c: bin('and', bin('gt', v('lo'), n(0)), bin('lt', v('r'), call('siteIv', bin('sub', bin('shl', v('lo'), n(1)), n(1))))), then: [
       { k: 'if', c: bin('eq', call('siteIv', bin('shl', bin('sub', v('lo'), n(1)), n(1))), v('r')), then: [ret(n(0))] },
-      { k: 'if', c: bin('eq', cell('old', v('o'), T.flags), n(2)), then: [ret(n(-1))] },
+      { k: 'if', c: bin('eq', kindOf(cell('old', v('o'), T.flags)), n(2)), then: [ret(n(-1))] },
       ret(n(0)),
     ] },
     { k: 'let', name: 'end', ty: 'int', init: bin('add', v('r'), cell('old', v('o'), T.size)) },
@@ -363,8 +373,70 @@ const siteTakeRows: Fn = {
     { k: 'run', call: call('siteTake', v('r'), v('at'), v('rows')) },
   ],
 };
+// ADOPTED COUNT (Align.Reused): an undo drops rows (a failed site, a longest match's loser, a reset to a
+// mark), so a block adopted may not stay. Each block adopted is listed (siteAdopted: its first row, rows
+// and count) and its first row stamped with the list index + 1 + siteBase (stamps rise across a
+// document's parses). At the end (siteReused) a listed block counts when it lies inside the table and
+// its first row still holds its stamp: a row the table keeps was written after the last undo below it
+// (a slot filled, a block taken, a move), and every write puts its own stamp, an earlier parse's, or
+// none, so a block an undo dropped has lost it. O(1) per block, nothing per row.
+const siteAdopted: Fn = {
+  name: 'siteAdopted',
+  doc: '',
+  method: true,
+  params: [{ name: 'at', ty: 'int' }, { name: 'rows', ty: 'int' }, { name: 'c', ty: 'int' }],
+  ret: [],
+  body: [
+    // (a parse that adopted 2^28 blocks past its base, beyond what a parse does: the rest go uncounted
+    // rather than overflow a row's flags; siteBegin restarts the stamps of a document past 2^28)
+    { k: 'if', c: bin('ge', bin('add', call('siteBase'), call('siteAdN')), n(1 << 29)), then: [ret()] },
+    { k: 'let', name: 'o', ty: 'int', init: bin('add', rowAt(v('at')), n(T.flags)) },
+    { k: 'run', call: call('siteNewSet', v('o'), bin('add', kindOf(call('siteNew', v('o'))), bin('shl', bin('add', bin('add', call('siteBase'), call('siteAdN')), n(1)), n(2)))) },
+    { k: 'run', call: call('siteAdPush', v('at'), v('rows'), v('c')) },
+  ],
+};
+const siteReused: Fn = {
+  name: 'siteReused',
+  doc: '',
+  method: true,
+  params: [{ name: 'tn', ty: 'int' }],
+  ret: ['int'],
+  body: [
+    { k: 'let', name: 'sum', ty: 'int', init: n(0) },
+    { k: 'for', v: 'k', from: n(0), to: call('siteAdN'), body: [
+      { k: 'let', name: 'q', ty: 'int', init: bin('add', bin('shl', v('k'), n(1)), v('k')) },
+      { k: 'let', name: 'at', ty: 'int', init: call('siteAd', v('q')) },
+      { k: 'if', c: bin('and', bin('le', bin('add', v('at'), call('siteAd', bin('add', v('q'), n(1)))), v('tn')),
+        bin('eq', stampOf(cell('tb', rowAt(v('at')), T.flags)), bin('add', bin('add', call('siteBase'), v('k')), n(1)))), then: [
+        { k: 'set', name: 'sum', e: bin('add', v('sum'), call('siteAd', bin('add', v('q'), n(2)))) },
+      ] },
+    ] },
+    ret(v('sum')),
+  ],
+};
+// The listed blocks after siteMove(lo, mid, hi): a block from mid on moves down by mid - lo with its
+// rows. The blocks the table keeps are listed in row order (a block listed after another starts where
+// the table had grown past it), so the list is walked back to the first that starts before lo; a block
+// dropped (from lo to mid, or by an earlier undo) is moved or left as it is: its stamp is gone.
+const siteAdDown: Fn = {
+  name: 'siteAdDown',
+  doc: '',
+  method: true,
+  params: [{ name: 'lo', ty: 'int' }, { name: 'mid', ty: 'int' }],
+  ret: [],
+  body: [
+    { k: 'let', name: 'k', ty: 'int', init: call('siteAdN') },
+    { k: 'while', c: bin('gt', v('k'), n(0)), body: [
+      { k: 'set', name: 'k', e: bin('sub', v('k'), n(1)) },
+      { k: 'let', name: 'q', ty: 'int', init: bin('add', bin('shl', v('k'), n(1)), v('k')) },
+      { k: 'let', name: 'at', ty: 'int', init: call('siteAd', v('q')) },
+      { k: 'if', c: bin('lt', v('at'), v('lo')), then: [{ k: 'break' }] },
+      { k: 'if', c: bin('ge', v('at'), v('mid')), then: [{ k: 'run', call: call('siteAdSet', v('q'), bin('sub', v('at'), bin('sub', v('mid'), v('lo')))) }] },
+    ] },
+  ],
+};
 /** The nested tables' functions (rows in pre-order). */
-export const SITE_FNS: Fn[] = [...SITE_EXTERNS, ...ZONE_EXTERNS, SITE_TAKE, siteRowFn(true), siteSeek, siteAt, siteConv, siteZone, siteShift, siteTakeRows, siteMove];
+export const SITE_FNS: Fn[] = [...SITE_EXTERNS, ...ZONE_EXTERNS, SITE_TAKE, siteRowFn(true), siteSeek, siteAt, siteConv, siteZone, siteShift, siteTakeRows, siteMove, siteAdopted, siteReused, siteAdDown];
 // An entry group's rows are never moved by a longest match (the entry rule has one alternative), have no
 // index, and need no marks (siteShift's, siteTakeRows'): a row is adopted at most once in an edit and
 // never dropped again, the entry repetition never going back over an iteration, so the engine
