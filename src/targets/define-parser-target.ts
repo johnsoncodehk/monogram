@@ -11,7 +11,7 @@ import type { Grammar, TokenPattern } from '../grammar/types.ts';
 import { lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_OPENS_FN, EL_RAW_FN, EL_REACH_FN, EL_TAG_START_FN, EL_VOID_FN, EL_NO_SELF_FN, EL_KW_FN, EL_ROOT_FN, EL_ROOT_RAW_FN, EL_ATTR_FN, EL_INERT_END_FN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals } from '../ir/lex-family.ts';
 import { RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs, relexEditsTotalArgs, relexTakes } from '../ir/relex-family.ts';
 import { emitSiteFamily } from '../ir/reuse-family.ts';
-import { DK_BADESC, DK_UNTERM, diagLabels, emitRecoveryFamily } from '../ir/recovery-family.ts';
+import { DK_BADESC, DK_UNTERM, diagLabels, emitRecoveryFamily, mkIdsOf } from '../ir/recovery-family.ts';
 import { emitRebindFamily } from '../ir/rebind-family.ts';
 import { emitArenaFamily } from '../ir/arena-family.ts';
 import { emitReparseFamily } from '../ir/reparse-family.ts';
@@ -138,7 +138,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
       const ids = buildLexIdPlan(ir);
       const ar = buildArenaIdPlan(ir, ids);
       const rt = recoveryTables(ir, ids, ar);
-      return emitRecoveryFamily(L ?? lowering(), rt.data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), ir.container !== null, rt.whole, rt.emptyEntry, rt.stateKinds, ir.indent !== undefined, rt.picks, rt.measure, verify && rt.measure, tplCookedKids(ir, ids), hasAdjacentSteps(ir), rt.shares);
+      return emitRecoveryFamily(L ?? lowering(), rt.data, methods, hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), mkIdsOf(ir, ids), rt.whole, rt.emptyEntry, rt.stateKinds, ir.indent !== undefined, rt.picks, rt.measure, verify && rt.measure, tplCookedKids(ir, ids), hasAdjacentSteps(ir), rt.shares);
     },
     lexScan: (ir, open) => emitLexScan(ir, lowering(), open),
     scannedTokens,

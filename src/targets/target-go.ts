@@ -4201,7 +4201,7 @@ func ParseInterpreted(src string, b Builder, depth int) (h int32, ok bool, steps
 function recoveryRegionGo(ir: ParserIR, shared: SharedAlgorithms, verify: boolean): string {
   return `
 // ---- recovery: the emit option { recovery: true }; generated from src/ir/recovery-family.ts (shared by the TS / Go / Rust targets) ----
-type diag struct{ Kind, Off, End, RelOff, RelEnd, Arg int }
+type diag struct{ Kind, Off, End, RelOff, RelEnd, Arg, TxtOff, TxtEnd int }
 // The recovery interpreter's best longest-match candidate so far (recovery-family.ts BEST).
 type bestCand struct{ Pos, Off, Won, Form, Tail, Capped, H0, Hb, T0 int }
 // The words of a repair's message: a literal's text (by lid), a token kind's name, a rule's name.
@@ -4238,7 +4238,7 @@ func diagnosticOf(src string, d diag) Diagnostic {
 func lexDiagnostics(src string, toks []Tok, flags []int) []Diagnostic {
 	u := lexDiags(src, toks, flags)
 	out := []Diagnostic{}
-	for i := 0; i+3 < len(u); i += 4 { out = append(out, diagnosticOf(src, diag{Kind: u[i+3], Off: u[i], End: u[i+1], RelOff: -1, RelEnd: -1, Arg: u[i+2]})) }
+	for i := 0; i+3 < len(u); i += 4 { out = append(out, diagnosticOf(src, diag{Kind: u[i+3], Off: u[i], End: u[i+1], RelOff: -1, RelEnd: -1, Arg: u[i+2], TxtOff: -1, TxtEnd: -1})) }
 	return out
 }
 

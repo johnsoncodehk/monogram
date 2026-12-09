@@ -30,7 +30,7 @@ import { estreeExprShape } from './fixtures/shape-v2-estree-expr.ts';
 import { relexFamily, relexFamilyFns, relexMode } from '../src/ir/relex-family.ts';
 import { lexScanFamily } from '../src/ir/lex-family.ts';
 import { siteFamilyFns } from '../src/ir/reuse-family.ts';
-import { diagLabels, recoveryFamilyFns } from '../src/ir/recovery-family.ts';
+import { diagLabels, mkIdsOf, recoveryFamilyFns } from '../src/ir/recovery-family.ts';
 import { ATOM, type BinOp, type Expr, type Fn, type Lowering, type Stmt, UNPACK_INTS, packInts, printFns } from '../src/ir/algo-ir.ts';
 
 let failures = 0;
@@ -369,7 +369,7 @@ for (const path of FIXTURES) {
   const ids = buildLexIdPlan(ir);
   const ar = buildArenaIdPlan(ir, ids);
   const rt = recoveryTables(ir, ids, ar);
-  const fns = [...lex.fns, ...relexFamilyFns(relexMode(ir)), ...(hasSites(ir) || hasEntrySites(ir) ? siteFamilyFns(ir) : []), ...recoveryFamilyFns(hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), ir.container !== null, rt.whole, rt.emptyEntry, rt.stateKinds, ir.indent !== undefined, rt.picks, false, false, tplCookedKids(ir, ids)).filter((f) => f.name !== 'rbBracket'), UNPACK_INTS];
+  const fns = [...lex.fns, ...relexFamilyFns(relexMode(ir)), ...(hasSites(ir) || hasEntrySites(ir) ? siteFamilyFns(ir) : []), ...recoveryFamilyFns(hasRebind(ir), ids, hasCappedSeq(ir), diagLabels(ir, ids, ar), hasUnaryNud(ir), mkIdsOf(ir, ids), rt.whole, rt.emptyEntry, rt.stateKinds, ir.indent !== undefined, rt.picks, false, false, tplCookedKids(ir, ids)).filter((f) => f.name !== 'rbBracket'), UNPACK_INTS];
   const out = target.emitParser(grammar);
   const code = out.split('\n').filter((l) => !/^\s*;;/.test(l)).join('\n').replace(/"(?:[^"\\]|\\.)*"/g, '""');
   const bad = code.match(C_SURFACE);

@@ -4430,7 +4430,7 @@ function recoveryRegionRust(ir: ParserIR, shared: SharedAlgorithms, verify: bool
   return `
 // ---- recovery: the emit option { recovery: true }; generated from src/ir/recovery-family.ts (shared by the TS / Go / Rust targets) ----
 #[derive(Clone, Copy)]
-struct Diag { kind: isize, off: isize, end: isize, rel_off: isize, rel_end: isize, arg: isize }
+struct Diag { kind: isize, off: isize, end: isize, rel_off: isize, rel_end: isize, arg: isize, txt_off: isize, txt_end: isize }
 // The recovery interpreter's best longest-match candidate so far (recovery-family.ts BEST).
 struct BestCand { pos: isize, off: isize, won: isize, form: isize, tail: isize, capped: isize, h0: isize, hb: isize, t0: isize }
 // The words of a repair's message: a literal's text (by lid), a token kind's name, a rule's name.
@@ -4460,7 +4460,7 @@ fn lex_diagnostics(src: &str, toks: &[Tok], flags: &[isize]) -> Vec<Diagnostic> 
     let u = lex_diags(src, toks, flags);
     let mut out = Vec::new();
     let mut i = 0;
-    while i + 3 < u.len() { out.push(diagnostic_of(src, Diag { kind: u[i + 3], off: u[i], end: u[i + 1], rel_off: -1, rel_end: -1, arg: u[i + 2] })); i += 4; }
+    while i + 3 < u.len() { out.push(diagnostic_of(src, Diag { kind: u[i + 3], off: u[i], end: u[i + 1], rel_off: -1, rel_end: -1, arg: u[i + 2], txt_off: -1, txt_end: -1 })); i += 4; }
     out
 }
 ${REC_ROWS_RS ? `/// validate, any table of a total document (a recovered tree's too): the rows in pre-order, a top row not before the

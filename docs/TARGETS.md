@@ -52,9 +52,15 @@ Total parsing (the emit option `recovery`) covers markup grammars. The recovery 
 more ops (`REC_S_MK`: the element-name register put back after a container, `REC_S_MKTEST`: its
 four tests, a passed `more` leaving its two-token window). There is one rule of its own: the kinds
 the markup lexer gives by its state (an element's name, a void element's name, raw text) are never
-supplied as `$missing`, because no text put in their place lexes as that token. A mismatched or
-missing end tag is therefore repaired by skipping, never by supplying a name: `<a>x</b>` gives
-`$error(<a>) x <$error(/)b$missing(/)>`. `trivia` needs a skip token, which html has none of.
+supplied as `$missing`, because no text put in their place lexes as that token. In a grammar with
+a container arm the recovery has three repairs scoped by a tag instead (recovery-family.ts, "Repairs
+scoped by a tag"): a tag that does not parse is one `$error` in its element's place; a container whose
+end tag is missing ends at the end of input or at an end tag naming an open ancestor, with its end tag
+supplied as ONE `$missing` and one diagnostic `expected '</a>'`; an end tag naming no open element is
+an `$error`, never read as an element. `<a>x</b>` gives `Element(<a> x Node($error(</b>)) $missing)`
+with `unexpected '<'` at 4-8 and `expected '</a>'` at 8 (it was `$error(<a>x</b>)`, the whole text).
+After an attempt's first bar, the last two need no bar of their own, so one attempt makes every such
+repair (34 stray end tags: 2 attempts, not 33). `trivia` needs a skip token, which html has none of.
 html recovers one top-level entry at a time (its entry is `many(alt(Element, Comment, Text))`).
 Measured on a synthetic page of 5031 tokens with one error near its end (a mismatched end tag, a
 deleted end tag, a deleted `>`): 724-1377 interpreted steps over 239-253 attempts (one per
