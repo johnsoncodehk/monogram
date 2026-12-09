@@ -1495,9 +1495,10 @@ let _oh: any[] = [];                 // its handles
 let _rPrefix = 0, _rSuf = 0, _rTd = 0, _rBd = 0;   // the edit: the tokens kept before it, the first new token after it, the token and text deltas
 ${FLAT_SITES ? '' : `// The old table's zones (reuse-family.ts siteZone: rows [0, _rGa) start before the edit, rows [_rGr, ..)
 // after it, relative to the end), what a row the parse makes from _rSufTok on is relative to (_rSd tokens,
-// _rSb bytes), the edit's number (_rEp: an edit mark's, siteShift), and _ca[k]: of the first k rows of the
+// _rSb bytes), the blocks of old rows this edit shifted (_iv, siteShift), and _ca[k]: of the first k rows of the
 // table, the adopted ones, for every length k the table has had (an undo puts _tn back to such a length).
-let _rGa = 0, _rGr = 0, _rSufTok = 1 << 30, _rSd = 0, _rSb = 0, _rEp = 0;
+let _rGa = 0, _rGr = 0, _rSufTok = 1 << 30, _rSd = 0, _rSb = 0;
+let _iv: number[] = [];
 let _ca = new Int32Array(1024);
 `}${REC_ROWS ? `// _rb: the re-binds open in a document's recovering parse (no recording form is called under one).
 let _rb = 0;
@@ -1806,9 +1807,8 @@ function _sole(i: number): any { return _sp[i * _SW + 5] === 1 ? _hs[i] : (_hs[i
 // left over, or a root the builder dropped or spliced into several handles).
 ${sites ? `let _rowsKept = 0;   // the live rows of the last accepted recording parse (the root slot's)
 // A document's table: its rows (null: no tree to adopt from) and their handles.
-// n, ln: the token count and text length its rows after its edit are relative to; ep: the number of the
-// document's last edit (siteShift's marks).
-type SiteDoc = { tb: Int32Array | null; th: any[]; spare: Int32Array; n: number; ln: number; ep: number${REC_ROWS && ENTRY_SITES ? '; rec: boolean' : ''} };${REC_ROWS && ENTRY_SITES ? `
+// n, ln: the token count and text length its rows after its edit are relative to.
+type SiteDoc = { tb: Int32Array | null; th: any[]; spare: Int32Array; n: number; ln: number${REC_ROWS && ENTRY_SITES ? '; rec: boolean' : ''} };${REC_ROWS && ENTRY_SITES ? `
 // (rec: the table is a recovered tree's, a total document's: _obRec)` : ''}
 // Before a document's strict parse: it records a table, and adopts from the document's (old) for
 // the edit given by the tokens kept before it, the first new token after it and its deltas.
@@ -1816,14 +1816,7 @@ function siteBegin(st: SiteDoc, old: boolean, prefix: number, sufStart: number, 
   _rec = true;
   _ob = old ? st.tb : null; _oh = st.th;
   _rPrefix = prefix; _rSuf = sufStart; _rTd = tokDelta; _rBd = byteDelta;${FLAT_SITES ? '' : `
-  _rSufTok = 1 << 30; _rSd = newN; _rSb = newLen;
-  if (++st.ep >= 1 << 26) {
-    // (an edit's number past what a row's flags hold: the marks of earlier edits cleared, numbering again)
-    const t = st.tb;
-    if (t !== null) for (let o = 9; o < t.length; o += ${SITE_W}) t[o] = t[o]! - (t[o]! >> 2 << 2);
-    st.ep = 1;
-  }
-  _rEp = st.ep;
+  _rSufTok = 1 << 30; _rSd = newN; _rSb = newLen; _iv.length = 0;
   if (_ob !== null) {
     const rows = _oh.length, oldN = newN - tokDelta;
     siteZone(rows, prefix, sufStart - tokDelta, oldN, newLen - byteDelta);
@@ -1896,7 +1889,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
   const validate = opts?.validate === true;${sites ? `
   // Reuse sites: the document's table, kept while the text parses and the builder can shift.
   const recording = typeof builder.shift === 'function';
-  const st: SiteDoc = { tb: null, th: [], spare: _NOROWS, n: 0, ln: 0, ep: 0${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
+  const st: SiteDoc = { tb: null, th: [], spare: _NOROWS, n: 0, ln: 0${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
   let text = src;
   // The document's tokens, twice: the relex metadata (prevToks) and the lexer's tokens the parser reads (tk),
   // one per meta, both made by the scan and by the relex of an edit (relex-family.ts).
@@ -2153,7 +2146,8 @@ const SITE_CELL_TS: Record<string, (a: string[]) => string> = {
   siteNewSet: ([i, x]) => `_tb[${i}] = ${x}`,
   siteOld: ([i]) => `_ob![${i}]!`,
   siteOldSet: ([i, x]) => `_ob![${i}] = ${x}`,
-  siteSuf: () => '_rSufTok', siteSd: () => '_rSd', siteSb: () => '_rSb', siteEp: () => '_rEp',
+  siteSuf: () => '_rSufTok', siteSd: () => '_rSd', siteSb: () => '_rSb',
+  siteIvLen: () => '(_iv.length >> 1)', siteIv: ([i]) => `_iv[${i}]!`, siteIvIns: ([i, lo, hi]) => `_iv.splice(2 * (${i}), 0, ${lo}, ${hi})`,
 };
 const SHAPE_SLOT_TS: Record<string, (a: string[]) => string> = {
   slotVal: ([i]) => `_hs[${i}]`, slotTag: ([i]) => `_tg[${i}]!`, slotTop: () => '_n', slotRec: ([k]) => `_Q${k}`,
@@ -2909,7 +2903,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
   let soft = false;
   let strictOfSoft: { d: Diagnostic } | null = null;${SITES ? `
   // Reuse sites: the table of the strict tree (st.tb null: the tree is not a strict parse's).
-  const st: SiteDoc = { tb: null, th: [], spare: _NOROWS, n: 0, ln: 0, ep: 0${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
+  const st: SiteDoc = { tb: null, th: [], spare: _NOROWS, n: 0, ln: 0${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
   // Parse the document's tokens after the text oldText (oldToks) changed into text: the entries reused.
   const reparse = (${SITES ? 'oldText: string | null, oldN: number, prefix: number, suffix: number' : ''}): number => { _enter(); try {
     strictOfSoft = null;

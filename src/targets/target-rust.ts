@@ -185,15 +185,15 @@ const preSitesRuntimeRs = (ir: ParserIR, shared: SharedAlgorithms): string => `/
 /// first k rows of the table, the adopted ones, for every length k the table has had (an undo puts tn
 /// back to such a length, so ca[tn] counts the rows kept); r_ga / r_gr: the old table's zones
 /// (reuse-family.ts site_zone: rows [0, r_ga) start before the edit, rows [r_gr, ..) after it, relative
-/// to the end); a row the parse makes from r_suf_tok on is relative to r_sd tokens and r_sb bytes; r_ep:
-/// the edit's number, which an edit mark carries (site_shift); n / ln: what the table's rows after its
-/// edit are relative to; ep: the document's last edit's number.
+/// to the end); a row the parse makes from r_suf_tok on is relative to r_sd tokens and r_sb bytes; iv: the
+/// blocks of old rows this edit shifted (site_shift), in order; n / ln: what the table's rows after its
+/// edit are relative to.
 /// r_hint: the old row after the last block adopted (site_seek starts there).${ENTRY_SITES_RS ? `
 /// r_marked: the end of the furthest old block site_shift marked in this edit (site_adopt's rest).` : ''}
 struct Sites<H> {
     tb: Vec<i32>, th: Vec<H>, tn: usize, ok: bool,
     adopt: bool, ob: Vec<i32>, oh: Vec<H>, prefix: isize, suf: isize, td: isize, bd: isize,
-    ca: Vec<i32>, r_hint: usize, r_ga: isize, r_gr: isize, r_suf_tok: isize, r_sd: isize, r_sb: isize, r_ep: isize, n: isize, ln: isize, ep: isize,${ENTRY_SITES_RS ? ' r_marked: usize,' : ''}${REC_ROWS_RS ? `
+    ca: Vec<i32>, r_hint: usize, r_ga: isize, r_gr: isize, r_suf_tok: isize, r_sd: isize, r_sb: isize, iv: Vec<i32>, n: isize, ln: isize,${ENTRY_SITES_RS ? ' r_marked: usize,' : ''}${REC_ROWS_RS ? `
     // (a recovery build: a total document's recovering parse records and adopts too) rec: a document's parse
     // runs (begin .. end: the recovering parse's en_rule calls the recording forms); rcv: its recovering parse
     // runs; ob_rec: the table read is a recovered tree's; rec_tree: the document's table is a recovered tree's;
@@ -201,7 +201,7 @@ struct Sites<H> {
     rec: bool, rcv: bool, ob_rec: bool, rec_tree: bool, rb: isize,` : ''}
 }
 impl<H: Copy> Sites<H> {
-    fn new() -> Self { Sites { tb: Vec::new(), th: Vec::new(), tn: 0, ok: false, adopt: false, ob: Vec::new(), oh: Vec::new(), prefix: 0, suf: 0, td: 0, bd: 0, ca: Vec::new(), r_hint: 0, r_ga: 0, r_gr: 0, r_suf_tok: 1 << 30, r_sd: 0, r_sb: 0, r_ep: 0, n: 0, ln: 0, ep: 0${ENTRY_SITES_RS ? ', r_marked: 0' : ''}${REC_ROWS_RS ? ', rec: false, rcv: false, ob_rec: false, rec_tree: false, rb: 0' : ''} } }
+    fn new() -> Self { Sites { tb: Vec::new(), th: Vec::new(), tn: 0, ok: false, adopt: false, ob: Vec::new(), oh: Vec::new(), prefix: 0, suf: 0, td: 0, bd: 0, ca: Vec::new(), r_hint: 0, r_ga: 0, r_gr: 0, r_suf_tok: 1 << 30, r_sd: 0, r_sb: 0, iv: Vec::new(), n: 0, ln: 0${ENTRY_SITES_RS ? ', r_marked: 0' : ''}${REC_ROWS_RS ? ', rec: false, rcv: false, ob_rec: false, rec_tree: false, rb: 0' : ''} } }
     fn site_room(&mut self, rows: isize) {
         let n = rows as usize * ${SITE_W};
         if n > self.tb.len() { let m = n + self.tb.len() / 2 + ${SITE_W * 64}; self.tb.resize(m, 0); }
@@ -214,7 +214,10 @@ impl<H: Copy> Sites<H> {
     #[inline(always)]
     fn site_sb(&self) -> isize { self.r_sb }
     #[inline(always)]
-    fn site_ep(&self) -> isize { self.r_ep }
+    fn site_iv_len(&self) -> isize { (self.iv.len() >> 1) as isize }
+    #[inline(always)]
+    fn site_iv(&self, i: isize) -> isize { self.iv[i as usize] as isize }
+    fn site_iv_ins(&mut self, i: isize, lo: isize, hi: isize) { let i = 2 * i as usize; self.iv.splice(i..i, [lo as i32, hi as i32]); }
     #[inline(always)]
     fn site_new(&self, i: isize) -> isize { self.tb[i as usize] as isize }
     #[inline(always)]
@@ -247,13 +250,7 @@ ${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['s
         self.ok = false;
         self.prefix = prefix as isize; self.suf = suf as isize; self.td = td; self.bd = bd;
         self.r_suf_tok = 1 << 30; self.r_sd = new_n as isize; self.r_sb = new_len as isize;
-        self.ep += 1;
-        if self.ep >= 1 << 26 {
-            // (an edit's number past what a row's flags hold: the marks of earlier edits cleared, numbering again)
-            for o in (9..self.ob.len()).step_by(${SITE_W}) { self.ob[o] -= self.ob[o] >> 2 << 2; }
-            self.ep = 1;
-        }
-        self.r_ep = self.ep;
+        self.iv.clear();
         if self.adopt {
             let (rows, old_n, old_suf) = (self.oh.len() as isize, new_n as isize - td, suf as isize - td);
             self.site_zone(rows, prefix as isize, old_suf, old_n, new_len as isize - bd);

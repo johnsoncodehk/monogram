@@ -1971,7 +1971,7 @@ func (p *engine) arCheck(ok bool, what int) { if !ok { panic("arena compaction: 
 // k the table has had: an undo puts tn back to such a length, so ca[tn] counts the rows kept); the
 // zones of the old table (reuse-family.ts siteZone: rows [0, rGa) start before the edit, rows [rGr, len)
 // after it, relative to the end) and what a row the parse makes from rSufTok on is relative to (rSd
-// tokens, rSb bytes); rEp: the edit's number, which an edit mark carries (siteShift)`}.
+// tokens, rSb bytes); iv: the blocks of old rows this edit shifted (siteShift), in order`}.
 type siteTab struct {
 	rec bool
 	tb, th []int32
@@ -1979,7 +1979,8 @@ type siteTab struct {
 	ob, oh []int32
 	ra int${FLAT_SITES ? '' : `
 	ca []int32
-	rGa, rGr, rSufTok, rSd, rSb, rEp int${ENTRY_SITES ? '\n\trMarked int // the end of the furthest old block siteShift marked in this edit (siteAdopt\'s rest)' : ''}
+	iv []int32
+	rGa, rGr, rSufTok, rSd, rSb int${ENTRY_SITES ? '\n\trMarked int // the end of the furthest old block siteShift marked in this edit (siteAdopt\'s rest)' : ''}
 	rHint int // the old row after the last block adopted (siteSeek starts there)`}
 	rPrefix, rSuf, rTd, rBd int${REC_ROWS_GO ? `
 	// (a recovery build: a total document's recovering parse records and adopts too) rcv: its recovering parse
@@ -1995,26 +1996,19 @@ func (t *siteTab) siteRoom(rows int) {
 func (t *siteTab) siteNew(i int) int { return int(t.tb[i]) }
 func (t *siteTab) siteNewSet(i int, x int) { t.tb[i] = int32(x) }
 func (t *siteTab) siteOld(i int) int { return int(t.ob[i]) }
-${FLAT_SITES ? '' : 'func (t *siteTab) siteOldSet(i int, x int) { t.ob[i] = int32(x) }\nfunc (t *siteTab) siteSuf() int { return t.rSufTok }\nfunc (t *siteTab) siteSd() int { return t.rSd }\nfunc (t *siteTab) siteSb() int { return t.rSb }\nfunc (t *siteTab) siteEp() int { return t.rEp }\n'}func (t *siteTab) siteTake(from, at, rows int) { copy(t.tb[at*${W}:(at+rows)*${W}], t.ob[from*${W}:(from+rows)*${W}]) }
+${FLAT_SITES ? '' : 'func (t *siteTab) siteOldSet(i int, x int) { t.ob[i] = int32(x) }\nfunc (t *siteTab) siteSuf() int { return t.rSufTok }\nfunc (t *siteTab) siteSd() int { return t.rSd }\nfunc (t *siteTab) siteSb() int { return t.rSb }\nfunc (t *siteTab) siteIvLen() int { return len(t.iv) >> 1 }\nfunc (t *siteTab) siteIv(i int) int { return int(t.iv[i]) }\nfunc (t *siteTab) siteIvIns(i, lo, hi int) { t.iv = append(t.iv, 0, 0); copy(t.iv[2*i+2:], t.iv[2*i:]); t.iv[2*i], t.iv[2*i+1] = int32(lo), int32(hi) }\n'}func (t *siteTab) siteTake(from, at, rows int) { copy(t.tb[at*${W}:(at+rows)*${W}], t.ob[from*${W}:(from+rows)*${W}]) }
 ${shared.siteFamily(ir, T, goNeed('rowsDown') ? [] : ['siteMove'])}
 // A document's table: its rows, their nodes (ok false: no tree to adopt from), and the buffers of the
 // table before it, for the next parse (never the table the parse reads).
-// n, ln: the token count and text length the table's rows after its edit are relative to; ep: the
-// number of the document's last edit (siteShift's marks).
-type siteDoc struct { tb, th []int32; ok bool; freeTb, freeTh []int32; n, ln, ep int${REC_ROWS_GO ? '; rec bool /* the table is a recovered tree\'s (a total document marks it) */' : ''} }
+// n, ln: the token count and text length the table's rows after its edit are relative to.
+type siteDoc struct { tb, th []int32; ok bool; freeTb, freeTh []int32; n, ln int${REC_ROWS_GO ? '; rec bool /* the table is a recovered tree\'s (a total document marks it) */' : ''} }
 // Before a document's parse: it records a table, and adopts from the document's (old) for the edit
 // given by the tokens kept before it, the first new token after it and its deltas.
 func (t *siteTab) siteBegin(st *siteDoc, old bool, prefix, sufStart, tokDelta, byteDelta, newN, newLen int) {
 	t.rec = true
 	t.ob, t.oh = nil, nil
 	if old && st.ok { t.ob, t.oh = st.tb, st.th }${FLAT_SITES ? '' : `
-	t.rSufTok, t.rSd, t.rSb = 1<<30, newN, newLen
-	if st.ep++; st.ep >= 1<<26 {
-		// (an edit's number past what a row's flags hold: the marks of earlier edits cleared, numbering again)
-		for o := 9; o < len(st.tb); o += ${W} { st.tb[o] -= st.tb[o] >> 2 << 2 }
-		st.ep = 1
-	}
-	t.rEp = st.ep
+	t.rSufTok, t.rSd, t.rSb, t.iv = 1<<30, newN, newLen, t.iv[:0]
 	if t.ob != nil {
 		rows, oldN := len(t.oh), newN-tokDelta
 		t.siteZone(rows, prefix, sufStart-tokDelta, oldN, newLen-byteDelta)

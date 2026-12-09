@@ -15,10 +15,8 @@ const call = (fn: string, ...args: Expr[]): Expr & { k: 'call' } => ({ k: 'call'
 // A row is SITE_W ints: the node's tokens [tokStart, tokEnd), ext (one past the furthest token its
 // parse read), size (the rows of its subtree, itself included), the slot's span (off, end, headOff,
 // headEnd), the site rule's row key, and flags: the slot's kind (0: the builder dropped the node, 1:
-// one handle, 2: several) plus 4 x the edit mark of an OLD row (1: this edit shifted its handle, 2: an
-// ancestor's shift moved it) plus 16 x the edit the mark belongs to (a mark of an earlier edit is no
-// mark: siteMark). The handles are a parallel list each target keeps. Sub-rows exist only under a
-// one-handle row: the builder's shift moves that subtree in place.
+// one handle, 2: several). The handles are a parallel list each target keeps. Sub-rows exist only
+// under a one-handle row: the builder's shift moves that subtree in place.
 // Rows are in PRE-order: a row's slot is taken when its site opens and filled when it closes, its
 // sub-rows are the size - 1 rows AFTER it, token START ascends with the row, so the outermost row that
 // starts at a token is the first row with start >= the token: one search, no index. (An entry group
@@ -38,7 +36,9 @@ const rowAt = (r: Expr): Expr => bin('add', bin('shl', r, n(3)), bin('shl', r, n
 // of the parse running, `old` the document's before the edit. The family reads and writes them
 // through these externs only. The edit, for the rows a parse makes: siteSuf the first token after
 // the edit (no edit: past every token), siteSd / siteSb the new text's token count and length (what a
-// row from siteSuf on holds its positions relative to); siteEp the edit's number (siteMark).
+// row from siteSuf on holds its positions relative to). The blocks of old rows this edit shifted
+// (siteShift): siteIvLen of them, block i the rows [siteIv(2 i), siteIv(2 i + 1)), in order (they nest in
+// none: a block inside a shifted one is not shifted again), siteIvIns(i, lo, hi) inserting one as the i-th.
 const SITE_EXTERNS: Fn[] = [
   { name: 'siteRoom', doc: '', params: [{ name: 'rows', ty: 'int' }], ret: [], body: [], extern: true, method: true },
   { name: 'siteNew', doc: '', params: [{ name: 'i', ty: 'int' }], ret: ['int'], body: [], extern: true, method: true, reads: true },
@@ -46,7 +46,11 @@ const SITE_EXTERNS: Fn[] = [
   { name: 'siteOld', doc: '', params: [{ name: 'i', ty: 'int' }], ret: ['int'], body: [], extern: true, method: true, reads: true },
   { name: 'siteOldSet', doc: '', params: [{ name: 'i', ty: 'int' }, { name: 'x', ty: 'int' }], ret: [], body: [], extern: true, method: true },
 ];
-const ZONE_EXTERNS: Fn[] = ['siteSuf', 'siteSd', 'siteSb', 'siteEp'].map((name): Fn => ({ name, doc: '', params: [], ret: ['int'], body: [], extern: true, method: true, reads: true }));
+const ZONE_EXTERNS: Fn[] = [
+  ...['siteSuf', 'siteSd', 'siteSb', 'siteIvLen'].map((name): Fn => ({ name, doc: '', params: [], ret: ['int'], body: [], extern: true, method: true, reads: true })),
+  { name: 'siteIv', doc: '', params: [{ name: 'i', ty: 'int' }], ret: ['int'], body: [], extern: true, method: true, reads: true },
+  { name: 'siteIvIns', doc: '', params: [{ name: 'i', ty: 'int' }, { name: 'lo', ty: 'int' }, { name: 'hi', ty: 'int' }], ret: [], body: [], extern: true, method: true },
+];
 const TABLE = { tb: ['siteNew', 'siteNewSet'], old: ['siteOld', 'siteOldSet'] } as const;
 const cell = (list: 'tb' | 'old', o: Expr, f: number): Expr => call(TABLE[list][0], f === 0 ? o : bin('add', o, n(f)));
 const setCell = (list: 'tb' | 'old', o: Expr, f: number, e: Expr): Stmt => ({ k: 'run', call: call(TABLE[list][1], f === 0 ? o : bin('add', o, n(f)), e) });
@@ -71,19 +75,12 @@ const siteRowFn = (zoned: boolean): Fn => ({
   ],
 });
 
-// The edit mark flags x carry for this edit (siteEp): 0 when none or an earlier edit's.
-const markOf = (x: Expr): Stmt[] => [
-  { k: 'let', name: 'me', ty: 'int', init: bin('shr', x, n(4)) },
-  { k: 'let', name: 'mark', ty: 'int', init: n(0) },
-  { k: 'if', c: bin('eq', v('me'), call('siteEp')), then: [{ k: 'set', name: 'mark', e: bin('sub', bin('shr', x, n(2)), bin('shl', v('me'), n(2))) }] },
-];
-// flags x with mark m of this edit (x unmarked: its kind only).
-const marked = (x: Expr, m: number): Expr => bin('add', bin('sub', x, bin('shl', bin('shr', x, n(2)), n(2))), bin('add', n(4 * m), bin('shl', call('siteEp'), n(4))));
 // An old row about to be adopted after the edit, its handle to be moved by the edit's deltas:
-// 1: shift its handle now (it and its sub-rows are marked); 0: it is moved already (shifted before
-// in this edit: its handle was replaced then; or inside a subtree shifted before); -1: do not adopt
-// it (a sub-row was shifted on its own, so shifting this one would move that node twice; or a
-// several-handle row inside a shifted subtree, whose leaf handles the shift may have replaced).
+// 1: shift its handle now (its block, the row and its sub-rows, is recorded); 0: it is moved already
+// (its block was shifted before in this edit: its handle was replaced then; or it lies inside a block
+// shifted before); -1: do not adopt it (a sub-row's block was shifted on its own, so shifting this one
+// would move that node twice; or a several-handle row inside a shifted block, whose leaf handles the
+// shift may have replaced). The recorded blocks are searched (they are in order), no row is marked.
 const siteShift: Fn = {
   name: 'siteShift',
   doc: '',
@@ -92,25 +89,21 @@ const siteShift: Fn = {
   ret: ['int'],
   body: [
     { k: 'let', name: 'o', ty: 'int', init: rowAt(v('r')) },
-    { k: 'let', name: 'f', ty: 'int', init: cell('old', v('o'), T.flags) },
-    ...markOf(v('f')),
-    { k: 'if', c: bin('eq', v('mark'), n(1)), then: [ret(n(0))] },
-    { k: 'if', c: bin('eq', v('mark'), n(2)), then: [{ k: 'if', c: bin('eq', bin('sub', v('f'), bin('shl', bin('shr', v('f'), n(2)), n(2))), n(2)), then: [ret(n(-1))] }, ret(n(0))] },
-    // (its sub-rows: the rows after it)
-    { k: 'let', name: 'from', ty: 'int', init: bin('add', v('r'), n(1)) },
-    { k: 'let', name: 'to', ty: 'int', init: bin('add', v('r'), cell('old', v('o'), T.size)) },
-    { k: 'for', v: 'q', from: v('from'), to: v('to'), body: [
-      { k: 'let', name: 'g', ty: 'int', init: cell('old', rowAt(v('q')), T.flags) },
-      ...markOf(v('g')),
-      { k: 'if', c: bin('eq', v('mark'), n(1)), then: [ret(n(-1))] },
+    { k: 'let', name: 'hi', ty: 'int', init: call('siteIvLen') },
+    { k: 'let', name: 'lo', ty: 'int', init: n(0) },
+    // (lo: the first block that starts after r)
+    { k: 'while', c: bin('lt', v('lo'), v('hi')), body: [
+      { k: 'let', name: 'mid', ty: 'int', init: bin('shr', bin('add', v('lo'), v('hi')), n(1)) },
+      { k: 'if', c: bin('le', call('siteIv', bin('shl', v('mid'), n(1))), v('r')), then: [{ k: 'set', name: 'lo', e: bin('add', v('mid'), n(1)) }], else: [{ k: 'set', name: 'hi', e: v('mid') }] },
     ] },
-    { k: 'for', v: 'q', from: v('from'), to: v('to'), body: [
-      { k: 'let', name: 'fo', ty: 'int', init: bin('add', rowAt(v('q')), n(T.flags)) },
-      { k: 'let', name: 'g', ty: 'int', init: call('siteOld', v('fo')) },
-      ...markOf(v('g')),
-      { k: 'if', c: bin('eq', v('mark'), n(0)), then: [{ k: 'run', call: call('siteOldSet', v('fo'), marked(v('g'), 2)) }] },
+    { k: 'if', c: bin('and', bin('gt', v('lo'), n(0)), bin('lt', v('r'), call('siteIv', bin('sub', bin('shl', v('lo'), n(1)), n(1))))), then: [
+      { k: 'if', c: bin('eq', call('siteIv', bin('shl', bin('sub', v('lo'), n(1)), n(1))), v('r')), then: [ret(n(0))] },
+      { k: 'if', c: bin('eq', cell('old', v('o'), T.flags), n(2)), then: [ret(n(-1))] },
+      ret(n(0)),
     ] },
-    setCell('old', v('o'), T.flags, marked(v('f'), 1)),
+    { k: 'let', name: 'end', ty: 'int', init: bin('add', v('r'), cell('old', v('o'), T.size)) },
+    { k: 'if', c: bin('and', bin('lt', v('lo'), call('siteIvLen')), bin('lt', call('siteIv', bin('shl', v('lo'), n(1))), v('end'))), then: [ret(n(-1))] },
+    { k: 'run', call: call('siteIvIns', v('lo'), v('r'), v('end')) },
     ret(n(1)),
   ],
 };
@@ -358,7 +351,7 @@ const siteTakeRun: Fn = {
 const SITE_TAKE: Fn = { name: 'siteTake', doc: '', params: [{ name: 'from', ty: 'int' }, { name: 'at', ty: 'int' }, { name: 'rows', ty: 'int' }], ret: [], body: [], extern: true, method: true };
 // Old rows r.. (`rows` of them: one row with its sub-rows, or a run of such blocks) become rows at.. of
 // the new table as they are: one block. Nothing in a row is rewritten: its positions are absolute
-// before the edit and relative to the end after it (siteZone), and an edit mark is its edit's only.
+// before the edit and relative to the end after it (siteZone).
 const siteTakeRows: Fn = {
   name: 'siteTakeRows',
   doc: '',
