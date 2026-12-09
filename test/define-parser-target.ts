@@ -147,7 +147,7 @@ try {
 // comments, for every lexer mode; the printed forms are counted against the IR: every statement,
 // operator, index and negation the IR holds reaches the lowering and comes out as its own form.
 // Not a supported language; a proof that all syntax lives in the lowering.
-const OP: Record<BinOp, string> = { add: '+', sub: '-', shr: 'shr', shl: 'shl', lt: '<', le: '<=', gt: '>', ge: '>=', eq: '=', ne: '/=', and: 'and', or: 'or' };
+const OP: Record<BinOp, string> = { add: '+', sub: '-', shr: 'shr', shl: 'shl', lt: '<', ult: 'u<', le: '<=', gt: '>', ge: '>=', eq: '=', ne: '/=', and: 'and', or: 'or' };
 const form = (...xs: string[]) => `(${xs.join(' ')})`;
 const nest = (lines: string[]) => lines.map((l) => '  ' + l);
 const kebab = (s: string) => s.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase());

@@ -25,8 +25,10 @@ export type Ty = Num | 'bool' | 'str' | 'meta' | 'tok' | 'edit' | RecTy | OptTy 
 export type MetaInt = 'off' | 'end' | 'kid' | 'pd' | 'fd' | 'td';
 export type MetaFlag = 'nl' | 'lc' | 'lb' | 'hd' | 'cmt' | 'flw';
 export type TokInt = 'off' | 'end' | 'kid' | 'lid' | 'fl';
-export type BinOp = 'add' | 'sub' | 'shr' | 'shl' | 'lt' | 'le' | 'gt' | 'ge' | 'eq' | 'ne' | 'and' | 'or';
-export const COMPARISON = new Set<BinOp>(['lt', 'le', 'gt', 'ge', 'eq', 'ne']);
+// ult: a < b with both read as unsigned ints of the target's width (a negative int above every
+// non-negative one; ints of 32 bits or less, as a row's are).
+export type BinOp = 'add' | 'sub' | 'shr' | 'shl' | 'lt' | 'ult' | 'le' | 'gt' | 'ge' | 'eq' | 'ne' | 'and' | 'or';
+export const COMPARISON = new Set<BinOp>(['lt', 'ult', 'le', 'gt', 'ge', 'eq', 'ne']);
 
 // Given for an indent grammar alone (relex-family.ts RelexMode.tokFl): `fl`, the token's flags beyond
 // nl (Tok.fl, indent-family.ts TOK_COMMENT / TOK_FLOW; its tokens are the only ones that carry them),

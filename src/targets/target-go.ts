@@ -1967,10 +1967,9 @@ func (p *engine) arCheck(ok bool, what int) { if !ok { panic("arena compaction: 
 // The table of the parse running (tb: ${W} ints per row, th: the rows' nodes; tn rows are alive),
 // recorded while rec; the document's table before the edit (ob nil: nothing to adopt), its nodes, and
 // the edit (the tokens kept before it, the first new token after it, the token and text deltas); ra:
-// the rows this parse adopted${FLAT_SITES ? '' : ` (a flat table; nested: ad, the blocks adopted, and rBase, the stamp before
-// this parse's first: reuse-family.ts siteAdopted); the
-// zones of the old table (reuse-family.ts siteZone: rows [0, rGa) start before the edit, rows [rGr, len)
-// after it, relative to the end) and what a row the parse makes from rSufTok on is relative to (rSd
+// the rows this parse adopted${FLAT_SITES ? '' : ` (a flat table; nested: reuse-family.ts siteReused counts them); the
+// old rows that start before the edit (reuse-family.ts siteZone: rows [0, rGa), absolute; the rows after
+// it relative to the end) and what a row the parse makes from rSufTok on is relative to (rSd
 // tokens, rSb bytes); iv: the blocks of old rows this edit shifted (siteShift), in order`}.
 type siteTab struct {
 	rec bool
@@ -1978,11 +1977,10 @@ type siteTab struct {
 	tn int
 	ob, oh []int32
 	ra int${FLAT_SITES ? '' : `
-	iv, ad []int32
-	// (their first storage, in the engine: no allocation per edit until a list outgrows it)
+	iv []int32
+	// (its first storage, in the engine: no allocation per edit until the list outgrows it)
 	ivBuf [512]int32
-	adBuf [4096]int32
-	rGa, rGr, rSufTok, rSd, rSb, rBase int${ENTRY_SITES ? '\n\trMarked int // the end of the furthest old block siteShift marked in this edit (siteAdopt\'s rest)' : ''}
+	rGa, rSufTok, rSd, rSb int${ENTRY_SITES ? '\n\trMarked int // the end of the furthest old block siteShift marked in this edit (siteAdopt\'s rest)' : ''}
 	rHint int // the old row after the last block adopted (siteSeek starts there)`}
 	rPrefix, rSuf, rTd, rBd int${REC_ROWS_GO ? `
 	// (a recovery build: a total document's recovering parse records and adopts too) rcv: its recovering parse
@@ -2003,31 +2001,24 @@ func (t *siteTab) siteGrow(rows int) {
 func (t *siteTab) siteNew(i int) int { return int(t.tb[i]) }
 func (t *siteTab) siteNewSet(i int, x int) { t.tb[i] = int32(x) }
 func (t *siteTab) siteOld(i int) int { return int(t.ob[i]) }
-${FLAT_SITES ? '' : 'func (t *siteTab) siteOldSet(i int, x int) { t.ob[i] = int32(x) }\nfunc (t *siteTab) siteSuf() int { return t.rSufTok }\nfunc (t *siteTab) siteSd() int { return t.rSd }\nfunc (t *siteTab) siteSb() int { return t.rSb }\nfunc (t *siteTab) siteGa() int { return t.rGa }\nfunc (t *siteTab) siteGr() int { return t.rGr }\nfunc (t *siteTab) siteIvLen() int { return len(t.iv) >> 1 }\nfunc (t *siteTab) siteIv(i int) int { return int(t.iv[i]) }\nfunc (t *siteTab) siteIvIns(i, lo, hi int) { t.iv = append(t.iv, 0, 0); copy(t.iv[2*i+2:], t.iv[2*i:]); t.iv[2*i], t.iv[2*i+1] = int32(lo), int32(hi) }\nfunc (t *siteTab) siteAdN() int { return len(t.ad) / 3 }\nfunc (t *siteTab) siteBase() int { return t.rBase }\nfunc (t *siteTab) siteAd(i int) int { return int(t.ad[i]) }\n' + (goNeed('rowsDown') ? 'func (t *siteTab) siteAdSet(i, x int) { t.ad[i] = int32(x) }\n' : '') + 'func (t *siteTab) siteAdPush(at, rows, c int) { t.ad = append(t.ad, int32(at), int32(rows), int32(c)) }\n'}func (t *siteTab) siteTake(from, at, rows int) { copy(t.tb[at*${W}:(at+rows)*${W}], t.ob[from*${W}:(from+rows)*${W}]) }
-${shared.siteFamily(ir, T, goNeed('rowsDown') ? [] : ['siteMove', 'siteAdDown'])}
+${FLAT_SITES ? '' : 'func (t *siteTab) siteOldSet(i int, x int) { t.ob[i] = int32(x) }\nfunc (t *siteTab) siteSuf() int { return t.rSufTok }\nfunc (t *siteTab) siteSd() int { return t.rSd }\nfunc (t *siteTab) siteSb() int { return t.rSb }\nfunc (t *siteTab) siteIvLen() int { return len(t.iv) >> 1 }\nfunc (t *siteTab) siteIv(i int) int { return int(t.iv[i]) }\nfunc (t *siteTab) siteIvIns(i, lo, hi int) { t.iv = append(t.iv, 0, 0); copy(t.iv[2*i+2:], t.iv[2*i:]); t.iv[2*i], t.iv[2*i+1] = int32(lo), int32(hi) }\n'}func (t *siteTab) siteTake(from, at, rows int) { copy(t.tb[at*${W}:(at+rows)*${W}], t.ob[from*${W}:(from+rows)*${W}]) }
+${shared.siteFamily(ir, T, goNeed('rowsDown') ? [] : ['siteMove'])}
 // A document's table: its rows, their nodes (ok false: no tree to adopt from), and the buffers of the
 // table before it, for the next parse (never the table the parse reads).
-// n, ln: the token count and text length the table's rows after its edit are relative to; ep: the
-// stamps its parses have used (reuse-family.ts siteAdopted).
-type siteDoc struct { tb, th []int32; ok bool; freeTb, freeTh []int32; n, ln, ep int${REC_ROWS_GO ? '; rec bool /* the table is a recovered tree\'s (a total document marks it) */' : ''} }
+// n, ln: the token count and text length the table's rows after its edit are relative to.
+type siteDoc struct { tb, th []int32; ok bool; freeTb, freeTh []int32; n, ln int${REC_ROWS_GO ? '; rec bool /* the table is a recovered tree\'s (a total document marks it) */' : ''} }
 // Before a document's parse: it records a table, and adopts from the document's (old) for the edit
 // given by the tokens kept before it, the first new token after it and its deltas.
 func (t *siteTab) siteBegin(st *siteDoc, old bool, prefix, sufStart, tokDelta, byteDelta, newN, newLen int) {
 	t.rec = true
 	t.ob, t.oh = nil, nil
 	if old && st.ok { t.ob, t.oh = st.tb, st.th }${FLAT_SITES ? '' : `
-	if t.ad == nil { t.iv, t.ad = t.ivBuf[:0], t.adBuf[:0] }
-	t.rSufTok, t.rSd, t.rSb, t.iv, t.ad = 1<<30, newN, newLen, t.iv[:0], t.ad[:0]
-	if st.ep >= 1<<28 {
-		// (stamps past 2^28: the old rows' cleared, numbering again)
-		for o := ${W - 1}; o < len(st.th)*${W}; o += ${W} { st.tb[o] &= 3 }
-		st.ep = 0
-	}
-	t.rBase = st.ep
+	if t.iv == nil { t.iv = t.ivBuf[:0] }
+	t.rSufTok, t.rSd, t.rSb, t.iv = 1<<30, newN, newLen, t.iv[:0]
 	if t.ob != nil {
 		rows, oldN := len(t.oh), newN-tokDelta
 		t.siteZone(rows, prefix, sufStart-tokDelta, oldN, newLen-byteDelta)
-		t.rGa, t.rGr, t.rSufTok = t.siteAt(rows, prefix, oldN), t.siteAt(rows, sufStart-tokDelta, oldN), sufStart
+		t.rGa, t.rSufTok = t.siteAt(rows, prefix, oldN), sufStart
 	}`}${REC_ROWS_GO ? `
 	t.rcv, t.obRec, t.rb = false, old && st.ok && st.rec, 0` : ''}
 	t.rPrefix, t.rSuf, t.rTd, t.rBd = prefix, sufStart, tokDelta, byteDelta
@@ -2048,7 +2039,7 @@ func (t *siteTab) siteEnd(st *siteDoc, accepted bool) int {
 		st.freeTb, st.freeTh = t.tb, t.th
 		st.tb, st.th, st.ok = nil, nil, false
 	}
-	t.rec = false${FLAT_SITES ? '' : '\n\tst.ep = t.rBase + len(t.ad)/3'}${REC_ROWS_GO ? `
+	t.rec = false${REC_ROWS_GO ? `
 	st.rec = false // (the caller marks a recovered tree's table)` : ''}
 	t.ob, t.oh, t.tb, t.th, t.tn = nil, nil, nil, nil, 0
 	return reused
@@ -2188,11 +2179,10 @@ func (p *engine) site(F func() bool, rid int, run bool) bool {${SITE_WORD ? `
 	p.lookReset()
 	// (the node's row is slot tn0: taken now, filled below; the rows its parse makes follow it.
 	// dup: the site call around this one started at this token: no row, siteSeek could not find it.
-	// z0: s0 as the row holds it, relative to the end from rSufTok on)
-	z0 := s0
-	if z0 >= p.rSufTok { z0 -= p.rSd }
-	dup := tn0 > 0 && int(p.tb[(tn0-1)*${SITE_W}]) == z0
-	if !dup { p.siteRoom(tn0 + 1); p.tb[tn0*${SITE_W}] = int32(z0); p.tn = tn0 + 1 }
+	// An open slot holds s0 absolute (siteRow writes the row as the table holds it at close); a closed
+	// row before it never holds s0: it holds a token before s0, or is relative to the end, < 0)
+	dup := tn0 > 0 && int(p.tb[(tn0-1)*${SITE_W}]) == s0
+	if !dup { p.siteRoom(tn0 + 1); p.tb[tn0*${SITE_W}] = int32(s0); p.tn = tn0 + 1 }
 	ok := F()
 	ext := p.pos
 	if l := p.lookEnd(); l > ext { ext = l }${SITE_TF ? `
@@ -2296,7 +2286,7 @@ func (p *engine) siteAdopt(r, rid int, run bool${REC_ROWS_GO ? ', lim, set int' 
 	p.scratch = sc
 	tn, count := p.tn, e-r
 	p.siteTakeRows(r, tn, count)
-	p.siteAdopted(tn, count, count)
+	p.siteAdopted(tn, count)
 	copy(p.th[tn:tn+count], oh[r:e])
 	if look := int(ext) + sd; look > p.maxLook { p.maxLook = look }
 	last := int(end) + sd
@@ -2308,11 +2298,15 @@ func (p *engine) siteAdopt(r, rid int, run bool${REC_ROWS_GO ? ', lim, set int' 
 // The entry group's rows (row id ${ENTRY_GID}): one per root child, in order, partitioning the tokens.` : `
 // The outermost rows: in token order.`}
 // rowsAbs: a copy of a table's rows with every position absolute (validate; reuse-family.ts: a row
-// whose start is negative holds its positions relative to the end, n tokens and ln bytes).
+// whose start is negative holds its positions relative to the end, n tokens and ln bytes). It checks
+// that the absolute rows come before the relative ones (siteSeek's unsigned search relies on it).
 func rowsAbs(tb []int32, rows, n, ln int) []int32 {
 	out := append([]int32(nil), tb[:rows*${W}]...)
+	rel := false
 	for o := 0; o < len(out); o += ${W} {
+		if out[o] >= 0 && rel { panic(fmt.Sprintf("row %d: an absolute row after a relative one", o/${W})) }
 		if out[o] < 0 {
+			rel = true
 			out[o], out[o+1], out[o+2] = out[o]+int32(n), out[o+1]+int32(n), out[o+2]+int32(n)
 			for f := 4; f < 8; f++ { out[o+f] += int32(ln) }
 		}
@@ -2812,20 +2806,18 @@ func (p *${recv}) siteAdoptRunW(r, rid int) {${FLAT_SITES ? `
 \ths := p.th[tn : tn+count]
 \tcopy(hs, p.oh[r:r+count])
 \tvar sh Shifter
-\tif td != 0 || bd != 0 { sh = p.b.(Shifter) }${FLAT_SITES ? '' : `
-\t// (the rows adopted: an iteration of several slots counts once, its head row)
-\theads := ${ENTRY_MULTI ? '0' : 'count'}`}
+\tif td != 0 || bd != 0 { sh = p.b.(Shifter) }
 \tlook := p.maxLook
 \tfor i, q := 0, tn*${SITE_W}; i < count; i, q = i+1, q+${SITE_W} {
 \t\tif e := int(p.tb[q+2])${FLAT_SITES ? '' : ' + sd'}; e > look { look = e }${ENTRY_MULTI ? `
-\t\tif p.tb[q+8] != 0 { ${FLAT_SITES ? 'p.ra++' : 'heads++'} }
+\t\tif p.tb[q+8] != 0 { p.ra++ } // (an iteration of several slots counts once, its head row; a multi-slot group has a flat table)
 \t\tif k := p.tb[q+9] & 3; k == 0 || k == 3 { continue }` : `
 \t\tif p.tb[q+9]&3 == 0 { continue }`}
 \t\tif sh != nil { hs[i] = sh.Shift(hs[i], bd, td) }
 \t\tp.scratch = append(p.scratch, hs[i])
 \t}
 \tp.maxLook = look
-\tp.tn = tn + count${FLAT_SITES ? (ENTRY_MULTI ? '' : '\n\tp.ra += count') : '\n\tp.siteAdopted(tn, count, heads)'}
+\tp.tn = tn + count${FLAT_SITES ? (ENTRY_MULTI ? '' : '\n\tp.ra += count') : '\n\tp.siteAdopted(tn, count)'}
 \tp.pos = int(p.tb[(tn+count)*${SITE_W}-${SITE_W - 1}])${FLAT_SITES ? '' : ' + sd'}
 }
 `;
@@ -3545,7 +3537,7 @@ const GO_TOK: Record<TokInt, string> = { off: 'uint32', end: 'uint32', kid: 'uin
 const GO_MK: Record<keyof MkMeta, string> = { off: 'int32', end: 'int32', kid: 'uint16', nl: 'bool', fd: 'uint16', pd: 'uint16', lc: 'bool', lb: 'bool', hd: 'bool', td: 'uint8', fl: 'uint8' };
 // Operator spelling and binding strength; unary is 90, a negative literal 7.
 const GO_OPS: Record<BinOp, [string, number]> = {
-  or: ['||', 1], and: ['&&', 2], eq: ['==', 3], ne: ['!=', 3], lt: ['<', 4], le: ['<=', 4], gt: ['>', 4], ge: ['>=', 4], shr: ['>>', 5], shl: ['<<', 5], add: ['+', 6], sub: ['-', 6],
+  or: ['||', 1], and: ['&&', 2], eq: ['==', 3], ne: ['!=', 3], lt: ['<', 4], ult: ['<', 4], le: ['<=', 4], gt: ['>', 4], ge: ['>=', 4], shr: ['>>', 5], shl: ['<<', 5], add: ['+', 6], sub: ['-', 6],
 };
 const GO_IND = '\t';
 const exported = (s: string): string => s[0].toUpperCase() + s.slice(1);
@@ -3636,6 +3628,8 @@ ${[...ones, ...wides].join('\n')}
     literal: (v) => ({ c: typeof v === 'string' ? goLit(v) : String(v), prec: typeof v === 'number' && v < 0 ? 7 : ATOM }),
     not: (r) => ({ c: `!${goWrap(r, ATOM)}`, prec: 90 }),
     bin: (op, a, b) => {
+      // (unsigned: each side cast, whole)
+      if (op === 'ult') { const u = (c: string) => `uint(${c})`; return { c: `${u(a.c)} < ${u(b.c)}`, prec: 4 }; }
       const [sp, p] = GO_OPS[op];
       const side = (r: R, right: boolean): string =>
         (r.prec < p || (right && r.prec === p) || ((op === 'shr' || op === 'shl') && r.prec < ATOM) || (COMPARISON.has(op) && r.prec >= 3 && r.prec <= 4) ? `(${r.c})` : r.c);
@@ -4808,7 +4802,6 @@ func (p *engine) rowsDown(lo, mid int) {
 \thi := p.tn
 \tif hi > mid { p.siteMove(lo, mid, hi); copy(p.th[lo:], p.th[mid:hi]) }
 \tp.tn = lo + hi - mid
-\tp.siteAdDown(lo, mid)
 }
 `)}${goLibFn('callRule', `// callRule pushes the node a rule call returned (id < 0: the rule did not match).
 func (p *engine) callRule(id int32) bool {

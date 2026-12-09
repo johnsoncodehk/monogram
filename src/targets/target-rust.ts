@@ -181,19 +181,18 @@ const preSitesRuntimeRs = (ir: ParserIR, shared: SharedAlgorithms): string => `/
 /// nodes in the builder, the winner's rows move down over its rows (rows_down).
 /// Between parses tb / th are the document's table (ok: its text has a tree); during a parse ob / oh
 /// are the table before the edit (adopt: nodes may be taken from it) and prefix / suf / td / bd the
-/// edit: the tokens kept before it, the first token after it, the token and text deltas. ad: the blocks
-/// this parse adopted, r_base: the stamp before its first, ep: the stamps the document's parses have used
-/// (reuse-family.ts site_adopted); r_ga / r_gr: the old table's zones
-/// (reuse-family.ts site_zone: rows [0, r_ga) start before the edit, rows [r_gr, ..) after it, relative
-/// to the end); a row the parse makes from r_suf_tok on is relative to r_sd tokens and r_sb bytes; iv: the
-/// blocks of old rows this edit shifted (site_shift), in order; n / ln: what the table's rows after its
-/// edit are relative to.
+/// edit: the tokens kept before it, the first token after it, the token and text deltas; r_ga: the old
+/// rows that start before the edit (reuse-family.ts site_zone: absolute; the rows after it relative to
+/// the end); a row the parse makes from r_suf_tok on is relative to r_sd tokens and r_sb bytes; iv: the
+/// blocks of old rows this edit shifted (site_shift), in order (its storage kept by the document: reserved
+/// when its first table is made, cleared per edit); n / ln: what the table's rows after its edit are
+/// relative to.
 /// r_hint: the old row after the last block adopted (site_seek starts there).${ENTRY_SITES_RS ? `
 /// r_marked: the end of the furthest old block site_shift marked in this edit (site_adopt's rest).` : ''}
 struct Sites<H> {
     tb: Vec<i32>, th: Vec<H>, tn: usize, ok: bool,
     adopt: bool, ob: Vec<i32>, oh: Vec<H>, prefix: isize, suf: isize, td: isize, bd: isize,
-    ad: Vec<i32>, r_base: isize, ep: isize, r_hint: usize, r_ga: isize, r_gr: isize, r_suf_tok: isize, r_sd: isize, r_sb: isize, iv: Vec<i32>, n: isize, ln: isize,${ENTRY_SITES_RS ? ' r_marked: usize,' : ''}${REC_ROWS_RS ? `
+    r_hint: usize, r_ga: isize, r_suf_tok: isize, r_sd: isize, r_sb: isize, iv: Vec<i32>, n: isize, ln: isize,${ENTRY_SITES_RS ? ' r_marked: usize,' : ''}${REC_ROWS_RS ? `
     // (a recovery build: a total document's recovering parse records and adopts too) rec: a document's parse
     // runs (begin .. end: the recovering parse's en_rule calls the recording forms); rcv: its recovering parse
     // runs; ob_rec: the table read is a recovered tree's; rec_tree: the document's table is a recovered tree's;
@@ -201,7 +200,7 @@ struct Sites<H> {
     rec: bool, rcv: bool, ob_rec: bool, rec_tree: bool, rb: isize,` : ''}
 }
 impl<H: Copy> Sites<H> {
-    fn new() -> Self { Sites { tb: Vec::new(), th: Vec::new(), tn: 0, ok: false, adopt: false, ob: Vec::new(), oh: Vec::new(), prefix: 0, suf: 0, td: 0, bd: 0, ad: Vec::new(), r_base: 0, ep: 0, r_hint: 0, r_ga: 0, r_gr: 0, r_suf_tok: 1 << 30, r_sd: 0, r_sb: 0, iv: Vec::new(), n: 0, ln: 0${ENTRY_SITES_RS ? ', r_marked: 0' : ''}${REC_ROWS_RS ? ', rec: false, rcv: false, ob_rec: false, rec_tree: false, rb: 0' : ''} } }
+    fn new() -> Self { Sites { tb: Vec::new(), th: Vec::new(), tn: 0, ok: false, adopt: false, ob: Vec::new(), oh: Vec::new(), prefix: 0, suf: 0, td: 0, bd: 0, r_hint: 0, r_ga: 0, r_suf_tok: 1 << 30, r_sd: 0, r_sb: 0, iv: Vec::new(), n: 0, ln: 0${ENTRY_SITES_RS ? ', r_marked: 0' : ''}${REC_ROWS_RS ? ', rec: false, rcv: false, ob_rec: false, rec_tree: false, rb: 0' : ''} } }
     #[inline(always)]
     fn site_room(&mut self, rows: isize) {
         // (the test inlined, the growth not)
@@ -219,24 +218,10 @@ impl<H: Copy> Sites<H> {
     #[inline(always)]
     fn site_sb(&self) -> isize { self.r_sb }
     #[inline(always)]
-    fn site_ga(&self) -> isize { self.r_ga }
-    #[inline(always)]
-    fn site_gr(&self) -> isize { self.r_gr }
-    #[inline(always)]
     fn site_iv_len(&self) -> isize { (self.iv.len() >> 1) as isize }
     #[inline(always)]
     fn site_iv(&self, i: isize) -> isize { self.iv[i as usize] as isize }
     fn site_iv_ins(&mut self, i: isize, lo: isize, hi: isize) { let i = 2 * i as usize; self.iv.splice(i..i, [lo as i32, hi as i32]); }
-    #[inline(always)]
-    fn site_ad_n(&self) -> isize { (self.ad.len() / 3) as isize }
-    #[inline(always)]
-    fn site_base(&self) -> isize { self.r_base }
-    #[inline(always)]
-    fn site_ad(&self, i: isize) -> isize { self.ad[i as usize] as isize }
-${rsNeed('rows_down') || REC_ROWS_RS ? `    #[inline(always)]
-    fn site_ad_set(&mut self, i: isize, x: isize) { self.ad[i as usize] = x as i32; }
-` : ''}    #[inline(always)]
-    fn site_ad_push(&mut self, at: isize, rows: isize, c: isize) { self.ad.extend_from_slice(&[at as i32, rows as i32, c as i32]); }
     #[inline(always)]
     fn site_new(&self, i: isize) -> isize { self.tb[i as usize] as isize }
     #[inline(always)]
@@ -250,7 +235,7 @@ ${rsNeed('rows_down') || REC_ROWS_RS ? `    #[inline(always)]
         let (f, a, n) = (from as usize * ${SITE_W}, at as usize * ${SITE_W}, rows as usize * ${SITE_W});
         self.tb[a..a + n].copy_from_slice(&self.ob[f..f + n]);
     }
-${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['siteMove', 'siteAdDown']).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}${rsNeed('rows_down') || REC_ROWS_RS ? `
+${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['siteMove']).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}${rsNeed('rows_down') || REC_ROWS_RS ? `
     /// Rows mid.. (to the table's end) move down to lo, over the rows lo..mid of a candidate they beat
     /// (a recording longest match).
     fn rows_down(&mut self, lo: usize, mid: usize) {
@@ -258,7 +243,6 @@ ${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['s
         let hi = self.tn;
         if hi > mid { self.site_move(lo as isize, mid as isize, hi as isize); self.th.copy_within(mid..hi, lo); }
         self.tn = lo + hi - mid;
-        self.site_ad_down(lo as isize, mid as isize);
     }` : ''}
     /// Before a document's parse: it records a table, and (adopt, and the document has one) takes
     /// nodes from the document's for the edit given.
@@ -269,17 +253,14 @@ ${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['s
         self.ok = false;
         self.prefix = prefix as isize; self.suf = suf as isize; self.td = td; self.bd = bd;
         self.r_suf_tok = 1 << 30; self.r_sd = new_n as isize; self.r_sb = new_len as isize;
-        self.iv.clear(); self.ad.clear();
-        if self.ep >= 1 << 28 {
-            // (stamps past 2^28: the old rows' cleared, numbering again)
-            for o in (${SITE_W - 1}..self.oh.len() * ${SITE_W}).step_by(${SITE_W}) { self.ob[o] &= 3; }
-            self.ep = 0;
-        }
-        self.r_base = self.ep;
+        // (iv's first storage, as Go's and TS's: once per document, with its first table; this Sites is the
+        // document's, moved into the parser by value per edit, so an array inside it would be copied each time)
+        if self.iv.capacity() == 0 { self.iv.reserve(512); }
+        self.iv.clear();
         if self.adopt {
             let (rows, old_n, old_suf) = (self.oh.len() as isize, new_n as isize - td, suf as isize - td);
             self.site_zone(rows, prefix as isize, old_suf, old_n, new_len as isize - bd);
-            self.r_ga = self.site_at(rows, prefix as isize, old_n); self.r_gr = self.site_at(rows, old_suf, old_n); self.r_suf_tok = suf as isize;
+            self.r_ga = self.site_at(rows, prefix as isize, old_n); self.r_suf_tok = suf as isize;
         }
         self.tn = 0; self.r_hint = 0;${ENTRY_SITES_RS ? ' self.r_marked = 0;' : ''}${REC_ROWS_RS ? `
         self.rec = true; self.rcv = false; self.ob_rec = self.rec_tree; self.rb = 0;` : ''}
@@ -290,7 +271,6 @@ ${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['s
         self.adopt = false;${REC_ROWS_RS ? `
         // (the caller marks a recovered tree's table: rec_tree)
         self.rec = false; self.rec_tree = false;` : ''}
-        self.ep = self.r_base + (self.ad.len() / 3) as isize;
         if !accepted { return 0; }
         self.th.truncate(self.tn); self.ok = true;
         self.n = self.r_sd; self.ln = self.r_sb;
@@ -303,11 +283,14 @@ ${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['s
 /// group's (row id ${ENTRY_GID}), partitioning the tokens in order, handed to the builder as the entry
 /// list (Builder::validate_entries: CstBuilder checks them against the root's children).` : 'in token order.'}
 /// rows_abs: a copy of a table's rows with every position absolute (validate; reuse-family.ts: a row whose
-/// start is negative holds its positions relative to the end, n tokens and ln bytes).
+/// start is negative holds its positions relative to the end, n tokens and ln bytes). It checks that the
+/// absolute rows come before the relative ones (site_seek's unsigned search relies on it).
 fn rows_abs(tb: &[i32], rows: usize, n: isize, ln: isize) -> Vec<i32> {
     let mut out = tb[..rows * ${SITE_W}].to_vec();
+    let mut rel = false;
     for o in (0..out.len()).step_by(${SITE_W}) {
-        if out[o] < 0 { for f in 0..3 { out[o + f] += n as i32; } for f in 4..8 { out[o + f] += ln as i32; } }
+        if out[o] < 0 { rel = true; for f in 0..3 { out[o + f] += n as i32; } for f in 4..8 { out[o + f] += ln as i32; } }
+        else { assert!(!rel, "row {}: an absolute row after a relative one", o / ${SITE_W}); }
     }
     out
 }
@@ -451,12 +434,12 @@ const preSiteFnsRs = (): string => `
         self.look_reset();
         // (the node's row is slot tn0: taken now, filled below; the rows its parse makes follow it.
         // dup: the site call around this one started at this token: no row, site_seek could not find it.
-        // z0: s0 as the row holds it, relative to the end from r_suf_tok on)
-        let z0 = if s0 as isize >= self.st.r_suf_tok { s0 as isize - self.st.r_sd } else { s0 as isize } as i32;
-        let dup = tn0 > 0 && self.st.tb[(tn0 - 1) * ${SITE_W}] == z0;
+        // An open slot holds s0 absolute (site_row writes the row as the table holds it at close); a closed
+        // row before it never holds s0: it holds a token before s0, or is relative to the end, < 0)
+        let dup = tn0 > 0 && self.st.tb[(tn0 - 1) * ${SITE_W}] as usize == s0;
         if !dup {
             self.st.th.truncate(tn0); self.st.th.push(B::dummy_h());
-            self.st.site_room(tn0 as isize + 1); self.st.tb[tn0 * ${SITE_W}] = z0;
+            self.st.site_room(tn0 as isize + 1); self.st.tb[tn0 * ${SITE_W}] = s0 as i32;
             self.st.tn = tn0 + 1;
         }
         let ok = f(self);
@@ -566,7 +549,7 @@ const preSiteFnsRs = (): string => `
         if e == r { return false; }
         let (tn, count) = (self.st.tn, e - r);
         self.st.site_take_rows(r as isize, tn as isize, count as isize);
-        self.st.site_adopted(tn as isize, count as isize, count as isize);
+        self.st.site_adopted(tn as isize, count as isize);
         self.st.th.truncate(tn); self.st.th.extend_from_slice(&self.st.oh[r..e]);
         let (look, last) = (ext as isize + sd, end as isize + sd);
         if look > self.max_look as isize { self.max_look = look as usize; }
@@ -3818,7 +3801,7 @@ const RS_MK: Record<keyof MkMeta, string> = { off: 'u32', end: 'u32', kid: 'u16'
 // Operator spelling and binding strength; unary is 90, a negative literal 7, an `as` cast 8
 // (bare as an argument or index, parenthesized as an operand, where `x as T < y` reads as generics).
 const RS_OPS: Record<BinOp, [string, number]> = {
-  or: ['||', 1], and: ['&&', 2], eq: ['==', 3], ne: ['!=', 3], lt: ['<', 4], le: ['<=', 4], gt: ['>', 4], ge: ['>=', 4], shr: ['>>', 5], shl: ['<<', 5], add: ['+', 6], sub: ['-', 6],
+  or: ['||', 1], and: ['&&', 2], eq: ['==', 3], ne: ['!=', 3], lt: ['<', 4], ult: ['<', 4], le: ['<=', 4], gt: ['>', 4], ge: ['>=', 4], shr: ['>>', 5], shl: ['<<', 5], add: ['+', 6], sub: ['-', 6],
 };
 const RS_CAST = 8;
 const RS_IND = '    ';
@@ -3947,6 +3930,8 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
     literal: (v) => ({ c: typeof v === 'string' ? JSON.stringify(v) : String(v), prec: typeof v === 'number' && v < 0 ? 7 : ATOM }),
     not: (r) => ({ c: `!${rsWrap(r, ATOM)}`, prec: 90 }),
     bin: (op, a, b) => {
+      // (unsigned: each side cast, whole)
+      if (op === 'ult') { const u = (c: string) => `((${c}) as usize)`; return { c: `${u(a.c)} < ${u(b.c)}`, prec: 4 }; }
       const [sp, p] = RS_OPS[op];
       const side = (r: R, right: boolean): string =>
         (r.prec < p || r.prec === RS_CAST || (right && r.prec === p) || ((op === 'shr' || op === 'shl') && r.prec < ATOM) || (COMPARISON.has(op) && r.prec >= 3 && r.prec <= 4) ? `(${r.c})` : r.c);
