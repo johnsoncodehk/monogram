@@ -68,7 +68,9 @@ export type Expr =
   | { k: 'tokEq'; a: Expr; b: Expr }          // every field of two tokens equal
   | { k: 'call'; fn: string; args: Expr[] }
   | { k: 'splice'; s: Expr; a: Expr; b: Expr; ins: Expr }
-  | { k: 'own'; e: Expr }
+  // Only as a str local's initial value: the local starts as the string e, lent (no copy of e is
+  // made), and may later be assigned a string the function made (copy on write).
+  | { k: 'lend'; e: Expr }
   // `cap` is an exact final length; a list without one grows as it is pushed to.
   | { k: 'newList'; ty: ListTy; cap?: Expr }
   | { k: 'falses'; n: Expr }
@@ -260,7 +262,7 @@ export const recName = (t: RecTy | RecListTy | OptTy): string => t.slice(t.index
 // expression owns (meaningful for lowerings with `owns`); `lit` marks untyped numeric literals.
 export interface R { c: string; ty: Ty; nat: string; prec: number; lit?: boolean; owned?: boolean }
 export type Printed = { c: string; prec: number };
-interface VarInfo { ty: Ty; owned: boolean }
+interface VarInfo { ty: Ty; owned: boolean; lent?: boolean }
 
 export const ATOM = 100;
 
@@ -328,6 +330,11 @@ export interface Lowering {
   borrowStr?(r: R): string;
   borrowList?(r: R): string;
   borrowVal?(r: R): string;
+  // Required when `owns` and a family lends (`lend`): a str local that holds either a lent string or
+  // an owned one. `init` its declaration's value from the lent string r, `set` an assignment's value
+  // from r (owned or lent), `read` the local read as a borrowed string, `into` the local as the owned
+  // string a function returns (no copy where it holds an owned one).
+  lent?: { init(r: R): string; set(r: R): string; read(id: string): Printed; into(id: string): string };
   // A module-level membership table for `inSet` and `runEnd`.
   charSet(name: string, ranges: CodeRange[], cold: boolean): string;
   // The runtime routines `runEnd` and `find` call, each printed once by a family that uses it.
@@ -587,6 +594,7 @@ class Printer implements Cx {
       case 'var': {
         const v = this.env.get(e.name);
         if (!v) throw new Error(`algo-ir: unknown variable ${e.name}`);
+        if (v.lent && this.L.lent) return { ...this.L.lent.read(this.id(e.name)), ty: 'str', nat: 'str', owned: false };
         return this.atom(this.id(e.name), v.ty, this.nat(v.ty), { owned: v.owned });
       }
       case 'eng': {
@@ -655,7 +663,7 @@ class Printer implements Cx {
         return this.atom(this.callCode(e), fn.ret[0], this.nat(fn.ret[0]), { owned: true });
       }
       case 'splice': return RX().splice(this, this.expr(e.s), this.expr(e.a), this.expr(e.b), this.expr(e.ins));
-      case 'own': return this.own(this.expr(e.e));
+      case 'lend': throw new Error('algo-ir: lend() is only the initial value of a str local');
       case 'newList': return RX().newList(this, e.ty, e.cap && this.expr(e.cap));
       case 'falses': return RX().falses(this, this.expr(e.n));
       case 'zeros': return RX().zeros(this, this.expr(e.n));
@@ -826,13 +834,19 @@ class Printer implements Cx {
       }
       case 'let': {
         this.checkTy(s.ty);
-        let r = this.expr(s.init);
+        const lend = s.init.k === 'lend';
+        if (lend && s.ty !== 'str') throw new Error(`algo-ir: let ${s.name}: lend() of a non-string`);
+        if (lend && L.owns && !L.lent) throw new Error('algo-ir: an owning lowering that lends needs lent');
+        let r = this.expr(s.init.k === 'lend' ? s.init.e : s.init);
+        const lent = lend && L.owns;
+        if (lent) r = { ...r, c: L.lent!.init(r), owned: false };
         if (isRec(s.ty) && !r.owned && this.mutable.has(s.name) && this.L.record?.copy) r = this.L.record.copy(this, r);
         const owned = s.ty === 'str' ? !!r.owned : isList(s.ty);
         if (L.owns && isList(s.ty) && !r.owned) throw new Error(`algo-ir: let ${s.name} needs an owned list`);
-        this.env.set(s.name, { ty: s.ty, owned });
+        this.env.set(s.name, { ty: s.ty, owned, lent });
         const emptyList = s.init.k === 'newList' && !s.init.cap;
-        const infer = !!L.inferLocals && (s.ty === 'bool' || (isNum(s.ty) && !r.lit));
+        // (a lent local's type is the lowering's, inferred from its initial value)
+        const infer = lent || (!!L.inferLocals && (s.ty === 'bool' || (isNum(s.ty) && !r.lit)));
         const deadInit = (isNum(s.ty) || s.ty === 'bool') && !mentions(s.init, (e) => e.k === 'call') && initDead(body.slice(at + 1), s.name);
         return S.let(this, { id: this.id(s.name), ty: s.ty, r, owned, mutable: this.mutatedIn(body.slice(at + 1), s.name), reassigned: this.reassigned.has(s.name), emptyList, infer, deadInit, twice: deadInit && assignsTwice(body.slice(at + 1), s.name) });
       }
@@ -842,6 +856,7 @@ class Printer implements Cx {
         const r = this.expr(s.e);
         let val = r.c;
         if (isNum(v.ty)) val = this.coerce(r, this.nat(v.ty));
+        else if (v.lent && L.owns) val = L.lent!.set(r);
         else if (L.owns && v.ty === 'str' && !v.owned) val = this.str(r);
         else if (L.owns && v.owned && !r.owned) throw new Error(`algo-ir: set ${s.name} needs an owned value`);
         return S.set(this.id(s.name), val);
@@ -922,6 +937,7 @@ class Printer implements Cx {
         const vals = s.es.map((e, i) => {
           const r = this.expr(e), t = fn.ret[i];
           if (isNum(t)) return this.coerce(r, this.nat(t));
+          if (L.owns && e.k === 'var' && this.env.get(e.name)?.lent) return L.lent!.into(this.id(e.name));
           if (L.owns && t === 'str' && !r.owned) return this.own(r).c;
           if (L.owns && isList(t) && !r.owned) throw new Error(`algo-ir: return of borrowed list in ${fn.name}`);
           return r.c;

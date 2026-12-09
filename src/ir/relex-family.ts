@@ -413,7 +413,7 @@ const applyEditsFn = (): Fn => ({
   params: [{ name: 'text', ty: 'str' }, { name: 'edits', ty: 'edits' }],
   ret: ['str'],
   body: [
-    let_('out', 'str', { k: 'own', e: x('text') }),
+    let_('out', 'str', { k: 'lend', e: x('text') }),
     { k: 'forEach', v: 'e', list: x('edits'), body: [
       { k: 'letCall', names: ['start', 'end'], call: call('editRange', 'out', 'e') },
       set('out', { k: 'splice', s: x('out'), a: x('start'), b: x('end'), ins: { k: 'editText', e: x('e') } }),
@@ -1187,7 +1187,7 @@ const checkEditsFn = (): Fn => ({
   params: [{ name: 'text', ty: 'str' }, { name: 'edits', ty: 'edits' }],
   ret: [],
   body: [
-    let_('out', 'str', { k: 'own', e: x('text') }),
+    let_('out', 'str', { k: 'lend', e: x('text') }),
     let_('left', 'int', len('edits')),
     { k: 'forEach', v: 'e', list: x('edits'), body: [
       { k: 'letCall', names: ['start', 'end'], call: call('editRange', 'out', 'e') },
@@ -1230,7 +1230,7 @@ function relexEditsFn(m: RelexMode): Fn {
     name: nm(m, RELEX_EDITS), doc, params, ret: retTy,
     body: [
       { k: 'run', call: call('checkEdits', 'text', 'edits') },
-      let_('curText', 'str', { k: 'own', e: x('text') }),
+      let_('curText', 'str', { k: 'lend', e: x('text') }),
       let_('relexed', 'int', I(0)),
       let_('oldN', 'idx', len('toks')),
       // the alignment of the whole call: the least of its steps' (a token kept by every step is kept)

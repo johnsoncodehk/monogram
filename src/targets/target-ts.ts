@@ -2208,7 +2208,6 @@ function ${findAnyName(stops)}(s: string, i: number): number {
     runEnd: (cx, set, s, i) => cx.atom(`lexRunEnd(${s.c}, ${i.c}, ${set})`, 'int', 'number'),
     find: (cx, s, i, lit) => cx.atom(`lexFind(${s.c}, ${i.c}, ${J(lit)})`, 'int', 'number'),
     findAny: (cx, s, i, stops) => cx.atom(`${findAnyName(stops)}(${s.c}, ${i.c})`, 'int', 'number'),
-    own: (_cx, r) => r,
     cat: (_cx, parts) => ({ c: parts.map((r) => tsWrap(r, TS_OPS.add[1] + 1)).join(' + '), ty: 'str', nat: 'str', prec: TS_OPS.add[1] }),
     // The decoded table is a module variable (the engine is the module), decoded once on first use.
     tab: (cx, name, i) => cx.atom(`_tab_${name}[${i.c}]`, 'int', 'number'),
