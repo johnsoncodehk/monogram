@@ -2733,7 +2733,14 @@ function enLeafKid(): void { const t = peek()!; leafSlotW(tok_kind(t), t); pos++
 function enHeadLid(sb: number): number { return sb < _n ? lid_of(headLeafTextW(sb)) : 0; }
 function enSt(k: number): number { return ${ir.container ? `k === ${ST_MK} ? _mk : ` : ''}k === ${ST_CAPPED} ? (_capped ? 1 : 0) : k === ${ST_FORM} ? _form : k === ${ST_TAIL} ? (_tail ? 1 : 0) : _ctx; }
 function enSetSt(k: number, v: number): void { ${ir.container ? `if (k === ${ST_MK}) _mk = v; else ` : ''}if (k === ${ST_CAPPED}) _capped = v !== 0; else if (k === ${ST_FORM}) _form = v; else if (k === ${ST_TAIL}) _tail = v !== 0; else _ctx = v; }
-${ir.container ? `function enMk(op: number): boolean { return ${mkOpsOf(ir.container).map((o, i, ops) => `${i < ops.length - 1 ? `op === ${MK_OPS.indexOf(o)} ? ` : ''}_mk${o[0]!.toUpperCase()}${o.slice(1)}()`).join(' : ')}; }\n` : ''}function enTick(): void { _rsteps++; }
+${ir.container ? `// (PROTOTYPE, T1) the open containers of the interpreted frames (recovery-family.ts MARKUP_EXTERNS)
+let _mkS: number[] = [];
+function enMkPush(i: number): void { _mkS.push(i); }
+function enMkPop(): void { _mkS.pop(); }
+function enMkN(): number { return _mkS.length; }
+function enMkAt(i: number): number { return _mkS[i]!; }
+function enMkIs(a: number, b: number): boolean { const o = toks[a]!, t = toks[b]!; return lexMkSame(_src, o.off, o.end, t.off, t.end); }
+` : ''}${ir.container ? `function enMk(op: number): boolean { return ${mkOpsOf(ir.container).map((o, i, ops) => `${i < ops.length - 1 ? `op === ${MK_OPS.indexOf(o)} ? ` : ''}_mk${o[0]!.toUpperCase()}${o.slice(1)}()`).join(' : ')}; }\n` : ''}function enTick(): void { _rsteps++; }
 ${hasRebind(ir) ? '// The re-bind\'s capped operand, interpreted (rebind-family.ts; the marks are the native forms\'): the cap is `toks` sliced for the call.\nfunction riRbCapped(led: number, i: number, d: number): boolean { const full = toks; toks = full.slice(0, i); const ok = riRbStep(led, 1, d); toks = full; return ok; }\n' : ''}/**
  * parseInterpreted: the strict interpreter of the parse plan (the recovery family) from the entry
  * rule, \`depth\` rule levels interpreted and the native functions below: parseWith's root and

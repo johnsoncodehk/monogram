@@ -146,7 +146,7 @@ type StepOp =
   | { t: 'assignTarget'; ctx: string; mask?: number }                // zero-width: the node just returned passes target context ctx (its pass bit: mask; assign-targets.ts)
   | { t: 'ctx'; keep: number; set: number; steps: Step[]; share?: number }   // parse the body in the word `(word & keep) | set` (ctxWord), then put back the one in force
   | { t: 'when'; mask: number; val: number }                   // zero-width: the context word in force passes `(word & mask) === val` (api.ts `when`)
-  | { t: 'mk'; steps: Step[] }                                  // a markup container's steps (ContainerPlan): run with the element-name register saved, and put back after
+  | { t: 'mk'; steps: Step[]; close?: number }                                  // a markup container's steps (ContainerPlan): run with the element-name register saved, and put back after
   | { t: 'mkTest'; op: MkOp };                                  // zero-width, inside a `mk`: a test of the element-name register (MkOp)
 // The tests of a markup container (ContainerPlan; the interpreter's matchMarkupContainer is the oracle).
 // open: the token just matched is the element's name (the register is its index); always true.
@@ -1280,7 +1280,8 @@ function markupArmSteps(c: MarkupContainer, stepOf: (e: RuleExpr) => Step, named
   const close: Step[] = [];
   for (let i = c.closeStart; i < c.items.length; i++) { close.push(at(i)); if (i === c.closeNameIdx) close.push(test('same')); }
   if (optional) inside.push({ t: 'alt', branches: [close, [test('optional')]] }); else inside.push(...close);
-  return [...open, { t: 'mk', steps: inside }];
+  // close: how many of the last steps are the end tag (its steps, or the one choice between it and an optional end)
+  return [...open, { t: 'mk', steps: inside, close: optional ? 1 : close.length }];
 }
 
 // ── buildIR: grammar + analysis → the target-agnostic parse plan ──
@@ -4176,6 +4177,13 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
     return emit([gg.first?.id ?? -1, gg.second?.id ?? -1, gg.lead.length, ...gg.lead.flatMap((l) => [l.set, l.is ? 1 : 0, l.ctx ? 1 : 0]),
       (gg.pairs ?? []).length, ...(gg.pairs ?? []).flatMap((p) => [p.when.id, p.second.id]), ref(fs)]);
   };
+  // (PROTOTYPE, T1) A TAG RULE: an rd rule whose every alternative begins with the root region's tagOpen literal (an
+  // element rule), in a grammar with a markup container. Its calls carry the flag (REC_S_RULE cell 2).
+  const tagOpenLit = ir.container !== null && ir.elements ? ir.elements.tagOpen : null;
+  const tagRule = (name: string): boolean => {
+    const r = ir.rules.find((x) => x.name === name);
+    return tagOpenLit !== null && r !== undefined && r.kind === 'rd' && r.altFirst.length > 0 && r.altFirst.every((f) => f !== null && f.toks.length === 0 && f.lits.length === 1 && f.lits[0] === tagOpenLit);
+  };
   const shared = new Map<number, number>();
   const list = (steps: Step[]): number => { const offs = steps.map(step); return emit([offs.length, ...offs.map(ref)]); };
   function step(s: Step): number {
@@ -4188,7 +4196,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
     switch (s.t) {
       case 'lit': return gtCompLit(ids, s) ? emit([REC_S_COMP, lid(s.value)]) : emit([REC_S_LIT, lid(s.value)]);
       case 'tok': return s.hole === undefined ? emit([REC_S_TOK, kidOf(ids, s.name)]) : emit([REC_S_TPLTOK, kidOf(ids, s.name), rid(s.hole)]);
-      case 'rule': return emit([REC_S_RULE, rid(s.name)]);
+      case 'rule': return emit([REC_S_RULE, rid(s.name), tagRule(s.name) ? 1 : 0]);
       case 'ruleBp': return emit([REC_S_RULEBP, rid(s.name), s.bp]);
       case 'star': { const b = step(s.step); return emit([REC_S_STAR, s.guard ?? -1, ref(b)]); }
       case 'opt': { const b = list(s.steps); return emit([REC_S_OPT, s.guard ?? -1, ref(b)]); }
@@ -4210,7 +4218,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
       case 'adjacent': return emit([REC_S_ADJ]);
       case 'when': return emit([REC_S_WHEN, s.mask, s.val]);
       case 'assignTarget': throw new Error('portable recovery: unreachable (recoveryTables refuses target contexts)');
-      case 'mk': { const b = list(s.steps); return emit([REC_S_MK, ref(b)]); }
+      case 'mk': { const b = list(s.steps); return emit([REC_S_MK, ref(b), s.close ?? 0]); }
       case 'mkTest': return emit([REC_S_MKTEST, MK_OPS.indexOf(s.op)]);
       case 'ctx': { const b = list(s.steps); return emit([REC_S_CTX, s.keep, s.set, ref(b)]); }
     }
@@ -4224,7 +4232,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
     const at = emit([REC_RD, (r.predictive ? 1 : r.pick !== undefined ? 2 : 0) + (measure && memo.has(r.name) ? 4 : 0), r.alts.length, ...alts.flat(), ...(r.emptyAlt !== undefined ? [r.emptyAlt] : [])]);
     for (const g of altShares(r)) {
       const longest = emit([REC_S_LONGEST, g.rests.length, ...g.rests.map((b) => ref(list(b)))]);
-      const tail = g.mk === null ? longest : emit([REC_S_MK, ref(emit([g.mk.length + 1, ...g.mk.map(step).map(ref), ref(longest)]))]);
+      const tail = g.mk === null ? longest : emit([REC_S_MK, ref(emit([g.mk.length + 1, ...g.mk.map(step).map(ref), ref(longest)])), 0]);
       groups.push(rid(r.name), g.arms[0]!, g.arms[g.arms.length - 1]!, ref(emit([g.pre.length + 1, ...g.pre.map(step).map(ref), ref(tail)])));
     }
     return at;
