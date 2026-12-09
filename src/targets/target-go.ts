@@ -4934,6 +4934,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -4982,6 +4983,10 @@ func editSessionDoc(data []byte, fast bool) (*Doc, []byte) {
 }
 
 func main() {
+\t// Stacks capped at 4 MB (Go's default is 1 GB, which hides a recursion over a tree's depth until a text a hundred
+\t// times deeper): the gates' deep trees (test/portable-edits.ts DEEP) then fail on a walk that recursed. The
+\t// rules' own nesting in every gate input stays far below what 4 MB holds (about 4,000 rule entries).
+\tdebug.SetMaxStack(4 << 20)
 \tdata, _ := io.ReadAll(os.Stdin)
 \tsrc := string(data)
 \teditFast := len(os.Args) > 1 && os.Args[1] == "edit-session-fast"

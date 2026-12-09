@@ -14,6 +14,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { applyEdits, finish, gate, prepareAll, selectedCases, type Align, type EditBatch, type Runner, type Total, type TotalState } from './portable-harness.ts';
 import { QUICK } from './check-targets.ts';
 const QUICK_EDIT_STRIDE = 3;
+// The depth of the DEEP session's tree (the calc grammar's).
+const DEEP = 100_000;
 
 
 // fl: the flags beyond nl an indent grammar's tokens carry (comment 2, multi-line flow 4), which its
@@ -1027,6 +1029,17 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
         gate.failures++;
         console.log(`  ${c.grammar}/${r.label}: the edit sessions reused ${coverage} rows in total, recorded ${have}: record the gain (ADOPT_COVERAGE_RECORD=1), so that losing it fails`);
       } else console.log(`  ${c.grammar}/${r.label}: ${coverage} rows reused over the edit sessions = the recorded total`);
+    }
+    if (c.grammar === 'calc') {
+      // DEEP: a valid text whose TREE is deep (a left-nested chain of 100,000 operators, which the parse builds in a
+      // loop) after a statement an edit lengthens: the document moves the deep subtree (shift), counts it (the reclaim
+      // rule) and dumps it (the native runners' JSON, their validation). A walk over the finished tree that recursed on
+      // the native stack crashes here (TS: a RangeError; Go: the runner's 4 MB stacks; Rust: the debug runner's 8 MB
+      // main thread). One session, two seconds.
+      const init = `let a=0;\nlet b=${'1+'.repeat(DEEP)}1;`, batches: EditBatch[] = [[[6, 7, '00']]];
+      const bad = r.deepEdit(JSON.stringify({ init, batches }), applyEdits(init, batches));
+      if (bad !== null) { gate.failures++; console.log(`  ${c.grammar}/${r.label}: a tree ${DEEP} deep, edited: ${bad}`); }
+      else console.log(`  ${c.grammar}/${r.label}: a tree ${DEEP} deep, edited ≡ fresh`);
     }
   }
   for (const kind of new Set(totalStates.map((t) => t.kind))) {
