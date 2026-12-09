@@ -181,14 +181,19 @@ const preSitesRuntimeRs = (ir: ParserIR, shared: SharedAlgorithms): string => `/
 /// nodes in the builder, the winner's rows move down over its rows (rows_down).
 /// Between parses tb / th are the document's table (ok: its text has a tree); during a parse ob / oh
 /// are the table before the edit (adopt: nodes may be taken from it) and prefix / suf / td / bd the
-/// edit: the tokens kept before it, the first token after it, the token and text deltas. ra: the rows
-/// adopted before r_final (final; a row taken below the entry group is marked 16: site_count);
+/// edit: the tokens kept before it, the first token after it, the token and text deltas. ca[k]: of the
+/// first k rows of the table, the adopted ones, for every length k the table has had (an undo puts tn
+/// back to such a length, so ca[tn] counts the rows kept); r_ga / r_gr: the old table's zones
+/// (reuse-family.ts site_zone: rows [0, r_ga) start before the edit, rows [r_gr, ..) after it, relative
+/// to the end); a row the parse makes from r_suf_tok on is relative to r_sd tokens and r_sb bytes; r_ep:
+/// the edit's number, which an edit mark carries (site_shift); n / ln: what the table's rows after its
+/// edit are relative to; ep: the document's last edit's number.
 /// r_hint: the old row after the last block adopted (site_seek starts there).${ENTRY_SITES_RS ? `
 /// r_marked: the end of the furthest old block site_shift marked in this edit (site_adopt's rest).` : ''}
 struct Sites<H> {
     tb: Vec<i32>, th: Vec<H>, tn: usize, ok: bool,
     adopt: bool, ob: Vec<i32>, oh: Vec<H>, prefix: isize, suf: isize, td: isize, bd: isize,
-    ra: usize, r_final: usize, r_hint: usize,${ENTRY_SITES_RS ? ' r_marked: usize,' : ''}${REC_ROWS_RS ? `
+    ca: Vec<i32>, r_hint: usize, r_ga: isize, r_gr: isize, r_suf_tok: isize, r_sd: isize, r_sb: isize, r_ep: isize, n: isize, ln: isize, ep: isize,${ENTRY_SITES_RS ? ' r_marked: usize,' : ''}${REC_ROWS_RS ? `
     // (a recovery build: a total document's recovering parse records and adopts too) rec: a document's parse
     // runs (begin .. end: the recovering parse's en_rule calls the recording forms); rcv: its recovering parse
     // runs; ob_rec: the table read is a recovered tree's; rec_tree: the document's table is a recovered tree's;
@@ -196,11 +201,20 @@ struct Sites<H> {
     rec: bool, rcv: bool, ob_rec: bool, rec_tree: bool, rb: isize,` : ''}
 }
 impl<H: Copy> Sites<H> {
-    fn new() -> Self { Sites { tb: Vec::new(), th: Vec::new(), tn: 0, ok: false, adopt: false, ob: Vec::new(), oh: Vec::new(), prefix: 0, suf: 0, td: 0, bd: 0, ra: 0, r_final: 0, r_hint: 0${ENTRY_SITES_RS ? ', r_marked: 0' : ''}${REC_ROWS_RS ? ', rec: false, rcv: false, ob_rec: false, rec_tree: false, rb: 0' : ''} } }
+    fn new() -> Self { Sites { tb: Vec::new(), th: Vec::new(), tn: 0, ok: false, adopt: false, ob: Vec::new(), oh: Vec::new(), prefix: 0, suf: 0, td: 0, bd: 0, ca: Vec::new(), r_hint: 0, r_ga: 0, r_gr: 0, r_suf_tok: 1 << 30, r_sd: 0, r_sb: 0, r_ep: 0, n: 0, ln: 0, ep: 0${ENTRY_SITES_RS ? ', r_marked: 0' : ''}${REC_ROWS_RS ? ', rec: false, rcv: false, ob_rec: false, rec_tree: false, rb: 0' : ''} } }
     fn site_room(&mut self, rows: isize) {
         let n = rows as usize * ${SITE_W};
         if n > self.tb.len() { let m = n + self.tb.len() / 2 + ${SITE_W * 64}; self.tb.resize(m, 0); }
+        if rows as usize >= self.ca.len() { let m = rows as usize + 1 + self.ca.len() / 2 + 64; self.ca.resize(m, 0); }
     }
+    #[inline(always)]
+    fn site_suf(&self) -> isize { self.r_suf_tok }
+    #[inline(always)]
+    fn site_sd(&self) -> isize { self.r_sd }
+    #[inline(always)]
+    fn site_sb(&self) -> isize { self.r_sb }
+    #[inline(always)]
+    fn site_ep(&self) -> isize { self.r_ep }
     #[inline(always)]
     fn site_new(&self, i: isize) -> isize { self.tb[i as usize] as isize }
     #[inline(always)]
@@ -222,16 +236,30 @@ ${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['s
         let hi = self.tn;
         if hi > mid { self.site_move(lo as isize, mid as isize, hi as isize); self.th.copy_within(mid..hi, lo); }
         self.tn = lo + hi - mid;
+        self.ca[self.tn] = self.ca[lo] + self.ca[hi] - self.ca[mid];
     }` : ''}
     /// Before a document's parse: it records a table, and (adopt, and the document has one) takes
     /// nodes from the document's for the edit given.
-    fn begin(&mut self, adopt: bool, prefix: usize, suf: usize, td: isize, bd: isize) {
+    fn begin(&mut self, adopt: bool, prefix: usize, suf: usize, td: isize, bd: isize, new_n: usize, new_len: usize) {
         std::mem::swap(&mut self.tb, &mut self.ob);
         std::mem::swap(&mut self.th, &mut self.oh);
         self.adopt = adopt && self.ok;
         self.ok = false;
         self.prefix = prefix as isize; self.suf = suf as isize; self.td = td; self.bd = bd;
-        self.tn = 0; self.ra = 0; self.r_final = 0; self.r_hint = 0;${ENTRY_SITES_RS ? ' self.r_marked = 0;' : ''}${REC_ROWS_RS ? `
+        self.r_suf_tok = 1 << 30; self.r_sd = new_n as isize; self.r_sb = new_len as isize;
+        self.ep += 1;
+        if self.ep >= 1 << 26 {
+            // (an edit's number past what a row's flags hold: the marks of earlier edits cleared, numbering again)
+            for o in (9..self.ob.len()).step_by(${SITE_W}) { self.ob[o] -= self.ob[o] >> 2 << 2; }
+            self.ep = 1;
+        }
+        self.r_ep = self.ep;
+        if self.adopt {
+            let (rows, old_n, old_suf) = (self.oh.len() as isize, new_n as isize - td, suf as isize - td);
+            self.site_zone(rows, prefix as isize, old_suf, old_n, new_len as isize - bd);
+            self.r_ga = self.site_at(rows, prefix as isize, old_n); self.r_gr = self.site_at(rows, old_suf, old_n); self.r_suf_tok = suf as isize;
+        }
+        self.tn = 0; self.r_hint = 0; self.site_room(1); self.ca[0] = 0;${ENTRY_SITES_RS ? ' self.r_marked = 0;' : ''}${REC_ROWS_RS ? `
         self.rec = true; self.rcv = false; self.ob_rec = self.rec_tree; self.rb = 0;` : ''}
     }
     /// After it: an accepted parse's table is the document's (th cut to its rows: site_seek searches
@@ -242,7 +270,8 @@ ${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['s
         self.rec = false; self.rec_tree = false;` : ''}
         if !accepted { return 0; }
         self.th.truncate(self.tn); self.ok = true;
-        self.ra + self.site_count(self.r_final as isize, self.tn as isize) as usize
+        self.n = self.r_sd; self.ln = self.r_sb;
+        self.ca[self.tn] as usize
     }
 }
 /// validate: the document's rows against its tree, before an edit's parse. Every row: its tokens and
@@ -250,8 +279,18 @@ ${shared.siteFamily(ir, undefined, rsNeed('rows_down') || REC_ROWS_RS ? [] : ['s
 /// (kind 1): the node's tokens and span the row's (through the builder). The outermost rows: ${ENTRY_SITES_RS ? `the entry
 /// group's (row id ${ENTRY_GID}), partitioning the tokens in order, handed to the builder as the entry
 /// list (Builder::validate_entries: CstBuilder checks them against the root's children).` : 'in token order.'}
-fn assert_rows_vs_nodes<B: Builder>(b: &B, toks: &[Tok], tb: &[i32], th: &[B::H]${ENTRY_SITES_RS ? ', root: B::H' : ''}) {
+/// rows_abs: a copy of a table's rows with every position absolute (validate; reuse-family.ts: a row whose
+/// start is negative holds its positions relative to the end, n tokens and ln bytes).
+fn rows_abs(tb: &[i32], rows: usize, n: isize, ln: isize) -> Vec<i32> {
+    let mut out = tb[..rows * ${SITE_W}].to_vec();
+    for o in (0..out.len()).step_by(${SITE_W}) {
+        if out[o] < 0 { for f in 0..3 { out[o + f] += n as i32; } for f in 4..8 { out[o + f] += ln as i32; } }
+    }
+    out
+}
+fn assert_rows_vs_nodes<B: Builder>(b: &B, toks: &[Tok], tb: &[i32], th: &[B::H], n: isize, ln: isize${ENTRY_SITES_RS ? ', root: B::H' : ''}) {
     let rows = th.len();
+    let tb = &rows_abs(tb, rows, n, ln)[..];
     let mut open: Vec<usize> = Vec::new();
     let mut prev_end = 0i32;${ENTRY_SITES_RS ? `
     // (not named entries: test/bench-rust-profile/patch-count.ts reads that name as the old Parser field)
@@ -262,7 +301,7 @@ fn assert_rows_vs_nodes<B: Builder>(b: &B, toks: &[Tok], tb: &[i32], th: &[B::H]
         let size = t[3] as usize;
         while let Some(&q) = open.last() { if i >= q + tb[q * ${SITE_W} + 3] as usize { open.pop(); } else { break; } }
         assert!(t[0] < t[1] && t[2] >= t[1], "tok span row {}", i);
-        assert!(size >= 1 && i + size <= rows && t[9] & 3 <= 1 && (t[9] & 3 == 1 || size == 1) && t[9] >> 2 == 0, "size row {}", i);
+        assert!(size >= 1 && i + size <= rows && t[9] & 3 <= 1 && (t[9] & 3 == 1 || size == 1), "size row {}", i);
         if t[9] & 3 == 1 {
             let (ts, te) = b.tok_range(th[i]);
             let (off, end) = b.span_of(th[i], toks);
@@ -285,7 +324,7 @@ fn assert_rows_vs_nodes<B: Builder>(b: &B, toks: &[Tok], tb: &[i32], th: &[B::H]
 // validate: the document's rows against its tree before an edit's parse (a flat entry table: its
 // entries, Builder::validate_entries; nested rows: assert_rows_vs_nodes).
 // (nested rows are checked over the tokens before the edit, `old_tk`: the relex has taken the document's; rowToksRs)
-const rowCheckRs = (b: string): string => `if self.validate && self.st.ok { if let Some(${FLAT_RS || ENTRY_SITES_RS ? 'r' : '_'}) = old_root { ${FLAT_RS ? `${b}.validate_entries(&self.st.entry_metas(), r);` : `assert_rows_vs_nodes(&${b}, &old_tk, &self.st.tb, &self.st.th${ENTRY_SITES_RS ? ', r' : ''});`} } }`;
+const rowCheckRs = (b: string): string => `if self.validate && self.st.ok { if let Some(${FLAT_RS || ENTRY_SITES_RS ? 'r' : '_'}) = old_root { ${FLAT_RS ? `${b}.validate_entries(&self.st.entry_metas(), r);` : `assert_rows_vs_nodes(&${b}, &old_tk, &self.st.tb, &self.st.th, self.st.n, self.st.ln${ENTRY_SITES_RS ? ', r' : ''});`} } }`;
 // Whether rowCheckRs reads old_tk: a copy of the tokens before the edit, made only with validation (sites and not flat).
 const rowToksRs = (): boolean => sitesRs() && !FLAT_RS;
 // The parser's side: a site's call of a rule (from a recording form), or an entry group's iteration.
@@ -380,20 +419,22 @@ const preSiteFnsRs = (): string => `
         // (the row's key: the row id and the context word the node is parsed under: its parse reads it)
         let rid = rid | (self.ctx as isize) << ${SITE_WORD_SHIFT};` : ''}
         if self.st.adopt {
-            let (rows, prefix, suf, td, hint) = (self.st.oh.len() as isize, self.st.prefix, self.st.suf, self.st.td, self.st.r_hint as isize);
-            let r = self.st.site_seek(rows, self.pos as isize, rid, prefix, suf, td, hint);
+            let (rows, prefix, suf, sd, hint) = (self.st.oh.len() as isize, self.st.prefix, self.st.suf, self.st.r_sd, self.st.r_hint as isize);
+            let r = self.st.site_seek(rows, self.pos as isize, rid, prefix, suf, sd, hint, self.st.r_ga, self.st.r_gr);
             if r >= 0 && self.site_adopt(r as usize, rid, run${REC_ROWS_RS ? ', isize::MAX, -1' : ''}) { return true; }
         }
         let s0 = self.pos; let sb = self.scratch.len(); let tn0 = self.st.tn;
         let mut sv = self.max_look; if self.peek_end > sv { sv = self.peek_end; }
         self.look_reset();
         // (the node's row is slot tn0: taken now, filled below; the rows its parse makes follow it.
-        // dup: the site call around this one started at this token: no row, site_seek could not find it)
-        let dup = tn0 > 0 && self.st.tb[(tn0 - 1) * ${SITE_W}] as usize == s0;
+        // dup: the site call around this one started at this token: no row, site_seek could not find it.
+        // z0: s0 as the row holds it, relative to the end from r_suf_tok on)
+        let z0 = if s0 as isize >= self.st.r_suf_tok { s0 as isize - self.st.r_sd } else { s0 as isize } as i32;
+        let dup = tn0 > 0 && self.st.tb[(tn0 - 1) * ${SITE_W}] == z0;
         if !dup {
             self.st.th.truncate(tn0); self.st.th.push(B::dummy_h());
-            self.st.site_room(tn0 as isize + 1); self.st.tb[tn0 * ${SITE_W}] = s0 as i32;
-            self.st.tn = tn0 + 1;
+            self.st.site_room(tn0 as isize + 1); self.st.tb[tn0 * ${SITE_W}] = z0;
+            self.st.tn = tn0 + 1; self.st.ca[tn0 + 1] = self.st.ca[tn0];
         }
         let ok = f(self);
         let mut ext = self.look_end(); if self.pos > ext { ext = self.pos; }${SITE_TF_RS ? `
@@ -420,13 +461,9 @@ const preSiteFnsRs = (): string => `
     /// where the one before ends, has the site's key and passes site_seek's tests. Their rows are
     /// copied as one block, each one's node pushed, the position after the last. After the edit each
     /// node is moved in place (site_shift: once per edit; a row it refuses ends the run, and is parsed
-    /// when it is the first).${ENTRY_SITES_RS ? `
-    /// The counting: a row taken below the entry group may still be dropped (a longest match's loser,
-    /// a failed body), so it is marked (16) and counted where final (site_count); an entry-group row is
-    /// final when taken, and so is every row before it: there the marked rows since r_final are
-    /// counted, the run is counted without marks, and r_final moves past it.
+    /// when it is the first). The rows are copied as they are (reuse-family.ts, positions) and counted in ca.${ENTRY_SITES_RS ? `
     /// An entry run needs no test per iteration where no row of it was shifted:
-    ///  before the edit, it ends at the first row (sub-rows included) whose parse read past the prefix:
+    ///  before the edit, it ends at the first iteration (its sub-rows need no test) whose parse read past the prefix:
     ///  a sub-row's look lies inside its row's (validate: assert_rows_vs_nodes), so that row is an
     ///  iteration's; the iterations follow one another and share the key (the context word is the
     ///  entry rule's in every iteration: a context change is scoped to the call that makes it);
@@ -435,8 +472,10 @@ const preSiteFnsRs = (): string => `
     ///  before its first token, so every row from r on is taken.` : ''}
     /// A run none of whose rows has sub-rows or a dropped node (nest 0) pushes its nodes as one block.
     fn site_adopt(&mut self, r: usize, rid: isize, run: bool${REC_ROWS_RS ? ', lim: isize, set: isize' : ''}) -> bool {
-        let (rows, prefix) = (self.st.oh.len(), self.st.prefix);
+        // (a run before the edit stays in the rows that start before it, r_ga; after it the rows are relative
+        // to the end: sd added)
         let suf = self.pos as isize >= self.st.suf;
+        let (rows, prefix, sd) = (if suf { self.st.oh.len() } else { self.st.r_ga as usize }, self.st.prefix, if suf { self.st.r_sd } else { 0 });
         let moved = suf && (self.st.td != 0 || self.st.bd != 0);
         let (td, bd) = if moved { (self.st.td, self.st.bd) } else { (0, 0) };${ENTRY_SITES_RS ? `${REC_ROWS_RS ? `
         // (the recovering parse runs, or the old table is a recovered tree's: an attempt may be undone and its
@@ -445,8 +484,8 @@ const preSiteFnsRs = (): string => `
         let plain = !self.st.rcv && !self.st.ob_rec;` : ''}
         let rest = ${REC_ROWS_RS ? 'plain && ' : ''}suf && rid == ${ENTRY_GID} && self.st.r_marked <= r;` : ''}
         // (end: the last iteration's end; ext: the furthest look; nest: some row has sub-rows or no
-        // node; old coordinates)
-        let (mut e, mut end, mut ext, mut nest) = (r, 0i32, -1i32, 0i32);
+        // node; the rows' coordinates)
+        let (mut e, mut end, mut ext, mut nest) = (r, 0i32, i32::MIN, 0i32);
         ${ENTRY_SITES_RS ? `if ${REC_ROWS_RS ? 'plain && ' : ''}rid == ${ENTRY_GID} && !suf {
             while e < rows {
                 let o = e * ${SITE_W};
@@ -454,7 +493,7 @@ const preSiteFnsRs = (): string => `
                 if e != r && x as isize > prefix { break; }
                 if x > ext { ext = x; }
                 nest |= (size - 1) | ((f & 3) ^ 1);
-                e += 1;
+                e += size as usize;
             }
         } else if rest {
             e = rows;
@@ -466,7 +505,7 @@ const preSiteFnsRs = (): string => `
                 // (a block run of the recovering parse, en_run: the row's look ends more than 2 tokens before the
                 // bar lim, and its first token is in the repetition's guard set)
                 if lim != isize::MAX || set >= 0 {
-                    let dl = if suf { self.st.td } else { 0 };
+                    let dl = sd;
                     if x as isize + dl + 2 >= lim { break; }
                     if set >= 0 {
                         let t = self.toks[(s as isize + dl) as usize];
@@ -490,24 +529,12 @@ const preSiteFnsRs = (): string => `
             }
         }
         if e == r { return false; }
-        let (tn, count) = (self.st.tn, e - r);${ENTRY_SITES_RS ? `
-        let mut mark = 16;
-        if rid == ${ENTRY_GID}${REC_ROWS_RS ? ' && !self.st.rcv' : ''} {
-            self.st.ra += self.st.site_count(self.st.r_final as isize, tn as isize) as usize + count;
-            self.st.r_final = tn + count; mark = 0;
-        }
-        self.st.site_take_rows(r as isize, tn as isize, count as isize, td, bd, mark, !moved || rest);` : `
-        self.st.site_take_rows(r as isize, tn as isize, count as isize, td, bd, 16, !moved);`}
-        self.st.th.truncate(tn); self.st.th.extend_from_slice(&self.st.oh[r..e]);
-        let ${ENTRY_SITES_RS ? 'mut ' : ''}look = ext as isize + td;${ENTRY_SITES_RS ? `
-        if rest {
-            // (the rest's look and sub-rows read from the rows taken: a pass over rows just written)
-            for o in (tn * ${SITE_W}..(tn + count) * ${SITE_W}).step_by(${SITE_W}) {
-                let x = self.st.tb[o + 2] as isize; if x > look { look = x; }
-                nest |= (self.st.tb[o + 3] - 1) | ((self.st.tb[o + 9] & 3) ^ 1);
-            }
-            if moved { nest = 1; }
-        }` : ''}
+        let (tn, count) = (self.st.tn, e - r);
+        self.st.site_take_rows(r as isize, tn as isize, count as isize);
+        self.st.ca[tn + count] = self.st.ca[tn] + count as i32;
+        self.st.th.truncate(tn); self.st.th.extend_from_slice(&self.st.oh[r..e]);${ENTRY_SITES_RS ? `
+        // (the rest: its look read from the blocks' first rows, a sub-row's look inside its row's)
+        if rest { nest = 1; }` : ''}
         let last;
         if nest == 0 {
             self.scratch.extend_from_slice(&self.st.th[tn..tn + count]);
@@ -522,11 +549,13 @@ const preSiteFnsRs = (): string => `
                     let h = if rest && moved { let h = self.b.shift(h, bd, td); self.st.th[tn + i] = h; h } else { h };` : ''}
                     self.scratch.push(h);
                 }
-                l = self.st.tb[o + 1];
+                l = self.st.tb[o + 1];${ENTRY_SITES_RS ? `
+                if rest && self.st.tb[o + 2] > ext { ext = self.st.tb[o + 2]; }` : ''}
                 i += self.st.tb[o + 3] as usize;
             }
             last = l;
         }
+        let (look, last) = (ext as isize + sd, last as isize + sd);
         if look > self.max_look as isize { self.max_look = look as usize; }
         self.pos = last as usize; self.st.tn = tn + count; self.st.r_hint = e;
         true
@@ -2669,7 +2698,7 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
         let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text')} b: if adopt { std::mem::take(&mut self.b) } else { B::default() }, scratch: Vec::new() };
         let nb = p.b.arena_len();
         std::mem::swap(&mut p.st, &mut self.st);
-        if B::SUPPORTS_SHIFT { p.st.begin(adopt, prefix, new_n - suffix, new_n as isize - old_n as isize, self.text.len() as isize - old_text.len() as isize); }
+        if B::SUPPORTS_SHIFT { p.st.begin(adopt, prefix, new_n - suffix, new_n as isize - old_n as isize, self.text.len() as isize - old_text.len() as isize, new_n, self.text.len()); }
         // (a builder that cannot move a subtree keeps no table: the plain form)
         match if B::SUPPORTS_SHIFT { p.sparse_${ir.entry}() } else { p.parse_${ir.entry}() } {
             Some(fr) if p.pos == p.toks.len() => { self.root = Some(fr.root()); }
@@ -2779,7 +2808,7 @@ impl<B: Builder + Default> Doc<B> {
         let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text')} b, scratch: Vec::new() };
 ${sitesRs() ? `        let n = p.toks.len();
         std::mem::swap(&mut p.st, &mut self.st);
-        if B::SUPPORTS_SHIFT { p.st.begin(false, 0, 0, 0, 0); }
+        if B::SUPPORTS_SHIFT { p.st.begin(false, 0, 0, 0, 0, n, self.text.len()); }
         let ok = match if B::SUPPORTS_SHIFT { p.sparse_${ir.entry}() } else { p.parse_${ir.entry}() } { Some(fr) if p.pos == n => { self.root = Some(fr.root()); true } _ => { self.root = None; false } };
         if B::SUPPORTS_SHIFT { p.st.end(ok); }
         std::mem::swap(&mut p.st, &mut self.st);
@@ -4311,8 +4340,8 @@ ${hasRebind(ir) ? '    fn en_rb(&mut self, d: isize) { self.p.st.rb += d; }\n' :
         let rid0: isize = match r { ${recRid.map(([k, rid]) => `${k} => ${rid}, `).join('')}_ => 0 };
         if rid0 == 0 { return; }
         let key = rid0${SITE_WORD_RS ? ` | (p.ctx as isize) << ${SITE_WORD_SHIFT}` : ''};
-        let (rows, prefix, suf, td, hint) = (p.st.oh.len() as isize, p.st.prefix, p.st.suf, p.st.td, p.st.r_hint as isize);
-        let q = p.st.site_seek(rows, p.pos as isize, key, prefix, suf, td, hint);
+        let (rows, prefix, suf, sd, hint) = (p.st.oh.len() as isize, p.st.prefix, p.st.suf, p.st.r_sd, p.st.r_hint as isize);
+        let q = p.st.site_seek(rows, p.pos as isize, key, prefix, suf, sd, hint, p.st.r_ga, p.st.r_gr);
         if q >= 0 { p.site_adopt(q as usize, key, true, lim, set); }
     }
 ` : `    // (no reuse table under the interpreter: recovery-family.ts ENGINE_EXTERNS)
@@ -4436,9 +4465,10 @@ fn lex_diagnostics(src: &str, toks: &[Tok], flags: &[isize]) -> Vec<Diagnostic> 
 }
 ${REC_ROWS_RS ? `/// validate, any table of a total document (a recovered tree's too): the rows in pre-order, a top row not before the
 /// end of the one before it, a row's sub-rows (the rows after it) inside it, a one-handle row's node in the tree with
-/// the row's span, no mark left on a row (site_count clears them), and a node under one row only unless the other
+/// the row's span, and a node under one row only unless the other
 /// row is open around it.
-fn assert_rows(b: &CstBuilder, tb: &[i32], th: &[i32], root: i32) {
+fn assert_rows(b: &CstBuilder, tb: &[i32], th: &[i32], root: i32, n: isize, ln: isize) {
+    let tb = &rows_abs(tb, th.len(), n, ln)[..];
     let toks: &[Tok] = match b.toks() { Some(t) => t, None => &[] };
     let mut in_tree = vec![false; b.nodes.len()];
     let mut stack = vec![root];
@@ -4455,7 +4485,6 @@ fn assert_rows(b: &CstBuilder, tb: &[i32], th: &[i32], root: i32) {
         let o = i * ${SITE_W};
         let t = &tb[o..o + ${SITE_W}];
         let (kind, size) = (t[9] & 3, t[3] as usize);
-        assert!(t[9] >> 2 == 0, "row {}: a mark left on a kept row", i);
         while let Some(&q) = open.last() { if i >= q + tb[q * ${SITE_W} + 3] as usize { open.pop(); } else { break; } }
         assert!(t[0] < t[1] && t[2] >= t[1], "tokens row {}", i);
         assert!(size >= 1 && i + size <= th.len() && (kind == 1 || size == 1), "size row {}", i);
@@ -4618,7 +4647,7 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
             let mut p = Parser { toks: std::mem::take(&mut toks), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text')} b: if edit.is_some() { std::mem::take(&mut self.b) } else { CstBuilder::default() }, scratch: Vec::new() };
             let nb = p.b.arena_len();
             std::mem::swap(&mut p.st, &mut self.st);
-            match edit { Some((prefix, suf, td, bd)) => p.st.begin(true, prefix, suf, td, bd), None => p.st.begin(false, 0, 0, 0, 0) }${REC_ROWS_RS ? `
+            match edit { Some((prefix, suf, td, bd)) => p.st.begin(true, prefix, suf, td, bd, p.toks.len(), self.text.len()), None => p.st.begin(false, 0, 0, 0, 0, p.toks.len(), self.text.len()) }${REC_ROWS_RS ? `
             let ck = p.b.checkpoint();` : ''}
             let fr = p.sparse_${ir.entry}();
             let entry_ok = fr.is_some();
@@ -4628,10 +4657,10 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
                 // adopted row's node is in): its table starts again (the strict run's rows are not the tree's).
                 let strict = rejected(&p, &self.text, entry_ok);
                 p.b.restore(ck);
-                p.st.tn = 0; p.st.ra = 0; p.st.r_final = 0; p.st.r_hint = 0; p.st.rb = 0; p.st.rcv = true;
+                p.st.tn = 0; p.st.r_hint = 0; p.st.rb = 0; p.st.rcv = true;
                 let (h, errs, _) = recover_toks(&mut p, &self.text, lexd);
                 // (the table is the rows of the tree; no row was counted where it was adopted: end counts them)
-                p.st.ra = 0; p.st.r_final = 0; p.st.rcv = false;
+                p.st.rcv = false;
                 if let (Some(_), Some(o), Some(r)) = (edit, old_root, h) { self.live_ok = p.b.live_after(o, r, nb, self.validate); }
                 let n = p.st.end(true);
                 p.st.rec_tree = true;
@@ -4639,7 +4668,7 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
                 self.strict = Some(strict); self.rtree = h; self.errs = errs;
                 if edit.is_none() { self.baseline = p.b.arena_len(); } self.scratch = p.scratch;
                 self.b = p.b; self.b.toks = p.toks;
-                if self.validate { if let Some(r) = h { assert_rows(&self.b, &self.st.tb, &self.st.th, r); } }
+                if self.validate { if let Some(r) = h { assert_rows(&self.b, &self.st.tb, &self.st.th, r, self.st.n, self.st.ln); } }
                 return n;
             }` : ''}
             if let (Some(_), Some(o), Some(r)) = (edit, old_root, root) { self.live_ok = p.b.live_after(o, r, nb, self.validate); }
@@ -4648,7 +4677,7 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
             if root.is_some() {
                 self.root = root; if edit.is_none() { self.baseline = p.b.arena_len(); } self.scratch = p.scratch;
                 self.b = p.b; self.b.toks = p.toks;${REC_ROWS_RS ? `
-                if self.validate { if let Some(r) = root { assert_rows(&self.b, &self.st.tb, &self.st.th, r); } }` : ''}
+                if self.validate { if let Some(r) = root { assert_rows(&self.b, &self.st.tb, &self.st.th, r, self.st.n, self.st.ln); } }` : ''}
                 return n;
             }
             self.strict = Some(rejected(&p, &self.text, entry_ok));
