@@ -137,7 +137,12 @@ const RECOVERY_SINGLE_RECORD: Record<string, [number, number]> = {
 // mutants both draws hold, 32 (vuetpl) and 14 (vuesfc) stay in the denominator with the same verdicts (7 and 3 SINGLE);
 // 4 leave it because they are accepted now: `<a #default"p">`, `<a @="x" :"x" …>`, `<template :lang"x">` (Vue: no
 // error, the same reading), `<a @ click=/ "x">` (Vue: error 17, the name `"x"` its reading too); typescript, go, rust alike.
-  html: [16, 33], wholeentry: [10, 11], prattentry: [4, 6], emptyentry: [2, 3], indentframe: [7, 10], yaml: [4, 22], nestedentry: [9, 14], vuetpl: [10, 52], vuesfc: [3, 14],
+// html 16/33 -> 18/34, vuetpl 10/52 -> 15/52 (land/tag-scoped-repair, the tag repairs: recovery-family.ts "Repairs scoped by a
+// tag"). html: master already measured 18/34 (the record was not raised when the draw moved; same mutants, same verdicts
+// on this branch). vuetpl: five one-token mutants gain SINGLE, none loses it: four with the end tag's `>` deleted at the
+// end of input (`<a .></a`: master the whole text one `$error`, or a start tag skipped and two more repairs; now
+// `expected '>'` alone) and `…<i :a="b">{{ z }}</i/ >` (master the start tag `$error` and the `/`; now the `/` alone); vuesfc unchanged 3/14 (typescript, go and rust alike).
+  html: [18, 34], wholeentry: [10, 11], prattentry: [4, 6], emptyentry: [2, 3], indentframe: [7, 10], yaml: [4, 22], nestedentry: [9, 14], vuetpl: [15, 52], vuesfc: [3, 14],
 };
 const FARTHEST_HINT = / \[farthest: offset (\d+) near [\s\S]*\]$/;
 // P10 EXPECTED-FAIL on `$missing`-only repairs, by class. GREEDY CAPTURE: the repair is right by
@@ -617,9 +622,11 @@ const SINGLE_CASES: Record<string, [string, boolean, string][]> = {
     ['a: 1\nb: ]\nc: 3', false, 'expected local: `]` is extra; today a trailing `$error` over `] c: 3`'],
   ],
   html: [
-    ['<p>a</p><div <p>b</p>', false, "expected local: the missing '>' of `<div`; today a fallback over `<div <p>`, then the `/` of `</p>` skipped"],
-    ['<a href=x>t</b></a><p>c</p>', false, 'expected local: the stray `</b>` skipped; today a fallback over `<a href=x>` and three repairs after it'],
-    ['<div><p>a</p></span></div>', false, 'expected local: the stray `</span>` skipped; today a fallback over `<div>` and four repairs after it'],
+    ['<p>a</p><div <p>b</p>', false, "expected local: the missing '>' of `<div`; today `<div $error(<) Attr(p)>` (the lexer's one tag), `</p>` stray, `</div>` supplied: 3 diagnostics"],
+    // The two below are the local repair a reader expects since the tag repairs (the stray end tag one `$error`, the
+    // only diagnostic), not SINGLE by the measure: the `$error` holds the end tag's four tokens.
+    ['<a href=x>t</b></a><p>c</p>', false, 'local: the stray `</b>` one `$error` (was a fallback over `<a href=x>` and three repairs after it)'],
+    ['<div><p>a</p></span></div>', false, 'local: the stray `</span>` one `$error` (was a fallback over `<div>` and four repairs after it)'],
   ],
 };
 
