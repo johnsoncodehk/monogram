@@ -9,7 +9,7 @@ import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
+import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
@@ -2722,7 +2722,7 @@ function litText(x: number): string { return _LIDS[x]!; }
 function kindText(x: number): string { return KIND_STR[x]!; }
 function ruleText(x: number): string { return _RNAMES[x]!; }
 // A fresh repair memory: not recovering, no failure, no probe, no frame, no attempt, no bar.
-function _rmFresh(): void { _rm = new Array<number>(${RM_DIAGS}).fill(0); _rm[${RM_FAIL}] = -1; _rm[${RM_PROBE}] = -1; _rm[${RM_SP}] = -1;${measureOn(ir) ? ' _mo = [];' : ''} }
+function _rmFresh(): void { _rm = new Array<number>(${RM_DIAGS}).fill(0); _rm[${RM_FAIL}] = -1; _rm[${RM_PROBE}] = -1; _rm[${RM_SP}] = -1;${measureOn(ir) ? ' _mo = [];' : ''}${ir.container ? ' _mkS = [];' : ''} }
 function enWin(r: number, c: number, save: number, sb: number): void { finR(_RNAMES[r]!, c, save); _rfinOff = _sp[c * _SW]!; _keep(sb, c); }
 function enFinLed(r: number, sb: number, _off: number, _tok: number): void { finP(_RNAMES[r]!, sb); _rfinOff = _sp[sb * _SW]!; }
 function enFinOff(): number { return _rfinOff; }
@@ -2773,7 +2773,7 @@ export function parseInterpreted<H>(src: string, builder: Builder<H>, depth: num
 function recoveryRegionTs(ir: ParserIR, shared: SharedAlgorithms, verify: boolean): string {
   return `
 // ---- recovery: the emit option { recovery: true }; generated from src/ir/recovery-family.ts (shared by the TS / Go / Rust targets) ----
-type Diag = { kind: number; off: number; end: number; relOff: number; relEnd: number; arg: number; txtOff: number; txtEnd: number };
+type Diag = { kind: number; off: number; end: number; relOff: number; relEnd: number; arg: number${hasTagRepairs(ir) ? '; txtOff: number; txtEnd: number' : ''} };
 // The recovery interpreter's best longest-match candidate so far (recovery-family.ts BEST).
 type BestCand = { pos: number; off: number; won: number; form: number; tail: number; capped: number; h0: number; hb: number; t0: number };
 ${shared.recoveryFamily(ir, undefined, verify)}
@@ -2883,7 +2883,7 @@ function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnost
 /** The lexer diagnostics of src lexed totally as toks, whose flagged tokens are flags (lexFlags): its unterminated tokens and identifiers with an invalid escape (lexDiags). */
 function lexDiagnostics(src: string, toks: Tok[], flags: number[]): Diagnostic[] {
   const u = lexDiags(src, toks, flags), out: Diagnostic[] = [];
-  for (let i = 0; i + 3 < u.length; i += 4) out.push(diagnosticOf(src, { kind: u[i + 3]!, off: u[i]!, end: u[i + 1]!, relOff: -1, relEnd: -1, arg: u[i + 2]!, txtOff: -1, txtEnd: -1 }));
+  for (let i = 0; i + 3 < u.length; i += 4) out.push(diagnosticOf(src, { kind: u[i + 3]!, off: u[i]!, end: u[i + 1]!, relOff: -1, relEnd: -1, arg: u[i + 2]!${hasTagRepairs(ir) ? ', txtOff: -1, txtEnd: -1' : ''} }));
   return out;
 }
 /** A total document's alignment after an edit: tokens before and after, tokens relexed, top-level entries reused, and with validate whether the tokens equal a fresh total lex's${REC_ROWS ? ' (streamEq) and the tree, diagnostics and strict error a fresh parseTotal\'s (treeEq)' : ''}. */

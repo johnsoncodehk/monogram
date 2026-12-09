@@ -16,7 +16,7 @@ import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elemen
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
-import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
+import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { ATOM, COMPARISON, findAnyName, stopBytes, isNum, isOpt, isRec, isRecList, recName, type BinOp, type Lowering, unitMask, type MetaInt, type MkMeta, type R, type TokInt, type Ty } from '../ir/algo-ir.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
 import { type TextUnits, firstUnit, unitLen } from '../grammar/text-units.ts';
@@ -3863,7 +3863,7 @@ const GO_BATCH_TOTAL = `	if len(os.Args) > 1 && os.Args[1] == "batch-total" {
 // each a call of what its native functions do. recov is a struct of its own, so the default
 // module's parserW is unchanged; the native dispatch by id is a switch over the plan's ids
 // (ParserIR.forms says which functions exist in building form).
-function recoveryEngineGo(ir: ParserIR, verify: boolean, E = false): string {
+function recoveryEngineGo(ir: ParserIR, shared: SharedAlgorithms, verify: boolean, E = false): string {
   // E: the interpreter over the DIRECT engine (recovE: a total document's recovering parse, in its strict tree's
   // arena, recording and adopting rows: REC_ROWS_GO); else over the builder engine (recov: ParseTotal, any Builder).
   // Their methods differ only where the engines spell a step differently (the building forms' names and results,
@@ -3908,7 +3908,7 @@ type ${RV} struct {
 	p *${PT}
 	marks []mark
 	rmh []int${E ? '\n\trmt []int // the reuse table\'s length at each mark (enReset cuts the table back)' : ''}
-	rm []int${measureOn(ir) ? '\n\tmo []int // the measure memo (recovery-family.ts riMemo)' : ''}
+	rm []int${measureOn(ir) ? '\n\tmo []int // the measure memo (recovery-family.ts riMemo)' : ''}${ir.container ? '\n\tmks []int // the open containers of the interpreted frames: their start-tag name tokens (recovery-family.ts MARKUP_EXTERNS)' : ''}
 	tabrt []int
 	finOff, opN, steps int
 	opEnd uint32
@@ -4094,6 +4094,11 @@ ${ir.container ? `func (rv *${RV}) enMk(op int) bool {
 ${mkOpsOf(ir.container).map((o) => { const f = `mk${o[0]!.toUpperCase()}${o.slice(1)}`; return `\tcase ${MK_OPS.indexOf(o)}:\n\t\treturn rv.p.${goLibAs(`${f}@${PT}`, f)}()\n`; }).join('')}\t}
 \treturn false
 }
+func (rv *${RV}) enMkPush(i int) { rv.mks = append(rv.mks, i) }
+func (rv *${RV}) enMkPop() { rv.mks = rv.mks[:len(rv.mks)-1] }
+func (rv *${RV}) enMkN() int { return len(rv.mks) }
+func (rv *${RV}) enMkAt(i int) int { return rv.mks[i] }
+func (rv *${RV}) enMkIs(a, b int) bool { o, t := &rv.p.toks[a], &rv.p.toks[b]; return ${shared.markupFn('same')}(rv.p.src, int(o.Off), int(o.End), int(t.Off), int(t.End)) }
 ` : ''}${hasRebind(ir) ? `// The re-bind (rebind-family.ts): the builder engine's marks and token read; the capped operand interpreted.
 func (rv *${RV}) rbMark() (int, int, int, int) { return rv.p.rbMark() }
 func (rv *${RV}) rbReset(q, sb, nb, kb int) { rv.p.rbReset(q, sb, nb, kb) }
@@ -4201,7 +4206,7 @@ func ParseInterpreted(src string, b Builder, depth int) (h int32, ok bool, steps
 function recoveryRegionGo(ir: ParserIR, shared: SharedAlgorithms, verify: boolean): string {
   return `
 // ---- recovery: the emit option { recovery: true }; generated from src/ir/recovery-family.ts (shared by the TS / Go / Rust targets) ----
-type diag struct{ Kind, Off, End, RelOff, RelEnd, Arg, TxtOff, TxtEnd int }
+type diag struct{ Kind, Off, End, RelOff, RelEnd, Arg${hasTagRepairs(ir) ? ', TxtOff, TxtEnd' : ''} int }
 // The recovery interpreter's best longest-match candidate so far (recovery-family.ts BEST).
 type bestCand struct{ Pos, Off, Won, Form, Tail, Capped, H0, Hb, T0 int }
 // The words of a repair's message: a literal's text (by lid), a token kind's name, a rule's name.
@@ -4213,10 +4218,10 @@ ${shared.recoveryFamily(ir, undefined, verify)}
 ${shared.lexDiags(ir)}
 // ---- the total relex (the total document's): generated from src/ir/relex-family.ts ----
 ${shared.relexTotal(ir)}
-${recoveryEngineGo(ir, verify)}${REC_ROWS_GO ? `
+${recoveryEngineGo(ir, shared, verify)}${REC_ROWS_GO ? `
 // ---- the recovering interpreter again, over the direct engine: a total document's recovering parse (REC_ROWS_GO) ----
 ${shared.recoveryFamily(ir, true, verify, goLoweringFor('rv', 'recovE'))}
-${recoveryEngineGo(ir, verify, true)}` : ''}
+${recoveryEngineGo(ir, shared, verify, true)}` : ''}
 // Diagnostic is a span of the source (byte offsets), its message, and a related location or nil.
 type Diagnostic struct {
 \tOff, End int
@@ -4238,7 +4243,7 @@ func diagnosticOf(src string, d diag) Diagnostic {
 func lexDiagnostics(src string, toks []Tok, flags []int) []Diagnostic {
 	u := lexDiags(src, toks, flags)
 	out := []Diagnostic{}
-	for i := 0; i+3 < len(u); i += 4 { out = append(out, diagnosticOf(src, diag{Kind: u[i+3], Off: u[i], End: u[i+1], RelOff: -1, RelEnd: -1, Arg: u[i+2], TxtOff: -1, TxtEnd: -1})) }
+	for i := 0; i+3 < len(u); i += 4 { out = append(out, diagnosticOf(src, diag{Kind: u[i+3], Off: u[i], End: u[i+1], RelOff: -1, RelEnd: -1, Arg: u[i+2]${hasTagRepairs(ir) ? ', TxtOff: -1, TxtEnd: -1' : ''}})) }
 	return out
 }
 

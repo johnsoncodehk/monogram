@@ -20,13 +20,14 @@ import { RI_RB_SCAN, RB_EXTERNS_INTERP, REBIND_EXTERNS, rbBracketFn } from './re
 import { type ArenaIdPlan, type LexIdPlan, type ParserIR, prattTakesBp, ruleIdOf, tplHoleRules } from './parser-ir.ts';
 import { REC_RD, REC_N_TOK, REC_N_BRACKET, REC_N_SEQ, REC_N_CAPPED, REC_N_PREFIX, REC_S_LIT, REC_S_COMP, REC_S_TOK, REC_S_TPLTOK, REC_S_RULE, REC_S_RULEBP, REC_S_STAR, REC_S_OPT, REC_S_SEP, REC_S_ALTLIT, REC_S_ALT, REC_S_LOOK, REC_S_AHEAD, REC_S_AHEADCTX, REC_S_SEQ, REC_S_SAMELINE, REC_S_CTX, REC_S_SHARED, REC_S_WHEN, REC_S_MK, REC_S_MKTEST, REC_S_FLAG, REC_S_ADJ, REC_S_LONGEST } from './parser-ir.ts';
 
-export const DIAG: RecordDecl = {
+// txtOff / txtEnd (txt: a grammar with the tag repairs, hasTagRepairs; no other grammar has the fields): where a
+// missing diagnostic's expected text has a part that is source text, its range in the source (-1: none). Only a
+// supplied end tag has one (riMkEnd): the start tag's name, so that the message spells the end tag as the grammar
+// writes it for that element (`expected '</i>'`).
+export const diagRecord = (txt: boolean): RecordDecl => ({
   name: 'Diag',
-  fields: ['kind', 'off', 'end', 'relOff', 'relEnd', 'arg', 'txtOff', 'txtEnd'].map((name) => ({ name, ty: 'int' as const })),
-};
-// txtOff / txtEnd: where a missing diagnostic's expected text has a part that is source text, its
-// range in the source (-1: none). Only a supplied end tag has one (riMkEnd): the start tag's name,
-// so that the message spells the end tag as the grammar writes it for that element (`expected '</i>'`).
+  fields: ['kind', 'off', 'end', 'relOff', 'relEnd', 'arg', ...(txt ? ['txtOff', 'txtEnd'] : [])].map((name) => ({ name, ty: 'int' as const })),
+});
 // The kinds of a diagnostic. One per repair: a literal (arg: its lid) or a token of a kind (arg:
 // its kid) the parse supplied where it was missing, a zero-width `$missing` node; tokens the parse
 // skipped, an `$error` node over them (arg: the end of its first token; at the end of input, off).
@@ -75,7 +76,9 @@ const bin = (op: (Expr & { k: 'bin' })['op'], a: Expr, b: Expr): Expr => ({ k: '
 const fld = (e: Expr, f: string): Expr => ({ k: 'field', e, f });
 const tok = (i: Expr, f: 'off' | 'end'): Expr => ({ k: 'tokInt', t: { k: 'at', list: v('toks'), i }, f });
 const ret = (...es: Expr[]): Stmt => ({ k: 'return', es });
-const diag = (kind: Expr, off: Expr, end: Expr, relOff: Expr, relEnd: Expr, arg: Expr = n(0), txtOff: Expr = n(-1), txtEnd: Expr = n(-1)): Expr => ({ k: 'mkRec', rec: 'Diag', fields: { kind, off, end, relOff, relEnd, arg, txtOff, txtEnd } });
+// A Diag of a grammar with (txt) or without the tag repairs' fields (diagRecord).
+const diagOf = (txt: boolean) => (kind: Expr, off: Expr, end: Expr, relOff: Expr, relEnd: Expr, arg: Expr = n(0), txtOff: Expr = n(-1), txtEnd: Expr = n(-1)): Expr =>
+  ({ k: 'mkRec', rec: 'Diag', fields: { kind, off, end, relOff, relEnd, arg, ...(txt ? { txtOff, txtEnd } : {}) } });
 
 // The display names of `expected …` diagnostics: [rule id, label] of each rule that declares one
 // (`rule(..., { label })`, RuleDecl.label) and [kid, label] of each token (`token(p, { label })`,
@@ -137,7 +140,7 @@ const diagRelated: Fn = {
 // template piece such a reference refused (-1: none), and tq, the backslash it refused at: where
 // nothing past that piece was examined, the error is the piece's, at the backslash (the
 // interpreter's `invalid escape sequence in template`).
-const rejectDiagOf = (cooked: boolean): Fn => ({
+const rejectDiagOf = (cooked: boolean, txt: boolean, diag = diagOf(txt)): Fn => ({
   name: 'rejectDiag',
   doc: '',
   params: [{ name: 'toks', ty: 'toks' }, { name: 'pos', ty: 'idx' }, { name: 'entryOk', ty: 'bool' }, { name: 'look', ty: 'idx' }, ...(cooked ? [{ name: 'tf', ty: 'int' as const }, { name: 'tq', ty: 'int' as const }] : [])],
@@ -290,8 +293,10 @@ const MK_MORE = 1;
 const MARKUP_EXTERNS: Fn[] = [ext('enMk', [['op', 'int']], ['bool']), ext('enMkPush', [['i', 'int']]), ext('enMkPop', []), extR('enMkN', [], ['int']), extR('enMkAt', [['i', 'int']], ['int']), extR('enMkIs', [['a', 'int'], ['b', 'int']], ['bool'])];
 // The region's delimiters and name kinds (lids / kids) the tag repairs read; null: no markup container.
 export type MkIds = { open: number; close: number; marker: number; names: number[] };
+// Whether the grammar has the tag repairs (a markup container in a root element region): its Diag has txtOff / txtEnd.
+export const hasTagRepairs = (ir: ParserIR): boolean => ir.container !== null && ir.elements !== null;
 export function mkIdsOf(ir: ParserIR, ids: LexIdPlan): MkIds | null {
-  if (ir.container === null || !ir.elements) return null;
+  if (ir.container === null || ir.elements === null) return null;
   return { open: ids.lids.indexOf(ir.elements.tagOpen), close: ids.lids.indexOf(ir.elements.tagClose), marker: ids.lids.indexOf(ir.elements.closeMarker), names: ir.container.nameKinds.map((k) => ids.kids.indexOf(k)) };
 }
 // A plan with groups sharing a prefix (RecoveryTables.shares): the children from height c to d
@@ -1773,11 +1778,12 @@ const riTotal = method('riTotal', [], [], [
 ]);
 // A repair's diagnostic (kind, t, arg as riErrNode / riRepNode recorded them): a skip spans its
 // tokens [t, arg); a zero-width repair (a missing literal, token or operand; a skip at the end of
-// input, arg 0: a skip ends past its first token) is at its node's offset t.
-const repairDiagOf = (cooked: boolean, mk: MkIds | null): Fn => ({
+// input, arg 0: a skip ends past its first token) is at its node's offset t. arg is an int, not an index: a supplied
+// end tag records -1 - q there (riMkEnd).
+const repairDiagOf = (cooked: boolean, mk: MkIds | null, diag = diagOf(mk !== null)): Fn => ({
   name: 'repairDiag',
   doc: '',
-  params: [{ name: 'toks', ty: 'toks' }, { name: 'kind', ty: 'int' }, { name: 't', ty: 'idx' }, { name: 'arg', ty: 'idx' }],
+  params: [{ name: 'toks', ty: 'toks' }, { name: 'kind', ty: 'int' }, { name: 't', ty: 'idx' }, { name: 'arg', ty: 'int' }],
   ret: ['rec_Diag'],
   body: [
     if_(eq(v('kind'), n(DK_SKIP)), [
@@ -2017,7 +2023,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // `measure` (RecoveryTables.measure): measure, then build, with its memo; `verify`: every kept outcome
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1): Fn[] {
-  return [rejectDiagOf(cooked !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole, measure), ...(measure ? [riRuleInOf(whole, 'riRuleIn'), riMoOpen, riMeasure, riMoWin, riMoFind, riMoKeep, riMoReplay, riMemoOf(verify), ...(verify ? [riMoCheck] : [])] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
+  return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole, measure), ...(measure ? [riRuleInOf(whole, 'riRuleIn'), riMoOpen, riMeasure, riMoWin, riMoFind, riMoKeep, riMoReplay, riMemoOf(verify), ...(verify ? [riMoCheck] : [])] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
     riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...(measure ? MEMO_EXTERNS : []), ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
@@ -2026,5 +2032,5 @@ export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = 
 // `methods`: print only the engine methods (true), only the free functions (false), or all.
 // rbBracket is the native forms' (printed with them).
 export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1): string {
-  return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud, markup, whole, emptyEntry, stateKinds, flags, picks, measure, verify, cooked, adjacent, shares), [], [DIAG, BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true);
+  return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud, markup, whole, emptyEntry, stateKinds, flags, picks, measure, verify, cooked, adjacent, shares), [], [diagRecord(markup !== null), BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true);
 }
