@@ -3,7 +3,11 @@
 //   P1 a root; P4 lossless: leaves in order, non-overlapping, each a token (or the tokens of a composed
 //   operator), every token a leaf; a `$missing` is zero-width
 //   with no children; a node's span is its children's; P5 one diagnostic per repair node, in tree
-//   order, at its span (`expected …` for a `$missing`, `unexpected …` for an `$error`);
+//   order, at its span (`expected …` for a `$missing`, `unexpected …` for an `$error`). One repair
+//   node may stand for several leaves: a `$missing` for a whole missing operand (`expected <Rule>`)
+//   and, in a markup grammar (a container arm), for a whole missing end tag (`expected '</i>'`); a
+//   tag that does not parse is one `$error` in its element's place (inside an element the content
+//   rule's node over it, at the top level a bare `$error`), and so is an end tag naming no open element;
 //   P10 repair validity: each `$missing` replaced by its literal (or a sample token of its kind)
 //   between the tokens it stands between, each `$error` span blanked (its white space kept, so no
 //   token's line-break flag moves), the strict parser accepts the text.

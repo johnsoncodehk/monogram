@@ -19,7 +19,7 @@ import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, MK_OPS, mk
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
-import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
+import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { beginRsShape, RS_SLOT, rsIsPlanFn, rsPlanFns, rsShapeCall, rsShapeLowering, rsShapeRuntime, setRsShape, type RsShape } from './rust-shape.ts';
 import { ATOM, COMPARISON, findAnyName, stopBytes, unitMask, isList, isNum, isOpt, isRec, isRecList, isValList, isValTy, recName, type BinOp, type ListTy, type Lowering, type MetaInt, type MkMeta, type R, type TokInt } from '../ir/algo-ir.ts';
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
@@ -4269,7 +4269,7 @@ function recoveryEngineRust(ir: ParserIR, shared: SharedAlgorithms, verify: bool
   if (REC_ROWS_RS && ENTRY_SITES_RS && eg !== null && eg.rules.length > 0 && eg.head === null && iterBody === '') throw new Error('recovery: the entry repetition\'s recording form was not printed before the interpreter\'s engine');
   return `/// The interpreter's engine over p: the marks it took, the plan's decoded table, the offset of
 /// the node it last finished, the binary operator it last read, and the steps of the run.
-struct Recov<'r, 'a, B: Builder> { p: &'r mut Parser<'a, B>, marks: Vec<(Mark, usize${REC_ROWS_RS ? ', usize' : ''})>, rm: Vec<isize>, ${mo ? 'mo: Vec<isize>, ' : ''}tab_rt: &'static [isize], fin_off: isize, op_n: usize, op_end: u32, steps: usize }
+struct Recov<'r, 'a, B: Builder> { p: &'r mut Parser<'a, B>, marks: Vec<(Mark, usize${REC_ROWS_RS ? ', usize' : ''})>, rm: Vec<isize>, ${mo ? 'mo: Vec<isize>, ' : ''}${ir.container ? 'mks: Vec<usize>, ' : ''}tab_rt: &'static [isize], fin_off: isize, op_n: usize, op_end: u32, steps: usize }
 /// A fresh repair memory (recovery-family.ts RM_*): not recovering, no failure, no probe, no frame.
 fn fresh_rm() -> Vec<isize> { let mut rm = vec![0isize; ${RM_DIAGS}]; rm[${RM_FAIL}] = -1; rm[${RM_PROBE}] = -1; rm[${RM_SP}] = -1; rm }
 /// The plan's table, decoded once, at the first interpreted parse.
@@ -4399,7 +4399,14 @@ ${verify ? '    fn en_mo_bad(&mut self) { panic!("recovery: a kept outcome of th
         let p = &mut *self.p;
         match k { ${ir.container ? `${ST_MK} => p.mk = v as usize, ` : ''}${ST_CAPPED} => p.capped = v != 0, ${ST_FORM} => p.form = v as u8, ${ST_TAIL} => p.tail = v != 0, _ => p.ctx = v as u8 }
     }
-${ir.container ? `    fn en_mk(&mut self, op: isize) -> bool { match op { ${mkOpsOf(ir.container).map((o, i, ops) => `${i < ops.length - 1 ? MK_OPS.indexOf(o) : '_'} => self.p.${rsLib(`mk_${o}`)}()`).join(', ')} } }\n` : ''}    fn en_tick(&mut self) { self.steps += 1; }
+${ir.container ? `    fn en_mk(&mut self, op: isize) -> bool { match op { ${mkOpsOf(ir.container).map((o, i, ops) => `${i < ops.length - 1 ? MK_OPS.indexOf(o) : '_'} => self.p.${rsLib(`mk_${o}`)}()`).join(', ')} } }
+    // the open containers of the interpreted frames: their start-tag name tokens (recovery-family.ts MARKUP_EXTERNS)
+    fn en_mk_push(&mut self, i: isize) { self.mks.push(i as usize); }
+    fn en_mk_pop(&mut self) { self.mks.pop(); }
+    fn en_mk_n(&self) -> isize { self.mks.len() as isize }
+    fn en_mk_at(&self, i: isize) -> isize { self.mks[i as usize] as isize }
+    fn en_mk_is(&self, a: isize, b: isize) -> bool { let (o, t) = (self.p.toks[a as usize], self.p.toks[b as usize]); ${shared.markupFn('same')}(self.p.src, o.off as isize, o.end as isize, t.off as isize, t.end as isize) }
+` : ''}    fn en_tick(&mut self) { self.steps += 1; }
 ${hasRebind(ir) ? `    // The re-bind (rebind-family.ts): the parser's marks and token read; the capped operand interpreted.
     fn rb_mark(&mut self) -> (isize, isize, isize, isize) { self.p.rb_mark() }
     fn rb_reset(&mut self, q: isize, s: isize, c: isize, e: isize) { self.p.rb_reset(q, s, c, e) }
@@ -4417,7 +4424,7 @@ pub fn parse_interpreted<'a, B: Builder + Default>(src: &'a str, b: &mut B, dept
     if lex_into(src, &mut p.toks, &mut g.lex).is_some() { return (None, 0); }
     p.scratch.clear();
     let tab_rt: &'static [isize] = TAB_RT.get_or_init(|| unpack_ints(TABS_RT));
-    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), ${measureOn(ir) ? 'mo: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0 };
+    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), ${measureOn(ir) ? 'mo: Vec::new(), ' : ''}${ir.container ? 'mks: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0 };
     let ok = rv.ri_rule(${ruleIdOf(ar, ir.entry)}, depth) && rv.p.pos == rv.p.toks.len();
     let steps = rv.steps;
     if !ok { return (None, steps); }
@@ -4430,7 +4437,7 @@ function recoveryRegionRust(ir: ParserIR, shared: SharedAlgorithms, verify: bool
   return `
 // ---- recovery: the emit option { recovery: true }; generated from src/ir/recovery-family.ts (shared by the TS / Go / Rust targets) ----
 #[derive(Clone, Copy)]
-struct Diag { kind: isize, off: isize, end: isize, rel_off: isize, rel_end: isize, arg: isize }
+struct Diag { kind: isize, off: isize, end: isize, rel_off: isize, rel_end: isize, arg: isize${hasTagRepairs(ir) ? ', txt_off: isize, txt_end: isize' : ''} }
 // The recovery interpreter's best longest-match candidate so far (recovery-family.ts BEST).
 struct BestCand { pos: isize, off: isize, won: isize, form: isize, tail: isize, capped: isize, h0: isize, hb: isize, t0: isize }
 // The words of a repair's message: a literal's text (by lid), a token kind's name, a rule's name.
@@ -4460,7 +4467,7 @@ fn lex_diagnostics(src: &str, toks: &[Tok], flags: &[isize]) -> Vec<Diagnostic> 
     let u = lex_diags(src, toks, flags);
     let mut out = Vec::new();
     let mut i = 0;
-    while i + 3 < u.len() { out.push(diagnostic_of(src, Diag { kind: u[i + 3], off: u[i], end: u[i + 1], rel_off: -1, rel_end: -1, arg: u[i + 2] })); i += 4; }
+    while i + 3 < u.len() { out.push(diagnostic_of(src, Diag { kind: u[i + 3], off: u[i], end: u[i + 1], rel_off: -1, rel_end: -1, arg: u[i + 2]${hasTagRepairs(ir) ? ', txt_off: -1, txt_end: -1' : ''} })); i += 4; }
     out
 }
 ${REC_ROWS_RS ? `/// validate, any table of a total document (a recovered tree's too): the rows in pre-order, a top row not before the
@@ -4786,13 +4793,13 @@ fn recover_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, lexd: Vec<Diag
     p.look_reset();
     p.capped = false; p.form = 0; p.tail = false; p.ctx = 0;
     let tab_rt: &'static [isize] = TAB_RT.get_or_init(|| unpack_ints(TABS_RT));
-    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), ${measureOn(ir) ? 'mo: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0 };
+    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), ${measureOn(ir) ? 'mo: Vec::new(), ' : ''}${ir.container ? 'mks: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0 };
     rv.ri_total();
     if rv.p.scratch.len() != 1 { panic!("the builder kept no node for the root rule of a recovered parse (a Builder must return one for the entry rule)"); }
     let root = rv.p.scratch[0];
     let mut errs = Vec::new();
     let mut i = ${RM_DIAGS};
-    while i + 2 < rv.rm.len() { errs.push(diagnostic_of(src, repair_diag(&rv.p.toks, rv.rm[i], rv.rm[i + 1] as usize, rv.rm[i + 2] as usize))); i += 3; }
+    while i + 2 < rv.rm.len() { errs.push(diagnostic_of(src, repair_diag(&rv.p.toks, rv.rm[i], rv.rm[i + 1] as usize, rv.rm[i + 2]))); i += 3; }
     // in offset order, the lexer's first where both begin at one offset
     for d in lexd { let k = errs.iter().position(|x| x.off >= d.off).unwrap_or(errs.len()); errs.insert(k, d); }
     (Some(root), errs, (rv.steps, rv.rm[${RM_ATT}] as usize, rv.rm[${RM_AMAX}] as usize))

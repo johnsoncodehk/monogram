@@ -1037,3 +1037,22 @@ compaction renumbers the same way.
   driven: the runners' `batch-edit-session` reports only the last edit's state, so a per-edit check needs
   a runner mode that prints a state per batch, in the three printers' `emitRunner`. Trigger: the first
   mismatch the nightly finds in a Go or Rust document that a strict-document check would have found first.
+- The tag repairs of a markup grammar's recovery (`src/ir/recovery-family.ts`, "Repairs scoped by a tag") find
+  whether an end tag names an open container by a LINEAR scan of the open-container stack from the innermost
+  (`riMkOpenIs`, one `enMkIs` name compare per entry; the compares are not counted as steps). Cost: S stray end tags
+  on a stack of depth D take S x D compares; a chain of k unclosed containers closed by one ancestor's end tag
+  (`<a>` x k `<x>` `<b>` x k `</x>`) takes about k^2/2, each container scanning down to `x`. Exit: a depth limit in
+  the engine bounds D (and the native stack, below) and so the scan; a per-name count of open containers would make
+  it O(1) but needs a name key consistent with `lexMkSame` (one more extern per target). Trigger: the engine depth
+  limit lands (the lane on deep nesting overflowing the native stack: TS recovery overflows between 100 and 200
+  unclosed levels, the strict TS parse of 3,400 nested valid elements overflows, both on master too).
+- The same repairs bound a scope's attempts by its bars (RM_MAX_BARS = 32): rule (a), a tag that does not parse,
+  needs a bar inside each tag, so a scope with more than 32 malformed tags costs 33 attempts before its last
+  attempt, which makes every further one an `$error` without a bar of its own (`riMkLast`; measured, html,
+  `<a ="1">x</a>` x n: 33 attempts and 13,152 steps for n = 34 rising to 84,223 for n = 3,400, about 21 steps per
+  tag past the first 32). What remains: the 32 attempts before it are each a whole-scope attempt (constant in n, up
+  to 33 times one attempt's steps), and a damage that rule (a) does not cover (a failure outside any tag: text,
+  a comment) still ends in the totality fallback past 32 bars. Exit: attempts that keep the earlier attempts' work
+  (a repair placed once is not re-derived), the general form of the two repairs over delimited groups (brackets).
+  Trigger: a profile or report where a broken document with more than 32 damaged places shows the attempts' cost,
+  or the bracket form of the repairs is taken up.

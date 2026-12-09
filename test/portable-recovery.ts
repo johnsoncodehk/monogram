@@ -137,7 +137,12 @@ const RECOVERY_SINGLE_RECORD: Record<string, [number, number]> = {
 // mutants both draws hold, 32 (vuetpl) and 14 (vuesfc) stay in the denominator with the same verdicts (7 and 3 SINGLE);
 // 4 leave it because they are accepted now: `<a #default"p">`, `<a @="x" :"x" …>`, `<template :lang"x">` (Vue: no
 // error, the same reading), `<a @ click=/ "x">` (Vue: error 17, the name `"x"` its reading too); typescript, go, rust alike.
-  html: [16, 33], wholeentry: [10, 11], prattentry: [4, 6], emptyentry: [2, 3], indentframe: [7, 10], yaml: [4, 22], nestedentry: [9, 14], vuetpl: [10, 52], vuesfc: [3, 14],
+// html 16/33 -> 18/34, vuetpl 10/52 -> 15/52 (land/tag-scoped-repair, the tag repairs: recovery-family.ts "Repairs scoped by a
+// tag"). html: master already measured 18/34 (the record was not raised when the draw moved; same mutants, same verdicts
+// on this branch). vuetpl: five one-token mutants gain SINGLE, none loses it: four with the end tag's `>` deleted at the
+// end of input (`<a .></a`: master the whole text one `$error`, or a start tag skipped and two more repairs; now
+// `expected '>'` alone) and `…<i :a="b">{{ z }}</i/ >` (master the start tag `$error` and the `/`; now the `/` alone); vuesfc unchanged 3/14 (typescript, go and rust alike).
+  html: [18, 34], wholeentry: [10, 11], prattentry: [4, 6], emptyentry: [2, 3], indentframe: [7, 10], yaml: [4, 22], nestedentry: [9, 14], vuetpl: [15, 52], vuesfc: [3, 14],
 };
 const FARTHEST_HINT = / \[farthest: offset (\d+) near [\s\S]*\]$/;
 // P10 EXPECTED-FAIL on `$missing`-only repairs, by class. GREEDY CAPTURE: the repair is right by
@@ -374,6 +379,13 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
       const got = r.total([src])[0]!.errors.map((e) => [e[0], e[1], e[2]]);
       if (JSON.stringify(got) !== JSON.stringify(diags)) bad.push(`repair: ${JSON.stringify(src)} gives ${JSON.stringify(got)}, expected ${JSON.stringify(diags)}`);
     }
+    const scale = SCALE_CASES[c.grammar] ?? [];
+    if (scale.length) r.total(scale.map(([, src]) => src)).forEach((t, j) => {
+      const [what, src, att, nd, k] = scale[j]!, toks = tokenize(src).length, perTok = t.steps / (toks + 1);
+      const top = t.cst === undefined ? [] : (JSON.parse(t.cst) as CstNode).children ?? [];
+      console.log(`  ${c.grammar}/${r.label}: scale ${what} (${toks} tokens): ${t.attempts} attempts, ${t.errors.length} diagnostics, ${t.steps} steps = ${perTok.toFixed(3)} per token (record ${k}; the gate's bound ${INTERP_K * t.attempts * portableIR(grammar).rules.length})`);
+      if (t.attempts !== att || t.errors.length !== nd || perTok > k || top.some((x) => x.rule === '$error')) bad.push(`scale ${what}: ${t.attempts} attempts, ${t.errors.length} diagnostics, ${perTok.toFixed(3)} steps per token${top.some((x) => x.rule === '$error') ? ', a top-level $error' : ''}; pinned ${att}, ${nd}, at most ${k}`);
+    });
     const sc = SINGLE_CASES[c.grammar] ?? [];
     if (sc.length) r.total(sc.map(([src]) => src)).forEach((t, j) => {
       const [src, want] = sc[j]!, got = isSingle(t);
@@ -518,6 +530,22 @@ const DAMAGE_CASES: Record<string, [string, string, number, number, boolean][]> 
 // The contract (recovery-contract.ts) measures whether a repair is valid, not whether a better one
 // was there; these pin the better one where a cheaper valid repair once won.
 const REPAIR_CASES: Record<string, [string, [number, number, string][]][]> = {
+  // The tag repairs (recovery-family.ts "Repairs scoped by a tag"): each was the whole text one `$error` before them.
+  html: [
+    // (a) a tag that does not parse is one `$error` in its element's place (its end tag is then stray: (c))
+    ['<div><a ="1">x</a><p>b</p></div>', [[5, 13, "unexpected '<'"], [14, 18, "unexpected '<'"]]],
+    // (b) a missing end tag is supplied at the end of input, one `$missing` each, named as the grammar writes it
+    ['<div><span>x', [[12, 12, "expected '</span>'"], [12, 12, "expected '</div>'"]]],
+    // (c) an end tag naming no open element is one `$error`; (b) at the end of input
+    ['<a>x</b>', [[4, 8, "unexpected '<'"], [8, 8, "expected '</a>'"]]],
+    ['<div>a</i>b</div>', [[6, 10, "unexpected '<'"]]],
+  ],
+  vuetpl: [
+    // (b) at an end tag naming an open ancestor
+    ['<div><p>a<b>u</div>', [[13, 13, "expected '</b>'"], [13, 13, "expected '</p>'"]]],
+    // (a) a directive's damage: the tag one `$error`, the content and the next element kept
+    ['<div><p v-if= :a.="x">{{ a + b }}</p><b>u</b></div>', [[5, 22, "unexpected '<'"], [33, 37, "unexpected '<'"]]],
+  ],
   wholeentry: [
     // The entry matches `a:` short and leaves `(b`; the attempt that stops there recorded a failure
     // farther on, the missing ')' at the end: that is the repair, not `(b` as a trailing `$error`
@@ -538,6 +566,24 @@ const REPAIR_CASES: Record<string, [string, [number, number, string][]][]> = {
     // text put in its place is that token (supplied, the repair
     // here was `expected Num`, `expected Dedent`, then ` x: ]` extra).
     ['- a\n- b\n\n x: ]', [[10, 14, "unexpected 'x'"]]],
+  ],
+};
+
+// The tag repairs at scale (recovery-family.ts "Repairs scoped by a tag"), for every runner: [what, input, attempts,
+// diagnostics, steps per token]. Each catches a cost that grows with the damage where it must not: (stray) every stray
+// end tag needing a bar of its own again (the prototype: 34 stray end tags, 33 attempts and 5,152 steps, then the
+// whole text one `$error`); (unclosed) a supplied end tag per level of nesting costing more than its level (attempts
+// multiplying, or the open-container lookup turned into steps); (malformed) more malformed tags than bars ending in the
+// totality fallback again, or the eager last attempt (riMkLast) growing faster than the tags. The attempts and the
+// diagnostics are exact; the steps per token ((tokens + 1) of the oracle lexer) may not rise above the record (measured
+// on land/tag-scoped-repair, every target alike), which lies far under the gate's bound INTERP_K x attempts x rules;
+// none of them may end in a top-level `$error`. The depth of the unclosed shape is one every target parses without
+// exhausting its native stack (the TS target's recovery overflows between 100 and 200 levels: owed, docs/REGIONS.md).
+const SCALE_CASES: Record<string, [string, string, number, number, number][]> = {
+  html: [
+    ['stray', '<div>' + 'x</i>'.repeat(340) + '</div>', 2, 340, 1.42],
+    ['unclosed', '<main>' + '<b>'.repeat(40) + 'x</main>', 3, 40, 17.06],
+    ['malformed', '<div>' + '<a ="1">x</a>'.repeat(100) + '</div>', 33, 200, 14.81],
   ],
 };
 
@@ -576,9 +622,11 @@ const SINGLE_CASES: Record<string, [string, boolean, string][]> = {
     ['a: 1\nb: ]\nc: 3', false, 'expected local: `]` is extra; today a trailing `$error` over `] c: 3`'],
   ],
   html: [
-    ['<p>a</p><div <p>b</p>', false, "expected local: the missing '>' of `<div`; today a fallback over `<div <p>`, then the `/` of `</p>` skipped"],
-    ['<a href=x>t</b></a><p>c</p>', false, 'expected local: the stray `</b>` skipped; today a fallback over `<a href=x>` and three repairs after it'],
-    ['<div><p>a</p></span></div>', false, 'expected local: the stray `</span>` skipped; today a fallback over `<div>` and four repairs after it'],
+    ['<p>a</p><div <p>b</p>', false, "expected local: the missing '>' of `<div`; today `<div $error(<) Attr(p)>` (the lexer's one tag), `</p>` stray, `</div>` supplied: 3 diagnostics"],
+    // The two below are the local repair a reader expects since the tag repairs (the stray end tag one `$error`, the
+    // only diagnostic), not SINGLE by the measure: the `$error` holds the end tag's four tokens.
+    ['<a href=x>t</b></a><p>c</p>', false, 'local: the stray `</b>` one `$error` (was a fallback over `<a href=x>` and three repairs after it)'],
+    ['<div><p>a</p></span></div>', false, 'local: the stray `</span>` one `$error` (was a fallback over `<div>` and four repairs after it)'],
   ],
 };
 
