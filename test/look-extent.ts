@@ -191,8 +191,8 @@ function tsProbeSource(lib: string): string {
   if (n !== 1) throw new Error(`probe: expected the Doc object (1 hook), found ${n}`);
   const id = (o: string) => `(st.tb[${o} + 8]! & ${(1 << SITE_WORD_SHIFT) - 1})`;
   return lib.split(hook).join(`${hook}
-    __entries(): [number, number, number][] { const out: [number, number, number][] = []; if (st.tb !== null) for (let r = 0, o = 0; r < st.th.length; r++, o += ${SITE_W}) if (${id('o')} === ${ENTRY_GID} || ${id('o')} === ${ENTRY_HEAD_GID}) out.push([st.tb[o]!, st.tb[o + 1]!, st.tb[o + 2]!]); return out; },
-    __nested(w: boolean): [number, number, number, number, string][] { const out: [number, number, number, number, string][] = []; if (st.tb !== null) for (let r = 0, o = 0; r < st.th.length; r++, o += ${SITE_W}) if (${id('o')} !== 0 && ${id('o')} !== ${ENTRY_GID} && ${id('o')} !== ${ENTRY_HEAD_GID}) out.push([st.tb[o]!, st.tb[o + 1]!, st.tb[o + 2]!, st.tb[o + 8]!, w ? '' : JSON.stringify(st.th[r])]); return out; },`) + TS_PROBE_ROWS;
+    __entries(): [number, number, number][] { const out: [number, number, number][] = []; if (st.tb !== null) for (let r = 0, o = 0; r < st.th.length; r++, o += ${SITE_W}) if (${id('o')} === ${ENTRY_GID} || ${id('o')} === ${ENTRY_HEAD_GID}) { const z = st.tb[o]! < 0 ? st.n : 0; out.push([st.tb[o]! + z, st.tb[o + 1]! + z, st.tb[o + 2]! + z]); } return out; },
+    __nested(w: boolean): [number, number, number, number, string][] { const out: [number, number, number, number, string][] = []; if (st.tb !== null) for (let r = 0, o = 0; r < st.th.length; r++, o += ${SITE_W}) if (${id('o')} !== 0 && ${id('o')} !== ${ENTRY_GID} && ${id('o')} !== ${ENTRY_HEAD_GID}) { const z = st.tb[o]! < 0 ? st.n : 0; out.push([st.tb[o]! + z, st.tb[o + 1]! + z, st.tb[o + 2]! + z, st.tb[o + 8]!, w ? '' : JSON.stringify(st.th[r])]); } return out; },`) + TS_PROBE_ROWS;
 }
 const GO_PROBE = `package main
 
@@ -261,14 +261,14 @@ const goProbe = (src: string): string => {
 func rowsOf(st *siteDoc, ok bool) string {
 	if !ok { return "-" }
 	parts := []string{}
-	for r := range st.th { o := r * ${SITE_W}; if id := ${id('o')}; id == ${ENTRY_GID} || id == ${ENTRY_HEAD_GID} { parts = append(parts, fmt.Sprintf("%d,%d,%d", st.tb[o], st.tb[o+1], st.tb[o+2])) } }
+	for r := range st.th { o := r * ${SITE_W}; if id := ${id('o')}; id == ${ENTRY_GID} || id == ${ENTRY_HEAD_GID} { z := int32(0); if st.tb[o] < 0 { z = int32(st.n) }; parts = append(parts, fmt.Sprintf("%d,%d,%d", st.tb[o]+z, st.tb[o+1]+z, st.tb[o+2]+z)) } }
 	return strings.Join(parts, ";")
 }
 func nestedOf(d *Doc) string {
 	st := &d.st
 	if d.Root() < 0 || !st.ok { return "" }
 	parts := []string{}
-	for r := range st.th { o := r * ${SITE_W}; if id := ${id('o')}; id != 0 && id != ${ENTRY_GID} && id != ${ENTRY_HEAD_GID} { parts = append(parts, fmt.Sprintf("%d,%d,%d,%d\\x1f%s", st.tb[o], st.tb[o+1], st.tb[o+2], st.tb[o+8], CstJSONWith(d.b, st.th[r]))) } }
+	for r := range st.th { o := r * ${SITE_W}; if id := ${id('o')}; id != 0 && id != ${ENTRY_GID} && id != ${ENTRY_HEAD_GID} { z := int32(0); if st.tb[o] < 0 { z = int32(st.n) }; parts = append(parts, fmt.Sprintf("%d,%d,%d,%d\\x1f%s", st.tb[o]+z, st.tb[o+1]+z, st.tb[o+2]+z, st.tb[o+8], CstJSONWith(d.b, st.th[r]))) } }
 	return strings.Join(parts, "\\x1e")
 }
 `;
@@ -308,19 +308,23 @@ fn main() {
 const rustProbe = (src: string): string => {
   if (!src.includes('\n    fn site_iter(') && !src.includes('\n    fn site(')) throw new Error('probe: the Rust parser has no reuse site (site_iter / site)');
   const id = (o: string) => `(st.tb[${o} + 8] & ${(1 << SITE_WORD_SHIFT) - 1})`;
+  // (a row after its edit holds its positions relative to the end, the table's n tokens: reuse-family.ts;
+  // a flat table, \`fn site_iter(\`, keeps absolute ones and has no n)
+  const zn = src.includes('\n    fn site_iter(') ? '0' : 'st.n as i32';
   return RUST_PROBE.replace('ENTS_D', 'rows_of(&d.st, d.root.is_some())') + `
 fn rows_of<H>(st: &Sites<H>, ok: bool) -> String {
     if !ok { return "-".to_string(); }
-    (0..st.th.len()).map(|r| r * ${SITE_W}).filter(|&o| { let id = ${id('o')}; id == ${ENTRY_GID} || id == ${ENTRY_HEAD_GID} }).map(|o| format!("{},{},{}", st.tb[o], st.tb[o + 1], st.tb[o + 2])).collect::<Vec<_>>().join(";")
+    (0..st.th.len()).map(|r| r * ${SITE_W}).filter(|&o| { let id = ${id('o')}; id == ${ENTRY_GID} || id == ${ENTRY_HEAD_GID} }).map(|o| { let z = if st.tb[o] < 0 { ${zn} } else { 0 }; format!("{},{},{}", st.tb[o] + z, st.tb[o + 1] + z, st.tb[o + 2] + z) }).collect::<Vec<_>>().join(";")
 }
 fn nested_of(d: &Doc<CstBuilder>) -> String {
     let st = &d.st;
     if d.root.is_none() || !st.ok { return String::new(); }
     (0..st.th.len()).filter(|&r| { let o = r * ${SITE_W}; let id = ${id('o')}; id != 0 && id != ${ENTRY_GID} && id != ${ENTRY_HEAD_GID} }).map(|r| {
         let o = r * ${SITE_W};
+        let z = if st.tb[o] < 0 { ${zn} } else { 0 };
         let mut j = String::new();
         write_json_arena(&d.b.nodes, &d.b.kids, &d.b.toks, st.th[r], &mut j);
-        format!("{},{},{},{}\\x1f{}", st.tb[o], st.tb[o + 1], st.tb[o + 2], st.tb[o + 8], j)
+        format!("{},{},{},{}\\x1f{}", st.tb[o] + z, st.tb[o + 1] + z, st.tb[o + 2] + z, st.tb[o + 8], j)
     }).collect::<Vec<_>>().join("\\x1e")
 }
 `;
