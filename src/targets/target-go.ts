@@ -1980,8 +1980,8 @@ type siteTab struct {
 	ra int${FLAT_SITES ? '' : `
 	iv, ad []int32
 	// (their first storage, in the engine: no allocation per edit until a list outgrows it)
-	ivBuf [256]int32
-	adBuf [1536]int32
+	ivBuf [512]int32
+	adBuf [4096]int32
 	rGa, rGr, rSufTok, rSd, rSb, rBase int${ENTRY_SITES ? '\n\trMarked int // the end of the furthest old block siteShift marked in this edit (siteAdopt\'s rest)' : ''}
 	rHint int // the old row after the last block adopted (siteSeek starts there)`}
 	rPrefix, rSuf, rTd, rBd int${REC_ROWS_GO ? `

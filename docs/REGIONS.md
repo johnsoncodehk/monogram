@@ -831,10 +831,15 @@ compaction renumbers the same way.
   the new text, made whole by the relex's `splice` (`src/ir/relex-family.ts`): Rust about 0.37 M
   instructions (glibc's `rep movsb`, which Callgrind counts per byte), Go about 0.035 M for the same
   374 KB; exit: a relex that lexes a text edited in place (the old text read only before the edit and
-  as the moved suffix). (2) The site-row take (`siteTakeRows` / `site_adopt`: the adopted rows copied
-  from the old table into the new one): Rust 0.77 M + 0.44 M `memcpy`, Go 1.34 M; exit: a table whose
-  kept rows are adopted where they are. Both are shared-layer changes, measured by the edit rows of the
-  profile. Trigger: the next edit-path lane.
+  as the moved suffix). (2) The site-row take (`siteTakeRows` / `site_adopt`): since
+  `land/row-table-in-place` the adopted rows are a plain copy (rows after the edit hold positions relative
+  to the text's end, so no row is shifted or marked, `src/ir/reuse-family.ts` POSITIONS), but the copy itself
+  remains: about 2.5% of a Go html-strict keystroke, Rust 0.44 M `memcpy` per keystroke (Callgrind, master
+  a6db3eb1); exit: a table whose kept rows stay where they are (splice in place; the old table must stay
+  readable for the recovering parse after a failed strict one). Trigger: (c) measured on CI (the
+  `land/row-table-in-place` profile); decide the splice then. The flat entry family (`entrySiteFns`: envtpl,
+  envspec, calc) still shifts its suffix rows. Both are shared-layer changes, measured by the edit rows of the
+  profile.
 - A rule call outside a repetition is a reuse site when its callee is a site callee already (a rule
   some repetition calls: `planSites`, the `cross` pass): the row stands for the callee's parse at its
   token under its key, whoever calls it, so a node that changes level between two parses (html /

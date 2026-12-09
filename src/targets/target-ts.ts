@@ -1497,7 +1497,7 @@ ${FLAT_SITES ? '' : `// The old table's zones (reuse-family.ts siteZone: rows [0
 // the stamp before its first (_rBase, reuse-family.ts siteAdopted).
 let _rGa = 0, _rGr = 0, _rSufTok = 1 << 30, _rSd = 0, _rSb = 0, _rBase = 0;
 // (typed lists with their lengths: no allocation per edit; grown, rarely, by _grow)
-let _sIv = new Int32Array(256), _sIvN = 0, _ad = new Int32Array(1536), _adN = 0;
+let _sIv: Int32Array = new Int32Array(512), _sIvN = 0, _ad: Int32Array = new Int32Array(4096), _adN = 0;
 function _grow(a: Int32Array, need: number): Int32Array { const b = new Int32Array(Math.max(need, a.length * 2)); b.set(a); return b; }
 function _ivIns(i: number, lo: number, hi: number): void {
   if (_sIvN + 2 > _sIv.length) _sIv = _grow(_sIv, _sIvN + 2);
