@@ -1,5 +1,5 @@
 // ---- edit-session driver (appended to the emitted library, emitted with total parsing) ----
-// edit-tail <open|keys> <doc|total> <file> <at> <rounds> <typed>: one edit session of
+// edit-tail <open|keys> <doc|total> <file> <at> <rounds> <open> <typed>: one edit session of
 // test/bench-targets/edit-sessions.ts through the Rust target's document, the same edits as
 // test/bench-targets/go-edit.go (which says what `open` and `keys` measure). Callgrind collects
 // exactly the #[inline(never)] function of the mode (--toggle-collect=*mono_edit_keys* or
@@ -78,13 +78,15 @@ fn mono_edit_keys(d: &mut EditDoc, at: usize, rounds: usize, typed: &str) -> usi
 
 fn edit_main() {
     let args: Vec<String> = std::env::args().collect();
-    if args.len() != 7 {
-        eprintln!("usage: edit-tail <open|keys> <doc|total> <file> <at> <rounds> <typed>");
+    if args.len() != 8 {
+        eprintln!("usage: edit-tail <open|keys> <doc|total> <file> <at> <rounds> <open> <typed>");
         std::process::exit(2);
     }
-    let (mode, kind, path, typed) = (args[1].as_str(), args[2].as_str(), args[3].as_str(), args[6].as_str());
+    let (mode, kind, path, typed) = (args[1].as_str(), args[2].as_str(), args[3].as_str(), args[7].as_str());
     let at: usize = args[4].parse().unwrap();
     let rounds: usize = args[5].parse().unwrap();
+    let open_n: usize = args[6].parse().unwrap();
+    assert!(open_n > 0 && open_n < typed.len(), "open is a count of typed characters inside the session");
     assert!(kind == "doc" || kind == "total", "kind is doc or total");
     let text = std::fs::read_to_string(path).unwrap();
     let (d, n) = match mode {
@@ -94,8 +96,11 @@ fn edit_main() {
             (d, n)
         }
         "open" => {
-            let half = format!("{}{}{}", &text[..at], &typed[..typed.len() / 2], &text[at..]);
-            (mono_edit_open(kind, half), 0)
+            let state = format!("{}{}{}", &text[..at], &typed[..open_n], &text[at..]);
+            let d = mono_edit_open(kind, state);
+            // (a state of the other kind is refused: edit-sessions.ts)
+            assert!(d.ok() == (kind == "doc"), "the open state is accepted={}, not a state of a {} session", d.ok(), kind);
+            (d, 0)
         }
         _ => panic!("unknown mode {}", mode),
     };

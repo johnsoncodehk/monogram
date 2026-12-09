@@ -1,14 +1,15 @@
 package main
 
-// go-edit <open|keys> <doc|total> <file> <at> <rounds> <typed>: one edit session of
+// go-edit <open|keys> <doc|total> <file> <at> <rounds> <open> <typed>: one edit session of
 // test/bench-targets/edit-sessions.ts through the Go target's document, under Callgrind
 // (test/bench-rust-profile/run.sh, phase edit-sessions), collection toggled on and off around the
 // measured part by a client request (vg_amd64.s; go-main.go says why a request and not
 // --toggle-collect, and why the build tag and environment run.sh gives it).
 //   keys: the document opened on the file (not measured), then every keystroke of the session (typed
 //         at <at> one character per edit, deleted again one per edit, <rounds> times) measured.
-//   open: the document of the same kind opened on the text half way through the first round (the
-//         first half of <typed> inserted): what the session's edits stand in for, a fresh parse.
+//   open: the document of the same kind opened on the session's open state (the first <open> characters
+//         of <typed> inserted): what the session's edits stand in for, a fresh parse. A state of the other
+//         kind (accepted for a total document, rejected for a strict one) panics: edit-sessions.ts says why.
 // Prints "<ACCEPT|REJECT> keys=<n> mallocs=<n> bytes=<n>": ACCEPT when the document's last text has a tree
 // and no diagnostic;
 // mallocs / bytes are the heap objects and bytes allocated inside the measured part
@@ -91,16 +92,17 @@ func growStack(n int) byte {
 
 func main() {
 	sink = growStack(256)
-	if len(os.Args) != 7 {
-		fmt.Fprintln(os.Stderr, "usage: go-edit <open|keys> <doc|total> <file> <at> <rounds> <typed>")
+	if len(os.Args) != 8 {
+		fmt.Fprintln(os.Stderr, "usage: go-edit <open|keys> <doc|total> <file> <at> <rounds> <open> <typed>")
 		os.Exit(2)
 	}
-	mode, kind, path, typed := os.Args[1], os.Args[2], os.Args[3], os.Args[6]
+	mode, kind, path, typed := os.Args[1], os.Args[2], os.Args[3], os.Args[7]
 	at, err1 := strconv.Atoi(os.Args[4])
 	rounds, err2 := strconv.Atoi(os.Args[5])
+	openN, err3 := strconv.Atoi(os.Args[6])
 	b, err := os.ReadFile(path)
-	if err != nil || err1 != nil || err2 != nil || (kind != "doc" && kind != "total") {
-		panic(fmt.Sprint("bad arguments ", os.Args[1:], err, err1, err2))
+	if err != nil || err1 != nil || err2 != nil || err3 != nil || openN <= 0 || openN >= len(typed) || (kind != "doc" && kind != "total") {
+		panic(fmt.Sprint("bad arguments ", os.Args[1:], err, err1, err2, err3))
 	}
 	text := string(b)
 	var ms0, ms1 runtime.MemStats
@@ -113,10 +115,13 @@ func main() {
 		n = measuredKeys(d, at, rounds, typed)
 		runtime.ReadMemStats(&ms1)
 	case "open":
-		half := text[:at] + typed[:len(typed)/2] + text[at:]
+		state := text[:at] + typed[:openN] + text[at:]
 		runtime.ReadMemStats(&ms0)
-		d = measuredOpen(kind, half)
+		d = measuredOpen(kind, state)
 		runtime.ReadMemStats(&ms1)
+		if d.ok() != (kind == "doc") {
+			panic(fmt.Sprintf("the open state is accepted=%v, not a state of a %s session", d.ok(), kind))
+		}
 	default:
 		panic("unknown mode " + mode)
 	}
