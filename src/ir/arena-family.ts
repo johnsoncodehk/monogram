@@ -1,16 +1,26 @@
-// Arena family: the compaction of a document's arena when its reclaim rule fires (Go and Rust: the
-// TypeScript target has no arena), authored once in arena.algo.ts (algo-TS) and printed as methods of
-// each target's receiver over its arena, its forwarding list and the document's old rows (the externs:
-// each target's own, as its arena and its Node are). This module instantiates it.
+// Arena family: the compaction of a document's arena when its reclaim rule fires, and the walks over a finished
+// tree (the reclaim rule's counts, the move of an adopted subtree, the JSON dump), for Go and Rust (the TypeScript
+// target has no arena: its tree is objects), authored once in arena.algo.ts (algo-TS) and printed as methods of
+// each target's receiver over its arena, its forwarding list, the document's old rows, the walk stack, the marks
+// and the dump's text (the externs: each target's own, as its arena and its Node are). This module instantiates it.
 
 import { type Fn, type Lowering, printFns } from './algo-ir.ts';
 import * as AR from './arena.algo.gen.ts';
 
+// The arena as every printing reads it.
+const ARENA = [AR.arKidStart(), AR.arKidCount(), AR.arKid(), AR.arKidSet()];
 export const ARENA_EXTERNS: Fn[] = [
-  AR.arKidStart(), AR.arKidCount(), AR.arKid(), AR.arKidSet(), AR.arKidsDown(), AR.arMove(), AR.arCut(),
+  ...ARENA, AR.arKidsDown(), AR.arMove(), AR.arCut(),
   AR.fwdOpen(), AR.fwdAt(), AR.fwdSet(), AR.rowCount(), AR.rowKind(), AR.rowNode(), AR.rowNodeSet(), AR.arCheck(),
 ];
+const WALK = [AR.wkLen(), AR.wkPush(), AR.wkAt(), AR.wkSet(), AR.wkCut()];
+export const WALK_EXTERNS: Fn[] = [...ARENA, ...WALK, AR.lvMark(), AR.lvMarked(), AR.arShiftNode(), AR.arShiftLeaf()];
+export const JSON_EXTERNS: Fn[] = [...ARENA, ...WALK, AR.jsOpen(), AR.jsLeaf(), AR.jsComma(), AR.jsClose()];
 
-export function emitArenaFamily(L: Lowering): string {
-  return printFns(L, [AR.arCompact(), ...ARENA_EXTERNS], [], [], [], (f) => f.method === true, false);
-}
+const methods = (L: Lowering, fns: Fn[], externs: Fn[]): string => printFns(L, [...fns, ...externs], [], [], [], (f) => f.method === true, false);
+// The compaction.
+export const emitArenaFamily = (L: Lowering): string => methods(L, [AR.arCompact()], ARENA_EXTERNS);
+// The reclaim rule's counts (arLive, arLiveOld) and the move of an adopted subtree (arShift).
+export const emitWalkFamily = (L: Lowering): string => methods(L, [AR.arLive(), AR.arLiveOld(), AR.arShift()], WALK_EXTERNS);
+// The JSON dump (arJson).
+export const emitJsonFamily = (L: Lowering): string => methods(L, [AR.arJson()], JSON_EXTERNS);

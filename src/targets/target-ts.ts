@@ -1541,7 +1541,8 @@ function _adopt(r: number, rid: number): void {
     if (tb[q + 8] !== 0) ra++;
     if (kind === 3) { th[i] = null; continue; }` : ''}
     let h = oh[o];
-    if (moved && kind !== 0) h = kind === 1 ? _builder.shift!(h, _rBd, _rTd) : (h as any[]).map((x) => _builder.shift!(x, _rBd, _rTd));
+    // (the stack's top published first: the CST builder's shift walks on the child stack above it)
+    if (moved && kind !== 0) { _n = n; h = kind === 1 ? _builder.shift!(h, _rBd, _rTd) : (h as any[]).map((x) => _builder.shift!(x, _rBd, _rTd)); }
     th[i] = h;${ENTRY_MULTI ? '' : `
     if (tb[q + 2]! > look) look = tb[q + 2]!;`}
     hs[n++] = h;
@@ -1607,7 +1608,8 @@ function _adopt(r: number, rid: number, run: boolean${REC_ROWS ? ', lim = 0x7fff
   for (let i = tn, q = tb0; i < tn + count; q = i * ${SITE_W}) {
     const kind = tb[q + 9]! & 3;
     let h = th[i];${ENTRY_SITES ? `
-    if (shiftTop && kind !== 0) th[i] = h = kind === 1 ? _builder.shift!(h, _rBd, _rTd) : (h as any[]).map((x) => _builder.shift!(x, _rBd, _rTd));` : ''}
+    // (the stack's top published first: the CST builder's shift walks on the child stack above it)
+    if (shiftTop && kind !== 0) { _n = n; th[i] = h = kind === 1 ? _builder.shift!(h, _rBd, _rTd) : (h as any[]).map((x) => _builder.shift!(x, _rBd, _rTd)); }` : ''}
     if (tb[q + 2]! + dt > look) look = tb[q + 2]! + dt;
     hs[n++] = h;
     sp[sl] = tb[q + 4]! + db; sp[sl + 1] = tb[q + 5]! + db; sp[sl + 2] = tb[q]! + dt; sp[sl + 3] = tb[q + 6]! + db; sp[sl + 4] = tb[q + 7]! + db; sp[sl + 5] = kind;
@@ -1997,10 +1999,26 @@ function rowsAbs(tb: Int32Array, rows: number, n: number, ln: number): Int32Arra
   }
   return out;
 }
-` : ''}${SITES ? `function shiftSubtree(n: Cst, byteDelta: number, tokDelta: number): void {
+` : ''}${SITES ? `// An adopted subtree moved in place. A loop, not a recursion: a tree is as deep as its text makes it (\`1+1+…+1\` is
+// a left-nested chain built by a loop). Its stack is the child stack _hs above its top _n, two entries per node
+// entered (its children and the next one's index), so it reuses the parse's memory (a shift runs inside a parse,
+// whose _hs.fill clears it; a caller that fills slots above _n publishes its top first). (Not
+// src/ir/arena-family.ts's arShift: this target's tree is objects, not an arena.)
+function shiftSubtree(n: Cst, byteDelta: number, _tokDelta: number): void {
   n.offset += byteDelta;
   n.end += byteDelta;
-  if ('children' in n) for (const c of n.children) shiftSubtree(c, byteDelta, tokDelta);
+  if (!('children' in n)) return;
+  let t = _n;
+  _hs[t] = n.children; _hs[t + 1] = 0; t += 2;
+  while (t > _n) {
+    const kids = _hs[t - 2] as Cst[], i = _hs[t - 1] as number;
+    if (i === kids.length) { t -= 2; continue; }
+    _hs[t - 1] = i + 1;
+    const c = kids[i]!;
+    c.offset += byteDelta;
+    c.end += byteDelta;
+    if ('children' in c) { _hs[t] = c.children; _hs[t + 1] = 0; t += 2; }
+  }
 }
 ` : ''}${REC_ROWS ? `// validate, any table (a recovered tree's, a grammar's without an entry group): the rows in pre-order, a top row not
 // before the end of the one before it, a row's sub-rows (the rows after it) inside it, a one-handle row's node in the

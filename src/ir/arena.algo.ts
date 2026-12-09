@@ -117,3 +117,159 @@ export function arCompact(root: int): int {
   arCut(j, k);
   return nr;
 }
+
+/* ── The tree walks (Go and Rust): the reclaim rule's counts, the move of an adopted subtree, the JSON dump.
+   A tree is as deep as its text makes it (`1+1+…+1` is a left-nested chain built by a loop), so no walk recurses on
+   the native stack: each is a loop over an explicit stack of FRAMES, two ints per node entered (its next kid slot
+   and its end slot), so the stack holds twice the tree's depth whatever the kids' count. The stack is the target's
+   (wkLen / wkPush / wkAt / wkSet / wkCut): a walk starts at the stack's length and leaves it there, so it runs on
+   top of a stack in use (the parse's scratch, which a walk during a parse finds part-filled) and reuses its memory. */
+// @method @reads
+export declare function wkLen(): int;
+// @method
+export declare function wkPush(x: int): void;
+// @method @reads
+export declare function wkAt(i: int): int;
+// @method
+export declare function wkSet(i: int, x: int): void;
+// @method
+export declare function wkCut(n: int): void;
+/* The reclaim rule's marks: node i marked (an old node the new tree holds), and whether it is. */
+// @method
+export declare function lvMark(i: int): void;
+// @method @reads
+export declare function lvMarked(i: int): bool;
+/* The move of an adopted subtree: node i's positions moved by the deltas, and a leaf handle's token moved
+   (the handle it becomes). */
+// @method
+export declare function arShiftNode(i: int, byteDelta: int, tokDelta: int): void;
+// @method @reads
+export declare function arShiftLeaf(h: int, tokDelta: int): int;
+/* The JSON dump's text: a node opened (its rule and the children's `[`), a leaf, the comma between two
+   children, a node closed (`]` and its span). */
+// @method
+export declare function jsOpen(i: int): void;
+// @method
+export declare function jsLeaf(h: int): void;
+// @method
+export declare function jsComma(): void;
+// @method
+export declare function jsClose(i: int): void;
+
+// The nodes and kid slots of the tree under root, its nodes below nb not entered but marked (nb 0: the whole tree).
+// @method
+export function arLive(root: int, nb: int): [int, int] {
+  let n: int = 1;
+  let k: int = arKidCount(root);
+  let base: int = wkLen();
+  wkPush(arKidStart(root));
+  wkPush(arKidStart(root) + arKidCount(root));
+  while (wkLen() > base) {
+    let t: int = wkLen() - 2;
+    let s: int = wkAt(t);
+    if (s === wkAt(t + 1)) {
+      wkCut(t);
+    } else {
+      wkSet(t, s + 1);
+      let c: int = arKid(s);
+      if (c >= 0) {
+        if (c < nb) {
+          lvMark(c);
+        } else {
+          n = n + 1;
+          k = k + arKidCount(c);
+          wkPush(arKidStart(c));
+          wkPush(arKidStart(c) + arKidCount(c));
+        }
+      }
+    }
+  }
+  return [n, k];
+}
+
+// The nodes and kid slots of the tree under root outside its marked nodes.
+// @method
+export function arLiveOld(root: int): [int, int] {
+  if (lvMarked(root)) return [0, 0];
+  let n: int = 1;
+  let k: int = arKidCount(root);
+  let base: int = wkLen();
+  wkPush(arKidStart(root));
+  wkPush(arKidStart(root) + arKidCount(root));
+  while (wkLen() > base) {
+    let t: int = wkLen() - 2;
+    let s: int = wkAt(t);
+    if (s === wkAt(t + 1)) {
+      wkCut(t);
+    } else {
+      wkSet(t, s + 1);
+      let c: int = arKid(s);
+      if (c >= 0 && !lvMarked(c)) {
+        n = n + 1;
+        k = k + arKidCount(c);
+        wkPush(arKidStart(c));
+        wkPush(arKidStart(c) + arKidCount(c));
+      }
+    }
+  }
+  return [n, k];
+}
+
+// The subtree at h moved by the deltas, in place: its handle (a leaf's is a new one).
+// @method
+export function arShift(h: int, byteDelta: int, tokDelta: int): int {
+  if (h < 0) return arShiftLeaf(h, tokDelta);
+  arShiftNode(h, byteDelta, tokDelta);
+  let base: int = wkLen();
+  wkPush(arKidStart(h));
+  wkPush(arKidStart(h) + arKidCount(h));
+  while (wkLen() > base) {
+    let t: int = wkLen() - 2;
+    let s: int = wkAt(t);
+    if (s === wkAt(t + 1)) {
+      wkCut(t);
+    } else {
+      wkSet(t, s + 1);
+      let c: int = arKid(s);
+      if (c < 0) {
+        arKidSet(s, arShiftLeaf(c, tokDelta));
+      } else {
+        arShiftNode(c, byteDelta, tokDelta);
+        wkPush(arKidStart(c));
+        wkPush(arKidStart(c) + arKidCount(c));
+      }
+    }
+  }
+  return h;
+}
+
+// The tree under root as JSON, in pre-order.
+// @method @cold
+export function arJson(root: int): void {
+  jsOpen(root);
+  let base: int = wkLen();
+  wkPush(arKidStart(root));
+  wkPush(arKidStart(root) + arKidCount(root));
+  // (a frame's node is the one whose kid range ends at its end slot: closed when its range is done)
+  wkPush(root);
+  while (wkLen() > base) {
+    let t: int = wkLen() - 3;
+    let s: int = wkAt(t);
+    if (s === wkAt(t + 1)) {
+      jsClose(wkAt(t + 2));
+      wkCut(t);
+    } else {
+      if (s > arKidStart(wkAt(t + 2))) jsComma();
+      wkSet(t, s + 1);
+      let c: int = arKid(s);
+      if (c < 0) {
+        jsLeaf(c);
+      } else {
+        jsOpen(c);
+        wkPush(arKidStart(c));
+        wkPush(arKidStart(c) + arKidCount(c));
+        wkPush(c);
+      }
+    }
+  }
+}
