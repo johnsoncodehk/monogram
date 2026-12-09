@@ -127,7 +127,7 @@ impl<H: Copy> Sites<H> {
 ${shared.siteFamily(ir).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
     /// Before a document's parse: it records a table, and (adopt, and the document has one) takes
     /// nodes from the document's for the edit given.
-    fn begin(&mut self, adopt: bool, prefix: usize, suf: usize, td: isize, bd: isize) {
+    fn begin(&mut self, adopt: bool, prefix: usize, suf: usize, td: isize, bd: isize, _new_n: usize, _new_len: usize) {
         std::mem::swap(&mut self.tb, &mut self.ob);
         std::mem::swap(&mut self.th, &mut self.oh);
         self.adopt = adopt && self.ok;
