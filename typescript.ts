@@ -223,7 +223,7 @@ const Type = rule($ => {
     // `\`${B}\\u\``, `\`${B}\\01\`` and `let a: \`${B}\\u\`` are errors 1125 / 1487), one without
     // substitutions is not (`type A = \`\\u\``, `\`\\01\``, `\`\\u{110000}\`` and `let a: \`\\x1\`` parse):
     // tsc reads that token's cooked value only in an expression.
-    condTypes(cooked(withHoles(Template, $), { exceptNoSubstitution: true })),
+    cooked(withHoles(Template, $), { exceptNoSubstitution: true }),
     [$, sameLine, '[', condTypes($), ']'],   // indexed access T[K] — `[` must be on the same line (no ASI)
     // qualified type name `A.B`: a TypeName's root is an IdentifierReference, so the
     // keyword/literal types `void`/`null`/`true`/`false`/`this` are NOT `.`-qualifiable
