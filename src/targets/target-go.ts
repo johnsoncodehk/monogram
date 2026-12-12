@@ -10,11 +10,12 @@
 // slices to saved lengths; the slices keep their capacity across parses (reset to len 0), so a
 // warmed parser allocates ~nothing per parse.
 import { emitCursorFamily } from '../ir/cursor-family.ts';
-import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { candMemoSites, type CandMemoSites, hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasBoundedArms, hasBracketCells, hasAltShares, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
+import { emitCandMemoFamily } from '../ir/candmemo-family.ts';
 import type { EmitOptions } from './target.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { ATOM, COMPARISON, findAnyName, stopBytes, isNum, isOpt, isRec, isRecList, recName, type BinOp, type Lowering, unitMask, type MetaInt, type MkMeta, type R, type TokInt, type Ty } from '../ir/algo-ir.ts';
@@ -110,9 +111,9 @@ const undoGoWc = (recv: string): GoUndo => ({ take: `save := p.pos; sb := len(p.
 // The direct engine's node over a commit's extent (finish is not inlined: a helper around it
 // would add a call, measured by -gcflags=-m: over Go's inlining budget).
 const finGo = (rid: number) => (sb: string, save: string) => `p.finish(${rid}, ${sb}, p.offAt(${save}), ${save})`;
-const commitBodyGo = (cond: string, undo: GoUndo | null, nullable: boolean, fin: (sb: string, save: string) => string, ret: (n: string) => string) => (undo !== null
-  ? `{ ${undo.take}; if ${cond}${nullable ? ` && p.pos > ${undo.save}` : ''} { ${ret(fin(undo.sb, undo.save))} }; ${undo.undo} }`
-  : `{ save := p.pos; sb := len(p.scratch); if ${cond} { ${ret(fin('sb', 'save'))} } }`);
+const commitBodyGo = (cond: string, undo: GoUndo | null, nullable: boolean, fin: (sb: string, save: string) => string, ret: (n: string) => string, site: number | null = null) => (undo !== null
+  ? `{ ${undo.take}; ${memoOpenGo(site)}if ${memoCondGo(site, cond, undo.save)}${nullable ? ` && p.pos > ${undo.save}` : ''} { ${ret(fin(undo.sb, undo.save))} }; ${undo.undo} }`
+  : `{ save := p.pos; sb := len(p.scratch); ${memoOpenGo(site)}if ${memoCondGo(site, cond, 'save')} { ${ret(fin('sb', 'save'))} } }`);
 // A committed candidate's statement: `body` when conds hold, then `fail` (unless body always returns).
 // With no condition the body's block is the statement's own (blockBody).
 // `fail` may be a thunk: it is spelled (and records what it calls, goLib) only where it is printed.
@@ -149,8 +150,12 @@ const branchGoW = (cond: string, recv: string) => `{ ${ckptGoW(recv)}; if ${cond
 // its node), else `lost` drops what it built; either way the position goes back to `save`.
 const lostGo = (rec = false) => `p.scratch = p.scratch[:sb]; p.nodes = p.nodes[:nb]; p.kids = p.kids[:kb]${rec ? '; p.tn = tn' : ''}`;
 const lostGoW = (_recv: string) => dropGoW();
-const candGo = (d: Dispatch, i: number, cond: string, win: string, lost: string) =>
-  `{ if ${cond} && ${beatsGo(d, 'p.pos', i)} { ${win} } else { ${lost} }; p.back(save) }`;
+// A memo site (parser-ir.ts candMemoSites; the building forms only): the candidate runs unless its
+// failure here is kept (cfmIn: -1, the extent folded), and its outcome is offered to the memo (cfmEnd).
+const memoOpenGo = (site: number | null) => (site === null ? '' : `ml := p.cfmIn(${site}); `);
+const memoCondGo = (site: number | null, cond: string, start: string) => (site === null ? cond : `ml >= 0 && p.cfmEnd(${site}, ${start}, ml, ${cond})`);
+const candGo = (d: Dispatch, i: number, cond: string, win: string, lost: string, site: number | null = null) =>
+  `{ ${memoOpenGo(site)}if ${memoCondGo(site, cond, 'save')} && ${beatsGo(d, 'p.pos', i)} { ${win} } else { ${lost} }; p.back(save) }`;
 
 // The Go spelling of an rd rule's shell (parser-ir.ts, ruleShell), common to its three forms.
 // PREDICTIVE arms are joined on one line: Go's semicolon insertion after a line-final `}` would
@@ -1379,7 +1384,7 @@ function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean, backOutside =
 \tpos, maxLook int
 \tpeekEnd int // one past the token of the latest peek (see back)
 \tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)
-${hasRebind(ir) ? '\trbm []int32 // rbLed\'s memo (rebind-family.ts), 5 per (token, site)\n\trbmDepth, rbmEpoch, rbmCap int // rbLed\'s calls open, the epoch of the outermost, the capped operands open\n' : ''}${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.container ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${hasBracketCells(ir) ? '\tbm, bmLog []int32 // the bracket matches\' cells and the ones written since bmOpen (cursor.algo.ts bmAt)\n\tbmNone int // the shortest token count a -1 cell was written over (bmOpen: none yet)\n' : ''}${memoFieldsGo(ir)}}
+${cfmOnGo(ir) ? '\tcfmStore // the candidate memo (candmemo-family.ts): its store, kept from parse to parse where the engine is\n\tcfmHi, cfmN, cfmOff int // one past the furthest start kept this run, the records this run, the re-bind caps open\n' : ''}${hasRebind(ir) ? '\trbm []int32 // rbLed\'s memo (rebind-family.ts), 5 per (token, site)\n\trbmDepth, rbmEpoch, rbmCap int // rbLed\'s calls open, the epoch of the outermost, the capped operands open\n' : ''}${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.container ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${hasBracketCells(ir) ? '\tbm, bmLog []int32 // the bracket matches\' cells and the ones written since bmOpen (cursor.algo.ts bmAt)\n\tbmNone int // the shortest token count a -1 cell was written over (bmOpen: none yet)\n' : ''}${memoFieldsGo(ir)}}
 ${memoHelpersGo(ir)}
 func (p *cursor) peek() *Tok {
 \tp.peekEnd = p.pos + 1
@@ -1608,7 +1613,7 @@ function rdFormGo(r: RdRule) {
 // rec: the rule's recording form (SITES above; Forms.siteRules).
 // entry: the entry rule's recording form of an entry group: the plain form, its own repetition's
 // body a site (siteIter); nothing below it records.
-function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, rec = false, entry = false): string {
+function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, rec = false, entry = false, ms: CandMemoSites | null = null): string {
   const fin = `p.finish(${ruleIdOf(ar, r.twinOf ?? r.name)}, sb, p.offAt(save), save)`;
   const F = rdFormGo(r);
   const open = `\tsave := p.pos; sb := len(p.scratch); nb := len(p.nodes); kb := len(p.kids)${rec ? '; tn := p.tn' : ''}`;
@@ -1625,13 +1630,13 @@ function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, rec = false, entry =
     // rows of the best it beat (whose nodes stay in the arena, dropped from the child stack).
     openBest: (d) => `${open}${rec ? '; t0 := tn' : ''}\n\tbest := int32(-1); bestPos := save${biGo(d)}${F.best}`,
     peekOpt: '\t_ft := p.peek()',
-    cand: (d, i, cond) => candGo(d, i, cond, `best = ${fin}; bestPos = p.pos;${markGo(d, i)}${F.keep(i)} nb = len(p.nodes); kb = len(p.kids)${rec ? `; p.${goLib('rowsDown')}(t0, tn); tn = p.tn` : ''}`, lostGo(rec)),
+    cand: (d, i, cond, site) => candGo(d, i, cond, `best = ${fin}; bestPos = p.pos;${markGo(d, i)}${F.keep(i)} nb = len(p.nodes); kb = len(p.kids)${rec ? `; p.${goLib('rowsDown')}(t0, tn); tn = p.tn` : ''}`, lostGo(rec), site),
     closeBest: `\tp.pos = bestPos${F.close}\n\treturn best`,
     commitPeek: '\t_ft := p.peek()',
-    commit: (i, conds, cond, undo, nullable) => commitGo(conds, commitBodyGo(cond, undo ? (rec ? UNDO_GO_S : UNDO_GO) : null, nullable, finGo(ruleIdOf(ar, r.twinOf ?? r.name)), (n) => `${F.set(i)}return ${n}`), 'return -1'),
+    commit: (i, conds, cond, undo, nullable, site) => commitGo(conds, commitBodyGo(cond, undo ? (rec ? UNDO_GO_S : UNDO_GO) : null, nullable, finGo(ruleIdOf(ar, r.twinOf ?? r.name)), (n) => `${F.set(i)}return ${n}`, site), 'return -1'),
     commitFail: '{ return -1 }',
     pick: pickGo(r),
-  });
+  }, ms);
 }
 
 // The Go spelling of a Pratt rule's shell (parser-ir.ts, prattShell), common to its two
@@ -1703,7 +1708,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     // A committed arm (parser-ir.ts Commit) leaves what the frame's close would: its node, form,
     // tail and capped flag; failing, no node and the frame's empty state.
     commitLeaf: (i, conds) => commitGo(conds, `{ save := p.pos; sb := len(p.scratch); p.${goLib('pushLeaf')}(uint8(t.Kid), uint32(p.pos)); p.pos++; n := p.finish(${rid}, sb, int(t.Off), save); p.form = ${T.fm(i)}; p.tail = false; return n }`, fail, true),
-    commitSeq: (i, conds, cond, tail, capped, undo, nullable) => commitGo(conds, commitBodyGo(cond, undo ? UNDO_GO : null, nullable, finGo(rid), (n) => (T.fm(i) === '0' ? `return p.${goLib('nudOk')}(${n}, ${tail}, ${capGo(capped)})` : `return p.${goLib('nudOkF')}(${n}, ${T.fm(i)}, ${tail}, ${capGo(capped)})`)), fail),
+    commitSeq: (i, conds, cond, tail, capped, undo, nullable, site) => commitGo(conds, commitBodyGo(cond, undo ? UNDO_GO : null, nullable, finGo(rid), (n) => (T.fm(i) === '0' ? `return p.${goLib('nudOk')}(${n}, ${tail}, ${capGo(capped)})` : `return p.${goLib('nudOkF')}(${n}, ${T.fm(i)}, ${tail}, ${capGo(capped)})`), site), fail),
     commitPrefix: (_i, conds) => commitGo(conds, `if pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)} {
 \t\tsave := p.pos; sb := len(p.scratch); nb := len(p.nodes); kb := len(p.kids)
 \t\tp.${goLib('pushLeaf')}(${ttIdOf(ar, '$operator')}, uint32(p.pos)); p.pos++
@@ -1724,7 +1729,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
 \t\tif node >= 0 && ${beatsGo(d, 'p.pos', i)} { p.scratch = append(p.scratch, node); best = p.finish(${rid}, sb, int(p.nodes[node].Offset), int(p.nodes[node].TokStart)); ${won(i, T.fm(i), false, 'false')} } else { ${lost} }
 \t\tp.back(save)
 \t}`,
-    nudSeq: (i, cond, tail, capped) => candGo(d, i, cond, `best = p.finish(${rid}, sb, p.offAt(save), save); ${won(i, T.fm(i), tail, capGo(capped))}`, lost),
+    nudSeq: (i, cond, tail, capped, site) => candGo(d, i, cond, `best = p.finish(${rid}, sb, p.offAt(save), save); ${won(i, T.fm(i), tail, capGo(capped))}`, lost, site),
     // An operand that parses but is not the target the operator requires fails the whole Pratt
     // call, whatever another arm matched.
     nudPrefix: (i) => `\tif pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)} {
@@ -1734,10 +1739,10 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
 \t\tif operand >= 0 && ${beatsGo(d, 'p.pos', i)} { p.scratch = append(p.scratch, operand); best = p.finish(${rid}, sb, int(t.Off), save); ${won(i, 'pbp.form', true, 'false')} } else { ${lost} }
 \t\tp.back(save)
 \t}`,
-    ledArm: (_i, cond, form, closes, exit, clean, capsFromTail) => `{
+    ledArm: (_i, cond, form, closes, exit, clean, capsFromTail, site) => `{
 \t\t\tledSave := p.pos; sb := len(p.scratch)${clean ? '' : '; nb := len(p.nodes); kb := len(p.kids)'}
 \t\t\tp.scratch = append(p.scratch, left)
-\t\t\tif ${cond} { left = ${fin};${capsFromTail ? ` if p.capped { p.form = ${form}; return left };` : ''} form = ${form};${closes ? ' tailClosed = true;' : ''} continue LedLoop }
+\t\t\t${memoOpenGo(site)}if ${memoCondGo(site, cond, 'ledSave')} { left = ${fin};${capsFromTail ? ` if p.capped { p.form = ${form}; return left };` : ''} form = ${form};${closes ? ' tailClosed = true;' : ''} continue LedLoop }
 \t\t\tp.back(ledSave); p.scratch = p.scratch[:sb]${clean ? '' : '; p.nodes = p.nodes[:nb]; p.kids = p.kids[:kb]'}${exit ? '; break LedLoop' : ''}
 \t\t}`,
     rebind: (p) => `${p.open} && p.rbLed(${rbSite(ids, 'engine', [p.open, p.operand, p.sep, p.rest])}, ${p.sepLid}, 0)`,
@@ -1799,7 +1804,7 @@ ${B.nudClose}
 \treturn best
 }`,
   };
-  return prattShell(r, ir, ids, L);
+  return prattShell(r, ir, ids, L, candMemoSites(ir).of.get(r.name)!);
 }
 
 /** A Pratt rule's operator tables (parser-ir prattOpTables) as arrays indexed by the token's
@@ -2597,6 +2602,34 @@ ${sites.flatMap((st, i) => st.map((c, k) => `\tcase ${i * 4 + k}:\n\t\treturn ${
 }
 ${shared.rebindFamily(ir, 'methods', goLoweringFor('p', recv))}`;
 }
+// The candidate memo (candmemo-family.ts) on the cursor: per token 2 int32 (the epoch, the newest
+// record), the records 5 int32 each, both grown when first written past their end (on the failure
+// path only); the store (and its epoch) travels with the workspace, a document or an engine from
+// parse to parse, each of which opens a new epoch (cfmOpen).
+const cfmOnGo = (ir: ParserIR) => candMemoSites(ir).n > 0 || hasRebind(ir);
+function candMemoCursorGo(ir: ParserIR): string {
+  if (!cfmOnGo(ir)) return '';
+  return `
+type cfmStore struct {
+\tcfh, cfr []int32
+\tcfmEpoch int
+}
+func (p *cursor) cfmHGet(i, f int) int { at := 2*i + f; if at < len(p.cfh) { return int(p.cfh[at]) }; return 0 }
+func (p *cursor) cfmHPut(i, f, v int) {
+\tat := 2*i + f
+\tif at >= len(p.cfh) { g := make([]int32, max(at+1, 2*len(p.toks)+2)); copy(g, p.cfh); p.cfh = g }
+\tp.cfh[at] = int32(v)
+}
+func (p *cursor) cfmRGet(r, f int) int { return int(p.cfr[5*r+f]) }
+func (p *cursor) cfmRPut(r, f, v int) {
+\tat := 5*r + f
+\tif at >= len(p.cfr) { g := make([]int32, max(at+1, 2*len(p.cfr), 5*64)); copy(g, p.cfr); p.cfr = g }
+\tp.cfr[at] = int32(v)
+}
+func (p *cursor) cfmClear() { clear(p.cfh) }
+func (p *cursor) cfmCtx() int { return ${hasCtxSteps(ir) ? 'int(p.ctx)' : '0'} }
+${emitCandMemoFamily(goLoweringFor('p', 'cursor'), ir)}`;
+}
 // The re-bind's part every engine form shares (rebind-family.ts): the cursor's position and token
 // read, its memo cleared, the context word, and rbBracket.
 function rebindCursorGo(ir: ParserIR, shared: SharedAlgorithms): string {
@@ -2621,7 +2654,7 @@ function sharedFnsW(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, recv: string)
 // (nested rows: the iteration is a site of the one site function, a run of its rows adopted at once)
 const entrySteps = (P: StepLowering, fn: string, run = false): StepLowering => ({ ...P, inner: () => P, iter: (body, gid) => `p.${fn}(func() bool { return ${fn === 'site' ? (ENTRY_ITER_GO = body) : body} }, ${gid}${run ? ', true' : ''})` });
 // rec: the entry rule's recording form of an entry group (sparse<Entry>W).
-function rdRuleW(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, recv: string, rec = false): string {
+function rdRuleW(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, recv: string, rec = false, ms: CandMemoSites | null = null): string {
   const fin = `p.finishW(${ruleIdOf(ar, r.twinOf ?? r.name)}, sb, p.offAt(save), save)`;
   const F = rdFormGo(r);
   const open = `\tsave := p.pos; sb := len(p.scratch); ${arenaCkpt()}`;
@@ -2635,13 +2668,13 @@ function rdRuleW(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, recv: string, rec =
     fail: (clean) => (clean ? '\treturn spanned{}, false' : `\tp.back(save); ${dropGoW()}\n\treturn spanned{}, false`),
     openBest: (d) => `${open}\n\tvar best spanned; found := false; bestPos := save${biGo(d)}${F.best}`,
     peekOpt: '\t_ft := p.peek()',
-    cand: (d, i, cond) => candGo(d, i, cond, `best = ${fin}; found = true; bestPos = p.pos;${markGo(d, i)}${F.keep(i)} ${arenaMark()}`, lostGoW(recv)),
+    cand: (d, i, cond, site) => candGo(d, i, cond, `best = ${fin}; found = true; bestPos = p.pos;${markGo(d, i)}${F.keep(i)} ${arenaMark()}`, lostGoW(recv), site),
     closeBest: `\tp.pos = bestPos${F.close}\n\treturn best, found`,
     commitPeek: '\t_ft := p.peek()',
-    commit: (i, conds, cond, undo, nullable) => commitGo(conds, commitBodyGo(cond, undo ? undoGoWc(recv) : null, nullable, (sb, save) => `p.finishW(${ruleIdOf(ar, r.twinOf ?? r.name)}, ${sb}, p.offAt(${save}), ${save})`, (n) => `${F.set(i)}return ${n}, true`), 'return spanned{}, false'),
+    commit: (i, conds, cond, undo, nullable, site) => commitGo(conds, commitBodyGo(cond, undo ? undoGoWc(recv) : null, nullable, (sb, save) => `p.finishW(${ruleIdOf(ar, r.twinOf ?? r.name)}, ${sb}, p.offAt(${save}), ${save})`, (n) => `${F.set(i)}return ${n}, true`, site), 'return spanned{}, false'),
     commitFail: '{ return spanned{}, false }',
     pick: pickGo(r),
-  });
+  }, ms);
 }
 
 function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, recv: string): string {
@@ -2658,7 +2691,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan,
   const L: PrattLowering = {
     ...B,
     commitLeaf: (i, conds) => commitGo(conds, `{ save := p.pos; sb := len(p.scratch); p.${goLib('pushLeafW')}(uint16(t.Kid), uint32(p.pos), t.Off, t.End); p.pos++; n := p.finishW(${rid}, sb, int(t.Off), save); p.form = ${T.fm(i)}; p.tail = false; return n, true }`, fail, true),
-    commitSeq: (i, conds, cond, tail, capped, undo, nullable) => commitGo(conds, commitBodyGo(cond, undo ? undoGoWc(recv) : null, nullable, (sb, save) => `p.finishW(${rid}, ${sb}, p.offAt(${save}), ${save})`, (n) => (T.fm(i) === '0' ? `return p.${goLibAs('nudOkW', 'nudOk')}(${n}, ${tail}, ${capGo(capped)})` : `return p.${goLibAs('nudOkFW', 'nudOkF')}(${n}, ${T.fm(i)}, ${tail}, ${capGo(capped)})`)), fail),
+    commitSeq: (i, conds, cond, tail, capped, undo, nullable, site) => commitGo(conds, commitBodyGo(cond, undo ? undoGoWc(recv) : null, nullable, (sb, save) => `p.finishW(${rid}, ${sb}, p.offAt(${save}), ${save})`, (n) => (T.fm(i) === '0' ? `return p.${goLibAs('nudOkW', 'nudOk')}(${n}, ${tail}, ${capGo(capped)})` : `return p.${goLibAs('nudOkFW', 'nudOkF')}(${n}, ${T.fm(i)}, ${tail}, ${capGo(capped)})`), site), fail),
     commitPrefix: (_i, conds) => commitGo(conds, `if pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)} {
 \t\tsave := p.pos; sb := len(p.scratch); ${arenaCkpt()}
 \t\tp.${goLib('pushLeafW')}(${ttIdOf(ar, '$operator')}, uint32(p.pos), t.Off, t.End); p.pos++
@@ -2679,7 +2712,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan,
 \t\tif ok && ${beatsGo(d, 'p.pos', i)} { if n.present { p.scratch = append(p.scratch, n.h) }; best = p.finishW(${rid}, sb, int(n.off), int(n.tokStart)); ${won(i, T.fm(i), false, 'false')} } else { ${lost} }
 \t\tp.back(save)
 \t}`,
-    nudSeq: (i, cond, tail, capped) => candGo(d, i, cond, `best = p.finishW(${rid}, sb, p.offAt(save), save); ${won(i, T.fm(i), tail, capGo(capped))}`, lost),
+    nudSeq: (i, cond, tail, capped, site) => candGo(d, i, cond, `best = p.finishW(${rid}, sb, p.offAt(save), save); ${won(i, T.fm(i), tail, capGo(capped))}`, lost, site),
     nudPrefix: (i) => `\tif pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)} {
 \t\tp.${goLib('pushLeafW')}(${ttIdOf(ar, '$operator')}, uint32(p.pos), t.Off, t.End); p.pos++
 \t\toperand, ook := p.bpW_${r.name}(pbp.rbp)
@@ -2687,10 +2720,10 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan,
 \t\tif ook && ${beatsGo(d, 'p.pos', i)} { if operand.present { p.scratch = append(p.scratch, operand.h) }; best = p.finishW(${rid}, sb, p.offAt(save), save); ${won(i, 'pbp.form', true, 'false')} } else { ${lost} }
 \t\tp.back(save)
 \t}`,
-    ledArm: (_i, cond, form, closes, exit, clean, capsFromTail) => `{
+    ledArm: (_i, cond, form, closes, exit, clean, capsFromTail, site) => `{
 \t\t\tledSave := p.pos; sb := len(p.scratch)${clean ? '' : `; ${arenaCkpt()}`}
 \t\t\tp.scratch = append(p.scratch, left.h)
-\t\t\tif ${cond} { left = ${fin};${capsFromTail ? ` if p.capped { p.form = ${form}; return left, true };` : ''} form = ${form};${closes ? ' tailClosed = true;' : ''} continue LedLoop }
+\t\t\t${memoOpenGo(site)}if ${memoCondGo(site, cond, 'ledSave')} { left = ${fin};${capsFromTail ? ` if p.capped { p.form = ${form}; return left, true };` : ''} form = ${form};${closes ? ' tailClosed = true;' : ''} continue LedLoop }
 			p.back(ledSave); ${clean ? 'p.scratch = p.scratch[:sb]' : dropGoW()}${exit ? '; break LedLoop' : ''}
 \t\t}`,
     rebind: (p) => `${p.open} && p.rbLed(${rbSite(ids, recv, [p.open, p.operand, p.sep, p.rest])}, ${p.sepLid}, 0)`,
@@ -2754,7 +2787,7 @@ ${B.nudPeek}
 \treturn best, found
 }`,
   };
-  return prattShell(r, ir, ids, L);
+  return prattShell(r, ir, ids, L, candMemoSites(ir).of.get(r.name)!);
 }
 
 // The builder engine's side of an entry group (the direct engine's: siteIter / siteAdoptRun in
@@ -2841,7 +2874,7 @@ function emitParserMethodsW(recv: string, ir: ParserIR, ids: LexIdPlan, ar: Aren
   if (recv !== ENGINE_GO_W.recv) throw new Error(`goTarget: the builder engine is ${ENGINE_GO_W.recv}`);
   const ruleFnsW = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
     if (r.kind === 'pratt') return prattRuleW(r, ir, ids, ar, recv);
-    return rdRuleW(r, ids, ar, recv);
+    return rdRuleW(r, ids, ar, recv, false, candMemoSites(ir).of.get(r.name)!);
   }), ...ir.rules.filter((r): r is RdRule => ENTRY_SITES && r.kind === 'rd' && r.name === ir.entry).map((r) => rdRuleW(r, ids, ar, recv, true)), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name) && !ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r, ids, ENGINE_GO_W, ir))].join('\n\n');
   // One template matcher per hole rule (tplHoleRules): the hole is parsed by the rule the
   // matching reference declares, called directly.
@@ -3041,7 +3074,7 @@ function emitDocWithGo(
 // group's table and adopts from the document's (old) for the edit given (the tokens kept before it,
 // the first new token after it, its deltas); the tree, whether the text parsed, the nodes reused.
 func (d *DocWith) parseW(old bool, prefix, sufStart, tokDelta, byteDelta int) (int32, bool, int) {
-\tp := &parserW{cursor: cursor{toks: d.tk}, src: d.text, b: d.b, drops: dropsOf(d.b)}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}
+\tp := &parserW{cursor: cursor{toks: d.tk${cfmOnGo(ir) ? ', cfmStore: d.cfm' : ''}}, src: d.text, b: d.b, drops: dropsOf(d.b)}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${cfmOnGo(ir) ? '; p.cfmOpen()' : ''}
 \t_, rec := d.b.(Shifter)
 \tvar fr spanned
 \tvar pok bool
@@ -3051,7 +3084,7 @@ func (d *DocWith) parseW(old bool, prefix, sufStart, tokDelta, byteDelta int) (i
 \t} else {
 \t\tfr, pok = p.parse${entry}W()
 \t}
-\trecordToks(d.b, p.toks)
+\trecordToks(d.b, p.toks)${cfmOnGo(ir) ? '\n\td.cfm = p.cfmStore' : ''}
 \tok := pok && p.pos == len(p.toks)
 \treused := 0
 \tif rec { reused = p.siteEnd(&d.st, ok) }
@@ -3069,7 +3102,7 @@ func (b *CstBuilder) Shift(h int32, byteDelta, tokDelta int) int32 {
 
   const parseWithToksW = `
 func parseWithToksW(text string, tk []Tok, b Builder) (h int32, ok bool) {
-	p := &parserW{cursor: cursor{toks: tk}, src: text, b: b, drops: dropsOf(b), scratch: nil}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}
+	p := &parserW{cursor: cursor{toks: tk}, src: text, b: b, drops: dropsOf(b), scratch: nil}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${cfmOnGo(ir) ? '; p.cfmOpen()' : ''}
 	fr, pok := p.parse${entry}W()
 	recordToks(b, p.toks)
 	if !pok || p.pos != len(p.toks) {
@@ -3113,7 +3146,7 @@ type Document interface {
 }
 
 // DocWith holds a consumer Builder (W path).
-type DocWith struct {
+type DocWith struct {${cfmOnGo(ir) ? '\n\tcfm      cfmStore // the candidate memo\'s store, kept from edit to edit' : ''}
 	text     string
 	root     int32
 	toks     []alignMeta
@@ -3412,13 +3445,13 @@ ${wMethods}
 // without paying for a second method-instantiation (Go GC-shape stenciling tax).
 func parseWithCst(src string, b *CstBuilder) (int32, bool) {
 \tw := &b.ws
-\tp := &engine{${hasBracketCells(ir) ? 'cursor: cursor{bm: w.w.bm, bmLog: w.w.bmLog}, ' : ''}nodes: b.Nodes[:0], kids: b.Kids[:0], scratch: w.scratch[:0]}
+\tp := &engine{${hasBracketCells(ir) || cfmOnGo(ir) ? `cursor: cursor{${[...(hasBracketCells(ir) ? ['bm: w.w.bm, bmLog: w.w.bmLog'] : []), ...(cfmOnGo(ir) ? ['cfmStore: w.w.cfmStore'] : [])].join(', ')}}, ` : ''}nodes: b.Nodes[:0], kids: b.Kids[:0], scratch: w.scratch[:0]}
 \ttoks, err := lexInto(src, b.Toks, &w.lex)
 \tif err != nil { panic(lexError(src, err)) }
 \th := p.parse(src, toks)
 \tb.Nodes, b.Kids, b.Toks, w.scratch = p.nodes, p.kids, p.toks, p.scratch${hasBracketCells(ir) ? `
 \t// (the bracket matches' cells are the workspace's, as the builder engine's: kept for the next parse)
-\tw.w.bm, w.w.bmLog = p.bm, p.bmLog` : ''}
+\tw.w.bm, w.w.bmLog = p.bm, p.bmLog` : ''}${cfmOnGo(ir) ? '\n\tw.w.cfmStore = p.cfmStore // (the memo\'s store and epoch likewise)' : ''}
 \tif h < 0 { return 0, false }
 \treturn h, true
 }
@@ -3451,7 +3484,7 @@ func runW(src string, b Builder${recovery ? ', total bool' : ''}) (*parserW, spa
 \tp := &w.w
 \ttoks, err := lexInto(src, toksOf(b), &w.lex${recovery ? ', total' : ''})
 \tif err != nil${recovery ? ` && ${hardLexTest(!!ir.indent, 'err.Kind', '==') === null ? '!total' : `(!total || ${hardLexTest(!!ir.indent, 'err.Kind', '==')})`}` : ''} { return p, spanned{}, false, err }
-\t*p = parserW{cursor: cursor{toks: toks${hasBracketCells(ir) ? ', bm: p.bm, bmLog: p.bmLog' : ''}}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}
+\t*p = parserW{cursor: cursor{toks: toks${hasBracketCells(ir) ? ', bm: p.bm, bmLog: p.bmLog' : ''}${cfmOnGo(ir) ? ', cfmStore: p.cfmStore' : ''}}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${cfmOnGo(ir) ? '; p.cfmOpen()' : ''}
 \tfr, ok := p.parse${ir.entry}W()
 \trecordToks(b, p.toks)
 ${recovery ? '\tif err != nil { return p, fr, ok, err }\n' : ''}\treturn p, fr, ok, nil
@@ -4049,7 +4082,7 @@ func (rv *recov) enMarkTn(k int) int { return 0 }
 func (rv *recov) enRowsDown(lo, mid int) {}
 ${hasRebind(ir) ? 'func (rv *recov) enRb(d int) {}\nfunc (rv *recov) enTnCut(t int) {}\n' : ''}func (rv *recov) enIter(p int) bool { return false }
 func (rv *recov) enRun(r, set, lim int) {}
-`}func (rv *${RV}) enRm(i int) int { return rv.rm[i] }
+`}${candMemoSites(ir).n ? `func (rv *${RV}) enCfmIn(k int) int { return rv.p.cfmIn(k) }\nfunc (rv *${RV}) enCfmEnd(k, s, ml int, ok bool) bool { return rv.p.cfmEnd(k, s, ml, ok) }\n` : ''}${hasRebind(ir) ? `func (rv *${RV}) cfmCapOpen() int { return rv.p.cfmCapOpen() }\nfunc (rv *${RV}) cfmCapClose(h int) { rv.p.cfmCapClose(h) }\n` : ''}func (rv *${RV}) enRm(i int) int { return rv.rm[i] }
 func (rv *${RV}) enRmSet(i, v int) { rv.rm[i] = v }
 func (rv *${RV}) enRmLen() int { return len(rv.rm) }
 func (rv *${RV}) enRmPush(v int) { rv.rm = append(rv.rm, v) }
@@ -4231,7 +4264,7 @@ func ParseInterpreted(src string, b Builder, depth int) (h int32, ok bool, steps
 	p.pos = 0
 	p.scratch = p.scratch[:0]
 	p.lookReset()
-	p.capped, p.form, p.tail, p.ctx = false, 0, false, 0
+	p.capped, p.form, p.tail, p.ctx = false, 0, false, 0${cfmOnGo(ir) ? '\n\tp.cfmOpen() // (a new epoch: the native parse before kept its own failures)' : ''}
 	rv := newRecov(p)
 	ok = rv.riRule(${ruleIdOf(ar, ir.entry)}, depth) && p.pos == len(p.toks)
 	var fr int32
@@ -4304,7 +4337,7 @@ type TotalAlign struct {
 }
 // begin readies the workspace p for toks with b.
 func (p *parserW) begin(src string, toks []Tok, b Builder) {
-	*p = parserW{cursor: cursor{toks: toks${hasBracketCells(ir) ? ', bm: p.bm, bmLog: p.bmLog' : ''}}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}
+	*p = parserW{cursor: cursor{toks: toks${hasBracketCells(ir) ? ', bm: p.bm, bmLog: p.bmLog' : ''}${cfmOnGo(ir) ? ', cfmStore: p.cfmStore' : ''}}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${cfmOnGo(ir) ? '; p.cfmOpen()' : ''}
 	recordToks(b, p.toks)
 }
 // runToks: the entry rule over toks with b, in the workspace p: runW's parse after its lex (the
@@ -4629,7 +4662,7 @@ export const goTarget = defineParserTarget({
     SITE_FORMS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
     const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
       if (r.kind === 'pratt') return prattRule(r, ir, ids, ar);
-      return rdRule(r, ids, ar);
+      return rdRule(r, ids, ar, false, false, candMemoSites(ir).of.get(r.name)!);
     }), ...ir.rules.filter((r): r is RdRule => SITES && r.kind === 'rd' && (FLAT_SITES ? r.name === ir.entry : SITE_FORMS.rules.has(r.name))).map((r) => rdRule(r, ids, ar, true, ENTRY_SITES && r.name === ir.entry)), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name) && !ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r, ids, ENGINE_GO, ir))].join('\n\n');
     // One template matcher per hole rule (tplHoleRules): the hole is parsed by the rule the
     // matching reference declares, called directly.
@@ -4659,7 +4692,7 @@ ${ir.tpl?.holeCtx ? `\t\t_hc := p.ctx; p.ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir
     // engine's rules and the runtime pieces; then the cursor (whose recognizers every engine calls).
     const recovery = opts.recovery ? recoveryRegionGo(ir, shared, opts.recovery === 'verify') : '';
     const builderAddon = emitBuilderAddonGo(ir, ids, ar, shared, !!opts.recovery);
-    const engineRest = `${rebindRuntimeGo('engine', ir, ids, shared)}${demandFnsGo('engine', ir, ids, ar, shared)}${rebindCursorGo(ir, shared)}`;
+    const engineRest = `${rebindRuntimeGo('engine', ir, ids, shared)}${demandFnsGo('engine', ir, ids, ar, shared)}${rebindCursorGo(ir, shared)}${candMemoCursorGo(ir)}`;
     // Whether the template piece t, its lead delimiter lead bytes, has a cooked value (the span
     // scanner, strict: lex-family.ts tplSpan); a piece without one is recorded (rejectDiag).
     const tplCooked = tplCookedUsed(ir) ? `// tplEsc is the offset of the first backslash in the template piece's text from at that begins no
@@ -4965,7 +4998,7 @@ func (p *engine) parse(src string, t []Tok) int32 {
 \tp.src = src
 \tp.toks = t
 \tp.pos = 0
-\tp.lookReset()${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}
+\tp.lookReset()${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${cfmOnGo(ir) ? '; p.cfmOpen()' : ''}
 ${opts.recovery && tplCookedUsed(ir) ? '\tp.tfEnd, p.tq = 0, 0\n' : ''}${SITES ? `\t// A parse that adopts (reuse sites: p.ob) keeps the arena: the old tree's nodes are adopted where they
 \t// are, and the baseline stays that of the last parse afresh.
 \tif p.ob == nil { p.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.liveFor = 0 }; p.scratch = p.scratch[:0]; p.tn = 0

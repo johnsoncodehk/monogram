@@ -13,11 +13,12 @@
 // `Parser.b` (CstBuilder by default); rule fns return `Option<Spanned<B::H>>`.
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
-import { type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { candMemoSites, type CandMemoSites, type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasBoundedArms, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
+import { emitCandMemoFamily } from '../ir/candmemo-family.ts';
 import type { EmitOptions } from './target.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { beginRsShape, RS_SLOT, rsIsPlanFn, rsPlanFns, rsShapeCall, rsShapeLowering, rsShapeRuntime, setRsShape, type RsShape } from './rust-shape.ts';
@@ -614,6 +615,11 @@ const branchRs = (cond: string, r = false, clean = false, rec = false) => clean 
 // else what it built is dropped; either way the position goes back to `save` for the next
 // candidate. Printed as the `cand!` macro (macrosRs), which expands to exactly that frame.
 const lostRs = `self.scratch.truncate(sb); self.b.restore(ck);`;
+// A memo site (parser-ir.ts candMemoSites; the building forms only): the candidate runs unless its
+// failure at its start (cs) is kept (cfm_in: -1, the extent folded), and its outcome is offered to the
+// memo (cfm_end; bound first: an argument of a `&mut self` call may not borrow self again).
+const memoCondRs = (site: number | null, cond: string) => (site === null ? cond
+  : `{ let cs = self.pos as isize; let ml = self.cfm_in(${site}); ml >= 0 && { let ok = ${cond}; self.cfm_end(${site}, cs, ml, ok) } }`);
 const candRs = (d: Dispatch, i: number, cond: string, rid: number, more: string, rec = false) =>
   `{ cand!(${rsMacro(`cand${d.final.includes(i) ? '_last' : ''}${rec ? '_s' : ''}`)}self, sb, ck, ${rec ? 't0, tn, ' : ''}save, best, best_pos, ${rid}, ${cond} && ${beatsRs(d, 'self.pos', i)}, {${more}}); }`;
 // `ck` moves past a winner only where a later candidate may be tried (Dispatch.final: else the
@@ -665,7 +671,7 @@ const rsFinSpanned = (): string => (rsNeed('span_tok') ? rsSpanned('h', 'off', '
 const rsLt = (): string => (rsNeed('src') ? "'a, " : '');
 // own: the owner of the bracket cells the parser is given (bm_open) and hands back after: a document
 // (`self`) or a builder's workspace (`ws`); null: a one-shot parse, fresh cells.
-const rsParserInit = (src: string, own: string | null = null): string => `${rsNeed('memo') ? ' mm: Vec::new(), mm_toks: (0, 0), pk_epoch: 0, pk_depth: 0,' : ''}${rsNeed('rbm') ? ' rbm: Vec::new(), rbm_depth: 0, rbm_epoch: 0, rbm_cap: 0,' : ''}${rsNeed('bm_at') ? (own !== null ? ` bm: bm_open(&mut ${own}.bm, &mut ${own}.bm_log), bm_log: std::mem::take(&mut ${own}.bm_log), bm_none: usize::MAX,` : ' bm: Vec::new(), bm_log: Vec::new(), bm_none: usize::MAX,') : ''}${rsNeed('ctx') ? ' ctx: 0,' : ''}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}${rsNeed('tpl_far') ? ' tf: -1, tq: 0,' : ''}${sitesRs() ? ' st: Sites::new(),' : ''}`;
+const rsParserInit = (src: string, own: string | null = null): string => `${rsNeed('memo') ? ' mm: Vec::new(), mm_toks: (0, 0), pk_epoch: 0, pk_depth: 0,' : ''}${rsNeed('rbm') ? ' rbm: Vec::new(), rbm_depth: 0, rbm_epoch: 0, rbm_cap: 0,' : ''}${rsNeed('cfm') ? ` cfm: ${own !== null ? `std::mem::take(&mut ${own}.cfm)` : 'CfmStore::default()'}, cfm_hi: 0, cfm_n: 0, cfm_off: 0,` : ''}${rsNeed('bm_at') ? (own !== null ? ` bm: bm_open(&mut ${own}.bm, &mut ${own}.bm_log), bm_log: std::mem::take(&mut ${own}.bm_log), bm_none: usize::MAX,` : ' bm: Vec::new(), bm_log: Vec::new(), bm_none: usize::MAX,') : ''}${rsNeed('ctx') ? ' ctx: 0,' : ''}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}${rsNeed('tpl_far') ? ' tf: -1, tq: 0,' : ''}${sitesRs() ? ' st: Sites::new(),' : ''}`;
 const rsSpanned = (h: string, off: string, tok: string, present: string): string =>
   `Spanned { h${h === 'h' ? '' : `: ${h}`},${rsNeed('span_off') ? ` off${off === 'off' ? '' : `: ${off}`},` : ''}${rsNeed('span_tok') ? ` tok_start: ${tok},` : ''} present${present === 'present' ? '' : `: ${present}`} }`;
 // (`mut`: a list with a candidate after which another may be tried moves them past a winner.)
@@ -2204,7 +2210,7 @@ function pickFnRs(r: RdRule, ids: LexIdPlan): string {
 // form of an entry group: the plain form, its own repetition's body a site (site_iter, inside the
 // repetition's closure: receiver `p`); nothing below it records.
 const entryStepsRs = (P: StepLowering): StepLowering => ({ ...P, iter: (body, gid) => (FLAT_RS ? `p.site_iter(|p| ${body}, ${gid})` : `p.site(|p| ${ENTRY_ITER_RS = body}, ${gid}, true)`) });
-function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, rec = false, entry = false): string {
+function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, rec = false, entry = false, ms: CandMemoSites | null = null): string {
   const rid = ruleIdOf(ar, r.twinOf ?? r.name);
   const F = rdFormRs(r);
   const sig = `    fn ${rec ? 's' : ''}parse_${r.name}(&mut self) -> ${rsRuleTy()} {`;
@@ -2219,12 +2225,12 @@ function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, rec = false, entry =
     // Recording: t0 is the table's length at the frame's open; a winner's rows move down over the
     // rows of the best it beat (whose nodes stay in the builder, dropped from the child stack).
     openBest: (d) => `        let save = self.pos; let sb = self.scratch.len(); ${ckLetRs(d)}${rec ? ` let ${ckMutRs(d)}tn = self.st.tn; let t0 = tn;` : ''}\n        let mut best: Option<Spanned<B::H>> = None; let mut best_pos = save;${biRs(d)}${F.best}`,
-    cand: (d, i, cond) => candRs(d, i, cond, aid(r.name, `alt${i}`, rid), `${markRs(d, i)}${F.keep(i)}`, rec),
+    cand: (d, i, cond, site) => candRs(d, i, memoCondRs(site, cond), aid(r.name, `alt${i}`, rid), `${markRs(d, i)}${F.keep(i)}`, rec),
     closeBest: `        self.pos = best_pos;${F.close}\n        ${rsBestRs()}`,
-    commit: (i, conds, cond, undo, nullable) => commitRs(conds, commitBodyRs(aid(r.name, `alt${i}`, rid), cond, undo, nullable, F.set(i) ? `{ ${F.set(i)}}` : undefined, rec), `return ${rsNo()};`),
+    commit: (i, conds, cond, undo, nullable, site) => commitRs(conds, commitBodyRs(aid(r.name, `alt${i}`, rid), memoCondRs(site, cond), undo, nullable, F.set(i) ? `{ ${F.set(i)}}` : undefined, rec), `return ${rsNo()};`),
     commitFail: `{ return ${rsNo()}; }`,
     pick: pickRs(r),
-  });
+  }, ms);
 }
 // A NUD that matched nothing: the state its frame leaves when no arm won (prattRule's nudClose).
 const nudFailRs = (): string => `return self.${rsLib('nud_none')}();`;
@@ -2279,6 +2285,33 @@ ${ir.rules.filter((r): r is PrattRule => r.kind === 'pratt' && demandLids(r, ids
         if ${demandLids(r, ids, D).map((l) => `op != ${l}`).join(' && ')} { return true; }
         (self.twin_form(${twinOf('form')}, p0, stop) & ${D.pass}) != 0
     }`).join('\n')}`;
+}
+// The candidate memo (candmemo-family.ts) on the parser: per token 2 i32 (the epoch, the newest
+// record), the records 5 i32 each, both grown when first written past their end (on the failure
+// path only). The store (CfmStore: the two lists and the epoch) travels with a document or the
+// builder's workspace from parse to parse, as the bracket matches' cells do; each parse opens a new
+// epoch (cfm_open).
+const cfmOnRs = (ir: ParserIR) => candMemoSites(ir).n > 0 || hasRebind(ir);
+function candMemoRuntimeRs(ir: ParserIR): string {
+  if (!cfmOnRs(ir)) return '';
+  // (the epoch is the store's: it moves with its lists)
+  const L: Lowering = { ...rustLowering, engine: (f) => (f === 'cfm_epoch' ? 'self.cfm.epoch' : `self.${f}`) };
+  return `
+    fn cfm_h_get(&self, i: isize, f: isize) -> isize { let at = (2 * i + f) as usize; if at < self.cfm.cfh.len() { self.cfm.cfh[at] as isize } else { 0 } }
+    fn cfm_h_put(&mut self, i: isize, f: isize, v: isize) {
+        let at = (2 * i + f) as usize;
+        if at >= self.cfm.cfh.len() { let n = (at + 1).max(2 * self.toks.len() + 2); self.cfm.cfh.resize(n, 0); }
+        self.cfm.cfh[at] = v as i32;
+    }
+    fn cfm_r_get(&self, r: isize, f: isize) -> isize { self.cfm.cfr[(5 * r + f) as usize] as isize }
+    fn cfm_r_put(&mut self, r: isize, f: isize, v: isize) {
+        let at = (5 * r + f) as usize;
+        if at >= self.cfm.cfr.len() { let n = (at + 1).max(2 * self.cfm.cfr.len()).max(5 * 64); self.cfm.cfr.resize(n, 0); }
+        self.cfm.cfr[at] = v as i32;
+    }
+    fn cfm_clear(&mut self) { self.cfm.cfh.fill(0); }
+    fn cfm_ctx(&self) -> isize { ${hasCtxSteps(ir) ? `self.${rsLib('ctx')} as isize` : '0'} }
+${emitCandMemoFamily(L, ir).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}`;
 }
 function rebindRuntimeRs(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms): string {
   if (!hasRebind(ir)) return '';
@@ -2366,7 +2399,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
             }`}
             self.back(save);
         }`,
-    nudSeq: (i, cond, tail, cap) => candRs(d, i, cond, aid(r.name, `nud${i}`, rid), `${markRs(d, i)} bf = ${fm(i)}; bt = ${tail}; bc = ${capRs(cap)};`),
+    nudSeq: (i, cond, tail, cap, site) => candRs(d, i, memoCondRs(site, cond), aid(r.name, `nud${i}`, rid), `${markRs(d, i)} bf = ${fm(i)}; bt = ${tail}; bc = ${capRs(cap)};`),
     // An operand that parses but is not the target the operator requires fails the whole Pratt
     // call, whatever another arm matched.
     nudPrefix: (i) => `        if let Some((pbp, ptgt, pform)) = Self::${r.name}_pre(t.lid${preGated ? `, self.${rsLib('ctx')}` : ''}) {
@@ -2385,7 +2418,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     // tail and capped flag; failing, no node and the frame's empty state.
     commitLeaf: (i, conds) => commitRs(conds, `{ let save = self.pos; let sb = self.scratch.len(); self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; ${T ? rsAcceptRs(aid(r.name, `nud${i}`, rid), 'sb, t.off as usize, save', `self.form = ${fm(i)}; self.tail = false; `) : `let n = ${finRs(aid(r.name, `nud${i}`, rid), 'sb, t.off as usize, save')}; self.form = ${fm(i)}; self.tail = false; return Some(n);`} }`, nudFailRs, true),
     // A 'tail' cap leaves the flag as the trailing operand set it.
-    commitSeq: (i, conds, cond, tail, cap, undo, nullable) => commitRs(conds, commitBodyRs(aid(r.name, `nud${i}`, rid), cond, undo, nullable, cap === 'tail' ? `{ self.form = ${fm(i)}; self.tail = ${tail}; }` : fm(i) === '0' ? `nud ${tail} ${capRs(cap)}` : `{ self.form = ${fm(i)}; self.tail = ${tail}; self.capped = ${capRs(cap)}; }`), nudFailRs),
+    commitSeq: (i, conds, cond, tail, cap, undo, nullable, site) => commitRs(conds, commitBodyRs(aid(r.name, `nud${i}`, rid), memoCondRs(site, cond), undo, nullable, cap === 'tail' ? `{ self.form = ${fm(i)}; self.tail = ${tail}; }` : fm(i) === '0' ? `nud ${tail} ${capRs(cap)}` : `{ self.form = ${fm(i)}; self.tail = ${tail}; self.capped = ${capRs(cap)}; }`), nudFailRs),
     commitPrefix: (i, conds) => commitRs(conds, `if let Some((pbp, ptgt, pform)) = Self::${r.name}_pre(t.lid${preGated ? `, self.${rsLib('ctx')}` : ''}) {
             let save = self.pos; let sb = self.scratch.len(); let ck = self.b.checkpoint();
             self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1;
@@ -2410,13 +2443,14 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
       when: (mask, val) => `self.ctx & ${mask} == ${val}`,
       ifAll: (parts) => (parts.length ? `if ${parts.join(' && ')} ` : ''),
     },
-    ledArm: (i, cond, form, closes, exit, clean, capsFromTail) => {
+    ledArm: (i, cond, form, closes, exit, clean, capsFromTail, site) => {
       const top = T ? 'lt' : 'sb', push = T ? '' : `
                 self.scratch.push(left.h);`;
       const won = `{ ${finK(`led${i}`)}${capsFromTail ? ` if self.capped { self.form = ${form}; return ${ret}; }` : ''} form = ${form};${closes ? ' tail_closed = true;' : ''} continue; }`;
       return `{
-                let led_save = self.pos; let ${top} = self.scratch.len();${clean ? '' : ' let ck = self.b.checkpoint();'}${push}
-                if ${cond} ${won}
+                let led_save = self.pos; let ${top} = self.scratch.len();${clean ? '' : ' let ck = self.b.checkpoint();'}${push}${site === null ? '' : `
+                let ml = self.cfm_in(${site});`}
+                if ${site === null ? cond : `ml >= 0 && { let ok = ${cond}; self.cfm_end(${site}, led_save as isize, ml, ok) }`} ${won}
                 self.back(led_save); self.scratch.truncate(${top});${clean ? '' : ' self.b.restore(ck);'}${exit ? ' break;' : ''}
             }`; },
     rebind: (p) => `${p.open} && self.rb_led(${rbSite(ids, [p.open, p.operand, p.sep, p.rest])}, ${p.sepLid}, 0)`,
@@ -2485,7 +2519,7 @@ ${preArms ? `    fn ${r.name}_pre(op: u16${preGated ? ', ctx: u8' : ''}) -> Opti
         ${rsBestRs()}
     }`,
   };
-  return prattShell(r, ir, ids, L);
+  return prattShell(r, ir, ids, L, candMemoSites(ir).of.get(r.name)!);
 }
 
 
@@ -2693,7 +2727,7 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
         let old_root = self.root;
         ${rowCheckRs('self.b')}
         let adopt = B::SUPPORTS_SHIFT && old_root.is_some() && !reclaim;
-        let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self')} b: if adopt { std::mem::take(&mut self.b) } else { B::default() }, scratch: Vec::new() };
+        let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self')} b: if adopt { std::mem::take(&mut self.b) } else { B::default() }, scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
         let nb = p.b.arena_len();
         std::mem::swap(&mut p.st, &mut self.st);
         if B::SUPPORTS_SHIFT { p.st.begin(adopt, prefix, new_n - suffix, new_n as isize - old_n as isize, self.text.len() as isize - old_text.len() as isize, new_n, self.text.len()); }
@@ -2707,16 +2741,16 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
         std::mem::swap(&mut p.st, &mut self.st);
         if !adopt { self.baseline = p.b.arena_len(); }
         self.last_pos = p.pos;
-        self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
-` : `        let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self')} b: B::default(), scratch: Vec::new() };
+        self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''}${rsNeed('cfm') ? ' self.cfm = p.cfm;' : ''} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
+` : `        let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self')} b: B::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
         match p.${rsRootCall(ir)}() {
             Some(fr) if p.pos == p.toks.len() => {
                 self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
+                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''}${rsNeed('cfm') ? ' self.cfm = p.cfm;' : ''} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
             }
             _ => {
                 self.root = None; self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
+                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''}${rsNeed('cfm') ? ' self.cfm = p.cfm;' : ''} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
             }
         }
         let reused = 0usize;
@@ -2780,7 +2814,7 @@ ${treeEqFn}${arenaFns}${entrySitesRs() ? entryAssertRs : ''}pub struct Doc<B: Bu
     lex_err: Option<LexError>,
     align: Option<Align>,
     validate: bool,
-    b: B,${rsNeed('bm_at') ? '\n    // the bracket matches\' cells its parsers use (Parser::bm), kept from parse to parse\n    bm: Vec<i32>, bm_log: Vec<u32>,' : ''}${docExtraField}
+    b: B,${rsNeed('bm_at') ? '\n    // the bracket matches\' cells its parsers use (Parser::bm), kept from parse to parse\n    bm: Vec<i32>, bm_log: Vec<u32>,' : ''}${rsNeed('cfm') ? '\n    // the candidate memo\'s store its parsers use (Parser::cfm), kept from parse to parse\n    cfm: CfmStore,' : ''}${docExtraField}
     root: Option<B::H>,
     baseline: usize,
     last_pos: usize,
@@ -2793,7 +2827,7 @@ impl<B: Builder + Default> Doc<B> {
         let (toks, tk, err) = ${initToks};
         let lexes = err.is_none();
         let lex_err = err.map(|e| lex_error(&text, e));
-        let mut d = Doc { text, toks: if lexes { toks } else { Vec::new() }, tk: Vec::new(),${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} lex_err, align: None, validate: false, b${rsNeed('bm_at') ? ', bm: Vec::new(), bm_log: Vec::new()' : ''}${docExtraInit}, root: None, baseline: 0, last_pos: 0 };
+        let mut d = Doc { text, toks: if lexes { toks } else { Vec::new() }, tk: Vec::new(),${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} lex_err, align: None, validate: false, b${rsNeed('bm_at') ? ', bm: Vec::new(), bm_log: Vec::new()' : ''}${rsNeed('cfm') ? ', cfm: CfmStore::default()' : ''}${docExtraInit}, root: None, baseline: 0, last_pos: 0 };
         doc_keep_tk(&mut d.b, &mut d.tk, if lexes { tk } else { Vec::new() });
         if lexes { d.reparse_fresh(); }
         d
@@ -2805,7 +2839,7 @@ impl<B: Builder + Default> Doc<B> {
     fn reparse_fresh(&mut self) {
         let ntoks = doc_take_tk(&mut self.b, &mut self.tk);
         let b = std::mem::take(&mut self.b);
-        let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self')} b, scratch: Vec::new() };
+        let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self')} b, scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
 ${sitesRs() ? `        let n = p.toks.len();
         std::mem::swap(&mut p.st, &mut self.st);
         if B::SUPPORTS_SHIFT { p.st.begin(false, 0, 0, 0, 0, n, self.text.len()); }
@@ -2813,15 +2847,15 @@ ${sitesRs() ? `        let n = p.toks.len();
         if B::SUPPORTS_SHIFT { p.st.end(ok); }
         std::mem::swap(&mut p.st, &mut self.st);
         self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-        self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
+        self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''}${rsNeed('cfm') ? ' self.cfm = p.cfm;' : ''} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
     }` : `        match p.${rsRootCall(ir)}() {
             Some(fr) if p.pos == p.toks.len() => {
                 self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
+                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''}${rsNeed('cfm') ? ' self.cfm = p.cfm;' : ''} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
             }
             _ => {
                 self.root = None; self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
+                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''}${rsNeed('cfm') ? ' self.cfm = p.cfm;' : ''} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
             }
         }
     }`}
@@ -2872,7 +2906,7 @@ impl Doc<CstBuilder> {
     pub fn parse(&self) -> Option<(Parser, i32)> {
         // Fresh independent parse (does not touch Doc arena) — used by non-edit callers.
         let toks = self.b.toks.clone();
-        let mut p = Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text')} b: CstBuilder::default(), scratch: Vec::new() };
+        let mut p = Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
         match p.${rsRootCall(ir)}() {
             Some(fr) if p.pos == p.toks.len() => Some((p, fr.root())),
             _ => None,
@@ -2921,6 +2955,7 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
   rsLibUses = new Set();
   if (ir.memo?.length) rsLib('memo');
   if (hasRebind(ir)) rsLib('rbm');
+  if (cfmOnRs(ir)) rsLib('cfm');
   if (tplCookedUsed(ir)) rsLib('tpl_cooked');
   // the farthest refused piece is read only by the strict error of total parsing (reject_diag)
   if (tplCookedUsed(ir) && recovery) rsLib('tpl_far');
@@ -2928,14 +2963,14 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
   if (recovery) { for (const m of RECOV_LIB_USES) rsLib(m); ir.forms.buildShared.forEach((b, id) => { if (b) rsLib(`sub_${id}`); }); }
   const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
     if (r.kind === 'pratt') return prattRule(r, ir, ids, ar);
-    return rdRule(r, ids, ar);
+    return rdRule(r, ids, ar, false, false, candMemoSites(ir).of.get(r.name)!);
   }), ...ir.rules.filter((r): r is RdRule => sitesRs() && r.kind === 'rd' && (FLAT_RS ? r.name === ir.entry : SITE_FORMS_RS.rules.has(r.name))).map((r) => rdRule(r, ids, ar, true, ENTRY_SITES_RS && r.name === ir.entry)),
     ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir)),
     ...ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickFnRs(r, ids))].join('\n\n');
   // before the library: their steps record the combinators they call (rsLib)
   const lookSharedFns = lookFns(ir, ids, ar) + sharedFns(ir, ids, ar);
   // printed inside the library below, but their steps record what they call too: before it
-  const rebindFns = rebindRuntimeRs(ir, ids, shared), demandFns = demandFnsRs(ir, ids, ar, shared);
+  const rebindFns = rebindRuntimeRs(ir, ids, shared), demandFns = demandFnsRs(ir, ids, ar, shared), candMemoFns = candMemoRuntimeRs(ir);
   if (rsNeed('ctx_word') && ctxWordLids(ir, ids).length) rsLib('ctx');
   // a row's key holds the context word (the site function, printed with the library: siteFnsRs)
   if (SITE_WORD_RS && sitesRs()) rsLib('ctx');
@@ -3091,12 +3126,17 @@ ${api ? `    /// Build EntryMeta for an entry handle; CstBuilder also stamps Nod
 pub struct Workspace<H> {
     scratch: Vec<H>,
     lex: LexStacks,${rsNeed('bm_at') ? `
-    bm: Vec<i32>, bm_log: Vec<u32>,` : ''}
+    bm: Vec<i32>, bm_log: Vec<u32>,` : ''}${rsNeed('cfm') ? `
+    cfm: CfmStore,` : ''}
 }
 impl<H> Default for Workspace<H> {
-    fn default() -> Self { Workspace { scratch: Vec::new(), lex: LexStacks::default()${rsNeed('bm_at') ? ', bm: Vec::new(), bm_log: Vec::new()' : ''} } }
+    fn default() -> Self { Workspace { scratch: Vec::new(), lex: LexStacks::default()${rsNeed('bm_at') ? ', bm: Vec::new(), bm_log: Vec::new()' : ''}${rsNeed('cfm') ? ', cfm: CfmStore::default()' : ''} } }
 }
-
+${rsNeed('cfm') ? `/// The candidate memo's store (candmemo-family.ts): per token the epoch and the newest record, the
+/// records, and the epoch of the parse that wrote them (each parse opens the next: cfm_open).
+#[derive(Default)]
+struct CfmStore { cfh: Vec<i32>, cfr: Vec<i32>, epoch: isize }
+` : ''}
 /// Parser-side span+handle frame. Span fields are independent of H (Pratt never reads H for spans).
 #[derive(Clone, Copy)]
 struct Spanned<H: Copy> { h: H,${rsNeed('span_off') ? ' off: u32,' : ''}${rsNeed('span_tok') ? ' tok_start: u32,' : ''} present: bool }
@@ -3410,7 +3450,13 @@ fn bm_open(bm: &mut Vec<i32>, log: &mut Vec<u32>) -> Vec<i32> {
     rbm: Vec<i32>,
     rbm_depth: isize,
     rbm_epoch: isize,
-    rbm_cap: isize,` : ''}${rsNeed('bm_at') ? `
+    rbm_cap: isize,` : ''}${rsNeed('cfm') ? `
+    /// The candidate memo (candmemo-family.ts): its store, and this run's: one past the furthest
+    /// start kept, the records, the re-bind caps open.
+    cfm: CfmStore,
+    cfm_hi: isize,
+    cfm_n: isize,
+    cfm_off: isize,` : ''}${rsNeed('bm_at') ? `
     /// The bracket matches' cells (cursor.algo.ts bm_at), the ones written since they were opened
     /// (bm_open), and the shortest token count a -1 cell was written over.
     bm: Vec<i32>,
@@ -3445,7 +3491,7 @@ ${rsNeed('tpl_far') ? `    #[cold]
     fn tpl_cooked(&self, off: u32, lead: isize) -> bool { self.tpl_esc(off, lead) < 0 }`}` : ''}${rsNeed('nud_none') ? `
     /// A NUD that matched nothing, from its commit switch: the state its frame leaves then (prattRule's nudClose).
     ${RS_INLINE}
-    fn nud_none(&mut self) -> ${rsRuleTy()} { self.capped = false; self.form = 0; self.tail = false; ${rsNo()} }` : ''}${targetRuntimeRs(ir)}${rebindFns}${demandFns}${rsNeed('mark') ? `
+    fn nud_none(&mut self) -> ${rsRuleTy()} { self.capped = false; self.form = 0; self.tail = false; ${rsNo()} }` : ''}${targetRuntimeRs(ir)}${rebindFns}${candMemoFns}${demandFns}${rsNeed('mark') ? `
     ${RS_INLINE}
     fn mark(&self) -> Mark { Mark { pos: self.pos, sb: self.scratch.len(), ck: self.b.checkpoint() } }
     /// Undo everything since m: the position (as back), the scratch list and the builder.
@@ -3784,10 +3830,10 @@ fn parse_begin<'x, ${rsLt()}B: Builder + Default>(${rsLt() ? "src: &'a str, " : 
     // the lexer cannot tokenize), so a rejected parse does not cost the next one its buffers
     // (except the lexer's two small stacks after a lexer panic: see LexStacks).
     let toks = b.toks_mut().map(std::mem::take).unwrap_or_default();
-    let ${rsNeed('bm_at') ? 'mut ' : ''}ws = b.workspace_mut().map(std::mem::take).unwrap_or_default();
+    let ${rsNeed('bm_at') || rsNeed('cfm') ? 'mut ' : ''}ws = b.workspace_mut().map(std::mem::take).unwrap_or_default();
     b.restore((0, 0));
     let owned = std::mem::take(b);
-    ParseGuard { home: b, lex: ws.lex, p: Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('src', rsNeed('bm_at') ? 'ws' : null)} b: owned, scratch: ws.scratch } }
+    ${rsNeed('cfm') ? 'let mut g = ' : ''}ParseGuard { home: b, lex: ws.lex, p: Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('src', rsNeed('bm_at') || rsNeed('cfm') ? 'ws' : null)} b: owned, scratch: ws.scratch } }${rsNeed('cfm') ? ';\n    g.p.cfm_open();\n    g' : ''}
 }
 
 pub fn parse_with<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> Option<B::H> {
@@ -3812,7 +3858,8 @@ impl<'x, ${rsLt()}B: Builder + Default> Drop for ParseGuard<'x, ${rsLt()}B> {
         if let Some(w) = self.home.workspace_mut() {
             w.scratch = std::mem::take(&mut self.p.scratch);
             w.lex = std::mem::take(&mut self.lex);${rsNeed('bm_at') ? `
-            w.bm = std::mem::take(&mut self.p.bm); w.bm_log = std::mem::take(&mut self.p.bm_log);` : ''}
+            w.bm = std::mem::take(&mut self.p.bm); w.bm_log = std::mem::take(&mut self.p.bm_log);` : ''}${rsNeed('cfm') ? `
+            w.cfm = std::mem::take(&mut self.p.cfm);` : ''}
         }
     }
 }
@@ -4263,7 +4310,7 @@ pub fn tokenize<'a>(src: &'a str) -> Result<Vec<Token<'a>>, LexError> {
 // The CST over a fresh arena that lives in the returned Parser (serialize with write_json).
 // Library callers use parse_with / Doc.
 fn parse(src: &str) -> Option<(Parser, i32)> {
-    let mut p = Parser { toks: lex(src), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('src')} b: CstBuilder::default(), scratch: Vec::new() };
+    let mut p = Parser { toks: lex(src), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('src')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
     match p.${rsRootCall(ir)}() {
         Some(fr) if p.pos == p.toks.len() => Some((p, fr.root())),
         _ => None,
@@ -4406,7 +4453,7 @@ ${hasRebind(ir) ? '    fn en_rb(&mut self, d: isize) { self.p.st.rb += d; }\n   
     fn en_rows_down(&mut self, _lo: isize, _mid: isize) {}
 ${hasRebind(ir) ? '    fn en_rb(&mut self, _d: isize) {}\n    fn en_tn_cut(&mut self, _t: isize) {}\n' : ''}    fn en_iter(&mut self, _p: isize) -> bool { false }
     fn en_run(&mut self, _r: isize, _set: isize, _lim: isize) {}
-`}    fn en_rm(&self, i: isize) -> isize { self.rm[i as usize] }
+`}${candMemoSites(ir).n ? '    fn en_cfm_in(&mut self, k: isize) -> isize { self.p.cfm_in(k) }\n    fn en_cfm_end(&mut self, k: isize, s: isize, ml: isize, ok: bool) -> bool { self.p.cfm_end(k, s, ml, ok) }\n' : ''}${hasRebind(ir) ? '    fn cfm_cap_open(&mut self) -> isize { self.p.cfm_cap_open() }\n    fn cfm_cap_close(&mut self, h: isize) { self.p.cfm_cap_close(h) }\n' : ''}    fn en_rm(&self, i: isize) -> isize { self.rm[i as usize] }
     fn en_rm_set(&mut self, i: isize, v: isize) { self.rm[i as usize] = v; }
     fn en_rm_len(&self) -> isize { self.rm.len() as isize }
     fn en_rm_push(&mut self, v: isize) { self.rm.push(v); }
@@ -4593,7 +4640,7 @@ pub struct TotalDoc {
     lex_err: Option<LexError>, hard: Option<LexErr>, align: Option<TotalAlign>, validate: bool,
     // the tree in b: the strict parse's (root; no diagnostic, so the next edit may reuse it, as
     // Doc's), or else the total parse's (rtree)
-    b: CstBuilder,${rsNeed('bm_at') ? ' bm: Vec<i32>, bm_log: Vec<u32>,' : ''}${sitesRs() ? ' st: Sites<i32>,' : ''} root: Option<i32>, baseline: usize, rtree: Option<i32>,
+    b: CstBuilder,${rsNeed('bm_at') ? ' bm: Vec<i32>, bm_log: Vec<u32>,' : ''}${rsNeed('cfm') ? ' cfm: CfmStore,' : ''}${sitesRs() ? ' st: Sites<i32>,' : ''} root: Option<i32>, baseline: usize, rtree: Option<i32>,
     errs: Vec<Diagnostic>, strict: Option<Diagnostic>,
     // the recovering parse's memo of rule entries (recovery-family.ts riMemo), kept for the next edit's
     mo: Vec<isize>,
@@ -4608,7 +4655,7 @@ impl TotalDoc {
         let lex_err = err.map(|e| lex_error(&text, e));
         let (toks, tk) = if lex_err.is_some() { (Vec::new(), Vec::new()) } else { (toks, tk) };
         let flags = lex_flags(&text, &tk);
-        let mut d = TotalDoc { text, toks,${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} flags, lex_err, hard: err, align: None, validate: false, b: CstBuilder { toks: tk, ..CstBuilder::default() },${rsNeed('bm_at') ? ' bm: Vec::new(), bm_log: Vec::new(),' : ''}${sitesRs() ? ' st: Sites::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, mo: Vec::new(), soft: false, soft_strict: None${sitesRs() ? ', live_ok: true' : ''} };
+        let mut d = TotalDoc { text, toks,${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} flags, lex_err, hard: err, align: None, validate: false, b: CstBuilder { toks: tk, ..CstBuilder::default() },${rsNeed('bm_at') ? ' bm: Vec::new(), bm_log: Vec::new(),' : ''}${rsNeed('cfm') ? ' cfm: CfmStore::default(),' : ''}${sitesRs() ? ' st: Sites::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, mo: Vec::new(), soft: false, soft_strict: None${sitesRs() ? ', live_ok: true' : ''} };
         d.reparse(None);
         d
     }
@@ -4710,7 +4757,7 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
             }
             ${rowToksRs() ? `let old_tk: &[Tok] = match old { Some((_, t, ..)) => t, None => &[] };
             ` : ''}${REC_ROWS_RS ? `if !self.st.rec_tree { ${rowCheckRs('self.b')} }` : rowCheckRs('self.b')}
-            let mut p = Parser { toks: std::mem::take(&mut toks), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self')} b: if edit.is_some() { std::mem::take(&mut self.b) } else { CstBuilder::default() }, scratch: Vec::new() };
+            let mut p = Parser { toks: std::mem::take(&mut toks), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self')} b: if edit.is_some() { std::mem::take(&mut self.b) } else { CstBuilder::default() }, scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
             let nb = p.b.arena_len();
             std::mem::swap(&mut p.st, &mut self.st);
             match edit { Some((prefix, suf, td, bd)) => p.st.begin(true, prefix, suf, td, bd, p.toks.len(), self.text.len()), None => p.st.begin(false, 0, 0, 0, 0, p.toks.len(), self.text.len()) }${REC_ROWS_RS ? `
@@ -4733,7 +4780,7 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
                 std::mem::swap(&mut p.st, &mut self.st);
                 self.strict = Some(strict); self.rtree = h; self.errs = errs;
                 if edit.is_none() { self.baseline = p.b.arena_len(); }
-                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''} self.b.toks = p.toks;
+                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''}${rsNeed('cfm') ? ' self.cfm = p.cfm;' : ''} self.b.toks = p.toks;
                 if self.validate { if let Some(r) = h { assert_rows(&self.b, &self.st.tb, &self.st.th, r, self.st.n, self.st.ln); } }
                 return n;
             }` : ''}
@@ -4742,28 +4789,28 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
             std::mem::swap(&mut p.st, &mut self.st);
             if root.is_some() {
                 self.root = root; if edit.is_none() { self.baseline = p.b.arena_len(); }
-                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''} self.b.toks = p.toks;${REC_ROWS_RS ? `
+                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''}${rsNeed('cfm') ? ' self.cfm = p.cfm;' : ''} self.b.toks = p.toks;${REC_ROWS_RS ? `
                 if self.validate { if let Some(r) = root { assert_rows(&self.b, &self.st.tb, &self.st.th, r, self.st.n, self.st.ln); } }` : ''}
                 return n;
             }
             self.strict = Some(rejected(&p, &self.text, entry_ok));
-            ${rsNeed('bm_at') ? 'self.bm = p.bm; self.bm_log = p.bm_log; ' : ''}toks = p.toks;
-` : `            let mut p = Parser { toks: std::mem::take(&mut toks), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self')} b: CstBuilder::default(), scratch: Vec::new() };
+            ${rsNeed('bm_at') ? 'self.bm = p.bm; self.bm_log = p.bm_log; ' : ''}${rsNeed('cfm') ? 'self.cfm = p.cfm; ' : ''}toks = p.toks;
+` : `            let mut p = Parser { toks: std::mem::take(&mut toks), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
             let fr = p.parse_${ir.entry}();
             let entry_ok = fr.is_some();
             if let Some(fr) = fr { if p.pos == p.toks.len() {
                 self.root = Some(fr.root()); self.baseline = p.b.arena_len();
-                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''} self.b.toks = p.toks;
+                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''}${rsNeed('cfm') ? ' self.cfm = p.cfm;' : ''} self.b.toks = p.toks;
                 return 0;
             } }
             self.strict = Some(rejected(&p, &self.text, entry_ok));
-            ${rsNeed('bm_at') ? 'self.bm = p.bm; self.bm_log = p.bm_log; ' : ''}toks = p.toks;
+            ${rsNeed('bm_at') ? 'self.bm = p.bm; self.bm_log = p.bm_log; ' : ''}${rsNeed('cfm') ? 'self.cfm = p.cfm; ' : ''}toks = p.toks;
 `}        }
         // the recovery (a soft text's strict run is here: it may accept)
-        let mut p = Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self')} b: CstBuilder::default(), scratch: Vec::new() };
+        let mut p = Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
         let (h, errs) = if self.soft { let (h, errs, _, _) = total_toks(&mut p, &self.text, true, lexd, &mut self.mo); (h, errs) } else { let (h, errs, _) = recover_toks(&mut p, &self.text, lexd, &mut self.mo); (h, errs) };
         self.rtree = h; self.errs = errs;
-        self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''} self.b.toks = p.toks;
+        self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''}${rsNeed('cfm') ? ' self.cfm = p.cfm;' : ''} self.b.toks = p.toks;
         0
     }
 }
