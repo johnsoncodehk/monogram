@@ -430,9 +430,10 @@ const TS_TYPE_LIMITS = {
     'type T = A extends `${B extends C ? D : E}` ? F : G;', 'type T = A extends `a${B extends C ? D : E}b${infer U extends X ? Y : Z}` ? F : G;',
     'type T = A extends infer U extends B ? C : D;', 'type T = A extends [infer U extends B ? C : D] ? E : F;', 'type T = A extends infer U extends string ? U : never;',
     'type T = A extends (x = `${y as (B extends C ? D : E)}`) => F ? G : H;',
-    // TypeStart reads a template with expression holes, so `S ? \`${A extends P ? B : C}\`` first takes
-    // the `?` as a postfix nullable; the conditional's re-bind gives it back (tsc: compiler/recursiveConditionalCrash3.ts)
+    // a template after `T ?` is a type start by its first token alone (tsc's isStartOfType), whatever its holes hold
+    // (tsc: compiler/recursiveConditionalCrash3.ts); an infer constraint has no conditional re-bind to fall back on
     'type T = K extends S ? `${A extends P ? B : C}` : never;', 'type T = K extends S ? P extends S ? `${K}${"" extends P ? "" : "."}${P}` : never : never;',
+    'type T = A extends [infer U extends B ? `${keyof F}` : G] ? 1 : 2;', 'type T = (infer U extends B ? `${F[]}` : G);', 'type T = A extends X<infer U extends B ? `a${infer V}` : G> ? 1 : 2;',
     // a line break after `extends`, before `?` or inside an infer constraint is no line break before a conditional's `extends`
     'type T = A extends\n  B ? C : D;', 'let x: A extends B\n? C : D;', 'type T = A extends infer U\nextends B ? C : D;', 'function f<T\nextends U>() {}',
     'type T = A.keyof | B.infer;', 'type T = keyof [];', 'type T = readonly unique symbol[];', 'let keyof = 1, infer = keyof;', 'type T = [readonly?: A, unique: B];'],
@@ -441,6 +442,7 @@ const TS_TYPE_LIMITS = {
     'type T = readonly new () => B;', 'type T = keyof (A) => B;',
     'type T = keyof;', 'type T = A | unique;', 'type T = A extends readonly ? B : C;', 'let x: infer;', 'type T = keyof | A;', 'type T = readonly & A;',
     'type T = unique | A;', 'type T = A<infer>;',
+    'type T = A extends [infer U extends B ? `${keyof F}`] ? 1 : 2;', 'type T = [A? `${keyof B}`];',
     // tsc's DisallowConditionalTypes context (noCondType): no conditional type in a conditional's
     // `extends` type or an `infer` constraint, except inside brackets, braces, type arguments, a
     // return type and a template type's holes.
