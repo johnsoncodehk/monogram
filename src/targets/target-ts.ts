@@ -2009,9 +2009,9 @@ function rowsAbs(tb: Int32Array, rows: number, n: number, ln: number): Int32Arra
 function shiftSubtree(n: Cst, byteDelta: number, _tokDelta: number): void {
   n.offset += byteDelta;
   n.end += byteDelta;
-  let kids = (n as Node).children as Cst[] | undefined;
-  if (kids === undefined) return;
-  let i = 0, t = _n;
+  const top = (n as Node).children as Cst[] | undefined;
+  if (top === undefined) return;
+  let kids: Cst[] = top, i = 0, t = _n;
   for (;;) {
     while (i < kids.length) {
       const c = kids[i++]!;
