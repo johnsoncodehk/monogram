@@ -8,11 +8,11 @@ Every choice point of the grammar and how the generated parser (the portable pla
 
 | choice point | sites | one token | two tokens | by attempt | longest match | take a mark |
 |:--|--:|--:|--:|--:|--:|--:|
-| rule alternatives | 21 | 3 | 4 | 0 | 14 | 18 |
+| rule alternatives | 21 | 4 | 3 | 0 | 14 | 17 |
 | NUD arms | 5 | 0 | 0 | 0 | 5 | 5 |
 | LED connectors | 5 | 3 | 0 | 2 | 0 | 4 |
 | inline choice | 491 | 215 | 0 | 276 | 0 | 272 |
-| star | 140 | 133 | 0 | 7 | 0 | 48 |
+| star | 144 | 137 | 0 | 7 | 0 | 50 |
 | opt | 312 | 270 | 0 | 42 | 0 | 137 |
 | sep | 129 | 19 | 0 | 110 | 0 | 0 |
 
@@ -354,6 +354,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - Expr LED / led_paren: `sep(Expr, ',')`: by attempt
 - Expr LED / led_optChain: `alt(Ident \| PrivateField \| '(' sep(Expr, ',') ')' \| '['…`: one token; takes a mark: branch 2: it can fail after `'('`; branch 3: it can fail after `'['`; branch 5: it can fail after `'<'`
 - Expr LED / led_optChain: `sep(Expr, ',')`: by attempt
+- Expr LED / led_optChain: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - Expr LED / led_optChain: `sep(Type, ',')`: by attempt
 - Expr LED / led_optChain: `sep(Expr, ',')`: by attempt
 - Expr LED / led_bracket: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
@@ -565,6 +566,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - ClassHeritage NUD / class_: `sep(Type, ',')`: by attempt
 - ClassHeritage LED / led_optChain: `alt(Ident \| PrivateField \| '(' sep(Expr, ',') ')' \| '['…`: one token; takes a mark: branch 2: it can fail after `'('`; branch 3: it can fail after `'['`
 - ClassHeritage LED / led_optChain: `sep(Expr, ',')`: by attempt
+- ClassHeritage LED / led_optChain: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - ClassHeritage LED / led_bracket: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - ClassHeritage LED / led_lt: `sep(Type, ',')`: by attempt
 - ClassHeritage LED / led_lt: `opt('(' sep(Expr, ',') ')')`: one token; takes a mark: it can fail after `'('`
@@ -814,15 +816,10 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 ### SwitchCase
 
-- SwitchCase (3 alternatives):
-  - `!`, `(`, `+`, `++`, `-`, `--`, `...`, `;` and 5 more: one token: committed to stmt (#2)
-  - `case`: one token: committed to case_ (#0) (takes a mark: it can fail after `'case'`)
-  - `catch`, `else`, `extends`, `finally`, `in`, `instanceof`: no candidate, the list fails
-  - `default`: two tokens: committed to default_ (#1) (takes a mark: it can fail after `'default'`)
-  - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template> and 4 more: one token: committed to stmt (#2)
-  - <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
-  - two tokens (SECOND): default_ (#1) only before ':'
-- SwitchCase / case_: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
+- SwitchCase (2 alternatives):
+  - one token: a switch on each alternative's FIRST set (no two share a token)
+- one token, no mark: 2 star
+- SwitchCase / caseClause: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 
 ### TypeParams
 

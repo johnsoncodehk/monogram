@@ -8,12 +8,12 @@ Every choice point of the grammar and how the generated parser (the portable pla
 
 | choice point | sites | one token | two tokens | by attempt | longest match | take a mark |
 |:--|--:|--:|--:|--:|--:|--:|
-| rule alternatives | 17 | 2 | 3 | 0 | 12 | 14 |
+| rule alternatives | 16 | 2 | 2 | 0 | 12 | 13 |
 | NUD arms | 3 | 0 | 0 | 0 | 3 | 3 |
 | LED connectors | 3 | 3 | 0 | 0 | 0 | 3 |
 | inline choice | 92 | 45 | 0 | 47 | 0 | 47 |
-| star | 63 | 62 | 0 | 1 | 0 | 41 |
-| opt | 85 | 53 | 0 | 32 | 0 | 53 |
+| star | 68 | 67 | 0 | 1 | 0 | 43 |
+| opt | 86 | 54 | 0 | 32 | 0 | 53 |
 | sep | 48 | 7 | 0 | 41 | 0 | 0 |
 
 | finding | count |
@@ -136,6 +136,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - Expr LED / led_paren: `sep(Expr, ',')`: by attempt
 - Expr LED / led_optChain: `alt(Ident \| PrivateField \| '(' sep(Expr, ',') ')' \| '['…`: one token; takes a mark: branch 2: it can fail after `'('`; branch 3: it can fail after `'['`
 - Expr LED / led_optChain: `sep(Expr, ',')`: by attempt
+- Expr LED / led_optChain: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - Expr LED / led_bracket: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 
 ### Expression
@@ -229,6 +230,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - ClassHeritage NUD / class_: `opt('extends' ClassHeritage)`: one token; takes a mark: it can fail after `'extends'`
 - ClassHeritage LED / led_optChain: `alt(Ident \| PrivateField \| '(' sep(Expr, ',') ')' \| '['…`: one token; takes a mark: branch 2: it can fail after `'('`; branch 3: it can fail after `'['`
 - ClassHeritage LED / led_optChain: `sep(Expr, ',')`: by attempt
+- ClassHeritage LED / led_optChain: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - ClassHeritage LED / led_bracket: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - ClassHeritage LED / led_paren: `sep(Expr, ',')`: by attempt
 
@@ -258,7 +260,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <Decorator>, <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
   - two tokens (SECOND): variable (#1) only before '['|'{'|Ident; if_ (#2) only before '('; for_ (#3) only before '('|'await'; while_ (#4) only before '('; switch_ (#6) only before '('; try_ (#11) only before '{'; labelled (#12) only before ':'; with_ (#15) only before '('
   - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over labelled (#12), expr (#16)
-- one token, no mark: 1 star, 1 opt
+- one token, no mark: 2 star, 2 opt
 - Statement / variable: `many((',' Binding))`: one token; takes a mark: it can fail after `','`
 - Statement / variable: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
 - Statement / if_: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
@@ -431,17 +433,14 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - ForAwaitHead / declaration: `alt('using' \| 'await' sameLine 'using')`: one token; takes a mark: branch 1: it can fail after `'await'`
 - ForAwaitHead / declaration: `alt('of' Expr)`: one token; takes a mark: branch 0: it can fail after `'of'`
 
-### SwitchCase
+### CaseClause
 
-- SwitchCase (3 alternatives):
-  - `!`, `(`, `+`, `++`, `-`, `--`, `...`, `;` and 4 more: one token: committed to stmt (#2)
-  - `case`: one token: committed to case_ (#0) (takes a mark: it can fail after `'case'`)
-  - `catch`, `else`, `enum`, `export`, `extends`, `finally`, `in`, `instanceof`: no candidate, the list fails
-  - `default`: two tokens: committed to default_ (#1) (takes a mark: it can fail after `'default'`)
-  - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <LegacyNumber>, <String> and 5 more: one token: committed to stmt (#2)
-  - <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
-  - two tokens (SECOND): default_ (#1) only before ':'
-- SwitchCase / case_: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
+- one token, no mark: 1 star
+- CaseClause: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
+
+### DefaultClause
+
+- one token, no mark: 1 star
 
 ### Declaration
 

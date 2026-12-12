@@ -586,7 +586,7 @@ const Expr = rule($ => [
   // a tsc-only restriction. Any "no private in optional chain" rule, were it real, would be a
   // Static-Semantics check in a CST consumer, never a parse-level exclusion here.
   // Owed: `a?.[0, 1]` (tsc accepts): one expression here, as in JavaScript's Expr (the v1 shape).
-  [$, field('questionDot', '?.'), alt(Ident, PrivateField, ['(', inCtx(sep($, ',')), ')'], ['[', inCtx($), ']'], Template, [...typeArgsInExpr(), '(', inCtx(sep($, ',')), ')'])],   // optional typed call `a?.<T>(args)`
+  [$, field('questionDot', '?.'), alt(Ident, PrivateField, ['(', inCtx(sep($, ',')), ')'], bracketIndex($), Template, [...typeArgsInExpr(), '(', inCtx(sep($, ',')), ')'])],   // optional typed call `a?.<T>(args)`
   [$, ...bracketIndex($)],
   [$, sameLine, '!'],   // TS non-null assertion — RESTRICTED (no line break before `!`, like postfix ++/--); a LHS-chain tail (access can follow: `x!.y`, `x!()`)
   [$, field('question', '?'), inCtx(field('then', $)), field('colon', ':'), field('otherwise', $)],
@@ -755,10 +755,12 @@ const Param = rule(() => {
 const ForHead = rule(() => forHeadArms(Expr, ForBinding, noInCtx(field('left', Expr))));   // tsc's parser: any expression without `in` (the checker requires a reference)
 const ForAwaitHead = rule(() => forAwaitHeadArms(Expr, ForBinding, noInCtx(field('left', Expr))));
 
+// A switch's clauses: each owns its statements, so a statement before the first clause has no
+// parse (`switch (x) { a = 2; case 0: }`: tsc's parser TS1130); tsc's parser takes any number of
+// `default` clauses (the checker reports a second), so the clauses repeat in any order.
 const SwitchCase = rule(() => [
-  ['case', Expr, many(',', Expr), ':'],
-  ['default', ':'],
-  Stmt,
+  arm('caseClause', 'case', Expr, many(',', Expr), ':', many(Stmt)),
+  arm('defaultClause', 'default', ':', many(Stmt)),
 ]);
 
 // A catch clause's parameter (14.15 `CatchParameter : BindingIdentifier | BindingPattern`), not

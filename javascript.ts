@@ -536,7 +536,7 @@ export const classHeritageArms = ($: Element, Expr: Element, NewTarget: Element,
   NewTarget,
   classExpression,
   [$, '.', alt(Ident, PrivateField)],
-  [$, '?.', alt(Ident, PrivateField, ['(', sep(Expr, ','), ')'], ['[', Expr, ']'], Template)],   // `?.[` one expression: see Expr's
+  [$, '?.', alt(Ident, PrivateField, ['(', sep(Expr, ','), ')'], bracketIndex(Expr), Template)],
   [$, ...bracketIndex(Expr)],
   ...typeArgs,
   [$, '(', sep(Expr, ','), ')'],
@@ -615,10 +615,9 @@ const Expr = rule($ => [
   // valid current ECMAScript (V8 + Babel accept it; tsc's lone parse rejection is a bug being
   // removed in TS#60263) — so PrivateField stays. The CST producer models the syntax; it does
   // not adjudicate tsc-only restrictions.
-  // Owed: `a?.[0, 1]` (OptionalChain `?. [ Expression ]`): both grammars keep one expression here,
-  // held for the first shape generation's TypeScript ESTree shape (deleted), which told this branch
-  // from a call by its kids. Nothing holds it now.
-  [$, '?.', alt(Ident, PrivateField, ['(', inCtx(sep($, ',')), ')'], ['[', inCtx($), ']'], Template)],
+  // `?. [ Expression ]` (OptionalChain): the index is an Expression, a comma list included (`a?.[0, 1]`),
+  // as every computed member's (bracketIndex).
+  [$, '?.', alt(Ident, PrivateField, ['(', inCtx(sep($, ',')), ')'], bracketIndex($), Template)],
   [$, ...bracketIndex($)],
   [$, '?', inCtx(field('then', $)), ':', field('otherwise', $)],
   [$, 'instanceof', $],
@@ -755,10 +754,14 @@ const forLeft = () => noInCtx(field('left', atLevel('++', Expr)));   // LeftHand
 const ForHead = rule(() => forHeadArms(Expr, ForBinding, forLeft()));
 const ForAwaitHead = rule(() => forAwaitHeadArms(Expr, ForBinding, forLeft()));
 
-const SwitchCase = rule(() => [
-  ['case', Expr, many(',', Expr), ':'],
-  ['default', ':'],
-  Stmt,
+// A switch's clauses (14.12 `CaseBlock : { CaseClauses? } | { CaseClauses? DefaultClause CaseClauses? }`):
+// each clause owns its StatementList, a statement stands only inside a clause and there is at most one
+// `default`, so `switch (x) { a = 2; case 0: }` and `switch (x) { default: default: }` have no parse.
+const CaseClause = rule(() => [
+  ['case', Expr, many(',', Expr), ':', many(Stmt)],
+]);
+const DefaultClause = rule(() => [
+  ['default', ':', many(Stmt)],
 ]);
 
 // A catch clause's parameter (14.15 `CatchParameter : BindingIdentifier | BindingPattern`), not
@@ -787,7 +790,7 @@ const Statement = rule($ => [
   // A do-while's `;` is optional even on its line (12.10.1: a `;` is inserted after the `)`
   // that ends it), so `do x; while (y) z` is two statements.
   ['do', field('body', $), 'while', '(', field('condition', Expr), many(field('conditionComma', ','), field('conditionRest', Expr)), ')', opt(';')],
-  ['switch', '(', Expr, many(',', Expr), ')', '{', many(SwitchCase), '}'],
+  ['switch', '(', Expr, many(',', Expr), ')', '{', many(CaseClause), opt(DefaultClause, many(CaseClause)), '}'],
   // The expression is a RESTRICTED production (`return [no LineTerminator here] Expression`):
   // after a line break it starts the next statement, so `return` ⏎ `var b` is two.
   ['return', opt(sameLine, field('argument', Expr), many(field('argumentComma', ','), field('argumentRest', Expr))), asi()],
@@ -1172,7 +1175,7 @@ export default defineGrammar({
     Expr, Expression, Prop, MemberName, NewTarget, ClassHeritage,
     Statement, Stmt, Block,
     BindingProperty, BindingElement, ArrayBindingElement, BindingPattern,
-    Binding, ForBinding, Param, CatchParameter, ForHead, ForAwaitHead, SwitchCase,
+    Binding, ForBinding, Param, CatchParameter, ForHead, ForAwaitHead, CaseClause, DefaultClause,
     Declaration, Decl, ClassMember,
     ImportClause, ImportSpecifier, ExportSpecifier,
     Program,
