@@ -87,10 +87,12 @@ const headDeclaration = (kind: Term, rest: boolean): Term => {
 const optSequence = (first: string, rest: string): Term => iff(present(first), sequenceOf(first, rest), absent);
 type HeadFields = { kind: Term; init: Term; test: Term; update: Term; left: Term; right: Term };
 const head = (f: Partial<HeadFields>): Term => record({ kind: f.kind!, init: f.init ?? absent, test: f.test ?? absent, update: f.update ?? absent, left: f.left ?? absent, right: f.right ?? absent });
-/** One field of a declaration head: per kind branch (`let_` / `using`), per tail. */
+/** One field of a declaration head: per kind branch (`let_` / `using`, and a for-in head's Annex B
+ * `var` initializer, `varInitializer`), per tail. */
 const declField = (pick: (kind: Term, tail: 'classic' | 'in_' | 'of') => Term, tails: ('classic' | 'in_' | 'of')[], usingTails: ('classic' | 'in_' | 'of')[]): Term => branch('alt', {
   let_: branch('tail', Object.fromEntries(tails.map((t) => [t, pick(text('kind'), t)]))),
   using: branch('tail', Object.fromEntries(usingTails.map((t) => [t, pick(branch('kind', { using: c('using'), await_: c('await using') }), t)]))),
+  ...(tails.includes('in_') ? { varInitializer: branch('tail', { in_: pick(text('kind'), 'in_') }) } : {}),
 });
 const declarationHead = (tails: ('classic' | 'in_' | 'of')[], usingTails: ('classic' | 'in_' | 'of')[]): Term => {
   const f = (pick: (kind: Term, tail: 'classic' | 'in_' | 'of') => Term): Term => declField(pick, tails, usingTails);

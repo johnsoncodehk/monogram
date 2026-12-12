@@ -214,7 +214,7 @@ module.exports = grammar({
 
     binding_pattern: $ => choice(seq("{", optional(seq($.binding_property, repeat(seq(",", $.binding_property)), optional(","))), "}"), seq("[", optional($.array_binding_element), repeat(seq(",", optional($.array_binding_element))), "]")),
 
-    binding: $ => seq(choice(reserved("reserved_1", $.ident), $.binding_pattern), optional(seq("=", $.expr))),
+    binding: $ => seq(choice(choice(reserved("reserved_1", $.ident), $._names_4), $.binding_pattern), optional(seq("=", $.expr))),
 
     for_binding: $ => seq(choice(choice(reserved("reserved_1", $.ident), $._names_4), $.binding_pattern), optional(seq("=", $.expr))),
 
@@ -222,7 +222,7 @@ module.exports = grammar({
 
     catch_parameter: $ => choice(reserved("reserved_1", $.ident), $.binding_pattern),
 
-    for_head: $ => choice(choice(seq(choice(seq(optional(choice($._starts_9, $._starts_10)), "let"), "const", "var"), $.for_binding, choice(seq(repeat(seq(",", $.for_binding)), ";", optional(seq($.expr, repeat(seq(",", $.expr)))), ";", optional(seq($.expr, repeat(seq(",", $.expr))))), seq("in", $.expr, repeat(seq(",", $.expr))), seq("of", $.expr))), seq(choice("using", seq("await", $._same_line_7, "using")), $._same_line_8, $.for_binding, choice(seq(repeat(seq(",", $.for_binding)), ";", optional(seq($.expr, repeat(seq(",", $.expr)))), ";", optional(seq($.expr, repeat(seq(",", $.expr))))), seq("of", $.expr)))), seq(optional(choice($._starts_9, $._starts_11)), seq(optional(seq($.expr, repeat(seq(",", $.expr)))), ";", optional(seq($.expr, repeat(seq(",", $.expr)))), ";", optional(seq($.expr, repeat(seq(",", $.expr)))))), seq(seq(optional(choice($._starts_9, $._starts_11)), $.expr), "in", $.expr, repeat(seq(",", $.expr))), seq($.expr, "of", $.expr)),
+    for_head: $ => choice(choice(seq(choice(seq(optional(choice($._starts_9, $._starts_10)), "let"), "const", "var"), $.for_binding, choice(seq(repeat(seq(",", $.for_binding)), ";", optional(seq($.expr, repeat(seq(",", $.expr)))), ";", optional(seq($.expr, repeat(seq(",", $.expr))))), seq("in", $.expr, repeat(seq(",", $.expr))), seq("of", $.expr))), seq(choice("using", seq("await", $._same_line_7, "using")), $._same_line_8, $.for_binding, choice(seq(repeat(seq(",", $.for_binding)), ";", optional(seq($.expr, repeat(seq(",", $.expr)))), ";", optional(seq($.expr, repeat(seq(",", $.expr))))), seq("of", $.expr))), seq("var", $.binding, choice(seq("in", $.expr, repeat(seq(",", $.expr)))))), seq(optional(choice($._starts_9, $._starts_11)), seq(optional(seq($.expr, repeat(seq(",", $.expr)))), ";", optional(seq($.expr, repeat(seq(",", $.expr)))), ";", optional(seq($.expr, repeat(seq(",", $.expr)))))), seq(seq(optional(choice($._starts_9, $._starts_11)), $.expr), "in", $.expr, repeat(seq(",", $.expr))), seq($.expr, "of", $.expr)),
 
     for_await_head: $ => choice(choice(seq(choice(seq(optional($._starts_12), "let"), "const", "var"), $.for_binding, choice(seq("of", $.expr))), seq(choice("using", seq("await", $._same_line_7, "using")), $._same_line_8, $.for_binding, choice(seq("of", $.expr)))), seq($.expr, "of", $.expr)),
 

@@ -11,8 +11,8 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | rule alternatives | 20 | 5 | 3 | 0 | 12 | 14 |
 | NUD arms | 3 | 0 | 0 | 0 | 3 | 3 |
 | LED connectors | 3 | 3 | 0 | 0 | 0 | 3 |
-| inline choice | 93 | 44 | 0 | 49 | 0 | 49 |
-| star | 68 | 65 | 0 | 3 | 0 | 41 |
+| inline choice | 94 | 45 | 0 | 49 | 0 | 50 |
+| star | 69 | 66 | 0 | 3 | 0 | 42 |
 | opt | 89 | 56 | 0 | 33 | 0 | 54 |
 | sep | 48 | 7 | 0 | 41 | 0 | 0 |
 
@@ -362,7 +362,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 ### ForBinding
 
 - ForBinding: `alt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident \| Bindi…`: by attempt
-- ForBinding: `opt('=' Expr)`: one token; takes a mark: it can fail after `'='`
+- ForBinding: `opt('=' Expr &{','\|';'})`: one token; takes a mark: it can fail after `'='`
 
 ### Param
 
@@ -391,7 +391,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - two tokens (pairs): declaration (#0) at `await` only before 'using'; declaration (#0) at `let`, `using` only before '['|'{'|Ident
   - two tokens (SECOND): declaration (#0) only before '['|'using'|'{'|Ident
   - longest match: a candidate frame (a mark per new best) at `!`, `(`, `+`, `++`, `-`, `--`, `...`, `<` and 4 more, every token of a kind no case names, over declaration (#0), classic (#1), in_ (#2), of (#3)
-- ForHead / declaration: `alt(('let'\|'const'\|'var') ForBinding alt(many((… …)) ';…`: by attempt; takes a mark: branch 0: it can fail after `('let'\|'const'\|'var')`; branch 1: it can fail after `alt('using' \| 'await' sameLine 'using')`
+- ForHead / declaration: `alt(('let'\|'const'\|'var') ForBinding alt(many((… …)) ';…`: by attempt; takes a mark: branch 0: it can fail after `('let'\|'const'\|'var')`; branch 1: it can fail after `alt('using' \| 'await' sameLine 'using')`; branch 2: it can fail after `'var'`
 - ForHead / declaration: `alt(many((',' ForBinding)) ';' opt(Expr many((… …))) ';…`: by attempt; takes a mark: branch 0: it can fail after `many((',' ForBinding))`; branch 1: it can fail after `'in'`; branch 2: it can fail after `'of'`
 - ForHead / declaration: `many((',' ForBinding))`: one token; takes a mark: it can fail after `','`
 - ForHead / declaration: `opt(Expr many((',' Expr)))`: by attempt; takes a mark: it can fail after `Expr`
@@ -405,6 +405,8 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - ForHead / declaration: `opt(Expr many((',' Expr)))`: by attempt; takes a mark: it can fail after `Expr`
 - ForHead / declaration: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - ForHead / declaration: `opt(Expr many((',' Expr)))`: by attempt; takes a mark: it can fail after `Expr`
+- ForHead / declaration: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
+- ForHead / declaration: `alt('in' Expr many((',' Expr)))`: one token; takes a mark: branch 0: it can fail after `'in'`
 - ForHead / declaration: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - ForHead / classic: `opt(Expr many((',' …)))`: by attempt; takes a mark: it can fail after `Expr`
 - ForHead / classic: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
