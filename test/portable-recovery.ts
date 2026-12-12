@@ -398,10 +398,11 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
     }
     const scale = SCALE_CASES[c.grammar] ?? [];
     if (scale.length) r.total(scale.map(([, src]) => src)).forEach((t, j) => {
-      const [what, src, att, nd, k] = scale[j]!, toks = tokenize(src).length, perTok = t.steps / (toks + 1);
+      const [what, src, att, nd, k, sk] = scale[j]!, toks = tokenize(src).length, perTok = t.steps / (toks + 1), scanTok = t.scanned / (toks + 1);
       const top = t.cst === undefined ? [] : (JSON.parse(t.cst) as CstNode).children ?? [];
-      console.log(`  ${c.grammar}/${r.label}: scale ${what} (${toks} tokens): ${t.attempts} attempts, ${t.errors.length} diagnostics, ${t.steps} steps = ${perTok.toFixed(3)} per token (record ${k}; the gate's bound ${INTERP_K * t.attempts * portableIR(grammar).rules.length})`);
-      if (t.attempts !== att || t.errors.length !== nd || perTok > k || top.some((x) => x.rule === '$error')) bad.push(`scale ${what}: ${t.attempts} attempts, ${t.errors.length} diagnostics, ${perTok.toFixed(3)} steps per token${top.some((x) => x.rule === '$error') ? ', a top-level $error' : ''}; pinned ${att}, ${nd}, at most ${k}`);
+      const scanOver = sk !== undefined && scanTok > sk;
+      console.log(`  ${c.grammar}/${r.label}: scale ${what} (${toks} tokens): ${t.attempts} attempts, ${t.errors.length} diagnostics, ${t.steps} steps = ${perTok.toFixed(3)} per token (record ${k}; the gate's bound ${INTERP_K * t.attempts * portableIR(grammar).rules.length}); ${t.scanned} records scanned = ${scanTok.toFixed(3)} per token${sk === undefined ? '' : ` (bound ${sk})`}`);
+      if (t.attempts !== att || t.errors.length !== nd || perTok > k || scanOver || top.some((x) => x.rule === '$error')) bad.push(`scale ${what}: ${t.attempts} attempts, ${t.errors.length} diagnostics, ${perTok.toFixed(3)} steps per token, ${scanTok.toFixed(3)} records scanned per token${top.some((x) => x.rule === '$error') ? ', a top-level $error' : ''}; pinned ${att}, ${nd}, at most ${k}${sk === undefined ? '' : ` and ${sk}`}`);
     });
     const sc = SINGLE_CASES[c.grammar] ?? [];
     if (sc.length) r.total(sc.map(([src]) => src)).forEach((t, j) => {
@@ -602,7 +603,21 @@ const REPAIR_CASES: Record<string, [string, [number, number, string][]][]> = {
 // on land/tag-scoped-repair, every target alike), which lies far under the gate's bound INTERP_K x attempts x rules;
 // none of them may end in a top-level `$error`. The depth of the unclosed shape is one every target parses without
 // exhausting its native stack (the TS target's recovery overflows between 100 and 200 levels: owed, docs/REGIONS.md).
-const SCALE_CASES: Record<string, [string, string, number, number, number][]> = {
+const SCALE_CASES: Record<string, [string, string, number, number, number, number?][]> = {
+  // Many repairs (scanbase NOTES.md): [..., records the window scans walk per token]. One scan bound for n = 256 and
+  // n = 1,024, so their work per token stays flat: a scan that walks every repair of the parse so far again (before the
+  // scan base, at master 7ed99c0a: callParen 578 / 2,306 per token, brace 809,828 / 3,840,359) fails at once.
+  // Measured on land/recovery-scan-base after master 7ed99c0a, TS and Go alike (Rust: brace steps and scans 11% lower).
+  // brace: since cecda30f one scope spans many copies and takes the 34 attempts (steps per token 36.5 at f3fb7772,
+  // 3,589 / 3,934 at 7ed99c0a: owed to the recovery lanes, recorded here as it is so that a fix moves the pin on
+  // purpose); its scans stay within the scope (8.1 records per step at both n), where no entry commits and the base
+  // cannot move.
+  javascript: [
+    ['callParen 256', 'f(a, b;\n'.repeat(256), 512, 256, 9.7, 10.1],
+    ['callParen 1024', 'f(a, b;\n'.repeat(1024), 2048, 1024, 9.7, 10.1],
+    ['brace 256', 'g(() => { x; );\n'.repeat(256), 7717, 1219, 3589, 32100],
+    ['brace 1024', 'g(() => { x; );\n'.repeat(1024), 33829, 5059, 3934, 32100],
+  ],
   html: [
     ['stray', '<div>' + 'x</i>'.repeat(340) + '</div>', 2, 340, 1.42],
     // unclosed 3 -> 2 attempts, 17.06 -> 10.53 (land/recovery-bar-at-failure): the first bar goes to the strict parse's
