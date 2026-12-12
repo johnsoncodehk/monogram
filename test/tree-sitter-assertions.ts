@@ -72,15 +72,18 @@ const RENDERED: AssertionClass[] = ['lowered', 'reserved-set'];
 // TypeScript's TypeMember: the named-member alternative starts with `not(['new', alt('(', '<')])` (`new (` / `new <`
 // is a construct signature, as in tsc): one more dropped lookahead in ts / tsx (lookahead 64 -> 65); the generated
 // grammar.js is unchanged.
+// TypeScript's conditional type takes `sameLine` before `extends` (land/ts-extends-same-line): a new
+// assertion tree-sitter does not express (its marker would preempt `extends` of `<T extends U>`'s type
+// parameter, planZeroWidth's RIVAL): scanner +1 in ts / tsx, dropped; the generated grammars unchanged.
 // TypeScript's type operators (land/ts-operator-words): the operand of `keyof` / `readonly` / `unique` begins no `|` / `&`
 // (`not('|' | '&')`, as the intersection's constituents): three more dropped one-token lookaheads in ts / tsx
 // (lookahead1 81 -> 84); the operator words' guard on the type name sits on the parser side of its treeSitterRelax.
 // The generated grammar.js is unchanged.
 const PINNED: Record<string, Partial<Record<AssertionClass, number>>> = {
   javascript:      { lowered: 64,  vacuous: 4,  'reserved-set': 51, scanner: 0,  reserved: 0, lookahead1: 15, lookahead: 4 },
-  typescript:      { lowered: 161, vacuous: 60, 'reserved-set': 68, scanner: 9,  reserved: 0, lookahead1: 84, lookahead: 65, 'left-context': 2 },
+  typescript:      { lowered: 161, vacuous: 60, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 84, lookahead: 65, 'left-context': 2 },
   javascriptreact: { lowered: 66,  vacuous: 4,  'reserved-set': 51, scanner: 0,  reserved: 0, lookahead1: 15, lookahead: 4 },
-  typescriptreact: { lowered: 163, vacuous: 60, 'reserved-set': 68, scanner: 9,  reserved: 0, lookahead1: 84, lookahead: 65, 'left-context': 2 },
+  typescriptreact: { lowered: 163, vacuous: 60, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 84, lookahead: 65, 'left-context': 2 },
   yaml:            { lowered: 1,  scanner: 16, lookahead1: 6 },
 };
 

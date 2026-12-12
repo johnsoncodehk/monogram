@@ -433,6 +433,8 @@ const TS_TYPE_LIMITS = {
     // TypeStart reads a template with expression holes, so `S ? \`${A extends P ? B : C}\`` first takes
     // the `?` as a postfix nullable; the conditional's re-bind gives it back (tsc: compiler/recursiveConditionalCrash3.ts)
     'type T = K extends S ? `${A extends P ? B : C}` : never;', 'type T = K extends S ? P extends S ? `${K}${"" extends P ? "" : "."}${P}` : never : never;',
+    // a line break after `extends`, before `?` or inside an infer constraint is no line break before a conditional's `extends`
+    'type T = A extends\n  B ? C : D;', 'let x: A extends B\n? C : D;', 'type T = A extends infer U\nextends B ? C : D;', 'function f<T\nextends U>() {}',
     'type T = A.keyof | B.infer;', 'type T = keyof [];', 'type T = readonly unique symbol[];', 'let keyof = 1, infer = keyof;', 'type T = [readonly?: A, unique: B];'],
   reject: ['type T = A | () => B;', 'type T = A & () => B;', 'type T = | () => B;', 'type T = & new () => B;', 'type T = A | abstract new () => B;',
     'type T = A | <X>() => B;', 'type T = keyof () => B;',
@@ -445,7 +447,9 @@ const TS_TYPE_LIMITS = {
     'type T = A extends B extends C ? D : E ? F : G;', 'type T = A extends keyof B extends C ? D : E ? F : G;',
     'type T = A extends B | C extends D ? E : F ? G : H;', 'type T = A extends (x: B extends C ? D : E) => F ? G : H;',
     'type T = A extends <X extends B extends C ? D : E>() => F ? G : H;', 'type T = A extends infer U extends B ? C : D ? E : F;',
-    'type T = A extends infer U extends B extends C ? D : E ? F : G;', 'type T = A extends (x = `${y as B extends C ? D : E}`) => F ? G : H;'],
+    'type T = A extends infer U extends B extends C ? D : E ? F : G;', 'type T = A extends (x = `${y as B extends C ? D : E}`) => F ? G : H;',
+    // no line break before a conditional's `extends` (tsc 1128 / 1005)
+    'type T = A\nextends B ? C : D;', 'type T = (A\nextends B ? C : D);', 'let x: A\nextends B ? C : D;'],
 };
 const EXPORT_DECLS = {
   accept: [

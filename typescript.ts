@@ -203,8 +203,9 @@ const Type = rule($ => {
     ['asserts', Ident, opt('is', condTypes($))],
     // A conditional type: none where conditional types are disallowed, and its `extends` type is
     // read where they are (so its branches are read where they are allowed, as tsc's
-    // allowConditionalTypesAnd reads them).
-    [$, 'extends', when('~noCondType'), noCondTypes($), '?', $, ':', $],
+    // allowConditionalTypesAnd reads them). No line break before `extends` (tsc's parseType:
+    // `A⏎extends B ? C : D` is no conditional type).
+    [$, sameLine, 'extends', when('~noCondType'), noCondTypes($), '?', $, ':', $],
     // infer U | infer U extends T | infer U extends T ? X : Y (conditional binds to the infer; only
     // where a conditional type may stand: where it may not, the `?` is the enclosing conditional's)
     ['infer', ...bindingIdentifier, opt('extends', noCondTypes($), opt(when('~noCondType'), '?', $, ':', $))],
