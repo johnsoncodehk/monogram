@@ -11,7 +11,7 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | rule alternatives | 17 | 2 | 3 | 0 | 12 | 14 |
 | NUD arms | 3 | 0 | 0 | 0 | 3 | 3 |
 | LED connectors | 3 | 3 | 0 | 0 | 0 | 3 |
-| inline choice | 106 | 45 | 0 | 61 | 0 | 61 |
+| inline choice | 106 | 45 | 0 | 61 | 0 | 51 |
 | star | 63 | 62 | 0 | 1 | 0 | 41 |
 | opt | 85 | 53 | 0 | 32 | 0 | 49 |
 | sep | 48 | 7 | 0 | 41 | 0 | 0 |
@@ -55,7 +55,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - DecoratorExpr / decorator: `many(('.' alt(Ident \| PrivateField)))`: one token; takes a mark: it can fail after `'.'`
 - DecoratorExpr / decorator: `opt('(' sep(alt(… \| …), ',') ')')`: one token; takes a mark: it can fail after `'('`
 - DecoratorExpr / decorator: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
-- DecoratorExpr / decorator: `alt(SpreadElement \| Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
+- DecoratorExpr / decorator: `alt(SpreadElement \| Expr)`: by attempt
 
 ### Expr
 
@@ -100,19 +100,19 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - one token, no mark: 2 inline choices, 7 star, 4 opt, 2 sep
 - Expr NUD / super_: `alt('(' sep(alt(… \| …), ',') ')' \| '.' alt(Ident \| Priv…`: one token; takes a mark: branch 0: it can fail after `'('`; branch 1: it can fail after `'.'`; branch 2: it can fail after `'['`
 - Expr NUD / super_: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
-- Expr NUD / super_: `alt(SpreadElement \| Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
+- Expr NUD / super_: `alt(SpreadElement \| Expr)`: by attempt
 - Expr NUD / super_: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - Expr NUD / construct: `alt('(' sep(alt(… \| …), ',') ')' \| !{'?.'})`: by attempt; takes a mark: branch 0: it can fail after `'('`
 - Expr NUD / construct: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
-- Expr NUD / construct: `alt(SpreadElement \| Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
+- Expr NUD / construct: `alt(SpreadElement \| Expr)`: by attempt
 - Expr NUD / newNamedClass: `opt('extends' ClassHeritage)`: one token; takes a mark: it can fail after `'extends'`
 - Expr NUD / newNamedClass: `alt('(' sep(alt(… \| …), ',') ')' \| !{'?.'})`: by attempt; takes a mark: branch 0: it can fail after `'('`
 - Expr NUD / newNamedClass: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
-- Expr NUD / newNamedClass: `alt(SpreadElement \| Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
+- Expr NUD / newNamedClass: `alt(SpreadElement \| Expr)`: by attempt
 - Expr NUD / newAnonymousClass: `opt('extends' ClassHeritage)`: one token; takes a mark: it can fail after `'extends'`
 - Expr NUD / newAnonymousClass: `alt('(' sep(alt(… \| …), ',') ')' \| !{'?.'})`: by attempt; takes a mark: branch 0: it can fail after `'('`
 - Expr NUD / newAnonymousClass: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
-- Expr NUD / newAnonymousClass: `alt(SpreadElement \| Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
+- Expr NUD / newAnonymousClass: `alt(SpreadElement \| Expr)`: by attempt
 - Expr NUD / array: `opt(alt(SpreadElement \| Expr))`: by attempt
 - Expr NUD / array: `alt(SpreadElement \| Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
 - Expr NUD / array: `opt(alt(SpreadElement \| Expr))`: by attempt
@@ -140,10 +140,10 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - Expr NUD / yield_: `alt(sameLine '*' Expr \| opt(sameLine Expr))`: by attempt; takes a mark: branch 0: it can fail after `'*'`
 - Expr NUD / yield_: `opt(sameLine Expr)`: by attempt; takes a mark: a call of Expr can fail after its operand (an operator that requires an assignment target)
 - Expr LED / led_paren: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
-- Expr LED / led_paren: `alt(SpreadElement \| Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
+- Expr LED / led_paren: `alt(SpreadElement \| Expr)`: by attempt
 - Expr LED / led_optChain: `alt(Ident \| PrivateField \| '(' sep(alt(… \| …), ',') ')'…`: one token; takes a mark: branch 2: it can fail after `'('`; branch 3: it can fail after `'['`
 - Expr LED / led_optChain: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
-- Expr LED / led_optChain: `alt(SpreadElement \| Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
+- Expr LED / led_optChain: `alt(SpreadElement \| Expr)`: by attempt
 - Expr LED / led_bracket: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 
 ### Expression
@@ -210,7 +210,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - NewTarget NUD / superMember: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - NewTarget NUD / new_: `opt('(' sep(alt(SpreadElement \| Expr), ',') ')')`: one token; takes a mark: it can fail after `'('`
 - NewTarget NUD / new_: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
-- NewTarget NUD / new_: `alt(SpreadElement \| Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
+- NewTarget NUD / new_: `alt(SpreadElement \| Expr)`: by attempt
 - NewTarget NUD / array: `opt(alt(SpreadElement \| Expr))`: by attempt
 - NewTarget NUD / array: `alt(SpreadElement \| Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
 - NewTarget NUD / array: `opt(alt(SpreadElement \| Expr))`: by attempt
@@ -243,10 +243,10 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - ClassHeritage NUD / class_: `opt('extends' ClassHeritage)`: one token; takes a mark: it can fail after `'extends'`
 - ClassHeritage LED / led_optChain: `alt(Ident \| PrivateField \| '(' sep(alt(SpreadElement \| …`: one token; takes a mark: branch 2: it can fail after `'('`; branch 3: it can fail after `'['`
 - ClassHeritage LED / led_optChain: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
-- ClassHeritage LED / led_optChain: `alt(SpreadElement \| Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
+- ClassHeritage LED / led_optChain: `alt(SpreadElement \| Expr)`: by attempt
 - ClassHeritage LED / led_bracket: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - ClassHeritage LED / led_paren: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
-- ClassHeritage LED / led_paren: `alt(SpreadElement \| Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
+- ClassHeritage LED / led_paren: `alt(SpreadElement \| Expr)`: by attempt
 
 ### Statement
 

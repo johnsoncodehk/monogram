@@ -2051,8 +2051,17 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     if (next.t === 'tok' && next.hole === undefined) return !d.has(KIND + next.name) && ![...d].some((x) => !x.startsWith(KIND) && kindsOf(x).has(next.name));
     return false;
   };
+  // A body that is one choice is doomed the same way when every branch but its last fails clean and
+  // its last is such a call (`sep(alt(SpreadElement, Expr), ',')` then `)`): the choice fails clean
+  // or where that call does, so the last branch's frame takes no mark either (its `clean` is set).
   const doomed = (body: Step[], next: Step | undefined): boolean => {
     const x = body.length === 1 ? body[0]! : undefined;
+    if (x?.t === 'alt') {
+      const n = x.branches.length;
+      if (n < 2 || !x.branches.slice(0, n - 1).every(listFailsClean) || !doomed(x.branches[n - 1]!, next)) return false;
+      x.clean![n - 1] = true;
+      return true;
+    }
     const d = x !== undefined && (x.t === 'rule' || x.t === 'ruleBp') ? dirtyAt.get(x.name) : undefined;
     return d !== undefined && refusesAll(next, d);
   };
@@ -2061,10 +2070,10 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   const annotateSteps = (steps: Step[], after?: Step): void => {
     for (const [k, s] of steps.entries()) {
       const next = k + 1 < steps.length ? steps[k + 1] : after;
-      if (s.t === 'star') { annotateSteps([s.step]); const g = bodyGuard([s.step]); if (g !== undefined) s.guard = g; if (failsClean(s.step) || doomed([s.step], next)) s.clean = true; else if (listFailsLeaves([s.step])) s.leaves = true; }
-      else if (s.t === 'opt') { annotateSteps(s.steps); const g = bodyGuard(s.steps); if (g !== undefined) s.guard = g; if (listFailsClean(s.steps) || doomed(s.steps, next)) s.clean = true; else if (listFailsLeaves(s.steps)) s.leaves = true; }
+      if (s.t === 'star') { annotateSteps([s.step]); const g = bodyGuard([s.step]); if (g !== undefined) s.guard = g; if (doomed([s.step], next) || failsClean(s.step)) s.clean = true; else if (listFailsLeaves([s.step])) s.leaves = true; }
+      else if (s.t === 'opt') { annotateSteps(s.steps); const g = bodyGuard(s.steps); if (g !== undefined) s.guard = g; if (doomed(s.steps, next) || listFailsClean(s.steps)) s.clean = true; else if (listFailsLeaves(s.steps)) s.leaves = true; }
       else if (s.t === 'seq' || s.t === 'ctx' || s.t === 'mk') annotateSteps(s.steps, next);
-      else if (s.t === 'sep') { annotateSteps([s.elem]); const g = bodyGuard([s.elem]); if (g !== undefined) s.guard = g; if (failsClean(s.elem) || doomed([s.elem], next)) s.clean = true; else if (listFailsLeaves([s.elem])) s.leaves = true; }
+      else if (s.t === 'sep') { annotateSteps([s.elem]); const g = bodyGuard([s.elem]); if (g !== undefined) s.guard = g; if (doomed([s.elem], next) || failsClean(s.elem)) s.clean = true; else if (listFailsLeaves([s.elem])) s.leaves = true; }
       else if (s.t === 'alt') {
         s.firsts = s.branches.map((b) => seqFirst(b));
         s.predictive = allDisjoint(s.firsts);
