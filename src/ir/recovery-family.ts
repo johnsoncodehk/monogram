@@ -299,6 +299,8 @@ export const TEXT_EXTERNS: Fn[] = [textExt('litText'), textExt('kindText'), text
 // (RK_WIN, lo, hi: riWin), a token-set test's one token (RK_SET, p, set * 2 + is; RK_SETCTX, p, that
 // shifted left by the context bits, plus the context in force: riWinSet).
 export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_DEEP = 8, RM_KEPT = 9, RM_LOW = 10, RM_WB = 11, RM_BARS = 12, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
+// riNat's outcome: the native call failed, matched (undone: interpret the frame), matched and kept.
+export const NAT_FAILED = 0, NAT_MATCHED = 1, NAT_KEPT = 2;
 export const ST_CAPPED = 0, ST_FORM = 1, ST_TAIL = 2, ST_CTX = 3;
 // A markup grammar's element-name register (ContainerPlan; the index of the element's name token).
 export const ST_MK = 4;
@@ -426,21 +428,21 @@ const riGuard = method('riGuard', [['g', 'int']], ['bool'], [
 const riRule = method('riRule', [['r', 'int'], ['d', 'int']], ['bool'], [
   if_(le0('d'), [ret(call('enRule', v('r')))]),
   if_(ne(call('enRm', n(RM_REC)), n(0)), [
-    if_(call('riNat', v('r'), n(-1)), [ret(tru)]),
-    ret(call('riMemo', v('r'), v('d'))),
+    let_('nat', call('riNat', v('r'), n(-1))),
+    if_(eq(v('nat'), n(NAT_KEPT)), [ret(tru)]),
+    ret(call('riMemo', v('r'), v('d'), v('nat'))),
   ]),
   ret(call('riRuleIn', v('r'), v('d'))),
 ]);
-// Rule r's interpreted frame (riRuleIn after its native call).
-const riRuleFrOf = (whole: boolean): Fn => method('riRuleFr', [['r', 'int'], ['d', 'int']], ['bool'], [
-  ret(call('riFrame', v('r'), T(add(n(2), v('r'))), n(0), sub(v('d'), n(1)), ...own0(whole))),
+// Rule r's interpreted frame (riRuleIn after its native call, whose outcome is nat: riNat).
+const riRuleFrOf = (whole: boolean): Fn => method('riRuleFr', [['r', 'int'], ['d', 'int'], ['nat', 'int']], ['bool'], [
+  ret(call('riFrame', v('r'), T(add(n(2), v('r'))), n(0), sub(v('d'), n(1)), n(-1), v('nat'), ...own0(whole))),
 ]);
 const riRuleInOf = (whole: boolean, name: string): Fn => method(name, [['r', 'int'], ['d', 'int']], ['bool'], [
   if_(le0('d'), [ret(call('enRule', v('r')))]),
-  if_(call('riNat', v('r'), n(-1)), [ret(tru)]),
-  let_('rec', T(add(n(2), v('r')))),
-  if_(eq(T(v('rec')), n(REC_RD)), [ret(call('riFrame', v('r'), v('rec'), n(0), sub(v('d'), n(1)), ...own0(whole)))]),
-  ret(call('riFrame', v('r'), v('rec'), n(0), sub(v('d'), n(1)), ...own0(whole))),
+  let_('nat', call('riNat', v('r'), n(-1))),
+  if_(eq(v('nat'), n(NAT_KEPT)), [ret(tru)]),
+  ret(call('riFrame', v('r'), T(add(n(2), v('r'))), n(0), sub(v('d'), n(1)), n(-1), v('nat'), ...own0(whole))),
 ]);
 // Which frame owns an extra token before its first token (the `$error` the frame's repair makes
 // there), in a plan whose scope is the whole input (`whole`; elsewhere the parameter is not printed):
@@ -958,8 +960,9 @@ const sec = (k: number): Expr => add(v('rec'), at(v('rec'), k));
 const operand = (bp: Expr): Expr => ({ k: 'call', fn: 'riOperand', args: [v('r'), v('rec'), bp, v('d')] });
 const riOperandOf = (whole: boolean): Fn => method('riOperand', [['r', 'int'], ['rec', 'int'], ['bp', 'int'], ['d', 'int']], ['bool'], [
   if_(le0('d'), [ret(call('enBp', v('r'), v('bp')))]),
-  if_(call('riNat', v('r'), v('bp')), [ret(tru)]),
-  ret(call('riFrame', v('r'), v('rec'), v('bp'), sub(v('d'), n(1)), ...own0(whole))),
+  let_('nat', call('riNat', v('r'), v('bp'))),
+  if_(eq(v('nat'), n(NAT_KEPT)), [ret(tru)]),
+  ret(call('riFrame', v('r'), v('rec'), v('bp'), sub(v('d'), n(1)), v('bp'), v('nat'), ...own0(whole))),
 ]);
 // The entry of an operator table (tables[i] = [n (lid field*)*], `w` ints each) for lid, or -1.
 const riOp = method('riOp', [['tb', 'int'], ['w', 'int'], ['lid', 'int']], ['int'], [
@@ -1723,7 +1726,8 @@ const riMkTagDo = method('riMkTagDo', [['p0', 'int']], [], [
   ret(),
 ]);
 // Native-first (recovering only): rule r (bp < 0) or Pratt rule r at bp, natively; kept when it
-// matched and no bar lies in its window, else undone (false: interpret it).
+// matched and no bar lies in its window (NAT_KEPT), else undone: interpret it, the native outcome
+// (NAT_MATCHED, NAT_FAILED; NAT_FAILED also where the parse is not recovering) the frame's (riFrame).
 // A kept frame that examined tokens past where it ended (x - 1 > its end) tried a longer match that
 // failed inside the native code (`f(a, b`: the frame matched `f`, its call failed at the end of
 // input): its farthest examined token is a failure of the attempt (riKept), as an interpreted frame
@@ -1733,34 +1737,55 @@ const riMkTagDo = method('riMkTagDo', [['p0', 'int']], [], [
 const riKept = method('riKept', [['x', 'int']], [], [
   if_(and(gt(sub(v('x'), n(1)), call('enPos')), gt(sub(v('x'), n(1)), rm(RM_KEPT))), [run('enRmSet', n(RM_KEPT), sub(v('x'), n(1)))]),
 ]);
-const riNat = method('riNat', [['r', 'int'], ['bp', 'int']], ['bool'], [
-  if_(eq(rm(RM_REC), n(0)), [ret(fls)]),
-  let_('start', call('enPos')),
+// The native call of rule r (bp < 0) or Pratt rule r at bp: ok, and x, one past the farthest token it
+// examined (the examined extent before it is kept: the larger of the two).
+const natCall: Stmt[] = [
   let_('lk', call('enLookEnd')),
   run('enLookSet', n(0)),
-  let_('k', call('enMark')),
-  // The engine's flags as the native call found them, put back when it is undone, so the interpreted frame starts where the native one did.
-  ...ST_ALL.map((st) => let_(`st${st}`, call('enSt', n(st)))),
   let_('ok', fls, 'bool'),
   if_(lt(v('bp'), n(0)), [set('ok', call('enRule', v('r')))], [set('ok', call('enBp', v('r'), v('bp')))]),
   let_('x', call('enLookEnd')),
   if_(gt(v('lk'), v('x')), [run('enLookSet', v('lk'))], [run('enLookSet', v('x'))]),
-  if_(and(v('ok'), not(call('riBarIn', v('start'), add(v('x'), n(2))))), [run('riKept', v('x')), run('enUnmark', v('k')), ret(tru)]),
+];
+const riNat = method('riNat', [['r', 'int'], ['bp', 'int']], ['int'], [
+  if_(eq(rm(RM_REC), n(0)), [ret(n(NAT_FAILED))]),
+  let_('start', call('enPos')),
+  let_('k', call('enMark')),
+  // The engine's flags as the native call found them, put back when it is undone, so the interpreted frame starts where the native one did.
+  ...ST_ALL.map((st) => let_(`st${st}`, call('enSt', n(st)))),
+  ...natCall,
+  if_(and(v('ok'), not(call('riBarIn', v('start'), add(v('x'), n(2))))), [run('riKept', v('x')), run('enUnmark', v('k')), ret(n(NAT_KEPT))]),
   undo('k'),
   ...ST_ALL.map((st) => run('enSetSt', n(st), v(`st${st}`))),
-  ret(fls),
+  if_(v('ok'), [ret(n(NAT_MATCHED))]),
+  ret(n(NAT_FAILED)),
+]);
+// The native call again, kept whatever its window (riFrame's strict outcome).
+const riNatKeep = method('riNatKeep', [['r', 'int'], ['bp', 'int']], ['bool'], [
+  ...natCall,
+  if_(v('ok'), [run('riKept', v('x'))]),
+  ret(v('ok')),
 ]);
 // Termination T2 (recovering only): the interpreted rd / Pratt frames entered at one position with
 // nothing consumed are at most 2N + 2 deep (a strict parse never re-enters a rule there with the
 // same state, so a deeper chain is a repair's recursion).
-// An interpreted frame of rule r (record rec: an rd rule, or a Pratt rule at minBp).
+// An interpreted frame of rule r (record rec: an rd rule, or a Pratt rule at minBp), whose native
+// call (rule r natively, or at bp nb >= 0) had the outcome nat (riNat).
+// A recovering frame that keeps no repair has the strict outcome, which is the native one: where
+// it matched (or nat says the native call matched) and its repair memory gained no repair, it is
+// undone and the native call is its outcome (riNatKeep; a failure where the native call failed).
+// The interpretation alone does not give it: a repair it made and then dropped (in a candidate
+// that lost, or a continuation that failed after it) decided a choice the strict parse decides
+// otherwise. `foo⏎(a) => a;`: in the attempt barred at `=>` the call's argument took `a )` with
+// `)` skipped, the call then failed at `;`, the Pratt loop ended at `foo`, and ASI before `(` ended
+// the statement there: a parse of the rejected text with no repair, a reading no strict parse has.
 const ownA = (whole: boolean): Expr[] => (whole ? [v('own')] : []);
 const frameOf = (whole: boolean): Expr => ({ k: 'call', fn: 'riFrameIn', args: [v('r'), v('rec'), v('minBp'), v('d'), ...ownA(whole)] });
 const riFrameInOf = (whole: boolean): Fn => method('riFrameIn', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool'], [
   if_(eq(T(v('rec')), n(REC_RD)), [ret(call('riRdIn', v('r'), v('rec'), v('d'), ...ownA(whole)))]),
   ret(call('riBpIn', v('r'), v('rec'), v('minBp'), v('d'), ...ownA(whole))),
 ]);
-const riFrameOf = (whole: boolean): Fn => { const frame = frameOf(whole); return method('riFrame', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool'], [
+const riFrameOf = (whole: boolean): Fn => { const frame = frameOf(whole); return method('riFrame', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ['nb', 'int'], ['nat', 'int'], ...ownP(whole)], ['bool'], [
   if_(eq(rm(RM_REC), n(0)), [ret(frame)]),
   // the least d a frame entered (RM_LOW: riMemo, where a run's interpreted frames reached RI_LEVELS)
   if_(lt(v('d'), rm(RM_LOW)), [run('enRmSet', n(RM_LOW), v('d'))]),
@@ -1771,8 +1796,17 @@ const riFrameOf = (whole: boolean): Fn => { const frame = frameOf(whole); return
   if_(eq(v('sp'), v('p')), [set('nd', add(v('sd'), n(1)))]),
   if_(gt(v('nd'), add(add(T(n(0)), T(n(0))), n(2))), [ret(fls)]),
   run('enRmSet', n(RM_SP), v('p')), run('enRmSet', n(RM_SD), v('nd')),
+  ...ST_ALL.map((st) => let_(`st${st}`, call('enSt', n(st)))),
+  let_('len0', call('enRmLen')),
+  let_('k', call('enMark')),
   let_('ok', frame, 'bool'),
   run('enRmSet', n(RM_SP), v('sp')), run('enRmSet', n(RM_SD), v('sd')),
+  if_(and(or(v('ok'), eq(v('nat'), n(NAT_MATCHED))), eq(call('riRepN', v('len0'), call('enRmLen')), n(0))), [
+    undo('k'),
+    ...ST_ALL.map((st) => run('enSetSt', n(st), v(`st${st}`))),
+    set('ok', fls),
+    if_(eq(v('nat'), n(NAT_MATCHED)), [set('ok', call('riNatKeep', v('r'), v('nb')))]),
+  ], [run('enUnmark', v('k'))]),
   ret(v('ok')),
 ]); };
 // One attempt at the scope from the position: top-level elements el, each consuming, until the
@@ -1785,8 +1819,9 @@ const riUnitOf = (whole: boolean): Fn => method('riUnit', [['el', 'int'], ['upto
   if_(lt(v('el'), n(0)), whole ? [
     // The entry rule as riRule takes it (native first, then its frame), the frame the scope's entry (own 1).
     let_('e', T(TR(2))),
-    let_('ok', call('riNat', v('e'), n(-1)), 'bool'),
-    if_(not(v('ok')), [set('ok', call('riFrame', v('e'), T(add(n(2), v('e'))), n(0), n(RI_LEVELS - 1), n(1)))]),
+    let_('nat', call('riNat', v('e'), n(-1))),
+    let_('ok', eq(v('nat'), n(NAT_KEPT)), 'bool'),
+    if_(not(v('ok')), [set('ok', call('riFrame', v('e'), T(add(n(2), v('e'))), n(0), n(RI_LEVELS - 1), n(-1), v('nat'), n(1)))]),
     if_(and(v('ok'), ge(call('enPeekKid'), n(0))), [run('riFail', call('enPos')), ret(fls)]),
     ret(v('ok')),
   ] : [ret(and(call('riRule', T(TR(2)), n(RI_LEVELS)), lt(call('enPeekKid'), n(0))))]),
@@ -2238,7 +2273,7 @@ const riMoReplayOf = (markup: boolean): Fn => method('riMoReplay', [['e', 'int']
 // interpreted (riRuleIn) and a failure that left the parse as it found it kept (inside a measure
 // pass, a rule of ParserIR.memo: every outcome). Its farthest failure and examined extent are its
 // own while it runs (from nothing), then the maxima again.
-const riMemoOf = (verify: boolean, markup: boolean, measure: boolean): Fn => method('riMemo', [['r', 'int'], ['d', 'int']], ['bool'], [
+const riMemoOf = (verify: boolean, markup: boolean, measure: boolean): Fn => method('riMemo', [['r', 'int'], ['d', 'int'], ['nat', 'int']], ['bool'], [
   let_('p', call('enPos')),
   run('riMoAtt'),
   let_('msr', fls, 'bool'),
@@ -2251,7 +2286,7 @@ const riMemoOf = (verify: boolean, markup: boolean, measure: boolean): Fn => met
   let_('cx', call('enSt', n(ST_CTX))),
   let_('mk', markup ? call('enSt', n(ST_MK)) : n(0)),
   let_('e', call('riMoFind', ...keyArgs, v('msr'), v('d'))),
-  if_(ge(v('e'), n(0)), [...(verify ? [run('riMoCheck', v('r'), v('d'), v('e'))] : []), ret(call('riMoReplay', v('e'), v('d')))]),
+  if_(ge(v('e'), n(0)), [...(verify ? [run('riMoCheck', v('r'), v('d'), v('e'), v('nat'))] : []), ret(call('riMoReplay', v('e'), v('d')))]),
   let_('len0', call('enRmLen')),
   let_('sh0', call('enSh')),
   let_('tb0', call('enTn')),
@@ -2270,7 +2305,7 @@ const riMemoOf = (verify: boolean, markup: boolean, measure: boolean): Fn => met
   if_(v('dk'), [let_('nb', v('rr')), if_(gt(v('nb'), n(DEPTH_QUANT)), [set('nb', n(DEPTH_QUANT))]), run('enDepSet', v('nb'), sub(v('rr'), v('nb')))]),
   let_('lw0', rm(RM_LOW)),
   run('enRmSet', n(RM_LOW), n(INF)),
-  let_('ok', call('riRuleFr', v('r'), v('d')), 'bool'),
+  let_('ok', call('riRuleFr', v('r'), v('d'), v('nat')), 'bool'),
   // RI_LEVELS: the frames the run went below the entry (MO_FLOOR), then the least d again
   let_('lw', rm(RM_LOW)),
   let_('fl', sub(v('d'), v('lw'))),
@@ -2293,7 +2328,7 @@ const riMemoOf = (verify: boolean, markup: boolean, measure: boolean): Fn => met
 ]);
 // (verify) Entry e, found for rule r at the position: the rule interpreted again under a mark gives
 // the same outcome (else enMoBad), and is undone.
-const riMoCheckOf = (markup: boolean): Fn => method('riMoCheck', [['r', 'int'], ['d', 'int'], ['e', 'int']], [], [
+const riMoCheckOf = (markup: boolean): Fn => method('riMoCheck', [['r', 'int'], ['d', 'int'], ['e', 'int'], ['nat', 'int']], [], [
   let_('p', call('enPos')),
   let_('sh0', call('enSh')),
   let_('cx0', call('enSt', n(ST_CTX))),
@@ -2308,7 +2343,7 @@ const riMoCheckOf = (markup: boolean): Fn => method('riMoCheck', [['r', 'int'], 
   let_('len0', call('enRmLen')),
   let_('oi', n(0)),
   let_('lw0', rm(RM_LOW)),
-  if_(call('riRuleFr', v('r'), v('d')), [set('oi', n(1))]),
+  if_(call('riRuleFr', v('r'), v('d'), v('nat')), [set('oi', n(1))]),
   run('enRmSet', n(RM_LOW), v('lw0')),
   let_('o', outAt(v('e'))),
   let_('st', mo(add(v('o'), n(MO_OK)))),
@@ -2346,7 +2381,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false): Fn[] {
   return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasure] : []), riMoAtt, riMoHead, riMoWin, riMoFloorOk, riMoFindOf(markup !== null), riMoKeepOf(markup !== null), riMoReplayOf(markup !== null), riMemoOf(verify, markup !== null, measure), ...(verify ? [riMoCheckOf(markup !== null)] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0, follow), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked, bounded), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
-    riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKept, riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riWbAdv, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(bounded ? CLOSES_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
+    riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKept, riNat, riNatKeep, riUnitOf(whole), riAttempts, riSkip, riIter, riWbAdv, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(bounded ? CLOSES_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, ...RI_RB_LED, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 
