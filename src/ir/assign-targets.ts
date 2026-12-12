@@ -46,7 +46,7 @@ export type ArmForm = { k: 'const'; v: number } | { k: 'unit' } | { k: 'acc'; in
 
 type Role = { leaf: number; acc: number; field: Map<number, string>; last: number };
 
-const ZERO_WIDTH = new Set<Step['t']>(['look', 'ahead', 'aheadCtx', 'sameLine', 'adjacent', 'assignTarget']);
+const ZERO_WIDTH = new Set<Step['t']>(['look', 'ahead', 'aheadCtx', 'sameLine', 'adjacent', 'follow', 'assignTarget']);
 
 /** Every step inside a step list, outermost first (a `look` body is a lookahead of its own). */
 function* walk(steps: Step[]): Generator<Step> {
@@ -229,7 +229,7 @@ export function planAssignTargets(grammar: Grammar, rules: RuleIR[]): AssignTarg
           need(prev);
           break;
         case 'rule': case 'ruleBp': prev = s.name; break;
-        case 'lit': case 'altlit': case 'ahead': case 'aheadCtx': case 'sameLine': case 'adjacent': break;
+        case 'lit': case 'altlit': case 'ahead': case 'aheadCtx': case 'sameLine': case 'adjacent': case 'follow': break;
         case 'seq': case 'ctx': prev = before(s.steps, prev); break;
         case 'opt': before(s.steps, prev); prev = null; break;
         case 'alt': { const inherit = disjointLeads(s.branches) ? prev : null; s.branches.forEach((b) => before(b, inherit)); prev = null; break; }
