@@ -62,7 +62,11 @@ const TOTAL_K = 3;
 // damage repeated, where one attempt interpreted each following copy again once per route through the copies
 // before it (the steps doubled per copy). Without the memo of failed rule entries (recovery-family.ts riMemo),
 // 13 copies of `if (x { y(); }` take 4.38 M steps, K 3.68 over TOTAL_K.
-const RECOVERY_INPUTS: Record<string, string[]> = { javascript: ['if (x { y(); }\n'.repeat(13)] };
+// A statement ended by ASI at the end of input, then a token missing after it (P10): `asi()`'s `not(sameLine)` holds
+// there for want of a token, and a token supplied there sits on the same line (`do x while ( x )` has no ASI). The
+// mutant `class C {}\ndo [0]` was repaired so once, and only a redraw of the mutants found it.
+const ASI_AT_END = ['class C {}\ndo [0]', 'do x', 'do x // c', 'if (a) do x'];
+const RECOVERY_INPUTS: Record<string, string[]> = { javascript: ['if (x { y(); }\n'.repeat(13), ...ASI_AT_END], typescript: ASI_AT_END };
 // The farthest-hint agreement is a floor per grammar (the count of rejects whose related location
 // is the interpreter's farthest token): it may rise, never drop below what is recorded here.
 // The mutants are drawn from the accept lists (seeded), so a list entry added or removed draws
