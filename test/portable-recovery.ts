@@ -148,7 +148,12 @@ const RECOVERY_SINGLE_RECORD: Record<string, [number, number]> = {
 // TEMPLATE_HOLES accept rows redraw the mutants; with those rows left out of the draw the branch measures 365/557 and 810/1283,
 // exactly master a2cbfec1's own measures (typescript's 810/1283 was above its record already), on typescript, go and rust alike
 // (lane job 49009239048).
-  javascript: [372, 581], typescript: [845, 1340], calc: [25, 29], cappedcalc: [20, 20], envspec: [11, 15], envtpl: [4, 6],
+// javascript 372/581 -> 374/582, typescript 845/1340 -> 846/1342 (land/spread-positions: a spread is an argument or array
+// element only): no one-token mutant lost SINGLE; the count rises in both (CI gate rows, lane job 49034431942). Two mutants
+// that parsed are now rejected: typescript `(...a, b);` (SINGLE) and `` tag`\8${... b}`; `` (not SINGLE: the repair skips
+// the template head); javascript `for (... let in x);` (SINGLE). typescript's share falls 63.06% -> 63.04% only through
+// the denominator; typescript, go and rust alike.
+  javascript: [374, 582], typescript: [846, 1342], calc: [25, 29], cappedcalc: [20, 20], envspec: [11, 15], envtpl: [4, 6],
 // vuetpl 10/34 -> 10/35 (land/directive-modifier-bracket: a modifier is one token after an inner `.`): the new accept
 // rows redraw the mutants: one more one-token mutant, the SINGLE count the same (typescript, go and rust alike).
 // vuetpl 10/35 -> 16/56, vuesfc 2/10 -> 4/15 (land/inert-portable: the fixtures declare `v-pre`, test/inert-cases.ts): the
