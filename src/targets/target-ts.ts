@@ -2594,7 +2594,7 @@ let _busy = false;
 // next parse's first rbLed opens a new memo epoch)
 function _enter(): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time'); _busy = true;${SITES ? ' _rec = false; _ob = null;' : ''}${hasRebind(ir) ? ' rbmDepth = 0; rbmCap = 0;' : ''} }
 function peek(): Tok | null { peekEnd = pos + 1; return pos < toks.length ? toks[pos] : null; }
-${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)))}
+${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'openOf' || (recovery && hasFollowSteps(ir))) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)))}
 ${tplCookedUsed(ir) ? `${recovery ? `// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and the
 // backslash it refused at (rejectDiag reads them).
 let _tf = -1, _tq = 0;
@@ -2689,7 +2689,7 @@ function enPeekKid(): number { const t = peek(); return t === null ? -1 : t.kid;
 function enPeekLid(): number { const t = peek(); return t === null ? -1 : t.lid; }
 function enPeekNl(): boolean { const t = peek(); return t !== null && t.nl; }
 function enPeekWide(): boolean { const t = peek(); return t !== null && t.end > t.off; }
-${ir.indent ? 'function enPeekFl(f: number): boolean { const t = peek(); return t !== null && (t.fl & f) !== 0; }\n' : ''}${hasAdjacentSteps(ir) ? 'function enAdjacent(): boolean { return adjacent(); }\n' : ''}${hasFollowSteps(ir) ? 'function enFollow(o: number, c: number, k: number): boolean { return follow(o, c, k); }\n' : ''}${hasBoundedArms(ir) ? 'function enClosesBefore(o: number, c: number, e: number): boolean { return closesBefore(o, c, e); }\n' : ''}function enLit(l: number): boolean { return matchLitW(l); }
+${ir.indent ? 'function enPeekFl(f: number): boolean { const t = peek(); return t !== null && (t.fl & f) !== 0; }\n' : ''}${hasAdjacentSteps(ir) ? 'function enAdjacent(): boolean { return adjacent(); }\n' : ''}${hasFollowSteps(ir) ? 'function enFollow(o: number, c: number, k: number): boolean { return follow(o, c, k); }\nfunction enOpenOf(o: number, c: number, i: number, lo: number): number { return openOf(o, c, i, lo); }\n' : ''}${hasBoundedArms(ir) ? 'function enClosesBefore(o: number, c: number, e: number): boolean { return closesBefore(o, c, e); }\n' : ''}function enLit(l: number): boolean { return matchLitW(l); }
 function enComp(l: number): boolean { return _matchComp(l); }
 function enTok(k: number): boolean { return matchTokW(k); }
 function enAhead(set: number, is: boolean): boolean { return ahead(set, is); }

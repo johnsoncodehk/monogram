@@ -162,14 +162,16 @@ export function closeAt(open: lid, close: lid): idx {
 // after the closing bracket is not one, so the candidate, which cannot match there, is not run.
 // It reads the tokens up to the one after the close (to the end when none closes), and they go
 // into the look extent as a peek's do, whatever it answers. Not at an `open` token: true (the
-// `open` step decides).
+// `open` step decides). Where none closes the extent is two past the last token, which no peek
+// records (a peek at the end records one past it): the recovery tells such a scan's reads from a
+// frame's own (recovery-family.ts riKept); for reuse both are reads past the last token.
 // @method
 export function follow(open: lid, close: lid, set: int): bool {
   let i: idx = pos;
   if (i >= toks.length) return true;
   if (toks[i].lid !== open) return true;
   i = closeAt(open, close);
-  let e: idx = i + 1;
+  let e: idx = i + 2;
   if (i < toks.length) {
     i = i + 1;
     e = i + 1;
@@ -177,6 +179,27 @@ export function follow(open: lid, close: lid, set: int): bool {
   if (e > maxLook) maxLook = e;
   if (i < toks.length) return followIn(set, i);
   return false;
+}
+
+// The open bracket (`open`) that the `close` token at c closes: the last token before c where the
+// count of `close` and `open` ids from c back to it returns to zero, at or above lo; c + 1 when the
+// token at c is no `close` or no such token lies at or above lo. Read by the recovery only.
+// @method
+export function openOf(open: lid, close: lid, c: idx, lo: idx): idx {
+  if (c >= toks.length) return c + 1;
+  if (toks[c].lid !== close) return c + 1;
+  let d: int = 1;
+  let i: idx = c;
+  while (i > lo) {
+    i = i - 1;
+    let l: lid = toks[i].lid;
+    if (l === close) d = d + 1;
+    if (l === open) {
+      d = d - 1;
+      if (d === 0) return i;
+    }
+  }
+  return c + 1;
 }
 
 // RULE (2)'s test: whether the bracket at pos (`open` there) closes at a token m with m + 1 < end.

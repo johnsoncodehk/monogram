@@ -2988,6 +2988,19 @@ export const hasFollowSteps = (ir: ParserIR): boolean => {
   const has = (s: Step): boolean => s.t === 'follow' || stepKids(s).some(has);
   return ir.rules.some((r) => ruleBodies(r).some((b) => b.some(has))) || ir.lookaheads.some((b) => b.some(has)) || ir.shared.some(has);
 };
+// The bracket pairs of the follow steps (open, close), each once, in the order first met: the recovery
+// reads a kept frame's look extent against them (recovery-family.ts riKept).
+export const followPairs = (ir: ParserIR): [string, string][] => {
+  const out: [string, string][] = [];
+  const add = (s: Step): void => {
+    if (s.t === 'follow' && !out.some(([o, c]) => o === s.open && c === s.close)) out.push([s.open, s.close]);
+    stepKids(s).forEach(add);
+  };
+  for (const r of ir.rules) for (const b of ruleBodies(r)) b.forEach(add);
+  for (const b of ir.lookaheads) b.forEach(add);
+  ir.shared.forEach(add);
+  return out;
+};
 export const hasBoundedArms = (ir: ParserIR): boolean => ir.rules.some((r) => r.kind === 'pratt' && r.nudBracketClose.some((c) => c !== null));
 // The bracket matches' cells (cursor.algo.ts bmAt): kept by every target where a scan of the check runs.
 export const hasBracketCells = (ir: ParserIR): boolean => hasFollowSteps(ir) || hasBoundedArms(ir);

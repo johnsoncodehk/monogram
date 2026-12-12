@@ -1386,7 +1386,7 @@ func (p *cursor) peek() *Tok {
 \tif p.pos < len(p.toks) { return &p.toks[p.pos] }
 \treturn nil
 }
-${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES)) || ((f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan') && goNeed(f)))}
+${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES)) || ((f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan' || f === 'openOf') && goNeed(f)))}
 ${goLibFn('ahead', `func (p *cursor) ahead(k int, is bool) bool { t := p.peek(); return (t != nil && inTokenSet(k, t)) == is }
 `)}${goLibFn('ctxWord', `// ctxWord: whether the next token is a word the context in force reserves; outside every context it reads nothing.
 func (p *cursor) ctxWord() bool { if p.ctx&${ctxWordBits(ir)} == 0 { return false }; t := p.peek(); return t != nil && inCtxWords(p.ctx, t) }
@@ -3966,7 +3966,7 @@ func (rv *${RV}) enPeekKid() int { t := rv.p.peek(); if t == nil { return -1 }; 
 func (rv *${RV}) enPeekLid() int { t := rv.p.peek(); if t == nil { return -1 }; return int(t.Lid) }
 func (rv *${RV}) enPeekNl() bool { t := rv.p.peek(); return t != nil && t.Nl }
 func (rv *${RV}) enPeekWide() bool { t := rv.p.peek(); return t != nil && t.End > t.Off }
-${ir.indent ? `func (rv *${RV}) enPeekFl(f int) bool { t := rv.p.peek(); return t != nil && int(t.Fl)&f != 0 }\n` : ''}${hasAdjacentSteps(ir) ? `func (rv *${RV}) enAdjacent() bool { return rv.p.${goLib('adjacent')}() }\n` : ''}${hasFollowSteps(ir) ? `func (rv *${RV}) enFollow(o int, c int, k int) bool { return rv.p.${goLib('follow')}(uint16(o), uint16(c), k) }\n` : ''}${hasBoundedArms(ir) ? `func (rv *${RV}) enClosesBefore(o int, c int, e int) bool { return rv.p.${goLib('closesBefore')}(uint16(o), uint16(c), e) }\n` : ''}func (rv *${RV}) enLit(l int) bool { return ${E ? `rv.p.matchLit(uint16(l))` : `rv.p.${goLib('litW')}(uint16(l)) && rv.p.takeW(${goLib('litTt')}(uint16(l)))`} }
+${ir.indent ? `func (rv *${RV}) enPeekFl(f int) bool { t := rv.p.peek(); return t != nil && int(t.Fl)&f != 0 }\n` : ''}${hasAdjacentSteps(ir) ? `func (rv *${RV}) enAdjacent() bool { return rv.p.${goLib('adjacent')}() }\n` : ''}${hasFollowSteps(ir) ? `func (rv *${RV}) enFollow(o int, c int, k int) bool { return rv.p.${goLib('follow')}(uint16(o), uint16(c), k) }\nfunc (rv *${RV}) enOpenOf(o int, c int, i int, lo int) int { return rv.p.${goLib('openOf')}(uint16(o), uint16(c), i, lo) }\n` : ''}${hasBoundedArms(ir) ? `func (rv *${RV}) enClosesBefore(o int, c int, e int) bool { return rv.p.${goLib('closesBefore')}(uint16(o), uint16(c), e) }\n` : ''}func (rv *${RV}) enLit(l int) bool { return ${E ? `rv.p.matchLit(uint16(l))` : `rv.p.${goLib('litW')}(uint16(l)) && rv.p.takeW(${goLib('litTt')}(uint16(l)))`} }
 func (rv *${RV}) enComp(l int) bool { return rv.p.${goLib('matchComp')}(uint16(l)) }
 func (rv *${RV}) enTok(k int) bool { return ${E ? `rv.p.matchTok(uint16(k))` : `rv.p.${goLib('tokW')}(uint16(k)) && rv.p.takeW(uint16(k))`} }
 func (rv *${RV}) enAhead(set int, is bool) bool { return rv.p.${goLib('ahead')}(set, is) }

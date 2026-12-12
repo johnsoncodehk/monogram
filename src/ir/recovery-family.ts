@@ -640,7 +640,7 @@ const ADJ_EXTERNS: Fn[] = [ext('enAdjacent', [], ['bool'])];
 // The cursor's bracket check (cursor.algo.ts `follow`, `closesBefore`), for a plan with follow steps
 // or bounded NUD arms (parser-ir.ts BRACKET CHECK): the interpreted frame refuses the candidates
 // and skips the arms the native one does, so both offer the builder the same leaves.
-const FOLLOW_EXTERNS: Fn[] = [ext('enFollow', [['open', 'int'], ['close', 'int'], ['set', 'int']], ['bool'])];
+const FOLLOW_EXTERNS: Fn[] = [ext('enFollow', [['open', 'int'], ['close', 'int'], ['set', 'int']], ['bool']), extR('enOpenOf', [['open', 'int'], ['close', 'int'], ['c', 'int'], ['lo', 'int']], ['int'])];
 const CLOSES_EXTERNS: Fn[] = [ext('enClosesBefore', [['open', 'int'], ['close', 'int'], ['end', 'int']], ['bool'])];
 // A call of a TAG RULE (cell 2: every alternative begins with the region's tagOpen) at a tagOpen, while recovering with
 // a bar placed (the tag repairs (a) and (c), riMkTagOk / riMkEndOk; (b) is the container's, riMkEnd). The attempt's farthest failure is set aside (`tf`) so the call's own can be read after
@@ -1678,8 +1678,29 @@ const riMkTagDo = method('riMkTagDo', [['p0', 'int']], [], [
 // would have recorded where its longer match failed. So the next attempt's bar lies where the strict
 // parse failed, inside this frame's window: the frame is interpreted there and repaired at that
 // token, not cut short where its caller failed after it (`f` + `;` before the `(`).
-const riKept = method('riKept', [['x', 'int']], [], [
-  if_(and(gt(sub(v('x'), n(1)), call('enPos')), gt(sub(v('x'), n(1)), rm(RM_KEPT))), [run('enRmSet', n(RM_KEPT), sub(v('x'), n(1)))]),
+const riKeptOf = (follow: number[]): Fn => method('riKept', [['x', 'int']], [], [
+  let_('t', sub(v('x'), n(1))),
+  let_('e', call('enPos')),
+  ...(follow.length > 0 ? [
+    // The follow check's scan (cursor.algo.ts follow) reads a bracket's span and the token after its
+    // close to refuse a candidate it never runs: its reads are no failure. Where the furthest token is
+    // past every token (an unclosed bracket's scan: two past the last), the refused candidate fails
+    // somewhere after the frame's end: the token after it. Where the furthest token follows the close
+    // of a bracket that opens at or after the frame's end, the candidate at that bracket fails inside
+    // it or at that token: the bracket's first inner token, the earliest it can. Either is the least
+    // place a failure can lie: the next attempt's bar there interprets the frame, which fails where it
+    // does (a bar of its own). Both read only x, the frame's end and the tokens, so an adopted row
+    // (which keeps its look extent only) gives what its parse gives.
+    let_('n', call('enTokN')),
+    if_(gt(v('t'), v('n')), [if_(lt(v('e'), v('n')), [set('t', add(v('e'), n(1)))], [set('t', n(-1))])], [
+      if_(gt(sub(v('t'), n(1)), v('e')), [
+        let_('o', v('t')),
+        ...Array.from({ length: follow.length / 2 }, (_, i): Stmt => if_(ge(v('o'), v('t')), [set('o', call('enOpenOf', n(follow[2 * i]!), n(follow[2 * i + 1]!), sub(v('t'), n(1)), v('e')))])),
+        if_(lt(v('o'), v('t')), [set('t', add(v('o'), n(1)))]),
+      ]),
+    ]),
+  ] : []),
+  if_(and(gt(v('t'), v('e')), gt(v('t'), rm(RM_KEPT))), [run('enRmSet', n(RM_KEPT), v('t'))]),
 ]);
 const riNat = method('riNat', [['r', 'int'], ['bp', 'int']], ['bool'], [
   if_(eq(rm(RM_REC), n(0)), [ret(fls)]),
@@ -2193,15 +2214,15 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // marks, printed with the native forms).
 // `measure` (RecoveryTables.measure): measure, then build, with its memo; `verify`: every kept outcome
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
-export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false): Fn[] {
-  return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasure] : []), riMoAtt, riMoHead, riMoWin, riMoFindOf(markup !== null), riMoKeepOf(markup !== null), riMoReplayOf(markup !== null), riMemoOf(verify, markup !== null, measure), ...(verify ? [riMoCheckOf(markup !== null)] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0, follow), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked, bounded), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
-    riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKept, riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(bounded ? CLOSES_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
+export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow: number[] = [], bounded = false): Fn[] {
+  return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasure] : []), riMoAtt, riMoHead, riMoWin, riMoFindOf(markup !== null), riMoKeepOf(markup !== null), riMoReplayOf(markup !== null), riMemoOf(verify, markup !== null, measure), ...(verify ? [riMoCheckOf(markup !== null)] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0, follow.length > 0), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked, bounded), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
+    riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKeptOf(follow), riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow.length > 0 ? FOLLOW_EXTERNS : []), ...(bounded ? CLOSES_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, ...RI_RB_LED, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 
 // The family for a grammar: the functions, the record Diag and the plan's int table `rt`.
 // `methods`: print only the engine methods (true), only the free functions (false), or all.
 // rbBracket is the native forms' (printed with them).
-export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false): string {
+export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow: number[] = [], bounded = false): string {
   return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud, markup, whole, emptyEntry, stateKinds, flags, picks, measure, verify, cooked, adjacent, shares, follow, bounded), [], [diagRecord(markup !== null), BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true);
 }
