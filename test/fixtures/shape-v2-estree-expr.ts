@@ -172,7 +172,7 @@ const PATTERN_RULES: ShapeSpec['rules'] = {
       bigInt: literalKey('bigInt', cook('bigintValue', 'bigInt'), { bigint: cook('bigintText', 'bigInt') }),
       computed: child('expr'),
     }), child('value'), { shorthand: false, computed: match(armOf('key'), { computed: c(true) }, c(false)) }),
-    rest: node('RestElement', { argument: target('argument') }),
+    rest: node('RestElement', { argument: branch('argument', { ident: idOf('ident') }) }),
   },
   BindingElement: { seq: withDefault(target('name')) },
   ArrayBindingElement: { bindingElement: child('bindingElement'), rest: node('RestElement', { argument: target('argument') }) },

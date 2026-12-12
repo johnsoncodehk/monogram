@@ -326,11 +326,11 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <Ident>: two tokens: committed to shorthand (#1), unless identPair (#0) admits the token (then the frame)
   - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <LegacyNumber>, <String>: one token: committed to pair (#2) (takes a mark: it can fail after `alt(String \| Number \| HexNumber \| Octal…`)
   - <Template>, <Regex>, <Decorator>, <PrivateField>, <$templateHead>, <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
-  - two tokens (SECOND): identPair (#0) only before ':'; rest (#3) only before '['|'{'|Ident
+  - two tokens (SECOND): identPair (#0) only before ':'; rest (#3) only before Ident
   - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over identPair (#0), shorthand (#1), pair (#2)
 - BindingProperty / shorthand: `opt('=' Expr)`: one token; takes a mark: it can fail after `'='`
 - BindingProperty / pair: `alt(String \| Number \| HexNumber \| OctalNumber \| BinaryN…`: one token; takes a mark: branch 7: it can fail after `'['`
-- BindingProperty / rest: `alt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident \| Bindi…`: by attempt
+- BindingProperty / rest: `alt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident)`: by attempt
 
 ### BindingElement
 
