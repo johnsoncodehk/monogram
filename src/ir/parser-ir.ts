@@ -968,8 +968,15 @@ export type ParserIR = {
 // The calls that run most (a statement list's element, a call's argument) are left uncounted where
 // another site on each of their cycles can count instead (a bracket's inside, an `if` body).
 export type DepthPlan = { limit: number; sites: number };
-/** The levels a parse may hold (the measurements behind it: see the landing of land/engine-depth-limit). */
-export const DEPTH_LIMIT = 512;
+/** The levels a parse may hold. Chosen from the stack, measured (the landing of
+ *  land/engine-depth-limit): every target must refuse before its stack ends, and the smallest stack
+ *  is TS on node's default stack, not yet optimised (cold), where the recovery interpreter also runs
+ *  RI_LEVELS interpreted frames (recovery-family.ts) above the native levels. With RI_LEVELS = 125
+ *  the shallowest shape overflowed at 243 levels (typescript, a ladder of binary operators); 0.6 x
+ *  that = 145 keeps a margin for the frame-size spread between engine versions. Real text stays far
+ *  below: the deepest file accepted in test262 reaches 96 levels, in TypeScript's own repository
+ *  99, in real node_modules files 52. */
+export const DEPTH_LIMIT = 145;
 /** A target's sticky offset: added to the budget's deficit past the limit, so that every entry after it fails (far above any depth). */
 export const DEPTH_STICKY = 1 << 24;
 /** A row's bound on the levels its call reached is kept in units of this many levels (reuse-family.ts: the row's flags). */

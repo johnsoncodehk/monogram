@@ -1284,9 +1284,14 @@ const INF = 1 << 30;
 /** The rule frames the recovery interpreter runs below a scope's start: its calls past them run
  *  natively (riRule at d = 0), so the native stack, not the interpreter's (several times larger per
  *  level), holds deep text. A failure deeper than this below the scope's start is repaired at the
- *  frame this deep (the native rule there fails whole); real broken edits reach about 31 (the
- *  landing of land/engine-depth-limit). parseInterpreted's depth is the same bound for the gates. */
-export const RI_LEVELS = 48;
+ *  frame this deep (the native rule there fails whole). parseInterpreted's depth is the same bound
+ *  for the gates. Why 125 (measured over every recovery gate's inputs and the edit fuzz, the
+ *  interpreter unbounded; the landing of land/engine-depth-limit): the only inputs that run more than
+ *  83 frames are the nesting-limit cases past DEPTH_LIMIT (parser-ir.ts), whose result is the
+ *  nesting diagnostic by design; every other input stays at or below 83 (html, 40 unclosed elements),
+ *  the edit fuzz at or below 44, so 125 = 1.5 x 83. The interpreted frames share the stack with the
+ *  native levels: DEPTH_LIMIT is measured with these 125 frames on it. */
+export const RI_LEVELS = 125;
 const rm = (i: number): Expr => call('enRm', n(i));
 // Cells [a, b) of the repair memory removed (the cells after them moved down).
 const riRmDrop = method('riRmDrop', [['a', 'int'], ['b', 'int']], [], [
