@@ -2649,7 +2649,7 @@ let _busy = false;
 function _enter(): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time'); _busy = true;${SITES ? ' _rec = false; _ob = null;' : ''}${hasRebind(ir) ? ' rbmDepth = 0; rbmCap = 0;' : ''} }
 function peek(): Tok | null { peekEnd = pos + 1; return pos < toks.length ? toks[pos] : null; }
 ${cfmOnTs(ir) ? `// The candidate memo (candmemo-family.ts): the buckets (a power of two of int32: the newest record
-// in each, -1 none) and the records (6 int32 each), both grown with the records (never with the text)
+// in each, -1 none) and the records (7 int32 each), both grown with the records (never with the text)
 // and kept for the next parse; opened per token list (runW, parseInterpreted), not per public call.
 let cfmHi = 0, cfmN = 0${hasRebind(ir) ? ', cfmOff = 0' : ''};
 let _cfb = new Int32Array(0), _cfr = new Int32Array(0);
@@ -2657,14 +2657,15 @@ function cfmBGet(s: number): number { return _cfb[s & (_cfb.length - 1)]!; }
 function cfmBPut(s: number, r: number): void { _cfb[s & (_cfb.length - 1)] = r; }
 function cfmBLen(): number { return _cfb.length; }
 function cfmBGrow(): void { _cfb = new Int32Array(Math.max(64, 2 * _cfb.length)).fill(-1); }
-function cfmRGet(r: number, f: number): number { return _cfr[6 * r + f]!; }
+function cfmRGet(r: number, f: number): number { return _cfr[7 * r + f]!; }
 function cfmRPut(r: number, f: number, v: number): void {
-  const at = 6 * r + f;
-  if (at >= _cfr.length) { const g = new Int32Array(Math.max(at + 1, 2 * _cfr.length, 6 * 32)); g.set(_cfr); _cfr = g; }
+  const at = 7 * r + f;
+  if (at >= _cfr.length) { const g = new Int32Array(Math.max(at + 1, 2 * _cfr.length, 7 * 32)); g.set(_cfr); _cfr = g; }
   _cfr[at] = v;
 }
 function cfmClear(): void { _cfb.fill(-1); }
 function cfmCtx(): number { return _ctx; }
+function cfmBud(): number { return _bud; }
 ${emitCandMemoFamily(tsLowering, ir)}
 ` : ''}${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)))}
 ${tplCookedUsed(ir) ? `${recovery ? `// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and the

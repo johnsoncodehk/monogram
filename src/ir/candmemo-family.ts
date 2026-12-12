@@ -8,7 +8,7 @@ import { hasRebind, type ParserIR } from './parser-ir.ts';
 import * as CM from './candmemo.algo.gen.ts';
 
 // The storage accessors and the context word: each target prints them (its arrays, its field).
-export const CFM_EXTERNS: Fn[] = [CM.cfmBGet(), CM.cfmBPut(), CM.cfmBLen(), CM.cfmBGrow(), CM.cfmRGet(), CM.cfmRPut(), CM.cfmClear(), CM.cfmCtx()];
+export const CFM_EXTERNS: Fn[] = [CM.cfmBGet(), CM.cfmBPut(), CM.cfmBLen(), CM.cfmBGrow(), CM.cfmRGet(), CM.cfmRPut(), CM.cfmClear(), CM.cfmCtx(), CM.cfmBud()];
 export function candMemoFns(ir: Pick<ParserIR, 'rules'>): Fn[] {
   const rebind = hasRebind(ir);
   // (the re-bind's cap: only where the grammar has a re-bind)

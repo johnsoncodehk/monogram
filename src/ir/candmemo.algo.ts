@@ -19,13 +19,25 @@
    then the total lex's) opens the memo for each: a failure at the end of the shorter list is no fact
    about the longer one.
 
+   The nesting limit: a candidate's run also depends on the levels it may still enter (the budget,
+   parser-ir.ts DepthPlan): where they run out it fails (past the limit, every entry after it fails)
+   or, in a document's reuse site, takes budget from the room (the row's reach, target-ts.ts _site).
+   So a failure is kept only within the limit (budget >= 0 at its end) with the budget b it ended
+   with, and is a fact only where the budget is at least b: the run never went deeper than b below its
+   start (each level entered with budget left, a slow path ending with budget >= 0), so from a
+   budget >= b it enters no slow path, overflows nowhere and moves no room: the same failure, the same
+   budget and room after it. (Levels left alone, budget plus room, would decide the outcome but not
+   the room taken, i.e. the reach a reuse row records.) In a plain parse the room is 0 and the budget
+   is the levels left: a later try at the same depth or shallower hits.
+
    The extent: maxLook is zeroed at the candidate's start and the value it had folded back at its end
    (as the recognize memo does), so at a failure max(maxLook, peekEnd) is the candidate's own furthest
    peek. (Keeping maxLook and recording only an extent past it loses the hits that matter: a sibling
    tried before has usually read past the whole nest; measured, JS `({ [ … ]: x } = o)` stays 2^n.)
 
-   Storage (each target's: the accessors and the clear): a record list of six cells (the start
-   token, the site, the context word, R, the last peek, the next record in the same bucket, -1 none)
+   Storage (each target's: the accessors and the clear): a record list of seven cells (the
+   start token, the site, the context word, R, the last peek, the next record in the same bucket (-1
+   none), the budget)
    refilled from 0 by each run, and a hash of the start token to its bucket's newest record (a power
    of two of buckets, the token's low bits; doubled, and the records rehashed, when the records reach
    half of it). Both grow with the records, not with the text: records are rare (a failure that read
@@ -57,6 +69,10 @@ export declare function cfmRPut(r: int, f: int, v: int): void;
 export declare function cfmClear(): void;
 // @method @reads
 export declare function cfmCtx(): int;
+/* The nesting limit's budget (parser-ir.ts DepthPlan; target-ts.ts depthRuntimeTs): the levels a
+   call may still enter before the slow path; below 0 past the limit (sticky). */
+// @method @reads
+export declare function cfmBud(): int;
 
 /* The engine's fields: the position and the look extent (cursor.algo.ts), and the memo's: one past
    the furthest start kept this run (no lookup at or past it), the records this run, and the re-bind
@@ -101,7 +117,7 @@ export function cfmHit(k: int): bool {
   let c: int = cfmCtx();
   let r: int = cfmBGet(s);
   while (r >= 0) {
-    if (cfmRGet(r, 0) === s && cfmRGet(r, 1) === k && cfmRGet(r, 2) === c) {
+    if (cfmRGet(r, 0) === s && cfmRGet(r, 1) === k && cfmRGet(r, 2) === c && cfmRGet(r, 6) <= cfmBud()) {
       let e: int = cfmRGet(r, 3);
       if (e > maxLook) maxLook = e;
       peekEnd = cfmRGet(r, 4);
@@ -131,6 +147,8 @@ export function cfmNo(k: int, s: int): void {
     if (cfmOff > 0) return;
   }
   if (e - s < 4) return;
+  let b: int = cfmBud();
+  if (b < 0) return;
   let r: int = cfmN;
   cfmN = r + 1;
   if (cfmN + cfmN > cfmBLen()) {
@@ -149,6 +167,7 @@ export function cfmNo(k: int, s: int): void {
   cfmRPut(r, 3, e);
   cfmRPut(r, 4, peekEnd);
   cfmRPut(r, 5, cfmBGet(s));
+  cfmRPut(r, 6, b);
   cfmBPut(s, r);
   if (s >= cfmHi) cfmHi = s + 1;
 }

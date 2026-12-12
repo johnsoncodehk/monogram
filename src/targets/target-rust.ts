@@ -2322,7 +2322,7 @@ ${ir.rules.filter((r): r is PrattRule => r.kind === 'pratt' && demandLids(r, ids
     }`).join('\n')}`;
 }
 // The candidate memo (candmemo-family.ts) on the parser: the buckets (a power of two of i32: the
-// newest record in each, -1 none) and the records (6 i32 each), both grown with the records, never
+// newest record in each, -1 none) and the records (7 i32 each), both grown with the records, never
 // with the text. The store (CfmStore) travels with a document or the builder's workspace from parse
 // to parse, as the bracket matches' cells do; each parse drops what the last one kept (cfm_open).
 const cfmOnRs = (ir: ParserIR) => candMemoSites(ir).n > 0 || hasRebind(ir);
@@ -2333,14 +2333,15 @@ function candMemoRuntimeRs(ir: ParserIR): string {
     fn cfm_b_put(&mut self, s: isize, r: isize) { let m = self.cfm.cfb.len() - 1; self.cfm.cfb[(s as usize) & m] = r as i32; }
     fn cfm_b_len(&self) -> isize { self.cfm.cfb.len() as isize }
     fn cfm_b_grow(&mut self) { let n = (2 * self.cfm.cfb.len()).max(64); self.cfm.cfb = vec![-1; n]; }
-    fn cfm_r_get(&self, r: isize, f: isize) -> isize { self.cfm.cfr[(6 * r + f) as usize] as isize }
+    fn cfm_r_get(&self, r: isize, f: isize) -> isize { self.cfm.cfr[(7 * r + f) as usize] as isize }
     fn cfm_r_put(&mut self, r: isize, f: isize, v: isize) {
-        let at = (6 * r + f) as usize;
-        if at >= self.cfm.cfr.len() { let n = (at + 1).max(2 * self.cfm.cfr.len()).max(6 * 32); self.cfm.cfr.resize(n, 0); }
+        let at = (7 * r + f) as usize;
+        if at >= self.cfm.cfr.len() { let n = (at + 1).max(2 * self.cfm.cfr.len()).max(7 * 32); self.cfm.cfr.resize(n, 0); }
         self.cfm.cfr[at] = v as i32;
     }
     fn cfm_clear(&mut self) { self.cfm.cfb.fill(-1); }
     fn cfm_ctx(&self) -> isize { ${hasCtxSteps(ir) ? `self.${rsLib('ctx')} as isize` : '0'} }
+    fn cfm_bud(&self) -> isize { self.bud }
 ${emitCandMemoFamily(rustLowering, ir).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}`;
 }
 function rebindRuntimeRs(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms): string {

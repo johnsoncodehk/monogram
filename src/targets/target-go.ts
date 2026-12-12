@@ -2706,14 +2706,15 @@ func (p *cursor) cfmBGrow() {
 \tp.cfb = make([]int32, max(64, 2*len(p.cfb)))
 \tfor i := range p.cfb { p.cfb[i] = -1 }
 }
-func (p *cursor) cfmRGet(r, f int) int { return int(p.cfr[6*r+f]) }
+func (p *cursor) cfmRGet(r, f int) int { return int(p.cfr[7*r+f]) }
 func (p *cursor) cfmRPut(r, f, v int) {
-\tat := 6*r + f
-\tif at >= len(p.cfr) { g := make([]int32, max(at+1, 2*len(p.cfr), 6*32)); copy(g, p.cfr); p.cfr = g }
+\tat := 7*r + f
+\tif at >= len(p.cfr) { g := make([]int32, max(at+1, 2*len(p.cfr), 7*32)); copy(g, p.cfr); p.cfr = g }
 \tp.cfr[at] = int32(v)
 }
 func (p *cursor) cfmClear() { for i := range p.cfb { p.cfb[i] = -1 } }
 func (p *cursor) cfmCtx() int { return ${hasCtxSteps(ir) ? 'int(p.ctx)' : '0'} }
+func (p *cursor) cfmBud() int { return p.bud }
 ${emitCandMemoFamily(goLoweringFor('p', 'cursor'), ir)}`;
 }
 // The re-bind's part every engine form shares (rebind-family.ts): the cursor's position and token
