@@ -3447,7 +3447,8 @@ func writeJSONWith(nodes []Node, kids []int32, toks []Tok, id int32, b *strings.
 // loops over an explicit stack: a tree is as deep as its text makes it): the stack st (its owner's, reused: the
 // engine's parse scratch, a builder's walk), liveAfter's marks m, the JSON dump's tokens and text.
 type arenaWalk struct { nodes []Node; kids []int32; st *[]int32; m []uint64; toks []Tok; out *strings.Builder }
-${goTarget.shared.walkFamily('walk', goLoweringFor('w', 'arenaWalk'))}
+${SITES ? goTarget.shared.walkFamily('live', goLoweringFor('w', 'arenaWalk')) : ''}
+${goTarget.shared.walkFamily('shift', goLoweringFor('w', 'arenaWalk'))}
 ${goTarget.shared.walkFamily('json', goLoweringFor('w', 'arenaWalk'))}
 func (w *arenaWalk) arKidStart(i int) int { return int(w.nodes[i].KidStart) }
 func (w *arenaWalk) arKidCount(i int) int { return int(w.nodes[i].KidCount) }
@@ -3456,9 +3457,9 @@ func (w *arenaWalk) arKidSet(s, x int) { w.kids[s] = int32(x) }
 func (w *arenaWalk) wkLen() int { return len(*w.st) }
 func (w *arenaWalk) wkPush(x int) { *w.st = append(*w.st, int32(x)) }
 func (w *arenaWalk) wkPop() int { st := *w.st; x := st[len(st)-1]; *w.st = st[:len(st)-1]; return int(x) }
-func (w *arenaWalk) lvMark(i int) { w.m[i>>6] |= 1 << (uint(i) & 63) }
+${SITES ? `func (w *arenaWalk) lvMark(i int) { w.m[i>>6] |= 1 << (uint(i) & 63) }
 func (w *arenaWalk) lvMarked(i int) bool { return w.m[i>>6]>>(uint(i)&63)&1 != 0 }
-func (w *arenaWalk) arShiftNode(i, byteDelta, tokDelta int) {
+` : ''}func (w *arenaWalk) arShiftNode(i, byteDelta, tokDelta int) {
 \tnd := &w.nodes[i]
 \tnd.Offset = uint32(int32(nd.Offset) + int32(byteDelta))
 \tnd.End = uint32(int32(nd.End) + int32(byteDelta))

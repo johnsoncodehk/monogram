@@ -2485,8 +2485,9 @@ pub struct Live { n: usize, k: usize, of: i32, mark: Vec<u64> }
 fn should_reclaim_arena(nodes: &[Node], kids: &[i32], live: &Live, root: i32, baseline: usize) -> bool {
     if root < 0 || baseline == 0 { return false; }
     let (n, k) = if live.of == root + 1 { (live.n, live.k) } else {
-        // (the probe reads the builder, &self: its walk's stack is its own, once per parse afresh)
-        let (n, k) = ArenaRead { nodes, kids, st: Vec::new() }.ar_live(root as isize, 0);
+        // (the probe reads the builder, &self: its walk's stack is its own, once per parse afresh, on the native stack
+        // up to PROBE_ST ints and on the heap only below that)
+        let (n, k) = ArenaRead { nodes, kids, st: [0; PROBE_ST], n: 0, spill: Vec::new() }.ar_live(root as isize, 0);
         (n as usize, k as usize)
     };
     let lim = baseline.max(n);
@@ -2513,16 +2514,19 @@ fn live_after_arena(nodes: &mut [Node], kids: &mut [i32], st: &mut Vec<i32>, liv
     live.n = (live.n as isize + n - dn) as usize; live.k = (live.k as isize + k - dk) as usize; live.of = root + 1;
     match whole { Some((cn, ck)) => cn as usize == live.n && ck as usize == live.k, None => true }
 }
-/// A builder's arena read by the reclaim probe (&self): the whole count only (nothing below nb 0 is marked).
-struct ArenaRead<'a> { nodes: &'a [Node], kids: &'a [i32], st: Vec<i32> }
+/// A builder's arena read by the reclaim probe (&self): the whole count only (nothing below nb 0 is marked). Its walk's
+/// stack: the first PROBE_ST ints in st (on the native stack: no allocation for a tree up to about PROBE_ST / 2 levels
+/// deep), the rest in spill.
+const PROBE_ST: usize = 128;
+struct ArenaRead<'a> { nodes: &'a [Node], kids: &'a [i32], st: [i32; PROBE_ST], n: usize, spill: Vec<i32> }
 impl ArenaRead<'_> {
 ${shared.walkFamily('count').split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
     #[inline(always)] fn ar_kid_start(&self, i: isize) -> isize { self.nodes[i as usize].kid_start as isize }
     #[inline(always)] fn ar_kid_count(&self, i: isize) -> isize { self.nodes[i as usize].kid_count as isize }
     #[inline(always)] fn ar_kid(&self, s: isize) -> isize { self.kids[s as usize] as isize }
-    #[inline(always)] fn wk_len(&self) -> isize { self.st.len() as isize }
-    #[inline(always)] fn wk_push(&mut self, x: isize) { self.st.push(x as i32); }
-    #[inline(always)] fn wk_pop(&mut self) -> isize { self.st.pop().unwrap() as isize }
+    #[inline(always)] fn wk_len(&self) -> isize { self.n as isize }
+    #[inline(always)] fn wk_push(&mut self, x: isize) { if self.n < PROBE_ST { self.st[self.n] = x as i32; } else { self.spill.push(x as i32); } self.n += 1; }
+    #[inline(always)] fn wk_pop(&mut self) -> isize { self.n -= 1; (if self.n < PROBE_ST { self.st[self.n] } else { self.spill.pop().unwrap() }) as isize }
     fn lv_mark(&mut self, _i: isize) { unreachable!("the probe marks nothing") }
 }
 /// A builder's arena as the walks over a finished tree read it (src/ir/arena-family.ts: loops over an explicit stack,
@@ -2530,7 +2534,8 @@ ${shared.walkFamily('count').split('\n').map((l) => (l ? `    ${l}` : l)).join('
 /// hands the parse's: its memory reused) and the reclaim rule's marks m.
 struct ArenaWalk<'a> { nodes: &'a mut [Node], kids: &'a mut [i32], st: &'a mut Vec<i32>, m: &'a mut [u64] }
 impl ArenaWalk<'_> {
-${shared.walkFamily('walk').split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
+${shared.walkFamily('live').split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
+${shared.walkFamily('shift').split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
     // Its externs over the builder's arena, its stack and the marks.
     #[inline(always)] fn ar_kid_start(&self, i: isize) -> isize { self.nodes[i as usize].kid_start as isize }
     #[inline(always)] fn ar_kid_count(&self, i: isize) -> isize { self.nodes[i as usize].kid_count as isize }

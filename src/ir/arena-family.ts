@@ -20,8 +20,10 @@ export const JSON_EXTERNS: Fn[] = [...ARENA, ...WALK, AR.jsOpen(), AR.jsLeaf(), 
 const methods = (L: Lowering, fns: Fn[], externs: Fn[]): string => printFns(L, [...fns, ...externs], [], [], [], (f) => f.method === true, false);
 // The compaction.
 export const emitArenaFamily = (L: Lowering): string => methods(L, [AR.arCompact()], ARENA_EXTERNS);
-// The reclaim rule's counts (arLive, arLiveOld) and the move of an adopted subtree (arShift).
-export const emitWalkFamily = (L: Lowering): string => methods(L, [AR.arLive(), AR.arLiveOld(), AR.arShift()], WALK_EXTERNS);
+// The reclaim rule's counts (arLive, arLiveOld: printed only where a document reclaims its arena).
+export const emitLiveFamily = (L: Lowering): string => methods(L, [AR.arLive(), AR.arLiveOld()], WALK_EXTERNS);
+// The move of an adopted subtree (arShift).
+export const emitShiftFamily = (L: Lowering): string => methods(L, [AR.arShift()], WALK_EXTERNS);
 // The whole count alone (arLive), for a receiver that only reads the arena (Rust's reclaim probe).
 export const emitCountFamily = (L: Lowering): string => methods(L, [AR.arLive()], WALK_EXTERNS);
 // The JSON dump (arJson).
