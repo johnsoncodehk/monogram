@@ -1968,7 +1968,10 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     }
   }
 
-  planBracketChecks(rules, { kindsOf });
+  planBracketChecks(rules, {
+    kindsOf, gtComps, tokenSetOf, nullable: (n) => a.nullableRules.has(n),
+    first: (n) => (grammar.rules.some((d) => d.name === n) ? concrete.first1({ type: 'ref', name: n }) : null),
+  });
   const memo = markPicks(grammar, rules, lookaheads, (keys) => guardSet(keySet(keys)));
   // Declared target contexts mark their steps before steps are shared (a marked step is another step).
   const assignTargets = planAssignTargets(grammar, rules);
@@ -2014,7 +2017,11 @@ export const BRACKET_PAIRS: ReadonlyArray<readonly [string, string]> = [['(', ')
 // to one past the token `closeAt` finds from its start: tried last of its list, it is not tried
 // where the best so far already ends past that, since it cannot end farther (PrattRule.nudBracketClose).
 type Profile = { net: number; min: number } | null;
-function planBracketChecks(rules: RuleIR[], P: { kindsOf: (l: string) => ReadonlySet<string> }): void {
+type BracketFacts = {
+  kindsOf: (l: string) => ReadonlySet<string>; gtComps: readonly string[]; tokenSetOf: (m: TokenSet) => number;
+  nullable: (rule: string) => boolean; first: (rule: string) => ReadonlySet<string> | null;   // concreteFirst's FIRST of a rule (null: not a grammar rule)
+};
+function planBracketChecks(rules: RuleIR[], P: BracketFacts): void {
   const contents = new Map<string, (steps: Step[]) => boolean>();   // per open literal: whether a step list is closed
   for (const [open, close] of BRACKET_PAIRS) {
     const carriers = new Set([...P.kindsOf(open), ...P.kindsOf(close)]);
@@ -2071,6 +2078,70 @@ function planBracketChecks(rules: RuleIR[], P: { kindsOf: (l: string) => Readonl
         if (b.first === open && st.length >= 2 && last?.t === 'lit' && last.value === close && balanced(st.slice(1, -1))) r.nudBracketClose[k] = close;
       });
     }
+  }
+  // RULE (1): in a candidate of a longest-match list (a Pratt rule's NUD arms, an rd rule's
+  // alternatives tried as candidates), a top-level `open` step whose following steps up to a
+  // top-level `close` are closed, and whose steps after that close cannot match empty and begin
+  // only with literals (their FIRST, a token set): a follow step before `open`. Where the token
+  // after the matching close is not in that set the candidate cannot match (its contents consumed a
+  // balanced stretch, so its `close` consumed that token, and what follows must begin there), so it
+  // is refused before it parses its contents.
+  type F = { lits: Set<string>; empty: boolean } | null;
+  const KIND_MARK = '\u0000';
+  const listFirst = (steps: Step[]): F => {
+    const lits = new Set<string>();
+    for (const s of steps) {
+      const f = stepFirst(s);
+      if (f === null) return null;
+      f.lits.forEach((l) => lits.add(l));
+      if (!f.empty) return { lits, empty: false };
+    }
+    return { lits, empty: true };
+  };
+  const lit = (v: string) => (P.gtComps.includes(v) ? v[0]! : v);
+  const stepFirst = (s: Step): F => {
+    switch (s.t) {
+      case 'lit': return { lits: new Set([lit(s.value)]), empty: false };
+      case 'altlit': return { lits: new Set(s.opts.map((o) => lit(o.value))), empty: false };
+      case 'tok': return null;
+      case 'rule': case 'ruleBp': {
+        const f = P.first(s.name);
+        return f === null || [...f].some((x) => x.startsWith(KIND_MARK)) ? null : { lits: new Set(f), empty: P.nullable(s.name) };
+      }
+      case 'star': { const f = listFirst([s.step]); return f && { lits: f.lits, empty: true }; }
+      case 'opt': { const f = listFirst(s.steps); return f && { lits: f.lits, empty: true }; }
+      case 'sep': { const f = listFirst([s.elem]); return f && { lits: f.lits, empty: true }; }   // a sep matches no element too
+      case 'seq': case 'ctx': case 'mk': return listFirst(s.steps);
+      case 'alt': {
+        const fs = s.branches.map(listFirst);
+        if (fs.some((f) => f === null)) return null;
+        return { lits: new Set(fs.flatMap((f) => [...f!.lits])), empty: fs.some((f) => f!.empty) };
+      }
+      default: return { lits: new Set(), empty: true };   // zero-width
+    }
+  };
+  const withChecks = (steps: Step[]): Step[] => {
+    const out: Step[] = [];
+    steps.forEach((s, k) => {
+      const pair = s.t === 'lit' ? BRACKET_PAIRS.find((x) => x[0] === s.value) : undefined;
+      if (pair !== undefined) {
+        const closed = contents.get(pair[0])!;
+        const j = steps.findIndex((x, i) => i > k && x.t === 'lit' && x.value === pair[1] && closed(steps.slice(k + 1, i)));
+        const f = j > k ? listFirst(steps.slice(j + 1)) : null;
+        if (f !== null && !f.empty && f.lits.size > 0) out.push({ t: 'follow', open: pair[0], close: pair[1], set: P.tokenSetOf({ lits: [...f.lits], toks: [] }) });
+      }
+      out.push(s);
+    });
+    return out.length === steps.length ? steps : out;
+  };
+  for (const r of rules) {
+    if (r.kind === 'rd') {
+      if (!r.predictive && r.alts.length > 1) r.alts = r.alts.map(withChecks);
+      continue;
+    }
+    r.nudSeqs = r.nudSeqs.map(withChecks);
+    r.nudCapped = r.nudCapped.map((c) => ({ ...c, steps: withChecks(c.steps) }));
+    r.nudBrackets = r.nudBrackets.map((b) => ({ ...b, steps: withChecks(b.steps) }));
   }
   // RULE (2)'s order: each bounded arm in a lid section of its own after every other candidate.
   for (const r of rules) {
