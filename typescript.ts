@@ -156,9 +156,10 @@ const Type = rule($ => {
   // constituents) begins no `|`, and what follows a `&` begins neither `|` nor `&`: `| | A`,
   // `A | | B`, `A & | B`, `& & A` have no parse. The levels themselves are the rule's ladder (below:
   // `A & B | C & D` is `(A & B) | (C & D)`); what may begin a constituent is stated as that first
-  // token. (A type operator's operand is the same level, but `keyof | A` still parses: `keyof` is
-  // also read as a type name, which tsc never does; owed.)
-  const unionMember = not('|'), intersectionMember = not(alt('|', '&'));
+  // token.
+  // A type operator's operand is read at the operator level (parseTypeOperatorOrHigher), which
+  // takes no leading `|` / `&` either: `keyof | A`, `readonly & A` have no parse.
+  const unionMember = not('|'), intersectionMember = not(alt('|', '&')), operatorOperand = intersectionMember;
   return [
     // A bare type reference / entity name. The identifier-subject predicate `x is T` is NOT
     // here for the PARSER: tsc's parser accepts it ONLY in a function RETURN-TYPE position
@@ -168,16 +169,21 @@ const Type = rule($ => {
     // general Type, below.) treeSitterRelax: tree-sitter KEEPS the predicate in the general type (its
     // status-quo shape, GLR-cheap), since a highlighter may over-accept a stray predicate
     // — adding the return-only ReturnType to ~18 slots for tree-sitter inflates its table.
-    treeSitterRelax(Ident, [Ident, opt('is', Type)]),
+    // tsc's parseTypeOperatorOrHigher reads `keyof` / `unique` / `readonly` / `infer` as the
+    // operator whatever follows, so in a type none of them is a type name: `keyof | A`,
+    // `type T = unique;`, `A | keyof`, `A extends infer ? B : C` have no parse. (They stay names
+    // after `.`, in `typeof`, as tuple labels, members, declarations and expressions.)
+    // (Named: a lookahead-led group would otherwise derive its name from the group, not `Ident`.)
+    arm('ident', treeSitterRelax([not(alt('keyof', 'unique', 'readonly', 'infer')), Ident], [Ident, opt('is', Type)])),
     [$, sameLine, '<', condTypes(sep($, ',')), '>'],   // type-arg application T<A> — `<` must be on the same line (no ASI), like the postfix `[`/`!` arms below
     [$, sameLine, '[', ']'],   // array type T[] — `[` must be on the same line (no ASI)
     [$, '|', unionMember, $],
     [$, '&', intersectionMember, $],
     ['|', unionMember, $],   // leading pipe: type T = | A | B
     ['&', intersectionMember, $],   // leading amp:  type T = & A & B
-    ['keyof', $],
+    ['keyof', operatorOperand, $],
     ['typeof', TypeofRef],
-    ['readonly', $],
+    ['readonly', operatorOperand, $],
     ['(', condTypes($), ')'],
     fnType,                          // function type
     arm('abstract', capExpr('|', opt('abstract'), 'new', ...fnHead([]))),  // constructor type (= `new` + function type)
@@ -215,7 +221,7 @@ const Type = rule($ => {
     // `this is this is T`). A line break before `is` leaves a plain `this` type
     // (`p: this⏎ is: number` is two class members).
     ['this', opt(sameLine, 'is', condTypes($))],
-    ['unique', $],   // `unique` is a general prefix type operator (tsc parses `unique <Type>`); `unique symbol` is the checker-valid case
+    ['unique', operatorOperand, $],   // `unique` is a general prefix type operator (tsc parses `unique <Type>`); `unique symbol` is the checker-valid case
     ['import', '(', condTypes($), ')'],
     // The template-literal type: its `${…}` holes are types. Its escapes are checked as tsc 5.9.3's
     // parser checks them: an interpolated one's pieces are (`type A = \`\\u${B}\``, `\`${B}\\u${C}\``,
