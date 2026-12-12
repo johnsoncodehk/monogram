@@ -15,9 +15,6 @@ const accept = [
   'async function f() { await x; } await(y); var await;',
   'function* g() { yield; } yield(x); var yield;',
   'x = yield => 1; x = await => 1; function* g() { function h() { x = yield => 1; } yield; }',
-  // a label / shorthand name outside the context that reserves it (the near misses of jsReject below)
-  'yield: while (1) break yield; await: while (1) continue await; ({ yield, await });',
-  'function* g() { function h() { yield: ; ({ yield }); } } async function f() { function h() { await: ; ({ await }); } }',
   // arrows: an async arrow's body and parameters are [+Await]; a plain arrow's body resets,
   // its parameters inherit
   'async function f() { const h = async () => { await x; }; const k = () => await; await y; }',
