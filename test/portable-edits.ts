@@ -199,12 +199,12 @@ const CTX_EDITS: EditScenario[] = CTX_DOCS.map((init) => ({ init, batches: ctxEd
 // Documents for the exhaustive one-character edits (above the edit sessions): template holes, and
 // a `/` decided by what follows it.
 const HOLE_EDIT_GRAMMARS = new Set(['javascript', 'typescript']);
-// The nesting limit (parser-ir.ts DepthPlan) across an edit: blocks nested to one under the limit (a
-// block takes 3 levels in javascript, 2 in typescript), then two `if (a)` inserted before them (over
+// The nesting limit (parser-ir.ts DepthPlan) across an edit: the deepest blocks accepted (a block is
+// one level; javascript holds one level more around them), then two `if (a)` inserted before them (over
 // the limit: rejected) and taken out again (accepted). What fails here: a reuse row adopted one level
 // deeper whose call's reach (the levels it reached, stored in the row's flags) no longer fits, so the
 // edited document accepts what a fresh parse rejects; and an edit back that does not return to the fresh parse.
-const DEPTH_EDIT: Record<string, { init: string; batches: EditBatch[] }> = Object.fromEntries(([['javascript', 169], ['typescript', 254]] as const).map(([g, n]) => {
+const DEPTH_EDIT: Record<string, { init: string; batches: EditBatch[] }> = Object.fromEntries(([['javascript', 144], ['typescript', 145]] as const).map(([g, n]) => {
   const ins = 'if (a) if (a) ';
   return [g, { init: '{ '.repeat(n) + 'x;' + ' }'.repeat(n), batches: [[[0, 0, ins]], [[0, ins.length, '']]] as EditBatch[] }];
 }));

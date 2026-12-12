@@ -6,7 +6,7 @@ import { ECMASCRIPT, canon, finish, gate, parityCorpus, prepareAll, selectedCase
 import { checkContract, damage, summarize, withOperandSamples, type ContractRow } from './recovery-contract.ts';
 import { RI_LEVELS, RM_MAX_BARS } from '../src/ir/recovery-family.ts';
 import type { Tok } from './parity-corpus.ts';
-import { buildArenaIdPlan, buildLexIdPlan, portableIR, recoveryTables, type PortableFacts } from '../src/ir/parser-ir.ts';
+import { DEPTH_LIMIT, buildArenaIdPlan, buildLexIdPlan, portableIR, recoveryTables, type PortableFacts } from '../src/ir/parser-ir.ts';
 import { FACTS as TS_FACTS, tsTarget } from '../src/targets/target-ts.ts';
 import { emitParser } from '../src/targets/target.ts';
 import { scratchDir } from './scratch.ts';
@@ -558,31 +558,34 @@ const DAMAGE_CASES: Record<string, [string, string, number, number, boolean][]> 
   ],
 };
 
-// The nesting limit (parser-ir.ts DepthPlan: 512 levels, a level an entry of a rule on a cycle of the
-// rule graph), for every runner: [text, the strict error [offset, end, message] (null: accepted), the
-// total parse's diagnostics]. What fails here: a target that overflows its stack again (TS RangeError,
-// a Rust abort, a Go fatal error: the runner's batch dies), a target that counts levels otherwise than
-// the others (another first rejected depth or error token), and an over-limit total parse that breaks
-// the contract (P1-P5, P10: checkContract, TS). The deepest valid text accepted and the shallowest
-// rejected: parentheses take 2 levels each in javascript and typescript, an html element 2 levels.
-const DEEP = 'unexpected nesting: deeper than 512 levels';
+// The nesting limit (parser-ir.ts DepthPlan: DEPTH_LIMIT levels, a level an active call made at a
+// counted call site), for every runner: [text, the strict error [offset, end, message] (null:
+// accepted), the total parse's diagnostics]. What fails here: a target that overflows its stack again
+// (TS RangeError, a Rust abort, a Go fatal error: the runner's batch dies), a target that counts
+// levels otherwise than the others (another first rejected depth or error token), and an over-limit
+// total parse that breaks the contract (P1-P5, P10: checkContract, TS). Each grammar's deepest valid
+// text accepted and the shallowest rejected: a level of parentheses or an html element is one level
+// (javascript's parse holds one more level than typescript's around them: 144 parentheses against 145).
+const DEEP = `unexpected nesting: deeper than ${DEPTH_LIMIT} levels`;
 const nest = (pre: string, mid: string, suf: string, n: number): string => pre.repeat(n) + mid + suf.repeat(n);
 const DEPTH_CASES: Record<string, [string, [number, number, string] | null, [number, number, string][]][]> = {
   javascript: [
-    [nest('(', '1', ')', 254), null, []],
-    [nest('(', '1', ')', 255), [255, 256, DEEP], [[0, 511, DEEP]]],
+    [nest('(', '1', ')', 144), null, []],
+    [nest('(', '1', ')', 145), [145, 146, DEEP], [[0, 291, DEEP]]],
     // a broken text past the limit (unclosed): one `$error` over the deep region, the rest parsed
-    [nest('(', '1', '', 300), [255, 256, DEEP], [[0, 300, DEEP]]],
+    [nest('(', '1', '', 300), [145, 146, DEEP], [[0, 300, DEEP]]],
   ],
   typescript: [
-    [nest('(', '1', ')', 254), null, []],
-    [nest('(', '1', ')', 255), [255, 256, DEEP], [[0, 511, DEEP]]],
-    [nest('(', '1', '', 300), [255, 256, DEEP], [[0, 300, DEEP]]],
+    [nest('(', '1', ')', 145), null, []],
+    [nest('(', '1', ')', 146), [146, 147, DEEP], [[0, 293, DEEP]]],
+    [nest('(', '1', '', 300), [146, 147, DEEP], [[0, 300, DEEP]]],
   ],
   html: [
-    [nest('<b>', 'x', '</b>', 255), null, []],
-    [nest('<b>', 'x', '</b>', 600), [768, 769, DEEP], [[0, 4201, DEEP]]],
-    [nest('<b>', 'x', '', 600), [768, 769, DEEP], [[0, 1801, DEEP]]],
+    [nest('<b>', 'x', '</b>', 145), null, []],
+    // (146 elements: the limit is passed at the innermost element's end tag, after its text)
+    [nest('<b>', 'x', '</b>', 146), [439, 440, DEEP], [[0, 1023, DEEP]]],
+    [nest('<b>', 'x', '</b>', 600), [438, 439, DEEP], [[0, 4201, DEEP]]],
+    [nest('<b>', 'x', '', 600), [438, 439, DEEP], [[0, 1801, DEEP]]],
   ],
 };
 
