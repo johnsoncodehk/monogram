@@ -2038,9 +2038,9 @@ const riMoFindOf = (markup: boolean): Fn => method('riMoFind', [...keyPs, ['any'
   ret(n(-1)),
 ]);
 // Rule r entered at p under the key's scalars gave outcome st (MO_OK), ending at the position, with
-// the farthest failure f, the examined extent lk and the kept extent fn (from nothing), its repairs and windows the
+// the farthest failure f, the examined extent lk and the kept extent kf (from nothing), its repairs and windows the
 // cells from len0: kept, first in its chain.
-const riMoKeepOf = (markup: boolean): Fn => method('riMoKeep', [...keyPs, ['len0', 'int'], ['st', 'int'], ['f', 'int'], ['lk', 'int'], ['fn', 'int']], [], [
+const riMoKeepOf = (markup: boolean): Fn => method('riMoKeep', [...keyPs, ['len0', 'int'], ['st', 'int'], ['f', 'int'], ['lk', 'int'], ['kf', 'int']], [], [
   let_('e', call('enMoLen')),
   let_('hc', call('riMoHead', v('p'), v('r'))),
   let_('nx', n(-1)),
@@ -2061,7 +2061,7 @@ const riMoKeepOf = (markup: boolean): Fn => method('riMoKeep', [...keyPs, ['len0
   moPush(v('st')), moPush(call('enPos')), moPush(v('f')), moPush(v('lk')), moPush(v('cx1')), moPush(v('mk1')),
   let_('ln', call('enRmLen')),
   moPush(sub(v('ln'), v('len0'))),
-  moPush(v('fn')),
+  moPush(v('kf')),
   set('i', v('len0')),
   while_(lt(v('i'), v('ln')), [moPush(call('enRm', v('i'))), inc('i')]),
   run('enMoSet', v('hc'), rm(RM_ATT)),
@@ -2114,7 +2114,7 @@ const riMemoOf = (verify: boolean, markup: boolean, measure: boolean): Fn => met
   run('enLookSet', n(0)),
   let_('ok', call('riRuleFr', v('r'), v('d')), 'bool'),
   let_('f', rm(RM_FAIL)),
-  let_('fn', rm(RM_KEPT)),
+  let_('kf', rm(RM_KEPT)),
   run('riFail', v('f0')),
   if_(gt(v('n0'), rm(RM_KEPT)), [run('enRmSet', n(RM_KEPT), v('n0'))]),
   let_('x', call('enLookEnd')),
@@ -2123,7 +2123,7 @@ const riMemoOf = (verify: boolean, markup: boolean, measure: boolean): Fn => met
   if_(v('ok'), [set('st', n(1))], [
     if_(and(eq(call('enPos'), v('p')), eq(call('enSh'), v('sh0')), eq(call('enRmLen'), v('len0')), eq(call('enTn'), v('tb0'))), [set('st', n(0))]),
   ]),
-  if_(or(v('msr'), eq(v('st'), n(0))), [run('riMoKeep', ...keyArgs, v('len0'), v('st'), v('f'), v('x'), v('fn'))]),
+  if_(or(v('msr'), eq(v('st'), n(0))), [run('riMoKeep', ...keyArgs, v('len0'), v('st'), v('f'), v('x'), v('kf'))]),
   ret(v('ok')),
 ]);
 // (verify) Entry e, found for rule r at the position: the rule interpreted again under a mark gives
