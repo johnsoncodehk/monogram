@@ -2294,9 +2294,6 @@ function rebindRuntimeRs(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms)
     }
     fn rbm_clear(&mut self) { self.rbm.fill(0); }
     fn rb_ctx(&mut self) -> isize { ${hasCtxSteps(ir) ? `self.${rsLib('ctx')} as isize` : '0'} }
-    // #[inline]: called with a constant step from rb_led, rb_scan_from and rb_capped (all out of
-    // line), where its match folds to the led's arm.
-    #[inline]
     fn rb_step(&mut self, led: isize, k: isize, _d: isize) -> bool {
         match led * 4 + k {
 ${sites.flatMap((st, i) => st.map((c, k) => `            ${i * 4 + k} => ${c},`)).join('\n')}
