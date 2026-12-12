@@ -144,7 +144,11 @@ const RECOVERY_SINGLE_RECORD: Record<string, [number, number]> = {
 // `async function f() { (() @ => {}); await y; }`; ts: `x = (a  () => 1) || y;`, `type Ctor = new (x: number => Foo;` (in a
 // longer text); trees in the landing message. Primary error position and message: unchanged on the 919 rejected ts-repo and
 // 1,376 rejected test262 files; typescript, go and rust alike.
-  javascript: [365, 557], typescript: [770, 1229], calc: [25, 29], cappedcalc: [20, 20], envspec: [11, 15], envtpl: [4, 6],
+// javascript 365/557 -> 372/581, typescript 770/1229 -> 845/1340 (land/template-hole-comma: a hole is an Expression): the new
+// TEMPLATE_HOLES accept rows redraw the mutants; with those rows left out of the draw the branch measures 365/557 and 810/1283,
+// exactly master a2cbfec1's own measures (typescript's 810/1283 was above its record already), on typescript, go and rust alike
+// (lane job 49009239048).
+  javascript: [372, 581], typescript: [845, 1340], calc: [25, 29], cappedcalc: [20, 20], envspec: [11, 15], envtpl: [4, 6],
 // vuetpl 10/34 -> 10/35 (land/directive-modifier-bracket: a modifier is one token after an inner `.`): the new accept
 // rows redraw the mutants: one more one-token mutant, the SINGLE count the same (typescript, go and rust alike).
 // vuetpl 10/35 -> 16/56, vuesfc 2/10 -> 4/15 (land/inert-portable: the fixtures declare `v-pre`, test/inert-cases.ts): the
