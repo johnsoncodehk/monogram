@@ -17,7 +17,7 @@
 
 import { type Expr, type Fn, type Lowering, type RecordDecl, type Stmt, printFns } from './algo-ir.ts';
 import { RI_RB_SCAN, RB_EXTERNS_INTERP, REBIND_EXTERNS, rbBracketFn } from './rebind-family.ts';
-import { type ArenaIdPlan, type LexIdPlan, type ParserIR, DEPTH_LIMIT, prattTakesBp, ruleIdOf, tplHoleRules } from './parser-ir.ts';
+import { type ArenaIdPlan, type LexIdPlan, type ParserIR, DEPTH_LIMIT, DEPTH_QUANT, prattTakesBp, ruleIdOf, tplHoleRules } from './parser-ir.ts';
 import { REC_RD, REC_N_TOK, REC_N_BRACKET, REC_N_SEQ, REC_N_CAPPED, REC_N_PREFIX, REC_S_LIT, REC_S_COMP, REC_S_TOK, REC_S_TPLTOK, REC_S_RULE, REC_S_RULEBP, REC_S_STAR, REC_S_OPT, REC_S_SEP, REC_S_ALTLIT, REC_S_ALT, REC_S_LOOK, REC_S_AHEAD, REC_S_AHEADCTX, REC_S_SEQ, REC_S_SAMELINE, REC_S_CTX, REC_S_SHARED, REC_S_WHEN, REC_S_MK, REC_S_MKTEST, REC_S_FLAG, REC_S_ADJ, REC_S_LONGEST } from './parser-ir.ts';
 
 // txtOff / txtEnd (txt: a grammar with the tag repairs, hasTagRepairs; no other grammar has the fields): where a
@@ -245,6 +245,10 @@ export const ENGINE_EXTERNS: Fn[] = [
   // iteration or a probe starts from riTotal); the token where the first entry past the limit
   // began since the reset (-1: none).
   ext('enDepIn', [['w', 'int']], ['bool']), ext('enDepOut', [['w', 'int']]), ext('enDepReset', []), extR('enDeepAt', [], ['int']),
+  // The count's budget and room (the levels left before the slow path, and past it within the limit)
+  // read and set: a memo entry's reach (riMemo) is measured by handing a rule the levels left in
+  // DEPTH_QUANT steps, as a document's site does (target-ts.ts _site).
+  extR('enDepBud', [], ['int']), extR('enDepRoom', [], ['int']), ext('enDepSet', [['b', 'int'], ['r', 'int']]),
 ];
 // A rule with RdRule.pick (parser-ir.ts markPicks): its pick function (-2: no pair live; else the
 // winner of its candidates, -1 none, recognized natively), which enters a live frame that
@@ -1885,7 +1889,9 @@ const ME_NEXT = 0, ME_R = 1, ME_P = 2, ME_TN = 3, ME_PROBE = 4, ME_SD = 5, ME_CT
 // The outcome: 1 matched (kept in a measure pass only), 0 failed and left the parse as it found it, 2
 // failed otherwise (a measure pass only); where it ended; its farthest failure; its examined extent
 // (from 0); the context word and the element-name register it left; its repair-memory cells.
-const MO_OK = 0, MO_END = 1, MO_FAIL = 2, MO_LOOK = 3, MO_CTX = 4, MO_MK = 5, MO_NC = 6, MO_CELLS = 7;
+// MO_REACH: the levels of the nesting limit the run reached below the rule's entry (an upper bound,
+// in DEPTH_QUANT steps: riMemo); the entry is read back only where that many levels are left.
+const MO_OK = 0, MO_END = 1, MO_FAIL = 2, MO_LOOK = 3, MO_CTX = 4, MO_MK = 5, MO_REACH = 6, MO_NC = 7, MO_CELLS = 8;
 const mo = (i: Expr): Expr => call('enMo', i);
 const moPush = (x: Expr): Stmt => run('enMoSet', call('enMoLen'), x);
 // The low two bits of a record's predictive cell (4 more: a rule of ParserIR.memo).
@@ -1996,7 +2002,8 @@ const riMoFindOf = (markup: boolean): Fn => method('riMoFind', [...keyPs, ['any'
   let_('e', mo(add(v('hc'), n(1)))),
   while_(ge(v('e'), n(0)), [
     if_(and(eq(mo(add(v('e'), n(ME_R))), v('r')), eq(mo(add(v('e'), n(ME_P))), v('p')), eq(mo(add(v('e'), n(ME_TN))), v('tn')), eq(mo(add(v('e'), n(ME_PROBE))), v('pr')),
-      eq(mo(add(v('e'), n(ME_SD))), v('sd')), eq(mo(add(v('e'), n(ME_CTX))), v('cx')), eq(mo(add(v('e'), n(ME_MK))), v('mk')), or(v('any'), eq(mo(outAt(v('e'))), n(0)))), [
+      eq(mo(add(v('e'), n(ME_SD))), v('sd')), eq(mo(add(v('e'), n(ME_CTX))), v('cx')), eq(mo(add(v('e'), n(ME_MK))), v('mk')), or(v('any'), eq(mo(outAt(v('e'))), n(0))),
+      bin('le', mo(add(outAt(v('e')), n(MO_REACH))), add(call('enDepBud'), call('enDepRoom')))), [
       let_('ns', mo(add(v('e'), n(ME_NS)))),
       let_('same', tru, 'bool'),
       ...(markup ? [
@@ -2024,7 +2031,7 @@ const riMoFindOf = (markup: boolean): Fn => method('riMoFind', [...keyPs, ['any'
 // Rule r entered at p under the key's scalars gave outcome st (MO_OK), ending at the position, with
 // the farthest failure f and the examined extent lk (both from nothing), its repairs and windows the
 // cells from len0: kept, first in its chain.
-const riMoKeepOf = (markup: boolean): Fn => method('riMoKeep', [...keyPs, ['len0', 'int'], ['st', 'int'], ['f', 'int'], ['lk', 'int']], [], [
+const riMoKeepOf = (markup: boolean): Fn => method('riMoKeep', [...keyPs, ['len0', 'int'], ['st', 'int'], ['f', 'int'], ['lk', 'int'], ['h', 'int']], [], [
   let_('e', call('enMoLen')),
   let_('hc', call('riMoHead', v('p'), v('r'))),
   let_('nx', n(-1)),
@@ -2042,7 +2049,7 @@ const riMoKeepOf = (markup: boolean): Fn => method('riMoKeep', [...keyPs, ['len0
   run('enMoSet', add(v('e'), n(ME_NW)), v('nw')),
   let_('cx1', call('enSt', n(ST_CTX))),
   let_('mk1', markup ? call('enSt', n(ST_MK)) : n(0)),
-  moPush(v('st')), moPush(call('enPos')), moPush(v('f')), moPush(v('lk')), moPush(v('cx1')), moPush(v('mk1')),
+  moPush(v('st')), moPush(call('enPos')), moPush(v('f')), moPush(v('lk')), moPush(v('cx1')), moPush(v('mk1')), moPush(v('h')),
   let_('ln', call('enRmLen')),
   moPush(sub(v('ln'), v('len0'))),
   set('i', v('len0')),
@@ -2091,7 +2098,16 @@ const riMemoOf = (verify: boolean, markup: boolean, measure: boolean): Fn => met
   let_('lk', call('enLookEnd')),
   run('enRmSet', n(RM_FAIL), n(-1)),
   run('enLookSet', n(0)),
+  // The nesting limit: the run gets the levels left, rr, handed out DEPTH_QUANT at a time (the
+  // engine's slow path), so the budget it ends with, h, bounds the levels it reached; then the budget
+  // is what it was (or h, the levels handed out). A run that went past the limit is not kept.
+  let_('b0', call('enDepBud')),
+  let_('rr', add(v('b0'), call('enDepRoom'))),
+  let_('dk', lt(call('enDeepAt'), n(0)), 'bool'),
+  if_(v('dk'), [let_('nb', v('rr')), if_(gt(v('nb'), n(DEPTH_QUANT)), [set('nb', n(DEPTH_QUANT))]), run('enDepSet', v('nb'), sub(v('rr'), v('nb')))]),
   let_('ok', call('riRuleFr', v('r'), v('d')), 'bool'),
+  let_('h', call('enDepBud')),
+  if_(lt(call('enDeepAt'), n(0)), [let_('nb2', v('b0')), if_(gt(v('h'), v('nb2')), [set('nb2', v('h'))]), run('enDepSet', v('nb2'), sub(v('rr'), v('nb2')))], [set('dk', fls)]),
   let_('f', rm(RM_FAIL)),
   run('riFail', v('f0')),
   let_('x', call('enLookEnd')),
@@ -2100,7 +2116,7 @@ const riMemoOf = (verify: boolean, markup: boolean, measure: boolean): Fn => met
   if_(v('ok'), [set('st', n(1))], [
     if_(and(eq(call('enPos'), v('p')), eq(call('enSh'), v('sh0')), eq(call('enRmLen'), v('len0')), eq(call('enTn'), v('tb0'))), [set('st', n(0))]),
   ]),
-  if_(or(v('msr'), eq(v('st'), n(0))), [run('riMoKeep', ...keyArgs, v('len0'), v('st'), v('f'), v('x'))]),
+  if_(and(v('dk'), or(v('msr'), eq(v('st'), n(0)))), [run('riMoKeep', ...keyArgs, v('len0'), v('st'), v('f'), v('x'), v('h'))]),
   ret(v('ok')),
 ]);
 // (verify) Entry e, found for rule r at the position: the rule interpreted again under a mark gives

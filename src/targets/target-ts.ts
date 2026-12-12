@@ -2797,6 +2797,9 @@ function enDepIn(w: number): boolean { _bud -= w; return _bud >= 0 || _deep(w); 
 function enDepOut(w: number): void { _bud += w; }
 function enDepReset(): void { _depReset(); }
 function enDeepAt(): number { return _deepAt; }
+function enDepBud(): number { return _bud; }
+function enDepRoom(): number { return _room; }
+function enDepSet(b: number, r: number): void { _bud = b; _room = r; }
 function litText(x: number): string { return _LIDS[x]!; }
 function kindText(x: number): string { return KIND_STR[x]!; }
 function ruleText(x: number): string { return _RNAMES[x]!; }

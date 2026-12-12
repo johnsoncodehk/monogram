@@ -1380,20 +1380,18 @@ func (p *cursor) deep(w int) bool {
 \tif p.deepAt < 0 { p.deepAt = p.pos; p.bud -= ${DEPTH_STICKY} }
 \treturn false
 }
-// enter / leave: a level around a counted call site (levelGo, lvDeclGo); leaveH / leaveW: leave's
-// result for a call of a node.
+${goLibFn('enter', `// enter / leave: a level around a counted call site (levelGo, lvDeclGo); leaveH / leaveW: leave's
+// result for a call of a node (each printed where a site calls it).
 func (p *cursor) enter() bool { p.bud--; return p.bud >= 0 || p.deep(1) }
-func (p *cursor) leave(ok bool) bool { p.bud++; return ok }
-func (p *cursor) leaveH(h int32) int32 { p.bud++; return h }
-`;
+`)}${goLibFn('leave', 'func (p *cursor) leave(ok bool) bool { p.bud++; return ok }\n')}${goLibFn('leaveH', 'func (p *cursor) leaveH(h int32) int32 { p.bud++; return h }\n')}${goLibFn('leaveW', 'func (p *cursor) leaveW(n spanned, ok bool) (spanned, bool) { p.bud++; return n, ok }\n')}`;
 }
 // A counted call site (parser-ir.ts DepthPlan) as one level: a boolean call (the step lowering's)
 // as an expression; a call of a node (int32: -1 none; or spanned, bool) as the declaration of its
 // results, the failure's when the level is refused (past the limit: the call is not made). enter /
 // leave are small enough for Go's inliner (the budget, target-ts.ts depthRuntimeTs; deep out of line).
-const levelGo = (call: string): string => `(p.enter() && p.leave(${call}))`;
+const levelGo = (call: string): string => `(p.${goLib('enter')}() && p.${goLib('leave')}(${call}))`;
 const lvDeclGo = (on: true | undefined, names: string, fail: string, call: string, leave: 'leaveH' | 'leaveW'): string =>
-  on ? `\t\t${names} := ${fail}\n\t\tif p.enter() { ${names} = p.${leave}(${call}) }` : `\t\t${names} := ${call}`;
+  on ? `\t\t${names} := ${fail}\n\t\tif p.${goLib('enter')}() { ${names} = p.${goLib(leave)}(${call}) }` : `\t\t${names} := ${call}`;
 function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean, backOutside = true): string {
   // The cursor-only recognizers record what they call before the recognize helpers are printed (goLib).
   const own = `${lookFnsR(ir, ids, CURSOR_GO, true)}${sharedFnsR(ir, ids, CURSOR_GO, true)}${ir.rules.filter((r) => ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r as RdRule, ids, CURSOR_GO, ir) + '\n').join('')}${ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickFnGo(r, ids) + '\n').join('')}`;
@@ -3259,9 +3257,6 @@ type spanned struct {
 \tpresent bool
 }
 
-// leaveW: a level's end (the nesting limit: lvDeclGo) around a call of a building form's node.
-func (p *cursor) leaveW(n spanned, ok bool) (spanned, bool) { p.bud++; return n, ok }
-
 // Leaves index Toks, the token stream of the builder's last tree.
 type CstBuilder struct {
 \tNodes []Node
@@ -4085,6 +4080,9 @@ func (rv *${RV}) enDepIn(w int) bool { rv.p.bud -= w; return rv.p.bud >= 0 || rv
 func (rv *${RV}) enDepOut(w int) { rv.p.bud += w }
 func (rv *${RV}) enDepReset() { rv.p.depReset() }
 func (rv *${RV}) enDeepAt() int { return rv.p.deepAt }
+func (rv *${RV}) enDepBud() int { return rv.p.bud }
+func (rv *${RV}) enDepRoom() int { return rv.p.room }
+func (rv *${RV}) enDepSet(b, r int) { rv.p.bud, rv.p.room = b, r }
 func (rv *${RV}) enWin(r, c, save, sb int) {
 	n := rv.p.${E ? 'finish' : 'finishW'}(uint16(r), c, rv.p.offAt(save), save)
 	rv.p.scratch = rv.p.scratch[:sb]

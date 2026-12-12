@@ -4412,6 +4412,9 @@ ${verify ? '    fn en_mo_bad(&mut self) { panic!("recovery: a kept outcome of th
     fn en_dep_out(&mut self, w: isize) { self.p.bud += w; }
     fn en_dep_reset(&mut self) { self.p.dep_reset(); }
     fn en_deep_at(&self) -> isize { self.p.deep_at }
+    fn en_dep_bud(&self) -> isize { self.p.bud }
+    fn en_dep_room(&self) -> isize { self.p.room }
+    fn en_dep_set(&mut self, b: isize, r: isize) { self.p.bud = b; self.p.room = r; }
     fn en_win(&mut self, r: isize, c: isize, save: isize, sb: isize) {
         let off = self.p.off_at(save as usize);
         let n = self.p.finish(r as u16, c as usize, off, save as usize);
