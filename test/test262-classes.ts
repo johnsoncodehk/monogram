@@ -103,7 +103,8 @@ const WE_ACCEPT: CauseClass[] = [
     id: 'accept/rest-element-shape', direction: 'we-accept', verdict: 'grammar-bug',
     title: 'a rest element with an initializer, a trailing comma, or a follower',
     why: '`function f(...a = 1) {}`, `function f(...a,) {}`, `var [...a, b] = c`, `({...a,} = b)` in binding position: FunctionRestParameter and BindingRestElement are `... BindingIdentifier | ... BindingPattern`, last, with no Initializer and no comma after.',
-    match: (t) => says(t, /RestParameter does not support an initializer|Rest element .*may not be followed|rest parameter.*(initializer|trailing comma)|FunctionRestParameter is followed by a trailing comma|BindingRestElement|Rest parameter cannot be followed|Includes \.\.\.rest/i),
+    // `arrowparameters-cover-no-duplicates-*` name BindingRestElement in their refinement chain but test duplicate names (duplicate-bindings)
+    match: (t) => says(t, /RestParameter does not support an initializer|Rest element .*may not be followed|rest parameter.*(initializer|trailing comma)|FunctionRestParameter is followed by a trailing comma|BindingRestElement|Rest parameter cannot be followed|Includes \.\.\.rest/i) && !says(t, /No duplicates/i),
   },
   {
     id: 'accept/using-binding-pattern', direction: 'we-accept', verdict: 'grammar-bug',
