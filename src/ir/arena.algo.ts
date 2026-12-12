@@ -125,7 +125,9 @@ export function arCompact(root: int): int {
    will close, always), so the stack holds at most two (three) ints per level of the tree. The stack is the
    target's, its top a local of the walk (t): a walk starts at the stack's length (wkLen), writes and reads its
    slots at t (wkPut / wkPut2 / wkAt: the stack's length is not stored per push or pop) and gives the stack back at
-   that length (wkCut), so it runs on top of a stack in use (a caller's parse scratch) and reuses its memory. */
+   that length (wkCut), so it runs on top of a stack in use (a caller's parse scratch) and reuses its memory.
+   Every walk is two loops: the inner one goes along a kid range and steps down into a kid with kids without leaving
+   it; the outer one only takes a pushed range back. So a visited node costs one pass of the inner loop. */
 // @method @reads
 export declare function wkLen(): int;
 // (x at slot t, the stack grown when it has no slot t)
@@ -162,8 +164,6 @@ export declare function jsComma(): void;
 export declare function jsClose(i: int): void;
 
 // The nodes and kid slots of the tree under root, its nodes below nb not entered but marked (nb 0: the whole tree).
-// (Every walk is two loops: the inner one goes along a kid range and steps down into a kid with kids without leaving
-// it; the outer one only takes a pushed range back. So a visited node costs one pass of the inner loop.)
 // @method
 export function arLive(root: int, nb: int): [int, int] {
   let n: int = 1;

@@ -130,59 +130,59 @@ export function arCompact(r: Rename = {}): Fn {
 }
 
 export function wkLen(r: Rename = {}): Fn {
-  return at(130, 1, { name: r.wkLen ?? "wkLen", doc: "", params: [], ret: ["int"], body: [], method: true, reads: true, extern: true });
+  return at(132, 1, { name: r.wkLen ?? "wkLen", doc: "", params: [], ret: ["int"], body: [], method: true, reads: true, extern: true });
 }
 
 export function wkPut(r: Rename = {}): Fn {
-  return at(133, 1, { name: r.wkPut ?? "wkPut", doc: "(x at slot t, the stack grown when it has no slot t)", params: [{ name: "t", ty: "int" }, { name: "x", ty: "int" }], ret: [], body: [], method: true, extern: true });
+  return at(135, 1, { name: r.wkPut ?? "wkPut", doc: "(x at slot t, the stack grown when it has no slot t)", params: [{ name: "t", ty: "int" }, { name: "x", ty: "int" }], ret: [], body: [], method: true, extern: true });
 }
 
 export function wkPut2(r: Rename = {}): Fn {
-  return at(136, 1, { name: r.wkPut2 ?? "wkPut2", doc: "(x at slot t and y at t + 1: a kid range, one capacity test)", params: [{ name: "t", ty: "int" }, { name: "x", ty: "int" }, { name: "y", ty: "int" }], ret: [], body: [], method: true, extern: true });
+  return at(138, 1, { name: r.wkPut2 ?? "wkPut2", doc: "(x at slot t and y at t + 1: a kid range, one capacity test)", params: [{ name: "t", ty: "int" }, { name: "x", ty: "int" }, { name: "y", ty: "int" }], ret: [], body: [], method: true, extern: true });
 }
 
 export function wkAt(r: Rename = {}): Fn {
-  return at(138, 1, { name: r.wkAt ?? "wkAt", doc: "", params: [{ name: "t", ty: "int" }], ret: ["int"], body: [], method: true, reads: true, extern: true });
+  return at(140, 1, { name: r.wkAt ?? "wkAt", doc: "", params: [{ name: "t", ty: "int" }], ret: ["int"], body: [], method: true, reads: true, extern: true });
 }
 
 export function wkCut(r: Rename = {}): Fn {
-  return at(141, 1, { name: r.wkCut ?? "wkCut", doc: "(the stack's length back to base, as the walk found it)", params: [{ name: "base", ty: "int" }], ret: [], body: [], method: true, extern: true });
+  return at(143, 1, { name: r.wkCut ?? "wkCut", doc: "(the stack's length back to base, as the walk found it)", params: [{ name: "base", ty: "int" }], ret: [], body: [], method: true, extern: true });
 }
 
 export function lvMark(r: Rename = {}): Fn {
-  return at(144, 1, { name: r.lvMark ?? "lvMark", doc: "", params: [{ name: "i", ty: "int" }], ret: [], body: [], method: true, extern: true });
+  return at(146, 1, { name: r.lvMark ?? "lvMark", doc: "", params: [{ name: "i", ty: "int" }], ret: [], body: [], method: true, extern: true });
 }
 
 export function lvMarked(r: Rename = {}): Fn {
-  return at(146, 1, { name: r.lvMarked ?? "lvMarked", doc: "", params: [{ name: "i", ty: "int" }], ret: ["bool"], body: [], method: true, reads: true, extern: true });
+  return at(148, 1, { name: r.lvMarked ?? "lvMarked", doc: "", params: [{ name: "i", ty: "int" }], ret: ["bool"], body: [], method: true, reads: true, extern: true });
 }
 
 export function arShiftNode(r: Rename = {}): Fn {
-  return at(150, 1, { name: r.arShiftNode ?? "arShiftNode", doc: "", params: [{ name: "i", ty: "int" }, { name: "byteDelta", ty: "int" }, { name: "tokDelta", ty: "int" }], ret: [], body: [], method: true, extern: true });
+  return at(152, 1, { name: r.arShiftNode ?? "arShiftNode", doc: "", params: [{ name: "i", ty: "int" }, { name: "byteDelta", ty: "int" }, { name: "tokDelta", ty: "int" }], ret: [], body: [], method: true, extern: true });
 }
 
 export function arShiftLeaf(r: Rename = {}): Fn {
-  return at(152, 1, { name: r.arShiftLeaf ?? "arShiftLeaf", doc: "", params: [{ name: "h", ty: "int" }, { name: "tokDelta", ty: "int" }], ret: ["int"], body: [], method: true, reads: true, extern: true });
+  return at(154, 1, { name: r.arShiftLeaf ?? "arShiftLeaf", doc: "", params: [{ name: "h", ty: "int" }, { name: "tokDelta", ty: "int" }], ret: ["int"], body: [], method: true, reads: true, extern: true });
 }
 
 export function jsOpen(r: Rename = {}): Fn {
-  return at(156, 1, { name: r.jsOpen ?? "jsOpen", doc: "", params: [{ name: "i", ty: "int" }], ret: [], body: [], method: true, extern: true });
+  return at(158, 1, { name: r.jsOpen ?? "jsOpen", doc: "", params: [{ name: "i", ty: "int" }], ret: [], body: [], method: true, extern: true });
 }
 
 export function jsLeaf(r: Rename = {}): Fn {
-  return at(158, 1, { name: r.jsLeaf ?? "jsLeaf", doc: "", params: [{ name: "h", ty: "int" }], ret: [], body: [], method: true, extern: true });
+  return at(160, 1, { name: r.jsLeaf ?? "jsLeaf", doc: "", params: [{ name: "h", ty: "int" }], ret: [], body: [], method: true, extern: true });
 }
 
 export function jsComma(r: Rename = {}): Fn {
-  return at(160, 1, { name: r.jsComma ?? "jsComma", doc: "", params: [], ret: [], body: [], method: true, extern: true });
+  return at(162, 1, { name: r.jsComma ?? "jsComma", doc: "", params: [], ret: [], body: [], method: true, extern: true });
 }
 
 export function jsClose(r: Rename = {}): Fn {
-  return at(162, 1, { name: r.jsClose ?? "jsClose", doc: "", params: [{ name: "i", ty: "int" }], ret: [], body: [], method: true, extern: true });
+  return at(164, 1, { name: r.jsClose ?? "jsClose", doc: "", params: [{ name: "i", ty: "int" }], ret: [], body: [], method: true, extern: true });
 }
 
 export function arLive(r: Rename = {}): Fn {
-  return at(168, 1, { name: r.arLive ?? "arLive", doc: "The nodes and kid slots of the tree under root, its nodes below nb not entered but marked (nb 0: the whole tree).\n(Every walk is two loops: the inner one goes along a kid range and steps down into a kid with kids without leaving\nit; the outer one only takes a pushed range back. So a visited node costs one pass of the inner loop.)", params: [{ name: "root", ty: "int" }, { name: "nb", ty: "int" }], ret: ["int", "int"], body: [
+  return at(168, 1, { name: r.arLive ?? "arLive", doc: "The nodes and kid slots of the tree under root, its nodes below nb not entered but marked (nb 0: the whole tree).", params: [{ name: "root", ty: "int" }, { name: "nb", ty: "int" }], ret: ["int", "int"], body: [
     at(169, 3, { k: "let", name: "n", ty: "int", init: { k: "int", v: 1 } }),
     at(170, 3, { k: "let", name: "k", ty: "int", init: { k: "call", fn: r.arKidCount ?? "arKidCount", args: [{ k: "var", name: "root" }] } }),
     at(171, 3, { k: "let", name: "base", ty: "int", init: { k: "call", fn: r.wkLen ?? "wkLen", args: [] } }),

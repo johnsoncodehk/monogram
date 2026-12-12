@@ -2492,8 +2492,7 @@ pub struct Live { n: usize, k: usize, of: i32, mark: Vec<u64> }
 fn should_reclaim_arena(nodes: &[Node], kids: &[i32], live: &Live, root: i32, baseline: usize) -> bool {
     if root < 0 || baseline == 0 { return false; }
     let (n, k) = if live.of == root + 1 { (live.n, live.k) } else {
-        // (the probe reads the builder, &self: its walk's stack is its own, once per parse afresh, on the native stack
-        // up to PROBE_ST ints and on the heap only below that)
+        // (&self: the walk's stack is its own)
         let mut spill = Vec::new();
         let (n, k) = ArenaRead::new(nodes, kids, &mut spill, &mut []).ar_live(root as isize, 0);
         (n as usize, k as usize)
@@ -2522,11 +2521,8 @@ fn live_after_arena(nodes: &[Node], kids: &[i32], st: &mut Vec<i32>, live: &mut 
     live.n = (live.n as isize + n - dn) as usize; live.k = (live.k as isize + k - dk) as usize; live.of = root + 1;
     match whole { Some((cn, ck)) => cn as usize == live.n && ck as usize == live.k, None => true }
 }
-/// A builder's arena as the reclaim rule's counts read it (src/ir/arena-family.ts arLive / arLiveOld: loops over an
-/// explicit stack, a tree being as deep as its text makes it), from the probe (Builder::should_reclaim, &self) and
-/// from live_after alike: the arena only read, the marks m. The walk's stack: its first PROBE_ST slots in st (on the
-/// native stack: the probe allocates nothing for a tree up to about PROBE_ST / 2 levels deep), the rest in spill above
-/// its length sb (the probe's own, empty; live_after's: the builder's workspace scratch, its memory reused).
+/// An arena read by the reclaim counts (arena-family.ts arLive / arLiveOld), from the probe (&self) and live_after:
+/// the stack's first PROBE_ST slots in st (no allocation), the rest in spill above its length sb.
 const PROBE_ST: usize = 128;
 struct ArenaRead<'a> { nodes: &'a [Node], kids: &'a [i32], st: [i32; PROBE_ST], spill: &'a mut Vec<i32>, sb: usize, m: &'a mut [u64] }
 impl<'a> ArenaRead<'a> {
@@ -2535,8 +2531,7 @@ impl<'a> ArenaRead<'a> {
         ArenaRead { nodes, kids, st: [0; PROBE_ST], spill, sb, m }
     }
 ${shared.walkFamily('live').split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
-    // Its externs over the arena, the stack (slot t: in st below PROBE_ST, in spill from it; a walk's slots go in
-    // pairs from 0, and PROBE_ST is even, so a pair is never split) and the marks.
+    // (slots go in pairs from 0 and PROBE_ST is even: a pair is never split)
     ${RS_INLINE} fn ar_kid_start(&self, i: isize) -> isize { self.nodes[i as usize].kid_start as isize }
     ${RS_INLINE} fn ar_kid_count(&self, i: isize) -> isize { self.nodes[i as usize].kid_count as isize }
     ${RS_INLINE} fn ar_kid(&self, s: isize) -> isize { self.kids[s as usize] as isize }
@@ -2553,13 +2548,10 @@ ${shared.walkFamily('live').split('\n').map((l) => (l ? `    ${l}` : l)).join('\
     ${RS_INLINE} fn lv_mark(&mut self, i: isize) { self.m[i as usize >> 6] |= 1u64 << (i as usize & 63); }
     ${RS_INLINE} fn lv_marked(&self, i: isize) -> bool { self.m[i as usize >> 6] >> (i as usize & 63) & 1 != 0 }
 }
-/// A builder's arena as the move of an adopted subtree writes it (src/ir/arena-family.ts arShift: a loop over an
-/// explicit stack): the stack st (the builder's workspace scratch, which the document hands the parse's: its memory
-/// reused), written at the walk's top t and given back at its length.
+/// A builder's arena moved by arShift (arena-family.ts), its stack the builder's workspace scratch.
 struct ArenaWalk<'a> { nodes: &'a mut [Node], kids: &'a mut [i32], st: &'a mut Vec<i32> }
 impl ArenaWalk<'_> {
 ${shared.walkFamily('shift').split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
-    // Its externs over the builder's arena and its stack.
     ${RS_INLINE} fn ar_kid_start(&self, i: isize) -> isize { self.nodes[i as usize].kid_start as isize }
     ${RS_INLINE} fn ar_kid_count(&self, i: isize) -> isize { self.nodes[i as usize].kid_count as isize }
     ${RS_INLINE} fn ar_kid(&self, s: isize) -> isize { self.kids[s as usize] as isize }
@@ -4165,8 +4157,7 @@ ${emitParserMachine(ir, ids, ar, shapeB, shared, recovery)}${hasRebind(ir) ? sha
 fn write_json_arena(nodes: &[Node], kids: &[i32], toks: &[Tok], id: i32, out: &mut String) {
     JsonWalk { nodes, kids, toks, out, st: Vec::new() }.ar_json(id as isize);
 }
-/// A walk's stack: x at slot t and y at t + 1 (a kid range), the stack's length raised to hold them (a walk writes its
-/// slots at its top t, which a pop lowers without the length; wk_cut gives the length back).
+/// x, y at slots t, t + 1 of a walk's stack (its top t: a pop leaves the length, wk_cut restores it).
 ${RS_INLINE}
 fn wk_put2(st: &mut Vec<i32>, t: isize, x: isize, y: isize) {
     let t = t as usize;
