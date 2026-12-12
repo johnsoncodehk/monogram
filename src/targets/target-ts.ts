@@ -2632,7 +2632,7 @@ function enPeekKid(): number { const t = peek(); return t === null ? -1 : t.kid;
 function enPeekLid(): number { const t = peek(); return t === null ? -1 : t.lid; }
 function enPeekNl(): boolean { const t = peek(); return t !== null && t.nl; }
 function enPeekWide(): boolean { const t = peek(); return t !== null && t.end > t.off; }
-${ir.indent ? 'function enPeekFl(f: number): boolean { const t = peek(); return t !== null && (t.fl & f) !== 0; }\n' : ''}${hasAdjacentSteps(ir) ? 'function enAdjacent(): boolean { return adjacent(); }\n' : ''}function enLit(l: number): boolean { return matchLitW(l); }
+${ir.indent ? 'function enPeekFl(f: number): boolean { const t = peek(); return t !== null && (t.fl & f) !== 0; }\n' : ''}${hasAdjacentSteps(ir) ? 'function enAdjacent(): boolean { return adjacent(); }\n' : ''}${hasFollowSteps(ir) ? 'function enFollow(o: number, c: number, k: number): boolean { return follow(o, c, k); }\n' : ''}${hasBoundedArms(ir) ? 'function enClosesBefore(o: number, c: number, e: number): boolean { return closesBefore(o, c, e); }\n' : ''}function enLit(l: number): boolean { return matchLitW(l); }
 function enComp(l: number): boolean { return _matchComp(l); }
 function enTok(k: number): boolean { return matchTokW(k); }
 function enAhead(set: number, is: boolean): boolean { return ahead(set, is); }

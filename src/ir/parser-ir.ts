@@ -2079,13 +2079,16 @@ function planBracketChecks(rules: RuleIR[], P: BracketFacts): void {
       });
     }
   }
-  // RULE (1): in a candidate of a longest-match list (a Pratt rule's NUD arms, an rd rule's
-  // alternatives tried as candidates), a top-level `open` step whose following steps up to a
+  // RULE (1): in a NUD arm of a Pratt rule, a top-level `open` step whose following steps up to a
   // top-level `close` are closed, and whose steps after that close cannot match empty and begin
   // only with literals (their FIRST, a token set): a follow step before `open`. Where the token
   // after the matching close is not in that set the candidate cannot match (its contents consumed a
   // balanced stretch, so its `close` consumed that token, and what follows must begin there), so it
-  // is refused before it parses its contents.
+  // is refused before it parses its contents, which another arm (the parenthesized one) parses.
+  // Only NUD arms: two candidates of an rd rule's longest match that parse one rule at one position
+  // are recognize-then-build's (markPicks), which cannot reach a Pratt rule's NUD; an rd site would
+  // only add a scan to every well-formed construct (`switch (…) {`, `function f(…) {`) and move
+  // the strict hint of malformed ones.
   type F = { lits: Set<string>; empty: boolean } | null;
   const KIND_MARK = '\u0000';
   const listFirst = (steps: Step[]): F => {
@@ -2135,17 +2138,19 @@ function planBracketChecks(rules: RuleIR[], P: BracketFacts): void {
     return out.length === steps.length ? steps : out;
   };
   for (const r of rules) {
-    if (r.kind === 'rd') {
-      if (!r.predictive && r.alts.length > 1) r.alts = r.alts.map(withChecks);
-      continue;
-    }
+    if (r.kind === 'rd') continue;
     r.nudSeqs = r.nudSeqs.map(withChecks);
     r.nudCapped = r.nudCapped.map((c) => ({ ...c, steps: withChecks(c.steps) }));
     r.nudBrackets = r.nudBrackets.map((b) => ({ ...b, steps: withChecks(b.steps) }));
   }
   // RULE (2)'s order: each bounded arm in a lid section of its own after every other candidate.
+  // An arm the frame does not reach (its keys all committed: PrattRule.nudCommit) is not a
+  // candidate there, and stays unmarked (the native commit runs it, and the recovery tables'
+  // close cell is -1, so the interpreted frame does not skip it either).
   for (const r of rules) {
     if (r.kind !== 'pratt') continue;
+    const reached = dispatchArms(r.nudDispatch);
+    r.nudOrder.forEach((n, i) => { if (n.kind === 'bracket' && !reached.has(i)) r.nudBracketClose[n.index] = null; });
     const last = new Set(r.nudOrder.flatMap((n, i) => (n.kind === 'bracket' && r.nudBracketClose[n.index] !== null ? [i] : [])));
     if (last.size === 0) continue;
     const d = r.nudDispatch;
@@ -4283,7 +4288,7 @@ export function formatFirstBytes(fb: LexFirstBytes | null): string {
 export const REC_RD = 0, REC_PRATT = 1;
 export const REC_S_LIT = 0, REC_S_COMP = 1, REC_S_TOK = 2, REC_S_TPLTOK = 3, REC_S_RULE = 4, REC_S_RULEBP = 5, REC_S_STAR = 6, REC_S_OPT = 7,
   REC_S_SEP = 8, REC_S_ALTLIT = 9, REC_S_ALT = 10, REC_S_LOOK = 11, REC_S_AHEAD = 12, REC_S_AHEADCTX = 13, REC_S_SEQ = 14, REC_S_SAMELINE = 15,
-  REC_S_CTX = 16, REC_S_SHARED = 17, REC_S_WHEN = 18, REC_S_MK = 19, REC_S_MKTEST = 20, REC_S_FLAG = 21, REC_S_ADJ = 22, REC_S_LONGEST = 23;
+  REC_S_CTX = 16, REC_S_SHARED = 17, REC_S_WHEN = 18, REC_S_MK = 19, REC_S_MKTEST = 20, REC_S_FLAG = 21, REC_S_ADJ = 22, REC_S_LONGEST = 23, REC_S_FOLLOW = 24;
 // A markup container's test (REC_S_MKTEST's operand), by MkOp.
 export const MK_OPS: readonly MkOp[] = ['open', 'more', 'same', 'optional'];
 /** The container tests a plan has (markupArmSteps): `more` and `optional` only with optional end tags. */
@@ -4371,9 +4376,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
     return tagOpenLit !== null && r !== undefined && r.kind === 'rd' && r.altFirst.length > 0 && r.altFirst.every((f) => f !== null && f.toks.length === 0 && f.lits.length === 1 && f.lits[0] === tagOpenLit);
   };
   const shared = new Map<number, number>();
-  // A follow step (BRACKET CHECK) is encoded as nothing: it refuses only a candidate that cannot
-  // match, so the interpreted frame, which runs the candidate's other steps, has the same outcome.
-  const list = (steps: Step[]): number => { const offs = steps.filter((x) => x.t !== 'follow').map(step); return emit([offs.length, ...offs.map(ref)]); };
+  const list = (steps: Step[]): number => { const offs = steps.map(step); return emit([offs.length, ...offs.map(ref)]); };
   function step(s: Step): number {
     const sh = 'share' in s ? s.share : undefined;
     if (sh !== undefined) {
@@ -4408,7 +4411,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
       case 'assignTarget': throw new Error('portable recovery: unreachable (recoveryTables refuses target contexts)');
       case 'mk': { const b = list(s.steps); return emit([REC_S_MK, ref(b), s.close ?? 0]); }
       case 'mkTest': return emit([REC_S_MKTEST, MK_OPS.indexOf(s.op)]);
-      case 'follow': throw new Error('recovery tables: a follow step stands only in a step list');
+      case 'follow': return emit([REC_S_FOLLOW, lid(s.open), lid(s.close), s.set]);
       case 'ctx': { const b = list(s.steps); return emit([REC_S_CTX, s.keep, s.set, ref(b)]); }
     }
   }
@@ -4429,8 +4432,9 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   const groups: Cell[] = [];
   // A Pratt rule: [PRATT nudTplHole postfixTplHole postfixSameLine, then the offsets from the
   //   record's start of its six sections:
-  //   nArms (tag operand*)*      NUD arms in declaration order: TOK kid isTemplateToken | BRACKET
-  //                              firstLid steps closesTail capsFromTail | SEQ guard steps closesTail capsFromTail | CAPPED
+  //   nArms (tag operand*)*      NUD arms in declaration order, a bounded bracket arm (PrattRule.nudBracketClose) after
+  //                              the others as the native walk tries it: TOK kid isTemplateToken | BRACKET
+  //                              firstLid steps closesTail capsFromTail closeLid(-1: not bounded) | SEQ guard steps closesTail capsFromTail | CAPPED
   //                              guard steps capBp | PREFIX
   //   nPre (lid rbp requireAssignTarget form)*  nBin (lid lbp rbp requireAssignTarget noUnaryLhs)*
   //   nPost (lid lbp requireAssignTarget)*
@@ -4439,11 +4443,12 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   //                              its re-bind (PrattRule.ledRebind) or -1
   //   nPostTok kid*]
   function pratt(r: PrattRule): number {
-    const arms = r.nudOrder.map((a): Cell[] => {
+    const bounded = (a: NudRef): boolean => a.kind === 'bracket' && r.nudBracketClose[a.index] !== null;
+    const arms = [...r.nudOrder.filter((a) => !bounded(a)), ...r.nudOrder.filter(bounded)].map((a): Cell[] => {
       switch (a.kind) {
         // the template cell (recovery-family.ts TPL_COOKED_ALL / TPL_COOKED_SUB): 2 / 3 for a `cooked` reference
         case 'tok': return [REC_N_TOK, kidOf(ids, r.nudToks[a.index]!), r.nudTplHole !== undefined && ir.tpl !== null && r.nudToks[a.index] === ir.tpl.token ? (r.nudTplCooked === 'all' ? 2 : r.nudTplCooked === 'substituted' ? 3 : 1) : 0];
-        case 'bracket': return [REC_N_BRACKET, lid(r.nudBrackets[a.index]!.first), ref(list(r.nudBrackets[a.index]!.steps)), r.nudBracketClosesTail[a.index] ? 1 : 0, r.nudBracketCapsFromTail[a.index] ? 1 : 0, ...(unaryNud ? [r.nudBracketForm[a.index]!] : [])];
+        case 'bracket': { const cl = r.nudBracketClose[a.index]; return [REC_N_BRACKET, lid(r.nudBrackets[a.index]!.first), ref(list(r.nudBrackets[a.index]!.steps)), r.nudBracketClosesTail[a.index] ? 1 : 0, r.nudBracketCapsFromTail[a.index] ? 1 : 0, cl ? lid(cl) : -1, ...(unaryNud ? [r.nudBracketForm[a.index]!] : [])]; }
         case 'seq': { const g = r.nudSeqGuard[a.index]!; return [REC_N_SEQ, ref(guard(g)), ref(list(skip(g, r.nudSeqs[a.index]!))), r.nudSeqClosesTail[a.index] ? 1 : 0, r.nudSeqCapsFromTail[a.index] ? 1 : 0, ...(cappedSeq ? [a.capBp ?? -1] : []), ...(unaryNud ? [r.nudSeqForm[a.index]!] : [])]; }
         case 'capped': { const g = r.nudCappedGuard[a.index]!, c = r.nudCapped[a.index]!; return [REC_N_CAPPED, ref(guard(g)), ref(list(skip(g, c.steps))), c.capBp]; }
         case 'prefix': return [REC_N_PREFIX];
