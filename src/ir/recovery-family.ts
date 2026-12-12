@@ -1761,6 +1761,10 @@ const riAttempts = method('riAttempts', [['el', 'int'], ['upto', 'int']], ['bool
   run('enRmSet', n(RM_NB), n(0)),
   let_('a0', rm(RM_ATT)),
   // (kx: kept extents place bars; kb, kg: the first bar placed from one, and the attempt's own failure)
+  // One kept bar per chain: once a bar was placed from a kept extent (kb >= 0), the bars after it are the ordinary
+  // failures'. A kept extent past that bar is a native frame further on that matched short, not the failure the
+  // bar answers: placing it too made a block missing its `}` take in the next copy of the text at every attempt,
+  // a chain of up to RM_MAX_BARS attempts over the whole rest (`g(() => { x; );` repeated: 34 attempts per scope).
   let_('kx', tru, 'bool'),
   let_('kb', n(-1)),
   let_('kg', n(-1)),
@@ -1773,7 +1777,7 @@ const riAttempts = method('riAttempts', [['el', 'int'], ['upto', 'int']], ['bool
     undo('k'),
     let_('g', rm(RM_FAIL)),
     let_('f', v('g')),
-    if_(and(v('kx'), gt(rm(RM_KEPT), v('f'))), [set('f', rm(RM_KEPT))]),
+    if_(and(v('kx'), lt(v('kb'), n(0)), gt(rm(RM_KEPT), v('f'))), [set('f', rm(RM_KEPT))]),
     let_('nb', rm(RM_NB)),
     if_(or(lt(v('f'), n(0)), ge(v('nb'), n(RM_MAX_BARS)), and(gt(v('nb'), n(0)), bin('le', v('f'), call('enRm', add(n(RM_BARS - 1), v('nb')))))), [
       // The attempts stopped (no failure past the last bar). Where a bar was placed from a kept
