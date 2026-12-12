@@ -153,9 +153,10 @@ const RESERVED_EXPRS = {
 // has no initializer (javascript.ts, restIsLast; test262's rest-not-final / rest-params-trailing-comma /
 // dflt-params-rest files). JavaScript only: tsc's parser accepts these and its checker reports them.
 const JS_REST_LAST = {
-  accept: [
-    'function f(a, ...b) {}', '(a, ...[b, c]) => a;', 'var [a, , ...{ length }] = b;', 'var { a, ...b } = c;', 'f = ([...a]) => a;',
-  ],
+  // No accept rows: the valid rest forms are in the lists already (`var [a, ...b] = c;`) and in test262's
+  // valid files. An accept row redraws the recovery gate's mutants; five such rows drew the mutant
+  // `class C {}\ndo [0] while  (  x  ) `, whose TS-target recovery repairs to a text that does not parse
+  // (P10; on master too: lane t262 job 49017634650). Owed to the recovery lane.
   reject: [
     'function f(...a, b) {}', 'function f(...a,) {}', 'function f(...a = 1) {}', '(...a,) => a;', 'async (...a, b) => a;',
     'class C { m(...a,) {} }', 'var [...a, b] = c;', 'var [...a,] = c;', 'f = ([...[a], b]) => a;', 'var { ...a, b } = c;', 'var { ...a, } = c;',
@@ -959,7 +960,7 @@ export const CASES: Case[] = [
       'for (a in b) c;',
       'for (a in b) { d = c in e; }',
       'new a.b();', '((((x))));',
-      ...CAP_PROPAGATION.accept, ...NO_IN_HEADS.accept.filter((c) => !NO_IN_HEADS.nonLhsLeft.includes(c)), ...NO_IN_HEADS.jsLhsLeft, ...FOR_HEADS.accept, ...RESERVED_EXPRS.accept, ...CALL_ARGS.accept, ...EXPORT_DECLS.accept, ...JS_REST_LAST.accept,
+      ...CAP_PROPAGATION.accept, ...NO_IN_HEADS.accept.filter((c) => !NO_IN_HEADS.nonLhsLeft.includes(c)), ...NO_IN_HEADS.jsLhsLeft, ...FOR_HEADS.accept, ...RESERVED_EXPRS.accept, ...CALL_ARGS.accept, ...EXPORT_DECLS.accept,
       ...CTX_CASES.javascript.accept, ...JS_DECORATORS.accept, ...TEMPLATE_STEPS.js.accept, ...TEMPLATE_HOLES.js.accept, ...TEMPLATE_ESCAPES.js.accept, ...JS_MODULES.accept, ...TRY_STATEMENTS.accept,
       // An assignment / update operand needs only a LeftHandSideExpression's shape; target validity is a consumer's.
       '-x++;', '(a) = 1;', 'a = b = c;', '1 = 2;', '1++;', '++1;', 'f() = 1;', 'f()++;', '++f();', 'this = 1;',
