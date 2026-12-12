@@ -92,6 +92,7 @@ module.exports = grammar({
     [$.expr, $.export_specifier],
     [$.prop, $.export_specifier],
     [$.new_target, $.class_heritage],
+    [$.binding, $.for_binding],
     [$.statement],
     [$.member_name, $.statement],
     [$.program, $.statement],

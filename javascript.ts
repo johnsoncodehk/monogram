@@ -742,6 +742,8 @@ const Binding = rule(() => [
 // binding states that split: after an initializer the list continues (`,`) or ends (`;`). So
 // `for (let x = 1 of y)`, `for (const [x] = 1 of [])`, `for (using x = o of [])`, `for (let x = 1
 // in o)` have no parse. Annex B's `for (var x = 1 in o)` is the head's own branch (forHeadArms).
+// (`not('in' | 'of')` would say the same but makes the highlighters read `of` as a reserved word:
+// collectReservedWords takes a not()'s words at a rule's end for reserved.)
 const ForBinding = rule(() => forBindingArms(BindingPattern, Expr, [], [not(not(alt(',', ';')))]));
 // B.3.5 (sloppy mode only; strictness is not tracked here, so it is accepted everywhere, as the
 // Annex B `if` function): `for ( var BindingIdentifier Initializer[~In] in Expression )`, a `var`
@@ -1153,6 +1155,9 @@ export default defineGrammar({
     // the heritage's `.b` on the base `a`; the interpreter's NewTarget takes it (longest match), and
     // the heritage's tails are for a call's or class expression's result (`extends f().b`).
     ['new_target', 'class_heritage'],
+    // `for (var x` then `in`: a ForBinding, or Annex B's `var` Binding (its initializer required by
+    // the grammar's lookahead, which tree-sitter drops) (test/collect-conflicts.ts, lane job 49021179497).
+    ['binding', 'for_binding'],
     // The Statement rule (a sub-statement; one kind of list item, Stmt): where Stmt's tuples met a
     // statement form, Statement's meet it now (`{ a:` is a block's label or an object's key;
     // guessed without the CLI: owed a `node test/collect-conflicts.ts` run).
