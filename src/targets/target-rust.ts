@@ -2394,8 +2394,9 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     leafEnd: 'save + 1',
     nudLeaf: (i) => `{ self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, t.off as usize, save')}); ${won(i, fm(i), false, false)} self.back(save); }`,
     tplCooked: `self.tpl_cooked(t.off, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
-    nudTpl: (i, hole, ck) => `        if t.kid == ${kidOf(ids, '$templateHead')} {
-            ${T ? `if ${lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(Self::parse_${hole})`)} && ${beatsRs(d, 'self.pos', i)} { best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, fm(i), false, false)} } else { ${lost} }` : `match ${lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(Self::parse_${hole})`)} {
+    nudTpl: (i, hole, ck, w) => `        if t.kid == ${kidOf(ids, '$templateHead')} {
+            ${w === null ? '' : `let _c = self.${rsLib('ctx')}; self.ctx = ${ctxWord(w.keep, w.set, '_c')}; let _m = ${lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(Self::parse_${hole})`)}; self.ctx = _c;
+            `}${T ? `if ${w === null ? lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(Self::parse_${hole})`) : '_m'} && ${beatsRs(d, 'self.pos', i)} { best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, fm(i), false, false)} } else { ${lost} }` : `match ${w === null ? lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(Self::parse_${hole})`) : '_m'} {
                 Some(n) if ${beatsRs(d, 'self.pos', i)} => { if n.present { self.scratch.push(n.h); } best = Some(${finRs(aid(r.name, `nud${i}`, rid), `sb, n.${rsLib('span_off') && 'off'} as usize, n.${rsLib('span_tok') && 'tok_start'} as usize`)}); ${won(i, fm(i), false, false)} }
                 _ => { ${lost} }
             }`}

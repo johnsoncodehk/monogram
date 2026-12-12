@@ -13,7 +13,7 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | LED connectors | 5 | 3 | 0 | 2 | 0 | 4 |
 | inline choice | 492 | 215 | 0 | 277 | 0 | 274 |
 | star | 145 | 136 | 0 | 9 | 0 | 47 |
-| opt | 318 | 276 | 0 | 42 | 0 | 140 |
+| opt | 318 | 275 | 0 | 43 | 0 | 140 |
 | sep | 131 | 19 | 0 | 112 | 0 | 0 |
 
 | finding | count |
@@ -90,8 +90,8 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - Type NUD / bracket: `opt(Ident opt('?') ':')`: one token; takes a mark: it can fail after `Ident`
 - Type NUD / bracket: `alt(',' \| &{']'})`: by attempt
 - Type NUD / asserts: `opt('is' Type)`: one token; takes a mark: it can fail after `'is'`
-- Type NUD / infer: `opt('extends' Type opt('?' Type ':' Type))`: one token; takes a mark: it can fail after `'extends'`
-- Type NUD / infer: `opt('?' Type ':' Type)`: one token; takes a mark: it can fail after `'?'`
+- Type NUD / infer: `opt('extends' Type opt(when(16:0) '?' Type ':' Type))`: one token; takes a mark: it can fail after `'extends'`
+- Type NUD / infer: `opt(when(16:0) '?' Type ':' Type)`: by attempt; takes a mark: it can fail after `'?'`
 - Type NUD / this_: `opt(sameLine 'is' Type)`: by attempt; takes a mark: it can fail after `'is'`
 - Type NUD / function_: `sep(alt(alt(('this'\|'new') ':' \| !{'new'\|'this'}) opt('…`: by attempt
 - Type NUD / function_: `alt(alt(('this'\|'new') ':' \| !{'new'\|'this'}) opt('...'…`: by attempt; takes a mark: branch 0: it can fail after `alt(('this'\|'new') ':' \| !{'new'\|'this'…`

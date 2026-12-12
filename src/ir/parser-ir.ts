@@ -157,6 +157,13 @@ type StepOp =
 export type MkOp = 'open' | 'more' | 'same' | 'optional';
 export type Alt = Step[];
 /** A `when` group (api.ts `when`) as steps: the word test, then the items (none: the test alone). */
+// Two `when` tests that must both pass, as one: a led's own gate and its LedPrec gate. Two that no
+// word passes would make a led that never matches: refused.
+const andWhen = (a: { mask: number; val: number } | null, b: { mask: number; val: number } | null, rule: string): { mask: number; val: number } | null => {
+  if (a === null || b === null) return a ?? b;
+  if ((a.mask & b.mask & (a.val ^ b.val)) !== 0) throw new Error(`portable: rule ${rule} has a led whose context tests contradict each other`);
+  return { mask: a.mask | b.mask, val: a.val | b.val };
+};
 const whenOf = (test: { mask: number; val: number }, steps: Step[]): Step => { const w: Step = { t: 'when', ...test }; return steps.length === 0 ? w : { t: 'seq', steps: [w, ...steps] }; };
 /** The word a `ctx` step's body runs in, as an expression over the word `cur` in force: a
  *  constant where the equations fix every parameter (a function body's), else the kept bits of
@@ -575,6 +582,10 @@ export type PrattRule = {
   // operator's operand, the binary operator's right side (binary: of the operators binRhsCounted
   // takes, PrattOpTables' lv), the NUD / postfix template's holes.
   lv?: { prefix?: true; binary?: true; nudTpl?: true; postfixTpl?: true };
+  // Present iff the NUD template reference stands in a `ctx` group (`ctx(eqs, withHoles(T, R))`): the
+  // word the arm is matched in, `(word & keep) | set` (ctxWord), so its holes are read in it (the
+  // token's own holeCtx applies on top, as at every reference).
+  nudTplCtx?: { keep: number; set: number };
 };
 // The assignment-target form of a Pratt node (the interpreter's notAssignTarget), decided by the
 // construct that builds it: an operator node is not a target, a prefix-unary one (`-x`, not
@@ -2075,7 +2086,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       r.ledClean = r.leds.map((b) => restFailsClean(b.steps.slice(1)));
       // The grammar's gated leds are the grammar ladder's: a rule with its own ladder reads none.
       const gated = a.ladderOf(r.name) === a.grammarLadder;
-      r.ledWhen = r.leds.map((b) => (gated && b.first !== null ? ledGate.get(b.first) ?? null : null));
+      r.ledWhen = r.leds.map((b, i) => andWhen(r.ledWhen[i] ?? null, gated && b.first !== null ? ledGate.get(b.first) ?? null : null, r.name));
     }
   }
   lookaheads.forEach((x) => annotateSteps(x));
@@ -2908,7 +2919,7 @@ export type PrattLowering = {
   reachable(open: number, close: number): string;   // a bounded arm (PrattRule.nudBracketClose) can still win: nothing has matched, or the bracket at the frame's start does not close before the best so far ends (the cursor's closesBefore: it reads only tokens the best examined)
   leafEnd: string;                               // where a one-token arm ends
   nudLeaf(i: number): string;                    // the token arm i (after its tests): its node as the best
-  nudTpl(i: number, hole: string, cooked: boolean): string;  // arm i's interpolated template, whose holes `hole` parses (cooked: each piece must have a cooked value, PrattRule.nudTplCooked)
+  nudTpl(i: number, hole: string, cooked: boolean, word: { keep: number; set: number } | null): string;  // arm i's interpolated template, whose holes `hole` parses (cooked: each piece must have a cooked value, PrattRule.nudTplCooked), matched in the word `(word & keep) | set` (PrattRule.nudTplCtx; null: the word in force)
   tplCooked: string;                             // the buffered token, a template without substitutions, has a cooked value (else it is recorded as the farthest such failure)
   nudSeq(i: number, cond: string, closesTail: boolean, cap: NodeCap): string;  // the CANDIDATE frame of a sequence arm
   nudPrefix(i: number): string;                  // the prefix-operator arm
@@ -2992,7 +3003,7 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
         const k = r.nudToks[a.index]!;
         const tplArm = r.nudTplHole !== undefined && !!ir.tpl && k === ir.tpl.token;
         const leaf = L.ifAll([...(keyed ? [] : [L.kidIs(kidOf(ids, k))]), ...(tplArm && r.nudTplCooked === 'all' ? [L.tplCooked] : []), L.beats(i, L.leafEnd)], L.nudLeaf(i));
-        return !tplArm ? leaf : `${leaf}\n${L.nudTpl(i, r.nudTplHole!, r.nudTplCooked !== undefined)}`;
+        return !tplArm ? leaf : `${leaf}\n${L.nudTpl(i, r.nudTplHole!, r.nudTplCooked !== undefined, r.nudTplCtx ?? null)}`;
       }
       case 'bracket': {
         const b = r.nudBrackets[a.index]!;
@@ -3153,7 +3164,7 @@ export const hasBoundedArms = (ir: ParserIR): boolean => ir.rules.some((r) => r.
 export const hasBracketCells = (ir: ParserIR): boolean => hasFollowSteps(ir) || hasBoundedArms(ir);
 export const hasCtxSteps = (ir: ParserIR): boolean => {
   const has = (s: Step): boolean => s.t === 'ctx' || stepKids(s).some(has);
-  return ir.tpl?.holeCtx !== undefined || ir.rules.some((r) => ruleBodies(r).some((b) => b.some(has))) || ir.lookaheads.some((b) => b.some(has)) || ir.shared.some(has);
+  return ir.tpl?.holeCtx !== undefined || ir.rules.some((r) => (r.kind === 'pratt' && r.nudTplCtx !== undefined) || ruleBodies(r).some((b) => b.some(has))) || ir.lookaheads.some((b) => b.some(has)) || ir.shared.some(has);
 };
 
 function formsOf(rules: RuleIR[], lookaheads: Alt[], nShared: number, entry: string, sites: SitePlan | null): Forms {
@@ -3523,12 +3534,14 @@ function buildPratt(
   const ledAccessTail: boolean[] = [];
   const ledLbp: Array<number | null> = [];
   const ledSameLine: boolean[] = [];
+  const ledOwnWhen: Array<{ mask: number; val: number } | null> = [];   // a led's own gate (a `when` after its connector); the grammar ladder's LedPrec gate joins it (ledWhen)
   const ledNotLeftLeaf: Array<string[] | null> = [];
   const postfixToks: string[] = [];
   // The hole rule of the template reference in NUD / postfix position. One Pratt rule matches
   // the template token there through ONE arm, so two references naming different hole rules
   // cannot both be honoured: refuse the grammar instead of picking one.
   let nudTplHole: string | undefined, postfixTplHole: string | undefined, nudTplCooked: 'all' | 'substituted' | undefined;
+  let nudTplCtx: { keep: number; set: number } | undefined, sawNudTpl = false;
   const oneHole = (where: string, prev: string | undefined, hole: string): string => {
     if (prev !== undefined && prev !== hole) throw new Error(`portable: rule ${name} references its template token in ${where} position with two hole rules (${prev}, ${hole})`);
     return hole;
@@ -3544,12 +3557,22 @@ function buildPratt(
     const startsSelf = items[0].type === 'ref' && items[0].name === name;
     if (!startsSelf) {
       // NUD
-      if (items.length === 1 && items[0].type === 'ref' && a.tokenNames.has(items[0].name)) {
+      // A token arm; a template reference may stand in a `ctx` group, the word its holes are read
+      // in (PrattRule.nudTplCtx; one per NUD position, as its hole rule is).
+      const g0 = items.length === 1 && items[0].type === 'group' && items[0].ctx !== undefined && items[0].when === undefined && items[0].atLevel === undefined && items[0].capBelow === undefined ? items[0] : null;
+      const tokRef = items.length === 1 && items[0].type === 'ref' ? items[0] : g0 !== null && g0.body.type === 'ref' && g0.body.hole !== undefined ? g0.body : null;
+      if (tokRef !== null && a.tokenNames.has(tokRef.name)) {
         nudOrder.push({ kind: 'tok', index: nudToks.length }); nudNames.push(armName(alt));
-        nudToks.push(items[0].name);
+        nudToks.push(tokRef.name);
         nudWritten.push(alt);
-        if (items[0].hole !== undefined) nudTplHole = oneHole('NUD', nudTplHole, items[0].hole);
-        if (items[0].cooked !== undefined) nudTplCooked = items[0].cooked;
+        if (tokRef.hole !== undefined) nudTplHole = oneHole('NUD', nudTplHole, tokRef.hole);
+        if (tokRef.cooked !== undefined) nudTplCooked = tokRef.cooked;
+        if (tokRef.hole !== undefined) {
+          const eq = g0 !== null ? ctxOf(g0.ctx!, []) as Extract<Step, { t: 'ctx' }> : null;
+          const word = eq !== null ? { keep: eq.keep, set: eq.set } : undefined;
+          if (sawNudTpl && (word?.keep !== nudTplCtx?.keep || word?.set !== nudTplCtx?.set)) throw new Error(`portable: rule ${name} references its template token in NUD position in two contexts`);
+          sawNudTpl = true; nudTplCtx = word;
+        }
         continue;
       }
       if (items[0].type === 'prefix') {
@@ -3605,20 +3628,28 @@ function buildPratt(
     const conn = ledConnector(restAll);
     if (conn !== null) {
       const prec = L.ledPrecByConnector.get(conn);   // { lbp, rhsBp } for ternary/in/instanceof
-      const steps = rest.map((it) => stepOfPratt(it));
+      // A zero-width `when` right after the connector is the led's gate (PrattRule.ledWhen): the
+      // connector does not change the word, so testing it before the led is the same test, and the
+      // led keeps the shape `<L1> $ <L2> …` its re-bind reads (`[$, 'extends', when(…), $, '?', …]`).
+      let k = 1;
+      const gates: Array<{ mask: number; val: number }> = [];
+      for (let g = rest[k]; g?.type === 'group' && g.when !== undefined && g.ctx === undefined && g.atLevel === undefined && g.capBelow === undefined && g.body.type === 'seq' && g.body.items.length === 0; g = rest[++k]) gates.push(whenTestOf(g.when));
+      const ledItems = [rest[0]!, ...rest.slice(k)];
+      ledOwnWhen.push(gates.reduce<{ mask: number; val: number } | null>((a, b) => andWhen(a, b, name), null));
+      const steps = ledItems.map((it) => stepOfPratt(it));
       const last = steps[steps.length - 1];
       const lastIsOperand = last !== undefined && last.t === 'rule' && last.name === name;   // open binary/ternary operand
       // chain-rhs (`in`/`instanceof`): the trailing self-operand parses at the level's bp (left-chain).
       if (prec && prec.rhsBp !== null && lastIsOperand) steps[steps.length - 1] = { t: 'ruleBp', name, bp: prec.rhsBp, ...(last.field !== undefined ? { field: last.field } : {}), src: last.src };   // keeps the operand's names
       const wordConnector = /^[A-Za-z]/.test(conn);                                           // `in`/`instanceof`/`as` — not a tail
       leds.push({ first: conn, steps });
-      // The interpreter's mixfixOf reads the items after the self `$` as written (a leading
-      // `sameLine` is one of them, so such a led has no re-bind).
+      // The shape the interpreter's mixfixOf reads past the zero-width tests: a leading `sameLine`
+      // (ledSameLine) and the `when` after the connector (the gate above) stand outside the steps.
       // The operand may stand in a `ctx` group (the ternary's middle, [+In]): the re-bind re-runs
       // the operand step (rebind-family.ts rbStep 1), so it re-parses in the group's word too.
-      const r1 = restAll[1], r2 = restAll[2];
+      const r1 = ledItems[1], r2 = ledItems[2];
       const selfOp = (e: RuleExpr | undefined): boolean => e?.type === 'ref' ? e.name === name : e?.type === 'group' && e.ctx !== undefined && e.when === undefined && e.body.type === 'ref' && e.body.name === name;
-      ledRebind.push(restAll.length >= 4 && restAll[0]!.type === 'literal' && selfOp(r1) && r2?.type === 'literal' && litTtype(r2.value) === '$punct' ? r2.value : null);
+      ledRebind.push(ledItems.length >= 4 && ledItems[0]!.type === 'literal' && selfOp(r1) && r2?.type === 'literal' && litTtype(r2.value) === '$punct' ? r2.value : null);
       ledNames.push(armName(alt)); ledLeftNames.push(names.childOf.get(items[0])!.name);
       ledAccessTail.push(!lastIsOperand && !wordConnector);
       ledLbp.push(prec ? prec.lbp : null);
@@ -3690,7 +3721,7 @@ function buildPratt(
       case 'prefix': return null;
     }
   }));
-  return { kind: 'pratt', name, nudToks, nudBrackets, nudSeqs, nudSeqGuard, nudSeqPredictive: false, nudBracketClosesTail, nudSeqClosesTail, nudBracketForm, nudSeqForm, nudBracketCapsFromTail, nudBracketClose: nudBrackets.map(() => null), nudSeqCapsFromTail, nudCapped, nudCappedGuard, nudOrder, nudNames, nudDispatch, prefix, binary, leds, ledNames, ledLeftNames, ledAccessTail, ledLbp, ledSameLine, ledNotLeftLeaf, ledWhen: [], ledForm, ledClosesTail, ledCapsFromTail, ledRebind, ledClean: [], postfixToks, postfixTokNames, postfix, postfixSameLine, opNames: names.ops ?? null, ...(nudTplHole !== undefined ? { nudTplHole } : {}), ...(postfixTplHole !== undefined ? { postfixTplHole } : {}), ...(nudTplCooked !== undefined ? { nudTplCooked } : {}) };
+  return { kind: 'pratt', name, nudToks, nudBrackets, nudSeqs, nudSeqGuard, nudSeqPredictive: false, nudBracketClosesTail, nudSeqClosesTail, nudBracketForm, nudSeqForm, nudBracketCapsFromTail, nudBracketClose: nudBrackets.map(() => null), nudSeqCapsFromTail, nudCapped, nudCappedGuard, nudOrder, nudNames, nudDispatch, prefix, binary, leds, ledNames, ledLeftNames, ledAccessTail, ledLbp, ledSameLine, ledNotLeftLeaf, ledWhen: ledOwnWhen, ledForm, ledClosesTail, ledCapsFromTail, ledRebind, ledClean: [], postfixToks, postfixTokNames, postfix, postfixSameLine, opNames: names.ops ?? null, ...(nudTplHole !== undefined ? { nudTplHole } : {}), ...(postfixTplHole !== undefined ? { postfixTplHole } : {}), ...(nudTplCooked !== undefined ? { nudTplCooked } : {}), ...(nudTplCtx !== undefined ? { nudTplCtx } : {}) };
 }
 
 // ── Lex integer ids (kid = kind index, lid = text/literal index) ──
@@ -4615,8 +4646,9 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
     return at;
   }
   const groups: Cell[] = [];
-  // A Pratt rule: [PRATT nudTplHole postfixTplHole postfixSameLine lvPrefix lvBinary lvNudTpl lvPostfixTpl
-  //   (the implicit calls that are counted sites of the nesting limit, PrattRule.lv), then the offsets from the
+  // A Pratt rule: [PRATT nudTplHole postfixTplHole postfixSameLine lvPrefix lvNudTpl lvPostfixTpl
+  //   (the implicit calls that are counted sites of the nesting limit, PrattRule.lv) nudTplKeep nudTplSet (the
+  //   word its NUD template is matched in, PrattRule.nudTplCtx; -1 0 without one), then the offsets from the
   //   record's start of its six sections:
   //   nArms (tag operand*)*      NUD arms in declaration order, a bounded bracket arm (PrattRule.nudBracketClose) after
   //                              the others as the native walk tries it: TOK kid isTemplateToken | BRACKET
@@ -4656,7 +4688,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
     ];
     // The header: the sections' offsets from the record's start.
     const head = [REC_PRATT, r.nudTplHole !== undefined ? rid(r.nudTplHole) : -1, r.postfixTplHole !== undefined ? rid(r.postfixTplHole) : -1, r.postfixSameLine ? 1 : 0,
-      r.lv?.prefix ? 1 : 0, r.lv?.nudTpl ? 1 : 0, r.lv?.postfixTpl ? 1 : 0];
+      r.lv?.prefix ? 1 : 0, r.lv?.nudTpl ? 1 : 0, r.lv?.postfixTpl ? 1 : 0, r.nudTplCtx?.keep ?? -1, r.nudTplCtx?.set ?? 0];
     let rel = head.length + sections.length;
     for (const x of sections) { head.push(rel); rel += x.length; }
     return emit([...head, ...sections.flat()]);
