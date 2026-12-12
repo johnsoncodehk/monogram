@@ -1393,14 +1393,16 @@ func (p *cursor) followIn(k int, i int) bool { return inTokenSet(k, &p.toks[i]) 
 func (p *cursor) bmOpen() { for _, j := range p.bmLog { p.bm[j] = 0 }; p.bmLog = p.bmLog[:0]; p.bmNone = 0x7fffffff }
 `)}${goLibFn('bmAt', `func (p *cursor) bmAt(i int) int { if i < len(p.bm) { return int(p.bm[i]) }; return 0 }
 `)}${goLibFn('bmPut', `func (p *cursor) bmPut(i int, v int) {
-\tif i >= len(p.bm) {
-\t\tn := max(i+1, len(p.toks), 2*len(p.bm))
-\t\tg := make([]int32, n)
-\t\tcopy(g, p.bm)
-\t\tp.bm = g
-\t}
+\tif i >= len(p.bm) { p.bmGrow(i) }
 \tif p.bm[i] == 0 { p.bmLog = append(p.bmLog, int32(i)) }
 \tp.bm[i] = int32(v)
+}
+// (out of line: bmPut stays within Go's inline budget)
+//go:noinline
+func (p *cursor) bmGrow(i int) {
+\tg := make([]int32, max(i+1, len(p.toks), 2*len(p.bm)))
+\tcopy(g, p.bm)
+\tp.bm = g
 }
 `)}${goLibFn('bmNoneOk', `func (p *cursor) bmNoneOk() bool { return len(p.toks) <= p.bmNone }
 `)}${goLibFn('bmNoneSet', `func (p *cursor) bmNoneSet() { if len(p.toks) < p.bmNone { p.bmNone = len(p.toks) } }

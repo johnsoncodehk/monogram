@@ -96,10 +96,12 @@ export declare function bmNoneSet(): void;
 // below lim: the token that closes it, or lim when none below lim does. Every pair it passes is kept,
 // a pair already kept is stepped over whole, and the opens left unclosed where the scan reaches the
 // end of the stream are kept as closed by none (an open inside one that nothing closes: the same).
+// The opens not closed yet are a chain through their cells, each holding -(the one below + 3); the
+// chain ends at pos, whose cell is not written until its answer (read as a link, 0 or -1 gives a
+// negative `up`, below every index).
 // @method
 export function bmScan(open: lid, close: lid, lim: idx): idx {
   let top: int = pos;
-  bmPut(pos, 0 - 2);
   let i: idx = pos + 1;
   let found: idx = lim;
   while (i < lim) {
