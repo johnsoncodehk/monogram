@@ -400,12 +400,20 @@ const riGuard = method('riGuard', [['g', 'int']], ['bool'], [
   run('riFail', sub(add(call('enPos'), v('r')), n(1))),
   ret(fls),
 ]);
-// A rule (by id), interpreted with d levels left, or native at d = 0. Recovering, it is the memo's
-// (riMemo): a failure kept in this attempt under the key of the state now is read back, not run again.
+// A rule (by id), interpreted with d levels left, or native at d = 0. Recovering, native first (riNat:
+// most calls end there, and the memo costs them nothing), then its frame is the memo's (riMemo): a
+// failure kept in this attempt under the key of the state now is read back, not run again.
 const riRule = method('riRule', [['r', 'int'], ['d', 'int']], ['bool'], [
   if_(le0('d'), [ret(call('enRule', v('r')))]),
-  if_(ne(call('enRm', n(RM_REC)), n(0)), [ret(call('riMemo', v('r'), v('d')))]),
+  if_(ne(call('enRm', n(RM_REC)), n(0)), [
+    if_(call('riNat', v('r'), n(-1)), [ret(tru)]),
+    ret(call('riMemo', v('r'), v('d'))),
+  ]),
   ret(call('riRuleIn', v('r'), v('d'))),
+]);
+// Rule r's interpreted frame (riRuleIn after its native call).
+const riRuleFrOf = (whole: boolean): Fn => method('riRuleFr', [['r', 'int'], ['d', 'int']], ['bool'], [
+  ret(call('riFrame', v('r'), T(add(n(2), v('r'))), n(0), sub(v('d'), n(1)), ...own0(whole))),
 ]);
 const riRuleInOf = (whole: boolean, name: string): Fn => method(name, [['r', 'int'], ['d', 'int']], ['bool'], [
   if_(le0('d'), [ret(call('enRule', v('r')))]),
@@ -2046,7 +2054,7 @@ const riMemoOf = (verify: boolean, markup: boolean, measure: boolean): Fn => met
   let_('lk', call('enLookEnd')),
   run('enRmSet', n(RM_FAIL), n(-1)),
   run('enLookSet', n(0)),
-  let_('ok', call('riRuleIn', v('r'), v('d')), 'bool'),
+  let_('ok', call('riRuleFr', v('r'), v('d')), 'bool'),
   let_('f', rm(RM_FAIL)),
   run('riFail', v('f0')),
   let_('x', call('enLookEnd')),
@@ -2072,7 +2080,7 @@ const riMoCheckOf = (markup: boolean): Fn => method('riMoCheck', [['r', 'int'], 
   run('enLookSet', n(0)),
   let_('len0', call('enRmLen')),
   let_('oi', n(0)),
-  if_(call('riRuleIn', v('r'), v('d')), [set('oi', n(1))]),
+  if_(call('riRuleFr', v('r'), v('d')), [set('oi', n(1))]),
   let_('o', outAt(v('e'))),
   let_('st', mo(add(v('o'), n(MO_OK)))),
   let_('o1', n(0)),
@@ -2107,7 +2115,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // `measure` (RecoveryTables.measure): measure, then build, with its memo; `verify`: every kept outcome
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1): Fn[] {
-  return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), ...(measure ? [riMoOpen, riMeasure] : []), riMoAtt, riMoHead, riMoWin, riMoFindOf(markup !== null), riMoKeepOf(markup !== null), riMoReplayOf(markup !== null), riMemoOf(verify, markup !== null, measure), ...(verify ? [riMoCheckOf(markup !== null)] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
+  return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasure] : []), riMoAtt, riMoHead, riMoWin, riMoFindOf(markup !== null), riMoKeepOf(markup !== null), riMoReplayOf(markup !== null), riMemoOf(verify, markup !== null, measure), ...(verify ? [riMoCheckOf(markup !== null)] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
     riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
