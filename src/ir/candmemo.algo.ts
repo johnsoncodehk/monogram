@@ -3,11 +3,11 @@
    every target (the native building forms and the strict recovery interpreter alike). Compiled by
    `npm run gen` into candmemo.algo.gen.ts; candmemo-family.ts instantiates it.
 
-   A site's candidate that failed from token s under context word c is kept for the parse run (an
-   epoch: one run over one token list): its furthest peek R and its last peek. A later try of the
+   A site's candidate that failed from token s under context word c is kept for the parse run (one
+   run over one token list): its furthest peek R and its last peek. A later try of the
    same site at s under c fails at once, R folded into the look extent and the last peek set, as the
    failed run would have left them: what the candidate's run depends on is its steps (the site), the
-   position, the context word and the token list (the epoch's), so its outcome is the same. Without
+   position, the context word and the token list (the run's), so its outcome is the same. Without
    it a candidate that fails after a sub-parse, followed by a sibling over the same tokens, parses
    the rest again at each nesting level (2^n or 3^n); with it, n^2.
 
@@ -16,22 +16,31 @@
    peek. (Keeping maxLook and recording only an extent past it loses the hits that matter: a sibling
    tried before has usually read past the whole nest; measured, JS `({ [ … ]: x } = o)` stays 2^n.)
 
-   Storage (each target's, the four accessors and the clear): per token two cells (the epoch that
-   wrote them, the newest record starting there, -1 none), and a record list of five cells (site,
-   context word, R, last peek, the next record at the same token) that each epoch refills from 0. */
+   Storage (each target's: the accessors and the clear): a record list of six cells (the start
+   token, the site, the context word, R, the last peek, the next record in the same bucket, -1 none)
+   refilled from 0 by each run, and a hash of the start token to its bucket's newest record (a power
+   of two of buckets, the token's low bits; doubled, and the records rehashed, when the records reach
+   half of it). Both grow with the records, not with the text: records are rare (a failure that read
+   four tokens or more), so a parse that keeps none allocates nothing, and the buckets are cleared
+   only after a run that kept one. */
 import { type int, type idx, type bool } from './algo-ts-prelude.ts';
 
 /* Generation-time inputs. `rebind`: the grammar has a re-bind, whose capped operand runs on a
    prefix of the token list (rebind.algo.ts rbScanFrom): no record is read or written under one. */
 declare const $: { rebind: bool };
 
-/* The storage: cell f of token i's head, cell f of record r (written past the end: grown, zeros
-   where nothing is kept), and every cell back to zero (an epoch counter's wrap). The context word in
-   force (0 where the grammar has none). */
+/* The storage: the newest record in token s's bucket (-1 none) and its replacement, the bucket count
+   (0 before the first record), the buckets doubled (at least 64, all -1), cell f of record r (written
+   past the end: grown), every bucket back to -1. The context word in force (0 where the grammar has
+   none). */
 // @method @reads
-export declare function cfmHGet(i: int, f: int): int;
+export declare function cfmBGet(s: int): int;
 // @method
-export declare function cfmHPut(i: int, f: int, v: int): void;
+export declare function cfmBPut(s: int, r: int): void;
+// @method @reads
+export declare function cfmBLen(): int;
+// @method
+export declare function cfmBGrow(): void;
 // @method @reads
 export declare function cfmRGet(r: int, f: int): int;
 // @method
@@ -41,28 +50,24 @@ export declare function cfmClear(): void;
 // @method @reads
 export declare function cfmCtx(): int;
 
-/* The engine's fields: the position and the look extent (cursor.algo.ts), and the memo's: the
-   epoch, one past the furthest start kept this epoch (no lookup at or past it), the records this
-   epoch, and the re-bind caps open. */
+/* The engine's fields: the position and the look extent (cursor.algo.ts), and the memo's: one past
+   the furthest start kept this run (no lookup at or past it), the records this run, and the re-bind
+   caps open. */
 declare let pos: idx;
 declare let maxLook: idx;
 declare let peekEnd: idx;
-declare let cfmEpoch: int;
 declare let cfmHi: int;
 declare let cfmN: int;
 declare let cfmOff: int;
 
-/* A parse run begins (each public entry, before its first candidate): a new epoch. */
+/* A parse run begins (each public entry, before its first candidate): what the last run kept is
+   dropped. */
 // @method
 export function cfmOpen(): void {
-  cfmEpoch = cfmEpoch + 1;
-  if (cfmEpoch === 2147483647) {
-    cfmClear();
-    cfmEpoch = 1;
-  }
+  if (cfmN > 0) cfmClear();
   cfmHi = 0;
   cfmN = 0;
-  cfmOff = 0;
+  if ($.rebind) cfmOff = 0;
 }
 
 /* Site k's candidate starts at the position: -1 when its failure here is kept (the extent folded:
@@ -83,17 +88,16 @@ export function cfmIn(k: int): int {
 // @method
 export function cfmHit(k: int): bool {
   let s: int = pos;
-  if (cfmHGet(s, 0) !== cfmEpoch) return false;
   let c: int = cfmCtx();
-  let r: int = cfmHGet(s, 1);
+  let r: int = cfmBGet(s);
   while (r >= 0) {
-    if (cfmRGet(r, 0) === k && cfmRGet(r, 1) === c) {
-      let e: int = cfmRGet(r, 2);
+    if (cfmRGet(r, 0) === s && cfmRGet(r, 1) === k && cfmRGet(r, 2) === c) {
+      let e: int = cfmRGet(r, 3);
       if (e > maxLook) maxLook = e;
-      peekEnd = cfmRGet(r, 3);
+      peekEnd = cfmRGet(r, 4);
       return true;
     }
-    r = cfmRGet(r, 4);
+    r = cfmRGet(r, 5);
   }
   return false;
 }
@@ -119,20 +123,28 @@ export function cfmNo(k: int, s: int): void {
   if (e - s < 4) return;
   let r: int = cfmN;
   cfmN = r + 1;
-  let next: int = -1;
-  if (cfmHGet(s, 0) === cfmEpoch) next = cfmHGet(s, 1);
-  cfmRPut(r, 0, k);
-  cfmRPut(r, 1, cfmCtx());
-  cfmRPut(r, 2, e);
-  cfmRPut(r, 3, peekEnd);
-  cfmRPut(r, 4, next);
-  cfmHPut(s, 0, cfmEpoch);
-  cfmHPut(s, 1, r);
+  if (cfmN + cfmN > cfmBLen()) {
+    cfmBGrow();
+    let q: int = 0;
+    while (q < r) {
+      let t: int = cfmRGet(q, 0);
+      cfmRPut(q, 5, cfmBGet(t));
+      cfmBPut(t, q);
+      q = q + 1;
+    }
+  }
+  cfmRPut(r, 0, s);
+  cfmRPut(r, 1, k);
+  cfmRPut(r, 2, cfmCtx());
+  cfmRPut(r, 3, e);
+  cfmRPut(r, 4, peekEnd);
+  cfmRPut(r, 5, cfmBGet(s));
+  cfmBPut(s, r);
   if (s >= cfmHi) cfmHi = s + 1;
 }
 
 /* A re-bind's capped operand opens (cfmCapOpen, which returns what cfmCapClose puts back) and closes:
-   no lookup and no record under it (its token list is a prefix of the epoch's). */
+   no lookup and no record under it (its token list is a prefix of the run's). */
 // @method
 export function cfmCapOpen(): int {
   let h: int = cfmHi;

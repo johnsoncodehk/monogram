@@ -1384,7 +1384,7 @@ function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean, backOutside =
 \tpos, maxLook int
 \tpeekEnd int // one past the token of the latest peek (see back)
 \tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)
-${cfmOnGo(ir) ? '\tcfmStore // the candidate memo (candmemo-family.ts): its store, kept from parse to parse where the engine is\n\tcfmHi, cfmN, cfmOff int // one past the furthest start kept this run, the records this run, the re-bind caps open\n' : ''}${hasRebind(ir) ? '\trbm []int32 // rbLed\'s memo (rebind-family.ts), 5 per (token, site)\n\trbmDepth, rbmEpoch, rbmCap int // rbLed\'s calls open, the epoch of the outermost, the capped operands open\n' : ''}${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.container ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${hasBracketCells(ir) ? '\tbm, bmLog []int32 // the bracket matches\' cells and the ones written since bmOpen (cursor.algo.ts bmAt)\n\tbmNone int // the shortest token count a -1 cell was written over (bmOpen: none yet)\n' : ''}${memoFieldsGo(ir)}}
+${cfmOnGo(ir) ? `\tcfmStore // the candidate memo (candmemo-family.ts): its store, kept from parse to parse where the engine is\n\tcfmHi, cfmN${hasRebind(ir) ? ', cfmOff' : ''} int // one past the furthest start kept this run, the records this run${hasRebind(ir) ? ', the re-bind caps open' : ''}\n` : ''}${hasRebind(ir) ? '\trbm []int32 // rbLed\'s memo (rebind-family.ts), 5 per (token, site)\n\trbmDepth, rbmEpoch, rbmCap int // rbLed\'s calls open, the epoch of the outermost, the capped operands open\n' : ''}${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.container ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${hasBracketCells(ir) ? '\tbm, bmLog []int32 // the bracket matches\' cells and the ones written since bmOpen (cursor.algo.ts bmAt)\n\tbmNone int // the shortest token count a -1 cell was written over (bmOpen: none yet)\n' : ''}${memoFieldsGo(ir)}}
 ${memoHelpersGo(ir)}
 func (p *cursor) peek() *Tok {
 \tp.peekEnd = p.pos + 1
@@ -2602,31 +2602,31 @@ ${sites.flatMap((st, i) => st.map((c, k) => `\tcase ${i * 4 + k}:\n\t\treturn ${
 }
 ${shared.rebindFamily(ir, 'methods', goLoweringFor('p', recv))}`;
 }
-// The candidate memo (candmemo-family.ts) on the cursor: per token 2 int32 (the epoch, the newest
-// record), the records 5 int32 each, both grown when first written past their end (on the failure
-// path only); the store (and its epoch) travels with the workspace, a document or an engine from
-// parse to parse, each of which opens a new epoch (cfmOpen).
+// The candidate memo (candmemo-family.ts) on the cursor: the buckets (a power of two of int32: the
+// newest record in each, -1 none) and the records (6 int32 each), both grown with the records, never
+// with the text; the store travels with the workspace, a document or an engine from parse to parse,
+// each parse dropping what the last one kept (cfmOpen).
 const cfmOnGo = (ir: ParserIR) => candMemoSites(ir).n > 0 || hasRebind(ir);
 function candMemoCursorGo(ir: ParserIR): string {
   if (!cfmOnGo(ir)) return '';
   return `
 type cfmStore struct {
-\tcfh, cfr []int32
-\tcfmEpoch int
+\tcfb, cfr []int32
 }
-func (p *cursor) cfmHGet(i, f int) int { at := 2*i + f; if at < len(p.cfh) { return int(p.cfh[at]) }; return 0 }
-func (p *cursor) cfmHPut(i, f, v int) {
-\tat := 2*i + f
-\tif at >= len(p.cfh) { g := make([]int32, max(at+1, 2*len(p.toks)+2)); copy(g, p.cfh); p.cfh = g }
-\tp.cfh[at] = int32(v)
+func (p *cursor) cfmBGet(s int) int { return int(p.cfb[s&(len(p.cfb)-1)]) }
+func (p *cursor) cfmBPut(s, r int) { p.cfb[s&(len(p.cfb)-1)] = int32(r) }
+func (p *cursor) cfmBLen() int { return len(p.cfb) }
+func (p *cursor) cfmBGrow() {
+\tp.cfb = make([]int32, max(64, 2*len(p.cfb)))
+\tfor i := range p.cfb { p.cfb[i] = -1 }
 }
-func (p *cursor) cfmRGet(r, f int) int { return int(p.cfr[5*r+f]) }
+func (p *cursor) cfmRGet(r, f int) int { return int(p.cfr[6*r+f]) }
 func (p *cursor) cfmRPut(r, f, v int) {
-\tat := 5*r + f
-\tif at >= len(p.cfr) { g := make([]int32, max(at+1, 2*len(p.cfr), 5*64)); copy(g, p.cfr); p.cfr = g }
+\tat := 6*r + f
+\tif at >= len(p.cfr) { g := make([]int32, max(at+1, 2*len(p.cfr), 6*32)); copy(g, p.cfr); p.cfr = g }
 \tp.cfr[at] = int32(v)
 }
-func (p *cursor) cfmClear() { clear(p.cfh) }
+func (p *cursor) cfmClear() { for i := range p.cfb { p.cfb[i] = -1 } }
 func (p *cursor) cfmCtx() int { return ${hasCtxSteps(ir) ? 'int(p.ctx)' : '0'} }
 ${emitCandMemoFamily(goLoweringFor('p', 'cursor'), ir)}`;
 }

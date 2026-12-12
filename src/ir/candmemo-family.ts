@@ -8,9 +8,11 @@ import { hasRebind, type ParserIR } from './parser-ir.ts';
 import * as CM from './candmemo.algo.gen.ts';
 
 // The storage accessors and the context word: each target prints them (its arrays, its field).
-export const CFM_EXTERNS: Fn[] = [CM.cfmHGet(), CM.cfmHPut(), CM.cfmRGet(), CM.cfmRPut(), CM.cfmClear(), CM.cfmCtx()];
+export const CFM_EXTERNS: Fn[] = [CM.cfmBGet(), CM.cfmBPut(), CM.cfmBLen(), CM.cfmBGrow(), CM.cfmRGet(), CM.cfmRPut(), CM.cfmClear(), CM.cfmCtx()];
 export function candMemoFns(ir: Pick<ParserIR, 'rules'>): Fn[] {
-  return [CM.cfmOpen(), CM.cfmIn(), CM.cfmHit(), CM.cfmEnd(), CM.cfmNo({ rebind: hasRebind(ir) }), CM.cfmCapOpen(), CM.cfmCapClose(), ...CFM_EXTERNS];
+  const rebind = hasRebind(ir);
+  // (the re-bind's cap: only where the grammar has a re-bind)
+  return [CM.cfmOpen({ rebind }), CM.cfmIn(), CM.cfmHit(), CM.cfmEnd(), CM.cfmNo({ rebind }), ...(rebind ? [CM.cfmCapOpen(), CM.cfmCapClose()] : []), ...CFM_EXTERNS];
 }
 export const CFM_ENGINE_FIELDS = CM.ENGINE_FIELDS;
 // The family's methods for one engine (each target prints the storage itself).

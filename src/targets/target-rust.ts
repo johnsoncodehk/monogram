@@ -671,7 +671,7 @@ const rsFinSpanned = (): string => (rsNeed('span_tok') ? rsSpanned('h', 'off', '
 const rsLt = (): string => (rsNeed('src') ? "'a, " : '');
 // own: the owner of the bracket cells the parser is given (bm_open) and hands back after: a document
 // (`self`) or a builder's workspace (`ws`); null: a one-shot parse, fresh cells.
-const rsParserInit = (src: string, own: string | null = null): string => `${rsNeed('memo') ? ' mm: Vec::new(), mm_toks: (0, 0), pk_epoch: 0, pk_depth: 0,' : ''}${rsNeed('rbm') ? ' rbm: Vec::new(), rbm_depth: 0, rbm_epoch: 0, rbm_cap: 0,' : ''}${rsNeed('cfm') ? ` cfm: ${own !== null ? `std::mem::take(&mut ${own}.cfm)` : 'CfmStore::default()'}, cfm_hi: 0, cfm_n: 0, cfm_off: 0,` : ''}${rsNeed('bm_at') ? (own !== null ? ` bm: bm_open(&mut ${own}.bm, &mut ${own}.bm_log), bm_log: std::mem::take(&mut ${own}.bm_log), bm_none: usize::MAX,` : ' bm: Vec::new(), bm_log: Vec::new(), bm_none: usize::MAX,') : ''}${rsNeed('ctx') ? ' ctx: 0,' : ''}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}${rsNeed('tpl_far') ? ' tf: -1, tq: 0,' : ''}${sitesRs() ? ' st: Sites::new(),' : ''}`;
+const rsParserInit = (src: string, own: string | null = null): string => `${rsNeed('memo') ? ' mm: Vec::new(), mm_toks: (0, 0), pk_epoch: 0, pk_depth: 0,' : ''}${rsNeed('rbm') ? ' rbm: Vec::new(), rbm_depth: 0, rbm_epoch: 0, rbm_cap: 0,' : ''}${rsNeed('cfm') ? ` cfm: ${own !== null ? `std::mem::take(&mut ${own}.cfm)` : 'CfmStore::default()'}, cfm_hi: 0, cfm_n: 0,${rsNeed('rbm') ? ' cfm_off: 0,' : ''}` : ''}${rsNeed('bm_at') ? (own !== null ? ` bm: bm_open(&mut ${own}.bm, &mut ${own}.bm_log), bm_log: std::mem::take(&mut ${own}.bm_log), bm_none: usize::MAX,` : ' bm: Vec::new(), bm_log: Vec::new(), bm_none: usize::MAX,') : ''}${rsNeed('ctx') ? ' ctx: 0,' : ''}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}${rsNeed('tpl_far') ? ' tf: -1, tq: 0,' : ''}${sitesRs() ? ' st: Sites::new(),' : ''}`;
 const rsSpanned = (h: string, off: string, tok: string, present: string): string =>
   `Spanned { h${h === 'h' ? '' : `: ${h}`},${rsNeed('span_off') ? ` off${off === 'off' ? '' : `: ${off}`},` : ''}${rsNeed('span_tok') ? ` tok_start: ${tok},` : ''} present${present === 'present' ? '' : `: ${present}`} }`;
 // (`mut`: a list with a candidate after which another may be tried moves them past a winner.)
@@ -2286,32 +2286,27 @@ ${ir.rules.filter((r): r is PrattRule => r.kind === 'pratt' && demandLids(r, ids
         (self.twin_form(${twinOf('form')}, p0, stop) & ${D.pass}) != 0
     }`).join('\n')}`;
 }
-// The candidate memo (candmemo-family.ts) on the parser: per token 2 i32 (the epoch, the newest
-// record), the records 5 i32 each, both grown when first written past their end (on the failure
-// path only). The store (CfmStore: the two lists and the epoch) travels with a document or the
-// builder's workspace from parse to parse, as the bracket matches' cells do; each parse opens a new
-// epoch (cfm_open).
+// The candidate memo (candmemo-family.ts) on the parser: the buckets (a power of two of i32: the
+// newest record in each, -1 none) and the records (6 i32 each), both grown with the records, never
+// with the text. The store (CfmStore) travels with a document or the builder's workspace from parse
+// to parse, as the bracket matches' cells do; each parse drops what the last one kept (cfm_open).
 const cfmOnRs = (ir: ParserIR) => candMemoSites(ir).n > 0 || hasRebind(ir);
 function candMemoRuntimeRs(ir: ParserIR): string {
   if (!cfmOnRs(ir)) return '';
-  // (the epoch is the store's: it moves with its lists)
-  const L: Lowering = { ...rustLowering, engine: (f) => (f === 'cfm_epoch' ? 'self.cfm.epoch' : `self.${f}`) };
   return `
-    fn cfm_h_get(&self, i: isize, f: isize) -> isize { let at = (2 * i + f) as usize; if at < self.cfm.cfh.len() { self.cfm.cfh[at] as isize } else { 0 } }
-    fn cfm_h_put(&mut self, i: isize, f: isize, v: isize) {
-        let at = (2 * i + f) as usize;
-        if at >= self.cfm.cfh.len() { let n = (at + 1).max(2 * self.toks.len() + 2); self.cfm.cfh.resize(n, 0); }
-        self.cfm.cfh[at] = v as i32;
-    }
-    fn cfm_r_get(&self, r: isize, f: isize) -> isize { self.cfm.cfr[(5 * r + f) as usize] as isize }
+    fn cfm_b_get(&self, s: isize) -> isize { self.cfm.cfb[(s as usize) & (self.cfm.cfb.len() - 1)] as isize }
+    fn cfm_b_put(&mut self, s: isize, r: isize) { let m = self.cfm.cfb.len() - 1; self.cfm.cfb[(s as usize) & m] = r as i32; }
+    fn cfm_b_len(&self) -> isize { self.cfm.cfb.len() as isize }
+    fn cfm_b_grow(&mut self) { let n = (2 * self.cfm.cfb.len()).max(64); self.cfm.cfb = vec![-1; n]; }
+    fn cfm_r_get(&self, r: isize, f: isize) -> isize { self.cfm.cfr[(6 * r + f) as usize] as isize }
     fn cfm_r_put(&mut self, r: isize, f: isize, v: isize) {
-        let at = (5 * r + f) as usize;
-        if at >= self.cfm.cfr.len() { let n = (at + 1).max(2 * self.cfm.cfr.len()).max(5 * 64); self.cfm.cfr.resize(n, 0); }
+        let at = (6 * r + f) as usize;
+        if at >= self.cfm.cfr.len() { let n = (at + 1).max(2 * self.cfm.cfr.len()).max(6 * 32); self.cfm.cfr.resize(n, 0); }
         self.cfm.cfr[at] = v as i32;
     }
-    fn cfm_clear(&mut self) { self.cfm.cfh.fill(0); }
+    fn cfm_clear(&mut self) { self.cfm.cfb.fill(-1); }
     fn cfm_ctx(&self) -> isize { ${hasCtxSteps(ir) ? `self.${rsLib('ctx')} as isize` : '0'} }
-${emitCandMemoFamily(L, ir).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}`;
+${emitCandMemoFamily(rustLowering, ir).split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}`;
 }
 function rebindRuntimeRs(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms): string {
   if (!hasRebind(ir)) return '';
@@ -3132,10 +3127,9 @@ pub struct Workspace<H> {
 impl<H> Default for Workspace<H> {
     fn default() -> Self { Workspace { scratch: Vec::new(), lex: LexStacks::default()${rsNeed('bm_at') ? ', bm: Vec::new(), bm_log: Vec::new()' : ''}${rsNeed('cfm') ? ', cfm: CfmStore::default()' : ''} } }
 }
-${rsNeed('cfm') ? `/// The candidate memo's store (candmemo-family.ts): per token the epoch and the newest record, the
-/// records, and the epoch of the parse that wrote them (each parse opens the next: cfm_open).
+${rsNeed('cfm') ? `/// The candidate memo's store (candmemo-family.ts): the buckets and the records.
 #[derive(Default)]
-struct CfmStore { cfh: Vec<i32>, cfr: Vec<i32>, epoch: isize }
+struct CfmStore { cfb: Vec<i32>, cfr: Vec<i32> }
 ` : ''}
 /// Parser-side span+handle frame. Span fields are independent of H (Pratt never reads H for spans).
 #[derive(Clone, Copy)]
@@ -3455,8 +3449,8 @@ fn bm_open(bm: &mut Vec<i32>, log: &mut Vec<u32>) -> Vec<i32> {
     /// start kept, the records, the re-bind caps open.
     cfm: CfmStore,
     cfm_hi: isize,
-    cfm_n: isize,
-    cfm_off: isize,` : ''}${rsNeed('bm_at') ? `
+    cfm_n: isize,${hasRebind(ir) ? `
+    cfm_off: isize,` : ''}` : ''}${rsNeed('bm_at') ? `
     /// The bracket matches' cells (cursor.algo.ts bm_at), the ones written since they were opened
     /// (bm_open), and the shortest token count a -1 cell was written over.
     bm: Vec<i32>,
@@ -4453,7 +4447,7 @@ ${hasRebind(ir) ? '    fn en_rb(&mut self, d: isize) { self.p.st.rb += d; }\n   
     fn en_rows_down(&mut self, _lo: isize, _mid: isize) {}
 ${hasRebind(ir) ? '    fn en_rb(&mut self, _d: isize) {}\n    fn en_tn_cut(&mut self, _t: isize) {}\n' : ''}    fn en_iter(&mut self, _p: isize) -> bool { false }
     fn en_run(&mut self, _r: isize, _set: isize, _lim: isize) {}
-`}${candMemoSites(ir).n ? '    fn en_cfm_in(&mut self, k: isize) -> isize { self.p.cfm_in(k) }\n    fn en_cfm_end(&mut self, k: isize, s: isize, ml: isize, ok: bool) -> bool { self.p.cfm_end(k, s, ml, ok) }\n' : ''}${hasRebind(ir) ? '    fn cfm_cap_open(&mut self) -> isize { self.p.cfm_cap_open() }\n    fn cfm_cap_close(&mut self, h: isize) { self.p.cfm_cap_close(h) }\n' : ''}    fn en_rm(&self, i: isize) -> isize { self.rm[i as usize] }
+`}${candMemoSites(ir).n ? '    fn en_cfm_in(&mut self, k: isize) -> isize { self.p.cfm_in(k) }\n    fn en_cfm_end(&mut self, k: isize, s: isize, ml: isize, ok: bool) -> bool { self.p.cfm_end(k, s, ml, ok) }\n' : ''}${hasRebind(ir) ? '    // (the re-bind\'s scan calls them where the interpreter has one)\n    #[allow(dead_code)]\n    fn cfm_cap_open(&mut self) -> isize { self.p.cfm_cap_open() }\n    #[allow(dead_code)]\n    fn cfm_cap_close(&mut self, h: isize) { self.p.cfm_cap_close(h) }\n' : ''}    fn en_rm(&self, i: isize) -> isize { self.rm[i as usize] }
     fn en_rm_set(&mut self, i: isize, v: isize) { self.rm[i as usize] = v; }
     fn en_rm_len(&self) -> isize { self.rm.len() as isize }
     fn en_rm_push(&mut self, v: isize) { self.rm.push(v); }
