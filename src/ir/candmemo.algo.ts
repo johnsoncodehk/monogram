@@ -40,8 +40,8 @@
    none), the budget)
    refilled from 0 by each run, and a hash of the start token to its bucket's newest record (a power
    of two of buckets, the token's low bits; doubled, and the records rehashed, when the records reach
-   half of it). Both grow with the records, not with the text: records are rare (a failure that read
-   four tokens or more), so a parse that keeps none allocates nothing, and the buckets are cleared
+   half of it). Both grow with the records, not with the text: records are rare (a failure that
+   stopped eight tokens or more past its start), so a parse that keeps none allocates nothing, and the buckets are cleared
    only after a run that kept one. */
 import { type int, type idx, type bool } from './algo-ts-prelude.ts';
 
@@ -129,12 +129,19 @@ export function cfmHit(k: int): bool {
 }
 
 /* Site k's candidate, started at token s with maxLook ml (cfmIn), ended: `ok`, its outcome. A failure
-   that read at least four tokens is kept (a shorter one is cheaper to run again than to keep: records
-   are frequent, hits rare), with its extent: its furthest peek (maxLook, zeroed at its start, and its
-   last peek) and its last peek. Either way ml is folded back. */
+   is kept only when it stopped eight tokens or more past s (pos, where its failing step left it: what
+   it had parsed and must parse again): one that stops sooner is cheaper to run again than to keep.
+   Measured (scratch/candmemo NOTES, session 5): in real code no failed candidate stops more than four
+   tokens past its start (TypeScript's own sources, tsc's _tsc.js), so a parse of real code keeps
+   nothing and pays one compare per failure; the nesting families stay polynomial (one, `a < (a < …)`
+   in a for-of head, goes from linear to quadratic: its failures stop one token in). Kept, with its
+   extent: its furthest peek (maxLook, zeroed at its start, and its last peek) and its last peek.
+   Either way ml is folded back. */
 // @inline @method
 export function cfmEnd(k: int, s: int, ml: int, ok: bool): bool {
-  if (!ok) cfmNo(k, s);
+  if (!ok) {
+    if (pos - s >= 8) cfmNo(k, s);
+  }
   if (ml > maxLook) maxLook = ml;
   return ok;
 }
@@ -146,7 +153,6 @@ export function cfmNo(k: int, s: int): void {
   if ($.rebind) {
     if (cfmOff > 0) return;
   }
-  if (e - s < 4) return;
   let b: int = cfmBud();
   if (b < 0) return;
   let r: int = cfmN;

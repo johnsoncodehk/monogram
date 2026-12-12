@@ -2742,9 +2742,14 @@ export function altShares(r: RdRule): AltShare[] {
 // failure ends the loop), never a re-bind led (rbLed keeps its own memo); and only a candidate that
 // can fail after a sub-parse (a rule call before its last step): one that fails on its first tokens
 // or in its last call costs no re-parse that the memo could save. A site is one wherever its arm
-// runs, a Commit's run of it alone at a token included (RdRule.altCommit, PrattRule.nudCommit): the
-// recovery interpreter, which knows no commit, tries the arm as a candidate there, and must take the
-// hits the native parse takes. Every printer and the recovery
+// runs, a Commit's run of it alone at a token included (PrattRule.nudCommit): the recovery
+// interpreter, which knows no commit, tries the arm as a candidate there, and must take the hits the
+// native parse takes. An rd rule's arm that its Commit runs alone at some token (RdRule.altCommit: a
+// statement's, a declaration's, a parameter's) is no site, in any frame: those runs are most site
+// runs in real code (measured: 58% of TypeScript's, 70% of JavaScript's), while the hits that bound
+// the nesting families are all at the Pratt frames and the other LONGEST candidates (measured: each
+// of the 336 one-template families of scratch/expfam, at depth 16, takes the same rule entries
+// without them, TypeScript and JavaScript). Every printer and the recovery
 // interpreter read these ids (one numbering: the memo's keys must agree where interpreted frames
 // call native ones).
 export type CandMemoSites = { alt: (number | null)[]; nud: (number | null)[]; led: (number | null)[] };
@@ -2763,11 +2768,14 @@ export function candMemoSites(ir: Pick<ParserIR, 'rules'>): { n: number; of: Map
       const longest = !r.predictive && r.alts.length > 1;
       const shares = longest ? altShares(r) : [];
       const inGroup = new Map(shares.flatMap((g) => g.arms.map((i) => [i, g] as const)));
-      const alt = r.alts.map((a, i) => {
+      const committed = new Set(r.altCommit === undefined ? [] : [...r.altCommit.lid, ...r.altCommit.kid].flatMap((c) => (c.act === null || c.act === 'frame' ? [] : [c.act.arm])));
+      const alt = r.alts.map((_, i) => {
         if (!longest) return null;
         // (a group's members are sites together: printed as one candidate, its first arm's id)
         const g = inGroup.get(i);
-        return id(g ? g.arms.some((j) => memoSiteSteps(guardedSteps(r.altGuard[j]!, r.alts[j]!))) : memoSiteSteps(guardedSteps(r.altGuard[i]!, a)));
+        const arms = g ? g.arms : [i];
+        if (arms.some((j) => committed.has(j))) return null;
+        return id(arms.some((j) => memoSiteSteps(guardedSteps(r.altGuard[j]!, r.alts[j]!))));
       });
       of.set(r.name, { alt, nud: [], led: [] });
       continue;
