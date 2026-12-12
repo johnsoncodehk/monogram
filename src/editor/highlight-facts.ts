@@ -364,9 +364,10 @@ export function findTypeKeywordPatterns(
 ): string[] {
   const keywords: string[] = [];
 
-  // A `ctx` group is transparent here and a zero-width `when` test matches nothing: a highlighter
-  // renders both unconditionally (api.ts when / ctx), so `'extends', when(…), ctx({…}, Type)` is
-  // `'extends' Type` to it.
+  // A `ctx` group is transparent here and a zero-width `when` test or `not` lookahead matches
+  // nothing: a highlighter renders them unconditionally (api.ts when / ctx / not), so
+  // `'extends', when(…), ctx({…}, Type)` and `'keyof', not(…), Type` are `'extends' Type` /
+  // `'keyof' Type` to it.
   function isTypeRef(item: RuleExpr): boolean {
     if (item.type === 'ref') return typeRuleNames.has(item.name);
     if (item.type === 'sep') return isTypeRef(item.element);
@@ -376,7 +377,7 @@ export function findTypeKeywordPatterns(
   const zeroWidthWhen = (e: RuleExpr): boolean => e.type === 'group' && e.when !== undefined && e.body.type === 'seq' && e.body.items.length === 0;
 
   function checkSeq(all: RuleExpr[]) {
-    const items = all.filter((e) => !zeroWidthWhen(e));
+    const items = all.filter((e) => !zeroWidthWhen(e) && e.type !== 'not');
     for (let i = 0; i < items.length - 1; i++) {
       const a = items[i];
       const b = items[i + 1];
@@ -429,7 +430,12 @@ export function findTypeKeywordPatterns(
  * Guards nested in a guard's body are conditions of that lookahead, never exclusions at a
  * consumed position, so they are not visited.
  *
- * Language-agnostic: reads only the `not` AST nodes, never specific words.
+ * A guard inside a type rule (`{ type: true }`) excludes the word from types only: TypeScript's
+ * `[not(alt('keyof', …)), Ident]` type name leaves `keyof` an identifier in every expression
+ * (`let keyof = 1`), so it reserves nothing for this question, which every caller asks of the
+ * whole language (may the word stand as an identifier, or is it a keyword wherever it appears).
+ *
+ * Language-agnostic: reads only the `not` AST nodes and the rules' type flag, never specific words.
  */
 export function collectReservedWords(grammar: Grammar): Set<string> {
   const reserved = new Set<string>();
@@ -456,7 +462,7 @@ export function collectReservedWords(grammar: Grammar): Set<string> {
       if (first === null || first.has(ident) || exprNullable(rest)) rejectedAlone(e.body);
     }
   }
-  for (const rule of grammar.rules) walk(rule.body, []);
+  for (const rule of grammar.rules) if (!rule.flags.includes('type')) walk(rule.body, []);
   return reserved;
 }
 

@@ -2233,6 +2233,7 @@ function planZeroWidth(grammar: Grammar, tokenNames: Set<string>, scannerTokens:
   const graph = treeSitterLeafGraph(grammar, tokenNames, scannerTokens, prattRules, termOf, startMarkers.markerOf);
   const lr = buildLr(graph, { preempts: startMarkers.preempts });
   const after = cands.map(() => new Set<string>()), cont = cands.map(() => new Set<string>());
+  const rival = cands.map(() => new Set<string>());   // RIVAL, below
   const together: number[][] = [];   // the candidates SHIFTED in one state, per state where several are
   const reached = new Set<number>();   // the candidates valid in some state
   const afterGuards = cands.map(() => new Map<string, Set<string>>());
@@ -2274,6 +2275,14 @@ function planZeroWidth(grammar: Grammar, tokenNames: Set<string>, scannerTokens:
       if (i < 0) continue;
       reached.add(i);
       for (const u of extends_) if (idOf(u) < 0) cont[i].add(u);
+      // RIVAL: where the token is valid only as a reduction's lookahead (the state does not shift
+      // it), the terminals an item there shifts right after a leaf it has read. Returned here, the
+      // token makes the parser reduce, and the reading that shifts the terminal is lost: in TypeScript
+      // `<T` (an arrow's type parameter, or a type assertion's type `T`) shifts `extends` for the
+      // type parameter, and a conditional type's same-line marker before `extends` is valid as the
+      // lookahead of `T` as a type; returning it made every `<T extends U>(x: T) => …` an ERROR.
+      // Only lookahead states: where the token is shifted beside the terminal, the token wins, as above.
+      if (!st.goto.has(t)) for (const it of st.items) if (it >= 0) for (const l of graph.follow[it]) if (graph.nt[l] < 0 && idOf(graph.sym[l]) < 0) rival[i].add(graph.sym[l]);
     }
     const shifted = [...st.goto.keys()].map(idOf).filter(i => i >= 0);
     if (shifted.length > 1) together.push(shifted);
@@ -2291,7 +2300,7 @@ function planZeroWidth(grammar: Grammar, tokenNames: Set<string>, scannerTokens:
       }
     }
   });
-  return { after, cont, afterGuards, together, reached };
+  return { after, cont, rival, afterGuards, together, reached };
   };
   // A keyword the word token can also lex (one no reserved set excludes from it everywhere).
   const wordShaped = (t: string) => t === word || (t.startsWith("'") && isWordLiteral(t.slice(1)) && !reserved.has(t.slice(1)));
@@ -2301,8 +2310,10 @@ function planZeroWidth(grammar: Grammar, tokenNames: Set<string>, scannerTokens:
   // TypeScript's `declare function` arm, which `declare` + marker + declaration takes): its token
   // is rendered and never returned, as the arm is never taken; dropping it would render the arm
   // without its line end.
+  // A same-line marker whose AFTER meets its RIVAL would take a token from the reading that shifts
+  // it: it stays dropped too.
   const rejects = (i: number, r: ReturnType<typeof analyze>) => r.reached.has(i) && (
-    !r.after[i].size || (cands[i].kind === 'same-line' ? meets(r.after[i], r.cont[i]) : (!!word && r.cont[i].has(word))));
+    !r.after[i].size || (cands[i].kind === 'same-line' ? meets(r.after[i], r.cont[i]) || [...r.after[i]].some(t => r.rival[i].has(t)) : (!!word && r.cont[i].has(word))));
   // A dropped candidate renders as nothing, which changes what the others can see (a postfix `!`
   // whose marker is dropped is a direct continuation): analyze again until nothing more drops.
   const live = new Set(cands.map((_, i) => i));
