@@ -94,7 +94,9 @@ const RECOVERY_INPUTS: Record<string, string[]> = { javascript: ['if (x { y(); }
 // nests (Stmt -> Statement) or whose `export` reads the declaring production itself, where one side
 // names no related location (`let }aa ;`: the interpreter's farthest 5, the engine none; `export  ,aa ;`:
 // the interpreter none, the engine 8).
-const RECOVERY_FARTHEST_FLOOR: Record<string, number> = { javascript: 5329, typescript: 6372 };
+// javascript 5329 -> 5672, typescript 6372 -> 6785 (land/recovery-gate-stable-draw): the per-input draw, once; the
+// same counts on typescript, go and rust (lane job 49032272001). From here a row added cannot lower them.
+const RECOVERY_FARTHEST_FLOOR: Record<string, number> = { javascript: 5672, typescript: 6785 };
 // SINGLE, the repair-cost measure (scratch recovery-q, NOTES.md section 4): a mutant made by ONE edit
 // that a single repair inverts (a token deleted: one `$missing` puts it back; a token inserted: one
 // `$error` over it takes it out) is SINGLE when its tree has exactly one diagnostic and no `$error`
@@ -182,7 +184,15 @@ const P10_LOOKAHEAD_BYPASS: Record<string, string[]> = {};
 // (Classified, land/recovery-guard-1: `export await using from x = y;` and `export await using meta
 // x = y;`, once expected-fail with no reason, hold on both grammars: typescript repairs them to
 // `… from ; x = y;`, javascript to `export * from "s"; await: using: from: x = y;`, each accepted.)
-const P10_EXPECTED: [string, Record<string, string[]>][] = [['greedy captures', P10_GREEDY_CAPTURE], ['lookahead bypasses', P10_LOOKAHEAD_BYPASS]];
+// SUPPLIED INTO RAW TEXT: a repair supplies an end tag where the lexer reads raw text, so the substituted text
+// does not hold the token. `<div v-pre><script>a < b {{ c }}</ /script>…</i>` (a `/` inserted after `</`): the script's
+// raw text runs to the end of input (`</ /script>` ends no script), and the one repair is `$missing(</div>)` at the end,
+// which in the substituted text is raw text of the script again; a valid repair closes the script first. Drawn by the
+// per-input draw (land/recovery-gate-stable-draw), on master's engine too; owed to the markup recovery (open-ancestor).
+const P10_RAW_TEXT: Record<string, string[]> = {
+  vuetpl: ['<div v-pre><script>a < b {{ c }}</ /script><style>.a{}</style></div><i :a="b">{{ z }}</i>'],
+};
+const P10_EXPECTED: [string, Record<string, string[]>][] = [['greedy captures', P10_GREEDY_CAPTURE], ['lookahead bypasses', P10_LOOKAHEAD_BYPASS], ['repairs supplied into raw text', P10_RAW_TEXT]];
 // EXPECTED-FAIL, still run and counted: mutants on which the portable parsers' verdict (parse and
 // parseTotal alike) is not the oracle's. Not total parsing's property (parseTotal's verdict is its
 // own parse()'s, checked below); found by the mutation corpus, each owed as its own fix. When one
