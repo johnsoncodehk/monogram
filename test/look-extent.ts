@@ -81,15 +81,18 @@ type Session = { init: string; batches: Batch[] };
 // ── The oracle build ──
 // The parse engine's token-array accesses, each guarded by an index test. Each test becomes
 // _saw(index), which notes the index and returns the test's result (`past`: the test is the
-// index's being past the end, which becomes !_saw(index)).
-const GUARDS: { test: string; index: string; past?: true }[] = [
+// index's being past the end, which becomes !_saw(index); `below`: the loop test of a scan against a
+// bound its caller chose, which becomes _sawBelow(index, bound): the index is read when it is below the
+// bound; a scan stopped by the bound read nothing there, and a caller that concludes from the scan's
+// reaching the end of the stream tests that itself: follow's guard below).
+const GUARDS: { test: string; index: string; past?: true; below?: string }[] = [
   { test: 'pos < toks.length', index: 'pos' },             // peek
   { test: 'pos + 1 < toks.length', index: 'pos + 1' },     // secondIn
   { test: 'j < toks.length', index: 'j' },                 // _opLid: the tokens a '>' composes with
   { test: 'save < toks.length', index: 'save' },           // branch / finishNodeW: an empty node's offset
   { test: 'i >= toks.length', index: 'i', past: true },    // matchLitR / matchTokR (src/ir/cursor.algo.ts)
   { test: 'i < toks.length', index: 'i' },                 // follow: the token after the close (src/ir/cursor.algo.ts)
-  { test: 'i < lim', index: 'i' },                         // bmScan: the bracket check's scan (src/ir/cursor.algo.ts)
+  { test: 'i < lim', index: 'i', below: 'lim' },                         // bmScan: the bracket check's scan (src/ir/cursor.algo.ts)
 ];
 // The bracket matches' cells (cursor.algo.ts bmAt) compare the stream's LENGTH with a kept match (a capped
 // stream reads one at or past its end as none), with the stream a -1 was written over, and size the
@@ -114,7 +117,7 @@ function oracleSource(lib: string): string {
   if (a < 0 || b < a) throw new Error('oracle: parse engine bounds not found');
   let engine = lib.slice(a, b);
   if (!engine.includes(GUARDS[0]!.test)) throw new Error('oracle: peek\'s guard not found');
-  for (const g of GUARDS) engine = engine.split(g.test).join(`${g.past ? '!' : ''}_saw(${g.index})`);
+  for (const g of GUARDS) engine = engine.split(g.test).join(g.below !== undefined ? `_sawBelow(${g.index}, ${g.below})` : `${g.past ? '!' : ''}_saw(${g.index})`);
   for (const f of LENGTH_ONLY) {
     const at = engine.indexOf(`\nfunction ${f}(`);
     if (at < 0) continue;
@@ -149,6 +152,7 @@ function oracleSource(lib: string): string {
   return `${lib.slice(0, a)}
 let _seen = 0;
 function _saw(i: number): boolean { if (i + 1 > _seen) _seen = i + 1; return i < toks.length; }
+function _sawBelow(i: number, lim: number): boolean { if (i < lim) _saw(i); return i < lim; }
 ${engine}${lib.slice(b)}
 export function __oracle(src: string): [number, number, number][] | null {
   ${/\nlet _src\b/.test(lib) ? '_src = src;' : '// (no rule of this grammar reads the source text: the module has no _src)'}

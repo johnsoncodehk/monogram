@@ -88,108 +88,103 @@ export function bmNoneSet(r: Rename = {}): Fn {
 }
 
 export function bmScan(r: Rename = {}): Fn {
-  return at(103, 1, { name: r.bmScan ?? "bmScan", doc: "The scan from the open bracket at pos (literal id `open`, no answer in its cell) over the tokens\nbelow lim: the token that closes it, or lim when none below lim does. Every pair it passes is kept,\na pair already kept is stepped over whole, and the opens left unclosed where the scan reaches the\nend of the stream are kept as closed by none (an open inside one that nothing closes: the same).\nThe opens not closed yet are a chain through their cells, each holding -(the one below + 3); the\nchain ends at pos, whose cell is not written until its answer (read as a link, 0 or -1 gives a\nnegative `up`, below every index).", params: [{ name: "open", ty: "lid" }, { name: "close", ty: "lid" }, { name: "lim", ty: "idx" }], ret: ["idx"], body: [
-    at(104, 3, { k: "let", name: "top", ty: "int", init: { k: "eng", f: "pos" } }),
-    at(105, 3, { k: "let", name: "i", ty: "idx", init: { k: "bin", op: "add", a: { k: "eng", f: "pos" }, b: { k: "int", v: 1 } } }),
-    at(106, 3, { k: "let", name: "found", ty: "idx", init: { k: "var", name: "lim" } }),
-    at(107, 3, { k: "while", c: { k: "bin", op: "lt", a: { k: "var", name: "i" }, b: { k: "var", name: "lim" } }, body: [
-      at(108, 5, { k: "let", name: "l", ty: "lid", init: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "i" } }, f: "lid" } }),
-      at(109, 5, { k: "let", name: "next", ty: "idx", init: { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } } }),
-      at(110, 5, { k: "if", c: { k: "bin", op: "eq", a: { k: "var", name: "l" }, b: { k: "var", name: "open" } }, then: [
-        at(111, 7, { k: "let", name: "v", ty: "int", init: { k: "call", fn: r.bmAt ?? "bmAt", args: [{ k: "var", name: "i" }] } }),
-        at(112, 7, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "v" }, b: { k: "int", v: 0 } }, then: [
-          at(113, 9, { k: "set", name: "next", e: { k: "var", name: "lim" } }),
-          at(114, 9, { k: "if", c: { k: "bin", op: "lt", a: { k: "bin", op: "sub", a: { k: "var", name: "v" }, b: { k: "int", v: 1 } }, b: { k: "var", name: "lim" } }, then: [
-            at(114, 26, { k: "set", name: "next", e: { k: "var", name: "v" } }),
+  return at(105, 1, { name: r.bmScan ?? "bmScan", doc: "The scan from the open bracket at pos (literal id `open`, no answer in its cell) over the tokens\nbelow lim: the token that closes it, or lim when none below lim does. Every pair it passes is kept,\na pair already kept is stepped over whole, and the opens left unclosed where the scan reaches the\nend of the stream are kept as closed by none (an open inside one that nothing closes: the same).\nThe opens not closed yet are a chain through their cells, each holding -(the one below + 3); the\nchain ends at pos, whose cell is not written until its answer (read as a link, 0 or -1 gives a\nnegative `up`, below every index). It returns at the close it finds, so the loop's bound is tested only\nwhere the scan stops without one, reading no token there: at lim, or at the end of the stream (a\ncaller whose answer depends on that records it: follow's extent).", params: [{ name: "open", ty: "lid" }, { name: "close", ty: "lid" }, { name: "lim", ty: "idx" }], ret: ["idx"], body: [
+    at(106, 3, { k: "let", name: "top", ty: "int", init: { k: "eng", f: "pos" } }),
+    at(107, 3, { k: "let", name: "i", ty: "idx", init: { k: "bin", op: "add", a: { k: "eng", f: "pos" }, b: { k: "int", v: 1 } } }),
+    at(108, 3, { k: "while", c: { k: "bin", op: "lt", a: { k: "var", name: "i" }, b: { k: "var", name: "lim" } }, body: [
+      at(109, 5, { k: "let", name: "l", ty: "lid", init: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "i" } }, f: "lid" } }),
+      at(110, 5, { k: "let", name: "next", ty: "idx", init: { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } } }),
+      at(111, 5, { k: "if", c: { k: "bin", op: "eq", a: { k: "var", name: "l" }, b: { k: "var", name: "open" } }, then: [
+        at(112, 7, { k: "let", name: "v", ty: "int", init: { k: "call", fn: r.bmAt ?? "bmAt", args: [{ k: "var", name: "i" }] } }),
+        at(113, 7, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "v" }, b: { k: "int", v: 0 } }, then: [
+          at(114, 9, { k: "set", name: "next", e: { k: "var", name: "lim" } }),
+          at(115, 9, { k: "if", c: { k: "bin", op: "lt", a: { k: "bin", op: "sub", a: { k: "var", name: "v" }, b: { k: "int", v: 1 } }, b: { k: "var", name: "lim" } }, then: [
+            at(115, 26, { k: "set", name: "next", e: { k: "var", name: "v" } }),
           ] }),
         ], else: [
-          at(116, 9, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "eq", a: { k: "var", name: "v" }, b: { k: "bin", op: "sub", a: { k: "int", v: 0 }, b: { k: "int", v: 1 } } }, b: { k: "call", fn: r.bmNoneOk ?? "bmNoneOk", args: [] } }, then: [
-            at(117, 11, { k: "set", name: "next", e: { k: "var", name: "lim" } }),
+          at(117, 9, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "eq", a: { k: "var", name: "v" }, b: { k: "bin", op: "sub", a: { k: "int", v: 0 }, b: { k: "int", v: 1 } } }, b: { k: "call", fn: r.bmNoneOk ?? "bmNoneOk", args: [] } }, then: [
+            at(118, 11, { k: "set", name: "next", e: { k: "var", name: "lim" } }),
           ], else: [
-            at(119, 11, { k: "run", call: { k: "call", fn: r.bmPut ?? "bmPut", args: [{ k: "var", name: "i" }, { k: "bin", op: "sub", a: { k: "bin", op: "sub", a: { k: "int", v: 0 }, b: { k: "var", name: "top" } }, b: { k: "int", v: 3 } }] } }),
-            at(120, 11, { k: "set", name: "top", e: { k: "var", name: "i" } }),
+            at(120, 11, { k: "run", call: { k: "call", fn: r.bmPut ?? "bmPut", args: [{ k: "var", name: "i" }, { k: "bin", op: "sub", a: { k: "bin", op: "sub", a: { k: "int", v: 0 }, b: { k: "var", name: "top" } }, b: { k: "int", v: 3 } }] } }),
+            at(121, 11, { k: "set", name: "top", e: { k: "var", name: "i" } }),
           ] }),
         ] }),
       ], else: [
-        at(124, 7, { k: "if", c: { k: "bin", op: "eq", a: { k: "var", name: "l" }, b: { k: "var", name: "close" } }, then: [
-          at(125, 9, { k: "let", name: "up", ty: "int", init: { k: "bin", op: "sub", a: { k: "bin", op: "sub", a: { k: "int", v: 0 }, b: { k: "call", fn: r.bmAt ?? "bmAt", args: [{ k: "var", name: "top" }] } }, b: { k: "int", v: 3 } } }),
-          at(126, 9, { k: "run", call: { k: "call", fn: r.bmPut ?? "bmPut", args: [{ k: "var", name: "top" }, { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } }] } }),
-          at(127, 9, { k: "if", c: { k: "bin", op: "eq", a: { k: "var", name: "top" }, b: { k: "eng", f: "pos" } }, then: [
-            at(128, 11, { k: "set", name: "found", e: { k: "var", name: "i" } }),
-            at(129, 11, { k: "set", name: "next", e: { k: "var", name: "lim" } }),
+        at(125, 7, { k: "if", c: { k: "bin", op: "eq", a: { k: "var", name: "l" }, b: { k: "var", name: "close" } }, then: [
+          at(126, 9, { k: "let", name: "up", ty: "int", init: { k: "bin", op: "sub", a: { k: "bin", op: "sub", a: { k: "int", v: 0 }, b: { k: "call", fn: r.bmAt ?? "bmAt", args: [{ k: "var", name: "top" }] } }, b: { k: "int", v: 3 } } }),
+          at(127, 9, { k: "run", call: { k: "call", fn: r.bmPut ?? "bmPut", args: [{ k: "var", name: "top" }, { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } }] } }),
+          at(128, 9, { k: "if", c: { k: "bin", op: "eq", a: { k: "var", name: "top" }, b: { k: "eng", f: "pos" } }, then: [
+            at(128, 26, { k: "return", es: [{ k: "var", name: "i" }] }),
           ] }),
-          at(131, 9, { k: "set", name: "top", e: { k: "var", name: "up" } }),
+          at(129, 9, { k: "set", name: "top", e: { k: "var", name: "up" } }),
         ] }),
       ] }),
-      at(134, 5, { k: "set", name: "i", e: { k: "var", name: "next" } }),
+      at(132, 5, { k: "set", name: "i", e: { k: "var", name: "next" } }),
     ] }),
-    at(136, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "found" }, b: { k: "var", name: "lim" } }, then: [
-      at(136, 20, { k: "return", es: [{ k: "var", name: "found" }] }),
+    at(134, 3, { k: "let", name: "none", ty: "int", init: { k: "int", v: 0 } }),
+    at(135, 3, { k: "if", c: { k: "bin", op: "eq", a: { k: "var", name: "lim" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, then: [
+      at(136, 5, { k: "set", name: "none", e: { k: "bin", op: "sub", a: { k: "int", v: 0 }, b: { k: "int", v: 1 } } }),
+      at(137, 5, { k: "run", call: { k: "call", fn: r.bmNoneSet ?? "bmNoneSet", args: [] } }),
     ] }),
-    at(137, 3, { k: "let", name: "none", ty: "int", init: { k: "int", v: 0 } }),
-    at(138, 3, { k: "if", c: { k: "bin", op: "eq", a: { k: "var", name: "lim" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, then: [
-      at(139, 5, { k: "set", name: "none", e: { k: "bin", op: "sub", a: { k: "int", v: 0 }, b: { k: "int", v: 1 } } }),
-      at(140, 5, { k: "run", call: { k: "call", fn: r.bmNoneSet ?? "bmNoneSet", args: [] } }),
+    at(139, 3, { k: "while", c: { k: "bin", op: "ge", a: { k: "var", name: "top" }, b: { k: "int", v: 0 } }, body: [
+      at(140, 5, { k: "let", name: "up2", ty: "int", init: { k: "bin", op: "sub", a: { k: "bin", op: "sub", a: { k: "int", v: 0 }, b: { k: "call", fn: r.bmAt ?? "bmAt", args: [{ k: "var", name: "top" }] } }, b: { k: "int", v: 3 } } }),
+      at(141, 5, { k: "run", call: { k: "call", fn: r.bmPut ?? "bmPut", args: [{ k: "var", name: "top" }, { k: "var", name: "none" }] } }),
+      at(142, 5, { k: "set", name: "top", e: { k: "var", name: "up2" } }),
     ] }),
-    at(142, 3, { k: "while", c: { k: "bin", op: "ge", a: { k: "var", name: "top" }, b: { k: "int", v: 0 } }, body: [
-      at(143, 5, { k: "let", name: "up2", ty: "int", init: { k: "bin", op: "sub", a: { k: "bin", op: "sub", a: { k: "int", v: 0 }, b: { k: "call", fn: r.bmAt ?? "bmAt", args: [{ k: "var", name: "top" }] } }, b: { k: "int", v: 3 } } }),
-      at(144, 5, { k: "run", call: { k: "call", fn: r.bmPut ?? "bmPut", args: [{ k: "var", name: "top" }, { k: "var", name: "none" }] } }),
-      at(145, 5, { k: "set", name: "top", e: { k: "var", name: "up2" } }),
-    ] }),
-    at(147, 3, { k: "return", es: [{ k: "var", name: "lim" }] }),
+    at(144, 3, { k: "return", es: [{ k: "var", name: "lim" }] }),
   ], method: true });
 }
 
 export function closeAt(r: Rename = {}): Fn {
-  return at(153, 1, { name: r.closeAt ?? "closeAt", doc: "The index of the token that closes the bracket at pos (its literal id `open` there): the first\nlater token where the count of `open` and `close` ids returns to zero; the token count when none does.", params: [{ name: "open", ty: "lid" }, { name: "close", ty: "lid" }], ret: ["idx"], body: [
-    at(154, 3, { k: "let", name: "v", ty: "int", init: { k: "call", fn: r.bmAt ?? "bmAt", args: [{ k: "eng", f: "pos" }] } }),
-    at(155, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "v" }, b: { k: "int", v: 0 } }, then: [
-      at(156, 5, { k: "if", c: { k: "bin", op: "lt", a: { k: "bin", op: "sub", a: { k: "var", name: "v" }, b: { k: "int", v: 1 } }, b: { k: "len", e: { k: "eng", f: "toks" } } }, then: [
-        at(156, 30, { k: "return", es: [{ k: "bin", op: "sub", a: { k: "var", name: "v" }, b: { k: "int", v: 1 } }] }),
+  return at(150, 1, { name: r.closeAt ?? "closeAt", doc: "The index of the token that closes the bracket at pos (its literal id `open` there): the first\nlater token where the count of `open` and `close` ids returns to zero; the token count when none does.", params: [{ name: "open", ty: "lid" }, { name: "close", ty: "lid" }], ret: ["idx"], body: [
+    at(151, 3, { k: "let", name: "v", ty: "int", init: { k: "call", fn: r.bmAt ?? "bmAt", args: [{ k: "eng", f: "pos" }] } }),
+    at(152, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "v" }, b: { k: "int", v: 0 } }, then: [
+      at(153, 5, { k: "if", c: { k: "bin", op: "lt", a: { k: "bin", op: "sub", a: { k: "var", name: "v" }, b: { k: "int", v: 1 } }, b: { k: "len", e: { k: "eng", f: "toks" } } }, then: [
+        at(153, 30, { k: "return", es: [{ k: "bin", op: "sub", a: { k: "var", name: "v" }, b: { k: "int", v: 1 } }] }),
       ] }),
-      at(157, 5, { k: "return", es: [{ k: "len", e: { k: "eng", f: "toks" } }] }),
+      at(154, 5, { k: "return", es: [{ k: "len", e: { k: "eng", f: "toks" } }] }),
     ] }),
-    at(159, 3, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "eq", a: { k: "var", name: "v" }, b: { k: "bin", op: "sub", a: { k: "int", v: 0 }, b: { k: "int", v: 1 } } }, b: { k: "call", fn: r.bmNoneOk ?? "bmNoneOk", args: [] } }, then: [
-      at(159, 34, { k: "return", es: [{ k: "len", e: { k: "eng", f: "toks" } }] }),
+    at(156, 3, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "eq", a: { k: "var", name: "v" }, b: { k: "bin", op: "sub", a: { k: "int", v: 0 }, b: { k: "int", v: 1 } } }, b: { k: "call", fn: r.bmNoneOk ?? "bmNoneOk", args: [] } }, then: [
+      at(156, 34, { k: "return", es: [{ k: "len", e: { k: "eng", f: "toks" } }] }),
     ] }),
-    at(160, 3, { k: "return", es: [{ k: "call", fn: r.bmScan ?? "bmScan", args: [{ k: "var", name: "open" }, { k: "var", name: "close" }, { k: "len", e: { k: "eng", f: "toks" } }] }] }),
+    at(157, 3, { k: "return", es: [{ k: "call", fn: r.bmScan ?? "bmScan", args: [{ k: "var", name: "open" }, { k: "var", name: "close" }, { k: "len", e: { k: "eng", f: "toks" } }] }] }),
   ], method: true });
 }
 
 export function follow(r: Rename = {}): Fn {
-  return at(170, 1, { name: r.follow ?? "follow", doc: "The follow step `follow(open, close, set)` before an `open` step whose closed contents and `close`\nstep are followed by steps that must begin with a token of tokenSets[set]: false when the token\nafter the closing bracket is not one, so the candidate, which cannot match there, is not run.\nIt reads the tokens up to the one after the close (to the end when none closes), and they go\ninto the look extent as a peek's do, whatever it answers. Not at an `open` token: true (the\n`open` step decides).", params: [{ name: "open", ty: "lid" }, { name: "close", ty: "lid" }, { name: "set", ty: "int" }], ret: ["bool"], body: [
-    at(171, 3, { k: "let", name: "i", ty: "idx", init: { k: "eng", f: "pos" } }),
-    at(172, 3, { k: "if", c: { k: "bin", op: "ge", a: { k: "var", name: "i" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, then: [
-      at(172, 25, { k: "return", es: [{ k: "bool", v: true }] }),
+  return at(167, 1, { name: r.follow ?? "follow", doc: "The follow step `follow(open, close, set)` before an `open` step whose closed contents and `close`\nstep are followed by steps that must begin with a token of tokenSets[set]: false when the token\nafter the closing bracket is not one, so the candidate, which cannot match there, is not run.\nIt reads the tokens up to the one after the close (to the end when none closes), and they go\ninto the look extent as a peek's do, whatever it answers. Not at an `open` token: true (the\n`open` step decides).", params: [{ name: "open", ty: "lid" }, { name: "close", ty: "lid" }, { name: "set", ty: "int" }], ret: ["bool"], body: [
+    at(168, 3, { k: "let", name: "i", ty: "idx", init: { k: "eng", f: "pos" } }),
+    at(169, 3, { k: "if", c: { k: "bin", op: "ge", a: { k: "var", name: "i" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, then: [
+      at(169, 25, { k: "return", es: [{ k: "bool", v: true }] }),
     ] }),
-    at(173, 3, { k: "if", c: { k: "bin", op: "ne", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "i" } }, f: "lid" }, b: { k: "var", name: "open" } }, then: [
-      at(173, 29, { k: "return", es: [{ k: "bool", v: true }] }),
+    at(170, 3, { k: "if", c: { k: "bin", op: "ne", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "i" } }, f: "lid" }, b: { k: "var", name: "open" } }, then: [
+      at(170, 29, { k: "return", es: [{ k: "bool", v: true }] }),
     ] }),
-    at(174, 3, { k: "set", name: "i", e: { k: "call", fn: r.closeAt ?? "closeAt", args: [{ k: "var", name: "open" }, { k: "var", name: "close" }] } }),
-    at(175, 3, { k: "let", name: "e", ty: "idx", init: { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } } }),
-    at(176, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "i" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, then: [
-      at(177, 5, { k: "set", name: "i", e: { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } } }),
-      at(178, 5, { k: "set", name: "e", e: { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } } }),
+    at(171, 3, { k: "set", name: "i", e: { k: "call", fn: r.closeAt ?? "closeAt", args: [{ k: "var", name: "open" }, { k: "var", name: "close" }] } }),
+    at(172, 3, { k: "let", name: "e", ty: "idx", init: { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } } }),
+    at(173, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "i" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, then: [
+      at(174, 5, { k: "set", name: "i", e: { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } } }),
+      at(175, 5, { k: "set", name: "e", e: { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } } }),
     ] }),
-    at(180, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "e" }, b: { k: "eng", f: "maxLook" } }, then: [
-      at(180, 20, { k: "setEng", f: "maxLook", e: { k: "var", name: "e" } }),
+    at(177, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "e" }, b: { k: "eng", f: "maxLook" } }, then: [
+      at(177, 20, { k: "setEng", f: "maxLook", e: { k: "var", name: "e" } }),
     ] }),
-    at(181, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "i" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, then: [
-      at(181, 24, { k: "return", es: [{ k: "call", fn: r.followIn ?? "followIn", args: [{ k: "var", name: "set" }, { k: "var", name: "i" }] }] }),
+    at(178, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "i" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, then: [
+      at(178, 24, { k: "return", es: [{ k: "call", fn: r.followIn ?? "followIn", args: [{ k: "var", name: "set" }, { k: "var", name: "i" }] }] }),
     ] }),
-    at(182, 3, { k: "return", es: [{ k: "bool", v: false }] }),
+    at(179, 3, { k: "return", es: [{ k: "bool", v: false }] }),
   ], method: true });
 }
 
 export function closesBefore(r: Rename = {}): Fn {
-  return at(188, 1, { name: r.closesBefore ?? "closesBefore", doc: "RULE (2)'s test: whether the bracket at pos (`open` there) closes at a token m with m + 1 < end.\nA scan reads only tokens below end - 1: where the best so far ends at `end`, all of them examined.", params: [{ name: "open", ty: "lid" }, { name: "close", ty: "lid" }, { name: "end", ty: "idx" }], ret: ["bool"], body: [
-    at(189, 3, { k: "let", name: "v", ty: "int", init: { k: "call", fn: r.bmAt ?? "bmAt", args: [{ k: "eng", f: "pos" }] } }),
-    at(190, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "v" }, b: { k: "int", v: 0 } }, then: [
-      at(190, 14, { k: "return", es: [{ k: "bin", op: "lt", a: { k: "var", name: "v" }, b: { k: "var", name: "end" } }] }),
+  return at(185, 1, { name: r.closesBefore ?? "closesBefore", doc: "RULE (2)'s test: whether the bracket at pos (`open` there) closes at a token m with m + 1 < end.\nA scan reads only tokens below end - 1: where the best so far ends at `end`, all of them examined.", params: [{ name: "open", ty: "lid" }, { name: "close", ty: "lid" }, { name: "end", ty: "idx" }], ret: ["bool"], body: [
+    at(186, 3, { k: "let", name: "v", ty: "int", init: { k: "call", fn: r.bmAt ?? "bmAt", args: [{ k: "eng", f: "pos" }] } }),
+    at(187, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "v" }, b: { k: "int", v: 0 } }, then: [
+      at(187, 14, { k: "return", es: [{ k: "bin", op: "lt", a: { k: "var", name: "v" }, b: { k: "var", name: "end" } }] }),
     ] }),
-    at(191, 3, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "eq", a: { k: "var", name: "v" }, b: { k: "bin", op: "sub", a: { k: "int", v: 0 }, b: { k: "int", v: 1 } } }, b: { k: "call", fn: r.bmNoneOk ?? "bmNoneOk", args: [] } }, then: [
-      at(191, 34, { k: "return", es: [{ k: "bool", v: false }] }),
+    at(188, 3, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "eq", a: { k: "var", name: "v" }, b: { k: "bin", op: "sub", a: { k: "int", v: 0 }, b: { k: "int", v: 1 } } }, b: { k: "call", fn: r.bmNoneOk ?? "bmNoneOk", args: [] } }, then: [
+      at(188, 34, { k: "return", es: [{ k: "bool", v: false }] }),
     ] }),
-    at(192, 3, { k: "return", es: [{ k: "bin", op: "lt", a: { k: "bin", op: "add", a: { k: "call", fn: r.bmScan ?? "bmScan", args: [{ k: "var", name: "open" }, { k: "var", name: "close" }, { k: "bin", op: "sub", a: { k: "var", name: "end" }, b: { k: "int", v: 1 } }] }, b: { k: "int", v: 1 } }, b: { k: "var", name: "end" } }] }),
+    at(189, 3, { k: "return", es: [{ k: "bin", op: "lt", a: { k: "bin", op: "add", a: { k: "call", fn: r.bmScan ?? "bmScan", args: [{ k: "var", name: "open" }, { k: "var", name: "close" }, { k: "bin", op: "sub", a: { k: "var", name: "end" }, b: { k: "int", v: 1 } }] }, b: { k: "int", v: 1 } }, b: { k: "var", name: "end" } }] }),
   ], method: true });
 }

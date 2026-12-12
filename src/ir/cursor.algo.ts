@@ -98,12 +98,13 @@ export declare function bmNoneSet(): void;
 // end of the stream are kept as closed by none (an open inside one that nothing closes: the same).
 // The opens not closed yet are a chain through their cells, each holding -(the one below + 3); the
 // chain ends at pos, whose cell is not written until its answer (read as a link, 0 or -1 gives a
-// negative `up`, below every index).
+// negative `up`, below every index). It returns at the close it finds, so the loop's bound is tested only
+// where the scan stops without one, reading no token there: at lim, or at the end of the stream (a
+// caller whose answer depends on that records it: follow's extent).
 // @method
 export function bmScan(open: lid, close: lid, lim: idx): idx {
   let top: int = pos;
   let i: idx = pos + 1;
-  let found: idx = lim;
   while (i < lim) {
     let l: lid = toks[i].lid;
     let next: idx = i + 1;
@@ -124,16 +125,12 @@ export function bmScan(open: lid, close: lid, lim: idx): idx {
       if (l === close) {
         let up: int = 0 - bmAt(top) - 3;
         bmPut(top, i + 1);
-        if (top === pos) {
-          found = i;
-          next = lim;
-        }
+        if (top === pos) return i;
         top = up;
       }
     }
     i = next;
   }
-  if (found < lim) return found;
   let none: int = 0;
   if (lim === toks.length) {
     none = 0 - 1;
