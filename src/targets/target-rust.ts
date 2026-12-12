@@ -632,9 +632,9 @@ const branchRs = (cond: string, r = false, clean = false, rec = false) => clean 
 const lostRs = `self.scratch.truncate(sb); self.b.restore(ck);`;
 // A memo site (parser-ir.ts candMemoSites; the building forms only): the candidate runs unless its
 // failure at its start (cs) is kept (cfm_in: -1, the extent folded), and its outcome is offered to the
-// memo (cfm_end; bound first: an argument of a `&mut self` call may not borrow self again).
-const memoCondRs = (site: number | null, cond: string) => (site === null ? cond
-  : `{ let cs = self.pos as isize; let ml = self.cfm_in(${site}); ml >= 0 && { let ok = ${cond}; self.cfm_end(${site}, cs, ml, ok) } }`);
+// memo (cfm_end; bound first: an argument of a `&mut self` call may not borrow self again). Printed as
+// the `cfm!` macro (macrosRs), which expands to exactly that frame: in place it was about 100 bytes a site.
+const memoCondRs = (site: number | null, cond: string) => (site === null ? cond : `${rsMacro('cfm')}!(self, ${site}, ${cond})`);
 const candRs = (d: Dispatch, i: number, cond: string, rid: number, more: string, rec = false) =>
   `{ cand!(${rsMacro(`cand${d.final.includes(i) ? '_last' : ''}${rec ? '_s' : ''}`)}self, sb, ck, ${rec ? 't0, tn, ' : ''}save, best, best_pos, ${rid}, ${cond} && ${beatsRs(d, 'self.pos', i)}, {${more}}); }`;
 // `ck` moves past a winner only where a later candidate may be tried (Dispatch.final: else the
@@ -645,7 +645,7 @@ const ckPastRs = (d: Dispatch, i: number) => (d.final.includes(i) ? '' : ' ck = 
 let rsMacroUses = new Set<string>();
 // Records the use of macro rule `form` and returns the call's form word (cand: none).
 // The `_s` forms: a recording form's frame (SITES_RS above).
-const rsMacro = (form: 'cand' | 'cand_last' | 'cand_s' | 'cand_last_s' | 'undo' | 'undo_ne' | 'undo_s' | 'undo_ne_s' | 'clean' | 'nud'): string => {
+const rsMacro = (form: 'cand' | 'cand_last' | 'cand_s' | 'cand_last_s' | 'undo' | 'undo_ne' | 'undo_s' | 'undo_ne_s' | 'clean' | 'nud' | 'cfm'): string => {
   rsMacroUses.add(form);
   if (form.startsWith('undo')) rsLib('mark');
   if (form === 'cand_s' || form === 'cand_last_s') rsLib('rows_down');
@@ -718,7 +718,11 @@ const macrosRs = (uses: Set<string>, typed: boolean): string => {
     clean: `    ($p:ident, $rid:expr, $c:expr, clean, { $($set:tt)* }) => {{ let save = $p.pos; let sb = $p.scratch.len(); if $c { ${accept('sb', 'save')} } }};`,
   };
   const commits = Object.keys(commitRules).filter((k) => uses.has(k)).map((k) => commitRules[k]!);
-  return `${candRules.length ? `/// A longest-match candidate (target-rust.ts candRs): if \`$c\` (it matched and beats the best so far),
+  return `${uses.has('cfm') ? `/// A memo site's candidate \`$c\` (target-rust.ts memoCondRs), started at the position.
+macro_rules! cfm {
+    ($p:ident, $k:expr, $c:expr) => {{ let cs = $p.pos as isize; let ml = $p.cfm_in($k); ml >= 0 && { let ok = $c; $p.cfm_end($k, cs, ml, ok) } }};
+}
+` : ''}${candRules.length ? `/// A longest-match candidate (target-rust.ts candRs): if \`$c\` (it matched and beats the best so far),
 /// node \`$rid\` is finished as the best, \`$more\` records its index / form and (not the \`last\` form: a
 /// candidate after which none is tried) the checkpoint moves past it, else what it built is dropped;
 /// then the position goes back to the list's start.
@@ -2480,9 +2484,8 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
                 self.scratch.push(left.h);`;
       const won = `{ ${finK(`led${i}`)}${capsFromTail ? ` if self.capped { self.form = ${form}; return ${ret}; }` : ''} form = ${form};${closes ? ' tail_closed = true;' : ''} continue; }`;
       return `{
-                let led_save = self.pos; let ${top} = self.scratch.len();${clean ? '' : ' let ck = self.b.checkpoint();'}${push}${site === null ? '' : `
-                let ml = self.cfm_in(${site});`}
-                if ${site === null ? cond : `ml >= 0 && { let ok = ${cond}; self.cfm_end(${site}, led_save as isize, ml, ok) }`} ${won}
+                let led_save = self.pos; let ${top} = self.scratch.len();${clean ? '' : ' let ck = self.b.checkpoint();'}${push}
+                if ${memoCondRs(site, cond)} ${won}
                 self.back(led_save); self.scratch.truncate(${top});${clean ? '' : ' self.b.restore(ck);'}${exit ? ' break;' : ''}
             }`; },
     rebind: (p) => `${p.open} && self.rb_led(${rbSite(ids, [p.open, p.operand, p.sep, p.rest])}, ${p.sepLid}, 0)`,
