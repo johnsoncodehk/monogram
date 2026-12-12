@@ -705,7 +705,9 @@ const BindingProperty = rule(() => [
   // so a reserved word is invalid (`{ while }`, `{ class }`).
   arm('shorthand', ...bindingName, opt('=', field('value', Expr))),
   arm('pair', field('key', alt(String_, Number_, HexNumber, OctalNumber, BinaryNumber, BigInt_, LegacyNumber, arm('computed', field('bracket', '['), field('expr', Expr), field('bracketClose', ']')))), ':', field('value', BindingElement)),  // "s"/0/0x1/1n/[e]: elem (a LiteralPropertyName or a ComputedPropertyName)
-  arm('rest', field('ellipsis', '...'), field('argument', alt(bindingIdentifier, BindingPattern)), not(',')),    // ...rest | ...{ a }; last (restIsLast)
+  // BindingRestProperty (13.3.3): `... BindingIdentifier`, no pattern (`{...{a}}`, `{...[a]}` have no
+  // parse; an ArrayBindingPattern's rest takes one); last (restIsLast).
+  arm('rest', field('ellipsis', '...'), field('argument', alt(bindingIdentifier)), not(',')),
 ]);
 
 const BindingElement = rule(() => [

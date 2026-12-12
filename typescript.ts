@@ -681,10 +681,11 @@ const BindingProperty = rule(() => [
   // so a reserved word is invalid (`{ while }`, `{ class }`).
   arm('shorthand', ...bindingName, opt('=', field('value', Expr))),
   arm('pair', field('key', alt(String_, Number_, HexNumber, OctalNumber, BinaryNumber, BigInt_, arm('computed', field('bracket', '['), field('expr', Expr), field('bracketClose', ']')))), ':', field('value', BindingElement)),  // "s"/0/0x1/1n/[e]: elem (a LiteralPropertyName or a ComputedPropertyName)
-  // rest: ...r | ...{ a } — tsc also parses `...r: name` and `...r = init` (the
-  // object-binding-element shape is uniform; "rest can't have a property name /
-  // initializer" are checker errors, both parse-clean).
-  arm('rest', field('ellipsis', '...'), field('argument', alt(bindingIdentifier, BindingPattern)), opt(':', field('element', BindingElement)), opt('=', field('value', Expr))),
+  // rest: ...r, a BindingIdentifier (BindingRestProperty), never a pattern: tsc's parser reads a
+  // property name after `...`, so `{...{a}}` (TS1003) and `{...[a]}` (TS1005) have no parse. tsc
+  // also parses `...r: name` and `...r = init` (the object-binding-element shape is uniform; "rest
+  // can't have a property name / initializer" are checker errors, both parse-clean).
+  arm('rest', field('ellipsis', '...'), field('argument', alt(bindingIdentifier)), opt(':', field('element', BindingElement)), opt('=', field('value', Expr))),
 ]);
 
 const BindingElement = rule(() => [
