@@ -1,7 +1,7 @@
 import {
   rule, defineGrammar, left, right,
   op, prefix, postfix, sameLine,
-  sep, opt, many, many1, alt, not, ctx, treeSitterRelax, capExpr, atLevel, when, notLeftLeaf, withHoles, cooked,
+  sep, opt, many, many1, alt, not, ctx, treeSitterRelax, capExpr, atLevel, when, notLeftLeaf, withHoles, cooked, templateStart,
   arm, field,
   type Element,
 } from './src/api.ts';
@@ -128,7 +128,7 @@ const noCondTypes = (...items: Element[]) => ctx({ noCondType: true }, ...items)
 const TypeStart = rule($ => [
   alt(
     [notReserved, Ident], 'void', 'null', 'this', 'typeof', 'new', 'true', 'false', 'import', 'function',
-    String_, Number_, HexNumber, OctalNumber, BinaryNumber, BigInt_, Template,
+    String_, Number_, HexNumber, OctalNumber, BinaryNumber, BigInt_, templateStart(Template),
     '{', '[', '<', '|', '&', '*', '?', '!', '...',
   ),
   ['-', alt(Number_, HexNumber, OctalNumber, BinaryNumber, BigInt_)],
@@ -536,7 +536,7 @@ const startsExprNotBinary = alt(
 // A lone `<` only: `<` is scanned alone too (composeLt), and tsc's `<=`, `<<`, `<<=` are binary
 // operators that end it.
 const instantiationEnd = not(alt(
-  [not(alt('<=', '<<', '<<=')), '<'], '>', '>=', '>>', '>>=', '>>>', '>>>=', '+', '-', '(', Template,
+  [not(alt('<=', '<<', '<<=')), '<'], '>', '>=', '>>', '>>=', '>>>', '>>>=', '+', '-', '(', templateStart(Template),
   [sameLine, startsExprNotBinary],
 ));
 

@@ -805,7 +805,9 @@ type RuleExprNode =
   // `cooked`: on a template reference, and only there — every piece of a template matched at THIS
   // reference must have a cooked value (api.ts `cooked`): 'all', or 'substituted' (only an
   // interpolated template's pieces; a template without substitutions is not checked).
-  | { type: 'ref'; name: string; hole?: string; cooked?: 'all' | 'substituted' }
+  // `head`: on a template reference, and only there (api.ts `templateStart`) — the reference
+  // matches ONE token: the template token or an interpolated template's head; it has no `hole`.
+  | { type: 'ref'; name: string; hole?: string; cooked?: 'all' | 'substituted'; head?: true }
   | { type: 'quantifier'; body: RuleExpr; kind: '*' | '+' | '?' }
   // `ctx`: the equations of the grammar's context parameters for the body (api.ts `ctx`; the
   // spec's `[+Yield]` / `[~In]` at a reference): every parser parses the body with the named

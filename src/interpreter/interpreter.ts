@@ -1031,7 +1031,8 @@ export function createParser(grammar: Grammar) {
               const tmpl = parseTemplateExpr(expr.hole, expr.cooked);
               return tmpl ? [tmpl] : null;
             }
-            const leaf = matchToken(expr.name);
+            // templateStart: the one token a template begins with (the whole literal, or its head)
+            const leaf = matchToken(expr.name) ?? (expr.head ? matchToken('$templateHead') : null);
             return leaf ? [leaf] : null;
           }
           // Skip the rule entirely if the lookahead can't begin it (and it can't
