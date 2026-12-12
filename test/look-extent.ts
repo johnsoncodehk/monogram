@@ -128,7 +128,9 @@ function oracleSource(lib: string): string {
   const reruns = `const n = ${head === null ? `${iter}()` : `(e.head ? ${head} : ${iter})()`};`;
   // The functions the sites call, by row id (the key's low bits; the context word above them).
   const siteFns = [...lib.matchAll(/\b_site\((\w+), (\d+)(?:, (?:true|false))?\)/g)].map((m) => `${m[2]}: ${m[1]}`).join(', ');
-  const resets = [['_capped', 'false'], ['_form', '0'], ['_tail', 'false'], ['_suppressNext', 'null'], ['_suppressCur', 'null']].filter(([v]) => new RegExp(`\\nlet ${v}\\b`).test(lib)).map(([v, x]) => `${v} = ${x};`).join(' ');
+  const resets = [['_capped', 'false'], ['_form', '0'], ['_tail', 'false'], ['_suppressNext', 'null'], ['_suppressCur', 'null']].filter(([v]) => new RegExp(`\\nlet ${v}\\b`).test(lib)).map(([v, x]) => `${v} = ${x};`).join(' ')
+    // (the bracket check's cells are opened by every parse entry, runW: the oracle's own entries open them too)
+    + (/\nfunction bmOpen\(/.test(lib) ? ' bmOpen();' : '');
   // The entries of an accepted parse, read off the root's children: they partition the tokens, so an
   // entry runs from its first token to the next one's. Plan A: one child per iteration. Plan B: an
   // iteration starts at its loop token, a root leaf (the CST keeps it), and a first child that is a
