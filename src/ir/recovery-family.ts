@@ -17,7 +17,7 @@
 
 import { type Expr, type Fn, type Lowering, type RecordDecl, type Stmt, printFns } from './algo-ir.ts';
 import { RI_RB_LED, RB_EXTERNS_INTERP, REBIND_EXTERNS, rbBracketFn } from './rebind-family.ts';
-import { type ArenaIdPlan, type LexIdPlan, type ParserIR, prattTakesBp, ruleIdOf, tplHoleRules } from './parser-ir.ts';
+import { type ArenaIdPlan, type LexIdPlan, type ParserIR, DEPTH_LIMIT, DEPTH_QUANT, prattTakesBp, ruleIdOf, tplHoleRules } from './parser-ir.ts';
 import { REC_RD, REC_N_TOK, REC_N_BRACKET, REC_N_SEQ, REC_N_CAPPED, REC_N_PREFIX, REC_S_LIT, REC_S_COMP, REC_S_TOK, REC_S_TPLTOK, REC_S_RULE, REC_S_RULEBP, REC_S_STAR, REC_S_OPT, REC_S_SEP, REC_S_ALTLIT, REC_S_ALT, REC_S_LOOK, REC_S_AHEAD, REC_S_AHEADCTX, REC_S_SEQ, REC_S_SAMELINE, REC_S_CTX, REC_S_SHARED, REC_S_WHEN, REC_S_MK, REC_S_MKTEST, REC_S_FLAG, REC_S_ADJ, REC_S_LONGEST, REC_S_FOLLOW } from './parser-ir.ts';
 
 // txtOff / txtEnd (txt: a grammar with the tag repairs, hasTagRepairs; no other grammar has the fields): where a
@@ -41,15 +41,18 @@ export const diagRecord = (txt: boolean): RecordDecl => ({
 // that accepts a refused piece of a `cooked` template reference (riTplPiece; [q, q + 1) at its
 // backslash q, arg: the template token's kid); the strict parse's error at the farthest piece a
 // `cooked` reference refused (DK_TPLESC).
+// The nesting limit (parser-ir.ts DepthPlan): the strict parse's error at the token where the first
+// entry past the limit began; the repair of a scope whose attempts went past it, an `$error` over the
+// tokens the totality fallback skipped (riSkip), as DK_SKIP's but worded for the limit (DK_DEEP).
 // ONE number space: a diagnostic's kind and a repair-memory record's kind (RM_DIAGS layout below)
 // are the same numbers. Every diagnostic kind is below RK_WIN; a record below RK_WIN is a repair,
 // read back as the diagnostic of its own kind (repairDiag); the kinds from RK_WIN up are a passed
 // lookahead's windows, dropped before the repairs are read (riWinDrop), never a diagnostic.
 export const RECOVERY_KINDS = {
-  DK_MISS_LIT: 0, DK_MISS_TOK: 1, DK_SKIP: 2, DK_UNEXPECTED: 3, DK_EOF: 4, DK_LEFTOVER: 5, DK_MISS_RULE: 6, DK_UNTERM: 7, DK_BADESC: 8, DK_TPLESC: 9,
-  RK_WIN: 10, RK_SET: 11, RK_SETCTX: 12,
+  DK_MISS_LIT: 0, DK_MISS_TOK: 1, DK_SKIP: 2, DK_UNEXPECTED: 3, DK_EOF: 4, DK_LEFTOVER: 5, DK_MISS_RULE: 6, DK_UNTERM: 7, DK_BADESC: 8, DK_TPLESC: 9, DK_DEEP: 10,
+  RK_WIN: 11, RK_SET: 12, RK_SETCTX: 13,
 } as const;
-export const { DK_MISS_LIT, DK_MISS_TOK, DK_SKIP, DK_UNEXPECTED, DK_EOF, DK_LEFTOVER, DK_MISS_RULE, DK_UNTERM, DK_BADESC, DK_TPLESC, RK_WIN, RK_SET, RK_SETCTX } = RECOVERY_KINDS;
+export const { DK_MISS_LIT, DK_MISS_TOK, DK_SKIP, DK_UNEXPECTED, DK_EOF, DK_LEFTOVER, DK_MISS_RULE, DK_UNTERM, DK_BADESC, DK_TPLESC, DK_DEEP, RK_WIN, RK_SET, RK_SETCTX } = RECOVERY_KINDS;
 // Checked where every emission and gate loads this module: two kinds on one number, or a diagnostic
 // kind at or above RK_WIN (its repair would be dropped as a window), fails all of them.
 {
@@ -115,6 +118,7 @@ const diagMessageOf = (labels: DiagLabels, cooked: boolean, mk: MkIds | null): F
       ret({ k: 'cat', parts: [s("unexpected '"), { k: 'substr', s: v('src'), a: fld(v('d'), 'off'), b: fld(v('d'), 'arg') }, s("'")] }),
     ] },
     { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_EOF)), then: [ret(s('unexpected end of input'))] },
+    { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_DEEP)), then: [ret(s(`unexpected nesting: deeper than ${DEPTH_LIMIT} levels`))] },
     ...(cooked ? [{ k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_TPLESC)), then: [ret(s('invalid escape sequence in template'))] } as Stmt] : []),
     { k: 'let', name: 'text', ty: 'str', init: { k: 'cat', parts: [s("unexpected '"), { k: 'substr', s: v('src'), a: fld(v('d'), 'off'), b: fld(v('d'), 'end') }, s("'")] } },
     { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_LEFTOVER)), then: [ret({ k: 'cat', parts: [v('text'), s(' after successful parse')] })] },
@@ -143,9 +147,11 @@ const diagRelated: Fn = {
 const rejectDiagOf = (cooked: boolean, txt: boolean, diag = diagOf(txt)): Fn => ({
   name: 'rejectDiag',
   doc: '',
-  params: [{ name: 'toks', ty: 'toks' }, { name: 'pos', ty: 'idx' }, { name: 'entryOk', ty: 'bool' }, { name: 'look', ty: 'idx' }, ...(cooked ? [{ name: 'tf', ty: 'int' as const }, { name: 'tq', ty: 'int' as const }] : [])],
+  params: [{ name: 'toks', ty: 'toks' }, { name: 'pos', ty: 'idx' }, { name: 'entryOk', ty: 'bool' }, { name: 'look', ty: 'idx' }, ...(cooked ? [{ name: 'tf', ty: 'int' as const }, { name: 'tq', ty: 'int' as const }] : []), { name: 'deep', ty: 'int' }],
   ret: ['rec_Diag'],
   body: [
+    // past the nesting limit (deep: the token where the first entry past it began; -1: never)
+    { k: 'if', c: bin('ge', v('deep'), n(0)), then: [ret(diag(n(DK_DEEP), tok(v('deep'), 'off'), tok(v('deep'), 'end'), n(-1), n(-1)))] },
     ...(cooked ? [{ k: 'if', c: bin('and', bin('ge', v('tf'), n(0)), bin('ge', bin('add', v('tf'), n(1)), v('look'))), then: [ret(diag(n(DK_TPLESC), v('tq'), bin('add', v('tq'), n(1)), n(-1), n(-1)))] } as Stmt] : []),
     { k: 'let', name: 'relOff', ty: 'int', init: n(-1) },
     { k: 'let', name: 'relEnd', ty: 'int', init: n(-1) },
@@ -234,6 +240,16 @@ export const ENGINE_EXTERNS: Fn[] = [
   ext('enMiss', [['r', 'int']]),
   // The examined extent (one past the furthest token examined: lookEnd), and its reset to e.
   extR('enLookEnd', [], ['int']), ext('enLookSet', [['e', 'int']]),
+  // The nesting limit (parser-ir.ts DepthPlan), the native functions' count: w levels entered
+  // (false: past the limit, nothing entered, and every later entry fails until a reset) and left;
+  // the count reset to a parse's start (depth 0, nothing past the limit: where an attempt, an
+  // iteration or a probe starts from riTotal); the token where the first entry past the limit
+  // began since the reset (-1: none).
+  ext('enDepIn', [['w', 'int']], ['bool']), ext('enDepOut', [['w', 'int']]), ext('enDepReset', []), extR('enDeepAt', [], ['int']),
+  // The count's budget and room (the levels left before the slow path, and past it within the limit)
+  // read and set: a memo entry's reach (riMemo) is measured by handing a rule the levels left in
+  // DEPTH_QUANT steps, as a document's site does (target-ts.ts _site).
+  extR('enDepBud', [], ['int']), extR('enDepRoom', [], ['int']), ext('enDepSet', [['b', 'int'], ['r', 'int']]),
 ];
 // A rule with RdRule.pick (parser-ir.ts markPicks): its pick function (-2: no pair live; else the
 // winner of its candidates, -1 none, recognized natively), which enters a live frame that
@@ -282,7 +298,7 @@ export const TEXT_EXTERNS: Fn[] = [textExt('litText'), textExt('kindText'), text
 // (kinds from RK_WIN: RECOVERY_KINDS), dropped before the repairs are read (riWinDrop): a lookahead body's tokens
 // (RK_WIN, lo, hi: riWin), a token-set test's one token (RK_SET, p, set * 2 + is; RK_SETCTX, p, that
 // shifted left by the context bits, plus the context in force: riWinSet).
-export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_KEPT = 8, RM_WB = 9, RM_BARS = 10, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
+export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_DEEP = 8, RM_KEPT = 9, RM_LOW = 10, RM_WB = 11, RM_BARS = 12, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
 export const ST_CAPPED = 0, ST_FORM = 1, ST_TAIL = 2, ST_CTX = 3;
 // A markup grammar's element-name register (ContainerPlan; the index of the element's name token).
 export const ST_MK = 4;
@@ -632,6 +648,13 @@ const riTry = method('riTry', [['x', 'int'], ['d', 'int'], ['lst', 'bool'], ['pb
   ret(v('ok')),
 ]);
 const op = (k: number, body: Stmt[]): Stmt => if_(eq(v('op'), n(k)), body);
+// A counted call site of the nesting limit (parser-ir.ts DepthPlan; flag: the record's cell saying so)
+// as the native call site counts it: the level entered (past the limit: the call is not made, name
+// is false), the call's result in name, the level left.
+const lvCall = (flag: Expr, name: string, c: Expr): Stmt[] => [
+  let_(name, fls, 'bool'),
+  if_(or(not(flag), call('enDepIn', n(1))), [set(name, c), if_(flag, [run('enDepOut', n(1))])]),
+];
 const S1 = at(v('s'), 1), S2 = at(v('s'), 2), S3 = at(v('s'), 3), S1R = atR(v('s'), 1), S2R = atR(v('s'), 2), S3R = atR(v('s'), 3);
 // A body guard that refuses: a failure at the position, as the body's attempt would have been (a
 // plan with more guards records the same failures: the bars do not depend on the plan).
@@ -657,7 +680,7 @@ const CLOSES_EXTERNS: Fn[] = [ext('enClosesBefore', [['open', 'int'], ['close', 
 const tagCall = (mk: MkIds): Stmt[] => [
   let_('pt', call('enPos')),
   let_('tg', and(eq(S2, n(1)), gt(v('d'), n(0)), ne(rm(RM_REC), n(0)), gt(rm(RM_NB), n(0)), eq(call('enPeekLid'), n(mk.open))), 'bool'),
-  if_(not(v('tg')), [ret(call('riRule', S1, v('d')))]),
+  if_(not(v('tg')), [...lvCall(isT(v('s'), 3), 'o1', call('riRule', S1, v('d'))), ret(v('o1'))]),
   // An end tag (tagOpen, closeMarker) begins no element: with a bar in it, it is skipped or ends the list, untried.
   if_(call('riMkIsEnd', v('pt')), [
     let_('t0', call('riMkEndOk', v('pt'))),
@@ -668,7 +691,7 @@ const tagCall = (mk: MkIds): Stmt[] => [
   let_('th', call('enRmLen')),
   run('enRmSet', n(RM_FAIL), n(-1)),
   let_('kt', call('enMark')),
-  let_('ok', call('riRule', S1, v('d')), 'bool'),
+  ...lvCall(isT(v('s'), 3), 'ok', call('riRule', S1, v('d'))),
   let_('fe', rm(RM_FAIL)),
   let_('ee', n(-1)),
   let_('lb', call('enRm', add(n(RM_BARS - 1), rm(RM_NB)))),
@@ -687,9 +710,9 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
   let_('op', T(v('s'))),
   // (REC_S_LIT, REC_S_COMP, REC_S_TOK: riMatch)
   if_(bin('le', v('op'), n(REC_S_TOK)), [ret(or(call('riMatch', v('op'), S1), call('riMiss', v('op'), S1)))]),
-  op(REC_S_TPLTOK, [ret(or(call('enTok', S1), call('enTpl', S2)))]),
-  op(REC_S_RULE, mk ? tagCall(mk) : [ret(call('riRule', S1, v('d')))]),
-  op(REC_S_RULEBP, [ret(call('riOperand', S1, T(add(n(2), S1)), S2, v('d')))]),
+  op(REC_S_TPLTOK, [if_(call('enTok', S1), [ret(tru)]), ...lvCall(isT(v('s'), 3), 'ok', call('enTpl', S2)), ret(v('ok'))]),
+  op(REC_S_RULE, mk ? tagCall(mk) : [...lvCall(isT(v('s'), 3), 'ok', call('riRule', S1, v('d'))), ret(v('ok'))]),
+  op(REC_S_RULEBP, [...lvCall(isT(v('s'), 3), 'ok', call('riOperand', S1, T(add(n(2), S1)), S2, v('d'))), ret(v('ok'))]),
   // A repetition stops at a body that matches nothing (an interpreted loop drops a zero-width
   // iteration: termination T1); the native loop never meets one on input it accepts.
   // Recovering, an element that fails where a repair fires (riRep) may follow an extra token: the
@@ -927,7 +950,9 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
 
 // ── Pratt rules (record rec: parser-ir.ts recoveryTables, pratt) ──
 // The cells of a Pratt record: its header, then sections at offsets the header holds.
-const P_NUD_HOLE = 1, P_POST_HOLE = 2, P_POST_SAMELINE = 3, P_NUD_KEEP = 4, P_NUD_SET = 5, P_ARMS = 6, P_PRE = 7, P_BIN = 8, P_POST = 9, P_LED = 10, P_POST_TOK = 11;
+// P_LV_*: 1 when that implicit call is a counted site of the nesting limit (PrattRule.lv); a binary
+// operator's right operand: its row's cell 5 (PrattOpTables' lv).
+const P_NUD_HOLE = 1, P_POST_HOLE = 2, P_POST_SAMELINE = 3, P_LV_PRE = 4, P_LV_NUDTPL = 5, P_LV_POSTTPL = 6, P_NUD_KEEP = 7, P_NUD_SET = 8, P_ARMS = 9, P_PRE = 10, P_BIN = 11, P_POST = 12, P_LED = 13, P_POST_TOK = 14;
 const sec = (k: number): Expr => add(v('rec'), at(v('rec'), k));
 // The operand of an operator: the rule again at binding power bp, interpreted or native.
 const operand = (bp: Expr): Expr => ({ k: 'call', fn: 'riOperand', args: [v('r'), v('rec'), bp, v('d')] });
@@ -946,12 +971,15 @@ const riOp = method('riOp', [['tb', 'int'], ['w', 'int'], ['lid', 'int']], ['int
 // A NUD arm tried from `save` (its children from height c, mark k): riCand. fromTail: the arm's
 // node takes the capped flag its trailing operand left (PrattRule.nudSeqCapsFromTail), when true.
 // word: the match runs in the word (word & keep) | set, the one in force put back after (a NUD
-// template arm: PrattRule.nudTplCtx, the record's P_NUD_KEEP / P_NUD_SET).
+// template arm: PrattRule.nudTplCtx, the record's P_NUD_KEEP / P_NUD_SET). lv: the match is a counted
+// call site of the nesting limit (lvCall).
 const tplWord: [Expr, Expr] = [at(v('rec'), P_NUD_KEEP), at(v('rec'), P_NUD_SET)];
-const nudCand = (ok: Expr, form: Expr, tail: Expr, capped: Expr, fromTail?: Expr, word?: [Expr, Expr]): Stmt[] => [
+const nudCand = (ok: Expr, form: Expr, tail: Expr, capped: Expr, fromTail?: Expr, lv?: Expr, word?: [Expr, Expr]): Stmt[] => [
   let_('c', call('enSh')),
   let_('k', call('enMark')),
-  ...(word === undefined ? [let_('ok', ok, 'bool')] : [let_('c0', call('enSt', n(ST_CTX))), run('enCtxSet', word[0], word[1]), let_('ok', ok, 'bool'), run('enSetSt', n(ST_CTX), v('c0'))]),
+  ...(word === undefined ? [] : [let_('c0', call('enSt', n(ST_CTX))), run('enCtxSet', word[0], word[1])]),
+  ...(lv === undefined ? [let_('ok', ok, 'bool')] : lvCall(lv, 'ok', ok)),
+  ...(word === undefined ? [] : [run('enSetSt', n(ST_CTX), v('c0'))]),
   ...(fromTail === undefined ? [] : [let_('cp', capped), if_(and(fromTail, ne(call('enSt', n(ST_CAPPED)), n(0))), [set('cp', n(1))])]),
   run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), form, tail, fromTail === undefined ? capped : v('cp'), v('best')),
 ];
@@ -1066,8 +1094,8 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: 
       // An interpolated template: matched in the word the record holds for it (PrattRule.nudTplCtx), the
       // one in force put back after, as REC_S_CTX does.
       ...(cooked === null
-        ? [if_(and(isT(v('x'), 2), eq(v('kid'), T(n(1)))), nudCand(call('enTpl', at(v('rec'), P_NUD_HOLE)), n(0), n(0), n(0), undefined, tplWord))]
-        : [if_(and(ge(at(v('x'), 2), n(1)), eq(v('kid'), T(n(1)))), nudCand(call('riTpl', at(v('rec'), P_NUD_HOLE), v('save'), at(v('x'), 2)), n(0), n(0), n(0), undefined, tplWord))]),
+        ? [if_(and(isT(v('x'), 2), eq(v('kid'), T(n(1)))), nudCand(call('enTpl', at(v('rec'), P_NUD_HOLE)), n(0), n(0), n(0), undefined, isT(v('rec'), P_LV_NUDTPL), tplWord))]
+        : [if_(and(ge(at(v('x'), 2), n(1)), eq(v('kid'), T(n(1)))), nudCand(call('riTpl', at(v('rec'), P_NUD_HOLE), v('save'), at(v('x'), 2)), n(0), n(0), n(0), undefined, isT(v('rec'), P_LV_NUDTPL), tplWord))]),
       inc('x', n(3)),
     ], [
       if_(eq(v('tag'), n(REC_N_PREFIX)), [
@@ -1078,7 +1106,7 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: 
           let_('c', call('enSh')),
           let_('k', call('enMark')),
           run('enLeafOp'),
-          let_('ok', operand(at(v('p'), 1)), 'bool'),
+          ...lvCall(isT(v('rec'), P_LV_PRE), 'ok', operand(at(v('p'), 1))),
           // An operand that is not the target the operator requires fails the whole Pratt call.
           if_(and(v('ok'), isT(v('p'), 2), ne(call('enSt', n(ST_FORM)), n(0))), [
             undo('k'), run('enSetSt', n(ST_CAPPED), n(0)), ret(fls, n(0)),
@@ -1212,7 +1240,8 @@ const riBpOf = (rebind: boolean, whole: boolean): Fn => method('riBpIn', [['r', 
     ]),
     if_(and(not(v('prog')), eq(v('tc'), n(0)), call('riIn', sec(P_POST_TOK), v('kid'))), [run('enLeafKid'), ...finLed(n(0))]),
     if_(and(not(v('prog')), eq(v('tc'), n(0)), ge(at(v('rec'), P_POST_HOLE), n(0)), eq(v('kid'), T(n(1)))), [
-      if_(call('enTpl', at(v('rec'), P_POST_HOLE)), finLed(n(0))),
+      ...lvCall(isT(v('rec'), P_LV_POSTTPL), 'okt', call('enTpl', at(v('rec'), P_POST_HOLE))),
+      if_(v('okt'), finLed(n(0))),
     ]),
     if_(not(v('prog')), [
       let_('q', call('riOp', sec(P_POST), n(3), v('lid'))),
@@ -1223,13 +1252,14 @@ const riBpOf = (rebind: boolean, whole: boolean): Fn => method('riBpIn', [['r', 
     ]),
     if_(not(v('prog')), [
       let_('opl', call('enOpLid')),
-      let_('b', call('riOp', sec(P_BIN), n(5), v('opl'))),
+      let_('b', call('riOp', sec(P_BIN), n(6), v('opl'))),
       if_(or(lt(v('b'), n(0)), bin('le', at(v('b'), 1), v('minBp'))), [brk]),
       if_(or(and(isT(v('b'), 3), ne(v('fm'), n(0))), and(isT(v('b'), 4), eq(v('fm'), n(2)))), [ret(fls)]),
       // (a mark, not a cut: an operand that fails may have recorded repairs, which go with it)
       let_('kb', call('enMark')),
       run('enLeafOpN'),
-      if_(not(operand(at(v('b'), 2))), [undo('kb'), brk]),
+      ...lvCall(isT(v('b'), 5), 'okr', operand(at(v('b'), 2))),
+      if_(not(v('okr')), [undo('kb'), brk]),
       run('enUnmark', v('kb')),
       ...finLed(n(1), false),
       // A capped right operand caps this node: it returns at once, still capped (PrattLowering.binary).
@@ -1262,6 +1292,17 @@ const riBpOf = (rebind: boolean, whole: boolean): Fn => method('riBpIn', [['r', 
 // interpreted frame would be strict there, and strict ≡ native); otherwise it is undone and
 // interpreted. A frame that failed is interpreted, so a failure's position is known.
 const INF = 1 << 30;
+/** The rule frames the recovery interpreter runs below a scope's start: its calls past them run
+ *  natively (riRule at d = 0), so the native stack, not the interpreter's (several times larger per
+ *  level), holds deep text. A failure deeper than this below the scope's start is repaired at the
+ *  frame this deep (the native rule there fails whole). parseInterpreted's depth is the same bound
+ *  for the gates. Why 125 (measured over every recovery gate's inputs and the edit fuzz, the
+ *  interpreter unbounded; the landing of land/engine-depth-limit): the only inputs that run more than
+ *  83 frames are the nesting-limit cases past DEPTH_LIMIT (parser-ir.ts), whose result is the
+ *  nesting diagnostic by design; every other input stays at or below 83 (html, 40 unclosed elements),
+ *  the edit fuzz at or below 44, so 125 = 1.5 x 83. The interpreted frames share the stack with the
+ *  native levels: DEPTH_LIMIT is measured with these 125 frames on it. */
+export const RI_LEVELS = 125;
 const rm = (i: number): Expr => call('enRm', n(i));
 // Cells [a, b) of the repair memory removed (the cells after them moved down).
 const riRmDrop = method('riRmDrop', [['a', 'int'], ['b', 'int']], [], [
@@ -1457,7 +1498,7 @@ const riErrTokOf = (relex: boolean): Fn => method('riErrTok', [['p', 'int']], ['
   ...(relex ? [let_('xl', call('enPeekLid')), if_(not(call('riLexOk', v('xl'), v('p'), n(1))), [run('riFail', v('p')), ret(fls)])] : []),
   let_('c', call('enSh')),
   run('enLeafKid'),
-  run('riErrNode', v('c'), v('p')),
+  run('riErrNode', v('c'), v('p'), n(DK_SKIP)),
   let_('nl', call('enPeekLid')),
   let_('nk', call('enPeekKid')),
   if_(not(call('riWinOk', v('p'), v('nl'), v('nk'))), [run('riFail', v('p')), ret(fls)]),
@@ -1471,9 +1512,9 @@ const riErrTokOf = (relex: boolean): Fn => method('riErrTok', [['p', 'int']], ['
   ret(tru),
 ]);
 // An `$error` node over the leaves from height c, the tokens from p to the position, and its repair.
-const riErrNode = method('riErrNode', [['c', 'int'], ['p', 'int']], [], [
+const riErrNode = method('riErrNode', [['c', 'int'], ['p', 'int'], ['kind', 'int']], [], [
   run('enFinLed', T(TR(0)), v('c'), n(0), v('p')),
-  run('enRmPush', n(DK_SKIP)), run('enRmPush', v('p')), run('enRmPush', call('enPos')),
+  run('enRmPush', v('kind')), run('enRmPush', v('p')), run('enRmPush', call('enPos')),
 ]);
 // A zero-width node of rule r at the position, and its repair (kind, the node's offset, arg). The
 // offset is the node's, not a token index: at the end of a capped operand's tokens (a re-bind's
@@ -1678,7 +1719,7 @@ const riMkTagDo = method('riMkTagDo', [['p0', 'int']], [], [
   let_('x', bin('shr', v('xe'), n(1))),
   let_('c', call('enSh')),
   while_(lt(call('enPos'), sub(v('xe'), v('x'))), [run('enLeafKid')]),
-  run('riErrNode', v('c'), v('p0')),
+  run('riErrNode', v('c'), v('p0'), n(DK_SKIP)),
   ret(),
 ]);
 // Native-first (recovering only): rule r (bp < 0) or Pratt rule r at bp, natively; kept when it
@@ -1721,6 +1762,8 @@ const riFrameInOf = (whole: boolean): Fn => method('riFrameIn', [['r', 'int'], [
 ]);
 const riFrameOf = (whole: boolean): Fn => { const frame = frameOf(whole); return method('riFrame', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool'], [
   if_(eq(rm(RM_REC), n(0)), [ret(frame)]),
+  // the least d a frame entered (RM_LOW: riMemo, where a run's interpreted frames reached RI_LEVELS)
+  if_(lt(v('d'), rm(RM_LOW)), [run('enRmSet', n(RM_LOW), v('d'))]),
   let_('p', call('enPos')),
   let_('sp', rm(RM_SP)),
   let_('sd', rm(RM_SD)),
@@ -1743,13 +1786,13 @@ const riUnitOf = (whole: boolean): Fn => method('riUnit', [['el', 'int'], ['upto
     // The entry rule as riRule takes it (native first, then its frame), the frame the scope's entry (own 1).
     let_('e', T(TR(2))),
     let_('ok', call('riNat', v('e'), n(-1)), 'bool'),
-    if_(not(v('ok')), [set('ok', call('riFrame', v('e'), T(add(n(2), v('e'))), n(0), n(INF - 1), n(1)))]),
+    if_(not(v('ok')), [set('ok', call('riFrame', v('e'), T(add(n(2), v('e'))), n(0), n(RI_LEVELS - 1), n(1)))]),
     if_(and(v('ok'), ge(call('enPeekKid'), n(0))), [run('riFail', call('enPos')), ret(fls)]),
     ret(v('ok')),
-  ] : [ret(and(call('riRule', T(TR(2)), n(INF)), lt(call('enPeekKid'), n(0))))]),
+  ] : [ret(and(call('riRule', T(TR(2)), n(RI_LEVELS)), lt(call('enPeekKid'), n(0))))]),
   while_(tru, [
     let_('p0', call('enPos')),
-    if_(not(call('riStep', v('el'), n(INF))), [ret(fls)]),
+    if_(not(call('riStep', v('el'), n(RI_LEVELS))), [ret(fls)]),
     let_('p1', call('enPos')),
     if_(bin('le', v('p1'), v('p0')), [ret(fls)]),
     if_(gt(v('p1'), v('upto')), [ret(tru)]),
@@ -1773,8 +1816,12 @@ const riAttempts = method('riAttempts', [['el', 'int'], ['upto', 'int']], ['bool
     run('enRmSet', n(RM_ATT), add(rm(RM_ATT), n(1))),
     if_(gt(sub(rm(RM_ATT), v('a0')), rm(RM_AMAX)), [run('enRmSet', n(RM_AMAX), sub(rm(RM_ATT), v('a0')))]),
     let_('k', call('enMark')),
-    if_(call('riUnit', v('el'), v('upto')), [run('enUnmark', v('k')), ret(tru)]),
+    run('enDepReset'),
+    // (an attempt that went past the nesting limit failed, whatever it matched, and the scope's
+    // attempts end: a bar repairs no depth; its fallback's `$error` says so, RM_DEEP)
+    if_(and(call('riUnit', v('el'), v('upto')), lt(call('enDeepAt'), n(0))), [run('enUnmark', v('k')), ret(tru)]),
     undo('k'),
+    if_(ge(call('enDeepAt'), n(0)), [run('enRmSet', n(RM_DEEP), call('enDeepAt')), brk]),
     let_('g', rm(RM_FAIL)),
     let_('f', v('g')),
     if_(and(v('kx'), lt(v('kb'), n(0)), gt(rm(RM_KEPT), v('f'))), [set('f', rm(RM_KEPT))]),
@@ -1799,23 +1846,28 @@ const riAttempts = method('riAttempts', [['el', 'int'], ['upto', 'int']], ['bool
 // top-level entry el parses strictly (one that can begin one: FIRST signature sync, -1 unknown;
 // el < 0: every token left) become one `$error` node and its repair. At the end of input: an
 // `$error` node with no children.
+// The scope's attempts went past the nesting limit (RM_DEEP): the node's repair is DK_DEEP; each
+// probe is a strict parse of its own (the count reset), and one that went past the limit matched nothing.
 const riSkip = method('riSkip', [['el', 'int'], ['sync', 'int']], [], [
   let_('p0', call('enPos')),
   let_('c', call('enSh')),
+  let_('kind', n(DK_SKIP)),
+  if_(ge(rm(RM_DEEP), n(0)), [set('kind', n(DK_DEEP)), run('enRmSet', n(RM_DEEP), n(-1))]),
   if_(lt(call('enPeekKid'), n(0)), [run('riRepNode', T(TR(0)), n(DK_SKIP), n(0)), ret()]),
   run('enLeafKid'),
   while_(ge(call('enPeekKid'), n(0)), [
     if_(and(ge(v('el'), n(0)), or(lt(v('sync'), n(0)), call('riSig', v('sync')))), [
       let_('p1', call('enPos')),
       let_('k', call('enMark')),
+      run('enDepReset'),
       let_('ok', call('riStep', v('el'), n(0)), 'bool'),
       let_('p2', call('enPos')),
       undo('k'),
-      if_(and(v('ok'), gt(v('p2'), v('p1'))), [brk]),
+      if_(and(v('ok'), gt(v('p2'), v('p1')), lt(call('enDeepAt'), n(0))), [brk]),
     ]),
     run('enLeafKid'),
   ]),
-  run('riErrNode', v('c'), v('p0')),
+  run('riErrNode', v('c'), v('p0'), v('kind')),
 ]);
 // The total parse from the first token: the entry rule's node over every top-level entry (each
 // parsed by its attempts, or skipped), or over the whole input; its repairs in the repair memory
@@ -1828,8 +1880,12 @@ const riSkip = method('riSkip', [['el', 'int'], ['sync', 'int']], [], [
 // parse; it adopts the entry's old row or makes its row): that is attempt 0 of riAttempts when it
 // matches (no bar: no repair fires, the interpreter is the strict one, which builds what the
 // native rule builds), counted as one attempt; when it does not, riAttempts runs as it would have.
-const riIter = method('riIter', [['p', 'int']], ['bool'], [
+// (k: the mark riTotal took before it; an iteration that went past the nesting limit matched
+// nothing, whatever it consumed: undone to k)
+const riIter = method('riIter', [['p', 'int'], ['k', 'int']], ['bool'], [
+  run('enDepReset'),
   if_(not(call('enIter', v('p'))), [ret(fls)]),
+  if_(ge(call('enDeepAt'), n(0)), [run('enReset', v('k')), ret(fls)]),
   run('enRmSet', n(RM_ATT), add(rm(RM_ATT), n(1))),
   ret(tru),
 ]);
@@ -1856,6 +1912,7 @@ const riWbAdv = method('riWbAdv', [['p', 'int'], ['l', 'int']], [], [
 const riTotal = method('riTotal', [], [], [
   run('enRmSet', n(RM_REC), n(1)),
   run('enRmSet', n(RM_ATT), n(0)),
+  run('enRmSet', n(RM_DEEP), n(-1)),
   let_('entry', T(TR(2))),
   let_('el', R(TR(3))),
   let_('sync', R(TR(4))),
@@ -1867,8 +1924,9 @@ const riTotal = method('riTotal', [], [], [
     while_(ge(call('enPeekKid'), n(0)), [
       let_('p', call('enPos')),
       let_('k', call('enMark')),
+      run('enRmSet', n(RM_DEEP), n(-1)),
       let_('l', call('enRmLen')),
-      if_(or(call('riIter', v('p')), call('riAttempts', v('el'), v('p'))), [
+      if_(or(call('riIter', v('p'), v('k')), call('riAttempts', v('el'), v('p'))), [
         if_(ge(v('pp'), n(0)), [run('enMarkDrop', n(0))]),
         set('pp', v('p')),
         run('riWbAdv', v('p'), v('l')),
@@ -1902,7 +1960,7 @@ const repairDiagOf = (cooked: boolean, mk: MkIds | null, diag = diagOf(mk !== nu
   params: [{ name: 'toks', ty: 'toks' }, { name: 'kind', ty: 'int' }, { name: 't', ty: 'idx' }, { name: 'arg', ty: 'int' }],
   ret: ['rec_Diag'],
   body: [
-    if_(eq(v('kind'), n(DK_SKIP)), [
+    if_(or(eq(v('kind'), n(DK_SKIP)), eq(v('kind'), n(DK_DEEP))), [
       if_(gt(v('arg'), n(0)), [
         // Named by the first token with a width, the skip's or after it (a zero-width token has no
         // text to show); with none, the tokens end there: the end-of-input wording (arg = off).
@@ -1952,9 +2010,14 @@ const MO_ATT = 0, MO_DEPTH = 1, MO_HEADS = 2, MO_LOG = 6, MO_NB = 1 << MO_LOG;
 const ME_NEXT = 0, ME_R = 1, ME_P = 2, ME_TN = 3, ME_PROBE = 4, ME_SD = 5, ME_CTX = 6, ME_MK = 7, ME_NS = 8, ME_NW = 9, ME_KEY = 10;
 // The outcome: 1 matched (kept in a measure pass only), 0 failed and left the parse as it found it, 2
 // failed otherwise (a measure pass only); where it ended; its farthest failure; its examined extent
-// (from 0); the context word and the element-name register it left; the number of its repair-memory
+// (from 0); the context word and the element-name register it left; MO_REACH: the levels of the
+// nesting limit the run reached below the rule's entry (an upper bound, in DEPTH_QUANT steps: riMemo;
+// the entry is read back only where that many levels are left); the number of its repair-memory
 // cells; its farthest kept extent (riKept: RM_KEPT from nothing); its repair-memory cells.
-const MO_OK = 0, MO_END = 1, MO_FAIL = 2, MO_LOOK = 3, MO_CTX = 4, MO_MK = 5, MO_NC = 6, MO_KEPT = 7, MO_CELLS = 8;
+// MO_FLOOR: how far its interpreted frames went below the entry (RI_LEVELS): u >= 1, the frames
+// below it, when none reached d = 0 (the entry is read back at any d > u: interpreted the same), else
+// -d (a frame at d = 0 ran its calls natively: read back only at the same d).
+const MO_OK = 0, MO_END = 1, MO_FAIL = 2, MO_LOOK = 3, MO_CTX = 4, MO_MK = 5, MO_REACH = 6, MO_FLOOR = 7, MO_NC = 8, MO_KEPT = 9, MO_CELLS = 10;
 const mo = (i: Expr): Expr => call('enMo', i);
 const moPush = (x: Expr): Stmt => run('enMoSet', call('enMoLen'), x);
 // The low two bits of a record's predictive cell (4 more: a rule of ParserIR.memo).
@@ -2047,8 +2110,8 @@ const riMoWin = method('riMoWin', [['i', 'int'], ['p', 'int']], ['bool'], [
 //   attempt    RM_ATT (the memo holds one attempt's: riMoAtt): its bars, read by riBarIn;
 //   windows    the repair memory's windows open at p (riMoWin), in order: riWinOk, riSupLit, riInWin
 //              and riErrTok read windows at tokens from p on, and riErrTok copies a token-set window.
-// Not keys: d (read only as d <= 0; while recovering every d is INF - 1 or more less the nesting depth,
-// and riRule asks the memo only for d > 0); the repairs and windows not open at p (no read inside the
+// Not keys: d (read only as d <= 0, where a call runs natively: an entry carries how far its frames
+// went, MO_FLOOR, and is read back only at a d where they go the same: riMoFloorOk); the repairs and windows not open at p (no read inside the
 // rule reaches them: riRepN and riRmDrop start at the rule's own frames' cells); RM_FAIL (only
 // riTailOk reads it, in the scope's entry, own >= 1, never a frame riRule enters); the capped flag,
 // form and tail (each read follows the write of a Pratt call inside the rule, and after a failure no
@@ -2058,14 +2121,16 @@ const riMoWin = method('riMoWin', [['i', 'int'], ['p', 'int']], ['bool'], [
 // only inside one; a failure that left the parse as it found it, anywhere in the attempt.
 const keyPs: [string, Ty0][] = [['r', 'int'], ['p', 'int'], ['tn', 'int'], ['pr', 'int'], ['sd', 'int'], ['cx', 'int'], ['mk', 'int']];
 const keyArgs = keyPs.map(([k]) => v(k));
-const riMoFindOf = (markup: boolean): Fn => method('riMoFind', [...keyPs, ['any', 'bool']], ['int'], [
+const riMoFindOf = (markup: boolean): Fn => method('riMoFind', [...keyPs, ['any', 'bool'], ['d', 'int']], ['int'], [
   let_('hc', call('riMoHead', v('p'), v('r'))),
   if_(ne(mo(v('hc')), rm(RM_ATT)), [ret(n(-1))]),
   let_('ln', call('enRmLen')),
   let_('e', mo(add(v('hc'), n(1)))),
   while_(ge(v('e'), n(0)), [
     if_(and(eq(mo(add(v('e'), n(ME_R))), v('r')), eq(mo(add(v('e'), n(ME_P))), v('p')), eq(mo(add(v('e'), n(ME_TN))), v('tn')), eq(mo(add(v('e'), n(ME_PROBE))), v('pr')),
-      eq(mo(add(v('e'), n(ME_SD))), v('sd')), eq(mo(add(v('e'), n(ME_CTX))), v('cx')), eq(mo(add(v('e'), n(ME_MK))), v('mk')), or(v('any'), eq(mo(outAt(v('e'))), n(0)))), [
+      eq(mo(add(v('e'), n(ME_SD))), v('sd')), eq(mo(add(v('e'), n(ME_CTX))), v('cx')), eq(mo(add(v('e'), n(ME_MK))), v('mk')), or(v('any'), eq(mo(outAt(v('e'))), n(0))),
+      bin('le', mo(add(outAt(v('e')), n(MO_REACH))), add(call('enDepBud'), call('enDepRoom'))),
+      call('riMoFloorOk', mo(add(outAt(v('e')), n(MO_FLOOR))), v('d'))), [
       let_('ns', mo(add(v('e'), n(ME_NS)))),
       let_('same', tru, 'bool'),
       ...(markup ? [
@@ -2091,10 +2156,15 @@ const riMoFindOf = (markup: boolean): Fn => method('riMoFind', [...keyPs, ['any'
   ]),
   ret(n(-1)),
 ]);
+// Whether an entry whose frames went fl below it (MO_FLOOR) is read back at d: interpreted the same.
+const riMoFloorOk = method('riMoFloorOk', [['fl', 'int'], ['d', 'int']], ['bool'], [
+  if_(lt(v('fl'), n(0)), [ret(eq(v('d'), sub(n(0), v('fl'))))]),
+  ret(gt(v('d'), v('fl'))),
+]);
 // Rule r entered at p under the key's scalars gave outcome st (MO_OK), ending at the position, with
 // the farthest failure f, the examined extent lk and the kept extent kf (from nothing), its repairs and windows the
 // cells from len0: kept, first in its chain.
-const riMoKeepOf = (markup: boolean): Fn => method('riMoKeep', [...keyPs, ['len0', 'int'], ['st', 'int'], ['f', 'int'], ['lk', 'int'], ['kf', 'int']], [], [
+const riMoKeepOf = (markup: boolean): Fn => method('riMoKeep', [...keyPs, ['len0', 'int'], ['st', 'int'], ['f', 'int'], ['lk', 'int'], ['h', 'int'], ['fl', 'int'], ['kf', 'int']], [], [
   let_('e', call('enMoLen')),
   let_('hc', call('riMoHead', v('p'), v('r'))),
   let_('nx', n(-1)),
@@ -2113,7 +2183,7 @@ const riMoKeepOf = (markup: boolean): Fn => method('riMoKeep', [...keyPs, ['len0
   run('enMoSet', add(v('e'), n(ME_NW)), v('nw')),
   let_('cx1', call('enSt', n(ST_CTX))),
   let_('mk1', markup ? call('enSt', n(ST_MK)) : n(0)),
-  moPush(v('st')), moPush(call('enPos')), moPush(v('f')), moPush(v('lk')), moPush(v('cx1')), moPush(v('mk1')),
+  moPush(v('st')), moPush(call('enPos')), moPush(v('f')), moPush(v('lk')), moPush(v('cx1')), moPush(v('mk1')), moPush(v('h')), moPush(v('fl')),
   let_('ln', call('enRmLen')),
   moPush(sub(v('ln'), v('len0'))),
   moPush(v('kf')),
@@ -2125,8 +2195,12 @@ const riMoKeepOf = (markup: boolean): Fn => method('riMoKeep', [...keyPs, ['len0
 // Entry e's outcome read back: the position where the rule ended (a match), its farthest failure and
 // examined extent (maxima, as riFail and the engine keep them), the context word and register it
 // left, its repairs and windows; whether it matched.
-const riMoReplayOf = (markup: boolean): Fn => method('riMoReplay', [['e', 'int']], ['bool'], [
+const riMoReplayOf = (markup: boolean): Fn => method('riMoReplay', [['e', 'int'], ['d', 'int']], ['bool'], [
   let_('o', outAt(v('e'))),
+  let_('fl', mo(add(v('o'), n(MO_FLOOR)))),
+  let_('lw', n(0)),
+  if_(gt(v('fl'), n(0)), [set('lw', sub(v('d'), v('fl')))]),
+  if_(lt(v('lw'), rm(RM_LOW)), [run('enRmSet', n(RM_LOW), v('lw'))]),
   let_('ok', eq(mo(add(v('o'), n(MO_OK))), n(1)), 'bool'),
   if_(v('ok'), [run('enSetPos', mo(add(v('o'), n(MO_END))))]),
   run('riFail', mo(add(v('o'), n(MO_FAIL)))),
@@ -2156,8 +2230,8 @@ const riMemoOf = (verify: boolean, markup: boolean, measure: boolean): Fn => met
   if_(eq(rm(RM_SP), v('p')), [set('sd', rm(RM_SD))]),
   let_('cx', call('enSt', n(ST_CTX))),
   let_('mk', markup ? call('enSt', n(ST_MK)) : n(0)),
-  let_('e', call('riMoFind', ...keyArgs, v('msr'))),
-  if_(ge(v('e'), n(0)), [...(verify ? [run('riMoCheck', v('r'), v('d'), v('e'))] : []), ret(call('riMoReplay', v('e')))]),
+  let_('e', call('riMoFind', ...keyArgs, v('msr'), v('d'))),
+  if_(ge(v('e'), n(0)), [...(verify ? [run('riMoCheck', v('r'), v('d'), v('e'))] : []), ret(call('riMoReplay', v('e'), v('d')))]),
   let_('len0', call('enRmLen')),
   let_('sh0', call('enSh')),
   let_('tb0', call('enTn')),
@@ -2167,7 +2241,23 @@ const riMemoOf = (verify: boolean, markup: boolean, measure: boolean): Fn => met
   run('enRmSet', n(RM_FAIL), n(-1)),
   run('enRmSet', n(RM_KEPT), n(-1)),
   run('enLookSet', n(0)),
+  // The nesting limit: the run gets the levels left, rr, handed out DEPTH_QUANT at a time (the
+  // engine's slow path), so the budget it ends with, h, bounds the levels it reached; then the budget
+  // is what it was (or h, the levels handed out). A run that went past the limit is not kept.
+  let_('b0', call('enDepBud')),
+  let_('rr', add(v('b0'), call('enDepRoom'))),
+  let_('dk', lt(call('enDeepAt'), n(0)), 'bool'),
+  if_(v('dk'), [let_('nb', v('rr')), if_(gt(v('nb'), n(DEPTH_QUANT)), [set('nb', n(DEPTH_QUANT))]), run('enDepSet', v('nb'), sub(v('rr'), v('nb')))]),
+  let_('lw0', rm(RM_LOW)),
+  run('enRmSet', n(RM_LOW), n(INF)),
   let_('ok', call('riRuleFr', v('r'), v('d')), 'bool'),
+  // RI_LEVELS: the frames the run went below the entry (MO_FLOOR), then the least d again
+  let_('lw', rm(RM_LOW)),
+  let_('fl', sub(v('d'), v('lw'))),
+  if_(le0('lw'), [set('fl', sub(n(0), v('d')))]),
+  if_(lt(v('lw0'), v('lw')), [run('enRmSet', n(RM_LOW), v('lw0'))]),
+  let_('h', call('enDepBud')),
+  if_(lt(call('enDeepAt'), n(0)), [let_('nb2', v('b0')), if_(gt(v('h'), v('nb2')), [set('nb2', v('h'))]), run('enDepSet', v('nb2'), sub(v('rr'), v('nb2')))], [set('dk', fls)]),
   let_('f', rm(RM_FAIL)),
   let_('kf', rm(RM_KEPT)),
   run('riFail', v('f0')),
@@ -2178,7 +2268,7 @@ const riMemoOf = (verify: boolean, markup: boolean, measure: boolean): Fn => met
   if_(v('ok'), [set('st', n(1))], [
     if_(and(eq(call('enPos'), v('p')), eq(call('enSh'), v('sh0')), eq(call('enRmLen'), v('len0')), eq(call('enTn'), v('tb0'))), [set('st', n(0))]),
   ]),
-  if_(or(v('msr'), eq(v('st'), n(0))), [run('riMoKeep', ...keyArgs, v('len0'), v('st'), v('f'), v('x'), v('kf'))]),
+  if_(and(v('dk'), or(v('msr'), eq(v('st'), n(0)))), [run('riMoKeep', ...keyArgs, v('len0'), v('st'), v('f'), v('x'), v('h'), v('fl'), v('kf'))]),
   ret(v('ok')),
 ]);
 // (verify) Entry e, found for rule r at the position: the rule interpreted again under a mark gives
@@ -2197,7 +2287,9 @@ const riMoCheckOf = (markup: boolean): Fn => method('riMoCheck', [['r', 'int'], 
   run('enLookSet', n(0)),
   let_('len0', call('enRmLen')),
   let_('oi', n(0)),
+  let_('lw0', rm(RM_LOW)),
   if_(call('riRuleFr', v('r'), v('d')), [set('oi', n(1))]),
+  run('enRmSet', n(RM_LOW), v('lw0')),
   let_('o', outAt(v('e'))),
   let_('st', mo(add(v('o'), n(MO_OK)))),
   let_('o1', n(0)),
@@ -2233,7 +2325,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // `measure` (RecoveryTables.measure): measure, then build, with its memo; `verify`: every kept outcome
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false): Fn[] {
-  return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasure] : []), riMoAtt, riMoHead, riMoWin, riMoFindOf(markup !== null), riMoKeepOf(markup !== null), riMoReplayOf(markup !== null), riMemoOf(verify, markup !== null, measure), ...(verify ? [riMoCheckOf(markup !== null)] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0, follow), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked, bounded), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
+  return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasure] : []), riMoAtt, riMoHead, riMoWin, riMoFloorOk, riMoFindOf(markup !== null), riMoKeepOf(markup !== null), riMoReplayOf(markup !== null), riMemoOf(verify, markup !== null, measure), ...(verify ? [riMoCheckOf(markup !== null)] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0, follow), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked, bounded), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
     riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKept, riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riWbAdv, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(bounded ? CLOSES_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, ...RI_RB_LED, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }

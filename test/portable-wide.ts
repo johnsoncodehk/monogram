@@ -3,9 +3,10 @@
 // of test262 through every runner, against the interpreter.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createParser } from '../src/interpreter/interpreter.ts';
+import { RI_LEVELS } from '../src/ir/recovery-family.ts';
 import { canon, cstInOracleForm, ECMASCRIPT, errText, finish, gate, prepareAll, selectedCases, type Case, type Runner } from './portable-harness.ts';
-// Every rule level interpreted (test/portable-recovery.ts INTERP_ALL).
-const INTERP_ALL = 1 << 30;
+// Every rule level the recovery interpreter runs interpreted (test/portable-recovery.ts INTERP_ALL).
+const INTERP_ALL = RI_LEVELS;
 
 // ── The wide class: the pinned external corpora, WHOLE, every runner ≡ the interpreter ──
 // The parity corpus holds what the grammar derives and what someone wrote down; the interpreter is

@@ -39,6 +39,9 @@ const nest = (d: number, open: (i: number) => string, close: string, inner = stm
   for (let i = 0; i < d; i++) s = `${open(i)}\n${s}\n${close}`;
   return s + '\n';
 };
+// JavaScript's module items stand only at the top level (16.2 ModuleItem), so an exported construct
+// nests as itself below its outermost level: `e` is `'export '` there and `''` below.
+const nestExported = (d: number, open: (i: number, e: string) => string, close: string): string => nest(d, (i) => open(i, i === d - 1 ? 'export ' : ''), close);
 const wrap = (d: number, open: string, close: string, inner: string): string => `${open.repeat(d)}${inner}${close.repeat(d)}`;
 const TS_CONSTRUCTS: Record<string, (d: number) => string> = {
   'export namespace': (d) => nest(d, (i) => `export namespace N${i} {`, '}'),
@@ -199,16 +202,16 @@ const JS_CONSTRUCTS: Record<string, (d: number) => string> = {
   'decorated method': (d) => nest(d, (i) => `class C${i} { @dec m${i}() {`, '} }'),
   'decorated field': (d) => nest(d, (i) => `class C${i} { @dec m${i} = () => {`, '} }'),
   'decorated class expression': (d) => nest(d, (i) => `const K${i} = @dec class { m${i}() {`, '} };'),
-  'decorated export class': (d) => nest(d, (i) => `@dec export class C${i} { m${i}() {`, '} }'),
-  'export decorated class': (d) => nest(d, (i) => `export @dec class C${i} { m${i}() {`, '} }'),
-  'export default decorated class': (d) => nest(d, (i) => `export default @dec class C${i} { m${i}() {`, '} }'),
-  'decorated export default class': (d) => nest(d, (i) => `@dec export default class C${i} { m${i}() {`, '} }'),
-  'export class': (d) => nest(d, (i) => `export class C${i} { m${i}() {`, '} }'),
-  'export default class': (d) => nest(d, (i) => `export default class C${i} { m${i}() {`, '} }'),
-  'export function': (d) => nest(d, (i) => `export function f${i}() {`, '}'),
-  'export async function': (d) => nest(d, (i) => `export async function f${i}() {`, '}'),
-  'export default function': (d) => nest(d, (i) => `export default function f${i}() {`, '}'),
-  'export const': (d) => nest(d, (i) => `export const g${i} = () => {`, '};'),
+  'decorated export class': (d) => nestExported(d, (i, e) => `@dec ${e}class C${i} { m${i}() {`, '} }'),
+  'export decorated class': (d) => nestExported(d, (i, e) => `${e}@dec class C${i} { m${i}() {`, '} }'),
+  'export default decorated class': (d) => nestExported(d, (i, e) => `${e && 'export default '}@dec class C${i} { m${i}() {`, '} }'),
+  'decorated export default class': (d) => nestExported(d, (i, e) => `@dec ${e && 'export default '}class C${i} { m${i}() {`, '} }'),
+  'export class': (d) => nestExported(d, (i, e) => `${e}class C${i} { m${i}() {`, '} }'),
+  'export default class': (d) => nestExported(d, (i, e) => `${e && 'export default '}class C${i} { m${i}() {`, '} }'),
+  'export function': (d) => nestExported(d, (i, e) => `${e}function f${i}() {`, '}'),
+  'export async function': (d) => nestExported(d, (i, e) => `${e}async function f${i}() {`, '}'),
+  'export default function': (d) => nestExported(d, (i, e) => `${e && 'export default '}function f${i}() {`, '}'),
+  'export const': (d) => nestExported(d, (i, e) => `${e}const g${i} = () => {`, '};'),
   'object method': (d) => nest(d, (i) => `const o${i} = { m${i}() {`, '} };'),
   'object async method': (d) => nest(d, (i) => `const o${i} = { async m${i}() {`, '} };'),
   'object generator method': (d) => nest(d, (i) => `const o${i} = { *m${i}() {`, '} };'),

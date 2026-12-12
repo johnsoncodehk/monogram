@@ -203,6 +203,21 @@ register moves at the lexer loop's merges, not element work.
   strictly; its `parseTotal` lexes totally (below).
   Inside the portable lexers an error is a returned value, never a throw or panic used for
   control flow.
+- Nesting limit: every target refuses input nested deeper than 145 levels (`DEPTH_LIMIT`,
+  src/ir/parser-ir.ts) with the diagnostic `unexpected nesting: deeper than 145 levels`, the same
+  verdict and position in TS, Go and Rust, strict, total and incremental; the total parse makes the
+  over-deep region one `$error`. The limit is what keeps a parse inside the native stack, and the
+  stack it needs is: TS, node's default stack; Go, its own growing stack; Rust, **2 MB in an
+  optimised build** (a spawned thread's default) and **about 8 MB in a debug build** (opt-level
+  0, cargo's dev and test profiles: no stack slot is shared, so frames are several times larger).
+  8 MB is a Linux main thread's usual stack; a debug build that parses on a spawned thread gives
+  it that size (`std::thread::Builder::new().stack_size(8 << 20)`). Measured on CI for every
+  shape of the depth table (63 shape and grammar pairs over javascript, typescript,
+  typescriptreact, html and vue templates; the 11 flat chains, such as `a && b && …`, are not
+  nesting and never rejected; each of the other 52 at one less than its first rejected depth, at
+  it, at 4 times it and at 100,000 levels): Rust debug on 8 MB and release on 2 MB give the TS
+  target's verdict and diagnostics on every one; Rust debug on a 2 MB thread overflows (the process aborts) on a ladder of binary operators
+  (`a || a && … * (` repeated) from 143 levels, below the limit.
 - Total parsing is an emit option: `emitParser(grammar, target, { recovery: true })` appends a
   region to the module, and its lexer takes a `total` flag (the default emission is unchanged; the
   recovery module's strict entries lex as the default module does; the TypeScript module also has
