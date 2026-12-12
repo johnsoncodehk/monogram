@@ -4211,11 +4211,14 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
         });
         return emit([REC_S_ALT, s.predictive ? 1 : 0, n, ...arms.flat()]);
       }
-      case 'look': return emit([REC_S_LOOK, s.id, s.is ? 1 : 0]);
+      // (a body that is one `sameLine` step reads no token, only the gap before the next one, which a token supplied
+      // there keeps: it is that gap test, with the polarity, and leaves no window, as the step itself leaves none)
+      case 'look': { const b = ir.lookaheads[s.id]!; const g = b.length === 1 && b[0]!.t === 'sameLine' ? b[0] : null;
+        return g !== null && g.t === 'sameLine' ? emit(g.flag === undefined ? [REC_S_SAMELINE, s.is ? 1 : 0] : [REC_S_FLAG, g.flag, s.is ? 1 : 0]) : emit([REC_S_LOOK, s.id, s.is ? 1 : 0]); }
       case 'ahead': return emit([REC_S_AHEAD, s.set, s.is ? 1 : 0]);
       case 'aheadCtx': return emit([REC_S_AHEADCTX, s.set, s.is ? 1 : 0]);
       case 'seq': { const b = list(s.steps); return emit([REC_S_SEQ, ref(b)]); }
-      case 'sameLine': return emit(s.flag === undefined ? [REC_S_SAMELINE] : [REC_S_FLAG, s.flag]);
+      case 'sameLine': return emit(s.flag === undefined ? [REC_S_SAMELINE, 1] : [REC_S_FLAG, s.flag, 1]);
       case 'adjacent': return emit([REC_S_ADJ]);
       case 'when': return emit([REC_S_WHEN, s.mask, s.val]);
       case 'assignTarget': throw new Error('portable recovery: unreachable (recoveryTables refuses target contexts)');
