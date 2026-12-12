@@ -2,8 +2,8 @@
  "typescript": {
   "ts": 348261,
   "ts+recovery": 458007,
-  "go": 579188,
-  "go+recovery": 729048,
+  "go": 574656,
+  "go+recovery": 725012,
   "rust": 470532,
   "rust+recovery": 617595
  },
@@ -18,8 +18,8 @@
  "typescriptreact": {
   "ts": 381723,
   "ts+recovery": 494187,
-  "go": 615311,
-  "go+recovery": 768593,
+  "go": 610880,
+  "go+recovery": 764671,
   "rust": 508975,
   "rust+recovery": 659500
  },
