@@ -15,7 +15,7 @@ import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -4283,7 +4283,6 @@ ${emitParseWithHelpers(ir)}
 // inside its impl. The native dispatch by id is a match over the plan's ids (ParserIR.forms says
 // which functions exist in building form).
 function recoveryEngineRust(ir: ParserIR, shared: SharedAlgorithms, verify: boolean): string {
-  const mo = measureOn(ir);
   const ids = buildLexIdPlan(ir), ar = buildArenaIdPlan(ir, ids);
   const sw = (on: string, cases: [number, string][]) => `match ${on} {${cases.map(([k, c]) => ` ${k} => ${c},`).join('')} _ => panic!("recovery: no native function") }`;
   // The native dispatch (recovery-family.ts nativeCases): a match, or an associated const `name`
@@ -4324,7 +4323,7 @@ function recoveryEngineRust(ir: ParserIR, shared: SharedAlgorithms, verify: bool
   if (REC_ROWS_RS && ENTRY_SITES_RS && eg !== null && eg.rules.length > 0 && eg.head === null && iterBody === '') throw new Error('recovery: the entry repetition\'s recording form was not printed before the interpreter\'s engine');
   return `/// The interpreter's engine over p: the marks it took, the plan's decoded table, the offset of
 /// the node it last finished, the binary operator it last read, and the steps of the run.
-struct Recov<'r, 'a, B: Builder> { p: &'r mut Parser<'a, B>, marks: Vec<(Mark, usize${REC_ROWS_RS ? ', usize' : ''})>, rm: Vec<isize>, ${mo ? 'mo: Vec<isize>, ' : ''}${ir.container ? 'mks: Vec<usize>, ' : ''}tab_rt: &'static [isize], fin_off: isize, op_n: usize, op_end: u32, steps: usize }
+struct Recov<'r, 'a, B: Builder> { p: &'r mut Parser<'a, B>, marks: Vec<(Mark, usize${REC_ROWS_RS ? ', usize' : ''})>, rm: Vec<isize>, mo: Vec<isize>, ${ir.container ? 'mks: Vec<usize>, ' : ''}tab_rt: &'static [isize], fin_off: isize, op_n: usize, op_end: u32, steps: usize }
 /// A fresh repair memory (recovery-family.ts RM_*): not recovering, no failure, no probe, no frame.
 fn fresh_rm() -> Vec<isize> { let mut rm = vec![0isize; ${RM_DIAGS}]; rm[${RM_FAIL}] = -1; rm[${RM_PROBE}] = -1; rm[${RM_SP}] = -1; rm }
 /// The plan's table, decoded once, at the first interpreted parse.
@@ -4410,11 +4409,12 @@ ${hasRebind(ir) ? '    fn en_rb(&mut self, _d: isize) {}\n' : ''}    fn en_iter(
     fn en_rm_len(&self) -> isize { self.rm.len() as isize }
     fn en_rm_push(&mut self, v: isize) { self.rm.push(v); }
     fn en_rm_cut(&mut self, n: isize) { self.rm.truncate(n as usize); }
-${hasAltShares(ir) ? '    fn en_drop(&mut self, c: isize, d: isize) { self.p.scratch.drain(c as usize..d as usize); }\n' : ''}${mo ? `    fn en_mo(&self, i: isize) -> isize { self.mo[i as usize] }
+${hasAltShares(ir) ? '    fn en_drop(&mut self, c: isize, d: isize) { self.p.scratch.drain(c as usize..d as usize); }\n' : ''}    fn en_mo(&self, i: isize) -> isize { self.mo[i as usize] }
     fn en_mo_set(&mut self, i: isize, v: isize) { if i as usize == self.mo.len() { self.mo.push(v); } else { self.mo[i as usize] = v; } }
     fn en_mo_len(&self) -> isize { self.mo.len() as isize }
     fn en_mo_cut(&mut self, n: isize) { self.mo.truncate(n as usize); }
-${verify ? '    fn en_mo_bad(&mut self) { panic!("recovery: a kept outcome of the measure memo differs from its rule interpreted again"); }\n' : ''}` : ''}    fn en_miss(&mut self, r: isize) {
+    fn en_tok_n(&self) -> isize { self.p.toks.len() as isize }
+${verify ? '    fn en_mo_bad(&mut self) { panic!("recovery: a kept outcome of the rule memo differs from its rule interpreted again"); }\n' : ''}    fn en_miss(&mut self, r: isize) {
         let p = &mut *self.p;
         let off = if p.pos < p.toks.len() { p.toks[p.pos].off as usize } else if p.pos > 0 { p.toks[p.pos - 1].end as usize } else { 0 };
         let n = p.finish(r as u16, p.scratch.len(), off, p.pos);
@@ -4483,7 +4483,7 @@ pub fn parse_interpreted<'a, B: Builder + Default>(src: &'a str, b: &mut B, dept
     if lex_into(src, &mut p.toks, &mut g.lex).is_some() { return (None, 0); }
     p.scratch.clear();
     let tab_rt: &'static [isize] = TAB_RT.get_or_init(|| unpack_ints(TABS_RT));
-    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), ${measureOn(ir) ? 'mo: Vec::new(), ' : ''}${ir.container ? 'mks: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0 };
+    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), mo: Vec::new(), ${ir.container ? 'mks: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0 };
     let ok = rv.ri_rule(${ruleIdOf(ar, ir.entry)}, depth) && rv.p.pos == rv.p.toks.len();
     let steps = rv.steps;
     if !ok { return (None, steps); }
@@ -4597,6 +4597,8 @@ pub struct TotalDoc {
     // Doc's), or else the total parse's (rtree)
     b: CstBuilder, scratch: Vec<i32>,${sitesRs() ? ' st: Sites<i32>,' : ''} root: Option<i32>, baseline: usize, rtree: Option<i32>,
     errs: Vec<Diagnostic>, strict: Option<Diagnostic>,
+    // the recovering parse's memo of rule entries (recovery-family.ts riMemo), kept for the next edit's
+    mo: Vec<isize>,
     // soft: the total lex found an error it continued past; its strict error (strict_of) is computed when asked
     soft: bool, soft_strict: Option<Diagnostic>,${sitesRs() ? `
     // whether the reclaim rule's kept counts equalled the walk's at the last edit that moved them (validate)
@@ -4608,7 +4610,7 @@ impl TotalDoc {
         let lex_err = err.map(|e| lex_error(&text, e));
         let (toks, tk) = if lex_err.is_some() { (Vec::new(), Vec::new()) } else { (toks, tk) };
         let flags = lex_flags(&text, &tk);
-        let mut d = TotalDoc { text, toks,${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} flags, lex_err, hard: err, align: None, validate: false, b: CstBuilder { toks: tk, ..CstBuilder::default() }, scratch: Vec::new(),${sitesRs() ? ' st: Sites::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, soft: false, soft_strict: None${sitesRs() ? ', live_ok: true' : ''} };
+        let mut d = TotalDoc { text, toks,${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} flags, lex_err, hard: err, align: None, validate: false, b: CstBuilder { toks: tk, ..CstBuilder::default() }, scratch: Vec::new(),${sitesRs() ? ' st: Sites::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, mo: Vec::new(), soft: false, soft_strict: None${sitesRs() ? ', live_ok: true' : ''} };
         d.reparse(None);
         d
     }
@@ -4724,7 +4726,7 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
                 let strict = rejected(&p, &self.text, entry_ok);
                 p.b.restore(ck);
                 p.st.tn = 0; p.st.r_hint = 0; p.st.rb = 0; p.st.rcv = true;
-                let (h, errs, _) = recover_toks(&mut p, &self.text, lexd);
+                let (h, errs, _) = recover_toks(&mut p, &self.text, lexd, &mut self.mo);
                 // (the table is the rows of the tree; no row was counted where it was adopted: end counts them)
                 p.st.rcv = false;
                 if let (Some(_), Some(o), Some(r)) = (edit, old_root, h) { self.live_ok = p.b.live_after(o, r, nb, self.validate); }
@@ -4761,7 +4763,7 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
 `}        }
         // the recovery (a soft text's strict run is here: it may accept)
         let mut p = Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text')} b: CstBuilder::default(), scratch: Vec::new() };
-        let (h, errs) = if self.soft { let (h, errs, _, _) = total_toks(&mut p, &self.text, true, lexd); (h, errs) } else { let (h, errs, _) = recover_toks(&mut p, &self.text, lexd); (h, errs) };
+        let (h, errs) = if self.soft { let (h, errs, _, _) = total_toks(&mut p, &self.text, true, lexd, &mut self.mo); (h, errs) } else { let (h, errs, _) = recover_toks(&mut p, &self.text, lexd, &mut self.mo); (h, errs) };
         self.rtree = h; self.errs = errs; self.scratch = p.scratch;
         self.b = p.b; self.b.toks = p.toks;
         0
@@ -4830,13 +4832,13 @@ ${hardLexTest(!!ir.indent, 'e.kind', '==') === null ? '' : `    if let Some(e) =
         strict_lex = Some(strict_in(p, &mut g.lex, src));
         lex_into_t(src, &mut p.toks, &mut g.lex);
     }
-    let (h, errs, strict, w) = total_toks(p, src, lex_err.is_some(), lexd);
+    let (h, errs, strict, w) = total_toks(p, src, lex_err.is_some(), lexd, &mut Vec::new());
     (h, errs, strict_lex.or(strict), w)
 }
 /// parse_total over a total lex's tokens in p: soft, whether the lex found an error it continued
 /// past (lexd, its diagnostics). The strict error of a soft text (strict_of) is the caller's: it
 /// needs a strict lex.
-fn total_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, soft: bool, lexd: Vec<Diagnostic>) -> (Option<B::H>, Vec<Diagnostic>, Option<Diagnostic>, (usize, usize, usize)) {
+fn total_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, soft: bool, lexd: Vec<Diagnostic>, mo: &mut Vec<isize>) -> (Option<B::H>, Vec<Diagnostic>, Option<Diagnostic>, (usize, usize, usize)) {
     p.scratch.clear();
     let ck = p.b.checkpoint();
     p.dep_reset();
@@ -4844,19 +4846,22 @@ ${tplCookedUsed(ir) ? '    p.tf = -1;\n' : ''}    let fr = p.parse_${ir.entry}()
     if let Some(fr) = &fr { if p.pos == p.toks.len() && p.deep_at < 0 { return (Some(fr.root()), lexd, None, (0, 0, 0)); } }
     let strict = if soft { None } else { Some(rejected(p, src, fr.is_some())) };
     p.b.restore(ck);
-    let (h, errs, w) = recover_toks(p, src, lexd);
+    let (h, errs, w) = recover_toks(p, src, lexd, mo);
     (h, errs, strict, w)
 }
-/// The recovering parse of p's tokens (a new parser, or after a strict run, its builder restored).
-fn recover_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, lexd: Vec<Diagnostic>) -> (Option<B::H>, Vec<Diagnostic>, (usize, usize, usize)) {
+/// The recovering parse of p's tokens (a new parser, or after a strict run, its builder restored); mo: the memo
+/// list, cut here and given back (a document keeps it for its next parse, so the memo allocates once).
+fn recover_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, lexd: Vec<Diagnostic>, mo: &mut Vec<isize>) -> (Option<B::H>, Vec<Diagnostic>, (usize, usize, usize)) {
     p.scratch.clear();
     p.pos = 0;
     p.look_reset();
     p.dep_reset();
     p.capped = false; p.form = 0; p.tail = false; p.ctx = 0;
     let tab_rt: &'static [isize] = TAB_RT.get_or_init(|| unpack_ints(TABS_RT));
-    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), ${measureOn(ir) ? 'mo: Vec::new(), ' : ''}${ir.container ? 'mks: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0 };
+    mo.clear();
+    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), mo: std::mem::take(mo), ${ir.container ? 'mks: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0 };
     rv.ri_total();
+    *mo = std::mem::take(&mut rv.mo);
     if rv.p.scratch.len() != 1 { panic!("the builder kept no node for the root rule of a recovered parse (a Builder must return one for the entry rule)"); }
     let root = rv.p.scratch[0];
     let mut errs = Vec::new();

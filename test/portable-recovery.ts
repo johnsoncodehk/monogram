@@ -6,7 +6,7 @@ import { ECMASCRIPT, canon, finish, gate, parityCorpus, prepareAll, selectedCase
 import { checkContract, damage, summarize, withOperandSamples, type ContractRow } from './recovery-contract.ts';
 import { RM_MAX_BARS } from '../src/ir/recovery-family.ts';
 import type { Tok } from './parity-corpus.ts';
-import { buildArenaIdPlan, buildLexIdPlan, measureOn, portableIR, recoveryTables, type PortableFacts } from '../src/ir/parser-ir.ts';
+import { buildArenaIdPlan, buildLexIdPlan, portableIR, recoveryTables, type PortableFacts } from '../src/ir/parser-ir.ts';
 import { FACTS as TS_FACTS, tsTarget } from '../src/targets/target-ts.ts';
 import { emitParser } from '../src/targets/target.ts';
 import { scratchDir } from './scratch.ts';
@@ -58,6 +58,11 @@ const RECOVERY_MUTANTS = 3, RECOVERY_SEED = 20261123;
 // 7 -> 3 (a token-set test refuses only the repairs that flip its verdict): measured max 2.67
 // (typescript), javascript 1.20.
 const TOTAL_K = 3;
+// Inputs of the recovery class beyond the lists, under the same properties and the bound above: independent
+// damage repeated, where one attempt interpreted each following copy again once per route through the copies
+// before it (the steps doubled per copy). Without the memo of failed rule entries (recovery-family.ts riMemo),
+// 13 copies of `if (x { y(); }` take 4.38 M steps, K 3.68 over TOTAL_K.
+const RECOVERY_INPUTS: Record<string, string[]> = { javascript: ['if (x { y(); }\n'.repeat(13)] };
 // The farthest-hint agreement is a floor per grammar (the count of rejects whose related location
 // is the interpreter's farthest token): it may rise, never drop below what is recorded here.
 // The mutants are drawn from the accept lists (seeded), so a list entry added or removed draws
@@ -438,22 +443,23 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
     for (const smp of bad.slice(0, 10)) console.log(`      ${smp}`);
     gate.failures += bad.length;
   }
-  if (measureOn(pir)) await verifyMeasure(c, grammar, srcs);
+  await verifyMemo(c, grammar, srcs);
 }
 
-// Measure, then build (recovery-family.ts riMeasure): every outcome its memo reads back is
-// interpreted again and compared (the TS target's verifying emission, EmitOptions.recovery
-// 'verify', which throws on a difference), on every input of the recovery class.
-async function verifyMeasure(c: Case, grammar: Grammar, srcs: string[]): Promise<void> {
+// The memo of interpreted rule entries (recovery-family.ts riMemo: every grammar's failures, and a
+// measure pass's outcomes): every outcome it reads back is interpreted again and compared (the TS
+// target's verifying emission, EmitOptions.recovery 'verify', which throws on a difference), on every
+// input of the recovery class. A difference is a key input the memo misses.
+async function verifyMemo(c: Case, grammar: Grammar, srcs: string[]): Promise<void> {
   const file = `${scratchDir(`recovery-verify-${c.grammar}`)}/lib.ts`;
   writeFileSync(file, emitParser(grammar, tsTarget, { recovery: 'verify' }));
   const lib = await import(file) as { parseTotal(src: string, b: unknown): unknown; cstBuilder: unknown };
   const bad: string[] = [];
   for (const src of srcs) {
-    try { lib.parseTotal(src, lib.cstBuilder); } catch (e) { if (String(e).includes('measure memo')) bad.push(JSON.stringify(src.length > 90 ? src.slice(0, 90) + '…' : src)); }
+    try { lib.parseTotal(src, lib.cstBuilder); } catch (e) { if (String(e).includes('rule memo')) bad.push(JSON.stringify(src.length > 90 ? src.slice(0, 90) + '…' : src)); }
   }
-  for (const b of bad.slice(0, 10)) console.log(`      measure memo: a kept outcome differs from its rule interpreted again — ${b}`);
-  console.log(`  ${c.grammar}/typescript: measure memo ${bad.length ? `${bad.length} MISMATCH` : 'ok'}: every kept outcome read back ≡ its rule interpreted again, over ${srcs.length} inputs`);
+  for (const b of bad.slice(0, 10)) console.log(`      rule memo: a kept outcome differs from its rule interpreted again — ${b}`);
+  console.log(`  ${c.grammar}/typescript: rule memo ${bad.length ? `${bad.length} MISMATCH` : 'ok'}: every kept outcome read back ≡ its rule interpreted again, over ${srcs.length} inputs`);
   gate.failures += bad.length;
 }
 
@@ -806,7 +812,7 @@ for (const p of await prepareAll(selectedCases().filter((c) => RECOVERY_GRAMMARS
   // The total-lex inputs are ECMAScript's; every grammar recovers on them too (in cappedcalc, which has
   // no templates, they are odd token sequences: they found a TS / Go+Rust divergence of its repairs).
   const ecma = c.grammar === 'javascript' || c.grammar === 'typescript';
-  await recoveryClass(c, grammar, runners, oracleOut, [...parityCorpus(p).map((i) => i.src), ...c.accept, ...c.reject, ...(c.grammar === 'typescript' ? CURATED_TS : []), ...(RECOVERY_VERDICT_EXPECTED_FAIL[c.grammar] ?? []), ...LEX_TOTAL.map((l) => l.src)], tokenize);
+  await recoveryClass(c, grammar, runners, oracleOut, [...parityCorpus(p).map((i) => i.src), ...c.accept, ...c.reject, ...(c.grammar === 'typescript' ? CURATED_TS : []), ...(RECOVERY_VERDICT_EXPECTED_FAIL[c.grammar] ?? []), ...LEX_TOTAL.map((l) => l.src), ...(RECOVERY_INPUTS[c.grammar] ?? [])], tokenize);
   if (ecma) lexTotalClass(c, runners, tokenize);
   if (ecma) tplTotalClass(c, runners);
   for (const r of runners) if (r.lexTotal) for (const [src, want] of INDENT_LEX_TOTAL[c.grammar] ?? []) {
