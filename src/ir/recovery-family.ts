@@ -44,12 +44,13 @@ export const diagRecord = (txt: boolean): RecordDecl => ({
 // ONE number space: a diagnostic's kind and a repair-memory record's kind (RM_DIAGS layout below)
 // are the same numbers. Every diagnostic kind is below RK_WIN; a record below RK_WIN is a repair,
 // read back as the diagnostic of its own kind (repairDiag); the kinds from RK_WIN up are a passed
-// lookahead's windows, dropped before the repairs are read (riWinDrop), never a diagnostic.
+// lookahead's windows, dropped before the repairs are read (riWinDrop), never a diagnostic. From
+// RK_PARK up: a window parked (its kind + RK_PARK - RK_WIN, riPark), read by no scan.
 export const RECOVERY_KINDS = {
   DK_MISS_LIT: 0, DK_MISS_TOK: 1, DK_SKIP: 2, DK_UNEXPECTED: 3, DK_EOF: 4, DK_LEFTOVER: 5, DK_MISS_RULE: 6, DK_UNTERM: 7, DK_BADESC: 8, DK_TPLESC: 9,
-  RK_WIN: 10, RK_SET: 11, RK_SETCTX: 12,
+  RK_WIN: 10, RK_SET: 11, RK_SETCTX: 12, RK_PARK: 13,
 } as const;
-export const { DK_MISS_LIT, DK_MISS_TOK, DK_SKIP, DK_UNEXPECTED, DK_EOF, DK_LEFTOVER, DK_MISS_RULE, DK_UNTERM, DK_BADESC, DK_TPLESC, RK_WIN, RK_SET, RK_SETCTX } = RECOVERY_KINDS;
+export const { DK_MISS_LIT, DK_MISS_TOK, DK_SKIP, DK_UNEXPECTED, DK_EOF, DK_LEFTOVER, DK_MISS_RULE, DK_UNTERM, DK_BADESC, DK_TPLESC, RK_WIN, RK_SET, RK_SETCTX, RK_PARK } = RECOVERY_KINDS;
 // Checked where every emission and gate loads this module: two kinds on one number, or a diagnostic
 // kind at or above RK_WIN (its repair would be dropped as a window), fails all of them.
 {
@@ -57,6 +58,7 @@ export const { DK_MISS_LIT, DK_MISS_TOK, DK_SKIP, DK_UNEXPECTED, DK_EOF, DK_LEFT
   for (const [name, k] of Object.entries(RECOVERY_KINDS)) {
     if (seen.has(k)) throw new Error(`recovery-family.ts RECOVERY_KINDS: ${name} and ${seen.get(k)} share the number ${k}`);
     if (name.startsWith('DK_') && k >= RK_WIN) throw new Error(`recovery-family.ts RECOVERY_KINDS: the diagnostic kind ${name} (${k}) is not below RK_WIN (${RK_WIN})`);
+    if (name !== 'RK_PARK' && k >= RK_PARK) throw new Error(`recovery-family.ts RECOVERY_KINDS: the kind ${name} (${k}) is not below RK_PARK (${RK_PARK}): it would read as a parked window`);
     seen.set(k, name);
   }
 }
@@ -448,8 +450,11 @@ const riBestSet = method('riBestSet', [['pos', 'int'], ['off', 'int'], ['form', 
 ]);
 riBestSet.params.push({ name: 'best', ty: 'rec_BestCand', ref: true });
 const newBest = (pos: Expr): Expr =>({ k: 'mkRec', rec: 'BestCand', fields: { pos, off: n(0), won: n(0), form: n(0), tail: n(0), capped: n(0), h0: call('enRmLen'), hb: call('enRmLen'), t0: call('enTn') } });
-// The position after a longest match: where its best candidate ended (each candidate went back to save).
-const wonPos: Stmt[] = [if_(gt(fld(v('best'), 'won'), n(0)), [run('enSetPos', fld(v('best'), 'pos'))])];
+// A longest match's best candidate's windows live again (riPark): the match ends, or its rule fails.
+const bestUnpark: Stmt = run('riPark', fld(v('best'), 'h0'), fld(v('best'), 'hb'), fls);
+// The end of a longest match: its best's windows live again, and the position where the best ended
+// (each candidate went back to save).
+const wonPos: Stmt[] = [bestUnpark, if_(gt(fld(v('best'), 'won'), n(0)), [run('enSetPos', fld(v('best'), 'pos'))])];
 // A candidate of rule r's longest match tried from token `save` (the list from height sb), its
 // children from height c, under mark k, that matched (ok): when it ends past the best so far its
 // node replaces the list from sb and it is the best (with the node's form, tail and capped flag),
@@ -458,6 +463,9 @@ const wonPos: Stmt[] = [if_(gt(fld(v('best'), 'won'), n(0)), [run('enSetPos', fl
 // parse, which has none). The repairs of a best it beat are dropped from the repair memory (the
 // best's are [h0, hb), this candidate's from hb), and so are its rows of the reuse table (from t0
 // to the table's length at mark k: the winner's rows move down over them, as its slots do).
+// The best's windows are parked while the next candidate runs (riPark): a window is the verdict of a
+// lookahead its own derivation passed, and the next candidate is another derivation of the same
+// tokens, whose repairs the best's verdicts must not refuse; the match's end makes them live again (wonPos).
 const riCand = method('riCand', [['r', 'int'], ['sb', 'int'], ['save', 'int'], ['c', 'int'], ['k', 'int'], ['ok', 'bool'], ['form', 'int'], ['tail', 'int'], ['capped', 'int']], [], [
   let_('x', fld(v('best'), 'hb')),
   let_('win', fls, 'bool'),
@@ -479,6 +487,7 @@ const riCand = method('riCand', [['r', 'int'], ['sb', 'int'], ['save', 'int'], [
     { k: 'setField', name: 'best', f: 'hb', e: call('enRmLen') },
     let_('o', call('enFinOff')),
     run('riBestSet', call('enPos'), v('o'), v('form'), v('tail'), v('capped'), v('best')),
+    run('riPark', fld(v('best'), 'h0'), fld(v('best'), 'hb'), tru),
   ], [undo('k')]),
   run('enBack', v('save')),
 ]);
@@ -514,9 +523,8 @@ const measureAt = (whole: boolean, emptyEntry: boolean): Stmt[] => {
 // native parser prints them (parser-ir.ts AltShare). Only where the frame is strict: no bar at or
 // after its first token, so no repair fires and no window is kept anywhere in it (a repair at p needs
 // a bar in [p, p + 2]), and every candidate is tried (no pick chose one). A repair inside P is not the
-// same for every member in general: a member that won so far keeps its windows live while the next
-// one runs, and they refuse repairs (riWinOk); so a frame where a repair can fire tries each member
-// whole, as before.
+// same for every member in general, so a frame where a repair can fire tries each member whole, as
+// before.
 const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: boolean, shares: number): Fn => {
   // The scope's entry (own 1, 2) whose candidate matched and left tokens: nothing after it can take
   // them (a root has no sibling, and no step of the entry runs there), so where a repair fires (a bar
@@ -1081,7 +1089,7 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: 
           let_('ok', operand(at(v('p'), 1)), 'bool'),
           // An operand that is not the target the operator requires fails the whole Pratt call.
           if_(and(v('ok'), isT(v('p'), 2), ne(call('enSt', n(ST_FORM)), n(0))), [
-            undo('k'), run('enSetSt', n(ST_CAPPED), n(0)), ret(fls, n(0)),
+            undo('k'), bestUnpark, run('enSetSt', n(ST_CAPPED), n(0)), ret(fls, n(0)),
           ]),
           let_('pf', at(v('p'), 3)),
           run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), v('pf'), n(1), n(0), v('best')),
@@ -1334,12 +1342,29 @@ const riCovers = method('riCovers', [['i', 'int'], ['p', 'int']], ['bool'], [
   if_(eq(call('enRm', v('i')), n(RK_WIN)), [ret(and(bin('le', v('lo'), v('p')), lt(v('p'), call('enRm', add(v('i'), n(2))))))]),
   ret(eq(v('lo'), v('p'))),
 ]);
+// Whether a record of kind kd is a live token-set window (RK_SET, RK_SETCTX; not parked).
+const isSetWin = (kd: Expr): Expr => and(gt(kd, n(RK_WIN)), lt(kd, n(RK_PARK)));
+// The windows in cells [a, b) parked (on) or live again (not on). A parked window's kind is its kind +
+// RK_PARK - RK_WIN: neither a repair (riRepN, riWinDrop) nor a window any scan reads (riInWin,
+// riWinOk, riErrTok, riMoWin). A longest match's best candidate's (riCand); nested matches park and
+// unpark their own bests inside, so a range is parked once and only by its match.
+const riPark = method('riPark', [['a', 'int'], ['b', 'int'], ['on', 'bool']], [], [
+  let_('i', v('a')),
+  while_(lt(v('i'), v('b')), [
+    run('enScan'),
+    let_('kd', call('enRm', v('i'))),
+    if_(and(v('on'), ge(v('kd'), n(RK_WIN)), lt(v('kd'), n(RK_PARK))), [run('enRmSet', v('i'), add(v('kd'), n(RK_PARK - RK_WIN)))]),
+    if_(and(not(v('on')), ge(v('kd'), n(RK_PARK))), [run('enRmSet', v('i'), sub(v('kd'), n(RK_PARK - RK_WIN)))]),
+    inc('i', n(3)),
+  ]),
+]);
 // Whether token p lies in a live window.
 const riInWin = method('riInWin', [['p', 'int']], ['bool'], [
   let_('i', add(n(RM_DIAGS), rm(RM_WB))),
   while_(lt(add(v('i'), n(2)), call('enRmLen')), [
     run('enScan'),
-    if_(and(ge(call('enRm', v('i')), n(RK_WIN)), call('riCovers', v('i'), v('p'))), [ret(tru)]),
+    let_('kd', call('enRm', v('i'))),
+    if_(and(ge(v('kd'), n(RK_WIN)), lt(v('kd'), n(RK_PARK)), call('riCovers', v('i'), v('p'))), [ret(tru)]),
     inc('i', n(3)),
   ]),
   ret(fls),
@@ -1380,7 +1405,7 @@ const riWinOk = method('riWinOk', [['p', 'int'], ['lid', 'int'], ['kid', 'int']]
     run('enScan'),
     let_('kd', call('enRm', v('i'))),
     if_(and(eq(v('kd'), n(RK_WIN)), call('riCovers', v('i'), v('p'))), [ret(fls)]),
-    if_(and(gt(v('kd'), n(RK_WIN)), eq(call('enRm', add(v('i'), n(1))), v('p')), not(call('riSetPass', v('i'), v('lid'), v('kid')))), [ret(fls)]),
+    if_(and(isSetWin(v('kd')), eq(call('enRm', add(v('i'), n(1))), v('p')), not(call('riSetPass', v('i'), v('lid'), v('kid')))), [ret(fls)]),
     inc('i', n(3)),
   ]),
   ret(tru),
@@ -1465,7 +1490,8 @@ const riErrTokOf = (relex: boolean): Fn => method('riErrTok', [['p', 'int']], ['
   let_('i', add(n(RM_DIAGS), rm(RM_WB))),
   while_(lt(add(v('i'), n(2)), v('ln')), [
     run('enScan'),
-    if_(and(gt(call('enRm', v('i')), n(RK_WIN)), eq(call('enRm', add(v('i'), n(1))), v('p'))), [run('riWinSet', add(v('p'), n(1)), call('enRm', v('i')), call('enRm', add(v('i'), n(2))))]),
+    let_('kd', call('enRm', v('i'))),
+    if_(and(isSetWin(v('kd')), eq(call('enRm', add(v('i'), n(1))), v('p'))), [run('riWinSet', add(v('p'), n(1)), v('kd'), call('enRm', add(v('i'), n(2))))]),
     inc('i', n(3)),
   ]),
   ret(tru),
@@ -2032,7 +2058,7 @@ const riMeasure = method('riMeasure', [['rec', 'int'], ['d', 'int']], ['int'], [
 const riMoWin = method('riMoWin', [['i', 'int'], ['p', 'int']], ['bool'], [
   let_('kd', call('enRm', v('i'))),
   if_(eq(v('kd'), n(RK_WIN)), [ret(gt(call('enRm', add(v('i'), n(2))), v('p')))]),
-  ret(and(gt(v('kd'), n(RK_WIN)), ge(call('enRm', add(v('i'), n(1))), v('p')))),
+  ret(and(isSetWin(v('kd')), ge(call('enRm', add(v('i'), n(1))), v('p')))),
 ]);
 // The key of rule r entered at token p (riMemo computes its scalars) is every input of the rule's
 // interpretation that it does not set itself (recmemo NOTES.md "Key derivation"):
@@ -2234,7 +2260,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false): Fn[] {
   return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasure] : []), riMoAtt, riMoHead, riMoWin, riMoFindOf(markup !== null), riMoKeepOf(markup !== null), riMoReplayOf(markup !== null), riMemoOf(verify, markup !== null, measure), ...(verify ? [riMoCheckOf(markup !== null)] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0, follow), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked, bounded), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
-    riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKept, riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riWbAdv, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(bounded ? CLOSES_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
+    riRmDrop, riPark, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKept, riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riWbAdv, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(bounded ? CLOSES_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, ...RI_RB_LED, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 
