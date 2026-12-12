@@ -111,9 +111,9 @@ const undoGoWc = (recv: string): GoUndo => ({ take: `save := p.pos; sb := len(p.
 // The direct engine's node over a commit's extent (finish is not inlined: a helper around it
 // would add a call, measured by -gcflags=-m: over Go's inlining budget).
 const finGo = (rid: number) => (sb: string, save: string) => `p.finish(${rid}, ${sb}, p.offAt(${save}), ${save})`;
-const commitBodyGo = (cond: string, undo: GoUndo | null, nullable: boolean, fin: (sb: string, save: string) => string, ret: (n: string) => string, site: number | null = null) => (undo !== null
-  ? `{ ${undo.take}; ${memoOpenGo(site)}if ${memoCondGo(site, cond, undo.save)}${nullable ? ` && p.pos > ${undo.save}` : ''} { ${ret(fin(undo.sb, undo.save))} }; ${undo.undo} }`
-  : `{ save := p.pos; sb := len(p.scratch); ${memoOpenGo(site)}if ${memoCondGo(site, cond, 'save')} { ${ret(fin('sb', 'save'))} } }`);
+const commitBodyGo = (recv: string, cond: string, undo: GoUndo | null, nullable: boolean, fin: (sb: string, save: string) => string, ret: (n: string) => string, site: number | null = null) => (undo !== null
+  ? `{ ${undo.take}; if ${memoCondGo(recv, site, cond)}${nullable ? ` && p.pos > ${undo.save}` : ''} { ${ret(fin(undo.sb, undo.save))} }; ${undo.undo} }`
+  : `{ save := p.pos; sb := len(p.scratch); if ${memoCondGo(recv, site, cond)} { ${ret(fin('sb', 'save'))} } }`);
 // A committed candidate's statement: `body` when conds hold, then `fail` (unless body always returns).
 // With no condition the body's block is the statement's own (blockBody).
 // `fail` may be a thunk: it is spelled (and records what it calls, goLib) only where it is printed.
@@ -152,10 +152,26 @@ const lostGo = (rec = false) => `p.scratch = p.scratch[:sb]; p.nodes = p.nodes[:
 const lostGoW = (_recv: string) => dropGoW();
 // A memo site (parser-ir.ts candMemoSites; the building forms only): the candidate runs unless its
 // failure here is kept (cfmIn: -1, the extent folded), and its outcome is offered to the memo (cfmEnd).
-const memoOpenGo = (site: number | null) => (site === null ? '' : `ml := p.cfmIn(${site}); `);
-const memoCondGo = (site: number | null, cond: string, start: string) => (site === null ? cond : `ml >= 0 && p.cfmEnd(${site}, ${start}, ml, ${cond})`);
-const candGo = (d: Dispatch, i: number, cond: string, win: string, lost: string, site: number | null = null) =>
-  `{ ${memoOpenGo(site)}if ${memoCondGo(site, cond, 'save')} && ${beatsGo(d, 'p.pos', i)} { ${win} } else { ${lost} }; p.back(save) }`;
+// The frame is a method of its own, one per site and candidate (`cm<n>`), started at the position:
+// printed in place it added about 16 nodes per site to the function holding it, and Go calls a
+// function of more than 5000 nodes (counted in the source, before inlining) 'big' and inlines
+// nothing above cost 20 into it: the 18 frames in the builder engine's typescript Expr NUD pushed
+// it over that line (its token helpers takeW / tokW / peek / secondIn then became calls: measured
+// +3% of a builder parse). Out of line, the site is one call and the candidate's steps leave the
+// function with it. Registered with the counted levels' methods (goLvFns), printed beside them.
+const memoCondGo = (recv: string, site: number | null, cond: string) => {
+  if (site === null) return cond;
+  const key = `cfm\0${recv}\0${site}\0${cond}`;
+  let f = goLvFns.get(key);
+  if (!f) {
+    const name = `cm${goLvFns.size}`;
+    f = { name, text: `func (p *${recv}) ${name}() bool { s := p.pos; ml := p.cfmIn(${site}); return ml >= 0 && p.cfmEnd(${site}, s, ml, ${cond}) }\n` };
+    goLvFns.set(key, f);
+  }
+  return `p.${f.name}()`;
+};
+const candGo = (recv: string, d: Dispatch, i: number, cond: string, win: string, lost: string, site: number | null = null) =>
+  `{ if ${memoCondGo(recv, site, cond)} && ${beatsGo(d, 'p.pos', i)} { ${win} } else { ${lost} }; p.back(save) }`;
 
 // The Go spelling of an rd rule's shell (parser-ir.ts, ruleShell), common to its three forms.
 // PREDICTIVE arms are joined on one line: Go's semicolon insertion after a line-final `}` would
@@ -1701,10 +1717,10 @@ function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, rec = false, entry =
     // rows of the best it beat (whose nodes stay in the arena, dropped from the child stack).
     openBest: (d) => `${open}${rec ? '; t0 := tn' : ''}\n\tbest := int32(-1); bestPos := save${biGo(d)}${F.best}`,
     peekOpt: '\t_ft := p.peek()',
-    cand: (d, i, cond, site) => candGo(d, i, cond, `best = ${fin}; bestPos = p.pos;${markGo(d, i)}${F.keep(i)} nb = len(p.nodes); kb = len(p.kids)${rec ? `; p.${goLib('rowsDown')}(t0, tn); tn = p.tn` : ''}`, lostGo(rec), site),
+    cand: (d, i, cond, site) => candGo('engine', d, i, cond, `best = ${fin}; bestPos = p.pos;${markGo(d, i)}${F.keep(i)} nb = len(p.nodes); kb = len(p.kids)${rec ? `; p.${goLib('rowsDown')}(t0, tn); tn = p.tn` : ''}`, lostGo(rec), site),
     closeBest: `\tp.pos = bestPos${F.close}\n\treturn best`,
     commitPeek: '\t_ft := p.peek()',
-    commit: (i, conds, cond, undo, nullable, site) => commitGo(conds, commitBodyGo(cond, undo ? (rec ? UNDO_GO_S : UNDO_GO) : null, nullable, finGo(ruleIdOf(ar, r.twinOf ?? r.name)), (n) => `${F.set(i)}return ${n}`, site), 'return -1'),
+    commit: (i, conds, cond, undo, nullable, site) => commitGo(conds, commitBodyGo('engine', cond, undo ? (rec ? UNDO_GO_S : UNDO_GO) : null, nullable, finGo(ruleIdOf(ar, r.twinOf ?? r.name)), (n) => `${F.set(i)}return ${n}`, site), 'return -1'),
     commitFail: '{ return -1 }',
     pick: pickGo(r),
   }, ms);
@@ -1779,7 +1795,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     // A committed arm (parser-ir.ts Commit) leaves what the frame's close would: its node, form,
     // tail and capped flag; failing, no node and the frame's empty state.
     commitLeaf: (i, conds) => commitGo(conds, `{ save := p.pos; sb := len(p.scratch); p.${goLib('pushLeaf')}(uint8(t.Kid), uint32(p.pos)); p.pos++; n := p.finish(${rid}, sb, int(t.Off), save); p.form = ${T.fm(i)}; p.tail = false; return n }`, fail, true),
-    commitSeq: (i, conds, cond, tail, capped, undo, nullable, site) => commitGo(conds, commitBodyGo(cond, undo ? UNDO_GO : null, nullable, finGo(rid), (n) => (T.fm(i) === '0' ? `return p.${goLib('nudOk')}(${n}, ${tail}, ${capGo(capped)})` : `return p.${goLib('nudOkF')}(${n}, ${T.fm(i)}, ${tail}, ${capGo(capped)})`), site), fail),
+    commitSeq: (i, conds, cond, tail, capped, undo, nullable, site) => commitGo(conds, commitBodyGo('engine', cond, undo ? UNDO_GO : null, nullable, finGo(rid), (n) => (T.fm(i) === '0' ? `return p.${goLib('nudOk')}(${n}, ${tail}, ${capGo(capped)})` : `return p.${goLib('nudOkF')}(${n}, ${T.fm(i)}, ${tail}, ${capGo(capped)})`), site), fail),
     commitPrefix: (_i, conds) => commitGo(conds, `if pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)} {
 \t\tsave := p.pos; sb := len(p.scratch); nb := len(p.nodes); kb := len(p.kids)
 \t\tp.${goLib('pushLeaf')}(${ttIdOf(ar, '$operator')}, uint32(p.pos)); p.pos++
@@ -1801,7 +1817,7 @@ ${w === null ? '' : `\t\t_c := p.ctx; p.ctx = ${ctxWord(w.keep, w.set, '_c')}
 ${w === null ? '' : '\t\tp.ctx = _c\n'}\t\tif node >= 0 && ${beatsGo(d, 'p.pos', i)} { p.scratch = append(p.scratch, node); best = p.finish(${rid}, sb, int(p.nodes[node].Offset), int(p.nodes[node].TokStart)); ${won(i, T.fm(i), false, 'false')} } else { ${lost} }
 \t\tp.back(save)
 \t}`,
-    nudSeq: (i, cond, tail, capped, site) => candGo(d, i, cond, `best = p.finish(${rid}, sb, p.offAt(save), save); ${won(i, T.fm(i), tail, capGo(capped))}`, lost, site),
+    nudSeq: (i, cond, tail, capped, site) => candGo('engine', d, i, cond, `best = p.finish(${rid}, sb, p.offAt(save), save); ${won(i, T.fm(i), tail, capGo(capped))}`, lost, site),
     // An operand that parses but is not the target the operator requires fails the whole Pratt
     // call, whatever another arm matched.
     nudPrefix: (i) => `\tif pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)} {
@@ -1814,7 +1830,7 @@ ${lvDeclGo('engine', r.lv?.prefix, 'operand', 'int32', (a) => `p.bp_${r.name}(${
     ledArm: (_i, cond, form, closes, exit, clean, capsFromTail, site) => `{
 \t\t\tledSave := p.pos; sb := len(p.scratch)${clean ? '' : '; nb := len(p.nodes); kb := len(p.kids)'}
 \t\t\tp.scratch = append(p.scratch, left)
-\t\t\t${memoOpenGo(site)}if ${memoCondGo(site, cond, 'ledSave')} { left = ${fin};${capsFromTail ? ` if p.capped { p.form = ${form}; return left };` : ''} form = ${form};${closes ? ' tailClosed = true;' : ''} continue LedLoop }
+\t\t\tif ${memoCondGo('engine', site, cond)} { left = ${fin};${capsFromTail ? ` if p.capped { p.form = ${form}; return left };` : ''} form = ${form};${closes ? ' tailClosed = true;' : ''} continue LedLoop }
 \t\t\tp.back(ledSave); p.scratch = p.scratch[:sb]${clean ? '' : '; p.nodes = p.nodes[:nb]; p.kids = p.kids[:kb]'}${exit ? '; break LedLoop' : ''}
 \t\t}`,
     rebind: (p) => `${p.open} && p.rbLed(${rbSite(ids, 'engine', [p.open, p.operand, p.sep, p.rest])}, ${p.sepLid}, 0)`,
@@ -2755,10 +2771,10 @@ function rdRuleW(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, recv: string, rec =
     fail: (clean) => (clean ? '\treturn spanned{}, false' : `\tp.back(save); ${dropGoW()}\n\treturn spanned{}, false`),
     openBest: (d) => `${open}\n\tvar best spanned; found := false; bestPos := save${biGo(d)}${F.best}`,
     peekOpt: '\t_ft := p.peek()',
-    cand: (d, i, cond, site) => candGo(d, i, cond, `best = ${fin}; found = true; bestPos = p.pos;${markGo(d, i)}${F.keep(i)} ${arenaMark()}`, lostGoW(recv), site),
+    cand: (d, i, cond, site) => candGo(recv, d, i, cond, `best = ${fin}; found = true; bestPos = p.pos;${markGo(d, i)}${F.keep(i)} ${arenaMark()}`, lostGoW(recv), site),
     closeBest: `\tp.pos = bestPos${F.close}\n\treturn best, found`,
     commitPeek: '\t_ft := p.peek()',
-    commit: (i, conds, cond, undo, nullable, site) => commitGo(conds, commitBodyGo(cond, undo ? undoGoWc(recv) : null, nullable, (sb, save) => `p.finishW(${ruleIdOf(ar, r.twinOf ?? r.name)}, ${sb}, p.offAt(${save}), ${save})`, (n) => `${F.set(i)}return ${n}, true`, site), 'return spanned{}, false'),
+    commit: (i, conds, cond, undo, nullable, site) => commitGo(conds, commitBodyGo(recv, cond, undo ? undoGoWc(recv) : null, nullable, (sb, save) => `p.finishW(${ruleIdOf(ar, r.twinOf ?? r.name)}, ${sb}, p.offAt(${save}), ${save})`, (n) => `${F.set(i)}return ${n}, true`, site), 'return spanned{}, false'),
     commitFail: '{ return spanned{}, false }',
     pick: pickGo(r),
   }, ms);
@@ -2778,7 +2794,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan,
   const L: PrattLowering = {
     ...B,
     commitLeaf: (i, conds) => commitGo(conds, `{ save := p.pos; sb := len(p.scratch); p.${goLib('pushLeafW')}(uint16(t.Kid), uint32(p.pos), t.Off, t.End); p.pos++; n := p.finishW(${rid}, sb, int(t.Off), save); p.form = ${T.fm(i)}; p.tail = false; return n, true }`, fail, true),
-    commitSeq: (i, conds, cond, tail, capped, undo, nullable, site) => commitGo(conds, commitBodyGo(cond, undo ? undoGoWc(recv) : null, nullable, (sb, save) => `p.finishW(${rid}, ${sb}, p.offAt(${save}), ${save})`, (n) => (T.fm(i) === '0' ? `return p.${goLibAs('nudOkW', 'nudOk')}(${n}, ${tail}, ${capGo(capped)})` : `return p.${goLibAs('nudOkFW', 'nudOkF')}(${n}, ${T.fm(i)}, ${tail}, ${capGo(capped)})`), site), fail),
+    commitSeq: (i, conds, cond, tail, capped, undo, nullable, site) => commitGo(conds, commitBodyGo(recv, cond, undo ? undoGoWc(recv) : null, nullable, (sb, save) => `p.finishW(${rid}, ${sb}, p.offAt(${save}), ${save})`, (n) => (T.fm(i) === '0' ? `return p.${goLibAs('nudOkW', 'nudOk')}(${n}, ${tail}, ${capGo(capped)})` : `return p.${goLibAs('nudOkFW', 'nudOkF')}(${n}, ${T.fm(i)}, ${tail}, ${capGo(capped)})`), site), fail),
     commitPrefix: (_i, conds) => commitGo(conds, `if pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)} {
 \t\tsave := p.pos; sb := len(p.scratch); ${arenaCkpt()}
 \t\tp.${goLib('pushLeafW')}(${ttIdOf(ar, '$operator')}, uint32(p.pos), t.Off, t.End); p.pos++
@@ -2800,7 +2816,7 @@ ${w === null ? '' : `\t\t_c := p.ctx; p.ctx = ${ctxWord(w.keep, w.set, '_c')}
 ${w === null ? '' : '\t\tp.ctx = _c\n'}\t\tif ok && ${beatsGo(d, 'p.pos', i)} { if n.present { p.scratch = append(p.scratch, n.h) }; best = p.finishW(${rid}, sb, int(n.off), int(n.tokStart)); ${won(i, T.fm(i), false, 'false')} } else { ${lost} }
 \t\tp.back(save)
 \t}`,
-    nudSeq: (i, cond, tail, capped, site) => candGo(d, i, cond, `best = p.finishW(${rid}, sb, p.offAt(save), save); ${won(i, T.fm(i), tail, capGo(capped))}`, lost, site),
+    nudSeq: (i, cond, tail, capped, site) => candGo(recv, d, i, cond, `best = p.finishW(${rid}, sb, p.offAt(save), save); ${won(i, T.fm(i), tail, capGo(capped))}`, lost, site),
     nudPrefix: (i) => `\tif pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)} {
 \t\tp.${goLib('pushLeafW')}(${ttIdOf(ar, '$operator')}, uint32(p.pos), t.Off, t.End); p.pos++
 ${lvDeclGo(recv, r.lv?.prefix, 'operand, ook', '(spanned, bool)', (a) => `p.bpW_${r.name}(${a})`, 'pbp.rbp')}
@@ -2811,7 +2827,7 @@ ${lvDeclGo(recv, r.lv?.prefix, 'operand, ook', '(spanned, bool)', (a) => `p.bpW_
     ledArm: (_i, cond, form, closes, exit, clean, capsFromTail, site) => `{
 \t\t\tledSave := p.pos; sb := len(p.scratch)${clean ? '' : `; ${arenaCkpt()}`}
 \t\t\tp.scratch = append(p.scratch, left.h)
-\t\t\t${memoOpenGo(site)}if ${memoCondGo(site, cond, 'ledSave')} { left = ${fin};${capsFromTail ? ` if p.capped { p.form = ${form}; return left, true };` : ''} form = ${form};${closes ? ' tailClosed = true;' : ''} continue LedLoop }
+\t\t\tif ${memoCondGo(recv, site, cond)} { left = ${fin};${capsFromTail ? ` if p.capped { p.form = ${form}; return left, true };` : ''} form = ${form};${closes ? ' tailClosed = true;' : ''} continue LedLoop }
 			p.back(ledSave); ${clean ? 'p.scratch = p.scratch[:sb]' : dropGoW()}${exit ? '; break LedLoop' : ''}
 \t\t}`,
     rebind: (p) => `${p.open} && p.rbLed(${rbSite(ids, recv, [p.open, p.operand, p.sep, p.rest])}, ${p.sepLid}, 0)`,
