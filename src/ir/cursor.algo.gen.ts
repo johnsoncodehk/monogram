@@ -94,26 +94,48 @@ export function closeAt(r: Rename = {}): Fn {
 }
 
 export function follow(r: Rename = {}): Fn {
-  return at(102, 1, { name: r.follow ?? "follow", doc: "The follow step `follow(open, close, set)` before an `open` step whose closed contents and `close`\nstep are followed by steps that must begin with a token of tokenSets[set]: false when the token\nafter the closing bracket is not one, so the candidate, which cannot match there, is not run.\nA refusal reads the tokens up to the one after the close (to the end when none closes): they go\ninto the look extent, as a peek's do. Not at an `open` token: true (the `open` step decides).", params: [{ name: "open", ty: "lid" }, { name: "close", ty: "lid" }, { name: "set", ty: "int" }], ret: ["bool"], body: [
-    at(103, 3, { k: "if", c: { k: "bin", op: "ge", a: { k: "eng", f: "pos" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, then: [
-      at(103, 27, { k: "return", es: [{ k: "bool", v: true }] }),
+  return at(103, 1, { name: r.follow ?? "follow", doc: "The follow step `follow(open, close, set)` before an `open` step whose closed contents and `close`\nstep are followed by steps that must begin with a token of tokenSets[set]: false when the token\nafter the closing bracket is not one, so the candidate, which cannot match there, is not run.\nIt reads the tokens up to the one after the close (to the end when none closes), and they go\ninto the look extent as a peek's do, whatever it answers. Not at an `open` token: true (the\n`open` step decides).", params: [{ name: "open", ty: "lid" }, { name: "close", ty: "lid" }, { name: "set", ty: "int" }], ret: ["bool"], body: [
+    at(104, 3, { k: "let", name: "i", ty: "idx", init: { k: "eng", f: "pos" } }),
+    at(105, 3, { k: "if", c: { k: "bin", op: "ge", a: { k: "var", name: "i" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, then: [
+      at(105, 25, { k: "return", es: [{ k: "bool", v: true }] }),
     ] }),
-    at(104, 3, { k: "if", c: { k: "bin", op: "ne", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "eng", f: "pos" } }, f: "lid" }, b: { k: "var", name: "open" } }, then: [
-      at(104, 31, { k: "return", es: [{ k: "bool", v: true }] }),
+    at(106, 3, { k: "if", c: { k: "bin", op: "ne", a: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "i" } }, f: "lid" }, b: { k: "var", name: "open" } }, then: [
+      at(106, 29, { k: "return", es: [{ k: "bool", v: true }] }),
     ] }),
-    at(105, 3, { k: "let", name: "m", ty: "idx", init: { k: "call", fn: r.closeAt ?? "closeAt", args: [{ k: "var", name: "open" }, { k: "var", name: "close" }] } }),
-    at(106, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "bin", op: "add", a: { k: "var", name: "m" }, b: { k: "int", v: 1 } }, b: { k: "len", e: { k: "eng", f: "toks" } } }, then: [
-      at(107, 5, { k: "if", c: { k: "call", fn: r.followIn ?? "followIn", args: [{ k: "var", name: "set" }, { k: "bin", op: "add", a: { k: "var", name: "m" }, b: { k: "int", v: 1 } }] }, then: [
-        at(107, 31, { k: "return", es: [{ k: "bool", v: true }] }),
+    at(107, 3, { k: "set", name: "i", e: { k: "call", fn: r.closeAt ?? "closeAt", args: [{ k: "var", name: "open" }, { k: "var", name: "close" }] } }),
+    at(108, 3, { k: "let", name: "e", ty: "idx", init: { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } } }),
+    at(109, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "i" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, then: [
+      at(110, 5, { k: "set", name: "i", e: { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } } }),
+      at(111, 5, { k: "set", name: "e", e: { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } } }),
+    ] }),
+    at(113, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "e" }, b: { k: "eng", f: "maxLook" } }, then: [
+      at(113, 20, { k: "setEng", f: "maxLook", e: { k: "var", name: "e" } }),
+    ] }),
+    at(114, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "i" }, b: { k: "len", e: { k: "eng", f: "toks" } } }, then: [
+      at(114, 24, { k: "return", es: [{ k: "call", fn: r.followIn ?? "followIn", args: [{ k: "var", name: "set" }, { k: "var", name: "i" }] }] }),
+    ] }),
+    at(115, 3, { k: "return", es: [{ k: "bool", v: false }] }),
+  ], method: true });
+}
+
+export function closesBefore(r: Rename = {}): Fn {
+  return at(121, 1, { name: r.closesBefore ?? "closesBefore", doc: "RULE (2)'s test: whether the bracket at pos (`open` there) closes at a token m with m + 1 < end.\nIt reads only tokens below end - 1: where the best so far ends at `end`, all of them examined.", params: [{ name: "open", ty: "lid" }, { name: "close", ty: "lid" }, { name: "end", ty: "idx" }], ret: ["bool"], body: [
+    at(122, 3, { k: "let", name: "i", ty: "idx", init: { k: "bin", op: "add", a: { k: "eng", f: "pos" }, b: { k: "int", v: 1 } } }),
+    at(123, 3, { k: "let", name: "depth", ty: "int", init: { k: "int", v: 1 } }),
+    at(124, 3, { k: "while", c: { k: "bin", op: "lt", a: { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } }, b: { k: "var", name: "end" } }, body: [
+      at(125, 5, { k: "let", name: "l", ty: "lid", init: { k: "tokInt", t: { k: "at", list: { k: "eng", f: "toks" }, i: { k: "var", name: "i" } }, f: "lid" } }),
+      at(126, 5, { k: "if", c: { k: "bin", op: "eq", a: { k: "var", name: "l" }, b: { k: "var", name: "open" } }, then: [
+        at(127, 7, { k: "set", name: "depth", e: { k: "bin", op: "add", a: { k: "var", name: "depth" }, b: { k: "int", v: 1 } } }),
+      ], else: [
+        at(129, 7, { k: "if", c: { k: "bin", op: "eq", a: { k: "var", name: "l" }, b: { k: "var", name: "close" } }, then: [
+          at(130, 9, { k: "set", name: "depth", e: { k: "bin", op: "sub", a: { k: "var", name: "depth" }, b: { k: "int", v: 1 } } }),
+          at(131, 9, { k: "if", c: { k: "bin", op: "eq", a: { k: "var", name: "depth" }, b: { k: "int", v: 0 } }, then: [
+            at(131, 26, { k: "return", es: [{ k: "bool", v: true }] }),
+          ] }),
+        ] }),
       ] }),
+      at(134, 5, { k: "set", name: "i", e: { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } } }),
     ] }),
-    at(109, 3, { k: "let", name: "e", ty: "idx", init: { k: "bin", op: "add", a: { k: "len", e: { k: "eng", f: "toks" } }, b: { k: "int", v: 1 } } }),
-    at(110, 3, { k: "if", c: { k: "bin", op: "lt", a: { k: "bin", op: "add", a: { k: "var", name: "m" }, b: { k: "int", v: 2 } }, b: { k: "var", name: "e" } }, then: [
-      at(110, 18, { k: "set", name: "e", e: { k: "bin", op: "add", a: { k: "var", name: "m" }, b: { k: "int", v: 2 } } }),
-    ] }),
-    at(111, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "e" }, b: { k: "eng", f: "maxLook" } }, then: [
-      at(111, 20, { k: "setEng", f: "maxLook", e: { k: "var", name: "e" } }),
-    ] }),
-    at(112, 3, { k: "return", es: [{ k: "bool", v: false }] }),
+    at(136, 3, { k: "return", es: [{ k: "bool", v: false }] }),
   ], method: true });
 }

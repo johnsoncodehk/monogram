@@ -96,18 +96,42 @@ export function closeAt(open: lid, close: lid): idx {
 // The follow step `follow(open, close, set)` before an `open` step whose closed contents and `close`
 // step are followed by steps that must begin with a token of tokenSets[set]: false when the token
 // after the closing bracket is not one, so the candidate, which cannot match there, is not run.
-// A refusal reads the tokens up to the one after the close (to the end when none closes): they go
-// into the look extent, as a peek's do. Not at an `open` token: true (the `open` step decides).
+// It reads the tokens up to the one after the close (to the end when none closes), and they go
+// into the look extent as a peek's do, whatever it answers. Not at an `open` token: true (the
+// `open` step decides).
 // @method
 export function follow(open: lid, close: lid, set: int): bool {
-  if (pos >= toks.length) return true;
-  if (toks[pos].lid !== open) return true;
-  let m: idx = closeAt(open, close);
-  if (m + 1 < toks.length) {
-    if (followIn(set, m + 1)) return true;
+  let i: idx = pos;
+  if (i >= toks.length) return true;
+  if (toks[i].lid !== open) return true;
+  i = closeAt(open, close);
+  let e: idx = i + 1;
+  if (i < toks.length) {
+    i = i + 1;
+    e = i + 1;
   }
-  let e: idx = toks.length + 1;
-  if (m + 2 < e) e = m + 2;
   if (e > maxLook) maxLook = e;
+  if (i < toks.length) return followIn(set, i);
+  return false;
+}
+
+// RULE (2)'s test: whether the bracket at pos (`open` there) closes at a token m with m + 1 < end.
+// It reads only tokens below end - 1: where the best so far ends at `end`, all of them examined.
+// @method
+export function closesBefore(open: lid, close: lid, end: idx): bool {
+  let i: idx = pos + 1;
+  let depth: int = 1;
+  while (i + 1 < end) {
+    let l: lid = toks[i].lid;
+    if (l === open) {
+      depth = depth + 1;
+    } else {
+      if (l === close) {
+        depth = depth - 1;
+        if (depth === 0) return true;
+      }
+    }
+    i = i + 1;
+  }
   return false;
 }

@@ -2336,7 +2336,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     capBelow: (bp) => `min_bp < ${bp}`,
     nudGuard: (g, keyed) => guardCond(g, 't', keyed),
     beats: (i, end) => beatsRs(d, end, i),
-    reachable: (o, c) => `(best_pos <= save + 1 || best_pos <= self.${rsLib('close_at')}(${o}, ${c}) + 1)`,
+    reachable: (o, c) => `(best_pos <= save + 1 || !self.${rsLib('closes_before')}(${o}, ${c}, best_pos))`,
     leafEnd: 'save + 1',
     nudLeaf: (i) => `{ self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, t.off as usize, save')}); ${won(i, fm(i), false, false)} self.back(save); }`,
     tplCooked: `self.tpl_cooked(t.off, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
@@ -3710,7 +3710,7 @@ ${compLeadLids(ids).length > 0 ? '' : `        if self.pos + n + 1 > self.max_lo
         true
     }
 ` : ''}    // The recognize forms (ParserIR.forms): the same tokens examined, nothing built.
-${rsCursorFns((f) => (f === 'matchLitR' || f === 'matchTokR' || f === 'adjacent' || f === 'follow' || f === 'closeAt') && rsNeed(snake(f)), true)}${rsNeed('follow_in') ? `    /// Whether token i is in token set k (the bracket check's follow, cursor.algo.ts).
+${rsCursorFns((f) => (f === 'matchLitR' || f === 'matchTokR' || f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore') && rsNeed(snake(f)), true)}${rsNeed('follow_in') ? `    /// Whether token i is in token set k (the bracket check's follow, cursor.algo.ts).
     #[inline(always)]
     fn follow_in(&self, k: isize, i: usize) -> bool { in_token_set(k as usize, &self.toks[i]) }
 ` : ''}${rsNeed('star_r') ? `    #[inline(always)]

@@ -1379,7 +1379,7 @@ func (p *cursor) peek() *Tok {
 \tif p.pos < len(p.toks) { return &p.toks[p.pos] }
 \treturn nil
 }
-${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES)) || ((f === 'adjacent' || f === 'follow' || f === 'closeAt') && goNeed(f)))}
+${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES)) || ((f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore') && goNeed(f)))}
 ${goLibFn('ahead', `func (p *cursor) ahead(k int, is bool) bool { t := p.peek(); return (t != nil && inTokenSet(k, t)) == is }
 `)}${goLibFn('ctxWord', `// ctxWord: whether the next token is a word the context in force reserves; outside every context it reads nothing.
 func (p *cursor) ctxWord() bool { if p.ctx&${ctxWordBits(ir)} == 0 { return false }; t := p.peek(); return t != nil && inCtxWords(p.ctx, t) }
@@ -1618,7 +1618,7 @@ const goPrattBase = (r: PrattRule, ids: LexIdPlan, leftLeaf: (words: string) => 
     lidIs: (l: number) => `t.Lid == ${l}`,
     capBelow: (bp: number) => `minBp < ${bp}`,
     beats: (i: number, end: string) => beatsGo(d, end, i),
-    reachable: (o: number, c: number) => `(bestPos <= save+1 || bestPos <= p.${goLib('closeAt')}(${o}, ${c})+1)`,
+    reachable: (o: number, c: number) => `(bestPos <= save+1 || !p.${goLib('closesBefore')}(${o}, ${c}, bestPos))`,
     leafEnd: 'save+1',
     dispatch: dispatchGoL('t'),
     led: {

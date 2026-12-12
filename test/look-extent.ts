@@ -88,10 +88,12 @@ const GUARDS: { test: string; index: string; past?: true }[] = [
   { test: 'j < toks.length', index: 'j' },                 // _opLid: the tokens a '>' composes with
   { test: 'save < toks.length', index: 'save' },           // branch / finishNodeW: an empty node's offset
   { test: 'i >= toks.length', index: 'i', past: true },    // matchLitR / matchTokR (src/ir/cursor.algo.ts)
+  { test: 'i < toks.length', index: 'i' },                 // closeAt / follow: the bracket check's scan (src/ir/cursor.algo.ts)
 ];
 // `toks[i]`: the re-bind's candidate scan (_rebind), over tokens below the greedy operand's end,
-// which that operand consumed: within the extent already, so it needs no note; and the token
-// tests' read, after their guard (noted above).
+// which that operand consumed, and closesBefore (a bounded arm's test), over tokens below the best
+// candidate's end, which it examined: within the extent already, so they need no note; and the
+// token tests' read, after their guard (noted above).
 const READS = new Set(['toks[pos]', 'toks[pos + 1]', 'toks[j]', 'toks[save]', 'toks[i]']);
 // The iteration of the entry repetition in a TS parser's entry group, and plan B's head (null
 // without one): the functions their sites call (parser-ir.ts ENTRY_GID, ENTRY_HEAD_GID).

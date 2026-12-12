@@ -2740,7 +2740,7 @@ export type PrattLowering = {
   capBelow(bp: number): string;                  // minBp < bp: a capped arm is a candidate
   nudGuard(g: Guard, keyed: boolean): string[];  // the conditions of a NUD candidate's Guard on the buffered token (keyed: its Dispatch key tested the first token)
   beats(i: number, end: string): string;         // arm i, ending at end, beats the best so far
-  reachable(open: number, close: number): string;   // a bounded arm (PrattRule.nudBracketClose) can still win: the best so far ends at most one past the token closeAt(open, close) finds from the frame's start (only the cursor's closeAt reads tokens: no extent)
+  reachable(open: number, close: number): string;   // a bounded arm (PrattRule.nudBracketClose) can still win: nothing has matched, or the bracket at the frame's start does not close before the best so far ends (the cursor's closesBefore: it reads only tokens the best examined)
   leafEnd: string;                               // where a one-token arm ends
   nudLeaf(i: number): string;                    // the token arm i (after its tests): its node as the best
   nudTpl(i: number, hole: string, cooked: boolean): string;  // arm i's interpolated template, whose holes `hole` parses (cooked: each piece must have a cooked value, PrattRule.nudTplCooked)
@@ -2973,12 +2973,12 @@ export const hasAdjacentSteps = (ir: ParserIR): boolean => {
   const has = (s: Step): boolean => s.t === 'adjacent' || stepKids(s).some(has);
   return ir.rules.some((r) => ruleBodies(r).some((b) => b.some(has))) || ir.lookaheads.some((b) => b.some(has)) || ir.shared.some(has);
 };
-// The BRACKET CHECK's run time: the cursor's `follow` (a follow step) and `closeAt` (it, or a bounded arm's test).
+// The BRACKET CHECK's run time: the cursor's `follow` and `closeAt` (a follow step), `closesBefore` (a bounded arm's test).
 export const hasFollowSteps = (ir: ParserIR): boolean => {
   const has = (s: Step): boolean => s.t === 'follow' || stepKids(s).some(has);
   return ir.rules.some((r) => ruleBodies(r).some((b) => b.some(has))) || ir.lookaheads.some((b) => b.some(has)) || ir.shared.some(has);
 };
-export const hasBracketScan = (ir: ParserIR): boolean => hasFollowSteps(ir) || ir.rules.some((r) => r.kind === 'pratt' && r.nudBracketClose.some((c) => c !== null));
+export const hasBoundedArms = (ir: ParserIR): boolean => ir.rules.some((r) => r.kind === 'pratt' && r.nudBracketClose.some((c) => c !== null));
 export const hasCtxSteps = (ir: ParserIR): boolean => {
   const has = (s: Step): boolean => s.t === 'ctx' || stepKids(s).some(has);
   return ir.tpl?.holeCtx !== undefined || ir.rules.some((r) => ruleBodies(r).some((b) => b.some(has))) || ir.lookaheads.some((b) => b.some(has)) || ir.shared.some(has);
