@@ -125,6 +125,12 @@ input it cannot tokenize. `parse_with` and `parse` still panic. In every target 
 from a text that does not lex has no tree (it panicked / threw before); the other TS and Go
 surfaces are unchanged ([docs/TARGETS.md](docs/TARGETS.md#errors-and-tokens)).
 
+**Nesting limit and stack:** every target rejects input nested deeper than 145 levels
+(`unexpected nesting: deeper than 145 levels`, the same verdict and position in TS, Go and Rust)
+instead of overflowing the native stack. A Rust parser needs 2 MB of stack in an optimised build
+and about 8 MB in a debug build (a Linux main thread's usual size; give a spawned thread
+`stack_size(8 << 20)`) for input near the limit ([docs/TARGETS.md](docs/TARGETS.md#errors-and-tokens)).
+
 The CST holds every token, punctuation and keywords included, which is what highlighting and
 lossless source reconstruction need. Per-target API, error mechanisms and the builder-reuse
 cost model: [docs/TARGETS.md](docs/TARGETS.md).
