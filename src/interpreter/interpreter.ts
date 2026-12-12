@@ -205,7 +205,9 @@ export function createParser(grammar: Grammar) {
   }
   // eq: the operand is read under a `ctx` group (the ternary's middle, [+In]): its equations, which
   // the re-bind's re-parse runs in too.
-  type MixfixInfo = { openLit: string; sepLit: string; eq: { keep: number; set: number } | null };
+  // pre / mid: the zero-width tests (`sameLine`, a `when` with no body) before the connector and
+  // between it and the operand; restAt: where the items after L2 begin.
+  type MixfixInfo = { openLit: string; sepLit: string; eq: { keep: number; set: number } | null; pre: RuleExpr[]; mid: RuleExpr[]; restAt: number };
   // The self operand, bare or inside a `ctx` group (its equations), or undefined.
   function selfOperand(e: RuleExpr | undefined, ruleName: string): { keep: number; set: number } | null | undefined {
     if (selfRefName(e, ruleName)) return null;
@@ -215,13 +217,20 @@ export function createParser(grammar: Grammar) {
   // A continuation `<lit L1> $self <lit L2> …` whose inner `$self` operand can
   // over-consume the `L2` the operator needs (e.g. ternary `? $ : $`, conditional
   // type `extends $ ? $ : $`). The re-bind retries that operand capped.
+  // A zero-width test (`sameLine`, a `when` with no body) does not move the shape: the led
+  // `[$, sameLine, 'extends', $, '?', …]` and `[$, 'extends', when(…), $, '?', …]` re-bind as
+  // `extends $ ? …` does, their tests made where they stand.
+  const zeroWidthTest = (e: RuleExpr | undefined): boolean => e?.type === 'sameLine' || (e?.type === 'group' && e.when !== undefined && e.ctx === undefined && e.body.type === 'seq' && e.body.items.length === 0);
   function mixfixOf(items: RuleExpr[], ruleName: string): MixfixInfo | null {
-    const eq = selfOperand(items[1], ruleName);
-    if (items.length >= 4
-      && items[0]?.type === 'literal'
-      && eq !== undefined
-      && items[2]?.type === 'literal') {
-      return { openLit: items[0].value, sepLit: items[2].value, eq };
+    let i = 0;
+    while (zeroWidthTest(items[i])) i++;
+    const pre = items.slice(0, i), open = items[i];
+    let j = i + 1;
+    while (zeroWidthTest(items[j])) j++;
+    const mid = items.slice(i + 1, j);
+    const eq = selfOperand(items[j], ruleName), sep = items[j + 1];
+    if (items.length >= j + 3 && open?.type === 'literal' && eq !== undefined && sep?.type === 'literal') {
+      return { openLit: open.value, sepLit: sep.value, eq, pre, mid, restAt: j + 2 };
     }
     return null;
   }
@@ -1258,8 +1267,9 @@ export function createParser(grammar: Grammar) {
         try { return parseRule(ruleName); } finally { ctxWord = outer; }
       };
       const saved = pos;
+      if (info.pre.length > 0 && matchSeq(info.pre) === null) { pos = saved; return null; }
       const openLeaf = matchLiteral(info.openLit);
-      if (!openLeaf) { pos = saved; return null; }
+      if (!openLeaf || (info.mid.length > 0 && matchSeq(info.mid) === null)) { pos = saved; return null; }
       const afterOpen = pos;
 
       // Greedy parse of the operand, to (a) confirm the separator is missing right
@@ -1298,7 +1308,7 @@ export function createParser(grammar: Grammar) {
 
         const sepLeaf = matchLiteral(info.sepLit);
         if (!sepLeaf) continue;
-        const rest = matchSeq(led.items.slice(3));
+        const rest = matchSeq(led.items.slice(info.restAt));
         if (rest === null) continue;
         return [openLeaf, reOperand, sepLeaf, ...rest];
       }

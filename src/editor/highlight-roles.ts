@@ -3,7 +3,7 @@
 // `scopeToMonarch`, tree-sitter with `scopeToCapture` / `tokenCapture`. Every highlighter reads the
 // role from here; an engine difference lives only in its mapping function.
 import type { ContextualScope, Grammar, RuleExpr, TokenDecl } from '../grammar/types.ts';
-import { isKeywordLiteral, isZeroWidthMarker } from '../grammar/grammar-utils.ts';
+import { contextFreeView, isKeywordLiteral, isZeroWidthMarker } from '../grammar/grammar-utils.ts';
 import { hasMarker } from '../grammar/grammar-analysis.ts';
 import { tokenPatternBlockDelimiters, tokenPatternLiteralPrefix, tokenPatternStartsWithDecimal, tokenPatternStringDelimiters } from '../grammar/token-pattern.ts';
 
@@ -535,11 +535,13 @@ function angleTypeRules(grammar: Grammar): Set<string> {
 }
 
 /** Every `< E… >` window: in rule `rule`, the `<`, then E or `sep(E)` up to the `>`, which ends
- *  it. `open` / `close` are the two literals (an element run that never meets `>` gives none). */
+ *  it. `open` / `close` are the two literals (an element run that never meets `>` gives none).
+ *  Read context-free (contextFreeView): a `ctx` group around the elements (`'<', ctx(…, sep(E)), '>'`)
+ *  is its body to a highlighter. */
 function angleTypeWindows(grammar: Grammar): { rule: string; element: string; open: string; close: string }[] {
   const out: { rule: string; element: string; open: string; close: string }[] = [];
   const seen = new Set<string>();
-  for (const r of grammar.rules) eachSeq(r.body, (items) => {
+  for (const r of contextFreeView(grammar).rules) eachSeq(r.body, (items) => {
     for (let i = 0; i < items.length; i++) {
       const a = items[i];
       if (a.type !== 'literal' || a.value !== '<') continue;

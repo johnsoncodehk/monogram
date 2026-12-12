@@ -13,13 +13,13 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | LED connectors | 5 | 3 | 0 | 2 | 0 | 4 |
 | inline choice | 492 | 215 | 0 | 277 | 0 | 274 |
 | star | 145 | 136 | 0 | 9 | 0 | 47 |
-| opt | 318 | 276 | 0 | 42 | 0 | 140 |
+| opt | 318 | 275 | 0 | 43 | 0 | 140 |
 | sep | 131 | 19 | 0 | 112 | 0 | 0 |
 
 | finding | count |
 |:--|--:|
 | dead alternatives (never win) | 5 |
-| ties decided by declaration order (one token: 6; observed on the pinned inputs: 8) | 8 |
+| ties decided by declaration order (one token: 6; observed on the pinned inputs: 7) | 7 |
 | alternatives no token reaches | 0 |
 
 ## Findings
@@ -44,7 +44,6 @@ Two candidates of one list match the same input to the same end; the one declare
 |:--|:--|:--|:--|--:|:--|:--|
 | Decl | declare (#9) | declared (#12) |  | 11 | tsc-oracle/lib/lib.es5.d.ts:33: `declare function eval(x: string): any;` | reorder, or guard `declare`: the tie of declare and declared is resolved only by declaration order (declare wins) |
 | Type NUD | ident (#0) | this_ (#25) | `this` | 181 | tsc-oracle/lib/typescript.d.ts:9338: `this;` | reorder, or guard `ident`: the tie of ident and this_ on `this` is resolved only by declaration order (ident wins) |
-| TypeMember | new_ (#0) | seq2 (#2) |  | 70 | tsc-oracle/lib/lib.es5.d.ts:156: `new (value?: any): Object;` | reorder, or guard `new_`: the tie of new_ and seq2 is resolved only by declaration order (new_ wins) |
 
 ### Alternatives no token reaches
 
@@ -91,8 +90,8 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - Type NUD / bracket: `opt(Ident opt('?') ':')`: one token; takes a mark: it can fail after `Ident`
 - Type NUD / bracket: `alt(',' \| &{']'})`: by attempt
 - Type NUD / asserts: `opt('is' Type)`: one token; takes a mark: it can fail after `'is'`
-- Type NUD / infer: `opt('extends' Type opt('?' Type ':' Type))`: one token; takes a mark: it can fail after `'extends'`
-- Type NUD / infer: `opt('?' Type ':' Type)`: one token; takes a mark: it can fail after `'?'`
+- Type NUD / infer: `opt('extends' Type opt(when(16:0) '?' Type ':' Type))`: one token; takes a mark: it can fail after `'extends'`
+- Type NUD / infer: `opt(when(16:0) '?' Type ':' Type)`: by attempt; takes a mark: it can fail after `'?'`
 - Type NUD / this_: `opt(sameLine 'is' Type)`: by attempt; takes a mark: it can fail after `'is'`
 - Type NUD / function_: `sep(alt(alt(('this'\|'new') ':' \| !{'new'\|'this'}) opt('…`: by attempt
 - Type NUD / function_: `alt(alt(('this'\|'new') ':' \| !{'new'\|'this'}) opt('...'…`: by attempt; takes a mark: branch 0: it can fail after `alt(('this'\|'new') ':' \| !{'new'\|'this'…`

@@ -69,11 +69,14 @@ const RENDERED: AssertionClass[] = ['lowered', 'reserved-set'];
 // expression statement's `not('{' | 'function' | 'class' | '@' | Decorator)` is no longer beside
 // the declarations (they are Stmt's, one rule up): start markers do not reach it, lookahead1 +1
 // (owed to the tree-sitter lane: plan the marker across a rule that is an alternative of another).
+// TypeScript's TypeMember: the named-member alternative starts with `not(['new', alt('(', '<')])` (`new (` / `new <`
+// is a construct signature, as in tsc): one more dropped lookahead in ts / tsx (lookahead 64 -> 65); the generated
+// grammar.js is unchanged.
 const PINNED: Record<string, Partial<Record<AssertionClass, number>>> = {
   javascript:      { lowered: 64,  vacuous: 4,  'reserved-set': 51, scanner: 0,  reserved: 0, lookahead1: 15, lookahead: 4 },
-  typescript:      { lowered: 161, vacuous: 60, 'reserved-set': 68, scanner: 9,  reserved: 0, lookahead1: 81, lookahead: 64, 'left-context': 2 },
+  typescript:      { lowered: 161, vacuous: 60, 'reserved-set': 68, scanner: 9,  reserved: 0, lookahead1: 81, lookahead: 65, 'left-context': 2 },
   javascriptreact: { lowered: 66,  vacuous: 4,  'reserved-set': 51, scanner: 0,  reserved: 0, lookahead1: 15, lookahead: 4 },
-  typescriptreact: { lowered: 163, vacuous: 60, 'reserved-set': 68, scanner: 9,  reserved: 0, lookahead1: 81, lookahead: 64, 'left-context': 2 },
+  typescriptreact: { lowered: 163, vacuous: 60, 'reserved-set': 68, scanner: 9,  reserved: 0, lookahead1: 81, lookahead: 65, 'left-context': 2 },
   yaml:            { lowered: 1,  scanner: 16, lookahead1: 6 },
 };
 

@@ -947,7 +947,7 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
 
 // ── Pratt rules (record rec: parser-ir.ts recoveryTables, pratt) ──
 // The cells of a Pratt record: its header, then sections at offsets the header holds.
-const P_NUD_HOLE = 1, P_POST_HOLE = 2, P_POST_SAMELINE = 3, P_ARMS = 4, P_PRE = 5, P_BIN = 6, P_POST = 7, P_LED = 8, P_POST_TOK = 9;
+const P_NUD_HOLE = 1, P_POST_HOLE = 2, P_POST_SAMELINE = 3, P_NUD_KEEP = 4, P_NUD_SET = 5, P_ARMS = 6, P_PRE = 7, P_BIN = 8, P_POST = 9, P_LED = 10, P_POST_TOK = 11;
 const sec = (k: number): Expr => add(v('rec'), at(v('rec'), k));
 // The operand of an operator: the rule again at binding power bp, interpreted or native.
 const operand = (bp: Expr): Expr => ({ k: 'call', fn: 'riOperand', args: [v('r'), v('rec'), bp, v('d')] });
@@ -965,10 +965,13 @@ const riOp = method('riOp', [['tb', 'int'], ['w', 'int'], ['lid', 'int']], ['int
 ]);
 // A NUD arm tried from `save` (its children from height c, mark k): riCand. fromTail: the arm's
 // node takes the capped flag its trailing operand left (PrattRule.nudSeqCapsFromTail), when true.
-const nudCand = (ok: Expr, form: Expr, tail: Expr, capped: Expr, fromTail?: Expr): Stmt[] => [
+// word: the match runs in the word (word & keep) | set, the one in force put back after (a NUD
+// template arm: PrattRule.nudTplCtx, the record's P_NUD_KEEP / P_NUD_SET).
+const tplWord: [Expr, Expr] = [at(v('rec'), P_NUD_KEEP), at(v('rec'), P_NUD_SET)];
+const nudCand = (ok: Expr, form: Expr, tail: Expr, capped: Expr, fromTail?: Expr, word?: [Expr, Expr]): Stmt[] => [
   let_('c', call('enSh')),
   let_('k', call('enMark')),
-  let_('ok', ok, 'bool'),
+  ...(word === undefined ? [let_('ok', ok, 'bool')] : [let_('c0', call('enSt', n(ST_CTX))), run('enCtxSet', word[0], word[1]), let_('ok', ok, 'bool'), run('enSetSt', n(ST_CTX), v('c0'))]),
   ...(fromTail === undefined ? [] : [let_('cp', capped), if_(and(fromTail, ne(call('enSt', n(ST_CAPPED)), n(0))), [set('cp', n(1))])]),
   run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), form, tail, fromTail === undefined ? capped : v('cp'), v('best')),
 ];
@@ -1080,9 +1083,11 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: 
         if_(v('lv'), [run('enLeafKid')]),
         run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('lv'), n(0), n(0), n(0), v('best')),
       ]),
+      // An interpolated template: matched in the word the record holds for it (PrattRule.nudTplCtx), the
+      // one in force put back after, as REC_S_CTX does.
       ...(cooked === null
-        ? [if_(and(isT(v('x'), 2), eq(v('kid'), T(n(1)))), nudCand(call('enTpl', at(v('rec'), P_NUD_HOLE)), n(0), n(0), n(0)))]
-        : [if_(and(ge(at(v('x'), 2), n(1)), eq(v('kid'), T(n(1)))), nudCand(call('riTpl', at(v('rec'), P_NUD_HOLE), v('save'), at(v('x'), 2)), n(0), n(0), n(0)))]),
+        ? [if_(and(isT(v('x'), 2), eq(v('kid'), T(n(1)))), nudCand(call('enTpl', at(v('rec'), P_NUD_HOLE)), n(0), n(0), n(0), undefined, tplWord))]
+        : [if_(and(ge(at(v('x'), 2), n(1)), eq(v('kid'), T(n(1)))), nudCand(call('riTpl', at(v('rec'), P_NUD_HOLE), v('save'), at(v('x'), 2)), n(0), n(0), n(0), undefined, tplWord))]),
       inc('x', n(3)),
     ], [
       if_(eq(v('tag'), n(REC_N_PREFIX)), [
