@@ -13,7 +13,7 @@ export const ARENA_EXTERNS: Fn[] = [
   ...ARENA, AR.arKidsDown(), AR.arMove(), AR.arCut(),
   AR.fwdOpen(), AR.fwdAt(), AR.fwdSet(), AR.rowCount(), AR.rowKind(), AR.rowNode(), AR.rowNodeSet(), AR.arCheck(),
 ];
-const WALK = [AR.wkLen(), AR.wkPush(), AR.wkAt(), AR.wkSet(), AR.wkCut()];
+const WALK = [AR.wkLen(), AR.wkPush(), AR.wkPop()];
 export const WALK_EXTERNS: Fn[] = [...ARENA, ...WALK, AR.lvMark(), AR.lvMarked(), AR.arShiftNode(), AR.arShiftLeaf()];
 export const JSON_EXTERNS: Fn[] = [...ARENA, ...WALK, AR.jsOpen(), AR.jsLeaf(), AR.jsComma(), AR.jsClose()];
 
@@ -22,5 +22,7 @@ const methods = (L: Lowering, fns: Fn[], externs: Fn[]): string => printFns(L, [
 export const emitArenaFamily = (L: Lowering): string => methods(L, [AR.arCompact()], ARENA_EXTERNS);
 // The reclaim rule's counts (arLive, arLiveOld) and the move of an adopted subtree (arShift).
 export const emitWalkFamily = (L: Lowering): string => methods(L, [AR.arLive(), AR.arLiveOld(), AR.arShift()], WALK_EXTERNS);
+// The whole count alone (arLive), for a receiver that only reads the arena (Rust's reclaim probe).
+export const emitCountFamily = (L: Lowering): string => methods(L, [AR.arLive()], WALK_EXTERNS);
 // The JSON dump (arJson).
 export const emitJsonFamily = (L: Lowering): string => methods(L, [AR.arJson()], JSON_EXTERNS);

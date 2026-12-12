@@ -120,20 +120,17 @@ export function arCompact(root: int): int {
 
 /* ── The tree walks (Go and Rust): the reclaim rule's counts, the move of an adopted subtree, the JSON dump.
    A tree is as deep as its text makes it (`1+1+…+1` is a left-nested chain built by a loop), so no walk recurses on
-   the native stack: each is a loop over an explicit stack of FRAMES, two ints per node entered (its next kid slot
-   and its end slot), so the stack holds twice the tree's depth whatever the kids' count. The stack is the target's
-   (wkLen / wkPush / wkAt / wkSet / wkCut): a walk starts at the stack's length and leaves it there, so it runs on
-   top of a stack in use (the parse's scratch, which a walk during a parse finds part-filled) and reuses its memory. */
+   the native stack: each is a loop that holds the kid range it is in (s, e) in locals and pushes it on an explicit
+   stack only when it enters a kid with kids of its own while kids remain after it (the dump also pushes the node it
+   will close, always), so the stack holds at most two (three) ints per level of the tree. The stack is the
+   target's (wkLen / wkPush / wkPop): a walk starts at the stack's length and leaves it there, so it runs on top of
+   a stack in use (a caller's parse scratch) and reuses its memory. */
 // @method @reads
 export declare function wkLen(): int;
 // @method
 export declare function wkPush(x: int): void;
-// @method @reads
-export declare function wkAt(i: int): int;
 // @method
-export declare function wkSet(i: int, x: int): void;
-// @method
-export declare function wkCut(n: int): void;
+export declare function wkPop(): int;
 /* The reclaim rule's marks: node i marked (an old node the new tree holds), and whether it is. */
 // @method
 export declare function lvMark(i: int): void;
@@ -162,24 +159,30 @@ export function arLive(root: int, nb: int): [int, int] {
   let n: int = 1;
   let k: int = arKidCount(root);
   let base: int = wkLen();
-  wkPush(arKidStart(root));
-  wkPush(arKidStart(root) + arKidCount(root));
-  while (wkLen() > base) {
-    let t: int = wkLen() - 2;
-    let s: int = wkAt(t);
-    if (s === wkAt(t + 1)) {
-      wkCut(t);
+  let s: int = arKidStart(root);
+  let e: int = s + k;
+  while (s < e || wkLen() > base) {
+    if (s === e) {
+      e = wkPop();
+      s = wkPop();
     } else {
-      wkSet(t, s + 1);
       let c: int = arKid(s);
+      s = s + 1;
       if (c >= 0) {
         if (c < nb) {
           lvMark(c);
         } else {
+          let m: int = arKidCount(c);
           n = n + 1;
-          k = k + arKidCount(c);
-          wkPush(arKidStart(c));
-          wkPush(arKidStart(c) + arKidCount(c));
+          k = k + m;
+          if (m > 0) {
+            if (s < e) {
+              wkPush(s);
+              wkPush(e);
+            }
+            s = arKidStart(c);
+            e = s + m;
+          }
         }
       }
     }
@@ -194,21 +197,27 @@ export function arLiveOld(root: int): [int, int] {
   let n: int = 1;
   let k: int = arKidCount(root);
   let base: int = wkLen();
-  wkPush(arKidStart(root));
-  wkPush(arKidStart(root) + arKidCount(root));
-  while (wkLen() > base) {
-    let t: int = wkLen() - 2;
-    let s: int = wkAt(t);
-    if (s === wkAt(t + 1)) {
-      wkCut(t);
+  let s: int = arKidStart(root);
+  let e: int = s + k;
+  while (s < e || wkLen() > base) {
+    if (s === e) {
+      e = wkPop();
+      s = wkPop();
     } else {
-      wkSet(t, s + 1);
       let c: int = arKid(s);
+      s = s + 1;
       if (c >= 0 && !lvMarked(c)) {
+        let m: int = arKidCount(c);
         n = n + 1;
-        k = k + arKidCount(c);
-        wkPush(arKidStart(c));
-        wkPush(arKidStart(c) + arKidCount(c));
+        k = k + m;
+        if (m > 0) {
+          if (s < e) {
+            wkPush(s);
+            wkPush(e);
+          }
+          s = arKidStart(c);
+          e = s + m;
+        }
       }
     }
   }
@@ -221,22 +230,29 @@ export function arShift(h: int, byteDelta: int, tokDelta: int): int {
   if (h < 0) return arShiftLeaf(h, tokDelta);
   arShiftNode(h, byteDelta, tokDelta);
   let base: int = wkLen();
-  wkPush(arKidStart(h));
-  wkPush(arKidStart(h) + arKidCount(h));
-  while (wkLen() > base) {
-    let t: int = wkLen() - 2;
-    let s: int = wkAt(t);
-    if (s === wkAt(t + 1)) {
-      wkCut(t);
+  let s: int = arKidStart(h);
+  let e: int = s + arKidCount(h);
+  while (s < e || wkLen() > base) {
+    if (s === e) {
+      e = wkPop();
+      s = wkPop();
     } else {
-      wkSet(t, s + 1);
       let c: int = arKid(s);
       if (c < 0) {
         arKidSet(s, arShiftLeaf(c, tokDelta));
+        s = s + 1;
       } else {
+        s = s + 1;
         arShiftNode(c, byteDelta, tokDelta);
-        wkPush(arKidStart(c));
-        wkPush(arKidStart(c) + arKidCount(c));
+        let m: int = arKidCount(c);
+        if (m > 0) {
+          if (s < e) {
+            wkPush(s);
+            wkPush(e);
+          }
+          s = arKidStart(c);
+          e = s + m;
+        }
       }
     }
   }
@@ -248,27 +264,34 @@ export function arShift(h: int, byteDelta: int, tokDelta: int): int {
 export function arJson(root: int): void {
   jsOpen(root);
   let base: int = wkLen();
-  wkPush(arKidStart(root));
-  wkPush(arKidStart(root) + arKidCount(root));
-  // (a frame's node is the one whose kid range ends at its end slot: closed when its range is done)
-  wkPush(root);
-  while (wkLen() > base) {
-    let t: int = wkLen() - 3;
-    let s: int = wkAt(t);
-    if (s === wkAt(t + 1)) {
-      jsClose(wkAt(t + 2));
-      wkCut(t);
-    } else {
-      if (s > arKidStart(wkAt(t + 2))) jsComma();
-      wkSet(t, s + 1);
+  let x: int = root;
+  let s: int = arKidStart(root);
+  let e: int = s + arKidCount(root);
+  let open: bool = true;
+  while (open) {
+    if (s < e) {
+      if (s > arKidStart(x)) jsComma();
       let c: int = arKid(s);
+      s = s + 1;
       if (c < 0) {
         jsLeaf(c);
       } else {
         jsOpen(c);
-        wkPush(arKidStart(c));
-        wkPush(arKidStart(c) + arKidCount(c));
-        wkPush(c);
+        wkPush(s);
+        wkPush(e);
+        wkPush(x);
+        x = c;
+        s = arKidStart(c);
+        e = s + arKidCount(c);
+      }
+    } else {
+      jsClose(x);
+      if (wkLen() === base) {
+        open = false;
+      } else {
+        x = wkPop();
+        e = wkPop();
+        s = wkPop();
       }
     }
   }

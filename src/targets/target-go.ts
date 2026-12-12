@@ -1847,40 +1847,39 @@ function docEditBlockGo(ir: ParserIR, shared: SharedAlgorithms): string {
   // entry rule of a top-level plan) appends the root's whole kid range again while it builds only a
   // few nodes. A count taken at the last fresh parse is not the bound: the document it measured may
   // be gone (grown, the reclaim fires with no garbage; shrunk, the garbage of a larger text stays).
-  // The counts are KEPT from edit to edit, not walked per edit (engine.liveFor). The decision reads only kept counts:
-  // none kept (the first decision after a parse afresh) is not due (a parse afresh leaves its tree and the few % of
-  // garbage its own attempts made, far below the rule; the Rust target's probe cannot walk: it reads its builder).
-  // An edit that adopted then counts (liveAfter): when none were kept, the whole tree once; else it moves them by
-  // exactly what it changed: the nodes it built are added, the old tree's nodes it did not take are subtracted. Both
-  // are found without the adopted subtrees being entered: the new tree is walked down to its first old nodes (ids
-  // below nb, the node list's length before the edit: the arena only grows between two parses afresh), which are
-  // marked; the old tree is walked down to the marked ones. An old node the new tree holds is under a marked one with
-  // its whole subtree (adopting moves a subtree in place and never changes a node's kid list), so
+  // The counts are KEPT from edit to edit, not walked per edit (engine.liveFor): the first decision after a parse
+  // afresh walks the tree once; an edit that adopted then moves them by exactly what it changed (liveAfter): the
+  // nodes it built are added, the old tree's nodes it did not take are subtracted. Both are found without the adopted
+  // subtrees being entered: the new tree is walked down to its first old nodes (ids below nb, the node list's length
+  // before the edit: the arena only grows between two parses afresh), which are marked; the old tree is walked down
+  // to the marked ones. An old node the new tree holds is under a marked one with its whole subtree (adopting moves a
+  // subtree in place and never changes a node's kid list), so
   // new = old - (old tree outside the marked subtrees) + (new tree above them), for nodes and for kid slots alike.
   // With validation on, every moved count is compared with the walk's (the document's treeEq).
   // (The rule is printed here and in target-rust.ts: the arena and its Node are each target's own, and the TS target
   // has no arena to reclaim. The walks are src/ir/arena-family.ts's, over arenaWalk.)
   const reclaimFns = `
 func (p *engine) shouldReclaim(root int32) bool {
-	if root < 0 || p.arenaBaseline == 0 || p.liveFor != root+1 { return false }
+	if root < 0 || p.arenaBaseline == 0 { return false }
+	if p.liveFor != root+1 { w := p.walk(); p.liveN, p.liveK = w.arLive(int(root), 0); p.liveFor = root + 1 }
 	live, liveKids := p.liveN, p.liveK
 	lim := p.arenaBaseline
 	if live > lim { lim = live }
 	return len(p.nodes) > arenaCompactK*lim || len(p.kids) > arenaCompactK*liveKids
 }
 // After an edit that kept the arena made the tree at root from the one at oldRoot (nb nodes in the list before it):
-// the kept counts become root's (walked whole when none were kept for oldRoot, or root is a node of the old tree).
-// check: whether they equal the walk's.
+// the kept counts become root's. Counts kept for another tree, or none, stay as they are (the next decision
+// walks). check: whether they equal the walk's.
 func (p *engine) liveAfter(oldRoot, root int32, nb int, check bool) bool {
-	if root < 0 { return true }
-	w := p.walk()
-	if oldRoot < 0 || p.liveFor != oldRoot+1 || int(root) < nb {
-		p.liveN, p.liveK = w.arLive(int(root), 0)
-		p.liveFor = root + 1
+	if root < 0 || oldRoot < 0 || p.liveFor != oldRoot+1 { return true }
+	if int(root) < nb {
+		// the new tree is a node of the old one: its count is not kept
+		p.liveFor = 0
 		return true
 	}
 	words := (nb + 63) >> 6
 	if cap(p.liveMark) < words { p.liveMark = make([]uint64, words) }
+	w := p.walk()
 	w.m = p.liveMark[:words]
 	n, k := w.arLive(int(root), nb)
 	dn, dk := w.arLiveOld(int(oldRoot))
@@ -3456,9 +3455,7 @@ func (w *arenaWalk) arKid(s int) int { return int(w.kids[s]) }
 func (w *arenaWalk) arKidSet(s, x int) { w.kids[s] = int32(x) }
 func (w *arenaWalk) wkLen() int { return len(*w.st) }
 func (w *arenaWalk) wkPush(x int) { *w.st = append(*w.st, int32(x)) }
-func (w *arenaWalk) wkAt(i int) int { return int((*w.st)[i]) }
-func (w *arenaWalk) wkSet(i, x int) { (*w.st)[i] = int32(x) }
-func (w *arenaWalk) wkCut(n int) { *w.st = (*w.st)[:n] }
+func (w *arenaWalk) wkPop() int { st := *w.st; x := st[len(st)-1]; *w.st = st[:len(st)-1]; return int(x) }
 func (w *arenaWalk) lvMark(i int) { w.m[i>>6] |= 1 << (uint(i) & 63) }
 func (w *arenaWalk) lvMarked(i int) bool { return w.m[i>>6]>>(uint(i)&63)&1 != 0 }
 func (w *arenaWalk) arShiftNode(i, byteDelta, tokDelta int) {
