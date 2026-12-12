@@ -489,12 +489,20 @@ const codeKeys = (stmt: number, block: number): BrokenReuse[] => [
 ];
 const htmlKeysInit = '<div class="a" id=\'x\'><p hidden>some text</p><img src="a.png"><ul><li>one<li>two</ul></div>\n'.repeat(12);
 const BROKEN_REUSE: Record<string, BrokenReuse[]> = {
-  typescript: [...UNSOUND_TS, ...codeKeys(1982, 2280)],
-  javascript: [...UNSOUND_JS, ...codeKeys(1982, 2212)],
+  // typescript 1982 -> 2048 and 2280 -> 2312, javascript 1982 -> 1976 and 2212 -> 2234, html 11511 -> 11503
+  // (land/recovery-bar-at-failure: the first repair point where the strict parse failed): the broken states are
+  // repaired differently, so other rows lie where the next keystroke can adopt them (every state still ≡ parseTotal).
+  // javascript's statement session loses 54 rows and gains 48 at the keystrokes where the recovered tree switches
+  // between closing `big` at the cursor (`expected '}'`, the statements after it top-level, the last `}` stray) and
+  // repairing the typed call in place (the statements after it inside `big`); html's trees are the same at 100 of 106
+  // keystrokes (the others: a stray tag's `$error` one level up), and the count moves by 1-3 at 48 keystrokes, 46 of
+  // them with the same tree: the attempts that reach it differ, and so do the rows they adopt (34 lost, 26 gained).
+  typescript: [...UNSOUND_TS, ...codeKeys(2048, 2312)],
+  javascript: [...UNSOUND_JS, ...codeKeys(1976, 2234)],
   // html 5532 -> 11511 (land/tag-scoped-repair): the element typed half-way is a broken text whose recovered tree is the
   // document's own (a missing end tag supplied, recovery-family.ts "Repairs scoped by a tag") where it was one `$error` over
   // the rest of the text, so the keystrokes after it reuse that tree's rows (typescript, go and rust alike).
-  html: [typedAndBack('an element typed between elements and deleted', htmlKeysInit, htmlKeysInit.length / 2, '<section id="s"><p>new <b>text</b></p><br></section>\n', 11511)],
+  html: [typedAndBack('an element typed between elements and deleted', htmlKeysInit, htmlKeysInit.length / 2, '<section id="s"><p>new <b>text</b></p><br></section>\n', 11503)],
 };
 // The same sessions in two targets: equal states (every text here is ASCII: equal offsets). Not the
 // entries reused: each target's equal its own strict Doc's (checked per runner).
