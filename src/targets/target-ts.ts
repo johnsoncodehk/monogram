@@ -88,6 +88,8 @@ const branchTs = (cond: string, m: Mode) => `{ ${ckptTs(m)} if (${cond}) return 
 // loses drops back to `c`.
 // A memo site (parser-ir.ts candMemoSites; the building form only): the candidate runs unless its
 // failure here is kept (cfmIn: -1, the extent folded), and its outcome is offered to the memo (cfmEnd).
+// The memo's run-time part is printed where a site or a re-bind (which closes it under a cap) reads it.
+const cfmOnTs = (ir: ParserIR) => candMemoSites(ir).n > 0 || hasRebind(ir);
 const memoCondTs = (site: number | null, cond: string, start: string) => (site === null ? cond : `ml >= 0 && cfmEnd(${site}, ${start}, ml, ${cond})`);
 const memoOpenTs = (site: number | null) => (site === null ? '' : ` const ml = cfmIn(${site});`);
 const candTs = (d: Dispatch, i: number, m: Mode, cond: string, win: string, site: number | null = null) => m === 'r'
@@ -1091,8 +1093,8 @@ function tsRules(r: RdRule, ids: LexIdPlan, m: Mode, fnName = `parse${r.name}${S
     closeBest: w ? `  pos = bestPos;${tf ? '\n  _form = bfm;' : ''}\n  return _n !== b;` : '  pos = bestPos;\n  return bestPos > save;',
     commitPeek: '  const _ft = peek();',
     guardConds: (g) => guardCond(g, '_ft', false),
-    commit: (i, conds, cond, undo, nullable) => commitTs(conds, w
-      ? `{ const s = pos, b = _n${rec && undo ? ', tm = _tn' : ''}; if (${cond}${nullable ? ' && pos > s' : ''}) { ${finRTs(r.twinOf ?? r.name, `alt${i}`, 'b', 's')};${setForm(i)} return true; }${undo ? ` back(s); _n = b;${rec ? ' _tn = tm;' : ''}` : ''} }`
+    commit: (i, conds, cond, undo, nullable, site) => commitTs(conds, w
+      ? `{ const s = pos, b = _n${rec && undo ? ', tm = _tn' : ''};${memoOpenTs(site)} if (${memoCondTs(site, cond, 's')}${nullable ? ' && pos > s' : ''}) { ${finRTs(r.twinOf ?? r.name, `alt${i}`, 'b', 's')};${setForm(i)} return true; }${undo ? ` back(s); _n = b;${rec ? ' _tn = tm;' : ''}` : ''} }`
       : `{ ${undo ? 'const s = pos; ' : ''}if (${cond}${nullable ? ' && pos > s' : ''}) return true;${undo ? ' back(s);' : ''} }`, 'return false;'),
     commitFail: '{ return false; }',
     commitSw: commitSwTs('_ft'),
@@ -1175,7 +1177,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
     // A committed arm (parser-ir.ts Commit) leaves what the frame's close would: its node (the
     // one slot at b), form, tail and capped flag; failing, no node and the frame's empty state.
     commitLeaf: (i, conds) => commitTs(conds, `{ const b = _n; leafSlotW(tok_kind(t), t); pos++; ${finPTs(r.name, `nud${i}`, 'b')}; _form = ${fm(i)}; _tail = false; return true; }`, NUD_FAIL_TS, true),
-    commitSeq: (i, conds, cond, tail, cap, undo, nullable) => commitTs(conds, `{ const s = pos, b = _n; if (${cond}${nullable ? ' && pos > s' : ''}) { ${finRTs(r.name, `nud${i}`, 'b', 's')};${cap === 'tail' ? '' : ` _capped = ${capTs(cap)};`} _form = ${fm(i)}; _tail = ${tail}; return true; }${undo ? ' back(s); _n = b;' : ''} }`, NUD_FAIL_TS),
+    commitSeq: (i, conds, cond, tail, cap, undo, nullable, site) => commitTs(conds, `{ const s = pos, b = _n;${memoOpenTs(site)} if (${memoCondTs(site, cond, 's')}${nullable ? ' && pos > s' : ''}) { ${finRTs(r.name, `nud${i}`, 'b', 's')};${cap === 'tail' ? '' : ` _capped = ${capTs(cap)};`} _form = ${fm(i)}; _tail = ${tail}; return true; }${undo ? ' back(s); _n = b;' : ''} }`, NUD_FAIL_TS),
     commitPrefix: (i, conds) => commitTs(conds, `{ const pbp = ${preLookupTs(r, ids)};
     if (pbp !== undefined) {
       const save = pos, b = _n;
@@ -2597,9 +2599,9 @@ let _src = '';
 let _busy = false;
 // (rbmDepth, rbmCap: a parse that threw inside a re-bind led (a stack overflow) left its counts: the
 // next parse's first rbLed opens a new memo epoch)
-function _enter(): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time'); _busy = true; cfmOpen();${SITES ? ' _rec = false; _ob = null;' : ''}${hasRebind(ir) ? ' rbmDepth = 0; rbmCap = 0;' : ''} }
+function _enter(): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time'); _busy = true;${cfmOnTs(ir) ? ' cfmOpen();' : ''}${SITES ? ' _rec = false; _ob = null;' : ''}${hasRebind(ir) ? ' rbmDepth = 0; rbmCap = 0;' : ''} }
 function peek(): Tok | null { peekEnd = pos + 1; return pos < toks.length ? toks[pos] : null; }
-// The candidate memo (candmemo-family.ts): per token 2 int32 (the epoch, the newest record), the
+${cfmOnTs(ir) ? `// The candidate memo (candmemo-family.ts): per token 2 int32 (the epoch, the newest record), the
 // records 5 int32 each; both grown when first written past their end (on the failure path only) and
 // kept for the next parse (a new epoch, nothing cleared).
 let cfmEpoch = 0, cfmHi = 0, cfmN = 0, cfmOff = 0;
@@ -2619,7 +2621,7 @@ function cfmRPut(r: number, f: number, v: number): void {
 function cfmClear(): void { _cfh.fill(0); }
 function cfmCtx(): number { return _ctx; }
 ${emitCandMemoFamily(tsLowering, ir)}
-${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)))}
+` : ''}${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)))}
 ${tplCookedUsed(ir) ? `${recovery ? `// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and the
 // backslash it refused at (rejectDiag reads them).
 let _tf = -1, _tq = 0;
@@ -2792,7 +2794,7 @@ function enRb(_d: number): void {}
 function enTnCut(_t: number): void {}
 function enIter(_p: number): boolean { return false; }
 function enRun(_r: number, _set: number, _lim: number): void {}`}
-function enRm(i: number): number { return _rm[i]!; }
+${candMemoSites(ir).n ? 'function enCfmIn(k: number): number { return cfmIn(k); }\nfunction enCfmEnd(k: number, s: number, ml: number, ok: boolean): boolean { return cfmEnd(k, s, ml, ok); }\n' : ''}function enRm(i: number): number { return _rm[i]!; }
 function enRmSet(i: number, v: number): void { _rm[i] = v; }
 function enRmLen(): number { return _rm.length; }
 function enRmPush(v: number): void { _rm.push(v); }

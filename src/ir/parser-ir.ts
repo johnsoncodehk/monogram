@@ -2435,7 +2435,7 @@ export type RuleLowering = {
   commitPeek: string;                            // buffer the next token for the switch and the frame after it
   commitSteps?: StepLowering;                    // the committed alternative's steps, where the switch runs over another receiver than the frame
   guardConds(g: Guard): string[];                // a Guard's tests of the buffered token (in the switch, where it is present)
-  commit(i: number, conds: string[], cond: string, undo: boolean, nullable: boolean): string;  // alternative i committed: when conds hold its steps `cond` run, its match returned (none of no token, when nullable); else no match. undo: its failure is undone to a checkpoint
+  commit(i: number, conds: string[], cond: string, undo: boolean, nullable: boolean, site: number | null): string;  // site: its candidate memo site (candMemoSites; null: none in this form); alternative i committed: when conds hold its steps `cond` run, its match returned (none of no token, when nullable); else no match. undo: its failure is undone to a checkpoint
   commitFail: string;                            // no match, from the switch
   commitSw: CommitLowering;
   // RECOGNIZE, THEN BUILD (RdRule.pick; markPicks), a building form's: the frame around the rule's
@@ -2567,7 +2567,10 @@ export function altShares(r: RdRule): AltShare[] {
 // of a token that has two or more (a failed led arm is followed by its sibling; a single led's
 // failure ends the loop), never a re-bind led (rbLed keeps its own memo); and only a candidate that
 // can fail after a sub-parse (a rule call before its last step): one that fails on its first tokens
-// or in its last call costs no re-parse that the memo could save. Every printer and the recovery
+// or in its last call costs no re-parse that the memo could save. A site is one wherever its arm
+// runs, a Commit's run of it alone at a token included (RdRule.altCommit, PrattRule.nudCommit): the
+// recovery interpreter, which knows no commit, tries the arm as a candidate there, and must take the
+// hits the native parse takes. Every printer and the recovery
 // interpreter read these ids (one numbering: the memo's keys must agree where interpreted frames
 // call native ones).
 export type CandMemoSites = { alt: (number | null)[]; nud: (number | null)[]; led: (number | null)[] };
@@ -2648,7 +2651,7 @@ function ruleBody(r: RdRule, ids: LexIdPlan, L: RuleLowering, ms: CandMemoSites 
   const S = L.commitSteps ?? L.steps;
   const tests = (t: CommitTest) => L.guardConds(commitGuard(r.altGuard[t.arm]!, t));
   const act = (a: CommitAct | null) => (a === null ? L.commitFail
-    : L.commit(a.arm, tests(a), condAt(a.arm, guardedSteps(r.altGuard[a.arm]!, r.alts[a.arm]!), S), !a.clean || a.nullable, a.nullable));
+    : L.commit(a.arm, tests(a), condAt(a.arm, guardedSteps(r.altGuard[a.arm]!, r.alts[a.arm]!), S), !a.clean || a.nullable, a.nullable, ms?.alt[a.arm] ?? null));
   // A frame left with no candidate (the switch decides every key it could reach) matches nothing.
   const rest = dispatchArms(d).size === 0 ? [`${L.ind}${L.commitFail}`] : [L.openBest(d), ...frame];
   return [L.commitPeek, L.dispatch.nil(commitWalk(r.altCommit, ids, act, tests, L.commitSw)), ...rest];
@@ -2842,7 +2845,7 @@ export type PrattLowering = {
   // Each commit runs its arm when conds hold and returns its node, else fails (commitFail: no
   // match, with the state the frame leaves when nothing matched).
   commitLeaf(i: number, conds: string[]): string;                 // token arm i
-  commitSeq(i: number, conds: string[], cond: string, closesTail: boolean, cap: NodeCap, undo: boolean, nullable: boolean): string;  // a bracket / sequence / capped arm
+  commitSeq(i: number, conds: string[], cond: string, closesTail: boolean, cap: NodeCap, undo: boolean, nullable: boolean, site: number | null): string;  // a bracket / sequence / capped arm; site: its candidate memo site (null: none)
   commitPrefix(i: number, conds: string[]): string;               // the prefix-operator arm
   commitFail: string;
   commitSw: CommitLowering;
@@ -2970,9 +2973,9 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
     const a = r.nudOrder[c.arm]!, undo = !c.clean || c.nullable;
     switch (a.kind) {
       case 'tok': return L.commitLeaf(c.arm, tests(c));
-      case 'bracket': return L.commitSeq(c.arm, tests(c), armCond(c.arm, r.nudBrackets[a.index]!.steps), r.nudBracketClosesTail[a.index]!, tailCap(r.nudBracketCapsFromTail[a.index]!), undo, c.nullable);
-      case 'seq': return L.commitSeq(c.arm, tests(c), armCond(c.arm, guardedSteps(r.nudSeqGuard[a.index]!, r.nudSeqs[a.index]!)), r.nudSeqClosesTail[a.index]!, tailCap(r.nudSeqCapsFromTail[a.index]!), undo, c.nullable);
-      case 'capped': return L.commitSeq(c.arm, tests(c), armCond(c.arm, guardedSteps(r.nudCappedGuard[a.index]!, r.nudCapped[a.index]!.steps)), false, 'arm', undo, c.nullable);
+      case 'bracket': return L.commitSeq(c.arm, tests(c), armCond(c.arm, r.nudBrackets[a.index]!.steps), r.nudBracketClosesTail[a.index]!, tailCap(r.nudBracketCapsFromTail[a.index]!), undo, c.nullable, ms?.nud[c.arm] ?? null);
+      case 'seq': return L.commitSeq(c.arm, tests(c), armCond(c.arm, guardedSteps(r.nudSeqGuard[a.index]!, r.nudSeqs[a.index]!)), r.nudSeqClosesTail[a.index]!, tailCap(r.nudSeqCapsFromTail[a.index]!), undo, c.nullable, ms?.nud[c.arm] ?? null);
+      case 'capped': return L.commitSeq(c.arm, tests(c), armCond(c.arm, guardedSteps(r.nudCappedGuard[a.index]!, r.nudCapped[a.index]!.steps)), false, 'arm', undo, c.nullable, ms?.nud[c.arm] ?? null);
       case 'prefix': return L.commitPrefix(c.arm, tests(c));
     }
   };
@@ -4379,7 +4382,8 @@ export const REC_N_TOK = 0, REC_N_BRACKET = 1, REC_N_SEQ = 2, REC_N_CAPPED = 3, 
 // rule rid's alternatives a..b are one candidate, a's guard and then `list` = P, then LONGEST of the
 // suffixes [REC_S_LONGEST n list*] (inside the container's REC_S_MK when P ends in one), as
 // shareCond prints it; the interpreter takes it where its frame is strict (recovery-family.ts riRdIn).
-export type RecoveryTables = { data: number[]; ruleAt: number[]; whole: boolean; emptyEntry: boolean; stateKinds: boolean; picks: boolean; measure: boolean; shares: number };
+// sites: the trailer cell of the candidate memo's sites per rule (candMemoSites), or -1 where there is none.
+export type RecoveryTables = { data: number[]; ruleAt: number[]; whole: boolean; emptyEntry: boolean; stateKinds: boolean; picks: boolean; measure: boolean; shares: number; sites: number };
 /** Whether a rule's longest match has a group sharing its prefix (altShares): the recovery interpreter then reads the groups. */
 export const hasAltShares = (ir: ParserIR): boolean => ir.rules.some((r) => r.kind === 'rd' && altShares(r).length > 0);
 // The reads inside a kept rule (ParserIR.memo) that kept measuring off, per rule with RdRule.pick:
@@ -4612,7 +4616,20 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   const kinds = (xs: string[]) => ref(emit([xs.length, ...xs.map((x) => kidOf(ids, x))]));
   const relex = ir.indent ? [lits([ir.indent.keyValueSep]), lits([...ir.indent.flowOpen, ...ir.indent.flowClose]), kinds(ir.indent.keyBefore), kinds(ir.indent.keyKinds)] : [];
   const shares = groups.length ? [ref(emit([groups.length / 4, ...groups]))] : [];
+  // The candidate memo's sites (candMemoSites), per rule id: its array of site ids (-1: none) in the
+  // interpreter's order (an rd rule's alternatives; a Pratt rule's NUD arms as its record lists them,
+  // then its leds), -1 for a rule without one (recovery-family.ts riSite).
+  const ms = candMemoSites(ir);
+  const siteOf: Cell[] = Array.from({ length: n }, () => -1);
+  for (const r of ir.rules) {
+    const m = ms.of.get(r.name)!;
+    const bounded = (a: NudRef): boolean => r.kind === 'pratt' && a.kind === 'bracket' && r.nudBracketClose[a.index] !== null;
+    const order = r.kind === 'rd' ? [] : [...r.nudOrder.keys()].sort((x, y) => Number(bounded(r.nudOrder[x]!)) - Number(bounded(r.nudOrder[y]!)) || x - y);
+    const xs = r.kind === 'rd' ? m.alt : [...order.map((i) => m.nud[i]!), ...m.led];
+    if (xs.some((x) => x !== null)) siteOf[rid(r.name)] = ref(emit(xs.map((x) => x ?? -1)));
+  }
+  const sites = siteOf.some((c) => c !== -1) ? [ref(emit(siteOf))] : [];
   const head = [errId, missId, rid(ir.entry), ref(el), ref(sync), ref(litFirst), ref(ctxWords), ir.ctxWords.length, ...states, ...relex];
-  data[2 + n] = emit([...head, ...shares]);
-  return { data, ruleAt, whole: el < 0, emptyEntry: ir.rules.some((r) => r.kind === 'rd' && r.emptyAlt !== undefined), stateKinds: stateKinds.length > 0, picks, measure, shares: shares.length ? head.length : -1 };
+  data[2 + n] = emit([...head, ...shares, ...sites]);
+  return { data, ruleAt, whole: el < 0, emptyEntry: ir.rules.some((r) => r.kind === 'rd' && r.emptyAlt !== undefined), stateKinds: stateKinds.length > 0, picks, measure, shares: shares.length ? head.length : -1, sites: sites.length ? head.length + shares.length : -1 };
 }
