@@ -3674,9 +3674,17 @@ export function buildLexIdPlan(ir: ParserIR): LexIdPlan {
  * mask `1 << (k & 31)` are constants and the test is two loads keyed by the token's own ids.
  */
 export type TokenSetBits = { width: number; kidBase: number; words: number[] };
+// The words of a row of the token-set table: at least n, and a count whose row offset (the id times the row's
+// bytes) a target computes in one address step: 2^j, 3·2^j, 5·2^j or 9·2^j words (x86: one lea with a scaled
+// index, or a shift). Seven words took three instructions per row instead of one (the emitted Rust's
+// in_token_set: 15 instructions at 7 words, 11 at 5, 6, 9 and 10, 10 at 8), and the test runs in every first-set
+// dispatch; the padding words are zeros, never read as a set.
+function rowWords(n: number): number {
+  for (let w = n; ; w++) { let a = w; while (a % 2 === 0) a /= 2; if (a === 1 || a === 3 || a === 5 || a === 9) return w; }
+}
 export function tokenSetBits(plan: LexIdPlan, sets: readonly TokenSet[]): TokenSetBits {
   const kidBase = plan.lids.length;
-  const width = Math.max(1, Math.ceil(sets.length / 32));
+  const width = rowWords(Math.max(1, Math.ceil(sets.length / 32)));
   const words = new Array<number>((kidBase + plan.kids.length) * width).fill(0);
   const put = (row: number, k: number) => { words[row * width + (k >>> 5)] = (words[row * width + (k >>> 5)] | (1 << (k & 31))) >>> 0; };
   sets.forEach((s, k) => {
