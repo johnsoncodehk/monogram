@@ -212,7 +212,7 @@ module.exports = grammar({
 
     block: $ => seq("{", repeat($.stmt), "}"),
 
-    binding_property: $ => choice(seq(choice(reserved("unreserved", $.ident), $._names_2), ":", $.binding_element), seq(choice(reserved("reserved_1", $.ident), $._names_1), optional(seq("=", $.expr))), seq(choice($.string, $.number, $.hex_number, $.octal_number, $.binary_number, $.big_int, $.legacy_number, seq("[", $.expr, "]")), ":", $.binding_element), seq("...", choice(choice(reserved("reserved_1", $.ident), $._names_1), $.binding_pattern))),
+    binding_property: $ => choice(seq(choice(reserved("unreserved", $.ident), $._names_2), ":", $.binding_element), seq(choice(reserved("reserved_1", $.ident), $._names_1), optional(seq("=", $.expr))), seq(choice($.string, $.number, $.hex_number, $.octal_number, $.binary_number, $.big_int, $.legacy_number, seq("[", $.expr, "]")), ":", $.binding_element), seq("...", choice(choice(reserved("reserved_1", $.ident), $._names_1)))),
 
     binding_element: $ => seq(choice(choice(reserved("reserved_1", $.ident), $._names_1), $.binding_pattern), optional(seq("=", $.expr))),
 
