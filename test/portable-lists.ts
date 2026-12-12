@@ -42,6 +42,19 @@ const UNICODE_EDITS: { name: string; init: string; batches: EditBatch[]; restore
   { name: 'edit-unterm-block-restore', init: '/* abc */\nconst a = 1;', batches: [[[7, 9, '']], [[7, 7, '*/']]], restores: true },
 ];
 
+// The Rust runner the gates build is unoptimised (rustc without -O, as `cargo test` builds): its stack
+// per nesting level is what a debug build of the user's program pays. The failure caught: a rule
+// function's frame growing back (forced inlining at opt-level 0 copied the helpers into every call
+// site: 36.8 KB per level of parentheses, 54 levels on a 2 MB thread; target-rust.ts RS_INLINE).
+// Each grammar's nesting below accepted on a STACK_KB main thread; the depth admits at most
+// STACK_KB / depth per level, the runner's own frames included (measured with a 2 MB thread: 5.5 KB
+// per level of parentheses, 1 KB per html element).
+const STACK_KB = 2048;
+const DEEP: Record<string, { open: string; mid: string; close: string; depth: number }[]> = {
+  typescript: [{ open: '(', mid: '1', close: ')', depth: 300 }],
+  html: [{ open: '<b>', mid: 'x', close: '</b>', depth: 1000 }],
+};
+
 /** UTF-16 edit batches → the UTF-8 byte offsets go/rust Doc.edit takes. */
 function toUtf8Batches(init: string, batches: EditBatch[]): EditBatch[] {
   const u8 = (s: string, jsIdx: number) => Buffer.byteLength(s.slice(0, jsIdx), 'utf8');
@@ -356,6 +369,13 @@ for (const { c, runners, oracleOut, emitted } of await prepareAll()) {
     }
 
     if (c.grammar === 'javascript') unicodeParity(r, oracleOut);
+
+    for (const d of r.runOnStack ? DEEP[c.grammar] ?? [] : []) {
+      const src = d.open.repeat(d.depth) + d.mid + d.close.repeat(d.depth), got = r.runOnStack!(src, STACK_KB);
+      if (got.ok) { console.log(`  ${c.grammar}/${r.label}: ${d.depth} nested ${d.open}…${d.close} parse on a ${STACK_KB} KB stack`); continue; }
+      gate.failures++;
+      console.log(`  ${c.grammar}/${r.label}: ${d.depth} nested ${d.open}…${d.close} do not parse on a ${STACK_KB} KB stack (more than ${Math.round(STACK_KB / d.depth * 10) / 10} KB per level): ${(got.err ?? '').trim().split('\n')[0]?.slice(0, 160)}`);
+    }
   }
 }
 
