@@ -566,7 +566,8 @@ export type PrattRule = {
   // template matched there must have a cooked value; 'substituted': only an interpolated one's.
   nudTplCooked?: 'all' | 'substituted';
   // The implicit calls that are counted sites of the nesting limit (DepthPlan): the prefix
-  // operator's operand, the binary operator's right side, the NUD / postfix template's holes.
+  // operator's operand, the binary operator's right side (binary: of the operators binRhsCounted
+  // takes, PrattOpTables' lv), the NUD / postfix template's holes.
   lv?: { prefix?: true; binary?: true; nudTpl?: true; postfixTpl?: true };
 };
 // The assignment-target form of a Pratt node (the interpreter's notAssignTarget), decided by the
@@ -1024,9 +1025,14 @@ export function depthPlan(rules: RuleIR[], lookaheads: Alt[], shared: Step[], de
     for (const c of r.nudCapped) walk(k, c.steps, 1, true);
     for (const b of r.leds) walk(k, b.steps, 1, false);
     const lv = (r.lv ??= {});
-    // a prefix operator's operand and a binary operator's right side are the rule itself (always a cycle)
+    // a prefix operator's operand and a binary operator's right side are the rule itself (always a
+    // cycle). Not a site: the right side of an operator whose rbp >= lbp (left-associative,
+    // binRhsCounted): the led loop takes an operator only above the call's minBp and calls its right
+    // side at rbp, so a run of such calls nested in one another has strictly increasing minBp: at
+    // most as deep as the rule has distinct rbp values (13 in javascript), a bounded run of frames
+    // inside one level, which the limit's stack margin holds (the measured shape `binop-ladder`).
     if (r.prefix.length > 0) site({ lv, k: 'prefix' }, k, [k], 1, () => { lv.prefix = true; });
-    if (r.binary.length > 0) site({ lv, k: 'binary' }, k, [k], 1, () => { lv.binary = true; });
+    if (r.binary.some((b) => b.rbp < b.lbp)) site({ lv, k: 'binary' }, k, [k], 1, () => { lv.binary = true; });
     if (r.nudTplHole !== undefined) site({ lv, k: 'nudTpl' }, k, [`rule:${r.nudTplHole}`], 1, () => { lv.nudTpl = true; });
     if (r.postfixTplHole !== undefined) site({ lv, k: 'postfixTpl' }, k, [`rule:${r.postfixTplHole}`], 1, () => { lv.postfixTpl = true; });
   }
@@ -3698,10 +3704,14 @@ export type PrattOpTables = {
   // beyond tgt / noUnary and its node's form is a constant, so the printers' tables keep their
   // four columns and the LED loop reads `left` only behind the table's one test bit
   // (binTestsLeft), through a switch on the few operators that have it (binLeftOps).
-  bin: Array<{ lid: number; lbp: number; rbp: number; tgt: boolean; noUnary: boolean; left?: { ctx: number; acc: number } }>;
+  bin: Array<{ lid: number; lbp: number; rbp: number; tgt: boolean; noUnary: boolean; lv: boolean; left?: { ctx: number; acc: number } }>;   // lv: its right operand is a counted site (binRhsCounted)
   pre: Array<{ lid: number; rbp: number; tgt: boolean; form: number; when?: { mask: number; val: number } }>;   // when: a gated operator (PrattRule.prefix)
   post: Array<{ lid: number; lbp: number; tgt: boolean }>;
 };
+/** Whether binary operator b's right operand is a counted call site of the nesting limit: a
+ *  right-associative one's (rbp < lbp: a chain `a = b = c` calls at the same minBp, unboundedly),
+ *  never a left-associative one's (depthPlan: bounded by the distinct binding powers). */
+export const binRhsCounted = (r: PrattRule, b: { lbp: number; rbp: number }): boolean => r.lv?.binary === true && b.rbp < b.lbp;
 export function prattOpTables(r: PrattRule, plan: LexIdPlan): PrattOpTables {
   const keyed = <T extends { op: string }, U>(table: string, xs: T[], f: (x: T, lid: number) => U): U[] => {
     const seen = new Set<number>();
@@ -3715,7 +3725,7 @@ export function prattOpTables(r: PrattRule, plan: LexIdPlan): PrattOpTables {
   };
   return {
     size: plan.lids.length,
-    bin: keyed('binary', r.binary, (b, lid) => ({ lid, lbp: b.lbp, rbp: b.rbp, tgt: b.requireAssignTarget, noUnary: b.noUnaryLhs, ...(r.binForm && (b.needCtx || b.accLeft) ? { left: { ctx: b.needCtx ?? 0, acc: b.accLeft ?? 0 } } : {}) })),
+    bin: keyed('binary', r.binary, (b, lid) => ({ lid, lbp: b.lbp, rbp: b.rbp, tgt: b.requireAssignTarget, noUnary: b.noUnaryLhs, lv: binRhsCounted(r, b), ...(r.binForm && (b.needCtx || b.accLeft) ? { left: { ctx: b.needCtx ?? 0, acc: b.accLeft ?? 0 } } : {}) })),
     pre: keyed('prefix', r.prefix, (p, lid) => ({ lid, rbp: p.rbp, tgt: p.requireAssignTarget, form: p.form | (r.preLeaf ?? 0), ...(p.when ? { when: p.when } : {}) })),
     post: keyed('postfix', r.postfix, (p, lid) => ({ lid, lbp: p.lbp, tgt: p.requireAssignTarget })),
   };
@@ -3734,10 +3744,11 @@ export function prattOpTables(r: PrattRule, plan: LexIdPlan): PrattOpTables {
  *  `lbp <= min_bp` also refuses a non-operator), 6-11 its rbp, 12-17 the postfix lbp (0: none; the
  *  same `plbp > min_bp` test), 18 the binary test bit (binTestsLeft), 19 noUnaryLhs, 20 the postfix
  *  requireAssignTarget, 21 a composite lead (the lid a composite operator such as `>>` begins with: the
- *  operator read extends it), 22-26 free (a lane adds a per-operator flag here), 27-31 the led
+ *  operator read extends it), 22 the binary right operand is a counted site of the nesting limit
+ *  (binRhsCounted), 23-26 free (a lane adds a per-operator flag here), 27-31 the led
  *  group's dense index (1..k in the rule's group order, 0: no led starts with the lid): the led
  *  switch is `row >> 27`, cases 1..k, so its lowering is a dense jump table whatever the lids. */
-export const OP_ROW = { bpMask: 0x3f, rbpShift: 6, postShift: 12, test: 1 << 18, noUnary: 1 << 19, postTgt: 1 << 20, lead: 1 << 21, ledShift: 27, ledMax: 31 } as const;
+export const OP_ROW = { bpMask: 0x3f, rbpShift: 6, postShift: 12, test: 1 << 18, noUnary: 1 << 19, postTgt: 1 << 20, lead: 1 << 21, lv: 1 << 22, ledShift: 27, ledMax: 31 } as const;
 export type PrattOpRow = { size: number; rows: number[]; ledIdx: Map<number, number> };
 export function prattOpRow(r: PrattRule, plan: LexIdPlan): PrattOpRow {
   const ops = prattOpTables(r, plan);
@@ -3747,7 +3758,7 @@ export function prattOpRow(r: PrattRule, plan: LexIdPlan): PrattOpRow {
   const fits = (bp: number) => bp >= 0 && bp <= OP_ROW.bpMask;
   for (const b of ops.bin) {
     if (b.lbp < 1 || !fits(b.lbp) || !fits(b.rbp)) throw new Error(`portable: ${r.name}: binary lid ${b.lid}: binding powers ${b.lbp}/${b.rbp} do not fit the operator row (1..${OP_ROW.bpMask})`);
-    rows[b.lid] |= b.lbp | (b.rbp << OP_ROW.rbpShift) | (binTestsLeft(b) ? OP_ROW.test : 0) | (b.noUnary ? OP_ROW.noUnary : 0);
+    rows[b.lid] |= b.lbp | (b.rbp << OP_ROW.rbpShift) | (binTestsLeft(b) ? OP_ROW.test : 0) | (b.noUnary ? OP_ROW.noUnary : 0) | (b.lv ? OP_ROW.lv : 0);
   }
   for (const p of ops.post) {
     if (p.lbp < 1 || !fits(p.lbp)) throw new Error(`portable: ${r.name}: postfix lid ${p.lid}: lbp ${p.lbp} does not fit the operator row (1..${OP_ROW.bpMask})`);
@@ -4422,14 +4433,14 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
     const sections: Cell[][] = [
       [arms.length, ...arms.flat()],
       [ops.pre.length, ...ops.pre.flatMap((p) => [p.lid, p.rbp, p.tgt ? 1 : 0, p.form, p.when?.mask ?? 0, p.when?.val ?? 0])],
-      [ops.bin.length, ...ops.bin.flatMap((b) => [b.lid, b.lbp, b.rbp, b.tgt ? 1 : 0, b.noUnary ? 1 : 0])],
+      [ops.bin.length, ...ops.bin.flatMap((b) => [b.lid, b.lbp, b.rbp, b.tgt ? 1 : 0, b.noUnary ? 1 : 0, b.lv ? 1 : 0])],
       [ops.post.length, ...ops.post.flatMap((p) => [p.lid, p.lbp, p.tgt ? 1 : 0])],
       [leds.length, ...leds.flat()],
       [r.postfixToks.length, ...r.postfixToks.map((k) => kidOf(ids, k))],
     ];
     // The header: the sections' offsets from the record's start.
     const head = [REC_PRATT, r.nudTplHole !== undefined ? rid(r.nudTplHole) : -1, r.postfixTplHole !== undefined ? rid(r.postfixTplHole) : -1, r.postfixSameLine ? 1 : 0,
-      r.lv?.prefix ? 1 : 0, r.lv?.binary ? 1 : 0, r.lv?.nudTpl ? 1 : 0, r.lv?.postfixTpl ? 1 : 0];
+      r.lv?.prefix ? 1 : 0, r.lv?.nudTpl ? 1 : 0, r.lv?.postfixTpl ? 1 : 0];
     let rel = head.length + sections.length;
     for (const x of sections) { head.push(rel); rel += x.length; }
     return emit([...head, ...sections.flat()]);

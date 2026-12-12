@@ -1230,7 +1230,7 @@ ${kids.map((k) => `      case ${k}:
     opLeafW(t, opLid);
     pos += _opN;${rsOf(r.name) ? `
     { const lv = ${(() => { const bn = rsOf(r.name)!.bin; return 'fn' in bn ? `${bn.fn}(b, 0, 0)` : J(bn.c); })()}; ${rsCheck(r.name, 'lv', 'ledSave').replace(/\}$/, ' _opLid(t); opLeafW(t, opLid); pos += _opN; }')} }` : ''}
-    if (!${lvTs(r.lv?.binary, rsCall(r.name, 'right', `${r.name}_bpW(info >>> ${OP_ROW.rbpShift} & ${OP_ROW.bpMask})`))}) { back(ledSave); _n = b + 1; break; }
+    if (!${lvBinTs(r.lv?.binary, 'info', rsCall(r.name, 'right', `${r.name}_bpW(info >>> ${OP_ROW.rbpShift} & ${OP_ROW.bpMask})`))}) { back(ledSave); _n = b + 1; break; }
     ${finPTs(r.name, 'bin', 'b')};
     if (_capped) { _form = ${binF}; return true; }
     form = ${binF};${prattTail(r) === 'none' ? '' : ' tailClosed = true;'}
@@ -1407,6 +1407,8 @@ function _depReset(): void { _bud = ${ir.depth.limit}; _room = 0; _deepAt = -1; 
 // slow path _deep when it ran out; past the limit the call is not made), given back after it.
 const levelTs = (call: string): string => `((--_bud >= 0 || _deep(1)) && _lv(${call}))`;
 const lvTs = (on: true | undefined, call: string): string => (on ? levelTs(call) : call);
+// A binary operator's right operand: a level only where the operator row's lv bit is set (binRhsCounted).
+const lvBinTs = (on: true | undefined, info: string, call: string): string => (on ? `((${info} & ${OP_ROW.lv}) === 0 ? ${call} : ${levelTs(call)})` : call);
 function engineRuntime(ir: ParserIR, ids: LexIdPlan): string {
   const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => (r.kind === 'pratt' ? prattRuleW(r, ir, ids) : rdRuleW(r, ids))), ...ir.rules.filter((r): r is RdRule => SITES && r.kind === 'rd' && (FLAT_SITES ? r.name === ENTRY_RULE : SITE_FORMS.rules.has(r.name))).map((r) => rdRuleW(r, ids, 's')),
     ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir.memo ?? [])),

@@ -4,7 +4,7 @@ import { mutationEdits, type Mutant } from './mutation-corpus.ts';
 import { CURATED_TS } from './emit-corpus.ts';
 import { ECMASCRIPT, canon, finish, gate, parityCorpus, prepareAll, selectedCases, primaryLexMsg, type Case, type DiagRow, type Outcome, type Runner, type Total } from './portable-harness.ts';
 import { checkContract, damage, summarize, withOperandSamples, type ContractRow } from './recovery-contract.ts';
-import { RM_MAX_BARS } from '../src/ir/recovery-family.ts';
+import { RI_LEVELS, RM_MAX_BARS } from '../src/ir/recovery-family.ts';
 import type { Tok } from './parity-corpus.ts';
 import { buildArenaIdPlan, buildLexIdPlan, portableIR, recoveryTables, type PortableFacts } from '../src/ir/parser-ir.ts';
 import { FACTS as TS_FACTS, tsTarget } from '../src/targets/target-ts.ts';
@@ -371,7 +371,7 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
         // The tokens the tree is made of (a total lex's); P5 over the repairs' diagnostics. P10 is not
         // checkable on a text a total lex found an error in: a repaired text is still no lexer's.
         const toks = (r.lexTotal ?? r.lexToks)(srcs[i]!)!;
-        const strict = r.interp([srcs[i]!], 1 << 30)[0]!.steps;
+        const strict = r.interp([srcs[i]!], INTERP_ALL)[0]!.steps;
         const row = checkContract(srcs[i]!, toks, JSON.parse(g.cst), repairs.map((e) => [e[0], e[1], e[2]]), g.steps, g.attempts, strict, samples,
           (s) => oracleOut(s).ok, grammar.newline ? /[\n\r]/ : /[\n\r\u2028\u2029]/, bad, (k) => lexed && k === 'missing-only' && !greedy.includes(srcs[i]!), whole, r.lexToks);
         if (greedy.includes(srcs[i]!)) { if (row && row.p10 === 'missing-only' && !row.p10ok) p10Failing.add(srcs[i]!), p10Lists.forEach(([, l], j) => { if (l.includes(srcs[i]!)) p10Hits[j]!++; }); }
@@ -394,7 +394,7 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
       const [src, strict, diags] = deep[j]!, what = `depth: ${JSON.stringify(src.slice(0, 12))}… (${src.length} chars)`;
       const errs = t.errors.map((e) => [e[0], e[1], e[2]]), st = t.strict === null ? null : [t.strict[0], t.strict[1], t.strict[2]];
       if (t.ok !== (strict === null) || JSON.stringify(st) !== JSON.stringify(strict) || JSON.stringify(errs) !== JSON.stringify(diags)) bad.push(`${what} gives ${t.ok ? 'accepted' : 'rejected'}, strict ${JSON.stringify(st)}, ${JSON.stringify(errs)}; expected ${JSON.stringify(strict)}, ${JSON.stringify(diags)}`);
-      if (r.lexToks && strict !== null && t.cst !== undefined) checkContract(src, (r.lexTotal ?? r.lexToks)(src)!, JSON.parse(t.cst), errs as [number, number, string][], t.steps, t.attempts, r.interp([src], 1 << 30)[0]!.steps,
+      if (r.lexToks && strict !== null && t.cst !== undefined) checkContract(src, (r.lexTotal ?? r.lexToks)(src)!, JSON.parse(t.cst), errs as [number, number, string][], t.steps, t.attempts, r.interp([src], INTERP_ALL)[0]!.steps,
         samples, (s) => oracleOut(s).ok, grammar.newline ? /[\n\r]/ : /[\n\r\u2028\u2029]/, bad, () => false, whole, r.lexToks);
     });
     const scale = SCALE_CASES[c.grammar] ?? [];
@@ -469,7 +469,8 @@ async function verifyMemo(c: Case, grammar: Grammar, srcs: string[]): Promise<vo
 }
 
 // ── The strict interpreter (recovery-family.ts, stage 2) ≡ the native parse ──
-// FORCED: every rule level interpreted (INTERP_ALL), so the equality is not that of the native
+// FORCED: every rule level interpreted (INTERP_ALL: as many as the recovery interpreter ever runs,
+// RI_LEVELS, below them native as there), so the equality is not that of the native
 // functions with themselves, and at INTERP_MIXED levels, where interpreted frames call native ones
 // and native ones nothing interpreted. On every input of the recovery class (valid and rejected):
 // the same verdict and the same tree; in the TS target the same leaves offered to the builder (the
@@ -479,7 +480,7 @@ async function verifyMemo(c: Case, grammar: Grammar, srcs: string[]): Promise<vo
 // (the same PortableFacts, so the same table) take the same step count on every input (a plan with
 // more guards takes fewer steps). Termination (recovery-1/DESIGN.md): the steps of a run are at most
 // INTERP_K × (tokens + 1) × rules, with k recorded here from the measurement, for every grammar.
-const INTERP_ALL = 1 << 30, INTERP_MIXED = 2;
+const INTERP_ALL = RI_LEVELS, INTERP_MIXED = 2;
 const INTERP_K = 3;
 // The template language (land/template-grammars, test/fixtures/vuetpl.ts, vuesfc.ts) measures 2.000 /
 // 2.056 (`<a v-if v-if v-if/>` 144 steps over 8 tokens x 9 rules); tplattr, which it replaces, was 3.071
@@ -514,7 +515,7 @@ function interpCheck(c: Case, grammar: Grammar, r: Runner, srcs: string[], own: 
       maxK = Math.max(maxK, g.steps / bound);
       if (g.steps > INTERP_K * bound) bad.push(`interpreter (depth ${depth}): ${g.steps} steps, over the bound ${INTERP_K} × (tokens + 1) × ${nRules} rules — ${at(i)}`);
     });
-    console.log(`  ${c.grammar}/${r.label}: interpreter ${depth === INTERP_ALL ? 'forced (every level)' : `${depth} levels`} ≡ native: ${ok} accepted, ${rej} rejected${r.label === 'typescript' ? `, leaves equal on ${leafEq}` : (ref ? ', steps ≡ the target of the same plan' : ', the first of its plan')}; steps ≤ ${maxK.toFixed(3)} × (tokens + 1) × rules (bound ${INTERP_K})`);
+    console.log(`  ${c.grammar}/${r.label}: interpreter ${depth === INTERP_ALL ? `forced (${RI_LEVELS} levels)` : `${depth} levels`} ≡ native: ${ok} accepted, ${rej} rejected${r.label === 'typescript' ? `, leaves equal on ${leafEq}` : (ref ? ', steps ≡ the target of the same plan' : ', the first of its plan')}; steps ≤ ${maxK.toFixed(3)} × (tokens + 1) × rules (bound ${INTERP_K})`);
   }
 }
 

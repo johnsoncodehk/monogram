@@ -1909,6 +1909,17 @@ let DEPTH_INIT_RS = 0;
 // None), the call, the level left.
 const levelRs = (recv: string, call: string): string => `(${recv}.enter() && { let r_ = ${call}; ${recv}.bud += 1; r_ })`;
 const lvRs = (on: true | undefined, call: string): string => (on ? `(if self.enter() { let r_ = ${call}; self.bud += 1; r_ } else { Default::default() })` : call);
+// A Pratt rule's own operand calls (the prefix operator's operand, a binary operator's right side
+// where its row's lv bit is set: binRhsCounted) count through one out-of-line method, X_bp_lv
+// (lvBpFnRs), not lvRs's inline block. Why Rust only: LLVM's register allocation of the Pratt
+// loop (thousands of instructions) gives up a callee-saved register for `self` once an inline level
+// is in it, and reloads `self` from the stack at almost every field access of every expression (a
+// codegen fact of the compiler: measured +1.77% of a parse, +0.72% with the calls out of line).
+const lvBpRs = (on: true | undefined, name: string, bp: string): string => (on ? `self.${name}_bp_lv(${bp})` : `self.${name}_bp(${bp})`);
+const lvBinRs = (on: true | undefined, name: string): string => (on ? `(if row & ${OP_ROW.lv} == 0 { self.${name}_bp(rbp) } else { self.${name}_bp_lv(rbp) })` : `self.${name}_bp(rbp)`);
+const lvBpFnRs = (r: PrattRule): string => (r.lv?.prefix || r.lv?.binary ? `
+    #[inline(never)]
+    fn ${r.name}_bp_lv(&mut self, min_bp: i64) -> ${rsRuleTy()} { if self.enter() { let r_ = self.${r.name}_bp(min_bp); self.bud += 1; r_ } else { Default::default() } }` : '');
 const rsRuleTy = (): string => (SHAPE_RS ? 'bool' : 'Option<Spanned<B::H>>');
 const rsNo = (): string => (SHAPE_RS ? 'false' : 'None');
 const rsPeekOrFail = (p = 'self'): string => (SHAPE_RS ? `let t = match ${p}.peek() { Some(t) => t, None => return false };` : `let t = ${p}.peek()?;`);
@@ -2387,9 +2398,9 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     // call, whatever another arm matched.
     nudPrefix: (i) => `        if let Some((pbp, ptgt, pform)) = Self::${r.name}_pre(t.lid${preGated ? `, self.${rsLib('ctx')}` : ''}) {
             self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1;
-            ${T ? `let ok = ${lvRs(r.lv?.prefix, `self.${r.name}_bp(pbp)`)};
+            ${T ? `let ok = ${lvBpRs(r.lv?.prefix, r.name, 'pbp')};
             if ok && ptgt && ${lf('self.form')} != 0 { self.back(save); ${lost} self.capped = false; return false; }
-            if ok && ${beatsRs(d, 'self.pos', i)} { best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, 'pform', true, false)} } else { ${lost} }` : `match ${lvRs(r.lv?.prefix, `self.${r.name}_bp(pbp)`)} {
+            if ok && ${beatsRs(d, 'self.pos', i)} { best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, 'pform', true, false)} } else { ${lost} }` : `match ${lvBpRs(r.lv?.prefix, r.name, 'pbp')} {
                 Some(_) if ptgt && ${lf('self.form')} != 0 => { self.back(save); ${lost} self.capped = false; return None; }
                 Some(operand) if ${beatsRs(d, 'self.pos', i)} => { if operand.present { self.scratch.push(operand.h); } best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, 'pform', true, false)} }
                 _ => { ${lost} }
@@ -2405,11 +2416,11 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     commitPrefix: (i, conds) => commitRs(conds, `if let Some((pbp, ptgt, pform)) = Self::${r.name}_pre(t.lid${preGated ? `, self.${rsLib('ctx')}` : ''}) {
             let save = self.pos; let sb = self.scratch.len(); let ck = self.b.checkpoint();
             self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1;
-            ${T ? `if ${lvRs(r.lv?.prefix, `self.${r.name}_bp(pbp)`)} {
+            ${T ? `if ${lvBpRs(r.lv?.prefix, r.name, 'pbp')} {
                 if ptgt && ${lf('self.form')} != 0 { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); self.capped = false; return false; }
                 ${rsAcceptRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save', 'self.form = pform; self.tail = true; self.capped = false; ')}
             }
-            self.back(save); self.scratch.truncate(sb); self.b.restore(ck);` : `match ${lvRs(r.lv?.prefix, `self.${r.name}_bp(pbp)`)} {
+            self.back(save); self.scratch.truncate(sb); self.b.restore(ck);` : `match ${lvBpRs(r.lv?.prefix, r.name, 'pbp')} {
                 Some(_) if ptgt && ${lf('self.form')} != 0 => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); self.capped = false; return None; }
                 Some(operand) => { if operand.present { self.scratch.push(operand.h); } let n = ${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}; self.form = pform; self.tail = true; self.capped = false; return Some(n); }
                 None => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); }
@@ -2461,7 +2472,7 @@ ${kids.map((k) => `                ${k} => { if !tail_closed { ${T ? '' : 'let s
             ${T ? 'let lt = self.scratch.len();' : 'let sb = self.scratch.len(); self.scratch.push(left.h);'}
             self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, op_end);
             self.pos += op_n;
-            ${T ? `if !${lvRs(r.lv?.binary, `self.${r.name}_bp(rbp)`)} { self.back(led_save); self.scratch.truncate(lt); break; }` : `let rhs = match ${lvRs(r.lv?.binary, `self.${r.name}_bp(rbp)`)} { Some(r) => r, None => { self.back(led_save); self.scratch.truncate(sb); break; } };
+            ${T ? `if !${lvBinRs(r.lv?.binary, r.name)} { self.back(led_save); self.scratch.truncate(lt); break; }` : `let rhs = match ${lvBinRs(r.lv?.binary, r.name)} { Some(r) => r, None => { self.back(led_save); self.scratch.truncate(sb); break; } };
             if rhs.present { self.scratch.push(rhs.h); }`}
             ${fin}
             if self.capped { self.form = ${binF}; return ${ret}; }
@@ -2486,7 +2497,7 @@ ${preArms ? `    fn ${r.name}_pre(op: u16${preGated ? ', ctx: u8' : ''}) -> Opti
     bpClose: `        self.capped = false;
         self.form = form;
         ${ret}
-    }`,
+    }${lvBpFnRs(r)}`,
     nudEnter: (bp) => `    fn ${r.name}_nud(&mut self${bp ? ', min_bp: i64' : ''}) -> ${rsRuleTy()} {
         self.capped = false;
         ${rsPeekOrFail()}`,

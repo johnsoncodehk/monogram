@@ -1374,24 +1374,33 @@ func (p *cursor) depReset() { p.bud, p.room, p.deepAt = ${ir.depth.limit}, 0, -1
   if (ir.depth.sites === 0 && !recovery) return reset;
   return `${reset}// deep: the slow path of the nesting limit's count (w levels entered, the budget ran out): more
 // budget within the limit (a document's site), else past it: nothing entered, every later entry fails.
+// Never inlined: cold, and a site's cost to Go's inliner is then the call's, not this body's.
+//go:noinline
 func (p *cursor) deep(w int) bool {
 \tif p.bud+p.room >= 0 { k := p.room; if k > ${DEPTH_QUANT} { k = ${DEPTH_QUANT} }; p.bud += k; p.room -= k; return true }
 \tp.bud += w
 \tif p.deepAt < 0 { p.deepAt = p.pos; p.bud -= ${DEPTH_STICKY} }
 \treturn false
 }
-${goLibFn('enter', `// enter / leave: a level around a counted call site (levelGo, lvDeclGo); leaveH / leaveW: leave's
-// result for a call of a node (each printed where a site calls it).
-func (p *cursor) enter() bool { p.bud--; return p.bud >= 0 || p.deep(1) }
+${goLibFn('dec', `// dec / leave: a level around a counted call site (levelGo, lvDeclGo: \`(p.dec() || p.deep(1))\` then
+// the call, then leave); leaveH / leaveW: leave's result for a call of a node (each printed where a
+// site calls it).
+func (p *cursor) dec() bool { p.bud--; return p.bud >= 0 }
 `)}${goLibFn('leave', 'func (p *cursor) leave(ok bool) bool { p.bud++; return ok }\n')}${goLibFn('leaveH', 'func (p *cursor) leaveH(h int32) int32 { p.bud++; return h }\n')}${goLibFn('leaveW', 'func (p *cursor) leaveW(n spanned, ok bool) (spanned, bool) { p.bud++; return n, ok }\n')}`;
 }
 // A counted call site (parser-ir.ts DepthPlan) as one level: a boolean call (the step lowering's)
 // as an expression; a call of a node (int32: -1 none; or spanned, bool) as the declaration of its
-// results, the failure's when the level is refused (past the limit: the call is not made). enter /
-// leave are small enough for Go's inliner (the budget, target-ts.ts depthRuntimeTs; deep out of line).
-const levelGo = (call: string): string => `(p.${goLib('enter')}() && p.${goLib('leave')}(${call}))`;
+// results, the failure's when the level is refused (past the limit: the call is not made). The
+// entry is spelled at the site, `p.dec() || p.deep(1)`, not as one method: a method holding the
+// call of deep costs Go's inliner more than the 20 it allows inside a big function (and its
+// closures), where it was then called out of line; dec and leave cost a few each.
+const enterGo = (): string => `(p.${goLib('dec')}() || p.deep(1))`;
+const levelGo = (call: string): string => `(${enterGo()} && p.${goLib('leave')}(${call}))`;
 const lvDeclGo = (on: true | undefined, names: string, fail: string, call: string, leave: 'leaveH' | 'leaveW'): string =>
-  on ? `\t\t${names} := ${fail}\n\t\tif p.${goLib('enter')}() { ${names} = p.${goLib(leave)}(${call}) }` : `\t\t${names} := ${call}`;
+  on ? `\t\t${names} := ${fail}\n\t\tif ${enterGo()} { ${names} = p.${goLib(leave)}(${call}) }` : `\t\t${names} := ${call}`;
+// A binary operator's right operand: a level only where the operator row's lv bit is set (binRhsCounted).
+const lvBinDeclGo = (on: true | undefined, names: string, fail: string, call: string, leave: 'leaveH' | 'leaveW'): string =>
+  on ? `\t\t${names} := ${fail}\n\t\tif row&${OP_ROW.lv} == 0 { ${names} = ${call} } else if ${enterGo()} { ${names} = p.${goLib(leave)}(${call}) }` : `\t\t${names} := ${call}`;
 function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean, backOutside = true): string {
   // The cursor-only recognizers record what they call before the recognize helpers are printed (goLib).
   const own = `${lookFnsR(ir, ids, CURSOR_GO, true)}${sharedFnsR(ir, ids, CURSOR_GO, true)}${ir.rules.filter((r) => ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r as RdRule, ids, CURSOR_GO, ir) + '\n').join('')}${ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickFnGo(r, ids) + '\n').join('')}`;
@@ -1763,7 +1772,7 @@ ${lvDeclGo(r.lv?.postfixTpl, 'node', 'int32(-1)', `p.matchTemplate_${hole}()`, '
 \t\tledSave := p.pos; sb := len(p.scratch)
 \t\tp.scratch = append(p.scratch, left); p.${goLib('pushLeaf')}(${ttIdOf(ar, '$operator')}, uint32(p.pos))
 \t\tp.pos += opN
-${lvDeclGo(r.lv?.binary, 'rhs', 'int32(-1)', `p.bp_${r.name}(infoRbp)`, 'leaveH')}
+${lvBinDeclGo(r.lv?.binary, 'rhs', 'int32(-1)', `p.bp_${r.name}(infoRbp)`, 'leaveH')}
 \t\tif rhs < 0 { p.back(ledSave); p.scratch = p.scratch[:sb]; break }
 \t\tp.scratch = append(p.scratch, rhs)
 \t\tleft = ${fin}
@@ -2735,7 +2744,7 @@ ${lvDeclGo(r.lv?.postfixTpl, 'n, ok', 'spanned{}, false', `p.matchTemplateW_${ho
 \t\tledSave := p.pos; sb := len(p.scratch)
 \t\tp.scratch = append(p.scratch, left.h); p.${goLib('pushLeafW')}(${ttIdOf(ar, '$operator')}, uint32(p.pos), t.Off, opEnd)
 \t\tp.pos += opN
-${lvDeclGo(r.lv?.binary, 'rhs, rok', 'spanned{}, false', `p.bpW_${r.name}(infoRbp)`, 'leaveW')}
+${lvBinDeclGo(r.lv?.binary, 'rhs, rok', 'spanned{}, false', `p.bpW_${r.name}(infoRbp)`, 'leaveW')}
 \t\tif !rok { p.back(ledSave); p.scratch = p.scratch[:sb]; break }
 \t\tif rhs.present { p.scratch = append(p.scratch, rhs.h) }
 \t\tleft = ${fin}
