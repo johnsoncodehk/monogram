@@ -132,7 +132,12 @@ const RECOVERY_FARTHEST_FLOOR: Record<string, number> = { javascript: 5329, type
 // vuetpl 9/32 -> 10/34 (land/template-pieces-clean: an argument is dynamic only when it begins `[`): the two accept
 // rows `:a[b.c]d …` and `:a.[b.c]` redraw the mutants: two more one-token mutants, one more SINGLE (typescript and go alike).
 const RECOVERY_SINGLE_RECORD: Record<string, [number, number]> = {
-  javascript: [339, 557], typescript: [723, 1229], calc: [25, 29], cappedcalc: [18, 20], envspec: [11, 15], envtpl: [4, 6],
+// javascript 339 -> 368 / 557, typescript 723 -> 772 / 1229, cappedcalc 18 -> 20 / 20 (land/recovery-bar-at-failure: the
+// first repair point where the strict parse failed, and an ASI `not(sameLine)` look-ahead a gap test in the recovery plan):
+// the same mutants; a call or member access cut at its end keeps its callee (`f(a, b` expected ')' alone, where a `;` was
+// supplied after `f`), and cappedcalc's `a if b else c if d else ;` / `a if b else c if d if else e;` are one repair
+// inside the nested conditional (were three and five, statements split at `if`); typescript, go and rust alike.
+  javascript: [368, 557], typescript: [772, 1229], calc: [25, 29], cappedcalc: [20, 20], envspec: [11, 15], envtpl: [4, 6],
 // vuetpl 10/34 -> 10/35 (land/directive-modifier-bracket: a modifier is one token after an inner `.`): the new accept
 // rows redraw the mutants: one more one-token mutant, the SINGLE count the same (typescript, go and rust alike).
 // vuetpl 10/35 -> 16/56, vuesfc 2/10 -> 4/15 (land/inert-portable: the fixtures declare `v-pre`, test/inert-cases.ts): the
