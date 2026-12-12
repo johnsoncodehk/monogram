@@ -3409,11 +3409,13 @@ ${wMethods}
 // without paying for a second method-instantiation (Go GC-shape stenciling tax).
 func parseWithCst(src string, b *CstBuilder) (int32, bool) {
 \tw := &b.ws
-\tp := &engine{nodes: b.Nodes[:0], kids: b.Kids[:0], scratch: w.scratch[:0]}
+\tp := &engine{${hasBracketCells(ir) ? 'cursor: cursor{bm: w.w.bm, bmLog: w.w.bmLog}, ' : ''}nodes: b.Nodes[:0], kids: b.Kids[:0], scratch: w.scratch[:0]}
 \ttoks, err := lexInto(src, b.Toks, &w.lex)
 \tif err != nil { panic(lexError(src, err)) }
 \th := p.parse(src, toks)
-\tb.Nodes, b.Kids, b.Toks, w.scratch = p.nodes, p.kids, p.toks, p.scratch
+\tb.Nodes, b.Kids, b.Toks, w.scratch = p.nodes, p.kids, p.toks, p.scratch${hasBracketCells(ir) ? `
+\t// (the bracket matches' cells are the workspace's, as the builder engine's: kept for the next parse)
+\tw.w.bm, w.w.bmLog = p.bm, p.bmLog` : ''}
 \tif h < 0 { return 0, false }
 \treturn h, true
 }
