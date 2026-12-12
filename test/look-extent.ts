@@ -81,17 +81,28 @@ type Session = { init: string; batches: Batch[] };
 // ── The oracle build ──
 // The parse engine's token-array accesses, each guarded by an index test. Each test becomes
 // _saw(index), which notes the index and returns the test's result (`past`: the test is the
-// index's being past the end, which becomes !_saw(index)).
-const GUARDS: { test: string; index: string; past?: true }[] = [
+// index's being past the end, which becomes !_saw(index); `below`: the loop test of a scan against a
+// bound its caller chose, which becomes _sawBelow(index, bound): the index is read when it is below the
+// bound; a scan stopped by the bound read nothing there, and a caller that concludes from the scan's
+// reaching the end of the stream tests that itself: follow's guard below).
+const GUARDS: { test: string; index: string; past?: true; below?: string }[] = [
   { test: 'pos < toks.length', index: 'pos' },             // peek
   { test: 'pos + 1 < toks.length', index: 'pos + 1' },     // secondIn
   { test: 'j < toks.length', index: 'j' },                 // _opLid: the tokens a '>' composes with
   { test: 'save < toks.length', index: 'save' },           // branch / finishNodeW: an empty node's offset
   { test: 'i >= toks.length', index: 'i', past: true },    // matchLitR / matchTokR (src/ir/cursor.algo.ts)
+  { test: 'i < toks.length', index: 'i' },                 // follow: the token after the close (src/ir/cursor.algo.ts)
+  { test: 'i < lim', index: 'i', below: 'lim' },                         // bmScan: the bracket check's scan (src/ir/cursor.algo.ts)
 ];
+// The bracket matches' cells (cursor.algo.ts bmAt) compare the stream's LENGTH with a kept match (a capped
+// stream reads one at or past its end as none), with the stream a -1 was written over, and size the
+// cells: no token is read. A cell's answer is the scan's, whose reads a follow step notes through the
+// token after the close (guarded above), so the extent is the scan's. Only these functions may read it.
+const LENGTH_ONLY = ['bmPut', 'bmNoneOk', 'bmNoneSet', 'bmScan', 'closeAt'];
 // `toks[i]`: the re-bind's candidate scan (_rebind), over tokens below the greedy operand's end,
-// which that operand consumed: within the extent already, so it needs no note; and the token
-// tests' read, after their guard (noted above).
+// which that operand consumed, and closesBefore (a bounded arm's test), over tokens below the best
+// candidate's end, which it examined: within the extent already, so they need no note; and the
+// token tests' read, after their guard (noted above).
 const READS = new Set(['toks[pos]', 'toks[pos + 1]', 'toks[j]', 'toks[save]', 'toks[i]']);
 // The iteration of the entry repetition in a TS parser's entry group, and plan B's head (null
 // without one): the functions their sites call (parser-ir.ts ENTRY_GID, ENTRY_HEAD_GID).
@@ -106,14 +117,23 @@ function oracleSource(lib: string): string {
   if (a < 0 || b < a) throw new Error('oracle: parse engine bounds not found');
   let engine = lib.slice(a, b);
   if (!engine.includes(GUARDS[0]!.test)) throw new Error('oracle: peek\'s guard not found');
-  for (const g of GUARDS) engine = engine.split(g.test).join(`${g.past ? '!' : ''}_saw(${g.index})`);
-  const left = engine.match(/\btoks(\.length|\[[^\]]*\])/g) ?? [];
+  for (const g of GUARDS) engine = engine.split(g.test).join(g.below !== undefined ? `_sawBelow(${g.index}, ${g.below})` : `${g.past ? '!' : ''}_saw(${g.index})`);
+  for (const f of LENGTH_ONLY) {
+    const at = engine.indexOf(`\nfunction ${f}(`);
+    if (at < 0) continue;
+    const end = engine.indexOf('\n}\n', at);
+    engine = engine.slice(0, at) + engine.slice(at, end).split('toks.length').join('_toksLen()') + engine.slice(end);
+  }
+  engine += '\nfunction _toksLen(): number { return toks.length; }';
+  const left = (engine.slice(0, engine.lastIndexOf('\nfunction _toksLen')).match(/\btoks(\.length|\[[^\]]*\])/g) ?? []);
   const stray = left.filter((x) => !READS.has(x));
   if (stray.length) throw new Error(`oracle: unguarded token-array access in the parse engine: ${[...new Set(stray)].join(', ')}`);
   const reruns = `const n = ${head === null ? `${iter}()` : `(e.head ? ${head} : ${iter})()`};`;
   // The functions the sites call, by row id (the key's low bits; the context word above them).
   const siteFns = [...lib.matchAll(/\b_site\((\w+), (\d+)(?:, (?:true|false))?\)/g)].map((m) => `${m[2]}: ${m[1]}`).join(', ');
-  const resets = [['_capped', 'false'], ['_form', '0'], ['_tail', 'false'], ['_suppressNext', 'null'], ['_suppressCur', 'null']].filter(([v]) => new RegExp(`\\nlet ${v}\\b`).test(lib)).map(([v, x]) => `${v} = ${x};`).join(' ');
+  const resets = [['_capped', 'false'], ['_form', '0'], ['_tail', 'false'], ['_suppressNext', 'null'], ['_suppressCur', 'null']].filter(([v]) => new RegExp(`\\nlet ${v}\\b`).test(lib)).map(([v, x]) => `${v} = ${x};`).join(' ')
+    // (the bracket check's cells are opened by every parse entry, runW: the oracle's own entries open them too)
+    + (/\nfunction bmOpen\(/.test(lib) ? ' bmOpen();' : '');
   // The entries of an accepted parse, read off the root's children: they partition the tokens, so an
   // entry runs from its first token to the next one's. Plan A: one child per iteration. Plan B: an
   // iteration starts at its loop token, a root leaf (the CST keeps it), and a first child that is a
@@ -132,6 +152,7 @@ function oracleSource(lib: string): string {
   return `${lib.slice(0, a)}
 let _seen = 0;
 function _saw(i: number): boolean { if (i + 1 > _seen) _seen = i + 1; return i < toks.length; }
+function _sawBelow(i: number, lim: number): boolean { if (i < lim) _saw(i); return i < lim; }
 ${engine}${lib.slice(b)}
 export function __oracle(src: string): [number, number, number][] | null {
   ${/\nlet _src\b/.test(lib) ? '_src = src;' : '// (no rule of this grammar reads the source text: the module has no _src)'}
