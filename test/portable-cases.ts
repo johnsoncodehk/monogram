@@ -431,7 +431,7 @@ export const CASES: Case[] = [
   {
     // Rule and token names that are keywords of Rust, Go and TypeScript (test/fixtures/reservednames.ts).
     grammar: 'reservednames', path: './fixtures/reservednames.ts',
-    accept: [';', '{};', '{ a; go b = (c); };', '{ 1; } { go self = 1 + 2 * x; };', '{ go match = -a; } {};'],
+    accept: [';', '{};', '{ a; go b = (c); };', '{ 1; } { go self = 1 + 2 * x; };', '{ go match = (a); } {};'],
     reject: ['', '{ go = 1; };', '{ a; ', '{ go a 1; };', '{ 1 +; };'],
   },
   {

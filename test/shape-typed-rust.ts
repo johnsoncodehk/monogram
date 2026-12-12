@@ -113,12 +113,12 @@ check('namedcalc', calcExample, ['let x = 1 + 2 * y;', '-3; (a - b) / c;', 'x;',
 {
   const type = token(plus(oneOf(range('a', 'z'))), { identifier: true });
   const WS = token(plus(oneOf(' ')), { skip: true });
-  const loop = rule(() => [arm('super', field('name', type))]);
+  const loop = rule(() => [arm('type', field('name', type))]);
   const match = rule(() => [arm('self', field('first', loop), ';', field('second', loop))]);
   const program = rule(() => [arm('crate', many(field('item', match)))]);
   const g = defineGrammar({ name: 'reservednames', tokens: { WS, type }, rules: { loop, match, program }, entry: program });
   check('reservednames', defineShape(g, { name: 'reservednames-ast', rules: {
-    loop: { super: node('self', { type: text('name'), fn: text('name'), super: text('name') }) },
+    loop: { type: node('self', { type: text('name'), fn: text('name'), super: text('name') }) },
     match: { self: node('match', { self: child('first'), crate: child('second') }) },
     program: { crate: node('Self', { gen: child('item') }) },
   } }), ['a;b c;d', '', 'a;', 'a b;']);
