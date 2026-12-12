@@ -82,10 +82,13 @@ const RENDERED: AssertionClass[] = ['lowered', 'reserved-set'];
 // JavaScript's binding rest element is last (land/test262-rest-element-shape): the rest arms of Param,
 // ArrayBindingElement and BindingProperty end with `not(',')`, three dropped one-token lookaheads in js / jsx
 // (lookahead1 15 -> 18): tree-sitter's grammars keep accepting `(...a, b)`, `[...a, b]`, `{...a, b}`.
+// A spread is an argument or array element only (land/spread-positions, SpreadElement): ImportCall's
+// `not('...')` guards, which refused the expression-level spread, are gone (four sites, the call and the
+// phase call: lookahead1 18 -> 14 in js / jsx).
 const PINNED: Record<string, Partial<Record<AssertionClass, number>>> = {
-  javascript:      { lowered: 64,  vacuous: 4,  'reserved-set': 51, scanner: 0,  reserved: 0, lookahead1: 18, lookahead: 4 },
+  javascript:      { lowered: 64,  vacuous: 4,  'reserved-set': 51, scanner: 0,  reserved: 0, lookahead1: 14, lookahead: 4 },
   typescript:      { lowered: 161, vacuous: 60, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 84, lookahead: 65, 'left-context': 2 },
-  javascriptreact: { lowered: 66,  vacuous: 4,  'reserved-set': 51, scanner: 0,  reserved: 0, lookahead1: 18, lookahead: 4 },
+  javascriptreact: { lowered: 66,  vacuous: 4,  'reserved-set': 51, scanner: 0,  reserved: 0, lookahead1: 14, lookahead: 4 },
   typescriptreact: { lowered: 163, vacuous: 60, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 84, lookahead: 65, 'left-context': 2 },
   yaml:            { lowered: 1,  scanner: 16, lookahead1: 6 },
 };
