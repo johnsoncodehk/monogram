@@ -1880,6 +1880,8 @@ const riSkip = method('riSkip', [['el', 'int'], ['sync', 'int']], [], [
       undo('k'),
       set('e', call('enDeepAt')),
       if_(and(v('ok'), gt(v('p2'), v('p1')), lt(v('e'), n(0))), [brk]),
+      // (x: one past the last token examined; one that looked at the end of input examined the last token)
+      if_(gt(v('x'), call('enTokN')), [set('x', call('enTokN'))]),
       if_(and(eq(v('kind'), n(DK_DEEP)), gt(sub(v('x'), n(2)), v('e'))), [set('e', sub(v('x'), n(2)))]),
     ]),
     run('enLeafKid'),
