@@ -861,7 +861,11 @@ const TypeMember = rule(() => {
     // name (`[p]`, and `[K in T]`: a member is never a mapped type).
     // A property signature may have an initializer (tsc's parsePropertyOrMethodSignature reads
     // one at a `=`; that an object type's property cannot have one is a checker error).
-    [not(notTypeMemberStart), typeMemberMods.run, not(accessorMod), ...propertyOrMethodName, opt('?'), alt(sig, [opt(':', Type), opt('=', Expr)]), typeMemberEnd()],
+    // `new` before `(` or `<` (no modifier before it) is a construct signature, as tsc's
+    // parseTypeMember commits to one there: a member named `new` would take the same tokens
+    // and lose the tie to the signature above, after parsing them again (2^n for nested
+    // `{ new (x: { new (x: …) … }) … }`).
+    [not(notTypeMemberStart), not(['new', alt('(', '<')]), typeMemberMods.run, not(accessorMod), ...propertyOrMethodName, opt('?'), alt(sig, [opt(':', Type), opt('=', Expr)]), typeMemberEnd()],
     // index signature: modifiers, then the one form a class member shares (`indexSignature`).
     [typeMemberMods.run, ...indexSignature],
   ];
