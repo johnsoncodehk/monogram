@@ -598,8 +598,15 @@ const REPAIR_CASES: Record<string, [string, [number, number, string][]][]> = {
 const SCALE_CASES: Record<string, [string, string, number, number, number][]> = {
   html: [
     ['stray', '<div>' + 'x</i>'.repeat(340) + '</div>', 2, 340, 1.42],
-    ['unclosed', '<main>' + '<b>'.repeat(40) + 'x</main>', 3, 40, 17.06],
-    ['malformed', '<div>' + '<a ="1">x</a>'.repeat(100) + '</div>', 33, 200, 14.81],
+    // unclosed 3 -> 2 attempts, 17.06 -> 10.53 (land/recovery-bar-at-failure): the first bar goes to the strict parse's
+    // examined extent (token 126) and the first repaired attempt matches; master's first bar was at token 0 (the strict
+    // attempt recorded no ordinary failure past it), its second at 124; 2,200 -> 1,358 steps.
+    ['unclosed', '<main>' + '<b>'.repeat(40) + 'x</main>', 2, 40, 10.53],
+    // malformed 14.81 -> 15.51 (the same landing): the same 33 attempts and 200 diagnostics; the first tag's bar is
+    // its own failure (bars 5, 6, 15, 16, ..., 156), not a bar at token 0 that repairs nothing first (master: 0, 5, 6, ...,
+    // 155), so the 32 bars reach one tag position further and every attempt from the second on carries one bar more: each costs what master's next
+    // one cost (attempt 32: 779 steps, master's 747); 14,923 -> 15,629 steps.
+    ['malformed', '<div>' + '<a ="1">x</a>'.repeat(100) + '</div>', 33, 200, 15.51],
   ],
 };
 
