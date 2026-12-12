@@ -177,14 +177,14 @@ export function follow(r: Rename = {}): Fn {
 }
 
 export function closesBefore(r: Rename = {}): Fn {
-  return at(185, 1, { name: r.closesBefore ?? "closesBefore", doc: "RULE (2)'s test: whether the bracket at pos (`open` there) closes at a token m with m + 1 < end.\nA scan reads only tokens below end - 1: where the best so far ends at `end`, all of them examined.", params: [{ name: "open", ty: "lid" }, { name: "close", ty: "lid" }, { name: "end", ty: "idx" }], ret: ["bool"], body: [
-    at(186, 3, { k: "let", name: "v", ty: "int", init: { k: "call", fn: r.bmAt ?? "bmAt", args: [{ k: "eng", f: "pos" }] } }),
-    at(187, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "v" }, b: { k: "int", v: 0 } }, then: [
-      at(187, 14, { k: "return", es: [{ k: "bin", op: "lt", a: { k: "var", name: "v" }, b: { k: "var", name: "end" } }] }),
+  return at(189, 1, { name: r.closesBefore ?? "closesBefore", doc: "RULE (2)'s test: whether the bracket at pos (`open` there) closes at a token m with m + 1 < end.\nA scan reads only tokens below end: where the best so far ends at `end`, all of them examined. So a\nbracket that closes at end - 1 (the best is the bracketed candidate itself, the usual case) is found\nand kept, and the next bounded arm at the same bracket asks its cell. Its answer, false where the\nscan reaches the end of the stream, does not depend on what follows (false runs the arm, which the\nskip never changes the result of): nothing to record.", params: [{ name: "open", ty: "lid" }, { name: "close", ty: "lid" }, { name: "end", ty: "idx" }], ret: ["bool"], body: [
+    at(190, 3, { k: "let", name: "v", ty: "int", init: { k: "call", fn: r.bmAt ?? "bmAt", args: [{ k: "eng", f: "pos" }] } }),
+    at(191, 3, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "v" }, b: { k: "int", v: 0 } }, then: [
+      at(191, 14, { k: "return", es: [{ k: "bin", op: "lt", a: { k: "var", name: "v" }, b: { k: "var", name: "end" } }] }),
     ] }),
-    at(188, 3, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "eq", a: { k: "var", name: "v" }, b: { k: "bin", op: "sub", a: { k: "int", v: 0 }, b: { k: "int", v: 1 } } }, b: { k: "call", fn: r.bmNoneOk ?? "bmNoneOk", args: [] } }, then: [
-      at(188, 34, { k: "return", es: [{ k: "bool", v: false }] }),
+    at(192, 3, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "eq", a: { k: "var", name: "v" }, b: { k: "bin", op: "sub", a: { k: "int", v: 0 }, b: { k: "int", v: 1 } } }, b: { k: "call", fn: r.bmNoneOk ?? "bmNoneOk", args: [] } }, then: [
+      at(192, 34, { k: "return", es: [{ k: "bool", v: false }] }),
     ] }),
-    at(189, 3, { k: "return", es: [{ k: "bin", op: "lt", a: { k: "bin", op: "add", a: { k: "call", fn: r.bmScan ?? "bmScan", args: [{ k: "var", name: "open" }, { k: "var", name: "close" }, { k: "bin", op: "sub", a: { k: "var", name: "end" }, b: { k: "int", v: 1 } }] }, b: { k: "int", v: 1 } }, b: { k: "var", name: "end" } }] }),
+    at(193, 3, { k: "return", es: [{ k: "bin", op: "lt", a: { k: "bin", op: "add", a: { k: "call", fn: r.bmScan ?? "bmScan", args: [{ k: "var", name: "open" }, { k: "var", name: "close" }, { k: "var", name: "end" }] }, b: { k: "int", v: 1 } }, b: { k: "var", name: "end" } }] }),
   ], method: true });
 }

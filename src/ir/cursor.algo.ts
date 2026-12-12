@@ -180,11 +180,15 @@ export function follow(open: lid, close: lid, set: int): bool {
 }
 
 // RULE (2)'s test: whether the bracket at pos (`open` there) closes at a token m with m + 1 < end.
-// A scan reads only tokens below end - 1: where the best so far ends at `end`, all of them examined.
+// A scan reads only tokens below end: where the best so far ends at `end`, all of them examined. So a
+// bracket that closes at end - 1 (the best is the bracketed candidate itself, the usual case) is found
+// and kept, and the next bounded arm at the same bracket asks its cell. Its answer, false where the
+// scan reaches the end of the stream, does not depend on what follows (false runs the arm, which the
+// skip never changes the result of): nothing to record.
 // @method
 export function closesBefore(open: lid, close: lid, end: idx): bool {
   let v: int = bmAt(pos);
   if (v > 0) return v < end;
   if (v === 0 - 1 && bmNoneOk()) return false;
-  return bmScan(open, close, end - 1) + 1 < end;
+  return bmScan(open, close, end) + 1 < end;
 }
