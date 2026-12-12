@@ -12,7 +12,7 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | NUD arms | 5 | 0 | 0 | 0 | 5 | 5 |
 | LED connectors | 5 | 3 | 0 | 2 | 0 | 4 |
 | inline choice | 491 | 215 | 0 | 276 | 0 | 272 |
-| star | 139 | 132 | 0 | 7 | 0 | 47 |
+| star | 140 | 133 | 0 | 7 | 0 | 48 |
 | opt | 312 | 270 | 0 | 42 | 0 | 137 |
 | sep | 129 | 19 | 0 | 110 | 0 | 0 |
 
@@ -357,6 +357,10 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - Expr LED / led_optChain: `sep(Type, ',')`: by attempt
 - Expr LED / led_optChain: `sep(Expr, ',')`: by attempt
 - Expr LED / led_bracket: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
+
+### Expression
+
+- Expression: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 
 ### Prop
 

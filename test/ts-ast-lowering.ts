@@ -294,11 +294,20 @@ function lowerTemplate(n: E): Ast {
   for (let i = 1; i < c.length; i += 2) {
     const expr = c[i];
     const lit = c[i + 1] as E | undefined;
-    if (!ruleIs(expr, 'Expr') || lit === undefined) break;
+    if (!ruleIs(expr, 'Expression') || lit === undefined) break;
     const litKind = tokTypeOf(lit) === '$templateTail' ? 'TemplateTail' : 'TemplateMiddle';
-    parts.push(ast('TemplateSpan', off(expr), end(lit), [lowerExpr(expr), ast(litKind, off(lit), end(lit))]));
+    parts.push(ast('TemplateSpan', off(expr), end(lit), [lowerExpression(expr), ast(litKind, off(lit), end(lit))]));
   }
   return ast('TemplateExpression', off(n), end(n), parts);
+}
+
+// An Expression (a hole's comma list `Expr (, Expr)*`): its one operand, or tsc's left-nested
+// comma BinaryExpressions (`a, b, c` is `(a, b), c`).
+function lowerExpression(n: E): Ast {
+  const c = kidsOf(n);
+  let acc = lowerExpr(c[0]);
+  for (let i = 1; i + 1 < c.length; i += 2) acc = ast('BinaryExpression', off(n), end(c[i + 1]), [acc, ast('CommaToken', off(c[i]), end(c[i])), lowerExpr(c[i + 1])]);
+  return acc;
 }
 
 function lowerNewTarget(n: E): Ast {
