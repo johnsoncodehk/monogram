@@ -4545,6 +4545,8 @@ pub struct TotalDoc {
     // Doc's), or else the total parse's (rtree)
     b: CstBuilder, scratch: Vec<i32>,${sitesRs() ? ' st: Sites<i32>,' : ''} root: Option<i32>, baseline: usize, rtree: Option<i32>,
     errs: Vec<Diagnostic>, strict: Option<Diagnostic>,
+    // the recovering parse's memo of rule entries (recovery-family.ts riMemo), kept for the next edit's
+    mo: Vec<isize>,
     // soft: the total lex found an error it continued past; its strict error (strict_of) is computed when asked
     soft: bool, soft_strict: Option<Diagnostic>,${sitesRs() ? `
     // whether the reclaim rule's kept counts equalled the walk's at the last edit that moved them (validate)
@@ -4556,7 +4558,7 @@ impl TotalDoc {
         let lex_err = err.map(|e| lex_error(&text, e));
         let (toks, tk) = if lex_err.is_some() { (Vec::new(), Vec::new()) } else { (toks, tk) };
         let flags = lex_flags(&text, &tk);
-        let mut d = TotalDoc { text, toks,${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} flags, lex_err, hard: err, align: None, validate: false, b: CstBuilder { toks: tk, ..CstBuilder::default() }, scratch: Vec::new(),${sitesRs() ? ' st: Sites::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, soft: false, soft_strict: None${sitesRs() ? ', live_ok: true' : ''} };
+        let mut d = TotalDoc { text, toks,${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} flags, lex_err, hard: err, align: None, validate: false, b: CstBuilder { toks: tk, ..CstBuilder::default() }, scratch: Vec::new(),${sitesRs() ? ' st: Sites::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, mo: Vec::new(), soft: false, soft_strict: None${sitesRs() ? ', live_ok: true' : ''} };
         d.reparse(None);
         d
     }
@@ -4672,7 +4674,7 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
                 let strict = rejected(&p, &self.text, entry_ok);
                 p.b.restore(ck);
                 p.st.tn = 0; p.st.r_hint = 0; p.st.rb = 0; p.st.rcv = true;
-                let (h, errs, _) = recover_toks(&mut p, &self.text, lexd);
+                let (h, errs, _) = recover_toks(&mut p, &self.text, lexd, &mut self.mo);
                 // (the table is the rows of the tree; no row was counted where it was adopted: end counts them)
                 p.st.rcv = false;
                 if let (Some(_), Some(o), Some(r)) = (edit, old_root, h) { self.live_ok = p.b.live_after(o, r, nb, self.validate); }
@@ -4709,7 +4711,7 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
 `}        }
         // the recovery (a soft text's strict run is here: it may accept)
         let mut p = Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text')} b: CstBuilder::default(), scratch: Vec::new() };
-        let (h, errs) = if self.soft { let (h, errs, _, _) = total_toks(&mut p, &self.text, true, lexd); (h, errs) } else { let (h, errs, _) = recover_toks(&mut p, &self.text, lexd); (h, errs) };
+        let (h, errs) = if self.soft { let (h, errs, _, _) = total_toks(&mut p, &self.text, true, lexd, &mut self.mo); (h, errs) } else { let (h, errs, _) = recover_toks(&mut p, &self.text, lexd, &mut self.mo); (h, errs) };
         self.rtree = h; self.errs = errs; self.scratch = p.scratch;
         self.b = p.b; self.b.toks = p.toks;
         0
@@ -4777,31 +4779,34 @@ ${hardLexTest(!!ir.indent, 'e.kind', '==') === null ? '' : `    if let Some(e) =
         strict_lex = Some(strict_in(p, &mut g.lex, src));
         lex_into_t(src, &mut p.toks, &mut g.lex);
     }
-    let (h, errs, strict, w) = total_toks(p, src, lex_err.is_some(), lexd);
+    let (h, errs, strict, w) = total_toks(p, src, lex_err.is_some(), lexd, &mut Vec::new());
     (h, errs, strict_lex.or(strict), w)
 }
 /// parse_total over a total lex's tokens in p: soft, whether the lex found an error it continued
 /// past (lexd, its diagnostics). The strict error of a soft text (strict_of) is the caller's: it
 /// needs a strict lex.
-fn total_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, soft: bool, lexd: Vec<Diagnostic>) -> (Option<B::H>, Vec<Diagnostic>, Option<Diagnostic>, (usize, usize, usize)) {
+fn total_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, soft: bool, lexd: Vec<Diagnostic>, mo: &mut Vec<isize>) -> (Option<B::H>, Vec<Diagnostic>, Option<Diagnostic>, (usize, usize, usize)) {
     p.scratch.clear();
     let ck = p.b.checkpoint();
 ${tplCookedUsed(ir) ? '    p.tf = -1;\n' : ''}    let fr = p.parse_${ir.entry}();
     if let Some(fr) = &fr { if p.pos == p.toks.len() { return (Some(fr.root()), lexd, None, (0, 0, 0)); } }
     let strict = if soft { None } else { Some(rejected(p, src, fr.is_some())) };
     p.b.restore(ck);
-    let (h, errs, w) = recover_toks(p, src, lexd);
+    let (h, errs, w) = recover_toks(p, src, lexd, mo);
     (h, errs, strict, w)
 }
-/// The recovering parse of p's tokens (a new parser, or after a strict run, its builder restored).
-fn recover_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, lexd: Vec<Diagnostic>) -> (Option<B::H>, Vec<Diagnostic>, (usize, usize, usize)) {
+/// The recovering parse of p's tokens (a new parser, or after a strict run, its builder restored); mo: the memo
+/// list, cut here and given back (a document keeps it for its next parse, so the memo allocates once).
+fn recover_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, lexd: Vec<Diagnostic>, mo: &mut Vec<isize>) -> (Option<B::H>, Vec<Diagnostic>, (usize, usize, usize)) {
     p.scratch.clear();
     p.pos = 0;
     p.look_reset();
     p.capped = false; p.form = 0; p.tail = false; p.ctx = 0;
     let tab_rt: &'static [isize] = TAB_RT.get_or_init(|| unpack_ints(TABS_RT));
-    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), mo: Vec::new(), ${ir.container ? 'mks: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0 };
+    mo.clear();
+    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), mo: std::mem::take(mo), ${ir.container ? 'mks: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0 };
     rv.ri_total();
+    *mo = std::mem::take(&mut rv.mo);
     if rv.p.scratch.len() != 1 { panic!("the builder kept no node for the root rule of a recovered parse (a Builder must return one for the entry rule)"); }
     let root = rv.p.scratch[0];
     let mut errs = Vec::new();

@@ -4116,7 +4116,9 @@ func (p *engine) recoverE(src string, lexd []Diagnostic) (int32, []Diagnostic) {
 	p.lookReset()${tplCookedUsed(ir) ? '\n\tp.tfEnd, p.tq = 0, 0' : ''}
 	p.capped, p.form, p.tail, p.ctx = false, 0, false, 0
 	rv := newRecovE(p)
+	rv.mo = p.mo[:0]
 	rv.riTotal()
+	p.mo = rv.mo
 	if len(p.scratch) != 1 { panic(errNoRoot) }
 	return p.scratch[0], totalErrs(src, p.toks, rv.rm, lexd)
 }
@@ -4692,7 +4694,7 @@ ${SITES ? `\t// the reclaim rule's counts, kept from edit to edit (shouldReclaim
 \tliveFor int32
 \tliveMark []uint64
 \tcfwd []int32 // the compaction's forwarding list (arCompact), nil between compactions
-` : ''}${opts.recovery ? '\teok bool // whether the last parse matched its entry rule\n' : ''}${SITES ? '\tsiteTab // reuse sites (parser-ir.ts SitePlan): the row table\n' : ''}}
+` : ''}${opts.recovery ? '\teok bool // whether the last parse matched its entry rule\n' : ''}${REC_ROWS_GO ? '\tmo []int // the recovering parse\'s memo of rule entries (recovery-family.ts riMemo), kept for the next parse\'s\n' : ''}${SITES ? '\tsiteTab // reuse sites (parser-ir.ts SitePlan): the row table\n' : ''}}
 const arenaCompactK = 4
 
 ${renderArenaTablesGo(opts.recovery ? withReservedRules(ar) : ar, ids)}

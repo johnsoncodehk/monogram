@@ -1829,9 +1829,10 @@ const repairDiagOf = (cooked: boolean, mk: MkIds | null, diag = diagOf(mk !== nu
 // match too, read back only inside a measure pass.
 // The memo, an int list of the engine's (enMo*; cut, not made again, per parse): MO_ATT the attempt it
 // holds outcomes of (another attempt: the entries are cut, riMoAtt), MO_DEPTH the measure passes open,
-// MO_K the log2 of the heads' count, then the heads (MO_HEADS: two cells each, the attempt that wrote
-// it and its chain's first entry: a head of another attempt is empty), then the entries (riMoKeep).
-const MO_ATT = 0, MO_DEPTH = 1, MO_K = 2, MO_HEADS = 3;
+// then MO_NB heads (two cells each: the attempt that wrote it and its chain's first entry; a head of
+// another attempt is empty), then the entries (riMoKeep). An attempt keeps tens of entries (javascript,
+// 32 copies of `if (x { y(); }`: at most 2,733 cells), so 64 heads keep the chains short.
+const MO_ATT = 0, MO_DEPTH = 1, MO_HEADS = 2, MO_LOG = 6, MO_NB = 1 << MO_LOG;
 // An entry's cells: the next entry of its chain; the key's scalars (riMemo); the number of open
 // containers (markup) and of open windows; the containers, then the windows (three cells each); then
 // the outcome (MO_* from the outcome's start).
@@ -1852,21 +1853,19 @@ const MEMO_EXTERNS: Fn[] = [extR('enMo', [['i', 'int']], ['int']), ext('enMoSet'
 // The verifying emission's (EmitOptions.recovery 'verify'): a kept outcome that its rule,
 // interpreted again, does not give (throws / panics).
 const VERIFY_EXTERNS: Fn[] = [ext('enMoBad', [])];
-// The memo holds this attempt's outcomes: made for the parse at its first use (the heads: at least
-// one per token, 64 at least), its entries cut when the attempt changed.
+// The memo holds this attempt's outcomes: its heads made at the parse's first use, its entries cut
+// when the attempt changed.
 const riMoAtt = method('riMoAtt', [], [], [
   let_('att', rm(RM_ATT)),
   if_(eq(call('enMoLen'), n(0)), [
-    let_('k', n(6)),
-    while_(lt(bin('shl', n(1), v('k')), add(call('enTokN'), n(1))), [inc('k')]),
-    moPush(v('att')), moPush(n(0)), moPush(v('k')),
-    let_('i', bin('shl', n(2), v('k'))),
-    while_(gt(v('i'), n(0)), [moPush(n(-1)), set('i', sub(v('i'), n(1)))]),
+    moPush(v('att')), moPush(n(0)),
+    let_('i', n(0)),
+    while_(lt(v('i'), n(MO_NB + MO_NB)), [moPush(n(-1)), inc('i')]),
     ret(),
   ]),
   if_(ne(mo(n(MO_ATT)), v('att')), [
     run('enMoSet', n(MO_ATT), v('att')), run('enMoSet', n(MO_DEPTH), n(0)),
-    run('enMoCut', add(n(MO_HEADS), bin('shl', n(2), mo(n(MO_K))))),
+    run('enMoCut', n(MO_HEADS + MO_NB + MO_NB)),
   ]),
 ]);
 // A measure pass opens.
@@ -1874,11 +1873,10 @@ const riMoOpen = method('riMoOpen', [], [], [
   run('riMoAtt'),
   run('enMoSet', n(MO_DEPTH), add(mo(n(MO_DEPTH)), n(1))),
 ]);
-// The head cell of rule r's entries at token p: (2p + 65r) mod the heads' count, two cells each.
+// The head cell of rule r's entries at token p: (2p + 65r) mod MO_NB, two cells each.
 const riMoHead = { ...method('riMoHead', [['p', 'int'], ['r', 'int']], ['int'], [
-  let_('k', mo(n(MO_K))),
   let_('h', add(add(v('p'), v('p')), add(bin('shl', v('r'), n(6)), v('r')))),
-  let_('b', sub(v('h'), bin('shl', bin('shr', v('h'), v('k')), v('k')))),
+  let_('b', sub(v('h'), bin('shl', bin('shr', v('h'), n(MO_LOG)), n(MO_LOG)))),
   ret(add(n(MO_HEADS), add(v('b'), v('b')))),
 ]), reads: true };
 // Rule record rec's frame at the position, recovering and marked (predictive 2): the index of its
