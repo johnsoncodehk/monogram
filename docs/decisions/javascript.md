@@ -237,6 +237,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - Statement (17 alternatives):
   - `!`, `(`, `+`, `++`, `-`, `--`, `...`, `[` and 11 more: one token: committed to expr (#16) (takes a mark: it can fail after `Expr`)
   - `;`: one token: committed to empty (#13)
+  - `await`, `yield`: two tokens: committed to expr (#16), unless labelled (#12) admits the token (then the frame) (takes a mark: it can fail after `Expr`)
   - `break`: one token: committed to break_ (#9) (takes a mark: it can fail after `'break'`)
   - `case`, `catch`, `class`, `const`, `default`, `else`, `enum`, `export` and 5 more: no candidate, the list fails
   - `continue`: one token: committed to continue_ (#10) (takes a mark: it can fail after `'continue'`)

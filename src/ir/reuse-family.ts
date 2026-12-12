@@ -15,9 +15,11 @@ const call = (fn: string, ...args: Expr[]): Expr & { k: 'call' } => ({ k: 'call'
 // A row is SITE_W ints: the node's tokens [tokStart, tokEnd), ext (one past the furthest token its
 // parse read), size (the rows of its subtree, itself included), the slot's span (off, end, headOff,
 // headEnd), the site rule's row key, and flags: the slot's kind (0: the builder dropped the node, 1:
-// one handle, 2: several), plus, on the first row of a run of rows a parse adopted, 4 x the run's
-// rows (siteAdopted; a row the parse made holds its kind alone; a row the table copied holds the
-// flags it had, read for its kind only). The handles are a parallel list each target keeps. Sub-rows
+// one handle, 2: several; bits 0-1), the levels its call reached (the nesting limit, parser-ir.ts
+// DepthPlan: a bound in DEPTH_QUANT steps, bits 2-6: an adoption needs that many levels left), plus,
+// on the first row of a run of rows a parse adopted, 128 x the run's rows (siteAdopted; a row the
+// parse made holds its kind and reach alone; a row the table copied holds the flags it had, read for
+// its kind and reach only). (A run of 2^24 rows would overflow the int: a table of 168 M ints first.) The handles are a parallel list each target keeps. Sub-rows
 // exist only under a one-handle row: the builder's shift moves that subtree in place.
 // Rows are in PRE-order: a row's slot is taken when its site opens and filled when it closes, its
 // sub-rows are the size - 1 rows AFTER it, token START ascends with the row, so the outermost row that
@@ -35,6 +37,9 @@ const BYTE_F: number[] = [T.off, T.endOff, T.headOff, T.headEnd];
 const W = n(SITE_W);
 // A flags int's kind (the run size above it dropped).
 const kindOf = (f: Expr): Expr => bin('sub', f, bin('shl', bin('shr', f, n(2)), n(2)));
+// A flags int's kind and reach (the run size above them dropped), and the run size's place.
+const FLAG_RUN = 7;
+const kindReachOf = (f: Expr): Expr => bin('sub', f, bin('shl', bin('shr', f, n(FLAG_RUN)), n(FLAG_RUN)));
 // A row's first int: 10 r as two shifts (the algorithm IR has no multiplication).
 const rowAt = (r: Expr): Expr => bin('add', bin('shl', r, n(3)), bin('shl', r, n(1)));
 // The tables are the engine's (each target's own ints: a typed array, a slice, a Vec): `tb` the table
@@ -366,8 +371,8 @@ const siteTakeRows: Fn = {
   ],
 };
 // ADOPTED COUNT (Align.Reused): an undo drops rows (a failed site, a longest match's loser, a reset to a
-// mark), so a run adopted may not stay. A run's first row, once taken, carries its rows (flags: kind +
-// 4 x rows, siteAdopted); a row the parse makes holds its kind alone (< 4). The table's rows [0, tn) are
+// mark), so a run adopted may not stay. A run's first row, once taken, carries its rows (flags: kind and
+// reach + 128 x rows, siteAdopted); a row the parse makes holds its kind and reach alone (< 128). The table's rows [0, tn) are
 // a partition into rows the parse made and runs it adopted (a run is taken whole at the table's end;
 // an undo, a mark and a longest match's bounds are table lengths between calls, never inside a run;
 // siteMove moves whole runs), each written after the last undo below it, so a walk from row 0 that
@@ -381,7 +386,7 @@ const siteAdopted: Fn = {
   ret: [],
   body: [
     { k: 'let', name: 'o', ty: 'int', init: bin('add', rowAt(v('at')), n(T.flags)) },
-    { k: 'run', call: call('siteNewSet', v('o'), bin('add', kindOf(call('siteNew', v('o'))), bin('shl', v('rows'), n(2)))) },
+    { k: 'run', call: call('siteNewSet', v('o'), bin('add', kindReachOf(call('siteNew', v('o'))), bin('shl', v('rows'), n(FLAG_RUN)))) },
   ],
 };
 const siteReused: Fn = {
@@ -395,8 +400,8 @@ const siteReused: Fn = {
     { k: 'let', name: 'i', ty: 'int', init: n(0) },
     { k: 'while', c: bin('lt', v('i'), v('tn')), body: [
       { k: 'let', name: 'f', ty: 'int', init: cell('tb', rowAt(v('i')), T.flags) },
-      { k: 'if', c: bin('ge', v('f'), n(4)), then: [
-        { k: 'let', name: 'c', ty: 'int', init: bin('shr', v('f'), n(2)) },
+      { k: 'if', c: bin('ge', v('f'), n(1 << FLAG_RUN)), then: [
+        { k: 'let', name: 'c', ty: 'int', init: bin('shr', v('f'), n(FLAG_RUN)) },
         { k: 'set', name: 'sum', e: bin('add', v('sum'), v('c')) },
         { k: 'set', name: 'i', e: bin('add', v('i'), v('c')) },
       ], else: [{ k: 'set', name: 'i', e: bin('add', v('i'), n(1)) }] },
