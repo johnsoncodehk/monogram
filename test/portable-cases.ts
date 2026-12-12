@@ -149,6 +149,19 @@ const RESERVED_EXPRS = {
     'var [...x = a] = a;', 'for (var [...x = a] of b);',
   ],
 };
+// A binding rest element is last in its list, nothing follows it (not even `,`), and a rest parameter
+// has no initializer (javascript.ts, restIsLast; test262's rest-not-final / rest-params-trailing-comma /
+// dflt-params-rest files). JavaScript only: tsc's parser accepts these and its checker reports them.
+const JS_REST_LAST = {
+  // No accept rows: the valid rest forms are in the lists already (`var [a, ...b] = c;`) and in test262's
+  // valid files. An accept row redraws the recovery gate's mutants; five such rows drew the mutant
+  // `class C {}\ndo [0] while  (  x  ) `, whose TS-target recovery repairs to a text that does not parse
+  // (P10; on master too: lane t262 job 49017634650). Owed to the recovery lane.
+  reject: [
+    'function f(...a, b) {}', 'function f(...a,) {}', 'function f(...a = 1) {}', '(...a,) => a;', 'async (...a, b) => a;',
+    'class C { m(...a,) {} }', 'var [...a, b] = c;', 'var [...a,] = c;', 'f = ([...[a], b]) => a;', 'var { ...a, b } = c;', 'var { ...a, } = c;',
+  ],
+};
 // `export` takes a declaration (16.2.3), never another statement, in both grammars
 // (`exportDeclaration`); TypeScript's also takes `using`, as tsc's parser does.
 // JavaScript decorators (the decorators proposal): a DecoratorList belongs to a class, a
@@ -1009,7 +1022,7 @@ export const CASES: Case[] = [
       '@dec class {}.x;', '@dec class C {}.x;', 'class C {}.name;', 'let[0] = 1;', '(async\nfunction f() {});',
       // a HashbangComment begins the text only (start()), never a later line
       '//\n#!x', 'a;\n#!x',
-      ...JS_DECORATORS.reject, ...JS_MODULES.reject, ...TRY_STATEMENTS.reject,
+      ...JS_DECORATORS.reject, ...JS_MODULES.reject, ...TRY_STATEMENTS.reject, ...JS_REST_LAST.reject,
       // ... so no parameter list takes a reserved word as a name, `this` included (a `this`
       // parameter is TypeScript's).
       'function f(in) {}', 'function f(if, b) {}', 'x = function (a, while) {};', 'class C { m(in) {} }', 'x = { m(class) {} };',

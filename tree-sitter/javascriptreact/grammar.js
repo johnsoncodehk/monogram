@@ -221,7 +221,7 @@ module.exports = grammar({
 
     for_binding: $ => seq(choice(choice(reserved("reserved_1", $.ident), $._names_4), $.binding_pattern), optional(seq("=", $.expr))),
 
-    param: $ => seq(optional($.decorator_expr), choice(seq(choice(choice(reserved("reserved_1", $.ident), $._names_1), $.binding_pattern), optional(seq("=", $.expr))), seq("...", choice(choice(reserved("reserved_1", $.ident), $._names_1), $.binding_pattern), optional(seq("=", $.expr))))),
+    param: $ => seq(optional($.decorator_expr), choice(seq(choice(choice(reserved("reserved_1", $.ident), $._names_1), $.binding_pattern), optional(seq("=", $.expr))), seq("...", choice(choice(reserved("reserved_1", $.ident), $._names_1), $.binding_pattern)))),
 
     catch_parameter: $ => choice(reserved("reserved_1", $.ident), $.binding_pattern),
 

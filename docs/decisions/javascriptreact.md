@@ -13,7 +13,7 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | LED connectors | 3 | 3 | 0 | 0 | 0 | 3 |
 | inline choice | 93 | 44 | 0 | 49 | 0 | 49 |
 | star | 68 | 65 | 0 | 3 | 0 | 41 |
-| opt | 90 | 57 | 0 | 33 | 0 | 55 |
+| opt | 89 | 56 | 0 | 33 | 0 | 54 |
 | sep | 48 | 7 | 0 | 41 | 0 | 0 |
 
 | finding | count |
@@ -371,7 +371,6 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - Param: `alt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident \| Bindi…`: by attempt
 - Param: `opt('=' Expr)`: one token; takes a mark: it can fail after `'='`
 - Param: `alt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident \| Bindi…`: by attempt
-- Param: `opt('=' Expr)`: one token; takes a mark: it can fail after `'='`
 
 ### CatchParameter
 
