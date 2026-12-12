@@ -584,5 +584,5 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 ### Program
 
-- Program: `many(alt(Decl \| ModuleItem \| Stmt))`: by attempt
-- Program: `alt(Decl \| ModuleItem \| Stmt)`: by attempt
+- Program: `many(alt(Decl \| Stmt \| ModuleItem))`: by attempt
+- Program: `alt(Decl \| Stmt \| ModuleItem)`: by attempt

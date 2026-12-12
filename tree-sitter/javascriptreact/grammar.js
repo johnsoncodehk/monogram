@@ -123,7 +123,7 @@ module.exports = grammar({
   ],
 
   rules: {
-    program: $ => repeat(choice(seq(optional(choice($._starts_3, $._starts_4, $._starts_7, $._starts_8, $._starts_5)), $.decl), seq(optional(choice($._starts_7, $._starts_8)), $.module_item), $.stmt)),
+    program: $ => repeat(choice(seq(optional(choice($._starts_3, $._starts_4, $._starts_7, $._starts_8, $._starts_5)), $.decl), $.stmt, seq(optional(choice($._starts_7, $._starts_8)), $.module_item))),
 
     decorator_expr: $ => choice(seq("@", "(", $.expr, repeat(seq(",", $.expr)), ")"), seq(choice($.decorator, seq("@", reserved("reserved_1", $.ident))), repeat(seq(".", choice(reserved("unreserved", $.ident), $.private_field))), optional(seq("(", optional(seq($.expr, repeat(seq(",", $.expr)), optional(","))), ")")))),
 

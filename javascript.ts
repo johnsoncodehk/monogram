@@ -998,7 +998,10 @@ const ModuleItem = rule($ => [
 // ── Entry ──
 
 const Program = rule(() => [
-  many(alt(Decl, ModuleItem, Stmt)),   // Decl first: prefer declaration over IIFE expression-statement
+  // Decl first: prefer declaration over IIFE expression-statement. ModuleItem last: no statement
+  // starts with `export` or with `import` and an import clause, so an item that Stmt reads is never
+  // a module item, and an ordinary statement does not pay a failed ModuleItem attempt.
+  many(alt(Decl, Stmt, ModuleItem)),
 ]);
 
 // ── Scope map ──
