@@ -1903,20 +1903,12 @@ const finRs = (id: number | string, rest: string, p = 'self'): string => (SHAPE_
 // the reuse entry) and the caller pushes it (call_rule).
 // The nesting limit's start (parser-ir.ts DepthPlan.limit; set by rustTarget before printing).
 let DEPTH_INIT_RS = 0;
-// The counted functions of a printed text with their levels (parser-ir.ts DepthPlan; target-ts.ts
-// depthRuntimeTs): each one renamed NAME_d and called by NAME (inlined in optimised builds: RS_INLINE) that enters a level,
-// calls it and leaves the level (a Rust body returns by `?` and by its tail expression as well as by
-// `return`: the wrapper leaves the level on all of them).
-function depthRs(ir: ParserIR, text: string): string {
-  const names = new Set(ir.depth.counted.flatMap((x) => [`parse_${x}`, `sparse_${x}`, `rec_${x}`, `${x}_bp`]));
-  return text.replace(/^( {4})fn (\w+)\(&mut self((?:, \w+: [\w<>:]+)*)\) -> ([^{]+?) \{/gm, (m, ind: string, name: string, params: string, ty: string) => {
-    if (!names.has(name)) return m;
-    const args = [...params.matchAll(/, (\w+):/g)].map((a) => a[1]).join(', ');
-    const fail = ty === 'bool' ? 'false' : ty.startsWith('Option<') ? 'None' : null;
-    if (fail === null) throw new Error(`rustTarget: a counted function returns ${ty}: ${name}`);
-    return `${ind}${RS_INLINE}\n${ind}fn ${name}(&mut self${params}) -> ${ty} {\n${ind}    self.bud -= 1;\n${ind}    if self.bud < 0 && !self.deep(1) { return ${fail}; }\n${ind}    let r = self.${name}_d(${args});\n${ind}    self.bud += 1;\n${ind}    r\n${ind}}\n${ind}fn ${name}_d(&mut self${params}) -> ${ty} {`;
-  });
-}
+// A counted call site (parser-ir.ts DepthPlan; target-ts.ts depthRuntimeTs) as one level, a block
+// expression around the call (no closure: a debug build's frame per level stays the rule function's):
+// the level entered (past the limit: the call is not made, the result its type's default, false or
+// None), the call, the level left.
+const levelRs = (recv: string, call: string): string => `(${recv}.enter() && { let r_ = ${call}; ${recv}.bud += 1; r_ })`;
+const lvRs = (on: true | undefined, call: string): string => (on ? `(if self.enter() { let r_ = ${call}; self.bud += 1; r_ } else { Default::default() })` : call);
 const rsRuleTy = (): string => (SHAPE_RS ? 'bool' : 'Option<Spanned<B::H>>');
 const rsNo = (): string => (SHAPE_RS ? 'false' : 'None');
 const rsPeekOrFail = (p = 'self'): string => (SHAPE_RS ? `let t = match ${p}.peek() { Some(t) => t, None => return false };` : `let t = ${p}.peek()?;`);
@@ -1950,7 +1942,8 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, 
     lit: (s) => (gtCompLit(ids, s) ? `${recv}.${rsLib('match_comp')}(${lidOf(ids, s.value)})` : `${recv}.${rsLib(`match_lit${R}`)}(${lidOf(ids, s.value)})`),
     tok: (name) => `${recv}.${rsLib(`match_tok${R}`)}(${kidOf(ids, name)})`,
     // Recognized, an interpolated template runs its building matcher and its node is dropped.
-    template: (name, hole) => `(${recv}.${rsLib(`match_tok${R}`)}(${kidOf(ids, name)}) || ${r ? rsDropRs(recv, `p.match_template(Parser::parse_${hole})`, `${recv}.match_template(Parser::parse_${hole})`) : `${recv}.${rsLib('call_rule')}(|p| p.match_template(Parser::parse_${hole}))`})`,
+    template: (name, hole, lv) => { const c = r ? rsDropRs(recv, `p.match_template(Parser::parse_${hole})`, `${recv}.match_template(Parser::parse_${hole})`) : `${recv}.${rsLib('call_rule')}(|p| p.match_template(Parser::parse_${hole}))`; return `(${recv}.${rsLib(`match_tok${R}`)}(${kidOf(ids, name)}) || ${lv ? levelRs(recv, c) : c})`; },
+    level: (call) => levelRs(recv, call),
     rule: (name) => (r ? `${recv}.rec_${name}()` : `${recv}.${rsLib('call_rule')}(Parser::${rec && SITE_FORMS_RS.rules.has(name) ? 's' : ''}parse_${name})`),
     // A reuse site (the recording form): the rule's site function (siteFnsRs).
     ...(rec ? { site: (name: string, rid: number, run?: boolean) => `${recv}.site(|p| p.${rsLib('call_rule')}(Parser::sparse_${name}), ${rid}, ${run === true})` } : {}),
@@ -2287,7 +2280,7 @@ ${D.twins.map((t) => `            ${t.k} => self.twin${t.k}(),`).join('\n')}
         }
     }
 ${D.twins.map((t) => `    // twin of arm ${t.arm} of ${t.rule}\n    fn twin${t.k}(&mut self) -> bool { ${demandTwinCond(t, S)} }`).join('\n')}
-${depthRs(ir, D.rd.map((r) => rdRule(r, ids, ar)).join('\n'))}
+${D.rd.map((r) => rdRule(r, ids, ar)).join('\n')}
 ${shared.reparseFamily().split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
     fn twin_form(&mut self, k: isize, p0: isize, stop: isize) -> u8 { if self.reparse_from(p0, stop, k) { self.acc_f } else { 0 } }
     fn dfix(&mut self, q: isize, ok: bool) -> bool {
@@ -2373,7 +2366,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     nudLeaf: (i) => `{ self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, t.off as usize, save')}); ${won(i, fm(i), false, false)} self.back(save); }`,
     tplCooked: `self.tpl_cooked(t.off, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
     nudTpl: (i, hole, ck) => `        if t.kid == ${kidOf(ids, '$templateHead')} {
-            ${T ? `if self.match_template${ck ? '_ck' : ''}(Self::parse_${hole}) && ${beatsRs(d, 'self.pos', i)} { best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, fm(i), false, false)} } else { ${lost} }` : `match self.match_template${ck ? '_ck' : ''}(Self::parse_${hole}) {
+            ${T ? `if ${lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(Self::parse_${hole})`)} && ${beatsRs(d, 'self.pos', i)} { best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, fm(i), false, false)} } else { ${lost} }` : `match ${lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(Self::parse_${hole})`)} {
                 Some(n) if ${beatsRs(d, 'self.pos', i)} => { if n.present { self.scratch.push(n.h); } best = Some(${finRs(aid(r.name, `nud${i}`, rid), `sb, n.${rsLib('span_off') && 'off'} as usize, n.${rsLib('span_tok') && 'tok_start'} as usize`)}); ${won(i, fm(i), false, false)} }
                 _ => { ${lost} }
             }`}
@@ -2384,9 +2377,9 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     // call, whatever another arm matched.
     nudPrefix: (i) => `        if let Some((pbp, ptgt, pform)) = Self::${r.name}_pre(t.lid${preGated ? `, self.${rsLib('ctx')}` : ''}) {
             self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1;
-            ${T ? `let ok = self.${r.name}_bp(pbp);
+            ${T ? `let ok = ${lvRs(r.lv?.prefix, `self.${r.name}_bp(pbp)`)};
             if ok && ptgt && ${lf('self.form')} != 0 { self.back(save); ${lost} self.capped = false; return false; }
-            if ok && ${beatsRs(d, 'self.pos', i)} { best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, 'pform', true, false)} } else { ${lost} }` : `match self.${r.name}_bp(pbp) {
+            if ok && ${beatsRs(d, 'self.pos', i)} { best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, 'pform', true, false)} } else { ${lost} }` : `match ${lvRs(r.lv?.prefix, `self.${r.name}_bp(pbp)`)} {
                 Some(_) if ptgt && ${lf('self.form')} != 0 => { self.back(save); ${lost} self.capped = false; return None; }
                 Some(operand) if ${beatsRs(d, 'self.pos', i)} => { if operand.present { self.scratch.push(operand.h); } best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, 'pform', true, false)} }
                 _ => { ${lost} }
@@ -2402,11 +2395,11 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     commitPrefix: (i, conds) => commitRs(conds, `if let Some((pbp, ptgt, pform)) = Self::${r.name}_pre(t.lid${preGated ? `, self.${rsLib('ctx')}` : ''}) {
             let save = self.pos; let sb = self.scratch.len(); let ck = self.b.checkpoint();
             self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1;
-            ${T ? `if self.${r.name}_bp(pbp) {
+            ${T ? `if ${lvRs(r.lv?.prefix, `self.${r.name}_bp(pbp)`)} {
                 if ptgt && ${lf('self.form')} != 0 { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); self.capped = false; return false; }
                 ${rsAcceptRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save', 'self.form = pform; self.tail = true; self.capped = false; ')}
             }
-            self.back(save); self.scratch.truncate(sb); self.b.restore(ck);` : `match self.${r.name}_bp(pbp) {
+            self.back(save); self.scratch.truncate(sb); self.b.restore(ck);` : `match ${lvRs(r.lv?.prefix, `self.${r.name}_bp(pbp)`)} {
                 Some(_) if ptgt && ${lf('self.form')} != 0 => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); self.capped = false; return None; }
                 Some(operand) => { if operand.present { self.scratch.push(operand.h); } let n = ${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}; self.form = pform; self.tail = true; self.capped = false; return Some(n); }
                 None => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); }
@@ -2446,7 +2439,7 @@ ${kids.map((k) => `                ${k} => { if !tail_closed { ${T ? '' : 'let s
                 _ => {}
             }`,
     postfixTpl: (hole) => `
-            if !tail_closed && t.kid == ${kidOf(ids, '$templateHead')} { ${T ? `if self.match_template(Self::parse_${hole}) { ` : `if let Some(n) = self.match_template(Self::parse_${hole}) { let sb = self.scratch.len(); if left.present { self.scratch.push(left.h); } if n.present { self.scratch.push(n.h); } `}${finK(F.tpl.key)} form = ${F.tpl.form}; continue; } }`,
+            if !tail_closed && t.kid == ${kidOf(ids, '$templateHead')} { ${T ? `if ${lvRs(r.lv?.postfixTpl, `self.match_template(Self::parse_${hole})`)} { ` : `if let Some(n) = ${lvRs(r.lv?.postfixTpl, `self.match_template(Self::parse_${hole})`)} { let sb = self.scratch.len(); if left.present { self.scratch.push(left.h); } if n.present { self.scratch.push(n.h); } `}${finK(F.tpl.key)} form = ${F.tpl.form}; continue; } }`,
     // a postfix lbp of 0 is no postfix operator (min_bp >= 0)
     postfixOp: `            if row & ${OP_ROW.bpMask << OP_ROW.postShift} != 0 && ((row >> ${OP_ROW.postShift}) & ${OP_ROW.bpMask}) as i64 > min_bp && !tail_closed${r.postfixSameLine ? ' && !t.nl' : ''} { if row & ${OP_ROW.postTgt} != 0 && ${lf('form')} != 0 { ${noneRet} } ${T ? '' : 'let sb = self.scratch.len(); self.scratch.push(left.h); '}self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1; ${finK('postop')} tail_closed = true; form = ${F.post}; continue; }`,
     noBinary: `            break;
@@ -2460,7 +2453,7 @@ ${kids.map((k) => `                ${k} => { if !tail_closed { ${T ? '' : 'let s
             ${T ? 'let lt = self.scratch.len();' : 'let sb = self.scratch.len(); self.scratch.push(left.h);'}
             self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, op_end);
             self.pos += op_n;
-            ${T ? `if !self.${r.name}_bp(rbp) { self.back(led_save); self.scratch.truncate(lt); break; }` : `let rhs = match self.${r.name}_bp(rbp) { Some(r) => r, None => { self.back(led_save); self.scratch.truncate(sb); break; } };
+            ${T ? `if !${lvRs(r.lv?.binary, `self.${r.name}_bp(rbp)`)} { self.back(led_save); self.scratch.truncate(lt); break; }` : `let rhs = match ${lvRs(r.lv?.binary, `self.${r.name}_bp(rbp)`)} { Some(r) => r, None => { self.back(led_save); self.scratch.truncate(sb); break; } };
             if rhs.present { self.scratch.push(rhs.h); }`}
             ${fin}
             if self.capped { self.form = ${binF}; return ${ret}; }
@@ -2941,12 +2934,12 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
   if (tplCookedUsed(ir) && recovery) rsLib('tpl_far');
   if (recovery || ir.assignTargets || ir.rules.some((r) => r.kind === 'pratt')) rsLib('pratt_state');
   if (recovery) { for (const m of RECOV_LIB_USES) rsLib(m); ir.forms.buildShared.forEach((b, id) => { if (b) rsLib(`sub_${id}`); }); }
-  const ruleFns = depthRs(ir, [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
+  const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
     if (r.kind === 'pratt') return prattRule(r, ir, ids, ar);
     return rdRule(r, ids, ar);
   }), ...ir.rules.filter((r): r is RdRule => sitesRs() && r.kind === 'rd' && (FLAT_RS ? r.name === ir.entry : SITE_FORMS_RS.rules.has(r.name))).map((r) => rdRule(r, ids, ar, true, ENTRY_SITES_RS && r.name === ir.entry)),
     ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir)),
-    ...ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickFnRs(r, ids))].join('\n\n'));
+    ...ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickFnRs(r, ids))].join('\n\n');
   // before the library: their steps record the combinators they call (rsLib)
   const lookSharedFns = lookFns(ir, ids, ar) + sharedFns(ir, ids, ar);
   // printed inside the library below, but their steps record what they call too: before it
@@ -3437,6 +3430,10 @@ impl<${rsLt()}B: Builder> Parser<${rsLt()}B> {
         if self.deep_at < 0 { self.deep_at = self.pos as isize; self.bud -= ${DEPTH_STICKY}; }
         false
     }
+    /// A level's entry at a counted call site (levelRs, lvRs): the budget taken, deep when it ran out.
+    ${RS_INLINE}
+    #[allow(dead_code)]
+    fn enter(&mut self) -> bool { self.bud -= 1; self.bud >= 0 || self.deep(1) }
 ${recovery ? `    /// A parse's start (depth 0, nothing past the limit): a parser that runs again (total parsing).
     fn dep_reset(&mut self) { self.bud = ${DEPTH_INIT_RS}; self.room = 0; self.deep_at = -1; }
 ` : ''}    ${RS_INLINE}

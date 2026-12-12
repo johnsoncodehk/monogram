@@ -18,7 +18,6 @@ import type { ShapePlan } from '../shape/shape-plan.ts';
 import { cookTable } from '../shape/shape-cook.ts';
 import { type TextUnits, unitLen } from '../grammar/text-units.ts';
 import { dropUnreferenced } from './js-unreferenced.ts';
-import { depthFunctions, plainValue } from './depth-print.ts';
 
 const J = (v: unknown) => JSON.stringify(v);
 // TS strings are indexed by UTF-16 code unit: every offset and length printed here is in those units.
@@ -901,7 +900,8 @@ function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
     lit: (s) => (gtCompLit(ids, s) ? `_matchComp(${lidOf(ids, s.value)})` : `matchLit${S}(${lidOf(ids, s.value)})`),
     tok: (name) => `matchTok${S}(${kidOf(ids, name)})`,
     // Recognized, an interpolated template runs its building matcher and its node is dropped.
-    template: (name, hole) => `(matchTok${S}(${kidOf(ids, name)}) || ${m === 'r' ? `_drop(_n, matchTemplateW(parse${hole}W))` : `matchTemplateW(parse${hole}W)`})`,
+    template: (name, hole, lv) => { const c = `matchTemplateW(parse${hole}W)`, c1 = lv ? levelTs(c) : c; return `(matchTok${S}(${kidOf(ids, name)}) || ${m === 'r' ? `_drop(_n, ${c1})` : c1})`; },
+    level: levelTs,
     rule: (name) => `parse${name}${rec && SITE_FORMS.rules.has(name) ? 'S' : S}()`,
     // A reuse site (the recording form): the old row adopted, or the rule's recording form called and its node's row made.
     ...(rec ? { site: (name: string, rid: number, run?: boolean) => `_site(parse${name}S, ${rid}, ${run === true})` } : {}),
@@ -1150,7 +1150,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
     leafEnd: 'save + 1',
     nudLeaf: (i) => `{ const c = _n; leafSlotW(tok_kind(t), t); pos++; ${won(i, 'finP', fm(i), false, 'false')} back(save); }`,
     tplCooked: `tplCooked(t, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
-    nudTpl: (i, hole, ck) => `  if (t.kid === ${kidOf(ids, '$templateHead')}) { const c = _n; if (matchTemplateW(parse${hole}W${ck ? ', true' : ''}) && ${beatsTs(d, 'pos', i)}) { ${won(i, 'finP', fm(i), false, 'false')} } else _n = c; back(save); }`,
+    nudTpl: (i, hole, ck) => `  if (t.kid === ${kidOf(ids, '$templateHead')}) { const c = _n; if (${lvTs(r.lv?.nudTpl, `matchTemplateW(parse${hole}W${ck ? ', true' : ''})`)} && ${beatsTs(d, 'pos', i)}) { ${won(i, 'finP', fm(i), false, 'false')} } else _n = c; back(save); }`,
     nudSeq: (i, cond, tail, cap) => candTs(d, i, 'w', cond, won(i, 'finR', fm(i), tail, capTs(cap))),
     // An operand that parses but is not the target the operator requires fails the whole Pratt
     // call, whatever another arm matched.
@@ -1159,7 +1159,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
       const c = _n;
       leafSlotW('$operator', t);
       pos++;
-      if (${rsCall(r.name, 'operand', `${r.name}_bpW(pbp)`)}) {
+      if (${lvTs(r.lv?.prefix, rsCall(r.name, 'operand', `${r.name}_bpW(pbp)`))}) {
         if (${lf('_form')} !== 0 && ${r.name}_PRE_TGT.has(t.lid)) { back(save); _n = b; _capped = false; return false; }
         if (${beatsTs(d, 'pos', i)}) { ${won(i, 'finP', `${r.name}_PRE_FORM[t.lid]!`, true, 'false')} } else _n = c;
       } else _n = c;
@@ -1175,7 +1175,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
       const save = pos, b = _n;
       leafSlotW('$operator', t);
       pos++;
-      if (${rsCall(r.name, 'operand', `${r.name}_bpW(pbp)`)}) {
+      if (${lvTs(r.lv?.prefix, rsCall(r.name, 'operand', `${r.name}_bpW(pbp)`))}) {
         if (${lf('_form')} !== 0 && ${r.name}_PRE_TGT.has(t.lid)) { back(save); _n = b; _capped = false; return false; }
         ${finPTs(r.name, `nud${i}`, 'b')}; _form = ${r.name}_PRE_FORM[t.lid]!; _tail = true; _capped = false; return true;
       }
@@ -1213,7 +1213,7 @@ ${kids.map((k) => `      case ${k}:
         break;`).join('\n')}
     }`,
     postfixTpl: (hole) => `
-    if (!tailClosed && t.kid === ${kidOf(ids, '$templateHead')}) { if (matchTemplateW(parse${hole}W)) { ${finPTs(r.name, F.tpl.key, 'b')}; form = ${F.tpl.form}; continue ledLoop; } }`,
+    if (!tailClosed && t.kid === ${kidOf(ids, '$templateHead')}) { if (${lvTs(r.lv?.postfixTpl, `matchTemplateW(parse${hole}W)`)}) { ${finPTs(r.name, F.tpl.key, 'b')}; form = ${F.tpl.form}; continue ledLoop; } }`,
     // a postfix lbp of 0 is no postfix operator (minBp >= 0)
     postfixOp: `    if ((row & ${OP_ROW.bpMask << OP_ROW.postShift}) !== 0 && (row >>> ${OP_ROW.postShift} & ${OP_ROW.bpMask}) > minBp && !tailClosed${r.postfixSameLine ? ' && !t.nl' : ''}) {
       if (${lf('form')} !== 0 && (row & ${OP_ROW.postTgt}) !== 0) { _n = b; return false; }
@@ -1230,7 +1230,7 @@ ${kids.map((k) => `      case ${k}:
     opLeafW(t, opLid);
     pos += _opN;${rsOf(r.name) ? `
     { const lv = ${(() => { const bn = rsOf(r.name)!.bin; return 'fn' in bn ? `${bn.fn}(b, 0, 0)` : J(bn.c); })()}; ${rsCheck(r.name, 'lv', 'ledSave').replace(/\}$/, ' _opLid(t); opLeafW(t, opLid); pos += _opN; }')} }` : ''}
-    if (!${rsCall(r.name, 'right', `${r.name}_bpW(info >>> ${OP_ROW.rbpShift} & ${OP_ROW.bpMask})`)}) { back(ledSave); _n = b + 1; break; }
+    if (!${lvTs(r.lv?.binary, rsCall(r.name, 'right', `${r.name}_bpW(info >>> ${OP_ROW.rbpShift} & ${OP_ROW.bpMask})`))}) { back(ledSave); _n = b + 1; break; }
     ${finPTs(r.name, 'bin', 'b')};
     if (_capped) { _form = ${binF}; return true; }
     form = ${binF};${prattTail(r) === 'none' ? '' : ' tailClosed = true;'}
@@ -1340,7 +1340,7 @@ ${D.twins.map((t) => `    case ${t.k}: return _twin${t.k}();`).join('\n')}
   return false;
 }
 ${D.twins.map((t) => `// twin of arm ${t.arm} of ${t.rule}\nfunction _twin${t.k}(): boolean { return ${demandTwinCond(t, S)}; }`).join('\n')}
-${depthTs(ir, D.rd.map((r) => rdRuleW(r, ids)).join('\n'))}
+${D.rd.map((r) => rdRuleW(r, ids)).join('\n')}
 ${shared.reparseFamily()}
 function _twinForm(k: number, p0: number, stop: number): number { return reparseFrom(p0, stop, k) ? _accF : 0; }
 function _dfix(p: number, ok: boolean): boolean {
@@ -1369,16 +1369,17 @@ ${ir.rules.filter((r): r is PrattRule => r.kind === 'pratt' && demandLids(r, ids
 // is taken untested, none carrying a mark of this edit. (It was "no row shifted yet in this edit": a nested
 // row after the edit inside the edited statement, shifted first, sent every later statement through
 // siteShift one by one.)
-// The nesting limit (parser-ir.ts DepthPlan): every function of a counted rule, in each form it is
-// printed in (parseXW / parseXS / parseXR, a Pratt rule's X_bpW), enters a level (depth-print.ts).
-// The count is a BUDGET, the levels left before the slow path: one decrement and a sign test in, one
+// The nesting limit (parser-ir.ts DepthPlan): every counted call site enters a level around its call
+// (levelTs). The count is a BUDGET, the levels left before the slow path: one decrement and a sign test in, one
 // increment out (the limit and the depth as two variables cost a load, a compare and a store more per
 // level: scratch/depthlimit NOTES, Rust -O asm). _room: levels past the budget the limit still allows
 // (a document's sites hand the budget out in DEPTH_QUANT steps to bound each row's reach, _site);
 // _deepAt: the token where the first entry past the limit began (-1: none), after which every entry
 // fails (the budget is DEPTH_STICKY below anything it could be).
 function depthRuntimeTs(ir: ParserIR): string {
-  return `let _bud = ${ir.depth.limit}, _room = 0, _deepAt = -1, _dr = false;
+  return `let _bud = ${ir.depth.limit}, _room = 0, _deepAt = -1;
+// A level's end: the call's result, the level given back.
+function _lv(r: boolean): boolean { _bud++; return r; }
 // The slow path: the budget ran out (w levels entered). Within the limit: more budget (a document's
 // site), true. Past it: nothing entered, the token noted, false (and every later entry fails).
 function _deep(w: number): boolean {
@@ -1391,18 +1392,14 @@ function _deep(w: number): boolean {
 function _depReset(): void { _bud = ${ir.depth.limit}; _room = 0; _deepAt = -1; }
 `;
 }
-// The counted functions of a printed text with their levels (depth-print.ts): a return's value
-// with a call in it is kept in _dr while the level is left.
-function depthTs(ir: ParserIR, text: string): string {
-  const names = new Set(ir.depth.counted.flatMap((x) => [`parse${x}W`, `parse${x}S`, `parse${x}R`, `${x}_bpW`]));
-  const out = depthFunctions(text, names, /^function ([A-Za-z_$][\w$]*)\(/, () => ' if (--_bud < 0 && !_deep(1)) return false;', (v) => (plainValue(v) ? `return _bud++, ${v}` : `return (_dr = ${v}, _bud++, _dr)`), [/=>/, /\bfunction\b/]);
-  return out.text;
-}
+// A counted call site (parser-ir.ts DepthPlan) as one level: the budget taken before the call (the
+// slow path _deep when it ran out; past the limit the call is not made), given back after it.
+const levelTs = (call: string): string => `(--_bud >= 0 || _deep(1)) && _lv(${call})`;
+const lvTs = (on: true | undefined, call: string): string => (on ? levelTs(call) : call);
 function engineRuntime(ir: ParserIR, ids: LexIdPlan): string {
   const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => (r.kind === 'pratt' ? prattRuleW(r, ir, ids) : rdRuleW(r, ids))), ...ir.rules.filter((r): r is RdRule => SITES && r.kind === 'rd' && (FLAT_SITES ? r.name === ENTRY_RULE : SITE_FORMS.rules.has(r.name))).map((r) => rdRuleW(r, ids, 's')),
     ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir.memo ?? [])),
     ...ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickTs(r, ids))].join('\n\n');
-  const depthFns = depthTs(ir, ruleFns);
   const ck = tplCookedUsed(ir);
   const matchTemplateW = ir.tpl ? `// interp: the rule that parses each \`\${…}\` hole — the one the matching reference declares.${ck ? `
 // ck: each piece must have a cooked value (a \`cooked\` reference: tplCooked).` : ''}
@@ -1824,7 +1821,7 @@ function altLitR(lids: number[]): boolean {
   for (const lid of lids) if (matchLitR(lid)) return true;
   return false;
 }
-${matchTemplateW}${lookFns(ir, ids)}${sharedFns(ir, ids, 'w')}${sharedFns(ir, ids, 'r')}${SITES ? sharedFns(ir, ids, 's') : ''}${depthRuntimeTs(ir)}${depthFns}
+${matchTemplateW}${lookFns(ir, ids)}${sharedFns(ir, ids, 'w')}${sharedFns(ir, ids, 'r')}${SITES ? sharedFns(ir, ids, 's') : ''}${depthRuntimeTs(ir)}${ruleFns}
 
 /** The default builder: the CST (plain Node / Leaf objects); parse() is parseWith(src, cstBuilder). */
 export const cstBuilder: Builder<Cst> = {

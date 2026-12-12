@@ -129,9 +129,9 @@ export type Step = StepOp & {
 };
 type StepOp =
   | { t: 'lit'; value: string; ttype: '$keyword' | '$punct'; accSep?: true }   // match a literal by text; accSep: a container's ',' after which no `last` child may stand (assign-targets.ts)
-  | { t: 'tok'; name: string; hole?: string }                   // match a token kind; a template kind (TplCfg) carries the rule that parses its `${…}` holes and also matches an interpolated template
-  | { t: 'rule'; name: string; acc?: number; dfix?: string; site?: number }    // call a rule, append its node; site: a reuse site (SitePlan), the callee's row id; acc: a container's child (assign-targets.ts): the pass bits its form must have; dfix: in a demand twin, the Pratt rule whose form the call's form is read as (DemandIR)
-  | { t: 'ruleBp'; name: string; bp: number; acc?: number; dfix?: string } // call a Pratt rule at a given binding power (chain-rhs led trailing operand)
+  | { t: 'tok'; name: string; hole?: string; lv?: true }        // lv: a counted call site of the nesting limit (DepthPlan: the hole calls, one level for the template); match a token kind; a template kind (TplCfg) carries the rule that parses its `${…}` holes and also matches an interpolated template
+  | { t: 'rule'; name: string; acc?: number; dfix?: string; site?: number; lv?: true }    // lv: a counted call site of the nesting limit (DepthPlan); call a rule, append its node; site: a reuse site (SitePlan), the callee's row id; acc: a container's child (assign-targets.ts): the pass bits its form must have; dfix: in a demand twin, the Pratt rule whose form the call's form is read as (DemandIR)
+  | { t: 'ruleBp'; name: string; bp: number; acc?: number; dfix?: string; lv?: true } // lv: as rule's; call a Pratt rule at a given binding power (chain-rhs led trailing operand)
   | { t: 'star'; step: Step; guard?: number; clean?: true; leaves?: true; share?: number }                   // repeat inner 0+
   | { t: 'opt'; steps: Step[]; guard?: number; clean?: true; leaves?: true; share?: number }                 // optional sub-sequence
   | { t: 'sep'; elem: Step; delim: string; guard?: number; clean?: true; leaves?: true; share?: number; accSep?: true }   // accSep: as a lit step's, for each delimiter (assign-targets.ts)     // elem (delim elem)*
@@ -565,6 +565,9 @@ export type PrattRule = {
   // Present iff the NUD template reference is `cooked` (RuleExpr ref.cooked): every piece of a
   // template matched there must have a cooked value; 'substituted': only an interpolated one's.
   nudTplCooked?: 'all' | 'substituted';
+  // The implicit calls that are counted sites of the nesting limit (DepthPlan): the prefix
+  // operator's operand, the binary operator's right side, the NUD / postfix template's holes.
+  lv?: { prefix?: true; binary?: true; nudTpl?: true; postfixTpl?: true };
 };
 // The assignment-target form of a Pratt node (the interpreter's notAssignTarget), decided by the
 // construct that builds it: an operator node is not a target, a prefix-unary one (`-x`, not
@@ -943,102 +946,133 @@ export type ParserIR = {
 // A parse is a recursion of rule functions on the native stack, as deep as the input nests, so
 // deep enough input overflows it (TS throws a RangeError, Rust aborts the process, Go dies near a
 // gigabyte). Every target counts the same levels and refuses past the same limit, so the verdict
-// and its diagnostic are one in every target and build: a LEVEL is one entry of a function of a
-// COUNTED rule, a rule on a cycle of the rule graph (DEPTH_RULES), in every form it is printed in
-// (building, recognizing, recording; a Pratt rule's entry and its binding-power function each), and
-// a parse holds at most `limit` of them at once. The recovery interpreter adds DEPTH_FRAME_WEIGHT
-// per interpreted frame to the same count (recovery-family.ts riFrame). Past the limit the parse
-// fails as a whole (no attempt that went past it matches: the sticky state, each printer's slow
-// path), with the diagnostic DK_DEEP at the token where the first entry past the limit began.
-// Every other function's recursion goes through a counted rule (depthPlan refuses a plan where it
-// does not), so the native stack holds at most `limit` levels' frames, a bounded size per level.
-export type DepthPlan = { limit: number; counted: string[] };
-/** The levels a parse may hold (the measurements behind it: scratch depthb, the deepest of 1,327 real files is 148 and of test262 225). */
+// and its diagnostic are one in every target, build and engine (native or interpreted): a LEVEL is
+// one active call made at a COUNTED CALL SITE, and a parse holds at most `limit` of them at once.
+// The counted sites are chosen here, once, for every printer and the recovery interpreter: a rule
+// or binding-power call step (Step.lv), a template step's hole calls (Step.lv on the `tok` step:
+// the whole template is one level), and a Pratt rule's implicit calls (PrattRule.lv: the prefix
+// operator's operand, the binary operator's right side, the NUD / postfix template's holes). Each
+// printer wraps a counted call in its StepLowering.level; the interpreter counts at the same sites
+// (the recovery records' flag). Past the limit the parse fails as a whole (no attempt that went
+// past it matches: the sticky state, each printer's slow path), with the diagnostic DK_DEEP at the
+// token where the first call past the limit began.
+// The sites form a FEEDBACK ARC SET of the call graph (depthPlan): every cycle of calls passes a
+// counted site, so the native stack holds at most `limit` levels, each a bounded run of frames.
+// The calls that run most (a statement list's element, a call's argument) are left uncounted where
+// another site on each of their cycles can count instead (a bracket's inside, an `if` body).
+export type DepthPlan = { limit: number; sites: number };
+/** The levels a parse may hold (the measurements behind it: see the landing of land/engine-depth-limit). */
 export const DEPTH_LIMIT = 512;
-/** The levels one interpreted frame counts (recovery-family.ts riFrame): its native stack against a native level's (measured: see the landing). */
-export const DEPTH_FRAME_WEIGHT = 4;
 /** A target's sticky offset: added to the budget's deficit past the limit, so that every entry after it fails (far above any depth). */
 export const DEPTH_STICKY = 1 << 24;
 /** A row's bound on the levels its call reached is kept in units of this many levels (reuse-family.ts: the row's flags). */
 export const DEPTH_QUANT = 32;
-// The rule graph: a node per rule and per shared step and lookahead body (each a function of its
-// own in every target), an edge per call a body makes (a rule or binding-power call, a template's
-// hole rule, a lookahead, a shared step, a demand twin's calls from the Pratt rule it re-parses for).
-// The counted rules are every rule on a cycle; a cycle through no rule (lookahead bodies or shared
-// steps calling each other) would be recursion no level counts: refused.
+// The call graph: a node per rule (all of its functions) and per shared step and lookahead body
+// (each a function of its own in every target); an arc per call a body makes. A call site of a rule
+// (a `rule` / `ruleBp` step, a template step's hole rule, a demand twin's re-parse of a `dfix` rule,
+// a Pratt rule's implicit calls) is a SITE, which can count; a call of a shared step or a lookahead
+// body cannot. The choice, static (no input is read): every site on a cycle starts counted; then,
+// most frequent first, a site is left uncounted when the graph of uncounted calls stays acyclic. A
+// site's FREQUENCY is estimated from its place: inside each repetition (star, sep) x8, the first
+// call of a body before it consumed a token (a statement's expression, a declaration's binding) x4,
+// a call after a token (a bracket's inside, an `if` body) x1.
+type DepthSite = { arcs: [string, string][]; w: number; mark: () => void; self: boolean };
 export function depthPlan(rules: RuleIR[], lookaheads: Alt[], shared: Step[], demand?: DemandIR): DepthPlan {
-  const edges = new Map<string, Set<string>>();
-  const node = (k: string): Set<string> => { let s = edges.get(k); if (s === undefined) edges.set(k, (s = new Set())); return s; };
-  const walk = (from: Set<string>, s: Step, top: boolean): void => {
-    // a shared step is a function of its own (its body walked once, under its node)
-    if (!top && 'share' in s && s.share !== undefined) { from.add(`share:${s.share}`); return; }
-    if (s.t === 'rule' || s.t === 'ruleBp') from.add(`rule:${s.name}`);
-    if (s.t === 'rule' && s.dfix !== undefined) from.add(`rule:${s.dfix}`);
-    if (s.t === 'tok' && s.hole !== undefined) from.add(`rule:${s.hole}`);
-    if (s.t === 'look') from.add(`look:${s.id}`);
-    for (const k of stepKids(s)) walk(from, k, false);
+  const fixed: [string, string][] = [];
+  const sites: DepthSite[] = [];
+  const bySite = new Map<object, DepthSite>();
+  const nodes = new Set<string>();
+  const site = (key: object, from: string, to: string[], w: number, mark: () => void): void => {
+    let x = bySite.get(key);
+    if (x === undefined) { bySite.set(key, (x = { arcs: [], w: 0, mark, self: false })); sites.push(x); }
+    for (const t of to) { x.arcs.push([from, t]); if (t === from) x.self = true; }
+    x.w = Math.max(x.w, w);
   };
-  const body = (k: string, steps: Step[]): void => { const from = node(k); for (const s of steps) walk(from, s, false); };
+  // walk: the steps of one body (node `from`), at repetition weight `rep`, `fresh` while no token
+  // was consumed yet; returns whether the steps consume (so that what follows is not fresh)
+  const walk = (from: string, steps: Step[], rep: number, fresh: boolean, top = false): boolean => {
+    for (const s of steps) {
+      if (!top && 'share' in s && s.share !== undefined) { fixed.push([from, `share:${s.share}`]); fresh = false; continue; }
+      top = false;
+      const w = rep * (fresh ? 4 : 1);
+      switch (s.t) {
+        case 'rule': case 'ruleBp':
+          site(s, from, [`rule:${s.name}`, ...(s.t === 'rule' && s.dfix !== undefined ? [`rule:${s.dfix}`] : [])], w, () => { (s as { lv?: true }).lv = true; });
+          fresh = false; break;
+        case 'tok':
+          if (s.hole !== undefined) site(s, from, [`rule:${s.hole}`], w, () => { s.lv = true; });
+          fresh = false; break;
+        case 'lit': case 'altlit': fresh = false; break;
+        case 'look': fixed.push([from, `look:${s.id}`]); break;
+        case 'star': walk(from, [s.step], rep * 8, fresh); break;
+        case 'sep': walk(from, [s.elem], rep * 8, fresh); fresh = false; break;
+        case 'opt': walk(from, s.steps, rep, fresh); break;
+        case 'seq': case 'ctx': case 'mk': if (walk(from, s.steps, rep, fresh)) fresh = false; break;
+        case 'alt': { let all = true; for (const b of s.branches) if (!walk(from, b, rep, fresh)) all = false; if (all) fresh = false; break; }
+        default: break;
+      }
+    }
+    return !fresh;
+  };
   const all: RuleIR[] = [...rules, ...(demand?.rd ?? [])];
   for (const r of all) {
     const k = `rule:${r.name}`;
-    node(k);
-    for (const b of ruleBodies(r)) body(k, b);
-    if (r.kind === 'pratt') {
-      // a prefix operator's operand and a binary operator's right side are the rule itself
-      if (r.prefix.length > 0 || r.binary.length > 0) node(k).add(k);
-      for (const h of [r.nudTplHole, r.postfixTplHole]) if (h !== undefined) node(k).add(`rule:${h}`);
-    }
+    nodes.add(k);
+    if (r.kind === 'rd') { for (const a of r.alts) walk(k, a, 1, true); continue; }
+    for (const b of r.nudBrackets) walk(k, b.steps, 1, false);
+    for (const b of r.nudSeqs) walk(k, b, 1, true);
+    for (const c of r.nudCapped) walk(k, c.steps, 1, true);
+    for (const b of r.leds) walk(k, b.steps, 1, false);
+    const lv = (r.lv ??= {});
+    // a prefix operator's operand and a binary operator's right side are the rule itself (always a cycle)
+    if (r.prefix.length > 0) site({ lv, k: 'prefix' }, k, [k], 1, () => { lv.prefix = true; });
+    if (r.binary.length > 0) site({ lv, k: 'binary' }, k, [k], 1, () => { lv.binary = true; });
+    if (r.nudTplHole !== undefined) site({ lv, k: 'nudTpl' }, k, [`rule:${r.nudTplHole}`], 1, () => { lv.nudTpl = true; });
+    if (r.postfixTplHole !== undefined) site({ lv, k: 'postfixTpl' }, k, [`rule:${r.postfixTplHole}`], 1, () => { lv.postfixTpl = true; });
   }
-  for (const t of demand?.twins ?? []) body(`rule:${t.rule}`, t.steps);
-  lookaheads.forEach((b, id) => body(`look:${id}`, b));
-  shared.forEach((s, id) => { const from = node(`share:${id}`); walk(from, s, true); });
-  // Tarjan's strongly connected components (iterative: a grammar's graph is small, but no recursion is the rule here too)
-  const index = new Map<string, number>(), low = new Map<string, number>(), on = new Set<string>(), stack: string[] = [];
-  const onCycle = new Set<string>();
-  let next = 0;
-  for (const root of edges.keys()) {
-    if (index.has(root)) continue;
-    const work: { v: string; it: Iterator<string> }[] = [];
-    const open = (v: string): void => { index.set(v, next); low.set(v, next); next++; stack.push(v); on.add(v); work.push({ v, it: (edges.get(v) ?? new Set<string>()).values() }); };
-    open(root);
-    while (work.length > 0) {
-      const top = work[work.length - 1]!;
-      const nx = top.it.next();
-      if (!nx.done) {
-        const w = nx.value;
-        if (!edges.has(w)) continue;
-        if (!index.has(w)) open(w);
-        else if (on.has(w)) low.set(top.v, Math.min(low.get(top.v)!, index.get(w)!));
-        continue;
-      }
-      work.pop();
-      if (work.length > 0) { const p = work[work.length - 1]!.v; low.set(p, Math.min(low.get(p)!, low.get(top.v)!)); }
-      if (low.get(top.v) === index.get(top.v)) {
-        const comp: string[] = [];
-        for (let w = ''; w !== top.v;) { w = stack.pop()!; on.delete(w); comp.push(w); }
-        if (comp.length > 1 || edges.get(top.v)!.has(top.v)) for (const x of comp) onCycle.add(x);
-      }
-    }
+  for (const t of demand?.twins ?? []) walk(`rule:${t.rule}`, t.steps, 1, true);
+  lookaheads.forEach((b, id) => { nodes.add(`look:${id}`); walk(`look:${id}`, b, 1, true); });
+  shared.forEach((s, id) => { nodes.add(`share:${id}`); walk(`share:${id}`, [s], 1, true, true); });
+  // the uncounted graph, grown arc by arc; an arc u -> v closes a cycle when v already reaches u
+  const adj = new Map<string, string[]>();
+  const add = (u: string, v: string): void => { let a = adj.get(u); if (a === undefined) adj.set(u, (a = [])); a.push(v); };
+  const reaches = (from: string, to: string): boolean => {
+    const seen = new Set<string>([from]), work = [from];
+    while (work.length > 0) { const u = work.pop()!; if (u === to) return true; for (const v of adj.get(u) ?? []) if (!seen.has(v)) { seen.add(v); work.push(v); } }
+    return false;
+  };
+  for (const [u, v] of fixed) {
+    if (u === v || reaches(v, u)) throw new Error(`depth limit: ${u} -> ${v} closes a cycle of calls through no rule call site, so no level counts its recursion`);
+    add(u, v);
   }
-  const counted = new Set([...onCycle].filter((x) => x.startsWith('rule:')));
-  // The check: without the counted rules the graph has no cycle (a depth-first search over the rest).
+  const order = sites.map((s, i) => ({ s, i })).sort((a, b) => b.s.w - a.s.w || a.i - b.i);
+  let counted = 0;
+  for (const { s } of order) {
+    let ok = !s.self;
+    const added: [string, string][] = [];
+    if (ok) for (const [u, v] of s.arcs) { if (reaches(v, u)) { ok = false; break; } add(u, v); added.push([u, v]); }
+    if (ok) continue;
+    for (const [u] of added.reverse()) adj.get(u)!.pop();
+    s.mark(); counted++;
+  }
+  // The check, independent of the choice: the uncounted calls form no cycle (a depth-first search).
+  const uncounted = new Map<string, string[]>();
+  for (const [u, vs] of adj) uncounted.set(u, [...vs]);
   const state = new Map<string, 1 | 2>();
-  for (const root of edges.keys()) {
-    if (counted.has(root) || state.has(root)) continue;
-    const work: { v: string; it: Iterator<string> }[] = [{ v: root, it: edges.get(root)!.values() }];
+  for (const root of uncounted.keys()) {
+    if (state.has(root)) continue;
+    const work: { v: string; i: number }[] = [{ v: root, i: 0 }];
     state.set(root, 1);
     while (work.length > 0) {
       const top = work[work.length - 1]!;
-      const nx = top.it.next();
-      if (nx.done) { state.set(top.v, 2); work.pop(); continue; }
-      const w = nx.value;
-      if (!edges.has(w) || counted.has(w)) continue;
-      if (state.get(w) === 1) throw new Error(`depth limit: ${[...work.map((x) => x.v), w].join(' -> ')} is a cycle through no counted rule, so no level counts its recursion`);
-      if (!state.has(w)) { state.set(w, 1); work.push({ v: w, it: edges.get(w)!.values() }); }
+      const ch = uncounted.get(top.v) ?? [];
+      if (top.i >= ch.length) { state.set(top.v, 2); work.pop(); continue; }
+      const w = ch[top.i++]!;
+      if (state.get(w) === 1) throw new Error(`depth limit: ${[...work.map((x) => x.v), w].join(' -> ')} is a cycle through no counted call site`);
+      if (!state.has(w)) { state.set(w, 1); work.push({ v: w, i: 0 }); }
     }
   }
-  return { limit: DEPTH_LIMIT, counted: all.filter((r) => counted.has(`rule:${r.name}`)).map((r) => r.name) };
+  return { limit: DEPTH_LIMIT, sites: counted };
 }
 // passes: every context's pass bit; lastCtx: the pass bits of the contexts that have `last` arms.
 export type AssignTargetsIR = { names: string[]; passes: number; lastCtx: number; demand?: DemandIR };
@@ -2167,7 +2201,10 @@ export type StepLowering = {
   shared(id: number): string;                    // a call of ParserIR.shared[id] in this form
   lit(s: Step & { t: 'lit' }): string;
   tok(name: string): string;
-  template(name: string, hole: string): string;  // the template kind `name`: its token, or an interpolated template whose holes `hole` parses (a building form, recognized or not: its node is dropped when recognizing)
+  template(name: string, hole: string, lv: boolean): string;  // the template kind `name`: its token, or an interpolated template whose holes `hole` parses (a building form, recognized or not: its node is dropped when recognizing); lv: the template's hole calls are one level (its matching wrapped in level)
+  // The nesting limit (DepthPlan): `call` (a boolean expression, a counted call site) as one level:
+  // the level entered before it (past the limit: false, the call not made) and left after it.
+  level(call: string): string;
   rule(name: string): string;
   // An entry group's site (SitePlan.entry): `body` (one iteration of the entry repetition, row id
   // ENTRY_GID; or plan B's head, the body of the `opt` before it, ENTRY_HEAD_GID; in the plain building
@@ -2252,15 +2289,16 @@ function needMk<F>(f: F | undefined): F {
 export function stepBody(s: Step, L: StepLowering): string {
   switch (s.t) {
     case 'lit': return s.accSep ? `(${L.lit(s)} && ${need(L.accSep, 'accSep')()})` : L.lit(s);
-    case 'tok': return s.hole !== undefined ? L.template(s.name, s.hole) : L.tok(s.name);
+    case 'tok': return s.hole === undefined ? L.tok(s.name) : L.template(s.name, s.hole, s.lv === true);
     case 'rule': case 'ruleBp': {
-      const c0 = s.t === 'rule' ? (s.site !== undefined && L.site ? L.site(s.name, s.site) : L.rule(s.name)) : L.ruleBp(s.name, s.bp);
+      const c1 = s.t === 'rule' ? (s.site !== undefined && L.site ? L.site(s.name, s.site) : L.rule(s.name)) : L.ruleBp(s.name, s.bp);
+      const c0 = s.lv ? L.level(c1) : c1;
       const c = s.dfix !== undefined ? need(L.dfix, 'dfix')(c0, s.dfix) : c0;
       return s.acc !== undefined ? need(L.acc, 'acc')(c, s.acc) : c;
     }
     case 'star': {
       const I = L.inner(), st = s.step;
-      const b = st.t === 'rule' && st.site !== undefined && I.site ? I.site(st.name, st.site, true) : stepExpr(st, I);
+      const b = st.t === 'rule' && st.site !== undefined && I.site ? (st.lv ? I.level(I.site(st.name, st.site, true)) : I.site(st.name, st.site, true)) : stepExpr(st, I);
       return L.star(L.iter ? L.iter(b, ENTRY_GID) : b, s.guard ?? null, markOf(s));
     }
     // On the entry rule's recording form (L.iter) an `opt` is plan B's head: a site of its own row id.
@@ -4300,9 +4338,10 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
     }
     switch (s.t) {
       case 'lit': return gtCompLit(ids, s) ? emit([REC_S_COMP, lid(s.value)]) : emit([REC_S_LIT, lid(s.value)]);
-      case 'tok': return s.hole === undefined ? emit([REC_S_TOK, kidOf(ids, s.name)]) : emit([REC_S_TPLTOK, kidOf(ids, s.name), rid(s.hole)]);
-      case 'rule': return emit([REC_S_RULE, rid(s.name), tagRule(s.name) ? 1 : 0]);
-      case 'ruleBp': return emit([REC_S_RULEBP, rid(s.name), s.bp]);
+      // (cell 3 of a call: 1 when it is a counted site of the nesting limit, Step.lv)
+      case 'tok': return s.hole === undefined ? emit([REC_S_TOK, kidOf(ids, s.name)]) : emit([REC_S_TPLTOK, kidOf(ids, s.name), rid(s.hole), s.lv ? 1 : 0]);
+      case 'rule': return emit([REC_S_RULE, rid(s.name), tagRule(s.name) ? 1 : 0, s.lv ? 1 : 0]);
+      case 'ruleBp': return emit([REC_S_RULEBP, rid(s.name), s.bp, s.lv ? 1 : 0]);
       case 'star': { const b = step(s.step); return emit([REC_S_STAR, s.guard ?? -1, ref(b)]); }
       case 'opt': { const b = list(s.steps); return emit([REC_S_OPT, s.guard ?? -1, ref(b)]); }
       case 'sep': { const b = step(s.elem); return emit([REC_S_SEP, s.guard ?? -1, ref(b), sepDelimLid(ids, s.delim)]); }
@@ -4343,7 +4382,8 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
     return at;
   }
   const groups: Cell[] = [];
-  // A Pratt rule: [PRATT nudTplHole postfixTplHole postfixSameLine, then the offsets from the
+  // A Pratt rule: [PRATT nudTplHole postfixTplHole postfixSameLine lvPrefix lvBinary lvNudTpl lvPostfixTpl
+  //   (the implicit calls that are counted sites of the nesting limit, PrattRule.lv), then the offsets from the
   //   record's start of its six sections:
   //   nArms (tag operand*)*      NUD arms in declaration order: TOK kid isTemplateToken | BRACKET
   //                              firstLid steps closesTail capsFromTail | SEQ guard steps closesTail capsFromTail | CAPPED
@@ -4380,7 +4420,8 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
       [r.postfixToks.length, ...r.postfixToks.map((k) => kidOf(ids, k))],
     ];
     // The header: the sections' offsets from the record's start.
-    const head = [REC_PRATT, r.nudTplHole !== undefined ? rid(r.nudTplHole) : -1, r.postfixTplHole !== undefined ? rid(r.postfixTplHole) : -1, r.postfixSameLine ? 1 : 0];
+    const head = [REC_PRATT, r.nudTplHole !== undefined ? rid(r.nudTplHole) : -1, r.postfixTplHole !== undefined ? rid(r.postfixTplHole) : -1, r.postfixSameLine ? 1 : 0,
+      r.lv?.prefix ? 1 : 0, r.lv?.binary ? 1 : 0, r.lv?.nudTpl ? 1 : 0, r.lv?.postfixTpl ? 1 : 0];
     let rel = head.length + sections.length;
     for (const x of sections) { head.push(rel); rel += x.length; }
     return emit([...head, ...sections.flat()]);
