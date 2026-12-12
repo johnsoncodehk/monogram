@@ -4275,7 +4275,7 @@ function recoveryEngineRust(ir: ParserIR, shared: SharedAlgorithms, verify: bool
   if (REC_ROWS_RS && ENTRY_SITES_RS && eg !== null && eg.rules.length > 0 && eg.head === null && iterBody === '') throw new Error('recovery: the entry repetition\'s recording form was not printed before the interpreter\'s engine');
   return `/// The interpreter's engine over p: the marks it took, the plan's decoded table, the offset of
 /// the node it last finished, the binary operator it last read, and the steps of the run.
-struct Recov<'r, 'a, B: Builder> { p: &'r mut Parser<'a, B>, marks: Vec<(Mark, usize${REC_ROWS_RS ? ', usize' : ''})>, rm: Vec<isize>, mo: Vec<isize>, ${ir.container ? 'mks: Vec<usize>, ' : ''}tab_rt: &'static [isize], fin_off: isize, op_n: usize, op_end: u32, steps: usize }
+struct Recov<'r, 'a, B: Builder> { p: &'r mut Parser<'a, B>, marks: Vec<(Mark, usize${REC_ROWS_RS ? ', usize' : ''})>, rm: Vec<isize>, mo: Vec<isize>, ${ir.container ? 'mks: Vec<usize>, ' : ''}tab_rt: &'static [isize], fin_off: isize, op_n: usize, op_end: u32, steps: usize, scanned: usize }
 /// A fresh repair memory (recovery-family.ts RM_*): not recovering, no failure, no probe, no frame.
 fn fresh_rm() -> Vec<isize> { let mut rm = vec![0isize; ${RM_DIAGS}]; rm[${RM_FAIL}] = -1; rm[${RM_PROBE}] = -1; rm[${RM_SP}] = -1; rm }
 /// The plan's table, decoded once, at the first interpreted parse.
@@ -4414,6 +4414,7 @@ ${ir.container ? `    fn en_mk(&mut self, op: isize) -> bool { match op { ${mkOp
     fn en_mk_at(&self, i: isize) -> isize { self.mks[i as usize] as isize }
     fn en_mk_is(&self, a: isize, b: isize) -> bool { let (o, t) = (self.p.toks[a as usize], self.p.toks[b as usize]); ${shared.markupFn('same')}(self.p.src, o.off as isize, o.end as isize, t.off as isize, t.end as isize) }
 ` : ''}    fn en_tick(&mut self) { self.steps += 1; }
+    fn en_scan(&mut self) { self.scanned += 1; }
 ${hasRebind(ir) ? `    // The re-bind (rebind-family.ts): the parser's marks and token read; the capped operand interpreted.
     fn rb_mark(&mut self) -> (isize, isize, isize, isize) { self.p.rb_mark() }
     fn rb_reset(&mut self, q: isize, s: isize, c: isize, e: isize) { self.p.rb_reset(q, s, c, e) }
@@ -4431,7 +4432,7 @@ pub fn parse_interpreted<'a, B: Builder + Default>(src: &'a str, b: &mut B, dept
     if lex_into(src, &mut p.toks, &mut g.lex).is_some() { return (None, 0); }
     p.scratch.clear();
     let tab_rt: &'static [isize] = TAB_RT.get_or_init(|| unpack_ints(TABS_RT));
-    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), mo: Vec::new(), ${ir.container ? 'mks: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0 };
+    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), mo: Vec::new(), ${ir.container ? 'mks: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0, scanned: 0 };
     let ok = rv.ri_rule(${ruleIdOf(ar, ir.entry)}, depth) && rv.p.pos == rv.p.toks.len();
     let steps = rv.steps;
     if !ok { return (None, steps); }
@@ -4758,8 +4759,8 @@ ${tplCookedUsed(ir) ? '    p.tf = -1;\n' : ''}    let fr = p.parse_${ir.entry}()
     d
 }
 /// parse_total and the work its recovery took: the steps it interpreted, the attempts it made, the
-/// most attempts one scope took.
-pub fn parse_total_work<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (Option<B::H>, Vec<Diagnostic>, Option<Diagnostic>, (usize, usize, usize)) {
+/// most attempts one scope took, the repair-memory records its window scans walked.
+pub fn parse_total_work<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (Option<B::H>, Vec<Diagnostic>, Option<Diagnostic>, (usize, usize, usize, usize)) {
     let mut g = parse_begin(${rsLt() ? 'src, ' : ''}b);
     let p = &mut g.p;
     let lex_err = lex_into_t(src, &mut p.toks, &mut g.lex);
@@ -4768,7 +4769,7 @@ ${hardLexTest(!!ir.indent, 'e.kind', '==') === null ? '' : `    if let Some(e) =
         let e = lex_all(src).1.unwrap_or(e);
         let end = if e.end > e.off { e.end as usize } else { e.off as usize };
         let le = lex_error(src, e);
-        return (None, vec![Diagnostic { off: le.off, end, message: le.msg, related: None }], None, (0, 0, 0));
+        return (None, vec![Diagnostic { off: le.off, end, message: le.msg, related: None }], None, (0, 0, 0, 0));
     } }
 `}    // The lexer's diagnostics (an unterminated token; a character no token begins with is a token
     // the repairs skip), and parse()'s error (strict_in); then the total tokens again.
@@ -4785,11 +4786,11 @@ ${hardLexTest(!!ir.indent, 'e.kind', '==') === null ? '' : `    if let Some(e) =
 /// parse_total over a total lex's tokens in p: soft, whether the lex found an error it continued
 /// past (lexd, its diagnostics). The strict error of a soft text (strict_of) is the caller's: it
 /// needs a strict lex.
-fn total_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, soft: bool, lexd: Vec<Diagnostic>, mo: &mut Vec<isize>) -> (Option<B::H>, Vec<Diagnostic>, Option<Diagnostic>, (usize, usize, usize)) {
+fn total_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, soft: bool, lexd: Vec<Diagnostic>, mo: &mut Vec<isize>) -> (Option<B::H>, Vec<Diagnostic>, Option<Diagnostic>, (usize, usize, usize, usize)) {
     p.scratch.clear();
     let ck = p.b.checkpoint();
 ${tplCookedUsed(ir) ? '    p.tf = -1;\n' : ''}    let fr = p.parse_${ir.entry}();
-    if let Some(fr) = &fr { if p.pos == p.toks.len() { return (Some(fr.root()), lexd, None, (0, 0, 0)); } }
+    if let Some(fr) = &fr { if p.pos == p.toks.len() { return (Some(fr.root()), lexd, None, (0, 0, 0, 0)); } }
     let strict = if soft { None } else { Some(rejected(p, src, fr.is_some())) };
     p.b.restore(ck);
     let (h, errs, w) = recover_toks(p, src, lexd, mo);
@@ -4797,14 +4798,14 @@ ${tplCookedUsed(ir) ? '    p.tf = -1;\n' : ''}    let fr = p.parse_${ir.entry}()
 }
 /// The recovering parse of p's tokens (a new parser, or after a strict run, its builder restored); mo: the memo
 /// list, cut here and given back (a document keeps it for its next parse, so the memo allocates once).
-fn recover_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, lexd: Vec<Diagnostic>, mo: &mut Vec<isize>) -> (Option<B::H>, Vec<Diagnostic>, (usize, usize, usize)) {
+fn recover_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, lexd: Vec<Diagnostic>, mo: &mut Vec<isize>) -> (Option<B::H>, Vec<Diagnostic>, (usize, usize, usize, usize)) {
     p.scratch.clear();
     p.pos = 0;
     p.look_reset();
     p.capped = false; p.form = 0; p.tail = false; p.ctx = 0;
     let tab_rt: &'static [isize] = TAB_RT.get_or_init(|| unpack_ints(TABS_RT));
     mo.clear();
-    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), mo: std::mem::take(mo), ${ir.container ? 'mks: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0 };
+    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), mo: std::mem::take(mo), ${ir.container ? 'mks: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0, scanned: 0 };
     rv.ri_total();
     *mo = std::mem::take(&mut rv.mo);
     if rv.p.scratch.len() != 1 { panic!("the builder kept no node for the root rule of a recovered parse (a Builder must return one for the entry rule)"); }
@@ -4814,7 +4815,7 @@ fn recover_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, lexd: Vec<Diag
     while i + 2 < rv.rm.len() { errs.push(diagnostic_of(src, repair_diag(&rv.p.toks, rv.rm[i], rv.rm[i + 1] as usize, rv.rm[i + 2]))); i += 3; }
     // in offset order, the lexer's first where both begin at one offset
     for d in lexd { let k = errs.iter().position(|x| x.off >= d.off).unwrap_or(errs.len()); errs.insert(k, d); }
-    (Some(root), errs, (rv.steps, rv.rm[${RM_ATT}] as usize, rv.rm[${RM_AMAX}] as usize))
+    (Some(root), errs, (rv.steps, rv.rm[${RM_ATT}] as usize, rv.rm[${RM_AMAX}] as usize, rv.scanned))
 }
 `;
 }
@@ -4922,7 +4923,7 @@ const RS_BATCH_TOTAL = `    if args.get(1).map(|a| a.as_str()) == Some("batch-to
         let mut out = String::new();
         for s in src.split('\\0') {
             let mut b = CstBuilder::default();
-            let (root, errs, strict, (steps, attempts, amax)) = parse_total_work(s, &mut b);
+            let (root, errs, strict, (steps, attempts, amax, scanned)) = parse_total_work(s, &mut b);
             out.push_str(if root.is_some() { "[true,[" } else { "[false,[" });
             for (i, e) in errs.iter().enumerate() {
                 if i > 0 { out.push(','); }
@@ -4941,7 +4942,7 @@ const RS_BATCH_TOTAL = `    if args.get(1).map(|a| a.as_str()) == Some("batch-to
                 }
                 None => out.push_str("null"),
             }
-            out.push_str("]\\n");
+            out.push_str(&format!(",{}]\\n", scanned));
         }
         print!("{}", out);
         return;

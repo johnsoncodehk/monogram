@@ -222,8 +222,9 @@ export const ENGINE_EXTERNS: Fn[] = [
   ext('enOpLid', [], ['int']), ext('enLeafOpN', []), ext('enLeafOp', []), ext('enLeafKid', []),
   // The lid of the text of the first leaf of the node at height sb (0: none).
   ext('enHeadLid', [['sb', 'int']], ['int']),
-  // The engine's flags (ST_*), as ints; one interpreted step taken (the step counter).
-  ext('enSt', [['k', 'int']], ['int']), ext('enSetSt', [['k', 'int'], ['v', 'int']]), ext('enTick', []),
+  // The engine's flags (ST_*), as ints; one interpreted step taken (the step counter); one repair-memory
+  // record walked by a window scan (riInWin, riWinOk, riErrTok, riMoFind, riMoKeep: the scan counter).
+  ext('enSt', [['k', 'int']], ['int']), ext('enSetSt', [['k', 'int'], ['v', 'int']]), ext('enTick', []), ext('enScan', []),
   // The repair memory (total parsing): a list of ints the family lays out (RM_*): its cell i, set,
   // its length, one more cell, and a cut back to length n. A mark holds its length and a reset cuts
   // back to it, so the repairs a losing attempt recorded vanish with its nodes.
@@ -1298,6 +1299,7 @@ const riCovers = method('riCovers', [['i', 'int'], ['p', 'int']], ['bool'], [
 const riInWin = method('riInWin', [['p', 'int']], ['bool'], [
   let_('i', n(RM_DIAGS)),
   while_(lt(add(v('i'), n(2)), call('enRmLen')), [
+    run('enScan'),
     if_(and(ge(call('enRm', v('i')), n(RK_WIN)), call('riCovers', v('i'), v('p'))), [ret(tru)]),
     inc('i', n(3)),
   ]),
@@ -1336,6 +1338,7 @@ const riSetPass = method('riSetPass', [['i', 'int'], ['lid', 'int'], ['kid', 'in
 const riWinOk = method('riWinOk', [['p', 'int'], ['lid', 'int'], ['kid', 'int']], ['bool'], [
   let_('i', n(RM_DIAGS)),
   while_(lt(add(v('i'), n(2)), call('enRmLen')), [
+    run('enScan'),
     let_('kd', call('enRm', v('i'))),
     if_(and(eq(v('kd'), n(RK_WIN)), call('riCovers', v('i'), v('p'))), [ret(fls)]),
     if_(and(gt(v('kd'), n(RK_WIN)), eq(call('enRm', add(v('i'), n(1))), v('p')), not(call('riSetPass', v('i'), v('lid'), v('kid')))), [ret(fls)]),
@@ -1410,6 +1413,7 @@ const riErrTokOf = (relex: boolean): Fn => method('riErrTok', [['p', 'int']], ['
   let_('ln', call('enRmLen')),
   let_('i', n(RM_DIAGS)),
   while_(lt(add(v('i'), n(2)), v('ln')), [
+    run('enScan'),
     if_(and(gt(call('enRm', v('i')), n(RK_WIN)), eq(call('enRm', add(v('i'), n(1))), v('p'))), [run('riWinSet', add(v('p'), n(1)), call('enRm', v('i')), call('enRm', add(v('i'), n(2))))]),
     inc('i', n(3)),
   ]),
@@ -1971,6 +1975,7 @@ const riMoFindOf = (markup: boolean): Fn => method('riMoFind', [...keyPs, ['any'
       let_('j', n(0)),
       let_('i', n(RM_DIAGS)),
       while_(and(v('same'), lt(add(v('i'), n(2)), v('ln'))), [
+        run('enScan'),
         if_(call('riMoWin', v('i'), v('p')), [
           let_('w', add(add(add(v('e'), n(ME_KEY)), v('ns')), add(add(v('j'), v('j')), v('j')))),
           set('same', and(lt(v('j'), v('nw')), eq(mo(v('w')), call('enRm', v('i'))), eq(mo(add(v('w'), n(1))), call('enRm', add(v('i'), n(1)))), eq(mo(add(v('w'), n(2))), call('enRm', add(v('i'), n(2)))))),
@@ -1999,6 +2004,7 @@ const riMoKeepOf = (markup: boolean): Fn => method('riMoKeep', [...keyPs, ['len0
   let_('nw', n(0)),
   let_('i', n(RM_DIAGS)),
   while_(lt(add(v('i'), n(2)), v('len0')), [
+    run('enScan'),
     if_(call('riMoWin', v('i'), v('p')), [moPush(call('enRm', v('i'))), moPush(call('enRm', add(v('i'), n(1)))), moPush(call('enRm', add(v('i'), n(2)))), inc('nw')]),
     inc('i', n(3)),
   ]),

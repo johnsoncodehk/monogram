@@ -197,7 +197,7 @@ export type TsLib = {
   parseTotal(src: string, builder: unknown): TsTotal;
   parseWith(src: string, builder: unknown): unknown;
   parseInterpreted(src: string, builder: unknown, depth: number): { root: unknown; steps: number };
-  lastTotalWork(): { steps: number; attempts: number; maxAttempts: number };
+  lastTotalWork(): { steps: number; attempts: number; maxAttempts: number; scanned: number };
   cstBuilder: unknown;
   createTotalDoc(src: string, opts?: { validate?: boolean }): TsTotalDoc;
 };
@@ -368,7 +368,7 @@ export type Runner = {
 // diagnostic as [off, end, message, relOff, relEnd, relMessage] (relOff -1: no related location),
 // the tree (canonical CST JSON), and the work a recovery took (interpreted steps, attempts).
 export type DiagRow = [number, number, string, number, number, string];
-export type Total = { ok: boolean; root: boolean; errors: DiagRow[]; cst?: string; steps: number; attempts: number; maxAttempts: number; strict: DiagRow | null };
+export type Total = { ok: boolean; root: boolean; errors: DiagRow[]; cst?: string; steps: number; attempts: number; maxAttempts: number; strict: DiagRow | null; scanned: number };
 export function totalBatch(cmd: string, srcs: string[]): Total[] {
   const sent = srcs.filter((s) => !s.includes('\0'));
   const r = spawnSync(cmd, ['batch-total'], { input: sent.join('\0'), encoding: 'utf8', maxBuffer: 1 << 30 });
@@ -376,9 +376,9 @@ export function totalBatch(cmd: string, srcs: string[]): Total[] {
   if (r.status !== 0 || lines.length !== sent.length + 1) throw new Error(`${cmd} batch-total: exit ${r.status}, ${lines.length - 1} lines for ${sent.length} inputs\n${(r.stderr ?? '').slice(0, 2000)}`);
   let li = 0;
   return srcs.map((src): Total => {
-    if (src.includes('\0')) return { ok: false, root: false, errors: [[0, 0, 'NUL', -1, -1, '']], steps: 0, attempts: 0, maxAttempts: 0, strict: null };
-    const [root, errors, cst, steps, attempts, maxAttempts, strict] = JSON.parse(lines[li++]!) as [boolean, DiagRow[], string, number, number, number, DiagRow | null];
-    return { ok: root && errors.length === 0, root, errors, cst: root ? canon(JSON.parse(cst)) : undefined, steps, attempts, maxAttempts, strict: strict ?? null };
+    if (src.includes('\0')) return { ok: false, root: false, errors: [[0, 0, 'NUL', -1, -1, '']], steps: 0, attempts: 0, maxAttempts: 0, strict: null, scanned: 0 };
+    const [root, errors, cst, steps, attempts, maxAttempts, strict, scanned] = JSON.parse(lines[li++]!) as [boolean, DiagRow[], string, number, number, number, DiagRow | null, number];
+    return { ok: root && errors.length === 0, root, errors, cst: root ? canon(JSON.parse(cst)) : undefined, steps, attempts, maxAttempts, strict: strict ?? null, scanned };
   });
 }
 // One interpreted parse: its verdict, its tree (the CST JSON, as `batch` gives it), the steps it
@@ -414,7 +414,7 @@ export function tsTotal(lib: TsLib, src: string): Total {
   const t = lib.parseTotal(src, lib.cstBuilder);
   const w = lib.lastTotalWork();
   const row = (e: TsTotal['errors'][number]): DiagRow => [e.offset, e.end, e.message, e.related?.offset ?? -1, e.related?.end ?? -1, e.related?.message ?? ''];
-  return { ok: t.root !== null && t.errors.length === 0, root: t.root !== null, cst: t.root === null ? undefined : canon(t.root), errors: t.errors.map(row), steps: w.steps, attempts: w.attempts, maxAttempts: w.maxAttempts, strict: t.strict ? row(t.strict) : null };
+  return { ok: t.root !== null && t.errors.length === 0, root: t.root !== null, cst: t.root === null ? undefined : canon(t.root), errors: t.errors.map(row), steps: w.steps, attempts: w.attempts, maxAttempts: w.maxAttempts, strict: t.strict ? row(t.strict) : null, scanned: w.scanned };
 }
 // Every parser of this gate is emitted with total parsing (the emit option `recovery`) and, where
 // the grammar has comments, the trivia walk (`trivia`), whose regions are appended to the default

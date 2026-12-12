@@ -3848,7 +3848,7 @@ const GO_BATCH_TOTAL = `	if len(os.Args) > 1 && os.Args[1] == "batch-total" {
 				srow = []interface{}{strict.Off, strict.End, strict.Message, -1, -1, ""}
 				if strict.Related != nil { srow[3], srow[4], srow[5] = strict.Related.Off, strict.Related.End, strict.Related.Message }
 			}
-			line, _ := json.Marshal([]interface{}{ok, rows, cst, w.Steps, w.Attempts, w.MaxAttempts, srow})
+			line, _ := json.Marshal([]interface{}{ok, rows, cst, w.Steps, w.Attempts, w.MaxAttempts, srow, w.Scanned})
 			b.Write(line); b.WriteByte('\\n')
 		}
 		os.Stdout.WriteString(b.String())
@@ -3911,7 +3911,7 @@ type ${RV} struct {
 	rm []int
 	mo []int // the memo of interpreted rule entries (recovery-family.ts riMemo)${ir.container ? '\n\tmks []int // the open containers of the interpreted frames: their start-tag name tokens (recovery-family.ts MARKUP_EXTERNS)' : ''}
 	tabrt []int
-	finOff, opN, steps int
+	finOff, opN, steps, scanned int
 	opEnd uint32
 }
 // A fresh repair memory (recovery-family.ts RM_*): not recovering, no failure, no probe, no frame.
@@ -4091,6 +4091,7 @@ func (rv *${RV}) enSetSt(k, v int) {
 	}
 }
 func (rv *${RV}) enTick() { rv.steps++ }
+func (rv *${RV}) enScan() { rv.scanned++ }
 ${ir.container ? `func (rv *${RV}) enMk(op int) bool {
 \tswitch op {
 ${mkOpsOf(ir.container).map((o) => { const f = `mk${o[0]!.toUpperCase()}${o.slice(1)}`; return `\tcase ${MK_OPS.indexOf(o)}:\n\t\treturn rv.p.${goLibAs(`${f}@${PT}`, f)}()\n`; }).join('')}\t}
@@ -4448,8 +4449,8 @@ ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before th
 }
 
 // TotalWork is the work of a parse ParseTotalWork recovered: the steps it interpreted, the attempts
-// it made, the most attempts one scope took.
-type TotalWork struct{ Steps, Attempts, MaxAttempts int }
+// it made, the most attempts one scope took, the repair-memory records its window scans walked.
+type TotalWork struct{ Steps, Attempts, MaxAttempts, Scanned int }
 
 // ParseTotal is ParseWith that also parses a rejected text: an accepted text gives ParseWith's root
 // and no errors; a rejected one gives a tree all the same (ok), with its repairs (recovery-family.ts):
@@ -4545,7 +4546,7 @@ func (p *parserW) recoverFrom(src string, b Builder, lexd []Diagnostic) (h int32
 	if len(p.scratch) != 1 { panic(errNoRoot) }
 	h = p.scratch[0]
 	errs = totalErrs(src, p.toks, rv.rm, lexd)
-	w = TotalWork{Steps: rv.steps, Attempts: rv.rm[${RM_ATT}], MaxAttempts: rv.rm[${RM_AMAX}]}
+	w = TotalWork{Steps: rv.steps, Attempts: rv.rm[${RM_ATT}], MaxAttempts: rv.rm[${RM_AMAX}], Scanned: rv.scanned}
 	p.cursor.toks, p.src, p.b = nil, "", nil
 	return h, errs, w
 }

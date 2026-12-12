@@ -2620,7 +2620,7 @@ function recoveryEngineTs(ir: ParserIR, verify: boolean): string {
 // interpreted steps of the run.
 let _rmarks: number[] = [];
 let _rm: number[] = [];
-let _rfinOff = 0, _rsteps = 0, _ropLid = 0;
+let _rfinOff = 0, _rsteps = 0, _rscan = 0, _ropLid = 0;
 function enPos(): number { return pos; }
 function enSetPos(p: number): void { pos = p; }
 function enBack(p: number): void { back(p); }
@@ -2744,6 +2744,7 @@ function enMkN(): number { return _mkS.length; }
 function enMkAt(i: number): number { return _mkS[i]!; }
 function enMkIs(a: number, b: number): boolean { const o = toks[a]!, t = toks[b]!; return lexMkSame(_src, o.off, o.end, t.off, t.end); }
 ` : ''}${ir.container ? `function enMk(op: number): boolean { return ${mkOpsOf(ir.container).map((o, i, ops) => `${i < ops.length - 1 ? `op === ${MK_OPS.indexOf(o)} ? ` : ''}_mk${o[0]!.toUpperCase()}${o.slice(1)}()`).join(' : ')}; }\n` : ''}function enTick(): void { _rsteps++; }
+function enScan(): void { _rscan++; }
 ${hasRebind(ir) ? '// The re-bind\'s capped operand, interpreted (rebind-family.ts; the marks are the native forms\'): the cap is `toks` sliced for the call.\nfunction riRbCapped(led: number, i: number, d: number): boolean { const full = toks; toks = full.slice(0, i); const ok = riRbStep(led, 1, d); toks = full; return ok; }\n' : ''}/**
  * parseInterpreted: the strict interpreter of the parse plan (the recovery family) from the entry
  * rule, \`depth\` rule levels interpreted and the native functions below: parseWith's root and
@@ -2799,10 +2800,10 @@ function rejectOf(): Diag {
   return rejectDiag(toks, pos, _eok, look${tplCookedUsed(ir) ? ', _tf, _tq' : ''});
 }
 // The work of the last parseTotal (the gate's measurement): interpreted steps, attempts, the most
-// attempts one scope took.
-let _rwork = [0, 0, 0];
-/** The interpreted steps, the attempts and the most attempts of one scope the last parseTotal took (0 for an accepted text). */
-export function lastTotalWork(): { steps: number; attempts: number; maxAttempts: number } { return { steps: _rwork[0]!, attempts: _rwork[1]!, maxAttempts: _rwork[2]! }; }
+// attempts one scope took, repair-memory records the window scans walked.
+let _rwork = [0, 0, 0, 0];
+/** The interpreted steps, the attempts, the most attempts of one scope and the repair-memory records the window scans walked that the last parseTotal took (0 for an accepted text). */
+export function lastTotalWork(): { steps: number; attempts: number; maxAttempts: number; scanned: number } { return { steps: _rwork[0]!, attempts: _rwork[1]!, maxAttempts: _rwork[2]!, scanned: _rwork[3]! }; }
 // The strict error of a text a total lex found errors in: where parse() stops, the lexer's error
 // or, where the strict lex succeeds, the strict parse's over its tokens (run before the total
 // parse). A strict parse that accepts it would be a total lex that
@@ -2838,7 +2839,7 @@ export function tokenizeTotal(src: string): Token[] {
 export function parseTotal<H>(src: string, builder: Builder<H>): { root: H | null; errors: Diagnostic[]; strict?: Diagnostic } {
   _enter(); try {
   _src = src;
-  _rwork = [0, 0, 0];
+  _rwork = [0, 0, 0, 0];
   const [ts, err] = lexAll(src, true);
 ${hardLexTest(!!ir.indent, 'err.kind', '===') === null ? '' : `  // A lexer error a total lex does not continue past: no root, and parse()'s error (the strict lex's).
   if (err !== null && ${hardLexTest(!!ir.indent, 'err.kind', '===')}) { const e = lexAll(src)[1] ?? err; return { root: null, errors: [{ offset: e.off, end: Math.max(e.off, e.end), message: lexError(src, e).message }] }; }
@@ -2854,7 +2855,7 @@ ${hardLexTest(!!ir.indent, 'err.kind', '===') === null ? '' : `  // A lexer erro
 // the caller's: it needs a strict lex.
 function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnostic[], builder: Builder<H>): { root: H | null; errors: Diagnostic[]; strict?: Diagnostic } {
   _src = src;
-  _rwork = [0, 0, 0];
+  _rwork = [0, 0, 0, 0];
   toks = ts;
   const root = runW(builder);${SITES && !REC_ROWS ? `
   _rec = false; _ob = null;   // the strict parse alone records and adopts` : ''}
@@ -2868,7 +2869,7 @@ function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnost
   _capped = false; _form = 0; _tail = false; _ctx = 0;
   _rmarks = [];
   _rmFresh();
-  _rsteps = 0;${REC_ROWS ? `
+  _rsteps = 0; _rscan = 0;${REC_ROWS ? `
   // A document's recovering parse records and adopts too: its table starts again (the strict run's rows are not the tree's).
   if (_rec) { _tn = 0; _rHint = 0; _rb = 0;${ENTRY_SITES ? ' _rcv = true;' : ''} }` : ''}
   riTotal();${REC_ROWS ? `
@@ -2879,7 +2880,7 @@ function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnost
   if (!sole) throw new Error('the builder kept no node for the root rule of a recovered parse (a Builder must return one for the entry rule)');
   const errors: Diagnostic[] = [];
   for (let i = ${RM_DIAGS}; i + 2 < _rm.length; i += 3) errors.push(diagnosticOf(src, repairDiag(toks, _rm[i]!, _rm[i + 1]!, _rm[i + 2]!)));
-  _rwork = [_rsteps, _rm[${RM_ATT}]!, _rm[${RM_AMAX}]!];
+  _rwork = [_rsteps, _rm[${RM_ATT}]!, _rm[${RM_AMAX}]!, _rscan];
   const all = lexd.length === 0 ? errors : [...lexd, ...errors].sort((a, b) => a.offset - b.offset);
   return strict === undefined ? { root: rec, errors: all } : { root: rec, errors: all, strict };
 }
