@@ -1,0 +1,19 @@
+// Candidate memo family: the failure memo of the candidates parser-ir.ts candMemoSites names,
+// authored once in candmemo.algo.ts (algo-TS) and printed as engine methods of every target (the
+// native building forms and the strict recovery interpreter share one store). This module
+// instantiates it.
+
+import { type Fn, type Lowering, printFns } from './algo-ir.ts';
+import { hasRebind, type ParserIR } from './parser-ir.ts';
+import * as CM from './candmemo.algo.gen.ts';
+
+// The storage accessors and the context word: each target prints them (its arrays, its field).
+export const CFM_EXTERNS: Fn[] = [CM.cfmHGet(), CM.cfmHPut(), CM.cfmRGet(), CM.cfmRPut(), CM.cfmClear(), CM.cfmCtx()];
+export function candMemoFns(ir: Pick<ParserIR, 'rules'>): Fn[] {
+  return [CM.cfmOpen(), CM.cfmIn(), CM.cfmHit(), CM.cfmEnd(), CM.cfmNo({ rebind: hasRebind(ir) }), CM.cfmCapOpen(), CM.cfmCapClose(), ...CFM_EXTERNS];
+}
+export const CFM_ENGINE_FIELDS = CM.ENGINE_FIELDS;
+// The family's methods for one engine (each target prints the storage itself).
+export function emitCandMemoFamily(L: Lowering, ir: Pick<ParserIR, 'rules'>): string {
+  return printFns(L, candMemoFns(ir), [], [], [], (f) => f.method === true, false, CM.ENGINE_FIELDS);
+}

@@ -9,7 +9,7 @@ import * as RB from './rebind.algo.gen.ts';
 // The recovery interpreter's instance: its marks hold the repair memory and the reuse table, its
 // steps are its own, it keeps no greedy operand (memo off).
 const INTERP = { rbLed: 'riRbLed', rbLedIn: 'riRbLedIn', rbScanFrom: 'riRbScanFrom', rbStep: 'riRbStep', rbCapped: 'riRbCapped' };
-export const REBIND_EXTERNS: Fn[] = [RB.rbMark(), RB.rbReset(), RB.rbPos(), RB.rbTokLid()];
+export const REBIND_EXTERNS: Fn[] = [RB.rbMark(), RB.rbReset(), RB.rbPos(), RB.rbTokLid(), RB.cfmCapOpen(), RB.cfmCapClose()];
 export const RI_RB_LED: Fn[] = [RB.rbLed({ held: true, memo: false }, INTERP), RB.rbLedIn({ held: true, memo: false }, INTERP), RB.rbScanFrom({ held: true, memo: false }, INTERP)];
 // A native form's, with its memo's externs.
 const RB_LED: Fn[] = [RB.rbLed({ held: false, memo: true }), RB.rbLedIn({ held: false, memo: true }), RB.rbScanFrom({ held: false, memo: true })];

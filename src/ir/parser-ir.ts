@@ -2427,7 +2427,7 @@ export type RuleLowering = {
   fail(clean: boolean): string;                  // undo to the checkpoint; no match (clean: RdRule.clean, nothing to undo)
   openBest(d: Dispatch): string;                 // LONGEST: the checkpoint and the best so far
   peekOpt: string;                               // LONGEST: buffer the next token (when a guard reads it)
-  cand(d: Dispatch, i: number, cond: string): string;      // the CANDIDATE frame of alternative i
+  cand(d: Dispatch, i: number, cond: string, site: number | null): string;      // the CANDIDATE frame of alternative i; site: its candidate memo site (candMemoSites), null: none in this form
   guard(g: Guard, keyed: boolean, stmt: string): string;   // the candidate's statement under its Guard
   dispatch: DispatchLowering;
   closeBest: string;                             // LONGEST: go to the best's end; return it
@@ -2471,12 +2471,14 @@ export const demandTwinCond = (t: DemandTwin, S: StepLowering): string => accCon
 export function demandLids(r: PrattRule, ids: LexIdPlan, D: DemandIR | undefined): number[] {
   return D ? D.ops.filter((o) => o.rule === r.name).map((o) => lidOf(ids, o.op)) : [];
 }/** An rd rule's function in the form `L` spells. */
-export function ruleShell(r: RdRule, ids: LexIdPlan, L: RuleLowering): string {
-  if (r.emptyAlt === undefined) return L.fn(ruleBody(r, ids, L));
+// ms: the rule's candidate memo sites (candMemoSites) where this form keeps the memo (the building
+// form), else null.
+export function ruleShell(r: RdRule, ids: LexIdPlan, L: RuleLowering, ms: CandMemoSites | null = null): string {
+  if (r.emptyAlt === undefined) return L.fn(ruleBody(r, ids, L, ms));
   // RdRule.emptyAlt: with no token at all, that alternative alone (SINGLE); else the rule's choice.
   const k = r.emptyAlt;
   const empty = [L.open(r.clean), `${L.ind}${L.ifThen(accCond(r.altForm?.[k], armConj(r.alts[k]!, L.steps), L.steps), L.accept(k))}`, L.fail(r.clean)];
-  return L.fn([`${L.ind}${L.ifThen(L.noTokens, `{\n${empty.join('\n')}\n${L.ind}}`)} else {\n${ruleBody(r, ids, L).join('\n')}\n${L.ind}}`]);
+  return L.fn([`${L.ind}${L.ifThen(L.noTokens, `{\n${empty.join('\n')}\n${L.ind}}`)} else {\n${ruleBody(r, ids, L, ms).join('\n')}\n${L.ind}}`]);
 }
 // ── A LONGEST list's alternatives that begin alike: the common prefix parsed once ──
 // Alternatives a..b of a LONGEST list whose steps begin with the same prefix P are, tried in turn
@@ -2555,6 +2557,61 @@ export function altShares(r: RdRule): AltShare[] {
   }
   return out;
 }
+// ── The candidate failure memo (candmemo.algo.ts): which candidates are its sites ──
+// A SITE is a candidate whose failure the engine keeps for the parse run, keyed by (site, start,
+// context word): a later try of the same candidate at the same token fails at once, its look extent
+// folded. Without it a candidate that fails after a sub-parse, followed by a sibling over the same
+// tokens, makes each nesting level parse the rest again (`x = c ? (a = c ? (a = …) : 1) : 1`, the
+// arrow arm then the parenthesized one: 2^n). Sites: a LONGEST rd frame's candidates (an AltShare
+// group is one, its first arm's), a Pratt NUD frame's bracket / sequence / capped arms, and the leds
+// of a token that has two or more (a failed led arm is followed by its sibling; a single led's
+// failure ends the loop), never a re-bind led (rbLed keeps its own memo); and only a candidate that
+// can fail after a sub-parse (a rule call before its last step): one that fails on its first tokens
+// or in its last call costs no re-parse that the memo could save. Every printer and the recovery
+// interpreter read these ids (one numbering: the memo's keys must agree where interpreted frames
+// call native ones).
+export type CandMemoSites = { alt: (number | null)[]; nud: (number | null)[]; led: (number | null)[] };
+const callsRule = (s: Step): boolean => s.t === 'rule' || s.t === 'ruleBp' || (s.t === 'tok' && s.hole !== undefined) || stepKids(s).some(callsRule);
+const memoSiteSteps = (steps: readonly Step[]): boolean => steps.slice(0, -1).some(callsRule);
+const CAND_MEMO = new WeakMap<object, { n: number; of: Map<string, CandMemoSites> }>();
+/** The candidate memo's sites of every rule (by name), and their count. */
+export function candMemoSites(ir: Pick<ParserIR, 'rules'>): { n: number; of: Map<string, CandMemoSites> } {
+  const old = CAND_MEMO.get(ir.rules);
+  if (old) return old;
+  let n = 0;
+  const of = new Map<string, CandMemoSites>();
+  const id = (ok: boolean) => (ok ? n++ : null);
+  for (const r of ir.rules) {
+    if (r.kind === 'rd') {
+      const longest = !r.predictive && r.alts.length > 1;
+      const shares = longest ? altShares(r) : [];
+      const inGroup = new Map(shares.flatMap((g) => g.arms.map((i) => [i, g] as const)));
+      const alt = r.alts.map((a, i) => {
+        if (!longest) return null;
+        // (a group's members are sites together: printed as one candidate, its first arm's id)
+        const g = inGroup.get(i);
+        return id(g ? g.arms.some((j) => memoSiteSteps(guardedSteps(r.altGuard[j]!, r.alts[j]!))) : memoSiteSteps(guardedSteps(r.altGuard[i]!, a)));
+      });
+      of.set(r.name, { alt, nud: [], led: [] });
+      continue;
+    }
+    const nud = r.nudOrder.map((a) => {
+      switch (a.kind) {
+        case 'bracket': return id(memoSiteSteps(r.nudBrackets[a.index]!.steps));
+        case 'seq': return id(memoSiteSteps(guardedSteps(r.nudSeqGuard[a.index]!, r.nudSeqs[a.index]!)));
+        case 'capped': return id(memoSiteSteps(guardedSteps(r.nudCappedGuard[a.index]!, r.nudCapped[a.index]!.steps)));
+        default: return null;
+      }
+    });
+    const firsts = new Map<string, number>();
+    for (const b of r.leds) firsts.set(b.first, (firsts.get(b.first) ?? 0) + 1);
+    const led = r.leds.map((b, i) => id((firsts.get(b.first) ?? 0) > 1 && (r.ledRebind[i] ?? null) === null && memoSiteSteps(b.steps)));
+    of.set(r.name, { alt: [], nud, led });
+  }
+  const out = { n, of };
+  CAND_MEMO.set(ir.rules, out);
+  return out;
+}
 function needLongest(S: StepLowering): NonNullable<StepLowering['longest']> {
   if (S.longest === undefined) throw new Error('portable: this target form does not print a shared prefix\'s longest match (StepLowering.longest)');
   return S.longest;
@@ -2566,7 +2623,7 @@ function shareCond(g: AltShare, S: StepLowering): string {
   const tail = g.mk === null ? longest : S.inPlace('ctx', needMk(S.mk)([...g.mk.map((x) => stepExpr(x, S)), longest].join(' && ')));
   return [...g.pre.map((x) => stepExpr(x, S)), tail].join(' && ');
 }
-function ruleBody(r: RdRule, ids: LexIdPlan, L: RuleLowering): string[] {
+function ruleBody(r: RdRule, ids: LexIdPlan, L: RuleLowering, ms: CandMemoSites | null): string[] {
   // A container arm of a target context (RdRule.altForm) runs its steps inside its accumulator.
   const condAt = (i: number, steps: Step[], S = L.steps) => accCond(r.altForm?.[i], armConj(steps, S), S);
   if (r.predictive) {
@@ -2583,10 +2640,10 @@ function ruleBody(r: RdRule, ids: LexIdPlan, L: RuleLowering): string[] {
     ? [{ by: 'rest', arms: sec.arms.filter((i) => !gone.has(i)) }]
     : [{ by: sec.by, groups: sec.groups.map((g) => ({ key: g.key, arms: g.arms.filter((i) => !gone.has(i)) })) }])));
   const armCond = (i: number) => { const g = shareAt.get(i); return g ? accCond(r.altForm?.[i], shareCond(g, L.steps), L.steps) : condAt(i, guardedSteps(r.altGuard[i]!, r.alts[i]!)); };
-  const arm = (i: number, keyed: boolean) => L.guard(r.altGuard[i]!, keyed, L.cand(d, i, armCond(i)));
+  const arm = (i: number, keyed: boolean) => L.guard(r.altGuard[i]!, keyed, L.cand(d, i, armCond(i), ms?.alt[i] ?? null));
   const needPeek = r.altGuard.some((g) => g !== null);
   const walk = dispatchWalk(d, ids, arm, L.dispatch, true);
-  const frame = [r.pick !== undefined && L.pick !== null ? pickFrame(r, L, walk) : walk, L.closeBest];
+  const frame = [r.pick !== undefined && L.pick !== null ? pickFrame(r, L, walk, ms) : walk, L.closeBest];
   if (r.altCommit === undefined) return [L.openBest(d), ...(needPeek ? [L.peekOpt] : []), ...frame];
   const S = L.commitSteps ?? L.steps;
   const tests = (t: CommitTest) => L.guardConds(commitGuard(r.altGuard[t.arm]!, t));
@@ -2599,12 +2656,12 @@ function ruleBody(r: RdRule, ids: LexIdPlan, L: RuleLowering): string[] {
 
 // A LONGEST frame with RdRule.pick (see markPicks): the pick function's winner built alone, or
 // (no pair live) `walk`, as before.
-function pickFrame(r: RdRule, L: RuleLowering, walk: string): string {
+function pickFrame(r: RdRule, L: RuleLowering, walk: string, ms: CandMemoSites | null): string {
   if (!L.pick) throw new Error(`portable: rule ${r.name} recognizes, then builds (RdRule.pick), and this target does not print that`);
   // The winner is the one candidate built: none is tried after it (every one is Dispatch.final) and
   // none before it, so no tie is compared (none ranked or marked).
   const arms = [...dispatchArms(pickDispatch(r))].sort((x, y) => x - y), d: Dispatch = { ...r.altDispatch, ranked: [], marked: [], final: arms };
-  const cases = arms.map((i) => ({ i, stmt: L.cand(d, i, accCond(r.altForm?.[i], armConj(guardedSteps(r.altGuard[i]!, r.alts[i]!), L.steps), L.steps)) }));
+  const cases = arms.map((i) => ({ i, stmt: L.cand(d, i, accCond(r.altForm?.[i], armConj(guardedSteps(r.altGuard[i]!, r.alts[i]!), L.steps), L.steps), ms?.alt[i] ?? null) }));
   return L.pick.frame(cases, walk);
 }
 // The candidates a live pair leaves in the frame: those whose guard admits a token of some pair's
@@ -2750,11 +2807,11 @@ export type PrattLowering = {
   nudLeaf(i: number): string;                    // the token arm i (after its tests): its node as the best
   nudTpl(i: number, hole: string, cooked: boolean): string;  // arm i's interpolated template, whose holes `hole` parses (cooked: each piece must have a cooked value, PrattRule.nudTplCooked)
   tplCooked: string;                             // the buffered token, a template without substitutions, has a cooked value (else it is recorded as the farthest such failure)
-  nudSeq(i: number, cond: string, closesTail: boolean, cap: NodeCap): string;  // the CANDIDATE frame of a sequence arm
+  nudSeq(i: number, cond: string, closesTail: boolean, cap: NodeCap, site: number | null): string;  // the CANDIDATE frame of a sequence arm; site: its candidate memo site (candMemoSites), null: none
   nudPrefix(i: number): string;                  // the prefix-operator arm
   dispatch: DispatchLowering;
   led: LedGuardLowering;
-  ledArm(i: number, cond: string, form: number, closesTail: boolean, exit: boolean, clean: boolean, capsFromTail: boolean): string;  // led i's block: its node over the left operand, else undone (and the loop left when exit; clean: PrattRule.ledClean, no builder checkpoint); capsFromTail: PrattRule.ledCapsFromTail (matched with the capped flag set, the node returns at once, still capped, with form: as `binary`)
+  ledArm(i: number, cond: string, form: number, closesTail: boolean, exit: boolean, clean: boolean, capsFromTail: boolean, site: number | null): string;  // led i's block: its node over the left operand, else undone (and the loop left when exit; clean: PrattRule.ledClean, no builder checkpoint); capsFromTail: PrattRule.ledCapsFromTail (matched with the capped flag set, the node returns at once, still capped, with form: as `binary`)
   // The call of a led's re-bind (PrattRule.ledRebind): the runtime's one led-with-re-bind function
   // (rebind-family.ts rbLed; its spelling per target, rebindBrackets its bracket ids), the led's
   // condition: the connector, then the call (`open && rbLed(...)`; the connector inline kept the
@@ -2820,7 +2877,7 @@ export function prattTakesBp(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahe
   return nudTakesBp(r) || r.binary.length > 0 || r.postfix.length > 0 || r.prefix.length > 0 || r.ledLbp.some((l) => l !== null) || r.ledRebind.some((x) => x !== null && x !== undefined) || calledAtBp(ir).has(r.name);
 }
 
-export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookaheads' | 'tokens' | 'tpl' | 'elements' | 'identToken' | 'identLike' | 'puncts' | 'gtComps'>, ids: LexIdPlan, L: PrattLowering): string {
+export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookaheads' | 'tokens' | 'tpl' | 'elements' | 'identToken' | 'identLike' | 'puncts' | 'gtComps'>, ids: LexIdPlan, L: PrattLowering, ms: CandMemoSites | null = null): string {
   const cond = (steps: Step[]) => armConj(steps, L.steps);
   const armCond = (i: number, steps: Step[]) => accCond(r.nudForm?.[i], cond(steps), L.steps);
   const tailCap = (fromTail: boolean): NodeCap => (fromTail ? 'tail' : 'none');
@@ -2837,16 +2894,16 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
       case 'bracket': {
         const b = r.nudBrackets[a.index]!;
         const close = r.nudBracketClose[a.index]!;
-        return L.ifAll([...(keyed ? [] : [L.lidIs(lidOf(ids, b.first))]), ...(close !== null ? [L.reachable(lidOf(ids, b.first), lidOf(ids, close))] : [])], L.nudSeq(i, armCond(i, b.steps), r.nudBracketClosesTail[a.index]!, tailCap(r.nudBracketCapsFromTail[a.index]!)));
+        return L.ifAll([...(keyed ? [] : [L.lidIs(lidOf(ids, b.first))]), ...(close !== null ? [L.reachable(lidOf(ids, b.first), lidOf(ids, close))] : [])], L.nudSeq(i, armCond(i, b.steps), r.nudBracketClosesTail[a.index]!, tailCap(r.nudBracketCapsFromTail[a.index]!), ms?.nud[i] ?? null));
       }
       case 'seq': {
         const g = r.nudSeqGuard[a.index]!;
-        return L.ifAll([...(a.capBp !== undefined ? [L.capBelow(a.capBp)] : []), ...L.nudGuard(g, keyed)], L.nudSeq(i, armCond(i, guardedSteps(g, r.nudSeqs[a.index]!)), r.nudSeqClosesTail[a.index]!, tailCap(r.nudSeqCapsFromTail[a.index]!)));
+        return L.ifAll([...(a.capBp !== undefined ? [L.capBelow(a.capBp)] : []), ...L.nudGuard(g, keyed)], L.nudSeq(i, armCond(i, guardedSteps(g, r.nudSeqs[a.index]!)), r.nudSeqClosesTail[a.index]!, tailCap(r.nudSeqCapsFromTail[a.index]!), ms?.nud[i] ?? null));
       }
       case 'capped': {
         const c = r.nudCapped[a.index]!;
         const g = r.nudCappedGuard[a.index]!;
-        return L.ifAll([L.capBelow(c.capBp), ...L.nudGuard(g, keyed)], L.nudSeq(i, armCond(i, guardedSteps(g, c.steps)), false, 'arm'));
+        return L.ifAll([L.capBelow(c.capBp), ...L.nudGuard(g, keyed)], L.nudSeq(i, armCond(i, guardedSteps(g, c.steps)), false, 'arm', ms?.nud[i] ?? null));
       }
       case 'prefix': return L.nudPrefix(i);
     }
@@ -2882,7 +2939,7 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
     const lid = g.key as number;
     const leaves = exits.has(lid) && ledIf(g.members[g.members.length - 1]!.index) === '';
     return { key: lid, idx: ledIdx.get(lid)!, leaves, arms: g.members.map(({ item: b, index: i }, j) =>
-      `${ledIf(i)}${L.ledArm(i, rebinds[i] ?? cond(b.steps), r.ledForm[i]!, r.ledClosesTail[i]! && prattTail(r) !== 'none', exits.has(lid) && j === g.members.length - 1, r.ledClean[i]!, r.ledCapsFromTail[i]!)}`) };
+      `${ledIf(i)}${L.ledArm(i, rebinds[i] ?? cond(b.steps), r.ledForm[i]!, r.ledClosesTail[i]! && prattTail(r) !== 'none', exits.has(lid) && j === g.members.length - 1, r.ledClean[i]!, r.ledCapsFromTail[i]!, ms?.led[i] ?? null)}`) };
   }));
   const postToks = r.postfixToks.length === 0 ? ''
     : L.postfixToks(groupByPreserveOrder(r.postfixToks, (tok) => kidOf(ids, tok)).map((g) => g.key as number)) + (r.postfixTplHole !== undefined ? L.postfixTpl(r.postfixTplHole) : '');
