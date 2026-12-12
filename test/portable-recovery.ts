@@ -379,6 +379,14 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
       const got = r.total([src])[0]!.errors.map((e) => [e[0], e[1], e[2]]);
       if (JSON.stringify(got) !== JSON.stringify(diags)) bad.push(`repair: ${JSON.stringify(src)} gives ${JSON.stringify(got)}, expected ${JSON.stringify(diags)}`);
     }
+    const deep = DEPTH_CASES[c.grammar] ?? [];
+    if (deep.length) r.total(deep.map(([src]) => src)).forEach((t, j) => {
+      const [src, strict, diags] = deep[j]!, what = `depth: ${JSON.stringify(src.slice(0, 12))}… (${src.length} chars)`;
+      const errs = t.errors.map((e) => [e[0], e[1], e[2]]), st = t.strict === null ? null : [t.strict[0], t.strict[1], t.strict[2]];
+      if (t.ok !== (strict === null) || JSON.stringify(st) !== JSON.stringify(strict) || JSON.stringify(errs) !== JSON.stringify(diags)) bad.push(`${what} gives ${t.ok ? 'accepted' : 'rejected'}, strict ${JSON.stringify(st)}, ${JSON.stringify(errs)}; expected ${JSON.stringify(strict)}, ${JSON.stringify(diags)}`);
+      if (r.lexToks && strict !== null && t.cst !== undefined) checkContract(src, (r.lexTotal ?? r.lexToks)(src)!, JSON.parse(t.cst), errs as [number, number, string][], t.steps, t.attempts, r.interp([src], 1 << 30)[0]!.steps,
+        samples, (s) => oracleOut(s).ok, grammar.newline ? /[\n\r]/ : /[\n\r\u2028\u2029]/, bad, () => false, whole, r.lexToks);
+    });
     const scale = SCALE_CASES[c.grammar] ?? [];
     if (scale.length) r.total(scale.map(([, src]) => src)).forEach((t, j) => {
       const [what, src, att, nd, k] = scale[j]!, toks = tokenize(src).length, perTok = t.steps / (toks + 1);
@@ -523,6 +531,34 @@ const DAMAGE_CASES: Record<string, [string, string, number, number, boolean][]> 
     // Unstable: the edit's `}` closes the switch and the switch's own `}` lands in `$error`; a repair
     // as cheap keeps it (`test(x) $error(}) }`): an unedited token changed owner.
     ['switch (a) { default: /re/.test(x); }', 'switch (a) { default: /re/.test(x)} }', 34, 1, false],
+  ],
+};
+
+// The nesting limit (parser-ir.ts DepthPlan: 512 levels, a level an entry of a rule on a cycle of the
+// rule graph), for every runner: [text, the strict error [offset, end, message] (null: accepted), the
+// total parse's diagnostics]. What fails here: a target that overflows its stack again (TS RangeError,
+// a Rust abort, a Go fatal error: the runner's batch dies), a target that counts levels otherwise than
+// the others (another first rejected depth or error token), and an over-limit total parse that breaks
+// the contract (P1-P5, P10: checkContract, TS). The deepest valid text accepted and the shallowest
+// rejected: parentheses take 2 levels each in javascript and typescript, an html element 2 levels.
+const DEEP = 'unexpected nesting: deeper than 512 levels';
+const nest = (pre: string, mid: string, suf: string, n: number): string => pre.repeat(n) + mid + suf.repeat(n);
+const DEPTH_CASES: Record<string, [string, [number, number, string] | null, [number, number, string][]][]> = {
+  javascript: [
+    [nest('(', '1', ')', 254), null, []],
+    [nest('(', '1', ')', 255), [255, 256, DEEP], [[0, 511, DEEP]]],
+    // a broken text past the limit (unclosed): one `$error` over the deep region, the rest parsed
+    [nest('(', '1', '', 300), [255, 256, DEEP], [[0, 300, DEEP]]],
+  ],
+  typescript: [
+    [nest('(', '1', ')', 254), null, []],
+    [nest('(', '1', ')', 255), [255, 256, DEEP], [[0, 511, DEEP]]],
+    [nest('(', '1', '', 300), [255, 256, DEEP], [[0, 300, DEEP]]],
+  ],
+  html: [
+    [nest('<b>', 'x', '</b>', 255), null, []],
+    [nest('<b>', 'x', '</b>', 600), [768, 769, DEEP], [[0, 4201, DEEP]]],
+    [nest('<b>', 'x', '', 600), [768, 769, DEEP], [[0, 1801, DEEP]]],
   ],
 };
 

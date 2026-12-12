@@ -197,6 +197,15 @@ const CTX_EDITS: EditScenario[] = CTX_DOCS.map((init) => ({ init, batches: ctxEd
 // Documents for the exhaustive one-character edits (above the edit sessions): template holes, and
 // a `/` decided by what follows it.
 const HOLE_EDIT_GRAMMARS = new Set(['javascript', 'typescript']);
+// The nesting limit (parser-ir.ts DepthPlan) across an edit: blocks nested to one under the limit (a
+// block takes 3 levels in javascript, 2 in typescript), then two `if (a)` inserted before them (over
+// the limit: rejected) and taken out again (accepted). What fails here: a reuse row adopted one level
+// deeper whose call's reach (the levels it reached, stored in the row's flags) no longer fits, so the
+// edited document accepts what a fresh parse rejects; and an edit back that does not return to the fresh parse.
+const DEPTH_EDIT: Record<string, { init: string; batches: EditBatch[] }> = Object.fromEntries(([['javascript', 169], ['typescript', 254]] as const).map(([g, n]) => {
+  const ins = 'if (a) if (a) ';
+  return [g, { init: '{ '.repeat(n) + 'x;' + ' }'.repeat(n), batches: [[[0, 0, ins]], [[0, ins.length, '']]] as EditBatch[] }];
+}));
 // Element regions share the frame stack: text, tags, holes, templates in holes, a type-parameter
 // signature decided by lexing its group (an edit can flip it), an attribute string, `</*` outside
 // elements, code children with directives and a dynamic tag (as test/incremental-grammars.ts).
@@ -860,6 +869,17 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
       const malformed = [...MALFORMED_EDITS, { init: 'x = `a`;\ny;', batches: [[[6, 6, '!']], [[5, 5, '\\u{'], [3, 99, '']], [[9, 10, 'z']]] as EditBatch[] }];
       const ms = totalCheck(r, malformed, tb, (i, k) => `malformed edit, session ${i}, batch ${k}`);
       const fl = totalCheck(r, TOTAL_FLAG_SESSIONS, tb, (i, k) => `${TOTAL_FLAG_SESSIONS[i]!.name}, edit ${k}`);
+      // the nesting limit across an edit (DEPTH_EDIT): the total document's states ≡ parseTotal's, the strict Doc's ≡ a fresh parse's
+      {
+        const de = DEPTH_EDIT[c.grammar]!;
+        const states = totalCheck(r, [de], tb, (_, k) => `nesting limit, edit ${k}`)[0]!;
+        const texts = de.batches.reduce((acc, b) => [...acc, applyEdits(acc[acc.length - 1]!, [b])], [de.init]);
+        const want = [false, true, false];
+        states.forEach((st, k) => { if ((st.g.length > 0) !== want[k]) tb.push(`nesting limit, edit ${k}: ${st.g.length} diagnostics, expected ${want[k] ? 'the limit\'s' : 'none'}`); });
+        const edited = r.editBatch(de.batches.map((_, k) => JSON.stringify({ init: de.init, batches: de.batches.slice(0, k + 1) })), false);
+        const fresh = r.batch(texts.slice(1));
+        edited.forEach((e, k) => { if (e.ok !== fresh[k]!.ok || e.cst !== fresh[k]!.cst || e.ok !== !want[k + 1]) tb.push(`nesting limit, strict Doc, edit ${k + 1}: ${e.ok ? 'accepted' : 'rejected'}, a fresh parse ${fresh[k]!.ok ? 'accepts' : 'rejects'}${e.ok && fresh[k]!.ok ? ' (another tree)' : ''}`); });
+      }
       // each session's edits leave a flagged token, and the typed-and-deleted ones end with none
       TOTAL_FLAG_SESSIONS.forEach((f, i) => fl[i]!.slice(1).forEach((st, k) => {
         const open = st.d.length > 0 || unknownChar(st), want = !(f.name.endsWith('deleted') && k === f.batches.length - 1);
