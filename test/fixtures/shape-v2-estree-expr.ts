@@ -440,6 +440,8 @@ export const estreeExprShape = defineShape(javascript, {
       using: node('VariableDeclaration', { declarations: bindings, kind: iff(present('awaitKeyword'), c('await using'), c('using')) }),
     },
     Statement: { ...STATEMENTS, expr: node('ExpressionStatement', { expression: sequence, directive: iff(and(inh('prologue'), syn('directive')), syn('stringBody', 'first'), absent) }) },
+    // A template hole's Expression (a comma list): its one operand, or a SequenceExpression.
+    Expression: { expr: sequence },
     Block: { brace: record({ body: child('stmt') }) },
     // A binding: an identifier or a pattern.
     Binding: { seq: node('VariableDeclarator', { id: target('name'), init: orNull('value') }) },
