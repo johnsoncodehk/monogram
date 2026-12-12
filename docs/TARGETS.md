@@ -206,7 +206,9 @@ register moves at the lexer loop's merges, not element work.
 - Nesting limit: every target refuses input nested deeper than 145 levels (`DEPTH_LIMIT`,
   src/ir/parser-ir.ts) with the diagnostic `unexpected nesting: deeper than 145 levels`, the same
   verdict and position in TS, Go and Rust, strict, total and incremental; the total parse makes the
-  over-deep region one `$error`. The limit is what keeps a parse inside the native stack, and the
+  over-deep region one `$error`, from where the scope that went too deep begins to the next token,
+  past the text already found too deep, where a top-level element parses within the limit; it costs
+  about what a parse under the limit costs per token (no text is probed twice). The limit is what keeps a parse inside the native stack, and the
   stack it needs is: TS, node's default stack; Go, its own growing stack; Rust, **2 MB in an
   optimised build** (a spawned thread's default) and **about 8 MB in a debug build** (opt-level
   0, cargo's dev and test profiles: no stack slot is shared, so frames are several times larger).
