@@ -12,7 +12,7 @@
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasBoundedArms, hasAltShares, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasBoundedArms, hasBracketCells, hasAltShares, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -237,7 +237,7 @@ ${goLibFn(`accS${w}`, `func (p *${recv}) accS() bool { p.acc &^= (p.acc >> 1) & 
 let goLibUses = new Set<string>();
 const GO_LIB_DEPS: Record<string, string[]> = {
   sepByR: ['matchLitR'], sepByCR: ['matchLitR'], altLitR: ['matchLitR'], nllBlockedW: ['headLeafTextW'],
-  follow: ['closeAt', 'followIn'], followIn: ['inTokenSet'], starInR: ['ahead'], starInCR: ['ahead'], ctxWord: ['inCtxWords'], ahead: ['inTokenSet'], secondIn: ['inTokenSet'], matchComp: ['gtOp'],
+  follow: ['closeAt', 'followIn'], followIn: ['inTokenSet'], closeAt: ['bmAt', 'bmScan'], closesBefore: ['bmAt', 'bmScan'], bmScan: ['bmAt', 'bmPut', 'bmNoneOk', 'bmNoneSet'], starInR: ['ahead'], starInCR: ['ahead'], ctxWord: ['inCtxWords'], ahead: ['inTokenSet'], secondIn: ['inTokenSet'], matchComp: ['gtOp'],
   star: ['reset'], starIn: ['ahead', 'reset'], starInL: ['ahead'], starInC: ['ahead'], opt: ['reset'],
   sepBy: ['reset', 'matchLit'], sepByL: ['matchLit'], sepByC: ['matchLit'], altLit: ['matchLit'],
   starInW: ['ahead'], starInLW: ['ahead'], starInCW: ['ahead'],
@@ -1372,14 +1372,14 @@ function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean, backOutside =
 \tpos, maxLook int
 \tpeekEnd int // one past the token of the latest peek (see back)
 \tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)
-${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.container ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${memoFieldsGo(ir)}}
+${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.container ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${hasBracketCells(ir) ? '\tbm, bmLog []int32 // the bracket matches\' cells and the ones written since bmOpen (cursor.algo.ts bmAt)\n\tbmNone int // the shortest token count a -1 cell was written over (bmOpen: none yet)\n' : ''}${memoFieldsGo(ir)}}
 ${memoHelpersGo(ir)}
 func (p *cursor) peek() *Tok {
 \tp.peekEnd = p.pos + 1
 \tif p.pos < len(p.toks) { return &p.toks[p.pos] }
 \treturn nil
 }
-${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES)) || ((f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore') && goNeed(f)))}
+${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES)) || ((f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan') && goNeed(f)))}
 ${goLibFn('ahead', `func (p *cursor) ahead(k int, is bool) bool { t := p.peek(); return (t != nil && inTokenSet(k, t)) == is }
 `)}${goLibFn('ctxWord', `// ctxWord: whether the next token is a word the context in force reserves; outside every context it reads nothing.
 func (p *cursor) ctxWord() bool { if p.ctx&${ctxWordBits(ir)} == 0 { return false }; t := p.peek(); return t != nil && inCtxWords(p.ctx, t) }
@@ -1387,6 +1387,23 @@ func (p *cursor) ctxWord() bool { if p.ctx&${ctxWordBits(ir)} == 0 { return fals
 func (p *cursor) secondIn(k int) bool { i := p.pos + 1; if i >= p.maxLook { p.maxLook = i + 1 }; return i < len(p.toks) && inTokenSet(k, &p.toks[i]) }
 `)}${goLibFn('followIn', `// followIn: whether token i is in tokenSets[k] (the bracket check's follow, cursor.algo.ts).
 func (p *cursor) followIn(k int, i int) bool { return inTokenSet(k, &p.toks[i]) }
+`)}${goLibFn('bmOpen', `// bmOpen: the bracket matches' cells opened over the tokens (cursor.algo.ts bmAt): the ones the last
+// parse wrote cleared, so it costs what that parse found, not the token count. A cursor made afresh
+// is given its workspace's cells (none for a parse with no workspace) and opens them.
+func (p *cursor) bmOpen() { for _, j := range p.bmLog { p.bm[j] = 0 }; p.bmLog = p.bmLog[:0]; p.bmNone = 0x7fffffff }
+`)}${goLibFn('bmAt', `func (p *cursor) bmAt(i int) int { if i < len(p.bm) { return int(p.bm[i]) }; return 0 }
+`)}${goLibFn('bmPut', `func (p *cursor) bmPut(i int, v int) {
+\tif i >= len(p.bm) {
+\t\tn := max(i+1, len(p.toks), 2*len(p.bm))
+\t\tg := make([]int32, n)
+\t\tcopy(g, p.bm)
+\t\tp.bm = g
+\t}
+\tif p.bm[i] == 0 { p.bmLog = append(p.bmLog, int32(i)) }
+\tp.bm[i] = int32(v)
+}
+`)}${goLibFn('bmNoneOk', `func (p *cursor) bmNoneOk() bool { return len(p.toks) <= p.bmNone }
+`)}${goLibFn('bmNoneSet', `func (p *cursor) bmNoneSet() { if len(p.toks) < p.bmNone { p.bmNone = len(p.toks) } }
 `)}func (p *cursor) offAt(i int) int { if i < len(p.toks) { return int(p.toks[i].Off) }; return 0 }
 ${goLibFn('matchComp', `func (p *cursor) matchComp(lid uint16) bool {
 \tif p.peek() == nil { return false }
@@ -3036,7 +3053,7 @@ function emitDocWithGo(
 // group's table and adopts from the document's (old) for the edit given (the tokens kept before it,
 // the first new token after it, its deltas); the tree, whether the text parsed, the nodes reused.
 func (d *DocWith) parseW(old bool, prefix, sufStart, tokDelta, byteDelta int) (int32, bool, int) {
-\tp := &parserW{cursor: cursor{toks: d.tk}, src: d.text, b: d.b, drops: dropsOf(d.b)}
+\tp := &parserW{cursor: cursor{toks: d.tk}, src: d.text, b: d.b, drops: dropsOf(d.b)}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}
 \t_, rec := d.b.(Shifter)
 \tvar fr spanned
 \tvar pok bool
@@ -3086,7 +3103,7 @@ func (b *CstBuilder) Shift(h int32, byteDelta, tokDelta int) int32 {
 
   const parseWithToksW = `
 func parseWithToksW(text string, tk []Tok, b Builder) (h int32, ok bool) {
-	p := &parserW{cursor: cursor{toks: tk}, src: text, b: b, drops: dropsOf(b), scratch: nil}
+	p := &parserW{cursor: cursor{toks: tk}, src: text, b: b, drops: dropsOf(b), scratch: nil}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}
 	fr, pok := p.parse${entry}W()
 	recordToks(b, p.toks)
 	if !pok || p.pos != len(p.toks) {
@@ -3466,7 +3483,7 @@ func runW(src string, b Builder${recovery ? ', total bool' : ''}) (*parserW, spa
 \tp := &w.w
 \ttoks, err := lexInto(src, toksOf(b), &w.lex${recovery ? ', total' : ''})
 \tif err != nil${recovery ? ` && ${hardLexTest(!!ir.indent, 'err.Kind', '==') === null ? '!total' : `(!total || ${hardLexTest(!!ir.indent, 'err.Kind', '==')})`}` : ''} { return p, spanned{}, false, err }
-\t*p = parserW{cursor: cursor{toks: toks}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}
+\t*p = parserW{cursor: cursor{toks: toks${hasBracketCells(ir) ? ', bm: p.bm, bmLog: p.bmLog' : ''}}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}
 \tfr, ok := p.parse${ir.entry}W()
 \trecordToks(b, p.toks)
 ${recovery ? '\tif err != nil { return p, fr, ok, err }\n' : ''}\treturn p, fr, ok, nil
@@ -4265,7 +4282,7 @@ type TotalAlign struct {
 }
 // begin readies the workspace p for toks with b.
 func (p *parserW) begin(src string, toks []Tok, b Builder) {
-	*p = parserW{cursor: cursor{toks: toks}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}
+	*p = parserW{cursor: cursor{toks: toks${hasBracketCells(ir) ? ', bm: p.bm, bmLog: p.bmLog' : ''}}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}
 	recordToks(b, p.toks)
 }
 // runToks: the entry rule over toks with b, in the workspace p: runW's parse after its lex (the
@@ -4926,7 +4943,7 @@ func (p *engine) parse(src string, t []Tok) int32 {
 \tp.src = src
 \tp.toks = t
 \tp.pos = 0
-\tp.lookReset()
+\tp.lookReset()${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}
 ${opts.recovery && tplCookedUsed(ir) ? '\tp.tfEnd, p.tq = 0, 0\n' : ''}${SITES ? `\t// A parse that adopts (reuse sites: p.ob) keeps the arena: the old tree's nodes are adopted where they
 \t// are, and the baseline stays that of the last parse afresh.
 \tif p.ob == nil { p.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.liveFor = 0 }; p.scratch = p.scratch[:0]; p.tn = 0

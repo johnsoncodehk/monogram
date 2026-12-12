@@ -88,8 +88,14 @@ const GUARDS: { test: string; index: string; past?: true }[] = [
   { test: 'j < toks.length', index: 'j' },                 // _opLid: the tokens a '>' composes with
   { test: 'save < toks.length', index: 'save' },           // branch / finishNodeW: an empty node's offset
   { test: 'i >= toks.length', index: 'i', past: true },    // matchLitR / matchTokR (src/ir/cursor.algo.ts)
-  { test: 'i < toks.length', index: 'i' },                 // closeAt / follow: the bracket check's scan (src/ir/cursor.algo.ts)
+  { test: 'i < toks.length', index: 'i' },                 // follow: the token after the close (src/ir/cursor.algo.ts)
+  { test: 'i < lim', index: 'i' },                         // bmScan: the bracket check's scan (src/ir/cursor.algo.ts)
 ];
+// The bracket matches' cells (cursor.algo.ts bmAt) compare the stream's LENGTH with a kept match (a capped
+// stream reads one at or past its end as none), with the stream a -1 was written over, and size the
+// cells: no token is read. A cell's answer is the scan's, whose reads a follow step notes through the
+// token after the close (guarded above), so the extent is the scan's. Only these functions may read it.
+const LENGTH_ONLY = ['bmPut', 'bmNoneOk', 'bmNoneSet', 'bmScan', 'closeAt'];
 // `toks[i]`: the re-bind's candidate scan (_rebind), over tokens below the greedy operand's end,
 // which that operand consumed, and closesBefore (a bounded arm's test), over tokens below the best
 // candidate's end, which it examined: within the extent already, so they need no note; and the
@@ -109,7 +115,14 @@ function oracleSource(lib: string): string {
   let engine = lib.slice(a, b);
   if (!engine.includes(GUARDS[0]!.test)) throw new Error('oracle: peek\'s guard not found');
   for (const g of GUARDS) engine = engine.split(g.test).join(`${g.past ? '!' : ''}_saw(${g.index})`);
-  const left = engine.match(/\btoks(\.length|\[[^\]]*\])/g) ?? [];
+  for (const f of LENGTH_ONLY) {
+    const at = engine.indexOf(`\nfunction ${f}(`);
+    if (at < 0) continue;
+    const end = engine.indexOf('\n}\n', at);
+    engine = engine.slice(0, at) + engine.slice(at, end).split('toks.length').join('_toksLen()') + engine.slice(end);
+  }
+  engine += '\nfunction _toksLen(): number { return toks.length; }';
+  const left = (engine.slice(0, engine.lastIndexOf('\nfunction _toksLen')).match(/\btoks(\.length|\[[^\]]*\])/g) ?? []);
   const stray = left.filter((x) => !READS.has(x));
   if (stray.length) throw new Error(`oracle: unguarded token-array access in the parse engine: ${[...new Set(stray)].join(', ')}`);
   const reruns = `const n = ${head === null ? `${iter}()` : `(e.head ? ${head} : ${iter})()`};`;

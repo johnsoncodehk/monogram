@@ -7,7 +7,7 @@
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasBoundedArms, hasAltShares, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasBoundedArms, hasBracketCells, hasAltShares, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -1846,7 +1846,7 @@ function siteEnd(st: SiteDoc, accepted: boolean): number {
 ` : ''}${recovery ? `let _eok = false;   // the last runW: its entry rule matched (rejectOf)
 ` : ''}function runW<H>(builder: Builder<H>): H | null {
   pos = 0;
-  lookReset();${recovery && tplCookedUsed(ir) ? '\n  _tf = -1;' : ''}
+  lookReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${recovery && tplCookedUsed(ir) ? '\n  _tf = -1;' : ''}
   _builder = builder;
   _n = 0;
   ${sites ? `_tn = 0;
@@ -2456,6 +2456,19 @@ function inCtxWords(t: Tok): boolean {
 }` : `function ctxWord(): boolean { return false; }`}
 ${hasFollowSteps(ir) ? `// Whether token i is in set k (the bracket check's follow, cursor.algo.ts).
 function followIn(k: number, i: number): boolean { return inSet(k, toks[i]!); }
+` : ''}${hasBracketCells(ir) ? `// The bracket matches' cells (cursor.algo.ts bmAt), kept from parse to parse: bmOpen clears the
+// ones the last parse wrote (_bmLog), so opening costs what that parse found, not the stream's length.
+// _bmNone: the shortest stream a -1 cell was written over.
+let _bm = new Int32Array(0), _bmLog: number[] = [], _bmNone = 0x7fffffff;
+function bmOpen(): void { for (let j = 0; j < _bmLog.length; j++) _bm[_bmLog[j]!] = 0; _bmLog.length = 0; _bmNone = 0x7fffffff; }
+function bmAt(i: number): number { return i < _bm.length ? _bm[i]! : 0; }
+function bmPut(i: number, v: number): void {
+  if (i >= _bm.length) { const g = new Int32Array(Math.max(i + 1, toks.length, 2 * _bm.length)); g.set(_bm); _bm = g; }
+  if (_bm[i] === 0) _bmLog.push(i);
+  _bm[i] = v;
+}
+function bmNoneOk(): boolean { return toks.length <= _bmNone; }
+function bmNoneSet(): void { if (toks.length < _bmNone) _bmNone = toks.length; }
 ` : ''}// Whether the token after the current one is in set k (a longest-match candidate's SECOND guard).
 function secondIn(k: number): boolean {
   maxLook = Math.max(maxLook, pos + 2);
@@ -2537,7 +2550,7 @@ let _src = '';
 let _busy = false;
 function _enter(): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time'); _busy = true;${SITES ? ' _rec = false; _ob = null;' : ''} }
 function peek(): Tok | null { peekEnd = pos + 1; return pos < toks.length ? toks[pos] : null; }
-${emitCursorFamily(tsLowering, (f) => ((f !== 'follow' && f !== 'closeAt') || hasFollowSteps(ir)) && (f !== 'closesBefore' || hasBoundedArms(ir)))}
+${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)))}
 ${tplCookedUsed(ir) ? `${recovery ? `// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and the
 // backslash it refused at (rejectDiag reads them).
 let _tf = -1, _tq = 0;
@@ -2758,7 +2771,7 @@ export function parseInterpreted<H>(src: string, builder: Builder<H>, depth: num
   toks = ts;
   if (_tab_rt.length === 0) _tab_rt = unpackInts(_TABS_rt);
   pos = 0;
-  lookReset();
+  lookReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}
   _builder = builder;
   _n = 0;
   _rmarks = [];

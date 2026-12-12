@@ -72,25 +72,90 @@ export function adjacent(): bool {
 // @method
 export declare function followIn(set: int, i: idx): bool;
 
+/* The matches found, kept over one token stream (each target keeps the cells; where it keeps them from
+   one parse to the next, its parse entries clear the ones the last parse wrote: bmOpen). A recovering
+   parse runs one candidate at one bracket many times over (each attempt, each native-first call), and
+   a scan over a bracket's span finds every pair inside it, so no span is scanned twice. A cell per
+   token: 0 not known, m + 1 the open bracket there closes at token m, -1 no token of the stream closes
+   it, and while a scan runs -(j + 3) an open still unclosed inside the unclosed open j (-2: inside
+   none). A match is a fact of the tokens up to it, so it holds for every read of the stream and of a
+   prefix of it (the mixfix re-bind's capped stream), which reads a match at or past its end as none.
+   A -1 is a fact of the stream's length: it holds while toks is no longer than every stream a -1 was
+   written over (bmNoneOk; bmNoneSet before writing one). An answer from a cell is the answer the scan
+   gives, so what a caller records from it (follow's look extent) is what it records from the scan. */
+// @method @reads
+export declare function bmAt(i: idx): int;
+// @method
+export declare function bmPut(i: idx, v: int): void;
+// @method @reads
+export declare function bmNoneOk(): bool;
+// @method
+export declare function bmNoneSet(): void;
+
+// The scan from the open bracket at pos (literal id `open`, no answer in its cell) over the tokens
+// below lim: the token that closes it, or lim when none below lim does. Every pair it passes is kept,
+// a pair already kept is stepped over whole, and the opens left unclosed where the scan reaches the
+// end of the stream are kept as closed by none (an open inside one that nothing closes: the same).
+// @method
+export function bmScan(open: lid, close: lid, lim: idx): idx {
+  let top: int = pos;
+  bmPut(pos, 0 - 2);
+  let i: idx = pos + 1;
+  let found: idx = lim;
+  while (i < lim) {
+    let l: lid = toks[i].lid;
+    let next: idx = i + 1;
+    if (l === open) {
+      let v: int = bmAt(i);
+      if (v > 0) {
+        next = lim;
+        if (v - 1 < lim) next = v;
+      } else {
+        if (v === 0 - 1 && bmNoneOk()) {
+          next = lim;
+        } else {
+          bmPut(i, 0 - top - 3);
+          top = i;
+        }
+      }
+    } else {
+      if (l === close) {
+        let up: int = 0 - bmAt(top) - 3;
+        bmPut(top, i + 1);
+        if (top === pos) {
+          found = i;
+          next = lim;
+        }
+        top = up;
+      }
+    }
+    i = next;
+  }
+  if (found < lim) return found;
+  let none: int = 0;
+  if (lim === toks.length) {
+    none = 0 - 1;
+    bmNoneSet();
+  }
+  while (top >= 0) {
+    let up2: int = 0 - bmAt(top) - 3;
+    bmPut(top, none);
+    top = up2;
+  }
+  return lim;
+}
+
 // The index of the token that closes the bracket at pos (its literal id `open` there): the first
 // later token where the count of `open` and `close` ids returns to zero; the token count when none does.
 // @method
 export function closeAt(open: lid, close: lid): idx {
-  let i: idx = pos + 1;
-  let depth: int = 1;
-  while (i < toks.length) {
-    let l: lid = toks[i].lid;
-    if (l === open) {
-      depth = depth + 1;
-    } else {
-      if (l === close) {
-        depth = depth - 1;
-        if (depth === 0) return i;
-      }
-    }
-    i = i + 1;
+  let v: int = bmAt(pos);
+  if (v > 0) {
+    if (v - 1 < toks.length) return v - 1;
+    return toks.length;
   }
-  return i;
+  if (v === 0 - 1 && bmNoneOk()) return toks.length;
+  return bmScan(open, close, toks.length);
 }
 
 // The follow step `follow(open, close, set)` before an `open` step whose closed contents and `close`
@@ -116,22 +181,11 @@ export function follow(open: lid, close: lid, set: int): bool {
 }
 
 // RULE (2)'s test: whether the bracket at pos (`open` there) closes at a token m with m + 1 < end.
-// It reads only tokens below end - 1: where the best so far ends at `end`, all of them examined.
+// A scan reads only tokens below end - 1: where the best so far ends at `end`, all of them examined.
 // @method
 export function closesBefore(open: lid, close: lid, end: idx): bool {
-  let i: idx = pos + 1;
-  let depth: int = 1;
-  while (i + 1 < end) {
-    let l: lid = toks[i].lid;
-    if (l === open) {
-      depth = depth + 1;
-    } else {
-      if (l === close) {
-        depth = depth - 1;
-        if (depth === 0) return true;
-      }
-    }
-    i = i + 1;
-  }
-  return false;
+  let v: int = bmAt(pos);
+  if (v > 0) return v < end;
+  if (v === 0 - 1 && bmNoneOk()) return false;
+  return bmScan(open, close, end - 1) + 1 < end;
 }
