@@ -29,7 +29,7 @@
 //   [export] declare function f(p: ty, …): ret;     an extern (the target prints it)
 //   [export] function f(p: ty, …): ret { … }        a function; ret: void | ty | [ty, …]
 //   `//` lines directly above a function: its doc; a last line of @tags sets flags
-//   (@inline @cold @method @reads). `//` lines in a body: a printed comment statement.
+//   (@inline @cold @rare @method @reads). `//` lines in a body: a printed comment statement.
 //   `/* … */`: a note in the source only.
 // Statements: let x: ty = e; let [a, b] = f(…); x = e; f(…); if/else; while; return [e];
 //   if ($.flag) … (resolved at instantiation); let x: ty = $when($.flag, e) (x exists only there).
@@ -63,7 +63,7 @@ export interface Template {
 export class AlgoTsError extends Error {}
 
 const PRELUDE = './algo-ts-prelude.ts';
-const TAGS = ['inline', 'cold', 'method', 'reads'] as const;
+const TAGS = ['inline', 'cold', 'rare', 'method', 'reads'] as const;
 const TYS = new Set(['int', 'lid', 'depth', 'pos', 'idx', 'bool', 'str', 'meta', 'tok', 'edit', 'toks']);
 const TOK_INTS = new Set<string>(['off', 'end', 'kid', 'lid', 'fl'] satisfies TokInt[]);
 const BIN: Record<string, BinOp> = { '||': 'or', '&&': 'and', '===': 'eq', '!==': 'ne', '<': 'lt', '<=': 'le', '>': 'gt', '>=': 'ge', '<<': 'shl', '>>': 'shr', '+': 'add', '-': 'sub' };
