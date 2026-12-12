@@ -662,7 +662,7 @@ const rsPrattInit = (ir: ParserIR): string => (rsNeed('pratt_state') ? ` capped:
 const rsFinBind = (): string => (rsNeed('span_tok') ? 'let (h, off, present)' : 'let r');
 const rsFinSpanned = (): string => (rsNeed('span_tok') ? rsSpanned('h', 'off', 'tok_start as u32', 'present') : rsSpanned('r.0', 'r.1', 'tok_start as u32', 'r.2'));
 const rsLt = (): string => (rsNeed('src') ? "'a, " : '');
-const rsParserInit = (src: string): string => `${rsNeed('memo') ? ' mm: Vec::new(), mm_toks: (0, 0), pk_epoch: 0, pk_depth: 0,' : ''}${rsNeed('ctx') ? ' ctx: 0,' : ''}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}${rsNeed('tpl_far') ? ' tf: -1, tq: 0,' : ''}${sitesRs() ? ' st: Sites::new(),' : ''}`;
+const rsParserInit = (src: string): string => `${rsNeed('memo') ? ' mm: Vec::new(), mm_toks: (0, 0), pk_epoch: 0, pk_depth: 0,' : ''}${rsNeed('rbm') ? ' rbm: Vec::new(), rbm_depth: 0, rbm_epoch: 0, rbm_cap: 0,' : ''}${rsNeed('ctx') ? ' ctx: 0,' : ''}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}${rsNeed('tpl_far') ? ' tf: -1, tq: 0,' : ''}${sitesRs() ? ' st: Sites::new(),' : ''}`;
 const rsSpanned = (h: string, off: string, tok: string, present: string): string =>
   `Spanned { h${h === 'h' ? '' : `: ${h}`},${rsNeed('span_off') ? ` off${off === 'off' ? '' : `: ${off}`},` : ''}${rsNeed('span_tok') ? ` tok_start: ${tok},` : ''} present${present === 'present' ? '' : `: ${present}`} }`;
 // (`mut`: a list with a candidate after which another may be tried moves them past a winner.)
@@ -2224,10 +2224,11 @@ function rdRule(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, rec = false, entry =
 }
 // A NUD that matched nothing: the state its frame leaves when no arm won (prattRule's nudClose).
 const nudFailRs = (): string => `return self.${rsLib('nud_none')}();`;
-// The mixfix operand re-bind (rebind-family.ts, the one `rb_scan`): each led that has one is a site,
+// The mixfix operand re-bind (rebind-family.ts, the one `rb_led`): each led that has one is a site,
 // its four steps (connector, operand, L2, the rest) the cases of `rb_step`. The engine's part: a mark
 // is mark() as four ints; the cap is the tail split off for the operand's call, then appended back
-// (linear in the tail, on the failure path only).
+// (linear in the tail, on the failure path only); rb_led's memo cell (token, site) is 5 i32 of rbm,
+// grown when a cell is first written (on the failure path only), zeros where nothing is kept.
 const RB_SITES = new WeakMap<LexIdPlan, Map<string, number>>();
 function rbSite(ids: LexIdPlan, steps: string[]): number {
   let m = RB_SITES.get(ids);
@@ -2278,12 +2279,21 @@ ${ir.rules.filter((r): r is PrattRule => r.kind === 'pratt' && demandLids(r, ids
 function rebindRuntimeRs(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms): string {
   if (!hasRebind(ir)) return '';
   const sites = [...(RB_SITES.get(ids) ?? new Map<string, number>()).keys()].map((k) => JSON.parse(k) as string[]);
+  const n = sites.length;
   return `
     fn rb_mark(&mut self) -> (isize, isize, isize, isize) { let m = self.${rsLib('mark')}(); (m.pos as isize, m.sb as isize, m.ck.0 as isize, m.ck.1 as isize) }
     fn rb_reset(&mut self, p: isize, s: isize, c: isize, e: isize) { self.reset(Mark { pos: p as usize, sb: s as usize, ck: (c as usize, e as usize) }); }
     fn rb_pos(&mut self) -> isize { self.pos as isize }
     fn rb_tok_lid(&mut self, i: isize) -> isize { self.toks[i as usize].lid as isize }
     fn rb_capped(&mut self, led: isize, i: isize, d: isize) -> bool { let mut tail = self.toks.split_off(i as usize); let ok = self.rb_step(led, 1, d); self.toks.append(&mut tail); ok }
+    fn rbm_get(&mut self, led: isize, i: isize, f: isize) -> isize { let at = ((i * ${n} + led) * 5 + f) as usize; if at < self.rbm.len() { self.rbm[at] as isize } else { 0 } }
+    fn rbm_put(&mut self, led: isize, i: isize, f: isize, v: isize) {
+        let at = ((i * ${n} + led) * 5 + f) as usize;
+        if at >= self.rbm.len() { self.rbm.resize((at + 1).max(self.rbm.len() * 2).max(${n * 5 * 64}), 0); }
+        self.rbm[at] = v as i32;
+    }
+    fn rbm_clear(&mut self) { self.rbm.fill(0); }
+    fn rb_ctx(&mut self) -> isize { ${hasCtxSteps(ir) ? `self.${rsLib('ctx')} as isize` : '0'} }
     fn rb_step(&mut self, led: isize, k: isize, _d: isize) -> bool {
         match led * 4 + k {
 ${sites.flatMap((st, i) => st.map((c, k) => `            ${i * 4 + k} => ${c},`)).join('\n')}
@@ -2395,18 +2405,16 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
       when: (mask, val) => `self.ctx & ${mask} == ${val}`,
       ifAll: (parts) => (parts.length ? `if ${parts.join(' && ')} ` : ''),
     },
-    ledArm: (i, cond, form, closes, exit, clean, rebind, capsFromTail) => {
+    ledArm: (i, cond, form, closes, exit, clean, capsFromTail) => {
       const top = T ? 'lt' : 'sb', push = T ? '' : `
                 self.scratch.push(left.h);`;
       const won = `{ ${finK(`led${i}`)}${capsFromTail ? ` if self.capped { self.form = ${form}; return ${ret}; }` : ''} form = ${form};${closes ? ' tail_closed = true;' : ''} continue; }`;
       return `{
                 let led_save = self.pos; let ${top} = self.scratch.len();${clean ? '' : ' let ck = self.b.checkpoint();'}${push}
                 if ${cond} ${won}
-                self.back(led_save); self.scratch.truncate(${top});${clean ? '' : ' self.b.restore(ck);'}${rebind ? `${push}
-                if ${rebind} ${won}
-                self.scratch.truncate(${top});` : ''}${exit ? ' break;' : ''}
+                self.back(led_save); self.scratch.truncate(${top});${clean ? '' : ' self.b.restore(ck);'}${exit ? ' break;' : ''}
             }`; },
-    rebind: (p) => `self.rb_scan(${rbSite(ids, [p.open, p.operand, p.sep, p.rest])}, ${p.sepLid}, 0)`,
+    rebind: (p) => `${p.open} && self.rb_led(${rbSite(ids, [p.open, p.operand, p.sep, p.rest])}, ${p.sepLid}, 0)`,
     opRow: `            let row = ${rowAt('t.lid')};`,
     // on the row's dense led index (cases 1..k): a jump table whatever the lids
     ledSwitch: (cases) => `            match row >> ${OP_ROW.ledShift} {
@@ -2907,6 +2915,7 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
   rsMacroUses = new Set();
   rsLibUses = new Set();
   if (ir.memo?.length) rsLib('memo');
+  if (hasRebind(ir)) rsLib('rbm');
   if (tplCookedUsed(ir)) rsLib('tpl_cooked');
   // the farthest refused piece is read only by the strict error of total parsing (reject_diag)
   if (tplCookedUsed(ir) && recovery) rsLib('tpl_far');
@@ -3382,7 +3391,13 @@ ${SHAPE_RS ? 'pub ' : '' /* the public Doc::parse returns a Parser (rustc privat
     mm: Vec<i32>,
     mm_toks: (usize, usize),
     pk_epoch: i32,
-    pk_depth: i32,` : ''}
+    pk_depth: i32,` : ''}${rsNeed('rbm') ? `
+    /// rb_led's memo (rebind-family.ts): 5 per (token, site); its calls open, the epoch of the
+    /// outermost, the capped operands open.
+    rbm: Vec<i32>,
+    rbm_depth: isize,
+    rbm_epoch: isize,
+    rbm_cap: isize,` : ''}
     b: B,
     scratch: Vec<B::H>,${sitesRs() ? `
     /// Reuse sites (parser-ir.ts SitePlan): the row table, which the recording forms write (a document's parse).
@@ -3968,6 +3983,9 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
       // Out of line only: `#[cold]` on the identifier escape scanners moved lex_from's register layout
       // (+0.2% to +0.4% lexer instructions on real inputs, profile runs 45034540295 / 45035043707).
       ...(f.cold ? ['#[inline(never)]'] : []),
+      // `rare`: #[cold] on rb_led kept the Pratt loop's engine pointer in a register (without it the
+      // loop reloaded it from the stack: +1.9% instructions on checker.ts, profile run 48934476886).
+      ...(f.rare ? ['#[cold] #[inline(never)]'] : []),
       `fn ${f.name}(${[...(f.method ? [f.reads ? '&self' : '&mut self'] : []), ...(SHAPE_RS && rsIsPlanFn(f.name) ? ['s: &[Slot]'] : []), ...f.params.map((p) => `${p.mut ? 'mut ' : ''}${p.name}: ${p.type}`)].join(', ')})${f.rets.length === 0 ? '' : ` -> ${f.rets.length === 1 ? f.rets[0] : `(${f.rets.join(', ')})`}`} {`,
       ...rsBlock(f.body),
       '}',
@@ -4320,7 +4338,7 @@ ${REC_ROWS_RS ? `    // The reuse table under the interpreter (a document's reco
     fn en_tn(&self) -> isize { self.p.st.tn as isize }
     fn en_mark_tn(&self, k: isize) -> isize { self.marks[k as usize].2 as isize }
     fn en_rows_down(&mut self, lo: isize, mid: isize) { if self.p.st.rec { self.p.st.rows_down(lo as usize, mid as usize); } }
-${hasRebind(ir) ? '    fn en_rb(&mut self, d: isize) { self.p.st.rb += d; }\n' : ''}    fn en_iter(&mut self, ${iterBody === '' ? '_p' : 'p'}: isize) -> bool {${iterBody === '' ? '' : `
+${hasRebind(ir) ? '    fn en_rb(&mut self, d: isize) { self.p.st.rb += d; }\n    fn en_tn_cut(&mut self, t: isize) { self.p.st.tn = t as usize; }\n' : ''}    fn en_iter(&mut self, ${iterBody === '' ? '_p' : 'p'}: isize) -> bool {${iterBody === '' ? '' : `
         if !self.p.st.rec { return false; }
         let (m, tn0) = (self.p.mark(), self.p.st.tn);
         self.p.look_reset();
@@ -4342,7 +4360,7 @@ ${hasRebind(ir) ? '    fn en_rb(&mut self, d: isize) { self.p.st.rb += d; }\n' :
     fn en_tn(&self) -> isize { 0 }
     fn en_mark_tn(&self, _k: isize) -> isize { 0 }
     fn en_rows_down(&mut self, _lo: isize, _mid: isize) {}
-${hasRebind(ir) ? '    fn en_rb(&mut self, _d: isize) {}\n' : ''}    fn en_iter(&mut self, _p: isize) -> bool { false }
+${hasRebind(ir) ? '    fn en_rb(&mut self, _d: isize) {}\n    fn en_tn_cut(&mut self, _t: isize) {}\n' : ''}    fn en_iter(&mut self, _p: isize) -> bool { false }
     fn en_run(&mut self, _r: isize, _set: isize, _lim: isize) {}
 `}    fn en_rm(&self, i: isize) -> isize { self.rm[i as usize] }
     fn en_rm_set(&mut self, i: isize, v: isize) { self.rm[i as usize] = v; }

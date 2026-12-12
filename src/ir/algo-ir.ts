@@ -174,6 +174,9 @@ export interface Param { name: string; ty: Ty; ref?: boolean; take?: boolean }
 // (cursor.algo.ts). A lowering may ask its compiler to inline it, or splice it into its call sites at generation time (`spliceInline`).
 // `cold`: called only on a path normal input does not take (an error); a lowering keeps it out of
 // line.
+// `rare`: called from a hot loop on a branch the loop seldom takes (a mixfix led in a Pratt loop);
+// a lowering keeps it out of line and may tell its compiler the branch is unlikely, so the loop's
+// registers are allocated for its common path (Rust: `#[cold]`).
 // `extern`: a signature only; the target prints the function itself (a runtime routine whose
 // data or spelling is the target's), so `printFns` skips it.
 // `method`: a function of the target's engine (a receiver the lowering names: the state a family
@@ -181,7 +184,7 @@ export interface Param { name: string; ty: Ty; ref?: boolean; take?: boolean }
 // printed and called as the lowering spells a method; a method calls any function, a non-method
 // only non-methods. `reads`: a method that only reads the engine (it calls only such methods), so
 // another method's argument may call it (Rust: `&self`, which a `&mut self` call's argument may borrow).
-export interface Fn { name: string; doc: string; params: Param[]; ret: Ty[]; body: Stmt[]; inline?: boolean; cold?: boolean; extern?: boolean; method?: boolean; reads?: boolean }
+export interface Fn { name: string; doc: string; params: Param[]; ret: Ty[]; body: Stmt[]; inline?: boolean; cold?: boolean; rare?: boolean; extern?: boolean; method?: boolean; reads?: boolean }
 export type CodeRange = [number, number];
 // A field of the engine a family's methods read and write directly (`eng` / `setEng`): its state
 // that every target keeps under one name (the parser's position, token list, look extent). The
@@ -387,7 +390,7 @@ export interface Lowering {
     // value calls a family function (for a lowering whose language has no multiple return values
     // and stores them where a nested call could overwrite them). Go and Rust ignore it.
     return(vals: string[], fn: { name: string; ret: Ty[]; calls: boolean }): Lines;
-    fn(s: { name: string; params: { name: string; type: string; mut?: boolean }[]; rets: string[]; retTys: Ty[]; doc: string[]; body: Lines; inline: boolean; cold: boolean; method: boolean; reads: boolean }): string;
+    fn(s: { name: string; params: { name: string; type: string; mut?: boolean }[]; rets: string[]; retTys: Ty[]; doc: string[]; body: Lines; inline: boolean; cold: boolean; rare: boolean; method: boolean; reads: boolean }): string;
   };
   // A local int or bool may be declared without its type where the target infers the one it
   // would print: a bool, or an int whose value is no literal (a literal's type is the target's
@@ -1011,6 +1014,7 @@ class Printer implements Cx {
       body: this.block(f.body, 1),
       inline: f.inline === true,
       cold: f.cold === true,
+      rare: f.rare === true,
       method: f.method === true,
       reads: f.reads === true,
     });
