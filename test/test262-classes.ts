@@ -100,11 +100,17 @@ const WE_ACCEPT: CauseClass[] = [
     match: (t) => inDir(t, /^test\/language\/asi\//) || says(t, /\[no LineTerminator here\]|LineTerminator between|line terminator between|newline (may not|between|before)|followed by a line ?terminator|throw \\n/i),
   },
   {
+    id: 'accept/spread-as-expression', direction: 'we-accept', verdict: 'grammar-bug',
+    title: '`...` before an expression outside an argument list or an array / object literal',
+    why: '`var af = ...x => x;`, `...x;`: SpreadElement and `... AssignmentExpression` occur only in Arguments, ArrayLiteral and ObjectLiteral (PropertyDefinition), never as an expression of their own. The grammar lists `[\'...\', $]` among the operand forms of every expression.',
+    match: (t) => says(t, /ArrowParameters : BindingIdentifier[\s\S]*Includes \.\.\.rest/),
+  },
+  {
     id: 'accept/rest-element-shape', direction: 'we-accept', verdict: 'grammar-bug',
     title: 'a rest element with an initializer, a trailing comma, or a follower',
     why: '`function f(...a = 1) {}`, `function f(...a,) {}`, `var [...a, b] = c`, `({...a,} = b)` in binding position: FunctionRestParameter and BindingRestElement are `... BindingIdentifier | ... BindingPattern`, last, with no Initializer and no comma after.',
     // `arrowparameters-cover-no-duplicates-*` name BindingRestElement in their refinement chain but test duplicate names (duplicate-bindings)
-    match: (t) => says(t, /RestParameter does not support an initializer|Rest element .*may not be followed|rest parameter.*(initializer|trailing comma)|FunctionRestParameter is followed by a trailing comma|BindingRestElement|Rest parameter cannot be followed|Includes \.\.\.rest/i) && !says(t, /No duplicates/i),
+    match: (t) => says(t, /RestParameter does not support an initializer|Rest element .*may not be followed|rest parameter.*(initializer|trailing comma)|FunctionRestParameter is followed by a trailing comma|BindingRestElement|Rest parameter cannot be followed/i) && !says(t, /No duplicates/i),
   },
   {
     id: 'accept/using-binding-pattern', direction: 'we-accept', verdict: 'grammar-bug',
