@@ -11,7 +11,7 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | rule alternatives | 17 | 2 | 3 | 0 | 12 | 14 |
 | NUD arms | 3 | 0 | 0 | 0 | 3 | 3 |
 | LED connectors | 3 | 3 | 0 | 0 | 0 | 3 |
-| inline choice | 97 | 49 | 0 | 48 | 0 | 51 |
+| inline choice | 95 | 47 | 0 | 48 | 0 | 49 |
 | star | 63 | 62 | 0 | 1 | 0 | 41 |
 | opt | 84 | 54 | 0 | 30 | 0 | 54 |
 | sep | 46 | 7 | 0 | 39 | 0 | 0 |
@@ -144,14 +144,13 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 ### Prop
 
-- Prop (9 alternatives):
-  - `*`: two tokens: committed to generatorMethod (#4) (takes a mark: it can fail after `'*'`)
+- Prop (10 alternatives):
+  - `*`: two tokens: committed to generatorMethod (#5) (takes a mark: it can fail after `'*'`)
   - `...`: one token: committed to spread (#0) (takes a mark: it can fail after `'...'`)
   - <Template>, <Regex>, <Decorator>, <$templateHead>, <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
-  - two tokens (pairs): accessor (#1) at `get`, `set` only before '['|BigInt|BinaryNumber|HexNumber|Ident|LegacyNumber|…4; asyncGeneratorMethod (#2) at `async` only before '*'; asyncMethod (#3) at `async` only before '['|BigInt|BinaryNumber|HexNumber|Ident|LegacyNumber|…4
-  - two tokens (SECOND): accessor (#1) only before '['|BigInt|BinaryNumber|HexNumber|Ident|LegacyNumber|…4; asyncGeneratorMethod (#2) only before '*'; asyncMethod (#3) only before '['|BigInt|BinaryNumber|HexNumber|Ident|LegacyNumber|…4; generatorMethod (#4) only before '['|BigInt|BinaryNumber|HexNumber|Ident|LegacyNumber|…4
-  - longest match: a candidate frame (a mark per new best) at `[`, every token of a kind no case names, over accessor (#1), asyncGeneratorMethod (#2), asyncMethod (#3), method (#5), init (#6), computedList (#7) and 1 more
-- Prop / accessor: `alt(('get') MemberName '(' ')' \| ('set') MemberName '('…`: one token; takes a mark: branch 0: it can fail after `('get')`; branch 1: it can fail after `('set')`
+  - two tokens (pairs): getter (#1) at `get` only before '['|BigInt|BinaryNumber|HexNumber|Ident|LegacyNumber|…4; setter (#2) at `set` only before '['|BigInt|BinaryNumber|HexNumber|Ident|LegacyNumber|…4; asyncGeneratorMethod (#3) at `async` only before '*'; asyncMethod (#4) at `async` only before '['|BigInt|BinaryNumber|HexNumber|Ident|LegacyNumber|…4
+  - two tokens (SECOND): getter (#1) only before '['|BigInt|BinaryNumber|HexNumber|Ident|LegacyNumber|…4; setter (#2) only before '['|BigInt|BinaryNumber|HexNumber|Ident|LegacyNumber|…4; asyncGeneratorMethod (#3) only before '*'; asyncMethod (#4) only before '['|BigInt|BinaryNumber|HexNumber|Ident|LegacyNumber|…4; generatorMethod (#5) only before '['|BigInt|BinaryNumber|HexNumber|Ident|LegacyNumber|…4
+  - longest match: a candidate frame (a mark per new best) at `[`, every token of a kind no case names, over getter (#1), setter (#2), asyncGeneratorMethod (#3), asyncMethod (#4), method (#6), init (#7) and 2 more
 - Prop / asyncGeneratorMethod: `sep(Param, ',')`: by attempt
 - Prop / asyncMethod: `sep(Param, ',')`: by attempt
 - Prop / generatorMethod: `sep(Param, ',')`: by attempt
@@ -537,7 +536,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - ClassMember / member: `alt('constructor' '(' sep(Param, ',') ')' Block \| many(…`: by attempt; takes a mark: branch 0: it can fail after `'constructor'`; branch 1: it can fail after `many(DecoratorExpr)`
 - ClassMember / member: `sep(Param, ',')`: by attempt
 - ClassMember / member: `alt(('static') &{'*'\|'['\|BigInt\|BinaryNumber\|…6})`: one token; takes a mark: branch 0: it can fail after `('static')`
-- ClassMember / member: `alt(alt(alt(('accessor') sameLine) &{'*'\|'['\|BigInt\|Bin…`: by attempt; takes a mark: branch 0: it can fail after `alt(alt(('accessor') sameLine) &{'*'\|'[…`; branch 1: it can fail after `alt(alt(('async') sameLine) &{'*'\|'['\|B…`; branch 2: it can fail after `'*'`; branch 3: it can fail after `alt(alt(alt('get' !{'*'}) &{'*'\|'['\|Big…`; branch 4: it can fail after `MemberName`
+- ClassMember / member: `alt(alt(alt(('accessor') sameLine) &{'*'\|'['\|BigInt\|Bin…`: by attempt; takes a mark: branch 0: it can fail after `alt(alt(('accessor') sameLine) &{'*'\|'[…`; branch 1: it can fail after `alt(alt(('async') sameLine) &{'*'\|'['\|B…`; branch 2: it can fail after `'*'`; branch 3: it can fail after `alt(alt('get' !{'*'}) &{'*'\|'['\|BigInt\|…`; branch 4: it can fail after `alt(alt('set' !{'*'}) &{'*'\|'['\|BigInt\|…`; branch 5: it can fail after `MemberName`
 - ClassMember / member: `alt(alt(('accessor') sameLine) &{'*'\|'['\|BigInt\|BinaryN…`: one token; takes a mark: branch 0: it can fail after `alt(('accessor') sameLine)`
 - ClassMember / member: `alt(('accessor') sameLine)`: one token; takes a mark: branch 0: it can fail after `('accessor')`
 - ClassMember / member: `opt('=' Expr)`: one token; takes a mark: it can fail after `'='`
@@ -548,7 +547,6 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - ClassMember / member: `sep(Param, ',')`: by attempt
 - ClassMember / member: `sep(Param, ',')`: by attempt
 - ClassMember / member: `sep(Param, ',')`: by attempt
-- ClassMember / member: `alt(alt(alt('get' !{'*'}) &{'*'\|'['\|BigInt\|BinaryNumber…`: one token; takes a mark: branch 0: it can fail after `alt(alt('get' !{'*'}) &{'*'\|'['\|BigInt\|…`; branch 1: it can fail after `alt(alt('set' !{'*'}) &{'*'\|'['\|BigInt\|…`
 - ClassMember / member: `alt(alt('get' !{'*'}) &{'*'\|'['\|BigInt\|BinaryNumber\|…6})`: one token; takes a mark: branch 0: it can fail after `alt('get' !{'*'})`
 - ClassMember / member: `alt('get' !{'*'})`: one token; takes a mark: branch 0: it can fail after `'get'`
 - ClassMember / member: `alt(alt('set' !{'*'}) &{'*'\|'['\|BigInt\|BinaryNumber\|…6})`: one token; takes a mark: branch 0: it can fail after `alt('set' !{'*'})`

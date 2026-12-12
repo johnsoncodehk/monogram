@@ -51,7 +51,7 @@ const FUNCTION_BODIES: Record<string, Record<string, string>> = {
   Declaration: Object.fromEntries(FUNCTIONS.map((a) => [a, 'body'])),                                                                 // a nested declaration
   Decl: { exportDefault: 'body' },
   Statement: { if_: 'body', labelled: 'body' },                                                                                     // a plain function in an `if` clause (Annex B) or after a label                                        // declarations, `export default function`
-  Prop: Object.fromEntries(['accessor', 'asyncGeneratorMethod', 'asyncMethod', 'generatorMethod', 'method'].map((a) => [a, 'body'])),   // object methods / accessors
+  Prop: Object.fromEntries(['getter', 'setter', 'asyncGeneratorMethod', 'asyncMethod', 'generatorMethod', 'method'].map((a) => [a, 'body'])),   // object methods / accessors
   ClassMember: { member: 'body' },                                                                                              // constructor, methods, accessors
 };
 const prologue = (init: Term) => thread(init, 'p', and(v('p'), syn('directive', 'stmt')));
@@ -219,15 +219,16 @@ const computedKey: Term = match(armOf('key'), { computed: c(true) }, c(false));
 const objectProperty = (value: Term, f: { kind?: Term; method?: boolean; shorthand?: boolean; key?: Term; computed?: Term } = {}): Term => node('Property', {
   method: c(f.method ?? false), shorthand: c(f.shorthand ?? false), computed: f.computed ?? computedKey, key: f.key ?? child('key'), value, kind: f.kind ?? c('init'),
 });
-/** A method's or accessor's function: from its `(` to its body. */
-const methodFunction = (generator: boolean, isAsync: boolean): Term => node('FunctionExpression', {
-  id: c(null), expression: c(false), generator: c(generator), async: c(isAsync), params: child('parameter'), body: blockOf('body'),
+/** A method's or accessor's function: from its `(` to its body (a getter has no parameter). */
+const methodFunction = (generator: boolean, isAsync: boolean, params: Term = child('parameter')): Term => node('FunctionExpression', {
+  id: c(null), expression: c(false), generator: c(generator), async: c(isAsync), params, body: blockOf('body'),
 }, { from: 'paren', to: 'body' });
 const spreadOrRest = (argument: string): Term => node(iff(inPattern, c('RestElement'), c('SpreadElement')), { argument: child(argument) });
 const PROP_RULES: ShapeSpec['rules'] = {
   Prop: {
     spread: spreadOrRest('argument'),
-    accessor: objectProperty(methodFunction(false, false), { kind: text('kind') }),
+    getter: objectProperty(methodFunction(false, false, list()), { kind: text('kind') }),
+    setter: objectProperty(methodFunction(false, false), { kind: text('kind') }),
     asyncGeneratorMethod: objectProperty(methodFunction(true, true), { method: true }),
     asyncMethod: objectProperty(methodFunction(false, true), { method: true }),
     generatorMethod: objectProperty(methodFunction(true, false), { method: true }),
@@ -266,15 +267,16 @@ const classNode = (type: string, id: Term, span?: { from: string; to: string }):
   node(type, { id, superClass: orNull('superClass'), body: classBody }, span);
 const classId: Term = iff(present('name'), idOf('name'), c(null));
 const elementStatic: Term = present('staticWord');
-const methodDefinition = (kind: Term, generator: boolean, isAsync: boolean): Term => node('MethodDefinition', {
-  static: elementStatic, computed: computedKey, key: child('key'), kind, value: methodFunction(generator, isAsync),
+const methodDefinition = (kind: Term, generator: boolean, isAsync: boolean, params?: Term): Term => node('MethodDefinition', {
+  static: elementStatic, computed: computedKey, key: child('key'), kind, value: methodFunction(generator, isAsync, params),
 });
 const methodKind: Term = iff(and(not(elementStatic), syn('constructorName', 'key')), c('constructor'), c('method'));
 /** The element after its decorators (no ECMAScript: acorn rejects every file with one, so they are not read) and `static`. */
 const classElement: Term = branch('member', {
   async: branch('form', { generatorMethod: methodDefinition(methodKind, true, true), method: methodDefinition(methodKind, false, true) }),
   generatorMethod: methodDefinition(methodKind, true, false),
-  accessor: methodDefinition(text('kind'), false, false),
+  getter: methodDefinition(text('kind'), false, false, list()),
+  setter: methodDefinition(text('kind'), false, false),
   named: branch('tail', {
     method: methodDefinition(methodKind, false, false),
     field: node('PropertyDefinition', { static: elementStatic, computed: computedKey, key: child('key'), value: orNull('value') }),
@@ -447,7 +449,7 @@ export const estreeExprShape = defineShape(javascript, {
     // A binding: an identifier or a pattern.
     Binding: { seq: node('VariableDeclarator', { id: target('name'), init: orNull('value') }) },
     // A `using` declaration's binding: an identifier only (LexicalBinding[~Pattern]).
-    UsingBinding: { seq: node('VariableDeclarator', { id: target('name'), init: orNull('value') }) },
+    UsingBinding: { seq: node('VariableDeclarator', { id: branch('name', { ident: idOf('ident') }), init: orNull('value') }) },
     CatchParameter: { ident: idOf('ident'), bindingPattern: child('bindingPattern') },
     ...PARAM_RULES,
     ...PATTERN_RULES,

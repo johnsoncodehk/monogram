@@ -488,14 +488,15 @@ const DecoratorExpr = rule(() => [
 
 // ── Expressions ──
 
-// An accessor's head up to its body (15.4 MethodDefinition): `get ClassElementName ( )` takes no
-// parameter, `set ClassElementName ( PropertySetParameterList )` exactly one FormalParameter (no rest,
-// no trailing comma), so `get a(p) {}`, `set a() {}`, `set a(...p) {}`, `set a(p, q) {}` have no parse.
-// The parameter is plain (reset), as the body.
-const accessorHead = (get: Element, set: Element) => alt(
-  [field('kind', get), field('key', MemberName), field('paren', '('), ')'],
-  [field('kind', set), field('key', MemberName), field('paren', '('), fnCtx.plain(not('...'), field('parameter', Param)), ')'],
-);
+// Accessors (15.4 MethodDefinition): `get ClassElementName ( )` takes no parameter, `set
+// ClassElementName ( PropertySetParameterList )` exactly one FormalParameter (no rest, no trailing
+// comma), so `get a(p) {}`, `set a() {}`, `set a(...p) {}`, `set a(p, q) {}` have no parse. Parameter
+// and body are plain (reset). `get` / `set` is the word each caller reads (a class member's
+// `memberWord`, an object literal's alternation).
+const accessorArms = (get: Element, set: Element) => [
+  arm('getter', field('kind', get), field('key', MemberName), field('paren', '('), ')', fnCtx.plain(field('body', Block))),
+  arm('setter', field('kind', set), field('key', MemberName), field('paren', '('), fnCtx.plain(not('...'), field('parameter', Param)), ')', fnCtx.plain(field('body', Block))),
+];
 
 const Prop = rule(() => {
   // ( … ) { … }, params+body routed to a [Await]/[Yield] family (see memTail); the
@@ -503,8 +504,9 @@ const Prop = rule(() => {
   const propTail = (ctx: (...items: Element[]) => Element) => [field('paren', '('), sep(ctx(field('parameter', Param)), ','), ')', ctx(field('body', Block))];
   return [
     arm('spread', '...', field('argument', Expr)),
-    // accessor (get/set) — get/set bodies are plain (reset)
-    arm('accessor', accessorHead(alt('get'), alt('set')), fnCtx.plain(field('body', Block))),
+    // accessors; the word is an alternation, as a class member's (a bare keyword before the key reads
+    // to the TextMate generator as a `get NAME` definition, which would paint `for (get of xs)`)
+    ...accessorArms(alt('get'), alt('set')),
     // method, 4-way split on async × generator (each routes params+body to its family)
     // `async [no LineTerminator here] ClassElementName` (15.8 AsyncMethod): `{ async` ⏎ `m() {} }` has no parse.
     arm('asyncGeneratorMethod', 'async', sameLine, '*', field('key', MemberName), ...propTail(fnCtx.asyncGenerator)),
@@ -921,7 +923,7 @@ const memberKinds = [
     arm('method', field('key', MemberName), ...memTail(fnCtx.async)),
   ))),
   arm('generatorMethod', field('asterisk', '*'), field('key', MemberName), ...memTail(fnCtx.generator)),
-  arm('accessor', accessorHead(getWord, setWord), fnCtx.plain(field('body', Block))),
+  ...accessorArms(getWord, setWord),
   // Where `get` / `set` is the accessor keyword it is no name (`get⏎x;` has no derivation; the
   // same-line words cannot end a field before a member start anyway).
   arm('named', not(getSetWord), field('key', MemberName), field('tail', alt(
