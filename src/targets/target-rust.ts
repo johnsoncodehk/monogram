@@ -15,7 +15,7 @@ import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -444,7 +444,13 @@ const preSiteFnsRs = (): string => `
             self.st.site_room(tn0 as isize + 1); self.st.tb[tn0 * ${SITE_W}] = s0 as i32;
             self.st.tn = tn0 + 1;
         }
+        // The nesting limit (target-ts.ts _site): the call gets the levels left, R, in DEPTH_QUANT steps;
+        // the budget it ends with bounds the levels it reached (hq steps: the row's flags).
+        let (b0, rr) = (self.bud, self.bud + self.room);
+        if self.deep_at < 0 { let nb = if rr < ${DEPTH_QUANT} { rr } else { ${DEPTH_QUANT} }; self.bud = nb; self.room = rr - nb; }
         let ok = f(self);
+        let mut hq = 0isize;
+        if self.deep_at < 0 { let h = self.bud; hq = (h + ${DEPTH_QUANT - 1}) >> ${Math.log2(DEPTH_QUANT)}; let nb = if h > b0 { h } else { b0 }; self.bud = nb; self.room = rr - nb; }
         let mut ext = self.look_end(); if self.pos > ext { ext = self.pos; }${SITE_TF_RS ? `
         // Nor has a node whose parse noted a refused template piece (tf at or past its first token)
         // that is the farthest token it examined (ext <= tf + 1): only then can the register decide
@@ -458,7 +464,7 @@ const preSiteFnsRs = (): string => `
                 n => panic!("reuse site: the call left {} children, not one node", n),
             };
             let size = self.st.tn - tn0;
-            self.st.site_row(tn0 as isize, s0 as isize, self.pos as isize, ext as isize, size as isize, off as isize, end as isize, 0, 0, rid, kind);
+            self.st.site_row(tn0 as isize, s0 as isize, self.pos as isize, ext as isize, size as isize, off as isize, end as isize, 0, 0, rid, kind | hq << 2);
             self.st.th[tn0] = h;
         } else { self.st.tn = tn0; }
         self.max_look = if ext > sv { ext } else { sv };
@@ -494,6 +500,8 @@ const preSiteFnsRs = (): string => `
         // (end: the last iteration's end; ext: the furthest look; the rows' coordinates; each block's node
         // pushed as it passes: a block without one (kind 0) pushes none)
         let (mut e, mut end, mut ext) = (r, 0i32, i32::MIN);
+        // (the nesting limit: a row is adopted where its call's reach, hm steps at most, fits the levels left)
+        let (rr, mut hm) = (self.bud + self.room, 0isize);
         ${ENTRY_SITES_RS ? `if ${REC_ROWS_RS ? 'plain && ' : ''}rid == ${ENTRY_GID} && !suf {
             while e < rows {
                 let o = e * ${SITE_W};
@@ -521,7 +529,10 @@ const preSiteFnsRs = (): string => `
             while e < rows {
                 let o = e * ${SITE_W};
                 let (s, en, x, size, key) = (self.st.ob[o], self.st.ob[o + 1], self.st.ob[o + 2], self.st.ob[o + 3], self.st.ob[o + 8]);
-                if e != r && (s != end || key as isize != rid || (!suf && x as isize > prefix)) { break; }${REC_ROWS_RS ? `
+                if e != r && (s != end || key as isize != rid || (!suf && x as isize > prefix)) { break; }
+                let hq = (self.st.ob[o + 9] >> 2 & 31) as isize;
+                if hq * ${DEPTH_QUANT} > rr { break; }
+                if hq > hm { hm = hq; }${REC_ROWS_RS ? `
                 // (a block run of the recovering parse, en_run: the row's look ends more than 2 tokens before the
                 // bar lim, and its first token is in the repetition's guard set)
                 if lim != isize::MAX || set >= 0 {
@@ -549,6 +560,7 @@ const preSiteFnsRs = (): string => `
             }
         }
         if e == r { return false; }
+        if hm * ${DEPTH_QUANT} > self.bud { self.room -= hm * ${DEPTH_QUANT} - self.bud; self.bud = hm * ${DEPTH_QUANT}; }
         let (tn, count) = (self.st.tn, e - r);
         self.st.site_take_rows(r as isize, tn as isize, count as isize);
         self.st.site_adopted(tn as isize, count as isize);
@@ -655,7 +667,7 @@ const rsPrattInit = (ir: ParserIR): string => (rsNeed('pratt_state') ? ` capped:
 const rsFinBind = (): string => (rsNeed('span_tok') ? 'let (h, off, present)' : 'let r');
 const rsFinSpanned = (): string => (rsNeed('span_tok') ? rsSpanned('h', 'off', 'tok_start as u32', 'present') : rsSpanned('r.0', 'r.1', 'tok_start as u32', 'r.2'));
 const rsLt = (): string => (rsNeed('src') ? "'a, " : '');
-const rsParserInit = (src: string): string => `${rsNeed('memo') ? ' mm: Vec::new(), mm_toks: (0, 0), pk_epoch: 0, pk_depth: 0,' : ''}${rsNeed('ctx') ? ' ctx: 0,' : ''}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}${rsNeed('tpl_far') ? ' tf: -1, tq: 0,' : ''}${sitesRs() ? ' st: Sites::new(),' : ''}`;
+const rsParserInit = (src: string): string => ` bud: ${DEPTH_INIT_RS}, room: 0, deep_at: -1,${rsNeed('memo') ? ' mm: Vec::new(), mm_toks: (0, 0), pk_epoch: 0, pk_depth: 0,' : ''}${rsNeed('ctx') ? ' ctx: 0,' : ''}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}${rsNeed('tpl_far') ? ' tf: -1, tq: 0,' : ''}${sitesRs() ? ' st: Sites::new(),' : ''}`;
 const rsSpanned = (h: string, off: string, tok: string, present: string): string =>
   `Spanned { h${h === 'h' ? '' : `: ${h}`},${rsNeed('span_off') ? ` off${off === 'off' ? '' : `: ${off}`},` : ''}${rsNeed('span_tok') ? ` tok_start: ${tok},` : ''} present${present === 'present' ? '' : `: ${present}`} }`;
 // (`mut`: a list with a candidate after which another may be tried moves them past a winner.)
@@ -1882,6 +1894,22 @@ const finRs = (id: number | string, rest: string, p = 'self'): string => (SHAPE_
 // whether it matched (`bool`, in a register); one that fails leaves the stack as it found it. The CST
 // build: the function returns the node (Option<Spanned>, read for its span by the recovery engine and
 // the reuse entry) and the caller pushes it (call_rule).
+// The nesting limit's start (parser-ir.ts DepthPlan.limit; set by rustTarget before printing).
+let DEPTH_INIT_RS = 0;
+// The counted functions of a printed text with their levels (parser-ir.ts DepthPlan; target-ts.ts
+// depthRuntimeTs): each one renamed NAME_d and called by an always-inlined NAME that enters a level,
+// calls it and leaves the level (a Rust body returns by `?` and by its tail expression as well as by
+// `return`: the wrapper leaves the level on all of them).
+function depthRs(ir: ParserIR, text: string): string {
+  const names = new Set(ir.depth.counted.flatMap((x) => [`parse_${x}`, `sparse_${x}`, `rec_${x}`, `${x}_bp`]));
+  return text.replace(/^( {4})fn (\w+)\(&mut self((?:, \w+: [\w<>:]+)*)\) -> ([^{]+?) \{/gm, (m, ind: string, name: string, params: string, ty: string) => {
+    if (!names.has(name)) return m;
+    const args = [...params.matchAll(/, (\w+):/g)].map((a) => a[1]).join(', ');
+    const fail = ty === 'bool' ? 'false' : ty.startsWith('Option<') ? 'None' : null;
+    if (fail === null) throw new Error(`rustTarget: a counted function returns ${ty}: ${name}`);
+    return `${ind}#[inline(always)]\n${ind}fn ${name}(&mut self${params}) -> ${ty} {\n${ind}    self.bud -= 1;\n${ind}    if self.bud < 0 && !self.deep(1) { return ${fail}; }\n${ind}    let r = self.${name}_d(${args});\n${ind}    self.bud += 1;\n${ind}    r\n${ind}}\n${ind}fn ${name}_d(&mut self${params}) -> ${ty} {`;
+  });
+}
 const rsRuleTy = (): string => (SHAPE_RS ? 'bool' : 'Option<Spanned<B::H>>');
 const rsNo = (): string => (SHAPE_RS ? 'false' : 'None');
 const rsPeekOrFail = (p = 'self'): string => (SHAPE_RS ? `let t = match ${p}.peek() { Some(t) => t, None => return false };` : `let t = ${p}.peek()?;`);
@@ -2252,7 +2280,7 @@ ${D.twins.map((t) => `            ${t.k} => self.twin${t.k}(),`).join('\n')}
         }
     }
 ${D.twins.map((t) => `    // twin of arm ${t.arm} of ${t.rule}\n    fn twin${t.k}(&mut self) -> bool { ${demandTwinCond(t, S)} }`).join('\n')}
-${D.rd.map((r) => rdRule(r, ids, ar)).join('\n')}
+${depthRs(ir, D.rd.map((r) => rdRule(r, ids, ar)).join('\n'))}
 ${shared.reparseFamily().split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
     fn twin_form(&mut self, k: isize, p0: isize, stop: isize) -> u8 { if self.reparse_from(p0, stop, k) { self.acc_f } else { 0 } }
     fn dfix(&mut self, q: isize, ok: bool) -> bool {
@@ -2699,7 +2727,7 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
         if B::SUPPORTS_SHIFT { p.st.begin(adopt, prefix, new_n - suffix, new_n as isize - old_n as isize, self.text.len() as isize - old_text.len() as isize, new_n, self.text.len()); }
         // (a builder that cannot move a subtree keeps no table: the plain form)
         match if B::SUPPORTS_SHIFT { p.sparse_${ir.entry}() } else { p.parse_${ir.entry}() } {
-            Some(fr) if p.pos == p.toks.len() => { self.root = Some(fr.root()); }
+            Some(fr) if p.pos == p.toks.len() && p.deep_at < 0 => { self.root = Some(fr.root()); }
             _ => { self.root = None; }
         }
         let live_ok = match (adopt, old_root, self.root) { (true, Some(o), Some(r)) => p.b.live_after(o, r, nb, self.validate), _ => true };
@@ -2710,7 +2738,7 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
         self.b = p.b; self.scratch = p.scratch; doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
 ` : `        let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text')} b: B::default(), scratch: Vec::new() };
         match p.${rsRootCall(ir)}() {
-            Some(fr) if p.pos == p.toks.len() => {
+            Some(fr) if p.pos == p.toks.len() && p.deep_at < 0 => {
                 self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.last_pos = p.pos;
                 self.b = p.b; self.scratch = p.scratch; doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
             }
@@ -2813,7 +2841,7 @@ ${sitesRs() ? `        let n = p.toks.len();
         self.baseline = p.b.arena_len(); self.last_pos = p.pos;
         self.b = p.b; self.scratch = p.scratch; doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
     }` : `        match p.${rsRootCall(ir)}() {
-            Some(fr) if p.pos == p.toks.len() => {
+            Some(fr) if p.pos == p.toks.len() && p.deep_at < 0 => {
                 self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.last_pos = p.pos;
                 self.b = p.b; self.scratch = p.scratch; doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
             }
@@ -2872,7 +2900,7 @@ impl Doc<CstBuilder> {
         let toks = self.b.toks.clone();
         let mut p = Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text')} b: CstBuilder::default(), scratch: Vec::new() };
         match p.${rsRootCall(ir)}() {
-            Some(fr) if p.pos == p.toks.len() => Some((p, fr.root())),
+            Some(fr) if p.pos == p.toks.len() && p.deep_at < 0 => Some((p, fr.root())),
             _ => None,
         }
     }
@@ -2915,6 +2943,7 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
   // The Builder trait's entry methods (validate_entries, entry_meta) and CstBuilder's side of them:
   // the public surface of a grammar with an entry group.
   const api = entrySitesRs();
+  DEPTH_INIT_RS = ir.depth.limit;
   rsMacroUses = new Set();
   rsLibUses = new Set();
   if (ir.memo?.length) rsLib('memo');
@@ -2923,12 +2952,12 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
   if (tplCookedUsed(ir) && recovery) rsLib('tpl_far');
   if (recovery || ir.assignTargets || ir.rules.some((r) => r.kind === 'pratt')) rsLib('pratt_state');
   if (recovery) { for (const m of RECOV_LIB_USES) rsLib(m); ir.forms.buildShared.forEach((b, id) => { if (b) rsLib(`sub_${id}`); }); }
-  const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
+  const ruleFns = depthRs(ir, [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
     if (r.kind === 'pratt') return prattRule(r, ir, ids, ar);
     return rdRule(r, ids, ar);
   }), ...ir.rules.filter((r): r is RdRule => sitesRs() && r.kind === 'rd' && (FLAT_RS ? r.name === ir.entry : SITE_FORMS_RS.rules.has(r.name))).map((r) => rdRule(r, ids, ar, true, ENTRY_SITES_RS && r.name === ir.entry)),
     ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir)),
-    ...ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickFnRs(r, ids))].join('\n\n');
+    ...ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickFnRs(r, ids))].join('\n\n'));
   // before the library: their steps record the combinators they call (rsLib)
   const lookSharedFns = lookFns(ir, ids, ar) + sharedFns(ir, ids, ar);
   // printed inside the library below, but their steps record what they call too: before it
@@ -3379,7 +3408,12 @@ ${SHAPE_RS ? 'pub ' : '' /* the public Doc::parse returns a Parser (rustc privat
     max_look: usize,
     /// One past the token of the latest peek. Between two moves back the position only grows,
     /// so the latest peek is the furthest one since the last move back.
-    peek_end: usize,${rsNeed('pratt_state') ? `
+    peek_end: usize,
+    /// The nesting limit (parser-ir.ts DepthPlan; target-ts.ts depthRuntimeTs): the levels left before
+    /// the slow path (deep), the levels past them, the token where the first entry past the limit began (-1: none).
+    bud: isize,
+    room: isize,
+    deep_at: isize,${rsNeed('pratt_state') ? `
     capped: bool,
     /// Assignment-target form of the node the last nud/bp call returned.
     form: u8,${targetFieldsRs(ir)}
@@ -3409,6 +3443,18 @@ ${SHAPE_RS ? 'pub ' : '' /* the public Doc::parse returns a Parser (rustc privat
 
 ${tokenSetRuntimeRust(ir, ids)}
 impl<${rsLt()}B: Builder> Parser<${rsLt()}B> {
+    /// The slow path of the nesting limit's count (w levels entered, the budget ran out): more budget
+    /// within the limit (a document's site), else past it: nothing entered, every later entry fails.
+    #[cold]
+    #[inline(never)]
+    fn deep(&mut self, w: isize) -> bool {
+        if self.bud + self.room >= 0 { let k = if self.room > ${DEPTH_QUANT} { ${DEPTH_QUANT} } else { self.room }; self.bud += k; self.room -= k; return true; }
+        self.bud += w;
+        if self.deep_at < 0 { self.deep_at = self.pos as isize; self.bud -= ${DEPTH_STICKY}; }
+        false
+    }
+    /// A parse's start (depth 0, nothing past the limit).
+    fn dep_reset(&mut self) { self.bud = ${DEPTH_INIT_RS}; self.room = 0; self.deep_at = -1; }
     #[inline(always)]
     fn peek(&mut self) -> Option<Tok> {
         self.peek_end = self.pos + 1;
@@ -3762,7 +3808,7 @@ pub fn parse_with<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> Option<B
     p.b.lexed(src, &p.toks);` : ''}
     p.scratch.clear();
     let root = match p.${rsRootCall(ir)}() {
-        Some(fr) if p.pos == p.toks.len() => Some(fr.root()),
+        Some(fr) if p.pos == p.toks.len() && p.deep_at < 0 => Some(fr.root()),
         _ => None,
     };
     root
@@ -4208,7 +4254,7 @@ pub fn tokenize<'a>(src: &'a str) -> Result<Vec<Token<'a>>, LexError> {
 fn parse(src: &str) -> Option<(Parser, i32)> {
     let mut p = Parser { toks: lex(src), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('src')} b: CstBuilder::default(), scratch: Vec::new() };
     match p.${rsRootCall(ir)}() {
-        Some(fr) if p.pos == p.toks.len() => Some((p, fr.root())),
+        Some(fr) if p.pos == p.toks.len() && p.deep_at < 0 => Some((p, fr.root())),
         _ => None,
     }
 }
@@ -4368,6 +4414,10 @@ ${verify ? '    fn en_mo_bad(&mut self) { panic!("recovery: a kept outcome of th
     }
     fn en_look_end(&self) -> isize { self.p.look_end() as isize }
     fn en_look_set(&mut self, e: isize) { self.p.max_look = e as usize; self.p.peek_end = 0; }
+    fn en_dep_in(&mut self, w: isize) -> bool { self.p.bud -= w; self.p.bud >= 0 || self.p.deep(w) }
+    fn en_dep_out(&mut self, w: isize) { self.p.bud += w; }
+    fn en_dep_reset(&mut self) { self.p.dep_reset(); }
+    fn en_deep_at(&self) -> isize { self.p.deep_at }
     fn en_win(&mut self, r: isize, c: isize, save: isize, sb: isize) {
         let off = self.p.off_at(save as usize);
         let n = self.p.finish(r as u16, c as usize, off, save as usize);
@@ -4658,7 +4708,7 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
             let ck = p.b.checkpoint();` : ''}
             let fr = p.sparse_${ir.entry}();
             let entry_ok = fr.is_some();
-            let root = match fr { Some(fr) if p.pos == p.toks.len() => Some(fr.root()), _ => None };${REC_ROWS_RS ? `
+            let root = match fr { Some(fr) if p.pos == p.toks.len() && p.deep_at < 0 => Some(fr.root()), _ => None };${REC_ROWS_RS ? `
             if root.is_none() {
                 // The recovering parse records and adopts too, in this parser (its builder holds the old tree an
                 // adopted row's node is in): its table starts again (the strict run's rows are not the tree's).
@@ -4692,7 +4742,7 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
 ` : `            let mut p = Parser { toks: std::mem::take(&mut toks), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text')} b: CstBuilder::default(), scratch: Vec::new() };
             let fr = p.parse_${ir.entry}();
             let entry_ok = fr.is_some();
-            if let Some(fr) = fr { if p.pos == p.toks.len() {
+            if let Some(fr) = fr { if p.pos == p.toks.len() && p.deep_at < 0 {
                 self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.scratch = p.scratch;
                 self.b = p.b; self.b.toks = p.toks;
                 return 0;
@@ -4725,7 +4775,7 @@ pub fn parse_total<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (Option
 /// furthest of every top-level entry's (look_end holds the last one's).
 fn rejected<'a, B: Builder>(p: &Parser<'a, B>, src: &str, entry_ok: bool) -> Diagnostic {
     let look = p.look_end();
-    diagnostic_of(src, reject_diag(&p.toks, p.pos, entry_ok, look${tplCookedUsed(ir) ? ', p.tf, p.tq' : ''}))
+    diagnostic_of(src, reject_diag(&p.toks, p.pos, entry_ok, look${tplCookedUsed(ir) ? ', p.tf, p.tq' : ''}, p.deep_at))
 }
 /// parse()'s error of a text a total lex found an error in: the strict lex's, or the strict parse's
 /// over its tokens (a strict parse that accepts would be a total lex that changed a valid text's
@@ -4738,8 +4788,9 @@ fn strict_in<'a, B: Builder>(p: &mut Parser<'a, B>, lex: &mut LexStacks, src: &s
     }
     p.scratch.clear();
     let ck = p.b.checkpoint();
+    p.dep_reset();
 ${tplCookedUsed(ir) ? '    p.tf = -1;\n' : ''}    let fr = p.parse_${ir.entry}();
-    if fr.is_some() && p.pos == p.toks.len() { panic!("parseTotal: a total lex found an error in a text the strict parse accepts"); }
+    if fr.is_some() && p.pos == p.toks.len() && p.deep_at < 0 { panic!("parseTotal: a total lex found an error in a text the strict parse accepts"); }
     let d = rejected(p, src, fr.is_some());
     p.b.restore(ck);
     p.scratch.clear();
@@ -4779,8 +4830,9 @@ ${hardLexTest(!!ir.indent, 'e.kind', '==') === null ? '' : `    if let Some(e) =
 fn total_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, soft: bool, lexd: Vec<Diagnostic>) -> (Option<B::H>, Vec<Diagnostic>, Option<Diagnostic>, (usize, usize, usize)) {
     p.scratch.clear();
     let ck = p.b.checkpoint();
+    p.dep_reset();
 ${tplCookedUsed(ir) ? '    p.tf = -1;\n' : ''}    let fr = p.parse_${ir.entry}();
-    if let Some(fr) = &fr { if p.pos == p.toks.len() { return (Some(fr.root()), lexd, None, (0, 0, 0)); } }
+    if let Some(fr) = &fr { if p.pos == p.toks.len() && p.deep_at < 0 { return (Some(fr.root()), lexd, None, (0, 0, 0)); } }
     let strict = if soft { None } else { Some(rejected(p, src, fr.is_some())) };
     p.b.restore(ck);
     let (h, errs, w) = recover_toks(p, src, lexd);
@@ -4791,6 +4843,7 @@ fn recover_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, lexd: Vec<Diag
     p.scratch.clear();
     p.pos = 0;
     p.look_reset();
+    p.dep_reset();
     p.capped = false; p.form = 0; p.tail = false; p.ctx = 0;
     let tab_rt: &'static [isize] = TAB_RT.get_or_init(|| unpack_ints(TABS_RT));
     let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), ${measureOn(ir) ? 'mo: Vec::new(), ' : ''}${ir.container ? 'mks: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0 };

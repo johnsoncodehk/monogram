@@ -935,7 +935,111 @@ export type ParserIR = {
   /** The rules whose recognize form keeps its end per position within one outermost live
    *  recognize-then-build frame (see markPicks); absent when no rule has RdRule.pick. */
   memo?: string[];
+  /** The nesting limit (DepthPlan): which rules count a level, and how many levels a parse may hold. */
+  depth: DepthPlan;
 };
+
+// ── THE NESTING LIMIT ──
+// A parse is a recursion of rule functions on the native stack, as deep as the input nests, so
+// deep enough input overflows it (TS throws a RangeError, Rust aborts the process, Go dies near a
+// gigabyte). Every target counts the same levels and refuses past the same limit, so the verdict
+// and its diagnostic are one in every target and build: a LEVEL is one entry of a function of a
+// COUNTED rule, a rule on a cycle of the rule graph (DEPTH_RULES), in every form it is printed in
+// (building, recognizing, recording; a Pratt rule's entry and its binding-power function each), and
+// a parse holds at most `limit` of them at once. The recovery interpreter adds DEPTH_FRAME_WEIGHT
+// per interpreted frame to the same count (recovery-family.ts riFrame). Past the limit the parse
+// fails as a whole (no attempt that went past it matches: the sticky state, each printer's slow
+// path), with the diagnostic DK_DEEP at the token where the first entry past the limit began.
+// Every other function's recursion goes through a counted rule (depthPlan refuses a plan where it
+// does not), so the native stack holds at most `limit` levels' frames, a bounded size per level.
+export type DepthPlan = { limit: number; counted: string[] };
+/** The levels a parse may hold (the measurements behind it: scratch depthb, the deepest of 1,327 real files is 148 and of test262 225). */
+export const DEPTH_LIMIT = 512;
+/** The levels one interpreted frame counts (recovery-family.ts riFrame): its native stack against a native level's (measured: see the landing). */
+export const DEPTH_FRAME_WEIGHT = 4;
+/** A target's sticky offset: added to the budget's deficit past the limit, so that every entry after it fails (far above any depth). */
+export const DEPTH_STICKY = 1 << 24;
+/** A row's bound on the levels its call reached is kept in units of this many levels (reuse-family.ts: the row's flags). */
+export const DEPTH_QUANT = 32;
+// The rule graph: a node per rule and per shared step and lookahead body (each a function of its
+// own in every target), an edge per call a body makes (a rule or binding-power call, a template's
+// hole rule, a lookahead, a shared step, a demand twin's calls from the Pratt rule it re-parses for).
+// The counted rules are every rule on a cycle; a cycle through no rule (lookahead bodies or shared
+// steps calling each other) would be recursion no level counts: refused.
+export function depthPlan(rules: RuleIR[], lookaheads: Alt[], shared: Step[], demand?: DemandIR): DepthPlan {
+  const edges = new Map<string, Set<string>>();
+  const node = (k: string): Set<string> => { let s = edges.get(k); if (s === undefined) edges.set(k, (s = new Set())); return s; };
+  const walk = (from: Set<string>, s: Step, top: boolean): void => {
+    // a shared step is a function of its own (its body walked once, under its node)
+    if (!top && 'share' in s && s.share !== undefined) { from.add(`share:${s.share}`); return; }
+    if (s.t === 'rule' || s.t === 'ruleBp') from.add(`rule:${s.name}`);
+    if (s.t === 'rule' && s.dfix !== undefined) from.add(`rule:${s.dfix}`);
+    if (s.t === 'tok' && s.hole !== undefined) from.add(`rule:${s.hole}`);
+    if (s.t === 'look') from.add(`look:${s.id}`);
+    for (const k of stepKids(s)) walk(from, k, false);
+  };
+  const body = (k: string, steps: Step[]): void => { const from = node(k); for (const s of steps) walk(from, s, false); };
+  const all: RuleIR[] = [...rules, ...(demand?.rd ?? [])];
+  for (const r of all) {
+    const k = `rule:${r.name}`;
+    node(k);
+    for (const b of ruleBodies(r)) body(k, b);
+    if (r.kind === 'pratt') {
+      // a prefix operator's operand and a binary operator's right side are the rule itself
+      if (r.prefix.length > 0 || r.binary.length > 0) node(k).add(k);
+      for (const h of [r.nudTplHole, r.postfixTplHole]) if (h !== undefined) node(k).add(`rule:${h}`);
+    }
+  }
+  for (const t of demand?.twins ?? []) body(`rule:${t.rule}`, t.steps);
+  lookaheads.forEach((b, id) => body(`look:${id}`, b));
+  shared.forEach((s, id) => { const from = node(`share:${id}`); walk(from, s, true); });
+  // Tarjan's strongly connected components (iterative: a grammar's graph is small, but no recursion is the rule here too)
+  const index = new Map<string, number>(), low = new Map<string, number>(), on = new Set<string>(), stack: string[] = [];
+  const onCycle = new Set<string>();
+  let next = 0;
+  for (const root of edges.keys()) {
+    if (index.has(root)) continue;
+    const work: { v: string; it: Iterator<string> }[] = [];
+    const open = (v: string): void => { index.set(v, next); low.set(v, next); next++; stack.push(v); on.add(v); work.push({ v, it: (edges.get(v) ?? new Set<string>()).values() }); };
+    open(root);
+    while (work.length > 0) {
+      const top = work[work.length - 1]!;
+      const nx = top.it.next();
+      if (!nx.done) {
+        const w = nx.value;
+        if (!edges.has(w)) continue;
+        if (!index.has(w)) open(w);
+        else if (on.has(w)) low.set(top.v, Math.min(low.get(top.v)!, index.get(w)!));
+        continue;
+      }
+      work.pop();
+      if (work.length > 0) { const p = work[work.length - 1]!.v; low.set(p, Math.min(low.get(p)!, low.get(top.v)!)); }
+      if (low.get(top.v) === index.get(top.v)) {
+        const comp: string[] = [];
+        for (let w = ''; w !== top.v;) { w = stack.pop()!; on.delete(w); comp.push(w); }
+        if (comp.length > 1 || edges.get(top.v)!.has(top.v)) for (const x of comp) onCycle.add(x);
+      }
+    }
+  }
+  const counted = new Set([...onCycle].filter((x) => x.startsWith('rule:')));
+  // The check: without the counted rules the graph has no cycle (a depth-first search over the rest).
+  const state = new Map<string, 1 | 2>();
+  for (const root of edges.keys()) {
+    if (counted.has(root) || state.has(root)) continue;
+    const work: { v: string; it: Iterator<string> }[] = [{ v: root, it: edges.get(root)!.values() }];
+    state.set(root, 1);
+    while (work.length > 0) {
+      const top = work[work.length - 1]!;
+      const nx = top.it.next();
+      if (nx.done) { state.set(top.v, 2); work.pop(); continue; }
+      const w = nx.value;
+      if (!edges.has(w) || counted.has(w)) continue;
+      if (state.get(w) === 1) throw new Error(`depth limit: ${[...work.map((x) => x.v), w].join(' -> ')} is a cycle through no counted rule, so no level counts its recursion`);
+      if (!state.has(w)) { state.set(w, 1); work.push({ v: w, it: edges.get(w)!.values() }); }
+    }
+  }
+  return { limit: DEPTH_LIMIT, counted: all.filter((r) => counted.has(`rule:${r.name}`)).map((r) => r.name) };
+}
 // passes: every context's pass bit; lastCtx: the pass bits of the contexts that have `last` arms.
 export type AssignTargetsIR = { names: string[]; passes: number; lastCtx: number; demand?: DemandIR };
 // The ON-DEMAND form of a target context (assign-targets.ts planDemand; AssignTargetContext.when):
@@ -1984,7 +2088,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     const f = new Set(group.rules.flatMap((r) => [...concrete.first1({ type: 'ref', name: r })]));
     entrySync = { lits: [...f].filter((x) => !x.startsWith(KIND)), toks: [...f].filter((x) => x.startsWith(KIND)).map((x) => x.slice(KIND.length)) };
   }
-  return { grammarName: grammar.name, entry, tokens, puncts, gtComps, rules, tokenSets, ctxWords, lookaheads, shared, forms, sites, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, tpl, elements, container, newlineCfg, ...(indent ? { indent } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}) };
+  return { grammarName: grammar.name, entry, tokens, puncts, gtComps, rules, tokenSets, ctxWords, lookaheads, shared, forms, sites, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, tpl, elements, container, newlineCfg, ...(indent ? { indent } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}), depth: depthPlan(rules, lookaheads, shared, assignTargets?.demand) };
 }
 
 // The step lists a rule runs: an rd rule's alternatives, a Pratt rule's NUD and LED arms.

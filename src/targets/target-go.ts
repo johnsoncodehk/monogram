@@ -10,7 +10,7 @@
 // slices to saved lengths; the slices keep their capacity across parses (reset to len 0), so a
 // warmed parser allocates ~nothing per parse.
 import { emitCursorFamily } from '../ir/cursor-family.ts';
-import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
@@ -19,6 +19,7 @@ import type { EmitOptions } from './target.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, hasTagRepairs, RM_FAIL, RM_PROBE, RM_SP, RM_ATT, RM_AMAX, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import { ATOM, COMPARISON, findAnyName, stopBytes, isNum, isOpt, isRec, isRecList, recName, type BinOp, type Lowering, unitMask, type MetaInt, type MkMeta, type R, type TokInt, type Ty } from '../ir/algo-ir.ts';
 import { uniIdentPlan, uniLookup } from '../grammar/uni-ident.ts';
+import { depthFunctions, plainValue, valueParts } from './depth-print.ts';
 import { type TextUnits, firstUnit, unitLen } from '../grammar/text-units.ts';
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 
@@ -1363,16 +1364,54 @@ function goRowOpRead(r: PrattRule, ids: LexIdPlan, withEnd: boolean, formLid: bo
 const CURSOR_LOWERING_GO = (): Lowering => goLoweringFor('p', 'cursor');
 // backOutside: whether code outside the cursor calls back (an entry-group grammar's may not: the old entry
 // driver was its one caller in a grammar whose rules never undo).
+// The nesting limit (parser-ir.ts DepthPlan), as the TS target's (target-ts.ts depthRuntimeTs: the
+// budget, the slow path, the reset), on the cursor every engine embeds.
+function depthRuntimeGo(ir: ParserIR): string {
+  return `// deep: the slow path of the nesting limit's count (w levels entered, the budget ran out): more
+// budget within the limit (a document's site), else past it: nothing entered, every later entry fails.
+func (p *cursor) deep(w int) bool {
+\tif p.bud+p.room >= 0 { k := p.room; if k > ${DEPTH_QUANT} { k = ${DEPTH_QUANT} }; p.bud += k; p.room -= k; return true }
+\tp.bud += w
+\tif p.deepAt < 0 { p.deepAt = p.pos; p.bud -= ${DEPTH_STICKY} }
+\treturn false
+}
+// depReset: a parse's start (depth 0, nothing past the limit).
+func (p *cursor) depReset() { p.bud, p.room, p.deepAt = ${ir.depth.limit}, 0, -1 }
+`;
+}
+// The counted functions of a printed text with their levels (depth-print.ts). A returned value with
+// a call in it is kept in locals while the level is left (a block of its own: Go allows one wherever
+// a statement stands); the prologue returns its result type's failure.
+function depthGo(ir: ParserIR, text: string): string {
+  const names = new Set(ir.depth.counted.flatMap((x) => [`parse${x}`, `sparse${x}`, `bp_${x}`, `rec${x}`, `parse${x}W`, `sparse${x}W`, `bpW_${x}`]));
+  const tyOf = (header: string): string => /\)\s*(\([^)]*\)|[^()\s]+)\s*$/.exec(header)![1]!;
+  const fail = (header: string): string => {
+    const ty = tyOf(header);
+    if (ty === 'int32') return '-1';
+    if (ty === 'bool') return 'false';
+    if (ty === '(spanned, bool)') return 'spanned{}, false';
+    throw new Error(`goTarget: a counted function returns ${ty}: ${header}`);
+  };
+  return depthFunctions(text, names, /^func \(p \*\w+\) (\w+)\(/, (header) => `\n\tp.bud--; if p.bud < 0 && !p.deep(1) { return ${fail(header)} }`, (v, header) => {
+    if (plainValue(v)) return `p.bud++; return ${v}`;
+    // (one call of several results: as many names as the function's result type has)
+    const k = Math.max(valueParts(v).length, tyOf(header).startsWith('(') ? 2 : 1);
+    const rs = Array.from({ length: k }, (_, i) => `r${i}_`).join(', ');
+    return `{ ${rs} := ${v}; p.bud++; return ${rs} }`;
+  }, /func\(/).text;
+}
 function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean, backOutside = true): string {
   // The cursor-only recognizers record what they call before the recognize helpers are printed (goLib).
-  const own = `${lookFnsR(ir, ids, CURSOR_GO, true)}${sharedFnsR(ir, ids, CURSOR_GO, true)}${ir.rules.filter((r) => ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r as RdRule, ids, CURSOR_GO, ir) + '\n').join('')}${ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickFnGo(r, ids) + '\n').join('')}`;
+  const own = `${lookFnsR(ir, ids, CURSOR_GO, true)}${sharedFnsR(ir, ids, CURSOR_GO, true)}${depthGo(ir, ir.rules.filter((r) => ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r as RdRule, ids, CURSOR_GO, ir) + '\n').join(''))}${ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickFnGo(r, ids) + '\n').join('')}`;
   return `type cursor struct {
 \ttoks []Tok
 \tpos, maxLook int
 \tpeekEnd int // one past the token of the latest peek (see back)
 \tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)
+\tbud, room, deepAt int // the nesting limit (parser-ir.ts DepthPlan; target-ts.ts depthRuntimeTs): levels left before the slow path, levels past them, the token where the first entry past the limit began (-1: none)
 ${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.container ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${memoFieldsGo(ir)}}
 ${memoHelpersGo(ir)}
+${depthRuntimeGo(ir)}
 func (p *cursor) peek() *Tok {
 \tp.peekEnd = p.pos + 1
 \tif p.pos < len(p.toks) { return &p.toks[p.pos] }
@@ -2189,7 +2228,13 @@ func (p *engine) site(F func() bool, rid int, run bool) bool {${SITE_WORD ? `
 		dup = int(z)+(p.rSd&int(z>>31)) == s0
 	}
 	if !dup { p.siteRoom(tn0 + 1); p.tb[tn0*${SITE_W}] = int32(s0); p.tn = tn0 + 1 }
+	// The nesting limit (target-ts.ts _site): the call gets the levels left, R, in DEPTH_QUANT steps;
+	// the budget it ends with bounds the levels it reached (hq steps: the row's flags).
+	b0, R := p.bud, p.bud+p.room
+	if p.deepAt < 0 { nb := R; if nb > ${DEPTH_QUANT} { nb = ${DEPTH_QUANT} }; p.bud, p.room = nb, R-nb }
 	ok := F()
+	hq := 0
+	if p.deepAt < 0 { h := p.bud; hq = (h + ${DEPTH_QUANT - 1}) >> ${Math.log2(DEPTH_QUANT)}; nb := b0; if h > nb { nb = h }; p.bud, p.room = nb, R-nb }
 	ext := p.pos
 	if l := p.lookEnd(); l > ext { ext = l }${SITE_TF ? `
 	// Nor has a node whose parse noted a refused template piece (tfEnd past its first token) that is the
@@ -2200,7 +2245,7 @@ func (p *engine) site(F func() bool, rid int, run bool) bool {${SITE_WORD ? `
 		if len(p.scratch) != sb+1 || p.scratch[sb] < 0 { panic("reuse site: the rule left " + fmt.Sprint(len(p.scratch)-sb) + " children, not one node") }
 		h := p.scratch[sb]
 		nd := &p.nodes[h]
-		p.siteRow(tn0, s0, p.pos, ext, p.tn-tn0, int(nd.Offset), int(nd.End), 0, 0, rid, 1)
+		p.siteRow(tn0, s0, p.pos, ext, p.tn-tn0, int(nd.Offset), int(nd.End), 0, 0, rid, 1|hq<<2)
 		p.th[tn0] = h
 	} else { p.tn = tn0 }
 	if svP > svM { svM = svP }
@@ -2239,6 +2284,8 @@ func (p *engine) siteAdopt(r, rid int, run bool${REC_ROWS_GO ? ', lim, set int' 
 	// (each block's node pushed as it passes, sc: the scratch until the run is known)
 	e, end, ext, sd, sc := r, int32(0), int32(-1 << 31), 0, p.scratch
 	if suf { sd = p.rSd } else { rows = p.rGa }
+	// (the nesting limit: a row is adopted where its call's reach, hm steps at most, fits the levels left, R)
+	R, hm := p.bud+p.room, int32(0)
 	${ENTRY_SITES ? `if ${REC_ROWS_GO ? 'plain && ' : ''}rid == ${ENTRY_GID} && !suf {
 		for e < rows {
 			row := ob[e*${W} : e*${W}+${W}]
@@ -2262,7 +2309,10 @@ func (p *engine) siteAdopt(r, rid int, run bool${REC_ROWS_GO ? ', lim, set int' 
 		// (the blocks' first rows visited, a row as a subslice: one bounds check for its fields)
 		for e < rows {
 			row := ob[e*${W} : e*${W}+${W}]
-			if e != r && (row[0] != end || int(row[8]) != rid || (!suf && int(row[2]) > prefix)) { break }${REC_ROWS_GO ? `
+			if e != r && (row[0] != end || int(row[8]) != rid || (!suf && int(row[2]) > prefix)) { break }
+			hq := row[9] >> 2 & 31
+			if int(hq)*${DEPTH_QUANT} > R { break }
+			if hq > hm { hm = hq }${REC_ROWS_GO ? `
 			// (a block run of the recovering parse, enRun: the row's look ends more than 2 tokens before the bar
 			// lim, and its first token is in the repetition's guard set; lim -1: a site's adoption, no test)
 			if lim >= 0 {
@@ -2289,6 +2339,7 @@ func (p *engine) siteAdopt(r, rid int, run bool${REC_ROWS_GO ? ', lim, set int' 
 		}
 	}
 	if e == r { return false }
+	if h := int(hm) * ${DEPTH_QUANT}; h > p.bud { p.room -= h - p.bud; p.bud = h }
 	p.scratch = sc
 	tn, count := p.tn, e-r
 	p.siteTakeRows(r, tn, count)
@@ -2544,7 +2595,7 @@ ${D.twins.map((t) => `\tcase ${t.k}:\n\t\treturn p.twin${t.k}()`).join('\n')}
 \treturn false
 }
 ${D.twins.map((t) => `// twin of arm ${t.arm} of ${t.rule}\nfunc (p *${recv}) twin${t.k}() bool { return ${demandTwinCond(t, S)} }`).join('\n')}
-${D.rd.map((r) => (w ? rdRuleW(r, ids, ar, recv) : rdRule(r, ids, ar))).join('\n')}
+${depthGo(ir, D.rd.map((r) => (w ? rdRuleW(r, ids, ar, recv) : rdRule(r, ids, ar))).join('\n'))}
 ${shared.reparseFamily(goLoweringFor('p', recv))}
 func (p *${recv}) twinForm(k, p0, stop int) uint8 { if p.reparseFrom(p0, stop, k) { return p.accF }; return 0 }
 func (p *${recv}) dfix(q int, ok bool) bool {
@@ -2830,10 +2881,10 @@ func (p *${recv}) siteAdoptRunW(r, rid int) {${FLAT_SITES ? `
 
 function emitParserMethodsW(recv: string, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shared: SharedAlgorithms, recovery: boolean): string {
   if (recv !== ENGINE_GO_W.recv) throw new Error(`goTarget: the builder engine is ${ENGINE_GO_W.recv}`);
-  const ruleFnsW = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
+  const ruleFnsW = depthGo(ir, [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
     if (r.kind === 'pratt') return prattRuleW(r, ir, ids, ar, recv);
     return rdRuleW(r, ids, ar, recv);
-  }), ...ir.rules.filter((r): r is RdRule => ENTRY_SITES && r.kind === 'rd' && r.name === ir.entry).map((r) => rdRuleW(r, ids, ar, recv, true)), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name) && !ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r, ids, ENGINE_GO_W, ir))].join('\n\n');
+  }), ...ir.rules.filter((r): r is RdRule => ENTRY_SITES && r.kind === 'rd' && r.name === ir.entry).map((r) => rdRuleW(r, ids, ar, recv, true)), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name) && !ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r, ids, ENGINE_GO_W, ir))].join('\n\n'));
   // One template matcher per hole rule (tplHoleRules): the hole is parsed by the rule the
   // matching reference declares, called directly.
   // A `cooked` reference's hole rule also gets a checking matcher (tplCookedHoles): each piece must
@@ -3032,7 +3083,7 @@ function emitDocWithGo(
 // group's table and adopts from the document's (old) for the edit given (the tokens kept before it,
 // the first new token after it, its deltas); the tree, whether the text parsed, the nodes reused.
 func (d *DocWith) parseW(old bool, prefix, sufStart, tokDelta, byteDelta int) (int32, bool, int) {
-\tp := &parserW{cursor: cursor{toks: d.tk}, src: d.text, b: d.b, drops: dropsOf(d.b)}
+\tp := &parserW{cursor: cursor{toks: d.tk, bud: ${ir.depth.limit}, deepAt: -1}, src: d.text, b: d.b, drops: dropsOf(d.b)}
 \t_, rec := d.b.(Shifter)
 \tvar fr spanned
 \tvar pok bool
@@ -3043,7 +3094,7 @@ func (d *DocWith) parseW(old bool, prefix, sufStart, tokDelta, byteDelta int) (i
 \t\tfr, pok = p.parse${entry}W()
 \t}
 \trecordToks(d.b, p.toks)
-\tok := pok && p.pos == len(p.toks)
+\tok := pok && p.pos == len(p.toks) && p.deepAt < 0
 \treused := 0
 \tif rec { reused = p.siteEnd(&d.st, ok) }
 \tif ok && !fr.present { panic(errNoRoot) }
@@ -3082,10 +3133,10 @@ func (b *CstBuilder) Shift(h int32, byteDelta, tokDelta int) int32 {
 
   const parseWithToksW = `
 func parseWithToksW(text string, tk []Tok, b Builder) (h int32, ok bool) {
-	p := &parserW{cursor: cursor{toks: tk}, src: text, b: b, drops: dropsOf(b), scratch: nil}
+	p := &parserW{cursor: cursor{toks: tk, bud: ${ir.depth.limit}, deepAt: -1}, src: text, b: b, drops: dropsOf(b), scratch: nil}
 	fr, pok := p.parse${entry}W()
 	recordToks(b, p.toks)
-	if !pok || p.pos != len(p.toks) {
+	if !pok || p.pos != len(p.toks) || p.deepAt >= 0 {
 		return 0, false
 	}
 	if !fr.present { panic(errNoRoot) }
@@ -3462,8 +3513,9 @@ func runW(src string, b Builder${recovery ? ', total bool' : ''}) (*parserW, spa
 \tp := &w.w
 \ttoks, err := lexInto(src, toksOf(b), &w.lex${recovery ? ', total' : ''})
 \tif err != nil${recovery ? ` && ${hardLexTest(!!ir.indent, 'err.Kind', '==') === null ? '!total' : `(!total || ${hardLexTest(!!ir.indent, 'err.Kind', '==')})`}` : ''} { return p, spanned{}, false, err }
-\t*p = parserW{cursor: cursor{toks: toks}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}
+\t*p = parserW{cursor: cursor{toks: toks, bud: ${ir.depth.limit}, deepAt: -1}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}
 \tfr, ok := p.parse${ir.entry}W()
+\tok = ok && p.deepAt < 0   // past the nesting limit: rejected, whatever the entry rule matched
 \trecordToks(b, p.toks)
 ${recovery ? '\tif err != nil { return p, fr, ok, err }\n' : ''}\treturn p, fr, ok, nil
 }
@@ -4028,6 +4080,10 @@ ${verify ? `func (rv *${RV}) enMoBad() { panic("recovery: a kept outcome of the 
 }
 func (rv *${RV}) enLookEnd() int { return rv.p.lookEnd() }
 func (rv *${RV}) enLookSet(e int) { rv.p.maxLook, rv.p.peekEnd = e, 0 }
+func (rv *${RV}) enDepIn(w int) bool { rv.p.bud -= w; return rv.p.bud >= 0 || rv.p.deep(w) }
+func (rv *${RV}) enDepOut(w int) { rv.p.bud += w }
+func (rv *${RV}) enDepReset() { rv.p.depReset() }
+func (rv *${RV}) enDeepAt() int { return rv.p.deepAt }
 func (rv *${RV}) enWin(r, c, save, sb int) {
 	n := rv.p.${E ? 'finish' : 'finishW'}(uint16(r), c, rv.p.offAt(save), save)
 	rv.p.scratch = rv.p.scratch[:sb]
@@ -4261,14 +4317,15 @@ type TotalAlign struct {
 }
 // begin readies the workspace p for toks with b.
 func (p *parserW) begin(src string, toks []Tok, b Builder) {
-	*p = parserW{cursor: cursor{toks: toks}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}
+	*p = parserW{cursor: cursor{toks: toks, bud: ${ir.depth.limit}, deepAt: -1}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}
 	recordToks(b, p.toks)
 }
 // runToks: the entry rule over toks with b, in the workspace p: runW's parse after its lex (the
 // recovery region follows the default module unchanged, so runW cannot call it).
 func (p *parserW) runToks(src string, toks []Tok, b Builder) (spanned, bool) {
 	p.begin(src, toks, b)
-	return p.parse${ir.entry}W()
+	fr, ok := p.parse${ir.entry}W()
+	return fr, ok && p.deepAt < 0
 }
 // hasUnknownTok: a token of no kind and no literal, a character no token begins with (a total lex's own token).
 // (The total document's validation: its kept flagged tokens (lexFlags) say the same.)
@@ -4464,7 +4521,7 @@ func ParseTotal(src string, b Builder) (h int32, ok bool, errs []Diagnostic, str
 // The examined extent is the furthest of every top-level entry's (lookEnd holds the last one's).
 func rejected(src string, p *cursor, entryOk bool) *Diagnostic {
 	look := p.lookEnd()
-	sd := diagnosticOf(src, rejectDiag(p.toks, p.pos, entryOk, look${tplCookedUsed(ir) ? ', p.tfEnd - 1, p.tq' : ''}))
+	sd := diagnosticOf(src, rejectDiag(p.toks, p.pos, entryOk, look${tplCookedUsed(ir) ? ', p.tfEnd - 1, p.tq' : ''}, p.deepAt))
 	return &sd
 }
 // strictOfW is parse()'s error of a text a total lex found an error in: the strict lex's, or the
@@ -4584,10 +4641,10 @@ export const goTarget = defineParserTarget({
     REC_ROWS_GO = !!opts.recovery && hasSites(ir) && !ENTRY_MULTI;
     ENTRY_ITER_GO = '';
     SITE_FORMS = { rules: new Set(ir.forms.siteRules), shared: ir.forms.siteShared };
-    const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
+    const ruleFns = depthGo(ir, [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => {
       if (r.kind === 'pratt') return prattRule(r, ir, ids, ar);
       return rdRule(r, ids, ar);
-    }), ...ir.rules.filter((r): r is RdRule => SITES && r.kind === 'rd' && (FLAT_SITES ? r.name === ir.entry : SITE_FORMS.rules.has(r.name))).map((r) => rdRule(r, ids, ar, true, ENTRY_SITES && r.name === ir.entry)), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name) && !ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r, ids, ENGINE_GO, ir))].join('\n\n');
+    }), ...ir.rules.filter((r): r is RdRule => SITES && r.kind === 'rd' && (FLAT_SITES ? r.name === ir.entry : SITE_FORMS.rules.has(r.name))).map((r) => rdRule(r, ids, ar, true, ENTRY_SITES && r.name === ir.entry)), ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name) && !ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r, ids, ENGINE_GO, ir))].join('\n\n'));
     // One template matcher per hole rule (tplHoleRules): the hole is parsed by the rule the
     // matching reference declares, called directly.
     // (a total document's recovering parse, recovE, dispatches to every hole's matcher, as the builder engine's does)
@@ -4923,6 +4980,7 @@ func (p *engine) parse(src string, t []Tok) int32 {
 \tp.toks = t
 \tp.pos = 0
 \tp.lookReset()
+\tp.depReset()
 ${opts.recovery && tplCookedUsed(ir) ? '\tp.tfEnd, p.tq = 0, 0\n' : ''}${SITES ? `\t// A parse that adopts (reuse sites: p.ob) keeps the arena: the old tree's nodes are adopted where they
 \t// are, and the baseline stays that of the last parse afresh.
 \tif p.ob == nil { p.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.liveFor = 0 }; p.scratch = p.scratch[:0]; p.tn = 0
@@ -4936,7 +4994,7 @@ ${opts.recovery && tplCookedUsed(ir) ? '\tp.tfEnd, p.tq = 0, 0\n' : ''}${SITES ?
 `}${opts.recovery ? '\tp.eok = root >= 0\n' : ''}\t// Full-consumption guard (mirrors the TS wrapper): a partial parse is a reject, not a
 \t// tree. Without this, Doc keeps a partial root after a rejecting edit and the next
 \t// edit's reuse path resurrects it as if it were a valid old tree.
-\tif root >= 0 && p.pos != len(p.toks) { return -1 }
+\tif root >= 0 && (p.pos != len(p.toks) || p.deepAt >= 0) { return -1 }
 \treturn root
 }
 

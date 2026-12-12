@@ -17,7 +17,7 @@
 
 import { type Expr, type Fn, type Lowering, type RecordDecl, type Stmt, printFns } from './algo-ir.ts';
 import { RI_RB_SCAN, RB_EXTERNS_INTERP, REBIND_EXTERNS, rbBracketFn } from './rebind-family.ts';
-import { type ArenaIdPlan, type LexIdPlan, type ParserIR, prattTakesBp, ruleIdOf, tplHoleRules } from './parser-ir.ts';
+import { type ArenaIdPlan, type LexIdPlan, type ParserIR, DEPTH_FRAME_WEIGHT, DEPTH_LIMIT, prattTakesBp, ruleIdOf, tplHoleRules } from './parser-ir.ts';
 import { REC_RD, REC_N_TOK, REC_N_BRACKET, REC_N_SEQ, REC_N_CAPPED, REC_N_PREFIX, REC_S_LIT, REC_S_COMP, REC_S_TOK, REC_S_TPLTOK, REC_S_RULE, REC_S_RULEBP, REC_S_STAR, REC_S_OPT, REC_S_SEP, REC_S_ALTLIT, REC_S_ALT, REC_S_LOOK, REC_S_AHEAD, REC_S_AHEADCTX, REC_S_SEQ, REC_S_SAMELINE, REC_S_CTX, REC_S_SHARED, REC_S_WHEN, REC_S_MK, REC_S_MKTEST, REC_S_FLAG, REC_S_ADJ, REC_S_LONGEST } from './parser-ir.ts';
 
 // txtOff / txtEnd (txt: a grammar with the tag repairs, hasTagRepairs; no other grammar has the fields): where a
@@ -41,15 +41,18 @@ export const diagRecord = (txt: boolean): RecordDecl => ({
 // that accepts a refused piece of a `cooked` template reference (riTplPiece; [q, q + 1) at its
 // backslash q, arg: the template token's kid); the strict parse's error at the farthest piece a
 // `cooked` reference refused (DK_TPLESC).
+// The nesting limit (parser-ir.ts DepthPlan): the strict parse's error at the token where the first
+// entry past the limit began; the repair of a scope whose attempts went past it, an `$error` over the
+// tokens the totality fallback skipped (riSkip), as DK_SKIP's but worded for the limit (DK_DEEP).
 // ONE number space: a diagnostic's kind and a repair-memory record's kind (RM_DIAGS layout below)
 // are the same numbers. Every diagnostic kind is below RK_WIN; a record below RK_WIN is a repair,
 // read back as the diagnostic of its own kind (repairDiag); the kinds from RK_WIN up are a passed
 // lookahead's windows, dropped before the repairs are read (riWinDrop), never a diagnostic.
 export const RECOVERY_KINDS = {
-  DK_MISS_LIT: 0, DK_MISS_TOK: 1, DK_SKIP: 2, DK_UNEXPECTED: 3, DK_EOF: 4, DK_LEFTOVER: 5, DK_MISS_RULE: 6, DK_UNTERM: 7, DK_BADESC: 8, DK_TPLESC: 9,
-  RK_WIN: 10, RK_SET: 11, RK_SETCTX: 12,
+  DK_MISS_LIT: 0, DK_MISS_TOK: 1, DK_SKIP: 2, DK_UNEXPECTED: 3, DK_EOF: 4, DK_LEFTOVER: 5, DK_MISS_RULE: 6, DK_UNTERM: 7, DK_BADESC: 8, DK_TPLESC: 9, DK_DEEP: 10,
+  RK_WIN: 11, RK_SET: 12, RK_SETCTX: 13,
 } as const;
-export const { DK_MISS_LIT, DK_MISS_TOK, DK_SKIP, DK_UNEXPECTED, DK_EOF, DK_LEFTOVER, DK_MISS_RULE, DK_UNTERM, DK_BADESC, DK_TPLESC, RK_WIN, RK_SET, RK_SETCTX } = RECOVERY_KINDS;
+export const { DK_MISS_LIT, DK_MISS_TOK, DK_SKIP, DK_UNEXPECTED, DK_EOF, DK_LEFTOVER, DK_MISS_RULE, DK_UNTERM, DK_BADESC, DK_TPLESC, DK_DEEP, RK_WIN, RK_SET, RK_SETCTX } = RECOVERY_KINDS;
 // Checked where every emission and gate loads this module: two kinds on one number, or a diagnostic
 // kind at or above RK_WIN (its repair would be dropped as a window), fails all of them.
 {
@@ -115,6 +118,7 @@ const diagMessageOf = (labels: DiagLabels, cooked: boolean, mk: MkIds | null): F
       ret({ k: 'cat', parts: [s("unexpected '"), { k: 'substr', s: v('src'), a: fld(v('d'), 'off'), b: fld(v('d'), 'arg') }, s("'")] }),
     ] },
     { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_EOF)), then: [ret(s('unexpected end of input'))] },
+    { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_DEEP)), then: [ret(s(`unexpected nesting: deeper than ${DEPTH_LIMIT} levels`))] },
     ...(cooked ? [{ k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_TPLESC)), then: [ret(s('invalid escape sequence in template'))] } as Stmt] : []),
     { k: 'let', name: 'text', ty: 'str', init: { k: 'cat', parts: [s("unexpected '"), { k: 'substr', s: v('src'), a: fld(v('d'), 'off'), b: fld(v('d'), 'end') }, s("'")] } },
     { k: 'if', c: bin('eq', fld(v('d'), 'kind'), n(DK_LEFTOVER)), then: [ret({ k: 'cat', parts: [v('text'), s(' after successful parse')] })] },
@@ -143,9 +147,11 @@ const diagRelated: Fn = {
 const rejectDiagOf = (cooked: boolean, txt: boolean, diag = diagOf(txt)): Fn => ({
   name: 'rejectDiag',
   doc: '',
-  params: [{ name: 'toks', ty: 'toks' }, { name: 'pos', ty: 'idx' }, { name: 'entryOk', ty: 'bool' }, { name: 'look', ty: 'idx' }, ...(cooked ? [{ name: 'tf', ty: 'int' as const }, { name: 'tq', ty: 'int' as const }] : [])],
+  params: [{ name: 'toks', ty: 'toks' }, { name: 'pos', ty: 'idx' }, { name: 'entryOk', ty: 'bool' }, { name: 'look', ty: 'idx' }, ...(cooked ? [{ name: 'tf', ty: 'int' as const }, { name: 'tq', ty: 'int' as const }] : []), { name: 'deep', ty: 'int' }],
   ret: ['rec_Diag'],
   body: [
+    // past the nesting limit (deep: the token where the first entry past it began; -1: never)
+    { k: 'if', c: bin('ge', v('deep'), n(0)), then: [ret(diag(n(DK_DEEP), tok(v('deep'), 'off'), tok(v('deep'), 'end'), n(-1), n(-1)))] },
     ...(cooked ? [{ k: 'if', c: bin('and', bin('ge', v('tf'), n(0)), bin('ge', bin('add', v('tf'), n(1)), v('look'))), then: [ret(diag(n(DK_TPLESC), v('tq'), bin('add', v('tq'), n(1)), n(-1), n(-1)))] } as Stmt] : []),
     { k: 'let', name: 'relOff', ty: 'int', init: n(-1) },
     { k: 'let', name: 'relEnd', ty: 'int', init: n(-1) },
@@ -233,6 +239,12 @@ export const ENGINE_EXTERNS: Fn[] = [
   ext('enMiss', [['r', 'int']]),
   // The examined extent (one past the furthest token examined: lookEnd), and its reset to e.
   extR('enLookEnd', [], ['int']), ext('enLookSet', [['e', 'int']]),
+  // The nesting limit (parser-ir.ts DepthPlan), the native functions' count: w levels entered
+  // (false: past the limit, nothing entered, and every later entry fails until a reset) and left;
+  // the count reset to a parse's start (depth 0, nothing past the limit: where an attempt, an
+  // iteration or a probe starts from riTotal); the token where the first entry past the limit
+  // began since the reset (-1: none).
+  ext('enDepIn', [['w', 'int']], ['bool']), ext('enDepOut', [['w', 'int']]), ext('enDepReset', []), extR('enDeepAt', [], ['int']),
 ];
 // A rule with RdRule.pick (parser-ir.ts markPicks): its pick function (-2: no pair live; else the
 // winner of its candidates, -1 none, recognized natively), which enters a live frame that
@@ -279,7 +291,7 @@ export const TEXT_EXTERNS: Fn[] = [textExt('litText'), textExt('kindText'), text
 // (kinds from RK_WIN: RECOVERY_KINDS), dropped before the repairs are read (riWinDrop): a lookahead body's tokens
 // (RK_WIN, lo, hi: riWin), a token-set test's one token (RK_SET, p, set * 2 + is; RK_SETCTX, p, that
 // shifted left by the context bits, plus the context in force: riWinSet).
-export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_BARS = 8, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
+export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_DEEP = 8, RM_BARS = 9, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
 export const ST_CAPPED = 0, ST_FORM = 1, ST_TAIL = 2, ST_CTX = 3;
 // A markup grammar's element-name register (ContainerPlan; the index of the element's name token).
 export const ST_MK = 4;
@@ -1398,7 +1410,7 @@ const riErrTokOf = (relex: boolean): Fn => method('riErrTok', [['p', 'int']], ['
   ...(relex ? [let_('xl', call('enPeekLid')), if_(not(call('riLexOk', v('xl'), v('p'), n(1))), [run('riFail', v('p')), ret(fls)])] : []),
   let_('c', call('enSh')),
   run('enLeafKid'),
-  run('riErrNode', v('c'), v('p')),
+  run('riErrNode', v('c'), v('p'), n(DK_SKIP)),
   let_('nl', call('enPeekLid')),
   let_('nk', call('enPeekKid')),
   if_(not(call('riWinOk', v('p'), v('nl'), v('nk'))), [run('riFail', v('p')), ret(fls)]),
@@ -1411,9 +1423,9 @@ const riErrTokOf = (relex: boolean): Fn => method('riErrTok', [['p', 'int']], ['
   ret(tru),
 ]);
 // An `$error` node over the leaves from height c, the tokens from p to the position, and its repair.
-const riErrNode = method('riErrNode', [['c', 'int'], ['p', 'int']], [], [
+const riErrNode = method('riErrNode', [['c', 'int'], ['p', 'int'], ['kind', 'int']], [], [
   run('enFinLed', T(TR(0)), v('c'), n(0), v('p')),
-  run('enRmPush', n(DK_SKIP)), run('enRmPush', v('p')), run('enRmPush', call('enPos')),
+  run('enRmPush', v('kind')), run('enRmPush', v('p')), run('enRmPush', call('enPos')),
 ]);
 // A zero-width node of rule r at the position, and its repair (kind, the node's offset, arg). The
 // offset is the node's, not a token index: at the end of a capped operand's tokens (a re-bind's
@@ -1618,7 +1630,7 @@ const riMkTagDo = method('riMkTagDo', [['p0', 'int']], [], [
   let_('x', bin('shr', v('xe'), n(1))),
   let_('c', call('enSh')),
   while_(lt(call('enPos'), sub(v('xe'), v('x'))), [run('enLeafKid')]),
-  run('riErrNode', v('c'), v('p0')),
+  run('riErrNode', v('c'), v('p0'), n(DK_SKIP)),
   ret(),
 ]);
 // Native-first (recovering only): rule r (bp < 0) or Pratt rule r at bp, natively; kept when it
@@ -1650,7 +1662,16 @@ const riFrameInOf = (whole: boolean): Fn => method('riFrameIn', [['r', 'int'], [
   if_(eq(T(v('rec')), n(REC_RD)), [ret(call('riRdIn', v('r'), v('rec'), v('d'), ...ownA(whole)))]),
   ret(call('riBpIn', v('r'), v('rec'), v('minBp'), v('d'), ...ownA(whole))),
 ]);
-const riFrameOf = (whole: boolean): Fn => { const frame = frameOf(whole); return method('riFrame', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool'], [
+// An interpreted frame is a level of the nesting limit's count, DEPTH_FRAME_WEIGHT levels (its native
+// stack against a native rule function's: parser-ir.ts DepthPlan); every interpreted recursion
+// passes here (riRule's frame, riOperand's, the scope's entry), riOperand's without riRule.
+const riFrameOf = (whole: boolean): Fn => method('riFrame', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool'], [
+  if_(not(call('enDepIn', n(DEPTH_FRAME_WEIGHT))), [ret(fls)]),
+  let_('ok', call('riFrameT', v('r'), v('rec'), v('minBp'), v('d'), ...ownA(whole)), 'bool'),
+  run('enDepOut', n(DEPTH_FRAME_WEIGHT)),
+  ret(v('ok')),
+]);
+const riFrameTOf = (whole: boolean): Fn => { const frame = frameOf(whole); return method('riFrameT', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool'], [
   if_(eq(rm(RM_REC), n(0)), [ret(frame)]),
   let_('p', call('enPos')),
   let_('sp', rm(RM_SP)),
@@ -1696,8 +1717,12 @@ const riAttempts = method('riAttempts', [['el', 'int'], ['upto', 'int']], ['bool
     run('enRmSet', n(RM_ATT), add(rm(RM_ATT), n(1))),
     if_(gt(sub(rm(RM_ATT), v('a0')), rm(RM_AMAX)), [run('enRmSet', n(RM_AMAX), sub(rm(RM_ATT), v('a0')))]),
     let_('k', call('enMark')),
-    if_(call('riUnit', v('el'), v('upto')), [run('enUnmark', v('k')), ret(tru)]),
+    run('enDepReset'),
+    // (an attempt that went past the nesting limit failed, whatever it matched, and the scope's
+    // attempts end: a bar repairs no depth; its fallback's `$error` says so, RM_DEEP)
+    if_(and(call('riUnit', v('el'), v('upto')), lt(call('enDeepAt'), n(0))), [run('enUnmark', v('k')), ret(tru)]),
     undo('k'),
+    if_(ge(call('enDeepAt'), n(0)), [run('enRmSet', n(RM_DEEP), call('enDeepAt')), brk]),
     let_('f', rm(RM_FAIL)),
     let_('nb', rm(RM_NB)),
     if_(or(lt(v('f'), n(0)), ge(v('nb'), n(RM_MAX_BARS))), [brk]),
@@ -1711,23 +1736,28 @@ const riAttempts = method('riAttempts', [['el', 'int'], ['upto', 'int']], ['bool
 // top-level entry el parses strictly (one that can begin one: FIRST signature sync, -1 unknown;
 // el < 0: every token left) become one `$error` node and its repair. At the end of input: an
 // `$error` node with no children.
+// The scope's attempts went past the nesting limit (RM_DEEP): the node's repair is DK_DEEP; each
+// probe is a strict parse of its own (the count reset), and one that went past the limit matched nothing.
 const riSkip = method('riSkip', [['el', 'int'], ['sync', 'int']], [], [
   let_('p0', call('enPos')),
   let_('c', call('enSh')),
+  let_('kind', n(DK_SKIP)),
+  if_(ge(rm(RM_DEEP), n(0)), [set('kind', n(DK_DEEP)), run('enRmSet', n(RM_DEEP), n(-1))]),
   if_(lt(call('enPeekKid'), n(0)), [run('riRepNode', T(TR(0)), n(DK_SKIP), n(0)), ret()]),
   run('enLeafKid'),
   while_(ge(call('enPeekKid'), n(0)), [
     if_(and(ge(v('el'), n(0)), or(lt(v('sync'), n(0)), call('riSig', v('sync')))), [
       let_('p1', call('enPos')),
       let_('k', call('enMark')),
+      run('enDepReset'),
       let_('ok', call('riStep', v('el'), n(0)), 'bool'),
       let_('p2', call('enPos')),
       undo('k'),
-      if_(and(v('ok'), gt(v('p2'), v('p1'))), [brk]),
+      if_(and(v('ok'), gt(v('p2'), v('p1')), lt(call('enDeepAt'), n(0))), [brk]),
     ]),
     run('enLeafKid'),
   ]),
-  run('riErrNode', v('c'), v('p0')),
+  run('riErrNode', v('c'), v('p0'), v('kind')),
 ]);
 // The total parse from the first token: the entry rule's node over every top-level entry (each
 // parsed by its attempts, or skipped), or over the whole input; its repairs in the repair memory
@@ -1740,14 +1770,19 @@ const riSkip = method('riSkip', [['el', 'int'], ['sync', 'int']], [], [
 // parse; it adopts the entry's old row or makes its row): that is attempt 0 of riAttempts when it
 // matches (no bar: no repair fires, the interpreter is the strict one, which builds what the
 // native rule builds), counted as one attempt; when it does not, riAttempts runs as it would have.
-const riIter = method('riIter', [['p', 'int']], ['bool'], [
+// (k: the mark riTotal took before it; an iteration that went past the nesting limit matched
+// nothing, whatever it consumed: undone to k)
+const riIter = method('riIter', [['p', 'int'], ['k', 'int']], ['bool'], [
+  run('enDepReset'),
   if_(not(call('enIter', v('p'))), [ret(fls)]),
+  if_(ge(call('enDeepAt'), n(0)), [run('enReset', v('k')), ret(fls)]),
   run('enRmSet', n(RM_ATT), add(rm(RM_ATT), n(1))),
   ret(tru),
 ]);
 const riTotal = method('riTotal', [], [], [
   run('enRmSet', n(RM_REC), n(1)),
   run('enRmSet', n(RM_ATT), n(0)),
+  run('enRmSet', n(RM_DEEP), n(-1)),
   let_('entry', T(TR(2))),
   let_('el', R(TR(3))),
   let_('sync', R(TR(4))),
@@ -1759,7 +1794,8 @@ const riTotal = method('riTotal', [], [], [
     while_(ge(call('enPeekKid'), n(0)), [
       let_('p', call('enPos')),
       let_('k', call('enMark')),
-      if_(or(call('riIter', v('p')), call('riAttempts', v('el'), v('p'))), [
+      run('enRmSet', n(RM_DEEP), n(-1)),
+      if_(or(call('riIter', v('p'), v('k')), call('riAttempts', v('el'), v('p'))), [
         if_(ge(v('pp'), n(0)), [run('enMarkDrop', n(0))]),
         set('pp', v('p')),
       ], [
@@ -1792,7 +1828,7 @@ const repairDiagOf = (cooked: boolean, mk: MkIds | null, diag = diagOf(mk !== nu
   params: [{ name: 'toks', ty: 'toks' }, { name: 'kind', ty: 'int' }, { name: 't', ty: 'idx' }, { name: 'arg', ty: 'int' }],
   ret: ['rec_Diag'],
   body: [
-    if_(eq(v('kind'), n(DK_SKIP)), [
+    if_(or(eq(v('kind'), n(DK_SKIP)), eq(v('kind'), n(DK_DEEP))), [
       if_(gt(v('arg'), n(0)), [
         // Named by the first token with a width, the skip's or after it (a zero-width token has no
         // text to show); with none, the tokens end there: the end-of-input wording (arg = off).
@@ -2029,7 +2065,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // `measure` (RecoveryTables.measure): measure, then build, with its memo; `verify`: every kept outcome
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1): Fn[] {
-  return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole, measure), ...(measure ? [riRuleInOf(whole, 'riRuleIn'), riMoOpen, riMeasure, riMoWin, riMoFind, riMoKeep, riMoReplay, riMemoOf(verify), ...(verify ? [riMoCheck] : [])] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
+  return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole, measure), ...(measure ? [riRuleInOf(whole, 'riRuleIn'), riMoOpen, riMeasure, riMoWin, riMoFind, riMoKeep, riMoReplay, riMemoOf(verify), ...(verify ? [riMoCheck] : [])] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameTOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
     riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...(measure ? MEMO_EXTERNS : []), ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }

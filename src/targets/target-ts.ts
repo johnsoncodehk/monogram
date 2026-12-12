@@ -6,7 +6,7 @@
 // portable logic surfaces here before Go/Rust are compiled.
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { emitCursorFamily } from '../ir/cursor-family.ts';
-import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
@@ -18,6 +18,7 @@ import type { ShapePlan } from '../shape/shape-plan.ts';
 import { cookTable } from '../shape/shape-cook.ts';
 import { type TextUnits, unitLen } from '../grammar/text-units.ts';
 import { dropUnreferenced } from './js-unreferenced.ts';
+import { depthFunctions, plainValue } from './depth-print.ts';
 
 const J = (v: unknown) => JSON.stringify(v);
 // TS strings are indexed by UTF-16 code unit: every offset and length printed here is in those units.
@@ -1339,7 +1340,7 @@ ${D.twins.map((t) => `    case ${t.k}: return _twin${t.k}();`).join('\n')}
   return false;
 }
 ${D.twins.map((t) => `// twin of arm ${t.arm} of ${t.rule}\nfunction _twin${t.k}(): boolean { return ${demandTwinCond(t, S)}; }`).join('\n')}
-${D.rd.map((r) => rdRuleW(r, ids)).join('\n')}
+${depthTs(ir, D.rd.map((r) => rdRuleW(r, ids)).join('\n'))}
 ${shared.reparseFamily()}
 function _twinForm(k: number, p0: number, stop: number): number { return reparseFrom(p0, stop, k) ? _accF : 0; }
 function _dfix(p: number, ok: boolean): boolean {
@@ -1368,10 +1369,40 @@ ${ir.rules.filter((r): r is PrattRule => r.kind === 'pratt' && demandLids(r, ids
 // is taken untested, none carrying a mark of this edit. (It was "no row shifted yet in this edit": a nested
 // row after the edit inside the edited statement, shifted first, sent every later statement through
 // siteShift one by one.)
+// The nesting limit (parser-ir.ts DepthPlan): every function of a counted rule, in each form it is
+// printed in (parseXW / parseXS / parseXR, a Pratt rule's X_bpW), enters a level (depth-print.ts).
+// The count is a BUDGET, the levels left before the slow path: one decrement and a sign test in, one
+// increment out (the limit and the depth as two variables cost a load, a compare and a store more per
+// level: scratch/depthlimit NOTES, Rust -O asm). _room: levels past the budget the limit still allows
+// (a document's sites hand the budget out in DEPTH_QUANT steps to bound each row's reach, _site);
+// _deepAt: the token where the first entry past the limit began (-1: none), after which every entry
+// fails (the budget is DEPTH_STICKY below anything it could be).
+function depthRuntimeTs(ir: ParserIR): string {
+  return `let _bud = ${ir.depth.limit}, _room = 0, _deepAt = -1, _dr = false;
+// The slow path: the budget ran out (w levels entered). Within the limit: more budget (a document's
+// site), true. Past it: nothing entered, the token noted, false (and every later entry fails).
+function _deep(w: number): boolean {
+  if (_bud + _room >= 0) { const k = _room < ${DEPTH_QUANT} ? _room : ${DEPTH_QUANT}; _bud += k; _room -= k; return true; }
+  _bud += w;
+  if (_deepAt < 0) { _deepAt = pos; _bud -= ${DEPTH_STICKY}; }
+  return false;
+}
+// A parse's start: depth 0, nothing past the limit.
+function _depReset(): void { _bud = ${ir.depth.limit}; _room = 0; _deepAt = -1; }
+`;
+}
+// The counted functions of a printed text with their levels (depth-print.ts): a return's value
+// with a call in it is kept in _dr while the level is left.
+function depthTs(ir: ParserIR, text: string): string {
+  const names = new Set(ir.depth.counted.flatMap((x) => [`parse${x}W`, `parse${x}S`, `parse${x}R`, `${x}_bpW`]));
+  const out = depthFunctions(text, names, /^function ([A-Za-z_$][\w$]*)\(/, () => ' if (--_bud < 0 && !_deep(1)) return false;', (v) => (plainValue(v) ? `return _bud++, ${v}` : `return (_dr = ${v}, _bud++, _dr)`), [/=>/, /\bfunction\b/]);
+  return out.text;
+}
 function engineRuntime(ir: ParserIR, ids: LexIdPlan): string {
   const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => (r.kind === 'pratt' ? prattRuleW(r, ir, ids) : rdRuleW(r, ids))), ...ir.rules.filter((r): r is RdRule => SITES && r.kind === 'rd' && (FLAT_SITES ? r.name === ENTRY_RULE : SITE_FORMS.rules.has(r.name))).map((r) => rdRuleW(r, ids, 's')),
     ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir.memo ?? [])),
     ...ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickTs(r, ids))].join('\n\n');
+  const depthFns = depthTs(ir, ruleFns);
   const ck = tplCookedUsed(ir);
   const matchTemplateW = ir.tpl ? `// interp: the rule that parses each \`\${…}\` hole — the one the matching reference declares.${ck ? `
 // ck: each piece must have a cooked value (a \`cooked\` reference: tplCooked).` : ''}
@@ -1573,10 +1604,16 @@ function _adopt(r: number, rid: number, run: boolean${REC_ROWS ? ', lim = 0x7fff
   const ob = _ob!, suf = pos >= _rSuf, rows = suf ? _oh.length : _rGa, moved = suf && (_rTd !== 0 || _rBd !== 0);
   const dt = suf ? _rSd : 0, db = suf ? _rSb : 0;${ENTRY_SITES ? `
   ${REC_ROWS ? 'const plain = !_rcv && !_obRec;\n  ' : ''}const rest = ${REC_ROWS ? 'plain && ' : ''}suf && rid === ${ENTRY_GID} && _rMarked <= r;` : ''}
-  let e = r, end = 0;
+  // (the nesting limit: a row is adopted where its call's reach, its bound in the flags, fits the levels
+  // left, R; then the levels handed out here cover it, as its parse would have taken them: _site)
+  const R = _bud + _room;
+  let e = r, end = 0, hm = 0;
   ${ENTRY_SITES ? `if (${REC_ROWS ? 'plain && ' : ''}rid === ${ENTRY_GID} && !suf) { do e += ob[e * ${SITE_W} + 3]!; while (e < rows && ob[e * ${SITE_W} + 2]! <= _rPrefix); } else if (rest) e = rows; else ` : ''}for (;;) {
     const o = e * ${SITE_W};
-    if (e !== r && (e >= rows || ob[o] !== end || ob[o + 8] !== rid || (!suf && ob[o + 2]! > _rPrefix))) break;${REC_ROWS ? `
+    if (e !== r && (e >= rows || ob[o] !== end || ob[o + 8] !== rid || (!suf && ob[o + 2]! > _rPrefix))) break;
+    const hq = ob[o + 9]! >> 2 & ${(1 << 5) - 1};
+    if (hq * ${DEPTH_QUANT} > R) break;
+    if (hq > hm) hm = hq;${REC_ROWS ? `
     // (a block run of the recovering parse, enRun: the row's look ends more than 2 tokens before the
     // bar lim, and its first token is in the repetition's guard set)
     if (lim !== 0x7fffffff || set >= 0) {
@@ -1595,6 +1632,7 @@ function _adopt(r: number, rid: number, run: boolean${REC_ROWS ? ', lim = 0x7fff
     if (!run) break;
   }
   if (e === r) return false;
+  if (hm * ${DEPTH_QUANT} > _bud) { _room -= hm * ${DEPTH_QUANT} - _bud; _bud = hm * ${DEPTH_QUANT}; }
   const tn = _tn, count = e - r, tb0 = tn * ${SITE_W};
   siteTakeRows(r, tn, count);
   siteAdopted(tn, count);
@@ -1635,7 +1673,12 @@ function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number${FLAT_SIT
     if (r >= 0 && _adopt(r, rid, run)) return true;`}
   }
   const s0 = pos, n0 = _n, tn0 = _tn, svM = maxLook, svP = peekEnd;
-  lookReset();${FLAT_SITES ? '' : `
+  lookReset();
+  // The nesting limit: the call gets the levels left, R, handed out in DEPTH_QUANT steps (_deep), so
+  // the budget it ends with bounds the levels it reached: its row's reach, hq steps (the row's flags).
+  // The levels handed out here then cover the call's, for the site around this one.
+  const b0 = _bud, R = _bud + _room;
+  if (_deepAt < 0) { const nb = R < ${DEPTH_QUANT} ? R : ${DEPTH_QUANT}; _bud = nb; _room = R - nb; }${FLAT_SITES ? '' : `
   // (the node's row is slot tn0: taken now, filled below; the rows its parse makes follow it.
   // dup: the site call around this one started at this token: no row, siteSeek could not find it.
   // An open slot holds s0 absolute (siteRow writes the row as the table holds it at close), a closed
@@ -1646,6 +1689,8 @@ function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number${FLAT_SIT
   const dup = tn0 > 0 && (z = _tb[(tn0 - 1) * ${SITE_W}]!) + (_rSd & (z >> 31)) === s0;
   if (!dup) { siteRoom(tn0 + 1); _tb[tn0 * ${SITE_W}] = s0; _tn = tn0 + 1; }`}
   const ok = F();
+  let hq = 0;
+  if (_deepAt < 0) { const h = _bud; hq = (h + ${DEPTH_QUANT - 1}) >> ${Math.log2(DEPTH_QUANT)}; const nb = b0 > h ? b0 : h; _bud = nb; _room = R - nb; }
   const ext = Math.max(pos, lookEnd());
   // An empty node has no row: nothing of it could be adopted.${SITE_TF ? `
   // Nor has a node whose parse noted a refused template piece (the register _tf at or past its first
@@ -1658,10 +1703,10 @@ function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number${FLAT_SIT
     const k = _n - n0;
     // An iteration that left k != 1 slots: k slot rows (row id 0), then its head row (kind 3, size k + 1).
     if (k !== 1) {
-      for (let j = 0; j < k; j++) { const sj = (n0 + j) * _SW; siteRow(tn0 + j, _sp[sj + 2]!, pos, ext, 1, _sp[sj]!, _sp[sj + 1]!, _sp[sj + 3]!, _sp[sj + 4]!, 0, _sp[sj + 5]!); _th[tn0 + j] = _hs[n0 + j]; }
+      for (let j = 0; j < k; j++) { const sj = (n0 + j) * _SW; siteRow(tn0 + j, _sp[sj + 2]!, pos, ext, 1, _sp[sj]!, _sp[sj + 1]!, _sp[sj + 3]!, _sp[sj + 4]!, 0, _sp[sj + 5]! | hq << 2); _th[tn0 + j] = _hs[n0 + j]; }
       // (its span: its slots'; none without one: nothing reads a head row's span)
       const off = k > 0 ? _sp[n0 * _SW]! : 0, end = k > 0 ? _sp[(_n - 1) * _SW + 1]! : 0;
-      siteRow(tn0 + k, s0, pos, ext, k + 1, off, end, off, end, rid, 3);
+      siteRow(tn0 + k, s0, pos, ext, k + 1, off, end, off, end, rid, 3 | hq << 2);
       _th[tn0 + k] = null;
       _tn = tn0 + k + 1;
       maxLook = Math.max(svM, svP, ext);
@@ -1672,14 +1717,14 @@ function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number${FLAT_SIT
     // A node the builder dropped or spliced keeps no sub-rows: its row is adopted whole (the
     // builder's shift moves a one-handle subtree in place, nothing else).
     const tn = kind === 1 ? _tn : tn0;
-    siteRow(tn, s0, pos, ext, tn - tn0 + 1, _sp[sl]!, _sp[sl + 1]!, _sp[sl + 3]!, _sp[sl + 4]!, rid, kind);
+    siteRow(tn, s0, pos, ext, tn - tn0 + 1, _sp[sl]!, _sp[sl + 1]!, _sp[sl + 3]!, _sp[sl + 4]!, rid, kind | hq << 2);
     _th[tn] = _hs[n0];
     _tn = tn + 1;
   }` : `
     // A node the builder dropped or spliced keeps no sub-rows: its row is adopted whole (the
     // builder's shift moves a one-handle subtree in place, nothing else).
     if (kind !== 1) _tn = tn0 + 1;
-    siteRow(tn0, s0, pos, ext, _tn - tn0, _sp[sl]!, _sp[sl + 1]!, _sp[sl + 3]!, _sp[sl + 4]!, rid, kind);
+    siteRow(tn0, s0, pos, ext, _tn - tn0, _sp[sl]!, _sp[sl + 1]!, _sp[sl + 3]!, _sp[sl + 4]!, rid, kind | hq << 2);
     _th[tn0] = _hs[n0];
   } else _tn = tn0;`}
   maxLook = Math.max(svM, svP, ext);
@@ -1777,7 +1822,7 @@ function altLitR(lids: number[]): boolean {
   for (const lid of lids) if (matchLitR(lid)) return true;
   return false;
 }
-${matchTemplateW}${lookFns(ir, ids)}${sharedFns(ir, ids, 'w')}${sharedFns(ir, ids, 'r')}${SITES ? sharedFns(ir, ids, 's') : ''}${ruleFns}
+${matchTemplateW}${lookFns(ir, ids)}${sharedFns(ir, ids, 'w')}${sharedFns(ir, ids, 'r')}${SITES ? sharedFns(ir, ids, 's') : ''}${depthRuntimeTs(ir)}${depthFns}
 
 /** The default builder: the CST (plain Node / Leaf objects); parse() is parseWith(src, cstBuilder). */
 export const cstBuilder: Builder<Cst> = {
@@ -1844,12 +1889,14 @@ function siteEnd(st: SiteDoc, accepted: boolean): number {
 ` : ''}${recovery ? `let _eok = false;   // the last runW: its entry rule matched (rejectOf)
 ` : ''}function runW<H>(builder: Builder<H>): H | null {
   pos = 0;
-  lookReset();${recovery && tplCookedUsed(ir) ? '\n  _tf = -1;' : ''}
+  lookReset();
+  _depReset();${recovery && tplCookedUsed(ir) ? '\n  _tf = -1;' : ''}
   _builder = builder;
   _n = 0;
   ${sites ? `_tn = 0;
   // A document's strict parse (_rec) runs the recording forms; parse / parseWith the building ones.
-  const ok = (${recovery ? '_eok = ' : ''}_rec ? parse${ir.entry}S() : parse${ir.entry}W()) && pos === toks.length;` : `const ok = ${recovery ? `(_eok = parse${ir.entry}W())` : `parse${ir.entry}W()`} && pos === toks.length;`}
+  // (past the nesting limit the parse is rejected, whatever the entry rule matched)
+  const ok = (${recovery ? '_eok = ' : ''}_rec ? parse${ir.entry}S() : parse${ir.entry}W()) && pos === toks.length && _deepAt < 0;` : `const ok = ${recovery ? `(_eok = parse${ir.entry}W())` : `parse${ir.entry}W()`} && pos === toks.length && _deepAt < 0;`}
   const sole = ok && _soleOk(0);
   const root = sole ? _sole(0) as H : null;${sites ? `
   _rowsKept = root !== null && _rec ? _tn : 0;` : ''}
@@ -2718,6 +2765,10 @@ function enMoCut(n: number): void { _mo.length = n; }
 ${verify ? "function enMoBad(): void { throw new Error('recovery: a kept outcome of the measure memo differs from its rule interpreted again'); }\n" : ''}` : ''}function enMiss(r: number): void { const off = pos < toks.length ? toks[pos]!.off : pos > 0 ? toks[pos - 1]!.end : 0; _put(_RNAMES[r]!, _n, off, off, pos, off, off); _rfinOff = off; }
 function enLookEnd(): number { return lookEnd(); }
 function enLookSet(e: number): void { maxLook = e; peekEnd = 0; }
+function enDepIn(w: number): boolean { _bud -= w; return _bud >= 0 || _deep(w); }
+function enDepOut(w: number): void { _bud += w; }
+function enDepReset(): void { _depReset(); }
+function enDeepAt(): number { return _deepAt; }
 function litText(x: number): string { return _LIDS[x]!; }
 function kindText(x: number): string { return KIND_STR[x]!; }
 function ruleText(x: number): string { return _RNAMES[x]!; }
@@ -2760,7 +2811,8 @@ export function parseInterpreted<H>(src: string, builder: Builder<H>, depth: num
   _rmarks = [];
   _rmFresh();
   _rsteps = 0;
-  const ok = riRule(${ar.ruleNames.indexOf(ir.entry)}, depth) && pos === toks.length;
+  _depReset();
+  const ok = riRule(${ar.ruleNames.indexOf(ir.entry)}, depth) && pos === toks.length && _deepAt < 0;
   const sole = ok && _soleOk(0);
   const root = sole ? _sole(0) as H : null;
   _hs.fill(null);
@@ -2793,7 +2845,7 @@ function diagnosticOf(src: string, d: Diag): Diagnostic {
 // the last one's).
 function rejectOf(): Diag {
   let look = lookEnd();
-  return rejectDiag(toks, pos, _eok, look${tplCookedUsed(ir) ? ', _tf, _tq' : ''});
+  return rejectDiag(toks, pos, _eok, look${tplCookedUsed(ir) ? ', _tf, _tq' : ''}, _deepAt);
 }
 // The work of the last parseTotal (the gate's measurement): interpreted steps, attempts, the most
 // attempts one scope took.
