@@ -1904,7 +1904,7 @@ const finRs = (id: number | string, rest: string, p = 'self'): string => (SHAPE_
 // The nesting limit's start (parser-ir.ts DepthPlan.limit; set by rustTarget before printing).
 let DEPTH_INIT_RS = 0;
 // The counted functions of a printed text with their levels (parser-ir.ts DepthPlan; target-ts.ts
-// depthRuntimeTs): each one renamed NAME_d and called by an always-inlined NAME that enters a level,
+// depthRuntimeTs): each one renamed NAME_d and called by NAME (inlined in optimised builds: RS_INLINE) that enters a level,
 // calls it and leaves the level (a Rust body returns by `?` and by its tail expression as well as by
 // `return`: the wrapper leaves the level on all of them).
 function depthRs(ir: ParserIR, text: string): string {
@@ -3460,9 +3460,9 @@ impl<${rsLt()}B: Builder> Parser<${rsLt()}B> {
         if self.deep_at < 0 { self.deep_at = self.pos as isize; self.bud -= ${DEPTH_STICKY}; }
         false
     }
-    /// A parse's start (depth 0, nothing past the limit).
+${recovery ? `    /// A parse's start (depth 0, nothing past the limit): a parser that runs again (total parsing).
     fn dep_reset(&mut self) { self.bud = ${DEPTH_INIT_RS}; self.room = 0; self.deep_at = -1; }
-    ${RS_INLINE}
+` : ''}    ${RS_INLINE}
     fn peek(&mut self) -> Option<Tok> {
         self.peek_end = self.pos + 1;
         if self.pos < self.toks.len() { Some(self.toks[self.pos]) } else { None }

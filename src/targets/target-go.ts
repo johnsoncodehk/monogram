@@ -1392,7 +1392,7 @@ function depthGo(ir: ParserIR, text: string): string {
     if (ty === '(spanned, bool)') return 'spanned{}, false';
     throw new Error(`goTarget: a counted function returns ${ty}: ${header}`);
   };
-  return depthFunctions(text, names, /^func \(p \*\w+\) (\w+)\(/, (header) => `\n\tp.bud--; if p.bud < 0 && !p.deep(1) { return ${fail(header)} }`, (v, header) => {
+  return depthFunctions(text, names, /^func \(p \*\w+\) (\w+)\(/, (header) => `\n\tp.bud--; if p.bud < 0 && !p.deep(1) { return ${fail(header)} };`, (v, header) => {
     if (plainValue(v)) return `p.bud++; return ${v}`;
     // (one call of several results: as many names as the function's result type has)
     const k = Math.max(valueParts(v).length, tyOf(header).startsWith('(') ? 2 : 1);
