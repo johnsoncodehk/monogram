@@ -219,7 +219,7 @@ const computedKey: Term = match(armOf('key'), { computed: c(true) }, c(false));
 const objectProperty = (value: Term, f: { kind?: Term; method?: boolean; shorthand?: boolean; key?: Term; computed?: Term } = {}): Term => node('Property', {
   method: c(f.method ?? false), shorthand: c(f.shorthand ?? false), computed: f.computed ?? computedKey, key: f.key ?? child('key'), value, kind: f.kind ?? c('init'),
 });
-/** A method's or accessor's function: from its `(` to its body (a getter has no parameter). */
+/** A method's or accessor's function: from its `(` to its body (a getter has no parameter, a setter one). */
 const methodFunction = (generator: boolean, isAsync: boolean, params: Term = child('parameter')): Term => node('FunctionExpression', {
   id: c(null), expression: c(false), generator: c(generator), async: c(isAsync), params, body: blockOf('body'),
 }, { from: 'paren', to: 'body' });
@@ -228,7 +228,7 @@ const PROP_RULES: ShapeSpec['rules'] = {
   Prop: {
     spread: spreadOrRest('argument'),
     getter: objectProperty(methodFunction(false, false, list()), { kind: text('kind') }),
-    setter: objectProperty(methodFunction(false, false), { kind: text('kind') }),
+    setter: objectProperty(methodFunction(false, false, list(child('parameter'))), { kind: text('kind') }),
     asyncGeneratorMethod: objectProperty(methodFunction(true, true), { method: true }),
     asyncMethod: objectProperty(methodFunction(false, true), { method: true }),
     generatorMethod: objectProperty(methodFunction(true, false), { method: true }),
@@ -276,7 +276,7 @@ const classElement: Term = branch('member', {
   async: branch('form', { generatorMethod: methodDefinition(methodKind, true, true), method: methodDefinition(methodKind, false, true) }),
   generatorMethod: methodDefinition(methodKind, true, false),
   getter: methodDefinition(text('kind'), false, false, list()),
-  setter: methodDefinition(text('kind'), false, false),
+  setter: methodDefinition(text('kind'), false, false, list(child('parameter'))),
   named: branch('tail', {
     method: methodDefinition(methodKind, false, false),
     field: node('PropertyDefinition', { static: elementStatic, computed: computedKey, key: child('key'), value: orNull('value') }),

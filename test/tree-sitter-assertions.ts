@@ -83,16 +83,16 @@ const RENDERED: AssertionClass[] = ['lowered', 'reserved-set'];
 // ArrayBindingElement and BindingProperty end with `not(',')`, three dropped one-token lookaheads in js / jsx
 // (lookahead1 15 -> 18): tree-sitter's grammars keep accepting `(...a, b)`, `[...a, b]`, `{...a, b}`.
 // JavaScript's restricted forms (land/test262-using-accessor-linebreak): `throw`, the arrows' `=>` and the
-// `async` of an async arrow / object-literal async method gain `sameLine` (lowered 64 -> 72 js, 66 -> 74 jsx);
-// TypeScript's async arrows two (lowered +2 ts / tsx); a `using` binding is a BindingIdentifier (reserved-set
+// object-literal async method gain `sameLine` (lowered 64 -> 71 js, 66 -> 73 jsx; the async arrow's marker
+// after `async` is not rendered, treeSitterRelax); TypeScript's bare async arrow one (lowered +1 ts / tsx); a `using` binding is a BindingIdentifier (reserved-set
 // +1 js / jsx); a setter's parameter is no rest (`not('...')` in Prop and ClassMember) and a class member's
 // `get` / `set` are two member words with a follower test each (lookahead1 18 -> 21 js / jsx): tree-sitter's
 // grammars keep accepting `set a(...p) {}`.
 const PINNED: Record<string, Partial<Record<AssertionClass, number>>> = {
-  javascript:      { lowered: 72,  vacuous: 4,  'reserved-set': 52, scanner: 0,  reserved: 0, lookahead1: 21, lookahead: 4 },
-  typescript:      { lowered: 163, vacuous: 60, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 84, lookahead: 65, 'left-context': 2 },
-  javascriptreact: { lowered: 74,  vacuous: 4,  'reserved-set': 52, scanner: 0,  reserved: 0, lookahead1: 21, lookahead: 4 },
-  typescriptreact: { lowered: 165, vacuous: 60, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 84, lookahead: 65, 'left-context': 2 },
+  javascript:      { lowered: 71,  vacuous: 4,  'reserved-set': 52, scanner: 0,  reserved: 0, lookahead1: 21, lookahead: 4 },
+  typescript:      { lowered: 162, vacuous: 60, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 84, lookahead: 65, 'left-context': 2 },
+  javascriptreact: { lowered: 73,  vacuous: 4,  'reserved-set': 52, scanner: 0,  reserved: 0, lookahead1: 21, lookahead: 4 },
+  typescriptreact: { lowered: 164, vacuous: 60, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 84, lookahead: 65, 'left-context': 2 },
   yaml:            { lowered: 1,  scanner: 16, lookahead1: 6 },
 };
 

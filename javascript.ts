@@ -665,7 +665,9 @@ const Expr = rule($ => [
   // that absorbs a trailing `|| a` / `.x`, also where the block does not parse.
   // `ArrowParameters [no LineTerminator here] =>` and `async [no LineTerminator here]
   // ArrowFormalParameters` (15.3, 15.9): `x` ⏎ `=> x`, `()` ⏎ `=> {}`, `async` ⏎ `(a) => {}` have no parse.
-  arm('asyncArrow', capExpr('?', field('asyncKeyword', 'async'), sameLine, '(', sep(fnCtx.async(field('parameter', Param)), ','), ')', sameLine, field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
+  // tree-sitter renders no marker after `async` (treeSitterRelax): its scanner would return it before the
+  // `(` that the call `async(…)` also reads, and the call reading would die (marker-wins-over-marker-free-reading).
+  arm('asyncArrow', capExpr('?', field('asyncKeyword', 'async'), treeSitterRelax(sameLine, []), '(', sep(fnCtx.async(field('parameter', Param)), ','), ')', sameLine, field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
   arm('arrow', capExpr('?', '(', inCtx(sep(field('parameter', Param), ',')), ')', sameLine, field('arrow', '=>'), arrowBodyCtx.plain(field('body', conciseBody(Block, $))))),
   // async arrow with a BARE parameter: `async err => …` (ES2017). `async` and the
   // parameter must share a line (`async\nx => …` is `async;` then a plain arrow —
@@ -752,8 +754,10 @@ const Binding = rule(() => [
 // A `using` / `await using` declaration's binding (UsingDeclaration: `using BindingList[~Pattern]`,
 // LexicalBinding[~Pattern] = `BindingIdentifier Initializer?`): no pattern, so `using [] = null`,
 // `using x = null, {} = null` have no parse (`using[0] = 1` at a statement start is the expression).
+// tree-sitter keeps the pattern (treeSitterRelax): after the marker of `await using` its scanner commits to
+// the declaration, and `await using[x]` (an element access) would die.
 const UsingBinding = rule(() => [
-  [field('name', alt(bindingIdentifier)), opt('=', field('value', Expr))],
+  [treeSitterRelax(field('name', alt(bindingIdentifier)), field('name', alt(bindingIdentifier, BindingPattern))), opt('=', field('value', Expr))],
 ]);
 
 // A binding in a for-head (`forBindingArms`): Binding with a no-`in` initializer.
