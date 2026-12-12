@@ -10,7 +10,7 @@
 // slices to saved lengths; the slices keep their capacity across parses (reset to len 0), so a
 // warmed parser allocates ~nothing per parse.
 import { emitCursorFamily } from '../ir/cursor-family.ts';
-import { candMemoSites, type CandMemoSites, hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { candMemoSites, type CandMemoSites, hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasBoundedArms, hasBracketCells, hasAltShares, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
@@ -261,7 +261,8 @@ const goNeed = (name: string): boolean => goLibUses.has(name);
 const goLibAs = (key: string, name: string): string => (goLib(key), name);
 // A helper's text when the plan calls it.
 const goLibFn = (name: string, text: string): string => (goNeed(name) ? text : '');
-function goSteps(ids: LexIdPlan, f0: GoForm, recv: string, e: GoEngine, ar?: ArenaIdPlan): StepLowering {
+function goSteps(ids: LexIdPlan, f0: GoForm, recv: string, e: GoEngine, ar?: ArenaIdPlan, lvOut = false): StepLowering {
+  const lvl = (call: string): string => (lvOut ? lvOutGo(recv, 'bool', () => call) : levelGo(call));
   const rec = f0 === 'S', f: '' | 'W' | 'R' = rec ? '' : f0;
   // A literal's leaf type (litTt, decided here): a word is a $keyword leaf, anything else $punct.
   const litTt = (lid: number) => (lid >= ids.kwLid ? ttIdOf(ar!, '$keyword') : ttIdOf(ar!, '$punct'));
@@ -269,12 +270,16 @@ function goSteps(ids: LexIdPlan, f0: GoForm, recv: string, e: GoEngine, ar?: Are
   // A full-mark body in recording form: the combinator undoes the arena to its mark when the body
   // fails; the body itself puts the table's length back (the combinators are the plain form's).
   const fnM = (cond: string, mk: MarkForm) => (rec && markSuffixGo(mk, '') === '' ? `func() bool { tm := p.tn; if ${cond} { return true }; p.tn = tm; return false }` : fn(cond));
+  // Inside a body (a closure: star / opt / sep / an ordered choice) a level counts out of line
+  // (lvOutGo), so the closure keeps its size under Go's inline budget and a site is one call.
+  let inner: StepLowering | undefined;
   const L: StepLowering = {
-    inner: () => L,
+    inner: () => (lvOut ? L : (inner ??= goSteps(ids, f0, recv, e, ar, true))),
     shared: (id) => `p.${f === 'R' ? `sub${id}R` : goLib(`sub${id}${rec && SITE_FORMS.shared[id] ? 'S' : f}`)}()`,
     lit: (s) => (gtCompLit(ids, s) ? `p.${goLib(e.matchComp)}(${lidOf(ids, s.value)})` : f === 'W' ? `p.${goLib('litW')}(${lidOf(ids, s.value)}) && p.takeW(${litTt(lidOf(ids, s.value))})` : `p.${goLib(f === 'R' ? 'matchLitR' : 'matchLit')}(${lidOf(ids, s.value)})`),
     tok: (name) => (f === 'W' ? `p.${goLib('tokW')}(${kidOf(ids, name)}) && p.takeW(${kidOf(ids, name)})` : `p.${goLib(f === 'R' ? 'matchTokR' : 'matchTok')}(${kidOf(ids, name)})`),
-    template: (name, hole) => `(${f === 'W' ? `(${L.tok(name)})` : L.tok(name)} || ${f === 'R' ? e.template(hole) : f === 'W' ? `p.${goLib('callRuleW')}(p.matchTemplateW_${hole}())` : `p.${goLib('callRule')}(p.matchTemplate_${hole}())`})`,
+    template: (name, hole, lv) => { const c = f === 'R' ? e.template(hole) : f === 'W' ? `p.${goLib('callRuleW')}(p.matchTemplateW_${hole}())` : `p.${goLib('callRule')}(p.matchTemplate_${hole}())`; return `(${f === 'W' ? `(${L.tok(name)})` : L.tok(name)} || ${lv ? lvl(c) : c})`; },
+    level: lvl,
     rule: (name) => (f === 'R' ? `p.rec${name}()` : f === 'W' ? `p.${goLib('callRuleW')}(p.parse${name}W())` : `p.${goLib('callRule')}(p.${rec && SITE_FORMS.rules.has(name) ? 's' : ''}parse${name}())`),
     // A reuse site (the direct engine's recording form): the rule's site function (siteFnsGo).
     ...(rec ? { site: (name: string, rid: number, run?: boolean) => `p.site(func() bool { return p.${goLib('callRule')}(p.sparse${name}()) }, ${rid}, ${run === true})` } : {}),
@@ -1376,6 +1381,70 @@ function goRowOpRead(r: PrattRule, ids: LexIdPlan, withEnd: boolean, formLid: bo
 const CURSOR_LOWERING_GO = (): Lowering => goLoweringFor('p', 'cursor');
 // backOutside: whether code outside the cursor calls back (an entry-group grammar's may not: the old entry
 // driver was its one caller in a grammar whose rules never undo).
+// The nesting limit (parser-ir.ts DepthPlan), as the TS target's (target-ts.ts depthRuntimeTs: the
+// budget, the slow path, the reset), on the cursor every engine embeds.
+function depthRuntimeGo(ir: ParserIR, recovery: boolean): string {
+  // (no deep in a grammar without a counted rule and without total parsing: nothing would call it)
+  const reset = `// depReset: a parse's start (depth 0, nothing past the limit).
+func (p *cursor) depReset() { p.bud, p.room, p.deepAt = ${ir.depth.limit}, 0, -1 }
+`;
+  if (ir.depth.sites === 0 && !recovery) return reset;
+  return `${reset}// deep: the slow path of the nesting limit's count (w levels entered, the budget ran out): more
+// budget within the limit (a document's site), else past it: nothing entered, every later entry fails.
+// Never inlined: cold, and a site's cost to Go's inliner is then the call's, not this body's.
+//go:noinline
+func (p *cursor) deep(w int) bool {
+\tif p.bud+p.room >= 0 { k := p.room; if k > ${DEPTH_QUANT} { k = ${DEPTH_QUANT} }; p.bud += k; p.room -= k; return true }
+\tp.bud += w
+\tif p.deepAt < 0 { p.deepAt = p.pos; p.bud -= ${DEPTH_STICKY} }
+\treturn false
+}
+${goLibFn('dec', `// dec / leave: a level around a counted call site (levelGo: \`(p.dec() || p.deep(1))\` then
+// the call, then leave; a Pratt rule's sites call lvOutGo's methods instead).
+func (p *cursor) dec() bool { p.bud--; return p.bud >= 0 }
+`)}${goLibFn('leave', 'func (p *cursor) leave(ok bool) bool { p.bud++; return ok }\n')}${[...goLvFns.values()].map((f) => f.text).join('')}`;
+}
+// A counted call site (parser-ir.ts DepthPlan) as one level: a boolean call (the step lowering's)
+// as an expression; a call of a node (int32: -1 none; or spanned, bool) as the declaration of its
+// results, the failure's when the level is refused (past the limit: the call is not made). The
+// entry is spelled at the site, `p.dec() || p.deep(1)`, not as one method: a method holding the
+// call of deep costs Go's inliner more than the 20 it allows inside a big function (and its
+// closures), where it was then called out of line; dec and leave cost a few each.
+const enterGo = (): string => `(p.${goLib('dec')}() || p.deep(1))`;
+const levelGo = (call: string): string => `(${enterGo()} && p.${goLib('leave')}(${call}))`;
+// A Pratt rule's counted call sites (its nud and led arms, the closures in them, its operand calls:
+// the prefix operator's operand, a binary operator's right side where its row's lv bit is set,
+// binRhsCounted) count out of line: one never-inlined method per distinct call (lvOutGo), so a site
+// is one call, as on a grammar without the limit. Why: Go's inliner calls a function of more than
+// 5000 nodes 'big' and inlines nothing above cost 20 into it, and inline levels pushed the builder
+// engine's nud of typescript's Expr over that line (its token helpers takeW / tokW / peek /
+// secondIn then became calls: measured +3.8% of a parse); the closures of the arms likewise
+// crossed the inline budget of 80. A site inside a closure (a body of star / opt / sep, an ordered
+// choice: goSteps' inner) counts out of line too, for the same budget of 80: inline, a closure that
+// was inlined grew (its frame, its spills), and a copy Go compiled of it out of line called dec and
+// leave as two calls. The rule functions' own sites stay inline (levelGo).
+// call: the call over `p` of its argument (arg: a local of the site, passed as the method's
+// parameter `a`; none: a call without one); ty: its result type; past the limit the call is not
+// made and the result is the failure's.
+let goLvFns = new Map<string, { name: string; text: string }>();
+type LvTyGo = 'bool' | 'int32' | '(spanned, bool)';
+const failGo = (ty: LvTyGo): string => (ty === 'bool' ? 'false' : ty === 'int32' ? '-1' : 'spanned{}, false');
+const lvOutGo = (recv: string, ty: LvTyGo, call: (a: string) => string, arg?: string): string => {
+  const c = call('a'), key = `${recv}\0${ty}\0${c}\0${arg === undefined ? 0 : 1}`;
+  let f = goLvFns.get(key);
+  if (!f) {
+    const name = `lv${goLvFns.size}`;
+    const body = ty === '(spanned, bool)' ? `n, ok := ${c}; p.bud++; return n, ok` : `r := ${c}; p.bud++; return r`;
+    f = { name, text: `//go:noinline\nfunc (p *${recv}) ${name}(${arg === undefined ? '' : 'a int'}) ${ty} { if !p.${goLib('dec')}() && !p.deep(1) { return ${failGo(ty)} }; ${body} }\n` };
+    goLvFns.set(key, f);
+  }
+  return `p.${f.name}(${arg ?? ''})`;
+};
+const lvDeclGo = (recv: string, on: true | undefined, names: string, ty: LvTyGo, call: (a: string) => string, arg?: string): string =>
+  `\t\t${names} := ${on ? lvOutGo(recv, ty, call, arg) : call(arg ?? '')}`;
+// A binary operator's right operand: a level only where the operator row's lv bit is set (binRhsCounted).
+const lvBinDeclGo = (recv: string, on: true | undefined, names: string, ty: LvTyGo, call: (a: string) => string, arg: string): string =>
+  on ? `\t\t${names} := ${ty === 'int32' ? 'int32(-1)' : failGo(ty)}\n\t\tif row&${OP_ROW.lv} == 0 { ${names} = ${call(arg)} } else { ${names} = ${lvOutGo(recv, ty, call, arg)} }` : `\t\t${names} := ${call(arg)}`;
 function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean, backOutside = true): string {
   // The cursor-only recognizers record what they call before the recognize helpers are printed (goLib).
   const own = `${lookFnsR(ir, ids, CURSOR_GO, true)}${sharedFnsR(ir, ids, CURSOR_GO, true)}${ir.rules.filter((r) => ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r as RdRule, ids, CURSOR_GO, ir) + '\n').join('')}${ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickFnGo(r, ids) + '\n').join('')}`;
@@ -1384,8 +1453,10 @@ function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean, backOutside =
 \tpos, maxLook int
 \tpeekEnd int // one past the token of the latest peek (see back)
 \tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)
+\tbud, room, deepAt int // the nesting limit (parser-ir.ts DepthPlan; target-ts.ts depthRuntimeTs): levels left before the slow path, levels past them, the token where the first entry past the limit began (-1: none)
 ${cfmOnGo(ir) ? `\tcfmStore // the candidate memo (candmemo-family.ts): its store, kept from parse to parse where the engine is\n\tcfmHi${hasRebind(ir) ? ', cfmOff' : ''} int // one past the furthest start kept this run${hasRebind(ir) ? ', the re-bind caps open' : ''}\n` : ''}${hasRebind(ir) ? '\trbm []int32 // rbLed\'s memo (rebind-family.ts), 5 per (token, site)\n\trbmDepth, rbmEpoch, rbmCap int // rbLed\'s calls open, the epoch of the outermost, the capped operands open\n' : ''}${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.container ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${hasBracketCells(ir) ? '\tbm, bmLog []int32 // the bracket matches\' cells and the ones written since bmOpen (cursor.algo.ts bmAt)\n\tbmNone int // the shortest token count a -1 cell was written over (bmOpen: none yet)\n' : ''}${memoFieldsGo(ir)}}
 ${memoHelpersGo(ir)}
+${depthRuntimeGo(ir, recovery)}
 func (p *cursor) peek() *Tok {
 \tp.peekEnd = p.pos + 1
 \tif p.pos < len(p.toks) { return &p.toks[p.pos] }
@@ -1712,7 +1783,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     commitPrefix: (_i, conds) => commitGo(conds, `if pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)} {
 \t\tsave := p.pos; sb := len(p.scratch); nb := len(p.nodes); kb := len(p.kids)
 \t\tp.${goLib('pushLeaf')}(${ttIdOf(ar, '$operator')}, uint32(p.pos)); p.pos++
-\t\toperand := p.bp_${r.name}(pbp.rbp)
+${lvDeclGo('engine', r.lv?.prefix, 'operand', 'int32', (a) => `p.bp_${r.name}(${a})`, 'pbp.rbp')}
 \t\tif operand >= 0 && pbp.tgt && ${T.lf('p.form')} != 0 { p.back(save); ${lost}; p.capped = false; return -1 }
 \t\tif operand >= 0 { p.scratch = append(p.scratch, operand); n := p.finish(${rid}, sb, int(t.Off), save); p.form = pbp.form; p.tail = true; p.capped = false; return n }
 \t\tp.back(save); ${lost}
@@ -1720,13 +1791,13 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     get commitFail() { return fail(); },
     nudEnd: '}',
     commitSw: commitSwGo('t'),
-    steps: goSteps(ids, '', 'engine', ENGINE_GO),
+    steps: goSteps(ids, '', 'engine', ENGINE_GO, undefined, true),   // levels out of line (lvOutGo)
     nudGuard: (g, keyed) => guardCond(g, 't', keyed),
     nudLeaf: (i) => `{ p.${goLib('pushLeaf')}(uint8(t.Kid), uint32(p.pos)); p.pos++; best = p.finish(${rid}, sb, int(t.Off), save); ${won(i, T.fm(i), false, 'false')}; p.back(save) }`,
     tplCooked: `p.tplCooked(p.src, t, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
     nudTpl: (i, hole, ck, w) => `\tif t.Kid == ${kidOf(ids, '$templateHead')} {
 ${w === null ? '' : `\t\t_c := p.ctx; p.ctx = ${ctxWord(w.keep, w.set, '_c')}
-`}\t\tnode := p.matchTemplate${ck ? 'Ck' : ''}_${hole}()
+`}${lvDeclGo('engine', r.lv?.nudTpl, 'node', 'int32', () => `p.matchTemplate${ck ? 'Ck' : ''}_${hole}()`)}
 ${w === null ? '' : '\t\tp.ctx = _c\n'}\t\tif node >= 0 && ${beatsGo(d, 'p.pos', i)} { p.scratch = append(p.scratch, node); best = p.finish(${rid}, sb, int(p.nodes[node].Offset), int(p.nodes[node].TokStart)); ${won(i, T.fm(i), false, 'false')} } else { ${lost} }
 \t\tp.back(save)
 \t}`,
@@ -1735,7 +1806,7 @@ ${w === null ? '' : '\t\tp.ctx = _c\n'}\t\tif node >= 0 && ${beatsGo(d, 'p.pos',
     // call, whatever another arm matched.
     nudPrefix: (i) => `\tif pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)} {
 \t\tp.${goLib('pushLeaf')}(${ttIdOf(ar, '$operator')}, uint32(p.pos)); p.pos++
-\t\toperand := p.bp_${r.name}(pbp.rbp)
+${lvDeclGo('engine', r.lv?.prefix, 'operand', 'int32', (a) => `p.bp_${r.name}(${a})`, 'pbp.rbp')}
 \t\tif operand >= 0 && pbp.tgt && ${T.lf('p.form')} != 0 { p.back(save); ${lost}; p.capped = false; return -1 }
 \t\tif operand >= 0 && ${beatsGo(d, 'p.pos', i)} { p.scratch = append(p.scratch, operand); best = p.finish(${rid}, sb, int(t.Off), save); ${won(i, 'pbp.form', true, 'false')} } else { ${lost} }
 \t\tp.back(save)
@@ -1756,7 +1827,7 @@ ${kids.map((k) => `\t\tcase ${k}:
 \t\t}`,
     postfixTpl: (hole) => `
 \t\tif !tailClosed && t.Kid == ${kidOf(ids, '$templateHead')} {
-\t\t\tnode := p.matchTemplate_${hole}()
+${lvDeclGo('engine', r.lv?.postfixTpl, 'node', 'int32', () => `p.matchTemplate_${hole}()`)}
 \t\t\tif node >= 0 { sb := len(p.scratch); p.scratch = append(p.scratch, left, node); left = ${fin}; form = ${T.tpl.form}; continue LedLoop }
 \t\t}`,
     postfixOp: `\t\tif row&${OP_ROW.bpMask << OP_ROW.postShift} != 0 && int((row >> ${OP_ROW.postShift}) & ${OP_ROW.bpMask}) > minBp && !tailClosed${r.postfixSameLine ? ' && !t.Nl' : ''} {
@@ -1770,7 +1841,7 @@ ${kids.map((k) => `\t\tcase ${k}:
 \t\tledSave := p.pos; sb := len(p.scratch)
 \t\tp.scratch = append(p.scratch, left); p.${goLib('pushLeaf')}(${ttIdOf(ar, '$operator')}, uint32(p.pos))
 \t\tp.pos += opN
-\t\trhs := p.bp_${r.name}(infoRbp)
+${lvBinDeclGo('engine', r.lv?.binary, 'rhs', 'int32', (a) => `p.bp_${r.name}(${a})`, 'infoRbp')}
 \t\tif rhs < 0 { p.back(ledSave); p.scratch = p.scratch[:sb]; break }
 \t\tp.scratch = append(p.scratch, rhs)
 \t\tleft = ${fin}
@@ -2200,7 +2271,13 @@ func (p *engine) site(F func() bool, rid int, run bool) bool {${SITE_WORD ? `
 		dup = int(z)+(p.rSd&int(z>>31)) == s0
 	}
 	if !dup { p.siteRoom(tn0 + 1); p.tb[tn0*${SITE_W}] = int32(s0); p.tn = tn0 + 1 }
+	// The nesting limit (target-ts.ts _site): the call gets the levels left, R, in DEPTH_QUANT steps;
+	// the budget it ends with bounds the levels it reached (hq steps: the row's flags).
+	b0, R := p.bud, p.bud+p.room
+	if p.deepAt < 0 { nb := R; if nb > ${DEPTH_QUANT} { nb = ${DEPTH_QUANT} }; p.bud, p.room = nb, R-nb }
 	ok := F()
+	hq := 0
+	if p.deepAt < 0 { h := p.bud; hq = (h + ${DEPTH_QUANT - 1}) >> ${Math.log2(DEPTH_QUANT)}; nb := b0; if h > nb { nb = h }; p.bud, p.room = nb, R-nb }
 	ext := p.pos
 	if l := p.lookEnd(); l > ext { ext = l }${SITE_TF ? `
 	// Nor has a node whose parse noted a refused template piece (tfEnd past its first token) that is the
@@ -2211,7 +2288,7 @@ func (p *engine) site(F func() bool, rid int, run bool) bool {${SITE_WORD ? `
 		if len(p.scratch) != sb+1 || p.scratch[sb] < 0 { panic("reuse site: the rule left " + fmt.Sprint(len(p.scratch)-sb) + " children, not one node") }
 		h := p.scratch[sb]
 		nd := &p.nodes[h]
-		p.siteRow(tn0, s0, p.pos, ext, p.tn-tn0, int(nd.Offset), int(nd.End), 0, 0, rid, 1)
+		p.siteRow(tn0, s0, p.pos, ext, p.tn-tn0, int(nd.Offset), int(nd.End), 0, 0, rid, 1|hq<<2)
 		p.th[tn0] = h
 	} else { p.tn = tn0 }
 	if svP > svM { svM = svP }
@@ -2250,6 +2327,9 @@ func (p *engine) siteAdopt(r, rid int, run bool${REC_ROWS_GO ? ', lim, set int' 
 	// (each block's node pushed as it passes, sc: the scratch until the run is known)
 	e, end, ext, sd, sc := r, int32(0), int32(-1 << 31), 0, p.scratch
 	if suf { sd = p.rSd } else { rows = p.rGa }
+	// (the nesting limit: a row is adopted where its call's reach, hm steps at most, fits the levels left, R)
+	// (compared as the flags hold it, hq << 2: hq * DEPTH_QUANT > R exactly when hq << 2 > R >> ${DEPTH_ROW_SHIFT})
+	rq, hm := int32((p.bud+p.room)>>${DEPTH_ROW_SHIFT}), int32(0)
 	${ENTRY_SITES ? `if ${REC_ROWS_GO ? 'plain && ' : ''}rid == ${ENTRY_GID} && !suf {
 		for e < rows {
 			row := ob[e*${W} : e*${W}+${W}]
@@ -2273,7 +2353,10 @@ func (p *engine) siteAdopt(r, rid int, run bool${REC_ROWS_GO ? ', lim, set int' 
 		// (the blocks' first rows visited, a row as a subslice: one bounds check for its fields)
 		for e < rows {
 			row := ob[e*${W} : e*${W}+${W}]
-			if e != r && (row[0] != end || int(row[8]) != rid || (!suf && int(row[2]) > prefix)) { break }${REC_ROWS_GO ? `
+			if e != r && (row[0] != end || int(row[8]) != rid || (!suf && int(row[2]) > prefix)) { break }
+			hq := row[9] & ${DEPTH_ROW_MASK}
+			if hq > rq { break }
+			if hq > hm { hm = hq }${REC_ROWS_GO ? `
 			// (a block run of the recovering parse, enRun: the row's look ends more than 2 tokens before the bar
 			// lim, and its first token is in the repetition's guard set; lim -1: a site's adoption, no test)
 			if lim >= 0 {
@@ -2300,6 +2383,7 @@ func (p *engine) siteAdopt(r, rid int, run bool${REC_ROWS_GO ? ', lim, set int' 
 		}
 	}
 	if e == r { return false }
+	if h := int(hm) << ${DEPTH_ROW_SHIFT}; h > p.bud { p.room -= h - p.bud; p.bud = h }
 	p.scratch = sc
 	tn, count := p.tn, e-r
 	p.siteTakeRows(r, tn, count)
@@ -2654,7 +2738,7 @@ function sharedFnsW(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, recv: string)
 // The entry rule's recording form of an entry group (both engines): the plain lowering `P`, its own
 // repetition's body one site (`fn`: siteIter / siteIterW, the row id), every inner step plain.
 // (nested rows: the iteration is a site of the one site function, a run of its rows adopted at once)
-const entrySteps = (P: StepLowering, fn: string, run = false): StepLowering => ({ ...P, inner: () => P, iter: (body, gid) => `p.${fn}(func() bool { return ${fn === 'site' ? (ENTRY_ITER_GO = body) : body} }, ${gid}${run ? ', true' : ''})` });
+const entrySteps = (P: StepLowering, fn: string, run = false): StepLowering => ({ ...P, inner: () => P.inner(), iter: (body, gid) => `p.${fn}(func() bool { return ${fn === 'site' ? (ENTRY_ITER_GO = body) : body} }, ${gid}${run ? ', true' : ''})` });
 // rec: the entry rule's recording form of an entry group (sparse<Entry>W).
 function rdRuleW(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, recv: string, rec = false, ms: CandMemoSites | null = null): string {
   const fin = `p.finishW(${ruleIdOf(ar, r.twinOf ?? r.name)}, sb, p.offAt(save), save)`;
@@ -2697,7 +2781,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan,
     commitPrefix: (_i, conds) => commitGo(conds, `if pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)} {
 \t\tsave := p.pos; sb := len(p.scratch); ${arenaCkpt()}
 \t\tp.${goLib('pushLeafW')}(${ttIdOf(ar, '$operator')}, uint32(p.pos), t.Off, t.End); p.pos++
-\t\toperand, ook := p.bpW_${r.name}(pbp.rbp)
+${lvDeclGo(recv, r.lv?.prefix, 'operand, ook', '(spanned, bool)', (a) => `p.bpW_${r.name}(${a})`, 'pbp.rbp')}
 \t\tif ook && pbp.tgt && ${T.lf('p.form')} != 0 { p.back(save); ${lost}; p.capped = false; return spanned{}, false }
 \t\tif ook { if operand.present { p.scratch = append(p.scratch, operand.h) }; n := p.finishW(${rid}, sb, p.offAt(save), save); p.form = pbp.form; p.tail = true; p.capped = false; return n, true }
 \t\tp.back(save); ${lost}
@@ -2705,20 +2789,20 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan,
     get commitFail() { return fail(); },
     nudEnd: '}',
     commitSw: commitSwGo('t'),
-    steps: goSteps(ids, 'W', recv, ENGINE_GO_W, ar),
+    steps: goSteps(ids, 'W', recv, ENGINE_GO_W, ar, true),   // levels out of line (lvOutGo)
     nudGuard: (g, keyed) => guardCond(g, 't', keyed),
     nudLeaf: (i) => `{ p.${goLib('pushLeafW')}(uint16(t.Kid), uint32(p.pos), t.Off, t.End); p.pos++; best = p.finishW(${rid}, sb, int(t.Off), save); ${won(i, T.fm(i), false, 'false')}; p.back(save) }`,
     tplCooked: `p.tplCooked(p.src, t, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
     nudTpl: (i, hole, ck, w) => `\tif t.Kid == ${kidOf(ids, '$templateHead')} {
 ${w === null ? '' : `\t\t_c := p.ctx; p.ctx = ${ctxWord(w.keep, w.set, '_c')}
-`}\t\tn, ok := p.matchTemplate${ck ? 'Ck' : ''}W_${hole}()
+`}${lvDeclGo(recv, r.lv?.nudTpl, 'n, ok', '(spanned, bool)', () => `p.matchTemplate${ck ? 'Ck' : ''}W_${hole}()`)}
 ${w === null ? '' : '\t\tp.ctx = _c\n'}\t\tif ok && ${beatsGo(d, 'p.pos', i)} { if n.present { p.scratch = append(p.scratch, n.h) }; best = p.finishW(${rid}, sb, int(n.off), int(n.tokStart)); ${won(i, T.fm(i), false, 'false')} } else { ${lost} }
 \t\tp.back(save)
 \t}`,
     nudSeq: (i, cond, tail, capped, site) => candGo(d, i, cond, `best = p.finishW(${rid}, sb, p.offAt(save), save); ${won(i, T.fm(i), tail, capGo(capped))}`, lost, site),
     nudPrefix: (i) => `\tif pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)} {
 \t\tp.${goLib('pushLeafW')}(${ttIdOf(ar, '$operator')}, uint32(p.pos), t.Off, t.End); p.pos++
-\t\toperand, ook := p.bpW_${r.name}(pbp.rbp)
+${lvDeclGo(recv, r.lv?.prefix, 'operand, ook', '(spanned, bool)', (a) => `p.bpW_${r.name}(${a})`, 'pbp.rbp')}
 \t\tif ook && pbp.tgt && ${T.lf('p.form')} != 0 { p.back(save); ${lost}; p.capped = false; return spanned{}, false }
 \t\tif ook && ${beatsGo(d, 'p.pos', i)} { if operand.present { p.scratch = append(p.scratch, operand.h) }; best = p.finishW(${rid}, sb, p.offAt(save), save); ${won(i, 'pbp.form', true, 'false')} } else { ${lost} }
 \t\tp.back(save)
@@ -2739,7 +2823,8 @@ ${kids.map((k) => `\t\tcase ${k}:
 \t\t}`,
     postfixTpl: (hole) => `
 \t\tif !tailClosed && t.Kid == ${kidOf(ids, '$templateHead')} {
-\t\t\tif n, ok := p.matchTemplateW_${hole}(); ok {
+${lvDeclGo(recv, r.lv?.postfixTpl, 'n, ok', '(spanned, bool)', () => `p.matchTemplateW_${hole}()`)}
+\t\t\tif ok {
 \t\t\t\tsb := len(p.scratch)
 \t\t\t\tif left.present { p.scratch = append(p.scratch, left.h) }
 \t\t\t\tif n.present { p.scratch = append(p.scratch, n.h) }
@@ -2757,7 +2842,7 @@ ${kids.map((k) => `\t\tcase ${k}:
 \t\tledSave := p.pos; sb := len(p.scratch)
 \t\tp.scratch = append(p.scratch, left.h); p.${goLib('pushLeafW')}(${ttIdOf(ar, '$operator')}, uint32(p.pos), t.Off, opEnd)
 \t\tp.pos += opN
-\t\trhs, rok := p.bpW_${r.name}(infoRbp)
+${lvBinDeclGo(recv, r.lv?.binary, 'rhs, rok', '(spanned, bool)', (a) => `p.bpW_${r.name}(${a})`, 'infoRbp')}
 \t\tif !rok { p.back(ledSave); p.scratch = p.scratch[:sb]; break }
 \t\tif rhs.present { p.scratch = append(p.scratch, rhs.h) }
 \t\tleft = ${fin}
@@ -3077,7 +3162,7 @@ function emitDocWithGo(
 // group's table and adopts from the document's (old) for the edit given (the tokens kept before it,
 // the first new token after it, its deltas); the tree, whether the text parsed, the nodes reused.
 func (d *DocWith) parseW(old bool, prefix, sufStart, tokDelta, byteDelta int) (int32, bool, int) {
-\tp := &parserW{cursor: cursor{toks: d.tk${cfmOnGo(ir) ? ', cfmStore: d.cfm' : ''}}, src: d.text, b: d.b, drops: dropsOf(d.b)}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${cfmOnGo(ir) ? '; p.cfmOpen()' : ''}
+\tp := &parserW{cursor: cursor{toks: d.tk, bud: ${ir.depth.limit}, deepAt: -1${cfmOnGo(ir) ? ', cfmStore: d.cfm' : ''}}, src: d.text, b: d.b, drops: dropsOf(d.b)}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${cfmOnGo(ir) ? '; p.cfmOpen()' : ''}
 \t_, rec := d.b.(Shifter)
 \tvar fr spanned
 \tvar pok bool
@@ -3088,7 +3173,7 @@ func (d *DocWith) parseW(old bool, prefix, sufStart, tokDelta, byteDelta int) (i
 \t\tfr, pok = p.parse${entry}W()
 \t}
 \trecordToks(d.b, p.toks)${cfmOnGo(ir) ? '\n\td.cfm = p.cfmStore' : ''}
-\tok := pok && p.pos == len(p.toks)
+\tok := pok && p.pos == len(p.toks) && p.deepAt < 0
 \treused := 0
 \tif rec { reused = p.siteEnd(&d.st, ok) }
 \tif ok && !fr.present { panic(errNoRoot) }
@@ -3105,10 +3190,10 @@ func (b *CstBuilder) Shift(h int32, byteDelta, tokDelta int) int32 {
 
   const parseWithToksW = `
 func parseWithToksW(text string, tk []Tok, b Builder) (h int32, ok bool) {
-	p := &parserW{cursor: cursor{toks: tk}, src: text, b: b, drops: dropsOf(b), scratch: nil}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${cfmOnGo(ir) ? '; p.cfmOpen()' : ''}
+	p := &parserW{cursor: cursor{toks: tk, bud: ${ir.depth.limit}, deepAt: -1}, src: text, b: b, drops: dropsOf(b), scratch: nil}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${cfmOnGo(ir) ? '; p.cfmOpen()' : ''}
 	fr, pok := p.parse${entry}W()
 	recordToks(b, p.toks)
-	if !pok || p.pos != len(p.toks) {
+	if !pok || p.pos != len(p.toks) || p.deepAt >= 0 {
 		return 0, false
 	}
 	if !fr.present { panic(errNoRoot) }
@@ -3487,8 +3572,9 @@ func runW(src string, b Builder${recovery ? ', total bool' : ''}) (*parserW, spa
 \tp := &w.w
 \ttoks, err := lexInto(src, toksOf(b), &w.lex${recovery ? ', total' : ''})
 \tif err != nil${recovery ? ` && ${hardLexTest(!!ir.indent, 'err.Kind', '==') === null ? '!total' : `(!total || ${hardLexTest(!!ir.indent, 'err.Kind', '==')})`}` : ''} { return p, spanned{}, false, err }
-\t*p = parserW{cursor: cursor{toks: toks${hasBracketCells(ir) ? ', bm: p.bm, bmLog: p.bmLog' : ''}${cfmOnGo(ir) ? ', cfmStore: p.cfmStore' : ''}}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${cfmOnGo(ir) ? '; p.cfmOpen()' : ''}
+\t*p = parserW{cursor: cursor{toks: toks${hasBracketCells(ir) ? ', bm: p.bm, bmLog: p.bmLog' : ''}${cfmOnGo(ir) ? ', cfmStore: p.cfmStore' : ''}, bud: ${ir.depth.limit}, deepAt: -1}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${cfmOnGo(ir) ? '; p.cfmOpen()' : ''}
 \tfr, ok := p.parse${ir.entry}W()
+\tok = ok && p.deepAt < 0   // past the nesting limit: rejected, whatever the entry rule matched
 \trecordToks(b, p.toks)
 ${recovery ? '\tif err != nil { return p, fr, ok, err }\n' : ''}\treturn p, fr, ok, nil
 }
@@ -3923,7 +4009,7 @@ const GO_BATCH_TOTAL = `	if len(os.Args) > 1 && os.Args[1] == "batch-total" {
 				srow = []interface{}{strict.Off, strict.End, strict.Message, -1, -1, ""}
 				if strict.Related != nil { srow[3], srow[4], srow[5] = strict.Related.Off, strict.Related.End, strict.Related.Message }
 			}
-			line, _ := json.Marshal([]interface{}{ok, rows, cst, w.Steps, w.Attempts, w.MaxAttempts, srow})
+			line, _ := json.Marshal([]interface{}{ok, rows, cst, w.Steps, w.Attempts, w.MaxAttempts, srow, w.Scanned})
 			b.Write(line); b.WriteByte('\\n')
 		}
 		os.Stdout.WriteString(b.String())
@@ -3986,7 +4072,7 @@ type ${RV} struct {
 	rm []int
 	mo []int // the memo of interpreted rule entries (recovery-family.ts riMemo)${ir.container ? '\n\tmks []int // the open containers of the interpreted frames: their start-tag name tokens (recovery-family.ts MARKUP_EXTERNS)' : ''}
 	tabrt []int
-	finOff, opN, steps int
+	finOff, opN, steps, scanned int
 	opEnd uint32
 }
 // A fresh repair memory (recovery-family.ts RM_*): not recovering, no failure, no probe, no frame.
@@ -4105,6 +4191,13 @@ ${verify ? `func (rv *${RV}) enMoBad() { panic("recovery: a kept outcome of the 
 }
 func (rv *${RV}) enLookEnd() int { return rv.p.lookEnd() }
 func (rv *${RV}) enLookSet(e int) { rv.p.maxLook, rv.p.peekEnd = e, 0 }
+func (rv *${RV}) enDepIn(w int) bool { rv.p.bud -= w; return rv.p.bud >= 0 || rv.p.deep(w) }
+func (rv *${RV}) enDepOut(w int) { rv.p.bud += w }
+func (rv *${RV}) enDepReset() { rv.p.depReset() }
+func (rv *${RV}) enDeepAt() int { return rv.p.deepAt }
+func (rv *${RV}) enDepBud() int { return rv.p.bud }
+func (rv *${RV}) enDepRoom() int { return rv.p.room }
+func (rv *${RV}) enDepSet(b, r int) { rv.p.bud, rv.p.room = b, r }
 func (rv *${RV}) enWin(r, c, save, sb int) {
 	n := rv.p.${E ? 'finish' : 'finishW'}(uint16(r), c, rv.p.offAt(save), save)
 	rv.p.scratch = rv.p.scratch[:sb]
@@ -4166,6 +4259,7 @@ func (rv *${RV}) enSetSt(k, v int) {
 	}
 }
 func (rv *${RV}) enTick() { rv.steps++ }
+func (rv *${RV}) enScan() { rv.scanned++ }
 ${ir.container ? `func (rv *${RV}) enMk(op int) bool {
 \tswitch op {
 ${mkOpsOf(ir.container).map((o) => { const f = `mk${o[0]!.toUpperCase()}${o.slice(1)}`; return `\tcase ${MK_OPS.indexOf(o)}:\n\t\treturn rv.p.${goLibAs(`${f}@${PT}`, f)}()\n`; }).join('')}\t}
@@ -4340,14 +4434,15 @@ type TotalAlign struct {
 }
 // begin readies the workspace p for toks with b.
 func (p *parserW) begin(src string, toks []Tok, b Builder) {
-	*p = parserW{cursor: cursor{toks: toks${hasBracketCells(ir) ? ', bm: p.bm, bmLog: p.bmLog' : ''}${cfmOnGo(ir) ? ', cfmStore: p.cfmStore' : ''}}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${cfmOnGo(ir) ? '; p.cfmOpen()' : ''}
+	*p = parserW{cursor: cursor{toks: toks${hasBracketCells(ir) ? ', bm: p.bm, bmLog: p.bmLog' : ''}${cfmOnGo(ir) ? ', cfmStore: p.cfmStore' : ''}, bud: ${ir.depth.limit}, deepAt: -1}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${cfmOnGo(ir) ? '; p.cfmOpen()' : ''}
 	recordToks(b, p.toks)
 }
 // runToks: the entry rule over toks with b, in the workspace p: runW's parse after its lex (the
 // recovery region follows the default module unchanged, so runW cannot call it).
 func (p *parserW) runToks(src string, toks []Tok, b Builder) (spanned, bool) {
 	p.begin(src, toks, b)
-	return p.parse${ir.entry}W()
+	fr, ok := p.parse${ir.entry}W()
+	return fr, ok && p.deepAt < 0
 }
 // hasUnknownTok: a token of no kind and no literal, a character no token begins with (a total lex's own token).
 // (The total document's validation: its kept flagged tokens (lexFlags) say the same.)
@@ -4523,8 +4618,8 @@ ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before th
 }
 
 // TotalWork is the work of a parse ParseTotalWork recovered: the steps it interpreted, the attempts
-// it made, the most attempts one scope took.
-type TotalWork struct{ Steps, Attempts, MaxAttempts int }
+// it made, the most attempts one scope took, the repair-memory records its window scans walked.
+type TotalWork struct{ Steps, Attempts, MaxAttempts, Scanned int }
 
 // ParseTotal is ParseWith that also parses a rejected text: an accepted text gives ParseWith's root
 // and no errors; a rejected one gives a tree all the same (ok), with its repairs (recovery-family.ts):
@@ -4543,7 +4638,7 @@ func ParseTotal(src string, b Builder) (h int32, ok bool, errs []Diagnostic, str
 // The examined extent is the furthest of every top-level entry's (lookEnd holds the last one's).
 func rejected(src string, p *cursor, entryOk bool) *Diagnostic {
 	look := p.lookEnd()
-	sd := diagnosticOf(src, rejectDiag(p.toks, p.pos, entryOk, look${tplCookedUsed(ir) ? ', p.tfEnd - 1, p.tq' : ''}))
+	sd := diagnosticOf(src, rejectDiag(p.toks, p.pos, entryOk, look${tplCookedUsed(ir) ? ', p.tfEnd - 1, p.tq' : ''}, p.deepAt))
 	return &sd
 }
 // strictOfW is parse()'s error of a text a total lex found an error in: the strict lex's, or the
@@ -4620,7 +4715,7 @@ func (p *parserW) recoverFrom(src string, b Builder, lexd []Diagnostic) (h int32
 	if len(p.scratch) != 1 { panic(errNoRoot) }
 	h = p.scratch[0]
 	errs = totalErrs(src, p.toks, rv.rm, lexd)
-	w = TotalWork{Steps: rv.steps, Attempts: rv.rm[${RM_ATT}], MaxAttempts: rv.rm[${RM_AMAX}]}
+	w = TotalWork{Steps: rv.steps, Attempts: rv.rm[${RM_ATT}], MaxAttempts: rv.rm[${RM_AMAX}], Scanned: rv.scanned}
 	p.cursor.toks, p.src, p.b = nil, "", nil
 	return h, errs, w
 }
@@ -4651,7 +4746,7 @@ export const goTarget = defineParserTarget({
     // A shape-building parser needs Lowering.shape, which this target does not have yet: refused.
     if (opts.shape) shared.shapeFamily(shared.shapePlan(opts.shape, ir));
     const ids = buildLexIdPlan(ir);
-    goLibUses = new Set();
+    goLibUses = new Set(); goLvFns = new Map();
     const lexText = opts.recovery ? goTotalParam(lexer(ir, ids, shared, true)) : lexer(ir, ids, shared, false);
     const ar = buildArenaIdPlan(ir, ids);
     ENTRY_SITES = hasEntrySites(ir);
@@ -5002,6 +5097,7 @@ func (p *engine) parse(src string, t []Tok) int32 {
 \tp.toks = t
 \tp.pos = 0
 \tp.lookReset()${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${cfmOnGo(ir) ? '; p.cfmOpen()' : ''}
+\tp.depReset()
 ${opts.recovery && tplCookedUsed(ir) ? '\tp.tfEnd, p.tq = 0, 0\n' : ''}${SITES ? `\t// A parse that adopts (reuse sites: p.ob) keeps the arena: the old tree's nodes are adopted where they
 \t// are, and the baseline stays that of the last parse afresh.
 \tif p.ob == nil { p.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.liveFor = 0 }; p.scratch = p.scratch[:0]; p.tn = 0
@@ -5015,7 +5111,7 @@ ${opts.recovery && tplCookedUsed(ir) ? '\tp.tfEnd, p.tq = 0, 0\n' : ''}${SITES ?
 `}${opts.recovery ? '\tp.eok = root >= 0\n' : ''}\t// Full-consumption guard (mirrors the TS wrapper): a partial parse is a reject, not a
 \t// tree. Without this, Doc keeps a partial root after a rejecting edit and the next
 \t// edit's reuse path resurrects it as if it were a valid old tree.
-\tif root >= 0 && p.pos != len(p.toks) { return -1 }
+\tif root >= 0 && (p.pos != len(p.toks) || p.deepAt >= 0) { return -1 }
 \treturn root
 }
 

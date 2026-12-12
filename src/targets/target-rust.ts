@@ -15,7 +15,7 @@ import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { candMemoSites, type CandMemoSites, type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasBoundedArms, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasBoundedArms, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { emitCandMemoFamily } from '../ir/candmemo-family.ts';
@@ -452,7 +452,13 @@ const preSiteFnsRs = (): string => `
             self.st.site_room(tn0 as isize + 1); self.st.tb[tn0 * ${SITE_W}] = s0 as i32;
             self.st.tn = tn0 + 1;
         }
+        // The nesting limit (target-ts.ts _site): the call gets the levels left, R, in DEPTH_QUANT steps;
+        // the budget it ends with bounds the levels it reached (hq steps: the row's flags).
+        let (b0, rr) = (self.bud, self.bud + self.room);
+        if self.deep_at < 0 { let nb = if rr < ${DEPTH_QUANT} { rr } else { ${DEPTH_QUANT} }; self.bud = nb; self.room = rr - nb; }
         let ok = f(self);
+        let mut hq = 0isize;
+        if self.deep_at < 0 { let h = self.bud; hq = (h + ${DEPTH_QUANT - 1}) >> ${Math.log2(DEPTH_QUANT)}; let nb = if h > b0 { h } else { b0 }; self.bud = nb; self.room = rr - nb; }
         let mut ext = self.look_end(); if self.pos > ext { ext = self.pos; }${SITE_TF_RS ? `
         // Nor has a node whose parse noted a refused template piece (tf at or past its first token)
         // that is the farthest token it examined (ext <= tf + 1): only then can the register decide
@@ -466,7 +472,7 @@ const preSiteFnsRs = (): string => `
                 n => panic!("reuse site: the call left {} children, not one node", n),
             };
             let size = self.st.tn - tn0;
-            self.st.site_row(tn0 as isize, s0 as isize, self.pos as isize, ext as isize, size as isize, off as isize, end as isize, 0, 0, rid, kind);
+            self.st.site_row(tn0 as isize, s0 as isize, self.pos as isize, ext as isize, size as isize, off as isize, end as isize, 0, 0, rid, kind | hq << 2);
             self.st.th[tn0] = h;
         } else { self.st.tn = tn0; }
         self.max_look = if ext > sv { ext } else { sv };
@@ -502,6 +508,11 @@ const preSiteFnsRs = (): string => `
         // (end: the last iteration's end; ext: the furthest look; the rows' coordinates; each block's node
         // pushed as it passes: a block without one (kind 0) pushes none)
         let (mut e, mut end, mut ext) = (r, 0i32, i32::MIN);
+        // (the nesting limit: a row is adopted where its call's reach, hm steps at most, fits the levels left.
+        // Rust keeps the multiply-and-compare, not the TS / Go masked compare (DEPTH_ROW_MASK): the same
+        // test, but under LLVM's register assignment of this function the masked form measured +51
+        // instructions per adoption more (Callgrind, profile run 48999738277, html-strict session))
+        let (rr, mut hm) = (self.bud + self.room, 0isize);
         ${ENTRY_SITES_RS ? `if ${REC_ROWS_RS ? 'plain && ' : ''}rid == ${ENTRY_GID} && !suf {
             while e < rows {
                 let o = e * ${SITE_W};
@@ -529,7 +540,10 @@ const preSiteFnsRs = (): string => `
             while e < rows {
                 let o = e * ${SITE_W};
                 let (s, en, x, size, key) = (self.st.ob[o], self.st.ob[o + 1], self.st.ob[o + 2], self.st.ob[o + 3], self.st.ob[o + 8]);
-                if e != r && (s != end || key as isize != rid || (!suf && x as isize > prefix)) { break; }${REC_ROWS_RS ? `
+                if e != r && (s != end || key as isize != rid || (!suf && x as isize > prefix)) { break; }
+                let hq = (self.st.ob[o + 9] >> 2 & 31) as isize;
+                if hq * ${DEPTH_QUANT} > rr { break; }
+                if hq > hm { hm = hq; }${REC_ROWS_RS ? `
                 // (a block run of the recovering parse, en_run: the row's look ends more than 2 tokens before the
                 // bar lim, and its first token is in the repetition's guard set)
                 if lim != isize::MAX || set >= 0 {
@@ -557,6 +571,7 @@ const preSiteFnsRs = (): string => `
             }
         }
         if e == r { return false; }
+        if hm * ${DEPTH_QUANT} > self.bud { self.room -= hm * ${DEPTH_QUANT} - self.bud; self.bud = hm * ${DEPTH_QUANT}; }
         let (tn, count) = (self.st.tn, e - r);
         self.st.site_take_rows(r as isize, tn as isize, count as isize);
         self.st.site_adopted(tn as isize, count as isize);
@@ -671,7 +686,7 @@ const rsFinSpanned = (): string => (rsNeed('span_tok') ? rsSpanned('h', 'off', '
 const rsLt = (): string => (rsNeed('src') ? "'a, " : '');
 // own: the owner of the bracket cells the parser is given (bm_open) and hands back after: a document
 // (`self`) or a builder's workspace (`ws`); null: a one-shot parse, fresh cells.
-const rsParserInit = (src: string, own: string | null = null): string => `${rsNeed('memo') ? ' mm: Vec::new(), mm_toks: (0, 0), pk_epoch: 0, pk_depth: 0,' : ''}${rsNeed('rbm') ? ' rbm: Vec::new(), rbm_depth: 0, rbm_epoch: 0, rbm_cap: 0,' : ''}${rsNeed('cfm') ? ` cfm: ${own !== null ? `std::mem::take(&mut ${own}.cfm)` : 'CfmStore::default()'}, cfm_hi: 0,${rsNeed('rbm') ? ' cfm_off: 0,' : ''}` : ''}${rsNeed('bm_at') ? (own !== null ? ` bm: bm_open(&mut ${own}.bm, &mut ${own}.bm_log), bm_log: std::mem::take(&mut ${own}.bm_log), bm_none: usize::MAX,` : ' bm: Vec::new(), bm_log: Vec::new(), bm_none: usize::MAX,') : ''}${rsNeed('ctx') ? ' ctx: 0,' : ''}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}${rsNeed('tpl_far') ? ' tf: -1, tq: 0,' : ''}${sitesRs() ? ' st: Sites::new(),' : ''}`;
+const rsParserInit = (src: string, own: string | null = null): string => ` bud: ${DEPTH_INIT_RS}, room: 0, deep_at: -1,${rsNeed('memo') ? ' mm: Vec::new(), mm_toks: (0, 0), pk_epoch: 0, pk_depth: 0,' : ''}${rsNeed('rbm') ? ' rbm: Vec::new(), rbm_depth: 0, rbm_epoch: 0, rbm_cap: 0,' : ''}${rsNeed('cfm') ? ` cfm: ${own !== null ? `std::mem::take(&mut ${own}.cfm)` : 'CfmStore::default()'}, cfm_hi: 0,${rsNeed('rbm') ? ' cfm_off: 0,' : ''}` : ''}${rsNeed('bm_at') ? (own !== null ? ` bm: bm_open(&mut ${own}.bm, &mut ${own}.bm_log), bm_log: std::mem::take(&mut ${own}.bm_log), bm_none: usize::MAX,` : ' bm: Vec::new(), bm_log: Vec::new(), bm_none: usize::MAX,') : ''}${rsNeed('ctx') ? ' ctx: 0,' : ''}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}${rsNeed('tpl_far') ? ' tf: -1, tq: 0,' : ''}${sitesRs() ? ' st: Sites::new(),' : ''}`;
 const rsSpanned = (h: string, off: string, tok: string, present: string): string =>
   `Spanned { h${h === 'h' ? '' : `: ${h}`},${rsNeed('span_off') ? ` off${off === 'off' ? '' : `: ${off}`},` : ''}${rsNeed('span_tok') ? ` tok_start: ${tok},` : ''} present${present === 'present' ? '' : `: ${present}`} }`;
 // (`mut`: a list with a candidate after which another may be tried moves them past a winner.)
@@ -1898,6 +1913,25 @@ const finRs = (id: number | string, rest: string, p = 'self'): string => (SHAPE_
 // whether it matched (`bool`, in a register); one that fails leaves the stack as it found it. The CST
 // build: the function returns the node (Option<Spanned>, read for its span by the recovery engine and
 // the reuse entry) and the caller pushes it (call_rule).
+// The nesting limit's start (parser-ir.ts DepthPlan.limit; set by rustTarget before printing).
+let DEPTH_INIT_RS = 0;
+// A counted call site (parser-ir.ts DepthPlan; target-ts.ts depthRuntimeTs) as one level, a block
+// expression around the call (no closure: a debug build's frame per level stays the rule function's):
+// the level entered (past the limit: the call is not made, the result its type's default, false or
+// None), the call, the level left.
+const levelRs = (recv: string, call: string): string => `(${recv}.enter() && { let r_ = ${call}; ${recv}.bud += 1; r_ })`;
+const lvRs = (on: true | undefined, call: string): string => (on ? `(if self.enter() { let r_ = ${call}; self.bud += 1; r_ } else { Default::default() })` : call);
+// A Pratt rule's own operand calls (the prefix operator's operand, a binary operator's right side
+// where its row's lv bit is set: binRhsCounted) count through one out-of-line method, X_bp_lv
+// (lvBpFnRs), not lvRs's inline block. Why Rust only: LLVM's register allocation of the Pratt
+// loop (thousands of instructions) gives up a callee-saved register for `self` once an inline level
+// is in it, and reloads `self` from the stack at almost every field access of every expression (a
+// codegen fact of the compiler: measured +1.77% of a parse, +0.72% with the calls out of line).
+const lvBpRs = (on: true | undefined, name: string, bp: string): string => (on ? `self.${name}_bp_lv(${bp})` : `self.${name}_bp(${bp})`);
+const lvBinRs = (on: true | undefined, name: string): string => (on ? `(if row & ${OP_ROW.lv} == 0 { self.${name}_bp(rbp) } else { self.${name}_bp_lv(rbp) })` : `self.${name}_bp(rbp)`);
+const lvBpFnRs = (r: PrattRule): string => (r.lv?.prefix || r.lv?.binary ? `
+    #[inline(never)]
+    fn ${r.name}_bp_lv(&mut self, min_bp: i64) -> ${rsRuleTy()} { if self.enter() { let r_ = self.${r.name}_bp(min_bp); self.bud += 1; r_ } else { Default::default() } }` : '');
 const rsRuleTy = (): string => (SHAPE_RS ? 'bool' : 'Option<Spanned<B::H>>');
 const rsNo = (): string => (SHAPE_RS ? 'false' : 'None');
 const rsPeekOrFail = (p = 'self'): string => (SHAPE_RS ? `let t = match ${p}.peek() { Some(t) => t, None => return false };` : `let t = ${p}.peek()?;`);
@@ -1931,7 +1965,8 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, 
     lit: (s) => (gtCompLit(ids, s) ? `${recv}.${rsLib('match_comp')}(${lidOf(ids, s.value)})` : `${recv}.${rsLib(`match_lit${R}`)}(${lidOf(ids, s.value)})`),
     tok: (name) => `${recv}.${rsLib(`match_tok${R}`)}(${kidOf(ids, name)})`,
     // Recognized, an interpolated template runs its building matcher and its node is dropped.
-    template: (name, hole) => `(${recv}.${rsLib(`match_tok${R}`)}(${kidOf(ids, name)}) || ${r ? rsDropRs(recv, `p.match_template(Parser::parse_${hole})`, `${recv}.match_template(Parser::parse_${hole})`) : `${recv}.${rsLib('call_rule')}(|p| p.match_template(Parser::parse_${hole}))`})`,
+    template: (name, hole, lv) => { const c = r ? rsDropRs(recv, `p.match_template(Parser::parse_${hole})`, `${recv}.match_template(Parser::parse_${hole})`) : `${recv}.${rsLib('call_rule')}(|p| p.match_template(Parser::parse_${hole}))`; return `(${recv}.${rsLib(`match_tok${R}`)}(${kidOf(ids, name)}) || ${lv ? levelRs(recv, c) : c})`; },
+    level: (call) => levelRs(recv, call),
     rule: (name) => (r ? `${recv}.rec_${name}()` : `${recv}.${rsLib('call_rule')}(Parser::${rec && SITE_FORMS_RS.rules.has(name) ? 's' : ''}parse_${name})`),
     // A reuse site (the recording form): the rule's site function (siteFnsRs).
     ...(rec ? { site: (name: string, rid: number, run?: boolean) => `${recv}.site(|p| p.${rsLib('call_rule')}(Parser::sparse_${name}), ${rid}, ${run === true})` } : {}),
@@ -2388,8 +2423,8 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     nudLeaf: (i) => `{ self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, t.off as usize, save')}); ${won(i, fm(i), false, false)} self.back(save); }`,
     tplCooked: `self.tpl_cooked(t.off, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
     nudTpl: (i, hole, ck, w) => `        if t.kid == ${kidOf(ids, '$templateHead')} {
-            ${w === null ? '' : `let _c = self.${rsLib('ctx')}; self.ctx = ${ctxWord(w.keep, w.set, '_c')}; let _m = self.match_template${ck ? '_ck' : ''}(Self::parse_${hole}); self.ctx = _c;
-            `}${T ? `if ${w === null ? `self.match_template${ck ? '_ck' : ''}(Self::parse_${hole})` : '_m'} && ${beatsRs(d, 'self.pos', i)} { best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, fm(i), false, false)} } else { ${lost} }` : `match ${w === null ? `self.match_template${ck ? '_ck' : ''}(Self::parse_${hole})` : '_m'} {
+            ${w === null ? '' : `let _c = self.${rsLib('ctx')}; self.ctx = ${ctxWord(w.keep, w.set, '_c')}; let _m = ${lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(Self::parse_${hole})`)}; self.ctx = _c;
+            `}${T ? `if ${w === null ? lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(Self::parse_${hole})`) : '_m'} && ${beatsRs(d, 'self.pos', i)} { best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, fm(i), false, false)} } else { ${lost} }` : `match ${w === null ? lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(Self::parse_${hole})`) : '_m'} {
                 Some(n) if ${beatsRs(d, 'self.pos', i)} => { if n.present { self.scratch.push(n.h); } best = Some(${finRs(aid(r.name, `nud${i}`, rid), `sb, n.${rsLib('span_off') && 'off'} as usize, n.${rsLib('span_tok') && 'tok_start'} as usize`)}); ${won(i, fm(i), false, false)} }
                 _ => { ${lost} }
             }`}
@@ -2400,9 +2435,9 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     // call, whatever another arm matched.
     nudPrefix: (i) => `        if let Some((pbp, ptgt, pform)) = Self::${r.name}_pre(t.lid${preGated ? `, self.${rsLib('ctx')}` : ''}) {
             self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1;
-            ${T ? `let ok = self.${r.name}_bp(pbp);
+            ${T ? `let ok = ${lvBpRs(r.lv?.prefix, r.name, 'pbp')};
             if ok && ptgt && ${lf('self.form')} != 0 { self.back(save); ${lost} self.capped = false; return false; }
-            if ok && ${beatsRs(d, 'self.pos', i)} { best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, 'pform', true, false)} } else { ${lost} }` : `match self.${r.name}_bp(pbp) {
+            if ok && ${beatsRs(d, 'self.pos', i)} { best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, 'pform', true, false)} } else { ${lost} }` : `match ${lvBpRs(r.lv?.prefix, r.name, 'pbp')} {
                 Some(_) if ptgt && ${lf('self.form')} != 0 => { self.back(save); ${lost} self.capped = false; return None; }
                 Some(operand) if ${beatsRs(d, 'self.pos', i)} => { if operand.present { self.scratch.push(operand.h); } best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, 'pform', true, false)} }
                 _ => { ${lost} }
@@ -2418,11 +2453,11 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     commitPrefix: (i, conds) => commitRs(conds, `if let Some((pbp, ptgt, pform)) = Self::${r.name}_pre(t.lid${preGated ? `, self.${rsLib('ctx')}` : ''}) {
             let save = self.pos; let sb = self.scratch.len(); let ck = self.b.checkpoint();
             self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1;
-            ${T ? `if self.${r.name}_bp(pbp) {
+            ${T ? `if ${lvBpRs(r.lv?.prefix, r.name, 'pbp')} {
                 if ptgt && ${lf('self.form')} != 0 { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); self.capped = false; return false; }
                 ${rsAcceptRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save', 'self.form = pform; self.tail = true; self.capped = false; ')}
             }
-            self.back(save); self.scratch.truncate(sb); self.b.restore(ck);` : `match self.${r.name}_bp(pbp) {
+            self.back(save); self.scratch.truncate(sb); self.b.restore(ck);` : `match ${lvBpRs(r.lv?.prefix, r.name, 'pbp')} {
                 Some(_) if ptgt && ${lf('self.form')} != 0 => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); self.capped = false; return None; }
                 Some(operand) => { if operand.present { self.scratch.push(operand.h); } let n = ${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}; self.form = pform; self.tail = true; self.capped = false; return Some(n); }
                 None => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); }
@@ -2461,7 +2496,7 @@ ${kids.map((k) => `                ${k} => { if !tail_closed { ${T ? '' : 'let s
                 _ => {}
             }`,
     postfixTpl: (hole) => `
-            if !tail_closed && t.kid == ${kidOf(ids, '$templateHead')} { ${T ? `if self.match_template(Self::parse_${hole}) { ` : `if let Some(n) = self.match_template(Self::parse_${hole}) { let sb = self.scratch.len(); if left.present { self.scratch.push(left.h); } if n.present { self.scratch.push(n.h); } `}${finK(F.tpl.key)} form = ${F.tpl.form}; continue; } }`,
+            if !tail_closed && t.kid == ${kidOf(ids, '$templateHead')} { ${T ? `if ${lvRs(r.lv?.postfixTpl, `self.match_template(Self::parse_${hole})`)} { ` : `if let Some(n) = ${lvRs(r.lv?.postfixTpl, `self.match_template(Self::parse_${hole})`)} { let sb = self.scratch.len(); if left.present { self.scratch.push(left.h); } if n.present { self.scratch.push(n.h); } `}${finK(F.tpl.key)} form = ${F.tpl.form}; continue; } }`,
     // a postfix lbp of 0 is no postfix operator (min_bp >= 0)
     postfixOp: `            if row & ${OP_ROW.bpMask << OP_ROW.postShift} != 0 && ((row >> ${OP_ROW.postShift}) & ${OP_ROW.bpMask}) as i64 > min_bp && !tail_closed${r.postfixSameLine ? ' && !t.nl' : ''} { if row & ${OP_ROW.postTgt} != 0 && ${lf('form')} != 0 { ${noneRet} } ${T ? '' : 'let sb = self.scratch.len(); self.scratch.push(left.h); '}self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1; ${finK('postop')} tail_closed = true; form = ${F.post}; continue; }`,
     noBinary: `            break;
@@ -2475,7 +2510,7 @@ ${kids.map((k) => `                ${k} => { if !tail_closed { ${T ? '' : 'let s
             ${T ? 'let lt = self.scratch.len();' : 'let sb = self.scratch.len(); self.scratch.push(left.h);'}
             self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, op_end);
             self.pos += op_n;
-            ${T ? `if !self.${r.name}_bp(rbp) { self.back(led_save); self.scratch.truncate(lt); break; }` : `let rhs = match self.${r.name}_bp(rbp) { Some(r) => r, None => { self.back(led_save); self.scratch.truncate(sb); break; } };
+            ${T ? `if !${lvBinRs(r.lv?.binary, r.name)} { self.back(led_save); self.scratch.truncate(lt); break; }` : `let rhs = match ${lvBinRs(r.lv?.binary, r.name)} { Some(r) => r, None => { self.back(led_save); self.scratch.truncate(sb); break; } };
             if rhs.present { self.scratch.push(rhs.h); }`}
             ${fin}
             if self.capped { self.form = ${binF}; return ${ret}; }
@@ -2500,7 +2535,7 @@ ${preArms ? `    fn ${r.name}_pre(op: u16${preGated ? ', ctx: u8' : ''}) -> Opti
     bpClose: `        self.capped = false;
         self.form = form;
         ${ret}
-    }`,
+    }${lvBpFnRs(r)}`,
     nudEnter: (bp) => `    fn ${r.name}_nud(&mut self${bp ? ', min_bp: i64' : ''}) -> ${rsRuleTy()} {
         self.capped = false;
         ${rsPeekOrFail()}`,
@@ -2729,7 +2764,7 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
         if B::SUPPORTS_SHIFT { p.st.begin(adopt, prefix, new_n - suffix, new_n as isize - old_n as isize, self.text.len() as isize - old_text.len() as isize, new_n, self.text.len()); }
         // (a builder that cannot move a subtree keeps no table: the plain form)
         match if B::SUPPORTS_SHIFT { p.sparse_${ir.entry}() } else { p.parse_${ir.entry}() } {
-            Some(fr) if p.pos == p.toks.len() => { self.root = Some(fr.root()); }
+            Some(fr) if p.pos == p.toks.len() && p.deep_at < 0 => { self.root = Some(fr.root()); }
             _ => { self.root = None; }
         }
         let live_ok = match (adopt, old_root, self.root) { (true, Some(o), Some(r)) => p.b.live_after(o, r, nb, self.validate), _ => true };
@@ -2740,7 +2775,7 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
         self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''}${rsNeed('cfm') ? ' self.cfm = p.cfm;' : ''} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
 ` : `        let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self')} b: B::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
         match p.${rsRootCall(ir)}() {
-            Some(fr) if p.pos == p.toks.len() => {
+            Some(fr) if p.pos == p.toks.len() && p.deep_at < 0 => {
                 self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.last_pos = p.pos;
                 self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''}${rsNeed('cfm') ? ' self.cfm = p.cfm;' : ''} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
             }
@@ -2845,7 +2880,7 @@ ${sitesRs() ? `        let n = p.toks.len();
         self.baseline = p.b.arena_len(); self.last_pos = p.pos;
         self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''}${rsNeed('cfm') ? ' self.cfm = p.cfm;' : ''} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
     }` : `        match p.${rsRootCall(ir)}() {
-            Some(fr) if p.pos == p.toks.len() => {
+            Some(fr) if p.pos == p.toks.len() && p.deep_at < 0 => {
                 self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.last_pos = p.pos;
                 self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''}${rsNeed('cfm') ? ' self.cfm = p.cfm;' : ''} doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
             }
@@ -2904,7 +2939,7 @@ impl Doc<CstBuilder> {
         let toks = self.b.toks.clone();
         let mut p = Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
         match p.${rsRootCall(ir)}() {
-            Some(fr) if p.pos == p.toks.len() => Some((p, fr.root())),
+            Some(fr) if p.pos == p.toks.len() && p.deep_at < 0 => Some((p, fr.root())),
             _ => None,
         }
     }
@@ -2947,6 +2982,7 @@ function emitParserMachine(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, shapeB
   // The Builder trait's entry methods (validate_entries, entry_meta) and CstBuilder's side of them:
   // the public surface of a grammar with an entry group.
   const api = entrySitesRs();
+  DEPTH_INIT_RS = ir.depth.limit;
   rsMacroUses = new Set();
   rsLibUses = new Set();
   if (ir.memo?.length) rsLib('memo');
@@ -3418,7 +3454,12 @@ fn bm_open(bm: &mut Vec<i32>, log: &mut Vec<u32>) -> Vec<i32> {
     max_look: usize,
     /// One past the token of the latest peek. Between two moves back the position only grows,
     /// so the latest peek is the furthest one since the last move back.
-    peek_end: usize,${rsNeed('pratt_state') ? `
+    peek_end: usize,
+    /// The nesting limit (parser-ir.ts DepthPlan; target-ts.ts depthRuntimeTs): the levels left before
+    /// the slow path (deep), the levels past them, the token where the first entry past the limit began (-1: none).
+    bud: isize,
+    room: isize,
+    deep_at: isize,${rsNeed('pratt_state') ? `
     capped: bool,
     /// Assignment-target form of the node the last nud/bp call returned.
     form: u8,${targetFieldsRs(ir)}
@@ -3464,7 +3505,25 @@ fn bm_open(bm: &mut Vec<i32>, log: &mut Vec<u32>) -> Vec<i32> {
 
 ${tokenSetRuntimeRust(ir, ids)}
 impl<${rsLt()}B: Builder> Parser<${rsLt()}B> {
+    /// The slow path of the nesting limit's count (w levels entered, the budget ran out): more budget
+    /// within the limit (a document's site), else past it: nothing entered, every later entry fails.
+    /// (no call in a grammar without a counted rule and without total parsing)
+    #[cold]
+    #[inline(never)]
+    #[allow(dead_code)]
+    fn deep(&mut self, w: isize) -> bool {
+        if self.bud + self.room >= 0 { let k = if self.room > ${DEPTH_QUANT} { ${DEPTH_QUANT} } else { self.room }; self.bud += k; self.room -= k; return true; }
+        self.bud += w;
+        if self.deep_at < 0 { self.deep_at = self.pos as isize; self.bud -= ${DEPTH_STICKY}; }
+        false
+    }
+    /// A level's entry at a counted call site (levelRs, lvRs): the budget taken, deep when it ran out.
     ${RS_INLINE}
+    #[allow(dead_code)]
+    fn enter(&mut self) -> bool { self.bud -= 1; self.bud >= 0 || self.deep(1) }
+${recovery ? `    /// A parse's start (depth 0, nothing past the limit): a parser that runs again (total parsing).
+    fn dep_reset(&mut self) { self.bud = ${DEPTH_INIT_RS}; self.room = 0; self.deep_at = -1; }
+` : ''}    ${RS_INLINE}
     fn peek(&mut self) -> Option<Tok> {
         self.peek_end = self.pos + 1;
         if self.pos < self.toks.len() { Some(self.toks[self.pos]) } else { None }
@@ -3837,7 +3896,7 @@ pub fn parse_with<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> Option<B
     p.b.lexed(src, &p.toks);` : ''}
     p.scratch.clear();
     let root = match p.${rsRootCall(ir)}() {
-        Some(fr) if p.pos == p.toks.len() => Some(fr.root()),
+        Some(fr) if p.pos == p.toks.len() && p.deep_at < 0 => Some(fr.root()),
         _ => None,
     };
     root
@@ -4216,6 +4275,9 @@ function emitRustLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms,
     return `// GENERATED by parser-ir.ts (rustTarget) — parser library for grammar "${ir.grammarName}".
 // Public API: tokenize(src) -> Result<Vec<Token>, LexError> (the lexer alone; tokens borrow only src), parse_with /
 // Doc (CST). Compile as a library (rustc --crate-type lib) or include via \`mod\`.
+// Stack: input nested deeper than ${ir.depth.limit} levels is rejected (\`unexpected nesting\`), so a parse needs at most
+// 2 MB of stack in an optimised build and about 8 MB in a debug build (opt-level 0): a Linux main thread's usual
+// size; a spawned thread that parses in a debug build needs \`std::thread::Builder::new().stack_size(8 << 20)\`.
 #![allow(non_snake_case)]
 
 // Slim hot-path token (16B): kind/text reconstructed via KIND_STR / src[off..end].
@@ -4308,7 +4370,7 @@ pub fn tokenize<'a>(src: &'a str) -> Result<Vec<Token<'a>>, LexError> {
 fn parse(src: &str) -> Option<(Parser, i32)> {
     let mut p = Parser { toks: lex(src), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('src')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
     match p.${rsRootCall(ir)}() {
-        Some(fr) if p.pos == p.toks.len() => Some((p, fr.root())),
+        Some(fr) if p.pos == p.toks.len() && p.deep_at < 0 => Some((p, fr.root())),
         _ => None,
     }
 }
@@ -4368,7 +4430,7 @@ function recoveryEngineRust(ir: ParserIR, shared: SharedAlgorithms, verify: bool
   if (REC_ROWS_RS && ENTRY_SITES_RS && eg !== null && eg.rules.length > 0 && eg.head === null && iterBody === '') throw new Error('recovery: the entry repetition\'s recording form was not printed before the interpreter\'s engine');
   return `/// The interpreter's engine over p: the marks it took, the plan's decoded table, the offset of
 /// the node it last finished, the binary operator it last read, and the steps of the run.
-struct Recov<'r, 'a, B: Builder> { p: &'r mut Parser<'a, B>, marks: Vec<(Mark, usize${REC_ROWS_RS ? ', usize' : ''})>, rm: Vec<isize>, mo: Vec<isize>, ${ir.container ? 'mks: Vec<usize>, ' : ''}tab_rt: &'static [isize], fin_off: isize, op_n: usize, op_end: u32, steps: usize }
+struct Recov<'r, 'a, B: Builder> { p: &'r mut Parser<'a, B>, marks: Vec<(Mark, usize${REC_ROWS_RS ? ', usize' : ''})>, rm: Vec<isize>, mo: Vec<isize>, ${ir.container ? 'mks: Vec<usize>, ' : ''}tab_rt: &'static [isize], fin_off: isize, op_n: usize, op_end: u32, steps: usize, scanned: usize }
 /// A fresh repair memory (recovery-family.ts RM_*): not recovering, no failure, no probe, no frame.
 fn fresh_rm() -> Vec<isize> { let mut rm = vec![0isize; ${RM_DIAGS}]; rm[${RM_FAIL}] = -1; rm[${RM_PROBE}] = -1; rm[${RM_SP}] = -1; rm }
 /// The plan's table, decoded once, at the first interpreted parse.
@@ -4468,6 +4530,13 @@ ${verify ? '    fn en_mo_bad(&mut self) { panic!("recovery: a kept outcome of th
     }
     fn en_look_end(&self) -> isize { self.p.look_end() as isize }
     fn en_look_set(&mut self, e: isize) { self.p.max_look = e as usize; self.p.peek_end = 0; }
+    fn en_dep_in(&mut self, w: isize) -> bool { self.p.bud -= w; self.p.bud >= 0 || self.p.deep(w) }
+    fn en_dep_out(&mut self, w: isize) { self.p.bud += w; }
+    fn en_dep_reset(&mut self) { self.p.dep_reset(); }
+    fn en_deep_at(&self) -> isize { self.p.deep_at }
+    fn en_dep_bud(&self) -> isize { self.p.bud }
+    fn en_dep_room(&self) -> isize { self.p.room }
+    fn en_dep_set(&mut self, b: isize, r: isize) { self.p.bud = b; self.p.room = r; }
     fn en_win(&mut self, r: isize, c: isize, save: isize, sb: isize) {
         let off = self.p.off_at(save as usize);
         let n = self.p.finish(r as u16, c as usize, off, save as usize);
@@ -4507,6 +4576,7 @@ ${ir.container ? `    fn en_mk(&mut self, op: isize) -> bool { match op { ${mkOp
     fn en_mk_at(&self, i: isize) -> isize { self.mks[i as usize] as isize }
     fn en_mk_is(&self, a: isize, b: isize) -> bool { let (o, t) = (self.p.toks[a as usize], self.p.toks[b as usize]); ${shared.markupFn('same')}(self.p.src, o.off as isize, o.end as isize, t.off as isize, t.end as isize) }
 ` : ''}    fn en_tick(&mut self) { self.steps += 1; }
+    fn en_scan(&mut self) { self.scanned += 1; }
 ${hasRebind(ir) ? `    // The re-bind (rebind-family.ts): the parser's marks and token read; the capped operand interpreted.
     fn rb_mark(&mut self) -> (isize, isize, isize, isize) { self.p.rb_mark() }
     fn rb_reset(&mut self, q: isize, s: isize, c: isize, e: isize) { self.p.rb_reset(q, s, c, e) }
@@ -4524,7 +4594,7 @@ pub fn parse_interpreted<'a, B: Builder + Default>(src: &'a str, b: &mut B, dept
     if lex_into(src, &mut p.toks, &mut g.lex).is_some() { return (None, 0); }
     p.scratch.clear();
     let tab_rt: &'static [isize] = TAB_RT.get_or_init(|| unpack_ints(TABS_RT));
-    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), mo: Vec::new(), ${ir.container ? 'mks: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0 };
+    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), mo: Vec::new(), ${ir.container ? 'mks: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0, scanned: 0 };
     let ok = rv.ri_rule(${ruleIdOf(ar, ir.entry)}, depth) && rv.p.pos == rv.p.toks.len();
     let steps = rv.steps;
     if !ok { return (None, steps); }
@@ -4760,7 +4830,7 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
             let ck = p.b.checkpoint();` : ''}
             let fr = p.sparse_${ir.entry}();
             let entry_ok = fr.is_some();
-            let root = match fr { Some(fr) if p.pos == p.toks.len() => Some(fr.root()), _ => None };${REC_ROWS_RS ? `
+            let root = match fr { Some(fr) if p.pos == p.toks.len() && p.deep_at < 0 => Some(fr.root()), _ => None };${REC_ROWS_RS ? `
             if root.is_none() {
                 // The recovering parse records and adopts too, in this parser (its builder holds the old tree an
                 // adopted row's node is in): its table starts again (the strict run's rows are not the tree's).
@@ -4794,7 +4864,7 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
 ` : `            let mut p = Parser { toks: std::mem::take(&mut toks), pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text', 'self')} b: CstBuilder::default(), scratch: Vec::new() };${rsNeed('cfm') ? ' p.cfm_open();' : ''}
             let fr = p.parse_${ir.entry}();
             let entry_ok = fr.is_some();
-            if let Some(fr) = fr { if p.pos == p.toks.len() {
+            if let Some(fr) = fr { if p.pos == p.toks.len() && p.deep_at < 0 {
                 self.root = Some(fr.root()); self.baseline = p.b.arena_len();
                 self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch);${rsNeed('bm_at') ? ' self.bm = p.bm; self.bm_log = p.bm_log;' : ''}${rsNeed('cfm') ? ' self.cfm = p.cfm;' : ''} self.b.toks = p.toks;
                 return 0;
@@ -4827,7 +4897,7 @@ pub fn parse_total<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (Option
 /// furthest of every top-level entry's (look_end holds the last one's).
 fn rejected<'a, B: Builder>(p: &Parser<'a, B>, src: &str, entry_ok: bool) -> Diagnostic {
     let look = p.look_end();
-    diagnostic_of(src, reject_diag(&p.toks, p.pos, entry_ok, look${tplCookedUsed(ir) ? ', p.tf, p.tq' : ''}))
+    diagnostic_of(src, reject_diag(&p.toks, p.pos, entry_ok, look${tplCookedUsed(ir) ? ', p.tf, p.tq' : ''}, p.deep_at))
 }
 /// parse()'s error of a text a total lex found an error in: the strict lex's, or the strict parse's
 /// over its tokens (a strict parse that accepts would be a total lex that changed a valid text's
@@ -4840,8 +4910,9 @@ fn strict_in<'a, B: Builder>(p: &mut Parser<'a, B>, lex: &mut LexStacks, src: &s
     }
     p.scratch.clear();
     let ck = p.b.checkpoint();
+    p.dep_reset();
 ${tplCookedUsed(ir) ? '    p.tf = -1;\n' : ''}    let fr = p.parse_${ir.entry}();
-    if fr.is_some() && p.pos == p.toks.len() { panic!("parseTotal: a total lex found an error in a text the strict parse accepts"); }
+    if fr.is_some() && p.pos == p.toks.len() && p.deep_at < 0 { panic!("parseTotal: a total lex found an error in a text the strict parse accepts"); }
     let d = rejected(p, src, fr.is_some());
     p.b.restore(ck);
     p.scratch.clear();
@@ -4851,8 +4922,8 @@ ${tplCookedUsed(ir) ? '    p.tf = -1;\n' : ''}    let fr = p.parse_${ir.entry}()
     d
 }
 /// parse_total and the work its recovery took: the steps it interpreted, the attempts it made, the
-/// most attempts one scope took.
-pub fn parse_total_work<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (Option<B::H>, Vec<Diagnostic>, Option<Diagnostic>, (usize, usize, usize)) {
+/// most attempts one scope took, the repair-memory records its window scans walked.
+pub fn parse_total_work<'a, B: Builder + Default>(src: &'a str, b: &mut B) -> (Option<B::H>, Vec<Diagnostic>, Option<Diagnostic>, (usize, usize, usize, usize)) {
     let mut g = parse_begin(${rsLt() ? 'src, ' : ''}b);
     let p = &mut g.p;
     let lex_err = lex_into_t(src, &mut p.toks, &mut g.lex);
@@ -4861,7 +4932,7 @@ ${hardLexTest(!!ir.indent, 'e.kind', '==') === null ? '' : `    if let Some(e) =
         let e = lex_all(src).1.unwrap_or(e);
         let end = if e.end > e.off { e.end as usize } else { e.off as usize };
         let le = lex_error(src, e);
-        return (None, vec![Diagnostic { off: le.off, end, message: le.msg, related: None }], None, (0, 0, 0));
+        return (None, vec![Diagnostic { off: le.off, end, message: le.msg, related: None }], None, (0, 0, 0, 0));
     } }
 `}    // The lexer's diagnostics (an unterminated token; a character no token begins with is a token
     // the repairs skip), and parse()'s error (strict_in); then the total tokens again.
@@ -4878,11 +4949,12 @@ ${hardLexTest(!!ir.indent, 'e.kind', '==') === null ? '' : `    if let Some(e) =
 /// parse_total over a total lex's tokens in p: soft, whether the lex found an error it continued
 /// past (lexd, its diagnostics). The strict error of a soft text (strict_of) is the caller's: it
 /// needs a strict lex.
-fn total_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, soft: bool, lexd: Vec<Diagnostic>, mo: &mut Vec<isize>) -> (Option<B::H>, Vec<Diagnostic>, Option<Diagnostic>, (usize, usize, usize)) {
+fn total_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, soft: bool, lexd: Vec<Diagnostic>, mo: &mut Vec<isize>) -> (Option<B::H>, Vec<Diagnostic>, Option<Diagnostic>, (usize, usize, usize, usize)) {
     p.scratch.clear();
     let ck = p.b.checkpoint();
+    p.dep_reset();
 ${tplCookedUsed(ir) ? '    p.tf = -1;\n' : ''}    let fr = p.parse_${ir.entry}();
-    if let Some(fr) = &fr { if p.pos == p.toks.len() { return (Some(fr.root()), lexd, None, (0, 0, 0)); } }
+    if let Some(fr) = &fr { if p.pos == p.toks.len() && p.deep_at < 0 { return (Some(fr.root()), lexd, None, (0, 0, 0, 0)); } }
     let strict = if soft { None } else { Some(rejected(p, src, fr.is_some())) };
     p.b.restore(ck);
     let (h, errs, w) = recover_toks(p, src, lexd, mo);
@@ -4890,14 +4962,15 @@ ${tplCookedUsed(ir) ? '    p.tf = -1;\n' : ''}    let fr = p.parse_${ir.entry}()
 }
 /// The recovering parse of p's tokens (a new parser, or after a strict run, its builder restored); mo: the memo
 /// list, cut here and given back (a document keeps it for its next parse, so the memo allocates once).
-fn recover_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, lexd: Vec<Diagnostic>, mo: &mut Vec<isize>) -> (Option<B::H>, Vec<Diagnostic>, (usize, usize, usize)) {
+fn recover_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, lexd: Vec<Diagnostic>, mo: &mut Vec<isize>) -> (Option<B::H>, Vec<Diagnostic>, (usize, usize, usize, usize)) {
     p.scratch.clear();
     p.pos = 0;
     p.look_reset();
+    p.dep_reset();
     p.capped = false; p.form = 0; p.tail = false; p.ctx = 0;
     let tab_rt: &'static [isize] = TAB_RT.get_or_init(|| unpack_ints(TABS_RT));
     mo.clear();
-    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), mo: std::mem::take(mo), ${ir.container ? 'mks: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0 };
+    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), mo: std::mem::take(mo), ${ir.container ? 'mks: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0, scanned: 0 };
     rv.ri_total();
     *mo = std::mem::take(&mut rv.mo);
     if rv.p.scratch.len() != 1 { panic!("the builder kept no node for the root rule of a recovered parse (a Builder must return one for the entry rule)"); }
@@ -4907,7 +4980,7 @@ fn recover_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, lexd: Vec<Diag
     while i + 2 < rv.rm.len() { errs.push(diagnostic_of(src, repair_diag(&rv.p.toks, rv.rm[i], rv.rm[i + 1] as usize, rv.rm[i + 2]))); i += 3; }
     // in offset order, the lexer's first where both begin at one offset
     for d in lexd { let k = errs.iter().position(|x| x.off >= d.off).unwrap_or(errs.len()); errs.insert(k, d); }
-    (Some(root), errs, (rv.steps, rv.rm[${RM_ATT}] as usize, rv.rm[${RM_AMAX}] as usize))
+    (Some(root), errs, (rv.steps, rv.rm[${RM_ATT}] as usize, rv.rm[${RM_AMAX}] as usize, rv.scanned))
 }
 `;
 }
@@ -5015,7 +5088,7 @@ const RS_BATCH_TOTAL = `    if args.get(1).map(|a| a.as_str()) == Some("batch-to
         let mut out = String::new();
         for s in src.split('\\0') {
             let mut b = CstBuilder::default();
-            let (root, errs, strict, (steps, attempts, amax)) = parse_total_work(s, &mut b);
+            let (root, errs, strict, (steps, attempts, amax, scanned)) = parse_total_work(s, &mut b);
             out.push_str(if root.is_some() { "[true,[" } else { "[false,[" });
             for (i, e) in errs.iter().enumerate() {
                 if i > 0 { out.push(','); }
@@ -5034,7 +5107,7 @@ const RS_BATCH_TOTAL = `    if args.get(1).map(|a| a.as_str()) == Some("batch-to
                 }
                 None => out.push_str("null"),
             }
-            out.push_str("]\\n");
+            out.push_str(&format!(",{}]\\n", scanned));
         }
         print!("{}", out);
         return;

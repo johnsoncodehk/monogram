@@ -6,7 +6,7 @@
 // portable logic surfaces here before Go/Rust are compiled.
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { emitCursorFamily } from '../ir/cursor-family.ts';
-import { candMemoSites, type CandMemoSites, type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { candMemoSites, type CandMemoSites, type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasBoundedArms, hasBracketCells, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
@@ -907,7 +907,8 @@ function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
     lit: (s) => (gtCompLit(ids, s) ? `_matchComp(${lidOf(ids, s.value)})` : `matchLit${S}(${lidOf(ids, s.value)})`),
     tok: (name) => `matchTok${S}(${kidOf(ids, name)})`,
     // Recognized, an interpolated template runs its building matcher and its node is dropped.
-    template: (name, hole) => `(matchTok${S}(${kidOf(ids, name)}) || ${m === 'r' ? `_drop(_n, matchTemplateW(parse${hole}W))` : `matchTemplateW(parse${hole}W)`})`,
+    template: (name, hole, lv) => { const c = `matchTemplateW(parse${hole}W)`, c1 = lv ? levelTs(c) : c; return `(matchTok${S}(${kidOf(ids, name)}) || ${m === 'r' ? `_drop(_n, ${c1})` : c1})`; },
+    level: levelTs,
     rule: (name) => `parse${name}${rec && SITE_FORMS.rules.has(name) ? 'S' : S}()`,
     // A reuse site (the recording form): the old row adopted, or the rule's recording form called and its node's row made.
     ...(rec ? { site: (name: string, rid: number, run?: boolean) => `_site(parse${name}S, ${rid}, ${run === true})` } : {}),
@@ -1158,7 +1159,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
     leafEnd: 'save + 1',
     nudLeaf: (i) => `{ const c = _n; leafSlotW(tok_kind(t), t); pos++; ${won(i, 'finP', fm(i), false, 'false')} back(save); }`,
     tplCooked: `tplCooked(t, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
-    nudTpl: (i, hole, ck, w) => `  if (t.kid === ${kidOf(ids, '$templateHead')}) { const c = _n; ${w === null ? '' : `const _c = _ctx; _ctx = ${ctxWord(w.keep, w.set, '_c')}; const _m = matchTemplateW(parse${hole}W${ck ? ', true' : ''}); _ctx = _c; `}if (${w === null ? `matchTemplateW(parse${hole}W${ck ? ', true' : ''})` : '_m'} && ${beatsTs(d, 'pos', i)}) { ${won(i, 'finP', fm(i), false, 'false')} } else _n = c; back(save); }`,
+    nudTpl: (i, hole, ck, w) => `  if (t.kid === ${kidOf(ids, '$templateHead')}) { const c = _n; ${w === null ? '' : `const _c = _ctx; _ctx = ${ctxWord(w.keep, w.set, '_c')}; const _m = ${lvTs(r.lv?.nudTpl, `matchTemplateW(parse${hole}W${ck ? ', true' : ''})`)}; _ctx = _c; `}if (${w === null ? lvTs(r.lv?.nudTpl, `matchTemplateW(parse${hole}W${ck ? ', true' : ''})`) : '_m'} && ${beatsTs(d, 'pos', i)}) { ${won(i, 'finP', fm(i), false, 'false')} } else _n = c; back(save); }`,
     nudSeq: (i, cond, tail, cap, site) => candTs(d, i, 'w', cond, won(i, 'finR', fm(i), tail, capTs(cap)), site),
     // An operand that parses but is not the target the operator requires fails the whole Pratt
     // call, whatever another arm matched.
@@ -1167,7 +1168,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
       const c = _n;
       leafSlotW('$operator', t);
       pos++;
-      if (${rsCall(r.name, 'operand', `${r.name}_bpW(pbp)`)}) {
+      if (${lvTs(r.lv?.prefix, rsCall(r.name, 'operand', `${r.name}_bpW(pbp)`))}) {
         if (${lf('_form')} !== 0 && ${r.name}_PRE_TGT.has(t.lid)) { back(save); _n = b; _capped = false; return false; }
         if (${beatsTs(d, 'pos', i)}) { ${won(i, 'finP', `${r.name}_PRE_FORM[t.lid]!`, true, 'false')} } else _n = c;
       } else _n = c;
@@ -1183,7 +1184,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
       const save = pos, b = _n;
       leafSlotW('$operator', t);
       pos++;
-      if (${rsCall(r.name, 'operand', `${r.name}_bpW(pbp)`)}) {
+      if (${lvTs(r.lv?.prefix, rsCall(r.name, 'operand', `${r.name}_bpW(pbp)`))}) {
         if (${lf('_form')} !== 0 && ${r.name}_PRE_TGT.has(t.lid)) { back(save); _n = b; _capped = false; return false; }
         ${finPTs(r.name, `nud${i}`, 'b')}; _form = ${r.name}_PRE_FORM[t.lid]!; _tail = true; _capped = false; return true;
       }
@@ -1221,7 +1222,7 @@ ${kids.map((k) => `      case ${k}:
         break;`).join('\n')}
     }`,
     postfixTpl: (hole) => `
-    if (!tailClosed && t.kid === ${kidOf(ids, '$templateHead')}) { if (matchTemplateW(parse${hole}W)) { ${finPTs(r.name, F.tpl.key, 'b')}; form = ${F.tpl.form}; continue ledLoop; } }`,
+    if (!tailClosed && t.kid === ${kidOf(ids, '$templateHead')}) { if (${lvTs(r.lv?.postfixTpl, `matchTemplateW(parse${hole}W)`)}) { ${finPTs(r.name, F.tpl.key, 'b')}; form = ${F.tpl.form}; continue ledLoop; } }`,
     // a postfix lbp of 0 is no postfix operator (minBp >= 0)
     postfixOp: `    if ((row & ${OP_ROW.bpMask << OP_ROW.postShift}) !== 0 && (row >>> ${OP_ROW.postShift} & ${OP_ROW.bpMask}) > minBp && !tailClosed${r.postfixSameLine ? ' && !t.nl' : ''}) {
       if (${lf('form')} !== 0 && (row & ${OP_ROW.postTgt}) !== 0) { _n = b; return false; }
@@ -1238,7 +1239,7 @@ ${kids.map((k) => `      case ${k}:
     opLeafW(t, opLid);
     pos += _opN;${rsOf(r.name) ? `
     { const lv = ${(() => { const bn = rsOf(r.name)!.bin; return 'fn' in bn ? `${bn.fn}(b, 0, 0)` : J(bn.c); })()}; ${rsCheck(r.name, 'lv', 'ledSave').replace(/\}$/, ' _opLid(t); opLeafW(t, opLid); pos += _opN; }')} }` : ''}
-    if (!${rsCall(r.name, 'right', `${r.name}_bpW(info >>> ${OP_ROW.rbpShift} & ${OP_ROW.bpMask})`)}) { back(ledSave); _n = b + 1; break; }
+    if (!${lvBinTs(r.lv?.binary, 'info', rsCall(r.name, 'right', `${r.name}_bpW(info >>> ${OP_ROW.rbpShift} & ${OP_ROW.bpMask})`))}) { back(ledSave); _n = b + 1; break; }
     ${finPTs(r.name, 'bin', 'b')};
     if (_capped) { _form = ${binF}; return true; }
     form = ${binF};${prattTail(r) === 'none' ? '' : ' tailClosed = true;'}
@@ -1388,6 +1389,35 @@ ${ir.rules.filter((r): r is PrattRule => r.kind === 'pratt' && demandLids(r, ids
 // is taken untested, none carrying a mark of this edit. (It was "no row shifted yet in this edit": a nested
 // row after the edit inside the edited statement, shifted first, sent every later statement through
 // siteShift one by one.)
+// The nesting limit (parser-ir.ts DepthPlan): every counted call site enters a level around its call
+// (levelTs). The count is a BUDGET, the levels left before the slow path: one decrement and a sign test in, one
+// increment out (the limit and the depth as two variables cost a load, a compare and a store more per
+// level: scratch/depthlimit NOTES, Rust -O asm). _room: levels past the budget the limit still allows
+// (a document's sites hand the budget out in DEPTH_QUANT steps to bound each row's reach, _site);
+// _deepAt: the token where the first entry past the limit began (-1: none), after which every entry
+// fails (the budget is DEPTH_STICKY below anything it could be).
+function depthRuntimeTs(ir: ParserIR): string {
+  return `let _bud = ${ir.depth.limit}, _room = 0, _deepAt = -1;
+// A level's end: the call's result, the level given back.
+function _lv(r: boolean): boolean { _bud++; return r; }
+// The slow path: the budget ran out (w levels entered). Within the limit: more budget (a document's
+// site), true. Past it: nothing entered, the token noted, false (and every later entry fails).
+function _deep(w: number): boolean {
+  if (_bud + _room >= 0) { const k = _room < ${DEPTH_QUANT} ? _room : ${DEPTH_QUANT}; _bud += k; _room -= k; return true; }
+  _bud += w;
+  if (_deepAt < 0) { _deepAt = pos; _bud -= ${DEPTH_STICKY}; }
+  return false;
+}
+// A parse's start: depth 0, nothing past the limit.
+function _depReset(): void { _bud = ${ir.depth.limit}; _room = 0; _deepAt = -1; }
+`;
+}
+// A counted call site (parser-ir.ts DepthPlan) as one level: the budget taken before the call (the
+// slow path _deep when it ran out; past the limit the call is not made), given back after it.
+const levelTs = (call: string): string => `((--_bud >= 0 || _deep(1)) && _lv(${call}))`;
+const lvTs = (on: true | undefined, call: string): string => (on ? levelTs(call) : call);
+// A binary operator's right operand: a level only where the operator row's lv bit is set (binRhsCounted).
+const lvBinTs = (on: true | undefined, info: string, call: string): string => (on ? `((${info} & ${OP_ROW.lv}) === 0 ? ${call} : ${levelTs(call)})` : call);
 function engineRuntime(ir: ParserIR, ids: LexIdPlan): string {
   const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => (r.kind === 'pratt' ? prattRuleW(r, ir, ids) : rdRuleW(r, ids, 'w', candMemoSites(ir).of.get(r.name)!))), ...ir.rules.filter((r): r is RdRule => SITES && r.kind === 'rd' && (FLAT_SITES ? r.name === ENTRY_RULE : SITE_FORMS.rules.has(r.name))).map((r) => rdRuleW(r, ids, 's')),
     ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir.memo ?? [])),
@@ -1594,10 +1624,17 @@ function _adopt(r: number, rid: number, run: boolean${REC_ROWS ? ', lim = 0x7fff
   const ob = _ob!, suf = pos >= _rSuf, rows = suf ? _oh.length : _rGa, moved = suf && (_rTd !== 0 || _rBd !== 0);
   const dt = suf ? _rSd : 0, db = suf ? _rSb : 0;${ENTRY_SITES ? `
   ${REC_ROWS ? 'const plain = !_rcv && !_obRec;\n  ' : ''}const rest = ${REC_ROWS ? 'plain && ' : ''}suf && rid === ${ENTRY_GID} && _rMarked <= r;` : ''}
-  let e = r, end = 0;
+  // (the nesting limit: a row is adopted where its call's reach, its bound in the flags, fits the levels
+  // left, R; then the levels handed out here cover it, as its parse would have taken them: _site. The
+  // bound is compared as the flags hold it, hq << 2: hq * DEPTH_QUANT > R exactly when hq << 2 > R >> ${DEPTH_ROW_SHIFT})
+  const rq = (_bud + _room) >> ${DEPTH_ROW_SHIFT};
+  let e = r, end = 0, hm = 0;
   ${ENTRY_SITES ? `if (${REC_ROWS ? 'plain && ' : ''}rid === ${ENTRY_GID} && !suf) { do e += ob[e * ${SITE_W} + 3]!; while (e < rows && ob[e * ${SITE_W} + 2]! <= _rPrefix); } else if (rest) e = rows; else ` : ''}for (;;) {
     const o = e * ${SITE_W};
-    if (e !== r && (e >= rows || ob[o] !== end || ob[o + 8] !== rid || (!suf && ob[o + 2]! > _rPrefix))) break;${REC_ROWS ? `
+    if (e !== r && (e >= rows || ob[o] !== end || ob[o + 8] !== rid || (!suf && ob[o + 2]! > _rPrefix))) break;
+    const hq = ob[o + 9]! & ${DEPTH_ROW_MASK};
+    if (hq > rq) break;
+    if (hq > hm) hm = hq;${REC_ROWS ? `
     // (a block run of the recovering parse, enRun: the row's look ends more than 2 tokens before the
     // bar lim, and its first token is in the repetition's guard set)
     if (lim !== 0x7fffffff || set >= 0) {
@@ -1616,6 +1653,7 @@ function _adopt(r: number, rid: number, run: boolean${REC_ROWS ? ', lim = 0x7fff
     if (!run) break;
   }
   if (e === r) return false;
+  if ((hm <<= ${DEPTH_ROW_SHIFT}) > _bud) { _room -= hm - _bud; _bud = hm; }
   const tn = _tn, count = e - r, tb0 = tn * ${SITE_W};
   siteTakeRows(r, tn, count);
   siteAdopted(tn, count);
@@ -1657,7 +1695,12 @@ function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number${FLAT_SIT
     if (r >= 0 && _adopt(r, rid, run)) return true;`}
   }
   const s0 = pos, n0 = _n, tn0 = _tn, svM = maxLook, svP = peekEnd;
-  lookReset();${FLAT_SITES ? '' : `
+  lookReset();
+  // The nesting limit: the call gets the levels left, R, handed out in DEPTH_QUANT steps (_deep), so
+  // the budget it ends with bounds the levels it reached: its row's reach, hq steps (the row's flags).
+  // The levels handed out here then cover the call's, for the site around this one.
+  const b0 = _bud, R = _bud + _room;
+  if (_deepAt < 0) { const nb = R < ${DEPTH_QUANT} ? R : ${DEPTH_QUANT}; _bud = nb; _room = R - nb; }${FLAT_SITES ? '' : `
   // (the node's row is slot tn0: taken now, filled below; the rows its parse makes follow it.
   // dup: the site call around this one started at this token: no row, siteSeek could not find it.
   // An open slot holds s0 absolute (siteRow writes the row as the table holds it at close), a closed
@@ -1668,6 +1711,8 @@ function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number${FLAT_SIT
   const dup = tn0 > 0 && (z = _tb[(tn0 - 1) * ${SITE_W}]!) + (_rSd & (z >> 31)) === s0;
   if (!dup) { siteRoom(tn0 + 1); _tb[tn0 * ${SITE_W}] = s0; _tn = tn0 + 1; }`}
   const ok = F();
+  let hq = 0;
+  if (_deepAt < 0) { const h = _bud; hq = (h + ${DEPTH_QUANT - 1}) >> ${Math.log2(DEPTH_QUANT)}; const nb = b0 > h ? b0 : h; _bud = nb; _room = R - nb; }
   const ext = Math.max(pos, lookEnd());
   // An empty node has no row: nothing of it could be adopted.${SITE_TF ? `
   // Nor has a node whose parse noted a refused template piece (the register _tf at or past its first
@@ -1680,10 +1725,10 @@ function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number${FLAT_SIT
     const k = _n - n0;
     // An iteration that left k != 1 slots: k slot rows (row id 0), then its head row (kind 3, size k + 1).
     if (k !== 1) {
-      for (let j = 0; j < k; j++) { const sj = (n0 + j) * _SW; siteRow(tn0 + j, _sp[sj + 2]!, pos, ext, 1, _sp[sj]!, _sp[sj + 1]!, _sp[sj + 3]!, _sp[sj + 4]!, 0, _sp[sj + 5]!); _th[tn0 + j] = _hs[n0 + j]; }
+      for (let j = 0; j < k; j++) { const sj = (n0 + j) * _SW; siteRow(tn0 + j, _sp[sj + 2]!, pos, ext, 1, _sp[sj]!, _sp[sj + 1]!, _sp[sj + 3]!, _sp[sj + 4]!, 0, _sp[sj + 5]! | hq << 2); _th[tn0 + j] = _hs[n0 + j]; }
       // (its span: its slots'; none without one: nothing reads a head row's span)
       const off = k > 0 ? _sp[n0 * _SW]! : 0, end = k > 0 ? _sp[(_n - 1) * _SW + 1]! : 0;
-      siteRow(tn0 + k, s0, pos, ext, k + 1, off, end, off, end, rid, 3);
+      siteRow(tn0 + k, s0, pos, ext, k + 1, off, end, off, end, rid, 3 | hq << 2);
       _th[tn0 + k] = null;
       _tn = tn0 + k + 1;
       maxLook = Math.max(svM, svP, ext);
@@ -1694,14 +1739,14 @@ function _site(F: () => boolean, ${SITE_WORD ? 'rid0' : 'rid'}: number${FLAT_SIT
     // A node the builder dropped or spliced keeps no sub-rows: its row is adopted whole (the
     // builder's shift moves a one-handle subtree in place, nothing else).
     const tn = kind === 1 ? _tn : tn0;
-    siteRow(tn, s0, pos, ext, tn - tn0 + 1, _sp[sl]!, _sp[sl + 1]!, _sp[sl + 3]!, _sp[sl + 4]!, rid, kind);
+    siteRow(tn, s0, pos, ext, tn - tn0 + 1, _sp[sl]!, _sp[sl + 1]!, _sp[sl + 3]!, _sp[sl + 4]!, rid, kind | hq << 2);
     _th[tn] = _hs[n0];
     _tn = tn + 1;
   }` : `
     // A node the builder dropped or spliced keeps no sub-rows: its row is adopted whole (the
     // builder's shift moves a one-handle subtree in place, nothing else).
     if (kind !== 1) _tn = tn0 + 1;
-    siteRow(tn0, s0, pos, ext, _tn - tn0, _sp[sl]!, _sp[sl + 1]!, _sp[sl + 3]!, _sp[sl + 4]!, rid, kind);
+    siteRow(tn0, s0, pos, ext, _tn - tn0, _sp[sl]!, _sp[sl + 1]!, _sp[sl + 3]!, _sp[sl + 4]!, rid, kind | hq << 2);
     _th[tn0] = _hs[n0];
   } else _tn = tn0;`}
   maxLook = Math.max(svM, svP, ext);
@@ -1799,7 +1844,7 @@ function altLitR(lids: number[]): boolean {
   for (const lid of lids) if (matchLitR(lid)) return true;
   return false;
 }
-${matchTemplateW}${lookFns(ir, ids)}${sharedFns(ir, ids, 'w')}${sharedFns(ir, ids, 'r')}${SITES ? sharedFns(ir, ids, 's') : ''}${ruleFns}
+${matchTemplateW}${lookFns(ir, ids)}${sharedFns(ir, ids, 'w')}${sharedFns(ir, ids, 'r')}${SITES ? sharedFns(ir, ids, 's') : ''}${depthRuntimeTs(ir)}${ruleFns}
 
 /** The default builder: the CST (plain Node / Leaf objects); parse() is parseWith(src, cstBuilder). */
 export const cstBuilder: Builder<Cst> = {
@@ -1866,12 +1911,14 @@ function siteEnd(st: SiteDoc, accepted: boolean): number {
 ` : ''}${recovery ? `let _eok = false;   // the last runW: its entry rule matched (rejectOf)
 ` : ''}function runW<H>(builder: Builder<H>): H | null {
   pos = 0;
-  lookReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${cfmOnTs(ir) ? ' cfmOpen();' : ''}${recovery && tplCookedUsed(ir) ? '\n  _tf = -1;' : ''}
+  lookReset();
+  _depReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${cfmOnTs(ir) ? ' cfmOpen();' : ''}${recovery && tplCookedUsed(ir) ? '\n  _tf = -1;' : ''}
   _builder = builder;
   _n = 0;
   ${sites ? `_tn = 0;
   // A document's strict parse (_rec) runs the recording forms; parse / parseWith the building ones.
-  const ok = (${recovery ? '_eok = ' : ''}_rec ? parse${ir.entry}S() : parse${ir.entry}W()) && pos === toks.length;` : `const ok = ${recovery ? `(_eok = parse${ir.entry}W())` : `parse${ir.entry}W()`} && pos === toks.length;`}
+  // (past the nesting limit the parse is rejected, whatever the entry rule matched)
+  const ok = (${recovery ? '_eok = ' : ''}_rec ? parse${ir.entry}S() : parse${ir.entry}W()) && pos === toks.length && _deepAt < 0;` : `const ok = ${recovery ? `(_eok = parse${ir.entry}W())` : `parse${ir.entry}W()`} && pos === toks.length && _deepAt < 0;`}
   const sole = ok && _soleOk(0);
   const root = sole ? _sole(0) as H : null;${sites ? `
   _rowsKept = root !== null && _rec ? _tn : 0;` : ''}
@@ -2706,7 +2753,7 @@ function recoveryEngineTs(ir: ParserIR, verify: boolean): string {
 // interpreted steps of the run.
 let _rmarks: number[] = [];
 let _rm: number[] = [];
-let _rfinOff = 0, _rsteps = 0, _ropLid = 0;
+let _rfinOff = 0, _rsteps = 0, _rscan = 0, _ropLid = 0;
 function enPos(): number { return pos; }
 function enSetPos(p: number): void { pos = p; }
 function enBack(p: number): void { back(p); }
@@ -2809,6 +2856,13 @@ function enTokN(): number { return toks.length; }
 ${verify ? "function enMoBad(): void { throw new Error('recovery: a kept outcome of the rule memo differs from its rule interpreted again'); }\n" : ''}function enMiss(r: number): void { const off = pos < toks.length ? toks[pos]!.off : pos > 0 ? toks[pos - 1]!.end : 0; _put(_RNAMES[r]!, _n, off, off, pos, off, off); _rfinOff = off; }
 function enLookEnd(): number { return lookEnd(); }
 function enLookSet(e: number): void { maxLook = e; peekEnd = 0; }
+function enDepIn(w: number): boolean { _bud -= w; return _bud >= 0 || _deep(w); }
+function enDepOut(w: number): void { _bud += w; }
+function enDepReset(): void { _depReset(); }
+function enDeepAt(): number { return _deepAt; }
+function enDepBud(): number { return _bud; }
+function enDepRoom(): number { return _room; }
+function enDepSet(b: number, r: number): void { _bud = b; _room = r; }
 function litText(x: number): string { return _LIDS[x]!; }
 function kindText(x: number): string { return KIND_STR[x]!; }
 function ruleText(x: number): string { return _RNAMES[x]!; }
@@ -2832,6 +2886,7 @@ function enMkN(): number { return _mkS.length; }
 function enMkAt(i: number): number { return _mkS[i]!; }
 function enMkIs(a: number, b: number): boolean { const o = toks[a]!, t = toks[b]!; return lexMkSame(_src, o.off, o.end, t.off, t.end); }
 ` : ''}${ir.container ? `function enMk(op: number): boolean { return ${mkOpsOf(ir.container).map((o, i, ops) => `${i < ops.length - 1 ? `op === ${MK_OPS.indexOf(o)} ? ` : ''}_mk${o[0]!.toUpperCase()}${o.slice(1)}()`).join(' : ')}; }\n` : ''}function enTick(): void { _rsteps++; }
+function enScan(): void { _rscan++; }
 ${hasRebind(ir) ? '// The re-bind\'s capped operand, interpreted (rebind-family.ts; the marks are the native forms\'): the cap is `toks` sliced for the call.\nfunction riRbCapped(led: number, i: number, d: number): boolean { const full = toks; toks = full.slice(0, i); const ok = riRbStep(led, 1, d); toks = full; return ok; }\n' : ''}/**
  * parseInterpreted: the strict interpreter of the parse plan (the recovery family) from the entry
  * rule, \`depth\` rule levels interpreted and the native functions below: parseWith's root and
@@ -2851,7 +2906,8 @@ export function parseInterpreted<H>(src: string, builder: Builder<H>, depth: num
   _rmarks = [];
   _rmFresh();
   _rsteps = 0;
-  const ok = riRule(${ar.ruleNames.indexOf(ir.entry)}, depth) && pos === toks.length;
+  _depReset();
+  const ok = riRule(${ar.ruleNames.indexOf(ir.entry)}, depth) && pos === toks.length && _deepAt < 0;
   const sole = ok && _soleOk(0);
   const root = sole ? _sole(0) as H : null;
   _hs.fill(null);
@@ -2884,13 +2940,13 @@ function diagnosticOf(src: string, d: Diag): Diagnostic {
 // the last one's).
 function rejectOf(): Diag {
   let look = lookEnd();
-  return rejectDiag(toks, pos, _eok, look${tplCookedUsed(ir) ? ', _tf, _tq' : ''});
+  return rejectDiag(toks, pos, _eok, look${tplCookedUsed(ir) ? ', _tf, _tq' : ''}, _deepAt);
 }
 // The work of the last parseTotal (the gate's measurement): interpreted steps, attempts, the most
-// attempts one scope took.
-let _rwork = [0, 0, 0];
-/** The interpreted steps, the attempts and the most attempts of one scope the last parseTotal took (0 for an accepted text). */
-export function lastTotalWork(): { steps: number; attempts: number; maxAttempts: number } { return { steps: _rwork[0]!, attempts: _rwork[1]!, maxAttempts: _rwork[2]! }; }
+// attempts one scope took, repair-memory records the window scans walked.
+let _rwork = [0, 0, 0, 0];
+/** The interpreted steps, the attempts, the most attempts of one scope and the repair-memory records the window scans walked that the last parseTotal took (0 for an accepted text). */
+export function lastTotalWork(): { steps: number; attempts: number; maxAttempts: number; scanned: number } { return { steps: _rwork[0]!, attempts: _rwork[1]!, maxAttempts: _rwork[2]!, scanned: _rwork[3]! }; }
 // The strict error of a text a total lex found errors in: where parse() stops, the lexer's error
 // or, where the strict lex succeeds, the strict parse's over its tokens (run before the total
 // parse). A strict parse that accepts it would be a total lex that
@@ -2926,7 +2982,7 @@ export function tokenizeTotal(src: string): Token[] {
 export function parseTotal<H>(src: string, builder: Builder<H>): { root: H | null; errors: Diagnostic[]; strict?: Diagnostic } {
   _enter(); try {
   _src = src;
-  _rwork = [0, 0, 0];
+  _rwork = [0, 0, 0, 0];
   const [ts, err] = lexAll(src, true);
 ${hardLexTest(!!ir.indent, 'err.kind', '===') === null ? '' : `  // A lexer error a total lex does not continue past: no root, and parse()'s error (the strict lex's).
   if (err !== null && ${hardLexTest(!!ir.indent, 'err.kind', '===')}) { const e = lexAll(src)[1] ?? err; return { root: null, errors: [{ offset: e.off, end: Math.max(e.off, e.end), message: lexError(src, e).message }] }; }
@@ -2942,7 +2998,7 @@ ${hardLexTest(!!ir.indent, 'err.kind', '===') === null ? '' : `  // A lexer erro
 // the caller's: it needs a strict lex.
 function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnostic[], builder: Builder<H>): { root: H | null; errors: Diagnostic[]; strict?: Diagnostic } {
   _src = src;
-  _rwork = [0, 0, 0];
+  _rwork = [0, 0, 0, 0];
   toks = ts;
   const root = runW(builder);${SITES && !REC_ROWS ? `
   _rec = false; _ob = null;   // the strict parse alone records and adopts` : ''}
@@ -2956,7 +3012,7 @@ function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnost
   _capped = false; _form = 0; _tail = false; _ctx = 0;
   _rmarks = [];
   _rmFresh();
-  _rsteps = 0;${REC_ROWS ? `
+  _rsteps = 0; _rscan = 0;${REC_ROWS ? `
   // A document's recovering parse records and adopts too: its table starts again (the strict run's rows are not the tree's).
   if (_rec) { _tn = 0; _rHint = 0; _rb = 0;${ENTRY_SITES ? ' _rcv = true;' : ''} }` : ''}
   riTotal();${REC_ROWS ? `
@@ -2967,7 +3023,7 @@ function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnost
   if (!sole) throw new Error('the builder kept no node for the root rule of a recovered parse (a Builder must return one for the entry rule)');
   const errors: Diagnostic[] = [];
   for (let i = ${RM_DIAGS}; i + 2 < _rm.length; i += 3) errors.push(diagnosticOf(src, repairDiag(toks, _rm[i]!, _rm[i + 1]!, _rm[i + 2]!)));
-  _rwork = [_rsteps, _rm[${RM_ATT}]!, _rm[${RM_AMAX}]!];
+  _rwork = [_rsteps, _rm[${RM_ATT}]!, _rm[${RM_AMAX}]!, _rscan];
   const all = lexd.length === 0 ? errors : [...lexd, ...errors].sort((a, b) => a.offset - b.offset);
   return strict === undefined ? { root: rec, errors: all } : { root: rec, errors: all, strict };
 }

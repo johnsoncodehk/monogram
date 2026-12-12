@@ -264,8 +264,13 @@ export {
 // (`({}).x`, `f({}.x)`, `x = @dec class {}`) is not restricted.
 export const expressionStatement = (Expr: Element) => [
   not(alt('{', 'function', 'class', '@', Decorator)), not(alt(['async', sameLine, 'function'], ['let', '['])),
-  field('first', Expr), many(field('comma', ','), field('rest', Expr)), asi(),
+  ...commaList(Expr), asi(),
 ];
+// Expression (13.16 `Expression : AssignmentExpression | Expression , AssignmentExpression`): a comma
+// list of AssignmentExpressions, each its own Pratt call. Most sites spell it inline (a statement, a
+// `with` object, a computed index); a template's `${…}` hole (13.2.8 `TemplateSpans : ${ Expression[+In] }`)
+// is parsed by a rule, so each grammar has it as the rule `Expression` and declares it as its expression.
+export const commaList = (Expr: Element) => [field('first', Expr), many(field('comma', ','), field('rest', Expr))];
 // An arrow's body (`ConciseBody : [lookahead ≠ {] ExpressionBody | { FunctionBody }`): after `=>`
 // a `{` begins the function body, never an object literal, so `() => { b() {} }.x` has no parse.
 export const conciseBody = (Block: Element, Expr: Element) => alt(arm('block', inCtx(Block)), arm('expression', not('{'), Expr));
@@ -504,7 +509,10 @@ const Prop = rule(() => {
     // shorthand (Ident only): x | x = v — a reserved word here is invalid
     // (`var v = { class }`); a reserved word as a property KEY (`{ class: 1 }`) is fine,
     // already handled by the `[MemberName, ':', Expr]` branch above.
-    arm('shorthand', notReserved, field('name', Ident), field('initializer', alt(arm('assign', '=', field('value', Expr)), arm('none')))),
+    // The name is an IdentifierReference (13.2.5 `PropertyDefinition : IdentifierReference`), so
+    // the context's operator words are not one either: `({ yield })` in a generator, `({ await })`
+    // in an async body or a static block have no parse.
+    arm('shorthand', notReservedJsExpr, field('name', Ident), field('initializer', alt(arm('assign', '=', field('value', Expr)), arm('none')))),
   ];
 });
 
@@ -577,6 +585,8 @@ const ClassHeritage = rule($ => classHeritageArms($, Expr, NewTarget,
 
 const NewTarget = rule($ => newTargetArms($, Expr, opt('(', sep(Expr, ','), ')'),
   { identGuard: notReservedJsExpr, Prop, fnExprArms: fnArms([opt(...bindingName)], Block), literals: [LegacyNumber] }));
+
+const Expression = rule(() => [commaList(Expr)]);
 
 const Expr = rule($ => [
   // The keyword-valued literals and `this` (reserved words, so the identifier below refuses
@@ -683,6 +693,13 @@ const Block = rule(() => [
 
 // ── Destructuring Patterns ──
 
+// A rest element is LAST in its list, with nothing after it, not even a `,` (restIsLast): FormalParameters
+// end `FormalParameterList , FunctionRestParameter` or are a FunctionRestParameter alone (no `,opt` after
+// it), ArrayBindingPattern ends `Elision? BindingRestElement? ]`, ObjectBindingPattern ends
+// `BindingRestProperty }`. Each list closes with its bracket or continues with `,`, so `not(',')` after
+// the rest is exactly "the list closes here": `(...a, b)`, `(...a,)`, `[...a, b]`, `{...a, b}` have no
+// parse. A BindingRestElement has no Initializer (`(...a = 1)`). typescript.ts keeps tsc's parser's
+// reading (the checker reports these there).
 const BindingProperty = rule(() => [
   // `name: elem` — the KEY is a PropertyName, so a reserved word is allowed here
   // (`{ while: y }`); the bound name inside `elem` is guarded by BindingElement.
@@ -691,7 +708,9 @@ const BindingProperty = rule(() => [
   // so a reserved word is invalid (`{ while }`, `{ class }`).
   arm('shorthand', ...bindingName, opt('=', field('value', Expr))),
   arm('pair', field('key', alt(String_, Number_, HexNumber, OctalNumber, BinaryNumber, BigInt_, LegacyNumber, arm('computed', field('bracket', '['), field('expr', Expr), field('bracketClose', ']')))), ':', field('value', BindingElement)),  // "s"/0/0x1/1n/[e]: elem (a LiteralPropertyName or a ComputedPropertyName)
-  arm('rest', field('ellipsis', '...'), field('argument', alt(bindingIdentifier, BindingPattern))),    // ...rest | ...{ a }
+  // BindingRestProperty (13.3.3): `... BindingIdentifier`, no pattern (`{...{a}}`, `{...[a]}` have no
+  // parse; an ArrayBindingPattern's rest takes one); last (restIsLast).
+  arm('rest', field('ellipsis', '...'), field('argument', alt(bindingIdentifier)), not(',')),
 ]);
 
 const BindingElement = rule(() => [
@@ -700,7 +719,7 @@ const BindingElement = rule(() => [
 
 const ArrayBindingElement = rule(() => [
   BindingElement,
-  arm('rest', field('ellipsis', '...'), field('argument', alt(bindingIdentifier, BindingPattern))),    // [...rest] | [...{ a }]
+  arm('rest', field('ellipsis', '...'), field('argument', alt(bindingIdentifier, BindingPattern)), not(',')),    // [...rest] | [...{ a }]; last (restIsLast)
 ]);
 
 const BindingPattern = rule(() => [
@@ -725,7 +744,7 @@ const ForBinding = rule(() => forBindingArms(BindingPattern, Expr));
 const Param = rule(() => {
   const body = alt(
     arm('single', field('name', alt(bindingIdentifier, BindingPattern)), opt('=', field('value', Expr))),
-    arm('rest', field('ellipsis', '...'), field('name', alt(bindingIdentifier, BindingPattern)), opt('=', field('value', Expr))),   // rest (an initializer is a CHECKER error in tsc, not a parse error)
+    arm('rest', field('ellipsis', '...'), field('name', alt(bindingIdentifier, BindingPattern)), not(',')),   // FunctionRestParameter: no Initializer, last (restIsLast)
   );
   return [
     arm('plain', opt(field('decorator', DecoratorExpr)), field('binding', body)),
@@ -776,11 +795,14 @@ const Statement = rule($ => [
   // The label is a RESTRICTED production (`break [no LineTerminator here] Label`)
   // and a label can't be a reserved word — without both, `break` ⏎ `case "X":`
   // inside a switch eats `case` as the label and the whole switch cascades.
-  ['break', opt(sameLine, notReserved, field('label', Ident)), asi()],
-  ['continue', opt(sameLine, notReserved, field('label', Ident)), asi()],
+  // A label is a LabelIdentifier (14.13: `Identifier | [~Yield] yield | [~Await] await`): no reserved
+  // word and not the context's operator words (`yield:` in a generator, `await:` in an async body,
+  // `break yield;` there).
+  ['break', opt(sameLine, notReservedJsExpr, field('label', Ident)), asi()],
+  ['continue', opt(sameLine, notReservedJsExpr, field('label', Ident)), asi()],
   // TryStatement (14.15): a Catch, a Finally, or both, so `try {}` has no parse.
   ['try', field('body', Block), not(not(alt('catch', 'finally'))), opt('catch', opt('(', field('parameter', CatchParameter), ')'), field('handler', Block)), opt('finally', field('finalizer', Block))],
-  arm('labelled', notReserved, field('label', Ident), ':', field('item', clause($))),   // LabelledItem
+  arm('labelled', notReservedJsExpr, field('label', Ident), ':', field('item', clause($))),   // LabelledItem; the label a LabelIdentifier
   arm('empty', ';'),
   ['debugger', asi()],
   // `with ( Expression ) Statement` (14.11): the object is an Expression, a comma list included.
@@ -793,14 +815,14 @@ const Statement = rule($ => [
 
 // StatementListItem (14.2: `Statement | Declaration`): an element of a block's, a case clause's
 // or the program's list. The Declarations a list adds to the Statements: a LexicalDeclaration
-// (`let` / `const`, and `using` / `await using` from explicit resource management) and `Decl`
-// (functions, classes, and the module items). Where both readings start with `let`, the longer
+// (`let` / `const`, and `using` / `await using` from explicit resource management) and
+// `Declaration` (functions, classes; the module items are the program's own, Decl). Where both readings start with `let`, the longer
 // is the derivation (`let\nx = 1` declares; `let;` is the identifier).
 const Stmt = rule(() => [
   Statement,
   arm('variable', ...variableDeclaration(['let', 'const'], Binding)),
   arm('using', opt(field('awaitKeyword', 'await'), sameLine), field('usingKeyword', 'using'), sameLine, field('binding', Binding), many(field('bindingComma', ','), field('bindingRest', Binding)), asi()),
-  Decl,
+  Declaration,
 ]);
 
 // ── Declarations ──
@@ -929,24 +951,38 @@ const ImportClause = rule(() => [
 // declaration's decorators (below); gen-textmate expands it to recover the `class Ident … { … }` shape
 // for highlighting.
 const classDecl = ['class', ...bindingName, opt('extends', field('superClass', ClassHeritage)), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}')];
-const Decl = rule($ => [
-  // Function declarations live here (not in Stmt) so that at statement level a
-  // leading `function` is preferred as a declaration over an IIFE expression-
-  // statement: Program tries Decl before Stmt, so `function f(){}\n()=>{}` parses
-  // as a declaration + arrow rather than longest-matching `function f(){}()` (IIFE).
+// A Declaration (14: HoistableDeclaration, ClassDeclaration; the LexicalDeclarations are Stmt's
+// arms): one kind of StatementListItem (Stmt), and what `export` takes. The module items are not
+// here: they are Decl's, which only Program reads.
+const Declaration = rule(() => [
   ...fnArms(bindingName, Block),
   classDecl,   // a class with no decorator; with them, the decorator arm below
-  exportDeclaration($, [arm('variable', ...variableDeclaration(['var', 'let', 'const'], Binding))]),
   // A declaration's decorators, parsed ONCE, then what they decorate. Under the decorators
   // proposal a DecoratorList belongs to a class: ClassDeclaration takes it (`@dec class C {}` is
-  // one declaration), and so does an exported class, written before `export` or after it, not
-  // both (`DecoratorList export [lookahead ≠ @] ClassDeclaration`, and the same with `default`).
-  // So after the decorators come a class, or `export` / `export default` and an undecorated
-  // class, read by the export arms (`$`); no other declaration takes decorators (`@dec function
-  // f() {}`, `@dec export var x`, `@dec export { a }`, `@dec export default x`, `@dec export
-  // @dec class C {}` have no parse). The inline alt is ordered, so a class is the first branch
-  // and the only one that parses it.
-  arm('decorated', many1(field('decorator', DecoratorExpr)), field('declaration', alt(arm('class_', ...classDecl), arm('export_', not(not(['export', opt('default'), 'class'])), field('decl', $))))),
+  // one declaration); no other declaration takes decorators (`@dec function f() {}`).
+  arm('decorated', many1(field('decorator', DecoratorExpr)), field('declaration', alt(arm('class_', ...classDecl)))),
+]);
+
+// A module's own item before Stmt (16.2: `ModuleItem : ImportDeclaration | ExportDeclaration |
+// StatementListItem`): a Declaration, and the import and export declarations. Only Program
+// reads it, so the module items stand only at the top level, never in a StatementList (a
+// block's, a function body's, a case clause's): `{ export default null; }`, `function f() {
+// import "m"; }` and `switch (x) { case 0: export {} }` have no parse. Program tries Decl
+// before Stmt, so a top-level item tries one rule before Stmt, as a nested one does.
+// `export Declaration` takes a Declaration, not another module item: `export import x from "m"`
+// and `export export var x` have no parse.
+const Decl = rule($ => [
+  // A Declaration comes first: at the top level a leading `function` is a declaration, not an IIFE
+  // expression statement (Program tries Decl before Stmt, so `function f(){}\n()=>{}` parses as a
+  // declaration + arrow rather than longest-matching `function f(){}()`).
+  Declaration,
+  exportDeclaration(Declaration, [arm('variable', ...variableDeclaration(['var', 'let', 'const'], Binding))]),
+  // An exported class's decorators are written before `export` or after it, not both
+  // (`DecoratorList export [lookahead ≠ @] ClassDeclaration`, and the same with `default`): after
+  // them come `export` / `export default` and an undecorated class, read by the export arms
+  // (`$`); `@dec export var x`, `@dec export { a }`, `@dec export default x`, `@dec export @dec
+  // class C {}` have no parse. A decorated class without `export` is Declaration's.
+  arm('decorated', many1(field('decorator', DecoratorExpr)), field('declaration', alt(arm('export_', not(not(['export', opt('default'), 'class'])), field('decl', $))))),
   // A declaration that ends in a block needs nothing after it; every other one ends as a
   // statement does. After `default`, `function` and `class` start a declaration
   // (`export default [lookahead ∉ { function, async function, class }] AssignmentExpression`;
@@ -1120,6 +1156,10 @@ export default defineGrammar({
     // the heritage's `.b` on the base `a`; the interpreter's NewTarget takes it (longest match), and
     // the heritage's tails are for a call's or class expression's result (`extends f().b`).
     ['new_target', 'class_heritage'],
+    // A top-level Declaration is a Stmt's or Decl's (the program's item; it also holds the module
+    // items), and `@dec class C {}` then `(` meets the class expression (test/collect-conflicts.ts,
+    // lane jobs 49023204679, 49024684442).
+    ['declaration', 'decl'], ['expr', 'declaration'],
     // The Statement rule (a sub-statement; one kind of list item, Stmt): where Stmt's tuples met a
     // statement form, Statement's meet it now (`{ a:` is a block's label or an object's key;
     // guessed without the CLI: owed a `node test/collect-conflicts.ts` run).
@@ -1129,11 +1169,11 @@ export default defineGrammar({
 
   rules: {
     DecoratorExpr,
-    Expr, Prop, MemberName, NewTarget, ClassHeritage,
+    Expr, Expression, Prop, MemberName, NewTarget, ClassHeritage,
     Statement, Stmt, Block,
     BindingProperty, BindingElement, ArrayBindingElement, BindingPattern,
     Binding, ForBinding, Param, CatchParameter, ForHead, ForAwaitHead, SwitchCase,
-    Decl, ClassMember,
+    Declaration, Decl, ClassMember,
     ImportClause, ImportSpecifier, ExportSpecifier,
     Program,
   },
@@ -1142,7 +1182,8 @@ export default defineGrammar({
   canonicalRepoNames: jsBaseCanonical,
 
   entry: Program,
-  // The expression rule — lets gen-textmate derive a `#expression` sub-grammar (used by
-  // expression-only embeds like Vue's `{{ }}`, where statements are invalid).
-  expression: Expr,
+  // The expression rule (ECMAScript's Expression, a comma list): it parses a template's `${…}`
+  // holes, and lets gen-textmate derive a `#expression` sub-grammar (used by expression-only embeds
+  // like Vue's `{{ }}`, where statements are invalid).
+  expression: Expression,
 });

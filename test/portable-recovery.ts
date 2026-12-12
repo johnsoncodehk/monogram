@@ -4,9 +4,9 @@ import { mutationEdits, type Mutant } from './mutation-corpus.ts';
 import { CURATED_TS } from './emit-corpus.ts';
 import { ECMASCRIPT, canon, finish, gate, parityCorpus, prepareAll, selectedCases, primaryLexMsg, type Case, type DiagRow, type Outcome, type Runner, type Total } from './portable-harness.ts';
 import { checkContract, damage, summarize, withOperandSamples, type ContractRow } from './recovery-contract.ts';
-import { RM_MAX_BARS } from '../src/ir/recovery-family.ts';
+import { RI_LEVELS, RM_MAX_BARS } from '../src/ir/recovery-family.ts';
 import type { Tok } from './parity-corpus.ts';
-import { buildArenaIdPlan, buildLexIdPlan, portableIR, recoveryTables, type PortableFacts } from '../src/ir/parser-ir.ts';
+import { DEPTH_LIMIT, buildArenaIdPlan, buildLexIdPlan, portableIR, recoveryTables, type PortableFacts } from '../src/ir/parser-ir.ts';
 import { FACTS as TS_FACTS, tsTarget } from '../src/targets/target-ts.ts';
 import { emitParser } from '../src/targets/target.ts';
 import { scratchDir } from './scratch.ts';
@@ -144,7 +144,11 @@ const RECOVERY_SINGLE_RECORD: Record<string, [number, number]> = {
 // `async function f() { (() @ => {}); await y; }`; ts: `x = (a  () => 1) || y;`, `type Ctor = new (x: number => Foo;` (in a
 // longer text); trees in the landing message. Primary error position and message: unchanged on the 919 rejected ts-repo and
 // 1,376 rejected test262 files; typescript, go and rust alike.
-  javascript: [365, 557], typescript: [770, 1229], calc: [25, 29], cappedcalc: [20, 20], envspec: [11, 15], envtpl: [4, 6],
+// javascript 365/557 -> 372/581, typescript 770/1229 -> 845/1340 (land/template-hole-comma: a hole is an Expression): the new
+// TEMPLATE_HOLES accept rows redraw the mutants; with those rows left out of the draw the branch measures 365/557 and 810/1283,
+// exactly master a2cbfec1's own measures (typescript's 810/1283 was above its record already), on typescript, go and rust alike
+// (lane job 49009239048).
+  javascript: [372, 581], typescript: [845, 1340], calc: [25, 29], cappedcalc: [20, 20], envspec: [11, 15], envtpl: [4, 6],
 // vuetpl 10/34 -> 10/35 (land/directive-modifier-bracket: a modifier is one token after an inner `.`): the new accept
 // rows redraw the mutants: one more one-token mutant, the SINGLE count the same (typescript, go and rust alike).
 // vuetpl 10/35 -> 16/56, vuesfc 2/10 -> 4/15 (land/inert-portable: the fixtures declare `v-pre`, test/inert-cases.ts): the
@@ -378,7 +382,7 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
         // The tokens the tree is made of (a total lex's); P5 over the repairs' diagnostics. P10 is not
         // checkable on a text a total lex found an error in: a repaired text is still no lexer's.
         const toks = (r.lexTotal ?? r.lexToks)(srcs[i]!)!;
-        const strict = r.interp([srcs[i]!], 1 << 30)[0]!.steps;
+        const strict = r.interp([srcs[i]!], INTERP_ALL)[0]!.steps;
         const row = checkContract(srcs[i]!, toks, JSON.parse(g.cst), repairs.map((e) => [e[0], e[1], e[2]]), g.steps, g.attempts, strict, samples,
           (s) => oracleOut(s).ok, grammar.newline ? /[\n\r]/ : /[\n\r\u2028\u2029]/, bad, (k) => lexed && k === 'missing-only' && !greedy.includes(srcs[i]!), whole, r.lexToks);
         if (greedy.includes(srcs[i]!)) { if (row && row.p10 === 'missing-only' && !row.p10ok) p10Failing.add(srcs[i]!), p10Lists.forEach(([, l], j) => { if (l.includes(srcs[i]!)) p10Hits[j]!++; }); }
@@ -396,12 +400,21 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
       const got = r.total([src])[0]!.errors.map((e) => [e[0], e[1], e[2]]);
       if (JSON.stringify(got) !== JSON.stringify(diags)) bad.push(`repair: ${JSON.stringify(src)} gives ${JSON.stringify(got)}, expected ${JSON.stringify(diags)}`);
     }
+    const deep = DEPTH_CASES[c.grammar] ?? [];
+    if (deep.length) r.total(deep.map(([src]) => src)).forEach((t, j) => {
+      const [src, strict, diags] = deep[j]!, what = `depth: ${JSON.stringify(src.slice(0, 12))}… (${src.length} chars)`;
+      const errs = t.errors.map((e) => [e[0], e[1], e[2]]), st = t.strict === null ? null : [t.strict[0], t.strict[1], t.strict[2]];
+      if (t.ok !== (strict === null) || JSON.stringify(st) !== JSON.stringify(strict) || JSON.stringify(errs) !== JSON.stringify(diags)) bad.push(`${what} gives ${t.ok ? 'accepted' : 'rejected'}, strict ${JSON.stringify(st)}, ${JSON.stringify(errs)}; expected ${JSON.stringify(strict)}, ${JSON.stringify(diags)}`);
+      if (r.lexToks && strict !== null && t.cst !== undefined) checkContract(src, (r.lexTotal ?? r.lexToks)(src)!, JSON.parse(t.cst), errs as [number, number, string][], t.steps, t.attempts, r.interp([src], INTERP_ALL)[0]!.steps,
+        samples, (s) => oracleOut(s).ok, grammar.newline ? /[\n\r]/ : /[\n\r\u2028\u2029]/, bad, () => false, whole, r.lexToks);
+    });
     const scale = SCALE_CASES[c.grammar] ?? [];
     if (scale.length) r.total(scale.map(([, src]) => src)).forEach((t, j) => {
-      const [what, src, att, nd, k] = scale[j]!, toks = tokenize(src).length, perTok = t.steps / (toks + 1);
+      const [what, src, att, nd, k, sk] = scale[j]!, toks = tokenize(src).length, perTok = t.steps / (toks + 1), scanTok = t.scanned / (toks + 1);
       const top = t.cst === undefined ? [] : (JSON.parse(t.cst) as CstNode).children ?? [];
-      console.log(`  ${c.grammar}/${r.label}: scale ${what} (${toks} tokens): ${t.attempts} attempts, ${t.errors.length} diagnostics, ${t.steps} steps = ${perTok.toFixed(3)} per token (record ${k}; the gate's bound ${INTERP_K * t.attempts * portableIR(grammar).rules.length})`);
-      if (t.attempts !== att || t.errors.length !== nd || perTok > k || top.some((x) => x.rule === '$error')) bad.push(`scale ${what}: ${t.attempts} attempts, ${t.errors.length} diagnostics, ${perTok.toFixed(3)} steps per token${top.some((x) => x.rule === '$error') ? ', a top-level $error' : ''}; pinned ${att}, ${nd}, at most ${k}`);
+      const scanOver = sk !== undefined && scanTok > sk;
+      console.log(`  ${c.grammar}/${r.label}: scale ${what} (${toks} tokens): ${t.attempts} attempts, ${t.errors.length} diagnostics, ${t.steps} steps = ${perTok.toFixed(3)} per token (record ${k}; the gate's bound ${INTERP_K * t.attempts * portableIR(grammar).rules.length}); ${t.scanned} records scanned = ${scanTok.toFixed(3)} per token${sk === undefined ? '' : ` (bound ${sk})`}`);
+      if (t.attempts !== att || t.errors.length !== nd || perTok > k || scanOver || top.some((x) => x.rule === '$error')) bad.push(`scale ${what}: ${t.attempts} attempts, ${t.errors.length} diagnostics, ${perTok.toFixed(3)} steps per token, ${scanTok.toFixed(3)} records scanned per token${top.some((x) => x.rule === '$error') ? ', a top-level $error' : ''}; pinned ${att}, ${nd}, at most ${k}${sk === undefined ? '' : ` and ${sk}`}`);
     });
     const sc = SINGLE_CASES[c.grammar] ?? [];
     if (sc.length) r.total(sc.map(([src]) => src)).forEach((t, j) => {
@@ -468,7 +481,8 @@ async function verifyMemo(c: Case, grammar: Grammar, srcs: string[]): Promise<vo
 }
 
 // ── The strict interpreter (recovery-family.ts, stage 2) ≡ the native parse ──
-// FORCED: every rule level interpreted (INTERP_ALL), so the equality is not that of the native
+// FORCED: every rule level interpreted (INTERP_ALL: as many as the recovery interpreter ever runs,
+// RI_LEVELS, below them native as there), so the equality is not that of the native
 // functions with themselves, and at INTERP_MIXED levels, where interpreted frames call native ones
 // and native ones nothing interpreted. On every input of the recovery class (valid and rejected):
 // the same verdict and the same tree; in the TS target the same leaves offered to the builder (the
@@ -478,7 +492,7 @@ async function verifyMemo(c: Case, grammar: Grammar, srcs: string[]): Promise<vo
 // (the same PortableFacts, so the same table) take the same step count on every input (a plan with
 // more guards takes fewer steps). Termination (recovery-1/DESIGN.md): the steps of a run are at most
 // INTERP_K × (tokens + 1) × rules, with k recorded here from the measurement, for every grammar.
-const INTERP_ALL = 1 << 30, INTERP_MIXED = 2;
+const INTERP_ALL = RI_LEVELS, INTERP_MIXED = 2;
 const INTERP_K = 3;
 // The template language (land/template-grammars, test/fixtures/vuetpl.ts, vuesfc.ts) measures 2.000 /
 // 2.056 (`<a v-if v-if v-if/>` 144 steps over 8 tokens x 9 rules); tplattr, which it replaces, was 3.071
@@ -513,7 +527,7 @@ function interpCheck(c: Case, grammar: Grammar, r: Runner, srcs: string[], own: 
       maxK = Math.max(maxK, g.steps / bound);
       if (g.steps > INTERP_K * bound) bad.push(`interpreter (depth ${depth}): ${g.steps} steps, over the bound ${INTERP_K} × (tokens + 1) × ${nRules} rules — ${at(i)}`);
     });
-    console.log(`  ${c.grammar}/${r.label}: interpreter ${depth === INTERP_ALL ? 'forced (every level)' : `${depth} levels`} ≡ native: ${ok} accepted, ${rej} rejected${r.label === 'typescript' ? `, leaves equal on ${leafEq}` : (ref ? ', steps ≡ the target of the same plan' : ', the first of its plan')}; steps ≤ ${maxK.toFixed(3)} × (tokens + 1) × rules (bound ${INTERP_K})`);
+    console.log(`  ${c.grammar}/${r.label}: interpreter ${depth === INTERP_ALL ? `forced (${RI_LEVELS} levels)` : `${depth} levels`} ≡ native: ${ok} accepted, ${rej} rejected${r.label === 'typescript' ? `, leaves equal on ${leafEq}` : (ref ? ', steps ≡ the target of the same plan' : ', the first of its plan')}; steps ≤ ${maxK.toFixed(3)} × (tokens + 1) × rules (bound ${INTERP_K})`);
   }
 }
 
@@ -546,6 +560,37 @@ const DAMAGE_CASES: Record<string, [string, string, number, number, boolean][]> 
     // Unstable: the edit's `}` closes the switch and the switch's own `}` lands in `$error`; a repair
     // as cheap keeps it (`test(x) $error(}) }`): an unedited token changed owner.
     ['switch (a) { default: /re/.test(x); }', 'switch (a) { default: /re/.test(x)} }', 34, 1, false],
+  ],
+};
+
+// The nesting limit (parser-ir.ts DepthPlan: DEPTH_LIMIT levels, a level an active call made at a
+// counted call site), for every runner: [text, the strict error [offset, end, message] (null:
+// accepted), the total parse's diagnostics]. What fails here: a target that overflows its stack again
+// (TS RangeError, a Rust abort, a Go fatal error: the runner's batch dies), a target that counts
+// levels otherwise than the others (another first rejected depth or error token), and an over-limit
+// total parse that breaks the contract (P1-P5, P10: checkContract, TS). Each grammar's deepest valid
+// text accepted and the shallowest rejected: a level of parentheses or an html element is one level
+// (javascript's parse holds one more level than typescript's around them: 144 parentheses against 145).
+const DEEP = `unexpected nesting: deeper than ${DEPTH_LIMIT} levels`;
+const nest = (pre: string, mid: string, suf: string, n: number): string => pre.repeat(n) + mid + suf.repeat(n);
+const DEPTH_CASES: Record<string, [string, [number, number, string] | null, [number, number, string][]][]> = {
+  javascript: [
+    [nest('(', '1', ')', 144), null, []],
+    [nest('(', '1', ')', 145), [145, 146, DEEP], [[0, 291, DEEP]]],
+    // a broken text past the limit (unclosed): one `$error` over the deep region, the rest parsed
+    [nest('(', '1', '', 300), [145, 146, DEEP], [[0, 300, DEEP]]],
+  ],
+  typescript: [
+    [nest('(', '1', ')', 145), null, []],
+    [nest('(', '1', ')', 146), [146, 147, DEEP], [[0, 293, DEEP]]],
+    [nest('(', '1', '', 300), [146, 147, DEEP], [[0, 300, DEEP]]],
+  ],
+  html: [
+    [nest('<b>', 'x', '</b>', 145), null, []],
+    // (146 elements: the limit is passed at the innermost element's end tag, after its text)
+    [nest('<b>', 'x', '</b>', 146), [439, 440, DEEP], [[0, 1023, DEEP]]],
+    [nest('<b>', 'x', '</b>', 600), [438, 439, DEEP], [[0, 4201, DEEP]]],
+    [nest('<b>', 'x', '', 600), [438, 439, DEEP], [[0, 1801, DEEP]]],
   ],
 };
 
@@ -602,7 +647,22 @@ const REPAIR_CASES: Record<string, [string, [number, number, string][]][]> = {
 // on land/tag-scoped-repair, every target alike), which lies far under the gate's bound INTERP_K x attempts x rules;
 // none of them may end in a top-level `$error`. The depth of the unclosed shape is one every target parses without
 // exhausting its native stack (the TS target's recovery overflows between 100 and 200 levels: owed, docs/REGIONS.md).
-const SCALE_CASES: Record<string, [string, string, number, number, number][]> = {
+const SCALE_CASES: Record<string, [string, string, number, number, number, number?][]> = {
+  // Many repairs (scanbase NOTES.md): [..., records the window scans walk per token]. One scan bound for n = 256 and
+  // n = 1,024, so their work per token stays flat: a scan that walks every repair of the parse so far again (before the
+  // scan base, at master 7ed99c0a: callParen 578 / 2,306 per token, brace 809,828 / 3,840,359) fails at once.
+  // Measured on land/recovery-scan-base after master 7ed99c0a, TS and Go alike (Rust: brace steps and scans 11% lower).
+  // brace (the missing `}`, recovery-family.ts riAttempts "one kept bar per chain"): a scope takes at most 4 attempts and
+  // steps per token stay flat (30.9 at both n; 36.5 at f3fb7772). From cecda30f to land/recovery-missing-brace-steps
+  // every kept extent placed a bar: each copy's kept bar let the block take in the next copy, so every scope ran 34
+  // attempts over up to 32 copies (3,589 / 3,934 steps per token, 7,717 / 33,829 attempts): a chain of kept bars
+  // fails these pins at once.
+  javascript: [
+    ['callParen 256', 'f(a, b;\n'.repeat(256), 512, 256, 9.7, 10.1],
+    ['callParen 1024', 'f(a, b;\n'.repeat(1024), 2048, 1024, 9.7, 10.1],
+    ['brace 256', 'g(() => { x; );\n'.repeat(256), 514, 1151, 31, 168],
+    ['brace 1024', 'g(() => { x; );\n'.repeat(1024), 2050, 4607, 31, 168],
+  ],
   html: [
     ['stray', '<div>' + 'x</i>'.repeat(340) + '</div>', 2, 340, 1.42],
     // unclosed 3 -> 2 attempts, 17.06 -> 10.53 (land/recovery-bar-at-failure): the first bar goes to the strict parse's

@@ -226,8 +226,8 @@ const PATTERN_RULES: ShapeSpec['rules'] = {
     }),
     // `...r` / `...{ a }`; tsc also parses `...r: x = 1` (a checker error), where `r` is the key.
     rest: iff(present('element'),
-      fromElement({ dotDotDotToken: token('DotDotDotToken', 'ellipsis'), propertyName: target('argument') }, 'element'),
-      node('BindingElement', { dotDotDotToken: token('DotDotDotToken', 'ellipsis'), name: target('argument'), initializer: child('value') })),
+      fromElement({ dotDotDotToken: token('DotDotDotToken', 'ellipsis'), propertyName: branch('argument', { ident: idOf('ident') }) }, 'element'),
+      node('BindingElement', { dotDotDotToken: token('DotDotDotToken', 'ellipsis'), name: branch('argument', { ident: idOf('ident') }), initializer: child('value') })),
   },
   BindingElement: { seq: record({ name: target('name'), initializer: child('value') }) },
   ArrayBindingElement: {
@@ -761,6 +761,8 @@ export const tscExprShape = defineShape(typescript, {
     // trivia are not produced (test/shape2-oracle.ts ROOT_NOT_COMPARED).
     Program: { decl: node('SourceFile', { statements: map('alt', branch('alt', { decl: child('decl'), stmt: child('stmt') })) }) },
     Stmt: { ...STATEMENTS, expr: node('ExpressionStatement', { expression: comma }) },
+    // A template hole's Expression (a comma list): its one operand, or the comma BinaryExpressions.
+    Expression: { expr: comma },
     Block: { brace: node('Block', { statements: child('stmt') }) },
     // A binding: identifier names (binding patterns are not mapped yet); a type annotation is
     // outside the subset (Type is not mapped).

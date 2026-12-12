@@ -364,9 +364,10 @@ export function findTypeKeywordPatterns(
 ): string[] {
   const keywords: string[] = [];
 
-  // A `ctx` group is transparent here and a zero-width `when` test matches nothing: a highlighter
-  // renders both unconditionally (api.ts when / ctx), so `'extends', when(…), ctx({…}, Type)` is
-  // `'extends' Type` to it.
+  // A `ctx` group is transparent here and a zero-width `when` test or `not` lookahead matches
+  // nothing: a highlighter renders them unconditionally (api.ts when / ctx / not), so
+  // `'extends', when(…), ctx({…}, Type)` and `'keyof', not(…), Type` are `'extends' Type` /
+  // `'keyof' Type` to it.
   function isTypeRef(item: RuleExpr): boolean {
     if (item.type === 'ref') return typeRuleNames.has(item.name);
     if (item.type === 'sep') return isTypeRef(item.element);
@@ -376,7 +377,7 @@ export function findTypeKeywordPatterns(
   const zeroWidthWhen = (e: RuleExpr): boolean => e.type === 'group' && e.when !== undefined && e.body.type === 'seq' && e.body.items.length === 0;
 
   function checkSeq(all: RuleExpr[]) {
-    const items = all.filter((e) => !zeroWidthWhen(e));
+    const items = all.filter((e) => !zeroWidthWhen(e) && e.type !== 'not');
     for (let i = 0; i < items.length - 1; i++) {
       const a = items[i];
       const b = items[i + 1];
@@ -429,7 +430,12 @@ export function findTypeKeywordPatterns(
  * Guards nested in a guard's body are conditions of that lookahead, never exclusions at a
  * consumed position, so they are not visited.
  *
- * Language-agnostic: reads only the `not` AST nodes, never specific words.
+ * A guard inside a type rule (`{ type: true }`) excludes the word from types only: TypeScript's
+ * `[not(alt('keyof', …)), Ident]` type name leaves `keyof` an identifier in every expression
+ * (`let keyof = 1`), so it reserves nothing for this question, which every caller asks of the
+ * whole language (may the word stand as an identifier, or is it a keyword wherever it appears).
+ *
+ * Language-agnostic: reads only the `not` AST nodes and the rules' type flag, never specific words.
  */
 export function collectReservedWords(grammar: Grammar): Set<string> {
   const reserved = new Set<string>();
@@ -456,7 +462,7 @@ export function collectReservedWords(grammar: Grammar): Set<string> {
       if (first === null || first.has(ident) || exprNullable(rest)) rejectedAlone(e.body);
     }
   }
-  for (const rule of grammar.rules) walk(rule.body, []);
+  for (const rule of grammar.rules) if (!rule.flags.includes('type')) walk(rule.body, []);
   return reserved;
 }
 
@@ -1575,16 +1581,38 @@ export function firstLiterals(e: RuleExpr, byName: Map<string, RuleExpr>, seen =
   return out;
 }
 
-/** The keywords that may appear in an EXPRESSION: the expression rule's FIRST set + its
- *  DIRECT literals (to catch infix operators like `as`/`in`/`instanceof` that FIRST skips),
- *  plus the keywords the grammar SCOPES as expression-level operators / constants / globals
- *  (`typeof`/`void`/`delete` are precedence-driven, not rule literals — only their scopes show it). */
+/** The Pratt rules an expression of `rule` can begin with: `rule` itself when it is one, and any
+ *  reached through references at START positions (a comma list `E (, E)*` begins with its operand E). */
+function leftCornerPrattRules(rule: string, byName: Map<string, RuleExpr>, prattRules: ReadonlySet<string>): string[] {
+  const seen = new Set<string>([rule]);
+  const walk = (e: RuleExpr): void => {
+    switch (e.type) {
+      case 'alt': for (const i of e.items) walk(i); break;
+      case 'seq': for (const i of e.items) { walk(i); if (!ruleIsNullable(i, byName)) break; } break;
+      case 'quantifier': case 'group': walk(e.body); break;
+      case 'sep': walk(e.element); break;
+      case 'ref': if (!seen.has(e.name) && byName.has(e.name)) { seen.add(e.name); walk(byName.get(e.name)!); } break;
+    }
+  };
+  walk(byName.get(rule)!);
+  return [...seen].filter((n) => prattRules.has(n));
+}
+
+/** The keywords that may appear in an EXPRESSION: the expression rule's FIRST set + the DIRECT
+ *  literals of the expression rule and of the Pratt rules it begins with (its operator rule: to catch
+ *  infix operators like `as`/`in`/`instanceof` that FIRST skips; the expression rule may be a comma
+ *  list of that operator rule, whose own literals are only the comma), plus the keywords the grammar
+ *  SCOPES as expression-level operators / constants / globals (`typeof`/`void`/`delete` are
+ *  precedence-driven, not rule literals — only their scopes show it). */
 export function expressionKeywords(grammar: Grammar): Set<string> {
   const byName = new Map(grammar.rules.map(r => [r.name, r.body] as const));
   const kw = new Set<string>();
   const body = grammar.expressionRule ? byName.get(grammar.expressionRule) : undefined;
   if (body) {
     for (const l of collectLiterals(body)) if (isExprKeyword(l)) kw.add(l);
+    for (const r of leftCornerPrattRules(grammar.expressionRule!, byName, analyzeGrammar(grammar).prattRules)) {
+      for (const l of collectLiterals(byName.get(r)!)) if (isExprKeyword(l)) kw.add(l);
+    }
     for (const l of firstLiterals(body, byName)) if (isExprKeyword(l)) kw.add(l);
   }
   const exprScopePrefixes = ['keyword.operator', 'constant.language', 'variable.language', 'support.', 'storage.type.function', 'storage.type.class'];
