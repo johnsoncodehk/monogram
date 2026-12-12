@@ -3447,28 +3447,16 @@ func writeJSONWith(nodes []Node, kids []int32, toks []Tok, id int32, b *strings.
 // loops over an explicit stack: a tree is as deep as its text makes it): the stack st (its owner's, reused: the
 // engine's parse scratch, a builder's walk), liveAfter's marks m, the JSON dump's tokens and text.
 type arenaWalk struct { nodes []Node; kids []int32; st *[]int32; m []uint64; toks []Tok; out *strings.Builder }
-${SITES ? goTarget.shared.walkFamily('live', goLoweringFor('w', 'arenaWalk')) : ''}
-${goTarget.shared.walkFamily('shift', goLoweringFor('w', 'arenaWalk'))}
-${goTarget.shared.walkFamily('json', goLoweringFor('w', 'arenaWalk'))}
-func (w *arenaWalk) arKidStart(i int) int { return int(w.nodes[i].KidStart) }
-func (w *arenaWalk) arKidCount(i int) int { return int(w.nodes[i].KidCount) }
-func (w *arenaWalk) arKid(s int) int { return int(w.kids[s]) }
-func (w *arenaWalk) arKidSet(s, x int) { w.kids[s] = int32(x) }
-func (w *arenaWalk) wkLen() int { return len(*w.st) }
+${SITES ? goTarget.shared.walkFamily('live', goWalkLowering()) : ''}
+${goTarget.shared.walkFamily('shift', goWalkLowering())}
+${goTarget.shared.walkFamily('json', goWalkLowering())}
 func (w *arenaWalk) wkPush(x int) { *w.st = append(*w.st, int32(x)) }
 func (w *arenaWalk) wkPush2(x, y int) { *w.st = append(*w.st, int32(x), int32(y)) }
 func (w *arenaWalk) wkPop() int { st := *w.st; x := st[len(st)-1]; *w.st = st[:len(st)-1]; return int(x) }
 func (w *arenaWalk) wkPop2() (int, int) { st := *w.st; n := len(st) - 2; x, y := st[n], st[n+1]; *w.st = st[:n]; return int(x), int(y) }
 ${SITES ? `func (w *arenaWalk) lvMark(i int) { w.m[i>>6] |= 1 << (uint(i) & 63) }
 func (w *arenaWalk) lvMarked(i int) bool { return w.m[i>>6]>>(uint(i)&63)&1 != 0 }
-` : ''}func (w *arenaWalk) arShiftNode(i, byteDelta, tokDelta int) {
-\tnd := &w.nodes[i]
-\tnd.Offset = uint32(int32(nd.Offset) + int32(byteDelta))
-\tnd.End = uint32(int32(nd.End) + int32(byteDelta))
-\tnd.TokStart = uint32(int32(nd.TokStart) + int32(tokDelta))
-\tnd.TokEnd = uint32(int32(nd.TokEnd) + int32(tokDelta))
-}
-func (w *arenaWalk) arShiftLeaf(h, tokDelta int) int {
+` : ''}func (w *arenaWalk) arShiftLeaf(h, tokDelta int) int {
 \tti, tt := decodeLeaf(int32(h))
 \treturn int(encodeLeaf(uint32(int32(ti)+int32(tokDelta)), tt))
 }
@@ -3538,6 +3526,22 @@ const goType = (t: Ty): string => (isRecList(t) ? `[]${goRec(recName(t))}` : isR
 const goLit = (v: string): string => JSON.stringify(v).replace(/\ufeff/g, '\\uFEFF');
 // `rv` / `rt`: an engine method's receiver and its type (the recovery interpreter's; the re-bind
 // family's is each engine form's: goLoweringFor).
+// The walks over a finished tree (arenaWalk): the arena's reads and writes and the stack's length printed in place
+// instead of as arenaWalk methods (a Go codegen fact): Go's inliner leaves a NOP (an inline mark) for an inlined call
+// with no instruction of its own, up to five per visited node in a walk's inner loop (objdump), as many instructions
+// as the recursion's call cost. (The other externs are methods.)
+const GO_WALK_INLINE: Record<string, (a: string[]) => string> = {
+  arKidStart: ([i]) => `int(w.nodes[${i}].KidStart)`,
+  arKidCount: ([i]) => `int(w.nodes[${i}].KidCount)`,
+  arKid: ([s]) => `int(w.kids[${s}])`,
+  arKidSet: ([s, x]) => `w.kids[${s}] = int32(${x})`,
+  wkLen: () => 'len(*w.st)',
+  arShiftNode: ([i, bd, td]) => `{ nd := &w.nodes[${i}]; nd.Offset = uint32(int32(nd.Offset) + int32(${bd})); nd.End = uint32(int32(nd.End) + int32(${bd})); nd.TokStart = uint32(int32(nd.TokStart) + int32(${td})); nd.TokEnd = uint32(int32(nd.TokEnd) + int32(${td})) }`,
+};
+const goWalkLowering = (): Lowering => {
+  const L = goLoweringFor('w', 'arenaWalk');
+  return { ...L, expr: { ...L.expr, call: (name, args, method) => GO_WALK_INLINE[name]?.(args) ?? L.expr.call(name, args, method) } };
+};
 const goLoweringFor = (rv: string, rt: string): Lowering => ({
   engine: (f) => `${rv}.${f}`,
   units: UNITS,
