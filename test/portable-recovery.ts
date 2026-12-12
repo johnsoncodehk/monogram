@@ -600,7 +600,8 @@ const SCALE_CASES: Record<string, [string, string, number, number, number][]> = 
 
 // SINGLE itself (isSingle), pinned on one-edit inputs whose repair was judged by reading the tree
 // (scratch recovery-q measure2.ts), for every runner: [input, SINGLE, why]. typescript: the ten judged
-// good are SINGLE and the ten judged bad are not; the measure is checked here, not claimed. yaml and
+// good are SINGLE and the ten judged bad were not (three of those, repaired since land/recovery-bar-at-failure by
+// the one repair a reader expects, are SINGLE now and pinned so); the measure is checked here, not claimed. yaml and
 // html: inputs where a reader expects a local repair, pinned at what the engine gives today, so the
 // day one improves its pin moves on purpose.
 const SINGLE_CASES: Record<string, [string, boolean, string][]> = {
@@ -616,14 +617,14 @@ const SINGLE_CASES: Record<string, [string, boolean, string][]> = {
     ['x = ;', true, 'good: the missing operand'],
     ['return return;', true, 'good: the extra `return` skipped'],
     ['if (x { y(); } z();', false, "bad: the missing ')', then `{` and `}` skipped as extra; tsc: ')' expected alone"],
-    ['f(1 + );', false, "bad: a ';' supplied after `f` beside the missing operand"],
+    ['f(1 + );', true, "good: the missing operand alone (was a ';' supplied after `f` beside it; the first repair point is now where the strict parse failed)"],
     ['const a = ;', false, 'bad: `const $missing(enum) a $missing({) $missing(})`, `=` skipped: the first branch of an ordered choice that matched with repairs'],
     ['class C { m() { if (a { b(); } } n() {} }', false, "bad: `a $missing(=>) { b(); }` (an arrow), then five more repairs; tsc: ')' expected"],
-    ['let a = [1, 2;\nf();', false, "bad: a label `let:` supplied and `[` skipped; tsc: ']' expected"],
+    ['let a = [1, 2;\nf();', true, "good: the missing ']' alone, tsc's reading (was a label `let:` supplied and `[` skipped)"],
     ['class C { f() { this.x = new A[]; } g() { return 1; } }', false, 'bad: a fallback over the class, its closers then skipped one by one'],
     ['for (let i = 0; i < n i++) {}', false, "bad: `=>` and `>` supplied before the missing ';'"],
     ['let s = `a${x + }b`;', false, 'bad: no repair inside a template hole: five repairs around it'],
-    ['bar(a,b\nreturn;', false, "bad: a label `bar:` supplied and `(` skipped; tsc: ',' expected"],
+    ['bar(a,b\nreturn;', true, "good: the missing ')' alone (was a label `bar:` supplied and `(` skipped; tsc: ',' expected)"],
     // A replacement (`klass` -> `class`): its inverse is two repairs, so it is outside the gate's
     // denominator, but it was one of the ten judged bad.
     ['var class;', false, "bad: a fallback over the statement; tsc: '{' expected"],
