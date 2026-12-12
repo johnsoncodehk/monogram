@@ -2000,31 +2000,34 @@ function rowsAbs(tb: Int32Array, rows: number, n: number, ln: number): Int32Arra
   return out;
 }
 ` : ''}${SITES ? `// An adopted subtree moved in place. A loop, not a recursion: a tree is as deep as its text makes it (\`1+1+…+1\` is
-// a left-nested chain built by a loop). It holds the children it is in (kids, i) in locals and pushes them on the
-// child stack _hs above its top _n only when it enters a child with children while children remain after it (two
-// entries per level at most): the parse's memory, reused (a shift runs inside a parse, whose _hs.fill clears it; a
-// caller that fills slots above _n publishes its top first). (Not src/ir/arena-family.ts's arShift: this target's
-// tree is objects, not an arena.)
+// a left-nested chain built by a loop). Two loops, as src/ir/arena.algo.ts's arShift (not that one: this target's
+// tree is objects, not an arena): the inner one goes along the children it is in (kids, i) and steps down into a
+// child with children without leaving it, pushing (kids, i) on the child stack _hs above its top _n only when
+// children remain after that child (two entries per level at most); the outer one takes a pushed pair back. The
+// stack is the parse's memory, reused (a shift runs inside a parse, whose _hs.fill clears it; a caller that fills
+// slots above _n publishes its top first).
 function shiftSubtree(n: Cst, byteDelta: number, _tokDelta: number): void {
   n.offset += byteDelta;
   n.end += byteDelta;
-  if (!('children' in n)) return;
-  let kids = n.children, i = 0, t = _n;
+  let kids = (n as Node).children as Cst[] | undefined;
+  if (kids === undefined) return;
+  let i = 0, t = _n;
   for (;;) {
-    if (i < kids.length) {
+    while (i < kids.length) {
       const c = kids[i++]!;
       c.offset += byteDelta;
       c.end += byteDelta;
-      if ('children' in c && c.children.length > 0) {
+      const k = (c as Node).children as Cst[] | undefined;
+      if (k !== undefined) {
         if (i < kids.length) { _hs[t] = kids; _hs[t + 1] = i; t += 2; }
-        kids = c.children;
+        kids = k;
         i = 0;
       }
-    } else if (t > _n) {
-      t -= 2;
-      kids = _hs[t];
-      i = _hs[t + 1];
-    } else return;
+    }
+    if (t === _n) return;
+    t -= 2;
+    kids = _hs[t];
+    i = _hs[t + 1];
   }
 }
 ` : ''}${REC_ROWS ? `// validate, any table (a recovered tree's, a grammar's without an entry group): the rows in pre-order, a top row not

@@ -174,75 +174,77 @@ export function jsClose(r: Rename = {}): Fn {
 }
 
 export function arLive(r: Rename = {}): Fn {
-  return at(158, 1, { name: r.arLive ?? "arLive", doc: "The nodes and kid slots of the tree under root, its nodes below nb not entered but marked (nb 0: the whole tree).", params: [{ name: "root", ty: "int" }, { name: "nb", ty: "int" }], ret: ["int", "int"], body: [
-    at(159, 3, { k: "let", name: "n", ty: "int", init: { k: "int", v: 1 } }),
-    at(160, 3, { k: "let", name: "k", ty: "int", init: { k: "call", fn: r.arKidCount ?? "arKidCount", args: [{ k: "var", name: "root" }] } }),
-    at(161, 3, { k: "let", name: "base", ty: "int", init: { k: "call", fn: r.wkLen ?? "wkLen", args: [] } }),
-    at(162, 3, { k: "let", name: "s", ty: "int", init: { k: "call", fn: r.arKidStart ?? "arKidStart", args: [{ k: "var", name: "root" }] } }),
-    at(163, 3, { k: "let", name: "e", ty: "int", init: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "var", name: "k" } } }),
-    at(164, 3, { k: "while", c: { k: "bin", op: "or", a: { k: "bin", op: "lt", a: { k: "var", name: "s" }, b: { k: "var", name: "e" } }, b: { k: "bin", op: "gt", a: { k: "call", fn: r.wkLen ?? "wkLen", args: [] }, b: { k: "var", name: "base" } } }, body: [
-      at(165, 5, { k: "if", c: { k: "bin", op: "eq", a: { k: "var", name: "s" }, b: { k: "var", name: "e" } }, then: [
-        at(166, 7, { k: "set", name: "e", e: { k: "call", fn: r.wkPop ?? "wkPop", args: [] } }),
-        at(167, 7, { k: "set", name: "s", e: { k: "call", fn: r.wkPop ?? "wkPop", args: [] } }),
-      ], else: [
-        at(169, 7, { k: "let", name: "c", ty: "int", init: { k: "call", fn: r.arKid ?? "arKid", args: [{ k: "var", name: "s" }] } }),
-        at(170, 7, { k: "set", name: "s", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "int", v: 1 } } }),
-        at(171, 7, { k: "if", c: { k: "bin", op: "ge", a: { k: "var", name: "c" }, b: { k: "int", v: 0 } }, then: [
-          at(172, 9, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "c" }, b: { k: "var", name: "nb" } }, then: [
-            at(173, 11, { k: "run", call: { k: "call", fn: r.lvMark ?? "lvMark", args: [{ k: "var", name: "c" }] } }),
+  return at(160, 1, { name: r.arLive ?? "arLive", doc: "The nodes and kid slots of the tree under root, its nodes below nb not entered but marked (nb 0: the whole tree).\n(Every walk is two loops: the inner one goes along a kid range and steps down into a kid with kids without leaving\nit; the outer one only takes a pushed range back. So a visited node costs one pass of the inner loop.)", params: [{ name: "root", ty: "int" }, { name: "nb", ty: "int" }], ret: ["int", "int"], body: [
+    at(161, 3, { k: "let", name: "n", ty: "int", init: { k: "int", v: 1 } }),
+    at(162, 3, { k: "let", name: "k", ty: "int", init: { k: "call", fn: r.arKidCount ?? "arKidCount", args: [{ k: "var", name: "root" }] } }),
+    at(163, 3, { k: "let", name: "base", ty: "int", init: { k: "call", fn: r.wkLen ?? "wkLen", args: [] } }),
+    at(164, 3, { k: "let", name: "s", ty: "int", init: { k: "call", fn: r.arKidStart ?? "arKidStart", args: [{ k: "var", name: "root" }] } }),
+    at(165, 3, { k: "let", name: "e", ty: "int", init: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "var", name: "k" } } }),
+    at(166, 3, { k: "while", c: { k: "bool", v: true }, body: [
+      at(167, 5, { k: "while", c: { k: "bin", op: "lt", a: { k: "var", name: "s" }, b: { k: "var", name: "e" } }, body: [
+        at(168, 7, { k: "let", name: "c", ty: "int", init: { k: "call", fn: r.arKid ?? "arKid", args: [{ k: "var", name: "s" }] } }),
+        at(169, 7, { k: "set", name: "s", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "int", v: 1 } } }),
+        at(170, 7, { k: "if", c: { k: "bin", op: "ge", a: { k: "var", name: "c" }, b: { k: "int", v: 0 } }, then: [
+          at(171, 9, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "c" }, b: { k: "var", name: "nb" } }, then: [
+            at(172, 11, { k: "run", call: { k: "call", fn: r.lvMark ?? "lvMark", args: [{ k: "var", name: "c" }] } }),
           ], else: [
-            at(175, 11, { k: "let", name: "m", ty: "int", init: { k: "call", fn: r.arKidCount ?? "arKidCount", args: [{ k: "var", name: "c" }] } }),
-            at(176, 11, { k: "set", name: "n", e: { k: "bin", op: "add", a: { k: "var", name: "n" }, b: { k: "int", v: 1 } } }),
-            at(177, 11, { k: "set", name: "k", e: { k: "bin", op: "add", a: { k: "var", name: "k" }, b: { k: "var", name: "m" } } }),
-            at(178, 11, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "m" }, b: { k: "int", v: 0 } }, then: [
-              at(179, 13, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "s" }, b: { k: "var", name: "e" } }, then: [
-                at(180, 15, { k: "run", call: { k: "call", fn: r.wkPush ?? "wkPush", args: [{ k: "var", name: "s" }] } }),
-                at(181, 15, { k: "run", call: { k: "call", fn: r.wkPush ?? "wkPush", args: [{ k: "var", name: "e" }] } }),
+            at(174, 11, { k: "let", name: "m", ty: "int", init: { k: "call", fn: r.arKidCount ?? "arKidCount", args: [{ k: "var", name: "c" }] } }),
+            at(175, 11, { k: "set", name: "n", e: { k: "bin", op: "add", a: { k: "var", name: "n" }, b: { k: "int", v: 1 } } }),
+            at(176, 11, { k: "set", name: "k", e: { k: "bin", op: "add", a: { k: "var", name: "k" }, b: { k: "var", name: "m" } } }),
+            at(177, 11, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "m" }, b: { k: "int", v: 0 } }, then: [
+              at(178, 13, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "s" }, b: { k: "var", name: "e" } }, then: [
+                at(179, 15, { k: "run", call: { k: "call", fn: r.wkPush ?? "wkPush", args: [{ k: "var", name: "s" }] } }),
+                at(180, 15, { k: "run", call: { k: "call", fn: r.wkPush ?? "wkPush", args: [{ k: "var", name: "e" }] } }),
               ] }),
-              at(183, 13, { k: "set", name: "s", e: { k: "call", fn: r.arKidStart ?? "arKidStart", args: [{ k: "var", name: "c" }] } }),
-              at(184, 13, { k: "set", name: "e", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "var", name: "m" } } }),
+              at(182, 13, { k: "set", name: "s", e: { k: "call", fn: r.arKidStart ?? "arKidStart", args: [{ k: "var", name: "c" }] } }),
+              at(183, 13, { k: "set", name: "e", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "var", name: "m" } } }),
             ] }),
           ] }),
         ] }),
       ] }),
+      at(188, 5, { k: "if", c: { k: "bin", op: "eq", a: { k: "call", fn: r.wkLen ?? "wkLen", args: [] }, b: { k: "var", name: "base" } }, then: [
+        at(188, 27, { k: "return", es: [{ k: "var", name: "n" }, { k: "var", name: "k" }] }),
+      ] }),
+      at(189, 5, { k: "set", name: "e", e: { k: "call", fn: r.wkPop ?? "wkPop", args: [] } }),
+      at(190, 5, { k: "set", name: "s", e: { k: "call", fn: r.wkPop ?? "wkPop", args: [] } }),
     ] }),
-    at(190, 3, { k: "return", es: [{ k: "var", name: "n" }, { k: "var", name: "k" }] }),
   ], method: true });
 }
 
 export function arLiveOld(r: Rename = {}): Fn {
-  return at(195, 1, { name: r.arLiveOld ?? "arLiveOld", doc: "The nodes and kid slots of the tree under root outside its marked nodes.", params: [{ name: "root", ty: "int" }], ret: ["int", "int"], body: [
-    at(196, 3, { k: "if", c: { k: "call", fn: r.lvMarked ?? "lvMarked", args: [{ k: "var", name: "root" }] }, then: [
-      at(196, 23, { k: "return", es: [{ k: "int", v: 0 }, { k: "int", v: 0 }] }),
+  return at(196, 1, { name: r.arLiveOld ?? "arLiveOld", doc: "The nodes and kid slots of the tree under root outside its marked nodes.", params: [{ name: "root", ty: "int" }], ret: ["int", "int"], body: [
+    at(197, 3, { k: "if", c: { k: "call", fn: r.lvMarked ?? "lvMarked", args: [{ k: "var", name: "root" }] }, then: [
+      at(197, 23, { k: "return", es: [{ k: "int", v: 0 }, { k: "int", v: 0 }] }),
     ] }),
-    at(197, 3, { k: "let", name: "n", ty: "int", init: { k: "int", v: 1 } }),
-    at(198, 3, { k: "let", name: "k", ty: "int", init: { k: "call", fn: r.arKidCount ?? "arKidCount", args: [{ k: "var", name: "root" }] } }),
-    at(199, 3, { k: "let", name: "base", ty: "int", init: { k: "call", fn: r.wkLen ?? "wkLen", args: [] } }),
-    at(200, 3, { k: "let", name: "s", ty: "int", init: { k: "call", fn: r.arKidStart ?? "arKidStart", args: [{ k: "var", name: "root" }] } }),
-    at(201, 3, { k: "let", name: "e", ty: "int", init: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "var", name: "k" } } }),
-    at(202, 3, { k: "while", c: { k: "bin", op: "or", a: { k: "bin", op: "lt", a: { k: "var", name: "s" }, b: { k: "var", name: "e" } }, b: { k: "bin", op: "gt", a: { k: "call", fn: r.wkLen ?? "wkLen", args: [] }, b: { k: "var", name: "base" } } }, body: [
-      at(203, 5, { k: "if", c: { k: "bin", op: "eq", a: { k: "var", name: "s" }, b: { k: "var", name: "e" } }, then: [
-        at(204, 7, { k: "set", name: "e", e: { k: "call", fn: r.wkPop ?? "wkPop", args: [] } }),
-        at(205, 7, { k: "set", name: "s", e: { k: "call", fn: r.wkPop ?? "wkPop", args: [] } }),
-      ], else: [
-        at(207, 7, { k: "let", name: "c", ty: "int", init: { k: "call", fn: r.arKid ?? "arKid", args: [{ k: "var", name: "s" }] } }),
-        at(208, 7, { k: "set", name: "s", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "int", v: 1 } } }),
-        at(209, 7, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "ge", a: { k: "var", name: "c" }, b: { k: "int", v: 0 } }, b: { k: "not", e: { k: "call", fn: r.lvMarked ?? "lvMarked", args: [{ k: "var", name: "c" }] } } }, then: [
-          at(210, 9, { k: "let", name: "m", ty: "int", init: { k: "call", fn: r.arKidCount ?? "arKidCount", args: [{ k: "var", name: "c" }] } }),
-          at(211, 9, { k: "set", name: "n", e: { k: "bin", op: "add", a: { k: "var", name: "n" }, b: { k: "int", v: 1 } } }),
-          at(212, 9, { k: "set", name: "k", e: { k: "bin", op: "add", a: { k: "var", name: "k" }, b: { k: "var", name: "m" } } }),
-          at(213, 9, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "m" }, b: { k: "int", v: 0 } }, then: [
-            at(214, 11, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "s" }, b: { k: "var", name: "e" } }, then: [
-              at(215, 13, { k: "run", call: { k: "call", fn: r.wkPush ?? "wkPush", args: [{ k: "var", name: "s" }] } }),
-              at(216, 13, { k: "run", call: { k: "call", fn: r.wkPush ?? "wkPush", args: [{ k: "var", name: "e" }] } }),
+    at(198, 3, { k: "let", name: "n", ty: "int", init: { k: "int", v: 1 } }),
+    at(199, 3, { k: "let", name: "k", ty: "int", init: { k: "call", fn: r.arKidCount ?? "arKidCount", args: [{ k: "var", name: "root" }] } }),
+    at(200, 3, { k: "let", name: "base", ty: "int", init: { k: "call", fn: r.wkLen ?? "wkLen", args: [] } }),
+    at(201, 3, { k: "let", name: "s", ty: "int", init: { k: "call", fn: r.arKidStart ?? "arKidStart", args: [{ k: "var", name: "root" }] } }),
+    at(202, 3, { k: "let", name: "e", ty: "int", init: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "var", name: "k" } } }),
+    at(203, 3, { k: "while", c: { k: "bool", v: true }, body: [
+      at(204, 5, { k: "while", c: { k: "bin", op: "lt", a: { k: "var", name: "s" }, b: { k: "var", name: "e" } }, body: [
+        at(205, 7, { k: "let", name: "c", ty: "int", init: { k: "call", fn: r.arKid ?? "arKid", args: [{ k: "var", name: "s" }] } }),
+        at(206, 7, { k: "set", name: "s", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "int", v: 1 } } }),
+        at(207, 7, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "ge", a: { k: "var", name: "c" }, b: { k: "int", v: 0 } }, b: { k: "not", e: { k: "call", fn: r.lvMarked ?? "lvMarked", args: [{ k: "var", name: "c" }] } } }, then: [
+          at(208, 9, { k: "let", name: "m", ty: "int", init: { k: "call", fn: r.arKidCount ?? "arKidCount", args: [{ k: "var", name: "c" }] } }),
+          at(209, 9, { k: "set", name: "n", e: { k: "bin", op: "add", a: { k: "var", name: "n" }, b: { k: "int", v: 1 } } }),
+          at(210, 9, { k: "set", name: "k", e: { k: "bin", op: "add", a: { k: "var", name: "k" }, b: { k: "var", name: "m" } } }),
+          at(211, 9, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "m" }, b: { k: "int", v: 0 } }, then: [
+            at(212, 11, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "s" }, b: { k: "var", name: "e" } }, then: [
+              at(213, 13, { k: "run", call: { k: "call", fn: r.wkPush ?? "wkPush", args: [{ k: "var", name: "s" }] } }),
+              at(214, 13, { k: "run", call: { k: "call", fn: r.wkPush ?? "wkPush", args: [{ k: "var", name: "e" }] } }),
             ] }),
-            at(218, 11, { k: "set", name: "s", e: { k: "call", fn: r.arKidStart ?? "arKidStart", args: [{ k: "var", name: "c" }] } }),
-            at(219, 11, { k: "set", name: "e", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "var", name: "m" } } }),
+            at(216, 11, { k: "set", name: "s", e: { k: "call", fn: r.arKidStart ?? "arKidStart", args: [{ k: "var", name: "c" }] } }),
+            at(217, 11, { k: "set", name: "e", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "var", name: "m" } } }),
           ] }),
         ] }),
       ] }),
+      at(221, 5, { k: "if", c: { k: "bin", op: "eq", a: { k: "call", fn: r.wkLen ?? "wkLen", args: [] }, b: { k: "var", name: "base" } }, then: [
+        at(221, 27, { k: "return", es: [{ k: "var", name: "n" }, { k: "var", name: "k" }] }),
+      ] }),
+      at(222, 5, { k: "set", name: "e", e: { k: "call", fn: r.wkPop ?? "wkPop", args: [] } }),
+      at(223, 5, { k: "set", name: "s", e: { k: "call", fn: r.wkPop ?? "wkPop", args: [] } }),
     ] }),
-    at(224, 3, { k: "return", es: [{ k: "var", name: "n" }, { k: "var", name: "k" }] }),
   ], method: true });
 }
 
@@ -255,68 +257,69 @@ export function arShift(r: Rename = {}): Fn {
     at(232, 3, { k: "let", name: "base", ty: "int", init: { k: "call", fn: r.wkLen ?? "wkLen", args: [] } }),
     at(233, 3, { k: "let", name: "s", ty: "int", init: { k: "call", fn: r.arKidStart ?? "arKidStart", args: [{ k: "var", name: "h" }] } }),
     at(234, 3, { k: "let", name: "e", ty: "int", init: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "call", fn: r.arKidCount ?? "arKidCount", args: [{ k: "var", name: "h" }] } } }),
-    at(235, 3, { k: "while", c: { k: "bin", op: "or", a: { k: "bin", op: "lt", a: { k: "var", name: "s" }, b: { k: "var", name: "e" } }, b: { k: "bin", op: "gt", a: { k: "call", fn: r.wkLen ?? "wkLen", args: [] }, b: { k: "var", name: "base" } } }, body: [
-      at(236, 5, { k: "if", c: { k: "bin", op: "eq", a: { k: "var", name: "s" }, b: { k: "var", name: "e" } }, then: [
-        at(237, 7, { k: "set", name: "e", e: { k: "call", fn: r.wkPop ?? "wkPop", args: [] } }),
-        at(238, 7, { k: "set", name: "s", e: { k: "call", fn: r.wkPop ?? "wkPop", args: [] } }),
-      ], else: [
-        at(240, 7, { k: "let", name: "c", ty: "int", init: { k: "call", fn: r.arKid ?? "arKid", args: [{ k: "var", name: "s" }] } }),
-        at(241, 7, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "c" }, b: { k: "int", v: 0 } }, then: [
-          at(242, 9, { k: "run", call: { k: "call", fn: r.arKidSet ?? "arKidSet", args: [{ k: "var", name: "s" }, { k: "call", fn: r.arShiftLeaf ?? "arShiftLeaf", args: [{ k: "var", name: "c" }, { k: "var", name: "tokDelta" }] }] } }),
-          at(243, 9, { k: "set", name: "s", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "int", v: 1 } } }),
+    at(235, 3, { k: "while", c: { k: "bool", v: true }, body: [
+      at(236, 5, { k: "while", c: { k: "bin", op: "lt", a: { k: "var", name: "s" }, b: { k: "var", name: "e" } }, body: [
+        at(237, 7, { k: "let", name: "c", ty: "int", init: { k: "call", fn: r.arKid ?? "arKid", args: [{ k: "var", name: "s" }] } }),
+        at(238, 7, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "c" }, b: { k: "int", v: 0 } }, then: [
+          at(239, 9, { k: "run", call: { k: "call", fn: r.arKidSet ?? "arKidSet", args: [{ k: "var", name: "s" }, { k: "call", fn: r.arShiftLeaf ?? "arShiftLeaf", args: [{ k: "var", name: "c" }, { k: "var", name: "tokDelta" }] }] } }),
+          at(240, 9, { k: "set", name: "s", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "int", v: 1 } } }),
         ], else: [
-          at(245, 9, { k: "set", name: "s", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "int", v: 1 } } }),
-          at(246, 9, { k: "run", call: { k: "call", fn: r.arShiftNode ?? "arShiftNode", args: [{ k: "var", name: "c" }, { k: "var", name: "byteDelta" }, { k: "var", name: "tokDelta" }] } }),
-          at(247, 9, { k: "let", name: "m", ty: "int", init: { k: "call", fn: r.arKidCount ?? "arKidCount", args: [{ k: "var", name: "c" }] } }),
-          at(248, 9, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "m" }, b: { k: "int", v: 0 } }, then: [
-            at(249, 11, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "s" }, b: { k: "var", name: "e" } }, then: [
-              at(250, 13, { k: "run", call: { k: "call", fn: r.wkPush ?? "wkPush", args: [{ k: "var", name: "s" }] } }),
-              at(251, 13, { k: "run", call: { k: "call", fn: r.wkPush ?? "wkPush", args: [{ k: "var", name: "e" }] } }),
+          at(242, 9, { k: "set", name: "s", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "int", v: 1 } } }),
+          at(243, 9, { k: "run", call: { k: "call", fn: r.arShiftNode ?? "arShiftNode", args: [{ k: "var", name: "c" }, { k: "var", name: "byteDelta" }, { k: "var", name: "tokDelta" }] } }),
+          at(244, 9, { k: "let", name: "m", ty: "int", init: { k: "call", fn: r.arKidCount ?? "arKidCount", args: [{ k: "var", name: "c" }] } }),
+          at(245, 9, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "m" }, b: { k: "int", v: 0 } }, then: [
+            at(246, 11, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "s" }, b: { k: "var", name: "e" } }, then: [
+              at(247, 13, { k: "run", call: { k: "call", fn: r.wkPush ?? "wkPush", args: [{ k: "var", name: "s" }] } }),
+              at(248, 13, { k: "run", call: { k: "call", fn: r.wkPush ?? "wkPush", args: [{ k: "var", name: "e" }] } }),
             ] }),
-            at(253, 11, { k: "set", name: "s", e: { k: "call", fn: r.arKidStart ?? "arKidStart", args: [{ k: "var", name: "c" }] } }),
-            at(254, 11, { k: "set", name: "e", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "var", name: "m" } } }),
+            at(250, 11, { k: "set", name: "s", e: { k: "call", fn: r.arKidStart ?? "arKidStart", args: [{ k: "var", name: "c" }] } }),
+            at(251, 11, { k: "set", name: "e", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "var", name: "m" } } }),
           ] }),
         ] }),
       ] }),
+      at(255, 5, { k: "if", c: { k: "bin", op: "eq", a: { k: "call", fn: r.wkLen ?? "wkLen", args: [] }, b: { k: "var", name: "base" } }, then: [
+        at(255, 27, { k: "return", es: [{ k: "var", name: "h" }] }),
+      ] }),
+      at(256, 5, { k: "set", name: "e", e: { k: "call", fn: r.wkPop ?? "wkPop", args: [] } }),
+      at(257, 5, { k: "set", name: "s", e: { k: "call", fn: r.wkPop ?? "wkPop", args: [] } }),
     ] }),
-    at(259, 3, { k: "return", es: [{ k: "var", name: "h" }] }),
   ], method: true });
 }
 
 export function arJson(r: Rename = {}): Fn {
-  return at(264, 1, { name: r.arJson ?? "arJson", doc: "The tree under root as JSON, in pre-order.", params: [{ name: "root", ty: "int" }], ret: [], body: [
-    at(265, 3, { k: "run", call: { k: "call", fn: r.jsOpen ?? "jsOpen", args: [{ k: "var", name: "root" }] } }),
-    at(266, 3, { k: "let", name: "base", ty: "int", init: { k: "call", fn: r.wkLen ?? "wkLen", args: [] } }),
-    at(267, 3, { k: "let", name: "x", ty: "int", init: { k: "var", name: "root" } }),
-    at(268, 3, { k: "let", name: "s", ty: "int", init: { k: "call", fn: r.arKidStart ?? "arKidStart", args: [{ k: "var", name: "root" }] } }),
-    at(269, 3, { k: "let", name: "e", ty: "int", init: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "call", fn: r.arKidCount ?? "arKidCount", args: [{ k: "var", name: "root" }] } } }),
-    at(270, 3, { k: "let", name: "open", ty: "bool", init: { k: "bool", v: true } }),
-    at(271, 3, { k: "while", c: { k: "var", name: "open" }, body: [
-      at(272, 5, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "s" }, b: { k: "var", name: "e" } }, then: [
-        at(273, 7, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "s" }, b: { k: "call", fn: r.arKidStart ?? "arKidStart", args: [{ k: "var", name: "x" }] } }, then: [
-          at(273, 30, { k: "run", call: { k: "call", fn: r.jsComma ?? "jsComma", args: [] } }),
+  return at(263, 1, { name: r.arJson ?? "arJson", doc: "The tree under root as JSON, in pre-order.", params: [{ name: "root", ty: "int" }], ret: [], body: [
+    at(264, 3, { k: "run", call: { k: "call", fn: r.jsOpen ?? "jsOpen", args: [{ k: "var", name: "root" }] } }),
+    at(265, 3, { k: "let", name: "base", ty: "int", init: { k: "call", fn: r.wkLen ?? "wkLen", args: [] } }),
+    at(266, 3, { k: "let", name: "x", ty: "int", init: { k: "var", name: "root" } }),
+    at(267, 3, { k: "let", name: "s", ty: "int", init: { k: "call", fn: r.arKidStart ?? "arKidStart", args: [{ k: "var", name: "root" }] } }),
+    at(268, 3, { k: "let", name: "e", ty: "int", init: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "call", fn: r.arKidCount ?? "arKidCount", args: [{ k: "var", name: "root" }] } } }),
+    at(269, 3, { k: "let", name: "open", ty: "bool", init: { k: "bool", v: true } }),
+    at(270, 3, { k: "while", c: { k: "var", name: "open" }, body: [
+      at(271, 5, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "s" }, b: { k: "var", name: "e" } }, then: [
+        at(272, 7, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "s" }, b: { k: "call", fn: r.arKidStart ?? "arKidStart", args: [{ k: "var", name: "x" }] } }, then: [
+          at(272, 30, { k: "run", call: { k: "call", fn: r.jsComma ?? "jsComma", args: [] } }),
         ] }),
-        at(274, 7, { k: "let", name: "c", ty: "int", init: { k: "call", fn: r.arKid ?? "arKid", args: [{ k: "var", name: "s" }] } }),
-        at(275, 7, { k: "set", name: "s", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "int", v: 1 } } }),
-        at(276, 7, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "c" }, b: { k: "int", v: 0 } }, then: [
-          at(277, 9, { k: "run", call: { k: "call", fn: r.jsLeaf ?? "jsLeaf", args: [{ k: "var", name: "c" }] } }),
+        at(273, 7, { k: "let", name: "c", ty: "int", init: { k: "call", fn: r.arKid ?? "arKid", args: [{ k: "var", name: "s" }] } }),
+        at(274, 7, { k: "set", name: "s", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "int", v: 1 } } }),
+        at(275, 7, { k: "if", c: { k: "bin", op: "lt", a: { k: "var", name: "c" }, b: { k: "int", v: 0 } }, then: [
+          at(276, 9, { k: "run", call: { k: "call", fn: r.jsLeaf ?? "jsLeaf", args: [{ k: "var", name: "c" }] } }),
         ], else: [
-          at(279, 9, { k: "run", call: { k: "call", fn: r.jsOpen ?? "jsOpen", args: [{ k: "var", name: "c" }] } }),
-          at(280, 9, { k: "run", call: { k: "call", fn: r.wkPush ?? "wkPush", args: [{ k: "var", name: "s" }] } }),
-          at(281, 9, { k: "run", call: { k: "call", fn: r.wkPush ?? "wkPush", args: [{ k: "var", name: "e" }] } }),
-          at(282, 9, { k: "run", call: { k: "call", fn: r.wkPush ?? "wkPush", args: [{ k: "var", name: "x" }] } }),
-          at(283, 9, { k: "set", name: "x", e: { k: "var", name: "c" } }),
-          at(284, 9, { k: "set", name: "s", e: { k: "call", fn: r.arKidStart ?? "arKidStart", args: [{ k: "var", name: "c" }] } }),
-          at(285, 9, { k: "set", name: "e", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "call", fn: r.arKidCount ?? "arKidCount", args: [{ k: "var", name: "c" }] } } }),
+          at(278, 9, { k: "run", call: { k: "call", fn: r.jsOpen ?? "jsOpen", args: [{ k: "var", name: "c" }] } }),
+          at(279, 9, { k: "run", call: { k: "call", fn: r.wkPush ?? "wkPush", args: [{ k: "var", name: "s" }] } }),
+          at(280, 9, { k: "run", call: { k: "call", fn: r.wkPush ?? "wkPush", args: [{ k: "var", name: "e" }] } }),
+          at(281, 9, { k: "run", call: { k: "call", fn: r.wkPush ?? "wkPush", args: [{ k: "var", name: "x" }] } }),
+          at(282, 9, { k: "set", name: "x", e: { k: "var", name: "c" } }),
+          at(283, 9, { k: "set", name: "s", e: { k: "call", fn: r.arKidStart ?? "arKidStart", args: [{ k: "var", name: "c" }] } }),
+          at(284, 9, { k: "set", name: "e", e: { k: "bin", op: "add", a: { k: "var", name: "s" }, b: { k: "call", fn: r.arKidCount ?? "arKidCount", args: [{ k: "var", name: "c" }] } } }),
         ] }),
       ], else: [
-        at(288, 7, { k: "run", call: { k: "call", fn: r.jsClose ?? "jsClose", args: [{ k: "var", name: "x" }] } }),
-        at(289, 7, { k: "if", c: { k: "bin", op: "eq", a: { k: "call", fn: r.wkLen ?? "wkLen", args: [] }, b: { k: "var", name: "base" } }, then: [
-          at(290, 9, { k: "set", name: "open", e: { k: "bool", v: false } }),
+        at(287, 7, { k: "run", call: { k: "call", fn: r.jsClose ?? "jsClose", args: [{ k: "var", name: "x" }] } }),
+        at(288, 7, { k: "if", c: { k: "bin", op: "eq", a: { k: "call", fn: r.wkLen ?? "wkLen", args: [] }, b: { k: "var", name: "base" } }, then: [
+          at(289, 9, { k: "set", name: "open", e: { k: "bool", v: false } }),
         ], else: [
-          at(292, 9, { k: "set", name: "x", e: { k: "call", fn: r.wkPop ?? "wkPop", args: [] } }),
-          at(293, 9, { k: "set", name: "e", e: { k: "call", fn: r.wkPop ?? "wkPop", args: [] } }),
-          at(294, 9, { k: "set", name: "s", e: { k: "call", fn: r.wkPop ?? "wkPop", args: [] } }),
+          at(291, 9, { k: "set", name: "x", e: { k: "call", fn: r.wkPop ?? "wkPop", args: [] } }),
+          at(292, 9, { k: "set", name: "e", e: { k: "call", fn: r.wkPop ?? "wkPop", args: [] } }),
+          at(293, 9, { k: "set", name: "s", e: { k: "call", fn: r.wkPop ?? "wkPop", args: [] } }),
         ] }),
       ] }),
     ] }),

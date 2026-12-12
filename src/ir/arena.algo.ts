@@ -154,6 +154,8 @@ export declare function jsComma(): void;
 export declare function jsClose(i: int): void;
 
 // The nodes and kid slots of the tree under root, its nodes below nb not entered but marked (nb 0: the whole tree).
+// (Every walk is two loops: the inner one goes along a kid range and steps down into a kid with kids without leaving
+// it; the outer one only takes a pushed range back. So a visited node costs one pass of the inner loop.)
 // @method
 export function arLive(root: int, nb: int): [int, int] {
   let n: int = 1;
@@ -161,11 +163,8 @@ export function arLive(root: int, nb: int): [int, int] {
   let base: int = wkLen();
   let s: int = arKidStart(root);
   let e: int = s + k;
-  while (s < e || wkLen() > base) {
-    if (s === e) {
-      e = wkPop();
-      s = wkPop();
-    } else {
+  while (true) {
+    while (s < e) {
       let c: int = arKid(s);
       s = s + 1;
       if (c >= 0) {
@@ -186,8 +185,10 @@ export function arLive(root: int, nb: int): [int, int] {
         }
       }
     }
+    if (wkLen() === base) return [n, k];
+    e = wkPop();
+    s = wkPop();
   }
-  return [n, k];
 }
 
 // The nodes and kid slots of the tree under root outside its marked nodes.
@@ -199,11 +200,8 @@ export function arLiveOld(root: int): [int, int] {
   let base: int = wkLen();
   let s: int = arKidStart(root);
   let e: int = s + k;
-  while (s < e || wkLen() > base) {
-    if (s === e) {
-      e = wkPop();
-      s = wkPop();
-    } else {
+  while (true) {
+    while (s < e) {
       let c: int = arKid(s);
       s = s + 1;
       if (c >= 0 && !lvMarked(c)) {
@@ -220,8 +218,10 @@ export function arLiveOld(root: int): [int, int] {
         }
       }
     }
+    if (wkLen() === base) return [n, k];
+    e = wkPop();
+    s = wkPop();
   }
-  return [n, k];
 }
 
 // The subtree at h moved by the deltas, in place: its handle (a leaf's is a new one).
@@ -232,11 +232,8 @@ export function arShift(h: int, byteDelta: int, tokDelta: int): int {
   let base: int = wkLen();
   let s: int = arKidStart(h);
   let e: int = s + arKidCount(h);
-  while (s < e || wkLen() > base) {
-    if (s === e) {
-      e = wkPop();
-      s = wkPop();
-    } else {
+  while (true) {
+    while (s < e) {
       let c: int = arKid(s);
       if (c < 0) {
         arKidSet(s, arShiftLeaf(c, tokDelta));
@@ -255,8 +252,10 @@ export function arShift(h: int, byteDelta: int, tokDelta: int): int {
         }
       }
     }
+    if (wkLen() === base) return h;
+    e = wkPop();
+    s = wkPop();
   }
-  return h;
 }
 
 // The tree under root as JSON, in pre-order.
