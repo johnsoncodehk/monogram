@@ -606,16 +606,17 @@ const REPAIR_CASES: Record<string, [string, [number, number, string][]][]> = {
 const SCALE_CASES: Record<string, [string, string, number, number, number, number?][]> = {
   // Many repairs (scanbase NOTES.md): [..., records the window scans walk per token]. One scan bound for n = 256 and
   // n = 1,024, so their work per token stays flat: a scan that walks every repair of the parse so far again (before the
-  // scan base: callParen 4,107 / 16,395 per token, brace 10,278 / 41,190 at f3fb7772) fails at once. Measured on
-  // land/recovery-scan-base after cecda30f, TS and Go alike (Rust: brace steps and scans 11% lower). brace: since
-  // cecda30f one scope spans many copies and takes the 34 attempts (steps per token 36.5 at f3fb7772, 3,541 / 3,882
-  // now: owed to the recovery lanes, recorded here as it is so that a fix moves the pin on purpose); its scans stay
-  // within the scope (8.2 records per step at both n), where no entry commits and the base cannot move.
+  // scan base, at master 7ed99c0a: callParen 578 / 2,306 per token, brace 809,828 / 3,840,359) fails at once.
+  // Measured on land/recovery-scan-base after master 7ed99c0a, TS and Go alike (Rust: brace steps and scans 11% lower).
+  // brace: since cecda30f one scope spans many copies and takes the 34 attempts (steps per token 36.5 at f3fb7772,
+  // 3,589 / 3,934 at 7ed99c0a: owed to the recovery lanes, recorded here as it is so that a fix moves the pin on
+  // purpose); its scans stay within the scope (8.1 records per step at both n), where no entry commits and the base
+  // cannot move.
   javascript: [
     ['callParen 256', 'f(a, b;\n'.repeat(256), 512, 256, 9.7, 10.1],
     ['callParen 1024', 'f(a, b;\n'.repeat(1024), 2048, 1024, 9.7, 10.1],
-    ['brace 256', 'g(() => { x; );\n'.repeat(256), 7717, 1219, 3542, 32100],
-    ['brace 1024', 'g(() => { x; );\n'.repeat(1024), 33829, 5059, 3882, 32100],
+    ['brace 256', 'g(() => { x; );\n'.repeat(256), 7717, 1219, 3589, 32100],
+    ['brace 1024', 'g(() => { x; );\n'.repeat(1024), 33829, 5059, 3934, 32100],
   ],
   html: [
     ['stray', '<div>' + 'x</i>'.repeat(340) + '</div>', 2, 340, 1.42],
