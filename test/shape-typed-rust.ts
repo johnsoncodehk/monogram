@@ -106,6 +106,24 @@ check('namedcalc', calcExample, ['let x = 1 + 2 * y;', '-3; (a - b) / c;', 'x;',
   } }), ['x! y', 'x y! z', '']);
 }
 
+// Names that are Rust keywords, in the grammar (a token, rules and arms named `type`, `loop`, `match`,
+// `self`, `super`) and in the shape (kinds `self`, `match`, `Self`; fields `type`, `self`, `crate`, `super`,
+// `fn`, `gen`): each must print as an identifier the Rust compiler takes (src/targets/target-rust.ts rsIdent).
+// Four of them (`self`, `Self`, `crate`, `super`) cannot be raw identifiers (`r#self` is an error).
+{
+  const type = token(plus(oneOf(range('a', 'z'))), { identifier: true });
+  const WS = token(plus(oneOf(' ')), { skip: true });
+  const loop = rule(() => [arm('type', field('name', type))]);
+  const match = rule(() => [arm('self', field('first', loop), ';', field('second', loop))]);
+  const program = rule(() => [arm('crate', many(field('item', match)))]);
+  const g = defineGrammar({ name: 'reservednames', tokens: { WS, type }, rules: { loop, match, program }, entry: program });
+  check('reservednames', defineShape(g, { name: 'reservednames-ast', rules: {
+    loop: { type: node('self', { type: text('name'), fn: text('name'), super: text('name') }) },
+    match: { self: node('match', { self: child('first'), crate: child('second') }) },
+    program: { crate: node('Self', { gen: child('item') }) },
+  } }), ['a;b c;d', '', 'a;', 'a b;']);
+}
+
 // The tsc expression shape's synthesized subset (every inherited attribute at its default) on the
 // TypeScript conformance expressions (the pinned corpus; skipped when absent): whole files.
 {

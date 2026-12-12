@@ -2207,11 +2207,14 @@ const SHAPE_SLOT_TS: Record<string, (a: string[]) => string> = {
   topBit: ([c]) => `(_tbit = ${c})`,
   slotAt: ([i, lo, hi, t0, t1]) => `((${i}) >= ${lo} && (${i}) < ${hi} && _tg[${i}]! >= ${t0} && _tg[${i}]! <= ${t1} ? ${i} : -1)`,
 };
+// The TypeScript reserved words (strict mode and module code included): the one place a TypeScript identifier is made from a name (a local, parameter or function of the IR) is `tsIdent`; a reserved word takes a `_` suffix.
+const TS_RESERVED = new Set(['arguments', 'await', 'break', 'case', 'catch', 'class', 'const', 'continue', 'debugger', 'default', 'delete', 'do', 'else', 'enum', 'eval', 'export', 'extends', 'false', 'finally', 'for', 'function', 'if', 'implements', 'import', 'in', 'instanceof', 'interface', 'let', 'new', 'null', 'package', 'private', 'protected', 'public', 'return', 'static', 'super', 'switch', 'this', 'throw', 'true', 'try', 'typeof', 'var', 'void', 'while', 'with', 'yield']);
+const tsIdent = (n: string): string => (TS_RESERVED.has(n) ? `${n}_` : n);
 const tsLowering: Lowering = {
   // the parser's state is the module's (one parse at a time: _enter)
   engine: (f) => f,
   units: UNITS,
-  ident: (n) => n,
+  ident: tsIdent,
   num: { int: 'number', lid: 'number', depth: 'number', pos: 'number', idx: 'number' },
   type: (t) => (isRecList(t) ? `${recName(t)}[]` : isRec(t) ? recName(t) : isOpt(t) ? `${recName(t)} | null` : isValList(t) ? 'ShapeValue[]' : isValTy(t) ? 'any' : TS_TYPES[t]),
   owns: false,
