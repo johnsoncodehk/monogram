@@ -1866,7 +1866,7 @@ function siteEnd(st: SiteDoc, accepted: boolean): number {
 ` : ''}${recovery ? `let _eok = false;   // the last runW: its entry rule matched (rejectOf)
 ` : ''}function runW<H>(builder: Builder<H>): H | null {
   pos = 0;
-  lookReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${recovery && tplCookedUsed(ir) ? '\n  _tf = -1;' : ''}
+  lookReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${cfmOnTs(ir) ? ' cfmOpen();' : ''}${recovery && tplCookedUsed(ir) ? '\n  _tf = -1;' : ''}
   _builder = builder;
   _n = 0;
   ${sites ? `_tn = 0;
@@ -2599,11 +2599,11 @@ let _src = '';
 let _busy = false;
 // (rbmDepth, rbmCap: a parse that threw inside a re-bind led (a stack overflow) left its counts: the
 // next parse's first rbLed opens a new memo epoch)
-function _enter(): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time'); _busy = true;${cfmOnTs(ir) ? ' cfmOpen();' : ''}${SITES ? ' _rec = false; _ob = null;' : ''}${hasRebind(ir) ? ' rbmDepth = 0; rbmCap = 0;' : ''} }
+function _enter(): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time'); _busy = true;${SITES ? ' _rec = false; _ob = null;' : ''}${hasRebind(ir) ? ' rbmDepth = 0; rbmCap = 0;' : ''} }
 function peek(): Tok | null { peekEnd = pos + 1; return pos < toks.length ? toks[pos] : null; }
 ${cfmOnTs(ir) ? `// The candidate memo (candmemo-family.ts): the buckets (a power of two of int32: the newest record
 // in each, -1 none) and the records (6 int32 each), both grown with the records (never with the text)
-// and kept for the next parse.
+// and kept for the next parse; opened per token list (runW, parseInterpreted), not per public call.
 let cfmHi = 0, cfmN = 0${hasRebind(ir) ? ', cfmOff = 0' : ''};
 let _cfb = new Int32Array(0), _cfr = new Int32Array(0);
 function cfmBGet(s: number): number { return _cfb[s & (_cfb.length - 1)]!; }
@@ -2845,7 +2845,7 @@ export function parseInterpreted<H>(src: string, builder: Builder<H>, depth: num
   toks = ts;
   if (_tab_rt.length === 0) _tab_rt = unpackInts(_TABS_rt);
   pos = 0;
-  lookReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}
+  lookReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${cfmOnTs(ir) ? ' cfmOpen();' : ''}
   _builder = builder;
   _n = 0;
   _rmarks = [];

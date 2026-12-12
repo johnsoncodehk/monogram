@@ -11,6 +11,14 @@
    it a candidate that fails after a sub-parse, followed by a sibling over the same tokens, parses
    the rest again at each nesting level (2^n or 3^n); with it, n^2.
 
+   Why a cache of failures is sound here (dev-principles keeps caches to produced results): a record
+   is a fact about ONE run over ONE token list, deterministic in its key there, and is dropped when
+   the next run opens (cfmOpen, at every entry that parses a token list: a strict parse, an
+   interpreted one); it is never read across token lists or texts, as the recovery's failure memo is
+   not. A caller that parses two token lists in one public call (parseTotal: the strict lex's tokens,
+   then the total lex's) opens the memo for each: a failure at the end of the shorter list is no fact
+   about the longer one.
+
    The extent: maxLook is zeroed at the candidate's start and the value it had folded back at its end
    (as the recognize memo does), so at a failure max(maxLook, peekEnd) is the candidate's own furthest
    peek. (Keeping maxLook and recording only an extent past it loses the hits that matter: a sibling
@@ -60,8 +68,8 @@ declare let cfmHi: int;
 declare let cfmN: int;
 declare let cfmOff: int;
 
-/* A parse run begins (each public entry, before its first candidate): what the last run kept is
-   dropped. */
+/* A parse run over a token list begins (before its first candidate; every target opens it where it
+   sets the token list, beside the bracket cells' bmOpen): what the last run kept is dropped. */
 // @method
 export function cfmOpen(): void {
   if (cfmN > 0) cfmClear();
