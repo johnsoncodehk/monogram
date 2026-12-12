@@ -3722,7 +3722,7 @@ ${compLeadLids(ids).length > 0 ? '' : `        if self.pos + n + 1 > self.max_lo
         true
     }
 ` : ''}    // The recognize forms (ParserIR.forms): the same tokens examined, nothing built.
-${rsCursorFns((f) => (f === 'matchLitR' || f === 'matchTokR' || f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan' || f === 'openOf') && rsNeed(snake(f)), true)}${rsNeed('follow_in') ? `    /// Whether token i is in token set k (the bracket check's follow, cursor.algo.ts).
+${rsCursorFns((f) => (f === 'matchLitR' || f === 'matchTokR' || f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan') && rsNeed(snake(f)) || f === 'openOf' && recovery && hasFollowSteps(ir), true)}${rsNeed('follow_in') ? `    /// Whether token i is in token set k (the bracket check's follow, cursor.algo.ts).
     ${RS_INLINE}
     fn follow_in(&self, k: isize, i: usize) -> bool { in_token_set(k as usize, &self.toks[i]) }
 ` : ''}${rsNeed('bm_at') ? `    /// The bracket matches' cells (cursor.algo.ts bm_at); a document's parser is given its document's (bm_open).
