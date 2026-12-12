@@ -101,16 +101,12 @@ module.exports = grammar({
     [$.expr, $.statement],
     [$.statement, $.block],
     [$.expr, $.jsxcontainer],
-    [$.stmt, $._decl_first_2],
     [$.stmt, $._decl_first_1],
-    [$.expr, $._decl_first_2],
     [$.expr, $._decl_first_1],
-    [$._decl_first_2],
     [$._decl_first_1],
-    [$.expr, $.block, $._decl_first_2],
     [$.expr, $.block, $._decl_first_1],
-    [$.decl, $._decl_first_2],
     [$.decl, $._decl_first_1],
+    [$.module_item, $._module_item_first_1],
     [$._names_1, $._names_2],
     [$._names_1, $._names_2, $.expr],
     [$._names_2, $.class_member],
@@ -121,11 +117,11 @@ module.exports = grammar({
     [$._names_1, $.for_head],
     [$._names_1, $.prop],
     [$._names_1, $.stmt],
-    [$._names_6, $.decl],
+    [$._names_6, $.module_item],
   ],
 
   rules: {
-    program: $ => repeat(choice(seq(optional(choice($._starts_3, $._starts_4, $._starts_7, $._starts_8, $._starts_5)), $.decl), $.stmt)),
+    program: $ => repeat(choice(seq(optional(choice($._starts_3, $._starts_4, $._starts_7, $._starts_8, $._starts_5)), $.decl), seq(optional(choice($._starts_7, $._starts_8)), $.module_item), $.stmt)),
 
     decorator_expr: $ => choice(seq("@", "(", $.expr, repeat(seq(",", $.expr)), ")"), seq(choice($.decorator, seq("@", reserved("reserved_1", $.ident))), repeat(seq(".", choice(reserved("unreserved", $.ident), $.private_field))), optional(seq("(", optional(seq($.expr, repeat(seq(",", $.expr)), optional(","))), ")")))),
 
@@ -231,11 +227,13 @@ module.exports = grammar({
 
     switch_case: $ => choice(seq("case", $.expr, repeat(seq(",", $.expr)), ":"), seq("default", ":"), $.stmt),
 
-    decl: $ => choice(seq("function", field('name', reserved("reserved_1", $.ident)), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("function", "*", field('name', reserved("reserved_1", $.ident)), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("async", $._same_line_4, "function", field('name', reserved("reserved_1", $.ident)), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("async", $._same_line_4, "function", "*", field('name', reserved("reserved_1", $.ident)), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("class", field('name', reserved("reserved_1", $.ident)), optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}"), seq("export", choice($.decl, seq(choice("var", "let", "const"), $.binding, repeat(seq(",", $.binding)), choice(";", $._line_end_1)))), seq(repeat1($.decorator_expr), choice(seq("class", field('name', reserved("reserved_1", $.ident)), optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}"), alias($._decl_first_1, $.decl))), seq("export", "default", choice(seq("function", optional(field('name', reserved("reserved_1", $.ident))), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("function", "*", optional(field('name', reserved("reserved_1", $.ident))), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("async", $._same_line_4, "function", optional(field('name', reserved("reserved_1", $.ident))), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("async", $._same_line_4, "function", "*", optional(field('name', reserved("reserved_1", $.ident))), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq(repeat($.decorator_expr), "class", field('name', reserved("reserved_1", $.ident)), optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}"), seq(repeat($.decorator_expr), "class", optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}"), seq($.expr, choice(";", $._line_end_1)))), seq("export", "*", choice(seq("from", $.string), seq("as", choice(reserved("unreserved", $.ident), $.string), "from", $.string)), choice(";", $._line_end_1)), seq("export", "{", optional(seq($.export_specifier, repeat(seq(",", $.export_specifier)), optional(","))), "}", optional(seq("from", $.string)), choice(";", $._line_end_1)), seq("import", choice(seq($.import_clause, "from", $.string), seq("source", choice(reserved("reserved_1", $.ident), $._names_5), "from", $.string), $.string), choice(";", $._line_end_1))),
+    decl: $ => choice(seq("function", field('name', reserved("reserved_1", $.ident)), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("function", "*", field('name', reserved("reserved_1", $.ident)), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("async", $._same_line_4, "function", field('name', reserved("reserved_1", $.ident)), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("async", $._same_line_4, "function", "*", field('name', reserved("reserved_1", $.ident)), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("class", field('name', reserved("reserved_1", $.ident)), optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}"), seq(repeat1($.decorator_expr), choice(seq("class", field('name', reserved("reserved_1", $.ident)), optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}")))),
 
-    _decl_first_1: $ => choice(seq("export", alias($._decl_first_2, $.decl)), seq("export", "default", choice(seq("class", field('name', reserved("reserved_1", $.ident)), optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}"), seq("class", optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}")))),
+    _decl_first_1: $ => seq("class", field('name', reserved("reserved_1", $.ident)), optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}"),
 
-    _decl_first_2: $ => seq("class", field('name', reserved("reserved_1", $.ident)), optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}"),
+    module_item: $ => choice(seq("export", choice($.decl, seq(choice("var", "let", "const"), $.binding, repeat(seq(",", $.binding)), choice(";", $._line_end_1)))), seq(repeat1($.decorator_expr), choice(alias($._module_item_first_1, $.module_item))), seq("export", "default", choice(seq("function", optional(field('name', reserved("reserved_1", $.ident))), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("function", "*", optional(field('name', reserved("reserved_1", $.ident))), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("async", $._same_line_4, "function", optional(field('name', reserved("reserved_1", $.ident))), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("async", $._same_line_4, "function", "*", optional(field('name', reserved("reserved_1", $.ident))), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq(repeat($.decorator_expr), "class", field('name', reserved("reserved_1", $.ident)), optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}"), seq(repeat($.decorator_expr), "class", optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}"), seq($.expr, choice(";", $._line_end_1)))), seq("export", "*", choice(seq("from", $.string), seq("as", choice(reserved("unreserved", $.ident), $.string), "from", $.string)), choice(";", $._line_end_1)), seq("export", "{", optional(seq($.export_specifier, repeat(seq(",", $.export_specifier)), optional(","))), "}", optional(seq("from", $.string)), choice(";", $._line_end_1)), seq("import", choice(seq($.import_clause, "from", $.string), seq("source", choice(reserved("reserved_1", $.ident), $._names_5), "from", $.string), $.string), choice(";", $._line_end_1))),
+
+    _module_item_first_1: $ => choice(seq("export", alias($._decl_first_1, $.decl)), seq("export", "default", choice(seq("class", field('name', reserved("reserved_1", $.ident)), optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}"), seq("class", optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}")))),
 
     class_member: $ => choice(";", seq("static", $.block), choice(seq("constructor", "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq(repeat($.decorator_expr), optional(choice(choice("static"))), choice(seq(choice(choice(seq(choice("accessor"), $._same_line_9))), $.member_name, optional(seq("=", $.expr)), choice(";", $._line_end_1)), seq(choice(choice(seq(choice("async"), $._same_line_10))), choice(seq("*", $.member_name, "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq($.member_name, "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block))), seq("*", $.member_name, "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq(choice(choice("get", "set")), $.member_name, "(", optional(optional(seq($.param, repeat(seq(",", $.param)), optional(",")))), ")", $.block), seq($.member_name, choice(seq("(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq(optional(seq("=", $.expr)), choice(";", $._line_end_1)))))))),
 
@@ -305,7 +303,7 @@ module.exports = grammar({
 
     _names_1: $ => prec.dynamic(-1, alias(choice("accessor", "async", "await", "constructor", "get", "let", "of", "set", "static", "using", "yield"), $.ident)),
 
-    _names_2: $ => prec.dynamic(-1, alias(choice("accessor", "async", "await", "break", "class", "const", "constructor", "continue", "debugger", "delete", "do", "export", "false", "for", "function", "get", "if", "import", "in", "instanceof", "let", "new", "null", "of", "return", "set", "static", "super", "switch", "this", "throw", "true", "try", "typeof", "using", "var", "void", "while", "with", "yield"), $.ident)),
+    _names_2: $ => prec.dynamic(-1, alias(choice("accessor", "async", "await", "break", "class", "const", "constructor", "continue", "debugger", "delete", "do", "false", "for", "function", "get", "if", "import", "in", "instanceof", "let", "new", "null", "of", "return", "set", "static", "super", "switch", "this", "throw", "true", "try", "typeof", "using", "var", "void", "while", "with", "yield"), $.ident)),
 
     _names_3: $ => prec.dynamic(-1, alias("async", $.ident)),
 

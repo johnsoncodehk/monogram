@@ -8,11 +8,11 @@ Every choice point of the grammar and how the generated parser (the portable pla
 
 | choice point | sites | one token | two tokens | by attempt | longest match | take a mark |
 |:--|--:|--:|--:|--:|--:|--:|
-| rule alternatives | 16 | 2 | 3 | 0 | 11 | 13 |
+| rule alternatives | 17 | 2 | 3 | 0 | 12 | 14 |
 | NUD arms | 3 | 0 | 0 | 0 | 3 | 3 |
 | LED connectors | 3 | 3 | 0 | 0 | 0 | 3 |
-| inline choice | 91 | 44 | 0 | 47 | 0 | 47 |
-| star | 62 | 61 | 0 | 1 | 0 | 41 |
+| inline choice | 92 | 45 | 0 | 47 | 0 | 47 |
+| star | 63 | 62 | 0 | 1 | 0 | 41 |
 | opt | 85 | 53 | 0 | 32 | 0 | 53 |
 | sep | 48 | 7 | 0 | 41 | 0 | 0 |
 
@@ -293,19 +293,18 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 - Stmt (4 alternatives):
   - `!`, `(`, `+`, `++`, `-`, `--`, `...`, `;` and 3 more: one token: committed to statement (#0)
-  - `@`, `class`, `export`, `function`: two tokens: committed to decl (#3)
+  - `@`, `class`, `function`: two tokens: committed to decl (#3)
   - `async`: two tokens: committed to statement (#0), unless decl (#3) admits the token (then the frame)
   - `await`: two tokens: committed to statement (#0), unless using (#2) admits the token (then the frame)
-  - `case`, `catch`, `default`, `else`, `enum`, `extends`, `finally`, `in` and 1 more: no candidate, the list fails
+  - `case`, `catch`, `default`, `else`, `enum`, `export`, `extends`, `finally` and 2 more: no candidate, the list fails
   - `const`: two tokens: committed to variable (#1) (takes a mark: it can fail after `('let'\|'const')`)
-  - `import`: two tokens: committed to statement (#0), unless decl (#3) admits the token (then the frame)
   - `let`: two tokens: committed to statement (#0), unless variable (#1) admits the token (then the frame)
   - `using`: two tokens: committed to statement (#0), unless using (#2) admits the token (then the frame)
   - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <LegacyNumber>, <String> and 4 more: one token: committed to statement (#0)
   - <Decorator>: two tokens: committed to decl (#3)
   - <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
-  - two tokens (pairs): variable (#1) at `let` only before '['|'{'|Ident; using (#2) at `await` only before 'using'; using (#2) at `using` only before '['|'{'|Ident; decl (#3) at `async` only before 'function'; decl (#3) at `import` only before '*'|'defer'|'source'|'{'|Ident|String
-  - two tokens (SECOND): variable (#1) only before '['|'{'|Ident; using (#2) only before '['|'using'|'{'|Ident; decl (#3) only before '('|'*'|'.'|'@'|'async'|'class'|…13
+  - two tokens (pairs): variable (#1) at `let` only before '['|'{'|Ident; using (#2) at `await` only before 'using'; using (#2) at `using` only before '['|'{'|Ident; decl (#3) at `async` only before 'function'
+  - two tokens (SECOND): variable (#1) only before '['|'{'|Ident; using (#2) only before '['|'using'|'{'|Ident; decl (#3) only before '('|'*'|'.'|'@'|'class'|'function'|…2
   - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over statement (#0), variable (#1), using (#2), decl (#3)
 - Stmt / variable: `many((',' Binding))`: one token; takes a mark: it can fail after `','`
 - Stmt / variable: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
@@ -436,7 +435,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - SwitchCase (3 alternatives):
   - `!`, `(`, `+`, `++`, `-`, `--`, `...`, `;` and 4 more: one token: committed to stmt (#2)
   - `case`: one token: committed to case_ (#0) (takes a mark: it can fail after `'case'`)
-  - `catch`, `else`, `enum`, `extends`, `finally`, `in`, `instanceof`: no candidate, the list fails
+  - `catch`, `else`, `enum`, `export`, `extends`, `finally`, `in`, `instanceof`: no candidate, the list fails
   - `default`: two tokens: committed to default_ (#1) (takes a mark: it can fail after `'default'`)
   - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <LegacyNumber>, <String> and 5 more: one token: committed to stmt (#2)
   - <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
@@ -445,65 +444,77 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 ### Decl
 
-- Decl (11 alternatives):
-  - `@`: two tokens: committed to decorated (#6) (takes a mark: it can fail after `(DecoratorExpr many(DecoratorExpr))`)
+- Decl (6 alternatives):
+  - `@`: two tokens: committed to decorated (#5) (takes a mark: it can fail after `(DecoratorExpr many(DecoratorExpr))`)
   - `async`: two tokens: committed to asyncFunction (#2), unless asyncGenerator (#3) admits the token (then the frame) (takes a mark: it can fail after `'async'`)
   - `class`: two tokens: committed to class_ (#4) (takes a mark: it can fail after `'class'`)
-  - `export`: two tokens: committed to exportDeclaration (#5), unless exportDefault (#7), exportAll (#8), exportNamed (#9) admit the token (then the frame) (takes a mark: it can fail after `'export'`)
   - `function`: two tokens: committed to function_ (#0), unless generator (#1) admits the token (then the frame) (takes a mark: it can fail after `'function'`)
-  - `import`: two tokens: committed to importDeclaration (#10) (takes a mark: it can fail after `'import'`)
   - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <LegacyNumber>, <String> and 7 more: no candidate, the list fails
-  - <Decorator>: two tokens: committed to decorated (#6) (takes a mark: it can fail after `(DecoratorExpr many(DecoratorExpr))`)
-  - two tokens (pairs): function_ (#0) at `function` only before Ident; generator (#1) at `function` only before '*'; exportDeclaration (#5) at `export` only before '@'|'async'|'class'|'const'|'export'|'function'|…4; exportDefault (#7) at `export` only before 'default'; exportAll (#8) at `export` only before '*'; exportNamed (#9) at `export` only before '{'
-  - two tokens (SECOND): function_ (#0) only before Ident; generator (#1) only before '*'; asyncFunction (#2) only before 'function'; asyncGenerator (#3) only before 'function'; class_ (#4) only before Ident; exportDeclaration (#5) only before '@'|'async'|'class'|'const'|'export'|'function'|…4; decorated (#6) only before '('|'.'|'@'|'async'|'class'|'export'|…4; exportDefault (#7) only before 'default'; exportAll (#8) only before '*'; exportNamed (#9) only before '{'; importDeclaration (#10) only before '*'|'defer'|'source'|'{'|Ident|String
-  - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over function_ (#0), generator (#1), asyncFunction (#2), asyncGenerator (#3), exportDeclaration (#5), decorated (#6) and 3 more
-- one token, no mark: 13 inline choices, 7 star, 6 opt, 1 sep
+  - <Decorator>: two tokens: committed to decorated (#5) (takes a mark: it can fail after `(DecoratorExpr many(DecoratorExpr))`)
+  - two tokens (pairs): function_ (#0) at `function` only before Ident; generator (#1) at `function` only before '*'
+  - two tokens (SECOND): function_ (#0) only before Ident; generator (#1) only before '*'; asyncFunction (#2) only before 'function'; asyncGenerator (#3) only before 'function'; class_ (#4) only before Ident; decorated (#5) only before '('|'.'|'@'|'class'|Decorator|Ident
+  - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over function_ (#0), generator (#1), asyncFunction (#2), asyncGenerator (#3), decorated (#5)
+- one token, no mark: 3 star
 - Decl / function_: `sep(Param, ',')`: by attempt
 - Decl / generator: `sep(Param, ',')`: by attempt
 - Decl / asyncFunction: `sep(Param, ',')`: by attempt
 - Decl / asyncGenerator: `sep(Param, ',')`: by attempt
 - Decl / class_: `opt('extends' ClassHeritage)`: one token; takes a mark: it can fail after `'extends'`
-- Decl / exportDeclaration: `alt(Decl \| ('var'\|'let'\|'const') Binding many((',' Bind…`: one token; takes a mark: branch 1: it can fail after `('var'\|'let'\|'const')`
-- Decl / exportDeclaration: `many((',' Binding))`: one token; takes a mark: it can fail after `','`
-- Decl / exportDeclaration: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
-- Decl / decorated: `alt('class' !{'break'\|'case'\|'catch'\|'class'\|…32} Ident…`: by attempt; takes a mark: branch 0: it can fail after `'class'`
+- Decl / decorated: `alt('class' !{'break'\|'case'\|'catch'\|'class'\|…32} Ident…`: one token; takes a mark: branch 0: it can fail after `'class'`
 - Decl / decorated: `opt('extends' ClassHeritage)`: one token; takes a mark: it can fail after `'extends'`
-- Decl / exportDefault: `alt('function' opt(!{'break'\|'case'\|'catch'\|'class'\|…32…`: by attempt; takes a mark: branch 0: it can fail after `'function'`; branch 1: it can fail after `'function'`; branch 2: it can fail after `'async'`; branch 3: it can fail after `'async'`; branch 4: it can fail after `many(DecoratorExpr)`; branch 5: it can fail after `many(DecoratorExpr)`; branch 6: it can fail after `Expr`
-- Decl / exportDefault: `opt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident)`: by attempt
-- Decl / exportDefault: `sep(Param, ',')`: by attempt
-- Decl / exportDefault: `opt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident)`: by attempt
-- Decl / exportDefault: `sep(Param, ',')`: by attempt
-- Decl / exportDefault: `opt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident)`: by attempt
-- Decl / exportDefault: `sep(Param, ',')`: by attempt
-- Decl / exportDefault: `opt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident)`: by attempt
-- Decl / exportDefault: `sep(Param, ',')`: by attempt
-- Decl / exportDefault: `opt('extends' ClassHeritage)`: one token; takes a mark: it can fail after `'extends'`
-- Decl / exportDefault: `opt('extends' ClassHeritage)`: one token; takes a mark: it can fail after `'extends'`
-- Decl / exportDefault: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
-- Decl / exportAll: `alt('from' String opt('with' '{' opt(alt(… \| …) ':' Str…`: one token; takes a mark: branch 0: it can fail after `'from'`; branch 1: it can fail after `'as'`
-- Decl / exportAll: `opt('with' '{' opt(alt(Ident \| String) ':' String many(…`: one token; takes a mark: it can fail after `'with'`
-- Decl / exportAll: `opt(alt(Ident \| String) ':' String many((',' alt(… \| …)…`: one token; takes a mark: it can fail after `alt(Ident \| String)`
-- Decl / exportAll: `many((',' alt(Ident \| String) ':' String))`: one token; takes a mark: it can fail after `','`
-- Decl / exportAll: `opt('with' '{' opt(alt(Ident \| String) ':' String many(…`: one token; takes a mark: it can fail after `'with'`
-- Decl / exportAll: `opt(alt(Ident \| String) ':' String many((',' alt(… \| …)…`: one token; takes a mark: it can fail after `alt(Ident \| String)`
-- Decl / exportAll: `many((',' alt(Ident \| String) ':' String))`: one token; takes a mark: it can fail after `','`
-- Decl / exportAll: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
-- Decl / exportNamed: `opt('from' String opt('with' '{' opt(alt(… \| …) ':' Str…`: one token; takes a mark: it can fail after `'from'`
-- Decl / exportNamed: `opt('with' '{' opt(alt(Ident \| String) ':' String many(…`: one token; takes a mark: it can fail after `'with'`
-- Decl / exportNamed: `opt(alt(Ident \| String) ':' String many((',' alt(… \| …)…`: one token; takes a mark: it can fail after `alt(Ident \| String)`
-- Decl / exportNamed: `many((',' alt(Ident \| String) ':' String))`: one token; takes a mark: it can fail after `','`
-- Decl / exportNamed: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
-- Decl / importDeclaration: `alt(ImportClause 'from' String opt('with' '{' opt(alt(……`: by attempt; takes a mark: branch 0: it can fail after `ImportClause`; branch 1: it can fail after `'source'`
-- Decl / importDeclaration: `opt('with' '{' opt(alt(Ident \| String) ':' String many(…`: one token; takes a mark: it can fail after `'with'`
-- Decl / importDeclaration: `opt(alt(Ident \| String) ':' String many((',' alt(… \| …)…`: one token; takes a mark: it can fail after `alt(Ident \| String)`
-- Decl / importDeclaration: `many((',' alt(Ident \| String) ':' String))`: one token; takes a mark: it can fail after `','`
-- Decl / importDeclaration: `opt('with' '{' opt(alt(Ident \| String) ':' String many(…`: one token; takes a mark: it can fail after `'with'`
-- Decl / importDeclaration: `opt(alt(Ident \| String) ':' String many((',' alt(… \| …)…`: one token; takes a mark: it can fail after `alt(Ident \| String)`
-- Decl / importDeclaration: `many((',' alt(Ident \| String) ':' String))`: one token; takes a mark: it can fail after `','`
-- Decl / importDeclaration: `opt('with' '{' opt(alt(Ident \| String) ':' String many(…`: one token; takes a mark: it can fail after `'with'`
-- Decl / importDeclaration: `opt(alt(Ident \| String) ':' String many((',' alt(… \| …)…`: one token; takes a mark: it can fail after `alt(Ident \| String)`
-- Decl / importDeclaration: `many((',' alt(Ident \| String) ':' String))`: one token; takes a mark: it can fail after `','`
-- Decl / importDeclaration: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
+
+### ModuleItem
+
+- ModuleItem (6 alternatives):
+  - `@`: two tokens: committed to decorated (#1) (takes a mark: it can fail after `(DecoratorExpr many(DecoratorExpr))`)
+  - `export`: two tokens: committed to exportDeclaration (#0), unless exportDefault (#2), exportAll (#3), exportNamed (#4) admit the token (then the frame) (takes a mark: it can fail after `'export'`)
+  - `import`: two tokens: committed to importDeclaration (#5) (takes a mark: it can fail after `'import'`)
+  - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <LegacyNumber>, <String> and 7 more: no candidate, the list fails
+  - <Decorator>: two tokens: committed to decorated (#1) (takes a mark: it can fail after `(DecoratorExpr many(DecoratorExpr))`)
+  - two tokens (pairs): exportDeclaration (#0) at `export` only before '@'|'async'|'class'|'const'|'function'|'let'|…2; exportDefault (#2) at `export` only before 'default'; exportAll (#3) at `export` only before '*'; exportNamed (#4) at `export` only before '{'
+  - two tokens (SECOND): exportDeclaration (#0) only before '@'|'async'|'class'|'const'|'function'|'let'|…2; decorated (#1) only before '('|'.'|'@'|'export'|'import'|Decorator|…1; exportDefault (#2) only before 'default'; exportAll (#3) only before '*'; exportNamed (#4) only before '{'; importDeclaration (#5) only before '*'|'defer'|'source'|'{'|Ident|String
+  - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over exportDeclaration (#0), decorated (#1), exportDefault (#2), exportAll (#3), exportNamed (#4)
+- one token, no mark: 13 inline choices, 5 star, 6 opt, 1 sep
+- ModuleItem / exportDeclaration: `alt(Decl \| ('var'\|'let'\|'const') Binding many((',' Bind…`: one token; takes a mark: branch 1: it can fail after `('var'\|'let'\|'const')`
+- ModuleItem / exportDeclaration: `many((',' Binding))`: one token; takes a mark: it can fail after `','`
+- ModuleItem / exportDeclaration: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
+- ModuleItem / decorated: `alt(&('export' opt('default') 'class') ModuleItem)`: by attempt
+- ModuleItem / exportDefault: `alt('function' opt(!{'break'\|'case'\|'catch'\|'class'\|…32…`: by attempt; takes a mark: branch 0: it can fail after `'function'`; branch 1: it can fail after `'function'`; branch 2: it can fail after `'async'`; branch 3: it can fail after `'async'`; branch 4: it can fail after `many(DecoratorExpr)`; branch 5: it can fail after `many(DecoratorExpr)`; branch 6: it can fail after `Expr`
+- ModuleItem / exportDefault: `opt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident)`: by attempt
+- ModuleItem / exportDefault: `sep(Param, ',')`: by attempt
+- ModuleItem / exportDefault: `opt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident)`: by attempt
+- ModuleItem / exportDefault: `sep(Param, ',')`: by attempt
+- ModuleItem / exportDefault: `opt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident)`: by attempt
+- ModuleItem / exportDefault: `sep(Param, ',')`: by attempt
+- ModuleItem / exportDefault: `opt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident)`: by attempt
+- ModuleItem / exportDefault: `sep(Param, ',')`: by attempt
+- ModuleItem / exportDefault: `opt('extends' ClassHeritage)`: one token; takes a mark: it can fail after `'extends'`
+- ModuleItem / exportDefault: `opt('extends' ClassHeritage)`: one token; takes a mark: it can fail after `'extends'`
+- ModuleItem / exportDefault: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
+- ModuleItem / exportAll: `alt('from' String opt('with' '{' opt(alt(… \| …) ':' Str…`: one token; takes a mark: branch 0: it can fail after `'from'`; branch 1: it can fail after `'as'`
+- ModuleItem / exportAll: `opt('with' '{' opt(alt(Ident \| String) ':' String many(…`: one token; takes a mark: it can fail after `'with'`
+- ModuleItem / exportAll: `opt(alt(Ident \| String) ':' String many((',' alt(… \| …)…`: one token; takes a mark: it can fail after `alt(Ident \| String)`
+- ModuleItem / exportAll: `many((',' alt(Ident \| String) ':' String))`: one token; takes a mark: it can fail after `','`
+- ModuleItem / exportAll: `opt('with' '{' opt(alt(Ident \| String) ':' String many(…`: one token; takes a mark: it can fail after `'with'`
+- ModuleItem / exportAll: `opt(alt(Ident \| String) ':' String many((',' alt(… \| …)…`: one token; takes a mark: it can fail after `alt(Ident \| String)`
+- ModuleItem / exportAll: `many((',' alt(Ident \| String) ':' String))`: one token; takes a mark: it can fail after `','`
+- ModuleItem / exportAll: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
+- ModuleItem / exportNamed: `opt('from' String opt('with' '{' opt(alt(… \| …) ':' Str…`: one token; takes a mark: it can fail after `'from'`
+- ModuleItem / exportNamed: `opt('with' '{' opt(alt(Ident \| String) ':' String many(…`: one token; takes a mark: it can fail after `'with'`
+- ModuleItem / exportNamed: `opt(alt(Ident \| String) ':' String many((',' alt(… \| …)…`: one token; takes a mark: it can fail after `alt(Ident \| String)`
+- ModuleItem / exportNamed: `many((',' alt(Ident \| String) ':' String))`: one token; takes a mark: it can fail after `','`
+- ModuleItem / exportNamed: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
+- ModuleItem / importDeclaration: `alt(ImportClause 'from' String opt('with' '{' opt(alt(……`: by attempt; takes a mark: branch 0: it can fail after `ImportClause`; branch 1: it can fail after `'source'`
+- ModuleItem / importDeclaration: `opt('with' '{' opt(alt(Ident \| String) ':' String many(…`: one token; takes a mark: it can fail after `'with'`
+- ModuleItem / importDeclaration: `opt(alt(Ident \| String) ':' String many((',' alt(… \| …)…`: one token; takes a mark: it can fail after `alt(Ident \| String)`
+- ModuleItem / importDeclaration: `many((',' alt(Ident \| String) ':' String))`: one token; takes a mark: it can fail after `','`
+- ModuleItem / importDeclaration: `opt('with' '{' opt(alt(Ident \| String) ':' String many(…`: one token; takes a mark: it can fail after `'with'`
+- ModuleItem / importDeclaration: `opt(alt(Ident \| String) ':' String many((',' alt(… \| …)…`: one token; takes a mark: it can fail after `alt(Ident \| String)`
+- ModuleItem / importDeclaration: `many((',' alt(Ident \| String) ':' String))`: one token; takes a mark: it can fail after `','`
+- ModuleItem / importDeclaration: `opt('with' '{' opt(alt(Ident \| String) ':' String many(…`: one token; takes a mark: it can fail after `'with'`
+- ModuleItem / importDeclaration: `opt(alt(Ident \| String) ':' String many((',' alt(… \| …)…`: one token; takes a mark: it can fail after `alt(Ident \| String)`
+- ModuleItem / importDeclaration: `many((',' alt(Ident \| String) ':' String))`: one token; takes a mark: it can fail after `','`
+- ModuleItem / importDeclaration: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
 
 ### ClassMember
 
@@ -573,5 +584,5 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 ### Program
 
-- Program: `many(alt(Decl \| Stmt))`: by attempt
-- Program: `alt(Decl \| Stmt)`: by attempt
+- Program: `many(alt(Decl \| ModuleItem \| Stmt))`: by attempt
+- Program: `alt(Decl \| ModuleItem \| Stmt)`: by attempt

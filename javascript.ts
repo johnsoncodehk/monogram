@@ -943,24 +943,37 @@ const ImportClause = rule(() => [
 // declaration's decorators (below); gen-textmate expands it to recover the `class Ident … { … }` shape
 // for highlighting.
 const classDecl = ['class', ...bindingName, opt('extends', field('superClass', ClassHeritage)), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}')];
-const Decl = rule($ => [
+// A Declaration (14: HoistableDeclaration, ClassDeclaration; the LexicalDeclarations are Stmt's
+// arms): one kind of StatementListItem, and what `export` takes. The module items are not here
+// (ModuleItem, below).
+const Decl = rule(() => [
   // Function declarations live here (not in Stmt) so that at statement level a
   // leading `function` is preferred as a declaration over an IIFE expression-
   // statement: Program tries Decl before Stmt, so `function f(){}\n()=>{}` parses
   // as a declaration + arrow rather than longest-matching `function f(){}()` (IIFE).
   ...fnArms(bindingName, Block),
   classDecl,   // a class with no decorator; with them, the decorator arm below
-  exportDeclaration($, [arm('variable', ...variableDeclaration(['var', 'let', 'const'], Binding))]),
   // A declaration's decorators, parsed ONCE, then what they decorate. Under the decorators
   // proposal a DecoratorList belongs to a class: ClassDeclaration takes it (`@dec class C {}` is
-  // one declaration), and so does an exported class, written before `export` or after it, not
-  // both (`DecoratorList export [lookahead ≠ @] ClassDeclaration`, and the same with `default`).
-  // So after the decorators come a class, or `export` / `export default` and an undecorated
-  // class, read by the export arms (`$`); no other declaration takes decorators (`@dec function
-  // f() {}`, `@dec export var x`, `@dec export { a }`, `@dec export default x`, `@dec export
-  // @dec class C {}` have no parse). The inline alt is ordered, so a class is the first branch
-  // and the only one that parses it.
-  arm('decorated', many1(field('decorator', DecoratorExpr)), field('declaration', alt(arm('class_', ...classDecl), arm('export_', not(not(['export', opt('default'), 'class'])), field('decl', $))))),
+  // one declaration); no other declaration takes decorators (`@dec function f() {}`). A decorated
+  // export is ModuleItem's (`@dec export class C {}`).
+  arm('decorated', many1(field('decorator', DecoratorExpr)), field('declaration', alt(arm('class_', ...classDecl)))),
+]);
+
+// ModuleItem (16.2: `ModuleItem : ImportDeclaration | ExportDeclaration | StatementListItem`):
+// the import and export declarations stand only in the module's own list, never in a
+// StatementList (a block's, a function body's, a case clause's), so `{ export default null; }`,
+// `function f() { import "m"; }` and `switch (x) { case 0: export {} }` have no parse.
+// `export Declaration` takes a Declaration (Decl), not another module item: `export import x
+// from "m"` and `export export var x` have no parse.
+const ModuleItem = rule($ => [
+  exportDeclaration(Decl, [arm('variable', ...variableDeclaration(['var', 'let', 'const'], Binding))]),
+  // An exported class's decorators are written before `export` or after it, not both
+  // (`DecoratorList export [lookahead ≠ @] ClassDeclaration`, and the same with `default`): after
+  // them come `export` / `export default` and an undecorated class, read by the export arms
+  // (`$`); `@dec export var x`, `@dec export { a }`, `@dec export default x`, `@dec export @dec
+  // class C {}` have no parse.
+  arm('decorated', many1(field('decorator', DecoratorExpr)), field('declaration', alt(arm('export_', not(not(['export', opt('default'), 'class'])), field('decl', $))))),
   // A declaration that ends in a block needs nothing after it; every other one ends as a
   // statement does. After `default`, `function` and `class` start a declaration
   // (`export default [lookahead ∉ { function, async function, class }] AssignmentExpression`;
@@ -985,7 +998,7 @@ const Decl = rule($ => [
 // ── Entry ──
 
 const Program = rule(() => [
-  many(alt(Decl, Stmt)),   // Decl first: prefer declaration over IIFE expression-statement
+  many(alt(Decl, ModuleItem, Stmt)),   // Decl first: prefer declaration over IIFE expression-statement
 ]);
 
 // ── Scope map ──
@@ -1147,7 +1160,7 @@ export default defineGrammar({
     Statement, Stmt, Block,
     BindingProperty, BindingElement, ArrayBindingElement, BindingPattern,
     Binding, ForBinding, Param, CatchParameter, ForHead, ForAwaitHead, SwitchCase,
-    Decl, ClassMember,
+    Decl, ModuleItem, ClassMember,
     ImportClause, ImportSpecifier, ExportSpecifier,
     Program,
   },

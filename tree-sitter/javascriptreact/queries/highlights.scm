@@ -26,6 +26,8 @@
 (statement name: (ident) @function)
 (decl name: (ident) @function)
 (decl name: (ident) @type)
+(module_item name: (ident) @function)
+(module_item name: (ident) @type)
 
 ;; Declaration names, keyword-anchored (disambiguates shared decl rules).
 (expr "class" (ident) @type)
@@ -35,6 +37,8 @@
 (statement "function" (ident) @function)
 (decl "function" (ident) @function)
 (decl "class" (ident) @type)
+(module_item "function" (ident) @function)
+(module_item "class" (ident) @type)
 
 ;; Structural member / type-param / property-access captures.
 (jsxtag_name (ident) @type)
