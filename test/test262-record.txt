@@ -19,37 +19,10 @@ language/expressions/optional-chaining/punctuator-decimal-lookahead.js
 ## accept/spread-as-expression
 language/expressions/arrow-function/syntax/early-errors/arrowparameters-bindingidentifier-rest.js
 ## accept/for-in-of-initializer
-language/block-scope/syntax/for-in/disallow-initialization-assignment.js
 language/expressions/assignment/dstr/array-rest-init.js
-language/statements/for-await-of/async-gen-dstr-const-ary-ptrn-init-err.js
-language/statements/for-await-of/async-gen-dstr-const-obj-ptrn-init-err.js
-language/statements/for-await-of/async-gen-dstr-let-ary-ptrn-init-err.js
-language/statements/for-await-of/async-gen-dstr-let-obj-ptrn-init-err.js
-language/statements/for-await-of/async-gen-dstr-var-ary-ptrn-init-err.js
-language/statements/for-await-of/async-gen-dstr-var-obj-ptrn-init-err.js
-language/statements/for-await-of/head-await-using-init.js
-language/statements/for-await-of/head-const-init.js
-language/statements/for-await-of/head-let-init.js
-language/statements/for-await-of/head-using-init.js
-language/statements/for-await-of/head-var-init.js
 language/statements/for-in/dstr/array-rest-init.js
 language/statements/for-of/dstr/array-rest-init.js
-language/statements/for-of/dstr/const-ary-ptrn-init-err.js
-language/statements/for-of/dstr/const-obj-ptrn-init-err.js
-language/statements/for-of/dstr/let-ary-ptrn-init-err.js
-language/statements/for-of/dstr/let-obj-ptrn-init-err.js
-language/statements/for-of/dstr/var-ary-ptrn-init-err.js
-language/statements/for-of/dstr/var-obj-ptrn-init-err.js
-language/statements/for-of/head-await-using-init.js
-language/statements/for-of/head-const-init.js
-language/statements/for-of/head-let-init.js
-language/statements/for-of/head-using-init.js
-language/statements/for-of/head-var-init.js
-annexB/language/statements/for-in/const-initializer.js
-annexB/language/statements/for-in/let-initializer.js
 annexB/language/statements/for-in/strict-initializer.js
-annexB/language/statements/for-in/var-arraybindingpattern-initializer.js
-annexB/language/statements/for-in/var-objectbindingpattern-initializer.js
 ## accept/coalesce-mixed-with-logical
 language/expressions/coalesce/cannot-chain-head-with-logical-and.js
 language/expressions/coalesce/cannot-chain-head-with-logical-or.js

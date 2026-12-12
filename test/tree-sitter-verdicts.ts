@@ -121,6 +121,7 @@ const CONTEXTUAL_POSITIONS = [
   (w: string) => `let ${w} = 1;`,                        // binding name
   (w: string) => `function f(${w}) {}`,                  // parameter
   (w: string) => `x = ${w} + 1;`,                        // expression
+  (w: string) => `${w};`,                                // expression statement start
   (w: string) => `class C { ${w}() {} }`,                // class member name
   (w: string) => `o.${w} = { ${w}: 1 };`,                // property access, property key
   (w: string) => `x = { ${w} };`,                        // shorthand property
