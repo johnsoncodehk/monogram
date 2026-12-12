@@ -14,6 +14,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { applyEdits, finish, gate, prepareAll, selectedCases, type Align, type EditBatch, type Runner, type Total, type TotalState } from './portable-harness.ts';
 import { QUICK } from './check-targets.ts';
 const QUICK_EDIT_STRIDE = 3;
+// The depth of the DEEP session's tree (the calc grammar's).
+const DEEP = 100_000;
 
 
 // fl: the flags beyond nl an indent grammar's tokens carry (comment 2, multi-line flow 4), which its
@@ -487,12 +489,20 @@ const codeKeys = (stmt: number, block: number): BrokenReuse[] => [
 ];
 const htmlKeysInit = '<div class="a" id=\'x\'><p hidden>some text</p><img src="a.png"><ul><li>one<li>two</ul></div>\n'.repeat(12);
 const BROKEN_REUSE: Record<string, BrokenReuse[]> = {
-  typescript: [...UNSOUND_TS, ...codeKeys(1982, 2280)],
-  javascript: [...UNSOUND_JS, ...codeKeys(1982, 2212)],
+  // typescript 1982 -> 2048 and 2280 -> 2312, javascript 1982 -> 1976 and 2212 -> 2234, html 11511 -> 11503
+  // (land/recovery-bar-at-failure: the first repair point where the strict parse failed): the broken states are
+  // repaired differently, so other rows lie where the next keystroke can adopt them (every state still ≡ parseTotal).
+  // javascript's statement session loses 54 rows and gains 48 at the keystrokes where the recovered tree switches
+  // between closing `big` at the cursor (`expected '}'`, the statements after it top-level, the last `}` stray) and
+  // repairing the typed call in place (the statements after it inside `big`); html's trees are the same at 100 of 106
+  // keystrokes (the others: a stray tag's `$error` one level up), and the count moves by 1-3 at 48 keystrokes, 46 of
+  // them with the same tree: the attempts that reach it differ, and so do the rows they adopt (34 lost, 26 gained).
+  typescript: [...UNSOUND_TS, ...codeKeys(2048, 2312)],
+  javascript: [...UNSOUND_JS, ...codeKeys(1976, 2234)],
   // html 5532 -> 11511 (land/tag-scoped-repair): the element typed half-way is a broken text whose recovered tree is the
   // document's own (a missing end tag supplied, recovery-family.ts "Repairs scoped by a tag") where it was one `$error` over
   // the rest of the text, so the keystrokes after it reuse that tree's rows (typescript, go and rust alike).
-  html: [typedAndBack('an element typed between elements and deleted', htmlKeysInit, htmlKeysInit.length / 2, '<section id="s"><p>new <b>text</b></p><br></section>\n', 11511)],
+  html: [typedAndBack('an element typed between elements and deleted', htmlKeysInit, htmlKeysInit.length / 2, '<section id="s"><p>new <b>text</b></p><br></section>\n', 11503)],
 };
 // The same sessions in two targets: equal states (every text here is ASCII: equal offsets). Not the
 // entries reused: each target's equal its own strict Doc's (checked per runner).
@@ -1027,6 +1037,17 @@ for (const { c, grammar, runners, oracleOut } of await prepareAll(selectedCases(
         gate.failures++;
         console.log(`  ${c.grammar}/${r.label}: the edit sessions reused ${coverage} rows in total, recorded ${have}: record the gain (ADOPT_COVERAGE_RECORD=1), so that losing it fails`);
       } else console.log(`  ${c.grammar}/${r.label}: ${coverage} rows reused over the edit sessions = the recorded total`);
+    }
+    if (c.grammar === 'calc') {
+      // DEEP: a valid text whose TREE is deep (a left-nested chain of 100,000 operators, which the parse builds in a
+      // loop) after a statement an edit lengthens: the document moves the deep subtree (shift), counts it (the reclaim
+      // rule) and dumps it (the native runners' JSON, their validation). A walk over the finished tree that recursed on
+      // the native stack crashes here (TS: a RangeError; Go: the runner's 4 MB stacks; Rust: the debug runner's 8 MB
+      // main thread). One session, two seconds.
+      const init = `let a=0;\nlet b=${'1+'.repeat(DEEP)}1;`, batches: EditBatch[] = [[[6, 7, '00']]];
+      const bad = r.deepEdit(JSON.stringify({ init, batches }), applyEdits(init, batches));
+      if (bad !== null) { gate.failures++; console.log(`  ${c.grammar}/${r.label}: a tree ${DEEP} deep, edited: ${bad}`); }
+      else console.log(`  ${c.grammar}/${r.label}: a tree ${DEEP} deep, edited ≡ fresh`);
     }
   }
   for (const kind of new Set(totalStates.map((t) => t.kind))) {

@@ -12,7 +12,7 @@
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasBoundedArms, hasBracketCells, hasAltShares, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasBoundedArms, hasBracketCells, hasAltShares, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -1871,58 +1871,24 @@ function docEditBlockGo(ir: ParserIR, shared: SharedAlgorithms): string {
   // few nodes. A count taken at the last fresh parse is not the bound: the document it measured may
   // be gone (grown, the reclaim fires with no garbage; shrunk, the garbage of a larger text stays).
   // The counts are KEPT from edit to edit, not walked per edit (engine.liveFor): the first decision after a parse
-  // afresh walks the tree once (countLive); an edit that adopted then moves them by exactly what it changed
-  // (liveAfter): the nodes it built are added, the old tree's nodes it did not take are subtracted. Both are found
-  // without the adopted subtrees being entered: the new tree is walked down to its first old nodes (ids below nb,
-  // the node list's length before the edit: the arena only grows between two parses afresh), which are marked; the
-  // old tree is walked down to the marked ones. An old node the new tree holds is under a marked one with its whole
-  // subtree (adopting moves a subtree in place and never changes a node's kid list), so
+  // afresh walks the tree once; an edit that adopted then moves them by exactly what it changed (liveAfter): the
+  // nodes it built are added, the old tree's nodes it did not take are subtracted. Both are found without the adopted
+  // subtrees being entered: the new tree is walked down to its first old nodes (ids below nb, the node list's length
+  // before the edit: the arena only grows between two parses afresh), which are marked; the old tree is walked down
+  // to the marked ones. An old node the new tree holds is under a marked one with its whole subtree (adopting moves a
+  // subtree in place and never changes a node's kid list), so
   // new = old - (old tree outside the marked subtrees) + (new tree above them), for nodes and for kid slots alike.
   // With validation on, every moved count is compared with the walk's (the document's treeEq).
-  // (Printed here and in target-rust.ts, not shared: the arena and its Node are each target's own, and the TS
-  // target has no arena to reclaim.)
+  // (The rule is printed here and in target-rust.ts: the arena and its Node are each target's own, and the TS target
+  // has no arena to reclaim. The walks are src/ir/arena-family.ts's, over arenaWalk.)
   const reclaimFns = `
-// The tree under id: its nodes and its kid slots (the whole walk: a tree's first count, and the check of a kept one).
-func (p *engine) countLive(id int32) (int, int) {
-	if id < 0 { return 0, 0 }
-	nd := &p.nodes[id]
-	n, k := 1, int(nd.KidCount)
-	for i := uint32(0); i < nd.KidCount; i++ {
-		cid := p.kids[nd.KidStart+i]
-		if cid >= 0 { cn, ck := p.countLive(cid); n += cn; k += ck }
-	}
-	return n, k
-}
 func (p *engine) shouldReclaim(root int32) bool {
 	if root < 0 || p.arenaBaseline == 0 { return false }
-	if p.liveFor != root+1 { p.liveN, p.liveK = p.countLive(root); p.liveFor = root + 1 }
+	if p.liveFor != root+1 { w := p.walk(); p.liveN, p.liveK = w.arLive(int(root), 0); p.liveFor = root + 1 }
 	live, liveKids := p.liveN, p.liveK
 	lim := p.arenaBaseline
 	if live > lim { lim = live }
 	return len(p.nodes) > arenaCompactK*lim || len(p.kids) > arenaCompactK*liveKids
-}
-// The new tree's part above the old nodes it holds (ids below nb), which are marked in m.
-func (p *engine) liveNew(id int32, nb int, m []uint64) (int, int) {
-	nd := &p.nodes[id]
-	n, k := 1, int(nd.KidCount)
-	for i := uint32(0); i < nd.KidCount; i++ {
-		cid := p.kids[nd.KidStart+i]
-		if cid < 0 { continue }
-		if int(cid) < nb { m[cid>>6] |= 1 << (uint32(cid) & 63); continue }
-		cn, ck := p.liveNew(cid, nb, m); n += cn; k += ck
-	}
-	return n, k
-}
-// The old tree's part outside the marked subtrees.
-func (p *engine) liveOld(id int32, m []uint64) (int, int) {
-	if m[id>>6]>>(uint32(id)&63)&1 != 0 { return 0, 0 }
-	nd := &p.nodes[id]
-	n, k := 1, int(nd.KidCount)
-	for i := uint32(0); i < nd.KidCount; i++ {
-		cid := p.kids[nd.KidStart+i]
-		if cid >= 0 { cn, ck := p.liveOld(cid, m); n += cn; k += ck }
-	}
-	return n, k
 }
 // After an edit that kept the arena made the tree at root from the one at oldRoot (nb nodes in the list before it):
 // the kept counts become root's. Counts kept for another tree, or none, stay as they are (the next decision
@@ -1936,16 +1902,26 @@ func (p *engine) liveAfter(oldRoot, root int32, nb int, check bool) bool {
 	}
 	words := (nb + 63) >> 6
 	if cap(p.liveMark) < words { p.liveMark = make([]uint64, words) }
-	m := p.liveMark[:words]
-	n, k := p.liveNew(root, nb, m)
-	dn, dk := p.liveOld(oldRoot, m)
-	for i := range m { m[i] = 0 }
+	w := p.walk()
+	w.m = p.liveMark[:words]
+	n, k := w.arLive(int(root), nb)
+	dn, dk := w.arLiveOld(int(oldRoot))
+	for i := range w.m { w.m[i] = 0 }
 	p.liveN, p.liveK, p.liveFor = p.liveN+n-dn, p.liveK+k-dk, root+1
 	if check {
-		cn, ck := p.countLive(root)
+		cn, ck := w.arLive(int(root), 0)
 		return cn == p.liveN && ck == p.liveK
 	}
 	return true
+}
+// The engine's arena to the walks, their stack on top of the parse's scratch (its memory reused: the walk leaves it
+// as it found it).
+func (p *engine) walk() arenaWalk { return arenaWalk{nodes: p.nodes, kids: p.kids, st: &p.scratch} }
+// An adopted subtree moved in place (a leaf: its new handle), its walk on top of the scratch st (the caller's: one
+// that appends to a copy of p.scratch gives that copy, so the walk does not overwrite what it appended).
+func (p *engine) shift(st *[]int32, h int32, byteDelta, tokDelta int) int32 {
+	w := arenaWalk{nodes: p.nodes, kids: p.kids, st: st}
+	return int32(w.arShift(int(h), byteDelta, tokDelta))
 }
 // ── The compaction (src/ir/arena-family.ts): when the rule fires, the live tree slid to the front of the arena ──
 ${shared.arenaFamily(goLoweringFor('p', 'engine'))}
@@ -2132,12 +2108,12 @@ func (p *engine) siteAdoptRun(r, rid int) {
 		if e := int(p.tb[q+2]); e > look { look = e }
 		if p.tb[q+8] != 0 { p.ra++ }
 		if p.tb[q+9]&3 == 3 { continue }
-		if td != 0 || bd != 0 { hs[i] = shiftHandle(p.nodes, &p.kids, hs[i], bd, td) }
+		if td != 0 || bd != 0 { hs[i] = p.shift(&p.scratch, hs[i], bd, td) }
 		p.scratch = append(p.scratch, hs[i])
 	}
 	p.maxLook = look
 	p.tn = tn + count` : `
-	if td != 0 || bd != 0 { for _, h := range hs { shiftHandle(p.nodes, &p.kids, h, bd, td) } }
+	if td != 0 || bd != 0 { for _, h := range hs { p.shift(&p.scratch, h, bd, td) } }
 	p.scratch = append(p.scratch, hs...)
 	look := p.maxLook
 	for q := tn*${W} + 2; q < (tn+count)*${W}; q += ${W} { if e := int(p.tb[q]); e > look { look = e } }
@@ -2276,7 +2252,7 @@ func (p *engine) siteAdopt(r, rid int, run bool${REC_ROWS_GO ? ', lim, set int' 
 		for e < rows {
 			row := ob[e*${W} : e*${W}+${W}]
 			if row[2] > ext { ext = row[2] }
-			if moved { shiftHandle(p.nodes, &p.kids, oh[e], p.rBd, p.rTd) }
+			if moved { p.shift(&sc, oh[e], p.rBd, p.rTd) }
 			sc = append(sc, oh[e])
 			end = row[1]
 			e += int(row[3])
@@ -2300,7 +2276,7 @@ func (p *engine) siteAdopt(r, rid int, run bool${REC_ROWS_GO ? ', lim, set int' 
 				how := p.siteShift(e)
 				if how < 0 { break }
 				if how > 0 {
-					shiftHandle(p.nodes, &p.kids, oh[e], p.rBd, p.rTd)${ENTRY_SITES ? `
+					p.shift(&sc, oh[e], p.rBd, p.rTd)${ENTRY_SITES ? `
 					if x := e + int(row[3]); x > p.rMarked { p.rMarked = x }` : ''}
 				}
 			}
@@ -3075,31 +3051,9 @@ func (d *DocWith) parseW(old bool, prefix, sufStart, tokDelta, byteDelta int) (i
 ` : '';
 
   const shiftHandleFn = `
-// shiftHandle mutates a consumer builder arena (or returns a shifted leaf handle).
-func shiftHandle(nodes []Node, kids *[]int32, h int32, byteDelta, tokDelta int) int32 {
-	if h < 0 {
-		ti, tt := decodeLeaf(h)
-		return encodeLeaf(uint32(int32(ti)+int32(tokDelta)), tt)
-	}
-	nd := &nodes[h]
-	nd.Offset = uint32(int32(nd.Offset) + int32(byteDelta))
-	nd.End = uint32(int32(nd.End) + int32(byteDelta))
-	nd.TokStart = uint32(int32(nd.TokStart) + int32(tokDelta))
-	nd.TokEnd = uint32(int32(nd.TokEnd) + int32(tokDelta))
-	for i := uint32(0); i < nd.KidCount; i++ {
-		slot := nd.KidStart + i
-		cid := (*kids)[slot]
-		if cid < 0 {
-			ti, tt := decodeLeaf(cid)
-			(*kids)[slot] = encodeLeaf(uint32(int32(ti)+int32(tokDelta)), tt)
-		} else {
-			shiftHandle(nodes, kids, cid, byteDelta, tokDelta)
-		}
-	}
-	return h
-}
 func (b *CstBuilder) Shift(h int32, byteDelta, tokDelta int) int32 {
-	return shiftHandle(b.Nodes, &b.Kids, h, byteDelta, tokDelta)
+	w := arenaWalk{nodes: b.Nodes, kids: b.Kids, st: &b.ws.scratch}
+	return int32(w.arShift(int(h), byteDelta, tokDelta))
 }
 `;
 
@@ -3506,23 +3460,42 @@ func ParseWith(src string, b Builder) (h int32, ok bool) {
 \treturn parseWithW(src, b)
 }
 
-func writeKidWith(nodes []Node, kids []int32, toks []Tok, v int32, b *strings.Builder) {
-\tif v < 0 {
-\t\tti, tt := decodeLeaf(v)
-\t\tfmt.Fprintf(b, "{\\"tokenType\\":%q,\\"offset\\":%d,\\"end\\":%d}", TT_NAMES[tt], toks[ti].Off, leafEnd(toks, ti, tt))
-\t\treturn
-\t}
-\twriteJSONWith(nodes, kids, toks, v, b)
-}
+// writeJSONWith: the tree at id of an arena as JSON (src/ir/arena-family.ts arJson: a loop, whatever the tree's depth).
 func writeJSONWith(nodes []Node, kids []int32, toks []Tok, id int32, b *strings.Builder) {
-\tnd := &nodes[id]
-\tfmt.Fprintf(b, "{\\"rule\\":%q,\\"children\\":[", RULE_NAMES[nd.RuleId])
-\tfor i := uint32(0); i < nd.KidCount; i++ {
-\t\tif i > 0 { b.WriteByte(',') }
-\t\twriteKidWith(nodes, kids, toks, kids[nd.KidStart+i], b)
-\t}
-\tfmt.Fprintf(b, "],\\"offset\\":%d,\\"end\\":%d}", nd.Offset, nd.End)
+\tvar st []int32
+\tw := arenaWalk{nodes: nodes, kids: kids, toks: toks, out: b, st: &st}
+\tw.arJson(int(id))
 }
+// arenaWalk: an arena (an engine's or a builder's) as the walks over a finished tree read it (src/ir/arena-family.ts,
+// loops over an explicit stack: a tree is as deep as its text makes it): the stack st (its owner's, reused: the
+// engine's parse scratch, a builder's walk), liveAfter's marks m, the JSON dump's tokens and text.
+type arenaWalk struct { nodes []Node; kids []int32; st *[]int32; m []uint64; toks []Tok; out *strings.Builder }
+${SITES ? goTarget.shared.walkFamily('live', goWalkLowering()) : ''}
+${goTarget.shared.walkFamily('shift', goWalkLowering())}
+${goTarget.shared.walkFamily('json', goWalkLowering())}
+// The walk's stack grown to hold slot n - 1: a new array with every slot of the old one (the owner's below its length,
+// the walk's above it), handed to the owner at its length unchanged (so the memory is kept for the next walk).
+//go:noinline
+func (w *arenaWalk) wkGrow(n int) []int32 {
+	old := *w.st
+	g := make([]int32, 2*n+32)
+	copy(g, old[:cap(old)])
+	*w.st = g[:len(old)]
+	return g
+}
+${SITES ? `func (w *arenaWalk) lvMark(i int) { w.m[i>>6] |= 1 << (uint(i) & 63) }
+func (w *arenaWalk) lvMarked(i int) bool { return w.m[i>>6]>>(uint(i)&63)&1 != 0 }
+` : ''}func (w *arenaWalk) arShiftLeaf(h, tokDelta int) int {
+\tti, tt := decodeLeaf(int32(h))
+\treturn int(encodeLeaf(uint32(int32(ti)+int32(tokDelta)), tt))
+}
+func (w *arenaWalk) jsOpen(i int) { fmt.Fprintf(w.out, "{\\"rule\\":%q,\\"children\\":[", RULE_NAMES[w.nodes[i].RuleId]) }
+func (w *arenaWalk) jsLeaf(h int) {
+\tti, tt := decodeLeaf(int32(h))
+\tfmt.Fprintf(w.out, "{\\"tokenType\\":%q,\\"offset\\":%d,\\"end\\":%d}", TT_NAMES[tt], w.toks[ti].Off, leafEnd(w.toks, ti, tt))
+}
+func (w *arenaWalk) jsComma() { w.out.WriteByte(',') }
+func (w *arenaWalk) jsClose(i int) { fmt.Fprintf(w.out, "],\\"offset\\":%d,\\"end\\":%d}", w.nodes[i].Offset, w.nodes[i].End) }
 
 ${docWithBlock}
 // recordToks hands the built-in builders the parse stream their leaves index.
@@ -3582,6 +3555,34 @@ const goType = (t: Ty): string => (isRecList(t) ? `[]${goRec(recName(t))}` : isR
 const goLit = (v: string): string => JSON.stringify(v).replace(/\ufeff/g, '\\uFEFF');
 // `rv` / `rt`: an engine method's receiver and its type (the recovery interpreter's; the re-bind
 // family's is each engine form's: goLoweringFor).
+// The walks over a finished tree (arenaWalk): the arena's reads and writes and the stack's length printed in place
+// instead of as arenaWalk methods (a Go codegen fact): Go's inliner leaves a NOP (an inline mark) for an inlined call
+// with no instruction of its own, up to five per visited node in a walk's inner loop (objdump), as many instructions
+// as the recursion's call cost. (The other externs are methods.)
+// The walk's stack is a local slice st, the owner's resliced to its capacity (each walk opens with it): a slot is
+// written and read at the walk's top t with no store or reload of the owner's length per push or pop (Go reloads a
+// slice reached through a pointer after every store); the owner's length is never changed, so wkCut is nothing.
+const GO_WALK_INLINE: Record<string, (a: string[]) => string> = {
+  arKidStart: ([i]) => `int(w.nodes[${i}].KidStart)`,
+  arKidCount: ([i]) => `int(w.nodes[${i}].KidCount)`,
+  arKid: ([s]) => `int(w.kids[${s}])`,
+  arKidSet: ([s, x]) => `w.kids[${s}] = int32(${x})`,
+  wkLen: () => 'len(*w.st)',
+  wkPut: ([t, x]) => `if (${t}) >= len(st) { st = w.wkGrow((${t}) + 1) }; st[${t}] = int32(${x})`,
+  wkPut2: ([t, x, y]) => `if (${t})+1 >= len(st) { st = w.wkGrow((${t}) + 2) }; st[${t}] = int32(${x}); st[(${t})+1] = int32(${y})`,
+  wkAt: ([t]) => `int(st[${t}])`,
+  wkCut: () => '',
+  arShiftNode: ([i, bd, td]) => `{ nd := &w.nodes[${i}]; nd.Offset = uint32(int32(nd.Offset) + int32(${bd})); nd.End = uint32(int32(nd.End) + int32(${bd})); nd.TokStart = uint32(int32(nd.TokStart) + int32(${td})); nd.TokEnd = uint32(int32(nd.TokEnd) + int32(${td})) }`,
+};
+const goWalkLowering = (): Lowering => {
+  const L = goLoweringFor('w', 'arenaWalk');
+  const open = 'st := (*w.st)[:cap(*w.st)]';
+  return {
+    ...L,
+    expr: { ...L.expr, call: (name, args, method) => GO_WALK_INLINE[name]?.(args) ?? L.expr.call(name, args, method) },
+    stmt: { ...L.stmt, fn: (f) => L.stmt.fn(f.body.some((l) => l.includes('st[')) ? { ...f, body: [open, ...f.body] } : f) },
+  };
+};
 const goLoweringFor = (rv: string, rt: string): Lowering => ({
   engine: (f) => `${rv}.${f}`,
   units: UNITS,
@@ -3931,7 +3932,8 @@ type ${RV} struct {
 	p *${PT}
 	marks []mark
 	rmh []int${E ? '\n\trmt []int // the reuse table\'s length at each mark (enReset cuts the table back)' : ''}
-	rm []int${measureOn(ir) ? '\n\tmo []int // the measure memo (recovery-family.ts riMemo)' : ''}${ir.container ? '\n\tmks []int // the open containers of the interpreted frames: their start-tag name tokens (recovery-family.ts MARKUP_EXTERNS)' : ''}
+	rm []int
+	mo []int // the memo of interpreted rule entries (recovery-family.ts riMemo)${ir.container ? '\n\tmks []int // the open containers of the interpreted frames: their start-tag name tokens (recovery-family.ts MARKUP_EXTERNS)' : ''}
 	tabrt []int
 	finOff, opN, steps int
 	opEnd uint32
@@ -4037,11 +4039,12 @@ func (rv *${RV}) enRmSet(i, v int) { rv.rm[i] = v }
 func (rv *${RV}) enRmLen() int { return len(rv.rm) }
 func (rv *${RV}) enRmPush(v int) { rv.rm = append(rv.rm, v) }
 func (rv *${RV}) enRmCut(n int) { rv.rm = rv.rm[:n] }
-${hasAltShares(ir) ? `func (rv *${RV}) enDrop(c, d int) { rv.p.scratch = append(rv.p.scratch[:c], rv.p.scratch[d:]...) }\n` : ''}${measureOn(ir) ? `func (rv *${RV}) enMo(i int) int { return rv.mo[i] }
+${hasAltShares(ir) ? `func (rv *${RV}) enDrop(c, d int) { rv.p.scratch = append(rv.p.scratch[:c], rv.p.scratch[d:]...) }\n` : ''}func (rv *${RV}) enMo(i int) int { return rv.mo[i] }
 func (rv *${RV}) enMoSet(i, v int) { if i == len(rv.mo) { rv.mo = append(rv.mo, v) } else { rv.mo[i] = v } }
 func (rv *${RV}) enMoLen() int { return len(rv.mo) }
 func (rv *${RV}) enMoCut(n int) { rv.mo = rv.mo[:n] }
-${verify ? `func (rv *${RV}) enMoBad() { panic("recovery: a kept outcome of the measure memo differs from its rule interpreted again") }\n` : ''}` : ''}func (rv *${RV}) enMiss(r int) {
+func (rv *${RV}) enTokN() int { return len(rv.p.toks) }
+${verify ? `func (rv *${RV}) enMoBad() { panic("recovery: a kept outcome of the rule memo differs from its rule interpreted again") }\n` : ''}func (rv *${RV}) enMiss(r int) {
 	p := rv.p
 	off := 0
 	if p.pos < len(p.toks) { off = int(p.toks[p.pos].Off) } else if p.pos > 0 { off = int(p.toks[p.pos-1].End) }
@@ -4137,7 +4140,9 @@ func (p *engine) recoverE(src string, lexd []Diagnostic) (int32, []Diagnostic) {
 	p.lookReset()${tplCookedUsed(ir) ? '\n\tp.tfEnd, p.tq = 0, 0' : ''}
 	p.capped, p.form, p.tail, p.ctx = false, 0, false, 0
 	rv := newRecovE(p)
+	rv.mo = p.mo[:0]
 	rv.riTotal()
+	p.mo = rv.mo
 	if len(p.scratch) != 1 { panic(errNoRoot) }
 	return p.scratch[0], totalErrs(src, p.toks, rv.rm, lexd)
 }
@@ -4713,7 +4718,7 @@ ${SITES ? `\t// the reclaim rule's counts, kept from edit to edit (shouldReclaim
 \tliveFor int32
 \tliveMark []uint64
 \tcfwd []int32 // the compaction's forwarding list (arCompact), nil between compactions
-` : ''}${opts.recovery ? '\teok bool // whether the last parse matched its entry rule\n' : ''}${SITES ? '\tsiteTab // reuse sites (parser-ir.ts SitePlan): the row table\n' : ''}}
+` : ''}${opts.recovery ? '\teok bool // whether the last parse matched its entry rule\n' : ''}${REC_ROWS_GO ? '\tmo []int // the recovering parse\'s memo of rule entries (recovery-family.ts riMemo), kept for the next parse\'s\n' : ''}${SITES ? '\tsiteTab // reuse sites (parser-ir.ts SitePlan): the row table\n' : ''}}
 const arenaCompactK = 4
 
 ${renderArenaTablesGo(opts.recovery ? withReservedRules(ar) : ar, ids)}
@@ -4978,6 +4983,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -5026,6 +5032,10 @@ func editSessionDoc(data []byte, fast bool) (*Doc, []byte) {
 }
 
 func main() {
+\t// Stacks capped at 4 MB (Go's default is 1 GB, which hides a recursion over a tree's depth until a text a hundred
+\t// times deeper): the gates' deep trees (test/portable-edits.ts DEEP) then fail on a walk that recursed. The
+\t// rules' own nesting in every gate input stays far below what 4 MB holds (about 4,000 rule entries).
+\tdebug.SetMaxStack(4 << 20)
 \tdata, _ := io.ReadAll(os.Stdin)
 \tsrc := string(data)
 \teditFast := len(os.Args) > 1 && os.Args[1] == "edit-session-fast"

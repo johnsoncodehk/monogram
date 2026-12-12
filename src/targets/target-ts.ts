@@ -7,7 +7,7 @@
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasBoundedArms, hasBracketCells, hasAltShares, measureOn, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasBoundedArms, hasBracketCells, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -1543,7 +1543,8 @@ function _adopt(r: number, rid: number): void {
     if (tb[q + 8] !== 0) ra++;
     if (kind === 3) { th[i] = null; continue; }` : ''}
     let h = oh[o];
-    if (moved && kind !== 0) h = kind === 1 ? _builder.shift!(h, _rBd, _rTd) : (h as any[]).map((x) => _builder.shift!(x, _rBd, _rTd));
+    // (the stack's top published first: the CST builder's shift walks on the child stack above it)
+    if (moved && kind !== 0) { _n = n; h = kind === 1 ? _builder.shift!(h, _rBd, _rTd) : (h as any[]).map((x) => _builder.shift!(x, _rBd, _rTd)); }
     th[i] = h;${ENTRY_MULTI ? '' : `
     if (tb[q + 2]! > look) look = tb[q + 2]!;`}
     hs[n++] = h;
@@ -1609,7 +1610,8 @@ function _adopt(r: number, rid: number, run: boolean${REC_ROWS ? ', lim = 0x7fff
   for (let i = tn, q = tb0; i < tn + count; q = i * ${SITE_W}) {
     const kind = tb[q + 9]! & 3;
     let h = th[i];${ENTRY_SITES ? `
-    if (shiftTop && kind !== 0) th[i] = h = kind === 1 ? _builder.shift!(h, _rBd, _rTd) : (h as any[]).map((x) => _builder.shift!(x, _rBd, _rTd));` : ''}
+    // (the stack's top published first: the CST builder's shift walks on the child stack above it)
+    if (shiftTop && kind !== 0) { _n = n; th[i] = h = kind === 1 ? _builder.shift!(h, _rBd, _rTd) : (h as any[]).map((x) => _builder.shift!(x, _rBd, _rTd)); }` : ''}
     if (tb[q + 2]! + dt > look) look = tb[q + 2]! + dt;
     hs[n++] = h;
     sp[sl] = tb[q + 4]! + db; sp[sl + 1] = tb[q + 5]! + db; sp[sl + 2] = tb[q]! + dt; sp[sl + 3] = tb[q + 6]! + db; sp[sl + 4] = tb[q + 7]! + db; sp[sl + 5] = kind;
@@ -1999,10 +2001,36 @@ function rowsAbs(tb: Int32Array, rows: number, n: number, ln: number): Int32Arra
   }
   return out;
 }
-` : ''}${SITES ? `function shiftSubtree(n: Cst, byteDelta: number, tokDelta: number): void {
+` : ''}${SITES ? `// An adopted subtree moved in place. A loop, not a recursion: a tree is as deep as its text makes it (\`1+1+…+1\` is
+// a left-nested chain built by a loop). Two loops, as src/ir/arena.algo.ts's arShift (not that one: this target's
+// tree is objects, not an arena): the inner one goes along the children it is in (kids, i) and steps down into a
+// child with children without leaving it, pushing (kids, i) on the child stack _hs above its top _n only when
+// children remain after that child (two entries per level at most); the outer one takes a pushed pair back. The
+// stack is the parse's memory, reused (a shift runs inside a parse, whose _hs.fill clears it; a caller that fills
+// slots above _n publishes its top first).
+function shiftSubtree(n: Cst, byteDelta: number, _tokDelta: number): void {
   n.offset += byteDelta;
   n.end += byteDelta;
-  if ('children' in n) for (const c of n.children) shiftSubtree(c, byteDelta, tokDelta);
+  const top = (n as Node).children as Cst[] | undefined;
+  if (top === undefined) return;
+  let kids: Cst[] = top, i = 0, t = _n;
+  for (;;) {
+    while (i < kids.length) {
+      const c = kids[i++]!;
+      c.offset += byteDelta;
+      c.end += byteDelta;
+      const k = (c as Node).children as Cst[] | undefined;
+      if (k !== undefined) {
+        if (i < kids.length) { _hs[t] = kids; _hs[t + 1] = i; t += 2; }
+        kids = k;
+        i = 0;
+      }
+    }
+    if (t === _n) return;
+    t -= 2;
+    kids = _hs[t];
+    i = _hs[t + 1];
+  }
 }
 ` : ''}${REC_ROWS ? `// validate, any table (a recovered tree's, a grammar's without an entry group): the rows in pre-order, a top row not
 // before the end of the one before it, a row's sub-rows (the rows after it) inside it, a one-handle row's node in the
@@ -2726,20 +2754,23 @@ function enRmSet(i: number, v: number): void { _rm[i] = v; }
 function enRmLen(): number { return _rm.length; }
 function enRmPush(v: number): void { _rm.push(v); }
 function enRmCut(n: number): void { _rm.length = n; }
-${hasAltShares(ir) ? 'function enDrop(c: number, d: number): void { _hs.copyWithin(c, d, _n); _sp.copyWithin(c * _SW, d * _SW, _n * _SW); _n = c + _n - d; }\n' : ''}${measureOn(ir) ? `// The measure memo (recovery-family.ts riMemo): an int list, made fresh per parse.
-let _mo: number[] = [];
+${hasAltShares(ir) ? 'function enDrop(c: number, d: number): void { _hs.copyWithin(c, d, _n); _sp.copyWithin(c * _SW, d * _SW, _n * _SW); _n = c + _n - d; }\n' : ''}// The memo of interpreted rule entries (recovery-family.ts riMemo): an int list of _moN cells, cut (its
+// array kept for the next parse, not made again) per parse.
+const _mo: number[] = [];
+let _moN = 0;
 function enMo(i: number): number { return _mo[i]!; }
-function enMoSet(i: number, v: number): void { _mo[i] = v; }
-function enMoLen(): number { return _mo.length; }
-function enMoCut(n: number): void { _mo.length = n; }
-${verify ? "function enMoBad(): void { throw new Error('recovery: a kept outcome of the measure memo differs from its rule interpreted again'); }\n" : ''}` : ''}function enMiss(r: number): void { const off = pos < toks.length ? toks[pos]!.off : pos > 0 ? toks[pos - 1]!.end : 0; _put(_RNAMES[r]!, _n, off, off, pos, off, off); _rfinOff = off; }
+function enMoSet(i: number, v: number): void { _mo[i] = v; if (i >= _moN) _moN = i + 1; }
+function enMoLen(): number { return _moN; }
+function enMoCut(n: number): void { _moN = n; }
+function enTokN(): number { return toks.length; }
+${verify ? "function enMoBad(): void { throw new Error('recovery: a kept outcome of the rule memo differs from its rule interpreted again'); }\n" : ''}function enMiss(r: number): void { const off = pos < toks.length ? toks[pos]!.off : pos > 0 ? toks[pos - 1]!.end : 0; _put(_RNAMES[r]!, _n, off, off, pos, off, off); _rfinOff = off; }
 function enLookEnd(): number { return lookEnd(); }
 function enLookSet(e: number): void { maxLook = e; peekEnd = 0; }
 function litText(x: number): string { return _LIDS[x]!; }
 function kindText(x: number): string { return KIND_STR[x]!; }
 function ruleText(x: number): string { return _RNAMES[x]!; }
 // A fresh repair memory: not recovering, no failure, no probe, no frame, no attempt, no bar.
-function _rmFresh(): void { _rm = new Array<number>(${RM_DIAGS}).fill(0); _rm[${RM_FAIL}] = -1; _rm[${RM_PROBE}] = -1; _rm[${RM_SP}] = -1;${measureOn(ir) ? ' _mo = [];' : ''}${ir.container ? ' _mkS = [];' : ''} }
+function _rmFresh(): void { _rm = new Array<number>(${RM_DIAGS}).fill(0); _rm[${RM_FAIL}] = -1; _rm[${RM_PROBE}] = -1; _rm[${RM_SP}] = -1; _moN = 0;${ir.container ? ' _mkS = [];' : ''} }
 function enWin(r: number, c: number, save: number, sb: number): void { finR(_RNAMES[r]!, c, save); _rfinOff = _sp[c * _SW]!; _keep(sb, c); }
 function enFinLed(r: number, sb: number, _off: number, _tok: number): void { finP(_RNAMES[r]!, sb); _rfinOff = _sp[sb * _SW]!; }
 function enFinOff(): number { return _rfinOff; }

@@ -279,7 +279,7 @@ export const TEXT_EXTERNS: Fn[] = [textExt('litText'), textExt('kindText'), text
 // (kinds from RK_WIN: RECOVERY_KINDS), dropped before the repairs are read (riWinDrop): a lookahead body's tokens
 // (RK_WIN, lo, hi: riWin), a token-set test's one token (RK_SET, p, set * 2 + is; RK_SETCTX, p, that
 // shifted left by the context bits, plus the context in force: riWinSet).
-export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_BARS = 8, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
+export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_KEPT = 8, RM_BARS = 9, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
 export const ST_CAPPED = 0, ST_FORM = 1, ST_TAIL = 2, ST_CTX = 3;
 // A markup grammar's element-name register (ContainerPlan; the index of the element's name token).
 export const ST_MK = 4;
@@ -401,16 +401,21 @@ const riGuard = method('riGuard', [['g', 'int']], ['bool'], [
   run('riFail', sub(add(call('enPos'), v('r')), n(1))),
   ret(fls),
 ]);
-// A rule (by id), interpreted with d levels left, or native at d = 0.
-// With `measure` (RecoveryTables.measure) the body is riRuleIn's, and riRule first asks the measure
-// memo: a rule of ParserIR.memo (its record's predictive cell holds 4 more) inside a measure pass is
-// riMemo's.
-const riRuleOf = (whole: boolean, measure: boolean): Fn => (measure ? method('riRule', [['r', 'int'], ['d', 'int']], ['bool'], [
+// A rule (by id), interpreted with d levels left, or native at d = 0. Recovering, native first (riNat:
+// most calls end there, and the memo costs them nothing), then its frame is the memo's (riMemo): a
+// failure kept in this attempt under the key of the state now is read back, not run again.
+const riRule = method('riRule', [['r', 'int'], ['d', 'int']], ['bool'], [
   if_(le0('d'), [ret(call('enRule', v('r')))]),
-  let_('rec', T(add(n(2), v('r')))),
-  if_(and(eq(T(v('rec')), n(REC_RD)), ge(at(v('rec'), 1), n(4)), gt(call('enMoLen'), n(0)), gt(mo(n(MO_DEPTH)), n(0))), [ret(call('riMemo', v('r'), v('d')))]),
+  if_(ne(call('enRm', n(RM_REC)), n(0)), [
+    if_(call('riNat', v('r'), n(-1)), [ret(tru)]),
+    ret(call('riMemo', v('r'), v('d'))),
+  ]),
   ret(call('riRuleIn', v('r'), v('d'))),
-]) : riRuleInOf(whole, 'riRule'));
+]);
+// Rule r's interpreted frame (riRuleIn after its native call).
+const riRuleFrOf = (whole: boolean): Fn => method('riRuleFr', [['r', 'int'], ['d', 'int']], ['bool'], [
+  ret(call('riFrame', v('r'), T(add(n(2), v('r'))), n(0), sub(v('d'), n(1)), ...own0(whole))),
+]);
 const riRuleInOf = (whole: boolean, name: string): Fn => method(name, [['r', 'int'], ['d', 'int']], ['bool'], [
   if_(le0('d'), [ret(call('enRule', v('r')))]),
   if_(call('riNat', v('r'), n(-1)), [ret(tru)]),
@@ -455,7 +460,13 @@ const riCand = method('riCand', [['r', 'int'], ['sb', 'int'], ['save', 'int'], [
   let_('win', fls, 'bool'),
   if_(v('ok'), [
     let_('e', call('enPos')),
-    set('win', or(gt(v('e'), fld(v('best'), 'pos')), and(eq(v('e'), fld(v('best'), 'pos')), gt(fld(v('best'), 'won'), n(0)), lt(call('riRepN', v('x'), call('enRmLen')), call('riRepN', fld(v('best'), 'h0'), v('x')))))),
+    let_('rn', call('riRepN', v('x'), call('enRmLen'))),
+    let_('rb', call('riRepN', fld(v('best'), 'h0'), v('x'))),
+    let_('lb', call('riRepLast', fld(v('best'), 'h0'), v('x'))),
+    // (a tie of end and repairs: the candidate whose zero-width repair lies later, at the failure that
+    // placed the bar rather than before it, wins: `<aA>` at the end of input takes the end tag the
+    // failure asks for, not a self-closing `/` before the `>`; otherwise the earlier-declared one)
+    set('win', or(gt(v('e'), fld(v('best'), 'pos')), and(eq(v('e'), fld(v('best'), 'pos')), gt(fld(v('best'), 'won'), n(0)), or(lt(v('rn'), v('rb')), and(eq(v('rn'), v('rb')), ge(v('lb'), n(0)), gt(call('riRepLast', v('x'), call('enRmLen')), v('lb'))))))),
   ]),
   if_(v('win'), [
     run('enRowsDown', fld(v('best'), 't0'), call('enMarkTn', v('k'))),
@@ -696,7 +707,15 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
             let_('rr', at(v('rs'), 1)),
             let_('rg', S1),
             let_('rl', call('riBarMin', call('enPos'))),
+            // (the block's examined extent, measured as riNat measures a frame's, is a failure past
+            // the block's end as the kept frames' are: riKept; a row's own that does not reach past
+            // the block's end lies at or before it, where the next iteration fails or goes on)
+            let_('rk', call('enLookEnd')),
+            run('enLookSet', n(0)),
             run('enRun', v('rr'), v('rg'), v('rl')),
+            let_('rx', call('enLookEnd')),
+            if_(gt(v('rk'), v('rx')), [run('enLookSet', v('rk'))], [run('enLookSet', v('rx'))]),
+            run('riKept', v('rx')),
           ]),
         ]),
       ]),
@@ -808,9 +827,11 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
     ret(v('ok')),
   ]),
   op(REC_S_SEQ, [ret(call('riList', S1R, v('d')))]),
-  op(REC_S_SAMELINE, [ret(and(ge(call('enPeekKid'), n(0)), not(call('enPeekNl'))))]),
-  // (the `sameLine` step with a token flag: a token follows that does not carry it)
-  ...(flags ? [op(REC_S_FLAG, [ret(and(ge(call('enPeekKid'), n(0)), not(call('enPeekFl', S1))))])] : []),
+  // (the `sameLine` step, or a lookahead whose body is that step alone: a token follows on the same line; S1 1, or 0
+  // for the negated lookahead. A gap test: a token supplied here sits after the same gap, so it leaves no window)
+  op(REC_S_SAMELINE, [ret(eq(and(ge(call('enPeekKid'), n(0)), not(call('enPeekNl'))), eq(S1, n(1))))]),
+  // (the `sameLine` step with a token flag: a token follows that does not carry it; S2 the polarity, as above)
+  ...(flags ? [op(REC_S_FLAG, [ret(eq(and(ge(call('enPeekKid'), n(0)), not(call('enPeekFl', S1))), eq(S2, n(1))))])] : []),
   // (the `adjacent` step: the next token begins where the one before it ended)
   ...(adjacent ? [op(REC_S_ADJ, [ret(call('enAdjacent'))])] : []),
   // (the `follow` step: the token after the matching close begins what the candidate needs there,
@@ -1373,6 +1394,18 @@ const riRepN = method('riRepN', [['a', 'int'], ['b', 'int']], ['int'], [
   while_(lt(v('i'), v('b')), [if_(lt(call('enRm', v('i')), n(RK_WIN)), [inc('c')]), inc('i', n(3))]),
   ret(v('c')),
 ]);
+// The text offset of the last zero-width repair (a supplied literal, token or operand: its node's
+// offset) in repair-memory cells [a, b); -1: none (a skip records tokens, not an offset).
+const riRepLast = method('riRepLast', [['a', 'int'], ['b', 'int']], ['int'], [
+  let_('m', n(-1)),
+  let_('i', v('a')),
+  while_(lt(v('i'), v('b')), [
+    let_('kd', call('enRm', v('i'))),
+    if_(and(lt(v('kd'), n(RK_WIN)), ne(v('kd'), n(DK_SKIP)), gt(call('enRm', add(v('i'), n(1))), v('m'))), [set('m', call('enRm', add(v('i'), n(1))))]),
+    inc('i', n(3)),
+  ]),
+  ret(v('m')),
+]);
 // The windows dropped from the repair memory (the repairs keep their order).
 const riWinDrop = method('riWinDrop', [], [], [
   let_('j', n(RM_DIAGS)),
@@ -1639,6 +1672,15 @@ const riMkTagDo = method('riMkTagDo', [['p0', 'int']], [], [
 ]);
 // Native-first (recovering only): rule r (bp < 0) or Pratt rule r at bp, natively; kept when it
 // matched and no bar lies in its window, else undone (false: interpret it).
+// A kept frame that examined tokens past where it ended (x - 1 > its end) tried a longer match that
+// failed inside the native code (`f(a, b`: the frame matched `f`, its call failed at the end of
+// input): its farthest examined token is a failure of the attempt (riKept), as an interpreted frame
+// would have recorded where its longer match failed. So the next attempt's bar lies where the strict
+// parse failed, inside this frame's window: the frame is interpreted there and repaired at that
+// token, not cut short where its caller failed after it (`f` + `;` before the `(`).
+const riKept = method('riKept', [['x', 'int']], [], [
+  if_(and(gt(sub(v('x'), n(1)), call('enPos')), gt(sub(v('x'), n(1)), rm(RM_KEPT))), [run('enRmSet', n(RM_KEPT), sub(v('x'), n(1)))]),
+]);
 const riNat = method('riNat', [['r', 'int'], ['bp', 'int']], ['bool'], [
   if_(eq(rm(RM_REC), n(0)), [ret(fls)]),
   let_('start', call('enPos')),
@@ -1651,7 +1693,7 @@ const riNat = method('riNat', [['r', 'int'], ['bp', 'int']], ['bool'], [
   if_(lt(v('bp'), n(0)), [set('ok', call('enRule', v('r')))], [set('ok', call('enBp', v('r'), v('bp')))]),
   let_('x', call('enLookEnd')),
   if_(gt(v('lk'), v('x')), [run('enLookSet', v('lk'))], [run('enLookSet', v('x'))]),
-  if_(and(v('ok'), not(call('riBarIn', v('start'), add(v('x'), n(2))))), [run('enUnmark', v('k')), ret(tru)]),
+  if_(and(v('ok'), not(call('riBarIn', v('start'), add(v('x'), n(2))))), [run('riKept', v('x')), run('enUnmark', v('k')), ret(tru)]),
   undo('k'),
   ...ST_ALL.map((st) => run('enSetSt', n(st), v(`st${st}`))),
   ret(fls),
@@ -1707,17 +1749,32 @@ const riUnitOf = (whole: boolean): Fn => method('riUnit', [['el', 'int'], ['upto
 const riAttempts = method('riAttempts', [['el', 'int'], ['upto', 'int']], ['bool'], [
   run('enRmSet', n(RM_NB), n(0)),
   let_('a0', rm(RM_ATT)),
+  // (kx: kept extents place bars; kb, kg: the first bar placed from one, and the attempt's own failure)
+  let_('kx', tru, 'bool'),
+  let_('kb', n(-1)),
+  let_('kg', n(-1)),
   while_(tru, [
-    run('enRmSet', n(RM_FAIL), n(-1)), run('enRmSet', n(RM_PROBE), n(-1)), run('enRmSet', n(RM_SP), n(-1)), run('enRmSet', n(RM_SD), n(0)),
+    run('enRmSet', n(RM_FAIL), n(-1)), run('enRmSet', n(RM_KEPT), n(-1)), run('enRmSet', n(RM_PROBE), n(-1)), run('enRmSet', n(RM_SP), n(-1)), run('enRmSet', n(RM_SD), n(0)),
     run('enRmSet', n(RM_ATT), add(rm(RM_ATT), n(1))),
     if_(gt(sub(rm(RM_ATT), v('a0')), rm(RM_AMAX)), [run('enRmSet', n(RM_AMAX), sub(rm(RM_ATT), v('a0')))]),
     let_('k', call('enMark')),
     if_(call('riUnit', v('el'), v('upto')), [run('enUnmark', v('k')), ret(tru)]),
     undo('k'),
-    let_('f', rm(RM_FAIL)),
+    let_('g', rm(RM_FAIL)),
+    let_('f', v('g')),
+    if_(and(v('kx'), gt(rm(RM_KEPT), v('f'))), [set('f', rm(RM_KEPT))]),
     let_('nb', rm(RM_NB)),
-    if_(or(lt(v('f'), n(0)), ge(v('nb'), n(RM_MAX_BARS))), [brk]),
-    if_(and(gt(v('nb'), n(0)), bin('le', v('f'), call('enRm', add(n(RM_BARS - 1), v('nb'))))), [brk]),
+    if_(or(lt(v('f'), n(0)), ge(v('nb'), n(RM_MAX_BARS)), and(gt(v('nb'), n(0)), bin('le', v('f'), call('enRm', add(n(RM_BARS - 1), v('nb')))))), [
+      // The attempts stopped (no failure past the last bar). Where a bar was placed from a kept
+      // extent, they go back to the first such bar and place the ordinary failure of its attempt
+      // there, with kept extents placing no bar from then on: the bars that follow are the ones
+      // ordinary failures alone place, so a scope matches wherever it matched without kept extents.
+      if_(lt(v('kb'), n(0)), [brk]),
+      set('nb', v('kb')), set('f', v('kg')), set('kx', fls), set('kb', n(-1)),
+      if_(or(lt(v('f'), n(0)), and(gt(v('nb'), n(0)), bin('le', v('f'), call('enRm', add(n(RM_BARS - 1), v('nb')))))), [brk]),
+    ], [
+      if_(and(lt(v('kb'), n(0)), gt(v('f'), v('g'))), [set('kb', v('nb')), set('kg', v('g'))]),
+    ]),
     run('enRmSet', add(n(RM_BARS), v('nb')), v('f')),
     run('enRmSet', n(RM_NB), add(v('nb'), n(1))),
   ]),
@@ -1829,48 +1886,76 @@ const repairDiagOf = (cooked: boolean, mk: MkIds | null, diag = diagOf(mk !== nu
   ],
 });
 
-// ── Measure, then build (RecoveryTables.measure) ──
-// A longest match whose two candidates both enter one rule N at one position (RdRule.pick, a pair
-// of grammar-analysis.ts reenteredSites) interprets N twice, and N holds the same frame again: on
-// a repair's path the steps double per nesting level (yaml's `[ [ [ x` with the closers missing).
-// The strict run asks the native pick (enPick); a recovering run cannot (a repair can change the
-// winner), so, where at least two candidates' guards admit the token, it MEASURES: each admitted
-// candidate interpreted under a mark and undone, keeping where it ended and how many repairs it
-// made; the winner is the one riCand keeps (the farthest end, then fewer repairs, then the one
-// declared first); then it BUILDS: the winner alone, interpreted for real, so its tree and repairs
-// are an interpretation's and only the choice rests on the measurement. Inside a measure pass the
-// outcome of a rule of ParserIR.memo at a position is kept (riMemo) and read back where the same
-// key meets it again, within one attempt.
-// The memo, an int list of the engine's (enMo*, made fresh per parse): MO_ATT the attempt it holds
-// outcomes of (another attempt: it is cleared, riMoOpen), MO_DEPTH the measure passes open, then
-// MO_B chain heads by position (-1: none), then the entries: [next, key, outcome] (riMoKeep).
-const MO_ATT = 0, MO_DEPTH = 1, MO_HEADS = 2, MO_B = 64;
-// An entry's cells: the next entry of its chain; the key's scalars (riMoFind); the number of open
-// windows; the windows (three cells each); then the outcome (MO_O* from the outcome's start).
-const ME_NEXT = 0, ME_R = 1, ME_P = 2, ME_D = 3, ME_PROBE = 4, ME_SP = 5, ME_SD = 6, ME_CTX = 7, ME_NW = 8, ME_WIN = 9;
-const MO_OK = 0, MO_END = 1, MO_FAIL = 2, MO_NC = 3, MO_CELLS = 4;
+// ── The memo of interpreted rule entries (recovering) ──
+// An attempt re-enters one rule at one position many times (a statement at a damaged copy's start is
+// reached by every route through the copies before it: the work doubled per copy). While recovering
+// every interpreted rule entry (riRule, d > 0) is riMemo's: a FAILURE that left the parse as it found
+// it (position, children, repair memory, reuse table) is kept under the key of the state it ran in,
+// and the same key met again in the attempt reads the failure back instead of running the rule.
+// Measure, then build (RecoveryTables.measure): a longest match whose two candidates both enter one
+// rule N at one position (RdRule.pick, a pair of grammar-analysis.ts reenteredSites) interprets N
+// twice, and N holds the same frame again: on a repair's path the steps double per nesting level
+// (yaml's `[ [ [ x` with the closers missing). The strict run asks the native pick (enPick); a
+// recovering run cannot (a repair can change the winner), so, where at least two candidates' guards
+// admit the token, it MEASURES: each admitted candidate interpreted under a mark and undone, keeping
+// where it ended and how many repairs it made; the winner is the one riCand keeps (the farthest end,
+// then fewer repairs, then the one declared first); then it BUILDS: the winner alone, interpreted for
+// real, so its tree and repairs are an interpretation's and only the choice rests on the measurement.
+// Inside a measure pass (nothing it builds is kept) a rule of ParserIR.memo keeps EVERY outcome, a
+// match too, read back only inside a measure pass.
+// The memo, an int list of the engine's (enMo*; cut, not made again, per parse): MO_ATT the attempt it
+// holds outcomes of (another attempt: the entries are cut, riMoAtt), MO_DEPTH the measure passes open,
+// then MO_NB heads (two cells each: the attempt that wrote it and its chain's first entry; a head of
+// another attempt is empty), then the entries (riMoKeep). An attempt keeps tens of entries (javascript,
+// 32 copies of `if (x { y(); }`: at most 2,733 cells), so 64 heads keep the chains short.
+const MO_ATT = 0, MO_DEPTH = 1, MO_HEADS = 2, MO_LOG = 6, MO_NB = 1 << MO_LOG;
+// An entry's cells: the next entry of its chain; the key's scalars (riMemo); the number of open
+// containers (markup) and of open windows; the containers, then the windows (three cells each); then
+// the outcome (MO_* from the outcome's start).
+const ME_NEXT = 0, ME_R = 1, ME_P = 2, ME_TN = 3, ME_PROBE = 4, ME_SD = 5, ME_CTX = 6, ME_MK = 7, ME_NS = 8, ME_NW = 9, ME_KEY = 10;
+// The outcome: 1 matched (kept in a measure pass only), 0 failed and left the parse as it found it, 2
+// failed otherwise (a measure pass only); where it ended; its farthest failure; its examined extent
+// (from 0); the context word and the element-name register it left; the number of its repair-memory
+// cells; its farthest kept extent (riKept: RM_KEPT from nothing); its repair-memory cells.
+const MO_OK = 0, MO_END = 1, MO_FAIL = 2, MO_LOOK = 3, MO_CTX = 4, MO_MK = 5, MO_NC = 6, MO_KEPT = 7, MO_CELLS = 8;
 const mo = (i: Expr): Expr => call('enMo', i);
 const moPush = (x: Expr): Stmt => run('enMoSet', call('enMoLen'), x);
 // The low two bits of a record's predictive cell (4 more: a rule of ParserIR.memo).
 const low2 = (c: Expr): Expr => sub(c, bin('shl', bin('shr', c, n(2)), n(2)));
-const bucket = (p: Expr): Expr => add(n(MO_HEADS), sub(p, bin('shl', bin('shr', p, n(6)), n(6))));
 // The outcome's first cell of entry e.
-const outAt = (e: Expr): Expr => add(add(e, n(ME_WIN)), add(add(mo(add(e, n(ME_NW))), mo(add(e, n(ME_NW)))), mo(add(e, n(ME_NW)))));
-// The engine's memo list: its cell i, set (i at the length: one more cell), its length, cut back to n.
-const MEMO_EXTERNS: Fn[] = [extR('enMo', [['i', 'int']], ['int']), ext('enMoSet', [['i', 'int'], ['v', 'int']]), extR('enMoLen', [], ['int']), ext('enMoCut', [['n', 'int']])];
-// The verifying emission's (RecoveryTables.measure with `verify`): a kept outcome that its rule,
+const outAt = (e: Expr): Expr => add(add(add(e, n(ME_KEY)), mo(add(e, n(ME_NS)))), add(add(mo(add(e, n(ME_NW))), mo(add(e, n(ME_NW)))), mo(add(e, n(ME_NW)))));
+// The engine's memo list: its cell i, set (i at the length: one more cell), its length, cut back to
+// n; the token list's length (a re-bind's capped operand reads a shorter one: rebind-family.ts).
+const MEMO_EXTERNS: Fn[] = [extR('enMo', [['i', 'int']], ['int']), ext('enMoSet', [['i', 'int'], ['v', 'int']]), extR('enMoLen', [], ['int']), ext('enMoCut', [['n', 'int']]), extR('enTokN', [], ['int'])];
+// The verifying emission's (EmitOptions.recovery 'verify'): a kept outcome that its rule,
 // interpreted again, does not give (throws / panics).
 const VERIFY_EXTERNS: Fn[] = [ext('enMoBad', [])];
-// A measure pass opens: the memo holds this attempt's outcomes.
-const riMoOpen = method('riMoOpen', [], [], [
+// The memo holds this attempt's outcomes: its heads made at the parse's first use, its entries cut
+// when the attempt changed.
+const riMoAtt = method('riMoAtt', [], [], [
   let_('att', rm(RM_ATT)),
-  if_(or(eq(call('enMoLen'), n(0)), ne(mo(n(MO_ATT)), v('att'))), [
-    run('enMoCut', n(0)), moPush(v('att')), moPush(n(0)),
+  if_(eq(call('enMoLen'), n(0)), [
+    moPush(v('att')), moPush(n(0)),
     let_('i', n(0)),
-    while_(lt(v('i'), n(MO_B)), [moPush(n(-1)), inc('i')]),
+    while_(lt(v('i'), n(MO_NB + MO_NB)), [moPush(n(-1)), inc('i')]),
+    ret(),
   ]),
+  if_(ne(mo(n(MO_ATT)), v('att')), [
+    run('enMoSet', n(MO_ATT), v('att')), run('enMoSet', n(MO_DEPTH), n(0)),
+    run('enMoCut', n(MO_HEADS + MO_NB + MO_NB)),
+  ]),
+]);
+// A measure pass opens.
+const riMoOpen = method('riMoOpen', [], [], [
+  run('riMoAtt'),
   run('enMoSet', n(MO_DEPTH), add(mo(n(MO_DEPTH)), n(1))),
 ]);
+// The head cell of rule r's entries at token p: (2p + 65r) mod MO_NB, two cells each.
+const riMoHead = { ...method('riMoHead', [['p', 'int'], ['r', 'int']], ['int'], [
+  let_('h', add(add(v('p'), v('p')), add(bin('shl', v('r'), n(6)), v('r')))),
+  let_('b', sub(v('h'), bin('shl', bin('shr', v('h'), n(MO_LOG)), n(MO_LOG)))),
+  ret(add(n(MO_HEADS), add(v('b'), v('b')))),
+]), reads: true };
 // Rule record rec's frame at the position, recovering and marked (predictive 2): the index of its
 // winner, measured (-1: none matched), or -2 when fewer than two candidates' guards admit the token
 // (the frame tries them as before).
@@ -1912,40 +1997,51 @@ const riMoWin = method('riMoWin', [['i', 'int'], ['p', 'int']], ['bool'], [
   if_(eq(v('kd'), n(RK_WIN)), [ret(gt(call('enRm', add(v('i'), n(2))), v('p')))]),
   ret(and(gt(v('kd'), n(RK_WIN)), ge(call('enRm', add(v('i'), n(1))), v('p')))),
 ]);
-// The entry kept for rule r entered at the position with d levels left, under the key of the state
-// now (-1: none). The key is every read inside the rule's interpretation of state it does not set:
-//   r          the record interpreted;
-//   p          the position: every peek, match, guard and native call reads the tokens from it;
-//   d          the levels left: riRule's, riOperand's and REC_S_SHARED's tests of d (native at 0);
-//   probe      RM_PROBE: riNear, which decides every repair inside the rule;
-//   sp, sd     RM_SP / RM_SD: riFrame's termination T2 (frames entered at one position);
-//   ctx        the context word (ST_CTX): enWhen, enCtxWord, riGuardIn, riCtxArg, and the native
-//              functions riNat runs;
-//   attempt    RM_ATT (the memo holds one attempt's: riMoOpen): the bars RM_NB / RM_BARS it fixes,
-//              read by riBarIn (riNear, riNat, riWin, riWinSet);
-//   windows    the repair memory's windows open at p (riMoWin), in order: riWinOk, riSupLit and
-//              riErrTok read windows at tokens from p on, and riErrTok copies a token-set window.
-// Not keys: the repairs below the rule's start (no read inside it: riRepN and riRmDrop there start
-// at the rule's own frames' best, after it); RM_FAIL (only riTailOk reads it, in the scope's entry,
-// own >= 1, and a rule is entered with own 0); the capped flag, form and tail (no Pratt rule is
-// reached: markPicks); the examined extent (a maximum only native calls' bracketing reads).
-const riMoFind = method('riMoFind', [['r', 'int'], ['p', 'int'], ['d', 'int']], ['int'], [
-  let_('pr', rm(RM_PROBE)),
-  let_('sp', rm(RM_SP)),
-  let_('sd', rm(RM_SD)),
-  let_('cx', call('enSt', n(ST_CTX))),
+// The key of rule r entered at token p (riMemo computes its scalars) is every input of the rule's
+// interpretation that it does not set itself (recmemo NOTES.md "Key derivation"):
+//   r, p       the record, and the position every peek, match, guard and native call reads from;
+//   tn         the token list's length (a re-bind's capped operand reads a shorter list);
+//   probe      RM_PROBE as riNear reads it: every token it is asked about is at p - 1 or later (the
+//              NUD's own repair reads the token before it), so a probe before p - 1 is one value;
+//   sd         RM_SD when RM_SP is p (riFrame's termination T2 counts the frames entered at p), else 0;
+//   ctx        the context word (ST_CTX): enWhen, enCtxWord, riGuardIn, riCtxArg, the native calls;
+//   mk         (markup) the element-name register (ST_MK) and the open containers (riMkOpenIs,
+//              riMkEnd read them all);
+//   attempt    RM_ATT (the memo holds one attempt's: riMoAtt): its bars, read by riBarIn;
+//   windows    the repair memory's windows open at p (riMoWin), in order: riWinOk, riSupLit, riInWin
+//              and riErrTok read windows at tokens from p on, and riErrTok copies a token-set window.
+// Not keys: d (read only as d <= 0; while recovering every d is INF - 1 or more less the nesting depth,
+// and riRule asks the memo only for d > 0); the repairs and windows not open at p (no read inside the
+// rule reaches them: riRepN and riRmDrop start at the rule's own frames' cells); RM_FAIL (only
+// riTailOk reads it, in the scope's entry, own >= 1, never a frame riRule enters); the capped flag,
+// form and tail (each read follows the write of a Pratt call inside the rule, and after a failure no
+// caller reads them before they are written again); the examined extent (every read of it is
+// relative: riNat, the lookahead step, riKidBefore and riWideFrom set it and take the maximum back).
+// `any`: an entry kept inside a measure pass (a match, or a failure that moved the parse) is read back
+// only inside one; a failure that left the parse as it found it, anywhere in the attempt.
+const keyPs: [string, Ty0][] = [['r', 'int'], ['p', 'int'], ['tn', 'int'], ['pr', 'int'], ['sd', 'int'], ['cx', 'int'], ['mk', 'int']];
+const keyArgs = keyPs.map(([k]) => v(k));
+const riMoFindOf = (markup: boolean): Fn => method('riMoFind', [...keyPs, ['any', 'bool']], ['int'], [
+  let_('hc', call('riMoHead', v('p'), v('r'))),
+  if_(ne(mo(v('hc')), rm(RM_ATT)), [ret(n(-1))]),
   let_('ln', call('enRmLen')),
-  let_('e', mo(bucket(v('p')))),
+  let_('e', mo(add(v('hc'), n(1)))),
   while_(ge(v('e'), n(0)), [
-    if_(and(eq(mo(add(v('e'), n(ME_R))), v('r')), eq(mo(add(v('e'), n(ME_P))), v('p')), eq(mo(add(v('e'), n(ME_D))), v('d')), eq(mo(add(v('e'), n(ME_PROBE))), v('pr')),
-      eq(mo(add(v('e'), n(ME_SP))), v('sp')), eq(mo(add(v('e'), n(ME_SD))), v('sd')), eq(mo(add(v('e'), n(ME_CTX))), v('cx'))), [
+    if_(and(eq(mo(add(v('e'), n(ME_R))), v('r')), eq(mo(add(v('e'), n(ME_P))), v('p')), eq(mo(add(v('e'), n(ME_TN))), v('tn')), eq(mo(add(v('e'), n(ME_PROBE))), v('pr')),
+      eq(mo(add(v('e'), n(ME_SD))), v('sd')), eq(mo(add(v('e'), n(ME_CTX))), v('cx')), eq(mo(add(v('e'), n(ME_MK))), v('mk')), or(v('any'), eq(mo(outAt(v('e'))), n(0)))), [
+      let_('ns', mo(add(v('e'), n(ME_NS)))),
+      let_('same', tru, 'bool'),
+      ...(markup ? [
+        set('same', eq(v('ns'), call('enMkN'))),
+        let_('q', n(0)),
+        while_(and(v('same'), lt(v('q'), v('ns'))), [set('same', eq(mo(add(add(v('e'), n(ME_KEY)), v('q'))), call('enMkAt', v('q')))), inc('q')]),
+      ] : []),
       let_('nw', mo(add(v('e'), n(ME_NW)))),
       let_('j', n(0)),
-      let_('same', tru, 'bool'),
       let_('i', n(RM_DIAGS)),
       while_(and(v('same'), lt(add(v('i'), n(2)), v('ln'))), [
         if_(call('riMoWin', v('i'), v('p')), [
-          let_('w', add(add(v('e'), n(ME_WIN)), add(add(v('j'), v('j')), v('j')))),
+          let_('w', add(add(add(v('e'), n(ME_KEY)), v('ns')), add(add(v('j'), v('j')), v('j')))),
           set('same', and(lt(v('j'), v('nw')), eq(mo(v('w')), call('enRm', v('i'))), eq(mo(add(v('w'), n(1))), call('enRm', add(v('i'), n(1)))), eq(mo(add(v('w'), n(2))), call('enRm', add(v('i'), n(2)))))),
           inc('j'),
         ]),
@@ -1957,12 +2053,18 @@ const riMoFind = method('riMoFind', [['r', 'int'], ['p', 'int'], ['d', 'int']], 
   ]),
   ret(n(-1)),
 ]);
-// Rule r entered at p (d, and the key's scalars as riMoFind reads them) gave ok (1 / 0), ending at
-// the position, with the farthest failure f, its repairs and windows the cells from len0: kept.
-const riMoKeep = method('riMoKeep', [['r', 'int'], ['p', 'int'], ['d', 'int'], ['pr', 'int'], ['sp', 'int'], ['sd', 'int'], ['cx', 'int'], ['len0', 'int'], ['ok', 'int'], ['f', 'int']], [], [
+// Rule r entered at p under the key's scalars gave outcome st (MO_OK), ending at the position, with
+// the farthest failure f, the examined extent lk and the kept extent kf (from nothing), its repairs and windows the
+// cells from len0: kept, first in its chain.
+const riMoKeepOf = (markup: boolean): Fn => method('riMoKeep', [...keyPs, ['len0', 'int'], ['st', 'int'], ['f', 'int'], ['lk', 'int'], ['kf', 'int']], [], [
   let_('e', call('enMoLen')),
-  let_('bk', bucket(v('p'))),
-  moPush(mo(v('bk'))), moPush(v('r')), moPush(v('p')), moPush(v('d')), moPush(v('pr')), moPush(v('sp')), moPush(v('sd')), moPush(v('cx')), moPush(n(0)),
+  let_('hc', call('riMoHead', v('p'), v('r'))),
+  let_('nx', n(-1)),
+  if_(eq(mo(v('hc')), rm(RM_ATT)), [set('nx', mo(add(v('hc'), n(1))))]),
+  let_('ns', n(0)),
+  ...(markup ? [set('ns', call('enMkN'))] : []),
+  moPush(v('nx')), moPush(v('r')), moPush(v('p')), moPush(v('tn')), moPush(v('pr')), moPush(v('sd')), moPush(v('cx')), moPush(v('mk')), moPush(v('ns')), moPush(n(0)),
+  ...(markup ? [let_('q', n(0)), while_(lt(v('q'), v('ns')), [moPush(call('enMkAt', v('q'))), inc('q')])] : []),
   let_('nw', n(0)),
   let_('i', n(RM_DIAGS)),
   while_(lt(add(v('i'), n(2)), v('len0')), [
@@ -1970,64 +2072,111 @@ const riMoKeep = method('riMoKeep', [['r', 'int'], ['p', 'int'], ['d', 'int'], [
     inc('i', n(3)),
   ]),
   run('enMoSet', add(v('e'), n(ME_NW)), v('nw')),
-  moPush(v('ok')), moPush(call('enPos')), moPush(v('f')),
+  let_('cx1', call('enSt', n(ST_CTX))),
+  let_('mk1', markup ? call('enSt', n(ST_MK)) : n(0)),
+  moPush(v('st')), moPush(call('enPos')), moPush(v('f')), moPush(v('lk')), moPush(v('cx1')), moPush(v('mk1')),
   let_('ln', call('enRmLen')),
   moPush(sub(v('ln'), v('len0'))),
+  moPush(v('kf')),
   set('i', v('len0')),
   while_(lt(v('i'), v('ln')), [moPush(call('enRm', v('i'))), inc('i')]),
-  run('enMoSet', v('bk'), v('e')),
+  run('enMoSet', v('hc'), rm(RM_ATT)),
+  run('enMoSet', add(v('hc'), n(1)), v('e')),
 ]);
-// Entry e's outcome read back: the position where the rule ended, its farthest failure (a maximum,
-// as riFail keeps it), its repairs and windows; whether it matched.
-const riMoReplay = method('riMoReplay', [['e', 'int']], ['bool'], [
+// Entry e's outcome read back: the position where the rule ended (a match), its farthest failure and
+// examined extent (maxima, as riFail and the engine keep them), the context word and register it
+// left, its repairs and windows; whether it matched.
+const riMoReplayOf = (markup: boolean): Fn => method('riMoReplay', [['e', 'int']], ['bool'], [
   let_('o', outAt(v('e'))),
   let_('ok', eq(mo(add(v('o'), n(MO_OK))), n(1)), 'bool'),
   if_(v('ok'), [run('enSetPos', mo(add(v('o'), n(MO_END))))]),
   run('riFail', mo(add(v('o'), n(MO_FAIL)))),
+  if_(gt(mo(add(v('o'), n(MO_LOOK))), call('enLookEnd')), [run('enLookSet', mo(add(v('o'), n(MO_LOOK))))]),
+  run('enSetSt', n(ST_CTX), mo(add(v('o'), n(MO_CTX)))),
+  ...(markup ? [run('enSetSt', n(ST_MK), mo(add(v('o'), n(MO_MK))))] : []),
+  let_('kp', mo(add(v('o'), n(MO_KEPT)))),
+  if_(gt(v('kp'), rm(RM_KEPT)), [run('enRmSet', n(RM_KEPT), v('kp'))]),
   let_('nc', mo(add(v('o'), n(MO_NC)))),
   let_('i', n(0)),
   while_(lt(v('i'), v('nc')), [run('enRmPush', mo(add(add(v('o'), n(MO_CELLS)), v('i')))), inc('i')]),
   ret(v('ok')),
 ]);
-// Rule r of ParserIR.memo inside a measure pass: its kept outcome under the key of the state now, or
-// it is interpreted (riRuleIn) and its outcome kept. Its farthest failure is its own (RM_FAIL from
-// -1 while it runs, then the maximum again).
-const riMemoOf = (verify: boolean): Fn => method('riMemo', [['r', 'int'], ['d', 'int']], ['bool'], [
+// Rule r while recovering (d > 0): its kept outcome under the key of the state now, or it is
+// interpreted (riRuleIn) and a failure that left the parse as it found it kept (inside a measure
+// pass, a rule of ParserIR.memo: every outcome). Its farthest failure and examined extent are its
+// own while it runs (from nothing), then the maxima again.
+const riMemoOf = (verify: boolean, markup: boolean, measure: boolean): Fn => method('riMemo', [['r', 'int'], ['d', 'int']], ['bool'], [
   let_('p', call('enPos')),
-  let_('e', call('riMoFind', v('r'), v('p'), v('d'))),
-  if_(ge(v('e'), n(0)), [...(verify ? [run('riMoCheck', v('r'), v('d'), v('e'))] : []), ret(call('riMoReplay', v('e')))]),
+  run('riMoAtt'),
+  let_('msr', fls, 'bool'),
+  ...(measure ? [let_('rec', T(add(n(2), v('r')))), set('msr', and(eq(T(v('rec')), n(REC_RD)), ge(at(v('rec'), 1), n(4)), gt(mo(n(MO_DEPTH)), n(0))))] : []),
+  let_('tn', call('enTokN')),
   let_('pr', rm(RM_PROBE)),
-  let_('sp', rm(RM_SP)),
-  let_('sd', rm(RM_SD)),
+  if_(ge(v('pr'), sub(v('p'), n(1))), [set('pr', add(sub(v('pr'), v('p')), n(2)))], [set('pr', n(0))]),
+  let_('sd', n(0)),
+  if_(eq(rm(RM_SP), v('p')), [set('sd', rm(RM_SD))]),
   let_('cx', call('enSt', n(ST_CTX))),
+  let_('mk', markup ? call('enSt', n(ST_MK)) : n(0)),
+  let_('e', call('riMoFind', ...keyArgs, v('msr'))),
+  if_(ge(v('e'), n(0)), [...(verify ? [run('riMoCheck', v('r'), v('d'), v('e'))] : []), ret(call('riMoReplay', v('e')))]),
   let_('len0', call('enRmLen')),
+  let_('sh0', call('enSh')),
+  let_('tb0', call('enTn')),
   let_('f0', rm(RM_FAIL)),
+  let_('n0', rm(RM_KEPT)),
+  let_('lk', call('enLookEnd')),
   run('enRmSet', n(RM_FAIL), n(-1)),
-  let_('ok', call('riRuleIn', v('r'), v('d')), 'bool'),
+  run('enRmSet', n(RM_KEPT), n(-1)),
+  run('enLookSet', n(0)),
+  let_('ok', call('riRuleFr', v('r'), v('d')), 'bool'),
   let_('f', rm(RM_FAIL)),
+  let_('kf', rm(RM_KEPT)),
   run('riFail', v('f0')),
-  let_('oi', n(0)),
-  if_(v('ok'), [set('oi', n(1))]),
-  run('riMoKeep', v('r'), v('p'), v('d'), v('pr'), v('sp'), v('sd'), v('cx'), v('len0'), v('oi'), v('f')),
+  if_(gt(v('n0'), rm(RM_KEPT)), [run('enRmSet', n(RM_KEPT), v('n0'))]),
+  let_('x', call('enLookEnd')),
+  if_(gt(v('lk'), v('x')), [run('enLookSet', v('lk'))], [run('enLookSet', v('x'))]),
+  let_('st', n(2)),
+  if_(v('ok'), [set('st', n(1))], [
+    if_(and(eq(call('enPos'), v('p')), eq(call('enSh'), v('sh0')), eq(call('enRmLen'), v('len0')), eq(call('enTn'), v('tb0'))), [set('st', n(0))]),
+  ]),
+  if_(or(v('msr'), eq(v('st'), n(0))), [run('riMoKeep', ...keyArgs, v('len0'), v('st'), v('f'), v('x'), v('kf'))]),
   ret(v('ok')),
 ]);
-// (verify) Entry e, found for rule r: the rule interpreted again under a mark gives the same outcome
-// (else enMoBad), and is undone.
-const riMoCheck = method('riMoCheck', [['r', 'int'], ['d', 'int'], ['e', 'int']], [], [
+// (verify) Entry e, found for rule r at the position: the rule interpreted again under a mark gives
+// the same outcome (else enMoBad), and is undone.
+const riMoCheckOf = (markup: boolean): Fn => method('riMoCheck', [['r', 'int'], ['d', 'int'], ['e', 'int']], [], [
+  let_('p', call('enPos')),
+  let_('sh0', call('enSh')),
+  let_('cx0', call('enSt', n(ST_CTX))),
+  ...(markup ? [let_('mk0', call('enSt', n(ST_MK)))] : []),
+  let_('lk', call('enLookEnd')),
   let_('k', call('enMark')),
   let_('f0', rm(RM_FAIL)),
+  let_('n0', rm(RM_KEPT)),
   run('enRmSet', n(RM_FAIL), n(-1)),
+  run('enRmSet', n(RM_KEPT), n(-1)),
+  run('enLookSet', n(0)),
   let_('len0', call('enRmLen')),
   let_('oi', n(0)),
-  if_(call('riRuleIn', v('r'), v('d')), [set('oi', n(1))]),
+  if_(call('riRuleFr', v('r'), v('d')), [set('oi', n(1))]),
   let_('o', outAt(v('e'))),
+  let_('st', mo(add(v('o'), n(MO_OK)))),
+  let_('o1', n(0)),
+  if_(eq(v('st'), n(1)), [set('o1', n(1))]),
   let_('nc', mo(add(v('o'), n(MO_NC)))),
-  let_('bad', or(ne(v('oi'), mo(add(v('o'), n(MO_OK)))), ne(call('enPos'), mo(add(v('o'), n(MO_END)))), ne(rm(RM_FAIL), mo(add(v('o'), n(MO_FAIL)))), ne(sub(call('enRmLen'), v('len0')), v('nc'))), 'bool'),
+  let_('bad', or(ne(v('oi'), v('o1')), ne(rm(RM_FAIL), mo(add(v('o'), n(MO_FAIL)))), ne(call('enLookEnd'), mo(add(v('o'), n(MO_LOOK)))), ne(call('enSt', n(ST_CTX)), mo(add(v('o'), n(MO_CTX)))), ne(rm(RM_KEPT), mo(add(v('o'), n(MO_KEPT)))), ne(sub(call('enRmLen'), v('len0')), v('nc'))), 'bool'),
+  ...(markup ? [if_(ne(call('enSt', n(ST_MK)), mo(add(v('o'), n(MO_MK)))), [set('bad', tru)])] : []),
+  if_(and(eq(v('st'), n(1)), ne(call('enPos'), mo(add(v('o'), n(MO_END))))), [set('bad', tru)]),
+  if_(and(eq(v('st'), n(0)), or(ne(call('enPos'), v('p')), ne(call('enSh'), v('sh0')))), [set('bad', tru)]),
   let_('i', n(0)),
   while_(and(not(v('bad')), lt(v('i'), v('nc'))), [set('bad', ne(call('enRm', add(v('len0'), v('i'))), mo(add(add(v('o'), n(MO_CELLS)), v('i'))))), inc('i')]),
   if_(v('bad'), [run('enMoBad')]),
   run('enRmSet', n(RM_FAIL), v('f0')),
+  run('enRmSet', n(RM_KEPT), v('n0')),
   undo('k'),
+  run('enLookSet', v('lk')),
+  run('enSetSt', n(ST_CTX), v('cx0')),
+  ...(markup ? [run('enSetSt', n(ST_MK), v('mk0'))] : []),
 ]);
 
 // Step k of the led at record x for the re-bind (rebind-family.ts): 0 the connector, 1 the operand,
@@ -2045,8 +2194,8 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // `measure` (RecoveryTables.measure): measure, then build, with its memo; `verify`: every kept outcome
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false): Fn[] {
-  return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole, measure), ...(measure ? [riRuleInOf(whole, 'riRuleIn'), riMoOpen, riMeasure, riMoWin, riMoFind, riMoKeep, riMoReplay, riMemoOf(verify), ...(verify ? [riMoCheck] : [])] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0, follow), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked, bounded), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
-    riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(bounded ? CLOSES_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...(measure ? MEMO_EXTERNS : []), ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
+  return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasure] : []), riMoAtt, riMoHead, riMoWin, riMoFindOf(markup !== null), riMoKeepOf(markup !== null), riMoReplayOf(markup !== null), riMemoOf(verify, markup !== null, measure), ...(verify ? [riMoCheckOf(markup !== null)] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0, follow), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked, bounded), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
+    riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKept, riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(bounded ? CLOSES_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 
