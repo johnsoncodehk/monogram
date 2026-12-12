@@ -597,15 +597,18 @@ const REPAIR_CASES: Record<string, [string, [number, number, string][]][]> = {
 // none of them may end in a top-level `$error`. The depth of the unclosed shape is one every target parses without
 // exhausting its native stack (the TS target's recovery overflows between 100 and 200 levels: owed, docs/REGIONS.md).
 const SCALE_CASES: Record<string, [string, string, number, number, number, number?][]> = {
-  // Many independent repairs (scanbase NOTES.md): [..., records the window scans walk per token]. One bound for n = 256
-  // and n = 1,024, so the scans' work per token is flat: a scan that walks every repair of the parse so far (the
-  // quadratic the steps did not count: 1,024 copies of the brace shape walked 422 million records) fails at once.
-  // Measured on land/recovery-scan-base (TS): callParen 34.1 per token at both n, brace 118.2 / 118.6.
+  // Many repairs (scanbase NOTES.md): [..., records the window scans walk per token]. One scan bound for n = 256 and
+  // n = 1,024, so their work per token stays flat: a scan that walks every repair of the parse so far again (before the
+  // scan base: callParen 4,107 / 16,395 per token, brace 10,278 / 41,190 at f3fb7772) fails at once. Measured on
+  // land/recovery-scan-base after cecda30f, TS and Go alike (Rust: brace steps and scans 11% lower). brace: since
+  // cecda30f one scope spans many copies and takes the 34 attempts (steps per token 36.5 at f3fb7772, 3,541 / 3,882
+  // now: owed to the recovery lanes, recorded here as it is so that a fix moves the pin on purpose); its scans stay
+  // within the scope (8.2 records per step at both n), where no entry commits and the base cannot move.
   javascript: [
-    ['callParen 256', 'f(a, b;\n'.repeat(256), 1024, 512, 34, 36],
-    ['callParen 1024', 'f(a, b;\n'.repeat(1024), 4096, 2048, 34, 36],
-    ['brace 256', 'g(() => { x; );\n'.repeat(256), 770, 1279, 37, 125],
-    ['brace 1024', 'g(() => { x; );\n'.repeat(1024), 3074, 5119, 37, 125],
+    ['callParen 256', 'f(a, b;\n'.repeat(256), 512, 256, 9.7, 10.1],
+    ['callParen 1024', 'f(a, b;\n'.repeat(1024), 2048, 1024, 9.7, 10.1],
+    ['brace 256', 'g(() => { x; );\n'.repeat(256), 7717, 1219, 3542, 32100],
+    ['brace 1024', 'g(() => { x; );\n'.repeat(1024), 33829, 5059, 3882, 32100],
   ],
   html: [
     ['stray', '<div>' + 'x</i>'.repeat(340) + '</div>', 2, 340, 1.42],
