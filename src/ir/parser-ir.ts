@@ -2570,12 +2570,12 @@ export type PrattLowering = {
   nudPrefix(i: number): string;                  // the prefix-operator arm
   dispatch: DispatchLowering;
   led: LedGuardLowering;
-  ledArm(i: number, cond: string, form: number, closesTail: boolean, exit: boolean, clean: boolean, rebind: string | null, capsFromTail: boolean): string;  // capsFromTail: PrattRule.ledCapsFromTail (matched with the capped flag set, the node returns at once, still capped, with form: as `binary`); rebind: the call of led i's re-bind (PrattRule.ledRebind), tried after cond failed and was undone; it undoes itself when it fails
-  // The call of a led's re-bind (PrattRule.ledRebind), the runtime's one re-bind function (its
-  // spelling per target, rebindBrackets its bracket ids): open, operand, sep, rest are the led's
-  // steps as conditions in the inner lowering (the connector, the self operand, L2, the rest), sepLid
-  // is L2's literal id.
-  rebind(p: { open: string; operand: string; sep: string; rest: string; sepLid: number }): string;  // led i's block: its node over the left operand, else undone (and the loop left when exit; clean: PrattRule.ledClean, no builder checkpoint)
+  ledArm(i: number, cond: string, form: number, closesTail: boolean, exit: boolean, clean: boolean, capsFromTail: boolean): string;  // led i's block: its node over the left operand, else undone (and the loop left when exit; clean: PrattRule.ledClean, no builder checkpoint); capsFromTail: PrattRule.ledCapsFromTail (matched with the capped flag set, the node returns at once, still capped, with form: as `binary`)
+  // The call of a led's re-bind (PrattRule.ledRebind): the runtime's one led-with-re-bind function
+  // (rebind-family.ts rbLed; its spelling per target, rebindBrackets its bracket ids), the led's
+  // condition. open, operand, sep, rest are the led's steps as conditions in the inner lowering
+  // (the connector, the self operand, L2, the rest), sepLid is L2's literal id.
+  rebind(p: { open: string; operand: string; sep: string; rest: string; sepLid: number }): string;
   // The buffered token's operator row (prattOpRow) as `row`: the loop's one table load, after
   // bpOpen; the led switch, postfixOp and binary read it.
   opRow: string;
@@ -2678,8 +2678,9 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
     return G.ifAll(parts);
   };
   const exits = prattLedExits(r, ir, ids);
-  // The re-bind's steps are the cases of the engine's one step method (rebind-family.ts rbStep),
-  // so they are spelled in the lowering of the method's body (not a closure's).
+  // A re-bind led's condition is its rbLed call (rebind-family.ts): its steps are the cases of the
+  // engine's one step method (rbStep), so they are spelled in the lowering of the method's body
+  // (not a closure's).
   const outer = L.steps;
   const rebinds = r.leds.map((b, i) => {
     const sep = r.ledRebind[i];
@@ -2692,7 +2693,7 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
     const lid = g.key as number;
     const leaves = exits.has(lid) && ledIf(g.members[g.members.length - 1]!.index) === '';
     return { key: lid, idx: ledIdx.get(lid)!, leaves, arms: g.members.map(({ item: b, index: i }, j) =>
-      `${ledIf(i)}${L.ledArm(i, cond(b.steps), r.ledForm[i]!, r.ledClosesTail[i]! && prattTail(r) !== 'none', exits.has(lid) && j === g.members.length - 1, r.ledClean[i]!, rebinds[i] ?? null, r.ledCapsFromTail[i]!)}`) };
+      `${ledIf(i)}${L.ledArm(i, rebinds[i] ?? cond(b.steps), r.ledForm[i]!, r.ledClosesTail[i]! && prattTail(r) !== 'none', exits.has(lid) && j === g.members.length - 1, r.ledClean[i]!, r.ledCapsFromTail[i]!)}`) };
   }));
   const postToks = r.postfixToks.length === 0 ? ''
     : L.postfixToks(groupByPreserveOrder(r.postfixToks, (tok) => kidOf(ids, tok)).map((g) => g.key as number)) + (r.postfixTplHole !== undefined ? L.postfixTpl(r.postfixTplHole) : '');

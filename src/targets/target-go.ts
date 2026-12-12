@@ -1371,7 +1371,7 @@ function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean, backOutside =
 \tpos, maxLook int
 \tpeekEnd int // one past the token of the latest peek (see back)
 \tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)
-${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.container ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${memoFieldsGo(ir)}}
+${hasRebind(ir) ? '\trbm []int32 // rbLed\'s memo (rebind-family.ts), 5 per (token, site)\n\trbmDepth, rbmEpoch, rbmFull int // rbLed\'s calls open, the epoch of the outermost, its token count\n' : ''}${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.container ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${memoFieldsGo(ir)}}
 ${memoHelpersGo(ir)}
 func (p *cursor) peek() *Tok {
 \tp.peekEnd = p.pos + 1
@@ -1702,16 +1702,13 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
 \t\tif operand >= 0 && ${beatsGo(d, 'p.pos', i)} { p.scratch = append(p.scratch, operand); best = p.finish(${rid}, sb, int(t.Off), save); ${won(i, 'pbp.form', true, 'false')} } else { ${lost} }
 \t\tp.back(save)
 \t}`,
-    ledArm: (_i, cond, form, closes, exit, clean, rebind, capsFromTail) => `{
+    ledArm: (_i, cond, form, closes, exit, clean, capsFromTail) => `{
 \t\t\tledSave := p.pos; sb := len(p.scratch)${clean ? '' : '; nb := len(p.nodes); kb := len(p.kids)'}
 \t\t\tp.scratch = append(p.scratch, left)
 \t\t\tif ${cond} { left = ${fin};${capsFromTail ? ` if p.capped { p.form = ${form}; return left };` : ''} form = ${form};${closes ? ' tailClosed = true;' : ''} continue LedLoop }
-\t\t\tp.back(ledSave); p.scratch = p.scratch[:sb]${clean ? '' : '; p.nodes = p.nodes[:nb]; p.kids = p.kids[:kb]'}${rebind ? `
-\t\t\tp.scratch = append(p.scratch, left)
-\t\t\tif ${rebind} { left = ${fin};${capsFromTail ? ` if p.capped { p.form = ${form}; return left };` : ''} form = ${form};${closes ? ' tailClosed = true;' : ''} continue LedLoop }
-\t\t\tp.scratch = p.scratch[:sb]` : ''}${exit ? '; break LedLoop' : ''}
+\t\t\tp.back(ledSave); p.scratch = p.scratch[:sb]${clean ? '' : '; p.nodes = p.nodes[:nb]; p.kids = p.kids[:kb]'}${exit ? '; break LedLoop' : ''}
 \t\t}`,
-    rebind: (p) => `p.rbScan(${rbSite(ids, 'engine', [p.open, p.operand, p.sep, p.rest])}, ${p.sepLid}, 0)`,
+    rebind: (p) => `p.rbLed(${rbSite(ids, 'engine', [p.open, p.operand, p.sep, p.rest])}, ${p.sepLid}, 0)`,
     postfixToks: (kids) => `\t\tswitch t.Kid {
 ${kids.map((k) => `\t\tcase ${k}:
 \t\t\tif !tailClosed {
@@ -2505,10 +2502,11 @@ ${editParse}
 // are byte-identical to pre-addon emit; this block is appended only.
 
 /** The builder engine's arena checkpoint (Builder.Checkpoint). */
-// The mixfix operand re-bind (rebind-family.ts, the one `rbScan`), per engine form: each led that has
+// The mixfix operand re-bind (rebind-family.ts, the one `rbLed`), per engine form: each led that has
 // one is a site, its four steps (connector, operand, L2, the rest) the cases of the form's `rbStep`.
 // The form's part: a mark is the form's mark() as four ints; the cap is `p.toks` resliced for the
-// operand's call (O(1)).
+// operand's call (O(1)); rbLed's memo cell (token, site) is 5 int32 of the cursor's rbm, grown when
+// a cell is first written (on the failure path only), zeros where nothing is kept.
 const RB_SITES = new WeakMap<LexIdPlan, Map<string, Map<string, number>>>();
 function rbSite(ids: LexIdPlan, recv: string, steps: string[]): number {
   let m = RB_SITES.get(ids);
@@ -2577,6 +2575,12 @@ function rebindRuntimeGo(recv: string, ir: ParserIR, ids: LexIdPlan, shared: Sha
 func (p *${recv}) rbMark() (int, int, int, int) { m := p.mark(); return m.pos, m.sb, m.nb, m.kb }
 func (p *${recv}) rbReset(q, sb, nb, kb int) { ${reset} }
 func (p *${recv}) rbCapped(led, i, d int) bool { full := p.toks; p.toks = full[:i]; ok := p.rbStep(led, 1, d); p.toks = full; return ok }
+func (p *${recv}) rbmGet(led, i, f int) int { at := (i*${sites.length}+led)*5 + f; if at < len(p.rbm) { return int(p.rbm[at]) }; return 0 }
+func (p *${recv}) rbmPut(led, i, f, v int) {
+\tat := (i*${sites.length}+led)*5 + f
+\tif at >= len(p.rbm) { g := make([]int32, max((len(p.toks)+1)*${sites.length * 5}, at+1)); copy(g, p.rbm); p.rbm = g }
+\tp.rbm[at] = int32(v)
+}
 func (p *${recv}) rbStep(led, k, _ int) bool {
 \tswitch led*4 + k {
 ${sites.flatMap((st, i) => st.map((c, k) => `\tcase ${i * 4 + k}:\n\t\treturn ${c}`)).join('\n')}
@@ -2586,12 +2590,15 @@ ${sites.flatMap((st, i) => st.map((c, k) => `\tcase ${i * 4 + k}:\n\t\treturn ${
 ${shared.rebindFamily(ir, 'methods', goLoweringFor('p', recv))}`;
 }
 // The re-bind's part every engine form shares (rebind-family.ts): the cursor's position and token
-// read, and rbBracket.
+// read, its memo cleared, the token count and the context word, and rbBracket.
 function rebindCursorGo(ir: ParserIR, shared: SharedAlgorithms): string {
   if (!hasRebind(ir)) return '';
   return `
 func (p *cursor) rbPos() int { return p.pos }
 func (p *cursor) rbTokLid(i int) int { return int(p.toks[i].Lid) }
+func (p *cursor) rbmClear() { clear(p.rbm) }
+func (p *cursor) rbTokN() int { return len(p.toks) }
+func (p *cursor) rbCtx() int { return int(p.ctx) }
 ${shared.rebindFamily(ir, 'free')}`;
 }
 const arenaCkpt = () => 'nb, kb := p.b.Checkpoint()';
@@ -2675,16 +2682,13 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan,
 \t\tif ook && ${beatsGo(d, 'p.pos', i)} { if operand.present { p.scratch = append(p.scratch, operand.h) }; best = p.finishW(${rid}, sb, p.offAt(save), save); ${won(i, 'pbp.form', true, 'false')} } else { ${lost} }
 \t\tp.back(save)
 \t}`,
-    ledArm: (_i, cond, form, closes, exit, clean, rebind, capsFromTail) => `{
+    ledArm: (_i, cond, form, closes, exit, clean, capsFromTail) => `{
 \t\t\tledSave := p.pos; sb := len(p.scratch)${clean ? '' : `; ${arenaCkpt()}`}
 \t\t\tp.scratch = append(p.scratch, left.h)
 \t\t\tif ${cond} { left = ${fin};${capsFromTail ? ` if p.capped { p.form = ${form}; return left, true };` : ''} form = ${form};${closes ? ' tailClosed = true;' : ''} continue LedLoop }
-\t\t\tp.back(ledSave); p.scratch = p.scratch[:sb]${clean ? '' : `; ${arenaRestore()}`}${rebind ? `
-\t\t\tp.scratch = append(p.scratch, left.h)
-\t\t\tif ${rebind} { left = ${fin};${capsFromTail ? ` if p.capped { p.form = ${form}; return left, true };` : ''} form = ${form};${closes ? ' tailClosed = true;' : ''} continue LedLoop }
-\t\t\tp.scratch = p.scratch[:sb]` : ''}${exit ? '; break LedLoop' : ''}
+\t\t\tp.back(ledSave); p.scratch = p.scratch[:sb]${clean ? '' : `; ${arenaRestore()}`}${exit ? '; break LedLoop' : ''}
 \t\t}`,
-    rebind: (p) => `p.rbScan(${rbSite(ids, recv, [p.open, p.operand, p.sep, p.rest])}, ${p.sepLid}, 0)`,
+    rebind: (p) => `p.rbLed(${rbSite(ids, recv, [p.open, p.operand, p.sep, p.rest])}, ${p.sepLid}, 0)`,
     postfixToks: (kids) => `\t\tswitch t.Kid {
 ${kids.map((k) => `\t\tcase ${k}:
 \t\t\tif !tailClosed {
