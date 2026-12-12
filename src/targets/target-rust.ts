@@ -629,6 +629,7 @@ const rsMacro = (form: 'cand' | 'cand_last' | 'cand_s' | 'cand_last_s' | 'undo' 
 let rsLibUses = new Set<string>();
 const RS_LIB_DEPS: Record<string, string[]> = {
   star_in_r: ['ahead'], star_in_c: ['ahead'], star_in_l: ['ahead'],
+  follow: ['close_at', 'follow_in'],
   pair_in: ['second_in'], nll_blocked: ['head_leaf_text'], head_leaf_text: ['src'], tpl_cooked: ['src'],
   // a markup container's tests (parser-ir.ts MkOp) read the register and the names' text
   mk_open: ['mk_reg'], mk_more: ['mk_reg', 'src'], mk_same: ['mk_reg', 'src'], mk_optional: ['mk_reg', 'src'],
@@ -1965,6 +1966,7 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, 
     aheadCtx: (set, is) => (rsLib('ahead'), rsLib('ctx_word'), is ? `(${recv}.ahead(${set}, true) || ${recv}.ctx_word())` : `(${recv}.ahead(${set}, false) && !${recv}.ctx_word())`),
     sameLine: (flag) => `matches!(${recv}.peek(), Some(t) if ${flag === undefined ? '!t.nl' : `t.fl & ${flag} == 0`})`,
     adjacent: () => `${recv}.${rsLib('adjacent')}()`,
+    follow: (x) => `${recv}.${rsLib('follow')}(${lidOf(ids, x.open)}, ${lidOf(ids, x.close)}, ${x.set})`,
     when: (mask, val) => `(${recv}.${rsLib('ctx')} & ${mask} == ${val})`,
     inPlace: (kind, stmts) => (kind === 'alt' ? `(|p: &mut Self| -> bool { ${stmts} })(${recv})` : stmts),
     ret: (cond) => cond,
@@ -2334,6 +2336,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     capBelow: (bp) => `min_bp < ${bp}`,
     nudGuard: (g, keyed) => guardCond(g, 't', keyed),
     beats: (i, end) => beatsRs(d, end, i),
+    reachable: (o, c) => `(best_pos <= save + 1 || best_pos <= self.${rsLib('close_at')}(${o}, ${c}) + 1)`,
     leafEnd: 'save + 1',
     nudLeaf: (i) => `{ self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, t.off as usize, save')}); ${won(i, fm(i), false, false)} self.back(save); }`,
     tplCooked: `self.tpl_cooked(t.off, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
@@ -3707,7 +3710,10 @@ ${compLeadLids(ids).length > 0 ? '' : `        if self.pos + n + 1 > self.max_lo
         true
     }
 ` : ''}    // The recognize forms (ParserIR.forms): the same tokens examined, nothing built.
-${rsCursorFns((f) => (f === 'matchLitR' || f === 'matchTokR' || f === 'adjacent') && rsNeed(snake(f)), true)}${rsNeed('star_r') ? `    #[inline(always)]
+${rsCursorFns((f) => (f === 'matchLitR' || f === 'matchTokR' || f === 'adjacent' || f === 'follow' || f === 'closeAt') && rsNeed(snake(f)), true)}${rsNeed('follow_in') ? `    /// Whether token i is in token set k (the bracket check's follow, cursor.algo.ts).
+    #[inline(always)]
+    fn follow_in(&self, k: isize, i: usize) -> bool { in_token_set(k as usize, &self.toks[i]) }
+` : ''}${rsNeed('star_r') ? `    #[inline(always)]
     fn star_r(&mut self, once: fn(&mut Self) -> bool) -> bool {
         loop { let sp = self.pos; if !once(self) { self.back(sp); break; } }
         true

@@ -87,6 +87,14 @@ const TS_CONSTRUCTS: Record<string, (d: number) => string> = {
   'var array binding pattern': (d) => `var ${wrap(d, '[b, ', ']', 'a')} = x;\n`,
   'arrow array parameter': (d) => `const f = (${wrap(d, '[', ']', 'a')}) => 1;\n`,
   'arrow default parameter': (d) => `const f = ${wrap(d, '(a = ', ') => 1', '1')};\n`,
+  // A parenthesized expression that is not an arrow's parameter list: the arrow arm is refused at
+  // its `(` (the token after the matching `)` begins no arrow), so the contents are parsed once.
+  'assignment in parentheses': (d) => `E = ${wrap(d, '(E = ', ')', 'E')};\n`,
+  'object default in parentheses': (d) => `x = ${wrap(d, '({a = ', '} = o)', '1')};\n`,
+  'array default in parentheses': (d) => `x = ${wrap(d, '([a = ', '] = o)', '1')};\n`,
+  'call of async': (d) => `x = ${wrap(d, 'async(a = ', ')', '1')};\n`,
+  'angle-bracket assertion of an assignment': (d) => `x = ${wrap(d, '<T>(a = ', ')', '1')};\n`,
+  'conditional with a parenthesized consequent': (d) => `x = ${wrap(d, 'c ? (a = ', ') : 1', '1')};\n`,
   'object pattern': (d) => `const ${wrap(d, '{ b, a: ', ' }', 'a')} = x;\n`,
   'call, last of two': (d) => `${wrap(d, 'f(0, ', ')', '1')};\n`,
   'call, trailing comma': (d) => `${wrap(d, 'f(', ',)', '1')};\n`,
@@ -125,17 +133,20 @@ const TS_CONSTRUCTS: Record<string, (d: number) => string> = {
 // The engine's mechanism for two candidates of one longest match that parse one rule at one
 // position is RECOGNIZE, THEN BUILD (parser-ir.ts markPicks: yaml's nested flow collections). It
 // covers an alternation only where recognizing builds nothing, so the family it leaves is the
-// alternations whose candidates reach a Pratt rule: ts/js `arrow default parameter` below, and on
-// the portable side python's nested `try` (its Block reaches Expression) once python is portable.
-// A Pratt rule has no form that recognizes without building (parser-ir.ts "Forms"), so recognize-
-// then-build there would parse every winner twice on ordinary input. What would lift the family:
-// a nodeless recognize form for Pratt rules, or a negative memo of the NUD candidates that failed
-// at a position (what tsc keeps for a parenthesized arrow function).
-// OWED, `arrow default parameter`: speculation at a Pratt rule's NUD. The two candidates are NUD
-// arms of Expr and what they both parse is Expr itself, reached through the `=` led (the family
-// above); a negative memo is expected to turn the exponential into a quadratic.
+// alternations whose candidates reach a Pratt rule (python's nested `try`, its Block reaches
+// Expression, once python is portable). A Pratt rule has no form that recognizes without building
+// (parser-ir.ts "Forms"), so recognize-then-build there would parse every winner twice on ordinary
+// input. At a bracket the BRACKET CHECK (parser-ir.ts) decides instead: the arrow arm is refused
+// where the token after the matching `)` begins no arrow's rest, and the parenthesized arm is not
+// tried where the arrow already ended past it, so `(a = (a = 1) => 1) => 1` and `E = (E = …)` are
+// parsed once per level. It cannot refuse where the token after `)` may begin the arrow's rest.
+// OWED, `conditional with a parenthesized consequent` (typescript): `c ? (a = …) : 1`, the `:`
+// after `)` may begin an arrow's return type, so the arrow arm and the parenthesized arm both parse
+// the contents. What would lift it: a negative memo of the NUD candidates that failed at a position
+// (what tsc keeps for a parenthesized arrow function), expected to turn the exponential into a
+// quadratic.
 const TS_KNOWN_GROWTH: Record<string, string> = {
-  'arrow default parameter': "Expr: `(a = …)` is parsed by the arrow arm as a parameter list and by the parenthesized arm as `(Expr)`, so a default that holds an arrow function is parsed twice per level",
+  'conditional with a parenthesized consequent': "Expr: `(a = …)` before `:` is parsed by the arrow arm (the `:` may begin its return type) and by the parenthesized arm, so each level is parsed twice",
 };
 
 // The javascript grammar's constructs: what is JavaScript (no type syntax), each nested in itself.
@@ -210,6 +221,12 @@ const JS_CONSTRUCTS: Record<string, (d: number) => string> = {
   'var array binding pattern': (d) => `var ${wrap(d, '[b, ', ']', 'a')} = x;\n`,
   'arrow array parameter': (d) => `const f = (${wrap(d, '[', ']', 'a')}) => 1;\n`,
   'arrow default parameter': (d) => `const f = ${wrap(d, '(a = ', ') => 1', '1')};\n`,
+  // A parenthesized expression that is not an arrow's parameter list: the arrow arm is refused at
+  // its `(` (the token after the matching `)` begins no arrow), so the contents are parsed once.
+  'assignment in parentheses': (d) => `E = ${wrap(d, '(E = ', ')', 'E')};\n`,
+  'object default in parentheses': (d) => `x = ${wrap(d, '({a = ', '} = o)', '1')};\n`,
+  'array default in parentheses': (d) => `x = ${wrap(d, '([a = ', '] = o)', '1')};\n`,
+  'call of async': (d) => `x = ${wrap(d, 'async(a = ', ')', '1')};\n`,
   'object pattern': (d) => `const ${wrap(d, '{ b, a: ', ' }', 'a')} = x;\n`,
   'call, last of two': (d) => `${wrap(d, 'f(0, ', ')', '1')};\n`,
   'call, trailing comma': (d) => `${wrap(d, 'f(', ',)', '1')};\n`,
@@ -237,9 +254,7 @@ const JS_CONSTRUCTS: Record<string, (d: number) => string> = {
 };
 
 // EXPECTED-FAIL, as TS_KNOWN_GROWTH.
-const JS_KNOWN_GROWTH: Record<string, string> = {
-  'arrow default parameter': "Expr: `(a = …)` is parsed by the arrow arm as a parameter list and by the parenthesized arm as `(Expr)`, so a default that holds an arrow function is parsed twice per level",
-};
+const JS_KNOWN_GROWTH: Record<string, string> = {};
 
 let ok = 0, fail = 0;
 const check = (label: string, cond: boolean, detail = '') => {

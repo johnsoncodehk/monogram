@@ -147,7 +147,8 @@ type StepOp =
   | { t: 'ctx'; keep: number; set: number; steps: Step[]; share?: number }   // parse the body in the word `(word & keep) | set` (ctxWord), then put back the one in force
   | { t: 'when'; mask: number; val: number }                   // zero-width: the context word in force passes `(word & mask) === val` (api.ts `when`)
   | { t: 'mk'; steps: Step[]; close?: number }                                  // a markup container's steps (ContainerPlan): run with the element-name register saved, and put back after
-  | { t: 'mkTest'; op: MkOp };                                  // zero-width, inside a `mk`: a test of the element-name register (MkOp)
+  | { t: 'mkTest'; op: MkOp }                                  // zero-width, inside a `mk`: a test of the element-name register (MkOp)
+  | { t: 'follow'; open: string; close: string; set: number };   // zero-width, before an `open` step: the token after its closing bracket is in tokenSets[set] (BRACKET CHECK)
 // The tests of a markup container (ContainerPlan; the interpreter's matchMarkupContainer is the oracle).
 // open: the token just matched is the element's name (the register is its index); always true.
 // more: the next two tokens are not a start tag that ends the element (a trigger of its optional end).
@@ -510,6 +511,11 @@ export type PrattRule = {
   // no capped arm, which never returns capped; a chain-rhs operand (at its level's bp, above every
   // cap) is never capped either.
   nudBracketCapsFromTail: boolean[];                  // parallel to nudBrackets
+  // parallel to nudBrackets: the closing literal of a BOUNDED arm, else null: one that is exactly
+  // `open B close` with B closed for the pair (BRACKET CHECK), so a match of it ends one past the
+  // token closeAt finds. It is tried after every other candidate of the list (its Dispatch puts
+  // it last), and not at all where the best so far already ends past that token: it cannot win.
+  nudBracketClose: Array<string | null>;
   nudSeqCapsFromTail: boolean[];                      // parallel to nudSeqs
   nudSeqPredictive: boolean;                          // all nudSeqs non-null & pairwise disjoint → render a switch
   nudCapped: Array<{ steps: Step[]; capBp: number }>; // NUD: an assignment-level capped sequence (arrow function) — parsed only when minBp < capBp, admits no led
@@ -1692,7 +1698,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       }
       case 'seq': return seqFirst(s.steps);
       case 'ctx': case 'mk': return seqFirst(s.steps);
-      case 'mkTest': case 'look': case 'ahead': case 'aheadCtx': case 'sameLine': case 'adjacent': case 'when': case 'assignTarget': case 'star': case 'opt': case 'sep': return null;   // zero-width / nullable leading → unpredictable
+      case 'mkTest': case 'look': case 'ahead': case 'aheadCtx': case 'sameLine': case 'adjacent': case 'when': case 'assignTarget': case 'follow': case 'star': case 'opt': case 'sep': return null;   // zero-width / nullable leading → unpredictable
     }
   };
   for (let changed = true, guard = 0; changed && guard <= rules.length + 2; guard++) {
@@ -1812,7 +1818,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   // binary or postfix operator returns with the left operand built; a prefix one in the NUD frame
   // returns with the best so far built). Not clean: such a Pratt rule's call, and any list whose
   // later step can fail after an earlier one consumed.
-  const zeroWidth = (s: Step): boolean => s.t === 'ahead' || s.t === 'aheadCtx' || s.t === 'sameLine' || s.t === 'adjacent' || s.t === 'when' || s.t === 'assignTarget' || s.t === 'look' || s.t === 'mkTest';
+  const zeroWidth = (s: Step): boolean => s.t === 'ahead' || s.t === 'aheadCtx' || s.t === 'sameLine' || s.t === 'adjacent' || s.t === 'when' || s.t === 'assignTarget' || s.t === 'look' || s.t === 'mkTest' || s.t === 'follow';
   const cleanRules = new Set(rules.filter((r) => r.kind === 'rd' || (!r.binary.some((b) => b.requireAssignTarget || b.noUnaryLhs || b.assignTargetCtx) && !r.postfix.some((o) => o.requireAssignTarget) && !r.prefix.some((o) => o.requireAssignTarget))).map((r) => r.name));
   const failsClean = (s: Step): boolean => {
     switch (s.t) {
@@ -1962,6 +1968,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     }
   }
 
+  planBracketChecks(rules, { kindsOf });
   const memo = markPicks(grammar, rules, lookaheads, (keys) => guardSet(keySet(keys)));
   // Declared target contexts mark their steps before steps are shared (a marked step is another step).
   const assignTargets = planAssignTargets(grammar, rules);
@@ -1987,6 +1994,104 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   return { grammarName: grammar.name, entry, tokens, puncts, gtComps, rules, tokenSets, ctxWords, lookaheads, shared, forms, sites, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, tpl, elements, container, newlineCfg, ...(indent ? { indent } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}) };
 }
 
+// ── BRACKET CHECK: a longest-match candidate whose bracket ends where it cannot win ──
+// The brackets a check counts: the pairs the mixfix re-bind counts too (rebindBrackets).
+export const BRACKET_PAIRS: ReadonlyArray<readonly [string, string]> = [['(', ')'], ['[', ']'], ['{', '}']];
+// A step list is CLOSED for a pair when every token string it can consume holds as many `open` as
+// `close` tokens and no prefix of it more closes than opens. The token stream is the lexer's, read
+// by the parser unchanged, and a token with the literal id of `open` / `close` is one only a literal
+// step of that text consumes (lex-family.ts lexerLiterals: a kind carries a punctuation literal's id
+// only as that literal), so this is decided on the steps. Each step has a PROFILE when every string
+// it can consume changes the count by the same `net` and no prefix of one takes it below `min`
+// (relative to where the step starts): a literal of the pair +1 / -1, any other literal, a closed
+// rule's call and a zero-width test 0; a sequence adds its steps' up, a choice's branches must
+// agree on `net` (`alt(['<' T '>' '('], ['('])` opens one in either), a repetition's body must have
+// net 0. No profile: a token step of a kind that can carry either literal, a call of a rule that is
+// not closed. A rule is closed when every step list it runs has net 0 and min 0; over the rules this
+// is the GREATEST fixed point (every rule assumed closed, a rule with a step list that is not
+// dropped, until none is): a derivation's tokens are balanced by induction on its height.
+// RULE (2): a Pratt rule's NUD arm that is exactly `open B close`, B closed, matches (if it does)
+// to one past the token `closeAt` finds from its start: tried last of its list, it is not tried
+// where the best so far already ends past that, since it cannot end farther (PrattRule.nudBracketClose).
+type Profile = { net: number; min: number } | null;
+function planBracketChecks(rules: RuleIR[], P: { kindsOf: (l: string) => ReadonlySet<string> }): void {
+  const contents = new Map<string, (steps: Step[]) => boolean>();   // per open literal: whether a step list is closed
+  for (const [open, close] of BRACKET_PAIRS) {
+    const carriers = new Set([...P.kindsOf(open), ...P.kindsOf(close)]);
+    const closed = new Set(rules.map((r) => r.name));
+    const bare = (v: string) => v !== open && v !== close;
+    const ZERO = { net: 0, min: 0 };
+    const litP = (v: string): Profile => (v === open ? { net: 1, min: 0 } : v === close ? { net: -1, min: -1 } : ZERO);
+    const rep = (p: Profile): Profile => (p === null || p.net !== 0 ? null : { net: 0, min: Math.min(0, p.min) });
+    const stepP = (s: Step): Profile => {
+      switch (s.t) {
+        case 'lit': return litP(s.value);
+        case 'tok': return !carriers.has(s.name) && (s.hole === undefined || closed.has(s.hole)) ? ZERO : null;
+        case 'altlit': { const ps = s.opts.map((o) => litP(o.value)); return ps.every((x) => x!.net === ps[0]!.net) ? { net: ps[0]!.net, min: Math.min(...ps.map((x) => x!.min)) } : null; }
+        case 'rule': case 'ruleBp': return closed.has(s.name) ? ZERO : null;
+        case 'star': return rep(listP([s.step]));
+        case 'opt': return rep(listP(s.steps));
+        case 'sep': return bare(s.delim) ? rep(listP([s.elem])) : null;
+        case 'seq': case 'ctx': case 'mk': return listP(s.steps);
+        case 'alt': {
+          const ps = s.branches.map(listP);
+          if (ps.length === 0 || ps.some((x) => x === null || x.net !== ps[0]!.net)) return null;
+          return { net: ps[0]!.net, min: Math.min(...ps.map((x) => x!.min)) };
+        }
+        default: return ZERO;   // zero-width: consumes nothing
+      }
+    };
+    const listP = (steps: Step[]): Profile => {
+      let net = 0, min = 0;
+      for (const s of steps) {
+        const p = stepP(s);
+        if (p === null) return null;
+        min = Math.min(min, net + p.min); net += p.net;
+      }
+      return { net, min };
+    };
+    const balanced = (steps: Step[]): boolean => { const p = listP(steps); return p !== null && p.net === 0 && p.min === 0; };
+    const ruleOk = (r: RuleIR): boolean => {
+      if (r.kind === 'rd') return r.alts.every(balanced);
+      const kindOk = (k: string) => !carriers.has(k);
+      return r.nudToks.every(kindOk) && r.postfixToks.every(kindOk)
+        && [r.nudTplHole, r.postfixTplHole].every((h) => h === undefined || closed.has(h))
+        && [...r.prefix, ...r.binary, ...r.postfix].every((o) => bare(o.op))
+        && ruleBodies(r).every(balanced);
+    };
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const r of rules) if (closed.has(r.name) && !ruleOk(r)) { closed.delete(r.name); changed = true; }
+    }
+    contents.set(open, balanced);
+    for (const r of rules) {
+      if (r.kind !== 'pratt') continue;
+      r.nudBrackets.forEach((b, k) => {
+        const st = b.steps, last = st[st.length - 1];
+        if (b.first === open && st.length >= 2 && last?.t === 'lit' && last.value === close && balanced(st.slice(1, -1))) r.nudBracketClose[k] = close;
+      });
+    }
+  }
+  // RULE (2)'s order: each bounded arm in a lid section of its own after every other candidate.
+  for (const r of rules) {
+    if (r.kind !== 'pratt') continue;
+    const last = new Set(r.nudOrder.flatMap((n, i) => (n.kind === 'bracket' && r.nudBracketClose[n.index] !== null ? [i] : [])));
+    if (last.size === 0) continue;
+    const d = r.nudDispatch;
+    const moved: DispatchGroup[] = [];
+    const sections = d.sections.flatMap((sec): DispatchSection[] => {
+      if (sec.by !== 'lid') return [sec];
+      const groups = sec.groups.flatMap((g) => {
+        const out = g.arms.filter((i) => last.has(i));
+        if (out.length) moved.push({ key: g.key, arms: out });
+        const stay = g.arms.filter((i) => !last.has(i));
+        return stay.length ? [{ key: g.key, arms: stay }] : [];
+      });
+      return groups.length ? [{ by: 'lid', groups }] : [];
+    });
+    if (moved.length) r.nudDispatch = dispatchFrom([...sections, { by: 'lid', groups: moved }]);
+  }
+}
 // The step lists a rule runs: an rd rule's alternatives, a Pratt rule's NUD and LED arms.
 const ruleBodies = (r: RuleIR): Step[][] => (r.kind === 'rd' ? r.alts : [...r.nudBrackets.map((b) => b.steps), ...r.nudSeqs, ...r.nudCapped.map((c) => c.steps), ...r.leds.map((b) => b.steps)]);
 // The step lists a rule's functions print, once per place they are printed at (what shareSteps
@@ -2096,6 +2201,7 @@ export type StepLowering = {
   aheadCtx(set: number, is: boolean): string;
   sameLine(flag?: 2 | 4): string;   // flag: an indent grammar's token flag (Step sameLine)
   adjacent(): string;                // the cursor's `adjacent()` test (cursor.algo.ts), spelled for this form's receiver
+  follow(s: Step & { t: 'follow' }): string;   // the cursor's `follow(open, close, set)` (cursor.algo.ts), spelled for this form's receiver
   when(mask: number, val: number): string;       // the context word in force passes (word & mask) === val
   mk?(cond: string): string;                     // statements: cond with the element-name register saved, put back after (a markup container; absent: the target prints none)
   mkTest?(op: MkOp): string;                     // a markup container's test of the register (MkOp)
@@ -2173,6 +2279,7 @@ export function stepBody(s: Step, L: StepLowering): string {
     case 'when': return L.when(s.mask, s.val);
     case 'mk': return L.inPlace('ctx', needMk(L.mk)(conjOf(s.steps, L)));
     case 'mkTest': return needMk(L.mkTest)(s.op);
+    case 'follow': return L.follow(s);
     case 'assignTarget': return need(L.assignTarget, 'assignTarget')(s.mask!);
     case 'ctx': return L.inPlace('ctx', L.ctx(s.keep, s.set, conjOf(s.steps, L)));
   }
@@ -2562,6 +2669,7 @@ export type PrattLowering = {
   capBelow(bp: number): string;                  // minBp < bp: a capped arm is a candidate
   nudGuard(g: Guard, keyed: boolean): string[];  // the conditions of a NUD candidate's Guard on the buffered token (keyed: its Dispatch key tested the first token)
   beats(i: number, end: string): string;         // arm i, ending at end, beats the best so far
+  reachable(open: number, close: number): string;   // a bounded arm (PrattRule.nudBracketClose) can still win: the best so far ends at most one past the token closeAt(open, close) finds from the frame's start (only the cursor's closeAt reads tokens: no extent)
   leafEnd: string;                               // where a one-token arm ends
   nudLeaf(i: number): string;                    // the token arm i (after its tests): its node as the best
   nudTpl(i: number, hole: string, cooked: boolean): string;  // arm i's interpolated template, whose holes `hole` parses (cooked: each piece must have a cooked value, PrattRule.nudTplCooked)
@@ -2650,7 +2758,8 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
       }
       case 'bracket': {
         const b = r.nudBrackets[a.index]!;
-        return L.ifAll(keyed ? [] : [L.lidIs(lidOf(ids, b.first))], L.nudSeq(i, armCond(i, b.steps), r.nudBracketClosesTail[a.index]!, tailCap(r.nudBracketCapsFromTail[a.index]!)));
+        const close = r.nudBracketClose[a.index]!;
+        return L.ifAll([...(keyed ? [] : [L.lidIs(lidOf(ids, b.first))]), ...(close !== null ? [L.reachable(lidOf(ids, b.first), lidOf(ids, close))] : [])], L.nudSeq(i, armCond(i, b.steps), r.nudBracketClosesTail[a.index]!, tailCap(r.nudBracketCapsFromTail[a.index]!)));
       }
       case 'seq': {
         const g = r.nudSeqGuard[a.index]!;
@@ -2793,6 +2902,12 @@ export const hasAdjacentSteps = (ir: ParserIR): boolean => {
   const has = (s: Step): boolean => s.t === 'adjacent' || stepKids(s).some(has);
   return ir.rules.some((r) => ruleBodies(r).some((b) => b.some(has))) || ir.lookaheads.some((b) => b.some(has)) || ir.shared.some(has);
 };
+// The BRACKET CHECK's run time: the cursor's `follow` (a follow step) and `closeAt` (it, or a bounded arm's test).
+export const hasFollowSteps = (ir: ParserIR): boolean => {
+  const has = (s: Step): boolean => s.t === 'follow' || stepKids(s).some(has);
+  return ir.rules.some((r) => ruleBodies(r).some((b) => b.some(has))) || ir.lookaheads.some((b) => b.some(has)) || ir.shared.some(has);
+};
+export const hasBracketScan = (ir: ParserIR): boolean => hasFollowSteps(ir) || ir.rules.some((r) => r.kind === 'pratt' && r.nudBracketClose.some((c) => c !== null));
 export const hasCtxSteps = (ir: ParserIR): boolean => {
   const has = (s: Step): boolean => s.t === 'ctx' || stepKids(s).some(has);
   return ir.tpl?.holeCtx !== undefined || ir.rules.some((r) => ruleBodies(r).some((b) => b.some(has))) || ir.lookaheads.some((b) => b.some(has)) || ir.shared.some(has);
@@ -3332,7 +3447,7 @@ function buildPratt(
       case 'prefix': return null;
     }
   }));
-  return { kind: 'pratt', name, nudToks, nudBrackets, nudSeqs, nudSeqGuard, nudSeqPredictive: false, nudBracketClosesTail, nudSeqClosesTail, nudBracketForm, nudSeqForm, nudBracketCapsFromTail, nudSeqCapsFromTail, nudCapped, nudCappedGuard, nudOrder, nudNames, nudDispatch, prefix, binary, leds, ledNames, ledLeftNames, ledAccessTail, ledLbp, ledSameLine, ledNotLeftLeaf, ledWhen: [], ledForm, ledClosesTail, ledCapsFromTail, ledRebind, ledClean: [], postfixToks, postfixTokNames, postfix, postfixSameLine, opNames: names.ops ?? null, ...(nudTplHole !== undefined ? { nudTplHole } : {}), ...(postfixTplHole !== undefined ? { postfixTplHole } : {}), ...(nudTplCooked !== undefined ? { nudTplCooked } : {}) };
+  return { kind: 'pratt', name, nudToks, nudBrackets, nudSeqs, nudSeqGuard, nudSeqPredictive: false, nudBracketClosesTail, nudSeqClosesTail, nudBracketForm, nudSeqForm, nudBracketCapsFromTail, nudBracketClose: nudBrackets.map(() => null), nudSeqCapsFromTail, nudCapped, nudCappedGuard, nudOrder, nudNames, nudDispatch, prefix, binary, leds, ledNames, ledLeftNames, ledAccessTail, ledLbp, ledSameLine, ledNotLeftLeaf, ledWhen: [], ledForm, ledClosesTail, ledCapsFromTail, ledRebind, ledClean: [], postfixToks, postfixTokNames, postfix, postfixSameLine, opNames: names.ops ?? null, ...(nudTplHole !== undefined ? { nudTplHole } : {}), ...(postfixTplHole !== undefined ? { postfixTplHole } : {}), ...(nudTplCooked !== undefined ? { nudTplCooked } : {}) };
 }
 
 // ── Lex integer ids (kid = kind index, lid = text/literal index) ──
@@ -3536,7 +3651,7 @@ export const hasRebind = (ir: Pick<ParserIR, 'rules'>): boolean => ir.rules.some
  *  literal ids of those that are the grammar's literals (a text no literal has is no token's). */
 export function rebindBrackets(ids: LexIdPlan): { opens: number[]; closes: number[] } {
   const of = (texts: string[]) => texts.map((x) => lidOf(ids, x)).filter((x) => x !== 0);
-  return { opens: of(['(', '[', '{']), closes: of([')', ']', '}']) };
+  return { opens: of(BRACKET_PAIRS.map((p) => p[0])), closes: of(BRACKET_PAIRS.map((p) => p[1])) };
 }
 /** A Pratt rule's operator tables keyed by literal id: the one description of the binding-power
  *  lookups (binary LED, prefix NUD, postfix LED) that every printer renders as its lookup (a
@@ -4185,7 +4300,9 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
     return tagOpenLit !== null && r !== undefined && r.kind === 'rd' && r.altFirst.length > 0 && r.altFirst.every((f) => f !== null && f.toks.length === 0 && f.lits.length === 1 && f.lits[0] === tagOpenLit);
   };
   const shared = new Map<number, number>();
-  const list = (steps: Step[]): number => { const offs = steps.map(step); return emit([offs.length, ...offs.map(ref)]); };
+  // A follow step (BRACKET CHECK) is encoded as nothing: it refuses only a candidate that cannot
+  // match, so the interpreted frame, which runs the candidate's other steps, has the same outcome.
+  const list = (steps: Step[]): number => { const offs = steps.filter((x) => x.t !== 'follow').map(step); return emit([offs.length, ...offs.map(ref)]); };
   function step(s: Step): number {
     const sh = 'share' in s ? s.share : undefined;
     if (sh !== undefined) {
@@ -4220,6 +4337,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
       case 'assignTarget': throw new Error('portable recovery: unreachable (recoveryTables refuses target contexts)');
       case 'mk': { const b = list(s.steps); return emit([REC_S_MK, ref(b), s.close ?? 0]); }
       case 'mkTest': return emit([REC_S_MKTEST, MK_OPS.indexOf(s.op)]);
+      case 'follow': throw new Error('recovery tables: a follow step stands only in a step list');
       case 'ctx': { const b = list(s.steps); return emit([REC_S_CTX, s.keep, s.set, ref(b)]); }
     }
   }

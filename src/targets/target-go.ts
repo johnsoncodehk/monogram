@@ -237,7 +237,7 @@ ${goLibFn(`accS${w}`, `func (p *${recv}) accS() bool { p.acc &^= (p.acc >> 1) & 
 let goLibUses = new Set<string>();
 const GO_LIB_DEPS: Record<string, string[]> = {
   sepByR: ['matchLitR'], sepByCR: ['matchLitR'], altLitR: ['matchLitR'], nllBlockedW: ['headLeafTextW'],
-  starInR: ['ahead'], starInCR: ['ahead'], ctxWord: ['inCtxWords'], ahead: ['inTokenSet'], secondIn: ['inTokenSet'], matchComp: ['gtOp'],
+  follow: ['closeAt', 'followIn'], followIn: ['inTokenSet'], starInR: ['ahead'], starInCR: ['ahead'], ctxWord: ['inCtxWords'], ahead: ['inTokenSet'], secondIn: ['inTokenSet'], matchComp: ['gtOp'],
   star: ['reset'], starIn: ['ahead', 'reset'], starInL: ['ahead'], starInC: ['ahead'], opt: ['reset'],
   sepBy: ['reset', 'matchLit'], sepByL: ['matchLit'], sepByC: ['matchLit'], altLit: ['matchLit'],
   starInW: ['ahead'], starInLW: ['ahead'], starInCW: ['ahead'],
@@ -300,6 +300,7 @@ function goSteps(ids: LexIdPlan, f0: GoForm, recv: string, e: GoEngine, ar?: Are
     aheadCtx: (set, is) => (is ? `(p.${goLib(e.ahead)}(${set}, true) || p.${goLib('ctxWord')}())` : `(p.${goLib(e.ahead)}(${set}, false) && !p.${goLib('ctxWord')}())`),
     sameLine: (flag) => `func() bool { t := p.${e.peek}(); return t != nil && ${flag === undefined ? '!t.Nl' : `t.Fl&${flag} == 0`} }()`,
     adjacent: () => `p.${goLib('adjacent')}()`,
+    follow: (x) => `p.${goLib('follow')}(${lidOf(ids, x.open)}, ${lidOf(ids, x.close)}, ${x.set})`,
     when: (mask, val) => `(p.ctx&${mask} == ${val})`,
     inPlace: (_kind, stmts) => `func() bool { ${stmts} }()`,
     ret: (cond) => `return ${cond}`,
@@ -1378,12 +1379,14 @@ func (p *cursor) peek() *Tok {
 \tif p.pos < len(p.toks) { return &p.toks[p.pos] }
 \treturn nil
 }
-${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES)) || (f === 'adjacent' && goNeed(f)))}
+${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES)) || ((f === 'adjacent' || f === 'follow' || f === 'closeAt') && goNeed(f)))}
 ${goLibFn('ahead', `func (p *cursor) ahead(k int, is bool) bool { t := p.peek(); return (t != nil && inTokenSet(k, t)) == is }
 `)}${goLibFn('ctxWord', `// ctxWord: whether the next token is a word the context in force reserves; outside every context it reads nothing.
 func (p *cursor) ctxWord() bool { if p.ctx&${ctxWordBits(ir)} == 0 { return false }; t := p.peek(); return t != nil && inCtxWords(p.ctx, t) }
 `)}${goLibFn('secondIn', `// secondIn: whether the token after the current one is in tokenSets[k] (a candidate's SECOND guard).
 func (p *cursor) secondIn(k int) bool { i := p.pos + 1; if i >= p.maxLook { p.maxLook = i + 1 }; return i < len(p.toks) && inTokenSet(k, &p.toks[i]) }
+`)}${goLibFn('followIn', `// followIn: whether token i is in tokenSets[k] (the bracket check's follow, cursor.algo.ts).
+func (p *cursor) followIn(k int, i int) bool { return inTokenSet(k, &p.toks[i]) }
 `)}func (p *cursor) offAt(i int) int { if i < len(p.toks) { return int(p.toks[i].Off) }; return 0 }
 ${goLibFn('matchComp', `func (p *cursor) matchComp(lid uint16) bool {
 \tif p.peek() == nil { return false }
@@ -1615,6 +1618,7 @@ const goPrattBase = (r: PrattRule, ids: LexIdPlan, leftLeaf: (words: string) => 
     lidIs: (l: number) => `t.Lid == ${l}`,
     capBelow: (bp: number) => `minBp < ${bp}`,
     beats: (i: number, end: string) => beatsGo(d, end, i),
+    reachable: (o: number, c: number) => `(bestPos <= save+1 || bestPos <= p.${goLib('closeAt')}(${o}, ${c})+1)`,
     leafEnd: 'save+1',
     dispatch: dispatchGoL('t'),
     led: {
