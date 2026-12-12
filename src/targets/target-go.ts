@@ -256,7 +256,8 @@ const goNeed = (name: string): boolean => goLibUses.has(name);
 const goLibAs = (key: string, name: string): string => (goLib(key), name);
 // A helper's text when the plan calls it.
 const goLibFn = (name: string, text: string): string => (goNeed(name) ? text : '');
-function goSteps(ids: LexIdPlan, f0: GoForm, recv: string, e: GoEngine, ar?: ArenaIdPlan): StepLowering {
+function goSteps(ids: LexIdPlan, f0: GoForm, recv: string, e: GoEngine, ar?: ArenaIdPlan, lvOut = false): StepLowering {
+  const lvl = (call: string): string => (lvOut ? lvOutGo(recv, 'bool', () => call) : levelGo(call));
   const rec = f0 === 'S', f: '' | 'W' | 'R' = rec ? '' : f0;
   // A literal's leaf type (litTt, decided here): a word is a $keyword leaf, anything else $punct.
   const litTt = (lid: number) => (lid >= ids.kwLid ? ttIdOf(ar!, '$keyword') : ttIdOf(ar!, '$punct'));
@@ -269,8 +270,8 @@ function goSteps(ids: LexIdPlan, f0: GoForm, recv: string, e: GoEngine, ar?: Are
     shared: (id) => `p.${f === 'R' ? `sub${id}R` : goLib(`sub${id}${rec && SITE_FORMS.shared[id] ? 'S' : f}`)}()`,
     lit: (s) => (gtCompLit(ids, s) ? `p.${goLib(e.matchComp)}(${lidOf(ids, s.value)})` : f === 'W' ? `p.${goLib('litW')}(${lidOf(ids, s.value)}) && p.takeW(${litTt(lidOf(ids, s.value))})` : `p.${goLib(f === 'R' ? 'matchLitR' : 'matchLit')}(${lidOf(ids, s.value)})`),
     tok: (name) => (f === 'W' ? `p.${goLib('tokW')}(${kidOf(ids, name)}) && p.takeW(${kidOf(ids, name)})` : `p.${goLib(f === 'R' ? 'matchTokR' : 'matchTok')}(${kidOf(ids, name)})`),
-    template: (name, hole, lv) => { const c = f === 'R' ? e.template(hole) : f === 'W' ? `p.${goLib('callRuleW')}(p.matchTemplateW_${hole}())` : `p.${goLib('callRule')}(p.matchTemplate_${hole}())`; return `(${f === 'W' ? `(${L.tok(name)})` : L.tok(name)} || ${lv ? levelGo(c) : c})`; },
-    level: levelGo,
+    template: (name, hole, lv) => { const c = f === 'R' ? e.template(hole) : f === 'W' ? `p.${goLib('callRuleW')}(p.matchTemplateW_${hole}())` : `p.${goLib('callRule')}(p.matchTemplate_${hole}())`; return `(${f === 'W' ? `(${L.tok(name)})` : L.tok(name)} || ${lv ? lvl(c) : c})`; },
+    level: lvl,
     rule: (name) => (f === 'R' ? `p.rec${name}()` : f === 'W' ? `p.${goLib('callRuleW')}(p.parse${name}W())` : `p.${goLib('callRule')}(p.${rec && SITE_FORMS.rules.has(name) ? 's' : ''}parse${name}())`),
     // A reuse site (the direct engine's recording form): the rule's site function (siteFnsGo).
     ...(rec ? { site: (name: string, rid: number, run?: boolean) => `p.site(func() bool { return p.${goLib('callRule')}(p.sparse${name}()) }, ${rid}, ${run === true})` } : {}),
@@ -1390,11 +1391,10 @@ func (p *cursor) deep(w int) bool {
 \tif p.deepAt < 0 { p.deepAt = p.pos; p.bud -= ${DEPTH_STICKY} }
 \treturn false
 }
-${goLibFn('dec', `// dec / leave: a level around a counted call site (levelGo, lvDeclGo: \`(p.dec() || p.deep(1))\` then
-// the call, then leave); leaveH / leaveW: leave's result for a call of a node (each printed where a
-// site calls it).
+${goLibFn('dec', `// dec / leave: a level around a counted call site (levelGo: \`(p.dec() || p.deep(1))\` then
+// the call, then leave; a Pratt rule's sites call lvOutGo's methods instead).
 func (p *cursor) dec() bool { p.bud--; return p.bud >= 0 }
-`)}${goLibFn('leave', 'func (p *cursor) leave(ok bool) bool { p.bud++; return ok }\n')}${goLibFn('leaveH', 'func (p *cursor) leaveH(h int32) int32 { p.bud++; return h }\n')}${goLibFn('leaveW', 'func (p *cursor) leaveW(n spanned, ok bool) (spanned, bool) { p.bud++; return n, ok }\n')}`;
+`)}${goLibFn('leave', 'func (p *cursor) leave(ok bool) bool { p.bud++; return ok }\n')}${[...goLvFns.values()].map((f) => f.text).join('')}`;
 }
 // A counted call site (parser-ir.ts DepthPlan) as one level: a boolean call (the step lowering's)
 // as an expression; a call of a node (int32: -1 none; or spanned, bool) as the declaration of its
@@ -1404,11 +1404,36 @@ func (p *cursor) dec() bool { p.bud--; return p.bud >= 0 }
 // closures), where it was then called out of line; dec and leave cost a few each.
 const enterGo = (): string => `(p.${goLib('dec')}() || p.deep(1))`;
 const levelGo = (call: string): string => `(${enterGo()} && p.${goLib('leave')}(${call}))`;
-const lvDeclGo = (on: true | undefined, names: string, fail: string, call: string, leave: 'leaveH' | 'leaveW'): string =>
-  on ? `\t\t${names} := ${fail}\n\t\tif ${enterGo()} { ${names} = p.${goLib(leave)}(${call}) }` : `\t\t${names} := ${call}`;
+// A Pratt rule's counted call sites (its nud and led arms, the closures in them, its operand calls:
+// the prefix operator's operand, a binary operator's right side where its row's lv bit is set,
+// binRhsCounted) count out of line: one never-inlined method per distinct call (lvOutGo), so a site
+// is one call, as on a grammar without the limit. Why: Go's inliner calls a function of more than
+// 5000 nodes 'big' and inlines nothing above cost 20 into it, and inline levels pushed the builder
+// engine's nud of typescript's Expr over that line (its token helpers takeW / tokW / peek /
+// secondIn then became calls: measured +3.8% of a parse); the closures of the arms likewise
+// crossed the inline budget of 80. The rule functions' sites stay inline (levelGo).
+// call: the call over `p` of its argument (arg: a local of the site, passed as the method's
+// parameter `a`; none: a call without one); ty: its result type; past the limit the call is not
+// made and the result is the failure's.
+let goLvFns = new Map<string, { name: string; text: string }>();
+type LvTyGo = 'bool' | 'int32' | '(spanned, bool)';
+const failGo = (ty: LvTyGo): string => (ty === 'bool' ? 'false' : ty === 'int32' ? '-1' : 'spanned{}, false');
+const lvOutGo = (recv: string, ty: LvTyGo, call: (a: string) => string, arg?: string): string => {
+  const c = call('a'), key = `${recv}\0${ty}\0${c}\0${arg === undefined ? 0 : 1}`;
+  let f = goLvFns.get(key);
+  if (!f) {
+    const name = `lv${goLvFns.size}`;
+    const body = ty === '(spanned, bool)' ? `n, ok := ${c}; p.bud++; return n, ok` : `r := ${c}; p.bud++; return r`;
+    f = { name, text: `//go:noinline\nfunc (p *${recv}) ${name}(${arg === undefined ? '' : 'a int'}) ${ty} { if !p.${goLib('dec')}() && !p.deep(1) { return ${failGo(ty)} }; ${body} }\n` };
+    goLvFns.set(key, f);
+  }
+  return `p.${f.name}(${arg ?? ''})`;
+};
+const lvDeclGo = (recv: string, on: true | undefined, names: string, ty: LvTyGo, call: (a: string) => string, arg?: string): string =>
+  `\t\t${names} := ${on ? lvOutGo(recv, ty, call, arg) : call(arg ?? '')}`;
 // A binary operator's right operand: a level only where the operator row's lv bit is set (binRhsCounted).
-const lvBinDeclGo = (on: true | undefined, names: string, fail: string, call: string, leave: 'leaveH' | 'leaveW'): string =>
-  on ? `\t\t${names} := ${fail}\n\t\tif row&${OP_ROW.lv} == 0 { ${names} = ${call} } else if ${enterGo()} { ${names} = p.${goLib(leave)}(${call}) }` : `\t\t${names} := ${call}`;
+const lvBinDeclGo = (recv: string, on: true | undefined, names: string, ty: LvTyGo, call: (a: string) => string, arg: string): string =>
+  on ? `\t\t${names} := ${ty === 'int32' ? 'int32(-1)' : failGo(ty)}\n\t\tif row&${OP_ROW.lv} == 0 { ${names} = ${call(arg)} } else { ${names} = ${lvOutGo(recv, ty, call, arg)} }` : `\t\t${names} := ${call(arg)}`;
 function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean, backOutside = true): string {
   // The cursor-only recognizers record what they call before the recognize helpers are printed (goLib).
   const own = `${lookFnsR(ir, ids, CURSOR_GO, true)}${sharedFnsR(ir, ids, CURSOR_GO, true)}${ir.rules.filter((r) => ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r as RdRule, ids, CURSOR_GO, ir) + '\n').join('')}${ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickFnGo(r, ids) + '\n').join('')}`;
@@ -1747,7 +1772,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     commitPrefix: (_i, conds) => commitGo(conds, `if pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)} {
 \t\tsave := p.pos; sb := len(p.scratch); nb := len(p.nodes); kb := len(p.kids)
 \t\tp.${goLib('pushLeaf')}(${ttIdOf(ar, '$operator')}, uint32(p.pos)); p.pos++
-${lvDeclGo(r.lv?.prefix, 'operand', 'int32(-1)', `p.bp_${r.name}(pbp.rbp)`, 'leaveH')}
+${lvDeclGo('engine', r.lv?.prefix, 'operand', 'int32', (a) => `p.bp_${r.name}(${a})`, 'pbp.rbp')}
 \t\tif operand >= 0 && pbp.tgt && ${T.lf('p.form')} != 0 { p.back(save); ${lost}; p.capped = false; return -1 }
 \t\tif operand >= 0 { p.scratch = append(p.scratch, operand); n := p.finish(${rid}, sb, int(t.Off), save); p.form = pbp.form; p.tail = true; p.capped = false; return n }
 \t\tp.back(save); ${lost}
@@ -1755,12 +1780,12 @@ ${lvDeclGo(r.lv?.prefix, 'operand', 'int32(-1)', `p.bp_${r.name}(pbp.rbp)`, 'lea
     get commitFail() { return fail(); },
     nudEnd: '}',
     commitSw: commitSwGo('t'),
-    steps: goSteps(ids, '', 'engine', ENGINE_GO),
+    steps: goSteps(ids, '', 'engine', ENGINE_GO, undefined, true),   // levels out of line (lvOutGo)
     nudGuard: (g, keyed) => guardCond(g, 't', keyed),
     nudLeaf: (i) => `{ p.${goLib('pushLeaf')}(uint8(t.Kid), uint32(p.pos)); p.pos++; best = p.finish(${rid}, sb, int(t.Off), save); ${won(i, T.fm(i), false, 'false')}; p.back(save) }`,
     tplCooked: `p.tplCooked(p.src, t, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
     nudTpl: (i, hole, ck) => `\tif t.Kid == ${kidOf(ids, '$templateHead')} {
-${lvDeclGo(r.lv?.nudTpl, 'node', 'int32(-1)', `p.matchTemplate${ck ? 'Ck' : ''}_${hole}()`, 'leaveH')}
+${lvDeclGo('engine', r.lv?.nudTpl, 'node', 'int32', () => `p.matchTemplate${ck ? 'Ck' : ''}_${hole}()`)}
 \t\tif node >= 0 && ${beatsGo(d, 'p.pos', i)} { p.scratch = append(p.scratch, node); best = p.finish(${rid}, sb, int(p.nodes[node].Offset), int(p.nodes[node].TokStart)); ${won(i, T.fm(i), false, 'false')} } else { ${lost} }
 \t\tp.back(save)
 \t}`,
@@ -1769,7 +1794,7 @@ ${lvDeclGo(r.lv?.nudTpl, 'node', 'int32(-1)', `p.matchTemplate${ck ? 'Ck' : ''}_
     // call, whatever another arm matched.
     nudPrefix: (i) => `\tif pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)} {
 \t\tp.${goLib('pushLeaf')}(${ttIdOf(ar, '$operator')}, uint32(p.pos)); p.pos++
-${lvDeclGo(r.lv?.prefix, 'operand', 'int32(-1)', `p.bp_${r.name}(pbp.rbp)`, 'leaveH')}
+${lvDeclGo('engine', r.lv?.prefix, 'operand', 'int32', (a) => `p.bp_${r.name}(${a})`, 'pbp.rbp')}
 \t\tif operand >= 0 && pbp.tgt && ${T.lf('p.form')} != 0 { p.back(save); ${lost}; p.capped = false; return -1 }
 \t\tif operand >= 0 && ${beatsGo(d, 'p.pos', i)} { p.scratch = append(p.scratch, operand); best = p.finish(${rid}, sb, int(t.Off), save); ${won(i, 'pbp.form', true, 'false')} } else { ${lost} }
 \t\tp.back(save)
@@ -1790,7 +1815,7 @@ ${kids.map((k) => `\t\tcase ${k}:
 \t\t}`,
     postfixTpl: (hole) => `
 \t\tif !tailClosed && t.Kid == ${kidOf(ids, '$templateHead')} {
-${lvDeclGo(r.lv?.postfixTpl, 'node', 'int32(-1)', `p.matchTemplate_${hole}()`, 'leaveH')}
+${lvDeclGo('engine', r.lv?.postfixTpl, 'node', 'int32', () => `p.matchTemplate_${hole}()`)}
 \t\t\tif node >= 0 { sb := len(p.scratch); p.scratch = append(p.scratch, left, node); left = ${fin}; form = ${T.tpl.form}; continue LedLoop }
 \t\t}`,
     postfixOp: `\t\tif row&${OP_ROW.bpMask << OP_ROW.postShift} != 0 && int((row >> ${OP_ROW.postShift}) & ${OP_ROW.bpMask}) > minBp && !tailClosed${r.postfixSameLine ? ' && !t.Nl' : ''} {
@@ -1804,7 +1829,7 @@ ${lvDeclGo(r.lv?.postfixTpl, 'node', 'int32(-1)', `p.matchTemplate_${hole}()`, '
 \t\tledSave := p.pos; sb := len(p.scratch)
 \t\tp.scratch = append(p.scratch, left); p.${goLib('pushLeaf')}(${ttIdOf(ar, '$operator')}, uint32(p.pos))
 \t\tp.pos += opN
-${lvBinDeclGo(r.lv?.binary, 'rhs', 'int32(-1)', `p.bp_${r.name}(infoRbp)`, 'leaveH')}
+${lvBinDeclGo('engine', r.lv?.binary, 'rhs', 'int32', (a) => `p.bp_${r.name}(${a})`, 'infoRbp')}
 \t\tif rhs < 0 { p.back(ledSave); p.scratch = p.scratch[:sb]; break }
 \t\tp.scratch = append(p.scratch, rhs)
 \t\tleft = ${fin}
@@ -2714,7 +2739,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan,
     commitPrefix: (_i, conds) => commitGo(conds, `if pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)} {
 \t\tsave := p.pos; sb := len(p.scratch); ${arenaCkpt()}
 \t\tp.${goLib('pushLeafW')}(${ttIdOf(ar, '$operator')}, uint32(p.pos), t.Off, t.End); p.pos++
-${lvDeclGo(r.lv?.prefix, 'operand, ook', 'spanned{}, false', `p.bpW_${r.name}(pbp.rbp)`, 'leaveW')}
+${lvDeclGo(recv, r.lv?.prefix, 'operand, ook', '(spanned, bool)', (a) => `p.bpW_${r.name}(${a})`, 'pbp.rbp')}
 \t\tif ook && pbp.tgt && ${T.lf('p.form')} != 0 { p.back(save); ${lost}; p.capped = false; return spanned{}, false }
 \t\tif ook { if operand.present { p.scratch = append(p.scratch, operand.h) }; n := p.finishW(${rid}, sb, p.offAt(save), save); p.form = pbp.form; p.tail = true; p.capped = false; return n, true }
 \t\tp.back(save); ${lost}
@@ -2722,19 +2747,19 @@ ${lvDeclGo(r.lv?.prefix, 'operand, ook', 'spanned{}, false', `p.bpW_${r.name}(pb
     get commitFail() { return fail(); },
     nudEnd: '}',
     commitSw: commitSwGo('t'),
-    steps: goSteps(ids, 'W', recv, ENGINE_GO_W, ar),
+    steps: goSteps(ids, 'W', recv, ENGINE_GO_W, ar, true),   // levels out of line (lvOutGo)
     nudGuard: (g, keyed) => guardCond(g, 't', keyed),
     nudLeaf: (i) => `{ p.${goLib('pushLeafW')}(uint16(t.Kid), uint32(p.pos), t.Off, t.End); p.pos++; best = p.finishW(${rid}, sb, int(t.Off), save); ${won(i, T.fm(i), false, 'false')}; p.back(save) }`,
     tplCooked: `p.tplCooked(p.src, t, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
     nudTpl: (i, hole, ck) => `\tif t.Kid == ${kidOf(ids, '$templateHead')} {
-${lvDeclGo(r.lv?.nudTpl, 'n, ok', 'spanned{}, false', `p.matchTemplate${ck ? 'Ck' : ''}W_${hole}()`, 'leaveW')}
+${lvDeclGo(recv, r.lv?.nudTpl, 'n, ok', '(spanned, bool)', () => `p.matchTemplate${ck ? 'Ck' : ''}W_${hole}()`)}
 \t\tif ok && ${beatsGo(d, 'p.pos', i)} { if n.present { p.scratch = append(p.scratch, n.h) }; best = p.finishW(${rid}, sb, int(n.off), int(n.tokStart)); ${won(i, T.fm(i), false, 'false')} } else { ${lost} }
 \t\tp.back(save)
 \t}`,
     nudSeq: (i, cond, tail, capped) => candGo(d, i, cond, `best = p.finishW(${rid}, sb, p.offAt(save), save); ${won(i, T.fm(i), tail, capGo(capped))}`, lost),
     nudPrefix: (i) => `\tif pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)} {
 \t\tp.${goLib('pushLeafW')}(${ttIdOf(ar, '$operator')}, uint32(p.pos), t.Off, t.End); p.pos++
-${lvDeclGo(r.lv?.prefix, 'operand, ook', 'spanned{}, false', `p.bpW_${r.name}(pbp.rbp)`, 'leaveW')}
+${lvDeclGo(recv, r.lv?.prefix, 'operand, ook', '(spanned, bool)', (a) => `p.bpW_${r.name}(${a})`, 'pbp.rbp')}
 \t\tif ook && pbp.tgt && ${T.lf('p.form')} != 0 { p.back(save); ${lost}; p.capped = false; return spanned{}, false }
 \t\tif ook && ${beatsGo(d, 'p.pos', i)} { if operand.present { p.scratch = append(p.scratch, operand.h) }; best = p.finishW(${rid}, sb, p.offAt(save), save); ${won(i, 'pbp.form', true, 'false')} } else { ${lost} }
 \t\tp.back(save)
@@ -2755,7 +2780,7 @@ ${kids.map((k) => `\t\tcase ${k}:
 \t\t}`,
     postfixTpl: (hole) => `
 \t\tif !tailClosed && t.Kid == ${kidOf(ids, '$templateHead')} {
-${lvDeclGo(r.lv?.postfixTpl, 'n, ok', 'spanned{}, false', `p.matchTemplateW_${hole}()`, 'leaveW')}
+${lvDeclGo(recv, r.lv?.postfixTpl, 'n, ok', '(spanned, bool)', () => `p.matchTemplateW_${hole}()`)}
 \t\t\tif ok {
 \t\t\t\tsb := len(p.scratch)
 \t\t\t\tif left.present { p.scratch = append(p.scratch, left.h) }
@@ -2774,7 +2799,7 @@ ${lvDeclGo(r.lv?.postfixTpl, 'n, ok', 'spanned{}, false', `p.matchTemplateW_${ho
 \t\tledSave := p.pos; sb := len(p.scratch)
 \t\tp.scratch = append(p.scratch, left.h); p.${goLib('pushLeafW')}(${ttIdOf(ar, '$operator')}, uint32(p.pos), t.Off, opEnd)
 \t\tp.pos += opN
-${lvBinDeclGo(r.lv?.binary, 'rhs, rok', 'spanned{}, false', `p.bpW_${r.name}(infoRbp)`, 'leaveW')}
+${lvBinDeclGo(recv, r.lv?.binary, 'rhs, rok', '(spanned, bool)', (a) => `p.bpW_${r.name}(${a})`, 'infoRbp')}
 \t\tif !rok { p.back(ledSave); p.scratch = p.scratch[:sb]; break }
 \t\tif rhs.present { p.scratch = append(p.scratch, rhs.h) }
 \t\tleft = ${fin}
@@ -4677,7 +4702,7 @@ export const goTarget = defineParserTarget({
     // A shape-building parser needs Lowering.shape, which this target does not have yet: refused.
     if (opts.shape) shared.shapeFamily(shared.shapePlan(opts.shape, ir));
     const ids = buildLexIdPlan(ir);
-    goLibUses = new Set();
+    goLibUses = new Set(); goLvFns = new Map();
     const lexText = opts.recovery ? goTotalParam(lexer(ir, ids, shared, true)) : lexer(ir, ids, shared, false);
     const ar = buildArenaIdPlan(ir, ids);
     ENTRY_SITES = hasEntrySites(ir);
