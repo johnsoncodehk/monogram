@@ -164,7 +164,7 @@ const JS_REST_LAST = {
 };
 // An object binding pattern's rest is `... BindingIdentifier` (13.3.3 BindingRestProperty), never a
 // pattern, in both grammars (tsc's parser reads a property name after `...`); an array binding
-// pattern's rest may be one (`var [...{a}] = b;` is in the lists).
+// pattern's rest may be one (`var [...{a}] = b;`: test262's valid dstr `ary-ptrn-rest-obj-*` files).
 const BINDING_REST_PROPERTY = {
   reject: ['var {...{a}} = b;', 'var {...[a]} = b;', 'function f({...{a}}) {}', 'for (const {...[a]} of b);'],
 };
