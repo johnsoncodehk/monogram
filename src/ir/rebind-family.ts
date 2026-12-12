@@ -10,9 +10,9 @@ import * as RB from './rebind.algo.gen.ts';
 // steps are its own, it keeps no greedy operand (memo off).
 const INTERP = { rbLed: 'riRbLed', rbLedIn: 'riRbLedIn', rbScanFrom: 'riRbScanFrom', rbStep: 'riRbStep', rbCapped: 'riRbCapped' };
 export const REBIND_EXTERNS: Fn[] = [RB.rbMark(), RB.rbReset(), RB.rbPos(), RB.rbTokLid()];
-export const RI_RB_LED: Fn[] = [RB.rbLed({ memo: false }, INTERP), RB.rbLedIn({ held: true, memo: false }, INTERP), RB.rbScanFrom({ held: true }, INTERP)];
+export const RI_RB_LED: Fn[] = [RB.rbLed({ held: true, memo: false }, INTERP), RB.rbLedIn({ held: true, memo: false }, INTERP), RB.rbScanFrom({ held: true }, INTERP)];
 // A native form's, with its memo's externs.
-const RB_LED: Fn[] = [RB.rbLed({ memo: true }), RB.rbLedIn({ held: false, memo: true }), RB.rbScanFrom({ held: false })];
+const RB_LED: Fn[] = [RB.rbLed({ held: false, memo: true }), RB.rbLedIn({ held: false, memo: true }), RB.rbScanFrom({ held: false })];
 export const RB_EXTERNS_NATIVE: Fn[] = [...REBIND_EXTERNS, RB.rbStep(), RB.rbCapped(), RB.rbmGet(), RB.rbmPut(), RB.rbmClear(), RB.rbTokN(), RB.rbCtx()];
 export const RB_EXTERNS_INTERP: Fn[] = [RB.rbCapped(INTERP)];
 export const rbBracketFn = (ids: LexIdPlan): Fn => RB.rbBracket(rebindBrackets(ids));

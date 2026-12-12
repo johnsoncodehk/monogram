@@ -128,6 +128,7 @@ export function rbScanFrom(led: int, sep: int, d: int, a0: int, a1: int, a2: int
 // @method
 export function rbLed(led: int, sep: int, d: int): bool {
   if (!rbStep(led, 0, d)) return false;
+  let ok: bool = false;
   if ($.memo) {
     if (rbmDepth === 0) {
       rbmEpoch = rbmEpoch + 1;
@@ -138,14 +139,14 @@ export function rbLed(led: int, sep: int, d: int): bool {
       rbmFull = rbTokN();
     }
     rbmDepth = rbmDepth + 1;
-    let ok: bool = rbLedIn(led, sep, d);
+    ok = rbLedIn(led, sep, d);
     rbmDepth = rbmDepth - 1;
-    return ok;
   }
-  return rbLedIn(led, sep, d);
+  if ($.held) ok = rbLedIn(led, sep, d);
+  return ok;
 }
 
-/* rbLed past its connector (inside its epoch with `memo`). Memo cell fields: 0 the epoch, 1 the
+/* rbLed past its connector (inside its epoch with `memo`; `held` and `memo` are the two instances). Memo cell fields: 0 the epoch, 1 the
    end g, 2 the run's folded extent, 3 its last peek, 4 the context word. */
 // @method
 export function rbLedIn(led: int, sep: int, d: int): bool {
