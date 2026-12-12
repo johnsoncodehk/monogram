@@ -123,20 +123,22 @@ export function arCompact(root: int): int {
    the native stack: each is a loop that holds the kid range it is in (s, e) in locals and pushes it on an explicit
    stack only when it enters a kid with kids of its own while kids remain after it (the dump also pushes the node it
    will close, always), so the stack holds at most two (three) ints per level of the tree. The stack is the
-   target's (wkLen / wkPush / wkPush2 / wkPop): a walk starts at the stack's length and leaves it there, so it runs on top of
-   a stack in use (a caller's parse scratch) and reuses its memory. */
+   target's, its top a local of the walk (t): a walk starts at the stack's length (wkLen), writes and reads its
+   slots at t (wkPut / wkPut2 / wkAt: the stack's length is not stored per push or pop) and gives the stack back at
+   that length (wkCut), so it runs on top of a stack in use (a caller's parse scratch) and reuses its memory. */
 // @method @reads
 export declare function wkLen(): int;
+// (x at slot t, the stack grown when it has no slot t)
 // @method
-export declare function wkPush(x: int): void;
-// (two pushed at once: a kid range, one capacity test)
+export declare function wkPut(t: int, x: int): void;
+// (x at slot t and y at t + 1: a kid range, one capacity test)
 // @method
-export declare function wkPush2(x: int, y: int): void;
+export declare function wkPut2(t: int, x: int, y: int): void;
+// @method @reads
+export declare function wkAt(t: int): int;
+// (the stack's length back to base, as the walk found it)
 // @method
-export declare function wkPop(): int;
-// (a kid range popped at once: [its start, its end])
-// @method
-export declare function wkPop2(): [int, int];
+export declare function wkCut(base: int): void;
 /* The reclaim rule's marks: node i marked (an old node the new tree holds), and whether it is. */
 // @method
 export declare function lvMark(i: int): void;
@@ -167,6 +169,7 @@ export function arLive(root: int, nb: int): [int, int] {
   let n: int = 1;
   let k: int = arKidCount(root);
   let base: int = wkLen();
+  let t: int = base;
   let s: int = arKidStart(root);
   let e: int = s + k;
   while (true) {
@@ -181,17 +184,23 @@ export function arLive(root: int, nb: int): [int, int] {
           n = n + 1;
           k = k + m;
           if (m > 0) {
-            if (s < e) wkPush2(s, e);
+            if (s < e) {
+              wkPut2(t, s, e);
+              t = t + 2;
+            }
             s = arKidStart(c);
             e = s + m;
           }
         }
       }
     }
-    if (wkLen() === base) return [n, k];
-    let [ps, pe] = wkPop2();
-    s = ps;
-    e = pe;
+    if (t === base) {
+      wkCut(base);
+      return [n, k];
+    }
+    t = t - 2;
+    s = wkAt(t);
+    e = wkAt(t + 1);
   }
 }
 
@@ -202,6 +211,7 @@ export function arLiveOld(root: int): [int, int] {
   let n: int = 1;
   let k: int = arKidCount(root);
   let base: int = wkLen();
+  let t: int = base;
   let s: int = arKidStart(root);
   let e: int = s + k;
   while (true) {
@@ -213,16 +223,22 @@ export function arLiveOld(root: int): [int, int] {
         n = n + 1;
         k = k + m;
         if (m > 0) {
-          if (s < e) wkPush2(s, e);
+          if (s < e) {
+            wkPut2(t, s, e);
+            t = t + 2;
+          }
           s = arKidStart(c);
           e = s + m;
         }
       }
     }
-    if (wkLen() === base) return [n, k];
-    let [ps, pe] = wkPop2();
-    s = ps;
-    e = pe;
+    if (t === base) {
+      wkCut(base);
+      return [n, k];
+    }
+    t = t - 2;
+    s = wkAt(t);
+    e = wkAt(t + 1);
   }
 }
 
@@ -232,6 +248,7 @@ export function arShift(h: int, byteDelta: int, tokDelta: int): int {
   if (h < 0) return arShiftLeaf(h, tokDelta);
   arShiftNode(h, byteDelta, tokDelta);
   let base: int = wkLen();
+  let t: int = base;
   let s: int = arKidStart(h);
   let e: int = s + arKidCount(h);
   while (true) {
@@ -246,16 +263,22 @@ export function arShift(h: int, byteDelta: int, tokDelta: int): int {
         let cs: int = arKidStart(c);
         arShiftNode(c, byteDelta, tokDelta);
         if (m > 0) {
-          if (s < e) wkPush2(s, e);
+          if (s < e) {
+            wkPut2(t, s, e);
+            t = t + 2;
+          }
           s = cs;
           e = cs + m;
         }
       }
     }
-    if (wkLen() === base) return h;
-    let [ps, pe] = wkPop2();
-    s = ps;
-    e = pe;
+    if (t === base) {
+      wkCut(base);
+      return h;
+    }
+    t = t - 2;
+    s = wkAt(t);
+    e = wkAt(t + 1);
   }
 }
 
@@ -264,6 +287,7 @@ export function arShift(h: int, byteDelta: int, tokDelta: int): int {
 export function arJson(root: int): void {
   jsOpen(root);
   let base: int = wkLen();
+  let t: int = base;
   let x: int = root;
   let s: int = arKidStart(root);
   let e: int = s + arKidCount(root);
@@ -277,21 +301,24 @@ export function arJson(root: int): void {
         jsLeaf(c);
       } else {
         jsOpen(c);
-        wkPush2(s, e);
-        wkPush(x);
+        wkPut2(t, s, e);
+        wkPut(t + 2, x);
+        t = t + 3;
         x = c;
         s = arKidStart(c);
         e = s + arKidCount(c);
       }
     } else {
       jsClose(x);
-      if (wkLen() === base) {
+      if (t === base) {
         open = false;
       } else {
-        x = wkPop();
-        e = wkPop();
-        s = wkPop();
+        t = t - 3;
+        s = wkAt(t);
+        e = wkAt(t + 1);
+        x = wkAt(t + 2);
       }
     }
   }
+  wkCut(base);
 }

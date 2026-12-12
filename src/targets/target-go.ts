@@ -3450,10 +3450,16 @@ type arenaWalk struct { nodes []Node; kids []int32; st *[]int32; m []uint64; tok
 ${SITES ? goTarget.shared.walkFamily('live', goWalkLowering()) : ''}
 ${goTarget.shared.walkFamily('shift', goWalkLowering())}
 ${goTarget.shared.walkFamily('json', goWalkLowering())}
-func (w *arenaWalk) wkPush(x int) { *w.st = append(*w.st, int32(x)) }
-func (w *arenaWalk) wkPush2(x, y int) { *w.st = append(*w.st, int32(x), int32(y)) }
-func (w *arenaWalk) wkPop() int { st := *w.st; x := st[len(st)-1]; *w.st = st[:len(st)-1]; return int(x) }
-func (w *arenaWalk) wkPop2() (int, int) { st := *w.st; n := len(st) - 2; x, y := st[n], st[n+1]; *w.st = st[:n]; return int(x), int(y) }
+// The walk's stack grown to hold slot n - 1: a new array with every slot of the old one (the owner's below its length,
+// the walk's above it), handed to the owner at its length unchanged (so the memory is kept for the next walk).
+//go:noinline
+func (w *arenaWalk) wkGrow(n int) []int32 {
+	old := *w.st
+	g := make([]int32, 2*n+32)
+	copy(g, old[:cap(old)])
+	*w.st = g[:len(old)]
+	return g
+}
 ${SITES ? `func (w *arenaWalk) lvMark(i int) { w.m[i>>6] |= 1 << (uint(i) & 63) }
 func (w *arenaWalk) lvMarked(i int) bool { return w.m[i>>6]>>(uint(i)&63)&1 != 0 }
 ` : ''}func (w *arenaWalk) arShiftLeaf(h, tokDelta int) int {
@@ -3530,17 +3536,29 @@ const goLit = (v: string): string => JSON.stringify(v).replace(/\ufeff/g, '\\uFE
 // instead of as arenaWalk methods (a Go codegen fact): Go's inliner leaves a NOP (an inline mark) for an inlined call
 // with no instruction of its own, up to five per visited node in a walk's inner loop (objdump), as many instructions
 // as the recursion's call cost. (The other externs are methods.)
+// The walk's stack is a local slice st, the owner's resliced to its capacity (each walk opens with it): a slot is
+// written and read at the walk's top t with no store or reload of the owner's length per push or pop (Go reloads a
+// slice reached through a pointer after every store); the owner's length is never changed, so wkCut is nothing.
 const GO_WALK_INLINE: Record<string, (a: string[]) => string> = {
   arKidStart: ([i]) => `int(w.nodes[${i}].KidStart)`,
   arKidCount: ([i]) => `int(w.nodes[${i}].KidCount)`,
   arKid: ([s]) => `int(w.kids[${s}])`,
   arKidSet: ([s, x]) => `w.kids[${s}] = int32(${x})`,
   wkLen: () => 'len(*w.st)',
+  wkPut: ([t, x]) => `if (${t}) >= len(st) { st = w.wkGrow((${t}) + 1) }; st[${t}] = int32(${x})`,
+  wkPut2: ([t, x, y]) => `if (${t})+1 >= len(st) { st = w.wkGrow((${t}) + 2) }; st[${t}] = int32(${x}); st[(${t})+1] = int32(${y})`,
+  wkAt: ([t]) => `int(st[${t}])`,
+  wkCut: () => '',
   arShiftNode: ([i, bd, td]) => `{ nd := &w.nodes[${i}]; nd.Offset = uint32(int32(nd.Offset) + int32(${bd})); nd.End = uint32(int32(nd.End) + int32(${bd})); nd.TokStart = uint32(int32(nd.TokStart) + int32(${td})); nd.TokEnd = uint32(int32(nd.TokEnd) + int32(${td})) }`,
 };
 const goWalkLowering = (): Lowering => {
   const L = goLoweringFor('w', 'arenaWalk');
-  return { ...L, expr: { ...L.expr, call: (name, args, method) => GO_WALK_INLINE[name]?.(args) ?? L.expr.call(name, args, method) } };
+  const open = 'st := (*w.st)[:cap(*w.st)]';
+  return {
+    ...L,
+    expr: { ...L.expr, call: (name, args, method) => GO_WALK_INLINE[name]?.(args) ?? L.expr.call(name, args, method) },
+    stmt: { ...L.stmt, fn: (f) => L.stmt.fn(f.body.some((l) => l.includes('st[')) ? { ...f, body: [open, ...f.body] } : f) },
+  };
 };
 const goLoweringFor = (rv: string, rt: string): Lowering => ({
   engine: (f) => `${rv}.${f}`,

@@ -2487,7 +2487,8 @@ fn should_reclaim_arena(nodes: &[Node], kids: &[i32], live: &Live, root: i32, ba
     let (n, k) = if live.of == root + 1 { (live.n, live.k) } else {
         // (the probe reads the builder, &self: its walk's stack is its own, once per parse afresh, on the native stack
         // up to PROBE_ST ints and on the heap only below that)
-        let (n, k) = ArenaRead { nodes, kids, st: [0; PROBE_ST], n: 0, spill: Vec::new() }.ar_live(root as isize, 0);
+        let mut spill = Vec::new();
+        let (n, k) = ArenaRead::new(nodes, kids, &mut spill, &mut []).ar_live(root as isize, 0);
         (n as usize, k as usize)
     };
     let lim = baseline.max(n);
@@ -2497,16 +2498,16 @@ fn should_reclaim_arena(nodes: &[Node], kids: &[i32], live: &Live, root: i32, ba
 // it): the kept counts become root's (the Go target's liveAfter, where the argument is stated). Counts kept for
 // another tree, or none (the first edit after a parse afresh), or a new tree that is a node of the old one: root
 // is walked. check: whether the moved counts equal the walk's.
-fn live_after_arena(nodes: &mut [Node], kids: &mut [i32], st: &mut Vec<i32>, live: &mut Live, old_root: i32, root: i32, nb: usize, check: bool) -> bool {
+fn live_after_arena(nodes: &[Node], kids: &[i32], st: &mut Vec<i32>, live: &mut Live, old_root: i32, root: i32, nb: usize, check: bool) -> bool {
     if root < 0 { return true; }
     if old_root < 0 || live.of != old_root + 1 || (root as usize) < nb {
-        let (n, k) = ArenaWalk { nodes, kids, st, m: &mut [] }.ar_live(root as isize, 0);
+        let (n, k) = ArenaRead::new(nodes, kids, st, &mut []).ar_live(root as isize, 0);
         live.n = n as usize; live.k = k as usize; live.of = root + 1;
         return true;
     }
     let words = (nb + 63) >> 6;
     if live.mark.len() < words { live.mark.resize(words, 0); }
-    let mut w = ArenaWalk { nodes, kids, st, m: &mut live.mark[..words] };
+    let mut w = ArenaRead::new(nodes, kids, st, &mut live.mark[..words]);
     let (n, k) = w.ar_live(root as isize, nb as isize);
     let (dn, dk) = w.ar_live_old(old_root as isize);
     for x in w.m.iter_mut() { *x = 0; }
@@ -2514,44 +2515,52 @@ fn live_after_arena(nodes: &mut [Node], kids: &mut [i32], st: &mut Vec<i32>, liv
     live.n = (live.n as isize + n - dn) as usize; live.k = (live.k as isize + k - dk) as usize; live.of = root + 1;
     match whole { Some((cn, ck)) => cn as usize == live.n && ck as usize == live.k, None => true }
 }
-/// A builder's arena read by the reclaim probe (&self): the whole count only (nothing below nb 0 is marked). Its walk's
-/// stack: the first PROBE_ST ints in st (on the native stack: no allocation for a tree up to about PROBE_ST / 2 levels
-/// deep), the rest in spill.
+/// A builder's arena as the reclaim rule's counts read it (src/ir/arena-family.ts arLive / arLiveOld: loops over an
+/// explicit stack, a tree being as deep as its text makes it), from the probe (Builder::should_reclaim, &self) and
+/// from live_after alike: the arena only read, the marks m. The walk's stack: its first PROBE_ST slots in st (on the
+/// native stack: the probe allocates nothing for a tree up to about PROBE_ST / 2 levels deep), the rest in spill above
+/// its length sb (the probe's own, empty; live_after's: the builder's workspace scratch, its memory reused).
 const PROBE_ST: usize = 128;
-struct ArenaRead<'a> { nodes: &'a [Node], kids: &'a [i32], st: [i32; PROBE_ST], n: usize, spill: Vec<i32> }
-impl ArenaRead<'_> {
-${shared.walkFamily('count').split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
+struct ArenaRead<'a> { nodes: &'a [Node], kids: &'a [i32], st: [i32; PROBE_ST], spill: &'a mut Vec<i32>, sb: usize, m: &'a mut [u64] }
+impl<'a> ArenaRead<'a> {
+    fn new(nodes: &'a [Node], kids: &'a [i32], spill: &'a mut Vec<i32>, m: &'a mut [u64]) -> Self {
+        let sb = spill.len();
+        ArenaRead { nodes, kids, st: [0; PROBE_ST], spill, sb, m }
+    }
+${shared.walkFamily('live').split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
+    // Its externs over the arena, the stack (slot t: in st below PROBE_ST, in spill from it; a walk's slots go in
+    // pairs from 0, and PROBE_ST is even, so a pair is never split) and the marks.
     #[inline(always)] fn ar_kid_start(&self, i: isize) -> isize { self.nodes[i as usize].kid_start as isize }
     #[inline(always)] fn ar_kid_count(&self, i: isize) -> isize { self.nodes[i as usize].kid_count as isize }
     #[inline(always)] fn ar_kid(&self, s: isize) -> isize { self.kids[s as usize] as isize }
-    #[inline(always)] fn wk_len(&self) -> isize { self.n as isize }
-    #[inline(always)] fn wk_push2(&mut self, x: isize, y: isize) {
-        if self.n + 2 <= PROBE_ST { self.st[self.n] = x as i32; self.st[self.n + 1] = y as i32; } else { self.spill.extend_from_slice(&[x as i32, y as i32]); }
-        self.n += 2;
+    #[inline(always)] fn wk_len(&self) -> isize { 0 }
+    #[inline(always)] fn wk_put2(&mut self, t: isize, x: isize, y: isize) {
+        let t = t as usize;
+        if t + 2 <= PROBE_ST { self.st[t] = x as i32; self.st[t + 1] = y as i32; } else { self.spill.truncate(self.sb + t - PROBE_ST); self.spill.extend_from_slice(&[x as i32, y as i32]); }
     }
-    #[inline(always)] fn wk_pop2(&mut self) -> (isize, isize) {
-        self.n -= 2;
-        if self.n + 2 <= PROBE_ST { (self.st[self.n] as isize, self.st[self.n + 1] as isize) } else { let y = self.spill.pop().unwrap(); (self.spill.pop().unwrap() as isize, y as isize) }
+    #[inline(always)] fn wk_at(&self, t: isize) -> isize {
+        let t = t as usize;
+        (if t < PROBE_ST { self.st[t] } else { self.spill[self.sb + t - PROBE_ST] }) as isize
     }
-    fn lv_mark(&mut self, _i: isize) { unreachable!("the probe marks nothing") }
+    #[inline(always)] fn wk_cut(&mut self, _base: isize) { self.spill.truncate(self.sb); }
+    #[inline(always)] fn lv_mark(&mut self, i: isize) { self.m[i as usize >> 6] |= 1u64 << (i as usize & 63); }
+    #[inline(always)] fn lv_marked(&self, i: isize) -> bool { self.m[i as usize >> 6] >> (i as usize & 63) & 1 != 0 }
 }
-/// A builder's arena as the walks over a finished tree read it (src/ir/arena-family.ts: loops over an explicit stack,
-/// a tree being as deep as its text makes it): the stack st (the builder's workspace scratch, which the document
-/// hands the parse's: its memory reused) and the reclaim rule's marks m.
-struct ArenaWalk<'a> { nodes: &'a mut [Node], kids: &'a mut [i32], st: &'a mut Vec<i32>, m: &'a mut [u64] }
+/// A builder's arena as the move of an adopted subtree writes it (src/ir/arena-family.ts arShift: a loop over an
+/// explicit stack): the stack st (the builder's workspace scratch, which the document hands the parse's: its memory
+/// reused), written at the walk's top t and given back at its length.
+struct ArenaWalk<'a> { nodes: &'a mut [Node], kids: &'a mut [i32], st: &'a mut Vec<i32> }
 impl ArenaWalk<'_> {
-${shared.walkFamily('live').split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
 ${shared.walkFamily('shift').split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
-    // Its externs over the builder's arena, its stack and the marks.
+    // Its externs over the builder's arena and its stack.
     #[inline(always)] fn ar_kid_start(&self, i: isize) -> isize { self.nodes[i as usize].kid_start as isize }
     #[inline(always)] fn ar_kid_count(&self, i: isize) -> isize { self.nodes[i as usize].kid_count as isize }
     #[inline(always)] fn ar_kid(&self, s: isize) -> isize { self.kids[s as usize] as isize }
     #[inline(always)] fn ar_kid_set(&mut self, s: isize, x: isize) { self.kids[s as usize] = x as i32; }
     #[inline(always)] fn wk_len(&self) -> isize { self.st.len() as isize }
-    #[inline(always)] fn wk_push2(&mut self, x: isize, y: isize) { self.st.extend_from_slice(&[x as i32, y as i32]); }
-    #[inline(always)] fn wk_pop2(&mut self) -> (isize, isize) { let n = self.st.len() - 2; let r = (self.st[n] as isize, self.st[n + 1] as isize); self.st.truncate(n); r }
-    #[inline(always)] fn lv_mark(&mut self, i: isize) { self.m[i as usize >> 6] |= 1u64 << (i as usize & 63); }
-    #[inline(always)] fn lv_marked(&self, i: isize) -> bool { self.m[i as usize >> 6] >> (i as usize & 63) & 1 != 0 }
+    #[inline(always)] fn wk_put2(&mut self, t: isize, x: isize, y: isize) { wk_put2(self.st, t, x, y) }
+    #[inline(always)] fn wk_at(&self, t: isize) -> isize { self.st[t as usize] as isize }
+    #[inline(always)] fn wk_cut(&mut self, base: isize) { self.st.truncate(base as usize); }
     #[inline(always)] fn ar_shift_node(&mut self, i: isize, byte_delta: isize, tok_delta: isize) {
         let nd = &mut self.nodes[i as usize];
         nd.offset = (nd.offset as isize + byte_delta) as u32;
@@ -3126,7 +3135,7 @@ impl Builder for CstBuilder {
     fn dummy_h() -> i32 { 0 }
 ${api ? `    #[inline(always)]
     fn shift(&mut self, h: i32, byte_delta: isize, tok_delta: isize) -> i32 {
-        ArenaWalk { nodes: &mut self.nodes, kids: &mut self.kids, st: &mut self.ws.scratch, m: &mut [] }.ar_shift(h as isize, byte_delta, tok_delta) as i32
+        ArenaWalk { nodes: &mut self.nodes, kids: &mut self.kids, st: &mut self.ws.scratch }.ar_shift(h as isize, byte_delta, tok_delta) as i32
     }
     #[inline(always)]
     fn should_reclaim(&self, root: i32, baseline: usize) -> bool {
@@ -3134,7 +3143,7 @@ ${api ? `    #[inline(always)]
     }
     #[inline(always)]
     fn live_after(&mut self, old_root: i32, root: i32, nb: usize, check: bool) -> bool {
-        live_after_arena(&mut self.nodes, &mut self.kids, &mut self.ws.scratch, &mut self.live, old_root, root, nb, check)
+        live_after_arena(&self.nodes, &self.kids, &mut self.ws.scratch, &mut self.live, old_root, root, nb, check)
     }
     fn compact(&mut self, root: i32, tb: &[i32], th: &mut [i32]) -> Option<i32> {
         Some(Compact { nodes: &mut self.nodes, kids: &mut self.kids, live: &mut self.live, tb, th, fwd: Vec::new() }.ar_compact(root as isize) as i32)
@@ -3159,7 +3168,7 @@ ${api ? `    #[inline(always)]
 ` : `${sitesRs() ? `    // Reuse sites: a node the document adopts is moved in place (its handle stays).
     #[inline(always)]
     fn shift(&mut self, h: i32, byte_delta: isize, tok_delta: isize) -> i32 {
-        ArenaWalk { nodes: &mut self.nodes, kids: &mut self.kids, st: &mut self.ws.scratch, m: &mut [] }.ar_shift(h as isize, byte_delta, tok_delta) as i32
+        ArenaWalk { nodes: &mut self.nodes, kids: &mut self.kids, st: &mut self.ws.scratch }.ar_shift(h as isize, byte_delta, tok_delta) as i32
     }
     #[inline(always)]
     fn should_reclaim(&self, root: i32, baseline: usize) -> bool {
@@ -3167,7 +3176,7 @@ ${api ? `    #[inline(always)]
     }
     #[inline(always)]
     fn live_after(&mut self, old_root: i32, root: i32, nb: usize, check: bool) -> bool {
-        live_after_arena(&mut self.nodes, &mut self.kids, &mut self.ws.scratch, &mut self.live, old_root, root, nb, check)
+        live_after_arena(&self.nodes, &self.kids, &mut self.ws.scratch, &mut self.live, old_root, root, nb, check)
     }
     fn compact(&mut self, root: i32, tb: &[i32], th: &mut [i32]) -> Option<i32> {
         Some(Compact { nodes: &mut self.nodes, kids: &mut self.kids, live: &mut self.live, tb, th, fwd: Vec::new() }.ar_compact(root as isize) as i32)
@@ -4149,6 +4158,13 @@ ${emitParserMachine(ir, ids, ar, shapeB, shared, recovery)}${hasRebind(ir) ? sha
 fn write_json_arena(nodes: &[Node], kids: &[i32], toks: &[Tok], id: i32, out: &mut String) {
     JsonWalk { nodes, kids, toks, out, st: Vec::new() }.ar_json(id as isize);
 }
+/// A walk's stack: x at slot t and y at t + 1 (a kid range), the stack's length raised to hold them (a walk writes its
+/// slots at its top t, which a pop lowers without the length; wk_cut gives the length back).
+#[inline(always)]
+fn wk_put2(st: &mut Vec<i32>, t: isize, x: isize, y: isize) {
+    let t = t as usize;
+    if t + 2 <= st.len() { st[t] = x as i32; st[t + 1] = y as i32; } else { st.truncate(t); st.extend_from_slice(&[x as i32, y as i32]); }
+}
 /// An arena as the JSON dump reads it, its stack its own (the dump makes a string: not a keystroke's path).
 struct JsonWalk<'a> { nodes: &'a [Node], kids: &'a [i32], toks: &'a [Tok], out: &'a mut String, st: Vec<i32> }
 impl JsonWalk<'_> {
@@ -4157,9 +4173,10 @@ ${shared.walkFamily('json').split('\n').map((l) => (l ? `    ${l}` : l)).join('\
     #[inline(always)] fn ar_kid_count(&self, i: isize) -> isize { self.nodes[i as usize].kid_count as isize }
     #[inline(always)] fn ar_kid(&self, s: isize) -> isize { self.kids[s as usize] as isize }
     #[inline(always)] fn wk_len(&self) -> isize { self.st.len() as isize }
-    #[inline(always)] fn wk_push(&mut self, x: isize) { self.st.push(x as i32); }
-    #[inline(always)] fn wk_push2(&mut self, x: isize, y: isize) { self.st.extend_from_slice(&[x as i32, y as i32]); }
-    #[inline(always)] fn wk_pop(&mut self) -> isize { self.st.pop().unwrap() as isize }
+    #[inline(always)] fn wk_put(&mut self, t: isize, x: isize) { let t = t as usize; self.st.truncate(t); self.st.push(x as i32); }
+    #[inline(always)] fn wk_put2(&mut self, t: isize, x: isize, y: isize) { wk_put2(&mut self.st, t, x, y) }
+    #[inline(always)] fn wk_at(&self, t: isize) -> isize { self.st[t as usize] as isize }
+    #[inline(always)] fn wk_cut(&mut self, base: isize) { self.st.truncate(base as usize); }
     fn js_open(&mut self, i: isize) { self.out.push_str(&format!("{{\\"rule\\":\\"{}\\",\\"children\\":[", RULE_NAMES[self.nodes[i as usize].rule_id as usize])); }
     fn js_leaf(&mut self, h: isize) {
         let (ti, tt) = decode_leaf(h as i32);
