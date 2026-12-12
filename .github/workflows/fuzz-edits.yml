@@ -20,13 +20,15 @@ name: fuzz edits
 # edits per edit, L the session's length). The first group of each day is the edit-gate grammars that
 # the TypeScript job also runs every night; the second is the other grammars of test/portable-cases.ts,
 # fuzzed only here:
-#   Sun sfc yaml textdialect-dir;                       richtokens altjs wordjs nudjs patterncalc
-#   Mon javascript calc regexjs;                        postjs ledexitjs seqjs patterncast
-#   Tue typescript adjjs tagtokdialect;                 sljs ledjs typeprec patterndemand
-#   Wed typescriptreact sitemoves elementdialect;       noinjs longestjs guardjs patterndemandeager
+#   Sun sfc yaml textdialect-dir;                       richtokens altjs wordjs patterncalc
+#   Mon javascript calc regexjs textdialect-text;       postjs ledexitjs patterncast
+#   Tue typescript adjjs tagtokdialect;                 sljs ledjs typeprec patterndemand seqjs arrowjs
+#   Wed typescriptreact sitemoves elementdialect;       noinjs longestjs guardjs patterndemandeager nudjs
 #   Thu javascriptreact templatejs textdialect;         lookrec lidshapes unilits startargets
 #   Fri html envspec textdialect-tagstart indententries; xidjs cappedcalc anchortokens minijs emptyentry
-#   Sat vuetpl vuesfc envtpl textdialect-text;          arrowjs wholeentry nestedentry prattentry indentframe
+#   Sat vuetpl vuesfc envtpl;                           wholeentry nestedentry prattentry indentframe
+# The days are balanced by measured cost (runs 48921744565 ... 48921763575, 4 cores: from 0.4 min for
+# emptyentry to 16.6 min for textdialect, 231 min a week in all): about 31 to 35 minutes of the job's 60 a day.
 # (patterncalc, patterncast, patterndemand, patterndemandeager, startargets declare target contexts: no
 # total document, the strict one only.) On demand the input `native_day` (0 = Sunday ... 6) runs that
 # day's subset the same way.
@@ -144,13 +146,13 @@ jobs:
           seed=${IN_SEED:-$(date -u +%Y%m%d)}
           day=${IN_DAY:-$(date -u +%w)}
           case "$seed" in ''|*[!0-9]*) echo "not a number: $seed"; exit 1;; esac
-          case "$day" in 0) g=sfc,yaml,textdialect-dir,richtokens,altjs,wordjs,nudjs,patterncalc;;
-            1) g=javascript,calc,regexjs,postjs,ledexitjs,seqjs,patterncast;;
-            2) g=typescript,adjjs,tagtokdialect,sljs,ledjs,typeprec,patterndemand;;
-            3) g=typescriptreact,sitemoves,elementdialect,noinjs,longestjs,guardjs,patterndemandeager;;
+          case "$day" in 0) g=sfc,yaml,textdialect-dir,richtokens,altjs,wordjs,patterncalc;;
+            1) g=javascript,calc,regexjs,textdialect-text,postjs,ledexitjs,patterncast;;
+            2) g=typescript,adjjs,tagtokdialect,sljs,ledjs,typeprec,patterndemand,seqjs,arrowjs;;
+            3) g=typescriptreact,sitemoves,elementdialect,noinjs,longestjs,guardjs,patterndemandeager,nudjs;;
             4) g=javascriptreact,templatejs,textdialect,lookrec,lidshapes,unilits,startargets;;
             5) g=html,envspec,textdialect-tagstart,indententries,xidjs,cappedcalc,anchortokens,minijs,emptyentry;;
-            6) g=vuetpl,vuesfc,envtpl,textdialect-text,arrowjs,wholeentry,nestedentry,prattentry,indentframe;;
+            6) g=vuetpl,vuesfc,envtpl,wholeentry,nestedentry,prattentry,indentframe;;
             *) echo "native_day: 0 to 6"; exit 1;; esac
           args=(--seed="$seed" --edits=40000 --seconds=40 --mode=both --grammars="$g" --targets=go,rust)
           echo "day $day; node test/fuzz-edits.ts ${args[*]}"
