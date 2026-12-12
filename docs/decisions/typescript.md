@@ -11,7 +11,7 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | rule alternatives | 21 | 3 | 4 | 0 | 14 | 18 |
 | NUD arms | 5 | 0 | 0 | 0 | 5 | 5 |
 | LED connectors | 5 | 3 | 0 | 2 | 0 | 4 |
-| inline choice | 490 | 215 | 0 | 275 | 0 | 272 |
+| inline choice | 491 | 215 | 0 | 276 | 0 | 272 |
 | star | 139 | 132 | 0 | 7 | 0 | 47 |
 | opt | 312 | 270 | 0 | 42 | 0 | 137 |
 | sep | 129 | 19 | 0 | 110 | 0 | 0 |
@@ -1272,6 +1272,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - two tokens (SECOND): dash (#1) only before BigInt|BinaryNumber|HexNumber|Number|OctalNumber; paren (#2) only before '!'|'&'|'('|')'|'*'|'-'|…31
 - one token, no mark: 1 inline choice
 - TypeStart / seq: `alt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident \| 'void…`: by attempt
+- TypeStart / seq: `alt(Template \| $templateHead)`: by attempt
 - TypeStart / paren: `alt(')' \| PrivateField \| '@' \| Decorator \| 'const' \| 'd…`: by attempt
 
 ### Program
