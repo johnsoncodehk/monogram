@@ -833,12 +833,13 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
   // (the `sameLine` step, or a lookahead whose body is that step alone: a token follows on the same line; S1 1, or 0
   // for the negated lookahead. A gap test: a token supplied before a real one sits after the same gap, so it leaves no
   // window. At the end of input there is no gap: a token supplied there sits on the last token's line, so the negated
-  // test, which passes there for want of a token, leaves the window of that position: riEndWin. `do x` ends `x` by
-  // ASI at the end of input; a 'while' supplied there would be `do x while …`, which has no ASI)
-  op(REC_S_SAMELINE, [let_('ok', eq(and(ge(call('enPeekKid'), n(0)), not(call('enPeekNl'))), eq(S1, n(1))), 'bool'), ret(call('riEndWin', v('ok')))]),
+  // test, which passes there for want of a token, leaves a window at that position (riEndWin; S2 the token set its
+  // choice keeps there, parser-ir.ts endKeep). `do x` ends `x` by ASI at the end of input: a 'while' supplied there
+  // would be `do x while …`, which has no ASI; a '}' (`{ x`) is asi's other arm, and is kept)
+  op(REC_S_SAMELINE, [let_('ok', eq(and(ge(call('enPeekKid'), n(0)), not(call('enPeekNl'))), eq(S1, n(1))), 'bool'), ret(call('riEndWin', v('ok'), S2))]),
   // (the `sameLine` step with a token flag: a token follows that does not carry it; S2 the polarity, as above; a token
-  // supplied at the end of input carries no flag, so the negated test is sealed there as well)
-  ...(flags ? [op(REC_S_FLAG, [let_('ok', eq(and(ge(call('enPeekKid'), n(0)), not(call('enPeekFl', S1))), eq(S2, n(1))), 'bool'), ret(call('riEndWin', v('ok')))])] : []),
+  // supplied at the end of input carries no flag, so the negated test keeps no token there)
+  ...(flags ? [op(REC_S_FLAG, [let_('ok', eq(and(ge(call('enPeekKid'), n(0)), not(call('enPeekFl', S1))), eq(S2, n(1))), 'bool'), ret(call('riEndWin', v('ok'), n(-1)))])] : []),
   // (the `adjacent` step: the next token begins where the one before it ended)
   ...(adjacent ? [op(REC_S_ADJ, [ret(call('enAdjacent'))])] : []),
   // (the `follow` step: the token after the matching close begins what the candidate needs there,
@@ -1320,10 +1321,13 @@ const riRep = method('riRep', [['p', 'int']], ['bool'], [
 const riWin = method('riWin', [['lo', 'int'], ['hi', 'int']], [], [
   if_(call('riBarIn', v('lo'), add(v('hi'), n(1))), [run('enRmPush', n(RK_WIN)), run('enRmPush', v('lo')), run('enRmPush', v('hi'))]),
 ]);
-// A next-token test's verdict ok (REC_S_SAMELINE, REC_S_FLAG), passed with no token left: the window of the end of
-// input, so no token is supplied where the test read none.
-const riEndWin = method('riEndWin', [['ok', 'bool']], ['bool'], [
-  if_(and(v('ok'), lt(call('enPeekKid'), n(0))), [run('riWin', call('enPos'), add(call('enPos'), n(1)))]),
+// A next-token test's verdict ok (REC_S_SAMELINE, REC_S_FLAG), passed with no token left: a window at the end of
+// input, so a token supplied there is one the test's choice keeps: of token set keep (a token-set test's window,
+// riWinSet), or none (keep -1: riWin over that position).
+const riEndWin = method('riEndWin', [['ok', 'bool'], ['keep', 'int']], ['bool'], [
+  if_(and(v('ok'), lt(call('enPeekKid'), n(0))), [
+    if_(ge(v('keep'), n(0)), [run('riWinSet', call('enPos'), n(RK_SET), add(add(v('keep'), v('keep')), n(1)))], [run('riWin', call('enPos'), add(call('enPos'), n(1)))]),
+  ]),
   ret(v('ok')),
 ]);
 // A passed token-set test at token p (kind RK_SET / RK_SETCTX, arg as the layout says): its window,

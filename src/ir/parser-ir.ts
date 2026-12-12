@@ -4427,6 +4427,19 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   };
   const shared = new Map<number, number>();
   const list = (steps: Step[]): number => { const offs = steps.map(step); return emit([offs.length, ...offs.map(ref)]); };
+  // A choice's arm that is the negated gap test alone (`asi()`'s `not(sameLine)`), passed at the end of input, holds
+  // there for want of a token; a token supplied there keeps the choice's verdict only where a later arm passes on it
+  // without consuming it (asi's `not(not('}'))`). Its REC_S_SAMELINE carries that arm's token set (recovery-family.ts
+  // riEndWin), when every later arm is one positive token-set test and there is one; else -1: no token kept.
+  // null: the arm is not that test alone.
+  const endKeep = (b: Step[], later: Step[][]): number | null => {
+    const x = b.length === 1 ? b[0]! : null;
+    if (x === null || x.t !== 'look' || x.is || ('share' in x && x.share !== undefined)) return null;
+    const body = ir.lookaheads[x.id]!;
+    if (body.length !== 1 || body[0]!.t !== 'sameLine' || body[0]!.flag !== undefined) return null;
+    const sets = later.map((a) => (a.length === 1 && a[0]!.t === 'ahead' && a[0]!.is ? a[0]!.set : null));
+    return sets.length === 1 && sets[0] !== null ? sets[0]! : -1;
+  };
   function step(s: Step): number {
     const sh = 'share' in s ? s.share : undefined;
     if (sh !== undefined) {
@@ -4447,18 +4460,19 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
         const n = s.branches.length, fs = s.firsts ?? [];
         const arms = s.branches.map((b, i): Cell[] => {
           const f = fs[i] ?? null;
-          return [ref(s.predictive || isFirstGuardable(f, n) ? firstSig(f) : -1), ref(list(b))];
+          const keep = endKeep(b, s.branches.slice(i + 1));
+          return [ref(s.predictive || isFirstGuardable(f, n) ? firstSig(f) : -1), ref(keep === null ? list(b) : emit([1, ref(emit([REC_S_SAMELINE, 0, keep]))]))];
         });
         return emit([REC_S_ALT, s.predictive ? 1 : 0, n, ...arms.flat()]);
       }
       // (a body that is one `sameLine` step reads no token, only the gap before the next one, which a token supplied
       // there keeps: it is that gap test, with the polarity, and leaves no window, as the step itself leaves none)
       case 'look': { const b = ir.lookaheads[s.id]!; const g = b.length === 1 && b[0]!.t === 'sameLine' ? b[0] : null;
-        return g !== null && g.t === 'sameLine' ? emit(g.flag === undefined ? [REC_S_SAMELINE, s.is ? 1 : 0] : [REC_S_FLAG, g.flag, s.is ? 1 : 0]) : emit([REC_S_LOOK, s.id, s.is ? 1 : 0]); }
+        return g !== null && g.t === 'sameLine' ? emit(g.flag === undefined ? [REC_S_SAMELINE, s.is ? 1 : 0, -1] : [REC_S_FLAG, g.flag, s.is ? 1 : 0]) : emit([REC_S_LOOK, s.id, s.is ? 1 : 0]); }
       case 'ahead': return emit([REC_S_AHEAD, s.set, s.is ? 1 : 0]);
       case 'aheadCtx': return emit([REC_S_AHEADCTX, s.set, s.is ? 1 : 0]);
       case 'seq': { const b = list(s.steps); return emit([REC_S_SEQ, ref(b)]); }
-      case 'sameLine': return emit(s.flag === undefined ? [REC_S_SAMELINE, 1] : [REC_S_FLAG, s.flag, 1]);
+      case 'sameLine': return emit(s.flag === undefined ? [REC_S_SAMELINE, 1, -1] : [REC_S_FLAG, s.flag, 1]);
       case 'adjacent': return emit([REC_S_ADJ]);
       case 'when': return emit([REC_S_WHEN, s.mask, s.val]);
       case 'assignTarget': throw new Error('portable recovery: unreachable (recoveryTables refuses target contexts)');
