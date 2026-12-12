@@ -1154,6 +1154,10 @@ export default defineGrammar({
     // the heritage's `.b` on the base `a`; the interpreter's NewTarget takes it (longest match), and
     // the heritage's tails are for a call's or class expression's result (`extends f().b`).
     ['new_target', 'class_heritage'],
+    // A StatementList's Declaration (functions, classes) and the program's Decl (the same, and the
+    // module items) begin alike, and `export default class {}` / `@dec class` then `(` meet the
+    // class expression (test/collect-conflicts.ts, lane job 49023204679).
+    ['declaration', 'decl'], ['expr', 'declaration', 'decl'], ['expr', 'declaration'],
     // The Statement rule (a sub-statement; one kind of list item, Stmt): where Stmt's tuples met a
     // statement form, Statement's meet it now (`{ a:` is a block's label or an object's key;
     // guessed without the CLI: owed a `node test/collect-conflicts.ts` run).
