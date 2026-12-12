@@ -454,7 +454,13 @@ const riCand = method('riCand', [['r', 'int'], ['sb', 'int'], ['save', 'int'], [
   let_('win', fls, 'bool'),
   if_(v('ok'), [
     let_('e', call('enPos')),
-    set('win', or(gt(v('e'), fld(v('best'), 'pos')), and(eq(v('e'), fld(v('best'), 'pos')), gt(fld(v('best'), 'won'), n(0)), lt(call('riRepN', v('x'), call('enRmLen')), call('riRepN', fld(v('best'), 'h0'), v('x')))))),
+    let_('rn', call('riRepN', v('x'), call('enRmLen'))),
+    let_('rb', call('riRepN', fld(v('best'), 'h0'), v('x'))),
+    let_('lb', call('riRepLast', fld(v('best'), 'h0'), v('x'))),
+    // (a tie of end and repairs: the candidate whose zero-width repair lies later, at the failure that
+    // placed the bar rather than before it, wins: `<aA>` at the end of input takes the end tag the
+    // failure asks for, not a self-closing `/` before the `>`; otherwise the earlier-declared one)
+    set('win', or(gt(v('e'), fld(v('best'), 'pos')), and(eq(v('e'), fld(v('best'), 'pos')), gt(fld(v('best'), 'won'), n(0)), or(lt(v('rn'), v('rb')), and(eq(v('rn'), v('rb')), ge(v('lb'), n(0)), gt(call('riRepLast', v('x'), call('enRmLen')), v('lb'))))))),
   ]),
   if_(v('win'), [
     run('enRowsDown', fld(v('best'), 't0'), call('enMarkTn', v('k'))),
@@ -1365,6 +1371,18 @@ const riRepN = method('riRepN', [['a', 'int'], ['b', 'int']], ['int'], [
   while_(lt(v('i'), v('b')), [if_(lt(call('enRm', v('i')), n(RK_WIN)), [inc('c')]), inc('i', n(3))]),
   ret(v('c')),
 ]);
+// The text offset of the last zero-width repair (a supplied literal, token or operand: its node's
+// offset) in repair-memory cells [a, b); -1: none (a skip records tokens, not an offset).
+const riRepLast = method('riRepLast', [['a', 'int'], ['b', 'int']], ['int'], [
+  let_('m', n(-1)),
+  let_('i', v('a')),
+  while_(lt(v('i'), v('b')), [
+    let_('kd', call('enRm', v('i'))),
+    if_(and(lt(v('kd'), n(RK_WIN)), ne(v('kd'), n(DK_SKIP)), gt(call('enRm', add(v('i'), n(1))), v('m'))), [set('m', call('enRm', add(v('i'), n(1))))]),
+    inc('i', n(3)),
+  ]),
+  ret(v('m')),
+]);
 // The windows dropped from the repair memory (the repairs keep their order).
 const riWinDrop = method('riWinDrop', [], [], [
   let_('j', n(RM_DIAGS)),
@@ -2072,7 +2090,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1): Fn[] {
   return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole, measure), ...(measure ? [riRuleInOf(whole, 'riRuleIn'), riMoOpen, riMeasure, riMoWin, riMoFind, riMoKeep, riMoReplay, riMemoOf(verify), ...(verify ? [riMoCheck] : [])] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
-    riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKept, riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...(measure ? MEMO_EXTERNS : []), ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
+    riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKept, riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...(measure ? MEMO_EXTERNS : []), ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 
