@@ -1,7 +1,7 @@
 import {
   rule, defineGrammar, left, right,
   op, prefix, postfix, sameLine,
-  sep, opt, many, many1, alt, not, treeSitterRelax, capExpr, atLevel, when, notLeftLeaf, withHoles, cooked,
+  sep, opt, many, many1, alt, not, ctx, treeSitterRelax, capExpr, atLevel, when, notLeftLeaf, withHoles, cooked,
   arm, field,
   type Element,
 } from './src/api.ts';
@@ -105,6 +105,18 @@ const DecoratorExpr = rule(() => [
 // are left out.
 const typeFnParam = () => treeSitterRelax(Param, [opt('...'), alt(Ident, BindingPattern), opt('?'), opt(':', Type)], 'type_fn_param');
 
+// tsc's DisallowConditionalTypes context (`noCondType`): a conditional type's `extends` type and an
+// `infer` constraint are read with it set, and there a conditional type does not begin
+// (`A extends B extends C ? D : E ? F : G` has no parse) and an `infer U extends C` takes no `? X : Y`.
+// It is cleared where tsc reads a type with allowConditionalTypesAnd: a return type, a
+// conditional's branches, and inside every type that is no type operator (parseTypeOperatorOrHigher
+// reads the others so: brackets, braces, type arguments, a template's holes, ...). Everything else
+// copies it, as tsc's context flags do: a union's constituents, a type operator's operand, a
+// function type's type parameters and parameters.
+const tsParams = { ...jsParams, noCondType: false } as const;
+const condTypes = (...items: Element[]) => ctx({ noCondType: false }, ...items);
+const noCondTypes = (...items: Element[]) => ctx({ noCondType: true }, ...items);
+
 // tsc's isStartOfType: whether the token here can begin a type, read from the tokens alone. It is
 // what decides a `T?` (parsePostfixTypeOrHigher): before a type start the `?` is a conditional
 // type's (or, after `as T`, the expression's), elsewhere it is the postfix nullable. A type
@@ -132,7 +144,11 @@ const Type = rule($ => {
   // 1`, `new (@a x) => 1`, `(x, @a y) => 1`).
   // (tree-sitter renders no lookahead, so it keeps the one shape `<T>?(`.)
   const fnHead = (lead: Element[]) => [...(lead.length ? [treeSitterRelax(alt([TypeParams, '('], ['(', ...lead]), [opt(TypeParams), '('])] : [opt(TypeParams), '(']), sep(typeFnParam(), ','), ')', '=>', ReturnType];
-  const fnType = fnHead([not([many(paramMods.any), alt('@', Decorator)])]);
+  // A function or constructor type is read where a whole type is (tsc's parseType tries it before
+  // parseUnionTypeOrHigher): capped below `|`, it is no constituent of a union or intersection and
+  // no type operator's operand (`A | () => B`, `& new () => B`, `keyof () => B` have no parse; tsc
+  // reports "Function type notation must be parenthesized ..."), and it admits no continuation.
+  const fnType = capExpr('|', ...fnHead([not([many(paramMods.any), alt('@', Decorator)])]));
   // tsc parses a type in levels (parseUnionTypeOrHigher, parseIntersectionTypeOrHigher,
   // parseTypeOperatorOrHigher): a union's constituents are intersections, an intersection's are
   // type operators, and a leading `|` / `&` belongs to the union / intersection it starts, read
@@ -140,9 +156,11 @@ const Type = rule($ => {
   // constituents) begins no `|`, and what follows a `&` begins neither `|` nor `&`: `| | A`,
   // `A | | B`, `A & | B`, `& & A` have no parse. The levels themselves are the rule's ladder (below:
   // `A & B | C & D` is `(A & B) | (C & D)`); what may begin a constituent is stated as that first
-  // token. (A type operator's operand is the same level, but `keyof | A` still parses: `keyof` is
-  // also read as a type name, which tsc never does; owed.)
-  const unionMember = not('|'), intersectionMember = not(alt('|', '&'));
+  // token. A type operator's operand is read at the operators' level, so it begins neither `|` nor
+  // `&` either (`keyof | A`, `readonly & A` have no parse), and the operator words are no type name
+  // (tsc's parseTypeOperatorOrHigher reads `keyof` / `unique` / `readonly` / `infer` as the operator
+  // whatever follows): `A | keyof`, `type T = unique;` have no parse.
+  const unionMember = not('|'), intersectionMember = not(alt('|', '&')), operatorOperand = intersectionMember;
   return [
     // A bare type reference / entity name. The identifier-subject predicate `x is T` is NOT
     // here for the PARSER: tsc's parser accepts it ONLY in a function RETURN-TYPE position
@@ -152,19 +170,19 @@ const Type = rule($ => {
     // general Type, below.) treeSitterRelax: tree-sitter KEEPS the predicate in the general type (its
     // status-quo shape, GLR-cheap), since a highlighter may over-accept a stray predicate
     // — adding the return-only ReturnType to ~18 slots for tree-sitter inflates its table.
-    treeSitterRelax(Ident, [Ident, opt('is', Type)]),
-    [$, sameLine, '<', sep($, ','), '>'],   // type-arg application T<A> — `<` must be on the same line (no ASI), like the postfix `[`/`!` arms below
+    treeSitterRelax([not(alt('keyof', 'unique', 'readonly', 'infer')), Ident], [Ident, opt('is', Type)]),
+    [$, sameLine, '<', condTypes(sep($, ',')), '>'],   // type-arg application T<A> — `<` must be on the same line (no ASI), like the postfix `[`/`!` arms below
     [$, sameLine, '[', ']'],   // array type T[] — `[` must be on the same line (no ASI)
     [$, '|', unionMember, $],
     [$, '&', intersectionMember, $],
     ['|', unionMember, $],   // leading pipe: type T = | A | B
     ['&', intersectionMember, $],   // leading amp:  type T = & A & B
-    ['keyof', $],
-    ['typeof', TypeofRef],
-    ['readonly', $],
-    ['(', $, ')'],
+    ['keyof', operatorOperand, $],
+    ['typeof', condTypes(TypeofRef)],
+    ['readonly', operatorOperand, $],
+    ['(', condTypes($), ')'],
     fnType,                          // function type
-    [opt('abstract'), 'new', ...fnHead([])],  // constructor type (= `new` + function type)
+    capExpr('|', opt('abstract'), 'new', ...fnHead([])),  // constructor type (= `new` + function type)
     // tuple element: `...`? (name `?`? `:`)? `...`? Type `?`?  — the second `...`
     // covers a named rest member `n: ...T[]` (TS: RestType after the label); the
     // trailing `?` covers optional members `n: T?` / `T?` (TS: OptionalType).
@@ -172,16 +190,20 @@ const Type = rule($ => {
     // even `[A\n B]` are tsc's "',' expected" — unlike object types, a newline does NOT
     // separate tuple members), while the LAST element needs none (`]`-ahead). Trailing
     // comma is covered by the `,` arm before the closing-`]` iteration fails to start.
-    ['[', many(opt('...'), opt(Ident, opt('?'), ':'), opt('...'), $, opt('?'), alt([','], [not(not(']'))])), ']'],
+    ['[', condTypes(many(opt('...'), opt(Ident, opt('?'), ':'), opt('...'), $, opt('?'), alt([','], [not(not(']'))]))), ']'],
     // object type literal (tsc's parseTypeLiteral): the members of an object type, as in an
     // interface body. It is the literal only where a mapped type does not start (see the mapped
     // type arm, last below): tsc chooses between the two by that lookahead, so
     // `{ [K in T]: U, }` is a mapped type missing its `;`, not a computed member `[K in T]`.
-    ['{', not(mappedTypeStart), many(TypeMember), '}'],
-    ['asserts', Ident, opt('is', $)],
-    [$, 'extends', $, '?', $, ':', $],
-    // infer U | infer U extends T | infer U extends T ? X : Y (conditional binds to the infer)
-    ['infer', ...bindingIdentifier, opt('extends', $, opt('?', $, ':', $))],
+    ['{', not(mappedTypeStart), condTypes(many(TypeMember)), '}'],
+    ['asserts', Ident, opt('is', condTypes($))],
+    // A conditional type: its `extends` on the check type's line (tsc reads none after a line
+    // break), and none where conditional types are disallowed (so its branches are read where they
+    // are allowed, as tsc's allowConditionalTypesAnd reads them).
+    [$, sameLine, 'extends', when('~noCondType'), noCondTypes($), '?', $, ':', $],
+    // infer U | infer U extends T | infer U extends T ? X : Y (conditional binds to the infer; only
+    // where a conditional type may stand: where it may not, the `?` is the enclosing conditional's)
+    ['infer', ...bindingIdentifier, opt('extends', noCondTypes($), opt(when('~noCondType'), '?', $, ':', $))],
     String_,
     Number_,
     HexNumber, OctalNumber, BinaryNumber, BigInt_,
@@ -193,16 +215,16 @@ const Type = rule($ => {
     // union member, parenthesized, …. The target is a whole Type (`this is A | B`,
     // `this is this is T`). A line break before `is` leaves a plain `this` type
     // (`p: this⏎ is: number` is two class members).
-    ['this', opt(sameLine, 'is', $)],
-    ['unique', $],   // `unique` is a general prefix type operator (tsc parses `unique <Type>`); `unique symbol` is the checker-valid case
-    ['import', '(', $, ')'],
+    ['this', opt(sameLine, 'is', condTypes($))],
+    ['unique', operatorOperand, $],   // `unique` is a general prefix type operator (tsc parses `unique <Type>`); `unique symbol` is the checker-valid case
+    ['import', '(', condTypes($), ')'],
     // The template-literal type: its `${…}` holes are types. Its escapes are checked as tsc 5.9.3's
     // parser checks them: an interpolated one's pieces are (`type A = \`\\u${B}\``, `\`${B}\\u${C}\``,
     // `\`${B}\\u\``, `\`${B}\\01\`` and `let a: \`${B}\\u\`` are errors 1125 / 1487), one without
     // substitutions is not (`type A = \`\\u\``, `\`\\01\``, `\`\\u{110000}\`` and `let a: \`\\x1\`` parse):
     // tsc reads that token's cooked value only in an expression.
-    cooked(withHoles(Template, $), { exceptNoSubstitution: true }),
-    [$, sameLine, '[', $, ']'],   // indexed access T[K] — `[` must be on the same line (no ASI)
+    condTypes(cooked(withHoles(Template, $), { exceptNoSubstitution: true })),
+    [$, sameLine, '[', condTypes($), ']'],   // indexed access T[K] — `[` must be on the same line (no ASI)
     // qualified type name `A.B`: a TypeName's root is an IdentifierReference, so the
     // keyword/literal types `void`/`null`/`true`/`false`/`this` are NOT `.`-qualifiable
     // (`void.x` has no parse tree — tsc rejects; @babel/parser is lenient but the spec
@@ -215,9 +237,9 @@ const Type = rule($ => {
     // ── JSDoc types — tsc parses these in NORMAL TS type positions (the checker
     // rejects them with "JSDoc types can only be used inside documentation
     // comments"), so the parse surface must accept them. ──
-    [notLeftLeaf('void', 'null', 'true', 'false', 'this'), $, '.', '<', sep($, ','), '>'],   // dotted type arguments: Array.<number>
-    ['?', $],    // prefix nullable: ?number
-    ['!', $],    // prefix non-nullable: !string
+    [notLeftLeaf('void', 'null', 'true', 'false', 'this'), $, '.', '<', condTypes(sep($, ',')), '>'],   // dotted type arguments: Array.<number>
+    ['?', condTypes($)],    // prefix nullable: ?number
+    ['!', condTypes($)],    // prefix non-nullable: !string
     '?',         // JSDocUnknownType: a bare `?` (when no type follows)
     '*',         // JSDocAllType
     // JSDoc function type `function(this: T, string): U`. Its list holds TYPES, not parameters
@@ -227,7 +249,7 @@ const Type = rule($ => {
     // parseJSDocType's trailing `=` (`function(string=)`) and its `module` name path, and the
     // list's start test (isStartOfParameter), which stops the list at a reserved word that
     // starts no type (`function(if)`).
-    ['function', '(', sep(alt([alt([alt('this', 'new'), ':'], not(alt('this', 'new'))), opt('...'), ReturnType]), ','), ')', opt(':', $)],
+    ['function', '(', condTypes(sep(alt([alt([alt('this', 'new'), ':'], not(alt('this', 'new'))), opt('...'), ReturnType]), ',')), ')', opt(':', condTypes($))],
     // postfix nullable `T?`: tsc takes the `?` only when the NEXT token cannot start
     // a type (`TypeStart`, its isStartOfType) — otherwise the `?` belongs to a conditional
     // type / an expression-level ternary after `as T`. No line break before postfix (tsc).
@@ -243,7 +265,7 @@ const Type = rule($ => {
     // statement end is a blank there, so `: T` would run straight into a following member
     // (`: T [k…`, `: T <U>(…`) and each such pair is an LR conflict; a highlighter missing
     // members the checker rejects anyway is harmless.
-    ['{', opt(opt(alt('+', '-')), 'readonly'), '[', ...bindingIdentifier, 'in', $, opt('as', $), ']', opt(opt(alt('+', '-')), '?'), opt(':', $), treeSitterRelax([asi(), many(TypeMember)], [opt(';')]), '}'],
+    ['{', condTypes(opt(opt(alt('+', '-')), 'readonly'), '[', ...bindingIdentifier, 'in', $, opt('as', $), ']', opt(opt(alt('+', '-')), '?'), opt(':', $), treeSitterRelax([asi(), many(TypeMember)], [opt(';')])), '}'],
   ];
   // tsc's levels (parseType, parseUnionTypeOrHigher, parseIntersectionTypeOrHigher,
   // parseTypeOperatorOrHigher), loosest first: the conditional type's check type is a union or
@@ -445,7 +467,7 @@ const Prop = rule(() => {
 // bare `Type` node — identical CST shape to a pre-predicate return slot, leaving AST lowering /
 // cst-match unaffected. treeSitterRelax: tree-sitter renders just `Type` here (the predicate lives in
 // its general type instead), so adding ReturnType to ~18 slots doesn't inflate its GLR table.
-const ReturnType = treeSitterRelax(field('returnType', alt([notReserved, Ident, sameLine, 'is', Type], Type)), Type);   // `field` inside: a name on the treeSitterRelax group is not taken
+const ReturnType = condTypes(treeSitterRelax(field('returnType', alt([notReserved, Ident, sameLine, 'is', Type], Type)), Type));   // `field` inside: a name on the treeSitterRelax group is not taken; condTypes: tsc's parseReturnType reads it with allowConditionalTypesAnd
 
 // The heritage forms are JavaScript's (`classHeritageArms`, javascript.ts); TypeScript's class
 // expression carries type parameters and an `implements` clause, and a base may take type
@@ -1193,7 +1215,7 @@ const Program = rule(() => [
 export default defineGrammar({
   name: 'typescript',
   scopeName: 'source.ts',
-  params: jsParams,
+  params: tsParams,
   // `>` closes type arguments (`f<A<B>>(x)`, `a as Map<K, V>>= b`), so `>>`, `>=` … are composed by
   // the parser from single `>` tokens (tsc's reScanGreaterToken).
   composeGt: true,
