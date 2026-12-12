@@ -517,7 +517,10 @@ const Prop = rule(() => {
     // shorthand (Ident only): x | x = v — a reserved word here is invalid
     // (`var v = { class }`); a reserved word as a property KEY (`{ class: 1 }`) is fine,
     // already handled by the `[MemberName, ':', Expr]` branch above.
-    arm('shorthand', notReserved, field('name', Ident), field('initializer', alt(arm('assign', '=', field('value', Expr)), arm('none')))),
+    // The name is an IdentifierReference (13.2.5 `PropertyDefinition : IdentifierReference`), so
+    // the context's operator words are not one either: `({ yield })` in a generator, `({ await })`
+    // in an async body or a static block have no parse.
+    arm('shorthand', notReservedJsExpr, field('name', Ident), field('initializer', alt(arm('assign', '=', field('value', Expr)), arm('none')))),
   ];
 });
 
@@ -797,11 +800,14 @@ const Statement = rule($ => [
   // The label is a RESTRICTED production (`break [no LineTerminator here] Label`)
   // and a label can't be a reserved word — without both, `break` ⏎ `case "X":`
   // inside a switch eats `case` as the label and the whole switch cascades.
-  ['break', opt(sameLine, notReserved, field('label', Ident)), asi()],
-  ['continue', opt(sameLine, notReserved, field('label', Ident)), asi()],
+  // A label is a LabelIdentifier (14.13: `Identifier | [~Yield] yield | [~Await] await`): no reserved
+  // word and not the context's operator words (`yield:` in a generator, `await:` in an async body,
+  // `break yield;` there).
+  ['break', opt(sameLine, notReservedJsExpr, field('label', Ident)), asi()],
+  ['continue', opt(sameLine, notReservedJsExpr, field('label', Ident)), asi()],
   // TryStatement (14.15): a Catch, a Finally, or both, so `try {}` has no parse.
   ['try', field('body', Block), not(not(alt('catch', 'finally'))), opt('catch', opt('(', field('parameter', CatchParameter), ')'), field('handler', Block)), opt('finally', field('finalizer', Block))],
-  arm('labelled', notReserved, field('label', Ident), ':', field('item', clause($))),   // LabelledItem
+  arm('labelled', notReservedJsExpr, field('label', Ident), ':', field('item', clause($))),   // LabelledItem; the label a LabelIdentifier
   arm('empty', ';'),
   ['debugger', asi()],
   // `with ( Expression ) Statement` (14.11): the object is an Expression, a comma list included.
