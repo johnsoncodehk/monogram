@@ -64,13 +64,8 @@ javascript | test262 | rejects | import-attributes-not-rendered | test/language/
 javascript | test262 | rejects | marker-wins-over-marker-free-reading | test/language/statements/await-using/syntax/await-using-declaring-let-split-across-two-lines.js
 javascript | test262 | rejects | marker-wins-over-marker-free-reading | test/language/statements/generators/yield-as-generator-declaration-binding-identifier.js
 javascript | test262 | rejects | non-ascii-whitespace-not-skipped | test/language/module-code/source-phase-import/import-source-newlines_FIXTURE.js
-javascript | test262 | rejects | unclassified | test/annexB/language/statements/for-in/const-initializer.js
-javascript | test262 | rejects | unclassified | test/annexB/language/statements/for-in/let-initializer.js
 javascript | test262 | rejects | unclassified | test/annexB/language/statements/for-in/nonstrict-initializer.js
 javascript | test262 | rejects | unclassified | test/annexB/language/statements/for-in/strict-initializer.js
-javascript | test262 | rejects | unclassified | test/annexB/language/statements/for-in/var-arraybindingpattern-initializer.js
-javascript | test262 | rejects | unclassified | test/annexB/language/statements/for-in/var-objectbindingpattern-initializer.js
-javascript | test262 | rejects | unclassified | test/language/block-scope/syntax/for-in/disallow-initialization-assignment.js
 javascript | test262 | rejects | unclassified | test/language/expressions/assignment/white-space.js
 javascript | test262 | rejects | unclassified | test/language/expressions/class/elements/escaped-accessor-field-asi-before-computed-field.js
 javascript | test262 | rejects | unclassified | test/language/expressions/class/elements/escaped-accessor-field-asi-before-generator.js
