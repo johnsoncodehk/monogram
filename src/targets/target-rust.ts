@@ -1911,21 +1911,18 @@ let DEPTH_INIT_RS = 0;
 // the level entered (past the limit: the call is not made, the result its type's default, false or
 // None), the call, the level left.
 const levelRs = (recv: string, call: string): string => `(${recv}.enter() && { let r_ = ${call}; ${recv}.bud += 1; r_ })`;
-// A Pratt rule's counted call sites (its nud and led arms, its operand calls: the prefix operator's
-// operand, a binary operator's right side where its row's lv bit is set, binRhsCounted) count out of
-// line, through lv_out (one #[inline(never)] method, instantiated per site), not levelRs's inline
-// block. Why Rust only: LLVM's register allocation of the Pratt loop (thousands of instructions)
-// gives up a callee-saved register for `self` once an inline level is in it, and reloads `self` from
-// the stack at almost every field access of every expression (a codegen fact of the compiler:
-// measured +1.77% of a parse with the levels inline, +0.72% with the operand calls out of line).
-// The call is re-received as the closure's `p`: it is printed over `recv` and names it only at its head.
-const lvOutRs = (recv: string, call: string): string => {
-  if (!call.startsWith(`${recv}.`) || /\bself\b/.test(call.slice(recv.length + 1))) throw new Error(`rust: a counted Pratt call not over its receiver: ${call}`);
-  return `${recv}.lv_out(|p| p.${call.slice(recv.length + 1)})`;
-};
-const lvRs = (on: true | undefined, call: string): string => (on ? lvOutRs('self', call) : call);
-const lvBpRs = (on: true | undefined, name: string, bp: string): string => lvRs(on, `self.${name}_bp(${bp})`);
-const lvBinRs = (on: true | undefined, name: string): string => (on ? `(if row & ${OP_ROW.lv} == 0 { self.${name}_bp(rbp) } else { ${lvOutRs('self', `self.${name}_bp(rbp)`)} })` : `self.${name}_bp(rbp)`);
+const lvRs = (on: true | undefined, call: string): string => (on ? `(if self.enter() { let r_ = ${call}; self.bud += 1; r_ } else { Default::default() })` : call);
+// A Pratt rule's own operand calls (the prefix operator's operand, a binary operator's right side
+// where its row's lv bit is set: binRhsCounted) count through one out-of-line method, X_bp_lv
+// (lvBpFnRs), not lvRs's inline block. Why Rust only: LLVM's register allocation of the Pratt
+// loop (thousands of instructions) gives up a callee-saved register for `self` once an inline level
+// is in it, and reloads `self` from the stack at almost every field access of every expression (a
+// codegen fact of the compiler: measured +1.77% of a parse, +0.72% with the calls out of line).
+const lvBpRs = (on: true | undefined, name: string, bp: string): string => (on ? `self.${name}_bp_lv(${bp})` : `self.${name}_bp(${bp})`);
+const lvBinRs = (on: true | undefined, name: string): string => (on ? `(if row & ${OP_ROW.lv} == 0 { self.${name}_bp(rbp) } else { self.${name}_bp_lv(rbp) })` : `self.${name}_bp(rbp)`);
+const lvBpFnRs = (r: PrattRule): string => (r.lv?.prefix || r.lv?.binary ? `
+    #[inline(never)]
+    fn ${r.name}_bp_lv(&mut self, min_bp: i64) -> ${rsRuleTy()} { if self.enter() { let r_ = self.${r.name}_bp(min_bp); self.bud += 1; r_ } else { Default::default() } }` : '');
 const rsRuleTy = (): string => (SHAPE_RS ? 'bool' : 'Option<Spanned<B::H>>');
 const rsNo = (): string => (SHAPE_RS ? 'false' : 'None');
 const rsPeekOrFail = (p = 'self'): string => (SHAPE_RS ? `let t = match ${p}.peek() { Some(t) => t, None => return false };` : `let t = ${p}.peek()?;`);
@@ -1948,20 +1945,19 @@ const rsRootCall = (ir: ParserIR): string => (SHAPE_RS ? 'parse_root' : `parse_$
 // `rec`: the building form's recording form (SITES_RS above): the building form but for the calls of
 // rules and shared steps that have a recording form, the site calls, and the table's length in the
 // frames that undo.
-function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, rec = false, lvOut = false): StepLowering {
-  const lvl = (call: string): string => (lvOut ? lvOutRs(recv, call) : levelRs(recv, call));
+function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, rec = false): StepLowering {
   const R = r ? '_r' : '';
   // A full-mark body in recording form: the combinator undoes the builder to its mark when the body
   // fails; the body itself puts the table's length back (the combinators are the plain form's).
   const bodyM = (body: string, C: string) => (rec && C === '' ? `{ let tm = p.st.tn; if ${body} { true } else { p.st.tn = tm; false } }` : body);
   const L: StepLowering = {
-    inner: () => (recv === 'p' ? L : rsSteps(ids, 'p', r, guards, rec, lvOut)),
+    inner: () => (recv === 'p' ? L : rsSteps(ids, 'p', r, guards, rec)),
     shared: (id) => `${recv}.${rsLib(`sub_${id}${rec && SITE_FORMS_RS.shared[id] ? '_s' : R}`)}()`,
     lit: (s) => (gtCompLit(ids, s) ? `${recv}.${rsLib('match_comp')}(${lidOf(ids, s.value)})` : `${recv}.${rsLib(`match_lit${R}`)}(${lidOf(ids, s.value)})`),
     tok: (name) => `${recv}.${rsLib(`match_tok${R}`)}(${kidOf(ids, name)})`,
     // Recognized, an interpolated template runs its building matcher and its node is dropped.
-    template: (name, hole, lv) => { const c = r ? rsDropRs(recv, `p.match_template(Parser::parse_${hole})`, `${recv}.match_template(Parser::parse_${hole})`) : `${recv}.${rsLib('call_rule')}(|p| p.match_template(Parser::parse_${hole}))`; return `(${recv}.${rsLib(`match_tok${R}`)}(${kidOf(ids, name)}) || ${lv ? lvl(c) : c})`; },
-    level: lvl,
+    template: (name, hole, lv) => { const c = r ? rsDropRs(recv, `p.match_template(Parser::parse_${hole})`, `${recv}.match_template(Parser::parse_${hole})`) : `${recv}.${rsLib('call_rule')}(|p| p.match_template(Parser::parse_${hole}))`; return `(${recv}.${rsLib(`match_tok${R}`)}(${kidOf(ids, name)}) || ${lv ? levelRs(recv, c) : c})`; },
+    level: (call) => levelRs(recv, call),
     rule: (name) => (r ? `${recv}.rec_${name}()` : `${recv}.${rsLib('call_rule')}(Parser::${rec && SITE_FORMS_RS.rules.has(name) ? 's' : ''}parse_${name})`),
     // A reuse site (the recording form): the rule's site function (siteFnsRs).
     ...(rec ? { site: (name: string, rid: number, run?: boolean) => `${recv}.site(|p| p.${rsLib('call_rule')}(Parser::sparse_${name}), ${rid}, ${run === true})` } : {}),
@@ -2384,7 +2380,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
   // the frame's results: matched (the left handed over), and failed with the left taken
   const ret = T ? 'true' : 'Some(left)', noneRet = T ? 'self.scratch.truncate(lsb); return false;' : 'return None;';
   const L: PrattLowering = {
-    steps: rsSteps(ids, 'self', false, false, false, true),   // no body guards in Pratt arms (see rsSteps); levels out of line (lvOutRs)
+    steps: rsSteps(ids, 'self', false, false),   // no body guards in Pratt arms (see rsSteps)
     ifAll: ifRs,
     kidIs: (k) => `t.kid == ${k}`,
     lidIs: (l) => `t.lid == ${l}`,
@@ -2506,7 +2502,7 @@ ${preArms ? `    fn ${r.name}_pre(op: u16${preGated ? ', ctx: u8' : ''}) -> Opti
     bpClose: `        self.capped = false;
         self.form = form;
         ${ret}
-    }`,
+    }${lvBpFnRs(r)}`,
     nudEnter: (bp) => `    fn ${r.name}_nud(&mut self${bp ? ', min_bp: i64' : ''}) -> ${rsRuleTy()} {
         self.capped = false;
         ${rsPeekOrFail()}`,
@@ -3482,10 +3478,6 @@ impl<${rsLt()}B: Builder> Parser<${rsLt()}B> {
     ${RS_INLINE}
     #[allow(dead_code)]
     fn enter(&mut self) -> bool { self.bud -= 1; self.bud >= 0 || self.deep(1) }
-    /// A counted call of a Pratt rule's own function as one level, out of line (lvOutRs).
-    #[inline(never)]
-    #[allow(dead_code)]
-    fn lv_out<R: Default>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R { if self.enter() { let r_ = f(self); self.bud += 1; r_ } else { R::default() } }
 ${recovery ? `    /// A parse's start (depth 0, nothing past the limit): a parser that runs again (total parsing).
     fn dep_reset(&mut self) { self.bud = ${DEPTH_INIT_RS}; self.room = 0; self.deep_at = -1; }
 ` : ''}    ${RS_INLINE}
