@@ -1384,7 +1384,7 @@ function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean, backOutside =
 \tpos, maxLook int
 \tpeekEnd int // one past the token of the latest peek (see back)
 \tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)
-${cfmOnGo(ir) ? `\tcfmStore // the candidate memo (candmemo-family.ts): its store, kept from parse to parse where the engine is\n\tcfmHi, cfmN${hasRebind(ir) ? ', cfmOff' : ''} int // one past the furthest start kept this run, the records this run${hasRebind(ir) ? ', the re-bind caps open' : ''}\n` : ''}${hasRebind(ir) ? '\trbm []int32 // rbLed\'s memo (rebind-family.ts), 5 per (token, site)\n\trbmDepth, rbmEpoch, rbmCap int // rbLed\'s calls open, the epoch of the outermost, the capped operands open\n' : ''}${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.container ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${hasBracketCells(ir) ? '\tbm, bmLog []int32 // the bracket matches\' cells and the ones written since bmOpen (cursor.algo.ts bmAt)\n\tbmNone int // the shortest token count a -1 cell was written over (bmOpen: none yet)\n' : ''}${memoFieldsGo(ir)}}
+${cfmOnGo(ir) ? `\tcfmStore // the candidate memo (candmemo-family.ts): its store, kept from parse to parse where the engine is\n\tcfmHi${hasRebind(ir) ? ', cfmOff' : ''} int // one past the furthest start kept this run${hasRebind(ir) ? ', the re-bind caps open' : ''}\n` : ''}${hasRebind(ir) ? '\trbm []int32 // rbLed\'s memo (rebind-family.ts), 5 per (token, site)\n\trbmDepth, rbmEpoch, rbmCap int // rbLed\'s calls open, the epoch of the outermost, the capped operands open\n' : ''}${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.container ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${hasBracketCells(ir) ? '\tbm, bmLog []int32 // the bracket matches\' cells and the ones written since bmOpen (cursor.algo.ts bmAt)\n\tbmNone int // the shortest token count a -1 cell was written over (bmOpen: none yet)\n' : ''}${memoFieldsGo(ir)}}
 ${memoHelpersGo(ir)}
 func (p *cursor) peek() *Tok {
 \tp.peekEnd = p.pos + 1
@@ -2613,6 +2613,7 @@ function candMemoCursorGo(ir: ParserIR): string {
   return `
 type cfmStore struct {
 \tcfb, cfr []int32
+\tcfmN int // the records the last run kept: in the store, which moves from engine to engine, so that the next run's cfmOpen sees them
 }
 func (p *cursor) cfmBGet(s int) int { return int(p.cfb[s&(len(p.cfb)-1)]) }
 func (p *cursor) cfmBPut(s, r int) { p.cfb[s&(len(p.cfb)-1)] = int32(r) }

@@ -60,7 +60,9 @@ export declare function cfmCtx(): int;
 
 /* The engine's fields: the position and the look extent (cursor.algo.ts), and the memo's: one past
    the furthest start kept this run (no lookup at or past it), the records this run, and the re-bind
-   caps open. */
+   caps open. cfmN lives with the store, not the engine, in a target that moves the store from engine
+   to engine (Go, Rust): it is what tells the next run's cfmOpen that the buckets hold records (a store
+   carried with a zero count kept stale buckets whose chains looped). */
 declare let pos: idx;
 declare let maxLook: idx;
 declare let peekEnd: idx;
