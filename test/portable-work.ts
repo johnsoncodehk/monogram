@@ -94,7 +94,6 @@ const TS_CONSTRUCTS: Record<string, (d: number) => string> = {
   'array default in parentheses': (d) => `x = ${wrap(d, '([a = ', '] = o)', '1')};\n`,
   'call of async': (d) => `x = ${wrap(d, 'async(a = ', ')', '1')};\n`,
   'angle-bracket assertion of an assignment': (d) => `x = ${wrap(d, '<T>(a = ', ')', '1')};\n`,
-  'conditional with a parenthesized consequent': (d) => `x = ${wrap(d, 'c ? (a = ', ') : 1', '1')};\n`,
   'object pattern': (d) => `const ${wrap(d, '{ b, a: ', ' }', 'a')} = x;\n`,
   'call, last of two': (d) => `${wrap(d, 'f(0, ', ')', '1')};\n`,
   'call, trailing comma': (d) => `${wrap(d, 'f(', ',)', '1')};\n`,
@@ -140,25 +139,39 @@ const TS_CONSTRUCTS: Record<string, (d: number) => string> = {
 // where the token after the matching `)` begins no arrow's rest, and the parenthesized arm is not
 // tried where the arrow already ended past it, so `(a = (a = 1) => 1) => 1` and `E = (E = …)` are
 // parsed once per level. It cannot refuse where the token after `)` may begin the arrow's rest.
-// OWED, `conditional with a parenthesized consequent` (typescript): `c ? (a = …) : 1`, the `:`
-// after `)` may begin an arrow's return type, so the arrow arm and the parenthesized arm both parse
-// the contents. What would lift it: a negative memo of the NUD candidates that failed at a position
-// (what tsc keeps for a parenthesized arrow function), expected to turn the exponential into a
-// quadratic.
+// Where the token after `)` may begin the arrow's rest (`c ? (a = …) : 1`, the `:` may begin its
+// return type), both arms parse the contents; and a candidate that fails deep inside (a decorated
+// class expression, a computed key `{ [ … ]: 1 }` read first as a pattern, `a < (…)` read first as
+// type arguments) was parsed again at each level by the candidates around it. The CANDIDATE MEMO
+// (candmemo-family.ts) keeps a candidate's failure at its start for the rest of the parse, so a
+// candidate that failed there is not run again: per level the work is linear in the depth, and
+// these are measured as the re-bind chains below (MEMO_CHAINS).
 // A chain of re-bind leds (parser-ir.ts PrattRule.ledRebind, rebind-family.ts rbLed) whose greedy
 // operand swallows the rest of the chain and fails at its L2: the re-bind's scan retries the
 // operand capped, and the first, greedy parse of each level is kept (rbLed's memo) so that no level
 // parses the rest of the chain again: n^2 work for n levels, where re-parsing it cost 3^n. Work per
 // token is then linear in the depth: these are measured at CHAIN_DEPTH and twice that, against
 // CHAIN_GROWTH (a quadratic doubles, an exponential multiplies by thousands).
+// The candidate memo's families (the paragraph before the re-bind's), in both ECMAScript grammars: each was exponential before it.
+const MEMO_CHAINS: Record<string, (d: number) => string> = {
+  'conditional with a parenthesized consequent': (d) => `x = ${wrap(d, 'c ? (a = ', ') : 1', 'a')};\n`,
+  'decorated class expression': (d) => `x = ${wrap(d, '@d(', ') class {}', 'a')};\n`,
+  'computed key': (d) => `x = ${wrap(d, '{ [', ']: 1 }', 'a')};\n`,
+  'computed method key': (d) => `x = ${wrap(d, '{ [', ']() {} }', 'a')};\n`,
+  'computed key in a destructuring assignment': (d) => `x = ${wrap(d, '({ [', ']: x } = o)', 'a')};\n`,
+  'computed key in a for-of head': (d) => `for ({ [${wrap(d - 1, '({ [', ']: x } = o)', 'a')}]: x } of y);\n`,
+};
+const TS_MEMO_CHAINS: Record<string, (d: number) => string> = {
+  ...MEMO_CHAINS,
+  'less-than before a parenthesized array pattern': (d) => `x = ${wrap(d, 'a < ([a = ', '] = o)', 'a')};\n`,
+};
 const CHAIN_DEPTH = 4, CHAIN_GROWTH = 2.5;
 const TS_CHAINS: Record<string, (d: number) => string> = {
   'conditional types, infer with a constraint': (d) => `type T = ${'A extends infer X extends number ? X : '.repeat(d)}never;\n`,
   'conditional, arrow function with a return type': (d) => `x = ${'c ? (a) : x => '.repeat(d)}1;\n`,
+  ...TS_MEMO_CHAINS,
 };
-const TS_KNOWN_GROWTH: Record<string, string> = {
-  'conditional with a parenthesized consequent': "Expr: `(a = …)` before `:` is parsed by the arrow arm (the `:` may begin its return type) and by the parenthesized arm, so each level is parsed twice",
-};
+const TS_KNOWN_GROWTH: Record<string, string> = {};
 
 // The javascript grammar's constructs: what is JavaScript (no type syntax), each nested in itself.
 // An `export` or a decorator nests too: the grammar reads a declaration in a function body as in a
@@ -418,7 +431,7 @@ const YAML_GROWTH = 1.5;
 const GRAMMARS = [
   { name: 'yaml', constructs: YAML_CONSTRUCTS, known: {} as Record<string, string>, growth: YAML_GROWTH },
   { name: 'typescript', constructs: TS_CONSTRUCTS, known: TS_KNOWN_GROWTH, growth: GROWTH, chains: TS_CHAINS },
-  { name: 'javascript', constructs: JS_CONSTRUCTS, known: JS_KNOWN_GROWTH, growth: GROWTH },
+  { name: 'javascript', constructs: JS_CONSTRUCTS, known: JS_KNOWN_GROWTH, growth: GROWTH, chains: MEMO_CHAINS },
 ];
 const dir = scratchDir('portable-work');
 const summary: string[] = [];
