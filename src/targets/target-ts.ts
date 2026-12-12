@@ -2788,13 +2788,13 @@ function enMarkTn(k: number): number { return _rmarks[4 * k + 3]!; }
 function enRowsDown(lo: number, mid: number): void { if (_rec) _rowsDown(lo, mid); }
 function enRb(d: number): void { _rb += d; }
 function enTnCut(t: number): void { _tn = t; }
-function enIter(${iterFn === '' ? '_p' : 'p'}: number): boolean {${iterFn === '' ? '' : `
-  if (!_rec) return false;
+function enIter(${iterFn === '' ? '_p' : 'p'}: number): number {${iterFn === '' ? '' : `
+  if (!_rec) return -1;
   const n0 = _n, tn0 = _tn;
   lookReset();
-  if (_site(${iterFn}, ${ENTRY_GID}, false) && pos > p) return true;
-  back(p); _n = n0; _tn = tn0;`}
-  return false;
+  if (_site(${iterFn}, ${ENTRY_GID}, false) && pos > p) return 1;
+  back(p); _n = n0; _tn = tn0;
+  return 0;`}${iterFn === '' ? '\n  return -1;' : ''}
 }
 function enRun(r: number, set: number, lim: number): void {
   if (!_rec || _ob === null || _rb !== 0 || pos >= toks.length) return;
@@ -2812,7 +2812,7 @@ function enMarkTn(_k: number): number { return 0; }
 function enRowsDown(_lo: number, _mid: number): void {}
 function enRb(_d: number): void {}
 function enTnCut(_t: number): void {}
-function enIter(_p: number): boolean { return false; }
+function enIter(_p: number): number { return -1; }
 function enRun(_r: number, _set: number, _lim: number): void {}`}
 function enRm(i: number): number { return _rm[i]!; }
 function enRmSet(i: number, v: number): void { _rm[i] = v; }

@@ -4110,15 +4110,15 @@ func (rv *recov) enMarkDrop(k int) { rv.marks = append(rv.marks[:k], rv.marks[k+
 func (rv *recovE) enTn() int { return rv.p.tn }
 func (rv *recovE) enMarkTn(k int) int { return rv.rmt[k] }
 func (rv *recovE) enRowsDown(lo, mid int) { if rv.p.rec { rv.p.${goLib('rowsDown')}(lo, mid) } }
-${hasRebind(ir) ? 'func (rv *recovE) enRb(d int) { rv.p.rb += d }\nfunc (rv *recovE) enTnCut(t int) { rv.p.tn = t }\n' : ''}func (rv *recovE) enIter(${iterBody === '' ? '_' : 'q'} int) bool {${iterBody === '' ? '' : `
+${hasRebind(ir) ? 'func (rv *recovE) enRb(d int) { rv.p.rb += d }\nfunc (rv *recovE) enTnCut(t int) { rv.p.tn = t }\n' : ''}func (rv *recovE) enIter(${iterBody === '' ? '_' : 'q'} int) int {${iterBody === '' ? '' : `
 	p := rv.p
-	if !p.rec { return false }
+	if !p.rec { return -1 }
 	m, tn0 := p.mark(), p.tn
 	p.lookReset()
-	if p.site(func() bool { return ${iterBody} }, ${ENTRY_GID}, false) && p.pos > q { return true }
+	if p.site(func() bool { return ${iterBody} }, ${ENTRY_GID}, false) && p.pos > q { return 1 }
 	p.reset(m)
-	p.tn = tn0`}
-	return false
+	p.tn = tn0
+	return 0`}${iterBody === '' ? '\n\treturn -1' : ''}
 }
 func (rv *recovE) enRun(r, set, lim int) {
 	p := rv.p
@@ -4135,7 +4135,7 @@ func (rv *recovE) enRun(r, set, lim int) {
 func (rv *recov) enTn() int { return 0 }
 func (rv *recov) enMarkTn(k int) int { return 0 }
 func (rv *recov) enRowsDown(lo, mid int) {}
-${hasRebind(ir) ? 'func (rv *recov) enRb(d int) {}\nfunc (rv *recov) enTnCut(t int) {}\n' : ''}func (rv *recov) enIter(p int) bool { return false }
+${hasRebind(ir) ? 'func (rv *recov) enRb(d int) {}\nfunc (rv *recov) enTnCut(t int) {}\n' : ''}func (rv *recov) enIter(p int) int { return -1 }
 func (rv *recov) enRun(r, set, lim int) {}
 `}func (rv *${RV}) enRm(i int) int { return rv.rm[i] }
 func (rv *${RV}) enRmSet(i, v int) { rv.rm[i] = v }
