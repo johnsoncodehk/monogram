@@ -10,7 +10,7 @@
 // slices to saved lengths; the slices keep their capacity across parses (reset to len 0), so a
 // warmed parser allocates ~nothing per parse.
 import { emitCursorFamily } from '../ir/cursor-family.ts';
-import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasBoundedArms, hasBracketCells, hasAltShares, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
@@ -265,8 +265,11 @@ function goSteps(ids: LexIdPlan, f0: GoForm, recv: string, e: GoEngine, ar?: Are
   // A full-mark body in recording form: the combinator undoes the arena to its mark when the body
   // fails; the body itself puts the table's length back (the combinators are the plain form's).
   const fnM = (cond: string, mk: MarkForm) => (rec && markSuffixGo(mk, '') === '' ? `func() bool { tm := p.tn; if ${cond} { return true }; p.tn = tm; return false }` : fn(cond));
+  // Inside a body (a closure: star / opt / sep / an ordered choice) a level counts out of line
+  // (lvOutGo), so the closure keeps its size under Go's inline budget and a site is one call.
+  let inner: StepLowering | undefined;
   const L: StepLowering = {
-    inner: () => L,
+    inner: () => (lvOut ? L : (inner ??= goSteps(ids, f0, recv, e, ar, true))),
     shared: (id) => `p.${f === 'R' ? `sub${id}R` : goLib(`sub${id}${rec && SITE_FORMS.shared[id] ? 'S' : f}`)}()`,
     lit: (s) => (gtCompLit(ids, s) ? `p.${goLib(e.matchComp)}(${lidOf(ids, s.value)})` : f === 'W' ? `p.${goLib('litW')}(${lidOf(ids, s.value)}) && p.takeW(${litTt(lidOf(ids, s.value))})` : `p.${goLib(f === 'R' ? 'matchLitR' : 'matchLit')}(${lidOf(ids, s.value)})`),
     tok: (name) => (f === 'W' ? `p.${goLib('tokW')}(${kidOf(ids, name)}) && p.takeW(${kidOf(ids, name)})` : `p.${goLib(f === 'R' ? 'matchTokR' : 'matchTok')}(${kidOf(ids, name)})`),
@@ -1411,7 +1414,10 @@ const levelGo = (call: string): string => `(${enterGo()} && p.${goLib('leave')}(
 // 5000 nodes 'big' and inlines nothing above cost 20 into it, and inline levels pushed the builder
 // engine's nud of typescript's Expr over that line (its token helpers takeW / tokW / peek /
 // secondIn then became calls: measured +3.8% of a parse); the closures of the arms likewise
-// crossed the inline budget of 80. The rule functions' sites stay inline (levelGo).
+// crossed the inline budget of 80. A site inside a closure (a body of star / opt / sep, an ordered
+// choice: goSteps' inner) counts out of line too, for the same budget of 80: inline, a closure that
+// was inlined grew (its frame, its spills), and a copy Go compiled of it out of line called dec and
+// leave as two calls. The rule functions' own sites stay inline (levelGo).
 // call: the call over `p` of its argument (arg: a local of the site, passed as the method's
 // parameter `a`; none: a call without one); ty: its result type; past the limit the call is not
 // made and the result is the failure's.
@@ -2316,7 +2322,8 @@ func (p *engine) siteAdopt(r, rid int, run bool${REC_ROWS_GO ? ', lim, set int' 
 	e, end, ext, sd, sc := r, int32(0), int32(-1 << 31), 0, p.scratch
 	if suf { sd = p.rSd } else { rows = p.rGa }
 	// (the nesting limit: a row is adopted where its call's reach, hm steps at most, fits the levels left, R)
-	R, hm := p.bud+p.room, int32(0)
+	// (compared as the flags hold it, hq << 2: hq * DEPTH_QUANT > R exactly when hq << 2 > R >> ${DEPTH_ROW_SHIFT})
+	rq, hm := int32((p.bud+p.room)>>${DEPTH_ROW_SHIFT}), int32(0)
 	${ENTRY_SITES ? `if ${REC_ROWS_GO ? 'plain && ' : ''}rid == ${ENTRY_GID} && !suf {
 		for e < rows {
 			row := ob[e*${W} : e*${W}+${W}]
@@ -2341,8 +2348,8 @@ func (p *engine) siteAdopt(r, rid int, run bool${REC_ROWS_GO ? ', lim, set int' 
 		for e < rows {
 			row := ob[e*${W} : e*${W}+${W}]
 			if e != r && (row[0] != end || int(row[8]) != rid || (!suf && int(row[2]) > prefix)) { break }
-			hq := row[9] >> 2 & 31
-			if int(hq)*${DEPTH_QUANT} > R { break }
+			hq := row[9] & ${DEPTH_ROW_MASK}
+			if hq > rq { break }
 			if hq > hm { hm = hq }${REC_ROWS_GO ? `
 			// (a block run of the recovering parse, enRun: the row's look ends more than 2 tokens before the bar
 			// lim, and its first token is in the repetition's guard set; lim -1: a site's adoption, no test)
@@ -2370,7 +2377,7 @@ func (p *engine) siteAdopt(r, rid int, run bool${REC_ROWS_GO ? ', lim, set int' 
 		}
 	}
 	if e == r { return false }
-	if h := int(hm) * ${DEPTH_QUANT}; h > p.bud { p.room -= h - p.bud; p.bud = h }
+	if h := int(hm) << ${DEPTH_ROW_SHIFT}; h > p.bud { p.room -= h - p.bud; p.bud = h }
 	p.scratch = sc
 	tn, count := p.tn, e-r
 	p.siteTakeRows(r, tn, count)
@@ -2696,7 +2703,7 @@ function sharedFnsW(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, recv: string)
 // The entry rule's recording form of an entry group (both engines): the plain lowering `P`, its own
 // repetition's body one site (`fn`: siteIter / siteIterW, the row id), every inner step plain.
 // (nested rows: the iteration is a site of the one site function, a run of its rows adopted at once)
-const entrySteps = (P: StepLowering, fn: string, run = false): StepLowering => ({ ...P, inner: () => P, iter: (body, gid) => `p.${fn}(func() bool { return ${fn === 'site' ? (ENTRY_ITER_GO = body) : body} }, ${gid}${run ? ', true' : ''})` });
+const entrySteps = (P: StepLowering, fn: string, run = false): StepLowering => ({ ...P, inner: () => P.inner(), iter: (body, gid) => `p.${fn}(func() bool { return ${fn === 'site' ? (ENTRY_ITER_GO = body) : body} }, ${gid}${run ? ', true' : ''})` });
 // rec: the entry rule's recording form of an entry group (sparse<Entry>W).
 function rdRuleW(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, recv: string, rec = false): string {
   const fin = `p.finishW(${ruleIdOf(ar, r.twinOf ?? r.name)}, sb, p.offAt(save), save)`;

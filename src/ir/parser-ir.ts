@@ -981,6 +981,11 @@ export const DEPTH_LIMIT = 145;
 export const DEPTH_STICKY = 1 << 24;
 /** A row's bound on the levels its call reached is kept in units of this many levels (reuse-family.ts: the row's flags). */
 export const DEPTH_QUANT = 32;
+/** A row's bound as its flags hold it (bits 2-6: hq << 2), and the shift that brings the levels left to
+ *  the same scale: hq * DEPTH_QUANT > R exactly when (flags & DEPTH_ROW_MASK) > R >> DEPTH_ROW_SHIFT
+ *  (an adoption's test, one mask and one compare per row: the printers' site adoption). */
+export const DEPTH_ROW_MASK = 31 << 2;
+export const DEPTH_ROW_SHIFT = Math.log2(DEPTH_QUANT) - 2;
 // The call graph: a node per rule (all of its functions) and per shared step and lookahead body
 // (each a function of its own in every target); an arc per call a body makes. A call site of a rule
 // (a `rule` / `ruleBp` step, a template step's hole rule, a demand twin's re-parse of a `dfix` rule,
