@@ -497,7 +497,11 @@ const BROKEN_REUSE: Record<string, BrokenReuse[]> = {
   // repairing the typed call in place (the statements after it inside `big`); html's trees are the same at 100 of 106
   // keystrokes (the others: a stray tag's `$error` one level up), and the count moves by 1-3 at 48 keystrokes, 46 of
   // them with the same tree: the attempts that reach it differ, and so do the rows they adopt (34 lost, 26 gained).
-  typescript: [...UNSOUND_TS, ...codeKeys(2048, 2312)],
+  // typescript 2048 -> 2024 (land/bracket-follow): at four keystrokes of the statement session (the text ending in
+  // `.then((` and `.then((r)`, typed and deleted) 25 rows -> 19. There a `(` is not closed, so the bracket check before a
+  // parenthesized candidate reads to the end of the text for its close, and the reads are in the entry's extent: the
+  // rows that read was over are no longer adoptable at the next keystroke (states ≡ parseTotal at every keystroke).
+  typescript: [...UNSOUND_TS, ...codeKeys(2024, 2312)],
   javascript: [...UNSOUND_JS, ...codeKeys(1976, 2234)],
   // html 5532 -> 11511 (land/tag-scoped-repair): the element typed half-way is a broken text whose recovered tree is the
   // document's own (a missing end tag supplied, recovery-family.ts "Repairs scoped by a tag") where it was one `$error` over
