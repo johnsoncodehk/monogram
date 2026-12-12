@@ -2537,21 +2537,21 @@ impl<'a> ArenaRead<'a> {
 ${shared.walkFamily('live').split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
     // Its externs over the arena, the stack (slot t: in st below PROBE_ST, in spill from it; a walk's slots go in
     // pairs from 0, and PROBE_ST is even, so a pair is never split) and the marks.
-    #[inline(always)] fn ar_kid_start(&self, i: isize) -> isize { self.nodes[i as usize].kid_start as isize }
-    #[inline(always)] fn ar_kid_count(&self, i: isize) -> isize { self.nodes[i as usize].kid_count as isize }
-    #[inline(always)] fn ar_kid(&self, s: isize) -> isize { self.kids[s as usize] as isize }
-    #[inline(always)] fn wk_len(&self) -> isize { 0 }
-    #[inline(always)] fn wk_put2(&mut self, t: isize, x: isize, y: isize) {
+    ${RS_INLINE} fn ar_kid_start(&self, i: isize) -> isize { self.nodes[i as usize].kid_start as isize }
+    ${RS_INLINE} fn ar_kid_count(&self, i: isize) -> isize { self.nodes[i as usize].kid_count as isize }
+    ${RS_INLINE} fn ar_kid(&self, s: isize) -> isize { self.kids[s as usize] as isize }
+    ${RS_INLINE} fn wk_len(&self) -> isize { 0 }
+    ${RS_INLINE} fn wk_put2(&mut self, t: isize, x: isize, y: isize) {
         let t = t as usize;
         if t + 2 <= PROBE_ST { self.st[t] = x as i32; self.st[t + 1] = y as i32; } else { self.spill.truncate(self.sb + t - PROBE_ST); self.spill.extend_from_slice(&[x as i32, y as i32]); }
     }
-    #[inline(always)] fn wk_at(&self, t: isize) -> isize {
+    ${RS_INLINE} fn wk_at(&self, t: isize) -> isize {
         let t = t as usize;
         (if t < PROBE_ST { self.st[t] } else { self.spill[self.sb + t - PROBE_ST] }) as isize
     }
-    #[inline(always)] fn wk_cut(&mut self, _base: isize) { self.spill.truncate(self.sb); }
-    #[inline(always)] fn lv_mark(&mut self, i: isize) { self.m[i as usize >> 6] |= 1u64 << (i as usize & 63); }
-    #[inline(always)] fn lv_marked(&self, i: isize) -> bool { self.m[i as usize >> 6] >> (i as usize & 63) & 1 != 0 }
+    ${RS_INLINE} fn wk_cut(&mut self, _base: isize) { self.spill.truncate(self.sb); }
+    ${RS_INLINE} fn lv_mark(&mut self, i: isize) { self.m[i as usize >> 6] |= 1u64 << (i as usize & 63); }
+    ${RS_INLINE} fn lv_marked(&self, i: isize) -> bool { self.m[i as usize >> 6] >> (i as usize & 63) & 1 != 0 }
 }
 /// A builder's arena as the move of an adopted subtree writes it (src/ir/arena-family.ts arShift: a loop over an
 /// explicit stack): the stack st (the builder's workspace scratch, which the document hands the parse's: its memory
@@ -2560,15 +2560,15 @@ struct ArenaWalk<'a> { nodes: &'a mut [Node], kids: &'a mut [i32], st: &'a mut V
 impl ArenaWalk<'_> {
 ${shared.walkFamily('shift').split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
     // Its externs over the builder's arena and its stack.
-    #[inline(always)] fn ar_kid_start(&self, i: isize) -> isize { self.nodes[i as usize].kid_start as isize }
-    #[inline(always)] fn ar_kid_count(&self, i: isize) -> isize { self.nodes[i as usize].kid_count as isize }
-    #[inline(always)] fn ar_kid(&self, s: isize) -> isize { self.kids[s as usize] as isize }
-    #[inline(always)] fn ar_kid_set(&mut self, s: isize, x: isize) { self.kids[s as usize] = x as i32; }
-    #[inline(always)] fn wk_len(&self) -> isize { self.st.len() as isize }
-    #[inline(always)] fn wk_put2(&mut self, t: isize, x: isize, y: isize) { wk_put2(self.st, t, x, y) }
-    #[inline(always)] fn wk_at(&self, t: isize) -> isize { self.st[t as usize] as isize }
-    #[inline(always)] fn wk_cut(&mut self, base: isize) { self.st.truncate(base as usize); }
-    #[inline(always)] fn ar_shift_node(&mut self, i: isize, byte_delta: isize, tok_delta: isize) {
+    ${RS_INLINE} fn ar_kid_start(&self, i: isize) -> isize { self.nodes[i as usize].kid_start as isize }
+    ${RS_INLINE} fn ar_kid_count(&self, i: isize) -> isize { self.nodes[i as usize].kid_count as isize }
+    ${RS_INLINE} fn ar_kid(&self, s: isize) -> isize { self.kids[s as usize] as isize }
+    ${RS_INLINE} fn ar_kid_set(&mut self, s: isize, x: isize) { self.kids[s as usize] = x as i32; }
+    ${RS_INLINE} fn wk_len(&self) -> isize { self.st.len() as isize }
+    ${RS_INLINE} fn wk_put2(&mut self, t: isize, x: isize, y: isize) { wk_put2(self.st, t, x, y) }
+    ${RS_INLINE} fn wk_at(&self, t: isize) -> isize { self.st[t as usize] as isize }
+    ${RS_INLINE} fn wk_cut(&mut self, base: isize) { self.st.truncate(base as usize); }
+    ${RS_INLINE} fn ar_shift_node(&mut self, i: isize, byte_delta: isize, tok_delta: isize) {
         let nd = &mut self.nodes[i as usize];
         nd.offset = (nd.offset as isize + byte_delta) as u32;
         nd.end = (nd.end as isize + byte_delta) as u32;
@@ -2576,7 +2576,7 @@ ${shared.walkFamily('shift').split('\n').map((l) => (l ? `    ${l}` : l)).join('
         nd.tok_end = (nd.tok_end as isize + tok_delta) as u32;
         nd.ext = (nd.ext as isize + tok_delta) as u32;
     }
-    #[inline(always)] fn ar_shift_leaf(&self, h: isize, tok_delta: isize) -> isize {
+    ${RS_INLINE} fn ar_shift_leaf(&self, h: isize, tok_delta: isize) -> isize {
         let (ti, tt) = decode_leaf(h as i32);
         encode_leaf((ti as isize + tok_delta) as u32, tt) as isize
     }
@@ -4167,7 +4167,7 @@ fn write_json_arena(nodes: &[Node], kids: &[i32], toks: &[Tok], id: i32, out: &m
 }
 /// A walk's stack: x at slot t and y at t + 1 (a kid range), the stack's length raised to hold them (a walk writes its
 /// slots at its top t, which a pop lowers without the length; wk_cut gives the length back).
-#[inline(always)]
+${RS_INLINE}
 fn wk_put2(st: &mut Vec<i32>, t: isize, x: isize, y: isize) {
     let t = t as usize;
     if t + 2 <= st.len() { st[t] = x as i32; st[t + 1] = y as i32; } else { st.truncate(t); st.extend_from_slice(&[x as i32, y as i32]); }
@@ -4176,20 +4176,20 @@ fn wk_put2(st: &mut Vec<i32>, t: isize, x: isize, y: isize) {
 struct JsonWalk<'a> { nodes: &'a [Node], kids: &'a [i32], toks: &'a [Tok], out: &'a mut String, st: Vec<i32> }
 impl JsonWalk<'_> {
 ${shared.walkFamily('json').split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
-    #[inline(always)] fn ar_kid_start(&self, i: isize) -> isize { self.nodes[i as usize].kid_start as isize }
-    #[inline(always)] fn ar_kid_count(&self, i: isize) -> isize { self.nodes[i as usize].kid_count as isize }
-    #[inline(always)] fn ar_kid(&self, s: isize) -> isize { self.kids[s as usize] as isize }
-    #[inline(always)] fn wk_len(&self) -> isize { self.st.len() as isize }
-    #[inline(always)] fn wk_put(&mut self, t: isize, x: isize) { let t = t as usize; self.st.truncate(t); self.st.push(x as i32); }
-    #[inline(always)] fn wk_put2(&mut self, t: isize, x: isize, y: isize) { wk_put2(&mut self.st, t, x, y) }
-    #[inline(always)] fn wk_at(&self, t: isize) -> isize { self.st[t as usize] as isize }
-    #[inline(always)] fn wk_cut(&mut self, base: isize) { self.st.truncate(base as usize); }
+    ${RS_INLINE} fn ar_kid_start(&self, i: isize) -> isize { self.nodes[i as usize].kid_start as isize }
+    ${RS_INLINE} fn ar_kid_count(&self, i: isize) -> isize { self.nodes[i as usize].kid_count as isize }
+    ${RS_INLINE} fn ar_kid(&self, s: isize) -> isize { self.kids[s as usize] as isize }
+    ${RS_INLINE} fn wk_len(&self) -> isize { self.st.len() as isize }
+    ${RS_INLINE} fn wk_put(&mut self, t: isize, x: isize) { let t = t as usize; self.st.truncate(t); self.st.push(x as i32); }
+    ${RS_INLINE} fn wk_put2(&mut self, t: isize, x: isize, y: isize) { wk_put2(&mut self.st, t, x, y) }
+    ${RS_INLINE} fn wk_at(&self, t: isize) -> isize { self.st[t as usize] as isize }
+    ${RS_INLINE} fn wk_cut(&mut self, base: isize) { self.st.truncate(base as usize); }
     fn js_open(&mut self, i: isize) { self.out.push_str(&format!("{{\\"rule\\":\\"{}\\",\\"children\\":[", RULE_NAMES[self.nodes[i as usize].rule_id as usize])); }
     fn js_leaf(&mut self, h: isize) {
         let (ti, tt) = decode_leaf(h as i32);
         self.out.push_str(&format!("{{\\"tokenType\\":\\"{}\\",\\"offset\\":{},\\"end\\":{}}}", TT_NAMES[tt as usize], self.toks[ti as usize].off, leaf_end(self.toks, ti, tt)));
     }
-    #[inline(always)] fn js_comma(&mut self) { self.out.push(','); }
+    ${RS_INLINE} fn js_comma(&mut self) { self.out.push(','); }
     fn js_close(&mut self, i: isize) { let nd = &self.nodes[i as usize]; self.out.push_str(&format!("],\\"offset\\":{},\\"end\\":{}}}", nd.offset, nd.end)); }
 }
 fn write_json(p: &Parser, id: i32, out: &mut String) {
