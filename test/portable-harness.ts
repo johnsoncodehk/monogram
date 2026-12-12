@@ -285,6 +285,38 @@ export function tsEditSession(lib: TsLib, json: string, fast: boolean): EditOutc
   } catch (e) { return { ok: false, align, err: errText(e) }; }
 }
 
+// Two CSTs equal, walked with an explicit stack (a deep tree: test/portable-edits.ts DEEP): null, or where they differ.
+function sameCst(a: unknown, b: unknown): string | null {
+  type N = { rule?: string; tokenType?: string; offset: number; end: number; children?: N[] };
+  const st = [a as N | null, b as N | null];
+  while (st.length > 0) {
+    const y = st.pop()!, x = st.pop()!;
+    if (x === null || y === null) return x === y ? null : 'one of the trees is missing';
+    if (x.rule !== y.rule || x.tokenType !== y.tokenType || x.offset !== y.offset || x.end !== y.end || x.children?.length !== y.children?.length) return `the trees differ at offset ${x.offset}`;
+    for (let i = 0; i < (x.children?.length ?? 0); i++) st.push(x.children![i]!, y.children![i]!);
+  }
+  return null;
+}
+export function tsDeepEdit(lib: TsLib, json: string, final: string): string | null {
+  try {
+    const { init, batches } = JSON.parse(json) as { init: string; batches: EditBatch[] };
+    const doc = lib.createDoc(init, { validate: false });
+    for (const batch of batches) doc.edit(batch.map(([start, end, text]) => ({ start, end, text })));
+    return sameCst(doc.root(), lib.parse(final));
+  } catch (e) { return errText(e); }
+}
+// The same through a native runner: the validated document's own comparison (treeEq) and its tree's JSON against a
+// fresh run's, byte for byte (the runner's own writer both times).
+const crashLine = (stderr: string | null): string => { const ls = (stderr ?? '').split('\n'); return (ls.find((l) => /overflow|exceeds|fatal|panic/.test(l)) ?? ls.filter(Boolean).at(-1) ?? '').slice(0, 300); };
+export function nativeDeepEdit(bin: string, json: string, final: string): string | null {
+  const e = spawnSync(bin, ['edit-session'], { input: json, encoding: 'utf8', maxBuffer: 1 << 30 });
+  if (e.status !== 0) return `edit-session: exit ${e.status ?? e.signal}: ${crashLine(e.stderr)}`;
+  if (parseAlignStderr(e.stderr ?? '')?.treeEq !== true) return 'the edited tree is not a fresh parse\'s (treeEq)';
+  const f = spawnSync(bin, [], { input: final, encoding: 'utf8', maxBuffer: 1 << 30 });
+  if (f.status !== 0) return `fresh parse: exit ${f.status ?? f.signal}: ${crashLine(f.stderr)}`;
+  return e.stdout === f.stdout ? null : 'the edited tree\'s JSON is not a fresh parse\'s';
+}
+
 // A token stream as JSON rows [kind, text, newline-before, lid], or null for a lexer error.
 export type TokStream = string | null;
 /** The rows without their lid: what the oracle lexer (which has no literal ids) also gives. */
@@ -343,6 +375,9 @@ export type Runner = {
   /** The same through the builder Doc, where the target has one apart from the CST Doc: accepted or not. */
   docBuilder?: (srcs: string[]) => (boolean | null)[];
   edit: (json: string, fast: boolean) => EditOutcome;
+  /** A deep tree's edit session (test/portable-edits.ts DEEP), the document not validated: null when its tree is a
+   *  fresh parse's of `final`, else what went wrong. Compared without a recursion: the tree is as deep as its text. */
+  deepEdit: (json: string, final: string) => string | null;
   /** `edit` over many sessions: one outcome per payload, in order (Go / Rust: one process for all). */
   editBatch: (jsons: string[], fast: boolean) => EditOutcome[];
   /** tok-spans: the runner's process mode, or `run` in process (TypeScript). */
@@ -636,7 +671,7 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
     const runners: Runner[] = [{
       label: 'typescript', run: (src) => tsRun(tsLib, src), demandRestarts: () => (tsLib as { demandRestarts?: () => { restarts: number; overBound: number } }).demandRestarts?.(), batch: (srcs) => srcs.map((src) => tsRun(tsLib, src)), tokens: (srcs) => srcs.map((src) => tsTokens(tsLib, src)),
       doc: (srcs) => srcs.map((src) => tsDoc(tsLib, src, false) as Outcome), docBuilder: (srcs) => srcs.map((src) => tsDoc(tsLib, src, true).ok),
-      edit: (json, fast) => tsEditSession(tsLib, json, fast), editBatch: (jsons, fast) => jsons.map((json) => tsEditSession(tsLib, json, fast)),
+      edit: (json, fast) => tsEditSession(tsLib, json, fast), deepEdit: (json, final) => tsDeepEdit(tsLib, json, final), editBatch: (jsons, fast) => jsons.map((json) => tsEditSession(tsLib, json, fast)),
       spans: { cmd: 'node', args: [tsFile, 'tok-spans'], run: (src) => tsLib.__tok_spans(src) }, utf8Edits: false, total: (srcs) => srcs.map((src) => tsTotal(tsLib, src)), totalEdit: (jsons) => jsons.map((json) => tsTotalEdit(tsLib, json)), ...(trivia ? { trivia: (srcs: string[]) => srcs.map((src) => tsTrivia(tsLib, src)) } : {}),
     interp: (srcs, depth) => srcs.map((src) => tsInterp(tsLib, src, depth)),
     lexToks: (src) => { try { return tsLib.tokenize(src).map((t) => ({ off: t.off, end: t.end, kind: t.kind, text: t.text, lid: t.lid })); } catch { return null; } },
@@ -683,12 +718,12 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
       p.runners.push(n.label === 'go' ? {
         label: 'go', run: (src) => runProc(bin, [], src), batch: (srcs) => runBatch(bin, srcs), tokens: (srcs) => tokBatch(bin, srcs),
         doc: (srcs) => docOutcomes(docBatch(bin, 'batch-doc', srcs)), docBuilder: (srcs) => verdicts(docBatch(bin, 'batch-doc-builder', srcs)),
-        edit: (json, fast) => runEditSession(bin, [fast ? 'edit-session-fast' : 'edit-session'], json), editBatch: (jsons, fast) => editSessionBatch(bin, jsons, fast),
+        edit: (json, fast) => runEditSession(bin, [fast ? 'edit-session-fast' : 'edit-session'], json), deepEdit: (json, final) => nativeDeepEdit(bin, json, final), editBatch: (jsons, fast) => editSessionBatch(bin, jsons, fast),
         spans: { cmd: bin, args: ['tok-spans'] }, utf8Edits: true, total: (srcs) => totalBatch(bin, srcs), totalEdit: (jsons) => totalEditBatch(bin, jsons), ...(p.runners[0]!.trivia ? { trivia: (srcs: string[]) => triviaBatch(bin, srcs) } : {}), interp: (srcs, depth) => interpBatch(bin, srcs, depth),
       } : {
         label: 'rust', run: (src) => runProc(bin, [], src), runOnStack: (src, kb) => runProc('sh', ['-c', `ulimit -s ${kb} && exec "$0"`, bin], src), batch: (srcs) => runBatch(bin, srcs), tokens: (srcs) => tokBatch(bin, srcs),
         doc: (srcs) => docOutcomes(docBatch(bin, 'batch-doc', srcs)),
-        edit: (json, fast) => runEditSession(bin, [fast ? 'edit-session-fast' : 'edit-session'], json), editBatch: (jsons, fast) => editSessionBatch(bin, jsons, fast),
+        edit: (json, fast) => runEditSession(bin, [fast ? 'edit-session-fast' : 'edit-session'], json), deepEdit: (json, final) => nativeDeepEdit(bin, json, final), editBatch: (jsons, fast) => editSessionBatch(bin, jsons, fast),
         spans: { cmd: bin, args: ['tok-spans'] }, utf8Edits: true, total: (srcs) => totalBatch(bin, srcs), totalEdit: (jsons) => totalEditBatch(bin, jsons), ...(p.runners[0]!.trivia ? { trivia: (srcs: string[]) => triviaBatch(bin, srcs) } : {}), interp: (srcs, depth) => interpBatch(bin, srcs, depth),
       });
     }
