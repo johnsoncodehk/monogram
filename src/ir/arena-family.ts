@@ -13,7 +13,7 @@ export const ARENA_EXTERNS: Fn[] = [
   ...ARENA, AR.arKidsDown(), AR.arMove(), AR.arCut(),
   AR.fwdOpen(), AR.fwdAt(), AR.fwdSet(), AR.rowCount(), AR.rowKind(), AR.rowNode(), AR.rowNodeSet(), AR.arCheck(),
 ];
-const WALK = [AR.wkLen(), AR.wkPush(), AR.wkPop()];
+const WALK = [AR.wkLen(), AR.wkPush(), AR.wkPush2(), AR.wkPop(), AR.wkPop2()];
 export const WALK_EXTERNS: Fn[] = [...ARENA, ...WALK, AR.lvMark(), AR.lvMarked(), AR.arShiftNode(), AR.arShiftLeaf()];
 export const JSON_EXTERNS: Fn[] = [...ARENA, ...WALK, AR.jsOpen(), AR.jsLeaf(), AR.jsComma(), AR.jsClose()];
 

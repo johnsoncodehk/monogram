@@ -2525,8 +2525,14 @@ ${shared.walkFamily('count').split('\n').map((l) => (l ? `    ${l}` : l)).join('
     #[inline(always)] fn ar_kid_count(&self, i: isize) -> isize { self.nodes[i as usize].kid_count as isize }
     #[inline(always)] fn ar_kid(&self, s: isize) -> isize { self.kids[s as usize] as isize }
     #[inline(always)] fn wk_len(&self) -> isize { self.n as isize }
-    #[inline(always)] fn wk_push(&mut self, x: isize) { if self.n < PROBE_ST { self.st[self.n] = x as i32; } else { self.spill.push(x as i32); } self.n += 1; }
-    #[inline(always)] fn wk_pop(&mut self) -> isize { self.n -= 1; (if self.n < PROBE_ST { self.st[self.n] } else { self.spill.pop().unwrap() }) as isize }
+    #[inline(always)] fn wk_push2(&mut self, x: isize, y: isize) {
+        if self.n + 2 <= PROBE_ST { self.st[self.n] = x as i32; self.st[self.n + 1] = y as i32; } else { self.spill.extend_from_slice(&[x as i32, y as i32]); }
+        self.n += 2;
+    }
+    #[inline(always)] fn wk_pop2(&mut self) -> (isize, isize) {
+        self.n -= 2;
+        if self.n + 2 <= PROBE_ST { (self.st[self.n] as isize, self.st[self.n + 1] as isize) } else { let y = self.spill.pop().unwrap(); (self.spill.pop().unwrap() as isize, y as isize) }
+    }
     fn lv_mark(&mut self, _i: isize) { unreachable!("the probe marks nothing") }
 }
 /// A builder's arena as the walks over a finished tree read it (src/ir/arena-family.ts: loops over an explicit stack,
@@ -2542,8 +2548,8 @@ ${shared.walkFamily('shift').split('\n').map((l) => (l ? `    ${l}` : l)).join('
     #[inline(always)] fn ar_kid(&self, s: isize) -> isize { self.kids[s as usize] as isize }
     #[inline(always)] fn ar_kid_set(&mut self, s: isize, x: isize) { self.kids[s as usize] = x as i32; }
     #[inline(always)] fn wk_len(&self) -> isize { self.st.len() as isize }
-    #[inline(always)] fn wk_push(&mut self, x: isize) { self.st.push(x as i32); }
-    #[inline(always)] fn wk_pop(&mut self) -> isize { self.st.pop().unwrap() as isize }
+    #[inline(always)] fn wk_push2(&mut self, x: isize, y: isize) { self.st.extend_from_slice(&[x as i32, y as i32]); }
+    #[inline(always)] fn wk_pop2(&mut self) -> (isize, isize) { let n = self.st.len() - 2; let r = (self.st[n] as isize, self.st[n + 1] as isize); self.st.truncate(n); r }
     #[inline(always)] fn lv_mark(&mut self, i: isize) { self.m[i as usize >> 6] |= 1u64 << (i as usize & 63); }
     #[inline(always)] fn lv_marked(&self, i: isize) -> bool { self.m[i as usize >> 6] >> (i as usize & 63) & 1 != 0 }
     #[inline(always)] fn ar_shift_node(&mut self, i: isize, byte_delta: isize, tok_delta: isize) {
@@ -4152,6 +4158,7 @@ ${shared.walkFamily('json').split('\n').map((l) => (l ? `    ${l}` : l)).join('\
     #[inline(always)] fn ar_kid(&self, s: isize) -> isize { self.kids[s as usize] as isize }
     #[inline(always)] fn wk_len(&self) -> isize { self.st.len() as isize }
     #[inline(always)] fn wk_push(&mut self, x: isize) { self.st.push(x as i32); }
+    #[inline(always)] fn wk_push2(&mut self, x: isize, y: isize) { self.st.extend_from_slice(&[x as i32, y as i32]); }
     #[inline(always)] fn wk_pop(&mut self) -> isize { self.st.pop().unwrap() as isize }
     fn js_open(&mut self, i: isize) { self.out.push_str(&format!("{{\\"rule\\":\\"{}\\",\\"children\\":[", RULE_NAMES[self.nodes[i as usize].rule_id as usize])); }
     fn js_leaf(&mut self, h: isize) {

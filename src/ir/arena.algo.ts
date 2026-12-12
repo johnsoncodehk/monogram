@@ -123,14 +123,20 @@ export function arCompact(root: int): int {
    the native stack: each is a loop that holds the kid range it is in (s, e) in locals and pushes it on an explicit
    stack only when it enters a kid with kids of its own while kids remain after it (the dump also pushes the node it
    will close, always), so the stack holds at most two (three) ints per level of the tree. The stack is the
-   target's (wkLen / wkPush / wkPop): a walk starts at the stack's length and leaves it there, so it runs on top of
+   target's (wkLen / wkPush / wkPush2 / wkPop): a walk starts at the stack's length and leaves it there, so it runs on top of
    a stack in use (a caller's parse scratch) and reuses its memory. */
 // @method @reads
 export declare function wkLen(): int;
 // @method
 export declare function wkPush(x: int): void;
+// (two pushed at once: a kid range, one capacity test)
+// @method
+export declare function wkPush2(x: int, y: int): void;
 // @method
 export declare function wkPop(): int;
+// (a kid range popped at once: [its start, its end])
+// @method
+export declare function wkPop2(): [int, int];
 /* The reclaim rule's marks: node i marked (an old node the new tree holds), and whether it is. */
 // @method
 export declare function lvMark(i: int): void;
@@ -175,10 +181,7 @@ export function arLive(root: int, nb: int): [int, int] {
           n = n + 1;
           k = k + m;
           if (m > 0) {
-            if (s < e) {
-              wkPush(s);
-              wkPush(e);
-            }
+            if (s < e) wkPush2(s, e);
             s = arKidStart(c);
             e = s + m;
           }
@@ -186,8 +189,9 @@ export function arLive(root: int, nb: int): [int, int] {
       }
     }
     if (wkLen() === base) return [n, k];
-    e = wkPop();
-    s = wkPop();
+    let [ps, pe] = wkPop2();
+    s = ps;
+    e = pe;
   }
 }
 
@@ -209,18 +213,16 @@ export function arLiveOld(root: int): [int, int] {
         n = n + 1;
         k = k + m;
         if (m > 0) {
-          if (s < e) {
-            wkPush(s);
-            wkPush(e);
-          }
+          if (s < e) wkPush2(s, e);
           s = arKidStart(c);
           e = s + m;
         }
       }
     }
     if (wkLen() === base) return [n, k];
-    e = wkPop();
-    s = wkPop();
+    let [ps, pe] = wkPop2();
+    s = ps;
+    e = pe;
   }
 }
 
@@ -235,26 +237,25 @@ export function arShift(h: int, byteDelta: int, tokDelta: int): int {
   while (true) {
     while (s < e) {
       let c: int = arKid(s);
+      s = s + 1;
       if (c < 0) {
-        arKidSet(s, arShiftLeaf(c, tokDelta));
-        s = s + 1;
+        arKidSet(s - 1, arShiftLeaf(c, tokDelta));
       } else {
-        s = s + 1;
-        arShiftNode(c, byteDelta, tokDelta);
+        // (the kid range read before the node is written: one read of the node for both)
         let m: int = arKidCount(c);
+        let cs: int = arKidStart(c);
+        arShiftNode(c, byteDelta, tokDelta);
         if (m > 0) {
-          if (s < e) {
-            wkPush(s);
-            wkPush(e);
-          }
-          s = arKidStart(c);
-          e = s + m;
+          if (s < e) wkPush2(s, e);
+          s = cs;
+          e = cs + m;
         }
       }
     }
     if (wkLen() === base) return h;
-    e = wkPop();
-    s = wkPop();
+    let [ps, pe] = wkPop2();
+    s = ps;
+    e = pe;
   }
 }
 
@@ -276,8 +277,7 @@ export function arJson(root: int): void {
         jsLeaf(c);
       } else {
         jsOpen(c);
-        wkPush(s);
-        wkPush(e);
+        wkPush2(s, e);
         wkPush(x);
         x = c;
         s = arKidStart(c);

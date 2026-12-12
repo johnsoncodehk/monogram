@@ -3456,7 +3456,9 @@ func (w *arenaWalk) arKid(s int) int { return int(w.kids[s]) }
 func (w *arenaWalk) arKidSet(s, x int) { w.kids[s] = int32(x) }
 func (w *arenaWalk) wkLen() int { return len(*w.st) }
 func (w *arenaWalk) wkPush(x int) { *w.st = append(*w.st, int32(x)) }
+func (w *arenaWalk) wkPush2(x, y int) { *w.st = append(*w.st, int32(x), int32(y)) }
 func (w *arenaWalk) wkPop() int { st := *w.st; x := st[len(st)-1]; *w.st = st[:len(st)-1]; return int(x) }
+func (w *arenaWalk) wkPop2() (int, int) { st := *w.st; n := len(st) - 2; x, y := st[n], st[n+1]; *w.st = st[:n]; return int(x), int(y) }
 ${SITES ? `func (w *arenaWalk) lvMark(i int) { w.m[i>>6] |= 1 << (uint(i) & 63) }
 func (w *arenaWalk) lvMarked(i int) bool { return w.m[i>>6]>>(uint(i)&63)&1 != 0 }
 ` : ''}func (w *arenaWalk) arShiftNode(i, byteDelta, tokDelta int) {
