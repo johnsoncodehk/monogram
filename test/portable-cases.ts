@@ -419,7 +419,8 @@ const TS_TYPE_ASSERTION = {
 };
 // TypeScript type forms tsc's parser rejects (each reject is a tsc syntax error, each accept tsc
 // parses): a function / constructor type is no union or intersection constituent and no type
-// operator's operand.
+// operator's operand; `keyof` / `unique` / `readonly` / `infer` are operators in a type, never a
+// type name, and an operator's operand begins no `|` / `&`.
 const TS_TYPE_LIMITS = {
   accept: ['type T = A | (() => B);', 'type T = () => A | B;', 'type T = | (() => A);', 'type T = A extends () => B ? C : D;', 'type T = A extends B ? C : () => D;',
     'type T = A extends new () => B ? C : D;', 'let f = x as () => void;', 'type T = keyof A | keyof B;', 'type T = readonly A[] | B;', 'type T = | A | B;',
@@ -431,10 +432,13 @@ const TS_TYPE_LIMITS = {
     'type T = A extends (x = `${y as (B extends C ? D : E)}`) => F ? G : H;',
     // TypeStart reads a template with expression holes, so `S ? \`${A extends P ? B : C}\`` first takes
     // the `?` as a postfix nullable; the conditional's re-bind gives it back (tsc: compiler/recursiveConditionalCrash3.ts)
-    'type T = K extends S ? `${A extends P ? B : C}` : never;', 'type T = K extends S ? P extends S ? `${K}${"" extends P ? "" : "."}${P}` : never : never;'],
+    'type T = K extends S ? `${A extends P ? B : C}` : never;', 'type T = K extends S ? P extends S ? `${K}${"" extends P ? "" : "."}${P}` : never : never;',
+    'type T = A.keyof | B.infer;', 'type T = keyof [];', 'type T = readonly unique symbol[];', 'let keyof = 1, infer = keyof;', 'type T = [readonly?: A, unique: B];'],
   reject: ['type T = A | () => B;', 'type T = A & () => B;', 'type T = | () => B;', 'type T = & new () => B;', 'type T = A | abstract new () => B;',
     'type T = A | <X>() => B;', 'type T = keyof () => B;',
     'type T = readonly new () => B;', 'type T = keyof (A) => B;',
+    'type T = keyof;', 'type T = A | unique;', 'type T = A extends readonly ? B : C;', 'let x: infer;', 'type T = keyof | A;', 'type T = readonly & A;',
+    'type T = unique | A;', 'type T = A<infer>;',
     // tsc's DisallowConditionalTypes context (noCondType): no conditional type in a conditional's
     // `extends` type or an `infer` constraint, except inside brackets, braces, type arguments, a
     // return type and a template type's holes.

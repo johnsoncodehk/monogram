@@ -64,6 +64,10 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `<`: two tokens: committed to seq (#7) (takes a mark: it can fail after `alt(TypeParams '(' \| '(' !(many(alt(… \|…`)
   - `[`: one token: committed to bracket (#9) (takes a mark: it can fail after `'['`)
   - `abstract`, `new`: two tokens: committed to ident (#0), unless abstract (#8) admits the token (then the frame)
+  - `infer`: one token: committed to infer (#12) (takes a mark: it can fail after `'infer'`)
+  - `keyof`: one token: committed to keyof (#3) (takes a mark: it can fail after `'keyof'`)
+  - `readonly`: one token: committed to readonly (#5) (takes a mark: it can fail after `'readonly'`)
+  - `unique`: one token: committed to unique (#26) (takes a mark: it can fail after `'unique'`)
   - `\|`: one token: committed to pipe (#1) (takes a mark: it can fail after `'\|'`)
   - <Ident>: one token: committed to ident (#0)
   - <HexNumber>: one token: committed to hexNumber (#15)
@@ -75,7 +79,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <Template>: one token: committed to template (#28)
   - <Regex>, <Decorator>, <PrivateField>, <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
   - two tokens (SECOND): seq (#7) only before ')'|'...'|'>'|'@'|'@new'|'['|…19; abstract (#8) only before '('|'<'|'new'
-  - longest match: a candidate frame (a mark per new best) at `?`, `asserts`, `false`, `function`, `import`, `infer`, `keyof`, `null` and 8 more, the keys above where an `unless` candidate admits the token, every token of a kind no case names, over ident (#0), keyof (#3), typeof_ (#4), readonly (#5), paren (#6), seq (#7) and 17 more
+  - longest match: a candidate frame (a mark per new best) at `?`, `asserts`, `false`, `function`, `import`, `null`, `this`, `true` and 4 more, the keys above where an `unless` candidate admits the token, every token of a kind no case names, over ident (#0), typeof_ (#4), paren (#6), seq (#7), abstract (#8), brace (#10) and 13 more
 - Type LED (8 connectors, 0 binary operators):
   - `<`: one token: led_lt (takes a builder checkpoint: led_lt: it can fail after `sep(Type, ',')`)
   - `[`: by attempt, in order: led_bracket, led_bracket2 (takes a builder checkpoint: led_bracket2: it can fail after `Type`)
