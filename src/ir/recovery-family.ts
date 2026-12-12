@@ -816,9 +816,11 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
     ret(v('ok')),
   ]),
   op(REC_S_SEQ, [ret(call('riList', S1R, v('d')))]),
-  op(REC_S_SAMELINE, [ret(and(ge(call('enPeekKid'), n(0)), not(call('enPeekNl'))))]),
-  // (the `sameLine` step with a token flag: a token follows that does not carry it)
-  ...(flags ? [op(REC_S_FLAG, [ret(and(ge(call('enPeekKid'), n(0)), not(call('enPeekFl', S1))))])] : []),
+  // (the `sameLine` step, or a lookahead whose body is that step alone: a token follows on the same line; S1 1, or 0
+  // for the negated lookahead. A gap test: a token supplied here sits after the same gap, so it leaves no window)
+  op(REC_S_SAMELINE, [ret(eq(and(ge(call('enPeekKid'), n(0)), not(call('enPeekNl'))), eq(S1, n(1))))]),
+  // (the `sameLine` step with a token flag: a token follows that does not carry it; S2 the polarity, as above)
+  ...(flags ? [op(REC_S_FLAG, [ret(eq(and(ge(call('enPeekKid'), n(0)), not(call('enPeekFl', S1))), eq(S2, n(1))))])] : []),
   // (the `adjacent` step: the next token begins where the one before it ended)
   ...(adjacent ? [op(REC_S_ADJ, [ret(call('enAdjacent'))])] : []),
   // A `when` test: the context word in force passes (word & mask) === val (the target's enWhen).
