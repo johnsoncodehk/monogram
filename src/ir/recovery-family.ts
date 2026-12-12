@@ -44,13 +44,12 @@ export const diagRecord = (txt: boolean): RecordDecl => ({
 // ONE number space: a diagnostic's kind and a repair-memory record's kind (RM_DIAGS layout below)
 // are the same numbers. Every diagnostic kind is below RK_WIN; a record below RK_WIN is a repair,
 // read back as the diagnostic of its own kind (repairDiag); the kinds from RK_WIN up are a passed
-// lookahead's windows, dropped before the repairs are read (riWinDrop), never a diagnostic. From
-// RK_PARK up: a window parked (its kind + RK_PARK - RK_WIN, riPark), read by no scan.
+// lookahead's windows, dropped before the repairs are read (riWinDrop), never a diagnostic.
 export const RECOVERY_KINDS = {
   DK_MISS_LIT: 0, DK_MISS_TOK: 1, DK_SKIP: 2, DK_UNEXPECTED: 3, DK_EOF: 4, DK_LEFTOVER: 5, DK_MISS_RULE: 6, DK_UNTERM: 7, DK_BADESC: 8, DK_TPLESC: 9,
-  RK_WIN: 10, RK_SET: 11, RK_SETCTX: 12, RK_PARK: 13,
+  RK_WIN: 10, RK_SET: 11, RK_SETCTX: 12,
 } as const;
-export const { DK_MISS_LIT, DK_MISS_TOK, DK_SKIP, DK_UNEXPECTED, DK_EOF, DK_LEFTOVER, DK_MISS_RULE, DK_UNTERM, DK_BADESC, DK_TPLESC, RK_WIN, RK_SET, RK_SETCTX, RK_PARK } = RECOVERY_KINDS;
+export const { DK_MISS_LIT, DK_MISS_TOK, DK_SKIP, DK_UNEXPECTED, DK_EOF, DK_LEFTOVER, DK_MISS_RULE, DK_UNTERM, DK_BADESC, DK_TPLESC, RK_WIN, RK_SET, RK_SETCTX } = RECOVERY_KINDS;
 // Checked where every emission and gate loads this module: two kinds on one number, or a diagnostic
 // kind at or above RK_WIN (its repair would be dropped as a window), fails all of them.
 {
@@ -58,7 +57,6 @@ export const { DK_MISS_LIT, DK_MISS_TOK, DK_SKIP, DK_UNEXPECTED, DK_EOF, DK_LEFT
   for (const [name, k] of Object.entries(RECOVERY_KINDS)) {
     if (seen.has(k)) throw new Error(`recovery-family.ts RECOVERY_KINDS: ${name} and ${seen.get(k)} share the number ${k}`);
     if (name.startsWith('DK_') && k >= RK_WIN) throw new Error(`recovery-family.ts RECOVERY_KINDS: the diagnostic kind ${name} (${k}) is not below RK_WIN (${RK_WIN})`);
-    if (name !== 'RK_PARK' && k >= RK_PARK) throw new Error(`recovery-family.ts RECOVERY_KINDS: the kind ${name} (${k}) is not below RK_PARK (${RK_PARK}): it would read as a parked window`);
     seen.set(k, name);
   }
 }
@@ -68,7 +66,7 @@ export const { DK_MISS_LIT, DK_MISS_TOK, DK_SKIP, DK_UNEXPECTED, DK_EOF, DK_LEFT
 // match began (the best's rows are from there).
 const BEST: RecordDecl = {
   name: 'BestCand',
-  fields: ['pos', 'off', 'won', 'form', 'tail', 'capped', 'h0', 'hb', 't0'].map((name) => ({ name, ty: 'int' as const })),
+  fields: ['pos', 'off', 'won', 'form', 'tail', 'capped', 'h0', 'hb', 't0', 'pk'].map((name) => ({ name, ty: 'int' as const })),
 };
 
 const v = (name: string): Expr => ({ k: 'var', name });
@@ -227,6 +225,11 @@ export const ENGINE_EXTERNS: Fn[] = [
   // The engine's flags (ST_*), as ints; one interpreted step taken (the step counter); one repair-memory
   // record walked by a window scan (riInWin, riWinOk, riErrTok, riMoFind, riMoKeep: the scan counter).
   ext('enSt', [['k', 'int']], ['int']), ext('enSetSt', [['k', 'int'], ['v', 'int']]), ext('enTick', []), ext('enScan', []),
+  // The parked ranges (riCand): repair-memory cells [a, b) of a longest match's best candidate whose
+  // windows no window scan reads while a later candidate runs. A stack: pushed when a candidate wins,
+  // popped when the match ends or its best is replaced; the ranges lie in increasing order (a nested
+  // match's best lies after the enclosing best's cells). Its height, and range j's ends.
+  ext('enPkPush', [['a', 'int'], ['b', 'int']]), ext('enPkPop', []), extR('enPkN', [], ['int']), extR('enPkA', [['j', 'int']], ['int']), extR('enPkB', [['j', 'int']], ['int']),
   // The repair memory (total parsing): a list of ints the family lays out (RM_*): its cell i, set,
   // its length, one more cell, and a cut back to length n. A mark holds its length and a reset cuts
   // back to it, so the repairs a losing attempt recorded vanish with its nodes.
@@ -449,9 +452,10 @@ const riBestSet = method('riBestSet', [['pos', 'int'], ['off', 'int'], ['form', 
   { k: 'setField', name: 'best', f: 'capped', e: v('capped') },
 ]);
 riBestSet.params.push({ name: 'best', ty: 'rec_BestCand', ref: true });
-const newBest = (pos: Expr): Expr =>({ k: 'mkRec', rec: 'BestCand', fields: { pos, off: n(0), won: n(0), form: n(0), tail: n(0), capped: n(0), h0: call('enRmLen'), hb: call('enRmLen'), t0: call('enTn') } });
-// A longest match's best candidate's windows live again (riPark): the match ends, or its rule fails.
-const bestUnpark: Stmt = run('riPark', fld(v('best'), 'h0'), fld(v('best'), 'hb'), fls);
+const newBest = (pos: Expr): Expr =>({ k: 'mkRec', rec: 'BestCand', fields: { pos, off: n(0), won: n(0), form: n(0), tail: n(0), capped: n(0), h0: call('enRmLen'), hb: call('enRmLen'), t0: call('enTn'), pk: n(0) } });
+// A longest match's best candidate's windows live again (its parked range popped, pk): the match
+// ends, its rule fails, or a later candidate replaces it.
+const bestUnpark: Stmt = if_(gt(fld(v('best'), 'pk'), n(0)), [run('enPkPop'), { k: 'setField', name: 'best', f: 'pk', e: n(0) }]);
 // The end of a longest match: its best's windows live again, and the position where the best ended
 // (each candidate went back to save).
 const wonPos: Stmt[] = [bestUnpark, if_(gt(fld(v('best'), 'won'), n(0)), [run('enSetPos', fld(v('best'), 'pos'))])];
@@ -463,7 +467,7 @@ const wonPos: Stmt[] = [bestUnpark, if_(gt(fld(v('best'), 'won'), n(0)), [run('e
 // parse, which has none). The repairs of a best it beat are dropped from the repair memory (the
 // best's are [h0, hb), this candidate's from hb), and so are its rows of the reuse table (from t0
 // to the table's length at mark k: the winner's rows move down over them, as its slots do).
-// The best's windows are parked while the next candidate runs (riPark): a window is the verdict of a
+// The best's windows are parked while the next candidate runs (enPkPush): a window is the verdict of a
 // lookahead its own derivation passed, and the next candidate is another derivation of the same
 // tokens, whose repairs the best's verdicts must not refuse; the match's end makes them live again (wonPos).
 const riCand = method('riCand', [['r', 'int'], ['sb', 'int'], ['save', 'int'], ['c', 'int'], ['k', 'int'], ['ok', 'bool'], ['form', 'int'], ['tail', 'int'], ['capped', 'int'], ['nud', 'int']], [], [
@@ -495,11 +499,12 @@ const riCand = method('riCand', [['r', 'int'], ['sb', 'int'], ['save', 'int'], [
     run('enRowsDown', fld(v('best'), 't0'), call('enMarkTn', v('k'))),
     run('enUnmark', v('k')),
     run('enWin', v('r'), v('c'), v('save'), v('sb')),
+    bestUnpark,
     if_(gt(v('x'), fld(v('best'), 'h0')), [run('riRmDrop', fld(v('best'), 'h0'), v('x'))]),
     { k: 'setField', name: 'best', f: 'hb', e: call('enRmLen') },
     let_('o', call('enFinOff')),
     run('riBestSet', call('enPos'), v('o'), v('form'), v('tail'), v('capped'), v('best')),
-    run('riPark', fld(v('best'), 'h0'), fld(v('best'), 'hb'), tru),
+    if_(gt(fld(v('best'), 'hb'), fld(v('best'), 'h0')), [run('enPkPush', fld(v('best'), 'h0'), fld(v('best'), 'hb')), { k: 'setField', name: 'best', f: 'pk', e: n(1) }]),
   ], [undo('k')]),
   run('enBack', v('save')),
 ]);
@@ -1372,31 +1377,24 @@ const riCovers = method('riCovers', [['i', 'int'], ['p', 'int']], ['bool'], [
   if_(eq(call('enRm', v('i')), n(RK_WIN)), [ret(and(bin('le', v('lo'), v('p')), lt(v('p'), call('enRm', add(v('i'), n(2))))))]),
   ret(eq(v('lo'), v('p'))),
 ]);
-// Whether a record of kind kd is a live token-set window (RK_SET, RK_SETCTX; not parked).
-const isSetWin = (kd: Expr): Expr => and(gt(kd, n(RK_WIN)), lt(kd, n(RK_PARK)));
-// The windows in cells [a, b) parked (on) or live again (not on). A parked window's kind is its kind +
-// RK_PARK - RK_WIN: neither a repair (riRepN, riWinDrop) nor a window any scan reads (riInWin,
-// riWinOk, riErrTok, riMoWin). A longest match's best candidate's (riCand); nested matches park and
-// unpark their own bests inside, so a range is parked once and only by its match.
-const riPark = method('riPark', [['a', 'int'], ['b', 'int'], ['on', 'bool']], [], [
-  let_('i', v('a')),
-  while_(lt(v('i'), v('b')), [
+// Whether a record of kind kd is a token-set window (RK_SET, RK_SETCTX).
+const isSetWin = (kd: Expr): Expr => gt(kd, n(RK_WIN));
+// A window scan from the scan base (RM_WB) while cell i + 2 is below lim: body for each record that is
+// not in a parked range (enPkN), which the scan passes in one step (riCand: a longest match's best's
+// windows are not read while a later candidate runs). Every record walked and every range passed is
+// one step of the scan counter (enScan).
+const pkScan = (lim: Expr, body: Stmt[], more?: Expr): Stmt[] => [
+  let_('i', add(n(RM_DIAGS), rm(RM_WB))),
+  let_('pj', n(0)),
+  while_(more === undefined ? lt(add(v('i'), n(2)), lim) : and(more, lt(add(v('i'), n(2)), lim)), [
     run('enScan'),
-    let_('kd', call('enRm', v('i'))),
-    if_(and(v('on'), ge(v('kd'), n(RK_WIN)), lt(v('kd'), n(RK_PARK))), [run('enRmSet', v('i'), add(v('kd'), n(RK_PARK - RK_WIN)))]),
-    if_(and(not(v('on')), ge(v('kd'), n(RK_PARK))), [run('enRmSet', v('i'), sub(v('kd'), n(RK_PARK - RK_WIN)))]),
-    inc('i', n(3)),
+    while_(and(lt(v('pj'), call('enPkN')), bin('le', call('enPkB', v('pj')), v('i'))), [inc('pj')]),
+    if_(and(lt(v('pj'), call('enPkN')), ge(v('i'), call('enPkA', v('pj')))), [set('i', call('enPkB', v('pj'))), inc('pj')], [...body, inc('i', n(3))]),
   ]),
-]);
+];
 // Whether token p lies in a live window.
 const riInWin = method('riInWin', [['p', 'int']], ['bool'], [
-  let_('i', add(n(RM_DIAGS), rm(RM_WB))),
-  while_(lt(add(v('i'), n(2)), call('enRmLen')), [
-    run('enScan'),
-    let_('kd', call('enRm', v('i'))),
-    if_(and(ge(v('kd'), n(RK_WIN)), lt(v('kd'), n(RK_PARK)), call('riCovers', v('i'), v('p'))), [ret(tru)]),
-    inc('i', n(3)),
-  ]),
+  ...pkScan(call('enRmLen'), [if_(and(ge(call('enRm', v('i')), n(RK_WIN)), call('riCovers', v('i'), v('p'))), [ret(tru)])]),
   ret(fls),
 ]);
 // Whether the token-set test of window cell i passes on a token (lid, kid; kid < 0: the end of
@@ -1430,13 +1428,10 @@ const riSetPass = method('riSetPass', [['i', 'int'], ['lid', 'int'], ['kid', 'in
 // live window: no lookahead body's covers p (its body is not run again), and each token-set test at
 // p passes on it.
 const riWinOk = method('riWinOk', [['p', 'int'], ['lid', 'int'], ['kid', 'int']], ['bool'], [
-  let_('i', add(n(RM_DIAGS), rm(RM_WB))),
-  while_(lt(add(v('i'), n(2)), call('enRmLen')), [
-    run('enScan'),
+  ...pkScan(call('enRmLen'), [
     let_('kd', call('enRm', v('i'))),
     if_(and(eq(v('kd'), n(RK_WIN)), call('riCovers', v('i'), v('p'))), [ret(fls)]),
     if_(and(isSetWin(v('kd')), eq(call('enRm', add(v('i'), n(1))), v('p')), not(call('riSetPass', v('i'), v('lid'), v('kid')))), [ret(fls)]),
-    inc('i', n(3)),
   ]),
   ret(tru),
 ]);
@@ -1517,12 +1512,9 @@ const riErrTokOf = (relex: boolean): Fn => method('riErrTok', [['p', 'int']], ['
   let_('nk', call('enPeekKid')),
   if_(not(call('riWinOk', v('p'), v('nl'), v('nk'))), [run('riFail', v('p')), ret(fls)]),
   let_('ln', call('enRmLen')),
-  let_('i', add(n(RM_DIAGS), rm(RM_WB))),
-  while_(lt(add(v('i'), n(2)), v('ln')), [
-    run('enScan'),
+  ...pkScan(v('ln'), [
     let_('kd', call('enRm', v('i'))),
     if_(and(isSetWin(v('kd')), eq(call('enRm', add(v('i'), n(1))), v('p'))), [run('riWinSet', add(v('p'), n(1)), v('kd'), call('enRm', add(v('i'), n(2))))]),
-    inc('i', n(3)),
   ]),
   ret(tru),
 ]);
@@ -2131,16 +2123,13 @@ const riMoFindOf = (markup: boolean): Fn => method('riMoFind', [...keyPs, ['any'
       ] : []),
       let_('nw', mo(add(v('e'), n(ME_NW)))),
       let_('j', n(0)),
-      let_('i', add(n(RM_DIAGS), rm(RM_WB))),
-      while_(and(v('same'), lt(add(v('i'), n(2)), v('ln'))), [
-        run('enScan'),
+      ...pkScan(v('ln'), [
         if_(call('riMoWin', v('i'), v('p')), [
           let_('w', add(add(add(v('e'), n(ME_KEY)), v('ns')), add(add(v('j'), v('j')), v('j')))),
           set('same', and(lt(v('j'), v('nw')), eq(mo(v('w')), call('enRm', v('i'))), eq(mo(add(v('w'), n(1))), call('enRm', add(v('i'), n(1)))), eq(mo(add(v('w'), n(2))), call('enRm', add(v('i'), n(2)))))),
           inc('j'),
         ]),
-        inc('i', n(3)),
-      ]),
+      ], v('same')),
       if_(and(v('same'), eq(v('j'), v('nw'))), [ret(v('e'))]),
     ]),
     set('e', mo(add(v('e'), n(ME_NEXT)))),
@@ -2160,11 +2149,8 @@ const riMoKeepOf = (markup: boolean): Fn => method('riMoKeep', [...keyPs, ['len0
   moPush(v('nx')), moPush(v('r')), moPush(v('p')), moPush(v('tn')), moPush(v('pr')), moPush(v('sd')), moPush(v('cx')), moPush(v('mk')), moPush(v('ns')), moPush(n(0)),
   ...(markup ? [let_('q', n(0)), while_(lt(v('q'), v('ns')), [moPush(call('enMkAt', v('q'))), inc('q')])] : []),
   let_('nw', n(0)),
-  let_('i', add(n(RM_DIAGS), rm(RM_WB))),
-  while_(lt(add(v('i'), n(2)), v('len0')), [
-    run('enScan'),
+  ...pkScan(v('len0'), [
     if_(call('riMoWin', v('i'), v('p')), [moPush(call('enRm', v('i'))), moPush(call('enRm', add(v('i'), n(1)))), moPush(call('enRm', add(v('i'), n(2)))), inc('nw')]),
-    inc('i', n(3)),
   ]),
   run('enMoSet', add(v('e'), n(ME_NW)), v('nw')),
   let_('cx1', call('enSt', n(ST_CTX))),
@@ -2290,7 +2276,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false): Fn[] {
   return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasure] : []), riMoAtt, riMoHead, riMoWin, riMoFindOf(markup !== null), riMoKeepOf(markup !== null), riMoReplayOf(markup !== null), riMemoOf(verify, markup !== null, measure), ...(verify ? [riMoCheckOf(markup !== null)] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0, follow), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riLedAt, riNudOf(cappedSeq, unaryNud, whole, cooked, bounded), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
-    riRmDrop, riPark, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKept, riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riWbAdv, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(bounded ? CLOSES_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
+    riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKept, riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riWbAdv, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(bounded ? CLOSES_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, ...RI_RB_LED, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 

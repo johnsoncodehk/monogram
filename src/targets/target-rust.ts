@@ -4326,7 +4326,7 @@ function recoveryEngineRust(ir: ParserIR, shared: SharedAlgorithms, verify: bool
   if (REC_ROWS_RS && ENTRY_SITES_RS && eg !== null && eg.rules.length > 0 && eg.head === null && iterBody === '') throw new Error('recovery: the entry repetition\'s recording form was not printed before the interpreter\'s engine');
   return `/// The interpreter's engine over p: the marks it took, the plan's decoded table, the offset of
 /// the node it last finished, the binary operator it last read, and the steps of the run.
-struct Recov<'r, 'a, B: Builder> { p: &'r mut Parser<'a, B>, marks: Vec<(Mark, usize${REC_ROWS_RS ? ', usize' : ''})>, rm: Vec<isize>, mo: Vec<isize>, ${ir.container ? 'mks: Vec<usize>, ' : ''}tab_rt: &'static [isize], fin_off: isize, op_n: usize, op_end: u32, steps: usize, scanned: usize }
+struct Recov<'r, 'a, B: Builder> { p: &'r mut Parser<'a, B>, marks: Vec<(Mark, usize${REC_ROWS_RS ? ', usize' : ''})>, rm: Vec<isize>, pk: Vec<isize>, mo: Vec<isize>, ${ir.container ? 'mks: Vec<usize>, ' : ''}tab_rt: &'static [isize], fin_off: isize, op_n: usize, op_end: u32, steps: usize, scanned: usize }
 /// A fresh repair memory (recovery-family.ts RM_*): not recovering, no failure, no probe, no frame.
 fn fresh_rm() -> Vec<isize> { let mut rm = vec![0isize; ${RM_DIAGS}]; rm[${RM_FAIL}] = -1; rm[${RM_PROBE}] = -1; rm[${RM_SP}] = -1; rm }
 /// The plan's table, decoded once, at the first interpreted parse.
@@ -4412,6 +4412,12 @@ ${hasRebind(ir) ? '    fn en_rb(&mut self, _d: isize) {}\n    fn en_tn_cut(&mut 
     fn en_rm_len(&self) -> isize { self.rm.len() as isize }
     fn en_rm_push(&mut self, v: isize) { self.rm.push(v); }
     fn en_rm_cut(&mut self, n: isize) { self.rm.truncate(n as usize); }
+    // The parked ranges (recovery-family.ts enPkPush): a stack of [a, b) pairs.
+    fn en_pk_push(&mut self, a: isize, b: isize) { self.pk.push(a); self.pk.push(b); }
+    fn en_pk_pop(&mut self) { self.pk.truncate(self.pk.len() - 2); }
+    fn en_pk_n(&self) -> isize { (self.pk.len() >> 1) as isize }
+    fn en_pk_a(&self, j: isize) -> isize { self.pk[2 * j as usize] }
+    fn en_pk_b(&self, j: isize) -> isize { self.pk[2 * j as usize + 1] }
 ${hasAltShares(ir) ? '    fn en_drop(&mut self, c: isize, d: isize) { self.p.scratch.drain(c as usize..d as usize); }\n' : ''}    fn en_mo(&self, i: isize) -> isize { self.mo[i as usize] }
     fn en_mo_set(&mut self, i: isize, v: isize) { if i as usize == self.mo.len() { self.mo.push(v); } else { self.mo[i as usize] = v; } }
     fn en_mo_len(&self) -> isize { self.mo.len() as isize }
@@ -4483,7 +4489,7 @@ pub fn parse_interpreted<'a, B: Builder + Default>(src: &'a str, b: &mut B, dept
     if lex_into(src, &mut p.toks, &mut g.lex).is_some() { return (None, 0); }
     p.scratch.clear();
     let tab_rt: &'static [isize] = TAB_RT.get_or_init(|| unpack_ints(TABS_RT));
-    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), mo: Vec::new(), ${ir.container ? 'mks: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0, scanned: 0 };
+    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), pk: Vec::new(), mo: Vec::new(), ${ir.container ? 'mks: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0, scanned: 0 };
     let ok = rv.ri_rule(${ruleIdOf(ar, ir.entry)}, depth) && rv.p.pos == rv.p.toks.len();
     let steps = rv.steps;
     if !ok { return (None, steps); }
@@ -4856,7 +4862,7 @@ fn recover_toks<'a, B: Builder>(p: &mut Parser<'a, B>, src: &str, lexd: Vec<Diag
     p.capped = false; p.form = 0; p.tail = false; p.ctx = 0;
     let tab_rt: &'static [isize] = TAB_RT.get_or_init(|| unpack_ints(TABS_RT));
     mo.clear();
-    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), mo: std::mem::take(mo), ${ir.container ? 'mks: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0, scanned: 0 };
+    let mut rv = Recov { p, marks: Vec::new(), rm: fresh_rm(), pk: Vec::new(), mo: std::mem::take(mo), ${ir.container ? 'mks: Vec::new(), ' : ''}tab_rt, fin_off: 0, op_n: 0, op_end: 0, steps: 0, scanned: 0 };
     rv.ri_total();
     *mo = std::mem::take(&mut rv.mo);
     if rv.p.scratch.len() != 1 { panic!("the builder kept no node for the root rule of a recovered parse (a Builder must return one for the entry rule)"); }

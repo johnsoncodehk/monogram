@@ -2681,6 +2681,7 @@ function recoveryEngineTs(ir: ParserIR, verify: boolean): string {
 // interpreted steps of the run.
 let _rmarks: number[] = [];
 let _rm: number[] = [];
+let _pk: number[] = [];
 let _rfinOff = 0, _rsteps = 0, _rscan = 0, _ropLid = 0;
 function enPos(): number { return pos; }
 function enSetPos(p: number): void { pos = p; }
@@ -2772,6 +2773,12 @@ function enRmSet(i: number, v: number): void { _rm[i] = v; }
 function enRmLen(): number { return _rm.length; }
 function enRmPush(v: number): void { _rm.push(v); }
 function enRmCut(n: number): void { _rm.length = n; }
+// The parked ranges (recovery-family.ts enPkPush): a stack of [a, b) pairs.
+function enPkPush(a: number, b: number): void { _pk.push(a, b); }
+function enPkPop(): void { _pk.length -= 2; }
+function enPkN(): number { return _pk.length >> 1; }
+function enPkA(j: number): number { return _pk[2 * j]!; }
+function enPkB(j: number): number { return _pk[2 * j + 1]!; }
 ${hasAltShares(ir) ? 'function enDrop(c: number, d: number): void { _hs.copyWithin(c, d, _n); _sp.copyWithin(c * _SW, d * _SW, _n * _SW); _n = c + _n - d; }\n' : ''}// The memo of interpreted rule entries (recovery-family.ts riMemo): an int list of _moN cells, cut (its
 // array kept for the next parse, not made again) per parse.
 const _mo: number[] = [];
@@ -2788,7 +2795,7 @@ function litText(x: number): string { return _LIDS[x]!; }
 function kindText(x: number): string { return KIND_STR[x]!; }
 function ruleText(x: number): string { return _RNAMES[x]!; }
 // A fresh repair memory: not recovering, no failure, no probe, no frame, no attempt, no bar.
-function _rmFresh(): void { _rm = new Array<number>(${RM_DIAGS}).fill(0); _rm[${RM_FAIL}] = -1; _rm[${RM_PROBE}] = -1; _rm[${RM_SP}] = -1; _moN = 0;${ir.container ? ' _mkS = [];' : ''} }
+function _rmFresh(): void { _rm = new Array<number>(${RM_DIAGS}).fill(0); _rm[${RM_FAIL}] = -1; _rm[${RM_PROBE}] = -1; _rm[${RM_SP}] = -1; _pk = []; _moN = 0;${ir.container ? ' _mkS = [];' : ''} }
 function enWin(r: number, c: number, save: number, sb: number): void { finR(_RNAMES[r]!, c, save); _rfinOff = _sp[c * _SW]!; _keep(sb, c); }
 function enFinLed(r: number, sb: number, _off: number, _tok: number): void { finP(_RNAMES[r]!, sb); _rfinOff = _sp[sb * _SW]!; }
 function enFinOff(): number { return _rfinOff; }

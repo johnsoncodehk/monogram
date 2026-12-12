@@ -3950,6 +3950,7 @@ type ${RV} struct {
 	marks []mark
 	rmh []int${E ? '\n\trmt []int // the reuse table\'s length at each mark (enReset cuts the table back)' : ''}
 	rm []int
+	pk []int // the parked ranges (recovery-family.ts enPkPush)
 	mo []int // the memo of interpreted rule entries (recovery-family.ts riMemo)${ir.container ? '\n\tmks []int // the open containers of the interpreted frames: their start-tag name tokens (recovery-family.ts MARKUP_EXTERNS)' : ''}
 	tabrt []int
 	finOff, opN, steps, scanned int
@@ -4056,6 +4057,12 @@ func (rv *${RV}) enRmSet(i, v int) { rv.rm[i] = v }
 func (rv *${RV}) enRmLen() int { return len(rv.rm) }
 func (rv *${RV}) enRmPush(v int) { rv.rm = append(rv.rm, v) }
 func (rv *${RV}) enRmCut(n int) { rv.rm = rv.rm[:n] }
+// The parked ranges (recovery-family.ts enPkPush): a stack of [a, b) pairs.
+func (rv *${RV}) enPkPush(a, b int) { rv.pk = append(rv.pk, a, b) }
+func (rv *${RV}) enPkPop() { rv.pk = rv.pk[:len(rv.pk)-2] }
+func (rv *${RV}) enPkN() int { return len(rv.pk) >> 1 }
+func (rv *${RV}) enPkA(j int) int { return rv.pk[2*j] }
+func (rv *${RV}) enPkB(j int) int { return rv.pk[2*j+1] }
 ${hasAltShares(ir) ? `func (rv *${RV}) enDrop(c, d int) { rv.p.scratch = append(rv.p.scratch[:c], rv.p.scratch[d:]...) }\n` : ''}func (rv *${RV}) enMo(i int) int { return rv.mo[i] }
 func (rv *${RV}) enMoSet(i, v int) { if i == len(rv.mo) { rv.mo = append(rv.mo, v) } else { rv.mo[i] = v } }
 func (rv *${RV}) enMoLen() int { return len(rv.mo) }
