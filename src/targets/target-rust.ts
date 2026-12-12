@@ -15,7 +15,7 @@ import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasBoundedArms, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasBoundedArms, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -507,9 +507,11 @@ const preSiteFnsRs = (): string => `
         // (end: the last iteration's end; ext: the furthest look; the rows' coordinates; each block's node
         // pushed as it passes: a block without one (kind 0) pushes none)
         let (mut e, mut end, mut ext) = (r, 0i32, i32::MIN);
-        // (the nesting limit: a row is adopted where its call's reach, hm steps at most, fits the levels left)
-        // (compared as the flags hold it, hq << 2: hq * DEPTH_QUANT > R exactly when hq << 2 > R >> ${DEPTH_ROW_SHIFT})
-        let (rq, mut hm) = ((self.bud + self.room) >> ${DEPTH_ROW_SHIFT}, 0isize);
+        // (the nesting limit: a row is adopted where its call's reach, hm steps at most, fits the levels left.
+        // Rust keeps the multiply-and-compare, not the TS / Go masked compare (DEPTH_ROW_MASK): the same
+        // test, but under LLVM's register assignment of this function the masked form measured +51
+        // instructions per adoption more (Callgrind, profile run 48999738277, html-strict session))
+        let (rr, mut hm) = (self.bud + self.room, 0isize);
         ${ENTRY_SITES_RS ? `if ${REC_ROWS_RS ? 'plain && ' : ''}rid == ${ENTRY_GID} && !suf {
             while e < rows {
                 let o = e * ${SITE_W};
@@ -538,8 +540,8 @@ const preSiteFnsRs = (): string => `
                 let o = e * ${SITE_W};
                 let (s, en, x, size, key) = (self.st.ob[o], self.st.ob[o + 1], self.st.ob[o + 2], self.st.ob[o + 3], self.st.ob[o + 8]);
                 if e != r && (s != end || key as isize != rid || (!suf && x as isize > prefix)) { break; }
-                let hq = (self.st.ob[o + 9] & ${DEPTH_ROW_MASK}) as isize;
-                if hq > rq { break; }
+                let hq = (self.st.ob[o + 9] >> 2 & 31) as isize;
+                if hq * ${DEPTH_QUANT} > rr { break; }
                 if hq > hm { hm = hq; }${REC_ROWS_RS ? `
                 // (a block run of the recovering parse, en_run: the row's look ends more than 2 tokens before the
                 // bar lim, and its first token is in the repetition's guard set)
@@ -568,8 +570,7 @@ const preSiteFnsRs = (): string => `
             }
         }
         if e == r { return false; }
-        let hm = hm << ${DEPTH_ROW_SHIFT};
-        if hm > self.bud { self.room -= hm - self.bud; self.bud = hm; }
+        if hm * ${DEPTH_QUANT} > self.bud { self.room -= hm * ${DEPTH_QUANT} - self.bud; self.bud = hm * ${DEPTH_QUANT}; }
         let (tn, count) = (self.st.tn, e - r);
         self.st.site_take_rows(r as isize, tn as isize, count as isize);
         self.st.site_adopted(tn as isize, count as isize);
