@@ -535,6 +535,35 @@ const TOTAL_GROWTH = 1.5;
   }
   summary.push(`nestedentry ts total parsing: ${Object.keys(NESTED).length} shapes, largest growth ×${worst.toFixed(2)} (depth ${DEEP / 2} to ${DEEP})`);
 }
+// ── Total parsing past the nesting limit (recovery-family.ts riSkip) ──
+// The skip of a DEEP region ran a strict probe from every token that can begin a top-level element, and each probe
+// descended to the limit again: work per token = one descent (145 tokens for parens, ~3,000 for an operator ladder),
+// 63x and 2,084x a parse of the same constructs under the limit in the TS parser's token reads (deepslow NOTES.md).
+// The TS parser's token reads (peek calls, as above) per token of parseTotal on text past the limit are at most
+// PAST_READS x those of the same construct under the limit, repeated to a similar size.
+const PAST_READS = 10;
+{
+  const file = join(dir, 'javascript-past-reads.ts');
+  const read = 'function peek(): Tok | null { peekEnd = pos + 1;';
+  const src = emitParser((await import('../javascript.ts')).default, tsTarget, { recovery: true });
+  if (!src.includes(read)) throw new Error('portable-work: the TS parser\'s peek() is not where the read count expects it');
+  writeFileSync(file, `export const reads = { n: 0 };\n${src.replace(read, 'function peek(): Tok | null { reads.n++; peekEnd = pos + 1;')}`);
+  const m = await import(file);
+  const perToken = (s: string): [number, number] => { m.reads.n = 0; const t = m.parseTotal(s, m.cstBuilder); return [m.reads.n / m.tokenizeTotal(s).length, t.errors.length]; };
+  const ladder = 'a || a && a | a ^ a & a == a < a << a + a * (';
+  const PAST: Record<string, (d: number) => string> = {
+    parens: (d) => '('.repeat(d) + '1' + ')'.repeat(d) + ';\n',
+    'operator ladder': (d) => 'v = ' + ladder.repeat(d) + 'a' + ')'.repeat(d) + ';\n',
+  };
+  let worst = 0;
+  for (const [n, make] of Object.entries(PAST)) {
+    const [under, ue] = perToken(make(100).repeat(8)), [past, pe] = perToken(make(800));
+    if (ue !== 0 || pe === 0) { check(`javascript ts: ${n} is accepted at 100 levels and rejected at 800`, false, `${ue} and ${pe} diagnostics`); continue; }
+    worst = Math.max(worst, past / under);
+    check(`javascript ts: ${n} — total parsing past the nesting limit reads each token a bounded number of times`, past / under <= PAST_READS, `${under.toFixed(2)} reads per token at 100 levels (x8), ${past.toFixed(2)} at 800 levels (×${(past / under).toFixed(2)})`);
+  }
+  summary.push(`javascript ts total parsing past the nesting limit: ${Object.keys(PAST).length} shapes, largest ×${worst.toFixed(2)} the reads per token under the limit`);
+}
 // ── The interpreter ──
 // The interpreter is the oracle: every parity gate runs it on every input, and total parsing's
 // step bound is a multiple of its work. Its work is counted in rule entries (its PROF counter),

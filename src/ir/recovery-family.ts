@@ -1871,6 +1871,16 @@ const riAttempts = method('riAttempts', [['el', 'int'], ['upto', 'int']], ['bool
 // `$error` node with no children.
 // The scope's attempts went past the nesting limit (RM_DEEP): the node's repair is DK_DEEP; each
 // probe is a strict parse of its own (the count reset), and one that went past the limit matched nothing.
+// Probes past the limit are not repeated over the same text: a probe that went past the limit at token d (its
+// first entry past the limit began there) is followed by the next probe after d; in a DEEP node, a probe that
+// failed is followed by the next one at the last token it examined (the token its failure looked at may begin an
+// element). A probe from every token of a 100,000-level
+// operator ladder descended ~3,000 tokens to the limit (~1,600x a normal parse's work per token), and near the
+// innermost level each one that fails walks the rest of the nesting (deepslow NOTES.md); now every probe starts
+// on tokens no earlier one examined, so the skip is linear in its tokens.
+// Invariant: the node begins at the position (for DEEP, the first token of the scope whose attempts went past the
+// limit) and ends at a probed token where el parses strictly within the limit. Only text past the limit changes:
+// elsewhere no probe goes past it and a SKIP node probes every token as before.
 const riSkip = method('riSkip', [['el', 'int'], ['sync', 'int']], [], [
   let_('p0', call('enPos')),
   let_('c', call('enSh')),
@@ -1879,16 +1889,26 @@ const riSkip = method('riSkip', [['el', 'int'], ['sync', 'int']], [], [
   if_(lt(call('enPeekKid'), n(0)), [run('riRepNode', T(TR(0)), n(DK_SKIP), n(0)), ret()]),
   run('enLeafKid'),
   while_(ge(call('enPeekKid'), n(0)), [
+    let_('e', n(-1)),
     if_(and(ge(v('el'), n(0)), or(lt(v('sync'), n(0)), call('riSig', v('sync')))), [
       let_('p1', call('enPos')),
       let_('k', call('enMark')),
+      let_('lk', call('enLookEnd')),
+      run('enLookSet', n(0)),
       run('enDepReset'),
       let_('ok', call('riStep', v('el'), n(0)), 'bool'),
       let_('p2', call('enPos')),
+      let_('x', call('enLookEnd')),
+      if_(gt(v('lk'), v('x')), [run('enLookSet', v('lk'))], [run('enLookSet', v('x'))]),
       undo('k'),
-      if_(and(v('ok'), gt(v('p2'), v('p1')), lt(call('enDeepAt'), n(0))), [brk]),
+      set('e', call('enDeepAt')),
+      if_(and(v('ok'), gt(v('p2'), v('p1')), lt(v('e'), n(0))), [brk]),
+      // (x: one past the last token examined; one that looked at the end of input examined the last token)
+      if_(gt(v('x'), call('enTokN')), [set('x', call('enTokN'))]),
+      if_(and(eq(v('kind'), n(DK_DEEP)), gt(sub(v('x'), n(2)), v('e'))), [set('e', sub(v('x'), n(2)))]),
     ]),
     run('enLeafKid'),
+    while_(and(le(call('enPos'), v('e')), ge(call('enPeekKid'), n(0))), [run('enLeafKid')]),
   ]),
   run('riErrNode', v('c'), v('p0'), v('kind')),
 ]);
