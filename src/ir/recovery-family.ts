@@ -16,7 +16,7 @@
 // node / finish, so any builder (a CST, a shape's) takes the reserved rules like the grammar's.
 
 import { type Expr, type Fn, type Lowering, type RecordDecl, type Stmt, printFns } from './algo-ir.ts';
-import { RI_RB_SCAN, RB_EXTERNS_INTERP, REBIND_EXTERNS, rbBracketFn } from './rebind-family.ts';
+import { RI_RB_LED, RB_EXTERNS_INTERP, REBIND_EXTERNS, rbBracketFn } from './rebind-family.ts';
 import { type ArenaIdPlan, type LexIdPlan, type ParserIR, prattTakesBp, ruleIdOf, tplHoleRules } from './parser-ir.ts';
 import { REC_RD, REC_N_TOK, REC_N_BRACKET, REC_N_SEQ, REC_N_CAPPED, REC_N_PREFIX, REC_S_LIT, REC_S_COMP, REC_S_TOK, REC_S_TPLTOK, REC_S_RULE, REC_S_RULEBP, REC_S_STAR, REC_S_OPT, REC_S_SEP, REC_S_ALTLIT, REC_S_ALT, REC_S_LOOK, REC_S_AHEAD, REC_S_AHEADCTX, REC_S_SEQ, REC_S_SAMELINE, REC_S_CTX, REC_S_SHARED, REC_S_WHEN, REC_S_MK, REC_S_MKTEST, REC_S_FLAG, REC_S_ADJ, REC_S_LONGEST } from './parser-ir.ts';
 
@@ -305,7 +305,7 @@ export function mkIdsOf(ir: ParserIR, ids: LexIdPlan): MkIds | null {
 const SHARE_EXTERNS: Fn[] = [ext('enDrop', [['c', 'int'], ['d', 'int']])];
 // (a grammar with a re-bind) A re-bind opens (1) / closes (-1): while one is open the native calls are the
 // plain forms (no row made, none adopted: its marks hold no table length and its capped operand reads a cut stream).
-const RB_ROW_EXTERNS: Fn[] = [ext('enRb', [['d', 'int']])];
+const RB_ROW_EXTERNS: Fn[] = [ext('enRb', [['d', 'int']]), ext('enTnCut', [['t', 'int']])];
 
 const T = (i: Expr): Expr => ({ k: 'tab', t: 'rt', i });
 // The trailer of the plan's table ([2 + N] holds its index): the rule ids of `$error`, `$missing`
@@ -1133,7 +1133,7 @@ const ledWon: Stmt[] = [
   if_(and(isT(v('x'), 6), ne(call('enSt', n(ST_CAPPED)), n(0))), [run('enSetSt', n(ST_FORM), v('fm')), ret(tru)]),
   if_(isT(v('x'), 5), [set('tc', n(1))]),
 ];
-// `rebind`: the grammar has a re-bind (rebind-family.ts), which a led tries where its match failed.
+// `rebind`: the grammar has a re-bind (rebind-family.ts): a led that has one runs riRbLed.
 const riBpOf = (rebind: boolean, whole: boolean): Fn => method('riBpIn', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool'], [
   let_('start', call('enPos')),
   let_('sb', call('enSh')),
@@ -1155,11 +1155,11 @@ const riBpOf = (rebind: boolean, whole: boolean): Fn => method('riBpIn', [['r', 
     while_(and(lt(v('j'), T(sec(P_LED))), not(v('prog'))), [
       if_(and(eq(at(v('x'), 0), v('lid')), ledOk(v('x'))), [
         let_('k', call('enMark')),
-        let_('won', call('riList', atR(v('x'), 1), v('d')), 'bool'),
-        if_(v('won'), [run('enUnmark', v('k'))], [
-          undo('k'),
-          ...(rebind ? [if_(ge(at(v('x'), 9), n(0)), [run('enRb', n(1)), set('won', call('riRbScan', v('x'), at(v('x'), 9), v('d'))), run('enRb', n(-1))])] : []),
-        ]),
+        // A led with a re-bind (at(x, 9): its L2) runs its match and its re-bind as one walk (riRbLed).
+        let_('won', fls, 'bool'),
+        ...(rebind ? [if_(ge(at(v('x'), 9), n(0)), [set('won', call('riRbLed', v('x'), at(v('x'), 9), v('d')))], [set('won', call('riList', atR(v('x'), 1), v('d')))])]
+          : [set('won', call('riList', atR(v('x'), 1), v('d')))]),
+        if_(v('won'), [run('enUnmark', v('k'))], [undo('k')]),
         if_(v('won'), ledWon),
       ]),
       inc('x', n(12)),
@@ -2031,7 +2031,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1): Fn[] {
   return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRuleOf(whole, measure), ...(measure ? [riRuleInOf(whole, 'riRuleIn'), riMoOpen, riMeasure, riMoWin, riMoFind, riMoKeep, riMoReplay, riMemoOf(verify), ...(verify ? [riMoCheck] : [])] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
     riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...(measure ? MEMO_EXTERNS : []), ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
-    ...(rebind ? [riRbStep, ...RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
+    ...(rebind ? [riRbStep, ...RI_RB_LED, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 
 // The family for a grammar: the functions, the record Diag and the plan's int table `rt`.

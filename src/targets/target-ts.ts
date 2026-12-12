@@ -2693,6 +2693,7 @@ function enTn(): number { return _tn; }
 function enMarkTn(k: number): number { return _rmarks[4 * k + 3]!; }
 function enRowsDown(lo: number, mid: number): void { if (_rec) _rowsDown(lo, mid); }
 function enRb(d: number): void { _rb += d; }
+function enTnCut(t: number): void { _tn = t; }
 function enIter(${iterFn === '' ? '_p' : 'p'}: number): boolean {${iterFn === '' ? '' : `
   if (!_rec) return false;
   const n0 = _n, tn0 = _tn;
@@ -2716,6 +2717,7 @@ function enTn(): number { return 0; }
 function enMarkTn(_k: number): number { return 0; }
 function enRowsDown(_lo: number, _mid: number): void {}
 function enRb(_d: number): void {}
+function enTnCut(_t: number): void {}
 function enIter(_p: number): boolean { return false; }
 function enRun(_r: number, _set: number, _lim: number): void {}`}
 function enRm(i: number): number { return _rm[i]!; }

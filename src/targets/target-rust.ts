@@ -4349,7 +4349,7 @@ ${REC_ROWS_RS ? `    // The reuse table under the interpreter (a document's reco
     fn en_tn(&self) -> isize { self.p.st.tn as isize }
     fn en_mark_tn(&self, k: isize) -> isize { self.marks[k as usize].2 as isize }
     fn en_rows_down(&mut self, lo: isize, mid: isize) { if self.p.st.rec { self.p.st.rows_down(lo as usize, mid as usize); } }
-${hasRebind(ir) ? '    fn en_rb(&mut self, d: isize) { self.p.st.rb += d; }\n' : ''}    fn en_iter(&mut self, ${iterBody === '' ? '_p' : 'p'}: isize) -> bool {${iterBody === '' ? '' : `
+${hasRebind(ir) ? '    fn en_rb(&mut self, d: isize) { self.p.st.rb += d; }\n    fn en_tn_cut(&mut self, t: isize) { self.p.st.tn = t as usize; }\n' : ''}    fn en_iter(&mut self, ${iterBody === '' ? '_p' : 'p'}: isize) -> bool {${iterBody === '' ? '' : `
         if !self.p.st.rec { return false; }
         let (m, tn0) = (self.p.mark(), self.p.st.tn);
         self.p.look_reset();
@@ -4371,7 +4371,7 @@ ${hasRebind(ir) ? '    fn en_rb(&mut self, d: isize) { self.p.st.rb += d; }\n' :
     fn en_tn(&self) -> isize { 0 }
     fn en_mark_tn(&self, _k: isize) -> isize { 0 }
     fn en_rows_down(&mut self, _lo: isize, _mid: isize) {}
-${hasRebind(ir) ? '    fn en_rb(&mut self, _d: isize) {}\n' : ''}    fn en_iter(&mut self, _p: isize) -> bool { false }
+${hasRebind(ir) ? '    fn en_rb(&mut self, _d: isize) {}\n    fn en_tn_cut(&mut self, _t: isize) {}\n' : ''}    fn en_iter(&mut self, _p: isize) -> bool { false }
     fn en_run(&mut self, _r: isize, _set: isize, _lim: isize) {}
 `}    fn en_rm(&self, i: isize) -> isize { self.rm[i as usize] }
     fn en_rm_set(&mut self, i: isize, v: isize) { self.rm[i as usize] = v; }

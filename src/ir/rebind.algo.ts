@@ -7,19 +7,21 @@
    the operand CAPPED at each depth-0 L2 token inside what the greedy operand took (the brackets
    `( [ {` against `) ] }` counted), in order, and takes the first where the operand ends exactly at
    that token and L2 and the rest match (the interpreter's matchMixfixLed, interpreter.ts). The cap
-   is the token stream ending there: a capped parse is a parse of a shorter input. A native form's
-   led runs its match and its re-bind as one walk (rbLed); the recovery interpreter's tries its own
-   match first and the re-bind (rbScan) after it, which undoes itself when it fails.
+   is the token stream ending there: a capped parse is a parse of a shorter input. A led with a
+   re-bind runs its match and its re-bind as one walk (rbLed), in the native forms and the recovery
+   interpreter alike.
 
    Boundary: the led's steps are the engine's (`rbStep`: the native form's lowered step, or the
    interpreter's table walk); the marks, the cap and the token read are each engine form's externs. */
 import { type int, type idx, type bool, $when, $anyEq } from './algo-ts-prelude.ts';
 
-/* Generation-time inputs. `held`: one more engine length the marks hold, the recovery
-   interpreter's repair memory (recovery-family.ts: a repair made in an undone try is undone with
-   it), read by enRmLen and cut back by enRmCut. `opens` / `closes`: the literal ids of the
-   brackets (parser-ir.ts rebindBrackets). */
-declare const $: { held: bool; opens: readonly int[]; closes: readonly int[] };
+/* Generation-time inputs. `held`: the recovery interpreter's instance: two more engine lengths the
+   marks hold, its repair memory (recovery-family.ts: a repair made in an undone try is undone with
+   it; enRmLen / enRmCut) and a document's reuse table (the rows a recovering parse records; enTn /
+   enTnCut), and a scan runs with a re-bind open (enRb: no recording form is called under one).
+   `memo`: rbLed keeps a failed greedy operand (the native forms'). `opens` / `closes`: the literal
+   ids of the brackets (parser-ir.ts rebindBrackets). */
+declare const $: { held: bool; memo: bool; opens: readonly int[]; closes: readonly int[] };
 
 /* Each engine form's part: a mark of the position, the children list and the builder, as four
    ints (what the form's mark holds), and the undo to one; the position; the literal id of token i. */
@@ -58,11 +60,19 @@ declare let rbmFull: int;
 export declare function rbStep(led: int, k: int, d: int): bool;
 // @method
 export declare function rbCapped(led: int, i: int, d: int): bool;
-/* The recovery interpreter's repair memory (recovery-family.ts), when `held`. */
+/* The recovery interpreter's (recovery-family.ts), when `held`: its repair memory's length and the
+   cut back to one, its reuse table's length and the cut back to one, a re-bind opened (1) or
+   closed (-1). */
 // @method
 export declare function enRmLen(): int;
 // @method
 export declare function enRmCut(h: int): void;
+// @method
+export declare function enTn(): int;
+// @method
+export declare function enTnCut(t: int): void;
+// @method
+export declare function enRb(d: int): void;
 
 /* The bracket a literal id is: 1 an opener, -1 a closer, 0 neither. */
 export function rbBracket(l: int): int {
@@ -73,10 +83,11 @@ export function rbBracket(l: int): int {
 
 /* The scan of a led whose greedy operand ran from token i to g and did not leave L2 `sep` next:
    the operand retried capped at each depth-0 `sep` in [i, g), in order (mark a: the state after
-   the connector, ah its repair memory); whether one matched with L2 and the rest after it (the
-   led's steps then hold their match), else the state is somewhere after mark a. */
+   the connector, with the repair memory's length _ah and the reuse table's _at when `held`);
+   whether one matched with L2 and the rest after it (the led's steps then hold their match), else
+   the state is somewhere after mark a. */
 // @method
-export function rbScanFrom(led: int, sep: int, d: int, a0: int, a1: int, a2: int, a3: int, _ah: int, i0: int, g: int): bool {
+export function rbScanFrom(led: int, sep: int, d: int, a0: int, a1: int, a2: int, a3: int, _ah: int, _at: int, i0: int, g: int): bool {
   let i: int = i0;
   let depth: int = 0;
   while (i < g) {
@@ -87,7 +98,10 @@ export function rbScanFrom(led: int, sep: int, d: int, a0: int, a1: int, a2: int
     } else {
       if (depth === 0 && l === sep) {
         rbReset(a0, a1, a2, a3);
-        if ($.held) enRmCut(_ah);
+        if ($.held) {
+          enRmCut(_ah);
+          enTnCut(_at);
+        }
         if (rbCapped(led, i, d) && rbPos() === i && (rbStep(led, 2, d) && rbStep(led, 3, d))) return true;
       }
     }
@@ -96,93 +110,87 @@ export function rbScanFrom(led: int, sep: int, d: int, a0: int, a1: int, a2: int
   return false;
 }
 
-/* The re-bind of led `led` whose L2 is literal `sep`, tried after the led's own match failed (the
-   recovery interpreter's, whose led walk is its own): whether it matched (the led's steps then hold
-   their match), else nothing changed. */
-// @method
-export function rbScan(led: int, sep: int, d: int): bool {
-  let [m0, m1, m2, m3] = rbMark();
-  let mh: int = $when($.held, enRmLen());
-  if (rbStep(led, 0, d)) {
-    let [a0, a1, a2, a3] = rbMark();
-    let ah: int = 0;
-    if ($.held) ah = enRmLen();
-    let i: int = rbPos();
-    if (rbStep(led, 1, d) && !rbStep(led, 2, d)) {
-      let g: int = rbPos();
-      if (rbScanFrom(led, sep, d, a0, a1, a2, a3, ah, i, g)) return true;
-    }
-  }
-  rbReset(m0, m1, m2, m3);
-  if ($.held) enRmCut(mh);
-  return false;
-}
+/* A led with a re-bind: its match and its re-bind as one walk. The connector; then the greedy
+   operand, from token i to g; L2 next: the rest decides (the re-bind would take the same operand
+   and fail at the same place); else the scan of [i, g) (rbScanFrom). Whether it matched; else the
+   state is somewhere after the led's start, for the caller to undo.
 
-/* The native forms' led with a re-bind: the led's match and its re-bind as one walk. The connector;
-   then the greedy operand, from token i to g; L2 next: the rest decides (the re-bind would take the
-   same operand and fail at the same place); else the scan of [i, g) (rbScanFrom). Whether it
-   matched; else the state is somewhere after the led's start, for the led's block to undo.
-
-   A greedy operand that did not leave L2 next is remembered by (led, i, context word): its end g,
-   the look extent its run read (its furthest peek folded, and its last peek), as `_memo` keeps a
-   recognized rule's; a later visit takes g without the parse (its tokens, position and context
-   word are the same, so is its parse; its nodes are not needed: the scan undoes to mark a). Without
-   it a chain whose operand absorbs the rest of the chain (`A extends infer X extends C ? D : …`,
-   `c ? (a) : x => c ? …`) parses that rest again at each level's scan: 3^n operand parses, now n^2.
-   The memo lives for one epoch, the outermost rbLed call (every re-parse of a chain happens inside
-   it), and only over that call's token list: off inside a capped operand (a cap is a strict prefix,
-   shorter). Kept on the failure path only (the operand matched and L2 did not follow). */
+   `memo`: a greedy operand that did not leave L2 next is remembered by (led, i, context word): its
+   end g, the look extent its run read (its furthest peek folded, and its last peek), as `_memo`
+   keeps a recognized rule's; a later visit takes g without the parse (its tokens, position and
+   context word are the same, so is its parse; its nodes are not needed: the scan undoes to mark a).
+   Without it a chain whose operand absorbs the rest of the chain (`A extends infer X extends C ?
+   D : …`, `c ? (a) : x => c ? …`) parses that rest again at each level's scan: 3^n operand parses,
+   now n^2. The memo lives for one epoch, the outermost rbLed call (every re-parse of a chain
+   happens inside it), and only over that call's token list: off inside a capped operand (a cap is
+   a strict prefix, shorter). Kept on the failure path only (the operand matched and L2 did not
+   follow). */
 // @method
 export function rbLed(led: int, sep: int, d: int): bool {
   if (!rbStep(led, 0, d)) return false;
-  if (rbmDepth === 0) {
-    rbmEpoch = rbmEpoch + 1;
-    if (rbmEpoch === 2147483647) {
-      rbmClear();
-      rbmEpoch = 1;
+  if ($.memo) {
+    if (rbmDepth === 0) {
+      rbmEpoch = rbmEpoch + 1;
+      if (rbmEpoch === 2147483647) {
+        rbmClear();
+        rbmEpoch = 1;
+      }
+      rbmFull = rbTokN();
     }
-    rbmFull = rbTokN();
+    rbmDepth = rbmDepth + 1;
+    let ok: bool = rbLedIn(led, sep, d);
+    rbmDepth = rbmDepth - 1;
+    return ok;
   }
-  rbmDepth = rbmDepth + 1;
-  let ok: bool = rbLedIn(led, sep, d);
-  rbmDepth = rbmDepth - 1;
-  return ok;
+  return rbLedIn(led, sep, d);
 }
 
-/* rbLed past its connector, inside its epoch. Memo cell fields: 0 the epoch, 1 the end g, 2 the
-   run's folded extent, 3 its last peek, 4 the context word. */
+/* rbLed past its connector (inside its epoch with `memo`). Memo cell fields: 0 the epoch, 1 the
+   end g, 2 the run's folded extent, 3 its last peek, 4 the context word. */
 // @method
 export function rbLedIn(led: int, sep: int, d: int): bool {
   let [a0, a1, a2, a3] = rbMark();
-  let i: int = rbPos();
-  let memo: bool = rbTokN() === rbmFull;
-  let c: int = rbCtx();
-  let g: int = 0;
-  if (memo && rbmGet(led, i, 0) === rbmEpoch && rbmGet(led, i, 4) === c) {
-    let kl: idx = rbmGet(led, i, 2);
-    if (kl > maxLook) maxLook = kl;
-    peekEnd = rbmGet(led, i, 3);
-    g = rbmGet(led, i, 1);
-  } else {
-    let ml: idx = maxLook;
-    maxLook = 0;
-    if (!rbStep(led, 1, d)) {
-      if (ml > maxLook) maxLook = ml;
-      return false;
-    }
-    if (rbStep(led, 2, d)) {
-      if (ml > maxLook) maxLook = ml;
-      return rbStep(led, 3, d);
-    }
-    g = rbPos();
-    if (memo) {
-      rbmPut(led, i, 0, rbmEpoch);
-      rbmPut(led, i, 1, g);
-      rbmPut(led, i, 2, maxLook);
-      rbmPut(led, i, 3, peekEnd);
-      rbmPut(led, i, 4, c);
-    }
-    if (ml > maxLook) maxLook = ml;
+  let ah: int = 0;
+  let at: int = 0;
+  if ($.held) {
+    ah = enRmLen();
+    at = enTn();
   }
-  return rbScanFrom(led, sep, d, a0, a1, a2, a3, 0, i, g);
+  let i: int = rbPos();
+  let memo: bool = $when($.memo, rbTokN() === rbmFull);
+  let c: int = $when($.memo, rbCtx());
+  let g: int = 0;
+  let hit: bool = false;
+  if ($.memo) {
+    if (memo && rbmGet(led, i, 0) === rbmEpoch && rbmGet(led, i, 4) === c) {
+      let kl: idx = rbmGet(led, i, 2);
+      if (kl > maxLook) maxLook = kl;
+      peekEnd = rbmGet(led, i, 3);
+      g = rbmGet(led, i, 1);
+      hit = true;
+    }
+  }
+  if (!hit) {
+    let ml: idx = $when($.memo, maxLook);
+    if ($.memo) maxLook = 0;
+    let ok: bool = rbStep(led, 1, d);
+    g = rbPos();
+    let sepOk: bool = ok && rbStep(led, 2, d);
+    if ($.memo) {
+      if (memo && ok && !sepOk) {
+        rbmPut(led, i, 0, rbmEpoch);
+        rbmPut(led, i, 1, g);
+        rbmPut(led, i, 2, maxLook);
+        rbmPut(led, i, 3, peekEnd);
+        rbmPut(led, i, 4, c);
+      }
+      if (ml > maxLook) maxLook = ml;
+    }
+    if (!ok) return false;
+    if (sepOk) return rbStep(led, 3, d);
+  }
+  if ($.held) enRb(1);
+  let won: bool = rbScanFrom(led, sep, d, a0, a1, a2, a3, ah, at, i, g);
+  if ($.held) enRb(-1);
+  return won;
 }
