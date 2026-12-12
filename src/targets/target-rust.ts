@@ -4008,6 +4008,9 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
       // Out of line only: `#[cold]` on the identifier escape scanners moved lex_from's register layout
       // (+0.2% to +0.4% lexer instructions on real inputs, profile runs 45034540295 / 45035043707).
       ...(f.cold ? ['#[inline(never)]'] : []),
+      // `rare`: #[cold] on rb_led kept the Pratt loop's engine pointer in a register (without it the
+      // loop reloaded it from the stack: +1.9% instructions on checker.ts, profile run 48934476886).
+      ...(f.rare ? ['#[cold] #[inline(never)]'] : []),
       `fn ${f.name}(${[...(f.method ? [f.reads ? '&self' : '&mut self'] : []), ...(SHAPE_RS && rsIsPlanFn(f.name) ? ['s: &[Slot]'] : []), ...f.params.map((p) => `${p.mut ? 'mut ' : ''}${p.name}: ${p.type}`)].join(', ')})${f.rets.length === 0 ? '' : ` -> ${f.rets.length === 1 ? f.rets[0] : `(${f.rets.join(', ')})`}`} {`,
       ...rsBlock(f.body),
       '}',

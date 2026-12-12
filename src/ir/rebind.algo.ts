@@ -126,10 +126,8 @@ export function rbScanFrom(led: int, sep: int, d: int, a0: int, a1: int, a2: int
    happens inside it), and only over that call's token list: off inside a capped operand (rbmCap).
    Kept on the failure path only (the operand matched and L2 did not follow).
 
-   Out of line (`@cold`): inlined into the Pratt loop it moved that loop's register layout, +1.9%
-   Rust instructions on checker.ts and +3.8% on dense-plus.ts, which has no `?` (profile run
-   48932449271). */
-// @method @cold
+   `@rare`: called from the Pratt loop on a branch it seldom takes. */
+// @method @rare
 export function rbLed(led: int, sep: int, d: int): bool {
   if (!rbStep(led, 0, d)) return false;
   let ok: bool = false;

@@ -3681,7 +3681,7 @@ ${[...ones, ...wides].join('\n')}
     return: (vals) => [`return ${vals.join(', ')}`],
     fn: (f) => [
       ...f.doc.map((l) => `// ${l}`),
-      ...(f.cold ? ['//go:noinline'] : []),
+      ...(f.cold || f.rare ? ['//go:noinline'] : []),
       `func ${f.method ? `(${rv} *${rt}) ` : ''}${f.name}(${f.params.map((p) => `${p.name} ${p.type}`).join(', ')}) ${f.rets.length === 0 ? '' : f.rets.length === 1 ? `${f.rets[0]} ` : `(${f.rets.join(', ')}) `}{`,
       ...goBlock(f.body),
       '}',
