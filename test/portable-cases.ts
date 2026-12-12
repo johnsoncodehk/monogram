@@ -417,6 +417,17 @@ const TS_TYPE_ASSERTION = {
   accept: ['<T>a;', '<T>a++;', '(<T>a) ** b;', '<T>a.b(c);', '<T>a as U;', 'x = <T>a + b;', '<T>-a;', '(<T>a) = b;', '<T><U>a;', '<T>a!;', 'x = <T>() => 1;', '<T>a`x`;'],
   reject: ['<T>a = c;', 'c != <T>(a) => a;', '++<T>a;', '<T>a ** b;', '<T>a++ = b;', 'x = <T>a => a;'],
 };
+// TypeScript type forms tsc's parser rejects (each reject is a tsc syntax error, each accept tsc
+// parses): a function / constructor type is no union or intersection constituent and no type
+// operator's operand.
+const TS_TYPE_LIMITS = {
+  accept: ['type T = A | (() => B);', 'type T = () => A | B;', 'type T = | (() => A);', 'type T = A extends () => B ? C : D;', 'type T = A extends B ? C : () => D;',
+    'type T = A extends new () => B ? C : D;', 'let f = x as () => void;', 'type T = keyof A | keyof B;', 'type T = readonly A[] | B;', 'type T = | A | B;',
+    'type T = [keyof: A];', 'function f(keyof): keyof is A {}', 'type T = typeof keyof;', 'type T = A extends B\n  ? C\n  : D;', 'type T = A\n| B;'],
+  reject: ['type T = A | () => B;', 'type T = A & () => B;', 'type T = | () => B;', 'type T = & new () => B;', 'type T = A | abstract new () => B;',
+    'type T = A | <X>() => B;', 'type T = keyof () => B;',
+    'type T = readonly new () => B;', 'type T = keyof (A) => B;'],
+};
 const EXPORT_DECLS = {
   accept: [
     'export var a = 1;', 'export let a\nx;', 'export const a = 1, b = 2;', 'export function f() {}', 'export async function f() {}',
@@ -1016,7 +1027,7 @@ export const CASES: Case[] = [
       'x = `${a}` / 2 / 3;', 'x = `a${b}c${d}` / e / f;',
       'x = a.new / 2 / 3;', 'x = a.default / b / c;', 'x = a?.typeof / 2 / 3;', 'x = a.return / 2 / 3;', 'class C { #x = 1; m() { return this.#x / 2 / 3; } }',
       'function f() { return /re/.test(x); }', 'x = typeof /re/;', 'switch (a) { case /re/: break; }',
-      ...CTX_CASES.typescript.accept, ...TS_DECORATORS.accept, ...TEMPLATE_STEPS.ts.accept, ...TEMPLATE_ESCAPES.ts.accept, ...TS_MEMBER_DECORATORS.accept, ...TS_MODULES.accept, ...TRY_STATEMENTS.accept, ...TS_TRY.accept, ...TS_TYPE_ASSERTION.accept,
+      ...CTX_CASES.typescript.accept, ...TS_DECORATORS.accept, ...TEMPLATE_STEPS.ts.accept, ...TEMPLATE_ESCAPES.ts.accept, ...TS_MEMBER_DECORATORS.accept, ...TS_MODULES.accept, ...TRY_STATEMENTS.accept, ...TS_TRY.accept, ...TS_TYPE_ASSERTION.accept, ...TS_TYPE_LIMITS.accept,
       // A class heritage is a LeftHandSideExpression (see the JavaScript cases).
       'f(class extends (a, b) {});', 'f(class extends a[0] {});', 'f(class extends a`t` {});', 'f(class extends a?.b() {});',
       // `return` takes an expression only on its own line (a restricted production), so a
@@ -1213,7 +1224,7 @@ export const CASES: Case[] = [
     reject: ['a = `${b}\\', 'interface {}', 'const x: = 1;', 'enum {}', 'a + ;',
       'type A = keyof void.x;', 'type A = keyof null.x;',   // `(keyof void).x`: the atom closed the tail (tsc: ';' expected)
       'type T = | | A;', 'type T = A | | B;', 'type T = A & | B;', 'type T = & & A;', 'type T = & | A;', 'f<| | A>();', 'let x: [| | A];',
-      'const f = <>() => 1;', 'const f = async <>(a) => 1;', 'const f = <in T>() => 1;', 'f(<in out T>(a) => a);', ...REBIND.ts.reject, 'let x = f<T>.x;', 'new a?.b;', ...CAP_PROPAGATION.reject, ...NO_IN_HEADS.reject, ...FOR_HEADS.reject, ...RESERVED_EXPRS.reject, ...CALL_ARGS.reject, ...EXPORT_DECLS.reject, ...CTX_CASES.typescript.reject, ...TS_DECORATORS.reject, ...TEMPLATE_STEPS.ts.reject, ...TEMPLATE_ESCAPES.ts.reject, ...TS_MEMBER_DECORATORS.reject, ...TS_MODULES.reject, ...TRY_STATEMENTS.reject, ...TS_TRY.reject, ...TS_TYPE_ASSERTION.reject, 'for (var a!: T;;);', 'for (let a!: T of b);',
+      'const f = <>() => 1;', 'const f = async <>(a) => 1;', 'const f = <in T>() => 1;', 'f(<in out T>(a) => a);', ...REBIND.ts.reject, 'let x = f<T>.x;', 'new a?.b;', ...CAP_PROPAGATION.reject, ...NO_IN_HEADS.reject, ...FOR_HEADS.reject, ...RESERVED_EXPRS.reject, ...CALL_ARGS.reject, ...EXPORT_DECLS.reject, ...CTX_CASES.typescript.reject, ...TS_DECORATORS.reject, ...TEMPLATE_STEPS.ts.reject, ...TEMPLATE_ESCAPES.ts.reject, ...TS_MEMBER_DECORATORS.reject, ...TS_MODULES.reject, ...TRY_STATEMENTS.reject, ...TS_TRY.reject, ...TS_TYPE_ASSERTION.reject, ...TS_TYPE_LIMITS.reject, 'for (var a!: T;;);', 'for (let a!: T of b);',
       '{ a: 1 }.x;', '{} .b;', '{}\n.b;', '{} = b;', '{ function () {} }', 'if (a) {} = b;', 'L: {}.x;', 'do {}\n(x)\nwhile (y)',
       '{ b(); }.x;', '{ static x }.y;', '{ static x }', '@dec class {}.x;', '@dec class C {}.x;', 'class C {}.name;',
       'let[0] = 1;', '(async\nfunction f() {});',
