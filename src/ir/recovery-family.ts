@@ -466,7 +466,7 @@ const wonPos: Stmt[] = [bestUnpark, if_(gt(fld(v('best'), 'won'), n(0)), [run('e
 // The best's windows are parked while the next candidate runs (riPark): a window is the verdict of a
 // lookahead its own derivation passed, and the next candidate is another derivation of the same
 // tokens, whose repairs the best's verdicts must not refuse; the match's end makes them live again (wonPos).
-const riCand = method('riCand', [['r', 'int'], ['sb', 'int'], ['save', 'int'], ['c', 'int'], ['k', 'int'], ['ok', 'bool'], ['form', 'int'], ['tail', 'int'], ['capped', 'int']], [], [
+const riCand = method('riCand', [['r', 'int'], ['sb', 'int'], ['save', 'int'], ['c', 'int'], ['k', 'int'], ['ok', 'bool'], ['form', 'int'], ['tail', 'int'], ['capped', 'int'], ['nud', 'int']], [], [
   let_('x', fld(v('best'), 'hb')),
   let_('win', fls, 'bool'),
   if_(v('ok'), [
@@ -478,6 +478,18 @@ const riCand = method('riCand', [['r', 'int'], ['sb', 'int'], ['save', 'int'], [
     // placed the bar rather than before it, wins: `<aA>` at the end of input takes the end tag the
     // failure asks for, not a self-closing `/` before the `>`; otherwise the earlier-declared one)
     set('win', or(gt(v('e'), fld(v('best'), 'pos')), and(eq(v('e'), fld(v('best'), 'pos')), gt(fld(v('best'), 'won'), n(0)), or(lt(v('rn'), v('rb')), and(eq(v('rn'), v('rb')), ge(v('lb'), n(0)), gt(call('riRepLast', v('x'), call('enRmLen')), v('lb'))))))),
+    // A NUD's candidates (nud: its Pratt record; -1 elsewhere): a clean one and a repaired one, where a
+    // continuation can start at the clean one's end (riLedAt), are judged by repairs, not by their end:
+    // the clean operand's continuation can reach as far as the repaired arm did (`f(a`: the bare `f`
+    // and its call, not an arrow `f =>` with a supplied `=>`), and the Pratt loop runs it.
+    if_(and(ge(v('nud'), n(0)), gt(fld(v('best'), 'won'), n(0))), [
+      if_(and(eq(v('rb'), n(0)), gt(v('rn'), n(0))), [
+        run('enSetPos', fld(v('best'), 'pos')),
+        if_(call('riLedAt', v('nud')), [set('win', fls)]),
+        run('enSetPos', v('e')),
+      ]),
+      if_(and(gt(v('rb'), n(0)), eq(v('rn'), n(0)), call('riLedAt', v('nud'))), [set('win', tru)]),
+    ]),
   ]),
   if_(v('win'), [
     run('enRowsDown', fld(v('best'), 't0'), call('enMarkTn', v('k'))),
@@ -541,7 +553,7 @@ const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: 
     let_('k', call('enMark')),
     let_('ok', call('riList', lst, v('d')), 'bool'),
     ...tail,
-    run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), n(0), n(0), n(0), v('best')),
+    run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), n(0), n(0), n(0), n(-1), v('best')),
     if_(v('one'), [brk]),
   ]);
   const candOwn: Stmt[] = [
@@ -550,7 +562,7 @@ const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: 
     let_('adm', fls, 'bool'),
     let_('ok', fls, 'bool'),
     if_(call('riErrTok', v('save')), [if_(call('riGuard', atR(v('a'), 0)), [set('adm', tru), set('ok', call('riList', lst, v('d'))), ...tail])]),
-    run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), n(0), n(0), n(0), v('best')),
+    run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), n(0), n(0), n(0), n(-1), v('best')),
     if_(and(v('one'), v('adm')), [brk]),
   ];
   const s0 = whole ? v('s') : v('save');
@@ -951,6 +963,23 @@ const riOp = method('riOp', [['tb', 'int'], ['w', 'int'], ['lid', 'int']], ['int
   while_(lt(v('i'), T(v('tb'))), [if_(eq(T(v('x')), v('lid')), [ret(v('x'))]), inc('x', v('w')), inc('i')]),
   ret(n(-1)),
 ]);
+// Whether a continuation of Pratt record rec can start at the token at the position: a mixfix led's
+// first literal, a postfix token or template, a postfix or binary operator (their binding powers,
+// line and gate tests not read: a candidate that ends here may be continued). riCand reads it for a
+// NUD's clean candidate's end.
+const riLedAt = method('riLedAt', [['rec', 'int']], ['bool'], [
+  let_('kid', call('enPeekKid')),
+  if_(lt(v('kid'), n(0)), [ret(fls)]),
+  let_('lid', call('enPeekLid')),
+  let_('j', n(0)),
+  let_('x', add(sec(P_LED), n(1))),
+  while_(lt(v('j'), T(sec(P_LED))), [if_(eq(at(v('x'), 0), v('lid')), [ret(tru)]), inc('x', n(12)), inc('j')]),
+  if_(call('riIn', sec(P_POST_TOK), v('kid')), [ret(tru)]),
+  if_(and(ge(at(v('rec'), P_POST_HOLE), n(0)), eq(v('kid'), T(n(1)))), [ret(tru)]),
+  if_(ge(call('riOp', sec(P_POST), n(3), v('lid')), n(0)), [ret(tru)]),
+  let_('opl', call('enOpLid')),
+  ret(ge(call('riOp', sec(P_BIN), n(5), v('opl')), n(0))),
+]);
 // A NUD arm tried from `save` (its children from height c, mark k): riCand. fromTail: the arm's
 // node takes the capped flag its trailing operand left (PrattRule.nudSeqCapsFromTail), when true.
 // word: the match runs in the word (word & keep) | set, the one in force put back after (a NUD
@@ -961,7 +990,7 @@ const nudCand = (ok: Expr, form: Expr, tail: Expr, capped: Expr, fromTail?: Expr
   let_('k', call('enMark')),
   ...(word === undefined ? [let_('ok', ok, 'bool')] : [let_('c0', call('enSt', n(ST_CTX))), run('enCtxSet', word[0], word[1]), let_('ok', ok, 'bool'), run('enSetSt', n(ST_CTX), v('c0'))]),
   ...(fromTail === undefined ? [] : [let_('cp', capped), if_(and(fromTail, ne(call('enSt', n(ST_CAPPED)), n(0))), [set('cp', n(1))])]),
-  run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), form, tail, fromTail === undefined ? capped : v('cp'), v('best')),
+  run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), form, tail, fromTail === undefined ? capped : v('cp'), v('rec'), v('best')),
 ];
 // The NUD: every arm a candidate of a longest match. It returns whether one matched and the
 // offset of its node, and leaves the node's capped flag, form and tail in the engine.
@@ -1057,11 +1086,12 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: 
     let_('tag', T(v('x'))),
     if_(eq(v('tag'), n(REC_N_TOK)), [
       // A token arm's leaf is offered only when its one-token match would win.
-      if_(and(eq(v('kid'), at(v('x'), 1)), gt(add(v('save'), n(1)), fld(v('best'), 'pos'))), cooked === null ? [
+      // (or where the best so far has repairs: the clean leaf may beat it, riCand)
+      if_(and(eq(v('kid'), at(v('x'), 1)), or(gt(add(v('save'), n(1)), fld(v('best'), 'pos')), and(gt(fld(v('best'), 'won'), n(0)), gt(call('riRepN', fld(v('best'), 'h0'), fld(v('best'), 'hb')), n(0))))), cooked === null ? [
         let_('c', call('enSh')),
         let_('k', call('enMark')),
         run('enLeafKid'),
-        run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), tru, n(0), n(0), n(0), v('best')),
+        run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), tru, n(0), n(0), n(0), v('rec'), v('best')),
       ] : [
         // A `cooked` reference's whole template (TPL_COOKED_ALL): its piece must have a cooked value,
         // or be repaired (riTplPiece), the repair recorded under the candidate's mark.
@@ -1069,7 +1099,7 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: 
         let_('k', call('enMark')),
         let_('lv', or(ne(at(v('x'), 2), n(TPL_COOKED_ALL)), call('riTplPiece', v('save'))), 'bool'),
         if_(v('lv'), [run('enLeafKid')]),
-        run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('lv'), n(0), n(0), n(0), v('best')),
+        run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('lv'), n(0), n(0), n(0), v('rec'), v('best')),
       ]),
       // An interpolated template: matched in the word the record holds for it (PrattRule.nudTplCtx), the
       // one in force put back after, as REC_S_CTX does.
@@ -1092,7 +1122,7 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: 
             undo('k'), bestUnpark, run('enSetSt', n(ST_CAPPED), n(0)), ret(fls, n(0)),
           ]),
           let_('pf', at(v('p'), 3)),
-          run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), v('pf'), n(1), n(0), v('best')),
+          run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), v('pf'), n(1), n(0), v('rec'), v('best')),
         ]),
         inc('x', n(1)),
       ], [
@@ -1127,7 +1157,7 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: 
             if_(and(isT(v('x'), 4), ne(call('enSt', n(ST_CAPPED)), n(0))), [set('cp', n(1))]),
             ...(unaryNud ? [set('pf', T(add(v('x'), sub(v('w'), n(1)))))] : []),
           ]),
-          run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), v('pf'), v('tl'), v('cp'), v('best')),
+          run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), v('pf'), v('tl'), v('cp'), v('rec'), v('best')),
         ]),
         inc('x', v('w')),
       ]),
@@ -2259,7 +2289,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // `measure` (RecoveryTables.measure): measure, then build, with its memo; `verify`: every kept outcome
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false): Fn[] {
-  return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasure] : []), riMoAtt, riMoHead, riMoWin, riMoFindOf(markup !== null), riMoKeepOf(markup !== null), riMoReplayOf(markup !== null), riMemoOf(verify, markup !== null, measure), ...(verify ? [riMoCheckOf(markup !== null)] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0, follow), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked, bounded), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
+  return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasure] : []), riMoAtt, riMoHead, riMoWin, riMoFindOf(markup !== null), riMoKeepOf(markup !== null), riMoReplayOf(markup !== null), riMemoOf(verify, markup !== null, measure), ...(verify ? [riMoCheckOf(markup !== null)] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0, follow), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riLedAt, riNudOf(cappedSeq, unaryNud, whole, cooked, bounded), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
     riRmDrop, riPark, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKept, riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riWbAdv, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(bounded ? CLOSES_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, ...RI_RB_LED, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
