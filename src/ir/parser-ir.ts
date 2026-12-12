@@ -1431,6 +1431,9 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       // A `cooked` reference is implemented in a Pratt rule's NUD only (PrattRule.nudTplCooked).
       case 'ref':
         if (e.cooked !== undefined) throw new Error(`portable: a cooked(${e.name}) reference outside a Pratt rule's NUD arm is not implemented`);
+        // A `templateStart` reference (head) is one token: the template token or an interpolated
+        // template's head kind (a one-token alternation: in a lookahead, a token-set test).
+        if (e.head) return { t: 'alt', branches: [[{ t: 'tok', name: e.name }], [{ t: 'tok', name: '$templateHead' }]] };
         return tokenNames.has(e.name) ? { t: 'tok', name: e.name, ...(e.hole !== undefined ? { hole: e.hole } : {}) } : { t: 'rule', name: e.name };
       case 'group': {
         // atLevel(op, R): the Pratt rule R called at op's level (the chain-rhs operand's step).
