@@ -20,7 +20,7 @@ a test that test262 runs both sloppy and strict, or only in one mode, or as a mo
 first run's text: `"use strict";` prepended for `onlyStrict`). What depends on the goal or the mode is a class
 of its own below (`needs-parameter`).
 
-**22230 of 24677 agree (90.1%).**
+**22256 of 24677 agree (90.2%).**
 
 ## Scoreboard
 
@@ -28,14 +28,14 @@ of its own below (`needs-parameter`).
 |---|---:|---:|---:|---:|---:|---:|
 | `arguments-object` | 263 | 262 | 0 | 1 | 0 | 0 |
 | `asi` | 102 | 67 | 34 | 1 | 0 | 0 |
-| `block-scope` | 145 | 43 | 7 | 95 | 0 | 0 |
+| `block-scope` | 145 | 43 | 8 | 94 | 0 | 0 |
 | `comments` | 52 | 27 | 25 | 0 | 0 | 0 |
 | `computed-property-names` | 48 | 48 | 0 | 0 | 0 | 0 |
 | `destructuring` | 19 | 19 | 0 | 0 | 0 | 0 |
 | `directive-prologue` | 62 | 51 | 0 | 11 | 0 | 0 |
 | `eval-code` | 347 | 347 | 0 | 0 | 0 | 0 |
 | `export` | 3 | 0 | 3 | 0 | 0 | 0 |
-| `expressions` | 11156 | 9110 | 945 | 1097 | 4 | 0 |
+| `expressions` | 11156 | 9110 | 944 | 1098 | 4 | 0 |
 | `function-code` | 217 | 217 | 0 | 0 | 0 | 0 |
 | `future-reserved-words` | 55 | 29 | 8 | 18 | 0 | 0 |
 | `global-code` | 42 | 28 | 0 | 14 | 0 | 0 |
@@ -51,7 +51,7 @@ of its own below (`needs-parameter`).
 | `rest-parameters` | 11 | 10 | 1 | 0 | 0 | 0 |
 | `source-text` | 1 | 1 | 0 | 0 | 0 | 0 |
 | `statementList` | 80 | 80 | 0 | 0 | 0 | 0 |
-| `statements` | 9399 | 7885 | 666 | 848 | 0 | 0 |
+| `statements` | 9399 | 7885 | 688 | 826 | 0 | 0 |
 | `types` | 113 | 102 | 7 | 4 | 0 | 0 |
 | `white-space` | 67 | 61 | 6 | 0 | 0 | 0 |
 | `annexB/comments` | 8 | 0 | 0 | 0 | 8 | 0 |
@@ -60,8 +60,8 @@ of its own below (`needs-parameter`).
 | `annexB/function-code` | 159 | 159 | 0 | 0 | 0 | 0 |
 | `annexB/global-code` | 153 | 153 | 0 | 0 | 0 | 0 |
 | `annexB/literals` | 8 | 8 | 0 | 0 | 0 | 0 |
-| `annexB/statements` | 22 | 16 | 1 | 5 | 0 | 0 |
-| **total** | **24677** | **20188** | **2042** | **2435** | **12** | **0** |
+| `annexB/statements` | 22 | 16 | 5 | 1 | 0 | 0 |
+| **total** | **24677** | **20188** | **2068** | **2409** | **12** | **0** |
 
 WE-ACCEPT: test262 says SyntaxError, the grammar parses. WE-REJECT: test262 parses, the grammar rejects.
 
@@ -99,13 +99,14 @@ run); where it does not, the rule is outside even its syntactic layer.
 
 | class | files | acorn agrees | verdict | witnesses |
 |---|---:|---:|---|---|
-| `accept/for-in-of-initializer`: an initializer in a for-in / for-of head | 31 | 31 | grammar bug: fix | `language/block-scope/syntax/for-in/disallow-initialization-assignment.js`<br>`language/statements/for-await-of/head-let-init.js`<br>`language/statements/for-of/dstr/var-obj-ptrn-init-err.js` |
 | `accept/using-binding-pattern`: a binding pattern in a `using` / `await using` declaration list | 7 | 7 | grammar bug: fix | `language/statements/await-using/syntax/await-using-invalid-arraybindingpattern-after-bindingidentifier.js`<br>`language/statements/await-using/syntax/await-using-invalid-objectbindingpattern.js`<br>`language/statements/using/syntax/using-invalid-arraybindingpattern.js` |
 | `accept/declaration-in-statement-position`: a declaration where only a Statement may stand | 6 | 6 | grammar bug: fix | `language/statements/await-using/syntax/with-initializer-case-expression-statement-list.js`<br>`language/statements/const/syntax/without-initializer-case-expression-statement-list.js`<br>`language/statements/using/syntax/with-initializer-case-expression-statement-list.js` |
 | `accept/restricted-production-line-break`: a line break where a production says [no LineTerminator here] | 6 | 6 | grammar bug: fix | `language/asi/S7.9_A4.js`<br>`language/expressions/arrow-function/syntax/early-errors/asi-restriction-invalid-parenless-parameters.js`<br>`language/expressions/async-arrow-function/early-errors-arrow-formals-lineterminator.js` |
 | `accept/coalesce-mixed-with-logical`: `??` mixed with `&&` / `\|\|` without parentheses | 4 | 4 | grammar bug: fix | `language/expressions/coalesce/cannot-chain-head-with-logical-and.js`<br>`language/expressions/coalesce/cannot-chain-head-with-logical-or.js`<br>`language/expressions/coalesce/cannot-chain-tail-with-logical-and.js` |
+| `accept/for-in-of-initializer`: an initializer in a for-in / for-of head | 4 | 4 | grammar bug: fix | `language/expressions/assignment/dstr/array-rest-init.js`<br>`language/statements/for-in/dstr/array-rest-init.js`<br>`language/statements/for-of/dstr/array-rest-init.js` |
 | `accept/accessor-parameters`: a getter with a parameter | 3 | 3 | grammar bug: fix | `language/expressions/class/getter-param-dflt.js`<br>`language/expressions/object/getter-param-dflt.js`<br>`language/statements/class/getter-param-dflt.js` |
 | `accept/numeric-literal-lexical`: a numeric literal the lexical grammar does not derive | 3 | 3 | grammar bug: fix | `language/literals/numeric/numeric-separators/numeric-separator-literal-dil-dot-nsl-dd-err.js`<br>`language/literals/numeric/numeric-separators/numeric-separator-literal-dil-dot-nsl-ep-err.js`<br>`language/literals/numeric/numeric-separators/numeric-separator-literal-dil-dot-nsl-err.js` |
+| `accept/spread-as-expression`: `...` before an expression outside an argument list or an array / object literal | 1 | 1 | grammar bug: fix | `language/expressions/arrow-function/syntax/early-errors/arrowparameters-bindingidentifier-rest.js` |
 | `accept/switch-statement-outside-clause`: a statement in a switch body before any `case` | 1 | 1 | grammar bug: fix | `language/statements/switch/S12.11_A3_T5.js` |
 | `accept/strict-mode`: strict mode code | 397 | 397 | needs a parameterised production the engine lacks (roadmap item 4) | `language/arguments-object/10.5-1gs.js`<br>`language/expressions/function/name-arguments-strict.js`<br>`language/statements/class/elements/gen-private-method/yield-identifier-spread-strict.js` |
 | `accept/module-goal`: module code | 32 | 32 | needs a parameterised production the engine lacks (roadmap item 4) | `language/expressions/class/class-name-ident-await-module.js`<br>`language/module-code/early-new-target.js`<br>`language/module-code/export-expname-unpaired-surrogate.js` |
@@ -131,17 +132,18 @@ run); where it does not, the rule is outside even its syntactic layer.
 
 | verdict | files |
 |---|---:|
-| grammar bug: fix | 61 |
+| grammar bug: fix | 35 |
 | needs a parameterised production the engine lacks (roadmap item 4) | 442 |
 | early error: a checker over the tree, not the grammar: not built | 1932 |
 
-- `accept/for-in-of-initializer` — `for (let x = 1 of y)`, `for (var [a] = 1 of y)`, `for (let x = 1 in o)`, `for (x = 1 in o)`: ForInOfStatement has no initializer; Annex B (B.3.5) adds only the sloppy `for (var BindingIdentifier Initializer in Expression)`.
 - `accept/using-binding-pattern` — `using x = 1, [a] = b`: a `using` LexicalBinding is a BindingIdentifier (`BindingList[~Pattern]`); only a leading `using [` is an expression (element access).
 - `accept/declaration-in-statement-position` — `while (x) function f() {}`, `if (x) class C {}`, `for (;;) const y = 1`, `label: async function f() {}`: the body of if / while / for / with / a label is a Statement, and Statement has no Declaration (Annex B adds only the sloppy `if (x) function f() {}` and `label: function f() {}`). The grammar puts Decl in Stmt.
 - `accept/restricted-production-line-break` — `throw⏎1`, `x⏎=> 1`, `async x⏎=> 1`: the restricted productions forbid the line break, and no ASI applies.
 - `accept/coalesce-mixed-with-logical` — `0 && 0 ?? true`, `a ?? b || c`: CoalesceExpression's operands are BitwiseORExpressions, so neither side may be a bare `&&` / `||`.
+- `accept/for-in-of-initializer` — `for (let x = 1 of y)`, `for (var [a] = 1 of y)`, `for (let x = 1 in o)`, `for (x = 1 in o)`: ForInOfStatement has no initializer; Annex B (B.3.5) adds only the sloppy `for (var BindingIdentifier Initializer in Expression)`.
 - `accept/accessor-parameters` — `get x(a) {}`: a getter's parameter list is `( )`; a setter has exactly one PropertySetParameterList.
 - `accept/numeric-literal-lexical` — `1._5`, `1._e1`: the literal is the longest one (`1.`), and an IdentifierStart may not follow it; the token backs up to `1` and lexes `._5` as a member. Refusing the back-up makes these lex errors, after which the portable lexers' relex of an edit before the error keeps it (`x = 1._x;` with `.` inserted: edited rejects, fresh accepts): owed to the lexer lane.
+- `accept/spread-as-expression` — `var af = ...x => x;`, `...x;`: SpreadElement and `... AssignmentExpression` occur only in Arguments, ArrayLiteral and ObjectLiteral (PropertyDefinition), never as an expression of their own. The grammar lists `['...', $]` among the operand forms of every expression.
 - `accept/switch-statement-outside-clause` — `switch (x) { a = 2; case 0: }`: a CaseBlock holds CaseClauses and a DefaultClause only; the grammar's SwitchCase rule has a bare Stmt arm.
 - `accept/strict-mode` — Valid in sloppy mode, an error in strict code (reserved words `let` / `static` / `implements` / `yield` …, `with`, legacy octal literals and escapes, `delete x`, `eval` / `arguments` as targets or bindings, duplicate parameters, Annex B's `if (x) function f() {}`; class bodies are strict). Without a strict mode switch the grammar accepts the sloppy reading.
 - `accept/module-goal` — Valid in a script, an error in module code: `await` as an identifier, module code is strict, top-level `new.target` / `super`, import / export / `import.meta` in a Script. Without the script / module goal the grammar accepts the script reading.
@@ -228,9 +230,9 @@ declarations, labels, which tsc reports outside its parser; it includes TypeScri
 
 | parser | right | of 24677 | on the 20200 valid tests | on the 4477 parse-negative tests |
 |---|---:|---:|---:|---:|
-| `javascript.ts` (interpreter) | 22230 | 90.1% | 20188 (99.9%) | 2042 (45.6%) |
+| `javascript.ts` (interpreter) | 22256 | 90.2% | 20188 (99.9%) | 2068 (46.2%) |
 | acorn 8.16.0 | 24394 | 98.9% | 19926 (98.6%) | 4468 (99.8%) |
 | tsc 5.9.3 parser | 21391 | 86.7% | 20123 (99.6%) | 1268 (28.3%) |
 | tsc 5.9.3 parser + binder | 21829 | 88.5% | 19934 (98.7%) | 1895 (42.3%) |
 
-Of the 2435 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 2135, tsc's parser + binder 1508.
+Of the 2409 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 2108, tsc's parser + binder 1481.
