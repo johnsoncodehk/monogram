@@ -134,6 +134,17 @@ const TS_CONSTRUCTS: Record<string, (d: number) => string> = {
 // OWED, `arrow default parameter`: speculation at a Pratt rule's NUD. The two candidates are NUD
 // arms of Expr and what they both parse is Expr itself, reached through the `=` led (the family
 // above); a negative memo is expected to turn the exponential into a quadratic.
+// A chain of re-bind leds (parser-ir.ts PrattRule.ledRebind, rebind-family.ts rbLed) whose greedy
+// operand swallows the rest of the chain and fails at its L2: the re-bind's scan retries the
+// operand capped, and the first, greedy parse of each level is kept (rbLed's memo) so that no level
+// parses the rest of the chain again: n^2 work for n levels, where re-parsing it cost 3^n. Work per
+// token is then linear in the depth: these are measured at CHAIN_DEPTH and twice that, against
+// CHAIN_GROWTH (a quadratic doubles, an exponential multiplies by thousands).
+const CHAIN_DEPTH = 4, CHAIN_GROWTH = 2.5;
+const TS_CHAINS: Record<string, (d: number) => string> = {
+  'conditional types, infer with a constraint': (d) => `type T = ${'A extends infer X extends number ? X : '.repeat(d)}never;\n`,
+  'conditional, arrow function with a return type': (d) => `x = ${'c ? (a) : x => '.repeat(d)}1;\n`,
+};
 const TS_KNOWN_GROWTH: Record<string, string> = {
   'arrow default parameter': "Expr: `(a = …)` is parsed by the arrow arm as a parameter list and by the parenthesized arm as `(Expr)`, so a default that holds an arrow function is parsed twice per level",
 };
@@ -391,19 +402,21 @@ const YAML_CONSTRUCTS: Record<string, (d: number) => string> = {
 const YAML_GROWTH = 1.5;
 const GRAMMARS = [
   { name: 'yaml', constructs: YAML_CONSTRUCTS, known: {} as Record<string, string>, growth: YAML_GROWTH },
-  { name: 'typescript', constructs: TS_CONSTRUCTS, known: TS_KNOWN_GROWTH, growth: GROWTH },
+  { name: 'typescript', constructs: TS_CONSTRUCTS, known: TS_KNOWN_GROWTH, growth: GROWTH, chains: TS_CHAINS },
   { name: 'javascript', constructs: JS_CONSTRUCTS, known: JS_KNOWN_GROWTH, growth: GROWTH },
 ];
 const dir = scratchDir('portable-work');
 const summary: string[] = [];
 let targets: string[] = [];
-for (const { name, constructs, known, growth: bound } of GRAMMARS) {
+for (const { name, constructs, known, growth: bound, chains = {} } of GRAMMARS) {
   const grammar = (await import(`../${name}.ts`)).default;
   const gdir = join(dir, name);
   mkdirSync(gdir);
-  const names = Object.keys(constructs);
-  // Two inputs per construct, in `names` order: depth 1, then depth DEEP.
-  const counts = await measure(grammar, gdir, names.flatMap((n) => [constructs[n]!(1), constructs[n]!(DEEP)]));
+  const names = Object.keys(constructs), chainNames = Object.keys(chains);
+  // Two inputs per construct, in `names` order: depth 1, then depth DEEP; then two per chain, in
+  // `chainNames` order: depth CHAIN_DEPTH, then twice that.
+  const counts = await measure(grammar, gdir, [...names.flatMap((n) => [constructs[n]!(1), constructs[n]!(DEEP)]),
+    ...chainNames.flatMap((n) => [chains[n]!(CHAIN_DEPTH), chains[n]!(2 * CHAIN_DEPTH)])]);
   targets = [...counts.keys()];
   const growth = (cs: Count[], k: number) => {
     const flat = cs[2 * k], deep = cs[2 * k + 1];
@@ -413,7 +426,7 @@ for (const { name, constructs, known, growth: bound } of GRAMMARS) {
   const [ref, ...others] = [...counts];
   const [refLabel, refCounts] = ref!;
   for (const [label, cs] of others) {
-    const diff = names.flatMap((n, k) => [1, DEEP].flatMap((d, j) => {
+    const diff = [...names, ...chainNames].flatMap((n, k) => (k < names.length ? [1, DEEP] : [CHAIN_DEPTH, 2 * CHAIN_DEPTH]).flatMap((d, j) => {
       const a = refCounts[2 * k + j], b = cs[2 * k + j];
       return JSON.stringify(a) === JSON.stringify(b) ? [] : [`${n} ×${d}: ${refLabel} ${JSON.stringify(a)} vs ${label} ${JSON.stringify(b)}`];
     }));
@@ -429,10 +442,18 @@ for (const { name, constructs, known, growth: bound } of GRAMMARS) {
       else check(`${name} ${label}: ${n} — KNOWN_GROWTH entry still grows (remove the entry once it does not)`, g > bound, detail);
     });
   }
+  for (const [label, cs] of counts) {
+    chainNames.forEach((n, c) => {
+      const k = names.length + c, half = cs[2 * k], deep = cs[2 * k + 1];
+      if (half == null || deep == null) { check(`${name} ${label}: ${n} is accepted at depth ${CHAIN_DEPTH} and ${2 * CHAIN_DEPTH}`, false, half == null ? `depth ${CHAIN_DEPTH} rejected` : `depth ${2 * CHAIN_DEPTH} rejected`); return; }
+      const g = growth(cs, k);
+      check(`${name} ${label}: ${n} — work per token at most doubles with the depth`, g <= CHAIN_GROWTH, `nodes built per token ${(half.nodes / half.toks).toFixed(2)} at depth ${CHAIN_DEPTH}, ${(deep.nodes / deep.toks).toFixed(2)} at depth ${2 * CHAIN_DEPTH} (×${g.toFixed(2)})`);
+    });
+  }
   for (const n of Object.keys(known)) check(`${name} KNOWN_GROWTH names a construct: ${n}`, n in constructs);
 
   const free = names.map((n, k) => ({ n, g: growth(refCounts, k) })).filter((x) => !(x.n in known)).sort((a, b) => b.g - a.g)[0]!;
-  summary.push(`${name}: ${names.length} constructs, largest growth outside KNOWN_GROWTH ×${free.g.toFixed(2)} (${free.n}), ${Object.keys(known).length} known to grow`);
+  summary.push(`${name}: ${names.length} constructs, largest growth outside KNOWN_GROWTH ×${free.g.toFixed(2)} (${free.n}), ${Object.keys(known).length} known to grow${chainNames.length ? `; ${chainNames.length} re-bind chains, largest growth ×${Math.max(...chainNames.map((_, c) => growth(refCounts, names.length + c))).toFixed(2)} (depth ${CHAIN_DEPTH} to ${2 * CHAIN_DEPTH})` : ''}`);
 }
 // ── yaml, the TS parser's token reads ──
 // A recognized candidate builds nothing, so the nodes above cannot see recognition that repeats
