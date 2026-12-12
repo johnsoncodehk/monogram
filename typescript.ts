@@ -132,7 +132,11 @@ const Type = rule($ => {
   // 1`, `new (@a x) => 1`, `(x, @a y) => 1`).
   // (tree-sitter renders no lookahead, so it keeps the one shape `<T>?(`.)
   const fnHead = (lead: Element[]) => [...(lead.length ? [treeSitterRelax(alt([TypeParams, '('], ['(', ...lead]), [opt(TypeParams), '('])] : [opt(TypeParams), '(']), sep(typeFnParam(), ','), ')', '=>', ReturnType];
-  const fnType = fnHead([not([many(paramMods.any), alt('@', Decorator)])]);
+  // A function or constructor type is read where a whole type is (tsc's parseType tries it before
+  // parseUnionTypeOrHigher): capped below `|`, it is no constituent of a union or intersection and
+  // no type operator's operand (`A | () => B`, `& new () => B`, `keyof () => B` have no parse; tsc
+  // reports "Function type notation must be parenthesized ..."), and it admits no continuation.
+  const fnType = arm('seq', capExpr('|', ...fnHead([not([many(paramMods.any), alt('@', Decorator)])])));
   // tsc parses a type in levels (parseUnionTypeOrHigher, parseIntersectionTypeOrHigher,
   // parseTypeOperatorOrHigher): a union's constituents are intersections, an intersection's are
   // type operators, and a leading `|` / `&` belongs to the union / intersection it starts, read
@@ -164,7 +168,7 @@ const Type = rule($ => {
     ['readonly', $],
     ['(', $, ')'],
     fnType,                          // function type
-    [opt('abstract'), 'new', ...fnHead([])],  // constructor type (= `new` + function type)
+    arm('abstract', capExpr('|', opt('abstract'), 'new', ...fnHead([]))),  // constructor type (= `new` + function type)
     // tuple element: `...`? (name `?`? `:`)? `...`? Type `?`?  — the second `...`
     // covers a named rest member `n: ...T[]` (TS: RestType after the label); the
     // trailing `?` covers optional members `n: T?` / `T?` (TS: OptionalType).
