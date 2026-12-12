@@ -48,11 +48,14 @@ const UNICODE_EDITS: { name: string; init: string; batches: EditBatch[]; restore
 // site: 36.8 KB per level of parentheses, 54 levels on a 2 MB thread; target-rust.ts RS_INLINE).
 // Each grammar's nesting below accepted on a STACK_KB main thread; the depth admits at most
 // STACK_KB / depth per level, the runner's own frames included (measured with a 2 MB thread: 5.5 KB
-// per level of parentheses, 1 KB per html element).
+// per level of parentheses, 1 KB per html element). The nesting limit (parser-ir.ts DepthPlan: 512
+// levels) caps the stack any input reaches, and the deepest accepted text is a text that reaches it:
+// 254 parentheses in typescript, 255 html elements (an over-limit text reaches the same depth and is
+// rejected there).
 const STACK_KB = 2048;
 const DEEP: Record<string, { open: string; mid: string; close: string; depth: number }[]> = {
-  typescript: [{ open: '(', mid: '1', close: ')', depth: 300 }],
-  html: [{ open: '<b>', mid: 'x', close: '</b>', depth: 1000 }],
+  typescript: [{ open: '(', mid: '1', close: ')', depth: 254 }],
+  html: [{ open: '<b>', mid: 'x', close: '</b>', depth: 255 }],
 };
 
 /** UTF-16 edit batches → the UTF-8 byte offsets go/rust Doc.edit takes. */

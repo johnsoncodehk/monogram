@@ -3452,8 +3452,10 @@ ${tokenSetRuntimeRust(ir, ids)}
 impl<${rsLt()}B: Builder> Parser<${rsLt()}B> {
     /// The slow path of the nesting limit's count (w levels entered, the budget ran out): more budget
     /// within the limit (a document's site), else past it: nothing entered, every later entry fails.
+    /// (no call in a grammar without a counted rule and without total parsing)
     #[cold]
     #[inline(never)]
+    #[allow(dead_code)]
     fn deep(&mut self, w: isize) -> bool {
         if self.bud + self.room >= 0 { let k = if self.room > ${DEPTH_QUANT} { ${DEPTH_QUANT} } else { self.room }; self.bud += k; self.room -= k; return true; }
         self.bud += w;

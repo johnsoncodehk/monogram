@@ -1366,8 +1366,13 @@ const CURSOR_LOWERING_GO = (): Lowering => goLoweringFor('p', 'cursor');
 // driver was its one caller in a grammar whose rules never undo).
 // The nesting limit (parser-ir.ts DepthPlan), as the TS target's (target-ts.ts depthRuntimeTs: the
 // budget, the slow path, the reset), on the cursor every engine embeds.
-function depthRuntimeGo(ir: ParserIR): string {
-  return `// deep: the slow path of the nesting limit's count (w levels entered, the budget ran out): more
+function depthRuntimeGo(ir: ParserIR, recovery: boolean): string {
+  // (no deep in a grammar without a counted rule and without total parsing: nothing would call it)
+  const reset = `// depReset: a parse's start (depth 0, nothing past the limit).
+func (p *cursor) depReset() { p.bud, p.room, p.deepAt = ${ir.depth.limit}, 0, -1 }
+`;
+  if (ir.depth.counted.length === 0 && !recovery) return reset;
+  return `${reset}// deep: the slow path of the nesting limit's count (w levels entered, the budget ran out): more
 // budget within the limit (a document's site), else past it: nothing entered, every later entry fails.
 func (p *cursor) deep(w int) bool {
 \tif p.bud+p.room >= 0 { k := p.room; if k > ${DEPTH_QUANT} { k = ${DEPTH_QUANT} }; p.bud += k; p.room -= k; return true }
@@ -1375,8 +1380,6 @@ func (p *cursor) deep(w int) bool {
 \tif p.deepAt < 0 { p.deepAt = p.pos; p.bud -= ${DEPTH_STICKY} }
 \treturn false
 }
-// depReset: a parse's start (depth 0, nothing past the limit).
-func (p *cursor) depReset() { p.bud, p.room, p.deepAt = ${ir.depth.limit}, 0, -1 }
 `;
 }
 // The counted functions of a printed text with their levels (depth-print.ts). A returned value with
@@ -1411,7 +1414,7 @@ function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean, backOutside =
 \tbud, room, deepAt int // the nesting limit (parser-ir.ts DepthPlan; target-ts.ts depthRuntimeTs): levels left before the slow path, levels past them, the token where the first entry past the limit began (-1: none)
 ${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.container ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${memoFieldsGo(ir)}}
 ${memoHelpersGo(ir)}
-${depthRuntimeGo(ir)}
+${depthRuntimeGo(ir, recovery)}
 func (p *cursor) peek() *Tok {
 \tp.peekEnd = p.pos + 1
 \tif p.pos < len(p.toks) { return &p.toks[p.pos] }
