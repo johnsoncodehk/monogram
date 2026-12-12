@@ -1371,7 +1371,7 @@ function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean, backOutside =
 \tpos, maxLook int
 \tpeekEnd int // one past the token of the latest peek (see back)
 \tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)
-${hasRebind(ir) ? '\trbm []int32 // rbLed\'s memo (rebind-family.ts), 5 per (token, site)\n\trbmDepth, rbmEpoch, rbmFull int // rbLed\'s calls open, the epoch of the outermost, its token count\n' : ''}${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.container ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${memoFieldsGo(ir)}}
+${hasRebind(ir) ? '\trbm []int32 // rbLed\'s memo (rebind-family.ts), 5 per (token, site)\n\trbmDepth, rbmEpoch, rbmCap int // rbLed\'s calls open, the epoch of the outermost, the capped operands open\n' : ''}${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.container ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${memoFieldsGo(ir)}}
 ${memoHelpersGo(ir)}
 func (p *cursor) peek() *Tok {
 \tp.peekEnd = p.pos + 1
@@ -2578,7 +2578,7 @@ func (p *${recv}) rbCapped(led, i, d int) bool { full := p.toks; p.toks = full[:
 func (p *${recv}) rbmGet(led, i, f int) int { at := (i*${sites.length}+led)*5 + f; if at < len(p.rbm) { return int(p.rbm[at]) }; return 0 }
 func (p *${recv}) rbmPut(led, i, f, v int) {
 \tat := (i*${sites.length}+led)*5 + f
-\tif at >= len(p.rbm) { g := make([]int32, max((len(p.toks)+1)*${sites.length * 5}, at+1)); copy(g, p.rbm); p.rbm = g }
+\tif at >= len(p.rbm) { g := make([]int32, max(at+1, 2*len(p.rbm), ${sites.length * 5 * 64})); copy(g, p.rbm); p.rbm = g }
 \tp.rbm[at] = int32(v)
 }
 func (p *${recv}) rbStep(led, k, _ int) bool {
@@ -2590,14 +2590,13 @@ ${sites.flatMap((st, i) => st.map((c, k) => `\tcase ${i * 4 + k}:\n\t\treturn ${
 ${shared.rebindFamily(ir, 'methods', goLoweringFor('p', recv))}`;
 }
 // The re-bind's part every engine form shares (rebind-family.ts): the cursor's position and token
-// read, its memo cleared, the token count and the context word, and rbBracket.
+// read, its memo cleared, the context word, and rbBracket.
 function rebindCursorGo(ir: ParserIR, shared: SharedAlgorithms): string {
   if (!hasRebind(ir)) return '';
   return `
 func (p *cursor) rbPos() int { return p.pos }
 func (p *cursor) rbTokLid(i int) int { return int(p.toks[i].Lid) }
 func (p *cursor) rbmClear() { clear(p.rbm) }
-func (p *cursor) rbTokN() int { return len(p.toks) }
 func (p *cursor) rbCtx() int { return int(p.ctx) }
 ${shared.rebindFamily(ir, 'free')}`;
 }

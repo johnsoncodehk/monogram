@@ -662,7 +662,7 @@ const rsPrattInit = (ir: ParserIR): string => (rsNeed('pratt_state') ? ` capped:
 const rsFinBind = (): string => (rsNeed('span_tok') ? 'let (h, off, present)' : 'let r');
 const rsFinSpanned = (): string => (rsNeed('span_tok') ? rsSpanned('h', 'off', 'tok_start as u32', 'present') : rsSpanned('r.0', 'r.1', 'tok_start as u32', 'r.2'));
 const rsLt = (): string => (rsNeed('src') ? "'a, " : '');
-const rsParserInit = (src: string): string => `${rsNeed('memo') ? ' mm: Vec::new(), mm_toks: (0, 0), pk_epoch: 0, pk_depth: 0,' : ''}${rsNeed('rbm') ? ' rbm: Vec::new(), rbm_depth: 0, rbm_epoch: 0, rbm_full: 0,' : ''}${rsNeed('ctx') ? ' ctx: 0,' : ''}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}${rsNeed('tpl_far') ? ' tf: -1, tq: 0,' : ''}${sitesRs() ? ' st: Sites::new(),' : ''}`;
+const rsParserInit = (src: string): string => `${rsNeed('memo') ? ' mm: Vec::new(), mm_toks: (0, 0), pk_epoch: 0, pk_depth: 0,' : ''}${rsNeed('rbm') ? ' rbm: Vec::new(), rbm_depth: 0, rbm_epoch: 0, rbm_cap: 0,' : ''}${rsNeed('ctx') ? ' ctx: 0,' : ''}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}${rsNeed('tpl_far') ? ' tf: -1, tq: 0,' : ''}${sitesRs() ? ' st: Sites::new(),' : ''}`;
 const rsSpanned = (h: string, off: string, tok: string, present: string): string =>
   `Spanned { h${h === 'h' ? '' : `: ${h}`},${rsNeed('span_off') ? ` off${off === 'off' ? '' : `: ${off}`},` : ''}${rsNeed('span_tok') ? ` tok_start: ${tok},` : ''} present${present === 'present' ? '' : `: ${present}`} }`;
 // (`mut`: a list with a candidate after which another may be tried moves them past a winner.)
@@ -2289,11 +2289,10 @@ function rebindRuntimeRs(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms)
     fn rbm_get(&mut self, led: isize, i: isize, f: isize) -> isize { let at = ((i * ${n} + led) * 5 + f) as usize; if at < self.rbm.len() { self.rbm[at] as isize } else { 0 } }
     fn rbm_put(&mut self, led: isize, i: isize, f: isize, v: isize) {
         let at = ((i * ${n} + led) * 5 + f) as usize;
-        if at >= self.rbm.len() { self.rbm.resize(((self.toks.len() + 1) * ${n * 5}).max(at + 1), 0); }
+        if at >= self.rbm.len() { self.rbm.resize((at + 1).max(self.rbm.len() * 2).max(${n * 5 * 64}), 0); }
         self.rbm[at] = v as i32;
     }
     fn rbm_clear(&mut self) { self.rbm.fill(0); }
-    fn rb_tok_n(&mut self) -> isize { self.toks.len() as isize }
     fn rb_ctx(&mut self) -> isize { ${hasCtxSteps(ir) ? `self.${rsLib('ctx')} as isize` : '0'} }
     fn rb_step(&mut self, led: isize, k: isize, _d: isize) -> bool {
         match led * 4 + k {
@@ -3419,11 +3418,11 @@ ${SHAPE_RS ? 'pub ' : '' /* the public Doc::parse returns a Parser (rustc privat
     pk_epoch: i32,
     pk_depth: i32,` : ''}${rsNeed('rbm') ? `
     /// rb_led's memo (rebind-family.ts): 5 per (token, site); its calls open, the epoch of the
-    /// outermost, that call's token count.
+    /// outermost, the capped operands open.
     rbm: Vec<i32>,
     rbm_depth: isize,
     rbm_epoch: isize,
-    rbm_full: isize,` : ''}
+    rbm_cap: isize,` : ''}
     b: B,
     scratch: Vec<B::H>,${sitesRs() ? `
     /// Reuse sites (parser-ir.ts SitePlan): the row table, which the recording forms write (a document's parse).

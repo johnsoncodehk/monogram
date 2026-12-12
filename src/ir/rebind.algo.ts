@@ -34,7 +34,7 @@ export declare function rbPos(): int;
 // @method
 export declare function rbTokLid(i: int): int;
 /* rbLed's memo (each engine form's store, cleared to zeros): cell (led, i), field f (rbLedIn); the
-   token list's length; the context word in force (0 where the grammar has none). */
+   context word in force (0 where the grammar has none). */
 // @method
 export declare function rbmGet(led: int, i: int, f: int): int;
 // @method
@@ -42,17 +42,15 @@ export declare function rbmPut(led: int, i: int, f: int, v: int): void;
 // @method
 export declare function rbmClear(): void;
 // @method
-export declare function rbTokN(): int;
-// @method
 export declare function rbCtx(): int;
 
 /* The engine's fields: the cursor's look extent (cursor.algo.ts), and rbLed's: the depth of its
-   calls (0: outside every one), the epoch of the outermost, and that call's token count. */
+   calls (0: outside every one), the epoch of the outermost, the capped operands open. */
 declare let maxLook: idx;
 declare let peekEnd: idx;
 declare let rbmDepth: int;
 declare let rbmEpoch: int;
-declare let rbmFull: int;
+declare let rbmCap: int;
 /* Each engine's: step k of led `led` (0 the connector, 1 the operand, 2 L2, 3 the rest; `d` is the
    interpreter's, a native form ignores it), and the operand step under a cap at token i (the
    token stream cut to its first i tokens for the call, then put back). */
@@ -102,7 +100,10 @@ export function rbScanFrom(led: int, sep: int, d: int, a0: int, a1: int, a2: int
           enRmCut(_ah);
           enTnCut(_at);
         }
-        if (rbCapped(led, i, d) && rbPos() === i && (rbStep(led, 2, d) && rbStep(led, 3, d))) return true;
+        if ($.memo) rbmCap = rbmCap + 1;
+        let capOk: bool = rbCapped(led, i, d);
+        if ($.memo) rbmCap = rbmCap - 1;
+        if (capOk && rbPos() === i && (rbStep(led, 2, d) && rbStep(led, 3, d))) return true;
       }
     }
     i = i + 1;
@@ -122,10 +123,13 @@ export function rbScanFrom(led: int, sep: int, d: int, a0: int, a1: int, a2: int
    Without it a chain whose operand absorbs the rest of the chain (`A extends infer X extends C ?
    D : …`, `c ? (a) : x => c ? …`) parses that rest again at each level's scan: 3^n operand parses,
    now n^2. The memo lives for one epoch, the outermost rbLed call (every re-parse of a chain
-   happens inside it), and only over that call's token list: off inside a capped operand (a cap is
-   a strict prefix, shorter). Kept on the failure path only (the operand matched and L2 did not
-   follow). */
-// @method
+   happens inside it), and only over that call's token list: off inside a capped operand (rbmCap).
+   Kept on the failure path only (the operand matched and L2 did not follow).
+
+   Out of line (`@cold`): inlined into the Pratt loop it moved that loop's register layout, +1.9%
+   Rust instructions on checker.ts and +3.8% on dense-plus.ts, which has no `?` (profile run
+   48932449271). */
+// @method @cold
 export function rbLed(led: int, sep: int, d: int): bool {
   if (!rbStep(led, 0, d)) return false;
   let ok: bool = false;
@@ -136,7 +140,6 @@ export function rbLed(led: int, sep: int, d: int): bool {
         rbmClear();
         rbmEpoch = 1;
       }
-      rbmFull = rbTokN();
     }
     rbmDepth = rbmDepth + 1;
     ok = rbLedIn(led, sep, d);
@@ -158,7 +161,7 @@ export function rbLedIn(led: int, sep: int, d: int): bool {
     at = enTn();
   }
   let i: int = rbPos();
-  let memo: bool = $when($.memo, rbTokN() === rbmFull);
+  let memo: bool = $when($.memo, rbmCap === 0);
   let c: int = $when($.memo, rbCtx());
   let g: int = 0;
   let hit: bool = false;

@@ -1294,16 +1294,15 @@ function rbReset(p: number, s: number, _c: number, _e: number): void { back(p); 
 function rbPos(): number { return pos; }
 function rbTokLid(i: number): number { return toks[i]!.lid; }
 function rbCapped(led: number, i: number, d: number): boolean { const full = toks; toks = full.slice(0, i); const ok = rbStep(led, 1, d); toks = full; return ok; }
-let rbmDepth = 0, rbmEpoch = 0, rbmFull = 0;
+let rbmDepth = 0, rbmEpoch = 0, rbmCap = 0;
 let _rbm = new Int32Array(0);
 function rbmGet(led: number, i: number, f: number): number { const at = (i * ${sites.length} + led) * 5 + f; return at < _rbm.length ? _rbm[at]! : 0; }
 function rbmPut(led: number, i: number, f: number, v: number): void {
   const at = (i * ${sites.length} + led) * 5 + f;
-  if (at >= _rbm.length) { const g = new Int32Array(Math.max((toks.length + 1) * ${sites.length * 5}, at + 1)); g.set(_rbm); _rbm = g; }
+  if (at >= _rbm.length) { const g = new Int32Array(Math.max(at + 1, _rbm.length * 2, ${sites.length * 5 * 64})); g.set(_rbm); _rbm = g; }
   _rbm[at] = v;
 }
 function rbmClear(): void { _rbm.fill(0); }
-function rbTokN(): number { return toks.length; }
 function rbCtx(): number { return _ctx; }
 function rbStep(led: number, k: number, _d: number): boolean {
   switch (led * 4 + k) {
@@ -2543,9 +2542,9 @@ function nudNone(): boolean { _capped = false; _form = 0; _tail = false; return 
 let _ctx = 0;
 let _src = '';
 let _busy = false;
-// (rbmDepth: a parse that threw inside a re-bind led (a stack overflow) left its count: the next
-// parse's first rbLed opens a new memo epoch)
-function _enter(): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time'); _busy = true;${SITES ? ' _rec = false; _ob = null;' : ''}${hasRebind(ir) ? ' rbmDepth = 0;' : ''} }
+// (rbmDepth, rbmCap: a parse that threw inside a re-bind led (a stack overflow) left its counts: the
+// next parse's first rbLed opens a new memo epoch)
+function _enter(): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time'); _busy = true;${SITES ? ' _rec = false; _ob = null;' : ''}${hasRebind(ir) ? ' rbmDepth = 0; rbmCap = 0;' : ''} }
 function peek(): Tok | null { peekEnd = pos + 1; return pos < toks.length ? toks[pos] : null; }
 ${emitCursorFamily(tsLowering, () => true)}
 ${tplCookedUsed(ir) ? `${recovery ? `// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and the
