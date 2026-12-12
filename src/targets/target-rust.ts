@@ -2483,16 +2483,6 @@ function docEditBlockRust(ir: ParserIR, shared: SharedAlgorithms): string {
   // the in-place move of an adopted subtree. The reclaim rule is the Go target's (shouldReclaim, where
   // it is stated): each of the arena's two lists against what the tree holds of it now, one walk.
   const arenaFns = sitesRs() ? `
-// The tree under id: its nodes and its kid slots (the whole walk: a tree's first count, and the check of a kept one).
-fn count_live(nodes: &[Node], kids: &[i32], id: i32) -> (usize, usize) {
-    let nd = &nodes[id as usize];
-    let (mut n, mut k) = (1usize, nd.kid_count as usize);
-    for i in 0..nd.kid_count {
-        let cid = kids[nd.kid_start as usize + i as usize];
-        if cid >= 0 { let (cn, ck) = count_live(nodes, kids, cid); n += cn; k += ck; }
-    }
-    (n, k)
-}
 /// The reclaim rule's counts, kept from edit to edit in the builder that holds the arena (a parse afresh
 /// starts a new builder: none kept): the nodes and kid slots of the tree at of - 1 (0: none), and live_after's marks.
 /// The probe (Builder::should_reclaim, &self) reads them and walks when they are not this tree's; they are
@@ -2501,52 +2491,87 @@ fn count_live(nodes: &[Node], kids: &[i32], id: i32) -> (usize, usize) {
 pub struct Live { n: usize, k: usize, of: i32, mark: Vec<u64> }
 fn should_reclaim_arena(nodes: &[Node], kids: &[i32], live: &Live, root: i32, baseline: usize) -> bool {
     if root < 0 || baseline == 0 { return false; }
-    let (n, k) = if live.of == root + 1 { (live.n, live.k) } else { count_live(nodes, kids, root) };
+    let (n, k) = if live.of == root + 1 { (live.n, live.k) } else {
+        // (&self: the walk's stack is its own)
+        let mut spill = Vec::new();
+        let (n, k) = ArenaRead::new(nodes, kids, &mut spill, &mut []).ar_live(root as isize, 0);
+        (n as usize, k as usize)
+    };
     let lim = baseline.max(n);
     nodes.len() > ARENA_COMPACT_K * lim || kids.len() > ARENA_COMPACT_K * k
-}
-// The new tree's part above the old nodes it holds (ids below nb), which are marked in m.
-fn live_new(nodes: &[Node], kids: &[i32], id: i32, nb: usize, m: &mut [u64]) -> (usize, usize) {
-    let nd = &nodes[id as usize];
-    let (mut n, mut k) = (1usize, nd.kid_count as usize);
-    for i in 0..nd.kid_count {
-        let cid = kids[nd.kid_start as usize + i as usize];
-        if cid < 0 { continue; }
-        if (cid as usize) < nb { m[cid as usize >> 6] |= 1u64 << (cid as usize & 63); continue; }
-        let (cn, ck) = live_new(nodes, kids, cid, nb, m); n += cn; k += ck;
-    }
-    (n, k)
-}
-// The old tree's part outside the marked subtrees.
-fn live_old(nodes: &[Node], kids: &[i32], id: i32, m: &[u64]) -> (usize, usize) {
-    if m[id as usize >> 6] >> (id as usize & 63) & 1 != 0 { return (0, 0); }
-    let nd = &nodes[id as usize];
-    let (mut n, mut k) = (1usize, nd.kid_count as usize);
-    for i in 0..nd.kid_count {
-        let cid = kids[nd.kid_start as usize + i as usize];
-        if cid >= 0 { let (cn, ck) = live_old(nodes, kids, cid, m); n += cn; k += ck; }
-    }
-    (n, k)
 }
 // After an edit that kept the arena made the tree at root from the one at old_root (nb nodes in the list before
 // it): the kept counts become root's (the Go target's liveAfter, where the argument is stated). Counts kept for
 // another tree, or none (the first edit after a parse afresh), or a new tree that is a node of the old one: root
 // is walked. check: whether the moved counts equal the walk's.
-fn live_after_arena(nodes: &[Node], kids: &[i32], live: &mut Live, old_root: i32, root: i32, nb: usize, check: bool) -> bool {
+fn live_after_arena(nodes: &[Node], kids: &[i32], st: &mut Vec<i32>, live: &mut Live, old_root: i32, root: i32, nb: usize, check: bool) -> bool {
     if root < 0 { return true; }
     if old_root < 0 || live.of != old_root + 1 || (root as usize) < nb {
-        let (n, k) = count_live(nodes, kids, root);
-        live.n = n; live.k = k; live.of = root + 1;
+        let (n, k) = ArenaRead::new(nodes, kids, st, &mut []).ar_live(root as isize, 0);
+        live.n = n as usize; live.k = k as usize; live.of = root + 1;
         return true;
     }
     let words = (nb + 63) >> 6;
     if live.mark.len() < words { live.mark.resize(words, 0); }
-    let (n, k) = live_new(nodes, kids, root, nb, &mut live.mark[..words]);
-    let (dn, dk) = live_old(nodes, kids, old_root, &live.mark[..words]);
-    for w in live.mark[..words].iter_mut() { *w = 0; }
-    live.n = live.n + n - dn; live.k = live.k + k - dk; live.of = root + 1;
-    if check { return count_live(nodes, kids, root) == (live.n, live.k); }
-    true
+    let mut w = ArenaRead::new(nodes, kids, st, &mut live.mark[..words]);
+    let (n, k) = w.ar_live(root as isize, nb as isize);
+    let (dn, dk) = w.ar_live_old(old_root as isize);
+    for x in w.m.iter_mut() { *x = 0; }
+    let whole = if check { Some(w.ar_live(root as isize, 0)) } else { None };
+    live.n = (live.n as isize + n - dn) as usize; live.k = (live.k as isize + k - dk) as usize; live.of = root + 1;
+    match whole { Some((cn, ck)) => cn as usize == live.n && ck as usize == live.k, None => true }
+}
+/// An arena read by the reclaim counts (arena-family.ts arLive / arLiveOld), from the probe (&self) and live_after:
+/// the stack's first PROBE_ST slots in st (no allocation), the rest in spill above its length sb.
+const PROBE_ST: usize = 128;
+struct ArenaRead<'a> { nodes: &'a [Node], kids: &'a [i32], st: [i32; PROBE_ST], spill: &'a mut Vec<i32>, sb: usize, m: &'a mut [u64] }
+impl<'a> ArenaRead<'a> {
+    fn new(nodes: &'a [Node], kids: &'a [i32], spill: &'a mut Vec<i32>, m: &'a mut [u64]) -> Self {
+        let sb = spill.len();
+        ArenaRead { nodes, kids, st: [0; PROBE_ST], spill, sb, m }
+    }
+${shared.walkFamily('live').split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
+    // (slots go in pairs from 0 and PROBE_ST is even: a pair is never split)
+    ${RS_INLINE} fn ar_kid_start(&self, i: isize) -> isize { self.nodes[i as usize].kid_start as isize }
+    ${RS_INLINE} fn ar_kid_count(&self, i: isize) -> isize { self.nodes[i as usize].kid_count as isize }
+    ${RS_INLINE} fn ar_kid(&self, s: isize) -> isize { self.kids[s as usize] as isize }
+    ${RS_INLINE} fn wk_len(&self) -> isize { 0 }
+    ${RS_INLINE} fn wk_put2(&mut self, t: isize, x: isize, y: isize) {
+        let t = t as usize;
+        if t + 2 <= PROBE_ST { self.st[t] = x as i32; self.st[t + 1] = y as i32; } else { self.spill.truncate(self.sb + t - PROBE_ST); self.spill.extend_from_slice(&[x as i32, y as i32]); }
+    }
+    ${RS_INLINE} fn wk_at(&self, t: isize) -> isize {
+        let t = t as usize;
+        (if t < PROBE_ST { self.st[t] } else { self.spill[self.sb + t - PROBE_ST] }) as isize
+    }
+    ${RS_INLINE} fn wk_cut(&mut self, _base: isize) { self.spill.truncate(self.sb); }
+    ${RS_INLINE} fn lv_mark(&mut self, i: isize) { self.m[i as usize >> 6] |= 1u64 << (i as usize & 63); }
+    ${RS_INLINE} fn lv_marked(&self, i: isize) -> bool { self.m[i as usize >> 6] >> (i as usize & 63) & 1 != 0 }
+}
+/// A builder's arena moved by arShift (arena-family.ts), its stack the builder's workspace scratch.
+struct ArenaWalk<'a> { nodes: &'a mut [Node], kids: &'a mut [i32], st: &'a mut Vec<i32> }
+impl ArenaWalk<'_> {
+${shared.walkFamily('shift').split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
+    ${RS_INLINE} fn ar_kid_start(&self, i: isize) -> isize { self.nodes[i as usize].kid_start as isize }
+    ${RS_INLINE} fn ar_kid_count(&self, i: isize) -> isize { self.nodes[i as usize].kid_count as isize }
+    ${RS_INLINE} fn ar_kid(&self, s: isize) -> isize { self.kids[s as usize] as isize }
+    ${RS_INLINE} fn ar_kid_set(&mut self, s: isize, x: isize) { self.kids[s as usize] = x as i32; }
+    ${RS_INLINE} fn wk_len(&self) -> isize { self.st.len() as isize }
+    ${RS_INLINE} fn wk_put2(&mut self, t: isize, x: isize, y: isize) { wk_put2(self.st, t, x, y) }
+    ${RS_INLINE} fn wk_at(&self, t: isize) -> isize { self.st[t as usize] as isize }
+    ${RS_INLINE} fn wk_cut(&mut self, base: isize) { self.st.truncate(base as usize); }
+    ${RS_INLINE} fn ar_shift_node(&mut self, i: isize, byte_delta: isize, tok_delta: isize) {
+        let nd = &mut self.nodes[i as usize];
+        nd.offset = (nd.offset as isize + byte_delta) as u32;
+        nd.end = (nd.end as isize + byte_delta) as u32;
+        nd.tok_start = (nd.tok_start as isize + tok_delta) as u32;
+        nd.tok_end = (nd.tok_end as isize + tok_delta) as u32;
+        nd.ext = (nd.ext as isize + tok_delta) as u32;
+    }
+    ${RS_INLINE} fn ar_shift_leaf(&self, h: isize, tok_delta: isize) -> isize {
+        let (ti, tt) = decode_leaf(h as i32);
+        encode_leaf((ti as isize + tok_delta) as u32, tt) as isize
+    }
 }
 /// The compaction (src/ir/arena-family.ts) when the reclaim rule fires: a builder's arena, the document's rows
 /// before the edit (tb: their ints, th: their nodes), and the forwarding list (made by the pass, dropped after it).
@@ -2573,29 +2598,6 @@ ${shared.arenaFamily().split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
     ${RS_INLINE} fn row_node(&self, r: isize) -> isize { self.th[r as usize] as isize }
     ${RS_INLINE} fn row_node_set(&mut self, r: isize, x: isize) { self.th[r as usize] = x as i32; }
     fn ar_check(&self, ok: bool, what: isize) { if !ok { panic!("arena compaction: {}", ["", "a kid above its parent", "kid ranges out of order", "a row's node is not in the tree"][what as usize]); } }
-}
-fn shift_subtree(nodes: &mut [Node], kids: &mut [i32], id: i32, byte_delta: isize, tok_delta: isize) {
-    assert!(id >= 0);
-    {
-        let nd = &mut nodes[id as usize];
-        nd.offset = (nd.offset as isize + byte_delta) as u32;
-        nd.end = (nd.end as isize + byte_delta) as u32;
-        nd.tok_start = (nd.tok_start as isize + tok_delta) as u32;
-        nd.tok_end = (nd.tok_end as isize + tok_delta) as u32;
-        nd.ext = (nd.ext as isize + tok_delta) as u32;
-    }
-    let (ks, kc) = { let nd = &nodes[id as usize]; (nd.kid_start, nd.kid_count) };
-    for i in 0..kc {
-        let slot = ks as usize + i as usize;
-        let cid = kids[slot];
-        if cid < 0 {
-            let (ti, tt) = decode_leaf(cid);
-            let nti = (ti as isize + tok_delta) as u32;
-            kids[slot] = encode_leaf(nti, tt);
-        } else {
-            shift_subtree(nodes, kids, cid, byte_delta, tok_delta);
-        }
-    }
 }
 ` : '';
   // validate (CstBuilder::validate_entries): the entry group's rows against the old tree: one row
@@ -2644,27 +2646,6 @@ fn shift_subtree(nodes: &mut [Node], kids: &mut [i32], id: i32, byte_delta: isiz
 }
 `;
   const treeEqFn = `
-fn cmp_kid(nodes_a: &[Node], kids_a: &[i32], toks_a: &[Tok], kid_a: i32, nodes_b: &[Node], kids_b: &[i32], toks_b: &[Tok], kid_b: i32) -> bool {
-    if (kid_a < 0) != (kid_b < 0) { return false; }
-    if kid_a < 0 {
-        let (ti_a, tt_a) = decode_leaf(kid_a);
-        let (ti_b, tt_b) = decode_leaf(kid_b);
-        if tt_a != tt_b { return false; }
-        let ta = &toks_a[ti_a as usize];
-        let tb = &toks_b[ti_b as usize];
-        ta.off == tb.off && ta.end == tb.end
-    } else {
-        let na = &nodes_a[kid_a as usize];
-        let nb = &nodes_b[kid_b as usize];
-        if na.rule_id != nb.rule_id || na.kid_count != nb.kid_count || na.offset != nb.offset || na.end != nb.end { return false; }
-        for i in 0..na.kid_count {
-            let ca = kids_a[na.kid_start as usize + i as usize];
-            let cb = kids_b[nb.kid_start as usize + i as usize];
-            if !cmp_kid(nodes_a, kids_a, toks_a, ca, nodes_b, kids_b, toks_b, cb) { return false; }
-        }
-        true
-    }
-}
 fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32], root: Option<i32>) -> bool {
     let root_ok = root.is_some();
     let s1 = if let Some(r) = root {
@@ -2676,7 +2657,6 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
     match (root_ok, fresh) {
         (false, None) => true,
         (true, Some((p, fr))) => {
-            if !cmp_kid(nodes, kids, toks_a, root.unwrap(), &p.b.nodes, &p.b.kids, &p.toks, fr) { return false; }
             let mut b2 = String::new();
             write_json(&p, fr, &mut b2);
             s1 == b2
@@ -2714,16 +2694,16 @@ fn check_tree_eq_arena(text: &str, toks_a: &[Tok], nodes: &[Node], kids: &[i32],
         std::mem::swap(&mut p.st, &mut self.st);
         if !adopt { self.baseline = p.b.arena_len(); }
         self.last_pos = p.pos;
-        self.b = p.b; self.scratch = p.scratch; doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
+        self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch); doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
 ` : `        let mut p = Parser { toks: ntoks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text')} b: B::default(), scratch: Vec::new() };
         match p.${rsRootCall(ir)}() {
             Some(fr) if p.pos == p.toks.len() => {
                 self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-                self.b = p.b; self.scratch = p.scratch; doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
+                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch); doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
             }
             _ => {
                 self.root = None; self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-                self.b = p.b; self.scratch = p.scratch; doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
+                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch); doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
             }
         }
         let reused = 0usize;
@@ -2773,6 +2753,9 @@ ${relexFamily}
 fn doc_tk<'a, B: Builder>(b: &'a B, tk: &'a Vec<Tok>) -> &'a Vec<Tok> { b.toks().unwrap_or(tk) }
 fn doc_take_tk<B: Builder>(b: &mut B, tk: &mut Vec<Tok>) -> Vec<Tok> { std::mem::take(b.toks_mut().unwrap_or(tk)) }
 fn doc_keep_tk<B: Builder>(b: &mut B, tk: &mut Vec<Tok>, t: Vec<Tok>) { *b.toks_mut().unwrap_or(tk) = t; }
+// The parse's scratch kept, empty, in the document's builder (its workspace, if it has one): the walks over its tree
+// (src/ir/arena-family.ts) run their stack on it, so they reuse its memory.
+fn doc_keep_scratch<B: Builder>(b: &mut B, mut s: Vec<B::H>) { if let Some(w) = b.workspace_mut() { s.clear(); w.scratch = s; } }
 ${treeEqFn}${arenaFns}${entrySitesRs() ? entryAssertRs : ''}pub struct Doc<B: Builder = CstBuilder> {
     text: String,
     // The tokens twice, one tk per toks: the relex metadata (toks) and the lexer's tokens (tk), both
@@ -2784,8 +2767,7 @@ ${treeEqFn}${arenaFns}${entrySitesRs() ? entryAssertRs : ''}pub struct Doc<B: Bu
     lex_err: Option<LexError>,
     align: Option<Align>,
     validate: bool,
-    b: B,
-    scratch: Vec<B::H>,${docExtraField}
+    b: B,${docExtraField}
     root: Option<B::H>,
     baseline: usize,
     last_pos: usize,
@@ -2798,7 +2780,7 @@ impl<B: Builder + Default> Doc<B> {
         let (toks, tk, err) = ${initToks};
         let lexes = err.is_none();
         let lex_err = err.map(|e| lex_error(&text, e));
-        let mut d = Doc { text, toks: if lexes { toks } else { Vec::new() }, tk: Vec::new(),${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} lex_err, align: None, validate: false, b, scratch: Vec::new()${docExtraInit}, root: None, baseline: 0, last_pos: 0 };
+        let mut d = Doc { text, toks: if lexes { toks } else { Vec::new() }, tk: Vec::new(),${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} lex_err, align: None, validate: false, b${docExtraInit}, root: None, baseline: 0, last_pos: 0 };
         doc_keep_tk(&mut d.b, &mut d.tk, if lexes { tk } else { Vec::new() });
         if lexes { d.reparse_fresh(); }
         d
@@ -2818,15 +2800,15 @@ ${sitesRs() ? `        let n = p.toks.len();
         if B::SUPPORTS_SHIFT { p.st.end(ok); }
         std::mem::swap(&mut p.st, &mut self.st);
         self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-        self.b = p.b; self.scratch = p.scratch; doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
+        self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch); doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
     }` : `        match p.${rsRootCall(ir)}() {
             Some(fr) if p.pos == p.toks.len() => {
                 self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-                self.b = p.b; self.scratch = p.scratch; doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
+                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch); doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
             }
             _ => {
                 self.root = None; self.baseline = p.b.arena_len(); self.last_pos = p.pos;
-                self.b = p.b; self.scratch = p.scratch; doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
+                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch); doc_keep_tk(&mut self.b, &mut self.tk, p.toks);
             }
         }
     }`}
@@ -3152,13 +3134,7 @@ impl Builder for CstBuilder {
     fn dummy_h() -> i32 { 0 }
 ${api ? `    ${RS_INLINE}
     fn shift(&mut self, h: i32, byte_delta: isize, tok_delta: isize) -> i32 {
-        if h < 0 {
-            let (ti, tt) = decode_leaf(h);
-            encode_leaf((ti as isize + tok_delta) as u32, tt)
-        } else {
-            shift_subtree(&mut self.nodes, &mut self.kids, h, byte_delta, tok_delta);
-            h
-        }
+        ArenaWalk { nodes: &mut self.nodes, kids: &mut self.kids, st: &mut self.ws.scratch }.ar_shift(h as isize, byte_delta, tok_delta) as i32
     }
     ${RS_INLINE}
     fn should_reclaim(&self, root: i32, baseline: usize) -> bool {
@@ -3166,7 +3142,7 @@ ${api ? `    ${RS_INLINE}
     }
     ${RS_INLINE}
     fn live_after(&mut self, old_root: i32, root: i32, nb: usize, check: bool) -> bool {
-        live_after_arena(&self.nodes, &self.kids, &mut self.live, old_root, root, nb, check)
+        live_after_arena(&self.nodes, &self.kids, &mut self.ws.scratch, &mut self.live, old_root, root, nb, check)
     }
     fn compact(&mut self, root: i32, tb: &[i32], th: &mut [i32]) -> Option<i32> {
         Some(Compact { nodes: &mut self.nodes, kids: &mut self.kids, live: &mut self.live, tb, th, fwd: Vec::new() }.ar_compact(root as isize) as i32)
@@ -3191,8 +3167,7 @@ ${api ? `    ${RS_INLINE}
 ` : `${sitesRs() ? `    // Reuse sites: a node the document adopts is moved in place (its handle stays).
     ${RS_INLINE}
     fn shift(&mut self, h: i32, byte_delta: isize, tok_delta: isize) -> i32 {
-        shift_subtree(&mut self.nodes, &mut self.kids, h, byte_delta, tok_delta);
-        h
+        ArenaWalk { nodes: &mut self.nodes, kids: &mut self.kids, st: &mut self.ws.scratch }.ar_shift(h as isize, byte_delta, tok_delta) as i32
     }
     ${RS_INLINE}
     fn should_reclaim(&self, root: i32, baseline: usize) -> bool {
@@ -3200,7 +3175,7 @@ ${api ? `    ${RS_INLINE}
     }
     ${RS_INLINE}
     fn live_after(&mut self, old_root: i32, root: i32, nb: usize, check: bool) -> bool {
-        live_after_arena(&self.nodes, &self.kids, &mut self.live, old_root, root, nb, check)
+        live_after_arena(&self.nodes, &self.kids, &mut self.ws.scratch, &mut self.live, old_root, root, nb, check)
     }
     fn compact(&mut self, root: i32, tb: &[i32], th: &mut [i32]) -> Option<i32> {
         Some(Compact { nodes: &mut self.nodes, kids: &mut self.kids, live: &mut self.live, tb, th, fwd: Vec::new() }.ar_compact(root as isize) as i32)
@@ -4178,22 +4153,35 @@ fn leaf_end(toks: &[Tok], ti: u32, tt: u8) -> u32 {
 
 ${emitParserMachine(ir, ids, ar, shapeB, shared, recovery)}${hasRebind(ir) ? shared.rebindFamily(ir, 'free') : ''}
 
-fn write_json_kid(nodes: &[Node], kids: &[i32], toks: &[Tok], kid: i32, out: &mut String) {
-    if kid < 0 {
-        let (ti, tt) = decode_leaf(kid);
-        out.push_str(&format!("{{\\"tokenType\\":\\"{}\\",\\"offset\\":{},\\"end\\":{}}}", TT_NAMES[tt as usize], toks[ti as usize].off, leaf_end(toks, ti, tt)));
-        return;
-    }
-    write_json_arena(nodes, kids, toks, kid, out);
-}
+// The tree at id of an arena as JSON (src/ir/arena-family.ts arJson: a loop, whatever the tree's depth).
 fn write_json_arena(nodes: &[Node], kids: &[i32], toks: &[Tok], id: i32, out: &mut String) {
-    let nd = &nodes[id as usize];
-    out.push_str(&format!("{{\\"rule\\":\\"{}\\",\\"children\\":[", RULE_NAMES[nd.rule_id as usize]));
-    for i in 0..nd.kid_count {
-        if i > 0 { out.push(','); }
-        write_json_kid(nodes, kids, toks, kids[nd.kid_start as usize + i as usize], out);
+    JsonWalk { nodes, kids, toks, out, st: Vec::new() }.ar_json(id as isize);
+}
+/// x, y at slots t, t + 1 of a walk's stack (its top t: a pop leaves the length, wk_cut restores it).
+${RS_INLINE}
+fn wk_put2(st: &mut Vec<i32>, t: isize, x: isize, y: isize) {
+    let t = t as usize;
+    if t + 2 <= st.len() { st[t] = x as i32; st[t + 1] = y as i32; } else { st.truncate(t); st.extend_from_slice(&[x as i32, y as i32]); }
+}
+/// An arena as the JSON dump reads it, its stack its own (the dump makes a string: not a keystroke's path).
+struct JsonWalk<'a> { nodes: &'a [Node], kids: &'a [i32], toks: &'a [Tok], out: &'a mut String, st: Vec<i32> }
+impl JsonWalk<'_> {
+${shared.walkFamily('json').split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
+    ${RS_INLINE} fn ar_kid_start(&self, i: isize) -> isize { self.nodes[i as usize].kid_start as isize }
+    ${RS_INLINE} fn ar_kid_count(&self, i: isize) -> isize { self.nodes[i as usize].kid_count as isize }
+    ${RS_INLINE} fn ar_kid(&self, s: isize) -> isize { self.kids[s as usize] as isize }
+    ${RS_INLINE} fn wk_len(&self) -> isize { self.st.len() as isize }
+    ${RS_INLINE} fn wk_put(&mut self, t: isize, x: isize) { let t = t as usize; self.st.truncate(t); self.st.push(x as i32); }
+    ${RS_INLINE} fn wk_put2(&mut self, t: isize, x: isize, y: isize) { wk_put2(&mut self.st, t, x, y) }
+    ${RS_INLINE} fn wk_at(&self, t: isize) -> isize { self.st[t as usize] as isize }
+    ${RS_INLINE} fn wk_cut(&mut self, base: isize) { self.st.truncate(base as usize); }
+    fn js_open(&mut self, i: isize) { self.out.push_str(&format!("{{\\"rule\\":\\"{}\\",\\"children\\":[", RULE_NAMES[self.nodes[i as usize].rule_id as usize])); }
+    fn js_leaf(&mut self, h: isize) {
+        let (ti, tt) = decode_leaf(h as i32);
+        self.out.push_str(&format!("{{\\"tokenType\\":\\"{}\\",\\"offset\\":{},\\"end\\":{}}}", TT_NAMES[tt as usize], self.toks[ti as usize].off, leaf_end(self.toks, ti, tt)));
     }
-    out.push_str(&format!("],\\"offset\\":{},\\"end\\":{}}}", nd.offset, nd.end));
+    ${RS_INLINE} fn js_comma(&mut self) { self.out.push(','); }
+    fn js_close(&mut self, i: isize) { let nd = &self.nodes[i as usize]; self.out.push_str(&format!("],\\"offset\\":{},\\"end\\":{}}}", nd.offset, nd.end)); }
 }
 fn write_json(p: &Parser, id: i32, out: &mut String) {
     write_json_arena(&p.b.nodes, &p.b.kids, &p.toks, id, out);
@@ -4544,7 +4532,7 @@ pub struct TotalDoc {
     lex_err: Option<LexError>, hard: Option<LexErr>, align: Option<TotalAlign>, validate: bool,
     // the tree in b: the strict parse's (root; no diagnostic, so the next edit may reuse it, as
     // Doc's), or else the total parse's (rtree)
-    b: CstBuilder, scratch: Vec<i32>,${sitesRs() ? ' st: Sites<i32>,' : ''} root: Option<i32>, baseline: usize, rtree: Option<i32>,
+    b: CstBuilder,${sitesRs() ? ' st: Sites<i32>,' : ''} root: Option<i32>, baseline: usize, rtree: Option<i32>,
     errs: Vec<Diagnostic>, strict: Option<Diagnostic>,
     // the recovering parse's memo of rule entries (recovery-family.ts riMemo), kept for the next edit's
     mo: Vec<isize>,
@@ -4559,7 +4547,7 @@ impl TotalDoc {
         let lex_err = err.map(|e| lex_error(&text, e));
         let (toks, tk) = if lex_err.is_some() { (Vec::new(), Vec::new()) } else { (toks, tk) };
         let flags = lex_flags(&text, &tk);
-        let mut d = TotalDoc { text, toks,${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} flags, lex_err, hard: err, align: None, validate: false, b: CstBuilder { toks: tk, ..CstBuilder::default() }, scratch: Vec::new(),${sitesRs() ? ' st: Sites::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, mo: Vec::new(), soft: false, soft_strict: None${sitesRs() ? ', live_ok: true' : ''} };
+        let mut d = TotalDoc { text, toks,${shared.relexTakes(ir) ? ' look: Vec::new(),' : ''} flags, lex_err, hard: err, align: None, validate: false, b: CstBuilder { toks: tk, ..CstBuilder::default() },${sitesRs() ? ' st: Sites::new(),' : ''} root: None, baseline: 0, rtree: None, errs: Vec::new(), strict: None, mo: Vec::new(), soft: false, soft_strict: None${sitesRs() ? ', live_ok: true' : ''} };
         d.reparse(None);
         d
     }
@@ -4683,8 +4671,8 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
                 p.st.rec_tree = true;
                 std::mem::swap(&mut p.st, &mut self.st);
                 self.strict = Some(strict); self.rtree = h; self.errs = errs;
-                if edit.is_none() { self.baseline = p.b.arena_len(); } self.scratch = p.scratch;
-                self.b = p.b; self.b.toks = p.toks;
+                if edit.is_none() { self.baseline = p.b.arena_len(); }
+                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch); self.b.toks = p.toks;
                 if self.validate { if let Some(r) = h { assert_rows(&self.b, &self.st.tb, &self.st.th, r, self.st.n, self.st.ln); } }
                 return n;
             }` : ''}
@@ -4692,8 +4680,8 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
             let n = p.st.end(root.is_some());
             std::mem::swap(&mut p.st, &mut self.st);
             if root.is_some() {
-                self.root = root; if edit.is_none() { self.baseline = p.b.arena_len(); } self.scratch = p.scratch;
-                self.b = p.b; self.b.toks = p.toks;${REC_ROWS_RS ? `
+                self.root = root; if edit.is_none() { self.baseline = p.b.arena_len(); }
+                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch); self.b.toks = p.toks;${REC_ROWS_RS ? `
                 if self.validate { if let Some(r) = root { assert_rows(&self.b, &self.st.tb, &self.st.th, r, self.st.n, self.st.ln); } }` : ''}
                 return n;
             }
@@ -4703,8 +4691,8 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
             let fr = p.parse_${ir.entry}();
             let entry_ok = fr.is_some();
             if let Some(fr) = fr { if p.pos == p.toks.len() {
-                self.root = Some(fr.root()); self.baseline = p.b.arena_len(); self.scratch = p.scratch;
-                self.b = p.b; self.b.toks = p.toks;
+                self.root = Some(fr.root()); self.baseline = p.b.arena_len();
+                self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch); self.b.toks = p.toks;
                 return 0;
             } }
             self.strict = Some(rejected(&p, &self.text, entry_ok));
@@ -4713,8 +4701,8 @@ ${sitesRs() ? `            // reuse sites, as Doc::edit: the strict tree before 
         // the recovery (a soft text's strict run is here: it may accept)
         let mut p = Parser { toks, pos: 0, max_look: 0, peek_end: 0,${rsPrattInit(ir)}${rsParserInit('&self.text')} b: CstBuilder::default(), scratch: Vec::new() };
         let (h, errs) = if self.soft { let (h, errs, _, _) = total_toks(&mut p, &self.text, true, lexd, &mut self.mo); (h, errs) } else { let (h, errs, _) = recover_toks(&mut p, &self.text, lexd, &mut self.mo); (h, errs) };
-        self.rtree = h; self.errs = errs; self.scratch = p.scratch;
-        self.b = p.b; self.b.toks = p.toks;
+        self.rtree = h; self.errs = errs;
+        self.b = p.b; doc_keep_scratch(&mut self.b, p.scratch); self.b.toks = p.toks;
         0
     }
 }
