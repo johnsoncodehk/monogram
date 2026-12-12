@@ -1147,6 +1147,10 @@ export default defineGrammar({
     // the heritage's `.b` on the base `a`; the interpreter's NewTarget takes it (longest match), and
     // the heritage's tails are for a call's or class expression's result (`extends f().b`).
     ['new_target', 'class_heritage'],
+    // `export default class {}` then `(`: the class expression's call (`export default (class {})()`
+    // read on) or the declaration's end; the module item takes what ['expr', 'decl'] took before
+    // the module items left Decl (test/collect-conflicts.ts, lane job 49020942754).
+    ['expr', 'module_item'],
     // The Statement rule (a sub-statement; one kind of list item, Stmt): where Stmt's tuples met a
     // statement form, Statement's meet it now (`{ a:` is a block's label or an object's key;
     // guessed without the CLI: owed a `node test/collect-conflicts.ts` run).
