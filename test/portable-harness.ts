@@ -349,6 +349,8 @@ export type Runner = {
   spans: { cmd: string; args: string[]; run?: (src: string) => string | null };
   /** Doc.edit offsets are UTF-8 bytes (go/rust), not UTF-16 units (ts). */
   utf8Edits: boolean;
+  /** (Rust: the gates' build is unoptimised) `run` with the main thread's stack limited to `kb` KiB. */
+  runOnStack?: (src: string, kb: number) => Outcome;
   /** parseTotal over a whole corpus (the emit option `recovery`): its verdict and diagnostics, offsets in the target's units. */
   total: (srcs: string[]) => Total[];
   /** Edit sessions through the total document (the emit option `recovery`): its state after creation and after each batch. */
@@ -684,7 +686,7 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
         edit: (json, fast) => runEditSession(bin, [fast ? 'edit-session-fast' : 'edit-session'], json), editBatch: (jsons, fast) => editSessionBatch(bin, jsons, fast),
         spans: { cmd: bin, args: ['tok-spans'] }, utf8Edits: true, total: (srcs) => totalBatch(bin, srcs), totalEdit: (jsons) => totalEditBatch(bin, jsons), ...(p.runners[0]!.trivia ? { trivia: (srcs: string[]) => triviaBatch(bin, srcs) } : {}), interp: (srcs, depth) => interpBatch(bin, srcs, depth),
       } : {
-        label: 'rust', run: (src) => runProc(bin, [], src), batch: (srcs) => runBatch(bin, srcs), tokens: (srcs) => tokBatch(bin, srcs),
+        label: 'rust', run: (src) => runProc(bin, [], src), runOnStack: (src, kb) => runProc('sh', ['-c', `ulimit -s ${kb} && exec "$0"`, bin], src), batch: (srcs) => runBatch(bin, srcs), tokens: (srcs) => tokBatch(bin, srcs),
         doc: (srcs) => docOutcomes(docBatch(bin, 'batch-doc', srcs)),
         edit: (json, fast) => runEditSession(bin, [fast ? 'edit-session-fast' : 'edit-session'], json), editBatch: (jsons, fast) => editSessionBatch(bin, jsons, fast),
         spans: { cmd: bin, args: ['tok-spans'] }, utf8Edits: true, total: (srcs) => totalBatch(bin, srcs), totalEdit: (jsons) => totalEditBatch(bin, jsons), ...(p.runners[0]!.trivia ? { trivia: (srcs: string[]) => triviaBatch(bin, srcs) } : {}), interp: (srcs, depth) => interpBatch(bin, srcs, depth),

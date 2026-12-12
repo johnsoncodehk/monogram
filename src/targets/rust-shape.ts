@@ -17,6 +17,7 @@
 // built under both values of an attribute), a reader-applied top, re-parse on demand, inherited
 // context attributes and threads; a cooking function without a Rust definition.
 import type { Cx, Fn, R, ShapeLowering } from '../ir/algo-ir.ts';
+import { RS_INLINE } from './target-rust.ts';
 import type { ShapePlan } from '../shape/shape-plan.ts';
 import type { Shape } from '../shape/shape2-eval.ts';
 import { recordKey, shapeTypes, type FieldType, type KindDecl, type ShapeTypes, type TypeRef } from '../shape/shape-types.ts';
@@ -262,8 +263,8 @@ function typedDecls(st: RsShape): string {
     const name = rsTy(k.name);
     out.push(`/// ${k.record ? 'Record' : 'Node kind'} ${J(k.record ? k.key : k.name)}.\n#[derive(Clone, Copy)]\npub struct ${name} {${k.record ? '' : ' pub start: u32, pub end: u32,'}${k.fields.map((f) => ` pub ${rsField(f.name)}: ${rsField_(f.type)},`).join('')} }`);
     out.push(`impl Json for Id<${name}> { fn json(&self, a: &Ast, out: &mut String) { a.json${i}(self.0, out) } }`);
-    out.push(`impl FromW for Id<${name}> { #[inline(always)] fn from_w(_a: &Ast, w: W) -> Self { Id(w as u32, PhantomData) } }`);
-    out.push(`impl ToW for Id<${name}> { #[inline(always)] fn to_w(&self) -> W { w_node(${i}, self.0 as usize) } }`);
+    out.push(`impl FromW for Id<${name}> { ${RS_INLINE} fn from_w(_a: &Ast, w: W) -> Self { Id(w as u32, PhantomData) } }`);
+    out.push(`impl ToW for Id<${name}> { ${RS_INLINE} fn to_w(&self) -> W { w_node(${i}, self.0 as usize) } }`);
   });
   for (const u of T.unions) {
     const name = rsTy(u.name);
@@ -334,8 +335,8 @@ const T_BOOL: u64 = 0xFFFD_0000_0000_0000;
 const W_ABSENT: W = 0xFFFE_0000_0000_0000;
 const T_MISS: u64 = 0xFFFF_0000_0000_0000;
 const W_FALSE: W = T_BOOL; const W_TRUE: W = T_BOOL | 1; const W_NULL: W = T_BOOL | 2;
-#[inline(always)] fn w_num(x: f64) -> W { if x.is_nan() { f64::NAN.to_bits() } else { x.to_bits() } }
-#[inline(always)] fn w_node(k: u32, id: usize) -> W { T_NODE | (k as u64) << 32 | id as u64 }
+${RS_INLINE} fn w_num(x: f64) -> W { if x.is_nan() { f64::NAN.to_bits() } else { x.to_bits() } }
+${RS_INLINE} fn w_node(k: u32, id: usize) -> W { T_NODE | (k as u64) << 32 | id as u64 }
 /// A missing value propagates: the plan reading it returns it (its arm's value is missing too).
 macro_rules! need { ($e:expr) => {{ let x: W = $e; if x & TAGM == T_MISS { return x; } x }} }
 /// The constant strings: arm names, kinds' and closed enums' values, the plans' constants, messages.
@@ -363,17 +364,17 @@ pub struct Str(pub W);
 /// A text of the source (what the plans' srcText reads): borrowed from it, not from the builder.
 #[derive(Clone, Copy)]
 pub struct SrcStr<'s>(&'s str);
-impl<'s> SrcStr<'s> { #[inline(always)] fn as_str(&self) -> &'s str { self.0 } }
+impl<'s> SrcStr<'s> { ${RS_INLINE} fn as_str(&self) -> &'s str { self.0 } }
 impl<'s> AsRef<str> for SrcStr<'s> { fn as_ref(&self) -> &str { self.0 } }
 pub trait FromW { fn from_w(a: &Ast, w: W) -> Self; }
 pub trait ToW { fn to_w(&self) -> W; }
 pub trait Json { fn json(&self, a: &Ast, out: &mut String); }
-impl FromW for f64 { #[inline(always)] fn from_w(_a: &Ast, w: W) -> Self { f64::from_bits(w) } }
-impl FromW for bool { #[inline(always)] fn from_w(_a: &Ast, w: W) -> Self { w == W_TRUE } }
-impl FromW for Str { #[inline(always)] fn from_w(_a: &Ast, w: W) -> Self { Str(w) } }
-impl FromW for () { #[inline(always)] fn from_w(_a: &Ast, _w: W) -> Self {} }
-impl<T: FromW> FromW for Option<T> { #[inline(always)] fn from_w(a: &Ast, w: W) -> Self { if w == W_ABSENT || w == W_NULL { None } else { Some(T::from_w(a, w)) } } }
-impl<T> FromW for List<T> { #[inline(always)] fn from_w(_a: &Ast, w: W) -> Self { List { start: (w >> 24) as u32 & 0xFF_FFFF, len: w as u32 & 0xFF_FFFF, _p: PhantomData } } }
+impl FromW for f64 { ${RS_INLINE} fn from_w(_a: &Ast, w: W) -> Self { f64::from_bits(w) } }
+impl FromW for bool { ${RS_INLINE} fn from_w(_a: &Ast, w: W) -> Self { w == W_TRUE } }
+impl FromW for Str { ${RS_INLINE} fn from_w(_a: &Ast, w: W) -> Self { Str(w) } }
+impl FromW for () { ${RS_INLINE} fn from_w(_a: &Ast, _w: W) -> Self {} }
+impl<T: FromW> FromW for Option<T> { ${RS_INLINE} fn from_w(a: &Ast, w: W) -> Self { if w == W_ABSENT || w == W_NULL { None } else { Some(T::from_w(a, w)) } } }
+impl<T> FromW for List<T> { ${RS_INLINE} fn from_w(_a: &Ast, w: W) -> Self { List { start: (w >> 24) as u32 & 0xFF_FFFF, len: w as u32 & 0xFF_FFFF, _p: PhantomData } } }
 impl ToW for f64 { fn to_w(&self) -> W { w_num(*self) } }
 impl ToW for bool { fn to_w(&self) -> W { if *self { W_TRUE } else { W_FALSE } } }
 impl ToW for Str { fn to_w(&self) -> W { self.0 } }
@@ -417,7 +418,7 @@ impl Default for Slot { fn default() -> Self { Slot { w: W_ABSENT, tag: -1, arm:
 // The plans' slot searches over the arm's slots s (RS_SLOT prints the other reads in place).
 fn slot_find(s: &[Slot], lo: usize, hi: usize, t0: isize, t1: isize) -> isize { for i in lo..hi { let t = s[i].tag as isize; if t >= t0 && t <= t1 { return i as isize; } } -1 }
 fn slot_find_last(s: &[Slot], lo: usize, hi: usize, t0: isize, t1: isize) -> isize { for i in (lo..hi).rev() { let t = s[i].tag as isize; if t >= t0 && t <= t1 { return i as isize; } } -1 }
-#[inline(always)] fn slot_at(s: &[Slot], i: usize, lo: usize, hi: usize, t0: isize, t1: isize) -> isize { if i < lo || i >= hi { return -1; } let t = s[i].tag as isize; if t >= t0 && t <= t1 { i as isize } else { -1 } }
+${RS_INLINE} fn slot_at(s: &[Slot], i: usize, lo: usize, hi: usize, t0: isize, t1: isize) -> isize { if i < lo || i >= hi { return -1; } let t = s[i].tag as isize; if t >= t0 && t <= t1 { i as isize } else { -1 } }
 /// The first backslash in b from i: 32 bytes per round with SSE2 where it is the baseline (x86_64; a
 /// Rust codegen fact: core's memchr does 16 bytes per round with integer words), else a byte loop.
 #[cfg(target_arch = "x86_64")]
@@ -498,11 +499,11 @@ impl<'s> Ast<'s> {
         T_LIST | (s as u64) << 24 | n as u64
     }
     // The plans' engine methods (src/shape/shape-plan.ts EXTERNS) other than the slot reads (RS_SLOT).
-    #[inline(always)] fn src_text(&self, a: u32, b: u32) -> SrcStr<'s> { SrcStr(&self.src[a as usize..b as usize]) }
+    ${RS_INLINE} fn src_text(&self, a: u32, b: u32) -> SrcStr<'s> { SrcStr(&self.src[a as usize..b as usize]) }
     /// The word of the source text s[a, b): its span (w_text without the string in between).
-    #[inline(always)] fn text_span(&mut self, a: u32, b: u32) -> W { if b - a < 0x1_0000 { T_SPAN | (a as u64) << 16 | (b - a) as u64 } else { let s = self.src_text(a, b); self.w_text(s) } }
+    ${RS_INLINE} fn text_span(&mut self, a: u32, b: u32) -> W { if b - a < 0x1_0000 { T_SPAN | (a as u64) << 16 | (b - a) as u64 } else { let s = self.src_text(a, b); self.w_text(s) } }
 ${escKids.length ? `    /// cook_identifier_name of one token s[a, b) of SH_ESC_KIDS: its span when no such token has an escape.
-    #[inline(always)] fn cook_ident_span(&mut self, a: u32, b: u32) -> W { if self.esc.is_empty() || self.esc.binary_search(&a).is_err() { self.text_span(a, b) } else { self.cook_ident_slow(a, b) } }
+    ${RS_INLINE} fn cook_ident_span(&mut self, a: u32, b: u32) -> W { if self.esc.is_empty() || self.esc.binary_search(&a).is_err() { self.text_span(a, b) } else { self.cook_ident_slow(a, b) } }
     #[inline(never)] fn cook_ident_slow(&mut self, a: u32, b: u32) -> W { let s = self.src_text(a, b); self.cook_identifier_name(s.as_str()) }
 ` : ''}    /// The tokens of SH_ESC_KIDS that contain a backslash, into esc: each backslash of the source
     /// (memchr) is looked up in the token table (sorted by offset); a token's other backslashes are skipped.
@@ -549,7 +550,7 @@ ${plan.arms.map((a) => `            ${a.id} => self.construct${a.id}(s, b, off, 
         }
     }
     /// construct of the arm A an accept site names: the matches fold to the arm's own calls.
-    #[inline(always)]
+    ${RS_INLINE}
     fn construct_arm<const A: u16>(&mut self, s: &[Slot], b: usize, off: u32, end: u32) -> W {
 ${nsyn ? `        self.ys = SH_SYN0;
         match A { ${synArms.map((x) => `${x.id} => { ${synCalls(x.id)}}`).join(' ')} _ => {} }
@@ -563,7 +564,7 @@ ${fns.split('\n').map((l) => (l ? `    ${l}` : l)).join('\n')}
 impl<'s> Builder for Ast<'s> {
     type H = Slot;
     fn lexed(&mut self, src: &str, toks: &[Tok]) { let mut esc = std::mem::take(&mut self.esc); Self::esc_scan(src, toks, &mut esc); self.esc = esc; }
-    #[inline(always)]
+    ${RS_INLINE}
     fn leaf(&mut self, scratch: &mut Vec<Slot>, _tt_id: u16, _tok_idx: u32, off: u32, end: u32) -> bool {
         scratch.push(Slot { w: W_ABSENT, tag: -1, arm: -1, off, end, ho: off, he: end, sy: SH_SYN0 });
         true
@@ -578,7 +579,7 @@ impl<'s> Builder for Ast<'s> {
     }
     /// The finish of the arm A an accept site names: its construct plan reads the child stack in
     /// place, and its slot is returned (not pushed: the caller pushes what it keeps).
-    #[inline(always)]
+    ${RS_INLINE}
     fn finish_arm<const A: u16>(&mut self, scratch: &mut Vec<Slot>, sb: usize, fallback_off: u32, _tok_start: u32, _tok_end: u32, _toks: &[Tok]) -> (Slot, u32, bool) {
         let n = scratch.len();
         let (off, end, ho, he) = if n > sb { (scratch[sb].off, scratch[n - 1].end, scratch[sb].ho, scratch[sb].he) } else { (fallback_off, fallback_off, fallback_off, fallback_off) };
@@ -587,16 +588,16 @@ impl<'s> Builder for Ast<'s> {
         scratch.truncate(sb);
         (Slot { w, tag: -1, arm: A as i32, off, end, ho, he, sy: self.ys }, off, true)
     }
-    #[inline(always)] fn span_of(&self, h: Slot, _toks: &[Tok]) -> (u32, u32) { (h.off, h.end) }
-    #[inline(always)] fn head_span(&self, h: Slot, _toks: &[Tok]) -> (u32, u32) { (h.ho, h.he) }
-    #[inline(always)] fn checkpoint(&self) -> (usize, usize) { (self.slab.len(), self.owned.len()) }
-    #[inline(always)] fn restore(&mut self, ck: (usize, usize)) { self.slab.truncate(ck.0); self.owned.truncate(ck.1); }
+    ${RS_INLINE} fn span_of(&self, h: Slot, _toks: &[Tok]) -> (u32, u32) { (h.off, h.end) }
+    ${RS_INLINE} fn head_span(&self, h: Slot, _toks: &[Tok]) -> (u32, u32) { (h.ho, h.he) }
+    ${RS_INLINE} fn checkpoint(&self) -> (usize, usize) { (self.slab.len(), self.owned.len()) }
+    ${RS_INLINE} fn restore(&mut self, ck: (usize, usize)) { self.slab.truncate(ck.0); self.owned.truncate(ck.1); }
     fn dummy_h() -> Slot { Slot::default() }
-    #[inline(always)] fn workspace_mut(&mut self) -> Option<&mut Workspace<Slot>> { Some(&mut self.ws) }
-    #[inline(always)] fn toks_mut(&mut self) -> Option<&mut Vec<Tok>> { Some(&mut self.toks) }
+    ${RS_INLINE} fn workspace_mut(&mut self) -> Option<&mut Workspace<Slot>> { Some(&mut self.ws) }
+    ${RS_INLINE} fn toks_mut(&mut self) -> Option<&mut Vec<Tok>> { Some(&mut self.toks) }
     fn tok_range(&self, _h: Slot) -> (u32, u32) { (0, 0) }
-    #[inline(always)] fn tag(&mut self, scratch: &mut Vec<Slot>, t: i32) { let n = scratch.len(); scratch[n - 1].tag = t; }
-    #[inline(always)] fn rec(&mut self, k: usize, v: usize) { self.q[k] = v; }
+    ${RS_INLINE} fn tag(&mut self, scratch: &mut Vec<Slot>, t: i32) { let n = scratch.len(); scratch[n - 1].tag = t; }
+    ${RS_INLINE} fn rec(&mut self, k: usize, v: usize) { self.q[k] = v; }
     fn mark(&mut self, scratch: &mut Vec<Slot>, c: usize, mt: i32) {
         let mut m = if scratch.len() > c { scratch[c] } else { Slot { ho: 0, he: 0, ..Slot::default() } };
         m.w = W_ABSENT; m.tag = mt; m.arm = -1; m.end = m.off; m.sy = SH_SYN0;
