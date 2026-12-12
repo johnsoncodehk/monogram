@@ -1844,7 +1844,11 @@ export function propertyAccess(grammar: Grammar): { hasDot: boolean; hasOptional
 /** A token reference directly followed by `=>` (a bare arrow parameter: `x => x + 1`). */
 export function hasBareArrowParam(grammar: Grammar): boolean {
   const { tokenNames } = highlightFacts(grammar);
-  return hasWindow(armGraph(grammar), [(e) => e.type === 'ref' && tokenNames.has(e.name), isLit('=>')]);
+  // An identifier token, then `=>` past `[no LineTerminator here]` (`ArrowParameters [no LineTerminator
+  // here] =>`): the TextMate match reads both on one line.
+  const g = armGraph(grammar);
+  return findWindows(g, [(e) => e.type === 'ref' && tokenNames.has(e.name)])
+    .some(([p]) => reachesThrough(g, p, (e) => e.type === 'sameLine', isLit('=>')));
 }
 
 // What may stand between an arrow's parameter list and its `=>`: anything but a literal other than

@@ -488,6 +488,15 @@ const DecoratorExpr = rule(() => [
 
 // ── Expressions ──
 
+// An accessor's head up to its body (15.4 MethodDefinition): `get ClassElementName ( )` takes no
+// parameter, `set ClassElementName ( PropertySetParameterList )` exactly one FormalParameter (no rest,
+// no trailing comma), so `get a(p) {}`, `set a() {}`, `set a(...p) {}`, `set a(p, q) {}` have no parse.
+// The parameter is plain (reset), as the body.
+const accessorHead = (get: Element, set: Element) => alt(
+  [field('kind', get), field('key', MemberName), field('paren', '('), ')'],
+  [field('kind', set), field('key', MemberName), field('paren', '('), fnCtx.plain(not('...'), field('parameter', Param)), ')'],
+);
+
 const Prop = rule(() => {
   // ( … ) { … }, params+body routed to a [Await]/[Yield] family (see memTail); the
   // MemberName stays outside it (a computed key inherits the enclosing context).
@@ -495,10 +504,11 @@ const Prop = rule(() => {
   return [
     arm('spread', '...', field('argument', Expr)),
     // accessor (get/set) — get/set bodies are plain (reset)
-    arm('accessor', field('kind', alt('get', 'set')), field('key', MemberName), field('paren', '('), opt(sep(fnCtx.plain(field('parameter', Param)), ',')), ')', fnCtx.plain(field('body', Block))),
+    arm('accessor', accessorHead(alt('get'), alt('set')), fnCtx.plain(field('body', Block))),
     // method, 4-way split on async × generator (each routes params+body to its family)
-    arm('asyncGeneratorMethod', 'async', '*', field('key', MemberName), ...propTail(fnCtx.asyncGenerator)),
-    arm('asyncMethod', 'async', field('key', MemberName), ...propTail(fnCtx.async)),
+    // `async [no LineTerminator here] ClassElementName` (15.8 AsyncMethod): `{ async` ⏎ `m() {} }` has no parse.
+    arm('asyncGeneratorMethod', 'async', sameLine, '*', field('key', MemberName), ...propTail(fnCtx.asyncGenerator)),
+    arm('asyncMethod', 'async', sameLine, field('key', MemberName), ...propTail(fnCtx.async)),
     arm('generatorMethod', '*', field('key', MemberName), ...propTail(fnCtx.generator)),
     arm('method', field('key', MemberName), ...propTail(fnCtx.plain)),
     // value property — any member name incl computed `[e]: v` (MemberName covers `[Expr]`)
@@ -651,13 +661,15 @@ const Expr = rule($ => [
   // `||`/`?:` INSIDE an expression body (`() => a || b`) is unaffected — parsed by the body `$`.
   // The body is a ConciseBody (`conciseBody`): `() => {}` is a block body, not an object literal
   // that absorbs a trailing `|| a` / `.x`, also where the block does not parse.
-  arm('asyncArrow', capExpr('?', field('asyncKeyword', 'async'), '(', sep(fnCtx.async(field('parameter', Param)), ','), ')', field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
-  arm('arrow', capExpr('?', '(', inCtx(sep(field('parameter', Param), ',')), ')', field('arrow', '=>'), arrowBodyCtx.plain(field('body', conciseBody(Block, $))))),
+  // `ArrowParameters [no LineTerminator here] =>` and `async [no LineTerminator here]
+  // ArrowFormalParameters` (15.3, 15.9): `x` ⏎ `=> x`, `()` ⏎ `=> {}`, `async` ⏎ `(a) => {}` have no parse.
+  arm('asyncArrow', capExpr('?', field('asyncKeyword', 'async'), sameLine, '(', sep(fnCtx.async(field('parameter', Param)), ','), ')', sameLine, field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
+  arm('arrow', capExpr('?', '(', inCtx(sep(field('parameter', Param), ',')), ')', sameLine, field('arrow', '=>'), arrowBodyCtx.plain(field('body', conciseBody(Block, $))))),
   // async arrow with a BARE parameter: `async err => …` (ES2017). `async` and the
   // parameter must share a line (`async\nx => …` is `async;` then a plain arrow —
   // the spec's [no LineTerminator here] between async and the binding identifier).
-  arm('asyncArrowIdentifier', capExpr('?', field('asyncKeyword', 'async'), sameLine, fnCtx.async(notReservedJsExpr, field('parameter', Ident)), field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
-  arm('arrowIdentifier', capExpr('?', notReservedJsExpr, field('parameter', Ident), field('arrow', '=>'), arrowBodyCtx.plain(field('body', conciseBody(Block, $))))),
+  arm('asyncArrowIdentifier', capExpr('?', field('asyncKeyword', 'async'), sameLine, fnCtx.async(notReservedJsExpr, field('parameter', Ident)), sameLine, field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
+  arm('arrowIdentifier', capExpr('?', notReservedJsExpr, field('parameter', Ident), sameLine, field('arrow', '=>'), arrowBodyCtx.plain(field('body', conciseBody(Block, $))))),
   // YieldExpression is an AssignmentExpression[+Yield] only: elsewhere `yield` is an identifier
   // (`iter = yield();` calls it; `yield * x = 1` multiplies, then fails as an assignment target).
   arm('yield_', capExpr('?', when('+yield', 'yield', alt(arm('star', sameLine, '*', $), arm('expr', opt(sameLine, $)))))),   // yield e | yield* e (delegate) | yield
@@ -735,6 +747,13 @@ const Binding = rule(() => [
   [field('name', alt(bindingIdentifier, BindingPattern)), opt('=', field('value', Expr))],
 ]);
 
+// A `using` / `await using` declaration's binding (UsingDeclaration: `using BindingList[~Pattern]`,
+// LexicalBinding[~Pattern] = `BindingIdentifier Initializer?`): no pattern, so `using [] = null`,
+// `using x = null, {} = null` have no parse (`using[0] = 1` at a statement start is the expression).
+const UsingBinding = rule(() => [
+  [field('name', alt(bindingIdentifier)), opt('=', field('value', Expr))],
+]);
+
 // A binding in a for-head (`forBindingArms`): Binding with a no-`in` initializer.
 const ForBinding = rule(() => forBindingArms(BindingPattern, Expr));
 
@@ -791,7 +810,9 @@ const Statement = rule($ => [
   // The expression is a RESTRICTED production (`return [no LineTerminator here] Expression`):
   // after a line break it starts the next statement, so `return` ⏎ `var b` is two.
   ['return', opt(sameLine, field('argument', Expr), many(field('argumentComma', ','), field('argumentRest', Expr))), asi()],
-  ['throw', field('argument', Expr), many(field('argumentComma', ','), field('argumentRest', Expr)), asi()],
+  // `throw [no LineTerminator here] Expression` (14.14): `throw` ⏎ `1` has no parse (no ASI there:
+  // a `throw` with no expression is no statement).
+  ['throw', sameLine, field('argument', Expr), many(field('argumentComma', ','), field('argumentRest', Expr)), asi()],
   // The label is a RESTRICTED production (`break [no LineTerminator here] Label`)
   // and a label can't be a reserved word — without both, `break` ⏎ `case "X":`
   // inside a switch eats `case` as the label and the whole switch cascades.
@@ -821,7 +842,7 @@ const Statement = rule($ => [
 const Stmt = rule(() => [
   Statement,
   arm('variable', ...variableDeclaration(['let', 'const'], Binding)),
-  arm('using', opt(field('awaitKeyword', 'await'), sameLine), field('usingKeyword', 'using'), sameLine, field('binding', Binding), many(field('bindingComma', ','), field('bindingRest', Binding)), asi()),
+  arm('using', opt(field('awaitKeyword', 'await'), sameLine), field('usingKeyword', 'using'), sameLine, field('binding', UsingBinding), many(field('bindingComma', ','), field('bindingRest', UsingBinding)), asi()),
   Declaration,
 ]);
 
@@ -876,6 +897,8 @@ const staticWord = memberWord(['static'], memberWordRules);
 const asyncWord = memberWord(['async'], memberWordRules);
 const accessorWord = memberWord(['accessor'], memberWordRules);
 const getSetWord = memberWord(['get', 'set'], memberWordRules);
+const getWord = memberWord(['get'], memberWordRules);
+const setWord = memberWord(['set'], memberWordRules);
 // Class member ( params ) body, with params+body routed to a [Await]/[Yield] family:
 // plain methods reset (a method body has its OWN, non-inherited context — the spec's
 // implicit function boundary), generators yield, async await, async-generators both.
@@ -898,7 +921,7 @@ const memberKinds = [
     arm('method', field('key', MemberName), ...memTail(fnCtx.async)),
   ))),
   arm('generatorMethod', field('asterisk', '*'), field('key', MemberName), ...memTail(fnCtx.generator)),
-  arm('accessor', field('kind', getSetWord), field('key', MemberName), field('paren', '('), opt(sep(fnCtx.plain(field('parameter', Param)), ',')), ')', fnCtx.plain(field('body', Block))),
+  arm('accessor', accessorHead(getWord, setWord), fnCtx.plain(field('body', Block))),
   // Where `get` / `set` is the accessor keyword it is no name (`get⏎x;` has no derivation; the
   // same-line words cannot end a field before a member start anyway).
   arm('named', not(getSetWord), field('key', MemberName), field('tail', alt(
@@ -1172,7 +1195,7 @@ export default defineGrammar({
     Expr, Expression, Prop, MemberName, NewTarget, ClassHeritage,
     Statement, Stmt, Block,
     BindingProperty, BindingElement, ArrayBindingElement, BindingPattern,
-    Binding, ForBinding, Param, CatchParameter, ForHead, ForAwaitHead, SwitchCase,
+    Binding, UsingBinding, ForBinding, Param, CatchParameter, ForHead, ForAwaitHead, SwitchCase,
     Declaration, Decl, ClassMember,
     ImportClause, ImportSpecifier, ExportSpecifier,
     Program,

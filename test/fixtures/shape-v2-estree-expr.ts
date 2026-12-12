@@ -446,6 +446,8 @@ export const estreeExprShape = defineShape(javascript, {
     Block: { brace: record({ body: child('stmt') }) },
     // A binding: an identifier or a pattern.
     Binding: { seq: node('VariableDeclarator', { id: target('name'), init: orNull('value') }) },
+    // A `using` declaration's binding: an identifier only (LexicalBinding[~Pattern]).
+    UsingBinding: { seq: node('VariableDeclarator', { id: target('name'), init: orNull('value') }) },
     CatchParameter: { ident: idOf('ident'), bindingPattern: child('bindingPattern') },
     ...PARAM_RULES,
     ...PATTERN_RULES,
