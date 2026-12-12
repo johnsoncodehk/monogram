@@ -3805,6 +3805,11 @@ const RS_OPS: Record<BinOp, [string, number]> = {
 const RS_CAST = 8;
 const RS_IND = '    ';
 const snake = (s: string): string => s.replace(/[A-Z]/g, (m) => '_' + m.toLowerCase());
+// The Rust keywords (strict, 2018+ and reserved, edition 2024 `gen` included): no name of ours or a
+// grammar's may be printed as an identifier as it is.
+export const RS_KEYWORDS = new Set(['as', 'break', 'const', 'continue', 'crate', 'else', 'enum', 'extern', 'false', 'fn', 'for', 'if', 'impl', 'in', 'let', 'loop', 'match', 'mod', 'move', 'mut', 'pub', 'ref', 'return', 'self', 'Self', 'static', 'struct', 'super', 'trait', 'true', 'type', 'unsafe', 'use', 'where', 'while', 'async', 'await', 'dyn', 'abstract', 'become', 'box', 'do', 'final', 'macro', 'override', 'priv', 'typeof', 'unsized', 'virtual', 'yield', 'try', 'gen']);
+// The one place a Rust identifier is made from a name: a keyword is a raw identifier (`r#fn`), except the four that cannot be raw (`self`, `Self`, `crate`, `super`), which take a `_` suffix.
+export const rsIdent = (n: string): string => (!RS_KEYWORDS.has(n) ? n : n === 'self' || n === 'Self' || n === 'crate' || n === 'super' ? `${n}_` : `r#${n}`);
 const rsWrap = (r: R, min: number): string => (r.prec < min ? `(${r.c})` : r.c);
 const rsBlock = (lines: string[]): string[] => lines.map((l) => RS_IND + l);
 
@@ -3818,7 +3823,7 @@ const rsCursorFns = (only: (f: string) => boolean, nl = false): string => {
 const rustLowering: Lowering = {
   engine: (f) => `self.${f}`,
   units: UNITS,
-  ident: snake,
+  ident: (n) => rsIdent(snake(n)),
   num: { int: 'isize', lid: 'u16', depth: 'i64', pos: 'u32', idx: 'usize' },
   type: (t, role, owned) => {
     if (isValTy(t)) return 'W';
@@ -4039,9 +4044,9 @@ fn ${findAnyName(stops)}(b: &[u8], mut i: usize) -> usize {
   },
   shape: rsShapeLowering,
   record: {
-    field: (cx, r, _rec, f, ty, nat) => cx.atom(`${rsWrap(r, ATOM)}.${snake(f)}`, ty, nat),
-    setField: (id, f, val) => [`${id}.${snake(f)} = ${val};`],
-    make: (cx, rec, fs) => cx.atom(`${rec} { ${fs.map(([f, v]) => `${snake(f)}: ${v}`).join(', ')} }`, `rec_${rec}`, `rec_${rec}`, { owned: true }),
+    field: (cx, r, _rec, f, ty, nat) => cx.atom(`${rsWrap(r, ATOM)}.${rsIdent(snake(f))}`, ty, nat),
+    setField: (id, f, val) => [`${id}.${rsIdent(snake(f))} = ${val};`],
+    make: (cx, rec, fs) => cx.atom(`${rec} { ${fs.map(([f, v]) => `${rsIdent(snake(f))}: ${v}`).join(', ')} }`, `rec_${rec}`, `rec_${rec}`, { owned: true }),
     refType: (rec) => `&mut ${rec}`,
     refArg: (r) => `&mut ${r.c}`,
     extend: (_cx, l, from) => [`${l}.extend_from_slice(${from.owned ? `&${from.c}` : from.c});`],
@@ -4078,7 +4083,7 @@ export const rustTarget = defineParserTarget({
       const st = beginRsShape(plan, opts.shape, ir.entry);
       setRsShape(st); SHAPE_RS = st;
       try {
-        const fns = shared.shapeFamily({ ...plan, fns: rsPlanFns(plan.fns, snake) });
+        const fns = shared.shapeFamily({ ...plan, fns: rsPlanFns(plan.fns, (n) => rsIdent(snake(n))) });
         const ids = buildLexIdPlan(plan.ir);
         const escKids = plan.identCookTokens.map((t) => { const k = ids.kids.indexOf(t); if (k < 0) throw new Error(`rustTarget: the cooked token ${t} has no kind id`); return k; });
         return dropUnreferencedRs(emitRustLibrary(plan.ir, ids, shared, false) + rsShapeRuntime(st, fns, escKids));
