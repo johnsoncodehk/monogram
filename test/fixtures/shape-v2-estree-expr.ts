@@ -48,8 +48,8 @@ const ARROWS = ['arrow', 'asyncArrow', 'arrowIdentifier', 'asyncArrowIdentifier'
 const FUNCTION_BODIES: Record<string, Record<string, string>> = {
   Expr: { ...Object.fromEntries(FUNCTIONS.map((a) => [a, 'body'])), ...Object.fromEntries(ARROWS.map((a) => [a, 'block'])) },   // function expressions, arrows (a block body)
   NewTarget: Object.fromEntries(FUNCTIONS.map((a) => [a, 'body'])),                                                                    // a function expression as a `new` callee
-  Decl: Object.fromEntries(FUNCTIONS.map((a) => [a, 'body'])),
-  ModuleItem: { exportDefault: 'body' },
+  Declaration: Object.fromEntries(FUNCTIONS.map((a) => [a, 'body'])),                                                                 // a nested declaration
+  Decl: { ...Object.fromEntries(FUNCTIONS.map((a) => [a, 'body'])), exportDefault: 'body' },
   Statement: { if_: 'body', labelled: 'body' },                                                                                     // a plain function in an `if` clause (Annex B) or after a label                                        // declarations, `export default function`
   Prop: Object.fromEntries(['accessor', 'asyncGeneratorMethod', 'asyncMethod', 'generatorMethod', 'method'].map((a) => [a, 'body'])),   // object methods / accessors
   ClassMember: { member: 'body' },                                                                                              // constructor, methods, accessors
@@ -425,7 +425,7 @@ export const estreeExprShape = defineShape(javascript, {
     functionBody: { type: 'bool', default: false, rules: Object.fromEntries(Object.entries(FUNCTION_BODIES).map(([r, arms]) => [r, Object.fromEntries(Object.entries(arms).map(([a, body]) => [a, { [body]: c(true) }]))])) },
     prologue: {
       type: 'bool', default: false, rules: {
-        Program: { decl: { alt: thread(c(true), 'p', and(v('p'), branch('alt', { decl: c(false), moduleItem: c(false), stmt: syn('directive', 'stmt') }))) } },
+        Program: { decl: { alt: thread(c(true), 'p', and(v('p'), branch('alt', { decl: c(false), stmt: syn('directive', 'stmt') }))) } },
         Block: { brace: { stmt: prologue(inh('functionBody')) } },
         Stmt: { statement: { statement: inh('prologue') } },
       },
@@ -435,9 +435,9 @@ export const estreeExprShape = defineShape(javascript, {
   rules: {
     // The root: its statement list. acorn's `sourceType` (the goal acorn was run with) and the
     // root's extent over trailing trivia are not produced (test/shape2-oracle.ts ROOT_NOT_COMPARED).
-    Program: { decl: node('Program', { body: map('alt', branch('alt', { decl: child('decl'), moduleItem: child('moduleItem'), stmt: child('stmt') })) }) },
+    Program: { decl: node('Program', { body: map('alt', branch('alt', { decl: child('decl'), stmt: child('stmt') })) }) },
     Stmt: {
-      statement: child('statement'), variable: variableDeclaration(), decl: child('decl'),
+      statement: child('statement'), variable: variableDeclaration(), declaration: child('declaration'),
       using: node('VariableDeclaration', { declarations: bindings, kind: iff(present('awaitKeyword'), c('await using'), c('using')) }),
     },
     Statement: { ...STATEMENTS, expr: node('ExpressionStatement', { expression: sequence, directive: iff(and(inh('prologue'), syn('directive')), syn('stringBody', 'first'), absent) }) },
@@ -449,8 +449,8 @@ export const estreeExprShape = defineShape(javascript, {
     CatchParameter: { ident: idOf('ident'), bindingPattern: child('bindingPattern') },
     ...PARAM_RULES,
     ...PATTERN_RULES,
-    Decl: { ...functionArms('FunctionDeclaration', idOf('name')), class_: classNode('ClassDeclaration', idOf('name')) },
-    ModuleItem: MODULE_DECLARATIONS,
+    Declaration: { ...functionArms('FunctionDeclaration', idOf('name')), class_: classNode('ClassDeclaration', idOf('name')) },
+    Decl: { ...functionArms('FunctionDeclaration', idOf('name')), class_: classNode('ClassDeclaration', idOf('name')), ...MODULE_DECLARATIONS },
     ...MODULE_RULES,
     ...CLASS_RULES,
     // A class heritage: a LeftHandSideExpression (the `new` callee rule, then the call and chain tails).

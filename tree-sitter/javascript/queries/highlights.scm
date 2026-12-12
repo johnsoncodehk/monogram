@@ -24,10 +24,10 @@
 (new_target name: (ident) @function)
 (class_heritage name: (ident) @type)
 (statement name: (ident) @function)
+(declaration name: (ident) @function)
+(declaration name: (ident) @type)
 (decl name: (ident) @function)
 (decl name: (ident) @type)
-(module_item name: (ident) @function)
-(module_item name: (ident) @type)
 
 ;; Declaration names, keyword-anchored (disambiguates shared decl rules).
 (expr "class" (ident) @type)
@@ -35,10 +35,10 @@
 (new_target "function" (ident) @function)
 (class_heritage "class" (ident) @type)
 (statement "function" (ident) @function)
+(declaration "function" (ident) @function)
+(declaration "class" (ident) @type)
 (decl "function" (ident) @function)
 (decl "class" (ident) @type)
-(module_item "function" (ident) @function)
-(module_item "class" (ident) @type)
 
 ;; Structural member / type-param / property-access captures.
 (member_name (ident) @property)
