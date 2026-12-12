@@ -364,13 +364,19 @@ export function findTypeKeywordPatterns(
 ): string[] {
   const keywords: string[] = [];
 
+  // A `ctx` group is transparent here and a zero-width `when` test matches nothing: a highlighter
+  // renders both unconditionally (api.ts when / ctx), so `'extends', when(…), ctx({…}, Type)` is
+  // `'extends' Type` to it.
   function isTypeRef(item: RuleExpr): boolean {
     if (item.type === 'ref') return typeRuleNames.has(item.name);
     if (item.type === 'sep') return isTypeRef(item.element);
+    if (item.type === 'group' && item.ctx !== undefined && item.when === undefined) return isTypeRef(item.body);
     return false;
   }
+  const zeroWidthWhen = (e: RuleExpr): boolean => e.type === 'group' && e.when !== undefined && e.body.type === 'seq' && e.body.items.length === 0;
 
-  function checkSeq(items: RuleExpr[]) {
+  function checkSeq(all: RuleExpr[]) {
+    const items = all.filter((e) => !zeroWidthWhen(e));
     for (let i = 0; i < items.length - 1; i++) {
       const a = items[i];
       const b = items[i + 1];

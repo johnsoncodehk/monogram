@@ -137,7 +137,14 @@ const RECOVERY_SINGLE_RECORD: Record<string, [number, number]> = {
 // the same mutants; a call or member access cut at its end keeps its callee (`f(a, b` expected ')' alone, where a `;` was
 // supplied after `f`), and cappedcalc's `a if b else c if d else ;` / `a if b else c if d if else e;` are one repair
 // inside the nested conditional (were three and five, statements split at `if`); typescript, go and rust alike.
-  javascript: [368, 557], typescript: [772, 1229], calc: [25, 29], cappedcalc: [20, 20], envspec: [11, 15], envtpl: [4, 6],
+// javascript 368 -> 365 / 557, typescript 772 -> 770 / 1229 (land/bracket-follow: an arrow candidate whose `(` closes before a
+// token that cannot follow its parameters is refused before it parses them, so the strict failure it would reach after the
+// close, `expected '=>'`, is not recorded, and the first repair falls at the earlier failure. The alternative is a strict
+// parse that does not finish on nested parentheses. Lost, js: `f((as a + b));`, `async function f() { (() for => {}); await y; }`,
+// `async function f() { (() @ => {}); await y; }`; ts: `x = (a  () => 1) || y;`, `type Ctor = new (x: number => Foo;` (in a
+// longer text); trees in the landing message. Primary error position and message: unchanged on the 919 rejected ts-repo and
+// 1,376 rejected test262 files; typescript, go and rust alike.
+  javascript: [365, 557], typescript: [770, 1229], calc: [25, 29], cappedcalc: [20, 20], envspec: [11, 15], envtpl: [4, 6],
 // vuetpl 10/34 -> 10/35 (land/directive-modifier-bracket: a modifier is one token after an inner `.`): the new accept
 // rows redraw the mutants: one more one-token mutant, the SINGLE count the same (typescript, go and rust alike).
 // vuetpl 10/35 -> 16/56, vuesfc 2/10 -> 4/15 (land/inert-portable: the fixtures declare `v-pre`, test/inert-cases.ts): the

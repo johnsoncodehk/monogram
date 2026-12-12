@@ -1,0 +1,69 @@
+name: lane job
+
+# A heavy job of an agent lane (a corpus sweep, a dump, an emitted-parser build, a count table) runs
+# here instead of on the development box, which has two cores. The job is the script
+# `ci-job/run.sh` committed on the dispatched ref; a lane pushes a throwaway branch `job/<lane>-<n>`
+# (its lane branch plus that one commit), dispatches this workflow on it, reads the artifact, and
+# deletes the branch. Nothing under ci-job/ is ever landed. The script writes what it wants kept
+# under ci-job/out/.
+on:
+  workflow_dispatch:
+    inputs:
+      corpora:
+        description: 'clone the pinned ts-repo and test262 corpora first'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  TS_REPO_SHA: '6fbce89821d93a5b761581d9ac540455f38e9acb'
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
+      - run: npm run gen
+      - name: Clone the pinned corpora
+        if: inputs.corpora
+        run: |
+          rm -rf /tmp/ts-repo; mkdir -p /tmp/ts-repo
+          git -C /tmp/ts-repo init -q
+          git -C /tmp/ts-repo remote add origin https://github.com/microsoft/TypeScript
+          git -C /tmp/ts-repo config core.sparseCheckout true
+          printf 'tests/cases/\n' > /tmp/ts-repo/.git/info/sparse-checkout
+          git -C /tmp/ts-repo fetch -q --depth 1 --filter=blob:none origin "$TS_REPO_SHA"
+          git -C /tmp/ts-repo checkout -q FETCH_HEAD
+          rm -rf /tmp/test262; mkdir -p /tmp/test262
+          git -C /tmp/test262 init -q
+          git -C /tmp/test262 remote add origin https://github.com/tc39/test262
+          git -C /tmp/test262 config core.sparseCheckout true
+          printf 'test/language/\ntest/annexB/language/\n' > /tmp/test262/.git/info/sparse-checkout
+          git -C /tmp/test262 fetch -q --depth 1 --filter=blob:none origin "$(cat test/test262.sha)"
+          git -C /tmp/test262 checkout -q FETCH_HEAD
+          node test/corpus-pin.ts --fetch
+      - name: Run ci-job/run.sh
+        run: |
+          test -f ci-job/run.sh || { echo 'no ci-job/run.sh on this ref'; exit 1; }
+          mkdir -p ci-job/out
+          echo "cores: $(nproc)"
+          bash ci-job/run.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lane-job-out
+          path: ci-job/out
+          retention-days: 7
