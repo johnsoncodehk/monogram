@@ -690,6 +690,13 @@ const Block = rule(() => [
 
 // ── Destructuring Patterns ──
 
+// A rest element is LAST in its list, with nothing after it, not even a `,` (restIsLast): FormalParameters
+// end `FormalParameterList , FunctionRestParameter` or are a FunctionRestParameter alone (no `,opt` after
+// it), ArrayBindingPattern ends `Elision? BindingRestElement? ]`, ObjectBindingPattern ends
+// `BindingRestProperty }`. Each list closes with its bracket or continues with `,`, so `not(',')` after
+// the rest is exactly "the list closes here": `(...a, b)`, `(...a,)`, `[...a, b]`, `{...a, b}` have no
+// parse. A BindingRestElement has no Initializer (`(...a = 1)`). typescript.ts keeps tsc's parser's
+// reading (the checker reports these there).
 const BindingProperty = rule(() => [
   // `name: elem` — the KEY is a PropertyName, so a reserved word is allowed here
   // (`{ while: y }`); the bound name inside `elem` is guarded by BindingElement.
@@ -698,7 +705,7 @@ const BindingProperty = rule(() => [
   // so a reserved word is invalid (`{ while }`, `{ class }`).
   arm('shorthand', ...bindingName, opt('=', field('value', Expr))),
   arm('pair', field('key', alt(String_, Number_, HexNumber, OctalNumber, BinaryNumber, BigInt_, LegacyNumber, arm('computed', field('bracket', '['), field('expr', Expr), field('bracketClose', ']')))), ':', field('value', BindingElement)),  // "s"/0/0x1/1n/[e]: elem (a LiteralPropertyName or a ComputedPropertyName)
-  arm('rest', field('ellipsis', '...'), field('argument', alt(bindingIdentifier, BindingPattern))),    // ...rest | ...{ a }
+  arm('rest', field('ellipsis', '...'), field('argument', alt(bindingIdentifier, BindingPattern)), not(',')),    // ...rest | ...{ a }; last (restIsLast)
 ]);
 
 const BindingElement = rule(() => [
@@ -707,7 +714,7 @@ const BindingElement = rule(() => [
 
 const ArrayBindingElement = rule(() => [
   BindingElement,
-  arm('rest', field('ellipsis', '...'), field('argument', alt(bindingIdentifier, BindingPattern))),    // [...rest] | [...{ a }]
+  arm('rest', field('ellipsis', '...'), field('argument', alt(bindingIdentifier, BindingPattern)), not(',')),    // [...rest] | [...{ a }]; last (restIsLast)
 ]);
 
 const BindingPattern = rule(() => [
@@ -732,7 +739,7 @@ const ForBinding = rule(() => forBindingArms(BindingPattern, Expr));
 const Param = rule(() => {
   const body = alt(
     arm('single', field('name', alt(bindingIdentifier, BindingPattern)), opt('=', field('value', Expr))),
-    arm('rest', field('ellipsis', '...'), field('name', alt(bindingIdentifier, BindingPattern)), opt('=', field('value', Expr))),   // rest (an initializer is a CHECKER error in tsc, not a parse error)
+    arm('rest', field('ellipsis', '...'), field('name', alt(bindingIdentifier, BindingPattern)), not(',')),   // FunctionRestParameter: no Initializer, last (restIsLast)
   );
   return [
     arm('plain', opt(field('decorator', DecoratorExpr)), field('binding', body)),
