@@ -1151,7 +1151,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
     leafEnd: 'save + 1',
     nudLeaf: (i) => `{ const c = _n; leafSlotW(tok_kind(t), t); pos++; ${won(i, 'finP', fm(i), false, 'false')} back(save); }`,
     tplCooked: `tplCooked(t, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
-    nudTpl: (i, hole, ck) => `  if (t.kid === ${kidOf(ids, '$templateHead')}) { const c = _n; if (matchTemplateW(parse${hole}W${ck ? ', true' : ''}) && ${beatsTs(d, 'pos', i)}) { ${won(i, 'finP', fm(i), false, 'false')} } else _n = c; back(save); }`,
+    nudTpl: (i, hole, ck, w) => `  if (t.kid === ${kidOf(ids, '$templateHead')}) { const c = _n; ${w === null ? '' : `const _c = _ctx; _ctx = ${ctxWord(w.keep, w.set, '_c')}; const _m = matchTemplateW(parse${hole}W${ck ? ', true' : ''}); _ctx = _c; `}if (${w === null ? `matchTemplateW(parse${hole}W${ck ? ', true' : ''})` : '_m'} && ${beatsTs(d, 'pos', i)}) { ${won(i, 'finP', fm(i), false, 'false')} } else _n = c; back(save); }`,
     nudSeq: (i, cond, tail, cap) => candTs(d, i, 'w', cond, won(i, 'finR', fm(i), tail, capTs(cap))),
     // An operand that parses but is not the target the operator requires fails the whole Pratt
     // call, whatever another arm matched.
