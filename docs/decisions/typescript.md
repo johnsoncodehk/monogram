@@ -19,7 +19,7 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | finding | count |
 |:--|--:|
 | dead alternatives (never win) | 5 |
-| ties decided by declaration order (one token: 6; observed on the pinned inputs: 8) | 8 |
+| ties decided by declaration order (one token: 6; observed on the pinned inputs: 7) | 7 |
 | alternatives no token reaches | 0 |
 
 ## Findings
@@ -44,7 +44,6 @@ Two candidates of one list match the same input to the same end; the one declare
 |:--|:--|:--|:--|--:|:--|:--|
 | Decl | declare (#9) | declared (#12) |  | 11 | tsc-oracle/lib/lib.es5.d.ts:33: `declare function eval(x: string): any;` | reorder, or guard `declare`: the tie of declare and declared is resolved only by declaration order (declare wins) |
 | Type NUD | ident (#0) | this_ (#25) | `this` | 189 | tsc-oracle/lib/typescript.d.ts:9338: `this;` | reorder, or guard `ident`: the tie of ident and this_ on `this` is resolved only by declaration order (ident wins) |
-| TypeMember | new_ (#0) | seq2 (#2) |  | 70 | tsc-oracle/lib/lib.es5.d.ts:156: `new (value?: any): Object;` | reorder, or guard `new_`: the tie of new_ and seq2 is resolved only by declaration order (new_ wins) |
 
 ### Alternatives no token reaches
 
