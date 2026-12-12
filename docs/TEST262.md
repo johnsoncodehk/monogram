@@ -20,7 +20,7 @@ a test that test262 runs both sloppy and strict, or only in one mode, or as a mo
 first run's text: `"use strict";` prepended for `onlyStrict`). What depends on the goal or the mode is a class
 of its own below (`needs-parameter`).
 
-**22177 of 24677 agree (89.9%).**
+**22173 of 24677 agree (89.9%).**
 
 ## Scoreboard
 
@@ -35,7 +35,7 @@ of its own below (`needs-parameter`).
 | `directive-prologue` | 62 | 51 | 0 | 11 | 0 | 0 |
 | `eval-code` | 347 | 347 | 0 | 0 | 0 | 0 |
 | `export` | 3 | 0 | 3 | 0 | 0 | 0 |
-| `expressions` | 11156 | 9110 | 944 | 1098 | 4 | 0 |
+| `expressions` | 11156 | 9110 | 911 | 1131 | 4 | 0 |
 | `function-code` | 217 | 217 | 0 | 0 | 0 | 0 |
 | `future-reserved-words` | 55 | 29 | 8 | 18 | 0 | 0 |
 | `global-code` | 42 | 28 | 0 | 14 | 0 | 0 |
@@ -45,13 +45,13 @@ of its own below (`needs-parameter`).
 | `keywords` | 25 | 0 | 25 | 0 | 0 | 0 |
 | `line-terminators` | 41 | 24 | 17 | 0 | 0 | 0 |
 | `literals` | 536 | 215 | 119 | 202 | 0 | 0 |
-| `module-code` | 599 | 433 | 57 | 109 | 0 | 0 |
+| `module-code` | 599 | 433 | 109 | 57 | 0 | 0 |
 | `punctuators` | 11 | 1 | 10 | 0 | 0 | 0 |
 | `reserved-words` | 27 | 14 | 6 | 7 | 0 | 0 |
 | `rest-parameters` | 11 | 10 | 1 | 0 | 0 | 0 |
 | `source-text` | 1 | 1 | 0 | 0 | 0 | 0 |
 | `statementList` | 80 | 80 | 0 | 0 | 0 | 0 |
-| `statements` | 9399 | 7885 | 666 | 848 | 0 | 0 |
+| `statements` | 9399 | 7885 | 643 | 871 | 0 | 0 |
 | `types` | 113 | 102 | 7 | 4 | 0 | 0 |
 | `white-space` | 67 | 61 | 6 | 0 | 0 | 0 |
 | `annexB/comments` | 8 | 0 | 0 | 0 | 8 | 0 |
@@ -61,7 +61,7 @@ of its own below (`needs-parameter`).
 | `annexB/global-code` | 153 | 153 | 0 | 0 | 0 | 0 |
 | `annexB/literals` | 8 | 8 | 0 | 0 | 0 | 0 |
 | `annexB/statements` | 22 | 16 | 1 | 5 | 0 | 0 |
-| **total** | **24677** | **20188** | **1989** | **2488** | **12** | **0** |
+| **total** | **24677** | **20188** | **1985** | **2492** | **12** | **0** |
 
 WE-ACCEPT: test262 says SyntaxError, the grammar parses. WE-REJECT: test262 parses, the grammar rejects.
 
@@ -99,7 +99,7 @@ run); where it does not, the rule is outside even its syntactic layer.
 
 | class | files | acorn agrees | verdict | witnesses |
 |---|---:|---:|---|---|
-| `accept/import-export-not-top-level`: an import / export declaration inside a statement or expression | 52 | 52 | grammar bug: fix | `language/module-code/parse-err-decl-pos-export-arrow-function.js`<br>`language/module-code/parse-err-decl-pos-export-object-method.js`<br>`language/module-code/parse-err-decl-pos-import-class-expr-meth-gen.js` |
+| `accept/await-yield-identifier-reference`: `await` / `yield` as an identifier reference or a label where the context forbids it | 53 | 53 | grammar bug: fix | `language/expressions/assignment/dstr/obj-id-identifier-yield-expr.js`<br>`language/expressions/class/elements/async-gen-private-method/yield-as-label-identifier.js`<br>`language/statements/class/async-gen-method-static/yield-as-label-identifier.js` |
 | `accept/for-in-of-initializer`: an initializer in a for-in / for-of head | 31 | 31 | grammar bug: fix | `language/block-scope/syntax/for-in/disallow-initialization-assignment.js`<br>`language/statements/for-await-of/head-let-init.js`<br>`language/statements/for-of/dstr/var-obj-ptrn-init-err.js` |
 | `accept/using-binding-pattern`: a binding pattern in a `using` / `await using` declaration list | 7 | 7 | grammar bug: fix | `language/statements/await-using/syntax/await-using-invalid-arraybindingpattern-after-bindingidentifier.js`<br>`language/statements/await-using/syntax/await-using-invalid-objectbindingpattern.js`<br>`language/statements/using/syntax/using-invalid-arraybindingpattern.js` |
 | `accept/declaration-in-statement-position`: a declaration where only a Statement may stand | 6 | 6 | grammar bug: fix | `language/statements/await-using/syntax/with-initializer-case-expression-statement-list.js`<br>`language/statements/const/syntax/without-initializer-case-expression-statement-list.js`<br>`language/statements/using/syntax/with-initializer-case-expression-statement-list.js` |
@@ -121,7 +121,7 @@ run); where it does not, the rule is outside even its syntactic layer.
 | `accept/use-strict-with-non-simple-parameters`: "use strict" in a function with a non-simple parameter list | 110 | 110 | early error: a checker over the tree, not the grammar: not built | `language/expressions/arrow-function/array-destructuring-param-strict-body.js`<br>`language/expressions/class/gen-method-static/rest-param-strict-body.js`<br>`language/statements/async-function/rest-param-strict-body.js` |
 | `accept/await-yield-binding-identifier`: `await` / `yield` as a binding name in an async function / generator | 72 | 72 | early error: a checker over the tree, not the grammar: not built | `language/expressions/async-arrow-function/await-as-binding-identifier.js`<br>`language/expressions/class/elements/gen-private-method-static/yield-as-binding-identifier.js`<br>`language/statements/class/async-method/await-as-binding-identifier.js` |
 | `accept/arguments-in-class-field`: `arguments` in a class field initializer | 58 | 58 | early error: a checker over the tree, not the grammar: not built | `language/expressions/class/elements/arrow-fnc-init-err-contains-arguments.js`<br>`language/expressions/class/elements/private-literal-name-init-err-contains-arguments.js`<br>`language/statements/class/elements/nested-private-ternary-init-err-contains-arguments.js` |
-| `accept/labels-break-continue`: labels, `break` and `continue` | 50 | 50 | early error: a checker over the tree, not the grammar: not built | `language/statements/block/labeled-continue.js`<br>`language/statements/continue/S12.7_A1_T3.js`<br>`language/statements/for-of/labelled-fn-stmt-lhs.js` |
+| `accept/labels-break-continue`: labels, `break` and `continue` | 53 | 53 | early error: a checker over the tree, not the grammar: not built | `language/expressions/async-generator/early-errors-expression-label-name-await.js`<br>`language/statements/continue/S12.7_A1_T2.js`<br>`language/statements/for-of/labelled-fn-stmt-lhs.js` |
 | `accept/class-element-names`: class elements named `constructor` / `prototype` | 44 | 44 | early error: a checker over the tree, not the grammar: not built | `language/expressions/class/elements/fields-literal-name-propname-constructor.js`<br>`language/expressions/class/elements/syntax/early-errors/grammar-static-gen-meth-prototype.js`<br>`language/statements/class/elements/syntax/early-errors/grammar-special-meth-ctor-async-gen.js` |
 | `accept/await-yield-in-parameters`: an `await` / `yield` expression in formal parameters | 20 | 20 | early error: a checker over the tree, not the grammar: not built | `language/expressions/async-arrow-function/await-as-param-nested-arrow-body-position.js`<br>`language/expressions/class/gen-method-param-dflt-yield.js`<br>`language/statements/async-function/early-errors-declaration-await-in-formals.js` |
 | `accept/declaration-without-initializer`: `const` / `using` without an initializer | 9 | 9 | early error: a checker over the tree, not the grammar: not built | `language/statements/await-using/syntax/block-scope-syntax-await-using-declarations-mixed-with-without-initializer.js`<br>`language/statements/const/syntax/block-scope-syntax-const-declarations-mixed-with-without-initialiser.js`<br>`language/statements/using/syntax/block-scope-syntax-using-declarations-mixed-with-without-initializer.js` |
@@ -133,11 +133,11 @@ run); where it does not, the rule is outside even its syntactic layer.
 
 | verdict | files |
 |---|---:|
-| grammar bug: fix | 114 |
+| grammar bug: fix | 115 |
 | needs a parameterised production the engine lacks (roadmap item 4) | 442 |
-| early error: a checker over the tree, not the grammar: not built | 1932 |
+| early error: a checker over the tree, not the grammar: not built | 1935 |
 
-- `accept/import-export-not-top-level` — `{ import v from "m"; }`, `function* g() { export default null; }`: ImportDeclaration and ExportDeclaration are ModuleItems, at a module's top level only, in no goal anywhere else. The grammar puts them in Decl, which every block reaches.
+- `accept/await-yield-identifier-reference` — IdentifierReference and LabelIdentifier are `[~Yield] yield` / `[~Await] await`, parameterised productions the engine has ([Await]/[Yield] families): `({await})` in an async function, `({yield})` in a generator, `yield: ;` in a generator, `await` in a class static block.
 - `accept/for-in-of-initializer` — `for (let x = 1 of y)`, `for (var [a] = 1 of y)`, `for (let x = 1 in o)`, `for (x = 1 in o)`: ForInOfStatement has no initializer; Annex B (B.3.5) adds only the sloppy `for (var BindingIdentifier Initializer in Expression)`.
 - `accept/using-binding-pattern` — `using x = 1, [a] = b`: a `using` LexicalBinding is a BindingIdentifier (`BindingList[~Pattern]`); only a leading `using [` is an expression (element access).
 - `accept/declaration-in-statement-position` — `while (x) function f() {}`, `if (x) class C {}`, `for (;;) const y = 1`, `label: async function f() {}`: the body of if / while / for / with / a label is a Statement, and Statement has no Declaration (Annex B adds only the sloppy `if (x) function f() {}` and `label: function f() {}`). The grammar puts Decl in Stmt.
@@ -209,7 +209,7 @@ means the pass must collect the names each scope (or class) declares.
 | `accept/use-strict-with-non-simple-parameters`: "use strict" in a function with a non-simple parameter list | 110 | tree | a function node: its parameter list's shape and its body's directive prologue |
 | `accept/await-yield-binding-identifier`: `await` / `yield` as a binding name in an async function / generator | 72 | tree | a binding name and its enclosing function kinds (async, generator, static block) |
 | `accept/arguments-in-class-field`: `arguments` in a class field initializer | 58 | tree | a field initializer: does it contain `arguments` outside a non-arrow function |
-| `accept/labels-break-continue`: labels, `break` and `continue` | 50 | tree | a statement and its enclosing labels and iteration / breakable statements, stopping at function and static-block boundaries |
+| `accept/labels-break-continue`: labels, `break` and `continue` | 53 | tree | a statement and its enclosing labels and iteration / breakable statements, stopping at function and static-block boundaries |
 | `accept/class-element-names`: class elements named `constructor` / `prototype` | 44 | tree | a class body: element names and kinds (`constructor`, `prototype`, a second constructor) |
 | `accept/await-yield-in-parameters`: an `await` / `yield` expression in formal parameters | 20 | tree | a parameter list: does it contain a YieldExpression / AwaitExpression outside a nested function |
 | `accept/declaration-without-initializer`: `const` / `using` without an initializer | 9 | tree | a `const` / `using` binding: does it have an initializer (outside a for-in/of head) |
@@ -219,7 +219,7 @@ means the pass must collect the names each scope (or class) declares.
 | `accept/static-block-contexts`: `arguments`, `await` and `yield` in a class static block | 3 | tree | a class static block: does it contain `arguments` or an AwaitExpression outside a nested function |
 | `accept/cover-initialized-name`: a CoverInitializedName in an object literal | 1 | tree | an object literal not refined to an AssignmentPattern: does it contain a CoverInitializedName |
 
-Tree alone: 1335 files; scope analysis: 597 files. The strict-mode and Module-goal rules (`needs-parameter` above) are early errors too where they forbid a name or a statement; they are counted there because they need the goal and mode first.
+Tree alone: 1338 files; scope analysis: 597 files. The strict-mode and Module-goal rules (`needs-parameter` above) are early errors too where they forbid a name or a statement; they are counted there because they need the goal and mode first.
 
 ## Calibration: production parsers on the same files
 
@@ -232,9 +232,9 @@ declarations, labels, which tsc reports outside its parser; it includes TypeScri
 
 | parser | right | of 24677 | on the 20200 valid tests | on the 4477 parse-negative tests |
 |---|---:|---:|---:|---:|
-| `javascript.ts` (interpreter) | 22177 | 89.9% | 20188 (99.9%) | 1989 (44.4%) |
+| `javascript.ts` (interpreter) | 22173 | 89.9% | 20188 (99.9%) | 1985 (44.3%) |
 | acorn 8.16.0 | 24394 | 98.9% | 19926 (98.6%) | 4468 (99.8%) |
 | tsc 5.9.3 parser | 21391 | 86.7% | 20123 (99.6%) | 1268 (28.3%) |
 | tsc 5.9.3 parser + binder | 21829 | 88.5% | 19934 (98.7%) | 1895 (42.3%) |
 
-Of the 2488 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 2187, tsc's parser + binder 1560.
+Of the 2492 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 2135, tsc's parser + binder 1508.

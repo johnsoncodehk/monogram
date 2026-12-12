@@ -8,12 +8,12 @@
   "rust+recovery": 620246
  },
  "javascript": {
-  "ts": 258130,
-  "ts+recovery": 363198,
-  "go": 402417,
-  "go+recovery": 544056,
-  "rust": 367395,
-  "rust+recovery": 509909
+  "ts": 260661,
+  "ts+recovery": 365873,
+  "go": 406870,
+  "go+recovery": 548741,
+  "rust": 370461,
+  "rust+recovery": 513131
  },
  "typescriptreact": {
   "ts": 381723,
@@ -24,12 +24,12 @@
   "rust+recovery": 661969
  },
  "javascriptreact": {
-  "ts": 273910,
-  "ts+recovery": 381667,
-  "go": 423314,
-  "go+recovery": 568492,
-  "rust": 383324,
-  "rust+recovery": 529379
+  "ts": 276500,
+  "ts+recovery": 384400,
+  "go": 427810,
+  "go+recovery": 573219,
+  "rust": 386381,
+  "rust+recovery": 532591
  },
  "textdialect": {
   "ts": 126806,

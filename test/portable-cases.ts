@@ -384,6 +384,8 @@ const JS_MODULES = {
     'x = import((a, b));',
   ],
   reject: [
+    // `export Declaration` takes a Declaration, not another module item (16.2.3; no test262 file has one).
+    'export import x from "m";', 'export export var x;',
     'import x from "m" with { type: 1 };', 'import x from "m" assert { type: "json" };',
     'import x from "m" with { type };', 'import x from "m" with { type: "json" } with { a: "b" };',
     'export { a } with { type: "json" };', 'import x = require("m");', 'import x = N.y;',
