@@ -24,6 +24,8 @@
 (new_target name: (ident) @function)
 (class_heritage name: (ident) @type)
 (statement name: (ident) @function)
+(declaration name: (ident) @function)
+(declaration name: (ident) @type)
 (decl name: (ident) @function)
 (decl name: (ident) @type)
 
@@ -33,6 +35,8 @@
 (new_target "function" (ident) @function)
 (class_heritage "class" (ident) @type)
 (statement "function" (ident) @function)
+(declaration "function" (ident) @function)
+(declaration "class" (ident) @type)
 (decl "function" (ident) @function)
 (decl "class" (ident) @type)
 
