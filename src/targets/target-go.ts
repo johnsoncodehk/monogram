@@ -12,7 +12,7 @@
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasAltShares, measureOn, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasAltShares, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import type { EmitOptions } from './target.ts';
@@ -3908,7 +3908,8 @@ type ${RV} struct {
 	p *${PT}
 	marks []mark
 	rmh []int${E ? '\n\trmt []int // the reuse table\'s length at each mark (enReset cuts the table back)' : ''}
-	rm []int${measureOn(ir) ? '\n\tmo []int // the measure memo (recovery-family.ts riMemo)' : ''}${ir.container ? '\n\tmks []int // the open containers of the interpreted frames: their start-tag name tokens (recovery-family.ts MARKUP_EXTERNS)' : ''}
+	rm []int
+	mo []int // the memo of interpreted rule entries (recovery-family.ts riMemo)${ir.container ? '\n\tmks []int // the open containers of the interpreted frames: their start-tag name tokens (recovery-family.ts MARKUP_EXTERNS)' : ''}
 	tabrt []int
 	finOff, opN, steps int
 	opEnd uint32
@@ -4014,11 +4015,12 @@ func (rv *${RV}) enRmSet(i, v int) { rv.rm[i] = v }
 func (rv *${RV}) enRmLen() int { return len(rv.rm) }
 func (rv *${RV}) enRmPush(v int) { rv.rm = append(rv.rm, v) }
 func (rv *${RV}) enRmCut(n int) { rv.rm = rv.rm[:n] }
-${hasAltShares(ir) ? `func (rv *${RV}) enDrop(c, d int) { rv.p.scratch = append(rv.p.scratch[:c], rv.p.scratch[d:]...) }\n` : ''}${measureOn(ir) ? `func (rv *${RV}) enMo(i int) int { return rv.mo[i] }
+${hasAltShares(ir) ? `func (rv *${RV}) enDrop(c, d int) { rv.p.scratch = append(rv.p.scratch[:c], rv.p.scratch[d:]...) }\n` : ''}func (rv *${RV}) enMo(i int) int { return rv.mo[i] }
 func (rv *${RV}) enMoSet(i, v int) { if i == len(rv.mo) { rv.mo = append(rv.mo, v) } else { rv.mo[i] = v } }
 func (rv *${RV}) enMoLen() int { return len(rv.mo) }
 func (rv *${RV}) enMoCut(n int) { rv.mo = rv.mo[:n] }
-${verify ? `func (rv *${RV}) enMoBad() { panic("recovery: a kept outcome of the measure memo differs from its rule interpreted again") }\n` : ''}` : ''}func (rv *${RV}) enMiss(r int) {
+func (rv *${RV}) enTokN() int { return len(rv.p.toks) }
+${verify ? `func (rv *${RV}) enMoBad() { panic("recovery: a kept outcome of the rule memo differs from its rule interpreted again") }\n` : ''}func (rv *${RV}) enMiss(r int) {
 	p := rv.p
 	off := 0
 	if p.pos < len(p.toks) { off = int(p.toks[p.pos].Off) } else if p.pos > 0 { off = int(p.toks[p.pos-1].End) }
@@ -4114,7 +4116,9 @@ func (p *engine) recoverE(src string, lexd []Diagnostic) (int32, []Diagnostic) {
 	p.lookReset()${tplCookedUsed(ir) ? '\n\tp.tfEnd, p.tq = 0, 0' : ''}
 	p.capped, p.form, p.tail, p.ctx = false, 0, false, 0
 	rv := newRecovE(p)
+	rv.mo = p.mo[:0]
 	rv.riTotal()
+	p.mo = rv.mo
 	if len(p.scratch) != 1 { panic(errNoRoot) }
 	return p.scratch[0], totalErrs(src, p.toks, rv.rm, lexd)
 }
@@ -4690,7 +4694,7 @@ ${SITES ? `\t// the reclaim rule's counts, kept from edit to edit (shouldReclaim
 \tliveFor int32
 \tliveMark []uint64
 \tcfwd []int32 // the compaction's forwarding list (arCompact), nil between compactions
-` : ''}${opts.recovery ? '\teok bool // whether the last parse matched its entry rule\n' : ''}${SITES ? '\tsiteTab // reuse sites (parser-ir.ts SitePlan): the row table\n' : ''}}
+` : ''}${opts.recovery ? '\teok bool // whether the last parse matched its entry rule\n' : ''}${REC_ROWS_GO ? '\tmo []int // the recovering parse\'s memo of rule entries (recovery-family.ts riMemo), kept for the next parse\'s\n' : ''}${SITES ? '\tsiteTab // reuse sites (parser-ir.ts SitePlan): the row table\n' : ''}}
 const arenaCompactK = 4
 
 ${renderArenaTablesGo(opts.recovery ? withReservedRules(ar) : ar, ids)}
