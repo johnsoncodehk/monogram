@@ -450,6 +450,18 @@ riBestSet.params.push({ name: 'best', ty: 'rec_BestCand', ref: true });
 const newBest = (pos: Expr): Expr =>({ k: 'mkRec', rec: 'BestCand', fields: { pos, off: n(0), won: n(0), form: n(0), tail: n(0), capped: n(0), h0: call('enRmLen'), hb: call('enRmLen'), t0: call('enTn') } });
 // The position after a longest match: where its best candidate ended (each candidate went back to save).
 const wonPos: Stmt[] = [if_(gt(fld(v('best'), 'won'), n(0)), [run('enSetPos', fld(v('best'), 'pos'))])];
+// Whether a candidate that ended at e with rn repairs beats the best so far (ended at pos with rb
+// repairs; won: a best exists; tie: the tie rule's verdict). With no best, the candidate wins when
+// it ends farther. Against a best, each repair weighs two tokens: the candidate wins when its end
+// less twice its repairs is larger, so a candidate that reaches farther only by inventing more
+// (`new \`abc\`else` read as a class with an invented body, 4 repairs, instead of a missing `;` and
+// `else` skipped, 2) loses; at an equal balance, the farther end, then fewer repairs, then the tie
+// rule decide. In a strict parse (no repairs) this is the farther end, then the tie rule.
+function candWins(e: Expr, rn: Expr, pos: Expr, rb: Expr, won: Expr, tie: Expr): Expr {
+  const sn = sub(e, add(rn, rn)), sb = sub(pos, add(rb, rb));
+  const byEnd = or(gt(e, pos), and(eq(e, pos), or(lt(rn, rb), and(eq(rn, rb), tie))));
+  return or(and(not(won), gt(e, pos)), and(won, or(gt(sn, sb), and(eq(sn, sb), byEnd))));
+}
 // A candidate of rule r's longest match tried from token `save` (the list from height sb), its
 // children from height c, under mark k, that matched (ok): when it ends past the best so far its
 // node replaces the list from sb and it is the best (with the node's form, tail and capped flag),
@@ -469,7 +481,7 @@ const riCand = method('riCand', [['r', 'int'], ['sb', 'int'], ['save', 'int'], [
     // (a tie of end and repairs: the candidate whose zero-width repair lies later, at the failure that
     // placed the bar rather than before it, wins: `<aA>` at the end of input takes the end tag the
     // failure asks for, not a self-closing `/` before the `>`; otherwise the earlier-declared one)
-    set('win', or(gt(v('e'), fld(v('best'), 'pos')), and(eq(v('e'), fld(v('best'), 'pos')), gt(fld(v('best'), 'won'), n(0)), or(lt(v('rn'), v('rb')), and(eq(v('rn'), v('rb')), ge(v('lb'), n(0)), gt(call('riRepLast', v('x'), call('enRmLen')), v('lb'))))))),
+    set('win', candWins(v('e'), v('rn'), fld(v('best'), 'pos'), v('rb'), gt(fld(v('best'), 'won'), n(0)), and(ge(v('lb'), n(0)), gt(call('riRepLast', v('x'), call('enRmLen')), v('lb'))))),
   ]),
   if_(v('win'), [
     run('enRowsDown', fld(v('best'), 't0'), call('enMarkTn', v('k'))),
@@ -2013,8 +2025,8 @@ const riMeasure = method('riMeasure', [['rec', 'int'], ['d', 'int']], ['int'], [
       if_(call('riList', atR(v('a'), 1), v('d')), [
         let_('e', call('enPos')),
         let_('nr', call('riRepN', v('h0'), call('enRmLen'))),
-        // (riCand's rule)
-        if_(or(gt(v('e'), v('be')), and(eq(v('e'), v('be')), ge(v('bi'), n(0)), lt(v('nr'), v('bn')))), [set('bi', v('i')), set('be', v('e')), set('bn', v('nr'))]),
+        // (riCand's rule, without the tie rule)
+        if_(candWins(v('e'), v('nr'), v('be'), v('bn'), ge(v('bi'), n(0)), fls), [set('bi', v('i')), set('be', v('e')), set('bn', v('nr'))]),
       ]),
       undo('k'),
     ]),
