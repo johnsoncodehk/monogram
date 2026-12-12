@@ -831,10 +831,14 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
   ]),
   op(REC_S_SEQ, [ret(call('riList', S1R, v('d')))]),
   // (the `sameLine` step, or a lookahead whose body is that step alone: a token follows on the same line; S1 1, or 0
-  // for the negated lookahead. A gap test: a token supplied here sits after the same gap, so it leaves no window)
-  op(REC_S_SAMELINE, [ret(eq(and(ge(call('enPeekKid'), n(0)), not(call('enPeekNl'))), eq(S1, n(1))))]),
-  // (the `sameLine` step with a token flag: a token follows that does not carry it; S2 the polarity, as above)
-  ...(flags ? [op(REC_S_FLAG, [ret(eq(and(ge(call('enPeekKid'), n(0)), not(call('enPeekFl', S1))), eq(S2, n(1))))])] : []),
+  // for the negated lookahead. A gap test: a token supplied before a real one sits after the same gap, so it leaves no
+  // window. At the end of input there is no gap: a token supplied there sits on the last token's line, so the negated
+  // test, which passes there for want of a token, leaves the window of that position: riEndWin. `do x` ends `x` by
+  // ASI at the end of input; a 'while' supplied there would be `do x while …`, which has no ASI)
+  op(REC_S_SAMELINE, [let_('ok', eq(and(ge(call('enPeekKid'), n(0)), not(call('enPeekNl'))), eq(S1, n(1))), 'bool'), ret(call('riEndWin', v('ok')))]),
+  // (the `sameLine` step with a token flag: a token follows that does not carry it; S2 the polarity, as above; a token
+  // supplied at the end of input carries no flag, so the negated test is sealed there as well)
+  ...(flags ? [op(REC_S_FLAG, [let_('ok', eq(and(ge(call('enPeekKid'), n(0)), not(call('enPeekFl', S1))), eq(S2, n(1))), 'bool'), ret(call('riEndWin', v('ok')))])] : []),
   // (the `adjacent` step: the next token begins where the one before it ended)
   ...(adjacent ? [op(REC_S_ADJ, [ret(call('enAdjacent'))])] : []),
   // (the `follow` step: the token after the matching close begins what the candidate needs there,
@@ -1315,6 +1319,12 @@ const riRep = method('riRep', [['p', 'int']], ['bool'], [
 // (a repair at p needs a bar in [p, p + 2]).
 const riWin = method('riWin', [['lo', 'int'], ['hi', 'int']], [], [
   if_(call('riBarIn', v('lo'), add(v('hi'), n(1))), [run('enRmPush', n(RK_WIN)), run('enRmPush', v('lo')), run('enRmPush', v('hi'))]),
+]);
+// A next-token test's verdict ok (REC_S_SAMELINE, REC_S_FLAG), passed with no token left: the window of the end of
+// input, so no token is supplied where the test read none.
+const riEndWin = method('riEndWin', [['ok', 'bool']], ['bool'], [
+  if_(and(v('ok'), lt(call('enPeekKid'), n(0))), [run('riWin', call('enPos'), add(call('enPos'), n(1)))]),
+  ret(v('ok')),
 ]);
 // A passed token-set test at token p (kind RK_SET / RK_SETCTX, arg as the layout says): its window,
 // kept as riWin's is.
@@ -2234,7 +2244,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false): Fn[] {
   return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasure] : []), riMoAtt, riMoHead, riMoWin, riMoFindOf(markup !== null), riMoKeepOf(markup !== null), riMoReplayOf(markup !== null), riMemoOf(verify, markup !== null, measure), ...(verify ? [riMoCheckOf(markup !== null)] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0, follow), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked, bounded), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
-    riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKept, riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riWbAdv, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(bounded ? CLOSES_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
+    riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riEndWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKept, riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riWbAdv, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(bounded ? CLOSES_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, ...RI_RB_LED, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 
