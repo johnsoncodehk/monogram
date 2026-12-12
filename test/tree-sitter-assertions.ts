@@ -79,10 +79,13 @@ const RENDERED: AssertionClass[] = ['lowered', 'reserved-set'];
 // (`not('|' | '&')`, as the intersection's constituents): three more dropped one-token lookaheads in ts / tsx
 // (lookahead1 81 -> 84); the operator words' guard on the type name sits on the parser side of its treeSitterRelax.
 // The generated grammar.js is unchanged.
+// JavaScript's binding rest element is last (land/test262-rest-element-shape): the rest arms of Param,
+// ArrayBindingElement and BindingProperty end with `not(',')`, three dropped one-token lookaheads in js / jsx
+// (lookahead1 15 -> 18): tree-sitter's grammars keep accepting `(...a, b)`, `[...a, b]`, `{...a, b}`.
 const PINNED: Record<string, Partial<Record<AssertionClass, number>>> = {
-  javascript:      { lowered: 64,  vacuous: 4,  'reserved-set': 51, scanner: 0,  reserved: 0, lookahead1: 15, lookahead: 4 },
+  javascript:      { lowered: 64,  vacuous: 4,  'reserved-set': 51, scanner: 0,  reserved: 0, lookahead1: 18, lookahead: 4 },
   typescript:      { lowered: 161, vacuous: 60, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 84, lookahead: 65, 'left-context': 2 },
-  javascriptreact: { lowered: 66,  vacuous: 4,  'reserved-set': 51, scanner: 0,  reserved: 0, lookahead1: 15, lookahead: 4 },
+  javascriptreact: { lowered: 66,  vacuous: 4,  'reserved-set': 51, scanner: 0,  reserved: 0, lookahead1: 18, lookahead: 4 },
   typescriptreact: { lowered: 163, vacuous: 60, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 84, lookahead: 65, 'left-context': 2 },
   yaml:            { lowered: 1,  scanner: 16, lookahead1: 6 },
 };
