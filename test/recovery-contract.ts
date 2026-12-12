@@ -97,6 +97,18 @@ export function checkContract(src: string, toks: Tok[], root: Node | null, error
     if (o !== r.offset || e !== r.end || !msg.startsWith(want)) bad.push(`P5: ${r.rule} [${r.offset}, ${r.end}) has the diagnostic ${JSON.stringify(errors[i])} — ${at(src)}`);
   });
   // P10
+  // Whether the gap [a, b) holds a line break the lexer breaks a line at. A line-break character
+  // inside a comment is the comment's text (envtpl's `#` comment runs up to LF and holds a CR):
+  // a token written right after it is still comment, so `ins` there lexes as no token of its own.
+  // Without a lexer (lex answers null) every line-break character counts.
+  const gapBreak = (a: number, b: number, ins: string): boolean => {
+    for (let q = a; q < b; q++) {
+      if (!lineBreak.test(src[q]!)) continue;
+      const ts = lex(`${src.slice(0, q + 1)} ${ins} ${src.slice(q + 1)}`);
+      if (!ts || ts.some((t) => t.off === q + 2 && t.end === q + 2 + ins.length)) return true;
+    }
+    return false;
+  };
   let text = src, checkable = true;
   const nMiss = reps.filter((r) => r.rule === '$missing').length;
   for (let i = reps.length - 1; i >= 0; i--) {
@@ -129,7 +141,7 @@ export function checkContract(src: string, toks: Tok[], root: Node | null, error
       const glued = `${text.slice(0, at0)}${ins}${text.slice(at0)}`, ts = lex(glued);
       if (ts && ts.some((t) => t.end === at0) && ts.some((t) => t.off === at0 && t.end === at0 + ins.length) && ts.some((t) => t.off === at0 + ins.length)) { text = glued; continue; }
     }
-    const nl = lineBreak.test(src.slice(at0, r.offset)) ? '\n' : ' ';
+    const nl = gapBreak(at0, r.offset, ins) ? '\n' : ' ';
     text = `${text.slice(0, at0)}${nl}${ins} ${text.slice(at0)}`;
   }
   const p10: ContractRow['p10'] = !checkable ? 'unchecked' : nMiss === reps.length ? 'missing-only' : 'with-error';
