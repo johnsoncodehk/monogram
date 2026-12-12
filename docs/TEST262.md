@@ -20,7 +20,7 @@ a test that test262 runs both sloppy and strict, or only in one mode, or as a mo
 first run's text: `"use strict";` prepended for `onlyStrict`). What depends on the goal or the mode is a class
 of its own below (`needs-parameter`).
 
-**22121 of 24677 agree (89.6%).**
+**22148 of 24677 agree (89.8%).**
 
 ## Scoreboard
 
@@ -28,7 +28,7 @@ of its own below (`needs-parameter`).
 |---|---:|---:|---:|---:|---:|---:|
 | `arguments-object` | 263 | 262 | 0 | 1 | 0 | 0 |
 | `asi` | 102 | 67 | 34 | 1 | 0 | 0 |
-| `block-scope` | 145 | 43 | 7 | 95 | 0 | 0 |
+| `block-scope` | 145 | 43 | 8 | 94 | 0 | 0 |
 | `comments` | 52 | 27 | 25 | 0 | 0 | 0 |
 | `computed-property-names` | 48 | 48 | 0 | 0 | 0 | 0 |
 | `destructuring` | 19 | 19 | 0 | 0 | 0 | 0 |
@@ -51,7 +51,7 @@ of its own below (`needs-parameter`).
 | `rest-parameters` | 11 | 10 | 1 | 0 | 0 | 0 |
 | `source-text` | 1 | 1 | 0 | 0 | 0 | 0 |
 | `statementList` | 80 | 80 | 0 | 0 | 0 | 0 |
-| `statements` | 9399 | 7885 | 643 | 871 | 0 | 0 |
+| `statements` | 9399 | 7885 | 665 | 849 | 0 | 0 |
 | `types` | 113 | 102 | 7 | 4 | 0 | 0 |
 | `white-space` | 67 | 61 | 6 | 0 | 0 | 0 |
 | `annexB/comments` | 8 | 0 | 0 | 0 | 8 | 0 |
@@ -60,8 +60,8 @@ of its own below (`needs-parameter`).
 | `annexB/function-code` | 159 | 159 | 0 | 0 | 0 | 0 |
 | `annexB/global-code` | 153 | 153 | 0 | 0 | 0 | 0 |
 | `annexB/literals` | 8 | 8 | 0 | 0 | 0 | 0 |
-| `annexB/statements` | 22 | 16 | 1 | 5 | 0 | 0 |
-| **total** | **24677** | **20188** | **1933** | **2544** | **12** | **0** |
+| `annexB/statements` | 22 | 16 | 5 | 1 | 0 | 0 |
+| **total** | **24677** | **20188** | **1960** | **2517** | **12** | **0** |
 
 WE-ACCEPT: test262 says SyntaxError, the grammar parses. WE-REJECT: test262 parses, the grammar rejects.
 
@@ -101,11 +101,11 @@ run); where it does not, the rule is outside even its syntactic layer.
 |---|---:|---:|---|---|
 | `accept/await-yield-identifier-reference`: `await` / `yield` as an identifier reference or a label where the context forbids it | 53 | 53 | grammar bug: fix | `language/expressions/assignment/dstr/obj-id-identifier-yield-expr.js`<br>`language/expressions/class/elements/async-gen-private-method/yield-as-label-identifier.js`<br>`language/statements/class/async-gen-method-static/yield-as-label-identifier.js` |
 | `accept/import-export-not-top-level`: an import / export declaration inside a statement or expression | 52 | 52 | grammar bug: fix | `language/module-code/parse-err-decl-pos-export-arrow-function.js`<br>`language/module-code/parse-err-decl-pos-export-object-method.js`<br>`language/module-code/parse-err-decl-pos-import-class-expr-meth-gen.js` |
-| `accept/for-in-of-initializer`: an initializer in a for-in / for-of head | 31 | 31 | grammar bug: fix | `language/block-scope/syntax/for-in/disallow-initialization-assignment.js`<br>`language/statements/for-await-of/head-let-init.js`<br>`language/statements/for-of/dstr/var-obj-ptrn-init-err.js` |
 | `accept/using-binding-pattern`: a binding pattern in a `using` / `await using` declaration list | 7 | 7 | grammar bug: fix | `language/statements/await-using/syntax/await-using-invalid-arraybindingpattern-after-bindingidentifier.js`<br>`language/statements/await-using/syntax/await-using-invalid-objectbindingpattern.js`<br>`language/statements/using/syntax/using-invalid-arraybindingpattern.js` |
 | `accept/declaration-in-statement-position`: a declaration where only a Statement may stand | 6 | 6 | grammar bug: fix | `language/statements/await-using/syntax/with-initializer-case-expression-statement-list.js`<br>`language/statements/const/syntax/without-initializer-case-expression-statement-list.js`<br>`language/statements/using/syntax/with-initializer-case-expression-statement-list.js` |
 | `accept/restricted-production-line-break`: a line break where a production says [no LineTerminator here] | 6 | 6 | grammar bug: fix | `language/asi/S7.9_A4.js`<br>`language/expressions/arrow-function/syntax/early-errors/asi-restriction-invalid-parenless-parameters.js`<br>`language/expressions/async-arrow-function/early-errors-arrow-formals-lineterminator.js` |
 | `accept/coalesce-mixed-with-logical`: `??` mixed with `&&` / `\|\|` without parentheses | 4 | 4 | grammar bug: fix | `language/expressions/coalesce/cannot-chain-head-with-logical-and.js`<br>`language/expressions/coalesce/cannot-chain-head-with-logical-or.js`<br>`language/expressions/coalesce/cannot-chain-tail-with-logical-and.js` |
+| `accept/for-in-of-initializer`: an initializer in a for-in / for-of head | 4 | 4 | grammar bug: fix | `language/expressions/assignment/dstr/array-rest-init.js`<br>`language/statements/for-in/dstr/array-rest-init.js`<br>`language/statements/for-of/dstr/array-rest-init.js` |
 | `accept/accessor-parameters`: a getter with a parameter | 3 | 3 | grammar bug: fix | `language/expressions/class/getter-param-dflt.js`<br>`language/expressions/object/getter-param-dflt.js`<br>`language/statements/class/getter-param-dflt.js` |
 | `accept/numeric-literal-lexical`: a numeric literal the lexical grammar does not derive | 3 | 3 | grammar bug: fix | `language/literals/numeric/numeric-separators/numeric-separator-literal-dil-dot-nsl-dd-err.js`<br>`language/literals/numeric/numeric-separators/numeric-separator-literal-dil-dot-nsl-ep-err.js`<br>`language/literals/numeric/numeric-separators/numeric-separator-literal-dil-dot-nsl-err.js` |
 | `accept/spread-as-expression`: `...` before an expression outside an argument list or an array / object literal | 1 | 1 | grammar bug: fix | `language/expressions/arrow-function/syntax/early-errors/arrowparameters-bindingidentifier-rest.js` |
@@ -134,17 +134,17 @@ run); where it does not, the rule is outside even its syntactic layer.
 
 | verdict | files |
 |---|---:|
-| grammar bug: fix | 167 |
+| grammar bug: fix | 140 |
 | needs a parameterised production the engine lacks (roadmap item 4) | 442 |
 | early error: a checker over the tree, not the grammar: not built | 1935 |
 
 - `accept/await-yield-identifier-reference` — IdentifierReference and LabelIdentifier are `[~Yield] yield` / `[~Await] await`, parameterised productions the engine has ([Await]/[Yield] families): `({await})` in an async function, `({yield})` in a generator, `yield: ;` in a generator, `await` in a class static block.
 - `accept/import-export-not-top-level` — `{ import v from "m"; }`, `function* g() { export default null; }`: ImportDeclaration and ExportDeclaration are ModuleItems, at a module's top level only, in no goal anywhere else. The grammar puts them in Decl, which every block reaches.
-- `accept/for-in-of-initializer` — `for (let x = 1 of y)`, `for (var [a] = 1 of y)`, `for (let x = 1 in o)`, `for (x = 1 in o)`: ForInOfStatement has no initializer; Annex B (B.3.5) adds only the sloppy `for (var BindingIdentifier Initializer in Expression)`.
 - `accept/using-binding-pattern` — `using x = 1, [a] = b`: a `using` LexicalBinding is a BindingIdentifier (`BindingList[~Pattern]`); only a leading `using [` is an expression (element access).
 - `accept/declaration-in-statement-position` — `while (x) function f() {}`, `if (x) class C {}`, `for (;;) const y = 1`, `label: async function f() {}`: the body of if / while / for / with / a label is a Statement, and Statement has no Declaration (Annex B adds only the sloppy `if (x) function f() {}` and `label: function f() {}`). The grammar puts Decl in Stmt.
 - `accept/restricted-production-line-break` — `throw⏎1`, `x⏎=> 1`, `async x⏎=> 1`: the restricted productions forbid the line break, and no ASI applies.
 - `accept/coalesce-mixed-with-logical` — `0 && 0 ?? true`, `a ?? b || c`: CoalesceExpression's operands are BitwiseORExpressions, so neither side may be a bare `&&` / `||`.
+- `accept/for-in-of-initializer` — `for (let x = 1 of y)`, `for (var [a] = 1 of y)`, `for (let x = 1 in o)`, `for (x = 1 in o)`: ForInOfStatement has no initializer; Annex B (B.3.5) adds only the sloppy `for (var BindingIdentifier Initializer in Expression)`.
 - `accept/accessor-parameters` — `get x(a) {}`: a getter's parameter list is `( )`; a setter has exactly one PropertySetParameterList.
 - `accept/numeric-literal-lexical` — `1._5`, `1._e1`: the literal is the longest one (`1.`), and an IdentifierStart may not follow it; the token backs up to `1` and lexes `._5` as a member. Refusing the back-up makes these lex errors, after which the portable lexers' relex of an edit before the error keeps it (`x = 1._x;` with `.` inserted: edited rejects, fresh accepts): owed to the lexer lane.
 - `accept/spread-as-expression` — `var af = ...x => x;`, `...x;`: SpreadElement and `... AssignmentExpression` occur only in Arguments, ArrayLiteral and ObjectLiteral (PropertyDefinition), never as an expression of their own. The grammar lists `['...', $]` among the operand forms of every expression.
@@ -234,9 +234,9 @@ declarations, labels, which tsc reports outside its parser; it includes TypeScri
 
 | parser | right | of 24677 | on the 20200 valid tests | on the 4477 parse-negative tests |
 |---|---:|---:|---:|---:|
-| `javascript.ts` (interpreter) | 22121 | 89.6% | 20188 (99.9%) | 1933 (43.2%) |
+| `javascript.ts` (interpreter) | 22148 | 89.8% | 20188 (99.9%) | 1960 (43.8%) |
 | acorn 8.16.0 | 24394 | 98.9% | 19926 (98.6%) | 4468 (99.8%) |
 | tsc 5.9.3 parser | 21391 | 86.7% | 20123 (99.6%) | 1268 (28.3%) |
 | tsc 5.9.3 parser + binder | 21829 | 88.5% | 19934 (98.7%) | 1895 (42.3%) |
 
-Of the 2544 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 2187, tsc's parser + binder 1560.
+Of the 2517 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 2160, tsc's parser + binder 1533.
