@@ -1391,7 +1391,7 @@ func (p *cursor) leaveH(h int32) int32 { p.bud++; return h }
 // as an expression; a call of a node (int32: -1 none; or spanned, bool) as the declaration of its
 // results, the failure's when the level is refused (past the limit: the call is not made). enter /
 // leave are small enough for Go's inliner (the budget, target-ts.ts depthRuntimeTs; deep out of line).
-const levelGo = (call: string): string => `p.enter() && p.leave(${call})`;
+const levelGo = (call: string): string => `(p.enter() && p.leave(${call}))`;
 const lvDeclGo = (on: true | undefined, names: string, fail: string, call: string, leave: 'leaveH' | 'leaveW'): string =>
   on ? `\t\t${names} := ${fail}\n\t\tif p.enter() { ${names} = p.${leave}(${call}) }` : `\t\t${names} := ${call}`;
 function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean, backOutside = true): string {

@@ -1394,7 +1394,7 @@ function _depReset(): void { _bud = ${ir.depth.limit}; _room = 0; _deepAt = -1; 
 }
 // A counted call site (parser-ir.ts DepthPlan) as one level: the budget taken before the call (the
 // slow path _deep when it ran out; past the limit the call is not made), given back after it.
-const levelTs = (call: string): string => `(--_bud >= 0 || _deep(1)) && _lv(${call})`;
+const levelTs = (call: string): string => `((--_bud >= 0 || _deep(1)) && _lv(${call}))`;
 const lvTs = (on: true | undefined, call: string): string => (on ? levelTs(call) : call);
 function engineRuntime(ir: ParserIR, ids: LexIdPlan): string {
   const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => (r.kind === 'pratt' ? prattRuleW(r, ir, ids) : rdRuleW(r, ids))), ...ir.rules.filter((r): r is RdRule => SITES && r.kind === 'rd' && (FLAT_SITES ? r.name === ENTRY_RULE : SITE_FORMS.rules.has(r.name))).map((r) => rdRuleW(r, ids, 's')),
