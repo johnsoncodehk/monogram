@@ -20,7 +20,7 @@ a test that test262 runs both sloppy and strict, or only in one mode, or as a mo
 first run's text: `"use strict";` prepended for `onlyStrict`). What depends on the goal or the mode is a class
 of its own below (`needs-parameter`).
 
-**21780 of 24677 agree (88.3%).**
+**22121 of 24677 agree (89.6%).**
 
 ## Scoreboard
 
@@ -35,7 +35,7 @@ of its own below (`needs-parameter`).
 | `directive-prologue` | 62 | 51 | 0 | 11 | 0 | 0 |
 | `eval-code` | 347 | 347 | 0 | 0 | 0 | 0 |
 | `export` | 3 | 0 | 3 | 0 | 0 | 0 |
-| `expressions` | 11156 | 9110 | 751 | 1291 | 4 | 0 |
+| `expressions` | 11156 | 9110 | 911 | 1131 | 4 | 0 |
 | `function-code` | 217 | 217 | 0 | 0 | 0 | 0 |
 | `future-reserved-words` | 55 | 29 | 8 | 18 | 0 | 0 |
 | `global-code` | 42 | 28 | 0 | 14 | 0 | 0 |
@@ -48,10 +48,10 @@ of its own below (`needs-parameter`).
 | `module-code` | 599 | 433 | 57 | 109 | 0 | 0 |
 | `punctuators` | 11 | 1 | 10 | 0 | 0 | 0 |
 | `reserved-words` | 27 | 14 | 6 | 7 | 0 | 0 |
-| `rest-parameters` | 11 | 10 | 0 | 1 | 0 | 0 |
+| `rest-parameters` | 11 | 10 | 1 | 0 | 0 | 0 |
 | `source-text` | 1 | 1 | 0 | 0 | 0 | 0 |
 | `statementList` | 80 | 80 | 0 | 0 | 0 | 0 |
-| `statements` | 9399 | 7885 | 463 | 1051 | 0 | 0 |
+| `statements` | 9399 | 7885 | 643 | 871 | 0 | 0 |
 | `types` | 113 | 102 | 7 | 4 | 0 | 0 |
 | `white-space` | 67 | 61 | 6 | 0 | 0 | 0 |
 | `annexB/comments` | 8 | 0 | 0 | 0 | 8 | 0 |
@@ -61,7 +61,7 @@ of its own below (`needs-parameter`).
 | `annexB/global-code` | 153 | 153 | 0 | 0 | 0 | 0 |
 | `annexB/literals` | 8 | 8 | 0 | 0 | 0 | 0 |
 | `annexB/statements` | 22 | 16 | 1 | 5 | 0 | 0 |
-| **total** | **24677** | **20188** | **1592** | **2885** | **12** | **0** |
+| **total** | **24677** | **20188** | **1933** | **2544** | **12** | **0** |
 
 WE-ACCEPT: test262 says SyntaxError, the grammar parses. WE-REJECT: test262 parses, the grammar rejects.
 
@@ -99,7 +99,6 @@ run); where it does not, the rule is outside even its syntactic layer.
 
 | class | files | acorn agrees | verdict | witnesses |
 |---|---:|---:|---|---|
-| `accept/rest-element-shape`: a rest element with an initializer, a trailing comma, or a follower | 345 | 345 | grammar bug: fix | `language/expressions/arrow-function/dflt-params-rest.js`<br>`language/expressions/class/gen-method-static/rest-params-trailing-comma-early-error.js`<br>`language/statements/class/dstr/meth-static-dflt-ary-ptrn-rest-not-final-obj.js` |
 | `accept/await-yield-identifier-reference`: `await` / `yield` as an identifier reference or a label where the context forbids it | 53 | 53 | grammar bug: fix | `language/expressions/assignment/dstr/obj-id-identifier-yield-expr.js`<br>`language/expressions/class/elements/async-gen-private-method/yield-as-label-identifier.js`<br>`language/statements/class/async-gen-method-static/yield-as-label-identifier.js` |
 | `accept/import-export-not-top-level`: an import / export declaration inside a statement or expression | 52 | 52 | grammar bug: fix | `language/module-code/parse-err-decl-pos-export-arrow-function.js`<br>`language/module-code/parse-err-decl-pos-export-object-method.js`<br>`language/module-code/parse-err-decl-pos-import-class-expr-meth-gen.js` |
 | `accept/for-in-of-initializer`: an initializer in a for-in / for-of head | 31 | 31 | grammar bug: fix | `language/block-scope/syntax/for-in/disallow-initialization-assignment.js`<br>`language/statements/for-await-of/head-let-init.js`<br>`language/statements/for-of/dstr/var-obj-ptrn-init-err.js` |
@@ -109,6 +108,7 @@ run); where it does not, the rule is outside even its syntactic layer.
 | `accept/coalesce-mixed-with-logical`: `??` mixed with `&&` / `\|\|` without parentheses | 4 | 4 | grammar bug: fix | `language/expressions/coalesce/cannot-chain-head-with-logical-and.js`<br>`language/expressions/coalesce/cannot-chain-head-with-logical-or.js`<br>`language/expressions/coalesce/cannot-chain-tail-with-logical-and.js` |
 | `accept/accessor-parameters`: a getter with a parameter | 3 | 3 | grammar bug: fix | `language/expressions/class/getter-param-dflt.js`<br>`language/expressions/object/getter-param-dflt.js`<br>`language/statements/class/getter-param-dflt.js` |
 | `accept/numeric-literal-lexical`: a numeric literal the lexical grammar does not derive | 3 | 3 | grammar bug: fix | `language/literals/numeric/numeric-separators/numeric-separator-literal-dil-dot-nsl-dd-err.js`<br>`language/literals/numeric/numeric-separators/numeric-separator-literal-dil-dot-nsl-ep-err.js`<br>`language/literals/numeric/numeric-separators/numeric-separator-literal-dil-dot-nsl-err.js` |
+| `accept/spread-as-expression`: `...` before an expression outside an argument list or an array / object literal | 1 | 1 | grammar bug: fix | `language/expressions/arrow-function/syntax/early-errors/arrowparameters-bindingidentifier-rest.js` |
 | `accept/switch-statement-outside-clause`: a statement in a switch body before any `case` | 1 | 1 | grammar bug: fix | `language/statements/switch/S12.11_A3_T5.js` |
 | `accept/strict-mode`: strict mode code | 397 | 397 | needs a parameterised production the engine lacks (roadmap item 4) | `language/arguments-object/10.5-1gs.js`<br>`language/expressions/function/name-arguments-strict.js`<br>`language/statements/class/elements/gen-private-method/yield-identifier-spread-strict.js` |
 | `accept/module-goal`: module code | 32 | 32 | needs a parameterised production the engine lacks (roadmap item 4) | `language/expressions/class/class-name-ident-await-module.js`<br>`language/module-code/early-new-target.js`<br>`language/module-code/export-expname-unpaired-surrogate.js` |
@@ -116,7 +116,7 @@ run); where it does not, the rule is outside even its syntactic layer.
 | `accept/private-names`: private names | 346 | 346 | early error: a checker over the tree, not the grammar: not built | `language/expressions/class/elements/fields-duplicate-privatenames.js`<br>`language/expressions/class/elements/syntax/early-errors/grammar-privatename-in-computed-property-missing.js`<br>`language/statements/class/elements/syntax/early-errors/delete/field-delete-twice-covered-err-delete-call-expression-private-method-gen.js` |
 | `accept/assignment-target`: an invalid assignment target, or a literal that does not cover an AssignmentPattern | 319 | 319 | early error: a checker over the tree, not the grammar: not built | `language/expressions/assignment/dstr/array-elem-nested-array-invalid.js`<br>`language/expressions/assignmenttargettype/parenthesized-equalityexpression-abstract-not-equal-relationalexpression-2.js`<br>`language/expressions/assignmenttargettype/parenthesized-updateexpression-star-star-exponentiationexpression-1.js` |
 | `accept/escaped-keyword`: a keyword written with a Unicode escape | 304 | 304 | early error: a checker over the tree, not the grammar: not built | `language/expressions/arrow-function/dstr/syntax-error-ident-ref-break-escaped.js`<br>`language/expressions/class/async-gen-method/yield-as-identifier-reference-escaped.js`<br>`language/identifiers/val-in-via-escape-hex4.js` |
-| `accept/duplicate-bindings`: duplicate or conflicting declarations | 248 | 248 | early error: a checker over the tree, not the grammar: not built | `language/block-scope/syntax/redeclaration/async-function-name-redeclaration-attempt-with-async-function.js`<br>`language/block-scope/syntax/redeclaration/var-name-redeclaration-attempt-with-generator.js`<br>`language/statements/class/syntax/early-errors/class-definition-evaluation-block-duplicate-binding.js` |
+| `accept/duplicate-bindings`: duplicate or conflicting declarations | 251 | 251 | early error: a checker over the tree, not the grammar: not built | `language/block-scope/syntax/redeclaration/async-function-name-redeclaration-attempt-with-async-function.js`<br>`language/block-scope/syntax/redeclaration/var-name-redeclaration-attempt-with-let.js`<br>`language/statements/class/static-init-invalid-lex-var.js` |
 | `accept/regexp-pattern`: a regular expression's pattern or flags | 170 | 170 | early error: a checker over the tree, not the grammar: not built | `language/literals/regexp/early-err-arithmetic-modifiers-add-remove-i.js`<br>`language/literals/regexp/early-err-arithmetic-modifiers-should-not-unicode-case-fold-i.js`<br>`language/literals/regexp/named-groups/invalid-incomplete-groupname-2.js` |
 | `accept/super-new-target`: `super` and `new.target` outside their contexts | 154 | 154 | early error: a checker over the tree, not the grammar: not built | `language/expressions/assignment/target-cover-newtarget.js`<br>`language/expressions/class/elements/syntax/early-errors/grammar-special-meth-contains-super-private-method.js`<br>`language/statements/class/elements/nested-comp-name-init-err-contains-super.js` |
 | `accept/use-strict-with-non-simple-parameters`: "use strict" in a function with a non-simple parameter list | 110 | 110 | early error: a checker over the tree, not the grammar: not built | `language/expressions/arrow-function/array-destructuring-param-strict-body.js`<br>`language/expressions/class/gen-method-static/rest-param-strict-body.js`<br>`language/statements/async-function/rest-param-strict-body.js` |
@@ -134,11 +134,10 @@ run); where it does not, the rule is outside even its syntactic layer.
 
 | verdict | files |
 |---|---:|
-| grammar bug: fix | 511 |
+| grammar bug: fix | 167 |
 | needs a parameterised production the engine lacks (roadmap item 4) | 442 |
-| early error: a checker over the tree, not the grammar: not built | 1932 |
+| early error: a checker over the tree, not the grammar: not built | 1935 |
 
-- `accept/rest-element-shape` — `function f(...a = 1) {}`, `function f(...a,) {}`, `var [...a, b] = c`, `({...a,} = b)` in binding position: FunctionRestParameter and BindingRestElement are `... BindingIdentifier | ... BindingPattern`, last, with no Initializer and no comma after.
 - `accept/await-yield-identifier-reference` — IdentifierReference and LabelIdentifier are `[~Yield] yield` / `[~Await] await`, parameterised productions the engine has ([Await]/[Yield] families): `({await})` in an async function, `({yield})` in a generator, `yield: ;` in a generator, `await` in a class static block.
 - `accept/import-export-not-top-level` — `{ import v from "m"; }`, `function* g() { export default null; }`: ImportDeclaration and ExportDeclaration are ModuleItems, at a module's top level only, in no goal anywhere else. The grammar puts them in Decl, which every block reaches.
 - `accept/for-in-of-initializer` — `for (let x = 1 of y)`, `for (var [a] = 1 of y)`, `for (let x = 1 in o)`, `for (x = 1 in o)`: ForInOfStatement has no initializer; Annex B (B.3.5) adds only the sloppy `for (var BindingIdentifier Initializer in Expression)`.
@@ -148,6 +147,7 @@ run); where it does not, the rule is outside even its syntactic layer.
 - `accept/coalesce-mixed-with-logical` — `0 && 0 ?? true`, `a ?? b || c`: CoalesceExpression's operands are BitwiseORExpressions, so neither side may be a bare `&&` / `||`.
 - `accept/accessor-parameters` — `get x(a) {}`: a getter's parameter list is `( )`; a setter has exactly one PropertySetParameterList.
 - `accept/numeric-literal-lexical` — `1._5`, `1._e1`: the literal is the longest one (`1.`), and an IdentifierStart may not follow it; the token backs up to `1` and lexes `._5` as a member. Refusing the back-up makes these lex errors, after which the portable lexers' relex of an edit before the error keeps it (`x = 1._x;` with `.` inserted: edited rejects, fresh accepts): owed to the lexer lane.
+- `accept/spread-as-expression` — `var af = ...x => x;`, `...x;`: SpreadElement and `... AssignmentExpression` occur only in Arguments, ArrayLiteral and ObjectLiteral (PropertyDefinition), never as an expression of their own. The grammar lists `['...', $]` among the operand forms of every expression.
 - `accept/switch-statement-outside-clause` — `switch (x) { a = 2; case 0: }`: a CaseBlock holds CaseClauses and a DefaultClause only; the grammar's SwitchCase rule has a bare Stmt arm.
 - `accept/strict-mode` — Valid in sloppy mode, an error in strict code (reserved words `let` / `static` / `implements` / `yield` …, `with`, legacy octal literals and escapes, `delete x`, `eval` / `arguments` as targets or bindings, duplicate parameters, Annex B's `if (x) function f() {}`; class bodies are strict). Without a strict mode switch the grammar accepts the sloppy reading.
 - `accept/module-goal` — Valid in a script, an error in module code: `await` as an identifier, module code is strict, top-level `new.target` / `super`, import / export / `import.meta` in a Script. Without the script / module goal the grammar accepts the script reading.
@@ -205,7 +205,7 @@ means the pass must collect the names each scope (or class) declares.
 | `accept/private-names`: private names | 346 | scope | the private names each class declares, resolved through the enclosing classes (duplicates, getter / setter pairing, undeclared uses), plus `delete` of a private reference |
 | `accept/assignment-target`: an invalid assignment target, or a literal that does not cover an AssignmentPattern | 319 | tree | the left side of an assignment, an update or a for-in/of head: AssignmentTargetType, and the refinement of a literal to an AssignmentPattern |
 | `accept/escaped-keyword`: a keyword written with a Unicode escape | 304 | tree | an identifier token: its escape-decoded text against the reserved words, with the enclosing function kind for `await` / `yield` |
-| `accept/duplicate-bindings`: duplicate or conflicting declarations | 248 | scope | the declared names of every block, function, switch and module scope: LexicallyDeclaredNames against themselves and against VarDeclaredNames, and parameter names |
+| `accept/duplicate-bindings`: duplicate or conflicting declarations | 251 | scope | the declared names of every block, function, switch and module scope: LexicallyDeclaredNames against themselves and against VarDeclaredNames, and parameter names |
 | `accept/regexp-pattern`: a regular expression's pattern or flags | 170 | tree | a regular-expression token: its body against the Pattern grammar, its flags against the flag set |
 | `accept/super-new-target`: `super` and `new.target` outside their contexts | 154 | tree | a `super` / `new.target` node and its enclosing function and method kinds |
 | `accept/use-strict-with-non-simple-parameters`: "use strict" in a function with a non-simple parameter list | 110 | tree | a function node: its parameter list's shape and its body's directive prologue |
@@ -221,7 +221,7 @@ means the pass must collect the names each scope (or class) declares.
 | `accept/static-block-contexts`: `arguments`, `await` and `yield` in a class static block | 3 | tree | a class static block: does it contain `arguments` or an AwaitExpression outside a nested function |
 | `accept/cover-initialized-name`: a CoverInitializedName in an object literal | 1 | tree | an object literal not refined to an AssignmentPattern: does it contain a CoverInitializedName |
 
-Tree alone: 1338 files; scope analysis: 594 files. The strict-mode and Module-goal rules (`needs-parameter` above) are early errors too where they forbid a name or a statement; they are counted there because they need the goal and mode first.
+Tree alone: 1338 files; scope analysis: 597 files. The strict-mode and Module-goal rules (`needs-parameter` above) are early errors too where they forbid a name or a statement; they are counted there because they need the goal and mode first.
 
 ## Calibration: production parsers on the same files
 
@@ -234,9 +234,9 @@ declarations, labels, which tsc reports outside its parser; it includes TypeScri
 
 | parser | right | of 24677 | on the 20200 valid tests | on the 4477 parse-negative tests |
 |---|---:|---:|---:|---:|
-| `javascript.ts` (interpreter) | 21780 | 88.3% | 20188 (99.9%) | 1592 (35.6%) |
+| `javascript.ts` (interpreter) | 22121 | 89.6% | 20188 (99.9%) | 1933 (43.2%) |
 | acorn 8.16.0 | 24394 | 98.9% | 19926 (98.6%) | 4468 (99.8%) |
 | tsc 5.9.3 parser | 21391 | 86.7% | 20123 (99.6%) | 1268 (28.3%) |
 | tsc 5.9.3 parser + binder | 21829 | 88.5% | 19934 (98.7%) | 1895 (42.3%) |
 
-Of the 2885 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 2528, tsc's parser + binder 1901.
+Of the 2544 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 2187, tsc's parser + binder 1560.

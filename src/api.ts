@@ -353,6 +353,14 @@ class HolesNode {
   constructor(token: TokenRef, rule: RuleRef) { this.token = token; this.rule = rule; }
 }
 
+class TemplateStartNode {
+  // The one token a `template` token's match begins with (see `templateStart`). Lowers to the
+  // token's `ref` with `head` set and no hole rule.
+  readonly __kind = 'template-start' as const;
+  readonly token: TokenRef;
+  constructor(token: TokenRef) { this.token = token; }
+}
+
 class CookedNode {
   // A reference to a `template` token (bare or `withHoles`) whose pieces must each have a cooked
   // value (see `cooked`). Lowers to the reference's `ref` with `cooked` set.
@@ -388,7 +396,7 @@ class FieldNode {
   constructor(name: string, item: Element) { this.name = name; this.item = item; }
 }
 
-type Combinator = HolesNode | CookedNode | SepNode | OptNode | ManyNode | Many1Node | AltNode | NotNode | CtxNode | WhenNode | RelaxNode | CapExprNode | AtLevelNode | FieldNode;
+type Combinator = HolesNode | TemplateStartNode | CookedNode | SepNode | OptNode | ManyNode | Many1Node | AltNode | NotNode | CtxNode | WhenNode | RelaxNode | CapExprNode | AtLevelNode | FieldNode;
 
 /** A named alternative (see ArmNode). */
 export function arm(name: string, ...items: Element[]): ArmNode {
@@ -425,6 +433,17 @@ export function alt(...items: Alternative[]): AltNode {
 // TypeScript's Type rule is the template-literal type, whose holes are types.
 export function withHoles(token: TokenRef, rule: RuleRef): HolesNode {
   return new HolesNode(token, rule);
+}
+
+// The token a template of the template token `token` begins with: the whole literal when it has
+// no holes, else its head (up to and including the first `${`). It reads that one token and none
+// of the holes, so it tests what tsc's scanner-level checks test (isStartOfType,
+// canFollowTypeArgumentsInExpression: `NoSubstitutionTemplateLiteral | TemplateHead`), where a
+// bare reference would parse the whole template. Consuming only a head would leave its holes
+// unread, so it stands only where nothing is consumed: in a rule reached only through `not(…)`
+// (defineGrammar refuses it elsewhere).
+export function templateStart(token: TokenRef): TemplateStartNode {
+  return new TemplateStartNode(token);
 }
 
 // Reference the template token `ref` (bare, or `withHoles(token, rule)`) where the language gives
@@ -571,6 +590,12 @@ function toRuleExpr(el: Element, names: Lowering): RuleExpr {
     const tok = el.ref instanceof HolesNode ? el.ref.token : el.ref;
     if (!tok.opts.escapeValid) throw new Error(`cooked(${r.name}): the template token declares no \`escapeValid\` pattern, so a cooked value has nothing to check`);
     return { ...r, cooked: el.cooked };
+  }
+  if (el instanceof TemplateStartNode) {
+    const name = names.get(el.token);
+    if (!name) throw new Error('Token not registered in defineGrammar');
+    if (!el.token.opts.template) throw new Error(`templateStart(${name}): '${name}' is not a template token (it declares no \`template\` delimiters)`);
+    return { type: 'ref', name, head: true };
   }
   if (el instanceof HolesNode) {
     const name = names.get(el.token);
@@ -880,6 +905,35 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
     for (const c of inj.contribute) if (typeof c === 'string' && !tokens.some((t) => t.name === c) && !rules.some((r) => r.name === c)) throw new Error(`injection ${inj.scopeName}: '${c}' is not a declared rule or token`);
   }
   const grammar = { name: config.name, ...(config.displayName !== undefined ? { displayName: config.displayName } : {}), scopeName: config.scopeName, tokens, precs, ledPrecs: config.ledPrec, ...(config.params ? { params: config.params } : {}), ...(config.composeGt ? { composeGt: true as const } : {}), ...(config.composeLt ? { composeLt: true as const } : {}), ...(config.assignTargets ? { assignTargets: config.assignTargets } : {}), rules, entryRule, scopeOverrides, contextualScopes, markup: config.markup, elements: config.elements, ...(embeds ? { embeds } : {}), indent: config.indent, newline: config.newline, expressionRule: config.expression ? names.get(config.expression) : undefined, aliasScopes: config.aliasScopes, canonicalRepoNames: config.canonicalRepoNames, manifest: config.manifest, treeSitterConflicts: config.treeSitterConflicts, treeSitterContextualNames: config.treeSitterContextualNames };
+
+  // A `templateStart` reads one token of a template, so it stands only where nothing is consumed:
+  // inside a `not(…)`, or in a rule every reference to which is inside one or in another such rule.
+  {
+    const entryName = findEntryRule(grammar);
+    const consumedRefs = new Map<string, Set<string>>();   // rule -> the rules that reference it outside any not(…)
+    const heads: { rule: string; token: string }[] = [];
+    const walk = (owner: string, e: RuleExpr, looked: boolean): void => {
+      if (!e || typeof e !== 'object') return;
+      if (e.type === 'ref') {
+        if (e.head && !looked) heads.push({ rule: owner, token: e.name });
+        for (const n of [e.name, e.hole]) if (n !== undefined && !looked) { let s = consumedRefs.get(n); if (!s) consumedRefs.set(n, s = new Set()); s.add(owner); }
+        return;
+      }
+      if (e.type === 'not') { walk(owner, e.body, true); return; }
+      if ('body' in e && e.body) walk(owner, e.body as RuleExpr, looked);
+      if ('items' in e) (e.items as RuleExpr[]).forEach((x) => walk(owner, x, looked));
+      if (e.type === 'sep') walk(owner, e.element, looked);
+    };
+    rules.forEach((r) => walk(r.name, r.body, false));
+    // The rules reached only through lookaheads: every rule but the entry points, less (to a fixed
+    // point) each rule a consumed rule references outside a lookahead.
+    const lookedOnly = new Set<string>(rules.map((r) => r.name).filter((n) => n !== entryName && n !== grammar.expressionRule));
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const n of lookedOnly) if ([...consumedRefs.get(n) ?? []].some((f) => !lookedOnly.has(f))) { lookedOnly.delete(n); changed = true; }
+    }
+    for (const h of heads) if (!lookedOnly.has(h.rule)) throw new Error(`rule ${h.rule}: templateStart(${h.token}) reads one token of a template and leaves its holes unread, so it stands only inside a not(…) or in a rule reached only through one`);
+  }
 
   // Nullable NON-ENTRY rules are a definition error: the engine never returns an empty match for a
   // rule, so such a rule's empty case is unreachable and references to it fail silently where the

@@ -264,8 +264,13 @@ export {
 // (`({}).x`, `f({}.x)`, `x = @dec class {}`) is not restricted.
 export const expressionStatement = (Expr: Element) => [
   not(alt('{', 'function', 'class', '@', Decorator)), not(alt(['async', sameLine, 'function'], ['let', '['])),
-  field('first', Expr), many(field('comma', ','), field('rest', Expr)), asi(),
+  ...commaList(Expr), asi(),
 ];
+// Expression (13.16 `Expression : AssignmentExpression | Expression , AssignmentExpression`): a comma
+// list of AssignmentExpressions, each its own Pratt call. Most sites spell it inline (a statement, a
+// `with` object, a computed index); a template's `${…}` hole (13.2.8 `TemplateSpans : ${ Expression[+In] }`)
+// is parsed by a rule, so each grammar has it as the rule `Expression` and declares it as its expression.
+export const commaList = (Expr: Element) => [field('first', Expr), many(field('comma', ','), field('rest', Expr))];
 // An arrow's body (`ConciseBody : [lookahead ≠ {] ExpressionBody | { FunctionBody }`): after `=>`
 // a `{` begins the function body, never an object literal, so `() => { b() {} }.x` has no parse.
 export const conciseBody = (Block: Element, Expr: Element) => alt(arm('block', inCtx(Block)), arm('expression', not('{'), Expr));
@@ -578,6 +583,8 @@ const ClassHeritage = rule($ => classHeritageArms($, Expr, NewTarget,
 const NewTarget = rule($ => newTargetArms($, Expr, opt('(', sep(Expr, ','), ')'),
   { identGuard: notReservedJsExpr, Prop, fnExprArms: fnArms([opt(...bindingName)], Block), literals: [LegacyNumber] }));
 
+const Expression = rule(() => [commaList(Expr)]);
+
 const Expr = rule($ => [
   // The keyword-valued literals and `this` (reserved words, so the identifier below refuses
   // them: each is its own arm alone).
@@ -683,6 +690,13 @@ const Block = rule(() => [
 
 // ── Destructuring Patterns ──
 
+// A rest element is LAST in its list, with nothing after it, not even a `,` (restIsLast): FormalParameters
+// end `FormalParameterList , FunctionRestParameter` or are a FunctionRestParameter alone (no `,opt` after
+// it), ArrayBindingPattern ends `Elision? BindingRestElement? ]`, ObjectBindingPattern ends
+// `BindingRestProperty }`. Each list closes with its bracket or continues with `,`, so `not(',')` after
+// the rest is exactly "the list closes here": `(...a, b)`, `(...a,)`, `[...a, b]`, `{...a, b}` have no
+// parse. A BindingRestElement has no Initializer (`(...a = 1)`). typescript.ts keeps tsc's parser's
+// reading (the checker reports these there).
 const BindingProperty = rule(() => [
   // `name: elem` — the KEY is a PropertyName, so a reserved word is allowed here
   // (`{ while: y }`); the bound name inside `elem` is guarded by BindingElement.
@@ -691,7 +705,7 @@ const BindingProperty = rule(() => [
   // so a reserved word is invalid (`{ while }`, `{ class }`).
   arm('shorthand', ...bindingName, opt('=', field('value', Expr))),
   arm('pair', field('key', alt(String_, Number_, HexNumber, OctalNumber, BinaryNumber, BigInt_, LegacyNumber, arm('computed', field('bracket', '['), field('expr', Expr), field('bracketClose', ']')))), ':', field('value', BindingElement)),  // "s"/0/0x1/1n/[e]: elem (a LiteralPropertyName or a ComputedPropertyName)
-  arm('rest', field('ellipsis', '...'), field('argument', alt(bindingIdentifier, BindingPattern))),    // ...rest | ...{ a }
+  arm('rest', field('ellipsis', '...'), field('argument', alt(bindingIdentifier, BindingPattern)), not(',')),    // ...rest | ...{ a }; last (restIsLast)
 ]);
 
 const BindingElement = rule(() => [
@@ -700,7 +714,7 @@ const BindingElement = rule(() => [
 
 const ArrayBindingElement = rule(() => [
   BindingElement,
-  arm('rest', field('ellipsis', '...'), field('argument', alt(bindingIdentifier, BindingPattern))),    // [...rest] | [...{ a }]
+  arm('rest', field('ellipsis', '...'), field('argument', alt(bindingIdentifier, BindingPattern)), not(',')),    // [...rest] | [...{ a }]; last (restIsLast)
 ]);
 
 const BindingPattern = rule(() => [
@@ -725,7 +739,7 @@ const ForBinding = rule(() => forBindingArms(BindingPattern, Expr));
 const Param = rule(() => {
   const body = alt(
     arm('single', field('name', alt(bindingIdentifier, BindingPattern)), opt('=', field('value', Expr))),
-    arm('rest', field('ellipsis', '...'), field('name', alt(bindingIdentifier, BindingPattern)), opt('=', field('value', Expr))),   // rest (an initializer is a CHECKER error in tsc, not a parse error)
+    arm('rest', field('ellipsis', '...'), field('name', alt(bindingIdentifier, BindingPattern)), not(',')),   // FunctionRestParameter: no Initializer, last (restIsLast)
   );
   return [
     arm('plain', opt(field('decorator', DecoratorExpr)), field('binding', body)),
@@ -1129,7 +1143,7 @@ export default defineGrammar({
 
   rules: {
     DecoratorExpr,
-    Expr, Prop, MemberName, NewTarget, ClassHeritage,
+    Expr, Expression, Prop, MemberName, NewTarget, ClassHeritage,
     Statement, Stmt, Block,
     BindingProperty, BindingElement, ArrayBindingElement, BindingPattern,
     Binding, ForBinding, Param, CatchParameter, ForHead, ForAwaitHead, SwitchCase,
@@ -1142,7 +1156,8 @@ export default defineGrammar({
   canonicalRepoNames: jsBaseCanonical,
 
   entry: Program,
-  // The expression rule — lets gen-textmate derive a `#expression` sub-grammar (used by
-  // expression-only embeds like Vue's `{{ }}`, where statements are invalid).
-  expression: Expr,
+  // The expression rule (ECMAScript's Expression, a comma list): it parses a template's `${…}`
+  // holes, and lets gen-textmate derive a `#expression` sub-grammar (used by expression-only embeds
+  // like Vue's `{{ }}`, where statements are invalid).
+  expression: Expression,
 });

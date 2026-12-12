@@ -149,6 +149,19 @@ const RESERVED_EXPRS = {
     'var [...x = a] = a;', 'for (var [...x = a] of b);',
   ],
 };
+// A binding rest element is last in its list, nothing follows it (not even `,`), and a rest parameter
+// has no initializer (javascript.ts, restIsLast; test262's rest-not-final / rest-params-trailing-comma /
+// dflt-params-rest files). JavaScript only: tsc's parser accepts these and its checker reports them.
+const JS_REST_LAST = {
+  // No accept rows: the valid rest forms are in the lists already (`var [a, ...b] = c;`) and in test262's
+  // valid files. An accept row redraws the recovery gate's mutants; five such rows drew the mutant
+  // `class C {}\ndo [0] while  (  x  ) `, whose TS-target recovery repairs to a text that does not parse
+  // (P10; on master too: lane t262 job 49017634650). Owed to the recovery lane.
+  reject: [
+    'function f(...a, b) {}', 'function f(...a,) {}', 'function f(...a = 1) {}', '(...a,) => a;', 'async (...a, b) => a;',
+    'class C { m(...a,) {} }', 'var [...a, b] = c;', 'var [...a,] = c;', 'f = ([...[a], b]) => a;', 'var { ...a, b } = c;', 'var { ...a, } = c;',
+  ],
+};
 // `export` takes a declaration (16.2.3), never another statement, in both grammars
 // (`exportDeclaration`); TypeScript's also takes `using`, as tsc's parser does.
 // JavaScript decorators (the decorators proposal): a DecoratorList belongs to a class, a
@@ -180,6 +193,21 @@ const TEMPLATE_STEPS = {
       '@x`a` class C {}', 'a?.`x`;', '@x.y`a${b}` class C {}', '@x`a${b}`.y class C {}', 'a?.b`x${y}`;', 'a?.`x${y}`();',
       'x = @d`${a}` class {};', 'a!?.`x${y}`;'],
     reject: ['a?.`x${`;', '@x`a${}` class C {}', 'a?.`x${y`;', 'new a?.`x${y}`;', '@x`a${b` class C {}', '@x`${}` class C {}'],
+  },
+};
+// A template's hole is an Expression (ECMAScript 13.2.8 `TemplateSpans : ${ Expression[+In] } …`), so a
+// comma list stands in it unparenthesised, in every position a template stands (an argument, a tagged or
+// nested template, a for-init where `in` is otherwise excluded); TypeScript's template literal TYPE holds
+// one Type, so a comma there has no parse (tsc 5.9.3).
+const TEMPLATE_HOLES = {
+  js: {
+    accept: ['x = `${a, b}`;', '`${a, b}`;', 'f(`${a, b}`, c);', 'x = `a${a, b, c}b${d, e}c`;', 'x = tag`${a, b}`;',
+      'x = `${`${a, b}`, c}`;', 'x = `${a = 1, () => b}`;', 'function f(a = `${b, c}`) {}', 'for (x = `${a, b in c}`;;);'],
+    reject: ['x = `${a,}`;', 'x = `${,a}`;', 'x = `${a, }`;', 'f(`${a,`);'],
+  },
+  ts: {
+    accept: ['x = f<T>`${a, b}`;', 'x = `${a as B, c}`;', 'x = `${<T>a, b}`;', 'x = `${a!, b satisfies C}`;'],
+    reject: ['type T = `${A, B}`;', 'let x: `a${A, B}b`;', 'type T = A extends `${infer U, V}` ? 1 : 2;'],
   },
 };
 // A template's escapes (ECMAScript 13.15 / 12.9.6; TypeScript-only rows: tsc 5.9.3's parser): an
@@ -419,7 +447,8 @@ const TS_TYPE_ASSERTION = {
 };
 // TypeScript type forms tsc's parser rejects (each reject is a tsc syntax error, each accept tsc
 // parses): a function / constructor type is no union or intersection constituent and no type
-// operator's operand.
+// operator's operand; `keyof` / `unique` / `readonly` / `infer` are operators in a type, never a
+// type name, and an operator's operand begins no `|` / `&`.
 const TS_TYPE_LIMITS = {
   accept: ['type T = A | (() => B);', 'type T = () => A | B;', 'type T = | (() => A);', 'type T = A extends () => B ? C : D;', 'type T = A extends B ? C : () => D;',
     'type T = A extends new () => B ? C : D;', 'let f = x as () => void;', 'type T = keyof A | keyof B;', 'type T = readonly A[] | B;', 'type T = | A | B;',
@@ -429,14 +458,19 @@ const TS_TYPE_LIMITS = {
     'type T = A extends `${B extends C ? D : E}` ? F : G;', 'type T = A extends `a${B extends C ? D : E}b${infer U extends X ? Y : Z}` ? F : G;',
     'type T = A extends infer U extends B ? C : D;', 'type T = A extends [infer U extends B ? C : D] ? E : F;', 'type T = A extends infer U extends string ? U : never;',
     'type T = A extends (x = `${y as (B extends C ? D : E)}`) => F ? G : H;',
-    // TypeStart reads a template with expression holes, so `S ? \`${A extends P ? B : C}\`` first takes
-    // the `?` as a postfix nullable; the conditional's re-bind gives it back (tsc: compiler/recursiveConditionalCrash3.ts)
+    // a template after `T ?` is a type start by its first token alone (tsc's isStartOfType), whatever its holes hold
+    // (tsc: compiler/recursiveConditionalCrash3.ts); an infer constraint has no conditional re-bind to fall back on
     'type T = K extends S ? `${A extends P ? B : C}` : never;', 'type T = K extends S ? P extends S ? `${K}${"" extends P ? "" : "."}${P}` : never : never;',
+    'type T = A extends [infer U extends B ? `${keyof F}` : G] ? 1 : 2;', 'type T = (infer U extends B ? `${F[]}` : G);', 'type T = A extends X<infer U extends B ? `a${infer V}` : G> ? 1 : 2;',
     // a line break after `extends`, before `?` or inside an infer constraint is no line break before a conditional's `extends`
-    'type T = A extends\n  B ? C : D;', 'let x: A extends B\n? C : D;', 'type T = A extends infer U\nextends B ? C : D;', 'function f<T\nextends U>() {}'],
+    'type T = A extends\n  B ? C : D;', 'let x: A extends B\n? C : D;', 'type T = A extends infer U\nextends B ? C : D;', 'function f<T\nextends U>() {}',
+    'type T = A.keyof | B.infer;', 'type T = keyof [];', 'type T = readonly unique symbol[];', 'let keyof = 1, infer = keyof;', 'type T = [readonly?: A, unique: B];'],
   reject: ['type T = A | () => B;', 'type T = A & () => B;', 'type T = | () => B;', 'type T = & new () => B;', 'type T = A | abstract new () => B;',
     'type T = A | <X>() => B;', 'type T = keyof () => B;',
     'type T = readonly new () => B;', 'type T = keyof (A) => B;',
+    'type T = keyof;', 'type T = A | unique;', 'type T = A extends readonly ? B : C;', 'let x: infer;', 'type T = keyof | A;', 'type T = readonly & A;',
+    'type T = unique | A;', 'type T = A<infer>;',
+    'type T = A extends [infer U extends B ? `${keyof F}`] ? 1 : 2;', 'type T = [A? `${keyof B}`];',
     // tsc's DisallowConditionalTypes context (noCondType): no conditional type in a conditional's
     // `extends` type or an `infer` constraint, except inside brackets, braces, type arguments, a
     // return type and a template type's holes.
@@ -927,7 +961,7 @@ export const CASES: Case[] = [
       'for (a in b) { d = c in e; }',
       'new a.b();', '((((x))));',
       ...CAP_PROPAGATION.accept, ...NO_IN_HEADS.accept.filter((c) => !NO_IN_HEADS.nonLhsLeft.includes(c)), ...NO_IN_HEADS.jsLhsLeft, ...FOR_HEADS.accept, ...RESERVED_EXPRS.accept, ...CALL_ARGS.accept, ...EXPORT_DECLS.accept,
-      ...CTX_CASES.javascript.accept, ...JS_DECORATORS.accept, ...TEMPLATE_STEPS.js.accept, ...TEMPLATE_ESCAPES.js.accept, ...JS_MODULES.accept, ...TRY_STATEMENTS.accept,
+      ...CTX_CASES.javascript.accept, ...JS_DECORATORS.accept, ...TEMPLATE_STEPS.js.accept, ...TEMPLATE_HOLES.js.accept, ...TEMPLATE_ESCAPES.js.accept, ...JS_MODULES.accept, ...TRY_STATEMENTS.accept,
       // An assignment / update operand needs only a LeftHandSideExpression's shape; target validity is a consumer's.
       '-x++;', '(a) = 1;', 'a = b = c;', '1 = 2;', '1++;', '++1;', 'f() = 1;', 'f()++;', '++f();', 'this = 1;',
       '(a + b) = c;', '(a, b) = 1;', 'a?.b = 1;', 'a?.b++;', '[a + b] = c;', '({a: 1} = c);', 'new.target = 1;',
@@ -988,7 +1022,7 @@ export const CASES: Case[] = [
       '@dec class {}.x;', '@dec class C {}.x;', 'class C {}.name;', 'let[0] = 1;', '(async\nfunction f() {});',
       // a HashbangComment begins the text only (start()), never a later line
       '//\n#!x', 'a;\n#!x',
-      ...JS_DECORATORS.reject, ...JS_MODULES.reject, ...TRY_STATEMENTS.reject,
+      ...JS_DECORATORS.reject, ...JS_MODULES.reject, ...TRY_STATEMENTS.reject, ...JS_REST_LAST.reject,
       // ... so no parameter list takes a reserved word as a name, `this` included (a `this`
       // parameter is TypeScript's).
       'function f(in) {}', 'function f(if, b) {}', 'x = function (a, while) {};', 'class C { m(in) {} }', 'x = { m(class) {} };',
@@ -1014,7 +1048,7 @@ export const CASES: Case[] = [
       'x\n++;', 'x\n--', '(x\n++);', 'a = [x\n++];', 'x\n++\n-y;', 'x\n++\ny++;', 'x\n++ ++y;', 'class C { p = x\n++ }', 'class C { p = x\n++\ny }',
       'for (a = (x in b)) c;',
       'new a?.b;', ...CAP_PROPAGATION.reject, ...NO_IN_HEADS.reject, ...NO_IN_HEADS.nonLhsLeft, ...NO_IN_HEADS.jsNonLhsLeft, ...FOR_HEADS.reject, ...RESERVED_EXPRS.reject, ...CALL_ARGS.reject, ...EXPORT_DECLS.reject,
-      ...CTX_CASES.javascript.reject, ...TEMPLATE_STEPS.js.reject, ...TEMPLATE_ESCAPES.js.reject,
+      ...CTX_CASES.javascript.reject, ...TEMPLATE_STEPS.js.reject, ...TEMPLATE_HOLES.js.reject, ...TEMPLATE_ESCAPES.js.reject,
       // An assignment / update operand (prefix ++/-- included) without a LeftHandSideExpression's shape has no parse.
       'a + b = c;', 'a++ = 1;', '-a = 1;', '++ -x;', '++x++;', '++ ++x;',
       // … wherever the expression is optional or repeated: a refused operand is not skipped.
@@ -1046,7 +1080,7 @@ export const CASES: Case[] = [
       'x = `${a}` / 2 / 3;', 'x = `a${b}c${d}` / e / f;',
       'x = a.new / 2 / 3;', 'x = a.default / b / c;', 'x = a?.typeof / 2 / 3;', 'x = a.return / 2 / 3;', 'class C { #x = 1; m() { return this.#x / 2 / 3; } }',
       'function f() { return /re/.test(x); }', 'x = typeof /re/;', 'switch (a) { case /re/: break; }',
-      ...CTX_CASES.typescript.accept, ...TS_DECORATORS.accept, ...TEMPLATE_STEPS.ts.accept, ...TEMPLATE_ESCAPES.ts.accept, ...TS_MEMBER_DECORATORS.accept, ...TS_MODULES.accept, ...TRY_STATEMENTS.accept, ...TS_TRY.accept, ...TS_TYPE_ASSERTION.accept, ...TS_TYPE_LIMITS.accept,
+      ...CTX_CASES.typescript.accept, ...TS_DECORATORS.accept, ...TEMPLATE_STEPS.ts.accept, ...TEMPLATE_HOLES.js.accept, ...TEMPLATE_HOLES.ts.accept, ...TEMPLATE_ESCAPES.ts.accept, ...TS_MEMBER_DECORATORS.accept, ...TS_MODULES.accept, ...TRY_STATEMENTS.accept, ...TS_TRY.accept, ...TS_TYPE_ASSERTION.accept, ...TS_TYPE_LIMITS.accept,
       // A class heritage is a LeftHandSideExpression (see the JavaScript cases).
       'f(class extends (a, b) {});', 'f(class extends a[0] {});', 'f(class extends a`t` {});', 'f(class extends a?.b() {});',
       // `return` takes an expression only on its own line (a restricted production), so a
@@ -1243,7 +1277,7 @@ export const CASES: Case[] = [
     reject: ['a = `${b}\\', 'interface {}', 'const x: = 1;', 'enum {}', 'a + ;',
       'type A = keyof void.x;', 'type A = keyof null.x;',   // `(keyof void).x`: the atom closed the tail (tsc: ';' expected)
       'type T = | | A;', 'type T = A | | B;', 'type T = A & | B;', 'type T = & & A;', 'type T = & | A;', 'f<| | A>();', 'let x: [| | A];',
-      'const f = <>() => 1;', 'const f = async <>(a) => 1;', 'const f = <in T>() => 1;', 'f(<in out T>(a) => a);', ...REBIND.ts.reject, 'let x = f<T>.x;', 'new a?.b;', ...CAP_PROPAGATION.reject, ...NO_IN_HEADS.reject, ...FOR_HEADS.reject, ...RESERVED_EXPRS.reject, ...CALL_ARGS.reject, ...EXPORT_DECLS.reject, ...CTX_CASES.typescript.reject, ...TS_DECORATORS.reject, ...TEMPLATE_STEPS.ts.reject, ...TEMPLATE_ESCAPES.ts.reject, ...TS_MEMBER_DECORATORS.reject, ...TS_MODULES.reject, ...TRY_STATEMENTS.reject, ...TS_TRY.reject, ...TS_TYPE_ASSERTION.reject, ...TS_TYPE_LIMITS.reject, 'for (var a!: T;;);', 'for (let a!: T of b);',
+      'const f = <>() => 1;', 'const f = async <>(a) => 1;', 'const f = <in T>() => 1;', 'f(<in out T>(a) => a);', ...REBIND.ts.reject, 'let x = f<T>.x;', 'new a?.b;', ...CAP_PROPAGATION.reject, ...NO_IN_HEADS.reject, ...FOR_HEADS.reject, ...RESERVED_EXPRS.reject, ...CALL_ARGS.reject, ...EXPORT_DECLS.reject, ...CTX_CASES.typescript.reject, ...TS_DECORATORS.reject, ...TEMPLATE_STEPS.ts.reject, ...TEMPLATE_HOLES.js.reject, ...TEMPLATE_HOLES.ts.reject, ...TEMPLATE_ESCAPES.ts.reject, ...TS_MEMBER_DECORATORS.reject, ...TS_MODULES.reject, ...TRY_STATEMENTS.reject, ...TS_TRY.reject, ...TS_TYPE_ASSERTION.reject, ...TS_TYPE_LIMITS.reject, 'for (var a!: T;;);', 'for (let a!: T of b);',
       '{ a: 1 }.x;', '{} .b;', '{}\n.b;', '{} = b;', '{ function () {} }', 'if (a) {} = b;', 'L: {}.x;', 'do {}\n(x)\nwhile (y)',
       '{ b(); }.x;', '{ static x }.y;', '{ static x }', '@dec class {}.x;', '@dec class C {}.x;', 'class C {}.name;',
       'let[0] = 1;', '(async\nfunction f() {});',

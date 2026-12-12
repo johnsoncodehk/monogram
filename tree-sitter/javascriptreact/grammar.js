@@ -193,6 +193,8 @@ module.exports = grammar({
       seq(repeat($.decorator_expr), "class", optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}")
     ),
 
+    expression: $ => seq($.expr, repeat(seq(",", $.expr))),
+
     prop: $ => choice(seq("...", $.expr), seq(choice("get", "set"), $.member_name, "(", optional(optional(seq($.param, repeat(seq(",", $.param)), optional(",")))), ")", $.block), seq("async", "*", $.member_name, "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("async", $.member_name, "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("*", $.member_name, "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq($.member_name, "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq($.member_name, ":", $.expr), seq("[", $.expr, repeat1(seq(",", $.expr)), "]", ":", $.expr), seq(choice(reserved("reserved_1", $.ident), $._names_1), choice(seq("=", $.expr), blank()))),
 
     member_name: $ => choice(choice(reserved("unreserved", $.ident), $._names_2), $.private_field, $.string, $.number, $.hex_number, $.octal_number, $.binary_number, $.big_int, $.legacy_number, seq("[", $.expr, "]")),
@@ -219,7 +221,7 @@ module.exports = grammar({
 
     for_binding: $ => seq(choice(choice(reserved("reserved_1", $.ident), $._names_4), $.binding_pattern), optional(seq("=", $.expr))),
 
-    param: $ => seq(optional($.decorator_expr), choice(seq(choice(choice(reserved("reserved_1", $.ident), $._names_1), $.binding_pattern), optional(seq("=", $.expr))), seq("...", choice(choice(reserved("reserved_1", $.ident), $._names_1), $.binding_pattern), optional(seq("=", $.expr))))),
+    param: $ => seq(optional($.decorator_expr), choice(seq(choice(choice(reserved("reserved_1", $.ident), $._names_1), $.binding_pattern), optional(seq("=", $.expr))), seq("...", choice(choice(reserved("reserved_1", $.ident), $._names_1), $.binding_pattern)))),
 
     catch_parameter: $ => choice(reserved("reserved_1", $.ident), $.binding_pattern),
 
@@ -299,7 +301,7 @@ module.exports = grammar({
       "`"
     ),
 
-    template_substitution: $ => seq("${", $.expr, "}"),
+    template_substitution: $ => seq("${", $.expression, "}"),
 
     _names_1: $ => prec.dynamic(-1, alias(choice("accessor", "async", "await", "constructor", "get", "let", "of", "set", "static", "using", "yield"), $.ident)),
 

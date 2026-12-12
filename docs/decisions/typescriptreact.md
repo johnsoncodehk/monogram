@@ -11,8 +11,8 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | rule alternatives | 25 | 6 | 4 | 0 | 15 | 19 |
 | NUD arms | 5 | 0 | 0 | 0 | 5 | 5 |
 | LED connectors | 5 | 3 | 0 | 2 | 0 | 4 |
-| inline choice | 492 | 215 | 0 | 277 | 0 | 274 |
-| star | 145 | 136 | 0 | 9 | 0 | 47 |
+| inline choice | 493 | 215 | 0 | 278 | 0 | 274 |
+| star | 146 | 137 | 0 | 9 | 0 | 48 |
 | opt | 318 | 275 | 0 | 43 | 0 | 140 |
 | sep | 131 | 19 | 0 | 112 | 0 | 0 |
 
@@ -64,6 +64,10 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `<`: two tokens: committed to seq (#7) (takes a mark: it can fail after `alt(TypeParams '(' \| '(' !(many(alt(… \|…`)
   - `[`: one token: committed to bracket (#9) (takes a mark: it can fail after `'['`)
   - `abstract`, `new`: two tokens: committed to ident (#0), unless abstract (#8) admits the token (then the frame)
+  - `infer`: one token: committed to infer (#12) (takes a mark: it can fail after `'infer'`)
+  - `keyof`: one token: committed to keyof (#3) (takes a mark: it can fail after `'keyof'`)
+  - `readonly`: one token: committed to readonly (#5) (takes a mark: it can fail after `'readonly'`)
+  - `unique`: one token: committed to unique (#26) (takes a mark: it can fail after `'unique'`)
   - `\|`: one token: committed to pipe (#1) (takes a mark: it can fail after `'\|'`)
   - <Ident>: one token: committed to ident (#0)
   - <HexNumber>: one token: committed to hexNumber (#15)
@@ -75,7 +79,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <Template>: one token: committed to template (#28)
   - <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <Regex>, <Decorator>, <PrivateField>, <$templateMiddle> and 2 more: no candidate, the list fails
   - two tokens (SECOND): seq (#7) only before ')'|'...'|'>'|'@'|'@new'|'['|…19; abstract (#8) only before '('|'<'|'new'
-  - longest match: a candidate frame (a mark per new best) at `?`, `asserts`, `false`, `function`, `import`, `infer`, `keyof`, `null` and 8 more, the keys above where an `unless` candidate admits the token, every token of a kind no case names, over ident (#0), keyof (#3), typeof_ (#4), readonly (#5), paren (#6), seq (#7) and 17 more
+  - longest match: a candidate frame (a mark per new best) at `?`, `asserts`, `false`, `function`, `import`, `null`, `this`, `true` and 4 more, the keys above where an `unless` candidate admits the token, every token of a kind no case names, over ident (#0), typeof_ (#4), paren (#6), seq (#7), abstract (#8), brace (#10) and 13 more
 - Type LED (8 connectors, 0 binary operators):
   - `<`: one token: led_lt (takes a builder checkpoint: led_lt: it can fail after `sep(Type, ',')`)
   - `[`: by attempt, in order: led_bracket, led_bracket2 (takes a builder checkpoint: led_bracket2: it can fail after `Type`)
@@ -353,6 +357,10 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - Expr LED / led_optChain: `sep(Type, ',')`: by attempt
 - Expr LED / led_optChain: `sep(Expr, ',')`: by attempt
 - Expr LED / led_bracket: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
+
+### Expression
+
+- Expression: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 
 ### Prop
 
@@ -1268,6 +1276,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - two tokens (SECOND): dash (#1) only before BigInt|BinaryNumber|HexNumber|Number|OctalNumber; paren (#2) only before '!'|'&'|'('|')'|'*'|'-'|…31
 - one token, no mark: 1 inline choice
 - TypeStart / seq: `alt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident \| 'void…`: by attempt
+- TypeStart / seq: `alt(Template \| $templateHead)`: by attempt
 - TypeStart / paren: `alt(')' \| PrivateField \| '@' \| Decorator \| 'const' \| 'd…`: by attempt
 
 ### JSXTagName

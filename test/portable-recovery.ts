@@ -144,7 +144,11 @@ const RECOVERY_SINGLE_RECORD: Record<string, [number, number]> = {
 // `async function f() { (() @ => {}); await y; }`; ts: `x = (a  () => 1) || y;`, `type Ctor = new (x: number => Foo;` (in a
 // longer text); trees in the landing message. Primary error position and message: unchanged on the 919 rejected ts-repo and
 // 1,376 rejected test262 files; typescript, go and rust alike.
-  javascript: [365, 557], typescript: [770, 1229], calc: [25, 29], cappedcalc: [20, 20], envspec: [11, 15], envtpl: [4, 6],
+// javascript 365/557 -> 372/581, typescript 770/1229 -> 845/1340 (land/template-hole-comma: a hole is an Expression): the new
+// TEMPLATE_HOLES accept rows redraw the mutants; with those rows left out of the draw the branch measures 365/557 and 810/1283,
+// exactly master a2cbfec1's own measures (typescript's 810/1283 was above its record already), on typescript, go and rust alike
+// (lane job 49009239048).
+  javascript: [372, 581], typescript: [845, 1340], calc: [25, 29], cappedcalc: [20, 20], envspec: [11, 15], envtpl: [4, 6],
 // vuetpl 10/34 -> 10/35 (land/directive-modifier-bracket: a modifier is one token after an inner `.`): the new accept
 // rows redraw the mutants: one more one-token mutant, the SINGLE count the same (typescript, go and rust alike).
 // vuetpl 10/35 -> 16/56, vuesfc 2/10 -> 4/15 (land/inert-portable: the fixtures declare `v-pre`, test/inert-cases.ts): the
@@ -406,10 +410,11 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
     });
     const scale = SCALE_CASES[c.grammar] ?? [];
     if (scale.length) r.total(scale.map(([, src]) => src)).forEach((t, j) => {
-      const [what, src, att, nd, k] = scale[j]!, toks = tokenize(src).length, perTok = t.steps / (toks + 1);
+      const [what, src, att, nd, k, sk] = scale[j]!, toks = tokenize(src).length, perTok = t.steps / (toks + 1), scanTok = t.scanned / (toks + 1);
       const top = t.cst === undefined ? [] : (JSON.parse(t.cst) as CstNode).children ?? [];
-      console.log(`  ${c.grammar}/${r.label}: scale ${what} (${toks} tokens): ${t.attempts} attempts, ${t.errors.length} diagnostics, ${t.steps} steps = ${perTok.toFixed(3)} per token (record ${k}; the gate's bound ${INTERP_K * t.attempts * portableIR(grammar).rules.length})`);
-      if (t.attempts !== att || t.errors.length !== nd || perTok > k || top.some((x) => x.rule === '$error')) bad.push(`scale ${what}: ${t.attempts} attempts, ${t.errors.length} diagnostics, ${perTok.toFixed(3)} steps per token${top.some((x) => x.rule === '$error') ? ', a top-level $error' : ''}; pinned ${att}, ${nd}, at most ${k}`);
+      const scanOver = sk !== undefined && scanTok > sk;
+      console.log(`  ${c.grammar}/${r.label}: scale ${what} (${toks} tokens): ${t.attempts} attempts, ${t.errors.length} diagnostics, ${t.steps} steps = ${perTok.toFixed(3)} per token (record ${k}; the gate's bound ${INTERP_K * t.attempts * portableIR(grammar).rules.length}); ${t.scanned} records scanned = ${scanTok.toFixed(3)} per token${sk === undefined ? '' : ` (bound ${sk})`}`);
+      if (t.attempts !== att || t.errors.length !== nd || perTok > k || scanOver || top.some((x) => x.rule === '$error')) bad.push(`scale ${what}: ${t.attempts} attempts, ${t.errors.length} diagnostics, ${perTok.toFixed(3)} steps per token, ${scanTok.toFixed(3)} records scanned per token${top.some((x) => x.rule === '$error') ? ', a top-level $error' : ''}; pinned ${att}, ${nd}, at most ${k}${sk === undefined ? '' : ` and ${sk}`}`);
     });
     const sc = SINGLE_CASES[c.grammar] ?? [];
     if (sc.length) r.total(sc.map(([src]) => src)).forEach((t, j) => {
@@ -642,7 +647,22 @@ const REPAIR_CASES: Record<string, [string, [number, number, string][]][]> = {
 // on land/tag-scoped-repair, every target alike), which lies far under the gate's bound INTERP_K x attempts x rules;
 // none of them may end in a top-level `$error`. The depth of the unclosed shape is one every target parses without
 // exhausting its native stack (the TS target's recovery overflows between 100 and 200 levels: owed, docs/REGIONS.md).
-const SCALE_CASES: Record<string, [string, string, number, number, number][]> = {
+const SCALE_CASES: Record<string, [string, string, number, number, number, number?][]> = {
+  // Many repairs (scanbase NOTES.md): [..., records the window scans walk per token]. One scan bound for n = 256 and
+  // n = 1,024, so their work per token stays flat: a scan that walks every repair of the parse so far again (before the
+  // scan base, at master 7ed99c0a: callParen 578 / 2,306 per token, brace 809,828 / 3,840,359) fails at once.
+  // Measured on land/recovery-scan-base after master 7ed99c0a, TS and Go alike (Rust: brace steps and scans 11% lower).
+  // brace (the missing `}`, recovery-family.ts riAttempts "one kept bar per chain"): a scope takes at most 4 attempts and
+  // steps per token stay flat (30.9 at both n; 36.5 at f3fb7772). From cecda30f to land/recovery-missing-brace-steps
+  // every kept extent placed a bar: each copy's kept bar let the block take in the next copy, so every scope ran 34
+  // attempts over up to 32 copies (3,589 / 3,934 steps per token, 7,717 / 33,829 attempts): a chain of kept bars
+  // fails these pins at once.
+  javascript: [
+    ['callParen 256', 'f(a, b;\n'.repeat(256), 512, 256, 9.7, 10.1],
+    ['callParen 1024', 'f(a, b;\n'.repeat(1024), 2048, 1024, 9.7, 10.1],
+    ['brace 256', 'g(() => { x; );\n'.repeat(256), 514, 1151, 31, 168],
+    ['brace 1024', 'g(() => { x; );\n'.repeat(1024), 2050, 4607, 31, 168],
+  ],
   html: [
     ['stray', '<div>' + 'x</i>'.repeat(340) + '</div>', 2, 340, 1.42],
     // unclosed 3 -> 2 attempts, 17.06 -> 10.53 (land/recovery-bar-at-failure): the first bar goes to the strict parse's
