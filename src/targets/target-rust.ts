@@ -4534,6 +4534,8 @@ ${ir.container ? `    fn en_mk(&mut self, op: isize) -> bool { match op { ${mkOp
     fn en_mk_at(&self, i: isize) -> isize { self.mks[i as usize] as isize }
     fn en_mk_is(&self, a: isize, b: isize) -> bool { let (o, t) = (self.p.toks[a as usize], self.p.toks[b as usize]); ${shared.markupFn('same')}(self.p.src, o.off as isize, o.end as isize, t.off as isize, t.end as isize) }
 ` : ''}    fn en_tick(&mut self) { self.steps += 1; }
+    fn en_steps(&self) -> isize { self.steps as isize }
+    fn en_steps_set(&mut self, n: isize) { self.steps = n as usize; }
     fn en_scan(&mut self) { self.scanned += 1; }
 ${hasRebind(ir) ? `    // The re-bind (rebind-family.ts): the parser's marks and token read; the capped operand interpreted.
     fn rb_mark(&mut self) -> (isize, isize, isize, isize) { self.p.rb_mark() }

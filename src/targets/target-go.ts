@@ -4225,6 +4225,8 @@ func (rv *${RV}) enSetSt(k, v int) {
 	}
 }
 func (rv *${RV}) enTick() { rv.steps++ }
+func (rv *${RV}) enSteps() int { return rv.steps }
+func (rv *${RV}) enStepsSet(n int) { rv.steps = n }
 func (rv *${RV}) enScan() { rv.scanned++ }
 ${ir.container ? `func (rv *${RV}) enMk(op int) bool {
 \tswitch op {
