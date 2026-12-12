@@ -352,15 +352,18 @@ export const bindingName = [notReserved, field('name', Ident)];
 // [~Using]). `for (using of of …)` has no parse tree: the `using` declaration is suppressed by the
 // spec's `[lookahead ≠ using of]` and `using` as an identifier then fails, so the guard is that
 // triple; `for (using of ;…)` (a binding named `of`) and `for (await using of of …)` stay valid.
-// `id`: the grammar's BindingIdentifier (JavaScript's refuses the context's operator words).
-export const forBindingArms = (BindingPattern: Element, Expr: Element, annotation: Element[] = [], id: Element[] = bindingIdentifier) => [
-  [field('name', alt(id, BindingPattern)), ...annotation, opt('=', noInCtx(field('value', Expr)))],
+// `afterValue`: what may follow an initializer (JavaScript's: see its ForBinding); `id`: the grammar's
+// BindingIdentifier (JavaScript's refuses the context's operator words).
+export const forBindingArms = (BindingPattern: Element, Expr: Element, annotation: Element[] = [], afterValue: Element[] = [], id: Element[] = bindingIdentifier) => [
+  [field('name', alt(id, BindingPattern)), ...annotation, opt('=', noInCtx(field('value', Expr)), ...afterValue)],
 ];
 // `tails` are what may follow the first binding of a `var` / `let` / `const` declaration and of a
 // `using` one: both grammars' heads parse it once and then branch.
-const forDeclaration = (ForBinding: Element, tails: Alternative[], usingTails: Alternative[]) => alt(
+// `extra`: further ordered branches, read where these fail (JavaScript's Annex B `var` initializer).
+const forDeclaration = (ForBinding: Element, tails: Alternative[], usingTails: Alternative[], extra: Alternative[] = []) => alt(
   [field('kind', alt('let', 'const', 'var')), field('binding', ForBinding), field('tail', alt(...tails))],
   [not(['using', 'of', 'of']), field('kind', alt('using', ['await', sameLine, 'using'])), sameLine, not(alt('[', '{')), field('binding', ForBinding), field('tail', alt(...usingTails))],
+  ...extra,
 );
 // The head inside `for ( … )`:
 // - `for ( [lookahead ≠ let [] Expression[~In]opt ; Expression opt ; Expression opt )` and the
@@ -375,12 +378,14 @@ const forDeclaration = (ForBinding: Element, tails: Alternative[], usingTails: A
 // `left`: the left side of a for-in / for-of head: JavaScript's reads a LeftHandSideExpression
 // (`atLevel` at the postfix operators' level: no binary or conditional operator, assignment or arrow
 // continues it); TypeScript's, as tsc's parser, an expression with no `in` operator (noInCtx).
-export const forHeadArms = (Expr: Element, ForBinding: Element, left: Element) => {
+// `annexB`: JavaScript's `for ( var BindingIdentifier Initializer in Expression )` (B.3.5), a
+// further declaration branch; TypeScript's ForBinding takes an initializer before any tail.
+export const forHeadArms = (Expr: Element, ForBinding: Element, left: Element, annexB: Alternative[] = []) => {
   const cTail = [';', opt(field('condition', Expr), many(field('conditionComma', ','), field('conditionRest', Expr))), ';', opt(field('increment', Expr), many(field('incrementComma', ','), field('incrementRest', Expr)))];   // `; cond ; update`
   const cStyle = arm('classic', many(field('bindingComma', ','), field('bindingRest', ForBinding)), ...cTail);
   const forIn = arm('in_', 'in', field('right', Expr), many(field('rightComma', ','), field('rightRest', Expr))), forOf = arm('of', 'of', field('right', Expr));
   return [
-    arm('declaration', forDeclaration(ForBinding, [cStyle, forIn, forOf], [cStyle, forOf])),
+    arm('declaration', forDeclaration(ForBinding, [cStyle, forIn, forOf], [cStyle, forOf], annexB)),
     arm('classic', not(['let', '[']), opt(noInCtx(field('initializer', Expr)), many(field('initializerComma', ','), noInCtx(field('initializerRest', Expr)))), ...cTail),
     arm('in_', not(['let', '[']), left, 'in', field('right', Expr), many(field('rightComma', ','), field('rightRest', Expr))),
     arm('of', not(alt('let', ['async', 'of'])), left, 'of', field('right', Expr)),
@@ -752,8 +757,24 @@ const Binding = rule(() => [
   [field('name', alt(jsBindingIdentifier, BindingPattern)), opt('=', field('value', Expr))],
 ]);
 
-// A binding in a for-head (`forBindingArms`): Binding with a no-`in` initializer.
-const ForBinding = rule(() => forBindingArms(BindingPattern, Expr, [], jsBindingIdentifier));
+// A binding in a for-head (`forBindingArms`): Binding with a no-`in` initializer. A for-in / for-of
+// head's ForBinding has no Initializer (14.7.5 `ForBinding : BindingIdentifier | BindingPattern`);
+// an initializer belongs to a C-style head's declaration list (`VariableDeclarationList[~In] ;`,
+// `LexicalDeclaration[~In]`). The head reads its first binding once and then its tail, so the
+// binding states that split: after an initializer the list continues (`,`) or ends (`;`). So
+// `for (let x = 1 of y)`, `for (const [x] = 1 of [])`, `for (using x = o of [])`, `for (let x = 1
+// in o)` have no parse. Annex B's `for (var x = 1 in o)` is the head's own branch (forHeadArms).
+// (`not('in' | 'of')` would say the same but makes the highlighters read `of` as a reserved word:
+// collectReservedWords takes a not()'s words at a rule's end for reserved.)
+const ForBinding = rule(() => forBindingArms(BindingPattern, Expr, [], [not(not(alt(',', ';')))], jsBindingIdentifier));
+// B.3.5 (sloppy mode only; strictness is not tracked here, so it is accepted everywhere, as the
+// Annex B `if` function): `for ( var BindingIdentifier Initializer[~In] in Expression )`, a `var`
+// binding that is an identifier with an initializer. It is the declaration head's last ordered
+// branch, read only where the others fail, so `for (var [a] = 0 in o)`, `for (let a = 0 in o)`
+// have no parse and an ordinary head costs nothing more. The binding is a VariableDeclaration[~In].
+const annexBForIn = (): Alternative[] => [
+  arm('varInitializer', field('kind', 'var'), not(alt('[', '{')), field('binding', noInCtx(Binding)), field('tail', alt(arm('in_', 'in', field('right', Expr), many(field('rightComma', ','), field('rightRest', Expr)))))),
+];
 
 // A parameter (FormalParameter) is a binding element: its name is a BindingIdentifier, so no
 // reserved word names a parameter (`function f(in) {}`, `(class) => 1`), `this` included (a
@@ -769,7 +790,7 @@ const Param = rule(() => {
 });
 
 const forLeft = () => noInCtx(field('left', atLevel('++', Expr)));   // LeftHandSideExpression (see forHeadArms); [~In] so no operand inside it reads the head's `in` (`for (...a in b)`)
-const ForHead = rule(() => forHeadArms(Expr, ForBinding, forLeft()));
+const ForHead = rule(() => forHeadArms(Expr, ForBinding, forLeft(), annexBForIn()));
 const ForAwaitHead = rule(() => forAwaitHeadArms(Expr, ForBinding, forLeft()));
 
 const SwitchCase = rule(() => [
@@ -1173,6 +1194,9 @@ export default defineGrammar({
     // the heritage's `.b` on the base `a`; the interpreter's NewTarget takes it (longest match), and
     // the heritage's tails are for a call's or class expression's result (`extends f().b`).
     ['new_target', 'class_heritage'],
+    // `for (var x` then `in`: a ForBinding, or Annex B's `var` Binding (its initializer required by
+    // the grammar's lookahead, which tree-sitter drops) (test/collect-conflicts.ts, lane job 49021179497).
+    ['binding', 'for_binding'],
     // A top-level Declaration is a Stmt's or Decl's (the program's item; it also holds the module
     // items), and `@dec class C {}` then `(` meets the class expression (test/collect-conflicts.ts,
     // lane jobs 49023204679, 49024684442).

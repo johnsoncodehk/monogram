@@ -148,7 +148,13 @@ const RECOVERY_SINGLE_RECORD: Record<string, [number, number]> = {
 // TEMPLATE_HOLES accept rows redraw the mutants; with those rows left out of the draw the branch measures 365/557 and 810/1283,
 // exactly master a2cbfec1's own measures (typescript's 810/1283 was above its record already), on typescript, go and rust alike
 // (lane job 49009239048).
-  javascript: [372, 581], typescript: [845, 1340], calc: [25, 29], cappedcalc: [20, 20], envspec: [11, 15], envtpl: [4, 6],
+// javascript 372 -> 370 / 581 (land/test262-for-in-of-initializer: a for-in / for-of head's binding has no initializer, and
+// Annex B's `for (var x = 1 in o)` is the head's own branch, read after the others): the same mutants; two Annex B heads lose
+// their one-token repair, because the failed look-ahead after the initializer refuses the repair there and the head is
+// re-read as Annex B's branch: `for (var a = (, c in d) in e);` (`b` deleted) was `unexpected ','` alone, now `expected
+// 'in'`, `unexpected '='`, `unexpected ','`; `for (var a = as 1 in b);` (`as` inserted) was `expected '=>'` alone, now
+// `expected 'in'`, `unexpected '='`, `expected '=>'` (lane job 49023950285); typescript, go and rust alike.
+  javascript: [370, 581], typescript: [845, 1340], calc: [25, 29], cappedcalc: [20, 20], envspec: [11, 15], envtpl: [4, 6],
 // vuetpl 10/34 -> 10/35 (land/directive-modifier-bracket: a modifier is one token after an inner `.`): the new accept
 // rows redraw the mutants: one more one-token mutant, the SINGLE count the same (typescript, go and rust alike).
 // vuetpl 10/35 -> 16/56, vuesfc 2/10 -> 4/15 (land/inert-portable: the fixtures declare `v-pre`, test/inert-cases.ts): the
