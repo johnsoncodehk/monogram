@@ -12,15 +12,24 @@ name: fuzz edits
 # Measured (run 48047257429, 4 cores): 10,000 edits of each took 6 min 16 s in all, the slowest
 # 53 s (vuesfc, raw); so a nightly run is about 20 minutes, a few generators stopped by the bound.
 #
-# The Go and Rust targets: the scheduled run also replays sessions through their total documents
-# (--targets=go,rust), on a rotating subset of the grammars, one subset per weekday (UTC), so that
-# every grammar is covered once a week (step "Fuzz Go and Rust"; its own bound, 40 s per grammar and
-# generator, keeps it under the job's limit beside the TypeScript step's 46 minutes):
-#   Sun sfc yaml textdialect-dir            Thu javascriptreact templatejs textdialect
-#   Mon javascript calc regexjs             Fri html envspec textdialect-tagstart indententries
-#   Tue typescript adjjs tagtokdialect      Sat vuetpl vuesfc envtpl textdialect-text
-#   Wed typescriptreact sitemoves elementdialect
-# On demand the input `native_day` (0 = Sunday ... 6) runs that day's subset the same way.
+# The Go and Rust targets: the scheduled run also replays sessions through their total and strict
+# documents (--targets=go,rust), on a rotating subset of the grammars, one subset per weekday (UTC), so
+# that every grammar of test/portable-cases.ts is covered once a week (job "native", beside the
+# TypeScript job so the two do not share one job's time limit; its own bound, 40 s per grammar and
+# generator for the sessions, then every one of them is replayed; the strict replay costs about L/2
+# edits per edit, L the session's length). The first group of each day is the edit-gate grammars that
+# the TypeScript job also runs every night; the second is the other grammars of test/portable-cases.ts,
+# fuzzed only here:
+#   Sun sfc yaml textdialect-dir;                       richtokens altjs wordjs nudjs patterncalc
+#   Mon javascript calc regexjs;                        postjs ledexitjs seqjs patterncast
+#   Tue typescript adjjs tagtokdialect;                 sljs ledjs typeprec patterndemand
+#   Wed typescriptreact sitemoves elementdialect;       noinjs longestjs guardjs patterndemandeager
+#   Thu javascriptreact templatejs textdialect;         lookrec lidshapes unilits startargets
+#   Fri html envspec textdialect-tagstart indententries; xidjs cappedcalc anchortokens minijs emptyentry
+#   Sat vuetpl vuesfc envtpl textdialect-text;          arrowjs wholeentry nestedentry prattentry indentframe
+# (patterncalc, patterncast, patterndemand, patterndemandeager, startargets declare target contexts: no
+# total document, the strict one only.) On demand the input `native_day` (0 = Sunday ... 6) runs that
+# day's subset the same way.
 on:
   schedule:
     - cron: '30 3 * * *'
@@ -66,7 +75,7 @@ jobs:
           node-version: 24
 
       # the same pinned Go as ci.yml, only when a run asks for the Go target (rustc is on the image)
-      - if: contains(inputs.targets, 'go') || github.event_name == 'schedule' || inputs.native_day != ''
+      - if: contains(inputs.targets, 'go')
         uses: actions/setup-go@v5
         with:
           go-version: '1.27.4'
@@ -107,9 +116,26 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit $status
 
-      # The scheduled Go / Rust replay over the weekday's grammars (see the top of this file).
+  # The scheduled Go / Rust replay over the weekday's grammars (see the top of this file).
+  native:
+    if: ${{ github.event_name == 'schedule' || inputs.native_day != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache: false
+
+      - run: npm ci || { sleep 20; npm ci; } || { sleep 60; npm ci; }
+
       - name: Fuzz Go and Rust
-        if: ${{ !cancelled() && (github.event_name == 'schedule' || inputs.native_day != '') }}
         env:
           IN_SEED: ${{ inputs.seed }}
           IN_DAY: ${{ inputs.native_day }}
@@ -118,9 +144,13 @@ jobs:
           seed=${IN_SEED:-$(date -u +%Y%m%d)}
           day=${IN_DAY:-$(date -u +%w)}
           case "$seed" in ''|*[!0-9]*) echo "not a number: $seed"; exit 1;; esac
-          case "$day" in 0) g=sfc,yaml,textdialect-dir;; 1) g=javascript,calc,regexjs;; 2) g=typescript,adjjs,tagtokdialect;;
-            3) g=typescriptreact,sitemoves,elementdialect;; 4) g=javascriptreact,templatejs,textdialect;;
-            5) g=html,envspec,textdialect-tagstart,indententries;; 6) g=vuetpl,vuesfc,envtpl,textdialect-text;;
+          case "$day" in 0) g=sfc,yaml,textdialect-dir,richtokens,altjs,wordjs,nudjs,patterncalc;;
+            1) g=javascript,calc,regexjs,postjs,ledexitjs,seqjs,patterncast;;
+            2) g=typescript,adjjs,tagtokdialect,sljs,ledjs,typeprec,patterndemand;;
+            3) g=typescriptreact,sitemoves,elementdialect,noinjs,longestjs,guardjs,patterndemandeager;;
+            4) g=javascriptreact,templatejs,textdialect,lookrec,lidshapes,unilits,startargets;;
+            5) g=html,envspec,textdialect-tagstart,indententries,xidjs,cappedcalc,anchortokens,minijs,emptyentry;;
+            6) g=vuetpl,vuesfc,envtpl,textdialect-text,arrowjs,wholeentry,nestedentry,prattentry,indentframe;;
             *) echo "native_day: 0 to 6"; exit 1;; esac
           args=(--seed="$seed" --edits=40000 --seconds=40 --mode=both --grammars="$g" --targets=go,rust)
           echo "day $day; node test/fuzz-edits.ts ${args[*]}"
