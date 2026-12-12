@@ -4119,13 +4119,14 @@ export const REC_N_TOK = 0, REC_N_BRACKET = 1, REC_N_SEQ = 2, REC_N_CAPPED = 3, 
 export type RecoveryTables = { data: number[]; ruleAt: number[]; whole: boolean; emptyEntry: boolean; stateKinds: boolean; picks: boolean; measure: boolean; shares: number };
 /** Whether a rule's longest match has a group sharing its prefix (altShares): the recovery interpreter then reads the groups. */
 export const hasAltShares = (ir: ParserIR): boolean => ir.rules.some((r) => r.kind === 'rd' && altShares(r).length > 0);
-// The reads inside a kept rule (ParserIR.memo) that the measure memo's key does not cover
-// (recovery-family.ts riMoFind), per rule with RdRule.pick: where one is in the grammar, the
-// recovering interpreter does not measure (its marked frames try every candidate, as an unmarked
-// one does: the work doubles per nesting level on a repair's path) and the decision report says
-// so. A re-bind (rebind-family.ts) interprets a capped operand over `toks` sliced: the token
-// list's end would be one more key; a markup grammar's element-name register (ST_MK) is read and
-// written inside a rule, one more key and one more outcome. (Target contexts, whose native rd
+// The reads inside a kept rule (ParserIR.memo) that kept measuring off, per rule with RdRule.pick:
+// where one is in the grammar, the recovering interpreter does not measure (its marked frames try
+// every candidate, as an unmarked one does: the work doubles per nesting level on a repair's path)
+// and the decision report says so. A re-bind (rebind-family.ts) interprets a capped operand over
+// `toks` sliced; a markup grammar's element-name register (ST_MK) is read and written inside a rule.
+// Both are keys (and the register an outcome) of the rule memo since land/recovery-failure-memo
+// (recovery-family.ts riMemo), so they no longer block it; lifting the block changes which grammars
+// measure, and is owed to its own change with its own identity evidence. (Target contexts, whose native rd
 // frames write the form: recoveryTables refuses a grammar that declares them.)
 /** Whether total parsing measures, then builds (RecoveryTables.measure): a rule has RdRule.pick and nothing blocks it. */
 export const measureOn = (ir: ParserIR): boolean => ir.rules.some((r) => r.kind === 'rd' && r.pick !== undefined) && measureBlocked(ir).length === 0;
