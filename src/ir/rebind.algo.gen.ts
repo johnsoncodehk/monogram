@@ -112,14 +112,11 @@ export function rbScanFrom($: Pick<Gen, "held" | "memo">, r: Rename = {}): Fn {
       at(109, 5, { k: "set", name: "i", e: { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } } }),
     ] }),
     at(111, 3, { k: "return", es: [{ k: "bool", v: false }] }),
-  ], method: true });
+  ], method: true, rare: true });
 }
 
 export function rbLed($: Pick<Gen, "memo" | "held">, r: Rename = {}): Fn {
-  return at(131, 1, { name: r.rbLed ?? "rbLed", doc: "", params: [{ name: "led", ty: "int" }, { name: "sep", ty: "int" }, { name: "d", ty: "int" }], ret: ["bool"], body: [
-    at(132, 3, { k: "if", c: { k: "not", e: { k: "call", fn: r.rbStep ?? "rbStep", args: [{ k: "var", name: "led" }, { k: "int", v: 0 }, { k: "var", name: "d" }] } }, then: [
-      at(132, 27, { k: "return", es: [{ k: "bool", v: false }] }),
-    ] }),
+  return at(132, 1, { name: r.rbLed ?? "rbLed", doc: "", params: [{ name: "led", ty: "int" }, { name: "sep", ty: "int" }, { name: "d", ty: "int" }], ret: ["bool"], body: [
     at(133, 3, { k: "let", name: "ok", ty: "bool", init: { k: "bool", v: false } }),
     ...($.memo ? [
       at(135, 5, { k: "if", c: { k: "bin", op: "eq", a: { k: "eng", f: "rbmDepth" }, b: { k: "int", v: 0 } }, then: [

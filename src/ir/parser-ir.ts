@@ -2573,8 +2573,10 @@ export type PrattLowering = {
   ledArm(i: number, cond: string, form: number, closesTail: boolean, exit: boolean, clean: boolean, capsFromTail: boolean): string;  // led i's block: its node over the left operand, else undone (and the loop left when exit; clean: PrattRule.ledClean, no builder checkpoint); capsFromTail: PrattRule.ledCapsFromTail (matched with the capped flag set, the node returns at once, still capped, with form: as `binary`)
   // The call of a led's re-bind (PrattRule.ledRebind): the runtime's one led-with-re-bind function
   // (rebind-family.ts rbLed; its spelling per target, rebindBrackets its bracket ids), the led's
-  // condition. open, operand, sep, rest are the led's steps as conditions in the inner lowering
-  // (the connector, the self operand, L2, the rest), sepLid is L2's literal id.
+  // condition: the connector, then the call (`open && rbLed(...)`; the connector inline kept the
+  // Pratt loop's code as before for the leds without a `?`). open, operand, sep, rest are the
+  // led's steps as conditions in the inner lowering (the connector, a single test, the self
+  // operand, L2, the rest), sepLid is L2's literal id.
   rebind(p: { open: string; operand: string; sep: string; rest: string; sepLid: number }): string;
   // The buffered token's operator row (prattOpRow) as `row`: the loop's one table load, after
   // bpOpen; the led switch, postfixOp and binary read it.
@@ -2686,7 +2688,9 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
     const sep = r.ledRebind[i];
     if (sep === null || sep === undefined) return null;
     const st = b.steps;
-    return L.rebind({ open: stepExpr(st[0]!, outer), operand: stepExpr(st[1]!, outer), sep: stepExpr(st[2]!, outer), rest: conjOf(st.slice(3), outer), sepLid: lidOf(ids, sep) });
+    const open = stepExpr(st[0]!, outer);
+    if (/\|\||\?/.test(open)) throw new Error(`re-bind: the connector of led ${i} is not a single test: ${open}`);
+    return L.rebind({ open, operand: stepExpr(st[1]!, outer), sep: stepExpr(st[2]!, outer), rest: conjOf(st.slice(3), outer), sepLid: lidOf(ids, sep) });
   });
   const { ledIdx } = prattOpRow(r, ids);
   const leds = r.leds.length === 0 ? '' : L.ledSwitch(groupByPreserveOrder(r.leds, (b) => lidOf(ids, b.first)).map((g) => {

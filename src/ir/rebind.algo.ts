@@ -83,8 +83,8 @@ export function rbBracket(l: int): int {
    the operand retried capped at each depth-0 `sep` in [i, g), in order (mark a: the state after
    the connector, with the repair memory's length _ah and the reuse table's _at when `held`);
    whether one matched with L2 and the rest after it (the led's steps then hold their match), else
-   the state is somewhere after mark a. */
-// @method
+   the state is somewhere after mark a. `@rare`: only a greedy operand that took L2 comes here. */
+// @method @rare
 export function rbScanFrom(led: int, sep: int, d: int, a0: int, a1: int, a2: int, a3: int, _ah: int, _at: int, i0: int, g: int): bool {
   let i: int = i0;
   let depth: int = 0;
@@ -111,7 +111,8 @@ export function rbScanFrom(led: int, sep: int, d: int, a0: int, a1: int, a2: int
   return false;
 }
 
-/* A led with a re-bind: its match and its re-bind as one walk. The connector; then the greedy
+/* A led with a re-bind: its match and its re-bind as one walk, after its connector (step 0, which
+   the caller matched: the printed Pratt rule's arm, the interpreter's riBpIn). The greedy
    operand, from token i to g; L2 next: the rest decides (the re-bind would take the same operand
    and fail at the same place); else the scan of [i, g) (rbScanFrom). Whether it matched; else the
    state is somewhere after the led's start, for the caller to undo.
@@ -129,7 +130,6 @@ export function rbScanFrom(led: int, sep: int, d: int, a0: int, a1: int, a2: int
    `@rare`: called from the Pratt loop on a branch it seldom takes. */
 // @method @rare
 export function rbLed(led: int, sep: int, d: int): bool {
-  if (!rbStep(led, 0, d)) return false;
   let ok: bool = false;
   if ($.memo) {
     if (rbmDepth === 0) {

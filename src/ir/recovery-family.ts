@@ -1155,9 +1155,9 @@ const riBpOf = (rebind: boolean, whole: boolean): Fn => method('riBpIn', [['r', 
     while_(and(lt(v('j'), T(sec(P_LED))), not(v('prog'))), [
       if_(and(eq(at(v('x'), 0), v('lid')), ledOk(v('x'))), [
         let_('k', call('enMark')),
-        // A led with a re-bind (at(x, 9): its L2) runs its match and its re-bind as one walk (riRbLed).
+        // A led with a re-bind (at(x, 9): its L2) runs its connector, then its match and its re-bind as one walk (riRbLed).
         let_('won', fls, 'bool'),
-        ...(rebind ? [if_(ge(at(v('x'), 9), n(0)), [set('won', call('riRbLed', v('x'), at(v('x'), 9), v('d')))], [set('won', call('riList', atR(v('x'), 1), v('d')))])]
+        ...(rebind ? [if_(ge(at(v('x'), 9), n(0)), [set('won', and(call('riRbStep', v('x'), n(0), v('d')), call('riRbLed', v('x'), at(v('x'), 9), v('d'))))], [set('won', call('riList', atR(v('x'), 1), v('d')))])]
           : [set('won', call('riList', atR(v('x'), 1), v('d')))]),
         if_(v('won'), [run('enUnmark', v('k'))], [undo('k')]),
         if_(v('won'), ledWon),

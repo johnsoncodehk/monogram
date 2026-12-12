@@ -1200,7 +1200,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
       back(ledSave); _n = b + 1;${exit ? ' break ledLoop;' : ''}
     }`;
     },
-    rebind: (p) => `rbLed(${rbSite(ids, [p.open, p.operand, p.sep, p.rest])}, ${p.sepLid}, 0)`,
+    rebind: (p) => `${p.open} && rbLed(${rbSite(ids, [p.open, p.operand, p.sep, p.rest])}, ${p.sepLid}, 0)`,
     opRow: `    const row = ${r.name}_ROW[t.lid]!;`,
     // on the row's dense led index (cases 1..k)
     ledSwitch: (cases) => `    switch (row >>> ${OP_ROW.ledShift}) {
