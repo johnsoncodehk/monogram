@@ -809,14 +809,14 @@ const Statement = rule($ => [
 
 // StatementListItem (14.2: `Statement | Declaration`): an element of a block's, a case clause's
 // or the program's list. The Declarations a list adds to the Statements: a LexicalDeclaration
-// (`let` / `const`, and `using` / `await using` from explicit resource management) and `Decl`
-// (functions, classes, and the module items). Where both readings start with `let`, the longer
+// (`let` / `const`, and `using` / `await using` from explicit resource management) and
+// `Declaration` (functions, classes; the module items are the program's own, Decl). Where both readings start with `let`, the longer
 // is the derivation (`let\nx = 1` declares; `let;` is the identifier).
 const Stmt = rule(() => [
   Statement,
   arm('variable', ...variableDeclaration(['let', 'const'], Binding)),
   arm('using', opt(field('awaitKeyword', 'await'), sameLine), field('usingKeyword', 'using'), sameLine, field('binding', Binding), many(field('bindingComma', ','), field('bindingRest', Binding)), asi()),
-  Decl,
+  Declaration,
 ]);
 
 // ── Declarations ──
@@ -945,24 +945,38 @@ const ImportClause = rule(() => [
 // declaration's decorators (below); gen-textmate expands it to recover the `class Ident … { … }` shape
 // for highlighting.
 const classDecl = ['class', ...bindingName, opt('extends', field('superClass', ClassHeritage)), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}')];
-const Decl = rule($ => [
-  // Function declarations live here (not in Stmt) so that at statement level a
-  // leading `function` is preferred as a declaration over an IIFE expression-
-  // statement: Program tries Decl before Stmt, so `function f(){}\n()=>{}` parses
-  // as a declaration + arrow rather than longest-matching `function f(){}()` (IIFE).
+// A Declaration (14: HoistableDeclaration, ClassDeclaration; the LexicalDeclarations are Stmt's
+// arms): one kind of StatementListItem (Stmt), and what `export` takes. The module items are not
+// here: they are Decl's, which only Program reads.
+const Declaration = rule(() => [
   ...fnArms(bindingName, Block),
   classDecl,   // a class with no decorator; with them, the decorator arm below
-  exportDeclaration($, [arm('variable', ...variableDeclaration(['var', 'let', 'const'], Binding))]),
   // A declaration's decorators, parsed ONCE, then what they decorate. Under the decorators
   // proposal a DecoratorList belongs to a class: ClassDeclaration takes it (`@dec class C {}` is
-  // one declaration), and so does an exported class, written before `export` or after it, not
-  // both (`DecoratorList export [lookahead ≠ @] ClassDeclaration`, and the same with `default`).
-  // So after the decorators come a class, or `export` / `export default` and an undecorated
-  // class, read by the export arms (`$`); no other declaration takes decorators (`@dec function
-  // f() {}`, `@dec export var x`, `@dec export { a }`, `@dec export default x`, `@dec export
-  // @dec class C {}` have no parse). The inline alt is ordered, so a class is the first branch
-  // and the only one that parses it.
-  arm('decorated', many1(field('decorator', DecoratorExpr)), field('declaration', alt(arm('class_', ...classDecl), arm('export_', not(not(['export', opt('default'), 'class'])), field('decl', $))))),
+  // one declaration); no other declaration takes decorators (`@dec function f() {}`).
+  arm('decorated', many1(field('decorator', DecoratorExpr)), field('declaration', alt(arm('class_', ...classDecl)))),
+]);
+
+// A module's own item before Stmt (16.2: `ModuleItem : ImportDeclaration | ExportDeclaration |
+// StatementListItem`): a Declaration, and the import and export declarations. Only Program
+// reads it, so the module items stand only at the top level, never in a StatementList (a
+// block's, a function body's, a case clause's): `{ export default null; }`, `function f() {
+// import "m"; }` and `switch (x) { case 0: export {} }` have no parse. Program tries Decl
+// before Stmt, so a top-level item tries one rule before Stmt, as a nested one does.
+// `export Declaration` takes a Declaration, not another module item: `export import x from "m"`
+// and `export export var x` have no parse.
+const Decl = rule($ => [
+  // A Declaration comes first: at the top level a leading `function` is a declaration, not an IIFE
+  // expression statement (Program tries Decl before Stmt, so `function f(){}\n()=>{}` parses as a
+  // declaration + arrow rather than longest-matching `function f(){}()`).
+  Declaration,
+  exportDeclaration(Declaration, [arm('variable', ...variableDeclaration(['var', 'let', 'const'], Binding))]),
+  // An exported class's decorators are written before `export` or after it, not both
+  // (`DecoratorList export [lookahead ≠ @] ClassDeclaration`, and the same with `default`): after
+  // them come `export` / `export default` and an undecorated class, read by the export arms
+  // (`$`); `@dec export var x`, `@dec export { a }`, `@dec export default x`, `@dec export @dec
+  // class C {}` have no parse. A decorated class without `export` is Declaration's.
+  arm('decorated', many1(field('decorator', DecoratorExpr)), field('declaration', alt(arm('export_', not(not(['export', opt('default'), 'class'])), field('decl', $))))),
   // A declaration that ends in a block needs nothing after it; every other one ends as a
   // statement does. After `default`, `function` and `class` start a declaration
   // (`export default [lookahead ∉ { function, async function, class }] AssignmentExpression`;
@@ -1136,6 +1150,10 @@ export default defineGrammar({
     // the heritage's `.b` on the base `a`; the interpreter's NewTarget takes it (longest match), and
     // the heritage's tails are for a call's or class expression's result (`extends f().b`).
     ['new_target', 'class_heritage'],
+    // A top-level Declaration is a Stmt's or Decl's (the program's item; it also holds the module
+    // items), and `@dec class C {}` then `(` meets the class expression (test/collect-conflicts.ts,
+    // lane jobs 49023204679, 49024684442).
+    ['declaration', 'decl'], ['expr', 'declaration'],
     // The Statement rule (a sub-statement; one kind of list item, Stmt): where Stmt's tuples met a
     // statement form, Statement's meet it now (`{ a:` is a block's label or an object's key;
     // guessed without the CLI: owed a `node test/collect-conflicts.ts` run).
@@ -1149,7 +1167,7 @@ export default defineGrammar({
     Statement, Stmt, Block,
     BindingProperty, BindingElement, ArrayBindingElement, BindingPattern,
     Binding, ForBinding, Param, CatchParameter, ForHead, ForAwaitHead, SwitchCase,
-    Decl, ClassMember,
+    Declaration, Decl, ClassMember,
     ImportClause, ImportSpecifier, ExportSpecifier,
     Program,
   },

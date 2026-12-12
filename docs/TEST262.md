@@ -20,7 +20,7 @@ a test that test262 runs both sloppy and strict, or only in one mode, or as a mo
 first run's text: `"use strict";` prepended for `onlyStrict`). What depends on the goal or the mode is a class
 of its own below (`needs-parameter`).
 
-**22121 of 24677 agree (89.6%).**
+**22173 of 24677 agree (89.9%).**
 
 ## Scoreboard
 
@@ -45,7 +45,7 @@ of its own below (`needs-parameter`).
 | `keywords` | 25 | 0 | 25 | 0 | 0 | 0 |
 | `line-terminators` | 41 | 24 | 17 | 0 | 0 | 0 |
 | `literals` | 536 | 215 | 119 | 202 | 0 | 0 |
-| `module-code` | 599 | 433 | 57 | 109 | 0 | 0 |
+| `module-code` | 599 | 433 | 109 | 57 | 0 | 0 |
 | `punctuators` | 11 | 1 | 10 | 0 | 0 | 0 |
 | `reserved-words` | 27 | 14 | 6 | 7 | 0 | 0 |
 | `rest-parameters` | 11 | 10 | 1 | 0 | 0 | 0 |
@@ -61,7 +61,7 @@ of its own below (`needs-parameter`).
 | `annexB/global-code` | 153 | 153 | 0 | 0 | 0 | 0 |
 | `annexB/literals` | 8 | 8 | 0 | 0 | 0 | 0 |
 | `annexB/statements` | 22 | 16 | 1 | 5 | 0 | 0 |
-| **total** | **24677** | **20188** | **1933** | **2544** | **12** | **0** |
+| **total** | **24677** | **20188** | **1985** | **2492** | **12** | **0** |
 
 WE-ACCEPT: test262 says SyntaxError, the grammar parses. WE-REJECT: test262 parses, the grammar rejects.
 
@@ -100,7 +100,6 @@ run); where it does not, the rule is outside even its syntactic layer.
 | class | files | acorn agrees | verdict | witnesses |
 |---|---:|---:|---|---|
 | `accept/await-yield-identifier-reference`: `await` / `yield` as an identifier reference or a label where the context forbids it | 53 | 53 | grammar bug: fix | `language/expressions/assignment/dstr/obj-id-identifier-yield-expr.js`<br>`language/expressions/class/elements/async-gen-private-method/yield-as-label-identifier.js`<br>`language/statements/class/async-gen-method-static/yield-as-label-identifier.js` |
-| `accept/import-export-not-top-level`: an import / export declaration inside a statement or expression | 52 | 52 | grammar bug: fix | `language/module-code/parse-err-decl-pos-export-arrow-function.js`<br>`language/module-code/parse-err-decl-pos-export-object-method.js`<br>`language/module-code/parse-err-decl-pos-import-class-expr-meth-gen.js` |
 | `accept/for-in-of-initializer`: an initializer in a for-in / for-of head | 31 | 31 | grammar bug: fix | `language/block-scope/syntax/for-in/disallow-initialization-assignment.js`<br>`language/statements/for-await-of/head-let-init.js`<br>`language/statements/for-of/dstr/var-obj-ptrn-init-err.js` |
 | `accept/using-binding-pattern`: a binding pattern in a `using` / `await using` declaration list | 7 | 7 | grammar bug: fix | `language/statements/await-using/syntax/await-using-invalid-arraybindingpattern-after-bindingidentifier.js`<br>`language/statements/await-using/syntax/await-using-invalid-objectbindingpattern.js`<br>`language/statements/using/syntax/using-invalid-arraybindingpattern.js` |
 | `accept/declaration-in-statement-position`: a declaration where only a Statement may stand | 6 | 6 | grammar bug: fix | `language/statements/await-using/syntax/with-initializer-case-expression-statement-list.js`<br>`language/statements/const/syntax/without-initializer-case-expression-statement-list.js`<br>`language/statements/using/syntax/with-initializer-case-expression-statement-list.js` |
@@ -134,12 +133,11 @@ run); where it does not, the rule is outside even its syntactic layer.
 
 | verdict | files |
 |---|---:|
-| grammar bug: fix | 167 |
+| grammar bug: fix | 115 |
 | needs a parameterised production the engine lacks (roadmap item 4) | 442 |
 | early error: a checker over the tree, not the grammar: not built | 1935 |
 
 - `accept/await-yield-identifier-reference` — IdentifierReference and LabelIdentifier are `[~Yield] yield` / `[~Await] await`, parameterised productions the engine has ([Await]/[Yield] families): `({await})` in an async function, `({yield})` in a generator, `yield: ;` in a generator, `await` in a class static block.
-- `accept/import-export-not-top-level` — `{ import v from "m"; }`, `function* g() { export default null; }`: ImportDeclaration and ExportDeclaration are ModuleItems, at a module's top level only, in no goal anywhere else. The grammar puts them in Decl, which every block reaches.
 - `accept/for-in-of-initializer` — `for (let x = 1 of y)`, `for (var [a] = 1 of y)`, `for (let x = 1 in o)`, `for (x = 1 in o)`: ForInOfStatement has no initializer; Annex B (B.3.5) adds only the sloppy `for (var BindingIdentifier Initializer in Expression)`.
 - `accept/using-binding-pattern` — `using x = 1, [a] = b`: a `using` LexicalBinding is a BindingIdentifier (`BindingList[~Pattern]`); only a leading `using [` is an expression (element access).
 - `accept/declaration-in-statement-position` — `while (x) function f() {}`, `if (x) class C {}`, `for (;;) const y = 1`, `label: async function f() {}`: the body of if / while / for / with / a label is a Statement, and Statement has no Declaration (Annex B adds only the sloppy `if (x) function f() {}` and `label: function f() {}`). The grammar puts Decl in Stmt.
@@ -234,9 +232,9 @@ declarations, labels, which tsc reports outside its parser; it includes TypeScri
 
 | parser | right | of 24677 | on the 20200 valid tests | on the 4477 parse-negative tests |
 |---|---:|---:|---:|---:|
-| `javascript.ts` (interpreter) | 22121 | 89.6% | 20188 (99.9%) | 1933 (43.2%) |
+| `javascript.ts` (interpreter) | 22173 | 89.9% | 20188 (99.9%) | 1985 (44.3%) |
 | acorn 8.16.0 | 24394 | 98.9% | 19926 (98.6%) | 4468 (99.8%) |
 | tsc 5.9.3 parser | 21391 | 86.7% | 20123 (99.6%) | 1268 (28.3%) |
 | tsc 5.9.3 parser + binder | 21829 | 88.5% | 19934 (98.7%) | 1895 (42.3%) |
 
-Of the 2544 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 2187, tsc's parser + binder 1560.
+Of the 2492 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 2135, tsc's parser + binder 1508.
