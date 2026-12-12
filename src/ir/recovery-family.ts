@@ -275,12 +275,13 @@ export const TEXT_EXTERNS: Fn[] = [textExt('litText'), textExt('kindText'), text
 // required literal / token / NUD failed at in this attempt (-1: none); where the innermost probe
 // began (an optional, a repetition's element, an ordered branch: no repair before it consumed;
 // -1: none); the position and depth of the interpreted frames entered there with nothing consumed
-// (termination T2); the attempts made, and the most one scope took; the bars (strictly increasing, at most RM_MAX_BARS); then the
+// (termination T2); the attempts made, and the most one scope took; the number of bars; the scan base (the cells from
+// RM_DIAGS that no window scan reads again: riWbAdv; 0 in a fresh memory); the bars (strictly increasing, at most RM_MAX_BARS); then the
 // repairs, three ints each (kind, token index, arg), among them the windows of the passed lookaheads
 // (kinds from RK_WIN: RECOVERY_KINDS), dropped before the repairs are read (riWinDrop): a lookahead body's tokens
 // (RK_WIN, lo, hi: riWin), a token-set test's one token (RK_SET, p, set * 2 + is; RK_SETCTX, p, that
 // shifted left by the context bits, plus the context in force: riWinSet).
-export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_BARS = 8, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
+export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_WB = 8, RM_BARS = 9, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
 export const ST_CAPPED = 0, ST_FORM = 1, ST_TAIL = 2, ST_CTX = 3;
 // A markup grammar's element-name register (ContainerPlan; the index of the element's name token).
 export const ST_MK = 4;
@@ -1297,7 +1298,7 @@ const riCovers = method('riCovers', [['i', 'int'], ['p', 'int']], ['bool'], [
 ]);
 // Whether token p lies in a live window.
 const riInWin = method('riInWin', [['p', 'int']], ['bool'], [
-  let_('i', n(RM_DIAGS)),
+  let_('i', add(n(RM_DIAGS), rm(RM_WB))),
   while_(lt(add(v('i'), n(2)), call('enRmLen')), [
     run('enScan'),
     if_(and(ge(call('enRm', v('i')), n(RK_WIN)), call('riCovers', v('i'), v('p'))), [ret(tru)]),
@@ -1336,7 +1337,7 @@ const riSetPass = method('riSetPass', [['i', 'int'], ['lid', 'int'], ['kid', 'in
 // live window: no lookahead body's covers p (its body is not run again), and each token-set test at
 // p passes on it.
 const riWinOk = method('riWinOk', [['p', 'int'], ['lid', 'int'], ['kid', 'int']], ['bool'], [
-  let_('i', n(RM_DIAGS)),
+  let_('i', add(n(RM_DIAGS), rm(RM_WB))),
   while_(lt(add(v('i'), n(2)), call('enRmLen')), [
     run('enScan'),
     let_('kd', call('enRm', v('i'))),
@@ -1411,7 +1412,7 @@ const riErrTokOf = (relex: boolean): Fn => method('riErrTok', [['p', 'int']], ['
   let_('nk', call('enPeekKid')),
   if_(not(call('riWinOk', v('p'), v('nl'), v('nk'))), [run('riFail', v('p')), ret(fls)]),
   let_('ln', call('enRmLen')),
-  let_('i', n(RM_DIAGS)),
+  let_('i', add(n(RM_DIAGS), rm(RM_WB))),
   while_(lt(add(v('i'), n(2)), v('ln')), [
     run('enScan'),
     if_(and(gt(call('enRm', v('i')), n(RK_WIN)), eq(call('enRm', add(v('i'), n(1))), v('p'))), [run('riWinSet', add(v('p'), n(1)), call('enRm', v('i')), call('enRm', add(v('i'), n(2))))]),
@@ -1754,6 +1755,26 @@ const riIter = method('riIter', [['p', 'int']], ['bool'], [
   run('enRmSet', n(RM_ATT), add(rm(RM_ATT), n(1))),
   ret(tru),
 ]);
+// The scan base (RM_WB: the records from RM_DIAGS that no window scan reads again, counted in cells): top-level entry p
+// committed, whose attempts began with the repair memory at length l. Every later read of a record is at a token at or
+// after p (the next entries start after it; the look-back re-parses from p at the earliest), and every later cut is to
+// a length at or after l (the look-back resets to p's mark). So a record below l that no test at a token q >= p reads
+// is dead for the rest of the parse: a repair (kind < RK_WIN), a lookahead window ending at or before p, a token-set
+// test at a token before p. The base passes the dead records from where it is, up to the first one still live (the
+// readers keep their order): every window scan (riInWin, riWinOk, riErrTok, riMoFind, riMoKeep) starts there, and walks
+// the records of the entries a read can still reach instead of every repair of the parse so far
+// (scanbase NOTES.md "Argument").
+const riWbAdv = method('riWbAdv', [['p', 'int'], ['l', 'int']], [], [
+  let_('i', add(n(RM_DIAGS), rm(RM_WB))),
+  while_(lt(v('i'), v('l')), [
+    run('enScan'),
+    let_('kd', call('enRm', v('i'))),
+    if_(eq(v('kd'), n(RK_WIN)), [if_(gt(call('enRm', add(v('i'), n(2))), v('p')), [brk])]),
+    if_(gt(v('kd'), n(RK_WIN)), [if_(ge(call('enRm', add(v('i'), n(1))), v('p')), [brk])]),
+    inc('i', n(3)),
+  ]),
+  run('enRmSet', n(RM_WB), sub(v('i'), n(RM_DIAGS))),
+]);
 const riTotal = method('riTotal', [], [], [
   run('enRmSet', n(RM_REC), n(1)),
   run('enRmSet', n(RM_ATT), n(0)),
@@ -1768,9 +1789,11 @@ const riTotal = method('riTotal', [], [], [
     while_(ge(call('enPeekKid'), n(0)), [
       let_('p', call('enPos')),
       let_('k', call('enMark')),
+      let_('l', call('enRmLen')),
       if_(or(call('riIter', v('p')), call('riAttempts', v('el'), v('p'))), [
         if_(ge(v('pp'), n(0)), [run('enMarkDrop', n(0))]),
         set('pp', v('p')),
+        run('riWbAdv', v('p'), v('l')),
       ], [
         run('enUnmark', v('k')),
         let_('ok', fls, 'bool'),
@@ -1973,7 +1996,7 @@ const riMoFindOf = (markup: boolean): Fn => method('riMoFind', [...keyPs, ['any'
       ] : []),
       let_('nw', mo(add(v('e'), n(ME_NW)))),
       let_('j', n(0)),
-      let_('i', n(RM_DIAGS)),
+      let_('i', add(n(RM_DIAGS), rm(RM_WB))),
       while_(and(v('same'), lt(add(v('i'), n(2)), v('ln'))), [
         run('enScan'),
         if_(call('riMoWin', v('i'), v('p')), [
@@ -2002,7 +2025,7 @@ const riMoKeepOf = (markup: boolean): Fn => method('riMoKeep', [...keyPs, ['len0
   moPush(v('nx')), moPush(v('r')), moPush(v('p')), moPush(v('tn')), moPush(v('pr')), moPush(v('sd')), moPush(v('cx')), moPush(v('mk')), moPush(v('ns')), moPush(n(0)),
   ...(markup ? [let_('q', n(0)), while_(lt(v('q'), v('ns')), [moPush(call('enMkAt', v('q'))), inc('q')])] : []),
   let_('nw', n(0)),
-  let_('i', n(RM_DIAGS)),
+  let_('i', add(n(RM_DIAGS), rm(RM_WB))),
   while_(lt(add(v('i'), n(2)), v('len0')), [
     run('enScan'),
     if_(call('riMoWin', v('i'), v('p')), [moPush(call('enRm', v('i'))), moPush(call('enRm', add(v('i'), n(1)))), moPush(call('enRm', add(v('i'), n(2)))), inc('nw')]),
@@ -2122,7 +2145,7 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1): Fn[] {
   return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasure] : []), riMoAtt, riMoHead, riMoWin, riMoFindOf(markup !== null), riMoKeepOf(markup !== null), riMoReplayOf(markup !== null), riMemoOf(verify, markup !== null, measure), ...(verify ? [riMoCheckOf(markup !== null)] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
-    riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
+    riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riNat, riUnitOf(whole), riAttempts, riSkip, riIter, riWbAdv, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, RI_RB_SCAN, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 
