@@ -131,7 +131,14 @@ const biGo = (d: Dispatch) => (d.ranked.length ? '; bi := -1' : '');
 const ckptGo = 'm := p.mark();';
 const undoGo = () => `p.${goLib('reset')}(m)`;
 const ckptGoW = (_recv: string) => 'm := p.mark()';
-const undoGoW = (_recv: string) => 'p.back(m.pos); p.scratch = p.scratch[:m.sb]; p.b.Restore(m.nb, m.kb)';
+// The builder engine's undo of the scratch and the arena to a checkpoint (the position is the caller's: p.back),
+// one call to the engine's `drop`, which Go inlines (cost 72 of 80), so the compiled code is the undo printed in
+// place. It is a call in the source because Go decides whether a function is too big to inline calls into
+// (5000 nodes, counted before inlining) from the source, where the call counts fewer nodes than the undo: the
+// typescript grammar's Expr NUD (41 undos) measured 4,868 nodes with it, 5,054 without (then over the threshold,
+// and 75 calls in it to takeW were no longer inlined).
+const dropGoW = (sb = 'sb', nb = 'nb', kb = 'kb') => `p.drop(${sb}, ${nb}, ${kb})`;
+const undoGoW = (_recv: string) => `p.back(m.pos); ${dropGoW('m.sb', 'm.nb', 'm.kb')}`;
 // BRANCH frame: one branch of an ordered choice (`alt`): it returns true from the choice when the
 // branch matched, and undoes it when it did not.
 const branchGo = (cond: string) => `{ ${ckptGo} if ${cond} { return true }; ${undoGo()} }`;
@@ -141,7 +148,7 @@ const branchGoW = (cond: string, recv: string) => `{ ${ckptGoW(recv)}; if ${cond
 // beats the best so far it becomes the best (`win` records it and moves the arena checkpoint past
 // its node), else `lost` drops what it built; either way the position goes back to `save`.
 const lostGo = (rec = false) => `p.scratch = p.scratch[:sb]; p.nodes = p.nodes[:nb]; p.kids = p.kids[:kb]${rec ? '; p.tn = tn' : ''}`;
-const lostGoW = (_recv: string) => `p.scratch = p.scratch[:sb]; ${arenaRestore()}`;
+const lostGoW = (_recv: string) => dropGoW();
 const candGo = (d: Dispatch, i: number, cond: string, win: string, lost: string) =>
   `{ if ${cond} && ${beatsGo(d, 'p.pos', i)} { ${win} } else { ${lost} }; p.back(save) }`;
 
@@ -1492,8 +1499,10 @@ func (p *engine) nudNone() int32 { p.capped = false; p.form = 0; p.tail = false;
 func (p *engine) nudOk(n int32, tail, capped bool) int32 { p.form = 0; p.tail = tail; p.capped = capped; return n }`)}`
   // Written so that it fits Go's inlining budget (cost 77 of 80). A reset method around the
   // builder's Restore cannot (cost 86 and more with every form tried), and a call where the undo
-  // was inline would be added work on every failed branch, so the undo stays printed in place.
-  : `func (p *${recv}) mark() (m mark) { m.nb, m.kb = p.b.Checkpoint(); m.pos, m.sb = p.pos, len(p.scratch); return }${goLibFn('nudNoneW', `
+  // was inline would be added work on every failed branch, so the position's half (p.back) stays
+  // printed in place; the other half is `drop` (dropGoW), within the budget.
+  : `func (p *${recv}) mark() (m mark) { m.nb, m.kb = p.b.Checkpoint(); m.pos, m.sb = p.pos, len(p.scratch); return }
+func (p *${recv}) drop(sb, nb, kb int) { p.scratch = p.scratch[:sb]; p.b.Restore(nb, kb) }${goLibFn('nudNoneW', `
 func (p *${recv}) nudNone() (spanned, bool) { p.capped = false; p.form = 0; p.tail = false; return spanned{}, false }`)}${goLibFn('nudOkW', `
 func (p *${recv}) nudOk(n spanned, tail, capped bool) (spanned, bool) { p.form = 0; p.tail = tail; p.capped = capped; return n, true }`)}`}`;
 }
@@ -2527,7 +2536,7 @@ function demandFnsGo(recv: string, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan
   if (!D) return '';
   const w = recv !== 'engine';
   const S = w ? goSteps(ids, 'W', recv, ENGINE_GO_W, ar) : goSteps(ids, '', 'engine', ENGINE_GO);
-  const reset = w ? 'p.back(q); p.scratch = p.scratch[:sb]; p.b.Restore(nb, kb)' : `p.${goLib('reset')}(mark{q, sb, nb, kb})`;
+  const reset = w ? `p.back(q); ${dropGoW()}` : `p.${goLib('reset')}(mark{q, sb, nb, kb})`;
   const twinOf = (f: string) => `int((${f}>>${DEFER_SHIFT})&7) - 1`;
   return `
 func (p *${recv}) rpMark() (int, int, int, int) { m := p.mark(); return m.pos, m.sb, m.nb, m.kb }
@@ -2571,7 +2580,7 @@ func (p *${recv}) demand_${r.name}(op, form, p0, stop int) bool {
 function rebindRuntimeGo(recv: string, ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms): string {
   if (!hasRebind(ir)) return '';
   const sites = [...(RB_SITES.get(ids)?.get(recv) ?? new Map<string, number>()).keys()].map((k) => JSON.parse(k) as string[]);
-  const reset = recv === 'engine' ? `p.${goLib('reset')}(mark{q, sb, nb, kb})` : 'p.back(q); p.scratch = p.scratch[:sb]; p.b.Restore(nb, kb)';
+  const reset = recv === 'engine' ? `p.${goLib('reset')}(mark{q, sb, nb, kb})` : `p.back(q); ${dropGoW()}`;
   return `
 func (p *${recv}) rbMark() (int, int, int, int) { m := p.mark(); return m.pos, m.sb, m.nb, m.kb }
 func (p *${recv}) rbReset(q, sb, nb, kb int) { ${reset} }
@@ -2596,8 +2605,6 @@ ${shared.rebindFamily(ir, 'free')}`;
 const arenaCkpt = () => 'nb, kb := p.b.Checkpoint()';
 /** Move the checkpoint past what was just built (the best alternative so far stays). */
 const arenaMark = () => 'nb, kb = p.b.Checkpoint()';
-/** Undo to the checkpoint (Builder.Restore). */
-const arenaRestore = () => 'p.b.Restore(nb, kb)';
 
 function sharedFnsW(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan, recv: string): string {
   return sharedByNeed(ir, 'W', (s, id) => `func (p *${recv}) sub${id}W() bool { ${walkStmts(s, goSteps(ids, 'W', recv, ENGINE_GO_W, ar))} }\n`);
@@ -2619,7 +2626,7 @@ function rdRuleW(r: RdRule, ids: LexIdPlan, ar: ArenaIdPlan, recv: string, rec =
     accept: (i) => `{ ${F.set(i)}return ${fin}, true }`,
     open: (clean) => (clean ? '\tsave := p.pos; sb := len(p.scratch)' : open),
     peekOrFail: '\tt := p.peek(); if t == nil { return spanned{}, false }',
-    fail: (clean) => (clean ? '\treturn spanned{}, false' : `\tp.back(save); p.scratch = p.scratch[:sb]; ${arenaRestore()}\n\treturn spanned{}, false`),
+    fail: (clean) => (clean ? '\treturn spanned{}, false' : `\tp.back(save); ${dropGoW()}\n\treturn spanned{}, false`),
     openBest: (d) => `${open}\n\tvar best spanned; found := false; bestPos := save${biGo(d)}${F.best}`,
     peekOpt: '\t_ft := p.peek()',
     cand: (d, i, cond) => candGo(d, i, cond, `best = ${fin}; found = true; bestPos = p.pos;${markGo(d, i)}${F.keep(i)} ${arenaMark()}`, lostGoW(recv)),
@@ -2678,7 +2685,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan,
 \t\t\tledSave := p.pos; sb := len(p.scratch)${clean ? '' : `; ${arenaCkpt()}`}
 \t\t\tp.scratch = append(p.scratch, left.h)
 \t\t\tif ${cond} { left = ${fin};${capsFromTail ? ` if p.capped { p.form = ${form}; return left, true };` : ''} form = ${form};${closes ? ' tailClosed = true;' : ''} continue LedLoop }
-\t\t\tp.back(ledSave); p.scratch = p.scratch[:sb]${clean ? '' : `; ${arenaRestore()}`}${rebind ? `
+\t\t\tp.back(ledSave); ${clean ? 'p.scratch = p.scratch[:sb]' : dropGoW()}${rebind ? `
 \t\t\tp.scratch = append(p.scratch, left.h)
 \t\t\tif ${rebind} { left = ${fin};${capsFromTail ? ` if p.capped { p.form = ${form}; return left, true };` : ''} form = ${form};${closes ? ' tailClosed = true;' : ''} continue LedLoop }
 \t\t\tp.scratch = p.scratch[:sb]` : ''}${exit ? '; break LedLoop' : ''}
@@ -2846,13 +2853,13 @@ function emitParserMethodsW(recv: string, ir: ParserIR, ids: LexIdPlan, ar: Aren
 ${ir.tpl?.holeCtx ? `\t\t_hc := p.ctx; p.ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir.tpl.holeCtx.set, '_hc')}
 \t\texpr, ok := p.parse${hole}W()
 \t\tp.ctx = _hc` : `\t\texpr, ok := p.parse${hole}W()`}
-\t\tif !ok { p.back(save); p.scratch = p.scratch[:sb]; ${arenaRestore()}; return spanned{}, false }
+\t\tif !ok { p.back(save); ${dropGoW()}; return spanned{}, false }
 \t\tif expr.present { p.scratch = append(p.scratch, expr.h) }
 \t\tnext := p.peek()
-\t\tif next == nil${ck ? ` || (next.Kid == ${kidOf(ids, '$templateMiddle')} || next.Kid == ${kidOf(ids, '$templateTail')}) && !p.tplCooked(p.src, next, ${tlen(ir.tpl!.interpClose)})` : ''} { p.back(save); p.scratch = p.scratch[:sb]; ${arenaRestore()}; return spanned{}, false }
+\t\tif next == nil${ck ? ` || (next.Kid == ${kidOf(ids, '$templateMiddle')} || next.Kid == ${kidOf(ids, '$templateTail')}) && !p.tplCooked(p.src, next, ${tlen(ir.tpl!.interpClose)})` : ''} { p.back(save); ${dropGoW()}; return spanned{}, false }
 \t\tif next.Kid == ${kidOf(ids, '$templateMiddle')} { p.${goLib('pushLeafW')}(${ttIdOf(ar, '$templateMiddle')}, uint32(p.pos), next.Off, next.End); p.pos++; continue }
 \t\tif next.Kid == ${kidOf(ids, '$templateTail')} { p.${goLib('pushLeafW')}(${ttIdOf(ar, '$templateTail')}, uint32(p.pos), next.Off, next.End); p.pos++; break }
-\t\tp.back(save); p.scratch = p.scratch[:sb]; ${arenaRestore()}; return spanned{}, false
+\t\tp.back(save); ${dropGoW()}; return spanned{}, false
 \t}
 \treturn p.finishW(${ruleIdOf(ar, '$template')}, sb, p.offAt(save), save), true
 }
@@ -2931,14 +2938,14 @@ ${goLibFn('callRuleW', `func (p *${recv}) callRuleW(fr spanned, ok bool) bool {
 `)}${goLibFn('starW', `func (p *${recv}) starW(once func() bool) bool {
 \tfor {
 \t\tsp := p.pos; sb := len(p.scratch); ${arenaCkpt()}
-\t\tif !once() { p.back(sp); p.scratch = p.scratch[:sb]; ${arenaRestore()}; break }
+\t\tif !once() { p.back(sp); ${dropGoW()}; break }
 \t}
 \treturn true
 }
 `)}${goLibFn('starInW', `func (p *${recv}) starInW(k int, once func() bool) bool {
 	for p.ahead(k, true) {
 		sp := p.pos; sb := len(p.scratch); ${arenaCkpt()}
-		if !once() { p.back(sp); p.scratch = p.scratch[:sb]; ${arenaRestore()}; break }
+		if !once() { p.back(sp); ${dropGoW()}; break }
 	}
 	return true
 }
@@ -2994,16 +3001,16 @@ func (p *${recv}) sepByCW(elem func() bool, delim uint16) bool {
 }
 `)}${goLibFn('optW', `func (p *${recv}) optW(body func() bool) bool {
 \tsp := p.pos; sb := len(p.scratch); ${arenaCkpt()}
-\tif !body() { p.back(sp); p.scratch = p.scratch[:sb]; ${arenaRestore()} }
+\tif !body() { p.back(sp); ${dropGoW()} }
 \treturn true
 }
 `)}${goLibFn('sepByW', `func (p *${recv}) sepByW(elem func() bool, delim uint16) bool {
 \tsp0 := p.pos; sb0 := len(p.scratch); ${arenaCkpt().replace('nb, kb', 'nb0, kb0')}
-\tif !elem() { p.back(sp0); p.scratch = p.scratch[:sb0]; ${arenaRestore().replace('nb', 'nb0').replace('kb', 'kb0')}; return true }
+\tif !elem() { p.back(sp0); ${dropGoW('sb0', 'nb0', 'kb0')}; return true }
 \tfor {
 \t\tif !(p.litW(delim) && p.takeW(litTt(delim))) { break } // a failed delimiter match changes nothing: no mark before it
 \t\tsp2 := p.pos; sb2 := len(p.scratch); ${arenaCkpt().replace('nb, kb', 'nb2, kb2')}
-\t\tif !elem() { p.back(sp2); p.scratch = p.scratch[:sb2]; ${arenaRestore().replace('nb', 'nb2').replace('kb', 'kb2')}; break }
+\t\tif !elem() { p.back(sp2); ${dropGoW('sb2', 'nb2', 'kb2')}; break }
 \t}
 \treturn true
 }
@@ -4000,7 +4007,7 @@ func (rv *recovE) enReset(k int) { rv.p.reset(rv.marks[k]); rv.rm = rv.rm[:rv.rm
 func (rv *recovE) enUnmark(k int) { rv.marks = rv.marks[:k]; rv.rmh = rv.rmh[:k]; rv.rmt = rv.rmt[:k] }
 func (rv *recovE) enMarkDrop(k int) { rv.marks = append(rv.marks[:k], rv.marks[k+1:]...); rv.rmh = append(rv.rmh[:k], rv.rmh[k+1:]...); rv.rmt = append(rv.rmt[:k], rv.rmt[k+1:]...) }
 ` : `func (rv *recov) enMark() int { rv.marks = append(rv.marks, rv.p.mark()); rv.rmh = append(rv.rmh, len(rv.rm)); return len(rv.marks) - 1 }
-func (rv *recov) enReset(k int) { m := rv.marks[k]; rv.p.back(m.pos); rv.p.scratch = rv.p.scratch[:m.sb]; rv.p.b.Restore(m.nb, m.kb); rv.rm = rv.rm[:rv.rmh[k]] }
+func (rv *recov) enReset(k int) { m := rv.marks[k]; rv.p.back(m.pos); rv.p.drop(m.sb, m.nb, m.kb); rv.rm = rv.rm[:rv.rmh[k]] }
 func (rv *recov) enUnmark(k int) { rv.marks = rv.marks[:k]; rv.rmh = rv.rmh[:k] }
 func (rv *recov) enMarkDrop(k int) { rv.marks = append(rv.marks[:k], rv.marks[k+1:]...); rv.rmh = append(rv.rmh[:k], rv.rmh[k+1:]...) }
 `}${E ? `// The reuse table under the interpreter (a document's recovering parse; recovery-family.ts ENGINE_EXTERNS).
