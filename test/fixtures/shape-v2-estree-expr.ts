@@ -49,7 +49,7 @@ const FUNCTION_BODIES: Record<string, Record<string, string>> = {
   Expr: { ...Object.fromEntries(FUNCTIONS.map((a) => [a, 'body'])), ...Object.fromEntries(ARROWS.map((a) => [a, 'block'])) },   // function expressions, arrows (a block body)
   NewTarget: Object.fromEntries(FUNCTIONS.map((a) => [a, 'body'])),                                                                    // a function expression as a `new` callee
   Declaration: Object.fromEntries(FUNCTIONS.map((a) => [a, 'body'])),                                                                 // a nested declaration
-  Decl: { ...Object.fromEntries(FUNCTIONS.map((a) => [a, 'body'])), exportDefault: 'body' },
+  Decl: { exportDefault: 'body' },
   Statement: { if_: 'body', labelled: 'body' },                                                                                     // a plain function in an `if` clause (Annex B) or after a label                                        // declarations, `export default function`
   Prop: Object.fromEntries(['accessor', 'asyncGeneratorMethod', 'asyncMethod', 'generatorMethod', 'method'].map((a) => [a, 'body'])),   // object methods / accessors
   ClassMember: { member: 'body' },                                                                                              // constructor, methods, accessors
@@ -450,7 +450,7 @@ export const estreeExprShape = defineShape(javascript, {
     ...PARAM_RULES,
     ...PATTERN_RULES,
     Declaration: { ...functionArms('FunctionDeclaration', idOf('name')), class_: classNode('ClassDeclaration', idOf('name')) },
-    Decl: { ...functionArms('FunctionDeclaration', idOf('name')), class_: classNode('ClassDeclaration', idOf('name')), ...MODULE_DECLARATIONS },
+    Decl: { declaration: child('declaration'), ...MODULE_DECLARATIONS },
     ...MODULE_RULES,
     ...CLASS_RULES,
     // A class heritage: a LeftHandSideExpression (the `new` callee rule, then the call and chain tails).

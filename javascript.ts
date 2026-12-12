@@ -956,31 +956,25 @@ const Declaration = rule(() => [
 ]);
 
 // A module's own item before Stmt (16.2: `ModuleItem : ImportDeclaration | ExportDeclaration |
-// StatementListItem`): the Declarations, written again here, and the import and export
-// declarations. Only Program reads it, so the module items stand only at the top level, never in
-// a StatementList (a block's, a function body's, a case clause's): `{ export default null; }`,
-// `function f() { import "m"; }` and `switch (x) { case 0: export {} }` have no parse. Program
-// tries Decl before Stmt: a top-level item tries one rule before Stmt, as a nested one does.
+// StatementListItem`): a Declaration, and the import and export declarations. Only Program
+// reads it, so the module items stand only at the top level, never in a StatementList (a
+// block's, a function body's, a case clause's): `{ export default null; }`, `function f() {
+// import "m"; }` and `switch (x) { case 0: export {} }` have no parse. Program tries Decl
+// before Stmt, so a top-level item tries one rule before Stmt, as a nested one does.
 // `export Declaration` takes a Declaration, not another module item: `export import x from "m"`
 // and `export export var x` have no parse.
 const Decl = rule($ => [
-  // Function declarations live here (not in Stmt) so that at statement level a
-  // leading `function` is preferred as a declaration over an IIFE expression-
-  // statement: Program tries Decl before Stmt, so `function f(){}\n()=>{}` parses
-  // as a declaration + arrow rather than longest-matching `function f(){}()` (IIFE).
-  ...fnArms(bindingName, Block),
-  classDecl,   // a class with no decorator; with them, the decorator arm below
+  // A Declaration comes first: at the top level a leading `function` is a declaration, not an IIFE
+  // expression statement (Program tries Decl before Stmt, so `function f(){}\n()=>{}` parses as a
+  // declaration + arrow rather than longest-matching `function f(){}()`).
+  Declaration,
   exportDeclaration(Declaration, [arm('variable', ...variableDeclaration(['var', 'let', 'const'], Binding))]),
-  // A declaration's decorators, parsed ONCE, then what they decorate. Under the decorators
-  // proposal a DecoratorList belongs to a class: ClassDeclaration takes it (`@dec class C {}` is
-  // one declaration), and so does an exported class, written before `export` or after it, not
-  // both (`DecoratorList export [lookahead ≠ @] ClassDeclaration`, and the same with `default`).
-  // So after the decorators come a class, or `export` / `export default` and an undecorated
-  // class, read by the export arms (`$`); no other declaration takes decorators (`@dec function
-  // f() {}`, `@dec export var x`, `@dec export { a }`, `@dec export default x`, `@dec export
-  // @dec class C {}` have no parse). The inline alt is ordered, so a class is the first branch
-  // and the only one that parses it.
-  arm('decorated', many1(field('decorator', DecoratorExpr)), field('declaration', alt(arm('class_', ...classDecl), arm('export_', not(not(['export', opt('default'), 'class'])), field('decl', $))))),
+  // An exported class's decorators are written before `export` or after it, not both
+  // (`DecoratorList export [lookahead ≠ @] ClassDeclaration`, and the same with `default`): after
+  // them come `export` / `export default` and an undecorated class, read by the export arms
+  // (`$`); `@dec export var x`, `@dec export { a }`, `@dec export default x`, `@dec export @dec
+  // class C {}` have no parse. A decorated class without `export` is Declaration's.
+  arm('decorated', many1(field('decorator', DecoratorExpr)), field('declaration', alt(arm('export_', not(not(['export', opt('default'), 'class'])), field('decl', $))))),
   // A declaration that ends in a block needs nothing after it; every other one ends as a
   // statement does. After `default`, `function` and `class` start a declaration
   // (`export default [lookahead ∉ { function, async function, class }] AssignmentExpression`;

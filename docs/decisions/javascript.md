@@ -11,10 +11,10 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | rule alternatives | 17 | 2 | 3 | 0 | 12 | 14 |
 | NUD arms | 3 | 0 | 0 | 0 | 3 | 3 |
 | LED connectors | 3 | 3 | 0 | 0 | 0 | 3 |
-| inline choice | 92 | 45 | 0 | 47 | 0 | 48 |
-| star | 65 | 64 | 0 | 1 | 0 | 41 |
-| opt | 87 | 55 | 0 | 32 | 0 | 55 |
-| sep | 52 | 7 | 0 | 45 | 0 | 0 |
+| inline choice | 92 | 45 | 0 | 47 | 0 | 47 |
+| star | 63 | 62 | 0 | 1 | 0 | 41 |
+| opt | 85 | 53 | 0 | 32 | 0 | 53 |
+| sep | 48 | 7 | 0 | 41 | 0 | 0 |
 
 | finding | count |
 |:--|--:|
@@ -465,29 +465,21 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 ### Decl
 
-- Decl (11 alternatives):
-  - `@`: two tokens: committed to decorated (#6) (takes a mark: it can fail after `(DecoratorExpr many(DecoratorExpr))`)
-  - `async`: two tokens: committed to asyncFunction (#2), unless asyncGenerator (#3) admits the token (then the frame) (takes a mark: it can fail after `'async'`)
-  - `class`: two tokens: committed to class_ (#4) (takes a mark: it can fail after `'class'`)
-  - `export`: two tokens: committed to exportDeclaration (#5), unless exportDefault (#7), exportAll (#8), exportNamed (#9) admit the token (then the frame) (takes a mark: it can fail after `'export'`)
-  - `function`: two tokens: committed to function_ (#0), unless generator (#1) admits the token (then the frame) (takes a mark: it can fail after `'function'`)
-  - `import`: two tokens: committed to importDeclaration (#10) (takes a mark: it can fail after `'import'`)
+- Decl (7 alternatives):
+  - `@`: two tokens: committed to declaration (#0), unless decorated (#2) admits the token (then the frame)
+  - `async`, `class`, `function`: two tokens: committed to declaration (#0)
+  - `export`: two tokens: committed to exportDeclaration (#1), unless exportDefault (#3), exportAll (#4), exportNamed (#5) admit the token (then the frame) (takes a mark: it can fail after `'export'`)
+  - `import`: two tokens: committed to importDeclaration (#6) (takes a mark: it can fail after `'import'`)
   - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <LegacyNumber>, <String> and 7 more: no candidate, the list fails
-  - <Decorator>: two tokens: committed to decorated (#6) (takes a mark: it can fail after `(DecoratorExpr many(DecoratorExpr))`)
-  - two tokens (pairs): function_ (#0) at `function` only before Ident; generator (#1) at `function` only before '*'; exportDeclaration (#5) at `export` only before '@'|'async'|'class'|'const'|'function'|'let'|…2; exportDefault (#7) at `export` only before 'default'; exportAll (#8) at `export` only before '*'; exportNamed (#9) at `export` only before '{'
-  - two tokens (SECOND): function_ (#0) only before Ident; generator (#1) only before '*'; asyncFunction (#2) only before 'function'; asyncGenerator (#3) only before 'function'; class_ (#4) only before Ident; exportDeclaration (#5) only before '@'|'async'|'class'|'const'|'function'|'let'|…2; decorated (#6) only before '('|'.'|'@'|'async'|'class'|'export'|…4; exportDefault (#7) only before 'default'; exportAll (#8) only before '*'; exportNamed (#9) only before '{'; importDeclaration (#10) only before '*'|'defer'|'source'|'{'|Ident|String
-  - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over function_ (#0), generator (#1), asyncFunction (#2), asyncGenerator (#3), exportDeclaration (#5), decorated (#6) and 3 more
-- one token, no mark: 13 inline choices, 7 star, 6 opt, 1 sep
-- Decl / function_: `sep(Param, ',')`: by attempt
-- Decl / generator: `sep(Param, ',')`: by attempt
-- Decl / asyncFunction: `sep(Param, ',')`: by attempt
-- Decl / asyncGenerator: `sep(Param, ',')`: by attempt
-- Decl / class_: `opt('extends' ClassHeritage)`: one token; takes a mark: it can fail after `'extends'`
+  - <Decorator>: two tokens: committed to declaration (#0), unless decorated (#2) admits the token (then the frame)
+  - two tokens (pairs): exportDeclaration (#1) at `export` only before '@'|'async'|'class'|'const'|'function'|'let'|…2; exportDefault (#3) at `export` only before 'default'; exportAll (#4) at `export` only before '*'; exportNamed (#5) at `export` only before '{'
+  - two tokens (SECOND): declaration (#0) only before '('|'*'|'.'|'@'|'class'|'function'|…2; exportDeclaration (#1) only before '@'|'async'|'class'|'const'|'function'|'let'|…2; decorated (#2) only before '('|'.'|'@'|'async'|'class'|'export'|…4; exportDefault (#3) only before 'default'; exportAll (#4) only before '*'; exportNamed (#5) only before '{'; importDeclaration (#6) only before '*'|'defer'|'source'|'{'|Ident|String
+  - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over declaration (#0), exportDeclaration (#1), decorated (#2), exportDefault (#3), exportAll (#4), exportNamed (#5)
+- one token, no mark: 13 inline choices, 5 star, 6 opt, 1 sep
 - Decl / exportDeclaration: `alt(Declaration \| ('var'\|'let'\|'const') Binding many(('…`: one token; takes a mark: branch 1: it can fail after `('var'\|'let'\|'const')`
 - Decl / exportDeclaration: `many((',' Binding))`: one token; takes a mark: it can fail after `','`
 - Decl / exportDeclaration: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
-- Decl / decorated: `alt('class' !{'break'\|'case'\|'catch'\|'class'\|…32} Ident…`: by attempt; takes a mark: branch 0: it can fail after `'class'`
-- Decl / decorated: `opt('extends' ClassHeritage)`: one token; takes a mark: it can fail after `'extends'`
+- Decl / decorated: `alt(&('export' opt('default') 'class') Decl)`: by attempt
 - Decl / exportDefault: `alt('function' opt(!{'break'\|'case'\|'catch'\|'class'\|…32…`: by attempt; takes a mark: branch 0: it can fail after `'function'`; branch 1: it can fail after `'function'`; branch 2: it can fail after `'async'`; branch 3: it can fail after `'async'`; branch 4: it can fail after `many(DecoratorExpr)`; branch 5: it can fail after `many(DecoratorExpr)`; branch 6: it can fail after `Expr`
 - Decl / exportDefault: `opt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident)`: by attempt
 - Decl / exportDefault: `sep(Param, ',')`: by attempt
