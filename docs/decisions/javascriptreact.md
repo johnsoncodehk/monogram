@@ -323,6 +323,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - BindingProperty (4 alternatives):
   - `...`: two tokens: committed to rest (#3) (takes a mark: it can fail after `'...'`)
   - `[`: one token: committed to pair (#2) (takes a mark: it can fail after `alt(String \| Number \| HexNumber \| Octal…`)
+  - `await`, `yield`: two tokens: committed to identPair (#0), unless shorthand (#1) admits the token (then the frame) (takes a mark: it can fail after `Ident`)
   - `break`, `case`, `catch`, `class`, `const`, `continue`, `debugger`, `default` and 28 more: two tokens: committed to identPair (#0) (takes a mark: it can fail after `Ident`)
   - <Ident>: two tokens: committed to shorthand (#1), unless identPair (#0) admits the token (then the frame)
   - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <LegacyNumber>, <String>: one token: committed to pair (#2) (takes a mark: it can fail after `alt(String \| Number \| HexNumber \| Octal…`)
@@ -376,6 +377,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 - CatchParameter (2 alternatives):
   - `[`, `{`: two tokens: committed to bindingPattern (#1)
+  - `await`, `yield`: one token: committed to ident (#0)
   - `break`, `case`, `catch`, `class`, `const`, `continue`, `debugger`, `default` and 28 more: no candidate, the list fails
   - <Ident>: one token: committed to ident (#0)
   - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <LegacyNumber>, <String>, <Template> and 11 more: no candidate, the list fails
