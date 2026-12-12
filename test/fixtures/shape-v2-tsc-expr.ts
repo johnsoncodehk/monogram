@@ -761,6 +761,8 @@ export const tscExprShape = defineShape(typescript, {
     // trivia are not produced (test/shape2-oracle.ts ROOT_NOT_COMPARED).
     Program: { decl: node('SourceFile', { statements: map('alt', branch('alt', { decl: child('decl'), stmt: child('stmt') })) }) },
     Stmt: { ...STATEMENTS, expr: node('ExpressionStatement', { expression: comma }) },
+    // A template hole's Expression (a comma list): its one operand, or the comma BinaryExpressions.
+    Expression: { expr: comma },
     Block: { brace: node('Block', { statements: child('stmt') }) },
     // A binding: identifier names (binding patterns are not mapped yet); a type annotation is
     // outside the subset (Type is not mapped).

@@ -278,6 +278,8 @@ module.exports = grammar({
       seq("<", $.type, ">", $.expr)
     ),
 
+    expression: $ => seq($.expr, repeat(seq(",", $.expr))),
+
     prop: $ => choice(seq("...", $.expr), seq(repeat(choice(choice(choice(choice("static", seq(choice("public", "private", "protected", "abstract", "readonly", "override", "accessor", "declare", "in", "out"), $._same_line_6))), "export", "default"), choice(choice(seq(choice("async"), $._same_line_6))))), choice(seq(choice("get", "set"), $.member_name, optional($.type_params), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", optional(seq(":", $.type)), choice($.block, choice(";", $._line_end_1))), seq("*", $.member_name, optional("?"), optional("!"), optional($.type_params), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", optional(seq(":", $.type)), choice($.block, choice(";", $._line_end_1))), seq($.member_name, optional("?"), optional("!"), choice(seq(optional($.type_params), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", optional(seq(":", $.type)), choice($.block, choice(";", $._line_end_1))), seq(":", $.expr))), seq(choice(reserved("reserved_1", $.ident), $._names_2), optional("?"), optional("!"), optional(seq("=", $.expr)))))),
 
     member_name: $ => choice(choice(reserved("unreserved", $.ident), $._names_1), $.private_field, $.string, $.number, $.hex_number, $.octal_number, $.binary_number, $.big_int, seq("[", $.expr, repeat(seq(",", $.expr)), "]")),
@@ -376,7 +378,7 @@ module.exports = grammar({
       "`"
     ),
 
-    template_substitution: $ => seq("${", $.expr, "}"),
+    template_substitution: $ => seq("${", $.expression, "}"),
 
     _names_1: $ => prec.dynamic(-1, alias(choice("async", "default", "get", "namespace", "out", "private", "public", "set", "this", "type"), $.ident)),
 

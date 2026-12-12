@@ -38,7 +38,7 @@ import {
   Shebang, JSDoc, TripleSlash, LineComment, BlockComment,
   Ident, HexNumber, OctalNumber, BinaryNumber, BigInt_,
   Number_, String_, Template, Regex_, Decorator, PrivateField,
-  notReserved, notReservedExpr, bindingIdentifier, bindingName, asi, expressionStatement, conciseBody, classHeritageArms, newTargetArms, ecmaPrec, jsLedPrecs, jsScopes, jsBaseCanonical,
+  notReserved, notReservedExpr, bindingIdentifier, bindingName, asi, expressionStatement, commaList, conciseBody, classHeritageArms, newTargetArms, ecmaPrec, jsLedPrecs, jsScopes, jsBaseCanonical,
   forBindingArms, forHeadArms, forAwaitHeadArms, forStatement,
   memberStart, memberAhead, memberWordRules, memberWord, exportDeclaration, variableDeclaration, moduleSpecifier, bracketIndex,
   jsParams, fnCtx, arrowBodyCtx, inCtx, noInCtx,
@@ -539,6 +539,8 @@ const instantiationEnd = not(alt(
   [not(alt('<=', '<<', '<<=')), '<'], '>', '>=', '>>', '>>=', '>>>', '>>>=', '+', '-', '(', templateStart(Template),
   [sameLine, startsExprNotBinary],
 ));
+
+const Expression = rule(() => [commaList(Expr)]);
 
 const Expr = rule($ => [
   // The keyword-valued literals and `this` (reserved words, so the identifier below refuses
@@ -1320,7 +1322,7 @@ export default defineGrammar({
 
   rules: {
     Type, TypeMember, DecoratorExpr, TypeofRef,
-    Expr, Prop, MemberName, NewTarget, ClassHeritage,
+    Expr, Expression, Prop, MemberName, NewTarget, ClassHeritage,
     Stmt, Block,
     BindingProperty, BindingElement, ArrayBindingElement, BindingPattern,
     Binding, ForBinding, Param, CatchParameter, ForHead, ForAwaitHead, SwitchCase,
@@ -1443,7 +1445,8 @@ export default defineGrammar({
   },
 
   entry: Program,
-  // The expression rule — lets gen-textmate derive a `#expression` sub-grammar (used by
-  // expression-only embeds like Vue's `{{ }}`, where statements are invalid).
-  expression: Expr,
+  // The expression rule (ECMAScript's Expression, a comma list): it parses a template's `${…}`
+  // holes, and lets gen-textmate derive a `#expression` sub-grammar (used by expression-only embeds
+  // like Vue's `{{ }}`, where statements are invalid).
+  expression: Expression,
 });

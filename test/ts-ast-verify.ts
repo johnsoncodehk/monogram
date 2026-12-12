@@ -92,6 +92,7 @@ export const SNIPPETS: [string, string][] = [
   ['array-spread', 'const xs = [1, , 2, ...rest];'],
   ['template', 'const s = `a ${x + 1} b ${y} c`;'],
   ['tagged-template', 'tag`v=${v}`;'],
+  ['template-comma-hole', 'const s = `a ${x, y} b ${p, q, r} c`; tag`${a = 1, b}`;'],
   ['new', 'const i = new C(a, b); const j = new D;'],
   // The `new` callee is a MemberExpression, and `MemberExpression TemplateLiteral` /
   // `PrimaryExpression : TemplateLiteral` are MemberExpressions: the template belongs to the

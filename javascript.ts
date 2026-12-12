@@ -264,8 +264,13 @@ export {
 // (`({}).x`, `f({}.x)`, `x = @dec class {}`) is not restricted.
 export const expressionStatement = (Expr: Element) => [
   not(alt('{', 'function', 'class', '@', Decorator)), not(alt(['async', sameLine, 'function'], ['let', '['])),
-  field('first', Expr), many(field('comma', ','), field('rest', Expr)), asi(),
+  ...commaList(Expr), asi(),
 ];
+// Expression (13.16 `Expression : AssignmentExpression | Expression , AssignmentExpression`): a comma
+// list of AssignmentExpressions, each its own Pratt call. Most sites spell it inline (a statement, a
+// `with` object, a computed index); a template's `${…}` hole (13.2.8 `TemplateSpans : ${ Expression[+In] }`)
+// is parsed by a rule, so each grammar has it as the rule `Expression` and declares it as its expression.
+export const commaList = (Expr: Element) => [field('first', Expr), many(field('comma', ','), field('rest', Expr))];
 // An arrow's body (`ConciseBody : [lookahead ≠ {] ExpressionBody | { FunctionBody }`): after `=>`
 // a `{` begins the function body, never an object literal, so `() => { b() {} }.x` has no parse.
 export const conciseBody = (Block: Element, Expr: Element) => alt(arm('block', inCtx(Block)), arm('expression', not('{'), Expr));
@@ -577,6 +582,8 @@ const ClassHeritage = rule($ => classHeritageArms($, Expr, NewTarget,
 
 const NewTarget = rule($ => newTargetArms($, Expr, opt('(', sep(Expr, ','), ')'),
   { identGuard: notReservedJsExpr, Prop, fnExprArms: fnArms([opt(...bindingName)], Block), literals: [LegacyNumber] }));
+
+const Expression = rule(() => [commaList(Expr)]);
 
 const Expr = rule($ => [
   // The keyword-valued literals and `this` (reserved words, so the identifier below refuses
@@ -1129,7 +1136,7 @@ export default defineGrammar({
 
   rules: {
     DecoratorExpr,
-    Expr, Prop, MemberName, NewTarget, ClassHeritage,
+    Expr, Expression, Prop, MemberName, NewTarget, ClassHeritage,
     Statement, Stmt, Block,
     BindingProperty, BindingElement, ArrayBindingElement, BindingPattern,
     Binding, ForBinding, Param, CatchParameter, ForHead, ForAwaitHead, SwitchCase,
@@ -1142,7 +1149,8 @@ export default defineGrammar({
   canonicalRepoNames: jsBaseCanonical,
 
   entry: Program,
-  // The expression rule — lets gen-textmate derive a `#expression` sub-grammar (used by
-  // expression-only embeds like Vue's `{{ }}`, where statements are invalid).
-  expression: Expr,
+  // The expression rule (ECMAScript's Expression, a comma list): it parses a template's `${…}`
+  // holes, and lets gen-textmate derive a `#expression` sub-grammar (used by expression-only embeds
+  // like Vue's `{{ }}`, where statements are invalid).
+  expression: Expression,
 });

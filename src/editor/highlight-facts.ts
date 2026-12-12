@@ -1581,16 +1581,38 @@ export function firstLiterals(e: RuleExpr, byName: Map<string, RuleExpr>, seen =
   return out;
 }
 
-/** The keywords that may appear in an EXPRESSION: the expression rule's FIRST set + its
- *  DIRECT literals (to catch infix operators like `as`/`in`/`instanceof` that FIRST skips),
- *  plus the keywords the grammar SCOPES as expression-level operators / constants / globals
- *  (`typeof`/`void`/`delete` are precedence-driven, not rule literals — only their scopes show it). */
+/** The Pratt rules an expression of `rule` can begin with: `rule` itself when it is one, and any
+ *  reached through references at START positions (a comma list `E (, E)*` begins with its operand E). */
+function leftCornerPrattRules(rule: string, byName: Map<string, RuleExpr>, prattRules: ReadonlySet<string>): string[] {
+  const seen = new Set<string>([rule]);
+  const walk = (e: RuleExpr): void => {
+    switch (e.type) {
+      case 'alt': for (const i of e.items) walk(i); break;
+      case 'seq': for (const i of e.items) { walk(i); if (!ruleIsNullable(i, byName)) break; } break;
+      case 'quantifier': case 'group': walk(e.body); break;
+      case 'sep': walk(e.element); break;
+      case 'ref': if (!seen.has(e.name) && byName.has(e.name)) { seen.add(e.name); walk(byName.get(e.name)!); } break;
+    }
+  };
+  walk(byName.get(rule)!);
+  return [...seen].filter((n) => prattRules.has(n));
+}
+
+/** The keywords that may appear in an EXPRESSION: the expression rule's FIRST set + the DIRECT
+ *  literals of the expression rule and of the Pratt rules it begins with (its operator rule: to catch
+ *  infix operators like `as`/`in`/`instanceof` that FIRST skips; the expression rule may be a comma
+ *  list of that operator rule, whose own literals are only the comma), plus the keywords the grammar
+ *  SCOPES as expression-level operators / constants / globals (`typeof`/`void`/`delete` are
+ *  precedence-driven, not rule literals — only their scopes show it). */
 export function expressionKeywords(grammar: Grammar): Set<string> {
   const byName = new Map(grammar.rules.map(r => [r.name, r.body] as const));
   const kw = new Set<string>();
   const body = grammar.expressionRule ? byName.get(grammar.expressionRule) : undefined;
   if (body) {
     for (const l of collectLiterals(body)) if (isExprKeyword(l)) kw.add(l);
+    for (const r of leftCornerPrattRules(grammar.expressionRule!, byName, analyzeGrammar(grammar).prattRules)) {
+      for (const l of collectLiterals(byName.get(r)!)) if (isExprKeyword(l)) kw.add(l);
+    }
     for (const l of firstLiterals(body, byName)) if (isExprKeyword(l)) kw.add(l);
   }
   const exprScopePrefixes = ['keyword.operator', 'constant.language', 'variable.language', 'support.', 'storage.type.function', 'storage.type.class'];
