@@ -3560,10 +3560,13 @@ const goWalkLowering = (): Lowering => {
     stmt: { ...L.stmt, fn: (f) => L.stmt.fn(f.body.some((l) => l.includes('st[')) ? { ...f, body: [open, ...f.body] } : f) },
   };
 };
+// The Go keywords: the one place a Go identifier is made from a name (a local, parameter or function of the IR) is `goIdent`; a keyword takes a `_` suffix.
+const GO_KEYWORDS = new Set(['break', 'case', 'chan', 'const', 'continue', 'default', 'defer', 'else', 'fallthrough', 'for', 'func', 'go', 'goto', 'if', 'import', 'interface', 'map', 'package', 'range', 'return', 'select', 'struct', 'switch', 'type', 'var']);
+const goIdent = (n: string): string => (GO_KEYWORDS.has(n) ? `${n}_` : n);
 const goLoweringFor = (rv: string, rt: string): Lowering => ({
   engine: (f) => `${rv}.${f}`,
   units: UNITS,
-  ident: (n) => n,
+  ident: goIdent,
   num: { int: 'int', lid: 'uint16', depth: 'int', pos: 'int', idx: 'int' },
   type: (t) => goType(t),
   cast: (_cx, r, nat) => ({ ...r, c: `${nat}(${r.c})`, nat, prec: ATOM }),

@@ -435,6 +435,43 @@ for (const [path, shape] of [['./fixtures/shape-namedcalc.ts', namedcalcShape], 
   }
 }
 
+// A name of the IR that is a keyword of a target's language (a local, parameter or function named `fn`,
+// `type`, `new`) is printed as an identifier that language takes, at its definition and every use:
+// one function per target (`ident` of its Lowering) makes the identifier. The keyword lists are the
+// languages' own (the Rust reference's strict and reserved words, the Go specification's, ECMAScript's
+// reserved words and strict-mode ones), written here apart from the targets' sets.
+{
+  const words = (s: string) => s.split(' ');
+  const KW: Record<string, string[]> = {
+    typescript: words('arguments await break case catch class const continue debugger default delete do else enum eval export extends false finally for function if implements import in instanceof interface let new null package private protected public return static super switch this throw true try typeof var void while with yield'),
+    go: words('break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var'),
+    rust: words('as break const continue crate else enum extern false fn for if impl in let loop match mod move mut pub ref return self static struct super trait true type unsafe use where while async await dyn abstract become box do final macro override priv typeof unsized virtual yield try gen'),
+  };
+  const NOT_RAW = new Set(['self', 'crate', 'super']);  // (`Self` is not tested: a Rust identifier of the IR is snake_cased first, so it is never `Self`)
+  const legal = (lang: string, id: string, kw: string): boolean =>
+    lang === 'rust' ? (id.startsWith('r#') ? id.slice(2) === kw && !NOT_RAW.has(kw) : !KW.rust!.includes(id) && id.startsWith(kw)) : !KW[lang]!.includes(id) && id.startsWith(kw);
+  for (const t of TARGETS) {
+    const kws = KW[t.name]!;
+    let bad = 0;
+    for (const kw of kws) {
+      const id = t.target.lowering!.ident(kw);
+      if (!legal(t.name, id, kw)) { fail(`${t.name}: the IR name ${JSON.stringify(kw)} prints as ${JSON.stringify(id)}, which the language does not take as an identifier`); bad++; }
+    }
+    // a function, its parameter and a local named after keywords: the printed definition and call use the same identifier
+    const [fnKw, paramKw, localKw] = [kws[0]!, kws[1]!, kws[2]!];
+    const probe: Fn = { name: fnKw, doc: '', params: [{ name: paramKw, ty: 'int' }], ret: ['int'], body: [
+      { k: 'let', name: localKw, ty: 'int', init: { k: 'var', name: paramKw } as Expr },
+      { k: 'return', es: [{ k: 'var', name: localKw } as Expr] },
+    ] };
+    const out = printFns(t.target.lowering!, [probe]);
+    for (const kw of [fnKw, paramKw, localKw]) {
+      const id = t.target.lowering!.ident(kw);
+      if (!out.includes(id)) fail(`${t.name}: a function, parameter and local named after keywords: ${JSON.stringify(id)} is not in the printed ${JSON.stringify(out.slice(0, 120))}`);
+    }
+    console.log(`  ${t.name}: ${kws.length} keywords print as identifiers the language takes${bad ? ` (${bad} do not)` : ''}`);
+  }
+}
+
 if (failures > 0) {
   console.error(`\n✗ defineParserTarget: ${failures} problem(s)`);
   process.exit(1);

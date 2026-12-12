@@ -17,7 +17,7 @@
 // built under both values of an attribute), a reader-applied top, re-parse on demand, inherited
 // context attributes and threads; a cooking function without a Rust definition.
 import type { Cx, Fn, R, ShapeLowering } from '../ir/algo-ir.ts';
-import { RS_INLINE } from './target-rust.ts';
+import { RS_INLINE, rsIdent } from './target-rust.ts';
 import type { ShapePlan } from '../shape/shape-plan.ts';
 import type { Shape } from '../shape/shape2-eval.ts';
 import { recordKey, shapeTypes, type FieldType, type KindDecl, type ShapeTypes, type TypeRef } from '../shape/shape-types.ts';
@@ -33,12 +33,11 @@ const J = JSON.stringify;
 /** A Rust string literal. */
 const rsStr = (s: string): string => J(s).replace(/\\u([0-9a-fA-F]{4})/g, '\\u{$1}');
 
-const RS_KEYWORDS = new Set(['as', 'break', 'const', 'continue', 'crate', 'else', 'enum', 'extern', 'false', 'fn', 'for', 'if', 'impl', 'in', 'let', 'loop', 'match', 'mod', 'move', 'mut', 'pub', 'ref', 'return', 'self', 'static', 'struct', 'super', 'trait', 'true', 'type', 'unsafe', 'use', 'where', 'while', 'async', 'await', 'dyn', 'abstract', 'become', 'box', 'do', 'final', 'macro', 'override', 'priv', 'typeof', 'unsized', 'virtual', 'yield', 'try']);
 const RESERVED_TYPES = new Set(['W', 'Id', 'List', 'Str', 'Ast', 'Slot', 'Option', 'Some', 'None', 'Vec', 'String', 'Box', 'Self', 'FromW', 'ToW', 'Json', 'Result', 'Ok', 'Err', 'Builder', 'Parser', 'Tok', 'Token', 'Node', 'Mark', 'Spanned', 'Workspace', 'EntryMeta', 'LexError', 'Doc', 'CstBuilder', 'SlimBuilder']);
 /** A type name in Rust (a kind, union, enum or record). */
-export const rsTy = (n: string): string => { const s = n.replace(/[^A-Za-z0-9_]/g, '_'); return RESERVED_TYPES.has(s) || /^[0-9]/.test(s) ? `${s}_` : s; };
+export const rsTy = (n: string): string => { const s = n.replace(/[^A-Za-z0-9_]/g, '_'); return RESERVED_TYPES.has(s) || /^[0-9]/.test(s) ? `${s}_` : rsIdent(s); };
 /** A field name in Rust. */
-export const rsField = (n: string): string => { const s = n.replace(/[A-Z]/g, (m) => '_' + m.toLowerCase()).replace(/[^A-Za-z0-9_]/g, '_'); return RS_KEYWORDS.has(s) ? `r#${s}` : s; };
+export const rsField = (n: string): string => { const s = n.replace(/[A-Z]/g, (m) => '_' + m.toLowerCase()).replace(/[^A-Za-z0-9_]/g, '_'); return rsIdent(s); };
 
 /** The Rust definitions of the cooking functions (src/shape/shape-cook.ts is the reference): `&str` -> W. */
 const RS_COOKS: Record<string, string> = {
