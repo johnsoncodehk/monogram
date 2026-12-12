@@ -137,7 +137,7 @@ const ckptGoW = (_recv: string) => 'm := p.mark()';
 // (5000 nodes, counted before inlining) from the source, where the call counts fewer nodes than the undo: the
 // typescript grammar's Expr NUD (41 undos) measured 4,868 nodes with it, 5,054 without (then over the threshold,
 // and 75 calls in it to takeW were no longer inlined).
-const dropGoW = (sb = 'sb', nb = 'nb', kb = 'kb') => `p.drop(${sb}, ${nb}, ${kb})`;
+const dropGoW = (sb = 'sb', nb = 'nb', kb = 'kb') => `p.${goLib('drop')}(${sb}, ${nb}, ${kb})`;
 const undoGoW = (_recv: string) => `p.back(m.pos); ${dropGoW('m.sb', 'm.nb', 'm.kb')}`;
 // BRANCH frame: one branch of an ordered choice (`alt`): it returns true from the choice when the
 // branch matched, and undoes it when it did not.
@@ -189,7 +189,7 @@ const ENGINE_GO_W: GoEngine = {
   recv: 'parserW', w: 'W', peek: 'peek', ahead: 'ahead', matchComp: 'matchComp',
   bpFound: (n, bp) => `${goLib('parsedW')}(p.bpW_${n}(${bp}))`, parsed: (n) => `${goLib('parsedW')}(p.parse${n}W())`,
   template: (h) => `${goLib('parsedW')}(p.matchTemplateW_${h}())`,
-  mark: `${ckptGoW('parserW')};`, reset: undoGoW('parserW'),
+  mark: `${ckptGoW('parserW')};`, get reset() { return undoGoW('parserW'); },
 };
 // The cursor's recognizers (Forms.cursorOnly) run no building form, so nothing here is called.
 const CURSOR_GO: GoEngine = {
@@ -1501,8 +1501,8 @@ func (p *engine) nudOk(n int32, tail, capped bool) int32 { p.form = 0; p.tail = 
   // builder's Restore cannot (cost 86 and more with every form tried), and a call where the undo
   // was inline would be added work on every failed branch, so the position's half (p.back) stays
   // printed in place; the other half is `drop` (dropGoW), within the budget.
-  : `func (p *${recv}) mark() (m mark) { m.nb, m.kb = p.b.Checkpoint(); m.pos, m.sb = p.pos, len(p.scratch); return }
-func (p *${recv}) drop(sb, nb, kb int) { p.scratch = p.scratch[:sb]; p.b.Restore(nb, kb) }${goLibFn('nudNoneW', `
+  : `func (p *${recv}) mark() (m mark) { m.nb, m.kb = p.b.Checkpoint(); m.pos, m.sb = p.pos, len(p.scratch); return }${goLibFn('drop', `
+func (p *${recv}) drop(sb, nb, kb int) { p.scratch = p.scratch[:sb]; p.b.Restore(nb, kb) }`)}${goLibFn('nudNoneW', `
 func (p *${recv}) nudNone() (spanned, bool) { p.capped = false; p.form = 0; p.tail = false; return spanned{}, false }`)}${goLibFn('nudOkW', `
 func (p *${recv}) nudOk(n spanned, tail, capped bool) (spanned, bool) { p.form = 0; p.tail = tail; p.capped = capped; return n, true }`)}`}`;
 }
@@ -4009,7 +4009,7 @@ func (rv *recovE) enReset(k int) { rv.p.reset(rv.marks[k]); rv.rm = rv.rm[:rv.rm
 func (rv *recovE) enUnmark(k int) { rv.marks = rv.marks[:k]; rv.rmh = rv.rmh[:k]; rv.rmt = rv.rmt[:k] }
 func (rv *recovE) enMarkDrop(k int) { rv.marks = append(rv.marks[:k], rv.marks[k+1:]...); rv.rmh = append(rv.rmh[:k], rv.rmh[k+1:]...); rv.rmt = append(rv.rmt[:k], rv.rmt[k+1:]...) }
 ` : `func (rv *recov) enMark() int { rv.marks = append(rv.marks, rv.p.mark()); rv.rmh = append(rv.rmh, len(rv.rm)); return len(rv.marks) - 1 }
-func (rv *recov) enReset(k int) { m := rv.marks[k]; rv.p.back(m.pos); rv.p.drop(m.sb, m.nb, m.kb); rv.rm = rv.rm[:rv.rmh[k]] }
+func (rv *recov) enReset(k int) { m := rv.marks[k]; rv.p.back(m.pos); rv.p.${goLib('drop')}(m.sb, m.nb, m.kb); rv.rm = rv.rm[:rv.rmh[k]] }
 func (rv *recov) enUnmark(k int) { rv.marks = rv.marks[:k]; rv.rmh = rv.rmh[:k] }
 func (rv *recov) enMarkDrop(k int) { rv.marks = append(rv.marks[:k], rv.marks[k+1:]...); rv.rmh = append(rv.rmh[:k], rv.rmh[k+1:]...) }
 `}${E ? `// The reuse table under the interpreter (a document's recovering parse; recovery-family.ts ENGINE_EXTERNS).
