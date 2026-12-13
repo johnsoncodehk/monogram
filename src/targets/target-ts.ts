@@ -535,8 +535,9 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery:
     const b = braceSteps.get(p);
     return b ? `if (templateStack.length > 0 && ${b.kinds.length === 2 ? '(templateStack[templateStack.length - 1] & 2) === 0' : `(templateStack[templateStack.length - 1] & 3) === ${b.kinds[0]}`}) templateStack[templateStack.length - 1] ${b.delta > 0 ? '+=' : '-='} ${Math.abs(b.delta)}; ` : '';
   };
+  const notBefore = (p: string): string => { const c = shared.punctNotBefore(ir, p, 'src', `pos + ${tlen(p)}`); return c ? ` && !${c}` : ''; };
   const punctLine = (p: string) =>
-    `    if (src.startsWith(${J(p)}, pos)) { ${braceStep(p)}${pushFn}(pos, pos + ${tlen(p)}, 0, ${lidOf(ids, p)}); pos += ${tlen(p)}; continue; }`;
+    `    if (src.startsWith(${J(p)}, pos)${notBefore(p)}) { ${braceStep(p)}${pushFn}(pos, pos + ${tlen(p)}, 0, ${lidOf(ids, p)}); pos += ${tlen(p)}; continue; }`;
   const { codes: lexCodes, firsts: lexFirsts } = buildLexCandidates(ir, shared, stateful, ids, rx?.regexToken, punctLine, recovery);
   const rxBitTables = rx ? `${tsFlagTable('_divT', lidFlagTable(ids, rx.divisionTexts))}
 ${tsFlagTable('_divK', kidFlagTable(ids, rx.divisionTypes))}

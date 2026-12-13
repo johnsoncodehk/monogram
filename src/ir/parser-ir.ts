@@ -27,7 +27,7 @@ import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
 import { KIND, type MarkupContainer, analyzeGrammar, reenteredSites, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, ledConnector, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
 import { nameRule, syntaxKey, type RuleNames } from '../grammar/grammar-names.ts';
-import { collectLiterals, ctxEquation, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
+import { collectLiterals, ctxEquation, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, punctNotBeforeOf, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenBlockPatternFirstCharSet, tokenPatternCharLoop, tokenPatternFirstCharSet } from '../grammar/token-pattern.ts';
 import { type TextUnits, firstUnit, oneUnit, unitLen } from '../grammar/text-units.ts';
 import { scannedTokens, templateLiterals, tokenLiterals } from './lex-family.ts';
@@ -927,6 +927,9 @@ export type ParserIR = {
   entry: string;
   tokens: LexTok[];      // for the char scanner, tried in declaration order
   puncts: string[];      // punctuation literals the lexer scans, longest-first (maximal munch)
+  /** A punctuation literal's declared lookahead (Grammar.punctNotBefore, punctNotBeforeOf): the ASCII
+   *  units after which the lexer does not form it (it goes on to the shorter literals). */
+  punctNotBefore: Record<string, [number, number][]>;
   /** `>`-led operators composed from single-character tokens where an operator or lookahead
    *  literal is read (gtComposites), longest first; never lexed, so absent from `puncts`. */
   gtComps: string[];
@@ -1014,9 +1017,11 @@ export const DEPTH_ROW_SHIFT = Math.log2(DEPTH_QUANT) - 2;
 // a Pratt rule's implicit calls) is a SITE, which can count; a call of a shared step or a lookahead
 // body cannot. The choice, static (no input is read): every site on a cycle starts counted; then,
 // most frequent first, a site is left uncounted when the graph of uncounted calls stays acyclic. A
-// site's FREQUENCY is estimated from its place: inside each repetition (star, sep) x8, the first
-// call of a body before it consumed a token (a statement's expression, a declaration's binding) x4,
-// a call after a token (a bracket's inside, an `if` body) x1.
+// site's FREQUENCY is estimated from its place: inside each repetition (star, sep, and a Pratt rule's
+// led loop: its leds, the right side of a binary operator, a postfix template) x8, the first call of
+// a body before it consumed a token (a statement's expression, a declaration's binding) x4, a call
+// after a token (a bracket's inside, an `if` body) x1. (A led weighed as a single call made the
+// TypeScript plan count `as T`, `satisfies T`, `<T>x` instead of a method body inside an object type.)
 type DepthSite = { arcs: [string, string][]; w: number; mark: () => void; self: boolean };
 export function depthPlan(rules: RuleIR[], lookaheads: Alt[], shared: Step[], demand?: DemandIR): DepthPlan {
   const fixed: [string, string][] = [];
@@ -1063,7 +1068,7 @@ export function depthPlan(rules: RuleIR[], lookaheads: Alt[], shared: Step[], de
     for (const b of r.nudBrackets) walk(k, b.steps, 1, false);
     for (const b of r.nudSeqs) walk(k, b, 1, true);
     for (const c of r.nudCapped) walk(k, c.steps, 1, true);
-    for (const b of r.leds) walk(k, b.steps, 1, false);
+    for (const b of r.leds) walk(k, b.steps, 8, false);
     for (const c of r.nudCut ?? []) if (c.run !== undefined) walk(k, [c.run], 1, true);
     const lv = (r.lv ??= {});
     // a prefix operator's operand and a binary operator's right side are the rule itself (always a
@@ -1073,9 +1078,9 @@ export function depthPlan(rules: RuleIR[], lookaheads: Alt[], shared: Step[], de
     // most as deep as the rule has distinct rbp values (13 in javascript), a bounded run of frames
     // inside one level, which the limit's stack margin holds (the measured shape `binop-ladder`).
     if (r.prefix.length > 0) site({ lv, k: 'prefix' }, k, [k], 1, () => { lv.prefix = true; });
-    if (r.binary.some((b) => b.rbp < b.lbp)) site({ lv, k: 'binary' }, k, [k], 1, () => { lv.binary = true; });
+    if (r.binary.some((b) => b.rbp < b.lbp)) site({ lv, k: 'binary' }, k, [k], 8, () => { lv.binary = true; });
     if (r.nudTplHole !== undefined) site({ lv, k: 'nudTpl' }, k, [`rule:${r.nudTplHole}`], 1, () => { lv.nudTpl = true; });
-    if (r.postfixTplHole !== undefined) site({ lv, k: 'postfixTpl' }, k, [`rule:${r.postfixTplHole}`], 1, () => { lv.postfixTpl = true; });
+    if (r.postfixTplHole !== undefined) site({ lv, k: 'postfixTpl' }, k, [`rule:${r.postfixTplHole}`], 8, () => { lv.postfixTpl = true; });
   }
   for (const t of demand?.twins ?? []) walk(`rule:${t.rule}`, t.steps, 1, true);
   lookaheads.forEach((b, id) => { nodes.add(`look:${id}`); walk(`look:${id}`, b, 1, true); });
@@ -2241,7 +2246,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     const f = new Set(group.rules.flatMap((r) => [...concrete.first1({ type: 'ref', name: r })]));
     entrySync = { lits: [...f].filter((x) => !x.startsWith(KIND)), toks: [...f].filter((x) => x.startsWith(KIND)).map((x) => x.slice(KIND.length)) };
   }
-  return { grammarName: grammar.name, entry, tokens, puncts, gtComps, rules, tokenSets, ctxWords, lookaheads, shared, forms, sites, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, tpl, elements, container, newlineCfg, ...(indent ? { indent } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}), depth: depthPlan(rules, lookaheads, shared, assignTargets?.demand) };
+  return { grammarName: grammar.name, entry, tokens, puncts, punctNotBefore: Object.fromEntries(punctNotBeforeOf(grammar, puncts)), gtComps, rules, tokenSets, ctxWords, lookaheads, shared, forms, sites, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, tpl, elements, container, newlineCfg, ...(indent ? { indent } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}), depth: depthPlan(rules, lookaheads, shared, assignTargets?.demand) };
 }
 
 // ── BRACKET CHECK: a longest-match candidate whose bracket ends where it cannot win ──

@@ -67,12 +67,6 @@ export const CLASSES: CauseClass[] = [
     why: '`a?.[0, 1]`: OptionalChain `?. [ Expression ]`. Every other computed member takes the comma list (bracketIndex); this one was held for the first shape generation\'s TypeScript ESTree shape (deleted), which told the branch from a call by its kids; nothing holds it now and the fix is owed.',
     match: (t) => inDir(t, /optional-chaining\/optional-chain-prod-expression\.js$/),
   },
-  {
-    id: 'reject/lexer-optional-chain-before-digit', direction: 'we-reject', verdict: 'grammar-bug',
-    title: '`?.` before a decimal digit is `?` and a number',
-    why: '`true ?.30 : false`: OptionalChainingPunctuator is `?. [lookahead ∉ DecimalDigit]`.',
-    match: (t) => inDir(t, /optional-chaining\/punctuator-decimal-lookahead\.js$/),
-  },
 ];
 
 // ── WE-ACCEPT: test262 says SyntaxError, the grammar parses ──

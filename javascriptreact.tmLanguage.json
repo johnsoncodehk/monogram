@@ -2515,7 +2515,7 @@
       "name": "punctuation.bracket.square.js.jsx"
     },
     "scope-punctuation-accessor-optional": {
-      "match": "\\?\\.",
+      "match": "\\?\\.(?![0-9])",
       "name": "punctuation.accessor.optional.js.jsx"
     },
     "scope-punctuation-bracket-curly": {

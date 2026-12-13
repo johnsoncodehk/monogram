@@ -493,6 +493,10 @@ const ecmaPrecWith = (awaitOp: string | ReturnType<typeof when>) => [
   left(postfixAssignTarget('++', '--')),
 ];
 export const ecmaPrec = ecmaPrecWith('await');
+
+// OptionalChainingPunctuator :: `?.` [lookahead ∉ DecimalDigit] (ECMAScript 12.7; tsc's scanner reads
+// `?.` only where no digit follows): `a ?.5 : b` is the conditional `?` and the number `.5`.
+export const ecmaPunctNotBefore = { '?.': range('0', '9') };
 // `await` is the operator (AwaitExpression) only where [+Await] holds; elsewhere it is an
 // IdentifierReference (`await(x)` in a script is a call). `~syncFn` and not `+await`: the top
 // level reads both goals until the goals land (grammar-utils.ts CTX_PARAMS, a transition).
@@ -1216,6 +1220,7 @@ export default defineGrammar({
 
   prec: jsPrec,
   ledPrec: jsLedPrecs,
+  punctNotBefore: ecmaPunctNotBefore,
 
   // Every keyword the grammar lets be a name is also a name in the tree-sitter grammar (`get` as a
   // property key, `of` as a binding): the name readings cost about 3 MB of parser.c in all.

@@ -951,6 +951,12 @@ export interface Grammar<R extends string = string> {
   // alone and the parser composes `<<`, `<=`, `<<=` from adjacent single `<` tokens where it reads
   // an operator (what tsc's reScanLessThanToken undoes by splitting). See gtComposites.
   composeLt?: true;
+  // A punctuator with a lookahead, DECLARED: literal -> a one-unit ASCII class (`range('0', '9')`) the
+  // unit right after the literal must not be in for the lexer to form it; where it is, the lexer's
+  // longest-first chain goes on to the shorter literals (ECMAScript's OptionalChainingPunctuator
+  // `?. [lookahead ∉ DecimalDigit]`: `a ?.5 : b` is `?` and `.5`). Every lexer and highlighter reads
+  // it through punctNotBeforeOf (grammar-utils.ts). Absent: every punctuator is plain maximal munch.
+  punctNotBefore?: Readonly<Record<string, TokenPattern>>;
   // DECLARED ASSIGNMENT-TARGET CONTEXTS, by name (api.ts `assignTarget(ctx)`, `assignTargetOps(ctx, …)`): which
   // nodes may stand where a context's target is taken. Arms are named by their stable names
   // (grammar-names), never by text. A node passes iff its arm is in `leaves`, or in `containers`

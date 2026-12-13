@@ -236,6 +236,39 @@ export function compositeLeads(grammar: Pick<Grammar, 'composeGt' | 'composeLt'>
   return [...grammar.composeGt ? ['>'] : [], ...grammar.composeLt ? ['<'] : []];
 }
 
+/** The declared punctuator lookaheads (Grammar.punctNotBefore) of a grammar whose lexer forms `puncts`:
+ *  literal -> the ASCII units (sorted ranges) after which the literal is not formed. The one reading of
+ *  the declaration: a literal that is no punctuator of the lexer, or a class that is not one ASCII unit
+ *  (a target that reads UTF-8 bytes could not test it by one unit), is refused here, by name. */
+export function punctNotBeforeOf(grammar: Pick<Grammar, 'punctNotBefore'>, puncts: readonly string[]): Map<string, [number, number][]> {
+  const out = new Map<string, [number, number][]>();
+  for (const [lit, pat] of Object.entries(grammar.punctNotBefore ?? {})) {
+    if (!puncts.includes(lit)) throw new Error(`punctNotBefore: '${lit}' is no punctuator the lexer forms`);
+    const items = typeof pat === 'string' ? (pat.length === 1 ? [{ from: pat, to: pat }] : null)
+      : pat.type === 'charClass' && !pat.negate ? pat.items.map((it) => (it.type === 'char' ? { from: it.value, to: it.value } : { from: it.from, to: it.to })) : null;
+    if (items === null || items.some((it) => it.from.length !== 1 || it.to.length !== 1 || it.to.charCodeAt(0) > 127)) {
+      throw new Error(`punctNotBefore: the class after '${lit}' must be one ASCII character or a non-negated class of ASCII characters`);
+    }
+    const rs = items.map((it): [number, number] => [it.from.charCodeAt(0), it.to.charCodeAt(0)]).sort((a, b) => a[0] - b[0]);
+    const merged: [number, number][] = [];
+    for (const [a, b] of rs) { const l = merged[merged.length - 1]; if (l && a <= l[1] + 1) l[1] = Math.max(l[1], b); else merged.push([a, b]); }
+    out.set(lit, merged);
+  }
+  return out;
+}
+
+/** A punctuation literal as a highlighter's regex source: the literal, and its declared lookahead
+ *  (punctNotBeforeOf) as a negative lookahead over its class (the same in JavaScript's RegExp and
+ *  Oniguruma), so a highlighter forms the literal where the lexer does. */
+export function punctRegexOf(grammar: Pick<Grammar, 'punctNotBefore'>, puncts: readonly string[]): (lit: string) => string {
+  const nb = punctNotBeforeOf(grammar, puncts);
+  const unit = (c: number) => (/[0-9A-Za-z]/.test(String.fromCharCode(c)) ? String.fromCharCode(c) : `\\x${c.toString(16).padStart(2, '0')}`);
+  return (lit) => {
+    const rs = nb.get(lit);
+    return escapeRegex(lit) + (rs ? `(?![${rs.map(([a, b]) => (a === b ? unit(a) : `${unit(a)}-${unit(b)}`)).join('')}])` : '');
+  };
+}
+
 /** A literal text as regex source: every regex metacharacter escaped (the same in JavaScript's
  *  RegExp and Oniguruma). */
 export function escapeRegex(s: string): string {

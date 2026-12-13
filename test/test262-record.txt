@@ -12,8 +12,6 @@ annexB/language/comments/single-line-html-open.js
 ## reject/lexer-division-after-object-literal
 language/expressions/division/bigint-toprimitive.js
 language/expressions/division/bigint-wrapped-values.js
-## reject/lexer-optional-chain-before-digit
-language/expressions/optional-chaining/punctuator-decimal-lookahead.js
 ## accept/for-in-of-initializer
 language/expressions/assignment/dstr/array-rest-init.js
 language/statements/for-in/dstr/array-rest-init.js
@@ -2362,4 +2360,3 @@ annexB/language/comments/single-line-html-open.js
 ## ts/as-javascript
 language/expressions/division/bigint-toprimitive.js
 language/expressions/division/bigint-wrapped-values.js
-language/expressions/optional-chaining/punctuator-decimal-lookahead.js
