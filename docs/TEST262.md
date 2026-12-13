@@ -20,7 +20,7 @@ a test that test262 runs both sloppy and strict, or only in one mode, or as a mo
 first run's text: `"use strict";` prepended for `onlyStrict`). What depends on the goal or the mode is a class
 of its own below (`needs-parameter`).
 
-**22256 of 24677 agree (90.2%).**
+**22333 of 24677 agree (90.5%).**
 
 ## Scoreboard
 
@@ -35,7 +35,7 @@ of its own below (`needs-parameter`).
 | `directive-prologue` | 62 | 51 | 0 | 11 | 0 | 0 |
 | `eval-code` | 347 | 347 | 0 | 0 | 0 | 0 |
 | `export` | 3 | 0 | 3 | 0 | 0 | 0 |
-| `expressions` | 11156 | 9110 | 944 | 1098 | 4 | 0 |
+| `expressions` | 11156 | 9110 | 988 | 1054 | 4 | 0 |
 | `function-code` | 217 | 217 | 0 | 0 | 0 | 0 |
 | `future-reserved-words` | 55 | 29 | 8 | 18 | 0 | 0 |
 | `global-code` | 42 | 28 | 0 | 14 | 0 | 0 |
@@ -51,7 +51,7 @@ of its own below (`needs-parameter`).
 | `rest-parameters` | 11 | 10 | 1 | 0 | 0 | 0 |
 | `source-text` | 1 | 1 | 0 | 0 | 0 | 0 |
 | `statementList` | 80 | 80 | 0 | 0 | 0 | 0 |
-| `statements` | 9399 | 7885 | 688 | 826 | 0 | 0 |
+| `statements` | 9399 | 7885 | 721 | 793 | 0 | 0 |
 | `types` | 113 | 102 | 7 | 4 | 0 | 0 |
 | `white-space` | 67 | 61 | 6 | 0 | 0 | 0 |
 | `annexB/comments` | 8 | 0 | 0 | 0 | 8 | 0 |
@@ -61,7 +61,7 @@ of its own below (`needs-parameter`).
 | `annexB/global-code` | 153 | 153 | 0 | 0 | 0 | 0 |
 | `annexB/literals` | 8 | 8 | 0 | 0 | 0 | 0 |
 | `annexB/statements` | 22 | 16 | 5 | 1 | 0 | 0 |
-| **total** | **24677** | **20188** | **2068** | **2409** | **12** | **0** |
+| **total** | **24677** | **20188** | **2145** | **2332** | **12** | **0** |
 
 WE-ACCEPT: test262 says SyntaxError, the grammar parses. WE-REJECT: test262 parses, the grammar rejects.
 
@@ -106,7 +106,6 @@ run); where it does not, the rule is outside even its syntactic layer.
 | `accept/for-in-of-initializer`: an initializer in a for-in / for-of head | 4 | 4 | grammar bug: fix | `language/expressions/assignment/dstr/array-rest-init.js`<br>`language/statements/for-in/dstr/array-rest-init.js`<br>`language/statements/for-of/dstr/array-rest-init.js` |
 | `accept/accessor-parameters`: a getter with a parameter | 3 | 3 | grammar bug: fix | `language/expressions/class/getter-param-dflt.js`<br>`language/expressions/object/getter-param-dflt.js`<br>`language/statements/class/getter-param-dflt.js` |
 | `accept/numeric-literal-lexical`: a numeric literal the lexical grammar does not derive | 3 | 3 | grammar bug: fix | `language/literals/numeric/numeric-separators/numeric-separator-literal-dil-dot-nsl-dd-err.js`<br>`language/literals/numeric/numeric-separators/numeric-separator-literal-dil-dot-nsl-ep-err.js`<br>`language/literals/numeric/numeric-separators/numeric-separator-literal-dil-dot-nsl-err.js` |
-| `accept/spread-as-expression`: `...` before an expression outside an argument list or an array / object literal | 1 | 1 | grammar bug: fix | `language/expressions/arrow-function/syntax/early-errors/arrowparameters-bindingidentifier-rest.js` |
 | `accept/switch-statement-outside-clause`: a statement in a switch body before any `case` | 1 | 1 | grammar bug: fix | `language/statements/switch/S12.11_A3_T5.js` |
 | `accept/strict-mode`: strict mode code | 397 | 397 | needs a parameterised production the engine lacks (roadmap item 4) | `language/arguments-object/10.5-1gs.js`<br>`language/expressions/function/name-arguments-strict.js`<br>`language/statements/class/elements/gen-private-method/yield-identifier-spread-strict.js` |
 | `accept/module-goal`: module code | 32 | 32 | needs a parameterised production the engine lacks (roadmap item 4) | `language/expressions/class/class-name-ident-await-module.js`<br>`language/module-code/early-new-target.js`<br>`language/module-code/export-expname-unpaired-surrogate.js` |
@@ -118,23 +117,23 @@ run); where it does not, the rule is outside even its syntactic layer.
 | `accept/regexp-pattern`: a regular expression's pattern or flags | 170 | 170 | early error: a checker over the tree, not the grammar: not built | `language/literals/regexp/early-err-arithmetic-modifiers-add-remove-i.js`<br>`language/literals/regexp/early-err-arithmetic-modifiers-should-not-unicode-case-fold-i.js`<br>`language/literals/regexp/named-groups/invalid-incomplete-groupname-2.js` |
 | `accept/super-new-target`: `super` and `new.target` outside their contexts | 154 | 154 | early error: a checker over the tree, not the grammar: not built | `language/expressions/assignment/target-cover-newtarget.js`<br>`language/expressions/class/elements/syntax/early-errors/grammar-special-meth-contains-super-private-method.js`<br>`language/statements/class/elements/nested-comp-name-init-err-contains-super.js` |
 | `accept/use-strict-with-non-simple-parameters`: "use strict" in a function with a non-simple parameter list | 110 | 110 | early error: a checker over the tree, not the grammar: not built | `language/expressions/arrow-function/array-destructuring-param-strict-body.js`<br>`language/expressions/class/gen-method-static/rest-param-strict-body.js`<br>`language/statements/async-function/rest-param-strict-body.js` |
-| `accept/await-yield-binding-identifier`: `await` / `yield` as a binding name in an async function / generator | 72 | 72 | early error: a checker over the tree, not the grammar: not built | `language/expressions/async-arrow-function/await-as-binding-identifier.js`<br>`language/expressions/class/elements/gen-private-method-static/yield-as-binding-identifier.js`<br>`language/statements/class/async-method/await-as-binding-identifier.js` |
 | `accept/arguments-in-class-field`: `arguments` in a class field initializer | 58 | 58 | early error: a checker over the tree, not the grammar: not built | `language/expressions/class/elements/arrow-fnc-init-err-contains-arguments.js`<br>`language/expressions/class/elements/private-literal-name-init-err-contains-arguments.js`<br>`language/statements/class/elements/nested-private-ternary-init-err-contains-arguments.js` |
 | `accept/labels-break-continue`: labels, `break` and `continue` | 50 | 50 | early error: a checker over the tree, not the grammar: not built | `language/statements/block/labeled-continue.js`<br>`language/statements/continue/S12.7_A1_T3.js`<br>`language/statements/for-of/labelled-fn-stmt-lhs.js` |
 | `accept/class-element-names`: class elements named `constructor` / `prototype` | 44 | 44 | early error: a checker over the tree, not the grammar: not built | `language/expressions/class/elements/fields-literal-name-propname-constructor.js`<br>`language/expressions/class/elements/syntax/early-errors/grammar-static-gen-meth-prototype.js`<br>`language/statements/class/elements/syntax/early-errors/grammar-special-meth-ctor-async-gen.js` |
-| `accept/await-yield-in-parameters`: an `await` / `yield` expression in formal parameters | 20 | 20 | early error: a checker over the tree, not the grammar: not built | `language/expressions/async-arrow-function/await-as-param-nested-arrow-body-position.js`<br>`language/expressions/class/gen-method-param-dflt-yield.js`<br>`language/statements/async-function/early-errors-declaration-await-in-formals.js` |
+| `accept/await-yield-in-parameters`: an `await` / `yield` expression in formal parameters | 14 | 14 | early error: a checker over the tree, not the grammar: not built | `language/expressions/async-arrow-function/await-as-param-nested-arrow-body-position.js`<br>`language/expressions/class/method-param-dflt-yield.js`<br>`language/statements/class/gen-method-param-dflt-yield.js` |
 | `accept/declaration-without-initializer`: `const` / `using` without an initializer | 9 | 9 | early error: a checker over the tree, not the grammar: not built | `language/statements/await-using/syntax/block-scope-syntax-await-using-declarations-mixed-with-without-initializer.js`<br>`language/statements/const/syntax/block-scope-syntax-const-declarations-mixed-with-without-initialiser.js`<br>`language/statements/using/syntax/block-scope-syntax-using-declarations-mixed-with-without-initializer.js` |
 | `accept/let-as-lexical-name`: `let` as a lexically bound name | 9 | 9 | early error: a checker over the tree, not the grammar: not built | `language/statements/const/syntax/const-declaring-let-split-across-two-lines.js`<br>`language/statements/for-of/head-await-using-bound-names-let.js`<br>`language/statements/for-of/head-using-bound-names-let.js` |
 | `accept/optional-chain-template`: a template after an optional chain | 8 | 8 | early error: a checker over the tree, not the grammar: not built | `language/expressions/optional-chaining/early-errors-tail-position-null-op-template-string-esi.js`<br>`language/expressions/optional-chaining/early-errors-tail-position-null-optchain-template-string-esi.js`<br>`language/expressions/optional-chaining/early-errors-tail-position-op-template-string.js` |
 | `accept/using-placement`: a `using` declaration directly in a switch clause | 4 | 4 | early error: a checker over the tree, not the grammar: not built | `language/statements/await-using/syntax/await-using-invalid-switchstatement-caseclause.js`<br>`language/statements/await-using/syntax/await-using-invalid-switchstatement-defaultclause.js`<br>`language/statements/using/syntax/using-invalid-switchstatement-caseclause.js` |
 | `accept/static-block-contexts`: `arguments`, `await` and `yield` in a class static block | 3 | 3 | early error: a checker over the tree, not the grammar: not built | `language/statements/class/static-init-invalid-arguments.js`<br>`language/statements/class/static-init-invalid-await.js`<br>`language/statements/class/static-init-invalid-yield.js` |
+| `accept/await-yield-binding-identifier`: `await` / `yield` as a binding name in an async function / generator | 2 | 2 | early error: a checker over the tree, not the grammar: not built | `language/statements/async-function/let-newline-await-in-async-function.js`<br>`language/statements/let/syntax/let-newline-yield-in-generator-function.js` |
 | `accept/cover-initialized-name`: a CoverInitializedName in an object literal | 1 | 1 | early error: a checker over the tree, not the grammar: not built | `language/expressions/object/cover-initialized-name.js` |
 
 | verdict | files |
 |---|---:|
-| grammar bug: fix | 35 |
+| grammar bug: fix | 34 |
 | needs a parameterised production the engine lacks (roadmap item 4) | 442 |
-| early error: a checker over the tree, not the grammar: not built | 1932 |
+| early error: a checker over the tree, not the grammar: not built | 1856 |
 
 - `accept/using-binding-pattern` — `using x = 1, [a] = b`: a `using` LexicalBinding is a BindingIdentifier (`BindingList[~Pattern]`); only a leading `using [` is an expression (element access).
 - `accept/declaration-in-statement-position` — `while (x) function f() {}`, `if (x) class C {}`, `for (;;) const y = 1`, `label: async function f() {}`: the body of if / while / for / with / a label is a Statement, and Statement has no Declaration (Annex B adds only the sloppy `if (x) function f() {}` and `label: function f() {}`). The grammar puts Decl in Stmt.
@@ -143,7 +142,6 @@ run); where it does not, the rule is outside even its syntactic layer.
 - `accept/for-in-of-initializer` — `for (let x = 1 of y)`, `for (var [a] = 1 of y)`, `for (let x = 1 in o)`, `for (x = 1 in o)`: ForInOfStatement has no initializer; Annex B (B.3.5) adds only the sloppy `for (var BindingIdentifier Initializer in Expression)`.
 - `accept/accessor-parameters` — `get x(a) {}`: a getter's parameter list is `( )`; a setter has exactly one PropertySetParameterList.
 - `accept/numeric-literal-lexical` — `1._5`, `1._e1`: the literal is the longest one (`1.`), and an IdentifierStart may not follow it; the token backs up to `1` and lexes `._5` as a member. Refusing the back-up makes these lex errors, after which the portable lexers' relex of an edit before the error keeps it (`x = 1._x;` with `.` inserted: edited rejects, fresh accepts): owed to the lexer lane.
-- `accept/spread-as-expression` — `var af = ...x => x;`, `...x;`: SpreadElement and `... AssignmentExpression` occur only in Arguments, ArrayLiteral and ObjectLiteral (PropertyDefinition), never as an expression of their own. The grammar lists `['...', $]` among the operand forms of every expression.
 - `accept/switch-statement-outside-clause` — `switch (x) { a = 2; case 0: }`: a CaseBlock holds CaseClauses and a DefaultClause only; the grammar's SwitchCase rule has a bare Stmt arm.
 - `accept/strict-mode` — Valid in sloppy mode, an error in strict code (reserved words `let` / `static` / `implements` / `yield` …, `with`, legacy octal literals and escapes, `delete x`, `eval` / `arguments` as targets or bindings, duplicate parameters, Annex B's `if (x) function f() {}`; class bodies are strict). Without a strict mode switch the grammar accepts the sloppy reading.
 - `accept/module-goal` — Valid in a script, an error in module code: `await` as an identifier, module code is strict, top-level `new.target` / `super`, import / export / `import.meta` in a Script. Without the script / module goal the grammar accepts the script reading.
@@ -155,7 +153,6 @@ run); where it does not, the rule is outside even its syntactic layer.
 - `accept/regexp-pattern` — Early error: the body must parse with the Pattern grammar (named groups, quantifiers, class escapes, `u` / `v` rules) and the flags must be known and unique. The token reads any body and flag run.
 - `accept/super-new-target` — Early error: SuperCall outside a derived constructor, SuperProperty outside a method, `new.target` outside a function.
 - `accept/use-strict-with-non-simple-parameters` — Early error: ContainsUseStrict of the body is true and IsSimpleParameterList is false.
-- `accept/await-yield-binding-identifier` — Early error: BindingIdentifier derives `yield` and `await`, and "It is a Syntax Error if this production has a [Yield] / [Await] parameter". The grammar keeps them names at binding position, as tsc's parser does.
 - `accept/arguments-in-class-field` — Early error: ContainsArguments of a field's Initializer.
 - `accept/labels-break-continue` — Early error: an undefined or duplicate label, `continue` outside an iteration, `break` outside a breakable statement, IsLabelledFunction.
 - `accept/class-element-names` — Early error: a special method (getter, setter, generator, async) or field named `constructor`, a static element named `prototype`, two constructors.
@@ -165,6 +162,7 @@ run); where it does not, the rule is outside even its syntactic layer.
 - `accept/optional-chain-template` — Early error: `OptionalChain :: ?. TemplateLiteral` and `OptionalChain TemplateLiteral` are productions with "It is a Syntax Error if any source text is matched by this production" (`a?.b`x``).
 - `accept/using-placement` — Early error: a CaseClause / DefaultClause StatementList may not contain a UsingDeclaration or AwaitUsingDeclaration.
 - `accept/static-block-contexts` — Early error: ContainsArguments / ContainsAwait of ClassStaticBlockStatementList, and `yield` / `await` reserved there by the block's own [~Yield, +Await] context.
+- `accept/await-yield-binding-identifier` — Early error: BindingIdentifier derives `yield` and `await`, and "It is a Syntax Error if this production has a [Yield] / [Await] parameter". The grammar keeps them names at binding position, as tsc's parser does.
 - `accept/cover-initialized-name` — Early error: `({ a = 1 })` is matched by the cover grammar for `({ a = 1 } = b)` and is an error unless it refines to an AssignmentPattern.
 
 ## TypeScript: `typescript.ts` on the valid tests
@@ -205,19 +203,19 @@ means the pass must collect the names each scope (or class) declares.
 | `accept/regexp-pattern`: a regular expression's pattern or flags | 170 | tree | a regular-expression token: its body against the Pattern grammar, its flags against the flag set |
 | `accept/super-new-target`: `super` and `new.target` outside their contexts | 154 | tree | a `super` / `new.target` node and its enclosing function and method kinds |
 | `accept/use-strict-with-non-simple-parameters`: "use strict" in a function with a non-simple parameter list | 110 | tree | a function node: its parameter list's shape and its body's directive prologue |
-| `accept/await-yield-binding-identifier`: `await` / `yield` as a binding name in an async function / generator | 72 | tree | a binding name and its enclosing function kinds (async, generator, static block) |
 | `accept/arguments-in-class-field`: `arguments` in a class field initializer | 58 | tree | a field initializer: does it contain `arguments` outside a non-arrow function |
 | `accept/labels-break-continue`: labels, `break` and `continue` | 50 | tree | a statement and its enclosing labels and iteration / breakable statements, stopping at function and static-block boundaries |
 | `accept/class-element-names`: class elements named `constructor` / `prototype` | 44 | tree | a class body: element names and kinds (`constructor`, `prototype`, a second constructor) |
-| `accept/await-yield-in-parameters`: an `await` / `yield` expression in formal parameters | 20 | tree | a parameter list: does it contain a YieldExpression / AwaitExpression outside a nested function |
+| `accept/await-yield-in-parameters`: an `await` / `yield` expression in formal parameters | 14 | tree | a parameter list: does it contain a YieldExpression / AwaitExpression outside a nested function |
 | `accept/declaration-without-initializer`: `const` / `using` without an initializer | 9 | tree | a `const` / `using` binding: does it have an initializer (outside a for-in/of head) |
 | `accept/let-as-lexical-name`: `let` as a lexically bound name | 9 | tree | a lexical declaration's bound names: is one of them `let` |
 | `accept/optional-chain-template`: a template after an optional chain | 8 | tree | an optional chain: is a template literal applied to it |
 | `accept/using-placement`: a `using` declaration directly in a switch clause | 4 | tree | a `using` declaration and its parent: a case / default clause directly |
 | `accept/static-block-contexts`: `arguments`, `await` and `yield` in a class static block | 3 | tree | a class static block: does it contain `arguments` or an AwaitExpression outside a nested function |
+| `accept/await-yield-binding-identifier`: `await` / `yield` as a binding name in an async function / generator | 2 | tree | a binding name and its enclosing function kinds (async, generator, static block) |
 | `accept/cover-initialized-name`: a CoverInitializedName in an object literal | 1 | tree | an object literal not refined to an AssignmentPattern: does it contain a CoverInitializedName |
 
-Tree alone: 1335 files; scope analysis: 597 files. The strict-mode and Module-goal rules (`needs-parameter` above) are early errors too where they forbid a name or a statement; they are counted there because they need the goal and mode first.
+Tree alone: 1259 files; scope analysis: 597 files. The strict-mode and Module-goal rules (`needs-parameter` above) are early errors too where they forbid a name or a statement; they are counted there because they need the goal and mode first.
 
 ## Calibration: production parsers on the same files
 
@@ -230,9 +228,9 @@ declarations, labels, which tsc reports outside its parser; it includes TypeScri
 
 | parser | right | of 24677 | on the 20200 valid tests | on the 4477 parse-negative tests |
 |---|---:|---:|---:|---:|
-| `javascript.ts` (interpreter) | 22256 | 90.2% | 20188 (99.9%) | 2068 (46.2%) |
+| `javascript.ts` (interpreter) | 22333 | 90.5% | 20188 (99.9%) | 2145 (47.9%) |
 | acorn 8.16.0 | 24394 | 98.9% | 19926 (98.6%) | 4468 (99.8%) |
 | tsc 5.9.3 parser | 21391 | 86.7% | 20123 (99.6%) | 1268 (28.3%) |
 | tsc 5.9.3 parser + binder | 21829 | 88.5% | 19934 (98.7%) | 1895 (42.3%) |
 
-Of the 2409 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 2108, tsc's parser + binder 1481.
+Of the 2332 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 2033, tsc's parser + binder 1480.
