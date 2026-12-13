@@ -761,7 +761,7 @@
         "identifier"
       ],
       [
-        "(?:asserts|infer|meta|source|target|interface|enum|module|namespace|from)(?![\\w$])(?=\\s*[!%&()*+,\\-./:;<=>?@[\\]\\^{|}~])",
+        "(?:asserts|infer|target|meta|source|interface|enum|module|namespace|from)(?![\\w$])(?=\\s*[!%&()*+,\\-./:;<=>?@[\\]\\^{|}~])",
         "identifier"
       ],
       [
@@ -781,11 +781,11 @@
         "identifier"
       ],
       [
-        "(?:super)(?![\\w$])(?!\\s*(?:\\(|\\.|\\[))(?=\\s*[!%&()*+,\\-./:;<=>?@[\\]\\^{|}~])",
+        "(?:@@new)(?![\\w$])(?!\\s*(?:\\(|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?@[\\]\\^{|}~])",
         "identifier"
       ],
       [
-        "(?:defer)(?![\\w$])(?!\\s*(?:\\*))(?=\\s*[!%&()*+,\\-./:;<=>?@[\\]\\^{|}~])",
+        "(?:super)(?![\\w$])(?!\\s*(?:\\(|\\.|\\[))(?=\\s*[!%&()*+,\\-./:;<=>?@[\\]\\^{|}~])",
         "identifier"
       ],
       [
@@ -794,6 +794,10 @@
       ],
       [
         "(?:class)(?![\\w$])(?!\\s*(?:<|\\{))(?=\\s*[!%&()*+,\\-./:;<=>?@[\\]\\^{|}~])",
+        "identifier"
+      ],
+      [
+        "(?:defer)(?![\\w$])(?!\\s*(?:\\*))(?=\\s*[!%&()*+,\\-./:;<=>?@[\\]\\^{|}~])",
         "identifier"
       ],
       [
@@ -1026,7 +1030,7 @@
         }
       ],
       [
-        "@(?!(?:break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\}))(?:[a-zA-Z_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*",
+        "@(?:[a-zA-Z_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*",
         {
           "token": "annotation",
           "switchTo": "@value"
@@ -1043,14 +1047,14 @@
         "include": "@typeEntry"
       },
       [
-        "(?:keyof|is|unique|satisfies|readonly|abstract|public|private|protected|override|accessor|out|static|asserts|infer|meta|source|target|interface|enum|module|namespace|from|get|set|async|super|defer|class|let|var|using|if|for|while|switch|require|try|finally|global|catch|with|type|constructor)(?![\\w$])(?=\\s*/)",
+        "(?:keyof|is|unique|satisfies|readonly|abstract|public|private|protected|override|accessor|out|static|asserts|infer|target|meta|source|interface|enum|module|namespace|from|get|set|async|super|class|defer|let|var|using|if|for|while|switch|require|try|finally|global|catch|with|type|constructor)(?![\\w$])(?=\\s*/)",
         {
           "token": "identifier",
           "switchTo": "@value"
         }
       ],
       [
-        "(?:abstract|public|private|protected|override|accessor|out|static|asserts|infer|meta|source|target|interface|enum|module|namespace|from|get|set|super|defer|let|var|using|if|for|while|switch|require|try|finally|global|catch|with|type)(?![\\w$])(?=\\s*<)",
+        "(?:abstract|public|private|protected|override|accessor|out|static|asserts|infer|target|meta|source|interface|enum|module|namespace|from|get|set|@@new|super|defer|let|var|using|if|for|while|switch|require|try|finally|global|catch|with|type)(?![\\w$])(?=\\s*<)",
         {
           "token": "identifier",
           "switchTo": "@value"
@@ -1199,21 +1203,13 @@
               "token": "keyword",
               "switchTo": "@root"
             },
+            "@new": {
+              "token": "keyword",
+              "switchTo": "@root"
+            },
             "super": {
               "token": "keyword",
               "switchTo": "@value"
-            },
-            "meta": {
-              "token": "keyword",
-              "switchTo": "@root"
-            },
-            "defer": {
-              "token": "keyword",
-              "switchTo": "@root"
-            },
-            "source": {
-              "token": "keyword",
-              "switchTo": "@root"
             },
             "instanceof": {
               "token": "operator",
@@ -1237,6 +1233,18 @@
             },
             "satisfies": {
               "token": "operator",
+              "switchTo": "@root"
+            },
+            "meta": {
+              "token": "keyword",
+              "switchTo": "@root"
+            },
+            "defer": {
+              "token": "keyword",
+              "switchTo": "@root"
+            },
+            "source": {
+              "token": "keyword",
               "switchTo": "@root"
             },
             "let": {
@@ -1568,7 +1576,7 @@
         "number"
       ],
       [
-        "@(?!(?:break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\}))(?:[a-zA-Z_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*",
+        "@(?:[a-zA-Z_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*",
         "annotation"
       ],
       [
@@ -1619,16 +1627,17 @@
             "out": "keyword",
             "async": "keyword",
             "static": "keyword",
+            "@new": "keyword",
             "super": "keyword",
-            "meta": "keyword",
-            "defer": "keyword",
-            "source": "keyword",
             "instanceof": "operator",
             "target": "keyword",
             "class": "keyword",
             "implements": "keyword",
             "yield": "keyword",
             "satisfies": "operator",
+            "meta": "keyword",
+            "defer": "keyword",
+            "source": "keyword",
             "let": "keyword",
             "var": "keyword",
             "if": "keyword",

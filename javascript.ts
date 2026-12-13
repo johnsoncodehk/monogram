@@ -230,39 +230,13 @@ const Regex_       = token(seq('/', regexFirstChar, star(regexChar), '/', star(i
     postfixAfterValueTexts: ['!', '++', '--'],
   },
 });
-
-// ── Always-reserved words ──
-// The `Ident` token deliberately swallows keywords (they lex as identifiers), so
-// every keyword can otherwise fall back to a bare identifier. These words are
-// reserved in EVERY context (ECMAScript ReservedWord ∪ TS's always-reserved), so
-// they are valid as an identifier NOWHERE — not as an expression, a shorthand
-// property, or a binding name. `notReserved` is a zero-width guard placed before an
-// identifier position to forbid exactly these. Excluded on purpose: contextual
-// keywords (as/async/from/type/of/…) and strict-mode-only reserved words
-// (let/static/implements/yield/await/…) — those ARE valid identifiers in some
-// context a CFG can't detect (sloppy mode, non-generator/non-async), so forbidding
-// them here would reject valid code (`var let = 1`, `function f(yield) {}`).
-// NOT reservable: tsc's PARSER accepts await/yield (and let/static/…) as binding
-// identifiers even inside an async/generator body — the "reserved word" rule there is
-// a CHECKER diagnostic, not a parse error (`async function f(){ let await = 1 }`,
-// `function* g(){ function yield(){} }` both parse). The [Await]/[Yield] reservation
-// that IS a parse error lives at expression position (notReservedExpr), where `await`
-// must be the operator and so needs an operand.
-export const reservedWords = [
-  'break', 'case', 'catch', 'class', 'const', 'continue', 'debugger', 'default',
-  'delete', 'do', 'else', 'enum', 'export', 'extends', 'false', 'finally', 'for',
-  'function', 'if', 'import', 'in', 'instanceof', 'new', 'null', 'return', 'super',
-  'switch', 'this', 'throw', 'true', 'try', 'typeof', 'var', 'void', 'while', 'with',
-];
-
 // `@name`: the `@` of a decorator and its first IdentifierName, one token so the highlighters scope
 // it as a decorator. It admits the `\u`-escape forms of `Ident`; a name with a character beyond ASCII
 // (`@℘`, `@a℘`) is no Decorator token (the lookahead), so it lexes as `@` and an Ident, which reads
 // it whole by the lexer's Unicode fallback. The dotted
 // segments, the arguments and a `@` that trivia separates from its name (`@ a`) are the parser's
-// (DecoratorExpr). Nor is a reserved word's (`@import`, `@this`, `@new`): it lexes as `@` and the word,
-// so what a decorator may begin with is decided in one place, DecoratorExpr's `@` arm, as for `@ word`.
-const Decorator    = token(seq('@', notFollowedBy(seq(altPattern(...reservedWords), notFollowedBy(identPart))), identStart, star(identPart)), { scope: 'entity.name.function.decorator' });
+// (DecoratorExpr).
+const Decorator    = token(seq('@', identStart, star(identPart)), { scope: 'entity.name.function.decorator' });
 // PrivateIdentifier: `#` + an IdentifierName, so it admits the same `\u`-escape forms as `Ident`
 // (`#\u{6F}_`). A non-ASCII literal `#name` (`#℘`, `#ZWNJ`) is handled by the lexer's Unicode
 // fallback, which recognises this token's leading `#` as a name prefix.
@@ -330,6 +304,29 @@ export const variableDeclaration = (kinds: string[], Binding: Element) =>
 const withEntry = (rest = '') => [field(`attributeKey${rest}`, alt(Ident, String_)), ':', field(`attributeValue${rest}`, String_)];
 export const moduleSpecifier = [field('source', String_), treeSitterRelax(opt(field('withKeyword', 'with'), '{', opt(...withEntry(), many(',', ...withEntry('Rest')), opt(',')), field('attributesClose', '}')), [])];
 
+// ── Always-reserved words ──
+// The `Ident` token deliberately swallows keywords (they lex as identifiers), so
+// every keyword can otherwise fall back to a bare identifier. These words are
+// reserved in EVERY context (ECMAScript ReservedWord ∪ TS's always-reserved), so
+// they are valid as an identifier NOWHERE — not as an expression, a shorthand
+// property, or a binding name. `notReserved` is a zero-width guard placed before an
+// identifier position to forbid exactly these. Excluded on purpose: contextual
+// keywords (as/async/from/type/of/…) and strict-mode-only reserved words
+// (let/static/implements/yield/await/…) — those ARE valid identifiers in some
+// context a CFG can't detect (sloppy mode, non-generator/non-async), so forbidding
+// them here would reject valid code (`var let = 1`, `function f(yield) {}`).
+// NOT reservable: tsc's PARSER accepts await/yield (and let/static/…) as binding
+// identifiers even inside an async/generator body — the "reserved word" rule there is
+// a CHECKER diagnostic, not a parse error (`async function f(){ let await = 1 }`,
+// `function* g(){ function yield(){} }` both parse). The [Await]/[Yield] reservation
+// that IS a parse error lives at expression position (notReservedExpr), where `await`
+// must be the operator and so needs an operand.
+export const reservedWords = [
+  'break', 'case', 'catch', 'class', 'const', 'continue', 'debugger', 'default',
+  'delete', 'do', 'else', 'enum', 'export', 'extends', 'false', 'finally', 'for',
+  'function', 'if', 'import', 'in', 'instanceof', 'new', 'null', 'return', 'super',
+  'switch', 'this', 'throw', 'true', 'try', 'typeof', 'var', 'void', 'while', 'with',
+];
 export const notReserved = not(alt(...reservedWords));
 
 // A BindingIdentifier: the name a binding introduces (a parameter, a variable, a destructured
