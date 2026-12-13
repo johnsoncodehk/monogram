@@ -186,7 +186,7 @@ javascript | test262 | rejects | unclassified | test/language/white-space/after-
 javascript | test262 | rejects | unclassified | test/language/white-space/after-regular-expression-literal-zwnbsp.js
 javascript | test262 | rejects | unclassified | test/language/white-space/between-nbsp.js
 javascript | test262 | spans | other | files 30
-javascript | test262 | spans | totals | span-equal 22645 of 22675, interpreter spans missing 14, extra tree-sitter spans 29
+javascript | test262 | spans | totals | span-equal 22629 of 22659, interpreter spans missing 14, extra tree-sitter spans 29
 javascriptreact | line breaks | rejects | unclassified | "function f() { return\n/a/ }"
 javascriptreact | lookaheads | accepts | unclassified | "try {}"
 javascriptreact | lookaheads | accepts | unclassified | "x = () => {}.x;"
