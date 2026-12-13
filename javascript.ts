@@ -260,9 +260,11 @@ export const reservedWords = [
 // (`@℘`, `@a℘`) is no Decorator token (the lookahead), so it lexes as `@` and an Ident, which reads
 // it whole by the lexer's Unicode fallback. The dotted
 // segments, the arguments and a `@` that trivia separates from its name (`@ a`) are the parser's
-// (DecoratorExpr). Nor is a reserved word's (`@import`, `@this`, `@new`): it lexes as `@` and the word,
-// so what a decorator may begin with is decided in one place, DecoratorExpr's `@` arm, as for `@ word`.
-const Decorator    = token(seq('@', notFollowedBy(seq(altPattern(...reservedWords), notFollowedBy(identPart))), identStart, star(identPart)), { scope: 'entity.name.function.decorator' });
+// (DecoratorExpr). Nor is a reserved word's (`@import`, `@this`, `@new`), nor a word reserved in some
+// context (`@await`, `@yield`: the lexer does not know the context): it lexes as `@` and the word, so
+// what a decorator may begin with is decided in one place, DecoratorExpr's `@` arm, as for `@ word`
+// (`async function f() { @await class C {} }` has no parse; outside the context `@await` is a decorator).
+const Decorator    = token(seq('@', notFollowedBy(seq(altPattern(...reservedWords, 'await', 'yield'), notFollowedBy(identPart))), identStart, star(identPart)), { scope: 'entity.name.function.decorator' });
 // PrivateIdentifier: `#` + an IdentifierName, so it admits the same `\u`-escape forms as `Ident`
 // (`#\u{6F}_`). A non-ASCII literal `#name` (`#℘`, `#ZWNJ`) is handled by the lexer's Unicode
 // fallback, which recognises this token's leading `#` as a name prefix.
