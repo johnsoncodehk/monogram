@@ -11,9 +11,9 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | rule alternatives | 20 | 5 | 2 | 0 | 13 | 14 |
 | NUD arms | 3 | 0 | 0 | 0 | 3 | 3 |
 | LED connectors | 3 | 3 | 0 | 0 | 0 | 3 |
-| inline choice | 112 | 48 | 0 | 64 | 0 | 56 |
+| inline choice | 113 | 48 | 0 | 65 | 0 | 57 |
 | star | 75 | 72 | 0 | 3 | 0 | 44 |
-| opt | 89 | 58 | 0 | 31 | 0 | 51 |
+| opt | 88 | 57 | 0 | 31 | 0 | 51 |
 | sep | 46 | 7 | 0 | 39 | 0 | 0 |
 
 | finding | count |
@@ -627,8 +627,8 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 ### JSXContainer
 
-- one token, no mark: 1 opt
-- JSXContainer: `opt(Expr)`: by attempt
+- JSXContainer: `opt(alt('...' Expr \| Expr))`: by attempt
+- JSXContainer: `alt('...' Expr \| Expr)`: by attempt; takes a mark: branch 0: it can fail after `'...'`; branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
 
 ### JSXChild
 

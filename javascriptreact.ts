@@ -114,7 +114,10 @@ function buildJsxDecls(hasTypes: boolean): { rules: RuleDecl[]; tokens: TokenDec
     ['{', '...', Expr, '}'],                       // spread attribute {...expr}
     [Ident, attrNameTail, opt('=', JSXAttrValue)], // name (= value)?
   ]);
-  const JSXContainer = rule(() => [['{', opt('...'), opt(Expr), '}']]);
+  // A child container: `{ JSXChildExpression? }`, where JSXChildExpression is an
+  // AssignmentExpression or `...` and one (JSXSpreadChild): a spread needs its operand (`{...}`
+  // has no parse), and an empty container (`{}`, `{/* c */}`) takes no `...`.
+  const JSXContainer = rule(() => [['{', opt(alt(['...', Expr], Expr)), '}']]);
   const JSXChild = rule(() => [
     JSXElement,
     JSXContainer,

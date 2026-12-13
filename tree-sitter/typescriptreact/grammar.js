@@ -347,7 +347,7 @@ module.exports = grammar({
 
     jsxattr: $ => choice(seq("{", "...", $.expr, "}"), seq(reserved("unreserved", $.ident), repeat(choice(seq(":", reserved("unreserved", $.ident)), seq($._same_line_25, "-", reserved("unreserved", $.ident)))), optional(seq("=", $.jsxattr_value)))),
 
-    jsxcontainer: $ => seq("{", optional("..."), optional($.expr), "}"),
+    jsxcontainer: $ => seq("{", optional(choice(seq("...", $.expr), $.expr)), "}"),
 
     jsxchild: $ => choice($.jsxelement, $.jsxcontainer, $.jsxtext),
 

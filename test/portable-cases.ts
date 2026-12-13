@@ -1488,11 +1488,14 @@ export const CASES: Case[] = [
       'a?.<T>(x);', 'x = a?.<T>(x) < b;', 'x = a?.<T>(<b/>);',
       // an attribute value is also an element or a fragment, nested to any depth
       'x = <a x=<b/> />;', 'x = <a x=<></> y="1"/>;', 'x = <a x=<b<U> y=<c/>>t</b>>u</a>;',
+      // a spread child takes its operand; an empty container no `...` (JSXChildExpression)
+      'x = <a>{...b}{}</a>;',
     ],
     reject: ['a.<T>(x);', 'x = a?.<b/>;', 'x = <a>=></a>;', 'x = <a b.c="1" />;', 'x = <a x=<b />;', 'x = <a>}</a>;', 'x = <a>></a>;', 'x = <b>{x}</b>\n/re/.test(y);', 'x = <a/>\n<b/>;', 'x = <a>;', 'x = </a>;',
       // lexer errors: at the last character, inside a template hole inside an element hole, inside
       // an undecided type-parameter signature, and inside one nested in another (the outer's verdict)
-      'x = <a/>;#', 'x = <a>{`${<b>{`${"}`}</b>}`}</a>;', 'f = <T,>(x: #', 'f = <T,>(x: <U,>(#', 'f = <T,>(x: <U,>(y: `${#'],
+      'x = <a/>;#', 'x = <a>{`${<b>{`${"}`}</b>}`}</a>;', 'f = <T,>(x: #', 'f = <T,>(x: <U,>(#', 'f = <T,>(x: <U,>(y: `${#',
+      'x = <a>{...}</a>;', 'x = <a>{... /* c */}</a>;', 'x = <>{...}</>;'],
   },
   {
     grammar: 'javascriptreact', path: '../javascriptreact.ts',
@@ -1505,9 +1508,11 @@ export const CASES: Case[] = [
       "x = <a>if (x) {'{'}</a>;", 'x = <a>return</a>;', 'x = <a>function</a>;', 'x = <a>;</a>;', 'x = <a>class</a>;',
       'x = <a>{b}if{c}</a>;', 'x = <a><b>{c};</b>)</a>;', 'x = <a>,</a>, 1;',
       'x = <a x=<b/> />;', 'x = <a x=<></> y="1"/>;', 'x = <a x=<b y=<c/>>t</b>>u</a>;',
+      'x = <a>{...b}{}</a>;',
     ],
     reject: ['x = <a b.c="1" />;', 'x = <a x=<b />;', 'x = <a>}</a>;', 'x = <a>;', 'x = </a>;', 'f = <T,>(x) => x;', 'x = <a>=></a>;', 'x = <a>as</a> as T;',
-      'x = <a/>;#', 'x = <a>{`${<b>{`${"}`}</b>}`}</a>;', 'x = <a b={`${#`}/>;'],
+      'x = <a/>;#', 'x = <a>{`${<b>{`${"}`}</b>}`}</a>;', 'x = <a b={`${#`}/>;',
+      'x = <a>{...}</a>;', 'x = <a>{... /* c */}</a>;', 'x = <>{...}</>;'],
   },
   {
     // code children, and the derived entry: every `<` in code opens an element
