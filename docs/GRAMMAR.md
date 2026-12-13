@@ -185,7 +185,7 @@ Exactly: at a choice, an arm with a cut COMMITS where it is a candidate (its cap
 power, for a `capExpr` arm) and its items before the cut, then `ahead`, match there (as a lookahead).
 Then that arm alone is run; elsewhere every arm, this one included, is an ordinary candidate, and it
 cannot reach its cut, since an arm's own items never retry an option or a branch. An arm may have
-several cuts (`asyncArrow` has both above): it commits where any one of them does. With several cut
+several cuts (TypeScript's `asyncArrow` has `cut('(', '...')` and `cut('{')`): it commits where any one of them does. With several cut
 arms the earliest-declared one that commits is the choice. The cut changes nothing else: a binding
 power reaches it only through the arm's cap, the packrat memo's key is unchanged (the test reads only
 the arm's own items and `ahead`), and an incremental parse reuses a node only where every token its
