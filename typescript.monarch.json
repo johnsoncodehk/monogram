@@ -602,7 +602,7 @@
     ],
     "type_2": [
       [
-        "(?=constructor(?![\\w$])|instanceof(?![\\w$])|interface(?![\\w$])|namespace(?![\\w$])|protected(?![\\w$])|satisfies(?![\\w$])|abstract(?![\\w$])|accessor(?![\\w$])|function(?![\\w$])|override(?![\\w$])|readonly(?![\\w$])|declare(?![\\w$])|default(?![\\w$])|private(?![\\w$])|export(?![\\w$])|import(?![\\w$])|module(?![\\w$])|public(?![\\w$])|static(?![\\w$])|async(?![\\w$])|await(?![\\w$])|class(?![\\w$])|const(?![\\w$])|using(?![\\w$])|while(?![\\w$])|else(?![\\w$])|enum(?![\\w$])|from(?![\\w$])|type(?![\\w$])|\\.\\.\\.|get(?![\\w$])|let(?![\\w$])|out(?![\\w$])|set(?![\\w$])|var(?![\\w$])|!=|&&|&=|<<|<=|as(?![\\w$])|in(?![\\w$])|of(?![\\w$])|\\|=|\\|\\||=(?!>)|[%()*+,\\-/:;>?@\\]\\^{}])",
+        "(?=instanceof(?![\\w$])|satisfies(?![\\w$])|while(?![\\w$])|else(?![\\w$])|from(?![\\w$])|!=|&&|&=|<<|<=|as(?![\\w$])|in(?![\\w$])|of(?![\\w$])|\\|=|\\|\\||=(?!>)|[%()*+,\\-/:;>?\\]\\^}])",
         {
           "token": "",
           "next": "@pop"
@@ -625,13 +625,6 @@
         }
       ],
       [
-        "\\{",
-        {
-          "token": "delimiter.bracket",
-          "next": "@type_object"
-        }
-      ],
-      [
         "",
         {
           "token": "",
@@ -641,7 +634,7 @@
     ],
     "type_3": [
       [
-        "(?=constructor(?![\\w$])|instanceof(?![\\w$])|interface(?![\\w$])|namespace(?![\\w$])|protected(?![\\w$])|satisfies(?![\\w$])|abstract(?![\\w$])|accessor(?![\\w$])|function(?![\\w$])|override(?![\\w$])|readonly(?![\\w$])|declare(?![\\w$])|default(?![\\w$])|private(?![\\w$])|export(?![\\w$])|import(?![\\w$])|module(?![\\w$])|public(?![\\w$])|static(?![\\w$])|async(?![\\w$])|await(?![\\w$])|class(?![\\w$])|const(?![\\w$])|using(?![\\w$])|while(?![\\w$])|else(?![\\w$])|enum(?![\\w$])|type(?![\\w$])|\\.\\.\\.|get(?![\\w$])|let(?![\\w$])|out(?![\\w$])|set(?![\\w$])|var(?![\\w$])|!=|&&|&=|<<|<=|as(?![\\w$])|in(?![\\w$])|of(?![\\w$])|\\|=|\\|\\||=(?!>)|[%()*+,\\-/:;>?@\\]\\^{}])",
+        "(?=instanceof(?![\\w$])|satisfies(?![\\w$])|while(?![\\w$])|else(?![\\w$])|!=|&&|&=|<<|<=|as(?![\\w$])|in(?![\\w$])|of(?![\\w$])|\\|=|\\|\\||=(?!>)|[%()*+,\\-/:;>?\\]\\^}])",
         {
           "token": "",
           "next": "@pop"
@@ -661,13 +654,6 @@
         {
           "token": "delimiter.parenthesis",
           "next": "@type_paren"
-        }
-      ],
-      [
-        "\\{",
-        {
-          "token": "delimiter.bracket",
-          "next": "@type_object"
         }
       ],
       [

@@ -12,7 +12,7 @@
 // spelling is owed, construct by construct, together with the readers that would spell it otherwise.
 import type { Grammar, RuleExpr, TokenDecl } from '../grammar/types.ts';
 import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
-import { analyzeGrammar } from '../grammar/grammar-analysis.ts';
+import { analyzeGrammar, ledConnector, type OpInfo } from '../grammar/grammar-analysis.ts';
 import { expandArms } from './region-view.ts';   // small bodies only: getTypeParamElementKeywords, prefixPairKeywords
 import { armGraph, armOrderKey, compareArmOrder, findWindows, foldArmsFrom, hasWindow, inArmOrder, reachable, reachesThrough, sortInArmOrder, type ArmGraph } from './arm-graph.ts';
 import { compileTokenizer, lexSpecOf } from '../interpreter/lexer.ts';
@@ -2284,20 +2284,87 @@ export function typeContexts(grammar: Grammar): TypeContexts {
   const show = (e: RuleExpr) => e.type === 'literal' ? e.value : e.type === 'ref' ? `<${e.name}>` : `<${e.type}>`;
   type F = { lits: Set<string>; toks: Set<string> };
   const merge = (a: F, b: F) => { for (const l of b.lits) a.lits.add(l); for (const t of b.toks) a.toks.add(t); };
+  // Binding powers (the Pratt reading of the grammar, grammar-analysis' ladders): a reference to a
+  // Pratt rule is read at a minimum binding power (an `atLevel` group's, a trailing self operand's
+  // rbp, else 0), and a read at bp m ends only after arms that bind there: a LED whose lbp > m, a
+  // capped NUD (`capExpr`) whose cap > m. So the climb out of a rule end carries `bound`, the
+  // least lbp / cap of the arms of the read it ends (Infinity: none binds less than any bp), and a
+  // call site admits it only when bound > its bp: the type that ends `y as T` does not end an
+  // `atLevel('++', Expr)` read (`@ y as T {` is no decorator before `{`), nor `!`'s operand. The
+  // bound is the arm's own (the read's earlier arms bound at least as tightly), never below the
+  // truth, so a follower is dropped only where no reading has it.
+  const an = analyzeGrammar(grammar);
+  const atLevelOf = new Map<RuleExpr, number>();
+  const findAtLevel = (e: RuleExpr): void => {
+    if (e.type === 'group' && e.atLevel !== undefined) atLevelOf.set(e.body, an.atLevelBp(e)!);
+    if (e.type === 'seq' || e.type === 'alt') e.items.forEach(findAtLevel);
+    else if (e.type === 'group' || e.type === 'quantifier' || e.type === 'not') findAtLevel(e.body);
+    else if (e.type === 'sep') findAtLevel(e.element);
+  };
+  for (const r of grammar.rules) findAtLevel(r.body);
+  // per position of a Pratt rule's body: the arm (top-level alternative) holding it, by the arm
+  // graph's numbering (a position per item, in order; a `not` holds none)
+  const leaves = (e: RuleExpr): number => e.type === 'seq' || e.type === 'alt' ? e.items.reduce((n, i) => n + leaves(i), 0)
+    : e.type === 'group' || e.type === 'quantifier' ? leaves(e.body) : e.type === 'not' ? 0 : 1;
+  const armOf: (RuleExpr | undefined)[] = [];
+  g.rootKind.forEach((k, r) => {
+    const rule = grammar.rules[g.ruleIndex[r]];
+    if (k !== 'rule' || !an.prattRules.has(rule.name)) return;
+    let at = g.rootFrom[r];
+    for (const arm of rule.body.type === 'alt' ? rule.body.items : [rule.body]) for (let n = leaves(arm); n > 0; n--) armOf[at++] = arm;
+    if (at !== (g.rootFrom[r + 1] ?? g.node.length)) throw new Error(`typeContexts: the arms of rule ${rule.name} do not number its arm-graph positions`);
+  });
+  const ledOf = new Map<RuleExpr, RuleExpr[]>();
+  for (const { leds } of an.prattClassified.values()) for (const l of leds) ledOf.set(l.expr, l.items);
+  const lbpOfOps = (ops: Map<string, OpInfo>, pos: string, admit: (o: OpInfo) => boolean) =>
+    Math.max(-Infinity, ...[...ops.values()].filter(o => o.position === pos && admit(o)).map(o => o.lbp));
+  // what a call site s admits of a read that ends with `bound`, and the bound of the read s's arm
+  // then ends (null: s does not admit it)
+  const climb = (s: number, bound: number): number | null => {
+    const e = g.node[s], arm = armOf[s];
+    const lvl = atLevelOf.get(e);
+    if (lvl !== undefined && bound <= lvl) return null;
+    if (arm === undefined || !g.isLast[s]) return Infinity;
+    const name = ruleOf(g.root[s]), ladder = an.ladderOf(name);
+    const items = arm.type === 'seq' ? arm.items : [arm];
+    const trailingSelf = lvl === undefined && e.type === 'ref' && e.name === name && items[items.length - 1] === e;
+    const led = ledOf.get(arm);
+    if (led) {
+      if (led[0]?.type === 'op') {   // `[$, op, $]`: some infix operator whose rbp the read passes
+        const l = lbpOfOps(ladder.opTable, 'infix', o => !trailingSelf || bound > o.rbp);
+        return l === -Infinity ? null : l;
+      }
+      if (led[0]?.type === 'postfix') return lbpOfOps(ladder.opTable, 'postfix', () => true);
+      const conn = ledConnector(led);
+      const lp = conn === null ? undefined : ladder.ledPrecByConnector.get(conn);
+      if (trailingSelf && lp?.rhsBp != null && bound <= lp.rhsBp) return null;
+      return lp?.lbp ?? Infinity;
+    }
+    if (trailingSelf && items[0]?.type === 'prefix') {   // `[prefix, $]`: some prefix operator's rbp
+      if (![...ladder.prefixOps.values()].some(o => bound > o.rbp)) return null;
+    } else if (trailingSelf && items[0]?.type === 'literal') {
+      const nbp = ladder.nudOperandBp.get(items[0].value);
+      if (nbp !== undefined && bound <= nbp) return null;
+    }
+    return ladder.nudCapOf(arm) ?? Infinity;
+  };
   // where a root may end: what follows its call sites (a rule's references, a sep element's sep)
-  const followOfRoot = (r: number, seen: Set<number>): F => {
+  const followOfRoot = (r: number, bound: number, seen: Set<string>): F => {
     const out: F = { lits: new Set(), toks: new Set() };
-    if (seen.has(r)) return out;
-    seen.add(r);
+    const key = `${r}:${bound}`;
+    if (seen.has(key)) return out;
+    seen.add(key);
     const sep = g.rootKind[r] === 'sep' ? g.body[r] : null, name = ruleOf(r);
     g.node.forEach((e, p) => {
       if (sep ? !(e.type === 'sep' && e.element === sep) : !(e.type === 'ref' && e.name === name)) return;
+      const next = climb(p, bound);
+      if (next === null) return;
       if (e.type === 'sep') out.lits.add(e.delimiter);
-      merge(out, followOf(p, seen));
+      merge(out, followOf(p, seen, next));
     });
     return out;
   };
-  const followOf = (p: number, seen: Set<number>): F => {
+  const followOf = (p: number, seen: Set<string>, bound = climb(p, Infinity)!): F => {
     const out: F = { lits: new Set(), toks: new Set() };
     const visit = (q: number) => {
       const x = g.node[q];
@@ -2308,7 +2375,7 @@ export function typeContexts(grammar: Grammar): TypeContexts {
       if (zeroWidthItem(x)) for (const n of g.follow[q]) visit(n);
     };
     for (const q of g.follow[p]) visit(q);
-    if (g.isLast[p]) merge(out, followOfRoot(g.root[p], seen));
+    if (g.isLast[p]) merge(out, followOfRoot(g.root[p], bound, seen));
     return out;
   };
   // the positions that may stand right before q, through zero-width items and root starts (a
