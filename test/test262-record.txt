@@ -24,10 +24,6 @@ language/expressions/coalesce/cannot-chain-head-with-logical-and.js
 language/expressions/coalesce/cannot-chain-head-with-logical-or.js
 language/expressions/coalesce/cannot-chain-tail-with-logical-and.js
 language/expressions/coalesce/cannot-chain-tail-with-logical-or.js
-## accept/numeric-literal-lexical
-language/literals/numeric/numeric-separators/numeric-separator-literal-dil-dot-nsl-dd-err.js
-language/literals/numeric/numeric-separators/numeric-separator-literal-dil-dot-nsl-ep-err.js
-language/literals/numeric/numeric-separators/numeric-separator-literal-dil-dot-nsl-err.js
 ## accept/use-strict-with-non-simple-parameters
 language/expressions/arrow-function/array-destructuring-param-strict-body.js
 language/expressions/arrow-function/object-destructuring-param-strict-body.js
