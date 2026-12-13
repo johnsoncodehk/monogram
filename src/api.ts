@@ -747,11 +747,11 @@ const unnamed = (e: RuleExpr): RuleExpr => {
 const seqOf = (items: RuleExpr[]): RuleExpr => (items.length === 1 ? items[0]! : { type: 'seq', items });
 // An alternative of rule `rule` with its commit point taken out into its commit test (RuleExpr.cut):
 // the items before the point, then the point's `ahead`, inside the same ctx / when groups (a cap is
-// the arm's admission, not part of the test). The point stands in the arm's own sequence, through
-// ctx / when / capExpr groups; any other place, a second point, or a test that reads the rule's own
-// operand or an operator marker is refused by name.
+// the arm's admission, not part of the test); with several points the test is their alternation (the
+// arm commits where any one does). A point stands in the arm's own sequence, through ctx / when /
+// capExpr groups; any other place, or a test that reads the rule's own operand or an operator
+// marker, is refused by name.
 function withCut(alt: RuleExpr, rule: string): RuleExpr {
-  let found = 0;
   const refuse = (where: string): never => { throw new Error(`rule ${rule}: cut(…) ${where}`); };
   // Any marker below `e` is out of place.
   const none = (e: RuleExpr, where: string): void => {
@@ -763,22 +763,23 @@ function withCut(alt: RuleExpr, rule: string): RuleExpr {
       case 'sep': none(e.element, where); break;
     }
   };
-  // [the item without the marker, the commit test's part for it] or null (no marker below).
+  // [the item without its markers, the commit test's part for it] or null (no marker below). Each
+  // marker of a sequence gives a test: the items before it, then its `ahead` (or the test of the item
+  // that holds it); several are one test, an alternation of them (the arm commits where any does).
   const walk = (e: RuleExpr): [RuleExpr, RuleExpr] | null => {
     if (e.type === 'seq') {
-      for (let i = 0; i < e.items.length; i++) {
-        const it = e.items[i]!;
+      const rest: RuleExpr[] = [], tests: RuleExpr[] = [];
+      for (const it of e.items) {
         const ahead = cutAhead.get(it);
-        const sub = ahead !== undefined ? null : walk(it);
-        if (ahead === undefined && sub === null) continue;
-        found++;
-        for (const later of e.items.slice(i + 1)) none(later, 'twice in one arm');
-        const rest = ahead !== undefined ? e.items.filter((_, j) => j !== i) : e.items.map((x, j) => (j === i ? sub![0] : x));
-        if (rest.length === 0) refuse('is an arm of its own');
-        const test = [...e.items.slice(0, i).map(unnamed), ...(ahead ?? [sub![1]])];
-        return [{ ...seqOf(rest), ...(e.arm !== undefined ? { arm: e.arm } : {}), ...(e.field !== undefined ? { field: e.field } : {}) }, seqOf(test)];
+        if (ahead !== undefined) { tests.push(seqOf([...rest.map(unnamed), ...ahead])); continue; }
+        const sub = walk(it);
+        if (sub === null) { rest.push(it); continue; }
+        tests.push(seqOf([...rest.map(unnamed), sub[1]]));
+        rest.push(sub[0]);
       }
-      return null;
+      if (tests.length === 0) return null;
+      if (rest.length === 0) refuse('is an arm of its own');
+      return [{ ...seqOf(rest), ...(e.arm !== undefined ? { arm: e.arm } : {}), ...(e.field !== undefined ? { field: e.field } : {}) }, tests.length === 1 ? tests[0]! : { type: 'alt', items: tests }];
     }
     if (e.type === 'group' && e.atLevel === undefined && e.treeSitterRelaxed === undefined) {
       const ahead = cutAhead.get(e.body);
