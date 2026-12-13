@@ -131,7 +131,7 @@ module.exports = grammar({
   rules: {
     program: $ => repeat(choice(seq(optional(choice($._starts_3, $._starts_4, $._starts_7, $._starts_8, $._starts_5)), $.decl), $.stmt)),
 
-    decorator_expr: $ => choice(seq("@", "(", $.expr, repeat(seq(",", $.expr)), ")"), seq(choice($.decorator, seq("@", reserved("reserved_1", $.ident))), repeat(seq(".", choice(reserved("unreserved", $.ident), $.private_field))), optional(seq("(", optional(seq($.expr, repeat(seq(",", $.expr)), optional(","))), ")")))),
+    decorator_expr: $ => choice(seq("@", "(", $.expr, repeat(seq(",", $.expr)), ")"), seq(choice($.decorator, seq("@", reserved("reserved_1", $.ident))), repeat(seq(".", choice(reserved("unreserved", $.ident), $.private_field))), optional(seq("(", optional(seq(choice($.spread_element, $.expr), repeat(seq(",", choice($.spread_element, $.expr))), optional(","))), ")")))),
 
     expr: $ => choice(
       prec.right(2, seq($.expr, field('operator', choice("=", "+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=", ">>>=", "&=", "|=", "^=", "??=", "||=", "&&=")), $.expr)),
@@ -155,26 +155,25 @@ module.exports = grammar({
       "false",
       "null",
       "this",
-      seq("super", choice(seq("(", optional(seq($.expr, repeat(seq(",", $.expr)), optional(","))), ")"), seq(".", choice(reserved("unreserved", $.ident), $.private_field)), seq("[", $.expr, repeat(seq(",", $.expr)), "]"))),
+      seq("super", choice(seq("(", optional(seq(choice($.spread_element, $.expr), repeat(seq(",", choice($.spread_element, $.expr))), optional(","))), ")"), seq(".", choice(reserved("unreserved", $.ident), $.private_field)), seq("[", $.expr, repeat(seq(",", $.expr)), "]"))),
       choice(reserved("reserved_1", $.ident), $._names_1),
       $.number,
       $.string,
       $.template,
       $.regex_literal,
-      seq("...", $.expr),
-      prec.left(34, seq($.expr, "(", optional(seq($.expr, repeat(seq(",", $.expr)), optional(","))), ")")),
+      prec.left(34, seq($.expr, "(", optional(seq(choice($.spread_element, $.expr), repeat(seq(",", choice($.spread_element, $.expr))), optional(","))), ")")),
       prec.left(34, seq($.expr, ".", choice(reserved("unreserved", $.ident), $.private_field))),
-      prec.left(34, seq($.expr, "?.", choice(reserved("unreserved", $.ident), $.private_field, seq("(", optional(seq($.expr, repeat(seq(",", $.expr)), optional(","))), ")"), seq("[", $.expr, "]"), $.template))),
+      prec.left(34, seq($.expr, "?.", choice(reserved("unreserved", $.ident), $.private_field, seq("(", optional(seq(choice($.spread_element, $.expr), repeat(seq(",", choice($.spread_element, $.expr))), optional(","))), ")"), seq("[", $.expr, "]"), $.template))),
       prec.left(34, seq($.expr, "[", $.expr, repeat(seq(",", $.expr)), "]")),
       seq(prec.left(3, seq($.expr, "?", $.expr, ":")), $.expr),
       prec.left(18, seq($.expr, "instanceof", $.expr)),
       prec.left(18, seq($.expr, "in", $.expr)),
       prec.left(34, seq($.expr, $.template)),
       seq("new", ".", "target"),
-      seq("new", $.new_target, choice(prec.dynamic(1, seq("(", optional(seq($.expr, repeat(seq(",", $.expr)), optional(","))), ")")), blank())),
-      seq("new", "class", field('name', reserved("reserved_1", $.ident)), optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}", choice(prec.dynamic(1, seq("(", optional(seq($.expr, repeat(seq(",", $.expr)), optional(","))), ")")), blank())),
-      seq("new", "class", optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}", choice(prec.dynamic(1, seq("(", optional(seq($.expr, repeat(seq(",", $.expr)), optional(","))), ")")), blank())),
-      seq("[", optional($.expr), repeat(seq(",", optional($.expr))), "]"),
+      seq("new", $.new_target, choice(prec.dynamic(1, seq("(", optional(seq(choice($.spread_element, $.expr), repeat(seq(",", choice($.spread_element, $.expr))), optional(","))), ")")), blank())),
+      seq("new", "class", field('name', reserved("reserved_1", $.ident)), optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}", choice(prec.dynamic(1, seq("(", optional(seq(choice($.spread_element, $.expr), repeat(seq(",", choice($.spread_element, $.expr))), optional(","))), ")")), blank())),
+      seq("new", "class", optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}", choice(prec.dynamic(1, seq("(", optional(seq(choice($.spread_element, $.expr), repeat(seq(",", choice($.spread_element, $.expr))), optional(","))), ")")), blank())),
+      seq("[", optional(choice($.spread_element, $.expr)), repeat(seq(",", optional(choice($.spread_element, $.expr)))), "]"),
       seq("{", optional(seq($.prop, repeat(seq(",", $.prop)), optional(","))), "}"),
       seq("async", "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $._same_line_2, "=>", choice(seq(optional($._starts_1), $.block), $.expr)),
       seq("(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $._same_line_2, "=>", choice(seq(optional($._starts_1), $.block), $.expr)),
@@ -199,13 +198,15 @@ module.exports = grammar({
 
     expression: $ => seq($.expr, repeat(seq(",", $.expr))),
 
+    spread_element: $ => seq("...", $.expr),
+
     prop: $ => choice(seq("...", $.expr), seq(choice("get"), $.member_name, "(", ")", $.block), seq(choice("set"), $.member_name, "(", $.param, ")", $.block), seq("async", $._same_line_5, "*", $.member_name, "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("async", $._same_line_5, $.member_name, "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("*", $.member_name, "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq($.member_name, "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq($.member_name, ":", $.expr), seq("[", $.expr, repeat1(seq(",", $.expr)), "]", ":", $.expr), seq(choice(reserved("reserved_1", $.ident), $._names_1), choice(seq("=", $.expr), blank()))),
 
     member_name: $ => choice(choice(reserved("unreserved", $.ident), $._names_2), $.private_field, $.string, $.number, $.hex_number, $.octal_number, $.binary_number, $.big_int, $.legacy_number, seq("[", $.expr, "]")),
 
-    new_target: $ => choice("true", "false", "null", "this", choice(reserved("reserved_1", $.ident), $._names_3), $.number, $.hex_number, $.octal_number, $.binary_number, $.big_int, $.string, $.regex_literal, $.legacy_number, seq("super", choice(seq(".", reserved("unreserved", $.ident)), seq("[", $.expr, repeat(seq(",", $.expr)), "]"))), seq("new", ".", "target"), seq("import", ".", "meta"), prec.right(seq("new", $.new_target, optional(seq("(", optional(seq($.expr, repeat(seq(",", $.expr)), optional(","))), ")")))), $.template, seq("[", optional($.expr), repeat(seq(",", optional($.expr))), "]"), seq("{", optional(seq($.prop, repeat(seq(",", $.prop)), optional(","))), "}"), seq("function", optional(field('name', reserved("reserved_1", $.ident))), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("function", "*", optional(field('name', reserved("reserved_1", $.ident))), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("async", $._same_line_6, "function", optional(field('name', reserved("reserved_1", $.ident))), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("async", $._same_line_6, "function", "*", optional(field('name', reserved("reserved_1", $.ident))), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq($.new_target, ".", choice(reserved("unreserved", $.ident), $.private_field)), seq($.new_target, "[", $.expr, repeat(seq(",", $.expr)), "]"), seq($.new_target, $.template), seq("(", $.expr, repeat(seq(",", $.expr)), ")")),
+    new_target: $ => choice("true", "false", "null", "this", choice(reserved("reserved_1", $.ident), $._names_3), $.number, $.hex_number, $.octal_number, $.binary_number, $.big_int, $.string, $.regex_literal, $.legacy_number, seq("super", choice(seq(".", reserved("unreserved", $.ident)), seq("[", $.expr, repeat(seq(",", $.expr)), "]"))), seq("new", ".", "target"), seq("import", ".", "meta"), prec.right(seq("new", $.new_target, optional(seq("(", optional(seq(choice($.spread_element, $.expr), repeat(seq(",", choice($.spread_element, $.expr))), optional(","))), ")")))), $.template, seq("[", optional(choice($.spread_element, $.expr)), repeat(seq(",", optional(choice($.spread_element, $.expr)))), "]"), seq("{", optional(seq($.prop, repeat(seq(",", $.prop)), optional(","))), "}"), seq("function", optional(field('name', reserved("reserved_1", $.ident))), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("function", "*", optional(field('name', reserved("reserved_1", $.ident))), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("async", $._same_line_6, "function", optional(field('name', reserved("reserved_1", $.ident))), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq("async", $._same_line_6, "function", "*", optional(field('name', reserved("reserved_1", $.ident))), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block), seq($.new_target, ".", choice(reserved("unreserved", $.ident), $.private_field)), seq($.new_target, "[", $.expr, repeat(seq(",", $.expr)), "]"), seq($.new_target, $.template), seq("(", $.expr, repeat(seq(",", $.expr)), ")")),
 
-    class_heritage: $ => choice($.new_target, seq("class", optional(field('name', reserved("reserved_1", $.ident))), optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}"), seq($.class_heritage, ".", choice(reserved("unreserved", $.ident), $.private_field)), seq($.class_heritage, "?.", choice(reserved("unreserved", $.ident), $.private_field, seq("(", optional(seq($.expr, repeat(seq(",", $.expr)), optional(","))), ")"), seq("[", $.expr, "]"), $.template)), seq($.class_heritage, "[", $.expr, repeat(seq(",", $.expr)), "]"), seq($.class_heritage, "(", optional(seq($.expr, repeat(seq(",", $.expr)), optional(","))), ")"), seq($.class_heritage, $.template)),
+    class_heritage: $ => choice($.new_target, seq("class", optional(field('name', reserved("reserved_1", $.ident))), optional(seq("extends", $.class_heritage)), "{", repeat($.class_member), "}"), seq($.class_heritage, ".", choice(reserved("unreserved", $.ident), $.private_field)), seq($.class_heritage, "?.", choice(reserved("unreserved", $.ident), $.private_field, seq("(", optional(seq(choice($.spread_element, $.expr), repeat(seq(",", choice($.spread_element, $.expr))), optional(","))), ")"), seq("[", $.expr, "]"), $.template)), seq($.class_heritage, "[", $.expr, repeat(seq(",", $.expr)), "]"), seq($.class_heritage, "(", optional(seq(choice($.spread_element, $.expr), repeat(seq(",", choice($.spread_element, $.expr))), optional(","))), ")"), seq($.class_heritage, $.template)),
 
     statement: $ => choice(seq(optional($._starts_2), $.block), seq(choice("var"), $.binding, repeat(seq(",", $.binding)), choice(";", $._line_end_1)), seq("if", "(", $.expr, repeat(seq(",", $.expr)), ")", choice($.statement, seq(seq(optional($._starts_3), "function"), field('name', reserved("reserved_1", $.ident)), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block)), optional(seq("else", choice($.statement, seq(seq(optional($._starts_3), "function"), field('name', reserved("reserved_1", $.ident)), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block))))), seq("for", choice(seq("(", $.for_head, ")"), seq("await", "(", $.for_await_head, ")")), $.statement), seq("while", "(", $.expr, repeat(seq(",", $.expr)), ")", $.statement), seq("do", $.statement, "while", "(", $.expr, repeat(seq(",", $.expr)), ")", optional(";")), seq("switch", "(", $.expr, repeat(seq(",", $.expr)), ")", "{", repeat($.switch_case), "}"), seq("return", optional(seq($._same_line_7, $.expr, repeat(seq(",", $.expr)))), choice(";", $._line_end_1)), seq("throw", $._same_line_7, $.expr, repeat(seq(",", $.expr)), choice(";", $._line_end_1)), seq("break", optional(seq($._same_line_8, reserved("reserved_1", $.ident))), choice(";", $._line_end_1)), seq("continue", optional(seq($._same_line_8, reserved("reserved_1", $.ident))), choice(";", $._line_end_1)), seq("try", $.block, optional(seq("catch", optional(seq("(", $.catch_parameter, ")")), $.block)), optional(seq("finally", $.block))), seq(seq(optional(choice($._starts_3, $._starts_4, $._starts_5, $._starts_6)), choice(reserved("reserved_1", $.ident), $._names_1)), ":", choice($.statement, seq(seq(optional($._starts_3), "function"), field('name', reserved("reserved_1", $.ident)), "(", optional(seq($.param, repeat(seq(",", $.param)), optional(","))), ")", $.block))), ";", seq("debugger", choice(";", $._line_end_1)), seq("with", "(", $.expr, repeat(seq(",", $.expr)), ")", $.statement), seq($.expr, repeat(seq(",", $.expr)), choice(";", $._line_end_1))),
 
@@ -227,7 +228,7 @@ module.exports = grammar({
 
     for_binding: $ => seq(choice(choice(reserved("reserved_1", $.ident), $._names_4), $.binding_pattern), optional(seq("=", $.expr))),
 
-    param: $ => seq(optional($.decorator_expr), choice(seq(choice(choice(reserved("reserved_1", $.ident), $._names_1), $.binding_pattern), optional(seq("=", $.expr))), seq("...", choice(choice(reserved("reserved_1", $.ident), $._names_1), $.binding_pattern)))),
+    param: $ => seq(optional($.decorator_expr), choice(seq(choice(choice(reserved("reserved_1", $.ident), $._names_1), $.binding_pattern), optional(seq("=", $.expr))), seq("...", choice(reserved("reserved_1", $.ident), $.binding_pattern)))),
 
     catch_parameter: $ => choice(reserved("reserved_1", $.ident), $.binding_pattern),
 
