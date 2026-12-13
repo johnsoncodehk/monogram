@@ -2362,31 +2362,58 @@ function planBracketChecks(rules: RuleIR[], lookaheads: Alt[], P: BracketFacts):
       default: return { lits: new Set(), empty: true };   // zero-width
     }
   };
-  const withChecks = (steps: Step[]): Step[] => {
+  // `also`: per open bracket's index, literals the token after its close may be besides what follows
+  // in `steps` (an arm's commit point's `ahead` there: see the arms below).
+  const closeOf = (steps: Step[], k: number): number => {
+    const s = steps[k]!;
+    const pair = s.t === 'lit' ? BRACKET_PAIRS.find((x) => x[0] === s.value) : undefined;
+    if (pair === undefined) return -1;
+    const closed = contents.get(pair[0])!;
+    return steps.findIndex((x, i) => i > k && x.t === 'lit' && x.value === pair[1] && closed(steps.slice(k + 1, i)));
+  };
+  const withChecks = (steps: Step[], also?: ReadonlyMap<number, ReadonlySet<string>>): Step[] => {
     const out: Step[] = [];
     steps.forEach((s, k) => {
       const pair = s.t === 'lit' ? BRACKET_PAIRS.find((x) => x[0] === s.value) : undefined;
       if (pair !== undefined) {
-        const closed = contents.get(pair[0])!;
-        const j = steps.findIndex((x, i) => i > k && x.t === 'lit' && x.value === pair[1] && closed(steps.slice(k + 1, i)));
+        const j = closeOf(steps, k);
         const f = j > k ? listFirst(steps.slice(j + 1)) : null;
-        if (f !== null && !f.empty && f.lits.size > 0) out.push({ t: 'follow', open: pair[0], close: pair[1], set: P.tokenSetOf({ lits: [...f.lits], toks: [] }) });
+        if (f !== null && !f.empty && f.lits.size > 0) out.push({ t: 'follow', open: pair[0], close: pair[1], set: P.tokenSetOf({ lits: [...f.lits, ...(also?.get(k) ?? [])], toks: [] }) });
       }
       out.push(s);
     });
     return out.length === steps.length ? steps : out;
   };
+  // A commit point's test (PrattRule.nudCut) is the arm's own items up to the point, then its `ahead`
+  // (several points: an alternation of such sequences). Each sequence gets its own bracket checks, so at
+  // a bracket not followed by what the test needs after it (`(a + b) =>` where the test wants
+  // `( params ) {`) the test costs a bracket lookup, not a parse of the contents; in place, as a check
+  // is zero-width and true wherever the body can match. And where a sequence's bracket closes right
+  // before its `ahead`, the arm's check of that bracket admits the `ahead` too: the arm commits there,
+  // so it must run on to fail where the language's parser reports (`(a) {`: '=>' expected at `{`),
+  // not at its bracket check (the strict verdict is the same; the failure's place, which total
+  // parsing repairs at, is not).
+  const testSeqs = (body: Step[]): Step[][] => (body.length === 1 && body[0]!.t === 'alt' ? body[0]!.branches : [body]);
   for (const r of rules) {
     if (r.kind === 'rd') continue;
-    r.nudSeqs = r.nudSeqs.map(withChecks);
-    r.nudCapped = r.nudCapped.map((c) => ({ ...c, steps: withChecks(c.steps) }));
-    r.nudBrackets = r.nudBrackets.map((b) => ({ ...b, steps: withChecks(b.steps) }));
-    // A commit point's test (PrattRule.nudCut) is the arm's own items up to the point: it gets their
-    // bracket checks too, so at a bracket not followed by what the test needs after it (`(a + b) =>`
-    // where the test wants `( params ) {`), the test costs a bracket lookup, not a parse of the contents.
-    // In place: a bracket check is zero-width and true wherever the body can match, so the body means
-    // what it meant at any other step that names it.
-    for (const c of r.nudCut ?? []) if (c.test.t === 'look') lookaheads[c.test.id] = withChecks(lookaheads[c.test.id]!);
+    const also = new Map<string, Map<number, Set<string>>>();   // `${kind} ${index}` of an arm → bracket index → literals
+    for (const c of r.nudCut ?? []) {
+      if (c.test.t !== 'look') continue;
+      const a = r.nudOrder[c.arm]!;
+      const arm = a.kind === 'capped' ? r.nudCapped[a.index]!.steps : a.kind === 'seq' ? r.nudSeqs[a.index]! : a.kind === 'bracket' ? r.nudBrackets[a.index]!.steps : [];
+      for (const seq of testSeqs(lookaheads[c.test.id]!)) seq.forEach((x, k) => {
+        const j = closeOf(seq, k), f = j > k ? listFirst(seq.slice(j + 1)) : null;
+        if (f === null || f.lits.size === 0 || closeOf(arm, k) !== j || arm[k]!.t !== 'lit' || (arm[k] as { value: string }).value !== (x as { value: string }).value) return;
+        const m = also.get(`${a.kind} ${'index' in a ? a.index : -1}`) ?? new Map<number, Set<string>>();
+        also.set(`${a.kind} ${'index' in a ? a.index : -1}`, m);
+        m.set(k, new Set([...(m.get(k) ?? []), ...f.lits]));
+      });
+      const body = lookaheads[c.test.id]!;
+      lookaheads[c.test.id] = body.length === 1 && body[0]!.t === 'alt' ? [{ ...body[0]!, branches: body[0]!.branches.map((b) => withChecks(b)) }] : withChecks(body);
+    }
+    r.nudSeqs = r.nudSeqs.map((x, i) => withChecks(x, also.get(`seq ${i}`)));
+    r.nudCapped = r.nudCapped.map((c, i) => ({ ...c, steps: withChecks(c.steps, also.get(`capped ${i}`)) }));
+    r.nudBrackets = r.nudBrackets.map((b, i) => ({ ...b, steps: withChecks(b.steps, also.get(`bracket ${i}`)) }));
   }
   // RULE (2)'s order: each bounded arm in a lid section of its own after every other candidate.
   // An arm the frame does not reach (its keys all committed: PrattRule.nudCommit) is not a
