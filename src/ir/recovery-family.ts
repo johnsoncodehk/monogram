@@ -1116,9 +1116,12 @@ const ST_LETS = [let_('f0', call('enSt', n(ST_CAPPED))), let_('f1', call('enSt',
 // its left operand: enFinLed), so the entry leaves one node.
 // cuts: the grammar has a commit point (PrattRule.nudCut; the record's P_CUT section). Before the arms,
 // the first commit point whose arm is a candidate (its cap admits minBp), whose test's guard admits the
-// token and whose test holds (the look step, as REC_S_LOOK runs it: its window kept when it passes)
-// names the one arm tried (`only`, its index among the arms); every other arm is skipped, so the
-// arm's failure is the NUD's (its repairs are made inside it), as the strict parse decides.
+// token and whose test holds (the look step, as REC_S_LOOK runs it) names the one arm tried (`only`,
+// its index among the arms); every other arm is skipped, so the arm's failure is the NUD's (its
+// repairs are made inside it), as the strict parse decides. The test's windows are dropped: unlike a
+// lookahead in an arm, a commit test does not narrow the arm's language (where it fails the arm is
+// still a candidate), so a repair inside the tokens it read leaves a text the arm still derives
+// (`() {}`: the committed arrow supplies its `=>` before the `{` the test read).
 const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: TplCooked | null, bounded: boolean, sites: number, cuts: boolean): Fn => method('riNud', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool', 'int'], [
   run('enSetSt', n(ST_CAPPED), n(0)),
   let_('kid', call('enPeekKid')),
@@ -1128,11 +1131,13 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: 
     let_('only', n(-1)),
     let_('y', add(sec(P_CUT), n(1))),
     let_('ci', n(0)),
+    let_('wl', call('enRmLen')),
     while_(and(lt(v('only'), n(0)), lt(v('ci'), T(sec(P_CUT)))), [
       if_(and(or(lt(at(v('y'), 3), n(0)), lt(v('minBp'), at(v('y'), 3))), eq(call('riGuardIn', atR(v('y'), 1)), n(0)), call('riStep', atR(v('y'), 2), v('d'))), [set('only', at(v('y'), 0))]),
       inc('y', n(4)),
       inc('ci'),
     ]),
+    run('enRmCut', v('wl')),
   ] : []),
   { k: 'let', name: 'best', ty: 'rec_BestCand', init: newBest(v('save')) },
   let_('x', add(sec(P_ARMS), n(1))),
