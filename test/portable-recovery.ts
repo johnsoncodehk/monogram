@@ -667,11 +667,16 @@ const SCALE_CASES: Record<string, [string, string, number, number, number, numbe
   // every kept extent placed a bar: each copy's kept bar let the block take in the next copy, so every scope ran 34
   // attempts over up to 32 copies (3,589 / 3,934 steps per token, 7,717 / 33,829 attempts): a chain of kept bars
   // fails these pins at once.
+  // callParen 9.66 -> 9.99, brace 30.9 -> 31.7 steps per token (land/test262-using-accessor-linebreak: an arrow's `=>`
+  // stays on its line, a `sameLine` step in each arrow arm): callParen +512 steps over 512 attempts, one per attempt;
+  // brace +2,047 over 514; attempts, diagnostics and scans unchanged. The inputs hold no accessor, `using`, `throw` or
+  // object-literal `async`, so of that landing's grammar changes only the arrow arms' step is walked (lane job
+  // 49046484820; TS and Go alike, Rust brace 28.5).
   javascript: [
-    ['callParen 256', 'f(a, b;\n'.repeat(256), 512, 256, 9.7, 10.1],
-    ['callParen 1024', 'f(a, b;\n'.repeat(1024), 2048, 1024, 9.7, 10.1],
-    ['brace 256', 'g(() => { x; );\n'.repeat(256), 514, 1151, 31, 168],
-    ['brace 1024', 'g(() => { x; );\n'.repeat(1024), 2050, 4607, 31, 168],
+    ['callParen 256', 'f(a, b;\n'.repeat(256), 512, 256, 10.0, 10.1],
+    ['callParen 1024', 'f(a, b;\n'.repeat(1024), 2048, 1024, 10.0, 10.1],
+    ['brace 256', 'g(() => { x; );\n'.repeat(256), 514, 1151, 31.8, 168],
+    ['brace 1024', 'g(() => { x; );\n'.repeat(1024), 2050, 4607, 31.8, 168],
   ],
   html: [
     ['stray', '<div>' + 'x</i>'.repeat(340) + '</div>', 2, 340, 1.42],
