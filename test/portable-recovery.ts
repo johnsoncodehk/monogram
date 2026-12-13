@@ -642,11 +642,16 @@ const SCALE_CASES: Record<string, [string, string, number, number, number, numbe
   // 62,464 -> 64,512 (n = 1,024) for callParen, one step per attempt; 79,942 -> 81,989 and 319,942 -> 328,133 for brace,
   // about four per attempt (TS and Go; Rust brace 71,627 -> 73,674, inside its pin). The inputs hold no accessor, `using`, `throw` or object
   // `async`, so of that landing's grammar changes only the arrow arms' step is walked (lane job 49055588579).
+  // brace 32.1 -> 32.4 (land/test262-switch-optchain-import: a switch clause owns its statements, `CaseClause*
+  // (DefaultClause CaseClause*)?`): the same attempts, diagnostics and scans; steps 81,989 -> 82,884 (n = 256) and
+  // 328,133 -> 331,716 (n = 1,024), TS and Go (Rust 73,674 -> 74,569 at n = 256; lane job 49058854687): the
+  // statement-level repairs the attempts walk try the switch's clause lists. With the switch change alone reverted the
+  // steps were master's (lane job 49050018931), so it is that change, not the optional chain's; per token flat in n.
   javascript: [
     ['callParen 256', 'f(a, b;\n'.repeat(256), 512, 256, 10.5, 10.1],
     ['callParen 1024', 'f(a, b;\n'.repeat(1024), 2048, 1024, 10.5, 10.1],
-    ['brace 256', 'g(() => { x; );\n'.repeat(256), 514, 1151, 32.1, 168],
-    ['brace 1024', 'g(() => { x; );\n'.repeat(1024), 2050, 4607, 32.1, 168],
+    ['brace 256', 'g(() => { x; );\n'.repeat(256), 514, 1151, 32.4, 168],
+    ['brace 1024', 'g(() => { x; );\n'.repeat(1024), 2050, 4607, 32.4, 168],
   ],
   html: [
     ['stray', '<div>' + 'x</i>'.repeat(340) + '</div>', 2, 340, 1.42],

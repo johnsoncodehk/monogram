@@ -6,7 +6,7 @@
 //
 // Deliberately NOT complete: unlowered constructs throw Unlowered (the verify driver
 // counts them) — the goal is an honest pain inventory, not a shipped frontend.
-import { matchStmt, type Cst, type Leaf, type Node } from '../typescript.cst-match.ts';
+import { matchStmt, matchSwitchCase, type Cst, type Leaf, type Node } from '../typescript.cst-match.ts';
 
 export type Ast = { kind: string; pos: number; end: number; children: Ast[] };
 const ast = (kind: string, pos: number, end: number, children: Ast[] = []): Ast => ({ kind, pos, end, children });
@@ -557,7 +557,7 @@ function lowerStmt(n: E): Ast {
     case 'do_': return ast('DoStatement', off(n), end(n), [lowerStmt(m.body), lowerExpr(m.condition)]);
     case 'switch_': {
       const disc = lowerExpr(m.expr);
-      const clauses = groupSwitchClauses(m.switchCase);
+      const clauses = lowerSwitchClauses(m.switchCase);
       const caseBlockStart = findText(c, '{');
       const cb = ast('CaseBlock', caseBlockStart >= 0 ? off(c[caseBlockStart]) : off(n), end(n), clauses);
       return ast('SwitchStatement', off(n), end(n), [disc, cb]);
@@ -593,42 +593,13 @@ function lowerStmt(n: E): Ast {
   }
 }
 
-// PAIN(15) regrouping, now over the typed SwitchCase nodes from the destructurer.
-function groupSwitchClauses(flat: E[]): Ast[] {
-  const clauses: Ast[] = [];
-  let cur: { kind: string; start: number; openEnd: number; head: Ast[]; stmts: Ast[] } | null = null;
-  const flush = () => {
-    if (!cur) return;
-    const clauseEnd = cur.stmts.length ? cur.stmts[cur.stmts.length - 1].end : cur.openEnd;
-    clauses.push(ast(cur.kind, cur.start, clauseEnd, [...cur.head, ...cur.stmts]));
-    cur = null;
-  };
-  for (const sc of flat) {
-    const scc = kidsOf(sc);
-    if (leafIs(scc[0], 'case')) {
-      flush();
-      cur = { kind: 'CaseClause', start: off(sc), openEnd: end(sc), head: [lowerExpr(findRule(scc, 'Expr')!)], stmts: [] };
-      cur.stmts.push(...rules(scc, 'Stmt').map(lowerStmt));
-    } else if (leafIs(scc[0], 'default')) {
-      flush();
-      cur = { kind: 'DefaultClause', start: off(sc), openEnd: end(sc), head: [], stmts: rules(scc, 'Stmt').map(lowerStmt) };
-    } else if (ruleIs(scc[0], 'Stmt')) {
-      const st = scc[0];
-      const sl = kidsOf(st);
-      if (isLeaf(sl[0]) && text(sl[0]) === 'default' && leafIs(sl[1], ':') && ruleIs(sl[2], 'Stmt')) {
-        flush();
-        cur = { kind: 'DefaultClause', start: off(st), openEnd: end(st), head: [], stmts: [lowerStmt(sl[2])] };
-      } else if (cur) {
-        cur.stmts.push(lowerStmt(st));
-      } else {
-        throw new Unlowered('switch statements before any clause', off(sc));
-      }
-    } else {
-      throw new Unlowered('SwitchCase shape', off(sc));
-    }
-  }
-  flush();
-  return clauses;
+// A switch's clauses: each SwitchCase node is one clause and owns its statements.
+function lowerSwitchClauses(cases: Node<'SwitchCase'>[]): Ast[] {
+  return cases.map((sc) => {
+    const m = matchSwitchCase(sc, SRC);
+    const stmts = m.stmt.map(lowerStmt);
+    return m.arm === 'caseClause' ? ast('CaseClause', off(sc), end(sc), [lowerExpr(m.expr), ...stmts]) : ast('DefaultClause', off(sc), end(sc), stmts);
+  });
 }
 
 function lowerBindingTarget(n: E): Ast {

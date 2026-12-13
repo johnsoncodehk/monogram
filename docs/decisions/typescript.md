@@ -8,13 +8,13 @@ Every choice point of the grammar and how the generated parser (the portable pla
 
 | choice point | sites | one token | two tokens | by attempt | longest match | take a mark |
 |:--|--:|--:|--:|--:|--:|--:|
-| rule alternatives | 21 | 3 | 4 | 0 | 14 | 18 |
+| rule alternatives | 21 | 4 | 3 | 0 | 14 | 17 |
 | NUD arms | 5 | 0 | 0 | 0 | 5 | 5 |
 | LED connectors | 5 | 3 | 0 | 2 | 0 | 4 |
-| inline choice | 515 | 215 | 0 | 300 | 0 | 277 |
-| star | 140 | 133 | 0 | 7 | 0 | 48 |
+| inline choice | 516 | 215 | 0 | 301 | 0 | 276 |
+| star | 144 | 137 | 0 | 7 | 0 | 50 |
 | opt | 312 | 270 | 0 | 42 | 0 | 133 |
-| sep | 129 | 19 | 0 | 110 | 0 | 0 |
+| sep | 130 | 19 | 0 | 111 | 0 | 0 |
 
 | finding | count |
 |:--|--:|
@@ -172,7 +172,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over seq (#0), _new (#1)
 - one token, no mark: 1 inline choice, 1 star
 - DecoratorExpr / seq: `alt(!{'@new'} Decorator \| '@' alt(!{'break'\|'case'\|'cat…`: by attempt; takes a mark: branch 1: it can fail after `'@'`
-- DecoratorExpr / seq: `alt(!{'break'\|'case'\|'catch'\|'class'\|…31} Ident \| '(' E…`: by attempt; takes a mark: branch 1: it can fail after `'('`
+- DecoratorExpr / seq: `alt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident \| '(' E…`: by attempt; takes a mark: branch 1: it can fail after `'('`
 - DecoratorExpr / seq: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - DecoratorExpr / seq: `alt('(' sep(alt(… \| …), ',') ')' \| '<' sep(Type, ',') !…`: one token; takes a mark: branch 0: it can fail after `'('`; branch 1: it can fail after `'<'`; branch 3: it can fail after `'.'`; branch 4: it can fail after `'?.'`
 - DecoratorExpr / seq: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
@@ -209,6 +209,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `await`: two tokens: committed to prefixOp (#10), unless ident (#5), arrowIdentifier (#20) admit the token (then the frame) (takes a mark: its operand can fail after the operator)
   - `break`, `case`, `catch`, `const`, `continue`, `debugger`, `default`, `do` and 16 more: no candidate, the list fails
   - `false`: one token: committed to false_ (#1)
+  - `import`: one token: committed to import_ (#23) (takes a mark: it can fail after `'import'`)
   - `null`: one token: committed to null_ (#2)
   - `super`: one token: committed to super_ (#4) (takes a mark: it can fail after `'super'`)
   - `this`: one token: committed to this_ (#3)
@@ -228,7 +229,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <PrivateField>: one token: committed to privateField (#24)
   - <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
   - two tokens (SECOND): asyncArrow (#17) only before '('|'<'; arrow (#18) only before ')'|'...'|'>'|'@'|'@new'|'['|…19; asyncArrowIdentifier (#19) only before Ident; arrowIdentifier (#20) only before '=>'; namedClass (#33) only before '!'|'('|'.'|'<'|'?.'|'@'|…37; anonymousClass (#34) only before '!'|'('|'.'|'<'|'?.'|'@'|…39
-  - longest match: a candidate frame (a mark per new best) at `async`, `function`, `import`, `new`, the keys above where an `unless` candidate admits the token, every token of a kind no case names, over ident (#5), template (#8), prefixOp (#10), newDotTarget (#11), construct (#12), new_ (#13) and 15 more
+  - longest match: a candidate frame (a mark per new best) at `async`, `function`, `new`, the keys above where an `unless` candidate admits the token, every token of a kind no case names, over ident (#5), template (#8), prefixOp (#10), newDotTarget (#11), construct (#12), new_ (#13) and 14 more
 - Expr LED (11 connectors, 39 binary operators):
   - `<`: by attempt, in order: led_lt, led_lt2 then the binary operator (takes a builder checkpoint: led_lt: it can fail after `sep(Type, ',')`; led_lt2: it can fail after `sep(Type, ',')`)
   - `(`: one token: led_paren (takes a builder checkpoint: led_paren: it can fail after `sep(alt(SpreadElement \| Expr), ',')`)
@@ -268,8 +269,10 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - Expr NUD / array: `opt(alt(SpreadElement \| Expr))`: by attempt
 - Expr NUD / array: `alt(SpreadElement \| Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
 - Expr NUD / paren: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
-- Expr NUD / import_: `alt('(' alt(SpreadElement \| Expr) ')' \| '.' ('meta'\|'de…`: one token; takes a mark: branch 0: it can fail after `'('`; branch 1: it can fail after `'.'`; branch 2: it can fail after `'<'`
-- Expr NUD / import_: `alt(SpreadElement \| Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
+- Expr NUD / import_: `alt('(' sep(alt(… \| …), ',') ')' \| '.' alt('meta' \| 'de…`: one token; takes a mark: branch 0: it can fail after `'('`; branch 1: it can fail after `'.'`; branch 2: it can fail after `'<'`
+- Expr NUD / import_: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
+- Expr NUD / import_: `alt(SpreadElement \| Expr)`: by attempt
+- Expr NUD / import_: `alt('meta' \| 'defer' \| 'source' \| Ident)`: by attempt
 - Expr NUD / import_: `sep(Type, ',')`: by attempt
 - Expr NUD / import_: `opt('(' sep(alt(… \| …), ',') ')')`: one token; takes a mark: it can fail after `'('`
 - Expr NUD / import_: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
@@ -369,6 +372,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - Expr LED / led_optChain: `alt(Ident \| PrivateField \| '(' sep(alt(… \| …), ',') ')'…`: one token; takes a mark: branch 2: it can fail after `'('`; branch 3: it can fail after `'['`; branch 5: it can fail after `'<'`
 - Expr LED / led_optChain: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
 - Expr LED / led_optChain: `alt(SpreadElement \| Expr)`: by attempt
+- Expr LED / led_optChain: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - Expr LED / led_optChain: `sep(Type, ',')`: by attempt
 - Expr LED / led_optChain: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
 - Expr LED / led_optChain: `alt(SpreadElement \| Expr)`: by attempt
@@ -515,6 +519,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `await`, `yield`: one token: committed to ident (#4)
   - `break`, `case`, `catch`, `class`, `const`, `continue`, `debugger`, `default` and 20 more: no candidate, the list fails
   - `false`: one token: committed to false_ (#1)
+  - `import`: one token: committed to importMeta (#14) (takes a mark: it can fail after `'import'`)
   - `null`: one token: committed to null_ (#2)
   - `super`: one token: committed to superMember (#12) (takes a mark: it can fail after `'super'`)
   - `this`: one token: committed to this_ (#3)
@@ -530,7 +535,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <Template>: one token: committed to template (#16)
   - <Regex>: one token: committed to regex (#11)
   - <Decorator>, <PrivateField>, <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
-  - longest match: a candidate frame (a mark per new best) at `async`, `function`, `import`, `new`, every token of a kind no case names, over ident (#4), newDotTarget (#13), importMeta (#14), new_ (#15), template (#16), function_ (#19) and 3 more
+  - longest match: a candidate frame (a mark per new best) at `async`, `function`, `new`, every token of a kind no case names, over ident (#4), newDotTarget (#13), new_ (#15), template (#16), function_ (#19), generator (#20) and 2 more
 - NewTarget LED (3 connectors, 0 binary operators):
   - `.`: one token: led_dot
   - `[`: one token: led_bracket (takes a builder checkpoint: led_bracket: it can fail after `Expr many((',' Expr))`)
@@ -589,6 +594,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - ClassHeritage LED / led_optChain: `alt(Ident \| PrivateField \| '(' sep(alt(SpreadElement \| …`: one token; takes a mark: branch 2: it can fail after `'('`; branch 3: it can fail after `'['`
 - ClassHeritage LED / led_optChain: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
 - ClassHeritage LED / led_optChain: `alt(SpreadElement \| Expr)`: by attempt
+- ClassHeritage LED / led_optChain: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - ClassHeritage LED / led_bracket: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - ClassHeritage LED / led_lt: `sep(Type, ',')`: by attempt
 - ClassHeritage LED / led_lt: `opt('(' sep(alt(SpreadElement \| Expr), ',') ')')`: one token; takes a mark: it can fail after `'('`
@@ -840,15 +846,10 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 ### SwitchCase
 
-- SwitchCase (3 alternatives):
-  - `!`, `(`, `+`, `++`, `-`, `--`, `;`, `<` and 4 more: one token: committed to stmt (#2)
-  - `case`: one token: committed to case_ (#0) (takes a mark: it can fail after `'case'`)
-  - `catch`, `else`, `extends`, `finally`, `in`, `instanceof`: no candidate, the list fails
-  - `default`: two tokens: committed to default_ (#1) (takes a mark: it can fail after `'default'`)
-  - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template> and 4 more: one token: committed to stmt (#2)
-  - <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
-  - two tokens (SECOND): default_ (#1) only before ':'
-- SwitchCase / case_: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
+- SwitchCase (2 alternatives):
+  - one token: a switch on each alternative's FIRST set (no two share a token)
+- one token, no mark: 2 star
+- SwitchCase / caseClause: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 
 ### TypeParams
 

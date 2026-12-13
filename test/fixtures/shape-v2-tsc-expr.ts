@@ -807,7 +807,7 @@ export const tscExprShape = defineShape(typescript, {
       led_satisfies: node('SatisfiesExpression', { expression: child('left'), type: child('type') }),
       lt: node('TypeAssertionExpression', { type: child('type'), expression: child('expr') }),
       import_: branch('form', {
-        call: node('CallExpression', { expression: token('ImportKeyword', 'importKeyword'), arguments: list(operand('source')) }),
+        call: node('CallExpression', { expression: token('ImportKeyword', 'importKeyword'), arguments: operands('expr') }),
         meta: node('MetaProperty', { keywordToken: c('ImportKeyword'), name: idOf('metaKeyword', text('metaKeyword')) }),
         // `import<T>(x)` is not mapped: `import<T>` (ExpressionWithTypeArguments) and `import<T>()` (a call) differ only by the
         // parentheses, which the grammar leaves unnamed, so a form with no argument cannot be told apart.
@@ -816,7 +816,7 @@ export const tscExprShape = defineShape(typescript, {
         ident: node('PropertyAccessExpression', { expression: child('left'), questionDotToken: token('QuestionDotToken', 'questionDot'), name: idOf('ident'), flags: c('OptionalChain') }),
         privateField: node('PropertyAccessExpression', { expression: child('left'), questionDotToken: token('QuestionDotToken', 'questionDot'), name: privateOf('privateField'), flags: c('OptionalChain') }),
         paren: node('CallExpression', { expression: child('left'), questionDotToken: token('QuestionDotToken', 'questionDot'), arguments: operands('expr'), flags: c('OptionalChain') }),
-        bracket: node('ElementAccessExpression', { expression: child('left'), questionDotToken: token('QuestionDotToken', 'questionDot'), argumentExpression: child('expr'), flags: c('OptionalChain') }),
+        bracket: node('ElementAccessExpression', { expression: child('left'), questionDotToken: token('QuestionDotToken', 'questionDot'), argumentExpression: commaOf('expr', 'exprComma', 'exprRest'), flags: c('OptionalChain') }),
         // `a?.\`x\`` (a tagged template in an optional chain) is a tsc parse error, so the `template` case is left out.
         lt: node('CallExpression', { expression: child('left'), questionDotToken: token('QuestionDotToken', 'questionDot'), typeArguments: child('type'), arguments: operands('expr'), flags: c('OptionalChain') }),
       }),

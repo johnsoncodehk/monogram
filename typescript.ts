@@ -591,8 +591,7 @@ const Expr = rule($ => [
   // being removed in TS#60263), so PrivateField stays — the CST producer models the syntax, not
   // a tsc-only restriction. Any "no private in optional chain" rule, were it real, would be a
   // Static-Semantics check in a CST consumer, never a parse-level exclusion here.
-  // Owed: `a?.[0, 1]` (tsc accepts): one expression here, as in JavaScript's Expr (the v1 shape).
-  [$, field('questionDot', '?.'), alt(Ident, PrivateField, ['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], ['[', inCtx($), ']'], Template, [...typeArgsInExpr(), '(', inCtx(sep(field('expr', spreadable($)), ',')), ')'])],   // optional typed call `a?.<T>(args)`
+  [$, field('questionDot', '?.'), alt(Ident, PrivateField, ['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], bracketIndex($), Template, [...typeArgsInExpr(), '(', inCtx(sep(field('expr', spreadable($)), ',')), ')'])],   // optional typed call `a?.<T>(args)`
   [$, ...bracketIndex($)],
   [$, sameLine, '!'],   // TS non-null assertion — RESTRICTED (no line break before `!`, like postfix ++/--); a LHS-chain tail (access can follow: `x!.y`, `x!()`)
   [$, field('question', '?'), inCtx(field('then', $)), field('colon', ':'), field('otherwise', $)],
@@ -657,7 +656,11 @@ const Expr = rule($ => [
   ), alt(arm('star', sameLine, field('asterisk', '*'), $), arm('expr', opt(sameLine, $)))))),
   ['(', inCtx(field('first', $), many(field('comma', ','), field('rest', $))), ')'],
   [$, sameLine, 'satisfies', Type],
-  arm('import_', field('importKeyword', 'import'), field('form', alt(arm('call', '(', inCtx(field('source', spreadable($))), ')'), arm('meta', '.', field('metaKeyword', alt('meta', 'defer', 'source'))), arm('typeArguments', ...typeArgsInExpr(), opt('(', inCtx(sep(field('expr', spreadable($)), ',')), ')'))))),   // import(e) | import.meta | import.defer / import.source (tsc's parser reads `import.` and a name as a MetaProperty; a call after it is the call LED) | import<T>(args) (instantiation-expression; checker rejects)
+  // `import` is an expression only before `(`, `<` or `.` (tsc's parseMemberExpressionOrHigher): a call with
+  // any argument list (`import()`, `import(...a)`, `import(a, b, c)`: the checker counts them), `import.`
+  // and any name (a MetaProperty: `import.meta`, `import.defer`; the checker rejects other names; a call
+  // after it is the call LED), `import<T>(args)` (instantiation-expression; checker rejects).
+  arm('import_', field('importKeyword', 'import'), field('form', alt(arm('call', '(', inCtx(sep(field('expr', spreadable($)), ',')), ')'), arm('meta', '.', field('metaKeyword', alt('meta', 'defer', 'source', Ident))), arm('typeArguments', ...typeArgsInExpr(), opt('(', inCtx(sep(field('expr', spreadable($)), ',')), ')'))))),
   PrivateField,
   HexNumber, OctalNumber, BinaryNumber, BigInt_,
   ...tsFnArms([opt(...bindingName)], Block),
@@ -765,10 +768,12 @@ const Param = rule(() => {
 const ForHead = rule(() => forHeadArms(Expr, ForBinding, noInCtx(field('left', Expr))));   // tsc's parser: any expression without `in` (the checker requires a reference)
 const ForAwaitHead = rule(() => forAwaitHeadArms(Expr, ForBinding, noInCtx(field('left', Expr))));
 
+// A switch's clauses: each owns its statements, so a statement before the first clause has no
+// parse (`switch (x) { a = 2; case 0: }`: tsc's parser TS1130); tsc's parser takes any number of
+// `default` clauses (the checker reports a second), so the clauses repeat in any order.
 const SwitchCase = rule(() => [
-  ['case', Expr, many(',', Expr), ':'],
-  ['default', ':'],
-  Stmt,
+  arm('caseClause', 'case', Expr, many(',', Expr), ':', many(Stmt)),
+  arm('defaultClause', 'default', ':', many(Stmt)),
 ]);
 
 // A catch clause's parameter (14.15 `CatchParameter : BindingIdentifier | BindingPattern`), not

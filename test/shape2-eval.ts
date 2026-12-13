@@ -663,8 +663,8 @@ rejects('a thread whose next state reads inherited context', calc, leadWith(thre
 rejects('a thread whose next state builds a node', calc, leadWith(thread(c(true), 'p', node('N'))), 'next', '`node` cannot appear in a thread');
 rejects('a thread whose next state reads the parent\'s own attribute', calc, leadWith(thread(c(true), 'p', syn('isLet'))), 'next', 'the element\'s own children only');
 rejects('a thread whose next state reads a sibling outside the element', javascript, one({}, {
-  inherited: { i: { type: 'bool', default: false, rules: { Statement: { switch_: { switchCase: thread(c(true), 'p', present('expr2')) } } } } },
-}), 'Statement.switch_.switchCase next', 'expr2 is not in the element');
+  inherited: { i: { type: 'bool', default: false, rules: { Statement: { switch_: { caseClause: thread(c(true), 'p', present('expr2')) } } } } },
+}), 'Statement.switch_.caseClause next', 'expr2 is not in the element');
 rejects('a thread beside another equation for the same attribute', calc, leadWith(thread(c(true), 'p', v('p')), { x: c(true) }), 'Program.program', 'no other equation');
 rejects('a thread outside an inherited equation', calc, one(E({ number: thread(c(true), 'p', v('p')) as never })), '`thread` is not an operator');
 
