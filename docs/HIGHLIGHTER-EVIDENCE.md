@@ -368,3 +368,11 @@ grammar cannot say that `yield` (or `await`) is an operator only in a generator 
 
 Both leave when the tree-sitter rendering carries the context (duplicated rules per context value, or a
 scanner state): not built; its cost in parser states is the open question.
+
+### tree-sitter record: a punctuator's lookahead
+
+- `punct-lookahead-not-rendered` (1 test262 file): a punctuator's declared lookahead (Grammar.punctNotBefore,
+  ECMAScript's OptionalChainingPunctuator `?.` [lookahead ∉ DecimalDigit]) has no rendering in tree-sitter's
+  token DFA, which takes the longest literal: `true ?.30 : false` lexes `?.` and is an ERROR where the
+  interpreter reads `?` and `.30`. It leaves when the generated external scanner forms the literal (a
+  synthetic external token aliased to the literal, as the YAML flow brackets are): not built.

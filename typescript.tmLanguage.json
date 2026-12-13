@@ -2885,7 +2885,7 @@
       "name": "punctuation.bracket.curly.ts"
     },
     "scope-punctuation-accessor-optional": {
-      "match": "\\?\\.",
+      "match": "\\?\\.(?![0-9])",
       "name": "punctuation.accessor.optional.ts"
     },
     "punctuation": {

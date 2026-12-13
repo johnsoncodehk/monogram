@@ -1730,6 +1730,7 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
       b.fns.push({ name: UNI_IDENT, doc: '', params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int'], body: [], extern: true });
     }
     if (ir.tpl) b.fns.push(b.tplSpan(ir.tpl));
+    b.fns.push(...punctNotBeforeFns(ir));
     if (ir.elements) b.fns.push(...elementFns(ir, ir.elements, b));
     // A token that reads before its start (a lookbehind, a line-start anchor), under a windowed
     // relex: after an edit the old tokens past a resync token are adopted unread, and every one
@@ -1771,6 +1772,15 @@ export function emitLexScan(ir: ParserIR, lowering: Lowering, open = false): str
   const { sets, fns, runs, finds, stopSets } = lexScanFamily(ir, open);
   return [...(runs ? [lowering.runEndFn] : []), ...(finds ? [lowering.findFn] : []), ...stopSets.map((st) => lowering.findAnyFn(st)), printFns(lowering, lowering.spliceInline ? fns.filter((f) => !f.inline) : fns, sets)].join('\n');
 }
+
+// A punctuation literal's declared lookahead (ParserIR.punctNotBefore): `(s, p) -> bool`, whether the
+// unit at p (the one right after the literal) is in the class after which the lexer does not form
+// it; false at the end of s. Each target's punctuation line tests it after the literal matched.
+export const punctNotBeforeName = (ir: Pick<ParserIR, 'puncts'>, lit: string): string => `lexNotBefore${ir.puncts.indexOf(lit)}`;
+const punctNotBeforeFns = (ir: ParserIR): Fn[] => Object.entries(ir.punctNotBefore).map(([lit, rs]) => sig2(punctNotBeforeName(ir, lit),
+  `Whether the unit at p keeps ${JSON.stringify(lit)} from being formed before it.`,
+  [if_(ge('p', len('s')), [ret(F)]), let_('c', code('p')), ret(inRanges('c', rs))]));
+const sig2 = (name: string, doc: string, body: Stmt[]): Fn => ({ name, doc, params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['bool'], body });
 
 // Scanners return -1 or a position, never this.
 const UNSET = -2;

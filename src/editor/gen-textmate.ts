@@ -3,7 +3,7 @@ import { markupOf } from '../grammar/markup-view.ts';
 import { generateInjections, INERT_ELEMENT_KEY, languageOf, loweredRules, markupRulePatterns, rootBlockScope, scopeLanguage, suffixed } from './tm-rule-lowering.ts';
 import type { ContextualScope, Grammar, MarkupConfig, RuleExpr, TokenDecl, TokenPattern } from '../grammar/types.ts';
 import { anyTagEmbeds, contentEmbeds, embedsOf, rawTextDialects, rawTextEmbed } from '../grammar/embeds.ts';
-import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
+import { collectLiterals, escapeRegex, isKeywordLiteral, punctRegexOf } from '../grammar/grammar-utils.ts';
 import { analyzeGrammar, directivesOf, findEntryRule } from '../grammar/grammar-analysis.ts';
 import { regionView, expandArms, operandEntry, tagNameContextualScope, type RegionView } from './region-view.ts';
 import {
@@ -6604,6 +6604,8 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
     }
   }
   const symbolicLiterals = [...allLiterals].filter(l => !isKeywordLiteral(l));
+  // a literal as the lexer forms it (its declared lookahead, Grammar.punctNotBefore)
+  const litRe = punctRegexOf(grammar, symbolicLiterals);
 
   // Accessor literals already consumed by property-access capture patterns
   const accessorExclude = new Set<string>();
@@ -6641,7 +6643,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
       if (!repository[key]) {
         const sorted = [...ops].sort((a, b) => b.length - a.length);
         repository[key] = {
-          match: sorted.map(escapeRegex).join('|'),
+          match: sorted.map(litRe).join('|'),
           name: `${scope}.${langName}`,
         };
         topPatterns.push({ include: `#${key}` });
@@ -6666,7 +6668,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
     const parts: string[] = [];
     const captures: Record<string, { name: string }> = {};
     flat.forEach((f, i) => {
-      parts.push(`(${escapeRegex(f.op)})`);
+      parts.push(`(${litRe(f.op)})`);
       captures[String(i + 1)] = { name: `${f.scope}.${langName}` };
     });
     repository['operator-overrides'] = {
@@ -6679,7 +6681,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
   if (operators.length > 0) {
     const sorted = [...operators].sort((a, b) => b.length - a.length);
     repository['operators'] = {
-      match: sorted.map(escapeRegex).join('|'),
+      match: sorted.map(litRe).join('|'),
       name: `keyword.operator.${langName}`,
     };
     topPatterns.push({ include: '#operators' });
@@ -6701,7 +6703,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
       const sorted = [...ps].sort((a, b) => b.length - a.length);
       if (!repository[key]) {
         repository[key] = {
-          match: sorted.map(escapeRegex).join('|'),
+          match: sorted.map(litRe).join('|'),
           name: `${scope}.${langName}`,
         };
         topPatterns.push({ include: `#${key}` });
@@ -6712,7 +6714,7 @@ export function generateTmLanguage(grammar: Grammar): TmGrammar {
   if (genericPunct.length > 0) {
     const sorted = [...genericPunct].sort((a, b) => b.length - a.length);
     repository['punctuation'] = {
-      match: sorted.map(escapeRegex).join('|'),
+      match: sorted.map(litRe).join('|'),
       name: `punctuation.${langName}`,
     };
     topPatterns.push({ include: '#punctuation' });
