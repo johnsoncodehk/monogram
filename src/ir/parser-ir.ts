@@ -542,10 +542,9 @@ export type PrattRule = {
   // run: the arm's steps as one step, shared (shareSteps' forced roots): the statement calls it, so the
   // frame's function grows by a call, not by a copy of the arm (Go's big-function line: the Go
   // printer's memoOpenGo; absent in a shape form, which prints its steps in place).
-  // fails: the arm cannot go on at any of the test's points (what it needs next begins with none of
-  // the point's `ahead`, and it reads that one token to refuse it): the statement fails the NUD where
-  // the test holds, without running the arm (it would read what the test read and fail on the next
-  // token, the furthest the test read too). planBracketChecks.
+  // fails: the arm cannot go on at any of the test's points (RuleExpr.cutFails, api.ts withCut): the
+  // statement fails the NUD where the test holds, without running the arm (it would read what the test
+  // read and fail on the token the test read last), as the interpreters do.
   nudCut?: Array<{ arm: number; test: Step; pre: Guard; keys?: string[]; hoist?: Record<string, Step>; run?: Extract<Step, { t: 'seq' }>; fails?: true }>;
   nudCappedGuard: Guard[];                            // parallel to nudCapped: when each capped seq is a candidate (see Guard)
   // requireAssignTarget: the operand (prefix) / left operand (binary, postfix) must have FORM_TARGET,
@@ -2418,19 +2417,6 @@ function planBracketChecks(rules: RuleIR[], lookaheads: Alt[], P: BracketFacts):
     }
     return null;
   };
-  // Whether `steps`, at a token of `toks`, fail reading that token alone ('fails'), take nothing and
-  // leave it to what follows ('empty'), or may do anything else (null): a literal, or an optional /
-  // repeated part whose own steps fail so, read the token only.
-  const refusesOne = (steps: Step[], toks: ReadonlySet<string>): 'fails' | 'empty' | null => {
-    for (const s of steps) {
-      if (s.t === 'lit') return toks.has(lit(s.value)) ? null : 'fails';
-      if (s.t === 'altlit') return s.opts.some((o) => toks.has(lit(o.value))) ? null : 'fails';
-      if ((s.t === 'opt' || s.t === 'star') && refusesOne(s.t === 'opt' ? s.steps : [s.step], toks) === 'fails') continue;
-      if (s.t === 'seq') { const r = refusesOne(s.steps, toks); if (r === 'empty') continue; return r; }
-      return null;
-    }
-    return 'empty';
-  };
   const testSeqs = (body: Step[]): Step[][] => (body.length === 1 && body[0]!.t === 'alt' ? body[0]!.branches : [body]);
   for (const r of rules) {
     if (r.kind === 'rd') continue;
@@ -2439,21 +2425,13 @@ function planBracketChecks(rules: RuleIR[], lookaheads: Alt[], P: BracketFacts):
       if (c.test.t !== 'look') continue;
       const a = r.nudOrder[c.arm]!;
       const arm = a.kind === 'capped' ? r.nudCapped[a.index]!.steps : a.kind === 'seq' ? r.nudSeqs[a.index]! : a.kind === 'bracket' ? r.nudBrackets[a.index]!.steps : [];
-      let fails = true;   // every point of the test is one where the arm refuses its `ahead`
-      for (const seq of testSeqs(lookaheads[c.test.id]!)) {
-        let dead = false;
-        seq.forEach((x, k) => {
-          const j = closeOf(seq, k), f = j > k ? listFirst(seq.slice(j + 1)) : null;
-          if (f === null || f.lits.size === 0 || closeOf(arm, k) !== j || arm[k]!.t !== 'lit' || (arm[k] as { value: string }).value !== (x as { value: string }).value) return;
-          const m = also.get(`${a.kind} ${'index' in a ? a.index : -1}`) ?? new Map<number, Set<string>>();
-          also.set(`${a.kind} ${'index' in a ? a.index : -1}`, m);
-          m.set(k, new Set([...(m.get(k) ?? []), ...f.lits]));
-          // the arm, having matched the same items to the close, meets a token of `f` and refuses it
-          if (!f.empty && refusesOne(arm.slice(j + 1), f.lits) === 'fails') dead = true;
-        });
-        if (!dead) fails = false;
-      }
-      if (fails) c.fails = true;
+      for (const seq of testSeqs(lookaheads[c.test.id]!)) seq.forEach((x, k) => {
+        const j = closeOf(seq, k), f = j > k ? listFirst(seq.slice(j + 1)) : null;
+        if (f === null || f.lits.size === 0 || closeOf(arm, k) !== j || arm[k]!.t !== 'lit' || (arm[k] as { value: string }).value !== (x as { value: string }).value) return;
+        const m = also.get(`${a.kind} ${'index' in a ? a.index : -1}`) ?? new Map<number, Set<string>>();
+        also.set(`${a.kind} ${'index' in a ? a.index : -1}`, m);
+        m.set(k, new Set([...(m.get(k) ?? []), ...f.lits]));
+      });
       const body = lookaheads[c.test.id]!;
       lookaheads[c.test.id] = body.length === 1 && body[0]!.t === 'alt' ? [{ ...body[0]!, branches: body[0]!.branches.map((b) => withChecks(b)) }] : withChecks(body);
       const seqs = testSeqs(lookaheads[c.test.id]!);
@@ -4042,7 +4020,7 @@ function buildPratt(
     if (alt?.cut === undefined) return [];
     if (nudOrder[arm]!.kind === 'tok') throw new Error(`portable: rule ${name} arm '${armName(alt)}': a commit point in a one-token arm`);
     const st = stepOf(alt.cut), neg = notOf(st.t === 'seq' ? st.steps : [st]);
-    return [{ arm, test: { ...neg, is: !(neg as { is: boolean }).is } as Step, pre: altGuard(alt.cut, []) }];
+    return [{ arm, test: { ...neg, is: !(neg as { is: boolean }).is } as Step, pre: altGuard(alt.cut, []), ...(alt.cutFails ? { fails: true as const } : {}) }];
   });
   return { kind: 'pratt', ...(nudCut.length ? { nudCut } : {}), name, nudToks, nudBrackets, nudSeqs, nudSeqGuard, nudSeqPredictive: false, nudBracketClosesTail, nudSeqClosesTail, nudBracketForm, nudSeqForm, nudBracketCapsFromTail, nudBracketClose: nudBrackets.map(() => null), nudSeqCapsFromTail, nudCapped, nudCappedGuard, nudOrder, nudNames, nudDispatch, prefix, binary, leds, ledNames, ledLeftNames, ledAccessTail, ledLbp, ledSameLine, ledNotLeftLeaf, ledWhen: ledOwnWhen, ledForm, ledClosesTail, ledCapsFromTail, ledRebind, ledClean: [], postfixToks, postfixTokNames, postfix, postfixSameLine, opNames: names.ops ?? null, ...(nudTplHole !== undefined ? { nudTplHole } : {}), ...(postfixTplHole !== undefined ? { postfixTplHole } : {}), ...(nudTplCooked !== undefined ? { nudTplCooked } : {}), ...(nudTplCtx !== undefined ? { nudTplCtx } : {}) };
 }
@@ -5010,11 +4988,11 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
         case 'prefix': return [REC_N_PREFIX];
       }
     });
-    // The commit points (with `cuts`, every Pratt record): arm (its index in `arms`' order), test guard, test step, cap (-1: none).
+    // The commit points (with `cuts`, every Pratt record): arm (its index in `arms`' order), test guard, test step, cap (-1: none), fails (1: the arm cannot go on there).
     const armOrder = [...r.nudOrder.map((a, i) => [a, i] as const).filter(([a]) => !bounded(a)), ...r.nudOrder.map((a, i) => [a, i] as const).filter(([a]) => bounded(a))].map(([, i]) => i);
     const cutCells = (r.nudCut ?? []).flatMap((c) => {
       const a = r.nudOrder[c.arm]!;
-      return [armOrder.indexOf(c.arm), ref(guard(c.pre)), ref(step(c.test)), a.kind === 'capped' ? r.nudCapped[a.index]!.capBp : a.kind === 'seq' ? a.capBp ?? -1 : -1];
+      return [armOrder.indexOf(c.arm), ref(guard(c.pre)), ref(step(c.test)), a.kind === 'capped' ? r.nudCapped[a.index]!.capBp : a.kind === 'seq' ? a.capBp ?? -1 : -1, c.fails ? 1 : 0];
     });
     const ops = prattOpTables(r, ids);
     const leds = r.leds.map((b, i): Cell[] => {

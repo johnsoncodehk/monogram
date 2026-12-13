@@ -192,6 +192,18 @@ the arm's own items and `ahead`), and an incremental parse reuses a node only wh
 test examined is unchanged, as for any lookahead. Total parsing makes the same choice, so its repairs
 are made inside the committed arm and a tree without diagnostics is one the strict parse accepts.
 
+An arm that cannot go on at its cut fails there without being run. That holds where, at every cut of
+the arm, what the arm needs after the cut refuses the first literal of `ahead` on that one token:
+`arrow`'s `cut('{')` is followed by `opt(':', ReturnType)` and `'=>'`, neither of which begins with
+`{`. Run, the arm would read again what the test read and fail on the token the test read last, so
+the choice fails there with nothing built. The grammar compiler decides this once per arm
+(`RuleExpr.cutFails`, from the arm as written: literals, optional, repeated and conditional parts,
+zero-width tests; a rule reference, a token or a `not` decides nothing). The interpreter, the emitted
+parsers and the strict interpreter inside total parsing all read that one decision. Total parsing
+still runs the arm where a repair could fire in it, so `x = () {};` reports `'=>' expected`. An arm
+with several cuts fails this way only when every one of its cuts is dead: `asyncArrow` runs, since
+`opt(TypeParams)` after its `cut('(', '...')` can go on.
+
 The cut stands in the arm's own sequence, through `capExpr`, `ctx`, `when` and `field`, in a Pratt
 rule's NUD arm; anywhere else (inside `opt`, `many`, `sep`, `alt` or `not`, in an rd rule's
 alternative, a left-recursive rule's atom or a led, after the rule's own operand) the grammar is

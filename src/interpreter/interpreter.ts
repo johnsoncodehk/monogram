@@ -798,7 +798,8 @@ export function createParser(grammar: Grammar) {
       const startTok2 = (parseLimit >= 0 && saved + 1 >= parseLimit) ? null : (tokens[saved + 1] ?? null);
       // A COMMIT POINT (RuleExpr.cut): the earliest-declared arm with one that is a candidate here (its
       // cap admits minBp) and whose commit test matches (a lookahead) is the choice: the only arm run,
-      // its match the NUD, its failure the NUD's failure.
+      // its match the NUD, its failure the NUD's failure. An arm that cannot go on at its point
+      // (RuleExpr.cutFails) is not run: the NUD fails there, as every parser decides.
       let committed: RuleExpr | null = null;
       for (const nud of cutNuds.get(rule.name) ?? []) {
         const capBp = nudCapOf(nud);
@@ -808,7 +809,7 @@ export function createParser(grammar: Grammar) {
         if (ok) { committed = nud; break; }
       }
       for (const nud of nuds) {
-        if (committed !== null && nud !== committed) continue;
+        if (committed !== null && (nud !== committed || committed.cutFails)) continue;
         // A capped NUD parses only at a minBp LOOSER than its cap: refused as the operand
         // of any tighter operator (so `a || () => {}` rejects — `||`'s rhs minBp >= cap).
         const capBp = nudCapOf(nud);

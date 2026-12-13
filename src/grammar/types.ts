@@ -799,7 +799,11 @@ export interface LedPrec {
 // candidate and this matches (a positive lookahead), the choice is the arm's: its match wins and
 // its failure fails the choice. Read only by the parsers; the arm's items no longer hold the point,
 // so every other consumer sees the arm as written without it.
-export type RuleExpr = RuleExprNode & { arm?: string; field?: string; cut?: RuleExpr };
+// `cutFails` (with `cut`; api.ts withCut): at every commit point of the arm, what the arm needs after
+// it refuses the point's `ahead` on its first token, so where the test matches the committed arm
+// fails, reading no further than the test did: the choice fails there without running the arm (every
+// parser, the interpreters included, reads this one fact). docs/GRAMMAR.md "Commit points".
+export type RuleExpr = RuleExprNode & { arm?: string; field?: string; cut?: RuleExpr; cutFails?: true };
 type RuleExprNode =
   | { type: 'seq'; items: RuleExpr[] }
   | { type: 'alt'; items: RuleExpr[] }

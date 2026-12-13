@@ -1000,7 +1000,7 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
 // P_LV_*: 1 when that implicit call is a counted site of the nesting limit (PrattRule.lv); a binary
 // operator's right operand: its row's cell 5 (PrattOpTables' lv).
 const P_NUD_HOLE = 1, P_POST_HOLE = 2, P_POST_SAMELINE = 3, P_LV_PRE = 4, P_LV_NUDTPL = 5, P_LV_POSTTPL = 6, P_NUD_KEEP = 7, P_NUD_SET = 8, P_ARMS = 9, P_PRE = 10, P_BIN = 11, P_POST = 12, P_LED = 13, P_POST_TOK = 14;
-// P_CUT: a seventh section, only in a grammar with a commit point (PrattRule.nudCut): nCut (arm guard test capBp)*.
+// P_CUT: a seventh section, only in a grammar with a commit point (PrattRule.nudCut): nCut (arm guard test capBp fails)*.
 const P_CUT = 15;
 const sec = (k: number): Expr => add(v('rec'), at(v('rec'), k));
 // The operand of an operator: the rule again at binding power bp, interpreted or native.
@@ -1121,7 +1121,10 @@ const ST_LETS = [let_('f0', call('enSt', n(ST_CAPPED))), let_('f1', call('enSt',
 // repairs are made inside it), as the strict parse decides. The test's windows are dropped: unlike a
 // lookahead in an arm, a commit test does not narrow the arm's language (where it fails the arm is
 // still a candidate), so a repair inside the tokens it read leaves a text the arm still derives
-// (`() {}`: the committed arrow supplies its `=>` before the `{` the test read).
+// (`() {}`: the committed arrow supplies its `=>` before the `{` the test read). A point where the
+// arm cannot go on (fails: RuleExpr.cutFails) names no arm where the frame is strict from the token on
+// (no bar at or after it: no repair can fire in the arm), so the NUD fails with no arm run, as the
+// native statement does; where a repair can fire the arm runs, to make it.
 const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: TplCooked | null, bounded: boolean, sites: number, cuts: boolean): Fn => method('riNud', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool', 'int'], [
   run('enSetSt', n(ST_CAPPED), n(0)),
   let_('kid', call('enPeekKid')),
@@ -1133,8 +1136,12 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: 
     let_('ci', n(0)),
     let_('wl', call('enRmLen')),
     while_(and(lt(v('only'), n(0)), lt(v('ci'), T(sec(P_CUT)))), [
-      if_(and(or(lt(at(v('y'), 3), n(0)), lt(v('minBp'), at(v('y'), 3))), eq(call('riGuardIn', atR(v('y'), 1)), n(0)), call('riStep', atR(v('y'), 2), v('d'))), [set('only', at(v('y'), 0))]),
-      inc('y', n(4)),
+      if_(and(or(lt(at(v('y'), 3), n(0)), lt(v('minBp'), at(v('y'), 3))), eq(call('riGuardIn', atR(v('y'), 1)), n(0)), call('riStep', atR(v('y'), 2), v('d'))), [
+        set('only', at(v('y'), 0)),
+        // (the arms' count: an index no arm has)
+        if_(and(eq(at(v('y'), 4), n(1)), not(call('riBarIn', v('save'), n(INF)))), [set('only', T(sec(P_ARMS)))]),
+      ]),
+      inc('y', n(5)),
       inc('ci'),
     ]),
     run('enRmCut', v('wl')),
