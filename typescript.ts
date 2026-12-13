@@ -656,9 +656,12 @@ const Expr = rule($ => [
   // (isParenthesizedArrowFunctionExpression returns True), so there `async(...a);` is an error ('=>'
   // expected), while as a tighter operand (`a + async(...a)`, `!async(...a)`, `new async(...a)`) and
   // with type arguments (`async<T>(...a)`) it is a call: the commit point `cut('(', '...')`, where the
-  // arm's cap admits it (docs/GRAMMAR.md "Commit points").
-  arm('asyncArrow', capExpr('?', field('asyncKeyword', 'async'), treeSitterRelax(sameLine, []), cut('(', '...'), notArrowTypeParams, opt(field('typeParameters', TypeParams)), '(', sep(fnCtx.async(field('parameter', Param)), ','), ')', opt(":", ReturnType), field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
-  arm('arrow', capExpr('?', notArrowTypeParams, opt(field('typeParameters', TypeParams)), '(', inCtx(sep(field('parameter', Param), ',')), ')', opt(":", ReturnType), field('arrow', '=>'), arrowBodyCtx.plain(field('body', conciseBody(Block, $))))),
+  // arm's cap admits it (docs/GRAMMAR.md "Commit points"). It also keeps an arrow whose parameter list
+  // (`(a)`, `async (a)`, `<T>(a)`) is followed by `{` (parseParenthesizedArrowFunctionExpression takes
+  // `=>` or `{` there), so `(a)` ⏎ `{}` is an error ('=>' expected), not `(a);` and a block:
+  // `cut('{')` after `')'`. A parenthesis that is no parameter list (`(a.b)`, `(1)`, `(a, 1)`) is not.
+  arm('asyncArrow', capExpr('?', field('asyncKeyword', 'async'), treeSitterRelax(sameLine, []), cut('(', '...'), notArrowTypeParams, opt(field('typeParameters', TypeParams)), '(', sep(fnCtx.async(field('parameter', Param)), ','), ')', cut('{'), opt(":", ReturnType), field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
+  arm('arrow', capExpr('?', notArrowTypeParams, opt(field('typeParameters', TypeParams)), '(', inCtx(sep(field('parameter', Param), ',')), ')', cut('{'), opt(":", ReturnType), field('arrow', '=>'), arrowBodyCtx.plain(field('body', conciseBody(Block, $))))),
   // async arrow with a BARE parameter: `async err => …`. tsc requires async and the
   // parameter on the same line (`async\nx => …` is `async;` then a plain arrow — ASI).
   // Without this arm the bare form only "parsed" by splitting into two statements.

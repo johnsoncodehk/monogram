@@ -10,6 +10,10 @@ declare let pos: idx;
 declare let toks: toks;
 declare let peekEnd: idx;
 declare let maxLook: idx;
+/* Set by a commit point the running arm reaches with its `ahead` next (cutAt); the arm's cut
+   candidate (parser-ir.ts PrattRule.nudCut) clears it before the arm, reads it after, and puts back
+   the one it found (an arm inside the arm has its own). */
+declare let cutHit: bool;
 
 // Move the position back to sp (sp <= pos), first folding the abandoned stretch's furthest peek into maxLook.
 // @inline @method
@@ -191,4 +195,12 @@ export function closesBefore(open: lid, close: lid, end: idx): bool {
   if (v > 0) return v < end;
   if (v === 0 - 1 && bmNoneOk()) return false;
   return bmScan(open, close, end) + 1 < end;
+}
+
+/* A commit point (parser-ir.ts Step 'cut'): zero-width and always true; where its test held (b) the
+   running arm has reached it with its `ahead` next, so it is the choice (cutHit). */
+// @inline @method
+export function cutAt(b: bool): bool {
+  if (b) cutHit = true;
+  return true;
 }

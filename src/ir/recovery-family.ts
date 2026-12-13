@@ -18,7 +18,7 @@
 import { type Expr, type Fn, type Lowering, type RecordDecl, type Stmt, printFns } from './algo-ir.ts';
 import { RI_RB_LED, RB_EXTERNS_INTERP, REBIND_EXTERNS, rbBracketFn } from './rebind-family.ts';
 import { type ArenaIdPlan, type LexIdPlan, type ParserIR, DEPTH_LIMIT, DEPTH_QUANT, prattTakesBp, ruleIdOf, tplHoleRules } from './parser-ir.ts';
-import { REC_RD, REC_N_TOK, REC_N_BRACKET, REC_N_SEQ, REC_N_CAPPED, REC_N_PREFIX, REC_S_LIT, REC_S_COMP, REC_S_TOK, REC_S_TPLTOK, REC_S_RULE, REC_S_RULEBP, REC_S_STAR, REC_S_OPT, REC_S_SEP, REC_S_ALTLIT, REC_S_ALT, REC_S_LOOK, REC_S_AHEAD, REC_S_AHEADCTX, REC_S_SEQ, REC_S_SAMELINE, REC_S_CTX, REC_S_SHARED, REC_S_WHEN, REC_S_MK, REC_S_MKTEST, REC_S_FLAG, REC_S_ADJ, REC_S_LONGEST, REC_S_FOLLOW } from './parser-ir.ts';
+import { REC_S_CUT, REC_RD, REC_N_TOK, REC_N_BRACKET, REC_N_SEQ, REC_N_CAPPED, REC_N_PREFIX, REC_S_LIT, REC_S_COMP, REC_S_TOK, REC_S_TPLTOK, REC_S_RULE, REC_S_RULEBP, REC_S_STAR, REC_S_OPT, REC_S_SEP, REC_S_ALTLIT, REC_S_ALT, REC_S_LOOK, REC_S_AHEAD, REC_S_AHEADCTX, REC_S_SEQ, REC_S_SAMELINE, REC_S_CTX, REC_S_SHARED, REC_S_WHEN, REC_S_MK, REC_S_MKTEST, REC_S_FLAG, REC_S_ADJ, REC_S_LONGEST, REC_S_FOLLOW } from './parser-ir.ts';
 
 // txtOff / txtEnd (txt: a grammar with the tag repairs, hasTagRepairs; no other grammar has the fields): where a
 // missing diagnostic's expected text has a part that is source text, its range in the source (-1: none). Only a
@@ -260,6 +260,8 @@ export const ENGINE_EXTERNS: Fn[] = [
 // winner of its candidates, -1 none, recognized natively), which enters a live frame that
 // enPickOut leaves, so the kept ends serve the interpreted winner's own picks too.
 const PICK_EXTERNS: Fn[] = [ext('enPick', [['r', 'int']], ['int']), ext('enPickOut', [])];
+// A grammar with a commit point (PrattRule.nudCut): the engine's cut flag (cursor.algo.ts cutHit), read and set.
+const CUT_EXTERNS: Fn[] = [extR('enCut', [], ['bool']), ext('enCutSet', [['b', 'bool']])];
 // The native dispatch by id behind enLook, enRule, enBp, enShared, enTpl and enPick: per extern, the plan's
 // ids and what each calls (a lookahead's and a shared step's index, a rule's name). Every target
 // spells a case list two ways, a switch and a table of its functions indexed by id (a hole where
@@ -299,12 +301,13 @@ export const TEXT_EXTERNS: Fn[] = [textExt('litText'), textExt('kindText'), text
 // (termination T2); the attempts made, and the most one scope took; the number of bars; the farthest kept extent
 // (RM_KEPT: riKept); the scan base (the cells from
 // RM_DIAGS that no window scan reads again: riWbAdv; 0 in a fresh memory); the repairs made in this parse, those
-// undone included (RM_FIRED: it only rises; riFrame); the bars (strictly increasing, at most RM_MAX_BARS); then the
+// undone included (RM_FIRED: it only rises; riFrame); the memory's length where the cut arm being run began (RM_CUTF:
+// riNudArm, REC_S_CUT); the bars (strictly increasing, at most RM_MAX_BARS); then the
 // repairs, three ints each (kind, token index, arg), among them the windows of the passed lookaheads
 // (kinds from RK_WIN: RECOVERY_KINDS), dropped before the repairs are read (riWinDrop): a lookahead body's tokens
 // (RK_WIN, lo, hi: riWin), a token-set test's one token (RK_SET, p, set * 2 + is; RK_SETCTX, p, that
 // shifted left by the context bits, plus the context in force: riWinSet).
-export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_DEEP = 8, RM_KEPT = 9, RM_LOW = 10, RM_WB = 11, RM_FIRED = 12, RM_BARS = 13, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
+export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_DEEP = 8, RM_KEPT = 9, RM_LOW = 10, RM_WB = 11, RM_FIRED = 12, RM_CUTF = 13, RM_BARS = 14, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
 // riNat's outcome: the native call failed, or matched and was kept; otherwise (>= 0) it matched, ending
 // at that token, and was undone (interpret the frame).
 export const NAT_FAILED = -1, NAT_KEPT = -2;
@@ -752,7 +755,7 @@ const tagCall = (mk: MkIds): Stmt[] => [
   if_(eq(v('tc'), n(2)), [ret(fls)]),
   ret(v('ok')),
 ];
-const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: boolean, follow: boolean): Fn => method('riStep', [['s', 'int'], ['d', 'int']], ['bool'], [
+const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: boolean, follow: boolean, cuts: boolean): Fn => method('riStep', [['s', 'int'], ['d', 'int']], ['bool'], [
   run('enTick'),
   let_('op', T(v('s'))),
   // (REC_S_LIT, REC_S_COMP, REC_S_TOK: riMatch)
@@ -912,6 +915,17 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
   // after it lets a repair change the tokens the check reads, the close it finds or the one after,
   // `(a) b` repaired to `(a) => b`, so the candidate runs, as it did before the check.)
   ...(follow ? [op(REC_S_FOLLOW, [ret(or(call('riBarIn', call('enPos'), n(INF)), call('enFollow', S1, S2, S3)))])] : []),
+  // (a commit point, PrattRule.nudCut: true; its test, S1, sets the engine's cut flag where it holds. The
+  // test's windows are dropped: a commit point does not narrow the arm's language (where its test fails
+  // the arm goes on), so a repair inside the tokens it read leaves a text the arm still derives: `() {}`,
+  // the arrow supplies its `=>` before the `{` the test read)
+  ...(cuts ? [op(REC_S_CUT, [
+    let_('wl', call('enRmLen')),
+    let_('fr', eq(call('riRepN', rm(RM_CUTF), v('wl')), n(0)), 'bool'),
+    if_(and(call('riStep', S1R, v('d')), v('fr')), [run('enCutSet', tru)]),
+    run('enRmCut', v('wl')),
+    ret(tru),
+  ])] : []),
   // A `when` test: the context word in force passes (word & mask) === val (the target's enWhen).
   op(REC_S_WHEN, [ret(call('enWhen', S1, S2))]),
   // A `ctx` body: in the word (word & keep) | set (the target's enCtxSet), the one in force put back after.
@@ -1000,7 +1014,8 @@ const riStepOf = (mk: MkIds | null, flags: boolean, adjacent: boolean, shares: b
 // P_LV_*: 1 when that implicit call is a counted site of the nesting limit (PrattRule.lv); a binary
 // operator's right operand: its row's cell 5 (PrattOpTables' lv).
 const P_NUD_HOLE = 1, P_POST_HOLE = 2, P_POST_SAMELINE = 3, P_LV_PRE = 4, P_LV_NUDTPL = 5, P_LV_POSTTPL = 6, P_NUD_KEEP = 7, P_NUD_SET = 8, P_ARMS = 9, P_PRE = 10, P_BIN = 11, P_POST = 12, P_LED = 13, P_POST_TOK = 14;
-// P_CUT: a seventh section, only in a grammar with a commit point (PrattRule.nudCut): nCut (arm guard test capBp)*.
+// P_CUT: a seventh section, only in a grammar with a commit point (PrattRule.nudCut): nCut (arm row)*: a cut
+// arm's index among the arms and its row's offset in P_ARMS, in the arms' order.
 const P_CUT = 15;
 const sec = (k: number): Expr => add(v('rec'), at(v('rec'), k));
 // The operand of an operator: the rule again at binding power bp, interpreted or native.
@@ -1114,35 +1129,91 @@ const ST_LETS = [let_('f0', call('enSt', n(ST_CAPPED))), let_('f1', call('enSt',
 // own (whole plans: ownP) 1: the scope's entry, whose node holds the extra token's `$error`: the
 // NUD after it and the `$error` become one node of the rule over both (as a continuation's node holds
 // its left operand: enFinLed), so the entry leaves one node.
-// cuts: the grammar has a commit point (PrattRule.nudCut; the record's P_CUT section). Before the arms,
-// the first commit point whose arm is a candidate (its cap admits minBp), whose test's guard admits the
-// token and whose test holds (the look step, as REC_S_LOOK runs it: its window kept when it passes)
-// names the one arm tried (`only`, its index among the arms); every other arm is skipped, so the
-// arm's failure is the NUD's (its repairs are made inside it), as the strict parse decides.
-const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: TplCooked | null, bounded: boolean, sites: number, cuts: boolean): Fn => method('riNud', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool', 'int'], [
+// A bracket, sequence or capped arm of a NUD record (riNud), its row at x and its index i (the candidate memo's key): its guard,
+// then its run as a candidate (riCand). With cuts, pre: a cut arm run before the arms' loop, the
+// engine's cut flag cleared before the run and read after (the one found put back); the result is
+// whether it was set (the arm is the choice).
+const riNudArmOf = (cappedSeq: boolean, unaryNud: boolean, bounded: boolean, sites: number, cuts: boolean): Fn => {
+  const f = method('riNudArm', [['r', 'int'], ['x', 'int'], ...(sites < 0 ? [] : [['i', 'int'] as [string, Ty0]]), ['minBp', 'int'], ['d', 'int'], ['lid', 'int'], ['save', 'int'], ['sb', 'int'], ...(cuts ? [['pre', 'bool'] as [string, Ty0]] : [])], ['bool'], [
+    let_('tag', T(v('x'))),
+    // A bracket arm (its first literal), a sequence arm (its guard; with cappedSeq its cap) or a
+    // capped arm (its cap and guard): its steps from the cell after; the bracket and sequence
+    // arms' node takes the tail they close and the capped flag their trailing operand left
+    // (fromTail), and with unaryNud the form in the entry's last cell; the capped arm's node is capped.
+    // A bounded bracket arm (its close literal in cell 5, after the other arms) is skipped where
+    // the best so far ends past one past its close, as the native walk skips it (PrattLowering.reachable);
+    // only where the frame is strict from the arm's start (a repair can move where it ends).
+    // (the row's width, for the form in its last cell)
+    ...(unaryNud ? [
+      let_('w', n(5)),
+      if_(eq(v('tag'), n(REC_N_BRACKET)), [set('w', n(6))]),
+      if_(eq(v('tag'), n(REC_N_CAPPED)), [set('w', n(4))]),
+      ...(cappedSeq ? [if_(eq(v('tag'), n(REC_N_SEQ)), [set('w', n(6))])] : []),
+      if_(ne(v('tag'), n(REC_N_CAPPED)), [inc('w', n(1))]),
+    ] : []),
+    let_('hit', (or(
+      and(eq(v('tag'), n(REC_N_BRACKET)), eq(v('lid'), at(v('x'), 1)),
+        ...(bounded ? [or(lt(at(v('x'), 5), n(0)), call('riBarIn', v('save'), n(INF)), le(fld(v('best'), 'pos'), add(v('save'), n(1))), not(call('enClosesBefore', at(v('x'), 1), at(v('x'), 5), fld(v('best'), 'pos'))))] : [])),
+      and(eq(v('tag'), n(REC_N_SEQ)), ...(cappedSeq ? [or(lt(at(v('x'), 5), n(0)), lt(v('minBp'), at(v('x'), 5)))] : []), call('riGuard', atR(v('x'), 1))),
+      and(eq(v('tag'), n(REC_N_CAPPED)), lt(v('minBp'), at(v('x'), 3)), call('riGuard', atR(v('x'), 1))),
+    )), 'bool'),
+    if_(v('hit'), [
+      let_('c', call('enSh')),
+      let_('k', call('enMark')),
+      // (with the memory's length when it began: a cut it reaches past a repair of its own that it keeps commits
+      // nothing, as the strict parse does not reach it there)
+      ...(cuts ? [let_('cfl', fls, 'bool'), let_('cf0', n(0)), if_(v('pre'), [set('cfl', call('enCut')), run('enCutSet', fls), set('cf0', rm(RM_CUTF)), run('enRmSet', n(RM_CUTF), call('enRmLen'))])] : []),
+      let_('ok', candList(sites, v('i'), atR(v('x'), 2)), 'bool'),
+      ...(cuts ? [let_('chit', fls, 'bool'), if_(v('pre'), [set('chit', call('enCut')), run('enCutSet', v('cfl')), run('enRmSet', n(RM_CUTF), v('cf0'))])] : []),
+      let_('tl', n(0)),
+      let_('cp', n(1)),
+      let_('pf', n(0)),
+      if_(ne(v('tag'), n(REC_N_CAPPED)), [
+        set('tl', at(v('x'), 3)),
+        set('cp', n(0)),
+        if_(and(isT(v('x'), 4), ne(call('enSt', n(ST_CAPPED)), n(0))), [set('cp', n(1))]),
+        ...(unaryNud ? [set('pf', T(add(v('x'), sub(v('w'), n(1)))))] : []),
+      ]),
+      run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), v('pf'), v('tl'), v('cp'), v('best')),
+      ...(cuts ? [ret(v('chit'))] : []),
+    ]),
+    ret(fls),
+  ]);
+  f.params.push({ name: 'best', ty: 'rec_BestCand', ref: true });
+  return f;
+};
+// cuts: the grammar has a commit point (PrattRule.nudCut; the record's P_CUT section: per cut arm, in
+// the arms' order, its index and its row's offset in P_ARMS). Before the arms, each cut arm that is a
+// candidate (its cap and guard) runs first, as the native frame runs it (first at its keys), with the
+// engine's cut flag cleared (enCutSet) and read after (enCut; the one found put back): set, the arm is
+// the choice, the only candidate (its failure the NUD's, its repairs made inside it); clear, it is an
+// ordinary candidate, and the arms' loop skips it (`cy`: the next cut cell).
+const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: TplCooked | null, sites: number, cuts: boolean): Fn => method('riNud', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool', 'int'], [
   run('enSetSt', n(ST_CAPPED), n(0)),
   let_('kid', call('enPeekKid')),
   let_('lid', call('enPeekLid')),
   let_('save', call('enPos')), let_('sb', call('enSh')),
+  { k: 'let', name: 'best', ty: 'rec_BestCand', init: newBest(v('save')) },
   ...(cuts ? [
-    let_('only', n(-1)),
-    let_('y', add(sec(P_CUT), n(1))),
+    let_('cut', fls, 'bool'),
+    let_('cy', add(sec(P_CUT), n(1))),
     let_('ci', n(0)),
-    while_(and(lt(v('only'), n(0)), lt(v('ci'), T(sec(P_CUT)))), [
-      if_(and(or(lt(at(v('y'), 3), n(0)), lt(v('minBp'), at(v('y'), 3))), eq(call('riGuardIn', atR(v('y'), 1)), n(0)), call('riStep', atR(v('y'), 2), v('d'))), [set('only', at(v('y'), 0))]),
-      inc('y', n(4)),
+    while_(and(not(v('cut')), ge(v('kid'), n(0)), lt(v('ci'), T(sec(P_CUT)))), [
+      if_(call('riNudArm', v('r'), add(sec(P_ARMS), at(v('cy'), 1)), ...(sites < 0 ? [] : [at(v('cy'), 0)]), v('minBp'), v('d'), v('lid'), v('save'), v('sb'), tru, v('best')), [set('cut', tru)]),
+      inc('cy', n(2)),
       inc('ci'),
     ]),
+    set('cy', add(sec(P_CUT), n(1))),
+    set('ci', n(0)),
   ] : []),
-  { k: 'let', name: 'best', ty: 'rec_BestCand', init: newBest(v('save')) },
   let_('x', add(sec(P_ARMS), n(1))),
   let_('i', n(0)),
-  // (no arm at the end of input)
-  while_(and(ge(v('kid'), n(0)), lt(v('i'), T(sec(P_ARMS)))), [
+  // (no arm at the end of input; none after a cut arm that is the choice)
+  while_(and(...(cuts ? [not(v('cut'))] : []), ge(v('kid'), n(0)), lt(v('i'), T(sec(P_ARMS)))), [
     let_('tag', T(v('x'))),
     if_(eq(v('tag'), n(REC_N_TOK)), [
       // A token arm's leaf is offered only when its one-token match would win.
-      if_(and(...(cuts ? [lt(v('only'), n(0))] : []), eq(v('kid'), at(v('x'), 1)), gt(add(v('save'), n(1)), fld(v('best'), 'pos'))), cooked === null ? [
+      if_(and(eq(v('kid'), at(v('x'), 1)), gt(add(v('save'), n(1)), fld(v('best'), 'pos'))), cooked === null ? [
         let_('c', call('enSh')),
         let_('k', call('enMark')),
         run('enLeafKid'),
@@ -1167,7 +1238,7 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: 
         // A prefix row: lid, rbp, target, form, and the gate (mask, val: a gated operator is one only
         // where the word passes; mask 0 for every other operator).
         let_('p', call('riOp', sec(P_PRE), n(6), v('lid'))),
-        if_(and(...(cuts ? [lt(v('only'), n(0))] : []), ge(v('p'), n(0)), call('enWhen', at(v('p'), 4), at(v('p'), 5))), [
+        if_(and(ge(v('p'), n(0)), call('enWhen', at(v('p'), 4), at(v('p'), 5))), [
           let_('c', call('enSh')),
           let_('k', call('enMark')),
           run('enLeafOp'),
@@ -1181,39 +1252,19 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: 
         ]),
         inc('x', n(1)),
       ], [
-        // A bracket arm (its first literal), a sequence arm (its guard; with cappedSeq its cap) or a
-        // capped arm (its cap and guard): its steps from the cell after; the bracket and sequence
-        // arms' node takes the tail they close and the capped flag their trailing operand left
-        // (fromTail), and with unaryNud the form in the entry's last cell; the capped arm's node is capped.
-        // A bounded bracket arm (its close literal in cell 5, after the other arms) is skipped where
-        // the best so far ends past one past its close, as the native walk skips it (PrattLowering.reachable);
-        // only where the frame is strict from the arm's start (a repair can move where it ends).
+        ...(cuts ? [
+          // (a cut arm ran before the loop: parser-ir.ts recoveryTables lists the cut arms in this order)
+          let_('sk', fls, 'bool'),
+          if_(and(lt(v('ci'), T(sec(P_CUT))), eq(at(v('cy'), 0), v('i'))), [set('sk', tru), inc('cy', n(2)), inc('ci')]),
+        ] : []),
+        // (the row's width: riNudArm reads its cells)
         let_('w', n(5)),
         if_(eq(v('tag'), n(REC_N_BRACKET)), [set('w', n(6))]),
         if_(eq(v('tag'), n(REC_N_CAPPED)), [set('w', n(4))]),
         ...(cappedSeq ? [if_(eq(v('tag'), n(REC_N_SEQ)), [set('w', n(6))])] : []),
         ...(unaryNud ? [if_(ne(v('tag'), n(REC_N_CAPPED)), [inc('w', n(1))])] : []),
-        let_('hit', (cuts ? (e: Expr) => and(or(lt(v('only'), n(0)), eq(v('only'), v('i'))), e) : (e: Expr) => e)(or(
-          and(eq(v('tag'), n(REC_N_BRACKET)), eq(v('lid'), at(v('x'), 1)),
-            ...(bounded ? [or(lt(at(v('x'), 5), n(0)), call('riBarIn', v('save'), n(INF)), le(fld(v('best'), 'pos'), add(v('save'), n(1))), not(call('enClosesBefore', at(v('x'), 1), at(v('x'), 5), fld(v('best'), 'pos'))))] : [])),
-          and(eq(v('tag'), n(REC_N_SEQ)), ...(cappedSeq ? [or(lt(at(v('x'), 5), n(0)), lt(v('minBp'), at(v('x'), 5)))] : []), call('riGuard', atR(v('x'), 1))),
-          and(eq(v('tag'), n(REC_N_CAPPED)), lt(v('minBp'), at(v('x'), 3)), call('riGuard', atR(v('x'), 1))),
-        )), 'bool'),
-        if_(v('hit'), [
-          let_('c', call('enSh')),
-          let_('k', call('enMark')),
-          let_('ok', candList(sites, v('i'), atR(v('x'), 2)), 'bool'),
-          let_('tl', n(0)),
-          let_('cp', n(1)),
-          let_('pf', n(0)),
-          if_(ne(v('tag'), n(REC_N_CAPPED)), [
-            set('tl', at(v('x'), 3)),
-            set('cp', n(0)),
-            if_(and(isT(v('x'), 4), ne(call('enSt', n(ST_CAPPED)), n(0))), [set('cp', n(1))]),
-            ...(unaryNud ? [set('pf', T(add(v('x'), sub(v('w'), n(1)))))] : []),
-          ]),
-          run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), v('pf'), v('tl'), v('cp'), v('best')),
-        ]),
+        // (its result, whether a cut was reached, read only before the loop)
+        if_(and(...(cuts ? [not(v('sk'))] : []), call('riNudArm', v('r'), v('x'), ...(sites < 0 ? [] : [v('i')]), v('minBp'), v('d'), v('lid'), v('save'), v('sb'), ...(cuts ? [fls] : []), v('best'))), []),
         inc('x', v('w')),
       ]),
     ]),
@@ -2472,8 +2523,8 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // `measure` (RecoveryTables.measure): measure, then build, with its memo; `verify`: every kept outcome
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
 export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false, sites = -1, cuts = false): Fn[] {
-  return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasure] : []), riMoAtt, riMoHead, riMoWin, riMoFloorOk, riMoFindOf(markup !== null), riMoKeepOf(markup !== null), riMoReplayOf(markup !== null), riMemoOf(verify, markup !== null, measure), ...(verify ? [riMoCheckOf(markup !== null)] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares, sites), riList, ...(sites >= 0 ? [riSiteOf(sites), riCm, ...CFM_EXTERNS] : []), riStepOf(markup, flags, adjacent, shares >= 0, follow), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked, bounded, sites, cuts), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole, sites),
-    riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKept, riNat, riNatKeep, riUnitOf(whole), riAttempts, riSkip, riIter, riWbAdv, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(bounded ? CLOSES_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
+  return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasure] : []), riMoAtt, riMoHead, riMoWin, riMoFloorOk, riMoFindOf(markup !== null), riMoKeepOf(markup !== null), riMoReplayOf(markup !== null), riMemoOf(verify, markup !== null, measure), ...(verify ? [riMoCheckOf(markup !== null)] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares, sites), riList, ...(sites >= 0 ? [riSiteOf(sites), riCm, ...CFM_EXTERNS] : []), riStepOf(markup, flags, adjacent, shares >= 0, follow, cuts), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudArmOf(cappedSeq, unaryNud, bounded, sites, cuts), riNudOf(cappedSeq, unaryNud, whole, cooked, sites, cuts), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole, sites),
+    riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKept, riNat, riNatKeep, riUnitOf(whole), riAttempts, riSkip, riIter, riWbAdv, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(bounded ? CLOSES_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...(cuts ? CUT_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, ...RI_RB_LED, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
 

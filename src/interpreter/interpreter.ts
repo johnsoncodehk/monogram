@@ -420,6 +420,8 @@ export function createParser(grammar: Grammar) {
     // operator LED reads it right after parsing its RHS and refuses to continue (so the RHS of
     // `a = () => {}` admits no trailing `||`/`?:` — it stays unconsumed and the parse rejects).
     let _prattCapped = false;
+    // Set by a commit point the running arm reaches with its `ahead` next (prattCore reads it).
+    let cutHit = false;
     // Packrat memo for pratt/left-recursive rules (Expr, Type, …) and the rules two candidates of
     // one alternation enter at one position (`reentered`: yaml's FlowSequence): cache the
     // parse result + end position by start position, so backtracking doesn't
@@ -796,16 +798,24 @@ export function createParser(grammar: Grammar) {
       let capped = false;
       const startTok = tokens[saved] ?? null;
       const startTok2 = (parseLimit >= 0 && saved + 1 >= parseLimit) ? null : (tokens[saved + 1] ?? null);
-      // A COMMIT POINT (RuleExpr.cut): the earliest-declared arm with one that is a candidate here (its
-      // cap admits minBp) and whose commit test matches (a lookahead) is the choice: the only arm run,
-      // its match the NUD, its failure the NUD's failure.
+      // COMMIT POINTS (RuleExpr.cut): an arm with one runs FIRST where it is a candidate, as its copy
+      // with the points (cutHit: a point reached with its `ahead` next). An arm that reaches one is the
+      // choice: its match the NUD, its failure the NUD's failure, no other arm run. Else its result is
+      // an ordinary candidate's, taken in declaration order below (not run again). With several cut
+      // arms the earliest-declared one that commits is the choice.
       let committed: RuleExpr | null = null;
+      const ran = new Map<RuleExpr, [CstChild[] | null, number]>();
       for (const nud of cutNuds.get(rule.name) ?? []) {
         const capBp = nudCapOf(nud);
         if (capBp !== null && minBp >= capBp) continue;
-        const ok = matchExpr(nud.cut!) !== null;
+        if (!altMightStart(nud, startTok) || !altMightSecond(nud, startTok2)) continue;
         pos = saved;
-        if (ok) { committed = nud; break; }
+        const prev = cutHit; cutHit = false;
+        const bp = nudBpOf.get(nud), cut = nud.cut!;
+        const ch = bp === undefined ? matchExpr(cut) : matchSeqAtBp(cut.type === 'seq' ? cut.items : [cut], rule, bp);
+        const hit = cutHit; cutHit = prev;
+        ran.set(nud, [ch, pos]);
+        if (hit) { committed = nud; break; }
       }
       for (const nud of nuds) {
         if (committed !== null && nud !== committed) continue;
@@ -854,8 +864,9 @@ export function createParser(grammar: Grammar) {
           continue;
         }
 
-        const nudBp = nudBpOf.get(nud);
-        const children = nudBp === undefined ? matchExpr(nud) : matchSeqAtBp(items, rule, nudBp);
+        const nudBp = nudBpOf.get(nud), r = ran.get(nud);
+        if (r !== undefined) pos = r[1];
+        const children = r !== undefined ? r[0] : nudBp === undefined ? matchExpr(nud) : matchSeqAtBp(items, rule, nudBp);
         if (children !== null && pos > bestNudPos) {
           const startOff = children.length > 0 ? childOffset(children[0]) : offset();
           const endOff = children.length > 0 ? childEnd(children[children.length - 1]) : offset();
@@ -1061,6 +1072,8 @@ export function createParser(grammar: Grammar) {
           return node ? [node] : null;
         }
         case 'seq':
+          // A commit point (RuleExpr.cutAhead): zero-width; sets cutHit where its `ahead` follows.
+          if (expr.cutAhead !== undefined) { const at = pos; if (matchSeq(expr.cutAhead) !== null) cutHit = true; pos = at; return []; }
           return matchSeq(expr.items);
         case 'alt': {
           const saved = pos;

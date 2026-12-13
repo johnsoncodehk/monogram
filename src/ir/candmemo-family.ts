@@ -4,7 +4,7 @@
 // instantiates it.
 
 import { type Fn, type Lowering, printFns } from './algo-ir.ts';
-import { hasRebind, type ParserIR } from './parser-ir.ts';
+import { hasNudCuts, hasRebind, type ParserIR } from './parser-ir.ts';
 import * as CM from './candmemo.algo.gen.ts';
 
 // The storage accessors and the context word: each target prints them (its arrays, its field).
@@ -12,7 +12,8 @@ export const CFM_EXTERNS: Fn[] = [CM.cfmBGet(), CM.cfmBPut(), CM.cfmBLen(), CM.c
 export function candMemoFns(ir: Pick<ParserIR, 'rules'>): Fn[] {
   const rebind = hasRebind(ir);
   // (the re-bind's cap: only where the grammar has a re-bind)
-  return [CM.cfmOpen({ rebind }), CM.cfmIn(), CM.cfmHit(), CM.cfmEnd(), CM.cfmNo({ rebind }), ...(rebind ? [CM.cfmCapOpen(), CM.cfmCapClose()] : []), ...CFM_EXTERNS];
+  // (a commit point's candidate: only where the grammar has one)
+  return [CM.cfmOpen({ rebind }), CM.cfmIn(), CM.cfmHit(), CM.cfmEnd(), ...(hasNudCuts(ir) ? [CM.cfmEndCut()] : []), CM.cfmNo({ rebind }), ...(rebind ? [CM.cfmCapOpen(), CM.cfmCapClose()] : []), ...CFM_EXTERNS];
 }
 export const CFM_ENGINE_FIELDS = CM.ENGINE_FIELDS;
 // The family's methods for one engine (each target prints the storage itself). `own`: methods the

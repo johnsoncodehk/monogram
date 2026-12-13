@@ -15,7 +15,7 @@ import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { candMemoSites, type CandMemoSites, type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasBoundedArms, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { emitCandMemoFamily } from '../ir/candmemo-family.ts';
@@ -645,7 +645,8 @@ const ckPastRs = (d: Dispatch, i: number) => (d.final.includes(i) ? '' : ' ck = 
 let rsMacroUses = new Set<string>();
 // Records the use of macro rule `form` and returns the call's form word (cand: none).
 // The `_s` forms: a recording form's frame (SITES_RS above).
-const rsMacro = (form: 'cand' | 'cand_last' | 'cand_s' | 'cand_last_s' | 'undo' | 'undo_ne' | 'undo_s' | 'undo_ne_s' | 'clean' | 'nud' | 'cfm'): string => {
+const rsMacro = (form: 'cand' | 'cand_last' | 'cand_s' | 'cand_last_s' | 'undo' | 'undo_ne' | 'undo_s' | 'undo_ne_s' | 'clean' | 'nud' | 'cfm' | 'cfm_cut'): string => {
+  if (form === 'cfm_cut') { rsMacroUses.add('cfm'); rsMacroUses.add(form); return 'cfm'; }
   rsMacroUses.add(form);
   if (form.startsWith('undo')) rsLib('mark');
   if (form === 'cand_s' || form === 'cand_last_s') rsLib('rows_down');
@@ -677,7 +678,7 @@ const rsNeed = (name: string): boolean => rsLibUses.has(name);
 // Spanned's `off` / `tok_start` likewise (read by a Pratt rule's finish and the recovery engine).
 // The Pratt frame's state (capped, form, tail): read by Pratt rules, target
 // contexts and the recovery engine; a grammar with none of them has no such fields.
-const rsPrattInit = (ir: ParserIR): string => (rsNeed('pratt_state') ? ` capped: false, form: 0,${targetInitRs(ir)} tail: false,` : '');
+const rsPrattInit = (ir: ParserIR): string => (rsNeed('pratt_state') ? ` capped: false, form: 0,${targetInitRs(ir)} tail: false,${hasNudCuts(ir) ? ' cut_hit: false,' : ''}` : '');
 // A finish's (handle, offset, present) as Spanned: bound by name where a Pratt rule reads the span
 // (the offset then always is), else by position, so that a module's recovery form (which reads
 // the offset) only adds tokens to it (test/portable-lists.ts, the default prefix).
@@ -719,7 +720,8 @@ const macrosRs = (uses: Set<string>, typed: boolean): string => {
   };
   const commits = Object.keys(commitRules).filter((k) => uses.has(k)).map((k) => commitRules[k]!);
   return `${uses.has('cfm') ? `/// A memo site's candidate \`$c\` (target-rust.ts memoCondRs), started at the position.
-macro_rules! cfm {
+${uses.has('cfm_cut') ? '/// \`cut\`: a commit point\'s arm (PrattLowering.nudCut), whose failure past its point is not kept (cfm_end_cut).\n' : ''}macro_rules! cfm {${uses.has('cfm_cut') ? `
+    ($p:ident, cut $k:expr, $c:expr) => {{ let cs = $p.pos as isize; let ml = $p.cfm_in($k); ml >= 0 && { let ok = $c; $p.cfm_end_cut($k, cs, ml, ok) } }};` : ''}
     ($p:ident, $k:expr, $c:expr) => {{ let cs = $p.pos as isize; let ml = $p.cfm_in($k); ml >= 0 && { let ok = $c; $p.cfm_end($k, cs, ml, ok) } }};
 }
 ` : ''}${candRules.length ? `/// A longest-match candidate (target-rust.ts candRs): if \`$c\` (it matched and beats the best so far),
@@ -2021,6 +2023,8 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, 
     sameLine: (flag) => `matches!(${recv}.peek(), Some(t) if ${flag === undefined ? '!t.nl' : `t.fl & ${flag} == 0`})`,
     adjacent: () => `${recv}.${rsLib('adjacent')}()`,
     follow: (x) => `${recv}.${rsLib('follow')}(${lidOf(ids, x.open)}, ${lidOf(ids, x.close)}, ${x.set})`,
+    // (the lookahead's value first: the call borrows the parser too)
+    cutAt: (x) => `{ let c = ${x}; ${recv}.${rsLib('cut_at')}(c) }`,
     when: (mask, val) => `(${recv}.${rsLib('ctx')} & ${mask} == ${val})`,
     inPlace: (kind, stmts) => (kind === 'alt' ? `(|p: &mut Self| -> bool { ${stmts} })(${recv})` : stmts),
     ret: (cond) => cond,
@@ -2436,6 +2440,10 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
             self.back(save);
         }`,
     nudSeq: (i, cond, tail, cap, site) => candRs(d, i, memoCondRs(site, cond), aid(r.name, `nud${i}`, rid), `${markRs(d, i)} bf = ${fm(i)}; bt = ${tail}; bc = ${capRs(cap)};`),
+    // (first at its key: its list is empty, `sb` its start, as a committed arm's; parser-ir.ts cutsFirst)
+    nudCut: (i, cond, tail, cap, site) => `{ let pc = self.cut_hit; self.cut_hit = false; let ok = ${site === null ? cond : `${rsMacro('cfm_cut')}!(self, cut ${site}, ${cond})`}; let h = self.cut_hit; self.cut_hit = pc;
+            if h { if ok { ${rsAcceptRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save', `self.form = ${fm(i)}; self.tail = ${tail};${cap === 'tail' ? '' : ` self.capped = ${capRs(cap)};`} `)} } self.back(save); ${lostRs} ${nudFailRs()} }
+            ${candRs(d, i, 'ok', aid(r.name, `nud${i}`, rid), `${markRs(d, i)} bf = ${fm(i)}; bt = ${tail}; bc = ${capRs(cap)};`)} }`,
     // An operand that parses but is not the target the operator requires fails the whole Pratt
     // call, whatever another arm matched.
     nudPrefix: (i) => `        if let Some((pbp, ptgt, pform)) = Self::${r.name}_pre(t.lid${preGated ? `, self.${rsLib('ctx')}` : ''}) {
@@ -3469,7 +3477,9 @@ fn bm_open(bm: &mut Vec<i32>, log: &mut Vec<u32>) -> Vec<i32> {
     /// Assignment-target form of the node the last nud/bp call returned.
     form: u8,${targetFieldsRs(ir)}
     /// Whether the node the last nud call returned closes the access tail.
-    tail: bool,` : ''}${rsNeed('ctx') ? `
+    tail: bool,${hasNudCuts(ir) ? `
+    /// A commit point reached (cursor.algo.ts cutAt; parser-ir.ts PrattRule.nudCut).
+    cut_hit: bool,` : ''}` : ''}${rsNeed('ctx') ? `
     /// The context word in force (a bit per context parameter; see parser-ir.ts's context word).
     /// A \`ctx\` step sets it for its body and puts back what it found, so outside every such body it is 0.
     ctx: u8,` : ''}${rsNeed('mk_reg') ? `
@@ -3826,7 +3836,7 @@ ${compLeadLids(ids).length > 0 ? '' : `        if self.pos + n + 1 > self.max_lo
         true
     }
 ` : ''}    // The recognize forms (ParserIR.forms): the same tokens examined, nothing built.
-${rsCursorFns((f) => (f === 'matchLitR' || f === 'matchTokR' || f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan') && rsNeed(snake(f)), true)}${rsNeed('follow_in') ? `    /// Whether token i is in token set k (the bracket check's follow, cursor.algo.ts).
+${rsCursorFns((f) => (f === 'matchLitR' || f === 'matchTokR' || f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan' || f === 'cutAt') && rsNeed(snake(f)), true)}${rsNeed('follow_in') ? `    /// Whether token i is in token set k (the bracket check's follow, cursor.algo.ts).
     ${RS_INLINE}
     fn follow_in(&self, k: isize, i: usize) -> bool { in_token_set(k as usize, &self.toks[i]) }
 ` : ''}${rsNeed('bm_at') ? `    /// The bracket matches' cells (cursor.algo.ts bm_at); a document's parser is given its document's (bm_open).
@@ -4451,7 +4461,7 @@ ${decls.join('')}${shared.recoveryFamily(ir, true, verify).split('\n').map((l) =
     fn en_peek_lid(&mut self) -> isize { match self.p.peek() { Some(t) => t.lid as isize, None => -1 } }
     fn en_peek_nl(&mut self) -> bool { match self.p.peek() { Some(t) => t.nl, None => false } }
     fn en_peek_wide(&mut self) -> bool { match self.p.peek() { Some(t) => t.end > t.off, None => false } }
-${ir.indent ? '    fn en_peek_fl(&mut self, f: isize) -> bool { match self.p.peek() { Some(t) => (t.fl as isize) & f != 0, None => false } }\n' : ''}${hasAdjacentSteps(ir) ? `    fn en_adjacent(&mut self) -> bool { self.p.${rsLib('adjacent')}() }\n` : ''}${hasFollowSteps(ir) ? `    fn en_follow(&mut self, o: isize, c: isize, k: isize) -> bool { self.p.${rsLib('follow')}(o as u16, c as u16, k) }\n` : ''}${hasBoundedArms(ir) ? `    fn en_closes_before(&mut self, o: isize, c: isize, e: isize) -> bool { self.p.${rsLib('closes_before')}(o as u16, c as u16, e as usize) }\n` : ''}    fn en_lit(&mut self, l: isize) -> bool { self.p.match_lit(l as u16) }
+${ir.indent ? '    fn en_peek_fl(&mut self, f: isize) -> bool { match self.p.peek() { Some(t) => (t.fl as isize) & f != 0, None => false } }\n' : ''}${hasAdjacentSteps(ir) ? `    fn en_adjacent(&mut self) -> bool { self.p.${rsLib('adjacent')}() }\n` : ''}${hasNudCuts(ir) ? '    fn en_cut(&mut self) -> bool { self.p.cut_hit }\n    fn en_cut_set(&mut self, b: bool) { self.p.cut_hit = b; }\n' : ''}${hasFollowSteps(ir) ? `    fn en_follow(&mut self, o: isize, c: isize, k: isize) -> bool { self.p.${rsLib('follow')}(o as u16, c as u16, k) }\n` : ''}${hasBoundedArms(ir) ? `    fn en_closes_before(&mut self, o: isize, c: isize, e: isize) -> bool { self.p.${rsLib('closes_before')}(o as u16, c as u16, e as usize) }\n` : ''}    fn en_lit(&mut self, l: isize) -> bool { self.p.match_lit(l as u16) }
     fn en_comp(&mut self, l: isize) -> bool { self.p.match_comp(l as u16) }
     fn en_tok(&mut self, k: isize) -> bool { self.p.match_tok(k as u16) }
     fn en_ahead(&mut self, set: isize, is: bool) -> bool { self.p.ahead(set as usize, is) }

@@ -85,6 +85,7 @@ declare let peekEnd: idx;
 declare let cfmHi: int;
 declare let cfmN: int;
 declare let cfmOff: int;
+declare let cutHit: bool;
 
 /* A parse run over a token list begins (before its first candidate; every target opens it where it
    sets the token list, beside the bracket cells' bmOpen): what the last run kept is dropped. */
@@ -141,6 +142,20 @@ export function cfmHit(k: int): bool {
 export function cfmEnd(k: int, s: int, ml: int, ok: bool): bool {
   if (!ok) {
     if (pos - s >= 8) cfmNo(k, s);
+  }
+  if (ml > maxLook) maxLook = ml;
+  return ok;
+}
+
+/* cfmEnd at a cut candidate (parser-ir.ts PrattRule.nudCut): a failure of an arm that reached its
+   commit point (cutHit) is the choice's failure, not a candidate's: it is not kept, since a run that
+   met it kept would skip the arm and try the others. */
+// @inline @method
+export function cfmEndCut(k: int, s: int, ml: int, ok: bool): bool {
+  if (!ok) {
+    if (!cutHit) {
+      if (pos - s >= 8) cfmNo(k, s);
+    }
   }
   if (ml > maxLook) maxLook = ml;
   return ok;
