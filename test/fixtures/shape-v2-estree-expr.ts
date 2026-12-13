@@ -242,7 +242,10 @@ const PROP_RULES: ShapeSpec['rules'] = {
     }), { shorthand: true, key: idOf('name'), computed: c(false) }),
   },
 };
-const arrayElements: Term = dropLastIf(finalHole('element', 'comma', 'elementRest'), list(child('element'), spread(child('elementRest'))));
+// An argument or array element: a SpreadElement node or an expression (the grammar's `spreadable`).
+const operand = (name: string): Term => branch(name, { spreadElement: child('spreadElement'), expr: child('expr') });
+const operands = (name: string): Term => map(name, operand(name));
+const arrayElements: Term = dropLastIf(finalHole('element', 'comma', 'elementRest'), list(operand('element'), spread(operands('elementRest'))));
 /** A template part: its body (the `inside` span) cooked and raw; `tail` on the last part. */
 const quasi = (leaf: string, tail: boolean): Term =>
   node('TemplateElement', { value: record({ raw: cook('templateRaw', leaf), cooked: cook('templateCooked', leaf) }), tail: c(tail) }, { inside: leaf });
@@ -415,10 +418,11 @@ export const estreeExprShape = defineShape(javascript, {
       type: 'bool', default: false, rules: {
         Expr: {
           binaryOp: { left: match(text('op'), { '=': c(true) }, c(false)) },
-          array: { element: inPattern, elementRest: inPattern },
+          // An element is a SpreadElement or an expression (the `element` / `elementRest` branches).
+          array: { spreadElement: inPattern, expr: inPattern },
           object: { property: inPattern },
-          spread: { expr: inPattern },
         },
+        SpreadElement: { spread: { argument: inPattern } },
         Prop: { init: { value: inPattern }, spread: { argument: inPattern } },
         ForHead: { in_: { left: c(true) }, of: { left: c(true) } },
         ForAwaitHead: { of: { left: c(true) } },
@@ -461,11 +465,11 @@ export const estreeExprShape = defineShape(javascript, {
       class_: classNode('ClassExpression', classId),
       led_dot: chain(member(property(), false, false)),
       led_bracket: chain(member(sequenceOf('expr', 'exprRest'), true, false)),
-      led_paren: chain(node('CallExpression', { callee: child('left'), arguments: child('expr'), optional: c(false) })),
+      led_paren: chain(node('CallExpression', { callee: child('left'), arguments: operands('expr'), optional: c(false) })),
       led_optChain: chain(branch('alt', {
         ident: member(idOf('ident'), false, true),
         privateField: member(privateOf('privateField'), false, true),
-        paren: node('CallExpression', { callee: child('left'), arguments: child('expr'), optional: c(true) }),
+        paren: node('CallExpression', { callee: child('left'), arguments: operands('expr'), optional: c(true) }),
         bracket: member(sequenceOf('expr', 'exprRest'), true, true),
       })),
       led_template: node('TaggedTemplateExpression', { tag: child('left'), quasi: templateLiteral('template') }),
@@ -473,27 +477,27 @@ export const estreeExprShape = defineShape(javascript, {
     ...FOR_RULES,
     ...KEY_RULES,
     ...PROP_RULES,
+    SpreadElement: { spread: spreadOrRest('argument') },
     Expr: {
       ...PRIMARY,
       privateField: privateOf('privateField'),
-      spread: spreadOrRest('expr'),
       array: node(iff(inPattern, c('ArrayPattern'), c('ArrayExpression')), { elements: arrayElements }),
       object: node(iff(inPattern, c('ObjectPattern'), c('ObjectExpression')), { properties: child('property') }),
       template: templateLiteral('template'),
       led_template: node('TaggedTemplateExpression', { tag: child('left'), quasi: templateLiteral('template') }),
       paren: sequence,
       super_: branch('alt', {
-        paren: node('CallExpression', { callee: node('Super', {}, { from: 'superKeyword', to: 'superKeyword' }), arguments: child('expr'), optional: c(false) }),
+        paren: node('CallExpression', { callee: node('Super', {}, { from: 'superKeyword', to: 'superKeyword' }), arguments: operands('expr'), optional: c(false) }),
         dot: node('MemberExpression', { object: node('Super', {}, { from: 'superKeyword', to: 'superKeyword' }), property: property(), computed: c(false), optional: c(false) }),
         bracket: node('MemberExpression', { object: node('Super', {}, { from: 'superKeyword', to: 'superKeyword' }), property: sequenceOf('expr', 'exprRest'), computed: c(true), optional: c(false) }),
       }),
       led_dot: chain(member(property(), false, false)),
       led_bracket: chain(member(sequenceOf('expr', 'exprRest'), true, false)),
-      led_paren: chain(node('CallExpression', { callee: child('left'), arguments: child('expr'), optional: c(false) })),
+      led_paren: chain(node('CallExpression', { callee: child('left'), arguments: operands('expr'), optional: c(false) })),
       led_optChain: chain(branch('alt', {
         ident: member(idOf('ident'), false, true),
         privateField: member(privateOf('privateField'), false, true),
-        paren: node('CallExpression', { callee: child('left'), arguments: child('expr'), optional: c(true) }),
+        paren: node('CallExpression', { callee: child('left'), arguments: operands('expr'), optional: c(true) }),
         bracket: member(sequenceOf('expr', 'exprRest'), true, true),
       })),
       led_question: node('ConditionalExpression', { test: child('left'), consequent: child('then'), alternate: child('otherwise') }),
@@ -507,7 +511,7 @@ export const estreeExprShape = defineShape(javascript, {
           phaseCall: node('ImportExpression', { source: child('source'), options: orNull('options'), phase: text('phase') }),
         }),
       }),
-      construct: node('NewExpression', { callee: child('newTarget'), arguments: branch('alt', { paren: child('expr'), empty: list() }) }),
+      construct: node('NewExpression', { callee: child('newTarget'), arguments: branch('alt', { paren: operands('expr'), empty: list() }) }),
       yield_: branch('alt', {
         star: node('YieldExpression', { delegate: c(true), argument: child('expr') }),
         expr: node('YieldExpression', { delegate: c(false), argument: orElse(child('expr'), c(null)) }),
@@ -526,8 +530,8 @@ export const estreeExprShape = defineShape(javascript, {
       ...ARROW_RULES,
       namedClass: classNode('ClassExpression', idOf('name')),
       anonymousClass: classNode('ClassExpression', c(null)),
-      newNamedClass: node('NewExpression', { callee: classNode('ClassExpression', idOf('name'), { from: 'classKeyword', to: 'bodyClose' }), arguments: branch('newArguments', { paren: child('argument'), none: list() }) }),
-      newAnonymousClass: node('NewExpression', { callee: classNode('ClassExpression', c(null), { from: 'classKeyword', to: 'bodyClose' }), arguments: branch('newArguments', { paren: child('argument'), none: list() }) }),
+      newNamedClass: node('NewExpression', { callee: classNode('ClassExpression', idOf('name'), { from: 'classKeyword', to: 'bodyClose' }), arguments: branch('newArguments', { paren: operands('argument'), none: list() }) }),
+      newAnonymousClass: node('NewExpression', { callee: classNode('ClassExpression', c(null), { from: 'classKeyword', to: 'bodyClose' }), arguments: branch('newArguments', { paren: operands('argument'), none: list() }) }),
       postfixOp: node('UpdateExpression', { operator: text('op'), prefix: c(false), argument: child('operand') }),
     },
     // The callee of `new` (a MemberExpression, never a call).
@@ -540,7 +544,7 @@ export const estreeExprShape = defineShape(javascript, {
       newDotTarget: node('MetaProperty', { meta: idOf('newKeyword', c('new')), property: idOf('targetKeyword', c('target')) }),
       ...functionArms('FunctionExpression', iff(present('name'), idOf('name'), c(null))),
       ident: node('Identifier', { name: cook('identifierName', 'ident') }),
-      new_: node('NewExpression', { callee: child('newTarget'), arguments: child('expr') }),
+      new_: node('NewExpression', { callee: child('newTarget'), arguments: operands('expr') }),
       led_dot: node('MemberExpression', { object: child('left'), property: property(), computed: c(false), optional: c(false) }),
       led_bracket: node('MemberExpression', { object: child('left'), property: sequenceOf('expr', 'exprRest'), computed: c(true), optional: c(false) }),
       paren: sequence,

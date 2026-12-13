@@ -154,7 +154,14 @@ const RECOVERY_SINGLE_RECORD: Record<string, [number, number]> = {
 // re-read as Annex B's branch: `for (var a = (, c in d) in e);` (`b` deleted) was `unexpected ','` alone, now `expected
 // 'in'`, `unexpected '='`, `unexpected ','`; `for (var a = as 1 in b);` (`as` inserted) was `expected '=>'` alone, now
 // `expected 'in'`, `unexpected '='`, `expected '=>'` (lane job 49023950285); typescript, go and rust alike.
-  javascript: [370, 581], typescript: [845, 1340], calc: [25, 29], cappedcalc: [20, 20], envspec: [11, 15], envtpl: [4, 6],
+// javascript 372/581 -> 374/582, typescript 845/1340 -> 846/1342 (land/spread-positions: a spread is an argument or array
+// element only): no one-token mutant lost SINGLE; the count rises in both (CI gate rows, lane job 49034431942). Two mutants
+// that parsed are now rejected: typescript `(...a, b);` (SINGLE) and `` tag`\8${... b}`; `` (not SINGLE: the repair skips
+// the template head); javascript `for (... let in x);` (SINGLE). typescript's share falls 63.06% -> 63.04% only through
+// the denominator; typescript, go and rust alike.
+// javascript 370/581 -> 372/582 (the merge of land/spread-positions with land/test262-for-in-of-initializer: each moved
+// it alone, 372/581 -> 374/582 and 372/581 -> 370/581; together 372/582, CI 49042802353, typescript, go and rust alike).
+  javascript: [372, 582], typescript: [846, 1342], calc: [25, 29], cappedcalc: [20, 20], envspec: [11, 15], envtpl: [4, 6],
 // vuetpl 10/34 -> 10/35 (land/directive-modifier-bracket: a modifier is one token after an inner `.`): the new accept
 // rows redraw the mutants: one more one-token mutant, the SINGLE count the same (typescript, go and rust alike).
 // vuetpl 10/35 -> 16/56, vuesfc 2/10 -> 4/15 (land/inert-portable: the fixtures declare `v-pre`, test/inert-cases.ts): the
@@ -663,11 +670,15 @@ const SCALE_CASES: Record<string, [string, string, number, number, number, numbe
   // every kept extent placed a bar: each copy's kept bar let the block take in the next copy, so every scope ran 34
   // attempts over up to 32 copies (3,589 / 3,934 steps per token, 7,717 / 33,829 attempts): a chain of kept bars
   // fails these pins at once.
+  // callParen 9.7 -> 10.2, brace 31 -> 31.3 (land/spread-positions: an argument is `alt(SpreadElement, Expr)`): the same
+  // attempts, diagnostics and scans; steps 14,848 -> 15,616 (n = 256) and 59,392 -> 62,464 (n = 1,024) for callParen,
+  // 79,175 -> 79,942 and 316,871 -> 319,942 for brace (TS and Go; Rust brace 70,860 -> 71,627): three steps more per copy,
+  // the choice step and its branch list where the argument was one rule step; per token still flat in n.
   javascript: [
-    ['callParen 256', 'f(a, b;\n'.repeat(256), 512, 256, 9.7, 10.1],
-    ['callParen 1024', 'f(a, b;\n'.repeat(1024), 2048, 1024, 9.7, 10.1],
-    ['brace 256', 'g(() => { x; );\n'.repeat(256), 514, 1151, 31, 168],
-    ['brace 1024', 'g(() => { x; );\n'.repeat(1024), 2050, 4607, 31, 168],
+    ['callParen 256', 'f(a, b;\n'.repeat(256), 512, 256, 10.2, 10.1],
+    ['callParen 1024', 'f(a, b;\n'.repeat(1024), 2048, 1024, 10.2, 10.1],
+    ['brace 256', 'g(() => { x; );\n'.repeat(256), 514, 1151, 31.3, 168],
+    ['brace 1024', 'g(() => { x; );\n'.repeat(1024), 2050, 4607, 31.3, 168],
   ],
   html: [
     ['stray', '<div>' + 'x</i>'.repeat(340) + '</div>', 2, 340, 1.42],

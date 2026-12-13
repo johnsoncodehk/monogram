@@ -28,8 +28,6 @@ language/expressions/arrow-function/syntax/early-errors/asi-restriction-invalid-
 language/expressions/arrow-function/syntax/early-errors/asi-restriction-invalid.js
 language/expressions/async-arrow-function/early-errors-arrow-formals-lineterminator.js
 language/expressions/object/method-definition/early-errors-object-method-async-lineterminator.js
-## accept/spread-as-expression
-language/expressions/arrow-function/syntax/early-errors/arrowparameters-bindingidentifier-rest.js
 ## accept/using-binding-pattern
 language/statements/await-using/syntax/await-using-invalid-arraybindingpattern-after-bindingidentifier.js
 language/statements/await-using/syntax/await-using-invalid-objectbindingpattern-after-bindingidentifier.js

@@ -38,6 +38,9 @@ const ruleIs = (n: E | undefined, r: string): n is E => isNode(n) && (n as Node)
 const findRule = (cs: E[], r: string): E | undefined => cs.find((c) => ruleIs(c, r));
 const rules = (cs: E[], r: string): E[] => cs.filter((c) => ruleIs(c, r));
 const findText = (cs: E[], t: string): number => cs.findIndex((c) => isLeaf(c) && text(c) === t);
+// An argument or array element: an Expr or a SpreadElement node (`...` and its Expr).
+const isOperand = (n: E | undefined): n is E => ruleIs(n, 'Expr') || ruleIs(n, 'SpreadElement');
+const operands = (cs: E[]): E[] => cs.filter(isOperand);
 
 // PAIN(2): operator/punct leaves carry no token-kind — a consumer mapping to a typed AST
 // (tsc SyntaxKind enums) must own a full literal-text → kind table and pay a getText per
@@ -65,6 +68,8 @@ const TOKEN_KIND: Record<string, string> = {
 // counts and leaf texts — the parser's own dispatch decision is not in the tree.
 function lowerExpr(n: E): Ast {
   const c = kidsOf(n);
+  // SpreadElement: ['...', Expr] (an argument or array element only)
+  if (ruleIs(n, 'SpreadElement')) return ast('SpreadElement', off(n), end(n), [lowerExpr(c[1])]);
 
   // Single-child wrapper around a primary (Expr[Number] / Expr[Ident] / Expr[String] …).
   // YieldExpression: the grammar's `yield` arm, a keyword leaf then nothing, an operand, or `*`
@@ -131,14 +136,14 @@ function lowerExpr(n: E): Ast {
       }
       // Call: [Expr, '(', (Expr (',' Expr)*)?, ')']  (also '?.(' optional call)
       if (t1 === '(' || (t1 === '?.' && leafIs(c[2], '('))) {
-        const args = rules(c, 'Expr').slice(1).map(lowerExpr);
+        const args = operands(c).slice(1).map(lowerExpr);
         return ast('CallExpression', off(n), end(n), [lowerExpr(lhs), ...args]);
       }
       // Generic call: [Expr, '<', Type…, '>', '(' … ')'] — the type args led.
       if (t1 === '<') {
         const close = findText(c, '(');
         if (close >= 0) {
-          const args = c.slice(close).filter((x): x is E => ruleIs(x, 'Expr')).map(lowerExpr);
+          const args = operands(c.slice(close)).map(lowerExpr);
           const targs = rules(c.slice(0, close), 'Type').map(lowerType);
           return ast('CallExpression', off(n), end(n), [lowerExpr(lhs), ...targs, ...args]);
         }
@@ -169,10 +174,6 @@ function lowerExpr(n: E): Ast {
   // nud forms led by a punct/keyword leaf.
   if (isLeaf(c[0])) {
     const t0 = text(c[0]);
-    // Spread: ['...', Expr]
-    if (t0 === '...' && c.length === 2 && ruleIs(c[1], 'Expr')) {
-      return ast('SpreadElement', off(n), end(n), [lowerExpr(c[1])]);
-    }
     // Old-style type assertion: ['<', Type, '>', Expr]
     if (t0 === '<' && c.length === 4 && ruleIs(c[1], 'Type') && ruleIs(c[3], 'Expr')) {
       return ast('TypeAssertionExpression', off(n), end(n), [lowerType(c[1]), lowerExpr(c[3])]);
@@ -220,7 +221,7 @@ function lowerExpr(n: E): Ast {
           }
           continue;
         }
-        if (ruleIs(k, 'Expr')) { elems.push(lowerExpr(k)); expectElem = false; }
+        if (isOperand(k)) { elems.push(lowerExpr(k)); expectElem = false; }
       }
       return ast('ArrayLiteralExpression', off(n), end(n), elems);
     }
@@ -237,7 +238,7 @@ function lowerExpr(n: E): Ast {
       // naming.
       const target = findRule(c, 'NewTarget');
       if (target === undefined) throw new Unlowered('new operand', off(n));
-      const args = rules(c, 'Expr').map(lowerExpr);
+      const args = operands(c).map(lowerExpr);
       return ast('NewExpression', off(n), end(n), [lowerNewTarget(target), ...args]);
     }
     if (t0 === 'function') return lowerFunctionLike(n, c, 'FunctionExpression');
@@ -332,7 +333,7 @@ function lowerNewTarget(n: E): Ast {
   }
   // nested new: 'new' NewTarget ('(' args ')')?  (`new new a()()` — the inner takes the first args)
   if (leafIs(c[0], 'new') && ruleIs(c[1], 'NewTarget') && !c.some((k) => leafIs(k, '<'))) {
-    return ast('NewExpression', off(n), end(n), [lowerNewTarget(c[1]), ...rules(c, 'Expr').map(lowerExpr)]);
+    return ast('NewExpression', off(n), end(n), [lowerNewTarget(c[1]), ...operands(c).map(lowerExpr)]);
   }
   throw new Unlowered('NewTarget shape', off(n));
 }

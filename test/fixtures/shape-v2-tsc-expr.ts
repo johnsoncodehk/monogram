@@ -327,8 +327,11 @@ const PROP_RULES: ShapeSpec['rules'] = {
     })),
   },
 };
+// An argument or array element: a SpreadElement node or an expression (the grammar's `spreadable`).
+const operand = (name: string): Term => branch(name, { spreadElement: child('spreadElement'), expr: child('expr') });
+const operands = (name: string): Term => map(name, operand(name));
 const arrayElements: Term = dropLastIf(finalHole('element', 'comma', 'elementRest'),
-  list(orElse(child('element'), omitted('bracket')), spread(map('comma', orElse(child('elementRest'), omitted('comma'))))));
+  list(orElse(operand('element'), omitted('bracket')), spread(map('comma', orElse(operand('elementRest'), omitted('comma'))))));
 /** A template part: tsc's text, raw text and escape flags, over the whole token. */
 const templatePart = (kind: string, leaf: string): Term => node(kind, {
   text: cook('tsTemplateText', leaf), rawText: cook('tsTemplateRawText', leaf), templateFlags: cook('tsTemplateFlags', leaf),
@@ -439,11 +442,11 @@ const CLASS_RULES: ShapeSpec['rules'] = {
     newTarget: asElement(child('newTarget')),
     // `Base<T>(args)` is one call with type arguments (as Expr's); without the call, the instantiation.
     led_lt: iff(present('call'),
-      asElement(node('CallExpression', { expression: child('left'), typeArguments: child('type'), arguments: child('expr') })),
+      asElement(node('CallExpression', { expression: child('left'), typeArguments: child('type'), arguments: operands('expr') })),
       node('ExpressionWithTypeArguments', { expression: child('left'), typeArguments: child('type') })),
     led_dot: asElement(node('PropertyAccessExpression', { expression: child('left'), name: name() })),
     led_bracket: asElement(node('ElementAccessExpression', { expression: child('left'), argumentExpression: commaOf('expr', 'exprComma', 'exprRest') })),
-    led_paren: asElement(node('CallExpression', { expression: child('left'), arguments: child('expr') })),
+    led_paren: asElement(node('CallExpression', { expression: child('left'), arguments: operands('expr') })),
     led_template: asElement(node('TaggedTemplateExpression', { tag: child('left'), template: templateOf('template') })),
   },
 };
@@ -782,21 +785,21 @@ export const tscExprShape = defineShape(typescript, {
     ...CLASS_RULES,
     CatchParameter: { ident: node('VariableDeclaration', { name: idOf('ident'), type: child('type') }), bindingPattern: node('VariableDeclaration', { name: child('bindingPattern'), type: child('type') }) },
     ...FOR_RULES,
+    SpreadElement: { spread: node('SpreadElement', { expression: child('argument') }) },
     Expr: {
       ...PRIMARY,
       privateField: privateOf('privateField'),
-      spread: node('SpreadElement', { expression: child('expr') }),
       paren: node('ParenthesizedExpression', { expression: comma }),
       super_: branch('alt', {
-        paren: node('CallExpression', { expression: token('SuperKeyword', 'superKeyword'), arguments: child('expr') }),
+        paren: node('CallExpression', { expression: token('SuperKeyword', 'superKeyword'), arguments: operands('expr') }),
         dot: node('PropertyAccessExpression', { expression: token('SuperKeyword', 'superKeyword'), name: name() }),
         bracket: node('ElementAccessExpression', { expression: token('SuperKeyword', 'superKeyword'), argumentExpression: commaOf('expr', 'exprComma', 'exprRest') }),
       }),
       led_dot: node('PropertyAccessExpression', { expression: child('left'), name: name(), flags: chainFlags }),
       led_bracket: node('ElementAccessExpression', { expression: child('left'), argumentExpression: commaOf('expr', 'exprComma', 'exprRest'), flags: chainFlags }),
-      led_paren: node('CallExpression', { expression: child('left'), arguments: child('expr'), flags: chainFlags }),
+      led_paren: node('CallExpression', { expression: child('left'), arguments: operands('expr'), flags: chainFlags }),
       led_lt: branch('alt', {
-        paren: node('CallExpression', { expression: child('left'), typeArguments: child('type'), arguments: child('expr'), flags: chainFlags }),
+        paren: node('CallExpression', { expression: child('left'), typeArguments: child('type'), arguments: operands('expr'), flags: chainFlags }),
         template: node('TaggedTemplateExpression', { tag: child('left'), typeArguments: child('type'), template: templateOf('template') }),
       }),
       led_lt2: node('ExpressionWithTypeArguments', { expression: child('left'), typeArguments: child('type') }),
@@ -804,7 +807,7 @@ export const tscExprShape = defineShape(typescript, {
       led_satisfies: node('SatisfiesExpression', { expression: child('left'), type: child('type') }),
       lt: node('TypeAssertionExpression', { type: child('type'), expression: child('expr') }),
       import_: branch('form', {
-        call: node('CallExpression', { expression: token('ImportKeyword', 'importKeyword'), arguments: child('expr') }),
+        call: node('CallExpression', { expression: token('ImportKeyword', 'importKeyword'), arguments: operands('expr') }),
         meta: node('MetaProperty', { keywordToken: c('ImportKeyword'), name: idOf('metaKeyword', text('metaKeyword')) }),
         // `import<T>(x)` is not mapped: `import<T>` (ExpressionWithTypeArguments) and `import<T>()` (a call) differ only by the
         // parentheses, which the grammar leaves unnamed, so a form with no argument cannot be told apart.
@@ -812,10 +815,10 @@ export const tscExprShape = defineShape(typescript, {
       led_optChain: branch('alt', {
         ident: node('PropertyAccessExpression', { expression: child('left'), questionDotToken: token('QuestionDotToken', 'questionDot'), name: idOf('ident'), flags: c('OptionalChain') }),
         privateField: node('PropertyAccessExpression', { expression: child('left'), questionDotToken: token('QuestionDotToken', 'questionDot'), name: privateOf('privateField'), flags: c('OptionalChain') }),
-        paren: node('CallExpression', { expression: child('left'), questionDotToken: token('QuestionDotToken', 'questionDot'), arguments: child('expr'), flags: c('OptionalChain') }),
+        paren: node('CallExpression', { expression: child('left'), questionDotToken: token('QuestionDotToken', 'questionDot'), arguments: operands('expr'), flags: c('OptionalChain') }),
         bracket: node('ElementAccessExpression', { expression: child('left'), questionDotToken: token('QuestionDotToken', 'questionDot'), argumentExpression: commaOf('expr', 'exprComma', 'exprRest'), flags: c('OptionalChain') }),
         // `a?.\`x\`` (a tagged template in an optional chain) is a tsc parse error, so the `template` case is left out.
-        lt: node('CallExpression', { expression: child('left'), questionDotToken: token('QuestionDotToken', 'questionDot'), typeArguments: child('type'), arguments: child('expr'), flags: c('OptionalChain') }),
+        lt: node('CallExpression', { expression: child('left'), questionDotToken: token('QuestionDotToken', 'questionDot'), typeArguments: child('type'), arguments: operands('expr'), flags: c('OptionalChain') }),
       }),
       led_bang: node('NonNullExpression', { expression: child('left'), flags: iff(and(syn('optional'), not(inh('chainTop'))), c('OptionalChain'), absent) }),
       led_question: node('ConditionalExpression', {
@@ -826,8 +829,8 @@ export const tscExprShape = defineShape(typescript, {
       led_instanceof: node('BinaryExpression', { left: child('left'), operatorToken: token('InstanceOfKeyword', 'instanceofKeyword'), right: child('expr') }),
       newDotTarget: node('MetaProperty', { keywordToken: c('NewKeyword'), name: idOf('targetKeyword', c('target')) }),
       construct: branch('alt', {
-        lt: node('NewExpression', { expression: child('newTarget'), typeArguments: child('type'), arguments: branch('alt', { paren: child('expr'), empty: absent }) }),
-        paren: node('NewExpression', { expression: child('newTarget'), arguments: child('expr') }),
+        lt: node('NewExpression', { expression: child('newTarget'), typeArguments: child('type'), arguments: branch('alt', { paren: operands('expr'), empty: absent }) }),
+        paren: node('NewExpression', { expression: child('newTarget'), arguments: operands('expr') }),
         empty: node('NewExpression', { expression: child('newTarget') }),
       }),
       yield_: branch('alt', {
@@ -858,7 +861,7 @@ export const tscExprShape = defineShape(typescript, {
       newDotTarget: node('MetaProperty', { keywordToken: c('NewKeyword'), name: idOf('targetKeyword', c('target')) }),
       ...FUNCTION_EXPRESSIONS,
       ident: node('Identifier', { text: cook('identifierName', 'ident') }),
-      new_: node('NewExpression', { expression: child('newTarget'), arguments: branch('alt', { paren: child('expr') }) }),
+      new_: node('NewExpression', { expression: child('newTarget'), arguments: branch('alt', { paren: operands('expr') }) }),
       led_dot: node('PropertyAccessExpression', { expression: child('left'), name: name() }),
       led_bracket: node('ElementAccessExpression', { expression: child('left'), argumentExpression: commaOf('expr', 'exprComma', 'exprRest') }),
       led_lt: node('TaggedTemplateExpression', { tag: child('left'), typeArguments: child('type'), template: templateOf('template') }),

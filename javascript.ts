@@ -432,7 +432,7 @@ export const bracketIndex = (E: Element) => ['[', inCtx(E, many(field('exprComma
 
 // ImportCall's arguments (`( AssignmentExpression ,opt )`, `( AssignmentExpression ,
 // AssignmentExpression ,opt )`): no spread, no empty list.
-const importCallArgs = ($: Element) => ['(', inCtx(not('...'), field('source', $), opt(',', opt(not('...'), field('options', $), opt(',')))), ')'];
+const importCallArgs = ($: Element) => ['(', inCtx(field('source', $), opt(',', opt(field('options', $), opt(',')))), ')'];
 
 // ── Precedence ladder (shared ECMAScript operator precedence) ──
 
@@ -501,10 +501,18 @@ const jsPrec = ecmaPrecWith(when('~syncFn', 'await'));
 const decoratorHead = alt(Decorator, ['@', notReservedExpr, Ident]);
 const DecoratorExpr = rule(() => [
   ['@', '(', inCtx(Expr, many(',', Expr)), ')'],   // @(expr)
-  [decoratorHead, many('.', alt(Ident, PrivateField)), opt('(', inCtx(sep(Expr, ',')), ')')],   // @dec | @a.b.#c | @dec(args)
+  [decoratorHead, many('.', alt(Ident, PrivateField)), opt('(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')')],   // @dec | @a.b.#c | @dec(args)
 ]);
 
 // ── Expressions ──
+
+// SpreadElement (`... AssignmentExpression`) is an element of Arguments and of an ArrayLiteral and
+// nothing else: `...x;`, `a + ...b`, `x = ...a`, `(...a)` have no parse (an object literal's `...`
+// is PropertyDefinition's: Prop's `spread` arm; a binding rest is the patterns'). `spreadable(E)` is
+// such a position: a spread, or an E.
+const SpreadElement = rule(() => [arm('spread', '...', field('argument', Expr))]);
+export const spreadableBy = (Spread: Element) => (E: Element) => alt(Spread, E);
+const spreadable = spreadableBy(SpreadElement);
 
 const Prop = rule(() => {
   // ( … ) { … }, params+body routed to a [Await]/[Yield] family (see memTail); the
@@ -550,14 +558,14 @@ const Prop = rule(() => {
 // member, optional-chain and tagged-template tails (`extends f().x`, `extends a?.b`). A literal
 // base parses; rejecting it is a checker's job. An arrow, a conditional or a binary operator
 // is no LeftHandSideExpression (`extends a ? b : c {}` has no parse).
-export const classHeritageArms = ($: Element, Expr: Element, NewTarget: Element, classExpression: Alternative, typeArgs: Alternative[] = []) => [
+export const classHeritageArms = ($: Element, Expr: Element, Argument: Element, NewTarget: Element, classExpression: Alternative, typeArgs: Alternative[] = []) => [
   NewTarget,
   classExpression,
   [$, '.', alt(Ident, PrivateField)],
-  [$, '?.', alt(Ident, PrivateField, ['(', sep(Expr, ','), ')'], bracketIndex(Expr), Template)],
+  [$, '?.', alt(Ident, PrivateField, ['(', sep(field('expr', Argument), ','), ')'], bracketIndex(Expr), Template)],
   [$, ...bracketIndex(Expr)],
   ...typeArgs,
-  [$, '(', sep(Expr, ','), ')'],
+  [$, '(', sep(field('expr', Argument), ','), ')'],
   [$, Template],
 ];
 
@@ -579,7 +587,7 @@ export const classHeritageArms = ($: Element, Expr: Element, NewTarget: Element,
 //   expression rule's own `new class …` arms.
 // - SuperProperty (`new super.x()`, `new super[x]`), MetaProperty (`new new.target()`, `new
 //   import.meta.x()`), and the member forms, a private name included (`new X.#f()`).
-export const newTargetArms = ($: Element, Expr: Element, newArgs: Element, { identGuard, Prop, fnExprArms, taggedTemplate = [], literals = [] }: { identGuard: Element; Prop: Element; fnExprArms: Alternative[]; taggedTemplate?: Alternative[]; literals?: Element[] }) => [
+export const newTargetArms = ($: Element, Expr: Element, Argument: Element, newArgs: Element, { identGuard, Prop, fnExprArms, taggedTemplate = [], literals = [] }: { identGuard: Element; Prop: Element; fnExprArms: Alternative[]; taggedTemplate?: Alternative[]; literals?: Element[] }) => [
   'true', 'false', 'null', 'this',
   arm('ident', identGuard, Ident),
   Number_, HexNumber, OctalNumber, BinaryNumber, BigInt_, String_, Regex_, ...literals,
@@ -588,7 +596,7 @@ export const newTargetArms = ($: Element, Expr: Element, newArgs: Element, { ide
   arm('importMeta', 'import', '.', 'meta'),
   ['new', not('<'), $, newArgs],
   cooked(Template),   // an untagged template: a cooked value (the tagged forms below are bare references)
-  arm('array', field('bracket', '['), opt(field('element', Expr)), many(field('comma', ','), opt(field('elementRest', Expr))), ']'),
+  arm('array', field('bracket', '['), opt(field('element', Argument)), many(field('comma', ','), opt(field('elementRest', Argument))), ']'),
   arm('object', '{', sep(field('property', Prop), ','), '}'),
   ...fnExprArms,
   [$, '.', alt(Ident, PrivateField)],
@@ -598,10 +606,10 @@ export const newTargetArms = ($: Element, Expr: Element, newArgs: Element, { ide
   ['(', field('first', Expr), many(field('comma', ','), field('rest', Expr)), ')'],
 ];
 
-const ClassHeritage = rule($ => classHeritageArms($, Expr, NewTarget,
+const ClassHeritage = rule($ => classHeritageArms($, Expr, spreadable(Expr), NewTarget,
   ['class', opt(...jsBindingName), opt('extends', field('superClass', $)), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}')]));
 
-const NewTarget = rule($ => newTargetArms($, Expr, opt('(', sep(Expr, ','), ')'),
+const NewTarget = rule($ => newTargetArms($, Expr, spreadable(Expr), opt('(', sep(field('expr', spreadable(Expr)), ','), ')'),
   { identGuard: notReservedExpr, Prop, fnExprArms: fnArms([opt(...jsBindingName)], Block, true), literals: [LegacyNumber] }));
 
 const Expression = rule(() => [commaList(Expr)]);
@@ -612,7 +620,7 @@ const Expr = rule($ => [
   'true', 'false', 'null', 'this',
   // `super` is a CONSTRAINED primary (mirrors tsc's parseSuperExpression): MUST be
   // immediately followed by a call `(args)`, member `.name`/`.#priv`, or element `[expr]`.
-  [field('superKeyword', 'super'), alt(['(', inCtx(sep($, ',')), ')'], ['.', alt(Ident, PrivateField)], bracketIndex($))],
+  [field('superKeyword', 'super'), alt(['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], ['.', alt(Ident, PrivateField)], bracketIndex($))],
   // A standalone identifier expression (IdentifierReference): never a reserved word (see
   // notReservedExpr), so `catch(x){}` with no `try`, `void ;` and `throw ;` are no expression.
   [notReservedExpr, Ident],
@@ -626,8 +634,7 @@ const Expr = rule($ => [
   // here] ++`): after a line break the operator is not this operand's — `x\n++\ny` is
   // `x; ++y`, and `x\n++\n++\ny` is `x; ++ ++y` (rejected by the prefix target check).
   [$, sameLine, postfix],
-  ['...', $],
-  [$, '(', inCtx(sep($, ',')), ')'],
+  [$, '(', inCtx(sep(field('expr', spreadable($)), ',')), ')'],
   [$, '.', alt(Ident, PrivateField)],
   // optional chaining: ?.x | ?.#x | ?.(args) | ?.[i] | ?.`…`. A private member `?.#x` IS
   // valid current ECMAScript (V8 + Babel accept it; tsc's lone parse rejection is a bug being
@@ -635,7 +642,7 @@ const Expr = rule($ => [
   // not adjudicate tsc-only restrictions.
   // `?. [ Expression ]` (OptionalChain): the index is an Expression, a comma list included (`a?.[0, 1]`),
   // as every computed member's (bracketIndex).
-  [$, '?.', alt(Ident, PrivateField, ['(', inCtx(sep($, ',')), ')'], bracketIndex($), Template)],
+  [$, '?.', alt(Ident, PrivateField, ['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], bracketIndex($), Template)],
   [$, ...bracketIndex($)],
   [$, '?', inCtx(field('then', $)), ':', field('otherwise', $)],
   [$, 'instanceof', $],
@@ -649,13 +656,13 @@ const Expr = rule($ => [
   // NewExpression is not a valid `?.` base, so `new a?.b` / `new class{}?.x` have no parse tree
   // (tsc + V8 + babel all reject). `not('?.')` guards the no-call exit; `new a()?.b` chains via
   // the outer `?.` LED unchanged.
-  arm('construct', 'new', not('<'), inCtx(NewTarget), alt(['(', inCtx(sep($, ',')), ')'], not('?.'))),
-  arm('newNamedClass', 'new', field('classKeyword', 'class'), ...jsBindingName, opt('extends', inCtx(field('superClass', ClassHeritage))), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}'), field('newArguments', alt(arm('paren', '(', inCtx(sep(field('argument', $), ',')), ')'), arm('none', not('?.'))))),
-  arm('newAnonymousClass', 'new', field('classKeyword', 'class'), opt('extends', inCtx(field('superClass', ClassHeritage))), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}'), field('newArguments', alt(arm('paren', '(', inCtx(sep(field('argument', $), ',')), ')'), arm('none', not('?.'))))),
+  arm('construct', 'new', not('<'), inCtx(NewTarget), alt(['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], not('?.'))),
+  arm('newNamedClass', 'new', field('classKeyword', 'class'), ...jsBindingName, opt('extends', inCtx(field('superClass', ClassHeritage))), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}'), field('newArguments', alt(arm('paren', '(', inCtx(sep(field('argument', spreadable($)), ',')), ')'), arm('none', not('?.'))))),
+  arm('newAnonymousClass', 'new', field('classKeyword', 'class'), opt('extends', inCtx(field('superClass', ClassHeritage))), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}'), field('newArguments', alt(arm('paren', '(', inCtx(sep(field('argument', spreadable($)), ',')), ')'), arm('none', not('?.'))))),
   // array literal `[a, , ...b,]`: an element or a hole, then `,` and an element or a hole, the
   // ArrayBindingPattern's form. Each element is parsed once: `many(opt($), ','), opt($)` parsed
   // the last one in the repetition, found no `,`, and parsed it again (twice per nesting level).
-  arm('array', field('bracket', '['), inCtx(opt(field('element', $)), many(field('comma', ','), opt(field('elementRest', $)))), ']'),
+  arm('array', field('bracket', '['), inCtx(opt(field('element', spreadable($))), many(field('comma', ','), opt(field('elementRest', spreadable($))))), ']'),
   arm('object', '{', inCtx(sep(field('property', Prop), ',')), '}'),
   // Arrow functions, async/non-async SPLIT so the [Await] grammar parameter can route
   // each arm's params + body to the right context word (fnCtx / arrowBodyCtx): an async
@@ -679,7 +686,7 @@ const Expr = rule($ => [
   // (`iter = yield();` calls it; `yield * x = 1` multiplies, then fails as an assignment target).
   arm('yield_', capExpr('?', when('+yield', 'yield', alt(arm('star', sameLine, '*', $), arm('expr', opt(sameLine, $)))))),   // yield e | yield* e (delegate) | yield
   ['(', inCtx(field('first', $), many(field('comma', ','), field('rest', $))), ')'],
-  // ImportCall: one or two AssignmentExpressions, no spread (the `...` arm is Arguments'), and ImportMeta.
+  // ImportCall: one or two AssignmentExpressions, no spread (SpreadElement is Arguments'), and ImportMeta.
   // A phase import call (import defer and source phase imports, Stage 3: `ImportCall : import .
   // ImportPhase ( AssignmentExpression ,opt )`, and with options as ImportCall) takes the same
   // arguments; `import.defer` / `import.source` are no expression of their own (`typeof
@@ -1209,7 +1216,7 @@ export default defineGrammar({
 
   rules: {
     DecoratorExpr,
-    Expr, Expression, Prop, MemberName, NewTarget, ClassHeritage,
+    Expr, Expression, SpreadElement, Prop, MemberName, NewTarget, ClassHeritage,
     Statement, Stmt, Block,
     BindingProperty, BindingElement, ArrayBindingElement, BindingPattern,
     Binding, ForBinding, Param, CatchParameter, ForHead, ForAwaitHead, CaseClause, DefaultClause,

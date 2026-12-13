@@ -162,6 +162,16 @@ const JS_REST_LAST = {
     'class C { m(...a,) {} }', 'var [...a, b] = c;', 'var [...a,] = c;', 'f = ([...[a], b]) => a;', 'var { ...a, b } = c;', 'var { ...a, } = c;',
   ],
 };
+// SpreadElement stands only in an argument list or an array literal (an object literal's `...` is the
+// property's), in both grammars (tsc: TS1109 / TS1135 elsewhere): never an operand of an operator, a
+// parenthesised expression, an initializer, a template hole, an index or a conditional branch. The
+// valid positions are in the lists already (`f(...a, b);`, `new C(a, ...b);`, `[...a, b] = x;`).
+const SPREAD_POSITIONS = {
+  reject: [
+    '...x;', 'var af = ...x => x;', 'a + ...b;', '(...a);', '(a, ...b);', 'x = ...a;', 'f(a + ...b);', '[a + ...b];',
+    'f(......a);', 'a ? ...b : c;', 'a[...b];', '`${...a}`;', 'typeof ...a;', 'if (...a) {}', '({a: ...b});',
+  ],
+};
 // A for-in / for-of head's binding has no initializer (14.7.5 ForBinding; javascript.ts ForBinding), Annex
 // B's `for (var x = 1 in o)` aside (it is in FOR_HEADS). JavaScript only: tsc's parser accepts these.
 const JS_FOR_INITIALIZER = {
@@ -1052,7 +1062,7 @@ export const CASES: Case[] = [
       '@dec class {}.x;', '@dec class C {}.x;', 'class C {}.name;', 'let[0] = 1;', '(async\nfunction f() {});',
       // a HashbangComment begins the text only (start()), never a later line
       '//\n#!x', 'a;\n#!x',
-      ...JS_DECORATORS.reject, ...JS_MODULES.reject, ...TRY_STATEMENTS.reject, ...JS_REST_LAST.reject, ...BINDING_REST_PROPERTY.reject, ...JS_FOR_INITIALIZER.reject, ...SWITCH_AND_CHAIN.reject, ...SWITCH_AND_CHAIN.jsReject,
+      ...JS_DECORATORS.reject, ...JS_MODULES.reject, ...TRY_STATEMENTS.reject, ...JS_REST_LAST.reject, ...SPREAD_POSITIONS.reject, ...BINDING_REST_PROPERTY.reject, ...JS_FOR_INITIALIZER.reject, ...SWITCH_AND_CHAIN.reject, ...SWITCH_AND_CHAIN.jsReject,
       // ... so no parameter list takes a reserved word as a name, `this` included (a `this`
       // parameter is TypeScript's).
       'function f(in) {}', 'function f(if, b) {}', 'x = function (a, while) {};', 'class C { m(in) {} }', 'x = { m(class) {} };',
@@ -1307,7 +1317,7 @@ export const CASES: Case[] = [
     reject: ['a = `${b}\\', 'interface {}', 'const x: = 1;', 'enum {}', 'a + ;',
       'type A = keyof void.x;', 'type A = keyof null.x;',   // `(keyof void).x`: the atom closed the tail (tsc: ';' expected)
       'type T = | | A;', 'type T = A | | B;', 'type T = A & | B;', 'type T = & & A;', 'type T = & | A;', 'f<| | A>();', 'let x: [| | A];',
-      'const f = <>() => 1;', 'const f = async <>(a) => 1;', 'const f = <in T>() => 1;', 'f(<in out T>(a) => a);', ...REBIND.ts.reject, 'let x = f<T>.x;', 'new a?.b;', ...CAP_PROPAGATION.reject, ...NO_IN_HEADS.reject, ...FOR_HEADS.reject, ...RESERVED_EXPRS.reject, ...CALL_ARGS.reject, ...EXPORT_DECLS.reject, ...CTX_CASES.typescript.reject, ...TS_DECORATORS.reject, ...TEMPLATE_STEPS.ts.reject, ...TEMPLATE_HOLES.js.reject, ...TEMPLATE_HOLES.ts.reject, ...TEMPLATE_ESCAPES.ts.reject, ...TS_MEMBER_DECORATORS.reject, ...TS_MODULES.reject, ...TRY_STATEMENTS.reject, ...TS_TRY.reject, ...TS_TYPE_ASSERTION.reject, ...TS_TYPE_LIMITS.reject, ...BINDING_REST_PROPERTY.reject, ...SWITCH_AND_CHAIN.reject, ...TS_IMPORT_EXPRS.reject, 'for (var a!: T;;);', 'for (let a!: T of b);',
+      'const f = <>() => 1;', 'const f = async <>(a) => 1;', 'const f = <in T>() => 1;', 'f(<in out T>(a) => a);', ...REBIND.ts.reject, 'let x = f<T>.x;', 'new a?.b;', ...CAP_PROPAGATION.reject, ...NO_IN_HEADS.reject, ...FOR_HEADS.reject, ...RESERVED_EXPRS.reject, ...CALL_ARGS.reject, ...EXPORT_DECLS.reject, ...CTX_CASES.typescript.reject, ...TS_DECORATORS.reject, ...TEMPLATE_STEPS.ts.reject, ...TEMPLATE_HOLES.js.reject, ...TEMPLATE_HOLES.ts.reject, ...TEMPLATE_ESCAPES.ts.reject, ...TS_MEMBER_DECORATORS.reject, ...TS_MODULES.reject, ...TRY_STATEMENTS.reject, ...TS_TRY.reject, ...TS_TYPE_ASSERTION.reject, ...TS_TYPE_LIMITS.reject, ...SPREAD_POSITIONS.reject, ...BINDING_REST_PROPERTY.reject, ...SWITCH_AND_CHAIN.reject, ...TS_IMPORT_EXPRS.reject, 'for (var a!: T;;);', 'for (let a!: T of b);',
       '{ a: 1 }.x;', '{} .b;', '{}\n.b;', '{} = b;', '{ function () {} }', 'if (a) {} = b;', 'L: {}.x;', 'do {}\n(x)\nwhile (y)',
       '{ b(); }.x;', '{ static x }.y;', '{ static x }', '@dec class {}.x;', '@dec class C {}.x;', 'class C {}.name;',
       'let[0] = 1;', '(async\nfunction f() {});',
