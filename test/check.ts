@@ -15,7 +15,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import { execFile, execFileSync } from 'node:child_process';
 import { cpus, tmpdir } from 'node:os';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 // tier 'ci': the gate runs in CI (and with --all), not in the inner loop (`--changed`): a
@@ -213,7 +213,7 @@ if (changedMode) {
 
 const lastLine = (s: string): string => { const ls = s.trimEnd().split('\n').filter((l) => l.trim()); return ls.length ? ls[ls.length - 1].trim().slice(0, 70) : ''; };
 
-interface Result { gate: Gate; ok: boolean; ms: number; summary: string; output: string }
+interface Result { gate: Gate; ok: boolean; ms: number; cpu?: number; summary: string; output: string }
 
 // Each gate is an independent subprocess (it re-emits its own parser and reads its own
 // corpus), so they run CONCURRENTLY across a worker pool — the gates share no mutable
@@ -225,14 +225,22 @@ interface Result { gate: Gate; ok: boolean; ms: number; summary: string; output:
 // repository files it opened; a file test/gate-deps.ts does not derive for it fails the run below.
 const TRACE = process.env.CHECK_TRACE_DEPS === '1' ? mkdtempSync(join(tmpdir(), 'monogram-check-trace-')) : null;
 const traceFile = (gate: Gate) => join(TRACE!, `${gate.group}-${gate.name}`.replace(/[^A-Za-z0-9.-]/g, '_'));
+// A gate's CPU seconds (user + sys, its subprocesses included: Go / Rust builds, the emitted parsers'
+// runs) through GNU time where it exists (Linux): what the CI jobs' shards are balanced by, since a
+// gate's wall time depends on what runs beside it.
+const TIME = existsSync('/usr/bin/time') ? mkdtempSync(join(tmpdir(), 'monogram-check-cpu-')) : null;
 function run(gate: Gate): Promise<Result> {
   const t0 = Date.now();
-  const args = TRACE ? ['--import', './test/trace-reads.ts', ...gate.args] : gate.args;
+  const nodeArgs = TRACE ? ['--import', './test/trace-reads.ts', ...gate.args] : gate.args;
+  const cpuFile = TIME && join(TIME, `${gate.group}-${gate.name}`.replace(/[^A-Za-z0-9.-]/g, '_'));
+  const [cmd, args] = cpuFile ? ['/usr/bin/time', ['-q', '-f', '%U %S', '-o', cpuFile, 'node', ...nodeArgs]] : ['node', nodeArgs];
   const env = { ...process.env, ...gate.env, ...(TRACE ? { CHECK_TRACE: traceFile(gate) } : {}) };
   return new Promise((resolve) => {
-    execFile('node', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env }, (err, stdout, stderr) => {
+    execFile(cmd, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env }, (err, stdout, stderr) => {
       const output = (stdout ?? '') + (stderr ?? '');
-      resolve({ gate, ok: !err, ms: Date.now() - t0, summary: lastLine(output), output });
+      let cpu: number | undefined;
+      if (cpuFile) { try { const [u, s] = readFileSync(cpuFile, 'utf8').trim().split('\n').pop()!.split(' ').map(Number); cpu = u + s; } catch { /* no record: the line shows none */ } }
+      resolve({ gate, ok: !err, ms: Date.now() - t0, cpu, summary: lastLine(output), output });
     });
   });
 }
@@ -256,7 +264,7 @@ async function worker(): Promise<void> {
     results.push(r);
     // CHECK_OUT_DIR (CI, uploaded as the job's `gate-output` artifact): every gate's whole output
     if (process.env.CHECK_OUT_DIR) { mkdirSync(process.env.CHECK_OUT_DIR, { recursive: true }); writeFileSync(join(process.env.CHECK_OUT_DIR, `${gate.group}-${gate.name}.txt`.replace(/[^A-Za-z0-9.-]/g, '_')), r.output); }
-    process.stdout.write(`    ${r.ok ? '✓' : '✗'} ${(r.gate.group + '/' + r.gate.name + (r.gate.env?.CHECK_TARGETS ? ` [${r.gate.env.CHECK_TARGETS}]` : '') + (r.gate.env?.CHECK_QUICK ? (r.gate.env.CHECK_QUICK_GO ? ' [quick+go]' : ' [quick]') : '')).padEnd(34)} ${String(r.ms).padStart(6)}ms  ${r.ok ? r.summary : ''}\n`);
+    process.stdout.write(`    ${r.ok ? '✓' : '✗'} ${(r.gate.group + '/' + r.gate.name + (r.gate.env?.CHECK_TARGETS ? ` [${r.gate.env.CHECK_TARGETS}]` : '') + (r.gate.env?.CHECK_QUICK ? (r.gate.env.CHECK_QUICK_GO ? ' [quick+go]' : ' [quick]') : '')).padEnd(34)} ${String(r.ms).padStart(6)}ms${r.cpu === undefined ? '' : ` ${r.cpu.toFixed(1).padStart(6)}s cpu`}  ${r.ok ? r.summary : ''}\n`);
   }
 }
 await Promise.all(Array.from({ length: Math.min(POOL, gates.length) }, worker));
@@ -275,6 +283,7 @@ if (TRACE) {
   }
   rmSync(TRACE, { recursive: true, force: true });
 }
+if (TIME) rmSync(TIME, { recursive: true, force: true });
 const failed = ordered.filter((r) => !r.ok);
 console.log(`\n${'─'.repeat(70)}`);
 console.log(`  ${ordered.length - failed.length}/${ordered.length} gates pass` + (failed.length ? `  — FAILED: ${failed.map((f) => f.gate.name).join(', ')}` : ' ✓'));
