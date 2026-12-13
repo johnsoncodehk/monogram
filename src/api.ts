@@ -302,6 +302,14 @@ class NotNode {
   constructor(item: Element | Sequence) { this.item = item; }
 }
 
+class CutNode {
+  // A commit point (see `cut`). Lowered to a marker the rule's alternative list takes out of the
+  // arm's items into the arm's commit test (RuleExpr.cut); it never reaches a consumer as an item.
+  readonly __kind = 'cut' as const;
+  readonly ahead: Element[];
+  constructor(ahead: Element[]) { this.ahead = ahead; }
+}
+
 class RelaxNode {
   // A tree-sitter-only divergence: the PARSER (and every other generator) parses
   // `strict`; gen-tree-sitter renders `relaxed`. Use when a parser-correct constraint is
@@ -396,7 +404,7 @@ class FieldNode {
   constructor(name: string, item: Element) { this.name = name; this.item = item; }
 }
 
-type Combinator = HolesNode | TemplateStartNode | CookedNode | SepNode | OptNode | ManyNode | Many1Node | AltNode | NotNode | CtxNode | WhenNode | RelaxNode | CapExprNode | AtLevelNode | FieldNode;
+type Combinator = HolesNode | TemplateStartNode | CookedNode | SepNode | OptNode | ManyNode | Many1Node | AltNode | NotNode | CtxNode | WhenNode | RelaxNode | CapExprNode | AtLevelNode | FieldNode | CutNode;
 
 /** A named alternative (see ArmNode). */
 export function arm(name: string, ...items: Element[]): ArmNode {
@@ -503,6 +511,21 @@ class WhenNode {
   }
 }
 export function when(cond: string, ...items: Element[]): WhenNode { return new WhenNode(cond, items); }
+
+// A COMMIT POINT in an arm: once the arm has matched up to here — and, with `ahead`, those items
+// follow (a zero-width test of literals, tokens and `sameLine`; nothing consumed) — the arm is the
+// choice: its match is the choice's match and its later failure fails the whole choice, with no
+// other alternative tried (TypeScript's arrow function after `async ( ...`, where tsc's parser
+// commits: `async(...a);` is an error at an assignment-expression start). Standing in an arm's own
+// sequence (through capExpr / ctx / when / field), of a Pratt rule's NUD arm; anywhere else the
+// grammar is refused by name. docs/GRAMMAR.md "Commit points".
+export function cut(...ahead: Element[]): CutNode {
+  for (const a of ahead) {
+    if (typeof a === 'string' || a instanceof TokenRef || (a as Marker).__kind === 'sameLine') continue;
+    throw new Error(`cut(…): an ahead item is a literal, a token or sameLine, not ${JSON.stringify(a)}`);
+  }
+  return new CutNode(ahead);
+}
 
 // Zero-width negative lookahead: `not(x)` matches nothing and succeeds only when
 // `x` would NOT match here.
@@ -664,6 +687,11 @@ function toRuleExpr(el: Element, names: Lowering): RuleExpr {
       : { type: 'seq' as const, items: el.items.map(i => toRuleExpr(i, names)) };
     return { type: 'group', body, capBelow: el.below };
   }
+  if (el instanceof CutNode) {
+    const mark: RuleExpr = { type: 'seq', items: [] };
+    cutAhead.set(mark, el.ahead.map((a) => toRuleExpr(a, names)));
+    return mark;
+  }
   if (el instanceof AltNode) return { type: 'alt', items: el.items.map(i => alternativeExpr(i, names)) };
   if (el instanceof FieldNode) {
     const e = toRuleExpr(el.item, names);
@@ -701,8 +729,88 @@ function alternativeExpr(a: Alternative, names: Lowering): RuleExpr {
   return toRuleExpr(a, names);
 }
 
-function convertAlternatives(alts: Alternative[], names: Lowering): RuleExpr {
-  const items: RuleExpr[] = alts.map(a => alternativeExpr(a, names));
+// The cut markers made by toRuleExpr, with their lowered `ahead` items. A marker is taken out of its
+// arm by withCut; one met anywhere else refuses the grammar.
+const cutAhead = new WeakMap<RuleExpr, RuleExpr[]>();
+// A copy of `e` with no names (a commit test builds nothing).
+const unnamed = (e: RuleExpr): RuleExpr => {
+  const { arm: _a, field: _f, ...r } = e as RuleExpr & Record<string, unknown>;
+  const x = r as RuleExpr;
+  switch (x.type) {
+    case 'seq': case 'alt': return { ...x, items: x.items.map(unnamed) };
+    case 'quantifier': case 'not': return { ...x, body: unnamed(x.body) };
+    case 'group': return { ...x, body: unnamed(x.body) };
+    case 'sep': return { ...x, element: unnamed(x.element) };
+    default: return x;
+  }
+};
+const seqOf = (items: RuleExpr[]): RuleExpr => (items.length === 1 ? items[0]! : { type: 'seq', items });
+// An alternative of rule `rule` with its commit point taken out into its commit test (RuleExpr.cut):
+// the items before the point, then the point's `ahead`, inside the same ctx / when groups (a cap is
+// the arm's admission, not part of the test). The point stands in the arm's own sequence, through
+// ctx / when / capExpr groups; any other place, a second point, or a test that reads the rule's own
+// operand or an operator marker is refused by name.
+function withCut(alt: RuleExpr, rule: string): RuleExpr {
+  let found = 0;
+  const refuse = (where: string): never => { throw new Error(`rule ${rule}: cut(…) ${where}`); };
+  // Any marker below `e` is out of place.
+  const none = (e: RuleExpr, where: string): void => {
+    if (cutAhead.has(e)) refuse(`stands ${where}; it stands only in an arm's own sequence (through capExpr / ctx / when / field)`);
+    switch (e.type) {
+      case 'seq': case 'alt': e.items.forEach((i) => none(i, where)); break;
+      case 'quantifier': case 'not': none(e.body, where); break;
+      case 'group': none(e.body, where); if (e.treeSitterRelaxed) none(e.treeSitterRelaxed, where); break;
+      case 'sep': none(e.element, where); break;
+    }
+  };
+  // [the item without the marker, the commit test's part for it] or null (no marker below).
+  const walk = (e: RuleExpr): [RuleExpr, RuleExpr] | null => {
+    if (e.type === 'seq') {
+      for (let i = 0; i < e.items.length; i++) {
+        const it = e.items[i]!;
+        const ahead = cutAhead.get(it);
+        const sub = ahead !== undefined ? null : walk(it);
+        if (ahead === undefined && sub === null) continue;
+        found++;
+        for (const later of e.items.slice(i + 1)) none(later, 'twice in one arm');
+        const rest = ahead !== undefined ? e.items.filter((_, j) => j !== i) : e.items.map((x, j) => (j === i ? sub![0] : x));
+        if (rest.length === 0) refuse('is an arm of its own');
+        const test = [...e.items.slice(0, i).map(unnamed), ...(ahead ?? [sub![1]])];
+        return [{ ...seqOf(rest), ...(e.arm !== undefined ? { arm: e.arm } : {}), ...(e.field !== undefined ? { field: e.field } : {}) }, seqOf(test)];
+      }
+      return null;
+    }
+    if (e.type === 'group' && e.atLevel === undefined && e.treeSitterRelaxed === undefined) {
+      const ahead = cutAhead.get(e.body);
+      if (ahead !== undefined) refuse('is a group of its own');
+      const sub = walk(e.body);
+      if (sub === null) return null;
+      const { arm: _a, field: _f, capBelow: _c, ...g } = e;
+      return [{ ...e, body: sub[0] }, { ...g, body: sub[1] }];
+    }
+    none(e, `inside ${e.type === 'quantifier' ? `a '${e.kind}' repetition / option` : `a '${e.type}'${e.type === 'group' ? ' (atLevel / treeSitterRelax)' : ''}`}`);
+    return null;
+  };
+  if (cutAhead.has(alt)) refuse('is an arm of its own');
+  const r = walk(alt);
+  if (r === null) return alt;
+  const test = r[1];
+  const reads = (e: RuleExpr): boolean => {
+    switch (e.type) {
+      case 'ref': return e.name === rule;
+      case 'op': case 'prefix': case 'postfix': return true;
+      case 'seq': case 'alt': return e.items.some(reads);
+      case 'quantifier': case 'not': case 'group': return reads(e.body);
+      case 'sep': return reads(e.element);
+      default: return false;
+    }
+  };
+  if (reads(test)) refuse(`follows the rule's own operand or an operator marker: its commit test would read the rule at a binding power`);
+  return { ...r[0], cut: test };
+}
+
+function convertAlternatives(alts: Alternative[], names: Lowering, rule: string): RuleExpr {
+  const items: RuleExpr[] = alts.map(a => withCut(alternativeExpr(a, names), rule));
   if (items.length === 1) return items[0];
   return { type: 'alt', items };
 }
@@ -826,7 +934,7 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
     const alts = r.def(r);
     return {
       name: name as keyof R & string,
-      body: convertAlternatives(alts, lowering),
+      body: convertAlternatives(alts, lowering, name),
       flags: r.opts.type ? ['type'] : [],
       label: r.opts.label,
       ...(r.opts.scope !== undefined ? { scope: r.opts.scope } : {}),

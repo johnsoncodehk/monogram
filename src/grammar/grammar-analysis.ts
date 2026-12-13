@@ -734,6 +734,17 @@ export function analyzeGrammar(grammar: Grammar) {
     if (prattRules.has(rule.name)) prattClassified.set(rule.name, classifyAlts(rule));
     else if (leftRecSet.has(rule.name)) leftRecClassified.set(rule.name, classifyLeftRec(rule));
   }
+  // A commit point (RuleExpr.cut) is implemented for a Pratt rule's NUD arms only: an rd rule's
+  // alternatives, a left-recursive rule's atoms and a led would each need it in every engine's list
+  // (owed; no grammar has one), so the grammar is refused here, the one place every parser reads.
+  for (const rule of grammar.rules) {
+    const alts = rule.body.type === 'alt' ? rule.body.items : [rule.body];
+    for (const alt of alts) {
+      if (alt.cut === undefined) continue;
+      const nud = prattClassified.get(rule.name)?.nuds.includes(alt);
+      if (!nud) throw new Error(`rule ${rule.name}${alt.arm !== undefined ? ` arm '${alt.arm}'` : ''}: cut(…) stands only in a Pratt rule's NUD arm (this is ${prattRules.has(rule.name) ? 'a led' : leftRecSet.has(rule.name) ? "a left-recursive rule's arm" : "an rd rule's alternative"})`);
+    }
+  }
 
   const templateTokenName = grammar.tokens.find(t => t.template)?.name;
   const templateTokenNames = new Set<string>(grammar.tokens.filter(t => t.template).map(t => t.name));

@@ -1,7 +1,7 @@
 import {
   rule, defineGrammar, left, right,
   op, prefix, postfix, sameLine,
-  sep, opt, many, many1, alt, not, ctx, treeSitterRelax, capExpr, atLevel, when, notLeftLeaf, withHoles, cooked, templateStart,
+  sep, opt, many, many1, alt, not, ctx, treeSitterRelax, capExpr, cut, atLevel, when, notLeftLeaf, withHoles, cooked, templateStart,
   arm, field,
   type Element,
 } from './src/api.ts';
@@ -647,7 +647,12 @@ const Expr = rule($ => [
   // `async`, then an error), and a bare parameter's `=>` on its line (`async x` ⏎ `=> x`); it takes a
   // line break before a parenthesised arrow's `=>` (`x` ⏎ `=> x`, `async (a)` ⏎ `=> a`; the checker
   // reports those) and after `throw` (docs/CORRECTNESS.md).
-  arm('asyncArrow', capExpr('?', field('asyncKeyword', 'async'), treeSitterRelax(sameLine, []), notArrowTypeParams, opt(field('typeParameters', TypeParams)), '(', sep(fnCtx.async(field('parameter', Param)), ','), ')', opt(":", ReturnType), field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
+  // tsc's parser COMMITS to the arrow at `async ( ...` where an assignment expression starts
+  // (isParenthesizedArrowFunctionExpression returns True), so there `async(...a);` is an error ('=>'
+  // expected), while as a tighter operand (`a + async(...a)`, `!async(...a)`, `new async(...a)`) and
+  // with type arguments (`async<T>(...a)`) it is a call: the commit point `cut('(', '...')`, where the
+  // arm's cap admits it (docs/GRAMMAR.md "Commit points").
+  arm('asyncArrow', capExpr('?', field('asyncKeyword', 'async'), treeSitterRelax(sameLine, []), cut('(', '...'), notArrowTypeParams, opt(field('typeParameters', TypeParams)), '(', sep(fnCtx.async(field('parameter', Param)), ','), ')', opt(":", ReturnType), field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
   arm('arrow', capExpr('?', notArrowTypeParams, opt(field('typeParameters', TypeParams)), '(', inCtx(sep(field('parameter', Param), ',')), ')', opt(":", ReturnType), field('arrow', '=>'), arrowBodyCtx.plain(field('body', conciseBody(Block, $))))),
   // async arrow with a BARE parameter: `async err => …`. tsc requires async and the
   // parameter on the same line (`async\nx => …` is `async;` then a plain arrow — ASI).
