@@ -502,9 +502,9 @@ const ReturnType = condTypes(treeSitterRelax(field('returnType', alt([notReserve
 // arguments (`extends Base<T>`, tsc's ExpressionWithTypeArguments). Type arguments followed by a
 // call are one call with type arguments (`extends Base<T>()`, as Expr's typed call): one arm, the call
 // optional, so the type arguments are read once.
-const ClassHeritage = rule($ => classHeritageArms($, undecorated(Expr), undecorated(spreadable(Expr)), NewTarget,
+const ClassHeritage = rule($ => classHeritageArms($, undecorated(Expr), spreadable(Expr), NewTarget,
   ['class', opt(...bindingIdentifier), opt(TypeParams), opt('extends', $), opt('implements', sep(Type, ',')), '{', many(ClassMember), '}'],
-  [[$, '<', sep(Type, ','), '>', opt(field('call', '('), sep(undecorated(field('expr', spreadable(Expr))), ','), ')')]], '~decorator'));
+  [[$, '<', sep(Type, ','), '>', opt(field('call', '('), undecorated(sep(field('expr', spreadable(Expr)), ',')), ')')]], '~decorator', undecorated));
 
 // Heritage clauses, shared by every class shape: tsc parses REPEATED and order-free
 // `extends`/`implements` clauses (`class D extends A extends B implements I`), each a
@@ -562,7 +562,7 @@ const instantiationEnd = not(alt(
   [sameLine, startsExprNotBinary],
 ));
 
-const Expression = rule(() => [undecorated(...commaList(Expr))]);
+const Expression = rule(() => [commaList(undecorated(Expr))]);
 
 const Expr = rule($ => [
   // The keyword-valued literals and `this` (reserved words, so the identifier below refuses

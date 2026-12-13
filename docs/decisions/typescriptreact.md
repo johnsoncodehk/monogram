@@ -11,7 +11,7 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | rule alternatives | 25 | 7 | 3 | 0 | 15 | 18 |
 | NUD arms | 5 | 0 | 0 | 0 | 5 | 5 |
 | LED connectors | 5 | 3 | 0 | 2 | 0 | 4 |
-| inline choice | 516 | 222 | 0 | 294 | 0 | 280 |
+| inline choice | 516 | 222 | 0 | 294 | 0 | 277 |
 | star | 149 | 145 | 0 | 4 | 0 | 49 |
 | opt | 316 | 279 | 0 | 37 | 0 | 135 |
 | sep | 131 | 19 | 0 | 112 | 0 | 0 |
@@ -574,15 +574,15 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - ClassHeritage NUD / class_: `sep(Type, ',')`: by attempt
 - ClassHeritage LED / led_optChain: `alt(Ident \| PrivateField \| '(' sep(alt(… \| …), ',') ')'…`: one token; takes a mark: branch 2: it can fail after `'('`; branch 3: it can fail after `'['`
 - ClassHeritage LED / led_optChain: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
-- ClassHeritage LED / led_optChain: `alt(SpreadElement \| Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
+- ClassHeritage LED / led_optChain: `alt(SpreadElement \| Expr)`: by attempt
 - ClassHeritage LED / led_optChain: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - ClassHeritage LED / led_bracket: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - ClassHeritage LED / led_lt: `sep(Type, ',')`: by attempt
 - ClassHeritage LED / led_lt: `opt('(' sep(alt(… \| …), ',') ')')`: one token; takes a mark: it can fail after `'('`
 - ClassHeritage LED / led_lt: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
-- ClassHeritage LED / led_lt: `alt(SpreadElement \| Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
+- ClassHeritage LED / led_lt: `alt(SpreadElement \| Expr)`: by attempt
 - ClassHeritage LED / led_paren: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
-- ClassHeritage LED / led_paren: `alt(SpreadElement \| Expr)`: by attempt; takes a mark: branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
+- ClassHeritage LED / led_paren: `alt(SpreadElement \| Expr)`: by attempt
 
 ### Stmt
 

@@ -581,14 +581,15 @@ const Prop = rule(() => {
 // member, optional-chain and tagged-template tails (`extends f().x`, `extends a?.b`). A literal
 // base parses; rejecting it is a checker's job. An arrow, a conditional or a binary operator
 // is no LeftHandSideExpression (`extends a ? b : c {}` has no parse).
-export const classHeritageArms = ($: Element, Expr: Element, Argument: Element, NewTarget: Element, classExpression: Alternative, typeArgs: Alternative[] = [], elementWhen?: string) => [
+// `args` is the context an argument list holds (TypeScript's leaves its [Decorator] context).
+export const classHeritageArms = ($: Element, Expr: Element, Argument: Element, NewTarget: Element, classExpression: Alternative, typeArgs: Alternative[] = [], elementWhen?: string, args: (list: Element) => Element = list => list) => [
   NewTarget,
   classExpression,
   [$, '.', alt(Ident, PrivateField)],
-  [$, '?.', alt(Ident, PrivateField, ['(', sep(field('expr', Argument), ','), ')'], bracketIndex(Expr), Template)],
+  [$, '?.', alt(Ident, PrivateField, ['(', args(sep(field('expr', Argument), ',')), ')'], bracketIndex(Expr), Template)],
   [$, ...elementAccess(Expr, elementWhen)],
   ...typeArgs,
-  [$, '(', sep(field('expr', Argument), ','), ')'],
+  [$, '(', args(sep(field('expr', Argument), ',')), ')'],
   [$, Template],
 ];
 
