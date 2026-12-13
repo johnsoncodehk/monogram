@@ -213,8 +213,10 @@ export const ENGINE_EXTERNS: Fn[] = [
   // back); rows mid.. moved down over rows lo..mid-1 (of slots a longest match dropped).
   extR('enTn', [], ['int']), extR('enMarkTn', [['k', 'int']], ['int']), ext('enRowsDown', [['lo', 'int'], ['mid', 'int']]),
   // One iteration of the entry repetition from token p, natively in its recording form (the old row
-  // there adopted, else parsed and its row made): whether it consumed; else nothing changed.
-  ext('enIter', [['p', 'int']], ['bool']),
+  // there adopted, else parsed and its row made): 1 it consumed, 0 it did not (nothing changed); -1 the
+  // engine records no rows (a one-shot total parse, or a grammar whose entry has no recording form): the
+  // interpreter runs the iteration natively itself (riIter).
+  ext('enIter', [['p', 'int']], ['int']),
   // After a matched iteration of a repetition whose body is one call of rule r (set: the tokens an
   // iteration may begin with, -1 none): the old rows of r's iterations from the position adopted as
   // one block, each only while its look ends more than 2 tokens before lim (riNat's keep test).
@@ -231,6 +233,9 @@ export const ENGINE_EXTERNS: Fn[] = [
   // The engine's flags (ST_*), as ints; one interpreted step taken (the step counter); one repair-memory
   // record walked by a window scan (riInWin, riWinOk, riErrTok, riMoFind, riMoKeep: the scan counter).
   ext('enSt', [['k', 'int']], ['int']), ext('enSetSt', [['k', 'int'], ['v', 'int']]), ext('enTick', []), ext('enScan', []),
+  // The interpreted steps counted so far (enTick), read and put back: a native iteration riIter runs through the
+  // plan (riStep at depth 0) counts none, as the document's enIter does.
+  extR('enSteps', [], ['int']), ext('enStepsSet', [['n', 'int']]),
   // The repair memory (total parsing): a list of ints the family lays out (RM_*): its cell i, set,
   // its length, one more cell, and a cut back to length n. A mark holds its length and a reset cuts
   // back to it, so the repairs a losing attempt recorded vanish with its nodes.
@@ -293,14 +298,16 @@ export const TEXT_EXTERNS: Fn[] = [textExt('litText'), textExt('kindText'), text
 // -1: none); the position and depth of the interpreted frames entered there with nothing consumed
 // (termination T2); the attempts made, and the most one scope took; the number of bars; the farthest kept extent
 // (RM_KEPT: riKept); the scan base (the cells from
-// RM_DIAGS that no window scan reads again: riWbAdv; 0 in a fresh memory); the bars (strictly increasing, at most RM_MAX_BARS); then the
+// RM_DIAGS that no window scan reads again: riWbAdv; 0 in a fresh memory); the repairs made in this parse, those
+// undone included (RM_FIRED: it only rises; riFrame); the bars (strictly increasing, at most RM_MAX_BARS); then the
 // repairs, three ints each (kind, token index, arg), among them the windows of the passed lookaheads
 // (kinds from RK_WIN: RECOVERY_KINDS), dropped before the repairs are read (riWinDrop): a lookahead body's tokens
 // (RK_WIN, lo, hi: riWin), a token-set test's one token (RK_SET, p, set * 2 + is; RK_SETCTX, p, that
 // shifted left by the context bits, plus the context in force: riWinSet).
-export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_DEEP = 8, RM_KEPT = 9, RM_LOW = 10, RM_WB = 11, RM_BARS = 12, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
-// riNat's outcome: the native call failed, matched (undone: interpret the frame), matched and kept.
-export const NAT_FAILED = 0, NAT_MATCHED = 1, NAT_KEPT = 2;
+export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_DEEP = 8, RM_KEPT = 9, RM_LOW = 10, RM_WB = 11, RM_FIRED = 12, RM_BARS = 13, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
+// riNat's outcome: the native call failed, or matched and was kept; otherwise (>= 0) it matched, ending
+// at that token, and was undone (interpret the frame).
+export const NAT_FAILED = -1, NAT_KEPT = -2;
 export const ST_CAPPED = 0, ST_FORM = 1, ST_TAIL = 2, ST_CTX = 3;
 // A markup grammar's element-name register (ContainerPlan; the index of the element's name token).
 export const ST_MK = 4;
@@ -1030,7 +1037,7 @@ const riTplNear = method('riTplNear', [['p', 'int']], ['bool'], [
 const riTplPieceOf = (c: TplCooked): Fn => method('riTplPiece', [['p', 'int']], ['bool'], [
   let_('q', call('enTplEsc')),
   if_(lt(v('q'), n(0)), [ret(tru)]),
-  if_(call('riTplNear', v('p')), [run('enRmPush', n(DK_BADESC)), run('enRmPush', v('q')), run('enRmPush', n(c.tok)), ret(tru)]),
+  if_(call('riTplNear', v('p')), [run('enRmPush', n(DK_BADESC)), run('enRmPush', v('q')), run('enRmPush', n(c.tok)), fired, ret(tru)]),
   ret(fls),
 ]);
 // The NUD's interpolated template from token p, its holes rule `hole`, its row's template cell `mode`:
@@ -1055,7 +1062,7 @@ const riTplOf = (c: TplCooked): Fn => method('riTpl', [['hole', 'int'], ['p', 'i
     if_(and(eq(v('kid'), n(c.tail)), gt(v('dep'), n(0))), [set('dep', sub(v('dep'), n(1)))]),
     if_(v('own'), [
       let_('q', call('enTplEsc')),
-      if_(ge(v('q'), n(0)), [run('enRmPush', n(DK_BADESC)), run('enRmPush', v('q')), run('enRmPush', n(c.tok))]),
+      if_(ge(v('q'), n(0)), [run('enRmPush', n(DK_BADESC)), run('enRmPush', v('q')), run('enRmPush', n(c.tok)), fired]),
     ]),
     inc('i'),
   ]),
@@ -1307,6 +1314,8 @@ const INF = 1 << 30;
  *  native levels: DEPTH_LIMIT is measured with these 125 frames on it. */
 export const RI_LEVELS = 125;
 const rm = (i: number): Expr => call('enRm', n(i));
+// A repair was made (RM_FIRED rises).
+const fired: Stmt = run('enRmSet', n(RM_FIRED), add(rm(RM_FIRED), n(1)));
 // Cells [a, b) of the repair memory removed (the cells after them moved down).
 const riRmDrop = method('riRmDrop', [['a', 'int'], ['b', 'int']], [], [
   let_('ln', call('enRmLen')),
@@ -1517,7 +1526,7 @@ const riErrTokOf = (relex: boolean): Fn => method('riErrTok', [['p', 'int']], ['
 // An `$error` node over the leaves from height c, the tokens from p to the position, and its repair.
 const riErrNode = method('riErrNode', [['c', 'int'], ['p', 'int'], ['kind', 'int']], [], [
   run('enFinLed', T(TR(0)), v('c'), n(0), v('p')),
-  run('enRmPush', v('kind')), run('enRmPush', v('p')), run('enRmPush', call('enPos')),
+  run('enRmPush', v('kind')), run('enRmPush', v('p')), run('enRmPush', call('enPos')), fired,
 ]);
 // A zero-width node of rule r at the position, and its repair (kind, the node's offset, arg). The
 // offset is the node's, not a token index: at the end of a capped operand's tokens (a re-bind's
@@ -1525,7 +1534,7 @@ const riErrNode = method('riErrNode', [['c', 'int'], ['p', 'int'], ['kind', 'int
 const riRepNode = method('riRepNode', [['r', 'int'], ['kind', 'int'], ['arg', 'int']], [], [
   run('enMiss', v('r')),
   let_('o', call('enFinOff')),
-  run('enRmPush', v('kind')), run('enRmPush', v('o')), run('enRmPush', v('arg')),
+  run('enRmPush', v('kind')), run('enRmPush', v('o')), run('enRmPush', v('arg')), fired,
 ]);
 // Whether literal l may be supplied at token p (take 0), or taken out as the extra token at p (take
 // 1), as a text edit that lexes to the stream the repair claims (parser-ir.ts recoveryTables, cells
@@ -1727,7 +1736,7 @@ const riMkTagDo = method('riMkTagDo', [['p0', 'int']], [], [
 ]);
 // Native-first (recovering only): rule r (bp < 0) or Pratt rule r at bp, natively; kept when it
 // matched and no bar lies in its window (NAT_KEPT), else undone: interpret it, the native outcome
-// (NAT_MATCHED, NAT_FAILED; NAT_FAILED also where the parse is not recovering) the frame's (riFrame).
+// (where its match ended, or NAT_FAILED; NAT_FAILED also where the parse is not recovering) the frame's (riFrame).
 // A kept frame that examined tokens past where it ended (x - 1 > its end) tried a longer match that
 // failed inside the native code (`f(a, b`: the frame matched `f`, its call failed at the end of
 // input): its farthest examined token is a failure of the attempt (riKept), as an interpreted frame
@@ -1755,15 +1764,19 @@ const riNat = method('riNat', [['r', 'int'], ['bp', 'int']], ['int'], [
   ...ST_ALL.map((st) => let_(`st${st}`, call('enSt', n(st)))),
   ...natCall,
   if_(and(v('ok'), not(call('riBarIn', v('start'), add(v('x'), n(2))))), [run('riKept', v('x')), run('enUnmark', v('k')), ret(n(NAT_KEPT))]),
+  let_('e', call('enPos')),
   undo('k'),
   ...ST_ALL.map((st) => run('enSetSt', n(st), v(`st${st}`))),
-  if_(v('ok'), [ret(n(NAT_MATCHED))]),
+  if_(v('ok'), [ret(v('e'))]),
   ret(n(NAT_FAILED)),
 ]);
-// The native call again, kept whatever its window (riFrame's strict outcome).
+// The native call again, kept whatever its window (riFrame's strict outcome). What it read past its
+// end is a window (riWin), as a passed lookahead's is: a repair there would change the tokens its
+// match was decided on (`{ static export type⏎x = 1 }` in TypeScript: the member matched `static
+// export type` because `x` follows; a `,` supplied before `x` makes that member no parse).
 const riNatKeep = method('riNatKeep', [['r', 'int'], ['bp', 'int']], ['bool'], [
   ...natCall,
-  if_(v('ok'), [run('riKept', v('x'))]),
+  if_(v('ok'), [run('riKept', v('x')), run('riWin', call('enPos'), v('x'))]),
   ret(v('ok')),
 ]);
 // Termination T2 (recovering only): the interpreted rd / Pratt frames entered at one position with
@@ -1771,12 +1784,13 @@ const riNatKeep = method('riNatKeep', [['r', 'int'], ['bp', 'int']], ['bool'], [
 // same state, so a deeper chain is a repair's recursion).
 // An interpreted frame of rule r (record rec: an rd rule, or a Pratt rule at minBp), whose native
 // call (rule r natively, or at bp nb >= 0) had the outcome nat (riNat).
-// A recovering frame that keeps no repair has the strict outcome, which is the native one: where
-// it matched (or nat says the native call matched) and its repair memory gained no repair, it is
-// undone and the native call is its outcome (riNatKeep; a failure where the native call failed).
-// The interpretation alone does not give it: a repair it made and then dropped (in a candidate
-// that lost, or a continuation that failed after it) decided a choice the strict parse decides
-// otherwise. `foo⏎(a) => a;`: in the attempt barred at `=>` the call's argument took `a )` with
+// A recovering frame that keeps no repair has the strict outcome, which is the native one: it
+// matches where the native call matched, ending where it ended. Where no repair was made while it
+// ran, the interpretation is the strict parse (every choice in it was decided by strict outcomes).
+// Where repairs were made and none is kept, a dropped one (in a candidate that lost, or a
+// continuation that failed after it) may have decided a choice the strict parse decides otherwise:
+// then, where its outcome is not the native one (matched or not, or another end), the frame is
+// undone and the native call is its outcome (riNatKeep; a failure where it failed). `foo⏎(a) => a;`: in the attempt barred at `=>` the call's argument took `a )` with
 // `)` skipped, the call then failed at `;`, the Pratt loop ended at `foo`, and ASI before `(` ended
 // the statement there: a parse of the rejected text with no repair, a reading no strict parse has.
 const ownA = (whole: boolean): Expr[] => (whole ? [v('own')] : []);
@@ -1798,14 +1812,18 @@ const riFrameOf = (whole: boolean): Fn => { const frame = frameOf(whole); return
   run('enRmSet', n(RM_SP), v('p')), run('enRmSet', n(RM_SD), v('nd')),
   ...ST_ALL.map((st) => let_(`st${st}`, call('enSt', n(st)))),
   let_('len0', call('enRmLen')),
+  let_('f0', rm(RM_FIRED)),
   let_('k', call('enMark')),
   let_('ok', frame, 'bool'),
   run('enRmSet', n(RM_SP), v('sp')), run('enRmSet', n(RM_SD), v('sd')),
-  if_(and(or(v('ok'), eq(v('nat'), n(NAT_MATCHED))), eq(call('riRepN', v('len0'), call('enRmLen')), n(0))), [
+  // (where it ends where the native call did, its tree is kept: the verdict and the extent are the strict ones)
+  let_('diff', fls, 'bool'),
+  if_(v('ok'), [set('diff', or(lt(v('nat'), n(0)), ne(call('enPos'), v('nat'))))], [set('diff', ge(v('nat'), n(0)))]),
+  if_(and(v('diff'), ne(rm(RM_FIRED), v('f0')), eq(call('riRepN', v('len0'), call('enRmLen')), n(0))), [
     undo('k'),
     ...ST_ALL.map((st) => run('enSetSt', n(st), v(`st${st}`))),
     set('ok', fls),
-    if_(eq(v('nat'), n(NAT_MATCHED)), [set('ok', call('riNatKeep', v('r'), v('nb')))]),
+    if_(ge(v('nat'), n(0)), [set('ok', call('riNatKeep', v('r'), v('nb')))]),
   ], [run('enUnmark', v('k'))]),
   ret(v('ok')),
 ]); };
@@ -1930,16 +1948,28 @@ const riSkip = method('riSkip', [['el', 'int'], ['sync', 'int']], [], [
 // optional part of it failed where the error is: `try {} catch (e) { … finally {}`), so before the
 // fallback the attempts run again from the previous entry's start (kept by the mark kp), over the
 // entries up to past the failing one; if those fail too, the previous entry is parsed again as it
-// was (its attempt 0) and the fallback skips from the failing one.
-// An entry is first tried as ONE native iteration in its recording form (enIter: a document's
-// parse; it adopts the entry's old row or makes its row): that is attempt 0 of riAttempts when it
-// matches (no bar: no repair fires, the interpreter is the strict one, which builds what the
-// native rule builds), counted as one attempt; when it does not, riAttempts runs as it would have.
-// (k: the mark riTotal took before it; an iteration that went past the nesting limit matched
-// nothing, whatever it consumed: undone to k)
-const riIter = method('riIter', [['p', 'int'], ['k', 'int']], ['bool'], [
+// was (riIter, else its attempts) and the fallback skips from the failing one.
+// An entry is first tried as ONE native iteration (riIter): in a document's parse in its recording
+// form (enIter: it adopts the entry's old row or makes its row), elsewhere the element el natively
+// (riStep at depth 0, as riSkip's probe; its steps not counted, as enIter counts none). That is
+// attempt 0 of riAttempts when it matches (no bar: no repair fires, every frame of the strict
+// interpreter keeps its native match, riNat), counted as one attempt; when it does not, riAttempts
+// runs as it would have. Without it a total parse interpreted every entry of a rejected text (a file
+// of `x;` statements and one stray `}`: about 84 calls per token in javascript and 137 in typescript,
+// a strict parse 17.5 and 15: strayclose NOTES.md).
+// (k: the mark riTotal took before it; an iteration that matched nothing, or went past the nesting
+// limit whatever it consumed, is undone to k)
+const riIter = method('riIter', [['el', 'int'], ['p', 'int'], ['k', 'int']], ['bool'], [
   run('enDepReset'),
-  if_(not(call('enIter', v('p'))), [ret(fls)]),
+  let_('r', call('enIter', v('p'))),
+  if_(lt(v('r'), n(0)), [
+    let_('st', call('enSteps')),
+    let_('ok', and(call('riStep', v('el'), n(0)), gt(call('enPos'), v('p'))), 'bool'),
+    run('enStepsSet', v('st')),
+    if_(not(v('ok')), [run('enReset', v('k')), ret(fls)]),
+    set('r', n(1)),
+  ]),
+  if_(eq(v('r'), n(0)), [ret(fls)]),
   if_(ge(call('enDeepAt'), n(0)), [run('enReset', v('k')), ret(fls)]),
   run('enRmSet', n(RM_ATT), add(rm(RM_ATT), n(1))),
   ret(tru),
@@ -1981,7 +2011,7 @@ const riTotal = method('riTotal', [], [], [
       let_('k', call('enMark')),
       run('enRmSet', n(RM_DEEP), n(-1)),
       let_('l', call('enRmLen')),
-      if_(or(call('riIter', v('p'), v('k')), call('riAttempts', v('el'), v('p'))), [
+      if_(or(call('riIter', v('el'), v('p'), v('k')), call('riAttempts', v('el'), v('p'))), [
         if_(ge(v('pp'), n(0)), [run('enMarkDrop', n(0))]),
         set('pp', v('p')),
         run('riWbAdv', v('p'), v('l')),
@@ -1991,8 +2021,8 @@ const riTotal = method('riTotal', [], [], [
         if_(ge(v('pp'), n(0)), [
           run('enReset', n(0)),
           set('ok', call('riAttempts', v('el'), v('p'))),
-          // (attempt 0 matched it before, so it matches again)
-          if_(not(v('ok')), [run('enSetPos', v('pp')), if_(not(call('riAttempts', v('el'), v('pp'))), [])]),
+          // (it matched before, so it matches again: natively when attempt 0 matched it, riIter)
+          if_(not(v('ok')), [run('enSetPos', v('pp')), if_(not(call('riIter', v('el'), v('pp'), n(0))), [if_(not(call('riAttempts', v('el'), v('pp'))), [])])]),
           run('enUnmark', n(0)),
         ]),
         if_(not(v('ok')), [run('riSkip', v('el'), v('sync'))]),
@@ -2267,6 +2297,8 @@ const riMoReplayOf = (markup: boolean): Fn => method('riMoReplay', [['e', 'int']
   let_('nc', mo(add(v('o'), n(MO_NC)))),
   let_('i', n(0)),
   while_(lt(v('i'), v('nc')), [run('enRmPush', mo(add(add(v('o'), n(MO_CELLS)), v('i')))), inc('i')]),
+  // a replayed repair is one made here (riFrame reads RM_FIRED)
+  if_(gt(call('riRepN', sub(call('enRmLen'), v('nc')), call('enRmLen')), n(0)), [fired]),
   ret(v('ok')),
 ]);
 // Rule r while recovering (d > 0): its kept outcome under the key of the state now, or it is
