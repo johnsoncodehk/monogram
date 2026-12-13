@@ -1763,10 +1763,13 @@ const riNat = method('riNat', [['r', 'int'], ['bp', 'int']], ['int'], [
   if_(v('ok'), [ret(n(NAT_MATCHED))]),
   ret(n(NAT_FAILED)),
 ]);
-// The native call again, kept whatever its window (riFrame's strict outcome).
+// The native call again, kept whatever its window (riFrame's strict outcome). What it read past its
+// end is a window (riWin), as a passed lookahead's is: a repair there would change the tokens its
+// match was decided on (`{ static export type⏎x = 1 }` in TypeScript: the member matched `static
+// export type` because `x` follows; a `,` supplied before `x` makes that member no parse).
 const riNatKeep = method('riNatKeep', [['r', 'int'], ['bp', 'int']], ['bool'], [
   ...natCall,
-  if_(v('ok'), [run('riKept', v('x'))]),
+  if_(v('ok'), [run('riKept', v('x')), run('riWin', call('enPos'), v('x'))]),
   ret(v('ok')),
 ]);
 // Termination T2 (recovering only): the interpreted rd / Pratt frames entered at one position with
