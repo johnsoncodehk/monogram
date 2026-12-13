@@ -542,7 +542,11 @@ export type PrattRule = {
   // run: the arm's steps as one step, shared (shareSteps' forced roots): the statement calls it, so the
   // frame's function grows by a call, not by a copy of the arm (Go's big-function line: the Go
   // printer's memoOpenGo; absent in a shape form, which prints its steps in place).
-  nudCut?: Array<{ arm: number; test: Step; pre: Guard; keys?: string[]; hoist?: Record<string, Step>; run?: Extract<Step, { t: 'seq' }> }>;
+  // fails: the arm cannot go on at any of the test's points (what it needs next begins with none of
+  // the point's `ahead`, and it reads that one token to refuse it): the statement fails the NUD where
+  // the test holds, without running the arm (it would read what the test read and fail on the next
+  // token, the furthest the test read too). planBracketChecks.
+  nudCut?: Array<{ arm: number; test: Step; pre: Guard; keys?: string[]; hoist?: Record<string, Step>; run?: Extract<Step, { t: 'seq' }>; fails?: true }>;
   nudCappedGuard: Guard[];                            // parallel to nudCapped: when each capped seq is a candidate (see Guard)
   // requireAssignTarget: the operand (prefix) / left operand (binary, postfix) must have FORM_TARGET,
   // else the whole Pratt call fails; noUnaryLhs: the left operand must not have FORM_UNARY.
@@ -2224,7 +2228,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   // Reuse sites mark their steps before steps are shared too. Never both mechanisms in one grammar.
   const group0 = entryGroupOf(rules, findEntryRule(grammar));
   const sites = planSites(rules, indent ? 'an indent grammar' : memo.length ? 'a measure memo' : group0 !== null && group0.multi ? 'a multi-slot entry group' : null, group0, findEntryRule(grammar));
-  const runs = rules.flatMap((r) => (r.kind === 'pratt' ? (r.nudCut ?? []).map((c) => (c.run = { t: 'seq', steps: cutRunSteps(r, c.arm) })) : []));
+  const runs = rules.flatMap((r) => (r.kind === 'pratt' ? (r.nudCut ?? []).flatMap((c) => (c.fails ? [] : [(c.run = { t: 'seq', steps: cutRunSteps(r, c.arm) })])) : []));
   const shared = shareSteps([
     ...rules.flatMap(printedBodies),
     ...runs.map((x) => [x]),
@@ -2414,6 +2418,19 @@ function planBracketChecks(rules: RuleIR[], lookaheads: Alt[], P: BracketFacts):
     }
     return null;
   };
+  // Whether `steps`, at a token of `toks`, fail reading that token alone ('fails'), take nothing and
+  // leave it to what follows ('empty'), or may do anything else (null): a literal, or an optional /
+  // repeated part whose own steps fail so, read the token only.
+  const refusesOne = (steps: Step[], toks: ReadonlySet<string>): 'fails' | 'empty' | null => {
+    for (const s of steps) {
+      if (s.t === 'lit') return toks.has(lit(s.value)) ? null : 'fails';
+      if (s.t === 'altlit') return s.opts.some((o) => toks.has(lit(o.value))) ? null : 'fails';
+      if ((s.t === 'opt' || s.t === 'star') && refusesOne(s.t === 'opt' ? s.steps : [s.step], toks) === 'fails') continue;
+      if (s.t === 'seq') { const r = refusesOne(s.steps, toks); if (r === 'empty') continue; return r; }
+      return null;
+    }
+    return 'empty';
+  };
   const testSeqs = (body: Step[]): Step[][] => (body.length === 1 && body[0]!.t === 'alt' ? body[0]!.branches : [body]);
   for (const r of rules) {
     if (r.kind === 'rd') continue;
@@ -2422,13 +2439,21 @@ function planBracketChecks(rules: RuleIR[], lookaheads: Alt[], P: BracketFacts):
       if (c.test.t !== 'look') continue;
       const a = r.nudOrder[c.arm]!;
       const arm = a.kind === 'capped' ? r.nudCapped[a.index]!.steps : a.kind === 'seq' ? r.nudSeqs[a.index]! : a.kind === 'bracket' ? r.nudBrackets[a.index]!.steps : [];
-      for (const seq of testSeqs(lookaheads[c.test.id]!)) seq.forEach((x, k) => {
-        const j = closeOf(seq, k), f = j > k ? listFirst(seq.slice(j + 1)) : null;
-        if (f === null || f.lits.size === 0 || closeOf(arm, k) !== j || arm[k]!.t !== 'lit' || (arm[k] as { value: string }).value !== (x as { value: string }).value) return;
-        const m = also.get(`${a.kind} ${'index' in a ? a.index : -1}`) ?? new Map<number, Set<string>>();
-        also.set(`${a.kind} ${'index' in a ? a.index : -1}`, m);
-        m.set(k, new Set([...(m.get(k) ?? []), ...f.lits]));
-      });
+      let fails = true;   // every point of the test is one where the arm refuses its `ahead`
+      for (const seq of testSeqs(lookaheads[c.test.id]!)) {
+        let dead = false;
+        seq.forEach((x, k) => {
+          const j = closeOf(seq, k), f = j > k ? listFirst(seq.slice(j + 1)) : null;
+          if (f === null || f.lits.size === 0 || closeOf(arm, k) !== j || arm[k]!.t !== 'lit' || (arm[k] as { value: string }).value !== (x as { value: string }).value) return;
+          const m = also.get(`${a.kind} ${'index' in a ? a.index : -1}`) ?? new Map<number, Set<string>>();
+          also.set(`${a.kind} ${'index' in a ? a.index : -1}`, m);
+          m.set(k, new Set([...(m.get(k) ?? []), ...f.lits]));
+          // the arm, having matched the same items to the close, meets a token of `f` and refuses it
+          if (!f.empty && refusesOne(arm.slice(j + 1), f.lits) === 'fails') dead = true;
+        });
+        if (!dead) fails = false;
+      }
+      if (fails) c.fails = true;
       const body = lookaheads[c.test.id]!;
       lookaheads[c.test.id] = body.length === 1 && body[0]!.t === 'alt' ? [{ ...body[0]!, branches: body[0]!.branches.map((b) => withChecks(b)) }] : withChecks(body);
       const seqs = testSeqs(lookaheads[c.test.id]!);
@@ -3335,7 +3360,7 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
   const bp = [L.bpOpen(r.leds.length > 0 || r.postfixToks.length > 0, nudBp, takesBp, prattTail(r)), ...(r.leds.length > 0 || hasPost || hasBin ? [L.opRow] : []), leds, postToks, ...(hasPost ? [L.postfixOp] : []), hasBin ? L.binary : L.noBinary, ...(L.leftDone ? [L.leftDone] : []), L.bpClose].join('\n');
   // The committed arm's run-time tests at a key (CommitTest): its token / literal unless the key
   // decides it, its guard's remaining tests, a capped arm's binding power.
-  const tests = (t: CommitTest): string[] => {
+  const testsOf = (t: CommitTest): string[] => {
     const a = r.nudOrder[t.arm]!;
     switch (a.kind) {
       case 'tok': {
@@ -3350,10 +3375,12 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
       case 'prefix': if (t.first) throw new Error('prattShell: a prefix arm is decided by its key'); return [];
     }
   };
-  // run: the arm's steps as one shared step (a commit point's, PrattRule.nudCut), else printed in place
+  // run: a commit point's (PrattRule.nudCut): the arm's steps as one shared step, and no tests of its
+  // own (its statement's test, the arm's own items from its start, implies every test of its guard)
   const act = (c: CommitAct | null, run?: Step[]): string => {
     if (c === null) return L.commitFail;
     const a = r.nudOrder[c.arm]!, undo = !c.clean || c.nullable;
+    const tests = (t: CommitTest): string[] => (run ? [] : testsOf(t));
     switch (a.kind) {
       case 'tok': return L.commitLeaf(c.arm, tests(c));
       case 'bracket': return L.commitSeq(c.arm, tests(c), armCond(c.arm, run ?? r.nudBrackets[a.index]!.steps), r.nudBracketClosesTail[a.index]!, tailCap(r.nudBracketCapsFromTail[a.index]!), undo, c.nullable, ms?.nud[c.arm] ?? null);
@@ -3362,7 +3389,7 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
       case 'prefix': return L.commitPrefix(c.arm, tests(c));
     }
   };
-  const commit = r.nudCommit === undefined ? [] : [commitWalk(r.nudCommit, ids, act, tests, L.commitSw)];
+  const commit = r.nudCommit === undefined ? [] : [commitWalk(r.nudCommit, ids, act, testsOf, L.commitSw)];
   // A commit point's statement (see nudArm): the arm with every test of its guard (a refusal fails the
   // NUD, as the arm's failure does).
   function cutArm(c: NonNullable<PrattRule['nudCut']>[number], key: string, keyed: boolean): string {
@@ -3371,7 +3398,7 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
     const cap = a.kind === 'capped' ? [L.capBelow(r.nudCapped[a.index]!.capBp)] : a.kind === 'seq' && a.capBp !== undefined ? [L.capBelow(a.capBp)] : [];
     const all: CommitAct = { arm: c.arm, first: true, lead: g === null ? [] : g.lead.map((_, k) => k), ...(g?.pairs ? { pairs: g.pairs.map((_, k) => k) } : {}), nullable: true, clean: false, unless: [] };
     const hoist = keyed ? c.hoist?.[key] : undefined;
-    return L.ifAll([...cap, ...L.nudGuard(c.pre, keyed), ...(hoist ? [stepExpr(hoist, L.steps)] : []), stepExpr(c.test, L.steps)], act(all, c.run?.share !== undefined ? [c.run] : undefined));
+    return L.ifAll([...cap, ...L.nudGuard(c.pre, keyed), ...(hoist ? [stepExpr(hoist, L.steps)] : []), stepExpr(c.test, L.steps)], c.fails ? L.commitFail : act(all, c.run?.share !== undefined ? [c.run] : undefined));
   }
   const frame = r.nudCommit !== undefined && dispatchArms(d).size === 0 ? [L.commitFail, L.nudEnd] : [L.nudOpen, dispatchWalk(printed, ids, nudArm, L.dispatch, false), L.nudClose];
   const nud = [L.nudEnter(nudBp), ...commit, ...frame].join('\n');
