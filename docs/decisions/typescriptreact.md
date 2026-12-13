@@ -8,10 +8,10 @@ Every choice point of the grammar and how the generated parser (the portable pla
 
 | choice point | sites | one token | two tokens | by attempt | longest match | take a mark |
 |:--|--:|--:|--:|--:|--:|--:|
-| rule alternatives | 25 | 8 | 3 | 0 | 14 | 17 |
+| rule alternatives | 25 | 7 | 3 | 0 | 15 | 18 |
 | NUD arms | 5 | 0 | 0 | 0 | 5 | 5 |
 | LED connectors | 5 | 3 | 0 | 2 | 0 | 4 |
-| inline choice | 515 | 221 | 0 | 294 | 0 | 279 |
+| inline choice | 516 | 222 | 0 | 294 | 0 | 280 |
 | star | 149 | 145 | 0 | 4 | 0 | 49 |
 | opt | 316 | 279 | 0 | 37 | 0 | 135 |
 | sep | 131 | 19 | 0 | 112 | 0 | 0 |
@@ -163,8 +163,13 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 ### DecoratorExpr
 
 - DecoratorExpr (2 alternatives):
-  - one token: a switch on each alternative's FIRST set (no two share a token)
+  - `@`: two tokens: committed to at (#1), unless decorator (#0) admits the token (then the frame) (takes a mark: it can fail after `'@'`)
+  - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template> and 10 more: no candidate, the list fails
+  - <Decorator>: one token: committed to decorator (#0)
+  - two tokens (pairs): decorator (#0) at `@` only before Ident
+  - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over decorator (#0), at (#1)
 - one token, no mark: 1 inline choice, 1 star
+- DecoratorExpr / decorator: `alt(Decorator \| '@' &{'await'} !{'break'\|'case'\|'catch'…`: one token; takes a mark: branch 1: it can fail after `'@'`
 - DecoratorExpr / decorator: `alt('(' sep(alt(… \| …), ',') ')' \| '<' sep(Type, ',') !…`: one token; takes a mark: branch 0: it can fail after `'('`; branch 1: it can fail after `'<'`; branch 3: it can fail after `'.'`; branch 4: it can fail after `'?.'`
 - DecoratorExpr / decorator: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
 - DecoratorExpr / decorator: `alt(SpreadElement \| Expr)`: by attempt

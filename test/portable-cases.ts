@@ -390,6 +390,9 @@ const TS_DECORATORS = {
     '@new.target class C {}', '@new Foo()() class C {}', '@new x().y class C {}', 'class C { @"s" m() {} }', 'class C { @[] [b]() {} }',
     '@ await class C {}', 'class C { @await m() {} }', '@a?.[0] class C {}', '@(a[0]) class C {}', '@[f(a[0])] class C {}',
     '@{[a[0]]: 1} class C {}', '@function () { a[0]; } class C {}', '@class { [a[0]] = 1 } class C {}', '@`${a[0]}` class C {}',
+    // below the head `await` is the operator as anywhere; at the head, outside [Await], a name with the tails
+    'async function f(){ @[await x] class C {} }', 'async function f(){ @{a: await x} class C {} }',
+    'async function f(){ @[async () => await x] class C {} }', 'function f(){ @await!.x class C {} }',
   ],
   reject: [
     '@new class C {}', '@a. class C {}', '@ class C {}', '@() class C {}',

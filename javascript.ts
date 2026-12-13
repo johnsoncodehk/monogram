@@ -460,7 +460,7 @@ export const jsLedPrecs = [
 // The ladder, with the `await` operator as each grammar reads it: JavaScript's is gated (jsPrec),
 // TypeScript's is tsc's parser's, an operator everywhere (ecmaPrec; the checker reports it outside
 // an async function).
-export const ecmaPrecWith = (awaitOp: string | ReturnType<typeof when>) => [
+const ecmaPrecWith = (awaitOp: string | ReturnType<typeof when>) => [
   // Assignment operators require a LeftHandSideExpression target (ECMAScript
   // AssignmentTargetType): `-x = 1`, `++x = 1`, `x++ = 1` are syntax errors; `x = 1`,
   // `x.y = 1`, `(x++) = 1` (a parenthesized cover) are fine. The logical assignments are three more

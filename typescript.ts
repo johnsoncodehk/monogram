@@ -38,7 +38,7 @@ import {
   Shebang, JSDoc, TripleSlash, LineComment, BlockComment,
   Ident, HexNumber, OctalNumber, BinaryNumber, BigInt_,
   Number_, String_, Template, Regex_, Decorator, PrivateField,
-  notReserved, notReservedExpr, bindingIdentifier, bindingName, asi, expressionStatement, commaList, conciseBody, classHeritageArms, newTargetArms, spreadableBy, ecmaPrecWith, jsLedPrecs, jsScopes, jsBaseCanonical,
+  notReserved, notReservedExpr, bindingIdentifier, bindingName, asi, expressionStatement, commaList, conciseBody, classHeritageArms, newTargetArms, spreadableBy, ecmaPrec, jsLedPrecs, jsScopes, jsBaseCanonical,
   forBindingArms, forHeadArms, forAwaitHeadArms, forStatement,
   memberStart, memberAhead, memberWordRules, memberWord, exportDeclaration, variableDeclaration, moduleSpecifier, bracketIndex,
   jsParams, fnEqs, fnCtx, arrowBodyCtx, inCtx as inKeepCtx, noInCtx,
@@ -69,10 +69,13 @@ const TypeofRef = rule($ => [
 // word and no context word, so every other head is `@` and the expression. After the token come the
 // same tails, written out: a token read outside Expr cannot be its operand.
 // What begins a UnaryExpression and no LeftHandSideExpression: the prefix operators (`atLevel` caps only the
-// leds), and the `<` of a type assertion or a JSX element. (`await` is no operator in a decorator: prec.)
-const unaryStarts = ['!', '~', '+', '-', 'typeof', 'void', 'delete', '++', '--', '<'];
+// leds), and the `<` of a type assertion or a JSX element; and `await`, which a LeftHandSideExpression
+// head reads only as a name (`@await class C {}` outside [Await]; tsc rejects `@await` inside it), so
+// it is a name head beside the token, with the same tails. Below the head an `await` is the operator
+// as anywhere (`async function f() { @[await x] class C {} }`).
+const unaryStarts = ['!', '~', '+', '-', 'typeof', 'void', 'delete', '++', '--', '<', 'await'];
 const DecoratorExpr = rule(() => [
-  [Decorator, many(alt(
+  [alt(Decorator, ['@', not(not('await')), notReservedExpr, Ident]), many(alt(
     ['(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'],                          // call: (args)
     [...typeArgsInExpr(), '(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'],     // typed call: <T>(args)
     '!',                                                  // non-null assertion
@@ -1280,7 +1283,7 @@ export default defineGrammar({
   // The ECMAScript operator-precedence ladder is shared, owned by javascript.ts.
   // `await` is no operator in a decorator's expression (tsc reads a LeftHandSideExpression there:
   // `@await class C {}` is the name `await`, `async function f() { @await class C {} }` has no parse).
-  prec: ecmaPrecWith(when('~decorator', 'await')),
+  prec: ecmaPrec,
   // TS adds the type-rhs LEDs at the relational level (mirrors tsc: `as`/`satisfies`
   // participate in the binary-operator chain at relational precedence).
   ledPrec: [...jsLedPrecs, { connector: 'as', sameAs: '<' }, { connector: 'satisfies', sameAs: '<' }],
