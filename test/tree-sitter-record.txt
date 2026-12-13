@@ -125,8 +125,6 @@ javascript | test262 | rejects | unclassified | test/language/line-terminators/b
 javascript | test262 | rejects | unclassified | test/language/line-terminators/between-tokens-ps.js
 javascript | test262 | rejects | unclassified | test/language/line-terminators/comment-single-ls.js
 javascript | test262 | rejects | unclassified | test/language/line-terminators/comment-single-ps.js
-javascript | test262 | rejects | unclassified | test/language/literals/numeric/numeric-separators/numeric-separator-literal-dil-dot-nsl-ep-err.js
-javascript | test262 | rejects | unclassified | test/language/literals/numeric/numeric-separators/numeric-separator-literal-dil-dot-nsl-err.js
 javascript | test262 | rejects | unclassified | test/language/literals/regexp/early-err-arithmetic-modifiers-other-code-point-non-display-1.js
 javascript | test262 | rejects | unclassified | test/language/literals/regexp/early-err-arithmetic-modifiers-reverse-other-code-point-non-display-1.js
 javascript | test262 | rejects | unclassified | test/language/literals/regexp/early-err-modifiers-other-code-point-non-display-1.js
@@ -186,8 +184,8 @@ javascript | test262 | rejects | unclassified | test/language/white-space/after-
 javascript | test262 | rejects | unclassified | test/language/white-space/after-regular-expression-literal-three-per-em-space.js
 javascript | test262 | rejects | unclassified | test/language/white-space/after-regular-expression-literal-zwnbsp.js
 javascript | test262 | rejects | unclassified | test/language/white-space/between-nbsp.js
-javascript | test262 | spans | other | files 30
-javascript | test262 | spans | totals | span-equal 22628 of 22658, interpreter spans missing 14, extra tree-sitter spans 29
+javascript | test262 | spans | other | files 29
+javascript | test262 | spans | totals | span-equal 22628 of 22657, interpreter spans missing 13, extra tree-sitter spans 29
 javascriptreact | line breaks | rejects | unclassified | "function f() { return\n/a/ }"
 javascriptreact | lookaheads | accepts | unclassified | "try {}"
 javascriptreact | lookaheads | accepts | unclassified | "x = () => {}.x;"
