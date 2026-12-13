@@ -68,12 +68,14 @@ const TypeofRef = rule($ => [
 // The Decorator token (`@a`: `@` and one name; javascript.ts) is a name head; it takes no reserved
 // word and no context word, so every other head is `@` and the expression. After the token come the
 // same tails, written out: a token read outside Expr cannot be its operand.
-// What begins a UnaryExpression and no LeftHandSideExpression: the prefix operators (`aboveLevel` caps only the
-// leds), and the `<` of a type assertion or a JSX element; and `await`, which a LeftHandSideExpression
+// The read above the postfix level begins with no prefix operator (`@!x`, `@++x`, `@await x`) and no
+// type assertion `@<T>x` (aboveLevel: a level read refuses them). Two heads tsc's
+// LeftHandSideExpression lacks are left out here: a JSX element `@<a/>` (tsc reads JSX below the
+// LeftHandSideExpression, at the unary level) and the name `await`, which a LeftHandSideExpression
 // head reads only as a name (`@await class C {}` outside [Await]; tsc rejects `@await` inside it), so
 // it is a name head beside the token, with the same tails. Below the head an `await` is the operator
 // as anywhere (`async function f() { @[await x] class C {} }`).
-const unaryStarts = ['!', '~', '+', '-', 'typeof', 'void', 'delete', '++', '--', '<', 'await'];
+const notLhsHeads = ['<', 'await'];
 const DecoratorExpr = rule(() => [
   [alt(Decorator, ['@', not(not('await')), notReservedExpr, Ident]), many(alt(
     ['(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'],                          // call: (args)
@@ -84,7 +86,7 @@ const DecoratorExpr = rule(() => [
     ['?.', alt(Ident, PrivateField, ['(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'], bracketIndex(Expr, inCtx))],
     Template,                                             // tagged template: @x`…`
   ))],
-  ['@', not(alt(...unaryStarts)), ctx({ decorator: true }, aboveLevel('++', Expr))],
+  ['@', not(alt(...notLhsHeads)), ctx({ decorator: true }, aboveLevel('++', Expr))],
 ]);
 
 // ── Types ──

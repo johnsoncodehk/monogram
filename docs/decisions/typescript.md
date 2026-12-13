@@ -218,7 +218,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <Regex>: one token: committed to regex (#9)
   - <PrivateField>: one token: committed to privateField (#24)
   - <$templateMiddle>, <$templateTail>, punctuation: no candidate, the list fails
-  - two tokens (SECOND): asyncArrow (#17) only before '('|'<'; arrow (#18) only before ')'|'...'|'>'|'@'|'['|'abstract'|…18; asyncArrowIdentifier (#19) only before Ident; arrowIdentifier (#20) only before '=>'
+  - two tokens (SECOND): asyncArrow (#17) only before '('|'<'; arrow (#18) only before ')'|'...'|'>'|'@'|'['|'abstract'|…18; asyncArrowIdentifier (#19) only before Ident; arrowIdentifier (#20) only before '=>'; lt (#35) only before '!'|'&'|'('|'*'|'-'|'<'|…29
   - longest match: a candidate frame (a mark per new best) at `@`, `async`, `class`, `function`, `new`, the keys above where an `unless` candidate admits the token, every token of a kind no case names, over ident (#5), template (#8), prefixOp (#10), newDotTarget (#11), construct (#12), new_ (#13) and 14 more
 - Expr LED (11 connectors, 39 binary operators):
   - `<`: by attempt, in order: led_lt, led_lt2 then the binary operator (takes a builder checkpoint: led_lt: it can fail after `sep(Type, ',')`; led_lt2: it can fail after `sep(Type, ',')`)

@@ -238,8 +238,18 @@ every operand position (Python's, [`python.ts`](../python.ts); fixture
 
   ```ts
   const forLeft = field('left', aboveLevel('++', Expr));
-  // for (a.b of c), for (f() in o): parse.   for (x++ of y), for (a + b in c): no parse.
+  // for (a.b of c), for (f() in o): parse.   for (x++ of y), for (a + b in c), for (!x in y), for (++x of y): no parse.
   ```
+
+  A read at a level (`atLevel` or `aboveLevel`) reads the expression OF that level, so it also
+  begins only with what binds at least as tight: a prefix operator whose operand is read below the
+  read's binding power, or a NUD arm ending in an operand of the rule read there (the type
+  assertion `['<', Type, '>', atLevel('!', $)]`), does not begin it (`aboveLevel('++', Expr)`
+  begins with no `!x`, `typeof x`, `++x`, `await x`, `<T>x`). An operator's own operand keeps the
+  plain reading (a prefix binds at any operand position: `2 ** -1`). Every engine reads this as a
+  level cap per such arm (grammar-analysis `levelCaps`: the least level read above its operand's
+  binding power; the arm is a candidate only below it); a grammar in which an operator's operand is
+  read at or above such a cap is refused by name, since one binding power would need both readings.
 
   `op` must have a left operand (an infix or postfix operator, or a LED connector); a prefix-only
   operator has no level of its own to stand above and is refused by name. Every consumer reads it

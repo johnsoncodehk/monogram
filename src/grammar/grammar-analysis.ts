@@ -559,10 +559,15 @@ export function analyzeGrammar(grammar: Grammar) {
   const prattRules = new Set<string>();
   for (const rule of grammar.rules) if (hasMarker(rule.body) || ruleLadders.has(rule.name)) prattRules.add(rule.name);
   // atLevel reads a Pratt rule at a binding power: refuse it on anything else, by name.
+  // levelReads: each Pratt rule's level-read binding powers (the level caps below).
+  const levelReads = new Map<string, Set<number>>();
   const checkAtLevel = (e: RuleExpr, inRule: string): void => {
     if (e.type === 'group' && e.atLevel !== undefined) {
       if (e.body.type !== 'ref' || !prattRules.has(e.body.name)) throw new Error(`atLevel('${e.atLevel}', …) in rule ${inRule}: its body must be a reference to a Pratt rule`);
-      atLevelBp(e);   // the operator resolves, or this throws naming it
+      const bp = atLevelBp(e)!;   // the operator resolves, or this throws naming it
+      let s = levelReads.get(e.body.name);
+      if (s === undefined) levelReads.set(e.body.name, s = new Set());
+      s.add(bp);
     }
     if (e.type === 'seq' || e.type === 'alt') for (const i of e.items) checkAtLevel(i, inRule);
     else if (e.type === 'quantifier' || e.type === 'group' || e.type === 'not') checkAtLevel(e.body, inRule);
@@ -739,6 +744,53 @@ export function analyzeGrammar(grammar: Grammar) {
   for (const rule of grammar.rules) {
     if (prattRules.has(rule.name)) prattClassified.set(rule.name, classifyAlts(rule));
     else if (leftRecSet.has(rule.name)) leftRecClassified.set(rule.name, classifyLeftRec(rule));
+  }
+
+  // ── Level caps ──
+  // A level read (atLevel / aboveLevel) of a Pratt rule at bp F reads the expression OF THAT LEVEL:
+  // besides the leds, a prefix operator, or a NUD arm ending in an operand of the rule read at bp b
+  // (`['<', Type, '>', atLevel('!', $)]`, a rule-ladder connector's arm, a bare trailing `$`: b 0),
+  // begins it only where it binds at least as tight, F <= b (`aboveLevel('++', Expr)`, ECMAScript's
+  // LeftHandSideExpression, begins with no `!x`, `++x`, `await x`, `<T>x`). An OPERATOR's operand
+  // keeps the Pratt reading, a prefix binding at any operand position (Python's `2 ** -1`, JavaScript's
+  // `++!x` reaching the target check), so the refusal belongs to the read, not to the operator. Every
+  // engine reads it as one number per such arm, its LEVEL CAP: the least level read F > b; the arm is a
+  // candidate only while minBp < cap, as a capExpr arm is. That is the read's rule exactly while no
+  // other read of the rule (a plain call at 0, an operator's operand, a chain or ladder-NUD operand)
+  // reaches the cap; a grammar where one does is refused here, by name (one bp, two readings).
+  // levelCaps: per rule, the prefix operators' caps (by operator) and the NUD arms' (by arm).
+  const levelCaps = new Map<string, { prefix: Map<string, number>; nuds: Map<RuleExpr, number> }>();
+  for (const [name, reads] of levelReads) {
+    const L = ladderOf(name);
+    const Fs = [...reads].sort((x, y) => x - y);
+    const operandBps = [0, ...[...L.opTable.values()].filter((o) => o.position === 'infix').map((o) => o.rbp), ...[...L.prefixOps.values()].map((o) => o.rbp),
+      ...[...L.ledPrecByConnector.values()].flatMap((lp) => (lp.rhsBp === null ? [] : [lp.rhsBp])), ...L.nudOperandBp.values()];
+    const capOf = (b: number, what: string): number | null => {
+      const cap = Fs.find((F) => F > b);
+      if (cap === undefined) return null;
+      const m = operandBps.find((x) => x >= cap);
+      if (m !== undefined) throw new Error(`rule ${name}: ${what} has a level cap ${cap} (a level read refuses it there) but an operand of the rule is read at ${m}, where an operator's operand takes it: one binding power cannot hold both readings`);
+      return cap;
+    };
+    const caps = { prefix: new Map<string, number>(), nuds: new Map<RuleExpr, number>() };
+    for (const [op, info] of L.prefixOps) {
+      if (info.capBp !== undefined) continue;   // a capped prefix is capped at every position
+      const cap = capOf(info.rbp, `prefix operator ${JSON.stringify(op)}`);
+      if (cap !== null) caps.prefix.set(op, cap);
+    }
+    for (const nud of prattClassified.get(name)!.nuds) {
+      if (L.nudCapOf(nud) !== null) continue;
+      const items = nud.type === 'seq' ? nud.items : [nud];
+      const first = items[0], last = items[items.length - 1];
+      if (first?.type === 'prefix') continue;   // the prefix operators' arm: by operator, above
+      const b = first?.type === 'literal' && L.nudOperandBp.has(first.value) ? L.nudOperandBp.get(first.value)!
+        : last?.type === 'group' && last.atLevel !== undefined && last.body.type === 'ref' && last.body.name === name ? atLevelBp(last)!
+        : last?.type === 'ref' && last.name === name && items.length > 1 ? 0 : null;
+      if (b === null) continue;
+      const cap = capOf(b, `a NUD arm ending in its operand (bp ${b})`);
+      if (cap !== null) caps.nuds.set(nud, cap);
+    }
+    if (caps.prefix.size > 0 || caps.nuds.size > 0) levelCaps.set(name, caps);
   }
   // A commit point (RuleExpr.cut) is implemented for a Pratt rule's NUD arms only: an rd rule's
   // alternatives, a left-recursive rule's atoms and a led would each need it in every engine's list
@@ -1019,7 +1071,7 @@ export function analyzeGrammar(grammar: Grammar) {
 
   return {
     tokenNames,
-    grammarLadder, ladderOf, atLevelBp,
+    grammarLadder, ladderOf, atLevelBp, levelCaps,
     prattRules, classifyAlts, classifyLeftRec,
     nullableRules, exprNullable, leftRuleRefs, altsOf, itemsOf,
     isLeftRecursive, leftCorner, residualCorner, cornerCycle,
