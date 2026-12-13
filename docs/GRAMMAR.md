@@ -161,6 +161,40 @@ bracketed forms, the prefix-operator arm, arrow-like capped forms). Its continua
 and the first that matches is taken. An inline `alt(...)` inside an alternative is ordered
 choice too: the first branch that matches.
 
+## Commit points
+
+Longest match tries every alternative, so a failed one costs nothing: another can still win. A
+language's own parser sometimes decides earlier and never goes back: once it has seen enough of a
+construct it COMMITS to it, and a later mismatch is an error, not a different reading. `cut(...ahead)`
+in an arm says where: once the arm has matched up to the cut and the `ahead` items follow (a test of
+literals, tokens and `sameLine` that consumes nothing; `cut()` tests nothing), the arm is the choice.
+Its match is the choice's match, with no other alternative compared, and its later failure fails the
+choice:
+
+```ts
+// tsc commits to an arrow function at `async ( ...` where an assignment expression starts
+arm('asyncArrow', capExpr('?', 'async', sameLine, cut('(', '...'), opt(TypeParams), '(', sep(Param, ','), ')', '=>', Body)),
+// async(...a) => a: an arrow.   x = async(...a);  f(async(...a));: no parse ('=>' expected).
+// a + async(...a), !async(...a), new async(...a), async<T>(...a): calls (the arm is capped out, or no cut).
+```
+
+Exactly: at a choice, an arm with a cut COMMITS where it is a candidate (its cap admits the binding
+power, for a `capExpr` arm) and its items before the cut, then `ahead`, match there (as a lookahead).
+Then that arm alone is run; elsewhere every arm, this one included, is an ordinary candidate, and it
+cannot reach its cut, since an arm's own items never retry an option or a branch. With several cut
+arms the earliest-declared one that commits is the choice. The cut changes nothing else: a binding
+power reaches it only through the arm's cap, the packrat memo's key is unchanged (the test reads only
+the arm's own items and `ahead`), and an incremental parse reuses a node only where every token its
+test examined is unchanged, as for any lookahead. Total parsing makes the same choice, so its repairs
+are made inside the committed arm and a tree without diagnostics is one the strict parse accepts.
+
+The cut stands in the arm's own sequence, through `capExpr`, `ctx`, `when` and `field`, in a Pratt
+rule's NUD arm; anywhere else (inside `opt`, `many`, `sep`, `alt` or `not`, in an rd rule's
+alternative, a left-recursive rule's atom or a led, after the rule's own operand) the grammar is
+refused by name. The derived grammars (tree-sitter, TextMate, Monarch) and every shape read the arm
+without it: a highlighter keeps reading `async(...a);` as a call, an over-acceptance like a
+`treeSitterRelax`. A grammar without a cut emits exactly the parsers it emitted before.
+
 ## Operator levels beyond binary and unary
 
 Two declarations let one expression rule carry a ladder whose levels are not all reachable from
