@@ -1515,8 +1515,13 @@ export const CASES: Case[] = [
       'x = <a x=<b/> />;', 'x = <a x=<></> y="1"/>;', 'x = <a x=<b<U> y=<c/>>t</b>>u</a>;',
       // a spread child takes its operand; an empty container no `...` (JSXChildExpression)
       'x = <a>{...b}{}</a>;',
+      // a parenthesis that is no parameter list, or an element, then `{`: no arrow (tsc alike)
+      '(a.b)\n{}', 'a + (b)\n{}', 'x = async\n(a)\n{}', 'x = <T>(a)</T>\n{}',
     ],
-    reject: ['a.<T>(x);', 'x = a?.<b/>;', 'x = <a>=></a>;', 'x = <a b.c="1" />;', 'x = <a x=<b />;', 'x = <a>}</a>;', 'x = <a>></a>;', 'x = <b>{x}</b>\n/re/.test(y);', 'x = <a/>\n<b/>;', 'x = <a>;', 'x = </a>;',
+    reject: [
+      // a parameter list then `{` commits to an arrow: '=>' expected (tsc's parser, TSX)
+      '(a)\n{}', 'x = (a, b)\n{ a; }', '<T,>(a)\n{}', 'async (a)\n{}', 'x = async <T,>(a)\n{}',
+      'a.<T>(x);', 'x = a?.<b/>;', 'x = <a>=></a>;', 'x = <a b.c="1" />;', 'x = <a x=<b />;', 'x = <a>}</a>;', 'x = <a>></a>;', 'x = <b>{x}</b>\n/re/.test(y);', 'x = <a/>\n<b/>;', 'x = <a>;', 'x = </a>;',
       // lexer errors: at the last character, inside a template hole inside an element hole, inside
       // an undecided type-parameter signature, and inside one nested in another (the outer's verdict)
       'x = <a/>;#', 'x = <a>{`${<b>{`${"}`}</b>}`}</a>;', 'f = <T,>(x: #', 'f = <T,>(x: <U,>(#', 'f = <T,>(x: <U,>(y: `${#',
