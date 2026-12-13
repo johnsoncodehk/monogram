@@ -1,11 +1,11 @@
 {
  "typescript": {
   "ts": 364697,
-  "ts+recovery": 483956,
+  "ts+recovery": 484106,
   "go": 602470,
-  "go+recovery": 769392,
-  "rust": 491560,
-  "rust+recovery": 652571
+  "go+recovery": 769658,
+  "rust": 491605,
+  "rust+recovery": 652852
  },
  "javascript": {
   "ts": 275063,
@@ -17,11 +17,11 @@
  },
  "typescriptreact": {
   "ts": 398305,
-  "ts+recovery": 520337,
+  "ts+recovery": 520487,
   "go": 639150,
-  "go+recovery": 809549,
-  "rust": 529220,
-  "rust+recovery": 693748
+  "go+recovery": 809815,
+  "rust": 529265,
+  "rust+recovery": 694029
  },
  "javascriptreact": {
   "ts": 291013,
