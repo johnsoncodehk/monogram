@@ -804,7 +804,7 @@ export const tscExprShape = defineShape(typescript, {
       led_satisfies: node('SatisfiesExpression', { expression: child('left'), type: child('type') }),
       lt: node('TypeAssertionExpression', { type: child('type'), expression: child('expr') }),
       import_: branch('form', {
-        call: node('CallExpression', { expression: token('ImportKeyword', 'importKeyword'), arguments: list(child('source')) }),
+        call: node('CallExpression', { expression: token('ImportKeyword', 'importKeyword'), arguments: child('expr') }),
         meta: node('MetaProperty', { keywordToken: c('ImportKeyword'), name: idOf('metaKeyword', text('metaKeyword')) }),
         // `import<T>(x)` is not mapped: `import<T>` (ExpressionWithTypeArguments) and `import<T>()` (a call) differ only by the
         // parentheses, which the grammar leaves unnamed, so a form with no argument cannot be told apart.

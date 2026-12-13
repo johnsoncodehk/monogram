@@ -408,16 +408,12 @@ export const forStatement = ($: Element, ForHead: Element, ForAwaitHead: Element
 // expression's arm alone, never also an identifier (no tie for declaration order to decide) and
 // never an arrow's parameter (`true => 1`, `this => 1`, `super => 1`). `undefined` is no reserved
 // word: an ordinary identifier. It also refuses the context's operator words (IdentifierReference
-// `[~Await] await`, `[~Yield] yield`: ctxReservedWords). TypeScript's guard leaves `import` out: `import` with no or a spread
-// argument (`import()`, `import(...a)`) is read through this fallback, as tsc's parser does in
-// files it accepts. Owed: that `import` is tsc-parser tolerance, not the productions.
+// `[~Await] await`, `[~Yield] yield`: ctxReservedWords). Both grammars share it: `import` is an
+// expression only through its own arm (JavaScript's ImportCall and `import.meta`; TypeScript's what
+// tsc's parser reads after `import`), so `import;`, `x = import` and `import => 1` have no parse.
 // The words an identifier is not where the context makes them operators.
 export const ctxReservedWords = [when('+await', 'await'), when('+yield', 'yield')];
-export const notReservedExpr = not(alt(...reservedWords.filter((w) => w !== 'import'), ...ctxReservedWords));
-// JavaScript's: `import` is an expression only as ImportCall and `import.meta` (13.3.10
-// `ImportCall : import ( AssignmentExpression ,opt ) | import ( AssignmentExpression ,
-// AssignmentExpression ,opt )`), so `import()`, `import(a, b, c)` and `import(...a)` have no parse.
-const notReservedJsExpr = not(alt(...reservedWords, ...ctxReservedWords));
+export const notReservedExpr = not(alt(...reservedWords, ...ctxReservedWords));
 // JavaScript's BindingIdentifier (14.1 / 13.1): `Identifier | yield | await`, where `yield` is none
 // under [Yield] and `await` none under [Await] (the static semantics of the [Yield] / [Await]
 // parameters, `[~Yield] yield` as IdentifierReference reads them): the same guard as the
@@ -426,8 +422,8 @@ const notReservedJsExpr = not(alt(...reservedWords, ...ctxReservedWords));
 // the words stay names. A function EXPRESSION's own name is read in that function's context
 // (`function* BindingIdentifier[+Yield, ~Await]`, fnArms' ownNameCtx), a declaration's in the
 // enclosing one (`function BindingIdentifier[?Yield, ?Await]`).
-const jsBindingIdentifier = [notReservedJsExpr, Ident];
-const jsBindingName = [notReservedJsExpr, field('name', Ident)];
+const jsBindingIdentifier = [notReservedExpr, Ident];
+const jsBindingName = [notReservedExpr, field('name', Ident)];
 
 // A computed member's index (13.3 `MemberExpression : MemberExpression [ Expression ]`, `SuperProperty
 // : super [ Expression ]`, `OptionalChain : ?. [ Expression ]`): an Expression, so a comma list
@@ -502,7 +498,7 @@ const jsPrec = ecmaPrecWith(when('~syncFn', 'await'));
 // `DecoratorParenthesizedExpression : ( Expression )`. The head is the Decorator token (`@a`), or a
 // `@` and an Ident when trivia separates them (`@ a`); the dotted segments are tokens of their own
 // (`@a . b`, `@a.℘`; `@a.` has no parse).
-const decoratorHead = alt(Decorator, ['@', notReservedJsExpr, Ident]);
+const decoratorHead = alt(Decorator, ['@', notReservedExpr, Ident]);
 const DecoratorExpr = rule(() => [
   ['@', '(', inCtx(Expr, many(',', Expr)), ')'],   // @(expr)
   [decoratorHead, many('.', alt(Ident, PrivateField)), opt('(', inCtx(sep(Expr, ',')), ')')],   // @dec | @a.b.#c | @dec(args)
@@ -534,7 +530,7 @@ const Prop = rule(() => {
     // The name is an IdentifierReference (13.2.5 `PropertyDefinition : IdentifierReference`), so
     // the context's operator words are not one either: `({ yield })` in a generator, `({ await })`
     // in an async body or a static block have no parse.
-    arm('shorthand', notReservedJsExpr, field('name', Ident), field('initializer', alt(arm('assign', '=', field('value', Expr)), arm('none')))),
+    arm('shorthand', notReservedExpr, field('name', Ident), field('initializer', alt(arm('assign', '=', field('value', Expr)), arm('none')))),
   ];
 });
 
@@ -606,7 +602,7 @@ const ClassHeritage = rule($ => classHeritageArms($, Expr, NewTarget,
   ['class', opt(...jsBindingName), opt('extends', field('superClass', $)), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}')]));
 
 const NewTarget = rule($ => newTargetArms($, Expr, opt('(', sep(Expr, ','), ')'),
-  { identGuard: notReservedJsExpr, Prop, fnExprArms: fnArms([opt(...jsBindingName)], Block, true), literals: [LegacyNumber] }));
+  { identGuard: notReservedExpr, Prop, fnExprArms: fnArms([opt(...jsBindingName)], Block, true), literals: [LegacyNumber] }));
 
 const Expression = rule(() => [commaList(Expr)]);
 
@@ -619,7 +615,7 @@ const Expr = rule($ => [
   [field('superKeyword', 'super'), alt(['(', inCtx(sep($, ',')), ')'], ['.', alt(Ident, PrivateField)], bracketIndex($))],
   // A standalone identifier expression (IdentifierReference): never a reserved word (see
   // notReservedExpr), so `catch(x){}` with no `try`, `void ;` and `throw ;` are no expression.
-  [notReservedJsExpr, Ident],
+  [notReservedExpr, Ident],
   Number_,
   String_,
   cooked(Template),   // an untagged template: a cooked value; the tagged forms (`$ Template`) are bare references
@@ -677,8 +673,8 @@ const Expr = rule($ => [
   // async arrow with a BARE parameter: `async err => …` (ES2017). `async` and the
   // parameter must share a line (`async\nx => …` is `async;` then a plain arrow —
   // the spec's [no LineTerminator here] between async and the binding identifier).
-  arm('asyncArrowIdentifier', capExpr('?', field('asyncKeyword', 'async'), sameLine, fnCtx.async(notReservedJsExpr, field('parameter', Ident)), field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
-  arm('arrowIdentifier', capExpr('?', notReservedJsExpr, field('parameter', Ident), field('arrow', '=>'), arrowBodyCtx.plain(field('body', conciseBody(Block, $))))),
+  arm('asyncArrowIdentifier', capExpr('?', field('asyncKeyword', 'async'), sameLine, fnCtx.async(notReservedExpr, field('parameter', Ident)), field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
+  arm('arrowIdentifier', capExpr('?', notReservedExpr, field('parameter', Ident), field('arrow', '=>'), arrowBodyCtx.plain(field('body', conciseBody(Block, $))))),
   // YieldExpression is an AssignmentExpression[+Yield] only: elsewhere `yield` is an identifier
   // (`iter = yield();` calls it; `yield * x = 1` multiplies, then fails as an assignment target).
   arm('yield_', capExpr('?', when('+yield', 'yield', alt(arm('star', sameLine, '*', $), arm('expr', opt(sameLine, $)))))),   // yield e | yield* e (delegate) | yield
@@ -839,11 +835,11 @@ const Statement = rule($ => [
   // A label is a LabelIdentifier (14.13: `Identifier | [~Yield] yield | [~Await] await`): no reserved
   // word and not the context's operator words (`yield:` in a generator, `await:` in an async body,
   // `break yield;` there).
-  ['break', opt(sameLine, notReservedJsExpr, field('label', Ident)), asi()],
-  ['continue', opt(sameLine, notReservedJsExpr, field('label', Ident)), asi()],
+  ['break', opt(sameLine, notReservedExpr, field('label', Ident)), asi()],
+  ['continue', opt(sameLine, notReservedExpr, field('label', Ident)), asi()],
   // TryStatement (14.15): a Catch, a Finally, or both, so `try {}` has no parse.
   ['try', field('body', Block), not(not(alt('catch', 'finally'))), opt('catch', opt('(', field('parameter', CatchParameter), ')'), field('handler', Block)), opt('finally', field('finalizer', Block))],
-  arm('labelled', notReservedJsExpr, field('label', Ident), ':', field('item', clause($))),   // LabelledItem; the label a LabelIdentifier
+  arm('labelled', notReservedExpr, field('label', Ident), ':', field('item', clause($))),   // LabelledItem; the label a LabelIdentifier
   arm('empty', ';'),
   ['debugger', asi()],
   // `with ( Expression ) Statement` (14.11): the object is an Expression, a comma list included.
