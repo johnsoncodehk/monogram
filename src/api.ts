@@ -826,6 +826,7 @@ interface GrammarConfig<R extends Record<string, RuleRef> = Record<string, RuleR
   assignTargets?: Record<string, AssignTargetContext>;   // declared assignment-target contexts (Grammar.assignTargets)
   composeGt?: true;       // the lexer scans `>` alone and the parser composes `>`-led operators (Grammar.composeGt)
   composeLt?: true;       // likewise for `<` and the `<`-led operators (Grammar.composeLt)
+  punctNotBefore?: Readonly<Record<string, TokenPattern>>;   // a punctuator not formed before a unit of a class (Grammar.punctNotBefore)
   rules: R;
   scopes?: Record<string, string[]>;
   // Highlight-only contextual scopes: token T (or literal L, such as a punctuation `':'`) carries
@@ -1010,7 +1011,7 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
   for (const inj of config.manifest?.injections ?? []) {
     for (const c of inj.contribute) if (typeof c === 'string' && !tokens.some((t) => t.name === c) && !rules.some((r) => r.name === c)) throw new Error(`injection ${inj.scopeName}: '${c}' is not a declared rule or token`);
   }
-  const grammar = { name: config.name, ...(config.displayName !== undefined ? { displayName: config.displayName } : {}), scopeName: config.scopeName, tokens, precs, ledPrecs: config.ledPrec, ...(config.params ? { params: config.params } : {}), ...(config.composeGt ? { composeGt: true as const } : {}), ...(config.composeLt ? { composeLt: true as const } : {}), ...(config.assignTargets ? { assignTargets: config.assignTargets } : {}), rules, entryRule, scopeOverrides, contextualScopes, markup: config.markup, elements: config.elements, ...(embeds ? { embeds } : {}), indent: config.indent, newline: config.newline, expressionRule: config.expression ? names.get(config.expression) : undefined, aliasScopes: config.aliasScopes, canonicalRepoNames: config.canonicalRepoNames, manifest: config.manifest, treeSitterConflicts: config.treeSitterConflicts, treeSitterContextualNames: config.treeSitterContextualNames };
+  const grammar = { name: config.name, ...(config.displayName !== undefined ? { displayName: config.displayName } : {}), scopeName: config.scopeName, tokens, precs, ledPrecs: config.ledPrec, ...(config.params ? { params: config.params } : {}), ...(config.composeGt ? { composeGt: true as const } : {}), ...(config.composeLt ? { composeLt: true as const } : {}), ...(config.punctNotBefore ? { punctNotBefore: config.punctNotBefore } : {}), ...(config.assignTargets ? { assignTargets: config.assignTargets } : {}), rules, entryRule, scopeOverrides, contextualScopes, markup: config.markup, elements: config.elements, ...(embeds ? { embeds } : {}), indent: config.indent, newline: config.newline, expressionRule: config.expression ? names.get(config.expression) : undefined, aliasScopes: config.aliasScopes, canonicalRepoNames: config.canonicalRepoNames, manifest: config.manifest, treeSitterConflicts: config.treeSitterConflicts, treeSitterContextualNames: config.treeSitterContextualNames };
 
   // A `templateStart` reads one token of a template, so it stands only where nothing is consumed:
   // inside a `not(…)`, or in a rule every reference to which is inside one or in another such rule.

@@ -38,7 +38,7 @@ import {
   Shebang, JSDoc, TripleSlash, LineComment, BlockComment,
   Ident, HexNumber, OctalNumber, BinaryNumber, BigInt_,
   Number_, String_, Template, Regex_, Decorator, PrivateField,
-  notReserved, notReservedExpr, bindingIdentifier, bindingName, asi, expressionStatement, commaList, conciseBody, classHeritageArms, newTargetArms, spreadableBy, ecmaPrec, jsLedPrecs, jsScopes, jsBaseCanonical,
+  notReserved, notReservedExpr, bindingIdentifier, bindingName, asi, expressionStatement, commaList, conciseBody, classHeritageArms, newTargetArms, spreadableBy, ecmaPrec, ecmaPunctNotBefore, jsLedPrecs, jsScopes, jsBaseCanonical,
   forBindingArms, forHeadArms, forAwaitHeadArms, forStatement,
   memberStart, memberAhead, memberWordRules, memberWord, exportDeclaration, variableDeclaration, moduleSpecifier, bracketIndex,
   jsParams, fnEqs, fnCtx, arrowBodyCtx, inCtx as inKeepCtx, noInCtx,
@@ -1274,6 +1274,7 @@ export default defineGrammar({
   // so `<<`, `<=`, `<<=` are composed by the parser from single `<` tokens too (the split tsc's
   // reScanLessThanToken makes).
   composeLt: true,
+  punctNotBefore: ecmaPunctNotBefore,
 
   tokens: {
     // Comments must come before Regex_ to avoid /** ... */ being matched as regex
