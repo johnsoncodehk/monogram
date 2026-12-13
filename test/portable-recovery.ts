@@ -161,7 +161,15 @@ const RECOVERY_SINGLE_RECORD: Record<string, [number, number]> = {
 // the denominator; typescript, go and rust alike.
 // javascript 370/581 -> 372/582 (the merge of land/spread-positions with land/test262-for-in-of-initializer: each moved
 // it alone, 372/581 -> 374/582 and 372/581 -> 370/581; together 372/582, CI 49042802353, typescript, go and rust alike).
-  javascript: [372, 582], typescript: [846, 1342], calc: [25, 29], cappedcalc: [20, 20], envspec: [11, 15], envtpl: [4, 6],
+// javascript 372/582 -> 388/600, typescript 846/1342 -> 846/1346 (land/test262-switch-optchain-import: a switch clause
+// owns its statements, `?.[ Expression ]`, typescript's `import` an expression only before `(` `<` `.`). javascript: the
+// two new accept rows (`switch (v) { case 0: default: }`, `a?.[0, 1];`) redraw the mutants; a rise. typescript: the
+// same draw (2862 mutants; the six new typescript accept rows are held, test/portable-cases.ts); no one-token mutant
+// lost SINGLE (846 both); the share falls 63.04% -> 62.85% only through the denominator: four mutants that parsed
+// through the old `import` identifier are rejected now, as tsc's parser rejects them, and their repair is not one
+// token: `import  = m;`, `import  = require;`, `import  = require("x")\n(g);` (the name deleted: `unexpected 'import'`)
+// and `…; import ;` (the specifier deleted) (lane job 49050936955, typescript, go and rust alike).
+  javascript: [388, 600], typescript: [846, 1346], calc: [25, 29], cappedcalc: [20, 20], envspec: [11, 15], envtpl: [4, 6],
 // vuetpl 10/34 -> 10/35 (land/directive-modifier-bracket: a modifier is one token after an inner `.`): the new accept
 // rows redraw the mutants: one more one-token mutant, the SINGLE count the same (typescript, go and rust alike).
 // vuetpl 10/35 -> 16/56, vuesfc 2/10 -> 4/15 (land/inert-portable: the fixtures declare `v-pre`, test/inert-cases.ts): the
