@@ -15,7 +15,8 @@ export function candMemoFns(ir: Pick<ParserIR, 'rules'>): Fn[] {
   return [CM.cfmOpen({ rebind }), CM.cfmIn(), CM.cfmHit(), CM.cfmEnd(), CM.cfmNo({ rebind }), ...(rebind ? [CM.cfmCapOpen(), CM.cfmCapClose()] : []), ...CFM_EXTERNS];
 }
 export const CFM_ENGINE_FIELDS = CM.ENGINE_FIELDS;
-// The family's methods for one engine (each target prints the storage itself).
-export function emitCandMemoFamily(L: Lowering, ir: Pick<ParserIR, 'rules'>): string {
-  return printFns(L, candMemoFns(ir), [], [], [], (f) => f.method === true, false, CM.ENGINE_FIELDS);
+// The family's methods for one engine (each target prints the storage itself). `own`: methods the
+// target prints in its own spelling of the same body (a fact of its compiler, said where it does).
+export function emitCandMemoFamily(L: Lowering, ir: Pick<ParserIR, 'rules'>, own: readonly string[] = []): string {
+  return printFns(L, candMemoFns(ir), [], [], [], (f) => f.method === true && !own.includes(f.name), false, CM.ENGINE_FIELDS);
 }

@@ -2736,7 +2736,21 @@ func (p *cursor) cfmRPut(r, f, v int) {
 func (p *cursor) cfmClear() { for i := range p.cfb { p.cfb[i] = -1 } }
 func (p *cursor) cfmCtx() int { return ${hasCtxSteps(ir) ? 'int(p.ctx)' : '0'} }
 func (p *cursor) cfmBud() int { return p.bud }
-${emitCandMemoFamily(goLoweringFor('p', 'cursor'), ir)}`;
+// cfmIn and cfmEnd (candmemo.algo.ts) in a spelling of the same bodies that Go inlines: as printed
+// from the shared source they cost 81 and 82 in Go's inliner (go 1.27 -gcflags=-m=2), over its budget
+// of 80, so every tried candidate paid two calls; a named result with one tuple assignment, and one
+// condition with max, cost 77 and 80.
+func (p *cursor) cfmIn(k int) (ml int) {
+	if p.pos < p.cfmHi && p.cfmHit(k) { return -1 }
+	ml, p.maxLook = p.maxLook, 0
+	return
+}
+func (p *cursor) cfmEnd(k int, s int, ml int, ok bool) bool {
+	if !ok && p.pos-s >= 8 { p.cfmNo(k, s) }
+	p.maxLook = max(ml, p.maxLook)
+	return ok
+}
+${emitCandMemoFamily(goLoweringFor('p', 'cursor'), ir, ['cfmIn', 'cfmEnd'])}`;
 }
 // The re-bind's part every engine form shares (rebind-family.ts): the cursor's position and token
 // read, its memo cleared, the context word, and rbBracket.
