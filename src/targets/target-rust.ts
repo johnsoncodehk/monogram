@@ -2468,7 +2468,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
                 None => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); }
             }`}
         }`, nudFailRs),
-    get commitFail() { return nudFailRs(); },
+    get commitFail() { return `{ ${nudFailRs()} }`; },   // a block, as every other spelling of it: a commit point's statement prints it after its condition
     nudEnd: '    }',
     commitSw: commitSwRs,
     led: {
