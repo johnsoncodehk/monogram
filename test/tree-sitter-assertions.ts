@@ -100,11 +100,15 @@ const RENDERED: AssertionClass[] = ['lowered', 'reserved-set'];
 // tail each needs (`not(alt(['super', not(alt('(', '.'))], ['import', not(…)]))`) reads past one token
 // (lookahead +1); and the three `not(not('@' | Decorator | …))` follower tests after a decorator run are
 // vacuous now that no decorator begins with `@new` (lookahead1 -3, vacuous +3 ts / tsx).
+// A TypeScript decorator is `@` and tsc's LeftHandSideExpression in a [Decorator] context: the `@ word` head's
+// reserved-word guard (reserved-set -1) and its `super` / `import` guard (lookahead -1) go; the head's one-token
+// test that no unary operator or `<` begins it comes (lookahead1 +1 ts / tsx). Its `await` name head (`@await!.x`
+// outside [Await]) is `@`, the word as a lookahead (lowered +1) and the context-word guard (reserved-set +1).
 const PINNED: Record<string, Partial<Record<AssertionClass, number>>> = {
   javascript:      { lowered: 71,  vacuous: 4,  'reserved-set': 52, scanner: 0,  reserved: 0, lookahead1: 19, lookahead: 4 },
-  typescript:      { lowered: 162, vacuous: 63, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 80, lookahead: 66, 'left-context': 2 },
+  typescript:      { lowered: 163, vacuous: 63, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 81, lookahead: 65, 'left-context': 2 },
   javascriptreact: { lowered: 73,  vacuous: 4,  'reserved-set': 52, scanner: 0,  reserved: 0, lookahead1: 19, lookahead: 4 },
-  typescriptreact: { lowered: 164, vacuous: 63, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 80, lookahead: 66, 'left-context': 2 },
+  typescriptreact: { lowered: 165, vacuous: 63, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 81, lookahead: 65, 'left-context': 2 },
   yaml:            { lowered: 1,  scanner: 16, lookahead1: 6 },
 };
 
