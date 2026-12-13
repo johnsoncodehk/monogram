@@ -56,6 +56,9 @@ const TypeofRef = rule($ => [
 
 // ── Decorators ──
 
+// The names a MetaProperty takes after `import.` (`import.meta`, `import.defer`; the checker rejects other names).
+const importMetaName = () => alt('meta', 'defer', 'source', Ident);
+
 // A decorator is `@` and then tsc's parseDecoratorExpression: a name (any IdentifierName word: tsc
 // reads a primary expression) or a parenthesized expression, and then the tails of a
 // LeftHandSideExpression. The head is the Decorator token (`@a`: `@` and one IdentifierName), or `@`
@@ -64,9 +67,17 @@ const TypeofRef = rule($ => [
 // deliberately EXCLUDED — TS's decorator grammar omits it precisely so a computed class
 // member after a decorator (`@dec ["m"]() {}`, `@dec [field] = 1`) is not swallowed as
 // `@dec[...]` (tsc rejects a real `@arr[0]` decorator). `many` so a whole chain is allowed.
+// The Decorator token takes no reserved word (javascript.ts), so a head that is one (`@this`, `@import.meta`)
+// is `@` and the word, read here as tsc's parsePrimaryExpression reads it: `this`, `null`, `true`,
+// `false`; `super` and `import` only with the tail each needs (`@super.x`, `@import("m")`, `@import.meta`,
+// `@import<T>()`; `@import`, `@super`, `@import<T>` alone have no parse); any other reserved word begins no decorator (`@class`, `@if`).
 const DecoratorExpr = rule(() => [
-  // Not `@new`: `new` is a reserved word, so it names no decorator; `@new …` is the NewExpression arm below.
-  [alt([not('@new'), Decorator], ['@', alt([notReservedExpr, Ident], ['(', inCtx(Expr, many(',', Expr)), ')'])]), many(alt(
+  [alt(Decorator, ['@', alt(
+    [notReservedExpr, Ident], 'this', 'null', 'true', 'false',
+    ['super', alt(['(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'], ['.', alt(Ident, PrivateField)])],
+    ['import', alt(['(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'], ['.', importMetaName()], [...typeArgsInExpr(), '(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'])],
+    ['(', inCtx(Expr, many(',', Expr)), ')'],
+  )]), many(alt(
     ['(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'],                          // call: (args)
     [...typeArgsInExpr(), '(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'],     // typed call: <T>(args)
     '!',                                                  // non-null assertion
@@ -77,9 +88,8 @@ const DecoratorExpr = rule(() => [
     ['?.', alt(Ident, PrivateField, ['(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'], bracketIndex(Expr))],   // `?.#y` is valid current ES (see Expr `?.` below)
     Template,                                             // tagged template: @x`…`
   ))],
-  // `@new x`: the decorator expression is a NewExpression. The lexer reads `@new` as ONE Decorator
-  // token (it cannot know `new` is reserved): the arm takes that token by its text, or `@` and `new`.
-  [alt('@new', ['@', 'new']), inCtx(NewTarget), opt('(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')')],
+  // `@new x`: the decorator expression is a NewExpression.
+  ['@', 'new', inCtx(NewTarget), opt('(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')')],
 ]);
 
 // ── Types ──
@@ -658,9 +668,9 @@ const Expr = rule($ => [
   [$, sameLine, 'satisfies', Type],
   // `import` is an expression only before `(`, `<` or `.` (tsc's parseMemberExpressionOrHigher): a call with
   // any argument list (`import()`, `import(...a)`, `import(a, b, c)`: the checker counts them), `import.`
-  // and any name (a MetaProperty: `import.meta`, `import.defer`; the checker rejects other names; a call
-  // after it is the call LED), `import<T>(args)` (instantiation-expression; checker rejects).
-  arm('import_', field('importKeyword', 'import'), field('form', alt(arm('call', '(', inCtx(sep(field('expr', spreadable($)), ',')), ')'), arm('meta', '.', field('metaKeyword', alt('meta', 'defer', 'source', Ident))), arm('typeArguments', ...typeArgsInExpr(), opt('(', inCtx(sep(field('expr', spreadable($)), ',')), ')'))))),
+  // and any name (a MetaProperty: importMetaName; a call after it is the call LED), `import<T>(args)`
+  // (instantiation-expression; checker rejects).
+  arm('import_', field('importKeyword', 'import'), field('form', alt(arm('call', '(', inCtx(sep(field('expr', spreadable($)), ',')), ')'), arm('meta', '.', field('metaKeyword', importMetaName())), arm('typeArguments', ...typeArgsInExpr(), opt('(', inCtx(sep(field('expr', spreadable($)), ',')), ')'))))),
   PrivateField,
   HexNumber, OctalNumber, BinaryNumber, BigInt_,
   ...tsFnArms([opt(...bindingName)], Block),

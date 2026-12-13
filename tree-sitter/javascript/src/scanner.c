@@ -1533,7 +1533,7 @@ static uint64_t zw_lit_tokens(int lit, int32_t c) {
       m |= (uint64_t)1 << 9;
       break;
     case 46:
-      if (c == 36 || (c >= 65 && c <= 90) || c == 92 || c == 95 || (c >= 97 && c <= 122)) m |= (uint64_t)1 << 10;
+      if ((c >= 0 && c <= 1114111) || c > 0xffff) m |= (uint64_t)1 << 10;
       break;
   }
   return m;
