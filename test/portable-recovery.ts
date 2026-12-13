@@ -154,7 +154,11 @@ const RECOVERY_SINGLE_RECORD: Record<string, [number, number]> = {
 // re-read as Annex B's branch: `for (var a = (, c in d) in e);` (`b` deleted) was `unexpected ','` alone, now `expected
 // 'in'`, `unexpected '='`, `unexpected ','`; `for (var a = as 1 in b);` (`as` inserted) was `expected '=>'` alone, now
 // `expected 'in'`, `unexpected '='`, `expected '=>'` (lane job 49023950285); typescript, go and rust alike.
-  javascript: [370, 581], typescript: [845, 1340], calc: [25, 29], cappedcalc: [20, 20], envspec: [11, 15], envtpl: [4, 6],
+// javascript 370 -> 374 / 581, typescript 845 -> 851 / 1340 (land/total-repair-free-is-strict: a recovering frame that
+// keeps no repair and whose outcome is not the native one takes the native outcome): the same mutants (the landing adds
+// reject rows only); a frame that a dropped repair had cut short or failed now takes its strict reading, and more
+// one-token mutants end with their one repair (lane job 49044954905); typescript, go and rust alike.
+  javascript: [374, 581], typescript: [851, 1340], calc: [25, 29], cappedcalc: [20, 20], envspec: [11, 15], envtpl: [4, 6],
 // vuetpl 10/34 -> 10/35 (land/directive-modifier-bracket: a modifier is one token after an inner `.`): the new accept
 // rows redraw the mutants: one more one-token mutant, the SINGLE count the same (typescript, go and rust alike).
 // vuetpl 10/35 -> 16/56, vuesfc 2/10 -> 4/15 (land/inert-portable: the fixtures declare `v-pre`, test/inert-cases.ts): the
