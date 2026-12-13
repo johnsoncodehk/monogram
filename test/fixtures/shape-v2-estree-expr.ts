@@ -51,7 +51,7 @@ const FUNCTION_BODIES: Record<string, Record<string, string>> = {
   Declaration: Object.fromEntries(FUNCTIONS.map((a) => [a, 'body'])),                                                                 // a nested declaration
   Decl: { exportDefault: 'body' },
   Statement: { if_: 'body', labelled: 'body' },                                                                                     // a plain function in an `if` clause (Annex B) or after a label                                        // declarations, `export default function`
-  Prop: Object.fromEntries(['accessor', 'asyncGeneratorMethod', 'asyncMethod', 'generatorMethod', 'method'].map((a) => [a, 'body'])),   // object methods / accessors
+  Prop: Object.fromEntries(['getter', 'setter', 'asyncGeneratorMethod', 'asyncMethod', 'generatorMethod', 'method'].map((a) => [a, 'body'])),   // object methods / accessors
   ClassMember: { member: 'body' },                                                                                              // constructor, methods, accessors
 };
 const prologue = (init: Term) => thread(init, 'p', and(v('p'), syn('directive', 'stmt')));
@@ -221,15 +221,16 @@ const computedKey: Term = match(armOf('key'), { computed: c(true) }, c(false));
 const objectProperty = (value: Term, f: { kind?: Term; method?: boolean; shorthand?: boolean; key?: Term; computed?: Term } = {}): Term => node('Property', {
   method: c(f.method ?? false), shorthand: c(f.shorthand ?? false), computed: f.computed ?? computedKey, key: f.key ?? child('key'), value, kind: f.kind ?? c('init'),
 });
-/** A method's or accessor's function: from its `(` to its body. */
-const methodFunction = (generator: boolean, isAsync: boolean): Term => node('FunctionExpression', {
-  id: c(null), expression: c(false), generator: c(generator), async: c(isAsync), params: child('parameter'), body: blockOf('body'),
+/** A method's or accessor's function: from its `(` to its body (a getter has no parameter, a setter one). */
+const methodFunction = (generator: boolean, isAsync: boolean, params: Term = child('parameter')): Term => node('FunctionExpression', {
+  id: c(null), expression: c(false), generator: c(generator), async: c(isAsync), params, body: blockOf('body'),
 }, { from: 'paren', to: 'body' });
 const spreadOrRest = (argument: string): Term => node(iff(inPattern, c('RestElement'), c('SpreadElement')), { argument: child(argument) });
 const PROP_RULES: ShapeSpec['rules'] = {
   Prop: {
     spread: spreadOrRest('argument'),
-    accessor: objectProperty(methodFunction(false, false), { kind: text('kind') }),
+    getter: objectProperty(methodFunction(false, false, list()), { kind: text('kind') }),
+    setter: objectProperty(methodFunction(false, false, list(child('parameter'))), { kind: text('kind') }),
     asyncGeneratorMethod: objectProperty(methodFunction(true, true), { method: true }),
     asyncMethod: objectProperty(methodFunction(false, true), { method: true }),
     generatorMethod: objectProperty(methodFunction(true, false), { method: true }),
@@ -242,7 +243,10 @@ const PROP_RULES: ShapeSpec['rules'] = {
     }), { shorthand: true, key: idOf('name'), computed: c(false) }),
   },
 };
-const arrayElements: Term = dropLastIf(finalHole('element', 'comma', 'elementRest'), list(child('element'), spread(child('elementRest'))));
+// An argument or array element: a SpreadElement node or an expression (the grammar's `spreadable`).
+const operand = (name: string): Term => branch(name, { spreadElement: child('spreadElement'), expr: child('expr') });
+const operands = (name: string): Term => map(name, operand(name));
+const arrayElements: Term = dropLastIf(finalHole('element', 'comma', 'elementRest'), list(operand('element'), spread(operands('elementRest'))));
 /** A template part: its body (the `inside` span) cooked and raw; `tail` on the last part. */
 const quasi = (leaf: string, tail: boolean): Term =>
   node('TemplateElement', { value: record({ raw: cook('templateRaw', leaf), cooked: cook('templateCooked', leaf) }), tail: c(tail) }, { inside: leaf });
@@ -268,15 +272,16 @@ const classNode = (type: string, id: Term, span?: { from: string; to: string }):
   node(type, { id, superClass: orNull('superClass'), body: classBody }, span);
 const classId: Term = iff(present('name'), idOf('name'), c(null));
 const elementStatic: Term = present('staticWord');
-const methodDefinition = (kind: Term, generator: boolean, isAsync: boolean): Term => node('MethodDefinition', {
-  static: elementStatic, computed: computedKey, key: child('key'), kind, value: methodFunction(generator, isAsync),
+const methodDefinition = (kind: Term, generator: boolean, isAsync: boolean, params?: Term): Term => node('MethodDefinition', {
+  static: elementStatic, computed: computedKey, key: child('key'), kind, value: methodFunction(generator, isAsync, params),
 });
 const methodKind: Term = iff(and(not(elementStatic), syn('constructorName', 'key')), c('constructor'), c('method'));
 /** The element after its decorators (no ECMAScript: acorn rejects every file with one, so they are not read) and `static`. */
 const classElement: Term = branch('member', {
   async: branch('form', { generatorMethod: methodDefinition(methodKind, true, true), method: methodDefinition(methodKind, false, true) }),
   generatorMethod: methodDefinition(methodKind, true, false),
-  accessor: methodDefinition(text('kind'), false, false),
+  getter: methodDefinition(text('kind'), false, false, list()),
+  setter: methodDefinition(text('kind'), false, false, list(child('parameter'))),
   named: branch('tail', {
     method: methodDefinition(methodKind, false, false),
     field: node('PropertyDefinition', { static: elementStatic, computed: computedKey, key: child('key'), value: orNull('value') }),
@@ -415,10 +420,11 @@ export const estreeExprShape = defineShape(javascript, {
       type: 'bool', default: false, rules: {
         Expr: {
           binaryOp: { left: match(text('op'), { '=': c(true) }, c(false)) },
-          array: { element: inPattern, elementRest: inPattern },
+          // An element is a SpreadElement or an expression (the `element` / `elementRest` branches).
+          array: { spreadElement: inPattern, expr: inPattern },
           object: { property: inPattern },
-          spread: { expr: inPattern },
         },
+        SpreadElement: { spread: { argument: inPattern } },
         Prop: { init: { value: inPattern }, spread: { argument: inPattern } },
         ForHead: { in_: { left: c(true) }, of: { left: c(true) } },
         ForAwaitHead: { of: { left: c(true) } },
@@ -448,6 +454,8 @@ export const estreeExprShape = defineShape(javascript, {
     Block: { brace: record({ body: child('stmt') }) },
     // A binding: an identifier or a pattern.
     Binding: { seq: node('VariableDeclarator', { id: target('name'), init: orNull('value') }) },
+    // A `using` declaration's binding: an identifier only (LexicalBinding[~Pattern]).
+    UsingBinding: { seq: node('VariableDeclarator', { id: branch('name', { ident: idOf('ident') }), init: orNull('value') }) },
     CatchParameter: { ident: idOf('ident'), bindingPattern: child('bindingPattern') },
     ...PARAM_RULES,
     ...PATTERN_RULES,
@@ -461,40 +469,40 @@ export const estreeExprShape = defineShape(javascript, {
       class_: classNode('ClassExpression', classId),
       led_dot: chain(member(property(), false, false)),
       led_bracket: chain(member(sequenceOf('expr', 'exprRest'), true, false)),
-      led_paren: chain(node('CallExpression', { callee: child('left'), arguments: child('expr'), optional: c(false) })),
+      led_paren: chain(node('CallExpression', { callee: child('left'), arguments: operands('expr'), optional: c(false) })),
       led_optChain: chain(branch('alt', {
         ident: member(idOf('ident'), false, true),
         privateField: member(privateOf('privateField'), false, true),
-        paren: node('CallExpression', { callee: child('left'), arguments: child('expr'), optional: c(true) }),
-        bracket: member(child('expr'), true, true),
+        paren: node('CallExpression', { callee: child('left'), arguments: operands('expr'), optional: c(true) }),
+        bracket: member(sequenceOf('expr', 'exprRest'), true, true),
       })),
       led_template: node('TaggedTemplateExpression', { tag: child('left'), quasi: templateLiteral('template') }),
     },
     ...FOR_RULES,
     ...KEY_RULES,
     ...PROP_RULES,
+    SpreadElement: { spread: spreadOrRest('argument') },
     Expr: {
       ...PRIMARY,
       privateField: privateOf('privateField'),
-      spread: spreadOrRest('expr'),
       array: node(iff(inPattern, c('ArrayPattern'), c('ArrayExpression')), { elements: arrayElements }),
       object: node(iff(inPattern, c('ObjectPattern'), c('ObjectExpression')), { properties: child('property') }),
       template: templateLiteral('template'),
       led_template: node('TaggedTemplateExpression', { tag: child('left'), quasi: templateLiteral('template') }),
       paren: sequence,
       super_: branch('alt', {
-        paren: node('CallExpression', { callee: node('Super', {}, { from: 'superKeyword', to: 'superKeyword' }), arguments: child('expr'), optional: c(false) }),
+        paren: node('CallExpression', { callee: node('Super', {}, { from: 'superKeyword', to: 'superKeyword' }), arguments: operands('expr'), optional: c(false) }),
         dot: node('MemberExpression', { object: node('Super', {}, { from: 'superKeyword', to: 'superKeyword' }), property: property(), computed: c(false), optional: c(false) }),
         bracket: node('MemberExpression', { object: node('Super', {}, { from: 'superKeyword', to: 'superKeyword' }), property: sequenceOf('expr', 'exprRest'), computed: c(true), optional: c(false) }),
       }),
       led_dot: chain(member(property(), false, false)),
       led_bracket: chain(member(sequenceOf('expr', 'exprRest'), true, false)),
-      led_paren: chain(node('CallExpression', { callee: child('left'), arguments: child('expr'), optional: c(false) })),
+      led_paren: chain(node('CallExpression', { callee: child('left'), arguments: operands('expr'), optional: c(false) })),
       led_optChain: chain(branch('alt', {
         ident: member(idOf('ident'), false, true),
         privateField: member(privateOf('privateField'), false, true),
-        paren: node('CallExpression', { callee: child('left'), arguments: child('expr'), optional: c(true) }),
-        bracket: member(child('expr'), true, true),
+        paren: node('CallExpression', { callee: child('left'), arguments: operands('expr'), optional: c(true) }),
+        bracket: member(sequenceOf('expr', 'exprRest'), true, true),
       })),
       led_question: node('ConditionalExpression', { test: child('left'), consequent: child('then'), alternate: child('otherwise') }),
       led_in: node('BinaryExpression', { left: child('left'), operator: c('in'), right: child('expr') }),
@@ -507,7 +515,7 @@ export const estreeExprShape = defineShape(javascript, {
           phaseCall: node('ImportExpression', { source: child('source'), options: orNull('options'), phase: text('phase') }),
         }),
       }),
-      construct: node('NewExpression', { callee: child('newTarget'), arguments: branch('alt', { paren: child('expr'), empty: list() }) }),
+      construct: node('NewExpression', { callee: child('newTarget'), arguments: branch('alt', { paren: operands('expr'), empty: list() }) }),
       yield_: branch('alt', {
         star: node('YieldExpression', { delegate: c(true), argument: child('expr') }),
         expr: node('YieldExpression', { delegate: c(false), argument: orElse(child('expr'), c(null)) }),
@@ -526,8 +534,8 @@ export const estreeExprShape = defineShape(javascript, {
       ...ARROW_RULES,
       namedClass: classNode('ClassExpression', idOf('name')),
       anonymousClass: classNode('ClassExpression', c(null)),
-      newNamedClass: node('NewExpression', { callee: classNode('ClassExpression', idOf('name'), { from: 'classKeyword', to: 'bodyClose' }), arguments: branch('newArguments', { paren: child('argument'), none: list() }) }),
-      newAnonymousClass: node('NewExpression', { callee: classNode('ClassExpression', c(null), { from: 'classKeyword', to: 'bodyClose' }), arguments: branch('newArguments', { paren: child('argument'), none: list() }) }),
+      newNamedClass: node('NewExpression', { callee: classNode('ClassExpression', idOf('name'), { from: 'classKeyword', to: 'bodyClose' }), arguments: branch('newArguments', { paren: operands('argument'), none: list() }) }),
+      newAnonymousClass: node('NewExpression', { callee: classNode('ClassExpression', c(null), { from: 'classKeyword', to: 'bodyClose' }), arguments: branch('newArguments', { paren: operands('argument'), none: list() }) }),
       postfixOp: node('UpdateExpression', { operator: text('op'), prefix: c(false), argument: child('operand') }),
     },
     // The callee of `new` (a MemberExpression, never a call).
@@ -540,7 +548,7 @@ export const estreeExprShape = defineShape(javascript, {
       newDotTarget: node('MetaProperty', { meta: idOf('newKeyword', c('new')), property: idOf('targetKeyword', c('target')) }),
       ...functionArms('FunctionExpression', iff(present('name'), idOf('name'), c(null))),
       ident: node('Identifier', { name: cook('identifierName', 'ident') }),
-      new_: node('NewExpression', { callee: child('newTarget'), arguments: child('expr') }),
+      new_: node('NewExpression', { callee: child('newTarget'), arguments: operands('expr') }),
       led_dot: node('MemberExpression', { object: child('left'), property: property(), computed: c(false), optional: c(false) }),
       led_bracket: node('MemberExpression', { object: child('left'), property: sequenceOf('expr', 'exprRest'), computed: c(true), optional: c(false) }),
       paren: sequence,

@@ -136,7 +136,7 @@ type StepOp =
   | { t: 'opt'; steps: Step[]; guard?: number; clean?: true; leaves?: true; share?: number }                 // optional sub-sequence
   | { t: 'sep'; elem: Step; delim: string; guard?: number; clean?: true; leaves?: true; share?: number; accSep?: true }   // accSep: as a lit step's, for each delimiter (assign-targets.ts)     // elem (delim elem)*
   | { t: 'altlit'; opts: Lit[] }                                // inline alternation of literals (fast path)
-  | { t: 'alt'; branches: Step[][]; branchNames?: string[]; firsts?: FirstSig[]; predictive?: boolean; clean?: boolean[]; share?: number }            // inline alternation of sub-sequences (backtracking unless predictive); clean: parallel to branches, the branch fails clean (Step.clean) so its frame takes no mark
+  | { t: 'alt'; branches: Step[][]; branchNames?: string[]; firsts?: FirstSig[]; predictive?: boolean; clean?: boolean[]; lead?: number; or?: (number | null)[]; share?: number }            // inline alternation of sub-sequences (backtracking unless predictive); clean: parallel to branches, the branch fails clean (Step.clean) so its frame takes no mark; lead: the branch tried first, unguarded (Step-level comment at choiceLead); or: the choice is a disjunction, per branch its guard's token set or null (comment at disjunctionOf)
   | { t: 'look'; id: number; is: boolean }                     // zero-width: whether ParserIR.lookaheads[id] matches here (is) or does not (!is)
   | { t: 'ahead'; set: number; is: boolean }                    // zero-width: whether the next token is (is) or is not (!is) in ParserIR.tokenSets[set]
   | { t: 'aheadCtx'; set: number; is: boolean }                 // zero-width: the `ahead` test of tokenSets[set] plus the operator words of the context in force (ParserIR.ctxWords)
@@ -2051,8 +2051,37 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     if (next.t === 'tok' && next.hole === undefined) return !d.has(KIND + next.name) && ![...d].some((x) => !x.startsWith(KIND) && kindsOf(x).has(next.name));
     return false;
   };
+  // A choice's LEAD (`lead`, choiceLead): its one branch without a FIRST guard (a call of a Pratt rule, whose
+  // FIRST the Step-level signature does not know: `alt(SpreadElement, Expr)`) is tried FIRST when
+  // every other branch's guard refuses every token that call can fail at (dirtyAt; for a call that
+  // fails clean, its concrete FIRST) and the call cannot match empty. Then at most one branch can
+  // match at any token, so the order of trial does not change the result: the call reads the token
+  // itself (its NUD's dispatch) and the guards read it only after the call refused, where it fails
+  // clean or at a token of dirtyAt, which they refuse. A choice of expressions then costs a call,
+  // not a read and a test before it.
+  const disjointFrom = (f: NonNullable<FirstSig>, d: Set<string>): boolean =>
+    !f.lits.some((l) => d.has(l) || [...kindsOf(l)].some((k) => d.has(KIND + k)))
+    && !f.toks.some((k) => d.has(KIND + k) || [...d].some((x) => !x.startsWith(KIND) && kindsOf(x).has(k)));
+  const choiceLead = (s: Extract<Step, { t: 'alt' }>): number => {
+    const n = s.branches.length, fs = s.firsts ?? [];
+    const open = s.branches.flatMap((_b, i) => (isFirstGuardable(fs[i] ?? null, n) ? [] : [i]));
+    if (n < 2 || open.length !== 1) return -1;
+    const k = open[0]!, x = s.branches[k]!.length === 1 ? s.branches[k]![0]! : undefined;
+    if (x === undefined || (x.t !== 'rule' && x.t !== 'ruleBp') || a.nullableRules.has(x.name)) return -1;
+    const d = dirtyAt.get(x.name) ?? concrete.first1({ type: 'ref', name: x.name });
+    return fs.every((f, i) => i === k || disjointFrom(f!, d)) ? k : -1;
+  };
+  // A body that is one choice is doomed the same way when every branch but its last fails clean and
+  // its last is such a call (`sep(alt(SpreadElement, Expr), ',')` then `)`): the choice fails clean
+  // or where that call does, so the last branch's frame takes no mark either (its `clean` is set).
   const doomed = (body: Step[], next: Step | undefined): boolean => {
     const x = body.length === 1 ? body[0]! : undefined;
+    if (x?.t === 'alt') {
+      const n = x.branches.length;
+      if (n < 2 || !x.branches.slice(0, n - 1).every(listFailsClean) || !doomed(x.branches[n - 1]!, next)) return false;
+      x.clean![n - 1] = true;
+      return true;
+    }
     const d = x !== undefined && (x.t === 'rule' || x.t === 'ruleBp') ? dirtyAt.get(x.name) : undefined;
     return d !== undefined && refusesAll(next, d);
   };
@@ -2061,15 +2090,17 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   const annotateSteps = (steps: Step[], after?: Step): void => {
     for (const [k, s] of steps.entries()) {
       const next = k + 1 < steps.length ? steps[k + 1] : after;
-      if (s.t === 'star') { annotateSteps([s.step]); const g = bodyGuard([s.step]); if (g !== undefined) s.guard = g; if (failsClean(s.step) || doomed([s.step], next)) s.clean = true; else if (listFailsLeaves([s.step])) s.leaves = true; }
-      else if (s.t === 'opt') { annotateSteps(s.steps); const g = bodyGuard(s.steps); if (g !== undefined) s.guard = g; if (listFailsClean(s.steps) || doomed(s.steps, next)) s.clean = true; else if (listFailsLeaves(s.steps)) s.leaves = true; }
+      if (s.t === 'star') { annotateSteps([s.step]); const g = bodyGuard([s.step]); if (g !== undefined) s.guard = g; if (doomed([s.step], next) || failsClean(s.step)) s.clean = true; else if (listFailsLeaves([s.step])) s.leaves = true; }
+      else if (s.t === 'opt') { annotateSteps(s.steps); const g = bodyGuard(s.steps); if (g !== undefined) s.guard = g; if (doomed(s.steps, next) || listFailsClean(s.steps)) s.clean = true; else if (listFailsLeaves(s.steps)) s.leaves = true; }
       else if (s.t === 'seq' || s.t === 'ctx' || s.t === 'mk') annotateSteps(s.steps, next);
-      else if (s.t === 'sep') { annotateSteps([s.elem]); const g = bodyGuard([s.elem]); if (g !== undefined) s.guard = g; if (failsClean(s.elem) || doomed([s.elem], next)) s.clean = true; else if (listFailsLeaves([s.elem])) s.leaves = true; }
+      else if (s.t === 'sep') { annotateSteps([s.elem]); const g = bodyGuard([s.elem]); if (g !== undefined) s.guard = g; if (doomed([s.elem], next) || failsClean(s.elem)) s.clean = true; else if (listFailsLeaves([s.elem])) s.leaves = true; }
       else if (s.t === 'alt') {
         s.firsts = s.branches.map((b) => seqFirst(b));
         s.predictive = allDisjoint(s.firsts);
         s.branches.forEach((x) => annotateSteps(x));
         s.clean = s.branches.map(restFailsClean);
+        const k = s.predictive ? -1 : choiceLead(s);
+        if (k >= 0) s.lead = k;
       }
     }
   };
@@ -2093,6 +2124,36 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     }
   }
   lookaheads.forEach((x) => annotateSteps(x));
+  // A DISJUNCTION (`or`): a choice in an expression position is printed as a function of its own
+  // (StepLowering.inPlace) so that its branch frames can return and its guards can share one read of
+  // the next token. When every branch it tries fails clean, no frame undoes anything and a branch's
+  // failure leaves the state as it found it, so the choice is the disjunction of its branches in
+  // trial order (a lead first), each guarded one under its own token test; with at most one guard
+  // there is no read to share. Annotated after every list, since `doomed` sets a branch's `clean`
+  // from the step after the choice's list.
+  const disjunctionOf = (x: Extract<Step, { t: 'alt' }>): (number | null)[] | undefined => {
+    if (x.predictive) return undefined;
+    const n = x.branches.length, fs = x.firsts ?? [];
+    const guarded = (i: number) => isFirstGuardable(fs[i] ?? null, n);
+    const always = x.branches.findIndex((br, i) => br.length === 0 && !guarded(i));
+    const tried = always < 0 ? n : always;
+    for (let i = 0; i < tried; i++) if (x.clean?.[i] !== true) return undefined;
+    if (x.branches.slice(0, tried).filter((_b, i) => guarded(i)).length > 1) return undefined;
+    return x.branches.map((_b, i) => (guarded(i) ? tokenSetOf(fs[i]!) : null));
+  };
+  const markOr = (steps: Step[]): void => {
+    for (const x of steps) {
+      if (x.t === 'alt') { x.branches.forEach(markOr); const o = disjunctionOf(x); if (o) x.or = o; }
+      else if (x.t === 'star') markOr([x.step]);
+      else if (x.t === 'sep') markOr([x.elem]);
+      else if (x.t === 'opt' || x.t === 'seq' || x.t === 'ctx' || x.t === 'mk') markOr(x.steps);
+    }
+  };
+  for (const r of rules) {
+    if (r.kind === 'rd') r.alts.forEach(markOr);
+    else { r.nudSeqs.forEach(markOr); r.nudCapped.forEach((c) => markOr(c.steps)); r.nudBrackets.forEach((b) => markOr(b.steps)); r.leds.forEach((b) => markOr(b.steps)); }
+  }
+  lookaheads.forEach(markOr);
   // ── Committed choices (Commit): the candidates each token can admit, per dispatch key ──
   {
     // The kinds a parser can buffer: a skipped token (trivia) never reaches it. EVERY one: a
@@ -2459,7 +2520,7 @@ export type StepLowering = {
   ctx(keep: number, set: number, cond: string): string;   // statements: cond in the word (word & keep) | set (ctxWord), the one in force put back after
   branch(cond: string, clean: boolean): string;  // a BRANCH frame: returns true when cond matched, else undoes it (clean: the branch fails clean, so there is nothing to undo and no mark)
   guarded(first: NonNullable<FirstSig>, branch: string): string;   // the branch, tried only when the next token is in first
-  choice(peek: boolean, tries: string[], total: boolean): string;  // the tries in order, then false (total: the last try returns, nothing follows it); peek: a guard reads the next token
+  choice(peekAt: number, tries: string[], total: boolean): string;  // the tries in order, then false (total: the last try returns, nothing follows it); peekAt: the try before which the next token is read for the guards (-1: no guard)
   predictive(arms: { first: NonNullable<FirstSig>; branch: string }[]): string;   // the one arm the next token selects, else false
   // Statements: the LONGEST of the branches (conditions), each tried from where the position is:
   // the one ending farthest is kept (its children; the earliest on a tie, an empty match included)
@@ -2519,7 +2580,20 @@ export function stepBody(s: Step, L: StepLowering): string {
     case 'opt': { const I = L.inner(), b = s.steps.map((x) => stepExpr(x, I)).join(' && '); return L.opt(L.iter ? L.iter(b, ENTRY_HEAD_GID) : b, s.guard ?? null, markOf(s)); }
     case 'sep': { const I = L.inner(); return L.sep(`${s.accSep ? `${need(I.accSep, 'accSep')()} && ` : ''}${stepExpr(s.elem, I)}`, s.delim, s.guard ?? null, markOf(s)); }
     case 'altlit': return L.altlit(s.opts.map((o) => o.value));
-    case 'alt': return L.inPlace('alt', stepStmts(s, L.inner()));
+    case 'alt': {
+      if (s.or === undefined) return L.inPlace('alt', stepStmts(s, L.inner()));
+      // A disjunction (disjunctionOf): the branches in trial order, a lead first; an empty
+      // unguarded branch always matches and ends it.
+      const or = s.or, k = s.lead;
+      const order = k === undefined ? s.branches.map((_b, i) => i) : [k, ...s.branches.map((_b, i) => i).filter((i) => i !== k)];
+      const terms: string[] = [];
+      for (const i of order) {
+        const br = s.branches[i]!, g = or[i] ?? null;
+        if (br.length === 0 && g === null) { terms.push('true'); break; }
+        terms.push(g === null ? `(${conjOf(br, L)})` : `(${L.ahead(g, true)} && ${conjOf(br, L)})`);
+      }
+      return `(${terms.join(' || ')})`;
+    }
     case 'look': return L.look(s.id, s.is);
     case 'ahead': return L.ahead(s.set, s.is);
     case 'aheadCtx': return L.aheadCtx(s.set, s.is);
@@ -2552,7 +2626,11 @@ export function stepStmts(s: Step, L: StepLowering): string {
         const f = firsts[i] ?? null;
         return isFirstGuardable(f, n) ? L.guarded(f, b) : b;
       });
-      return L.choice(tried.some((_, i) => isFirstGuardable(firsts[i] ?? null, n)), always < 0 ? tries : [...tries, L.ret('true')], always >= 0);
+      // A lead (choiceLead) is tried first and the guards read the token after it refused.
+      const k = s.lead;
+      const order = k === undefined ? tries : [tries[k]!, ...tries.filter((_, i) => i !== k)];
+      const peekAt = !tried.some((_, i) => isFirstGuardable(firsts[i] ?? null, n)) ? -1 : k === undefined ? 0 : 1;
+      return L.choice(peekAt, always < 0 ? order : [...order, L.ret('true')], always >= 0);
     }
     case 'ctx': return L.ctx(s.keep, s.set, conjOf(s.steps, L));
     case 'mk': return needMk(L.mk)(conjOf(s.steps, L));
@@ -4611,10 +4689,12 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
       case 'altlit': return emit([REC_S_ALTLIT, s.opts.length, ...s.opts.map((o) => lid(o.value))]);
       case 'alt': {
         const n = s.branches.length, fs = s.firsts ?? [];
-        const arms = s.branches.map((b, i): Cell[] => {
+        const arms0 = s.branches.map((b, i): Cell[] => {
           const f = fs[i] ?? null;
           return [ref(s.predictive || isFirstGuardable(f, n) ? firstSig(f) : -1), ref(list(b))];
         });
+        // A lead (choiceLead) is tried first: the order of trial does not change the result.
+        const arms = s.lead === undefined ? arms0 : [arms0[s.lead]!, ...arms0.filter((_, i) => i !== s.lead)];
         return emit([REC_S_ALT, s.predictive ? 1 : 0, n, ...arms.flat()]);
       }
       // (a body that is one `sameLine` step reads no token, only the gap before the next one, which a token supplied

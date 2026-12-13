@@ -265,7 +265,7 @@ const chainSpec: ShapeSpec = {
       paren: child('first'),
       led_dot: wrapIf(and(inh('chainTop'), syn('optional')), 'Chain', 'expression', node('Member', { object: child('left'), optional: c(false) })),
       led_optChain: wrapIf(inh('chainTop'), 'Chain', 'expression', node('Member', { object: child('left'), optional: c(true) })),
-      led_paren: wrapIf(and(inh('chainTop'), syn('optional')), 'Chain', 'expression', node('Call', { callee: child('left'), args: child('expr') })),
+      led_paren: wrapIf(and(inh('chainTop'), syn('optional')), 'Chain', 'expression', node('Call', { callee: child('left'), args: map('expr', branch('expr', { spreadElement: child('spreadElement'), expr: child('expr') })) })),
     },
   },
 };
@@ -390,7 +390,7 @@ check('literals, spread, templates (both fixtures, against acorn and tsc)', () =
   }
   // Only ESTree's literals depend on where they sit (the pattern reading); tsc's are their subtree's.
   const deps = dependencies(estreeExprShape);
-  for (const a of ['array', 'object', 'spread', 'binaryOp']) assert.deepEqual(deps[`Expr.${a}`]?.inherited, ['pattern'], `estree Expr.${a}`);
+  for (const a of ['Expr.array', 'Expr.object', 'SpreadElement.spread', 'Expr.binaryOp']) assert.deepEqual(deps[a]?.inherited, ['pattern'], `estree ${a}`);
   assert.deepEqual(deps['Expr.template']?.inherited ?? [], [], 'estree Expr.template');
   const tdeps = dependencies(tscExprShape);
   for (const a of ['array', 'object', 'template', 'led_template']) assert.deepEqual(tdeps[`Expr.${a}`]?.inherited ?? [], [], `tsc Expr.${a}`);
@@ -478,8 +478,8 @@ check('right-dependent inherited equations: ESTree has exactly binaryOp.left, ts
   // The spine a fused parser rewrites when `=` arrives: the arms reading `pattern` and the
   // children it is passed on to.
   assert.deepEqual(spineOf(estreeExprShape, 'pattern'), {
-    reads: ['Expr.array', 'Expr.binaryOp', 'Expr.object', 'Expr.spread', 'Prop.spread'],
-    copies: ['Expr.array.element', 'Expr.array.elementRest', 'Expr.object.property', 'Expr.spread.expr', 'Prop.init.value', 'Prop.spread.argument'],
+    reads: ['Expr.array', 'Expr.binaryOp', 'Expr.object', 'Prop.spread', 'SpreadElement.spread'],
+    copies: ['Expr.array.expr', 'Expr.array.spreadElement', 'Expr.object.property', 'Prop.init.value', 'Prop.spread.argument', 'SpreadElement.spread.argument'],
   });
   // A constant equation and a copy are L-attributed by construction.
   assert.deepEqual(defineShape(javascript, { ...estreeExprShape.spec, inherited: { ...estreeExprShape.spec.inherited, pattern: { ...estreeExprShape.spec.inherited!.pattern, rules: { ForHead: { of: { left: c(true) } } } } } }).rightDependent, []);
@@ -663,8 +663,8 @@ rejects('a thread whose next state reads inherited context', calc, leadWith(thre
 rejects('a thread whose next state builds a node', calc, leadWith(thread(c(true), 'p', node('N'))), 'next', '`node` cannot appear in a thread');
 rejects('a thread whose next state reads the parent\'s own attribute', calc, leadWith(thread(c(true), 'p', syn('isLet'))), 'next', 'the element\'s own children only');
 rejects('a thread whose next state reads a sibling outside the element', javascript, one({}, {
-  inherited: { i: { type: 'bool', default: false, rules: { Statement: { switch_: { switchCase: thread(c(true), 'p', present('expr2')) } } } } },
-}), 'Statement.switch_.switchCase next', 'expr2 is not in the element');
+  inherited: { i: { type: 'bool', default: false, rules: { Statement: { switch_: { caseClause: thread(c(true), 'p', present('expr2')) } } } } },
+}), 'Statement.switch_.caseClause next', 'expr2 is not in the element');
 rejects('a thread beside another equation for the same attribute', calc, leadWith(thread(c(true), 'p', v('p')), { x: c(true) }), 'Program.program', 'no other equation');
 rejects('a thread outside an inherited equation', calc, one(E({ number: thread(c(true), 'p', v('p')) as never })), '`thread` is not an operator');
 

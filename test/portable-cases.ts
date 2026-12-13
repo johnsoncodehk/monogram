@@ -162,6 +162,16 @@ const JS_REST_LAST = {
     'class C { m(...a,) {} }', 'var [...a, b] = c;', 'var [...a,] = c;', 'f = ([...[a], b]) => a;', 'var { ...a, b } = c;', 'var { ...a, } = c;',
   ],
 };
+// SpreadElement stands only in an argument list or an array literal (an object literal's `...` is the
+// property's), in both grammars (tsc: TS1109 / TS1135 elsewhere): never an operand of an operator, a
+// parenthesised expression, an initializer, a template hole, an index or a conditional branch. The
+// valid positions are in the lists already (`f(...a, b);`, `new C(a, ...b);`, `[...a, b] = x;`).
+const SPREAD_POSITIONS = {
+  reject: [
+    '...x;', 'var af = ...x => x;', 'a + ...b;', '(...a);', '(a, ...b);', 'x = ...a;', 'f(a + ...b);', '[a + ...b];',
+    'f(......a);', 'a ? ...b : c;', 'a[...b];', '`${...a}`;', 'typeof ...a;', 'if (...a) {}', '({a: ...b});',
+  ],
+};
 // A for-in / for-of head's binding has no initializer (14.7.5 ForBinding; javascript.ts ForBinding), Annex
 // B's `for (var x = 1 in o)` aside (it is in FOR_HEADS). JavaScript only: tsc's parser accepts these.
 const JS_FOR_INITIALIZER = {
@@ -173,6 +183,39 @@ const JS_FOR_INITIALIZER = {
 const BINDING_REST_PROPERTY = {
   reject: ['var {...{a}} = b;', 'var {...[a]} = b;', 'function f({...{a}}) {}', 'for (const {...[a]} of b);'],
 };
+// A switch's statements stand inside a clause (14.12 CaseBlock), in both grammars (tsc's parser:
+// TS1130); JavaScript has at most one `default`, tsc's parser takes any number (its checker reports a
+// second). An optional chain's computed member takes an Expression (`?. [ Expression ]`), in both.
+const SWITCH_AND_CHAIN = {
+  accept: ['switch (v) { case 0: default: }', 'a?.[0, 1];'],
+  reject: ['switch (v) { a = 2; case 0: }', 'switch (v) { a; }', 'a?.[0,];'],
+  jsReject: ['switch (v) { default: default: }', 'switch (v) { default: case 1: default: }'],
+  tsAccept: ['switch (v) { default: default: }'],
+};
+// TypeScript's `import` is an expression only where tsc's parser reads one: before `(` (any argument
+// list), `<` or `.` (any name: `import.foo` is the checker's error). Nowhere else is it an identifier.
+const TS_IMPORT_EXPRS = {
+  accept: ['x = import(...a);', 'x = import(a, b, c,);', 'x = import.foo;'],
+  reject: ['import;', 'x = import;', '(import);', 'import => 1;', 'x = import`x`;', 'x = import[0];', 'x = import?.(a);', 'x = new import(a);', 'x = import!;'],
+};
+// A `using` binding is a BindingIdentifier (BindingList[~Pattern]); a getter takes no parameter and a
+// setter exactly one FormalParameter (15.4); `throw`, an arrow's `=>` and the `async` of an async arrow
+// or method are restricted productions ([no LineTerminator here]). TypeScript keeps tsc's parser, which
+// rejects only the `async` ones. No accept rows (they redraw the recovery gate's mutants: JS_REST_LAST);
+// the valid forms are in the lists already and in test262's valid files.
+const RESTRICTED_FORMS = {
+  js: [
+    '{ using [] = b; }', '{ using x = null, {} = null; }', 'async function f() { await using {a} = b; }',
+    '({ get a(p) {} });', '({ set a() {} });', '({ set a(...p) {} });', '({ set a(p, q) {} });', 'class C { set a(p,) {} }', 'class C { get a(p = 1) {} }',
+    'throw\n1;', 'f = x\n=> x;', 'f = ()\n=> 1;', 'f = async (a)\n=> a;', 'f = async x\n=> x;', 'x = { async\nm() {} };',
+  ],
+  ts: ['async\n(a) => a;', 'f = async x\n=> x;', 'x = { async\nm() {} };'],
+};
+// A `(` after a line break continues the expression (`foo⏎(a)` is a call, no ASI before it), so an
+// `=>` after the call has no parse, in both grammars. The recovering parse repairs it; it once found
+// `foo;` then the arrow `(a) => a;` with no repair, a reading no strict parse has (recovery-family.ts
+// riFrame: a recovering frame that keeps no repair has the native outcome).
+const CALL_THEN_ARROW = { reject: ['foo\n(a) => a;', 'x = foo\n(a, b) => a;'] };
 // `export` takes a declaration (16.2.3), never another statement, in both grammars
 // (`exportDeclaration`); TypeScript's also takes `using`, as tsc's parser does.
 // JavaScript decorators (the decorators proposal): a DecoratorList belongs to a class, a
@@ -974,7 +1017,7 @@ export const CASES: Case[] = [
       'for (a in b) { d = c in e; }',
       'new a.b();', '((((x))));',
       ...CAP_PROPAGATION.accept, ...NO_IN_HEADS.accept.filter((c) => !NO_IN_HEADS.nonLhsLeft.includes(c)), ...NO_IN_HEADS.jsLhsLeft, ...FOR_HEADS.accept, ...RESERVED_EXPRS.accept, ...CALL_ARGS.accept, ...EXPORT_DECLS.accept,
-      ...CTX_CASES.javascript.accept, ...JS_DECORATORS.accept, ...TEMPLATE_STEPS.js.accept, ...TEMPLATE_HOLES.js.accept, ...TEMPLATE_ESCAPES.js.accept, ...JS_MODULES.accept, ...TRY_STATEMENTS.accept,
+      ...CTX_CASES.javascript.accept, ...JS_DECORATORS.accept, ...TEMPLATE_STEPS.js.accept, ...TEMPLATE_HOLES.js.accept, ...TEMPLATE_ESCAPES.js.accept, ...JS_MODULES.accept, ...TRY_STATEMENTS.accept, ...SWITCH_AND_CHAIN.accept,
       // An assignment / update operand needs only a LeftHandSideExpression's shape; target validity is a consumer's.
       '-x++;', '(a) = 1;', 'a = b = c;', '1 = 2;', '1++;', '++1;', 'f() = 1;', 'f()++;', '++f();', 'this = 1;',
       '(a + b) = c;', '(a, b) = 1;', 'a?.b = 1;', 'a?.b++;', '[a + b] = c;', '({a: 1} = c);', 'new.target = 1;',
@@ -1035,7 +1078,7 @@ export const CASES: Case[] = [
       '@dec class {}.x;', '@dec class C {}.x;', 'class C {}.name;', 'let[0] = 1;', '(async\nfunction f() {});',
       // a HashbangComment begins the text only (start()), never a later line
       '//\n#!x', 'a;\n#!x',
-      ...JS_DECORATORS.reject, ...JS_MODULES.reject, ...TRY_STATEMENTS.reject, ...JS_REST_LAST.reject, ...BINDING_REST_PROPERTY.reject, ...JS_FOR_INITIALIZER.reject,
+      ...JS_DECORATORS.reject, ...JS_MODULES.reject, ...TRY_STATEMENTS.reject, ...JS_REST_LAST.reject, ...SPREAD_POSITIONS.reject, ...BINDING_REST_PROPERTY.reject, ...CALL_THEN_ARROW.reject, ...JS_FOR_INITIALIZER.reject, ...RESTRICTED_FORMS.js, ...SWITCH_AND_CHAIN.reject, ...SWITCH_AND_CHAIN.jsReject,
       // ... so no parameter list takes a reserved word as a name, `this` included (a `this`
       // parameter is TypeScript's).
       'function f(in) {}', 'function f(if, b) {}', 'x = function (a, while) {};', 'class C { m(in) {} }', 'x = { m(class) {} };',
@@ -1087,6 +1130,7 @@ export const CASES: Case[] = [
     grammar: 'typescript', path: '../typescript.ts',
     accept: [
       'let x = f<A<B>>(c);', 'let x = f<T>;', ...CAP_PROPAGATION.accept, ...NO_IN_HEADS.accept, ...FOR_HEADS.accept, ...RESERVED_EXPRS.accept, ...CALL_ARGS.accept, ...EXPORT_DECLS.accept, 'for (let a: T of b); for (var a: T in b); for (var a: T = 1;;);', ...REBIND.ts.accept,
+      ...SWITCH_AND_CHAIN.accept, ...SWITCH_AND_CHAIN.tsAccept, ...TS_IMPORT_EXPRS.accept,
       'export default /re/.test(x);', 'export default /=/;', 'switch (a) { default: /re/.test(x); }',
       // ... but as a member name a keyword is a value and a `/` after it divides, as after a private name
       // after a template's tail a `/` divides, as after a template with no substitution
@@ -1290,7 +1334,7 @@ export const CASES: Case[] = [
     reject: ['a = `${b}\\', 'interface {}', 'const x: = 1;', 'enum {}', 'a + ;',
       'type A = keyof void.x;', 'type A = keyof null.x;',   // `(keyof void).x`: the atom closed the tail (tsc: ';' expected)
       'type T = | | A;', 'type T = A | | B;', 'type T = A & | B;', 'type T = & & A;', 'type T = & | A;', 'f<| | A>();', 'let x: [| | A];',
-      'const f = <>() => 1;', 'const f = async <>(a) => 1;', 'const f = <in T>() => 1;', 'f(<in out T>(a) => a);', ...REBIND.ts.reject, 'let x = f<T>.x;', 'new a?.b;', ...CAP_PROPAGATION.reject, ...NO_IN_HEADS.reject, ...FOR_HEADS.reject, ...RESERVED_EXPRS.reject, ...CALL_ARGS.reject, ...EXPORT_DECLS.reject, ...CTX_CASES.typescript.reject, ...TS_DECORATORS.reject, ...TEMPLATE_STEPS.ts.reject, ...TEMPLATE_HOLES.js.reject, ...TEMPLATE_HOLES.ts.reject, ...TEMPLATE_ESCAPES.ts.reject, ...TS_MEMBER_DECORATORS.reject, ...TS_MODULES.reject, ...TRY_STATEMENTS.reject, ...TS_TRY.reject, ...TS_TYPE_ASSERTION.reject, ...TS_TYPE_LIMITS.reject, ...BINDING_REST_PROPERTY.reject, 'for (var a!: T;;);', 'for (let a!: T of b);',
+      'const f = <>() => 1;', 'const f = async <>(a) => 1;', 'const f = <in T>() => 1;', 'f(<in out T>(a) => a);', ...REBIND.ts.reject, 'let x = f<T>.x;', 'new a?.b;', ...CAP_PROPAGATION.reject, ...NO_IN_HEADS.reject, ...FOR_HEADS.reject, ...RESERVED_EXPRS.reject, ...CALL_ARGS.reject, ...EXPORT_DECLS.reject, ...CTX_CASES.typescript.reject, ...TS_DECORATORS.reject, ...TEMPLATE_STEPS.ts.reject, ...TEMPLATE_HOLES.js.reject, ...TEMPLATE_HOLES.ts.reject, ...TEMPLATE_ESCAPES.ts.reject, ...TS_MEMBER_DECORATORS.reject, ...TS_MODULES.reject, ...TRY_STATEMENTS.reject, ...TS_TRY.reject, ...TS_TYPE_ASSERTION.reject, ...TS_TYPE_LIMITS.reject, ...SPREAD_POSITIONS.reject, ...BINDING_REST_PROPERTY.reject, ...CALL_THEN_ARROW.reject, ...RESTRICTED_FORMS.ts, ...SWITCH_AND_CHAIN.reject, ...TS_IMPORT_EXPRS.reject, 'for (var a!: T;;);', 'for (let a!: T of b);',
       '{ a: 1 }.x;', '{} .b;', '{}\n.b;', '{} = b;', '{ function () {} }', 'if (a) {} = b;', 'L: {}.x;', 'do {}\n(x)\nwhile (y)',
       '{ b(); }.x;', '{ static x }.y;', '{ static x }', '@dec class {}.x;', '@dec class C {}.x;', 'class C {}.name;',
       'let[0] = 1;', '(async\nfunction f() {});',

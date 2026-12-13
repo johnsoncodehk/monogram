@@ -88,6 +88,9 @@ export function readAlgoTs(src: string, file: string): Template {
   const outside = (c: { offset: number; end: number }, rule: string, arm: string): never =>
     fail(c, `${rule} \`${arm}\` is outside algo-TS (if it is in the subset, typescript.ts's CST shape changed: see src/algo-ts.ts)`);
   const text = (c: { offset: number; end: number }): string => src.slice(c.offset, c.end);
+  // An argument or array element (typescript.ts's SpreadElement or Expr): a spread is outside algo-TS.
+  const operand = (a: { branch: 'spreadElement'; spreadElement: Node<'SpreadElement'> } | { branch: 'expr'; expr: Node<'Expr'> }): Node<'Expr'> =>
+    a.branch === 'expr' ? a.expr : outside(a.spreadElement, 'expression', 'spread');
 
   let cst: Node<'Program'>;
   try {
@@ -300,14 +303,14 @@ export function readAlgoTs(src: string, file: string): Template {
         const callee = text(m.left);
         if (callee === '$anyEq') {
           if (m.expr.length !== 2) return fail(n, '$anyEq(x, $.list)');
-          const g = genOf(m.expr[1]);
-          if (!g || g.kind !== 'list') return fail(m.expr[1], '$anyEq takes a generation-time list $.name');
-          return { k: '$anyEq', x: ex(m.expr[0]), list: g.name } satisfies GenAnyEq as unknown as Expr;
+          const g = genOf(operand(m.expr[1]));
+          if (!g || g.kind !== 'list') return fail(operand(m.expr[1]), '$anyEq takes a generation-time list $.name');
+          return { k: '$anyEq', x: ex(operand(m.expr[0])), list: g.name } satisfies GenAnyEq as unknown as Expr;
         }
         if (callee === '$when') return fail(n, '$when(…) is only the initial value of a `let`');
         const f = sigs.get(callee);
         if (!f) return fail(m.left, `unknown function ${callee}`);
-        return { k: 'call', fn: callee, args: m.expr.map(ex) };
+        return { k: 'call', fn: callee, args: m.expr.map((a) => ex(operand(a))) };
       }
       default:
         return outside(n, 'expression', m.arm);
@@ -372,9 +375,9 @@ export function readAlgoTs(src: string, file: string): Template {
         const name = local(b.name.ident);
         const v = matchExpr(b.value, src);
         if (v.arm === 'led_paren' && text(v.left) === '$when') {
-          const flag = v.expr.length === 2 ? flagOf(v.expr[0]) : undefined;
+          const flag = v.expr.length === 2 ? flagOf(operand(v.expr[0])) : undefined;
           if (!flag) return fail(b.value, '$when($.flag, init)');
-          const l: Stmt = { k: 'let', name, ty: ty(b.type), init: ex(v.expr[1]) };
+          const l: Stmt = { k: 'let', name, ty: ty(b.type), init: ex(operand(v.expr[1])) };
           at.set(l, pos(s.offset));
           whenLocals.set(name, flag);
           return { k: '$if', flag, then: [l] } satisfies GenIf as unknown as Stmt;
@@ -404,7 +407,7 @@ export function readAlgoTs(src: string, file: string): Template {
         if (!m.argument) return { k: 'return', es: [] };
         {
           const a = matchExpr(m.argument, src);
-          if (a.arm === 'array') return { k: 'return', es: (a.element ? [a.element, ...a.elementRest] : []).map(ex) };
+          if (a.arm === 'array') return { k: 'return', es: (a.element ? [a.element, ...a.elementRest] : []).map((e) => ex(operand(e))) };
           return { k: 'return', es: [ex(m.argument)] };
         }
       case 'expr': {
