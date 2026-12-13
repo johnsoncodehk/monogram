@@ -4094,6 +4094,8 @@ export function lidOf(plan: LexIdPlan, text: string): number {
 /** Whether some led of the grammar has a re-bind (PrattRule.ledRebind): the runtime then has the
  *  one re-bind function. */
 /** The grammar has a capped prefix operator: a NUD sequence arm with a cap (NudRef.capBp). */
+/** The grammar has a commit point (PrattRule.nudCut): recovery's Pratt records carry the P_CUT section. */
+export const hasNudCuts = (ir: Pick<ParserIR, 'rules'>): boolean => ir.rules.some((r) => r.kind === 'pratt' && r.nudCut !== undefined);
 export const hasCappedSeq = (ir: Pick<ParserIR, 'rules'>): boolean => ir.rules.some((r) => r.kind === 'pratt' && r.nudOrder.some((a) => a.kind === 'seq' && a.capBp !== undefined));
 /** NUD arm i's (PrattRule.nudOrder) form without declared contexts: FORM_UNARY for a prefix-shaped
  *  bracket / sequence arm (nudBracketForm / nudSeqForm), else FORM_TARGET (a prefix arm's is its operator's). */
@@ -4727,6 +4729,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   const picks = ir.rules.some((r) => r.kind === 'rd' && r.pick !== undefined);
   const measure = measureOn(ir), memo = new Set(ir.memo ?? []);
   const cappedSeq = hasCappedSeq(ir);   // REC_N_SEQ entries carry their cap (recovery-family riNudOf)
+  const cuts = hasNudCuts(ir);          // Pratt records carry the P_CUT section (recovery-family riNudOf)
   const unaryNud = hasUnaryNud(ir);     // REC_N_BRACKET / REC_N_SEQ entries carry their form (likewise)
   const rid = (name: string) => ruleIdOf(ar, name);
   const lid = (text: string) => { const l = lidOf(ids, text); if (l === 0) throw new Error(`recoveryTables: ${JSON.stringify(text)} has no lid`); return l; };
@@ -4859,6 +4862,12 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
         case 'prefix': return [REC_N_PREFIX];
       }
     });
+    // The commit points (with `cuts`, every Pratt record): arm (its index in `arms`' order), test guard, test step, cap (-1: none).
+    const armOrder = [...r.nudOrder.map((a, i) => [a, i] as const).filter(([a]) => !bounded(a)), ...r.nudOrder.map((a, i) => [a, i] as const).filter(([a]) => bounded(a))].map(([, i]) => i);
+    const cutCells = (r.nudCut ?? []).flatMap((c) => {
+      const a = r.nudOrder[c.arm]!;
+      return [armOrder.indexOf(c.arm), ref(guard(c.pre)), ref(step(c.test)), a.kind === 'capped' ? r.nudCapped[a.index]!.capBp : a.kind === 'seq' ? a.capBp ?? -1 : -1];
+    });
     const ops = prattOpTables(r, ids);
     const leds = r.leds.map((b, i): Cell[] => {
       const nll = r.ledNotLeftLeaf[i];
@@ -4872,6 +4881,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
       [ops.post.length, ...ops.post.flatMap((p) => [p.lid, p.lbp, p.tgt ? 1 : 0])],
       [leds.length, ...leds.flat()],
       [r.postfixToks.length, ...r.postfixToks.map((k) => kidOf(ids, k))],
+      ...(cuts ? [[(r.nudCut ?? []).length, ...cutCells]] : []),
     ];
     // The header: the sections' offsets from the record's start.
     const head = [REC_PRATT, r.nudTplHole !== undefined ? rid(r.nudTplHole) : -1, r.postfixTplHole !== undefined ? rid(r.postfixTplHole) : -1, r.postfixSameLine ? 1 : 0,
