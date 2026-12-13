@@ -162,6 +162,11 @@ const JS_REST_LAST = {
     'class C { m(...a,) {} }', 'var [...a, b] = c;', 'var [...a,] = c;', 'f = ([...[a], b]) => a;', 'var { ...a, b } = c;', 'var { ...a, } = c;',
   ],
 };
+// A for-in / for-of head's binding has no initializer (14.7.5 ForBinding; javascript.ts ForBinding), Annex
+// B's `for (var x = 1 in o)` aside (it is in FOR_HEADS). JavaScript only: tsc's parser accepts these.
+const JS_FOR_INITIALIZER = {
+  reject: ['for (let x = 1 of y);', 'for (var [a] = 0 in o);', 'for (let a = 0 in o);', 'for (using x = o of y);', 'async function f() { for await (const x = 1 of y); }'],
+};
 // An object binding pattern's rest is `... BindingIdentifier` (13.3.3 BindingRestProperty), never a
 // pattern, in both grammars (tsc's parser reads a property name after `...`); an array binding
 // pattern's rest may be one (`var [...{a}] = b;`: test262's valid dstr `ary-ptrn-rest-obj-*` files).
@@ -1030,7 +1035,7 @@ export const CASES: Case[] = [
       '@dec class {}.x;', '@dec class C {}.x;', 'class C {}.name;', 'let[0] = 1;', '(async\nfunction f() {});',
       // a HashbangComment begins the text only (start()), never a later line
       '//\n#!x', 'a;\n#!x',
-      ...JS_DECORATORS.reject, ...JS_MODULES.reject, ...TRY_STATEMENTS.reject, ...JS_REST_LAST.reject, ...BINDING_REST_PROPERTY.reject,
+      ...JS_DECORATORS.reject, ...JS_MODULES.reject, ...TRY_STATEMENTS.reject, ...JS_REST_LAST.reject, ...BINDING_REST_PROPERTY.reject, ...JS_FOR_INITIALIZER.reject,
       // ... so no parameter list takes a reserved word as a name, `this` included (a `this`
       // parameter is TypeScript's).
       'function f(in) {}', 'function f(if, b) {}', 'x = function (a, while) {};', 'class C { m(in) {} }', 'x = { m(class) {} };',
