@@ -21,6 +21,7 @@ import { type IndentPlan, type LexTok, type ParserIR, buildLexIdPlan, kidOf, lid
 import type { TokenPattern } from '../grammar/types.ts';
 import type { Expr, Fn, Stmt } from './algo-ir.ts';
 import { isKeywordLiteral } from '../grammar/grammar-utils.ts';
+import { punctNotBeforeName } from './lex-family.ts';
 
 export const INDENT_LEX_FN = 'lexIndent';
 // The lexer errors of indent mode (LexErr kinds; 0..4 are the token-stream lexer's): the message
@@ -524,7 +525,9 @@ export function indentFns(ir: ParserIR, c: IndentPlan, host: IndentHost, total =
     const L = litLen(lit), l = lid(lit);
     const isKv = lit === kv, isCompact = c.compactIndicators.includes(lit), isQ = lit === '?';
     const was = u('was'), pair = u('pair'), nest = u('nest'), q = u('q'), cc0 = u('c');
-    return if_(all(eq('h', I(0)), has('pos', lit)), [
+    // a declared lookahead (ParserIR.punctNotBefore): not formed before a unit of its class
+    const nb = ir.punctNotBefore[lit] ? [not(call(punctNotBeforeName(ir, lit), 's', add('pos', L)))] : [];
+    return if_(all(eq('h', I(0)), has('pos', lit), ...nb), [
       set('h', I(1)),
       ...(isKv || isCompact || isQ ? [let_(was, 'lead')] : []),
       ...(isQ ? [if_(all(eq('flow', I(0)), eq(was, I(1))), [set('keyCol', 'lineCol')])] : []),
