@@ -81,7 +81,7 @@
 [
   "implements" "interface" "namespace" "protected" "debugger" "readonly" "abstract" "override"
   "accessor" "default" "private" "declare" "extends" "switch" "export" "module"
-  "public" "static" "unique" "source" "target" "const" "using" "class"
+  "public" "static" "unique" "target" "source" "const" "using" "class"
   "async" "case" "with" "from" "type" "enum" "meta" "let"
   "var" "get" "set" "out"
 ] @keyword

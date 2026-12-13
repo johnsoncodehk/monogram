@@ -11,10 +11,10 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | rule alternatives | 25 | 7 | 3 | 0 | 15 | 18 |
 | NUD arms | 5 | 0 | 0 | 0 | 5 | 5 |
 | LED connectors | 5 | 3 | 0 | 2 | 0 | 4 |
-| inline choice | 525 | 225 | 0 | 300 | 0 | 280 |
+| inline choice | 518 | 222 | 0 | 296 | 0 | 278 |
 | star | 150 | 146 | 0 | 4 | 0 | 50 |
 | opt | 317 | 280 | 0 | 37 | 0 | 136 |
-| sep | 136 | 19 | 0 | 117 | 0 | 0 |
+| sep | 132 | 19 | 0 | 113 | 0 | 0 |
 
 | finding | count |
 |:--|--:|
@@ -169,19 +169,9 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - two tokens (pairs): at (#1) at `@` only before 'new'
   - two tokens (SECOND): at (#1) only before 'new'
   - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over decorator (#0), at (#1)
-- one token, no mark: 2 inline choices, 1 star
+- one token, no mark: 1 inline choice, 1 star
 - DecoratorExpr / decorator: `alt(Decorator \| '@' alt(!{'break'\|'case'\|'catch'\|'class…`: one token; takes a mark: branch 1: it can fail after `'@'`
-- DecoratorExpr / decorator: `alt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident \| 'this…`: by attempt; takes a mark: branch 5: it can fail after `'super'`; branch 6: it can fail after `'import'`; branch 7: it can fail after `'('`
-- DecoratorExpr / decorator: `alt('(' sep(alt(… \| …), ',') ')' \| '.' alt(Ident \| Priv…`: one token; takes a mark: branch 0: it can fail after `'('`; branch 1: it can fail after `'.'`
-- DecoratorExpr / decorator: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
-- DecoratorExpr / decorator: `alt(SpreadElement \| Expr)`: by attempt
-- DecoratorExpr / decorator: `alt('(' sep(alt(… \| …), ',') ')' \| '.' alt('meta' \| 'de…`: one token; takes a mark: branch 0: it can fail after `'('`; branch 1: it can fail after `'.'`; branch 2: it can fail after `'<'`
-- DecoratorExpr / decorator: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
-- DecoratorExpr / decorator: `alt(SpreadElement \| Expr)`: by attempt
-- DecoratorExpr / decorator: `alt('meta' \| 'defer' \| 'source' \| Ident)`: by attempt
-- DecoratorExpr / decorator: `sep(Type, ',')`: by attempt
-- DecoratorExpr / decorator: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
-- DecoratorExpr / decorator: `alt(SpreadElement \| Expr)`: by attempt
+- DecoratorExpr / decorator: `alt(!{'break'\|'case'\|'catch'\|'class'\|…26} !(alt('super'…`: by attempt; takes a mark: branch 1: it can fail after `'('`
 - DecoratorExpr / decorator: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - DecoratorExpr / decorator: `alt('(' sep(alt(… \| …), ',') ')' \| '<' sep(Type, ',') !…`: one token; takes a mark: branch 0: it can fail after `'('`; branch 1: it can fail after `'<'`; branch 3: it can fail after `'.'`; branch 4: it can fail after `'?.'`
 - DecoratorExpr / decorator: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
@@ -236,7 +226,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <Regex>: one token: committed to regex (#10)
   - <Decorator>: two tokens: committed to namedClass (#34), unless anonymousClass (#35) admits the token (then the frame) (takes a mark: it can fail after `opt((DecoratorExpr many(DecoratorExpr))…`)
   - <PrivateField>: one token: committed to privateField (#25)
-  - two tokens (SECOND): jSXElement (#0) only before '>'|Ident; asyncArrow (#18) only before '('|'<'; arrow (#19) only before ')'|'...'|'>'|'@'|'['|'abstract'|…18; asyncArrowIdentifier (#20) only before Ident; arrowIdentifier (#21) only before '=>'; namedClass (#34) only before '!'|'('|'.'|'<'|'?.'|'@'|…26; anonymousClass (#35) only before '!'|'('|'.'|'<'|'?.'|'@'|…29
+  - two tokens (SECOND): jSXElement (#0) only before '>'|Ident; asyncArrow (#18) only before '('|'<'; arrow (#19) only before ')'|'...'|'>'|'@'|'['|'abstract'|…18; asyncArrowIdentifier (#20) only before Ident; arrowIdentifier (#21) only before '=>'; namedClass (#34) only before '!'|'('|'.'|'<'|'?.'|'@'|…20; anonymousClass (#35) only before '!'|'('|'.'|'<'|'?.'|'@'|…23
   - longest match: a candidate frame (a mark per new best) at `async`, `function`, `new`, the keys above where an `unless` candidate admits the token, every token of a kind no case names, over jSXElement (#0), ident (#6), template (#9), prefixOp (#11), newDotTarget (#12), construct (#13) and 14 more
 - Expr LED (11 connectors, 39 binary operators):
   - `<`: by attempt, in order: led_lt, led_lt2 then the binary operator (takes a builder checkpoint: led_lt: it can fail after `sep(Type, ',')`; led_lt2: it can fail after `sep(Type, ',')`)
@@ -735,7 +725,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template>, <JSXSelfClose> and 9 more: no candidate, the list fails
   - <Decorator>: two tokens: committed to plain (#2), unless modified (#1) admits the token (then the frame) (takes a mark: it can fail after `many(DecoratorExpr)`)
   - two tokens (pairs): modified (#1) at `abstract`, `accessor`, `async`, `declare` and 9 more only before '...'|'@'|'['|'abstract'|'accessor'|'async'|…14; modified (#1) at `static` only before '...'|'@'|'['|'abstract'|'accessor'|'async'|…13
-  - two tokens (SECOND): modified (#1) only before '!'|'('|'.'|'...'|'<'|'?.'|…28
+  - two tokens (SECOND): modified (#1) only before '!'|'('|'.'|'...'|'<'|'?.'|…22
   - longest match: a candidate frame (a mark per new best) at `this`, the keys above where an `unless` candidate admits the token, over thisParameter (#0), modified (#1), plain (#2)
 - one token, no mark: 10 star, 7 opt
 - Param / thisParameter: `opt(':' Type)`: one token; takes a mark: it can fail after `':'`
@@ -889,7 +879,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <Ident>, <HexNumber>, <OctalNumber>, <BinaryNumber>, <BigInt>, <Number>, <String>, <Template> and 10 more: no candidate, the list fails
   - <Decorator>: two tokens: committed to prefixed (#13) (takes a mark: it can fail after `alt((DecoratorExpr many(DecoratorExpr))…`)
   - two tokens (pairs): function_ (#0) at `function` only before Ident; generator (#1) at `function` only before '*'; asyncFunction (#2) at `async` only before 'function'; asyncGenerator (#3) at `async` only before 'function'; namedClass (#6) at `class` only before Ident; anonymousClass (#7) at `class` only before '<'|'extends'|'implements'|'{'; declare (#9) at `declare` only before 'function'; declare2 (#10) at `declare` only before 'module'; declare3 (#11) at `declare` only before 'global'
-  - two tokens (SECOND): function_ (#0) only before Ident; generator (#1) only before '*'; asyncFunction (#2) only before 'function'; asyncGenerator (#3) only before 'function'; interface (#4) only before Ident; type (#5) only before Ident; namedClass (#6) only before Ident; anonymousClass (#7) only before '<'|'extends'|'implements'|'{'; enum_ (#8) only before Ident; declare (#9) only before 'function'; declare2 (#10) only before 'module'; declare3 (#11) only before 'global'; prefixed (#13) only before '!'|'('|'.'|'<'|'?.'|'@'|…36; seq (#14) only before '@'|'abstract'|'accessor'|'async'|'class'|'const'|…16; namespace (#15) only before Ident; module (#16) only before Ident|String; exportAsNamespace (#17) only before 'as'; exportDeclaration (#18) only before '@'|'abstract'|'accessor'|'async'|'await'|'class'|…20; exportDefault (#19) only before '@'|'default'|Decorator; exportAll (#20) only before '*'|'type'; exportNamed (#21) only before '{'; exportEquals (#22) only before '='; exportNamedType (#23) only before 'type'; const_ (#24) only before 'enum'; importDeclaration (#25) only before '*'|'defer'|'type'|'{'|Ident|String
+  - two tokens (SECOND): function_ (#0) only before Ident; generator (#1) only before '*'; asyncFunction (#2) only before 'function'; asyncGenerator (#3) only before 'function'; interface (#4) only before Ident; type (#5) only before Ident; namedClass (#6) only before Ident; anonymousClass (#7) only before '<'|'extends'|'implements'|'{'; enum_ (#8) only before Ident; declare (#9) only before 'function'; declare2 (#10) only before 'module'; declare3 (#11) only before 'global'; prefixed (#13) only before '!'|'('|'.'|'<'|'?.'|'@'|…31; seq (#14) only before '@'|'abstract'|'accessor'|'async'|'class'|'const'|…16; namespace (#15) only before Ident; module (#16) only before Ident|String; exportAsNamespace (#17) only before 'as'; exportDeclaration (#18) only before '@'|'abstract'|'accessor'|'async'|'await'|'class'|…20; exportDefault (#19) only before '@'|'default'|Decorator; exportAll (#20) only before '*'|'type'; exportNamed (#21) only before '{'; exportEquals (#22) only before '='; exportNamedType (#23) only before 'type'; const_ (#24) only before 'enum'; importDeclaration (#25) only before '*'|'defer'|'type'|'{'|Ident|String
   - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over function_ (#0), generator (#1), asyncFunction (#2), asyncGenerator (#3), namedClass (#6), anonymousClass (#7) and 13 more
 - one token, no mark: 15 inline choices, 28 star, 46 opt, 5 sep
 - Decl / function_: `sep(Param, ',')`: by attempt
@@ -1123,7 +1113,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - <Template>, <JSXSelfClose>, <JSXClose>, <JSXText>, <JSXString>, <Regex>, <$templateHead>, <$templateMiddle> and 2 more: no candidate, the list fails
   - <Decorator>: two tokens: committed to member (#2), unless staticBlock (#1) admits the token (then the frame) (takes a mark: it can fail after `many(DecoratorExpr)`)
   - two tokens (pairs): staticBlock (#1) at `abstract`, `accessor`, `const`, `declare` and 9 more only before 'abstract'|'accessor'|'const'|'declare'|'default'|'export'|…8; staticBlock (#1) at `static` only before 'abstract'|'accessor'|'const'|'declare'|'default'|'export'|…9
-  - two tokens (SECOND): staticBlock (#1) only before '!'|'('|'.'|'<'|'?.'|'@'|…26
+  - two tokens (SECOND): staticBlock (#1) only before '!'|'('|'.'|'<'|'?.'|'@'|…20
   - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over staticBlock (#1), member (#2)
 - one token, no mark: 6 inline choices, 11 star, 15 opt, 1 sep
 - ClassMember / staticBlock: `alt(alt('static' \| 'export' !{'*'\|'as'} !('default' !(……`: one token; takes a mark: branch 0: it can fail after `alt('static' \| 'export' !{'*'\|'as'} !('…`

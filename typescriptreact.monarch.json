@@ -761,7 +761,7 @@
         "identifier"
       ],
       [
-        "(?:asserts|infer|meta|source|target|interface|enum|module|namespace|from)(?![\\w$])(?=\\s*[!%&()*+,\\-./:;<=>?@[\\]\\^{|}~])",
+        "(?:asserts|infer|target|meta|source|interface|enum|module|namespace|from)(?![\\w$])(?=\\s*[!%&()*+,\\-./:;<=>?@[\\]\\^{|}~])",
         "identifier"
       ],
       [
@@ -785,15 +785,15 @@
         "identifier"
       ],
       [
-        "(?:defer)(?![\\w$])(?!\\s*(?:\\*))(?=\\s*[!%&()*+,\\-./:;<=>?@[\\]\\^{|}~])",
-        "identifier"
-      ],
-      [
         "(?:instanceof|throw|of|case)(?![\\w$])(?!\\s*(?:\\(|<|@|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?[\\]\\^{|}~])",
         "identifier"
       ],
       [
         "(?:class)(?![\\w$])(?!\\s*(?:<|\\{))(?=\\s*[!%&()*+,\\-./:;<=>?@[\\]\\^{|}~])",
+        "identifier"
+      ],
+      [
+        "(?:defer)(?![\\w$])(?!\\s*(?:\\*))(?=\\s*[!%&()*+,\\-./:;<=>?@[\\]\\^{|}~])",
         "identifier"
       ],
       [
@@ -1057,14 +1057,14 @@
         "include": "@typeEntry"
       },
       [
-        "(?:keyof|is|unique|satisfies|readonly|abstract|public|private|protected|override|accessor|out|static|asserts|infer|meta|source|target|interface|enum|module|namespace|from|get|set|async|super|defer|class|let|var|using|if|for|while|switch|require|try|finally|global|catch|with|type|constructor)(?![\\w$])(?=\\s*/)",
+        "(?:keyof|is|unique|satisfies|readonly|abstract|public|private|protected|override|accessor|out|static|asserts|infer|target|meta|source|interface|enum|module|namespace|from|get|set|async|super|class|defer|let|var|using|if|for|while|switch|require|try|finally|global|catch|with|type|constructor)(?![\\w$])(?=\\s*/)",
         {
           "token": "identifier",
           "switchTo": "@value"
         }
       ],
       [
-        "(?:abstract|public|private|protected|override|accessor|out|static|asserts|infer|meta|source|target|interface|enum|module|namespace|from|get|set|super|defer|let|var|using|if|for|while|switch|require|try|finally|global|catch|with|type)(?![\\w$])(?=\\s*<)",
+        "(?:abstract|public|private|protected|override|accessor|out|static|asserts|infer|target|meta|source|interface|enum|module|namespace|from|get|set|super|defer|let|var|using|if|for|while|switch|require|try|finally|global|catch|with|type)(?![\\w$])(?=\\s*<)",
         {
           "token": "identifier",
           "switchTo": "@value"
@@ -1217,18 +1217,6 @@
               "token": "keyword",
               "switchTo": "@value"
             },
-            "meta": {
-              "token": "keyword",
-              "switchTo": "@root"
-            },
-            "defer": {
-              "token": "keyword",
-              "switchTo": "@root"
-            },
-            "source": {
-              "token": "keyword",
-              "switchTo": "@root"
-            },
             "instanceof": {
               "token": "operator",
               "switchTo": "@root"
@@ -1251,6 +1239,18 @@
             },
             "satisfies": {
               "token": "operator",
+              "switchTo": "@root"
+            },
+            "meta": {
+              "token": "keyword",
+              "switchTo": "@root"
+            },
+            "defer": {
+              "token": "keyword",
+              "switchTo": "@root"
+            },
+            "source": {
+              "token": "keyword",
               "switchTo": "@root"
             },
             "let": {
@@ -2280,15 +2280,15 @@
             "async": "keyword",
             "static": "keyword",
             "super": "keyword",
-            "meta": "keyword",
-            "defer": "keyword",
-            "source": "keyword",
             "instanceof": "operator",
             "target": "keyword",
             "class": "keyword",
             "implements": "keyword",
             "yield": "keyword",
             "satisfies": "operator",
+            "meta": "keyword",
+            "defer": "keyword",
+            "source": "keyword",
             "let": "keyword",
             "var": "keyword",
             "if": "keyword",
