@@ -346,11 +346,11 @@ module.exports = grammar({
 
     jsxtag_name: $ => seq(choice(reserved("unreserved", $.ident), $._names_2), repeat(choice(seq(".", reserved("unreserved", $.ident)), seq(":", reserved("unreserved", $.ident)), seq($._same_line_25, "-", reserved("unreserved", $.ident))))),
 
-    jsxattr_value: $ => choice($.jsxstring, seq("{", $.expr, "}"), $.jsxelement),
+    jsxattr_value: $ => choice($.jsxstring, seq("{", $.expression, "}"), $.jsxelement),
 
-    jsxattr: $ => choice(seq("{", "...", $.expr, "}"), seq(reserved("unreserved", $.ident), repeat(choice(seq(":", reserved("unreserved", $.ident)), seq($._same_line_25, "-", reserved("unreserved", $.ident)))), optional(seq("=", $.jsxattr_value)))),
+    jsxattr: $ => choice(seq("{", "...", $.expression, "}"), seq(reserved("unreserved", $.ident), repeat(choice(seq(":", reserved("unreserved", $.ident)), seq($._same_line_25, "-", reserved("unreserved", $.ident)))), optional(seq("=", $.jsxattr_value)))),
 
-    jsxcontainer: $ => seq("{", optional(choice(seq("...", $.expr), $.expr)), "}"),
+    jsxcontainer: $ => seq("{", optional(choice(seq("...", $.expression), $.expression)), "}"),
 
     jsxchild: $ => choice($.jsxelement, $.jsxcontainer, $.jsxtext),
 

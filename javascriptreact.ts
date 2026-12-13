@@ -97,8 +97,10 @@ const ELEMENTS = (hasTypes: boolean): ElementRegion => ({
 // rules reference `Expr`/`Type` via stub rules of those names, so once spliced into a
 // base grammar the names resolve to the base's real `Expr`/`Type`. Run through
 // defineGrammar purely to serialize; only the JSX entries are kept.
-function buildJsxDecls(hasTypes: boolean): { rules: RuleDecl[]; tokens: TokenDecl[] } {
+function buildJsxDecls(hasTypes: boolean, spreadOperand: JsxSpreadOperand): { rules: RuleDecl[]; tokens: TokenDecl[] } {
   const Expr = rule(() => [Ident]); // stub → supplies the name "Expr"
+  const Expression = rule(() => [Ident]); // stub → supplies the name "Expression" (the base's comma list)
+  const spread = spreadOperand === 'Expression' ? Expression : Expr;
   const Type = rule(() => [Ident]); // stub → supplies the name "Type"
   // A dotted / namespaced / hyphenated tag or attribute name: `Foo`, `Foo.Bar`,
   // `svg:rect`, `data-id` (the lexer splits `data-id` into `Ident '-' Ident`).
@@ -108,16 +110,19 @@ function buildJsxDecls(hasTypes: boolean): { rules: RuleDecl[]; tokens: TokenDec
   const JSXTagName = rule(() => [[Ident, nameTail]]);
   // An attribute name has no '.' (JSXAttributeName: JSXIdentifier or JSXNamespacedName), unlike a tag name.
   const attrNameTail = many(alt([':', Ident], [sameLine, '-', Ident]));
-  // JSXAttributeValue: a string, `{AssignmentExpression}`, a JSXElement or a JSXFragment (an arm of JSXElement).
-  const JSXAttrValue = rule(() => [JSXString, ['{', Expr, '}'], JSXElement]);
+  // JSXAttributeValue: a string, `{Expression}`, a JSXElement or a JSXFragment (an arm of JSXElement).
+  // A container reads an Expression, a comma list (`b={c, d}`), as tsc and acorn-jsx do
+  // (parseExpression); the JSX draft says AssignmentExpression, which neither parser follows.
+  const JSXAttrValue = rule(() => [JSXString, ['{', Expression, '}'], JSXElement]);
   const JSXAttr = rule(() => [
-    ['{', '...', Expr, '}'],                       // spread attribute {...expr}
+    ['{', '...', spread, '}'],                     // spread attribute {...expr}
     [Ident, attrNameTail, opt('=', JSXAttrValue)], // name (= value)?
   ]);
-  // A child container: `{ JSXChildExpression? }`, where JSXChildExpression is an
-  // AssignmentExpression or `...` and one (JSXSpreadChild): a spread needs its operand (`{...}`
-  // has no parse), and an empty container (`{}`, `{/* c */}`) takes no `...`.
-  const JSXContainer = rule(() => [['{', opt(alt(['...', Expr], Expr)), '}']]);
+  // A child container: `{ JSXChildExpression? }`, where JSXChildExpression is an Expression (a
+  // comma list, as for an attribute value) or `...` and the dialect's spread operand
+  // (JSXSpreadChild): a spread needs its operand (`{...}` has no parse), and an empty container
+  // (`{}`, `{/* c */}`) takes no `...`.
+  const JSXContainer = rule(() => [['{', opt(alt(['...', spread], Expression)), '}']]);
   const JSXChild = rule(() => [
     JSXElement,
     JSXContainer,
@@ -132,7 +137,7 @@ function buildJsxDecls(hasTypes: boolean): { rules: RuleDecl[]; tokens: TokenDec
   const g = defineGrammar({
     name: 'jsx-decls',
     tokens: { Ident, Number: Number_, String: String_, JSXSelfClose, JSXClose, JSXText, JSXString },
-    rules: { Expr, Type, JSXTagName, JSXAttrValue, JSXAttr, JSXContainer, JSXChild, JSXElement },
+    rules: { Expr, Expression, Type, JSXTagName, JSXAttrValue, JSXAttr, JSXContainer, JSXChild, JSXElement },
     entry: JSXElement,
   });
   const ruleNames = new Set(['JSXTagName', 'JSXAttrValue', 'JSXAttr', 'JSXContainer', 'JSXChild', 'JSXElement']);
@@ -166,11 +171,16 @@ const JSX_CANONICAL: Record<string, string | string[]> = {
 
 const isLiteral = (e: RuleExpr, v: string): boolean => e.type === 'literal' && e.value === v;
 
+/** What a spread child or a spread attribute (`{...x}`) reads, which the two dialects' oracles answer
+ *  differently: tsc's parser reads an Expression (`<a {...b, c} />`), acorn-jsx and the JSX draft an
+ *  AssignmentExpression (`Expr`). Each dialect names its own; there is no default. */
+export type JsxSpreadOperand = 'Expression' | 'Expr';
+
 /** Turn an ECMAScript-family base grammar into its React/JSX dialect. Imported by
  *  typescriptreact.ts. See the file header for why this post-processes the built grammar. */
-export function withJsx(base: Grammar, opts: { name: string; scopeName: string }): Grammar {
+export function withJsx(base: Grammar, opts: { name: string; scopeName: string; spreadOperand: JsxSpreadOperand }): Grammar {
   const hasTypes = base.rules.some(r => r.name === 'Type');
-  const jsx = buildJsxDecls(hasTypes);
+  const jsx = buildJsxDecls(hasTypes, opts.spreadOperand);
 
   // Patch Expr: prepend JSXElement, drop the literal-`<`-first cast alternative.
   const patched: RuleDecl[] = base.rules.map(r => {
@@ -221,4 +231,4 @@ export function withJsx(base: Grammar, opts: { name: string; scopeName: string }
 }
 
 // The `.jsx` grammar: the JavaScript base + the JSX layer above.
-export default withJsx(javascript, { name: 'javascriptreact', scopeName: 'source.js.jsx' });
+export default withJsx(javascript, { name: 'javascriptreact', scopeName: 'source.js.jsx', spreadOperand: 'Expr' });

@@ -627,8 +627,8 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 ### JSXContainer
 
-- JSXContainer: `opt(alt('...' Expr \| Expr))`: by attempt
-- JSXContainer: `alt('...' Expr \| Expr)`: by attempt; takes a mark: branch 0: it can fail after `'...'`; branch 1: a call of Expr can fail after its operand (an operator that requires an assignment target)
+- JSXContainer: `opt(alt('...' Expr \| Expression))`: by attempt
+- JSXContainer: `alt('...' Expr \| Expression)`: by attempt; takes a mark: branch 0: it can fail after `'...'`
 
 ### JSXChild
 
