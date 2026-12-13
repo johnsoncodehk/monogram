@@ -144,7 +144,7 @@ Three tiers for three moments, each a subset of the next, all selected by the sa
 |---|---|---|---|
 | quick | `node test/check.ts --quick` | the affected gates listed in `QUICK_GATES` (`test/check.ts`), each with `CHECK_QUICK=1`: its declared sample | after every edit: it must stay in seconds |
 | inner | `node test/check.ts --changed` | every affected gate not of tier `ci`, whole | before pushing a `land/**` branch |
-| CI | `npm run check` (every push of `land/**`, master) | every gate, the `ci` tier included, whole; plus the other jobs (tree-sitter, engine parity over the full corpus, the artifacts' drift) | the truth |
+| CI | `node test/check.ts --job=<name>` per job of `CI_JOBS` in parallel, then `--aggregate` (every push of `land/**`, master) | every gate, the `ci` tier included, whole, each in exactly one job (the `test` job fails otherwise); plus the other jobs (tree-sitter, engine parity over the full corpus, the artifacts' drift) | the truth |
 
 A red quick run is a real failure of the change (fix it before going on); a green quick run is
 NOT a green `--changed`, and a green `--changed` is not a green CI. The quick tier is not asked to
