@@ -82,15 +82,24 @@ const RENDERED: AssertionClass[] = ['lowered', 'reserved-set'];
 // JavaScript's binding rest element is last (land/test262-rest-element-shape): the rest arms of Param,
 // ArrayBindingElement and BindingProperty end with `not(',')`, three dropped one-token lookaheads in js / jsx
 // (lookahead1 15 -> 18): tree-sitter's grammars keep accepting `(...a, b)`, `[...a, b]`, `{...a, b}`.
+// A spread is an argument or array element only (land/spread-positions, SpreadElement): ImportCall's
+// `not('...')` guards, which refused the expression-level spread, are gone (four sites, the call and the
+// phase call: lookahead1 -4 in js / jsx: 20 -> 16 with the for-in head guards below).
 // A for-in / for-of head's binding has no initializer (land/test262-for-in-of-initializer): JavaScript's ForBinding
 // ends its initializer with `&(',' | ';')` and Annex B's `var x = 1 in` branch starts its binding with
 // `not('[' | '{')`, two dropped one-token lookaheads in js / jsx (lookahead1 18 -> 20): tree-sitter's grammars keep
 // accepting `for (let x = 1 of y)`.
+// JavaScript's restricted forms (land/test262-using-accessor-linebreak): `throw`, the arrows' `=>` and the
+// object-literal async method gain `sameLine` (lowered 64 -> 71 js, 66 -> 73 jsx; the async arrow's marker
+// after `async` is not rendered, treeSitterRelax); TypeScript's bare async arrow one (lowered +1 ts / tsx); a `using` binding is a BindingIdentifier (reserved-set
+// +1 js / jsx); a setter's parameter is no rest (`not('...')` in Prop and ClassMember) and a class member's
+// `get` / `set` are two member words with a follower test each (lookahead1 +3 js / jsx): tree-sitter's
+// grammars keep accepting `set a(...p) {}`.
 const PINNED: Record<string, Partial<Record<AssertionClass, number>>> = {
-  javascript:      { lowered: 64,  vacuous: 4,  'reserved-set': 51, scanner: 0,  reserved: 0, lookahead1: 20, lookahead: 4 },
-  typescript:      { lowered: 161, vacuous: 60, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 84, lookahead: 65, 'left-context': 2 },
-  javascriptreact: { lowered: 66,  vacuous: 4,  'reserved-set': 51, scanner: 0,  reserved: 0, lookahead1: 20, lookahead: 4 },
-  typescriptreact: { lowered: 163, vacuous: 60, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 84, lookahead: 65, 'left-context': 2 },
+  javascript:      { lowered: 71,  vacuous: 4,  'reserved-set': 52, scanner: 0,  reserved: 0, lookahead1: 19, lookahead: 4 },
+  typescript:      { lowered: 162, vacuous: 60, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 84, lookahead: 65, 'left-context': 2 },
+  javascriptreact: { lowered: 73,  vacuous: 4,  'reserved-set': 52, scanner: 0,  reserved: 0, lookahead1: 19, lookahead: 4 },
+  typescriptreact: { lowered: 164, vacuous: 60, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 84, lookahead: 65, 'left-context': 2 },
   yaml:            { lowered: 1,  scanner: 16, lookahead1: 6 },
 };
 

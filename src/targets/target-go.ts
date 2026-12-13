@@ -349,7 +349,7 @@ function goSteps(ids: LexIdPlan, f0: GoForm, recv: string, e: GoEngine, ar?: Are
     // A branch that fails clean (Step.clean) has nothing to undo: no frame.
     branch: (cond, clean) => (clean ? `{ if ${cond} { return true } }` : f === 'R' ? branchGoR(cond) : f === 'W' ? branchGoW(cond, recv) : rec ? branchGoS(cond) : branchGo(cond)),
     guarded: (first, branch) => `if _ft != nil && ${firstCond(first, '_ft', ids)} ${branch}`,
-    choice: (peek, tries, total) => `${peek ? `_ft := p.${e.peek}(); ` : ''}${tries.join('; ')}${total ? '' : '; return false'}`,
+    choice: (peekAt, tries, total) => `${tries.map((t, i) => `${i === peekAt ? `_ft := p.${e.peek}(); ` : ''}${t}`).join('; ')}${total ? '' : '; return false'}`,
     // A shared prefix's suffixes (parser-ir.ts AltShare): the best's children stay at c; a branch
     // that beats it is moved down over them, one that does not is undone to its mark.
     longest: (branches) => {

@@ -6,7 +6,7 @@
 //
 // Deliberately NOT complete: unlowered constructs throw Unlowered (the verify driver
 // counts them) — the goal is an honest pain inventory, not a shipped frontend.
-import { matchStmt, type Cst, type Leaf, type Node } from '../typescript.cst-match.ts';
+import { matchStmt, matchSwitchCase, type Cst, type Leaf, type Node } from '../typescript.cst-match.ts';
 
 export type Ast = { kind: string; pos: number; end: number; children: Ast[] };
 const ast = (kind: string, pos: number, end: number, children: Ast[] = []): Ast => ({ kind, pos, end, children });
@@ -38,6 +38,9 @@ const ruleIs = (n: E | undefined, r: string): n is E => isNode(n) && (n as Node)
 const findRule = (cs: E[], r: string): E | undefined => cs.find((c) => ruleIs(c, r));
 const rules = (cs: E[], r: string): E[] => cs.filter((c) => ruleIs(c, r));
 const findText = (cs: E[], t: string): number => cs.findIndex((c) => isLeaf(c) && text(c) === t);
+// An argument or array element: an Expr or a SpreadElement node (`...` and its Expr).
+const isOperand = (n: E | undefined): n is E => ruleIs(n, 'Expr') || ruleIs(n, 'SpreadElement');
+const operands = (cs: E[]): E[] => cs.filter(isOperand);
 
 // PAIN(2): operator/punct leaves carry no token-kind — a consumer mapping to a typed AST
 // (tsc SyntaxKind enums) must own a full literal-text → kind table and pay a getText per
@@ -65,6 +68,8 @@ const TOKEN_KIND: Record<string, string> = {
 // counts and leaf texts — the parser's own dispatch decision is not in the tree.
 function lowerExpr(n: E): Ast {
   const c = kidsOf(n);
+  // SpreadElement: ['...', Expr] (an argument or array element only)
+  if (ruleIs(n, 'SpreadElement')) return ast('SpreadElement', off(n), end(n), [lowerExpr(c[1])]);
 
   // Single-child wrapper around a primary (Expr[Number] / Expr[Ident] / Expr[String] …).
   // YieldExpression: the grammar's `yield` arm, a keyword leaf then nothing, an operand, or `*`
@@ -131,14 +136,14 @@ function lowerExpr(n: E): Ast {
       }
       // Call: [Expr, '(', (Expr (',' Expr)*)?, ')']  (also '?.(' optional call)
       if (t1 === '(' || (t1 === '?.' && leafIs(c[2], '('))) {
-        const args = rules(c, 'Expr').slice(1).map(lowerExpr);
+        const args = operands(c).slice(1).map(lowerExpr);
         return ast('CallExpression', off(n), end(n), [lowerExpr(lhs), ...args]);
       }
       // Generic call: [Expr, '<', Type…, '>', '(' … ')'] — the type args led.
       if (t1 === '<') {
         const close = findText(c, '(');
         if (close >= 0) {
-          const args = c.slice(close).filter((x): x is E => ruleIs(x, 'Expr')).map(lowerExpr);
+          const args = operands(c.slice(close)).map(lowerExpr);
           const targs = rules(c.slice(0, close), 'Type').map(lowerType);
           return ast('CallExpression', off(n), end(n), [lowerExpr(lhs), ...targs, ...args]);
         }
@@ -169,10 +174,6 @@ function lowerExpr(n: E): Ast {
   // nud forms led by a punct/keyword leaf.
   if (isLeaf(c[0])) {
     const t0 = text(c[0]);
-    // Spread: ['...', Expr]
-    if (t0 === '...' && c.length === 2 && ruleIs(c[1], 'Expr')) {
-      return ast('SpreadElement', off(n), end(n), [lowerExpr(c[1])]);
-    }
     // Old-style type assertion: ['<', Type, '>', Expr]
     if (t0 === '<' && c.length === 4 && ruleIs(c[1], 'Type') && ruleIs(c[3], 'Expr')) {
       return ast('TypeAssertionExpression', off(n), end(n), [lowerType(c[1]), lowerExpr(c[3])]);
@@ -220,7 +221,7 @@ function lowerExpr(n: E): Ast {
           }
           continue;
         }
-        if (ruleIs(k, 'Expr')) { elems.push(lowerExpr(k)); expectElem = false; }
+        if (isOperand(k)) { elems.push(lowerExpr(k)); expectElem = false; }
       }
       return ast('ArrayLiteralExpression', off(n), end(n), elems);
     }
@@ -237,7 +238,7 @@ function lowerExpr(n: E): Ast {
       // naming.
       const target = findRule(c, 'NewTarget');
       if (target === undefined) throw new Unlowered('new operand', off(n));
-      const args = rules(c, 'Expr').map(lowerExpr);
+      const args = operands(c).map(lowerExpr);
       return ast('NewExpression', off(n), end(n), [lowerNewTarget(target), ...args]);
     }
     if (t0 === 'function') return lowerFunctionLike(n, c, 'FunctionExpression');
@@ -332,7 +333,7 @@ function lowerNewTarget(n: E): Ast {
   }
   // nested new: 'new' NewTarget ('(' args ')')?  (`new new a()()` — the inner takes the first args)
   if (leafIs(c[0], 'new') && ruleIs(c[1], 'NewTarget') && !c.some((k) => leafIs(k, '<'))) {
-    return ast('NewExpression', off(n), end(n), [lowerNewTarget(c[1]), ...rules(c, 'Expr').map(lowerExpr)]);
+    return ast('NewExpression', off(n), end(n), [lowerNewTarget(c[1]), ...operands(c).map(lowerExpr)]);
   }
   throw new Unlowered('NewTarget shape', off(n));
 }
@@ -556,7 +557,7 @@ function lowerStmt(n: E): Ast {
     case 'do_': return ast('DoStatement', off(n), end(n), [lowerStmt(m.body), lowerExpr(m.condition)]);
     case 'switch_': {
       const disc = lowerExpr(m.expr);
-      const clauses = groupSwitchClauses(m.switchCase);
+      const clauses = lowerSwitchClauses(m.switchCase);
       const caseBlockStart = findText(c, '{');
       const cb = ast('CaseBlock', caseBlockStart >= 0 ? off(c[caseBlockStart]) : off(n), end(n), clauses);
       return ast('SwitchStatement', off(n), end(n), [disc, cb]);
@@ -592,42 +593,13 @@ function lowerStmt(n: E): Ast {
   }
 }
 
-// PAIN(15) regrouping, now over the typed SwitchCase nodes from the destructurer.
-function groupSwitchClauses(flat: E[]): Ast[] {
-  const clauses: Ast[] = [];
-  let cur: { kind: string; start: number; openEnd: number; head: Ast[]; stmts: Ast[] } | null = null;
-  const flush = () => {
-    if (!cur) return;
-    const clauseEnd = cur.stmts.length ? cur.stmts[cur.stmts.length - 1].end : cur.openEnd;
-    clauses.push(ast(cur.kind, cur.start, clauseEnd, [...cur.head, ...cur.stmts]));
-    cur = null;
-  };
-  for (const sc of flat) {
-    const scc = kidsOf(sc);
-    if (leafIs(scc[0], 'case')) {
-      flush();
-      cur = { kind: 'CaseClause', start: off(sc), openEnd: end(sc), head: [lowerExpr(findRule(scc, 'Expr')!)], stmts: [] };
-      cur.stmts.push(...rules(scc, 'Stmt').map(lowerStmt));
-    } else if (leafIs(scc[0], 'default')) {
-      flush();
-      cur = { kind: 'DefaultClause', start: off(sc), openEnd: end(sc), head: [], stmts: rules(scc, 'Stmt').map(lowerStmt) };
-    } else if (ruleIs(scc[0], 'Stmt')) {
-      const st = scc[0];
-      const sl = kidsOf(st);
-      if (isLeaf(sl[0]) && text(sl[0]) === 'default' && leafIs(sl[1], ':') && ruleIs(sl[2], 'Stmt')) {
-        flush();
-        cur = { kind: 'DefaultClause', start: off(st), openEnd: end(st), head: [], stmts: [lowerStmt(sl[2])] };
-      } else if (cur) {
-        cur.stmts.push(lowerStmt(st));
-      } else {
-        throw new Unlowered('switch statements before any clause', off(sc));
-      }
-    } else {
-      throw new Unlowered('SwitchCase shape', off(sc));
-    }
-  }
-  flush();
-  return clauses;
+// A switch's clauses: each SwitchCase node is one clause and owns its statements.
+function lowerSwitchClauses(cases: Node<'SwitchCase'>[]): Ast[] {
+  return cases.map((sc) => {
+    const m = matchSwitchCase(sc, SRC);
+    const stmts = m.stmt.map(lowerStmt);
+    return m.arm === 'caseClause' ? ast('CaseClause', off(sc), end(sc), [lowerExpr(m.expr), ...stmts]) : ast('DefaultClause', off(sc), end(sc), stmts);
+  });
 }
 
 function lowerBindingTarget(n: E): Ast {

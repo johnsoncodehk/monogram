@@ -22,8 +22,17 @@ env:
   TS_REPO_SHA: '6fbce89821d93a5b761581d9ac540455f38e9acb'
 
 jobs:
-  test:
+  # The gates of test/check.ts, split into parallel jobs (CI_JOBS in check.ts: each job's gates are
+  # named there, the rest go to `rest`); each job does its own setup. The job names here must be
+  # check.ts's (`node test/check.ts --job=list`): a name check.ts does not know fails its job, a job
+  # missing here leaves its gates unrun, which the `test` job below fails.
+  gates:
+    name: gates (${{ matrix.job }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [portable-a, portable-b, portable-c, native-a, native-b, rest]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -105,8 +114,34 @@ jobs:
           CHECK_OUT_DIR: /tmp/gate-output
         run: |
           echo "cores: $(nproc)"
-          npm run check
-      # every gate's whole output (check.ts prints only a passing gate's last line)
+          node test/check.ts --job=${{ matrix.job }}
+      # every gate's whole output (check.ts prints only a passing gate's last line) and the job's
+      # results-<job>.json, merged by the `test` job
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-output-${{ matrix.job }}
+          path: /tmp/gate-output
+          retention-days: 1
+
+  # The one result of the gates: every gate's line and the total (`N/N gates pass`), from the jobs'
+  # results; fails unless every gate of check.ts ran in exactly one job and passed.
+  test:
+    needs: gates
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: gate-output-*
+          merge-multiple: true
+          path: /tmp/gate-output
+      - name: Test
+        run: node test/check.ts --aggregate=/tmp/gate-output
       - if: always()
         uses: actions/upload-artifact@v4
         with:

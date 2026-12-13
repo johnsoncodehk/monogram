@@ -72,12 +72,16 @@ export const noInCtx = (...items: Element[]) => ctx({ in: false }, ...items);
 // `function` share a line (`async [no LineTerminator here] function`): after a line break
 // `async` is an identifier and `function` begins the next statement. Param/Block
 // resolve at thunk-eval time (defined below), so this is safe to call inside a rule().
-function fnArms(nameParts: Element[], body: Element) {
+// `ownNameCtx`: a function expression's name is read in the function's own context (15.2
+// `FunctionExpression : function BindingIdentifier[~Yield, ~Await]opt`, 15.5 `function *
+// BindingIdentifier[+Yield, ~Await]opt`, ...), a declaration's in the enclosing one.
+function fnArms(nameParts: Element[], body: Element, ownNameCtx = false) {
+  const name = (kind: keyof typeof fnCtx) => ownNameCtx ? [fnCtx[kind](...nameParts)] : nameParts;
   return [
-    arm('function_', 'function', ...nameParts, '(', sep(fnCtx.plain(field('parameter', Param)), ','), ')', fnCtx.plain(field('body', body))),
-    arm('generator', 'function', field('asterisk', '*'), ...nameParts, '(', sep(fnCtx.generator(field('parameter', Param)), ','), ')', fnCtx.generator(field('body', body))),
-    arm('asyncFunction', field('asyncKeyword', 'async'), sameLine, 'function', ...nameParts, '(', sep(fnCtx.async(field('parameter', Param)), ','), ')', fnCtx.async(field('body', body))),
-    arm('asyncGenerator', field('asyncKeyword', 'async'), sameLine, 'function', field('asterisk', '*'), ...nameParts, '(', sep(fnCtx.asyncGenerator(field('parameter', Param)), ','), ')', fnCtx.asyncGenerator(field('body', body))),
+    arm('function_', 'function', ...name('plain'), '(', sep(fnCtx.plain(field('parameter', Param)), ','), ')', fnCtx.plain(field('body', body))),
+    arm('generator', 'function', field('asterisk', '*'), ...name('generator'), '(', sep(fnCtx.generator(field('parameter', Param)), ','), ')', fnCtx.generator(field('body', body))),
+    arm('asyncFunction', field('asyncKeyword', 'async'), sameLine, 'function', ...name('async'), '(', sep(fnCtx.async(field('parameter', Param)), ','), ')', fnCtx.async(field('body', body))),
+    arm('asyncGenerator', field('asyncKeyword', 'async'), sameLine, 'function', field('asterisk', '*'), ...name('asyncGenerator'), '(', sep(fnCtx.asyncGenerator(field('parameter', Param)), ','), ')', fnCtx.asyncGenerator(field('body', body))),
   ];
 }
 
@@ -326,10 +330,12 @@ export const reservedWords = [
 export const notReserved = not(alt(...reservedWords));
 
 // A BindingIdentifier: the name a binding introduces (a parameter, a variable, a destructured
-// or rest name) is an identifier that is not a reserved word. This is the one definition every
-// binding position spreads in; tsc's parser decides it once too (parseBindingIdentifier, which
-// takes an identifier or any keyword after LastReservedWord, in every context), so contextual
-// and strict-mode-only words stay names (`function f(yield, let, of) {}`).
+// or rest name) is an identifier that is not a reserved word. This is TypeScript's definition,
+// which every binding position of its grammar spreads in; tsc's parser decides it once too
+// (parseBindingIdentifier, which takes an identifier or any keyword after LastReservedWord, in
+// every context: `let await` / `let yield` in [Await] / [Yield] are the binder's errors), so
+// contextual and strict-mode-only words stay names (`function f(yield, let, of) {}`).
+// JavaScript's also refuses the context's operator words: jsBindingIdentifier below.
 export const bindingIdentifier = [notReserved, Ident];
 // The same, as a function's or class's name: the child `name`.
 export const bindingName = [notReserved, field('name', Ident)];
@@ -346,9 +352,10 @@ export const bindingName = [notReserved, field('name', Ident)];
 // [~Using]). `for (using of of …)` has no parse tree: the `using` declaration is suppressed by the
 // spec's `[lookahead ≠ using of]` and `using` as an identifier then fails, so the guard is that
 // triple; `for (using of ;…)` (a binding named `of`) and `for (await using of of …)` stay valid.
-// `afterValue`: what may follow an initializer (JavaScript's: see its ForBinding).
-export const forBindingArms = (BindingPattern: Element, Expr: Element, annotation: Element[] = [], afterValue: Element[] = []) => [
-  [field('name', alt(bindingIdentifier, BindingPattern)), ...annotation, opt('=', noInCtx(field('value', Expr)), ...afterValue)],
+// `afterValue`: what may follow an initializer (JavaScript's: see its ForBinding); `id`: the grammar's
+// BindingIdentifier (JavaScript's refuses the context's operator words).
+export const forBindingArms = (BindingPattern: Element, Expr: Element, annotation: Element[] = [], afterValue: Element[] = [], id: Element[] = bindingIdentifier) => [
+  [field('name', alt(id, BindingPattern)), ...annotation, opt('=', noInCtx(field('value', Expr)), ...afterValue)],
 ];
 // `tails` are what may follow the first binding of a `var` / `let` / `const` declaration and of a
 // `using` one: both grammars' heads parse it once and then branch.
@@ -401,16 +408,22 @@ export const forStatement = ($: Element, ForHead: Element, ForAwaitHead: Element
 // expression's arm alone, never also an identifier (no tie for declaration order to decide) and
 // never an arrow's parameter (`true => 1`, `this => 1`, `super => 1`). `undefined` is no reserved
 // word: an ordinary identifier. It also refuses the context's operator words (IdentifierReference
-// `[~Await] await`, `[~Yield] yield`: ctxReservedWords). TypeScript's guard leaves `import` out: `import` with no or a spread
-// argument (`import()`, `import(...a)`) is read through this fallback, as tsc's parser does in
-// files it accepts. Owed: that `import` is tsc-parser tolerance, not the productions.
+// `[~Await] await`, `[~Yield] yield`: ctxReservedWords). Both grammars share it: `import` is an
+// expression only through its own arm (JavaScript's ImportCall and `import.meta`; TypeScript's what
+// tsc's parser reads after `import`), so `import;`, `x = import` and `import => 1` have no parse.
 // The words an identifier is not where the context makes them operators.
 export const ctxReservedWords = [when('+await', 'await'), when('+yield', 'yield')];
-export const notReservedExpr = not(alt(...reservedWords.filter((w) => w !== 'import'), ...ctxReservedWords));
-// JavaScript's: `import` is an expression only as ImportCall and `import.meta` (13.3.10
-// `ImportCall : import ( AssignmentExpression ,opt ) | import ( AssignmentExpression ,
-// AssignmentExpression ,opt )`), so `import()`, `import(a, b, c)` and `import(...a)` have no parse.
-const notReservedJsExpr = not(alt(...reservedWords, ...ctxReservedWords));
+export const notReservedExpr = not(alt(...reservedWords, ...ctxReservedWords));
+// JavaScript's BindingIdentifier (14.1 / 13.1): `Identifier | yield | await`, where `yield` is none
+// under [Yield] and `await` none under [Await] (the static semantics of the [Yield] / [Await]
+// parameters, `[~Yield] yield` as IdentifierReference reads them): the same guard as the
+// expression's identifier. So `function* g() { var yield; }`, `async function f() { let await; }`,
+// `function* g(yield) {}`, `class C { static { var await; } }` have no parse; outside the context
+// the words stay names. A function EXPRESSION's own name is read in that function's context
+// (`function* BindingIdentifier[+Yield, ~Await]`, fnArms' ownNameCtx), a declaration's in the
+// enclosing one (`function BindingIdentifier[?Yield, ?Await]`).
+const jsBindingIdentifier = [notReservedExpr, Ident];
+const jsBindingName = [notReservedExpr, field('name', Ident)];
 
 // A computed member's index (13.3 `MemberExpression : MemberExpression [ Expression ]`, `SuperProperty
 // : super [ Expression ]`, `OptionalChain : ?. [ Expression ]`): an Expression, so a comma list
@@ -419,7 +432,7 @@ export const bracketIndex = (E: Element) => ['[', inCtx(E, many(field('exprComma
 
 // ImportCall's arguments (`( AssignmentExpression ,opt )`, `( AssignmentExpression ,
 // AssignmentExpression ,opt )`): no spread, no empty list.
-const importCallArgs = ($: Element) => ['(', inCtx(not('...'), field('source', $), opt(',', opt(not('...'), field('options', $), opt(',')))), ')'];
+const importCallArgs = ($: Element) => ['(', inCtx(field('source', $), opt(',', opt(field('options', $), opt(',')))), ')'];
 
 // ── Precedence ladder (shared ECMAScript operator precedence) ──
 
@@ -485,13 +498,31 @@ const jsPrec = ecmaPrecWith(when('~syncFn', 'await'));
 // `DecoratorParenthesizedExpression : ( Expression )`. The head is the Decorator token (`@a`), or a
 // `@` and an Ident when trivia separates them (`@ a`); the dotted segments are tokens of their own
 // (`@a . b`, `@a.℘`; `@a.` has no parse).
-const decoratorHead = alt(Decorator, ['@', notReservedJsExpr, Ident]);
+const decoratorHead = alt(Decorator, ['@', notReservedExpr, Ident]);
 const DecoratorExpr = rule(() => [
   ['@', '(', inCtx(Expr, many(',', Expr)), ')'],   // @(expr)
-  [decoratorHead, many('.', alt(Ident, PrivateField)), opt('(', inCtx(sep(Expr, ',')), ')')],   // @dec | @a.b.#c | @dec(args)
+  [decoratorHead, many('.', alt(Ident, PrivateField)), opt('(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')')],   // @dec | @a.b.#c | @dec(args)
 ]);
 
 // ── Expressions ──
+
+// Accessors (15.4 MethodDefinition): `get ClassElementName ( )` takes no parameter, `set
+// ClassElementName ( PropertySetParameterList )` exactly one FormalParameter (no rest, no trailing
+// comma), so `get a(p) {}`, `set a() {}`, `set a(...p) {}`, `set a(p, q) {}` have no parse. Parameter
+// and body are plain (reset). `get` / `set` is the word each caller reads (a class member's
+// `memberWord`, an object literal's alternation).
+const accessorArms = (get: Element, set: Element) => [
+  arm('getter', field('kind', get), field('key', MemberName), field('paren', '('), ')', fnCtx.plain(field('body', Block))),
+  arm('setter', field('kind', set), field('key', MemberName), field('paren', '('), fnCtx.plain(not('...'), field('parameter', Param)), ')', fnCtx.plain(field('body', Block))),
+];
+
+// SpreadElement (`... AssignmentExpression`) is an element of Arguments and of an ArrayLiteral and
+// nothing else: `...x;`, `a + ...b`, `x = ...a`, `(...a)` have no parse (an object literal's `...`
+// is PropertyDefinition's: Prop's `spread` arm; a binding rest is the patterns'). `spreadable(E)` is
+// such a position: a spread, or an E.
+const SpreadElement = rule(() => [arm('spread', '...', field('argument', Expr))]);
+export const spreadableBy = (Spread: Element) => (E: Element) => alt(Spread, E);
+const spreadable = spreadableBy(SpreadElement);
 
 const Prop = rule(() => {
   // ( … ) { … }, params+body routed to a [Await]/[Yield] family (see memTail); the
@@ -499,11 +530,13 @@ const Prop = rule(() => {
   const propTail = (ctx: (...items: Element[]) => Element) => [field('paren', '('), sep(ctx(field('parameter', Param)), ','), ')', ctx(field('body', Block))];
   return [
     arm('spread', '...', field('argument', Expr)),
-    // accessor (get/set) — get/set bodies are plain (reset)
-    arm('accessor', field('kind', alt('get', 'set')), field('key', MemberName), field('paren', '('), opt(sep(fnCtx.plain(field('parameter', Param)), ',')), ')', fnCtx.plain(field('body', Block))),
+    // accessors; the word is an alternation, as a class member's (a bare keyword before the key reads
+    // to the TextMate generator as a `get NAME` definition, which would paint `for (get of xs)`)
+    ...accessorArms(alt('get'), alt('set')),
     // method, 4-way split on async × generator (each routes params+body to its family)
-    arm('asyncGeneratorMethod', 'async', '*', field('key', MemberName), ...propTail(fnCtx.asyncGenerator)),
-    arm('asyncMethod', 'async', field('key', MemberName), ...propTail(fnCtx.async)),
+    // `async [no LineTerminator here] ClassElementName` (15.8 AsyncMethod): `{ async` ⏎ `m() {} }` has no parse.
+    arm('asyncGeneratorMethod', 'async', sameLine, '*', field('key', MemberName), ...propTail(fnCtx.asyncGenerator)),
+    arm('asyncMethod', 'async', sameLine, field('key', MemberName), ...propTail(fnCtx.async)),
     arm('generatorMethod', '*', field('key', MemberName), ...propTail(fnCtx.generator)),
     arm('method', field('key', MemberName), ...propTail(fnCtx.plain)),
     // value property — any member name incl computed `[e]: v` (MemberName covers `[Expr]`)
@@ -517,7 +550,7 @@ const Prop = rule(() => {
     // The name is an IdentifierReference (13.2.5 `PropertyDefinition : IdentifierReference`), so
     // the context's operator words are not one either: `({ yield })` in a generator, `({ await })`
     // in an async body or a static block have no parse.
-    arm('shorthand', notReservedJsExpr, field('name', Ident), field('initializer', alt(arm('assign', '=', field('value', Expr)), arm('none')))),
+    arm('shorthand', notReservedExpr, field('name', Ident), field('initializer', alt(arm('assign', '=', field('value', Expr)), arm('none')))),
   ];
 });
 
@@ -537,14 +570,14 @@ const Prop = rule(() => {
 // member, optional-chain and tagged-template tails (`extends f().x`, `extends a?.b`). A literal
 // base parses; rejecting it is a checker's job. An arrow, a conditional or a binary operator
 // is no LeftHandSideExpression (`extends a ? b : c {}` has no parse).
-export const classHeritageArms = ($: Element, Expr: Element, NewTarget: Element, classExpression: Alternative, typeArgs: Alternative[] = []) => [
+export const classHeritageArms = ($: Element, Expr: Element, Argument: Element, NewTarget: Element, classExpression: Alternative, typeArgs: Alternative[] = []) => [
   NewTarget,
   classExpression,
   [$, '.', alt(Ident, PrivateField)],
-  [$, '?.', alt(Ident, PrivateField, ['(', sep(Expr, ','), ')'], ['[', Expr, ']'], Template)],   // `?.[` one expression: see Expr's
+  [$, '?.', alt(Ident, PrivateField, ['(', sep(field('expr', Argument), ','), ')'], bracketIndex(Expr), Template)],
   [$, ...bracketIndex(Expr)],
   ...typeArgs,
-  [$, '(', sep(Expr, ','), ')'],
+  [$, '(', sep(field('expr', Argument), ','), ')'],
   [$, Template],
 ];
 
@@ -566,7 +599,7 @@ export const classHeritageArms = ($: Element, Expr: Element, NewTarget: Element,
 //   expression rule's own `new class …` arms.
 // - SuperProperty (`new super.x()`, `new super[x]`), MetaProperty (`new new.target()`, `new
 //   import.meta.x()`), and the member forms, a private name included (`new X.#f()`).
-export const newTargetArms = ($: Element, Expr: Element, newArgs: Element, { identGuard, Prop, fnExprArms, taggedTemplate = [], literals = [] }: { identGuard: Element; Prop: Element; fnExprArms: Alternative[]; taggedTemplate?: Alternative[]; literals?: Element[] }) => [
+export const newTargetArms = ($: Element, Expr: Element, Argument: Element, newArgs: Element, { identGuard, Prop, fnExprArms, taggedTemplate = [], literals = [] }: { identGuard: Element; Prop: Element; fnExprArms: Alternative[]; taggedTemplate?: Alternative[]; literals?: Element[] }) => [
   'true', 'false', 'null', 'this',
   arm('ident', identGuard, Ident),
   Number_, HexNumber, OctalNumber, BinaryNumber, BigInt_, String_, Regex_, ...literals,
@@ -575,7 +608,7 @@ export const newTargetArms = ($: Element, Expr: Element, newArgs: Element, { ide
   arm('importMeta', 'import', '.', 'meta'),
   ['new', not('<'), $, newArgs],
   cooked(Template),   // an untagged template: a cooked value (the tagged forms below are bare references)
-  arm('array', field('bracket', '['), opt(field('element', Expr)), many(field('comma', ','), opt(field('elementRest', Expr))), ']'),
+  arm('array', field('bracket', '['), opt(field('element', Argument)), many(field('comma', ','), opt(field('elementRest', Argument))), ']'),
   arm('object', '{', sep(field('property', Prop), ','), '}'),
   ...fnExprArms,
   [$, '.', alt(Ident, PrivateField)],
@@ -585,11 +618,11 @@ export const newTargetArms = ($: Element, Expr: Element, newArgs: Element, { ide
   ['(', field('first', Expr), many(field('comma', ','), field('rest', Expr)), ')'],
 ];
 
-const ClassHeritage = rule($ => classHeritageArms($, Expr, NewTarget,
-  ['class', opt(...bindingName), opt('extends', field('superClass', $)), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}')]));
+const ClassHeritage = rule($ => classHeritageArms($, Expr, spreadable(Expr), NewTarget,
+  ['class', opt(...jsBindingName), opt('extends', field('superClass', $)), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}')]));
 
-const NewTarget = rule($ => newTargetArms($, Expr, opt('(', sep(Expr, ','), ')'),
-  { identGuard: notReservedJsExpr, Prop, fnExprArms: fnArms([opt(...bindingName)], Block), literals: [LegacyNumber] }));
+const NewTarget = rule($ => newTargetArms($, Expr, spreadable(Expr), opt('(', sep(field('expr', spreadable(Expr)), ','), ')'),
+  { identGuard: notReservedExpr, Prop, fnExprArms: fnArms([opt(...jsBindingName)], Block, true), literals: [LegacyNumber] }));
 
 const Expression = rule(() => [commaList(Expr)]);
 
@@ -599,10 +632,10 @@ const Expr = rule($ => [
   'true', 'false', 'null', 'this',
   // `super` is a CONSTRAINED primary (mirrors tsc's parseSuperExpression): MUST be
   // immediately followed by a call `(args)`, member `.name`/`.#priv`, or element `[expr]`.
-  [field('superKeyword', 'super'), alt(['(', inCtx(sep($, ',')), ')'], ['.', alt(Ident, PrivateField)], bracketIndex($))],
+  [field('superKeyword', 'super'), alt(['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], ['.', alt(Ident, PrivateField)], bracketIndex($))],
   // A standalone identifier expression (IdentifierReference): never a reserved word (see
   // notReservedExpr), so `catch(x){}` with no `try`, `void ;` and `throw ;` are no expression.
-  [notReservedJsExpr, Ident],
+  [notReservedExpr, Ident],
   Number_,
   String_,
   cooked(Template),   // an untagged template: a cooked value; the tagged forms (`$ Template`) are bare references
@@ -613,17 +646,15 @@ const Expr = rule($ => [
   // here] ++`): after a line break the operator is not this operand's — `x\n++\ny` is
   // `x; ++y`, and `x\n++\n++\ny` is `x; ++ ++y` (rejected by the prefix target check).
   [$, sameLine, postfix],
-  ['...', $],
-  [$, '(', inCtx(sep($, ',')), ')'],
+  [$, '(', inCtx(sep(field('expr', spreadable($)), ',')), ')'],
   [$, '.', alt(Ident, PrivateField)],
   // optional chaining: ?.x | ?.#x | ?.(args) | ?.[i] | ?.`…`. A private member `?.#x` IS
   // valid current ECMAScript (V8 + Babel accept it; tsc's lone parse rejection is a bug being
   // removed in TS#60263) — so PrivateField stays. The CST producer models the syntax; it does
   // not adjudicate tsc-only restrictions.
-  // Owed: `a?.[0, 1]` (OptionalChain `?. [ Expression ]`): both grammars keep one expression here,
-  // held for the first shape generation's TypeScript ESTree shape (deleted), which told this branch
-  // from a call by its kids. Nothing holds it now.
-  [$, '?.', alt(Ident, PrivateField, ['(', inCtx(sep($, ',')), ')'], ['[', inCtx($), ']'], Template)],
+  // `?. [ Expression ]` (OptionalChain): the index is an Expression, a comma list included (`a?.[0, 1]`),
+  // as every computed member's (bracketIndex).
+  [$, '?.', alt(Ident, PrivateField, ['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], bracketIndex($), Template)],
   [$, ...bracketIndex($)],
   [$, '?', inCtx(field('then', $)), ':', field('otherwise', $)],
   [$, 'instanceof', $],
@@ -637,13 +668,13 @@ const Expr = rule($ => [
   // NewExpression is not a valid `?.` base, so `new a?.b` / `new class{}?.x` have no parse tree
   // (tsc + V8 + babel all reject). `not('?.')` guards the no-call exit; `new a()?.b` chains via
   // the outer `?.` LED unchanged.
-  arm('construct', 'new', not('<'), inCtx(NewTarget), alt(['(', inCtx(sep($, ',')), ')'], not('?.'))),
-  arm('newNamedClass', 'new', field('classKeyword', 'class'), ...bindingName, opt('extends', inCtx(field('superClass', ClassHeritage))), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}'), field('newArguments', alt(arm('paren', '(', inCtx(sep(field('argument', $), ',')), ')'), arm('none', not('?.'))))),
-  arm('newAnonymousClass', 'new', field('classKeyword', 'class'), opt('extends', inCtx(field('superClass', ClassHeritage))), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}'), field('newArguments', alt(arm('paren', '(', inCtx(sep(field('argument', $), ',')), ')'), arm('none', not('?.'))))),
+  arm('construct', 'new', not('<'), inCtx(NewTarget), alt(['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], not('?.'))),
+  arm('newNamedClass', 'new', field('classKeyword', 'class'), ...jsBindingName, opt('extends', inCtx(field('superClass', ClassHeritage))), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}'), field('newArguments', alt(arm('paren', '(', inCtx(sep(field('argument', spreadable($)), ',')), ')'), arm('none', not('?.'))))),
+  arm('newAnonymousClass', 'new', field('classKeyword', 'class'), opt('extends', inCtx(field('superClass', ClassHeritage))), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}'), field('newArguments', alt(arm('paren', '(', inCtx(sep(field('argument', spreadable($)), ',')), ')'), arm('none', not('?.'))))),
   // array literal `[a, , ...b,]`: an element or a hole, then `,` and an element or a hole, the
   // ArrayBindingPattern's form. Each element is parsed once: `many(opt($), ','), opt($)` parsed
   // the last one in the repetition, found no `,`, and parsed it again (twice per nesting level).
-  arm('array', field('bracket', '['), inCtx(opt(field('element', $)), many(field('comma', ','), opt(field('elementRest', $)))), ']'),
+  arm('array', field('bracket', '['), inCtx(opt(field('element', spreadable($))), many(field('comma', ','), opt(field('elementRest', spreadable($))))), ']'),
   arm('object', '{', inCtx(sep(field('property', Prop), ',')), '}'),
   // Arrow functions, async/non-async SPLIT so the [Await] grammar parameter can route
   // each arm's params + body to the right context word (fnCtx / arrowBodyCtx): an async
@@ -656,18 +687,22 @@ const Expr = rule($ => [
   // `||`/`?:` INSIDE an expression body (`() => a || b`) is unaffected — parsed by the body `$`.
   // The body is a ConciseBody (`conciseBody`): `() => {}` is a block body, not an object literal
   // that absorbs a trailing `|| a` / `.x`, also where the block does not parse.
-  arm('asyncArrow', capExpr('?', field('asyncKeyword', 'async'), '(', sep(fnCtx.async(field('parameter', Param)), ','), ')', field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
-  arm('arrow', capExpr('?', '(', inCtx(sep(field('parameter', Param), ',')), ')', field('arrow', '=>'), arrowBodyCtx.plain(field('body', conciseBody(Block, $))))),
+  // `ArrowParameters [no LineTerminator here] =>` and `async [no LineTerminator here]
+  // ArrowFormalParameters` (15.3, 15.9): `x` ⏎ `=> x`, `()` ⏎ `=> {}`, `async` ⏎ `(a) => {}` have no parse.
+  // tree-sitter renders no marker after `async` (treeSitterRelax): its scanner would return it before the
+  // `(` that the call `async(…)` also reads, and the call reading would die (marker-wins-over-marker-free-reading).
+  arm('asyncArrow', capExpr('?', field('asyncKeyword', 'async'), treeSitterRelax(sameLine, []), '(', sep(fnCtx.async(field('parameter', Param)), ','), ')', sameLine, field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
+  arm('arrow', capExpr('?', '(', inCtx(sep(field('parameter', Param), ',')), ')', sameLine, field('arrow', '=>'), arrowBodyCtx.plain(field('body', conciseBody(Block, $))))),
   // async arrow with a BARE parameter: `async err => …` (ES2017). `async` and the
   // parameter must share a line (`async\nx => …` is `async;` then a plain arrow —
   // the spec's [no LineTerminator here] between async and the binding identifier).
-  arm('asyncArrowIdentifier', capExpr('?', field('asyncKeyword', 'async'), sameLine, fnCtx.async(notReservedJsExpr, field('parameter', Ident)), field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
-  arm('arrowIdentifier', capExpr('?', notReservedJsExpr, field('parameter', Ident), field('arrow', '=>'), arrowBodyCtx.plain(field('body', conciseBody(Block, $))))),
+  arm('asyncArrowIdentifier', capExpr('?', field('asyncKeyword', 'async'), sameLine, fnCtx.async(notReservedExpr, field('parameter', Ident)), sameLine, field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
+  arm('arrowIdentifier', capExpr('?', notReservedExpr, field('parameter', Ident), sameLine, field('arrow', '=>'), arrowBodyCtx.plain(field('body', conciseBody(Block, $))))),
   // YieldExpression is an AssignmentExpression[+Yield] only: elsewhere `yield` is an identifier
   // (`iter = yield();` calls it; `yield * x = 1` multiplies, then fails as an assignment target).
   arm('yield_', capExpr('?', when('+yield', 'yield', alt(arm('star', sameLine, '*', $), arm('expr', opt(sameLine, $)))))),   // yield e | yield* e (delegate) | yield
   ['(', inCtx(field('first', $), many(field('comma', ','), field('rest', $))), ')'],
-  // ImportCall: one or two AssignmentExpressions, no spread (the `...` arm is Arguments'), and ImportMeta.
+  // ImportCall: one or two AssignmentExpressions, no spread (SpreadElement is Arguments'), and ImportMeta.
   // A phase import call (import defer and source phase imports, Stage 3: `ImportCall : import .
   // ImportPhase ( AssignmentExpression ,opt )`, and with options as ImportCall) takes the same
   // arguments; `import.defer` / `import.source` are no expression of their own (`typeof
@@ -682,11 +717,11 @@ const Expr = rule($ => [
   PrivateField,
   HexNumber, OctalNumber, BinaryNumber, BigInt_, LegacyNumber,
   // function expression, 4-way split on async × generator (see fnArms).
-  ...fnArms([opt(...bindingName)], Block),
+  ...fnArms([opt(...jsBindingName)], Block, true),
   // named vs anonymous kept separate (greedy opt(Ident) would eat a leading
   // `extends`). A ClassExpression takes a DecoratorList, as a ClassDeclaration does: any number
   // of decorators (`x = @a @b class {}`).
-  arm('namedClass', many(field('decorator', DecoratorExpr)), 'class', ...bindingName, opt('extends', inCtx(field('superClass', ClassHeritage))), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}')),
+  arm('namedClass', many(field('decorator', DecoratorExpr)), 'class', ...jsBindingName, opt('extends', inCtx(field('superClass', ClassHeritage))), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}')),
   arm('anonymousClass', many(field('decorator', DecoratorExpr)), 'class', opt('extends', inCtx(field('superClass', ClassHeritage))), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}')),
 ]);
 
@@ -711,20 +746,20 @@ const BindingProperty = rule(() => [
   arm('identPair', field('key', Ident), ':', field('value', BindingElement)),
   // shorthand `a` / shorthand-with-default `a = 1` — the name is a BindingIdentifier,
   // so a reserved word is invalid (`{ while }`, `{ class }`).
-  arm('shorthand', ...bindingName, opt('=', field('value', Expr))),
+  arm('shorthand', ...jsBindingName, opt('=', field('value', Expr))),
   arm('pair', field('key', alt(String_, Number_, HexNumber, OctalNumber, BinaryNumber, BigInt_, LegacyNumber, arm('computed', field('bracket', '['), field('expr', Expr), field('bracketClose', ']')))), ':', field('value', BindingElement)),  // "s"/0/0x1/1n/[e]: elem (a LiteralPropertyName or a ComputedPropertyName)
   // BindingRestProperty (13.3.3): `... BindingIdentifier`, no pattern (`{...{a}}`, `{...[a]}` have no
   // parse; an ArrayBindingPattern's rest takes one); last (restIsLast).
-  arm('rest', field('ellipsis', '...'), field('argument', alt(bindingIdentifier)), not(',')),
+  arm('rest', field('ellipsis', '...'), field('argument', alt(jsBindingIdentifier)), not(',')),
 ]);
 
 const BindingElement = rule(() => [
-  [field('name', alt(bindingIdentifier, BindingPattern)), opt('=', field('value', Expr))],  // a | { a }  (optionally = default)
+  [field('name', alt(jsBindingIdentifier, BindingPattern)), opt('=', field('value', Expr))],  // a | { a }  (optionally = default)
 ]);
 
 const ArrayBindingElement = rule(() => [
   BindingElement,
-  arm('rest', field('ellipsis', '...'), field('argument', alt(bindingIdentifier, BindingPattern)), not(',')),    // [...rest] | [...{ a }]; last (restIsLast)
+  arm('rest', field('ellipsis', '...'), field('argument', alt(jsBindingIdentifier, BindingPattern)), not(',')),    // [...rest] | [...{ a }]; last (restIsLast)
 ]);
 
 const BindingPattern = rule(() => [
@@ -737,7 +772,16 @@ const BindingPattern = rule(() => [
 // ── Bindings & Parameters ──
 
 const Binding = rule(() => [
-  [field('name', alt(bindingIdentifier, BindingPattern)), opt('=', field('value', Expr))],
+  [field('name', alt(jsBindingIdentifier, BindingPattern)), opt('=', field('value', Expr))],
+]);
+
+// A `using` / `await using` declaration's binding (UsingDeclaration: `using BindingList[~Pattern]`,
+// LexicalBinding[~Pattern] = `BindingIdentifier Initializer?`): no pattern, so `using [] = null`,
+// `using x = null, {} = null` have no parse (`using[0] = 1` at a statement start is the expression).
+// tree-sitter keeps the pattern (treeSitterRelax): after the marker of `await using` its scanner commits to
+// the declaration, and `await using[x]` (an element access) would die.
+const UsingBinding = rule(() => [
+  [treeSitterRelax(field('name', alt(jsBindingIdentifier)), field('name', alt(jsBindingIdentifier, BindingPattern))), opt('=', field('value', Expr))],
 ]);
 
 // A binding in a for-head (`forBindingArms`): Binding with a no-`in` initializer. A for-in / for-of
@@ -749,7 +793,7 @@ const Binding = rule(() => [
 // in o)` have no parse. Annex B's `for (var x = 1 in o)` is the head's own branch (forHeadArms).
 // (`not('in' | 'of')` would say the same but makes the highlighters read `of` as a reserved word:
 // collectReservedWords takes a not()'s words at a rule's end for reserved.)
-const ForBinding = rule(() => forBindingArms(BindingPattern, Expr, [], [not(not(alt(',', ';')))]));
+const ForBinding = rule(() => forBindingArms(BindingPattern, Expr, [], [not(not(alt(',', ';')))], jsBindingIdentifier));
 // B.3.5 (sloppy mode only; strictness is not tracked here, so it is accepted everywhere, as the
 // Annex B `if` function): `for ( var BindingIdentifier Initializer[~In] in Expression )`, a `var`
 // binding that is an identifier with an initializer. It is the declaration head's last ordered
@@ -764,8 +808,8 @@ const annexBForIn = (): Alternative[] => [
 // `this` parameter is TypeScript's).
 const Param = rule(() => {
   const body = alt(
-    arm('single', field('name', alt(bindingIdentifier, BindingPattern)), opt('=', field('value', Expr))),
-    arm('rest', field('ellipsis', '...'), field('name', alt(bindingIdentifier, BindingPattern)), not(',')),   // FunctionRestParameter: no Initializer, last (restIsLast)
+    arm('single', field('name', alt(jsBindingIdentifier, BindingPattern)), opt('=', field('value', Expr))),
+    arm('rest', field('ellipsis', '...'), field('name', alt(jsBindingIdentifier, BindingPattern)), not(',')),   // FunctionRestParameter: no Initializer, last (restIsLast)
   );
   return [
     arm('plain', opt(field('decorator', DecoratorExpr)), field('binding', body)),
@@ -776,17 +820,21 @@ const forLeft = () => noInCtx(field('left', atLevel('++', Expr)));   // LeftHand
 const ForHead = rule(() => forHeadArms(Expr, ForBinding, forLeft(), annexBForIn()));
 const ForAwaitHead = rule(() => forAwaitHeadArms(Expr, ForBinding, forLeft()));
 
-const SwitchCase = rule(() => [
-  ['case', Expr, many(',', Expr), ':'],
-  ['default', ':'],
-  Stmt,
+// A switch's clauses (14.12 `CaseBlock : { CaseClauses? } | { CaseClauses? DefaultClause CaseClauses? }`):
+// each clause owns its StatementList, a statement stands only inside a clause and there is at most one
+// `default`, so `switch (x) { a = 2; case 0: }` and `switch (x) { default: default: }` have no parse.
+const CaseClause = rule(() => [
+  ['case', Expr, many(',', Expr), ':', many(Stmt)],
+]);
+const DefaultClause = rule(() => [
+  ['default', ':', many(Stmt)],
 ]);
 
 // A catch clause's parameter (14.15 `CatchParameter : BindingIdentifier | BindingPattern`), not
 // a FormalParameter: no initializer, rest or decorator (`catch (e = 1)`, `catch (...e)`, `catch
 // (@d e)` have no parse).
 const CatchParameter = rule(() => [
-  bindingIdentifier,
+  jsBindingIdentifier,
   BindingPattern,
 ]);
 
@@ -797,7 +845,7 @@ const CatchParameter = rule(() => [
 // declaration a clause takes is a plain FunctionDeclaration: after a label (LabelledItem) and, in
 // an `if` clause, by Annex B (B.3.3; sloppy mode only, and strictness is not tracked here, so it
 // is accepted everywhere); no generator, async function or class (`a: function* g() {}`).
-const clause = ($: Element) => alt(arm('statement', $), fnArms(bindingName, Block)[0]);
+const clause = ($: Element) => alt(arm('statement', $), fnArms(jsBindingName, Block)[0]);
 const Statement = rule($ => [
   Block,
   // A VariableStatement; `let;` is the expression statement of the identifier `let` (sloppy mode).
@@ -808,22 +856,24 @@ const Statement = rule($ => [
   // A do-while's `;` is optional even on its line (12.10.1: a `;` is inserted after the `)`
   // that ends it), so `do x; while (y) z` is two statements.
   ['do', field('body', $), 'while', '(', field('condition', Expr), many(field('conditionComma', ','), field('conditionRest', Expr)), ')', opt(';')],
-  ['switch', '(', Expr, many(',', Expr), ')', '{', many(SwitchCase), '}'],
+  ['switch', '(', Expr, many(',', Expr), ')', '{', many(CaseClause), opt(DefaultClause, many(CaseClause)), '}'],
   // The expression is a RESTRICTED production (`return [no LineTerminator here] Expression`):
   // after a line break it starts the next statement, so `return` ⏎ `var b` is two.
   ['return', opt(sameLine, field('argument', Expr), many(field('argumentComma', ','), field('argumentRest', Expr))), asi()],
-  ['throw', field('argument', Expr), many(field('argumentComma', ','), field('argumentRest', Expr)), asi()],
+  // `throw [no LineTerminator here] Expression` (14.14): `throw` ⏎ `1` has no parse (no ASI there:
+  // a `throw` with no expression is no statement).
+  ['throw', sameLine, field('argument', Expr), many(field('argumentComma', ','), field('argumentRest', Expr)), asi()],
   // The label is a RESTRICTED production (`break [no LineTerminator here] Label`)
   // and a label can't be a reserved word — without both, `break` ⏎ `case "X":`
   // inside a switch eats `case` as the label and the whole switch cascades.
   // A label is a LabelIdentifier (14.13: `Identifier | [~Yield] yield | [~Await] await`): no reserved
   // word and not the context's operator words (`yield:` in a generator, `await:` in an async body,
   // `break yield;` there).
-  ['break', opt(sameLine, notReservedJsExpr, field('label', Ident)), asi()],
-  ['continue', opt(sameLine, notReservedJsExpr, field('label', Ident)), asi()],
+  ['break', opt(sameLine, notReservedExpr, field('label', Ident)), asi()],
+  ['continue', opt(sameLine, notReservedExpr, field('label', Ident)), asi()],
   // TryStatement (14.15): a Catch, a Finally, or both, so `try {}` has no parse.
   ['try', field('body', Block), not(not(alt('catch', 'finally'))), opt('catch', opt('(', field('parameter', CatchParameter), ')'), field('handler', Block)), opt('finally', field('finalizer', Block))],
-  arm('labelled', notReservedJsExpr, field('label', Ident), ':', field('item', clause($))),   // LabelledItem; the label a LabelIdentifier
+  arm('labelled', notReservedExpr, field('label', Ident), ':', field('item', clause($))),   // LabelledItem; the label a LabelIdentifier
   arm('empty', ';'),
   ['debugger', asi()],
   // `with ( Expression ) Statement` (14.11): the object is an Expression, a comma list included.
@@ -842,7 +892,7 @@ const Statement = rule($ => [
 const Stmt = rule(() => [
   Statement,
   arm('variable', ...variableDeclaration(['let', 'const'], Binding)),
-  arm('using', opt(field('awaitKeyword', 'await'), sameLine), field('usingKeyword', 'using'), sameLine, field('binding', Binding), many(field('bindingComma', ','), field('bindingRest', Binding)), asi()),
+  arm('using', opt(field('awaitKeyword', 'await'), sameLine), field('usingKeyword', 'using'), sameLine, field('binding', UsingBinding), many(field('bindingComma', ','), field('bindingRest', UsingBinding)), asi()),
   Declaration,
 ]);
 
@@ -897,6 +947,8 @@ const staticWord = memberWord(['static'], memberWordRules);
 const asyncWord = memberWord(['async'], memberWordRules);
 const accessorWord = memberWord(['accessor'], memberWordRules);
 const getSetWord = memberWord(['get', 'set'], memberWordRules);
+const getWord = memberWord(['get'], memberWordRules);
+const setWord = memberWord(['set'], memberWordRules);
 // Class member ( params ) body, with params+body routed to a [Await]/[Yield] family:
 // plain methods reset (a method body has its OWN, non-inherited context — the spec's
 // implicit function boundary), generators yield, async await, async-generators both.
@@ -919,7 +971,7 @@ const memberKinds = [
     arm('method', field('key', MemberName), ...memTail(fnCtx.async)),
   ))),
   arm('generatorMethod', field('asterisk', '*'), field('key', MemberName), ...memTail(fnCtx.generator)),
-  arm('accessor', field('kind', getSetWord), field('key', MemberName), field('paren', '('), opt(sep(fnCtx.plain(field('parameter', Param)), ',')), ')', fnCtx.plain(field('body', Block))),
+  ...accessorArms(getWord, setWord),
   // Where `get` / `set` is the accessor keyword it is no name (`get⏎x;` has no derivation; the
   // same-line words cannot end a field before a member start anyway).
   arm('named', not(getSetWord), field('key', MemberName), field('tail', alt(
@@ -971,12 +1023,12 @@ const ImportClause = rule(() => [
 // A class declaration from its `class` keyword on. Decl writes it once bare and once after a
 // declaration's decorators (below); gen-textmate expands it to recover the `class Ident … { … }` shape
 // for highlighting.
-const classDecl = ['class', ...bindingName, opt('extends', field('superClass', ClassHeritage)), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}')];
+const classDecl = ['class', ...jsBindingName, opt('extends', field('superClass', ClassHeritage)), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}')];
 // A Declaration (14: HoistableDeclaration, ClassDeclaration; the LexicalDeclarations are Stmt's
 // arms): one kind of StatementListItem (Stmt), and what `export` takes. The module items are not
 // here: they are Decl's, which only Program reads.
 const Declaration = rule(() => [
-  ...fnArms(bindingName, Block),
+  ...fnArms(jsBindingName, Block),
   classDecl,   // a class with no decorator; with them, the decorator arm below
   // A declaration's decorators, parsed ONCE, then what they decorate. Under the decorators
   // proposal a DecoratorList belongs to a class: ClassDeclaration takes it (`@dec class C {}` is
@@ -1009,8 +1061,8 @@ const Decl = rule($ => [
   // (`export default [lookahead ∉ { function, async function, class }] AssignmentExpression`;
   // the inline alt is ordered, so their arms come first), so `export default class {} g()` is two.
   arm('exportDefault', field('exportKeyword', 'export'), field('defaultKeyword', 'default'), field('declaration', alt(
-    ...fnArms([opt(...bindingName)], Block),  // function
-    arm('namedClass', many(field('decorator', DecoratorExpr)), 'class', ...bindingName, opt('extends', field('superClass', ClassHeritage)), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}')),  // named class
+    ...fnArms([opt(...jsBindingName)], Block),  // function
+    arm('namedClass', many(field('decorator', DecoratorExpr)), 'class', ...jsBindingName, opt('extends', field('superClass', ClassHeritage)), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}')),  // named class
     arm('anonymousClass', many(field('decorator', DecoratorExpr)), 'class', opt('extends', field('superClass', ClassHeritage)), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}')),                          // anonymous class
     arm('expression', field('expr', Expr), asi()),   // catch-all: export default <expr>
   ))),
@@ -1193,10 +1245,10 @@ export default defineGrammar({
 
   rules: {
     DecoratorExpr,
-    Expr, Expression, Prop, MemberName, NewTarget, ClassHeritage,
+    Expr, Expression, SpreadElement, Prop, MemberName, NewTarget, ClassHeritage,
     Statement, Stmt, Block,
     BindingProperty, BindingElement, ArrayBindingElement, BindingPattern,
-    Binding, ForBinding, Param, CatchParameter, ForHead, ForAwaitHead, SwitchCase,
+    Binding, UsingBinding, ForBinding, Param, CatchParameter, ForHead, ForAwaitHead, CaseClause, DefaultClause,
     Declaration, Decl, ClassMember,
     ImportClause, ImportSpecifier, ExportSpecifier,
     Program,

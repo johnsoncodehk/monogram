@@ -2044,7 +2044,7 @@ function rsSteps(ids: LexIdPlan, recv: 'self' | 'p', r: boolean, guards = true, 
       return `let p0 = p.pos;${r ? '' : ` let c = p.scratch.len();${rec ? ' let ct = p.st.tn;' : ''}`} let mut won = false; let mut e = p0; ${tries.join(' ')} if won { p.pos = e; } won`;
     },
     guarded: (first, branch) => `if let Some(t) = _ft { if ${firstCond(first, 't', ids)} ${branch} }`,
-    choice: (peek, tries, total) => `${peek ? `let _ft = ${recv}.peek(); ` : ''}${tries.join(' ')}${total ? '' : ' false'}`,
+    choice: (peekAt, tries, total) => `${tries.map((t, i) => `${i === peekAt ? `let _ft = ${recv}.peek(); ` : ''}${t}`).join(' ')}${total ? '' : ' false'}`,
     // FIRST dispatch; restore pos/scratch/builder on arm half-failure (like a choice).
     predictive: (arms) => `let t = match ${recv}.peek() { Some(t) => t, None => return false };\n${arms.map((a, i) => `        ${i === 0 ? 'if' : 'else if'} ${firstCond(a.first, 't', ids)} ${a.branch}`).join('\n')}\n        false`,
     // A shape's step (building form): its slot tagged; a marked body's slots preceded by the

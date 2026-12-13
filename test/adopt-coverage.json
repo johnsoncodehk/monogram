@@ -25,9 +25,9 @@
   "rust": 38
  },
  "javascript": {
-  "typescript": 458,
-  "go": 458,
-  "rust": 458
+  "typescript": 457,
+  "go": 457,
+  "rust": 457
  },
  "regexjs": {
   "typescript": 122,
@@ -50,14 +50,14 @@
   "rust": 101
  },
  "typescript": {
-  "typescript": 177,
-  "go": 177,
-  "rust": 177
+  "typescript": 176,
+  "go": 176,
+  "rust": 176
  },
  "typescriptreact": {
-  "typescript": 156,
-  "go": 156,
-  "rust": 156
+  "typescript": 155,
+  "go": 155,
+  "rust": 155
  },
  "vuesfc": {
   "typescript": 362,

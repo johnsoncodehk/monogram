@@ -38,7 +38,7 @@ import {
   Shebang, JSDoc, TripleSlash, LineComment, BlockComment,
   Ident, HexNumber, OctalNumber, BinaryNumber, BigInt_,
   Number_, String_, Template, Regex_, Decorator, PrivateField,
-  notReserved, notReservedExpr, bindingIdentifier, bindingName, asi, expressionStatement, commaList, conciseBody, classHeritageArms, newTargetArms, ecmaPrec, jsLedPrecs, jsScopes, jsBaseCanonical,
+  notReserved, notReservedExpr, bindingIdentifier, bindingName, asi, expressionStatement, commaList, conciseBody, classHeritageArms, newTargetArms, spreadableBy, ecmaPrec, jsLedPrecs, jsScopes, jsBaseCanonical,
   forBindingArms, forHeadArms, forAwaitHeadArms, forStatement,
   memberStart, memberAhead, memberWordRules, memberWord, exportDeclaration, variableDeclaration, moduleSpecifier, bracketIndex,
   jsParams, fnCtx, arrowBodyCtx, inCtx, noInCtx,
@@ -67,19 +67,19 @@ const TypeofRef = rule($ => [
 const DecoratorExpr = rule(() => [
   // Not `@new`: `new` is a reserved word, so it names no decorator; `@new …` is the NewExpression arm below.
   [alt([not('@new'), Decorator], ['@', alt([notReservedExpr, Ident], ['(', inCtx(Expr, many(',', Expr)), ')'])]), many(alt(
-    ['(', inCtx(sep(Expr, ',')), ')'],                          // call: (args)
-    [...typeArgsInExpr(), '(', inCtx(sep(Expr, ',')), ')'],     // typed call: <T>(args)
+    ['(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'],                          // call: (args)
+    [...typeArgsInExpr(), '(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'],     // typed call: <T>(args)
     '!',                                                  // non-null assertion
     ['.', alt(Ident, PrivateField)],                      // member access
     // optional chain: ?.y | ?.#y | ?.(args) | ?.[i] — unlike plain element access,
     // `?.[` is unambiguous (a computed class member never starts with `?.`), so tsc
     // parses it in decorator position and we mirror.
-    ['?.', alt(Ident, PrivateField, ['(', inCtx(sep(Expr, ',')), ')'], bracketIndex(Expr))],   // `?.#y` is valid current ES (see Expr `?.` below)
+    ['?.', alt(Ident, PrivateField, ['(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'], bracketIndex(Expr))],   // `?.#y` is valid current ES (see Expr `?.` below)
     Template,                                             // tagged template: @x`…`
   ))],
   // `@new x`: the decorator expression is a NewExpression. The lexer reads `@new` as ONE Decorator
   // token (it cannot know `new` is reserved): the arm takes that token by its text, or `@` and `new`.
-  [alt('@new', ['@', 'new']), inCtx(NewTarget), opt('(', inCtx(sep(Expr, ',')), ')')],
+  [alt('@new', ['@', 'new']), inCtx(NewTarget), opt('(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')')],
 ]);
 
 // ── Types ──
@@ -396,6 +396,13 @@ const modifierRun = (words: string[], opts: ModifierOpts & { treeSitterOmits?: s
 const classExprMods = modifierRun(['abstract', 'accessor', 'async', 'declare', 'default', 'export', 'in', 'out', 'override', 'private', 'protected', 'public', 'readonly', 'static'], { secondRun: true });
 const classExprPrefix = opt(many1(field('decorator', DecoratorExpr)), classExprMods.run, opt(many1(field('decoratorRest', DecoratorExpr)), classExprMods.runNamed('modifierRest', 'staticModifierRest', 'modifierRestAfterStatic')));
 
+// SpreadElement (`... AssignmentExpression`) is an element of an argument list and of an array
+// literal and nothing else, as in JavaScript (javascript.ts): tsc's parseArgumentOrArrayLiteralElement
+// is the only place its parser reads one, so `...x;`, `x = ...a`, `(...a)` have no parse (TS1109 /
+// TS1135). tsc reads `import(...)`'s arguments as an argument list too (`import(...a)` parses).
+const SpreadElement = rule(() => [arm('spread', '...', field('argument', Expr))]);
+const spreadable = spreadableBy(SpreadElement);
+
 // An object-literal member is tsc's parseObjectLiteralElement: a spread, or a modifier run
 // (parseModifiers) and then one member. The run is one list in which `async` is a word like the
 // others (`{ static async m() {} }`, `{ async static m() {} }`, `{ async async m() {} }`,
@@ -480,9 +487,9 @@ const ReturnType = condTypes(treeSitterRelax(field('returnType', alt([notReserve
 // arguments (`extends Base<T>`, tsc's ExpressionWithTypeArguments). Type arguments followed by a
 // call are one call with type arguments (`extends Base<T>()`, as Expr's typed call): one arm, the call
 // optional, so the type arguments are read once.
-const ClassHeritage = rule($ => classHeritageArms($, Expr, NewTarget,
+const ClassHeritage = rule($ => classHeritageArms($, Expr, spreadable(Expr), NewTarget,
   ['class', opt(...bindingIdentifier), opt(TypeParams), opt('extends', $), opt('implements', sep(Type, ',')), '{', many(ClassMember), '}'],
-  [[$, '<', sep(Type, ','), '>', opt(field('call', '('), sep(Expr, ','), ')')]]));
+  [[$, '<', sep(Type, ','), '>', opt(field('call', '('), sep(field('expr', spreadable(Expr)), ','), ')')]]));
 
 // Heritage clauses, shared by every class shape: tsc parses REPEATED and order-free
 // `extends`/`implements` clauses (`class D extends A extends B implements I`), each a
@@ -514,8 +521,8 @@ const heritageClauses = many(field('heritage', alt(
 
 // The `new` callee forms are JavaScript's (`newTargetArms`, javascript.ts); a TypeScript `new`
 // may take type arguments, and so may a template's tag.
-const NewTarget = rule($ => newTargetArms($, Expr,
-  opt(alt([...typeArgsInExpr(), opt('(', sep(Expr, ','), ')')], ['(', sep(Expr, ','), ')'])),
+const NewTarget = rule($ => newTargetArms($, Expr, spreadable(Expr),
+  opt(alt([...typeArgsInExpr(), opt('(', sep(field('expr', spreadable(Expr)), ','), ')')], ['(', sep(field('expr', spreadable(Expr)), ','), ')'])),
   { identGuard: notReservedExpr, Prop, fnExprArms: tsFnArms([opt(...bindingName)], Block), taggedTemplate: [[$, ...typeArgsInExpr(), Template]] }));
 
 // Expression type arguments `<T, U>` (tsc's parseTypeArgumentsInExpression): tsc rescans the
@@ -552,7 +559,7 @@ const Expr = rule($ => [
   // `super = …` are all parse errors. Modeling super as a bare atom would let the generic
   // LEDs (type-arg call, optional chain, tagged template, assignment) attach and re-open
   // that whole class; further access chains off the RESULT normally (`super.x<T>()`).
-  [field('superKeyword', 'super'), alt(['(', inCtx(sep($, ',')), ')'], ['.', alt(Ident, PrivateField)], bracketIndex($))],
+  [field('superKeyword', 'super'), alt(['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], ['.', alt(Ident, PrivateField)], bracketIndex($))],
   // A standalone identifier expression (IdentifierReference): never a reserved word (see
   // notReservedExpr), so `catch(x){}` with no `try`, `void ;`, `throw ;`, and a failed `super` /
   // `new` arm (`new <T>Foo()` is no `(new < T) > Foo()`) are no expression.
@@ -567,10 +574,9 @@ const Expr = rule($ => [
   // here] ++`): after a line break the operator is not this operand's — `x\n++\ny` is
   // `x; ++y`, and `x\n++\n++\ny` is `x; ++ ++y` (rejected by the prefix target check).
   [$, sameLine, postfix],
-  ['...', $],
   // typed call / tagged template: f<T>(…) | f<T>`…` — a call/tag may itself be
   // continued by member access (`f<T>().x`), so this is an ordinary access tail.
-  [$, ...typeArgsInExpr(), alt(['(', inCtx(sep($, ',')), ')'], Template)],
+  [$, ...typeArgsInExpr(), alt(['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], Template)],
   // bare instantiation `f<T>` (no call/tag): allowed only where tsc's
   // canFollowTypeArgumentsInExpression allows it (`instantiationEnd`) — otherwise `<`/`>`
   // were comparisons (`f < a, b > 7`). Ending in a negative lookahead, this LED closes the
@@ -578,15 +584,14 @@ const Expr = rule($ => [
   // it: `Foo<T>.Bar` is rejected (TS1477 — a bare instantiation is not a valid base for
   // property access).
   [$, ...typeArgsInExpr(), instantiationEnd],
-  [$, '(', inCtx(sep($, ',')), ')'],
+  [$, '(', inCtx(sep(field('expr', spreadable($)), ',')), ')'],
   [$, '.', alt(Ident, PrivateField)],
   // optional chaining: ?.x | ?.#x | ?.(args) | ?.[i] | ?.`…` | ?.<T>(args). A private member
   // `a?.#x` IS valid current ECMAScript (V8 + Babel accept; tsc's lone parse rejection is a bug
   // being removed in TS#60263), so PrivateField stays — the CST producer models the syntax, not
   // a tsc-only restriction. Any "no private in optional chain" rule, were it real, would be a
   // Static-Semantics check in a CST consumer, never a parse-level exclusion here.
-  // Owed: `a?.[0, 1]` (tsc accepts): one expression here, as in JavaScript's Expr (the v1 shape).
-  [$, field('questionDot', '?.'), alt(Ident, PrivateField, ['(', inCtx(sep($, ',')), ')'], ['[', inCtx($), ']'], Template, [...typeArgsInExpr(), '(', inCtx(sep($, ',')), ')'])],   // optional typed call `a?.<T>(args)`
+  [$, field('questionDot', '?.'), alt(Ident, PrivateField, ['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], bracketIndex($), Template, [...typeArgsInExpr(), '(', inCtx(sep(field('expr', spreadable($)), ',')), ')'])],   // optional typed call `a?.<T>(args)`
   [$, ...bracketIndex($)],
   [$, sameLine, '!'],   // TS non-null assertion — RESTRICTED (no line break before `!`, like postfix ++/--); a LHS-chain tail (access can follow: `x!.y`, `x!()`)
   [$, field('question', '?'), inCtx(field('then', $)), field('colon', ':'), field('otherwise', $)],
@@ -607,13 +612,13 @@ const Expr = rule($ => [
   // `not('?.')` guards exactly the no-call exits; `new a()?.b` (Arguments consumed) chains via
   // the outer `?.` LED unchanged.
   arm('construct', 'new', inCtx(NewTarget), alt(
-    [...typeArgsInExpr(), alt(['(', inCtx(sep($, ',')), ')'], not('?.'))],
-    ['(', inCtx(sep($, ',')), ')'],
+    [...typeArgsInExpr(), alt(['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], not('?.'))],
+    ['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'],
     not('?.'),
   )),
-  ['new', 'class', ...bindingIdentifier, opt(TypeParams), opt('extends', inCtx(ClassHeritage)), opt('implements', sep(Type, ',')), '{', many(ClassMember), '}', alt(['(', inCtx(sep($, ',')), ')'], not('?.'))],
-  ['new', 'class', opt(TypeParams), opt('extends', inCtx(ClassHeritage)), opt('implements', sep(Type, ',')), '{', many(ClassMember), '}', alt(['(', inCtx(sep($, ',')), ')'], not('?.'))],
-  arm('array', field('bracket', '['), inCtx(opt(field('element', $)), many(field('comma', ','), opt(field('elementRest', $)))), ']'),   // array literal: each element parsed once (see javascript.ts)
+  ['new', 'class', ...bindingIdentifier, opt(TypeParams), opt('extends', inCtx(ClassHeritage)), opt('implements', sep(Type, ',')), '{', many(ClassMember), '}', alt(['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], not('?.'))],
+  ['new', 'class', opt(TypeParams), opt('extends', inCtx(ClassHeritage)), opt('implements', sep(Type, ',')), '{', many(ClassMember), '}', alt(['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], not('?.'))],
+  arm('array', field('bracket', '['), inCtx(opt(field('element', spreadable($))), many(field('comma', ','), opt(field('elementRest', spreadable($))))), ']'),   // array literal: each element parsed once (see javascript.ts)
   arm('object', '{', inCtx(sep(field('property', Prop), ',')), '}'),
   // Arrow functions, async/non-async SPLIT so the [Await] grammar parameter routes
   // each arm's params + body to the right context word (fnCtx / arrowBodyCtx): an async
@@ -628,12 +633,16 @@ const Expr = rule($ => [
   // isParenthesizedArrowFunctionExpression: after `<` an identifier or `const`, else the `<` is
   // a type assertion's), so `<>() => 1` and `<in T>() => 1` are no arrows; a declaration's or a
   // function type's list may be empty (`function f<>() {}`, `type F = <>() => void`).
-  arm('asyncArrow', capExpr('?', field('asyncKeyword', 'async'), notArrowTypeParams, opt(field('typeParameters', TypeParams)), '(', sep(fnCtx.async(field('parameter', Param)), ','), ')', opt(":", ReturnType), field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
+  // tsc's parser takes `async` and the parameter list on one line (`async` ⏎ `(a) => {}` is a call of
+  // `async`, then an error), and a bare parameter's `=>` on its line (`async x` ⏎ `=> x`); it takes a
+  // line break before a parenthesised arrow's `=>` (`x` ⏎ `=> x`, `async (a)` ⏎ `=> a`; the checker
+  // reports those) and after `throw` (docs/CORRECTNESS.md).
+  arm('asyncArrow', capExpr('?', field('asyncKeyword', 'async'), treeSitterRelax(sameLine, []), notArrowTypeParams, opt(field('typeParameters', TypeParams)), '(', sep(fnCtx.async(field('parameter', Param)), ','), ')', opt(":", ReturnType), field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
   arm('arrow', capExpr('?', notArrowTypeParams, opt(field('typeParameters', TypeParams)), '(', inCtx(sep(field('parameter', Param), ',')), ')', opt(":", ReturnType), field('arrow', '=>'), arrowBodyCtx.plain(field('body', conciseBody(Block, $))))),
   // async arrow with a BARE parameter: `async err => …`. tsc requires async and the
   // parameter on the same line (`async\nx => …` is `async;` then a plain arrow — ASI).
   // Without this arm the bare form only "parsed" by splitting into two statements.
-  arm('asyncArrowIdentifier', capExpr('?', field('asyncKeyword', 'async'), sameLine, fnCtx.async(notReservedExpr, field('parameter', Ident)), field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
+  arm('asyncArrowIdentifier', capExpr('?', field('asyncKeyword', 'async'), sameLine, fnCtx.async(notReservedExpr, field('parameter', Ident)), sameLine, field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
   arm('arrowIdentifier', capExpr('?', notReservedExpr, field('parameter', Ident), field('arrow', '=>'), arrowBodyCtx.plain(field('body', conciseBody(Block, $))))),
   // yield e | yield* e (delegate) | yield: an AssignmentExpression, capped as javascript.ts's. As in tsc's
   // isYieldExpression, outside a generator (`~yield`) `yield` is an identifier, and starts a yield
@@ -647,7 +656,11 @@ const Expr = rule($ => [
   ), alt(arm('star', sameLine, field('asterisk', '*'), $), arm('expr', opt(sameLine, $)))))),
   ['(', inCtx(field('first', $), many(field('comma', ','), field('rest', $))), ')'],
   [$, sameLine, 'satisfies', Type],
-  arm('import_', field('importKeyword', 'import'), field('form', alt(arm('call', '(', inCtx(field('source', $)), ')'), arm('meta', '.', field('metaKeyword', alt('meta', 'defer', 'source'))), arm('typeArguments', ...typeArgsInExpr(), opt('(', inCtx(sep($, ',')), ')'))))),   // import(e) | import.meta | import.defer / import.source (tsc's parser reads `import.` and a name as a MetaProperty; a call after it is the call LED) | import<T>(args) (instantiation-expression; checker rejects)
+  // `import` is an expression only before `(`, `<` or `.` (tsc's parseMemberExpressionOrHigher): a call with
+  // any argument list (`import()`, `import(...a)`, `import(a, b, c)`: the checker counts them), `import.`
+  // and any name (a MetaProperty: `import.meta`, `import.defer`; the checker rejects other names; a call
+  // after it is the call LED), `import<T>(args)` (instantiation-expression; checker rejects).
+  arm('import_', field('importKeyword', 'import'), field('form', alt(arm('call', '(', inCtx(sep(field('expr', spreadable($)), ',')), ')'), arm('meta', '.', field('metaKeyword', alt('meta', 'defer', 'source', Ident))), arm('typeArguments', ...typeArgsInExpr(), opt('(', inCtx(sep(field('expr', spreadable($)), ',')), ')'))))),
   PrivateField,
   HexNumber, OctalNumber, BinaryNumber, BigInt_,
   ...tsFnArms([opt(...bindingName)], Block),
@@ -755,10 +768,12 @@ const Param = rule(() => {
 const ForHead = rule(() => forHeadArms(Expr, ForBinding, noInCtx(field('left', Expr))));   // tsc's parser: any expression without `in` (the checker requires a reference)
 const ForAwaitHead = rule(() => forAwaitHeadArms(Expr, ForBinding, noInCtx(field('left', Expr))));
 
+// A switch's clauses: each owns its statements, so a statement before the first clause has no
+// parse (`switch (x) { a = 2; case 0: }`: tsc's parser TS1130); tsc's parser takes any number of
+// `default` clauses (the checker reports a second), so the clauses repeat in any order.
 const SwitchCase = rule(() => [
-  ['case', Expr, many(',', Expr), ':'],
-  ['default', ':'],
-  Stmt,
+  arm('caseClause', 'case', Expr, many(',', Expr), ':', many(Stmt)),
+  arm('defaultClause', 'default', ':', many(Stmt)),
 ]);
 
 // A catch clause's parameter (14.15 `CatchParameter : BindingIdentifier | BindingPattern`), not
@@ -1323,7 +1338,7 @@ export default defineGrammar({
 
   rules: {
     Type, TypeMember, DecoratorExpr, TypeofRef,
-    Expr, Expression, Prop, MemberName, NewTarget, ClassHeritage,
+    Expr, Expression, SpreadElement, Prop, MemberName, NewTarget, ClassHeritage,
     Stmt, Block,
     BindingProperty, BindingElement, ArrayBindingElement, BindingPattern,
     Binding, ForBinding, Param, CatchParameter, ForHead, ForAwaitHead, SwitchCase,

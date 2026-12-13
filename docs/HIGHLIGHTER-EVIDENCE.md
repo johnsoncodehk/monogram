@@ -278,7 +278,7 @@ A tree-sitter grammar is a CFG and has no lookahead, so the grammar's zero-width
 (`not`, `sameLine`, `noCommentBefore`, `noMultilineFlowBefore`, `notLeftLeaf`) are rendered
 exactly only where a rewrite exists and are otherwise dropped. The generator records every
 occurrence with its class ([`test/tree-sitter-assertions.ts`](../test/tree-sitter-assertions.ts),
-also in the `test` job summary): `lowered` and `vacuous` are exact (FIRST/FOLLOW prove the
+also in the summary of the CI `gates` job that runs it): `lowered` and `vacuous` are exact (FIRST/FOLLOW prove the
 assertion always holds where the CFG reaches it). Every other class marks a place where the
 generated grammar may accept more than the grammar does. The class names the lowering that would
 make it exact: `scanner` (a line-terminator, comment or flow-state condition, for an external

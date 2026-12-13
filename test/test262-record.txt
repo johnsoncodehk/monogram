@@ -12,50 +12,18 @@ annexB/language/comments/single-line-html-open.js
 ## reject/lexer-division-after-object-literal
 language/expressions/division/bigint-toprimitive.js
 language/expressions/division/bigint-wrapped-values.js
-## reject/optional-chain-bracket-comma-expression
-language/expressions/optional-chaining/optional-chain-prod-expression.js
 ## reject/lexer-optional-chain-before-digit
 language/expressions/optional-chaining/punctuator-decimal-lookahead.js
-## accept/declaration-in-statement-position
-language/statements/await-using/syntax/with-initializer-case-expression-statement-list.js
-language/statements/await-using/syntax/with-initializer-default-statement-list.js
-language/statements/const/syntax/without-initializer-case-expression-statement-list.js
-language/statements/const/syntax/without-initializer-default-statement-list.js
-language/statements/using/syntax/with-initializer-case-expression-statement-list.js
-language/statements/using/syntax/with-initializer-default-statement-list.js
-## accept/restricted-production-line-break
-language/asi/S7.9_A4.js
-language/expressions/arrow-function/syntax/early-errors/asi-restriction-invalid-parenless-parameters-expression-body.js
-language/expressions/arrow-function/syntax/early-errors/asi-restriction-invalid-parenless-parameters.js
-language/expressions/arrow-function/syntax/early-errors/asi-restriction-invalid.js
-language/expressions/async-arrow-function/early-errors-arrow-formals-lineterminator.js
-language/expressions/object/method-definition/early-errors-object-method-async-lineterminator.js
-## accept/spread-as-expression
-language/expressions/arrow-function/syntax/early-errors/arrowparameters-bindingidentifier-rest.js
-## accept/using-binding-pattern
-language/statements/await-using/syntax/await-using-invalid-arraybindingpattern-after-bindingidentifier.js
-language/statements/await-using/syntax/await-using-invalid-objectbindingpattern-after-bindingidentifier.js
-language/statements/await-using/syntax/await-using-invalid-objectbindingpattern.js
-language/statements/using/syntax/using-invalid-arraybindingpattern-after-bindingidentifier.js
-language/statements/using/syntax/using-invalid-arraybindingpattern.js
-language/statements/using/syntax/using-invalid-objectbindingpattern-after-bindingidentifier.js
-language/statements/using/syntax/using-invalid-objectbindingpattern.js
 ## accept/for-in-of-initializer
 language/expressions/assignment/dstr/array-rest-init.js
 language/statements/for-in/dstr/array-rest-init.js
 language/statements/for-of/dstr/array-rest-init.js
 annexB/language/statements/for-in/strict-initializer.js
-## accept/accessor-parameters
-language/expressions/class/getter-param-dflt.js
-language/expressions/object/getter-param-dflt.js
-language/statements/class/getter-param-dflt.js
 ## accept/coalesce-mixed-with-logical
 language/expressions/coalesce/cannot-chain-head-with-logical-and.js
 language/expressions/coalesce/cannot-chain-head-with-logical-or.js
 language/expressions/coalesce/cannot-chain-tail-with-logical-and.js
 language/expressions/coalesce/cannot-chain-tail-with-logical-or.js
-## accept/switch-statement-outside-clause
-language/statements/switch/S12.11_A3_T5.js
 ## accept/numeric-literal-lexical
 language/literals/numeric/numeric-separators/numeric-separator-literal-dil-dot-nsl-dd-err.js
 language/literals/numeric/numeric-separators/numeric-separator-literal-dil-dot-nsl-ep-err.js
@@ -889,83 +857,10 @@ language/statements/generators/yield-as-identifier-reference-escaped.js
 language/statements/generators/yield-as-label-identifier-escaped.js
 language/statements/labeled/value-await-module-escaped.js
 ## accept/await-yield-binding-identifier
-language/expressions/async-arrow-function/await-as-binding-identifier.js
-language/expressions/async-function/await-as-binding-identifier.js
-language/expressions/async-function/named-await-as-binding-identifier.js
-language/expressions/async-generator/await-as-binding-identifier.js
-language/expressions/async-generator/early-errors-expression-await-as-function-binding-identifier.js
-language/expressions/async-generator/early-errors-expression-formals-contains-await.js
-language/expressions/async-generator/early-errors-expression-formals-contains-yield.js
-language/expressions/async-generator/early-errors-expression-yield-as-function-binding-identifier.js
-language/expressions/async-generator/named-await-as-binding-identifier.js
-language/expressions/async-generator/named-yield-as-binding-identifier.js
-language/expressions/async-generator/yield-as-binding-identifier.js
-language/expressions/await/await-BindingIdentifier-nested.js
-language/expressions/class/async-gen-method-static/await-as-binding-identifier.js
-language/expressions/class/async-gen-method-static/yield-as-binding-identifier.js
-language/expressions/class/async-gen-method/await-as-binding-identifier.js
-language/expressions/class/async-gen-method/yield-as-binding-identifier.js
-language/expressions/class/async-method-static/await-as-binding-identifier.js
-language/expressions/class/async-method/await-as-binding-identifier.js
-language/expressions/class/elements/async-gen-private-method-static/await-as-binding-identifier.js
-language/expressions/class/elements/async-gen-private-method-static/yield-as-binding-identifier.js
-language/expressions/class/elements/async-gen-private-method/await-as-binding-identifier.js
-language/expressions/class/elements/async-gen-private-method/yield-as-binding-identifier.js
-language/expressions/class/elements/async-private-method-static/await-as-binding-identifier.js
-language/expressions/class/elements/async-private-method/await-as-binding-identifier.js
-language/expressions/class/elements/gen-private-method-static/yield-as-binding-identifier.js
-language/expressions/class/elements/gen-private-method/yield-as-binding-identifier.js
-language/expressions/class/gen-method-static/yield-as-binding-identifier.js
-language/expressions/class/gen-method/yield-as-binding-identifier.js
-language/expressions/class/static-init-await-binding.js
-language/expressions/generators/named-yield-as-binding-identifier.js
-language/expressions/generators/yield-as-binding-identifier.js
-language/expressions/generators/yield-as-generator-expression-binding-identifier.js
-language/expressions/generators/yield-as-parameter.js
-language/expressions/object/method-definition/async-await-as-binding-identifier.js
-language/expressions/object/method-definition/async-gen-await-as-binding-identifier.js
-language/expressions/object/method-definition/async-gen-yield-as-binding-identifier.js
-language/expressions/object/method-definition/gen-yield-as-binding-identifier.js
-language/expressions/object/method-definition/generator-param-id-yield.js
-language/expressions/object/method-definition/yield-as-parameter.js
-language/statements/async-function/await-as-binding-identifier.js
 language/statements/async-function/let-newline-await-in-async-function.js
-language/statements/async-generator/await-as-binding-identifier.js
-language/statements/async-generator/yield-as-binding-identifier.js
-language/statements/class/async-gen-method-static/await-as-binding-identifier.js
-language/statements/class/async-gen-method-static/yield-as-binding-identifier.js
-language/statements/class/async-gen-method/await-as-binding-identifier.js
-language/statements/class/async-gen-method/yield-as-binding-identifier.js
-language/statements/class/async-method-static/await-as-binding-identifier.js
-language/statements/class/async-method/await-as-binding-identifier.js
-language/statements/class/definition/methods-gen-yield-as-parameter.js
-language/statements/class/elements/async-gen-private-method-static/await-as-binding-identifier.js
-language/statements/class/elements/async-gen-private-method-static/yield-as-binding-identifier.js
-language/statements/class/elements/async-gen-private-method/await-as-binding-identifier.js
-language/statements/class/elements/async-gen-private-method/yield-as-binding-identifier.js
-language/statements/class/elements/async-private-method-static/await-as-binding-identifier.js
-language/statements/class/elements/async-private-method/await-as-binding-identifier.js
-language/statements/class/elements/gen-private-method-static/yield-as-binding-identifier.js
-language/statements/class/elements/gen-private-method/yield-as-binding-identifier.js
-language/statements/class/gen-method-static/yield-as-binding-identifier.js
-language/statements/class/gen-method/yield-as-binding-identifier.js
-language/statements/class/static-init-await-binding-invalid.js
-language/statements/const/static-init-await-binding-invalid.js
-language/statements/function/static-init-await-binding-invalid.js
-language/statements/generators/yield-as-binding-identifier.js
-language/statements/generators/yield-as-parameter.js
-language/statements/let/static-init-await-binding-invalid.js
 language/statements/let/syntax/let-newline-yield-in-generator-function.js
-language/statements/try/static-init-await-binding-invalid.js
-language/statements/using/static-init-await-binding-invalid.js
-language/statements/variable/dstr/ary-ptrn-elem-id-static-init-await-invalid.js
-language/statements/variable/dstr/obj-ptrn-elem-id-static-init-await-invalid.js
-language/statements/variable/static-init-await-binding-invalid.js
 ## accept/await-yield-in-parameters
 language/expressions/async-arrow-function/await-as-param-nested-arrow-body-position.js
-language/expressions/async-arrow-function/await-as-param-nested-arrow-parameter-position.js
-language/expressions/async-arrow-function/await-as-param-rest-nested-arrow-parameter-position.js
-language/expressions/async-arrow-function/early-errors-arrow-await-in-formals.js
 language/expressions/async-generator/early-errors-expression-formals-contains-await-expr.js
 language/expressions/async-generator/early-errors-expression-formals-contains-yield-expr.js
 language/expressions/class/gen-method-param-dflt-yield.js
@@ -973,10 +868,7 @@ language/expressions/class/method-param-dflt-yield.js
 language/expressions/class/static-gen-method-param-dflt-yield.js
 language/expressions/class/static-method-param-dflt-yield.js
 language/expressions/generators/param-dflt-yield.js
-language/expressions/object/method-definition/early-errors-object-method-await-in-formals.js
 language/expressions/object/method-definition/generator-param-init-yield.js
-language/statements/async-function/early-errors-declaration-await-in-formals.js
-language/statements/class/definition/early-errors-class-method-await-in-formals.js
 language/statements/class/gen-method-param-dflt-yield.js
 language/statements/class/method-param-yield.js
 language/statements/class/static-gen-method-param-dflt-yield.js
@@ -2220,7 +2112,6 @@ language/statements/for/head-let-bound-names-in-stmt.js
 language/statements/function/dflt-params-duplicates.js
 language/statements/generators/dflt-params-duplicates.js
 language/statements/let/syntax/identifier-let-disallowed-as-boundname.js
-language/statements/switch/S12.11_A2_T1.js
 language/statements/switch/syntax/redeclaration/async-function-name-redeclaration-attempt-with-async-function.js
 language/statements/switch/syntax/redeclaration/async-function-name-redeclaration-attempt-with-async-generator.js
 language/statements/switch/syntax/redeclaration/async-function-name-redeclaration-attempt-with-class.js
@@ -2400,6 +2291,8 @@ language/statements/await-using/syntax/block-scope-syntax-await-using-declaratio
 language/statements/const/syntax/block-scope-syntax-const-declarations-mixed-with-without-initialiser.js
 language/statements/const/syntax/block-scope-syntax-const-declarations-mixed-without-with-initialiser.js
 language/statements/const/syntax/block-scope-syntax-const-declarations-without-initialiser.js
+language/statements/const/syntax/without-initializer-case-expression-statement-list.js
+language/statements/const/syntax/without-initializer-default-statement-list.js
 language/statements/using/syntax/block-scope-syntax-using-declarations-mixed-with-without-initializer.js
 language/statements/using/syntax/block-scope-syntax-using-declarations-mixed-without-with-initializer.js
 language/statements/using/syntax/block-scope-syntax-using-declarations-without-initializer.js
@@ -2410,8 +2303,12 @@ language/statements/class/static-init-invalid-yield.js
 ## accept/using-placement
 language/statements/await-using/syntax/await-using-invalid-switchstatement-caseclause.js
 language/statements/await-using/syntax/await-using-invalid-switchstatement-defaultclause.js
+language/statements/await-using/syntax/with-initializer-case-expression-statement-list.js
+language/statements/await-using/syntax/with-initializer-default-statement-list.js
 language/statements/using/syntax/using-invalid-switchstatement-caseclause.js
 language/statements/using/syntax/using-invalid-switchstatement-defaultclause.js
+language/statements/using/syntax/with-initializer-case-expression-statement-list.js
+language/statements/using/syntax/with-initializer-default-statement-list.js
 ## accept/let-as-lexical-name
 language/statements/const/syntax/const-declaring-let-split-across-two-lines.js
 language/statements/for-in/head-const-bound-names-let.js
@@ -2469,5 +2366,4 @@ annexB/language/comments/single-line-html-open.js
 ## ts/as-javascript
 language/expressions/division/bigint-toprimitive.js
 language/expressions/division/bigint-wrapped-values.js
-language/expressions/optional-chaining/optional-chain-prod-expression.js
 language/expressions/optional-chaining/punctuator-decimal-lookahead.js
