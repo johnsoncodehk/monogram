@@ -367,8 +367,9 @@ export type GuardSet = TokenSet & { id: number };
 //   a capped arm's binding power) and the others can be admitted only by such run-time tests
 //   (`unless`): when none of those admits the token, the certain one is COMMITTED: run without
 //   the frame. When one does, the token goes to the frame as before. A key with no certain
-//   candidate commits, under the same `unless`, to its earliest-declared one, whose own run-time
-//   tests then decide (refused: the list fails, as the frame would with nothing tried).
+//   candidate commits, under the same `unless`, to its earliest-declared one that is no commit point
+//   (CommitCand.cut; none: the frame), whose own run-time tests then decide (refused: the list fails,
+//   as the frame would with nothing tried).
 // - Every other key: the frame (`'frame'`).
 // A committed candidate runs as the SINGLE form runs its alternative: a checkpoint only when its
 // steps can fail DIRTY (CommitAct.clean false: Step.clean's definition, the one a repetition reads:
@@ -393,7 +394,7 @@ export type Commit = { lid: CommitCase[]; kid: CommitCase[] };
 /** What the commit analysis reads of one candidate: its first-token set (null: any token), its lead
  *  tests, whether it has a test only the run decides, whether its steps can match nothing / fail
  *  clean, and the kinds at which it has no commit form (an interpolated template arm). */
-export type CommitCand = { first: TokenSet | null; lead: LeadTest[]; runtime: boolean; nullable: boolean; clean: boolean; frameAt?: string[]; pairs?: TokenSet[] };
+export type CommitCand = { first: TokenSet | null; lead: LeadTest[]; runtime: boolean; nullable: boolean; clean: boolean; frameAt?: string[]; pairs?: TokenSet[]; cut?: boolean };
 type CommitTables = { kinds: string[]; puncts: string[]; kindsOf: (text: string) => ReadonlySet<string>; tokenSets: TokenSet[]; ctxWords: string[] };
 /** The frame's Dispatch once a Commit decides some keys: a `lid` / `kid` group whose every token the
  *  commit switch returns at (it fails there, or commits with no `unless`) is never reached by the
@@ -448,7 +449,10 @@ export function commitOf(cands: CommitCand[], P: CommitTables): Commit | undefin
     if (V.some((j) => cs.some((c) => viable(j, c) && cands[j]!.frameAt?.includes(c.kind)))) return 'frame';
     const sure = V.filter((j) => cs.every((c) => certain(j, c)));
     if (sure.length > 1) return 'frame';
-    const i = sure[0] ?? V[0]!;
+    // (with no certain candidate, the earliest-declared one that is no commit point: a commit point runs
+    // only as its cut candidate, in the frame (cutsFirst); with none, the frame)
+    const i = sure[0] ?? V.find((j) => !cands[j]!.cut);
+    if (i === undefined) return 'frame';
     return { ...testAt(i, cs), nullable: cands[i]!.nullable, clean: cands[i]!.clean, unless: V.filter((j) => j !== i).map((j) => testAt(j, cs)) };
   };
   const same = (x: CommitCase['act'], y: CommitCase['act']) => JSON.stringify(x) === JSON.stringify(y);
@@ -544,7 +548,7 @@ export type PrattRule = {
   nudCappedGuard: Guard[];                            // parallel to nudCapped: when each capped seq is a candidate (see Guard)
   // requireAssignTarget: the operand (prefix) / left operand (binary, postfix) must have FORM_TARGET,
   // else the whole Pratt call fails; noUnaryLhs: the left operand must not have FORM_UNARY.
-  prefix: Array<{ op: string; rbp: number; requireAssignTarget: boolean; form: AssignForm; when?: { mask: number; val: number } }>;   // when: a gated operator (an operator only where the word passes)  // NUD: prefix op then operand at rbp; form = the node's
+  prefix: Array<{ op: string; rbp: number; requireAssignTarget: boolean; form: AssignForm; when?: { mask: number; val: number }; cap?: number }>;   // when: a gated operator (an operator only where the word passes); cap: its level cap (grammar-analysis levelCaps: an operand only while minBp < cap)  // NUD: prefix op then operand at rbp; form = the node's
   binary: Array<{ op: string; lbp: number; rbp: number; requireAssignTarget: boolean; noUnaryLhs: boolean; assignTargetCtx?: true; needCtx?: number; accLeft?: number }>;   // assignTargetCtx: a assignTargetOps operator (it can fail the call after the NUD, as requireAssignTarget does)   // needCtx: assignTargetOps: the pass bit the left operand must have; accLeft: the pass bits the node takes from its left operand (assign-targets.ts)  // LED: infix op, bind iff lbp > minBp, rhs at rbp
   leds: Bracket[];                                    // LED: mixfix continuation (call/member/index), tried before operators
   ledNames: string[];                                 // parallel to leds: each arm's name
@@ -2198,7 +2202,8 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
         if (c) { r.altCommit = c; r.altDispatch = frameDispatch(r.altDispatch, c, kindsOf, kinds); }
       } else {
         const ops = [...new Set(r.prefix.map((p) => p.op))];
-        const c = commitOf(r.nudOrder.map((n): CommitCand => {
+        const cutArms = new Set((r.nudCut ?? []).map((x) => x.arm));
+        const nudCand = (n: NudRef): CommitCand => {
           switch (n.kind) {
             case 'tok': {
               const k = r.nudToks[n.index]!;
@@ -2208,9 +2213,11 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
             case 'bracket': { const b = r.nudBrackets[n.index]!; return { first: { lits: [b.first], toks: [] }, lead: [], runtime: false, nullable: nullableList(b.steps), clean: listFailsClean(b.steps) }; }
             case 'seq': { const g = r.nudSeqGuard[n.index]!; const st = guardedSteps(g, r.nudSeqs[n.index]!); return { first: g?.first ?? null, lead: g?.lead ?? [], runtime: n.capBp !== undefined || (g !== null && g.second !== null), nullable: nullableList(st), clean: listFailsClean(st) }; }
             case 'capped': { const g = r.nudCappedGuard[n.index]!; const st = guardedSteps(g, r.nudCapped[n.index]!.steps); return { first: g?.first ?? null, lead: g?.lead ?? [], runtime: true, nullable: nullableList(st), clean: listFailsClean(st) }; }
+            // (a level cap is tested where the arm runs, committed or not: refused, nothing else at its key admits the token)
             case 'prefix': return { first: { lits: ops, toks: [] }, lead: [], runtime: false, nullable: false, clean: false };
           }
-        }), P);
+        };
+        const c = commitOf(r.nudOrder.map((n, j): CommitCand => ({ ...nudCand(n), ...(cutArms.has(j) ? { cut: true } : {}) })), P);
         if (c) { r.nudCommit = c; r.nudDispatch = frameDispatch(r.nudDispatch, c, kindsOf, kinds); }
       }
     }
@@ -3216,7 +3223,15 @@ function calledAtBp(ir: Pick<ParserIR, 'rules' | 'lookaheads'>): Set<string> {
 export const prattTail = (r: PrattRule): 'none' | 'read' | 'reassigned' =>
   !(r.postfix.length > 0 || r.postfixToks.length > 0 || r.postfixTplHole !== undefined || r.ledAccessTail.some((a) => a)) ? 'none'
     : r.binary.length > 0 || r.postfix.length > 0 || r.ledClosesTail.some((c) => c) ? 'reassigned' : 'read';
-const nudTakesBp = (r: PrattRule): boolean => r.nudOrder.some((a) => a.kind === 'capped' || (a.kind === 'seq' && a.capBp !== undefined));
+// A level read's refusal in a Pratt rule's prefix arm (PrattRule.prefix cap): the matched operator,
+// its rbp `pbp`, begins an operand only while minBp is below its cap. A cap is a function of the rbp
+// (grammar-analysis levelCaps: the least level read above it), so one test per distinct cap: below it,
+// or an operator at or above it. '' without a cap. Written in the syntax the three printers share.
+export const prefixCapTest = (r: PrattRule, minBp: string, pbp: string): string => {
+  const caps = [...new Set(r.prefix.flatMap((p) => (p.cap === undefined ? [] : [p.cap])))].sort((x, y) => x - y);
+  return caps.map((c) => (r.prefix.every((p) => p.rbp < c) ? `${minBp} < ${c}` : `(${minBp} < ${c} || ${pbp} >= ${c})`)).join(' && ');
+};
+const nudTakesBp = (r: PrattRule): boolean => r.nudOrder.some((a) => a.kind === 'capped' || (a.kind === 'seq' && a.capBp !== undefined)) || r.prefix.some((p) => p.cap !== undefined);
 // Whether `bp` takes the binding power: something reads it (nud, a prefix or binary or postfix
 // operator, a precedence-gated led, a re-bind) or a step calls the rule at one. A rule without
 // is called at none, natively or by the recovery's interpreter (recovery-family.ts nativeCases).
@@ -3756,6 +3771,10 @@ function buildPratt(
 ): PrattRule {
   const alts = body.type === 'alt' ? body.items : [body];
   const L = a.ladderOf(name);   // the rule's own ladder, else the grammar's
+  // A level read's refusals (grammar-analysis levelCaps): a NUD arm with a level cap is a sequence
+  // arm with that cap (NudRef.capBp, as a capped prefix's), a prefix operator carries its own.
+  const lvCaps = a.levelCaps.get(name);
+  let lvArms = 0;
   const nudToks: string[] = [];
   const nudBrackets: Bracket[] = [];
   const nudSeqs: Step[][] = [];
@@ -3849,6 +3868,12 @@ function buildPratt(
         // A NUD of a rule ladder (`['keyof', $]`): its trailing self operand is read at its level's bp.
         const bp = L.nudOperandBp.get(items[0].value), last = steps[steps.length - 1];
         if (bp !== undefined && last?.t === 'rule' && last.name === name) steps[steps.length - 1] = { t: 'ruleBp', name, bp, ...(last.field !== undefined ? { field: last.field } : {}), src: last.src };   // keeps the operand's names
+        const lvCap = lvCaps?.nuds.get(alt);
+        if (lvCap !== undefined) {
+          lvArms++;
+          nudOrder.push({ kind: 'seq', index: nudSeqs.length, capBp: lvCap }); nudNames.push(armName(alt)); nudAlt[nudOrder.length - 1] = alt;
+          nudSeqGuard.push(altGuard(alt, nudWritten)); nudSeqs.push(steps); continue;
+        }
         nudOrder.push({ kind: 'bracket', index: nudBrackets.length }); nudNames.push(armName(alt)); nudAlt[nudOrder.length - 1] = alt; nudBrackets.push({ first: items[0].value, steps }); nudWritten.push(alt); continue;
       }
       // A single transparent group (no context) unwraps to its body (an explicit grouping).
@@ -3857,9 +3882,11 @@ function buildPratt(
         const g = cutCopy(alt, items[0]);
         nudItems = g.body.type === 'seq' ? g.body.items : [g.body];
       }
-      nudOrder.push({ kind: 'seq', index: nudSeqs.length }); nudNames.push(armName(alt)); nudAlt[nudOrder.length - 1] = alt;
+      const lvCap = lvCaps?.nuds.get(alt);
+      if (lvCap !== undefined) lvArms++;
+      nudOrder.push({ kind: 'seq', index: nudSeqs.length, ...(lvCap !== undefined ? { capBp: lvCap } : {}) }); nudNames.push(armName(alt)); nudAlt[nudOrder.length - 1] = alt;
       nudSeqGuard.push(altGuard(alt, nudWritten));
-      nudWritten.push(alt);
+      if (lvCap === undefined) nudWritten.push(alt);
       nudSeqs.push(nudItems.map((it) => stepOfPratt(it)));   // general NUD sequence (guarded ident, class expr)
       continue;
     }
@@ -3946,8 +3973,9 @@ function buildPratt(
     if (e.type === 'literal') return { t: 'lit', value: e.value, ttype: litTtype(e.value) };
     return stepOf(e);   // names its step itself (`named` again finds the same names)
   }
+  if (lvArms !== (lvCaps?.nuds.size ?? 0)) throw new Error(`portable: rule ${name}: ${(lvCaps?.nuds.size ?? 0) - lvArms} NUD arm(s) with a level cap are not lowered as a sequence arm`);
   const prefix = sawPrefix
-    ? [...L.prefixOps.entries()].filter(([, info]) => info.capBp === undefined).map(([op, info]) => ({ op, rbp: info.rbp, requireAssignTarget: !!info.requireAssignTarget, form: (L.postfixOpValues.has(op) ? FORM_NOT_TARGET : FORM_UNARY) as AssignForm, ...(info.when ? { when: info.when } : {}) }))
+    ? [...L.prefixOps.entries()].filter(([, info]) => info.capBp === undefined).map(([op, info]) => ({ op, rbp: info.rbp, requireAssignTarget: !!info.requireAssignTarget, form: (L.postfixOpValues.has(op) ? FORM_NOT_TARGET : FORM_UNARY) as AssignForm, ...(info.when ? { when: info.when } : {}), ...(lvCaps?.prefix.has(op) ? { cap: lvCaps.prefix.get(op)! } : {}) }))
     : [];
   const binary = sawBinary
     ? [...L.opTable.entries()].filter(([, info]) => info.position === 'infix').map(([op, info]) => ({ op, lbp: info.lbp, rbp: info.rbp, requireAssignTarget: !!info.requireAssignTarget, noUnaryLhs: L.noUnaryLhsOps.has(op), ...(info.assignTargetCtx !== undefined ? { assignTargetCtx: true as const } : {}) }))
@@ -4187,6 +4215,8 @@ export function lidOf(plan: LexIdPlan, text: string): number {
 /** The grammar has a capped prefix operator: a NUD sequence arm with a cap (NudRef.capBp). */
 /** The grammar has a commit point (PrattRule.nudCut): recovery's Pratt records carry the P_CUT section. */
 export const hasNudCuts = (ir: Pick<ParserIR, 'rules'>): boolean => ir.rules.some((r) => r.kind === 'pratt' && r.nudCut !== undefined);
+/** A prefix operator has a level cap (PrattRule.prefix cap): every recovery prefix row carries one. */
+export const hasPrefixCaps = (ir: Pick<ParserIR, 'rules'>): boolean => ir.rules.some((r) => r.kind === 'pratt' && r.prefix.some((p) => p.cap !== undefined));
 export const hasCappedSeq = (ir: Pick<ParserIR, 'rules'>): boolean => ir.rules.some((r) => r.kind === 'pratt' && r.nudOrder.some((a) => a.kind === 'seq' && a.capBp !== undefined));
 /** NUD arm i's (PrattRule.nudOrder) form without declared contexts: FORM_UNARY for a prefix-shaped
  *  bracket / sequence arm (nudBracketForm / nudSeqForm), else FORM_TARGET (a prefix arm's is its operator's). */
@@ -4217,7 +4247,7 @@ export type PrattOpTables = {
   // four columns and the LED loop reads `left` only behind the table's one test bit
   // (binTestsLeft), through a switch on the few operators that have it (binLeftOps).
   bin: Array<{ lid: number; lbp: number; rbp: number; tgt: boolean; noUnary: boolean; lv: boolean; left?: { ctx: number; acc: number } }>;   // lv: its right operand is a counted site (binRhsCounted)
-  pre: Array<{ lid: number; rbp: number; tgt: boolean; form: number; when?: { mask: number; val: number } }>;   // when: a gated operator (PrattRule.prefix)
+  pre: Array<{ lid: number; rbp: number; tgt: boolean; form: number; when?: { mask: number; val: number }; cap?: number }>;   // when: a gated operator (PrattRule.prefix); cap: its level cap
   post: Array<{ lid: number; lbp: number; tgt: boolean }>;
 };
 /** Whether binary operator b's right operand is a counted call site of the nesting limit: a
@@ -4238,7 +4268,7 @@ export function prattOpTables(r: PrattRule, plan: LexIdPlan): PrattOpTables {
   return {
     size: plan.lids.length,
     bin: keyed('binary', r.binary, (b, lid) => ({ lid, lbp: b.lbp, rbp: b.rbp, tgt: b.requireAssignTarget, noUnary: b.noUnaryLhs, lv: binRhsCounted(r, b), ...(r.binForm && (b.needCtx || b.accLeft) ? { left: { ctx: b.needCtx ?? 0, acc: b.accLeft ?? 0 } } : {}) })),
-    pre: keyed('prefix', r.prefix, (p, lid) => ({ lid, rbp: p.rbp, tgt: p.requireAssignTarget, form: p.form | (r.preLeaf ?? 0), ...(p.when ? { when: p.when } : {}) })),
+    pre: keyed('prefix', r.prefix, (p, lid) => ({ lid, rbp: p.rbp, tgt: p.requireAssignTarget, form: p.form | (r.preLeaf ?? 0), ...(p.when ? { when: p.when } : {}), ...(p.cap !== undefined ? { cap: p.cap } : {}) })),
     post: keyed('postfix', r.postfix, (p, lid) => ({ lid, lbp: p.lbp, tgt: p.requireAssignTarget })),
   };
 }
@@ -4820,6 +4850,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   const picks = ir.rules.some((r) => r.kind === 'rd' && r.pick !== undefined);
   const measure = measureOn(ir), memo = new Set(ir.memo ?? []);
   const cappedSeq = hasCappedSeq(ir);   // REC_N_SEQ entries carry their cap (recovery-family riNudOf)
+  const preCaps = hasPrefixCaps(ir);    // prefix rows carry their level cap (-1: none)
   const cuts = hasNudCuts(ir);          // Pratt records carry the P_CUT section (recovery-family riNudOf)
   const unaryNud = hasUnaryNud(ir);     // REC_N_BRACKET / REC_N_SEQ entries carry their form (likewise)
   const rid = (name: string) => ruleIdOf(ar, name);
@@ -4936,7 +4967,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   //                              the others as the native walk tries it: TOK kid isTemplateToken | BRACKET
   //                              firstLid steps closesTail capsFromTail closeLid(-1: not bounded) | SEQ guard steps closesTail capsFromTail | CAPPED
   //                              guard steps capBp | PREFIX
-  //   nPre (lid rbp requireAssignTarget form)*  nBin (lid lbp rbp requireAssignTarget noUnaryLhs)*
+  //   nPre (lid rbp requireAssignTarget form mask val cap?)*  (cap with hasPrefixCaps)  nBin (lid lbp rbp requireAssignTarget noUnaryLhs)*
   //   nPost (lid lbp requireAssignTarget)*
   //   nLed (firstLid steps lbp sameLine accessTail closesTail capsFromTail form notLeftLeaf rebind nSupp set*)*
   //                              lbp -1: none; notLeftLeaf -1 or [n lid*]; rebind: the L2 lid of
@@ -4967,7 +4998,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
     });
     const sections: Cell[][] = [
       [arms.length, ...arms.flat()],
-      [ops.pre.length, ...ops.pre.flatMap((p) => [p.lid, p.rbp, p.tgt ? 1 : 0, p.form, p.when?.mask ?? 0, p.when?.val ?? 0])],
+      [ops.pre.length, ...ops.pre.flatMap((p) => [p.lid, p.rbp, p.tgt ? 1 : 0, p.form, p.when?.mask ?? 0, p.when?.val ?? 0, ...(preCaps ? [p.cap ?? -1] : [])])],
       [ops.bin.length, ...ops.bin.flatMap((b) => [b.lid, b.lbp, b.rbp, b.tgt ? 1 : 0, b.noUnary ? 1 : 0, b.lv ? 1 : 0])],
       [ops.post.length, ...ops.post.flatMap((p) => [p.lid, p.lbp, p.tgt ? 1 : 0])],
       [leds.length, ...leds.flat()],
