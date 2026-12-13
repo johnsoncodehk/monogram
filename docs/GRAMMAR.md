@@ -181,28 +181,21 @@ arm('arrow', capExpr('?', opt(TypeParams), '(', sep(Param, ','), ')', cut('{'), 
 // (a)⏎{}, x = <T>(a)⏎{ a; }: no parse.   (a.b)⏎{}, (a, 1)⏎{}, a + (b)⏎{}: an expression, then a block.
 ```
 
-Exactly: at a choice, an arm with a cut COMMITS where it is a candidate (its cap admits the binding
-power, for a `capExpr` arm) and its items before the cut, then `ahead`, match there (as a lookahead).
-Then that arm alone is run; elsewhere every arm, this one included, is an ordinary candidate, and it
-cannot reach its cut, since an arm's own items never retry an option or a branch. An arm may have
-several cuts (TypeScript's `asyncArrow` has `cut('(', '...')` and `cut('{')`): it commits where any one of them does. With several cut
-arms the earliest-declared one that commits is the choice. The cut changes nothing else: a binding
-power reaches it only through the arm's cap, the packrat memo's key is unchanged (the test reads only
-the arm's own items and `ahead`), and an incremental parse reuses a node only where every token its
-test examined is unchanged, as for any lookahead. Total parsing makes the same choice, so its repairs
-are made inside the committed arm and a tree without diagnostics is one the strict parse accepts.
-
-An arm that cannot go on at its cut fails there without being run. That holds where, at every cut of
-the arm, what the arm needs after the cut refuses the first literal of `ahead` on that one token:
-`arrow`'s `cut('{')` is followed by `opt(':', ReturnType)` and `'=>'`, neither of which begins with
-`{`. Run, the arm would read again what the test read and fail on the token the test read last, so
-the choice fails there with nothing built. The grammar compiler decides this once per arm
-(`RuleExpr.cutFails`, from the arm as written: literals, optional, repeated and conditional parts,
-zero-width tests; a rule reference, a token or a `not` decides nothing). The interpreter, the emitted
-parsers and the strict interpreter inside total parsing all read that one decision. Total parsing
-still runs the arm where a repair could fire in it, so `x = () {};` reports `'=>' expected`. An arm
-with several cuts fails this way only when every one of its cuts is dead: `asyncArrow` runs, since
-`opt(TypeParams)` after its `cut('(', '...')` can go on.
+Exactly: at a choice, an arm with a cut is tried FIRST where it is a candidate (its cap admits the
+binding power, for a `capExpr` arm, and its first token is one it can begin with). It COMMITS if, as
+it runs, it reaches a cut with `ahead` next: then its match is the choice's match, returned at once
+with no other arm tried, and its failure is the choice's failure. An arm that reaches no cut is an
+ordinary candidate, compared with the others as if tried in its declared place (a tie still goes to
+the earlier-declared arm). An arm's own items never retry an option or a branch, so it reaches a cut
+exactly where its items before the cut, then `ahead`, match there. An arm may have several cuts
+(TypeScript's `asyncArrow` has `cut('(', '...')` and `cut('{')`): it commits at whichever it reaches;
+with several cut arms the earliest-declared one that commits is the choice. The arm runs once either
+way: a commit costs nothing beyond the arm's own run. The cut changes nothing else: a binding power
+reaches it only through the arm's cap, the packrat memo's key is unchanged, a committed failure is
+not kept as an ordinary candidate's failure, and an incremental parse reuses a node only where every
+token the arm examined is unchanged, the token `ahead` read included. Total parsing makes the same
+choice, so its repairs are made inside the committed arm (`x = () {};` reports `'=>' expected`) and a
+tree without diagnostics is one the strict parse accepts.
 
 The cut stands in the arm's own sequence, through `capExpr`, `ctx`, `when` and `field`, in a Pratt
 rule's NUD arm; anywhere else (inside `opt`, `many`, `sep`, `alt` or `not`, in an rd rule's
