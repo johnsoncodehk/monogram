@@ -530,6 +530,13 @@ export type PrattRule = {
   nudNames: string[];                                 // parallel to nudOrder: each arm's name (the prefix arm: opNames.prefix); see Step, NAMES
   nudDispatch: Dispatch;                              // how a target reaches the nudOrder arms a token admits
   nudCommit?: Commit;                                 // the keys at which one NUD arm is left (see Commit); absent: none
+  // COMMIT POINTS (RuleExpr.cut; docs/GRAMMAR.md "Commit points"), in declaration order: NUD arm `arm`
+  // (an index into nudOrder: a bracket, seq or capped arm) commits where it is a candidate (its cap
+  // admits minBp) and `test` (a positive `look` / `ahead` step: the arm's items up to its point, then
+  // the point's `ahead`) holds; `pre` is the test's own first-token guard, read before it. A target
+  // runs these before the commit walk and the frame: the first that commits runs its arm alone, as a
+  // committed candidate (the arm's match is the NUD's, its failure the NUD's). Absent: none.
+  nudCut?: Array<{ arm: number; test: Step; pre: Guard }>;
   nudCappedGuard: Guard[];                            // parallel to nudCapped: when each capped seq is a candidate (see Guard)
   // requireAssignTarget: the operand (prefix) / left operand (binary, postfix) must have FORM_TARGET,
   // else the whole Pratt call fails; noUnaryLhs: the left operand must not have FORM_UNARY.
@@ -2203,6 +2210,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     kindsOf, gtComps, tokenSetOf, nullable: (n) => a.nullableRules.has(n),
     first: (n) => (grammar.rules.some((d) => d.name === n) ? concrete.first1({ type: 'ref', name: n }) : null),
   });
+  rules.forEach((r) => { if (r.kind === 'pratt') cutsFirst(r, kindsOf); });
   const memo = markPicks(grammar, rules, lookaheads, (keys) => guardSet(keySet(keys)));
   // Declared target contexts mark their steps before steps are shared (a marked step is another step).
   const assignTargets = planAssignTargets(grammar, rules);
@@ -2397,6 +2405,32 @@ function planBracketChecks(rules: RuleIR[], P: BracketFacts): void {
       return groups.length ? [{ by: 'lid', groups }] : [];
     });
     if (moved.length) r.nudDispatch = dispatchFrom([...sections, { by: 'lid', groups: moved }]);
+  }
+}
+// A COMMIT POINT's arm runs its test inside the frame, at its key (PrattRule.nudCut), so a token without
+// the key pays nothing: the arm is keyed on one literal, moved to the front of that literal's group,
+// and no candidate a token with the literal can reach is tried before it (so when it commits nothing
+// has been built or chosen yet) and the commit walk leaves the literal to the frame. Anything else is
+// refused by name (no such grammar exists).
+function cutsFirst(r: PrattRule, kindsOf: (text: string) => ReadonlySet<string>): void {
+  for (const c of r.nudCut ?? []) {
+    const name = `portable: rule ${r.name} arm '${r.nudNames[c.arm]}' (a commit point)`;
+    const sec = r.nudDispatch.sections.find((x) => x.by === 'lid' && x.groups.some((g) => g.arms.includes(c.arm)));
+    const g = sec?.by === 'lid' ? sec.groups.find((x) => x.arms.includes(c.arm))! : undefined;
+    if (sec === undefined || g === undefined) throw new Error(`${name}: not keyed on one literal`);
+    g.arms = [c.arm, ...g.arms.filter((i) => i !== c.arm)];
+    const lit = g.key, kinds = kindsOf(lit);
+    for (const x of r.nudDispatch.sections) {
+      if (x === sec) break;
+      if (x.by === 'rest' || (x.by === 'lid' ? x.groups.some((y) => y.key === lit) : x.groups.some((y) => kinds.has(y.key)))) throw new Error(`${name}: a candidate at '${lit}' is tried before it`);
+    }
+    const cm = r.nudCommit;
+    if (cm !== undefined) {
+      const l = cm.lid.find((x) => x.keys.includes(lit));
+      const decided = l !== undefined ? l.act !== 'frame' : cm.kid.some((x) => x.act !== 'frame' && x.keys.some((k) => kinds.has(k)));
+      if (decided) throw new Error(`${name}: the commit walk decides '${lit}' before the frame`);
+    }
+    r.nudDispatch = dispatchFrom(r.nudDispatch.sections);
   }
 }
 // The step lists a rule runs: an rd rule's alternatives, a Pratt rule's NUD and LED arms.
@@ -3145,7 +3179,14 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
   const armCond = (i: number, steps: Step[]) => accCond(r.nudForm?.[i], cond(steps), L.steps);
   const tailCap = (fromTail: boolean): NodeCap => (fromTail ? 'tail' : 'none');
   const d = r.nudDispatch;
+  // A commit point's arm (PrattRule.nudCut; cutsFirst: the first candidate at its key): where it is a
+  // candidate (its cap) and its test holds, it runs alone as a committed candidate, which returns.
+  const cutAt = new Map((r.nudCut ?? []).map((c) => [c.arm, c]));
   const nudArm = (i: number, keyed: boolean): string => {
+    const c = cutAt.get(i);
+    return c === undefined ? nudArmOf(i, keyed) : `${cutArm(c, keyed)}\n${nudArmOf(i, keyed)}`;
+  };
+  const nudArmOf = (i: number, keyed: boolean): string => {
     const a = r.nudOrder[i]!;
     switch (a.kind) {
       case 'tok': {
@@ -3240,6 +3281,15 @@ export function prattShell(r: PrattRule, ir: Pick<ParserIR, 'rules' | 'lookahead
     }
   };
   const commit = r.nudCommit === undefined ? [] : [commitWalk(r.nudCommit, ids, act, tests, L.commitSw)];
+  // A commit point's statement (see nudArm): the arm with every test of its guard (a refusal fails the
+  // NUD, as the arm's failure does).
+  function cutArm(c: NonNullable<PrattRule['nudCut']>[number], keyed: boolean): string {
+    const a = r.nudOrder[c.arm]!;
+    const g = a.kind === 'seq' ? r.nudSeqGuard[a.index]! : a.kind === 'capped' ? r.nudCappedGuard[a.index]! : null;
+    const cap = a.kind === 'capped' ? [L.capBelow(r.nudCapped[a.index]!.capBp)] : a.kind === 'seq' && a.capBp !== undefined ? [L.capBelow(a.capBp)] : [];
+    const all: CommitAct = { arm: c.arm, first: true, lead: g === null ? [] : g.lead.map((_, k) => k), ...(g?.pairs ? { pairs: g.pairs.map((_, k) => k) } : {}), nullable: true, clean: false, unless: [] };
+    return L.ifAll([...cap, ...(keyed ? [] : L.nudGuard(c.pre, false)), stepExpr(c.test, L.steps)], act(all));
+  }
   const frame = r.nudCommit !== undefined && dispatchArms(d).size === 0 ? [L.commitFail, L.nudEnd] : [L.nudOpen, dispatchWalk(d, ids, nudArm, L.dispatch, false), L.nudClose];
   const nud = [L.nudEnter(nudBp), ...commit, ...frame].join('\n');
   return [L.entry(takesBp), bp, nud].join('\n');
@@ -3673,6 +3723,8 @@ function buildPratt(
   const nudOrder: NudRef[] = [];
   const nudNames: string[] = [], ledNames: string[] = [], ledLeftNames: string[] = [], postfixTokNames: string[] = [];
   const armName = (alt: RuleExpr): string => names.armOf.get(alt)!.name;
+  // The written NUD alternative behind each nudOrder entry (none: the prefix arm, a capped prefix's seq).
+  const nudAlt: Array<RuleExpr | undefined> = [];
   // The NUD alternatives so far that are candidates at every binding power (a token, a bracket
   // or a sequence: a capped one is not, and the prefix arm is no written sequence) — what a later
   // sequence may only repeat (altGuard).
@@ -3711,7 +3763,7 @@ function buildPratt(
       const g0 = items.length === 1 && items[0].type === 'group' && items[0].ctx !== undefined && items[0].when === undefined && items[0].atLevel === undefined && items[0].capBelow === undefined ? items[0] : null;
       const tokRef = items.length === 1 && items[0].type === 'ref' ? items[0] : g0 !== null && g0.body.type === 'ref' && g0.body.hole !== undefined ? g0.body : null;
       if (tokRef !== null && a.tokenNames.has(tokRef.name)) {
-        nudOrder.push({ kind: 'tok', index: nudToks.length }); nudNames.push(armName(alt));
+        nudOrder.push({ kind: 'tok', index: nudToks.length }); nudNames.push(armName(alt)); nudAlt[nudOrder.length - 1] = alt;
         nudToks.push(tokRef.name);
         nudWritten.push(alt);
         if (tokRef.hole !== undefined) nudTplHole = oneHole('NUD', nudTplHole, tokRef.hole);
@@ -3745,7 +3797,7 @@ function buildPratt(
         const capBp = L.nudCapOf(items[0]);
         if (capBp === null) throw new Error(`portable: capBelow connector '${items[0].capBelow}' has no binding power (rule ${name})`);
         const b = items[0].body;
-        nudOrder.push({ kind: 'capped', index: nudCapped.length }); nudNames.push(armName(alt));
+        nudOrder.push({ kind: 'capped', index: nudCapped.length }); nudNames.push(armName(alt)); nudAlt[nudOrder.length - 1] = alt;
         nudCappedGuard.push(altGuard(alt, []));
         nudCapped.push({ steps: (b.type === 'seq' ? b.items : [b]).map((it) => stepOfPratt(it)), capBp });
         continue;
@@ -3755,14 +3807,14 @@ function buildPratt(
         // A NUD of a rule ladder (`['keyof', $]`): its trailing self operand is read at its level's bp.
         const bp = L.nudOperandBp.get(items[0].value), last = steps[steps.length - 1];
         if (bp !== undefined && last?.t === 'rule' && last.name === name) steps[steps.length - 1] = { t: 'ruleBp', name, bp, ...(last.field !== undefined ? { field: last.field } : {}), src: last.src };   // keeps the operand's names
-        nudOrder.push({ kind: 'bracket', index: nudBrackets.length }); nudNames.push(armName(alt)); nudBrackets.push({ first: items[0].value, steps }); nudWritten.push(alt); continue;
+        nudOrder.push({ kind: 'bracket', index: nudBrackets.length }); nudNames.push(armName(alt)); nudAlt[nudOrder.length - 1] = alt; nudBrackets.push({ first: items[0].value, steps }); nudWritten.push(alt); continue;
       }
       // A single transparent group (no context) unwraps to its body (an explicit grouping).
       let nudItems = items;
       if (items.length === 1 && items[0].type === 'group' && items[0].ctx === undefined && items[0].when === undefined && items[0].atLevel === undefined) {
         nudItems = items[0].body.type === 'seq' ? items[0].body.items : [items[0].body];
       }
-      nudOrder.push({ kind: 'seq', index: nudSeqs.length }); nudNames.push(armName(alt));
+      nudOrder.push({ kind: 'seq', index: nudSeqs.length }); nudNames.push(armName(alt)); nudAlt[nudOrder.length - 1] = alt;
       nudSeqGuard.push(altGuard(alt, nudWritten));
       nudWritten.push(alt);
       nudSeqs.push(nudItems.map((it) => stepOfPratt(it)));   // general NUD sequence (guarded ident, class expr)
@@ -3870,7 +3922,14 @@ function buildPratt(
       case 'prefix': return null;
     }
   }));
-  return { kind: 'pratt', name, nudToks, nudBrackets, nudSeqs, nudSeqGuard, nudSeqPredictive: false, nudBracketClosesTail, nudSeqClosesTail, nudBracketForm, nudSeqForm, nudBracketCapsFromTail, nudBracketClose: nudBrackets.map(() => null), nudSeqCapsFromTail, nudCapped, nudCappedGuard, nudOrder, nudNames, nudDispatch, prefix, binary, leds, ledNames, ledLeftNames, ledAccessTail, ledLbp, ledSameLine, ledNotLeftLeaf, ledWhen: ledOwnWhen, ledForm, ledClosesTail, ledCapsFromTail, ledRebind, ledClean: [], postfixToks, postfixTokNames, postfix, postfixSameLine, opNames: names.ops ?? null, ...(nudTplHole !== undefined ? { nudTplHole } : {}), ...(postfixTplHole !== undefined ? { postfixTplHole } : {}), ...(nudTplCooked !== undefined ? { nudTplCooked } : {}), ...(nudTplCtx !== undefined ? { nudTplCtx } : {}) };
+  // The commit points (RuleExpr.cut): the test is the positive lookahead of the arm's commit test.
+  const nudCut = nudAlt.flatMap((alt, arm) => {
+    if (alt?.cut === undefined) return [];
+    if (nudOrder[arm]!.kind === 'tok') throw new Error(`portable: rule ${name} arm '${armName(alt)}': a commit point in a one-token arm`);
+    const st = stepOf(alt.cut), neg = notOf(st.t === 'seq' ? st.steps : [st]);
+    return [{ arm, test: { ...neg, is: !(neg as { is: boolean }).is } as Step, pre: altGuard(alt.cut, []) }];
+  });
+  return { kind: 'pratt', ...(nudCut.length ? { nudCut } : {}), name, nudToks, nudBrackets, nudSeqs, nudSeqGuard, nudSeqPredictive: false, nudBracketClosesTail, nudSeqClosesTail, nudBracketForm, nudSeqForm, nudBracketCapsFromTail, nudBracketClose: nudBrackets.map(() => null), nudSeqCapsFromTail, nudCapped, nudCappedGuard, nudOrder, nudNames, nudDispatch, prefix, binary, leds, ledNames, ledLeftNames, ledAccessTail, ledLbp, ledSameLine, ledNotLeftLeaf, ledWhen: ledOwnWhen, ledForm, ledClosesTail, ledCapsFromTail, ledRebind, ledClean: [], postfixToks, postfixTokNames, postfix, postfixSameLine, opNames: names.ops ?? null, ...(nudTplHole !== undefined ? { nudTplHole } : {}), ...(postfixTplHole !== undefined ? { postfixTplHole } : {}), ...(nudTplCooked !== undefined ? { nudTplCooked } : {}), ...(nudTplCtx !== undefined ? { nudTplCtx } : {}) };
 }
 
 // ── Lex integer ids (kid = kind index, lid = text/literal index) ──
@@ -4068,6 +4127,8 @@ export function lidOf(plan: LexIdPlan, text: string): number {
 /** Whether some led of the grammar has a re-bind (PrattRule.ledRebind): the runtime then has the
  *  one re-bind function. */
 /** The grammar has a capped prefix operator: a NUD sequence arm with a cap (NudRef.capBp). */
+/** The grammar has a commit point (PrattRule.nudCut): recovery's Pratt records carry the P_CUT section. */
+export const hasNudCuts = (ir: Pick<ParserIR, 'rules'>): boolean => ir.rules.some((r) => r.kind === 'pratt' && r.nudCut !== undefined);
 export const hasCappedSeq = (ir: Pick<ParserIR, 'rules'>): boolean => ir.rules.some((r) => r.kind === 'pratt' && r.nudOrder.some((a) => a.kind === 'seq' && a.capBp !== undefined));
 /** NUD arm i's (PrattRule.nudOrder) form without declared contexts: FORM_UNARY for a prefix-shaped
  *  bracket / sequence arm (nudBracketForm / nudSeqForm), else FORM_TARGET (a prefix arm's is its operator's). */
@@ -4701,6 +4762,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   const picks = ir.rules.some((r) => r.kind === 'rd' && r.pick !== undefined);
   const measure = measureOn(ir), memo = new Set(ir.memo ?? []);
   const cappedSeq = hasCappedSeq(ir);   // REC_N_SEQ entries carry their cap (recovery-family riNudOf)
+  const cuts = hasNudCuts(ir);          // Pratt records carry the P_CUT section (recovery-family riNudOf)
   const unaryNud = hasUnaryNud(ir);     // REC_N_BRACKET / REC_N_SEQ entries carry their form (likewise)
   const rid = (name: string) => ruleIdOf(ar, name);
   const lid = (text: string) => { const l = lidOf(ids, text); if (l === 0) throw new Error(`recoveryTables: ${JSON.stringify(text)} has no lid`); return l; };
@@ -4833,6 +4895,12 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
         case 'prefix': return [REC_N_PREFIX];
       }
     });
+    // The commit points (with `cuts`, every Pratt record): arm (its index in `arms`' order), test guard, test step, cap (-1: none).
+    const armOrder = [...r.nudOrder.map((a, i) => [a, i] as const).filter(([a]) => !bounded(a)), ...r.nudOrder.map((a, i) => [a, i] as const).filter(([a]) => bounded(a))].map(([, i]) => i);
+    const cutCells = (r.nudCut ?? []).flatMap((c) => {
+      const a = r.nudOrder[c.arm]!;
+      return [armOrder.indexOf(c.arm), ref(guard(c.pre)), ref(step(c.test)), a.kind === 'capped' ? r.nudCapped[a.index]!.capBp : a.kind === 'seq' ? a.capBp ?? -1 : -1];
+    });
     const ops = prattOpTables(r, ids);
     const leds = r.leds.map((b, i): Cell[] => {
       const nll = r.ledNotLeftLeaf[i];
@@ -4846,6 +4914,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
       [ops.post.length, ...ops.post.flatMap((p) => [p.lid, p.lbp, p.tgt ? 1 : 0])],
       [leds.length, ...leds.flat()],
       [r.postfixToks.length, ...r.postfixToks.map((k) => kidOf(ids, k))],
+      ...(cuts ? [[(r.nudCut ?? []).length, ...cutCells]] : []),
     ];
     // The header: the sections' offsets from the record's start.
     const head = [REC_PRATT, r.nudTplHole !== undefined ? rid(r.nudTplHole) : -1, r.postfixTplHole !== undefined ? rid(r.postfixTplHole) : -1, r.postfixSameLine ? 1 : 0,

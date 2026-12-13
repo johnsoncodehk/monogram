@@ -81,6 +81,9 @@ export function createParser(grammar: Grammar) {
     firstSets, exprFirst, exprSecond, ctxObserve,
   } = analyzeGrammar(grammar);
   const reentered = reenteredRules(grammar);
+  // The NUD arms with a commit point, per Pratt rule, in declaration order (absent: none).
+  const cutNuds = new Map<string, RuleExpr[]>();
+  for (const [name, { nuds }] of prattClassified) { const c = nuds.filter((n) => n.cut !== undefined); if (c.length) cutNuds.set(name, c); }
   // Declared target contexts (assign-targets-cst.ts): the predicate as a walk over the CST; absent, nothing is recorded.
   const tw = grammar.assignTargets && Object.keys(grammar.assignTargets).length ? assignTargetWalker(grammar, ruleByName.values(), tokenNames) : null;
 
@@ -793,7 +796,19 @@ export function createParser(grammar: Grammar) {
       let capped = false;
       const startTok = tokens[saved] ?? null;
       const startTok2 = (parseLimit >= 0 && saved + 1 >= parseLimit) ? null : (tokens[saved + 1] ?? null);
+      // A COMMIT POINT (RuleExpr.cut): the earliest-declared arm with one that is a candidate here (its
+      // cap admits minBp) and whose commit test matches (a lookahead) is the choice: the only arm run,
+      // its match the NUD, its failure the NUD's failure.
+      let committed: RuleExpr | null = null;
+      for (const nud of cutNuds.get(rule.name) ?? []) {
+        const capBp = nudCapOf(nud);
+        if (capBp !== null && minBp >= capBp) continue;
+        const ok = matchExpr(nud.cut!) !== null;
+        pos = saved;
+        if (ok) { committed = nud; break; }
+      }
       for (const nud of nuds) {
+        if (committed !== null && nud !== committed) continue;
         // A capped NUD parses only at a minBp LOOSER than its cap: refused as the operand
         // of any tighter operator (so `a || () => {}` rejects — `||`'s rhs minBp >= cap).
         const capBp = nudCapOf(nud);

@@ -793,7 +793,13 @@ export interface LedPrec {
 // its syntax role, `field` names a child or group (`condition`, `then`, `object`, ...). Names
 // describe the syntax, never one AST's node or field names. Both are transparent to parsing:
 // no parser, CST, highlighter or analysis reads them, so adding one changes no output.
-export type RuleExpr = RuleExprNode & { arm?: string; field?: string };
+// `cut`: on an alternative of a rule's own list only (a Pratt rule's NUD arm; api.ts `cut`): the
+// arm's COMMIT TEST — its items before the commit point, then the point's `ahead` items, as one
+// sequence (names dropped, a cap dropped: the cap is the arm's admission). Where the arm is a
+// candidate and this matches (a positive lookahead), the choice is the arm's: its match wins and
+// its failure fails the choice. Read only by the parsers; the arm's items no longer hold the point,
+// so every other consumer sees the arm as written without it.
+export type RuleExpr = RuleExprNode & { arm?: string; field?: string; cut?: RuleExpr };
 type RuleExprNode =
   | { type: 'seq'; items: RuleExpr[] }
   | { type: 'alt'; items: RuleExpr[] }
