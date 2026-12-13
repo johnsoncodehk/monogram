@@ -2814,13 +2814,13 @@ function enMarkTn(k: number): number { return _rmarks[4 * k + 3]!; }
 function enRowsDown(lo: number, mid: number): void { if (_rec) _rowsDown(lo, mid); }
 function enRb(d: number): void { _rb += d; }
 function enTnCut(t: number): void { _tn = t; }
-function enIter(${iterFn === '' ? '_p' : 'p'}: number): boolean {${iterFn === '' ? '' : `
-  if (!_rec) return false;
+function enIter(${iterFn === '' ? '_p' : 'p'}: number): number {${iterFn === '' ? '' : `
+  if (!_rec) return -1;
   const n0 = _n, tn0 = _tn;
   lookReset();
-  if (_site(${iterFn}, ${ENTRY_GID}, false) && pos > p) return true;
-  back(p); _n = n0; _tn = tn0;`}
-  return false;
+  if (_site(${iterFn}, ${ENTRY_GID}, false) && pos > p) return 1;
+  back(p); _n = n0; _tn = tn0;
+  return 0;`}${iterFn === '' ? '\n  return -1;' : ''}
 }
 function enRun(r: number, set: number, lim: number): void {
   if (!_rec || _ob === null || _rb !== 0 || pos >= toks.length) return;
@@ -2838,7 +2838,7 @@ function enMarkTn(_k: number): number { return 0; }
 function enRowsDown(_lo: number, _mid: number): void {}
 function enRb(_d: number): void {}
 function enTnCut(_t: number): void {}
-function enIter(_p: number): boolean { return false; }
+function enIter(_p: number): number { return -1; }
 function enRun(_r: number, _set: number, _lim: number): void {}`}
 ${candMemoSites(ir).n ? 'function enCfmIn(k: number): number { return cfmIn(k); }\nfunction enCfmEnd(k: number, s: number, ml: number, ok: boolean): boolean { return cfmEnd(k, s, ml, ok); }\n' : ''}function enRm(i: number): number { return _rm[i]!; }
 function enRmSet(i: number, v: number): void { _rm[i] = v; }
@@ -2887,6 +2887,8 @@ function enMkN(): number { return _mkS.length; }
 function enMkAt(i: number): number { return _mkS[i]!; }
 function enMkIs(a: number, b: number): boolean { const o = toks[a]!, t = toks[b]!; return lexMkSame(_src, o.off, o.end, t.off, t.end); }
 ` : ''}${ir.container ? `function enMk(op: number): boolean { return ${mkOpsOf(ir.container).map((o, i, ops) => `${i < ops.length - 1 ? `op === ${MK_OPS.indexOf(o)} ? ` : ''}_mk${o[0]!.toUpperCase()}${o.slice(1)}()`).join(' : ')}; }\n` : ''}function enTick(): void { _rsteps++; }
+function enSteps(): number { return _rsteps; }
+function enStepsSet(n: number): void { _rsteps = n; }
 function enScan(): void { _rscan++; }
 ${hasRebind(ir) ? '// The re-bind\'s capped operand, interpreted (rebind-family.ts; the marks are the native forms\'): the cap is `toks` sliced for the call.\nfunction riRbCapped(led: number, i: number, d: number): boolean { const full = toks; toks = full.slice(0, i); const ok = riRbStep(led, 1, d); toks = full; return ok; }\n' : ''}/**
  * parseInterpreted: the strict interpreter of the parse plan (the recovery family) from the entry

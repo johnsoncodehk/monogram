@@ -213,8 +213,10 @@ export const ENGINE_EXTERNS: Fn[] = [
   // back); rows mid.. moved down over rows lo..mid-1 (of slots a longest match dropped).
   extR('enTn', [], ['int']), extR('enMarkTn', [['k', 'int']], ['int']), ext('enRowsDown', [['lo', 'int'], ['mid', 'int']]),
   // One iteration of the entry repetition from token p, natively in its recording form (the old row
-  // there adopted, else parsed and its row made): whether it consumed; else nothing changed.
-  ext('enIter', [['p', 'int']], ['bool']),
+  // there adopted, else parsed and its row made): 1 it consumed, 0 it did not (nothing changed); -1 the
+  // engine records no rows (a one-shot total parse, or a grammar whose entry has no recording form): the
+  // interpreter runs the iteration natively itself (riIter).
+  ext('enIter', [['p', 'int']], ['int']),
   // After a matched iteration of a repetition whose body is one call of rule r (set: the tokens an
   // iteration may begin with, -1 none): the old rows of r's iterations from the position adopted as
   // one block, each only while its look ends more than 2 tokens before lim (riNat's keep test).
@@ -231,6 +233,9 @@ export const ENGINE_EXTERNS: Fn[] = [
   // The engine's flags (ST_*), as ints; one interpreted step taken (the step counter); one repair-memory
   // record walked by a window scan (riInWin, riWinOk, riErrTok, riMoFind, riMoKeep: the scan counter).
   ext('enSt', [['k', 'int']], ['int']), ext('enSetSt', [['k', 'int'], ['v', 'int']]), ext('enTick', []), ext('enScan', []),
+  // The interpreted steps counted so far (enTick), read and put back: a native iteration riIter runs through the
+  // plan (riStep at depth 0) counts none, as the document's enIter does.
+  extR('enSteps', [], ['int']), ext('enStepsSet', [['n', 'int']]),
   // The repair memory (total parsing): a list of ints the family lays out (RM_*): its cell i, set,
   // its length, one more cell, and a cut back to length n. A mark holds its length and a reset cuts
   // back to it, so the repairs a losing attempt recorded vanish with its nodes.
@@ -1918,16 +1923,28 @@ const riSkip = method('riSkip', [['el', 'int'], ['sync', 'int']], [], [
 // optional part of it failed where the error is: `try {} catch (e) { … finally {}`), so before the
 // fallback the attempts run again from the previous entry's start (kept by the mark kp), over the
 // entries up to past the failing one; if those fail too, the previous entry is parsed again as it
-// was (its attempt 0) and the fallback skips from the failing one.
-// An entry is first tried as ONE native iteration in its recording form (enIter: a document's
-// parse; it adopts the entry's old row or makes its row): that is attempt 0 of riAttempts when it
-// matches (no bar: no repair fires, the interpreter is the strict one, which builds what the
-// native rule builds), counted as one attempt; when it does not, riAttempts runs as it would have.
-// (k: the mark riTotal took before it; an iteration that went past the nesting limit matched
-// nothing, whatever it consumed: undone to k)
-const riIter = method('riIter', [['p', 'int'], ['k', 'int']], ['bool'], [
+// was (riIter, else its attempts) and the fallback skips from the failing one.
+// An entry is first tried as ONE native iteration (riIter): in a document's parse in its recording
+// form (enIter: it adopts the entry's old row or makes its row), elsewhere the element el natively
+// (riStep at depth 0, as riSkip's probe; its steps not counted, as enIter counts none). That is
+// attempt 0 of riAttempts when it matches (no bar: no repair fires, every frame of the strict
+// interpreter keeps its native match, riNat), counted as one attempt; when it does not, riAttempts
+// runs as it would have. Without it a total parse interpreted every entry of a rejected text (a file
+// of `x;` statements and one stray `}`: about 84 calls per token in javascript and 137 in typescript,
+// a strict parse 17.5 and 15: strayclose NOTES.md).
+// (k: the mark riTotal took before it; an iteration that matched nothing, or went past the nesting
+// limit whatever it consumed, is undone to k)
+const riIter = method('riIter', [['el', 'int'], ['p', 'int'], ['k', 'int']], ['bool'], [
   run('enDepReset'),
-  if_(not(call('enIter', v('p'))), [ret(fls)]),
+  let_('r', call('enIter', v('p'))),
+  if_(lt(v('r'), n(0)), [
+    let_('st', call('enSteps')),
+    let_('ok', and(call('riStep', v('el'), n(0)), gt(call('enPos'), v('p'))), 'bool'),
+    run('enStepsSet', v('st')),
+    if_(not(v('ok')), [run('enReset', v('k')), ret(fls)]),
+    set('r', n(1)),
+  ]),
+  if_(eq(v('r'), n(0)), [ret(fls)]),
   if_(ge(call('enDeepAt'), n(0)), [run('enReset', v('k')), ret(fls)]),
   run('enRmSet', n(RM_ATT), add(rm(RM_ATT), n(1))),
   ret(tru),
@@ -1969,7 +1986,7 @@ const riTotal = method('riTotal', [], [], [
       let_('k', call('enMark')),
       run('enRmSet', n(RM_DEEP), n(-1)),
       let_('l', call('enRmLen')),
-      if_(or(call('riIter', v('p'), v('k')), call('riAttempts', v('el'), v('p'))), [
+      if_(or(call('riIter', v('el'), v('p'), v('k')), call('riAttempts', v('el'), v('p'))), [
         if_(ge(v('pp'), n(0)), [run('enMarkDrop', n(0))]),
         set('pp', v('p')),
         run('riWbAdv', v('p'), v('l')),
@@ -1979,8 +1996,8 @@ const riTotal = method('riTotal', [], [], [
         if_(ge(v('pp'), n(0)), [
           run('enReset', n(0)),
           set('ok', call('riAttempts', v('el'), v('p'))),
-          // (attempt 0 matched it before, so it matches again)
-          if_(not(v('ok')), [run('enSetPos', v('pp')), if_(not(call('riAttempts', v('el'), v('pp'))), [])]),
+          // (it matched before, so it matches again: natively when attempt 0 matched it, riIter)
+          if_(not(v('ok')), [run('enSetPos', v('pp')), if_(not(call('riIter', v('el'), v('pp'), n(0))), [if_(not(call('riAttempts', v('el'), v('pp'))), [])])]),
           run('enUnmark', n(0)),
         ]),
         if_(not(v('ok')), [run('riSkip', v('el'), v('sync'))]),
