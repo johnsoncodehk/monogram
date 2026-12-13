@@ -1141,11 +1141,14 @@ const riNudArmOf = (cappedSeq: boolean, unaryNud: boolean, bounded: boolean, sit
     // A bounded bracket arm (its close literal in cell 5, after the other arms) is skipped where
     // the best so far ends past one past its close, as the native walk skips it (PrattLowering.reachable);
     // only where the frame is strict from the arm's start (a repair can move where it ends).
-    let_('w', n(5)),
-    if_(eq(v('tag'), n(REC_N_BRACKET)), [set('w', n(6))]),
-    if_(eq(v('tag'), n(REC_N_CAPPED)), [set('w', n(4))]),
-    ...(cappedSeq ? [if_(eq(v('tag'), n(REC_N_SEQ)), [set('w', n(6))])] : []),
-    ...(unaryNud ? [if_(ne(v('tag'), n(REC_N_CAPPED)), [inc('w', n(1))])] : []),
+    // (the row's width, for the form in its last cell)
+    ...(unaryNud ? [
+      let_('w', n(5)),
+      if_(eq(v('tag'), n(REC_N_BRACKET)), [set('w', n(6))]),
+      if_(eq(v('tag'), n(REC_N_CAPPED)), [set('w', n(4))]),
+      ...(cappedSeq ? [if_(eq(v('tag'), n(REC_N_SEQ)), [set('w', n(6))])] : []),
+      if_(ne(v('tag'), n(REC_N_CAPPED)), [inc('w', n(1))]),
+    ] : []),
     let_('hit', (or(
       and(eq(v('tag'), n(REC_N_BRACKET)), eq(v('lid'), at(v('x'), 1)),
         ...(bounded ? [or(lt(at(v('x'), 5), n(0)), call('riBarIn', v('save'), n(INF)), le(fld(v('best'), 'pos'), add(v('save'), n(1))), not(call('enClosesBefore', at(v('x'), 1), at(v('x'), 5), fld(v('best'), 'pos'))))] : [])),
