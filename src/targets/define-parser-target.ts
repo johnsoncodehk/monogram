@@ -89,6 +89,9 @@ export interface SharedAlgorithms {
   // `(s, p) -> int`: the end, or -1; null when the scanners do not call it (no identifier-like
   // token has a prefix), so the target prints none.
   uniIdent(ir: ParserIR): string | null;
+  // Whether a scanner looks a text up in the lexer's literal table (lex-family.ts wordSetBody, through
+  // the lowering's lidOf): a host that prints the scanners alone prints that lookup beside them.
+  scanLids(ir: ParserIR): boolean;
   // The printed names of an element region's routines (lex-family.ts elementFns): the frame
   // step, the type-parameter vetoes, the read end of a signature's decision, the raw body, and
   // whether a tagOpen opens a tag (tagStart).
@@ -165,6 +168,7 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     },
     uniClass: (ir) => (lexScanFamily(ir).fns.some((f) => f.name === UNI_CLASS) ? lowering().ident(UNI_CLASS) : null),
     uniIdent: (ir) => (hasUniPrefix(ir) ? lowering().ident(UNI_IDENT) : null),
+    scanLids: (ir) => lexScanFamily(ir).lids,
     shapePlan: planShape,
     shapeFamily: (plan) => {
       if (!lowering().shape) throw new Error(`defineParserTarget: target ${def.name} prints no shape values (Lowering.shape): it cannot emit a shape-building parser yet`);

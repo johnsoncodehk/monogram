@@ -145,6 +145,7 @@ class LexScan {
   fns: Fn[] = [];
   runs = false;    // some scanner calls the target's runEnd routine
   finds = false;   // some scanner calls the target's find routine
+  lids = false;    // some scanner looks a text up in the literal table (a word-set test)
   stopSets = new Map<string, number[]>();   // the sets of stops some scanner's findAny takes
   private pats = new Map<string, string>();
 
@@ -277,6 +278,7 @@ class LexScan {
     const ids = [...new Set(words.map((w) => this.lids.indexOf(w)))].sort((a, b) => a - b);
     const rs: CodeRange[] = [];
     for (const id of ids) { const last = rs[rs.length - 1]; if (last && last[1] === id - 1) last[1] = id; else rs.push([id, id]); }
+    this.lids = true;
     return [
       read,
       { k: 'let', name: 'l', ty: 'int', init: { k: 'lidOf', s: { k: 'substr', s: x('s'), a: x('p'), b: x('e') } } },
@@ -1700,7 +1702,7 @@ function charsBefore(p: TokenPattern, done: number): number {
   }
 }
 
-type Family = { sets: CharSet[]; fns: Fn[]; runs: boolean; finds: boolean; stopSets: number[][] };
+type Family = { sets: CharSet[]; fns: Fn[]; runs: boolean; finds: boolean; lids: boolean; stopSets: number[][] };
 const families = new WeakMap<ParserIR, Family>();
 const openFamilies = new WeakMap<ParserIR, Family>();
 // The scanners of ir's tokens; with `open` (the recovery lexer), the unterminated forms' too,
@@ -1753,7 +1755,7 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
       } else if (t.kind === 'string') b.fns.push(toEnd([if_(not(hasAt('p', t.delim)), [NONE])]));
       else b.fns.push({ ...b.scanner({ kind: 'pattern', name: `${t.name}_open`, pattern: openForm(t)!, skip: t.skip }, null), cold: true, doc });
     }
-    f = { sets: b.sets, fns: b.fns, runs: b.runs, finds: b.finds, stopSets: [...b.stopSets.values()] };
+    f = { sets: b.sets, fns: b.fns, runs: b.runs, finds: b.finds, lids: b.lids, stopSets: [...b.stopSets.values()] };
     cache.set(ir, f);
   }
   return f;

@@ -26,6 +26,9 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { token, rule, defineGrammar, many, seq, plus, star, oneOf, noneOf, range, repeat, altPattern, anyChar, notFollowedBy } from '../src/api.ts';
 import { buildLexDispatchPlan, buildLexIdPlan, lexTokFirstBytes, portableIR, punctFirstBytes, type ParserIR } from '../src/ir/parser-ir.ts';
+// The literal lookup a word-set test calls (the TS target's lid_of; lex-family.ts wordSetBody), over the
+// grammar's literal table, for a module of the scanners alone.
+const lidStub = (ir: ParserIR): string => (tsTarget.shared.scanLids(ir) ? `const LIDS: string[] = ${JSON.stringify(buildLexIdPlan(ir).lids)};\nfunction lid_of(t: string): number { return Math.max(0, LIDS.indexOf(t)); }\n` : '');
 import { info } from '../src/grammar/lex-match-plan.ts';
 import { emitParser, type Target } from '../src/targets/target.ts';
 import { tsTarget } from '../src/targets/target-ts.ts';
@@ -315,7 +318,7 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
     const f = join(dir, `regex${mod++}.ts`);
     // The escape check's two target routines, as stubs that pass every escape: the scanner's end
     // is the regex's either way (whether an escape is valid is portable-targets' corpus).
-    const stubs = (tsTarget.shared.uniClass(gir) ? `function ${tsTarget.shared.uniClass(gir)}(cp: number): number { return 2; }\n` : '') + (tsTarget.shared.uniIdent(gir) ? `function ${tsTarget.shared.uniIdent(gir)}(s: string, p: number): number { return -1; }\n` : '');
+    const stubs = lidStub(gir) + (tsTarget.shared.uniClass(gir) ? `function ${tsTarget.shared.uniClass(gir)}(cp: number): number { return 2; }\n` : '') + (tsTarget.shared.uniIdent(gir) ? `function ${tsTarget.shared.uniIdent(gir)}(s: string, p: number): number { return -1; }\n` : '');
     writeFileSync(f, `${tsTarget.shared.lexScan(gir)}\n${stubs}export { ${toks.map((t) => tsTarget.shared.scanner(t.name)).join(', ')} };\n`);
     const scan = await import(pathToFileURL(f).href) as Record<string, (s: string, p: number) => number>;
     for (const t of toks) {
@@ -401,7 +404,7 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
     // the TS target returns the opens step's second value in a module slot (tsSlotted in src/targets/target-ts.ts)
     const opens = e.entry === 'operand' && (e.head || e.signature) ? [EL_OPENS_FN, `${EL_OPENS_FN}_r1`] : [];
     const f = join(dir, `el${mod++}.ts`);
-    const stubs = (tsTarget.shared.uniClass(gir) ? `function ${tsTarget.shared.uniClass(gir)}(cp: number): number { return 2; }\n` : '') + (tsTarget.shared.uniIdent(gir) ? `function ${tsTarget.shared.uniIdent(gir)}(s: string, p: number): number { return -1; }\n` : '');
+    const stubs = lidStub(gir) + (tsTarget.shared.uniClass(gir) ? `function ${tsTarget.shared.uniClass(gir)}(cp: number): number { return 2; }\n` : '') + (tsTarget.shared.uniIdent(gir) ? `function ${tsTarget.shared.uniIdent(gir)}(s: string, p: number): number { return -1; }\n` : '');
     writeFileSync(f, `${tsTarget.shared.lexScan(gir)}\n${stubs}export { ${[...region.map((n) => scannerName(n)), ...opens].join(', ')} };\n`);
     const m = await import(pathToFileURL(f).href) as Record<string, (s: string, p: number) => number>;
     for (const name of region) {
@@ -622,7 +625,7 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
     const withEnd = new Set(plans.flatMap((plan) => plan.arms.flatMap((a) => a.cands.filter((c) => c.readEnd && !c.open).map((c) => c.tok!))));
     const opensWithEnd = new Set(lexLookPlan(gir, true).arms.flatMap((a) => a.cands.filter((c) => c.readEnd && c.open).map((c) => c.tok!)));
     const f = join(dir, `reads${mod++}.ts`);
-    const stubs = (tsTarget.shared.uniClass(gir) ? `function ${tsTarget.shared.uniClass(gir)}(cp: number): number { return 2; }\n` : '') + (tsTarget.shared.uniIdent(gir) ? `function ${tsTarget.shared.uniIdent(gir)}(s: string, p: number): number { return -1; }\n` : '');
+    const stubs = lidStub(gir) + (tsTarget.shared.uniClass(gir) ? `function ${tsTarget.shared.uniClass(gir)}(cp: number): number { return 2; }\n` : '') + (tsTarget.shared.uniIdent(gir) ? `function ${tsTarget.shared.uniIdent(gir)}(s: string, p: number): number { return -1; }\n` : '');
     const exps = [...toks.map((t) => tsTarget.shared.scanner(t.name)), ...[...withEnd].map(readEndName), ...[...opensWithEnd].flatMap((n) => [tsTarget.shared.openScanner(n), readEndName(`${n}_open`)])];
     writeFileSync(f, `${tsTarget.shared.lexScan(gir, true)}\n${stubs}export { ${exps.join(', ')} };\n`);
     const scan = await import(pathToFileURL(f).href) as Record<string, (s: string, p: number) => number>;
