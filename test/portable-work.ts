@@ -551,6 +551,30 @@ const PAST_READS = 10;
   }
   summary.push(`javascript ts total parsing past the nesting limit: ${Object.keys(PAST).length} shapes, largest ×${worst.toFixed(2)} the reads per token under the limit`);
 }
+// ── Total parsing of a text with one error (recovery-family.ts riIter) ──
+// A rejected text is parsed again entry by entry; an entry that parses is taken natively (riIter), not by the
+// interpreter's attempt 0. Outside a document that native iteration did not exist, and every entry of a file with one
+// stray `}` at its end was interpreted: 3.6x (javascript) and 8.1x (typescript) the token reads per token of the strict
+// parse of the same statements (strayclose NOTES.md). parseTotal runs the strict parse first, so 2x is the floor.
+const ONE_ERROR_READS = 3;
+{
+  const read = 'function peek(): Tok | null { peekEnd = pos + 1;';
+  let worst = 0;
+  for (const g of ['javascript', 'typescript']) {
+    const file = join(dir, `${g}-one-error-reads.ts`);
+    const src = emitParser((await import(`../${g}.ts`)).default, tsTarget, { recovery: true });
+    if (!src.includes(read)) throw new Error('portable-work: the TS parser\'s peek() is not where the read count expects it');
+    writeFileSync(file, `export const reads = { n: 0 };\n${src.replace(read, 'function peek(): Tok | null { reads.n++; peekEnd = pos + 1;')}`);
+    const m = await import(file);
+    const text = 'x; '.repeat(400);
+    m.reads.n = 0; const ok = m.parse(text) !== null; const strict = m.reads.n / m.tokenize(text).length;
+    m.reads.n = 0; const t = m.parseTotal(text + '}', m.cstBuilder); const total = m.reads.n / m.tokenizeTotal(text + '}').length;
+    if (!ok || t.errors.length !== 1) { check(`${g} ts: 400 statements are accepted, and with a stray '}' after them recovered with one diagnostic`, false, `${t.errors.length} diagnostics`); continue; }
+    worst = Math.max(worst, total / strict);
+    check(`${g} ts: total parsing of a text with one error reads each token a bounded number of times`, total / strict <= ONE_ERROR_READS, `${strict.toFixed(2)} reads per token strict, ${total.toFixed(2)} total with one stray '}' (×${(total / strict).toFixed(2)})`);
+  }
+  summary.push(`total parsing with one error: javascript, typescript, largest ×${worst.toFixed(2)} the strict parse's reads per token`);
+}
 // ── The interpreter ──
 // The interpreter is the oracle: every parity gate runs it on every input, and total parsing's
 // step bound is a multiple of its work. Its work is counted in rule entries (its PROF counter),
