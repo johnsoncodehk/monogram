@@ -176,12 +176,16 @@ choice:
 arm('asyncArrow', capExpr('?', 'async', sameLine, cut('(', '...'), opt(TypeParams), '(', sep(Param, ','), ')', '=>', Body)),
 // async(...a) => a: an arrow.   x = async(...a);  f(async(...a));: no parse ('=>' expected).
 // a + async(...a), !async(...a), new async(...a), async<T>(...a): calls (the arm is capped out, or no cut).
+// and to any arrow whose parameter list is followed by `{` (tsc: '=>' expected), not before:
+arm('arrow', capExpr('?', opt(TypeParams), '(', sep(Param, ','), ')', cut('{'), opt(':', ReturnType), '=>', Body)),
+// (a)⏎{}, x = <T>(a)⏎{ a; }: no parse.   (a.b)⏎{}, (a, 1)⏎{}, a + (b)⏎{}: an expression, then a block.
 ```
 
 Exactly: at a choice, an arm with a cut COMMITS where it is a candidate (its cap admits the binding
 power, for a `capExpr` arm) and its items before the cut, then `ahead`, match there (as a lookahead).
 Then that arm alone is run; elsewhere every arm, this one included, is an ordinary candidate, and it
-cannot reach its cut, since an arm's own items never retry an option or a branch. With several cut
+cannot reach its cut, since an arm's own items never retry an option or a branch. An arm may have
+several cuts (`asyncArrow` has both above): it commits where any one of them does. With several cut
 arms the earliest-declared one that commits is the choice. The cut changes nothing else: a binding
 power reaches it only through the arm's cap, the packrat memo's key is unchanged (the test reads only
 the arm's own items and `ahead`), and an incremental parse reuses a node only where every token its

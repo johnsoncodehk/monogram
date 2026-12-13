@@ -1336,6 +1336,8 @@ export const CASES: Case[] = [
       'type F = <>() => void;', 'class C { m<>() {} }',
       // `async ( ...` commits to an arrow only where an assignment expression starts (a commit point)
       'x = a + async(...b);', 'x = !async(...b);', 'x = new async(...b);', 'x = async<T>(...b);', 'x = async(a, ...b);', 'x = async(...b) => b;',
+      // a parameter list then `{` commits to an arrow; a parenthesis that is no parameter list does not
+      '(a.b)\n{}', 'x = (a, 1)\n{}', 'x = (a + b)\n{ a; }', 'a + (b)\n{}', 'x = c ? (a): T\n{}', 'class A extends (B)\n{}', 'x = async\n(a)\n{}',
     ],
     // Operators that require an assignment target or forbid a unary left operand.
     // A template tail ending in a backslash: the lexer error is at the end of the input (the
@@ -1473,7 +1475,9 @@ export const CASES: Case[] = [
       'import while = require("m");', 'type T = A extends infer if ? 1 : 0;', 'type T = A extends [infer in extends string] ? 1 : 0;',
       'type T = { [if in K]: 1 };',
       // tsc's parser commits to the arrow at `async ( ...` there: '=>' expected
-      'async(...b);', 'x = async(...b);', 'f(async(...b));', 'x = async(...b).c;', 'x = [async(...b)];'],
+      'async(...b);', 'x = async(...b);', 'f(async(...b));', 'x = async(...b).c;', 'x = [async(...b)];',
+      // and to the arrow at a parameter list followed by `{` (parseParenthesizedArrowFunctionExpression)
+      '(a)\n{}', 'x = (a, b)\n{ a; }', 'let v = ({ a })\n{}', '<T>(a)\n{}', 'async (a)\n{}', 'x = async()\n{ a; }'],
   },
   // Element regions (docs/REGIONS.md): the portable lexers' frame stack against the interpreter's
   // lexer. Text children, attribute strings, holes, templates in holes, type arguments on a tag,
