@@ -633,11 +633,15 @@ const SCALE_CASES: Record<string, [string, string, number, number, number, numbe
   // every kept extent placed a bar: each copy's kept bar let the block take in the next copy, so every scope ran 34
   // attempts over up to 32 copies (3,589 / 3,934 steps per token, 7,717 / 33,829 attempts): a chain of kept bars
   // fails these pins at once.
+  // callParen 9.7 -> 10.2, brace 31 -> 31.3 (land/spread-positions: an argument is `alt(SpreadElement, Expr)`): the same
+  // attempts, diagnostics and scans; steps 14,848 -> 15,616 (n = 256) and 59,392 -> 62,464 (n = 1,024) for callParen,
+  // 79,175 -> 79,942 and 316,871 -> 319,942 for brace (TS and Go; Rust brace 70,860 -> 71,627): three steps more per copy,
+  // the choice step and its branch list where the argument was one rule step; per token still flat in n.
   javascript: [
-    ['callParen 256', 'f(a, b;\n'.repeat(256), 512, 256, 9.7, 10.1],
-    ['callParen 1024', 'f(a, b;\n'.repeat(1024), 2048, 1024, 9.7, 10.1],
-    ['brace 256', 'g(() => { x; );\n'.repeat(256), 514, 1151, 31, 168],
-    ['brace 1024', 'g(() => { x; );\n'.repeat(1024), 2050, 4607, 31, 168],
+    ['callParen 256', 'f(a, b;\n'.repeat(256), 512, 256, 10.2, 10.1],
+    ['callParen 1024', 'f(a, b;\n'.repeat(1024), 2048, 1024, 10.2, 10.1],
+    ['brace 256', 'g(() => { x; );\n'.repeat(256), 514, 1151, 31.3, 168],
+    ['brace 1024', 'g(() => { x; );\n'.repeat(1024), 2050, 4607, 31.3, 168],
   ],
   html: [
     ['stray', '<div>' + 'x</i>'.repeat(340) + '</div>', 2, 340, 1.42],

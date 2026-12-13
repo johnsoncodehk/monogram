@@ -947,7 +947,7 @@ function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
     // A branch that fails clean (Step.clean) has nothing to undo: no frame.
     branch: (cond, clean) => (clean ? `{ if (${cond}) return true; }` : branchTs(cond, m0)),
     guarded: (first, branch) => `if (_ft !== null && ${firstCond(first, '_ft', ids)}) ${branch}`,
-    choice: (peek, tries, total) => `${peek ? 'const _ft = peek(); ' : ''}${tries.join(' ')}${total ? '' : ' return false;'}`,
+    choice: (peekAt, tries, total) => `${tries.map((t, i) => `${i === peekAt ? 'const _ft = peek(); ' : ''}${t}`).join(' ')}${total ? '' : ' return false;'}`,
     // A shared prefix's suffixes (parser-ir.ts AltShare): the best's children stay at c; a branch
     // that beats it is moved down over them, one that does not is dropped.
     longest: (branches) => m === 'w'
