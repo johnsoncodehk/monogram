@@ -190,7 +190,11 @@ class LexScan {
     const body = this.patternBody(p);
     const name = `lexMatch${this.pats.size}`;
     this.pats.set(key, name);
-    this.fns.push(sig(name, 'A token-pattern matcher: the position after the match, or -1.', body));
+    // A word-set test is out of line and `rare` (algo-ir Fn): it sits behind a token's lead (a
+    // Decorator's `@`), and its literal lookup inlined into a lexer's dispatch loop moved that loop's
+    // register layout (Rust lex_into +2.7% self instructions on gen-tm.tsx with identical calls,
+    // profile run 49074106841).
+    this.fns.push({ ...sig(name, 'A token-pattern matcher: the position after the match, or -1.', body), ...(wordSet(p) ? { rare: true } : {}) });
     return name;
   }
 
