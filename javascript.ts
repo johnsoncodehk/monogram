@@ -134,6 +134,10 @@ const BinaryNumber = token(seq('0', oneOf('b', 'B'), plus(oneOf('0', '1')), star
 // `. DecimalDigits?`: a separator stands between digits only (`1._5`, `1.5_` match no token). Written
 // with a lookahead rather than an optional DecimalDigits so the portable lexers never back up into it.
 const fracTail = seq('.', notFollowedBy('_'), star(digit), star(seq('_', plus(digit))));
+// An integer part followed by `.` takes the fraction: the literal is the longest one (`1.` in
+// `1._5`, `1.toString`, `0.n`), and when the fraction or the tail guard then fails, there is no
+// token: the integer part alone is not a literal there (no backing up to `1` and a member `._5`).
+const fracOrEnd = altPattern(fracTail, notFollowedBy('.'));
 const expTail = seq(oneOf('e', 'E'), optPattern(oneOf('+', '-')), digits);
 // A decimal integer part is a single `0` or a `[1-9]`-led run — a leading `0` followed by
 // a digit (legacy octal `0123`, leading-zero decimal `09`) is NOT a decimal literal: with
@@ -141,11 +145,7 @@ const expTail = seq(oneOf('e', 'E'), optPattern(oneOf('+', '-')), digits);
 // the lexer rejects it (tsc's scanner behavior). fracTail/expTail keep `digits` (leading
 // zeros legal there: `0.012`, `1e007`).
 const intPart = altPattern('0', seq(range('1', '9'), star(digit), star(seq('_', plus(digit)))));
-// Owed: `1._5` and `0.n` are `1.` / `0.` and an IdentifierStart (the longest literal, then no token),
-// but the token backs up to `1` and `._5`; refusing that (an integer part not followed by `.`) makes
-// those inputs lex errors, after which the portable lexers' relex of an edit before them (`.1._x`)
-// keeps the error (portable-targets/edits: edited rejects, fresh accepts): the lexer lane's.
-const Number_      = token(seq(altPattern(seq(intPart, optPattern(fracTail)), seq('.', digits)), optPattern(expTail), numericTailGuard), { scope: 'constant.numeric.decimal' });
+const Number_      = token(seq(altPattern(seq(intPart, fracOrEnd), seq('.', digits)), optPattern(expTail), numericTailGuard), { scope: 'constant.numeric.decimal' });
 // A decimal BigInt (`DecimalBigIntegerLiteral : 0 BigIntLiteralSuffix | NonZeroDigit DecimalDigits? BigIntLiteralSuffix`):
 // the integer part of a decimal literal, so no leading zero (`010n`, `00n` match no token).
 const BigInt_      = token(seq(intPart, 'n', numericTailGuard), { scope: 'constant.numeric.bigint' });
@@ -154,7 +154,7 @@ const BigInt_      = token(seq(intPart, 'n', numericTailGuard), { scope: 'consta
 // or `9` (`08`, `019`), which is a DecimalIntegerLiteral and so takes a fraction and an exponent
 // (`08.5`, `09e1`). Neither has separators. Both are refused in strict mode code (an early error).
 const LegacyNumber = token(altPattern(
-  seq('0', star(range('0', '7')), oneOf('8', '9'), star(digit), optPattern(fracTail), optPattern(expTail), numericTailGuard),
+  seq('0', star(range('0', '7')), oneOf('8', '9'), star(digit), fracOrEnd, optPattern(expTail), numericTailGuard),
   seq('0', plus(range('0', '7')), numericTailGuard),
 ), { scope: 'constant.numeric.decimal' });
 // The well-formed JS escapes, after the backslash. `\u`/`\x` must match their strict forms — a

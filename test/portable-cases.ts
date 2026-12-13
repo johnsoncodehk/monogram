@@ -191,6 +191,14 @@ const SWITCH_AND_CHAIN = {
   jsReject: ['switch (v) { default: default: }', 'switch (v) { default: case 1: default: }'],
   tsAccept: ['switch (v) { default: default: }'],
 };
+// A decimal literal is the longest one (12.9.3): an integer part followed by `.` takes the fraction, and
+// the unit after the literal is no IdentifierStart (`1.` then `_5`, `toString`, `n`: no token), in both
+// grammars (tsc's scanner: TS6188 / TS1351). A space or a second `.` ends the literal first.
+const NUMERIC_FRACTION = {
+  accept: ['x = 1..toString();', 'x = 1 .toString();', 'x = 1.;', 'x = 1.e1;', 'x = 1.0_1;', 'x = .1._x;', 'x = 1.5e1.x;', 'x = 0..a;'],
+  reject: ['x = 10._1;', 'x = 10._e1;', 'x = 10._;', 'x = 1.toString();', 'x = 0.n;', 'x = 0.a;'],
+  jsReject: ['x = 08._5;', 'x = 08.x;'],
+};
 // TypeScript's `import` is an expression only where tsc's parser reads one: before `(` (any argument
 // list), `<` or `.` (any name: `import.foo` is the checker's error). Nowhere else is it an identifier.
 const TS_IMPORT_EXPRS = {
@@ -1034,7 +1042,7 @@ export const CASES: Case[] = [
       'for (a in b) { d = c in e; }',
       'new a.b();', '((((x))));',
       ...CAP_PROPAGATION.accept, ...NO_IN_HEADS.accept.filter((c) => !NO_IN_HEADS.nonLhsLeft.includes(c)), ...NO_IN_HEADS.jsLhsLeft, ...FOR_HEADS.accept, ...RESERVED_EXPRS.accept, ...CALL_ARGS.accept, ...EXPORT_DECLS.accept, ...JS_REST_LAST.accept, ...RESTRICTED_FORMS.accept,
-      ...CTX_CASES.javascript.accept, ...JS_DECORATORS.accept, ...DECORATOR_CTX_WORDS.accept, ...TEMPLATE_STEPS.js.accept, ...TEMPLATE_HOLES.js.accept, ...TEMPLATE_ESCAPES.js.accept, ...JS_MODULES.accept, ...TRY_STATEMENTS.accept, ...SWITCH_AND_CHAIN.accept,
+      ...CTX_CASES.javascript.accept, ...JS_DECORATORS.accept, ...DECORATOR_CTX_WORDS.accept, ...TEMPLATE_STEPS.js.accept, ...TEMPLATE_HOLES.js.accept, ...TEMPLATE_ESCAPES.js.accept, ...JS_MODULES.accept, ...TRY_STATEMENTS.accept, ...SWITCH_AND_CHAIN.accept, ...NUMERIC_FRACTION.accept,
       // An assignment / update operand needs only a LeftHandSideExpression's shape; target validity is a consumer's.
       '-x++;', '(a) = 1;', 'a = b = c;', '1 = 2;', '1++;', '++1;', 'f() = 1;', 'f()++;', '++f();', 'this = 1;',
       '(a + b) = c;', '(a, b) = 1;', 'a?.b = 1;', 'a?.b++;', '[a + b] = c;', '({a: 1} = c);', 'new.target = 1;',
@@ -1095,7 +1103,7 @@ export const CASES: Case[] = [
       '@dec class {}.x;', '@dec class C {}.x;', 'class C {}.name;', 'let[0] = 1;', '(async\nfunction f() {});',
       // a HashbangComment begins the text only (start()), never a later line
       '//\n#!x', 'a;\n#!x',
-      ...JS_DECORATORS.reject, ...DECORATOR_CTX_WORDS.reject, ...JS_MODULES.reject, ...TRY_STATEMENTS.reject, ...JS_REST_LAST.reject, ...SPREAD_POSITIONS.reject, ...BINDING_REST_PROPERTY.reject, ...CALL_THEN_ARROW.reject, ...JS_FOR_INITIALIZER.reject, ...RESTRICTED_FORMS.js, ...SWITCH_AND_CHAIN.reject, ...SWITCH_AND_CHAIN.jsReject,
+      ...JS_DECORATORS.reject, ...DECORATOR_CTX_WORDS.reject, ...JS_MODULES.reject, ...TRY_STATEMENTS.reject, ...JS_REST_LAST.reject, ...SPREAD_POSITIONS.reject, ...BINDING_REST_PROPERTY.reject, ...CALL_THEN_ARROW.reject, ...JS_FOR_INITIALIZER.reject, ...RESTRICTED_FORMS.js, ...SWITCH_AND_CHAIN.reject, ...SWITCH_AND_CHAIN.jsReject, ...NUMERIC_FRACTION.reject, ...NUMERIC_FRACTION.jsReject,
       // ... so no parameter list takes a reserved word as a name, `this` included (a `this`
       // parameter is TypeScript's).
       'function f(in) {}', 'function f(if, b) {}', 'x = function (a, while) {};', 'class C { m(in) {} }', 'x = { m(class) {} };',
@@ -1147,7 +1155,7 @@ export const CASES: Case[] = [
     grammar: 'typescript', path: '../typescript.ts',
     accept: [
       'let x = f<A<B>>(c);', 'let x = f<T>;', ...CAP_PROPAGATION.accept, ...NO_IN_HEADS.accept, ...FOR_HEADS.accept, ...RESERVED_EXPRS.accept, ...CALL_ARGS.accept, ...EXPORT_DECLS.accept, 'for (let a: T of b); for (var a: T in b); for (var a: T = 1;;);', ...REBIND.ts.accept,
-      ...SWITCH_AND_CHAIN.accept, ...SWITCH_AND_CHAIN.tsAccept, ...TS_IMPORT_EXPRS.accept, ...RESTRICTED_FORMS.accept,
+      ...SWITCH_AND_CHAIN.accept, ...SWITCH_AND_CHAIN.tsAccept, ...TS_IMPORT_EXPRS.accept, ...NUMERIC_FRACTION.accept, ...RESTRICTED_FORMS.accept,
       'export default /re/.test(x);', 'export default /=/;', 'switch (a) { default: /re/.test(x); }',
       // ... but as a member name a keyword is a value and a `/` after it divides, as after a private name
       // after a template's tail a `/` divides, as after a template with no substitution
@@ -1353,7 +1361,7 @@ export const CASES: Case[] = [
     reject: ['a = `${b}\\', 'interface {}', 'const x: = 1;', 'enum {}', 'a + ;',
       'type A = keyof void.x;', 'type A = keyof null.x;',   // `(keyof void).x`: the atom closed the tail (tsc: ';' expected)
       'type T = | | A;', 'type T = A | | B;', 'type T = A & | B;', 'type T = & & A;', 'type T = & | A;', 'f<| | A>();', 'let x: [| | A];',
-      'const f = <>() => 1;', 'const f = async <>(a) => 1;', 'const f = <in T>() => 1;', 'f(<in out T>(a) => a);', ...REBIND.ts.reject, 'let x = f<T>.x;', 'new a?.b;', ...CAP_PROPAGATION.reject, ...NO_IN_HEADS.reject, ...FOR_HEADS.reject, ...RESERVED_EXPRS.reject, ...CALL_ARGS.reject, ...EXPORT_DECLS.reject, ...CTX_CASES.typescript.reject, ...TS_DECORATORS.reject, ...DECORATOR_CTX_WORDS.reject, ...TEMPLATE_STEPS.ts.reject, ...TEMPLATE_HOLES.js.reject, ...TEMPLATE_HOLES.ts.reject, ...TEMPLATE_ESCAPES.ts.reject, ...TS_MEMBER_DECORATORS.reject, ...TS_MODULES.reject, ...TRY_STATEMENTS.reject, ...TS_TRY.reject, ...TS_TYPE_ASSERTION.reject, ...TS_TYPE_LIMITS.reject, ...SPREAD_POSITIONS.reject, ...BINDING_REST_PROPERTY.reject, ...CALL_THEN_ARROW.reject, ...RESTRICTED_FORMS.ts, ...SWITCH_AND_CHAIN.reject, ...TS_IMPORT_EXPRS.reject, 'for (var a!: T;;);', 'for (let a!: T of b);',
+      'const f = <>() => 1;', 'const f = async <>(a) => 1;', 'const f = <in T>() => 1;', 'f(<in out T>(a) => a);', ...REBIND.ts.reject, 'let x = f<T>.x;', 'new a?.b;', ...CAP_PROPAGATION.reject, ...NO_IN_HEADS.reject, ...FOR_HEADS.reject, ...RESERVED_EXPRS.reject, ...CALL_ARGS.reject, ...EXPORT_DECLS.reject, ...CTX_CASES.typescript.reject, ...TS_DECORATORS.reject, ...DECORATOR_CTX_WORDS.reject, ...TEMPLATE_STEPS.ts.reject, ...TEMPLATE_HOLES.js.reject, ...TEMPLATE_HOLES.ts.reject, ...TEMPLATE_ESCAPES.ts.reject, ...TS_MEMBER_DECORATORS.reject, ...TS_MODULES.reject, ...TRY_STATEMENTS.reject, ...TS_TRY.reject, ...TS_TYPE_ASSERTION.reject, ...TS_TYPE_LIMITS.reject, ...SPREAD_POSITIONS.reject, ...BINDING_REST_PROPERTY.reject, ...CALL_THEN_ARROW.reject, ...RESTRICTED_FORMS.ts, ...SWITCH_AND_CHAIN.reject, ...TS_IMPORT_EXPRS.reject, ...NUMERIC_FRACTION.reject, 'for (var a!: T;;);', 'for (let a!: T of b);',
       '{ a: 1 }.x;', '{} .b;', '{}\n.b;', '{} = b;', '{ function () {} }', 'if (a) {} = b;', 'L: {}.x;', 'do {}\n(x)\nwhile (y)',
       '{ b(); }.x;', '{ static x }.y;', '{ static x }', '@dec class {}.x;', '@dec class C {}.x;', 'class C {}.name;',
       'let[0] = 1;', '(async\nfunction f() {});',
