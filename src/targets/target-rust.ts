@@ -2484,8 +2484,9 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
                 self.scratch.push(left.h);`;
       const won = `{ ${finK(`led${i}`)}${capsFromTail ? ` if self.capped { self.form = ${form}; return ${ret}; }` : ''} form = ${form};${closes ? ' tail_closed = true;' : ''} continue; }`;
       return `{
-                let led_save = self.pos; let ${top} = self.scratch.len();${clean ? '' : ' let ck = self.b.checkpoint();'}${push}
-                if ${memoCondRs(site, cond)} ${won}
+                let led_save = self.pos; let ${top} = self.scratch.len();${clean ? '' : ' let ck = self.b.checkpoint();'}${push}${site === null ? '' : `
+                let ml = self.cfm_in(${site});`}
+                if ${site === null ? cond : `ml >= 0 && { let ok = ${cond}; self.cfm_end(${site}, led_save as isize, ml, ok) }`} ${won}
                 self.back(led_save); self.scratch.truncate(${top});${clean ? '' : ' self.b.restore(ck);'}${exit ? ' break;' : ''}
             }`; },
     rebind: (p) => `${p.open} && self.rb_led(${rbSite(ids, [p.open, p.operand, p.sep, p.rest])}, ${p.sepLid}, 0)`,

@@ -112,8 +112,8 @@ const undoGoWc = (recv: string): GoUndo => ({ take: `save := p.pos; sb := len(p.
 // would add a call, measured by -gcflags=-m: over Go's inlining budget).
 const finGo = (rid: number) => (sb: string, save: string) => `p.finish(${rid}, ${sb}, p.offAt(${save}), ${save})`;
 const commitBodyGo = (recv: string, cond: string, undo: GoUndo | null, nullable: boolean, fin: (sb: string, save: string) => string, ret: (n: string) => string, site: number | null = null) => (undo !== null
-  ? `{ ${undo.take}; if ${memoCondGo(recv, site, cond)}${nullable ? ` && p.pos > ${undo.save}` : ''} { ${ret(fin(undo.sb, undo.save))} }; ${undo.undo} }`
-  : `{ save := p.pos; sb := len(p.scratch); if ${memoCondGo(recv, site, cond)} { ${ret(fin('sb', 'save'))} } }`);
+  ? `{ ${undo.take}; ${memoOpenGo(recv, site)}if ${memoCondGo(recv, site, cond, undo.save)}${nullable ? ` && p.pos > ${undo.save}` : ''} { ${ret(fin(undo.sb, undo.save))} }; ${undo.undo} }`
+  : `{ save := p.pos; sb := len(p.scratch); ${memoOpenGo(recv, site)}if ${memoCondGo(recv, site, cond, 'save')} { ${ret(fin('sb', 'save'))} } }`);
 // A committed candidate's statement: `body` when conds hold, then `fail` (unless body always returns).
 // With no condition the body's block is the statement's own (blockBody).
 // `fail` may be a thunk: it is spelled (and records what it calls, goLib) only where it is printed.
@@ -152,26 +152,30 @@ const lostGo = (rec = false) => `p.scratch = p.scratch[:sb]; p.nodes = p.nodes[:
 const lostGoW = (_recv: string) => dropGoW();
 // A memo site (parser-ir.ts candMemoSites; the building forms only): the candidate runs unless its
 // failure here is kept (cfmIn: -1, the extent folded), and its outcome is offered to the memo (cfmEnd).
-// The frame is a method of its own, one per site and candidate (`cm<n>`), started at the position:
-// printed in place it added about 16 nodes per site to the function holding it, and Go calls a
-// function of more than 5000 nodes (counted in the source, before inlining) 'big' and inlines
-// nothing above cost 20 into it: the 18 frames in the builder engine's typescript Expr NUD pushed
-// it over that line (its token helpers takeW / tokW / peek / secondIn then became calls: measured
-// +3% of a builder parse). Out of line, the site is one call and the candidate's steps leave the
-// function with it. Registered with the counted levels' methods (goLvFns), printed beside them.
-const memoCondGo = (recv: string, site: number | null, cond: string) => {
+// In the builder engine the frame is a method of its own, one per site and candidate (`cm<n>`),
+// started at the position: printed in place it added about 16 nodes per site to the function
+// holding it, and Go calls a function of more than 5000 nodes (counted in the source, before
+// inlining) 'big' and inlines nothing above cost 20 into it: the 18 frames in the builder engine's
+// typescript Expr NUD pushed it over that line (its token helpers takeW / tokW / peek / secondIn
+// then became calls: measured +3% of a builder parse). Out of line, the site is one call and the
+// candidate's steps leave the function with it. Kept in goCmFns, printed beside the counted
+// levels' methods (goLvFns). The direct engine's functions stay under the line with the frame
+// in place, where the call would only add work (measured: html-dense +0.61% inline, +0.78% as a call).
+const memoOpenGo = (recv: string, site: number | null) => (site === null || recv !== 'engine' ? '' : `ml := p.cfmIn(${site}); `);
+const memoCondGo = (recv: string, site: number | null, cond: string, start: string) => {
   if (site === null) return cond;
-  const key = `cfm\0${recv}\0${site}\0${cond}`;
-  let f = goLvFns.get(key);
+  if (recv === 'engine') return `ml >= 0 && p.cfmEnd(${site}, ${start}, ml, ${cond})`;
+  const key = `${recv}\0${site}\0${cond}`;
+  let f = goCmFns.get(key);
   if (!f) {
-    const name = `cm${goLvFns.size}`;
+    const name = `cm${goCmFns.size}`;
     f = { name, text: `func (p *${recv}) ${name}() bool { s := p.pos; ml := p.cfmIn(${site}); return ml >= 0 && p.cfmEnd(${site}, s, ml, ${cond}) }\n` };
-    goLvFns.set(key, f);
+    goCmFns.set(key, f);
   }
   return `p.${f.name}()`;
 };
 const candGo = (recv: string, d: Dispatch, i: number, cond: string, win: string, lost: string, site: number | null = null) =>
-  `{ if ${memoCondGo(recv, site, cond)} && ${beatsGo(d, 'p.pos', i)} { ${win} } else { ${lost} }; p.back(save) }`;
+  `{ ${memoOpenGo(recv, site)}if ${memoCondGo(recv, site, cond, 'save')} && ${beatsGo(d, 'p.pos', i)} { ${win} } else { ${lost} }; p.back(save) }`;
 
 // The Go spelling of an rd rule's shell (parser-ir.ts, ruleShell), common to its three forms.
 // PREDICTIVE arms are joined on one line: Go's semicolon insertion after a line-final `}` would
@@ -1418,7 +1422,7 @@ func (p *cursor) deep(w int) bool {
 ${goLibFn('dec', `// dec / leave: a level around a counted call site (levelGo: \`(p.dec() || p.deep(1))\` then
 // the call, then leave; a Pratt rule's sites call lvOutGo's methods instead).
 func (p *cursor) dec() bool { p.bud--; return p.bud >= 0 }
-`)}${goLibFn('leave', 'func (p *cursor) leave(ok bool) bool { p.bud++; return ok }\n')}${[...goLvFns.values()].map((f) => f.text).join('')}`;
+`)}${goLibFn('leave', 'func (p *cursor) leave(ok bool) bool { p.bud++; return ok }\n')}${[...goLvFns.values(), ...goCmFns.values()].map((f) => f.text).join('')}`;
 }
 // A counted call site (parser-ir.ts DepthPlan) as one level: a boolean call (the step lowering's)
 // as an expression; a call of a node (int32: -1 none; or spanned, bool) as the declaration of its
@@ -1443,6 +1447,7 @@ const levelGo = (call: string): string => `(${enterGo()} && p.${goLib('leave')}(
 // parameter `a`; none: a call without one); ty: its result type; past the limit the call is not
 // made and the result is the failure's.
 let goLvFns = new Map<string, { name: string; text: string }>();
+let goCmFns = new Map<string, { name: string; text: string }>();
 type LvTyGo = 'bool' | 'int32' | '(spanned, bool)';
 const failGo = (ty: LvTyGo): string => (ty === 'bool' ? 'false' : ty === 'int32' ? '-1' : 'spanned{}, false');
 const lvOutGo = (recv: string, ty: LvTyGo, call: (a: string) => string, arg?: string): string => {
@@ -1830,7 +1835,7 @@ ${lvDeclGo('engine', r.lv?.prefix, 'operand', 'int32', (a) => `p.bp_${r.name}(${
     ledArm: (_i, cond, form, closes, exit, clean, capsFromTail, site) => `{
 \t\t\tledSave := p.pos; sb := len(p.scratch)${clean ? '' : '; nb := len(p.nodes); kb := len(p.kids)'}
 \t\t\tp.scratch = append(p.scratch, left)
-\t\t\tif ${memoCondGo('engine', site, cond)} { left = ${fin};${capsFromTail ? ` if p.capped { p.form = ${form}; return left };` : ''} form = ${form};${closes ? ' tailClosed = true;' : ''} continue LedLoop }
+\t\t\t${memoOpenGo('engine', site)}if ${memoCondGo('engine', site, cond, 'ledSave')} { left = ${fin};${capsFromTail ? ` if p.capped { p.form = ${form}; return left };` : ''} form = ${form};${closes ? ' tailClosed = true;' : ''} continue LedLoop }
 \t\t\tp.back(ledSave); p.scratch = p.scratch[:sb]${clean ? '' : '; p.nodes = p.nodes[:nb]; p.kids = p.kids[:kb]'}${exit ? '; break LedLoop' : ''}
 \t\t}`,
     rebind: (p) => `${p.open} && p.rbLed(${rbSite(ids, 'engine', [p.open, p.operand, p.sep, p.rest])}, ${p.sepLid}, 0)`,
@@ -2827,7 +2832,7 @@ ${lvDeclGo(recv, r.lv?.prefix, 'operand, ook', '(spanned, bool)', (a) => `p.bpW_
     ledArm: (_i, cond, form, closes, exit, clean, capsFromTail, site) => `{
 \t\t\tledSave := p.pos; sb := len(p.scratch)${clean ? '' : `; ${arenaCkpt()}`}
 \t\t\tp.scratch = append(p.scratch, left.h)
-\t\t\tif ${memoCondGo(recv, site, cond)} { left = ${fin};${capsFromTail ? ` if p.capped { p.form = ${form}; return left, true };` : ''} form = ${form};${closes ? ' tailClosed = true;' : ''} continue LedLoop }
+\t\t\t${memoOpenGo(recv, site)}if ${memoCondGo(recv, site, cond, 'ledSave')} { left = ${fin};${capsFromTail ? ` if p.capped { p.form = ${form}; return left, true };` : ''} form = ${form};${closes ? ' tailClosed = true;' : ''} continue LedLoop }
 			p.back(ledSave); ${clean ? 'p.scratch = p.scratch[:sb]' : dropGoW()}${exit ? '; break LedLoop' : ''}
 \t\t}`,
     rebind: (p) => `${p.open} && p.rbLed(${rbSite(ids, recv, [p.open, p.operand, p.sep, p.rest])}, ${p.sepLid}, 0)`,
@@ -4763,7 +4768,7 @@ export const goTarget = defineParserTarget({
     // A shape-building parser needs Lowering.shape, which this target does not have yet: refused.
     if (opts.shape) shared.shapeFamily(shared.shapePlan(opts.shape, ir));
     const ids = buildLexIdPlan(ir);
-    goLibUses = new Set(); goLvFns = new Map();
+    goLibUses = new Set(); goLvFns = new Map(); goCmFns = new Map();
     const lexText = opts.recovery ? goTotalParam(lexer(ir, ids, shared, true)) : lexer(ir, ids, shared, false);
     const ar = buildArenaIdPlan(ir, ids);
     ENTRY_SITES = hasEntrySites(ir);
