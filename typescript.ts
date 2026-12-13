@@ -633,12 +633,16 @@ const Expr = rule($ => [
   // isParenthesizedArrowFunctionExpression: after `<` an identifier or `const`, else the `<` is
   // a type assertion's), so `<>() => 1` and `<in T>() => 1` are no arrows; a declaration's or a
   // function type's list may be empty (`function f<>() {}`, `type F = <>() => void`).
-  arm('asyncArrow', capExpr('?', field('asyncKeyword', 'async'), notArrowTypeParams, opt(field('typeParameters', TypeParams)), '(', sep(fnCtx.async(field('parameter', Param)), ','), ')', opt(":", ReturnType), field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
+  // tsc's parser takes `async` and the parameter list on one line (`async` ⏎ `(a) => {}` is a call of
+  // `async`, then an error), and a bare parameter's `=>` on its line (`async x` ⏎ `=> x`); it takes a
+  // line break before a parenthesised arrow's `=>` (`x` ⏎ `=> x`, `async (a)` ⏎ `=> a`; the checker
+  // reports those) and after `throw` (docs/CORRECTNESS.md).
+  arm('asyncArrow', capExpr('?', field('asyncKeyword', 'async'), treeSitterRelax(sameLine, []), notArrowTypeParams, opt(field('typeParameters', TypeParams)), '(', sep(fnCtx.async(field('parameter', Param)), ','), ')', opt(":", ReturnType), field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
   arm('arrow', capExpr('?', notArrowTypeParams, opt(field('typeParameters', TypeParams)), '(', inCtx(sep(field('parameter', Param), ',')), ')', opt(":", ReturnType), field('arrow', '=>'), arrowBodyCtx.plain(field('body', conciseBody(Block, $))))),
   // async arrow with a BARE parameter: `async err => …`. tsc requires async and the
   // parameter on the same line (`async\nx => …` is `async;` then a plain arrow — ASI).
   // Without this arm the bare form only "parsed" by splitting into two statements.
-  arm('asyncArrowIdentifier', capExpr('?', field('asyncKeyword', 'async'), sameLine, fnCtx.async(notReservedExpr, field('parameter', Ident)), field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
+  arm('asyncArrowIdentifier', capExpr('?', field('asyncKeyword', 'async'), sameLine, fnCtx.async(notReservedExpr, field('parameter', Ident)), sameLine, field('arrow', '=>'), arrowBodyCtx.async(field('body', conciseBody(Block, $))))),
   arm('arrowIdentifier', capExpr('?', notReservedExpr, field('parameter', Ident), field('arrow', '=>'), arrowBodyCtx.plain(field('body', conciseBody(Block, $))))),
   // yield e | yield* e (delegate) | yield: an AssignmentExpression, capped as javascript.ts's. As in tsc's
   // isYieldExpression, outside a generator (`~yield`) `yield` is an identifier, and starts a yield

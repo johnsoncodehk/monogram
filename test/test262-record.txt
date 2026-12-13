@@ -14,37 +14,11 @@ language/expressions/division/bigint-toprimitive.js
 language/expressions/division/bigint-wrapped-values.js
 ## reject/lexer-optional-chain-before-digit
 language/expressions/optional-chaining/punctuator-decimal-lookahead.js
-## accept/declaration-in-statement-position
-language/statements/await-using/syntax/with-initializer-case-expression-statement-list.js
-language/statements/await-using/syntax/with-initializer-default-statement-list.js
-language/statements/const/syntax/without-initializer-case-expression-statement-list.js
-language/statements/const/syntax/without-initializer-default-statement-list.js
-language/statements/using/syntax/with-initializer-case-expression-statement-list.js
-language/statements/using/syntax/with-initializer-default-statement-list.js
-## accept/restricted-production-line-break
-language/asi/S7.9_A4.js
-language/expressions/arrow-function/syntax/early-errors/asi-restriction-invalid-parenless-parameters-expression-body.js
-language/expressions/arrow-function/syntax/early-errors/asi-restriction-invalid-parenless-parameters.js
-language/expressions/arrow-function/syntax/early-errors/asi-restriction-invalid.js
-language/expressions/async-arrow-function/early-errors-arrow-formals-lineterminator.js
-language/expressions/object/method-definition/early-errors-object-method-async-lineterminator.js
-## accept/using-binding-pattern
-language/statements/await-using/syntax/await-using-invalid-arraybindingpattern-after-bindingidentifier.js
-language/statements/await-using/syntax/await-using-invalid-objectbindingpattern-after-bindingidentifier.js
-language/statements/await-using/syntax/await-using-invalid-objectbindingpattern.js
-language/statements/using/syntax/using-invalid-arraybindingpattern-after-bindingidentifier.js
-language/statements/using/syntax/using-invalid-arraybindingpattern.js
-language/statements/using/syntax/using-invalid-objectbindingpattern-after-bindingidentifier.js
-language/statements/using/syntax/using-invalid-objectbindingpattern.js
 ## accept/for-in-of-initializer
 language/expressions/assignment/dstr/array-rest-init.js
 language/statements/for-in/dstr/array-rest-init.js
 language/statements/for-of/dstr/array-rest-init.js
 annexB/language/statements/for-in/strict-initializer.js
-## accept/accessor-parameters
-language/expressions/class/getter-param-dflt.js
-language/expressions/object/getter-param-dflt.js
-language/statements/class/getter-param-dflt.js
 ## accept/coalesce-mixed-with-logical
 language/expressions/coalesce/cannot-chain-head-with-logical-and.js
 language/expressions/coalesce/cannot-chain-head-with-logical-or.js
@@ -2317,6 +2291,8 @@ language/statements/await-using/syntax/block-scope-syntax-await-using-declaratio
 language/statements/const/syntax/block-scope-syntax-const-declarations-mixed-with-without-initialiser.js
 language/statements/const/syntax/block-scope-syntax-const-declarations-mixed-without-with-initialiser.js
 language/statements/const/syntax/block-scope-syntax-const-declarations-without-initialiser.js
+language/statements/const/syntax/without-initializer-case-expression-statement-list.js
+language/statements/const/syntax/without-initializer-default-statement-list.js
 language/statements/using/syntax/block-scope-syntax-using-declarations-mixed-with-without-initializer.js
 language/statements/using/syntax/block-scope-syntax-using-declarations-mixed-without-with-initializer.js
 language/statements/using/syntax/block-scope-syntax-using-declarations-without-initializer.js
@@ -2327,8 +2303,12 @@ language/statements/class/static-init-invalid-yield.js
 ## accept/using-placement
 language/statements/await-using/syntax/await-using-invalid-switchstatement-caseclause.js
 language/statements/await-using/syntax/await-using-invalid-switchstatement-defaultclause.js
+language/statements/await-using/syntax/with-initializer-case-expression-statement-list.js
+language/statements/await-using/syntax/with-initializer-default-statement-list.js
 language/statements/using/syntax/using-invalid-switchstatement-caseclause.js
 language/statements/using/syntax/using-invalid-switchstatement-defaultclause.js
+language/statements/using/syntax/with-initializer-case-expression-statement-list.js
+language/statements/using/syntax/with-initializer-default-statement-list.js
 ## accept/let-as-lexical-name
 language/statements/const/syntax/const-declaring-let-split-across-two-lines.js
 language/statements/for-in/head-const-bound-names-let.js

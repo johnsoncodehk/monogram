@@ -637,16 +637,16 @@ const SCALE_CASES: Record<string, [string, string, number, number, number, numbe
   // attempts, diagnostics and scans; steps 14,848 -> 15,616 (n = 256) and 59,392 -> 62,464 (n = 1,024) for callParen,
   // 79,175 -> 79,942 and 316,871 -> 319,942 for brace (TS and Go; Rust brace 70,860 -> 71,627): three steps more per copy,
   // the choice step and its branch list where the argument was one rule step; per token still flat in n.
-  // brace 31.3 -> 31.6 (land/test262-switch-optchain-import: a switch clause owns its statements, `CaseClause*
-  // (DefaultClause CaseClause*)?`): the same attempts, diagnostics and scans; steps 79,942 -> 80,837 (n = 256) and
-  // 319,942 -> 323,525 (n = 1,024), TS and Go (Rust 71,627 -> 72,522 at n = 256): the statement-level repairs the
-  // attempts walk try the switch's clause lists. Measured with the switch change alone reverted: 79,942 (lane job
-  // 49050018931), so it is that change, not the optional chain's; per token still flat in n.
+  // callParen 10.2 -> 10.5, brace 31.3 -> 32.1 (land/test262-using-accessor-linebreak: an arrow's `=>` stays on its line,
+  // a `sameLine` step in each arrow arm): the same attempts, diagnostics and scans; steps 15,616 -> 16,128 (n = 256) and
+  // 62,464 -> 64,512 (n = 1,024) for callParen, one step per attempt; 79,942 -> 81,989 and 319,942 -> 328,133 for brace,
+  // about four per attempt (TS and Go; Rust brace 71,627 -> 73,674, inside its pin). The inputs hold no accessor, `using`, `throw` or object
+  // `async`, so of that landing's grammar changes only the arrow arms' step is walked (lane job 49055588579).
   javascript: [
-    ['callParen 256', 'f(a, b;\n'.repeat(256), 512, 256, 10.2, 10.1],
-    ['callParen 1024', 'f(a, b;\n'.repeat(1024), 2048, 1024, 10.2, 10.1],
-    ['brace 256', 'g(() => { x; );\n'.repeat(256), 514, 1151, 31.6, 168],
-    ['brace 1024', 'g(() => { x; );\n'.repeat(1024), 2050, 4607, 31.6, 168],
+    ['callParen 256', 'f(a, b;\n'.repeat(256), 512, 256, 10.5, 10.1],
+    ['callParen 1024', 'f(a, b;\n'.repeat(1024), 2048, 1024, 10.5, 10.1],
+    ['brace 256', 'g(() => { x; );\n'.repeat(256), 514, 1151, 32.1, 168],
+    ['brace 1024', 'g(() => { x; );\n'.repeat(1024), 2050, 4607, 32.1, 168],
   ],
   html: [
     ['stray', '<div>' + 'x</i>'.repeat(340) + '</div>', 2, 340, 1.42],

@@ -85,7 +85,10 @@ const WE_ACCEPT: CauseClass[] = [
     id: 'accept/declaration-in-statement-position', direction: 'we-accept', verdict: 'grammar-bug',
     title: 'a declaration where only a Statement may stand',
     why: '`while (x) function f() {}`, `if (x) class C {}`, `for (;;) const y = 1`, `label: async function f() {}`: the body of if / while / for / with / a label is a Statement, and Statement has no Declaration (Annex B adds only the sloppy `if (x) function f() {}` and `label: function f() {}`). The grammar puts Decl in Stmt.',
-    match: (t) => says(t, /in statement positions?\b/i) && !flag(t, 'onlyStrict'),
+    // test262 names the position after the colon; a clause's `StatementList` (`case Expression : StatementList`)
+    // takes a Declaration, so those files are the early errors below (a `const` without initialiser, a `using`
+    // directly in a clause).
+    match: (t) => says(t, /in statement positions?\b/i) && !says(t, /: StatementList\b/) && !flag(t, 'onlyStrict'),
   },
   {
     id: 'accept/let-bracket-lookahead', direction: 'we-accept', verdict: 'grammar-bug',
@@ -303,7 +306,7 @@ const WE_ACCEPT: CauseClass[] = [
     checker: { needs: 'tree', reads: "a `using` declaration and its parent: a case / default clause directly" },
     title: 'a `using` declaration directly in a switch clause',
     why: 'Early error: a CaseClause / DefaultClause StatementList may not contain a UsingDeclaration or AwaitUsingDeclaration.',
-    match: (t) => has(t, 'explicit-resource-management') && says(t, /switch statement/i),
+    match: (t) => has(t, 'explicit-resource-management') && says(t, /switch statement|(case Expression|default) : StatementList/i),
   },
   {
     id: 'accept/let-as-lexical-name', direction: 'we-accept', verdict: 'early-error',
