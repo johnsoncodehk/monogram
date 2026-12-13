@@ -10,7 +10,7 @@ import { DEPTH_LIMIT, buildArenaIdPlan, buildLexIdPlan, portableIR, recoveryTabl
 import { FACTS as TS_FACTS, tsTarget } from '../src/targets/target-ts.ts';
 import { emitParser } from '../src/targets/target.ts';
 import { scratchDir } from './scratch.ts';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { FACTS as GO_FACTS } from '../src/targets/target-go.ts';
 import { FACTS as RS_FACTS } from '../src/targets/target-rust.ts';
 
@@ -46,10 +46,11 @@ import { FACTS as RS_FACTS } from '../src/targets/target-rust.ts';
 // The measurements the coordinator asked for (fallback share, `$error` spans, attempts, the steps
 // of a recovery against a strict interpretation of the same input, P10's checkable share, each
 // mutant's DAMAGE and STABILITY against its original: recovery-contract.ts damage) are printed for
-// the TS target; docs/TARGETS.md records them. Not gated: the seeded mutants are redrawn whenever a
-// grammar literal or an accept row changes, so a floor would be re-measured on every such change.
-// SINGLE (RECOVERY_SINGLE_RECORD) is the exception, a ratchet: it is the one measure shown to tell a
-// good repair from a bad one, so a change that lowers it must say so in the record.
+// the TS target; docs/TARGETS.md records them. Not gated: they are shares over the whole draw.
+// SINGLE (SINGLE_RECORD) is the exception, a ratchet per mutant: it is the one measure shown to tell a
+// good repair from a bad one, so a change that loses one must say so in the record. The draw is per
+// input (test/mutation-corpus.ts: an input's mutants depend on its own text, its tokens and the
+// grammar's literals only), so a row added to a list adds its own mutants and moves no other.
 const RECOVERY_MUTANTS = 3, RECOVERY_SEED = 20261123;
 // 3 -> 4 (the NUD, list and choice repairs): measured max 3.07 (typescript, `export @aa  true`: a
 // short input, where the attempts' fixed work dominates); javascript 1.11.
@@ -65,8 +66,9 @@ const TOTAL_K = 3;
 const RECOVERY_INPUTS: Record<string, string[]> = { javascript: ['if (x { y(); }\n'.repeat(13)] };
 // The farthest-hint agreement is a floor per grammar (the count of rejects whose related location
 // is the interpreter's farthest token): it may rise, never drop below what is recorded here.
-// The mutants are drawn from the accept lists (seeded), so a list entry added or removed draws
-// another set: the floor is re-measured then (typescript 5946 → 5925 when the cap-propagation accepts
+// A row added only adds inputs (the draw is per input), so it cannot lower this count; until the
+// per-input draw (land/recovery-gate-stable-draw) a list entry added or removed drew another set and the
+// floor was re-measured then (typescript 5946 → 5925 when the cap-propagation accepts
 // came; the same run without them gives 5951; 5950 with the re-bind's accepts).
 // javascript 5441 -> 5439 (land/shape-ident-reserved): `undefined` is no grammar literal any more, so the
 // mutation corpus (which substitutes grammar literals) holds other inputs (`with  undefined ) { }` mutants
@@ -92,7 +94,9 @@ const RECOVERY_INPUTS: Record<string, string[]> = { javascript: ['if (x { y(); }
 // nests (Stmt -> Statement) or whose `export` reads the declaring production itself, where one side
 // names no related location (`let }aa ;`: the interpreter's farthest 5, the engine none; `export  ,aa ;`:
 // the interpreter none, the engine 8).
-const RECOVERY_FARTHEST_FLOOR: Record<string, number> = { javascript: 5329, typescript: 6372 };
+// javascript 5329 -> 5672, typescript 6372 -> 6785 (land/recovery-gate-stable-draw): the per-input draw, once; the
+// same counts on typescript, go and rust (lane job 49032272001). From here a row added cannot lower them.
+const RECOVERY_FARTHEST_FLOOR: Record<string, number> = { javascript: 5672, typescript: 6785 };
 // SINGLE, the repair-cost measure (scratch recovery-q, NOTES.md section 4): a mutant made by ONE edit
 // that a single repair inverts (a token deleted: one `$missing` puts it back; a token inserted: one
 // `$error` over it takes it out) is SINGLE when its tree has exactly one diagnostic and no `$error`
@@ -106,71 +110,20 @@ const RECOVERY_FARTHEST_FLOOR: Record<string, number> = { javascript: 5329, type
 // Not counted: a REPLACEMENT (mutationEdits' third kind: its inverse is two repairs, an `$error` and a
 // `$missing`), an edit that joins or splits tokens (a literal glued to its neighbour: `a+b` with a
 // `+` inserted lexes `++`), an edit the oracle lexer refuses, and a mutant of a text the oracle rejects.
-// A RATCHET per grammar, every target: the share may not go DOWN from the record (a change that
-// trades good repairs away fails here); a rise is printed, and the landing that makes it raises the
-// record. [SINGLE mutants, the denominator]. Like the farthest floor above, the record is re-measured
-// when an accept row or a grammar literal redraws the mutants; say why in a line here when it moves.
-// Recorded on master ca4bb906 (land/recovery-single-measure): the gate's mutants, every target alike.
-// javascript 315/480 -> 339/557, typescript 685/1112 -> 723/1229 (land/template-escape-by-parser): the
-// template-escape accept rows redraw the mutants; on the old mutants (those rows left out of the draw)
-// the branch measures 315/480 and 685/1112 exactly, on every target.
-// html 22/35 -> 16/33, tplattr 15/19 -> 11/18 (land/template-parsing, a tag's name is its own lexer
-// state): the tag-name class redraws the mutants (an edit that put a unit after `</` or inside a name
-// now lexes as no close tag / a longer name, not as one extra token); of the one-token mutants both
-// draws share, five lost their one-token repair: `</. a>`, `</ /p>`, `<// p>` (a close tag without a
-// name, WHATWG's bogus comment), `<v-if a …>` (`v-if` now a tag name, not the keyword) and
-// `<a … z="true"true</a>` (tplattr; not traced).
-// tplattr -> vuetpl 8/25, vuesfc 2/10 (land/template-grammars: the template language's fixtures replace
-// tplattr, first measured there).
-// vuetpl 8/25 -> 9/30 (land/vuetpl-attribute-names: attribute names read as Vue's tokenizer reads
-// them): seven of the old one-token mutants are now templates Vue reads with no error (`<a :. id>`,
-// `<a :="x">`, `<br v-if: =ok/>`, …), three of them SINGLE before, so they leave the draw; on the
-// one-token mutants both draws share, every mutant keeps its SINGLE verdict (5/18), on every target.
-// vuetpl 9/30 -> 9/32 (land/vuetpl-argument-ends-at-modifier: a `.` ends a name run): the new accept row
-// adds one one-token mutant (9/31 on the old tokens), and `<a .prop.x"y" :$x.y …>` (the `=` deleted) is
-// now one, neither SINGLE; the 31 both draws share keep their verdicts (typescript).
-// vuetpl 9/32 -> 10/34 (land/template-pieces-clean: an argument is dynamic only when it begins `[`): the two accept
-// rows `:a[b.c]d …` and `:a.[b.c]` redraw the mutants: two more one-token mutants, one more SINGLE (typescript and go alike).
-const RECOVERY_SINGLE_RECORD: Record<string, [number, number]> = {
-// javascript 339 -> 368 / 557, typescript 723 -> 772 / 1229, cappedcalc 18 -> 20 / 20 (land/recovery-bar-at-failure: the
-// first repair point where the strict parse failed, and an ASI `not(sameLine)` look-ahead a gap test in the recovery plan):
-// the same mutants; a call or member access cut at its end keeps its callee (`f(a, b` expected ')' alone, where a `;` was
-// supplied after `f`), and cappedcalc's `a if b else c if d else ;` / `a if b else c if d if else e;` are one repair
-// inside the nested conditional (were three and five, statements split at `if`); typescript, go and rust alike.
-// javascript 368 -> 365 / 557, typescript 772 -> 770 / 1229 (land/bracket-follow: an arrow candidate whose `(` closes before a
-// token that cannot follow its parameters is refused before it parses them, so the strict failure it would reach after the
-// close, `expected '=>'`, is not recorded, and the first repair falls at the earlier failure. The alternative is a strict
-// parse that does not finish on nested parentheses. Lost, js: `f((as a + b));`, `async function f() { (() for => {}); await y; }`,
-// `async function f() { (() @ => {}); await y; }`; ts: `x = (a  () => 1) || y;`, `type Ctor = new (x: number => Foo;` (in a
-// longer text); trees in the landing message. Primary error position and message: unchanged on the 919 rejected ts-repo and
-// 1,376 rejected test262 files; typescript, go and rust alike.
-// javascript 365/557 -> 372/581, typescript 770/1229 -> 845/1340 (land/template-hole-comma: a hole is an Expression): the new
-// TEMPLATE_HOLES accept rows redraw the mutants; with those rows left out of the draw the branch measures 365/557 and 810/1283,
-// exactly master a2cbfec1's own measures (typescript's 810/1283 was above its record already), on typescript, go and rust alike
-// (lane job 49009239048).
-// javascript 372 -> 370 / 581 (land/test262-for-in-of-initializer: a for-in / for-of head's binding has no initializer, and
-// Annex B's `for (var x = 1 in o)` is the head's own branch, read after the others): the same mutants; two Annex B heads lose
-// their one-token repair, because the failed look-ahead after the initializer refuses the repair there and the head is
-// re-read as Annex B's branch: `for (var a = (, c in d) in e);` (`b` deleted) was `unexpected ','` alone, now `expected
-// 'in'`, `unexpected '='`, `unexpected ','`; `for (var a = as 1 in b);` (`as` inserted) was `expected '=>'` alone, now
-// `expected 'in'`, `unexpected '='`, `expected '=>'` (lane job 49023950285); typescript, go and rust alike.
-  javascript: [370, 581], typescript: [845, 1340], calc: [25, 29], cappedcalc: [20, 20], envspec: [11, 15], envtpl: [4, 6],
-// vuetpl 10/34 -> 10/35 (land/directive-modifier-bracket: a modifier is one token after an inner `.`): the new accept
-// rows redraw the mutants: one more one-token mutant, the SINGLE count the same (typescript, go and rust alike).
-// vuetpl 10/35 -> 16/56, vuesfc 2/10 -> 4/15 (land/inert-portable: the fixtures declare `v-pre`, test/inert-cases.ts): the
-// new accept rows redraw the mutants (typescript, go and rust alike).
-// vuetpl 16/56 -> 10/52, vuesfc 4/15 -> 3/14 (land/vuetpl-quoted-dynarg: a quote is a name's unit, a quoted value only
-// after `=`): the lexer change and the new accept rows redraw the mutants (the draw reads the oracle's tokens). Of the
-// mutants both draws hold, 32 (vuetpl) and 14 (vuesfc) stay in the denominator with the same verdicts (7 and 3 SINGLE);
-// 4 leave it because they are accepted now: `<a #default"p">`, `<a @="x" :"x" …>`, `<template :lang"x">` (Vue: no
-// error, the same reading), `<a @ click=/ "x">` (Vue: error 17, the name `"x"` its reading too); typescript, go, rust alike.
-// html 16/33 -> 18/34, vuetpl 10/52 -> 15/52 (land/tag-scoped-repair, the tag repairs: recovery-family.ts "Repairs scoped by a
-// tag"). html: master already measured 18/34 (the record was not raised when the draw moved; same mutants, same verdicts
-// on this branch). vuetpl: five one-token mutants gain SINGLE, none loses it: four with the end tag's `>` deleted at the
-// end of input (`<a .></a`: master the whole text one `$error`, or a start tag skipped and two more repairs; now
-// `expected '>'` alone) and `…<i :a="b">{{ z }}</i/ >` (master the start tag `$error` and the `/`; now the `/` alone); vuesfc unchanged 3/14 (typescript, go and rust alike).
-  html: [18, 34], wholeentry: [10, 11], prattentry: [4, 6], emptyentry: [2, 3], indentframe: [7, 10], yaml: [4, 22], nestedentry: [9, 14], vuetpl: [15, 52], vuesfc: [3, 14],
-};
+// A RATCHET per MUTANT, every target: test/recovery-single.json lists, per grammar, the mutants that are
+// SINGLE (the record). A recorded mutant in today's denominator that is not SINGLE fails (a repair that
+// cost no more than the edit became a costlier one); a recorded mutant no longer in the denominator fails
+// too (its row was removed, the oracle accepts it now, or its edit is no longer one token), so a protection
+// leaves the record only by an edit of it; a SINGLE mutant not in the record (a new row's, or a repair made
+// better) is printed, and the landing that makes it adds it. The failure prints the entries to delete and to
+// add; `node test/portable-recovery.ts --write` rewrites the file from the TS target. Since the draw is per
+// input (test/mutation-corpus.ts), an accept row added adds only its own mutants: it never moves another
+// mutant's verdict, so the record is edited for what changed and nothing else. (The share k / n is printed;
+// its history while it was a share ratchet over a redrawn set is in git log of this file.)
+const SINGLE_RECORD_FILE = new URL('./recovery-single.json', import.meta.url);
+const SINGLE_RECORD: Record<string, string[]> = JSON.parse(readFileSync(SINGLE_RECORD_FILE, 'utf8'));
+const SINGLE_WRITE = process.argv.includes('--write');
+const singleMeasured: Record<string, string[]> = {};
 const FARTHEST_HINT = / \[farthest: offset (\d+) near [\s\S]*\]$/;
 // P10 EXPECTED-FAIL on `$missing`-only repairs, by class. GREEDY CAPTURE: the repair is right by
 // position (each supplied token is where the derivation needs it), but the substituted token is
@@ -179,7 +132,7 @@ const FARTHEST_HINT = / \[farthest: offset (\d+) near [\s\S]*\]$/;
 // `for (() => of in x);` the arrow body's operator loop takes `in x` (a binary `in`), so the
 // for-in has nothing left. Still run and counted; when one holds again the gate fails until it is
 // removed.
-// The mutants are drawn from the accept lists (seeded), so the list is re-measured when they change.
+// The mutants are drawn per input (seeded by its text), so the list is re-measured when a row's mutants change.
 // typescript 'for ((async) from y);' -> 'for (() of y);' (master 54c58d2a: two accept rows added at
 // the front of the typescript list drew another mutant set). With the NUD repairs (an operand
 // supplied or an extra token before it skipped) the parse repairs these inputs another way, and
@@ -231,7 +184,15 @@ const P10_LOOKAHEAD_BYPASS: Record<string, string[]> = {};
 // (Classified, land/recovery-guard-1: `export await using from x = y;` and `export await using meta
 // x = y;`, once expected-fail with no reason, hold on both grammars: typescript repairs them to
 // `… from ; x = y;`, javascript to `export * from "s"; await: using: from: x = y;`, each accepted.)
-const P10_EXPECTED: [string, Record<string, string[]>][] = [['greedy captures', P10_GREEDY_CAPTURE], ['lookahead bypasses', P10_LOOKAHEAD_BYPASS]];
+// SUPPLIED INTO RAW TEXT: a repair supplies an end tag where the lexer reads raw text, so the substituted text
+// does not hold the token. `<div v-pre><script>a < b {{ c }}</ /script>…</i>` (a `/` inserted after `</`): the script's
+// raw text runs to the end of input (`</ /script>` ends no script), and the one repair is `$missing(</div>)` at the end,
+// which in the substituted text is raw text of the script again; a valid repair closes the script first. Drawn by the
+// per-input draw (land/recovery-gate-stable-draw), on master's engine too; owed to the markup recovery (open-ancestor).
+const P10_RAW_TEXT: Record<string, string[]> = {
+  vuetpl: ['<div v-pre><script>a < b {{ c }}</ /script><style>.a{}</style></div><i :a="b">{{ z }}</i>'],
+};
+const P10_EXPECTED: [string, Record<string, string[]>][] = [['greedy captures', P10_GREEDY_CAPTURE], ['lookahead bypasses', P10_LOOKAHEAD_BYPASS], ['repairs supplied into raw text', P10_RAW_TEXT]];
 // EXPECTED-FAIL, still run and counted: mutants on which the portable parsers' verdict (parse and
 // parseTotal alike) is not the oracle's. Not total parsing's property (parseTotal's verdict is its
 // own parse()'s, checked below); found by the mutation corpus, each owed as its own fix. When one
@@ -251,7 +212,7 @@ const mapTree = (x: unknown, u: (b: number) => number): unknown => {
   if (x === null || typeof x !== 'object') return x;
   return Object.fromEntries(Object.entries(x).map(([k, y]) => [k, k === 'offset' || k === 'end' ? u(y as number) : mapTree(y, u)]));
 };
-// SINGLE's denominator (RECOVERY_SINGLE_RECORD): whether the mutant is one token deleted from, or one
+// SINGLE's denominator (SINGLE_RECORD): whether the mutant is one token deleted from, or one
 // token inserted into, its original, every other token unchanged (the oracle lexer's tokens with a
 // width; a layout token of none is the indent lexer's, not the text's).
 function singleEdit(m: Mutant, tokenize: (s: string) => Tok[]): boolean {
@@ -316,6 +277,7 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
     const p10Failing = new Set<string>();
     const bad: string[] = [];
     let singleN = 0, singleK = 0, mutRec = 0;
+    const singles = new Set<string>(), denom = new Set<string>();
     let acc = 0, rec = 0, lexEq = 0, lexTot = 0, maxK = 0, maxAtt = 0, maxScope = 0;
     const rows: (ContractRow | null)[] = [];
     const at = (i: number) => JSON.stringify(srcs[i]!.length > 90 ? srcs[i]!.slice(0, 90) + '…' : srcs[i]);
@@ -375,7 +337,7 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
         if (first === fo) farFirstEq++; else if (first < fo) farFirstBefore++; else farFirstAfter++;
       }
       if (mutantSet.has(srcs[i]!)) mutRec++;
-      if (oneEdit.has(srcs[i]!)) { singleN++; if (isSingle(g)) singleK++; }
+      if (oneEdit.has(srcs[i]!)) { singleN++, denom.add(srcs[i]!); if (isSingle(g)) singleK++, singles.add(srcs[i]!); }
       if (g.maxAttempts > RM_MAX_BARS + 1) bad.push(`recovery: a scope took ${g.maxAttempts} attempts, over ${RM_MAX_BARS + 1} — ${at(i)}`);
       let nTok = lexTotal?.(srcs[i]!)?.length ?? 0;
       if (!lexTotal) try { nTok = tokenize(srcs[i]!).length; } catch { /* counted as no token */ }
@@ -444,12 +406,20 @@ async function recoveryClass(c: Case, grammar: Grammar, runners: Runner[], oracl
     if (r.lexToks) p10Lists.forEach(([name, l], j) => { if (p10Hits[j] !== l.length) bad.push(`P10 expected-fail: ${p10Hits[j]} of ${l.length} listed ${name} remain: remove the ones that hold now (${JSON.stringify(l.filter((x) => !p10Failing.has(x)))})`); });
     if (farEq < (RECOVERY_FARTHEST_FLOOR[c.grammar] ?? 0)) bad.push(`farthest agreement ${farEq} dropped below its recorded floor ${RECOVERY_FARTHEST_FLOOR[c.grammar]}`);
     console.log(`  ${c.grammar}/${r.label}: recovery ${bad.length ? `${bad.length} MISMATCH` : 'ok'} over ${srcs.length} inputs (${mutants.length} mutants): ${acc} accepted with no errors, ${rec} rejected and recovered (lexer ≡ oracle ${lexEq}; with a total lex's error ${lexTot}; strict error ≡ interpreter ${primary}, farthest ≡ its hint on ${farEq}/${farN} (counted); the first repair at the strict error ${firstEq}, before it ${firstBefore}, after it ${firstAfter}; at its farthest token ${farFirstEq}, before ${farFirstBefore}, after ${farFirstAfter}); steps ≤ ${maxK.toFixed(3)} × attempts × (tokens + 1) × rules; attempts per input ≤ ${maxAtt}, per scope ≤ ${maxScope}`);
-    // SINGLE (RECOVERY_SINGLE_RECORD), every target from its own trees; the ratchet.
+    // SINGLE (SINGLE_RECORD), every target from its own trees; the ratchet per mutant.
     const pctS = (k: number, n: number) => `${(100 * k / Math.max(1, n)).toFixed(1)}%`;
-    const recS = RECOVERY_SINGLE_RECORD[c.grammar];
-    const vsRec = recS === undefined ? 'no record' : singleK * recS[1] < recS[0] * singleN ? `BELOW the record ${recS[0]}/${recS[1]} = ${pctS(recS[0], recS[1])}` : singleK * recS[1] > recS[0] * singleN ? `above the record ${recS[0]}/${recS[1]} = ${pctS(recS[0], recS[1])}: raise it` : 'the record';
-    console.log(`  ${c.grammar}/${r.label}: SINGLE (one repair of at most one token) on ${singleK} of ${singleN} one-token deletions / insertions recovered = ${pctS(singleK, singleN)} (${vsRec}; of the ${mutRec} recovered mutants the other ${mutRec - singleN} are replacements, edits that join or split tokens, or texts the oracle lexer refuses)`);
-    if (recS !== undefined && singleK * recS[1] < recS[0] * singleN) { gate.failures++; console.log(`      SINGLE dropped below its record: a change traded repairs that cost no more than the edit for costlier ones`); }
+    const recS = SINGLE_RECORD[c.grammar];
+    const lost = (recS ?? []).filter((x) => denom.has(x) && !singles.has(x)), stale = (recS ?? []).filter((x) => !denom.has(x));
+    const added = [...singles].filter((x) => !recS?.includes(x)).sort();
+    if (r.label === 'typescript') singleMeasured[c.grammar] = [...singles].sort();
+    console.log(`  ${c.grammar}/${r.label}: SINGLE (one repair of at most one token) on ${singleK} of ${singleN} one-token deletions / insertions recovered = ${pctS(singleK, singleN)} (${recS === undefined ? 'no record' : `record ${recS.length}: ${lost.length} lost, ${stale.length} no longer drawn, ${added.length} new`}; of the ${mutRec} recovered mutants the other ${mutRec - singleN} are replacements, edits that join or split tokens, or texts the oracle lexer refuses)`);
+    if (added.length) console.log(`      SINGLE not in the record (add to test/recovery-single.json "${c.grammar}"): ${JSON.stringify(added)}`);
+    if (!SINGLE_WRITE && recS === undefined) { gate.failures++; console.log(`      SINGLE has no record for ${c.grammar} in test/recovery-single.json: add it (--write)`); }
+    if (!SINGLE_WRITE && (lost.length || stale.length)) {
+      gate.failures += lost.length + stale.length;
+      if (lost.length) console.log(`      SINGLE LOST (recorded SINGLE, now a costlier repair): ${JSON.stringify(lost)}`);
+      if (stale.length) console.log(`      SINGLE record entries no longer drawn (delete from test/recovery-single.json "${c.grammar}" if that is intended): ${JSON.stringify(stale)}`);
+    }
     // A grammar whose every recovered mutant is the totality fallback alone ran no repair: its
     // attempts recorded no failure to place a bar at (a plan whose scope is the whole input did so
     // before its entry's leftover token was a failure: recovery-family.ts riUnitOf).
@@ -876,4 +846,9 @@ for (const p of await prepareAll(selectedCases().filter((c) => RECOVERY_GRAMMARS
   }
 }
 
+if (SINGLE_WRITE) {
+  const out = { ...SINGLE_RECORD, ...singleMeasured };
+  writeFileSync(SINGLE_RECORD_FILE, JSON.stringify(Object.fromEntries(Object.keys(out).sort().map((k) => [k, out[k]])), null, 1) + '\n');
+  console.log(`  SINGLE record written: ${Object.entries(singleMeasured).map(([k, v]) => `${k} ${v.length}`).join(', ')}`);
+}
 finish('total parsing (parseTotal) on the corpus, the lists and the mutation corpus');
