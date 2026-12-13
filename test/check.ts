@@ -36,12 +36,13 @@ interface Gate { group: string; name: string; args: string[]; tier?: 'ci'; reads
 // elementdialect 22, textdialect 25, textdialect-tagstart 17, textdialect-text 17, textdialect-dir 9,
 // tagtokdialect 8, the rest (edits-small) 70; corpus yaml 25, typescript 20, typescriptreact 11,
 // javascriptreact 10, javascript 8, the rest 88 (mostly the small grammars' Go / Rust builds);
-// recovery yaml 42, typescript 37, javascript 34, the rest 43. wide (javascript 75, typescript 21)
-// stays whole.
+// recovery yaml 42, typescript 37, javascript 34, the rest 43; wide javascript 75, typescript 21
+// (warm cache; its shard builds its grammars' parsers too where no other gate of its job does).
 const PORTABLE_SHARDS = {
   edits: ['typescriptreact', 'typescript', 'javascript,javascriptreact', 'elementdialect,tagtokdialect,textdialect-tagstart,textdialect-text,textdialect,textdialect-dir'],
   corpus: ['typescript,typescriptreact,javascript,javascriptreact,yaml'],
   recovery: ['typescript,yaml'],
+  wide: ['javascript'],
 };
 const sharded = (cls: keyof typeof PORTABLE_SHARDS, rest: string | undefined): Gate[] => [
   ...PORTABLE_SHARDS[cls].map((gs, i): Gate => ({ group: 'emit-parity', name: `portable-targets/${cls}-${i + 1}`, args: [`test/portable-${cls}.ts`, `--grammars=${gs}`], tier: 'ci', targets: true })),
@@ -82,7 +83,7 @@ const GATES: Gate[] = [
   ...sharded('corpus', String(PORTABLE_SHARDS.corpus.length + 1)),
   ...sharded('recovery', String(PORTABLE_SHARDS.recovery.length + 1)),
   // every file of the tsc conformance corpus and test262 (the pinned corpora at /tmp): about a minute
-  { group: 'emit-parity', name: 'portable-targets/wide', args: ['test/portable-wide.ts'], tier: 'ci' },
+  ...sharded('wide', String(PORTABLE_SHARDS.wide.length + 1)).map((g): Gate => ({ ...g, targets: undefined })),
   { group: 'emit-parity', name: 'portable-work', args: ['test/portable-work.ts'] },
   { group: 'emit-parity', name: 'predictive-first', args: ['test/predictive-first.ts'] },
   { group: 'emit-parity', name: 'guard-lead', args: ['test/guard-lead.ts'] },
@@ -159,11 +160,11 @@ if (QUICK_GATES.size !== GATES.filter((g) => g.quick).length) throw new Error('c
 // Measured CPU seconds (lane jobs 49045847327 and 49048804982, cold build cache) in the comments.
 const CI_JOBS: Record<string, string[]> = {
   // typescriptreact's edits (150), the longest gate, with the shards that build the same grammars
-  'portable-a': ['emit-parity/portable-targets/edits-1', 'emit-parity/portable-targets/corpus-1', 'emit-parity/portable-targets/recovery-1', 'emit-parity/look-extent'],
-  // 116 + 123 + 75 + 70 + 46
-  'portable-b': ['emit-parity/portable-targets/edits-2', 'emit-parity/portable-targets/edits-3', 'emit-parity/portable-targets/recovery-2', 'emit-parity/portable-targets/edits-small', 'conformance/test262'],
-  // 125 + 120 + 98 + 21: the small grammars' builds shared by corpus-2 and lists
-  'portable-c': ['emit-parity/portable-targets/wide', 'emit-parity/portable-targets/corpus-2', 'emit-parity/portable-targets/edits-4', 'emit-parity/portable-targets/lists'],
+  'portable-a': ['emit-parity/portable-targets/edits-1', 'emit-parity/portable-targets/corpus-1', 'emit-parity/portable-targets/recovery-1', 'emit-parity/look-extent', 'emit-parity/portable-targets/wide-2'],
+  // typescript's and javascript's edits (116, 123), javascript's wide corpus (75), recovery-2 (75), test262 (46)
+  'portable-b': ['emit-parity/portable-targets/edits-2', 'emit-parity/portable-targets/edits-3', 'emit-parity/portable-targets/recovery-2', 'emit-parity/portable-targets/wide-1', 'conformance/test262'],
+  // the small grammars, whose Go / Rust builds corpus-2 and lists share (about 140 s each on CI 49050312081)
+  'portable-c': ['emit-parity/portable-targets/corpus-2', 'emit-parity/portable-targets/edits-4', 'emit-parity/portable-targets/lists'],
   // the gates that build their own Go / Rust programs (about 410 together)
   native: ['emit-parity/shape-typed-rust', 'emit-parity/builder-reuse', 'emit-parity/parser-ir-library', 'emit-parity/alloc-work', 'emit-parity/portable-work',
     'emit-parity/parser-ir-split', 'emit-parity/lexer-reservation', 'emit-parity/lexer-work', 'emit-parity/lex-family', 'emit-parity/emit-standalone',
