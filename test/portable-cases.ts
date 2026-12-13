@@ -235,6 +235,8 @@ const JS_DECORATORS = {
     '@d export { a };', '@d export * from "m";', '@d export default x;', '@d export default function () {}',
     '@d import x from "m";', '@d export @e class C {}', '@d export default @e class {}', '@d export x;',
     'export @d default class {}', '@d default class C {}', 'x = @d function () {};',
+    // DecoratorMemberExpression begins with an IdentifierReference: no reserved word
+    '@import class C {}', '@this class C {}', '@class class C {}', '@import.meta class C {}',
   ],
 };
 // A template token referenced outside a Pratt NUD / postfix position (a `tok` step that carries
@@ -369,9 +371,9 @@ const TS_DECORATORS = {
     // error for its missing `;` (parseErrorForMissingSemicolonAfter), so these are two statements.
     'declare x;', 'declare @d class C {}', 'declare if (a) {}',
     'export @d default function f() {}', 'export @d default abstract class C {}', 'export default @d class C {}',
-    // The lexer makes `@new` one Decorator token, so both DecoratorExpr arms begin with it: the
-    // `'@new' NewTarget` arm is a longest-match candidate there, not a branch no token reaches.
     '@new Foo() class C {}', '@new Foo class C {}', 'class C { @new Foo() m() {} }',
+    // a reserved word is no Decorator token: `@` and the word, read as tsc's primary expression
+    '@ this class C {}', '@this.x class C {}', '@null class C {}', '@import.meta class C {}', '@super.x class C {}',
   ],
   reject: [
     '@new class C {}', '@new Foo()() class C {}', '@a. class C {}', '@ class C {}', '@() class C {}',
@@ -380,6 +382,8 @@ const TS_DECORATORS = {
     'x = abstract class {};', 'x = @d const class {};', 'x = @d static static class {};', 'x = @d export @e export @f class {};',
     'x = @d public @e class {};',
     'async @d class C {}', 'export @d default x;', 'export @d default @e class C {}',
+    '@import class C {}', 'class C { @import m() {} }', '@class class C {}', '@if class C {}', '@typeof class C {}',
+    '@super class C {}', '@import! class C {}', '@import?.x class C {}', '@import`x` class C {}',
   ],
 };
 // TypeScript decorators and modifiers of a parameter, as tsc's parser reads them
