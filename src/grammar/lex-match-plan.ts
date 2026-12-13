@@ -527,7 +527,8 @@ function commits(p: TokenPattern, c: Cont, lazy: boolean): boolean {
   switch (p.type) {
     case 'anyChar': case 'charClass': case 'anchor': case 'never': case 'lookbehind': return true;
     case 'lookahead': return commits(p.body, ACCEPT, lazy);
-    case 'seq': return p.items.every((it, k) => commits(it, contOf(p.items.slice(k + 1), c), lazy));
+    // A word-set test has one end from any start (the run's), and its matcher is printed as that test.
+    case 'seq': return wordSet(p) !== null || p.items.every((it, k) => commits(it, contOf(p.items.slice(k + 1), c), lazy));
     case 'alt': return (c.total || pairwiseDisjoint(p.items)) && p.items.every((it) => commits(it, c, lazy));
     case 'repeat':
       if (!p.greedy) return lazy && c.rest !== null && commits(p.body, ANY, lazy);
@@ -565,6 +566,32 @@ export function oneChar(p: TokenPattern): boolean {
     return consuming.length === 1 && oneChar(consuming[0]);
   }
   return false;
+}
+
+/** A word-set test: p is `seq(alt(w1, …, wn), notFollowedBy(x))` with every wi a non-empty ASCII
+ *  literal, and x such that, for every unit c of every wi, the only match of x that starts with c
+ *  is c itself (each alternative of x that can start with c is one class or any-character, and no
+ *  alternative of x matches empty). Then p matches at a position exactly where the greedy run of x
+ *  from there spells one of the words, and its match ends where that run ends: a word followed by
+ *  no x is a run of x that stops at the word's end (x takes the word one unit a step and fails
+ *  after it), and a run that spells a word stopped because x fails there. So the test reads the run
+ *  once and asks whether its text is in the set, instead of trying each word in turn. Null for any
+ *  other pattern. */
+export function wordSet(p: TokenPattern): { words: string[]; run: TokenPattern } | null {
+  if (typeof p === 'string' || p.type !== 'seq' || p.items.length !== 2) return null;
+  const [ws, look] = p.items;
+  if (typeof ws === 'string' || ws.type !== 'alt' || typeof look === 'string' || look.type !== 'lookahead' || !look.negate) return null;
+  if (!ws.items.every((w): w is string => typeof w === 'string' && w.length > 0 && [...w].every((ch) => ch.charCodeAt(0) < 128))) return null;
+  const words = ws.items as string[];
+  const x = look.body;
+  const xs = typeof x !== 'string' && x.type === 'alt' ? x.items : [x];
+  if (xs.some((it) => info(it).nullable)) return null;
+  const oneUnitAlt = (it: TokenPattern): boolean => typeof it === 'string' ? it.length === 1 : it.type === 'charClass' || it.type === 'anyChar';
+  for (const c of new Set(words.flatMap((w) => [...w].map((ch) => ch.charCodeAt(0))))) {
+    const starts = xs.filter((it) => !isEmpty(intersect(one(c), info(it).first)));
+    if (starts.length === 0 || !starts.every(oneUnitAlt)) return null;
+  }
+  return { words, run: { type: 'repeat', body: x, min: 0, max: undefined, greedy: true } };
 }
 
 // Whether some match of p can span exactly `text` from its start. Every zero-width test (a
