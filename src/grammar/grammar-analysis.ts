@@ -538,13 +538,19 @@ export function analyzeGrammar(grammar: Grammar) {
   // op's level and every tighter one bind (lbp > minBp) and every looser one does not. A PREFIX
   // operator (no infix or postfix use of its text) names its operand's level, its rbp: TypeScript's
   // type assertion `<T>e` reads `e` as `!`'s operand would be (`<T>a++` is `<T>(a++)`, `<T>a = b` is
-  // no assignment inside the assertion).
+  // no assignment inside the assertion). An aboveLevel group (`above`) is read at op's lbp itself:
+  // op's level does not bind (lbp > minBp fails), every tighter one does.
   const atLevelBp = (g: RuleExpr): number | null => {
     if (g.type !== 'group' || g.atLevel === undefined) return null;
     if (g.body.type !== 'ref') throw new Error(`atLevel('${g.atLevel}', …): its body must be a reference to a Pratt rule`);
     const { prefixOps, opTable, ledPrecByConnector, connectorLbp } = ladderOf(g.body.name);
     const pre = prefixOps.get(g.atLevel);
-    if (pre !== undefined && !opTable.has(g.atLevel) && !ledPrecByConnector.has(g.atLevel)) return pre.rbp;
+    const prefixOnly = pre !== undefined && !opTable.has(g.atLevel) && !ledPrecByConnector.has(g.atLevel);
+    if (g.above) {
+      if (prefixOnly) throw new Error(`aboveLevel('${g.atLevel}', …): a prefix-only operator has no level of its own to read above (name an infix, postfix or LED connector)`);
+      return connectorLbp(g.atLevel);
+    }
+    if (prefixOnly) return pre.rbp;
     return connectorLbp(g.atLevel) - 1;
   };
 

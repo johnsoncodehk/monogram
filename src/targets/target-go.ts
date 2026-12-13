@@ -55,9 +55,33 @@ const dispatchGoL = (t: string): DispatchLowering => ({
   sw: (by, cases) => `\tswitch ${t}.${by === 'lid' ? 'Lid' : 'Kid'} {\n${cases.map((c) => `\tcase ${c.key}:\n${c.arms.join('\n')}`).join('\n')}\n\t}`,
   nil: (sw) => `\tif ${t} != nil {\n${sw}\n\t}`,
 });
+// Go lowers an integer switch to a jump table when, after merging consecutive values of one clause
+// into a range, it has at least 8 clauses and its value range is at most 4 times that
+// (cmd/compile walk/switch.go, tryJumpTable); otherwise to a binary search. So whether a dispatch is
+// a table would depend on how its arms happen to share statements: one arm more or less flips it
+// (the TypeScript Expr NUD's kind switch: 8 merged clauses, then 7 after one arm left: +2
+// instructions per NUD). The ids missing from such a switch's range, listed in one empty clause,
+// split every merged range, so Go sees one clause per listed key: printed when that makes a table of
+// a switch with no default (an empty clause is then the same as no match).
+const goJumpTableGaps = (cases: { keys: string[] }[]): number[] => {
+  const keyed = cases.flatMap((c, i) => c.keys.map((k) => [Number(k), i] as const)).sort((a, b) => a[0] - b[0]);
+  const clauses = (ks: (readonly [number, number])[]) => ks.filter((k, j) => j === 0 || !(ks[j - 1]![1] === k[1] && ks[j - 1]![0] + 1 === k[0])).length;
+  const table = (n: number, width: number) => n >= 8 && width <= 4 * n;
+  if (keyed.length < 8) return [];
+  const lo = keyed[0]![0], hi = keyed[keyed.length - 1]![0];
+  if (table(clauses(keyed), hi - lo + 1)) return [];
+  const have = new Set(keyed.map((k) => k[0]));
+  const gaps: number[] = [];
+  for (let v = lo; v <= hi; v++) if (!have.has(v)) gaps.push(v);
+  const padded = [...keyed, ...gaps.map((v) => [v, -1] as const)].sort((a, b) => a[0] - b[0]);
+  return gaps.length > 0 && table(clauses(padded), hi - lo + 1) ? gaps : [];
+};
 // A Commit's switch (parser-ir.ts commitWalk) over the buffered token t.
 const commitSwGo = (t: string): CommitLowering => ({
-  sw: (by, cases, dflt) => `\tswitch ${t}.${by === 'lid' ? 'Lid' : 'Kid'} {\n${cases.map((c) => `\tcase ${c.keys.join(', ')}:${c.stmt ? `\n${c.stmt}` : ''}`).join('\n')}${dflt ? `\n\tdefault:\n${dflt}` : ''}\n\t}`,
+  sw: (by, cases, dflt) => {
+    const gaps = dflt ? [] : goJumpTableGaps(cases);
+    return `\tswitch ${t}.${by === 'lid' ? 'Lid' : 'Kid'} {\n${cases.map((c) => `\tcase ${c.keys.join(', ')}:${c.stmt ? `\n${c.stmt}` : ''}`).join('\n')}${gaps.length ? `\n\tcase ${gaps.join(', ')}:` : ''}${dflt ? `\n\tdefault:\n${dflt}` : ''}\n\t}`;
+  },
   ifAll: ifGo,
   notAll: (conds) => `!(${conds.join(' && ')})`,
   pickDecl: '\t_c := 0',

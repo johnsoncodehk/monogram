@@ -90,7 +90,7 @@ const NO_IN_HEADS = {
     'for (x[() => { a in b; }] in c);', 'for (x[function () { return a in b; }] in c);',
     'for (x[(a in b)].y in c);', 'for (x[`${a in b}`] of c);',
   ],
-  jsNonLhsLeft: ['for (a = x in b) c;', 'for (a = x + y in b) c;', 'for (a + b in x);', 'for (a = b ? x in c : y in d) e;', 'for (a ? b : c in d);', 'for (x => x in y);'],
+  jsNonLhsLeft: ['for (a = x in b) c;', 'for (a = x + y in b) c;', 'for (a + b in x);', 'for (a = b ? x in c : y in d) e;', 'for (a ? b : c in d);', 'for (x => x in y);', 'for (x++ of y);', 'for (x-- in y);'],
   reject: ['for (var a = b in c;;);', 'for (var a = b in c in d;;);', 'for (var a = b, c = d in e;;);'],
 };
 // The restrictions of a `for` head (14.7.4, 14.7.5), the same in both grammars: the C-style head's
@@ -384,9 +384,21 @@ const TS_DECORATORS = {
     '@new Foo() class C {}', '@new Foo class C {}', 'class C { @new Foo() m() {} }',
     // a reserved word is no Decorator token: `@` and the word, read as tsc's primary expression
     '@ this class C {}', '@this.x class C {}', '@null class C {}', '@import.meta class C {}', '@super.x class C {}',
+    // a decorator is tsc's LeftHandSideExpression in its [Decorator] context: any primary head, no plain `[ ]` tail
+    '@"s" class C {}', '@1 class C {}', '@`t` class C {}', '@/re/ class C {}', '@[a] class C {}', '@{} class C {}', '@#x class C {}',
+    '@function () {} class C {}', '@async function () {} class C {}', '@class {} class C {}', '@@d class {} class C {}',
+    '@new.target class C {}', '@new Foo()() class C {}', '@new x().y class C {}', 'class C { @"s" m() {} }', 'class C { @[] [b]() {} }',
+    '@ await class C {}', 'class C { @await m() {} }', '@a?.[0] class C {}', '@(a[0]) class C {}', '@[f(a[0])] class C {}',
+    '@{[a[0]]: 1} class C {}', '@function () { a[0]; } class C {}', '@class { [a[0]] = 1 } class C {}', '@`${a[0]}` class C {}',
+    // below the head `await` is the operator as anywhere; at the head, outside [Await], a name with the tails
+    'async function f(){ @[await x] class C {} }', 'async function f(){ @{a: await x} class C {} }',
+    'async function f(){ @[async () => await x] class C {} }', 'function f(){ @await!.x class C {} }',
+    '@(x++) class C {}', '@ a.b!.c() class C {}',
   ],
   reject: [
-    '@new class C {}', '@new Foo()() class C {}', '@a. class C {}', '@ class C {}', '@() class C {}',
+    // a postfix `++` / `--` is no LeftHandSideExpression: it ends no decorator
+    '@ x++ class C {}', '@ x-- class C {}', '@(x)++ class C {}', '@ x.y!++ class C {}', 'class C { @ x++ m() {} }',
+    '@new class C {}', '@a. class C {}', '@ class C {}', '@() class C {}',
     'public @d class C {}', 'abstract @d class C {}', '@d public @e class C {}', '@d export abstract @e class C {}',
     'export abstract @d class C {}', 'static static class C {}', '@d static static class C {}', '@d default x;', '@d default @e @f x;',
     'x = abstract class {};', 'x = @d const class {};', 'x = @d static static class {};', 'x = @d export @e export @f class {};',
@@ -394,6 +406,9 @@ const TS_DECORATORS = {
     'async @d class C {}', 'export @d default x;', 'export @d default @e class C {}',
     '@import class C {}', 'class C { @import m() {} }', '@class class C {}', '@if class C {}', '@typeof class C {}',
     '@super class C {}', '@import! class C {}', '@import?.x class C {}', '@import`x` class C {}',
+    '@a[0] class C {}', '@super[x] class C {}', '@!x class C {}', '@typeof x class C {}', '@-1 class C {}', '@++x class C {}',
+    '@<T>x class C {}', '@x => x class C {}', '@[a[0]] class C {}', '@{a: b[0]} class C {}', '@class extends a[0] {} class C {}',
+    '@new a[0] class C {}', '@class { x = a[0] } class C {}',
   ],
 };
 // TypeScript decorators and modifiers of a parameter, as tsc's parser reads them

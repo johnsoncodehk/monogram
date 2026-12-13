@@ -33,7 +33,6 @@ module.exports = grammar({
   reserved: {
     global: $ => [],
     reserved_1: $ => ["break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do", "else", "enum", "export", "extends", "false", "finally", "for", "function", "if", "import", "in", "instanceof", "new", "null", "return", "super", "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while", "with"],
-    reserved_2: $ => ["break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do", "else", "enum", "export", "extends", "finally", "for", "function", "if", "in", "instanceof", "new", "return", "switch", "throw", "try", "typeof", "var", "void", "while", "with"],
     unreserved: $ => [],
   },
 
@@ -214,7 +213,7 @@ module.exports = grammar({
 
     type_member: $ => choice(seq(optional("new"), optional($.type_params), "(", optional(seq($.type_fn_param, repeat(seq(",", $.type_fn_param)), optional(","))), ")", optional(seq(":", $.type)), choice(",", choice(";", $._line_end_1))), seq(choice(choice("get", "set")), $.member_name, optional($.type_params), "(", optional(seq($.type_fn_param, repeat(seq(",", $.type_fn_param)), optional(","))), ")", optional(seq(":", $.type)), choice($.block, choice(",", choice(";", $._line_end_1)))), seq(repeat(choice(choice("static", "export", "default", seq(choice("public", "private", "protected", "abstract", "readonly", "override", "accessor", "declare", "in", "out", "async"), $._same_line_2)))), $.member_name, optional("?"), choice(seq(optional($.type_params), "(", optional(seq($.type_fn_param, repeat(seq(",", $.type_fn_param)), optional(","))), ")", optional(seq(":", $.type))), seq(optional(seq(":", $.type)), optional(seq("=", $.expr)))), choice(",", choice(";", $._line_end_1))), seq(repeat(choice(choice("static", "export", "default", seq(choice("public", "private", "protected", "abstract", "readonly", "override", "accessor", "declare", "in", "out", "async"), $._same_line_2)))), "[", optional(seq($.type_fn_param, repeat(seq(",", $.type_fn_param)), optional(","))), "]", optional(seq(":", $.type)), choice(",", choice(";", $._line_end_1)))),
 
-    decorator_expr: $ => choice(seq(choice($.decorator, seq("@", choice(reserved("reserved_2", $.ident), seq("(", $.expr, repeat(seq(",", $.expr)), ")")))), repeat(choice(seq("(", optional(seq(choice($.spread_element, $.expr), repeat(seq(",", choice($.spread_element, $.expr))), optional(","))), ")"), seq("<", optional(seq($.type, repeat(seq(",", $.type)), optional(","))), ">", "(", optional(seq(choice($.spread_element, $.expr), repeat(seq(",", choice($.spread_element, $.expr))), optional(","))), ")"), "!", seq(".", choice(reserved("unreserved", $.ident), $.private_field)), seq("?.", choice(reserved("unreserved", $.ident), $.private_field, seq("(", optional(seq(choice($.spread_element, $.expr), repeat(seq(",", choice($.spread_element, $.expr))), optional(","))), ")"), seq("[", $.expr, repeat(seq(",", $.expr)), "]"))), $.template))), seq("@", "new", $.new_target, optional(seq("(", optional(seq(choice($.spread_element, $.expr), repeat(seq(",", choice($.spread_element, $.expr))), optional(","))), ")")))),
+    decorator_expr: $ => choice(seq(choice($.decorator, seq("@", alias($._ident_names_1, $.ident))), repeat(choice(seq("(", optional(seq(choice($.spread_element, $.expr), repeat(seq(",", choice($.spread_element, $.expr))), optional(","))), ")"), seq("<", optional(seq($.type, repeat(seq(",", $.type)), optional(","))), ">", "(", optional(seq(choice($.spread_element, $.expr), repeat(seq(",", choice($.spread_element, $.expr))), optional(","))), ")"), "!", seq(".", choice(reserved("unreserved", $.ident), $.private_field)), seq("?.", choice(reserved("unreserved", $.ident), $.private_field, seq("(", optional(seq(choice($.spread_element, $.expr), repeat(seq(",", choice($.spread_element, $.expr))), optional(","))), ")"), seq("[", $.expr, repeat(seq(",", $.expr)), "]"))), $.template))), seq("@", $.expr)),
 
     typeof_ref: $ => choice(choice(reserved("unreserved", $.ident), $._names_3), seq("import", "(", $.type, ")"), seq($.typeof_ref, ".", reserved("unreserved", $.ident))),
 
@@ -356,6 +355,8 @@ module.exports = grammar({
     jsxchild: $ => choice($.jsxelement, $.jsxcontainer, $.jsxtext),
 
     jsxelement: $ => choice(seq("<", $.jsxtag_name, optional(seq("<", optional(seq($.type, repeat(seq(",", $.type)), optional(","))), ">")), repeat($.jsxattr), $.jsxself_close), seq("<", $.jsxtag_name, optional(seq("<", optional(seq($.type, repeat(seq(",", $.type)), optional(","))), ">")), repeat($.jsxattr), ">", repeat($.jsxchild), $.jsxclose, optional($.jsxtag_name), ">"), seq("<", ">", repeat($.jsxchild), $.jsxclose, ">")),
+
+    _ident_names_1: $ => "await",
 
     shebang: $ => token(/#![^\n\r\u2028\u2029]*/),
 
