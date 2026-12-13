@@ -95,11 +95,16 @@ const RENDERED: AssertionClass[] = ['lowered', 'reserved-set'];
 // +1 js / jsx); a setter's parameter is no rest (`not('...')` in Prop and ClassMember) and a class member's
 // `get` / `set` are two member words with a follower test each (lookahead1 +3 js / jsx): tree-sitter's
 // grammars keep accepting `set a(...p) {}`.
+// A reserved word is no Decorator token (land/lexer-word-set-lookahead): TypeScript's `not('@new')` and its
+// `'@new'` arm are gone (lookahead1 -1 ts / tsx); the `@ word` head's guard on `super` / `import` and the
+// tail each needs (`not(alt(['super', not(alt('(', '.'))], ['import', not(…)]))`) reads past one token
+// (lookahead +1); and the three `not(not('@' | Decorator | …))` follower tests after a decorator run are
+// vacuous now that no decorator begins with `@new` (lookahead1 -3, vacuous +3 ts / tsx).
 const PINNED: Record<string, Partial<Record<AssertionClass, number>>> = {
   javascript:      { lowered: 71,  vacuous: 4,  'reserved-set': 52, scanner: 0,  reserved: 0, lookahead1: 19, lookahead: 4 },
-  typescript:      { lowered: 162, vacuous: 60, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 84, lookahead: 65, 'left-context': 2 },
+  typescript:      { lowered: 162, vacuous: 63, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 80, lookahead: 66, 'left-context': 2 },
   javascriptreact: { lowered: 73,  vacuous: 4,  'reserved-set': 52, scanner: 0,  reserved: 0, lookahead1: 19, lookahead: 4 },
-  typescriptreact: { lowered: 164, vacuous: 60, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 84, lookahead: 65, 'left-context': 2 },
+  typescriptreact: { lowered: 164, vacuous: 63, 'reserved-set': 68, scanner: 10, reserved: 0, lookahead1: 80, lookahead: 66, 'left-context': 2 },
   yaml:            { lowered: 1,  scanner: 16, lookahead1: 6 },
 };
 

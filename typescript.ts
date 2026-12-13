@@ -38,7 +38,7 @@ import {
   Shebang, JSDoc, TripleSlash, LineComment, BlockComment,
   Ident, HexNumber, OctalNumber, BinaryNumber, BigInt_,
   Number_, String_, Template, Regex_, Decorator, PrivateField,
-  notReserved, notReservedExpr, bindingIdentifier, bindingName, asi, expressionStatement, commaList, conciseBody, classHeritageArms, newTargetArms, spreadableBy, ecmaPrec, jsLedPrecs, jsScopes, jsBaseCanonical,
+  reservedWords, ctxReservedWords, notReserved, notReservedExpr, bindingIdentifier, bindingName, asi, expressionStatement, commaList, conciseBody, classHeritageArms, newTargetArms, spreadableBy, ecmaPrec, jsLedPrecs, jsScopes, jsBaseCanonical,
   forBindingArms, forHeadArms, forAwaitHeadArms, forStatement,
   memberStart, memberAhead, memberWordRules, memberWord, exportDeclaration, variableDeclaration, moduleSpecifier, bracketIndex,
   jsParams, fnCtx, arrowBodyCtx, inCtx, noInCtx,
@@ -64,9 +64,20 @@ const TypeofRef = rule($ => [
 // deliberately EXCLUDED — TS's decorator grammar omits it precisely so a computed class
 // member after a decorator (`@dec ["m"]() {}`, `@dec [field] = 1`) is not swallowed as
 // `@dec[...]` (tsc rejects a real `@arr[0]` decorator). `many` so a whole chain is allowed.
+// The Decorator token takes no reserved word (javascript.ts), so a head that is one (`@this`, `@import.meta`)
+// is `@` and the word (the Ident token takes every word), read as tsc's parsePrimaryExpression reads it:
+// `this`, `null`, `true`, `false`; `super` and `import` only before the tail each needs (`@super.x`,
+// `@super()`, `@import("m")`, `@import.meta`, `@import<T>()`; `@import`, `@super`, `@import!` have no
+// parse); any other reserved word, and a context word where it is reserved, begins no decorator
+// (`@class`, `@if`). One guard on the word decides it all.
+const decoratorHeadWords = ['this', 'null', 'true', 'false', 'super', 'import'];
+const decoratorHead = [
+  not(alt(...reservedWords.filter((w) => !decoratorHeadWords.includes(w)), ...ctxReservedWords)),
+  not(alt(['super', not(alt('(', '.'))], ['import', not(alt('(', '<', ['.', Ident]))])),
+  Ident,
+];
 const DecoratorExpr = rule(() => [
-  // Not `@new`: `new` is a reserved word, so it names no decorator; `@new …` is the NewExpression arm below.
-  [alt([not('@new'), Decorator], ['@', alt([notReservedExpr, Ident], ['(', inCtx(Expr, many(',', Expr)), ')'])]), many(alt(
+  [alt(Decorator, ['@', alt(decoratorHead, ['(', inCtx(Expr, many(',', Expr)), ')'])]), many(alt(
     ['(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'],                          // call: (args)
     [...typeArgsInExpr(), '(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'],     // typed call: <T>(args)
     '!',                                                  // non-null assertion
@@ -77,9 +88,8 @@ const DecoratorExpr = rule(() => [
     ['?.', alt(Ident, PrivateField, ['(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'], bracketIndex(Expr))],   // `?.#y` is valid current ES (see Expr `?.` below)
     Template,                                             // tagged template: @x`…`
   ))],
-  // `@new x`: the decorator expression is a NewExpression. The lexer reads `@new` as ONE Decorator
-  // token (it cannot know `new` is reserved): the arm takes that token by its text, or `@` and `new`.
-  [alt('@new', ['@', 'new']), inCtx(NewTarget), opt('(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')')],
+  // `@new x`: the decorator expression is a NewExpression.
+  ['@', 'new', inCtx(NewTarget), opt('(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')')],
 ]);
 
 // ── Types ──

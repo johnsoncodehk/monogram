@@ -2835,9 +2835,15 @@ function deriveConflicts(ctx: GrammarJsContext): string[][] {
     (copiesOf.get(o) ?? copiesOf.set(o, []).get(o)!).push(ctx.ruleSnake.get(copy)!);
   }
   if (copiesOf.size) {
+    // Each place of a tuple takes the original, one of its copies, or (where both arms are alive at
+    // once: `export default @d class {} • <`, where the class expression, the declaration and the
+    // decorated declaration's copy meet) the original together with its copies.
     for (const tuple of [...conflicts]) {
       let variants: string[][] = [[]];
-      for (const r of tuple) variants = variants.flatMap(v => [r, ...(copiesOf.get(r) ?? [])].map(x => [...v, x]));
+      for (const r of tuple) {
+        const cs = copiesOf.get(r) ?? [];
+        variants = variants.flatMap(v => [[r], ...cs.map(c => [c]), ...(cs.length ? [[r, ...cs]] : [])].map(xs => [...v, ...xs]));
+      }
       for (const v of variants) push(v);
     }
     for (const [o, cs] of copiesOf) for (const c of cs) push([o, c]);

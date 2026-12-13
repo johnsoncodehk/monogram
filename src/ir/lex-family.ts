@@ -28,7 +28,7 @@ import { relexMode } from './relex-family.ts';
 import { isKeywordLiteral } from '../grammar/grammar-utils.ts';
 import { indentFns } from './indent-family.ts';
 import { type CharSet, type CodeRange, type Expr, type Fn, type Lowering, type Stmt, inlineFn, printFns, printStmts } from './algo-ir.ts';
-import { ACCEPT, ALL, type CSet, committed, complement, contOf, examinedUnits, exitsWhereBodyStops, failRead, info, intersect, mayMatchText, minUnits, oneChar, oneEnd, overRead, overTrigger, union } from '../grammar/lex-match-plan.ts';
+import { ACCEPT, ALL, type CSet, committed, complement, contOf, examinedUnits, exitsWhereBodyStops, failRead, info, intersect, mayMatchText, minUnits, oneChar, oneEnd, overRead, overTrigger, union, wordSet } from '../grammar/lex-match-plan.ts';
 import { oneUnit } from '../grammar/text-units.ts';
 
 type Ex = Expr | string;
@@ -138,10 +138,14 @@ export const tplSpanStrict = (t: { escapeValid: TokenPattern | null }): boolean 
 const sig = (name: string, doc: string, body: Stmt[]): Fn => ({ name, doc, params: [{ name: 's', ty: 'str' }, { name: 'p', ty: 'int' }], ret: ['int'], body });
 
 class LexScan {
+  // The literal table (LexIdPlan.lids): a word-set test looks a run's text up in it (wordSetBody).
+  private readonly lidTable: readonly string[];
+  constructor(lidTable: readonly string[]) { this.lidTable = lidTable; }
   sets: CharSet[] = [];
   fns: Fn[] = [];
   runs = false;    // some scanner calls the target's runEnd routine
   finds = false;   // some scanner calls the target's find routine
+  lids = false;    // some scanner looks a text up in the literal table (a word-set test)
   stopSets = new Map<string, number[]>();   // the sets of stops some scanner's findAny takes
   private pats = new Map<string, string>();
 
@@ -186,7 +190,11 @@ class LexScan {
     const body = this.patternBody(p);
     const name = `lexMatch${this.pats.size}`;
     this.pats.set(key, name);
-    this.fns.push(sig(name, 'A token-pattern matcher: the position after the match, or -1.', body));
+    // A word-set test is out of line and `rare` (algo-ir Fn): it sits behind a token's lead (a
+    // Decorator's `@`), and its literal lookup inlined into a lexer's dispatch loop moved that loop's
+    // register layout (Rust lex_into +2.7% self instructions on gen-tm.tsx with identical calls,
+    // profile run 49074106841).
+    this.fns.push({ ...sig(name, 'A token-pattern matcher: the position after the match, or -1.', body), ...(wordSet(p) ? { rare: true } : {}) });
     return name;
   }
 
@@ -205,6 +213,8 @@ class LexScan {
         return [...head, if_(m, [ret(add('p', I(1)))]), ...beyond(wide.map((ch) => if_(hasAt('p', ch), [ret(add('p', litLen(ch)))]))), NONE];
       }
       case 'seq': {
+        const ws = wordSet(p);
+        if (ws) return this.wordSetBody(ws.words, ws.run);
         // Each step's position is its own local, checked to be a position in s before the
         // next step reads from it (a matcher returns -1 or a position in s).
         // A start anchor is a test of the step's position, not a matcher (it reads nothing of s).
@@ -256,6 +266,28 @@ class LexScan {
       case 'lookbehind': return this.lookbehind(p);
       default: throw new Error(`lex-family: pattern '${(p as { type: string }).type}' unsupported`);
     }
+  }
+
+  // A word-set test (lex-match-plan wordSet): the run's end e, then whether s[p, e) is one of the
+  // words: one read of the run and one membership test, whatever the number of words. The run's
+  // matcher is the one a token reading the same run already has (`star(identPart)`). Membership is
+  // the literal id of s[p, e) in the words' ids when every word is a literal of the grammar (the
+  // lexer's literal table then holds them all; ids in runs are one range test each), else the
+  // words compared one by one.
+  private wordSetBody(words: string[], run: TokenPattern): Stmt[] {
+    const read = let_('e', call(this.pattern(run), 'p'));
+    if (!words.every((w) => this.lidTable.indexOf(w) > 0)) {
+      return [read, ...[...new Set(words)].map((w) => if_(and(eq(sub('e', 'p'), litLen(w)), hasAt('p', w)), [ret('e')])), NONE];
+    }
+    const ids = [...new Set(words.map((w) => this.lidTable.indexOf(w)))].sort((a, b) => a - b);
+    const rs: CodeRange[] = [];
+    for (const id of ids) { const last = rs[rs.length - 1]; if (last && last[1] === id - 1) last[1] = id; else rs.push([id, id]); }
+    this.lids = true;
+    return [
+      read,
+      { k: 'let', name: 'l', ty: 'int', init: { k: 'lidOf', s: { k: 'substr', s: x('s'), a: x('p'), b: x('e') } } },
+      if_(inRanges('l', rs), [ret('e')]), NONE,
+    ];
   }
 
   // A lookbehind of fixed shape: literals and one-character classes, matched right to left from
@@ -1674,7 +1706,7 @@ function charsBefore(p: TokenPattern, done: number): number {
   }
 }
 
-type Family = { sets: CharSet[]; fns: Fn[]; runs: boolean; finds: boolean; stopSets: number[][] };
+type Family = { sets: CharSet[]; fns: Fn[]; runs: boolean; finds: boolean; lids: boolean; stopSets: number[][] };
 const families = new WeakMap<ParserIR, Family>();
 const openFamilies = new WeakMap<ParserIR, Family>();
 // The scanners of ir's tokens; with `open` (the recovery lexer), the unterminated forms' too,
@@ -1683,7 +1715,7 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
   const cache = open ? openFamilies : families;
   let f = cache.get(ir);
   if (!f) {
-    const b = new LexScan();
+    const b = new LexScan(buildLexIdPlan(ir).lids);
     // (an indent grammar's scanners are called by the shared indent lexer, never spliced)
     for (const t of scannedTokens(ir)) b.fns.push({ ...b.scanner(t, ir.identLike.includes(t.name) ? ir.identPrefix[t.name] ?? '' : null), inline: !ir.indent });
     // Only a scanner that checks an escape (escScan) calls the escape check, and only it the class.
@@ -1727,7 +1759,7 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
       } else if (t.kind === 'string') b.fns.push(toEnd([if_(not(hasAt('p', t.delim)), [NONE])]));
       else b.fns.push({ ...b.scanner({ kind: 'pattern', name: `${t.name}_open`, pattern: openForm(t)!, skip: t.skip }, null), cold: true, doc });
     }
-    f = { sets: b.sets, fns: b.fns, runs: b.runs, finds: b.finds, stopSets: [...b.stopSets.values()] };
+    f = { sets: b.sets, fns: b.fns, runs: b.runs, finds: b.finds, lids: b.lids, stopSets: [...b.stopSets.values()] };
     cache.set(ir, f);
   }
   return f;

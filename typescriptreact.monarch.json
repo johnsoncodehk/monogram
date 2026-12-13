@@ -781,10 +781,6 @@
         "identifier"
       ],
       [
-        "(?:@@new)(?![\\w$])(?!\\s*(?:\\(|\\[|\\{))(?=\\s*[!%&()*+,\\-:;<=>?@[\\]\\^{|}~])",
-        "identifier"
-      ],
-      [
         "(?:super)(?![\\w$])(?!\\s*(?:\\(|\\.|\\[))(?=\\s*[!%&()*+,\\-./:;<=>?@[\\]\\^{|}~])",
         "identifier"
       ],
@@ -1044,7 +1040,7 @@
         }
       ],
       [
-        "@(?:[a-zA-Z_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*",
+        "@(?!(?:break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\}))(?:[a-zA-Z_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*",
         {
           "token": "annotation",
           "switchTo": "@value"
@@ -1068,7 +1064,7 @@
         }
       ],
       [
-        "(?:abstract|public|private|protected|override|accessor|out|static|asserts|infer|target|meta|source|interface|enum|module|namespace|from|get|set|@@new|super|defer|let|var|using|if|for|while|switch|require|try|finally|global|catch|with|type)(?![\\w$])(?=\\s*<)",
+        "(?:abstract|public|private|protected|override|accessor|out|static|asserts|infer|target|meta|source|interface|enum|module|namespace|from|get|set|super|defer|let|var|using|if|for|while|switch|require|try|finally|global|catch|with|type)(?![\\w$])(?=\\s*<)",
         {
           "token": "identifier",
           "switchTo": "@value"
@@ -1214,10 +1210,6 @@
               "switchTo": "@root"
             },
             "static": {
-              "token": "keyword",
-              "switchTo": "@root"
-            },
-            "@new": {
               "token": "keyword",
               "switchTo": "@root"
             },
@@ -2236,7 +2228,7 @@
         "variable"
       ],
       [
-        "@(?:[a-zA-Z_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*",
+        "@(?!(?:break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\}))(?:[a-zA-Z_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*",
         "annotation"
       ],
       [
@@ -2287,7 +2279,6 @@
             "out": "keyword",
             "async": "keyword",
             "static": "keyword",
-            "@new": "keyword",
             "super": "keyword",
             "instanceof": "operator",
             "target": "keyword",
