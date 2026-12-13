@@ -7,7 +7,7 @@
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { candMemoSites, type CandMemoSites, type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
-import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasBoundedArms, hasBracketCells, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
@@ -945,6 +945,7 @@ function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
     sameLine: (flag) => `${lift(ids, flag === undefined ? 'const t = peek(); return t !== null && !t.nl;' : `const t = peek(); return t !== null && (t.fl & ${flag}) === 0;`)}()`,
     adjacent: () => 'adjacent()',
     follow: (f) => `follow(${lidOf(ids, f.open)}, ${lidOf(ids, f.close)}, ${f.set})`,
+    cutAt: (x) => `cutAt(${x})`,
     when: (mask, val) => `((_ctx & ${mask}) === ${val})`,
     mk: (cond) => `const _m = _mk; const _r = (${cond}); _mk = _m; return _r;`,
     mkTest: (op) => `_mk${op[0]!.toUpperCase()}${op.slice(1)}()`,
@@ -989,12 +990,8 @@ const lowTs = (ir: { assignTargets?: AssignTargetsIR }, f: string): string => (i
 // ParserIR.lookaheads, one function each, in recognize form (ParserIR.forms): whether the body
 // matches here; it undoes the position (a Pratt rule it runs leaves nothing behind: its node is
 // dropped).
-// One in building form (Forms.lookBuild) undoes the child stack too.
 function lookFns(ir: ParserIR, ids: LexIdPlan): string {
-  return ir.lookaheads.map((body, id) => {
-    const m: Mode = ir.forms.lookBuild[id] ? 'w' : 'r';
-    return `function look${id}(): boolean { ${ckptTs(m)} const m = ${body.map((x) => stepCond(x, ids, m)).join(' && ')}; ${undoTs(m)} return m; }\n`;
-  }).join('');
+  return ir.lookaheads.map((body, id) => `function look${id}(): boolean { ${ckptTs('r')} const m = ${body.map((x) => stepCond(x, ids, 'r')).join(' && ')}; ${undoTs('r')} return m; }\n`).join('');
 }
 
 // ParserIR.shared, one function per form it is printed in (ParserIR.forms): the step, run against
@@ -1165,6 +1162,10 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
     tplCooked: `tplCooked(t, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
     nudTpl: (i, hole, ck, w) => `  if (t.kid === ${kidOf(ids, '$templateHead')}) { const c = _n; ${w === null ? '' : `const _c = _ctx; _ctx = ${ctxWord(w.keep, w.set, '_c')}; const _m = ${lvTs(r.lv?.nudTpl, `matchTemplateW(parse${hole}W${ck ? ', true' : ''})`)}; _ctx = _c; `}if (${w === null ? lvTs(r.lv?.nudTpl, `matchTemplateW(parse${hole}W${ck ? ', true' : ''})`) : '_m'} && ${beatsTs(d, 'pos', i)}) { ${won(i, 'finP', fm(i), false, 'false')} } else _n = c; back(save); }`,
     nudSeq: (i, cond, tail, cap, site) => candTs(d, i, 'w', cond, won(i, 'finR', fm(i), tail, capTs(cap)), site),
+    // (first at its key: its slot c is the list's b, as a committed arm's; parser-ir.ts cutsFirst)
+    nudCut: (i, cond, tail, cap, site) => `{ const c = _n, pc = cutHit; cutHit = false;${memoOpenTs(site)} const ok = ${site === null ? cond : `ml >= 0 && cfmEndCut(${site}, save, ml, ${cond})`}; const h = cutHit; cutHit = pc;
+    if (h) { if (ok) { ${finRTs(r.name, `nud${i}`, 'c', 'save')};${cap === 'tail' ? '' : ` _capped = ${capTs(cap)};`} _form = ${fm(i)}; _tail = ${tail}; return true; } back(save); _n = b; return nudNone(); }
+    if (ok && ${beatsTs(d, 'pos', i)}) { ${won(i, 'finR', fm(i), tail, capTs(cap))} } else _n = c; back(save); }`,
     // An operand that parses but is not the target the operator requires fails the whole Pratt
     // call, whatever another arm matched.
     nudPrefix: (i) => `  { const pbp = ${preLookupTs(r, ids)};
@@ -2638,7 +2639,7 @@ let pos = 0;
 let maxLook = 0;
 let peekEnd = 0;
 let _capped = false;
-let _form = 0;   // assignment-target form of the node the last _nud/_bp call returned
+${hasNudCuts(ir) ? 'let cutHit = false;   // a commit point reached (cursor.algo.ts cutAt; parser-ir.ts PrattRule.nudCut)\n' : ''}let _form = 0;   // assignment-target form of the node the last _nud/_bp call returned
 ${ir.assignTargets ? targetRuntimeTs(ir.assignTargets) : ''}let _tail = false;   // whether the node the last _nud call returned closes the access tail
 // A NUD that matched nothing, from its commit switch: the state its frame leaves then.
 function nudNone(): boolean { _capped = false; _form = 0; _tail = false; return false; }
@@ -2671,7 +2672,7 @@ function cfmClear(): void { _cfb.fill(-1); }
 function cfmCtx(): number { return _ctx; }
 function cfmBud(): number { return _bud; }
 ${emitCandMemoFamily(tsLowering, ir)}
-` : ''}${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)))}
+` : ''}${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'cutAt' || hasNudCuts(ir)) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)))}
 ${tplCookedUsed(ir) ? `${recovery ? `// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and the
 // backslash it refused at (rejectDiag reads them).
 let _tf = -1, _tq = 0;
@@ -2847,7 +2848,7 @@ function enRun(_r: number, _set: number, _lim: number): void {}`}
 ${candMemoSites(ir).n ? 'function enCfmIn(k: number): number { return cfmIn(k); }\nfunction enCfmEnd(k: number, s: number, ml: number, ok: boolean): boolean { return cfmEnd(k, s, ml, ok); }\n' : ''}function enRm(i: number): number { return _rm[i]!; }
 function enRmSet(i: number, v: number): void { _rm[i] = v; }
 function enRmLen(): number { return _rm.length; }
-function enRmPush(v: number): void { _rm.push(v); }
+${hasNudCuts(ir) ? 'function enCut(): boolean { return cutHit; }\nfunction enCutSet(b: boolean): void { cutHit = b; }\n' : ''}function enRmPush(v: number): void { _rm.push(v); }
 function enRmCut(n: number): void { _rm.length = n; }
 ${hasAltShares(ir) ? 'function enDrop(c: number, d: number): void { _hs.copyWithin(c, d, _n); _sp.copyWithin(c * _SW, d * _SW, _n * _SW); _n = c + _n - d; }\n' : ''}// The memo of interpreted rule entries (recovery-family.ts riMemo): an int list of _moN cells, cut (its
 // array kept for the next parse, not made again) per parse.

@@ -2087,11 +2087,11 @@ const stepCondP = (s: Step, ids: LexIdPlan, _ar: ArenaIdPlan, r = false): string
 const stepStmtsP = (s: Step, ids: LexIdPlan, _ar: ArenaIdPlan, r = false): string => walkStmts(s, rsSteps(ids, 'p', r));
 // ParserIR.lookaheads, one method each, in recognize form (ParserIR.forms): whether the body
 // matches here. It undoes the position, and the scratch list and the builder too when its body
-// runs a Pratt rule's building form (Forms.lookBuilds) or is printed in building form (Forms.lookBuild).
+// runs a Pratt rule's building form (Forms.lookBuilds).
 function lookFns(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): string {
   return ir.lookaheads.map((body, id) => {
     const builds = ir.forms.lookBuilds[id]!;
-    return `    fn look_${id}(&mut self) -> bool { let p = self; ${builds ? ckptRs('p') : 'let sp = p.pos;'} let r = ${body.map((x) => stepCondP(x, ids, ar, !ir.forms.lookBuild[id])).join(' && ')}; ${builds ? undoRs('p') : 'p.back(sp);'} r }\n`;
+    return `    fn look_${id}(&mut self) -> bool { let p = self; ${builds ? ckptRs('p') : 'let sp = p.pos;'} let r = ${body.map((x) => stepCondP(x, ids, ar, true)).join(' && ')}; ${builds ? undoRs('p') : 'p.back(sp);'} r }\n`;
   }).join('');
 }
 // ParserIR.shared, one method per form it is printed in (ParserIR.forms): the step, run against
@@ -2468,7 +2468,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
                 None => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); }
             }`}
         }`, nudFailRs),
-    get commitFail() { return `{ ${nudFailRs()} }`; },   // a block, as every other spelling of it: a commit point's statement prints it after its condition
+    get commitFail() { return nudFailRs(); },
     nudEnd: '    }',
     commitSw: commitSwRs,
     led: {
