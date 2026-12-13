@@ -741,26 +741,13 @@ function alternativeExpr(a: Alternative, names: Lowering): RuleExpr {
 // The cut markers made by toRuleExpr, with their lowered `ahead` items. A marker is taken out of its
 // arm by withCut; one met anywhere else refuses the grammar.
 const cutAhead = new WeakMap<RuleExpr, RuleExpr[]>();
-// A copy of `e` with no names (a commit test builds nothing).
-const unnamed = (e: RuleExpr): RuleExpr => {
-  const { arm: _a, field: _f, ...r } = e as RuleExpr & Record<string, unknown>;
-  const x = r as RuleExpr;
-  switch (x.type) {
-    case 'seq': case 'alt': return { ...x, items: x.items.map(unnamed) };
-    case 'quantifier': case 'not': return { ...x, body: unnamed(x.body) };
-    case 'group': return { ...x, body: unnamed(x.body) };
-    case 'sep': return { ...x, element: unnamed(x.element) };
-    default: return x;
-  }
-};
 const seqOf = (items: RuleExpr[]): RuleExpr => (items.length === 1 ? items[0]! : { type: 'seq', items });
-// An alternative of rule `rule` with its commit point taken out into its commit test (RuleExpr.cut):
-// the items before the point, then the point's `ahead`, inside the same ctx / when groups (a cap is
-// the arm's admission, not part of the test). The point stands in the arm's own sequence, through
-// ctx / when / capExpr groups; any other place, a second point, or a test that reads the rule's own
-// operand or an operator marker is refused by name.
+// An alternative of rule `rule` with its commit points taken out (the main tree: every consumer sees
+// the arm as written without them) and kept in RuleExpr.cut: the arm again, each point in its place
+// as a zero-width marker (RuleExpr.cutAhead: the point's `ahead`). The parsers run that copy. A point
+// stands in the arm's own sequence, through ctx / when / capExpr groups; any other place, or a point
+// after the rule's own operand or an operator marker, is refused by name.
 function withCut(alt: RuleExpr, rule: string): RuleExpr {
-  let found = 0;
   const refuse = (where: string): never => { throw new Error(`rule ${rule}: cut(…) ${where}`); };
   // Any marker below `e` is out of place.
   const none = (e: RuleExpr, where: string): void => {
@@ -772,38 +759,7 @@ function withCut(alt: RuleExpr, rule: string): RuleExpr {
       case 'sep': none(e.element, where); break;
     }
   };
-  // [the item without the marker, the commit test's part for it] or null (no marker below).
-  const walk = (e: RuleExpr): [RuleExpr, RuleExpr] | null => {
-    if (e.type === 'seq') {
-      for (let i = 0; i < e.items.length; i++) {
-        const it = e.items[i]!;
-        const ahead = cutAhead.get(it);
-        const sub = ahead !== undefined ? null : walk(it);
-        if (ahead === undefined && sub === null) continue;
-        found++;
-        for (const later of e.items.slice(i + 1)) none(later, 'twice in one arm');
-        const rest = ahead !== undefined ? e.items.filter((_, j) => j !== i) : e.items.map((x, j) => (j === i ? sub![0] : x));
-        if (rest.length === 0) refuse('is an arm of its own');
-        const test = [...e.items.slice(0, i).map(unnamed), ...(ahead ?? [sub![1]])];
-        return [{ ...seqOf(rest), ...(e.arm !== undefined ? { arm: e.arm } : {}), ...(e.field !== undefined ? { field: e.field } : {}) }, seqOf(test)];
-      }
-      return null;
-    }
-    if (e.type === 'group' && e.atLevel === undefined && e.treeSitterRelaxed === undefined) {
-      const ahead = cutAhead.get(e.body);
-      if (ahead !== undefined) refuse('is a group of its own');
-      const sub = walk(e.body);
-      if (sub === null) return null;
-      const { arm: _a, field: _f, capBelow: _c, ...g } = e;
-      return [{ ...e, body: sub[0] }, { ...g, body: sub[1] }];
-    }
-    none(e, `inside ${e.type === 'quantifier' ? `a '${e.kind}' repetition / option` : `a '${e.type}'${e.type === 'group' ? ' (atLevel / aboveLevel / treeSitterRelax)' : ''}`}`);
-    return null;
-  };
-  if (cutAhead.has(alt)) refuse('is an arm of its own');
-  const r = walk(alt);
-  if (r === null) return alt;
-  const test = r[1];
+  // Whether `e` reads the rule at a binding power (its own operand, an operator marker).
   const reads = (e: RuleExpr): boolean => {
     switch (e.type) {
       case 'ref': return e.name === rule;
@@ -814,8 +770,41 @@ function withCut(alt: RuleExpr, rule: string): RuleExpr {
       default: return false;
     }
   };
-  if (reads(test)) refuse(`follows the rule's own operand or an operator marker: its commit test would read the rule at a binding power`);
-  return { ...r[0], cut: test };
+  // [the item without its markers, the item with them] or null (no marker below); `before`: whether
+  // an item before `e` in the arm reads the rule at a binding power.
+  const walk = (e: RuleExpr, before: boolean): [RuleExpr, RuleExpr] | null => {
+    if (e.type === 'seq') {
+      const rest: RuleExpr[] = [], marked: RuleExpr[] = [];
+      let found = false, read = before;
+      for (const it of e.items) {
+        const ahead = cutAhead.get(it);
+        if (ahead !== undefined) {
+          if (read) refuse(`follows the rule's own operand or an operator marker`);
+          marked.push({ type: 'seq', items: [], cutAhead: ahead }); found = true; continue;
+        }
+        const sub = walk(it, read);
+        read ||= reads(it);
+        if (sub === null) { rest.push(it); marked.push(it); continue; }
+        rest.push(sub[0]); marked.push(sub[1]); found = true;
+      }
+      if (!found) return null;
+      if (rest.length === 0) refuse('is an arm of its own');
+      const nm = { ...(e.arm !== undefined ? { arm: e.arm } : {}), ...(e.field !== undefined ? { field: e.field } : {}) };
+      return [{ ...seqOf(rest), ...nm }, { type: 'seq', items: marked, ...nm }];
+    }
+    if (e.type === 'group' && e.atLevel === undefined && e.treeSitterRelaxed === undefined) {
+      if (cutAhead.has(e.body)) refuse('is a group of its own');
+      const sub = walk(e.body, before);
+      if (sub === null) return null;
+      return [{ ...e, body: sub[0] }, { ...e, body: sub[1] }];
+    }
+    none(e, `inside ${e.type === 'quantifier' ? `a '${e.kind}' repetition / option` : `a '${e.type}'${e.type === 'group' ? ' (atLevel / aboveLevel / treeSitterRelax)' : ''}`}`);
+    return null;
+  };
+  if (cutAhead.has(alt)) refuse('is an arm of its own');
+  const r = walk(alt, false);
+  if (r === null) return alt;
+  return { ...r[0], cut: r[1] };
 }
 
 function convertAlternatives(alts: Alternative[], names: Lowering, rule: string): RuleExpr {

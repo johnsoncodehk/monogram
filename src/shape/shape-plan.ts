@@ -823,6 +823,8 @@ function shapeSteps(r: RuleIR, tags: Map<string, Numbering>, marked: Map<RuleExp
     nudSeqs: p.nudSeqs.map((s, i) => at(nudKey('seq', i))(s)),
     nudCapped: p.nudCapped.map((c, i) => ({ ...c, steps: at(nudKey('capped', i))(c.steps) })),
     leds: p.leds.map((b, i) => ({ ...b, steps: at(`led${i}`)(b.steps) })),
+    // a commit point's run is the plain form's shared step: here the arm's steps print in place
+    ...(p.nudCut ? { nudCut: p.nudCut.map(({ run: _, ...c }) => c) } : {}),
   };
 }
 

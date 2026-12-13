@@ -793,13 +793,14 @@ export interface LedPrec {
 // its syntax role, `field` names a child or group (`condition`, `then`, `object`, ...). Names
 // describe the syntax, never one AST's node or field names. Both are transparent to parsing:
 // no parser, CST, highlighter or analysis reads them, so adding one changes no output.
-// `cut`: on an alternative of a rule's own list only (a Pratt rule's NUD arm; api.ts `cut`): the
-// arm's COMMIT TEST — its items before the commit point, then the point's `ahead` items, as one
-// sequence (names dropped, a cap dropped: the cap is the arm's admission). Where the arm is a
-// candidate and this matches (a positive lookahead), the choice is the arm's: its match wins and
-// its failure fails the choice. Read only by the parsers; the arm's items no longer hold the point,
-// so every other consumer sees the arm as written without it.
-export type RuleExpr = RuleExprNode & { arm?: string; field?: string; cut?: RuleExpr };
+// `cut`: on an alternative of a rule's own list only (a Pratt rule's NUD arm; api.ts `cut`): the arm
+// again WITH its COMMIT POINTS, each a zero-width marker in its place: an empty `seq` carrying
+// `cutAhead`, the point's `ahead` items (literals, tokens, `sameLine`). The parsers run this copy
+// first where the arm is a candidate: where the arm reaches a marker and `ahead` follows (a
+// lookahead), the choice is the arm's: its match wins and its failure fails the choice; an arm that
+// reaches none is an ordinary candidate. Every other consumer reads the arm without the points.
+// docs/GRAMMAR.md "Commit points".
+export type RuleExpr = RuleExprNode & { arm?: string; field?: string; cut?: RuleExpr; cutAhead?: RuleExpr[] };
 type RuleExprNode =
   | { type: 'seq'; items: RuleExpr[] }
   | { type: 'alt'; items: RuleExpr[] }

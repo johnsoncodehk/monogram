@@ -1,42 +1,42 @@
 {
  "typescript": {
-  "ts": 363984,
-  "ts+recovery": 482396,
-  "go": 600831,
-  "go+recovery": 766136,
-  "rust": 490478,
-  "rust+recovery": 650324
+  "ts": 364697,
+  "ts+recovery": 484106,
+  "go": 602470,
+  "go+recovery": 769658,
+  "rust": 491605,
+  "rust+recovery": 652852
  },
  "javascript": {
-  "ts": 275100,
-  "ts+recovery": 387454,
-  "go": 432744,
-  "go+recovery": 587432,
-  "rust": 389971,
-  "rust+recovery": 543443
+  "ts": 275063,
+  "ts+recovery": 387518,
+  "go": 432858,
+  "go+recovery": 587831,
+  "rust": 389435,
+  "rust+recovery": 542927
  },
  "typescriptreact": {
-  "ts": 398365,
-  "ts+recovery": 519552,
-  "go": 638138,
-  "go+recovery": 806930,
-  "rust": 529162,
-  "rust+recovery": 692545
+  "ts": 398305,
+  "ts+recovery": 520487,
+  "go": 639150,
+  "go+recovery": 809815,
+  "rust": 529265,
+  "rust+recovery": 694029
  },
  "javascriptreact": {
-  "ts": 291123,
-  "ts+recovery": 406230,
-  "go": 454314,
-  "go+recovery": 612605,
-  "rust": 406266,
-  "rust+recovery": 563343
+  "ts": 291013,
+  "ts+recovery": 406221,
+  "go": 454365,
+  "go+recovery": 612941,
+  "rust": 405614,
+  "rust+recovery": 562711
  },
  "textdialect": {
-  "ts": 132663,
-  "ts+recovery": 226966,
-  "go": 179745,
-  "go+recovery": 311741,
-  "rust": 223929,
-  "rust+recovery": 354222
+  "ts": 132588,
+  "ts+recovery": 226989,
+  "go": 179680,
+  "go+recovery": 311958,
+  "rust": 223811,
+  "rust+recovery": 354121
  }
 }

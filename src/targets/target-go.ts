@@ -12,7 +12,7 @@
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { candMemoSites, type CandMemoSites, hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasBoundedArms, hasBracketCells, hasAltShares, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasAltShares, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { emitCandMemoFamily } from '../ir/candmemo-family.ts';
@@ -186,20 +186,27 @@ const lostGoW = (_recv: string) => dropGoW();
 // levels' methods (goLvFns). The direct engine's functions stay under the line with the frame
 // in place, where the call would only add work (measured: html-dense +0.61% inline, +0.78% as a call).
 const memoOpenGo = (recv: string, site: number | null) => (site === null || recv !== 'engine' ? '' : `ml := p.cfmIn(${site}); `);
-const memoCondGo = (recv: string, site: number | null, cond: string, start: string) => {
+const memoCondGo = (recv: string, site: number | null, cond: string, start: string, end = 'cfmEnd') => {
   if (site === null) return cond;
-  if (recv === 'engine') return `ml >= 0 && p.cfmEnd(${site}, ${start}, ml, ${cond})`;
-  const key = `${recv}\0${site}\0${cond}`;
+  if (recv === 'engine') return `ml >= 0 && p.${end}(${site}, ${start}, ml, ${cond})`;
+  const key = `${recv}\0${site}\0${cond}\0${end}`;
   let f = goCmFns.get(key);
   if (!f) {
     const name = `cm${goCmFns.size}`;
-    f = { name, text: `func (p *${recv}) ${name}() bool { s := p.pos; ml := p.cfmIn(${site}); return ml >= 0 && p.cfmEnd(${site}, s, ml, ${cond}) }\n` };
+    f = { name, text: `func (p *${recv}) ${name}() bool { s := p.pos; ml := p.cfmIn(${site}); return ml >= 0 && p.${end}(${site}, s, ml, ${cond}) }\n` };
     goCmFns.set(key, f);
   }
   return `p.${f.name}()`;
 };
 const candGo = (recv: string, d: Dispatch, i: number, cond: string, win: string, lost: string, site: number | null = null) =>
   `{ ${memoOpenGo(recv, site)}if ${memoCondGo(recv, site, cond, 'save')} && ${beatsGo(d, 'p.pos', i)} { ${win} } else { ${lost} }; p.back(save) }`;
+// A commit point's arm (PrattLowering.nudCut), first at its key (so its list is empty: `sb` is its
+// start): the cut flag cleared, the arm run, the flag read and the one found put back. Set: matched,
+// `ret` returns its node (commitSeq's hand-over); failed, the NUD fails (`fail`). Clear: candGo's frame.
+const cutCandGo = (recv: string, d: Dispatch, i: number, cond: string, win: string, lost: string, site: number | null, ret: string, fail: string) =>
+  `{ pc := p.cutHit; p.cutHit = false; ${memoOpenGo(recv, site)}ok := ${memoCondGo(recv, site, cond, 'save', 'cfmEndCut')}; h := p.cutHit; p.cutHit = pc
+\t\tif h { if ok { ${ret} }; p.back(save); ${lost}; ${fail} }
+\t\tif ok && ${beatsGo(d, 'p.pos', i)} { ${win} } else { ${lost} }; p.back(save) }`;
 
 // The Go spelling of an rd rule's shell (parser-ir.ts, ruleShell), common to its three forms.
 // PREDICTIVE arms are joined on one line: Go's semicolon insertion after a line-final `}` would
@@ -362,6 +369,7 @@ function goSteps(ids: LexIdPlan, f0: GoForm, recv: string, e: GoEngine, ar?: Are
     sameLine: (flag) => `func() bool { t := p.${e.peek}(); return t != nil && ${flag === undefined ? '!t.Nl' : `t.Fl&${flag} == 0`} }()`,
     adjacent: () => `p.${goLib('adjacent')}()`,
     follow: (x) => `p.${goLib('follow')}(${lidOf(ids, x.open)}, ${lidOf(ids, x.close)}, ${x.set})`,
+    cutAt: (x) => `p.${goLib('cutAt')}(${x})`,
     when: (mask, val) => `(p.ctx&${mask} == ${val})`,
     inPlace: (_kind, stmts) => `func() bool { ${stmts} }()`,
     ret: (cond) => `return ${cond}`,
@@ -1497,7 +1505,7 @@ function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean, backOutside =
 \ttoks []Tok
 \tpos, maxLook int
 \tpeekEnd int // one past the token of the latest peek (see back)
-\tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)
+${hasNudCuts(ir) ? '\tcutHit bool // a commit point reached (cursor.algo.ts cutAt; parser-ir.ts PrattRule.nudCut)\n' : ''}\tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)
 \tbud, room, deepAt int // the nesting limit (parser-ir.ts DepthPlan; target-ts.ts depthRuntimeTs): levels left before the slow path, levels past them, the token where the first entry past the limit began (-1: none)
 ${cfmOnGo(ir) ? `\tcfmStore // the candidate memo (candmemo-family.ts): its store, kept from parse to parse where the engine is\n\tcfmHi${hasRebind(ir) ? ', cfmOff' : ''} int // one past the furthest start kept this run${hasRebind(ir) ? ', the re-bind caps open' : ''}\n` : ''}${hasRebind(ir) ? '\trbm []int32 // rbLed\'s memo (rebind-family.ts), 5 per (token, site)\n\trbmDepth, rbmEpoch, rbmCap int // rbLed\'s calls open, the epoch of the outermost, the capped operands open\n' : ''}${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.container ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${hasBracketCells(ir) ? '\tbm, bmLog []int32 // the bracket matches\' cells and the ones written since bmOpen (cursor.algo.ts bmAt)\n\tbmNone int // the shortest token count a -1 cell was written over (bmOpen: none yet)\n' : ''}${memoFieldsGo(ir)}}
 ${memoHelpersGo(ir)}
@@ -1507,7 +1515,7 @@ func (p *cursor) peek() *Tok {
 \tif p.pos < len(p.toks) { return &p.toks[p.pos] }
 \treturn nil
 }
-${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES)) || ((f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan') && goNeed(f)))}
+${emitCursorFamily(CURSOR_LOWERING_GO(), (f) => (f === 'back' && (backOutside || /\.back\(/.test(own))) || f === 'lookReset' || (f === 'lookEnd' && (recovery || SITES)) || ((f === 'adjacent' || f === 'follow' || f === 'closeAt' || f === 'closesBefore' || f === 'bmScan' || f === 'cutAt') && goNeed(f)))}
 ${goLibFn('ahead', `func (p *cursor) ahead(k int, is bool) bool { t := p.peek(); return (t != nil && inTokenSet(k, t)) == is }
 `)}${goLibFn('ctxWord', `// ctxWord: whether the next token is a word the context in force reserves; outside every context it reads nothing.
 func (p *cursor) ctxWord() bool { if p.ctx&${ctxWordBits(ir)} == 0 { return false }; t := p.peek(); return t != nil && inCtxWords(p.ctx, t) }
@@ -1847,6 +1855,8 @@ ${w === null ? '' : '\t\tp.ctx = _c\n'}\t\tif node >= 0 && ${beatsGo(d, 'p.pos',
 \t\tp.back(save)
 \t}`,
     nudSeq: (i, cond, tail, capped, site) => candGo('engine', d, i, cond, `best = p.finish(${rid}, sb, p.offAt(save), save); ${won(i, T.fm(i), tail, capGo(capped))}`, lost, site),
+    nudCut: (i, cond, tail, capped, site) => cutCandGo('engine', d, i, cond, `best = p.finish(${rid}, sb, p.offAt(save), save); ${won(i, T.fm(i), tail, capGo(capped))}`, lost, site,
+      T.fm(i) === '0' ? `return p.${goLib('nudOk')}(p.finish(${rid}, sb, p.offAt(save), save), ${tail}, ${capGo(capped)})` : `return p.${goLib('nudOkF')}(p.finish(${rid}, sb, p.offAt(save), save), ${T.fm(i)}, ${tail}, ${capGo(capped)})`, fail()),
     // An operand that parses but is not the target the operator requires fails the whole Pratt
     // call, whatever another arm matched.
     nudPrefix: (i) => `\tif pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)} {
@@ -2860,6 +2870,8 @@ ${w === null ? '' : '\t\tp.ctx = _c\n'}\t\tif ok && ${beatsGo(d, 'p.pos', i)} { 
 \t\tp.back(save)
 \t}`,
     nudSeq: (i, cond, tail, capped, site) => candGo(recv, d, i, cond, `best = p.finishW(${rid}, sb, p.offAt(save), save); ${won(i, T.fm(i), tail, capGo(capped))}`, lost, site),
+    nudCut: (i, cond, tail, capped, site) => cutCandGo(recv, d, i, cond, `best = p.finishW(${rid}, sb, p.offAt(save), save); ${won(i, T.fm(i), tail, capGo(capped))}`, lost, site,
+      T.fm(i) === '0' ? `return p.${goLibAs('nudOkW', 'nudOk')}(p.finishW(${rid}, sb, p.offAt(save), save), ${tail}, ${capGo(capped)})` : `return p.${goLibAs('nudOkFW', 'nudOkF')}(p.finishW(${rid}, sb, p.offAt(save), save), ${T.fm(i)}, ${tail}, ${capGo(capped)})`, fail()),
     nudPrefix: (i) => `\tif pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)} {
 \t\tp.${goLib('pushLeafW')}(${ttIdOf(ar, '$operator')}, uint32(p.pos), t.Off, t.End); p.pos++
 ${lvDeclGo(recv, r.lv?.prefix, 'operand, ook', '(spanned, bool)', (a) => `p.bpW_${r.name}(${a})`, 'pbp.rbp')}
@@ -4240,7 +4252,7 @@ func (rv *recov) enMarkTn(k int) int { return 0 }
 func (rv *recov) enRowsDown(lo, mid int) {}
 ${hasRebind(ir) ? 'func (rv *recov) enRb(d int) {}\nfunc (rv *recov) enTnCut(t int) {}\n' : ''}func (rv *recov) enIter(p int) int { return -1 }
 func (rv *recov) enRun(r, set, lim int) {}
-`}${candMemoSites(ir).n ? `func (rv *${RV}) enCfmIn(k int) int { return rv.p.cfmIn(k) }\nfunc (rv *${RV}) enCfmEnd(k, s, ml int, ok bool) bool { return rv.p.cfmEnd(k, s, ml, ok) }\n` : ''}${hasRebind(ir) ? `func (rv *${RV}) cfmCapOpen() int { return rv.p.cfmCapOpen() }\nfunc (rv *${RV}) cfmCapClose(h int) { rv.p.cfmCapClose(h) }\n` : ''}func (rv *${RV}) enRm(i int) int { return rv.rm[i] }
+`}${candMemoSites(ir).n ? `func (rv *${RV}) enCfmIn(k int) int { return rv.p.cfmIn(k) }\nfunc (rv *${RV}) enCfmEnd(k, s, ml int, ok bool) bool { return rv.p.cfmEnd(k, s, ml, ok) }\n` : ''}${hasRebind(ir) ? `func (rv *${RV}) cfmCapOpen() int { return rv.p.cfmCapOpen() }\nfunc (rv *${RV}) cfmCapClose(h int) { rv.p.cfmCapClose(h) }\n` : ''}${hasNudCuts(ir) ? `func (rv *${RV}) enCut() bool { return rv.p.cutHit }\nfunc (rv *${RV}) enCutSet(b bool) { rv.p.cutHit = b }\n` : ''}func (rv *${RV}) enRm(i int) int { return rv.rm[i] }
 func (rv *${RV}) enRmSet(i, v int) { rv.rm[i] = v }
 func (rv *${RV}) enRmLen() int { return len(rv.rm) }
 func (rv *${RV}) enRmPush(v int) { rv.rm = append(rv.rm, v) }
