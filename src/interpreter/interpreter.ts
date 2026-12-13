@@ -86,7 +86,7 @@ export function createParser(grammar: Grammar) {
   const markupContainer = markupContainerOf(grammar);
 
   const {
-    grammarLadder, ladderOf, atLevelBp,
+    grammarLadder, ladderOf, atLevelBp, levelCaps,
     prattRules, prattClassified, leftRecClassified, leftRecSet, ruleByName,
     nullableRules, exprNullable, templateTokenName, templateTokenNames,
     firstSets, exprFirst, exprSecond, ctxObserve,
@@ -883,6 +883,10 @@ export function createParser(grammar: Grammar) {
     function prattCore(rule: RuleDecl, minBp: number): CstNode | null {
       const { nuds, leds, postfixSameLine } = prattClassified.get(rule.name)!;
       const { opTable, prefixOps, noUnaryLhsOps, postfixOpValues, nudCapOf } = ladderOf(rule.name);
+      // A level read's refusals (grammar-analysis levelCaps): a prefix operator or prefix-shaped NUD
+      // with a level cap is a candidate only while minBp < its cap.
+      const lvCaps = levelCaps.get(rule.name);
+      const armCap = (nud: RuleExpr): number | null => nudCapOf(nud) ?? lvCaps?.nuds.get(nud) ?? null;
       const saved = pos;
       _prattCapped = false;   // reset; set true only on a capped (arrow) return
 
@@ -915,7 +919,7 @@ export function createParser(grammar: Grammar) {
         return ch;
       };
       for (const nud of cutNuds.get(rule.name) ?? []) {
-        const capBp = nudCapOf(nud);
+        const capBp = armCap(nud);
         if (capBp !== null && minBp >= capBp) continue;
         if (!altMightStart(nud, startTok) || (!slashLead(startTok) && !altMightSecond(nud, startTok2))) continue;
         pos = saved;
@@ -940,6 +944,9 @@ export function createParser(grammar: Grammar) {
           const info = op?.when !== undefined && (ctxWord & op.when.mask) !== op.when.val ? undefined : op;
           // A capped prefix (Python `not`) begins an operand only below its own level.
           if (!info || (info.capBp !== undefined && minBp >= info.capBp)) return null;
+          // A prefix with a level cap begins no operand of a level read at or above it.
+          const lvCap = lvCaps?.prefix.get(key);
+          if (lvCap !== undefined && minBp >= lvCap) return null;
           // A capped prefix's node is the sequence `op $` (its operator a literal leaf), as
           // the portable engine lowers it; an ordinary prefix's operator is an `$operator` leaf.
           let opLeaf: CstLeaf | null;
@@ -982,7 +989,10 @@ export function createParser(grammar: Grammar) {
       for (const nud of nuds) {
         if (committed !== null && nud !== committed) continue;
         // A capped NUD parses only at a minBp LOOSER than its cap: refused as the operand
-        // of any tighter operator (so `a || () => {}` rejects — `||`'s rhs minBp >= cap).
+        // of any tighter operator (so `a || () => {}` rejects — `||`'s rhs minBp >= cap); an arm
+        // with a level cap, only below it.
+        const lvCap = lvCaps?.nuds.get(nud);
+        if (lvCap !== undefined && minBp >= lvCap) continue;
         const capBp = nudCapOf(nud);
         if (capBp !== null && minBp >= capBp) continue;
         if (!altMightStart(nud, startTok)) continue;
