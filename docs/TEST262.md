@@ -20,7 +20,7 @@ a test that test262 runs both sloppy and strict, or only in one mode, or as a mo
 first run's text: `"use strict";` prepended for `onlyStrict`). What depends on the goal or the mode is a class
 of its own below (`needs-parameter`).
 
-**22333 of 24677 agree (90.5%).**
+**22336 of 24677 agree (90.5%).**
 
 ## Scoreboard
 
@@ -35,7 +35,7 @@ of its own below (`needs-parameter`).
 | `directive-prologue` | 62 | 51 | 0 | 11 | 0 | 0 |
 | `eval-code` | 347 | 347 | 0 | 0 | 0 | 0 |
 | `export` | 3 | 0 | 3 | 0 | 0 | 0 |
-| `expressions` | 11156 | 9110 | 988 | 1054 | 4 | 0 |
+| `expressions` | 11156 | 9111 | 988 | 1054 | 3 | 0 |
 | `function-code` | 217 | 217 | 0 | 0 | 0 | 0 |
 | `future-reserved-words` | 55 | 29 | 8 | 18 | 0 | 0 |
 | `global-code` | 42 | 28 | 0 | 14 | 0 | 0 |
@@ -51,7 +51,7 @@ of its own below (`needs-parameter`).
 | `rest-parameters` | 11 | 10 | 1 | 0 | 0 | 0 |
 | `source-text` | 1 | 1 | 0 | 0 | 0 | 0 |
 | `statementList` | 80 | 80 | 0 | 0 | 0 | 0 |
-| `statements` | 9399 | 7885 | 721 | 793 | 0 | 0 |
+| `statements` | 9399 | 7885 | 723 | 791 | 0 | 0 |
 | `types` | 113 | 102 | 7 | 4 | 0 | 0 |
 | `white-space` | 67 | 61 | 6 | 0 | 0 | 0 |
 | `annexB/comments` | 8 | 0 | 0 | 0 | 8 | 0 |
@@ -61,7 +61,7 @@ of its own below (`needs-parameter`).
 | `annexB/global-code` | 153 | 153 | 0 | 0 | 0 | 0 |
 | `annexB/literals` | 8 | 8 | 0 | 0 | 0 | 0 |
 | `annexB/statements` | 22 | 16 | 5 | 1 | 0 | 0 |
-| **total** | **24677** | **20188** | **2145** | **2332** | **12** | **0** |
+| **total** | **24677** | **20189** | **2147** | **2330** | **11** | **0** |
 
 WE-ACCEPT: test262 says SyntaxError, the grammar parses. WE-REJECT: test262 parses, the grammar rejects.
 
@@ -82,17 +82,15 @@ run); where it does not, the rule is outside even its syntactic layer.
 |---|---:|---:|---|---|
 | `reject/lexer-division-after-object-literal`: a `/` after an object literal's `}` is lexed as a regular expression | 2 | 2 | grammar bug: fix | `language/expressions/division/bigint-toprimitive.js`<br>`language/expressions/division/bigint-wrapped-values.js` |
 | `reject/lexer-optional-chain-before-digit`: `?.` before a decimal digit is `?` and a number | 1 | 1 | grammar bug: fix | `language/expressions/optional-chaining/punctuator-decimal-lookahead.js` |
-| `reject/optional-chain-bracket-comma-expression`: an optional chain's computed member takes an Expression, comma included | 1 | 1 | grammar bug: fix | `language/expressions/optional-chaining/optional-chain-prod-expression.js` |
 | `reject/annexb-html-comments`: HTML-like comments (Annex B) | 8 | 8 | needs a parameterised production the engine lacks (roadmap item 4) | `annexB/language/comments/multi-line-html-close.js`<br>`annexB/language/comments/single-line-html-close-first-line-1.js`<br>`annexB/language/comments/single-line-html-close-unicode-separators.js` |
 
 | verdict | files |
 |---|---:|
-| grammar bug: fix | 4 |
+| grammar bug: fix | 3 |
 | needs a parameterised production the engine lacks (roadmap item 4) | 8 |
 
 - `reject/lexer-division-after-object-literal` — `f({ a: 1 } / 2n, "/")`: after a `}` the lexer reads `/` as a regular expression (a `}` that ends a block or a function body is followed by a regex), but this `}` ends an object literal, a value. Which `}` it is, is the parser's knowledge: the lexer's regex / division choice needs that context (the lexer lane's; the `/` after a hex / octal / binary number was the same class's other cause, fixed).
 - `reject/lexer-optional-chain-before-digit` — `true ?.30 : false`: OptionalChainingPunctuator is `?. [lookahead ∉ DecimalDigit]`.
-- `reject/optional-chain-bracket-comma-expression` — `a?.[0, 1]`: OptionalChain `?. [ Expression ]`. Every other computed member takes the comma list (bracketIndex); this one was held for the first shape generation's TypeScript ESTree shape (deleted), which told the branch from a call by its kids; nothing holds it now and the fix is owed.
 - `reject/annexb-html-comments` — `<!--` and a line-leading `-->` are comments in script code only; in module code they are not comments (`a <!--b` is `a < !--b` there). Without the script / module goal, accepting them changes the meaning of valid module code.
 
 ### WE-ACCEPT: SyntaxErrors the grammar parses
@@ -106,14 +104,13 @@ run); where it does not, the rule is outside even its syntactic layer.
 | `accept/for-in-of-initializer`: an initializer in a for-in / for-of head | 4 | 4 | grammar bug: fix | `language/expressions/assignment/dstr/array-rest-init.js`<br>`language/statements/for-in/dstr/array-rest-init.js`<br>`language/statements/for-of/dstr/array-rest-init.js` |
 | `accept/accessor-parameters`: a getter with a parameter | 3 | 3 | grammar bug: fix | `language/expressions/class/getter-param-dflt.js`<br>`language/expressions/object/getter-param-dflt.js`<br>`language/statements/class/getter-param-dflt.js` |
 | `accept/numeric-literal-lexical`: a numeric literal the lexical grammar does not derive | 3 | 3 | grammar bug: fix | `language/literals/numeric/numeric-separators/numeric-separator-literal-dil-dot-nsl-dd-err.js`<br>`language/literals/numeric/numeric-separators/numeric-separator-literal-dil-dot-nsl-ep-err.js`<br>`language/literals/numeric/numeric-separators/numeric-separator-literal-dil-dot-nsl-err.js` |
-| `accept/switch-statement-outside-clause`: a statement in a switch body before any `case` | 1 | 1 | grammar bug: fix | `language/statements/switch/S12.11_A3_T5.js` |
 | `accept/strict-mode`: strict mode code | 397 | 397 | needs a parameterised production the engine lacks (roadmap item 4) | `language/arguments-object/10.5-1gs.js`<br>`language/expressions/function/name-arguments-strict.js`<br>`language/statements/class/elements/gen-private-method/yield-identifier-spread-strict.js` |
 | `accept/module-goal`: module code | 32 | 32 | needs a parameterised production the engine lacks (roadmap item 4) | `language/expressions/class/class-name-ident-await-module.js`<br>`language/module-code/early-new-target.js`<br>`language/module-code/export-expname-unpaired-surrogate.js` |
 | `accept/return-outside-function`: `return` outside a function | 13 | 13 | needs a parameterised production the engine lacks (roadmap item 4) | `language/global-code/return.js`<br>`language/statements/return/S12.9_A1_T10.js`<br>`language/statements/return/S12.9_A1_T5.js` |
 | `accept/private-names`: private names | 346 | 346 | early error: a checker over the tree, not the grammar: not built | `language/expressions/class/elements/fields-duplicate-privatenames.js`<br>`language/expressions/class/elements/syntax/early-errors/grammar-privatename-in-computed-property-missing.js`<br>`language/statements/class/elements/syntax/early-errors/delete/field-delete-twice-covered-err-delete-call-expression-private-method-gen.js` |
 | `accept/assignment-target`: an invalid assignment target, or a literal that does not cover an AssignmentPattern | 319 | 319 | early error: a checker over the tree, not the grammar: not built | `language/expressions/assignment/dstr/array-elem-nested-array-invalid.js`<br>`language/expressions/assignmenttargettype/parenthesized-equalityexpression-abstract-not-equal-relationalexpression-2.js`<br>`language/expressions/assignmenttargettype/parenthesized-updateexpression-star-star-exponentiationexpression-1.js` |
 | `accept/escaped-keyword`: a keyword written with a Unicode escape | 304 | 304 | early error: a checker over the tree, not the grammar: not built | `language/expressions/arrow-function/dstr/syntax-error-ident-ref-break-escaped.js`<br>`language/expressions/class/async-gen-method/yield-as-identifier-reference-escaped.js`<br>`language/identifiers/val-in-via-escape-hex4.js` |
-| `accept/duplicate-bindings`: duplicate or conflicting declarations | 251 | 251 | early error: a checker over the tree, not the grammar: not built | `language/block-scope/syntax/redeclaration/async-function-name-redeclaration-attempt-with-async-function.js`<br>`language/block-scope/syntax/redeclaration/var-name-redeclaration-attempt-with-let.js`<br>`language/statements/class/static-init-invalid-lex-var.js` |
+| `accept/duplicate-bindings`: duplicate or conflicting declarations | 250 | 250 | early error: a checker over the tree, not the grammar: not built | `language/block-scope/syntax/redeclaration/async-function-name-redeclaration-attempt-with-async-function.js`<br>`language/block-scope/syntax/redeclaration/var-name-redeclaration-attempt-with-let.js`<br>`language/statements/class/static-init-invalid-lex-dup.js` |
 | `accept/regexp-pattern`: a regular expression's pattern or flags | 170 | 170 | early error: a checker over the tree, not the grammar: not built | `language/literals/regexp/early-err-arithmetic-modifiers-add-remove-i.js`<br>`language/literals/regexp/early-err-arithmetic-modifiers-should-not-unicode-case-fold-i.js`<br>`language/literals/regexp/named-groups/invalid-incomplete-groupname-2.js` |
 | `accept/super-new-target`: `super` and `new.target` outside their contexts | 154 | 154 | early error: a checker over the tree, not the grammar: not built | `language/expressions/assignment/target-cover-newtarget.js`<br>`language/expressions/class/elements/syntax/early-errors/grammar-special-meth-contains-super-private-method.js`<br>`language/statements/class/elements/nested-comp-name-init-err-contains-super.js` |
 | `accept/use-strict-with-non-simple-parameters`: "use strict" in a function with a non-simple parameter list | 110 | 110 | early error: a checker over the tree, not the grammar: not built | `language/expressions/arrow-function/array-destructuring-param-strict-body.js`<br>`language/expressions/class/gen-method-static/rest-param-strict-body.js`<br>`language/statements/async-function/rest-param-strict-body.js` |
@@ -131,9 +128,9 @@ run); where it does not, the rule is outside even its syntactic layer.
 
 | verdict | files |
 |---|---:|
-| grammar bug: fix | 34 |
+| grammar bug: fix | 33 |
 | needs a parameterised production the engine lacks (roadmap item 4) | 442 |
-| early error: a checker over the tree, not the grammar: not built | 1856 |
+| early error: a checker over the tree, not the grammar: not built | 1855 |
 
 - `accept/using-binding-pattern` — `using x = 1, [a] = b`: a `using` LexicalBinding is a BindingIdentifier (`BindingList[~Pattern]`); only a leading `using [` is an expression (element access).
 - `accept/declaration-in-statement-position` — `while (x) function f() {}`, `if (x) class C {}`, `for (;;) const y = 1`, `label: async function f() {}`: the body of if / while / for / with / a label is a Statement, and Statement has no Declaration (Annex B adds only the sloppy `if (x) function f() {}` and `label: function f() {}`). The grammar puts Decl in Stmt.
@@ -142,7 +139,6 @@ run); where it does not, the rule is outside even its syntactic layer.
 - `accept/for-in-of-initializer` — `for (let x = 1 of y)`, `for (var [a] = 1 of y)`, `for (let x = 1 in o)`, `for (x = 1 in o)`: ForInOfStatement has no initializer; Annex B (B.3.5) adds only the sloppy `for (var BindingIdentifier Initializer in Expression)`.
 - `accept/accessor-parameters` — `get x(a) {}`: a getter's parameter list is `( )`; a setter has exactly one PropertySetParameterList.
 - `accept/numeric-literal-lexical` — `1._5`, `1._e1`: the literal is the longest one (`1.`), and an IdentifierStart may not follow it; the token backs up to `1` and lexes `._5` as a member. Refusing the back-up makes these lex errors, after which the portable lexers' relex of an edit before the error keeps it (`x = 1._x;` with `.` inserted: edited rejects, fresh accepts): owed to the lexer lane.
-- `accept/switch-statement-outside-clause` — `switch (x) { a = 2; case 0: }`: a CaseBlock holds CaseClauses and a DefaultClause only; the grammar's SwitchCase rule has a bare Stmt arm.
 - `accept/strict-mode` — Valid in sloppy mode, an error in strict code (reserved words `let` / `static` / `implements` / `yield` …, `with`, legacy octal literals and escapes, `delete x`, `eval` / `arguments` as targets or bindings, duplicate parameters, Annex B's `if (x) function f() {}`; class bodies are strict). Without a strict mode switch the grammar accepts the sloppy reading.
 - `accept/module-goal` — Valid in a script, an error in module code: `await` as an identifier, module code is strict, top-level `new.target` / `super`, import / export / `import.meta` in a Script. Without the script / module goal the grammar accepts the script reading.
 - `accept/return-outside-function` — ReturnStatement is a Statement[+Return] only: script top level and class static blocks are [~Return]. The engine has no [Return] parameter.
@@ -174,7 +170,7 @@ class, not classed again. A rejection tsc does not share and the JavaScript gram
 TypeScript grammar bug with no class yet (`ts/unknown`), and fails the gate. The negative tests are not asked of
 the TypeScript grammar; there it is held to tsc's parser ([CORRECTNESS.md](CORRECTNESS.md)).
 
-**20186 of 20200 valid tests parse (99.9%)** · by design 10 · as in JavaScript 4 · unclassified 0 · crash 0
+**20187 of 20200 valid tests parse (99.9%)** · by design 10 · as in JavaScript 3 · unclassified 0 · crash 0
 
 | cell | cause | files | witness | evidence |
 |---|---|---:|---|---|
@@ -184,7 +180,6 @@ the TypeScript grammar; there it is held to tsc's parser ([CORRECTNESS.md](CORRE
 | `ts/by-design` | TypeScript rejects it (JavaScript class `reject/annexb-html-comments`) | 1 | `annexB/language/comments/single-line-html-open.js` | tsc TS1110: Type expected. |
 | `ts/as-javascript` | the JavaScript class `reject/lexer-division-after-object-literal` | 2 | `language/expressions/division/bigint-toprimitive.js` | tsc's .ts parser accepts it |
 | `ts/as-javascript` | the JavaScript class `reject/lexer-optional-chain-before-digit` | 1 | `language/expressions/optional-chaining/punctuator-decimal-lookahead.js` | tsc's .ts parser accepts it |
-| `ts/as-javascript` | the JavaScript class `reject/optional-chain-bracket-comma-expression` | 1 | `language/expressions/optional-chaining/optional-chain-prod-expression.js` | tsc's .ts parser accepts it |
 
 ## Early errors: a checker over the tree, not the grammar: not built
 
@@ -199,7 +194,7 @@ means the pass must collect the names each scope (or class) declares.
 | `accept/private-names`: private names | 346 | scope | the private names each class declares, resolved through the enclosing classes (duplicates, getter / setter pairing, undeclared uses), plus `delete` of a private reference |
 | `accept/assignment-target`: an invalid assignment target, or a literal that does not cover an AssignmentPattern | 319 | tree | the left side of an assignment, an update or a for-in/of head: AssignmentTargetType, and the refinement of a literal to an AssignmentPattern |
 | `accept/escaped-keyword`: a keyword written with a Unicode escape | 304 | tree | an identifier token: its escape-decoded text against the reserved words, with the enclosing function kind for `await` / `yield` |
-| `accept/duplicate-bindings`: duplicate or conflicting declarations | 251 | scope | the declared names of every block, function, switch and module scope: LexicallyDeclaredNames against themselves and against VarDeclaredNames, and parameter names |
+| `accept/duplicate-bindings`: duplicate or conflicting declarations | 250 | scope | the declared names of every block, function, switch and module scope: LexicallyDeclaredNames against themselves and against VarDeclaredNames, and parameter names |
 | `accept/regexp-pattern`: a regular expression's pattern or flags | 170 | tree | a regular-expression token: its body against the Pattern grammar, its flags against the flag set |
 | `accept/super-new-target`: `super` and `new.target` outside their contexts | 154 | tree | a `super` / `new.target` node and its enclosing function and method kinds |
 | `accept/use-strict-with-non-simple-parameters`: "use strict" in a function with a non-simple parameter list | 110 | tree | a function node: its parameter list's shape and its body's directive prologue |
@@ -215,7 +210,7 @@ means the pass must collect the names each scope (or class) declares.
 | `accept/await-yield-binding-identifier`: `await` / `yield` as a binding name in an async function / generator | 2 | tree | a binding name and its enclosing function kinds (async, generator, static block) |
 | `accept/cover-initialized-name`: a CoverInitializedName in an object literal | 1 | tree | an object literal not refined to an AssignmentPattern: does it contain a CoverInitializedName |
 
-Tree alone: 1259 files; scope analysis: 597 files. The strict-mode and Module-goal rules (`needs-parameter` above) are early errors too where they forbid a name or a statement; they are counted there because they need the goal and mode first.
+Tree alone: 1259 files; scope analysis: 596 files. The strict-mode and Module-goal rules (`needs-parameter` above) are early errors too where they forbid a name or a statement; they are counted there because they need the goal and mode first.
 
 ## Calibration: production parsers on the same files
 
@@ -228,9 +223,9 @@ declarations, labels, which tsc reports outside its parser; it includes TypeScri
 
 | parser | right | of 24677 | on the 20200 valid tests | on the 4477 parse-negative tests |
 |---|---:|---:|---:|---:|
-| `javascript.ts` (interpreter) | 22333 | 90.5% | 20188 (99.9%) | 2145 (47.9%) |
+| `javascript.ts` (interpreter) | 22336 | 90.5% | 20189 (99.9%) | 2147 (48.0%) |
 | acorn 8.16.0 | 24394 | 98.9% | 19926 (98.6%) | 4468 (99.8%) |
 | tsc 5.9.3 parser | 21391 | 86.7% | 20123 (99.6%) | 1268 (28.3%) |
 | tsc 5.9.3 parser + binder | 21829 | 88.5% | 19934 (98.7%) | 1895 (42.3%) |
 
-Of the 2332 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 2033, tsc's parser + binder 1480.
+Of the 2330 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 2032, tsc's parser + binder 1479.
