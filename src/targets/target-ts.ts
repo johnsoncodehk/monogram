@@ -989,8 +989,12 @@ const lowTs = (ir: { assignTargets?: AssignTargetsIR }, f: string): string => (i
 // ParserIR.lookaheads, one function each, in recognize form (ParserIR.forms): whether the body
 // matches here; it undoes the position (a Pratt rule it runs leaves nothing behind: its node is
 // dropped).
+// One in building form (Forms.lookBuild) undoes the child stack too.
 function lookFns(ir: ParserIR, ids: LexIdPlan): string {
-  return ir.lookaheads.map((body, id) => `function look${id}(): boolean { ${ckptTs('r')} const m = ${body.map((x) => stepCond(x, ids, 'r')).join(' && ')}; ${undoTs('r')} return m; }\n`).join('');
+  return ir.lookaheads.map((body, id) => {
+    const m: Mode = ir.forms.lookBuild[id] ? 'w' : 'r';
+    return `function look${id}(): boolean { ${ckptTs(m)} const m = ${body.map((x) => stepCond(x, ids, m)).join(' && ')}; ${undoTs(m)} return m; }\n`;
+  }).join('');
 }
 
 // ParserIR.shared, one function per form it is printed in (ParserIR.forms): the step, run against

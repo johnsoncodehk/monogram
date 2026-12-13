@@ -2491,6 +2491,11 @@ export type Forms = {
   buildShared: boolean[];      // parallel to ParserIR.shared: printed in building form
   recognizeShared: boolean[];  // parallel to ParserIR.shared: printed in recognize form
   lookBuilds: boolean[];       // parallel to ParserIR.lookaheads: its body runs a Pratt rule's building form
+  /** Parallel to ParserIR.lookaheads: printed in BUILDING form, its builder undone (so lookBuilds).
+   *  A commit point's test (PrattRule.nudCut) is: it is the arm's own items, which the arm's building
+   *  form prints already, while a recognize form of the rules it reads would be printed for it alone
+   *  (TypeScript's `( params ) {` test: Param and every type rule). */
+  lookBuild: boolean[];
   /** Reuse sites (SitePlan): the building-form rules whose parse can make a row (a site step is
    *  reachable from them), and the shared steps likewise. A target prints these a second time in
    *  RECORDING form, which a document's parse runs: a site step adopts or records there, the row
@@ -3413,7 +3418,9 @@ function formsOf(rules: RuleIR[], lookaheads: Alt[], nShared: number, entry: str
     for (const k of stepKids(s)) recognizeStep(k);
   };
   buildRule(entry);
-  for (const body of lookaheads) for (const s of body) recognizeStep(s);
+  const lookBuild = lookaheads.map(() => false);
+  for (const r of rules) if (r.kind === 'pratt') for (const c of r.nudCut ?? []) if (c.test.t === 'look') lookBuild[c.test.id] = true;
+  lookaheads.forEach((body, id) => { for (const s of body) (lookBuild[id] ? buildStep : recognizeStep)(s); });
   // A recognize-then-build frame (RdRule.pick) recognizes its candidates' steps.
   for (const r of rules) if (r.kind === 'rd' && r.pick !== undefined && build.has(r.name)) for (const alt of r.alts) for (const s of alt) recognizeStep(s);
   // Whether a recognize-form step runs a building form (a Pratt rule's), directly or through the
@@ -3440,7 +3447,7 @@ function formsOf(rules: RuleIR[], lookaheads: Alt[], nShared: number, entry: str
       const r = byName.get(name)!;
       if (!ruleCalls.has(name) && (r.kind === 'pratt' || r.alts.some((alt) => alt.some(callsBuild)))) { ruleCalls.add(name); changed = true; }
     }
-    lookaheads.forEach((body, id) => { if (!lookCalls[id] && body.some(callsBuild)) { lookCalls[id] = true; changed = true; } });
+    lookaheads.forEach((body, id) => { if (!lookCalls[id] && (lookBuild[id] || body.some(callsBuild))) { lookCalls[id] = true; changed = true; } });
   }
   const sharedCalls = new Array<boolean>(nShared).fill(false);
   const markShared = (s: Step): void => {
@@ -3482,7 +3489,8 @@ function formsOf(rules: RuleIR[], lookaheads: Alt[], nShared: number, entry: str
     recognizeRules: rules.filter((r) => recognize.has(r.name)).map((r) => r.name),
     buildShared, recognizeShared,
     siteRules: rules.filter((r) => siteRules.has(r.name)).map((r) => r.name), siteShared,
-    lookBuilds: lookaheads.map((body) => body.some(builds)),
+    lookBuilds: lookaheads.map((body, id) => lookBuild[id]! || body.some(builds)),
+    lookBuild,
     cursorOnly: {
       rules: rules.filter((r) => recognize.has(r.name) && !ruleCalls.has(r.name)).map((r) => r.name),
       shared: recognizeShared.map((rec, id) => rec && !sharedCalls[id]),

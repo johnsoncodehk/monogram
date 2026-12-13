@@ -370,12 +370,15 @@ function goSteps(ids: LexIdPlan, f0: GoForm, recv: string, e: GoEngine, ar?: Are
 const stepCondR = (s: Step, ids: LexIdPlan, e: GoEngine): string => walkExpr(s, goSteps(ids, 'R', e.recv, e));
 // ParserIR.lookaheads, one method each, in recognize form: whether the body matches here. It
 // undoes the position, and the scratch list and the arena / builder too when its body runs a
-// Pratt rule's building form (Forms.lookBuilds).
-function lookFnsR(ir: ParserIR, ids: LexIdPlan, e: GoEngine, onCursor: boolean): string {
+// Pratt rule's building form (Forms.lookBuilds). One in building form (Forms.lookBuild) is spelled
+// with the engine's building steps (`build`; never on the cursor: it builds).
+const lookFail = (m: string): never => { throw new Error(`target-go: ${m}`); };
+function lookFnsR(ir: ParserIR, ids: LexIdPlan, e: GoEngine, onCursor: boolean, build?: StepLowering): string {
   return ir.lookaheads.map((body, id) => {
     if (ir.forms.cursorOnly.looks[id] !== onCursor) return '';
     const builds = ir.forms.lookBuilds[id]!;
-    return `func (p *${e.recv}) look${id}() bool { ${builds ? e.mark : 'sp := p.pos;'} r := ${body.map((x) => stepCondR(x, ids, e)).join(' && ')}; ${builds ? e.reset : 'p.back(sp)'}; return r }\n`;
+    const cond = (x: Step) => (ir.forms.lookBuild[id] ? walkExpr(x, build ?? lookFail(`look${id}: a building-form lookahead on the cursor`)) : stepCondR(x, ids, e));
+    return `func (p *${e.recv}) look${id}() bool { ${builds ? e.mark : 'sp := p.pos;'} r := ${body.map(cond).join(' && ')}; ${builds ? e.reset : 'p.back(sp)'}; return r }\n`;
   }).join('');
 }
 function sharedFnsR(ir: ParserIR, ids: LexIdPlan, e: GoEngine, onCursor: boolean): string {
@@ -3047,7 +3050,7 @@ ${ir.tpl?.holeCtx ? `\t\t_hc := p.ctx; p.ctx = ${ctxWord(ir.tpl.holeCtx.keep, ir
 \tscratch []int32${ENTRY_SITES ? '\n\tsiteTab // an entry group\'s row table (a DocWith over a Builder that shifts records and adopts)' : ''}`;
   // Everything that may call a library helper first (goLib), the library after.
   const runtimeRest = `${rebindRuntimeGo(recv, ir, ids, shared)}${demandFnsGo(recv, ir, ids, ar, shared)}`;
-  const tail = `${matchTemplateW}${lookFnsR(ir, ids, ENGINE_GO_W, false)}`;
+  const tail = `${matchTemplateW}${lookFnsR(ir, ids, ENGINE_GO_W, false, goSteps(ids, 'W', recv, ENGINE_GO_W, ar))}`;
   const tailR = `${sharedFnsR(ir, ids, ENGINE_GO_W, false)}${ruleFnsW}`;
   const subs = sharedFnsW(ir, ids, ar, recv);
   // The mark / NUD-state / target-context helpers after all that may call them.
@@ -4852,7 +4855,7 @@ func (p *cursor) tplCooked(src string, t *Tok, lead int) bool {
 ${opts.recovery ? '\tif q >= 0 && p.pos >= p.tfEnd { p.tfEnd = p.pos + 1; p.tq = q }\n' : ''}\treturn q < 0
 }
 ` : '';
-    const engineTail = `${matchTemplate}${tplCooked}${lookFnsR(ir, ids, ENGINE_GO, false)}`;
+    const engineTail = `${matchTemplate}${tplCooked}${lookFnsR(ir, ids, ENGINE_GO, false, goSteps(ids, '', 'engine', ENGINE_GO, ar))}`;
     const engineTailR = `${sharedFnsR(ir, ids, ENGINE_GO, false)}${ruleFns}`;
     const engineSubs = sharedFns(ir, ids);
     // (after every recording form: the row table prints siteMove only where a longest match records, goNeed('rowsDown'))
