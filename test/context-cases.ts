@@ -94,12 +94,18 @@ const tsReject = [
   'x = { static async m() { await = 1; } };',
 ];
 
-// JavaScript's LabelIdentifier and shorthand IdentifierReference are not the context's operator words
+// JavaScript's LabelIdentifier, shorthand IdentifierReference and BindingIdentifier are not the context's operator words
 // (`yield:` in a generator, `await:` / `break await` in an async body, `({ await })` in a static
 // block). TypeScript's statements do not read the context yet (its contexts step).
 const jsReject = [
   'function* g() { yield: ; }', 'async function f() { await: ; }', 'async function* g() { L: while (1) break yield; }',
   'async function f() { L: while (1) continue await; }', 'function* g() { ({ yield }); }', 'class C { static { ({ await }); } }',
+  // ... nor is its BindingIdentifier; a function expression's own name is read in that function's
+  // context (`(function* yield() {})`), a declaration's in the enclosing one
+  'function* g() { var yield; }', 'async function f() { let await; }', 'function* g(yield) {}', 'async function f(await) {}',
+  'class C { static { var await; } }', '(function* yield() {});', '(async function await() {});', 'function* g() { function yield() {} }',
+  'async function f() { try {} catch (await) {} }', 'function* g() { var { yield } = x; }', 'function* g() { for (let yield of x); }',
+  'async function* g() { const [...await] = x; }',
 ];
 
 export const CTX_CASES = {
