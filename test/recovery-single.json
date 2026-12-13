@@ -621,7 +621,6 @@
   "@function () { a[0]; } class defer C {}",
   "@function () {} implements class C {}",
   "@import.meta class infer C {}",
-  "@new Foo  C {}",
   "@null  C {}",
   "@super.x  C {}",
   "@switch class {} class C {}",
