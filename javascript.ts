@@ -28,7 +28,7 @@ import {
   token, rule, defineGrammar,
   left, right, none, noUnaryLhs, lhsAssignTarget, prefixAssignTarget, postfixAssignTarget,
   op, prefix, postfix, sameLine,
-  sep, opt, many, many1, alt, not, capExpr, atLevel, treeSitterRelax, arm, field,
+  sep, opt, many, many1, alt, not, capExpr, aboveLevel, treeSitterRelax, arm, field,
   ctx, when, cooked,
   altPattern, optPattern, seq, oneOf, noneOf, range, anyChar, star, plus, repeat, notFollowedBy, start,
   type Element, type Alternative,
@@ -382,8 +382,8 @@ const forDeclaration = (ForBinding: Element, tails: Alternative[], usingTails: A
 //   comma after `of`; `for (async of => {};;)` is a C-style head;
 // - a declaration before `in` / `of` has one binding.
 // `left`: the left side of a for-in / for-of head: JavaScript's reads a LeftHandSideExpression
-// (`atLevel` at the postfix operators' level: no binary or conditional operator, assignment or arrow
-// continues it); TypeScript's, as tsc's parser, an expression with no `in` operator (noInCtx).
+// (`aboveLevel` the postfix operators: no postfix, binary or conditional operator, assignment or arrow
+// continues it: `for (x++ of y)` has no parse); TypeScript's, as tsc's parser, an expression with no `in` operator (noInCtx).
 // `annexB`: JavaScript's `for ( var BindingIdentifier Initializer in Expression )` (B.3.5), a
 // further declaration branch; TypeScript's ForBinding takes an initializer before any tail.
 export const forHeadArms = (Expr: Element, ForBinding: Element, left: Element, annexB: Alternative[] = []) => {
@@ -828,7 +828,7 @@ const Param = rule(() => {
   ];
 });
 
-const forLeft = () => noInCtx(field('left', atLevel('++', Expr)));   // LeftHandSideExpression (see forHeadArms); [~In] so no operand inside it reads the head's `in` (`for (...a in b)`)
+const forLeft = () => noInCtx(field('left', aboveLevel('++', Expr)));   // LeftHandSideExpression (see forHeadArms); [~In] so no operand inside it reads the head's `in` (`for (...a in b)`)
 const ForHead = rule(() => forHeadArms(Expr, ForBinding, forLeft(), annexBForIn()));
 const ForAwaitHead = rule(() => forAwaitHeadArms(Expr, ForBinding, forLeft()));
 

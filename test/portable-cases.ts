@@ -90,7 +90,7 @@ const NO_IN_HEADS = {
     'for (x[() => { a in b; }] in c);', 'for (x[function () { return a in b; }] in c);',
     'for (x[(a in b)].y in c);', 'for (x[`${a in b}`] of c);',
   ],
-  jsNonLhsLeft: ['for (a = x in b) c;', 'for (a = x + y in b) c;', 'for (a + b in x);', 'for (a = b ? x in c : y in d) e;', 'for (a ? b : c in d);', 'for (x => x in y);'],
+  jsNonLhsLeft: ['for (a = x in b) c;', 'for (a = x + y in b) c;', 'for (a + b in x);', 'for (a = b ? x in c : y in d) e;', 'for (a ? b : c in d);', 'for (x => x in y);', 'for (x++ of y);', 'for (x-- in y);'],
   reject: ['for (var a = b in c;;);', 'for (var a = b in c in d;;);', 'for (var a = b, c = d in e;;);'],
 };
 // The restrictions of a `for` head (14.7.4, 14.7.5), the same in both grammars: the C-style head's
@@ -393,8 +393,11 @@ const TS_DECORATORS = {
     // below the head `await` is the operator as anywhere; at the head, outside [Await], a name with the tails
     'async function f(){ @[await x] class C {} }', 'async function f(){ @{a: await x} class C {} }',
     'async function f(){ @[async () => await x] class C {} }', 'function f(){ @await!.x class C {} }',
+    '@(x++) class C {}', '@ a.b!.c() class C {}',
   ],
   reject: [
+    // a postfix `++` / `--` is no LeftHandSideExpression: it ends no decorator
+    '@ x++ class C {}', '@ x-- class C {}', '@(x)++ class C {}', '@ x.y!++ class C {}', 'class C { @ x++ m() {} }',
     '@new class C {}', '@a. class C {}', '@ class C {}', '@() class C {}',
     'public @d class C {}', 'abstract @d class C {}', '@d public @e class C {}', '@d export abstract @e class C {}',
     'export abstract @d class C {}', 'static static class C {}', '@d static static class C {}', '@d default x;', '@d default @e @f x;',

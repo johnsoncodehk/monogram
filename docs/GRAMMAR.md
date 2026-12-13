@@ -223,6 +223,21 @@ every operand position (Python's, [`python.ts`](../python.ts); fixture
   ```
 
   The body must be a reference to a Pratt rule; anything else is refused by name.
+- `aboveLevel(op, Rule)` reads `Rule` just above `op`'s level: `op`'s level no longer continues it,
+  only tighter levels and the continuations on no level (member access, calls) do. ECMAScript's
+  LeftHandSideExpression is the expression above the postfix operators:
+
+  ```ts
+  const forLeft = field('left', aboveLevel('++', Expr));
+  // for (a.b of c), for (f() in o): parse.   for (x++ of y), for (a + b in c): no parse.
+  ```
+
+  `op` must have a left operand (an infix or postfix operator, or a LED connector); a prefix-only
+  operator has no level of its own to stand above and is refused by name. Every consumer reads it
+  as it reads `atLevel`, with the one binding power `atLevelBp` resolves: the parsers (interpreter,
+  the TypeScript / Go / Rust parsers, total parsing) read `Rule` at it, the TextMate / Monarch
+  type-position follow sets bound an expression's followers by it, and tree-sitter renders the
+  plain reference.
 - A rule may state its **own ladder** (`rule($ => [...], { prec: [...] })`) instead of reading the
   grammar's. Its levels, loosest first, name CONNECTORS of the rule's arms (plain strings): the
   first literal of a NUD arm, the first literal after `$` of a LED arm. An arm whose connector is

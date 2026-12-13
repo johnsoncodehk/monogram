@@ -1,7 +1,7 @@
 import {
   rule, defineGrammar, left, right,
   op, prefix, postfix, sameLine,
-  sep, opt, many, many1, alt, not, ctx, treeSitterRelax, capExpr, cut, atLevel, when, notLeftLeaf, withHoles, cooked, templateStart,
+  sep, opt, many, many1, alt, not, ctx, treeSitterRelax, capExpr, cut, atLevel, aboveLevel, when, notLeftLeaf, withHoles, cooked, templateStart,
   arm, field,
   type Element,
 } from './src/api.ts';
@@ -68,7 +68,7 @@ const TypeofRef = rule($ => [
 // The Decorator token (`@a`: `@` and one name; javascript.ts) is a name head; it takes no reserved
 // word and no context word, so every other head is `@` and the expression. After the token come the
 // same tails, written out: a token read outside Expr cannot be its operand.
-// What begins a UnaryExpression and no LeftHandSideExpression: the prefix operators (`atLevel` caps only the
+// What begins a UnaryExpression and no LeftHandSideExpression: the prefix operators (`aboveLevel` caps only the
 // leds), and the `<` of a type assertion or a JSX element; and `await`, which a LeftHandSideExpression
 // head reads only as a name (`@await class C {}` outside [Await]; tsc rejects `@await` inside it), so
 // it is a name head beside the token, with the same tails. Below the head an `await` is the operator
@@ -84,7 +84,7 @@ const DecoratorExpr = rule(() => [
     ['?.', alt(Ident, PrivateField, ['(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'], bracketIndex(Expr, inCtx))],
     Template,                                             // tagged template: @x`…`
   ))],
-  ['@', not(alt(...unaryStarts)), ctx({ decorator: true }, atLevel('++', Expr))],
+  ['@', not(alt(...unaryStarts)), ctx({ decorator: true }, aboveLevel('++', Expr))],
 ]);
 
 // ── Types ──
