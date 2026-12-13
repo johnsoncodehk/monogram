@@ -2384,11 +2384,9 @@ function planBracketChecks(rules: RuleIR[], lookaheads: Alt[], P: BracketFacts):
     // A commit point's test (PrattRule.nudCut) is the arm's own items up to the point: it gets their
     // bracket checks too, so at a bracket not followed by what the test needs after it (`(a + b) =>`
     // where the test wants `( params ) {`), the test costs a bracket lookup, not a parse of the contents.
-    for (const c of r.nudCut ?? []) {
-      if (c.test.t !== 'look' || !c.test.is) continue;
-      const body = lookaheads[c.test.id]!, checked = withChecks(body);
-      if (checked !== body) { lookaheads.push(checked); c.test = { ...c.test, id: lookaheads.length - 1 }; }
-    }
+    // In place: a bracket check is zero-width and true wherever the body can match, so the body means
+    // what it meant at any other step that names it.
+    for (const c of r.nudCut ?? []) if (c.test.t === 'look') lookaheads[c.test.id] = withChecks(lookaheads[c.test.id]!);
   }
   // RULE (2)'s order: each bounded arm in a lid section of its own after every other candidate.
   // An arm the frame does not reach (its keys all committed: PrattRule.nudCommit) is not a
