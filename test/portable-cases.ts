@@ -153,10 +153,9 @@ const RESERVED_EXPRS = {
 // has no initializer (javascript.ts, restIsLast; test262's rest-not-final / rest-params-trailing-comma /
 // dflt-params-rest files). JavaScript only: tsc's parser accepts these and its checker reports them.
 const JS_REST_LAST = {
-  // No accept rows: the valid rest forms are in the lists already (`var [a, ...b] = c;`) and in test262's
-  // valid files. An accept row redraws the recovery gate's mutants; five such rows drew the mutant
-  // `class C {}\ndo [0] while  (  x  ) `, whose TS-target recovery repairs to a text that does not parse
-  // (P10; on master too: lane t262 job 49017634650). Owed to the recovery lane.
+  accept: [
+    'function f(a, ...b) {}', '(a, ...[b, c]) => a;', 'var [a, , ...{ length }] = b;', 'var { a, ...b } = c;', 'f = ([...a]) => a;',
+  ],
   reject: [
     'function f(...a, b) {}', 'function f(...a,) {}', 'function f(...a = 1) {}', '(...a,) => a;', 'async (...a, b) => a;',
     'class C { m(...a,) {} }', 'var [...a, b] = c;', 'var [...a,] = c;', 'f = ([...[a], b]) => a;', 'var { ...a, b } = c;', 'var { ...a, } = c;',
@@ -201,9 +200,13 @@ const TS_IMPORT_EXPRS = {
 // A `using` binding is a BindingIdentifier (BindingList[~Pattern]); a getter takes no parameter and a
 // setter exactly one FormalParameter (15.4); `throw`, an arrow's `=>` and the `async` of an async arrow
 // or method are restricted productions ([no LineTerminator here]). TypeScript keeps tsc's parser, which
-// rejects only the `async` ones. No accept rows (they redraw the recovery gate's mutants: JS_REST_LAST);
-// the valid forms are in the lists already and in test262's valid files.
+// rejects only the `async` ones. The accept rows are the near misses: the same forms where nothing is
+// restricted (a `using` that is an object, a setter's default value, a line break where one is allowed).
 const RESTRICTED_FORMS = {
+  accept: [
+    'using[0] = 1;', '({ set a(p = 1) {} });', '({ get a() {}, set a(p) {} });', 'class C { async\nfoo() {} }', 'async\nfunction f() {}',
+    'x =>\nx;', 'throw (\n1);',
+  ],
   js: [
     '{ using [] = b; }', '{ using x = null, {} = null; }', 'async function f() { await using {a} = b; }',
     '({ get a(p) {} });', '({ set a() {} });', '({ set a(...p) {} });', '({ set a(p, q) {} });', 'class C { set a(p,) {} }', 'class C { get a(p = 1) {} }',
@@ -1020,7 +1023,7 @@ export const CASES: Case[] = [
       'for (a in b) c;',
       'for (a in b) { d = c in e; }',
       'new a.b();', '((((x))));',
-      ...CAP_PROPAGATION.accept, ...NO_IN_HEADS.accept.filter((c) => !NO_IN_HEADS.nonLhsLeft.includes(c)), ...NO_IN_HEADS.jsLhsLeft, ...FOR_HEADS.accept, ...RESERVED_EXPRS.accept, ...CALL_ARGS.accept, ...EXPORT_DECLS.accept,
+      ...CAP_PROPAGATION.accept, ...NO_IN_HEADS.accept.filter((c) => !NO_IN_HEADS.nonLhsLeft.includes(c)), ...NO_IN_HEADS.jsLhsLeft, ...FOR_HEADS.accept, ...RESERVED_EXPRS.accept, ...CALL_ARGS.accept, ...EXPORT_DECLS.accept, ...JS_REST_LAST.accept, ...RESTRICTED_FORMS.accept,
       ...CTX_CASES.javascript.accept, ...JS_DECORATORS.accept, ...TEMPLATE_STEPS.js.accept, ...TEMPLATE_HOLES.js.accept, ...TEMPLATE_ESCAPES.js.accept, ...JS_MODULES.accept, ...TRY_STATEMENTS.accept, ...SWITCH_AND_CHAIN.accept,
       // An assignment / update operand needs only a LeftHandSideExpression's shape; target validity is a consumer's.
       '-x++;', '(a) = 1;', 'a = b = c;', '1 = 2;', '1++;', '++1;', 'f() = 1;', 'f()++;', '++f();', 'this = 1;',
@@ -1134,7 +1137,7 @@ export const CASES: Case[] = [
     grammar: 'typescript', path: '../typescript.ts',
     accept: [
       'let x = f<A<B>>(c);', 'let x = f<T>;', ...CAP_PROPAGATION.accept, ...NO_IN_HEADS.accept, ...FOR_HEADS.accept, ...RESERVED_EXPRS.accept, ...CALL_ARGS.accept, ...EXPORT_DECLS.accept, 'for (let a: T of b); for (var a: T in b); for (var a: T = 1;;);', ...REBIND.ts.accept,
-      ...SWITCH_AND_CHAIN.accept, ...SWITCH_AND_CHAIN.tsAccept, ...TS_IMPORT_EXPRS.accept,
+      ...SWITCH_AND_CHAIN.accept, ...SWITCH_AND_CHAIN.tsAccept, ...TS_IMPORT_EXPRS.accept, ...RESTRICTED_FORMS.accept,
       'export default /re/.test(x);', 'export default /=/;', 'switch (a) { default: /re/.test(x); }',
       // ... but as a member name a keyword is a value and a `/` after it divides, as after a private name
       // after a template's tail a `/` divides, as after a template with no substitution
