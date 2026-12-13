@@ -300,8 +300,9 @@ export const TEXT_EXTERNS: Fn[] = [textExt('litText'), textExt('kindText'), text
 // (RK_WIN, lo, hi: riWin), a token-set test's one token (RK_SET, p, set * 2 + is; RK_SETCTX, p, that
 // shifted left by the context bits, plus the context in force: riWinSet).
 export const RM_REC = 0, RM_FAIL = 1, RM_PROBE = 2, RM_SP = 3, RM_SD = 4, RM_ATT = 5, RM_AMAX = 6, RM_NB = 7, RM_DEEP = 8, RM_KEPT = 9, RM_LOW = 10, RM_WB = 11, RM_FIRED = 12, RM_BARS = 13, RM_MAX_BARS = 32, RM_DIAGS = RM_BARS + RM_MAX_BARS;
-// riNat's outcome: the native call failed, matched (undone: interpret the frame), matched and kept.
-export const NAT_FAILED = 0, NAT_MATCHED = 1, NAT_KEPT = 2;
+// riNat's outcome: the native call failed, or matched and was kept; otherwise (>= 0) it matched, ending
+// at that token, and was undone (interpret the frame).
+export const NAT_FAILED = -1, NAT_KEPT = -2;
 export const ST_CAPPED = 0, ST_FORM = 1, ST_TAIL = 2, ST_CTX = 3;
 // A markup grammar's element-name register (ContainerPlan; the index of the element's name token).
 export const ST_MK = 4;
@@ -1730,7 +1731,7 @@ const riMkTagDo = method('riMkTagDo', [['p0', 'int']], [], [
 ]);
 // Native-first (recovering only): rule r (bp < 0) or Pratt rule r at bp, natively; kept when it
 // matched and no bar lies in its window (NAT_KEPT), else undone: interpret it, the native outcome
-// (NAT_MATCHED, NAT_FAILED; NAT_FAILED also where the parse is not recovering) the frame's (riFrame).
+// (where its match ended, or NAT_FAILED; NAT_FAILED also where the parse is not recovering) the frame's (riFrame).
 // A kept frame that examined tokens past where it ended (x - 1 > its end) tried a longer match that
 // failed inside the native code (`f(a, b`: the frame matched `f`, its call failed at the end of
 // input): its farthest examined token is a failure of the attempt (riKept), as an interpreted frame
@@ -1758,9 +1759,10 @@ const riNat = method('riNat', [['r', 'int'], ['bp', 'int']], ['int'], [
   ...ST_ALL.map((st) => let_(`st${st}`, call('enSt', n(st)))),
   ...natCall,
   if_(and(v('ok'), not(call('riBarIn', v('start'), add(v('x'), n(2))))), [run('riKept', v('x')), run('enUnmark', v('k')), ret(n(NAT_KEPT))]),
+  let_('e', call('enPos')),
   undo('k'),
   ...ST_ALL.map((st) => run('enSetSt', n(st), v(`st${st}`))),
-  if_(v('ok'), [ret(n(NAT_MATCHED))]),
+  if_(v('ok'), [ret(v('e'))]),
   ret(n(NAT_FAILED)),
 ]);
 // The native call again, kept whatever its window (riFrame's strict outcome). What it read past its
@@ -1777,12 +1779,13 @@ const riNatKeep = method('riNatKeep', [['r', 'int'], ['bp', 'int']], ['bool'], [
 // same state, so a deeper chain is a repair's recursion).
 // An interpreted frame of rule r (record rec: an rd rule, or a Pratt rule at minBp), whose native
 // call (rule r natively, or at bp nb >= 0) had the outcome nat (riNat).
-// A recovering frame that keeps no repair has the strict outcome, which is the native one. Where
-// no repair was made while it ran, the interpretation is the strict parse (every choice in it was
-// decided by strict outcomes). Where repairs were made and none is kept, a dropped one (in a
-// candidate that lost, or a continuation that failed after it) may have decided a choice the
-// strict parse decides otherwise: then, where it matched or nat says the native call matched, the
-// frame is undone and the native call is its outcome (riNatKeep; a failure where it failed). `foo⏎(a) => a;`: in the attempt barred at `=>` the call's argument took `a )` with
+// A recovering frame that keeps no repair has the strict outcome, which is the native one: it
+// matches where the native call matched, ending where it ended. Where no repair was made while it
+// ran, the interpretation is the strict parse (every choice in it was decided by strict outcomes).
+// Where repairs were made and none is kept, a dropped one (in a candidate that lost, or a
+// continuation that failed after it) may have decided a choice the strict parse decides otherwise:
+// then, where its outcome is not the native one (matched or not, or another end), the frame is
+// undone and the native call is its outcome (riNatKeep; a failure where it failed). `foo⏎(a) => a;`: in the attempt barred at `=>` the call's argument took `a )` with
 // `)` skipped, the call then failed at `;`, the Pratt loop ended at `foo`, and ASI before `(` ended
 // the statement there: a parse of the rejected text with no repair, a reading no strict parse has.
 const ownA = (whole: boolean): Expr[] => (whole ? [v('own')] : []);
@@ -1808,11 +1811,14 @@ const riFrameOf = (whole: boolean): Fn => { const frame = frameOf(whole); return
   let_('k', call('enMark')),
   let_('ok', frame, 'bool'),
   run('enRmSet', n(RM_SP), v('sp')), run('enRmSet', n(RM_SD), v('sd')),
-  if_(and(ne(rm(RM_FIRED), v('f0')), or(v('ok'), eq(v('nat'), n(NAT_MATCHED))), eq(call('riRepN', v('len0'), call('enRmLen')), n(0))), [
+  // (where it ends where the native call did, its tree is kept: the verdict and the extent are the strict ones)
+  let_('diff', fls, 'bool'),
+  if_(v('ok'), [set('diff', or(lt(v('nat'), n(0)), ne(call('enPos'), v('nat'))))], [set('diff', ge(v('nat'), n(0)))]),
+  if_(and(v('diff'), ne(rm(RM_FIRED), v('f0')), eq(call('riRepN', v('len0'), call('enRmLen')), n(0))), [
     undo('k'),
     ...ST_ALL.map((st) => run('enSetSt', n(st), v(`st${st}`))),
     set('ok', fls),
-    if_(eq(v('nat'), n(NAT_MATCHED)), [set('ok', call('riNatKeep', v('r'), v('nb')))]),
+    if_(ge(v('nat'), n(0)), [set('ok', call('riNatKeep', v('r'), v('nb')))]),
   ], [run('enUnmark', v('k'))]),
   ret(v('ok')),
 ]); };
