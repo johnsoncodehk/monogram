@@ -12,7 +12,7 @@
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { candMemoSites, type CandMemoSites, hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasAltShares, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasAltShares, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { emitCandMemoFamily } from '../ir/candmemo-family.ts';
@@ -1833,7 +1833,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     // tail and capped flag; failing, no node and the frame's empty state.
     commitLeaf: (i, conds) => commitGo(conds, `{ save := p.pos; sb := len(p.scratch); p.${goLib('pushLeaf')}(uint8(t.Kid), uint32(p.pos)); p.pos++; n := p.finish(${rid}, sb, int(t.Off), save); p.form = ${T.fm(i)}; p.tail = false; return n }`, fail, true),
     commitSeq: (i, conds, cond, tail, capped, undo, nullable, site) => commitGo(conds, commitBodyGo('engine', cond, undo ? UNDO_GO : null, nullable, finGo(rid), (n) => (T.fm(i) === '0' ? `return p.${goLib('nudOk')}(${n}, ${tail}, ${capGo(capped)})` : `return p.${goLib('nudOkF')}(${n}, ${T.fm(i)}, ${tail}, ${capGo(capped)})`), site), fail),
-    commitPrefix: (_i, conds) => commitGo(conds, `if pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)} {
+    commitPrefix: (_i, conds) => commitGo(conds, `if pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)}${preCapGo(r)} {
 \t\tsave := p.pos; sb := len(p.scratch); nb := len(p.nodes); kb := len(p.kids)
 \t\tp.${goLib('pushLeaf')}(${ttIdOf(ar, '$operator')}, uint32(p.pos)); p.pos++
 ${lvDeclGo('engine', r.lv?.prefix, 'operand', 'int32', (a) => `p.bp_${r.name}(${a})`, 'pbp.rbp')}
@@ -1859,7 +1859,7 @@ ${w === null ? '' : '\t\tp.ctx = _c\n'}\t\tif node >= 0 && ${beatsGo(d, 'p.pos',
       T.fm(i) === '0' ? `return p.${goLib('nudOk')}(p.finish(${rid}, sb, p.offAt(save), save), ${tail}, ${capGo(capped)})` : `return p.${goLib('nudOkF')}(p.finish(${rid}, sb, p.offAt(save), save), ${T.fm(i)}, ${tail}, ${capGo(capped)})`, fail()),
     // An operand that parses but is not the target the operator requires fails the whole Pratt
     // call, whatever another arm matched.
-    nudPrefix: (i) => `\tif pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)} {
+    nudPrefix: (i) => `\tif pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)}${preCapGo(r)} {
 \t\tp.${goLib('pushLeaf')}(${ttIdOf(ar, '$operator')}, uint32(p.pos)); p.pos++
 ${lvDeclGo('engine', r.lv?.prefix, 'operand', 'int32', (a) => `p.bp_${r.name}(${a})`, 'pbp.rbp')}
 \t\tif operand >= 0 && pbp.tgt && ${T.lf('p.form')} != 0 { p.back(save); ${lost}; p.capped = false; return -1 }
@@ -1939,6 +1939,8 @@ ${B.nudClose}
  *  map[uint16] would hash on every LED iteration and every prefix NUD. */
 /** The test that keeps a gated prefix operator (`await`, PrattRule.prefix's `when`) one only where
  *  the context word passes, after the table found t to be a prefix operator ('' when none is gated). */
+// A prefix operator's level cap (parser-ir prefixCapTest), after its lookup.
+const preCapGo = (r: PrattRule): string => { const c = prefixCapTest(r, 'minBp', 'pbp.rbp'); return c === '' ? '' : ` && ${c}`; };
 function preGateGo(r: PrattRule, ids: LexIdPlan): string {
   return prattOpTables(r, ids).pre.filter((p) => p.when !== undefined).map((p) => ` && !(t.Lid == ${p.lid} && p.ctx&${p.when!.mask} != ${p.when!.val})`).join('');
 }
@@ -2848,7 +2850,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan,
     ...B,
     commitLeaf: (i, conds) => commitGo(conds, `{ save := p.pos; sb := len(p.scratch); p.${goLib('pushLeafW')}(uint16(t.Kid), uint32(p.pos), t.Off, t.End); p.pos++; n := p.finishW(${rid}, sb, int(t.Off), save); p.form = ${T.fm(i)}; p.tail = false; return n, true }`, fail, true),
     commitSeq: (i, conds, cond, tail, capped, undo, nullable, site) => commitGo(conds, commitBodyGo(recv, cond, undo ? undoGoWc(recv) : null, nullable, (sb, save) => `p.finishW(${rid}, ${sb}, p.offAt(${save}), ${save})`, (n) => (T.fm(i) === '0' ? `return p.${goLibAs('nudOkW', 'nudOk')}(${n}, ${tail}, ${capGo(capped)})` : `return p.${goLibAs('nudOkFW', 'nudOkF')}(${n}, ${T.fm(i)}, ${tail}, ${capGo(capped)})`), site), fail),
-    commitPrefix: (_i, conds) => commitGo(conds, `if pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)} {
+    commitPrefix: (_i, conds) => commitGo(conds, `if pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)}${preCapGo(r)} {
 \t\tsave := p.pos; sb := len(p.scratch); ${arenaCkpt()}
 \t\tp.${goLib('pushLeafW')}(${ttIdOf(ar, '$operator')}, uint32(p.pos), t.Off, t.End); p.pos++
 ${lvDeclGo(recv, r.lv?.prefix, 'operand, ook', '(spanned, bool)', (a) => `p.bpW_${r.name}(${a})`, 'pbp.rbp')}
@@ -2872,7 +2874,7 @@ ${w === null ? '' : '\t\tp.ctx = _c\n'}\t\tif ok && ${beatsGo(d, 'p.pos', i)} { 
     nudSeq: (i, cond, tail, capped, site) => candGo(recv, d, i, cond, `best = p.finishW(${rid}, sb, p.offAt(save), save); ${won(i, T.fm(i), tail, capGo(capped))}`, lost, site),
     nudCut: (i, cond, tail, capped, site) => cutCandGo(recv, d, i, cond, `best = p.finishW(${rid}, sb, p.offAt(save), save); ${won(i, T.fm(i), tail, capGo(capped))}`, lost, site,
       T.fm(i) === '0' ? `return p.${goLibAs('nudOkW', 'nudOk')}(p.finishW(${rid}, sb, p.offAt(save), save), ${tail}, ${capGo(capped)})` : `return p.${goLibAs('nudOkFW', 'nudOkF')}(p.finishW(${rid}, sb, p.offAt(save), save), ${T.fm(i)}, ${tail}, ${capGo(capped)})`, fail()),
-    nudPrefix: (i) => `\tif pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)} {
+    nudPrefix: (i) => `\tif pbp := pre_${r.name}[t.Lid]; pbp.ok${preGateGo(r, ids)}${preCapGo(r)} {
 \t\tp.${goLib('pushLeafW')}(${ttIdOf(ar, '$operator')}, uint32(p.pos), t.Off, t.End); p.pos++
 ${lvDeclGo(recv, r.lv?.prefix, 'operand, ook', '(spanned, bool)', (a) => `p.bpW_${r.name}(${a})`, 'pbp.rbp')}
 \t\tif ook && pbp.tgt && ${T.lf('p.form')} != 0 { p.back(save); ${lost}; p.capped = false; return spanned{}, false }

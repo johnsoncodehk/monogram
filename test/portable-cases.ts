@@ -89,6 +89,16 @@ const NO_IN_HEADS = {
   jsLhsLeft: [
     'for (x[() => { a in b; }] in c);', 'for (x[function () { return a in b; }] in c);',
     'for (x[(a in b)].y in c);', 'for (x[`${a in b}`] of c);',
+    // a prefix operator inside a member's object or under a name `await` (no operator outside [Await])
+    'for ((!x).y in z);', 'for ((typeof x)[0] of y);', 'function f() { for (await of y); }', 'function f() { for (await.x in y); }',
+  ],
+  // A left side that begins with a prefix operator: a UnaryExpression / UpdateExpression, no
+  // LeftHandSideExpression, so JavaScript has no derivation (a level read refuses the prefix
+  // operators: grammar-analysis levelCaps); tsc's parser reads an expression there (TypeScript accepts).
+  prefixLeft: [
+    'for (!x in y);', 'for (~x of y);', 'for (+x in y);', 'for (-x of y);', 'for (typeof x in y);', 'for (void x of y);',
+    'for (delete x.y in z);', 'for (++x of y);', 'for (--x in y);', 'async function f() { for (await x of y); }',
+    'async function f() { for await (await x of y); }',
   ],
   jsNonLhsLeft: ['for (a = x in b) c;', 'for (a = x + y in b) c;', 'for (a + b in x);', 'for (a = b ? x in c : y in d) e;', 'for (a ? b : c in d);', 'for (x => x in y);', 'for (x++ of y);', 'for (x-- in y);'],
   reject: ['for (var a = b in c;;);', 'for (var a = b in c in d;;);', 'for (var a = b, c = d in e;;);'],
@@ -1135,7 +1145,7 @@ export const CASES: Case[] = [
       'function f() { return x\n++\n++\ny; }', 'f()\n++\n++\ny;', 'a[0]\n--\n--y;', '{ x\n++\n++\ny }',
       'x\n++;', 'x\n--', '(x\n++);', 'a = [x\n++];', 'x\n++\n-y;', 'x\n++\ny++;', 'x\n++ ++y;', 'class C { p = x\n++ }', 'class C { p = x\n++\ny }',
       'for (a = (x in b)) c;',
-      'new a?.b;', ...CAP_PROPAGATION.reject, ...NO_IN_HEADS.reject, ...NO_IN_HEADS.nonLhsLeft, ...NO_IN_HEADS.jsNonLhsLeft, ...FOR_HEADS.reject, ...RESERVED_EXPRS.reject, ...CALL_ARGS.reject, ...EXPORT_DECLS.reject,
+      'new a?.b;', ...CAP_PROPAGATION.reject, ...NO_IN_HEADS.reject, ...NO_IN_HEADS.nonLhsLeft, ...NO_IN_HEADS.jsNonLhsLeft, ...NO_IN_HEADS.prefixLeft, ...FOR_HEADS.reject, ...RESERVED_EXPRS.reject, ...CALL_ARGS.reject, ...EXPORT_DECLS.reject,
       ...CTX_CASES.javascript.reject, ...TEMPLATE_STEPS.js.reject, ...TEMPLATE_HOLES.js.reject, ...TEMPLATE_ESCAPES.js.reject,
       // An assignment / update operand (prefix ++/-- included) without a LeftHandSideExpression's shape has no parse.
       'a + b = c;', 'a++ = 1;', '-a = 1;', '++ -x;', '++x++;', '++ ++x;',
@@ -1161,7 +1171,7 @@ export const CASES: Case[] = [
     // agnostic emitter (types, generics, interfaces, enums, assertions, variance). ASCII.
     grammar: 'typescript', path: '../typescript.ts',
     accept: [
-      'let x = f<A<B>>(c);', 'let x = f<T>;', ...CAP_PROPAGATION.accept, ...NO_IN_HEADS.accept, ...FOR_HEADS.accept, ...RESERVED_EXPRS.accept, ...CALL_ARGS.accept, ...EXPORT_DECLS.accept, 'for (let a: T of b); for (var a: T in b); for (var a: T = 1;;);', ...REBIND.ts.accept,
+      'let x = f<A<B>>(c);', 'let x = f<T>;', ...CAP_PROPAGATION.accept, ...NO_IN_HEADS.accept, ...NO_IN_HEADS.prefixLeft, ...FOR_HEADS.accept, ...RESERVED_EXPRS.accept, ...CALL_ARGS.accept, ...EXPORT_DECLS.accept, 'for (let a: T of b); for (var a: T in b); for (var a: T = 1;;);', ...REBIND.ts.accept,
       ...SWITCH_AND_CHAIN.accept, ...SWITCH_AND_CHAIN.tsAccept, ...TS_IMPORT_EXPRS.accept, ...RESTRICTED_FORMS.accept,
       'export default /re/.test(x);', 'export default /=/;', 'switch (a) { default: /re/.test(x); }',
       // ... but as a member name a keyword is a value and a `/` after it divides, as after a private name
