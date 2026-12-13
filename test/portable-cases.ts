@@ -1540,6 +1540,8 @@ export const CASES: Case[] = [
       'x = <a>{...b}{}</a>;',
       // a parenthesis that is no parameter list, or an element, then `{`: no arrow (tsc alike)
       '(a.b)\n{}', 'a + (b)\n{}', 'x = async\n(a)\n{}', 'x = <T>(a)</T>\n{}',
+      // a decorator's name ends an operand: its `<` opens type arguments, no element (tsc alike)
+      '@a<T>() class C {}', '@a!<T>() class C {}', 'class C { @a<T>() m() {} }',
     ],
     reject: [
       // a parameter list then `{` commits to an arrow: '=>' expected (tsc's parser, TSX)
@@ -1548,7 +1550,8 @@ export const CASES: Case[] = [
       // lexer errors: at the last character, inside a template hole inside an element hole, inside
       // an undecided type-parameter signature, and inside one nested in another (the outer's verdict)
       'x = <a/>;#', 'x = <a>{`${<b>{`${"}`}</b>}`}</a>;', 'f = <T,>(x: #', 'f = <T,>(x: <U,>(#', 'f = <T,>(x: <U,>(y: `${#',
-      'x = <a>{...}</a>;', 'x = <a>{... /* c */}</a>;', 'x = <>{...}</>;'],
+      'x = <a>{...}</a>;', 'x = <a>{... /* c */}</a>;', 'x = <>{...}</>;',
+      '@a<T> class C {}'],
   },
   {
     grammar: 'javascriptreact', path: '../javascriptreact.ts',
