@@ -10,4 +10,4 @@
 import typescript from './typescript.ts';
 import { withJsx } from './javascriptreact.ts';
 
-export default withJsx(typescript, { name: 'typescriptreact', scopeName: 'source.tsx' });
+export default withJsx(typescript, { name: 'typescriptreact', scopeName: 'source.tsx', spreadOperand: 'Expression' });

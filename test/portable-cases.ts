@@ -1557,6 +1557,11 @@ export const CASES: Case[] = [
       'x = <a>{...b}{}</a>;',
       // a parenthesis that is no parameter list, or an element, then `{`: no arrow (tsc alike)
       '(a.b)\n{}', 'a + (b)\n{}', 'x = async\n(a)\n{}', 'x = <T>(a)</T>\n{}',
+      // a decorator's name ends an operand: its `<` opens type arguments, no element (tsc alike)
+      '@a<T>() class C {}', '@a!<T>() class C {}', 'class C { @a<T>() m() {} }',
+      // every hole reads an Expression, a comma list (tsc's parseExpression): child, spread child,
+      // attribute value, spread attribute
+      'x = <a>{b, c}</a>;', 'x = <a>{...b, c}</a>;', 'x = <a b={c, d} />;', 'x = <a {...b, c} />;',
     ],
     reject: [
       // a parameter list then `{` commits to an arrow: '=>' expected (tsc's parser, TSX)
@@ -1565,7 +1570,8 @@ export const CASES: Case[] = [
       // lexer errors: at the last character, inside a template hole inside an element hole, inside
       // an undecided type-parameter signature, and inside one nested in another (the outer's verdict)
       'x = <a/>;#', 'x = <a>{`${<b>{`${"}`}</b>}`}</a>;', 'f = <T,>(x: #', 'f = <T,>(x: <U,>(#', 'f = <T,>(x: <U,>(y: `${#',
-      'x = <a>{...}</a>;', 'x = <a>{... /* c */}</a>;', 'x = <>{...}</>;'],
+      'x = <a>{...}</a>;', 'x = <a>{... /* c */}</a>;', 'x = <>{...}</>;',
+      'x = <a>{b,}</a>;', 'x = <a>{, b}</a>;', 'x = <a>{b, ...c}</a>;', 'x = <a b={c,} />;', '@a<T> class C {}'],
   },
   {
     grammar: 'javascriptreact', path: '../javascriptreact.ts',
@@ -1579,8 +1585,13 @@ export const CASES: Case[] = [
       'x = <a>{b}if{c}</a>;', 'x = <a><b>{c};</b>)</a>;', 'x = <a>,</a>, 1;',
       'x = <a x=<b/> />;', 'x = <a x=<></> y="1"/>;', 'x = <a x=<b y=<c/>>t</b>>u</a>;',
       'x = <a>{...b}{}</a>;',
+      // a child or attribute-value container reads an Expression, a comma list (acorn-jsx's parseExpression)
+      'x = <a>{b, c}</a>;', 'x = <a b={c, d} />;',
     ],
-    reject: ['x = <a b.c="1" />;', 'x = <a x=<b />;', 'x = <a>}</a>;', 'x = <a>;', 'x = </a>;', 'f = <T,>(x) => x;', 'x = <a>=></a>;', 'x = <a>as</a> as T;',
+    reject: [
+      // a spread child or attribute takes one AssignmentExpression (JSXSpreadChild; acorn-jsx's spread attribute)
+      'x = <a>{...b, c}</a>;', 'x = <a {...b, c} />;', 'x = <a>{b,}</a>;', 'x = <a>{b, ...c}</a>;',
+      'x = <a b.c="1" />;', 'x = <a x=<b />;', 'x = <a>}</a>;', 'x = <a>;', 'x = </a>;', 'f = <T,>(x) => x;', 'x = <a>=></a>;', 'x = <a>as</a> as T;',
       'x = <a/>;#', 'x = <a>{`${<b>{`${"}`}</b>}`}</a>;', 'x = <a b={`${#`}/>;',
       'x = <a>{...}</a>;', 'x = <a>{... /* c */}</a>;', 'x = <>{...}</>;'],
   },
