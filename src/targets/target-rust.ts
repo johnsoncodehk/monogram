@@ -5417,4 +5417,4 @@ ${opts.recovery ? RS_BATCH_TOTAL + RS_BATCH_TOTAL_EDIT + RS_BATCH_INTERP : ''}${
 }
 
 // A prefix operator's level cap (parser-ir prefixCapTest): the lookup's match kept only below it.
-function preCapRs(r: PrattRule): string { const c = prefixCapTest(r, 'min_bp', 'p.0'); return c === '' ? '' : `.filter(|p| ${c})`; }
+function preCapRs(r: PrattRule): string { const c = prefixCapTest(r, 'min_bp', 'p.0'); return c === '' ? '' : `.filter(|${c.includes('p.0') ? 'p' : '_'}| ${c})`; }
