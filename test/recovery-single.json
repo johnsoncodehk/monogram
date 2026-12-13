@@ -397,6 +397,7 @@
   "static a = `\\0${b}`;",
   "static x = `a${b}c${d}` / e / f;",
   "super f(class extends (a) {});",
+  "switch () { case 0: default: }",
   "tag: `\\8${b}`;",
   "tag`${b}\\u${c}`: ;",
   "tag`${b}\\x1${c}`return ;",
