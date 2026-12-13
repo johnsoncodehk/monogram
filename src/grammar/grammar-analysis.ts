@@ -14,7 +14,7 @@
 // loops independent so it remains a genuine oracle for the emitter's loops — an oracle sharing
 // the suspect machinery could not catch bugs in it.
 import { markupOf, type CodeElementRegion } from './markup-view.ts';
-import { ZERO_WIDTH_MARKERS, ctxObserves, isZeroWidthMarker, notStaticBody, whenTest } from './grammar-utils.ts';
+import { ZERO_WIDTH_MARKERS, ctxObserves, isKeywordLiteral, isZeroWidthMarker, notStaticBody, whenTest } from './grammar-utils.ts';
 import type { ElementRegion, Grammar, RuleExpr, RuleDecl, TokenDecl } from './types.ts';
 import { tokenPatternFirstCharSet } from './token-pattern.ts';
 import { info as patternInfoOf } from './lex-match-plan.ts';
@@ -1422,4 +1422,23 @@ export function directivesOf(grammar: Grammar, region: CodeElementRegion): Direc
     for (const a of altsOf(rules.get(name)!.body)) for (const q of a) if (q.type === 'quantifier') item(q.body, name);
   }
   return out;
+}
+
+// ── Slash forms (parser-directed regex / division) ──
+// The regex token (flag `regex`) and the punctuation literals that begin where it begins (`/`,
+// `/=`): the two forms the lexer gives the same text in, chosen by its context rule
+// (`regexContext`, prevIsValue). The rule is a guess from the token before; the parser knows
+// which form it reads (tsc's reScanSlashToken): a reference to the regex token reads a slash
+// literal there as the regex, and a slash literal or an operator read where the regex token stands
+// reads it as the literal. Every engine re-lexes the token in the form its reader demands. Null:
+// no regex token, or none of the literals begins where it does.
+export type SlashForms = { regex: string; lits: readonly string[] };
+export function slashFormsOf(grammar: Pick<Grammar, 'tokens'>, literals: Iterable<string>): SlashForms | null {
+  const rx = grammar.tokens.filter((t) => t.flags.includes('regex'));
+  if (rx.length === 0) return null;
+  if (rx.length > 1) throw new Error(`slash forms: ${rx.length} regex tokens (${rx.map((t) => t.name).join(', ')}); a grammar has at most one`);
+  const first = tokenPatternFirstCharSet(rx[0]);
+  if (first === null || first.nonAscii) throw new Error(`slash forms: the regex token ${rx[0].name} must begin with ASCII characters`);
+  const lits = [...new Set(literals)].filter((l) => l.length > 0 && !isKeywordLiteral(l) && first.ascii.has(l.charCodeAt(0))).sort();
+  return lits.length === 0 ? null : { regex: rx[0].name, lits };
 }
