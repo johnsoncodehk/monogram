@@ -3780,8 +3780,8 @@ ${[...ones, ...wides].join('\n')}
     find: (cx, s, i, lit) => cx.atom(`lexFind(${s.c}, ${i.c}, ${JSON.stringify(lit)})`, 'int', 'int'),
     findAny: (cx, s, i, stops) => cx.atom(`${findAnyName(stops)}(${s.c}, ${i.c})`, 'int', 'int'),
     cat: (cx, parts) => ({ ...cx.atom(parts.map((r) => goWrap(r, 7)).join(' + '), 'str', 'str'), prec: 6 }),
-    // The decoded table is a field of the recovery engine, decoded when a run starts: a package-level
-    // table decoded on first use would need sync.Once, and the default module imports no "sync".
+    // The decoded table is a field of the recovery engine, set when a run starts from the table decoded
+    // once per process (intTable).
     tab: (cx, name, i) => cx.atom(`rv.tab${name}[${i.c}]`, 'int', 'int'),
   },
   stmt: {
@@ -3811,7 +3811,16 @@ ${[...ones, ...wides].join('\n')}
       '}',
     ].join('\n'),
   },
-  intTable: (name, packed) => `const tabS${name} = ${JSON.stringify(packed)}`,
+  // The packed table and its decoding at the first use, once per process as the TS and Rust targets do
+  // (sync.Once: documents may be parsed on several goroutines; "fmt" and "strings" link "sync" already).
+  intTable: (name, packed) => `const tabS${name} = ${JSON.stringify(packed)}
+var tabOnce${name} sync.Once
+var tabD${name} []int
+// tab${name}Decoded is tabS${name} decoded, once per process.
+func tab${name}Decoded() []int {
+\ttabOnce${name}.Do(func() { tabD${name} = unpackInts(tabS${name}) })
+\treturn tabD${name}
+}`,
   relex: {
     index: 'int',
     expr: {
@@ -4045,7 +4054,7 @@ type ${RV} struct {
 func newRecov${NT}(p *${PT}) *${RV} {
 	rm := make([]int, ${RM_DIAGS}, ${RM_DIAGS} + 64)
 	rm[${RM_FAIL}], rm[${RM_PROBE}], rm[${RM_SP}] = -1, -1, -1
-	return &${RV}{p: p, rm: rm, tabrt: unpackInts(tabSrt)}
+	return &${RV}{p: p, rm: rm, tabrt: tabrtDecoded()}
 }
 func (rv *${RV}) enPos() int { return rv.p.pos }
 func (rv *${RV}) enSetPos(q int) { rv.p.pos = q }
@@ -4791,7 +4800,7 @@ package parser
 import (
 \t"fmt"
 ${lexText.includes('bits.') ? '\t"math/bits"\n' : ''}\t"strings"
-\t"unicode/utf8"
+${recovery.includes('sync.') ? '\t"sync"\n' : ''}\t"unicode/utf8"
 )
 
 // Slim hot-path token (kind/text via kindStr / src[Off:End]).
