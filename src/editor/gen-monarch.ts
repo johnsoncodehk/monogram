@@ -9,7 +9,7 @@ import { highlightFacts, type TypeContext } from './highlight-facts.ts';
 import type { HighlighterRefusal } from './define-highlighter.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { info as patternInfo, type CSet } from '../grammar/lex-match-plan.ts';
-import { collectLiterals, escapeRegex, isKeywordLiteral } from '../grammar/grammar-utils.ts';
+import { collectLiterals, escapeRegex, isKeywordLiteral, punctRegexOf } from '../grammar/grammar-utils.ts';
 import {
   caseFoldLiteralSource,
   tokenEscapePatternSource,
@@ -365,6 +365,8 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
   // ── Symbolic literals → Monarch token (scope override wins; else operator if
   //    in the prec table, else structural delimiter) ──
   const symbolicLiterals = [...allLiterals].filter(l => !isKeywordLiteral(l));
+  // a literal as the lexer forms it (its declared lookahead, Grammar.punctNotBefore)
+  const litRe = punctRegexOf(grammar, symbolicLiterals);
   const symbolToken = new Map<string, string>();
   for (const lit of symbolicLiterals) {
     const scope = scopeOverrides.get(lit)?.[0];
@@ -873,7 +875,7 @@ function generateTokenMonarch(grammar: Grammar): MonarchLanguage {
       const sorted = [...lits].sort((a, b) => b.length - a.length);
       const alt = sorted.map((l) => {
         const rest = later.filter((m) => m.length > l.length && m.startsWith(l)).map((m) => escapeRegex(m.slice(l.length)));
-        return escapeRegex(l) + (rest.length ? `(?!${rest.join('|')})` : '');
+        return litRe(l) + (rest.length ? `(?!${rest.join('|')})` : '');
       });
       rules.push([alt.join('|'), modeFlip ? toExpr(tok) : tok]);
     }

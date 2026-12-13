@@ -1044,8 +1044,9 @@ function lexer(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, recovery:
     const b = braceSteps.get(p);
     return b ? `if k := len(templateStack) - 1; k >= 0 && ${b.kinds.length === 2 ? 'templateStack[k]&2 == 0' : `templateStack[k]&3 == ${b.kinds[0]}`} { templateStack[k] ${b.delta > 0 ? '+=' : '-='} ${Math.abs(b.delta)} }; ` : '';
   };
+  const notBefore = (p: string): string => { const c = shared.punctNotBefore(ir, p, 'src', `pos+${tlen(p)}`); return c ? ` && !${c}` : ''; };
   const punctLine = (p: string) =>
-    `\t\tif strings.HasPrefix(src[pos:], ${J(p)}) { ${braceStep(p)}${pushPunct(p)}; pos += ${tlen(p)}; continue }`;
+    `\t\tif strings.HasPrefix(src[pos:], ${J(p)})${notBefore(p)} { ${braceStep(p)}${pushPunct(p)}; pos += ${tlen(p)}; continue }`;
   const { codes: lexCodes, firsts: lexFirsts } = buildLexCandidates(ir, shared, stateful, ids, rx?.regexToken, punctLine, recovery);
   const goBoolArr = (name: string, flags: boolean[]) =>
     `var ${name} = []bool{${flags.map((b) => (b ? 'true' : 'false')).join(', ')}}`;

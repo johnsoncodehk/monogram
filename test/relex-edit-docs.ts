@@ -34,6 +34,10 @@ export const LOOK_EDIT_DOCS: { doc: string; ins: string[] }[] = [
   { doc: 'a = 0', ins: ['xF', 'x', 'F', 'n'] },
   { doc: 'a = 1', ins: ['e+5', 'e5', 'e+'] },
   { doc: 'x = a\\u0041;', ins: ['b', '{', '}', '\\', 'u'] },
+  // `?` decided by the failed `?.` before a digit (it read the digit, its end + 1): deleting or
+  // replacing the digit makes `?.` one token again, inserting one after `?.` splits it.
+  { doc: 'x = a ?.5 : b;', ins: ['5', 'b', '.', '?'] },
+  { doc: 'x = a?.b;', ins: ['5', '.'] },
   { doc: 'x = y /* c', ins: ['*/', '*', '/'] },
   { doc: 'x = y / 2; /* c\nz', ins: ['*/', '/'] },
   // A document that does not lex (an unterminated template): a Doc exists for it all the same,

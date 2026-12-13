@@ -74,6 +74,10 @@ const cases: Case[] = [
   { label: 'a / after the property ?.new is division', scope: 'source.ts', lines: ['x = o?.new / 2 / y'],
     checks: [{ line: 0, text: '/', scope: 'keyword.operator.arithmetic' },
              { line: 0, text: '/', scope: 'string.regexp', absent: true }] },
+  // OptionalChainingPunctuator is `?.` [lookahead ∉ DecimalDigit] (Grammar.punctNotBefore): before a
+  // digit the lexer reads the conditional's `?` and the number `.5`, and so must the highlighter.
+  ...['source.ts', 'source.js.jsx'].map((scope) => ({ label: `${scope}: \`a ?.5 : b\` is a conditional and .5`, scope, lines: ['x = a ?.5 : b'],
+    checks: [{ line: 0, text: '.5', scope: 'constant.numeric' }, { line: 0, text: '?', scope: 'accessor.optional', absent: true }] })),
   { label: 'new /re/ is a regex (a MemberExpression callee)', scope: 'source.ts', lines: ['x = new /re/g()'],
     checks: [{ line: 0, text: 're', scope: 'string.regexp' }] },
   { label: 'return /re/ is a regex', scope: 'source.ts', lines: ['return /re/.test(s)'],

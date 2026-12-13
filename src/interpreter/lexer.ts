@@ -17,7 +17,7 @@
 // group. test/lexer-verify.ts gates the output against the golden token streams.
 import { markupOf, codeRegionOf, rootRawTextOf, attributeAssignOf, attributeValueTexts, innerTagTokenPlan, inertPlanOf, type CodeElementRegion, type InertPlan } from '../grammar/markup-view.ts';
 import type { Grammar, ElementRegion, IndentConfig, NewlineConfig, TokenDecl, TokenPattern } from '../grammar/types.ts';
-import { collectLiterals, gtComposites, isKeywordLiteral } from '../grammar/grammar-utils.ts';
+import { collectLiterals, gtComposites, isKeywordLiteral, punctNotBeforeOf } from '../grammar/grammar-utils.ts';
 import { type Directives, directivesOf, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
 import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { type CSet, info as patternInfo, oneChar, union } from '../grammar/lex-match-plan.ts';
@@ -47,6 +47,8 @@ export interface LexSpec {
   literals: string[];
   // Literals the lexer never forms (they keep their ids): the parser composes them (gtComposites).
   composed?: string[];
+  // Punctuators not formed before a unit of a class (Grammar.punctNotBefore, read by punctNotBeforeOf).
+  punctNotBefore?: Readonly<Record<string, TokenPattern>>;
   elements?: ElementRegion | null;
   // How code enters an element region (derived: grammar-analysis.ts tagOpenOnlyOpensTags):
   // 'always' = every `tagOpen` in code opens an element; ABSENT = only one where an operand
@@ -77,6 +79,7 @@ export function lexSpecOf(grammar: Grammar): LexSpec {
   if (root) rootRawTextOf(grammar);  // the root's own raw list, checked
   const region = root ? undefined : codeRegionOf(grammar);
   return { tokens: grammar.tokens, literals: [...lits], composed: gtComposites(grammar),
+    ...(grammar.punctNotBefore ? { punctNotBefore: grammar.punctNotBefore } : {}),
     ...(grammar.elements && tagOpenInTag(grammar, grammar.elements) ? { elementTagOpenInTag: true as const } : {}),
     ...(grammar.elements && tagBlankOf(grammar, grammar.elements) ? { elementTagBlank: tagBlankOf(grammar, grammar.elements)! } : {}),
     ...(grammar.elements && textStopInRun(grammar, grammar.elements) ? { elementTextStopInRun: true as const } : {}),
@@ -261,6 +264,7 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     if (!punctByFirstCc.has(cc)) punctByFirstCc.set(cc, []);
     punctByFirstCc.get(cc)!.push(lit);
   }
+  const punctNotBefore = punctNotBeforeOf(spec, punctLiterals);
 
   const identTokenName = spec.tokens.find(t => t.identifier)?.name;
   const prefixedIdent = spec.tokens
@@ -1107,6 +1111,9 @@ function emitLexer(spec: LexSpec, st: LexerSymtab): { code: string; stateful: bo
     for (const lit of ps) {
       const conds = [];
       for (let i = 1; i < lit.length; i++) conds.push(`source.charCodeAt(pos + ${i}) === ${lit.charCodeAt(i)}`);
+      // a declared lookahead: not formed before a unit of its class (NaN past the end is in none)
+      const notBefore = punctNotBefore.get(lit);
+      if (notBefore) conds.push(`!(${notBefore.map(([a, b]) => (a === b ? `lxNb === ${a}` : `(lxNb >= ${a} && lxNb <= ${b})`)).join(' || ')})`.replace(/lxNb/g, `source.charCodeAt(pos + ${lit.length})`));
       if (conds.length > 0) {
         emit(`${ind}if (${conds.join(' && ')}) {`);
         emitPunct(lit, ind + '  ');
