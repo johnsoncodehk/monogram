@@ -71,7 +71,9 @@ const inRanges = (v: Ex, rs: CodeRange[]): Expr => any(rs.map(([lo, hi]) => (lo 
 // it). Units with the same alternatives form a class; the class with the most ASCII units is the
 // fall-through, the others are tested before it. Where the fall-through tries every alternative
 // the plain order would try before its last one, the tests save nothing on the common path, so
-// the plain alternation is kept.
+// the plain alternation is kept. A fall-through that tries no alternative is not the common path:
+// the matcher is entered where some alternative can begin (the lexer's first-unit dispatch), so
+// there the tests are kept (a Number is tried at every `.`, where its integer form cannot begin).
 function firstUnitAlts(pats: TokenPattern[], ms: string[]): Stmt[] {
   const is = pats.map(info);
   const at = (c: number): number[] => is.flatMap((i, k) => (i.nullable || i.first.some(([lo, hi]) => (c >= 128 ? hi >= 128 : lo <= c && c <= hi)) ? [k] : []));
@@ -85,7 +87,7 @@ function firstUnitAlts(pats: TokenPattern[], ms: string[]): Stmt[] {
   const ascii = (cl: { units: number[] }) => cl.units.filter((u) => u < 128).length;
   const all = [...classes.values()];
   const fall = all.reduce((a, b) => (ascii(b) > ascii(a) ? b : a));
-  if (fall.alts.length === 0 || fall.alts.length === fall.alts[fall.alts.length - 1]! + 1) return alts(ms);
+  if (fall.alts.length > 0 && fall.alts.length === fall.alts[fall.alts.length - 1]! + 1) return alts(ms);
   const pick = (ks: number[]): Stmt[] => alts(ks.map((k) => ms[k]!));
   const ranges = (units: number[]): CodeRange[] => units.reduce<CodeRange[]>((rs, u) => {
     const r = rs[rs.length - 1];

@@ -569,7 +569,7 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
     // (a lazy repeat is bounded as the regex runs it: a block comment reads nothing past its `*/`)
     Shebang: [2, 1, true], JSDoc: [Infinity, 0, true], TripleSlash: [Infinity, 1, true], LineComment: [2, 1, true],
     BlockComment: [Infinity, 0, true], Ident: [Infinity, Infinity, false], HexNumber: [Infinity, 2, false],
-    OctalNumber: [Infinity, 2, false], BinaryNumber: [Infinity, 2, false], BigInt: [Infinity, 1, true], Number: [Infinity, Infinity, false], LegacyNumber: [Infinity, Infinity, false],
+    OctalNumber: [Infinity, 2, false], BinaryNumber: [Infinity, 2, false], BigInt: [Infinity, 1, true], Number: [Infinity, 3, false], LegacyNumber: [Infinity, Infinity, false],
     String: [Infinity, Infinity, true], Template: [Infinity, 0, true], Regex: [Infinity, Infinity, false], Decorator: [Infinity, Infinity, false],
     PrivateField: [Infinity, Infinity, false],
   };
