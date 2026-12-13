@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: [portable-a, portable-b, portable-c, native, rest]
+        job: [portable-a, portable-b, portable-c, native-a, native-b, rest]
     steps:
       - uses: actions/checkout@v5
         with:

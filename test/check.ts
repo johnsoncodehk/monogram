@@ -157,18 +157,20 @@ if (QUICK_GATES.size !== GATES.filter((g) => g.quick).length) throw new Error('c
 // `cpu` column of the gate lines; a job of 4 cores finishes in about max(sum of its CPU / 4, its
 // longest gate)), and the portable-targets gates that build the same grammars' Go / Rust parsers
 // kept together, since the build cache is per runner (test/build-cache.ts).
-// Measured CPU seconds (lane jobs 49045847327 and 49048804982, cold build cache) in the comments.
+// Balanced by CPU seconds on CI (49050312081, 49050826044). A runner is one of several CPU models,
+// and the slowest seen (AMD EPYC 7763) takes about 1.5x the fastest (Xeon 6975P-C) on the same gate,
+// so a job holds no more than about 270 s of the fastest's CPU and its longest gate decides its time.
 const CI_JOBS: Record<string, string[]> = {
-  // typescriptreact's edits (150), the longest gate, with the shards that build the same grammars
-  'portable-a': ['emit-parity/portable-targets/edits-1', 'emit-parity/portable-targets/corpus-1', 'emit-parity/portable-targets/recovery-1', 'emit-parity/look-extent', 'emit-parity/portable-targets/wide-2'],
-  // typescript's and javascript's edits (116, 123), javascript's wide corpus (75), recovery-2 (75), test262 (46)
+  // typescriptreact's edits (113 s), the longest gate, with the shards that build the same grammars
+  'portable-a': ['emit-parity/portable-targets/edits-1', 'emit-parity/portable-targets/corpus-1', 'emit-parity/portable-targets/recovery-1', 'emit-parity/portable-targets/wide-2'],
+  // typescript's and javascript's edits, javascript's wide corpus, recovery-2, test262
   'portable-b': ['emit-parity/portable-targets/edits-2', 'emit-parity/portable-targets/edits-3', 'emit-parity/portable-targets/recovery-2', 'emit-parity/portable-targets/wide-1', 'conformance/test262'],
-  // the small grammars, whose Go / Rust builds corpus-2 and lists share (about 140 s each on CI 49050312081)
+  // the small grammars, whose Go / Rust builds corpus-2 and lists share
   'portable-c': ['emit-parity/portable-targets/corpus-2', 'emit-parity/portable-targets/edits-4', 'emit-parity/portable-targets/lists'],
-  // the gates that build their own Go / Rust programs (about 410 together)
-  native: ['emit-parity/shape-typed-rust', 'emit-parity/builder-reuse', 'emit-parity/parser-ir-library', 'emit-parity/alloc-work', 'emit-parity/portable-work',
-    'emit-parity/parser-ir-split', 'emit-parity/lexer-reservation', 'emit-parity/lexer-work', 'emit-parity/lex-family', 'emit-parity/emit-standalone',
-    'core/incremental-grammars', 'core/cst-text-invariant', 'conformance/shape2-oracle'],
+  // gates that build their own Go / Rust programs
+  'native-a': ['emit-parity/shape-typed-rust', 'emit-parity/builder-reuse', 'emit-parity/alloc-work', 'emit-parity/parser-ir-library', 'emit-parity/look-extent'],
+  'native-b': ['emit-parity/portable-targets/edits-small', 'core/cst-text-invariant', 'core/incremental-grammars', 'conformance/shape2-oracle', 'emit-parity/portable-work',
+    'emit-parity/emit-standalone', 'emit-parity/parser-ir-split', 'emit-parity/lexer-reservation', 'emit-parity/lexer-work', 'emit-parity/lex-family'],
 };
 const DEFAULT_JOB = 'rest';
 // the type check of the whole project runs in this job
