@@ -38,7 +38,7 @@ import {
   Shebang, JSDoc, TripleSlash, LineComment, BlockComment,
   Ident, HexNumber, OctalNumber, BinaryNumber, BigInt_,
   Number_, String_, Template, Regex_, Decorator, PrivateField,
-  reservedWords, ctxReservedWords, notReserved, notReservedExpr, bindingIdentifier, bindingName, asi, expressionStatement, commaList, conciseBody, classHeritageArms, newTargetArms, spreadableBy, ecmaPrec, jsLedPrecs, jsScopes, jsBaseCanonical,
+  notReserved, notReservedExpr, bindingIdentifier, bindingName, asi, expressionStatement, commaList, conciseBody, classHeritageArms, newTargetArms, spreadableBy, ecmaPrecWith, jsLedPrecs, jsScopes, jsBaseCanonical,
   forBindingArms, forHeadArms, forAwaitHeadArms, forStatement,
   memberStart, memberAhead, memberWordRules, memberWord, exportDeclaration, variableDeclaration, moduleSpecifier, bracketIndex,
   jsParams, fnEqs, fnCtx, arrowBodyCtx, inCtx as inKeepCtx, noInCtx,
@@ -63,10 +63,14 @@ const TypeofRef = rule($ => [
 // expression (`@(x)`, `@this`, `@super.x`, `@import.meta`, `@new X()`, `@"s"`, `@1`, `@[a]`, `@{}`,
 // `` @`t` ``, `@/re/`, `@function () {}`, `@class {}`, `@#x`), and its tails a LeftHandSideExpression's
 // (call, typed call `<T>(args)`, non-null `!`, member, optional chain, tagged template). An operator
-// (`@!x`, `@x++`, `@a as T`), an arrow and `await` / `yield` are no LeftHandSideExpression.
+// (`@!x`, `@x++`, `@a as T`), an arrow, `await` and `yield` are no LeftHandSideExpression, nor what tsc
+// reads at a `<` there (a type assertion `@<T>x`, a JSX element `@<a/>`).
 // The Decorator token (`@a`: `@` and one name; javascript.ts) is a name head; it takes no reserved
 // word and no context word, so every other head is `@` and the expression. After the token come the
 // same tails, written out: a token read outside Expr cannot be its operand.
+// What begins a UnaryExpression and no LeftHandSideExpression: the prefix operators (`atLevel` caps only the
+// leds), and the `<` of a type assertion or a JSX element. (`await` is no operator in a decorator: prec.)
+const unaryStarts = ['!', '~', '+', '-', 'typeof', 'void', 'delete', '++', '--', '<'];
 const DecoratorExpr = rule(() => [
   [Decorator, many(alt(
     ['(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'],                          // call: (args)
@@ -77,7 +81,7 @@ const DecoratorExpr = rule(() => [
     ['?.', alt(Ident, PrivateField, ['(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'], bracketIndex(Expr, inCtx))],
     Template,                                             // tagged template: @x`…`
   ))],
-  ['@', ctx({ decorator: true }, atLevel('++', Expr))],
+  ['@', not(alt(...unaryStarts)), ctx({ decorator: true }, atLevel('++', Expr))],
 ]);
 
 // ── Types ──
@@ -567,7 +571,7 @@ const Expr = rule($ => [
   // `super = …` are all parse errors. Modeling super as a bare atom would let the generic
   // LEDs (type-arg call, optional chain, tagged template, assignment) attach and re-open
   // that whole class; further access chains off the RESULT normally (`super.x<T>()`).
-  [field('superKeyword', 'super'), alt(['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], ['.', alt(Ident, PrivateField)], when('~decorator', ...bracketIndex($, inCtx)))],
+  [field('superKeyword', 'super'), alt(['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], ['.', alt(Ident, PrivateField)], bracketIndex($, inCtx, when('~decorator')))],
   // A standalone identifier expression (IdentifierReference): never a reserved word (see
   // notReservedExpr), so `catch(x){}` with no `try`, `void ;`, `throw ;`, and a failed `super` /
   // `new` arm (`new <T>Foo()` is no `(new < T) > Foo()`) are no expression.
@@ -600,7 +604,7 @@ const Expr = rule($ => [
   // a tsc-only restriction. Any "no private in optional chain" rule, were it real, would be a
   // Static-Semantics check in a CST consumer, never a parse-level exclusion here.
   [$, field('questionDot', '?.'), alt(Ident, PrivateField, ['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], bracketIndex($, inCtx), Template, [...typeArgsInExpr(), '(', inCtx(sep(field('expr', spreadable($)), ',')), ')'])],   // optional typed call `a?.<T>(args)`
-  [$, when('~decorator', ...bracketIndex($, inCtx))],
+  [$, ...bracketIndex($, inCtx, when('~decorator'))],
   [$, sameLine, '!'],   // TS non-null assertion — RESTRICTED (no line break before `!`, like postfix ++/--); a LHS-chain tail (access can follow: `x!.y`, `x!()`)
   [$, field('question', '?'), inCtx(field('then', $)), field('colon', ':'), field('otherwise', $)],
   [$, sameLine, 'as', Type],
@@ -1274,7 +1278,9 @@ export default defineGrammar({
   },
 
   // The ECMAScript operator-precedence ladder is shared, owned by javascript.ts.
-  prec: ecmaPrec,
+  // `await` is no operator in a decorator's expression (tsc reads a LeftHandSideExpression there:
+  // `@await class C {}` is the name `await`, `async function f() { @await class C {} }` has no parse).
+  prec: ecmaPrecWith(when('~decorator', 'await')),
   // TS adds the type-rhs LEDs at the relational level (mirrors tsc: `as`/`satisfies`
   // participate in the binary-operator chain at relational precedence).
   ledPrec: [...jsLedPrecs, { connector: 'as', sameAs: '<' }, { connector: 'satisfies', sameAs: '<' }],

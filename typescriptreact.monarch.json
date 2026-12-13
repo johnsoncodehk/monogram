@@ -602,7 +602,7 @@
     ],
     "type_2": [
       [
-        "(?=instanceof(?![\\w$])|satisfies(?![\\w$])|while(?![\\w$])|else(?![\\w$])|from(?![\\w$])|!=|&&|&=|<<|<=|as(?![\\w$])|in(?![\\w$])|of(?![\\w$])|\\|=|\\|\\||=(?!>)|[%()*+,\\-/:;>?\\]\\^}])",
+        "(?=constructor(?![\\w$])|instanceof(?![\\w$])|interface(?![\\w$])|namespace(?![\\w$])|protected(?![\\w$])|satisfies(?![\\w$])|abstract(?![\\w$])|accessor(?![\\w$])|function(?![\\w$])|override(?![\\w$])|readonly(?![\\w$])|declare(?![\\w$])|default(?![\\w$])|private(?![\\w$])|export(?![\\w$])|import(?![\\w$])|module(?![\\w$])|public(?![\\w$])|static(?![\\w$])|async(?![\\w$])|await(?![\\w$])|class(?![\\w$])|const(?![\\w$])|using(?![\\w$])|while(?![\\w$])|else(?![\\w$])|enum(?![\\w$])|from(?![\\w$])|type(?![\\w$])|\\.\\.\\.|get(?![\\w$])|let(?![\\w$])|out(?![\\w$])|set(?![\\w$])|var(?![\\w$])|!=|&&|&=|<<|<=|as(?![\\w$])|in(?![\\w$])|of(?![\\w$])|\\|=|\\|\\||=(?!>)|[%()*+,\\-/:;>?@\\]\\^{}])",
         {
           "token": "",
           "next": "@pop"
@@ -625,6 +625,13 @@
         }
       ],
       [
+        "\\{",
+        {
+          "token": "delimiter.bracket",
+          "next": "@type_object"
+        }
+      ],
+      [
         "",
         {
           "token": "",
@@ -634,7 +641,7 @@
     ],
     "type_3": [
       [
-        "(?=instanceof(?![\\w$])|satisfies(?![\\w$])|while(?![\\w$])|else(?![\\w$])|!=|&&|&=|<<|<=|as(?![\\w$])|in(?![\\w$])|of(?![\\w$])|\\|=|\\|\\||=(?!>)|[%()*+,\\-/:;>?\\]\\^}])",
+        "(?=constructor(?![\\w$])|instanceof(?![\\w$])|interface(?![\\w$])|namespace(?![\\w$])|protected(?![\\w$])|satisfies(?![\\w$])|abstract(?![\\w$])|accessor(?![\\w$])|function(?![\\w$])|override(?![\\w$])|readonly(?![\\w$])|declare(?![\\w$])|default(?![\\w$])|private(?![\\w$])|export(?![\\w$])|import(?![\\w$])|module(?![\\w$])|public(?![\\w$])|static(?![\\w$])|async(?![\\w$])|await(?![\\w$])|class(?![\\w$])|const(?![\\w$])|using(?![\\w$])|while(?![\\w$])|else(?![\\w$])|enum(?![\\w$])|type(?![\\w$])|\\.\\.\\.|get(?![\\w$])|let(?![\\w$])|out(?![\\w$])|set(?![\\w$])|var(?![\\w$])|!=|&&|&=|<<|<=|as(?![\\w$])|in(?![\\w$])|of(?![\\w$])|\\|=|\\|\\||=(?!>)|[%()*+,\\-/:;>?@\\]\\^{}])",
         {
           "token": "",
           "next": "@pop"
@@ -654,6 +661,13 @@
         {
           "token": "delimiter.parenthesis",
           "next": "@type_paren"
+        }
+      ],
+      [
+        "\\{",
+        {
+          "token": "delimiter.bracket",
+          "next": "@type_object"
         }
       ],
       [
@@ -1040,7 +1054,7 @@
         }
       ],
       [
-        "@(?!(?:break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with|await|yield)(?![a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\}))(?:[a-zA-Z_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*",
+        "@(?!(?:break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with|await|yield|async)(?![a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\}))(?:[a-zA-Z_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*",
         {
           "token": "annotation",
           "switchTo": "@value"
@@ -2228,7 +2242,7 @@
         "variable"
       ],
       [
-        "@(?!(?:break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with|await|yield)(?![a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\}))(?:[a-zA-Z_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*",
+        "@(?!(?:break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with|await|yield|async)(?![a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\}))(?:[a-zA-Z_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})(?:[a-zA-Z0-9_$]|\\\\u[0-9A-Fa-f]{4}|\\\\u\\{[0-9A-Fa-f]+\\})*",
         "annotation"
       ],
       [

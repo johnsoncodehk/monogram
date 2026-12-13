@@ -261,10 +261,11 @@ export const reservedWords = [
 // it whole by the lexer's Unicode fallback. The dotted
 // segments, the arguments and a `@` that trivia separates from its name (`@ a`) are the parser's
 // (DecoratorExpr). Nor is a reserved word's (`@import`, `@this`, `@new`), nor a word reserved in some
-// context (`@await`, `@yield`: the lexer does not know the context): it lexes as `@` and the word, so
+// context (`@await`, `@yield`: the lexer does not know the context), nor `async`, which may begin an
+// expression of its own there (TypeScript's `@async function () {}`): it lexes as `@` and the word, so
 // what a decorator may begin with is decided in one place, DecoratorExpr's `@` arm, as for `@ word`
 // (`async function f() { @await class C {} }` has no parse; outside the context `@await` is a decorator).
-const Decorator    = token(seq('@', notFollowedBy(seq(altPattern(...reservedWords, 'await', 'yield'), notFollowedBy(identPart))), identStart, star(identPart)), { scope: 'entity.name.function.decorator' });
+const Decorator    = token(seq('@', notFollowedBy(seq(altPattern(...reservedWords, 'await', 'yield', 'async'), notFollowedBy(identPart))), identStart, star(identPart)), { scope: 'entity.name.function.decorator' });
 // PrivateIdentifier: `#` + an IdentifierName, so it admits the same `\u`-escape forms as `Ident`
 // (`#\u{6F}_`). A non-ASCII literal `#name` (`#℘`, `#ZWNJ`) is handled by the lexer's Unicode
 // fallback, which recognises this token's leading `#` as a name prefix.
@@ -433,10 +434,12 @@ const jsBindingName = [notReservedExpr, field('name', Ident)];
 // A computed member's index (13.3 `MemberExpression : MemberExpression [ Expression ]`, `SuperProperty
 // : super [ Expression ]`, `OptionalChain : ?. [ Expression ]`): an Expression, so a comma list
 // (`a[0, 1]`, `a?.[0, 1]`); each operand is its own AssignmentExpression call.
-// `bracket` is the context the brackets hold (`[+In]`; TypeScript's also leaves its [Decorator] context).
-export const bracketIndex = (E: Element, bracket = inCtx) => ['[', bracket(E, many(field('exprComma', ','), field('exprRest', E))), ']'];
-// A plain element access `[ … ]` exists only where `when` holds (TypeScript's: not in a decorator).
-const elementAccess = (E: Element, when_: string | undefined): Element[] => (when_ === undefined ? bracketIndex(E) : [when(when_, ...bracketIndex(E))]);
+// `bracket` is the context the brackets hold (`[+In]`; TypeScript's also leaves its [Decorator] context);
+// `gate` a zero-width `when` test after the `[` where the access exists only in some contexts (a led's gate
+// stands right after its connector).
+export const bracketIndex = (E: Element, bracket = inCtx, ...gate: Element[]) => ['[', ...gate, bracket(E, many(field('exprComma', ','), field('exprRest', E))), ']'];
+// A plain element access `[ … ]` exists only where `when_` holds (TypeScript's: not in a decorator).
+const elementAccess = (E: Element, when_: string | undefined): Element[] => bracketIndex(E, inCtx, ...(when_ === undefined ? [] : [when(when_)]));
 
 // ImportCall's arguments (`( AssignmentExpression ,opt )`, `( AssignmentExpression ,
 // AssignmentExpression ,opt )`): no spread, no empty list.
@@ -457,7 +460,7 @@ export const jsLedPrecs = [
 // The ladder, with the `await` operator as each grammar reads it: JavaScript's is gated (jsPrec),
 // TypeScript's is tsc's parser's, an operator everywhere (ecmaPrec; the checker reports it outside
 // an async function).
-const ecmaPrecWith = (awaitOp: string | ReturnType<typeof when>) => [
+export const ecmaPrecWith = (awaitOp: string | ReturnType<typeof when>) => [
   // Assignment operators require a LeftHandSideExpression target (ECMAScript
   // AssignmentTargetType): `-x = 1`, `++x = 1`, `x++ = 1` are syntax errors; `x = 1`,
   // `x.y = 1`, `(x++) = 1` (a parenthesized cover) are fine. The logical assignments are three more
