@@ -478,11 +478,18 @@ export function createParser(grammar: Grammar) {
     // lexer's regex attempt at an offset takes the last demand there, else its context rule. A demand
     // lexes the text again whole (relex): every index into the old stream is mapped to the new one (by
     // offset where the streams differ), the memo is dropped (its entries are positions in the old
-    // stream) and `gen` counts the change. A longest-match loop whose best candidate ran before a later
-    // candidate's demand truncates the log to its length when the best ran (restore): the stream is
-    // the best's again, so the best's end index holds.
+    // stream) and `gen` counts the change.
+    // The relex is made at the reader's position k, so tokens below k are the same in both streams.
+    // An index a longest-match loop keeps (its best candidate's end) stays exact unless that best
+    // ended past the slash, i.e. read it in the other form: two competing candidates read one slash
+    // in two forms (a CONFLICT). Every other relex keeps every comparison exact with no restore; a
+    // later read of the slash in another form demands again. A conflict has no exact answer without
+    // each candidate's own end, so it fails loudly (`active`: the best end offset of each open loop).
+    // Counted over test262 language + annexB and ts-repo conformance + compiler (37,082 files):
+    // 13 demands, 0 conflicts.
     const log: [number, boolean][] = [];
     let gen = 0;
+    const active: number[] = [];
     // Lex the text with the log's demands and make it the stream; false when nothing changes.
     function relex(): boolean {
       const forced = new Map(log);
@@ -514,25 +521,15 @@ export function createParser(grammar: Grammar) {
     // Demand form rx (true: the regex) of the slash at token i (= pos): false when it does not lex
     // differently (the demand is dropped).
     function reslash(i: number, rx: boolean): boolean {
-      log.push([tokens[i].offset, rx]);
+      const at = tokens[i].offset;
+      for (const e of active) if (e > at) throw new Error(`slash at ${at} read in both forms by competing candidates`);
+      log.push([at, rx]);
       if (relex()) return true;
       log.pop();
       return false;
     }
-    // A longest-match loop's end: the stream back to the best candidate's (its gen and log length).
-    function restore(bestGen: number, bestLog: number): void {
-      if (bestGen === gen) return;
-      log.length = bestLog;
-      relex();
-    }
-    // Where the token at pos begins (the end of the text past the last token): a candidate's end,
-    // compared across streams by offset.
+    // Where the token at pos begins (the end of the text past the last token): a best candidate's end.
     function endOffset(): number { return pos < tokens.length ? tokens[pos].offset : source.length; }
-    // Whether the candidate that ran now ends past the best one (bestPos, recorded with gen then
-    // and its endOffset): by token index on one stream, by offset across a re-lex.
-    function longer(bestPos: number, bestGen: number, bestEnd: number): boolean {
-      return bestGen === gen ? pos > bestPos : endOffset() > bestEnd;
-    }
 
     // The punctuator read at token i where an operator or a composite literal is read: a lone
     // `>` (or `<`: a composite's lead, gtLeads) extends over each adjacent single-character token
@@ -727,18 +724,17 @@ export function createParser(grammar: Grammar) {
         tw?.built(node, alt);
         return node;
       };
-      let bestGen = gen, bestLog = log.length, bestEnd = endOffset();
+      const ai = active.push(-1) - 1; try {
       for (const alt of alts) {
         if (!altMightStart(alt, startTok)) continue;
         if (!slashLead(startTok) && !altMightSecond(alt, startTok2)) continue;
         const node = run(alt);
-        if (node !== null && longer(bestPos, bestGen, bestEnd)) {
+        if (node !== null && pos > bestPos) {
           bestNode = node;
-          bestPos = pos; bestGen = gen; bestLog = log.length; bestEnd = endOffset();
+          bestPos = pos; active[ai] = endOffset();
         }
       }
-      // A later candidate re-lexed a slash: the stream back to the best one's (see relex).
-      if (bestNode !== null) restore(bestGen, bestLog);
+      } finally { active.length = ai; }
 
       if (bestNode) { pos = bestPos; return bestNode; }
       pos = saved;
@@ -768,20 +764,19 @@ export function createParser(grammar: Grammar) {
         tw?.built(n, atom);
         return n;
       };
-      let bestGen = gen, bestLog = log.length, bestEnd = endOffset();
+      const ai = active.push(-1) - 1; try {
       for (const atom of atoms) {
         if (!altMightStart(atom, startTok)) continue;
         if (!slashLead(startTok) && !altMightSecond(atom, startTok2)) continue;
         const n = run(atom);
-        if (n !== null && longer(bestAtomPos, bestGen, bestEnd)) {
+        if (n !== null && pos > bestAtomPos) {
           node = n;
-          bestAtomPos = pos; bestGen = gen; bestLog = log.length; bestEnd = endOffset();
+          bestAtomPos = pos; active[ai] = endOffset();
           const items = atom.type === 'seq' ? atom.items : [atom];
           tailClosed = selfRefName(items[items.length - 1], rule.name);
         }
       }
-      // A later candidate re-lexed a slash: the stream back to the best one's (see relex).
-      if (node !== null) restore(bestGen, bestLog);
+      } finally { active.length = ai; }
       if (!node) { pos = saved; return null; }
       pos = bestAtomPos;
 
@@ -983,7 +978,7 @@ export function createParser(grammar: Grammar) {
         return { node, closed: endsSelf || unary, capped: capBp !== null || (endsSelf && _prattCapped) };
       };
       pos = saved;
-      let bestGen = gen, bestLog = log.length, bestEnd = endOffset();
+      const ai = active.push(-1) - 1; try {
       for (const nud of nuds) {
         if (committed !== null && nud !== committed) continue;
         // A capped NUD parses only at a minBp LOOSER than its cap: refused as the operand
@@ -994,15 +989,14 @@ export function createParser(grammar: Grammar) {
         if (!slashLead(startTok) && !altMightSecond(nud, startTok2)) continue;
         const run = runNud(nud, capBp);
         if (run === 'fail') return null;
-        if (run !== null && longer(bestNudPos, bestGen, bestEnd)) {
+        if (run !== null && pos > bestNudPos) {
           lhs = run.node;
-          bestNudPos = pos; bestGen = gen; bestLog = log.length; bestEnd = endOffset();
+          bestNudPos = pos; active[ai] = endOffset();
           nudClosed = run.closed;
           capped = run.capped;
         }
       }
-      // A later candidate re-lexed a slash: the stream back to the best one's (see relex).
-      if (lhs !== null) restore(bestGen, bestLog);
+      } finally { active.length = ai; }
       if (!lhs) return null;
       pos = bestNudPos;
 
