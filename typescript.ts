@@ -38,7 +38,7 @@ import {
   Shebang, JSDoc, TripleSlash, LineComment, BlockComment,
   Ident, HexNumber, OctalNumber, BinaryNumber, BigInt_,
   Number_, String_, Template, Regex_, Decorator, PrivateField,
-  notReserved, notReservedExpr, bindingIdentifier, bindingName, asi, expressionStatement, commaList, conciseBody, classHeritageArms, newTargetArms, spreadableBy, ecmaPrec, jsLedPrecs, jsScopes, jsBaseCanonical,
+  reservedWords, ctxReservedWords, notReserved, notReservedExpr, bindingIdentifier, bindingName, asi, expressionStatement, commaList, conciseBody, classHeritageArms, newTargetArms, spreadableBy, ecmaPrec, jsLedPrecs, jsScopes, jsBaseCanonical,
   forBindingArms, forHeadArms, forAwaitHeadArms, forStatement,
   memberStart, memberAhead, memberWordRules, memberWord, exportDeclaration, variableDeclaration, moduleSpecifier, bracketIndex,
   jsParams, fnCtx, arrowBodyCtx, inCtx, noInCtx,
@@ -56,9 +56,6 @@ const TypeofRef = rule($ => [
 
 // ── Decorators ──
 
-// The names a MetaProperty takes after `import.` (`import.meta`, `import.defer`; the checker rejects other names).
-const importMetaName = () => alt('meta', 'defer', 'source', Ident);
-
 // A decorator is `@` and then tsc's parseDecoratorExpression: a name (any IdentifierName word: tsc
 // reads a primary expression) or a parenthesized expression, and then the tails of a
 // LeftHandSideExpression. The head is the Decorator token (`@a`: `@` and one IdentifierName), or `@`
@@ -68,16 +65,19 @@ const importMetaName = () => alt('meta', 'defer', 'source', Ident);
 // member after a decorator (`@dec ["m"]() {}`, `@dec [field] = 1`) is not swallowed as
 // `@dec[...]` (tsc rejects a real `@arr[0]` decorator). `many` so a whole chain is allowed.
 // The Decorator token takes no reserved word (javascript.ts), so a head that is one (`@this`, `@import.meta`)
-// is `@` and the word, read here as tsc's parsePrimaryExpression reads it: `this`, `null`, `true`,
-// `false`; `super` and `import` only with the tail each needs (`@super.x`, `@import("m")`, `@import.meta`,
-// `@import<T>()`; `@import`, `@super`, `@import<T>` alone have no parse); any other reserved word begins no decorator (`@class`, `@if`).
+// is `@` and the word (the Ident token takes every word), read as tsc's parsePrimaryExpression reads it:
+// `this`, `null`, `true`, `false`; `super` and `import` only before the tail each needs (`@super.x`,
+// `@super()`, `@import("m")`, `@import.meta`, `@import<T>()`; `@import`, `@super`, `@import!` have no
+// parse); any other reserved word, and a context word where it is reserved, begins no decorator
+// (`@class`, `@if`). One guard on the word decides it all.
+const decoratorHeadWords = ['this', 'null', 'true', 'false', 'super', 'import'];
+const decoratorHead = [
+  not(alt(...reservedWords.filter((w) => !decoratorHeadWords.includes(w)), ...ctxReservedWords)),
+  not(alt(['super', not(alt('(', '.'))], ['import', not(alt('(', '<', ['.', Ident]))])),
+  Ident,
+];
 const DecoratorExpr = rule(() => [
-  [alt(Decorator, ['@', alt(
-    [notReservedExpr, Ident], 'this', 'null', 'true', 'false',
-    ['super', not(not(alt('(', '.')))],
-    ['import', not(not(alt('(', '<', ['.', Ident])))],
-    ['(', inCtx(Expr, many(',', Expr)), ')'],
-  )]), many(alt(
+  [alt(Decorator, ['@', alt(decoratorHead, ['(', inCtx(Expr, many(',', Expr)), ')'])]), many(alt(
     ['(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'],                          // call: (args)
     [...typeArgsInExpr(), '(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'],     // typed call: <T>(args)
     '!',                                                  // non-null assertion
@@ -668,9 +668,9 @@ const Expr = rule($ => [
   [$, sameLine, 'satisfies', Type],
   // `import` is an expression only before `(`, `<` or `.` (tsc's parseMemberExpressionOrHigher): a call with
   // any argument list (`import()`, `import(...a)`, `import(a, b, c)`: the checker counts them), `import.`
-  // and any name (a MetaProperty: importMetaName; a call after it is the call LED), `import<T>(args)`
-  // (instantiation-expression; checker rejects).
-  arm('import_', field('importKeyword', 'import'), field('form', alt(arm('call', '(', inCtx(sep(field('expr', spreadable($)), ',')), ')'), arm('meta', '.', field('metaKeyword', importMetaName())), arm('typeArguments', ...typeArgsInExpr(), opt('(', inCtx(sep(field('expr', spreadable($)), ',')), ')'))))),
+  // and any name (a MetaProperty: `import.meta`, `import.defer`; the checker rejects other names; a call
+  // after it is the call LED), `import<T>(args)` (instantiation-expression; checker rejects).
+  arm('import_', field('importKeyword', 'import'), field('form', alt(arm('call', '(', inCtx(sep(field('expr', spreadable($)), ',')), ')'), arm('meta', '.', field('metaKeyword', alt('meta', 'defer', 'source', Ident))), arm('typeArguments', ...typeArgsInExpr(), opt('(', inCtx(sep(field('expr', spreadable($)), ',')), ')'))))),
   PrivateField,
   HexNumber, OctalNumber, BinaryNumber, BigInt_,
   ...tsFnArms([opt(...bindingName)], Block),
