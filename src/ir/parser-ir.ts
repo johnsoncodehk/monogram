@@ -4567,7 +4567,7 @@ export function formatFirstBytes(fb: LexFirstBytes | null): string {
 //
 // Layout: [0] the number of rules N; [1] the kid of a template head ($templateHead, or -1);
 // [2 + rid] each rule's record. Records, by their first int:
-//   RD   predictive nAlts (guard list)*         an rd rule: per alternative its Guard and steps
+//   RD   predictive nAlts (guard list key)*     an rd rule: per alternative its Guard, steps and key (rd's keyOf)
 //                                               (predictive 2: a longest match with RdRule.pick)
 //                                               (+4, with RecoveryTables.measure: a rule of ParserIR.memo)
 //   PRATT ...                                   a Pratt rule (see pratt below)
@@ -4715,10 +4715,19 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
     }
   }
   const skip = (g: Guard, steps: Step[]) => guardedSteps(g, steps);
+  // An alternative's KEY: the one literal (2 lid) or the one kind (2 kid + 1) its guard's first-token
+  // set is, the native Dispatch's key (dispatchOf), else -1. Set {L} holds bit k in row lid(L) only
+  // (tokenSetBits), and a FIRST signature of one literal is that literal, so only a token with the key
+  // can pass the guard's first-token tests: the interpreter skips a candidate whose key the token lacks
+  // (recovery-family.ts riRdIn), as the native Dispatch does.
+  const keyOf = (f: TokenSet | null): number =>
+    f === null ? -1 : f.lits.length === 1 && f.toks.length === 0 ? 2 * lid(f.lits[0]!) : f.toks.length === 1 && f.lits.length === 0 ? 2 * kidOf(ids, f.toks[0]!) + 1 : -1;
   function rd(r: RdRule): number {
     // The single form runs its alternative whole and unguarded; the predictive one by FIRST
     // signature; a longest-match list each candidate after the lead tests its guard took over.
-    const alts = r.alts.map((a, i) => (r.predictive ? [guard(null, r.altFirst[i]!), list(a)] : r.alts.length === 1 ? [-1, list(a)] : [guard(r.altGuard[i]!), list(skip(r.altGuard[i]!, a))]).map(ref));
+    // Each alternative is (guard, steps, key).
+    const alts = r.alts.map((a, i) => (r.predictive ? [ref(guard(null, r.altFirst[i]!)), ref(list(a)), keyOf(r.altFirst[i]!)]
+      : r.alts.length === 1 ? [ref(-1), ref(list(a)), -1] : [ref(guard(r.altGuard[i]!)), ref(list(skip(r.altGuard[i]!, a))), keyOf(r.altGuard[i]?.first ?? null)]));
     // (RdRule.emptyAlt, the entry's: its index after the alternatives; RecoveryTables.emptyEntry)
     const at = emit([REC_RD, (r.predictive ? 1 : r.pick !== undefined ? 2 : 0) + (measure && memo.has(r.name) ? 4 : 0), r.alts.length, ...alts.flat(), ...(r.emptyAlt !== undefined ? [r.emptyAlt] : [])]);
     for (const g of altShares(r)) {
