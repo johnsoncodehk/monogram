@@ -720,8 +720,7 @@ const macrosRs = (uses: Set<string>, typed: boolean): string => {
   };
   const commits = Object.keys(commitRules).filter((k) => uses.has(k)).map((k) => commitRules[k]!);
   return `${uses.has('cfm') ? `/// A memo site's candidate \`$c\` (target-rust.ts memoCondRs), started at the position.
-/// \`cut\`: a commit point's arm (PrattLowering.nudCut), whose failure past its point is not kept (cfm_end_cut).
-macro_rules! cfm {${uses.has('cfm_cut') ? `
+${uses.has('cfm_cut') ? '/// \`cut\`: a commit point\'s arm (PrattLowering.nudCut), whose failure past its point is not kept (cfm_end_cut).\n' : ''}macro_rules! cfm {${uses.has('cfm_cut') ? `
     ($p:ident, cut $k:expr, $c:expr) => {{ let cs = $p.pos as isize; let ml = $p.cfm_in($k); ml >= 0 && { let ok = $c; $p.cfm_end_cut($k, cs, ml, ok) } }};` : ''}
     ($p:ident, $k:expr, $c:expr) => {{ let cs = $p.pos as isize; let ml = $p.cfm_in($k); ml >= 0 && { let ok = $c; $p.cfm_end($k, cs, ml, ok) } }};
 }
