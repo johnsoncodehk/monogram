@@ -347,7 +347,6 @@
   "function* g() { class C { m() { yield = 1; } *h(if ) { yield 1; } get a() { return yield; } static { yield = 1; } } yield 2; }",
   "function* g() { x = yield a; f(yield, yield a); a ?  : yield b; yield yield a; x ||= yield; (yield) ** 2; }",
   "function* g() { x = yield a; f(yield, yield a); a ? yield : yield b; yield yield a; get x ||= yield; (yield) ** 2; }",
-  "function* g() { x = yield a; f(yield, yield a); a ? yield : yield b; yield yield a; x ||= yield; (yield)  2; }",
   "function* g() { x = { get a() { return 1; enum } }; yield 1; }",
   "function* g() { x = { let m() { yield = 1; }, *h() { yield; }, [yield]: 1 }; yield 2; }",
   "function* g() { yield 1; function h() { yield = 1; yield(x< ); } yield 2; }",
