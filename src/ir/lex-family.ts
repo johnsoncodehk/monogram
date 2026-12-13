@@ -139,8 +139,8 @@ const sig = (name: string, doc: string, body: Stmt[]): Fn => ({ name, doc, param
 
 class LexScan {
   // The literal table (LexIdPlan.lids): a word-set test looks a run's text up in it (wordSetBody).
-  private readonly lids: readonly string[];
-  constructor(lids: readonly string[]) { this.lids = lids; }
+  private readonly lidTable: readonly string[];
+  constructor(lidTable: readonly string[]) { this.lidTable = lidTable; }
   sets: CharSet[] = [];
   fns: Fn[] = [];
   runs = false;    // some scanner calls the target's runEnd routine
@@ -276,10 +276,10 @@ class LexScan {
   // words compared one by one.
   private wordSetBody(words: string[], run: TokenPattern): Stmt[] {
     const read = let_('e', call(this.pattern(run), 'p'));
-    if (!words.every((w) => this.lids.indexOf(w) > 0)) {
+    if (!words.every((w) => this.lidTable.indexOf(w) > 0)) {
       return [read, ...[...new Set(words)].map((w) => if_(and(eq(sub('e', 'p'), litLen(w)), hasAt('p', w)), [ret('e')])), NONE];
     }
-    const ids = [...new Set(words.map((w) => this.lids.indexOf(w)))].sort((a, b) => a - b);
+    const ids = [...new Set(words.map((w) => this.lidTable.indexOf(w)))].sort((a, b) => a - b);
     const rs: CodeRange[] = [];
     for (const id of ids) { const last = rs[rs.length - 1]; if (last && last[1] === id - 1) last[1] = id; else rs.push([id, id]); }
     this.lids = true;
