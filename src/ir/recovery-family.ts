@@ -504,6 +504,18 @@ const riCand = method('riCand', [['r', 'int'], ['sb', 'int'], ['save', 'int'], [
   run('enBack', v('save')),
 ]);
 riCand.params.push({ name: 'best', ty: 'rec_BestCand', ref: true });
+// An rd record's alternative i: its cells (guard, list, key) from rec + 3 + 3i (parser-ir.ts recoveryTables).
+const alt3 = (i: Expr): Expr => add(add(i, i), i);
+// The token a frame's candidates read, as keys (tl = 2 lid, tk = 2 kid + 1; -2 / -1 with no token: every
+// candidate reads the token at the frame's position, riCand going back to it), and whether a key
+// refusal was recorded there (rf).
+const keyLocals: Stmt[] = [let_('tl', call('enPeekLid')), set('tl', add(v('tl'), v('tl'))), let_('tk', call('enPeekKid')), set('tk', add(add(v('tk'), v('tk')), n(1))), let_('rf', fls, 'bool')];
+// Whether an alternative's key ky (2 lid, 2 kid + 1; -1 none) is one the token lacks: then its guard
+// refuses the token (riGuardIn returns 1: a first-token test fails), so the frame does not run it.
+const keyOut = (ky: Expr): Expr => and(ge(ky, n(0)), ne(ky, v('tl')), ne(ky, v('tk')));
+// That refusal's failure at the frame's position p, recorded once per frame: RM_FAIL only rises inside a
+// frame (a nested run that clears it restores the maximum: riMemo, riFrameIn), so a second is a no-op.
+const riKeyFail = (p: Expr): Stmt[] => [if_(not(v('rf')), [run('riFail', p), set('rf', tru)])];
 // Steps run as a probe (an optional, a repetition's element, an ordered branch, an element after a
 // separator): no repair fires in them before they consumed a token (RM_PROBE: where the innermost
 // began). `pr` names the local that keeps the outer probe.
@@ -549,14 +561,16 @@ const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: 
   const lst = shares < 0 ? atR(v('a'), 1) : v('lst');
   const tail: Stmt[] = whole ? [if_(and(v('ok'), ge(v('own'), n(1)), call('riTailOk')), [run('riSkip', n(-1), n(-1))])] : [];
   // (the empty alternative taken alone is unguarded, as the native rule's SINGLE form)
-  const cand: Stmt = if_(emptyEntry ? or(v('e0'), call('riGuard', atR(v('a'), 0))) : call('riGuard', atR(v('a'), 0)), [
+  // A candidate whose key the token lacks (keyOut) is one its guard refuses at the token: its failure
+  // there is recorded once (riKeyFail), its guard not run.
+  const cand: Stmt = if_(emptyEntry ? and(not(v('e0')), keyOut(at(v('a'), 2))) : keyOut(at(v('a'), 2)), riKeyFail(v('save')), [if_(emptyEntry ? or(v('e0'), call('riGuard', atR(v('a'), 0))) : call('riGuard', atR(v('a'), 0)), [
     let_('c', call('enSh')),
     let_('k', call('enMark')),
     let_('ok', call('riList', lst, v('d')), 'bool'),
     ...tail,
     run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), n(0), n(0), n(0), v('best')),
     if_(v('one'), [brk]),
-  ]);
+  ])]);
   const candOwn: Stmt[] = [
     let_('c', call('enSh')),
     let_('k', call('enMark')),
@@ -591,9 +605,10 @@ const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: 
     ...(whole ? [let_('s', v('save')), if_(eq(v('own'), n(2)), [set('s', add(v('save'), n(1)))])] : []),
     { k: 'let', name: 'best', ty: 'rec_BestCand', init: newBest(s0) },
     if_(v('one'), [{ k: 'setField', name: 'best', f: 'pos', e: sub(s0, n(1)) }]),
+    ...keyLocals,
     let_('i', n(0)),
     ...(emptyEntry ? [let_('e0', and(eq(v('r'), T(TR(2))), eq(v('save'), n(0)), lt(call('enPeekKid'), n(0))), 'bool'), if_(v('e0'), [
-      set('i', T(add(add(v('rec'), n(3)), add(v('na'), v('na'))))), set('na', add(v('i'), n(1))), { k: 'setField', name: 'best', f: 'pos', e: sub(s0, n(1)) },
+      set('i', T(add(add(v('rec'), n(3)), alt3(v('na'))))), set('na', add(v('i'), n(1))), { k: 'setField', name: 'best', f: 'pos', e: sub(s0, n(1)) },
     ])] : []),
     ...(picks && !measure ? [let_('pk', n(-2)), if_(and(eq(at(v('rec'), 1), n(2)), eq(rm(RM_REC), n(0))), [set('pk', call('enPick', v('r')))])] : []),
     // Recovering, a marked frame of a caller's (own 0): measured, then its winner built (riMeasure).
@@ -609,7 +624,7 @@ const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: 
       let_('gs', R(TR(shares))),
     ]),
     while_(lt(v('i'), v('na')), [
-      let_('a', add(add(v('rec'), n(3)), add(v('i'), v('i')))),
+      let_('a', add(add(v('rec'), n(3)), alt3(v('i')))),
       // The candidate's steps, and the last alternative it stands for (a group's: its suffixes').
       ...(shares < 0 ? [] : [let_('lst', atR(v('a'), 1)), let_('last', v('i')), if_(v('sh'), [
         let_('j', n(0)),
@@ -2099,8 +2114,13 @@ const riMoHead = { ...method('riMoHead', [['p', 'int'], ['r', 'int']], ['int'], 
 const riMeasure = method('riMeasure', [['rec', 'int'], ['d', 'int']], ['int'], [
   let_('na', at(v('rec'), 2)),
   let_('adm', n(0)),
+  ...keyLocals,
   let_('i', n(0)),
-  while_(lt(v('i'), v('na')), [if_(eq(call('riGuardIn', atR(add(add(v('rec'), n(3)), add(v('i'), v('i'))), 0)), n(0)), [inc('adm')]), inc('i')]),
+  while_(lt(v('i'), v('na')), [
+    let_('a0', add(add(v('rec'), n(3)), alt3(v('i')))),
+    if_(and(not(keyOut(at(v('a0'), 2))), eq(call('riGuardIn', atR(v('a0'), 0)), n(0))), [inc('adm')]),
+    inc('i'),
+  ]),
   if_(lt(v('adm'), n(2)), [ret(n(-2))]),
   run('riMoOpen'),
   let_('save', call('enPos')),
@@ -2110,9 +2130,9 @@ const riMeasure = method('riMeasure', [['rec', 'int'], ['d', 'int']], ['int'], [
   let_('bn', n(0)),
   set('i', n(0)),
   while_(lt(v('i'), v('na')), [
-    let_('a', add(add(v('rec'), n(3)), add(v('i'), v('i')))),
-    // (riGuard records where a guard refused, as the frame's candidate does)
-    if_(call('riGuard', atR(v('a'), 0)), [
+    let_('a', add(add(v('rec'), n(3)), alt3(v('i')))),
+    // (riGuard records where a guard refused, as the frame's candidate does; a key the token lacks, once)
+    if_(keyOut(at(v('a'), 2)), riKeyFail(v('save')), [if_(call('riGuard', atR(v('a'), 0)), [
       let_('k', call('enMark')),
       if_(call('riList', atR(v('a'), 1), v('d')), [
         let_('e', call('enPos')),
@@ -2121,7 +2141,7 @@ const riMeasure = method('riMeasure', [['rec', 'int'], ['d', 'int']], ['int'], [
         if_(or(gt(v('e'), v('be')), and(eq(v('e'), v('be')), ge(v('bi'), n(0)), lt(v('nr'), v('bn')))), [set('bi', v('i')), set('be', v('e')), set('bn', v('nr'))]),
       ]),
       undo('k'),
-    ]),
+    ])]),
     inc('i'),
   ]),
   run('enMoSet', n(MO_DEPTH), sub(mo(n(MO_DEPTH)), n(1))),
