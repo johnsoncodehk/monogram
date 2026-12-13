@@ -28,7 +28,7 @@ import {
   token, rule, defineGrammar,
   left, right, none, noUnaryLhs, lhsAssignTarget, prefixAssignTarget, postfixAssignTarget,
   op, prefix, postfix, sameLine,
-  sep, opt, many, many1, alt, not, capExpr, atLevel, treeSitterRelax, arm, field,
+  sep, opt, many, many1, alt, not, capExpr, aboveLevel, treeSitterRelax, arm, field,
   ctx, when, cooked,
   altPattern, optPattern, seq, oneOf, noneOf, range, anyChar, star, plus, repeat, notFollowedBy, start,
   type Element, type Alternative,
@@ -41,7 +41,7 @@ export const jsParams = { await: false, yield: false, syncFn: false, in: true } 
 // A function's parameters and body (FormalParameters[?Yield, ?Await], FunctionBody[?Yield, ?Await];
 // what they hold is [+In]): each kind fixes every parameter. `syncFn` holds where `await` is the
 // operator in no goal.
-const fnEqs = {
+export const fnEqs = {
   plain: { await: false, yield: false, syncFn: true, in: true },
   generator: { await: false, yield: true, syncFn: true, in: true },
   async: { await: true, yield: false, syncFn: false, in: true },
@@ -261,10 +261,11 @@ export const reservedWords = [
 // it whole by the lexer's Unicode fallback. The dotted
 // segments, the arguments and a `@` that trivia separates from its name (`@ a`) are the parser's
 // (DecoratorExpr). Nor is a reserved word's (`@import`, `@this`, `@new`), nor a word reserved in some
-// context (`@await`, `@yield`: the lexer does not know the context): it lexes as `@` and the word, so
+// context (`@await`, `@yield`: the lexer does not know the context), nor `async`, which may begin an
+// expression of its own there (TypeScript's `@async function () {}`): it lexes as `@` and the word, so
 // what a decorator may begin with is decided in one place, DecoratorExpr's `@` arm, as for `@ word`
 // (`async function f() { @await class C {} }` has no parse; outside the context `@await` is a decorator).
-const Decorator    = token(seq('@', notFollowedBy(seq(altPattern(...reservedWords, 'await', 'yield'), notFollowedBy(identPart))), identStart, star(identPart)), { scope: 'entity.name.function.decorator' });
+const Decorator    = token(seq('@', notFollowedBy(seq(altPattern(...reservedWords, 'await', 'yield', 'async'), notFollowedBy(identPart))), identStart, star(identPart)), { scope: 'entity.name.function.decorator' });
 // PrivateIdentifier: `#` + an IdentifierName, so it admits the same `\u`-escape forms as `Ident`
 // (`#\u{6F}_`). A non-ASCII literal `#name` (`#℘`, `#ZWNJ`) is handled by the lexer's Unicode
 // fallback, which recognises this token's leading `#` as a name prefix.
@@ -381,8 +382,8 @@ const forDeclaration = (ForBinding: Element, tails: Alternative[], usingTails: A
 //   comma after `of`; `for (async of => {};;)` is a C-style head;
 // - a declaration before `in` / `of` has one binding.
 // `left`: the left side of a for-in / for-of head: JavaScript's reads a LeftHandSideExpression
-// (`atLevel` at the postfix operators' level: no binary or conditional operator, assignment or arrow
-// continues it); TypeScript's, as tsc's parser, an expression with no `in` operator (noInCtx).
+// (`aboveLevel` the postfix operators: no postfix, binary or conditional operator, assignment or arrow
+// continues it: `for (x++ of y)` has no parse); TypeScript's, as tsc's parser, an expression with no `in` operator (noInCtx).
 // `annexB`: JavaScript's `for ( var BindingIdentifier Initializer in Expression )` (B.3.5), a
 // further declaration branch; TypeScript's ForBinding takes an initializer before any tail.
 export const forHeadArms = (Expr: Element, ForBinding: Element, left: Element, annexB: Alternative[] = []) => {
@@ -433,7 +434,12 @@ const jsBindingName = [notReservedExpr, field('name', Ident)];
 // A computed member's index (13.3 `MemberExpression : MemberExpression [ Expression ]`, `SuperProperty
 // : super [ Expression ]`, `OptionalChain : ?. [ Expression ]`): an Expression, so a comma list
 // (`a[0, 1]`, `a?.[0, 1]`); each operand is its own AssignmentExpression call.
-export const bracketIndex = (E: Element) => ['[', inCtx(E, many(field('exprComma', ','), field('exprRest', E))), ']'];
+// `bracket` is the context the brackets hold (`[+In]`; TypeScript's also leaves its [Decorator] context);
+// `gate` a zero-width `when` test after the `[` where the access exists only in some contexts (a led's gate
+// stands right after its connector).
+export const bracketIndex = (E: Element, bracket = inCtx, ...gate: Element[]) => ['[', ...gate, bracket(E, many(field('exprComma', ','), field('exprRest', E))), ']'];
+// A plain element access `[ … ]` exists only where `when_` holds (TypeScript's: not in a decorator).
+const elementAccess = (E: Element, when_: string | undefined): Element[] => bracketIndex(E, inCtx, ...(when_ === undefined ? [] : [when(when_)]));
 
 // ImportCall's arguments (`( AssignmentExpression ,opt )`, `( AssignmentExpression ,
 // AssignmentExpression ,opt )`): no spread, no empty list.
@@ -575,14 +581,15 @@ const Prop = rule(() => {
 // member, optional-chain and tagged-template tails (`extends f().x`, `extends a?.b`). A literal
 // base parses; rejecting it is a checker's job. An arrow, a conditional or a binary operator
 // is no LeftHandSideExpression (`extends a ? b : c {}` has no parse).
-export const classHeritageArms = ($: Element, Expr: Element, Argument: Element, NewTarget: Element, classExpression: Alternative, typeArgs: Alternative[] = []) => [
+// `args` is the context an argument list holds (TypeScript's leaves its [Decorator] context).
+export const classHeritageArms = ($: Element, Expr: Element, Argument: Element, NewTarget: Element, classExpression: Alternative, typeArgs: Alternative[] = [], elementWhen?: string, args: (list: Element) => Element = list => list) => [
   NewTarget,
   classExpression,
   [$, '.', alt(Ident, PrivateField)],
-  [$, '?.', alt(Ident, PrivateField, ['(', sep(field('expr', Argument), ','), ')'], bracketIndex(Expr), Template)],
-  [$, ...bracketIndex(Expr)],
+  [$, '?.', alt(Ident, PrivateField, ['(', args(sep(field('expr', Argument), ',')), ')'], bracketIndex(Expr), Template)],
+  [$, ...elementAccess(Expr, elementWhen)],
   ...typeArgs,
-  [$, '(', sep(field('expr', Argument), ','), ')'],
+  [$, '(', args(sep(field('expr', Argument), ',')), ')'],
   [$, Template],
 ];
 
@@ -604,11 +611,11 @@ export const classHeritageArms = ($: Element, Expr: Element, Argument: Element, 
 //   expression rule's own `new class …` arms.
 // - SuperProperty (`new super.x()`, `new super[x]`), MetaProperty (`new new.target()`, `new
 //   import.meta.x()`), and the member forms, a private name included (`new X.#f()`).
-export const newTargetArms = ($: Element, Expr: Element, Argument: Element, newArgs: Element, { identGuard, Prop, fnExprArms, taggedTemplate = [], literals = [] }: { identGuard: Element; Prop: Element; fnExprArms: Alternative[]; taggedTemplate?: Alternative[]; literals?: Element[] }) => [
+export const newTargetArms = ($: Element, Expr: Element, Argument: Element, newArgs: Element, { identGuard, Prop, fnExprArms, taggedTemplate = [], literals = [], elementWhen }: { identGuard: Element; Prop: Element; fnExprArms: Alternative[]; taggedTemplate?: Alternative[]; literals?: Element[]; elementWhen?: string }) => [
   'true', 'false', 'null', 'this',
   arm('ident', identGuard, Ident),
   Number_, HexNumber, OctalNumber, BinaryNumber, BigInt_, String_, Regex_, ...literals,
-  arm('superMember', field('superKeyword', 'super'), alt(['.', Ident], bracketIndex(Expr))),
+  arm('superMember', field('superKeyword', 'super'), alt(['.', Ident], elementAccess(Expr, elementWhen))),
   arm('newDotTarget', field('newKeyword', 'new'), '.', field('targetKeyword', 'target')),
   arm('importMeta', 'import', '.', 'meta'),
   ['new', not('<'), $, newArgs],
@@ -617,7 +624,7 @@ export const newTargetArms = ($: Element, Expr: Element, Argument: Element, newA
   arm('object', '{', sep(field('property', Prop), ','), '}'),
   ...fnExprArms,
   [$, '.', alt(Ident, PrivateField)],
-  [$, ...bracketIndex(Expr)],
+  [$, ...elementAccess(Expr, elementWhen)],
   [$, Template],
   ...taggedTemplate,
   ['(', field('first', Expr), many(field('comma', ','), field('rest', Expr)), ')'],
@@ -821,7 +828,7 @@ const Param = rule(() => {
   ];
 });
 
-const forLeft = () => noInCtx(field('left', atLevel('++', Expr)));   // LeftHandSideExpression (see forHeadArms); [~In] so no operand inside it reads the head's `in` (`for (...a in b)`)
+const forLeft = () => noInCtx(field('left', aboveLevel('++', Expr)));   // LeftHandSideExpression (see forHeadArms); [~In] so no operand inside it reads the head's `in` (`for (...a in b)`)
 const ForHead = rule(() => forHeadArms(Expr, ForBinding, forLeft(), annexBForIn()));
 const ForAwaitHead = rule(() => forAwaitHeadArms(Expr, ForBinding, forLeft()));
 

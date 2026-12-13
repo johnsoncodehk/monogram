@@ -1,7 +1,7 @@
 import {
   rule, defineGrammar, left, right,
   op, prefix, postfix, sameLine,
-  sep, opt, many, many1, alt, not, ctx, treeSitterRelax, capExpr, cut, atLevel, when, notLeftLeaf, withHoles, cooked, templateStart,
+  sep, opt, many, many1, alt, not, ctx, treeSitterRelax, capExpr, cut, atLevel, aboveLevel, when, notLeftLeaf, withHoles, cooked, templateStart,
   arm, field,
   type Element,
 } from './src/api.ts';
@@ -14,10 +14,10 @@ import {
 // Param/Block/Type/TypeParams resolve at thunk-eval time (defined below).
 function tsFnArms(nameParts: Element[], body: Element) {
   return [
-    arm('function_', 'function', ...nameParts, opt(field('typeParameters', TypeParams)), '(', sep(fnCtx.plain(field('parameter', Param)), ','), ')', opt(":", ReturnType), fnCtx.plain(field('body', body))),
-    arm('generator', 'function', field('asterisk', '*'), ...nameParts, opt(field('typeParameters', TypeParams)), '(', sep(fnCtx.generator(field('parameter', Param)), ','), ')', opt(":", ReturnType), fnCtx.generator(field('body', body))),
-    arm('asyncFunction', field('asyncKeyword', 'async'), sameLine, 'function', ...nameParts, opt(field('typeParameters', TypeParams)), '(', sep(fnCtx.async(field('parameter', Param)), ','), ')', opt(":", ReturnType), fnCtx.async(field('body', body))),
-    arm('asyncGenerator', field('asyncKeyword', 'async'), sameLine, 'function', field('asterisk', '*'), ...nameParts, opt(field('typeParameters', TypeParams)), '(', sep(fnCtx.asyncGenerator(field('parameter', Param)), ','), ')', opt(":", ReturnType), fnCtx.asyncGenerator(field('body', body))),
+    arm('function_', 'function', ...nameParts, opt(field('typeParameters', TypeParams)), '(', sep(fnExprCtx.plain(field('parameter', Param)), ','), ')', opt(":", ReturnType), fnExprCtx.plain(field('body', body))),
+    arm('generator', 'function', field('asterisk', '*'), ...nameParts, opt(field('typeParameters', TypeParams)), '(', sep(fnExprCtx.generator(field('parameter', Param)), ','), ')', opt(":", ReturnType), fnExprCtx.generator(field('body', body))),
+    arm('asyncFunction', field('asyncKeyword', 'async'), sameLine, 'function', ...nameParts, opt(field('typeParameters', TypeParams)), '(', sep(fnExprCtx.async(field('parameter', Param)), ','), ')', opt(":", ReturnType), fnExprCtx.async(field('body', body))),
+    arm('asyncGenerator', field('asyncKeyword', 'async'), sameLine, 'function', field('asterisk', '*'), ...nameParts, opt(field('typeParameters', TypeParams)), '(', sep(fnExprCtx.asyncGenerator(field('parameter', Param)), ','), ')', opt(":", ReturnType), fnExprCtx.asyncGenerator(field('body', body))),
   ];
 }
 
@@ -38,10 +38,10 @@ import {
   Shebang, JSDoc, TripleSlash, LineComment, BlockComment,
   Ident, HexNumber, OctalNumber, BinaryNumber, BigInt_,
   Number_, String_, Template, Regex_, Decorator, PrivateField,
-  reservedWords, ctxReservedWords, notReserved, notReservedExpr, bindingIdentifier, bindingName, asi, expressionStatement, commaList, conciseBody, classHeritageArms, newTargetArms, spreadableBy, ecmaPrec, jsLedPrecs, jsScopes, jsBaseCanonical,
+  notReserved, notReservedExpr, bindingIdentifier, bindingName, asi, expressionStatement, commaList, conciseBody, classHeritageArms, newTargetArms, spreadableBy, ecmaPrec, jsLedPrecs, jsScopes, jsBaseCanonical,
   forBindingArms, forHeadArms, forAwaitHeadArms, forStatement,
   memberStart, memberAhead, memberWordRules, memberWord, exportDeclaration, variableDeclaration, moduleSpecifier, bracketIndex,
-  jsParams, fnCtx, arrowBodyCtx, inCtx, noInCtx,
+  jsParams, fnEqs, fnCtx, arrowBodyCtx, inCtx as inKeepCtx, noInCtx,
 } from './javascript.ts';
 
 // ── Type query reference (typeof's argument: just dotted identifiers) ──
@@ -56,40 +56,35 @@ const TypeofRef = rule($ => [
 
 // ── Decorators ──
 
-// A decorator is `@` and then tsc's parseDecoratorExpression: a name (any IdentifierName word: tsc
-// reads a primary expression) or a parenthesized expression, and then the tails of a
-// LeftHandSideExpression. The head is the Decorator token (`@a`: `@` and one IdentifierName), or `@`
-// and a name when trivia separates them (`@ a`); dotted segments are tokens of their own. These tail forms may follow and chain (`@x!.y`, `@x.y!`, `@x!()`): a call `(args)` /
-// typed call `<T>(args)`, a non-null `!`, and a member `.m`. ELEMENT access `[i]` is
-// deliberately EXCLUDED — TS's decorator grammar omits it precisely so a computed class
-// member after a decorator (`@dec ["m"]() {}`, `@dec [field] = 1`) is not swallowed as
-// `@dec[...]` (tsc rejects a real `@arr[0]` decorator). `many` so a whole chain is allowed.
-// The Decorator token takes no reserved word (javascript.ts), so a head that is one (`@this`, `@import.meta`)
-// is `@` and the word (the Ident token takes every word), read as tsc's parsePrimaryExpression reads it:
-// `this`, `null`, `true`, `false`; `super` and `import` only before the tail each needs (`@super.x`,
-// `@super()`, `@import("m")`, `@import.meta`, `@import<T>()`; `@import`, `@super`, `@import!` have no
-// parse); any other reserved word, and a context word where it is reserved, begins no decorator
-// (`@class`, `@if`). One guard on the word decides it all.
-const decoratorHeadWords = ['this', 'null', 'true', 'false', 'super', 'import'];
-const decoratorHead = [
-  not(alt(...reservedWords.filter((w) => !decoratorHeadWords.includes(w)), ...ctxReservedWords)),
-  not(alt(['super', not(alt('(', '.'))], ['import', not(alt('(', '<', ['.', Ident]))])),
-  Ident,
-];
+// A decorator is `@` and then tsc's parseDecoratorExpression: a LeftHandSideExpression read in the
+// [Decorator] context (tsParams), where a plain element access `[ … ]` is no tail, so a computed class
+// member after a decorator (`@dec ["m"]() {}`, `@dec [field] = 1`) is not swallowed as `@dec[...]` (tsc
+// rejects a real `@arr[0]` decorator); `?.[ … ]` is unambiguous and stays. Its head is any primary
+// expression (`@(x)`, `@this`, `@super.x`, `@import.meta`, `@new X()`, `@"s"`, `@1`, `@[a]`, `@{}`,
+// `` @`t` ``, `@/re/`, `@function () {}`, `@class {}`, `@#x`), and its tails a LeftHandSideExpression's
+// (call, typed call `<T>(args)`, non-null `!`, member, optional chain, tagged template). An operator
+// (`@!x`, `@x++`, `@a as T`), an arrow, `await` and `yield` are no LeftHandSideExpression, nor what tsc
+// reads at a `<` there (a type assertion `@<T>x`, a JSX element `@<a/>`).
+// The Decorator token (`@a`: `@` and one name; javascript.ts) is a name head; it takes no reserved
+// word and no context word, so every other head is `@` and the expression. After the token come the
+// same tails, written out: a token read outside Expr cannot be its operand.
+// What begins a UnaryExpression and no LeftHandSideExpression: the prefix operators (`aboveLevel` caps only the
+// leds), and the `<` of a type assertion or a JSX element; and `await`, which a LeftHandSideExpression
+// head reads only as a name (`@await class C {}` outside [Await]; tsc rejects `@await` inside it), so
+// it is a name head beside the token, with the same tails. Below the head an `await` is the operator
+// as anywhere (`async function f() { @[await x] class C {} }`).
+const unaryStarts = ['!', '~', '+', '-', 'typeof', 'void', 'delete', '++', '--', '<', 'await'];
 const DecoratorExpr = rule(() => [
-  [alt(Decorator, ['@', alt(decoratorHead, ['(', inCtx(Expr, many(',', Expr)), ')'])]), many(alt(
+  [alt(Decorator, ['@', not(not('await')), notReservedExpr, Ident]), many(alt(
     ['(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'],                          // call: (args)
     [...typeArgsInExpr(), '(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'],     // typed call: <T>(args)
     '!',                                                  // non-null assertion
     ['.', alt(Ident, PrivateField)],                      // member access
-    // optional chain: ?.y | ?.#y | ?.(args) | ?.[i] — unlike plain element access,
-    // `?.[` is unambiguous (a computed class member never starts with `?.`), so tsc
-    // parses it in decorator position and we mirror.
-    ['?.', alt(Ident, PrivateField, ['(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'], bracketIndex(Expr))],   // `?.#y` is valid current ES (see Expr `?.` below)
+    // optional chain: ?.y | ?.#y | ?.(args) | ?.[i]; `?.#y` is valid current ES (see Expr `?.` below)
+    ['?.', alt(Ident, PrivateField, ['(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'], bracketIndex(Expr, inCtx))],
     Template,                                             // tagged template: @x`…`
   ))],
-  // `@new x`: the decorator expression is a NewExpression.
-  ['@', 'new', inCtx(NewTarget), opt('(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')')],
+  ['@', not(alt(...unaryStarts)), ctx({ decorator: true }, aboveLevel('++', Expr))],
 ]);
 
 // ── Types ──
@@ -123,7 +118,17 @@ const typeFnParam = () => treeSitterRelax(Param, [opt('...'), alt(Ident, Binding
 // reads the others so: brackets, braces, type arguments, a template's holes, ...). Everything else
 // copies it, as tsc's context flags do: a union's constituents, a type operator's operand, a
 // function type's type parameters and parameters.
-const tsParams = { ...jsParams, noCondType: false } as const;
+const tsParams = { ...jsParams, noCondType: false, decorator: false } as const;
+// [Decorator]: tsc's decorator context (parseDecoratorExpression), set over a decorator's expression. In it a
+// plain element access `[ … ]` is no tail (`@dec [m]() {}` is a decorator and a computed member; `?.[ … ]` stays).
+// tsc leaves it where it reads an Expression (parentheses, an index, a computed key, a template's holes), an
+// argument list, the conditional's middle operand, a function expression and a function body: `inCtx` below
+// (the brackets' [+In] with it), `Expression`, `Block`, `fnExprCtx`. It keeps it in an array literal's
+// elements, an object literal's values, a class's heritage and property initializers and the `new` callee
+// (`@[a[0]]`, `@{ a: b[0] }`, `@class extends a[0] {}`, `@new a[0]` have no parse): `inKeepCtx` there.
+const inCtx = (...items: Element[]) => ctx({ in: true, decorator: false }, ...items);
+const undecorated = (...items: Element[]) => ctx({ decorator: false }, ...items);
+const fnExprCtx = Object.fromEntries(Object.entries(fnEqs).map(([k, eqs]) => [k, (...items: Element[]) => ctx({ ...eqs, decorator: false }, ...items)])) as Record<keyof typeof fnEqs, (...items: Element[]) => Element>;
 const condTypes = (...items: Element[]) => ctx({ noCondType: false }, ...items);
 const noCondTypes = (...items: Element[]) => ctx({ noCondType: true }, ...items);
 
@@ -497,9 +502,9 @@ const ReturnType = condTypes(treeSitterRelax(field('returnType', alt([notReserve
 // arguments (`extends Base<T>`, tsc's ExpressionWithTypeArguments). Type arguments followed by a
 // call are one call with type arguments (`extends Base<T>()`, as Expr's typed call): one arm, the call
 // optional, so the type arguments are read once.
-const ClassHeritage = rule($ => classHeritageArms($, Expr, spreadable(Expr), NewTarget,
+const ClassHeritage = rule($ => classHeritageArms($, undecorated(Expr), spreadable(Expr), NewTarget,
   ['class', opt(...bindingIdentifier), opt(TypeParams), opt('extends', $), opt('implements', sep(Type, ',')), '{', many(ClassMember), '}'],
-  [[$, '<', sep(Type, ','), '>', opt(field('call', '('), sep(field('expr', spreadable(Expr)), ','), ')')]]));
+  [[$, '<', sep(Type, ','), '>', opt(field('call', '('), undecorated(sep(field('expr', spreadable(Expr)), ',')), ')')]], '~decorator', undecorated));
 
 // Heritage clauses, shared by every class shape: tsc parses REPEATED and order-free
 // `extends`/`implements` clauses (`class D extends A extends B implements I`), each a
@@ -519,7 +524,7 @@ const ClassHeritage = rule($ => classHeritageArms($, Expr, spreadable(Expr), New
 const heritageFollowers = alt(',', '{', 'extends', 'implements');
 // Named: each clause `heritage` (`extends_` / `implements`); its elements `element` (the first, in
 // the branch that starts with one) and `elementRest`; an element's expression `base`.
-const heritageElement = alt([not(alt('extends', 'implements')), not(['{', '}', not(heritageFollowers)]), inCtx(field('base', ClassHeritage))]);
+const heritageElement = alt([not(alt('extends', 'implements')), not(['{', '}', not(heritageFollowers)]), inKeepCtx(field('base', ClassHeritage))]);
 const heritageList = [treeSitterRelax(field('elements', alt(
   arm('list', not(alt(['{', not('}')], ['{', '}', heritageFollowers])), sep(field('elementRest', heritageElement), ',')),
   arm('first', field('element', heritageElement), opt(',', sep(field('elementRest', heritageElement), ','))),
@@ -531,9 +536,9 @@ const heritageClauses = many(field('heritage', alt(
 
 // The `new` callee forms are JavaScript's (`newTargetArms`, javascript.ts); a TypeScript `new`
 // may take type arguments, and so may a template's tag.
-const NewTarget = rule($ => newTargetArms($, Expr, spreadable(Expr),
-  opt(alt([...typeArgsInExpr(), opt('(', sep(field('expr', spreadable(Expr)), ','), ')')], ['(', sep(field('expr', spreadable(Expr)), ','), ')'])),
-  { identGuard: notReservedExpr, Prop, fnExprArms: tsFnArms([opt(...bindingName)], Block), taggedTemplate: [[$, ...typeArgsInExpr(), Template]] }));
+const NewTarget = rule($ => newTargetArms($, undecorated(Expr), spreadable(Expr),
+  opt(alt([...typeArgsInExpr(), opt('(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')')], ['(', inCtx(sep(field('expr', spreadable(Expr)), ',')), ')'])),
+  { identGuard: notReservedExpr, Prop, fnExprArms: tsFnArms([opt(...bindingName)], Block), taggedTemplate: [[$, ...typeArgsInExpr(), Template]], elementWhen: '~decorator' }));
 
 // Expression type arguments `<T, U>` (tsc's parseTypeArgumentsInExpression): tsc rescans the
 // closing token, so a `>>`/`>=`/`>>=`/`>>>`/`>>>=` there is not a closing `>` — `a < b >> c` is a
@@ -557,7 +562,7 @@ const instantiationEnd = not(alt(
   [sameLine, startsExprNotBinary],
 ));
 
-const Expression = rule(() => [commaList(Expr)]);
+const Expression = rule(() => [commaList(undecorated(Expr))]);
 
 const Expr = rule($ => [
   // The keyword-valued literals and `this` (reserved words, so the identifier below refuses
@@ -569,7 +574,7 @@ const Expr = rule($ => [
   // `super = …` are all parse errors. Modeling super as a bare atom would let the generic
   // LEDs (type-arg call, optional chain, tagged template, assignment) attach and re-open
   // that whole class; further access chains off the RESULT normally (`super.x<T>()`).
-  [field('superKeyword', 'super'), alt(['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], ['.', alt(Ident, PrivateField)], bracketIndex($))],
+  [field('superKeyword', 'super'), alt(['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], ['.', alt(Ident, PrivateField)], bracketIndex($, inCtx, when('~decorator')))],
   // A standalone identifier expression (IdentifierReference): never a reserved word (see
   // notReservedExpr), so `catch(x){}` with no `try`, `void ;`, `throw ;`, and a failed `super` /
   // `new` arm (`new <T>Foo()` is no `(new < T) > Foo()`) are no expression.
@@ -601,8 +606,8 @@ const Expr = rule($ => [
   // being removed in TS#60263), so PrivateField stays — the CST producer models the syntax, not
   // a tsc-only restriction. Any "no private in optional chain" rule, were it real, would be a
   // Static-Semantics check in a CST consumer, never a parse-level exclusion here.
-  [$, field('questionDot', '?.'), alt(Ident, PrivateField, ['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], bracketIndex($), Template, [...typeArgsInExpr(), '(', inCtx(sep(field('expr', spreadable($)), ',')), ')'])],   // optional typed call `a?.<T>(args)`
-  [$, ...bracketIndex($)],
+  [$, field('questionDot', '?.'), alt(Ident, PrivateField, ['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], bracketIndex($, inCtx), Template, [...typeArgsInExpr(), '(', inCtx(sep(field('expr', spreadable($)), ',')), ')'])],   // optional typed call `a?.<T>(args)`
+  [$, ...bracketIndex($, inCtx, when('~decorator'))],
   [$, sameLine, '!'],   // TS non-null assertion — RESTRICTED (no line break before `!`, like postfix ++/--); a LHS-chain tail (access can follow: `x!.y`, `x!()`)
   [$, field('question', '?'), inCtx(field('then', $)), field('colon', ':'), field('otherwise', $)],
   [$, sameLine, 'as', Type],
@@ -621,15 +626,15 @@ const Expr = rule($ => [
   // `new class{}?.x`, `new new a()?.x` have no parse tree (tsc + V8 + babel all reject). The
   // `not('?.')` guards exactly the no-call exits; `new a()?.b` (Arguments consumed) chains via
   // the outer `?.` LED unchanged.
-  arm('construct', 'new', inCtx(NewTarget), alt(
+  arm('construct', 'new', inKeepCtx(NewTarget), alt(
     [...typeArgsInExpr(), alt(['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], not('?.'))],
     ['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'],
     not('?.'),
   )),
-  ['new', 'class', ...bindingIdentifier, opt(TypeParams), opt('extends', inCtx(ClassHeritage)), opt('implements', sep(Type, ',')), '{', many(ClassMember), '}', alt(['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], not('?.'))],
-  ['new', 'class', opt(TypeParams), opt('extends', inCtx(ClassHeritage)), opt('implements', sep(Type, ',')), '{', many(ClassMember), '}', alt(['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], not('?.'))],
-  arm('array', field('bracket', '['), inCtx(opt(field('element', spreadable($))), many(field('comma', ','), opt(field('elementRest', spreadable($))))), ']'),   // array literal: each element parsed once (see javascript.ts)
-  arm('object', '{', inCtx(sep(field('property', Prop), ',')), '}'),
+  ['new', 'class', ...bindingIdentifier, opt(TypeParams), opt('extends', inKeepCtx(ClassHeritage)), opt('implements', sep(Type, ',')), '{', many(ClassMember), '}', alt(['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], not('?.'))],
+  ['new', 'class', opt(TypeParams), opt('extends', inKeepCtx(ClassHeritage)), opt('implements', sep(Type, ',')), '{', many(ClassMember), '}', alt(['(', inCtx(sep(field('expr', spreadable($)), ',')), ')'], not('?.'))],
+  arm('array', field('bracket', '['), inKeepCtx(opt(field('element', spreadable($))), many(field('comma', ','), opt(field('elementRest', spreadable($))))), ']'),   // array literal: each element parsed once (see javascript.ts)
+  arm('object', '{', inKeepCtx(sep(field('property', Prop), ',')), '}'),
   // Arrow functions, async/non-async SPLIT so the [Await] grammar parameter routes
   // each arm's params + body to the right context word (fnCtx / arrowBodyCtx): an async
   // arrow's params and body are await-context (`async (a = await) =>` rejects), a
@@ -696,7 +701,7 @@ const Expr = rule($ => [
 // ── Statements ──
 
 const Block = rule(() => [
-  ['{', many(Stmt), '}'],
+  ['{', undecorated(many(Stmt)), '}'],
 ]);
 
 // ── Destructuring Patterns ──
@@ -1276,6 +1281,8 @@ export default defineGrammar({
   },
 
   // The ECMAScript operator-precedence ladder is shared, owned by javascript.ts.
+  // `await` is no operator in a decorator's expression (tsc reads a LeftHandSideExpression there:
+  // `@await class C {}` is the name `await`, `async function f() { @await class C {} }` has no parse).
   prec: ecmaPrec,
   // TS adds the type-rhs LEDs at the relational level (mirrors tsc: `as`/`satisfies`
   // participate in the binary-operator chain at relational precedence).

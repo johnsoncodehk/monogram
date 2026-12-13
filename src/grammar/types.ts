@@ -834,6 +834,9 @@ type RuleExprNode =
   // that level's operators and tighter ones (and the nuds their minBp admits) are read, as the
   // operand of a level-`atLevel` operator would be. Python's `'*' bitwise_or`: a starred operand
   // is never a comparison. Read only by the parsers; every other consumer sees a plain group.
+  // above (only with atLevel; `aboveLevel(op, R)`): R is read just above op's level, op's level
+  // excluded (ECMAScript's LeftHandSideExpression is `aboveLevel('++', Expr)`). Resolved with
+  // atLevel in one place (grammar-analysis atLevelBp), so every reader of atLevel reads it.
   // `treeSitterRuleName`: when a treeSitterRelaxed group carries it, gen-tree-sitter emits `treeSitterRelaxed` ONCE
   // as a shared rule of this name and renders each reference as `$.<name>` — sharing its
   // states instead of inlining (and duplicating) them at every use site (issue #46).
@@ -843,7 +846,7 @@ type RuleExprNode =
   // zero-width test; `[$, when('+in', 'in'), $]` gates a led). The parsers read it; every other
   // consumer (tree-sitter, TextMate, Monarch, shapes) sees a transparent group: erased (inside a
   // `not`, dropped: grammar-utils.ts notStaticBody).
-  | { type: 'group'; body: RuleExpr; ctx?: Readonly<Record<string, boolean>>; when?: string; treeSitterRelaxed?: RuleExpr; treeSitterRuleName?: string; capBelow?: string; atLevel?: string }
+  | { type: 'group'; body: RuleExpr; ctx?: Readonly<Record<string, boolean>>; when?: string; treeSitterRelaxed?: RuleExpr; treeSitterRuleName?: string; capBelow?: string; atLevel?: string; above?: true }
   // Zero-width negative lookahead: matches (consuming nothing) iff `body` does
   // NOT match at the current position. Used to express disambiguations the
   // longest-match parser can't reach by structure alone (e.g. a `<…>` type-arg

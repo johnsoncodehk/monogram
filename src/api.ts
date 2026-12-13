@@ -332,7 +332,8 @@ class AtLevelNode {
   readonly __kind = 'at-level' as const;
   readonly operator: string;
   readonly rule: RuleRef;
-  constructor(operator: string, rule: RuleRef) { this.operator = operator; this.rule = rule; }
+  readonly above: boolean;   // aboveLevel(): the operator's own level excluded
+  constructor(operator: string, rule: RuleRef, above: boolean) { this.operator = operator; this.rule = rule; this.above = above; }
 }
 
 class CapExprNode {
@@ -486,7 +487,15 @@ export function capExpr(below: string, ...items: Element[]): CapExprNode {
 // tighter ones continue it, as they would the operand of an operator of that level. Python's
 // `'*' bitwise_or` is `['*', atLevel('|', Expression)]`: `[*a | b]` parses, `[*a == b]` does not.
 export function atLevel(operator: string, rule: RuleRef): AtLevelNode {
-  return new AtLevelNode(operator, rule);
+  return new AtLevelNode(operator, rule, false);
+}
+
+// A reference to a Pratt rule read just above the named operator's level: that level no longer
+// continues it, only tighter levels and the continuations on no level do. ECMAScript's
+// LeftHandSideExpression is `aboveLevel('++', Expr)`: the postfix `++` / `--` do not bind, member
+// access and calls do. The operator needs a left operand (infix, postfix or a LED connector).
+export function aboveLevel(operator: string, rule: RuleRef): AtLevelNode {
+  return new AtLevelNode(operator, rule, true);
 }
 
 // The items parsed with the named context parameters set (true) or cleared (false); the others
@@ -678,7 +687,7 @@ function toRuleExpr(el: Element, names: Lowering): RuleExpr {
       : { type: 'seq', items: items.map(i => toRuleExpr(i, names)) };
     return { type: 'group', body: build(el.strict), treeSitterRelaxed: build(el.relaxed), treeSitterRuleName: el.ruleName };
   }
-  if (el instanceof AtLevelNode) return { type: 'group', body: toRuleExpr(el.rule, names), atLevel: el.operator };
+  if (el instanceof AtLevelNode) return { type: 'group', body: toRuleExpr(el.rule, names), atLevel: el.operator, ...(el.above ? { above: true as const } : {}) };
   if (el instanceof CapExprNode) {
     // Reuse the transparent `group` node (every walker recurses into `body`); `capBelow`
     // is read only by the expression engine's Pratt core.
@@ -788,7 +797,7 @@ function withCut(alt: RuleExpr, rule: string): RuleExpr {
       const { arm: _a, field: _f, capBelow: _c, ...g } = e;
       return [{ ...e, body: sub[0] }, { ...g, body: sub[1] }];
     }
-    none(e, `inside ${e.type === 'quantifier' ? `a '${e.kind}' repetition / option` : `a '${e.type}'${e.type === 'group' ? ' (atLevel / treeSitterRelax)' : ''}`}`);
+    none(e, `inside ${e.type === 'quantifier' ? `a '${e.kind}' repetition / option` : `a '${e.type}'${e.type === 'group' ? ' (atLevel / aboveLevel / treeSitterRelax)' : ''}`}`);
     return null;
   };
   if (cutAhead.has(alt)) refuse('is an arm of its own');
