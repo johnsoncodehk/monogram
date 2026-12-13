@@ -554,7 +554,7 @@ const measureAt = (whole: boolean, emptyEntry: boolean): Stmt[] => {
 // same for every member in general: a member that won so far keeps its windows live while the next
 // one runs, and they refuse repairs (riWinOk); so a frame where a repair can fire tries each member
 // whole, as before.
-const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: boolean, shares: number): Fn => {
+const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: boolean, shares: number, sites: number): Fn => {
   // The scope's entry (own 1, 2) whose candidate matched and left tokens: nothing after it can take
   // them (a root has no sibling, and no step of the entry runs there), so where a repair fires (a bar
   // near: the attempt before failed there, riUnitOf) the tokens left are extra, one `$error` node of
@@ -570,7 +570,7 @@ const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: 
   const cand: Stmt = if_(emptyEntry ? and(not(v('e0')), keyOut(at(v('a'), 2))) : keyOut(at(v('a'), 2)), riKeyFail(v('save')), [if_(emptyEntry ? or(v('e0'), call('riGuard', atR(v('a'), 0))) : call('riGuard', atR(v('a'), 0)), [
     let_('c', call('enSh')),
     let_('k', call('enMark')),
-    let_('ok', call('riList', lst, v('d')), 'bool'),
+    let_('ok', candList(sites, v('i'), lst), 'bool'),
     ...tail,
     run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), n(0), n(0), n(0), v('best')),
     if_(v('one'), [brk]),
@@ -580,7 +580,7 @@ const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: 
     let_('k', call('enMark')),
     let_('adm', fls, 'bool'),
     let_('ok', fls, 'bool'),
-    if_(call('riErrTok', v('save')), [if_(call('riGuard', atR(v('a'), 0)), [set('adm', tru), set('ok', call('riList', lst, v('d'))), ...tail])]),
+    if_(call('riErrTok', v('save')), [if_(call('riGuard', atR(v('a'), 0)), [set('adm', tru), set('ok', candList(sites, v('i'), lst)), ...tail])]),
     run('riCand', v('r'), v('sb'), v('save'), v('c'), v('k'), v('ok'), n(0), n(0), n(0), v('best')),
     if_(and(v('one'), v('adm')), [brk]),
   ];
@@ -653,6 +653,29 @@ const riRdInOf = (whole: boolean, emptyEntry: boolean, picks: boolean, measure: 
     ret(gt(fld(v('best'), 'won'), n(0))),
   ]);
 };
+// The candidate memo (candmemo.algo.ts; parser-ir.ts candMemoSites), with `sites` (RecoveryTables.sites,
+// -1: none): rule r's candidate j's site (-1: none), and that candidate's steps l run under it (riCm), as the
+// native building form runs its site: a failure kept for the run fails at once with its extent folded,
+// so the interpreted frames take the native frames' hits and offer the builder the same leaves (one
+// store: an interpreted frame and a native one at the same token and context word read one record).
+// Only in a strict run: recovering, a repair can change what a candidate does (RM_REC).
+const riSiteOf = (sites: number): Fn => method('riSite', [['r', 'int'], ['j', 'int']], ['int'], [
+  let_('a', R(add(R(TR(sites)), v('r')))),
+  if_(lt(v('a'), n(0)), [ret(n(-1))]),
+  ret(T(add(v('a'), v('j')))),
+]);
+const riCm = method('riCm', [['r', 'int'], ['j', 'int'], ['l', 'int'], ['d', 'int']], ['bool'], [
+  let_('k', call('riSite', v('r'), v('j'))),
+  if_(or(lt(v('k'), n(0)), ne(call('enRm', n(RM_REC)), n(0))), [ret(call('riList', v('l'), v('d')))]),
+  let_('s', call('enPos')),
+  let_('ml', call('enCfmIn', v('k'))),
+  if_(lt(v('ml'), n(0)), [ret(fls)]),
+  let_('ok', call('riList', v('l'), v('d')), 'bool'),
+  ret(call('enCfmEnd', v('k'), v('s'), v('ml'), v('ok'))),
+]);
+const CFM_EXTERNS: Fn[] = [ext('enCfmIn', [['k', 'int']], ['int']), ext('enCfmEnd', [['k', 'int'], ['s', 'int'], ['ml', 'int'], ['ok', 'bool']], ['bool'])];
+// A candidate's steps l: under its memo site (rule r's candidate j) where the plan has sites.
+const candList = (sites: number, j: Expr, l: Expr): Expr => (sites < 0 ? call('riList', l, v('d')) : call('riCm', v('r'), j, l, v('d')));
 const riList = method('riList', [['l', 'int'], ['d', 'int']], ['bool'], [
   let_('nn', T(v('l'))),
   let_('i', n(0)),
@@ -1089,7 +1112,7 @@ const ST_LETS = [let_('f0', call('enSt', n(ST_CAPPED))), let_('f1', call('enSt',
 // own (whole plans: ownP) 1: the scope's entry, whose node holds the extra token's `$error`: the
 // NUD after it and the `$error` become one node of the rule over both (as a continuation's node holds
 // its left operand: enFinLed), so the entry leaves one node.
-const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: TplCooked | null, bounded: boolean): Fn => method('riNud', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool', 'int'], [
+const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: TplCooked | null, bounded: boolean, sites: number): Fn => method('riNud', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool', 'int'], [
   run('enSetSt', n(ST_CAPPED), n(0)),
   let_('kid', call('enPeekKid')),
   let_('lid', call('enPeekLid')),
@@ -1162,7 +1185,7 @@ const riNudOf = (cappedSeq: boolean, unaryNud: boolean, whole: boolean, cooked: 
         if_(v('hit'), [
           let_('c', call('enSh')),
           let_('k', call('enMark')),
-          let_('ok', call('riList', atR(v('x'), 2), v('d')), 'bool'),
+          let_('ok', candList(sites, v('i'), atR(v('x'), 2)), 'bool'),
           let_('tl', n(0)),
           let_('cp', n(1)),
           let_('pf', n(0)),
@@ -1232,7 +1255,7 @@ const ledWon: Stmt[] = [
   if_(isT(v('x'), 5), [set('tc', n(1))]),
 ];
 // `rebind`: the grammar has a re-bind (rebind-family.ts): a led that has one runs riRbLed.
-const riBpOf = (rebind: boolean, whole: boolean): Fn => method('riBpIn', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool'], [
+const riBpOf = (rebind: boolean, whole: boolean, sites: number): Fn => method('riBpIn', [['r', 'int'], ['rec', 'int'], ['minBp', 'int'], ['d', 'int'], ...ownP(whole)], ['bool'], [
   let_('start', call('enPos')),
   let_('sb', call('enSh')),
   { k: 'letCall', names: ['ok', 'leftOff'], call: call('riNud', v('r'), v('rec'), v('minBp'), v('d'), ...(whole ? [v('own')] : [])) },
@@ -1255,8 +1278,8 @@ const riBpOf = (rebind: boolean, whole: boolean): Fn => method('riBpIn', [['r', 
         let_('k', call('enMark')),
         // A led with a re-bind (at(x, 9): its L2) runs its connector, then its match and its re-bind as one walk (riRbLed).
         let_('won', fls, 'bool'),
-        ...(rebind ? [if_(ge(at(v('x'), 9), n(0)), [set('won', and(call('riRbStep', v('x'), n(0), v('d')), call('riRbLed', v('x'), at(v('x'), 9), v('d'))))], [set('won', call('riList', atR(v('x'), 1), v('d')))])]
-          : [set('won', call('riList', atR(v('x'), 1), v('d')))]),
+        ...(rebind ? [if_(ge(at(v('x'), 9), n(0)), [set('won', and(call('riRbStep', v('x'), n(0), v('d')), call('riRbLed', v('x'), at(v('x'), 9), v('d'))))], [set('won', candList(sites, add(T(sec(P_ARMS)), v('j')), atR(v('x'), 1)))])]
+          : [set('won', candList(sites, add(T(sec(P_ARMS)), v('j')), atR(v('x'), 1)))]),
         if_(v('won'), [run('enUnmark', v('k'))], [undo('k')]),
         if_(v('won'), ledWon),
       ]),
@@ -2431,8 +2454,8 @@ const riRbStep = method('riRbStep', [['x', 'int'], ['k', 'int'], ['d', 'int']], 
 // marks, printed with the native forms).
 // `measure` (RecoveryTables.measure): measure, then build, with its memo; `verify`: every kept outcome
 // read back is interpreted again and compared (the gates' emission: EmitOptions.recovery 'verify').
-export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false): Fn[] {
-  return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasure] : []), riMoAtt, riMoHead, riMoWin, riMoFloorOk, riMoFindOf(markup !== null), riMoKeepOf(markup !== null), riMoReplayOf(markup !== null), riMemoOf(verify, markup !== null, measure), ...(verify ? [riMoCheckOf(markup !== null)] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares), riList, riStepOf(markup, flags, adjacent, shares >= 0, follow), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked, bounded), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole),
+export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false, sites = -1): Fn[] {
+  return [rejectDiagOf(cooked !== null, markup !== null), repairDiagOf(cooked !== null, markup), diagMessageOf(labels, cooked !== null, markup), diagRelated, riRef, riSig, riIn, riGuard, riGuardIn, riRule, riRuleInOf(whole, 'riRuleIn'), riRuleFrOf(whole), ...(measure ? [riMoOpen, riMeasure] : []), riMoAtt, riMoHead, riMoWin, riMoFloorOk, riMoFindOf(markup !== null), riMoKeepOf(markup !== null), riMoReplayOf(markup !== null), riMemoOf(verify, markup !== null, measure), ...(verify ? [riMoCheckOf(markup !== null)] : []), riUndo, riBestSet, riTry, riCand, riFrameOf(whole), riFrameInOf(whole), riRdInOf(whole, emptyEntry, picks, measure, shares, sites), riList, ...(sites >= 0 ? [riSiteOf(sites), riCm, ...CFM_EXTERNS] : []), riStepOf(markup, flags, adjacent, shares >= 0, follow), ...(markup ? [riMkNameOf(markup), riMkIsEndOf(markup), riMkOpenIs, riMkPast, riMkLast, riMkEndOk, riMkEnd, riMkExtOf(markup), riMkTagOk, riMkTagDo] : []), riOperandOf(whole), riOp, riNudOf(cappedSeq, unaryNud, whole, cooked, bounded, sites), ...(cooked ? [riTplNear, riTplPieceOf(cooked), riTplOf(cooked), ...COOKED_EXTERNS] : []), riBpOf(rebind, whole, sites),
     riRmDrop, riBarIn, riBarMin, riFail, riMatch, riRep, riWin, riWinSet, riCtxArg, riCovers, riInWin, riSetPass, riWinOk, riSupLit, riRepN, riRepLast, riWinDrop, riNear, ...(whole ? [riTailOk] : []), riErrNode, riRepNode, riMissOf(stateKinds, flags), riKept, riNat, riNatKeep, riUnitOf(whole), riAttempts, riSkip, riIter, riWbAdv, riTotal, riErrTokOf(flags), ...(flags ? [riLexOk, riKidBefore, riWideFrom] : []), ...ENGINE_EXTERNS, ...(rebind ? RB_ROW_EXTERNS : []), ...(markup ? MARKUP_EXTERNS : []), ...(flags ? INDENT_EXTERNS : []), ...(adjacent ? ADJ_EXTERNS : []), ...(follow ? FOLLOW_EXTERNS : []), ...(bounded ? CLOSES_EXTERNS : []), ...(shares >= 0 ? SHARE_EXTERNS : []), ...(picks ? PICK_EXTERNS : []), ...MEMO_EXTERNS, ...(verify ? VERIFY_EXTERNS : []), ...TEXT_EXTERNS,
     ...(rebind ? [riRbStep, ...RI_RB_LED, rbBracketFn(ids!), ...REBIND_EXTERNS, ...RB_EXTERNS_INTERP] : [])];
 }
@@ -2440,6 +2463,6 @@ export function recoveryFamilyFns(rebind: boolean, ids?: LexIdPlan, cappedSeq = 
 // The family for a grammar: the functions, the record Diag and the plan's int table `rt`.
 // `methods`: print only the engine methods (true), only the free functions (false), or all.
 // rbBracket is the native forms' (printed with them).
-export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false): string {
-  return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud, markup, whole, emptyEntry, stateKinds, flags, picks, measure, verify, cooked, adjacent, shares, follow, bounded), [], [diagRecord(markup !== null), BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true);
+export function emitRecoveryFamily(L: Lowering, rt: number[], methods: boolean | undefined, rebind: boolean, ids: LexIdPlan, cappedSeq = false, labels: DiagLabels = { rule: [], tok: [] }, unaryNud = false, markup: MkIds | null = null, whole = false, emptyEntry = false, stateKinds = false, flags = false, picks = false, measure = false, verify = false, cooked: TplCooked | null = null, adjacent = false, shares = -1, follow = false, bounded = false, sites = -1): string {
+  return printFns({ ...L, inferLocals: true }, recoveryFamilyFns(rebind, ids, cappedSeq, labels, unaryNud, markup, whole, emptyEntry, stateKinds, flags, picks, measure, verify, cooked, adjacent, shares, follow, bounded, sites), [], [diagRecord(markup !== null), BEST], [{ name: 'rt', data: rt }], (f) => f.name !== 'rbBracket' && (methods === undefined || (f.method === true) === methods), methods !== true);
 }

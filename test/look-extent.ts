@@ -133,7 +133,10 @@ function oracleSource(lib: string): string {
   const siteFns = [...lib.matchAll(/\b_site\((\w+), (\d+)(?:, (?:true|false))?\)/g)].map((m) => `${m[2]}: ${m[1]}`).join(', ');
   const resets = [['_capped', 'false'], ['_form', '0'], ['_tail', 'false'], ['_suppressNext', 'null'], ['_suppressCur', 'null']].filter(([v]) => new RegExp(`\\nlet ${v}\\b`).test(lib)).map(([v, x]) => `${v} = ${x};`).join(' ')
     // (the bracket check's cells are opened by every parse entry, runW: the oracle's own entries open them too)
-    + (/\nfunction bmOpen\(/.test(lib) ? ' bmOpen();' : '');
+    + (/\nfunction bmOpen\(/.test(lib) ? ' bmOpen();' : '')
+    // (and so is the candidate memo, candmemo-family.ts cfmOpen: what a run kept is a fact about its
+    // token list only; without it a record of the last text's run is read on this one)
+    + (/\nfunction cfmOpen\(/.test(lib) ? ' cfmOpen();' : '');
   // The entries of an accepted parse, read off the root's children: they partition the tokens, so an
   // entry runs from its first token to the next one's. Plan A: one child per iteration. Plan B: an
   // iteration starts at its loop token, a root leaf (the CST keeps it), and a first child that is a

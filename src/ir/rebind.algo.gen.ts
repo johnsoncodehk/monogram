@@ -41,167 +41,177 @@ export function rbCtx(r: Rename = {}): Fn {
   return at(45, 1, { name: r.rbCtx ?? "rbCtx", doc: "", params: [], ret: ["int"], body: [], method: true, extern: true });
 }
 
+export function cfmCapOpen(r: Rename = {}): Fn {
+  return at(50, 1, { name: r.cfmCapOpen ?? "cfmCapOpen", doc: "", params: [], ret: ["int"], body: [], method: true, extern: true });
+}
+
+export function cfmCapClose(r: Rename = {}): Fn {
+  return at(52, 1, { name: r.cfmCapClose ?? "cfmCapClose", doc: "", params: [{ name: "h", ty: "int" }], ret: [], body: [], method: true, extern: true });
+}
+
 export function rbStep(r: Rename = {}): Fn {
-  return at(58, 1, { name: r.rbStep ?? "rbStep", doc: "", params: [{ name: "led", ty: "int" }, { name: "k", ty: "int" }, { name: "d", ty: "int" }], ret: ["bool"], body: [], method: true, extern: true });
+  return at(65, 1, { name: r.rbStep ?? "rbStep", doc: "", params: [{ name: "led", ty: "int" }, { name: "k", ty: "int" }, { name: "d", ty: "int" }], ret: ["bool"], body: [], method: true, extern: true });
 }
 
 export function rbCapped(r: Rename = {}): Fn {
-  return at(60, 1, { name: r.rbCapped ?? "rbCapped", doc: "", params: [{ name: "led", ty: "int" }, { name: "i", ty: "int" }, { name: "d", ty: "int" }], ret: ["bool"], body: [], method: true, extern: true });
+  return at(67, 1, { name: r.rbCapped ?? "rbCapped", doc: "", params: [{ name: "led", ty: "int" }, { name: "i", ty: "int" }, { name: "d", ty: "int" }], ret: ["bool"], body: [], method: true, extern: true });
 }
 
 export function enRmLen(r: Rename = {}): Fn {
-  return at(65, 1, { name: r.enRmLen ?? "enRmLen", doc: "", params: [], ret: ["int"], body: [], method: true, extern: true });
+  return at(72, 1, { name: r.enRmLen ?? "enRmLen", doc: "", params: [], ret: ["int"], body: [], method: true, extern: true });
 }
 
 export function enRmCut(r: Rename = {}): Fn {
-  return at(67, 1, { name: r.enRmCut ?? "enRmCut", doc: "", params: [{ name: "h", ty: "int" }], ret: [], body: [], method: true, extern: true });
+  return at(74, 1, { name: r.enRmCut ?? "enRmCut", doc: "", params: [{ name: "h", ty: "int" }], ret: [], body: [], method: true, extern: true });
 }
 
 export function enTn(r: Rename = {}): Fn {
-  return at(69, 1, { name: r.enTn ?? "enTn", doc: "", params: [], ret: ["int"], body: [], method: true, extern: true });
+  return at(76, 1, { name: r.enTn ?? "enTn", doc: "", params: [], ret: ["int"], body: [], method: true, extern: true });
 }
 
 export function enTnCut(r: Rename = {}): Fn {
-  return at(71, 1, { name: r.enTnCut ?? "enTnCut", doc: "", params: [{ name: "t", ty: "int" }], ret: [], body: [], method: true, extern: true });
+  return at(78, 1, { name: r.enTnCut ?? "enTnCut", doc: "", params: [{ name: "t", ty: "int" }], ret: [], body: [], method: true, extern: true });
 }
 
 export function enRb(r: Rename = {}): Fn {
-  return at(73, 1, { name: r.enRb ?? "enRb", doc: "", params: [{ name: "d", ty: "int" }], ret: [], body: [], method: true, extern: true });
+  return at(80, 1, { name: r.enRb ?? "enRb", doc: "", params: [{ name: "d", ty: "int" }], ret: [], body: [], method: true, extern: true });
 }
 
 export function rbBracket($: Pick<Gen, "opens" | "closes">, r: Rename = {}): Fn {
-  return at(76, 1, { name: r.rbBracket ?? "rbBracket", doc: "", params: [{ name: "l", ty: "int" }], ret: ["int"], body: [
-    at(77, 3, { k: "if", c: anyEq({ k: "var", name: "l" }, $.opens), then: [
-      at(77, 27, { k: "return", es: [{ k: "int", v: 1 }] }),
+  return at(83, 1, { name: r.rbBracket ?? "rbBracket", doc: "", params: [{ name: "l", ty: "int" }], ret: ["int"], body: [
+    at(84, 3, { k: "if", c: anyEq({ k: "var", name: "l" }, $.opens), then: [
+      at(84, 27, { k: "return", es: [{ k: "int", v: 1 }] }),
     ] }),
-    at(78, 3, { k: "if", c: anyEq({ k: "var", name: "l" }, $.closes), then: [
-      at(78, 28, { k: "return", es: [{ k: "int", v: -1 }] }),
+    at(85, 3, { k: "if", c: anyEq({ k: "var", name: "l" }, $.closes), then: [
+      at(85, 28, { k: "return", es: [{ k: "int", v: -1 }] }),
     ] }),
-    at(79, 3, { k: "return", es: [{ k: "int", v: 0 }] }),
+    at(86, 3, { k: "return", es: [{ k: "int", v: 0 }] }),
   ] });
 }
 
 export function rbScanFrom($: Pick<Gen, "held" | "memo">, r: Rename = {}): Fn {
-  return at(88, 1, { name: r.rbScanFrom ?? "rbScanFrom", doc: "", params: [{ name: "led", ty: "int" }, { name: "sep", ty: "int" }, { name: "d", ty: "int" }, { name: "a0", ty: "int" }, { name: "a1", ty: "int" }, { name: "a2", ty: "int" }, { name: "a3", ty: "int" }, { name: "_ah", ty: "int" }, { name: "_at", ty: "int" }, { name: "i0", ty: "int" }, { name: "g", ty: "int" }], ret: ["bool"], body: [
-    at(89, 3, { k: "let", name: "i", ty: "int", init: { k: "var", name: "i0" } }),
-    at(90, 3, { k: "let", name: "depth", ty: "int", init: { k: "int", v: 0 } }),
-    at(91, 3, { k: "while", c: { k: "bin", op: "lt", a: { k: "var", name: "i" }, b: { k: "var", name: "g" } }, body: [
-      at(92, 5, { k: "let", name: "l", ty: "int", init: { k: "call", fn: r.rbTokLid ?? "rbTokLid", args: [{ k: "var", name: "i" }] } }),
-      at(93, 5, { k: "let", name: "br", ty: "int", init: { k: "call", fn: r.rbBracket ?? "rbBracket", args: [{ k: "var", name: "l" }] } }),
-      at(94, 5, { k: "if", c: { k: "bin", op: "ne", a: { k: "var", name: "br" }, b: { k: "int", v: 0 } }, then: [
-        at(95, 7, { k: "set", name: "depth", e: { k: "bin", op: "add", a: { k: "var", name: "depth" }, b: { k: "var", name: "br" } } }),
+  return at(95, 1, { name: r.rbScanFrom ?? "rbScanFrom", doc: "", params: [{ name: "led", ty: "int" }, { name: "sep", ty: "int" }, { name: "d", ty: "int" }, { name: "a0", ty: "int" }, { name: "a1", ty: "int" }, { name: "a2", ty: "int" }, { name: "a3", ty: "int" }, { name: "_ah", ty: "int" }, { name: "_at", ty: "int" }, { name: "i0", ty: "int" }, { name: "g", ty: "int" }], ret: ["bool"], body: [
+    at(96, 3, { k: "let", name: "i", ty: "int", init: { k: "var", name: "i0" } }),
+    at(97, 3, { k: "let", name: "depth", ty: "int", init: { k: "int", v: 0 } }),
+    at(98, 3, { k: "while", c: { k: "bin", op: "lt", a: { k: "var", name: "i" }, b: { k: "var", name: "g" } }, body: [
+      at(99, 5, { k: "let", name: "l", ty: "int", init: { k: "call", fn: r.rbTokLid ?? "rbTokLid", args: [{ k: "var", name: "i" }] } }),
+      at(100, 5, { k: "let", name: "br", ty: "int", init: { k: "call", fn: r.rbBracket ?? "rbBracket", args: [{ k: "var", name: "l" }] } }),
+      at(101, 5, { k: "if", c: { k: "bin", op: "ne", a: { k: "var", name: "br" }, b: { k: "int", v: 0 } }, then: [
+        at(102, 7, { k: "set", name: "depth", e: { k: "bin", op: "add", a: { k: "var", name: "depth" }, b: { k: "var", name: "br" } } }),
       ], else: [
-        at(97, 7, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "eq", a: { k: "var", name: "depth" }, b: { k: "int", v: 0 } }, b: { k: "bin", op: "eq", a: { k: "var", name: "l" }, b: { k: "var", name: "sep" } } }, then: [
-          at(98, 9, { k: "run", call: { k: "call", fn: r.rbReset ?? "rbReset", args: [{ k: "var", name: "a0" }, { k: "var", name: "a1" }, { k: "var", name: "a2" }, { k: "var", name: "a3" }] } }),
+        at(104, 7, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "eq", a: { k: "var", name: "depth" }, b: { k: "int", v: 0 } }, b: { k: "bin", op: "eq", a: { k: "var", name: "l" }, b: { k: "var", name: "sep" } } }, then: [
+          at(105, 9, { k: "run", call: { k: "call", fn: r.rbReset ?? "rbReset", args: [{ k: "var", name: "a0" }, { k: "var", name: "a1" }, { k: "var", name: "a2" }, { k: "var", name: "a3" }] } }),
           ...($.held ? [
-            at(100, 11, { k: "run", call: { k: "call", fn: r.enRmCut ?? "enRmCut", args: [{ k: "var", name: "_ah" }] } }),
-            at(101, 11, { k: "run", call: { k: "call", fn: r.enTnCut ?? "enTnCut", args: [{ k: "var", name: "_at" }] } }),
+            at(107, 11, { k: "run", call: { k: "call", fn: r.enRmCut ?? "enRmCut", args: [{ k: "var", name: "_ah" }] } }),
+            at(108, 11, { k: "run", call: { k: "call", fn: r.enTnCut ?? "enTnCut", args: [{ k: "var", name: "_at" }] } }),
           ] : []),
           ...($.memo ? [
-            at(103, 21, { k: "setEng", f: "rbmCap", e: { k: "bin", op: "add", a: { k: "eng", f: "rbmCap" }, b: { k: "int", v: 1 } } }),
+            at(110, 21, { k: "setEng", f: "rbmCap", e: { k: "bin", op: "add", a: { k: "eng", f: "rbmCap" }, b: { k: "int", v: 1 } } }),
           ] : []),
-          at(104, 9, { k: "let", name: "capOk", ty: "bool", init: { k: "call", fn: r.rbCapped ?? "rbCapped", args: [{ k: "var", name: "led" }, { k: "var", name: "i" }, { k: "var", name: "d" }] } }),
+          at(111, 9, { k: "let", name: "ch", ty: "int", init: { k: "call", fn: r.cfmCapOpen ?? "cfmCapOpen", args: [] } }),
+          at(112, 9, { k: "let", name: "capOk", ty: "bool", init: { k: "call", fn: r.rbCapped ?? "rbCapped", args: [{ k: "var", name: "led" }, { k: "var", name: "i" }, { k: "var", name: "d" }] } }),
+          at(113, 9, { k: "run", call: { k: "call", fn: r.cfmCapClose ?? "cfmCapClose", args: [{ k: "var", name: "ch" }] } }),
           ...($.memo ? [
-            at(105, 21, { k: "setEng", f: "rbmCap", e: { k: "bin", op: "sub", a: { k: "eng", f: "rbmCap" }, b: { k: "int", v: 1 } } }),
+            at(114, 21, { k: "setEng", f: "rbmCap", e: { k: "bin", op: "sub", a: { k: "eng", f: "rbmCap" }, b: { k: "int", v: 1 } } }),
           ] : []),
-          at(106, 9, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "and", a: { k: "var", name: "capOk" }, b: { k: "bin", op: "eq", a: { k: "call", fn: r.rbPos ?? "rbPos", args: [] }, b: { k: "var", name: "i" } } }, b: { k: "bin", op: "and", a: { k: "call", fn: r.rbStep ?? "rbStep", args: [{ k: "var", name: "led" }, { k: "int", v: 2 }, { k: "var", name: "d" }] }, b: { k: "call", fn: r.rbStep ?? "rbStep", args: [{ k: "var", name: "led" }, { k: "int", v: 3 }, { k: "var", name: "d" }] } } }, then: [
-            at(106, 81, { k: "return", es: [{ k: "bool", v: true }] }),
+          at(115, 9, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "and", a: { k: "var", name: "capOk" }, b: { k: "bin", op: "eq", a: { k: "call", fn: r.rbPos ?? "rbPos", args: [] }, b: { k: "var", name: "i" } } }, b: { k: "bin", op: "and", a: { k: "call", fn: r.rbStep ?? "rbStep", args: [{ k: "var", name: "led" }, { k: "int", v: 2 }, { k: "var", name: "d" }] }, b: { k: "call", fn: r.rbStep ?? "rbStep", args: [{ k: "var", name: "led" }, { k: "int", v: 3 }, { k: "var", name: "d" }] } } }, then: [
+            at(115, 81, { k: "return", es: [{ k: "bool", v: true }] }),
           ] }),
         ] }),
       ] }),
-      at(109, 5, { k: "set", name: "i", e: { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } } }),
+      at(118, 5, { k: "set", name: "i", e: { k: "bin", op: "add", a: { k: "var", name: "i" }, b: { k: "int", v: 1 } } }),
     ] }),
-    at(111, 3, { k: "return", es: [{ k: "bool", v: false }] }),
+    at(120, 3, { k: "return", es: [{ k: "bool", v: false }] }),
   ], method: true, rare: true });
 }
 
 export function rbLed($: Pick<Gen, "memo" | "held">, r: Rename = {}): Fn {
-  return at(132, 1, { name: r.rbLed ?? "rbLed", doc: "", params: [{ name: "led", ty: "int" }, { name: "sep", ty: "int" }, { name: "d", ty: "int" }], ret: ["bool"], body: [
-    at(133, 3, { k: "let", name: "ok", ty: "bool", init: { k: "bool", v: false } }),
+  return at(141, 1, { name: r.rbLed ?? "rbLed", doc: "", params: [{ name: "led", ty: "int" }, { name: "sep", ty: "int" }, { name: "d", ty: "int" }], ret: ["bool"], body: [
+    at(142, 3, { k: "let", name: "ok", ty: "bool", init: { k: "bool", v: false } }),
     ...($.memo ? [
-      at(135, 5, { k: "if", c: { k: "bin", op: "eq", a: { k: "eng", f: "rbmDepth" }, b: { k: "int", v: 0 } }, then: [
-        at(136, 7, { k: "setEng", f: "rbmEpoch", e: { k: "bin", op: "add", a: { k: "eng", f: "rbmEpoch" }, b: { k: "int", v: 1 } } }),
-        at(137, 7, { k: "if", c: { k: "bin", op: "eq", a: { k: "eng", f: "rbmEpoch" }, b: { k: "int", v: 2147483647 } }, then: [
-          at(138, 9, { k: "run", call: { k: "call", fn: r.rbmClear ?? "rbmClear", args: [] } }),
-          at(139, 9, { k: "setEng", f: "rbmEpoch", e: { k: "int", v: 1 } }),
+      at(144, 5, { k: "if", c: { k: "bin", op: "eq", a: { k: "eng", f: "rbmDepth" }, b: { k: "int", v: 0 } }, then: [
+        at(145, 7, { k: "setEng", f: "rbmEpoch", e: { k: "bin", op: "add", a: { k: "eng", f: "rbmEpoch" }, b: { k: "int", v: 1 } } }),
+        at(146, 7, { k: "if", c: { k: "bin", op: "eq", a: { k: "eng", f: "rbmEpoch" }, b: { k: "int", v: 2147483647 } }, then: [
+          at(147, 9, { k: "run", call: { k: "call", fn: r.rbmClear ?? "rbmClear", args: [] } }),
+          at(148, 9, { k: "setEng", f: "rbmEpoch", e: { k: "int", v: 1 } }),
         ] }),
       ] }),
-      at(142, 5, { k: "setEng", f: "rbmDepth", e: { k: "bin", op: "add", a: { k: "eng", f: "rbmDepth" }, b: { k: "int", v: 1 } } }),
-      at(143, 5, { k: "set", name: "ok", e: { k: "call", fn: r.rbLedIn ?? "rbLedIn", args: [{ k: "var", name: "led" }, { k: "var", name: "sep" }, { k: "var", name: "d" }] } }),
-      at(144, 5, { k: "setEng", f: "rbmDepth", e: { k: "bin", op: "sub", a: { k: "eng", f: "rbmDepth" }, b: { k: "int", v: 1 } } }),
+      at(151, 5, { k: "setEng", f: "rbmDepth", e: { k: "bin", op: "add", a: { k: "eng", f: "rbmDepth" }, b: { k: "int", v: 1 } } }),
+      at(152, 5, { k: "set", name: "ok", e: { k: "call", fn: r.rbLedIn ?? "rbLedIn", args: [{ k: "var", name: "led" }, { k: "var", name: "sep" }, { k: "var", name: "d" }] } }),
+      at(153, 5, { k: "setEng", f: "rbmDepth", e: { k: "bin", op: "sub", a: { k: "eng", f: "rbmDepth" }, b: { k: "int", v: 1 } } }),
     ] : []),
     ...($.held ? [
-      at(146, 15, { k: "set", name: "ok", e: { k: "call", fn: r.rbLedIn ?? "rbLedIn", args: [{ k: "var", name: "led" }, { k: "var", name: "sep" }, { k: "var", name: "d" }] } }),
+      at(155, 15, { k: "set", name: "ok", e: { k: "call", fn: r.rbLedIn ?? "rbLedIn", args: [{ k: "var", name: "led" }, { k: "var", name: "sep" }, { k: "var", name: "d" }] } }),
     ] : []),
-    at(147, 3, { k: "return", es: [{ k: "var", name: "ok" }] }),
+    at(156, 3, { k: "return", es: [{ k: "var", name: "ok" }] }),
   ], method: true, rare: true });
 }
 
 export function rbLedIn($: Pick<Gen, "held" | "memo">, r: Rename = {}): Fn {
-  return at(153, 1, { name: r.rbLedIn ?? "rbLedIn", doc: "", params: [{ name: "led", ty: "int" }, { name: "sep", ty: "int" }, { name: "d", ty: "int" }], ret: ["bool"], body: [
-    at(154, 3, { k: "letCall", names: ["a0", "a1", "a2", "a3"], call: { k: "call", fn: r.rbMark ?? "rbMark", args: [] } }),
-    at(155, 3, { k: "let", name: "ah", ty: "int", init: { k: "int", v: 0 } }),
-    at(156, 3, { k: "let", name: "at", ty: "int", init: { k: "int", v: 0 } }),
+  return at(162, 1, { name: r.rbLedIn ?? "rbLedIn", doc: "", params: [{ name: "led", ty: "int" }, { name: "sep", ty: "int" }, { name: "d", ty: "int" }], ret: ["bool"], body: [
+    at(163, 3, { k: "letCall", names: ["a0", "a1", "a2", "a3"], call: { k: "call", fn: r.rbMark ?? "rbMark", args: [] } }),
+    at(164, 3, { k: "let", name: "ah", ty: "int", init: { k: "int", v: 0 } }),
+    at(165, 3, { k: "let", name: "at", ty: "int", init: { k: "int", v: 0 } }),
     ...($.held ? [
-      at(158, 5, { k: "set", name: "ah", e: { k: "call", fn: r.enRmLen ?? "enRmLen", args: [] } }),
-      at(159, 5, { k: "set", name: "at", e: { k: "call", fn: r.enTn ?? "enTn", args: [] } }),
+      at(167, 5, { k: "set", name: "ah", e: { k: "call", fn: r.enRmLen ?? "enRmLen", args: [] } }),
+      at(168, 5, { k: "set", name: "at", e: { k: "call", fn: r.enTn ?? "enTn", args: [] } }),
     ] : []),
-    at(161, 3, { k: "let", name: "i", ty: "int", init: { k: "call", fn: r.rbPos ?? "rbPos", args: [] } }),
+    at(170, 3, { k: "let", name: "i", ty: "int", init: { k: "call", fn: r.rbPos ?? "rbPos", args: [] } }),
     ...($.memo ? [
-      at(162, 3, { k: "let", name: "memo", ty: "bool", init: { k: "bin", op: "eq", a: { k: "eng", f: "rbmCap" }, b: { k: "int", v: 0 } } }),
+      at(171, 3, { k: "let", name: "memo", ty: "bool", init: { k: "bin", op: "eq", a: { k: "eng", f: "rbmCap" }, b: { k: "int", v: 0 } } }),
     ] : []),
     ...($.memo ? [
-      at(163, 3, { k: "let", name: "c", ty: "int", init: { k: "call", fn: r.rbCtx ?? "rbCtx", args: [] } }),
+      at(172, 3, { k: "let", name: "c", ty: "int", init: { k: "call", fn: r.rbCtx ?? "rbCtx", args: [] } }),
     ] : []),
-    at(164, 3, { k: "let", name: "g", ty: "int", init: { k: "int", v: 0 } }),
-    at(165, 3, { k: "let", name: "hit", ty: "bool", init: { k: "bool", v: false } }),
+    at(173, 3, { k: "let", name: "g", ty: "int", init: { k: "int", v: 0 } }),
+    at(174, 3, { k: "let", name: "hit", ty: "bool", init: { k: "bool", v: false } }),
     ...($.memo ? [
-      at(167, 5, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "and", a: { k: "var", name: "memo" }, b: { k: "bin", op: "eq", a: { k: "call", fn: r.rbmGet ?? "rbmGet", args: [{ k: "var", name: "led" }, { k: "var", name: "i" }, { k: "int", v: 0 }] }, b: { k: "eng", f: "rbmEpoch" } } }, b: { k: "bin", op: "eq", a: { k: "call", fn: r.rbmGet ?? "rbmGet", args: [{ k: "var", name: "led" }, { k: "var", name: "i" }, { k: "int", v: 4 }] }, b: { k: "var", name: "c" } } }, then: [
-        at(168, 7, { k: "let", name: "kl", ty: "idx", init: { k: "call", fn: r.rbmGet ?? "rbmGet", args: [{ k: "var", name: "led" }, { k: "var", name: "i" }, { k: "int", v: 2 }] } }),
-        at(169, 7, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "kl" }, b: { k: "eng", f: "maxLook" } }, then: [
-          at(169, 25, { k: "setEng", f: "maxLook", e: { k: "var", name: "kl" } }),
+      at(176, 5, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "and", a: { k: "var", name: "memo" }, b: { k: "bin", op: "eq", a: { k: "call", fn: r.rbmGet ?? "rbmGet", args: [{ k: "var", name: "led" }, { k: "var", name: "i" }, { k: "int", v: 0 }] }, b: { k: "eng", f: "rbmEpoch" } } }, b: { k: "bin", op: "eq", a: { k: "call", fn: r.rbmGet ?? "rbmGet", args: [{ k: "var", name: "led" }, { k: "var", name: "i" }, { k: "int", v: 4 }] }, b: { k: "var", name: "c" } } }, then: [
+        at(177, 7, { k: "let", name: "kl", ty: "idx", init: { k: "call", fn: r.rbmGet ?? "rbmGet", args: [{ k: "var", name: "led" }, { k: "var", name: "i" }, { k: "int", v: 2 }] } }),
+        at(178, 7, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "kl" }, b: { k: "eng", f: "maxLook" } }, then: [
+          at(178, 25, { k: "setEng", f: "maxLook", e: { k: "var", name: "kl" } }),
         ] }),
-        at(170, 7, { k: "setEng", f: "peekEnd", e: { k: "call", fn: r.rbmGet ?? "rbmGet", args: [{ k: "var", name: "led" }, { k: "var", name: "i" }, { k: "int", v: 3 }] } }),
-        at(171, 7, { k: "set", name: "g", e: { k: "call", fn: r.rbmGet ?? "rbmGet", args: [{ k: "var", name: "led" }, { k: "var", name: "i" }, { k: "int", v: 1 }] } }),
-        at(172, 7, { k: "set", name: "hit", e: { k: "bool", v: true } }),
+        at(179, 7, { k: "setEng", f: "peekEnd", e: { k: "call", fn: r.rbmGet ?? "rbmGet", args: [{ k: "var", name: "led" }, { k: "var", name: "i" }, { k: "int", v: 3 }] } }),
+        at(180, 7, { k: "set", name: "g", e: { k: "call", fn: r.rbmGet ?? "rbmGet", args: [{ k: "var", name: "led" }, { k: "var", name: "i" }, { k: "int", v: 1 }] } }),
+        at(181, 7, { k: "set", name: "hit", e: { k: "bool", v: true } }),
       ] }),
     ] : []),
-    at(175, 3, { k: "if", c: { k: "not", e: { k: "var", name: "hit" } }, then: [
+    at(184, 3, { k: "if", c: { k: "not", e: { k: "var", name: "hit" } }, then: [
       ...($.memo ? [
-        at(176, 5, { k: "let", name: "ml", ty: "idx", init: { k: "eng", f: "maxLook" } }),
+        at(185, 5, { k: "let", name: "ml", ty: "idx", init: { k: "eng", f: "maxLook" } }),
       ] : []),
       ...($.memo ? [
-        at(177, 17, { k: "setEng", f: "maxLook", e: { k: "int", v: 0 } }),
+        at(186, 17, { k: "setEng", f: "maxLook", e: { k: "int", v: 0 } }),
       ] : []),
-      at(178, 5, { k: "let", name: "ok", ty: "bool", init: { k: "call", fn: r.rbStep ?? "rbStep", args: [{ k: "var", name: "led" }, { k: "int", v: 1 }, { k: "var", name: "d" }] } }),
-      at(179, 5, { k: "set", name: "g", e: { k: "call", fn: r.rbPos ?? "rbPos", args: [] } }),
-      at(180, 5, { k: "let", name: "sepOk", ty: "bool", init: { k: "bin", op: "and", a: { k: "var", name: "ok" }, b: { k: "call", fn: r.rbStep ?? "rbStep", args: [{ k: "var", name: "led" }, { k: "int", v: 2 }, { k: "var", name: "d" }] } } }),
+      at(187, 5, { k: "let", name: "ok", ty: "bool", init: { k: "call", fn: r.rbStep ?? "rbStep", args: [{ k: "var", name: "led" }, { k: "int", v: 1 }, { k: "var", name: "d" }] } }),
+      at(188, 5, { k: "set", name: "g", e: { k: "call", fn: r.rbPos ?? "rbPos", args: [] } }),
+      at(189, 5, { k: "let", name: "sepOk", ty: "bool", init: { k: "bin", op: "and", a: { k: "var", name: "ok" }, b: { k: "call", fn: r.rbStep ?? "rbStep", args: [{ k: "var", name: "led" }, { k: "int", v: 2 }, { k: "var", name: "d" }] } } }),
       ...($.memo ? [
-        at(182, 7, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "and", a: { k: "var", name: "memo" }, b: { k: "var", name: "ok" } }, b: { k: "not", e: { k: "var", name: "sepOk" } } }, then: [
-          at(183, 9, { k: "run", call: { k: "call", fn: r.rbmPut ?? "rbmPut", args: [{ k: "var", name: "led" }, { k: "var", name: "i" }, { k: "int", v: 0 }, { k: "eng", f: "rbmEpoch" }] } }),
-          at(184, 9, { k: "run", call: { k: "call", fn: r.rbmPut ?? "rbmPut", args: [{ k: "var", name: "led" }, { k: "var", name: "i" }, { k: "int", v: 1 }, { k: "var", name: "g" }] } }),
-          at(185, 9, { k: "run", call: { k: "call", fn: r.rbmPut ?? "rbmPut", args: [{ k: "var", name: "led" }, { k: "var", name: "i" }, { k: "int", v: 2 }, { k: "eng", f: "maxLook" }] } }),
-          at(186, 9, { k: "run", call: { k: "call", fn: r.rbmPut ?? "rbmPut", args: [{ k: "var", name: "led" }, { k: "var", name: "i" }, { k: "int", v: 3 }, { k: "eng", f: "peekEnd" }] } }),
-          at(187, 9, { k: "run", call: { k: "call", fn: r.rbmPut ?? "rbmPut", args: [{ k: "var", name: "led" }, { k: "var", name: "i" }, { k: "int", v: 4 }, { k: "var", name: "c" }] } }),
+        at(191, 7, { k: "if", c: { k: "bin", op: "and", a: { k: "bin", op: "and", a: { k: "var", name: "memo" }, b: { k: "var", name: "ok" } }, b: { k: "not", e: { k: "var", name: "sepOk" } } }, then: [
+          at(192, 9, { k: "run", call: { k: "call", fn: r.rbmPut ?? "rbmPut", args: [{ k: "var", name: "led" }, { k: "var", name: "i" }, { k: "int", v: 0 }, { k: "eng", f: "rbmEpoch" }] } }),
+          at(193, 9, { k: "run", call: { k: "call", fn: r.rbmPut ?? "rbmPut", args: [{ k: "var", name: "led" }, { k: "var", name: "i" }, { k: "int", v: 1 }, { k: "var", name: "g" }] } }),
+          at(194, 9, { k: "run", call: { k: "call", fn: r.rbmPut ?? "rbmPut", args: [{ k: "var", name: "led" }, { k: "var", name: "i" }, { k: "int", v: 2 }, { k: "eng", f: "maxLook" }] } }),
+          at(195, 9, { k: "run", call: { k: "call", fn: r.rbmPut ?? "rbmPut", args: [{ k: "var", name: "led" }, { k: "var", name: "i" }, { k: "int", v: 3 }, { k: "eng", f: "peekEnd" }] } }),
+          at(196, 9, { k: "run", call: { k: "call", fn: r.rbmPut ?? "rbmPut", args: [{ k: "var", name: "led" }, { k: "var", name: "i" }, { k: "int", v: 4 }, { k: "var", name: "c" }] } }),
         ] }),
-        at(189, 7, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "ml" }, b: { k: "eng", f: "maxLook" } }, then: [
-          at(189, 25, { k: "setEng", f: "maxLook", e: { k: "var", name: "ml" } }),
+        at(198, 7, { k: "if", c: { k: "bin", op: "gt", a: { k: "var", name: "ml" }, b: { k: "eng", f: "maxLook" } }, then: [
+          at(198, 25, { k: "setEng", f: "maxLook", e: { k: "var", name: "ml" } }),
         ] }),
       ] : []),
-      at(191, 5, { k: "if", c: { k: "not", e: { k: "var", name: "ok" } }, then: [
-        at(191, 14, { k: "return", es: [{ k: "bool", v: false }] }),
+      at(200, 5, { k: "if", c: { k: "not", e: { k: "var", name: "ok" } }, then: [
+        at(200, 14, { k: "return", es: [{ k: "bool", v: false }] }),
       ] }),
-      at(192, 5, { k: "if", c: { k: "var", name: "sepOk" }, then: [
-        at(192, 16, { k: "return", es: [{ k: "call", fn: r.rbStep ?? "rbStep", args: [{ k: "var", name: "led" }, { k: "int", v: 3 }, { k: "var", name: "d" }] }] }),
+      at(201, 5, { k: "if", c: { k: "var", name: "sepOk" }, then: [
+        at(201, 16, { k: "return", es: [{ k: "call", fn: r.rbStep ?? "rbStep", args: [{ k: "var", name: "led" }, { k: "int", v: 3 }, { k: "var", name: "d" }] }] }),
       ] }),
     ] }),
     ...($.held ? [
-      at(194, 15, { k: "run", call: { k: "call", fn: r.enRb ?? "enRb", args: [{ k: "int", v: 1 }] } }),
+      at(203, 15, { k: "run", call: { k: "call", fn: r.enRb ?? "enRb", args: [{ k: "int", v: 1 }] } }),
     ] : []),
-    at(195, 3, { k: "let", name: "won", ty: "bool", init: { k: "call", fn: r.rbScanFrom ?? "rbScanFrom", args: [{ k: "var", name: "led" }, { k: "var", name: "sep" }, { k: "var", name: "d" }, { k: "var", name: "a0" }, { k: "var", name: "a1" }, { k: "var", name: "a2" }, { k: "var", name: "a3" }, { k: "var", name: "ah" }, { k: "var", name: "at" }, { k: "var", name: "i" }, { k: "var", name: "g" }] } }),
+    at(204, 3, { k: "let", name: "won", ty: "bool", init: { k: "call", fn: r.rbScanFrom ?? "rbScanFrom", args: [{ k: "var", name: "led" }, { k: "var", name: "sep" }, { k: "var", name: "d" }, { k: "var", name: "a0" }, { k: "var", name: "a1" }, { k: "var", name: "a2" }, { k: "var", name: "a3" }, { k: "var", name: "ah" }, { k: "var", name: "at" }, { k: "var", name: "i" }, { k: "var", name: "g" }] } }),
     ...($.held ? [
-      at(196, 15, { k: "run", call: { k: "call", fn: r.enRb ?? "enRb", args: [{ k: "int", v: -1 }] } }),
+      at(205, 15, { k: "run", call: { k: "call", fn: r.enRb ?? "enRb", args: [{ k: "int", v: -1 }] } }),
     ] : []),
-    at(197, 3, { k: "return", es: [{ k: "var", name: "won" }] }),
+    at(206, 3, { k: "return", es: [{ k: "var", name: "won" }] }),
   ], method: true });
 }

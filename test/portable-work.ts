@@ -97,7 +97,6 @@ const TS_CONSTRUCTS: Record<string, (d: number) => string> = {
   'array default in parentheses': (d) => `x = ${wrap(d, '([a = ', '] = o)', '1')};\n`,
   'call of async': (d) => `x = ${wrap(d, 'async(a = ', ')', '1')};\n`,
   'angle-bracket assertion of an assignment': (d) => `x = ${wrap(d, '<T>(a = ', ')', '1')};\n`,
-  'conditional with a parenthesized consequent': (d) => `x = ${wrap(d, 'c ? (a = ', ') : 1', '1')};\n`,
   'object pattern': (d) => `const ${wrap(d, '{ b, a: ', ' }', 'a')} = x;\n`,
   'call, last of two': (d) => `${wrap(d, 'f(0, ', ')', '1')};\n`,
   'call, trailing comma': (d) => `${wrap(d, 'f(', ',)', '1')};\n`,
@@ -143,25 +142,50 @@ const TS_CONSTRUCTS: Record<string, (d: number) => string> = {
 // where the token after the matching `)` begins no arrow's rest, and the parenthesized arm is not
 // tried where the arrow already ended past it, so `(a = (a = 1) => 1) => 1` and `E = (E = …)` are
 // parsed once per level. It cannot refuse where the token after `)` may begin the arrow's rest.
-// OWED, `conditional with a parenthesized consequent` (typescript): `c ? (a = …) : 1`, the `:`
-// after `)` may begin an arrow's return type, so the arrow arm and the parenthesized arm both parse
-// the contents. What would lift it: a negative memo of the NUD candidates that failed at a position
-// (what tsc keeps for a parenthesized arrow function), expected to turn the exponential into a
-// quadratic.
+// Where the token after `)` may begin the arrow's rest (`c ? (a = …) : 1`, the `:` may begin its
+// return type), both arms parse the contents; and a candidate that fails deep inside (a decorated
+// class expression, a computed key `{ [ … ]: 1 }` read first as a pattern, `a < (…)` read first as
+// type arguments) was parsed again at each level by the candidates around it. The CANDIDATE MEMO
+// (candmemo-family.ts) keeps a candidate's failure at its start for the rest of the parse, so a
+// candidate that failed there is not run again: per level the work is linear in the depth, and
+// these are measured as the re-bind chains below (MEMO_CHAINS).
 // A chain of re-bind leds (parser-ir.ts PrattRule.ledRebind, rebind-family.ts rbLed) whose greedy
 // operand swallows the rest of the chain and fails at its L2: the re-bind's scan retries the
 // operand capped, and the first, greedy parse of each level is kept (rbLed's memo) so that no level
 // parses the rest of the chain again: n^2 work for n levels, where re-parsing it cost 3^n. Work per
 // token is then linear in the depth: these are measured at CHAIN_DEPTH and twice that, against
 // CHAIN_GROWTH (a quadratic doubles, an exponential multiplies by thousands).
+// The candidate memo's families (the paragraph before the re-bind's), in both ECMAScript grammars: each was exponential before it.
+const MEMO_CHAINS: Record<string, (d: number) => string> = {
+  'conditional with a parenthesized consequent': (d) => `x = ${wrap(d, 'c ? (a = ', ') : 1', 'a')};\n`,
+  'decorated class expression': (d) => `x = ${wrap(d, '@d(', ') class {}', 'a')};\n`,
+  'computed key': (d) => `x = ${wrap(d, '{ [', ']: 1 }', 'a')};\n`,
+  'computed method key': (d) => `x = ${wrap(d, '{ [', ']() {} }', 'a')};\n`,
+  'computed key in a destructuring assignment': (d) => `x = ${wrap(d, '({ [', ']: x } = o)', 'a')};\n`,
+  'computed key in a for-of head': (d) => `for ({ [${wrap(d - 1, '({ [', ']: x } = o)', 'a')}]: x } of y);\n`,
+};
+const TS_MEMO_CHAINS: Record<string, (d: number) => string> = {
+  ...MEMO_CHAINS,
+  'less-than before a parenthesized array pattern': (d) => `x = ${wrap(d, 'a < ([a = ', '] = o)', 'a')};\n`,
+};
 const CHAIN_DEPTH = 4, CHAIN_GROWTH = 2.5;
+// A chain whose total work is cubic in the depth, not quadratic: its bound is the cubic law's,
+// work per token ×4 when the depth doubles (master's exponential re-parse measured ×8.70 here).
+// Why cubic: the memo keeps a failure only as a fact at the nesting budget it ended with or more
+// (candmemo.algo.ts), since a candidate's outcome depends on the levels left under the nesting
+// limit. In this TypeScript chain the `(a = …)` candidate is re-tried one level deeper than where
+// its failure was kept, so the kept failure does not answer and the candidate runs again. Exact
+// tracking (keep the deepest level the candidate reached, its dip, and answer wherever that dip
+// still fits) brings it back to quadratic; it is owed. The gate is here to catch exponential
+// growth, which this bound still does.
+const CUBIC_CHAIN_GROWTH = 4;
+const TS_CHAIN_BOUND: Record<string, number> = { 'conditional with a parenthesized consequent': CUBIC_CHAIN_GROWTH };
 const TS_CHAINS: Record<string, (d: number) => string> = {
   'conditional types, infer with a constraint': (d) => `type T = ${'A extends infer X extends number ? X : '.repeat(d)}never;\n`,
   'conditional, arrow function with a return type': (d) => `x = ${'c ? (a) : x => '.repeat(d)}1;\n`,
+  ...TS_MEMO_CHAINS,
 };
-const TS_KNOWN_GROWTH: Record<string, string> = {
-  'conditional with a parenthesized consequent': "Expr: `(a = …)` before `:` is parsed by the arrow arm (the `:` may begin its return type) and by the parenthesized arm, so each level is parsed twice",
-};
+const TS_KNOWN_GROWTH: Record<string, string> = {};
 
 // The javascript grammar's constructs: what is JavaScript (no type syntax), each nested in itself.
 // An `export` or a decorator nests too: the grammar reads a declaration in a function body as in a
@@ -420,13 +444,13 @@ const YAML_CONSTRUCTS: Record<string, (d: number) => string> = {
 const YAML_GROWTH = 1.5;
 const GRAMMARS = [
   { name: 'yaml', constructs: YAML_CONSTRUCTS, known: {} as Record<string, string>, growth: YAML_GROWTH },
-  { name: 'typescript', constructs: TS_CONSTRUCTS, known: TS_KNOWN_GROWTH, growth: GROWTH, chains: TS_CHAINS },
-  { name: 'javascript', constructs: JS_CONSTRUCTS, known: JS_KNOWN_GROWTH, growth: GROWTH },
+  { name: 'typescript', constructs: TS_CONSTRUCTS, known: TS_KNOWN_GROWTH, growth: GROWTH, chains: TS_CHAINS, chainBound: TS_CHAIN_BOUND },
+  { name: 'javascript', constructs: JS_CONSTRUCTS, known: JS_KNOWN_GROWTH, growth: GROWTH, chains: MEMO_CHAINS },
 ];
 const dir = scratchDir('portable-work');
 const summary: string[] = [];
 let targets: string[] = [];
-for (const { name, constructs, known, growth: bound, chains = {} } of GRAMMARS) {
+for (const { name, constructs, known, growth: bound, chains = {}, chainBound = {} as Record<string, number> } of GRAMMARS) {
   const grammar = (await import(`../${name}.ts`)).default;
   const gdir = join(dir, name);
   mkdirSync(gdir);
@@ -464,11 +488,12 @@ for (const { name, constructs, known, growth: bound, chains = {} } of GRAMMARS) 
     chainNames.forEach((n, c) => {
       const k = names.length + c, half = cs[2 * k], deep = cs[2 * k + 1];
       if (half == null || deep == null) { check(`${name} ${label}: ${n} is accepted at depth ${CHAIN_DEPTH} and ${2 * CHAIN_DEPTH}`, false, half == null ? `depth ${CHAIN_DEPTH} rejected` : `depth ${2 * CHAIN_DEPTH} rejected`); return; }
-      const g = growth(cs, k);
-      check(`${name} ${label}: ${n} — work per token at most doubles with the depth`, g <= CHAIN_GROWTH, `nodes built per token ${(half.nodes / half.toks).toFixed(2)} at depth ${CHAIN_DEPTH}, ${(deep.nodes / deep.toks).toFixed(2)} at depth ${2 * CHAIN_DEPTH} (×${g.toFixed(2)})`);
+      const g = growth(cs, k), cb = chainBound[n] ?? CHAIN_GROWTH;
+      check(`${name} ${label}: ${n} — work per token at most ${cb === CHAIN_GROWTH ? 'doubles' : `×${cb}`} with the depth`, g <= cb, `nodes built per token ${(half.nodes / half.toks).toFixed(2)} at depth ${CHAIN_DEPTH}, ${(deep.nodes / deep.toks).toFixed(2)} at depth ${2 * CHAIN_DEPTH} (×${g.toFixed(2)})`);
     });
   }
   for (const n of Object.keys(known)) check(`${name} KNOWN_GROWTH names a construct: ${n}`, n in constructs);
+  for (const n of Object.keys(chainBound)) check(`${name} a chain bound names a chain: ${n}`, n in chains);
 
   const free = names.map((n, k) => ({ n, g: growth(refCounts, k) })).filter((x) => !(x.n in known)).sort((a, b) => b.g - a.g)[0]!;
   summary.push(`${name}: ${names.length} constructs, largest growth outside KNOWN_GROWTH ×${free.g.toFixed(2)} (${free.n}), ${Object.keys(known).length} known to grow${chainNames.length ? `; ${chainNames.length} re-bind chains, largest growth ×${Math.max(...chainNames.map((_, c) => growth(refCounts, names.length + c))).toFixed(2)} (depth ${CHAIN_DEPTH} to ${2 * CHAIN_DEPTH})` : ''}`);

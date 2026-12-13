@@ -6,13 +6,14 @@
 // portable logic surfaces here before Go/Rust are compiled.
 import { INDENT_ERRORS, INDENT_LEX_FN, TOK_COMMENT, TOK_FLOW, hardLexTest } from '../ir/indent-family.ts';
 import { emitCursorFamily } from '../ir/cursor-family.ts';
-import { type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
+import { candMemoSites, type CandMemoSites, type ParserIR, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type MarkForm, hasEntrySites, hasSites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ShapeInhVal, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasBoundedArms, hasBracketCells, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, tokenSetBits, prattOpTables, OP_ROW, prattOpRow, prattForms, stepExpr, stepStmts, ruleShell, prattShell, gtCompLit, compLeadLids, buildArenaIdPlan, withReservedRules, type PortableFacts, type StepLowering, type RuleLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
 import { ST_CAPPED, ST_FORM, ST_TAIL, ST_MK, RM_DIAGS, hasTagRepairs, RM_ATT, RM_AMAX, RM_FAIL, RM_PROBE, RM_SP, nativeCases, shorterDispatch } from '../ir/recovery-family.ts';
 import type { EmitOptions } from './target.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
+import { emitCandMemoFamily } from '../ir/candmemo-family.ts';
 import { ATOM, COMPARISON, findAnyName, isNum, isOpt, isRec, isRecList, isValList, isValTy, recName, type BinOp, type Lowering, type R, type Ty } from '../ir/algo-ir.ts';
 import type { ShapePlan } from '../shape/shape-plan.ts';
 import { cookTable } from '../shape/shape-cook.ts';
@@ -85,11 +86,17 @@ const branchTs = (cond: string, m: Mode) => `{ ${ckptTs(m)} if (${cond}) return 
 // go onto the child stack above the best so far (slot `c`); `win` finishes them into one slot
 // there and `_keep(b, c)` moves it down to the list's slot `b`, over the best it beat; one that
 // loses drops back to `c`.
-const candTs = (d: Dispatch, i: number, m: Mode, cond: string, win: string) => m === 'r'
+// A memo site (parser-ir.ts candMemoSites; the building form only): the candidate runs unless its
+// failure here is kept (cfmIn: -1, the extent folded), and its outcome is offered to the memo (cfmEnd).
+// The memo's run-time part is printed where a site or a re-bind (which closes it under a cap) reads it.
+const cfmOnTs = (ir: ParserIR) => candMemoSites(ir).n > 0 || hasRebind(ir);
+const memoCondTs = (site: number | null, cond: string, start: string) => (site === null ? cond : `ml >= 0 && cfmEnd(${site}, ${start}, ml, ${cond})`);
+const memoOpenTs = (site: number | null) => (site === null ? '' : ` const ml = cfmIn(${site});`);
+const candTs = (d: Dispatch, i: number, m: Mode, cond: string, win: string, site: number | null = null) => m === 'r'
   ? `{ if (${cond} && pos > bestPos) bestPos = pos; back(save); }`
   : m === 's'
   ? `{ const c = _n, tn = _tn; if (${cond} && ${beatsTs(d, 'pos', i)}) { _rowsDown(t0, tn); ${win} } else { _n = c; _tn = tn; } back(save); }`
-  : `{ const c = _n; if (${cond} && ${beatsTs(d, 'pos', i)}) { ${win} } else _n = c; back(save); }`;
+  : `{ const c = _n;${memoOpenTs(site)} if (${memoCondTs(site, cond, 'save')} && ${beatsTs(d, 'pos', i)}) { ${win} } else _n = c; back(save); }`;
 
 /** Emit kid/lid lookup tables into generated lexer source. */
 // indent: the grammar's Tok carries `fl` (an indent grammar's token flags beyond nl; mk_tok gives 0).
@@ -1054,8 +1061,8 @@ function _memo(k: number, run: () => boolean): boolean {
 /** An rd rule in building form, over the child stack. It returns whether it matched;
  *  matched, its node is the one slot it left on the stack (at the height `b` it found), else the
  *  stack is back at `b`. */
-function rdRuleW(r: RdRule, ids: LexIdPlan, m: 'w' | 's' = 'w'): string {
-  return ruleShell(r, ids, tsRules(r, ids, m));
+function rdRuleW(r: RdRule, ids: LexIdPlan, m: 'w' | 's' = 'w', ms: CandMemoSites | null = null): string {
+  return ruleShell(r, ids, tsRules(r, ids, m), ms);
 }
 
 // The TS spelling of an rd rule's shell (parser-ir.ts, ruleShell) in form m: building ('w')
@@ -1081,14 +1088,14 @@ function tsRules(r: RdRule, ids: LexIdPlan, m: Mode, fnName = `parse${r.name}${S
     // Recording: t0 is the table's length at the frame's open; a winner's rows move down over the rows of the best it beat (candTs).
     openBest: (d) => (w ? `  const save = pos, b = _n${rec ? ', t0 = _tn' : ''};\n  let bestPos = save${biTs(d)}${tf ? ', bfm = 0' : ''};` : '  const save = pos;\n  let bestPos = save;'),
     peekOpt: '  const _ft = peek();',
-    cand: (d, i, cond) => candTs(d, i, m, cond, `${finRTs(r.twinOf ?? r.name, `alt${i}`, 'c', 'save')}; _keep(b, c); bestPos = pos;${markTs(d, i)}${tf ? ` bfm = ${armFormTs(tf[i]!, false)};` : ''}`),
+    cand: (d, i, cond, site) => candTs(d, i, m, cond, `${finRTs(r.twinOf ?? r.name, `alt${i}`, 'c', 'save')}; _keep(b, c); bestPos = pos;${markTs(d, i)}${tf ? ` bfm = ${armFormTs(tf[i]!, false)};` : ''}`, site),
     guard: (g, keyed, stmt) => { const c = guardCond(g, '_ft', keyed); return ifTs(c.length && !keyed ? ['_ft !== null', ...c] : c, stmt); },
     dispatch: dispatchTsL('_ft'),
     closeBest: w ? `  pos = bestPos;${tf ? '\n  _form = bfm;' : ''}\n  return _n !== b;` : '  pos = bestPos;\n  return bestPos > save;',
     commitPeek: '  const _ft = peek();',
     guardConds: (g) => guardCond(g, '_ft', false),
-    commit: (i, conds, cond, undo, nullable) => commitTs(conds, w
-      ? `{ const s = pos, b = _n${rec && undo ? ', tm = _tn' : ''}; if (${cond}${nullable ? ' && pos > s' : ''}) { ${finRTs(r.twinOf ?? r.name, `alt${i}`, 'b', 's')};${setForm(i)} return true; }${undo ? ` back(s); _n = b;${rec ? ' _tn = tm;' : ''}` : ''} }`
+    commit: (i, conds, cond, undo, nullable, site) => commitTs(conds, w
+      ? `{ const s = pos, b = _n${rec && undo ? ', tm = _tn' : ''};${memoOpenTs(site)} if (${memoCondTs(site, cond, 's')}${nullable ? ' && pos > s' : ''}) { ${finRTs(r.twinOf ?? r.name, `alt${i}`, 'b', 's')};${setForm(i)} return true; }${undo ? ` back(s); _n = b;${rec ? ' _tn = tm;' : ''}` : ''} }`
       : `{ ${undo ? 'const s = pos; ' : ''}if (${cond}${nullable ? ' && pos > s' : ''}) return true;${undo ? ' back(s);' : ''} }`, 'return false;'),
     commitFail: '{ return false; }',
     commitSw: commitSwTs('_ft'),
@@ -1153,7 +1160,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
     nudLeaf: (i) => `{ const c = _n; leafSlotW(tok_kind(t), t); pos++; ${won(i, 'finP', fm(i), false, 'false')} back(save); }`,
     tplCooked: `tplCooked(t, ${ir.tpl ? tlen(ir.tpl.open) : 0})`,
     nudTpl: (i, hole, ck, w) => `  if (t.kid === ${kidOf(ids, '$templateHead')}) { const c = _n; ${w === null ? '' : `const _c = _ctx; _ctx = ${ctxWord(w.keep, w.set, '_c')}; const _m = ${lvTs(r.lv?.nudTpl, `matchTemplateW(parse${hole}W${ck ? ', true' : ''})`)}; _ctx = _c; `}if (${w === null ? lvTs(r.lv?.nudTpl, `matchTemplateW(parse${hole}W${ck ? ', true' : ''})`) : '_m'} && ${beatsTs(d, 'pos', i)}) { ${won(i, 'finP', fm(i), false, 'false')} } else _n = c; back(save); }`,
-    nudSeq: (i, cond, tail, cap) => candTs(d, i, 'w', cond, won(i, 'finR', fm(i), tail, capTs(cap))),
+    nudSeq: (i, cond, tail, cap, site) => candTs(d, i, 'w', cond, won(i, 'finR', fm(i), tail, capTs(cap)), site),
     // An operand that parses but is not the target the operator requires fails the whole Pratt
     // call, whatever another arm matched.
     nudPrefix: (i) => `  { const pbp = ${preLookupTs(r, ids)};
@@ -1171,7 +1178,7 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
     // A committed arm (parser-ir.ts Commit) leaves what the frame's close would: its node (the
     // one slot at b), form, tail and capped flag; failing, no node and the frame's empty state.
     commitLeaf: (i, conds) => commitTs(conds, `{ const b = _n; leafSlotW(tok_kind(t), t); pos++; ${finPTs(r.name, `nud${i}`, 'b')}; _form = ${fm(i)}; _tail = false; return true; }`, NUD_FAIL_TS, true),
-    commitSeq: (i, conds, cond, tail, cap, undo, nullable) => commitTs(conds, `{ const s = pos, b = _n; if (${cond}${nullable ? ' && pos > s' : ''}) { ${finRTs(r.name, `nud${i}`, 'b', 's')};${cap === 'tail' ? '' : ` _capped = ${capTs(cap)};`} _form = ${fm(i)}; _tail = ${tail}; return true; }${undo ? ' back(s); _n = b;' : ''} }`, NUD_FAIL_TS),
+    commitSeq: (i, conds, cond, tail, cap, undo, nullable, site) => commitTs(conds, `{ const s = pos, b = _n;${memoOpenTs(site)} if (${memoCondTs(site, cond, 's')}${nullable ? ' && pos > s' : ''}) { ${finRTs(r.name, `nud${i}`, 'b', 's')};${cap === 'tail' ? '' : ` _capped = ${capTs(cap)};`} _form = ${fm(i)}; _tail = ${tail}; return true; }${undo ? ' back(s); _n = b;' : ''} }`, NUD_FAIL_TS),
     commitPrefix: (i, conds) => commitTs(conds, `{ const pbp = ${preLookupTs(r, ids)};
     if (pbp !== undefined) {
       const save = pos, b = _n;
@@ -1194,12 +1201,12 @@ function prattRuleW(r: PrattRule, ir: ParserIR, ids: LexIdPlan): string {
       when: (mask, val) => `(_ctx & ${mask}) === ${val}`,
       ifAll: (parts) => (parts.length ? `if (${parts.join(' && ')}) ` : ''),
     },
-    ledArm: (i, cond, form, closes, exit, _clean, capsFromTail) => {
+    ledArm: (i, cond, form, closes, exit, _clean, capsFromTail, site) => {
       // Matched: the node over the left operand; capped by its trailing operand, it returns at once (as `binary`).
       const ok = `${finPTs(r.name, `led${i}`, 'b')};${capsFromTail ? ` if (_capped) { _form = ${form}; return true; }` : ''} form = ${form};${closes ? ' tailClosed = true;' : ''} continue ledLoop;`;
       return `{${rsOf(r.name) ? `\n      ${rsCheck(r.name, J(rsOf(r.name)!.leds[i] ?? false), 'pos')}` : ''}
-      const ledSave = pos;
-      if (${cond}) { ${ok} }
+      const ledSave = pos;${memoOpenTs(site)}
+      if (${memoCondTs(site, cond, 'ledSave')}) { ${ok} }
       back(ledSave); _n = b + 1;${exit ? ' break ledLoop;' : ''}
     }`;
     },
@@ -1269,7 +1276,7 @@ function parse${r.name}W(): boolean {
   return _n !== b;
 }`,
   };
-  return prattShell(r, ir, ids, L);
+  return prattShell(r, ir, ids, L, candMemoSites(ir).of.get(r.name)!);
 }
 
 /** The parse engine: the builder protocol, the child stack, the step helpers in building and
@@ -1412,7 +1419,7 @@ const lvTs = (on: true | undefined, call: string): string => (on ? levelTs(call)
 // A binary operator's right operand: a level only where the operator row's lv bit is set (binRhsCounted).
 const lvBinTs = (on: true | undefined, info: string, call: string): string => (on ? `((${info} & ${OP_ROW.lv}) === 0 ? ${call} : ${levelTs(call)})` : call);
 function engineRuntime(ir: ParserIR, ids: LexIdPlan): string {
-  const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => (r.kind === 'pratt' ? prattRuleW(r, ir, ids) : rdRuleW(r, ids))), ...ir.rules.filter((r): r is RdRule => SITES && r.kind === 'rd' && (FLAT_SITES ? r.name === ENTRY_RULE : SITE_FORMS.rules.has(r.name))).map((r) => rdRuleW(r, ids, 's')),
+  const ruleFns = [...ir.rules.filter((r) => ir.forms.buildRules.includes(r.name)).map((r) => (r.kind === 'pratt' ? prattRuleW(r, ir, ids) : rdRuleW(r, ids, 'w', candMemoSites(ir).of.get(r.name)!))), ...ir.rules.filter((r): r is RdRule => SITES && r.kind === 'rd' && (FLAT_SITES ? r.name === ENTRY_RULE : SITE_FORMS.rules.has(r.name))).map((r) => rdRuleW(r, ids, 's')),
     ...ir.rules.filter((r) => ir.forms.recognizeRules.includes(r.name)).map((r) => ruleR(r, ids, ir.memo ?? [])),
     ...ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickTs(r, ids))].join('\n\n');
   const ck = tplCookedUsed(ir);
@@ -1905,7 +1912,7 @@ function siteEnd(st: SiteDoc, accepted: boolean): number {
 ` : ''}function runW<H>(builder: Builder<H>): H | null {
   pos = 0;
   lookReset();
-  _depReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${recovery && tplCookedUsed(ir) ? '\n  _tf = -1;' : ''}
+  _depReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${cfmOnTs(ir) ? ' cfmOpen();' : ''}${recovery && tplCookedUsed(ir) ? '\n  _tf = -1;' : ''}
   _builder = builder;
   _n = 0;
   ${sites ? `_tn = 0;
@@ -2641,7 +2648,26 @@ let _busy = false;
 // next parse's first rbLed opens a new memo epoch)
 function _enter(): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time'); _busy = true;${SITES ? ' _rec = false; _ob = null;' : ''}${hasRebind(ir) ? ' rbmDepth = 0; rbmCap = 0;' : ''} }
 function peek(): Tok | null { peekEnd = pos + 1; return pos < toks.length ? toks[pos] : null; }
-${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)))}
+${cfmOnTs(ir) ? `// The candidate memo (candmemo-family.ts): the buckets (a power of two of int32: the newest record
+// in each, -1 none) and the records (7 int32 each), both grown with the records (never with the text)
+// and kept for the next parse; opened per token list (runW, parseInterpreted), not per public call.
+let cfmHi = 0, cfmN = 0${hasRebind(ir) ? ', cfmOff = 0' : ''};
+let _cfb = new Int32Array(0), _cfr = new Int32Array(0);
+function cfmBGet(s: number): number { return _cfb[s & (_cfb.length - 1)]!; }
+function cfmBPut(s: number, r: number): void { _cfb[s & (_cfb.length - 1)] = r; }
+function cfmBLen(): number { return _cfb.length; }
+function cfmBGrow(): void { _cfb = new Int32Array(Math.max(64, 2 * _cfb.length)).fill(-1); }
+function cfmRGet(r: number, f: number): number { return _cfr[7 * r + f]!; }
+function cfmRPut(r: number, f: number, v: number): void {
+  const at = 7 * r + f;
+  if (at >= _cfr.length) { const g = new Int32Array(Math.max(at + 1, 2 * _cfr.length, 7 * 32)); g.set(_cfr); _cfr = g; }
+  _cfr[at] = v;
+}
+function cfmClear(): void { _cfb.fill(-1); }
+function cfmCtx(): number { return _ctx; }
+function cfmBud(): number { return _bud; }
+${emitCandMemoFamily(tsLowering, ir)}
+` : ''}${emitCursorFamily(tsLowering, (f) => (f !== 'follow' || hasFollowSteps(ir)) && (f !== 'closesBefore' || hasBoundedArms(ir)) && ((f !== 'closeAt' && f !== 'bmScan') || hasBracketCells(ir)))}
 ${tplCookedUsed(ir) ? `${recovery ? `// The farthest template piece a \`cooked\` reference refused (its token index; -1: none) and the
 // backslash it refused at (rejectDiag reads them).
 let _tf = -1, _tq = 0;
@@ -2814,7 +2840,7 @@ function enRb(_d: number): void {}
 function enTnCut(_t: number): void {}
 function enIter(_p: number): number { return -1; }
 function enRun(_r: number, _set: number, _lim: number): void {}`}
-function enRm(i: number): number { return _rm[i]!; }
+${candMemoSites(ir).n ? 'function enCfmIn(k: number): number { return cfmIn(k); }\nfunction enCfmEnd(k: number, s: number, ml: number, ok: boolean): boolean { return cfmEnd(k, s, ml, ok); }\n' : ''}function enRm(i: number): number { return _rm[i]!; }
 function enRmSet(i: number, v: number): void { _rm[i] = v; }
 function enRmLen(): number { return _rm.length; }
 function enRmPush(v: number): void { _rm.push(v); }
@@ -2877,7 +2903,7 @@ export function parseInterpreted<H>(src: string, builder: Builder<H>, depth: num
   toks = ts;
   if (_tab_rt.length === 0) _tab_rt = unpackInts(_TABS_rt);
   pos = 0;
-  lookReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}
+  lookReset();${hasBracketCells(ir) ? ' bmOpen();' : ''}${cfmOnTs(ir) ? ' cfmOpen();' : ''}
   _builder = builder;
   _n = 0;
   _rmarks = [];

@@ -44,6 +44,13 @@ export declare function rbmClear(): void;
 // @method
 export declare function rbCtx(): int;
 
+/* The candidate memo's (candmemo.algo.ts): a capped operand opens (what the close puts back) and
+   closes: the memo reads and keeps nothing under a cap. */
+// @method
+export declare function cfmCapOpen(): int;
+// @method
+export declare function cfmCapClose(h: int): void;
+
 /* The engine's fields: the cursor's look extent (cursor.algo.ts), and rbLed's: the depth of its
    calls (0: outside every one), the epoch of the outermost, the capped operands open. */
 declare let maxLook: idx;
@@ -101,7 +108,9 @@ export function rbScanFrom(led: int, sep: int, d: int, a0: int, a1: int, a2: int
           enTnCut(_at);
         }
         if ($.memo) rbmCap = rbmCap + 1;
+        let ch: int = cfmCapOpen();
         let capOk: bool = rbCapped(led, i, d);
+        cfmCapClose(ch);
         if ($.memo) rbmCap = rbmCap - 1;
         if (capOk && rbPos() === i && (rbStep(led, 2, d) && rbStep(led, 3, d))) return true;
       }
