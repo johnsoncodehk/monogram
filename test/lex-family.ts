@@ -501,9 +501,8 @@ function run(scan: Record<string, (s: string, p: number) => number>, prefix = ''
   const lists = Object.fromEntries(tsTarget.shared.scannedTokens(tir).filter((t) => !t.skip).map((t) => [t.name, tsTarget.shared.tokenLiterals(tir, t, tlits)]));
   const words = tlits.filter((l) => /^[A-Za-z_$][\w$]*$/.test(l));
   if (JSON.stringify(lists['Ident']) !== JSON.stringify(words)) fail(`typescript: Ident can be ${JSON.stringify(lists['Ident'])}, want every word literal`);
-  if (JSON.stringify(lists['Decorator']) !== JSON.stringify(['@new'])) fail(`typescript: Decorator can be ${JSON.stringify(lists['Decorator'])}, want ["@new"]`);
   const none = Object.keys(lists).filter((k) => lists[k]!.length === 0).sort();
-  const NONE = ['BigInt', 'BinaryNumber', 'HexNumber', 'Number', 'OctalNumber', 'PrivateField', 'Regex', 'String'];
+  const NONE = ['BigInt', 'BinaryNumber', 'Decorator', 'HexNumber', 'Number', 'OctalNumber', 'PrivateField', 'Regex', 'String'];
   if (JSON.stringify(none) !== JSON.stringify(NONE)) fail(`typescript: the kinds that can be no literal are ${JSON.stringify(none)}, want ${JSON.stringify(NONE)}`);
   const tl = tsTarget.shared.templateLiterals(tir, tlits);
   if (Object.values(tl).some((l) => l.length > 0)) fail(`typescript: a template piece can be a literal: ${JSON.stringify(tl)}`);
