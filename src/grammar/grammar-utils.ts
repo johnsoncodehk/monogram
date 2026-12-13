@@ -257,6 +257,18 @@ export function punctNotBeforeOf(grammar: Pick<Grammar, 'punctNotBefore'>, punct
   return out;
 }
 
+/** A punctuation literal as a highlighter's regex source: the literal, and its declared lookahead
+ *  (punctNotBeforeOf) as a negative lookahead over its class (the same in JavaScript's RegExp and
+ *  Oniguruma), so a highlighter forms the literal where the lexer does. */
+export function punctRegexOf(grammar: Pick<Grammar, 'punctNotBefore'>, puncts: readonly string[]): (lit: string) => string {
+  const nb = punctNotBeforeOf(grammar, puncts);
+  const unit = (c: number) => (/[0-9A-Za-z]/.test(String.fromCharCode(c)) ? String.fromCharCode(c) : `\\x${c.toString(16).padStart(2, '0')}`);
+  return (lit) => {
+    const rs = nb.get(lit);
+    return escapeRegex(lit) + (rs ? `(?![${rs.map(([a, b]) => (a === b ? unit(a) : `${unit(a)}-${unit(b)}`)).join('')}])` : '');
+  };
+}
+
 /** A literal text as regex source: every regex metacharacter escaped (the same in JavaScript's
  *  RegExp and Oniguruma). */
 export function escapeRegex(s: string): string {
