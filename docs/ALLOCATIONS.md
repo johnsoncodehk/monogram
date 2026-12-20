@@ -48,25 +48,25 @@ returns. Tokens: each target's own `tokenize` count. Nodes: rule nodes of the re
 | ts | html | html-dense.html | parseWith | 155,595 | 54,925 | 434,322 | 2.79 | 7.91 | 15,463,164 | 99.4 | 281.5 | 265,445 | 8,054,836 | 7,408,328 |
 | go | typescript | acorn.js | fresh | 42,251 | 28,428 | 97 | 0.00 | 0.00 | 8,794,704 | 208.2 | 309.4 | 3 | 1,925,104 | 6,869,600 |
 | go | typescript | acorn.js | reuse | 42,251 | 28,428 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | typescript | acorn.js | slim-reuse | 42,251 | 11,594 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
+| go | typescript | acorn.js | slim-reuse | 42,251 | 9,358 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | typescript | lib.es5.d.ts | fresh | 13,659 | 7,194 | 73 | 0.01 | 0.01 | 2,061,520 | 150.9 | 286.6 | 3 | 532,472 | 1,529,048 |
 | go | typescript | lib.es5.d.ts | reuse | 13,659 | 7,194 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | typescript | lib.es5.d.ts | slim-reuse | 13,659 | 3,112 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | typescript | _tsserver.js | fresh | 4,932 | 3,150 | 62 | 0.01 | 0.02 | 776,928 | 157.5 | 246.6 | 3 | 237,568 | 539,360 |
 | go | typescript | _tsserver.js | reuse | 4,932 | 3,150 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | typescript | _tsserver.js | slim-reuse | 4,932 | 1,378 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
+| go | typescript | _tsserver.js | slim-reuse | 4,932 | 1,286 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | typescript | _tsserver.js ×4 | fresh | 19,728 | 12,597 | 80 | 0.00 | 0.01 | 3,912,928 | 198.3 | 310.6 | 3 | 933,868 | 2,979,060 |
 | go | typescript | _tsserver.js ×4 | reuse | 19,728 | 12,597 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | typescript | _tsserver.js ×4 | slim-reuse | 19,728 | 5,509 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
+| go | typescript | _tsserver.js ×4 | slim-reuse | 19,728 | 5,141 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | javascript | acorn.js | fresh | 42,051 | 32,029 | 98 | 0.00 | 0.00 | 9,892,432 | 235.2 | 308.9 | 3 | 2,154,480 | 7,737,952 |
 | go | javascript | acorn.js | reuse | 42,051 | 32,029 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | javascript | acorn.js | slim-reuse | 42,051 | 11,594 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
+| go | javascript | acorn.js | slim-reuse | 42,051 | 9,358 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | javascript | _tsserver.js | fresh | 4,928 | 3,432 | 62 | 0.01 | 0.02 | 776,928 | 157.7 | 226.4 | 3 | 237,568 | 539,360 |
 | go | javascript | _tsserver.js | reuse | 4,928 | 3,432 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | javascript | _tsserver.js | slim-reuse | 4,928 | 1,378 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
+| go | javascript | _tsserver.js | slim-reuse | 4,928 | 1,286 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | javascript | _tsserver.js ×4 | fresh | 19,712 | 13,725 | 81 | 0.00 | 0.01 | 4,084,960 | 207.2 | 297.6 | 3 | 974,828 | 3,110,132 |
 | go | javascript | _tsserver.js ×4 | reuse | 19,712 | 13,725 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
-| go | javascript | _tsserver.js ×4 | slim-reuse | 19,712 | 5,509 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
+| go | javascript | _tsserver.js ×4 | slim-reuse | 19,712 | 5,141 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | html | html-text.html | fresh | 64,920 | 25,853 | 87 | 0.00 | 0.00 | 11,376,480 | 175.2 | 440.0 | 3 | 2,506,736 | 8,869,744 |
 | go | html | html-text.html | reuse | 64,920 | 25,853 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
 | go | html | html-text.html | slim-reuse | 64,920 | 12,859 | 0 | 0.00 | 0.00 | 0 | 0.0 | 0.0 | 0 | 0 | 0 |
