@@ -27,7 +27,7 @@ import { identifierClassesOf } from '../grammar/uni-ident.ts';
 import { planAssignTargets, type ArmForm } from './assign-targets.ts';
 import { KIND, type MarkupContainer, analyzeGrammar, reenteredSites, entryDerivesEmpty, markupContainerOf, concreteFirst, directivesOf, findEntryRule, ledConnector, tagBlankOf, tagOpenInTag, tagOpenOnlyOpensTags, textStopInRun } from '../grammar/grammar-analysis.ts';
 import { nameRule, syntaxKey, type RuleNames } from '../grammar/grammar-names.ts';
-import { collectLiterals, ctxEquation, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, punctNotBeforeOf, whenTest } from '../grammar/grammar-utils.ts';
+import { collectLiterals, ctxAll, ctxEquation, goalOnlyMask, goalWords, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, punctNotBeforeOf, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenBlockPatternFirstCharSet, tokenPatternCharLoop, tokenPatternFirstCharSet } from '../grammar/token-pattern.ts';
 import { type TextUnits, firstUnit, oneUnit, unitLen } from '../grammar/text-units.ts';
 import { scannedTokens, templateLiterals, tokenLiterals } from './lex-family.ts';
@@ -145,7 +145,7 @@ type StepOp =
   | { t: 'sameLine'; flag?: 2 | 4 }                                           // zero-width: the next token is on the same line (no preceding newline); with `flag` (an indent grammar, IndentPlan): the next token does not carry that flag (2: a comment before it, 4: a multi-line flow closed before it)
   | { t: 'assignTarget'; ctx: string; mask?: number }                // zero-width: the node just returned passes target context ctx (its pass bit: mask; assign-targets.ts)
   | { t: 'ctx'; keep: number; set: number; steps: Step[]; share?: number }   // parse the body in the word `(word & keep) | set` (ctxWord), then put back the one in force
-  | { t: 'when'; mask: number; val: number }                   // zero-width: the context word in force passes `(word & mask) === val` (api.ts `when`)
+  | { t: 'when'; mask: number; val: number; goal?: true }      // zero-width: the context word in force passes `(word & mask) === val` (api.ts `when`); goal: the GOAL word does ("The goal word")
   | { t: 'mk'; steps: Step[]; close?: number }                                  // a markup container's steps (ContainerPlan): run with the element-name register saved, and put back after
   | { t: 'mkTest'; op: MkOp }                                  // zero-width, inside a `mk`: a test of the element-name register (MkOp)
   | { t: 'follow'; open: string; close: string; set: number }   // zero-width, before an `open` step: the token after its closing bracket is in tokenSets[set] (BRACKET CHECK)
@@ -165,7 +165,12 @@ const andWhen = (a: { mask: number; val: number } | null, b: { mask: number; val
   if ((a.mask & b.mask & (a.val ^ b.val)) !== 0) throw new Error(`portable: rule ${rule} has a led whose context tests contradict each other`);
   return { mask: a.mask | b.mask, val: a.val | b.val };
 };
-const whenOf = (test: { mask: number; val: number }, steps: Step[]): Step => { const w: Step = { t: 'when', ...test }; return steps.length === 0 ? w : { t: 'seq', steps: [w, ...steps] }; };
+const whenOf = (test: WhenTest, steps: Step[]): Step => {
+  const ws: Step[] = [...(test.mask !== 0 || test.goal === undefined ? [{ t: 'when' as const, mask: test.mask, val: test.val }] : []), ...(test.goal !== undefined ? [{ t: 'when' as const, ...test.goal, goal: true as const }] : [])];
+  return steps.length === 0 && ws.length === 1 ? ws[0]! : { t: 'seq', steps: [...ws, ...steps] };
+};
+// A `when` condition's test: on the context word, and on the goal word where it names a goal-only parameter.
+type WhenTest = { mask: number; val: number; goal?: { mask: number; val: number } };
 /** The word a `ctx` step's body runs in, as an expression over the word `cur` in force: a
  *  constant where the equations fix every parameter (a function body's), else the kept bits of
  *  `cur` with the set ones. One spelling for every printer (`&`, `|` and parentheses read alike
@@ -836,7 +841,7 @@ function planSites(rules: RuleIR[], off: string | null, entry: EntryGroup | null
     return set;
   };
   // Reads the inherited context word.
-  const ctxIn = (steps: Step[], has: (n: string) => boolean): boolean => steps.some((s) => s.t === 'when' || s.t === 'aheadCtx' || ((s.t === 'rule' || s.t === 'ruleBp') && has(s.name)) || (s.t === 'tok' && s.hole !== undefined && has(s.hole)) || (!(s.t === 'ctx' && s.keep === 0) && subSteps(s).some((b) => ctxIn(b, has))));
+  const ctxIn = (steps: Step[], has: (n: string) => boolean): boolean => steps.some((s) => (s.t === 'when' && s.goal === undefined) || s.t === 'aheadCtx' || ((s.t === 'rule' || s.t === 'ruleBp') && has(s.name)) || (s.t === 'tok' && s.hole !== undefined && has(s.hole)) || (!(s.t === 'ctx' && s.keep === 0) && subSteps(s).some((b) => ctxIn(b, has))));
   const ctx = fix((r, has) => r.alts.some((a) => ctxIn(a, has)));
   // Reads the inherited element-name register: `opened` once this body's own `open` ran.
   const mkIn = (steps: Step[], has: (n: string) => boolean, inMk: boolean, opened0: boolean): boolean => {
@@ -945,6 +950,14 @@ export type ParserIR = {
   gtComps: string[];
   rules: RuleIR[];
   tokenSets: TokenSet[];       // the sets `ahead` steps test, indexed by Step.set
+  /** The grammar's goals (Grammar.goals; docs/GRAMMAR.md "Goals"), in declaration order: each a name and the
+   *  word its equations make (grammar-utils.ts goalWords), which a parse keeps as its GOAL word: the context
+   *  word begins as its goalCtx bits, and a `when` on a goal-only parameter (goalWhen: one exists) tests the
+   *  goal word, whose other bits it does not read. A parse that names none: the word 0. Absent: the grammar
+   *  declares none, and its entries take none. */
+  goals?: { name: string; word: number }[];
+  goalCtx?: number;
+  goalWhen?: boolean;
   ctxWords: string[];          // the operator word each context bit reserves in an `aheadCtx` test (ctxWords[i] for bit 1 << i); empty when no step tests one
   lookaheads: Alt[];           // the bodies `look` steps run, indexed by Step.id; a body names only lower ids
   shared: Step[];              // the steps printed once and called from each site, indexed by Step.share (see shareSteps)
@@ -1544,8 +1557,21 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     if (id === undefined) { id = lookaheads.length; lookaheads.push(steps); lookaheadIds.set(key, id); }
     return id;
   };
-  const ctxOf = (eqs: Readonly<Record<string, boolean>>, steps: Step[]): Step => ({ t: 'ctx', ...ctxEquation(eqs, grammar.params), steps });
-  const whenTestOf = (cond: string) => whenTest(cond, grammar.params);
+  // The goal word (docs/GRAMMAR.md "Goals"): a goal-only parameter (grammar-utils.ts goalOnlyMask) has its
+  // goal's value for a whole parse, so it lives in a word of its own that each entry sets once, and the
+  // context word never holds it: a `ctx` group keeps none of its bits (its equations name none), a `when`
+  // on it tests the goal word, and a row (SitePlan.word) is not keyed by it. Its bit is the parameter's
+  // bit in the context word's numbering (both words are parts of one word: the interpreter's). Every
+  // other reader of the word (a gated operator or led, a reserved-word guard) is refused one by name.
+  const goalBits = goalOnlyMask(grammar);
+  const ctxEq = (eqs: Readonly<Record<string, boolean>>): { keep: number; set: number } => { const e = ctxEquation(eqs, grammar.params); return { keep: e.keep & ~goalBits, set: e.set }; };
+  const ctxOf = (eqs: Readonly<Record<string, boolean>>, steps: Step[]): Step => ({ t: 'ctx', ...ctxEq(eqs), steps });
+  const whenOn = (cond: string): WhenTest => { const t = whenTest(cond, grammar.params); return (t.mask & goalBits) === 0 ? t : { mask: t.mask & ~goalBits, val: t.val & ~goalBits, goal: { mask: t.mask & goalBits, val: t.val & goalBits } }; };
+  const whenTestOf = (cond: string): { mask: number; val: number } => { const t = whenOn(cond); if (t.goal !== undefined) throw new Error(`when(${JSON.stringify(cond)}): a goal-only parameter is read by a \`when\` item only, not by a gated operator or led (the goal word)`); return t; };
+  if (goalBits !== 0) {
+    for (const l of grammar.precs) for (const o of l.operators) if (o.when !== undefined) whenTestOf(o.when);
+    for (const r of grammar.rules) { const walk = (e: RuleExpr): void => { if (!e || typeof e !== 'object') return; if (e.type === 'not') { for (const w of notCtxWords(e.body, grammar.params)) if (w.mask & goalBits) throw new Error(`rule ${r.name}: a reserved-word guard reads a goal-only parameter (the goal word): refused`); } if ('body' in e && e.body) walk(e.body as RuleExpr); if ('items' in e) e.items.forEach(walk); if (e.type === 'sep') walk(e.element); }; walk(r.body); }
+  }
   // A gated led's test, by its connector (LedPrec.when).
   const ledGate = new Map((grammar.ledPrecs ?? []).flatMap((lp) => (lp.when !== undefined ? [[lp.connector, whenTestOf(lp.when)] as const] : [])));
   // An identifier's reserved-word guard: the one-token test of its words and, in each context, the
@@ -1623,7 +1649,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
         const lvl = a.atLevelBp(e);
         if (lvl !== null) return { t: 'ruleBp', name: (e.body as { name: string }).name, bp: lvl };
         const ss = altSteps(e.body);
-        if (e.when !== undefined) return whenOf(whenTestOf(e.when), ss);           // a context condition (api.ts when)
+        if (e.when !== undefined) return whenOf(whenOn(e.when), ss);               // a context condition (api.ts when)
         if (e.ctx !== undefined) return ctxOf(e.ctx, ss);                          // context equations (api.ts ctx)
         return ss.length === 1 ? ss[0] : { t: 'seq', steps: ss };
       }
@@ -1805,7 +1831,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     // left-recursive rules through it avoids the infinite left-recursion a plain rd rule would hit.
     names = nameRule(r);
     if (a.prattRules.has(r.name) || a.leftRecSet.has(r.name)) {
-      const p = buildPratt(r.name, r.body, a, names, stepOf, named, notOf, reservableOf, ctxOf, whenTestOf, litTtype, altGuard, templateTokens);
+      const p = buildPratt(r.name, r.body, a, names, stepOf, named, notOf, reservableOf, ctxOf, whenTestOf, whenOn, litTtype, altGuard, templateTokens);
       p.nudSeqGuard = p.nudSeqGuard.map((g, i) => leadOf(g, p.nudSeqs[i]!));
       p.nudCappedGuard = p.nudCappedGuard.map((g, i) => leadOf(g, p.nudCapped[i]!.steps));
       return p;
@@ -1848,7 +1874,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
       interpClose: tplTok.template.interpClose,
       braceOpen: tplTok.template.interpOpen.slice(-1),
       escapeValid: tplTok.escapeValidPattern ?? null,
-      holeCtx: tplTok.template.holeCtx !== undefined ? ctxEquation(tplTok.template.holeCtx, grammar.params) : null,
+      holeCtx: tplTok.template.holeCtx !== undefined ? ctxEq(tplTok.template.holeCtx) : null,
     };
   }
 
@@ -2259,7 +2285,9 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
     const f = new Set(group.rules.flatMap((r) => [...concrete.first1({ type: 'ref', name: r })]));
     entrySync = { lits: [...f].filter((x) => !x.startsWith(KIND)), toks: [...f].filter((x) => x.startsWith(KIND)).map((x) => x.slice(KIND.length)) };
   }
-  return { grammarName: grammar.name, entry, tokens, puncts, punctNotBefore: Object.fromEntries(punctNotBeforeOf(grammar, puncts)), gtComps, rules, tokenSets, ctxWords, lookaheads, shared, forms, sites, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, tpl, elements, container, newlineCfg, ...(indent ? { indent } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}), depth: depthPlan(rules, lookaheads, shared, assignTargets?.demand) };
+  // The goals: each one's context word and goal word, the two parts of the word its equations make.
+  const goals = goalWords(grammar);
+  return { grammarName: grammar.name, entry, tokens, puncts, punctNotBefore: Object.fromEntries(punctNotBeforeOf(grammar, puncts)), gtComps, rules, tokenSets, ctxWords, lookaheads, shared, forms, sites, entrySync, ruleLabels: Object.fromEntries(grammar.rules.flatMap((r) => (r.label === undefined ? [] : [[r.name, r.label]]))), tokenLabels: Object.fromEntries(grammar.tokens.flatMap((t) => (t.label === undefined ? [] : [[t.name, t.label]]))), regexCtx, tpl, elements, container, newlineCfg, ...(indent ? { indent } : {}), ...(goals.length ? { goals, goalCtx: ctxAll(grammar.params) & ~goalBits, goalWhen: goalBits !== 0 } : {}), identToken, identLike, identPrefix, identClasses: identifierClassesOf(grammar.tokens), ...(assignTargets ? { assignTargets } : {}), ...(memo.length ? { memo } : {}), depth: depthPlan(rules, lookaheads, shared, assignTargets?.demand) };
 }
 
 // ── BRACKET CHECK: a longest-match candidate whose bracket ends where it cannot win ──
@@ -2604,6 +2632,7 @@ export type StepLowering = {
   follow(s: Step & { t: 'follow' }): string;   // the cursor's `follow(open, close, set)` (cursor.algo.ts), spelled for this form's receiver
   cutAt(test: string): string;                 // a commit point (a `cut` step): the cursor's `cutAt(test)` (cursor.algo.ts), spelled for this form's receiver: true, and the cut flag set where test holds
   when(mask: number, val: number): string;       // the context word in force passes (word & mask) === val
+  goalWhen(mask: number, val: number): string;   // the goal word passes (word & mask) === val ("The goal word"; printed only for a grammar with a goal-only parameter)
   mk?(cond: string): string;                     // statements: cond with the element-name register saved, put back after (a markup container; absent: the target prints none)
   mkTest?(op: MkOp): string;                     // a markup container's test of the register (MkOp)
   inPlace(kind: 'alt' | 'ctx', stmts: string): string;  // the step's statements (stepStmts) run where the step is
@@ -2691,7 +2720,7 @@ export function stepBody(s: Step, L: StepLowering): string {
     case 'seq': return `(${conjOf(s.steps, L)})`;
     case 'sameLine': return L.sameLine(s.flag);
     case 'adjacent': return L.adjacent();
-    case 'when': return L.when(s.mask, s.val);
+    case 'when': return s.goal ? L.goalWhen(s.mask, s.val) : L.when(s.mask, s.val);
     case 'mk': return L.inPlace('ctx', needMk(L.mk)(conjOf(s.steps, L)));
     case 'mkTest': return needMk(L.mkTest)(s.op);
     case 'follow': return L.follow(s);
@@ -3771,7 +3800,7 @@ function codesToRanges(codes: number[]): CharRange[] {
 function buildPratt(
   name: string, body: RuleExpr, a: ReturnType<typeof analyzeGrammar>, names: RuleNames,
   stepOf: (e: RuleExpr) => Step, named: (e: RuleExpr, s: Step) => Step, notOf: (steps: Step[]) => Step, reservableOf: (body: RuleExpr) => Step | null,
-  ctxOf: (eqs: Readonly<Record<string, boolean>>, steps: Step[]) => Step, whenTestOf: (cond: string) => { mask: number; val: number },
+  ctxOf: (eqs: Readonly<Record<string, boolean>>, steps: Step[]) => Step, whenTestOf: (cond: string) => { mask: number; val: number }, whenOn: (cond: string) => WhenTest,
   litTtype: (v: string) => '$keyword' | '$punct',
   altGuard: (e: RuleExpr, earlier: readonly RuleExpr[]) => Guard, templateTokens: ReadonlySet<string>,
 ): PrattRule {
@@ -3967,7 +3996,7 @@ function buildPratt(
     if (e.type === 'sameLine') return { t: 'sameLine' };
     if (e.type === 'adjacent') return { t: 'adjacent' };
     if (e.type === 'not') return reservableOf(e.body) ?? notOf((e.body.type === 'seq' ? e.body.items : [e.body]).map(stepOfPratt));
-    if (e.type === 'group' && e.when !== undefined && !e.capBelow) return whenOf(whenTestOf(e.when), (e.body.type === 'seq' ? e.body.items : [e.body]).map(stepOfPratt));
+    if (e.type === 'group' && e.when !== undefined && !e.capBelow) return whenOf(whenOn(e.when), (e.body.type === 'seq' ? e.body.items : [e.body]).map(stepOfPratt));
     if (e.type === 'group' && e.ctx !== undefined && !e.capBelow) return ctxOf(e.ctx, (e.body.type === 'seq' ? e.body.items : [e.body]).map(stepOfPratt));
     if (e.type === 'group' && !e.capBelow) {
       return e.body.type === 'seq' ? { t: 'seq', steps: e.body.items.map(stepOfPratt) } : stepOfPratt(e.body);
@@ -4811,7 +4840,7 @@ export function formatFirstBytes(fb: LexFirstBytes | null): string {
 export const REC_RD = 0, REC_PRATT = 1;
 export const REC_S_LIT = 0, REC_S_COMP = 1, REC_S_TOK = 2, REC_S_TPLTOK = 3, REC_S_RULE = 4, REC_S_RULEBP = 5, REC_S_STAR = 6, REC_S_OPT = 7,
   REC_S_SEP = 8, REC_S_ALTLIT = 9, REC_S_ALT = 10, REC_S_LOOK = 11, REC_S_AHEAD = 12, REC_S_AHEADCTX = 13, REC_S_SEQ = 14, REC_S_SAMELINE = 15,
-  REC_S_CTX = 16, REC_S_SHARED = 17, REC_S_WHEN = 18, REC_S_MK = 19, REC_S_MKTEST = 20, REC_S_FLAG = 21, REC_S_ADJ = 22, REC_S_LONGEST = 23, REC_S_FOLLOW = 24, REC_S_CUT = 25;
+  REC_S_CTX = 16, REC_S_SHARED = 17, REC_S_WHEN = 18, REC_S_MK = 19, REC_S_MKTEST = 20, REC_S_FLAG = 21, REC_S_ADJ = 22, REC_S_LONGEST = 23, REC_S_FOLLOW = 24, REC_S_CUT = 25, REC_S_GWHEN = 26;
 // A markup container's test (REC_S_MKTEST's operand), by MkOp.
 export const MK_OPS: readonly MkOp[] = ['open', 'more', 'same', 'optional'];
 /** The container tests a plan has (markupArmSteps): `more` and `optional` only with optional end tags. */
@@ -4941,7 +4970,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
       case 'seq': { const b = list(s.steps); return emit([REC_S_SEQ, ref(b)]); }
       case 'sameLine': return emit(s.flag === undefined ? [REC_S_SAMELINE, 1] : [REC_S_FLAG, s.flag, 1]);
       case 'adjacent': return emit([REC_S_ADJ]);
-      case 'when': return emit([REC_S_WHEN, s.mask, s.val]);
+      case 'when': return emit([s.goal ? REC_S_GWHEN : REC_S_WHEN, s.mask, s.val]);
       case 'assignTarget': throw new Error('portable recovery: unreachable (recoveryTables refuses target contexts)');
       case 'mk': { const b = list(s.steps); return emit([REC_S_MK, ref(b), s.close ?? 0]); }
       case 'mkTest': return emit([REC_S_MKTEST, MK_OPS.indexOf(s.op)]);

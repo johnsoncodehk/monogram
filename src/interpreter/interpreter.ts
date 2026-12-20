@@ -1,5 +1,5 @@
 import type { Grammar, RuleExpr, RuleDecl } from '../grammar/types.ts';
-import { ctxEquation, ctxSpan, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
+import { ctxEquation, ctxSpan, goalWord, gtComposites, isKeywordLiteral, notCtxWords, notStaticBody, whenTest } from '../grammar/grammar-utils.ts';
 import { tokenEscapeValidPatternSource } from '../grammar/token-pattern.ts';
 import { analyzeGrammar, entryDerivesEmpty, findEntryRule, ledConnector, markupContainerOf, reenteredRules } from '../grammar/grammar-analysis.ts';
 import { compileTokenizer, lexSpecOf, type Token } from './lexer.ts';
@@ -400,7 +400,10 @@ export function createParser(grammar: Grammar) {
   // ── Parser core ──
 
   const profCounts = new Map<string, number>();
-  function parse(source: string, entryRule?: string): CstNode {
+  // opts.goal: one of the grammar's goals (Grammar.goals), the word the parse begins in (none: the entry word,
+  // 0); opts.entry: the rule the text is parsed as (none: the grammar's entry rule).
+  function parse(source: string, opts?: { goal?: string; entry?: string }): CstNode {
+    const startWord = goalWord(grammar, opts?.goal);
     const tokens = tokenize(source);
     let pos = 0;
     let maxPos = 0;   // farthest token index ever ADVANCED past (diagnostic; updated at the pos++ sites, mirroring the emitted engine so reject messages stay engine-identical)
@@ -435,7 +438,7 @@ export function createParser(grammar: Grammar) {
     // The context word in force (grammar-utils.ts CTX_PARAMS; docs/GRAMMAR.md "Contexts"): set by a
     // context marker for its body and put back after it, read by a `when`, a gated prefix operator
     // and a reserved-word guard. A rule's parse is a function of (position, word & ctxObserve).
-    let ctxWord = 0;
+    let ctxWord = startWord;
     let memoVerifying = false;   // inside a MEMO_VERIFY re-parse
 
     // Bounded-parse cap (token index). When >= 0, no token at index >= parseLimit
@@ -1414,7 +1417,7 @@ export function createParser(grammar: Grammar) {
     }
 
     // Entry
-    const entry = entryRule ?? findEntryRule(grammar);
+    const entry = opts?.entry ?? findEntryRule(grammar);
     // (an entry that needs a token fails below, as on any text it does not derive)
     if (tokens.length === 0 && entryDerivesEmpty(nullableRules, entry)) {
       return { rule: entry, children: [], offset: 0, end: 0 };
@@ -1451,9 +1454,9 @@ export function createParser(grammar: Grammar) {
   // interpreter has no recovery machinery, so an invalid text degrades to a
   // zero-width $error root plus the strict diagnostic.
   type Cst = { rule: string; children: unknown[]; offset: number; end: number; errors?: { offset: number; end: number; message: string }[] };
-  const parseTotal = (source: string): Cst => {
+  const parseTotal = (source: string, opts?: { goal?: string }): Cst => {
     try {
-      const t = parse(source) as Cst;
+      const t = parse(source, opts) as Cst;
       t.errors = [];
       return t;
     } catch (e) {

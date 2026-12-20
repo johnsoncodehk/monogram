@@ -14,13 +14,13 @@ fails when either is stale; `node test/test262.ts --write` re-records.
 
 Corpus: `tc39/test262@ebf6ae620a0f292b4845cd4099cb9096735e64ae` (pin: `test/test262.sha`) · 24677 tests (4477 parse-negative) · 283 `_FIXTURE.js` modules skipped (imported by tests, not tests).
 
-Goal and mode: `javascript.ts` has one entry, `Program`, and no script / module goal or strict mode switch
-(the [Await] / [Yield] contexts are its only parameters). So it gives every run of a test the same verdict:
-a test that test262 runs both sloppy and strict, or only in one mode, or as a module, is parsed once (the
-first run's text: `"use strict";` prepended for `onlyStrict`). What depends on the goal or the mode is a class
-of its own below (`needs-parameter`).
+Goal and mode: `javascript.ts` has the goals `script`, `module` and `commonjs` ([GRAMMAR.md](GRAMMAR.md) "Goals")
+and no strict mode switch. A `module` test is parsed with the `module` goal, every other test with `script`, once:
+a test that test262 runs both sloppy and strict, or only in one mode, gets one verdict (the first run's text:
+`"use strict";` prepended for `onlyStrict`). What depends on the mode, or on a goal's rule the grammar does not
+model, is a class of its own below (`needs-parameter`).
 
-**22365 of 24677 agree (90.6%).**
+**22389 of 24677 agree (90.7%).**
 
 ## Scoreboard
 
@@ -35,23 +35,23 @@ of its own below (`needs-parameter`).
 | `directive-prologue` | 62 | 51 | 0 | 11 | 0 | 0 |
 | `eval-code` | 347 | 347 | 0 | 0 | 0 | 0 |
 | `export` | 3 | 0 | 3 | 0 | 0 | 0 |
-| `expressions` | 11156 | 9112 | 1001 | 1041 | 2 | 0 |
+| `expressions` | 11156 | 9112 | 1005 | 1037 | 2 | 0 |
 | `function-code` | 217 | 217 | 0 | 0 | 0 | 0 |
 | `future-reserved-words` | 55 | 29 | 8 | 18 | 0 | 0 |
-| `global-code` | 42 | 28 | 0 | 14 | 0 | 0 |
+| `global-code` | 42 | 28 | 3 | 11 | 0 | 0 |
 | `identifier-resolution` | 14 | 13 | 1 | 0 | 0 | 0 |
 | `identifiers` | 268 | 152 | 43 | 73 | 0 | 0 |
 | `import` | 129 | 119 | 9 | 1 | 0 | 0 |
 | `keywords` | 25 | 0 | 25 | 0 | 0 | 0 |
 | `line-terminators` | 41 | 24 | 17 | 0 | 0 | 0 |
 | `literals` | 536 | 215 | 122 | 199 | 0 | 0 |
-| `module-code` | 599 | 433 | 109 | 57 | 0 | 0 |
+| `module-code` | 599 | 433 | 112 | 54 | 0 | 0 |
 | `punctuators` | 11 | 1 | 10 | 0 | 0 | 0 |
-| `reserved-words` | 27 | 14 | 6 | 7 | 0 | 0 |
+| `reserved-words` | 27 | 14 | 7 | 6 | 0 | 0 |
 | `rest-parameters` | 11 | 10 | 1 | 0 | 0 | 0 |
 | `source-text` | 1 | 1 | 0 | 0 | 0 | 0 |
 | `statementList` | 80 | 80 | 0 | 0 | 0 | 0 |
-| `statements` | 9399 | 7885 | 734 | 780 | 0 | 0 |
+| `statements` | 9399 | 7885 | 747 | 767 | 0 | 0 |
 | `types` | 113 | 102 | 7 | 4 | 0 | 0 |
 | `white-space` | 67 | 61 | 6 | 0 | 0 | 0 |
 | `annexB/comments` | 8 | 0 | 0 | 0 | 8 | 0 |
@@ -61,7 +61,7 @@ of its own below (`needs-parameter`).
 | `annexB/global-code` | 153 | 153 | 0 | 0 | 0 | 0 |
 | `annexB/literals` | 8 | 8 | 0 | 0 | 0 | 0 |
 | `annexB/statements` | 22 | 16 | 5 | 1 | 0 | 0 |
-| **total** | **24677** | **20190** | **2175** | **2302** | **10** | **0** |
+| **total** | **24677** | **20190** | **2199** | **2278** | **10** | **0** |
 
 WE-ACCEPT: test262 says SyntaxError, the grammar parses. WE-REJECT: test262 parses, the grammar rejects.
 
@@ -89,24 +89,23 @@ run); where it does not, the rule is outside even its syntactic layer.
 | needs a parameterised production the engine lacks (roadmap item 4) | 8 |
 
 - `reject/lexer-division-after-object-literal` — `f({ a: 1 } / 2n, "/")`: after a `}` the lexer reads `/` as a regular expression (a `}` that ends a block or a function body is followed by a regex), but this `}` ends an object literal, a value. Which `}` it is, is the parser's knowledge: the lexer's regex / division choice needs that context (the lexer lane's; the `/` after a hex / octal / binary number was the same class's other cause, fixed).
-- `reject/annexb-html-comments` — `<!--` and a line-leading `-->` are comments in script code only; in module code they are not comments (`a <!--b` is `a < !--b` there). Without the script / module goal, accepting them changes the meaning of valid module code.
+- `reject/annexb-html-comments` — `<!--` and a line-leading `-->` are comments in script code only; in module code they are not comments (`a <!--b` is `a < !--b` there). The goals are the parser's: the lexer reads every goal alike, and accepting them there would change the meaning of valid module code.
 
 ### WE-ACCEPT: SyntaxErrors the grammar parses
 
 | class | files | acorn agrees | verdict | witnesses |
 |---|---:|---:|---|---|
 | `accept/strict-mode`: strict mode code | 398 | 398 | needs a parameterised production the engine lacks (roadmap item 4) | `language/arguments-object/10.5-1gs.js`<br>`language/expressions/function/name-arguments-strict.js`<br>`language/statements/class/elements/gen-private-method/yield-identifier-strict.js` |
-| `accept/module-goal`: module code | 32 | 32 | needs a parameterised production the engine lacks (roadmap item 4) | `language/expressions/class/class-name-ident-await-module.js`<br>`language/module-code/early-new-target.js`<br>`language/module-code/export-expname-unpaired-surrogate.js` |
-| `accept/return-outside-function`: `return` outside a function | 12 | 12 | needs a parameterised production the engine lacks (roadmap item 4) | `language/global-code/return.js`<br>`language/statements/return/S12.9_A1_T2.js`<br>`language/statements/return/S12.9_A1_T6.js` |
+| `accept/module-goal`: module code | 23 | 23 | needs a parameterised production the engine lacks (roadmap item 4) | `language/module-code/early-export-global.js`<br>`language/module-code/early-undef-break.js`<br>`language/module-code/export-expname-import-unpaired-surrogate.js` |
 | `accept/private-names`: private names | 346 | 346 | early error: a checker over the tree, not the grammar: not built | `language/expressions/class/elements/fields-duplicate-privatenames.js`<br>`language/expressions/class/elements/syntax/early-errors/grammar-privatename-in-computed-property-missing.js`<br>`language/statements/class/elements/syntax/early-errors/delete/field-delete-twice-covered-err-delete-call-expression-private-method-gen.js` |
-| `accept/assignment-target`: an invalid assignment target, or a literal that does not cover an AssignmentPattern | 322 | 322 | early error: a checker over the tree, not the grammar: not built | `language/expressions/assignment/dstr/array-elem-nested-array-invalid.js`<br>`language/expressions/assignmenttargettype/parenthesized-equalityexpression-abstract-not-equal-relationalexpression-2.js`<br>`language/expressions/assignmenttargettype/parenthesized-updateexpression-star-star-exponentiationexpression-2.js` |
+| `accept/assignment-target`: an invalid assignment target, or a literal that does not cover an AssignmentPattern | 320 | 320 | early error: a checker over the tree, not the grammar: not built | `language/expressions/assignment/dstr/array-elem-nested-array-invalid.js`<br>`language/expressions/assignmenttargettype/parenthesized-equalityexpression-abstract-not-equal-relationalexpression-2.js`<br>`language/expressions/assignmenttargettype/parenthesized-yieldexpression-1.js` |
 | `accept/escaped-keyword`: a keyword written with a Unicode escape | 304 | 304 | early error: a checker over the tree, not the grammar: not built | `language/expressions/arrow-function/dstr/syntax-error-ident-ref-break-escaped.js`<br>`language/expressions/class/async-gen-method/yield-as-identifier-reference-escaped.js`<br>`language/identifiers/val-in-via-escape-hex4.js` |
 | `accept/duplicate-bindings`: duplicate or conflicting declarations | 250 | 250 | early error: a checker over the tree, not the grammar: not built | `language/block-scope/syntax/redeclaration/async-function-name-redeclaration-attempt-with-async-function.js`<br>`language/block-scope/syntax/redeclaration/var-name-redeclaration-attempt-with-let.js`<br>`language/statements/class/static-init-invalid-lex-dup.js` |
 | `accept/regexp-pattern`: a regular expression's pattern or flags | 170 | 170 | early error: a checker over the tree, not the grammar: not built | `language/literals/regexp/early-err-arithmetic-modifiers-add-remove-i.js`<br>`language/literals/regexp/early-err-arithmetic-modifiers-should-not-unicode-case-fold-i.js`<br>`language/literals/regexp/named-groups/invalid-incomplete-groupname-2.js` |
 | `accept/super-new-target`: `super` and `new.target` outside their contexts | 150 | 150 | early error: a checker over the tree, not the grammar: not built | `language/expressions/assignment/target-cover-newtarget.js`<br>`language/expressions/class/elements/syntax/early-errors/grammar-special-meth-contains-super-private-method.js`<br>`language/statements/class/elements/nested-comp-name-init-err-contains-super.js` |
 | `accept/use-strict-with-non-simple-parameters`: "use strict" in a function with a non-simple parameter list | 110 | 110 | early error: a checker over the tree, not the grammar: not built | `language/expressions/arrow-function/array-destructuring-param-strict-body.js`<br>`language/expressions/class/gen-method-static/rest-param-strict-body.js`<br>`language/statements/async-function/rest-param-strict-body.js` |
 | `accept/arguments-in-class-field`: `arguments` in a class field initializer | 58 | 58 | early error: a checker over the tree, not the grammar: not built | `language/expressions/class/elements/arrow-fnc-init-err-contains-arguments.js`<br>`language/expressions/class/elements/private-literal-name-init-err-contains-arguments.js`<br>`language/statements/class/elements/nested-private-ternary-init-err-contains-arguments.js` |
-| `accept/labels-break-continue`: labels, `break` and `continue` | 50 | 50 | early error: a checker over the tree, not the grammar: not built | `language/statements/block/labeled-continue.js`<br>`language/statements/continue/S12.7_A1_T3.js`<br>`language/statements/for-of/labelled-fn-stmt-lhs.js` |
+| `accept/labels-break-continue`: labels, `break` and `continue` | 49 | 49 | early error: a checker over the tree, not the grammar: not built | `language/statements/block/labeled-continue.js`<br>`language/statements/continue/S12.7_A1_T3.js`<br>`language/statements/for-of/labelled-fn-stmt-let.js` |
 | `accept/class-element-names`: class elements named `constructor` / `prototype` | 44 | 44 | early error: a checker over the tree, not the grammar: not built | `language/expressions/class/elements/fields-literal-name-propname-constructor.js`<br>`language/expressions/class/elements/syntax/early-errors/grammar-static-gen-meth-prototype.js`<br>`language/statements/class/elements/syntax/early-errors/grammar-special-meth-ctor-async-gen.js` |
 | `accept/await-yield-in-parameters`: an `await` / `yield` expression in formal parameters | 14 | 14 | early error: a checker over the tree, not the grammar: not built | `language/expressions/async-arrow-function/await-as-param-nested-arrow-body-position.js`<br>`language/expressions/class/method-param-dflt-yield.js`<br>`language/statements/class/gen-method-param-dflt-yield.js` |
 | `accept/declaration-without-initializer`: `const` / `using` without an initializer | 11 | 11 | early error: a checker over the tree, not the grammar: not built | `language/statements/await-using/syntax/block-scope-syntax-await-using-declarations-mixed-with-without-initializer.js`<br>`language/statements/const/syntax/block-scope-syntax-const-declarations-mixed-with-without-initialiser.js`<br>`language/statements/const/syntax/without-initializer-default-statement-list.js` |
@@ -119,12 +118,11 @@ run); where it does not, the rule is outside even its syntactic layer.
 
 | verdict | files |
 |---|---:|
-| needs a parameterised production the engine lacks (roadmap item 4) | 442 |
-| early error: a checker over the tree, not the grammar: not built | 1860 |
+| needs a parameterised production the engine lacks (roadmap item 4) | 421 |
+| early error: a checker over the tree, not the grammar: not built | 1857 |
 
 - `accept/strict-mode` — Valid in sloppy mode, an error in strict code (reserved words `let` / `static` / `implements` / `yield` …, `with`, legacy octal literals and escapes, `delete x`, `eval` / `arguments` as targets or bindings, duplicate parameters, Annex B's `if (x) function f() {}`; class bodies are strict). Without a strict mode switch the grammar accepts the sloppy reading.
-- `accept/module-goal` — Valid in a script, an error in module code: `await` as an identifier, module code is strict, top-level `new.target` / `super`, import / export / `import.meta` in a Script. Without the script / module goal the grammar accepts the script reading.
-- `accept/return-outside-function` — ReturnStatement is a Statement[+Return] only: a Script and a Module are [~Return]. A function body sets the [Return] parameter and a class static block clears it, but the top level keeps it set (no goal is named: a CommonJS file may return there), so these files, all at the top level, stay accepted until the goals land.
+- `accept/module-goal` — Module code's early errors the grammar does not model (duplicate or undeclared names, an ill-formed ModuleExportName, an undefined break / continue label, a top-level `new.target`), the strict mode module code implies (`eval` / `arguments` as a binding, `yield`), and a Script's top-level `using` (an early error). A module test is parsed with the `module` goal and every other with `script` (docs/GRAMMAR.md "Goals"), which decide the rest.
 - `accept/private-names` — Early error: a `#name` declared twice, used without a declaration in an enclosing class, `#constructor`, `delete this.#x`.
 - `accept/assignment-target` — Early error: AssignmentTargetType is not simple (`1 = 2`, `a?.b = 1`, `f() += 1`, `++this`), or an ObjectLiteral / ArrayLiteral on the left of `=` / in a for-in/of head does not refine to an AssignmentPattern (`[...a, b] = c`, `({a: 1} = b)`). The parser enforces the LeftHandSideExpression shape only (docs/CORRECTNESS.md).
 - `accept/escaped-keyword` — Early error: an IdentifierName whose escapes spell a reserved word is neither that keyword nor an identifier (`v\u0061r x`, `\u0061sync function f() {}`, `yi\u0065ld` in a generator).
@@ -174,14 +172,14 @@ means the pass must collect the names each scope (or class) declares.
 | class | files | needs | what the checker reads |
 |---|---:|---|---|
 | `accept/private-names`: private names | 346 | scope | the private names each class declares, resolved through the enclosing classes (duplicates, getter / setter pairing, undeclared uses), plus `delete` of a private reference |
-| `accept/assignment-target`: an invalid assignment target, or a literal that does not cover an AssignmentPattern | 322 | tree | the left side of an assignment, an update or a for-in/of head: AssignmentTargetType, and the refinement of a literal to an AssignmentPattern |
+| `accept/assignment-target`: an invalid assignment target, or a literal that does not cover an AssignmentPattern | 320 | tree | the left side of an assignment, an update or a for-in/of head: AssignmentTargetType, and the refinement of a literal to an AssignmentPattern |
 | `accept/escaped-keyword`: a keyword written with a Unicode escape | 304 | tree | an identifier token: its escape-decoded text against the reserved words, with the enclosing function kind for `await` / `yield` |
 | `accept/duplicate-bindings`: duplicate or conflicting declarations | 250 | scope | the declared names of every block, function, switch and module scope: LexicallyDeclaredNames against themselves and against VarDeclaredNames, and parameter names |
 | `accept/regexp-pattern`: a regular expression's pattern or flags | 170 | tree | a regular-expression token: its body against the Pattern grammar, its flags against the flag set |
 | `accept/super-new-target`: `super` and `new.target` outside their contexts | 150 | tree | a `super` / `new.target` node and its enclosing function and method kinds |
 | `accept/use-strict-with-non-simple-parameters`: "use strict" in a function with a non-simple parameter list | 110 | tree | a function node: its parameter list's shape and its body's directive prologue |
 | `accept/arguments-in-class-field`: `arguments` in a class field initializer | 58 | tree | a field initializer: does it contain `arguments` outside a non-arrow function |
-| `accept/labels-break-continue`: labels, `break` and `continue` | 50 | tree | a statement and its enclosing labels and iteration / breakable statements, stopping at function and static-block boundaries |
+| `accept/labels-break-continue`: labels, `break` and `continue` | 49 | tree | a statement and its enclosing labels and iteration / breakable statements, stopping at function and static-block boundaries |
 | `accept/class-element-names`: class elements named `constructor` / `prototype` | 44 | tree | a class body: element names and kinds (`constructor`, `prototype`, a second constructor) |
 | `accept/await-yield-in-parameters`: an `await` / `yield` expression in formal parameters | 14 | tree | a parameter list: does it contain a YieldExpression / AwaitExpression outside a nested function |
 | `accept/declaration-without-initializer`: `const` / `using` without an initializer | 11 | tree | a `const` / `using` binding: does it have an initializer (outside a for-in/of head) |
@@ -192,7 +190,7 @@ means the pass must collect the names each scope (or class) declares.
 | `accept/await-yield-binding-identifier`: `await` / `yield` as a binding name in an async function / generator | 2 | tree | a binding name and its enclosing function kinds (async, generator, static block) |
 | `accept/cover-initialized-name`: a CoverInitializedName in an object literal | 1 | tree | an object literal not refined to an AssignmentPattern: does it contain a CoverInitializedName |
 
-Tree alone: 1264 files; scope analysis: 596 files. The strict-mode and Module-goal rules (`needs-parameter` above) are early errors too where they forbid a name or a statement; they are counted there because they need the goal and mode first.
+Tree alone: 1261 files; scope analysis: 596 files. The strict-mode and Module-goal rules (`needs-parameter` above) are early errors too where they forbid a name or a statement; they are counted there because they need the goal and mode first.
 
 ## Calibration: production parsers on the same files
 
@@ -205,9 +203,9 @@ declarations, labels, which tsc reports outside its parser; it includes TypeScri
 
 | parser | right | of 24677 | on the 20200 valid tests | on the 4477 parse-negative tests |
 |---|---:|---:|---:|---:|
-| `javascript.ts` (interpreter) | 22365 | 90.6% | 20190 (100.0%) | 2175 (48.6%) |
+| `javascript.ts` (interpreter) | 22389 | 90.7% | 20190 (100.0%) | 2199 (49.1%) |
 | acorn 8.16.0 | 24394 | 98.9% | 19926 (98.6%) | 4468 (99.8%) |
 | tsc 5.9.3 parser | 21391 | 86.7% | 20123 (99.6%) | 1268 (28.3%) |
 | tsc 5.9.3 parser + binder | 21829 | 88.5% | 19934 (98.7%) | 1895 (42.3%) |
 
-Of the 2302 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 2010, tsc's parser + binder 1457.
+Of the 2278 WE-ACCEPT files, acorn also accepts 0 (in every run), tsc's parser 1989, tsc's parser + binder 1439.

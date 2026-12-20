@@ -945,6 +945,10 @@ export interface Grammar<R extends string = string> {
   // The context parameters (docs/GRAMMAR.md "Contexts"): name -> value at entry, in bit order
   // (grammar-utils.ts whenTest / ctxEquation). Absent: none (a `when` or `ctx` is refused).
   params?: Readonly<Record<string, boolean>>;
+  // The goals (docs/GRAMMAR.md "Goals"): name -> equations over `params`, as a `ctx` group's (a parameter
+  // it does not name keeps its entry value): the word a parse begins in when its caller names the goal
+  // (grammar-utils.ts goalWords). A caller that names none reads the entry word, 0. Absent: no goal.
+  goals?: Readonly<Record<string, Readonly<Record<string, boolean>>>>;
   // The `>` re-scan, DECLARED: `>` closes a bracket (TypeScript's type arguments, a JSX tag) where
   // a `>`-led operator could also begin, so the lexer scans every `>` alone and the parser composes
   // `>>`, `>=`, `>>>=` … from adjacent single `>` tokens where it reads an operator (tsc's

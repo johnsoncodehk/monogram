@@ -17,12 +17,11 @@ export const isZeroWidthMarker = (t: RuleExpr['type']): boolean => ZERO_WIDTH_MA
 /** The grammar's context parameters (docs/GRAMMAR.md "Contexts"), declared by the grammar
  *  (`Grammar.params`: name -> its value at entry), one bit each of the context WORD in declaration
  *  order: bit 1 << k is set where parameter k DIFFERS from its entry value, so the entry word is 0.
- *  ECMAScript's are [Await], [Yield] and [In]; JavaScript's `syncFn` is TRANSITIONAL (kind:
- *  transition; end state: goals, where the Module goal's entry word sets `await`; exit: the goals
- *  step deletes it and the `await` operator's gate becomes `when('+await')`): it is set in a body
- *  where `await` is the operator in no goal (a non-async function, method, arrow, accessor, class
- *  element) and clear at the top level, which the one entry reads as both goals (Module: the
- *  operator, Script: the identifier), and in an async body. */
+ *  ECMAScript's are [Await], [Yield] and [In]; JavaScript's `syncFn` is set where `await` is no
+ *  operator: a non-async body (function, method, arrow, accessor, class element) and the top level of
+ *  its `script` and `commonjs` goals. With no goal named (docs/GRAMMAR.md "Goals") the top level has
+ *  neither `syncFn` nor [Await] and reads both (Module: the operator, Script: the identifier), the
+ *  reading a caller that names no goal keeps; the `module` goal sets [Await] there. */
 export type CtxParams = Readonly<Record<string, boolean>>;
 const paramBit = (params: CtxParams | undefined, name: string, where: string): { bit: number; entry: boolean } => {
   const names = Object.keys(params ?? {});
@@ -52,6 +51,42 @@ export function ctxEquation(eqs: Readonly<Record<string, boolean>>, params: CtxP
     fixed |= bit; if (v !== entry) set |= bit;
   }
   return { keep: ctxAll(params) & ~fixed, set };
+}
+/** The grammar's goals (Grammar.goals; docs/GRAMMAR.md "Goals") in declaration order, each with the word a
+ *  parse begins in when its caller names it: its equations applied to the entry word 0 (ctxEquation's `set`).
+ *  An equation over an undeclared parameter throws by name. */
+export function goalWords(g: Pick<Grammar, 'params' | 'goals'>): Array<{ name: string; word: number }> {
+  return Object.entries(g.goals ?? {}).map(([name, eqs]) => ({ name, word: ctxEquation(eqs, g.params).set }));
+}
+/** The word a parse begins in for `goal` (undefined: no goal, the entry word 0); a goal the grammar does not
+ *  declare throws by name. */
+export function goalWord(g: Pick<Grammar, 'params' | 'goals'>, goal: string | undefined): number {
+  if (goal === undefined) return 0;
+  const hit = goalWords(g).find((w) => w.name === goal);
+  if (hit === undefined) throw new Error(`goal '${goal}': the grammar declares ${g.goals === undefined ? 'no goal' : `the goals ${Object.keys(g.goals).join(', ')}`}`);
+  return hit.word;
+}
+/** The GOAL-ONLY parameters' bits: a parameter some goal names and no context equation of the grammar
+ *  (a `ctx` group's, a template's holeCtx) does. Its value is the goal's for a whole parse, so a
+ *  portable parser keeps it in a word of its own, set once per parse (the GOAL word), not in the
+ *  context word a `ctx` group saves and restores (parser-ir.ts "The goal word"). 0: no goals. */
+export function goalOnlyMask(g: Pick<Grammar, 'params' | 'goals' | 'rules' | 'tokens'>): number {
+  if (g.goals === undefined) return 0;
+  let named = 0, set = 0;
+  for (const eqs of Object.values(g.goals)) named |= ctxEquation(eqs, g.params).keep ^ ctxAll(g.params);
+  const walk = (e: RuleExpr): void => {
+    if (!e || typeof e !== 'object') return;
+    switch (e.type) {
+      case 'group': if (e.ctx !== undefined) set |= ctxEquation(e.ctx, g.params).keep ^ ctxAll(g.params); walk(e.body); if (e.treeSitterRelaxed !== undefined) walk(e.treeSitterRelaxed); return;
+      case 'seq': case 'alt': e.items.forEach(walk); return;
+      case 'quantifier': case 'not': walk(e.body); return;
+      case 'sep': walk(e.element); return;
+      default: return;
+    }
+  };
+  for (const r of g.rules) walk(r.body);
+  for (const t of g.tokens) if (t.template?.holeCtx !== undefined) set |= ctxEquation(t.template.holeCtx, g.params).keep ^ ctxAll(g.params);
+  return named & ~set;
 }
 /** The number of distinct values of the context word: a key that joins a position with a word
  *  (the packrat memo's) is `pos * ctxSpan + word`. */

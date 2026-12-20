@@ -132,7 +132,7 @@ function sig(v: Violation): string { return `${v.kind}|${v.tokenType}|${v.got}|$
 // One repro's check: parse it (parser must still ACCEPT — a shrink that breaks parsing is not a valid
 // candidate), tokenize, and report whether `target` (a divergence signature) still appears among the
 // detected violations. Returns the matching Violation (for its fresh offsets) or null.
-interface Probe { parse: (text: string, rule?: string) => CstNode; tm: vsctm.IGrammar; grammar: Grammar; roleOf: ReturnType<typeof buildRoleMap>; anchored: Map<string, Set<string>>; }
+interface Probe { parse: (text: string) => CstNode; tm: vsctm.IGrammar; grammar: Grammar; roleOf: ReturnType<typeof buildRoleMap>; anchored: Map<string, Set<string>>; }
 function reproStillDiverges(p: Probe, text: string, target: string): Violation | null {
   let cst: CstNode;
   try { cst = p.parse(text); } catch { return null; }      // parser must accept the shrunk input

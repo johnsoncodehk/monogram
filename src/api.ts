@@ -1,6 +1,6 @@
 import type { LedPrec, Grammar, TokenDecl, PrecLevel, PrecOperator, RuleDecl, RuleExpr, MarkupFacts, ElementRegion, IndentConfig, NewlineConfig, StringInterpolation, TokenPattern, AssignTargetContext, ContextualScope, Embed, RawTextEmbed, AttributeEmbed, ContentEmbed, ValuePattern } from './grammar/types.ts';
 import { computeNullableRules, findEntryRule } from './grammar/grammar-analysis.ts';
-import { collectLiterals, ctxEquation, whenTest } from './grammar/grammar-utils.ts';
+import { collectLiterals, ctxEquation, goalWords, whenTest } from './grammar/grammar-utils.ts';
 import { markupInjectMoved } from './grammar/markup-view.ts';
 import {
   altPattern, anyChar, followedBy, never, noneOf, notFollowedBy,
@@ -837,6 +837,7 @@ interface GrammarConfig<R extends Record<string, RuleRef> = Record<string, RuleR
   prec?: PrecLevelDef[];
   ledPrec?: LedPrec[];
   params?: Readonly<Record<string, boolean>>;   // context parameters: name -> value at entry (Grammar.params; read by `ctx` / `when`)
+  goals?: Readonly<Record<string, Readonly<Record<string, boolean>>>>;   // goals: name -> equations over params, the word a parse begins in (Grammar.goals)
   assignTargets?: Record<string, AssignTargetContext>;   // declared assignment-target contexts (Grammar.assignTargets)
   composeGt?: true;       // the lexer scans `>` alone and the parser composes `>`-led operators (Grammar.composeGt)
   composeLt?: true;       // likewise for `<` and the `<`-led operators (Grammar.composeLt)
@@ -1019,13 +1020,17 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
   for (const l of precs) for (const o of l.operators) if (o.when !== undefined) whenTest(o.when, config.params);
   for (const lp of config.ledPrec ?? []) if (lp.when !== undefined) whenTest(lp.when, config.params);
   for (const t of tokens) if (t.template?.holeCtx !== undefined) ctxEquation(t.template.holeCtx, config.params);
+  // Every goal's name is a word each target can spell (TS 'name', Go GoalName, Rust Goal::Name) and its
+  // equations name declared parameters (goalWords throws by name).
+  for (const name of Object.keys(config.goals ?? {})) if (!/^[a-z][A-Za-z0-9]*$/.test(name)) throw new Error(`goal '${name}': a goal's name is a lowercase word of ASCII letters and digits`);
+  goalWords(config);
   // The fields injections were declared in before `manifest.injections` (markup-view.ts markupInjectMoved).
   if ((config.markup && 'inject' in config.markup) || (config.manifest && 'injectTo' in config.manifest)) throw new Error(markupInjectMoved);
   // Every rule or token an injection contributes is declared (each throws by name).
   for (const inj of config.manifest?.injections ?? []) {
     for (const c of inj.contribute) if (typeof c === 'string' && !tokens.some((t) => t.name === c) && !rules.some((r) => r.name === c)) throw new Error(`injection ${inj.scopeName}: '${c}' is not a declared rule or token`);
   }
-  const grammar = { name: config.name, ...(config.displayName !== undefined ? { displayName: config.displayName } : {}), scopeName: config.scopeName, tokens, precs, ledPrecs: config.ledPrec, ...(config.params ? { params: config.params } : {}), ...(config.composeGt ? { composeGt: true as const } : {}), ...(config.composeLt ? { composeLt: true as const } : {}), ...(config.punctNotBefore ? { punctNotBefore: config.punctNotBefore } : {}), ...(config.assignTargets ? { assignTargets: config.assignTargets } : {}), rules, entryRule, scopeOverrides, contextualScopes, markup: config.markup, elements: config.elements, ...(embeds ? { embeds } : {}), indent: config.indent, newline: config.newline, expressionRule: config.expression ? names.get(config.expression) : undefined, aliasScopes: config.aliasScopes, canonicalRepoNames: config.canonicalRepoNames, manifest: config.manifest, treeSitterConflicts: config.treeSitterConflicts, treeSitterContextualNames: config.treeSitterContextualNames };
+  const grammar = { name: config.name, ...(config.displayName !== undefined ? { displayName: config.displayName } : {}), scopeName: config.scopeName, tokens, precs, ledPrecs: config.ledPrec, ...(config.params ? { params: config.params } : {}), ...(config.goals ? { goals: config.goals } : {}), ...(config.composeGt ? { composeGt: true as const } : {}), ...(config.composeLt ? { composeLt: true as const } : {}), ...(config.punctNotBefore ? { punctNotBefore: config.punctNotBefore } : {}), ...(config.assignTargets ? { assignTargets: config.assignTargets } : {}), rules, entryRule, scopeOverrides, contextualScopes, markup: config.markup, elements: config.elements, ...(embeds ? { embeds } : {}), indent: config.indent, newline: config.newline, expressionRule: config.expression ? names.get(config.expression) : undefined, aliasScopes: config.aliasScopes, canonicalRepoNames: config.canonicalRepoNames, manifest: config.manifest, treeSitterConflicts: config.treeSitterConflicts, treeSitterContextualNames: config.treeSitterContextualNames };
 
   // A `templateStart` reads one token of a template, so it stands only where nothing is consumed:
   // inside a `not(…)`, or in a rule every reference to which is inside one or in another such rule.

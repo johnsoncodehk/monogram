@@ -109,6 +109,24 @@ let SITE_FORMS: { rules: Set<string>; shared: boolean[] } = { rules: new Set(), 
 // class members, switch cases) only the direct engine records those: the builder engine's recording
 // form is the entry rule's alone, its callees called in their plain form (docs/REGIONS.md, Owed).
 let ENTRY_SITES = false;
+// The grammar's goals (ParserIR.goals; docs/GRAMMAR.md "Goals"): the Goal type and the entries that take one
+// (NewDocGoal, NewDocWithGoal, ParseWithGoal, NewTotalDocGoal, ParseTotalGoal) are printed only for a grammar that
+// declares goals; G(s) is s for such a grammar and '' (or f) for every other, whose emission is unchanged.
+let GOALS = false;
+const G = (s: string, f = ''): string => (GOALS ? s : f);
+const goCap = (n: string): string => n[0]!.toUpperCase() + n.slice(1);
+function goalsGo(ir: ParserIR): string {
+  const gs = ir.goals!;
+  return `// Goal is a goal the grammar declares: the context a parse begins in. 0 names none (the entry's reading).
+type Goal uint8
+const (
+${gs.map((g, i) => `\tGoal${goCap(g.name)}${i === 0 ? ' Goal = iota + 1' : ''}`).join('\n')}
+)
+// goalWords: each goal's word, by Goal (parser-ir.ts ParserIR.goals)
+var goalWords = [...]uint8{0, ${gs.map((g) => g.word).join(', ')}}
+func (c *cursor) enterGoal() { c.gw = goalWords[c.goal]; c.ctx = c.gw & ${ir.goalCtx} }
+`;
+}
 // An entry group whose iteration can leave other than one child (EntryGroup.multi: plan B): head rows and slot rows.
 let ENTRY_MULTI = false;
 // The entry group's rows are the table's only rows (no nested site: plan B): the flat front end (a search
@@ -462,6 +480,7 @@ function goSteps(ids: LexIdPlan, f0: GoForm, recv: string, e: GoEngine, ar?: Are
     follow: (x) => `p.${goLib('follow')}(${lidOf(ids, x.open)}, ${lidOf(ids, x.close)}, ${x.set})`,
     cutAt: (x) => `p.${goLib('cutAt')}(${x})`,
     when: (mask, val) => `(p.ctx&${mask} == ${val})`,
+    goalWhen: (mask, val) => `(p.gw&${mask} == ${val})`,
     inPlace: (_kind, stmts) => `func() bool { ${stmts} }()`,
     ret: (cond) => `return ${cond}`,
     // A `ctx` step's body is a boolean expression: no return path leaves between the two assignments.
@@ -1658,11 +1677,11 @@ const lvBinDeclGo = (recv: string, on: true | undefined, names: string, ty: LvTy
 function cursorGo(ir: ParserIR, ids: LexIdPlan, recovery: boolean, backOutside = true): string {
   // The cursor-only recognizers record what they call before the recognize helpers are printed (goLib).
   const own = `${lookFnsR(ir, ids, CURSOR_GO, true)}${sharedFnsR(ir, ids, CURSOR_GO, true)}${ir.rules.filter((r) => ir.forms.cursorOnly.rules.includes(r.name)).map((r) => ruleR(r as RdRule, ids, CURSOR_GO, ir) + '\n').join('')}${ir.rules.filter((r): r is RdRule => r.kind === 'rd' && r.pick !== undefined && ir.forms.buildRules.includes(r.name)).map((r) => pickFnGo(r, ids) + '\n').join('')}`;
-  return `type cursor struct {
+  return `${GOALS ? goalsGo(ir) : ''}type cursor struct {
 \ttoks []Tok
 \tpos, maxLook int
 \tpeekEnd int // one past the token of the latest peek (see back)
-${hasNudCuts(ir) ? '\tcutHit bool // a commit point reached (cursor.algo.ts cutAt; parser-ir.ts PrattRule.nudCut)\n' : ''}\tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)
+${hasNudCuts(ir) ? '\tcutHit bool // a commit point reached (cursor.algo.ts cutAt; parser-ir.ts PrattRule.nudCut)\n' : ''}\tctx uint8 // the context word in force (a bit per context parameter; see parser-ir.ts's context word)${G('\n\tgoal Goal // the goal the parse begins in (enterGoal)')}${G('\n\tgw  uint8 // the goal word (enterGoal)')}
 \tbud, room, deepAt int // the nesting limit (parser-ir.ts DepthPlan; target-ts.ts depthRuntimeTs): levels left before the slow path, levels past them, the token where the first entry past the limit began (-1: none)
 ${cfmOnGo(ir) ? `\tcfmStore // the candidate memo (candmemo-family.ts): its store, kept from parse to parse where the engine is\n\tcfmHi${hasRebind(ir) ? ', cfmOff' : ''} int // one past the furthest start kept this run${hasRebind(ir) ? ', the re-bind caps open' : ''}\n` : ''}${hasRebind(ir) ? '\trbm []int32 // rbLed\'s memo (rebind-family.ts), 5 per (token, site)\n\trbmDepth, rbmEpoch, rbmCap int // rbLed\'s calls open, the epoch of the outermost, the capped operands open\n' : ''}${tplCookedUsed(ir) && recovery ? '\ttfEnd, tq int // one past the farthest template piece a `cooked` reference refused (0: none), and the backslash it refused at (rejectDiag)\n' : ''}${ir.container ? '\tmk int // a markup container\'s element-name register: its name token\'s index (parser-ir.ts MkOp)\n' : ''}${hasBracketCells(ir) ? '\tbm, bmLog []int32 // the bracket matches\' cells and the ones written since bmOpen (cursor.algo.ts bmAt)\n\tbmNone int // the shortest token count a -1 cell was written over (bmOpen: none yet)\n' : ''}${memoFieldsGo(ir)}}
 ${memoHelpersGo(ir)}
@@ -2722,7 +2741,7 @@ ${parseFresh}`;
 func (p *engine) checkTreeEq(text string, root int32) bool {
 	// Match TS/Rust: incomplete parse (root>=0 but pos!=len) is not a tree.
 	rootOk := root >= 0 && p.pos == len(p.toks)
-	f := &engine{}
+	f := &engine{}${G('; f.goal = p.goal')}
 	toks, err := lexAll(text)
 	if err != nil { return !rootOk }
 	fresh := f.parse(text, toks)
@@ -2798,9 +2817,11 @@ ${treeEqFn}${siteFns}
 // parser reads (tk), both made by the scan and by the relex of an edit (relex-family.ts).
 type Doc struct { text string; root int32; toks []alignMeta; tk []Tok;${shared.relexTakes(ir) ? ' look []int;' : ''} lexErr *LexError; align *Align; validate bool; b *CstBuilder; e engine${SITES ? '; st siteDoc' : ''} }
 func (d *Doc) publish() { d.b.Nodes, d.b.Kids, d.b.Toks = d.e.nodes, d.e.kids, d.e.toks }
-func NewDoc(src string) *Doc { return newDocCst(src, &CstBuilder{}) }
-func newDocCst(src string, b *CstBuilder) *Doc {
-	d := &Doc{text: src, b: b}
+func NewDoc(src string) *Doc { return newDocCst(src, &CstBuilder{}${G(', 0')}) }${G(`
+// NewDocGoal is NewDoc whose every parse, edits included, begins in goal g.
+func NewDocGoal(src string, g Goal) *Doc { return newDocCst(src, &CstBuilder{}, g) }`)}
+func newDocCst(src string, b *CstBuilder${G(', g Goal')}) *Doc {
+	d := &Doc{text: src, b: b}${G('; d.e.goal = g')}
 	defer d.publish()
 	var err *lexErr
 	d.toks, d.tk, err = scanMetaToks(src)
@@ -3177,7 +3198,7 @@ function emitDocWithGo(
 // group's table and adopts from the document's (old) for the edit given (the tokens kept before it,
 // the first new token after it, its deltas); the tree, whether the text parsed, the nodes reused.
 func (d *DocWith) parseW(old bool, prefix, sufStart, tokDelta, byteDelta int) (int32, bool, int) {
-\tp := &parserW{cursor: cursor{toks: d.tk, bud: ${ir.depth.limit}, deepAt: -1${cfmOnGo(ir) ? ', cfmStore: d.cfm' : ''}}, src: d.text, b: d.b, drops: dropsOf(d.b)}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${cfmOnGo(ir) ? '; p.cfmOpen()' : ''}
+\tp := &parserW{cursor: cursor{toks: d.tk, bud: ${ir.depth.limit}, deepAt: -1${G(', goal: d.goal')}${cfmOnGo(ir) ? ', cfmStore: d.cfm' : ''}}, src: d.text, b: d.b, drops: dropsOf(d.b)}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${cfmOnGo(ir) ? '; p.cfmOpen()' : ''}${G('; p.enterGoal()')}
 \t_, rec := d.b.(Shifter)
 \tvar fr spanned
 \tvar pok bool
@@ -3204,8 +3225,8 @@ func (b *CstBuilder) Shift(h int32, byteDelta, tokDelta int) int32 {
 `;
 
   const parseWithToksW = `
-func parseWithToksW(text string, tk []Tok, b Builder) (h int32, ok bool) {
-	p := &parserW{cursor: cursor{toks: tk, bud: ${ir.depth.limit}, deepAt: -1}, src: text, b: b, drops: dropsOf(b), scratch: nil}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${cfmOnGo(ir) ? '; p.cfmOpen()' : ''}
+func parseWithToksW(text string, tk []Tok, b Builder${G(', g Goal')}) (h int32, ok bool) {
+	p := &parserW{cursor: cursor{toks: tk, bud: ${ir.depth.limit}, deepAt: -1${G(', goal: g')}}, src: text, b: b, drops: dropsOf(b), scratch: nil}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${cfmOnGo(ir) ? '; p.cfmOpen()' : ''}${G('; p.enterGoal()')}
 	fr, pok := p.parse${entry}W()
 	recordToks(b, p.toks)
 	if !pok || p.pos != len(p.toks) || p.deepAt >= 0 {
@@ -3225,7 +3246,7 @@ func parseWithToksW(text string, tk []Tok, b Builder) (h int32, ok bool) {
 \t\td.root = -1
 \t}`
     : `\treused := 0
-\th, ok := parseWithToksW(d.text, d.tk, d.b)
+\th, ok := parseWithToksW(d.text, d.tk, d.b${G(', d.goal')})
 \tif ok {
 \t\td.root = h
 \t} else {
@@ -3258,25 +3279,33 @@ type DocWith struct {${cfmOnGo(ir) ? '\n\tcfm      cfmStore // the candidate mem
 	lexErr   *LexError
 	align    *Align
 	validate bool
-	b        Builder${entriesFields}
+	b        Builder${entriesFields}${G('\n\tgoal     Goal')}
 }
 
 // NewDocWith: *CstBuilder → a Doc whose tree lives in that builder (CST fast path, S3). Other
 // builders → DocWith (parserW).
 func NewDocWith(src string, b Builder) Document {
 	if cb, is := b.(*CstBuilder); is {
-		return newDocCst(src, cb)
+		return newDocCst(src, cb${G(', 0')})
 	}
 	return newDocWith(src, b)
 }
-
-func newDocWith(src string, b Builder) *DocWith {
-	d := &DocWith{text: src, b: b}
+${G(`// NewDocWithGoal is NewDocWith whose every parse, edits included, begins in goal g.
+func NewDocWithGoal(src string, b Builder, g Goal) Document {
+	if cb, is := b.(*CstBuilder); is {
+		return newDocCst(src, cb, g)
+	}
+	return newDocWithIn(src, b, g)
+}
+`)}
+func newDocWith(src string, b Builder) *DocWith {${G(` return newDocWithIn(src, b, 0) }
+func newDocWithIn(src string, b Builder, g Goal) *DocWith {`)}
+	d := &DocWith{text: src, b: b${G(', goal: g')}}
 	var err *lexErr
 	d.toks, d.tk, err = ${initToks}
 	// A text that does not lex: the state an edit to it leaves (as newDocCst).
 	if err != nil { d.toks, d.tk = nil, nil; d.root = -1; d.lexErr = lexError(src, err); return d }
-	${ENTRY_SITES ? 'h, ok, _ := d.parseW(false, 0, 0, 0, 0)' : 'h, ok := parseWithToksW(src, d.tk, b)'}
+	${ENTRY_SITES ? 'h, ok, _ := d.parseW(false, 0, 0, 0, 0)' : `h, ok := parseWithToksW(src, d.tk, b${G(', g')})`}
 	if ok {
 		d.root = h
 	} else {
@@ -3546,9 +3575,9 @@ ${wMethods}
 // parseWithCst: concrete hot path — the native engine building into the builder's arena.
 // Keeps ParseWith(CstBuilder) within the additive-prefix / byte-equal contract
 // without paying for a second method-instantiation (Go GC-shape stenciling tax).
-func parseWithCst(src string, b *CstBuilder) (int32, bool) {
+func parseWithCst(src string, b *CstBuilder${G(', g Goal')}) (int32, bool) {
 \tw := &b.ws
-\tp := &engine{${hasBracketCells(ir) || cfmOnGo(ir) ? `cursor: cursor{${[...(hasBracketCells(ir) ? ['bm: w.w.bm, bmLog: w.w.bmLog'] : []), ...(cfmOnGo(ir) ? ['cfmStore: w.w.cfmStore'] : [])].join(', ')}}, ` : ''}nodes: b.Nodes[:0], kids: b.Kids[:0], scratch: w.scratch[:0]}
+\tp := &engine{${hasBracketCells(ir) || cfmOnGo(ir) ? `cursor: cursor{${[...(hasBracketCells(ir) ? ['bm: w.w.bm, bmLog: w.w.bmLog'] : []), ...(cfmOnGo(ir) ? ['cfmStore: w.w.cfmStore'] : [])].join(', ')}}, ` : ''}nodes: b.Nodes[:0], kids: b.Kids[:0], scratch: w.scratch[:0]}${G('; p.goal = g')}
 \ttoks, err := lexInto(src, b.Toks, &w.lex)
 \tif err != nil { panic(lexError(src, err)) }
 \th := p.parse(src, toks)
@@ -3561,8 +3590,8 @@ func parseWithCst(src string, b *CstBuilder) (int32, bool) {
 // parseWithW: a builder that parsed before is reused as parse_with does in the Rust target: its
 // arena is emptied, its token buffer (the built-in builders') and Workspace are emptied and reused
 // (capacity kept), so nothing of the previous parse stays reachable and nothing is allocated again.
-func parseWithW(src string, b Builder) (int32, bool) {
-\tp, fr, ok, err := runW(src, b${recovery ? ', false' : ''})
+func parseWithW(src string, b Builder${G(', g Goal')}) (int32, bool) {
+\tp, fr, ok, err := runW(src, b${recovery ? ', false' : ''}${G(', g')})
 \tif err != nil { panic(lexError(src, err)) }
 \tok = ok && p.pos == len(p.toks)
 \tp.cursor.toks, p.src, p.b = nil, "", nil // the workspace keeps buffers, not the input or the builder
@@ -3571,7 +3600,7 @@ func parseWithW(src string, b Builder) (int32, bool) {
 \treturn fr.h, true
 }
 // runW: one parse of src with b in b's workspace; the caller drops p's input and builder.
-func runW(src string, b Builder${recovery ? ', total bool' : ''}) (*parserW, spanned, bool, *lexErr) {
+func runW(src string, b Builder${recovery ? ', total bool' : ''}${G(', g Goal')}) (*parserW, spanned, bool, *lexErr) {
 \t// The built-in builders by concrete type: the runtime's interface assertion may allocate (dropsOf).
 \tvar w *Workspace
 \tif s, is := b.(*SlimBuilder); is {
@@ -3587,7 +3616,7 @@ func runW(src string, b Builder${recovery ? ', total bool' : ''}) (*parserW, spa
 \tp := &w.w
 \ttoks, err := lexInto(src, toksOf(b), &w.lex${recovery ? ', total' : ''})
 \tif err != nil${recovery ? ` && ${hardLexTest(!!ir.indent, 'err.Kind', '==') === null ? '!total' : `(!total || ${hardLexTest(!!ir.indent, 'err.Kind', '==')})`}` : ''} { return p, spanned{}, false, err }
-\t*p = parserW{cursor: cursor{toks: toks${hasBracketCells(ir) ? ', bm: p.bm, bmLog: p.bmLog' : ''}${cfmOnGo(ir) ? ', cfmStore: p.cfmStore' : ''}, bud: ${ir.depth.limit}, deepAt: -1}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${cfmOnGo(ir) ? '; p.cfmOpen()' : ''}
+\t*p = parserW{cursor: cursor{toks: toks${hasBracketCells(ir) ? ', bm: p.bm, bmLog: p.bmLog' : ''}${cfmOnGo(ir) ? ', cfmStore: p.cfmStore' : ''}, bud: ${ir.depth.limit}, deepAt: -1${G(', goal: g')}}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${cfmOnGo(ir) ? '; p.cfmOpen()' : ''}${G('; p.enterGoal()')}
 \tfr, ok := p.parse${ir.entry}W()
 \tok = ok && p.deepAt < 0   // past the nesting limit: rejected, whatever the entry rule matched
 \trecordToks(b, p.toks)
@@ -3602,11 +3631,13 @@ const errNoRoot = "the builder kept no node for the root rule of an accepted par
 // ParseWith runs the builder-driven parse. *CstBuilder uses the concrete hot path (the native
 // engine); other Builders (e.g. *SlimBuilder) use interface parserW.
 // ok=false is reject (distinct from a leaf handle, which may also be negative).
-func ParseWith(src string, b Builder) (h int32, ok bool) {
+func ParseWith(src string, b Builder) (h int32, ok bool) {${G(` return ParseWithGoal(src, b, 0) }
+// ParseWithGoal is ParseWith of a parse that begins in goal g.
+func ParseWithGoal(src string, b Builder, g Goal) (h int32, ok bool) {`)}
 \tif cb, is := b.(*CstBuilder); is {
-\t\treturn parseWithCst(src, cb)
+\t\treturn parseWithCst(src, cb${G(', g')})
 \t}
-\treturn parseWithW(src, b)
+\treturn parseWithW(src, b${G(', g')})
 }
 
 // writeJSONWith: the tree at id of an arena as JSON (src/ir/arena-family.ts arJson: a loop, whatever the tree's depth).
@@ -4195,7 +4226,7 @@ func (rv *recov) enMarkTn(k int) int { return 0 }
 func (rv *recov) enRowsDown(lo, mid int) {}
 ${hasRebind(ir) ? 'func (rv *recov) enRb(d int) {}\nfunc (rv *recov) enTnCut(t int) {}\n' : ''}func (rv *recov) enIter(p int) int { return -1 }
 func (rv *recov) enRun(r, set, lim int) {}
-`}${candMemoSites(ir).n ? `func (rv *${RV}) enCfmIn(k int) int { return rv.p.cfmIn(k) }\nfunc (rv *${RV}) enCfmEnd(k, s, ml int, ok bool) bool { return rv.p.cfmEnd(k, s, ml, ok) }\n` : ''}${hasRebind(ir) ? `func (rv *${RV}) cfmCapOpen() int { return rv.p.cfmCapOpen() }\nfunc (rv *${RV}) cfmCapClose(h int) { rv.p.cfmCapClose(h) }\n` : ''}${hasNudCuts(ir) ? `func (rv *${RV}) enCut() bool { return rv.p.cutHit }\nfunc (rv *${RV}) enCutSet(b bool) { rv.p.cutHit = b }\n` : ''}func (rv *${RV}) enRm(i int) int { return rv.rm[i] }
+`}${candMemoSites(ir).n ? `func (rv *${RV}) enCfmIn(k int) int { return rv.p.cfmIn(k) }\nfunc (rv *${RV}) enCfmEnd(k, s, ml int, ok bool) bool { return rv.p.cfmEnd(k, s, ml, ok) }\n` : ''}${hasRebind(ir) ? `func (rv *${RV}) cfmCapOpen() int { return rv.p.cfmCapOpen() }\nfunc (rv *${RV}) cfmCapClose(h int) { rv.p.cfmCapClose(h) }\n` : ''}${hasNudCuts(ir) ? `func (rv *${RV}) enCut() bool { return rv.p.cutHit }\nfunc (rv *${RV}) enCutSet(b bool) { rv.p.cutHit = b }\n` : ''}${ir.goalWhen ? `func (rv *${RV}) enGoalWhen(mask, val int) bool { return int(rv.p.gw)&mask == val }\n` : ''}func (rv *${RV}) enRm(i int) int { return rv.rm[i] }
 func (rv *${RV}) enRmSet(i, v int) { rv.rm[i] = v }
 func (rv *${RV}) enRmLen() int { return len(rv.rm) }
 func (rv *${RV}) enRmPush(v int) { rv.rm = append(rv.rm, v) }
@@ -4309,7 +4340,7 @@ func (p *engine) recoverE(src string, lexd []Diagnostic) (int32, []Diagnostic) {
 	p.pos = 0
 	p.scratch = p.scratch[:0]
 	p.lookReset()${tplCookedUsed(ir) ? '\n\tp.tfEnd, p.tq = 0, 0' : ''}
-	p.capped, p.form, p.tail, p.ctx = false, 0, false, 0
+	p.capped, p.form, p.tail, p.ctx = false, 0, false, ${G(`p.gw & ${ir.goalCtx}`, '0')}
 	rv := newRecovE(p)
 	rv.mo = p.mo[:0]
 	rv.riTotal()
@@ -4381,13 +4412,13 @@ func diagsEq(a, b []Diagnostic) bool {
 // on every input. steps: the interpreted steps it took. The native parse runs first (runW: the
 // setup and the lex); the interpreter then parses again from the first token.
 func ParseInterpreted(src string, b Builder, depth int) (h int32, ok bool, steps int) {
-	p, _, _, err := runW(src, b, false)
+	p, _, _, err := runW(src, b, false${G(', 0')})
 	if err != nil { return 0, false, 0 }
 	b.Restore(0, 0)
 	p.pos = 0
 	p.scratch = p.scratch[:0]
 	p.lookReset()
-	p.capped, p.form, p.tail, p.ctx = false, 0, false, 0${cfmOnGo(ir) ? '\n\tp.cfmOpen() // (a new epoch: the native parse before kept its own failures)' : ''}
+	p.capped, p.form, p.tail, p.ctx = false, 0, false, ${G(`p.gw & ${ir.goalCtx}`, '0')}${cfmOnGo(ir) ? '\n\tp.cfmOpen() // (a new epoch: the native parse before kept its own failures)' : ''}
 	rv := newRecov(p)
 	ok = rv.riRule(${ruleIdOf(ar, ir.entry)}, depth) && p.pos == len(p.toks)
 	var fr int32
@@ -4459,14 +4490,14 @@ type TotalAlign struct {
 	TreeEq   *bool \`json:"treeEq,omitempty"\`
 }
 // begin readies the workspace p for toks with b.
-func (p *parserW) begin(src string, toks []Tok, b Builder) {
-	*p = parserW{cursor: cursor{toks: toks${hasBracketCells(ir) ? ', bm: p.bm, bmLog: p.bmLog' : ''}${cfmOnGo(ir) ? ', cfmStore: p.cfmStore' : ''}, bud: ${ir.depth.limit}, deepAt: -1}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${cfmOnGo(ir) ? '; p.cfmOpen()' : ''}
+func (p *parserW) begin(src string, toks []Tok, b Builder${G(', g Goal')}) {
+	*p = parserW{cursor: cursor{toks: toks${hasBracketCells(ir) ? ', bm: p.bm, bmLog: p.bmLog' : ''}${cfmOnGo(ir) ? ', cfmStore: p.cfmStore' : ''}, bud: ${ir.depth.limit}, deepAt: -1${G(', goal: g')}}, src: src, b: b, drops: dropsOf(b), scratch: p.scratch[:0]}${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${cfmOnGo(ir) ? '; p.cfmOpen()' : ''}${G('; p.enterGoal()')}
 	recordToks(b, p.toks)
 }
 // runToks: the entry rule over toks with b, in the workspace p: runW's parse after its lex (the
 // recovery region follows the default module unchanged, so runW cannot call it).
-func (p *parserW) runToks(src string, toks []Tok, b Builder) (spanned, bool) {
-	p.begin(src, toks, b)
+func (p *parserW) runToks(src string, toks []Tok, b Builder${G(', g Goal')}) (spanned, bool) {
+	p.begin(src, toks, b${G(', g')})
 	fr, ok := p.parse${ir.entry}W()
 	return fr, ok && p.deepAt < 0
 }
@@ -4501,8 +4532,10 @@ type TotalDoc struct {
 	// soft: the total lex found an error it continued past; its strict error (strictOfW) is computed when asked
 	soft bool; softStrict *Diagnostic
 }
-func NewTotalDoc(src string) *TotalDoc {
-	d := &TotalDoc{text: src, root: -1}
+func NewTotalDoc(src string) *TotalDoc {${G(` return NewTotalDocGoal(src, 0) }
+// NewTotalDocGoal is NewTotalDoc whose every parse, edits included, begins in goal g.
+func NewTotalDocGoal(src string, g Goal) *TotalDoc {`)}
+	d := &TotalDoc{text: src, root: -1}${G('; d.e.goal = g')}
 	var err *lexErr
 	d.toks, d.tk, err = scanMetaToksTotal(src)
 	if err != nil { d.toks, d.tk = nil, nil; d.hard = err; d.lexErr = lexError(src, err) }
@@ -4544,7 +4577,7 @@ func (d *TotalDoc) Errors() []Diagnostic { return d.errs }
 // Strict is ParseTotal's strict error of the text (nil for a text that parses strictly).
 func (d *TotalDoc) Strict() *Diagnostic {
 	if !d.soft { return d.strict }
-	if d.softStrict == nil { d.softStrict = strictOfW(d.text, &CstBuilder{}) }
+	if d.softStrict == nil { d.softStrict = strictOfW(d.text, &CstBuilder{}${G(', d.e.goal')}) }
 	return d.softStrict
 }
 func (d *TotalDoc) Edit(edits []Edit) {
@@ -4567,7 +4600,7 @@ func (d *TotalDoc) Edit(edits []Edit) {
 		// text that is not soft: a soft text's is computed when asked, from the text alone)
 		if d.hard == nil {
 			fb := &CstBuilder{}
-			fh, fok, ferrs, fstrict := ParseTotal(d.text, fb)
+			fh, fok, ferrs, fstrict := ${G('ParseTotalGoal(d.text, fb, d.e.goal)', 'ParseTotal(d.text, fb)')}
 			t := fok && CstJSONWith(fb, fh) == d.CstJSON() && diagsEq(ferrs, d.errs) && (d.soft || diagEq(fstrict, d.strict))
 			a.TreeEq = &t
 		}` : ''}
@@ -4633,10 +4666,10 @@ ${SITES ? `		// reuse sites, as Doc.Edit: the table of the strict tree before th
 	b.Restore(0, 0)
 	pw := &b.ws.w
 	if d.soft {
-		fr, ok := pw.runToks(d.text, toks, b)
+		fr, ok := pw.runToks(d.text, toks, b${G(', d.e.goal')})
 		d.rroot, d.errs, _, _ = pw.totalFrom(d.text, b, fr, ok, true, lexd)
 	} else {
-		pw.begin(d.text, toks, b)
+		pw.begin(d.text, toks, b${G(', d.e.goal')})
 		d.rroot, d.errs, _ = pw.recoverFrom(d.text, b, lexd)
 	}
 	d.rtree = true
@@ -4656,9 +4689,14 @@ type TotalWork struct{ Steps, Attempts, MaxAttempts, Scanned int }
 // the fix goes, which can lie before the place the strict parse noticed the error. A text the
 // lexer refuses gives ok=false and the lexer's error. It does not panic on input.
 func ParseTotal(src string, b Builder) (h int32, ok bool, errs []Diagnostic, strict *Diagnostic) {
-	h, ok, errs, strict, _ = ParseTotalWork(src, b)
+	h, ok, errs, strict, _ = ${G('parseTotalWork(src, b, 0)', 'ParseTotalWork(src, b)')}
 	return
-}
+}${G(`
+// ParseTotalGoal is ParseTotal of a parse that begins in goal g.
+func ParseTotalGoal(src string, b Builder, g Goal) (h int32, ok bool, errs []Diagnostic, strict *Diagnostic) {
+	h, ok, errs, strict, _ = parseTotalWork(src, b, g)
+	return
+}`)}
 
 // rejected is the strict error of src, from the cursor of the run that rejected it (either engine's).
 // The examined extent is the furthest of every top-level entry's (lookEnd holds the last one's).
@@ -4670,8 +4708,8 @@ func rejected(src string, p *cursor, entryOk bool) *Diagnostic {
 // strictOfW is parse()'s error of a text a total lex found an error in: the strict lex's, or the
 // strict parse's over its tokens (a strict parse that accepts would be a total lex that changed a
 // valid text's tokens: loud), run in b's workspace.
-func strictOfW(src string, b Builder) *Diagnostic {
-	ps, _, okS, se := runW(src, b, false)
+func strictOfW(src string, b Builder${G(', g Goal')}) *Diagnostic {
+	ps, _, okS, se := runW(src, b, false${G(', g')})
 	if se != nil {
 		end := se.End
 		if end < se.Off { end = se.Off }
@@ -4681,8 +4719,11 @@ func strictOfW(src string, b Builder) *Diagnostic {
 	return rejected(src, &ps.cursor, okS)
 }
 // ParseTotalWork is ParseTotal and the work its recovery took (zero for an accepted text).
-func ParseTotalWork(src string, b Builder) (h int32, ok bool, errs []Diagnostic, strict *Diagnostic, w TotalWork) {
-	p, fr, entryOk, err := runW(src, b, true)
+func ParseTotalWork(src string, b Builder) (h int32, ok bool, errs []Diagnostic, strict *Diagnostic, w TotalWork) {${G(`
+	return parseTotalWork(src, b, 0)
+}
+func parseTotalWork(src string, b Builder, g Goal) (h int32, ok bool, errs []Diagnostic, strict *Diagnostic, w TotalWork) {`)}
+	p, fr, entryOk, err := runW(src, b, true${G(', g')})
 ${hardLexTest(!!ir.indent, 'err.Kind', '==') === null ? '' : `	if err != nil && ${hardLexTest(!!ir.indent, 'err.Kind', '==')} {
 		// A lexer error a total lex does not continue past: no root, and parse()'s error (the strict lex's).
 		if _, se := lexAll(src); se != nil { err = se }
@@ -4695,8 +4736,8 @@ ${hardLexTest(!!ir.indent, 'err.Kind', '==') === null ? '' : `	if err != nil && 
 	var lexd []Diagnostic
 	if err != nil {
 		// parse()'s error, then the total parse again, in the workspace the strict run took
-		strict = strictOfW(src, b)
-		p, fr, entryOk, _ = runW(src, b, true)
+		strict = strictOfW(src, b${G(', g')})
+		p, fr, entryOk, _ = runW(src, b, true${G(', g')})
 		lexd = lexDiagnostics(src, p.toks, lexFlags(src, p.toks))
 	}
 	h, errs, s, w := p.totalFrom(src, b, fr, entryOk, err != nil, lexd)
@@ -4735,7 +4776,7 @@ func (p *parserW) recoverFrom(src string, b Builder, lexd []Diagnostic) (h int32
 	p.pos = 0
 	p.scratch = p.scratch[:0]
 	p.lookReset()
-	p.capped, p.form, p.tail, p.ctx = false, 0, false, 0
+	p.capped, p.form, p.tail, p.ctx = false, 0, false, ${G(`p.gw & ${ir.goalCtx}`, '0')}
 	rv := newRecov(p)
 	rv.riTotal()
 	if len(p.scratch) != 1 { panic(errNoRoot) }
@@ -4776,6 +4817,7 @@ export const goTarget = defineParserTarget({
     const lexText = opts.recovery ? goTotalParam(lexer(ir, ids, shared, true)) : lexer(ir, ids, shared, false);
     const ar = buildArenaIdPlan(ir, ids);
     ENTRY_SITES = hasEntrySites(ir);
+    GOALS = ir.goals !== undefined;
     ENTRY_MULTI = ENTRY_SITES && ir.sites!.entry!.multi;
     SITES = hasSites(ir) || ENTRY_SITES;
     FLAT_SITES = ENTRY_SITES && !hasSites(ir);
@@ -5027,7 +5069,7 @@ func (p *engine) parse(src string, t []Tok) int32 {
 \tp.pos = 0
 \tp.lookReset()${hasBracketCells(ir) ? `; p.${goLib('bmOpen')}()` : ''}${cfmOnGo(ir) ? '; p.cfmOpen()' : ''}
 \tp.depReset()
-${opts.recovery && tplCookedUsed(ir) ? '\tp.tfEnd, p.tq = 0, 0\n' : ''}${SITES ? `\t// A parse that adopts (reuse sites: p.ob) keeps the arena: the old tree's nodes are adopted where they
+${G('\tp.enterGoal()\n')}${opts.recovery && tplCookedUsed(ir) ? '\tp.tfEnd, p.tq = 0, 0\n' : ''}${SITES ? `\t// A parse that adopts (reuse sites: p.ob) keeps the arena: the old tree's nodes are adopted where they
 \t// are, and the baseline stays that of the last parse afresh.
 \tif p.ob == nil { p.nodes = p.nodes[:0]; p.kids = p.kids[:0]; p.liveFor = 0 }; p.scratch = p.scratch[:0]; p.tn = 0
 \t// A document's parse (rec) runs the recording forms; Parse / ParseWith the plain ones.
@@ -5049,6 +5091,8 @@ ${builderAddon}
 ${recovery}${opts.trivia ? triviaRegionGo(ir, shared, !!opts.recovery) : ''}`);
   },
   emitRunner(opts: EmitOptions = {}): string {
+  // the runner's goal plumbing, for a grammar with goals (EmitOptions.goals)
+  const RG = (s: string, f = ''): string => (opts.goals ? s : f);
     return `// CLI runner (harness only): stdin -> CST JSON + a self-bench mode. A SEPARATE file; the
 // gate writes it as runner.go next to the parser library with the library's package clause
 // set to main, so the two build into an executable. NOT part of the parser.
@@ -5107,7 +5151,12 @@ func editSessionDoc(data []byte, fast bool) (*Doc, []byte) {
 \treturn d, align
 }
 
-func main() {
+${RG(`// goalNamed: the goal a runner argument names
+func goalNamed(n string) Goal {
+\tfor i, m := range [...]string{${(opts.goals ?? []).map((n) => J(n)).join(', ')}} { if m == n { return Goal(i + 1) } }
+\tpanic("unknown goal " + n)
+}
+`)}func main() {
 \t// Stacks capped at 4 MB (Go's default is 1 GB, which hides a recursion over a tree's depth until a text a hundred
 \t// times deeper): the gates' deep trees (test/portable-edits.ts DEEP) then fail on a walk that recursed. The
 \t// rules' own nesting in every gate input stays far below what 4 MB holds (about 4,000 rule entries).
@@ -5156,7 +5205,10 @@ func main() {
 ${opts.recovery ? GO_BATCH_TOTAL + GO_BATCH_TOTAL_EDIT + GO_BATCH_INTERP : ''}${opts.trivia ? GO_BATCH_TRIVIA : ''}\t// batch: NUL-separated inputs in, one line per input out — the CST JSON, "-" for an input
 \t// the parser rejects, or "!" and the message for a lexer error. One process start for a
 \t// whole corpus.
-\tif len(os.Args) > 1 && os.Args[1] == "batch" {
+\tif len(os.Args) > 1 && os.Args[1] == "batch" {${RG(`
+\t\t// batch <goal>: every input parsed in that goal
+\t\tvar g Goal
+\t\tif len(os.Args) > 2 { g = goalNamed(os.Args[2]) }`)}
 \t\tvar b strings.Builder
 \t\tfor _, s := range strings.Split(src, "\\x00") {
 \t\t\tfunc() {
@@ -5169,7 +5221,7 @@ ${opts.recovery ? GO_BATCH_TOTAL + GO_BATCH_TOTAL_EDIT + GO_BATCH_INTERP : ''}${
 \t\t\t\t\t\tb.WriteString("!" + strings.ReplaceAll(le.Msg, "\\n", " ") + "\\n")
 \t\t\t\t\t}
 \t\t\t\t}()
-\t\t\t\tp := &engine{}
+\t\t\t\tp := &engine{}${RG('; p.goal = g')}
 \t\t\t\troot := p.parse(s, lex(s))
 \t\t\t\tif root < 0 || p.pos != len(p.toks) { b.WriteString("-\\n"); return }
 \t\t\t\tp.writeJSON(root, &b); b.WriteByte('\\n')

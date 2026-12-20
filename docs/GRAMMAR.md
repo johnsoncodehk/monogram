@@ -339,11 +339,49 @@ a `ctx` group on the way fixes); that pair is the key of the interpreter's packr
 parameters declared by the grammar, set / cleared at a reference, read by `when`, held as the one
 word in every engine. Reached: the one word in every engine; `[In]` a parameter (`exclude` and its
 suppress machinery deleted); `ctx(...)` in place of the four markers; the guard's context words as
-`when` items (`reservableNot` deleted). Owed, each with its step: TypeScript's contexts (step 4);
-the script / module goals: `syncFn` stands in for them (set in a non-async function body, so the
-top level reads `await` both ways and `await(x)` at the top level is still the operator); the goals
-step sets `await` in the Module goal's entry word, the gate becomes `when('+await')` and `syncFn` is
-deleted (step 5). `??` mixing is not a context: it is a form (`operandsAt` above, step 6, landed).
+`when` items (`reservableNot` deleted); the goals (below). Owed, each with its step: TypeScript's
+contexts (step 4); `syncFn` (step 5): with no goal named, JavaScript's top level still reads `await`
+both ways (`await(x)` there is the operator), which no ECMAScript goal does, and `syncFn` stands in for
+that reading; its exit is retiring the no-goal reading, after which the gate becomes `when('+await')`
+and `syncFn` is deleted. `??` mixing is not a context: it is a form (`operandsAt` above, step 6, landed).
+
+## Goals
+
+A grammar may declare GOALS: named words its entry is parsed in, as ECMAScript's Script and Module
+are its goal symbols. Each is a set of equations over the grammar's `params`, written as a `ctx`
+group's (a parameter it does not name keeps its entry value):
+
+```ts
+defineGrammar({
+  params: { ...jsParams, return: true, module: true },
+  goals: {
+    script: { syncFn: true, return: false, module: false },   // ScriptBody: [~Await, ~Return], no module items
+    module: { await: true, return: false },                   // ModuleItemList: [+Await, ~Return]
+    commonjs: { syncFn: true, module: false },                // Node's wrapper: a Script with [+Return]
+  },
+  ...
+})
+```
+
+A caller names a goal per parse (the interpreter's `parse(src, { goal })`, and each target's entries:
+docs/TARGETS.md "Goals"); a document keeps the goal it was opened with through every edit. A caller
+that names none reads the entry word, 0: the params' declared values (for JavaScript: `return`, the
+module items and `await` both ways at the top, the reading before goals existed).
+
+A parameter that some goal names and no context equation sets (no `ctx` group, no template's
+`holeCtx`) is GOAL-ONLY (JavaScript's `module`): its value is the goal's for the whole parse. The
+portable parsers keep the goal's word for the parse (the GOAL word) apart from the context word: the
+context word begins as the goal word's other bits, a `ctx` group keeps none of the goal-only bits, a
+`when` on a goal-only parameter tests the goal word, and a reuse row is not keyed by it, so a grammar's
+`ctx` groups print as they would without goals. A goal-only parameter is read by `when` items only (a
+gated operator or led, or a reserved-word guard, on one is refused by name). The interpreter keeps the
+one word. A `when` on a parameter is placed after its arm's first token (`export`, `import`): a test
+before it would leave the rule's first-token dispatch nothing to predict.
+
+The goals are the parser's: the lexer reads every goal alike (Annex B's HTML-like comments, which a
+Script's lexer reads and a Module's does not, are not modelled). An early error that depends on the
+goal (a UsingDeclaration at a Script's top level, the strict mode module code implies) is a CST
+consumer's (docs/CORRECTNESS.md).
 
 ## Declared assignment-target contexts
 

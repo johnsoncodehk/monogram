@@ -28,6 +28,22 @@ const cst    = parse(src);      // lex + parse; null when the input is rejected
 `tokenize` never touches parser state: its result is independent of every tree, handle and
 earlier result, and a parse is unaffected by any tokenize call before or after it.
 
+## Goals
+
+A grammar that declares goals (docs/GRAMMAR.md "Goals"; JavaScript and JSX: `script`, `module`,
+`commonjs`) gets entries that take one; a grammar without goals emits none of them, and every entry
+that takes no goal parses as before (the grammar's no-goal reading). A document keeps its goal through
+every edit, its validation parse included.
+
+| target | the goal | entries that take it |
+| --- | --- | --- |
+| `tsTarget` | `type Goal = 'script' \| 'module' \| 'commonjs'` | `parse(src, { goal })`, `parseWith(src, b, { goal })`, `createDoc(src, { goal })`, `parseTotal(src, b, { goal })`, `createTotalDoc(src, { goal })`, a shape's `parse(src, { goal })`; an unknown name throws |
+| `goTarget` | `type Goal uint8`: `GoalScript`, `GoalModule`, `GoalCommonjs` (0: none) | `ParseWithGoal(src, b, g)`, `NewDocGoal(src, g)`, `NewDocWithGoal(src, b, g)`, `ParseTotalGoal(src, b, g)`, `NewTotalDocGoal(src, g)` |
+| `rustTarget` | `enum Goal { Script, Module, Commonjs }`, passed as `Option<Goal>` (None: none) | `parse_with_goal(src, b, goal)`, `Doc::new_with_goal(text, b, goal)`, `parse_total_goal(src, b, goal)`, `TotalDoc::new_goal(text, goal)` |
+
+The test runners take a goal too (`batch <goal>`), and the lists gate runs each goal's rows
+(test/portable-cases.ts `Case.goals`) in every target.
+
 ## What each target accepts
 
 The targets (`tsTarget` / `goTarget` / `rustTarget`) implement the token-stream,

@@ -21,6 +21,20 @@ import { type TextUnits, unitLen } from '../grammar/text-units.ts';
 import { dropUnreferenced } from './js-unreferenced.ts';
 
 const J = (v: unknown) => JSON.stringify(v);
+// The grammar's goals (ParserIR.goals; docs/GRAMMAR.md "Goals"): the Goal type and the goal word each names
+// (_gw: the context word begins as its goalCtx bits), printed only for a grammar that declares goals (every
+// other emission is unchanged).
+function goalsTs(ir: ParserIR): string {
+  const gs = ir.goals!;
+  return `/** A goal the grammar declares: the context a parse begins in. No goal: the grammar's entry reading. */
+export type Goal = ${gs.map((g) => J(g.name)).join(' | ')};
+let _gw = 0;   // the running parse's goal word (parser-ir.ts ParserIR.goals)
+function _goalWord(goal: Goal | undefined): number {
+  switch (goal) { case undefined: return 0;${gs.map((g) => ` case ${J(g.name)}: return ${g.word};`).join('')} default: throw new Error(\`unknown goal '\${String(goal)}' (the grammar's goals: ${gs.map((g) => g.name).join(', ')})\`); }
+}`;
+}
+const goalOptTs = (ir: ParserIR): string => (ir.goals ? ', opts?: { goal?: Goal }' : '');
+const goalArgTs = (ir: ParserIR, goal: string): string => (ir.goals ? goal : '');
 // TS strings are indexed by UTF-16 code unit: every offset and length printed here is in those units.
 const UNITS: TextUnits = 'utf16';
 const tlen = (text: string): number => unitLen(text, UNITS);
@@ -852,6 +866,10 @@ let ENTRY_MULTI = false;
 let FLAT_SITES = false;
 // Rows are keyed by the context word (SitePlan.word).
 let SITE_WORD = false;
+// The grammar declares goals (ParserIR.goals): a parse begins in its goal's word, so the entry group's rows are keyed
+// by that word, and a test for the entry group reads a key's row id alone (entryRid).
+let GOALS = false;
+const entryRid = (key: string): string => (GOALS ? `(${key}! & ${(1 << SITE_WORD_SHIFT) - 1})` : key);
 // The engine keeps the refused-template-piece register (a total parser of a grammar with a `cooked` template) and rows nest.
 let SITE_TF = false;
 // The recovering parse of a total document records and adopts too (docs/REGIONS.md "Reuse in a broken text"): a recovery
@@ -949,6 +967,7 @@ function tsSteps(ids: LexIdPlan, m0: Mode, entry = false): StepLowering {
     follow: (f) => `follow(${lidOf(ids, f.open)}, ${lidOf(ids, f.close)}, ${f.set})`,
     cutAt: (x) => `cutAt(${x})`,
     when: (mask, val) => `((_ctx & ${mask}) === ${val})`,
+    goalWhen: (mask, val) => `((_gw & ${mask}) === ${val})`,
     mk: (cond) => `const _m = _mk; const _r = (${cond}); _mk = _m; return _r;`,
     mkTest: (op) => `_mk${op[0]!.toUpperCase()}${op.slice(1)}()`,
     inPlace: (_kind, stmts) => `${lift(ids, stmts)}()`,
@@ -1635,13 +1654,13 @@ function _adopt(r: number, rid: number, run: boolean${REC_ROWS ? ', lim = 0x7fff
   // (a run before the edit stays in the rows that start before it, _rGa; after it the rows are relative to the end)
   const ob = _ob!, suf = pos >= _rSuf, rows = suf ? _oh.length : _rGa, moved = suf && (_rTd !== 0 || _rBd !== 0);
   const dt = suf ? _rSd : 0, db = suf ? _rSb : 0;${ENTRY_SITES ? `
-  ${REC_ROWS ? 'const plain = !_rcv && !_obRec;\n  ' : ''}const rest = ${REC_ROWS ? 'plain && ' : ''}suf && rid === ${ENTRY_GID} && _rMarked <= r;` : ''}
+  ${REC_ROWS ? 'const plain = !_rcv && !_obRec;\n  ' : ''}const rest = ${REC_ROWS ? 'plain && ' : ''}suf && ${entryRid('rid')} === ${ENTRY_GID} && _rMarked <= r;` : ''}
   // (the nesting limit: a row is adopted where its call's reach, its bound in the flags, fits the levels
   // left, R; then the levels handed out here cover it, as its parse would have taken them: _site. The
   // bound is compared as the flags hold it, hq << 2: hq * DEPTH_QUANT > R exactly when hq << 2 > R >> ${DEPTH_ROW_SHIFT})
   const rq = (_bud + _room) >> ${DEPTH_ROW_SHIFT};
   let e = r, end = 0, hm = 0;
-  ${ENTRY_SITES ? `if (${REC_ROWS ? 'plain && ' : ''}rid === ${ENTRY_GID} && !suf) { do e += ob[e * ${SITE_W} + 3]!; while (e < rows && ob[e * ${SITE_W} + 2]! <= _rPrefix); } else if (rest) e = rows; else ` : ''}for (;;) {
+  ${ENTRY_SITES ? `if (${REC_ROWS ? 'plain && ' : ''}${entryRid('rid')} === ${ENTRY_GID} && !suf) { do e += ob[e * ${SITE_W} + 3]!; while (e < rows && ob[e * ${SITE_W} + 2]! <= _rPrefix); } else if (rest) e = rows; else ` : ''}for (;;) {
     const o = e * ${SITE_W};
     if (e !== r && (e >= rows || ob[o] !== end || ob[o + 8] !== rid || (!suf && ob[o + 2]! > _rPrefix))) break;
     const hq = ob[o + 9]! & ${DEPTH_ROW_MASK};
@@ -1946,8 +1965,8 @@ function siteEnd(st: SiteDoc, accepted: boolean): number {
  * Handles are opaque — the parser never reads offset/end/tok* from H.
  * Builder must be pure; backtracking drops handles without notifying the builder.
  */
-export function parseWith<H>(src: string, builder: Builder<H>): H | null {
-  _enter(); try {
+export function parseWith<H>(src: string, builder: Builder<H>${goalOptTs(ir)}): H | null {
+  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
   _src = src;
   toks = lex(src);
   return runW(builder);
@@ -1965,10 +1984,11 @@ function parseWithToks<H>(tk: Tok[], builder: Builder<H>): H | null {
  * validate: align() also reports whether the token stream (and, with cstBuilder, the tree) equals
  * a fresh parse's, and with cstBuilder the recorded entries are checked against the old tree.
  */
-export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; builder?: Builder<H> }): { text(): string; root(): H | null; align(): Align | null; lexError(): { off: number; message: string } | null; edit(edits: Edit[]): H | null } {
+export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; builder?: Builder<H>${ir.goals ? '; goal?: Goal' : ''} }): { text(): string; root(): H | null; align(): Align | null; lexError(): { off: number; message: string } | null; edit(edits: Edit[]): H | null } {
   const builder = opts?.builder ?? (cstBuilder as unknown as Builder<H>);
   const isCst = builder === (cstBuilder as unknown as Builder<H>);
-  const validate = opts?.validate === true;${sites ? `
+  const validate = opts?.validate === true;${ir.goals ? `
+  const goal = opts?.goal;   // every parse of the text, edits included, begins in it` : ''}${sites ? `
   // Reuse sites: the document's table, kept while the text parses and the builder can shift.
   const recording = typeof builder.shift === 'function';
   const st: SiteDoc = { tb: null, th: [], spare: _NOROWS, n: 0, ln: 0${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
@@ -1984,7 +2004,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
   // relexes it all), so the Doc reaches every later text an edit makes (edited ≡ fresh).
   if (lexErr !== null) { prevToks = []; tk = []; }
   else {
-    _enter(); try {${sites ? `
+    _enter(${ir.goals ? 'goal' : ''}); try {${sites ? `
     if (recording) siteBegin(st, false, 0, 0, 0, 0, tk.length, src.length);` : ''}
     _src = src;
     root = parseWithToks(tk, builder);${sites ? `
@@ -1998,7 +2018,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
     // the lexer error of the current text (null when it lexes): the Doc then has no tree
     lexError(): { off: number; message: string } | null { return lexErr === null ? null : { off: lexErr.off, message: lexError(text, lexErr).message }; },
     edit(edits: Edit[]): H | null {
-      _enter(); try {
+      _enter(${ir.goals ? 'goal' : ''}); try {
       const oldText = text, oldN = prevToks.length;
       // A lexer error (the generator's docRuntime): the text's own. A malformed edit throws
       // (checkEdits) before anything changes; the relex then changes the two lists in place, and
@@ -2037,7 +2057,7 @@ export function createDoc<H = Node>(src: string, opts?: { validate?: boolean; bu
         try { streamEq = alignOk && checkStreamEq(text, prevToks, tk); } catch { streamEq = false; }
         // treeEq: the tree against a fresh parse's, with cstBuilder only; any other builder's
         // handles are opaque, so it reports null (rust SUPPORTS_TREE_EQ=false).
-        align = { ...core, reused, streamEq, treeEq: isCst ? checkTreeEq(text, root as unknown as Node | null) : null };
+        align = { ...core, reused, streamEq, treeEq: isCst ? checkTreeEq(text, root as unknown as Node | null${ir.goals ? ', goal' : ''}) : null };
       } else {
         align = { ...core, reused };
       }
@@ -2059,9 +2079,9 @@ function docEditBlock(ir: ParserIR, shared: SharedAlgorithms): string {
 function cstJSON(n: Cst): string {
   return JSON.stringify(n);
 }
-function checkTreeEq(text: string, root: Node | null): boolean {
+function checkTreeEq(text: string, root: Node | null${ir.goals ? ', goal: Goal | undefined' : ''}): boolean {
   try {
-    const fresh = parse(text);
+    const fresh = parse(text${ir.goals ? ', { goal }' : ''});
     if (root === null || fresh === null) return root === fresh;
     return cstJSON(root) === cstJSON(fresh as Cst);
   } catch { return root === null; }
@@ -2156,9 +2176,9 @@ function assertRowsVsNodes(st: SiteDoc, oldRoot: Node): void {
     if (kind === 1) { const nd = st.th[i] as Node; if (!inTree.has(nd)) throw new Error('row ' + i + ': its node is not in the tree'); if (tb[o + 4] !== nd.offset || tb[o + 5] !== nd.end) throw new Error('span row ' + i); }
     if (open.length > 0) {
       const q = open[open.length - 1]!, qo = q * ${SITE_W};
-      if (tb[o]! < tb[qo]! || tb[o + 1]! > tb[qo + 1]! || tb[o + 2]! > tb[qo + 2]! || i + size > q + tb[qo + 3]! || tb[o + 8] === ${ENTRY_GID}) throw new Error('sub-row ' + i + ' outside row ' + q);
+      if (tb[o]! < tb[qo]! || tb[o + 1]! > tb[qo + 1]! || tb[o + 2]! > tb[qo + 2]! || i + size > q + tb[qo + 3]! || ${entryRid('tb[o + 8]')} === ${ENTRY_GID}) throw new Error('sub-row ' + i + ' outside row ' + q);
     } else {
-      if (tb[o + 8] !== ${ENTRY_GID} || tb[o] !== prevEnd || kind !== 1 || st.th[i] !== oldKids[kid]) throw new Error('entry row ' + i + ' vs root kid ' + kid);
+      if (${entryRid('tb[o + 8]')} !== ${ENTRY_GID} || tb[o] !== prevEnd || kind !== 1 || st.th[i] !== oldKids[kid]) throw new Error('entry row ' + i + ' vs root kid ' + kid);
       prevEnd = tb[o + 1]!; kid++;
     }
     open.push(i);
@@ -2615,6 +2635,7 @@ function emitTsLibrary(ir: ParserIR, ids: LexIdPlan, shared: SharedAlgorithms, r
     ENTRY_MULTI = ENTRY_SITES && ir.sites!.entry!.multi;
     FLAT_SITES = ENTRY_SITES && !hasSites(ir);
     SITE_WORD = SHAPE === null && ir.sites !== null && ir.sites.word;
+    GOALS = ir.goals !== undefined;
     SITE_TF = recovery && SHAPE === null && hasSites(ir) && tplCookedUsed(ir);
     REC_ROWS = recovery && SHAPE === null && hasSites(ir) && !ENTRY_MULTI;
     ENTRY_ITER = '';
@@ -2653,12 +2674,13 @@ function nudNone(): boolean { _capped = false; _form = 0; _tail = false; return 
 // The context word in force (parser-ir.ts's context word: a bit per context parameter, set where it differs from
 // its entry value). A \`ctx\` step sets it for its body and puts back what it found, so outside
 // every such body it is 0.
-let _ctx = 0;
+let _ctx = 0;${ir.goals ? `
+${goalsTs(ir)}` : ''}
 let _src = '';
 let _busy = false;
 // (rbmDepth, rbmCap: a parse that threw inside a re-bind led (a stack overflow) left its counts: the
 // next parse's first rbLed opens a new memo epoch)
-function _enter(): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time'); _busy = true;${SITES ? ' _rec = false; _ob = null;' : ''}${hasRebind(ir) ? ' rbmDepth = 0; rbmCap = 0;' : ''} }
+function _enter(${ir.goals ? 'goal?: Goal' : ''}): void { if (_busy) throw new Error('parse re-entered from a builder callback: a module parses one text at a time');${ir.goals ? ` _gw = _goalWord(goal); _ctx = _gw & ${ir.goalCtx};` : ''} _busy = true;${SITES ? ' _rec = false; _ob = null;' : ''}${hasRebind(ir) ? ' rbmDepth = 0; rbmCap = 0;' : ''} }
 function peek(): Tok | null { peekEnd = pos + 1; return pos < toks.length ? toks[pos] : null; }
 ${cfmOnTs(ir) ? `// The candidate memo (candmemo-family.ts): the buckets (a power of two of int32: the newest record
 // in each, -1 none) and the records (7 int32 each), both grown with the records (never with the text)
@@ -2705,8 +2727,8 @@ export function tokenize(src: string): Token[] {
 }
 ${SHAPE ? `// A shape-building parser: parse(src) is the shape's value of the text (its entry rule's), or
 // null when the grammar rejects the text; reading an arm the shape leaves out throws.
-export function parse(src: string): ShapeValue | null {
-  _enter(); try {
+export function parse(src: string${goalOptTs(ir)}): ShapeValue | null {
+  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
   _src = src;
   _iv = _IV0.slice();
   toks = lex(src);
@@ -2716,8 +2738,8 @@ export function parse(src: string): ShapeValue | null {
   return root;
   } finally { _busy = false; }
 }
-${shapeRuntimeTs(SHAPE)}` : `export function parse(src: string): Cst | null {
-  _enter(); try {
+${shapeRuntimeTs(SHAPE)}` : `export function parse(src: string${goalOptTs(ir)}): Cst | null {
+  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
   _src = src;
   return parseTokens(lex(src));
   } finally { _busy = false; }
@@ -2855,7 +2877,7 @@ function enRun(_r: number, _set: number, _lim: number): void {}`}
 ${candMemoSites(ir).n ? 'function enCfmIn(k: number): number { return cfmIn(k); }\nfunction enCfmEnd(k: number, s: number, ml: number, ok: boolean): boolean { return cfmEnd(k, s, ml, ok); }\n' : ''}function enRm(i: number): number { return _rm[i]!; }
 function enRmSet(i: number, v: number): void { _rm[i] = v; }
 function enRmLen(): number { return _rm.length; }
-${hasNudCuts(ir) ? 'function enCut(): boolean { return cutHit; }\nfunction enCutSet(b: boolean): void { cutHit = b; }\n' : ''}function enRmPush(v: number): void { _rm.push(v); }
+${hasNudCuts(ir) ? 'function enCut(): boolean { return cutHit; }\nfunction enCutSet(b: boolean): void { cutHit = b; }\n' : ''}${ir.goalWhen ? 'function enGoalWhen(mask: number, val: number): boolean { return (_gw & mask) === val; }\n' : ''}function enRmPush(v: number): void { _rm.push(v); }
 function enRmCut(n: number): void { _rm.length = n; }
 ${hasAltShares(ir) ? 'function enDrop(c: number, d: number): void { _hs.copyWithin(c, d, _n); _sp.copyWithin(c * _SW, d * _SW, _n * _SW); _n = c + _n - d; }\n' : ''}// The memo of interpreted rule entries (recovery-family.ts riMemo): an int list of _moN cells, cut (its
 // array kept for the next parse, not made again) per parse.
@@ -2994,8 +3016,8 @@ export function tokenizeTotal(src: string): Token[] {
  * lexer's, or the strict parse's). A lexer error a total lex does not yet continue past (an
  * invalid escape in a template) gives no root and that error.
  */
-export function parseTotal<H>(src: string, builder: Builder<H>): { root: H | null; errors: Diagnostic[]; strict?: Diagnostic } {
-  _enter(); try {
+export function parseTotal<H>(src: string, builder: Builder<H>${goalOptTs(ir)}): { root: H | null; errors: Diagnostic[]; strict?: Diagnostic } {
+  _enter(${goalArgTs(ir, 'opts?.goal')}); try {
   _src = src;
   _rwork = [0, 0, 0, 0];
   const [ts, err] = lexAll(src, true);
@@ -3024,7 +3046,7 @@ function parseTotalToks<H>(src: string, ts: Tok[], soft: boolean, lexd: Diagnost
   lookReset();
   _builder = builder;
   _n = 0;
-  _capped = false; _form = 0; _tail = false; _ctx = 0;
+  _capped = false; _form = 0; _tail = false; _ctx = ${ir.goals ? `_gw & ${ir.goalCtx}` : '0'};
   _rmarks = [];
   _rmFresh();
   _rsteps = 0; _rscan = 0;${REC_ROWS ? `
@@ -3064,8 +3086,9 @@ function hasUnknownTok(ts: Tok[]): boolean { for (const t of ts) if (t.kid === 0
  * holds no tokens and no tree, that error (lexError), and the next edit relexes the whole text.
  * validate: align() also reports whether the tokens equal a fresh total lex's.
  */
-export function createTotalDoc(src: string, opts?: { validate?: boolean }): { text(): string; tokens(): Token[]; lexDiagnostics(): Diagnostic[]; lexError(): { off: number; message: string } | null; root(): Cst | null; errors(): Diagnostic[]; strict(): Diagnostic | undefined; align(): TotalAlign | null; edit(edits: Edit[]): void } {
-  const validate = opts?.validate === true;
+export function createTotalDoc(src: string, opts?: { validate?: boolean${ir.goals ? '; goal?: Goal' : ''} }): { text(): string; tokens(): Token[]; lexDiagnostics(): Diagnostic[]; lexError(): { off: number; message: string } | null; root(): Cst | null; errors(): Diagnostic[]; strict(): Diagnostic | undefined; align(): TotalAlign | null; edit(edits: Edit[]): void } {
+  const validate = opts?.validate === true;${ir.goals ? `
+  const goal = opts?.goal;   // every parse of the text, edits included, begins in it` : ''}
   let text = src;
   // the tokens twice, as in createDoc: the relex metadata and the total lex's tokens (ts)
   let [meta, ts, err] = scanMetaToksTotal(src);
@@ -3082,7 +3105,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
   // Reuse sites: the table of the strict tree (st.tb null: the tree is not a strict parse's).
   const st: SiteDoc = { tb: null, th: [], spare: _NOROWS, n: 0, ln: 0${REC_ROWS && ENTRY_SITES ? ', rec: false' : ''} };` : ''}
   // Parse the document's tokens after the text oldText (oldToks) changed into text: the entries reused.
-  const reparse = (${SITES ? 'oldText: string | null, oldN: number, prefix: number, suffix: number' : ''}): number => { _enter(); try {
+  const reparse = (${SITES ? 'oldText: string | null, oldN: number, prefix: number, suffix: number' : ''}): number => { _enter(${ir.goals ? 'goal' : ''}); try {
     strictOfSoft = null;
     soft = false;
     if (err !== null) {${SITES ? `
@@ -3121,7 +3144,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
     // a soft text's strict error needs a strict lex: computed when asked
     strict(): Diagnostic | undefined {
       if (!soft) return tree.strict;
-      if (strictOfSoft === null) { _enter(); try { _src = text; strictOfSoft = { d: strictOf(text, cstBuilder) }; } finally { _busy = false; } }
+      if (strictOfSoft === null) { _enter(${ir.goals ? 'goal' : ''}); try { _src = text; strictOfSoft = { d: strictOf(text, cstBuilder) }; } finally { _busy = false; } }
       return strictOfSoft.d;
     },
     align(): TotalAlign | null { return align; },
@@ -3144,7 +3167,7 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean }): { te
       if (validate) align.streamEq = err !== null ? scanMetaToksTotal(text)[2] !== null : alignOk && checkStreamEqTotal(text, meta, ts) && soft === (hasUnknownTok(ts) || lexDiagnostics(text, ts, lexFlags(text, ts)).length > 0);${REC_ROWS ? `
       // (the tree an edit reused rows for against a fresh parse's: the strict error of a soft text is computed when asked, from the text alone)
       if (validate && err === null) {
-        const fresh = parseTotal(text, cstBuilder);
+        const fresh = parseTotal(text, cstBuilder${ir.goals ? ', { goal }' : ''});
         align.treeEq = cstJSON(tree.root as Cst) === cstJSON(fresh.root as Cst) && JSON.stringify(tree.errors) === JSON.stringify(fresh.errors) && (soft || JSON.stringify(tree.strict ?? null) === JSON.stringify(fresh.strict ?? null));
       }` : ''}
     },

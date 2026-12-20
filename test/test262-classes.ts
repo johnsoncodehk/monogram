@@ -52,7 +52,7 @@ export const CLASSES: CauseClass[] = [
   {
     id: 'reject/annexb-html-comments', direction: 'we-reject', verdict: 'needs-parameter',
     title: 'HTML-like comments (Annex B)',
-    why: '`<!--` and a line-leading `-->` are comments in script code only; in module code they are not comments (`a <!--b` is `a < !--b` there). Without the script / module goal, accepting them changes the meaning of valid module code.',
+    why: '`<!--` and a line-leading `-->` are comments in script code only; in module code they are not comments (`a <!--b` is `a < !--b` there). The goals are the parser\'s: the lexer reads every goal alike, and accepting them there would change the meaning of valid module code.',
     match: (t) => inDir(t, /^test\/annexB\/language\/comments\//),
   },
   {
@@ -158,12 +158,6 @@ const WE_ACCEPT: CauseClass[] = [
     title: 'an import / export declaration inside a statement or expression',
     why: '`{ import v from "m"; }`, `function* g() { export default null; }`: ImportDeclaration and ExportDeclaration are ModuleItems, at a module\'s top level only, in no goal anywhere else. The grammar puts them in Decl, which every block reaches.',
     match: (t) => says(t, /cannot contain an `(import|export)` declaration/),
-  },
-  {
-    id: 'accept/return-outside-function', direction: 'we-accept', verdict: 'needs-parameter',
-    title: '`return` outside a function',
-    why: 'ReturnStatement is a Statement[+Return] only: a Script and a Module are [~Return]. A function body sets the [Return] parameter and a class static block clears it, but the top level keeps it set (no goal is named: a CommonJS file may return there), so these files, all at the top level, stay accepted until the goals land.',
-    match: (t) => says(t, /\breturn\b/i) && says(t, /global code|no function|outside|static init|within "try"|catch Block|"Return" parsing context/i) || says(t, /ReturnStatement may not be used/),
   },
   // early errors
   {
@@ -295,7 +289,7 @@ const WE_ACCEPT: CauseClass[] = [
   {
     id: 'accept/module-goal', direction: 'we-accept', verdict: 'needs-parameter',
     title: 'module code',
-    why: 'Valid in a script, an error in module code: `await` as an identifier, module code is strict, top-level `new.target` / `super`, import / export / `import.meta` in a Script. Without the script / module goal the grammar accepts the script reading.',
+    why: 'Module code\'s early errors the grammar does not model (duplicate or undeclared names, an ill-formed ModuleExportName, an undefined break / continue label, a top-level `new.target`), the strict mode module code implies (`eval` / `arguments` as a binding, `yield`), and a Script\'s top-level `using` (an early error). A module test is parsed with the `module` goal and every other with `script` (docs/GRAMMAR.md "Goals"), which decide the rest.',
     match: (t) => flag(t, 'module') || says(t, /ScriptBody|goal symbol is Script|top level of a Script/i),
   },
 ];

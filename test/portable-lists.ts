@@ -352,6 +352,22 @@ for (const { c, runners, oracleOut, emitted } of await prepareAll()) {
       console.log(`  ${c.grammar}/${r.label}: REJECT mismatch on ${JSON.stringify(src)} (oracle ok=${want.ok}, ${r.label} ok=${got.ok})`);
     }
     console.log(`  ${c.grammar}/${r.label}: ${acc}/${c.accept.length} accept ≡ oracle CST · ${rej}/${c.reject.length} reject ≡ oracle${snap ? ` · ${snap} CST differs` : ''}`);
+    // Each goal's lists (Case.goals): parsed in that goal, the oracle's verdict and CST in that goal, and
+    // the list's verdict (a goal whose entry ignored it would read the no-goal reading, which accepts all).
+    for (const [goal, lists] of Object.entries(c.goals ?? {})) {
+      let ok = 0;
+      for (const [want, srcs] of [[true, lists.accept], [false, lists.reject]] as const) {
+        const got = (() => { try { return r.batch(srcs, goal); } catch { return srcs.map((): Outcome => ({ ok: false, err: 'batch failed' })); } })();
+        for (const [i, src] of srcs.entries()) {
+          const o = oracleOut(src, goal), g = got[i]!;
+          const same = o.ok === want && g.ok === want && (!want || (o.ok && g.ok && o.cst === cstInOracleForm(g.cst, src, r.utf8Edits)));
+          if (same) { ok++; continue; }
+          gate.failures++;
+          console.log(`  ${c.grammar}/${r.label} goal ${goal}: ${want ? 'ACCEPT' : 'REJECT'} mismatch on ${JSON.stringify(src)} (oracle ok=${o.ok}, ${r.label} ok=${g.ok}${o.ok && g.ok ? ', CST differs' : ''})`);
+        }
+      }
+      console.log(`  ${c.grammar}/${r.label} goal ${goal}: ${ok}/${lists.accept.length + lists.reject.length} ≡ oracle and list`);
+    }
     // The empty input and a whitespace-only one (zero tokens): a document exactly when the entry
     // derives the empty string (grammar-analysis.ts entryDerivesEmpty), in every engine; accepted,
     // the oracle's CST.

@@ -122,7 +122,7 @@ async function runLang(cfg: LangCfg): Promise<{ name: string; ok: boolean; viola
     const k = inp.strategy.split(/[:@]/)[0];
     const s = byStrat.get(k) ?? { ok: 0, n: 0 }; s.n++;
     let rootOk = false;
-    try { parse(inp.text, inp.rule); rootOk = true; } catch { /* illegal derivation (IR over-permits vs the parser) */ }
+    try { parse(inp.text, { entry: inp.rule }); rootOk = true; } catch { /* illegal derivation (IR over-permits vs the parser) */ }
     if (rootOk) s.ok++;
     byStrat.set(k, s);
     // the consistency check needs FULL documents (highlighter tokenizes the whole text as the entry

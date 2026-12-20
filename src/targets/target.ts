@@ -15,7 +15,8 @@ import type { Shape } from '../shape/shape2-eval.ts';
 // TypeScript target only, its synthesized-only terms); the shape must be defined on `grammar`.
 // `recovery: 'verify'` (the gates' emission): as `true`, and every outcome total parsing's measure
 // memo reads back is interpreted again and compared, a difference thrown (recovery-family.ts riMoCheck).
-export interface EmitOptions { recovery?: boolean | 'verify'; trivia?: boolean; shape?: Shape }
+// goals (a runner's only): the grammar's goal names (Grammar.goals), for the runner's `batch <goal>` mode.
+export interface EmitOptions { recovery?: boolean | 'verify'; trivia?: boolean; shape?: Shape; goals?: readonly string[] }
 
 export interface Target {
   name: string;

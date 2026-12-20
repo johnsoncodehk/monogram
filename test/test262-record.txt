@@ -522,19 +522,6 @@ language/statements/with/strict-fn-method.js
 language/statements/with/strict-script.js
 annexB/language/expressions/template-literal/legacy-octal-escape-sequence-strict.js
 annexB/language/statements/for-in/strict-initializer.js
-## accept/return-outside-function
-language/global-code/return.js
-language/module-code/parse-err-return.js
-language/statements/return/S12.9_A1_T1.js
-language/statements/return/S12.9_A1_T10.js
-language/statements/return/S12.9_A1_T2.js
-language/statements/return/S12.9_A1_T3.js
-language/statements/return/S12.9_A1_T4.js
-language/statements/return/S12.9_A1_T5.js
-language/statements/return/S12.9_A1_T6.js
-language/statements/return/S12.9_A1_T7.js
-language/statements/return/S12.9_A1_T8.js
-language/statements/return/S12.9_A1_T9.js
 ## accept/escaped-keyword
 language/expressions/arrow-function/dstr/syntax-error-ident-ref-break-escaped.js
 language/expressions/arrow-function/dstr/syntax-error-ident-ref-case-escaped.js
@@ -1071,7 +1058,6 @@ language/expressions/assignmenttargettype/direct-callexpression-templateliteral.
 language/expressions/assignmenttargettype/direct-expression-comma-assignmentexpression-0.js
 language/expressions/assignmenttargettype/direct-expression-comma-assignmentexpression-1.js
 language/expressions/assignmenttargettype/direct-expression-comma-assignmentexpression-2.js
-language/expressions/assignmenttargettype/direct-import.meta.js
 language/expressions/assignmenttargettype/direct-lefthandsideexpression-assignment-assignmentexpression-0.js
 language/expressions/assignmenttargettype/direct-lefthandsideexpression-assignment-assignmentexpression-1.js
 language/expressions/assignmenttargettype/direct-lefthandsideexpression-assignment-assignmentexpression-2.js
@@ -1147,7 +1133,6 @@ language/expressions/assignmenttargettype/parenthesized-equalityexpression-stric
 language/expressions/assignmenttargettype/parenthesized-expression-comma-assignmentexpression-0.js
 language/expressions/assignmenttargettype/parenthesized-expression-comma-assignmentexpression-1.js
 language/expressions/assignmenttargettype/parenthesized-expression-comma-assignmentexpression-2.js
-language/expressions/assignmenttargettype/parenthesized-import.meta.js
 language/expressions/assignmenttargettype/parenthesized-lefthandsideexpression-assignment-assignmentexpression-0.js
 language/expressions/assignmenttargettype/parenthesized-lefthandsideexpression-assignment-assignmentexpression-1.js
 language/expressions/assignmenttargettype/parenthesized-lefthandsideexpression-assignment-assignmentexpression-2.js
@@ -2208,7 +2193,6 @@ language/statements/if/labelled-fn-stmt-first.js
 language/statements/if/labelled-fn-stmt-lone.js
 language/statements/if/labelled-fn-stmt-second.js
 language/statements/labeled/continue.js
-language/statements/labeled/value-await-module.js
 language/statements/while/labelled-fn-stmt.js
 language/statements/with/labelled-fn-stmt.js
 ## accept/class-element-names
@@ -2303,10 +2287,6 @@ language/statements/for-of/head-using-bound-names-let.js
 language/statements/let/syntax/let-let-declaration-split-across-two-lines.js
 language/statements/let/syntax/let-let-declaration-with-initializer-split-across-two-lines.js
 ## accept/module-goal
-language/expressions/class/class-name-ident-await-module.js
-language/expressions/import.meta/syntax/goal-script.js
-language/global-code/export.js
-language/global-code/import.js
 language/module-code/early-export-global.js
 language/module-code/early-export-ill-formed-string.js
 language/module-code/early-import-arguments.js
@@ -2329,11 +2309,6 @@ language/module-code/parse-err-hoist-lex-fun.js
 language/module-code/parse-err-hoist-lex-gen.js
 language/module-code/parse-err-syntax-2.js
 language/module-code/parse-err-yield.js
-language/module-code/top-level-await/new-await.js
-language/module-code/top-level-await/no-operand.js
-language/reserved-words/await-module.js
-language/statements/await-using/syntax/await-using-not-allowed-at-top-level-of-script.js
-language/statements/class/class-name-ident-await-module.js
 language/statements/using/syntax/using-not-allowed-at-top-level-of-script.js
 ## ts/by-design
 language/literals/numeric/legacy-octal-integer.js

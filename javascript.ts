@@ -60,10 +60,11 @@ export const arrowBodyCtx = {
   plain: (...items: Element[]) => ctx({ await: false, yield: false, syncFn: true }, ...items),
   async: (...items: Element[]) => ctx({ await: true, yield: false, syncFn: false }, ...items),
 };
-// JavaScript's own parameter (TypeScript declares none: tsc's parser reads `return` everywhere, and its
-// own two parameters fill the word): [Return]. A function body is [+Return], a class static block
-// [~Return]; the top level keeps today's reading (`return;` is accepted there, as CommonJS runs a file).
-const jsOwnParams = { return: true } as const;
+// JavaScript's own parameters (TypeScript declares neither: tsc's parser reads `return` and the module
+// items everywhere): [Return] (a function body is [+Return], a class static block [~Return]); `module`,
+// where the module items and `import.meta` exist, set by the goals only (a goal-only parameter: the
+// goal word, docs/GRAMMAR.md "Goals"). With no goal named both hold: `return` and the module items at the top.
+const jsOwnParams = { return: true, module: true } as const;
 const jsFnCtx = {
   plain: (...items: Element[]) => ctx({ ...fnEqs.plain, return: true }, ...items),
   generator: (...items: Element[]) => ctx({ ...fnEqs.generator, return: true }, ...items),
@@ -76,6 +77,18 @@ const jsArrowBodyCtx = {
 };
 // ClassStaticBlockStatementList: StatementList[~Yield, +Await, ~Return].
 const staticBlockCtx = (...items: Element[]) => ctx({ ...fnEqs.async, return: false }, ...items);
+// A module item exists where `module` holds, and so does `import.meta` (an early error outside a Module).
+// Each tests it after its first token: a test before it would leave the rule's first-token dispatch
+// nothing to predict.
+const moduleOnly = when('+module');
+// The goals (docs/GRAMMAR.md "Goals"): a Script (ScriptBody: StatementList[~Yield, ~Await, ~Return]), a
+// Module (ModuleItemList[~Yield, +Await, ~Return]) and CommonJS, which Node runs as a non-async
+// function's body: Script's `await`, no module items or `import.meta`, [+Return].
+const jsGoals = {
+  script: { syncFn: true, return: false, module: false },
+  module: { await: true, return: false },
+  commonjs: { syncFn: true, module: false },
+} as const;
 // [+In]: what the spec reads with `in` allowed whatever the reference's [In] (an expression in
 // brackets, a template substitution, a property, a conditional's middle operand, a block).
 export const inCtx = (...items: Element[]) => ctx({ in: true }, ...items);
@@ -332,9 +345,10 @@ export const conciseBody = (Block: Element, Expr: Element) => alt(arm('block', i
 // no parse and `export { a }` is the export list, not `export` and a block. A declaration is
 // `Decl` (`$`) or one of the declaring productions themselves (`forms`: `var` / `let` / `const`,
 // and in TypeScript `using`, which tsc's parser takes there), never a statement that merely
-// begins with their word.
-export const exportDeclaration = ($: Element, forms: Alternative[]) =>
-  arm('exportDeclaration', field('exportKeyword', 'export'), field('declaration', alt(arm('decl', field('decl', $)), ...forms)));
+// begins with their word. `gate`: what holds after `export` for the item to exist (JavaScript's: the
+// `module` parameter; TypeScript passes none).
+export const exportDeclaration = ($: Element, forms: Alternative[], gate: Element[] = []) =>
+  arm('exportDeclaration', field('exportKeyword', 'export'), ...gate, field('declaration', alt(arm('decl', field('decl', $)), ...forms)));
 // VariableStatement / LexicalDeclaration (14.3): a VariableDeclarationList / BindingList has one
 // or more declarations and no trailing comma, so `var;`, `const;` and `var a,` have no parse.
 // `kinds` are the words (`var` is a Statement, `let` / `const` a Declaration); `Binding` is the
@@ -522,8 +536,8 @@ export const ecmaPrec = ecmaPrecWith('await', left('??'));
 export const ecmaPunctNotBefore = { '?.': range('0', '9') };
 // `await` is the operator (AwaitExpression) only where [+Await] holds, and so are the other [+Await]
 // forms (`await using`, a head's `await using`, `for await`); elsewhere `await` is an IdentifierReference
-// (`await(x)` in a script is a call). `~syncFn` and not `+await`: the top level reads both
-// (grammar-utils.ts CTX_PARAMS, a transition).
+// (`await(x)` in a script is a call). `~syncFn` and not `+await`: with no goal named the top level reads
+// both (grammar-utils.ts CTX_PARAMS, a transition); the goals set both parameters.
 const awaitForms = '~syncFn';
 const jsPrec = ecmaPrecWith(when(awaitForms, 'await'), left(operandsAt('|', '??')));
 
@@ -640,13 +654,13 @@ export const classHeritageArms = ($: Element, Expr: Element, Argument: Element, 
 //   expression rule's own `new class …` arms.
 // - SuperProperty (`new super.x()`, `new super[x]`), MetaProperty (`new new.target()`, `new
 //   import.meta.x()`), and the member forms, a private name included (`new X.#f()`).
-export const newTargetArms = ($: Element, Expr: Element, Argument: Element, newArgs: Element, { identGuard, Prop, fnExprArms, taggedTemplate = [], literals = [], elementWhen }: { identGuard: Element; Prop: Element; fnExprArms: Alternative[]; taggedTemplate?: Alternative[]; literals?: Element[]; elementWhen?: string }) => [
+export const newTargetArms = ($: Element, Expr: Element, Argument: Element, newArgs: Element, { identGuard, Prop, fnExprArms, taggedTemplate = [], literals = [], elementWhen, importMetaGate = [] }: { identGuard: Element; Prop: Element; fnExprArms: Alternative[]; taggedTemplate?: Alternative[]; literals?: Element[]; elementWhen?: string; importMetaGate?: Element[] }) => [
   'true', 'false', 'null', 'this',
   arm('ident', identGuard, Ident),
   Number_, HexNumber, OctalNumber, BinaryNumber, BigInt_, String_, Regex_, ...literals,
   arm('superMember', field('superKeyword', 'super'), alt(['.', Ident], elementAccess(Expr, elementWhen))),
   arm('newDotTarget', field('newKeyword', 'new'), '.', field('targetKeyword', 'target')),
-  arm('importMeta', 'import', '.', 'meta'),
+  arm('importMeta', 'import', '.', 'meta', ...importMetaGate),
   ['new', not('<'), $, newArgs],
   cooked(Template),   // an untagged template: a cooked value (the tagged forms below are bare references)
   arm('array', field('bracket', '['), opt(field('element', Argument)), many(field('comma', ','), opt(field('elementRest', Argument))), ']'),
@@ -663,7 +677,7 @@ const ClassHeritage = rule($ => classHeritageArms($, Expr, spreadable(Expr), New
   ['class', opt(...jsBindingName), opt('extends', field('superClass', $)), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}')]));
 
 const NewTarget = rule($ => newTargetArms($, Expr, spreadable(Expr), opt('(', sep(field('expr', spreadable(Expr)), ','), ')'),
-  { identGuard: notReservedExpr, Prop, fnExprArms: fnArms([opt(...jsBindingName)], Block, true), literals: [LegacyNumber] }));
+  { identGuard: notReservedExpr, Prop, fnExprArms: fnArms([opt(...jsBindingName)], Block, true), literals: [LegacyNumber], importMetaGate: [moduleOnly] }));
 
 const Expression = rule(() => [commaList(Expr)]);
 
@@ -751,7 +765,7 @@ const Expr = rule($ => [
   arm('import_', field('importKeyword', 'import'), field('form', alt(
     arm('call', ...importCallArgs($)),
     arm('dot', '.', field('property', alt(
-      arm('meta', field('metaKeyword', 'meta')),
+      arm('meta', field('metaKeyword', 'meta'), moduleOnly),
       arm('phaseCall', field('phase', alt('defer', 'source')), ...importCallArgs($)),
     ))),
   ))),
@@ -1091,7 +1105,7 @@ const Decl = rule($ => [
   // expression statement (Program tries Decl before Stmt, so `function f(){}\n()=>{}` parses as a
   // declaration + arrow rather than longest-matching `function f(){}()`).
   Declaration,
-  exportDeclaration(Declaration, [arm('variable', ...variableDeclaration(['var', 'let', 'const'], Binding))]),
+  exportDeclaration(Declaration, [arm('variable', ...variableDeclaration(['var', 'let', 'const'], Binding))], [moduleOnly]),
   // An exported class's decorators are written before `export` or after it, not both
   // (`DecoratorList export [lookahead ≠ @] ClassDeclaration`, and the same with `default`): after
   // them come `export` / `export default` and an undecorated class, read by the export arms
@@ -1102,15 +1116,15 @@ const Decl = rule($ => [
   // statement does. After `default`, `function` and `class` start a declaration
   // (`export default [lookahead ∉ { function, async function, class }] AssignmentExpression`;
   // the inline alt is ordered, so their arms come first), so `export default class {} g()` is two.
-  arm('exportDefault', field('exportKeyword', 'export'), field('defaultKeyword', 'default'), field('declaration', alt(
+  arm('exportDefault', field('exportKeyword', 'export'), moduleOnly, field('defaultKeyword', 'default'), field('declaration', alt(
     ...fnArms([opt(...jsBindingName)], Block),  // function
     arm('namedClass', many(field('decorator', DecoratorExpr)), 'class', ...jsBindingName, opt('extends', field('superClass', ClassHeritage)), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}')),  // named class
     arm('anonymousClass', many(field('decorator', DecoratorExpr)), 'class', opt('extends', field('superClass', ClassHeritage)), field('bodyOpen', '{'), many(field('member', ClassMember)), field('bodyClose', '}')),                          // anonymous class
     arm('expression', field('expr', Expr), asi()),   // catch-all: export default <expr>
   ))),
-  arm('exportAll', field('exportKeyword', 'export'), field('star', '*'), field('form', alt(arm('plain', 'from', ...moduleSpecifier), arm('aliased', 'as', field('exported', alt(Ident, String_)), 'from', ...moduleSpecifier))), asi()),   // the alias is a ModuleExportName
-  arm('exportNamed', field('exportKeyword', 'export'), field('brace', '{'), sep(field('specifier', ExportSpecifier), ','), field('braceClose', '}'), opt('from', ...moduleSpecifier), asi()),
-  arm('importDeclaration', field('importKeyword', 'import'), field('form', alt(
+  arm('exportAll', field('exportKeyword', 'export'), moduleOnly, field('star', '*'), field('form', alt(arm('plain', 'from', ...moduleSpecifier), arm('aliased', 'as', field('exported', alt(Ident, String_)), 'from', ...moduleSpecifier))), asi()),   // the alias is a ModuleExportName
+  arm('exportNamed', field('exportKeyword', 'export'), moduleOnly, field('brace', '{'), sep(field('specifier', ExportSpecifier), ','), field('braceClose', '}'), opt('from', ...moduleSpecifier), asi()),
+  arm('importDeclaration', field('importKeyword', 'import'), moduleOnly, field('form', alt(
     arm('clause', field('clause', ImportClause), 'from', ...moduleSpecifier),   // import X from "m"
     // source phase imports (Stage 3): `import source ImportedBinding FromClause`; `import source
     // from "m"` is the default import of `source` (the clause arm), `import source from from "m"` this one.
@@ -1235,6 +1249,7 @@ export default defineGrammar({
   name: 'javascript',
   scopeName: 'source.js',
   params: { ...jsParams, ...jsOwnParams },
+  goals: jsGoals,
 
   tokens: {
     // Comments must come before Regex_ to avoid /** ... */ being matched as regex

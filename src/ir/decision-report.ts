@@ -63,7 +63,7 @@ function show(ir: ParserIR, s: Step, d = 0): string {
     case 'adjacent': return 'adjacent';
     case 'follow': return `follow(${s.open}${s.close}:{${setText(ir.tokenSets[s.set]!)}})`;
     case 'cut': return `cut(${sub(s.ahead)})`;
-    case 'when': return `when(${s.mask}:${s.val})`;
+    case 'when': return `${s.goal ? 'goal' : 'when'}(${s.mask}:${s.val})`;
     case 'assignTarget': return `assignTarget(${s.ctx})`;
     case 'ctx': return sub(s.steps);
   }

@@ -10,9 +10,10 @@
 //    anything else             it must parse (a resolution or runtime error still parses)
 //  The runs test262 prescribes: `module` → the Module goal; otherwise a Script, in sloppy mode
 //  (`noStrict`, `raw`), in strict mode (`onlyStrict`: `"use strict";` prepended), or both.
-//  `javascript.ts` has one entry and no goal or strict switch, so its verdict is the same in every
-//  run: it parses the text of the first run once. acorn and tsc, the calibration columns, can tell
-//  the runs apart and are judged on all of them (right only if right in every run).
+//  `javascript.ts` has goals (docs/GRAMMAR.md "Goals") but no strict-mode switch, so its verdict is the
+//  same in every run of one goal: it parses the text of the first run once, in that run's goal (`module`
+//  for a `module` test, `script` for every other). acorn and tsc, the calibration columns, can tell the
+//  runs apart and are judged on all of them (right only if right in every run).
 //
 //  Every disagreement gets a CAUSE CLASS (test/test262-classes.ts) with the verdict on what should
 //  happen. The record: test/test262-record.txt (every disagreeing file and its class; agreeing
@@ -91,7 +92,7 @@ type V = 'accept' | 'reject';
 const { parse } = createParser((await import('../javascript.ts')).default);
 const crashNotes = new Map<string, string>();
 const ours = (t: Test): V | 'crash' => {
-  try { parse(t.runs[0].text); return 'accept'; }
+  try { parse(t.runs[0].text, { goal: t.runs[0].goal }); return 'accept'; }
   catch (e) {
     if (isInputError(e)) return 'reject';
     crashNotes.set(t.path, `${(e as Error)?.constructor?.name}: ${String((e as Error)?.message ?? e).slice(0, 120)}`);
@@ -216,11 +217,11 @@ D.push(`fails when either is stale; \`${WRITE_CMD}\` re-records.`);
 D.push('');
 D.push(`Corpus: \`tc39/test262@${PIN}\` (pin: \`test/test262.sha\`) · ${total} tests (${negatives} parse-negative) · ${fixtures} \`_FIXTURE.js\` modules skipped (imported by tests, not tests).`);
 D.push('');
-D.push('Goal and mode: `javascript.ts` has one entry, `Program`, and no script / module goal or strict mode switch');
-D.push('(the [Await] / [Yield] contexts are its only parameters). So it gives every run of a test the same verdict:');
-D.push('a test that test262 runs both sloppy and strict, or only in one mode, or as a module, is parsed once (the');
-D.push('first run\'s text: `"use strict";` prepended for `onlyStrict`). What depends on the goal or the mode is a class');
-D.push('of its own below (`needs-parameter`).');
+D.push('Goal and mode: `javascript.ts` has the goals `script`, `module` and `commonjs` ([GRAMMAR.md](GRAMMAR.md) "Goals")');
+D.push('and no strict mode switch. A `module` test is parsed with the `module` goal, every other test with `script`, once:');
+D.push('a test that test262 runs both sloppy and strict, or only in one mode, gets one verdict (the first run\'s text:');
+D.push('`"use strict";` prepended for `onlyStrict`). What depends on the mode, or on a goal\'s rule the grammar does not');
+D.push('model, is a class of its own below (`needs-parameter`).');
 D.push('');
 D.push(`**${agree} of ${total} agree (${pct(agree, total)}%).**`);
 D.push('');

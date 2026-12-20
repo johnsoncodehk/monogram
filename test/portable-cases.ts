@@ -21,7 +21,9 @@ const inertRows = (rows: [string, string][], accepted: boolean): string[] => row
 
 // `parts`: the module's `textDialect(parts)` builds the grammar (a stage of the text dialect)
 // instead of its default export.
-export type Case = { grammar: string; path: string; parts?: Record<string, boolean>; accept: string[]; reject: string[] };
+// goals: per goal the grammar declares (Grammar.goals), the texts that parse and those that do not when a caller names
+// it; accept / reject are the reading with no goal named.
+export type Case = { grammar: string; path: string; parts?: Record<string, boolean>; accept: string[]; reject: string[]; goals?: Record<string, { accept: string[]; reject: string[] }> };
 // A for-head's no-`in` region (`ctx({ in: false }, Expr)`, the [~In] parameter): it holds for what
 // the expression reaches but brackets (parentheses, arguments, an object, array or template, a
 // function or arrow block body), which set `in` again, and every alternative of the head that fails
@@ -208,6 +210,23 @@ const JS_AWAIT_RETURN_SUPER = {
   jsReject: ['function f() { await using x = null; }', 'function* g() { await using x = null; }', 'class C { m() { await using x = null; } }', 'function f() { for (await using x of y); }', 'function f() { for await (x of y); }',
     'class C { static { return; } }', 'function f() { class C { static { return; } } }', 'class C extends B { #x; m() { super.#x; } }', 'class C extends B { #x; m() { super.#x(); } }'],
 };
+// JavaScript's goals (docs/GRAMMAR.md "Goals"): a Script has no `return` at its top, no module item, no
+// `import.meta` (anywhere in it) and `await` as an identifier; a Module has the module items and `await` as
+// the operator at its top, and no `return` there; CommonJS (Node's wrapper: a function body) is a Script with
+// `return`. No goal named is the `accept` reading above (all of them). Each verdict is acorn's for its
+// sourceType (commonjs: 'script' with allowReturnOutsideFunction).
+const JS_GOAL_TEXTS = {
+  ret: ['return;', 'if (a) return 1;'],
+  mod: ['export {};', 'export const x = 1;', 'export default 1;', 'export * from "m";', 'import x from "m";', 'import "m";', 'import.meta;', 'x = import.meta.url;', 'new import.meta.x();', 'function f() { return import.meta.url; }'],
+  topAwait: ['await 0;', 'await using x = null;', 'for await (x of y);'],
+  all: ['function f() { return; }', 'import("m");', 'await(0);', 'async function f() { await 0; }', 'using x = null;'],
+};
+const JS_GOALS = {
+  script: { accept: [...JS_GOAL_TEXTS.all, 'var await;'], reject: [...JS_GOAL_TEXTS.ret, ...JS_GOAL_TEXTS.mod, ...JS_GOAL_TEXTS.topAwait, 'class C { static { return; } }'] },
+  module: { accept: [...JS_GOAL_TEXTS.all, ...JS_GOAL_TEXTS.mod, ...JS_GOAL_TEXTS.topAwait], reject: [...JS_GOAL_TEXTS.ret, 'var await;', 'export {}; return;'] },
+  commonjs: { accept: [...JS_GOAL_TEXTS.all, ...JS_GOAL_TEXTS.ret, 'var await;'], reject: [...JS_GOAL_TEXTS.mod, ...JS_GOAL_TEXTS.topAwait, 'export {}; return;'] },
+};
+const JS_NO_GOAL = [...JS_GOAL_TEXTS.ret, ...JS_GOAL_TEXTS.mod, ...JS_GOAL_TEXTS.topAwait, ...JS_GOAL_TEXTS.all, 'var await;', 'export {}; return;'];
 // An object binding pattern's rest is `... BindingIdentifier` (13.3.3 BindingRestProperty), never a
 // pattern, in both grammars (tsc's parser reads a property name after `...`); an array binding
 // pattern's rest may be one (`var [...{a}] = b;`: test262's valid dstr `ary-ptrn-rest-obj-*` files).
@@ -1072,7 +1091,7 @@ export const CASES: Case[] = [
     // that the target-agnostic emitter handles a full language end-to-end in ts/go/rust.
     // ASCII corpus only (byte-based go/rust use UTF-8 offsets, identical to the JS oracle's
     // UTF-16 offsets for ASCII; non-ASCII offset units differ inherently).
-    grammar: 'javascript', path: '../javascript.ts',
+    grammar: 'javascript', path: '../javascript.ts', goals: JS_GOALS,
     accept: [
       'var x = 1, y = 2;', 'function f(a, b) { return a + b; }', 'const g = (x) => x * 2;',
       'x => x + 1;', 'a ? b : c;', 'a.b.c();', 'f(g(1, 2), 3);', '[1, 2, 3].map(f);',
@@ -1096,7 +1115,7 @@ export const CASES: Case[] = [
       'for (a in b) { d = c in e; }',
       'new a.b();', '((((x))));',
       ...CAP_PROPAGATION.accept, ...NO_IN_HEADS.accept.filter((c) => !NO_IN_HEADS.nonLhsLeft.includes(c)), ...NO_IN_HEADS.jsLhsLeft, ...FOR_HEADS.accept, ...RESERVED_EXPRS.accept, ...CALL_ARGS.accept, ...EXPORT_DECLS.accept, ...JS_REST_LAST.accept, ...RESTRICTED_FORMS.accept,
-      ...CTX_CASES.javascript.accept, ...JS_DECORATORS.accept, ...DECORATOR_CTX_WORDS.accept, ...OPTIONAL_CHAIN_DIGIT.accept, ...TEMPLATE_STEPS.js.accept, ...TEMPLATE_HOLES.js.accept, ...TEMPLATE_ESCAPES.js.accept, ...JS_MODULES.accept, ...TRY_STATEMENTS.accept, ...SWITCH_AND_CHAIN.accept, ...NUMERIC_FRACTION.accept, ...COALESCE_MIX.accept, ...JS_AWAIT_RETURN_SUPER.accept,
+      ...CTX_CASES.javascript.accept, ...JS_DECORATORS.accept, ...DECORATOR_CTX_WORDS.accept, ...OPTIONAL_CHAIN_DIGIT.accept, ...TEMPLATE_STEPS.js.accept, ...TEMPLATE_HOLES.js.accept, ...TEMPLATE_ESCAPES.js.accept, ...JS_MODULES.accept, ...TRY_STATEMENTS.accept, ...SWITCH_AND_CHAIN.accept, ...NUMERIC_FRACTION.accept, ...COALESCE_MIX.accept, ...JS_AWAIT_RETURN_SUPER.accept, ...JS_NO_GOAL,
       // An assignment / update operand needs only a LeftHandSideExpression's shape; target validity is a consumer's.
       '-x++;', '(a) = 1;', 'a = b = c;', '1 = 2;', '1++;', '++1;', 'f() = 1;', 'f()++;', '++f();', 'this = 1;',
       '(a + b) = c;', '(a, b) = 1;', 'a?.b = 1;', 'a?.b++;', '[a + b] = c;', '({a: 1} = c);', 'new.target = 1;',
@@ -1596,7 +1615,7 @@ export const CASES: Case[] = [
       'x = <a>{b,}</a>;', 'x = <a>{, b}</a>;', 'x = <a>{b, ...c}</a>;', 'x = <a b={c,} />;', '@a<T> class C {}'],
   },
   {
-    grammar: 'javascriptreact', path: '../javascriptreact.ts',
+    grammar: 'javascriptreact', path: '../javascriptreact.ts', goals: JS_GOALS,
     accept: [
       'x = <a b="c" d={e}>t {f} <g/> h</a>;', 'x = <></>;', 'x = a < b > c;', 'x = <a>{`t${<b/>}`}</a>;',
       "x = <b>(it's)</b>;", 'x = <a>{ {} }</a>;', 'if (a) <a/>; else <b></b>', 'x = (<a/>) / 2;', 'x = <a/> / 2 / 3;',

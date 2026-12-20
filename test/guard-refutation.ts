@@ -93,7 +93,7 @@ for (const path of paths) {
   // counted).
   const endOf = (probe: number, text: string): number => {
     let cst;
-    try { cst = parser.parse(text, `__probe${probe}`); } catch { return 0; }
+    try { cst = parser.parse(text, { entry: `__probe${probe}` }); } catch { return 0; }
     const rest = (cst.children as { rule?: string; offset: number }[]).find((c) => c.rule === anyName);
     return rest ? rest.offset : cst.end;
   };
