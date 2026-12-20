@@ -395,7 +395,11 @@ export const bindingName = [notReserved, field('name', Ident)];
 // BindingIdentifier (JavaScript's refuses the context's operator words). `awaitGate`: what holds after the
 // `await` of an [+Await] form (`for await`, a head's `await using`): JavaScript's is the `await` operator's
 // gate; TypeScript passes none (tsc's parser reads them in any function, its checker reports them).
-export const forBindingArms = (BindingPattern: Element, Expr: Element, annotation: Element[] = [], afterValue: Element[] = [], id: Element[] = bindingIdentifier) => [
+// `bare`: given, a pattern without an initializer must satisfy it (JavaScript's: in a for-in / for-of head,
+// not a C-style one, `for (var [];;)` has no parse); TypeScript's ForBinding gives none.
+export const forBindingArms = (BindingPattern: Element, Expr: Element, annotation: Element[] = [], afterValue: Element[] = [], id: Element[] = bindingIdentifier, bare?: Element[]) => bare ? [
+  [field('name', alt(id, [BindingPattern, ...bare])), ...annotation, opt('=', noInCtx(field('value', Expr)), ...afterValue)],
+] : [
   [field('name', alt(id, BindingPattern)), ...annotation, opt('=', noInCtx(field('value', Expr)), ...afterValue)],
 ];
 // `tails` are what may follow the first binding of a `var` / `let` / `const` declaration and of a
@@ -826,8 +830,10 @@ const BindingPattern = rule(() => [
 
 // ── Bindings & Parameters ──
 
+// 14.3.2 `VariableDeclaration : BindingIdentifier Initializer? | BindingPattern Initializer` (and
+// LexicalBinding): a pattern has an initializer, so `var [];` and `let {};` have no parse.
 const Binding = rule(() => [
-  [field('name', alt(jsBindingIdentifier, BindingPattern)), opt('=', field('value', Expr))],
+  [field('name', alt(jsBindingIdentifier, [BindingPattern, not(not('='))])), opt('=', field('value', Expr))],
 ]);
 
 // A `using` / `await using` declaration's binding (UsingDeclaration: `using BindingList[~Pattern]`,
@@ -848,7 +854,7 @@ const UsingBinding = rule(() => [
 // in o)` have no parse. Annex B's `for (var x = 1 in o)` is the head's own branch (forHeadArms).
 // (`not('in' | 'of')` would say the same but makes the highlighters read `of` as a reserved word:
 // collectReservedWords takes a not()'s words at a rule's end for reserved.)
-const ForBinding = rule(() => forBindingArms(BindingPattern, Expr, [], [not(not(alt(',', ';')))], jsBindingIdentifier));
+const ForBinding = rule(() => forBindingArms(BindingPattern, Expr, [], [not(not(alt(',', ';')))], jsBindingIdentifier, [not(alt(',', ';', ')'))]));
 // B.3.5 (sloppy mode only; strictness is not tracked here, so it is accepted everywhere, as the
 // Annex B `if` function): `for ( var BindingIdentifier Initializer[~In] in Expression )`, a `var`
 // binding that is an identifier with an initializer. It is the declaration head's last ordered

@@ -188,6 +188,12 @@ const SPREAD_POSITIONS = {
 const JS_FOR_INITIALIZER = {
   reject: ['for (let x = 1 of y);', 'for (var [a] = 0 in o);', 'for (let a = 0 in o);', 'for (using x = o of y);', 'async function f() { for await (const x = 1 of y); }'],
 };
+// A binding pattern has an initializer outside a for-in / for-of head (14.3.2 `VariableDeclaration :
+// BindingPattern Initializer`, 14.7.4 for a C-style head; javascript.ts Binding, ForBinding). JavaScript only:
+// tsc's parser accepts them (its checker reports "A destructuring declaration must have an initializer").
+const JS_PATTERN_INITIALIZER = {
+  reject: ['var [];', 'let {};', 'var a, {b};', 'export let [a];', 'for (var [];;);', 'for (let a = 1, {b};;);'],
+};
 // CoalesceExpression's operands are BitwiseORExpressions (13.13 `CoalesceExpressionHead ?? BitwiseORExpression`):
 // JavaScript's `??` takes no unparenthesised `||` / `&&` on either side (javascript.ts operandsAt). tsc's parser
 // reads `??` below `||` with any operands (its checker reports TS5076), so TypeScript accepts the mixing.
@@ -1176,7 +1182,7 @@ export const CASES: Case[] = [
       '@dec class {}.x;', '@dec class C {}.x;', 'class C {}.name;', 'let[0] = 1;', '(async\nfunction f() {});',
       // a HashbangComment begins the text only (start()), never a later line
       '//\n#!x', 'a;\n#!x',
-      ...JS_DECORATORS.reject, ...DECORATOR_CTX_WORDS.reject, ...OPTIONAL_CHAIN_DIGIT.reject, ...JS_MODULES.reject, ...TRY_STATEMENTS.reject, ...JS_REST_LAST.reject, ...SPREAD_POSITIONS.reject, ...BINDING_REST_PROPERTY.reject, ...CALL_THEN_ARROW.reject, ...JS_FOR_INITIALIZER.reject, ...RESTRICTED_FORMS.js, ...SWITCH_AND_CHAIN.reject, ...SWITCH_AND_CHAIN.jsReject, ...NUMERIC_FRACTION.reject, ...NUMERIC_FRACTION.jsReject, ...COALESCE_MIX.mixed, ...JS_AWAIT_RETURN_SUPER.jsReject,
+      ...JS_DECORATORS.reject, ...DECORATOR_CTX_WORDS.reject, ...OPTIONAL_CHAIN_DIGIT.reject, ...JS_MODULES.reject, ...TRY_STATEMENTS.reject, ...JS_REST_LAST.reject, ...SPREAD_POSITIONS.reject, ...BINDING_REST_PROPERTY.reject, ...CALL_THEN_ARROW.reject, ...JS_FOR_INITIALIZER.reject, ...JS_PATTERN_INITIALIZER.reject, ...RESTRICTED_FORMS.js, ...SWITCH_AND_CHAIN.reject, ...SWITCH_AND_CHAIN.jsReject, ...NUMERIC_FRACTION.reject, ...NUMERIC_FRACTION.jsReject, ...COALESCE_MIX.mixed, ...JS_AWAIT_RETURN_SUPER.jsReject,
       // ... so no parameter list takes a reserved word as a name, `this` included (a `this`
       // parameter is TypeScript's).
       'function f(in) {}', 'function f(if, b) {}', 'x = function (a, while) {};', 'class C { m(in) {} }', 'x = { m(class) {} };',

@@ -414,6 +414,18 @@ if (moves) {
   for (const l of summary()) console.log(l);
 }
 
+// A crash (the interpreter or the checks threw something that is not an input error) is a bug, and
+// recording it makes the gate pass over it (`--write` would): a crash that is not in the committed
+// record fails the gate and refuses `--write`, naming the files. One that left the record is a note.
+const crashRec = (m: Map<string, string>) => [...m].filter(([, c]) => c === 'crash').map(([f]) => f);
+const newCrashes = crashRec(after).filter((f) => before.get(f) !== 'crash'), goneCrashes = crashRec(before).filter((f) => after.get(f) !== 'crash');
+if (goneCrashes.length) console.log(`\nnote: ${goneCrashes.length} crash(es) left the record (${goneCrashes.slice(0, 5).join(', ')}${goneCrashes.length > 5 ? ', …' : ''}); crashes now ${crashes.length}, record ${crashRec(before).length}.`);
+if (newCrashes.length) {
+  console.log(`\n✗ ${newCrashes.length} new crash(es): the record has ${crashRec(before).length}, now ${crashes.length}. A crash is a bug, not a disagreement to record; fix it:`);
+  for (const f of newCrashes) console.log(`  crash: ${f} — ${crashNotes.get(`test/${f}`) ?? crashNotes.get(f)}`);
+  process.exit(1);
+}
+
 if (WRITE) {
   writeFileSync(RECORD, record);
   writeFileSync(DOC, doc);

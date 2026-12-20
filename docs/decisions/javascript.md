@@ -11,7 +11,7 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | rule alternatives | 16 | 2 | 2 | 0 | 12 | 13 |
 | NUD arms | 3 | 0 | 0 | 0 | 3 | 3 |
 | LED connectors | 3 | 3 | 0 | 0 | 0 | 3 |
-| inline choice | 109 | 47 | 0 | 62 | 0 | 54 |
+| inline choice | 109 | 47 | 0 | 62 | 0 | 56 |
 | star | 69 | 68 | 0 | 1 | 0 | 44 |
 | opt | 85 | 55 | 0 | 30 | 0 | 50 |
 | sep | 46 | 7 | 0 | 39 | 0 | 0 |
@@ -372,7 +372,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 ### Binding
 
-- Binding: `alt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident \| Bindi…`: by attempt
+- Binding: `alt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident \| Bindi…`: by attempt; takes a mark: branch 1: it can fail after `BindingPattern`
 - Binding: `opt('=' Expr)`: one token; takes a mark: it can fail after `'='`
 
 ### UsingBinding
@@ -382,7 +382,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 
 ### ForBinding
 
-- ForBinding: `alt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident \| Bindi…`: by attempt
+- ForBinding: `alt(!{'break'\|'case'\|'catch'\|'class'\|…32} Ident \| Bindi…`: by attempt; takes a mark: branch 1: it can fail after `BindingPattern`
 - ForBinding: `opt('=' Expr &{','\|';'})`: one token; takes a mark: it can fail after `'='`
 
 ### Param
