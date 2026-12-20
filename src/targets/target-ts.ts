@@ -326,7 +326,7 @@ ${sig ? `${tsFlagTable('_elThen', lidFlagTable(ids, sig.then))}\n` : ''}`;
   // The rewind to the signature's tagOpen: its position (pos and limit stay the loop's own locals).
   function specRewind(): number {
     const keep = specDone && err === null && specThen;
-    const re = specDone && err === null ? ${shared.elementFn('reach')}(src, specEnd) : n + 1;
+    const re = specDone && err === null ? ${shared.elementFn('reach')}(src, toks, specTok, specEnd) : n + 1;
     if (re > laEnd) laEnd = re;
     if (keep) specUntil = specOff;
     specAt = svPos; specKeep = keep;

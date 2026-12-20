@@ -1173,7 +1173,7 @@ ${inl}    fn spec_step(&mut self, sp: &mut Spec) -> bool {
     // on past one) is the lex's again.
 ${inl}    fn spec_rewind(&mut self, sp: &mut Spec, src: &str, n: usize) -> usize {
         let failed = self.err.is_some(); self.err = sp.sv_err.take();
-        let (la, until) = sp.verdict(src, n, failed, self.la_end, self.spec_until); self.la_end = la; self.spec_until = until;
+        let (la, until) = sp.verdict(src, &self.acc[..], n, failed, self.la_end, self.spec_until); self.la_end = la; self.spec_until = until;
         self.acc.truncate(sp.tok);
         let (pos, nl, kid1, lid1, lid2, ended, angle, close, bang) = sp.sv;
         self.pending_nl = nl; self.kid1 = kid1; self.lid1 = lid1; self.lid2 = lid2; self.el_end_at = ended; self.tag_angle = angle; self.last_close = close; self.last_bang = bang;
@@ -1205,9 +1205,9 @@ impl Spec {
     // What the verdict leaves: the look end (the signature's read past its deciding token) and the
     // position below which no tagOpen is tried again; the decision is kept for the tagOpen.
     #[cold] #[inline(never)]
-    fn verdict(&mut self, src: &str, n: usize, failed: bool, la_end: isize, spec_until: isize) -> (isize, isize) {
+    fn verdict(&mut self, src: &str, acc: &[Tok], n: usize, failed: bool, la_end: isize, spec_until: isize) -> (isize, isize) {
         let keep = self.done && !failed && self.then;
-        let re = if self.done && !failed { ${shared.elementFn('reach')}(src, self.end as isize) } else { n as isize + 1 };
+        let re = if self.done && !failed { ${shared.elementFn('reach')}(src, acc, self.tok as isize, self.end as isize) } else { n as isize + 1 };
         self.at = self.sv.0; self.has_at = true; self.keep = keep; self.done = false;
         (if re > la_end { re } else { la_end }, if keep { self.off as isize } else { spec_until })
     }

@@ -956,7 +956,7 @@ ${refreshFn}\t// Each token the speculation lexes, read at the next loop head (a
 \tspecRewind := func(failed bool) int {
 \t\tkeep := specDone && !failed && specThen
 \t\tre := n + 1
-\t\tif specDone && !failed { re = ${shared.elementFn('reach')}(src, specEnd) }
+\t\tif specDone && !failed { re = ${shared.elementFn('reach')}(src, *acc, specTok, specEnd) }
 \t\tif re > laEnd { laEnd = re }
 \t\tif keep { specUntil = specOff }
 \t\tspecAt = svPos; specKeep = keep

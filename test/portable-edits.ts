@@ -648,7 +648,16 @@ const EDIT_SCENARIOS: Record<string, EditScenario[]> = {
     ...NEST_SCENARIOS,
     ...REFUSED_PIECE_ROWS.typescript!,
   ],
-  typescriptreact: NEST_SCENARIOS,
+  typescriptreact: [
+    ...NEST_SCENARIOS,
+    // An edit far after a type-parameter signature (`<T>(x: T) => x` kept as code, `<b>(x) y</b>` read as an element):
+    // the lexer's decision read the signature's tokens and no further, so the document relexes a window around the
+    // edit. (Every token after the signature was relexed while its recorded reach was the end of the text.)
+    ...['const f = <T>(x: T) => x;\n', 'const g = <b>(x) y</b>;\n'].map((head): EditScenario => {
+      const init = head + 'let a = 1;\nf(a);\n'.repeat(80);
+      return { init, batches: [[[head.length + 688, head.length + 689, '9']]], large: true, maxRelexed: 15 };
+    }),
+  ],
   templatejs: [
     { init: '`a${x}b`;', batches: [[[4, 5, 'y']]] },
     { init: '`a${ {x} }b`;', batches: [[[6, 7, 'y']]] },

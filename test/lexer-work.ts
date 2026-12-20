@@ -24,6 +24,8 @@
 // Per corpus below, the input is one unit repeated SMALL and LARGE times:
 //   • units examined per input unit at LARGE is at most GROWTH × the same at SMALL (0 stays 0);
 //   • every target reports the same token count.
+// And the typescriptreact lexer's type-parameter signatures (TS target, every unit read counted: the
+// section at the end), whose reach was a walk over the rest of the input per signature.
 // Missing go / rustc → logged + skipped.
 //
 //   node test/lexer-work.ts
@@ -263,6 +265,58 @@ for (const [label, cs] of counts) {
 }
 for (const [k, n] of names.entries()) {
   console.log(`  ${n}: ${[...counts].map(([label, cs]) => `${label} ${(cs[2 * k]!.work / cs[2 * k]!.units).toFixed(2)} → ${(cs[2 * k + 1]!.work / cs[2 * k + 1]!.units).toFixed(2)}`).join(', ')} units examined per input unit`);
+}
+
+// ── TSX: a type-parameter signature's reach (TS target) ──
+// The typescriptreact lexer decides `<T>(` (an arrow's type parameters, or an element) by lexing the
+// group ahead and the token after it, and records how far those reads went (lex-family.ts lexElReach).
+// That record walked the text, so k signatures read k times the rest of the input. The walk is one
+// shared function printed in every target; here every unit the TS target reads is counted
+// (charCodeAt and codePointAt too: one unit each), since Go and Rust index bytes, which no twin can
+// count. Same rule: units read per input unit at ×LARGE at most GROWTH × the same at ×SMALL.
+{
+  const tsx = (await import('../typescriptreact.ts')).default;
+  const TSX: Record<string, string> = {
+    'ASCII code (TSX)': 'const value = call("text", 1) + other; // note\n',
+    'type-parameter signatures kept as code (TSX)': 'const f = <T>(x: T) => x;\n',
+    'type-parameter signatures read as elements (TSX)': 'const g = <b>(x) y</b>;\n',
+  };
+  const file = join(dir, 'parser-tsx.ts');
+  writeFileSync(file, emitParser(tsx, tsTarget));
+  const m = await import(file);
+  const S = String.prototype as unknown as Record<string, (...a: unknown[]) => unknown>;
+  const one = (): number => 1;
+  const reads: Record<string, (s: string, a: unknown[], r: unknown) => number> = {
+    charCodeAt: one, codePointAt: one,
+    slice: (_s, _a, r) => (r as string).length,
+    startsWith: (_s, a) => String(a[0]).length,
+    indexOf: (s, a, r) => ((r as number) < 0 ? s.length : (r as number) + String(a[0]).length) - Math.max(0, Number(a[1] ?? 0)),
+  };
+  const exec = RegExp.prototype.exec;
+  const saved = Object.fromEntries(Object.keys(reads).map((k) => [k, S[k]!]));
+  const workOf = (input: string): Count => {
+    let work = 0;
+    RegExp.prototype.exec = function (this: RegExp, s: string) {
+      const from = this.sticky || this.global ? this.lastIndex : 0;
+      const r = exec.call(this, s);
+      work += this.sticky ? Math.min((r ? r[0].length : 0) + 1, s.length - from) : s.length - from;
+      return r;
+    };
+    for (const [k, f] of Object.entries(reads)) {
+      const orig = saved[k]!;
+      S[k] = function (this: string, ...a: unknown[]) { const r = orig.apply(this, a); work += f(String(this), a, r); return r; };
+    }
+    try { return { toks: m.tokenize(input).length, units: input.length, work }; }
+    finally { RegExp.prototype.exec = exec; Object.assign(S, saved); }
+  };
+  for (const [n, unit] of Object.entries(TSX)) {
+    const small = workOf(unit.repeat(SMALL)), large = workOf(unit.repeat(LARGE));
+    const growth = growthOf(small, large);
+    check(`ts: ${n} — units read per input unit do not grow with input size`, growth <= GROWTH,
+      `units read per input unit ${(small.work / small.units).toFixed(2)} at ×${SMALL}, ${(large.work / large.units).toFixed(2)} at ×${LARGE} (×${growth.toFixed(2)})`);
+    check(`ts: ${n} — the tokens are the repetitions'`, large.toks === small.toks * (LARGE / SMALL) && small.work > 0);
+    console.log(`  ${n}: ts ${(small.work / small.units).toFixed(2)} → ${(large.work / large.units).toFixed(2)} units read per input unit`);
+  }
 }
 const summary = [...counts].map(([label, cs]) => {
   const worst = names.map((n, k) => ({ n, g: growthOf(cs[2 * k]!, cs[2 * k + 1]!) })).sort((a, b) => b.g - a.g)[0]!;

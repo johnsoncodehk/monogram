@@ -1314,25 +1314,28 @@ function elementFns(ir: ParserIR, e: ElementPlan, b: LexScan): Fn[] {
     fns.push({ name: EL_RAW_FN, doc: 'The raw body after an open tag named s[a, b) that ended at p: (end, kid, look), kid 0 when it has none.', params: [{ name: 's', ty: 'str' }, { name: 'a', ty: 'int' }, { name: 'b', ty: 'int' }, { name: 'p', ty: 'int' }, { name: 'look0', ty: 'int' }], ret: ['int', 'int', 'int'], body });
   }
   if (e.signature) {
-    // A signature decided by the token ending at q was read through q + 1, and further by any
-    // read that passes q: through the units such a read can pass (LookPlan.reach), and the first
-    // unit it cannot, inclusive.
-    const reach = lexLookPlan(ir).reach;
-    const ascii = reach.filter(([a]) => a <= 127).map(([a, z]): CodeRange => [a, Math.min(127, z)]);
-    const wide = reach.some(([, z]) => z >= 128);
+    // A signature is decided by the tokens the speculation lexed, toks[from..], the last of them
+    // (the deciding token) ending at q: the decision read through q + 1, and each of those tokens
+    // as far as its lexer read to decide it, which can pass its end + 1 only where the look plan
+    // notes such a read (a failed attempt before it, its own over-read): the relex family's
+    // relexReadTo, the read its anchor rule asks of every token. The reach feeds only a windowed
+    // relex (relexDepth); without one nothing reads it, and q + 1 is printed alone.
+    const plan = lexLookPlan(ir);
+    const long = relexMode(ir).window && (plan.arms.length > 0 || plan.over.length > 0);
+    const tk = (f: 'off' | 'end' | 'kid'): Expr => ({ k: 'tokInt', t: { k: 'at', list: x('toks'), i: x('i') }, f });
+    if (long) fns.push({ name: 'relexReadTo', doc: '', params: [{ name: 'text', ty: 'str' }, { name: 'off', ty: 'int' }, { name: 'end', ty: 'int' }, { name: 'kid', ty: 'int' }], ret: ['int'], body: [], extern: true });
     fns.push({
       name: EL_REACH_FN,
-      doc: 'Where the reads that decided a type-parameter signature at the token ending at q end (exclusive).',
-      params: [{ name: 's', ty: 'str' }, { name: 'q', ty: 'int' }],
+      doc: 'Where the reads that decided a type-parameter signature end (exclusive): the tokens its speculation lexed are\ntoks[from..], the last ending at q.',
+      params: [{ name: long ? 's' : '_s', ty: 'str' }, { name: long ? 'toks' : '_toks', ty: 'toks' }, { name: long ? 'from' : '_from', ty: 'int' }, { name: 'q', ty: 'int' }],
       ret: ['int'],
       body: [
-        let_('r', 'q'),
-        while_(lt('r', len('s')), [
-          let_('c', code('r')),
-          if_(not(any([inRanges('c', ascii), ...(wide ? [ge('c', I(128))] : [])])), [BREAK]),
-          set('r', add('r', I(1))),
-        ]),
-        ret(add('r', I(1))),
+        let_('r', add('q', I(1))),
+        ...(long ? [{ k: 'for', v: 'i', from: x('from'), to: len('toks'), body: [
+          let_('e', { k: 'call', fn: 'relexReadTo', args: [x('s'), tk('off'), tk('end'), tk('kid')] }),
+          if_(gt('e', 'r'), [set('r', 'e')]),
+        ] } as Stmt] : []),
+        ret('r'),
       ],
     });
   }
