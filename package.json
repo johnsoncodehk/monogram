@@ -58,7 +58,7 @@
     "@vscode/tree-sitter-wasm": "^0.3.1",
     "acorn": "^8.16.0",
     "parse5": "^8.0.1",
-    "tree-sitter-cli": "^0.26.9",
+    "tree-sitter-cli": "^0.27.3",
     "tsc-oracle": "npm:typescript@5.9.3",
     "typescript": "^7.0.2",
     "vscode-onigmo": "^2.0.1",
