@@ -547,9 +547,11 @@ export type PrattRule = {
   nudCut?: Array<{ arm: number; keys?: string[]; run?: Extract<Step, { t: 'seq' }> }>;
   nudCappedGuard: Guard[];                            // parallel to nudCapped: when each capped seq is a candidate (see Guard)
   // requireAssignTarget: the operand (prefix) / left operand (binary, postfix) must have FORM_TARGET,
-  // else the whole Pratt call fails; noUnaryLhs: the left operand must not have FORM_UNARY.
+  // else the whole Pratt call fails; noUnaryLhs: the left operand must not have FORM_UNARY;
+  // operandsAt: neither operand may have FORM_SKIP, the form of a node a `skipped` operator builds
+  // (grammar-analysis.ts Ladder.operandsAtOps / skipOps).
   prefix: Array<{ op: string; rbp: number; requireAssignTarget: boolean; form: AssignForm; when?: { mask: number; val: number }; cap?: number }>;   // when: a gated operator (an operator only where the word passes); cap: its level cap (grammar-analysis levelCaps: an operand only while minBp < cap)  // NUD: prefix op then operand at rbp; form = the node's
-  binary: Array<{ op: string; lbp: number; rbp: number; requireAssignTarget: boolean; noUnaryLhs: boolean; assignTargetCtx?: true; needCtx?: number; accLeft?: number }>;   // assignTargetCtx: a assignTargetOps operator (it can fail the call after the NUD, as requireAssignTarget does)   // needCtx: assignTargetOps: the pass bit the left operand must have; accLeft: the pass bits the node takes from its left operand (assign-targets.ts)  // LED: infix op, bind iff lbp > minBp, rhs at rbp
+  binary: Array<{ op: string; lbp: number; rbp: number; requireAssignTarget: boolean; noUnaryLhs: boolean; operandsAt?: true; skipped?: true; assignTargetCtx?: true; needCtx?: number; accLeft?: number }>;   // assignTargetCtx: a assignTargetOps operator (it can fail the call after the NUD, as requireAssignTarget does)   // needCtx: assignTargetOps: the pass bit the left operand must have; accLeft: the pass bits the node takes from its left operand (assign-targets.ts)  // LED: infix op, bind iff lbp > minBp, rhs at rbp
   leds: Bracket[];                                    // LED: mixfix continuation (call/member/index), tried before operators
   ledNames: string[];                                 // parallel to leds: each arm's name
   ledLeftNames: string[];                             // parallel to leds: the name of its left operand (the self `$`; derived: `left`)
@@ -606,6 +608,10 @@ export type PrattRule = {
 // construct that builds it: an operator node is not a target, a prefix-unary one (`-x`, not
 // `++x`) is also refused as a noUnaryLhs left operand; every other node is a target.
 export const FORM_TARGET = 0, FORM_NOT_TARGET = 1, FORM_UNARY = 2;
+// The fourth low value: a node a skipped operator built (PrattRule.binary `skipped`; api.ts
+// operandsAt): not a target, not unary, and neither operand of an operandsAt operator. Only a rule
+// with an operandsAt operator writes or reads it (prattForms `opAt`).
+export const FORM_SKIP = 3;
 export type AssignForm = typeof FORM_TARGET | typeof FORM_NOT_TARGET | typeof FORM_UNARY;
 // A grammar that declares target contexts (Grammar.assignTargets; assign-targets.ts) widens the form
 // to a BITMASK, one byte in every target: FORM_LOW masks today's meaning above; context i has a
@@ -2004,13 +2010,13 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   // when no operator of it can fail the call after its NUD matched: a NUD that matches nothing
   // leaves the state as it found it (each arm's frame or commit undoes itself), a led or a binary
   // operand that fails is undone by its own block and ends the loop, so the call's only failure
-  // after its NUD is an operator whose operand must be a target (requireAssignTarget / noUnaryLhs / a
-  // assignTargetOps operator's declared context: a
+  // after its NUD is an operator whose operand must be a target (requireAssignTarget / noUnaryLhs /
+  // operandsAt, which returns at its operator for either operand / a assignTargetOps operator's declared context: a
   // binary or postfix operator returns with the left operand built; a prefix one in the NUD frame
   // returns with the best so far built). Not clean: such a Pratt rule's call, and any list whose
   // later step can fail after an earlier one consumed.
   const zeroWidth = (s: Step): boolean => s.t === 'ahead' || s.t === 'aheadCtx' || s.t === 'sameLine' || s.t === 'adjacent' || s.t === 'when' || s.t === 'assignTarget' || s.t === 'look' || s.t === 'mkTest' || s.t === 'follow' || s.t === 'cut';
-  const cleanRules = new Set(rules.filter((r) => r.kind === 'rd' || (!r.binary.some((b) => b.requireAssignTarget || b.noUnaryLhs || b.assignTargetCtx) && !r.postfix.some((o) => o.requireAssignTarget) && !r.prefix.some((o) => o.requireAssignTarget))).map((r) => r.name));
+  const cleanRules = new Set(rules.filter((r) => r.kind === 'rd' || (!r.binary.some((b) => b.requireAssignTarget || b.noUnaryLhs || b.operandsAt || b.assignTargetCtx) && !r.postfix.some((o) => o.requireAssignTarget) && !r.prefix.some((o) => o.requireAssignTarget))).map((r) => r.name));
   const failsClean = (s: Step): boolean => {
     switch (s.t) {
       case 'lit': case 'tok': case 'altlit': case 'alt': case 'star': case 'opt': case 'sep': return true;
@@ -2061,7 +2067,7 @@ function buildIR(grammar: Grammar, facts: PortableFacts): ParserIR {
   for (const r of rules) {
     if (r.kind !== 'pratt' || cleanRules.has(r.name)) continue;
     const d = concrete.first1({ type: 'ref', name: r.name });
-    for (const o of [...r.binary.filter((b) => b.requireAssignTarget || b.noUnaryLhs), ...r.postfix.filter((x) => x.requireAssignTarget)]) d.add(gtComps.includes(o.op) ? o.op[0]! : o.op);
+    for (const o of [...r.binary.filter((b) => b.requireAssignTarget || b.noUnaryLhs || b.operandsAt), ...r.postfix.filter((x) => x.requireAssignTarget)]) d.add(gtComps.includes(o.op) ? o.op[0]! : o.op);
     dirtyAt.set(r.name, d);
   }
   const refusesAll = (next: Step | undefined, d: Set<string>): boolean => {
@@ -3978,7 +3984,7 @@ function buildPratt(
     ? [...L.prefixOps.entries()].filter(([, info]) => info.capBp === undefined).map(([op, info]) => ({ op, rbp: info.rbp, requireAssignTarget: !!info.requireAssignTarget, form: (L.postfixOpValues.has(op) ? FORM_NOT_TARGET : FORM_UNARY) as AssignForm, ...(info.when ? { when: info.when } : {}), ...(lvCaps?.prefix.has(op) ? { cap: lvCaps.prefix.get(op)! } : {}) }))
     : [];
   const binary = sawBinary
-    ? [...L.opTable.entries()].filter(([, info]) => info.position === 'infix').map(([op, info]) => ({ op, lbp: info.lbp, rbp: info.rbp, requireAssignTarget: !!info.requireAssignTarget, noUnaryLhs: L.noUnaryLhsOps.has(op), ...(info.assignTargetCtx !== undefined ? { assignTargetCtx: true as const } : {}) }))
+    ? [...L.opTable.entries()].filter(([, info]) => info.position === 'infix').map(([op, info]) => ({ op, lbp: info.lbp, rbp: info.rbp, requireAssignTarget: !!info.requireAssignTarget, noUnaryLhs: L.noUnaryLhsOps.has(op), ...(L.operandsAtOps.has(op) ? { operandsAt: true as const } : {}), ...(L.skipOps.has(op) ? { skipped: true as const } : {}), ...(info.assignTargetCtx !== undefined ? { assignTargetCtx: true as const } : {}) }))
     : [];
   const postfix = sawPostfix
     ? [...L.opTable.entries()].filter(([, info]) => info.position === 'postfix').map(([op, info]) => ({ op, lbp: info.lbp, requireAssignTarget: !!info.requireAssignTarget }))
@@ -4216,6 +4222,8 @@ export function lidOf(plan: LexIdPlan, text: string): number {
 /** The grammar has a commit point (PrattRule.nudCut): recovery's Pratt records carry the P_CUT section. */
 export const hasNudCuts = (ir: Pick<ParserIR, 'rules'>): boolean => ir.rules.some((r) => r.kind === 'pratt' && r.nudCut !== undefined);
 /** A prefix operator has a level cap (PrattRule.prefix cap): every recovery prefix row carries one. */
+/** The grammar has an operandsAt operator (PrattRule.binary): its recovery rows carry the opAt / skip cells. */
+export const hasOperandsAt = (ir: Pick<ParserIR, 'rules'>): boolean => ir.rules.some((r) => r.kind === 'pratt' && r.binary.some((b) => b.operandsAt));
 export const hasPrefixCaps = (ir: Pick<ParserIR, 'rules'>): boolean => ir.rules.some((r) => r.kind === 'pratt' && r.prefix.some((p) => p.cap !== undefined));
 export const hasCappedSeq = (ir: Pick<ParserIR, 'rules'>): boolean => ir.rules.some((r) => r.kind === 'pratt' && r.nudOrder.some((a) => a.kind === 'seq' && a.capBp !== undefined));
 /** NUD arm i's (PrattRule.nudOrder) form without declared contexts: FORM_UNARY for a prefix-shaped
@@ -4246,7 +4254,7 @@ export type PrattOpTables = {
   // beyond tgt / noUnary and its node's form is a constant, so the printers' tables keep their
   // four columns and the LED loop reads `left` only behind the table's one test bit
   // (binTestsLeft), through a switch on the few operators that have it (binLeftOps).
-  bin: Array<{ lid: number; lbp: number; rbp: number; tgt: boolean; noUnary: boolean; lv: boolean; left?: { ctx: number; acc: number } }>;   // lv: its right operand is a counted site (binRhsCounted)
+  bin: Array<{ lid: number; lbp: number; rbp: number; tgt: boolean; noUnary: boolean; opAt: boolean; skip: boolean; lv: boolean; left?: { ctx: number; acc: number } }>;   // lv: its right operand is a counted site (binRhsCounted); opAt / skip: PrattRule.binary operandsAt / skipped
   pre: Array<{ lid: number; rbp: number; tgt: boolean; form: number; when?: { mask: number; val: number }; cap?: number }>;   // when: a gated operator (PrattRule.prefix); cap: its level cap
   post: Array<{ lid: number; lbp: number; tgt: boolean }>;
 };
@@ -4267,7 +4275,7 @@ export function prattOpTables(r: PrattRule, plan: LexIdPlan): PrattOpTables {
   };
   return {
     size: plan.lids.length,
-    bin: keyed('binary', r.binary, (b, lid) => ({ lid, lbp: b.lbp, rbp: b.rbp, tgt: b.requireAssignTarget, noUnary: b.noUnaryLhs, lv: binRhsCounted(r, b), ...(r.binForm && (b.needCtx || b.accLeft) ? { left: { ctx: b.needCtx ?? 0, acc: b.accLeft ?? 0 } } : {}) })),
+    bin: keyed('binary', r.binary, (b, lid) => ({ lid, lbp: b.lbp, rbp: b.rbp, tgt: b.requireAssignTarget, noUnary: b.noUnaryLhs, opAt: !!b.operandsAt, skip: !!b.skipped, lv: binRhsCounted(r, b), ...(r.binForm && (b.needCtx || b.accLeft) ? { left: { ctx: b.needCtx ?? 0, acc: b.accLeft ?? 0 } } : {}) })),
     pre: keyed('prefix', r.prefix, (p, lid) => ({ lid, rbp: p.rbp, tgt: p.requireAssignTarget, form: p.form | (r.preLeaf ?? 0), ...(p.when ? { when: p.when } : {}), ...(p.cap !== undefined ? { cap: p.cap } : {}) })),
     post: keyed('postfix', r.postfix, (p, lid) => ({ lid, lbp: p.lbp, tgt: p.requireAssignTarget })),
   };
@@ -4287,10 +4295,12 @@ export function prattOpTables(r: PrattRule, plan: LexIdPlan): PrattOpTables {
  *  same `plbp > min_bp` test), 18 the binary test bit (binTestsLeft), 19 noUnaryLhs, 20 the postfix
  *  requireAssignTarget, 21 a composite lead (the lid a composite operator such as `>>` begins with: the
  *  operator read extends it), 22 the binary right operand is a counted site of the nesting limit
- *  (binRhsCounted), 23-26 free (a lane adds a per-operator flag here), 27-31 the led
+ *  (binRhsCounted), 23 operandsAt (the operator fails on an operand of FORM_SKIP), 24 skipped (its node's
+ *  form is FORM_SKIP: `(row >>> 23) & 2` is the bit to OR into FORM_NOT_TARGET), 25-26 free (a lane
+ *  adds a per-operator flag here), 27-31 the led
  *  group's dense index (1..k in the rule's group order, 0: no led starts with the lid): the led
  *  switch is `row >> 27`, cases 1..k, so its lowering is a dense jump table whatever the lids. */
-export const OP_ROW = { bpMask: 0x3f, rbpShift: 6, postShift: 12, test: 1 << 18, noUnary: 1 << 19, postTgt: 1 << 20, lead: 1 << 21, lv: 1 << 22, ledShift: 27, ledMax: 31 } as const;
+export const OP_ROW = { bpMask: 0x3f, rbpShift: 6, postShift: 12, test: 1 << 18, noUnary: 1 << 19, postTgt: 1 << 20, lead: 1 << 21, lv: 1 << 22, opAt: 1 << 23, skip: 1 << 24, skipShift: 23, ledShift: 27, ledMax: 31 } as const;
 export type PrattOpRow = { size: number; rows: number[]; ledIdx: Map<number, number> };
 export function prattOpRow(r: PrattRule, plan: LexIdPlan): PrattOpRow {
   const ops = prattOpTables(r, plan);
@@ -4300,7 +4310,7 @@ export function prattOpRow(r: PrattRule, plan: LexIdPlan): PrattOpRow {
   const fits = (bp: number) => bp >= 0 && bp <= OP_ROW.bpMask;
   for (const b of ops.bin) {
     if (b.lbp < 1 || !fits(b.lbp) || !fits(b.rbp)) throw new Error(`portable: ${r.name}: binary lid ${b.lid}: binding powers ${b.lbp}/${b.rbp} do not fit the operator row (1..${OP_ROW.bpMask})`);
-    rows[b.lid] |= b.lbp | (b.rbp << OP_ROW.rbpShift) | (binTestsLeft(b) ? OP_ROW.test : 0) | (b.noUnary ? OP_ROW.noUnary : 0) | (b.lv ? OP_ROW.lv : 0);
+    rows[b.lid] |= b.lbp | (b.rbp << OP_ROW.rbpShift) | (binTestsLeft(b) ? OP_ROW.test : 0) | (b.noUnary ? OP_ROW.noUnary : 0) | (b.opAt ? OP_ROW.opAt : 0) | (b.skip ? OP_ROW.skip : 0) | (b.lv ? OP_ROW.lv : 0);
   }
   for (const p of ops.post) {
     if (p.lbp < 1 || !fits(p.lbp)) throw new Error(`portable: ${r.name}: postfix lid ${p.lid}: lbp ${p.lbp} does not fit the operator row (1..${OP_ROW.bpMask})`);
@@ -4346,6 +4356,9 @@ export type PrattForms = {
   leftOps: Array<{ lid: number; ctx: number; acc: number }>; keep: PrattForms['leftOps'];   // keep: those whose node takes pass bits from the left operand
   dem: number[]; demForm: number; defer: number;         // DemandIR: 1 | assigned; the twin number's mask
   test: 'left' | 'demand' | 'low'; bin: 'leaf' | 'demand' | 'one'; binLeaf: number; lid: boolean;
+  // the rule has an operandsAt operator (OP_ROW.opAt): the binary path tests both operands for FORM_SKIP
+  // and a binary node's form takes the row's skip bit (FORM_NOT_TARGET | 2); without one, neither is printed
+  opAt: boolean;
 };
 export function prattForms(r: PrattRule, ir: Pick<ParserIR, 'tpl' | 'assignTargets'>, ids: LexIdPlan): PrattForms {
   const postTok = (kid: number) => {
@@ -4361,6 +4374,7 @@ export function prattForms(r: PrattRule, ir: Pick<ParserIR, 'tpl' | 'assignTarge
     bin: r.binForm ? 'leaf' : dem.length ? 'demand' : 'one',
     binLeaf: 1 | (r.binForm?.leaf ?? 0),
     lid: leftOps.length > 0 || dem.length > 0,
+    opAt: r.binary.some((b) => b.operandsAt),
   };
 }
 
@@ -4851,6 +4865,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   const measure = measureOn(ir), memo = new Set(ir.memo ?? []);
   const cappedSeq = hasCappedSeq(ir);   // REC_N_SEQ entries carry their cap (recovery-family riNudOf)
   const preCaps = hasPrefixCaps(ir);    // prefix rows carry their level cap (-1: none)
+  const opAt = hasOperandsAt(ir);       // binary rows carry operandsAt and skipped
   const cuts = hasNudCuts(ir);          // Pratt records carry the P_CUT section (recovery-family riNudOf)
   const unaryNud = hasUnaryNud(ir);     // REC_N_BRACKET / REC_N_SEQ entries carry their form (likewise)
   const rid = (name: string) => ruleIdOf(ar, name);
@@ -4967,7 +4982,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
   //                              the others as the native walk tries it: TOK kid isTemplateToken | BRACKET
   //                              firstLid steps closesTail capsFromTail closeLid(-1: not bounded) | SEQ guard steps closesTail capsFromTail | CAPPED
   //                              guard steps capBp | PREFIX
-  //   nPre (lid rbp requireAssignTarget form mask val cap?)*  (cap with hasPrefixCaps)  nBin (lid lbp rbp requireAssignTarget noUnaryLhs)*
+  //   nPre (lid rbp requireAssignTarget form mask val cap?)*  (cap with hasPrefixCaps)  nBin (lid lbp rbp requireAssignTarget noUnaryLhs lv (operandsAt nodeForm)?)*  (with hasOperandsAt)
   //   nPost (lid lbp requireAssignTarget)*
   //   nLed (firstLid steps lbp sameLine accessTail closesTail capsFromTail form notLeftLeaf rebind nSupp set*)*
   //                              lbp -1: none; notLeftLeaf -1 or [n lid*]; rebind: the L2 lid of
@@ -4999,7 +5014,7 @@ export function recoveryTables(ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan): R
     const sections: Cell[][] = [
       [arms.length, ...arms.flat()],
       [ops.pre.length, ...ops.pre.flatMap((p) => [p.lid, p.rbp, p.tgt ? 1 : 0, p.form, p.when?.mask ?? 0, p.when?.val ?? 0, ...(preCaps ? [p.cap ?? -1] : [])])],
-      [ops.bin.length, ...ops.bin.flatMap((b) => [b.lid, b.lbp, b.rbp, b.tgt ? 1 : 0, b.noUnary ? 1 : 0, b.lv ? 1 : 0])],
+      [ops.bin.length, ...ops.bin.flatMap((b) => [b.lid, b.lbp, b.rbp, b.tgt ? 1 : 0, b.noUnary ? 1 : 0, b.lv ? 1 : 0, ...(opAt ? [b.opAt ? 1 : 0, b.skip ? FORM_SKIP : FORM_NOT_TARGET] : [])])],
       [ops.post.length, ...ops.post.flatMap((p) => [p.lid, p.lbp, p.tgt ? 1 : 0])],
       [leds.length, ...leds.flat()],
       [r.postfixToks.length, ...r.postfixToks.map((k) => kidOf(ids, k))],

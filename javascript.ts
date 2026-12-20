@@ -26,7 +26,7 @@
 
 import {
   token, rule, defineGrammar,
-  left, right, none, noUnaryLhs, lhsAssignTarget, prefixAssignTarget, postfixAssignTarget,
+  left, right, none, noUnaryLhs, operandsAt, lhsAssignTarget, prefixAssignTarget, postfixAssignTarget,
   op, prefix, postfix, sameLine,
   sep, opt, many, many1, alt, not, capExpr, aboveLevel, treeSitterRelax, arm, field,
   ctx, when, cooked,
@@ -459,17 +459,19 @@ export const jsLedPrecs = [
   { connector: 'instanceof', sameAs: '<', chainRhs: true },
 ];
 
-// The ladder, with the `await` operator as each grammar reads it: JavaScript's is gated (jsPrec),
-// TypeScript's is tsc's parser's, an operator everywhere (ecmaPrec; the checker reports it outside
-// an async function).
-const ecmaPrecWith = (awaitOp: string | ReturnType<typeof when>) => [
+// The ladder, with the `await` operator and the `??` level as each grammar reads them: JavaScript's
+// `await` is gated (jsPrec), TypeScript's is tsc's parser's, an operator everywhere (ecmaPrec; the
+// checker reports it outside an async function). JavaScript's `??` reads its operands at the `|`
+// level (13.13 `CoalesceExpressionHead ?? BitwiseORExpression`): `a ?? b || c` and `a && b ?? c`
+// have no parse; tsc's parser reads `??` below `||` with any operand (its checker reports TS5076).
+const ecmaPrecWith = (awaitOp: string | ReturnType<typeof when>, coalesce: ReturnType<typeof left>) => [
   // Assignment operators require a LeftHandSideExpression target (ECMAScript
   // AssignmentTargetType): `-x = 1`, `++x = 1`, `x++ = 1` are syntax errors; `x = 1`,
   // `x.y = 1`, `(x++) = 1` (a parenthesized cover) are fine. The logical assignments are three more
   // AssignmentExpression arms (13.15 `LeftHandSideExpression &&= AssignmentExpression`, `||=`, `??=`):
   // one level, so each operator's right operand is a full AssignmentExpression (`c ||= a = b`).
   right(lhsAssignTarget('=', '+=', '-=', '*=', '/=', '%=', '**=', '<<=', '>>=', '>>>=', '&=', '|=', '^=', '??=', '||=', '&&=')),
-  left('??'),
+  coalesce,
   left('||'),
   left('&&'),
   left('|'),
@@ -494,7 +496,7 @@ const ecmaPrecWith = (awaitOp: string | ReturnType<typeof when>) => [
   // by the grammar's own slot types: prefix operand = UnaryExpression, postfix operand = LHS.)
   left(postfixAssignTarget('++', '--')),
 ];
-export const ecmaPrec = ecmaPrecWith('await');
+export const ecmaPrec = ecmaPrecWith('await', left('??'));
 
 // OptionalChainingPunctuator :: `?.` [lookahead ∉ DecimalDigit] (ECMAScript 12.7; tsc's scanner reads
 // `?.` only where no digit follows): `a ?.5 : b` is the conditional `?` and the number `.5`.
@@ -502,7 +504,7 @@ export const ecmaPunctNotBefore = { '?.': range('0', '9') };
 // `await` is the operator (AwaitExpression) only where [+Await] holds; elsewhere it is an
 // IdentifierReference (`await(x)` in a script is a call). `~syncFn` and not `+await`: the top
 // level reads both goals until the goals land (grammar-utils.ts CTX_PARAMS, a transition).
-const jsPrec = ecmaPrecWith(when('~syncFn', 'await'));
+const jsPrec = ecmaPrecWith(when('~syncFn', 'await'), left(operandsAt('|', '??')));
 
 // ── Decorators ──
 // Stage-3 / JS-real decorators: `@dec` and `@dec(args)`. The TS-only

@@ -635,15 +635,18 @@ export function engine(ir: ParserIR, mut: Mutation = null, obs: Observer = {}) {
       const [opLid, opN] = !GT_LEADS.has(t.lid) ? [t.lid, 1] : gtOp(pos);
       const b = bin.get(r)!.get(opLid);
       if (b === undefined || b.lbp <= minBp) break;
-      if ((b.requireAssignTarget && fm !== 0) || (b.noUnaryLhs && fm === 2)) return null;
+      // an operandsAt operator takes no operand of FORM_SKIP (3), the node of a skipped operator
+      if ((b.requireAssignTarget && fm !== 0) || (b.noUnaryLhs && fm === 2) || (b.operandsAt && fm === 3)) return null;
       const ledSave = pos, sb = scratch.length; scratch.push(left.h);
       pushLeaf(TT_OPERATOR, pos); if (opN > 1) opEnd.set(pos, toks[pos + opN - 1]!.end); pos += opN;
       const rhs = prattBp(r, b.rbp);
       if (rhs === null) { pos = ledSave; scratch.length = sb; break; }
+      if (b.operandsAt && form === 3) { pos = ledSave; scratch.length = sb; return null; }
       scratch.push(rhs.h);
       left = finish(rid, sb);
-      if (capped) { form = 1; return left; }   // a capped right operand caps this node (PrattLowering.binary)
-      fm = 1; tailClosed = true;
+      const nf = b.skipped ? 3 : 1;
+      if (capped) { form = nf; return left; }   // a capped right operand caps this node (PrattLowering.binary)
+      fm = nf; tailClosed = true;
     }
     capped = false;   // a sub-parse's capped flag is not this node's (PrattLowering.bpClose)
     form = fm;

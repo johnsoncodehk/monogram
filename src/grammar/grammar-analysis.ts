@@ -401,6 +401,11 @@ export interface Ladder {
   opTable: Map<string, OpInfo>;          // infix and postfix MARKER operators (`[$, op, $]`, `[$, postfix]`)
   prefixOps: Map<string, OpInfo>;        // prefix marker operators (`[prefix, $]`)
   noUnaryLhsOps: Set<string>;            // infix ops whose left operand may not be a bare unary-prefix expression (`**`)
+  // An operandsAt declaration (PrecOperator.operandsAt): the infix ops whose operands are read at a
+  // tighter level, and the ops of the levels between theirs and that one: a node a skipped op builds
+  // is no operand of an operandsAt op (`a ?? b || c`). Empty without one.
+  operandsAtOps: Set<string>;
+  skipOps: Set<string>;
   postfixOpValues: Set<string>;
   requireAssignTargetOps: Set<string>;   // ops whose operand must be an assignment target (PrecOperator.requireAssignTarget)
   // Alternative-form LEDs (`[$, connector, …]`): the led binds only where lbp > minBp; a non-null
@@ -417,7 +422,7 @@ export interface Ladder {
 }
 
 function finishLadder(levels: number, opTable: Map<string, OpInfo>, prefixOps: Map<string, OpInfo>, noUnaryLhsOps: Set<string>, postfixOpValues: Set<string>, requireAssignTargetOps: Set<string>,
-  ledPrecByConnector: Ladder['ledPrecByConnector'], nudOperandBp: Ladder['nudOperandBp']): Ladder {
+  ledPrecByConnector: Ladder['ledPrecByConnector'], nudOperandBp: Ladder['nudOperandBp'], operandsAtOps = new Set<string>(), skipOps = new Set<string>()): Ladder {
   // Alternative-form binary connectors (`?`, `in`, `as`, …: the MIDDLE child of a ledPrec LED) —
   // a node with one at child[1] is not a LeftHandSideExpression, so not an assignment target
   // (`a in b = c`). Ladder INFIX ops are recognized by their operator-tagged leaf instead: the
@@ -435,7 +440,7 @@ function finishLadder(levels: number, opTable: Map<string, OpInfo>, prefixOps: M
   };
   const nudCapOf = (nud: RuleExpr): number | null =>
     nud.type === 'group' && nud.capBelow !== undefined ? connectorLbp(nud.capBelow) : null;
-  return { opTable, prefixOps, noUnaryLhsOps, postfixOpValues, requireAssignTargetOps, ledPrecByConnector, nudOperandBp, binaryConnectors, connectorLbp, nudCapOf, maxBp: (levels + 1) * 2 };
+  return { opTable, prefixOps, noUnaryLhsOps, operandsAtOps, skipOps, postfixOpValues, requireAssignTargetOps, ledPrecByConnector, nudOperandBp, binaryConnectors, connectorLbp, nudCapOf, maxBp: (levels + 1) * 2 };
 }
 
 /** The grammar's ladder: marker operators by level, and the ledPrec entries anchored to them. */
@@ -483,7 +488,35 @@ function buildGrammarLadder(grammar: Grammar): Ladder {
     ledPrecByConnector.set(lp.connector, { lbp, rhsBp: lp.chainRhs ? lbp : null });
   }
 
-  return finishLadder(grammar.precs.length, opTable, prefixOps, noUnaryLhsOps, postfixOpValues, requireAssignTargetOps, ledPrecByConnector, new Map());
+  const { operandsAtOps, skipOps } = operandsAtOf(grammar, ledPrecByConnector);
+  return finishLadder(grammar.precs.length, opTable, prefixOps, noUnaryLhsOps, postfixOpValues, requireAssignTargetOps, ledPrecByConnector, new Map(), operandsAtOps, skipOps);
+}
+
+/** The grammar ladder's operandsAt declaration (api.ts operandsAt): its operators, and the operators
+ *  of the levels strictly between their level and the operand level (`??` at `|`: `||`, `&&`). A
+ *  node such an operator builds carries one mark (the engines' form FORM_SKIP), so a ladder holds one
+ *  declaration: one level, one operand level. Every operator between is a binary one and no
+ *  alternative-form led binds between: each node built there is an operator node the engines mark. */
+function operandsAtOf(grammar: Grammar, ledPrecs: Ladder['ledPrecByConnector']): { operandsAtOps: Set<string>; skipOps: Set<string> } {
+  const operandsAtOps = new Set<string>(), skipOps = new Set<string>();
+  const decl = grammar.precs.flatMap((level, i) => level.operators.filter((o) => o.operandsAt !== undefined).map((o) => ({ i, op: o.value, at: o.operandsAt! })));
+  if (decl.length === 0) return { operandsAtOps, skipOps };
+  const { i, at } = decl[0]!;
+  const other = decl.find((d) => d.i !== i || d.at !== at);
+  if (other) throw new Error(`operandsAt: one declaration per ladder; ${JSON.stringify(decl[0]!.op)} reads its operands at ${JSON.stringify(at)}, ${JSON.stringify(other.op)} at ${JSON.stringify(other.at)}`);
+  const j = grammar.precs.findIndex((level) => level.operators.some((o) => o.value === at && o.position === 'infix'));
+  if (j < 0) throw new Error(`operandsAt(${JSON.stringify(at)}): not an infix operator of the ladder`);
+  if (j <= i + 1) throw new Error(`operandsAt(${JSON.stringify(at)}, ${JSON.stringify(decl[0]!.op)}): the operand level must be tighter than the operators' own with a level between (no operator would be refused)`);
+  for (let k = i + 1; k < j; k++) {
+    for (const o of grammar.precs[k]!.operators) {
+      if (o.position !== 'infix') throw new Error(`operandsAt(${JSON.stringify(at)}): the ${o.position} operator ${JSON.stringify(o.value)} stands between; only binary operators may`);
+      skipOps.add(o.value);
+    }
+  }
+  const lo = (i + 1) * 2, hi = (j + 1) * 2;
+  for (const [c, lp] of ledPrecs) if (lp.lbp > lo && lp.lbp < hi) throw new Error(`operandsAt(${JSON.stringify(at)}): the led ${JSON.stringify(c)} binds between the operators' level and the operand level`);
+  for (const d of decl) operandsAtOps.add(d.op);
+  return { operandsAtOps, skipOps };
 }
 
 /** A rule's own ladder (RuleDecl.prec): its levels name CONNECTORS, the first literal of a NUD arm

@@ -153,6 +153,7 @@ interface PostfixSlot {
 interface PrefixOps { readonly __kind: 'prefix-ops'; ops: (string | WhenNode)[]; requireAssignTarget?: boolean; capped?: boolean }
 interface PostfixOps { readonly __kind: 'postfix-ops'; ops: string[]; requireAssignTarget?: boolean }
 interface NoUnaryLhsOps { readonly __kind: 'no-unary-lhs-ops'; ops: string[] }
+interface OperandsAtOps { readonly __kind: 'operands-at-ops'; ops: string[]; level: string }
 interface LhsAssignTargetOps { readonly __kind: 'lhs-assign-target-ops'; ops: string[]; ctx?: string }
 
 type Marker = OpMarker | PrefixSlot | PostfixSlot | SameLineMarker | AdjacentMarker | NoCommentMarker | NoMultilineFlowMarker | NotLeftLeafMarker | AssignTargetMarker;
@@ -221,6 +222,17 @@ export const postfix: PostfixSlot = Object.assign(
 // and `++x ** y` are fine. A general, declarable property — Python, by contrast,
 // allows `-x ** y` and would not use this. The engine enforces it generically.
 export const noUnaryLhs = (...ops: string[]): NoUnaryLhsOps => ({ __kind: 'no-unary-lhs-ops' as const, ops });
+
+// Infix operators whose OPERANDS are expressions of the level of the operator `level` (a tighter
+// level), as a grammar production names its operand: the operators of the levels between theirs and
+// that one are unordered with them, so a node one of those builds is neither operand of these.
+// ECMAScript's `CoalesceExpression : CoalesceExpressionHead ?? BitwiseORExpression` is
+// `left(operandsAt('|', '??'))` below `||` and `&&`: `a ?? b || c`, `a || b ?? c` and `a && b ?? c`
+// have no parse; `a ?? b ?? c` (a `??` node is its own level's: the associativity decides), `a ?? b | c`
+// and the parenthesized `(a || b) ?? c` do. Without it the ladder's order decides, as for TypeScript
+// (tsc's parser reads `a ?? b || c` as `a ?? (b || c)`). The engine derives the operators between and
+// fails the call, as noUnaryLhs does; one such declaration per ladder.
+export const operandsAt = (level: string, ...ops: string[]): OperandsAtOps => ({ __kind: 'operands-at-ops' as const, ops, level });
 
 // Mark infix operators whose LEFT operand must be a valid ASSIGNMENT TARGET
 // (a LeftHandSideExpression — identifier / member / element / call / paren / `this`),
@@ -550,7 +562,7 @@ interface PrecLevelDef {
   operators: PrecOperator[];
 }
 
-type OpSpec = string | PrefixOps | PostfixOps | NoUnaryLhsOps | LhsAssignTargetOps;
+type OpSpec = string | PrefixOps | PostfixOps | NoUnaryLhsOps | OperandsAtOps | LhsAssignTargetOps;
 
 function buildPrecOps(ops: OpSpec[]): PrecOperator[] {
   const result: PrecOperator[] = [];
@@ -568,6 +580,8 @@ function buildPrecOps(ops: OpSpec[]): PrecOperator[] {
       for (const v of o.ops) result.push({ value: v, position: 'postfix', requireAssignTarget: o.requireAssignTarget });
     } else if (o.__kind === 'lhs-assign-target-ops') {
       for (const v of o.ops) result.push({ value: v, position: 'infix', ...(o.ctx !== undefined ? { assignTargetCtx: o.ctx } : { requireAssignTarget: true }) });
+    } else if (o.__kind === 'operands-at-ops') {
+      for (const v of o.ops) result.push({ value: v, position: 'infix', operandsAt: o.level });
     } else {
       for (const v of o.ops) result.push({ value: v, position: 'infix', noUnaryLhs: true });
     }
@@ -940,7 +954,7 @@ export function defineGrammar<const R extends Record<string, RuleRef>>(config: G
       ...(r.opts.prec ? { prec: r.opts.prec.map((p) => ({ assoc: p.assoc, operators: p.operators.map((o) => {
         // A rule ladder names its arms' connectors; marker operators (prefix / postfix / noUnaryLhs /
         // assignment-target forms) belong to the grammar's ladder.
-        if (o.position !== 'infix' || o.noUnaryLhs || o.requireAssignTarget || o.assignTargetCtx !== undefined) throw new Error(`rule ${name}: its ladder names connectors (plain strings), not ${JSON.stringify(o.value)} as a marker operator`);
+        if (o.position !== 'infix' || o.noUnaryLhs || o.operandsAt !== undefined || o.requireAssignTarget || o.assignTargetCtx !== undefined) throw new Error(`rule ${name}: its ladder names connectors (plain strings), not ${JSON.stringify(o.value)} as a marker operator`);
         return { value: o.value, position: o.position };
       }) })) } : {}),
     };

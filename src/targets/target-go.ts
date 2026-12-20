@@ -12,7 +12,7 @@
 import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { candMemoSites, type CandMemoSites, hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_ROW_MASK, DEPTH_ROW_SHIFT, DEPTH_STICKY, type ParserIR, type PickLowering, type MarkForm, type RdRule, type PrattRule, type NodeCap, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasAltShares, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasBracketCells, hasAltShares, pickShell, prattTail, hasRebind, hasUnaryNud, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tplHoleRules, tplCookedHoles, tplCookedUsed, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, FORM_SKIP, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { emitCandMemoFamily } from '../ir/candmemo-family.ts';
@@ -1993,7 +1993,12 @@ function prattFormGo(r: PrattRule, ir: ParserIR, ids: LexIdPlan) {
   return {
     ...F,
     fm: (i: number) => armFormGo(F.nud[i]!, true),
-    bin: F.bin === 'leaf' ? `${F.binLeaf}${F.keep.length ? ` | binKeep_${r.name}(infoTgt, opLid, form)` : ''}` : F.bin === 'demand' ? `binDem_${r.name}(infoTgt, opLid)` : '1',
+    // with an operandsAt operator (prattForms opAt) a skipped operator's node is FORM_SKIP (the row's skip bit)
+    bin: `${F.bin === 'leaf' ? `${F.binLeaf}${F.keep.length ? ` | binKeep_${r.name}(infoTgt, opLid, form)` : ''}` : F.bin === 'demand' ? `binDem_${r.name}(infoTgt, opLid)` : '1'}${F.opAt ? ` | uint8(row>>${OP_ROW.skipShift})&2` : ''}`,
+    // an operandsAt operator's tests: its left operand (behind the other left tests) and its right one
+    opAtLeft: F.opAt ? ` || row&${OP_ROW.opAt} != 0 && ${lowGo(ir, 'form')} == ${FORM_SKIP}` : '',
+    opAtRight: (fail: string) => (F.opAt ? `
+\t\tif row&${OP_ROW.opAt} != 0 && ${lowGo(ir, 'p.form')} == ${FORM_SKIP} { p.back(ledSave); p.scratch = p.scratch[:sb]; ${fail} }` : ''),
     tgt: F.test === 'left' ? `binFail_${r.name}(opLid, form)` : F.test === 'demand' ? `(form&3 != 0 || form&${F.defer} != 0 && !p.demand_${r.name}(int(opLid), int(form), p0, p.pos))` : `${lowGo(ir, 'form')} != 0`,
     p0: F.dem.length ? '\n\tp0 := p.pos' : '',
     lf: (f: string) => lowGo(ir, f),
@@ -2082,12 +2087,12 @@ ${E.q.postTpl(E.hit(nv, 'ok'), nv, `left = ${fin}; form = ${T.tpl.form}; continu
 \t\t}`,
     noBinary: '\t\tbreak\n\t}',
     binary: `${goRowOpRead(r, ids, E.spans, T.lid)}
-\t\tif infoTgt && ${T.tgt} || infoNoUnary && ${T.lf('form')} == 2 { return ${E.none} }
+\t\tif infoTgt && ${T.tgt} || infoNoUnary && ${T.lf('form')} == 2${T.opAtLeft} { return ${E.none} }
 \t\tledSave := p.pos; sb := len(p.scratch)
 \t\tp.scratch = append(p.scratch, ${E.h('left')}); ${E.leaf(op, 't', 'opEnd')}
 \t\tp.pos += opN
 ${lvBinDeclGo(E.recv, r.lv?.binary, E.res('rhs', 'rok'), E.ty, (a) => `p.${bpFn}(${a})`, 'infoRbp')}
-\t\tif ${E.miss('rhs', 'rok')} { p.back(ledSave); p.scratch = p.scratch[:sb]; break }
+\t\tif ${E.miss('rhs', 'rok')} { p.back(ledSave); p.scratch = p.scratch[:sb]; break }${T.opAtRight(`return ${E.none}`)}
 \t\t${E.push('rhs')}
 \t\tleft = ${fin}
 \t\tif p.capped { p.form = ${T.bin}; return ${E.ok('left')} }

@@ -257,6 +257,25 @@ every operand position (Python's, [`python.ts`](../python.ts); fixture
   the TypeScript / Go / Rust parsers, total parsing) read `Rule` at it, the TextMate / Monarch
   type-position follow sets bound an expression's followers by it, and tree-sitter renders the
   plain reference.
+- `operandsAt(level, ...ops)` in a precedence level declares infix operators whose operands are
+  expressions of `level`'s level (a tighter one), as a production names its operand rule. The
+  operators of the levels between are unordered with them: a node one of those builds is neither
+  operand of these, and the call fails there, as for `noUnaryLhs`. ECMAScript's
+  `CoalesceExpression : CoalesceExpressionHead ?? BitwiseORExpression`, below `||` and `&&`:
+
+  ```ts
+  prec: [right(lhsAssignTarget('=')), left(operandsAt('|', '??')), left('||'), left('&&'), left('|'), ...],
+  // a ?? b ?? c, (a || b) ?? c, a ?? (b && c), a | b ?? c: parse.   a ?? b || c, a || b ?? c, a && b ?? c: no parse.
+  ```
+
+  A node of the operators' own level is an operand as the associativity places it (`a ?? b ?? c`).
+  The engines derive the operators between (`||`, `&&`) and mark the nodes they build with the
+  fourth value of the form's low bits (parser-ir `FORM_SKIP`); an operandsAt operator fails on that
+  form in either operand. So a ladder holds one such declaration, every operator between is a binary
+  one and no led binds between; anything else is refused by name, and a grammar without it emits
+  exactly the parsers it emitted before. TypeScript keeps `left('??')`: tsc's parser reads `??` below
+  `||` with any operand (its checker reports the mix). The derived grammars (tree-sitter, TextMate,
+  Monarch) read the plain ladder: an over-acceptance, like a `treeSitterRelax`.
 - A rule may state its **own ladder** (`rule($ => [...], { prec: [...] })`) instead of reading the
   grammar's. Its levels, loosest first, name CONNECTORS of the rule's arms (plain strings): the
   first literal of a NUD arm, the first literal after `$` of a LED arm. An arm whose connector is
@@ -324,7 +343,7 @@ suppress machinery deleted); `ctx(...)` in place of the four markers; the guard'
 the script / module goals: `syncFn` stands in for them (set in a non-async function body, so the
 top level reads `await` both ways and `await(x)` at the top level is still the operator); the goals
 step sets `await` in the Module goal's entry word, the gate becomes `when('+await')` and `syncFn` is
-deleted (step 5); `??` mixing is not a context (a form, step 6).
+deleted (step 5). `??` mixing is not a context: it is a form (`operandsAt` above, step 6, landed).
 
 ## Declared assignment-target contexts
 

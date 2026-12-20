@@ -116,22 +116,10 @@ const WE_ACCEPT: CauseClass[] = [
     match: (t) => has(t, 'explicit-resource-management') && says(t, /BindingPattern/),
   },
   {
-    id: 'accept/for-in-of-initializer', direction: 'we-accept', verdict: 'grammar-bug',
-    title: 'an initializer in a for-in / for-of head',
-    why: '`for (let x = 1 of y)`, `for (var [a] = 1 of y)`, `for (let x = 1 in o)`, `for (x = 1 in o)`: ForInOfStatement has no initializer; Annex B (B.3.5) adds only the sloppy `for (var BindingIdentifier Initializer in Expression)`.',
-    match: (t) => inDir(t, /^test\/annexB\/language\/statements\/for-in\//, /for-in\/disallow-initialization-assignment\.js$/) || says(t, /for-in (heads|initiali[sz]ers)|Initializer is not allowed in head|does not (allow|support an) initiali[sz]er/i),
-  },
-  {
     id: 'accept/accessor-parameters', direction: 'we-accept', verdict: 'grammar-bug',
     title: 'a getter with a parameter',
     why: '`get x(a) {}`: a getter\'s parameter list is `( )`; a setter has exactly one PropertySetParameterList.',
     match: (t) => says(t, /Get accessor method may not have a formal parameter|setter .*exactly one/i),
-  },
-  {
-    id: 'accept/coalesce-mixed-with-logical', direction: 'we-accept', verdict: 'grammar-bug',
-    title: '`??` mixed with `&&` / `||` without parentheses',
-    why: '`0 && 0 ?? true`, `a ?? b || c`: CoalesceExpression\'s operands are BitwiseORExpressions, so neither side may be a bare `&&` / `||`.',
-    match: (t) => inDir(t, /\/expressions\/coalesce\/cannot-chain-/),
   },
   {
     id: 'accept/in-operator-in-for-init', direction: 'we-accept', verdict: 'grammar-bug',

@@ -12,16 +12,6 @@ annexB/language/comments/single-line-html-open.js
 ## reject/lexer-division-after-object-literal
 language/expressions/division/bigint-toprimitive.js
 language/expressions/division/bigint-wrapped-values.js
-## accept/for-in-of-initializer
-language/expressions/assignment/dstr/array-rest-init.js
-language/statements/for-in/dstr/array-rest-init.js
-language/statements/for-of/dstr/array-rest-init.js
-annexB/language/statements/for-in/strict-initializer.js
-## accept/coalesce-mixed-with-logical
-language/expressions/coalesce/cannot-chain-head-with-logical-and.js
-language/expressions/coalesce/cannot-chain-head-with-logical-or.js
-language/expressions/coalesce/cannot-chain-tail-with-logical-and.js
-language/expressions/coalesce/cannot-chain-tail-with-logical-or.js
 ## accept/use-strict-with-non-simple-parameters
 language/expressions/arrow-function/array-destructuring-param-strict-body.js
 language/expressions/arrow-function/object-destructuring-param-strict-body.js
@@ -531,6 +521,7 @@ language/statements/with/strict-fn-expr.js
 language/statements/with/strict-fn-method.js
 language/statements/with/strict-script.js
 annexB/language/expressions/template-literal/legacy-octal-escape-sequence-strict.js
+annexB/language/statements/for-in/strict-initializer.js
 ## accept/return-outside-function
 language/global-code/return.js
 language/module-code/parse-err-return.js
@@ -1047,6 +1038,7 @@ language/expressions/assignment/dstr/array-elem-put-obj-literal-optchain-prop-re
 language/expressions/assignment/dstr/array-rest-before-element.js
 language/expressions/assignment/dstr/array-rest-before-elision.js
 language/expressions/assignment/dstr/array-rest-before-rest.js
+language/expressions/assignment/dstr/array-rest-init.js
 language/expressions/assignment/dstr/array-rest-nested-array-invalid.js
 language/expressions/assignment/dstr/array-rest-nested-obj-invalid.js
 language/expressions/assignment/dstr/obj-prop-elem-target-memberexpr-optchain-prop-ref-init.js
@@ -1324,6 +1316,7 @@ language/statements/for-in/dstr/array-elem-put-obj-literal-optchain-prop-ref-ini
 language/statements/for-in/dstr/array-rest-before-element.js
 language/statements/for-in/dstr/array-rest-before-elision.js
 language/statements/for-in/dstr/array-rest-before-rest.js
+language/statements/for-in/dstr/array-rest-init.js
 language/statements/for-in/dstr/array-rest-nested-array-invalid.js
 language/statements/for-in/dstr/array-rest-nested-obj-invalid.js
 language/statements/for-in/dstr/obj-prop-elem-target-memberexpr-optchain-prop-ref-init.js
@@ -1343,6 +1336,7 @@ language/statements/for-of/dstr/array-elem-put-obj-literal-optchain-prop-ref-ini
 language/statements/for-of/dstr/array-rest-before-element.js
 language/statements/for-of/dstr/array-rest-before-elision.js
 language/statements/for-of/dstr/array-rest-before-rest.js
+language/statements/for-of/dstr/array-rest-init.js
 language/statements/for-of/dstr/array-rest-nested-array-invalid.js
 language/statements/for-of/dstr/array-rest-nested-obj-invalid.js
 language/statements/for-of/dstr/obj-prop-elem-target-memberexpr-optchain-prop-ref-init.js

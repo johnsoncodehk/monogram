@@ -31,6 +31,10 @@ javascript | operator pairs | accepts | assignment-target-not-checked | "delete 
 javascript | operator pairs | accepts | assignment-target-not-checked | "typeof a = c;"
 javascript | operator pairs | accepts | assignment-target-not-checked | "void a = c;"
 javascript | operator pairs | accepts | assignment-target-not-checked | "~a = c;"
+javascript | operator pairs | accepts | operands-at-not-rendered | "a && c ?? d;"
+javascript | operator pairs | accepts | operands-at-not-rendered | "a ?? c && d;"
+javascript | operator pairs | accepts | operands-at-not-rendered | "a ?? c || d;"
+javascript | operator pairs | accepts | operands-at-not-rendered | "a || c ?? d;"
 javascript | operator pairs | accepts | unary-lhs-of-** | "!a ** c;"
 javascript | operator pairs | accepts | unary-lhs-of-** | "+a ** c;"
 javascript | operator pairs | accepts | unary-lhs-of-** | "-a ** c;"
@@ -185,7 +189,7 @@ javascript | test262 | rejects | unclassified | test/language/white-space/after-
 javascript | test262 | rejects | unclassified | test/language/white-space/after-regular-expression-literal-zwnbsp.js
 javascript | test262 | rejects | unclassified | test/language/white-space/between-nbsp.js
 javascript | test262 | spans | other | files 29
-javascript | test262 | spans | totals | span-equal 22628 of 22657, interpreter spans missing 13, extra tree-sitter spans 29
+javascript | test262 | spans | totals | span-equal 22624 of 22653, interpreter spans missing 13, extra tree-sitter spans 29
 javascriptreact | line breaks | rejects | unclassified | "function f() { return\n/a/ }"
 javascriptreact | lookaheads | accepts | unclassified | "try {}"
 javascriptreact | lookaheads | accepts | unclassified | "x = () => {}.x;"

@@ -29,10 +29,11 @@
 // declared a reader compares `form & 3` (target-ts.ts lowTs, target-go.ts lowGo, target-rust.ts
 // lowRs), a writer ORs the arm's leaf / last bits in (ArmForm, PrattRule.ledForm / postForm /
 // binForm / preLeaf). Readers: the prefix operand's requireAssignTarget test (nudPrefix, commitPrefix),
-// the postfix operator's (postfixOp), the binary operator's requireAssignTarget and noUnaryLhs tests
-// (binary). Writers: every NUD arm (nudLeaf, nudTpl, nudSeq, commitLeaf, commitSeq: `fm`; a prefix-shaped bracket / sequence arm, ending in an `atLevel` operand, has FORM_UNARY low bits: PrattRule.nudBracketForm / nudSeqForm, parser-ir nudLowForm), the
+// the postfix operator's (postfixOp), the binary operator's requireAssignTarget, noUnaryLhs and
+// operandsAt tests (binary; operandsAt reads both operands for FORM_SKIP). Writers: every NUD arm (nudLeaf, nudTpl, nudSeq, commitLeaf, commitSeq: `fm`; a prefix-shaped bracket / sequence arm, ending in an `atLevel` operand, has FORM_UNARY low bits: PrattRule.nudBracketForm / nudSeqForm, parser-ir nudLowForm), the
 // prefix node (PrattOpTables pre.form), every led (ledForm), a postfix token / template arm
-// (postfixTokForm), the postfix operator node (postForm), the binary node (binForm), an rd rule of
+// (postfixTokForm), the postfix operator node (postForm), the binary node (binForm; FORM_SKIP low bits
+// for a skipped operator's, prattForms opAt), an rd rule of
 // the closure (altForm). Not yet: the recovery encoding (recoveryTables refuses contexts) and the
 // typed-AST forms (they refuse them by name). The interpreter computes the predicate as a CST walk
 // (assign-targets-cst.ts), not from these bits.

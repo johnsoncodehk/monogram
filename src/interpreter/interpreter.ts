@@ -722,6 +722,8 @@ export function createParser(grammar: Grammar) {
 
     // The nodes a prefix-shaped NUD built (selfAtLevel): their form is the prefix-unary one.
     const unaryNodes = new WeakSet<CstNode>();
+    // The nodes a skipped operator built (Ladder.skipOps): neither operand of an operandsAt operator.
+    const skipNodes = new WeakSet<object>();
     // Assignment-target shape test (ECMAScript AssignmentTargetType): a node is NOT a valid
     // LHS target iff its outermost form is a prefix-op (prefix-unary OR prefix-update `++x`)
     // — head child is an `$operator` leaf in prefixOps — or a postfix-update (`x++`) — tail
@@ -783,7 +785,7 @@ export function createParser(grammar: Grammar) {
     }
     function prattCore(rule: RuleDecl, minBp: number): CstNode | null {
       const { nuds, leds, postfixSameLine } = prattClassified.get(rule.name)!;
-      const { opTable, prefixOps, noUnaryLhsOps, postfixOpValues, nudCapOf } = ladderOf(rule.name);
+      const { opTable, prefixOps, noUnaryLhsOps, operandsAtOps, skipOps, postfixOpValues, nudCapOf } = ladderOf(rule.name);
       // A level read's refusals (grammar-analysis levelCaps): a prefix operator or prefix-shaped NUD
       // with a level cap is a candidate only while minBp < its cap.
       const lvCaps = levelCaps.get(rule.name);
@@ -1008,21 +1010,30 @@ export function createParser(grammar: Grammar) {
                 return null;
               }
             }
+            // An operandsAt op (`??`) reads operands of a tighter level: a node a skipped op built
+            // (`a || b`) is neither of its operands. The ladder places the skipped ops above it, so
+            // such a node is its left operand (`a || b ?? c`) or its right one (`a ?? b || c`); fail
+            // hard like noUnaryLhs, at the operator, for either.
+            const atOperands = operandsAtOps.has(tokKey);
+            if (atOperands && skipNodes.has(lhs)) return null;
             pos += tokKey === tok.text ? 1 : tokKey.length;
             if (pos > maxPos) maxPos = pos;
             const opLeaf: CstLeaf = { tokenType: '$operator', offset: tok.offset, end: tok.offset + tokKey.length };
             const rhs = parsePratt(rule, info.rbp);
+            if (rhs && atOperands && skipNodes.has(rhs)) { pos = ledSaved; return null; }
             // CAP PROPAGATION: an operator whose RHS is a capped assignment-level expression
             // (an ArrowFunction) is itself capped — it admits no further led, so a trailing
             // `|| x` / `? :` stays unconsumed (`a = () => {} || x` rejects). `_prattCapped` is
             // still true from the RHS, so an enclosing operator refuses it too (`b = a = arrow`).
             if (rhs && _prattCapped) {
               const capNode: CstNode = { rule: rule.name, children: [lhs, opLeaf, rhs], offset: lhs.offset, end: rhs.end };
+              if (skipOps.has(tokKey)) skipNodes.add(capNode);
               tw?.op(capNode, rule.name, 'binary', tokKey);
               return capNode;
             }
             if (rhs) {
               lhs = { rule: rule.name, children: [lhs, opLeaf, rhs], offset: lhs.offset, end: rhs.end };
+              if (skipOps.has(tokKey)) skipNodes.add(lhs);
               tw?.op(lhs, rule.name, 'binary', tokKey);
               tailClosed = true;
               matched = true;

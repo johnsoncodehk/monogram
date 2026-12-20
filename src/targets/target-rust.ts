@@ -15,7 +15,7 @@ import { emitCursorFamily } from '../ir/cursor-family.ts';
 import { dropUnreferencedRs } from './rs-unreferenced.ts';
 import { candMemoSites, type CandMemoSites, type ParserIR, type PickLowering, type RdRule, type PrattRule, type NodeCap, type RuleIR, type Step, type LexTok, type NewlineCfg, type FirstSig, type Guard, type LeadTest, type Dispatch, type LexFirstBytes, type LexIdPlan, type ArenaIdPlan, type AssignTargetsIR } from '../ir/parser-ir.ts';
 import type { ArmForm } from '../ir/assign-targets.ts';
-import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
+import { hasSites, hasEntrySites, SITE_W, SITE_WORD_SHIFT, ENTRY_GID, DEPTH_QUANT, DEPTH_STICKY, MK_OPS, mkOpsOf, elementReadsEq, elementInnerName, elementTagAt, elementInertAt, EL_INERT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, tplCookedUsed, tplCookedHoles, hasCtxSteps, hasAdjacentSteps, hasFollowSteps, hasNudCuts, hasBoundedArms, hasAltShares, pickShell, prattTail, hasRebind, demandTwinCond, demandLids, DEFER_SHIFT, blockBody, elementBraceSteps, elementSkipsText, portableIR, sepDelimLid, buildLexDispatchPlan, lexTokFirstBytes, punctFirstBytes, buildLexIdPlan, buildLidPrefilter, buildLidTables, lidWordByte, buildArenaIdPlan, withReservedRules, lidOf, lidDeltaTable, ctxWordLids, ctxWordBits, ctxWord, kidOf, lidFlagTable, kidFlagTable, ttIdOf, ruleIdOf, tokenSetBits, prattOpTables, prefixCapTest, prattOpRow, OP_ROW, FORM_SKIP, prattForms, stepExpr as walkExpr, stepStmts as walkStmts, ruleShell, prattShell, gtCompLit, compLeadLids, type PortableFacts, type StepLowering, type DispatchLowering, type PrattLowering, type CommitLowering } from '../ir/parser-ir.ts';
 import type { Grammar } from '../grammar/types.ts';
 import { defineParserTarget, type SharedAlgorithms } from './define-parser-target.ts';
 import { emitCandMemoFamily } from '../ir/candmemo-family.ts';
@@ -2398,7 +2398,9 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
   // operator's left operand with a twin number goes to the cold demand_<rule> (demandFnsRs; p0 its mark).
   const tgtDem = F.test === 'left' ? `match op_lid { ${F.leftOps.map((o) => `${o.lid} => ${o.ctx ? `(form & ${o.ctx}) != ${o.ctx}` : 'false'}, `).join('')}_ => ${lf('form')} != 0 }`
     : F.test === 'demand' ? `(${lf('form')} != 0 || (form & ${F.defer}) != 0 && !self.demand_${r.name}(op_lid as isize, form as isize, p0, self.pos as isize))` : `${lf('form')} != 0`;
-  const binF = F.bin === 'leaf' ? `${F.binLeaf}${F.keep.length ? ` | (if tgt { match op_lid { ${F.keep.map((o) => `${o.lid} => form & ${o.acc}, `).join('')}_ => 0 } } else { 0 })` : ''}` : F.bin === 'demand' ? `(if tgt && (${F.dem.map((l) => `op_lid == ${l}`).join(' || ')}) { ${F.demForm} } else { 1 })` : '1';
+  const binF0 = F.bin === 'leaf' ? `${F.binLeaf}${F.keep.length ? ` | (if tgt { match op_lid { ${F.keep.map((o) => `${o.lid} => form & ${o.acc}, `).join('')}_ => 0 } } else { 0 })` : ''}` : F.bin === 'demand' ? `(if tgt && (${F.dem.map((l) => `op_lid == ${l}`).join(' || ')}) { ${F.demForm} } else { 1 })` : '1';
+  // With an operandsAt operator (prattForms opAt) a skipped operator's node is FORM_SKIP (the row's skip bit).
+  const binF = F.opAt ? `${binF0} | ((row >> ${OP_ROW.skipShift}) & 2) as u8` : binF0;
   // A gated prefix operator (`await`, PrattRule.prefix's `when`) is one only where the context word
   // passes: a guard on its own arm, so no other operator's lookup reads the word.
   const preArms = ops.pre.map((p) => `${p.lid}${p.when ? ` if ctx & ${p.when.mask} == ${p.when.val}` : ''} => Some((${p.rbp}, ${p.tgt}, ${p.form}))`).join(', ');
@@ -2519,13 +2521,14 @@ ${kids.map((k) => `                ${k} => { if !tail_closed { ${T ? '' : 'let s
             let lbp = (row & ${OP_ROW.bpMask}) as i64;
             if lbp <= min_bp { break; }
             let rbp = ((row >> ${OP_ROW.rbpShift}) & ${OP_ROW.bpMask}) as i64; let tgt = row & ${OP_ROW.test} != 0; let no_unary = row & ${OP_ROW.noUnary} != 0;
-            if tgt && ${tgtDem} || no_unary && ${lf('form')} == 2 { ${noneRet} }
+            if tgt && ${tgtDem} || no_unary && ${lf('form')} == 2${F.opAt ? ` || row & ${OP_ROW.opAt} != 0 && ${lf('form')} == ${FORM_SKIP}` : ''} { ${noneRet} }
             let led_save = self.pos;
             ${T ? 'let lt = self.scratch.len();' : 'let sb = self.scratch.len(); self.scratch.push(left.h);'}
             self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, op_end);
             self.pos += op_n;
             ${T ? `if !${lvBinRs(r.lv?.binary, r.name)} { self.back(led_save); self.scratch.truncate(lt); break; }` : `let rhs = match ${lvBinRs(r.lv?.binary, r.name)} { Some(r) => r, None => { self.back(led_save); self.scratch.truncate(sb); break; } };
-            if rhs.present { self.scratch.push(rhs.h); }`}
+            if rhs.present { self.scratch.push(rhs.h); }`}${F.opAt ? `
+            if row & ${OP_ROW.opAt} != 0 && ${lf('self.form')} == ${FORM_SKIP} { self.back(led_save); ${T ? noneRet : 'self.scratch.truncate(sb); return None;'} }` : ''}
             ${fin}
             if self.capped { self.form = ${binF}; return ${ret}; }
             form = ${binF};${prattTail(r) === 'none' ? '' : ' tail_closed = true;'}

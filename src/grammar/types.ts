@@ -747,6 +747,10 @@ export interface PrecOperator {
   value: string;
   position: 'infix' | 'prefix' | 'postfix';
   noUnaryLhs?: boolean;  // infix op whose left operand may not be a bare unary-prefix expression (e.g. JS `**`)
+  // An infix operator whose operands are expressions of the level of this operator (api.ts operandsAt):
+  // a node built by an operator of a level between the two is no operand of it (ECMAScript `??`, whose
+  // operands are BitwiseORExpressions: `a ?? b || c` has no parse). Read by the ladder (grammar-analysis.ts).
+  operandsAt?: string;
   // Operator whose left operand (infix) / operand (postfix) must be a valid assignment
   // target (LeftHandSideExpression) — NOT a prefix-unary, prefix-update, or postfix-update
   // expression. ECMAScript AssignmentTargetType, enforced at parse time (JS `=`/`+=`/…,
