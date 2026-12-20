@@ -25,7 +25,8 @@
 //   • each target's Builder API is additive: the marker, the exports, a non-empty CST prefix;
 //   • a Doc on a builder: CstBuilder's alignment ≡ a bare Doc's; a SlimBuilder (no shift) Doc ≡ a
 //     fresh parse with reused = 0 and treeEq null; a third-party builder with shift reuses and ≡ fresh;
-//   • Rust / Go SlimBuilder splice a single-child chain down to its leaf.
+//   • Rust / Go SlimBuilder trees ≡ the interpreter's CST under the slim rules (SLIM_INPUTS: a single-child
+//     chain spliced down to its leaf; Pratt left operands that keep no child).
 // Here a missing go / rustc FAILS the builder-API checks (as ast-builder did).
 //
 //   node test/builder-reuse.ts
@@ -425,6 +426,37 @@ const CORPUS_2MB = (() => {
   return lines.join('');
 })();
 
+// A SlimBuilder's tree (Go's, Rust's) is the interpreter's CST under the slim rules: a leaf of $punct,
+// $keyword or $operator is dropped; a node with no kept child is dropped, except the root, which keeps a
+// node with no child at its start; a node with one kept child is that child; any other node spans from
+// its first kept child's start to its last kept child's end. The inputs: a splice down to a leaf, and Pratt
+// left operands that keep no child (`this`, `[]`) under a led arm, a binary and a postfix operator, after a
+// node of the arena's (whose handle a dropped operand must not stand for) and before one more led.
+const SLIM_INPUTS = ['(1);', '1;', 'this.x;', '[] + x;', 'a + b; this.x;', 'a * b; this.x + c;', 'a + b; this++;', 'this.x.y;', 'this(a, b);'];
+type CstLeaf = { tokenType: string; offset: number; end: number };
+type CstNode = { rule: string; children: (CstLeaf | CstNode)[]; offset: number; end: number };
+const SLIM_DROPS = new Set(['$punct', '$keyword', '$operator']);
+function slimOf(n: CstLeaf | CstNode, root: boolean): CstLeaf | CstNode | null {
+  if ('tokenType' in n) return SLIM_DROPS.has(n.tokenType) ? null : { tokenType: n.tokenType, offset: n.offset, end: n.end };
+  const kids = n.children.map((c) => slimOf(c, false)).filter((c): c is CstLeaf | CstNode => c !== null);
+  if (kids.length === 0) return root ? { rule: n.rule, children: [], offset: n.offset, end: n.offset } : null;
+  if (kids.length === 1) return kids[0]!;
+  return { rule: n.rule, children: kids, offset: kids[0]!.offset, end: kids[kids.length - 1]!.end };
+}
+// Each input as the harnesses' `slim` mode prints it: LEAF or NODE and the tree's JSON, or REJECT.
+const jsOracle = createParser((await import('../javascript.ts')).default);
+const slimExpected = SLIM_INPUTS.map((src) => {
+  let t: CstNode;
+  try { t = jsOracle.parse(src) as CstNode; } catch { return 'REJECT'; }
+  const s = slimOf(t, true)!;
+  return `${'tokenType' in s ? 'LEAF' : 'NODE'} ${JSON.stringify(s)}`;
+});
+function checkSlim(label: string, out: string): void {
+  const lines = out.trimEnd().split('\n');
+  SLIM_INPUTS.forEach((src, i) => check(`${label} SlimBuilder ${JSON.stringify(src)} ≡ the interpreter's tree under the slim rules`,
+    lines[i] === slimExpected[i], `got ${lines[i]}, want ${slimExpected[i]}`));
+}
+
 /** ≥300 inputs per grammar — whitespace paddings only (keep lexical validity). */
 function variants(seeds: string[], n = 300): string[] {
   const out: string[] = [];
@@ -720,23 +752,32 @@ fn gate_print_align(a: &Align) {
         (None, None) => println!("ALIGN\\toldN={}\\tnewN={}\\tprefix={}\\tsuffix={}\\trelexed={}\\treused={}\\tstreamEq=null\\ttreeEq=null", a.old_n, a.new_n, a.prefix, a.suffix, a.relexed, a.reused),
     }
 }
+/// src's tree as a SlimBuilder keeps it (a leaf or a node, as JSON), REJECT, or the panic.
+fn slim_line(src: &str) -> String {
+    match std::panic::catch_unwind(|| {
+        let mut s = SlimBuilder::new();
+        match parse_with(src, &mut s) {
+            Some(h) if h < 0 => {
+                let toks = lex(src);
+                let (ti, tt) = decode_leaf(h);
+                format!("LEAF {{\\"tokenType\\":\\"{}\\",\\"offset\\":{},\\"end\\":{}}}", TT_NAMES[tt as usize], toks[ti as usize].off, leaf_end(&toks, ti, tt))
+            }
+            Some(h) => format!("NODE {}", slim_json_with(&s, h)),
+            None => "REJECT".to_string(),
+        }
+    }) {
+        Ok(l) => l,
+        Err(e) => format!("PANIC {}", e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()),
+    }
+}
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mode = args.get(1).map(|s| s.as_str()).unwrap_or("eq-batch");
-    if mode == "slim-demo" {
-        for src in &["(1);", "1;"] {
-            let mut s = SlimBuilder::new();
-            match parse_with(src, &mut s) {
-                Some(h) if h < 0 => {
-                    let toks = lex(src);
-                    let (ti, tt) = decode_leaf(h);
-                    let t = &toks[ti as usize];
-                    println!("LEAF\\t{}\\t{}\\t{}", src, TT_NAMES[tt as usize], t.off);
-                }
-                Some(h) => println!("NODE\\t{}\\t{}", src, slim_json_with(&s, h)),
-                None => println!("NULL\\t{}", src),
-            }
-        }
+    if mode == "slim" {
+        std::panic::set_hook(Box::new(|_| {}));
+        let mut raw = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin(), &mut raw).unwrap();
+        for src in parse_json_str_array(&raw).expect("json string array") { println!("{}", slim_line(&src)); }
         return;
     }
     // Doc<CstBuilder> edit: print align after each batch (stdin: init\\0batch JSON lines omitted —
@@ -910,13 +951,8 @@ if (!haveRustc()) {
     return bin;
   };
 
-  // SlimBuilder smoke on javascript
-  {
-    const bin = rustBin('javascript');
-    const slimOut = execFileSync(bin, ['slim-demo'], { encoding: 'utf8' }).trim().split('\n');
-    check('rust slim (1); → Number leaf (splice)', slimOut.some((l) => l.startsWith('LEAF\t(1);\tNumber\t')));
-    check('rust slim 1; → Number leaf (splice)', slimOut.some((l) => l.startsWith('LEAF\t1;\tNumber\t')));
-  }
+  // SlimBuilder trees on javascript
+  checkSlim('rust', execFileSync(rustBin('javascript'), ['slim'], { input: JSON.stringify(SLIM_INPUTS), encoding: 'utf8' }));
 
   // 2MB corpus equivalence
   {
@@ -1059,28 +1095,31 @@ func gatePrintAlign(a *Align) {
 		a.OldN, a.NewN, a.Prefix, a.Suffix, a.Relexed, a.Reused, se, te)
 }
 
+// slimLine: src's tree as a SlimBuilder keeps it (a leaf or a node, as JSON), REJECT, or the panic.
+func slimLine(src string) (s string) {
+	defer func() {
+		if r := recover(); r != nil { s = fmt.Sprint("PANIC ", r) }
+	}()
+	b := &SlimBuilder{}
+	h, ok := ParseWith(src, b)
+	if !ok { return "REJECT" }
+	if h < 0 {
+		ti, tt := decodeLeaf(h)
+		return fmt.Sprintf("LEAF {\\"tokenType\\":%q,\\"offset\\":%d,\\"end\\":%d}", TT_NAMES[tt], b.Toks[ti].Off, leafEnd(b.Toks, ti, tt))
+	}
+	return "NODE " + SlimJSONWith(b, h)
+}
+
 func main() {
 	mode := "eq-batch"
 	if len(os.Args) > 1 {
 		mode = os.Args[1]
 	}
-	if mode == "slim-demo" {
-		for _, src := range []string{"(1);", "1;"} {
-			b := &SlimBuilder{}
-			h, ok := ParseWith(src, b)
-			if !ok {
-				fmt.Printf("NULL\\t%s\\n", src)
-				continue
-			}
-			toks := lex(src)
-			if h < 0 {
-				ti, tt := decodeLeaf(h)
-				t := toks[ti]
-				fmt.Printf("LEAF\\t%s\\t%s\\t%d\\n", src, TT_NAMES[tt], t.Off)
-			} else {
-				fmt.Printf("NODE\\t%s\\t%s\\n", src, SlimJSONWith(b, h))
-			}
-		}
+	if mode == "slim" {
+		raw, _ := io.ReadAll(os.Stdin)
+		var inputs []string
+		if err := json.Unmarshal(raw, &inputs); err != nil { panic(err) }
+		for _, src := range inputs { fmt.Println(slimLine(src)) }
 		return
 	}
 	if mode == "doc-cst-edit" {
@@ -1292,13 +1331,8 @@ if (!haveGo()) {
     return bin;
   };
 
-  // SlimBuilder smoke on javascript
-  {
-    const bin = goBin('javascript');
-    const slimOut = execFileSync(bin, ['slim-demo'], { encoding: 'utf8' }).trim().split('\n');
-    check('go slim (1); → Number leaf (splice)', slimOut.some((l) => l.startsWith('LEAF\t(1);\tNumber\t')));
-    check('go slim 1; → Number leaf (splice)', slimOut.some((l) => l.startsWith('LEAF\t1;\tNumber\t')));
-  }
+  // SlimBuilder trees on javascript
+  checkSlim('go', execFileSync(goBin('javascript'), ['slim'], { input: JSON.stringify(SLIM_INPUTS), encoding: 'utf8' }));
 
   // 2MB corpus equivalence
   {

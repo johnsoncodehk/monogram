@@ -246,8 +246,7 @@ type GoBuild = GoEngine & {
   res: (v: string, ok: string) => string;        // the names a node-valued call's result is declared as
   hit: (v: string, ok: string) => string;        // ... whether it matched
   miss: (v: string, ok: string) => string;       // ... whether it did not
-  push: (v: string) => string;                   // a matched call's node appended to the child list
-  h: (v: string) => string;                      // a Pratt rule's left operand as a child-list entry
+  push: (v: string) => string;                   // a matched call's node appended to the child list (the one way a node becomes a child)
   off: (v: string) => string;                    // a node's start offset (int)
   tokStart: (v: string) => string;               // a node's first token (int)
   fin: (rid: number, sb: string, off: string, tokStart: string) => string;   // the node over the child list from sb
@@ -286,7 +285,7 @@ const ENGINE_GO: GoBuild = {
   mark: ckptGo, get reset() { return undoGo(); },
   ty: 'int32', none: '-1', ok: (n) => n,
   res: (v) => v, hit: (v) => `${v} >= 0`, miss: (v) => `${v} < 0`,
-  push: (v) => `p.scratch = append(p.scratch, ${v})`, h: (v) => v,
+  push: (v) => `p.scratch = append(p.scratch, ${v})`,
   off: (v) => `int(p.nodes[${v}].Offset)`, tokStart: (v) => `int(p.nodes[${v}].TokStart)`,
   fin: (rid, sb, off, ts) => `p.finish(${rid}, ${sb}, ${off}, ${ts})`,
   spans: false, leaf: (tt) => `p.${goLib('pushLeaf')}(${tt}, uint32(p.pos))`, kidTt: 'uint8(t.Kid)',
@@ -313,7 +312,7 @@ const ENGINE_GO_W: GoBuild = {
   mark: `${ckptGoW('parserW')};`, get reset() { return undoGoW('parserW'); },
   ty: '(spanned, bool)', none: 'spanned{}, false', ok: (n) => `${n}, true`,
   res: (v, ok) => `${v}, ${ok}`, hit: (_v, ok) => ok, miss: (_v, ok) => `!${ok}`,
-  push: (v) => `if ${v}.present { p.scratch = append(p.scratch, ${v}.h) }`, h: (v) => `${v}.h`,
+  push: (v) => `if ${v}.present { p.scratch = append(p.scratch, ${v}.h) }`,
   off: (v) => `int(${v}.off)`, tokStart: (v) => `int(${v}.tokStart)`,
   fin: (rid, sb, off, ts) => `p.finishW(${rid}, ${sb}, ${off}, ${ts})`,
   spans: true, leaf: (tt, tok, end) => `p.${goLib('pushLeafW')}(${tt}, uint32(p.pos), ${tok}.Off, ${end ?? `${tok}.End`})`, kidTt: 'uint16(t.Kid)',
@@ -2063,7 +2062,7 @@ ${lvDeclGo(E.recv, r.lv?.prefix, E.res('operand', 'ook'), E.ty, (a) => `p.${bpFn
 \t}`,
     ledArm: (_i, cond, form, closes, exit, clean, capsFromTail, site) => `{
 \t\t\tledSave := p.pos; sb := len(p.scratch)${clean ? '' : `; ${E.ckpt}`}
-\t\t\tp.scratch = append(p.scratch, ${E.h('left')})
+\t\t\t${E.push('left')}
 \t\t\t${memoOpenGo(E.recv, site)}if ${memoCondGo(E.recv, site, cond, 'ledSave')} { left = ${fin};${capsFromTail ? ` if p.capped { p.form = ${form}; return ${E.ok('left')} };` : ''} form = ${form};${closes ? ' tailClosed = true;' : ''} continue LedLoop }
 \t\t\tp.back(ledSave); ${clean ? 'p.scratch = p.scratch[:sb]' : E.drop()}${exit ? '; break LedLoop' : ''}
 \t\t}`,
@@ -2071,7 +2070,7 @@ ${lvDeclGo(E.recv, r.lv?.prefix, E.res('operand', 'ook'), E.ty, (a) => `p.${bpFn
     postfixToks: (kids) => `\t\tswitch t.Kid {
 ${kids.map((k) => `\t\tcase ${k}:
 \t\t\tif !tailClosed {
-\t\t\t\tsb := len(p.scratch); p.scratch = append(p.scratch, ${E.h('left')}); ${E.leaf(E.kidTt, 't')}; p.pos++
+\t\t\t\tsb := len(p.scratch); ${E.push('left')}; ${E.leaf(E.kidTt, 't')}; p.pos++
 \t\t\t\tleft = ${fin}; form = ${T.postTok(k).form}; continue LedLoop
 \t\t\t}`).join('\n')}
 \t\t}`,
@@ -2082,14 +2081,14 @@ ${E.q.postTpl(E.hit(nv, 'ok'), nv, `left = ${fin}; form = ${T.tpl.form}; continu
 \t\t}`,
     postfixOp: `\t\tif row&${OP_ROW.bpMask << OP_ROW.postShift} != 0 && int((row >> ${OP_ROW.postShift}) & ${OP_ROW.bpMask}) > minBp && !tailClosed${r.postfixSameLine ? ' && !t.Nl' : ''} {
 \t\t\tif row&${OP_ROW.postTgt} != 0 && ${T.lf('form')} != 0 { return ${E.none} }
-\t\t\tsb := len(p.scratch); p.scratch = append(p.scratch, ${E.h('left')}); ${E.leaf(op, 't')}; p.pos++; tailClosed = true
+\t\t\tsb := len(p.scratch); ${E.push('left')}; ${E.leaf(op, 't')}; p.pos++; tailClosed = true
 \t\t\tleft = ${fin}; form = ${T.post}; continue
 \t\t}`,
     noBinary: '\t\tbreak\n\t}',
     binary: `${goRowOpRead(r, ids, E.spans, T.lid)}
 \t\tif infoTgt && ${T.tgt} || infoNoUnary && ${T.lf('form')} == 2${T.opAtLeft} { return ${E.none} }
 \t\tledSave := p.pos; sb := len(p.scratch)
-\t\tp.scratch = append(p.scratch, ${E.h('left')}); ${E.leaf(op, 't', 'opEnd')}
+\t\t${E.push('left')}; ${E.leaf(op, 't', 'opEnd')}
 \t\tp.pos += opN
 ${lvBinDeclGo(E.recv, r.lv?.binary, E.res('rhs', 'rok'), E.ty, (a) => `p.${bpFn}(${a})`, 'infoRbp')}
 \t\tif ${E.miss('rhs', 'rok')} { p.back(ledSave); p.scratch = p.scratch[:sb]; break }${T.opAtRight(`return ${E.none}`)}

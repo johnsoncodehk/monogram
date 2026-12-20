@@ -690,6 +690,9 @@ const rsLt = (): string => (rsNeed('src') ? "'a, " : '');
 const rsParserInit = (src: string, own: string | null = null): string => ` bud: ${DEPTH_INIT_RS}, room: 0, deep_at: -1,${rsNeed('memo') ? ' mm: Vec::new(), mm_toks: (0, 0), pk_epoch: 0, pk_depth: 0,' : ''}${rsNeed('rbm') ? ' rbm: Vec::new(), rbm_depth: 0, rbm_epoch: 0, rbm_cap: 0,' : ''}${rsNeed('cfm') ? ` cfm: ${own !== null ? `std::mem::take(&mut ${own}.cfm)` : 'CfmStore::default()'}, cfm_hi: 0,${rsNeed('rbm') ? ' cfm_off: 0,' : ''}` : ''}${rsNeed('bm_at') ? (own !== null ? ` bm: bm_open(&mut ${own}.bm, &mut ${own}.bm_log), bm_log: std::mem::take(&mut ${own}.bm_log), bm_none: usize::MAX,` : ' bm: Vec::new(), bm_log: Vec::new(), bm_none: usize::MAX,') : ''}${rsNeed('ctx') ? ' ctx: 0,' : ''}${rsNeed('mk_reg') ? ' mk: 0,' : ''}${rsNeed('src') ? ` src: ${src},` : ''}${rsNeed('tpl_far') ? ' tf: -1, tq: 0,' : ''}${sitesRs() ? ' st: Sites::new(),' : ''}`;
 const rsSpanned = (h: string, off: string, tok: string, present: string): string =>
   `Spanned { h${h === 'h' ? '' : `: ${h}`},${rsNeed('span_off') ? ` off${off === 'off' ? '' : `: ${off}`},` : ''}${rsNeed('span_tok') ? ` tok_start: ${tok},` : ''} present${present === 'present' ? '' : `: ${present}`} }`;
+// A node-valued call's result (Spanned v) appended to the child list: the one way a Pratt rule makes a node a
+// child (Parser::push_node, which tests whether the builder kept a node for it).
+const pushRs = (v: string): string => `self.${rsLib('push_node')}(${v});`;
 // (`mut`: a list with a candidate after which another may be tried moves them past a winner.)
 const ckMutRs = (d: Dispatch) => (d.sections.some((sec) => (sec.by === 'rest' ? sec.arms : sec.groups.flatMap((g) => g.arms)).some((i) => !d.final.includes(i))) ? 'mut ' : '');
 const ckLetRs = (d: Dispatch) => `let ${ckMutRs(d)}ck = self.b.checkpoint();`;
@@ -2437,7 +2440,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     nudTpl: (i, hole, ck, w) => `        if t.kid == ${kidOf(ids, '$templateHead')} {
             ${w === null ? '' : `let _c = self.${rsLib('ctx')}; self.ctx = ${ctxWord(w.keep, w.set, '_c')}; let _m = ${lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(Self::parse_${hole})`)}; self.ctx = _c;
             `}${T ? `if ${w === null ? lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(Self::parse_${hole})`) : '_m'} && ${beatsRs(d, 'self.pos', i)} { best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, fm(i), false, false)} } else { ${lost} }` : `match ${w === null ? lvRs(r.lv?.nudTpl, `self.match_template${ck ? '_ck' : ''}(Self::parse_${hole})`) : '_m'} {
-                Some(n) if ${beatsRs(d, 'self.pos', i)} => { if n.present { self.scratch.push(n.h); } best = Some(${finRs(aid(r.name, `nud${i}`, rid), `sb, n.${rsLib('span_off') && 'off'} as usize, n.${rsLib('span_tok') && 'tok_start'} as usize`)}); ${won(i, fm(i), false, false)} }
+                Some(n) if ${beatsRs(d, 'self.pos', i)} => { ${pushRs('n')} best = Some(${finRs(aid(r.name, `nud${i}`, rid), `sb, n.${rsLib('span_off') && 'off'} as usize, n.${rsLib('span_tok') && 'tok_start'} as usize`)}); ${won(i, fm(i), false, false)} }
                 _ => { ${lost} }
             }`}
             self.back(save);
@@ -2455,7 +2458,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
             if ok && ptgt && ${lf('self.form')} != 0 { self.back(save); ${lost} self.capped = false; return false; }
             if ok && ${beatsRs(d, 'self.pos', i)} { best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, 'pform', true, false)} } else { ${lost} }` : `match ${lvBpRs(r.lv?.prefix, r.name, 'pbp')} {
                 Some(_) if ptgt && ${lf('self.form')} != 0 => { self.back(save); ${lost} self.capped = false; return None; }
-                Some(operand) if ${beatsRs(d, 'self.pos', i)} => { if operand.present { self.scratch.push(operand.h); } best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, 'pform', true, false)} }
+                Some(operand) if ${beatsRs(d, 'self.pos', i)} => { ${pushRs('operand')} best = Some(${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}); ${won(i, 'pform', true, false)} }
                 _ => { ${lost} }
             }`}
             self.back(save);
@@ -2475,7 +2478,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
             }
             self.back(save); self.scratch.truncate(sb); self.b.restore(ck);` : `match ${lvBpRs(r.lv?.prefix, r.name, 'pbp')} {
                 Some(_) if ptgt && ${lf('self.form')} != 0 => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); self.capped = false; return None; }
-                Some(operand) => { if operand.present { self.scratch.push(operand.h); } let n = ${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}; self.form = pform; self.tail = true; self.capped = false; return Some(n); }
+                Some(operand) => { ${pushRs('operand')} let n = ${finRs(aid(r.name, `nud${i}`, rid), 'sb, self.off_at(save), save')}; self.form = pform; self.tail = true; self.capped = false; return Some(n); }
                 None => { self.back(save); self.scratch.truncate(sb); self.b.restore(ck); }
             }`}
         }`, nudFailRs),
@@ -2492,7 +2495,7 @@ function prattRule(r: PrattRule, ir: ParserIR, ids: LexIdPlan, ar: ArenaIdPlan):
     },
     ledArm: (i, cond, form, closes, exit, clean, capsFromTail, site) => {
       const top = T ? 'lt' : 'sb', push = T ? '' : `
-                self.scratch.push(left.h);`;
+                ${pushRs('left')}`;
       const won = `{ ${finK(`led${i}`)}${capsFromTail ? ` if self.capped { self.form = ${form}; return ${ret}; }` : ''} form = ${form};${closes ? ' tail_closed = true;' : ''} continue; }`;
       return `{
                 let led_save = self.pos; let ${top} = self.scratch.len();${clean ? '' : ' let ck = self.b.checkpoint();'}${push}${site === null ? '' : `
@@ -2508,13 +2511,13 @@ ${cases.map((c) => `                ${c.idx} => {\n${c.arms.map((a) => `        
                 _ => {}
             }`,
     postfixToks: (kids) => `            match t.kid {
-${kids.map((k) => `                ${k} => { if !tail_closed { ${T ? '' : 'let sb = self.scratch.len(); self.scratch.push(left.h); '}self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; ${finK(F.postTok(k).key)} form = ${F.postTok(k).form}; continue; } }`).join('\n')}
+${kids.map((k) => `                ${k} => { if !tail_closed { ${T ? '' : `let sb = self.scratch.len(); ${pushRs('left')} `}self.push_leaf(t.kid as u16, self.pos as u32, t.off, t.end); self.pos += 1; ${finK(F.postTok(k).key)} form = ${F.postTok(k).form}; continue; } }`).join('\n')}
                 _ => {}
             }`,
     postfixTpl: (hole) => `
-            if !tail_closed && t.kid == ${kidOf(ids, '$templateHead')} { ${T ? `if ${lvRs(r.lv?.postfixTpl, `self.match_template(Self::parse_${hole})`)} { ` : `if let Some(n) = ${lvRs(r.lv?.postfixTpl, `self.match_template(Self::parse_${hole})`)} { let sb = self.scratch.len(); if left.present { self.scratch.push(left.h); } if n.present { self.scratch.push(n.h); } `}${finK(F.tpl.key)} form = ${F.tpl.form}; continue; } }`,
+            if !tail_closed && t.kid == ${kidOf(ids, '$templateHead')} { ${T ? `if ${lvRs(r.lv?.postfixTpl, `self.match_template(Self::parse_${hole})`)} { ` : `if let Some(n) = ${lvRs(r.lv?.postfixTpl, `self.match_template(Self::parse_${hole})`)} { let sb = self.scratch.len(); ${pushRs('left')} ${pushRs('n')} `}${finK(F.tpl.key)} form = ${F.tpl.form}; continue; } }`,
     // a postfix lbp of 0 is no postfix operator (min_bp >= 0)
-    postfixOp: `            if row & ${OP_ROW.bpMask << OP_ROW.postShift} != 0 && ((row >> ${OP_ROW.postShift}) & ${OP_ROW.bpMask}) as i64 > min_bp && !tail_closed${r.postfixSameLine ? ' && !t.nl' : ''} { if row & ${OP_ROW.postTgt} != 0 && ${lf('form')} != 0 { ${noneRet} } ${T ? '' : 'let sb = self.scratch.len(); self.scratch.push(left.h); '}self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1; ${finK('postop')} tail_closed = true; form = ${F.post}; continue; }`,
+    postfixOp: `            if row & ${OP_ROW.bpMask << OP_ROW.postShift} != 0 && ((row >> ${OP_ROW.postShift}) & ${OP_ROW.bpMask}) as i64 > min_bp && !tail_closed${r.postfixSameLine ? ' && !t.nl' : ''} { if row & ${OP_ROW.postTgt} != 0 && ${lf('form')} != 0 { ${noneRet} } ${T ? '' : `let sb = self.scratch.len(); ${pushRs('left')} `}self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, t.end); self.pos += 1; ${finK('postop')} tail_closed = true; form = ${F.post}; continue; }`,
     noBinary: `            break;
         }`,
     get binary() { return `            let (${F.lid ? 'op_lid, ' : ''}op_n, op_end, row) = if row & ${OP_ROW.lead} != 0 { let (l, n, e) = self.${rsLib('op_read')}(t); (${F.lid ? 'l, ' : ''}n, e, ${rowAt('l')}) } else { (${F.lid ? 't.lid, ' : ''}1, t.end, row) };
@@ -2523,11 +2526,11 @@ ${kids.map((k) => `                ${k} => { if !tail_closed { ${T ? '' : 'let s
             let rbp = ((row >> ${OP_ROW.rbpShift}) & ${OP_ROW.bpMask}) as i64; let tgt = row & ${OP_ROW.test} != 0; let no_unary = row & ${OP_ROW.noUnary} != 0;
             if tgt && ${tgtDem} || no_unary && ${lf('form')} == 2${F.opAt ? ` || row & ${OP_ROW.opAt} != 0 && ${lf('form')} == ${FORM_SKIP}` : ''} { ${noneRet} }
             let led_save = self.pos;
-            ${T ? 'let lt = self.scratch.len();' : 'let sb = self.scratch.len(); self.scratch.push(left.h);'}
+            ${T ? 'let lt = self.scratch.len();' : `let sb = self.scratch.len(); ${pushRs('left')}`}
             self.push_leaf(${ttIdOf(ar, '$operator')}, self.pos as u32, t.off, op_end);
             self.pos += op_n;
             ${T ? `if !${lvBinRs(r.lv?.binary, r.name)} { self.back(led_save); self.scratch.truncate(lt); break; }` : `let rhs = match ${lvBinRs(r.lv?.binary, r.name)} { Some(r) => r, None => { self.back(led_save); self.scratch.truncate(sb); break; } };
-            if rhs.present { self.scratch.push(rhs.h); }`}${F.opAt ? `
+            ${pushRs('rhs')}`}${F.opAt ? `
             if row & ${OP_ROW.opAt} != 0 && ${lf('self.form')} == ${FORM_SKIP} { self.back(led_save); ${T ? noneRet : 'self.scratch.truncate(sb); return None;'} }` : ''}
             ${fin}
             if self.capped { self.form = ${binF}; return ${ret}; }
@@ -3059,6 +3062,8 @@ pub trait Builder {
     const SUPPORTS_SHIFT: bool = false;
     /// When true, validate runs treeEq against a full CST (CstBuilder only).
     const SUPPORTS_TREE_EQ: bool = false;
+    /// When true, finish never returns present false (CstBuilder): the engine's tests of it fold away.
+    const KEEPS_EVERY_NODE: bool = false;
     /// Shift handle spans by edit deltas. Leaves may return a re-encoded handle.
     /// Engine never touches arena kid encoding directly (D0 R5).
     ${RS_INLINE}
@@ -3233,6 +3238,7 @@ impl Builder for CstBuilder {
     fn workspace_mut(&mut self) -> Option<&mut Workspace<i32>> { Some(&mut self.ws) }
     const SUPPORTS_SHIFT: bool = ${sitesRs() ? 'true' : 'false'};
     const SUPPORTS_TREE_EQ: bool = true;
+    const KEEPS_EVERY_NODE: bool = true;
     ${RS_INLINE}
     fn dummy_h() -> i32 { 0 }
 ${api ? `    ${RS_INLINE}
@@ -3589,7 +3595,10 @@ ${rsNeed('ahead') ? `    ${RS_INLINE}
     ${RS_INLINE}
     fn push_leaf(&mut self, tt_id: u16, tok_idx: u32, off: u32, end: u32) {
         let _ = self.b.leaf(&mut self.scratch, tt_id, tok_idx, off, end);
-    }${SHAPE_RS ? `
+    }${rsNeed('push_node') ? `
+    /// A call's node appended to the child list, unless the builder kept none for it (present false).
+    ${RS_INLINE}
+    fn push_node(&mut self, v: Spanned<B::H>) { if B::KEEPS_EVERY_NODE || v.present { self.scratch.push(v.h); } }` : ''}${SHAPE_RS ? `
     ${RS_INLINE}
     fn sh_tag(&mut self, t: i32) -> bool { self.b.tag(&mut self.scratch, t); true }
     /// finish of engine arm A (an accept site's const argument: Builder::finish_arm).
