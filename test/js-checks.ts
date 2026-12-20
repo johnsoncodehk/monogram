@@ -35,6 +35,36 @@ const cases: [string, string][] = [
   ['async function f() { var aw' + B + 'u0061it; }', 'escaped-keyword'], ['function f() { var aw' + B + 'u0061it; }', ''], ['function* g() { yi' + B + 'u0065ld; }', 'escaped-keyword'],
   ['async function f() { () => aw' + B + 'u0061it; }', ''], ['async function f() { (aw' + B + 'u0061it) => 1; }', 'escaped-keyword'], ['class A { static { aw' + B + 'u0061it; } }', 'escaped-keyword'],
   ['function* g() { function yi' + B + 'u0065ld() {} }', 'escaped-keyword'], ['function g() { function yi' + B + 'u0065ld() {} }', ''], ['(function* yi' + B + 'u0065ld() {});', 'escaped-keyword'], ['label: { break l' + B + 'u0061bel; }', ''], ['n' + B + 'u0065w: ;', 'escaped-keyword'],
+  // arguments-in-class-field
+  ['class A { x = arguments; }', 'arguments-in-class-field'], ['class A { x = function () { arguments; }; }', ''], ['class A { x = () => arguments; }', 'arguments-in-class-field'],
+  ['class A { x = { m() { arguments; } }; }', ''], ['class A { x = ({ arguments }); }', 'arguments-in-class-field'], ['class A { static { arguments; } }', 'arguments-in-class-field'],
+  ['class A { x = class { y = arguments; }; }', 'arguments-in-class-field'], ['class A { x = class { m() { arguments; } }; }', ''], ['class A { m() { arguments; } }', ''], ['function f() { class A { [arguments] = 1; } }', ''],
+  ['class A { x = ar' + B + 'u0067uments; }', 'arguments-in-class-field'], ['class A { x = arguments1; }', ''],
+  // class-element-names
+  ['class A { get constructor() {} }', 'class-element-names'], ['class A { static get constructor() {} }', ''], ['class A { *constructor() {} }', 'class-element-names'], ['class A { async constructor() {} }', 'class-element-names'],
+  ['class A { constructor = 1; }', 'class-element-names'], ['class A { static constructor = 1; }', 'class-element-names'], ['class A { static constructor() {} }', ''], ['class A { "constructor" = 1; }', 'class-element-names'],
+  ['class A { ["constructor"] = 1; }', ''], ['class A { static prototype() {} }', 'class-element-names'], ['class A { static prototype = 1; }', 'class-element-names'], ['class A { prototype() {} }', ''],
+  ['class A { static get prototype() {} }', 'class-element-names'], ['class A { static "prototype"() {} }', 'class-element-names'], ['class A { accessor constructor; }', 'class-element-names'],
+  ['class A { constructor() {} constructor() {} }', 'class-element-names'], ['class A { constructor() {} "constructor"() {} }', 'class-element-names'], ['class A { constructor() {} static constructor() {} }', ''],
+  ['class A { constructor() {} ["constructor"]() {} }', ''], ['(class { constructor() {} constructor() {} });', 'class-element-names'], ['export default class { constructor() {} constructor() {} }', 'class-element-names'],
+  ['@d class A { constructor() {} constructor() {} }', 'class-element-names'], ['class A { constructor() {} m() {} }', ''],
+  ['class A { #constructor; }', 'class-element-names'], ['class A { static #constructor() {} }', 'class-element-names'], ['class A { #constructo; }', ''],
+  // await-yield-in-parameters
+  ['function* g(a = yield) {}', 'await-yield-in-parameters'], ['function* g() { yield; }', ''], ['async function f(a = await 1) {}', 'await-yield-in-parameters'], ['async function f() { await 1; }', ''],
+  ['function* g() { (a = yield) => 1; }', 'await-yield-in-parameters'], ['function* g() { (a) => { x = 1; }; yield; }', ''], ['async function f() { (a = await 1) => 1; }', 'await-yield-in-parameters'],
+  ['function* g(a = function* () { yield; }) {}', ''], ['function* g(a = function () { function* h() { yield; } }) {}', ''], ['({ *m(a = yield) {} });', 'await-yield-in-parameters'], ['({ async m(a = await 1) {} });', 'await-yield-in-parameters'],
+  ['class A { *m(a = yield) {} }', 'await-yield-in-parameters'], ['class A { async m(a = await 1) {} }', 'await-yield-in-parameters'], ['class A { async m() { await 1; } }', ''], ['class A { static async *m(a = await 1) {} }', 'await-yield-in-parameters'],
+  ['async function f() { async (a = await 1) => 1; }', 'await-yield-in-parameters'], ['async (a = () => 1) => { await 1; };', ''], ['function* g(a = class { [yield]() {} }) {}', 'await-yield-in-parameters'], ['function* g(a = class { x = 1; m() { yield; } }) {}', ''],
+  ['export default function* (a = yield) {}', 'await-yield-in-parameters'], ['export default function* () { yield; }', ''],
+  // let-as-lexical-name
+  ['let let = 1;', 'let-as-lexical-name'], ['const let = 1;', 'let-as-lexical-name'], ['var let = 1;', ''], ['let [a, let] = x;', 'let-as-lexical-name'], ['const [a, {let: b}] = c;', ''], ['const [a, {b: let}] = c;', 'let-as-lexical-name'],
+  ['let a, let;', 'let-as-lexical-name'], ['let { let } = x;', 'let-as-lexical-name'], ['let [...let] = x;', 'let-as-lexical-name'], ['let { ...let } = x;', 'let-as-lexical-name'], ['let l' + B + 'u0065t;', 'let-as-lexical-name'], ['let letter;', ''],
+  ['for (let let of x);', 'let-as-lexical-name'], ['for (var let of x);', ''], ['for (const let in x);', 'let-as-lexical-name'], ['for (let a, let;;);', 'let-as-lexical-name'], ['for (let [let] = x;;);', 'let-as-lexical-name'],
+  ['for (using let of x);', 'let-as-lexical-name'], ['async function f() { for await (const let of x); }', 'let-as-lexical-name'], ['async function f() { for await (using let of x); }', 'let-as-lexical-name'], ['for (let a of x);', ''],
+  ['export let let;', 'let-as-lexical-name'], ['export var let;', ''], ['{ using let = x; }', 'let-as-lexical-name'], ['let a = { let: 1 };', ''], ['let a = function () { var let; };', ''],
+  // using-placement
+  ['switch (a) { case 1: using x = y; }', 'using-placement'], ['switch (a) { case 1: { using x = y; } }', ''], ['switch (a) { default: using x = y; }', 'using-placement'], ['switch (a) { case 1: let x = y; }', ''],
+  ['async function f() { switch (a) { case 1: await using x = y; } }', 'using-placement'], ['switch (a) { case 1: x; case 2: using y = z; }', 'using-placement'], ['{ using x = y; }', ''],
 ];
 let bad = 0;
 for (const [src, want] of cases) {

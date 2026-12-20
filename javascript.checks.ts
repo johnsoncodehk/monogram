@@ -3,7 +3,7 @@
 // derive (docs/CORRECTNESS.md). Plain data over the grammar's names, checked against it by
 // `defineChecks` and evaluated over a parsed tree by `checkTree` (src/shape/checks.ts).
 //
-// Five rules so far, each named by its test262 cause class (test/test262-classes.ts):
+// Ten rules so far, each named by its test262 cause class (test/test262-classes.ts):
 //   super-new-target           `super(…)` outside a derived class's constructor, `super.x` outside a
 //                              method, `new.target` outside a non-arrow function
 //   escaped-keyword            an identifier spelled with `\u` escapes whose value is a reserved word, or
@@ -12,6 +12,12 @@
 //                              not a plain list of names
 //   declaration-without-initializer        `const x;`, `using x;`, and their C-style `for` heads
 //   optional-chain-template    a tagged template in an optional chain (`a?.b\`\``)
+//   arguments-in-class-field   `arguments` in a field's initializer or a static block, arrows included
+//   class-element-names        a special method or a field named `constructor`, a static element named
+//                              `prototype`, two constructors, a private name `#constructor`
+//   await-yield-in-parameters  a `yield` / `await` expression in a function's or an arrow's parameters
+//   let-as-lexical-name        `let` bound by a `let` / `const` / `using` declaration
+//   using-placement            a `using` declaration directly in a `case` / `default` clause
 import grammar, { reservedWords } from './javascript.ts';
 import { defineChecks, type Check } from './src/checks.ts';
 import { and, armOf, branch, c, cook, fold, iff, inh, match, not, or, present, syn, text, v, type Term } from './src/shape.ts';
@@ -22,34 +28,47 @@ const is = (on: Term, ...values: string[]): Term => match(on, Object.fromEntries
 
 // ── The context a construct hands everything below it (autocopy: an arm without an equation passes it on) ──
 
-type Ctx = 'newTarget' | 'superProperty' | 'superCall' | 'await' | 'yield';
-const CTX: Ctx[] = ['newTarget', 'superProperty', 'superCall', 'await', 'yield'];
+type Ctx = 'newTarget' | 'superProperty' | 'superCall' | 'await' | 'yield' | 'noArguments';
+const CTX: Ctx[] = ['newTarget', 'superProperty', 'superCall', 'await', 'yield', 'noArguments'];
+/** Whether a `yield` / `await` expression here is in a parameter list (an early error), and the other attributes. */
+type Attr = Ctx | 'derived' | 'initRequired' | 'paramYield' | 'paramAwait';
 /** rule -> arm -> child -> attribute -> equation */
-const eqs: Record<string, Record<string, Record<string, Partial<Record<Ctx | 'derived' | 'initRequired', Term>>>>> = {};
-const give = (rule: string, arm: string, kids: string[], values: Partial<Record<Ctx | 'derived' | 'initRequired', Term>>): void => {
+const eqs: Record<string, Record<string, Record<string, Partial<Record<Attr, Term>>>>> = {};
+const give = (rule: string, arm: string, kids: string[], values: Partial<Record<Attr, Term>>): void => {
   for (const k of kids) Object.assign((((eqs[rule] ??= {})[arm] ??= {})[k] ??= {}), values);
 };
 /** A non-arrow function's parameters and body: `new.target` holds; `super.x` in a method; `super()` in a
  * derived class's constructor; [Await] and [Yield] as the function's kind. */
 type Fn = { async?: boolean; generator?: boolean; method?: boolean; superCall?: Term };
 const fnCtx = (f: Fn): Record<Ctx, Term> =>
-  ({ newTarget: T, superProperty: c(!!f.method), superCall: f.superCall ?? F, await: c(!!f.async), yield: c(!!f.generator) });
+  ({ newTarget: T, superProperty: c(!!f.method), superCall: f.superCall ?? F, await: c(!!f.async), yield: c(!!f.generator), noArguments: F });
+/** A function's parameters hold no `yield` expression of a generator and no `await` of an async function. */
+const paramsOf = (f: Fn) => ({ paramYield: c(!!f.generator), paramAwait: c(!!f.async) });
+const NO_PARAMS = { paramYield: F, paramAwait: F };
+/** Parameters of a function kind, and its body (where a `yield` / `await` expression is fine). */
+const giveFn = (rule: string, arm: string, f: Fn, kids = ['parameter', 'body']): void => {
+  if (kids.includes('parameter')) give(rule, arm, ['parameter'], paramsOf(f));
+  give(rule, arm, kids.filter((k) => k !== 'parameter'), NO_PARAMS);
+};
 const FN_ARMS: Record<string, Fn> = { function_: {}, generator: { generator: true }, asyncFunction: { async: true }, asyncGenerator: { async: true, generator: true } };
-for (const rule of ['Expr', 'NewTarget', 'Declaration']) for (const [arm, f] of Object.entries(FN_ARMS)) give(rule, arm, ['parameter', 'body'], fnCtx(f));
-give('Statement', 'if_', ['parameter', 'body'], fnCtx({}));
-give('Statement', 'labelled', ['parameter', 'body'], fnCtx({}));
+for (const rule of ['Expr', 'NewTarget', 'Declaration']) for (const [arm, f] of Object.entries(FN_ARMS)) { give(rule, arm, ['parameter', 'body'], fnCtx(f)); giveFn(rule, arm, f); }
+for (const arm of ['if_', 'labelled']) { give('Statement', arm, ['parameter', 'body'], fnCtx({})); giveFn('Statement', arm, {}); }
 // `export default function …`: per attribute, the branch's kind.
 const byFnBranch = (name: string, pick: (f: Fn) => Term, rest: Record<string, Term> = {}): Term =>
   branch(name, { ...Object.fromEntries(Object.entries(FN_ARMS).map(([b, f]) => [b, pick(f)])), ...rest });
 const ofAttr = (a: Ctx) => (f: Fn) => fnCtx(f)[a];
 give('Decl', 'exportDefault', ['parameter', 'body'], Object.fromEntries(CTX.map((a) => [a, byFnBranch('declaration', ofAttr(a), { namedClass: F, anonymousClass: F, expression: F })])));
+give('Decl', 'exportDefault', ['parameter'], { paramYield: byFnBranch('declaration', (f) => paramsOf(f).paramYield, { namedClass: F, anonymousClass: F, expression: F }), paramAwait: byFnBranch('declaration', (f) => paramsOf(f).paramAwait, { namedClass: F, anonymousClass: F, expression: F }) });
+give('Decl', 'exportDefault', ['body'], NO_PARAMS);
 // Object literal methods and accessors.
 const PROP_ARMS: Record<string, Fn> = { method: { method: true }, generatorMethod: { method: true, generator: true }, asyncMethod: { method: true, async: true }, asyncGeneratorMethod: { method: true, async: true, generator: true }, getter: { method: true }, setter: { method: true } };
-for (const [arm, f] of Object.entries(PROP_ARMS)) give('Prop', arm, arm === 'getter' ? ['body'] : ['parameter', 'body'], fnCtx(f));
+for (const [arm, f] of Object.entries(PROP_ARMS)) { const kids = arm === 'getter' ? ['body'] : ['parameter', 'body']; give('Prop', arm, kids, fnCtx(f)); giveFn('Prop', arm, f, kids); }
 // An arrow keeps the context it sits in, but its body is [~Yield] and its own [Await]; an async arrow's
 // parameters are [+Await].
-for (const arm of ['arrow', 'arrowIdentifier']) give('Expr', arm, ['block', 'expr'], { await: F, yield: F });
-for (const arm of ['asyncArrow', 'asyncArrowIdentifier']) give('Expr', arm, ['block', 'expr'], { await: T, yield: F });
+// An arrow's parameters may not contain a `yield` / `await` expression whatever the arrow's kind.
+for (const arm of ['arrow', 'arrowIdentifier']) give('Expr', arm, ['block', 'expr'], { await: F, yield: F, ...NO_PARAMS });
+for (const arm of ['asyncArrow', 'asyncArrowIdentifier']) give('Expr', arm, ['block', 'expr'], { await: T, yield: F, ...NO_PARAMS });
+for (const arm of ['arrow', 'asyncArrow']) give('Expr', arm, ['parameter'], { paramYield: T, paramAwait: T });   // an identifier parameter is a leaf
 give('Expr', 'asyncArrow', ['parameter'], { await: T });
 // A class hands its members whether it has a heritage (`super()` is a derived constructor's).
 for (const [rule, arm] of [['Expr', 'namedClass'], ['Expr', 'anonymousClass'], ['Expr', 'newNamedClass'], ['Expr', 'newAnonymousClass'], ['ClassHeritage', 'class_'], ['Declaration', 'class_']]) give(rule!, arm!, ['member'], { derived: present('superClass') });
@@ -57,9 +76,10 @@ give('Declaration', 'decorated', ['member'], { derived: branch('declaration', { 
 give('Decl', 'exportDefault', ['member'], { derived: branch('declaration', { namedClass: present('superClass'), anonymousClass: present('superClass'), function_: F, generator: F, asyncFunction: F, asyncGenerator: F, expression: F }) });
 // Class elements. A field's initializer and a static block are method-like bodies (`new.target` and
 // `super.x` hold, `super()` does not); a static block is [+Await].
-const fieldCtx: Record<Ctx, Term> = { newTarget: T, superProperty: T, superCall: F, await: F, yield: F };
-give('ClassMember', 'member', ['value'], fieldCtx);
-give('ClassMember', 'staticBlock', ['body'], { ...fieldCtx, await: T });
+// `arguments` is no name there (ContainsArguments), arrows included.
+const fieldCtx: Record<Ctx, Term> = { newTarget: T, superProperty: T, superCall: F, await: F, yield: F, noArguments: T };
+give('ClassMember', 'member', ['value'], { ...fieldCtx, ...NO_PARAMS });
+give('ClassMember', 'staticBlock', ['body'], { ...fieldCtx, await: T, ...NO_PARAMS });
 /** A ClassMember.member term per kind of element that has parameters and a body. `named` is a method
  * named `constructor` (a constructor unless static) or another method. */
 type Member = 'constructor' | 'method' | 'generator' | 'async' | 'asyncGenerator' | 'getter' | 'setter';
@@ -80,7 +100,13 @@ give('ClassMember', 'member', ['parameter', 'body'], {
   superCall: byMember((m) => (m === 'constructor' ? inh('derived') : F)),
   await: byMember((m) => c(m === 'async' || m === 'asyncGenerator')),
   yield: byMember((m) => c(m === 'generator' || m === 'asyncGenerator')),
+  noArguments: F,
 });
+give('ClassMember', 'member', ['parameter'], {
+  paramYield: byMember((m) => c(m === 'generator' || m === 'asyncGenerator')),
+  paramAwait: byMember((m) => c(m === 'async' || m === 'asyncGenerator')),
+});
+give('ClassMember', 'member', ['body'], NO_PARAMS);
 // Which bindings must have an initializer: a `const` declaration's and a `using` declaration's, but
 // not in a `for … in` / `for … of` head.
 const constKind = is(text('kind'), 'const');
@@ -94,7 +120,7 @@ give('ForHead', 'declaration', ['binding', 'bindingRest'], { initRequired: branc
   varInitializer: F,
 }) });
 
-const inherited = (attr: Ctx | 'derived' | 'initRequired', copy: boolean) => ({
+const inherited = (attr: Attr, copy: boolean) => ({
   type: 'bool' as const, default: false, copy,
   rules: Object.fromEntries(Object.entries(eqs).map(([rule, arms]) => [rule, Object.fromEntries(Object.entries(arms).map(([arm, kids]) => [arm,
     Object.fromEntries(Object.entries(kids).filter(([, vs]) => vs[attr] !== undefined).map(([k, vs]) => [k, vs[attr]!]))]).filter(([, kids]) => Object.keys(kids).length))]).filter(([, arms]) => Object.keys(arms).length)),
@@ -135,6 +161,38 @@ const simple = {
 const constructorName = {
   type: 'bool' as const, default: false,
   rules: { MemberName: { ident: is(cook('identifierName', 'ident'), 'constructor'), string: is(cook('stringValue', 'string'), 'constructor') } },
+};
+/** A class element name that is `prototype` (an identifier or a string). */
+const prototypeName = {
+  type: 'bool' as const, default: false,
+  rules: { MemberName: { ident: is(cook('identifierName', 'ident'), 'prototype'), string: is(cook('stringValue', 'string'), 'prototype') } },
+};
+/** A class member that is the constructor: the `constructor` keyword's form, or a method named by a string
+ * (`'constructor'() {}`); not a static one. */
+const isConstructor = {
+  type: 'bool' as const, default: false,
+  rules: { ClassMember: { member: branch('form', {
+    constructor: T,
+    element: branch('member', {
+      async: F, generatorMethod: F, getter: F, setter: F, accessorField: F,
+      named: branch('tail', { method: and(not(present('staticWord')), syn('constructorName', 'key')), field: F }),
+    }),
+  }) } },
+};
+/** A declaration of `using` / `await using`, as a statement list item. */
+const usingDeclaration = { type: 'bool' as const, default: false, rules: { Stmt: { using: T } } };
+/** A binding (a name or a pattern) that binds the name `let`. */
+const isLet = (leaf: string): Term => is(cook('identifierName', leaf), 'let');
+const anyOf = (child: string, attr: string): Term => fold(child, F, 'a', or(v('a'), syn(attr, child)));
+const boundLet = {
+  type: 'bool' as const, default: false,
+  rules: {
+    ...Object.fromEntries(['Binding', 'ForBinding', 'BindingElement'].map((r) => [r, { seq: branch('name', { ident: isLet('ident'), bindingPattern: syn('boundLet', 'bindingPattern') }) }])),
+    UsingBinding: { seq: branch('name', { ident: isLet('ident') }) },
+    BindingPattern: { object: anyOf('property', 'boundLet'), array: or(iff(present('element'), syn('boundLet', 'element'), F), anyOf('elementRest', 'boundLet')) },
+    BindingProperty: { identPair: syn('boundLet', 'value'), shorthand: isLet('name'), pair: syn('boundLet', 'value'), rest: branch('argument', { ident: isLet('ident') }) },
+    ArrayBindingElement: { bindingElement: syn('boundLet', 'bindingElement'), rest: branch('argument', { ident: isLet('ident'), bindingPattern: syn('boundLet', 'bindingPattern') }) },
+  },
 };
 /** An expression in an optional chain: `?.` and every member access, call or tagged template after it. */
 const CHAIN_LINKS = ['led_dot', 'led_bracket', 'led_paren', 'led_template'];
@@ -214,9 +272,65 @@ for (const rule of ['Expr', 'ClassHeritage']) {
   check(rule, 'led_optChain', 'optional-chain-template', OCM, is(armOf('alt'), 'template'));
 }
 
+// arguments-in-class-field: `arguments` as an identifier reference where `noArguments` holds
+for (const rule of ['Expr', 'NewTarget']) check(rule, 'ident', 'arguments-in-class-field', '`arguments` is not allowed in a class field initializer or a static block', and(inh('noArguments'), is(cook('identifierName', 'ident'), 'arguments')), 'ident');
+check('Prop', 'shorthand', 'arguments-in-class-field', '`arguments` is not allowed in a class field initializer or a static block', and(inh('noArguments'), is(cook('identifierName', 'name'), 'arguments')), 'name');
+
+// class-element-names
+const CEN = 'class-element-names';
+{
+  const S = present('staticWord');
+  const key = (a: string): Term => syn(a, 'key');
+  const special = iff(S, key('prototypeName'), key('constructorName'));       // getter, setter, generator, async: not `constructor`; static: not `prototype`
+  const fieldLike = or(key('constructorName'), and(S, key('prototypeName')));  // a field: not `constructor`; static: not `prototype`
+  check('ClassMember', 'member', CEN, 'a special method or a field cannot be named `constructor`, and a static element cannot be named `prototype`', branch('form', {
+    constructor: F,
+    element: branch('member', {
+      async: branch('form', { generatorMethod: special, method: special }),
+      generatorMethod: special, getter: special, setter: special,
+      named: branch('tail', { method: and(S, key('prototypeName')), field: fieldLike }),
+      accessorField: fieldLike,
+    }),
+  }));
+  // At most one constructor in a class body.
+  const ctorCount = fold('member', c('none'), 'p', match(v('p'), {
+    none: iff(syn('isConstructor', 'member'), c('one'), c('none')),
+    one: iff(syn('isConstructor', 'member'), c('two'), c('one')),
+    two: c('two'),
+  }));
+  const twoCtors = is(ctorCount, 'two');
+  const DUP = 'a class has at most one constructor';
+  for (const [rule, arm] of [['Expr', 'namedClass'], ['Expr', 'anonymousClass'], ['Expr', 'newNamedClass'], ['Expr', 'newAnonymousClass'], ['ClassHeritage', 'class_'], ['Declaration', 'class_']]) check(rule!, arm!, CEN, DUP, twoCtors);
+  check('Declaration', 'decorated', CEN, DUP, branch('declaration', { class_: twoCtors }));
+  check('Decl', 'exportDefault', CEN, DUP, branch('declaration', { namedClass: twoCtors, anonymousClass: twoCtors, function_: F, generator: F, asyncFunction: F, asyncGenerator: F, expression: F }));
+  check('MemberName', 'privateField', CEN, 'a private name cannot be `#constructor`', is(cook('identifierName', 'privateField'), '#constructor'), 'privateField');
+}
+
+// await-yield-in-parameters
+check('Expr', 'yield_', 'await-yield-in-parameters', 'a `yield` expression cannot be in formal parameters', inh('paramYield'));
+check('Expr', 'prefixOp', 'await-yield-in-parameters', 'an `await` expression cannot be in formal parameters', and(inh('paramAwait'), is(text('op'), 'await')));
+
+// let-as-lexical-name: `let` is no name a lexical declaration binds
+{
+  const LET = 'a lexical declaration cannot bind the name `let`';
+  const bindings = (first = 'binding', rest = 'bindingRest'): Term => or(syn('boundLet', first), anyOf(rest, 'boundLet'));
+  const notVar = not(is(text('kind'), 'var'));
+  check('Stmt', 'variable', 'let-as-lexical-name', LET, bindings());
+  check('Stmt', 'using', 'let-as-lexical-name', LET, bindings());
+  check('Decl', 'exportDeclaration', 'let-as-lexical-name', LET, branch('declaration', { variable: and(notVar, bindings()), decl: F }));
+  // A head's first binding, and the others of a C-style head's list (the `classic` tail).
+  const head = (...rest: Record<string, Term>[]) => or(syn('boundLet', 'binding'), branch('tail', { classic: anyOf('bindingRest', 'boundLet'), of: F, ...Object.assign({}, ...rest) }));
+  check('ForHead', 'declaration', 'let-as-lexical-name', LET, branch('alt', { let_: and(notVar, head({ in_: F })), using: head(), varInitializer: F }));
+  const first = syn('boundLet', 'binding');
+  check('ForAwaitHead', 'declaration', 'let-as-lexical-name', LET, branch('alt', { let_: and(notVar, first), using: first }));
+}
+
+// using-placement: a `case` / `default` clause's list holds no `using` declaration directly
+for (const [rule, arm] of [['CaseClause', 'case_'], ['DefaultClause', 'default_']]) check(rule!, arm!, 'using-placement', 'a `using` declaration cannot be directly in a `case` or `default` clause (wrap it in a block)', anyOf('stmt', 'usingDeclaration'));
+
 export default defineChecks(grammar, {
   name: 'javascript',
-  synthesized: { directive, prologue, simple, constructorName, optionalChain },
+  synthesized: { directive, prologue, simple, constructorName, prototypeName, isConstructor, usingDeclaration, boundLet, optionalChain },
   inherited: {
     newTarget: inherited('newTarget', true),
     superProperty: inherited('superProperty', true),
@@ -225,6 +339,9 @@ export default defineChecks(grammar, {
     yield: inherited('yield', true),
     derived: inherited('derived', false),
     initRequired: inherited('initRequired', false),
+    noArguments: inherited('noArguments', true),
+    paramYield: inherited('paramYield', true),
+    paramAwait: inherited('paramAwait', true),
   },
   checks,
 });
