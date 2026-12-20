@@ -5121,7 +5121,7 @@ const RS_BATCH_TOTAL_EDIT = `    if args.get(1).map(|a| a.as_str()) == Some("bat
         }
         let mut out = String::new();
         for s in src.split('\\0') {
-            let (init, batches) = parse_edit_session(s).unwrap();
+            let (init, batches, _) = parse_edit_session(s).unwrap();
             let mut d = TotalDoc::new(init);
             d.set_validate(true);
             out.push('[');
@@ -5238,13 +5238,14 @@ fn parse_batch(s: &[u8], mut i: usize) -> Option<(Vec<(usize, usize, String)>, u
         i = skip_ws(s, i + 1);
     }
 }
-fn parse_edit_session(s: &str) -> Option<(String, Vec<Vec<(usize, usize, String)>>)> {
+fn parse_edit_session(s: &str) -> Option<(String, Vec<Vec<(usize, usize, String)>>, Option<String>)> {
     let b = s.as_bytes();
     let mut i = skip_ws(b, 0);
     if b.get(i)? != &b'{' { return None; }
     i = skip_ws(b, i + 1);
     let mut init = None;
     let mut batches = None;
+    let mut goal = None;
     loop {
         let (key, ni) = parse_str(b, i)?;
         i = skip_ws(b, ni);
@@ -5253,6 +5254,10 @@ fn parse_edit_session(s: &str) -> Option<(String, Vec<Vec<(usize, usize, String)
         if key == "init" {
             let (v, ni) = parse_str(b, i)?;
             init = Some(v);
+            i = skip_ws(b, ni);
+        } else if key == "goal" {
+            let (v, ni) = parse_str(b, i)?;
+            goal = Some(v);
             i = skip_ws(b, ni);
         } else if key == "batches" {
             if b.get(i)? != &b'[' { return None; }
@@ -5274,7 +5279,7 @@ fn parse_edit_session(s: &str) -> Option<(String, Vec<Vec<(usize, usize, String)
         if b.get(i)? != &b',' { return None; }
         i = skip_ws(b, i + 1);
     }
-    Some((init?, batches?))
+    Some((init?, batches?, goal))
 }
 
 // One edit-session payload ({init, batches}): the alignment JSON (None when it has none) and the
@@ -5292,8 +5297,11 @@ fn try_edit(edit: impl FnOnce()) {
 }
 // The edited Doc of a payload and its alignment JSON.
 fn edit_session_doc(src: &str, fast: bool) -> (Doc, Option<String>) {
-    let (init, batches) = parse_edit_session(src).unwrap();
-    let mut doc = Doc::new(init);
+    let (init, batches, goal) = parse_edit_session(src).unwrap();${RG(`
+    // a payload's "goal": the document's goal, kept through every edit
+    let mut doc = match goal.as_deref() { None => Doc::new(init),${(opts.goals ?? []).map((n) => ` Some(${J(n)}) => Doc::new_with_goal(init, CstBuilder::default(), Some(Goal::${n[0]!.toUpperCase()}${n.slice(1)})),`).join('')} Some(n) => panic!("unknown goal {}", n) };`, `
+    let _ = goal;
+    let mut doc = Doc::new(init);`)}
     if !fast { doc.set_validate(true); }
     for batch in &batches {
         let edits: Vec<Edit> = batch.iter().map(|&(s, e, ref t)| Edit { start: s, end: e, text: t.clone() }).collect();

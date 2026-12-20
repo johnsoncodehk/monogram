@@ -191,7 +191,7 @@ export type TsLib = {
   parse(src: string, opts?: { goal?: string }): unknown; tokenize(src: string): { kind: string; text: string; nl: boolean; lid: number; off: number; end: number }[];
   tokenizeTotal?(src: string): { kind: string; text: string; nl: boolean; lid: number; off: number; end: number }[];
   trivia(src: string, a: number, b: number): number[]; TRIVIA_KINDS: readonly string[];
-  createDoc(src: string, opts?: { validate?: boolean; builder?: unknown }): TsDoc;
+  createDoc(src: string, opts?: { validate?: boolean; builder?: unknown; goal?: string }): TsDoc;
   /** tok-spans in process (TS_TOK_SPANS). */
   __tok_spans(src: string): string | null;
   parseTotal(src: string, builder: unknown): TsTotal;
@@ -270,8 +270,8 @@ export function tsRun(lib: TsLib, src: string, goal?: string): Outcome {
 export function tsEditSession(lib: TsLib, json: string, fast: boolean): EditOutcome {
   let doc: TsDoc, a: unknown;
   try {
-    const { init, batches } = JSON.parse(json) as { init: string; batches: EditBatch[] };
-    doc = lib.createDoc(init, { validate: !fast });
+    const { init, batches, goal } = JSON.parse(json) as { init: string; batches: EditBatch[]; goal?: string };
+    doc = lib.createDoc(init, { validate: !fast, ...(goal !== undefined ? { goal } : {}) });
     for (const batch of batches) {
       try { doc.edit(batch.map(([start, end, text]) => ({ start, end, text }))); } catch (e) { if (!editRejected(e)) throw e; }
     }

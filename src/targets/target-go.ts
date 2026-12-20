@@ -5135,9 +5135,12 @@ func editSessionDoc(data []byte, fast bool) (*Doc, []byte) {
 \tvar sess struct {
 \t\tInit    string              \`json:"init"\`
 \t\tBatches [][][3]interface{}   \`json:"batches"\`
+\t\tGoal    string              \`json:"goal"\`
 \t}
 \tif json.Unmarshal(data, &sess) != nil { os.Exit(1) }
-\td := NewDoc(sess.Init)
+\t${RG(`// a payload's "goal": the document's goal, kept through every edit
+\tvar d *Doc
+\tif sess.Goal != "" { d = NewDocGoal(sess.Init, goalNamed(sess.Goal)) } else { d = NewDoc(sess.Init) }`, `d := NewDoc(sess.Init)`)}
 \tif !fast { d.SetValidate(true) }
 \tfor _, batch := range sess.Batches {
 \t\tedits := make([]Edit, len(batch))

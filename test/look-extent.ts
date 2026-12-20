@@ -305,7 +305,7 @@ fn main() {
     std::panic::set_hook(Box::new(|_| {}));
     let mut out = String::new();
     for rec in src.split('\\0') {
-        let (init, batches) = parse_edit_session(rec).unwrap();
+        let (init, batches, _) = parse_edit_session(rec).unwrap();
         let edits: Vec<Vec<Edit>> = batches.iter().map(|b| b.iter().map(|&(s, e, ref t)| Edit { start: s, end: e, text: t.clone() }).collect()).collect();
         // A lexer error panics: that input has no entries.
         let guarded = |f: &dyn Fn() -> String| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f())).unwrap_or_else(|_| "-".to_string());
