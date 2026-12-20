@@ -193,6 +193,21 @@ const COALESCE_MIX = {
   accept: ['a ?? b ?? c;', '(a || b) ?? c;', 'a ?? (b && c);', 'a | b ?? c | d;', '!a ?? b + c;', 'a ?? b ? c : d || e;', 'x = a ?? b;', 'a || b ? c ?? d : e && f;', 'a in b ?? c;'],
   mixed: ['a ?? b || c;', 'a || b ?? c;', 'a ?? b && c;', 'a && b ?? c;', 'a ?? b ?? c || d;', 'x = a ?? b || c;', 'f(a, b ?? c && d);', 'a ? b : c ?? d || e;', 'a || b && c ?? d;'],
 };
+// [Await] and [Return] with no goal named, and SuperProperty (JavaScript). `await using`, a for head's `await
+// using` and `for await` are [+Await] forms (LexicalDeclaration, ForDeclaration, ForInOfStatement), so a
+// non-async function body has none of them, as it has no `await` operator; ClassStaticBlockStatementList is
+// StatementList[~Return], so `return` in a static block has no parse whatever encloses the class;
+// SuperProperty is `super . IdentifierName` or `super [ Expression ]`, so `super.#x` has none (`super.y.#x`
+// is a MemberExpression's `. PrivateIdentifier`). With no goal the top level keeps both readings (`return;`,
+// `await using x = null;`, `for await (x of y);`). tsc's parser reads every row (its checker reports the
+// rejected ones): TypeScript keeps them.
+const JS_AWAIT_RETURN_SUPER = {
+  accept: ['async function f() { await using x = null; }', 'async function f() { for (await using x of y); }', 'async function f() { for await (x of y); }', 'class C { static { await using x = null; } }',
+    'class C { static { function f() { return; } } }', 'class C { static { () => { return; }; } }', 'class C { m() { return; } }', 'class C extends B { m() { super.x; super[x]; } }', 'class C extends B { #x; m() { super.y.#x; } }',
+    'return;', 'await using x = null;', 'for await (x of y);'],
+  jsReject: ['function f() { await using x = null; }', 'function* g() { await using x = null; }', 'class C { m() { await using x = null; } }', 'function f() { for (await using x of y); }', 'function f() { for await (x of y); }',
+    'class C { static { return; } }', 'function f() { class C { static { return; } } }', 'class C extends B { #x; m() { super.#x; } }', 'class C extends B { #x; m() { super.#x(); } }'],
+};
 // An object binding pattern's rest is `... BindingIdentifier` (13.3.3 BindingRestProperty), never a
 // pattern, in both grammars (tsc's parser reads a property name after `...`); an array binding
 // pattern's rest may be one (`var [...{a}] = b;`: test262's valid dstr `ary-ptrn-rest-obj-*` files).
@@ -1081,7 +1096,7 @@ export const CASES: Case[] = [
       'for (a in b) { d = c in e; }',
       'new a.b();', '((((x))));',
       ...CAP_PROPAGATION.accept, ...NO_IN_HEADS.accept.filter((c) => !NO_IN_HEADS.nonLhsLeft.includes(c)), ...NO_IN_HEADS.jsLhsLeft, ...FOR_HEADS.accept, ...RESERVED_EXPRS.accept, ...CALL_ARGS.accept, ...EXPORT_DECLS.accept, ...JS_REST_LAST.accept, ...RESTRICTED_FORMS.accept,
-      ...CTX_CASES.javascript.accept, ...JS_DECORATORS.accept, ...DECORATOR_CTX_WORDS.accept, ...OPTIONAL_CHAIN_DIGIT.accept, ...TEMPLATE_STEPS.js.accept, ...TEMPLATE_HOLES.js.accept, ...TEMPLATE_ESCAPES.js.accept, ...JS_MODULES.accept, ...TRY_STATEMENTS.accept, ...SWITCH_AND_CHAIN.accept, ...NUMERIC_FRACTION.accept, ...COALESCE_MIX.accept,
+      ...CTX_CASES.javascript.accept, ...JS_DECORATORS.accept, ...DECORATOR_CTX_WORDS.accept, ...OPTIONAL_CHAIN_DIGIT.accept, ...TEMPLATE_STEPS.js.accept, ...TEMPLATE_HOLES.js.accept, ...TEMPLATE_ESCAPES.js.accept, ...JS_MODULES.accept, ...TRY_STATEMENTS.accept, ...SWITCH_AND_CHAIN.accept, ...NUMERIC_FRACTION.accept, ...COALESCE_MIX.accept, ...JS_AWAIT_RETURN_SUPER.accept,
       // An assignment / update operand needs only a LeftHandSideExpression's shape; target validity is a consumer's.
       '-x++;', '(a) = 1;', 'a = b = c;', '1 = 2;', '1++;', '++1;', 'f() = 1;', 'f()++;', '++f();', 'this = 1;',
       '(a + b) = c;', '(a, b) = 1;', 'a?.b = 1;', 'a?.b++;', '[a + b] = c;', '({a: 1} = c);', 'new.target = 1;',
@@ -1142,7 +1157,7 @@ export const CASES: Case[] = [
       '@dec class {}.x;', '@dec class C {}.x;', 'class C {}.name;', 'let[0] = 1;', '(async\nfunction f() {});',
       // a HashbangComment begins the text only (start()), never a later line
       '//\n#!x', 'a;\n#!x',
-      ...JS_DECORATORS.reject, ...DECORATOR_CTX_WORDS.reject, ...OPTIONAL_CHAIN_DIGIT.reject, ...JS_MODULES.reject, ...TRY_STATEMENTS.reject, ...JS_REST_LAST.reject, ...SPREAD_POSITIONS.reject, ...BINDING_REST_PROPERTY.reject, ...CALL_THEN_ARROW.reject, ...JS_FOR_INITIALIZER.reject, ...RESTRICTED_FORMS.js, ...SWITCH_AND_CHAIN.reject, ...SWITCH_AND_CHAIN.jsReject, ...NUMERIC_FRACTION.reject, ...NUMERIC_FRACTION.jsReject, ...COALESCE_MIX.mixed,
+      ...JS_DECORATORS.reject, ...DECORATOR_CTX_WORDS.reject, ...OPTIONAL_CHAIN_DIGIT.reject, ...JS_MODULES.reject, ...TRY_STATEMENTS.reject, ...JS_REST_LAST.reject, ...SPREAD_POSITIONS.reject, ...BINDING_REST_PROPERTY.reject, ...CALL_THEN_ARROW.reject, ...JS_FOR_INITIALIZER.reject, ...RESTRICTED_FORMS.js, ...SWITCH_AND_CHAIN.reject, ...SWITCH_AND_CHAIN.jsReject, ...NUMERIC_FRACTION.reject, ...NUMERIC_FRACTION.jsReject, ...COALESCE_MIX.mixed, ...JS_AWAIT_RETURN_SUPER.jsReject,
       // ... so no parameter list takes a reserved word as a name, `this` included (a `this`
       // parameter is TypeScript's).
       'function f(in) {}', 'function f(if, b) {}', 'x = function (a, while) {};', 'class C { m(in) {} }', 'x = { m(class) {} };',
@@ -1194,7 +1209,7 @@ export const CASES: Case[] = [
     grammar: 'typescript', path: '../typescript.ts',
     accept: [
       'let x = f<A<B>>(c);', 'let x = f<T>;', ...CAP_PROPAGATION.accept, ...NO_IN_HEADS.accept, ...NO_IN_HEADS.prefixLeft, ...FOR_HEADS.accept, ...RESERVED_EXPRS.accept, ...CALL_ARGS.accept, ...EXPORT_DECLS.accept, 'for (let a: T of b); for (var a: T in b); for (var a: T = 1;;);', ...REBIND.ts.accept,
-      ...SWITCH_AND_CHAIN.accept, ...SWITCH_AND_CHAIN.tsAccept, ...TS_IMPORT_EXPRS.accept, ...NUMERIC_FRACTION.accept, ...RESTRICTED_FORMS.accept, ...COALESCE_MIX.accept, ...COALESCE_MIX.mixed,
+      ...SWITCH_AND_CHAIN.accept, ...SWITCH_AND_CHAIN.tsAccept, ...TS_IMPORT_EXPRS.accept, ...NUMERIC_FRACTION.accept, ...RESTRICTED_FORMS.accept, ...COALESCE_MIX.accept, ...COALESCE_MIX.mixed, ...JS_AWAIT_RETURN_SUPER.accept, ...JS_AWAIT_RETURN_SUPER.jsReject,
       'export default /re/.test(x);', 'export default /=/;', 'switch (a) { default: /re/.test(x); }',
       // ... but as a member name a keyword is a value and a `/` after it divides, as after a private name
       // after a template's tail a `/` divides, as after a template with no substitution

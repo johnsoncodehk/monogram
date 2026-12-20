@@ -492,7 +492,7 @@ export const estreeExprShape = defineShape(javascript, {
       paren: sequence,
       super_: branch('alt', {
         paren: node('CallExpression', { callee: node('Super', {}, { from: 'superKeyword', to: 'superKeyword' }), arguments: operands('expr'), optional: c(false) }),
-        dot: node('MemberExpression', { object: node('Super', {}, { from: 'superKeyword', to: 'superKeyword' }), property: property(), computed: c(false), optional: c(false) }),
+        dot: node('MemberExpression', { object: node('Super', {}, { from: 'superKeyword', to: 'superKeyword' }), property: idOf('ident'), computed: c(false), optional: c(false) }),   // SuperProperty: `super . IdentifierName`
         bracket: node('MemberExpression', { object: node('Super', {}, { from: 'superKeyword', to: 'superKeyword' }), property: sequenceOf('expr', 'exprRest'), computed: c(true), optional: c(false) }),
       }),
       led_dot: chain(member(property(), false, false)),

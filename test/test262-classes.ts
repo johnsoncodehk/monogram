@@ -162,7 +162,7 @@ const WE_ACCEPT: CauseClass[] = [
   {
     id: 'accept/return-outside-function', direction: 'we-accept', verdict: 'needs-parameter',
     title: '`return` outside a function',
-    why: 'ReturnStatement is a Statement[+Return] only: script top level and class static blocks are [~Return]. The engine has no [Return] parameter.',
+    why: 'ReturnStatement is a Statement[+Return] only: a Script and a Module are [~Return]. A function body sets the [Return] parameter and a class static block clears it, but the top level keeps it set (no goal is named: a CommonJS file may return there), so these files, all at the top level, stay accepted until the goals land.',
     match: (t) => says(t, /\breturn\b/i) && says(t, /global code|no function|outside|static init|within "try"|catch Block|"Return" parsing context/i) || says(t, /ReturnStatement may not be used/),
   },
   // early errors

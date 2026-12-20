@@ -525,7 +525,6 @@ annexB/language/statements/for-in/strict-initializer.js
 ## accept/return-outside-function
 language/global-code/return.js
 language/module-code/parse-err-return.js
-language/statements/class/static-init-invalid-return.js
 language/statements/return/S12.9_A1_T1.js
 language/statements/return/S12.9_A1_T10.js
 language/statements/return/S12.9_A1_T2.js
@@ -1455,7 +1454,6 @@ language/expressions/class/elements/static-private-init-err-contains-super.js
 language/expressions/class/elements/static-string-literal-name-init-err-contains-super.js
 language/expressions/class/elements/string-literal-name-init-err-contains-super.js
 language/expressions/class/elements/syntax/early-errors/grammar-ctor-super-no-heritage.js
-language/expressions/class/elements/syntax/early-errors/grammar-private-field-super-access.js
 language/expressions/class/elements/syntax/early-errors/grammar-special-meth-contains-super-async-gen.js
 language/expressions/class/elements/syntax/early-errors/grammar-special-meth-contains-super-async.js
 language/expressions/class/elements/syntax/early-errors/grammar-special-meth-contains-super-gen.js
@@ -1476,7 +1474,6 @@ language/expressions/class/elements/syntax/early-errors/grammar-static-private-a
 language/expressions/class/elements/syntax/early-errors/grammar-static-private-gen-meth-super.js
 language/expressions/class/elements/syntax/early-errors/grammar-static-private-meth-super.js
 language/expressions/class/elements/syntax/early-errors/grammar-static-set-meth-super.js
-language/expressions/class/elements/syntax/early-errors/super-private-access-invalid.js
 language/expressions/class/elements/ternary-init-err-contains-super.js
 language/expressions/class/elements/typeof-init-err-contains-super.js
 language/expressions/function/early-body-super-call.js
@@ -1538,7 +1535,6 @@ language/statements/class/elements/static-private-init-err-contains-super.js
 language/statements/class/elements/static-string-literal-name-init-err-contains-super.js
 language/statements/class/elements/string-literal-name-init-err-contains-super.js
 language/statements/class/elements/syntax/early-errors/grammar-ctor-super-no-heritage.js
-language/statements/class/elements/syntax/early-errors/grammar-private-field-super-access.js
 language/statements/class/elements/syntax/early-errors/grammar-special-meth-contains-super-async-gen.js
 language/statements/class/elements/syntax/early-errors/grammar-special-meth-contains-super-async.js
 language/statements/class/elements/syntax/early-errors/grammar-special-meth-contains-super-gen.js
@@ -1559,7 +1555,6 @@ language/statements/class/elements/syntax/early-errors/grammar-static-private-as
 language/statements/class/elements/syntax/early-errors/grammar-static-private-gen-meth-super.js
 language/statements/class/elements/syntax/early-errors/grammar-static-private-meth-super.js
 language/statements/class/elements/syntax/early-errors/grammar-static-set-meth-super.js
-language/statements/class/elements/syntax/early-errors/super-private-access-invalid.js
 language/statements/class/elements/ternary-init-err-contains-super.js
 language/statements/class/elements/typeof-init-err-contains-super.js
 language/statements/class/static-init-invalid-super-call.js

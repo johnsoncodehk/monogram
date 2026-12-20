@@ -11,7 +11,7 @@ Every choice point of the grammar and how the generated parser (the portable pla
 | rule alternatives | 20 | 5 | 2 | 0 | 13 | 14 |
 | NUD arms | 3 | 0 | 0 | 0 | 3 | 3 |
 | LED connectors | 3 | 3 | 0 | 0 | 0 | 3 |
-| inline choice | 113 | 48 | 0 | 65 | 0 | 57 |
+| inline choice | 112 | 47 | 0 | 65 | 0 | 57 |
 | star | 75 | 72 | 0 | 3 | 0 | 44 |
 | opt | 88 | 57 | 0 | 31 | 0 | 51 |
 | sep | 46 | 7 | 0 | 39 | 0 | 0 |
@@ -98,8 +98,8 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - `?`: one token: led_question (takes a builder checkpoint: led_question: it can fail after `Expr`)
   - `instanceof`: one token: led_instanceof (takes a builder checkpoint: led_instanceof: a call of Expr can fail after its operand (an operator that requires an assignment target))
   - `in`: one token: led_in (takes a builder checkpoint: led_in: a call of Expr can fail after its operand (an operator that requires an assignment target))
-- one token, no mark: 2 inline choices, 7 star, 4 opt, 2 sep
-- Expr NUD / super_: `alt('(' sep(alt(… \| …), ',') ')' \| '.' alt(Ident \| Priv…`: one token; takes a mark: branch 0: it can fail after `'('`; branch 1: it can fail after `'.'`; branch 2: it can fail after `'['`
+- one token, no mark: 1 inline choice, 7 star, 4 opt, 2 sep
+- Expr NUD / super_: `alt('(' sep(alt(… \| …), ',') ')' \| '.' Ident \| '[' Expr…`: one token; takes a mark: branch 0: it can fail after `'('`; branch 1: it can fail after `'.'`; branch 2: it can fail after `'['`
 - Expr NUD / super_: `sep(alt(SpreadElement \| Expr), ',')`: by attempt
 - Expr NUD / super_: `alt(SpreadElement \| Expr)`: by attempt
 - Expr NUD / super_: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
@@ -284,7 +284,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - Statement / if_: `opt('else' alt(Statement \| 'function' !{'break'\|'case'\|…`: one token; takes a mark: it can fail after `'else'`
 - Statement / if_: `alt(Statement \| 'function' !{'break'\|'case'\|'catch'\|'cl…`: by attempt; takes a mark: branch 1: it can fail after `'function'`
 - Statement / if_: `sep(Param, ',')`: by attempt
-- Statement / for_: `alt('(' ForHead ')' \| 'await' '(' ForAwaitHead ')')`: one token; takes a mark: branch 0: it can fail after `'('`; branch 1: it can fail after `'await'`
+- Statement / for_: `alt('(' ForHead ')' \| 'await' when(4:0) '(' ForAwaitHea…`: one token; takes a mark: branch 0: it can fail after `'('`; branch 1: it can fail after `'await'`
 - Statement / while_: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - Statement / do_: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - Statement / switch_: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
@@ -326,7 +326,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - longest match: a candidate frame (a mark per new best) at the keys above where an `unless` candidate admits the token, over statement (#0), variable (#1), using (#2), declaration (#3)
 - Stmt / variable: `many((',' Binding))`: one token; takes a mark: it can fail after `','`
 - Stmt / variable: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
-- Stmt / using: `opt('await' sameLine)`: one token; takes a mark: it can fail after `'await'`
+- Stmt / using: `opt('await' when(4:0) sameLine)`: one token; takes a mark: it can fail after `'await'`
 - Stmt / using: `many((',' UsingBinding))`: one token; takes a mark: it can fail after `','`
 - Stmt / using: `alt(';' \| !(sameLine) \| &{'}'})`: by attempt
 
@@ -414,7 +414,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
   - two tokens (pairs): declaration (#0) at `await` only before 'using'; declaration (#0) at `let`, `using` only before '['|'{'|Ident
   - two tokens (SECOND): declaration (#0) only before '['|'using'|'{'|Ident
   - longest match: a candidate frame (a mark per new best) at `!`, `(`, `+`, `++`, `-`, `--`, `<`, `@` and 3 more, every token of a kind no case names, over declaration (#0), classic (#1), in_ (#2), of (#3)
-- ForHead / declaration: `alt(('let'\|'const'\|'var') ForBinding alt(many((… …)) ';…`: by attempt; takes a mark: branch 0: it can fail after `('let'\|'const'\|'var')`; branch 1: it can fail after `alt('using' \| 'await' sameLine 'using')`; branch 2: it can fail after `'var'`
+- ForHead / declaration: `alt(('let'\|'const'\|'var') ForBinding alt(many((… …)) ';…`: by attempt; takes a mark: branch 0: it can fail after `('let'\|'const'\|'var')`; branch 1: it can fail after `alt('using' \| 'await' when(4:0) sameLin…`; branch 2: it can fail after `'var'`
 - ForHead / declaration: `alt(many((',' ForBinding)) ';' opt(Expr many((… …))) ';…`: by attempt; takes a mark: branch 0: it can fail after `many((',' ForBinding))`; branch 1: it can fail after `'in'`; branch 2: it can fail after `'of'`
 - ForHead / declaration: `many((',' ForBinding))`: one token; takes a mark: it can fail after `','`
 - ForHead / declaration: `opt(Expr many((',' Expr)))`: by attempt; takes a mark: it can fail after `Expr`
@@ -422,7 +422,7 @@ Per rule: its candidate lists (every key and what decides it), then the inline c
 - ForHead / declaration: `opt(Expr many((',' Expr)))`: by attempt; takes a mark: it can fail after `Expr`
 - ForHead / declaration: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
 - ForHead / declaration: `many((',' Expr))`: one token; takes a mark: it can fail after `','`
-- ForHead / declaration: `alt('using' \| 'await' sameLine 'using')`: one token; takes a mark: branch 1: it can fail after `'await'`
+- ForHead / declaration: `alt('using' \| 'await' when(4:0) sameLine 'using')`: one token; takes a mark: branch 1: it can fail after `'await'`
 - ForHead / declaration: `alt(many((',' ForBinding)) ';' opt(Expr many((… …))) ';…`: by attempt; takes a mark: branch 0: it can fail after `many((',' ForBinding))`; branch 1: it can fail after `'of'`
 - ForHead / declaration: `many((',' ForBinding))`: one token; takes a mark: it can fail after `','`
 - ForHead / declaration: `opt(Expr many((',' Expr)))`: by attempt; takes a mark: it can fail after `Expr`

@@ -161,7 +161,7 @@ module.exports = grammar({
       "false",
       "null",
       "this",
-      seq("super", choice(seq("(", optional(seq(choice($.spread_element, $.expr), repeat(seq(",", choice($.spread_element, $.expr))), optional(","))), ")"), seq(".", choice(reserved("unreserved", $.ident), $.private_field)), seq("[", $.expr, repeat(seq(",", $.expr)), "]"))),
+      seq("super", choice(seq("(", optional(seq(choice($.spread_element, $.expr), repeat(seq(",", choice($.spread_element, $.expr))), optional(","))), ")"), seq(".", reserved("unreserved", $.ident)), seq("[", $.expr, repeat(seq(",", $.expr)), "]"))),
       choice(reserved("reserved_1", $.ident), $._names_1),
       $.number,
       $.string,
