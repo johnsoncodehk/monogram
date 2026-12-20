@@ -120,12 +120,15 @@ form parses; whole files fail only where text regions are needed); the generator
 **Why.** A parser's least work is one look at each token and one construction of each node;
 anything more is the parser finding out at run time what the grammar could have told the
 generator. Measured on `checker.ts` (master before this item): two candidates both succeed in
-2.2% of choices, yet 31% of rule calls happen inside attempts that are thrown away, almost all
-of them candidates that provably fail on their first one or two tokens (an expression is
-attempted at every statement and fails 39,829 times out of 44,949). That is about the size of
-the parser-side instruction gap to a hand-written parser. The same missing analysis is why the
-engine lacks what the specification's notation has, and the grammar imitates it with lookahead
-or duplicated arms.
+2.2% of choices, yet 31% of rule calls happened inside attempts that are thrown away, almost all
+of them candidates that provably fail on their first one or two tokens (an expression was
+attempted at every statement and failed 39,829 times out of 44,949). Measured again in the
+emitted Rust parser at f8d29960 (lane-job run 50627969601): 1.9% of rule calls on `checker.ts`
+(2,789 of 144,845; 4.3 instructions per token, 1.4% of the parse) and 14.2% on the TSX corpus
+`jsx-corpus.tsx` (3,482 of 24,585; 40.8 instructions per token, 10.3% of the parse), whose
+largest site is the arrow function with type parameters attempted at every element `<`. The
+same missing analysis is why the engine lacks what the specification's notation has, and the
+grammar imitates it with lookahead or duplicated arms.
 
 **Plan.**
 

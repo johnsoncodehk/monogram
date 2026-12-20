@@ -8,7 +8,7 @@ import type { Lowering } from '../ir/algo-ir.ts';
 import type { EmitOptions, Target } from './target.ts';
 import { type LexTok, type ParserIR, buildArenaIdPlan, buildLexIdPlan, hasAdjacentSteps, hasBoundedArms, hasCappedSeq, hasPrefixCaps, hasOperandsAt, hasFollowSteps, hasNudCuts, hasRebind, hasUnaryNud, recoveryTables, tplCookedKids } from '../ir/parser-ir.ts';
 import type { Grammar, TokenPattern } from '../grammar/types.ts';
-import { lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_OPENS_FN, EL_RAW_FN, EL_REACH_FN, EL_TAG_START_FN, EL_VOID_FN, EL_NO_SELF_FN, EL_KW_FN, EL_ROOT_FN, EL_ROOT_RAW_FN, EL_ATTR_FN, EL_INERT_END_FN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, punctNotBeforeName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals } from '../ir/lex-family.ts';
+import { lexScanFamily, emitLexDiags, emitLexTrivia, triviaKinds, EL_FRAME_FN, EL_OPENS_FN, EL_RAW_FN, EL_REACH_FN, EL_TAG_START_FN, EL_VOID_FN, EL_NO_SELF_FN, EL_KW_FN, EL_ROOT_FN, EL_ROOT_RAW_FN, EL_ATTR_FN, EL_INERT_END_FN, MK_OPTIONAL_FN, MK_SAME_FN, MK_TRIGGER_FN, TPL_SPAN, tplSpanStrict, UNI_CLASS, UNI_IDENT, emitLexScan, hasUniPrefix, emitScanInline, openScannerName, punctNotBeforeName, openTokens, scannedTokens, scannerName, templateLiterals, lexerLiterals, mayHoldLineTerm, readsSkippedLineTerms } from '../ir/lex-family.ts';
 import { RELEX_EDITS, RELEX_EDITS_TOTAL, emitRelexFamily, emitRelexTotal, relexEditsArgs, relexEditsTotalArgs, relexTakes } from '../ir/relex-family.ts';
 import { emitSiteFamily } from '../ir/reuse-family.ts';
 import { DK_BADESC, DK_UNTERM, diagLabels, emitRecoveryFamily, mkIdsOf } from '../ir/recovery-family.ts';
@@ -79,6 +79,11 @@ export interface SharedAlgorithms {
   // The literals (of `lits`) a lexer looks a named token's text up among (lex-family.ts lexerLiterals:
   // the literal-id rule, keywords only): none proves its literal id is 0.
   tokenLiterals(ir: ParserIR, token: LexTok, lits: readonly string[]): string[];
+  // Whether a token may hold a line terminator, by its shape (lex-family.ts mayHoldLineTerm): false
+  // proves none does, so a skip arm reads no skipped text for one; and whether any skip arm or
+  // element frame of ir reads one (readsSkippedLineTerms), so that the target prints its read.
+  mayHoldLineTerm(token: LexTok): boolean;
+  readsSkippedLineTerms(ir: ParserIR): boolean;
   templateLiterals(ir: ParserIR, lits: readonly string[]): { whole: string[]; head: string[]; middle: string[]; tail: string[] };
   // The template span scanner of template `tpl`: `call(s, p, strict)` prints its call over s from
   // p, `-> int`: the position of the delimiter that ends the span, -1 when unterminated, -2 - q for
@@ -165,6 +170,8 @@ export function defineParserTarget(def: TargetDefinition): PortableTarget {
     lexDiags: (ir) => emitLexDiags(ir, lowering(), { unterm: DK_UNTERM, badEscape: DK_BADESC }),
     triviaKinds,
     tokenLiterals: lexerLiterals,
+    mayHoldLineTerm,
+    readsSkippedLineTerms,
     templateLiterals,
     tplSpan: (tpl) => {
       const strict = tplSpanStrict(tpl);

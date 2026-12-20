@@ -784,8 +784,10 @@ const goFail = (kind: string, off: string, end: string): string => `err = &lexEr
 function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, rxTok: string | undefined, identLike: Set<string>, recovery: boolean): string {
   const name = t.name;
   const kid = kidOf(ids, name);
+  // A skipped token (comment) records a newline it spans, so `sameLine` sees it; one that cannot
+  // hold a line terminator (a line comment: lex-family.ts mayHoldLineTerm) is not read for one.
   const push = t.skip
-    ? `if lexHasLineTerm(src[pos:e]) { pendingNl = true }; `
+    ? (shared.mayHoldLineTerm(t) ? `if lexHasLineTerm(src[pos:e]) { pendingNl = true }; ` : '')
     : `${stateful ? 'emit' : 'pushTok'}(pos, e, ${kid}, ${lidCallGo(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src[pos:e]')}); `;
   // Identifier(-prefixed) token: fold a trailing non-ASCII ID_Continue run into the match
   // (caf|é → café), mirroring the interpreter's uniIdentContReY extension (lexer.ts).
@@ -805,7 +807,7 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
 // before punctuation; delivered as its kind, recorded as the lex's last error.
 function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan): string {
   const push = t.skip
-    ? `if lexHasLineTerm(src[pos:e]) { pendingNl = true }; `
+    ? (shared.mayHoldLineTerm(t) ? `if lexHasLineTerm(src[pos:e]) { pendingNl = true }; ` : '')
     : `${stateful ? 'emit' : 'pushTok'}(pos, e, ${kidOf(ids, t.name)}, ${lidCallGo(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src[pos:e]')}); `;
   const scan = `if total { if e := ${shared.openScanner(t.name)}(src, pos); e >= 0 { err = &lexErr{Kind: 4, Off: pos, End: e}; ${push}pos = e; continue } }`;
   return `\t\t${scan}`;
@@ -1335,7 +1337,7 @@ ${tplSpanGo('pos + ' + tlen(tpl.open), tpl.token)}\t\t\tif interp { emit(pos, e,
   const cascade = renderLexByteDispatchGo(lexCodes, lexFirsts, '\t', tplHeads);
   const identNameGo = ir.identToken;
   const identKidGo = identNameGo ? kidOf(ids, identNameGo) : 0;
-  const lexGoHelpers = (nl ? newlinePartsGo(nl, 'emit', ids).table : '') + (shared.scannedTokens(ir).some((t) => t.skip) || ir.elements?.tagBlank ? GO_HAS_LINE_TERM : '') + ((identNameGo || ir.identLike.length) ? `func isJsWs(r rune) bool {
+  const lexGoHelpers = (nl ? newlinePartsGo(nl, 'emit', ids).table : '') + (shared.readsSkippedLineTerms(ir) ? GO_HAS_LINE_TERM : '') + ((identNameGo || ir.identLike.length) ? `func isJsWs(r rune) bool {
 	if r == 0xA0 || r == 0x1680 || r == 0x2028 || r == 0x2029 || r == 0x202F || r == 0x205F || r == 0x3000 || r == 0xFEFF {
 		return true
 	}

@@ -174,7 +174,7 @@ const tsTotalParam = (text: string): string => text
 // before punctuation; delivered as its kind, recorded as the lex's last error.
 function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan): string {
   const push = t.skip
-    ? `if (lexHasLineTerm(src, pos, e)) pendingNl = true; `
+    ? (shared.mayHoldLineTerm(t) ? `if (lexHasLineTerm(src, pos, e)) pendingNl = true; ` : '')
     : `${stateful ? 'emit' : 'push'}(pos, e, ${kidOf(ids, t.name)}, ${lidCallTs(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src.slice(pos, e)')}); `;
   return `    if (total) { const e = ${shared.openScanner(t.name)}(src, pos); if (e >= 0) { err = { kind: 4, off: pos, end: e }; ${push}pos = e; continue; } }`;
 }
@@ -183,10 +183,11 @@ function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
 function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: boolean, ids: LexIdPlan, rxTok: string | undefined, identLike: Set<string>, recovery: boolean): string {
   const name = t.name;
   // `emit(...)` threads the lexer state in stateful mode; a plain push otherwise. A skipped
-  // token (comment) still records a newline it spans, so `sameLine` sees it.
+  // token (comment) still records a newline it spans, so `sameLine` sees it; one that cannot hold
+  // a line terminator (a line comment: lex-family.ts mayHoldLineTerm) is not read for one.
   const kid = kidOf(ids, name);
   const push = t.skip
-    ? `if (lexHasLineTerm(src, pos, e)) pendingNl = true; `
+    ? (shared.mayHoldLineTerm(t) ? `if (lexHasLineTerm(src, pos, e)) pendingNl = true; ` : '')
     : `${stateful ? 'emit' : 'push'}(pos, e, ${kid}, ${lidCallTs(shared.tokenLiterals(ir, t, ids.lids.slice(1)), 'src.slice(pos, e)')}); `;
   // Identifier(-prefixed) token: fold a trailing non-ASCII ID_Continue run into the match
   // (caf|é → café), mirroring the interpreter's uniIdentContReY extension (lexer.ts).
@@ -676,7 +677,7 @@ ${shared.uniClass(ir) ? `function ${shared.uniClass(ir)}(cp: number): number {
 }
 ` : ''}`
     : '';
-  const lxUniIdentConst = (nl ? newlineParts(nl, 'emit', ids).table : '') + (shared.scannedTokens(ir).some((t) => t.skip) || ir.elements?.tagBlank ? TS_HAS_LINE_TERM : '') + (identNameTs || shared.uniIdent(ir)
+  const lxUniIdentConst = (nl ? newlineParts(nl, 'emit', ids).table : '') + (shared.readsSkippedLineTerms(ir) ? TS_HAS_LINE_TERM : '') + (identNameTs || shared.uniIdent(ir)
     ? `const LX_UNI_IDENT = /${ir.identClasses.start}${ir.identClasses.continue}*/uy;\n`
     : '') + lxExtConst;
   const uniIdentPushTs = stateful ? 'emit' : 'push';

@@ -957,7 +957,7 @@ function openTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
   const kid = kidOf(ids, t.name);
   const lid = lidCall(shared.tokenLiterals(ir, t, ids.lids.slice(1)), '&b[pos..e]');
   const push = t.skip
-    ? `if _lx_has_line_term(&b[pos..e]) { ${nlVar} = true; } `
+    ? (shared.mayHoldLineTerm(t) ? `if _lx_has_line_term(&b[pos..e]) { ${nlVar} = true; } ` : '')
     : stateful
       ? `st.emit(pos, e, ${kid}, ${lid}); `
       : `toks.push(mk_tok(pos, e, pending_nl, ${kid}, ${lid})); pending_nl = false; `;
@@ -992,7 +992,7 @@ function scanTok(ir: ParserIR, t: LexTok, shared: SharedAlgorithms, stateful: bo
   const kid = kidOf(ids, name);
   const lid = lidCall(shared.tokenLiterals(ir, t, ids.lids.slice(1)), '&b[pos..e]');
   const push = t.skip
-    ? `if _lx_has_line_term(&b[pos..e]) { ${nlVar} = true; } `
+    ? (shared.mayHoldLineTerm(t) ? `if _lx_has_line_term(&b[pos..e]) { ${nlVar} = true; } ` : '')
     : stateful
       ? `st.emit(pos, e, ${kid}, ${lid}); `
       : `toks.push(mk_tok(pos, e, pending_nl, ${kid}, ${lid})); pending_nl = false; `;
@@ -1572,7 +1572,7 @@ ${rsUnexpected(errAt, recovery, stateful)}`
     : rsUnexpected(errAt, recovery, stateful);
   // The source is a &str, so the character at a position is std's own decode of it: one boundary
   // check and the character's bytes, none past it. None where pos is no character boundary.
-  const lexUtf8Helpers = `${shared.scannedTokens(ir).some((t) => t.skip) || ir.elements?.tagBlank ? RS_HAS_LINE_TERM : ''}${RS_INLINE} fn _char_at(s: &str, pos: usize) -> Option<(char, usize)> {
+  const lexUtf8Helpers = `${shared.readsSkippedLineTerms(ir) ? RS_HAS_LINE_TERM : ''}${RS_INLINE} fn _char_at(s: &str, pos: usize) -> Option<(char, usize)> {
     let ch = s.get(pos..)?.chars().next()?;
     Some((ch, ch.len_utf8()))
 }

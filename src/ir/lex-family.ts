@@ -21,7 +21,7 @@
 //
 // Offsets are in the target's native string units; the family only does arithmetic on them.
 
-import { EL_INERT, EL_INERT_SHIFT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, elementReadsEq, type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
+import { EL_INERT, EL_INERT_SHIFT, EL_NAME_AT, EL_ROOT_FRAME, EL_ROOT_RAW, EL_ROOT_STEP, elementReadsEq, elementSkipsText, type ElementPlan, type LexTok, type ParserIR, buildLexDispatchPlan, buildLexIdPlan, elementTokens, kidOf, lexTokFirstBytes, lidOf, punctFirstBytes, tplEndKids } from './parser-ir.ts';
 import { tokenPatternLiteralRuns } from '../grammar/token-pattern.ts';
 import type { TokenCharClassItem, TokenPattern } from '../grammar/types.ts';
 import { relexMode } from './relex-family.ts';
@@ -263,7 +263,7 @@ class LexScan {
       case 'anchor':
         // A line start (the regex's `^` under its `m` flag): the start of s, or right after a line
         // terminator (LF, CR, U+2028, U+2029: each compared as a literal, in the target's units).
-        if (p.kind === 'lineStart') return [if_(any([eq('p', I(0)), ...[10, 13, 0x2028, 0x2029].map((u) => String.fromCharCode(u)).map((ch) => and(ge('p', litLen(ch)), hasAt(sub('p', litLen(ch)), ch)))]), [ret('p')]), NONE];
+        if (p.kind === 'lineStart') return [if_(any([eq('p', I(0)), ...LINE_TERMS.map((u) => String.fromCharCode(u)).map((ch) => and(ge('p', litLen(ch)), hasAt(sub('p', litLen(ch)), ch)))]), [ret('p')]), NONE];
         return [if_(eq('p', p.kind === 'start' ? I(0) : len('s')), [ret('p')]), NONE];
       case 'lookbehind': return this.lookbehind(p);
       default: throw new Error(`lex-family: pattern '${(p as { type: string }).type}' unsupported`);
@@ -832,6 +832,32 @@ export function lexerLiterals(ir: Pick<ParserIR, 'identToken' | 'identLike'>, t:
   const kw = tokenLiterals(ir, t, lits).filter(isKeywordLiteral);
   return kw;
 }
+
+// The line terminators (ECMAScript LineTerminator: LF, CR, U+2028, U+2029), as code units.
+const LINE_TERMS = [10, 13, 0x2028, 0x2029];
+// Whether a token of `t` may hold a line terminator, by the characters its shape can consume (a
+// superset, as tokenLiterals). false proves that no token of t holds one: a lexer that skips such a
+// token (a line comment, a triple-slash directive, a hashbang: each stops before the line's end)
+// records no newline for it, without reading its text. A lexer reads a skipped token's text for a
+// line terminator only where this is true. (An identifier's non-ASCII extension adds ID_Continue
+// characters only, none of them a line terminator.)
+export function mayHoldLineTerm(t: LexTok): boolean {
+  const chars = ((): CSet => {
+    switch (t.kind) {
+      case 'run': return union(t.first, t.cont);
+      case 'runBail': case 'pattern': return info(t.pattern).chars;
+      case 'line': return union(info(t.prefix).chars, complement(t.stops.map((c): [number, number] => [c, c])));
+      // a body that takes any character (a block's), or one after a backslash (a string's)
+      case 'string': case 'block': return ALL;
+    }
+  })();
+  return intersect(chars, LINE_TERMS.map((c): [number, number] => [c, c])).length > 0;
+}
+// Whether a lexer of ir reads some skipped text for a line terminator, so that it prints the read:
+// a scanned skip token that may hold one (its unterminated form, a block's, too), a skipped text
+// token of an element region (a comment in text) or a tag's whitespace (ElementPlan.tagBlank).
+export const readsSkippedLineTerms = (ir: ParserIR): boolean =>
+  scannedTokens(ir).some((t) => t.skip && mayHoldLineTerm(t)) || elementSkipsText(ir) || !!ir.elements?.tagBlank;
 
 // The literals each piece of a template literal can be, by its delimiters (a superset, as
 // tokenLiterals): the whole literal and the head run from the opener, the middle and the tail
@@ -1719,7 +1745,16 @@ export function lexScanFamily(ir: ParserIR, open = false): Family {
   if (!f) {
     const b = new LexScan(buildLexIdPlan(ir).lids);
     // (an indent grammar's scanners are called by the shared indent lexer, never spliced)
-    for (const t of scannedTokens(ir)) b.fns.push({ ...b.scanner(t, ir.identLike.includes(t.name) ? ir.identPrefix[t.name] ?? '' : null), inline: !ir.indent });
+    // A skip token's scanner (a comment's) runs once per comment, not per token, and its loop over
+    // the comment is its cost: it is kept out of the dispatch loop (cold: out of line, no branch
+    // hint; comments are not rare in every text), whose registers are then allocated for the
+    // tokens. (Measured in the Rust lexer, lane elemspeed jobs r2-2 and profile 50633587853: inlined,
+    // a comment arm shifted the loop's allocation by about one instruction per token; `rare`'s
+    // #[cold] hint left typescript.js +0.4%.)
+    for (const t of scannedTokens(ir)) {
+      const hot = !ir.indent && !t.skip;
+      b.fns.push({ ...b.scanner(t, ir.identLike.includes(t.name) ? ir.identPrefix[t.name] ?? '' : null), inline: hot, ...(!ir.indent && t.skip ? { cold: true } : {}) });
+    }
     // Only a scanner that checks an escape (escScan) calls the escape check, and only it the class.
     if (b.escCalled) {
       b.fns.push({ name: UNI_CLASS, doc: '', params: [{ name: 'cp', ty: 'int' }], ret: ['int'], body: [], extern: true });
@@ -1786,12 +1821,14 @@ const sig2 = (name: string, doc: string, body: Stmt[]): Fn => ({ name, doc, para
 const UNSET = -2;
 
 // The scanner for `token` as statements in the caller's scope: `out` is declared and left holding
-// what the scanner returns for source `s` at position `p` (the caller's variables).
+// what the scanner returns for source `s` at position `p` (the caller's variables). A scanner kept
+// out of line (a skip token's: lexScanFamily) is called there, the others are spliced.
 export function emitScanInline(ir: ParserIR, lowering: Lowering, token: string, at: { s: string; p: string; out: string }): string[] {
   const { sets, fns } = lexScanFamily(ir);
   const f = fns.find((g) => g.name === scannerName(token));
   if (!f) throw new Error(`lex-family: no scanner for ${token}`);
-  return printStmts(lowering, fns, sets, [{ name: at.s, ty: 'str' }, { name: at.p, ty: 'int' }], inlineFn(f, [at.s, at.p], at.out, UNSET));
+  const body = f.inline ? inlineFn(f, [at.s, at.p], at.out, UNSET) : [let_(at.out, { k: 'call', fn: f.name, args: [x(at.s), x(at.p)] })];
+  return printStmts(lowering, fns, sets, [{ name: at.s, ty: 'str' }, { name: at.p, ty: 'int' }], body);
 }
 
 // ---- trivia: where the skip tokens (comments) of a gap between tokens are ----

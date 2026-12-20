@@ -172,8 +172,10 @@ export type Stmt =
 export interface Param { name: string; ty: Ty; ref?: boolean; take?: boolean }
 // `inline`: called once per token from a lexer's dispatch loop, or a parser cursor's token test
 // (cursor.algo.ts). A lowering may ask its compiler to inline it, or splice it into its call sites at generation time (`spliceInline`).
-// `cold`: called only on a path normal input does not take (an error); a lowering keeps it out of
-// line.
+// `cold`: kept out of line, with no hint about the branch that calls it: called only on a path normal
+// input does not take (an error), or once per long token from a hot loop whose own loop over the
+// token is its cost (a skip token's scanner, once per comment), so that the hot loop's registers are
+// allocated without it.
 // `rare`: called from a hot loop on a branch the loop seldom takes (a mixfix led in a Pratt loop);
 // a lowering keeps it out of line and may tell its compiler the branch is unlikely, so the loop's
 // registers are allocated for its common path (Rust: `#[cold]`).
