@@ -5093,7 +5093,7 @@ ${recovery}${opts.trivia ? triviaRegionGo(ir, shared, !!opts.recovery) : ''}`);
   emitRunner(opts: EmitOptions = {}): string {
   // the runner's goal plumbing, for a grammar with goals (EmitOptions.goals)
   const RG = (s: string, f = ''): string => (opts.goals ? s : f);
-    return `// CLI runner (harness only): stdin -> CST JSON + a self-bench mode. A SEPARATE file; the
+    return `// CLI runner (harness only): stdin -> CST JSON. A SEPARATE file; the
 // gate writes it as runner.go next to the parser library with the library's package clause
 // set to main, so the two build into an executable. NOT part of the parser.
 package main
@@ -5104,9 +5104,7 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
-	"strconv"
-	"strings"
-	"time"
+${opts.recovery ? '\t"strconv"\n' : ''}	"strings"
 )
 
 // editSession runs one edit-session payload ({init, batches}): the Doc's alignment JSON (nil when
@@ -5168,17 +5166,6 @@ func goalNamed(n string) Goal {
 \tsrc := string(data)
 \teditFast := len(os.Args) > 1 && os.Args[1] == "edit-session-fast"
 \teditSess := editFast || (len(os.Args) > 1 && os.Args[1] == "edit-session")
-\t// Self-bench: a numeric arg N times the lex+parse loop and prints ms/iteration.
-\tif len(os.Args) > 1 && !editSess {
-\t\tif iters, err := strconv.Atoi(os.Args[1]); err == nil && iters > 0 {
-\t\t\tp := &engine{}
-\t\t\tfor i := 0; i < 3; i++ { p.parse(src, lex(src)) }
-\t\t\tt0 := time.Now()
-\t\t\tfor i := 0; i < iters; i++ { p.parse(src, lex(src)) }
-\t\t\tfmt.Printf("%.4f\\n", float64(time.Since(t0).Nanoseconds())/1e6/float64(iters))
-\t\t\treturn
-\t\t}
-\t}
 \tif editSess {
 \t\t// the alignment is written before the tree is read: a panic there still reports it
 \t\td, align := editSessionDoc(data, editFast)

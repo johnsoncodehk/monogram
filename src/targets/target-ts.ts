@@ -2517,7 +2517,6 @@ export const tsTarget = defineParserTarget({
     const rec = !!opts.recovery;
     return dropUnreferenced(emitTsLibrary(ir, buildLexIdPlan(ir), shared, rec) + (rec ? recoveryRegionTs(ir, shared, opts.recovery === 'verify') : '') + (opts.trivia ? triviaRegionTs(ir, shared, rec) : ''));
   },
-  emitRunner,
 });
 
 // '>'-led composite operators (ir.gtComps): the lexer scans every '>' alone. Where an operator or a
@@ -3175,42 +3174,6 @@ export function createTotalDoc(src: string, opts?: { validate?: boolean${ir.goal
 }
 `;
 }
-
-function emitRunner(): string {
-    return `// CLI runner (harness only): stdin → CST JSON. Appended to the parser library by the gate;
-// NOT part of the emitted parser. The import is hoisted, so it may follow the library code.
-import { readFileSync } from 'node:fs';
-const _raw = readFileSync(0, 'utf8');
-const _editFast = process.argv.includes('edit-session-fast');
-const _cstJSON = (n: Cst) => JSON.stringify(n);
-if (_editFast || process.argv.includes('edit-session')) {
-  const { init, batches } = JSON.parse(_raw) as { init: string; batches: [number, number, string][][] };
-  const doc = createDoc(init, { validate: !_editFast });
-  for (const batch of batches) doc.edit(batch.map(([start, end, text]) => ({ start, end, text })));
-  const a = doc.align();
-  if (a) process.stderr.write(JSON.stringify(a) + '\\n');
-  const root = doc.root();
-  if (root === null) { process.stderr.write('parse error\\n'); process.exit(1); }
-  process.stdout.write(_cstJSON(root));
-} else if (process.argv.includes('tok-spans')) {
-  // Parse-consumption spans via a builder reading the parser cursor (pos): a node begins at its
-  // first child (a punctuation leaf too), an empty one at the cursor.
-  type _Span = { name: string; s: number; e: number; kids: _Span[] };
-  const _root = parseWith<_Span>(_raw, {
-    leaf: (tokenType) => ({ name: tokenType, s: pos, e: pos + 1, kids: [] }),
-    node: (rule, children) => ({ name: rule, s: children.length > 0 ? children[0]!.s : pos, e: pos, kids: children }),
-  });
-  if (_root === null) { process.stderr.write('parse error\\n'); process.exit(1); }
-  for (const k of _root.kids) process.stdout.write(k.name + '\\t' + k.s + '\\t' + k.e + '\\n');
-  process.stdout.write('total\\t0\\t' + pos + '\\n');
-} else {
-  const _root = parse(_raw);
-  if (_root === null) { process.stderr.write('parse error\\n'); process.exit(1); }
-  process.stdout.write(_cstJSON(_root));
-}
-`;
-}
-
 
 // ── A shape-building parser's runtime (emit option `shape`, src/shape/shape-plan.ts) ──
 // The child stack's slots also carry a TAG (_tg: the grammar node that left the slot, set by the

@@ -5177,7 +5177,7 @@ function emitRunner(opts: EmitOptions = {}): string {
   // the runner's goal plumbing, for a grammar with goals (EmitOptions.goals)
   const RG = (s: string, f = ''): string => (opts.goals ? s : f);
     return `
-// CLI runner (harness only): stdin -> CST JSON + a self-bench mode. Appended to the parser
+// CLI runner (harness only): stdin -> CST JSON. Appended to the parser
 // library by the gate (same file/crate, so it calls \`parse\`/\`write_json\` directly); NOT part
 // of the parser.
 fn skip_ws(s: &[u8], mut i: usize) -> usize { while i < s.len() && (s[i] as char).is_whitespace() { i += 1; } i }
@@ -5351,14 +5351,6 @@ fn main() {
             out.push('\\n');
         }
         print!("{}", out);
-        return;
-    }
-    // Self-bench: a numeric arg N times the lex+parse loop and prints ms/iteration.
-    if let Some(iters) = args.get(1).and_then(|a| a.parse::<u64>().ok()) {
-        for _ in 0..3 { let s = std::hint::black_box(&src); if let Some((p, r)) = parse(s) { std::hint::black_box((&p.b.nodes[r as usize], p.pos)); } }
-        let t = std::time::Instant::now();
-        for _ in 0..iters { let s = std::hint::black_box(&src); if let Some((p, r)) = parse(s) { std::hint::black_box((&p.b.nodes[r as usize], p.pos)); } }
-        println!("{:.4}", t.elapsed().as_secs_f64() * 1000.0 / iters as f64);
         return;
     }
 ${opts.recovery ? RS_BATCH_TOTAL + RS_BATCH_TOTAL_EDIT + RS_BATCH_INTERP : ''}${opts.trivia ? RS_BATCH_TRIVIA : ''}    // batch: NUL-separated inputs in, one line per input out — the CST JSON, "-" for an input

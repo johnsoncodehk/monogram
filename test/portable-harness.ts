@@ -633,7 +633,7 @@ export const selectedCases = (): Case[] => CASES.filter((c) => (ONLY ? ONLY.incl
  * function of the text.
  */
 export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepared[]> {
-  type Pending = { p: Prepared; tsFile: string; native: { label: 'go' | 'rust'; build: Build }[] };
+  type Pending = { p: Prepared; native: { label: 'go' | 'rust'; build: Build }[] };
   const pend: Pending[] = [];
   for (const c of cases) {
     const grammar: Grammar = c.parts ? (await import(c.path)).textDialect(c.parts) : (await import(c.path)).default;
@@ -652,10 +652,9 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
     mkdirSync(dir, { recursive: true });
     // emitParser is the parser LIBRARY (exports a `parse` entry, no I/O); the executable CLI
     // runner (stdin → CST JSON) is the target's emitRunner(), assembled in HERE — the harness's
-    // job, not the parser's. ts/rust append the runner to the library (one file); Go needs it as
+    // job, not the parser's. rust appends the runner to the library (one file); Go needs it as
     // a SEPARATE runner.go in the same `package main` (its import rules forbid appending inline).
-    // The ts library is also imported on its own; its CLI runner serves only tok-spans, which reads
-    // the parser cursor from inside the module.
+    // The ts library has no CLI runner: it is imported in process; tok-spans reads the parser cursor from inside the module (TS_TOK_SPANS).
     // every emission through the emission cache (test/emit-cache.ts): keyed by the grammar's and the target's code
     const gfile = relative(ROOT_DIR, fileURLToPath(new URL(c.path, import.meta.url)));
     const emit = (t: Target, opts: EmitOptions = {}) => cachedEmit(gfile, t.name, opts, () => emitParser(grammar, t, opts), c.parts ?? null);
@@ -666,15 +665,13 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
     const runnerOpts = { ...rec, ...(grammar.goals ? { goals: Object.keys(grammar.goals) } : {}) };
     const tsLibSrc = emit(tsTarget, rec);
     const emitted: Prepared['emitted'] = [{ label: 'typescript', def: () => emit(tsTarget), rec: tsLibSrc }];
-    const tsFile = `${dir}/p.ts`;
-    writeFileSync(tsFile, tsLibSrc + (tsTarget.emitRunner?.() ?? ''));
     writeFileSync(`${dir}/lib.ts`, tsLibSrc + TS_TOK_SPANS);
     const tsLib = await import(`${dir}/lib.ts`) as TsLib;
     const runners: Runner[] = [{
       label: 'typescript', run: (src) => tsRun(tsLib, src), demandRestarts: () => (tsLib as { demandRestarts?: () => { restarts: number; overBound: number } }).demandRestarts?.(), batch: (srcs, goal) => srcs.map((src) => tsRun(tsLib, src, goal)), tokens: (srcs) => srcs.map((src) => tsTokens(tsLib, src)),
       doc: (srcs) => srcs.map((src) => tsDoc(tsLib, src, false) as Outcome), docBuilder: (srcs) => srcs.map((src) => tsDoc(tsLib, src, true).ok),
       edit: (json, fast) => tsEditSession(tsLib, json, fast), deepEdit: (json, final) => tsDeepEdit(tsLib, json, final), editBatch: (jsons, fast) => jsons.map((json) => tsEditSession(tsLib, json, fast)),
-      spans: { cmd: 'node', args: [tsFile, 'tok-spans'], run: (src) => tsLib.__tok_spans(src) }, utf8Edits: false, total: (srcs) => srcs.map((src) => tsTotal(tsLib, src)), totalEdit: (jsons) => jsons.map((json) => tsTotalEdit(tsLib, json)), ...(trivia ? { trivia: (srcs: string[]) => srcs.map((src) => tsTrivia(tsLib, src)) } : {}),
+      spans: { cmd: '', args: [], run: (src) => tsLib.__tok_spans(src) }, utf8Edits: false, total: (srcs) => srcs.map((src) => tsTotal(tsLib, src)), totalEdit: (jsons) => jsons.map((json) => tsTotalEdit(tsLib, json)), ...(trivia ? { trivia: (srcs: string[]) => srcs.map((src) => tsTrivia(tsLib, src)) } : {}),
     interp: (srcs, depth) => srcs.map((src) => tsInterp(tsLib, src, depth)),
     lexToks: (src) => { try { return tsLib.tokenize(src).map((t) => ({ off: t.off, end: t.end, kind: t.kind, text: t.text, lid: t.lid })); } catch { return null; } },
     lexTotal: (src) => { try { return (tsLib.tokenizeTotal ?? tsLib.tokenize)(src).map((t) => ({ off: t.off, end: t.end, kind: t.kind, text: t.text, lid: t.lid })); } catch { return null; } },
@@ -709,7 +706,7 @@ export async function prepareAll(cases: Case[] = selectedCases()): Promise<Prepa
     }
     let tokenizer: ((s: string) => Tok[]) | undefined;
     const tokenize = (s: string) => (tokenizer ??= compileTokenizer(lexSpecOf(grammar)) as (s: string) => Tok[])(s);
-    pend.push({ p: { c, grammar, dir, runners, oracleOut, tokenize, emitted }, tsFile, native });
+    pend.push({ p: { c, grammar, dir, runners, oracleOut, tokenize, emitted }, native });
   }
   const dirs = buildAll(pend.flatMap((x) => x.native.map((n) => n.build)));
   let i = 0;
