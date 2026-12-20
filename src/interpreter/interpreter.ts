@@ -4,6 +4,7 @@ import { tokenEscapeValidPatternSource } from '../grammar/token-pattern.ts';
 import { analyzeGrammar, entryDerivesEmpty, findEntryRule, ledConnector, markupContainerOf, reenteredRules } from '../grammar/grammar-analysis.ts';
 import { compileTokenizer, lexSpecOf, type Token } from './lexer.ts';
 import { assignTargetWalker } from './assign-targets-cst.ts';
+import { nameRule } from '../grammar/grammar-names.ts';
 
 // ── CST output ──
 
@@ -12,6 +13,10 @@ export interface CstNode {
   children: CstChild[];
   offset: number;
   end: number;
+  /** The arm the parser took to build this node (its name, src/grammar/grammar-names.ts), set only
+   * under `parse(text, { arms: true })`: the parser's own decision, for a consumer that reads a
+   * node by its arm (the checks, src/shape/checks.ts) instead of matching it again. */
+  arm?: string;
 }
 
 export interface CstLeaf {
@@ -86,6 +91,19 @@ export function createParser(grammar: Grammar) {
   for (const [name, { nuds }] of prattClassified) { const c = nuds.filter((n) => n.cut !== undefined); if (c.length) cutNuds.set(name, c); }
   // Declared target contexts (assign-targets-cst.ts): the predicate as a walk over the CST; absent, nothing is recorded.
   const tw = grammar.assignTargets && Object.keys(grammar.assignTargets).length ? assignTargetWalker(grammar, ruleByName.values(), tokenNames) : null;
+  // The arm names (grammar-names.ts) by grammar arm, and each Pratt rule's operator forms: what
+  // `parse(…, { arms: true })` records at node finish. Derived on the first such parse.
+  let armNames: { byAlt: Map<RuleExpr, string>; ops: Map<string, { binary: string; prefix: string; postfix: string }> } | null = null;
+  const armNamesOf = () => {
+    if (armNames) return armNames;
+    armNames = { byAlt: new Map(), ops: new Map() };
+    for (const r of ruleByName.values()) {
+      const nr = nameRule(r);
+      for (const [alt, slot] of nr.armOf) armNames.byAlt.set(alt, slot.name);
+      if (nr.ops) armNames.ops.set(r.name, nr.ops);
+    }
+    return armNames;
+  };
 
   const PROF = !!process.env.PROF;   // per-rule call profiling (diagnostic)
   // The packrat memo's soundness, as a witness (docs/CORRECTNESS.md, the memo row): with
@@ -402,8 +420,20 @@ export function createParser(grammar: Grammar) {
   const profCounts = new Map<string, number>();
   // opts.goal: one of the grammar's goals (Grammar.goals), the word the parse begins in (none: the entry word,
   // 0); opts.entry: the rule the text is parsed as (none: the grammar's entry rule).
-  function parse(source: string, opts?: { goal?: string; entry?: string }): CstNode {
+  // opts.arms: record on every node the arm that built it (CstNode.arm); off, the tree is unchanged.
+  function parse(source: string, opts?: { goal?: string; entry?: string; arms?: boolean }): CstNode {
     const startWord = goalWord(grammar, opts?.goal);
+    // Node finish: the assign-target walk's record, and the arm when asked for.
+    const names = opts?.arms ? armNamesOf() : null;
+    const built = (node: CstNode, alt: RuleExpr): void => {
+      tw?.built(node, alt);
+      if (names) node.arm = names.byAlt.get(alt) ?? fail(`no arm name for an arm of ${node.rule}`);
+    };
+    const builtOp = (node: CstNode, form: 'binary' | 'prefix' | 'postfix', op: string): void => {
+      tw?.op(node, node.rule, form, op);
+      if (names) node.arm = names.ops.get(node.rule)?.[form] ?? fail(`${node.rule} has no ${form} operator form`);
+    };
+    const fail = (why: string): never => { throw new Error(`arms: ${why}`); };
     const tokens = tokenize(source);
     let pos = 0;
     let maxPos = 0;   // farthest token index ever ADVANCED past (diagnostic; updated at the pos++ sites, mirroring the emitted engine so reject messages stay engine-identical)
@@ -643,7 +673,7 @@ export function createParser(grammar: Grammar) {
           const startOff = children.length > 0 ? childOffset(children[0]) : offset();
           const endOff = children.length > 0 ? childEnd(children[children.length - 1]) : offset();
           bestNode = { rule: rule.name, children, offset: startOff, end: endOff };
-          tw?.built(bestNode, alt);
+          built(bestNode, alt);
           bestPos = pos;
         }
       }
@@ -675,7 +705,7 @@ export function createParser(grammar: Grammar) {
           const startOff = children.length > 0 ? childOffset(children[0]) : offset();
           const endOff = children.length > 0 ? childEnd(children[children.length - 1]) : offset();
           node = { rule: rule.name, children, offset: startOff, end: endOff };
-          tw?.built(node, atom);
+          built(node, atom);
           bestAtomPos = pos;
           const items = atom.type === 'seq' ? atom.items : [atom];
           tailClosed = selfRefName(items[items.length - 1], rule.name);
@@ -711,7 +741,7 @@ export function createParser(grammar: Grammar) {
               offset: node.offset,
               end: children.length > 0 ? childEnd(children[children.length - 1]) : node.end,
             };
-            tw?.built(node, contAlts[ci]!);
+            built(node, contAlts[ci]!);
             if (tailClosingLeds.has(cont)) tailClosed = true;
             continue outer;
           }
@@ -868,7 +898,7 @@ export function createParser(grammar: Grammar) {
               if (rhs && pos > bestNudPos) {
                 lhs = { rule: rule.name, children: [opLeaf, rhs], offset: opLeaf.offset, end: rhs.end };
                 if (info.capBp !== undefined) unaryNodes.add(lhs);
-                tw?.op(lhs, rule.name, 'prefix', key);
+                builtOp(lhs, 'prefix', key);
                 bestNudPos = pos;
                 nudClosed = true;
                 capped = false;   // a prefix NUD is never capped
@@ -885,7 +915,7 @@ export function createParser(grammar: Grammar) {
           const startOff = children.length > 0 ? childOffset(children[0]) : offset();
           const endOff = children.length > 0 ? childEnd(children[children.length - 1]) : offset();
           lhs = { rule: rule.name, children, offset: startOff, end: endOff };
-          tw?.built(lhs, nud);
+          built(lhs, nud);
           bestNudPos = pos;
           const endsSelf = selfRefName(items[items.length - 1], rule.name);
           const unary = nudBp !== undefined || selfAtLevel(items[items.length - 1], rule.name);
@@ -955,7 +985,7 @@ export function createParser(grammar: Grammar) {
               offset: lhs.offset,
               end: children.length > 0 ? childEnd(children[children.length - 1]) : lhs.end,
             };
-            tw?.built(lhs, led.expr);
+            built(lhs, led.expr);
             // CAP PROPAGATION through a trailing operand: a node whose rightmost child is a
             // self operand parsed as a full expression that returned capped is itself capped
             // (`a ? b : () => {} || x` rejects, as the binary RHS below). The operand was the
@@ -988,7 +1018,7 @@ export function createParser(grammar: Grammar) {
               if (pos > maxPos) maxPos = pos;
               const opLeaf: CstLeaf = { tokenType: '$operator', offset: tok.offset, end: tok.offset + tokKey.length };
               lhs = { rule: rule.name, children: [lhs, opLeaf], offset: lhs.offset, end: opLeaf.end };
-              tw?.op(lhs, rule.name, 'postfix', tokKey);
+              builtOp(lhs, 'postfix', tokKey);
               tailClosed = true;
               matched = true;
             }
@@ -1031,13 +1061,13 @@ export function createParser(grammar: Grammar) {
             if (rhs && _prattCapped) {
               const capNode: CstNode = { rule: rule.name, children: [lhs, opLeaf, rhs], offset: lhs.offset, end: rhs.end };
               if (skipOps.has(tokKey)) skipNodes.add(capNode);
-              tw?.op(capNode, rule.name, 'binary', tokKey);
+              builtOp(capNode, 'binary', tokKey);
               return capNode;
             }
             if (rhs) {
               lhs = { rule: rule.name, children: [lhs, opLeaf, rhs], offset: lhs.offset, end: rhs.end };
               if (skipOps.has(tokKey)) skipNodes.add(lhs);
-              tw?.op(lhs, rule.name, 'binary', tokKey);
+              builtOp(lhs, 'binary', tokKey);
               tailClosed = true;
               matched = true;
             } else {
@@ -1420,7 +1450,13 @@ export function createParser(grammar: Grammar) {
     const entry = opts?.entry ?? findEntryRule(grammar);
     // (an entry that needs a token fails below, as on any text it does not derive)
     if (tokens.length === 0 && entryDerivesEmpty(nullableRules, entry)) {
-      return { rule: entry, children: [], offset: 0, end: 0 };
+      const empty: CstNode = { rule: entry, children: [], offset: 0, end: 0 };
+      if (names) {
+        // The empty text is no arm's match: the entry's one arm, or no decision to record.
+        const arms = nameRule(ruleByName.get(entry)!).arms;
+        empty.arm = arms.length === 1 ? arms[0]!.name : fail(`the empty ${entry} has ${arms.length} arms to choose from`);
+      }
+      return empty;
     }
     const result = parseRule(entry);
     // A piece a cooked reference refused, where no match reached past it: the parse's error.

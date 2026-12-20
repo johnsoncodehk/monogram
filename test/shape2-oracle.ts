@@ -145,7 +145,7 @@ export function runShape(shape: OracleShape, corpus: string, paths: string[], sa
     if (typeof o === 'string') { for (const r of all) r.filesSkipped++; continue; }
     let cst: CstNode;
     try { cst = parser.parse(src); } catch { for (const r of all) r.filesRejected++; continue; }
-    const valueAt = evaluator(loaded, cst, src);
+    const valueAt = evaluator(loaded, cst, src).value;
     /** Score one oracle unit against the candidate CST node at its start (undefined: none). */
     const score = (r: Scoreboard, expected: NTree, n: CstNode | undefined, view = (e: NTree, g: NTree): [NTree, NTree] => [e, g]): void => {
       r.units++;
@@ -207,7 +207,7 @@ export async function runBuilt(shape: OracleShape, corpus: string, paths: string
     const src = readFileSync(path, 'utf-8');
     let cst: CstNode;
     try { cst = parser.parse(src); } catch { for (const b of boards) b.filesRejected++; continue; }
-    const valueAt = evaluator(shape.shape, cst, src);
+    const valueAt = evaluator(shape.shape, cst, src).value;
     const built = new Map<string, unknown>();
     m.observeBuilt((id: number, off: number, end: number, v: unknown) => { const a = arms[id]!; built.set(`${a.rule}.${a.arm}@${off}:${end}`, v); });
     let root: unknown;

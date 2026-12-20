@@ -17,8 +17,9 @@
 //    needs-parameter  depends on the script / module goal, strict mode, [Return] or another parameter the
 //                  engine does not have yet (roadmap item 4: parameterised productions)
 //    early-error   a static-semantic rule ("It is a Syntax Error if …" in an Early Errors clause):
-//                  not the context-free grammar's (docs/CORRECTNESS.md) but a checker's over the
-//                  tree, which is not built. Each such class states what that checker reads
+//                  not the context-free grammar's (docs/CORRECTNESS.md) but the checks' over the
+//                  tree (javascript.checks.ts), where the rule is not written yet (a file a written
+//                  rule decides agrees, and leaves its class). Each such class states what that checker reads
 //                  (`checker`): the tree alone (a node and its ancestors) or scope analysis (the
 //                  names each scope declares); together they are the spec of that pass.
 // ─────────────────────────────────────────────────────────────────────────────

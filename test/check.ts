@@ -107,6 +107,7 @@ const GATES: Gate[] = [
   { group: 'core', name: 'issue-cases', args: ['test/test-issues.ts'] },
   { group: 'core', name: 'env-spec-regressions', args: ['test/env-spec-regressions.ts'] },
   { group: 'conformance', name: 'js', args: ['test/js-conformance.ts'] },
+  { group: 'conformance', name: 'js-checks', args: ['test/js-checks.ts'] },
   { group: 'conformance', name: 'test262', args: ['test/test262.ts'], tier: 'ci' },
   // the interpreter's verdict against tsc / acorn on 30k inputs generated from the grammars' tables (~15 s)
   { group: 'conformance', name: 'verdict-scan', args: ['test/verdict-scan.ts'], tier: 'ci' },
@@ -142,7 +143,7 @@ const QUICK_GATES = new Set([
   'emit-parity/toy-cst', 'emit-parity/guard-refutation', 'emit-parity/guard-lead', 'emit-parity/predictive-first',
   'emit-parity/parser-ir-library', 'core/recovery', 'core/template-holes', 'core/diagnostic-labels', 'core/issue-cases',
   'core/env-spec-regressions', 'core/nullable-rules', 'core/agnostic', 'core/tag-open-entry', 'core/left-recursion',
-  'core/indent-extensions', 'core/inert-elements', 'core/text-dialect', 'conformance/js', 'conformance/tsx', 'conformance/jsx', 'conformance/html',
+  'core/indent-extensions', 'core/inert-elements', 'core/text-dialect', 'conformance/js', 'conformance/js-checks', 'conformance/tsx', 'conformance/jsx', 'conformance/html',
   'conformance/ts-ast-structure', 'highlighter/textmate-guards', 'highlighter/tree-sitter-assertions', 'highlighter/textmate-dialect',
   'highlighter/textmate-diagnostics', 'highlighter/angle-depth', 'highlighter/monarch-dialect', 'highlighter/raw-text-case-sites',
   'highlighter/textmate-lookahead-words', 'highlighter/textmate-modifier-follow', 'yaml/textmate-sites', 'yaml/issue12-regressions',

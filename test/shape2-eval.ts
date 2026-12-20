@@ -153,7 +153,7 @@ check('calc: a threaded state across a list (each element sees the state its lef
   assert.deepEqual(body.map((x) => x.fields.lead), [undefined, true, undefined, false]);
   // the same value for one element evaluated on its own, in the context of its root
   const cst = parse(calc, src);
-  const at0 = evaluator(defineShape(calc, leadSpec), cst, src);
+  const at0 = evaluator(defineShape(calc, leadSpec), cst, src).value;
   const at = (n: CstNode) => nest(leadSpec, at0(n));
   const stmts: CstNode[] = [];
   const walk = (x: CstNode | CstLeaf): void => { if ('tokenType' in x) return; if (x.rule === 'Stmt') stmts.push(x); x.children.forEach(walk); };
@@ -288,7 +288,7 @@ check('js: the directive prologue (threaded state, ESTree fixture)', () => {
   const src = `'a'; "b\\n"; ('c'); 'd'; function f() { 'x'; y; 'z'; } { 'no'; } (() => { 'arrow'; });\n'late';`;
   const loaded = estreeExprShape;
   const cst = parse(javascript, src);
-  const at0 = evaluator(loaded, cst, src);
+  const at0 = evaluator(loaded, cst, src).value;
   const at = (n: CstNode) => nest(loaded.spec, at0(n));
   const got: [string, ShapeValue | undefined][] = [];
   const walk = (x: CstNode | CstLeaf): void => {

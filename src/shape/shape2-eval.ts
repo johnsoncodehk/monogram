@@ -15,7 +15,7 @@ import type { Grammar, RuleDecl, RuleExpr, TemplateDelimiters } from '../grammar
 import { isKeywordLiteral, ZERO_WIDTH_MARKERS } from '../grammar/grammar-utils.ts';
 import { nameRule, OP_FORM_CHILDREN, type RuleNames } from '../grammar/grammar-names.ts';
 import { COOK } from './shape-cook.ts';
-import { COOK_FNS, OPERATORS, nodeKeysOf, type TermTag, type InhAttr, type InhEq, type Scalar, type ShapeSpec, type Span, type Term, type ThreadEq } from './shape2-schema.ts';
+import { COOK_FNS, OPERATORS, nodeKeysOf, type Check, type TermTag, type InhAttr, type InhEq, type Scalar, type ShapeSpec, type Span, type Term, type ThreadEq } from './shape2-schema.ts';
 
 // ── Values ──
 
@@ -246,28 +246,113 @@ function templateItem(v: TemplateView, c: CstChild): Item {
 }
 
 function matchArm(g: GrammarView, n: CstNode, src: string): Matched {
-  const arms = g.arms.get(n.rule);
-  if (!arms) throw new Error(`shape2: no rule ${n.rule} in the grammar`);
+  const all = g.arms.get(n.rule);
+  if (!all) throw new Error(`shape2: no rule ${n.rule} in the grammar`);
   const kids = n.children;
+  // A node that carries its arm (the parser's decision, `parse(…, { arms: true })`) is bound in
+  // that arm only; its children not deriving from it is a defect, not a reason to try another.
+  const arms = n.arm === undefined ? all : all.filter((a) => a.arm === n.arm);
+  if (n.arm !== undefined && arms.length !== 1) throw new Error(`shape2: ${n.rule} has no arm ${n.arm} (the node at ${n.offset}..${n.end} records it)`);
   const opAt = kids.findIndex((c) => isLeaf(c) && c.tokenType === '$operator');
-  if (opAt >= 0) {
-    const form = kids.length === 3 ? 'binary' : opAt === 0 ? 'prefix' : 'postfix';
-    const info = arms.find((a) => a.form === form)!;
+  const opForm = n.arm !== undefined ? arms[0]!.form : opAt < 0 ? undefined : kids.length === 3 ? 'binary' : opAt === 0 ? 'prefix' : 'postfix';
+  if (opForm !== undefined) {
+    const info = arms.find((a) => a.form === opForm)!;
     const frame = newFrame();
-    OP_FORM_CHILDREN[form].forEach((nm, i) => {
+    OP_FORM_CHILDREN[opForm].forEach((nm, i) => {
       const s = info.slots.get(nm)!;
       frame.caps.set(s.node, nm === 'op' ? { k: 'leaf', leaf: kids[i] as CstLeaf } : { k: 'node', node: kids[i] as CstNode });
     });
     return { info, frame };
   }
   const names = g.names.get(n.rule)!;
-  for (const info of arms) {
+  // The recorded arm: its children are the parser's greedy path (every repetition and option takes
+  // what it can, an alternation its first match, no backtracking: the interpreter's matchSeq), so
+  // they are bound the same way, once, with no search (gen-cst-match.ts binds by the same rule).
+  if (n.arm !== undefined) {
+    const info = arms[0]!, frame = newFrame();
+    if (info.items && greedySeq(info.items, 0, frame) === kids.length) return { info, frame };
+  }
+  else for (const info of arms) {
     if (!info.items) continue;
     const frame = newFrame();
     if (seqM(info.items, 0, 0, frame, (i) => i === kids.length)) return { info, frame };
   }
-  throw new Error(`shape2: no arm of ${n.rule} matches the CST node at ${n.offset}..${n.end}`);
+  throw new Error(`shape2: ${n.arm !== undefined ? `the recorded arm ${n.arm} of ${n.rule} does not match` : `no arm of ${n.rule} matches`} the CST node at ${n.offset}..${n.end}`);
 
+  /** The greedy binder: where `e` matched from child i ends (-1: no match), its captures in `f`. */
+  function greedySeq(items: RuleExpr[], i: number, f: Frame): number {
+    for (const it of items) { i = greedy(it, i, f); if (i < 0) return -1; }
+    return i;
+  }
+  function greedy(e: RuleExpr, i: number, f: Frame): number {
+    const c = kids[i];
+    const take = (item: Item): number => { if (names.childOf.has(e)) f.caps.set(e, item); return i + 1; };
+    const isLit = (value: string, x: CstChild | undefined): x is CstLeaf =>
+      isLeaf(x) && x.tokenType === (isKeywordLiteral(value) ? '$keyword' : '$punct') && src.slice(x.offset, x.end) === value;
+    switch (e.type) {
+      case 'literal': return isLit(e.value, c) ? take({ k: 'leaf', leaf: c }) : -1;
+      case 'ref': {
+        if (c === undefined) return -1;
+        if (g.tokens.has(e.name)) {
+          if (isLeaf(c) ? c.tokenType !== e.name : !(g.templates.has(e.name) && c.rule === '$template')) return -1;
+          const v = g.templateViews.get(e);
+          return take(v ? templateItem(v, c) : { k: 'leaf', leaf: c as CstLeaf });
+        }
+        return isLeaf(c) || c.rule !== e.name ? -1 : take({ k: 'node', node: c });
+      }
+      case 'group': return greedy(e.body, i, f);
+      case 'seq': return greedySeq(e.items, i, f);
+      case 'alt': {
+        if (e.items.length > 0 && e.items.every((x) => x.type === 'literal')) {
+          return e.items.some((x) => isLit((x as { value: string }).value, c)) ? take({ k: 'leaf', leaf: c as CstLeaf }) : -1;
+        }
+        const tags = names.branches.get(e)!;
+        for (let b = 0; b < e.items.length; b++) {
+          const bf = newFrame();
+          const j = greedy(e.items[b], i, bf);
+          if (j < 0) continue;
+          const start = j > i ? kids[i].offset : (c?.offset ?? n.end);
+          if (names.childOf.has(e)) f.caps.set(e, { k: 'branch', name: tags[b].name, info: g.branchScopes.get(e)![b], frame: bf, start, end: j > i ? kids[j - 1].end : start });
+          return j;
+        }
+        return -1;
+      }
+      case 'quantifier': {
+        const max = e.kind === '?' ? 1 : Infinity;
+        const its: Frame[] = [];
+        let j = i;
+        while (its.length < max) {
+          const it = newFrame();
+          const j2 = greedy(e.body, j, it);
+          if (j2 < 0 || j2 === j) break;   // no match, or a zero-width iteration: the repetition ends
+          its.push(it);
+          j = j2;
+        }
+        if (e.kind === '+' && its.length === 0) return -1;
+        f.iters.set(e, its);
+        return j;
+      }
+      case 'sep': {
+        // element (delimiter element)* delimiter?, or nothing (the parsers' sep).
+        const its: Frame[] = [];
+        let j = i;
+        for (;;) {
+          const it = newFrame();
+          const j2 = greedy(e.element, j, it);
+          if (j2 < 0) break;
+          its.push(it);
+          j = j2;
+          if (!isLit(e.delimiter, kids[j])) break;
+          j++;
+        }
+        f.iters.set(e, its);
+        return j;
+      }
+      default:
+        if (ZERO_WIDTH.has(e.type)) return i;
+        throw new Error(`shape2: unexpected grammar item ${e.type}`);
+    }
+  }
   function seqM(items: RuleExpr[], k: number, i: number, f: Frame, done: (i: number) => boolean): boolean {
     if (k === items.length) return done(i);
     return m(items[k], i, f, (j) => seqM(items, k + 1, j, f, done));
@@ -423,7 +508,14 @@ type Ty = 'string' | 'number' | 'bool' | 'null' | 'node' | 'list' | 'nodes' | 'r
  * ShapeUnmapped (it is never passed through implicitly: a pass-through is written `child(x)`);
  * with `total: true` a left-out arm of a mapped rule is a load error instead. */
 export function defineShape<const R extends string>(grammar: Grammar & { rules: readonly { name: R }[] }, spec: ShapeSpec<NoInfer<R>>): Shape;
-export function defineShape(grammar: Grammar, spec: ShapeSpec): Shape {
+export function defineShape(grammar: Grammar, spec: ShapeSpec): Shape { return loadSpec(grammar, spec); }
+
+/** The loader of a shape, and of a checks spec (src/shape/checks.ts) when `checks` is given: then
+ * `spec` holds its attributes and no values, inherited equations and checks are scalars over the
+ * whole parent arm ('checkeq': the tree is finished when they are read, so no L-attributed limit),
+ * synthesized equations may fold, and an inherited attribute may be `copy`. */
+export function loadSpec(grammar: Grammar, spec: ShapeSpec, checks?: Record<string, Record<string, Check[]>>): Shape {
+  const forChecks = checks !== undefined;
   const keys = nodeKeysOf(spec);
   const nodeKeyNames = [keys.kind, keys.start, keys.end];
   const g = viewOf(grammar);
@@ -473,7 +565,11 @@ export function defineShape(grammar: Grammar, spec: ShapeSpec): Shape {
     });
   }
   for (const [attr, d] of Object.entries(inhs)) {
-    if (d.type === 'nodes') { nodesAttr(attr, d); continue; }
+    if (d.type === 'nodes') { if (forChecks) err(`inherited ${attr}`, 'a checks spec has scalar attributes only'); nodesAttr(attr, d); continue; }
+    if (d.copy !== undefined && typeof d.copy !== 'boolean') err(`inherited ${attr}`, 'copy is true or false');
+    // A shape's dependency analysis (`dependencies`) reads equations only; an autocopy would hide a
+    // context dependency from it, so a shape has none.
+    if (d.copy && !forChecks) err(`inherited ${attr}`, 'copy (autocopy) is a checks spec\'s (src/shape/checks.ts); a shape writes each copy as an equation');
     eachArmKey(`inherited ${attr}`, d.rules, (a, v, w) => {
       if (v === null || typeof v !== 'object') { err(w, 'must map child names to equations'); return; }
       const eqs = Object.entries(v as Record<string, InhEq>);
@@ -486,7 +582,10 @@ export function defineShape(grammar: Grammar, spec: ShapeSpec): Shape {
         const e = eq as Term;
         if (e?.t === 'const') { if (!scalarOk(constTy(e.value), d.type)) err(`${w}.${kid}`, `a ${d.type} attribute's equation is ${JSON.stringify(e.value)}`); }
         else if (e?.t === 'inh') { if (!(e.attr in inhs)) err(`${w}.${kid}`, `no inherited attribute ${e.attr}`); else if (inhs[e.attr].type !== d.type) err(`${w}.${kid}`, `copies ${e.attr} (${inhs[e.attr].type}) into a ${d.type} attribute`); }
-        else {
+        else if (forChecks) {
+          const ty = term(e, { info: a, base: [], vars: new Set() }, `${w}.${kid}`, 'checkeq', a);
+          if (!scalarOk(ty, d.type)) err(`${w}.${kid}`, `a ${d.type} attribute's equation has type ${ty}`);
+        } else {
           // A scalar over the parent arm's own LEAVES and its inherited attributes (INH_EQ_OPS).
           const reads = new Set<string>();
           const ty = term(e, { info: a, base: [], vars: new Set() }, `${w}.${kid}`, 'inheq', a, reads);
@@ -503,6 +602,24 @@ export function defineShape(grammar: Grammar, spec: ShapeSpec): Shape {
   }
   // A scalar attribute's `inh` copy or thread init of a nodes attribute fails the type check above
   // (`copies modifiers (nodes) into a bool attribute`).
+  if (checks) {
+    eachArmKey('checks', checks, (a, v, w) => {
+      if (!Array.isArray(v)) { err(w, 'must map an arm to a list of checks'); return; }
+      v.forEach((ch: Check, i) => {
+        const at = `${w}[${i}]`;
+        if (ch === null || typeof ch !== 'object') { err(at, 'a check is { id, when, at?, message }'); return; }
+        if (typeof ch.id !== 'string' || !ch.id) err(at, 'id is a non-empty string');
+        if (typeof ch.message !== 'string' || !ch.message) err(at, 'message is a non-empty string');
+        if (ch.at !== undefined) {
+          const r = typeof ch.at === 'string' ? findSlotAnywhere(a, ch.at) : undefined;
+          if (!r) err(at, `at: ${a.where} has no child ${String(ch.at)} (its children: ${nearest(slotOrder(a).keys(), String(ch.at))})`);
+          else if (r.kind === 'branch') err(at, `at: ${ch.at} is an inline alternation; a diagnostic spans a leaf or a rule node`);
+        }
+        const ty = term(ch.when, { info: a, base: [], vars: new Set() }, `${at} when`, 'checkeq', a);
+        if (ty !== 'bool' && ty !== 'any') err(`${at} when`, `must be a bool, is a ${ty}`);
+      });
+    });
+  }
   if (problems.length) throw new ShapeSpecError(spec.name, grammar.name, problems);
   return { spec, source: grammar, grammar: g, rightDependent };
 
@@ -563,18 +680,19 @@ export function defineShape(grammar: Grammar, spec: ShapeSpec): Shape {
   /** `slotReads`: in a nodes equation, every slot the term reads (children, leaves, spans,
    * repetitions). `allowNodes`: this position may hold a nodes-typed term (a `spread` item, a
    * `let` value); anywhere else one is a load error (a nodes attribute is placed, never read). */
-  function term(raw: unknown, s: SScope, w: string, ctx: 'value' | 'syn' | 'thread' | 'inheq' | 'nodeseq', arm: ArmInfo, reads?: Set<string>, slotReads?: Set<Slot>, allowNodes = false): Ty {
+  function term(raw: unknown, s: SScope, w: string, ctx: Ctx, arm: ArmInfo, reads?: Set<string>, slotReads?: Set<Slot>, allowNodes = false): Ty {
     const ty = term1(raw, s, w, ctx, arm, reads, slotReads);
     if (ty === 'nodes' && !allowNodes) err(w, 'a nodes attribute (or a variable bound to one) is placed only: as a `spread` item of a list, a span endpoint, or under `present`; it is never read as a value');
     return ty;
   }
-  function term1(raw: unknown, s: SScope, w: string, ctx: 'value' | 'syn' | 'thread' | 'inheq' | 'nodeseq', arm: ArmInfo, reads?: Set<string>, slotReads?: Set<Slot>): Ty {
+  function term1(raw: unknown, s: SScope, w: string, ctx: Ctx, arm: ArmInfo, reads?: Set<string>, slotReads?: Set<Slot>): Ty {
     if (typeof raw === 'function') { err(w, 'a function is not a term: the calculus has no escape to code (v2 has no `custom`)'); return 'any'; }
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) { err(w, `${JSON.stringify(raw)} is not a term`); return 'any'; }
     const e = raw as Term;
     if (!known.has(e.t)) { err(w, `\`${String((e as { t: unknown }).t)}\` is not an operator of the calculus (${[...known].join(', ')})`); return 'any'; }
     if (ctx === 'nodeseq' && NODES_EQ_EXCLUDED.has(e.t)) { err(w, `\`${e.t}\` cannot appear in a nodes attribute's equation (a list of nodes built from the children left of the child it feeds)`); return 'any'; }
-    if (ctx === 'syn' && !OPERATORS[e.t].synAttr) { err(w, `\`${e.t}\` cannot appear in a synthesized attribute's equation (scalars over the subtree only)`); return 'any'; }
+    if (ctx === 'checkeq' && !OPERATORS[e.t].synAttr && !CHECK_EQ_EXTRA.has(e.t)) { err(w, `\`${e.t}\` cannot appear in a check or a checks spec's inherited equation (a scalar over the arm: ${[...Object.keys(OPERATORS).filter((k) => OPERATORS[k as TermTag].synAttr), ...CHECK_EQ_EXTRA].join(', ')})`); return 'any'; }
+    if (ctx === 'syn' && !OPERATORS[e.t].synAttr && !(forChecks && SYN_FOLD.has(e.t))) { err(w, `\`${e.t}\` cannot appear in a synthesized attribute's equation (scalars over the subtree only)`); return 'any'; }
     if (ctx === 'thread' && !OPERATORS[e.t].synAttr && e.t !== 'var') { err(w, `\`${e.t}\` cannot appear in a thread's next state (a scalar over the state and the element's own children only)`); return 'any'; }
     if (ctx === 'inheq' && !INH_EQ_OPS.has(e.t)) { err(w, `\`${e.t}\` cannot appear in an inherited equation (a scalar over the parent arm's own leaves and its inherited attributes: ${[...INH_EQ_OPS].join(', ')})`); return 'any'; }
     if (ctx === 'inheq' && (e.t === 'text' || e.t === 'cook' || e.t === 'present' || e.t === 'armOf' || e.t === 'branch')) {
@@ -778,6 +896,13 @@ export function defineShape(grammar: Grammar, spec: ShapeSpec): Shape {
  * parent arm's own LEAF children (text / cook / present, armOf / branch of an alternation of
  * leaves) and the parent's inherited attributes. Never `syn` or anything that reads into a
  * sibling subtree: at worst a LEAF to the right of the child decides its context. */
+/** A term's position, for the operators it may use (see `term`). */
+type Ctx = 'value' | 'syn' | 'thread' | 'inheq' | 'nodeseq' | 'checkeq';
+/** In a checks spec, beyond the synthesized-attribute operators: a check or an inherited equation
+ * reads the node's own inherited attributes and folds over a repetition; a synthesized equation
+ * folds (SYN_FOLD). */
+const CHECK_EQ_EXTRA = new Set<TermTag>(['inh', 'fold', 'var']);
+const SYN_FOLD = new Set<TermTag>(['fold', 'var']);
 const INH_EQ_OPS = new Set<TermTag>(['const', 'inh', 'text', 'cook', 'present', 'armOf', 'branch', 'match', 'if', 'and', 'or', 'not', 'orElse']);
 /** Whether every slot of a branch slot's scopes, recursively, is a leaf. */
 function leavesOnly(slot: Slot): boolean {
@@ -830,13 +955,21 @@ type Bound = { value: ShapeValue | undefined; start: number; end: number };
 
 /** The value of `cst` (the root: its context is every inherited attribute's default). */
 export function evaluateShape(loaded: Shape, cst: CstNode, src: string): ShapeValue | undefined {
-  return evaluator(loaded, cst, src)(cst);
+  return evaluator(loaded, cst, src).value(cst);
 }
 
 /** An evaluator over one tree: the value of any node under `root`, in the context its
  * ancestors (and, through a thread, its left siblings) give it. Matches and attributes are
  * memoised across calls. */
-export function evaluator(loaded: Shape, root: CstNode, src: string): (n: CstNode) => ShapeValue | undefined {
+/** An evaluator over one tree: `value(n)`, a node's value; `arm(n)`, its arm; `at(n, t)`, a scalar
+ * term in its arm's scope and context (a check's condition); `span(n, name)`, a named child's span. */
+export type TreeEvaluator = {
+  value: (n: CstNode) => ShapeValue | undefined;
+  arm: (n: CstNode) => string;
+  at: (n: CstNode, t: Term) => ShapeValue | undefined;
+  span: (n: CstNode, name: string) => { start: number; end: number } | undefined;
+};
+export function evaluator(loaded: Shape, root: CstNode, src: string): TreeEvaluator {
   const { spec, grammar: g } = loaded;
   const keys = nodeKeysOf(spec);
   const isNode = (v: ShapeValue | undefined): v is ShapeNode => v !== null && typeof v === 'object' && !Array.isArray(v) && keys.kind in v;
@@ -852,6 +985,7 @@ export function evaluator(loaded: Shape, root: CstNode, src: string): (n: CstNod
   const inhs = spec.inherited ?? {};
   const defaultOf = (d: InhAttr): Scalar | ShapeValue[] => (d.type === 'nodes' ? [] : d.default);
   const rootInh: Inh = Object.fromEntries(Object.entries(inhs).map(([k, d]) => [k, defaultOf(d)]));
+  const copies = Object.entries(inhs).filter(([, d]) => d.type !== 'nodes' && d.copy).map(([k]) => k);
 
   function matched(n: CstNode): Matched {
     let r = matches.get(n);
@@ -901,7 +1035,7 @@ export function evaluator(loaded: Shape, root: CstNode, src: string): (n: CstNod
         continue;
       }
       const eq = eqs?.[name] as Term | undefined;
-      out[attr] = eq === undefined ? defaultOf(d) : (ev(eq, s) as Scalar | ShapeValue[]);
+      out[attr] = eq !== undefined ? (ev(eq, s) as Scalar | ShapeValue[]) : d.type !== 'nodes' && d.copy ? s.inh[attr] : defaultOf(d);
     }
     return out;
   }
@@ -963,9 +1097,16 @@ export function evaluator(loaded: Shape, root: CstNode, src: string): (n: CstNod
     }
     const p = parents.get(n);
     let out: Inh;
-    // A template hole is a fresh expression context: every inherited attribute's default.
-    if (p?.rule === '$template') out = rootInh;
-    else if (p === undefined) {
+    // A template hole is a fresh expression context: every inherited attribute's default, but an
+    // autocopy attribute's value comes from the arm that holds the template (as for any child).
+    if (p?.rule === '$template' && !copies.length) out = rootInh;
+    else if (p?.rule === '$template') {
+      const holder = parents.get(p);
+      const name = holder && namesOfKids(holder).get(n);
+      if (!holder || name === undefined) throw new Error(`shape2: the template hole at ${n.offset}..${n.end} is not a named child of the arm holding its template`);
+      const seen = inhFor(scopeOf(holder, inhOf(holder)), name, n);
+      out = Object.fromEntries(Object.keys(inhs).map((k) => [k, copies.includes(k) ? seen[k] : rootInh[k]]));
+    } else if (p === undefined) {
       if (n !== root) throw new Error(`shape2: the node at ${n.offset}..${n.end} is not under the evaluator's root`);
       out = rootInh;
     } else {
@@ -1134,7 +1275,22 @@ export function evaluator(loaded: Shape, root: CstNode, src: string): (n: CstNod
     }
   }
 
-  return (n) => valueOf(n, inhOf(n));
+  return { value: (n) => valueOf(n, inhOf(n)), arm: (n) => matched(n).info.arm, at: (n, t) => ev(t, scopeOf(n, inhOf(n))), span: childSpan };
+
+  /** The span of the first item named `name` in `n`'s arm or in a branch it took (absent: undefined). */
+  function childSpan(n: CstNode, name: string): { start: number; end: number } | undefined {
+    const find = (info: ScopeInfo, f: Frame): Item | undefined => {
+      for (const slot of info.slots.values()) for (const it of collect(f, slot.quants, slot.node)) {
+        if (it === undefined) continue;
+        if (slot.name === name) return it;
+        if (it.k === 'branch') { const r = find(it.info, it.frame); if (r) return r; }
+      }
+      return undefined;
+    };
+    const m = matched(n);
+    const it = find(m.info, m.frame);
+    return it && spanOfItem(it);
+  }
 }
 
 /** The end of the last item a frame (with its iterations) captured. */

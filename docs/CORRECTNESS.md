@@ -3,7 +3,10 @@
 What the parser accepts, and where that differs from `tsc`'s parser on purpose. The policy in
 one line: JavaScript syntax follows the ECMAScript productions, TypeScript-only syntax follows
 what `tsc`'s parser accepts, and static semantics (early errors, checker rules) are a CST
-consumer's job, not the parser's.
+consumer's job, not the parser's. JavaScript's consumer is [`javascript.checks.ts`](../javascript.checks.ts):
+the early errors written so far, as checks over the grammar's names (`defineChecks`,
+[`src/checks.ts`](../src/checks.ts)), evaluated over a parsed tree; the test262 gate counts a
+text they raise a diagnostic on as rejected.
 
 ## The line between syntax and static semantics
 

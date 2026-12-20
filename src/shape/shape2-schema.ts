@@ -197,8 +197,13 @@ export type InhEq = Term | ThreadEq;
  * child, and the root, gets `default`. An arm holding a thread for the attribute has no other
  * equation for it. */
 export type InhAttr<R extends string = string> =
-  | { type: ScalarType; default: Scalar; rules: ByRule<R, Record<string, Record<string, InhEq>>> }
+  | { type: ScalarType; default: Scalar; rules: ByRule<R, Record<string, Record<string, InhEq>>>; copy?: boolean }
   | NodesAttr<R>;
+/* `copy: true` (an AUTOCOPY attribute): a child with no equation receives the parent's value instead
+ * of `default` (which is then the root's value only), and so does a template hole, from the arm that
+ * holds the template. Context that holds everywhere below a construct until another construct
+ * resets it (inside a function; in a derived class's constructor) is written once per construct
+ * that sets it, not once per arm it passes through. */
 /** A NODE-VALUED inherited attribute: an immutable list of nodes a parent arm builds from what
  * sits to the LEFT of the child it hands them to, and that child's arm places in its own node.
  * tsc's `modifiers`: the `export` / `declare` words and the outer decorators sit in the Decl arms
@@ -219,6 +224,22 @@ export type NodesAttr<R extends string = string> = { type: 'nodes'; rules: ByRul
  * type), a key that is not one of them is a TypeScript error; arm and child names are strings,
  * checked when the shape is loaded (`defineShape`). */
 export type ByRule<R extends string, X> = string extends R ? Record<string, X> : { [K in R]?: X };
+
+/** A CHECK (src/shape/checks.ts): on a node of its (rule, arm), the diagnostic `id` / `message` when
+ * `when` (a bool term over the arm, its children's synthesized attributes and its own inherited
+ * ones) holds; it spans the child `at` (a child of the arm or of a branch it took, present when
+ * `when` holds), or the node. */
+export type Check = { id: string; when: Term; at?: string; message: string };
+/** A CHECKS spec: the attribute calculus of a shape (synthesized and scalar inherited attributes)
+ * with checks in place of values, over a FINISHED tree: an inherited equation may read any scalar
+ * of the parent arm (its children's synthesized attributes included), and a synthesized equation
+ * may fold over a repetition (`fold` with `var`), since nothing is built while the text is read. */
+export type ChecksSpec<R extends string = string> = {
+  name: string;
+  synthesized?: Record<string, SynAttr<R>>;
+  inherited?: Record<string, Extract<InhAttr<R>, { default: Scalar }>>;
+  checks: ByRule<R, Record<string, Check[]>>;
+};
 
 export type NodeKeys = { kind?: string; start?: string; end?: string };
 export const nodeKeysOf = (spec: { node?: NodeKeys }): { kind: string; start: string; end: string } =>
